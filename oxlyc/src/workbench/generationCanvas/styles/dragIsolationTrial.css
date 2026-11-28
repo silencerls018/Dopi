@@ -1,0 +1,37 @@
+/* TEMPORARY all-off drag experiment: present before pointerdown, so hiding
+   complex content itself does not become new drag-start work. Data is intact. */
+:root[data-ambient-drag-trial='true'] .generation-canvas-v2__stage {
+  background-image: none !important;
+}
+:root[data-ambient-drag-trial='true'] .generation-canvas-v2__stage,
+:root[data-ambient-drag-trial='true'] .generation-canvas-v2__stage * {
+  cursor: default !important;
+}
+:root[data-drag-isolation-trial='true'] .generation-canvas-v2__stage .generation-canvas-v2-node {
+  background: var(--oxlyc-paper) !important;
+  border: 2px solid var(--oxlyc-ink-40) !important;
+  box-shadow: none !important;
+  filter: none !important;
+  backdrop-filter: none !important;
+  animation: none !important;
+  transition: none !important;
+}
+:root[data-drag-isolation-trial='true'] .generation-canvas-v2__stage .generation-canvas-v2-node * {
+  visibility: hidden !important;
+  animation: none !important;
+  transition: none !important;
+  backdrop-filter: none !important;
+  filter: none !important;
+  box-shadow: none !important;
+}
+:root[data-drag-isolation-trial='true'] .generation-canvas-v2__stage .generation-canvas-v2-node::before,
+:root[data-drag-isolation-trial='true'] .generation-canvas-v2__stage .generation-canvas-v2-node::after,
+:root[data-drag-isolation-trial='true'] .generation-canvas-v2__stage .generation-canvas-v2-node *::before,
+:root[data-drag-isolation-trial='true'] .generation-canvas-v2__stage .generation-canvas-v2-node *::after {
+  content: none !important;
+  animation: none !important;
+}
+:root[data-drag-isolation-trial='true'] .generation-canvas-v2__edges,
+:root[data-drag-isolation-trial='true'] .generation-canvas-v2__connection-highlights {
+  display: none !important;
+}

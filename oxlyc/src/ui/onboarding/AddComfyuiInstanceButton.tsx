@@ -1,0 +1,103 @@
+/**
+ * 「+ 再接一台 ComfyUI」（M 轨 · 2026-08-02 拍板四幕样张第④幕）。
+ *
+ * 用户摩擦：家里一台笔记本、工作室一台 4090，以前只能接一台——想换机器要改地址，
+ * 改完之前那台的工作流全乱。现在每台一张卡，**选模型 = 选机器**，两台能同时跑。
+ *
+ * 身份：第 2+ 台的 vendorKey = `comfyui-local-{slug}`（前缀判据见 electron/catalog/types.isComfyuiVendor）。
+ * 起的名字直接当 vendor.name，卡头显示它，画布上模型名也带它——用户靠名字认机器。
+ */
+import React from 'react'
+import { useTranslation } from 'react-i18next'
+import { IconPlus, IconServerBolt } from '@tabler/icons-react'
+import { cn } from '../../utils/cn'
+import { getDesktopBridge } from '../../desktop/bridge'
+import { toast } from '../toast'
+import { COMFYUI_VENDOR_KEY } from './ComfyuiLocalCard'
+
+/** 名字 → key 片段：ASCII 保底（中文名回落时间戳，key 只是身份、用户看到的是 name）。 */
+function slugFromName(name: string): string {
+  const slug = name.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '').slice(0, 24)
+  return slug || `n${Date.now().toString(36)}`
+}
+
+export function AddComfyuiInstanceButton({ onAdded }: { onAdded: () => void }): JSX.Element {
+  const { t } = useTranslation()
+  const [open, setOpen] = React.useState(false)
+  const [name, setName] = React.useState('')
+  const [addr, setAddr] = React.useState('http://192.168.1.10:8188')
+  const [busy, setBusy] = React.useState(false)
+
+  const submit = () => {
+    const bridge = getDesktopBridge()?.modelCatalog
+    if (!bridge?.upsertVendor) return
+    const trimmedName = name.trim()
+    const trimmedAddr = addr.trim()
+    if (!trimmedName || !trimmedAddr) return
+    setBusy(true)
+    try {
+      const existing = (bridge.listVendors() as Array<{ key?: unknown }>).map((v) => String(v.key))
+      let key = `${COMFYUI_VENDOR_KEY}-${slugFromName(trimmedName)}`
+      while (existing.includes(key)) key = `${key}-2` // 重名不覆盖既有那台（宁可多一台也不丢用户配置）
+      bridge.upsertVendor({ key, name: trimmedName, baseUrlHint: trimmedAddr, authType: 'none', enabled: true })
+      toast(t('onboardingProviders.comfyInstance.added', { name: trimmedName }), 'success')
+      setOpen(false)
+      setName('')
+      onAdded()
+    } catch (e) {
+      toast(e instanceof Error ? e.message : String(e), 'error')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  if (!open) {
+    return (
+      <button
+        type="button"
+        onClick={() => setOpen(true)}
+        className={cn('flex items-center justify-center gap-1.5 h-9 w-full rounded-oxlyc',
+          'border border-dashed border-oxlyc-line text-caption text-oxlyc-ink-60',
+          'hover:border-oxlyc-accent hover:text-oxlyc-accent')}
+      >
+        <IconPlus size={14} stroke={1.8} />{t('onboardingProviders.comfyInstance.addButton')}
+      </button>
+    )
+  }
+
+  return (
+    <div className="flex flex-col gap-2 rounded-oxlyc border border-oxlyc-accent/40 bg-oxlyc-paper p-3">
+      <div className="flex items-center gap-2">
+        <IconServerBolt size={15} stroke={1.7} className="text-oxlyc-ink-60" />
+        <span className="text-body-sm font-semibold text-oxlyc-ink flex-1">{t('onboardingProviders.comfyInstance.title')}</span>
+      </div>
+      <label className="text-micro text-oxlyc-ink-40">{t('onboardingProviders.comfyInstance.nameLabel')}</label>
+      <input
+        value={name} onChange={(e) => setName(e.target.value)} autoFocus
+        placeholder={t('onboardingProviders.comfyInstance.namePlaceholder')}
+        aria-label={t('onboardingProviders.comfyInstance.nameLabel')}
+        className="h-8 px-2.5 rounded-oxlyc-sm border border-oxlyc-line bg-oxlyc-paper text-caption text-oxlyc-ink placeholder:text-oxlyc-ink-30 focus:border-oxlyc-accent outline-none"
+      />
+      <label className="text-micro text-oxlyc-ink-40">{t('onboardingProviders.comfyInstance.addrLabel')}</label>
+      <input
+        value={addr} onChange={(e) => setAddr(e.target.value)} spellCheck={false}
+        aria-label={t('onboardingProviders.comfyInstance.addrLabel')}
+        className="h-8 px-2.5 rounded-oxlyc-sm border border-oxlyc-line bg-oxlyc-paper font-mono text-caption text-oxlyc-ink focus:border-oxlyc-accent outline-none"
+      />
+      <div className="flex items-center gap-2 pt-0.5">
+        <button
+          type="button" onClick={submit} disabled={busy || !name.trim() || !addr.trim()}
+          className={cn('inline-flex items-center h-8 px-3.5 rounded-oxlyc-sm bg-oxlyc-ink text-oxlyc-paper',
+            'text-caption font-medium hover:bg-oxlyc-accent disabled:opacity-45')}
+        >
+          {t('onboardingProviders.comfyInstance.confirm')}
+        </button>
+        <button type="button" onClick={() => setOpen(false)} className="text-caption text-oxlyc-ink-40 hover:text-oxlyc-ink">
+          {t('common.cancel')}
+        </button>
+        <span className="flex-1" />
+      </div>
+      <div className="text-micro text-oxlyc-ink-30 leading-relaxed">{t('onboardingProviders.comfyInstance.hint')}</div>
+    </div>
+  )
+}

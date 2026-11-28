@@ -1,0 +1,31 @@
+import { readCatalog } from '../catalog/catalogStore';
+import { syncMusicCredentialToCatalog } from '../catalog/elevenLabsCatalog';
+import { refreshElevenLabsModels } from '../catalog/elevenLabsRemote';
+import { ELEVENLABS_VENDOR, record } from '../catalog/elevenLabsSchema';
+import { musicSettingsView, readMusicCatalogCredential, saveMusicSettings } from './musicSettings';
+import type { MusicSettingsUpdate, MusicSettingsView } from './musicContract';
+
+export function importSavedMusicApi(): void {
+  syncMusicCredentialToCatalog(readMusicCatalogCredential());
+}
+
+export function musicCatalogSettingsView(): MusicSettingsView {
+  const view = musicSettingsView(), state = readCatalog();
+  const vendor = state.vendors.find(v => v.key === ELEVENLABS_VENDOR);
+  return { ...view, catalogConnected: Boolean(vendor?.enabled && vendor.hasApiKey),
+    musicModels: state.models.filter(m => m.vendorKey === ELEVENLABS_VENDOR && record(record(m.meta).elevenLabs).capability === 'music')
+      .map(m => ({ value: m.modelKey, label: m.modelKey })) };
+}
+
+export async function saveMusicAndSyncCatalog(value: MusicSettingsUpdate): Promise<MusicSettingsView> {
+  const previous = readMusicCatalogCredential();
+  saveMusicSettings(value);
+  try {
+    syncMusicCredentialToCatalog(readMusicCatalogCredential(), value.elevenLabsApiKey !== undefined, previous);
+    const result = value.elevenLabsApiKey?.trim() ? await refreshElevenLabsModels() : null;
+    const view = musicCatalogSettingsView();
+    return { ...view, catalogMessage: result?.message || (view.catalogConnected ? '已保存；音乐 API 已同步到模型接入。' : '音乐设置已保存。') };
+  } catch (error) {
+    return { ...musicCatalogSettingsView(), catalogMessage: `音乐设置已保存，但模型同步失败：${error instanceof Error ? error.message : '请重试'}` };
+  }
+}

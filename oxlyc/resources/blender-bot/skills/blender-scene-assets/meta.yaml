@@ -1,0 +1,32 @@
+display-name-zh: Blender 场景与资产
+version: 0.1.0
+tag-en: Creative & Experimental / Creative Generation
+tag-cn: 创意实验 / 创作生成
+complete-tags-en:
+  - Creative & Experimental / Creative Generation
+complete-tags-cn:
+  - 创意实验 / 创作生成
+summary-en: Translate scene-building requests into numbered playbooks, take over imported local assets with normalized scale and grounding, and deliver camera shots, turntables, and named-object exports.
+summary-cn: 把搭场景需求翻译成编号守则，接管导入的本地资产并统一比例落地，交付相机构图、转台动画与具名对象导出。
+desc-en: For Blender scene building, local-asset intake, and delivery through the connector. It injects the Blender mental model (right-handed Z-up, object/data split, node-material and lighting conventions), turns fuzzy requests into numbered playbooks with concrete values, and hands execution to blender-ops. Local models, textures, and HDRIs are imported with a before-snapshot, identity-diff takeover, world-AABB scaling and grounding, and double numeric-plus-visual acceptance. Delivery covers camera composition, two-keyframe turntables, and named-object GLB/glTF/FBX/USD export that never overwrites existing files. It only plans and reviews - all writes go through the blender-ops contract.
+desc-cn: 面向通过连接器进行的 Blender 场景搭建、本地资产接入与交付。注入 Blender 心智模型（右手系 Z-up、对象与数据分离、节点材质与灯光套路），把模糊需求转成带具体数值的编号守则，执行交给 blender-ops。本地模型、贴图与 HDRI 按导入前快照、身份差集接管、world-AABB 统一比例与落地处理，数值加视觉双重验收。交付覆盖相机构图、两关键帧转台与具名对象 GLB/glTF/FBX/USD 导出，绝不覆盖已有文件。本技能只做计划与复查——所有写入走 blender-ops 执行合同。
+structured-info:
+  zh-CN:
+    summary: 场景守则翻译、本地资产差集接管与比例落地、相机转台与具名导出交付。
+    best-for:
+      - 场景搭建守则
+      - 本地资产接管
+      - 交付与导出
+    how-to-use: 描述目标场景或提供本地资产路径与目标构图/导出要求，计划确认后由执行合同落地。
+    outputs: 编号守则、接管回执、构图/转台结果与已验证的导出文件。
+  en-US:
+    summary: Scene playbook translation, local-asset diff takeover with scale and grounding, camera/turntable and named-object export delivery.
+    best-for:
+      - Scene Playbooks
+      - Local Asset Takeover
+      - Delivery & Export
+    how-to-use: Describe the target scene or provide local asset paths plus composition/export goals; plans execute through the ops contract.
+    outputs: Numbered playbooks, takeover receipts, shot/turntable results, and verified export files.
+author-en: MiniMax Design
+author-cn: MiniMax Design
+source: official

@@ -1,0 +1,26 @@
+export const zhPromptSections = {
+  title: '视频提示词栏目与折叠', add: '添加栏目', remove: '删除', color: '改颜色', restore: '恢复', undo: '撤销',
+  addRoot: '添加大栏目', addChild: '为「{{title}}」添加子栏目', addUnder: '在「{{title}}」下添加子栏目',
+  placeholder: '输入栏目标题', confirmAdd: '添加', cancel: '取消', rename: '修改「{{title}}」',
+  collapse: '收起「{{title}}」', expand: '展开「{{title}}」', list: '栏目结构',
+  defaultExpanded: '默认展开', defaultCollapsed: '默认收起', defaultExpandedFor: '「{{title}}」默认展开',
+  setDefaultExpanded: '点击设为默认展开', setDefaultCollapsed: '点击设为默认收起',
+  nowDefaultExpanded: '「{{title}}」已设为默认展开', nowDefaultCollapsed: '「{{title}}」已设为默认收起',
+  customColor: '自选颜色', colorValue: '颜色 {{color}}', selected: '已选：{{title}}', unselected: '未选择栏目', empty: '暂无栏目',
+  saved: '更改自动保存', added: '已添加「{{title}}」', renamed: '已修改标题', colorChanged: '已修改颜色',
+  removed: '已删除「{{title}}」及 {{count}} 个子栏目，可撤销', restored: '已恢复默认栏目，可撤销', undone: '已撤销',
+  titleRequired: '请输入标题', duplicate: '这个栏目下已有相同的标题，请换个名字。',
+}
+export const enPromptSections = {
+  title: 'Video prompt sections & folding', add: 'Add section', remove: 'Delete', color: 'Color', restore: 'Restore', undo: 'Undo',
+  addRoot: 'Add main section', addChild: 'Add subsection to “{{title}}”', addUnder: 'Add a subsection under “{{title}}”',
+  placeholder: 'Enter section title', confirmAdd: 'Add', cancel: 'Cancel', rename: 'Rename “{{title}}”',
+  collapse: 'Collapse “{{title}}”', expand: 'Expand “{{title}}”', list: 'Section structure',
+  defaultExpanded: 'Start expanded', defaultCollapsed: 'Start collapsed', defaultExpandedFor: 'Expand “{{title}}” by default',
+  setDefaultExpanded: 'Click to start expanded', setDefaultCollapsed: 'Click to start collapsed',
+  nowDefaultExpanded: '“{{title}}” starts expanded', nowDefaultCollapsed: '“{{title}}” starts collapsed',
+  customColor: 'Custom color', colorValue: 'Color {{color}}', selected: 'Selected: {{title}}', unselected: 'No section selected', empty: 'No sections',
+  saved: 'Changes save automatically', added: 'Added “{{title}}”', renamed: 'Title updated', colorChanged: 'Color updated',
+  removed: 'Deleted “{{title}}” and {{count}} subsections. You can undo.', restored: 'Default sections restored. You can undo.', undone: 'Undone',
+  titleRequired: 'Enter a title', duplicate: 'A section with this name already exists under this parent. Choose another name.',
+}

@@ -1,0 +1,5 @@
+name: oxlyc-provider-activity
+version: 1.0.0
+description: Route local provider execution status to its owning Oxlyc BOT conversation.
+author: oxlyc
+kind: standalone

@@ -1,0 +1,3 @@
+.category-delete-button { display: grid; place-items: center; flex: 0 0 28px; width: 28px; height: 28px; border: 1px solid transparent; border-radius: 7px; background: transparent; color: var(--oxlyc-ink-40); cursor: pointer; transition: color .16s ease, background .16s ease; }
+.category-delete-button:hover, .category-delete-button:focus-visible { color: var(--workbench-danger); background: var(--oxlyc-ink-05); }
+.category-delete-button:focus-visible { outline: 2px solid var(--oxlyc-accent); outline-offset: -2px; }

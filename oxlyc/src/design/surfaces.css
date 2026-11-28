@@ -1,0 +1,59 @@
+/* Shared library/workspace surfaces. Reading and media surfaces stay solid. */
+.studio-surface {
+  color: var(--oxlyc-ink);
+  background-color: var(--oxlyc-bg);
+}
+
+.studio-grid {
+  background-color: var(--oxlyc-bg);
+  background-image: var(--oxlyc-grid-image);
+  background-size: var(--oxlyc-grid-size);
+  scrollbar-width: thin;
+  scrollbar-color: var(--oxlyc-ink-20) transparent;
+}
+
+.studio-toolbar,
+.studio-panel-header {
+  background-color: var(--oxlyc-bg);
+  border-bottom: 1px dashed var(--oxlyc-surface-border);
+}
+
+.studio-panel-header {
+  min-height: 48px;
+  padding-inline: 12px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.studio-card {
+  border: 1px solid var(--oxlyc-surface-border);
+  border-radius: var(--oxlyc-radius);
+  background-color: var(--oxlyc-paper);
+  box-shadow: var(--oxlyc-shadow-sm);
+  transition: border-color var(--oxlyc-transition-fast), box-shadow var(--oxlyc-transition-fast);
+}
+
+.studio-card:hover {
+  border-color: var(--oxlyc-accent);
+  box-shadow: var(--oxlyc-shadow-md);
+}
+
+.studio-card[aria-pressed='true'] {
+  border-color: var(--oxlyc-accent);
+}
+
+.studio-search {
+  min-width: 0;
+  border: 1px solid var(--oxlyc-surface-border);
+  border-radius: var(--oxlyc-radius);
+  background-color: var(--oxlyc-paper);
+}
+
+.studio-search:focus-within {
+  border-color: var(--oxlyc-accent);
+  box-shadow: 0 0 0 2px var(--oxlyc-focus-soft);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .studio-card, .studio-search { transition: none; }
+}

@@ -1,0 +1,4 @@
+interface:
+  display_name: "绯焰舞台人像"
+  short_description: "生成身份场景可信、非平视浅景深的古代东方女性电影感提示词"
+  default_prompt: "使用 $crimson-stage-editorial 为我生成一套可直接用于文生图的同风格提示词。"

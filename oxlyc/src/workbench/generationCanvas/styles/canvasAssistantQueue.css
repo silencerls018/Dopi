@@ -1,0 +1,13 @@
+.canvas-assistant__queue { position: relative; z-index: 3; flex-shrink: 0; min-width: 0; max-height: min(28%, 160px); overflow-y: auto; margin: 0 10px; padding: 4px 6px; border: 1px solid var(--workbench-border); border-radius: 6px; background: var(--oxlyc-studio-surface); box-shadow: var(--oxlyc-shadow-md); color: var(--workbench-ink); }
+.canvas-assistant__queue-row { display: grid; grid-template-columns: 13px minmax(0, 1fr) auto; align-items: center; column-gap: 6px; }
+.canvas-assistant__queue-row + .canvas-assistant__queue-row { border-top: 1px solid var(--workbench-border); padding-top: 3px; margin-top: 3px; }
+.canvas-assistant__queue-status { display: flex; grid-column: 1; grid-row: 1; color: var(--workbench-muted); }
+.canvas-assistant__queue-row[data-state="held"] .canvas-assistant__queue-status { color: var(--workbench-ink); }
+.canvas-assistant__queue-actions { display: flex; grid-column: 3; grid-row: 1; gap: 2px; }
+.canvas-assistant__queue button { display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; width: 24px; height: 24px; border: 0; border-radius: 4px; background: transparent; color: var(--workbench-muted); padding: 0; cursor: pointer; }
+.canvas-assistant__queue button:not(:disabled):hover { color: var(--workbench-ink); background: var(--oxlyc-accent-soft); }
+.canvas-assistant__queue button:disabled { opacity: .45; cursor: default; }
+.canvas-assistant__queue-text { grid-column: 2; grid-row: 1; min-width: 0; margin: 0; font-size: 11px; line-height: 1.5; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+.canvas-assistant__queue-editor { grid-column: 1 / -1; }
+.canvas-assistant__queue-editor textarea { width: 100%; box-sizing: border-box; min-height: 64px; max-height: 140px; resize: vertical; margin: 6px 0; padding: 6px; border: 1px solid var(--workbench-border); border-radius: 5px; background: var(--workbench-bg); color: var(--workbench-ink); font: inherit; font-size: 12px; }
+.canvas-assistant__queue-editor > div { display: flex; justify-content: flex-end; gap: 6px; }

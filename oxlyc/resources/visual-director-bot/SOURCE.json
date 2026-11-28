@@ -1,0 +1,836 @@
+{
+  "repository": "https://github.com/jijiutong/ai-visual-director",
+  "revision": "b47f664ca00c50539c5365109e9360f82170972d",
+  "license": "MIT",
+  "skills": [
+    "ai-visual-director"
+  ],
+  "files": [
+    {
+      "path": "skills/ai-visual-director/.gitignore",
+      "sha256": "17d72ccd86c8540df78074e92571dadc120e9263927e178c59bfae10b6a06374"
+    },
+    {
+      "path": "skills/ai-visual-director/LICENSE",
+      "sha256": "fc3ecc0d9c11c642af5d52ffdd2c3bfe5521e1f27ad27d01557db24e64874b91"
+    },
+    {
+      "path": "skills/ai-visual-director/README.md",
+      "sha256": "713c9cc3fb3d684a67147a9148374dde2c389cd0a2c57474d3d702919d6767fb"
+    },
+    {
+      "path": "skills/ai-visual-director/README.zh-CN.md",
+      "sha256": "a3b03fc11f6fb0ec8a6c045a8a57536aef0adb928e2cc9cbf8059a995fa25fe1"
+    },
+    {
+      "path": "skills/ai-visual-director/SKILL.md",
+      "sha256": "f4b7d4e6a252984444f835dd1557be9942b5a7f087d797d4fc3df3583c34815e",
+      "upstreamSha256": "357578896a1c58d9916daa3a23d57358257b70683632d97f2d8ed470bfa10bf4"
+    },
+    {
+      "path": "skills/ai-visual-director/api-config.template.env",
+      "sha256": "21459a98516e987b096aef0254a1f41384af7013c2267a0699270d9ab0f7f38d"
+    },
+    {
+      "path": "skills/ai-visual-director/demo/demo-script.md",
+      "sha256": "a5ba37a1fdb55268ecd0c70ad4140ea47cacd8d027b2ac1db790551c521aed9f"
+    },
+    {
+      "path": "skills/ai-visual-director/demo/zero-to-one-demo.md",
+      "sha256": "d02f4d50b115509842272e6a609c5f54249bf1045108adc4f8785cf4993cadf4"
+    },
+    {
+      "path": "skills/ai-visual-director/docs/README.md",
+      "sha256": "1428687f15b5b4e7bb0e2ef6806159ae57e61fb0f0c5ac7c20ff3744ead18e3c"
+    },
+    {
+      "path": "skills/ai-visual-director/docs/capabilities.md",
+      "sha256": "8562ddbfee7d95a8fb4096b7f621df8731d6bdf0b6ed0af5e20f8534fce7ffba"
+    },
+    {
+      "path": "skills/ai-visual-director/docs/commands.md",
+      "sha256": "45d87e4eecff4766c023691e3d1555052b4f962ffdc8c26baa62f0946ed4d907"
+    },
+    {
+      "path": "skills/ai-visual-director/docs/system-architecture.md",
+      "sha256": "4167f17dca8be645a87ab3e0c1be16c96c58b8b83c8018e3962f8b4083652af3"
+    },
+    {
+      "path": "skills/ai-visual-director/docs/usage.md",
+      "sha256": "1508c87ef011074de39683ea0ec483d595d7c0c1c6f1e1fbb3093299c65503ed"
+    },
+    {
+      "path": "skills/ai-visual-director/engines/README.md",
+      "sha256": "deccd35d78f28310ec64aa908c878d7987ca4933eafbeae23f2ace97ae8d2e66"
+    },
+    {
+      "path": "skills/ai-visual-director/engines/act-structure.md",
+      "sha256": "e30541b27645c61672480294cf2106b6130d4a7533c909f81c292e599e375a70"
+    },
+    {
+      "path": "skills/ai-visual-director/engines/aesthetic-director.md",
+      "sha256": "1ea93eff52e22e4da8cf1f64d9d5b1d75d598af819bc882c7c4f49cf2d87fe8f"
+    },
+    {
+      "path": "skills/ai-visual-director/engines/asset-plan.md",
+      "sha256": "234fb5b167273280080312ffeedbfc3ba068106f30141b6e45f430928e7d527f"
+    },
+    {
+      "path": "skills/ai-visual-director/engines/auto-repair.md",
+      "sha256": "ebc9261411a597bf19542d1474bc2429f6edac1e6dc5e01f7c1767fec314fd40"
+    },
+    {
+      "path": "skills/ai-visual-director/engines/batch-chapter.md",
+      "sha256": "78e9430e66ffdcc3e037ddd4700de553d5c73cbba39d6d4e27e65512e06874c0"
+    },
+    {
+      "path": "skills/ai-visual-director/engines/color-narrative.md",
+      "sha256": "bd3ffdd29b0f4c9b2584d2163693cafcc968f989e65034f286e1686a17381efd"
+    },
+    {
+      "path": "skills/ai-visual-director/engines/command-gate.md",
+      "sha256": "2dea2393c824e02718a2d6850312335df95fe110d8bc6cc2e6d1989d52abeaf2"
+    },
+    {
+      "path": "skills/ai-visual-director/engines/consistency-engine.md",
+      "sha256": "675a593ee8ce16c9b2f76b5395cb0c748aaff61ca12d38afed4049654f1471ec"
+    },
+    {
+      "path": "skills/ai-visual-director/engines/consistency-trigger.md",
+      "sha256": "aa518c61c0e5733e3a88925b49dcafe4c49863ea8331959fcc8dc39c8facb0d9"
+    },
+    {
+      "path": "skills/ai-visual-director/engines/dialogue-engine.md",
+      "sha256": "c135d9f6a30a37cc792b2f69f9e188f9ac0656a1a23fed28d447a5028ac6cc92"
+    },
+    {
+      "path": "skills/ai-visual-director/engines/emotion-curve.md",
+      "sha256": "ec0267d9d70296a912db731a2483a82fb776cc933012921d3f11236d16f7c400"
+    },
+    {
+      "path": "skills/ai-visual-director/engines/fusion.md",
+      "sha256": "dc7b1c76dabcf8d2f8efa78bdf331e0d1449fab079ed209cc51ee2423df26962"
+    },
+    {
+      "path": "skills/ai-visual-director/engines/incremental-update.md",
+      "sha256": "2df5acd40fa222aefe79b737c6348921df06031cd9889e9fc1d6c1ea565d9b6b"
+    },
+    {
+      "path": "skills/ai-visual-director/engines/knowledge-retrieval.md",
+      "sha256": "0a4747ba0e79ad220941c9505840eef8c2ef3a6962666c4e8123925e296b513a"
+    },
+    {
+      "path": "skills/ai-visual-director/engines/layout-styles.md",
+      "sha256": "f31c606a883191b5941f1c9c8fe0f6753cdff00144e437bf6428cccef4959c98"
+    },
+    {
+      "path": "skills/ai-visual-director/engines/mood-slider.md",
+      "sha256": "a8ea3699153158fe1418660f13b6ca34f2afcf2ef482358f7e56f67535431596"
+    },
+    {
+      "path": "skills/ai-visual-director/engines/motion-physics.md",
+      "sha256": "b0b3732185935921dfbe52f97289c0d9a8f1a0d7d22658a56592854eeec16759"
+    },
+    {
+      "path": "skills/ai-visual-director/engines/multi-version.md",
+      "sha256": "54a25c0dfba608faa4e89678001f18f96793ee7a47e327ca8d4cc5a7f31bd8a3"
+    },
+    {
+      "path": "skills/ai-visual-director/engines/pacing.md",
+      "sha256": "60633efecb865449c1c07354c4394e7c6eec9ba758e2e958ac43e9621dcb9b2d"
+    },
+    {
+      "path": "skills/ai-visual-director/engines/project-graph.md",
+      "sha256": "723445a66d374c4acd099fc94d370a97963ce700abd318fd78108d04ea7e3b24"
+    },
+    {
+      "path": "skills/ai-visual-director/engines/project-manager.md",
+      "sha256": "087e0dbe21f1260a41d3dc466bd4ae06af945603756359e33c378bf83a3fdb8c"
+    },
+    {
+      "path": "skills/ai-visual-director/engines/prompt-compression.md",
+      "sha256": "0214def85dba294bb914c59eb56b9ab9230c9fe34ca5222bc9c27b4b2fb59c5f"
+    },
+    {
+      "path": "skills/ai-visual-director/engines/prompt-declutter.md",
+      "sha256": "7a538e07579c2ac1de9158ddd0972b5539c53ddb09ee6a2e7ea1fde5976e94c4"
+    },
+    {
+      "path": "skills/ai-visual-director/engines/prompt-scorer.md",
+      "sha256": "f922deb632d99db1b14266341258e4fb98536fd65de66727a4e5cadfd1c8534c"
+    },
+    {
+      "path": "skills/ai-visual-director/engines/reference-anchor.md",
+      "sha256": "4c53da7df0006d0c6c4a06c88efd180660ff74b8992f4a75a275b1bd7bc104ab"
+    },
+    {
+      "path": "skills/ai-visual-director/engines/relationships.md",
+      "sha256": "b20c272cc8d5cbcf0bc38b47a29301d942edec8153ad3b21dd12d034ecd9b425"
+    },
+    {
+      "path": "skills/ai-visual-director/engines/render-package.md",
+      "sha256": "e3e165b4c6074afbe5c16e0aab7f5e1df1227f8b738bf8f70e4dd7896778693f"
+    },
+    {
+      "path": "skills/ai-visual-director/engines/series.md",
+      "sha256": "aa39f1307110b051a623150e72bd1052123035a80424b79b54f85964041a15a2"
+    },
+    {
+      "path": "skills/ai-visual-director/engines/shot-budget.md",
+      "sha256": "b307906cf66d480c3135069cf1365894f5c059be489982d7cc231a5e441204c1"
+    },
+    {
+      "path": "skills/ai-visual-director/engines/single-shot-edit.md",
+      "sha256": "b9db3aade807d9cbfda7a3a5225aa074e326f034d983d114daa533b120b471c6"
+    },
+    {
+      "path": "skills/ai-visual-director/engines/sound-engine.md",
+      "sha256": "d5e5d7fe6aae49838cdd7c4e3ef314d28a57ada18d9eddccfca4dd8ea5debab9"
+    },
+    {
+      "path": "skills/ai-visual-director/engines/state-commit.md",
+      "sha256": "c04e0ccd4665a1dab9ae8c9286af5b359d597139fe93fed53af87257e06e0150"
+    },
+    {
+      "path": "skills/ai-visual-director/engines/story-intake.md",
+      "sha256": "e45641c4fd0021020398ce5b8b82c415228a0175639e6896bc994935f85eec7c"
+    },
+    {
+      "path": "skills/ai-visual-director/engines/style-migration.md",
+      "sha256": "db7ba7cc0fcc34007c7245b1a015c7a2548b554924c60860a45f8138d07a2cb8"
+    },
+    {
+      "path": "skills/ai-visual-director/engines/styles.md",
+      "sha256": "cc837b9ce1f02e1d3ebcbda717179310d44eaf4e6c475834a13461ece1f4e9c8"
+    },
+    {
+      "path": "skills/ai-visual-director/engines/task-router.md",
+      "sha256": "84cf380a578e8c0a0f60a4f5a1ccb42790897dcc9c507021fb2e8029550693c9"
+    },
+    {
+      "path": "skills/ai-visual-director/engines/video-director.md",
+      "sha256": "71f6b49168db1e57fb966bb77f0ade13be0803f3ff0825db8ce6b79dec256d24"
+    },
+    {
+      "path": "skills/ai-visual-director/engines/video-prompt-assembly.md",
+      "sha256": "cac3243b9cbd1d71cc23f8c3568bac8dd0b11ec7ae60e2d5a1c9057ac1f13479"
+    },
+    {
+      "path": "skills/ai-visual-director/engines/visual-density-controller.md",
+      "sha256": "6c0f8462f4fd79eb231db581a559e3ca59e1ec84a4e2e6f6e1fc4254dd112075"
+    },
+    {
+      "path": "skills/ai-visual-director/examples/01-xuanhuan-yuye-gusi.md",
+      "sha256": "3cf01c34a5f0dbff1b14981193a57c7004664f3e0814788e6d06529a64e92a64"
+    },
+    {
+      "path": "skills/ai-visual-director/examples/02-urban-convenience-store.md",
+      "sha256": "6bb1b94e4485a0e16c3afebe703b5a5196b01ea9d964f8efd4f3a5bedcdfabf6"
+    },
+    {
+      "path": "skills/ai-visual-director/examples/03-scifi-spaceport-android.md",
+      "sha256": "ff2b53b99e17b60c4c7bd41feba6767bfa6bbb1d7864b5320db0edfa99ea8dfe"
+    },
+    {
+      "path": "skills/ai-visual-director/examples/04-cute-desktop-pet.md",
+      "sha256": "b8c5cbf984e71417f060f3fa11a199d0f020b29f7bf3276aba59e50a94736c6d"
+    },
+    {
+      "path": "skills/ai-visual-director/examples/capability-matrix.png",
+      "sha256": "be7a08fd05ba37bfa09aab13047f06e67c7f22c42d43f1629ee4ac39727f2c0c"
+    },
+    {
+      "path": "skills/ai-visual-director/examples/enemy-duel-board.png",
+      "sha256": "54162e99321f6b0bc55fb720b5d1eddc69939dc4893140050ac76ee75be16900"
+    },
+    {
+      "path": "skills/ai-visual-director/examples/full-pipeline.png",
+      "sha256": "6692e316fa7dd3aa5fa35008cd090ebc5d450badc08524d0d3a09d0913f814de"
+    },
+    {
+      "path": "skills/ai-visual-director/examples/fusion-style.png",
+      "sha256": "52828e0647c33e14a2ef4fb48a6cba47f8369e1627723259bccc0881af03b994"
+    },
+    {
+      "path": "skills/ai-visual-director/examples/multi-version-compare.png",
+      "sha256": "6aa644f549c84e49571da62596c2f36fee8c98c39478f1b825e9b949905b8ef9"
+    },
+    {
+      "path": "skills/ai-visual-director/examples/office-romance.png",
+      "sha256": "704c371f55cd5449123eeab3aeae77b9ab443d8e73f35714b60b144fb27f5e92"
+    },
+    {
+      "path": "skills/ai-visual-director/examples/rain-night-scene.png",
+      "sha256": "5239a2aa25325626d02851fa456392782067281a496ee24001088f8ab2b5dfba"
+    },
+    {
+      "path": "skills/ai-visual-director/examples/series/01-chapter2-continuation.md",
+      "sha256": "d93099a28badd479cb9af8c775ffec551035db2f4676ccf496713b55082429f6"
+    },
+    {
+      "path": "skills/ai-visual-director/examples/series/02-auto-continue-dark-master.md",
+      "sha256": "2bb190c58658511d96c293cff9f53eb975eb9b149f7ff6e1f7a1a46c40bfca93"
+    },
+    {
+      "path": "skills/ai-visual-director/examples/video/01-rainy-temple-action.md",
+      "sha256": "e5db173a8ca43ced1cbd50d6dec3c84ce64f926fa04a4b000e786e088de2b9d7"
+    },
+    {
+      "path": "skills/ai-visual-director/examples/video/02-convenience-store-mood.md",
+      "sha256": "0f668ddc9810bc9873759634fb5ca1dbb73e51df0b57394006be2afd45422ed3"
+    },
+    {
+      "path": "skills/ai-visual-director/examples/video/03-spaceport-countdown.md",
+      "sha256": "9470e0096fbeb1c113f22c745ae1466cb8b0241cd898eb93d197f16abde19495"
+    },
+    {
+      "path": "skills/ai-visual-director/examples/video/04-desk-pet-comedy.md",
+      "sha256": "b3f5ebea89a7bb4c4e368d3fd97e4fd0c7bb4c7fd19b566943f6ff2b0435f520"
+    },
+    {
+      "path": "skills/ai-visual-director/examples/wong-ghibli-fusion.png",
+      "sha256": "a77635b9e6e9c1fd3f2d977f76a97702d846b4b49e044ede93113258fe4e65ae"
+    },
+    {
+      "path": "skills/ai-visual-director/examples/图1.png",
+      "sha256": "5d382c209f4032acd606776b95ad32f47cc3f0789bd60be08dfd147c3c6c5f66"
+    },
+    {
+      "path": "skills/ai-visual-director/examples/图2.png",
+      "sha256": "b0f4cc1418152db9e2200f093291d9e109664f3f3438a6ef9c176272dad6b95b"
+    },
+    {
+      "path": "skills/ai-visual-director/examples/图3.png",
+      "sha256": "cdb47f05f7c9b267fddfccca7668ca8ff5edbbe1de1062a0c530e20e33541f8a"
+    },
+    {
+      "path": "skills/ai-visual-director/examples/图4.png",
+      "sha256": "808ec63607d57b0dd8f0ed5fedbcf79b8ed0ce952ee29857bcb10472f894f4d9"
+    },
+    {
+      "path": "skills/ai-visual-director/examples/图5.png",
+      "sha256": "3d0da8efbe4eb91d67b693af01b98103d8634390dabe8a2590cd01f278fe2695"
+    },
+    {
+      "path": "skills/ai-visual-director/imitation/README.md",
+      "sha256": "e48c01ef219d7fa11a2596403dee8b8b5bdb289793d4d35efa80bdefe6d28899"
+    },
+    {
+      "path": "skills/ai-visual-director/imitation/david-fincher.md",
+      "sha256": "51e5138c404ccb207d9a61e75ed4120c4805256981f0ba16474b3dec7bb85ca7"
+    },
+    {
+      "path": "skills/ai-visual-director/imitation/ghibli.md",
+      "sha256": "d22bbd9d71b3a97f5a18bb47cc31e1f903da83f62484b86b290bcbe5dbd9805f"
+    },
+    {
+      "path": "skills/ai-visual-director/imitation/king-hu.md",
+      "sha256": "94d2203d3c99c7afad2ecc6503bd689ca331e608cafda2647d3db9ec4e50f715"
+    },
+    {
+      "path": "skills/ai-visual-director/imitation/makoto-shinkai.md",
+      "sha256": "09cef29d57ff326daab96f180f89e91eb38b78a53537f3428987a93e55ae6693"
+    },
+    {
+      "path": "skills/ai-visual-director/imitation/nolan.md",
+      "sha256": "d88279ff3c785836d6309f56f1cb13d9ff5848310b1dd8f0de24d1cadbce92c6"
+    },
+    {
+      "path": "skills/ai-visual-director/imitation/park-chan-wook.md",
+      "sha256": "0e9e4d62fcef09d5671b028d8288289286a78d6e7015a649ef8221ef0bc18dfc"
+    },
+    {
+      "path": "skills/ai-visual-director/imitation/pixar.md",
+      "sha256": "fab34922142f049a48d1065f91aa3fd151c78103a4305a38489d1a3129b4994d"
+    },
+    {
+      "path": "skills/ai-visual-director/imitation/ridley-scott.md",
+      "sha256": "17b78b89f863c726110afe4a71d1d09185170ead1303b77a390de0ca23da585c"
+    },
+    {
+      "path": "skills/ai-visual-director/imitation/tim-burton.md",
+      "sha256": "72dced54b06ed3fcc2a5267729570e98f6679ca2008ef6c5f0384caa681482a0"
+    },
+    {
+      "path": "skills/ai-visual-director/imitation/tsui-hark.md",
+      "sha256": "2183bc081b5c709b5fa009c9148aaff0baf8860efadf1d704a6f4a7c91b2a70e"
+    },
+    {
+      "path": "skills/ai-visual-director/imitation/villeneuve.md",
+      "sha256": "5eb31f959644a453f80af53aa1afa2d4ac8d535970f7fe8dea90d04799d1a9d3"
+    },
+    {
+      "path": "skills/ai-visual-director/imitation/wes-anderson.md",
+      "sha256": "66633539327a5f24e438e860c4163fd2c923d1a60fb3750541d001c2a50b5805"
+    },
+    {
+      "path": "skills/ai-visual-director/imitation/wong-kar-wai.md",
+      "sha256": "cb350ecd691eb11e69324c4815035e8c78411178c2636813ea459054f5b01eee"
+    },
+    {
+      "path": "skills/ai-visual-director/imitation/zack-snyder.md",
+      "sha256": "46d69f73040eac716f5b6dd7a1a6340dbb148928c56ab3805d026b1c91b7a4d6"
+    },
+    {
+      "path": "skills/ai-visual-director/imitation/zhang-yimou.md",
+      "sha256": "f1024cc6fac547be92efc4fde569f392d9b88ca545c6d2a54d3325979cbe9845"
+    },
+    {
+      "path": "skills/ai-visual-director/install.sh",
+      "sha256": "e3cbc284e736814291199e5593909cf1790220c2f4e01e62a553d788dd5efff1"
+    },
+    {
+      "path": "skills/ai-visual-director/knowledge/README.md",
+      "sha256": "5c4f49358d60803e39ec71ebd9701388607da3ebbe0b81a1239b52eb2575e182"
+    },
+    {
+      "path": "skills/ai-visual-director/knowledge/animals.md",
+      "sha256": "f64e8f91a0ba9fe7279a6322ad2b99472e33c4f6f965403dfd7c12f2be5894de"
+    },
+    {
+      "path": "skills/ai-visual-director/knowledge/audio-reference.md",
+      "sha256": "249bae447046fa3984a003c646eee2b2ab370d19988809772f66acbb3df9d596"
+    },
+    {
+      "path": "skills/ai-visual-director/knowledge/body-language.md",
+      "sha256": "d6aacc8a5340b407f47261090891fa76fd40d92699b58605e1e9c590efee02d1"
+    },
+    {
+      "path": "skills/ai-visual-director/knowledge/camera.md",
+      "sha256": "9ca9ca900c3ebf2f8ab69a60da2bed6922219de3752c0de099f09e7f0f22abde"
+    },
+    {
+      "path": "skills/ai-visual-director/knowledge/character-dna.md",
+      "sha256": "895e775144a77342b02d6de7b0270e83de60a1ba0f8d7ce5ec1a90c0e8bf1fde"
+    },
+    {
+      "path": "skills/ai-visual-director/knowledge/color-grading.md",
+      "sha256": "131f795ac864161760ccbd878b9fb0f2995c8632f1f3fa8600abdc19393321da"
+    },
+    {
+      "path": "skills/ai-visual-director/knowledge/color-narratives.md",
+      "sha256": "4b18bd508b75071b710ff6a84c0e9ca7425ee8d18f40cf0edfda8b1e09a395d6"
+    },
+    {
+      "path": "skills/ai-visual-director/knowledge/composition.md",
+      "sha256": "0d322c1bf7b64e8631b29fd1704dbf5d542208c4a3ee923d54bde06f8308fd04"
+    },
+    {
+      "path": "skills/ai-visual-director/knowledge/costume-design.md",
+      "sha256": "2a02261790005fdefef880cfa6804e8528eb03ce603845097668a185830539b9"
+    },
+    {
+      "path": "skills/ai-visual-director/knowledge/creatures.md",
+      "sha256": "5aadb382e1ee0ac238e4b74b7cd4455902cbb6235b3582157fe18cd520b71334"
+    },
+    {
+      "path": "skills/ai-visual-director/knowledge/dialogue-rhythm.md",
+      "sha256": "035337254e13bbc266e7464cce0ffc0557f12b541c4665914de9401328fd308f"
+    },
+    {
+      "path": "skills/ai-visual-director/knowledge/directing-performance.md",
+      "sha256": "c22ad5e55df8252cb3a9ed0f5e60416be66252015cee5de46e25419a5053abac"
+    },
+    {
+      "path": "skills/ai-visual-director/knowledge/editing-theory.md",
+      "sha256": "5a545ab471681877f18eb9e61fc866502ac527269cac8543cf465389bdec61e3"
+    },
+    {
+      "path": "skills/ai-visual-director/knowledge/emotion-curves.md",
+      "sha256": "69ed07dc7fa143f0572954a56c1c2167b6e2b1f7595efcee9bdee134c61ef05b"
+    },
+    {
+      "path": "skills/ai-visual-director/knowledge/environments.md",
+      "sha256": "c10693d399bce8a40ffb7a8bf9744d11083561f7c14985bcd90eea40969e1ac6"
+    },
+    {
+      "path": "skills/ai-visual-director/knowledge/historical-eras.md",
+      "sha256": "c5146858e7958d5cc5690cbc9b496e67d96c10697ebee23ff39391018ac5e2ea"
+    },
+    {
+      "path": "skills/ai-visual-director/knowledge/layout-styles.md",
+      "sha256": "541558cc6da2a1f0e170fe4b7540ab16cd85a033ce074842624ec412f867e211"
+    },
+    {
+      "path": "skills/ai-visual-director/knowledge/lighting.md",
+      "sha256": "c0078fdd97bea2f12e3c3aa932b677b035ac5a2401f828246c297ae36cdd351a"
+    },
+    {
+      "path": "skills/ai-visual-director/knowledge/materials.md",
+      "sha256": "bd26116aad44c79cdc310ea49e9f7a9b9eb5a0fa6a0d1a7180e486c358772bb0"
+    },
+    {
+      "path": "skills/ai-visual-director/knowledge/micro-expressions.md",
+      "sha256": "cd731d043623a42c29a7a3adb732ee1c6aaff2c7f0026760559f57a4fee76387"
+    },
+    {
+      "path": "skills/ai-visual-director/knowledge/mood-sliders.md",
+      "sha256": "4151ca017a9517bc559e82fb6712562d39fa3345ac4f7e3c491b55f92f21e5a4"
+    },
+    {
+      "path": "skills/ai-visual-director/knowledge/narrative-structures.md",
+      "sha256": "89b035f59af60b9366428800f5a6a8c4d1c240cbf3db025fca5561369d8e19c3"
+    },
+    {
+      "path": "skills/ai-visual-director/knowledge/pacing-types.md",
+      "sha256": "f6c84c78ffa7f43952a7bbc08dc045bc6279e1e80de7976aedb23ffc69504a28"
+    },
+    {
+      "path": "skills/ai-visual-director/knowledge/props.md",
+      "sha256": "20dc41d35d58f6cd96b2de84bc5b2c1cee1825d73253e9fe4586139bff65b6c4"
+    },
+    {
+      "path": "skills/ai-visual-director/knowledge/relationships.md",
+      "sha256": "18d6bc5e81b6727d87d00daac3ec94be213245aabe6014b3aca3cf148082b8d2"
+    },
+    {
+      "path": "skills/ai-visual-director/knowledge/sound-design.md",
+      "sha256": "c677babd3a4b0ce98df289e06e9977e41fb6423e817327858cf0c9a169d1fc5f"
+    },
+    {
+      "path": "skills/ai-visual-director/knowledge/transitions.md",
+      "sha256": "1c9e4183e216e0e12731626fef40c20078fd858204e30a0f5e3c3018a5c2e4c5"
+    },
+    {
+      "path": "skills/ai-visual-director/knowledge/vfx-design.md",
+      "sha256": "9217b4e52771e2064586aef10df209d33025c01de1ecd0cdb7375bf526f83133"
+    },
+    {
+      "path": "skills/ai-visual-director/knowledge/visual-styles.md",
+      "sha256": "59568967a9b9918ab0a8fd9cc7a78d7ba6cca1677b76638060b471ffcef9fd1b"
+    },
+    {
+      "path": "skills/ai-visual-director/knowledge/visual-subtext.md",
+      "sha256": "02ffc6a906ebadbc04de72c33899f599a7c8fd6ec43b05eff898c9f97a61b26d"
+    },
+    {
+      "path": "skills/ai-visual-director/knowledge/weather.md",
+      "sha256": "5b3315bc485e4fd2350b3ab5ae768792c4e23bedf1ca7edbf7d902b10e646645"
+    },
+    {
+      "path": "skills/ai-visual-director/package.json",
+      "sha256": "4c03cfa356f3c53e471d3e4793abdf48b31a1089853fa330cb6d71285afed708"
+    },
+    {
+      "path": "skills/ai-visual-director/platforms/README.md",
+      "sha256": "1b1e92ba61e06fca514261a1f651f1112e9432f9e94511ba4133707cb109c2f2"
+    },
+    {
+      "path": "skills/ai-visual-director/platforms/api-integration.md",
+      "sha256": "823c69350fcd351686b7a01055a5053f73bd36305d282f4157f91102839381db"
+    },
+    {
+      "path": "skills/ai-visual-director/platforms/platform-advanced.md",
+      "sha256": "c49ff652e8831d4cb98f2001de439245a7c460987704fed74f26292623f276f4"
+    },
+    {
+      "path": "skills/ai-visual-director/platforms/platform.md",
+      "sha256": "e40b467f2cb69826ffab94a4955e4b8251b16f07dd7741e60cd77900c954f1e9"
+    },
+    {
+      "path": "skills/ai-visual-director/platforms/video-api-integration.md",
+      "sha256": "b43a605e8dc2e3ade7574a45c0b5d705823ceebd369d48ef1ef828018aa7f009"
+    },
+    {
+      "path": "skills/ai-visual-director/platforms/video-prompt.md",
+      "sha256": "7b131b1c291bc5bcbee0b56772ab742db06d1abb512ff75afd540811511b65b8"
+    },
+    {
+      "path": "skills/ai-visual-director/projects/.template/project.md",
+      "sha256": "2ae45763ab5e1e64936709e67b6a5337e4eb87bb7238d7100880380b2972178f"
+    },
+    {
+      "path": "skills/ai-visual-director/projects/README.md",
+      "sha256": "9420d788c208d5c98eefdd9aa701cafeed7d6bc682d9970ead316a1a0141c6be"
+    },
+    {
+      "path": "skills/ai-visual-director/rules/asset-minimums.md",
+      "sha256": "378a97cb1afa571e54698d435235746790e885dfb2e0c2c7dfa110eaaf208a6c"
+    },
+    {
+      "path": "skills/ai-visual-director/rules/asset-qc.md",
+      "sha256": "76cbfab162772f1c7d1ded69ead47a7c28b3b7540ff401bc3bde5ad4c49001bb"
+    },
+    {
+      "path": "skills/ai-visual-director/rules/character-consistency.md",
+      "sha256": "22f9e7dfb5526bb4622db9ac95b14ae569a870b695b6f5b8d972ae0250402475"
+    },
+    {
+      "path": "skills/ai-visual-director/rules/continuity-check.md",
+      "sha256": "e85ed56b16398d86cf0fa9b69e43252c9e4ea5fdb720bf8b0140b62f24ea492c"
+    },
+    {
+      "path": "skills/ai-visual-director/rules/cultural-accuracy.md",
+      "sha256": "153d93b98bdd903b9de5b5e84721b8ade6cf328d6ec9cb59a9baec5545a1185f"
+    },
+    {
+      "path": "skills/ai-visual-director/rules/failure-routing.md",
+      "sha256": "290c82edd8ca6a0864de65fd80a1865965f9e7e1960a698ab0c301fdbaac49c1"
+    },
+    {
+      "path": "skills/ai-visual-director/rules/final-video-qc.md",
+      "sha256": "b476bc5f29482faed192dde770de6709e5a28cce562a8ead267f783f495fa56f"
+    },
+    {
+      "path": "skills/ai-visual-director/rules/format-contract.md",
+      "sha256": "391e9a936e60c5c1c26c87ef6ba5ffc0d7b840606bb36efe03b7311c937aa79a"
+    },
+    {
+      "path": "skills/ai-visual-director/rules/negative-prompt.md",
+      "sha256": "6d8199bf2c381237bcd6628f5a30d9a786cc2d9ead8026d901b77e490a3d8f44"
+    },
+    {
+      "path": "skills/ai-visual-director/rules/numbering.md",
+      "sha256": "651b92f641646eaf0a5dbdad4ca1f0c2e7a9bb7b7d565c566b07c85d226b1101"
+    },
+    {
+      "path": "skills/ai-visual-director/rules/one-click-defaults.md",
+      "sha256": "3efdbd232626928309a1170a75989a0b7c9634d60d4eb5b00014d11397273472"
+    },
+    {
+      "path": "skills/ai-visual-director/rules/portrait-quality.md",
+      "sha256": "8e6a6671f0b60c58c1cf8e3b3cbdc67862b3bf592c1002d58c25702e52ef2a4f"
+    },
+    {
+      "path": "skills/ai-visual-director/rules/prompt-qc.md",
+      "sha256": "348f41ab449dfce39e78d7dad531f7b929350ea52b7c4e4c03686c5459691567"
+    },
+    {
+      "path": "skills/ai-visual-director/rules/qc.md",
+      "sha256": "1ed9dc3873ee7ec8ae0d3df97c6103aa15fd3747bf79fcea99bdd45fbb8fed1c"
+    },
+    {
+      "path": "skills/ai-visual-director/rules/quality.md",
+      "sha256": "6bebe283f636378f39e68a90af2a85d5adebb28d0c5807f29d739d324abb2804"
+    },
+    {
+      "path": "skills/ai-visual-director/rules/scene-consistency.md",
+      "sha256": "8664d41f2d0e0b6d6be40a436a5d63273678ef8d67db27902f6771bc77b8b0f2"
+    },
+    {
+      "path": "skills/ai-visual-director/rules/skill-patches.md",
+      "sha256": "55635ae8c2f51515bff458f011cb8f85b5a23fa6ab02de798b92ad123896b739"
+    },
+    {
+      "path": "skills/ai-visual-director/rules/version-control.md",
+      "sha256": "4d53633ae558e0f03ddb7c10afa6e7ffc1ed171c8a93241a8f92017b5e03f0d2"
+    },
+    {
+      "path": "skills/ai-visual-director/rules/video-reference-assets.md",
+      "sha256": "d2ce12b098f687303042675a08cde2a57bb5e3de876c1946077ec5d1e829166f"
+    },
+    {
+      "path": "skills/ai-visual-director/rules/visual-cleanliness.md",
+      "sha256": "3c7a7900b4a0f81185cbcff6fb10ed589d8b6cbbb6efde59f781957dceba0a8c"
+    },
+    {
+      "path": "skills/ai-visual-director/scripts/install.mjs",
+      "sha256": "eb760fbd9f39cc8fa08fd477b3d50a9f97402484934d5220038efe3ee86e0faa"
+    },
+    {
+      "path": "skills/ai-visual-director/scripts/smoke-create-project.mjs",
+      "sha256": "b716dc0935b9cc2e34dab2df8b4bd6cd0e3796947855b0e58f947cd7b8c3753b"
+    },
+    {
+      "path": "skills/ai-visual-director/scripts/smoke-incremental-update.mjs",
+      "sha256": "f5f6869900c6238c22d6a28dc76d7d736ad7806af691c7878e8075c4ab77e7ed"
+    },
+    {
+      "path": "skills/ai-visual-director/scripts/smoke-obsidian-novel.mjs",
+      "sha256": "e8aafda71b96f3f3434e6891ff215511855a9c1d6b261be8c01c90447381487c"
+    },
+    {
+      "path": "skills/ai-visual-director/sources/README.md",
+      "sha256": "7735d89693ec7b08dbbbea57072d7c82bc5378e62b8baeb1b411b4393106a188"
+    },
+    {
+      "path": "skills/ai-visual-director/sources/frontmatter-parser.md",
+      "sha256": "e3cd3a9f98c580eff08c2dc4b2b424068e09ab74a3f92a90bbfa51486a95dd12"
+    },
+    {
+      "path": "skills/ai-visual-director/sources/obsidian-ingest.md",
+      "sha256": "3e662c45eee9639bdd0b5c7c66c96b3b4d3142f44ec6a7b314a4c7ae81de3494"
+    },
+    {
+      "path": "skills/ai-visual-director/sources/paste-input.md",
+      "sha256": "6827dff8e877c4478e5b37c5e2d70de56b718faf19b76aaade64ce8f88bba334"
+    },
+    {
+      "path": "skills/ai-visual-director/state/README.md",
+      "sha256": "e008a9cf1cfeb4c47dca709545544d031f926f5aeb3d7c6131cb125d1ba05957"
+    },
+    {
+      "path": "skills/ai-visual-director/state/asset-map.md",
+      "sha256": "3132cd95e2b97f1095bc6449233130778b76430f3508adee79d3091338d3ad8f"
+    },
+    {
+      "path": "skills/ai-visual-director/state/command-context.md",
+      "sha256": "a9d44ca562c303f2f6668b300a1613217dc40f86526aa806f12a85bd79dcdf3d"
+    },
+    {
+      "path": "skills/ai-visual-director/state/continuity-snapshot.md",
+      "sha256": "b7daf39bb613ab68934b089c3e8450447daac9d2f2a9e679ee2683abf6e64a6e"
+    },
+    {
+      "path": "skills/ai-visual-director/state/continuity-state.md",
+      "sha256": "f273823a6812761cc4ff4af5080c27894087c7c5f06f1f73c3007f5ed40b56b5"
+    },
+    {
+      "path": "skills/ai-visual-director/state/dialogue-map.md",
+      "sha256": "66686cac6cf53f5901fd6d7a7fb61a2f68575cbffc2da6c594f2e07777a63752"
+    },
+    {
+      "path": "skills/ai-visual-director/state/format-contract-state.md",
+      "sha256": "940663afb75c4f8199fdc572cde7b69069af5e61d81196313e2dc6a10e995b8f"
+    },
+    {
+      "path": "skills/ai-visual-director/state/lock-state.md",
+      "sha256": "7507c23777064245eef65bd58f0c2d1c0926444bb97265ffdff500cadac58589"
+    },
+    {
+      "path": "skills/ai-visual-director/state/platform-config.md",
+      "sha256": "a0c1db1d8f381c7b2a0a44ca6d32c1b5563486f176a8629a689520dc608efe07"
+    },
+    {
+      "path": "skills/ai-visual-director/state/project-graph.md",
+      "sha256": "01da7e0dbde88306438eb8152802d78d3c66f09a192e7cdc5610a0472a9c24e5"
+    },
+    {
+      "path": "skills/ai-visual-director/state/project-state.schema.json",
+      "sha256": "38f2abb41f1155c23656d5f35b48299aad20cb37577d7491746a5b95962868eb"
+    },
+    {
+      "path": "skills/ai-visual-director/state/prompt-contract.md",
+      "sha256": "8f3750020ff95125620059068c5882ec7dfaf33c79abf6af9e8807117b6ac8b2"
+    },
+    {
+      "path": "skills/ai-visual-director/state/shot-state.md",
+      "sha256": "20a9b3257c9e7dd11cf1633f480f341d2dd0ba44e29ad9dc9f6e516c0f06374c"
+    },
+    {
+      "path": "skills/ai-visual-director/state/sound-map.md",
+      "sha256": "f34d6bf1e15bec693bb8b68a3088eea118ba1e621532b7388d0dfdbe5fe0c6bd"
+    },
+    {
+      "path": "skills/ai-visual-director/state/state-commit-log.md",
+      "sha256": "dcac2484c98c8a01052786e79ee3dd91a6ba7599ec06b0b1111c03395e22b771"
+    },
+    {
+      "path": "skills/ai-visual-director/state/variable-registry.md",
+      "sha256": "2b49b5c17aa2472e2c0f44c71920a5c39546450c2ae4c627c8cc266acc0aff06"
+    },
+    {
+      "path": "skills/ai-visual-director/state/visual-control-state.md",
+      "sha256": "d7e227f1c24edc3b59453b6c19dc735a7b75590fe039d0bf65db6eaabac80ca2"
+    },
+    {
+      "path": "skills/ai-visual-director/sub-skills/README.md",
+      "sha256": "af6f8c56a52788d07742231bfb840883bb3b55c973c1eb42bf4669b517d86bbe"
+    },
+    {
+      "path": "skills/ai-visual-director/sub-skills/character/SKILL.md",
+      "sha256": "1f9b4f47b48a1f5a44e5e3dafb221e74f4aaba1dff7674ebbe739bf89611798f"
+    },
+    {
+      "path": "skills/ai-visual-director/sub-skills/create/SKILL.md",
+      "sha256": "91900b31b207567b6f85aacc1416db994d45db733968aac01cdff37ea55e94b2"
+    },
+    {
+      "path": "skills/ai-visual-director/sub-skills/poster/SKILL.md",
+      "sha256": "a202266550e6d8bdbb48b8daee2a758f8e93e8978b70d146ce6bad28a64be68a"
+    },
+    {
+      "path": "skills/ai-visual-director/sub-skills/scene/SKILL.md",
+      "sha256": "159b0549c0371217d87c4c1c4ca1b9d60635689f9c3cb38df5038ccc7f9d2071"
+    },
+    {
+      "path": "skills/ai-visual-director/sub-skills/source/SKILL.md",
+      "sha256": "b828b0cd18af1566682889b855ade76e87b9f2606a89af7e6b459c93211cf0f0"
+    },
+    {
+      "path": "skills/ai-visual-director/sub-skills/storyboard/SKILL.md",
+      "sha256": "631910f16218cf741354fad23bb35437ec003210ac4610db417f8e05a7a0dd7b"
+    },
+    {
+      "path": "skills/ai-visual-director/sub-skills/style/SKILL.md",
+      "sha256": "10fcf5d2e07eba2881804c9c6e779c9663e17b8d7cdf041d0e720d43f52d63a7"
+    },
+    {
+      "path": "skills/ai-visual-director/sub-skills/video/SKILL.md",
+      "sha256": "cac46ab1adb30fe3979546c3165e364b258f814759bbf634dd8ff0e032c7af90"
+    },
+    {
+      "path": "skills/ai-visual-director/templates/README.md",
+      "sha256": "f467d10c9328b8a94c396512c0f229857d8c1376be926f3d1e4a39610f2471d3"
+    },
+    {
+      "path": "skills/ai-visual-director/templates/character-sheet.md",
+      "sha256": "2d69c0e68f3c29cdae7ed5246ec79fae0694f1cff1d28ad78f35e250bdbd6b76"
+    },
+    {
+      "path": "skills/ai-visual-director/templates/dialogue-script.md",
+      "sha256": "c90a5b3abc0cf096395228abe8e089c9a3f775fe0ca5b1dbd3bc51336ee68768"
+    },
+    {
+      "path": "skills/ai-visual-director/templates/full-board.md",
+      "sha256": "533f6b6f275f9ac802d8bb4bc276ac7689d2c5daa6c5f2fedddc116ab6c364d0"
+    },
+    {
+      "path": "skills/ai-visual-director/templates/manga-page.md",
+      "sha256": "8b0d80d788cfc7f10eefcb1a9b8469423b941596f06cb6245b5b571d2fba1740"
+    },
+    {
+      "path": "skills/ai-visual-director/templates/mood-board.md",
+      "sha256": "40d08b82fb86cdd212680feb4dac160292745cf1c9226212fcd26e69fd5e88df"
+    },
+    {
+      "path": "skills/ai-visual-director/templates/poster.md",
+      "sha256": "3627625b004ae0a66e3563e47022831f7207ec62b5ee2595bfcd82a973ca373f"
+    },
+    {
+      "path": "skills/ai-visual-director/templates/quick-board.md",
+      "sha256": "94b3a6483aed82a9e0941107c3c51155df8c8dd92aa7e2781ee90530f0ca00f2"
+    },
+    {
+      "path": "skills/ai-visual-director/templates/scene-card.md",
+      "sha256": "c85801c32698473aa2dee59621635e3e30486ac515c44d2d94da62c5f9dfe6c6"
+    },
+    {
+      "path": "skills/ai-visual-director/templates/sound-design-sheet.md",
+      "sha256": "33d6ab7960ec6b458f3117f50789c6fda9df750e38591d888a160b4d7600507e"
+    },
+    {
+      "path": "skills/ai-visual-director/templates/steps.md",
+      "sha256": "6fbf25788b08751eaf43f84c2442792ffe3e97c6cb083731e0829f0c8c09e25f"
+    },
+    {
+      "path": "skills/ai-visual-director/tests/README.md",
+      "sha256": "b5fe69037562a5ec0aa40eb283f778bdebc111a9f0b4e795de1556c4b75904cd"
+    },
+    {
+      "path": "skills/ai-visual-director/tests/e2e/incremental-update.test.mjs",
+      "sha256": "8757a3dbaeb09771ff3b94869452b1fd40680f5d5cf4a5f1c81c5ca66e2cb285"
+    },
+    {
+      "path": "skills/ai-visual-director/tests/e2e/obsidian-novel-package.test.mjs",
+      "sha256": "2582c1444ad5369db3742284840aea701a43cd6ebba84ff197292ccd90b0d32b"
+    },
+    {
+      "path": "skills/ai-visual-director/tests/e2e/smoke-project-package.test.mjs",
+      "sha256": "4b3180b0ff9c298a4cd234bbd6cdf4baf0990e78e4f2bbfdbbe7d3f303a09d10"
+    },
+    {
+      "path": "skills/ai-visual-director/tests/integration/story-to-video-flow.test.mjs",
+      "sha256": "3f78a62e863fdbcd1618ac47d785dcc3171d22c2bb1b3332e1c83464b5892de6"
+    },
+    {
+      "path": "skills/ai-visual-director/tests/unit/architecture.test.mjs",
+      "sha256": "669ca39fd879900777ffb022cd09d4a4789893785a7b8ee12d1f18fd51fefcbe"
+    },
+    {
+      "path": "skills/ai-visual-director/references/oxlyc-host.md",
+      "sha256": "d1969629e6f2c6900bdd99ce213ae0178994493d397c6c2314a8d821dbca9fd0"
+    }
+  ],
+  "oxlycAdaptation": "Persona workflows moved to the existing skill entry and references/oxlyc-host.md; upstream workflow retained."
+}

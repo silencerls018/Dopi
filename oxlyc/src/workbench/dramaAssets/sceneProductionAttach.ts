@@ -1,0 +1,38 @@
+import { applyMagicReferences } from '../generationCanvas/nodes/applyMagicReferences'
+import { useGenerationCanvasStore } from '../generationCanvas/store/generationCanvasStore'
+import { switchProjectCanvas, useProjectCanvasStore } from '../project/projectCanvasStore'
+import { linkKnownCanvases } from './SceneCanvasLink'
+import { makeShotDirectory, orderedSceneProductionNodes, sceneShotReferences, sceneShotVersionAlternatives } from './sceneProductionShotModel'
+import type { LibraryDocument } from './librarySession'
+
+export type ShotAttachment = { projectId: string; sceneId: string; canvasId: string; nodeId: string; candidateKey: string; intentKey?: string; replaceUrl?: string }
+
+export function attachSceneShotVersion(request: ShotAttachment, doc: LibraryDocument) {
+  const { projectId, sceneId, canvasId, nodeId, candidateKey, intentKey } = request
+  const project = useProjectCanvasStore.getState()
+  if (project.projectId !== projectId || linkKnownCanvases(doc.library.scenes, project.canvases, doc.sceneCanvases)[sceneId] !== canvasId)
+    throw new Error('项目或场次关联已变化，请重新选择镜头。')
+  const canvas = project.canvases.find(item => item.id === canvasId)
+  const graph = useGenerationCanvasStore.getState()
+  if (!canvas || !graph.isReady) throw new Error('场次画布尚未就绪。')
+  const active = project.activeCanvasId === canvasId
+  const source = active ? graph : canvas.snapshot
+  const node = orderedSceneProductionNodes(source.nodes).find(item => item.id === nodeId)
+  if (!node || node.locked || ['queued', 'running', 'recoverable'].includes(node.status || ''))
+    throw new Error('镜头已锁定、移除或任务尚未结束。')
+  const canvases = active ? project.canvases : project.canvases.map(entry => entry.id === project.activeCanvasId
+    ? { ...entry, snapshot: graph.readDocumentSnapshot() } : entry)
+  const directory = makeShotDirectory(doc, projectId)
+  const model = sceneShotReferences(node, source.nodes, source.edges, canvas, canvases, sceneId, directory)
+  const intent = intentKey ? model.intents.find(item => item.key === intentKey) :
+    request.replaceUrl ? model.intents.find(item => item.url === request.replaceUrl) : undefined
+  if (intentKey && !intent) throw new Error('镜头引用已变化，请重新选择版本。')
+  const choices = request.replaceUrl ? sceneShotVersionAlternatives(model, directory.cards, request.replaceUrl) : intent?.candidates ?? model.candidates
+  const candidate = choices.find(item => item.key === candidateKey)
+  if (!candidate) throw new Error('素材版本已变化，请重新选择。')
+  if (!active && !switchProjectCanvas(canvasId)) throw new Error('无法进入关联画布。')
+  const result = applyMagicReferences(nodeId, [{ ...(intent || { key: candidate.key, name: candidate.title, structured: false, occurrences: [] }),
+    ...(request.replaceUrl && { url: request.replaceUrl }), candidates: [candidate] }])
+  if (!result.connected && !result.already) throw new Error('当前模型的参考槽不支持这个素材或已满，请进入镜头调整。')
+  return result.connected ? '参考已接入，可在场次画布撤销。' : '这个版本已接入镜头。'
+}

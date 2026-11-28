@@ -1,0 +1,100 @@
+import { CANVAS_ASSISTANT_ID } from '../../../electron/shared/canvasAssistant'
+import type { CanvasAssistantAttachment } from '../../../electron/shared/canvasAttachments'
+import { assistantSessionKey } from '../ai/assistantRoles'
+import { runWorkbenchAgent } from '../ai/workbenchAgentRunner'
+import type { CanvasAssistantPreferences } from '../generationCanvas/agent/canvasAssistantPreferences'
+import { sendNativeCanvasMessage } from '../generationCanvas/agent/nativeCanvasClient'
+import { canvasExecutionChoice, type DramaExecutionSelection } from './dramaExecutionSelection'
+import { NATIVE_CANVAS_AGENT_NAMES } from '../../../electron/shared/nativeCanvas'
+
+export async function requestSkillWorkDraft(input: {
+  projectId: string
+  canvasId: string
+  skillId: string
+  writingSkillName?: string
+  boundSkill?: import('../../../electron/shared/dramaSkill').BoundWritingSkill
+  prompt: string
+  attachments?: CanvasAssistantAttachment[]
+  preferences: CanvasAssistantPreferences
+  execution?: Exclude<DramaExecutionSelection, {kind: 'api'}>
+  draftToken?: string
+  sceneReview?: boolean
+  threadId?: string
+  signal: AbortSignal
+  onStatus: (text: string) => void
+  onReplyProgress?: (characters: number) => void
+}) {
+  const { projectId, canvasId, skillId, signal, preferences, onStatus } = input
+  signal.throwIfAborted()
+  const threadId = input.threadId ?? 'drama-draft-' + crypto.randomUUID()
+  const choice = input.execution ?? canvasExecutionChoice(preferences)
+  const writer = choice.kind === 'native' ? NATIVE_CANVAS_AGENT_NAMES[choice.agent] : 'Hermes'
+  let lastReport = -Infinity
+  const onContent = (delta: string, text: string) => {
+    const now = performance.now()
+    if (!delta || signal.aborted || now - lastReport < 1000) return
+    lastReport = now
+    if (input.onReplyProgress) input.onReplyProgress(text.length)
+    else onStatus(`正在接收 ${writer} 回复（已收到 ${text.length} 个字符）`)
+  }
+  const hostReadsDraft = !!input.draftToken && !!input.boundSkill && choice.kind === 'hermes'
+  const message = input.sceneReview || input.writingSkillName || hostReadsDraft ? input.prompt
+    : '请将本段完整工作稿 JSON 直接放在最终回复正文中。source_check 的每条 quote 都从本段原文逐字复制。全剧资产库会读取回复并校核、保存和渲染预览。\n' + input.prompt
+  let stop: (() => void) | undefined
+  const onCancelReady = (cancel: () => void) => {
+    stop = cancel
+    if (signal.aborted) cancel()
+  }
+  const abort = () => stop?.()
+  signal.addEventListener('abort', abort, { once: true })
+  try {
+    if (choice.kind === 'native') {
+      const { agent, model = '' } = choice
+      const result = await sendNativeCanvasMessage({
+        projectId,
+        canvasId,
+        threadId,
+        draftToken: input.draftToken,
+        message,
+        agent,
+        model,
+        skillIds: input.boundSkill
+          ? input.draftToken ? [skillId, input.boundSkill.id] : [input.boundSkill.id]
+          : input.writingSkillName ? [] : [skillId],
+        attachments: input.attachments,
+        reasoningEffort: choice.reasoningEffort,
+        contextWindow: choice.contextWindow,
+        onContent,
+        onStatus,
+        onCancelReady,
+      })
+      signal.throwIfAborted()
+      return result.text
+    }
+    if (choice.kind !== 'hermes') throw new Error('请选择拆解智能体')
+    const result = await runWorkbenchAgent({
+      projectId,
+      canvasId,
+      roleId: CANVAS_ASSISTANT_ID,
+      documentContext: 'explicit',
+      skillKey: 'workbench.generation.canvas-planner',
+      skillName: input.writingSkillName || '全场次总表',
+      canvasSkillId: input.boundSkill?.id ?? (input.writingSkillName ? undefined : skillId),
+      attachments: input.attachments,
+      canvasTextApi: choice.model,
+      draftToken: input.draftToken,
+      sessionKey: assistantSessionKey({ projectId, area: 'generation', roleId: CANVAS_ASSISTANT_ID, threadId }),
+      prompt: message,
+      displayPrompt: input.sceneReview ? '复核本场遗漏资产' : input.writingSkillName ? '按 ' + input.writingSkillName + ' 编写资产图提示词' : '按全场次总表 Skill 提交工作稿',
+      onStatus,
+      onContent,
+      onCancelReady,
+      onToolCall: (event) =>
+        void event.confirm({ ok: false, denied: true, message: '本次仅返回工作稿，由资产库提交预览。' }),
+    })
+    signal.throwIfAborted()
+    return result.text
+  } finally {
+    signal.removeEventListener('abort', abort)
+  }
+}

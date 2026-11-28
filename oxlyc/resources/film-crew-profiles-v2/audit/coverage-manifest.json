@@ -1,0 +1,183 @@
+{
+  "schema": "film-crew-source-coverage/v1",
+  "sources": [
+    {
+      "source": "ACTING SKILL.md",
+      "original_copy": "audit/source-originals/ACTING SKILL.md",
+      "source_sha256": "8841c5d1155ee9347d5fc302a2f0fdac76fed21070c94bf01741821ea1c42365",
+      "line_count": 444,
+      "assignments": [
+        {
+          "start_line": 1,
+          "end_line": 316,
+          "role": "film-director/acting",
+          "reference_file": "audit/retired-references/film-director/acting-craft-and-profile.md"
+        },
+        {
+          "start_line": 317,
+          "end_line": 444,
+          "role": "film-director/acting",
+          "reference_file": "audit/retired-references/film-director/acting-quality-and-examples.md"
+        }
+      ]
+    },
+    {
+      "source": "CINEDANCE HIGGSFIELD SKILL.md",
+      "original_copy": "audit/source-originals/CINEDANCE HIGGSFIELD SKILL.md",
+      "source_sha256": "7b0e4f8dad1515631f54b6b6401b333adbdbbe3b8832a71c6ac78fe5d20b95f8",
+      "line_count": 1330,
+      "assignments": [
+        {
+          "start_line": 1,
+          "end_line": 301,
+          "role": "film-director",
+          "reference_file": "audit/retired-references/film-director/cinedance-director-01.md"
+        },
+        {
+          "start_line": 302,
+          "end_line": 328,
+          "role": "production-designer",
+          "status": "retired",
+          "retired_reference_file": "profiles/production-designer/skills/production-design/references/cinedance-location-map.md",
+          "provenance": "Original source range retained for audit only; not supplied or loaded as a skill reference."
+        },
+        {
+          "start_line": 329,
+          "end_line": 562,
+          "role": "film-director",
+          "reference_file": "audit/retired-references/film-director/cinedance-director-02.md"
+        },
+        {
+          "start_line": 563,
+          "end_line": 849,
+          "role": "cinematographer",
+          "reference_file": "audit/retired-references/cinematographer/cinedance-camera.md"
+        },
+        {
+          "start_line": 850,
+          "end_line": 929,
+          "role": "film-director",
+          "reference_file": "audit/retired-references/film-director/cinedance-director-03.md"
+        },
+        {
+          "start_line": 930,
+          "end_line": 973,
+          "role": "gaffer",
+          "status": "retired",
+          "retired_reference_file": "profiles/gaffer/skills/film-lighting/references/cinedance-lighting.md",
+          "provenance": "Original source range retained for audit only; not supplied or loaded as a skill reference."
+        },
+        {
+          "start_line": 974,
+          "end_line": 1330,
+          "role": "film-director",
+          "reference_file": "audit/retired-references/film-director/cinedance-director-04.md"
+        }
+      ]
+    },
+    {
+      "source": "LIRA SKILL.md",
+      "original_copy": "audit/source-originals/LIRA SKILL.md",
+      "source_sha256": "f480d1ad5b61f7b33df3bc49e1b652e50a9a75acef280c8893facd6cb40eee83",
+      "line_count": 619,
+      "assignments": [
+        {
+          "start_line": 1,
+          "end_line": 106,
+          "role": "film-director",
+          "status": "retired",
+          "retired_reference_file": "profiles/film-director/skills/film-directing/references/lira-director-01.md",
+          "provenance": "Original source range retained for audit only; not supplied or loaded as a skill reference."
+        },
+        {
+          "start_line": 107,
+          "end_line": 152,
+          "role": "production-designer",
+          "status": "retired",
+          "retired_reference_file": "profiles/production-designer/skills/production-design/references/lira-art-01.md",
+          "provenance": "Original source range retained for audit only; not supplied or loaded as a skill reference."
+        },
+        {
+          "start_line": 153,
+          "end_line": 184,
+          "role": "film-director",
+          "status": "retired",
+          "retired_reference_file": "profiles/film-director/skills/film-directing/references/lira-director-02.md",
+          "provenance": "Original source range retained for audit only; not supplied or loaded as a skill reference."
+        },
+        {
+          "start_line": 185,
+          "end_line": 190,
+          "role": "gaffer",
+          "status": "retired",
+          "retired_reference_file": "profiles/gaffer/skills/film-lighting/references/lira-lighting.md",
+          "provenance": "Original source range retained for audit only; not supplied or loaded as a skill reference."
+        },
+        {
+          "start_line": 191,
+          "end_line": 370,
+          "role": "production-designer",
+          "status": "retired",
+          "retired_reference_file": "profiles/production-designer/skills/production-design/references/lira-art-02.md",
+          "provenance": "Original source range retained for audit only; not supplied or loaded as a skill reference."
+        },
+        {
+          "start_line": 371,
+          "end_line": 375,
+          "role": "film-director",
+          "status": "retired",
+          "retired_reference_file": "profiles/film-director/skills/film-directing/references/lira-director-03.md",
+          "provenance": "Original source range retained for audit only; not supplied or loaded as a skill reference."
+        },
+        {
+          "start_line": 376,
+          "end_line": 390,
+          "role": "production-designer",
+          "status": "retired",
+          "retired_reference_file": "profiles/production-designer/skills/production-design/references/lira-art-03.md",
+          "provenance": "Original source range retained for audit only; not supplied or loaded as a skill reference."
+        },
+        {
+          "start_line": 391,
+          "end_line": 415,
+          "role": "cinematographer",
+          "status": "retired",
+          "retired_reference_file": "profiles/cinematographer/skills/cinematography/references/lira-camera-01.md",
+          "provenance": "Original source range retained for audit only; not supplied or loaded as a skill reference."
+        },
+        {
+          "start_line": 416,
+          "end_line": 429,
+          "role": "production-designer",
+          "status": "retired",
+          "retired_reference_file": "profiles/production-designer/skills/production-design/references/lira-art-04.md",
+          "provenance": "Original source range retained for audit only; not supplied or loaded as a skill reference."
+        },
+        {
+          "start_line": 430,
+          "end_line": 441,
+          "role": "cinematographer",
+          "status": "retired",
+          "retired_reference_file": "profiles/cinematographer/skills/cinematography/references/lira-camera-02.md",
+          "provenance": "Original source range retained for audit only; not supplied or loaded as a skill reference."
+        },
+        {
+          "start_line": 442,
+          "end_line": 613,
+          "role": "production-designer",
+          "status": "retired",
+          "retired_reference_file": "profiles/production-designer/skills/production-design/references/lira-art-05.md",
+          "provenance": "Original source range retained for audit only; not supplied or loaded as a skill reference."
+        },
+        {
+          "start_line": 614,
+          "end_line": 619,
+          "role": "film-director",
+          "status": "retired",
+          "retired_reference_file": "profiles/film-director/skills/film-directing/references/lira-director-04.md",
+          "provenance": "Original source range retained for audit only; not supplied or loaded as a skill reference."
+        }
+      ]
+    }
+  ]
+}

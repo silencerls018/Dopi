@@ -1,0 +1,30 @@
+/* The library is a media workspace even when the surrounding editor uses its light theme. */
+.drama-workspace,
+body:has(dialog.drama-workspace:modal) .oxlyc-confirm-layer {
+  color-scheme: dark;
+  --oxlyc-bg: var(--oxlyc-media-ground);
+  --oxlyc-paper: var(--oxlyc-media-surface);
+  --oxlyc-ink: var(--oxlyc-media-ink);
+  --oxlyc-ink-80: color-mix(in srgb, var(--oxlyc-ink) 85%, var(--oxlyc-paper));
+  --oxlyc-ink-70: color-mix(in srgb, var(--oxlyc-ink) 76%, var(--oxlyc-paper));
+  --oxlyc-ink-60: color-mix(in srgb, var(--oxlyc-ink) 68%, var(--oxlyc-paper));
+  --oxlyc-ink-50: color-mix(in srgb, var(--oxlyc-ink) 60%, var(--oxlyc-paper));
+  --oxlyc-ink-40: color-mix(in srgb, var(--oxlyc-ink) 52%, var(--oxlyc-paper));
+  --oxlyc-ink-30: color-mix(in srgb, var(--oxlyc-ink) 34%, var(--oxlyc-paper));
+  --oxlyc-ink-20: color-mix(in srgb, var(--oxlyc-ink) 22%, var(--oxlyc-paper));
+  --oxlyc-ink-10: color-mix(in srgb, var(--oxlyc-ink) 11%, var(--oxlyc-paper));
+  --oxlyc-ink-05: color-mix(in srgb, var(--oxlyc-ink) 5%, var(--oxlyc-paper));
+  --oxlyc-line: color-mix(in srgb, var(--oxlyc-ink) 16%, var(--oxlyc-paper));
+  --oxlyc-line-soft: color-mix(in srgb, var(--oxlyc-ink) 9%, var(--oxlyc-paper));
+  --oxlyc-surface-border: var(--oxlyc-line);
+  --oxlyc-accent: var(--oxlyc-media-success);
+  --oxlyc-accent-soft: color-mix(in srgb, var(--oxlyc-accent) 12%, var(--oxlyc-paper));
+  --oxlyc-danger: var(--oxlyc-media-danger);
+  --oxlyc-warning: var(--oxlyc-media-warning);
+  --drama-panel: color-mix(in srgb, var(--oxlyc-accent) 3%, var(--oxlyc-paper));
+  --drama-frost: linear-gradient(115deg, rgb(255 255 255 / 3.5%), transparent 68%), var(--drama-panel);
+  --drama-dot-grid: radial-gradient(circle at 1px 1px, rgb(92 255 205 / 9%) 1px, transparent 1.3px);
+  --drama-keyline: color-mix(in srgb, var(--oxlyc-accent) 24%, var(--oxlyc-paper));
+  --drama-shadow: 0 18px 64px rgb(0 0 0 / 46%);
+  accent-color: var(--oxlyc-accent);
+}

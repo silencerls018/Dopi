@@ -1,0 +1,32 @@
+display-name-zh: Blender 连接与路由
+version: 0.1.0
+tag-en: Creative & Experimental / Creative Generation
+tag-cn: 创意实验 / 创作生成
+complete-tags-en:
+  - Creative & Experimental / Creative Generation
+complete-tags-cn:
+  - 创意实验 / 创作生成
+summary-en: Entry point for the Blender connector — explains the official MCP channel and native tool surface, checks the connection layer by layer, and routes each request to the right Blender skill.
+summary-cn: Blender 连接器总入口——说明官方 MCP 通道与原生工具面，分层检查连接状态，并把每个请求路由到合适的 Blender 技能。
+desc-en: For anyone working with Blender through the connector. It documents the single official channel (connector-managed Blender Lab MCP server over stdio, the official add-on on port 9876, then bpy), prefers the connector's native tools, and runs a layered health probe only on first use or after a failure. Requests are routed by intent - setup and diagnostics, safe scene operations and recipes, scene building and asset delivery, or the full creation workflow - with shared execution principles such as batch-then-review, serialized writes, and never fabricating success. It does not itself modify scenes.
+desc-cn: 面向通过连接器使用 Blender 的所有任务。说明唯一官方通道（连接器托管的 Blender Lab MCP server（stdio）→ 官方插件 9876 端口 → bpy），优先使用连接器原生工具，仅在首次使用或失败后做分层健康检查。按意图路由请求——装机诊断、安全场景操作与配方、场景搭建与资产交付、完整创作流程——并给出批处理后复查、写操作串行、不伪造成功等共享执行原则。本技能自身不修改场景。
+structured-info:
+  zh-CN:
+    summary: 说明 Blender 官方 MCP 通道，分层检查连接，并按意图把请求路由到对应技能。
+    best-for:
+      - 通道说明与路由
+      - 连接分层检查
+      - 执行原则
+    how-to-use: 提到 Blender 相关任务时先加载本技能，按路由表进入对应领域技能。
+    outputs: 正确的技能路由与可用的原生工具面。
+  en-US:
+    summary: Explains the official Blender MCP channel, checks the connection in layers, and routes requests to the right skill by intent.
+    best-for:
+      - Channel & Routing
+      - Layered Connection Checks
+      - Execution Principles
+    how-to-use: Load this skill first for any Blender task, then follow the routing table into the domain skill.
+    outputs: Correct skill routing and a working native tool surface.
+author-en: MiniMax Design
+author-cn: MiniMax Design
+source: official

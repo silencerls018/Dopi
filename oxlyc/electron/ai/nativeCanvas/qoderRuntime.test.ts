@@ -1,0 +1,270 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { ModelInfo, Options, SDKUserMessage } from '@qoder-ai/qoder-agent-sdk';
+import type { QoderQueryFactory } from '../qoderAgent/workerLaunch';
+import type { NativeCanvasTurnInput } from './runtime';
+import { nativeCanvasSessionStore } from './sessionStore';
+import { runQoderCanvasTurn } from './qoderRuntime';
+import { CREATIVE_SKILL_LOADER_TOOL, nativeCanvasToolsHash } from './toolCatalogCompatibility';
+import { LEGACY_FIVE_CREATIVE_SKILL_TOOL } from './legacyFiveCreativeSkillTool';
+import { CANVAS_CHAT_ATTACHMENT_TOOL } from '../../shared/canvasAttachments';
+import { bindFixtureBreakdownTurn, bindFixtureWritingTurn, entryMarker, referenceMarker, writingReadTool } from './fixtures/boundWriting';
+afterEach(() => vi.unstubAllEnvs());
+const roots: string[] = [];
+const model = { value: 'fixture-model', displayName: 'Fixture', description: '', isDefault: true, efforts: ['low', 'high'] };
+const tools = [{ name: 'oxlyc_read_canvas', inputSchema: { type: 'object', properties: {} } },
+  { name: 'oxlyc_edit_canvas', inputSchema: { type: 'object', properties: { text: { type: 'string' } } } }];
+const entry = { hostExe: process.execPath, installDir: '/fixture' };
+function input() {
+  const projectRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'oxlyc-qoder-unit-')); roots.push(projectRoot);
+  return { agent: 'qoder', projectRoot, projectId: 'project', canvasId: 'canvas', threadId: 'chat', model: model.value,
+    message: '中文 task', skills: [], signal: new AbortController().signal, onEvent: vi.fn(), onApproval: vi.fn(async () => true) } satisfies NativeCanvasTurnInput;
+}
+function fixture(run?: (options: Options, message: SDKUserMessage) => Promise<void>, stream = true, queue = false, models: ModelInfo[] = [model],
+  messages = { streamed: '完成。', final: '完成。' }) {
+  let options!: Options, message!: SDKUserMessage;
+  const close = vi.fn(async () => {}), requests: string[] = [];
+  async function call(method: string, params?: unknown) {
+    const server = options.mcpServers!.oxlyc_canvas;
+    if (server.type !== 'http') throw new Error('Wrong MCP transport');
+    requests.push(method);
+    const response = await fetch(server.url, { method: 'POST', headers: { ...server.headers, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: requests.length, method, params }) });
+    return response.json();
+  }
+  const createQuery: QoderQueryFactory = (value => {
+    options = value.options!;
+    const iterator = (async function* () {
+      for await (const item of value.prompt as AsyncIterable<SDKUserMessage>) { message = item; break; }
+      const id = options.resume || options.sessionId;
+      yield { type: 'system', subtype: 'init', session_id: id };
+      while (queue && !options.abortController!.signal.aborted) {
+        yield { type: 'system', subtype: 'model_queue_status', status: 'queued', queue_count: 8 };
+        await new Promise(resolve => setTimeout(resolve, 10));
+      }
+      await run?.(options, message);
+      if (stream) {
+        yield { type: 'stream_event', event: { type: 'message_start' } };
+        yield { type: 'stream_event', event: { delta: { type: 'text_delta', text: messages.streamed } } };
+        yield { type: 'assistant', message: { content: [{ type: 'text', text: messages.streamed }] } };
+      }
+      yield { type: 'result', subtype: 'success', is_error: false, session_id: id, result: messages.final, usage: { input_tokens: 10, output_tokens: 2, cache_read_input_tokens: 3 } };
+    })();
+    return Object.assign(iterator, { close, initializationResult: async () => { await call('tools/list'); return { models }; } });
+  }) as QoderQueryFactory;
+  return { createQuery, close, call, get options() { return options; }, get message() { return message; } };
+}
+afterEach(() => { for (const root of roots.splice(0)) fs.rmSync(root, { recursive: true, force: true }); });
+describe('native Qoder canvas lifecycle', () => {
+  it.each([
+    { preview: true, final: '雨后路面。', expected: '雨后路面。' },
+    { preview: true, final: '', expected: '' },
+    { preview: false, final: '雨后路面。', expected: '先读取写作规则。' },
+    { preview: false, breakdown: true, final: '雨后路面。', expected: '雨后路面。' },
+  ])('selects the verified Qoder final for drama output (preview=$preview, final="$final")', async ({ preview, breakdown, final, expected }) => {
+    const data: NativeCanvasTurnInput = input();
+    if (breakdown) bindFixtureBreakdownTurn(data);
+    if (preview) {
+      data.threadId = 'drama-draft-12345678-1234-1234-1234-123456789abc';
+      bindFixtureWritingTurn(data);
+    }
+    const f = fixture(undefined, true, false, [model], { streamed: '先读取写作规则。', final });
+    const result = await runQoderCanvasTurn(data, { resolveEntry: () => entry, createQuery: f.createQuery,
+      createMcpClient: () => ({ listTools: async () => tools, callTool: async () => ({}) }) });
+    expect(result.text).toBe(expected);
+    const deltas = vi.mocked(data.onEvent).mock.calls.flatMap(([event]) => event.type === 'content-delta' ? [event.delta] : []);
+    expect(deltas.join('')).toBe(expected);
+  });
+  it('opens the bound writing package from its advertised MCP tool', async () => {
+    const data: NativeCanvasTurnInput = input(), execution = bindFixtureWritingTurn(data);
+    const f = fixture(async (_options, message) => {
+      expect(JSON.stringify(message)).not.toContain(entryMarker);
+      const read = async (file: string) => JSON.parse((await f.call('tools/call', { name: writingReadTool, arguments: { path: file } })).result.content[0].text).content;
+      expect(await read('SKILL.md')).toContain(entryMarker);
+      expect(await read('references/rule.md')).toBe(referenceMarker);
+    });
+    await runQoderCanvasTurn(data, { resolveEntry: () => entry, createQuery: f.createQuery });
+    execution.assertWritingEntryRead();
+  });
+  it('applies the chosen context on resume and returns to the declared default for automatic', async () => {
+    const data = input(), native = { ...model, context_config: { base: { token_count: 512_000, is_default: true }, extended: { token_count: 1_000_000 } } };
+    const deps = { resolveEntry: () => entry, createMcpClient: () => ({ listTools: async () => tools, callTool: async () => ({}) }) };
+    for (const contextWindow of [1_000_000, 512_000, undefined]) {
+      const f = fixture(async options => {
+        const context = { purpose: 'main' as const, sessionId: options.resume || options.sessionId!, turnIndex: 0, availableModels: [native], resolvedModel: 'old' };
+        expect(await options.resolveModel!(context)).toEqual({ model: model.value, parameters: { contextWindow: contextWindow ?? 512_000 } });
+        if (contextWindow) expect(() => options.resolveModel!({ ...context, availableModels: [model] })).toThrow('本轮未发送');
+      }, true, false, [native]);
+      await runQoderCanvasTurn({ ...data, contextWindow }, { ...deps, createQuery: f.createQuery });
+    }
+    const rejected = fixture();
+    await expect(runQoderCanvasTurn({ ...data, contextWindow: 1_000_000 }, { ...deps, createQuery: rejected.createQuery })).rejects.toThrow('本轮未发送');
+    expect(rejected.message).toBeUndefined();
+  });
+  it.each(['absent', 'five-name-enum', 'stable-loader'] as const)('adds attachment reads to the %s catalog on the saved conversation across turns', async legacy => {
+    const data = input(), first = fixture();
+    const loader = { name: CREATIVE_SKILL_LOADER_TOOL, inputSchema: { type: 'object' } };
+    const deps = { resolveEntry: () => entry, createMcpClient: () => ({ listTools: async () => tools, callTool: async () => ({}) }) };
+    await runQoderCanvasTurn(data, { ...deps, createQuery: first.createQuery, createMcpClient: () => ({
+      listTools: async () => [...tools, ...(legacy === 'five-name-enum' ? [LEGACY_FIVE_CREATIVE_SKILL_TOOL] : legacy === 'stable-loader' ? [loader] : [])], callTool: async () => ({}),
+    }) });
+    const original = nativeCanvasSessionStore(data).read()!;
+    const added = [...tools, loader, { name: CANVAS_CHAT_ATTACHMENT_TOOL, inputSchema: { type: 'object' } }];
+    for (let turn = 0; turn < 2; turn++) {
+      const attachmentResult = { content: [{ type: 'text', text: 'ATTACHMENT_BODY' }, { type: 'image', data: 'aW1hZ2U=', mimeType: 'image/png' }] };
+      const callTool = vi.fn(async (name: string) => name === CANVAS_CHAT_ATTACHMENT_TOOL ? attachmentResult : { content: [{ type: 'text', text: 'SKILL_BODY' }] });
+      const next = fixture(async () => {
+        expect((await next.call('tools/call', { name: CREATIVE_SKILL_LOADER_TOOL, arguments: { name: 'quick-video-prompts' } })).result.content[0].text)
+          .toBe('SKILL_BODY');
+        expect((await next.call('tools/call', { name: CANVAS_CHAT_ATTACHMENT_TOOL, arguments: { attachmentId: 'attached-1' } })).result).toEqual(attachmentResult);
+      });
+      await runQoderCanvasTurn(data, { ...deps, createQuery: next.createQuery, createMcpClient: () => ({ listTools: async () => added, callTool }) });
+      expect(next.options.resume).toBe(original.nativeThreadId);
+      expect(nativeCanvasSessionStore(data).read()).toMatchObject({ nativeThreadId: original.nativeThreadId, toolsHash: nativeCanvasToolsHash(added) });
+      expect(callTool).toHaveBeenCalledTimes(2);
+      expect(callTool).toHaveBeenCalledWith(CANVAS_CHAT_ATTACHMENT_TOOL, { attachmentId: 'attached-1' });
+      expect(JSON.stringify(next.message)).not.toContain('SKILL_BODY');
+      expect(JSON.stringify(next.message)).not.toContain('ATTACHMENT_BODY');
+      expect(next.close).toHaveBeenCalledOnce();
+    }
+  });
+
+  it('preserves the previous catalog if attachment upgrade fails before native initialization', async () => {
+    const data = input(), first = fixture();
+    const before = [...tools, { name: CREATIVE_SKILL_LOADER_TOOL, inputSchema: { type: 'object' } }];
+    await runQoderCanvasTurn(data, { resolveEntry: () => entry, createQuery: first.createQuery,
+      createMcpClient: () => ({ listTools: async () => before, callTool: async () => ({}) }) });
+    const original = nativeCanvasSessionStore(data).read()!;
+    const createQuery = vi.fn(() => { throw new Error('native initialization failed'); }) as QoderQueryFactory;
+    await expect(runQoderCanvasTurn(data, { resolveEntry: () => entry, createQuery,
+      createMcpClient: () => ({ listTools: async () => [...before, { name: CANVAS_CHAT_ATTACHMENT_TOOL, inputSchema: {} }], callTool: async () => ({}) }) }))
+      .rejects.toThrow('native initialization failed');
+    expect(nativeCanvasSessionStore(data).read()).toEqual(original);
+  });
+
+  it.each(['other-change', 'execution-extension', 'music'] as const)('does not migrate any other tool change or extension: %s', async variation => {
+    const data: NativeCanvasTurnInput = input();
+    const deps = { resolveEntry: () => entry, createMcpClient: () => ({ listTools: async () => tools, callTool: async () => ({}) }) };
+    if (variation === 'music') {
+      data.scope = 'music'; const blocked = fixture();
+      await expect(runQoderCanvasTurn(data, { ...deps, createQuery: blocked.createQuery })).rejects.toThrow('非画布任务');
+      expect(blocked.options).toBeUndefined(); return;
+    }
+    await runQoderCanvasTurn(data, { ...deps, createQuery: fixture().createQuery });
+    const original = nativeCanvasSessionStore(data).read();
+    const added = [...tools.map((tool, index) => index === 0 && variation === 'other-change' ? { ...tool, description: 'changed' } : tool),
+      { name: CREATIVE_SKILL_LOADER_TOOL, inputSchema: { type: 'object' } }];
+    const mcp = { listTools: async () => added, callTool: async () => ({}) };
+    if (variation === 'execution-extension') data.execution = { instructions: 'extension', mcpClient: mcp, beginTurn: () => () => undefined };
+    const next = fixture();
+    await expect(runQoderCanvasTurn(data, { ...deps, createQuery: next.createQuery, createMcpClient: () => mcp })).rejects.toThrow('画布工具已更新');
+    expect(next.options).toBeUndefined(); expect(nativeCanvasSessionStore(data).read()).toEqual(original);
+  });
+
+  it('lets the native SDK consume real read/edit receipts and keeps its native identity on cold resume', async () => {
+    const data = input(), receipts: string[] = [];
+    const f = fixture(async () => {
+      await f.call('tools/call', { name: 'oxlyc_read_canvas', arguments: {} });
+      const edited = await f.call('tools/call', { name: 'oxlyc_edit_canvas', arguments: { text: '你好' } });
+      expect(edited.result.content[0].text).toBe('receipt');
+    });
+    const deps = { resolveEntry: () => entry, createQuery: f.createQuery, createMcpClient: () => ({ listTools: async () => tools,
+      callTool: async (name: string) => { receipts.push(name); return { content: [{ type: 'text', text: 'receipt' }] }; } }) };
+    expect(await runQoderCanvasTurn(data, deps)).toMatchObject({ text: '完成。', usage: { promptTokens: 10, completionTokens: 2 } });
+    expect(receipts).toEqual(['oxlyc_read_canvas', 'oxlyc_edit_canvas']);
+    const saved = nativeCanvasSessionStore(data).read()!;
+    const again = fixture(); await runQoderCanvasTurn(data, { ...deps, createQuery: again.createQuery });
+    expect(again.options.resume).toBe(saved.nativeThreadId); expect(again.options.sessionId).toBeUndefined();
+    expect(f.options).toMatchObject({ persistSession: true, settingSources: [], skills: [], plugins: [], memory: {}, strictMcpConfig: true,
+      allowedMcpServerNames: ['oxlyc_canvas'], tools: ['Read', 'Write', 'Edit', 'Bash', 'Glob', 'Grep'] });
+    expect(Object.keys(f.options.mcpServers!)).toEqual(['oxlyc_canvas']); expect(f.options.systemPrompt).not.toContain('Hermes');
+    expect(f.message.message.content).toEqual(expect.arrayContaining([{ type: 'text', text: data.message }]));
+    expect(f.close).toHaveBeenCalledOnce();
+  });
+  it('enforces this turn model/effort through the native policy, including a changed selection on resume', async () => {
+    const data: NativeCanvasTurnInput = { ...input(), reasoningEffort: 'low' };
+    const verify = (effort: string) => fixture(async options => {
+      expect(await options.resolveModel!({ purpose: 'main', sessionId: options.resume || options.sessionId!, turnIndex: 0,
+        availableModels: [model], resolvedModel: 'old-model' })).toEqual({ model: model.value, parameters: { reasoningEffort: effort } });
+    });
+    const first = verify('low'), deps = { resolveEntry: () => entry, createMcpClient: () => ({ listTools: async () => tools, callTool: async () => ({}) }) };
+    await runQoderCanvasTurn(data, { ...deps, createQuery: first.createQuery });
+    const second = verify('high'); await runQoderCanvasTurn({ ...data, reasoningEffort: 'high' }, { ...deps, createQuery: second.createQuery });
+    const bad = fixture(); await expect(runQoderCanvasTurn({ ...data, reasoningEffort: 'max' }, { ...deps, createQuery: bad.createQuery })).rejects.toThrow('不支持');
+    expect(bad.message).toBeUndefined();
+  });
+  it('carries only selected Skill resources for this turn and clears selection on resume', async () => {
+    const data: NativeCanvasTurnInput = input();
+    const source = path.join(data.projectRoot, 'source-skill'); fs.mkdirSync(source);
+    fs.writeFileSync(path.join(source, 'SKILL.md'), '---\nname: test-skill\ndescription: A selected test skill\n---\nRead refs.txt.');
+    fs.writeFileSync(path.join(source, 'refs.txt'), 'reference-secret-fixture');
+    data.skills = [{ id: 'selected', name: 'test-skill', path: path.join(source, 'SKILL.md') }];
+    const f = fixture(), deps = { resolveEntry: () => entry, createQuery: f.createQuery, createMcpClient: () => ({ listTools: async () => tools, callTool: async () => ({}) }) };
+    await runQoderCanvasTurn(data, deps);
+    expect(f.message.message.content).toEqual([{ type: 'text', text: data.message }]);
+    const skillPath = JSON.parse(String(f.options.systemPrompt).match(/user-selected Skill at (".+?SKILL\.md")/)![1]);
+    expect(fs.readFileSync(skillPath, 'utf8')).toContain('Read refs.txt.');
+    expect(data.onEvent).toHaveBeenCalledWith({ type: 'skill-loaded', skillId: 'selected' });
+    const second = fixture(); await runQoderCanvasTurn({ ...data, skills: [] }, { ...deps, createQuery: second.createQuery });
+    expect(second.message.message.content).toEqual([{ type: 'text', text: data.message }]);
+    expect(second.options.systemPrompt).toContain('Current selected Skills: []');
+  });
+  it('maps native file/command approval to a single permission and rejects unknown builtins', async () => {
+    const data = input();
+    const f = fixture(async options => {
+      const request = { signal: data.signal, toolUseID: 'id' };
+      expect(await options.canUseTool!('Bash', { command: 'run selected script' }, request)).toMatchObject({ behavior: 'allow', permissionScope: 'once' });
+      data.onApproval.mockResolvedValue(false);
+      expect(await options.canUseTool!('Write', { file_path: 'output.txt' }, request)).toMatchObject({ behavior: 'deny' });
+      expect(await options.canUseTool!('Agent', {}, request)).toMatchObject({ behavior: 'deny' });
+    });
+    await runQoderCanvasTurn(data, { resolveEntry: () => entry, createQuery: f.createQuery, createMcpClient: () => ({ listTools: async () => tools, callTool: async () => ({}) }) });
+    expect(data.onApproval.mock.calls.map(call => call[0].kind)).toEqual(['command', 'file']);
+  });
+  it('revokes the lease synchronously on cancellation before a delayed SDK close or tool receipt', async () => {
+    const data = input(), controller = new AbortController(); data.signal = controller.signal;
+    let lease = false, finish!: () => void, received!: () => void;
+    const started = new Promise<void>(resolve => { received = resolve; });
+    const late = new Promise<void>(resolve => { finish = resolve; });
+    const f = fixture(async () => { await f.call('tools/call', { name: 'oxlyc_edit_canvas', arguments: {} }); });
+    f.close.mockImplementation(async () => { await late; });
+    const turn = runQoderCanvasTurn(data, { resolveEntry: () => entry, createQuery: f.createQuery,
+      beginTurn: () => { lease = true; return () => { lease = false; }; }, createMcpClient: () => ({ listTools: async () => tools,
+        callTool: async () => { received(); await late; expect(lease).toBe(false); return {}; } }) });
+    const failed = expect(turn).rejects.toThrow();
+    await started; controller.abort(); expect(lease).toBe(false); finish(); await failed;
+  });
+  it('does not start a native query if cancellation occurs during tool discovery', async () => {
+    const data = input(), controller = new AbortController(); data.signal = controller.signal;
+    const f = fixture();
+    await expect(runQoderCanvasTurn(data, { resolveEntry: () => entry, createQuery: f.createQuery,
+      createMcpClient: () => ({ listTools: async () => { controller.abort(); return tools; }, callTool: async () => ({}) }) })).rejects.toThrow();
+    expect(f.options).toBeUndefined(); expect(nativeCanvasSessionStore(data).read()).toBeNull();
+  });
+  it('keeps a queued model active until the user stops it', async () => {
+    const data = input(), release = vi.fn(), f = fixture(undefined, false, true);
+    const control = new AbortController(); data.signal = control.signal;
+    const pending = runQoderCanvasTurn(data, { resolveEntry: () => entry, createQuery: f.createQuery, timeoutMs: 80,
+      beginTurn: () => release, createMcpClient: () => ({ listTools: async () => tools, callTool: async () => ({}) }) });
+    await vi.waitFor(() => expect(data.onEvent).toHaveBeenCalledWith({ type: 'runtime-status', label: expect.stringContaining('仍在等待 Qoder') }));
+    expect(release).not.toHaveBeenCalled();
+    const stopped = expect(pending).rejects.toThrow('已停止');
+    control.abort(); await stopped;
+    expect(data.onEvent).toHaveBeenCalledWith({ type: 'runtime-status', label: 'Qoder 模型正在排队' });
+    expect(release).toHaveBeenCalledOnce(); expect(f.options.abortController!.signal.aborted).toBe(true); expect(f.close).toHaveBeenCalledOnce();
+  });
+  it('passes generation-model listing through the bounded shared native catalog', async () => {
+    const data = input(), calls = vi.fn(async () => ({ content: [{ type: 'text', text: JSON.stringify({ models: Array.from({ length: 26 }, (_, index) => ({
+      vendor: 'fixture', vendorName: 'Fixture', modelKey: `model-${index}`, kind: 'image', label: `Image ${index}` })) }) }] }));
+    const f = fixture(async () => {
+      const response = await f.call('tools/call', { name: 'oxlyc_list_models', arguments: { kind: 'image' } });
+      const page = JSON.parse(response.result.content[0].text);
+      expect(page.models).toHaveLength(20); expect(page.nextOffset).toBe(20); expect(page.total).toBe(26);
+    });
+    await runQoderCanvasTurn(data, { resolveEntry: () => entry, createQuery: f.createQuery,
+      createMcpClient: () => ({ listTools: async () => [{ name: 'oxlyc_list_models', inputSchema: { type: 'object', properties: {} } }], callTool: calls }) });
+    expect(calls).toHaveBeenCalledWith('oxlyc_list_models', {});
+  });
+});

@@ -1,0 +1,3 @@
+.asset-picker { width: 336px; max-width: calc(100vw - 16px); box-sizing: border-box; }
+.asset-picker__item { width: 96px; height: 96px; flex-shrink: 0; }
+.asset-picker__grid { display: grid; grid-template-columns: repeat(auto-fill, 96px); gap: 8px; }

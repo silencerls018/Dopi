@@ -1,0 +1,76 @@
+/* The sandboxed reader has its own document and cannot inherit the workbench's media colors. */
+@media screen {
+  :root {
+    color-scheme: dark;
+    --canvas: oklch(0.13 0.007 270);
+    --surface: oklch(0.22 0.007 270);
+    --ink: oklch(0.96 0.003 270);
+    --mint: oklch(0.80 0.13 155);
+    --subtle: #c1ccc8;
+    --muted: #a1b0aa;
+    --line: #374540;
+    --soft-line: #2b3632;
+    --wash: #21372d;
+    --blue: var(--mint);
+    --blue-dark: #a1edc7;
+  }
+
+  body {
+    background-image: radial-gradient(circle at 1px 1px, rgb(92 255 205 / 6%) 1px, transparent 1px);
+    background-size: 24px 24px;
+  }
+  .mast { color: var(--ink); background: var(--surface); border-bottom: 1px solid var(--line); }
+  .work-title::before {
+    border-color: var(--mint);
+    background-image: linear-gradient(90deg, var(--mint) 45%, transparent 45%),
+      repeating-linear-gradient(123deg, var(--mint) 0 5px, transparent 5px 9px);
+  }
+  .work-title span, .mast p { color: var(--subtle); }
+  .mast p i { color: var(--muted); }
+  aside { background: var(--surface); scrollbar-color: var(--line) transparent; }
+  #query, #mobile-directory, .prompt-text {
+    color: var(--ink);
+    background: var(--canvas);
+    border-color: var(--line);
+  }
+  #query::placeholder, .source-hint { color: var(--muted); }
+  :where(button, input, select, summary, a):focus-visible { outline-color: var(--mint); }
+
+  .modes button:hover, .entry:hover { background: var(--wash); color: var(--ink); }
+  .modes button[aria-pressed=true], .copy-prompt, [data-dopi-action="generate"] {
+    background: var(--mint);
+    color: var(--canvas);
+  }
+  .entry[aria-current=true] { color: var(--blue-dark); background: var(--wash); box-shadow: inset 3px 0 var(--mint); }
+  .chip, .scene-chip, .asset-action, .alternate-prompt .copy-prompt,
+  [data-dopi-action]:not([data-dopi-action="generate"]) {
+    background: var(--wash);
+    color: var(--blue-dark);
+    border-color: var(--line);
+  }
+  [data-dopi-action] {
+    border-radius: 6px;
+    padding: 4px 10px;
+    font-size: 13px;
+    font-weight: 650;
+  }
+  .chip:hover, .scene-chip:hover, .asset-action:hover, .alternate-prompt .copy-prompt:hover,
+  [data-dopi-action]:not([data-dopi-action="generate"]):hover {
+    background: #2c4a3d;
+    color: var(--ink);
+    border-color: var(--mint);
+  }
+  .copy-prompt:hover, [data-dopi-action="generate"]:hover { color: var(--canvas); background: var(--blue-dark); }
+  .actions button:hover, .dialog-actions button:hover { color: var(--blue-dark); border-color: var(--mint); }
+  .source-link, .source-external { color: var(--blue-dark); }
+  .source-hint, #empty, .image-input, dialog { border-color: var(--line); }
+  .source-link, .jump { text-decoration-color: var(--muted); }
+
+  .facts > div, .context dl, .image-input { background: #202824; }
+  .record[data-changed="1"] .facts > div:last-child { background: #392e1c; }
+  .record[data-changed="1"] .facts > div:last-child dt { color: #edc882; }
+  .catalog-card { --tag: var(--blue-dark); --tag-bg: var(--wash); }
+  .catalog-card[data-category="场景资产"] { --tag: #a5dcf1; --tag-bg: #223741; }
+  .catalog-card[data-category="道具资产"] { --tag: #d5bfe6; --tag-bg: #352b40; }
+  dialog::backdrop { background: rgb(0 0 0 / 64%); }
+}

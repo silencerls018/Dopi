@@ -1,0 +1,53 @@
+import type { NativeCanvasModels } from '../../shared/nativeCanvas'
+import { doubaoConnectionStatus, probeDoubao, resolveDoubaoLocation, type DoubaoInventory, type DoubaoLocation } from '../doubaoAgent/runtime'
+
+export const DOUBAO_CANVAS_CAPABILITY_NOTE = '支持文字和画布工具。豆包桌面端会在原生会话中显示随消息发送的画布工具说明。当前连接不支持直接读图、本机终端或 Skill 脚本。'
+type Connection = { location: DoubaoLocation; inventory: DoubaoInventory }
+type Dependencies = { resolve?: typeof resolveDoubaoLocation; check?: typeof doubaoConnectionStatus; probe?: typeof probeDoubao; now?: () => number }
+
+/** Shared by inventory and turns: no repeated selector probe while the catalog is fresh.
+ * The bridge independently verifies the live account before every model request.
+ * This function never launches/restarts the desktop or starts an AI turn.
+ */
+export function createDoubaoCanvasConnection(dependencies: Dependencies = {}) {
+  let cached: Connection | undefined, validUntil = 0, pending: Promise<Connection> | undefined
+  let pendingKey = ''
+  return async (force = false): Promise<Connection> => {
+    const location = (dependencies.resolve || resolveDoubaoLocation)()
+    if (!location) throw new Error('未找到本机豆包，请先安装并登录豆包桌面客户端')
+    const key = JSON.stringify(location)
+    if (!force && cached && key === JSON.stringify(cached.location) && (dependencies.now || Date.now)() < validUntil) return cached
+    if (pending && pendingKey === key) return pending
+    const load = async (): Promise<Connection> => {
+      const state = await (dependencies.check || doubaoConnectionStatus)(location)
+      if (!state.available) throw new Error(state.identityMismatch ? '豆包本机连接身份不匹配，请检查 9225 端口' : '豆包本机连接尚未就绪，请在模型连接中点击“启动豆包连接”')
+      const inventory = await (dependencies.probe || probeDoubao)(location)
+      if (!inventory.models.length || !/^[a-f0-9]{64}$/.test(inventory.account)) throw new Error('豆包账号或模型目录不可用，请刷新连接')
+      const result = { location, inventory }
+      if (pendingKey === key) { cached = result; validUntil = (dependencies.now || Date.now)() + 5 * 60_000 }
+      return result
+    }
+    pendingKey = key
+    const request = pending = load()
+    try { return await request }
+    catch (error) { if (pending === request) { cached = undefined; validUntil = 0 } throw error }
+    finally { if (pending === request) pending = undefined }
+  }
+}
+
+export const getDoubaoCanvasConnection = createDoubaoCanvasConnection()
+
+export function createDoubaoCanvasModelInventory(dependencies: Dependencies & { connection?: ReturnType<typeof createDoubaoCanvasConnection> } = {}): (force: boolean) => Promise<NativeCanvasModels> {
+  const connection = dependencies.connection || (Object.keys(dependencies).length ? createDoubaoCanvasConnection(dependencies) : getDoubaoCanvasConnection)
+  return async force => {
+    const installed = !!(dependencies.resolve || resolveDoubaoLocation)()
+    try {
+      const { inventory } = await connection(force)
+      return { installed: true, loggedIn: true, message: '', capabilityNote: DOUBAO_CANVAS_CAPABILITY_NOTE,
+        models: inventory.models.map(model => ({ id: model.id, name: model.name, isDefault: model.isDefault })) }
+    } catch (error) {
+      return { installed, loggedIn: false, message: error instanceof Error ? error.message : '豆包本机连接不可用',
+        capabilityNote: DOUBAO_CANVAS_CAPABILITY_NOTE, models: [] }
+    }
+  }
+}

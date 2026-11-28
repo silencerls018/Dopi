@@ -1,0 +1,19 @@
+{
+  "schema": 1,
+  "file": "devkit-win-x64.zip",
+  "sha256": "dc08d9b5164179faffb9a22ef86b0c88b6263fb818fe01e8bf4514e88ada43e5",
+  "size": 1192044934,
+  "fileCount": 204528,
+  "linkCount": 6834,
+  "unpackedSize": 3378526265,
+  "lockSha256": "4daee7c2b0e62d1d3a27bd5eddbbc6f272702c56123a6cd0b8b02281d447bf32",
+  "packageSha256": "ddb865e80540b8b5c0c44a79e3e6b307ffac8e10f279852df63627ef4d7f3170",
+  "hermesSha": "3b421578588243f920886e6fe79a6faa87ea026e",
+  "lfsBatchUrl": "https://cnb.cool/oclyc/oxlyc.git/info/lfs/objects/batch",
+  "urls": [
+    "https://github.com/silencerls018/hermes-portable/releases/download/v7-devkit-20261110/devkit-win-x64.zip"
+  ],
+  "packageNormalizedSha256": "342dc47382248c8e981eaf1a63c5c9b563458c8ded2c8f95b072479d50fd35f6",
+  "lockNormalizedSha256": "4daee7c2b0e62d1d3a27bd5eddbbc6f272702c56123a6cd0b8b02281d447bf32",
+  "dependencyManifestSha256": "578f20cf6de61f875eef67b5f3eb8529d7f8ffd80dcd461e80877afebf23ade2"
+}

@@ -1,0 +1,17 @@
+.work-dot-matrix, .semantic-dot-icon { display: block; flex-shrink: 0; pointer-events: auto; }
+.semantic-dot-icon[data-badge='true'] { color: var(--oxlyc-ink); }
+.semantic-dot-icon__pixel { animation-timing-function: steps(1, end); }
+.oxlyc-loading-mark__emoji-dot {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation-timing-function: ease-in-out;
+  animation-iteration-count: infinite;
+  animation-fill-mode: both;
+}
+.work-dot-matrix[data-animated='true'] > :is(circle, rect) {
+  animation-timing-function: steps(1, end);
+  animation-iteration-count: infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .work-dot-matrix > :is(circle, rect), .semantic-dot-icon__pixel, .oxlyc-loading-mark__emoji-dot { animation: none !important; }
+}

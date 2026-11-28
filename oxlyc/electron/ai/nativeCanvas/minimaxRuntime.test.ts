@@ -1,0 +1,343 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { EventEmitter } from 'node:events';
+import { PassThrough } from 'node:stream';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { RpcChild, RpcLaunch } from '../codexAgent/rpcClient';
+import { runMiniMaxCanvasTurn } from './minimaxRuntime';
+import { createMiniMaxCanvasModelInventory } from './minimaxModelInventory';
+import { createDraftExecution } from './draftExecution';
+import { watchBreakdownDelivery } from './breakdownDeliveryFile';
+import { MiniMaxCanvasRpc, resolveMiniMaxCanvasEntry, startMiniMaxCanvasLogin, type MiniMaxFrame } from './minimaxAcp';
+import type { NativeCanvasTurnInput } from './runtime';
+import { nativeCanvasSessionStore } from './sessionStore';
+import { assertCanvasAssistantTurn } from '../../capabilityCore/canvasAssistantScope';
+import { bindFixtureWritingTurn, entryMarker, referenceMarker, readFixtureMcpResource } from './fixtures/boundWriting';
+afterEach(() => vi.unstubAllEnvs());
+
+const roots: string[] = [];
+const temporary = () => { const root = fs.mkdtempSync(path.join(os.tmpdir(), 'oxlyc-minimax-unit-')); roots.push(root); return root; };
+afterEach(() => { for (const root of roots.splice(0)) fs.rmSync(root, { recursive: true, force: true }); });
+const tools = [{ name: 'oxlyc_read_canvas', inputSchema: { type: 'object' } }, { name: 'oxlyc_edit_canvas', inputSchema: { type: 'object' } }];
+const modelA = 'm:minimax:MiniMax-M3:u', modelB = 'm:fixture:Other%20Provider:v:thinking';
+const entry = { executable: 'node', args: ['fixture/cli.js'], cliPath: 'fixture/cli.js' };
+type Send = (frame: MiniMaxFrame) => void;
+function fixture(prompt: (frame: MiniMaxFrame, send: Send) => void, options: { rejectEffort?: boolean; rejectModel?: string; authError?: boolean; explicitDefault?: boolean;
+  loadOnly?: boolean; wrongResumeId?: boolean; version?: string; resumeError?: string; reply?: (frame: MiniMaxFrame, send: Send) => void } = {}) {
+  const child = Object.assign(new EventEmitter(), { stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough(),
+    exitCode: null, signalCode: null, kill: vi.fn(() => { child.emit('close', 0); return true; }) }) as unknown as RpcChild;
+  const requests: MiniMaxFrame[] = [], send: Send = frame => { child.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...frame }) + '\n'); };
+  let buffer = '', model = modelA, effort = 'medium', permission = 'bypassPermissions';
+  const configs = () => [
+    { id: 'model', currentValue: model, options: [{ value: modelA, name: 'MiniMax fixture' }, { value: modelB, name: 'Other provider' }] },
+    { id: 'thinkingEffort', currentValue: effort, options: [...(options.explicitDefault ? ['default'] : []), ...(model === modelB ? ['low', 'high'] : ['low', 'medium', 'high'])].map(value => ({ value })) },
+    { id: 'permissionMode', currentValue: permission, options: [{ value: 'default', name: 'Ask' }, { value: 'bypassPermissions', name: 'Full access' }] },
+  ];
+  child.stdin.on('data', chunk => {
+    buffer += chunk.toString(); let end: number;
+    while ((end = buffer.indexOf('\n')) >= 0) {
+      const frame = JSON.parse(buffer.slice(0, end)) as MiniMaxFrame; buffer = buffer.slice(end + 1); requests.push(frame);
+      queueMicrotask(() => {
+        if (frame.method === 'initialize') send({ id: frame.id, result: { protocolVersion: 1, agentInfo: { version: options.version || '0.7.7' }, agentCapabilities: {
+          loadSession: true, promptCapabilities: { embeddedContext: false }, mcpCapabilities: { http: true },
+          sessionCapabilities: options.loadOnly ? {} : { resume: {}, close: {} } } } });
+        else if (frame.method === 'authenticate') send(options.authError
+          ? { id: frame.id, error: { code: -32000, message: 'Authentication required: Run mcode login and try again.' } } : { id: frame.id, result: {} });
+        else if (['session/new', 'session/load', 'session/resume'].includes(frame.method || '')) {
+          if (frame.method !== 'session/new' && options.resumeError) { send({ id: frame.id, error: { code: -32002, message: options.resumeError } }); return; }
+          // Official MCode discovers MCP lazily only after session/prompt. No tools/list occurs here.
+          if (frame.method === 'session/load') send({ method: 'session/update', params: { sessionId: 'minimax:native', update: {
+            sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'OLD HISTORY' } } } });
+          send({ id: frame.id, result: { sessionId: options.wrongResumeId && frame.method !== 'session/new' ? 'wrong-session' : 'minimax:native', configOptions: configs() } });
+        } else if (frame.method === 'session/set_config_option') {
+          if (frame.params?.configId === 'model' && frame.params.value === options.rejectModel) {
+            send({ id: frame.id, error: { code: -32603, message: 'Internal error' } }); return;
+          }
+          if (frame.params?.configId === 'model') { model = String(frame.params.value); effort = model === modelB ? 'low' : 'medium'; }
+          if (frame.params?.configId === 'thinkingEffort' && !options.rejectEffort) effort = String(frame.params.value);
+          if (frame.params?.configId === 'permissionMode') permission = String(frame.params.value);
+          send({ id: frame.id, result: { configOptions: configs() } });
+        } else if (frame.method === 'session/close') send({ id: frame.id, result: {} });
+        else if (frame.method === 'session/prompt') prompt(frame, send);
+        else options.reply?.(frame, send);
+      });
+    }
+  });
+  let systemPromptFile = '', systemPrompt = '';
+  const launch = vi.fn((_executable: string, args: string[]) => {
+    const index = args.indexOf('--append-system-prompt-file');
+    if (index >= 0) { systemPromptFile = args[index + 1]; systemPrompt = fs.readFileSync(systemPromptFile, 'utf8'); }
+    return child;
+  }) as unknown as RpcLaunch;
+  return { child, requests, send, launch, get systemPrompt() { return systemPrompt; }, get systemPromptFile() { return systemPromptFile; }, get server() {
+    return (requests.find(frame => ['session/new', 'session/load', 'session/resume'].includes(frame.method || ''))!.params!.mcpServers as Array<{ url: string; headers: Array<{ name: string; value: string }> }>)[0];
+  } };
+}
+const done = (frame: MiniMaxFrame, send: Send) => {
+  send({ method: 'session/update', params: { sessionId: 'minimax:native', update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: '完成' } } } });
+  send({ id: frame.id, result: { stopReason: 'end_turn', usage: { inputTokens: 2, outputTokens: 1 } } });
+};
+const input = (): NativeCanvasTurnInput => ({ agent: 'minimax', projectRoot: temporary(), projectId: 'isolated', canvasId: 'canvas', threadId: 'chat',
+  message: '整理画布', model: modelA, reasoningEffort: 'low', skills: [], signal: new AbortController().signal, onEvent: vi.fn(), onApproval: vi.fn(async () => false) });
+const deps = (fake: ReturnType<typeof fixture>, overrides = {}) => ({ resolveEntry: () => entry, launch: fake.launch,
+  timeoutMs: 2000, createMcpClient: () => ({ listTools: async () => tools, callTool: vi.fn(async () => ({ content: [{ type: 'text', text: 'receipt' }] })) }), ...overrides });
+
+describe('MiniMax Code official ACP canvas', () => {
+  it('reads a changed JSON deliverable from the breakdown workspace without reusing an earlier file', async () => {
+    const data = input(); data.scope = 'drama'; data.execution = createDraftExecution(data);
+    const workspace = nativeCanvasSessionStore(data).workspace;
+    const file = 'segment_01_scene01_draft.json', value = JSON.stringify({ assets: {}, rows: [], scene_index: [], source_check: {} });
+    const fake = fixture((frame, send) => {
+      fs.writeFileSync(path.join(workspace, file), value);
+      send({ method: 'session/update', params: { sessionId: 'minimax:native', update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: file } } } });
+      send({ id: frame.id, result: { stopReason: 'end_turn' } });
+    });
+    await expect(runMiniMaxCanvasTurn(data, deps(fake))).resolves.toMatchObject({ text: value });
+    expect(watchBreakdownDelivery(workspace)(file)).toBe(file);
+  });
+  it('reads the bound writing entry and its template through the per-turn ACP relay', async () => {
+    const data = input(), execution = bindFixtureWritingTurn(data), fake = fixture(() => undefined);
+    data.threadId = 'drama-draft-aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa';
+    const running = runMiniMaxCanvasTurn(data, deps(fake));
+    try {
+      await vi.waitFor(() => expect(fake.requests.some(frame => frame.method === 'session/prompt')).toBe(true));
+      const frame = fake.requests.find(frame => frame.method === 'session/prompt')!;
+      expect(JSON.stringify(frame.params)).not.toContain(entryMarker);
+      fake.send({ method: 'session/update', params: { sessionId: 'minimax:native', update: {
+        sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: '我先读取规则。' },
+      } } });
+      const server = fake.server, headers = Object.fromEntries(server.headers.map(header => [header.name, header.value]));
+      expect(await readFixtureMcpResource(server.url, headers, 'SKILL.md')).toContain(entryMarker);
+      expect(await readFixtureMcpResource(server.url, headers, 'references/rule.md')).toBe(referenceMarker);
+      execution.assertWritingEntryRead();
+    } finally {
+      const frame = fake.requests.find(frame => frame.method === 'session/prompt');
+      if (frame) done(frame, fake.send);
+      await expect(running).resolves.toMatchObject({ text: '完成' });
+    }
+  });
+  it('accepts a late native reply after showing the wait notice', async () => {
+    const data = input(), fake = fixture(() => undefined);
+    const pending = runMiniMaxCanvasTurn(data, deps(fake, { timeoutMs: 250 }));
+    await vi.waitFor(() => expect(data.onEvent).toHaveBeenCalledWith({ type: 'runtime-status', label: expect.stringContaining('仍在等待 MiniMax Code') }));
+    expect(fake.requests.some(frame => frame.method === 'session/cancel')).toBe(false);
+    done(fake.requests.find(frame => frame.method === 'session/prompt')!, fake.send);
+    await expect(pending).resolves.toMatchObject({ text: '完成' });
+  });
+  it('returns only the final assistant message to a script breakdown after a tool call', async () => {
+    const data = input();
+    data.scope = 'drama';
+    data.threadId = 'drama-draft-aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa';
+    data.execution = createDraftExecution(data);
+    const fake = fixture((frame, send) => {
+      const update = (value: Record<string, unknown>) => send({ method: 'session/update', params: { sessionId: 'minimax:native', update: value } });
+      update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: '先读取规则。' } });
+      update({ sessionUpdate: 'tool_call', toolCallId: 'read', title: '读取规则' });
+      done(frame, send);
+    });
+    await expect(runMiniMaxCanvasTurn(data, deps(fake))).resolves.toMatchObject({ text: '完成' });
+    expect(data.onEvent).toHaveBeenCalledWith({ type: 'content-delta', delta: '先读取规则。' });
+  });
+  it('supports lazy MCP discovery/read/edit/read and preserves session identity across fresh processes', async () => {
+    const data = input(), calls: string[] = [];
+    const fake = fixture((frame, send) => { void (async () => {
+      const server = fake.server, headers = Object.fromEntries(server.headers.map(header => [header.name, header.value]));
+      const listed = await fetch(server.url, { method: 'POST', headers, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }) }).then(response => response.json());
+      expect(listed.result.tools).toHaveLength(2);
+      for (const name of ['oxlyc_read_canvas', 'oxlyc_edit_canvas', 'oxlyc_read_canvas']) {
+        const result = await fetch(server.url, { method: 'POST', headers,
+          body: JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name, arguments: {} } }) }).then(response => response.json());
+        expect(result.result.content[0].text).toBe(name);
+      }
+      done(frame, send);
+    })(); });
+    const result = await runMiniMaxCanvasTurn(data, deps(fake, { createMcpClient: () => ({ listTools: async () => tools,
+      callTool: async (name: string) => { calls.push(name); return { content: [{ type: 'text', text: name }] }; } }) }));
+    expect(calls).toEqual(['oxlyc_read_canvas', 'oxlyc_edit_canvas', 'oxlyc_read_canvas']);
+    expect(result).toEqual({ text: '完成', usage: { promptTokens: 2, completionTokens: 1, totalTokens: 3 } });
+    expect(fake.requests.filter(frame => frame.method === 'session/set_config_option').map(frame => [frame.params?.configId, frame.params?.value]))
+      .toEqual([['thinkingEffort', 'low'], ['permissionMode', 'default']]);
+    const second = fixture(done); await runMiniMaxCanvasTurn({ ...data, reasoningEffort: 'high', model: modelB }, deps(second));
+    expect(second.requests.find(frame => frame.method === 'session/resume')?.params?.sessionId).toBe('minimax:native');
+    expect(nativeCanvasSessionStore(data).read()).toMatchObject({ agent: 'minimax', nativeThreadId: 'minimax:native' });
+    const third = fixture(done, { loadOnly: true }); await runMiniMaxCanvasTurn(data, deps(third));
+    expect(vi.mocked(data.onEvent).mock.calls.some(([event]) => event.type === 'content-delta' && event.delta.includes('OLD'))).toBe(false);
+  });
+  it('rejects changed restore identity without overwriting the mapping or submitting a prompt', async () => {
+    const data = input(); const first = fixture(done); await runMiniMaxCanvasTurn(data, deps(first));
+    const second = fixture(done, { wrongResumeId: true }); await expect(runMiniMaxCanvasTurn(data, deps(second))).rejects.toThrow('不同会话');
+    expect(second.requests.some(frame => frame.method === 'session/prompt')).toBe(false);
+    expect(nativeCanvasSessionStore(data).read()?.nativeThreadId).toBe('minimax:native');
+  });
+  it('resets a resumed high effort to the advertised native default instead of inheriting the last turn', async () => {
+    const data = input(); const first = fixture(done, { explicitDefault: true });
+    await runMiniMaxCanvasTurn({ ...data, reasoningEffort: 'high' }, deps(first));
+    const second = fixture(done, { explicitDefault: true });
+    await runMiniMaxCanvasTurn({ ...data, reasoningEffort: undefined }, deps(second));
+    expect(second.requests.find(frame => frame.params?.configId === 'thinkingEffort')?.params?.value).toBe('default');
+    const unknown = fixture(done);
+    await expect(runMiniMaxCanvasTurn({ ...data, reasoningEffort: undefined }, deps(unknown))).rejects.toThrow('未提供原生默认');
+    expect(unknown.requests.some(frame => frame.method === 'session/prompt')).toBe(false);
+  });
+  it('keeps host rules and Skills out of native chat history on new and resumed turns', async () => {
+    const data = input(), directory = path.join(data.projectRoot, 'selected'); fs.mkdirSync(directory); fs.mkdirSync(path.join(directory, 'references'));
+    fs.writeFileSync(path.join(directory, 'SKILL.md'), '---\nname: selected\ndescription: fixture\n---\nRead references/check.md');
+    fs.writeFileSync(path.join(directory, 'references/check.md'), 'reference sentinel');
+    data.skills = [{ id: 'selected', name: 'selected', path: path.join(directory, 'SKILL.md') }];
+    const first = fixture(done); await runMiniMaxCanvasTurn({ ...data, selectedNodeIds: ['node-123'], hostContext: 'attachment-read-rules' }, deps(first));
+    const body = first.requests.find(frame => frame.method === 'session/prompt')!.params!.prompt as Array<{ type: string; text: string }>;
+    expect(body).toEqual([{ type: 'text', text: data.message }]);
+    expect(first.systemPrompt).toContain('node-123'); expect(first.systemPrompt).toContain('attachment-read-rules');
+    expect(first.systemPrompt).not.toContain('Read references/check.md');
+    const copied = JSON.parse(first.systemPrompt.match(/current request: (".+?SKILL\.md")/)![1]) as string;
+    expect(fs.readFileSync(copied, 'utf8')).toContain('Read references/check.md');
+    expect(fs.existsSync(first.systemPromptFile)).toBe(false);
+    expect(fs.readFileSync(path.join(path.dirname(copied), 'references/check.md'), 'utf8')).toBe('reference sentinel');
+    expect(vi.mocked(data.onEvent)).toHaveBeenCalledWith({ type: 'skill-loaded', skillId: 'selected' });
+    const second = fixture(done); await runMiniMaxCanvasTurn({ ...data, message: '继续', skills: [] }, deps(second));
+    expect(second.requests.find(frame => frame.method === 'session/resume')?.params?.sessionId).toBe('minimax:native');
+    expect(second.requests.find(frame => frame.method === 'session/prompt')!.params!.prompt).toEqual([{ type: 'text', text: '继续' }]);
+    expect(second.systemPrompt).toContain('Current canvas-attached Skills: []');
+    expect(second.systemPrompt).not.toMatch(/node-123|SKILL\.md|attachment-read-rules/);
+  });
+  it('fails closed on native authentication, unavailable models or unconfirmed effort', async () => {
+    const unauth = fixture(done, { authError: true }); await expect(runMiniMaxCanvasTurn(input(), deps(unauth))).rejects.toThrow('尚未登录');
+    expect(unauth.requests.some(frame => frame.method === 'session/new')).toBe(false);
+    const first = fixture(done); await expect(runMiniMaxCanvasTurn({ ...input(), model: 'invented' }, deps(first))).rejects.toThrow('实际提供');
+    expect(first.requests.some(frame => frame.method === 'session/prompt')).toBe(false);
+    const second = fixture(done, { rejectEffort: true }); await expect(runMiniMaxCanvasTurn(input(), deps(second))).rejects.toThrow('未确认推理强度');
+    expect(second.requests.some(frame => frame.method === 'session/prompt')).toBe(false);
+  });
+  it('uses only per-operation permission, never persistent allow-always', async () => {
+    const data = input(); let promptFrame: MiniMaxFrame;
+    const fake = fixture((frame, send) => { promptFrame = frame; send({ id: 'permit', method: 'session/request_permission', params: {
+      sessionId: 'minimax:native', toolCall: { kind: 'execute', title: 'Run fixture command' }, options: [
+        { optionId: 'always', kind: 'allow_always' }, { optionId: 'once', kind: 'allow_once' }, { optionId: 'deny', kind: 'reject_once' } ] } });
+    }, { reply: (frame, send) => { if (frame.id === 'permit') { expect(frame.result).toEqual({ outcome: { outcome: 'selected', optionId: 'deny' } }); done(promptFrame, send); } } });
+    await runMiniMaxCanvasTurn(data, deps(fake)); expect(data.onApproval).toHaveBeenCalledOnce();
+  });
+  it('revokes the canvas lease and relay immediately while approval is pending; late approval cannot run', async () => {
+    const data = input(), controller = new AbortController(); data.signal = controller.signal;
+    let resolveApproval!: (approved: boolean) => void;
+    data.onApproval = vi.fn(() => new Promise<boolean>(resolve => { resolveApproval = resolve; }));
+    const fake = fixture((_frame, send) => send({ id: 80, method: 'session/request_permission', params: { sessionId: 'minimax:native',
+      toolCall: { kind: 'edit', title: 'Write local file' }, options: [{ optionId: 'once', kind: 'allow_once' }] } }));
+    const run = runMiniMaxCanvasTurn(data, deps(fake)); const rejection = expect(run).rejects.toThrow('已停止');
+    await vi.waitFor(() => expect(data.onApproval).toHaveBeenCalled()); controller.abort();
+    expect(() => assertCanvasAssistantTurn(data)).toThrow(); resolveApproval(true); await rejection;
+    expect(fake.requests.some(frame => frame.method === 'session/cancel')).toBe(true);
+    expect(fs.existsSync(fake.systemPromptFile)).toBe(false);
+    expect(fake.requests.some(frame => frame.id === 80 && !frame.method)).toBe(false);
+    await expect(fetch(fake.server.url, { method: 'POST' })).rejects.toThrow();
+  });
+});
+
+describe('MiniMax Code model metadata and discovery', () => {
+  beforeEach(() => vi.stubEnv('OXLYC_SETTINGS_DIR', temporary()));
+  it.each(['0.7.9', '0.7.10'])('refreshes metadata across restarts without accumulating native chats on %s', async version => {
+    const refresh = async (options: { resumeError?: string } = {}) => {
+      const fake = fixture(done, { version, ...options });
+      const models = createMiniMaxCanvasModelInventory({ resolveEntry: () => entry, launch: fake.launch });
+      const result = await models(true);
+      return { fake, result, opened: fake.requests.filter(frame => ['session/new', 'session/resume'].includes(frame.method || '')) };
+    };
+    const first = await refresh(), second = await refresh();
+    expect(first.result.loggedIn && second.result.loggedIn).toBe(true);
+    expect(first.opened[0].method).toBe('session/new');
+    expect(second.opened).toHaveLength(1);
+    expect(second.opened[0].params?.cwd).toBe(first.opened[0].params?.cwd);
+    expect(second.opened[0].method).toBe(version === '0.7.10' ? 'session/new' : 'session/resume');
+    expect(second.fake.requests.some(frame => frame.method === 'session/prompt')).toBe(false);
+    if (version === '0.7.9') {
+      expect(second.opened[0].params?.sessionId).toBe('minimax:native');
+      const failed = await refresh({ resumeError: 'connection lost' });
+      expect(failed.result.loggedIn).toBe(false); expect(failed.opened.map(frame => frame.method)).toEqual(['session/resume']);
+      const replaced = await refresh({ resumeError: 'Resource not found: minimax:native' });
+      expect(replaced.opened.map(frame => frame.method)).toEqual(['session/resume', 'session/new']);
+    }
+  });
+  it('authenticates, preserves opaque provider options and defaults, detaches only its own probe and caches', async () => {
+    const fake = fixture(() => { throw new Error('metadata must not generate'); });
+    const models = createMiniMaxCanvasModelInventory({ resolveEntry: () => entry, launch: fake.launch, networkKey: () => 'route', timeoutMs: 2000 });
+    const result = await models(false);
+    expect(result).toMatchObject({ installed: true, loggedIn: true, message: '' });
+    expect(result.models).toEqual([
+      { id: modelA, name: 'MiniMax fixture', isDefault: true, reasoningEfforts: ['low', 'medium', 'high'], defaultReasoningEffort: 'medium' },
+      { id: modelB, name: 'Other provider', isDefault: false, reasoningEfforts: ['low', 'high'], defaultReasoningEffort: 'low' },
+    ]);
+    expect(await models(false)).toEqual(result); expect(fake.launch).toHaveBeenCalledOnce();
+    expect(fake.requests.some(frame => frame.method === 'session/prompt' || frame.params?.configId === 'permissionMode')).toBe(false);
+    expect(fake.requests.at(-1)).toMatchObject({ method: 'session/close', params: { sessionId: 'minimax:native' } });
+    expect(fake.requests.some(frame => frame.method === 'session/delete')).toBe(false);
+  });
+  it('does not treat anonymous initialize metadata as logged in or create a session after failed native authentication', async () => {
+    const fake = fixture(done, { authError: true });
+    const models = createMiniMaxCanvasModelInventory({ resolveEntry: () => entry, launch: fake.launch, timeoutMs: 2000 });
+    expect(await models(false)).toMatchObject({ installed: true, loggedIn: false, models: [] });
+    expect(fake.requests.map(frame => frame.method)).toEqual(['initialize', 'authenticate']);
+    expect(await createMiniMaxCanvasModelInventory({ resolveEntry: () => null })(false)).toMatchObject({ installed: false, loggedIn: false });
+  });
+  it('retains real catalog choices when one native variant metadata request fails, without copying stale effort', async () => {
+    const fake = fixture(done, { rejectModel: modelA });
+    const models = createMiniMaxCanvasModelInventory({ resolveEntry: () => entry, launch: fake.launch, timeoutMs: 2000 });
+    const result = await models(false);
+    expect(result).toMatchObject({ installed: true, loggedIn: true, models: [
+      { id: modelA, name: 'MiniMax fixture', isDefault: true },
+      { id: modelB, reasoningEfforts: ['low', 'high'], defaultReasoningEffort: 'low' },
+    ] });
+    expect(result.models[0].reasoningEfforts).toBeUndefined(); expect(result.capabilityNote).toContain('部分模型');
+    expect(fake.requests.some(frame => frame.method === 'session/prompt')).toBe(false);
+  });
+  it('discovers official package/managed launcher while rejecting desktop and connector tools', () => {
+    const root = temporary(), cli = path.join(root, 'official', 'cli.js'); fs.mkdirSync(path.dirname(cli)); fs.writeFileSync(cli, '');
+    fs.writeFileSync(path.join(path.dirname(cli), 'package.json'), JSON.stringify({ name: '@minimax-ai/code', bin: { mcode: './cli.js' } }));
+    expect(resolveMiniMaxCanvasEntry({ OXLYC_MINIMAX_CLI: cli }, root)?.cliPath).toBe(cli);
+    fs.writeFileSync(path.join(path.dirname(cli), 'package.json'), JSON.stringify({ name: '@mavis/mcode-tools-host', bin: { mcode: './cli.js' } }));
+    expect(resolveMiniMaxCanvasEntry({ OXLYC_MINIMAX_CLI: cli }, root)).toBeNull();
+    const release = path.join(root, '.minimax-code', 'releases', '0.7.7'), official = path.join(release, 'node_modules', '@minimax-ai', 'code');
+    fs.mkdirSync(official, { recursive: true }); fs.writeFileSync(path.join(official, 'cli.js'), '');
+    fs.writeFileSync(path.join(official, 'package.json'), JSON.stringify({ name: '@minimax-ai/code', bin: { mcode: './cli.js' } }));
+    fs.writeFileSync(path.join(root, '.minimax-code', 'current'), '0.7.7');
+    const node = path.join(root, 'managed node.exe'); fs.writeFileSync(node, '');
+    fs.writeFileSync(path.join(release, '.mcode-launcher.cmd'), `@ECHO off\n"${node}" "%~dp0node_modules\\@minimax-ai\\code\\cli.js" %*\n`);
+    expect(resolveMiniMaxCanvasEntry({}, root)).toEqual({ executable: node, args: [path.join(official, 'cli.js')], cliPath: path.join(official, 'cli.js') });
+    const unicodeNode = path.join(root, "张三's node.exe"); fs.writeFileSync(unicodeNode, '');
+    fs.writeFileSync(path.join(release, '.mcode-launcher.ps1'),
+      `#!/usr/bin/env pwsh\n& '${unicodeNode.replaceAll("'", "''")}' (Join-Path $PSScriptRoot 'node_modules\\@minimax-ai\\code\\cli.js') @args\n`);
+    expect(resolveMiniMaxCanvasEntry({}, root)?.executable).toBe(unicodeNode);
+  });
+  it.skipIf(process.platform === 'win32')('uses the official POSIX launcher with its pinned Node runtime after a fresh install', () => {
+    const root = temporary(), install = path.join(root, '.minimax-code');
+    const release = path.join(install, 'releases', '0.7.7'), pkg = path.join(release, 'lib/node_modules/@minimax-ai/code');
+    fs.mkdirSync(pkg, { recursive: true });
+    fs.writeFileSync(path.join(pkg, 'cli.js'), '');
+    fs.writeFileSync(path.join(pkg, 'package.json'), JSON.stringify({ name: '@minimax-ai/code', bin: { mcode: './cli.js' } }));
+    fs.writeFileSync(path.join(install, 'current'), '0.7.7');
+    const launcher = path.join(release, '.mcode-launcher');
+    fs.writeFileSync(launcher, '#!/bin/sh\n', { mode: 0o700 });
+    expect(resolveMiniMaxCanvasEntry({}, root)).toEqual({ executable: launcher, args: [], cliPath: path.join(pkg, 'cli.js') });
+  });
+  it('starts the resolved mcode login command for the chosen account region', async () => {
+    const root = temporary(), cli = path.join(root, 'cli.js'), record = path.join(root, 'args.json');
+    fs.writeFileSync(path.join(root, 'package.json'), JSON.stringify({ name: '@minimax-ai/code', bin: { mcode: './cli.js' } }));
+    fs.writeFileSync(cli, 'require("node:fs").writeFileSync(require("node:path").join(__dirname, "args.json"), JSON.stringify(process.argv.slice(2)))');
+    vi.stubEnv('OXLYC_MINIMAX_CLI', cli);
+    try {
+      expect(await startMiniMaxCanvasLogin('global')).toEqual({ ok: true });
+      expect(JSON.parse(fs.readFileSync(record, 'utf8'))).toEqual(['login', '--region', 'global']);
+      expect(await startMiniMaxCanvasLogin('cn')).toEqual({ ok: true });
+      expect(JSON.parse(fs.readFileSync(record, 'utf8'))).toEqual(['login', '--region', 'cn']);
+    } finally { vi.unstubAllEnvs(); }
+  });
+  it('removes inherited embedding credentials, bounds JSONL frames and never forwards raw stderr', async () => {
+    const fake = fixture(done), errors = vi.fn();
+    const rpc = new MiniMaxCanvasRpc(entry, temporary(), { MCODE_AUTH_BROKER_CAP_FILE: 'secret', MAVIS_ACCESS_TOKEN: 'secret',
+      ELECTRON_RUN_AS_NODE: '1', MINIMAX_DATA_DIR: 'official-profile', HTTPS_PROXY: 'http://proxy' }, fake.launch);
+    rpc.onError = errors;
+    const env = vi.mocked(fake.launch).mock.calls[0][2]?.env;
+    expect(env).toEqual({ MINIMAX_DATA_DIR: 'official-profile', HTTPS_PROXY: 'http://proxy' });
+    fake.child.stderr.emit('data', 'secret stderr'); expect(errors).not.toHaveBeenCalled();
+    fake.child.stdout.write('x'.repeat(8 * 1024 * 1024 + 1)); expect(errors).toHaveBeenCalledOnce(); await rpc.stopped;
+  });
+});

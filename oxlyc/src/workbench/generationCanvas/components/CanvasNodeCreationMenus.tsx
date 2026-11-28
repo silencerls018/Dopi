@@ -1,0 +1,50 @@
+import { uiText } from '../../../../electron/i18n/uiText'
+import { useTranslation } from 'react-i18next'
+import type { GenerationNodeKind } from '../model/generationCanvasTypes'
+import type { ConnectionAnchorSide } from '../store/canvasStoreTypes'
+import { cn } from '../../../utils/cn'
+import { NodeAddMenu } from './CanvasToolbar'
+import type { CanvasContextNodeMenu } from './useCanvasContextNodeMenu'
+import { DotMatrixIcon } from '../../../ui/app-shell/DotMatrixIcon'
+import { categoryAllowsCreation, categoryCreationKinds } from '../model/categoryCreationPolicy'
+
+export type CanvasConnectionCreateMenu = CanvasContextNodeMenu & {
+  sourceNodeId: string
+  sourceSide: ConnectionAnchorSide
+}
+
+export function CanvasNodeCreationMenus(props: {
+  activeCategoryId: string
+  contextMenu: CanvasContextNodeMenu | null
+  connectionMenu: CanvasConnectionCreateMenu | null
+  onAddContextNode: (kind: GenerationNodeKind, menu: CanvasContextNodeMenu) => void
+  onUpload: (menu: CanvasContextNodeMenu) => void
+  connectionKinds: GenerationNodeKind[]
+  onAddConnectedNode: (kind: GenerationNodeKind) => void
+  onOpenConnectedChatAi: () => void
+  onAddConnectedDepthVideo?: () => void
+}) {
+  useTranslation()
+  const { activeCategoryId, contextMenu, connectionMenu, connectionKinds, onAddContextNode, onUpload, onAddConnectedNode, onOpenConnectedChatAi, onAddConnectedDepthVideo } = props
+  const contextKinds = categoryCreationKinds(activeCategoryId)
+  const allowedConnectionKinds = connectionKinds.filter((kind) => categoryAllowsCreation(activeCategoryId, kind))
+  return (
+    <>
+      {contextMenu ? (
+        <NodeAddMenu className={cn('generation-canvas-v2__context-node-menu', 'z-[50]')} style={{ left: contextMenu.stageX, top: contextMenu.stageY }} kinds={contextKinds}
+          onPointerDown={(event) => event.stopPropagation()} onContextMenu={(event) => event.preventDefault()}
+          onAddNode={(kind) => onAddContextNode(kind, contextMenu)} onUpload={() => onUpload(contextMenu)} />
+      ) : null}
+      {connectionMenu && (!contextKinds || allowedConnectionKinds.length > 0) ? (
+        <NodeAddMenu className={cn('generation-canvas-v2__connection-create-menu', 'z-[50]')}
+          style={{ left: connectionMenu.stageX, top: connectionMenu.stageY }} kinds={allowedConnectionKinds}
+          bottomAction={!contextKinds && onAddConnectedDepthVideo ? { label: uiText('depthVideo'), icon: <DotMatrixIcon name="split-nine" />, onSelect: onAddConnectedDepthVideo } : undefined}
+          topActions={contextKinds ? undefined : [
+            { label: 'Chat AI', icon: <DotMatrixIcon name="bot" />, onSelect: onOpenConnectedChatAi },
+          ]}
+          onPointerDown={(event) => event.stopPropagation()} onContextMenu={(event) => event.preventDefault()}
+          onAddNode={onAddConnectedNode} />
+      ) : null}
+    </>
+  )
+}

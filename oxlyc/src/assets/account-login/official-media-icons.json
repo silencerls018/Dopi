@@ -1,0 +1,50 @@
+{
+  "xiaoyunque": {
+    "file": "xiaoyunque.png",
+    "website": "https://xyq.jianying.com/",
+    "source": "https://p26-piu.byteimg.com/tos-cn-i-8jisjyls3a/6c764ca8350d46218d462fe23ea42072~tplv-8jisjyls3a-3:0:0:q75.png",
+    "sourceElement": "link[rel=\"icon\"]",
+    "sha256": "7b6a23d234a704486afb896f1e64bb7856f95ab4ce8325a6de4e26b772ea22d1",
+    "modified": false
+  },
+  "nadou": {
+    "file": "nadou.ico",
+    "website": "https://nadoupro.iqiyi.com/",
+    "source": "https://static-s.iqiyi.com/lequ/20260417/41a4c126b3404b49932d8b0d9d20a21f.ico",
+    "sourceElement": "link[rel=\"icon\"]",
+    "sha256": "7c2d7c397ff4b9ff4823ee569f1877726544577cd5c540c5698c457ce0e48a33",
+    "modified": false
+  },
+  "oiioii": {
+    "file": "oiioii.ico",
+    "website": "https://www.oiioii.tv/",
+    "source": "https://www.oiioii.tv/favicon.ico",
+    "sourceElement": "link[rel=\"icon\"]",
+    "sha256": "220c06e174c2fa2d2c10faa2d15bf88e80ba503b2efa42da36d94d984af3c819",
+    "modified": false
+  },
+  "flova": {
+    "file": "flova.png",
+    "website": "https://flova.tv/",
+    "source": "https://flova.tv/favicon-96x96.png",
+    "sourceElement": "link[rel=\"icon\"]",
+    "sha256": "0efcc7d3c7ebccad8f73eef4942c6c60282423efd8fa477fa27f63b6bb0234f2",
+    "modified": false
+  },
+  "seko": {
+    "file": "seko.png",
+    "website": "https://seko.sensetime.com/",
+    "source": "https://seko.sensetime.com/logo-32x32.png",
+    "sourceElement": "link[rel=\"icon\"]",
+    "sha256": "104e7b08c5aee376fd9411522225363063f30b7a605b6101800b279667c0efe0",
+    "modified": false
+  },
+  "skywork": {
+    "file": "skywork.ico",
+    "website": "https://skywork.ai/",
+    "source": "https://static-s3.skyworkcdn.com/prod-skywork-web-homepage-bundle/favicon.ico",
+    "sourceElement": "link[rel=\"icon\"]",
+    "sha256": "928f41d2198a7e88075b7ea7205db0237702a07abe3abc84052910ed35eb7277",
+    "modified": false
+  }
+}

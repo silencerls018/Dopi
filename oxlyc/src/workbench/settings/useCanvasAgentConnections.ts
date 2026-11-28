@@ -1,0 +1,78 @@
+import { useCanvasClientSetup } from './useCanvasClientSetup'
+import React from 'react'
+import { useTranslation } from 'react-i18next'
+import { getDesktopBridge } from '../../desktop/bridge'
+import { NATIVE_CANVAS_AGENTS, type NativeCanvasAgent } from '../../../electron/shared/nativeCanvas'
+import { canvasAgentSetup, type CanvasAgentConnectionStatus } from './canvasAgentSetup'
+
+export type CanvasAgentConnection = {
+  status: CanvasAgentConnectionStatus | null
+  pending: 'detect' | 'verify' | 'login' | null
+  error: string
+  loginOpened: boolean
+}
+const empty = (): CanvasAgentConnection => ({ status: null, pending: null, error: '', loginOpened: false })
+
+/** Opening settings only inspects local installation. Verification and login are explicit actions. */
+export function useCanvasAgentConnections(selected: NativeCanvasAgent | null, active = true) {
+  const { t } = useTranslation()
+  const [connections, setConnections] = React.useState(() => Object.fromEntries(NATIVE_CANVAS_AGENTS.map(agent => [agent, empty()])) as Record<NativeCanvasAgent, CanvasAgentConnection>)
+  const [scanning, setScanning] = React.useState(false)
+  const reads = React.useRef(new Map<NativeCanvasAgent, Promise<void>>())
+  const alive = React.useRef(true)
+  const locks = React.useRef(new Set<NativeCanvasAgent>())
+  const api = getDesktopBridge()?.nativeCanvas
+  const update = React.useCallback((agent: NativeCanvasAgent, patch: Partial<CanvasAgentConnection>) => {
+    if (alive.current) setConnections(previous => ({ ...previous, [agent]: { ...previous[agent], ...patch } }))
+  }, [])
+  React.useEffect(() => { alive.current = true; return () => { alive.current = false } }, [])
+
+  const refresh = React.useCallback(async (agent: NativeCanvasAgent, verify = false) => {
+    if (locks.current.has(agent)) return
+    if (!api?.connectionStatus) { update(agent, { error: t('settings.connections.canvasAgents.unavailable') }); return }
+    locks.current.add(agent)
+    update(agent, { pending: verify ? 'verify' : 'detect', error: '', loginOpened: false })
+    const read = api.connectionStatus(agent, verify).then(status => {
+      if (!alive.current) return
+      setConnections(previous => {
+        const old = previous[agent]
+        const keepVerified = !verify && status.authState === 'unknown' && status.installed && old.status?.authState === 'verified' && old.status.resolvedPath === status.resolvedPath
+        return { ...previous, [agent]: { ...old, status: keepVerified ? old.status : status } }
+      })
+    }).catch(reason => update(agent, { error: reason instanceof Error ? reason.message : String(reason) }))
+      .finally(() => { reads.current.delete(agent); locks.current.delete(agent); update(agent, { pending: null }) })
+    reads.current.set(agent, read)
+    await read
+  }, [api, t, update])
+
+  React.useEffect(() => {
+    if (active && selected) void refresh(selected, false)
+  }, [selected, active, refresh])
+
+  const login = React.useCallback(async (agent: NativeCanvasAgent) => {
+    if (!canvasAgentSetup[agent].login || !connections[agent].status?.installed || locks.current.has(agent)) return
+    if (!api?.login) { update(agent, { error: t('settings.connections.canvasAgents.unavailable') }); return }
+    locks.current.add(agent)
+    update(agent, { pending: 'login', error: '', loginOpened: false })
+    try {
+      const result = await api.login(agent)
+      if (!result.ok) throw new Error(result.error || t('settings.connections.canvasAgents.loginFailed'))
+      // Opening an official login window does not prove that the account is ready.
+      update(agent, { loginOpened: true, status: await api.connectionStatus(agent, false) })
+    } catch (reason) { update(agent, { error: reason instanceof Error ? reason.message : String(reason) }) }
+    finally { locks.current.delete(agent); update(agent, { pending: null }) }
+  }, [api, connections, t, update])
+
+  const setup = useCanvasClientSetup(active, (agent, verify) => {
+    void Promise.resolve(reads.current.get(agent)).then(() => refresh(agent, verify))
+  })
+  const scan = async () => {
+    setScanning(true)
+    try { await Promise.all([setup.refresh(), ...NATIVE_CANVAS_AGENTS.map(agent => refresh(agent))]) }
+    finally { if (alive.current) setScanning(false) }
+  }
+  return { connections, refresh, login, setup, scan,
+    busy: scanning || setup.checking,
+    available: Boolean(api?.connectionStatus),
+  }
+}

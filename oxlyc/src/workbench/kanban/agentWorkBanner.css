@@ -1,0 +1,22 @@
+.agent-banner { min-width: 0; max-width: 100%; flex-shrink: 0; }
+.agent-banner__strip {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  min-height: 38px;
+  overflow-x: auto;
+  padding: 4px 16px;
+  white-space: nowrap;
+  scrollbar-width: thin;
+}
+.agent-banner__strip > *, .agent-banner__role { flex-shrink: 0; }
+.agent-banner__role { display: inline-flex; align-items: center; gap: 4px; }
+.agent-banner__name { max-width: 8em; overflow: hidden; text-overflow: ellipsis; }
+.agent-banner__strip button { white-space: nowrap; }
+.agent-banner__tokens { font-variant-numeric: tabular-nums; }
+.agent-banner__total { white-space: nowrap; }
+.agent-banner__details-anchor { height: 0; pointer-events: none; }
+.agent-banner__details { position: fixed; z-index: 10000; overflow: auto; isolation: isolate; box-shadow: 0 12px 36px #0004; border-radius: 8px; }
+.agent-banner__details > div { overflow-wrap: anywhere; }

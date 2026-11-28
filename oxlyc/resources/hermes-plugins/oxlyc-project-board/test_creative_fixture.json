@@ -1,0 +1,344 @@
+{
+  "brief": {
+    "schema": "crew-brief/v3",
+    "creative_workflow": "director-acting-dp/v1",
+    "delivery_policy": "delivery-first/v1",
+    "brief_id": "t_root",
+    "brief_hash": "brief-v1:t_root",
+    "task_kind": "video_prompt",
+    "format_mode": "controlled_multi_shot_sequence",
+    "total_duration": 38,
+    "script_title": "门边",
+    "first_actor": "林夏",
+    "required_departments": [
+      "cinematographer",
+      "gaffer",
+      "production-designer"
+    ],
+    "performance_blocks": [
+      {
+        "block_id": "b0",
+        "kind": "dialogue",
+        "start_seconds": 1,
+        "end_seconds": 3,
+        "audible_speaker": "林夏",
+        "text": "你把门关上。",
+        "participants": [
+          "林夏"
+        ],
+        "cut_forbidden": true
+      },
+      {
+        "block_id": "b1",
+        "kind": "dialogue",
+        "start_seconds": 4,
+        "end_seconds": 6,
+        "audible_speaker": "小周",
+        "text": "你先放下手。",
+        "participants": [
+          "小周"
+        ],
+        "cut_forbidden": true
+      },
+      {
+        "block_id": "b2",
+        "kind": "dialogue",
+        "start_seconds": 23,
+        "end_seconds": 25,
+        "audible_speaker": "林夏",
+        "text": "我只想离开。",
+        "participants": [
+          "林夏"
+        ],
+        "cut_forbidden": true
+      }
+    ],
+    "coverage_plan": [],
+    "director_shot_plan": [],
+    "lighting_beats": [],
+    "cut_plan": [
+      {
+        "cut_id": "CUT_1",
+        "duration": 12,
+        "audible_speaker": "林夏",
+        "audible_speakers": [
+          "林夏",
+          "小周"
+        ]
+      },
+      {
+        "cut_id": "CUT_2",
+        "duration": 10,
+        "audible_speaker": "",
+        "audible_speakers": []
+      },
+      {
+        "cut_id": "CUT_3",
+        "duration": 16,
+        "audible_speaker": "林夏",
+        "audible_speakers": [
+          "林夏"
+        ]
+      }
+    ],
+    "prompt_plan": {
+      "units": [
+        {
+          "shot_ids": [
+            "CUT_1",
+            "CUT_2"
+          ],
+          "format_mode": "controlled_multi_shot_sequence",
+          "logline": "林夏试图掌握离开的主动权，小周盯住她逐渐靠近腰部的手。",
+          "spatial": "夜晚旧仓库，门在北墙，桌在屋中央。林夏站在桌东侧，右手靠近腰部；小周位于门内侧，面向林夏。克制写实，保持轴线与人物自身左右关系。",
+          "ambience": "窗外细雨，室内衣料轻擦与呼吸声。",
+          "score": "低音弦乐渐弱，给呼吸留出空间。",
+          "references": []
+        },
+        {
+          "shot_ids": [
+            "CUT_3"
+          ],
+          "format_mode": "single_continuous_take",
+          "logline": "林夏说出离开的愿望，手从腰间落下，望向门内的小周。",
+          "spatial": "夜晚旧仓库，门在北墙，桌在屋中央。林夏站在桌东侧，右手靠近腰部；小周位于门内侧，面向林夏。克制写实，保持轴线与人物自身左右关系。",
+          "ambience": "雨声持续，鞋底摩擦水泥地。",
+          "score": "",
+          "references": []
+        }
+      ]
+    }
+  },
+  "acting": {
+    "schema": "performance-handoff/v2",
+    "role": "gaffer",
+    "task_id": "t_actor",
+    "root_task_id": "t_root",
+    "brief_id": "t_root",
+    "brief_hash": "brief-v1:t_root",
+    "task_kind": "video_prompt",
+    "format_mode": "controlled_multi_shot_sequence",
+    "total_duration": 38,
+    "status": "complete",
+    "continuity_locks": [
+      "林夏使用右手，小周站在门内。"
+    ],
+    "director_decisions_needed": [],
+    "cuts": [
+      {
+        "cut_id": "CUT_1",
+        "duration": 12,
+        "continuity_in": "林夏右手在腰侧，小周站在门内。",
+        "continuity_out": "林夏右手停在腰部附近，仍未握住枪柄。",
+        "events": [
+          {
+            "event_id": "e_hand",
+            "subject": "林夏",
+            "trigger": "听见门轴轻响后",
+            "start_seconds": 0.5,
+            "end_seconds": 6,
+            "action": "右手缓缓伸向腰部枪柄，指尖轻微颤抖，随后悬停。",
+            "visibility": "must_show",
+            "continuity_in": "身体保持面向对方，目光落在对方面部。",
+            "continuity_out": "重心稳定，手未接触道具。"
+          },
+          {
+            "event_id": "e_line1",
+            "subject": "林夏",
+            "trigger": "听见门轴轻响后",
+            "start_seconds": 1,
+            "end_seconds": 3,
+            "action": "目光维持在门边的小周脸上，压低声音说话。",
+            "visibility": "must_show",
+            "continuity_in": "身体保持面向对方，目光落在对方面部。",
+            "continuity_out": "重心稳定，手未接触道具。",
+            "speaker": "林夏",
+            "dialogue": "你把门关上。",
+            "delivery": "低声，句尾放缓，保留自然呼吸。"
+          },
+          {
+            "event_id": "e_line2",
+            "subject": "小周",
+            "trigger": "听见门轴轻响后",
+            "start_seconds": 4,
+            "end_seconds": 6,
+            "action": "盯住林夏的右手，保持站位并开口。",
+            "visibility": "must_show",
+            "continuity_in": "身体保持面向对方，目光落在对方面部。",
+            "continuity_out": "重心稳定，手未接触道具。",
+            "speaker": "小周",
+            "dialogue": "你先放下手。",
+            "delivery": "低声，句尾放缓，保留自然呼吸。"
+          }
+        ]
+      },
+      {
+        "cut_id": "CUT_2",
+        "duration": 10,
+        "continuity_in": "小周站在门内，双脚落地，视线落在林夏腰侧。",
+        "continuity_out": "小周没有靠近，呼气后目光抬向林夏。",
+        "events": [
+          {
+            "event_id": "e_listen",
+            "subject": "小周",
+            "trigger": "听见门轴轻响后",
+            "start_seconds": 0,
+            "end_seconds": 8,
+            "action": "维持站位，肩部随呼气缓慢下沉，视线从手抬向对方面部。",
+            "visibility": "must_show",
+            "continuity_in": "身体保持面向对方，目光落在对方面部。",
+            "continuity_out": "重心稳定，手未接触道具。"
+          }
+        ]
+      },
+      {
+        "cut_id": "CUT_3",
+        "duration": 16,
+        "continuity_in": "林夏右手悬在腰侧，面向门内的小周。",
+        "continuity_out": "林夏右手落到身侧，望着门内的小周。",
+        "events": [
+          {
+            "event_id": "e_line3",
+            "subject": "林夏",
+            "trigger": "听见门轴轻响后",
+            "start_seconds": 1,
+            "end_seconds": 3,
+            "action": "望向门内的小周，缓慢说出离开的愿望。",
+            "visibility": "must_show",
+            "continuity_in": "身体保持面向对方，目光落在对方面部。",
+            "continuity_out": "重心稳定，手未接触道具。",
+            "speaker": "林夏",
+            "dialogue": "我只想离开。",
+            "delivery": "低声，句尾放缓，保留自然呼吸。"
+          },
+          {
+            "event_id": "e_lower",
+            "subject": "林夏",
+            "trigger": "听见门轴轻响后",
+            "start_seconds": 4,
+            "end_seconds": 12,
+            "action": "右手缓慢从腰侧落到身侧，保持身体朝向门口。",
+            "visibility": "must_show",
+            "continuity_in": "身体保持面向对方，目光落在对方面部。",
+            "continuity_out": "重心稳定，手未接触道具。"
+          }
+        ]
+      }
+    ]
+  },
+  "dp": {
+    "schema": "cinematography-handoff/v2",
+    "role": "cinematographer",
+    "task_id": "t_dp",
+    "root_task_id": "t_root",
+    "brief_id": "t_root",
+    "brief_hash": "brief-v1:t_root",
+    "task_kind": "video_prompt",
+    "format_mode": "controlled_multi_shot_sequence",
+    "total_duration": 38,
+    "status": "complete",
+    "continuity_locks": [
+      "林夏使用右手，小周站在门内。"
+    ],
+    "director_decisions_needed": [],
+    "cuts": [
+      {
+        "cut_id": "CUT_1",
+        "duration": 12,
+        "continuity_in": "机位位于南墙侧，平视人物，手部无遮挡。",
+        "continuity_out": "机位保持在关系轴线南侧，人物仍在画内。",
+        "camera": {
+          "framing": "中景容纳人物面部及腰侧右手",
+          "angle": "平视，三分之四正面",
+          "focus": "焦点覆盖面部与腰部手势",
+          "movement": "沿视轴缓慢推进，动作悬停时柔和停止",
+          "optics": "中等焦距，适中景深"
+        },
+        "lighting": "北墙窗外冷色软光照亮面部和手背，室内顶灯微暖，保留柔和阴影与手部轮廓。",
+        "performance_sync": [
+          {
+            "event_id": "e_hand",
+            "framing_and_visibility": "保留面部与动作部位，确保手指颤抖可辨",
+            "focus": "焦点维持动作部位清晰",
+            "movement": "缓推与伸手同起，停手后柔和停机",
+            "trigger": "手开始伸向腰部时启动缓推",
+            "coverage_status": "covered"
+          },
+          {
+            "event_id": "e_line1",
+            "framing_and_visibility": "保留面部与动作部位，确保手指颤抖可辨",
+            "focus": "焦点维持动作部位清晰",
+            "movement": "维持既定缓推与平稳构图",
+            "trigger": "人物开始动作或发声时保持其在画内",
+            "coverage_status": "covered"
+          },
+          {
+            "event_id": "e_line2",
+            "framing_and_visibility": "保留面部与动作部位，确保手指颤抖可辨",
+            "focus": "焦点维持动作部位清晰",
+            "movement": "维持既定缓推与平稳构图",
+            "trigger": "人物开始动作或发声时保持其在画内",
+            "coverage_status": "covered"
+          }
+        ]
+      },
+      {
+        "cut_id": "CUT_2",
+        "duration": 10,
+        "continuity_in": "机位位于南墙侧，平视人物，手部无遮挡。",
+        "continuity_out": "机位保持在关系轴线南侧，人物仍在画内。",
+        "camera": {
+          "framing": "中景容纳人物面部及腰侧右手",
+          "angle": "平视，三分之四正面",
+          "focus": "焦点覆盖面部与腰部手势",
+          "movement": "沿视轴缓慢推进，动作悬停时柔和停止",
+          "optics": "中等焦距，适中景深"
+        },
+        "lighting": "北墙窗外冷色软光照亮面部和手背，室内顶灯微暖，保留柔和阴影与手部轮廓。",
+        "performance_sync": [
+          {
+            "event_id": "e_listen",
+            "framing_and_visibility": "保留面部与动作部位，确保手指颤抖可辨",
+            "focus": "焦点维持动作部位清晰",
+            "movement": "维持既定缓推与平稳构图",
+            "trigger": "人物开始动作或发声时保持其在画内",
+            "coverage_status": "covered"
+          }
+        ]
+      },
+      {
+        "cut_id": "CUT_3",
+        "duration": 16,
+        "continuity_in": "机位位于南墙侧，平视人物，手部无遮挡。",
+        "continuity_out": "机位保持在关系轴线南侧，人物仍在画内。",
+        "camera": {
+          "framing": "中景容纳人物面部及腰侧右手",
+          "angle": "平视，三分之四正面",
+          "focus": "焦点覆盖面部与腰部手势",
+          "movement": "沿视轴缓慢推进，动作悬停时柔和停止",
+          "optics": "中等焦距，适中景深"
+        },
+        "lighting": "北墙窗外冷色软光照亮面部和手背，室内顶灯微暖，保留柔和阴影与手部轮廓。",
+        "performance_sync": [
+          {
+            "event_id": "e_line3",
+            "framing_and_visibility": "保留面部与动作部位，确保手指颤抖可辨",
+            "focus": "焦点维持动作部位清晰",
+            "movement": "维持既定缓推与平稳构图",
+            "trigger": "人物开始动作或发声时保持其在画内",
+            "coverage_status": "covered"
+          },
+          {
+            "event_id": "e_lower",
+            "framing_and_visibility": "保留面部与动作部位，确保手指颤抖可辨",
+            "focus": "焦点维持动作部位清晰",
+            "movement": "维持既定缓推与平稳构图",
+            "trigger": "人物开始动作或发声时保持其在画内",
+            "coverage_status": "covered"
+          }
+        ]
+      }
+    ],
+    "performance_source_task_id": "t_actor"
+  }
+}

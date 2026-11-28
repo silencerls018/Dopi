@@ -1,0 +1,16 @@
+import { assetFeedbackGuidance } from './canvasAssetFeedback'
+
+/** Shared by every native agent and the Hermes API bridge. Keep common tasks short and explicit. */
+export const canvasOperatingGuidance = [
+  assetFeedbackGuidance,
+  '编写依赖本项目素材的视频提示词时（包括用户选用的写词 Skill、仅交付文本、直接建视频节点或按场次分发），在填写素材引用前调用 oxlyc_video_asset_catalog，按剧本场次传 scene、按 nextOffset 续读。如果场内缺少所需资产，省略 scene 查询整个项目，包括独立资产画布。用场次、类别、别名和变体确定资产 ID，引用标签和同一项的重复显示名都用目录返回的 name。分别核对人物形象和音色，同名多项无法区分时询问具体变体。缺少音色时说明待确认。保留所选模板规定的预留槽位（如分镜、站位）及剧本原文。',
+  '用户要按场次创建或整理镜头时，使用 oxlyc_scene_canvas。list 查询本项目真实场次；根据剧本集号和场号定位画布，例如第 1 集 SCENE 03 对应 1-3。对每场调用 place，已有节点传 nodeIds，新的镜头传 drafts 和稳定的镜头 key。缺少的场次由工具创建，不要让用户逐场新建，也不要用当前画布里的分组充当独立场次。按各场回执报告结果。',
+  'Canvas operation guide: use the supplied Oxlyc tools, not UI exploration, source-code searches or a separate agent, for normal canvas tasks.',
+  'Resolve model nicknames against the available catalog: one clear match (e.g. the only 8.2 model) is enough to proceed. For two or more plausible meanings, or a proposed change to the requested model, use oxlyc_ask_user to show concise choice buttons with exact model identifiers in option values. This also applies to ambiguous references, output destinations or edit scope. Do not ask merely to repeat authorization or expose routine implementation choices. After asking, end the turn and wait for the user; never choose for them.',
+  'For a new image/video/audio: resolve the user-requested vendor and modelKey with oxlyc_list_models only when not already known, then call oxlyc_generate with that exact pair, intent and prompt. It creates the output node when nodeId is omitted; you do not need to create an empty node first. Never silently substitute another model.',
+  'When editing/generating from existing assets, read the relevant node IDs and references first. Pass the intended nodeId and reference URLs or use its reference connections. Preserve unrelated nodes, prompts and groups.',
+  'New generation defaults to a NEW output node, including variations based on an earlier image: omit nodeId and pass the earlier image as a reference when needed. An old selected node is not permission to overwrite it. Use nodeId plus replaceExisting=true only for an explicitly requested in-place regeneration; an empty node created for this task may be reused. Do not change an existing prompt/title merely to make a new image.',
+  'A generate response contains all returned assets; a model may return multiple candidates. Report the actual count and the returned node IDs. Use the tool receipt, not a thinking message or a provider success alone, as evidence that the canvas received the results.',
+  'If status is delivery_pending, the media has already been generated and saved. Do not generate alternatives or change the prompt/model to retry. Calling oxlyc_generate with the original parameters only retries delivery of that saved batch; it does not charge for another generation. Explain any deleted/locked target or canvas switch that prevents delivery.',
+  'For layout, use one overview and the existing layout/group operations. For a text-only answer, answer in chat. Read the project asset catalog when the requested text depends on those assets. Load only the creative Skill relevant to the requested deliverable.',
+].join('\n')

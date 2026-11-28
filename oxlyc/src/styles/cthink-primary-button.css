@@ -1,0 +1,66 @@
+@keyframes cthink-generate-dots {
+  from { transform: translate3d(-14px, 8px, 0); opacity: .3; }
+  to { transform: translate3d(15px, -9px, 0); opacity: .55; }
+}
+
+@keyframes cthink-button-scan {
+  0%, 18% { transform: translate3d(-140%, 0, 0) skewX(-18deg); opacity: 0; }
+  30%, 68% { opacity: .8; }
+  82%, 100% { transform: translate3d(760%, 0, 0) skewX(-18deg); opacity: 0; }
+}
+
+:is(.cthink-generate-matrix, dialog.drama-workspace button.primary) {
+  position: relative;
+  overflow: hidden;
+  isolation: isolate;
+  background: linear-gradient(115deg, rgba(18,35,29,.94), rgba(7,15,12,.96));
+  border-color: color-mix(in oklch, var(--oxlyc-media-success) 25%, transparent);
+  color: var(--oxlyc-media-success);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.08), inset 0 -1px 0 rgba(0,0,0,.5), 0 0 22px rgba(70,225,177,.08);
+  transition: border-color 150ms, box-shadow 150ms;
+
+  &:enabled:hover {
+    border-color: color-mix(in oklch, var(--oxlyc-media-success) 50%, transparent);
+    box-shadow: 0 0 26px rgba(78,229,181,.14);
+  }
+
+  /* Keep the moving texture behind text even when the button has a bare text node. */
+  &::before,
+  &::after {
+    content: '';
+    position: absolute;
+    z-index: -1;
+    pointer-events: none;
+    will-change: transform, opacity;
+  }
+
+  &::before {
+    inset: -12px;
+    opacity: .34;
+    background-image: radial-gradient(circle, rgba(119,255,211,.72) 1px, transparent 1.5px);
+    background-size: 12px 12px;
+    mask-image: linear-gradient(90deg, transparent, #000 24%, #000 76%, transparent);
+    animation: cthink-generate-dots 4.6s linear infinite alternate;
+  }
+
+  &::after {
+    top: 5px;
+    bottom: 5px;
+    left: 0;
+    width: 15%;
+    transform: translate3d(-140%,0,0) skewX(-18deg);
+    background: linear-gradient(90deg, transparent, rgba(191,255,234,.22), transparent);
+    animation: cthink-button-scan 3.6s ease-in-out infinite;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    transition: none;
+    &::before, &::after { animation: none; will-change: auto; }
+  }
+
+  :root[data-canvas-performance='true'] & {
+    transition: none;
+    box-shadow: none;
+    &::before, &::after { content: none; }
+  }
+}

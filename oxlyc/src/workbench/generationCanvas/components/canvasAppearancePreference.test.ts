@@ -1,0 +1,102 @@
+import { describe, expect, it } from 'vitest'
+import {
+  CANVAS_BACKGROUND_COLOR_VALUES,
+  DEFAULT_CANVAS_APPEARANCE,
+  normalizeCanvasAppearance,
+  randomizeCanvasStarfield,
+  STARFIELD_STYLES,
+  isStarfieldActive,
+  setCanvasEndTimeBackground,
+} from './canvasAppearancePreference'
+
+describe('canvasAppearancePreference', () => {
+  it('can randomly enable every effect from an ordinary background without changing its settings', () => {
+    const appearance = normalizeCanvasAppearance({ style: 'grid', color: 'mistBlue', starfieldStyle: 'nebula' })
+    for (const [index, mode] of STARFIELD_STYLES.entries()) {
+      const chosen = randomizeCanvasStarfield(appearance, false, () => (index + 0.5) / STARFIELD_STYLES.length)
+      expect(chosen).toEqual({ style: 'grid', color: 'mistBlue', starfield: true, starfieldStyle: mode })
+    }
+  })
+  it('does not choose or enable an effect in performance mode', () => {
+    for (const starfield of [true, false]) {
+      const appearance = normalizeCanvasAppearance({ starfield, starfieldStyle: 'nebula' })
+      expect(randomizeCanvasStarfield(appearance, true, () => { throw new Error('Must not sample while disabled') })).toBe(appearance)
+    }
+  })
+  it('keeps the trial opt-in and preserves normal background choices when toggled', () => {
+    const appearance = normalizeCanvasAppearance({ style: 'grid', color: 'mistBlue' })
+    expect(appearance.starfield).toBe(false)
+    const enabled = setCanvasEndTimeBackground(appearance, true, false)
+    expect(enabled).toEqual({ style: 'grid', color: 'mistBlue', starfield: true, starfieldStyle: 'endTime' })
+    expect(normalizeCanvasAppearance(enabled)).toEqual(enabled)
+    const disabled = setCanvasEndTimeBackground(enabled, false, false)
+    expect(disabled).toEqual({ ...enabled, starfield: false })
+    expect(isStarfieldActive(disabled, false)).toBe(false)
+    expect(setCanvasEndTimeBackground(disabled, true, false)).toEqual(enabled)
+  })
+  it('excludes the current effect while allowing every other effect, including both 3D scenes', () => {
+    for (const current of STARFIELD_STYLES) {
+      const appearance = normalizeCanvasAppearance({ starfield: true, starfieldStyle: current })
+      const samples = Array.from({ length: STARFIELD_STYLES.length - 1 }, (_, index) =>
+        randomizeCanvasStarfield(appearance, false, () => (index + 0.5) / (STARFIELD_STYLES.length - 1)).starfieldStyle)
+      expect(samples).not.toContain(current)
+      expect(new Set(samples)).toEqual(new Set(STARFIELD_STYLES.filter(style => style !== current)))
+    }
+  })
+  it('suspends the trial in performance mode without erasing its persisted choice', () => {
+    const trial = normalizeCanvasAppearance({ starfield: true, starfieldStyle: 'endTime' })
+    expect(isStarfieldActive(trial, true)).toBe(false)
+    expect(setCanvasEndTimeBackground(trial, false, true)).toBe(trial)
+    expect(setCanvasEndTimeBackground(DEFAULT_CANVAS_APPEARANCE, true, true)).toBe(DEFAULT_CANVAS_APPEARANCE)
+    expect(isStarfieldActive(trial, false)).toBe(true)
+    expect(normalizeCanvasAppearance({ starfieldStyle: 'endTime' }).starfield).toBe(false)
+  })
+  it('restores the chosen starfield after leaving performance mode', () => {
+    const appearance = normalizeCanvasAppearance({ starfield: true, starfieldStyle: 'nebula' })
+    expect(isStarfieldActive(appearance, false)).toBe(true)
+    expect(isStarfieldActive(appearance, true)).toBe(false)
+    expect(appearance.starfieldStyle).toBe('nebula')
+    expect(isStarfieldActive(appearance, false)).toBe(true)
+    expect(isStarfieldActive({ ...appearance, starfield: false }, false)).toBe(false)
+  })
+  it('validates all effect modes and migrates older preferences', () => {
+    for (const starfieldStyle of STARFIELD_STYLES) {
+      expect(normalizeCanvasAppearance({ starfieldStyle }).starfieldStyle).toBe(starfieldStyle)
+    }
+    expect(normalizeCanvasAppearance({ starfield: true }).starfieldStyle).toBe('stars')
+    expect(normalizeCanvasAppearance({ starfieldStyle: 'bad' }).starfieldStyle).toBe('stars')
+  })
+  it('keeps every semantic color bound to a theme-specific canvas token', () => {
+    expect(CANVAS_BACKGROUND_COLOR_VALUES.default).toBe('var(--generation-canvas-color-default)')
+    expect(CANVAS_BACKGROUND_COLOR_VALUES.paperWhite).toBe('var(--generation-canvas-color-paper-white)')
+    expect(CANVAS_BACKGROUND_COLOR_VALUES.lightPurple).toBe('var(--generation-canvas-color-light-purple)')
+  })
+
+  it('accepts supported style and color values', () => {
+    expect(normalizeCanvasAppearance({ style: 'grid', color: 'coolGray' })).toEqual({
+      style: 'grid',
+      color: 'coolGray',
+      starfield: false,
+      starfieldStyle: 'stars',
+    })
+  })
+
+  it('falls back field-by-field for corrupt persisted preferences', () => {
+    expect(normalizeCanvasAppearance({ style: 'photo', color: 'neon' })).toEqual(DEFAULT_CANVAS_APPEARANCE)
+    expect(normalizeCanvasAppearance({ style: 'solid', color: 42 })).toEqual({
+      style: 'solid',
+      color: 'default',
+      starfield: false,
+      starfieldStyle: 'stars',
+    })
+  })
+
+  it('persists the generation canvas starfield independently', () => {
+    expect(normalizeCanvasAppearance({ style: 'dots', color: 'default', starfield: true })).toEqual({
+      style: 'dots',
+      color: 'default',
+      starfield: true,
+      starfieldStyle: 'stars',
+    })
+  })
+})

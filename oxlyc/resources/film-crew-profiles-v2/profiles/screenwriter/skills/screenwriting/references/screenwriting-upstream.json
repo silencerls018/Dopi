@@ -1,0 +1,221 @@
+{
+  "repository": "https://github.com/jtydhr88/screenwriting-skills",
+  "version": "2.0.0",
+  "revision": "92022d2123676857e73f3ae94a9b76b6cb3f65b8",
+  "committedAt": "2026-09-12T14:07:35Z",
+  "sourcePath": "plugins/screenwriting/skills",
+  "skillCount": 21,
+  "upstreamLicense": "For personal study use",
+  "upstreamNotice": "仅供个人学习使用；引文版权归原作者与译者。",
+  "integration": "All upstream instruction bodies are unchanged. oxlyc role routing and video-production adaptation live in screenwriting/SKILL.md. Only screenwriting remains always-loaded.",
+  "compatibilityPatch": {
+    "change": "Quote YAML descriptions containing colon-space; parsed description text and instruction bodies are unchanged.",
+    "files": [
+      "sw-chinese-opera-banqiang/SKILL.md",
+      "sw-chinese-series-practice/SKILL.md",
+      "sw-dialogue/SKILL.md",
+      "sw-japanese-screenwriting/SKILL.md",
+      "sw-korean-french-screenwriting/SKILL.md",
+      "sw-series-case-studies/SKILL.md",
+      "sw-series-engine-bible/SKILL.md"
+    ]
+  },
+  "sha256": {
+    "chekhov-dramaturgy/SKILL.md": {
+      "upstream": "1baaec90da04dce0f7d1e3d798843850660ca7bccc804c5ea0c5c1486e6191b6",
+      "installed": "1baaec90da04dce0f7d1e3d798843850660ca7bccc804c5ea0c5c1486e6191b6"
+    },
+    "chekhov-dramaturgy/reference.md": {
+      "upstream": "62e0ca7f7ff3923de05c8aa7765e0fb77bf708c3ae2ff27253f72bbb60b33ebb",
+      "installed": "62e0ca7f7ff3923de05c8aa7765e0fb77bf708c3ae2ff27253f72bbb60b33ebb"
+    },
+    "ozu-screenplay-style/SKILL.md": {
+      "upstream": "5e707de37bc3f983eaf4beda0d235643c5d72cea9fd69cabf3700c7773bdbf8c",
+      "installed": "5e707de37bc3f983eaf4beda0d235643c5d72cea9fd69cabf3700c7773bdbf8c"
+    },
+    "ozu-screenplay-style/reference.md": {
+      "upstream": "22bc545fc6f7e2c2c07895f44c02bec884bd24544449cf2d1708e1b9cbc1fcd8",
+      "installed": "22bc545fc6f7e2c2c07895f44c02bec884bd24544449cf2d1708e1b9cbc1fcd8"
+    },
+    "succession-series-writing/SKILL.md": {
+      "upstream": "76cb8e3a1e24c22037e5ad148b4d12bdcedf7c834019f954c11d8ecfb3355bed",
+      "installed": "76cb8e3a1e24c22037e5ad148b4d12bdcedf7c834019f954c11d8ecfb3355bed"
+    },
+    "succession-series-writing/reference.md": {
+      "upstream": "3a40aff0163fe6f7bb2fab686cb55a00e14d6781b7e72b543e95747d2e601df5",
+      "installed": "3a40aff0163fe6f7bb2fab686cb55a00e14d6781b7e72b543e95747d2e601df5"
+    },
+    "sw-american-case-studies/SKILL.md": {
+      "upstream": "a136e1232a3b2d9996e05df1259d17eb370720f4ac4532387de2c10b02ed6aa4",
+      "installed": "a136e1232a3b2d9996e05df1259d17eb370720f4ac4532387de2c10b02ed6aa4"
+    },
+    "sw-american-case-studies/reference.md": {
+      "upstream": "bc9b750c25886c108673e3aca099c6aef3fc8b4b33b9b85b7261b45c597ead48",
+      "installed": "bc9b750c25886c108673e3aca099c6aef3fc8b4b33b9b85b7261b45c597ead48"
+    },
+    "sw-character-conflict/SKILL.md": {
+      "upstream": "78366b571045567c5c13391719754d90a33f8f2ec65d63e97bffeb7f1845ac86",
+      "installed": "78366b571045567c5c13391719754d90a33f8f2ec65d63e97bffeb7f1845ac86"
+    },
+    "sw-character-conflict/reference.md": {
+      "upstream": "610b37466a4168249a3688478dcbfba07d65977377777cb385fc2b6c0e8ad2d3",
+      "installed": "610b37466a4168249a3688478dcbfba07d65977377777cb385fc2b6c0e8ad2d3"
+    },
+    "sw-chinese-opera-banqiang/SKILL.md": {
+      "upstream": "6aabb60d967745fe201ed6ae66e3e847ef12cff15883977040422ed04540541c",
+      "installed": "19d22b6253a6124362ef2076824f470ec3bf0c46373794b10131930b4c628c6b"
+    },
+    "sw-chinese-opera-banqiang/reference.md": {
+      "upstream": "d9a2e63a2cf3f26396c848b0f9b46399ef9765754d67abfb2745da14368efcf9",
+      "installed": "d9a2e63a2cf3f26396c848b0f9b46399ef9765754d67abfb2745da14368efcf9"
+    },
+    "sw-chinese-series-practice/SKILL.md": {
+      "upstream": "1196bfd4bc30f4e6c2d09db4f35768489b76cfc4c0d715223c947513e6068663",
+      "installed": "b3cbc483b25cbb7821a86b5142043c058ac5f372e23eee999b4052be654fffab"
+    },
+    "sw-chinese-series-practice/reference-cases.md": {
+      "upstream": "f754deb084bd5d43979265760daac0af552f0426f1bfe5328985df372119732b",
+      "installed": "f754deb084bd5d43979265760daac0af552f0426f1bfe5328985df372119732b"
+    },
+    "sw-chinese-series-practice/reference-rules.md": {
+      "upstream": "bc48d8d2143ea5138eac50a455f6ac353572b67e2d9891bedc685dacc1bffd61",
+      "installed": "bc48d8d2143ea5138eac50a455f6ac353572b67e2d9891bedc685dacc1bffd61"
+    },
+    "sw-chinese-series-practice/reference-samples.md": {
+      "upstream": "4659b0b2e03331dbc68abccab72479c9e77578b3345bdc5f75b5ddf071586123",
+      "installed": "4659b0b2e03331dbc68abccab72479c9e77578b3345bdc5f75b5ddf071586123"
+    },
+    "sw-chinese-series-practice/reference.md": {
+      "upstream": "21ad118cbf4fc6ed92d6c2bdaa9ebe9813011e98ac96a990a4ed03ae7d33c7a5",
+      "installed": "21ad118cbf4fc6ed92d6c2bdaa9ebe9813011e98ac96a990a4ed03ae7d33c7a5"
+    },
+    "sw-dialogue/SKILL.md": {
+      "upstream": "6f012a4cd0758ba59c8651dff96a28a1df8894a71c8f19c31e1e403789e391bf",
+      "installed": "80f4c84395eea1a268e74c7d58ba7486e22e24e1f734d3be61e1fe83e50f583c"
+    },
+    "sw-dialogue/reference.md": {
+      "upstream": "05208fc37ad225436a32fa1cbcf07ae39d71419d912eb2a5e7b2aed4616635db",
+      "installed": "05208fc37ad225436a32fa1cbcf07ae39d71419d912eb2a5e7b2aed4616635db"
+    },
+    "sw-format-adaptation/SKILL.md": {
+      "upstream": "b4c6519214b624e44b46ae9aad263812f9d8b9942d97a9ad74be8204080276c5",
+      "installed": "b4c6519214b624e44b46ae9aad263812f9d8b9942d97a9ad74be8204080276c5"
+    },
+    "sw-format-adaptation/reference.md": {
+      "upstream": "5b5329c585374a7267ee3b0ee1576a7b98035ea8af65c484513ab29c63ec13eb",
+      "installed": "5b5329c585374a7267ee3b0ee1576a7b98035ea8af65c484513ab29c63ec13eb"
+    },
+    "sw-industry-business/SKILL.md": {
+      "upstream": "ed8a5bd429505db50a437b33943f1603d6cb34c77211b29059ba6901511b4150",
+      "installed": "ed8a5bd429505db50a437b33943f1603d6cb34c77211b29059ba6901511b4150"
+    },
+    "sw-industry-business/reference.md": {
+      "upstream": "485083abf2b571b7d6a94db972cfa95b1cc09e3174d59ca2cec014a0438d13d9",
+      "installed": "485083abf2b571b7d6a94db972cfa95b1cc09e3174d59ca2cec014a0438d13d9"
+    },
+    "sw-japanese-screenwriting/SKILL.md": {
+      "upstream": "5a1ac0e976010308f02551de33c143048c403e403040c4af1f7fec83758b9726",
+      "installed": "930be80038d4488802d44f7583cc5decbc8b7cad3b48cc5f8d1ef243efd99300"
+    },
+    "sw-japanese-screenwriting/reference.md": {
+      "upstream": "41928f3f82c17a2216f6b3aa3e5a108aa0e6418cebd9b485732f56e7bb8fc8e3",
+      "installed": "41928f3f82c17a2216f6b3aa3e5a108aa0e6418cebd9b485732f56e7bb8fc8e3"
+    },
+    "sw-korean-french-screenwriting/SKILL.md": {
+      "upstream": "e9ec943174e92076beb8855ab46294cda45cbef0f5bc17f64e3e2e615bb340ad",
+      "installed": "347d820789577f5823586e7b2472b7d5cb4d76083eb37b7c72c04ae2fb0f5005"
+    },
+    "sw-premise-theme/SKILL.md": {
+      "upstream": "d60728670625dd781cfe5653e0632ab42a21ce0db9d3bc8f98ece84f03d98e4c",
+      "installed": "d60728670625dd781cfe5653e0632ab42a21ce0db9d3bc8f98ece84f03d98e4c"
+    },
+    "sw-premise-theme/reference.md": {
+      "upstream": "47fdede6501fabef3ff5837e282cd24094af01e1e748ebe94b96eb6bf3255c92",
+      "installed": "47fdede6501fabef3ff5837e282cd24094af01e1e748ebe94b96eb6bf3255c92"
+    },
+    "sw-scene-craft/SKILL.md": {
+      "upstream": "f9420425a1cecf38d7332b0ce1e752d9287432d0c8500b5d4b92f7a77394026e",
+      "installed": "f9420425a1cecf38d7332b0ce1e752d9287432d0c8500b5d4b92f7a77394026e"
+    },
+    "sw-scene-craft/reference.md": {
+      "upstream": "2f2e998eadca198c76cca1ba56a7fc89fa398cef015b8b9262611320b36077be",
+      "installed": "2f2e998eadca198c76cca1ba56a7fc89fa398cef015b8b9262611320b36077be"
+    },
+    "sw-series-case-studies/SKILL.md": {
+      "upstream": "d89f656ca8a243bb7c17bcad7f3d966da6006fa0f6b8d4a17caf572fd2030bc3",
+      "installed": "6221714b8eb3886e9c77da2a81188884c5d1f01493ef6dae4873d487f4e13632"
+    },
+    "sw-series-case-studies/reference-asia.md": {
+      "upstream": "6412c24b7c05a8fea9952daf4e3aca5e79914d9c8c037d2f903c9777bb423293",
+      "installed": "6412c24b7c05a8fea9952daf4e3aca5e79914d9c8c037d2f903c9777bb423293"
+    },
+    "sw-series-case-studies/reference-pilots.md": {
+      "upstream": "7e6524f2528d28167b1f7082631afb5c18af31b147706fe686bfdc7d4dbe4ff2",
+      "installed": "7e6524f2528d28167b1f7082631afb5c18af31b147706fe686bfdc7d4dbe4ff2"
+    },
+    "sw-series-case-studies/reference.md": {
+      "upstream": "c52bd63f7e5b5e8fa8ccdf64ce7f538daa6c95acb388240a7c24e6665e10f6e4",
+      "installed": "c52bd63f7e5b5e8fa8ccdf64ce7f538daa6c95acb388240a7c24e6665e10f6e4"
+    },
+    "sw-series-engine-bible/SKILL.md": {
+      "upstream": "a2c65872dcf32939cf9e1b0776d5292081dfc6400cf323c2ef369e5d1968a304",
+      "installed": "a52a7244907d49750b8efe34b70fcfc6b5c814c5adf1891b2bbb599686cc5ea5"
+    },
+    "sw-series-engine-bible/reference-documents.md": {
+      "upstream": "0ddca79ce8093d14d31879520bb2378116fe12c1babeacce9acce8480969281f",
+      "installed": "0ddca79ce8093d14d31879520bb2378116fe12c1babeacce9acce8480969281f"
+    },
+    "sw-series-engine-bible/reference-samples.md": {
+      "upstream": "a05fd29731829ba686bdca284a8d64a1d6e08272f667d73a7d554e211307dff3",
+      "installed": "a05fd29731829ba686bdca284a8d64a1d6e08272f667d73a7d554e211307dff3"
+    },
+    "sw-series-engine-bible/reference.md": {
+      "upstream": "1d8ef77438a36d3c58d93938fa99b26e66400feb543ef7f3239376f58e1ce64a",
+      "installed": "1d8ef77438a36d3c58d93938fa99b26e66400feb543ef7f3239376f58e1ce64a"
+    },
+    "sw-series-structure/SKILL.md": {
+      "upstream": "3fdba8c06aba9afa4acbd248d4cfe062a84cbd67939d8023c37bf70f2a211471",
+      "installed": "3fdba8c06aba9afa4acbd248d4cfe062a84cbd67939d8023c37bf70f2a211471"
+    },
+    "sw-series-structure/reference.md": {
+      "upstream": "839c66e5f348c204d78e99d3c57c0b128db23740f9856c4c6d24eef7aff2ccd9",
+      "installed": "839c66e5f348c204d78e99d3c57c0b128db23740f9856c4c6d24eef7aff2ccd9"
+    },
+    "sw-sitcom-comedy/SKILL.md": {
+      "upstream": "d3e4c1f6cdb604e2f0b92d8797530306fea0b5033db8f891f565cb5cc6e6db6b",
+      "installed": "d3e4c1f6cdb604e2f0b92d8797530306fea0b5033db8f891f565cb5cc6e6db6b"
+    },
+    "sw-sitcom-comedy/reference.md": {
+      "upstream": "8e3a8f50a38ebc35f30a1036dccbdf64ed47a6dfe12b2a96fdeea18b23c4dd19",
+      "installed": "8e3a8f50a38ebc35f30a1036dccbdf64ed47a6dfe12b2a96fdeea18b23c4dd19"
+    },
+    "sw-story-structure/SKILL.md": {
+      "upstream": "18af4209b34216c43442279a3166b55a302c4c3ccd5a434d2fcf184396df2adf",
+      "installed": "18af4209b34216c43442279a3166b55a302c4c3ccd5a434d2fcf184396df2adf"
+    },
+    "sw-story-structure/reference.md": {
+      "upstream": "7ff1cc985e98478a21c7cd125f97c812b1e0f93f38c2406c9baaf455a68f1883",
+      "installed": "7ff1cc985e98478a21c7cd125f97c812b1e0f93f38c2406c9baaf455a68f1883"
+    },
+    "sw-workflow/SKILL.md": {
+      "upstream": "4bca79e9b68596560de4f74ca11cabf363bbb04e3348ef225ff3247f16fc86d2",
+      "installed": "4bca79e9b68596560de4f74ca11cabf363bbb04e3348ef225ff3247f16fc86d2"
+    },
+    "sw-workflow/reference.md": {
+      "upstream": "e86a13f6efedb310425692138b431f7864d9fdc84615169bc0b7e0d21597fe30",
+      "installed": "e86a13f6efedb310425692138b431f7864d9fdc84615169bc0b7e0d21597fe30"
+    },
+    "sw-workflow/terms.md": {
+      "upstream": "fca04de0cabd751d73d6eaf58a177d1c3f90d81d3d8bc1f7bfbc9b16de06f138",
+      "installed": "fca04de0cabd751d73d6eaf58a177d1c3f90d81d3d8bc1f7bfbc9b16de06f138"
+    },
+    "sw-writers-room/SKILL.md": {
+      "upstream": "4c9e6a563740698cd616582a8ec87ce6e038184ed3641e8734e86121e87944a9",
+      "installed": "4c9e6a563740698cd616582a8ec87ce6e038184ed3641e8734e86121e87944a9"
+    },
+    "sw-writers-room/reference.md": {
+      "upstream": "78980e21df6268cf6522a25595e7056406771c36508a0b27d94bf4fe89df9e30",
+      "installed": "78980e21df6268cf6522a25595e7056406771c36508a0b27d94bf4fe89df9e30"
+    }
+  }
+}

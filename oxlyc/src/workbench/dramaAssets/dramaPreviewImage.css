@@ -1,0 +1,147 @@
+.drama-preview-tile,
+.drama-preview-picture {
+  position: relative;
+  min-width: 0;
+}
+.drama-workspace .drama-preview-picture {
+  display: block;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: var(--oxlyc-bg);
+}
+.drama-preview-picture img {
+  display: block;
+}
+.drama-preview-picture:focus-visible {
+  outline: 2px solid var(--oxlyc-accent);
+  outline-offset: 2px;
+}
+.drama-sheet .drama-candidates {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr));
+  align-items: start;
+  gap: 12px;
+}
+.drama-image-choice {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  align-items: start;
+  gap: 0;
+  min-width: 0;
+  border: 1px solid var(--oxlyc-line);
+  border-radius: 10px;
+  background: var(--oxlyc-paper);
+}
+.drama-image-choice:has(.drama-choice-select[aria-pressed='true']) {
+  border-color: var(--oxlyc-accent);
+}
+.drama-image-choice .drama-preview-picture {
+  width: 100%;
+  border-radius: 9px 9px 0 0;
+}
+.drama-sheet .drama-image-choice .drama-preview-picture img {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 4 / 3;
+  max-height: min(40dvh, 330px);
+  border-radius: inherit;
+  object-fit: contain;
+}
+.drama-sheet .drama-image-choice:only-child .drama-preview-picture img {
+  aspect-ratio: auto;
+  max-height: min(48dvh, 510px);
+}
+.drama-choice-caption, .drama-choice-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  padding: 8px 10px;
+}
+.drama-choice-caption strong {
+  min-width: 0;
+  flex: 1 1 auto;
+  line-height: 1.4;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.drama-choice-caption .drama-choice-badge {
+  padding: 2px 6px;
+  border-radius: 5px;
+  font-size: 12px;
+  color: var(--oxlyc-ink-80);
+  background: var(--oxlyc-ink-05);
+}
+.drama-image-choice[data-current] .drama-choice-badge {
+  color: var(--oxlyc-accent);
+  background: var(--oxlyc-accent-soft);
+}
+.drama-choice-actions { padding-block: 0 8px; }
+.drama-sheet .drama-choice-actions button {
+  min-height: 32px;
+  padding: 4px 9px;
+  font-size: 13px;
+}
+.drama-choice-turnaround {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+}
+.drama-sheet .drama-choice-actions .drama-choice-select[aria-pressed='true'] {
+  color: var(--oxlyc-accent);
+  background: var(--oxlyc-accent-soft);
+  border-color: var(--oxlyc-accent);
+  outline: none;
+}
+.drama-sheet .drama-choice-actions .drama-choice-select:focus-visible {
+  outline: 2px solid var(--oxlyc-accent);
+}
+.drama-sheet .drama-choice-temporary {
+  border-color: transparent;
+  color: var(--oxlyc-ink-80);
+}
+.drama-sheet details.drama-choice-writing {
+  min-width: 0;
+  padding: 4px 10px;
+  border: 0;
+  border-top: 1px solid var(--oxlyc-line);
+}
+.drama-choice-writing > summary { padding: 3px 0; font-size: 12px; font-weight: 500; }
+.drama-version-prompt-actions { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0; }
+.drama-sheet .drama-version-prompt-actions button { min-height: 30px; padding: 3px 8px; font-size: 13px; }
+.drama-original-writing { font-size: 12px; margin: 8px 0; }
+.drama-original-writing p { white-space: pre-wrap; max-height: 15rem; overflow: auto; }
+.drama-version-editor {
+  position: fixed; inset: 0; width: min(720px, calc(100vw - 32px)); margin: auto; padding: 0;
+  max-height: calc(100dvh - 32px); background: var(--oxlyc-paper); color: var(--oxlyc-ink);
+  border: 1px solid var(--oxlyc-surface-border); border-radius: 14px;
+}
+.drama-version-editor::backdrop { background: rgb(16 18 22 / 35%); }
+.drama-version-editor form { display: flex; flex-direction: column; max-height: calc(100dvh - 36px); }
+.drama-workspace .drama-version-editor header { display: grid; gap: 2px; padding: 16px 20px 12px; border-bottom: 1px solid var(--oxlyc-line); }
+.drama-version-editor header h2 { font-size: 18px; margin: 0; }
+.drama-version-editor header span { font-size: 13px; color: var(--oxlyc-ink-60); }
+.drama-version-fields { display: grid; gap: 12px; padding: 16px 20px; overflow: auto; }
+.drama-version-fields label { display: grid; gap: 5px; font-weight: 550; }
+.drama-workspace .drama-version-fields textarea { display: block; width: 100%; resize: vertical; font-size: 14px; line-height: 1.55; font-weight: 400; padding: 8px 10px; }
+.drama-version-editor footer { display: flex; justify-content: flex-end; gap: 8px; padding: 12px 20px; border-top: 1px solid var(--oxlyc-line); }
+.drama-version-editor [role=alert] { color: var(--oxlyc-danger); padding: 0 20px; }
+.drama-choice-writing > small, .drama-choice-writing > strong {
+  display: block;
+  margin: 5px 0 3px;
+  font-size: 12px;
+}
+.drama-choice-writing > p {
+  max-height: 16rem;
+  margin: 4px 0;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--oxlyc-ink-80);
+  font-size: 13px;
+  line-height: 1.6;
+}

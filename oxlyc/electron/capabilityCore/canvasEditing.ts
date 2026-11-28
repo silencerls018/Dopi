@@ -1,0 +1,139 @@
+import { randomUUID } from 'node:crypto'
+import { setNodePrompt, type CanvasSnapshot, type CanvasNode } from './canvasGraph'
+import type { ProjectGateway } from './gateway'
+
+type Row = Record<string, unknown>
+function row(value: unknown): Row {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('操作参数必须是对象')
+  return value as Row
+}
+function ids(value: unknown): string[] {
+  if (!Array.isArray(value) || !value.length || value.some(id => typeof id !== 'string')) throw new Error('请提供节点 ID 列表')
+  return [...new Set(value)] as string[]
+}
+function number(value: unknown): number {
+  if (typeof value !== 'number' || !Number.isFinite(value) || Math.abs(value) > 1e7) throw new Error('坐标或尺寸无效')
+  return value
+}
+function nodesFor(snapshot: CanvasSnapshot, value: unknown, writable = true): CanvasNode[] {
+  return ids(value).map(id => {
+    const node = snapshot.nodes.find(node => node.id === id)
+    if (!node) throw new Error(`节点不存在: ${id}`)
+    if (writable && node.locked) throw new Error(`节点已锁定，请先在画布解锁: ${node.title || id}`)
+    return node
+  })
+}
+
+/** Validate and apply an entire edit batch to a clone, then commit once via the existing undo/save bridge. */
+export function editCanvas(snapshot: CanvasSnapshot, operations: unknown): { snapshot: CanvasSnapshot; results: Row[] } {
+  if (!Array.isArray(operations) || !operations.length || operations.length > 100) throw new Error('操作数必须为 1–100')
+  let next = structuredClone(snapshot)
+  const results: Row[] = []
+  for (const value of operations) {
+    const op = row(value)
+    if (op.type === 'update') {
+      let node = nodesFor(next, [op.nodeId])[0]
+      if (op.prompt !== undefined) {
+        if (typeof op.prompt !== 'string') throw new Error('提示词必须是文本')
+        next = setNodePrompt(next, node.id, op.prompt).snapshot
+        node = next.nodes.find(item => item.id === node.id)!
+      }
+      if (op.title !== undefined) {
+        if (typeof op.title !== 'string' || !op.title.trim()) throw new Error('节点名称不能为空')
+        node.title = op.title
+      }
+      if (op.position !== undefined) { const p = row(op.position); node.position = { x: number(p.x), y: number(p.y) } }
+      if (op.size !== undefined) {
+        const s = row(op.size), width = number(s.width), height = number(s.height)
+        if (width < 80 || height < 40 || width > 10000 || height > 10000) throw new Error('节点尺寸超出范围')
+        node.size = { width, height }
+      }
+      if (op.references !== undefined) {
+        if (!Array.isArray(op.references) || op.references.some(value => typeof value !== 'string')) throw new Error('引用必须是 URL 列表')
+        node.references = [...op.references] as string[]
+      }
+      if (op.modelKey !== undefined) { if (typeof op.modelKey !== 'string') throw new Error('模型标识无效'); node.meta = { ...node.meta, modelKey: op.modelKey } }
+      if (op.params !== undefined) node.meta = { ...node.meta, ...row(op.params) }
+      results.push({ nodeId: node.id })
+    } else if (op.type === 'duplicate') {
+      const sources = nodesFor(next, op.nodeIds, false), mapping = new Map<string, string>()
+      const offset = op.offset === undefined ? { x: 40, y: 40 } : row(op.offset)
+      const dx = number(offset.x), dy = number(offset.y)
+      for (const node of sources) {
+        const id = `node-${randomUUID()}`; mapping.set(node.id, id)
+        next.nodes.push({ ...structuredClone(node), id, groupId: undefined, locked: false,
+          status: node.status === 'running' || node.status === 'queued' ? 'idle' : node.status,
+          position: { x: node.position.x + dx, y: node.position.y + dy } })
+      }
+      next.edges.push(...next.edges.filter(edge => mapping.has(edge.source) && mapping.has(edge.target)).map(edge => ({ ...edge, id: `edge-${randomUUID()}`, source: mapping.get(edge.source)!, target: mapping.get(edge.target)! })))
+      results.push({ copies: Object.fromEntries(mapping) })
+    } else if (op.type === 'disconnect') {
+      const edgeIds = ids(op.edgeIds)
+      for (const id of edgeIds) {
+        const edge = next.edges.find(edge => edge.id === id)
+        if (!edge) throw new Error(`连线不存在: ${id}`)
+        nodesFor(next, [edge.target])
+      }
+      next.edges = next.edges.filter(edge => !edgeIds.includes(edge.id))
+      results.push({ deletedEdgeIds: edgeIds })
+    } else if (op.type === 'group') {
+      const members = nodesFor(next, op.nodeIds)
+      const existing = op.groupId ? next.groups?.find(group => group.id === op.groupId) : undefined
+      if (op.groupId && !existing) throw new Error('分组不存在')
+      if (op.name !== undefined && (typeof op.name !== 'string' || !op.name.trim())) throw new Error('分组名称不能为空')
+      const categoryId = members[0].categoryId || 'shots'
+      if (members.some(node => (node.categoryId || 'shots') !== categoryId)) {
+        const categories = new Map<string, string[]>()
+        for (const node of members) {
+          const category = node.categoryId || 'shots'
+          categories.set(category, [...(categories.get(category) || []), node.id])
+        }
+        throw new Error(`请将同一分类（categoryId）的节点放入分组；按下面分类分别 group，或只 layout 不建组。当前分类节点：${JSON.stringify(Object.fromEntries(categories))}`)
+      }
+      const groupId = existing?.id || `group-${randomUUID()}`
+      const memberIds = members.map(node => node.id)
+      for (const node of next.nodes) if (node.groupId === groupId && !memberIds.includes(node.id)) { nodesFor(next, [node.id]); delete node.groupId }
+      for (const node of members) node.groupId = groupId
+      next.groups = (next.groups || []).map(group => ({ ...group, nodeIds: group.nodeIds.filter(id => !memberIds.includes(id)) })).filter(group => group.id !== groupId)
+      next.groups.push({ ...existing, id: groupId, name: typeof op.name === 'string' ? op.name : existing?.name || '新分组', categoryId, nodeIds: memberIds, createdAt: existing?.createdAt || Date.now(), updatedAt: Date.now() })
+      results.push({ groupId })
+    } else if (op.type === 'rename_group') {
+      const group = next.groups?.find(group => group.id === op.groupId)
+      if (!group || typeof op.name !== 'string' || !op.name.trim()) throw new Error('分组或名称无效')
+      group.name = op.name; group.updatedAt = Date.now(); results.push({ groupId: group.id })
+    } else if (op.type === 'ungroup') {
+      const group = next.groups?.find(group => group.id === op.groupId)
+      if (!group) throw new Error('分组不存在')
+      for (const node of next.nodes.filter(node => node.groupId === group.id)) { nodesFor(next, [node.id]); delete node.groupId }
+      next.groups = next.groups?.filter(item => item.id !== group.id).map(item => item.parentGroupId === group.id ? { ...item, parentGroupId: undefined } : item)
+      results.push({ removedGroupId: group.id })
+    } else if (op.type === 'layout') {
+      const members = nodesFor(next, op.nodeIds)
+      const gap = op.gap === undefined ? 40 : number(op.gap)
+      const columns = op.columns === undefined ? members.length : number(op.columns)
+      if (!Number.isInteger(columns) || columns < 1 || gap < 0) throw new Error('列数或间距无效')
+      // position is the published schema; x/y remain accepted for existing callers.
+      // Never silently ignore either spelling or choose one conflicting anchor.
+      const position = op.position === undefined ? undefined : row(op.position)
+      const px = position ? number(position.x) : undefined, py = position ? number(position.y) : undefined
+      const ox = op.x === undefined ? px : number(op.x), oy = op.y === undefined ? py : number(op.y)
+      if ((px !== undefined && ox !== px) || (py !== undefined && oy !== py)) throw new Error('layout 的 position 与 x/y 坐标冲突，请只提供一个一致的起点')
+      const x = ox ?? Math.min(...members.map(node => node.position.x))
+      let y = oy ?? Math.min(...members.map(node => node.position.y))
+      for (let start = 0; start < members.length; start += columns) {
+        let left = x, height = 0
+        for (const node of members.slice(start, start + columns)) { node.position = { x: left, y }; left += (node.size?.width || 340) + gap; height = Math.max(height, node.size?.height || 280) }
+        y += height + gap
+      }
+      results.push({ arrangedNodeIds: members.map(node => node.id) })
+    } else throw new Error(`不支持的画布操作: ${String(op.type)}`)
+  }
+  return { snapshot: next, results }
+}
+
+export async function editProjectCanvas(gateway: ProjectGateway, operations: unknown): Promise<{ results: Row[] }> {
+  const before = await gateway.readDoc()
+  const result = editCanvas(before, operations)
+  await gateway.apply(result.snapshot, before)
+  return { results: result.results }
+}

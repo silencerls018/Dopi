@@ -1,0 +1,14 @@
+model:
+  default: ""
+platform_toolsets:
+  api_server:
+    - terminal
+    - file
+    - skills
+    - memory
+    - oxlyc
+skills:
+  auto_load:
+    - blender-core
+memory:
+  enabled: true

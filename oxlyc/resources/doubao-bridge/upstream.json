@@ -1,0 +1,22 @@
+{
+  "repository": "https://github.com/Fullstop000/doubao-cli",
+  "version": "0.23.2",
+  "commit": "98c0411cabe28d19b36127c94cfab6e92c6ba54a",
+  "integrity": "sha512-Fk1L41buBCml8PUTAa7ZG2UYl6uS1yxaAXOhKsouzE9bf0QFfE8H8gI4UMzB4us8/FdVCjmTgiYwkdB9yAgTyg==",
+  "files": {
+    "app.mjs": "5f337b950cad2bf8838dc42fca188eea94a91a86410a5d493f5319d00f767aaf",
+    "app-modules.mjs": "973e893738196988bf77faf78ef0f551b81aab21b8b748d243130ab1131daed4",
+    "cdp.mjs": "62698f87451015d20457aefa313c0ee8eff58b6388e30e7af3df549cb2c9ccc2",
+    "config.mjs": "772f476015f5d24432547f17b87856d48f7d679561a2295902748ce938d3c8d4",
+    "models.mjs": "a4b43a3fd31c01ce8e93240ebba8848011e3a76f0af3ca3436d13c3d41ffac39",
+    "sessions.mjs": "8a686e4a7ac0214c0832fbb222748490390c878be1a715ee20e88817bf3538a0",
+    "session-runtime.mjs": "25475d6d2eede3f7ffeac10e77b6672527ee0dcd17a2503eb7d28efeb81c0a51",
+    "session-metadata.mjs": "64cb927d35a93c787299f35c90d2d90bd1b3b66da387eb444047343fe5d70851",
+    "desktop-list-client.mjs": "170c7675519778b1664cb11571b170a6482733bc41f6abddbdc1b605616461a7",
+    "list-services.mjs": "23b3a226f5a3e83055ffcf8e397e022ff59c1e2aed9b9111a34b98f84694c9b0",
+    "storage.mjs": "0b841e593633deeb52d0bb83897c4cf4112dd09c45b56bece58936550d62ed08",
+    "protocol.mjs": "29d37479dd7535ae1fb649a2620c98b9746251e588dda57fc20a9252f0250634",
+    "permissions.mjs": "94df1daf596a6c1e3c2bf4122b7b6ee8b59613c30064fe9ce8c9a48be978662a",
+    "turns.mjs": "0e605a3c42a4407dab275526a66ed846e2eed3dafa5ce3ff7256dfb491fa68b1"
+  }
+}

@@ -1,0 +1,221 @@
+[
+  {
+    "profile": "film-director",
+    "path": "skills/film-directing/SKILL.md",
+    "action": "replace",
+    "previousSha256": [
+      "114ef982afd71d140827366298e694c72512b0c0acdd2c7aafe67b2a894683c1",
+      "633baa29a946b49c432c1d285c82533b122aa4449000c77336a07b9b821d898f",
+      "68d34eb5ebda676506bfd37dc9521ea8e6f188a22bc84800a25b9989da7da921",
+      "ce5f7ecc4f32fdef41e5eb046787b92fbb56dc35a0eaf0ba96986f40ed9292cd"
+    ]
+  },
+  {
+    "profile": "film-director",
+    "path": "skills/film-directing/references/workflow-native.md",
+    "action": "replace",
+    "previousSha256": [
+      "6ca0575dfabc88f23aeaebe4448fae7c6d95c402a7920a0630823695f6f82ca4",
+      "8a35ff49e8171c073a7fa46df81b83d13fddcbbd271114e7ec2294980e8c3b89"
+    ]
+  },
+  {
+    "profile": "gaffer",
+    "path": "skills/acting-direction/SKILL.md",
+    "action": "replace",
+    "previousSha256": [
+      "47b91e9906d001dd5b5bed01566a8a5b5c77f997e4e34acad359178d121bcaed",
+      "66a9ea7604cfcff88f7539d9fa9ee788bc05f98e9d61fae12b815876fa4e7f8a",
+      "cb110fb259b84d732c8a677920db253fffb066f92bf2b390470bc5276927d7c9",
+      "fbaf2e51499eb4f5259fed8ff2fe5eab23c9155204e3bced9fe2e744886be1a2"
+    ]
+  },
+  {
+    "profile": "gaffer",
+    "path": "skills/acting-direction/references/handoff-contract.md",
+    "action": "replace",
+    "previousSha256": [
+      "5044901364eba9dd37fcac23af8d2161fd20091fd03386322d54d81355c2557a",
+      "78371db8b71bac8ea5dce154b92b1c47d8026c8cf26471d9a33e90aaff682b0b"
+    ]
+  },
+  {
+    "profile": "gaffer",
+    "path": "skills/acting-direction/scripts/CHANGELOG.md",
+    "action": "retire",
+    "previousSha256": [
+      "4e31ced6eb89953852782bf34d0a822e798cfc2ab52a47f324d8eb43bc72ce02"
+    ]
+  },
+  {
+    "profile": "gaffer",
+    "path": "skills/acting-direction/scripts/check_dialogue_with_negtest.py",
+    "action": "retire",
+    "previousSha256": [
+      "2be34b3e2703af26a657f25d12847eb8bc12c567926fd8e0033215ad2931d1ca"
+    ]
+  },
+  {
+    "profile": "gaffer",
+    "path": "skills/acting-direction/scripts/dialogue_index.py",
+    "action": "retire",
+    "previousSha256": [
+      "35a5d4f919f20c808435e4b162259e5a553d63328dcefade3e31fa36b611c98f"
+    ]
+  },
+  {
+    "profile": "gaffer",
+    "path": "skills/acting-direction/scripts/diff_revision.py",
+    "action": "retire",
+    "previousSha256": [
+      "e03410f4d1e516c01ae82e1e71e7990424c3ea82c4e4a1c50ba9f9a4d610539c"
+    ]
+  },
+  {
+    "profile": "gaffer",
+    "path": "skills/acting-direction/scripts/verify_dialogue.py",
+    "action": "retire",
+    "previousSha256": [
+      "be42a7603f8fc38482e443fe55b84def1f5d6fa83c991c093c9836c70af8290c"
+    ]
+  },
+  {
+    "profile": "gaffer",
+    "path": "skills/acting-direction/scripts/verify_ownership.py",
+    "action": "retire",
+    "previousSha256": [
+      "6f618c1e01831c805f3b641e23fb95f2246653dfc6d2230c8d8f457962d7265c"
+    ]
+  },
+  {
+    "profile": "cinematographer",
+    "path": "skills/cinematography/SKILL.md",
+    "action": "replace",
+    "previousSha256": [
+      "2eec78629937d3ffa4e5a4b87aebbf4f1c4f655e92c8688f6c66ffd9501b0b5a",
+      "457aef1900e84e81e46051085bf3b0445cb0cb6b96a9b9a0dd2c20f47eaf1523",
+      "e5e6ede0d03da185da41712de1c5ec3d3070b8a92a40485b9dfbf9082b635e1e",
+      "759e47dc6c0ec5f19f657c382da1b09d15b406d5f0ddd6c5544eaf52a6dc3cff"
+    ]
+  },
+  {
+    "profile": "cinematographer",
+    "path": "skills/cinematography/references/camera-style.md",
+    "action": "replace",
+    "previousSha256": [
+      "421c51849a950e5ec4b63608360a994fbf2e0a9d1b2dbed2328fdb196ab7a6de",
+      "b843c296b44620c51cab30301b052207463eebadcfe8ae900b77cb09bf0628ad"
+    ]
+  },
+  {
+    "profile": "cinematographer",
+    "path": "skills/cinematography/references/grouping-and-validation.md",
+    "action": "replace",
+    "previousSha256": [
+      "5c35db1ee8bfdfc9db4d4c6cc1d3147c5ba1e0751ab16cecdf92af96dc17d94e",
+      "bb3acfc4ba5242b94ccf983d739dd7ca59ffb7f2fbee6da02d09ccf29686ee7d"
+    ]
+  },
+  {
+    "profile": "cinematographer",
+    "path": "skills/cinematography/references/handoff-contract.md",
+    "action": "replace",
+    "previousSha256": [
+      "2094a2d9ca62f57fee8495e01d2e659fb02c6325be3b12c46847da9714472211",
+      "78371db8b71bac8ea5dce154b92b1c47d8026c8cf26471d9a33e90aaff682b0b"
+    ]
+  },
+  {
+    "profile": "cinematographer",
+    "path": "skills/cinematography/scripts/audit_payload_fields.py",
+    "action": "retire",
+    "previousSha256": [
+      "948db36e34db741a8aaf5727ba464f90df67bcf368282b9f5f3eab1018a4a8de"
+    ]
+  },
+  {
+    "profile": "cinematographer",
+    "path": "skills/cinematography/scripts/role_visibility.py",
+    "action": "retire",
+    "previousSha256": [
+      "2b1a91fe1aae331748f0ad1a6c1e22d9fc2f708d6636df8f4e94ee96d6f701fa"
+    ]
+  },
+  {
+    "profile": "cinematographer",
+    "path": "skills/cinematography/scripts/submit_via_http_mcp.py",
+    "action": "retire",
+    "previousSha256": [
+      "7af73d7e63a295b091991993bf38ead4958f919d9c17ebc60438f7d30abe92b3"
+    ]
+  },
+  {
+    "profile": "cinematographer",
+    "path": "skills/cinematography/scripts/verify_delivered_nodes.py",
+    "action": "retire",
+    "previousSha256": [
+      "959eebe8c81ecf2d36e5d27d948b8987dadb1c2f54022358ba49af1784d9d686"
+    ]
+  },
+  {
+    "profile": "production-designer",
+    "path": "skills/production-design/SKILL.md",
+    "action": "replace",
+    "previousSha256": [
+      "407177403c0062a68255a5fa45ca23726083b55262b377dc1aceb14268865c39",
+      "a23743c1e6ee7909e833ac1aeb0874d0601b0f2a98f9d1159d839d6ac488a00f",
+      "ecd2587a5daf14e733a4d119168dcdcf9afe6a84bf1d2eab338b4e093e9442e3",
+      "b4765cebf7bcdb50c5e362bb1f7ac81b365b773906b982baff843f5df1610f98"
+    ]
+  },
+  {
+    "profile": "production-designer",
+    "path": "skills/production-design/references/asset-prompt-conventions.md",
+    "action": "replace",
+    "previousSha256": [
+      "a3ac59f9e6db38afb76ca849bfe2d475c83c62546aa7514dfdb0fbfa3ae82ff1",
+      "a999881b031d4dc08eb607a2310a0287dfed9477fdce3970e4a7b4603ae61fe6"
+    ]
+  },
+  {
+    "profile": "production-designer",
+    "path": "skills/production-design/references/oxlyc-canvas-mcp.md",
+    "action": "replace",
+    "previousSha256": [
+      "552394517fea9ceb45edcf162a10df083045d233b50b5f0a2cb95a1bb4216dfd",
+      "cfb08b6cc65b8b99d96a66bd7ec4a86552f1d7d411c7078d36e8840c9806f0e1"
+    ]
+  },
+  {
+    "profile": "film-director",
+    "path": "skills/film-directing/references/handoff-contract.md",
+    "action": "replace",
+    "previousSha256": [
+      "78371db8b71bac8ea5dce154b92b1c47d8026c8cf26471d9a33e90aaff682b0b"
+    ]
+  },
+  {
+    "profile": "film-director",
+    "path": "skills/film-directing/references/workflow-bot.md",
+    "action": "replace",
+    "previousSha256": [
+      "8a35ff49e8171c073a7fa46df81b83d13fddcbbd271114e7ec2294980e8c3b89"
+    ]
+  },
+  {
+    "profile": "film-director",
+    "path": "skills/film-directing/references/workflow.md",
+    "action": "replace",
+    "previousSha256": [
+      "8a35ff49e8171c073a7fa46df81b83d13fddcbbd271114e7ec2294980e8c3b89"
+    ]
+  },
+  {
+    "profile": "production-designer",
+    "path": "skills/production-design/references/handoff-contract.md",
+    "action": "replace",
+    "previousSha256": [
+      "78371db8b71bac8ea5dce154b92b1c47d8026c8cf26471d9a33e90aaff682b0b"
+    ]
+  }
+]

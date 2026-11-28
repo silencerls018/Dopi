@@ -1,0 +1,149 @@
+export type DramaPromptLanguage = 'en' | 'zh'
+export type DramaPromptText =
+  | { kind: 'single'; text: string }
+  | { kind: 'pair'; zh: string; en: string }
+  | { kind: 'ambiguous'; text: string }
+
+const languageName = /^(?:english|en|英文|英语)(?:\s*(?:version|prompt)|版(?:本)?|提示词)?$/iu
+const chineseName = /^(?:chinese|zh(?:-cn)?|中文|简体中文|汉语)(?:\s*(?:version|prompt)|版(?:本)?|提示词)?$/iu
+const promptField = /^(?:final prompt|positive prompt|negative prompt|edit prompt|prompt|最终提示词|正向提示词|成品提示词|提示词正文|提示词|负向提示词|反向提示词|负面提示词|编辑提示词|编辑指令)$/iu
+
+function cleanLabel(label: string): string {
+  return label.trim().replace(/^#{1,6}\s+|^[-*]\s+/u, '').replace(/[*_]/gu, '')
+    .replace(/[：:]$/u, '').trim().replace(/^[【[](.+)[】\]]$/u, '$1').trim()
+}
+
+function readHeading(label: string) {
+  const cleaned = cleanLabel(label)
+  const qualified = /^(.+?)\s*[(（]([^()（）]+)[）)]$/u.exec(cleaned)
+  const field = qualified && promptField.test(qualified[1]) ? qualified[1] : undefined
+  const name = field && qualified ? qualified[2].trim() : cleaned
+  const language: DramaPromptLanguage | undefined = languageName.test(name) ? 'en' : chineseName.test(name) ? 'zh' : undefined
+  return language ? { language, field } : undefined
+}
+
+/** Accepts a heading label, independently of which field its author chose to localize. */
+export function dramaHeadingLanguage(label: string): DramaPromptLanguage | undefined {
+  return readHeading(label)?.language
+}
+
+// Mask quoted signs, code, and inline literals without changing offsets in the original UTF-16 string.
+function maskLiterals(text: string) {
+  const literals = /```[\s\S]*?(?:```|$)|~~~[^\n]*\n[\s\S]*?(?:~~~|$)|`[^`\n]+`|"[^"\n]*"|“[^”]*”|「[^」]*」|『[^』]*』|‘[^’\n]*’|(?<![\p{L}\d])'[^'\n]+'(?![\p{L}\d])/gu
+  return text.replace(literals, literal => literal.replace(/[^\r\n]/g, '\uFFFC'))
+}
+
+type Marker = { start: number; end: number; language: DramaPromptLanguage; field?: string }
+function markers(masked: string): Marker[] {
+  const found: Marker[] = []
+  let offset = 0
+  for (const line of masked.split('\n')) {
+    const prefix = /^\s*(?:#{1,6}\s+|[-*]\s+)?(?:\*\*|__)?/u.exec(line)![0]
+    const rest = line.slice(prefix.length)
+    // Markdown headings, [EN]/【中文】 wrappers, and conventional labels ending in a colon.
+    const label = /^(?:([【[][^【】[\]\n]{1,70}[】\]])(?:\s*[:：])?|([^:：\n]{1,70}?)\s*[:：]|(.{1,70}?)\s*$)(?:\*\*|__)?[ \t]*/u.exec(rest)
+    let firstEnd = 0
+    if (label) {
+      const heading = readHeading(label[1] ?? label[2] ?? label[3])
+      if (heading) {
+        firstEnd = prefix.length + label[0].length
+        found.push({ ...heading, start: offset, end: offset + firstEnd })
+      }
+    }
+    for (const match of line.matchAll(/(?:English|Chinese|英文|中文)(?:\s*(?:prompt|version)|提示词|版(?:本)?)?[：:][ \t]*/giu)) {
+      const index = match.index!
+      if (index < firstEnd) continue
+      const preceding = line.slice(firstEnd, index)
+      const language = dramaHeadingLanguage(match[0])
+      if (!language || !preceding.trim()) continue
+      const separated = /[.!?。！？；;][ \t]*$/u.test(preceding) ||
+        /\s$/u.test(preceding) && (firstEnd > 0 || hasProse(preceding, language === 'en' ? 'zh' : 'en'))
+      if (separated) found.push({ language, start: offset + index, end: offset + index + match[0].length })
+    }
+    offset += line.length + 1
+  }
+  return found
+}
+
+function hasProse(text: string, lang: DramaPromptLanguage) {
+  const han = text.match(/\p{Script=Han}/gu)?.length ?? 0
+  const words = text.match(/[a-z]{2,}/giu)?.length ?? 0
+  return lang === 'zh' ? han >= 2 && han >= words : words >= 2 && words > han
+}
+
+const literalLead = /(?:写着|写有|印着|印有|刻着|刻有|文字(?:为|是|如下)|字样(?:为|是|如下)|(?:label|sign|caption|screen|inscription|poster|billboard)\s+(?:reads?|says?|shows?|displays?)|(?:text|caption)\s+(?:is|reads|as follows))[\s:：。.!！]*$/iu
+const visibleCopy = /(?:路牌|招牌|标牌|门牌|标签|标语|字幕|字样|题字|铭牌|印字|屏幕文字|\b(?:sign|label|caption|billboard|lettering|inscription|signage)\b)/iu
+function hasLanguageBody(text: string, language: DramaPromptLanguage) {
+  return hasProse(text, language) || (language === 'zh' ? /^\s*\p{Script=Han}[。！？]?\s*$/u : /^\s*[a-z][a-z0-9-]*[.!?]?\s*$/iu).test(text)
+}
+
+function shortParallelBlocks(lines: string[]) {
+  if (lines.length !== 2) return false
+  const chinese = lines.find(line => /^[\p{Script=Han}、，\s]+[。！？]?$/u.test(line))
+  const english = lines.find(line => /^[a-z][a-z ,-]+[.!?]?$/iu.test(line))
+  if (!chinese || !english || literalLead.test(chinese) || visibleCopy.test(chinese)) return false
+  const words = english.match(/[a-z]+/giu) ?? []
+  const characters = chinese.match(/\p{Script=Han}/gu)?.length ?? 0
+  // Look for two comparable descriptions. A name, camera setting or brief addendum to a longer scene is common.
+  return words.length >= 2 && words.length <= 14 && characters >= 2 && characters <= words.length * 3 &&
+    words.some(word => /^[a-z]{2,}$/u.test(word)) && !/^(?:add|avoid|use|make|keep|include|no|do not|without)\b/iu.test(english)
+}
+
+function unlabelledBlocks(masked: string) {
+  const lines = masked.split(/\r?\n|(?<=[。！？.!?])[ \t]+(?=[\p{Script=Han}a-z])|(?<=[。！？])(?=[a-z]{2})/iu)
+    .map(line => line.trim()).filter(Boolean)
+  // Different sections can legitimately use different languages within one deliverable.
+  if (lines.some(line => promptField.test(cleanLabel(line.split(/[：:]/u, 1)[0])))) return false
+  const zh = (line: string) => (line.match(/\p{Script=Han}/gu)?.length ?? 0) >= 18 && hasProse(line, 'zh')
+  const en = (line: string) => (line.match(/\b[a-z]+\b/giu)?.length ?? 0) >= 14 &&
+    /\b(?:the|with|through|beside|beneath|under|against|behind|between|from|over|across|while|into|wearing)\b/iu.test(line) && hasProse(line, 'en')
+  return lines.some(zh) && lines.some(en) || shortParallelBlocks(lines)
+}
+
+/** Raw prompt text is the only persisted source, including on older or hand-edited asset cards. */
+export function inspectDramaPromptText(text: string): DramaPromptText {
+  const masked = maskLiterals(text)
+  const found = markers(masked)
+  const single = { kind: 'single' as const, text }
+  const ambiguous = { kind: 'ambiguous' as const, text }
+  if (!found.length) return unlabelledBlocks(masked) ? ambiguous : single
+  const parts = { en: [] as { body: string; field?: string }[], zh: [] as { body: string; field?: string }[] }
+  const first = found[0]
+  const before = masked.slice(0, first.start).trim()
+  const other = first.language === 'en' ? 'zh' : 'en'
+  if (before) {
+    if (literalLead.test(before)) return single
+    const after = masked.slice(first.end, found[1]?.start)
+    if (!hasLanguageBody(before, other) || !hasLanguageBody(after, first.language)) {
+      return found.some(m => m.language === other) ? ambiguous : single
+    }
+    // Lettering beside a sign can look like a language label, especially without a sentence boundary.
+    const inlineContinuation = /[^。！？.!?；;\s][ \t]+$/u.test(masked.slice(0, first.start))
+    if (visibleCopy.test(before) && (inlineContinuation || after.trim().length <= 20)) return ambiguous
+    parts[other].push({ body: text.slice(0, first.start).trim() })
+  }
+  if (!before && !found.some(m => m.language === other)) {
+    return unlabelledBlocks(masked.slice(first.end)) ? ambiguous : single
+  }
+  for (const [index, marker] of found.entries()) {
+    const body = text.slice(marker.end, found[index + 1]?.start).trim()
+    if (!body) return ambiguous
+    parts[marker.language].push({ body, field: marker.field })
+  }
+  const compound = parts.en.length > 1 || parts.zh.length > 1
+  if (compound || (parts.en[0].field && parts.zh[0].field)) {
+    const fieldKind = (field?: string) => !field ? '' : /negative|负|反向/iu.test(field) ? 'negative'
+      : /edit|编辑/iu.test(field) ? 'edit' : 'positive'
+    const fields = (lang: DramaPromptLanguage) => parts[lang].map(part => fieldKind(part.field)).sort()
+    const en = fields('en'), zh = fields('zh')
+    if (en.includes('') || en.length !== new Set(en).size || en.join() !== zh.join()) return ambiguous
+  }
+  const join = (lang: DramaPromptLanguage) => parts[lang].map(({body, field}) => compound ? field + ':\n' + body : body).join('\n\n')
+  return { kind: 'pair', en: join('en'), zh: join('zh') }
+}
+
+export function resolveDramaPromptText(text: string, language: DramaPromptLanguage): string {
+  const parsed = inspectDramaPromptText(text)
+  if (parsed.kind === 'ambiguous') throw new Error('提示词的中英文版本边界不清。请在资产详情的“编辑用词”中给两版分别加上“中文：”和“English:”，或只保留要发送的正文。')
+  return parsed.kind === 'pair' ? parsed[language] : parsed.text
+}

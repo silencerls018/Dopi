@@ -1,0 +1,20 @@
+@import 'tailwindcss/base';
+@import 'tailwindcss/components';
+@import 'tailwindcss/utilities';
+@import './video-player.css';
+@import './cthink-primary-button.css';
+
+/* 共享开关必须让开启态一眼可辨：品牌色之外再加描边和光晕，避免只靠滑块位移。 */
+.tc-design-switch .mantine-Switch-input:checked + .mantine-Switch-track {
+  border-color: color-mix(in srgb, var(--oxlyc-accent) 82%, white);
+  box-shadow: 0 0 0 2px var(--oxlyc-accent-soft), 0 2px 8px color-mix(in srgb, var(--oxlyc-accent) 28%, transparent);
+}
+
+.tc-design-switch .mantine-Switch-input:checked + .mantine-Switch-track .mantine-Switch-thumb {
+  box-shadow: 0 1px 4px color-mix(in srgb, var(--oxlyc-ink) 34%, transparent);
+}
+
+@keyframes remove-bg-pulse {
+  0%, 100% { opacity: 0.5; }
+  50% { opacity: 0.8; }
+}

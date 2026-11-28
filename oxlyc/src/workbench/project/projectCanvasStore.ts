@@ -1,0 +1,150 @@
+import { create } from 'zustand'
+import { createDefaultGenerationCanvasSnapshot } from '../generationCanvas/store/generationCanvasDefaults'
+import { useGenerationCanvasStore } from '../generationCanvas/store/generationCanvasStore'
+import { emitCanvasGesture } from '../generationCanvas/events/canvasEventEmitter'
+import type { GenerationCanvasSnapshot } from '../generationCanvas/model/generationCanvasTypes'
+import type { ProjectGenerationCanvasEntry, WorkbenchProjectPayload } from './projectRecordSchema'
+import { setActiveProjectCanvasIdentity } from './projectCanvasIdentity'
+
+const DEFAULT_CANVAS_ID = 'canvas-1-1'
+
+type ProjectCanvasState = {
+  projectId: string
+  activeCanvasId: string
+  canvases: ProjectGenerationCanvasEntry[]
+  audioAssetNames: Record<string, string>
+}
+
+export const useProjectCanvasStore = create<ProjectCanvasState>(() => ({
+  projectId: '',
+  activeCanvasId: DEFAULT_CANVAS_ID,
+  canvases: [],
+  audioAssetNames: {},
+}))
+
+function currentSnapshot(): GenerationCanvasSnapshot {
+  return useGenerationCanvasStore.getState().readDocumentSnapshot()
+}
+
+function replaceActiveSnapshot(entries: ProjectGenerationCanvasEntry[], activeId: string): ProjectGenerationCanvasEntry[] {
+  const snapshot = currentSnapshot()
+  const now = Date.now()
+  return entries.map((entry) => entry.id === activeId ? { ...entry, snapshot, updatedAt: now } : entry)
+}
+
+export function hydrateProjectCanvases(projectId: string, payload: WorkbenchProjectPayload): GenerationCanvasSnapshot {
+  const now = Date.now()
+  const persisted = payload.generationCanvases?.length
+    ? payload.generationCanvases
+    : [{ id: DEFAULT_CANVAS_ID, name: '1-1', createdAt: now, updatedAt: now, snapshot: payload.generationCanvas }]
+  const requested = payload.activeGenerationCanvasId
+  const active = persisted.find((entry) => entry.id === requested) || persisted[0]
+  useProjectCanvasStore.setState({ projectId, activeCanvasId: active.id, canvases: persisted, audioAssetNames: payload.audioAssetNames || {} })
+  setActiveProjectCanvasIdentity({ id: active.id, name: active.name })
+  return active.snapshot
+}
+
+export function serializeProjectCanvases(): Pick<WorkbenchProjectPayload, 'generationCanvases' | 'activeGenerationCanvasId' | 'audioAssetNames'> {
+  const state = useProjectCanvasStore.getState()
+  const canvases = replaceActiveSnapshot(state.canvases, state.activeCanvasId)
+  useProjectCanvasStore.setState({ canvases })
+  return { generationCanvases: canvases, activeGenerationCanvasId: state.activeCanvasId, audioAssetNames: state.audioAssetNames }
+}
+
+function restoreCanvas(snapshot: GenerationCanvasSnapshot): void {
+  useGenerationCanvasStore.getState().restoreSnapshot(snapshot)
+  emitCanvasGesture([{ type: 'canvas.snapshot.restored', payload: { snapshot } }])
+  useGenerationCanvasStore.getState().commitPersistedChange()
+}
+
+function rewriteValue(value: unknown, from: string, to: string): unknown {
+  if (typeof value === 'string') return value.includes(from) ? value.split(from).join(to) : value
+  if (Array.isArray(value)) return value.map((item) => rewriteValue(item, from, to))
+  if (!value || typeof value !== 'object') return value
+  return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, rewriteValue(item, from, to)]))
+}
+
+export function rewriteSceneAssetUrls(
+  snapshot: GenerationCanvasSnapshot,
+  projectId: string,
+  oldName: string,
+  newName: string,
+): GenerationCanvasSnapshot {
+  const projectPrefix = `oxlyc-local://asset/${encodeURIComponent(projectId)}/`
+  const from = `${projectPrefix}${encodeURIComponent(oldName)}/`
+  const to = `${projectPrefix}${encodeURIComponent(newName)}/`
+  return rewriteValue(snapshot, from, to) as GenerationCanvasSnapshot
+}
+
+export function renameProjectCanvas(canvasId: string, name: string): boolean {
+  const nextName = String(name || '').trim()
+  const state = useProjectCanvasStore.getState()
+  const target = state.canvases.find((entry) => entry.id === canvasId)
+  if (!target || !nextName || state.canvases.some((entry) => entry.id !== canvasId && entry.name === nextName)) return false
+  const current = replaceActiveSnapshot(state.canvases, state.activeCanvasId)
+  const now = Date.now()
+  const canvases = current.map((entry) => ({
+    ...entry,
+    ...(entry.id === canvasId ? { name: nextName, updatedAt: now } : {}),
+    snapshot: rewriteSceneAssetUrls(entry.snapshot, state.projectId, target.name, nextName),
+  }))
+  useProjectCanvasStore.setState({ canvases })
+  if (state.activeCanvasId === canvasId) {
+    const active = canvases.find((entry) => entry.id === canvasId)!
+    setActiveProjectCanvasIdentity({ id: active.id, name: active.name })
+    restoreCanvas(active.snapshot)
+  }
+  useGenerationCanvasStore.getState().commitPersistedChange()
+  return true
+}
+
+export function deleteProjectCanvas(canvasId: string): boolean {
+  const state = useProjectCanvasStore.getState()
+  if (state.canvases.length <= 1 || !state.canvases.some((entry) => entry.id === canvasId)) return false
+  const current = replaceActiveSnapshot(state.canvases, state.activeCanvasId)
+  const canvases = current.filter((entry) => entry.id !== canvasId)
+  if (state.activeCanvasId === canvasId) {
+    const active = canvases[0]
+    useProjectCanvasStore.setState({ canvases, activeCanvasId: active.id })
+    setActiveProjectCanvasIdentity({ id: active.id, name: active.name })
+    restoreCanvas(active.snapshot)
+  } else {
+    useProjectCanvasStore.setState({ canvases })
+  }
+  useGenerationCanvasStore.getState().commitPersistedChange()
+  return true
+}
+
+export function switchProjectCanvas(canvasId: string): boolean {
+  const state = useProjectCanvasStore.getState()
+  if (!canvasId || canvasId === state.activeCanvasId) return Boolean(state.canvases.some((entry) => entry.id === canvasId))
+  const target = state.canvases.find((entry) => entry.id === canvasId)
+  if (!target) return false
+  const canvases = replaceActiveSnapshot(state.canvases, state.activeCanvasId)
+  useProjectCanvasStore.setState({ activeCanvasId: target.id, canvases })
+  setActiveProjectCanvasIdentity({ id: target.id, name: target.name })
+  restoreCanvas(target.snapshot)
+  return true
+}
+
+export function createProjectCanvas(name?: string): ProjectGenerationCanvasEntry {
+  const state = useProjectCanvasStore.getState()
+  const canvases = replaceActiveSnapshot(state.canvases, state.activeCanvasId)
+  const now = Date.now()
+  const entry: ProjectGenerationCanvasEntry = {
+    id: `canvas-${now.toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+    name: String(name || '').trim() || `1-${canvases.length + 1}`,
+    createdAt: now,
+    updatedAt: now,
+    snapshot: createDefaultGenerationCanvasSnapshot(),
+  }
+  useProjectCanvasStore.setState({ activeCanvasId: entry.id, canvases: [...canvases, entry] })
+  setActiveProjectCanvasIdentity({ id: entry.id, name: entry.name })
+  restoreCanvas(entry.snapshot)
+  return entry
+}
+
+export function releaseProjectCanvases(): void {
+  useProjectCanvasStore.setState({ projectId: '', activeCanvasId: DEFAULT_CANVAS_ID, canvases: [], audioAssetNames: {} })
+  setActiveProjectCanvasIdentity(null)
+}

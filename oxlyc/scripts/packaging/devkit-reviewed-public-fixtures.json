@@ -1,0 +1,492 @@
+{
+  "app-modules/.pnpm/@peculiar+webcrypto@1.7.1/node_modules/@peculiar/webcrypto/build/webcrypto.es.js": {
+    "sha256": "f216597036c7d18451815aedb66d310e793449d90ef92718286bdcc8dc2e103e",
+    "source": "https://registry.npmjs.org/@peculiar/webcrypto/-/webcrypto-1.7.1.tgz",
+    "normalization": "CRLF/LF only"
+  },
+  "app-modules/.pnpm/@peculiar+webcrypto@1.7.1/node_modules/@peculiar/webcrypto/build/webcrypto.js": {
+    "sha256": "d07b85b24e5b53878b4d16ea3ece4d450e2b3409de552f8ab2d53f7e47ad709c",
+    "source": "https://registry.npmjs.org/@peculiar/webcrypto/-/webcrypto-1.7.1.tgz",
+    "normalization": "CRLF/LF only"
+  },
+  "app-modules/.pnpm/camera-controls@2.10.1_three@0.184.0/node_modules/camera-controls/readme.md": {
+    "sha256": "05af6031510d586f32d7bc4ba023b1e5152c2415429d8f147ce4920750b31878",
+    "source": "https://registry.npmjs.org/camera-controls/-/camera-controls-2.10.1.tgz",
+    "normalization": "CRLF/LF only"
+  },
+  "app-modules/.pnpm/dotenv@16.6.1/node_modules/dotenv/README-es.md": {
+    "sha256": "a7021cf039feb04752c5cde82f07336dec6e17876e88677d7c5de4c2dbbbcff1",
+    "source": "https://registry.npmjs.org/dotenv/-/dotenv-16.6.1.tgz",
+    "normalization": "CRLF/LF only"
+  },
+  "app-modules/.pnpm/dotenv@16.6.1/node_modules/dotenv/README.md": {
+    "sha256": "d445595efbfa0e290e495cbef75379e5cb16d881489d4873ecb0d0bd2e56227a",
+    "source": "https://registry.npmjs.org/dotenv/-/dotenv-16.6.1.tgz",
+    "normalization": "CRLF/LF only"
+  },
+  "app-modules/.pnpm/dotenv@17.4.2/node_modules/dotenv/README-es.md": {
+    "sha256": "ab9ead3242d473bd551044ac448b5cfc761496a5351bf0895d98fd7277e4da51",
+    "source": "https://registry.npmjs.org/dotenv/-/dotenv-17.4.2.tgz",
+    "normalization": "CRLF/LF only"
+  },
+  "app-modules/.pnpm/dotenv@17.4.2/node_modules/dotenv/README.md": {
+    "sha256": "5d8a19bc75307f6c3a4b805f1693be379c2c236f3795d759fe20f6a74fe61b5b",
+    "source": "https://registry.npmjs.org/dotenv/-/dotenv-17.4.2.tgz",
+    "normalization": "CRLF/LF only"
+  },
+  "desktop/node_modules/.pnpm/@peculiar+webcrypto@1.7.1/node_modules/@peculiar/webcrypto/build/webcrypto.es.js": {
+    "sha256": "f216597036c7d18451815aedb66d310e793449d90ef92718286bdcc8dc2e103e",
+    "source": "https://registry.npmjs.org/@peculiar/webcrypto/-/webcrypto-1.7.1.tgz",
+    "normalization": "CRLF/LF only"
+  },
+  "desktop/node_modules/.pnpm/@peculiar+webcrypto@1.7.1/node_modules/@peculiar/webcrypto/build/webcrypto.js": {
+    "sha256": "d07b85b24e5b53878b4d16ea3ece4d450e2b3409de552f8ab2d53f7e47ad709c",
+    "source": "https://registry.npmjs.org/@peculiar/webcrypto/-/webcrypto-1.7.1.tgz",
+    "normalization": "CRLF/LF only"
+  },
+  "desktop/node_modules/.pnpm/dotenv@16.6.1/node_modules/dotenv/README-es.md": {
+    "sha256": "a7021cf039feb04752c5cde82f07336dec6e17876e88677d7c5de4c2dbbbcff1",
+    "source": "https://registry.npmjs.org/dotenv/-/dotenv-16.6.1.tgz",
+    "normalization": "CRLF/LF only"
+  },
+  "desktop/node_modules/.pnpm/dotenv@16.6.1/node_modules/dotenv/README.md": {
+    "sha256": "d445595efbfa0e290e495cbef75379e5cb16d881489d4873ecb0d0bd2e56227a",
+    "source": "https://registry.npmjs.org/dotenv/-/dotenv-16.6.1.tgz",
+    "normalization": "CRLF/LF only"
+  },
+  "desktop/tests/agent/test_acp_client_invariants.py": {
+    "sha256": "3b011a1b618ecfd7ddd19c3f1a41630336f9a689a2398efd8f4b9e253c0159b8",
+    "source": "https://github.com/NousResearch/hermes-agent/blob/3b421578588243f920886e6fe79a6faa87ea026e/tests/agent/test_acp_client_invariants.py",
+    "normalization": "CRLF/LF only"
+  },
+  "desktop/tests/agent/test_anthropic_adapter.py": {
+    "sha256": "a7b71b8eff817e9b16939994c87f733b6b6273dd719163bfcb46b399aaee2809",
+    "source": "https://github.com/NousResearch/hermes-agent/blob/3b421578588243f920886e6fe79a6faa87ea026e/tests/agent/test_anthropic_adapter.py",
+    "normalization": "CRLF/LF only"
+  },
+  "desktop/tests/agent/test_anthropic_borrowed_row_authority.py": {
+    "sha256": "81123b90ef8baa9a9cf1fcdf98911f2f194fb51094dd01034bf6d58c8a24ed6e",
+    "source": "https://github.com/NousResearch/hermes-agent/blob/3b421578588243f920886e6fe79a6faa87ea026e/tests/agent/test_anthropic_borrowed_row_authority.py",
+    "normalization": "CRLF/LF only"
+  },
+  "desktop/tests/agent/test_anthropic_model_cooldowns.py": {
+    "sha256": "1ae3b4fbb259b5c2336b9ad130a8af2d3090933fb22bf0ae6929b79de0a6fff5",
+    "source": "https://github.com/NousResearch/hermes-agent/blob/3b421578588243f920886e6fe79a6faa87ea026e/tests/agent/test_anthropic_model_cooldowns.py",
+    "normalization": "CRLF/LF only"
+  },
+  "desktop/tests/agent/test_anthropic_route_oauth_identity.py": {
+    "sha256": "1bd2173191820b05de6af779a13d4cce6605e9bef6b3ca1ac35c886806b703ff",
+    "source": "https://github.com/NousResearch/hermes-agent/blob/3b421578588243f920886e6fe79a6faa87ea026e/tests/agent/test_anthropic_route_oauth_identity.py",
+    "normalization": "CRLF/LF only"
+  },
+  "desktop/tests/agent/test_anthropic_third_party_oauth_guard.py": {
+    "sha256": "7af30add760676b3a2a724b25e62cc713acd293d0fe474cf3ad3cbec8b382e0f",
+    "source": "https://github.com/NousResearch/hermes-agent/blob/3b421578588243f920886e6fe79a6faa87ea026e/tests/agent/test_anthropic_third_party_oauth_guard.py",
+    "normalization": "CRLF/LF only"
+  },
+  "desktop/tests/agent/test_auxiliary_named_custom_providers.py": {
+    "sha256": "785fbdded6778bed0d508b517eb92defba0a6b72996960b10a5c5abccb9168d4",
+    "source": "https://github.com/NousResearch/hermes-agent/blob/3b421578588243f920886e6fe79a6faa87ea026e/tests/agent/test_auxiliary_named_custom_providers.py",
+    "normalization": "CRLF/LF only"
+  },
+  "desktop/tests/agent/test_command_secret_source.py": {
+    "sha256": "eff7bed6476ab8b81a5549526f4dddb0b39a4aa92c48ef40296426b308a41f80",
+    "source": "https://github.com/NousResearch/hermes-agent/blob/3b421578588243f920886e6fe79a6faa87ea026e/tests/agent/test_command_secret_source.py",
+    "normalization": "CRLF/LF only"
+  },
+  "desktop/tests/agent/test_credential_source_labels.py": {
+    "sha256": "8fe6363992f9d6642db4cc2699b727bddc8e5866fa2ddc14c72c4637493d2396",
+    "source": "https://github.com/NousResearch/hermes-agent/blob/3b421578588243f920886e6fe79a6faa87ea026e/tests/agent/test_credential_source_labels.py",
+    "normalization": "CRLF/LF only"
+  },
+  "desktop/tests/agent/test_iron_proxy.py": {
+    "sha256": "269f16c2957daf35c1261cbc57eb45d58f3e77da175f969bb7f33d4e1cf9407f",
+    "source": "https://github.com/NousResearch/hermes-agent/blob/3b421578588243f920886e6fe79a6faa87ea026e/tests/agent/test_iron_proxy.py",
+    "normalization": "CRLF/LF only"
+  },
+  "desktop/tests/agent/test_iron_proxy_e2e.py": {
+    "sha256": "b6337368509087b0df1c8fc79234ff94336ddc52e0522d380ad02d08f13643a5",
+    "source": "https://github.com/NousResearch/hermes-agent/blob/3b421578588243f920886e6fe79a6faa87ea026e/tests/agent/test_iron_proxy_e2e.py",
+    "normalization": "CRLF/LF only"
+  },
+  "desktop/tests/agent/test_memory_sync_redaction.py": {
+    "sha256": "6776deaa57b26de3567c10742f71a74c7bfd4ade12c98fab13c045b06a2fe39b",
+    "source": "https://github.com/NousResearch/hermes-agent/blob/3b421578588243f920886e6fe79a6faa87ea026e/tests/agent/test_memory_sync_redaction.py",
+    "normalization": "CRLF/LF only"
+  },
+  "desktop/tests/agent/test_redact.py": {
+    "sha256": "7b72c9a61aaf29d07b7929860d40ed9ab48558ce08e407b1ff06391d68fcb548",
+    "source": "https://github.com/NousResearch/hermes-agent/blob/3b421578588243f920886e6fe79a6faa87ea026e/tests/agent/test_redact.py",
+    "normalization": "CRLF/LF only"
+  },
+  "desktop/tests/agent/test_redaction_registry.py": {
+    "sha256": "1f0b84f6249746f97a5865db1397af565c73d9335e2811d84e4c2ca5edbb2d67",
+    "source": "https://github.com/NousResearch/hermes-agent/blob/3b421578588243f920886e6fe79a6faa87ea026e/tests/agent/test_redaction_registry.py",
+    "normalization": "CRLF/LF only"
+  },
+  "desktop/tests/agent/test_run_agent.py": {
+    "sha256": "2819e6425e326454512869b7f75145caebab37b4a36f91770fb843f09cf50c62",
+    "source": "https://github.com/NousResearch/hermes-agent/blob/3b421578588243f920886e6fe79a6faa87ea026e/tests/agent/test_run_agent.py",
+    "normalization": "CRLF/LF only"
+  },
+  "desktop/tests/agent/test_run_agent_codex_responses.py": {
+    "sha256": "3b55fa076c76617a5a14954ffda95f59505c26f91a38186549601416b8fa2b73",
+    "source": "https://github.com/NousResearch/hermes-agent/blob/3b421578588243f920886e6fe79a6faa87ea026e/tests/agent/test_run_agent_codex_responses.py",
+    "normalization": "CRLF/LF only"
+  },
+  "desktop/tests/cron/test_cron_incidents.py": {
+    "sha256": "4df741232da71d719938805ac4463ab33acd76197daeb23e0de901c7554eaed5",
+    "source": "https://github.com/NousResearch/hermes-agent/blob/3b421578588243f920886e6fe79a6faa87ea026e/tests/cron/test_cron_incidents.py",
+    "normalization": "CRLF/LF only"
+  },
+  "desktop/tests/e2e/core/providers/test_anthropic_discovery_and_aliases.py": {
+    "sha256": "a3a28b11c69843f3dc5e898b2739fc7278db27038977cbb6147dace9aff5c580",
+    "source": "https://github.com/NousResearch/hermes-agent/blob/3b421578588243f920886e6fe79a6faa87ea026e/tests/e2e/core/providers/test_anthropic_discovery_and_aliases.py",
+    "normalization": "CRLF/LF only"
+  },
+  "desktop/tests/e2e/core/providers/test_anthropic_oracle.py": {
+    "sha256": "132690afa82d0517f7605a8d0c987cdda0ee18db16a92ce23f840abc0de274f6",
+    "source": "https://github.com/NousResearch/hermes-agent/blob/3b421578588243f920886e6fe79a6faa87ea026e/tests/e2e/core/providers/test_anthropic_oracle.py",
+    "normalization": "CRLF/LF only"
+  },
+  "desktop/tests/e2e/core/providers/_oauth_helpers.py": {
+    "sha256": "050de22265245bf9b5c5d62999d2c80aff2e89616fc8c1beee1c7530e9148dac",
+    "source": "https://github.com/NousResearch/hermes-agent/blob/3b421578588243f920886e6fe79a6faa87ea026e/tests/e2e/core/providers/_oauth_helpers.py",
+    "normalization": "CRLF/LF only"
+  },
+  "desktop/tests/gateway/test_api_server_runs.py": {
+    "sha256": "c464a07d43713ece4121888d56645c2facb3ffcf22a5e2211b89b6dab045c2ed",
+    "source": "https://github.com/NousResearch/hermes-agent/blob/3b421578588243f920886e6fe79a6faa87ea026e/tests/gateway/test_api_server_runs.py",
+    "normalization": "CRLF/LF only"
+  },
+  "desktop/tests/gateway/test_kanban_changes_requested_notifier.py": {
+    "sha256": "9df04888f2d9eefeef5ec9e6729f7b78c0bc2de0a8fa5e75f28d62cc84442cec",
+    "source": "https://github.com/NousResearch/hermes-agent/blob/3b421578588243f920886e6fe79a6faa87ea026e/tests/gateway/test_kanban_changes_requested_notifier.py",
+    "normalization": "CRLF/LF only"
+  },
+  "desktop/tests/gateway/test_local_model_connection_reply.py": {
+    "sha256": "6fcc7154a8ae8d1dde4439a77675a4a26ebcf1e675a48381c2eec1e61b21b05e",
+    "source": "https://github.com/NousResearch/hermes-agent/blob/3b421578588243f920886e6fe79a6faa87ea026e/tests/gateway/test_local_model_connection_reply.py",
+    "normalization": "CRLF/LF only"
+  },
+  "desktop/tests/gateway/test_run_status_filter.py": {
+    "sha256": "bd62ef8a48b151c9fe9f76c8dc0b7aa1ffc03efee810154f63f4b0f69b0eb2e4",
+    "source": "https://github.com/NousResearch/hermes-agent/blob/3b421578588243f920886e6fe79a6faa87ea026e/tests/gateway/test_run_status_filter.py",
+    "normalization": "CRLF/LF only"
+  },
+  "desktop/tests/hermes_cli/test_approvals_suggest.py": {
+    "sha256": "9736793292ca3042e41d6d9565609198a36783d0b85394c2b6e9cf55b0055f11",
+    "source": "https://github.com/NousResearch/hermes-agent/blob/3b421578588243f920886e6fe79a6faa87ea026e/tests/hermes_cli/test_approvals_suggest.py",
+    "normalization": "CRLF/LF only"
+  },
+  "desktop/tests/hermes_cli/test_auth_key_prefix_skip.py": {
+    "sha256": "00198d9c5e659987c6e8367b57c5d81b74ce4997464ac823bfdc89eb18c96903",
+    "source": "https://github.com/NousResearch/hermes-agent/blob/3b421578588243f920886e6fe79a6faa87ea026e/tests/hermes_cli/test_auth_key_prefix_skip.py",
+    "normalization": "CRLF/LF only"
+  },
+  "desktop/tests/hermes_cli/test_cli_init.py": {
+    "sha256": "302acd7d081430df6275cef62abd7307ed87da9509a619d17f9ffe9ad8d4a01f",
+    "source": "https://github.com/NousResearch/hermes-agent/blob/3b421578588243f920886e6fe79a6faa87ea026e/tests/hermes_cli/test_cli_init.py",
+    "normalization": "CRLF/LF only"
+  },
+  "desktop/tests/hermes_cli/test_custom_provider_key_env_scope.py": {
+    "sha256": "7918242c3274f3f7ecacc493b5c70470752af72889cc1ba1e395bb02d16fa940",
+    "source": "https://github.com/NousResearch/hermes-agent/blob/3b421578588243f920886e6fe79a6faa87ea026e/tests/hermes_cli/test_custom_provider_key_env_scope.py",
+    "normalization": "CRLF/LF only"
+  },
+  "desktop/tests/hermes_cli/test_doctor_github_token_probe.py": {
+    "sha256": "0497b9a9b186e9f1ef8dc1b4731182c92833a1d61890020c5606d3d364172ea4",
+    "source": "https://github.com/NousResearch/hermes-agent/blob/3b421578588243f920886e6fe79a6faa87ea026e/tests/hermes_cli/test_doctor_github_token_probe.py",
+    "normalization": "CRLF/LF only"
+  },
+  "desktop/tests/hermes_cli/test_keyed_provider_credential_pool.py": {
+    "sha256": "c3988976ef26ce15c17a566d639d26fcde72db7ecae248a8475870fa86e258d6",
+    "source": "https://github.com/NousResearch/hermes-agent/blob/3b421578588243f920886e6fe79a6faa87ea026e/tests/hermes_cli/test_keyed_provider_credential_pool.py",
+    "normalization": "CRLF/LF only"
+  },
+  "desktop/tests/hermes_cli/test_model_alias_credentials.py": {
+    "sha256": "1b1ab4f0c3b51da89e9c5cc08ef95cecf17851e7489af0441e4e8d1adbff426b",
+    "source": "https://github.com/NousResearch/hermes-agent/blob/3b421578588243f920886e6fe79a6faa87ea026e/tests/hermes_cli/test_model_alias_credentials.py",
+    "normalization": "CRLF/LF only"
+  },
+  "desktop/tests/hermes_cli/test_quick_commands.py": {
+    "sha256": "b356f1e0121846416bb83cc9228831b330bca9e24a11fa171edd98d793fa3b82",
+    "source": "https://github.com/NousResearch/hermes-agent/blob/3b421578588243f920886e6fe79a6faa87ea026e/tests/hermes_cli/test_quick_commands.py",
+    "normalization": "CRLF/LF only"
+  },
+  "desktop/tests/hermes_cli/test_web_delegation_routing.py": {
+    "sha256": "9530f80accb7f7de9522f05f96536f455153c9b3c3dad1235b079e4de54dd394",
+    "source": "https://github.com/NousResearch/hermes-agent/blob/3b421578588243f920886e6fe79a6faa87ea026e/tests/hermes_cli/test_web_delegation_routing.py",
+    "normalization": "CRLF/LF only"
+  },
+  "desktop/tests/hermes_cli/test_web_server.py": {
+    "sha256": "0ee66e26cd52f310e2d653df8e11e223b8a6d213333ab165d01741a480a93224",
+    "source": "https://github.com/NousResearch/hermes-agent/blob/3b421578588243f920886e6fe79a6faa87ea026e/tests/hermes_cli/test_web_server.py",
+    "normalization": "CRLF/LF only"
+  },
+  "desktop/tests/plugins/config_backends/test_remote_backend.py": {
+    "sha256": "0ff49e1353d109c756f093bd106a6ae11b55a2e474e6f8d9a6890b9bbd3b6f97",
+    "source": "https://github.com/NousResearch/hermes-agent/blob/3b421578588243f920886e6fe79a6faa87ea026e/tests/plugins/config_backends/test_remote_backend.py",
+    "normalization": "CRLF/LF only"
+  },
+  "desktop/tests/tools/test_connectors_mcp_launch.py": {
+    "sha256": "eddd11616f49097f209ddda6b6a8ea1769029f7d4c877dd1d50396dca0612fab",
+    "source": "https://github.com/NousResearch/hermes-agent/blob/3b421578588243f920886e6fe79a6faa87ea026e/tests/tools/test_connectors_mcp_launch.py",
+    "normalization": "CRLF/LF only"
+  },
+  "desktop/tests/tools/test_mcp_trust_gating.py": {
+    "sha256": "7a0b66f95f6bb990ba09227f192ae98afdbda07efc7f2abb09364e4e1a95cc5c",
+    "source": "https://github.com/NousResearch/hermes-agent/blob/3b421578588243f920886e6fe79a6faa87ea026e/tests/tools/test_mcp_trust_gating.py",
+    "normalization": "CRLF/LF only"
+  },
+  "desktop/tests/tools/test_multiplex_turn_parity.py": {
+    "sha256": "978fc498b9cc1ac21d72a5a5c991f763fdffabcd808a3d19a402c1c53d331626",
+    "source": "https://github.com/NousResearch/hermes-agent/blob/3b421578588243f920886e6fe79a6faa87ea026e/tests/tools/test_multiplex_turn_parity.py",
+    "normalization": "CRLF/LF only"
+  },
+  "desktop/tests/tools/test_plugin_guard.py": {
+    "sha256": "e8550928b6e1788fba5db080e0c34e2e1b69e7c241975300c1cf9bd3fb3f5f54",
+    "source": "https://github.com/NousResearch/hermes-agent/blob/3b421578588243f920886e6fe79a6faa87ea026e/tests/tools/test_plugin_guard.py",
+    "normalization": "CRLF/LF only"
+  },
+  "desktop/tests/tools/test_process_registry.py": {
+    "sha256": "04425e32b679da9ad1f6d797735df78a3608b1ee29177960dacd94ee7abf2f95",
+    "source": "https://github.com/NousResearch/hermes-agent/blob/3b421578588243f920886e6fe79a6faa87ea026e/tests/tools/test_process_registry.py",
+    "normalization": "CRLF/LF only"
+  },
+  "desktop/tests/tui_gateway/test_shell_exec_security.py": {
+    "sha256": "efc94231fde2a3b12ece53a18f00158b5746287093a87aecea4f0f86dffeca9c",
+    "source": "https://github.com/NousResearch/hermes-agent/blob/3b421578588243f920886e6fe79a6faa87ea026e/tests/tui_gateway/test_shell_exec_security.py",
+    "normalization": "CRLF/LF only"
+  },
+  "desktop/tests/tui_gateway/test_tui_gateway_server.py": {
+    "sha256": "fc76c4eed59e819da706c794c4a230488ded30a7d34aa21229f519cb6163b7db",
+    "source": "https://github.com/NousResearch/hermes-agent/blob/3b421578588243f920886e6fe79a6faa87ea026e/tests/tui_gateway/test_tui_gateway_server.py",
+    "normalization": "CRLF/LF only"
+  },
+  "desktop/tests/tui_gateway/test_turn_finished_failure_cause.py": {
+    "sha256": "fc4d828a4ddcb1acb6ef0ab250be8e1da4b1f63029acd98f257a9b15fd71e929",
+    "source": "https://github.com/NousResearch/hermes-agent/blob/3b421578588243f920886e6fe79a6faa87ea026e/tests/tui_gateway/test_turn_finished_failure_cause.py",
+    "normalization": "CRLF/LF only"
+  },
+  "hermes-agent/tests/agent/test_acp_client_invariants.py": {
+    "sha256": "3b011a1b618ecfd7ddd19c3f1a41630336f9a689a2398efd8f4b9e253c0159b8",
+    "source": "https://github.com/NousResearch/hermes-agent/blob/3b421578588243f920886e6fe79a6faa87ea026e/tests/agent/test_acp_client_invariants.py",
+    "normalization": "CRLF/LF only"
+  },
+  "hermes-agent/tests/agent/test_anthropic_adapter.py": {
+    "sha256": "a7b71b8eff817e9b16939994c87f733b6b6273dd719163bfcb46b399aaee2809",
+    "source": "https://github.com/NousResearch/hermes-agent/blob/3b421578588243f920886e6fe79a6faa87ea026e/tests/agent/test_anthropic_adapter.py",
+    "normalization": "CRLF/LF only"
+  },
+  "hermes-agent/tests/agent/test_anthropic_borrowed_row_authority.py": {
+    "sha256": "81123b90ef8baa9a9cf1fcdf98911f2f194fb51094dd01034bf6d58c8a24ed6e",
+    "source": "https://github.com/NousResearch/hermes-agent/blob/3b421578588243f920886e6fe79a6faa87ea026e/tests/agent/test_anthropic_borrowed_row_authority.py",
+    "normalization": "CRLF/LF only"
+  },
+  "hermes-agent/tests/agent/test_anthropic_model_cooldowns.py": {
+    "sha256": "1ae3b4fbb259b5c2336b9ad130a8af2d3090933fb22bf0ae6929b79de0a6fff5",
+    "source": "https://github.com/NousResearch/hermes-agent/blob/3b421578588243f920886e6fe79a6faa87ea026e/tests/agent/test_anthropic_model_cooldowns.py",
+    "normalization": "CRLF/LF only"
+  },
+  "hermes-agent/tests/agent/test_anthropic_route_oauth_identity.py": {
+    "sha256": "1bd2173191820b05de6af779a13d4cce6605e9bef6b3ca1ac35c886806b703ff",
+    "source": "https://github.com/NousResearch/hermes-agent/blob/3b421578588243f920886e6fe79a6faa87ea026e/tests/agent/test_anthropic_route_oauth_identity.py",
+    "normalization": "CRLF/LF only"
+  },
+  "hermes-agent/tests/agent/test_anthropic_third_party_oauth_guard.py": {
+    "sha256": "7af30add760676b3a2a724b25e62cc713acd293d0fe474cf3ad3cbec8b382e0f",
+    "source": "https://github.com/NousResearch/hermes-agent/blob/3b421578588243f920886e6fe79a6faa87ea026e/tests/agent/test_anthropic_third_party_oauth_guard.py",
+    "normalization": "CRLF/LF only"
+  },
+  "hermes-agent/tests/agent/test_auxiliary_named_custom_providers.py": {
+    "sha256": "785fbdded6778bed0d508b517eb92defba0a6b72996960b10a5c5abccb9168d4",
+    "source": "https://github.com/NousResearch/hermes-agent/blob/3b421578588243f920886e6fe79a6faa87ea026e/tests/agent/test_auxiliary_named_custom_providers.py",
+    "normalization": "CRLF/LF only"
+  },
+  "hermes-agent/tests/agent/test_command_secret_source.py": {
+    "sha256": "eff7bed6476ab8b81a5549526f4dddb0b39a4aa92c48ef40296426b308a41f80",
+    "source": "https://github.com/NousResearch/hermes-agent/blob/3b421578588243f920886e6fe79a6faa87ea026e/tests/agent/test_command_secret_source.py",
+    "normalization": "CRLF/LF only"
+  },
+  "hermes-agent/tests/agent/test_credential_source_labels.py": {
+    "sha256": "8fe6363992f9d6642db4cc2699b727bddc8e5866fa2ddc14c72c4637493d2396",
+    "source": "https://github.com/NousResearch/hermes-agent/blob/3b421578588243f920886e6fe79a6faa87ea026e/tests/agent/test_credential_source_labels.py",
+    "normalization": "CRLF/LF only"
+  },
+  "hermes-agent/tests/agent/test_iron_proxy.py": {
+    "sha256": "269f16c2957daf35c1261cbc57eb45d58f3e77da175f969bb7f33d4e1cf9407f",
+    "source": "https://github.com/NousResearch/hermes-agent/blob/3b421578588243f920886e6fe79a6faa87ea026e/tests/agent/test_iron_proxy.py",
+    "normalization": "CRLF/LF only"
+  },
+  "hermes-agent/tests/agent/test_iron_proxy_e2e.py": {
+    "sha256": "b6337368509087b0df1c8fc79234ff94336ddc52e0522d380ad02d08f13643a5",
+    "source": "https://github.com/NousResearch/hermes-agent/blob/3b421578588243f920886e6fe79a6faa87ea026e/tests/agent/test_iron_proxy_e2e.py",
+    "normalization": "CRLF/LF only"
+  },
+  "hermes-agent/tests/agent/test_memory_sync_redaction.py": {
+    "sha256": "6776deaa57b26de3567c10742f71a74c7bfd4ade12c98fab13c045b06a2fe39b",
+    "source": "https://github.com/NousResearch/hermes-agent/blob/3b421578588243f920886e6fe79a6faa87ea026e/tests/agent/test_memory_sync_redaction.py",
+    "normalization": "CRLF/LF only"
+  },
+  "hermes-agent/tests/agent/test_redact.py": {
+    "sha256": "7b72c9a61aaf29d07b7929860d40ed9ab48558ce08e407b1ff06391d68fcb548",
+    "source": "https://github.com/NousResearch/hermes-agent/blob/3b421578588243f920886e6fe79a6faa87ea026e/tests/agent/test_redact.py",
+    "normalization": "CRLF/LF only"
+  },
+  "hermes-agent/tests/agent/test_redaction_registry.py": {
+    "sha256": "1f0b84f6249746f97a5865db1397af565c73d9335e2811d84e4c2ca5edbb2d67",
+    "source": "https://github.com/NousResearch/hermes-agent/blob/3b421578588243f920886e6fe79a6faa87ea026e/tests/agent/test_redaction_registry.py",
+    "normalization": "CRLF/LF only"
+  },
+  "hermes-agent/tests/agent/test_run_agent.py": {
+    "sha256": "2819e6425e326454512869b7f75145caebab37b4a36f91770fb843f09cf50c62",
+    "source": "https://github.com/NousResearch/hermes-agent/blob/3b421578588243f920886e6fe79a6faa87ea026e/tests/agent/test_run_agent.py",
+    "normalization": "CRLF/LF only"
+  },
+  "hermes-agent/tests/agent/test_run_agent_codex_responses.py": {
+    "sha256": "3b55fa076c76617a5a14954ffda95f59505c26f91a38186549601416b8fa2b73",
+    "source": "https://github.com/NousResearch/hermes-agent/blob/3b421578588243f920886e6fe79a6faa87ea026e/tests/agent/test_run_agent_codex_responses.py",
+    "normalization": "CRLF/LF only"
+  },
+  "hermes-agent/tests/cron/test_cron_incidents.py": {
+    "sha256": "4df741232da71d719938805ac4463ab33acd76197daeb23e0de901c7554eaed5",
+    "source": "https://github.com/NousResearch/hermes-agent/blob/3b421578588243f920886e6fe79a6faa87ea026e/tests/cron/test_cron_incidents.py",
+    "normalization": "CRLF/LF only"
+  },
+  "hermes-agent/tests/e2e/core/providers/test_anthropic_discovery_and_aliases.py": {
+    "sha256": "a3a28b11c69843f3dc5e898b2739fc7278db27038977cbb6147dace9aff5c580",
+    "source": "https://github.com/NousResearch/hermes-agent/blob/3b421578588243f920886e6fe79a6faa87ea026e/tests/e2e/core/providers/test_anthropic_discovery_and_aliases.py",
+    "normalization": "CRLF/LF only"
+  },
+  "hermes-agent/tests/e2e/core/providers/test_anthropic_oracle.py": {
+    "sha256": "132690afa82d0517f7605a8d0c987cdda0ee18db16a92ce23f840abc0de274f6",
+    "source": "https://github.com/NousResearch/hermes-agent/blob/3b421578588243f920886e6fe79a6faa87ea026e/tests/e2e/core/providers/test_anthropic_oracle.py",
+    "normalization": "CRLF/LF only"
+  },
+  "hermes-agent/tests/e2e/core/providers/_oauth_helpers.py": {
+    "sha256": "050de22265245bf9b5c5d62999d2c80aff2e89616fc8c1beee1c7530e9148dac",
+    "source": "https://github.com/NousResearch/hermes-agent/blob/3b421578588243f920886e6fe79a6faa87ea026e/tests/e2e/core/providers/_oauth_helpers.py",
+    "normalization": "CRLF/LF only"
+  },
+  "hermes-agent/tests/gateway/test_api_server_runs.py": {
+    "sha256": "c464a07d43713ece4121888d56645c2facb3ffcf22a5e2211b89b6dab045c2ed",
+    "source": "https://github.com/NousResearch/hermes-agent/blob/3b421578588243f920886e6fe79a6faa87ea026e/tests/gateway/test_api_server_runs.py",
+    "normalization": "CRLF/LF only"
+  },
+  "hermes-agent/tests/gateway/test_kanban_changes_requested_notifier.py": {
+    "sha256": "9df04888f2d9eefeef5ec9e6729f7b78c0bc2de0a8fa5e75f28d62cc84442cec",
+    "source": "https://github.com/NousResearch/hermes-agent/blob/3b421578588243f920886e6fe79a6faa87ea026e/tests/gateway/test_kanban_changes_requested_notifier.py",
+    "normalization": "CRLF/LF only"
+  },
+  "hermes-agent/tests/gateway/test_local_model_connection_reply.py": {
+    "sha256": "6fcc7154a8ae8d1dde4439a77675a4a26ebcf1e675a48381c2eec1e61b21b05e",
+    "source": "https://github.com/NousResearch/hermes-agent/blob/3b421578588243f920886e6fe79a6faa87ea026e/tests/gateway/test_local_model_connection_reply.py",
+    "normalization": "CRLF/LF only"
+  },
+  "hermes-agent/tests/gateway/test_run_status_filter.py": {
+    "sha256": "bd62ef8a48b151c9fe9f76c8dc0b7aa1ffc03efee810154f63f4b0f69b0eb2e4",
+    "source": "https://github.com/NousResearch/hermes-agent/blob/3b421578588243f920886e6fe79a6faa87ea026e/tests/gateway/test_run_status_filter.py",
+    "normalization": "CRLF/LF only"
+  },
+  "hermes-agent/tests/hermes_cli/test_approvals_suggest.py": {
+    "sha256": "9736793292ca3042e41d6d9565609198a36783d0b85394c2b6e9cf55b0055f11",
+    "source": "https://github.com/NousResearch/hermes-agent/blob/3b421578588243f920886e6fe79a6faa87ea026e/tests/hermes_cli/test_approvals_suggest.py",
+    "normalization": "CRLF/LF only"
+  },
+  "hermes-agent/tests/hermes_cli/test_auth_key_prefix_skip.py": {
+    "sha256": "00198d9c5e659987c6e8367b57c5d81b74ce4997464ac823bfdc89eb18c96903",
+    "source": "https://github.com/NousResearch/hermes-agent/blob/3b421578588243f920886e6fe79a6faa87ea026e/tests/hermes_cli/test_auth_key_prefix_skip.py",
+    "normalization": "CRLF/LF only"
+  },
+  "hermes-agent/tests/hermes_cli/test_cli_init.py": {
+    "sha256": "302acd7d081430df6275cef62abd7307ed87da9509a619d17f9ffe9ad8d4a01f",
+    "source": "https://github.com/NousResearch/hermes-agent/blob/3b421578588243f920886e6fe79a6faa87ea026e/tests/hermes_cli/test_cli_init.py",
+    "normalization": "CRLF/LF only"
+  },
+  "hermes-agent/tests/hermes_cli/test_custom_provider_key_env_scope.py": {
+    "sha256": "7918242c3274f3f7ecacc493b5c70470752af72889cc1ba1e395bb02d16fa940",
+    "source": "https://github.com/NousResearch/hermes-agent/blob/3b421578588243f920886e6fe79a6faa87ea026e/tests/hermes_cli/test_custom_provider_key_env_scope.py",
+    "normalization": "CRLF/LF only"
+  },
+  "hermes-agent/tests/hermes_cli/test_doctor_github_token_probe.py": {
+    "sha256": "0497b9a9b186e9f1ef8dc1b4731182c92833a1d61890020c5606d3d364172ea4",
+    "source": "https://github.com/NousResearch/hermes-agent/blob/3b421578588243f920886e6fe79a6faa87ea026e/tests/hermes_cli/test_doctor_github_token_probe.py",
+    "normalization": "CRLF/LF only"
+  },
+  "hermes-agent/tests/hermes_cli/test_keyed_provider_credential_pool.py": {
+    "sha256": "c3988976ef26ce15c17a566d639d26fcde72db7ecae248a8475870fa86e258d6",
+    "source": "https://github.com/NousResearch/hermes-agent/blob/3b421578588243f920886e6fe79a6faa87ea026e/tests/hermes_cli/test_keyed_provider_credential_pool.py",
+    "normalization": "CRLF/LF only"
+  },
+  "hermes-agent/tests/hermes_cli/test_model_alias_credentials.py": {
+    "sha256": "1b1ab4f0c3b51da89e9c5cc08ef95cecf17851e7489af0441e4e8d1adbff426b",
+    "source": "https://github.com/NousResearch/hermes-agent/blob/3b421578588243f920886e6fe79a6faa87ea026e/tests/hermes_cli/test_model_alias_credentials.py",
+    "normalization": "CRLF/LF only"
+  },
+  "hermes-agent/tests/hermes_cli/test_quick_commands.py": {
+    "sha256": "b356f1e0121846416bb83cc9228831b330bca9e24a11fa171edd98d793fa3b82",
+    "source": "https://github.com/NousResearch/hermes-agent/blob/3b421578588243f920886e6fe79a6faa87ea026e/tests/hermes_cli/test_quick_commands.py",
+    "normalization": "CRLF/LF only"
+  },
+  "hermes-agent/tests/hermes_cli/test_web_delegation_routing.py": {
+    "sha256": "9530f80accb7f7de9522f05f96536f455153c9b3c3dad1235b079e4de54dd394",
+    "source": "https://github.com/NousResearch/hermes-agent/blob/3b421578588243f920886e6fe79a6faa87ea026e/tests/hermes_cli/test_web_delegation_routing.py",
+    "normalization": "CRLF/LF only"
+  },
+  "hermes-agent/tests/hermes_cli/test_web_server.py": {
+    "sha256": "0ee66e26cd52f310e2d653df8e11e223b8a6d213333ab165d01741a480a93224",
+    "source": "https://github.com/NousResearch/hermes-agent/blob/3b421578588243f920886e6fe79a6faa87ea026e/tests/hermes_cli/test_web_server.py",
+    "normalization": "CRLF/LF only"
+  },
+  "hermes-agent/tests/plugins/config_backends/test_remote_backend.py": {
+    "sha256": "0ff49e1353d109c756f093bd106a6ae11b55a2e474e6f8d9a6890b9bbd3b6f97",
+    "source": "https://github.com/NousResearch/hermes-agent/blob/3b421578588243f920886e6fe79a6faa87ea026e/tests/plugins/config_backends/test_remote_backend.py",
+    "normalization": "CRLF/LF only"
+  },
+  "hermes-agent/tests/tools/test_connectors_mcp_launch.py": {
+    "sha256": "eddd11616f49097f209ddda6b6a8ea1769029f7d4c877dd1d50396dca0612fab",
+    "source": "https://github.com/NousResearch/hermes-agent/blob/3b421578588243f920886e6fe79a6faa87ea026e/tests/tools/test_connectors_mcp_launch.py",
+    "normalization": "CRLF/LF only"
+  },
+  "hermes-agent/tests/tools/test_mcp_trust_gating.py": {
+    "sha256": "7a0b66f95f6bb990ba09227f192ae98afdbda07efc7f2abb09364e4e1a95cc5c",
+    "source": "https://github.com/NousResearch/hermes-agent/blob/3b421578588243f920886e6fe79a6faa87ea026e/tests/tools/test_mcp_trust_gating.py",
+    "normalization": "CRLF/LF only"
+  },
+  "hermes-agent/tests/tools/test_multiplex_turn_parity.py": {
+    "sha256": "978fc498b9cc1ac21d72a5a5c991f763fdffabcd808a3d19a402c1c53d331626",
+    "source": "https://github.com/NousResearch/hermes-agent/blob/3b421578588243f920886e6fe79a6faa87ea026e/tests/tools/test_multiplex_turn_parity.py",
+    "normalization": "CRLF/LF only"
+  },
+  "hermes-agent/tests/tools/test_plugin_guard.py": {
+    "sha256": "e8550928b6e1788fba5db080e0c34e2e1b69e7c241975300c1cf9bd3fb3f5f54",
+    "source": "https://github.com/NousResearch/hermes-agent/blob/3b421578588243f920886e6fe79a6faa87ea026e/tests/tools/test_plugin_guard.py",
+    "normalization": "CRLF/LF only"
+  },
+  "hermes-agent/tests/tools/test_process_registry.py": {
+    "sha256": "04425e32b679da9ad1f6d797735df78a3608b1ee29177960dacd94ee7abf2f95",
+    "source": "https://github.com/NousResearch/hermes-agent/blob/3b421578588243f920886e6fe79a6faa87ea026e/tests/tools/test_process_registry.py",
+    "normalization": "CRLF/LF only"
+  },
+  "hermes-agent/tests/tui_gateway/test_shell_exec_security.py": {
+    "sha256": "efc94231fde2a3b12ece53a18f00158b5746287093a87aecea4f0f86dffeca9c",
+    "source": "https://github.com/NousResearch/hermes-agent/blob/3b421578588243f920886e6fe79a6faa87ea026e/tests/tui_gateway/test_shell_exec_security.py",
+    "normalization": "CRLF/LF only"
+  },
+  "hermes-agent/tests/tui_gateway/test_tui_gateway_server.py": {
+    "sha256": "fc76c4eed59e819da706c794c4a230488ded30a7d34aa21229f519cb6163b7db",
+    "source": "https://github.com/NousResearch/hermes-agent/blob/3b421578588243f920886e6fe79a6faa87ea026e/tests/tui_gateway/test_tui_gateway_server.py",
+    "normalization": "CRLF/LF only"
+  },
+  "hermes-agent/tests/tui_gateway/test_turn_finished_failure_cause.py": {
+    "sha256": "fc4d828a4ddcb1acb6ef0ab250be8e1da4b1f63029acd98f257a9b15fd71e929",
+    "source": "https://github.com/NousResearch/hermes-agent/blob/3b421578588243f920886e6fe79a6faa87ea026e/tests/tui_gateway/test_turn_finished_failure_cause.py",
+    "normalization": "CRLF/LF only"
+  },
+  "python/Lib/site-packages/tornado/test/test.key": {
+    "sha256": "eca1bc432a48c5185de948cd6093dea61ba453f1c81d1679115f103f3add1062",
+    "source": "https://github.com/tornadoweb/tornado/blob/master/tornado/test/test.key",
+    "normalization": "CRLF/LF only"
+  }
+}

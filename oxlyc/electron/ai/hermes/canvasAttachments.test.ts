@@ -1,0 +1,95 @@
+import fs from 'node:fs/promises'
+import os from 'node:os'
+import path from 'node:path'
+import { expect, it, vi } from 'vitest'
+import { hermesCanvasAttachmentContent, prepareHermesCanvasAttachments } from './canvasAttachments'
+import { beginCanvasAssistantTurn, canvasAssistantHasAttachmentTools, resolveCanvasAssistantAttachment, scopedCanvasParams } from '../../capabilityCore/canvasAssistantScope'
+import { HermesClient } from './client'
+import { runHermesAgentTurn } from './agentRuntime'
+import type { AttachmentReaderDependencies } from '../../capabilityCore/canvasAttachmentReader'
+
+vi.mock('./projectBoardBinding', () => ({ persistProjectBoardBinding: vi.fn() }))
+
+const scope = { projectId: 'hermes-files-test', canvasId: 'c', attachmentReader: 'hermes' as const }
+const input = [{ id: 'upload', url: `oxlyc-local://asset/${scope.projectId}/assets/imported/script.md`, fileName: 'script.md', contentType: 'text/markdown', kind: 'file' as const }]
+
+it('rotates opaque handles on every turn, including resending the same file', () => {
+  const first = prepareHermesCanvasAttachments(input, scope.projectId, scope.canvasId)
+  const second = prepareHermesCanvasAttachments(input, scope.projectId, scope.canvasId)
+  expect(first[0].id).not.toBe(input[0].id); expect(second[0].id).not.toBe(first[0].id)
+  expect(first[0].url).toBe(input[0].url)
+  expect(canvasAssistantHasAttachmentTools(scope)).toBe(true)
+  const release = beginCanvasAssistantTurn({ ...scope, agent: 'hermes', attachments: first })
+  const params = scopedCanvasParams(scope, 'canvas.attachment', { attachmentId: first[0].id })
+  expect(resolveCanvasAssistantAttachment(params).attachment).toEqual(first[0]); release()
+  const next = beginCanvasAssistantTurn({ ...scope, agent: 'hermes', attachments: second })
+  try {
+    expect(() => resolveCanvasAssistantAttachment(params)).toThrow('过期')
+    expect(() => resolveCanvasAssistantAttachment(scopedCanvasParams(scope, 'canvas.attachment', { attachmentId: first[0].id }))).toThrow('本轮')
+    expect(resolveCanvasAssistantAttachment(scopedCanvasParams(scope, 'canvas.attachment', { attachmentId: second[0].id })).agent).toBe('hermes')
+  } finally { next() }
+})
+
+it('rejects foreign assets and node sources without widening the profile capability to native turns', () => {
+  expect(() => prepareHermesCanvasAttachments([{ ...input[0], url: 'oxlyc-local://asset/other/assets/imported/x.md' }], scope.projectId, scope.canvasId)).toThrow('当前项目')
+  expect(() => prepareHermesCanvasAttachments([{ ...input[0], source: { projectId: scope.projectId, canvasId: 'other', nodeId: 'n' } }], scope.projectId, scope.canvasId)).toThrow('当前项目')
+  const release = beginCanvasAssistantTurn({ ...scope, agent: 'codex', attachments: input })
+  try {
+    expect(canvasAssistantHasAttachmentTools(scope)).toBe(false)
+    expect(() => scopedCanvasParams(scope, 'canvas.attachment', { attachmentId: input[0].id })).toThrow('Hermes')
+  } finally { release() }
+})
+
+async function mediaFixture(fileName = 'reference.png') {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'hermes-preview-'))
+  const file = path.join(root, fileName)
+  await fs.writeFile(file, 'image bytes')
+  const attachments = prepareHermesCanvasAttachments([{ ...input[0], fileName, contentType: 'application/octet-stream' }], scope.projectId, scope.canvasId)
+  const release = beginCanvasAssistantTurn({ ...scope, agent: 'hermes', attachments })
+  const preview = Buffer.from('trusted JPEG preview')
+  const deps: Partial<AttachmentReaderDependencies> = { resolve: async () => file,
+    image: async () => ({ bytes: preview, width: 20, height: 10 }),
+    probe: async () => ({ kind: 'video', durationSeconds: 5 }), frame: vi.fn(async () => preview) }
+  return { attachments, preview, deps, release, cleanup: async () => { release(); await fs.rm(root, { recursive: true, force: true }) } }
+}
+
+it('delivers leased image bytes as native multimodal user input, retaining the selected model and session', async () => {
+  const f = await mediaFixture()
+  try {
+    const attachmentContent = await hermesCanvasAttachmentContent(f.attachments, scope, f.deps)
+    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(new Response(JSON.stringify({ run_id: 'run_preview', status: 'started' }), { headers: { 'content-type': 'application/json' } }))
+    const client = new HermesClient({ apiKey: 'test-only', fetchImpl })
+    await runHermesAgentTurn({ startRun: client.startRun.bind(client),
+      streamRun: async () => ({ object: 'hermes.run', runId: 'run_preview', status: 'completed', output: 'ok' }),
+      stopRun: vi.fn() }, { prompt: '描述这张图片', attachmentContent, sessionId: 'canvas-thread', sessionKey: 'canvas-thread', model: 'selected-model' }, { emit: () => {} })
+    const body = JSON.parse(String(fetchImpl.mock.calls[0][1]?.body))
+    expect(body).toMatchObject({ model: 'selected-model', session_id: 'canvas-thread', input: [{ role: 'user', content: [
+      { type: 'text', text: '描述这张图片' }, { type: 'text', text: expect.stringContaining(f.attachments[0].id) },
+      { type: 'image_url', image_url: { url: `data:image/jpeg;base64,${f.preview.toString('base64')}` } },
+    ] }] })
+    expect(body.instructions).toBeUndefined()
+    expect(JSON.stringify(body)).not.toContain('MEDIA:')
+  } finally { await f.cleanup() }
+})
+
+it('provides only an explicitly labelled initial video frame and leaves documents to the reader tool', async () => {
+  const f = await mediaFixture('clip.mp4')
+  try {
+    const content = await hermesCanvasAttachmentContent([...f.attachments, ...input], scope, f.deps)
+    expect(content).toHaveLength(2)
+    expect(JSON.parse((content[0] as { text: string }).text)).toMatchObject({ kind: 'video_frame', sampledAtSeconds: 0, scope: expect.stringContaining('没有读取音轨') })
+    expect(f.deps.frame).toHaveBeenCalledWith(expect.any(String), 0, expect.any(AbortSignal))
+  } finally { await f.cleanup() }
+})
+
+it('rejects cancellation during preview preparation and oversized input instead of silently dropping pictures', async () => {
+  const f = await mediaFixture()
+  try {
+    await expect(hermesCanvasAttachmentContent([f.attachments[0], f.attachments[0]], scope, {
+      ...f.deps, image: async () => ({ bytes: Buffer.alloc(4 * 1024 * 1024), width: 1600, height: 1600 }),
+    })).rejects.toThrow('分批发送')
+    await expect(hermesCanvasAttachmentContent(f.attachments, scope, { ...f.deps,
+      image: async () => { f.release(); return { bytes: f.preview, width: 20, height: 10 } },
+    })).rejects.toThrow('过期')
+  } finally { await f.cleanup() }
+})

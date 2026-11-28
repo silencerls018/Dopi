@@ -1,0 +1,97 @@
+import { useState } from 'react'
+import type { IdentityRule } from './identity'
+import type { DramaAsset } from './model'
+
+export type PairDecision = Extract<IdentityRule, { kind: 'separate' | 'merge' }>
+
+export function ImportIdentityChoices({
+  assets,
+  rules,
+  change,
+}: {
+  assets: DramaAsset[]
+  rules: PairDecision[]
+  change: (rules: PairDecision[]) => void
+}) {
+  const [left, setLeft] = useState('')
+  const [right, setRight] = useState('')
+  const used = new Set(rules.flatMap((r) => [r.sourceId, r.targetId]))
+  const options = assets.filter((a) => !a.archived && !used.has(a.id))
+  const a = options.find((x) => x.id === left)
+  const peers = options.filter((x) => x.id !== left && x.category === a?.category)
+  const b = peers.find((x) => x.id === right)
+  function display(asset: DramaAsset) {
+    return (
+      <div>
+        <strong>{asset.canonicalName}</strong>
+        {asset.usages.map((u, i) => (
+          <p key={i}>
+            {u.sceneId}
+            {u.fragment && ' · ' + u.fragment}
+            {u.quote && '　' + u.quote}
+          </p>
+        ))}
+      </div>
+    )
+  }
+  function decide(kind: PairDecision['kind']) {
+    if (!a || !b) return
+    change([...rules, { kind, sourceId: a.id, targetId: b.id }])
+    setLeft('')
+    setRight('')
+  }
+  return (
+    <details>
+      <summary>对照原文，确认跨场资产身份{rules.length > 0 && '（' + rules.length + ' 对）'}</summary>
+      <label>
+        待核对资产
+        <select
+          value={left}
+          onChange={(e) => {
+            setLeft(e.target.value)
+            setRight('')
+          }}
+        >
+          <option value="">选择一张卡</option>
+          {options.map((x) => (
+            <option key={x.id} value={x.id}>
+              {x.name} · {x.canonicalName}
+            </option>
+          ))}
+        </select>
+      </label>
+      {a && (
+        <>
+          <label>
+            对照并保留的卡
+            <select value={right} onChange={(e) => setRight(e.target.value)}>
+              <option value="">选择同类别资产</option>
+              {peers.map((x) => (
+                <option key={x.id} value={x.id}>
+                  {x.name} · {x.canonicalName}
+                </option>
+              ))}
+            </select>
+          </label>
+          {display(a)}
+        </>
+      )}
+      {b && (
+        <>
+          {display(b)}
+          <div className="drama-segments">
+            <button onClick={() => decide('merge')}>同一外观，合并到「{b.name}」</button>
+            <button onClick={() => decide('separate')}>分别制作</button>
+          </div>
+        </>
+      )}
+      {rules.map((r, i) => (
+        <p key={r.sourceId}>
+          {assets.find((x) => x.id === r.sourceId)?.name} 与 {assets.find((x) => x.id === r.targetId)?.name}
+          {r.kind === 'merge' ? ' · 确认后合并' : ' · 分别制作'}{' '}
+          <button onClick={() => change(rules.filter((_, index) => i !== index))}>撤销</button>
+        </p>
+      ))}
+    </details>
+  )
+}

@@ -1,0 +1,75 @@
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { EventEmitter } from 'node:events'
+import { spawn } from 'node:child_process'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+vi.mock('node:child_process', async original => ({ ...await original<typeof import('node:child_process')>(), spawn: vi.fn() }))
+vi.mock('../ai/nativeMedia/service', () => ({ getNativeMediaStatus: async () => ({ capabilities: [{ kind: 'image', available: true, enabled: true,
+  models: [{ parameters: { text_to_image: [], image_edit: [] } }] }] }) }))
+import { CODEX_IMAGE_PROMPT_CONTROLS, codexImagePromptPreferences } from './codexImagePreferences'
+import { buildCodexImagePrompt } from './codexCli'
+import { executeProcessOperation } from './processOperation'
+import { taskTemplateParams } from './taskParams'
+import { nativeParameterValues } from '../ai/nativeMedia/parameters'
+import { CODEX_IMAGEGEN_ARCHETYPE } from '../../src/config/modelArchetypes/codexImagegen'
+import { nativeMediaArchetype } from '../../src/config/modelArchetypes/nativeMedia'
+import { buildModelControls } from '../../src/workbench/generationCanvas/nodes/controls/parameterControlModel'
+import { parameterGroup } from '../../src/workbench/generationCanvas/nodes/groupedParameterModel'
+import { buildCatalogTaskRequest } from '../../src/workbench/generationCanvas/runner/catalogTaskActions'
+import { createGenerationNode } from '../../src/workbench/generationCanvas/model/graphOps'
+
+let root: string
+beforeEach(() => { root = fs.mkdtempSync(path.join(os.tmpdir(), 'codex-prompt-options-')); vi.stubEnv('CODEX_HOME', root) })
+afterEach(() => { vi.unstubAllEnvs(); vi.clearAllMocks(); fs.rmSync(root, { recursive: true, force: true }) })
+
+describe('Codex prompt preferences', () => {
+  it('shows both controls for old and refreshed text/edit models while retaining native defaults', () => {
+    const dynamic = nativeMediaArchetype('codex-local', 'codex-imagegen', { nativeMedia: { modes: ['text_to_image', 'image_edit'], parameters: {} } })!
+    for (const archetype of [CODEX_IMAGEGEN_ARCHETYPE, dynamic]) for (const mode of archetype.modes) {
+      const controls = buildModelControls({ parameterControls: mode.params }, true, false)
+      expect(controls.map(c => c.defaultValue)).toEqual(['', ''])
+      expect(controls.map(parameterGroup)).toEqual(['ratio', 'resolution'])
+      expect(controls[1].options).toEqual([{ value: '', label: '原生默认' }, ...['1K', '2K', '4K'].map(value => ({ value, label: value }))])
+    }
+    expect(nativeMediaArchetype('qoder-native-image', 'default', { nativeMedia: { modes: ['text_to_image'] } })!.modes[0].params).toEqual([])
+  })
+
+  it.each(['1K', '2K', '4K'])('carries %s from node metadata into actual CLI stdin, keeping native arguments separate', async resolution => {
+    const node = { ...createGenerationNode({ id: 'codex-preference', kind: 'image' }), prompt: '一只橘猫', meta: {
+      modelVendor: 'codex-local', vendor: 'codex-local', modelKey: 'codex-imagegen',
+      archetype: { id: 'codex-imagegen', modeId: 't2i' }, codex_prompt_aspect_ratio: '16:9', codex_prompt_resolution: resolution,
+    } }
+    const { request } = buildCatalogTaskRequest(node), params = taskTemplateParams(request)
+    const stdin = { end: vi.fn() }, child = Object.assign(new EventEmitter(), { stdin, stdout: new EventEmitter(), stderr: new EventEmitter() })
+    vi.mocked(spawn).mockReturnValue(child as never)
+    const result = await executeProcessOperation({ process: { bin: 'codex', parser: 'codex-cli-image', args: [] },
+      context: { request: { ...request, params } }, projectId: 'fixture', writeAsset: vi.fn() })
+    try {
+      const sent = stdin.end.mock.calls[0][0] as string
+      expect(sent).toContain('期望画幅比例：16:9')
+      expect(sent).toContain(`期望分辨率档位：${resolution}`)
+      expect(sent).toContain('请写入 imagegen 的 prompt')
+      expect(sent).not.toContain('Required native generation tool arguments')
+      expect(sent.match(/期望分辨率档位/g)).toHaveLength(1)
+      expect(result.request).toMatchObject({ parameters: {}, promptPreferences: { aspectRatio: '16:9', resolution } })
+      expect(request.prompt).toBe('一只橘猫'); expect(node.prompt).toBe('一只橘猫')
+    } finally { child.emit('close', 1) }
+  })
+
+  it('supports editing, keeps background as a real native argument, and clears preferences independently', () => {
+    const params = { codex_prompt_aspect_ratio: '9:16', codex_prompt_resolution: '4K', native_transparent_background: true }
+    const native = nativeParameterValues([{ key: 'native_transparent_background', nativeKey: 'transparent_background', label: '背景', type: 'boolean', options: [] }], params)
+    expect(native).toEqual({ transparent_background: true })
+    const prompt = buildCodexImagePrompt('保留人物', true, native, codexImagePromptPreferences(params))
+    expect(prompt).toContain('基于附件图片'); expect(prompt).toContain('9:16'); expect(prompt).toContain('"transparent_background":true')
+    expect(codexImagePromptPreferences({ ...params, codex_prompt_resolution: '' })).toEqual({ aspectRatio: '9:16' })
+    expect(buildCodexImagePrompt('保留人物', false, {}, codexImagePromptPreferences({}))).toBe(buildCodexImagePrompt('保留人物'))
+    expect(codexImagePromptPreferences({ aspectRatio: '16:9', resolution: '4K', size: '4096x4096' })).toEqual({})
+  })
+
+  it('rejects unsupported or malformed saved choices instead of injecting them into a prompt', () => {
+    for (const value of ['8K', false, '4K\nother instructions']) expect(() => codexImagePromptPreferences({ codex_prompt_resolution: value })).toThrow('重新选择')
+    expect(CODEX_IMAGE_PROMPT_CONTROLS.every(control => control.description?.includes('以生成结果为准'))).toBe(true)
+  })
+})

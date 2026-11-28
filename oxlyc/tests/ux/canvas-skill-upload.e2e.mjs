@@ -1,0 +1,52 @@
+import assert from 'node:assert/strict'
+import path from 'node:path'
+import { zipSync } from 'fflate'
+import { withProductionFixture } from './productionFixture.mjs'
+
+await withProductionFixture('tests/ux/canvas-native-assistant.fixture.tsx', 'canvas-skill-upload', async (page, { base, output }) => {
+  await page.goto(base + '?attachments=1')
+  const input = page.getByRole('textbox', { name: '画布助手输入' })
+  const upload = async name => {
+    const chooser = page.waitForEvent('filechooser')
+    await page.getByRole('button', { name: '添加文件', exact: true }).click()
+    await (await chooser).setFiles({ name, mimeType: 'application/zip', buffer: Buffer.from(zipSync({ 'SKILL.md': Buffer.from('# 写作 Skill') })) })
+    await page.locator('.canvas-assistant__composer [data-attachment-status="ready"]').filter({ hasText: name }).waitFor()
+    assert.equal(await page.getByRole('button', { name: /导入 Skill/ }).count(), 0)
+  }
+  await upload('writing.zip')
+  await input.fill('安装这个 Skill')
+  await page.getByRole('button', { name: '发送', exact: true }).click()
+  await page.waitForFunction(() => nativeCanvasAudit.hermesRequests.length === 1)
+  assert.equal((await page.evaluate(() => nativeCanvasAudit.hermesRequests[0])).attachments[0].fileName, 'writing.zip')
+  await page.evaluate(() => { nativeCanvasFixture.installSkill(); nativeCanvasFixture.finishHermes('已安装写作 Skill') })
+  await page.getByRole('button', { name: 'Skill', exact: true }).click()
+  await page.getByRole('radio', { name: /我的写作 Skill/ }).waitFor()
+  assert.equal(await page.getByRole('radio', { name: /我的写作 Skill/ }).isChecked(), false)
+  await page.getByRole('radio', { name: /我的写作 Skill/ }).click()
+  assert.equal(await page.getByRole('dialog', { name: '选择 Skill', exact: true }).count(), 0)
+  await input.fill('用它写一段提示词')
+  await page.getByRole('button', { name: '发送', exact: true }).click()
+  await page.waitForFunction(() => nativeCanvasAudit.hermesRequests.length === 2)
+  assert.equal((await page.evaluate(() => nativeCanvasAudit.hermesRequests[1])).canvasSkillId, 'import-file')
+  await page.evaluate(() => nativeCanvasFixture.finishHermes('提示词完成'))
+  assert.equal(await page.getByRole('button', { name: 'Skill', exact: true }).textContent(), 'Skill')
+
+  await page.getByRole('button', { name: '选择本机智能体', exact: true }).click()
+  await upload('image-skill.zip')
+  await input.fill('安装这个 Skill')
+  await page.getByRole('button', { name: '发送', exact: true }).click()
+  await page.waitForFunction(() => nativeCanvasAudit.requests.length === 1)
+  assert.equal((await page.evaluate(() => nativeCanvasAudit.requests[0])).attachments[0].fileName, 'image-skill.zip')
+  await page.evaluate(() => { nativeCanvasFixture.installSkill('directory'); nativeCanvasFixture.emit({ type: 'result', result: { text: '已安装图片 Skill' } }) })
+  await page.getByRole('button', { name: 'Skill', exact: true }).click()
+  await page.getByRole('radio', { name: /我的图片 Skill/ }).waitFor()
+  assert.equal(await page.getByRole('radio', { name: /我的图片 Skill/ }).isChecked(), false)
+  await page.getByRole('radio', { name: /我的图片 Skill/ }).click()
+  await input.fill('用它写图片提示词')
+  await page.getByRole('button', { name: '发送', exact: true }).click()
+  await page.waitForFunction(() => nativeCanvasAudit.requests.length === 2)
+  assert.deepEqual((await page.evaluate(() => nativeCanvasAudit.requests[1])).skillIds, ['import-directory'])
+  await page.evaluate(() => nativeCanvasFixture.emit({ type: 'result', result: { text: '本机提示词完成' } }))
+  await page.screenshot({ path: path.join(output, 'native-unified-upload.png') })
+  assert.deepEqual(await page.evaluate(() => nativeCanvasAudit.imports), [])
+})

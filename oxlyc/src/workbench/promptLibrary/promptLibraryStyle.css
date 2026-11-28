@@ -1,0 +1,108 @@
+/* Feature details inherit the shared workspace palette and surfaces. */
+.prompt-library-surface,
+.prompt-preview-box,
+.prompt-library-menu {
+  --prompt-accent: var(--oxlyc-studio-accent);
+  --prompt-surface: var(--oxlyc-studio-surface);
+  --prompt-border: var(--oxlyc-surface-border);
+  color: var(--oxlyc-ink);
+  background-color: var(--prompt-surface);
+}
+
+.prompt-library-surface { background-color: var(--oxlyc-studio-bg); }
+.prompt-library-accent { color: var(--prompt-accent); }
+.prompt-library-toolbar { border-bottom: 1px dashed var(--prompt-border); }
+.prompt-library-grid {
+  padding-top: 12px;
+}
+
+.prompt-library-tabs {
+  gap: 4px;
+  border: 1px solid var(--prompt-border);
+  border-radius: var(--oxlyc-radius);
+  background: var(--prompt-surface);
+}
+.prompt-library-tabs [role='tab'] {
+  min-height: 28px;
+  border-radius: var(--oxlyc-radius-sm);
+}
+.prompt-library-tabs [aria-selected='true'] {
+  color: var(--prompt-accent);
+  background: color-mix(in srgb, var(--prompt-accent) 12%, var(--prompt-surface));
+  box-shadow: none;
+}
+.prompt-library-tabs [role='tab']:not(:disabled):hover { color: var(--prompt-accent); }
+
+.prompt-library-card[data-has-cover='false'] .prompt-library-card__title {
+  border-top: 1px dotted var(--prompt-border);
+  padding-top: 8px;
+}
+.prompt-library-new {
+  background: color-mix(in srgb, var(--prompt-surface) 85%, transparent);
+  border-color: var(--prompt-border);
+}
+.prompt-library-new .dot-matrix-icon { color: var(--prompt-accent); }
+.prompt-library-new:hover {
+  color: var(--prompt-accent);
+  border-color: var(--prompt-accent);
+  background: color-mix(in srgb, var(--prompt-accent) 6%, var(--prompt-surface));
+}
+
+.prompt-preview-box { border-color: var(--prompt-border); }
+.prompt-preview-media[data-empty='true'] {
+  background-color: var(--oxlyc-studio-bg);
+  background-image: radial-gradient(circle, color-mix(in srgb, var(--oxlyc-ink) 14%, transparent) 0.8px, transparent 1px);
+  background-size: var(--oxlyc-grid-size);
+}
+.prompt-preview-media[data-empty='true'] .prompt-preview-close {
+  color: var(--oxlyc-ink-60);
+  background: var(--prompt-surface);
+}
+.prompt-preview-copy { background: var(--prompt-surface); }
+.prompt-preview-actions {
+  gap: 12px;
+  border-top: 1px dashed var(--prompt-border);
+  background: var(--oxlyc-studio-bg);
+}
+.prompt-library-action {
+  border: 1px solid var(--prompt-border);
+  border-radius: var(--oxlyc-radius);
+  color: var(--oxlyc-ink-80);
+  background: var(--prompt-surface);
+  transition: background-color var(--oxlyc-transition-fast), border-color var(--oxlyc-transition-fast);
+}
+.prompt-library-action:not(:disabled):hover {
+  color: var(--prompt-accent);
+  border-color: var(--prompt-accent);
+  background: color-mix(in srgb, var(--prompt-accent) 8%, var(--prompt-surface));
+}
+.prompt-library-action--primary {
+  color: var(--oxlyc-studio-bg);
+  background: var(--prompt-accent);
+  border-color: var(--prompt-accent);
+}
+.prompt-library-action--primary:not(:disabled):hover {
+  color: var(--oxlyc-studio-bg);
+  background: color-mix(in srgb, var(--prompt-accent) 88%, var(--oxlyc-ink));
+}
+.prompt-library-action:disabled { cursor: not-allowed; }
+.prompt-library-composer { background: var(--prompt-surface); border-color: var(--prompt-border); }
+.prompt-library-composer :is(input, textarea), .prompt-library-cover {
+  background: var(--prompt-surface);
+  border-color: var(--prompt-border);
+}
+.prompt-library-composer :is(input, textarea):focus { border-color: var(--prompt-accent); }
+.prompt-library-cover label:focus-within { outline: 2px solid var(--prompt-accent); outline-offset: 2px; }
+.prompt-library-menu { border-color: var(--prompt-border); }
+.prompt-library-menu [role='menuitem'] + [role='menuitem'] { border-top: 1px dotted var(--prompt-border); }
+
+:is(.prompt-library-surface, .prompt-preview-box, .prompt-library-menu) :is(button, [role='button'], a, input, textarea):focus-visible {
+  outline: 2px solid var(--prompt-accent);
+  outline-offset: 2px;
+}
+.prompt-library-surface .prompt-library-search input:focus-visible { outline: none; }
+
+@media (prefers-reduced-motion: reduce) {
+  .prompt-library-card, .prompt-library-action { transition: none; }
+  .prompt-library-card:hover { transform: none; }
+}

@@ -1,0 +1,5 @@
+name: oxlyc-project-board
+version: 1.0.0
+description: Bind crew Kanban tool calls to the app-owned project session.
+author: oxlyc
+kind: standalone

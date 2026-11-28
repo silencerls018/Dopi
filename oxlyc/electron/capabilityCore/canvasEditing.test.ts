@@ -1,0 +1,93 @@
+import { describe, expect, it, vi } from 'vitest'
+import { editCanvas, editProjectCanvas } from './canvasEditing'
+import type { CanvasSnapshot } from './canvasGraph'
+
+const fixture = (): CanvasSnapshot => ({ capabilityCanvasId: 'one', selectedNodeIds: ['a'], nodes: [
+  { id: 'a', kind: 'text', title: '原名', prompt: '原文\n不能改', contentJson: { type: 'doc', content: [] }, position: { x: 10, y: 20 }, size: { width: 200, height: 100 } },
+  { id: 'b', kind: 'image', title: '素材', prompt: '图片', position: { x: 100, y: 100 }, result: { url: 'asset://original' } },
+], edges: [{ id: 'e', source: 'a', target: 'b', mode: 'reference' }], groups: [] })
+
+describe('canvas assistant edits', () => {
+  it('renames without replacing prompt, rich text, ids or assets; moves and resizes atomically', () => {
+    const before = fixture(), original = structuredClone(before)
+    const { snapshot } = editCanvas(before, [{ type: 'update', nodeId: 'a', title: '新名', position: { x: 50, y: 80 }, size: { width: 300, height: 160 } }])
+    expect(snapshot.nodes[0]).toEqual({ ...before.nodes[0], title: '新名', position: { x: 50, y: 80 }, size: { width: 300, height: 160 } })
+    expect(snapshot.nodes[1]).toEqual(before.nodes[1]); expect(before).toEqual(original)
+  })
+  it('updates text-node rich text along with the requested prompt', () => {
+    const { snapshot } = editCanvas(fixture(), [{ type: 'update', nodeId: 'a', prompt: '第一行\n第二行' }])
+    expect(snapshot.nodes[0].prompt).toBe('第一行\n第二行')
+    expect(JSON.stringify(snapshot.nodes[0].contentJson)).toContain('第二行')
+  })
+  it('duplicates internal connections with fresh ids and preserves the originals', () => {
+    const before = fixture(), { snapshot } = editCanvas(before, [{ type: 'duplicate', nodeIds: ['a', 'b'] }])
+    expect(snapshot.nodes).toHaveLength(4); expect(snapshot.edges).toHaveLength(2)
+    expect(snapshot.nodes.slice(0, 2)).toEqual(before.nodes)
+    expect(snapshot.edges[1]).toMatchObject({ source: snapshot.nodes[2].id, target: snapshot.nodes[3].id })
+    expect(snapshot.nodes[3].result).toEqual(before.nodes[1].result)
+  })
+  it('groups, changes membership, renames and ungroups without deleting nodes', () => {
+    const grouped = editCanvas(fixture(), [{ type: 'group', nodeIds: ['a', 'b'], name: '场景' }])
+    let snapshot = grouped.snapshot
+    const results = grouped.results
+    const groupId = results[0].groupId
+    snapshot = editCanvas(snapshot, [{ type: 'group', groupId, nodeIds: ['b'] }, { type: 'rename_group', groupId, name: '素材组' }]).snapshot
+    expect(snapshot.nodes[0].groupId).toBeUndefined(); expect(snapshot.groups?.[0]).toMatchObject({ name: '素材组', nodeIds: ['b'] })
+    snapshot = editCanvas(snapshot, [{ type: 'ungroup', groupId }]).snapshot
+    expect(snapshot.nodes).toHaveLength(2); expect(snapshot.groups).toEqual([]); expect(snapshot.nodes.every(node => !node.groupId)).toBe(true)
+  })
+  it('lays out real node sizes with gaps and disconnects selected edges', () => {
+    const { snapshot } = editCanvas(fixture(), [{ type: 'layout', nodeIds: ['a', 'b'], columns: 2, gap: 40 }, { type: 'disconnect', edgeIds: ['e'] }])
+    expect(snapshot.nodes[1].position).toEqual({ x: 250, y: 20 }); expect(snapshot.edges).toEqual([])
+  })
+  it('honors the schema position anchor for separate layouts and preserves every non-position field', () => {
+    const before = fixture(), original = structuredClone(before)
+    const { snapshot } = editCanvas(before, [
+      { type: 'layout', nodeIds: ['a'], position: { x: 1200, y: 2400 } },
+      { type: 'layout', nodeIds: ['b'], position: { x: -500, y: 600 } },
+    ])
+    expect(snapshot.nodes).toEqual([
+      { ...before.nodes[0], position: { x: 1200, y: 2400 } },
+      { ...before.nodes[1], position: { x: -500, y: 600 } },
+    ])
+    expect(before).toEqual(original)
+  })
+  it('keeps legacy x/y anchors and rejects contradictory or invalid positions atomically', async () => {
+    const before = fixture(), apply = vi.fn()
+    const gateway = { readDoc: async () => before, apply, confirmSpend: async () => null, confirmPlan: async () => true }
+    expect(editCanvas(before, [{ type: 'layout', nodeIds: ['a'], x: 0, y: 0 }]).snapshot.nodes[0].position).toEqual({ x: 0, y: 0 })
+    expect(editCanvas(before, [{ type: 'layout', nodeIds: ['a'], x: 0, y: 0, position: { x: 0, y: 0 } }]).snapshot.nodes[0].position).toEqual({ x: 0, y: 0 })
+    for (const anchor of [
+      { x: 20, position: { x: 30, y: 40 } }, { y: 20, position: { x: 30, y: 40 } },
+      { position: { x: 1 } }, { position: { x: NaN, y: 0 } }, { position: null },
+    ]) {
+      await expect(editProjectCanvas(gateway, [{ type: 'update', nodeId: 'a', title: '不应提交' },
+        { type: 'layout', nodeIds: ['a', 'b'], ...anchor }])).rejects.toThrow()
+    }
+    expect(apply).not.toHaveBeenCalled(); expect(before.nodes[0].title).toBe('原名')
+  })
+  it('reports exact category buckets on mixed-category grouping without applying an earlier layout', async () => {
+    const before = fixture(); before.nodes[0].categoryId = 'characters'; before.nodes[1].categoryId = 'scenes'
+    const original = structuredClone(before), apply = vi.fn()
+    const gateway = { readDoc: async () => before, apply, confirmSpend: async () => null, confirmPlan: async () => true }
+    await expect(editProjectCanvas(gateway, [
+      { type: 'layout', nodeIds: ['a', 'b'], position: { x: 1000, y: 1000 } },
+      { type: 'group', nodeIds: ['a', 'b'], name: '混合组' },
+    ])).rejects.toThrow('"characters":["a"],"scenes":["b"]')
+    expect(apply).not.toHaveBeenCalled(); expect(before).toEqual(original)
+  })
+  it('rejects missing/locked targets and invalid geometry without partially applying the batch', async () => {
+    const before = fixture(); before.nodes[1].locked = true
+    const apply = vi.fn()
+    const gateway = { readDoc: async () => before, apply, confirmSpend: async () => null, confirmPlan: async () => true }
+    await expect(editProjectCanvas(gateway, [{ type: 'update', nodeId: 'a', title: '不要落盘' }, { type: 'update', nodeId: 'b', title: '锁定' }])).rejects.toThrow('锁定')
+    expect(apply).not.toHaveBeenCalled(); expect(before.nodes[0].title).toBe('原名')
+    expect(() => editCanvas(before, [{ type: 'update', nodeId: 'missing', title: 'x' }])).toThrow('不存在')
+    expect(() => editCanvas(before, [{ type: 'update', nodeId: 'a', position: { x: NaN, y: 1 } }])).toThrow('无效')
+  })
+  it('passes the exact read baseline to the existing compare-and-apply gateway', async () => {
+    const before = fixture(), apply = vi.fn()
+    await editProjectCanvas({ readDoc: async () => before, apply, confirmSpend: async () => null, confirmPlan: async () => true }, [{ type: 'update', nodeId: 'a', title: '改名' }])
+    expect(apply).toHaveBeenCalledTimes(1); expect(apply.mock.calls[0][1]).toBe(before)
+  })
+})

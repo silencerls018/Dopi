@@ -1,0 +1,32 @@
+display-name-zh: Blender 安全操作与配方
+version: 0.1.0
+tag-en: Creative & Experimental / Creative Generation
+tag-cn: 创意实验 / 创作生成
+complete-tags-en:
+  - Creative & Experimental / Creative Generation
+complete-tags-cn:
+  - 创意实验 / 创作生成
+summary-en: Guardrails plus deterministic recipes for writing to Blender scenes - bounded batches, one post-batch review, and reviewable generated code for imports, transforms, materials, and HDRI setups.
+summary-cn: Blender 写操作的护栏与确定性配方——有界批次、批后一次复查，导入/变换/材质/HDRI 用可审阅的生成代码执行。
+desc-en: For every write to a Blender scene through the connector. A three-step execution contract (read context, execute serial or bounded batches, one structured plus visual review) treats explicit user requests as authorization and asks at most once. High-frequency production work - local-model import takeover, precise transforms, named-object grids and duplicates, object-level material overrides, PBR materials, texture replacement, local HDRI worlds - compiles into bounded bpy code via a recipe script with payload, risk, and code-hash review before a single execute_blender_code call. Includes a field-tested contract of official server and Blender 5.2 API pitfalls. Never touches the network, never saves or deletes without an explicit request.
+desc-cn: 面向通过连接器对 Blender 场景的一切写入。三步执行合同（读上下文、串行或有界批量执行、结构化加视觉一次复查）把用户明确请求视为授权，至多询问一次。高频生产操作——本地模型导入接管、精确变换、具名对象阵列与复制、对象级材质覆盖、PBR 材质、贴图替换、本地 HDRI 世界——经配方脚本编译为有界 bpy 代码，审阅 payload、risk 与代码哈希后一次 execute_blender_code 执行。附官方 server 与 Blender 5.2 API 的实测契约。全程不联网，无明确请求不保存不删除。
+structured-info:
+  zh-CN:
+    summary: 用执行合同和配方脚本安全修改 Blender 场景，生成可审阅代码并做批后复查。
+    best-for:
+      - 场景安全写入
+      - 导入与变换配方
+      - PBR 材质与 HDRI
+    how-to-use: 明确目标对象与范围后直接执行；高频操作先用配方脚本生成计划和代码。
+    outputs: 已验证的场景修改、结构化复查结果与更新预览。
+  en-US:
+    summary: Safely modify Blender scenes with an execution contract and recipe script, generating reviewable code with post-batch review.
+    best-for:
+      - Safe Scene Writes
+      - Import & Transform Recipes
+      - PBR Materials & HDRI
+    how-to-use: Execute directly once targets and scope are explicit; compile high-frequency operations into plans and code with the recipe script first.
+    outputs: Verified scene modifications, structured review results, and updated previews.
+author-en: MiniMax Design
+author-cn: MiniMax Design
+source: official

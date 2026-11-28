@@ -1,0 +1,32 @@
+[
+  {
+    "profile": "film-director",
+    "path": "skills/film-directing/SKILL.md",
+    "previousSha256": "b3182133b053eeabc8aab19706fa03dcce97a6f55a2687be22b27f37751846d1"
+  },
+  {
+    "profile": "film-director",
+    "path": "skills/film-directing/references/workflow-bot.md",
+    "previousSha256": "5b690e375084de0185dad130febc8bc59d39f4b30ebf15390a6ad6ad8ab2cbab"
+  },
+  {
+    "profile": "film-director",
+    "path": "skills/film-directing/references/workflow-native.md",
+    "previousSha256": "5b690e375084de0185dad130febc8bc59d39f4b30ebf15390a6ad6ad8ab2cbab"
+  },
+  {
+    "profile": "gaffer",
+    "path": "skills/acting-direction/SKILL.md",
+    "previousSha256": "4535cce170587532e6d792669f2bb2e5c13b7e728a9144bd6def4b2f899c19ce"
+  },
+  {
+    "profile": "production-designer",
+    "path": "skills/production-design/SKILL.md",
+    "previousSha256": "fe26dedc9ae60045281fb60924d55c21e61708fc2d6d3bcbf7714963cfd98ab7"
+  },
+  {
+    "profile": "cinematographer",
+    "path": "skills/cinematography/SKILL.md",
+    "previousSha256": "704436d3f32bbb442d2df2dc9dec9e7926b7a4b4bf82b087fb6a5b60767883c9"
+  }
+]

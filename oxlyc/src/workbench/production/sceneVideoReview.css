@@ -1,0 +1,11 @@
+.scene-video-review { display: grid; gap: 12px; }
+.scene-video-review__screen { display: grid; place-items: center; background: #101216; color: #c6c8cc; aspect-ratio: 16/9; max-height: 49vh; border-radius: 6px; overflow: hidden; }
+.scene-video-review__screen video { width: 100%; height: 100%; min-height: 0; object-fit: contain; }
+.scene-video-review__actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.scene-video-review__actions span { margin-right: auto; }
+.scene-video-review button, .scene-video-review select, .scene-video-review__actions button { border: 1px solid var(--oxlyc-line-soft, #817f8040); padding: 5px 9px; border-radius: 4px; font: inherit; color: inherit; background: var(--oxlyc-paper); }
+.scene-video-review button:disabled { opacity: .4; }
+.scene-video-review__list { list-style: none; margin: 0; padding: 0; max-height: 29vh; overflow-y: auto; }
+.scene-video-review__list li { display: flex; align-items: center; gap: 6px; padding: 4px 0; }
+.scene-video-review__list li button[aria-pressed] { flex: 1; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.scene-video-review__list li[data-current=true] button[aria-pressed] { font-weight: 650; outline: 1px solid currentColor; }

@@ -1,0 +1,32 @@
+display-name-zh: Blender 装机与诊断
+version: 0.1.0
+tag-en: Creative & Experimental / Creative Generation
+tag-cn: 创意实验 / 创作生成
+complete-tags-en:
+  - Creative & Experimental / Creative Generation
+complete-tags-cn:
+  - 创意实验 / 创作生成
+summary-en: Guide Blender connector setup step by step and diagnose the connection in six read-only layers, fixing only the currently missing piece.
+summary-cn: 按步引导 Blender 连接器装机，用六层只读诊断定位连接问题，只补当前缺的那一步。
+desc-en: For first-time setup and connection troubleshooting of the Blender connector. A read-only status and a six-layer health probe (Blender binary and version, uv, fallback server cache, official add-on, running instance and port, MCP handshake) locate the broken layer, then a status-to-guidance matrix fixes exactly the missing step - installing uv, warming the fallback cache, or installing and enabling the official MCP add-on while Blender is closed. Only installing Blender itself and quitting a running Blender are left to the user. Diagnostics never modify anything; failed scripts keep their original stderr and are retried at most once.
+desc-cn: 面向 Blender 连接器的首次装机与连接排障。只读状态加六层健康检查（Blender 本体与版本、uv、兜底 server 缓存、官方插件、运行实例与端口、MCP 握手）定位断层，再按状态→指引矩阵只补缺的那一步——装 uv、预热兜底缓存、或在 Blender 关闭时安装并启用官方 MCP 插件。只有安装 Blender 本体和关闭正在运行的 Blender 交给用户。诊断不修改任何东西；脚本失败保留原始 stderr，至多重试一次。
+structured-info:
+  zh-CN:
+    summary: 六层只读诊断定位 Blender 连接断层，按矩阵只补当前缺失的装机步骤。
+    best-for:
+      - 首次装机引导
+      - 连接分层诊断
+      - 官方插件安装
+    how-to-use: 连不上或首次使用时加载，先跑只读 status/health，再按指引矩阵执行缺失步骤。
+    outputs: 全绿的分层诊断结果与可用的 Blender 连接。
+  en-US:
+    summary: Six read-only layers locate Blender connection breaks; the matrix fixes only the missing setup step.
+    best-for:
+      - First-Time Setup
+      - Layered Diagnostics
+      - Official Add-on Install
+    how-to-use: Load on first use or connection failure, run read-only status/health, then apply the matrix step for the failing layer.
+    outputs: An all-green layered diagnosis and a working Blender connection.
+author-en: MiniMax Design
+author-cn: MiniMax Design
+source: official

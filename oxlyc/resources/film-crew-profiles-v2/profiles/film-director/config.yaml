@@ -1,0 +1,16 @@
+toolsets:
+  - kanban
+  - file
+  - skills
+skills:
+  write_approval: true
+  auto_load:
+    - film-directing
+auxiliary:
+  background_review:
+    enabled: false
+plugins:
+  isolation: host
+agent:
+  disabled_toolsets:
+    - code_execution

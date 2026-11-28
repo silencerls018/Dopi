@@ -1,0 +1,9 @@
+*.cmd text eol=crlf
+
+# Vendored BOT resources are checked against upstream SHA-256 manifests.
+oxlyc/resources/drama-bot/** -text
+oxlyc/resources/visual-director-bot/** -text
+# Writing Skill fingerprints include document bytes across platforms.
+oxlyc/resources/writing-skills/cinematic-director/** -text
+# Preserve the exact bytes recorded in the bundled model/runtime manifest.
+oxlyc/resources/depth-video-tool/** -text

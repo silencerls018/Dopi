@@ -1,0 +1,95 @@
+/* Shared workbench surfaces; these controls do not inherit the camera scale. */
+.generation-canvas-v2__selection-toolbar {
+  position: absolute;
+  left: 0;
+  top: 0;
+  z-index: 11;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: max-content;
+  max-width: calc(100% - 16px);
+  box-sizing: border-box;
+  padding: 6px;
+  overflow-x: auto;
+  pointer-events: auto;
+  border: 1px solid var(--workbench-border-soft);
+  border-radius: var(--oxlyc-radius-lg);
+  background: var(--workbench-surface);
+  color: var(--workbench-ink);
+  box-shadow: var(--oxlyc-shadow-md);
+}
+.generation-canvas-v2__selection-toolbar > * { flex-shrink: 0; }
+.generation-canvas-v2__selection-count {
+  padding: 0 6px;
+  color: var(--workbench-muted);
+  font-size: 12px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.generation-canvas-v2__selection-divider { width: 1px; height: 20px; background: var(--workbench-border-soft); }
+.generation-canvas-v2__group-box {
+  position: absolute;
+  box-sizing: border-box;
+  pointer-events: auto;
+  user-select: none;
+  cursor: grab;
+  border: 1px solid color-mix(in srgb, var(--canvas-group-color) 32%, var(--workbench-border-soft));
+  border-radius: var(--oxlyc-radius-lg);
+  background: transparent;
+  box-shadow: 0 0 64px 16px color-mix(in srgb, var(--canvas-group-color) 9%, transparent);
+}
+.generation-canvas-v2__group-box:active { cursor: grabbing; }
+.generation-canvas-v2__group-box[data-collapsed='true'] {
+  transform: scale(var(--group-visibility-scale, 1));
+  transform-origin: top left;
+  background: var(--workbench-surface);
+  box-shadow: 0 0 72px 22px color-mix(in srgb, var(--canvas-group-color) 12%, transparent), var(--oxlyc-shadow-md);
+}
+.generation-canvas-v2__group-box[data-connectable='true'] { border-style: dashed; border-color: var(--oxlyc-accent); cursor: copy; }
+.generation-canvas-v2__group-box-label {
+  position: absolute;
+  left: 8px;
+  top: 6px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  max-width: calc(100% - 16px);
+  box-sizing: border-box;
+  padding: 0 8px 0 5px;
+  border: 1px solid var(--workbench-border-soft);
+  border-radius: var(--oxlyc-radius-sm);
+  background: var(--workbench-surface);
+  color: var(--workbench-ink);
+  font-size: 12px;
+  font-weight: 500;
+}
+.generation-canvas-v2__group-box[data-collapsed='true'] .generation-canvas-v2__group-box-label {
+  inset: 0;
+  height: 100%;
+  max-width: none;
+  border: 0;
+  background: transparent;
+  padding: 0 10px;
+}
+.generation-canvas-v2__group-color { width: 6px; height: 18px; border-radius: 3px; background: var(--canvas-group-color); flex-shrink: 0; opacity: .75; }
+.generation-canvas-v2__group-toggle {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  flex-shrink: 0;
+  padding: 0;
+  border: 0;
+  border-radius: var(--oxlyc-radius-sm);
+  background: transparent;
+  color: var(--workbench-muted);
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.generation-canvas-v2__group-toggle:hover { background: var(--workbench-hover); color: var(--workbench-ink); }
+.generation-canvas-v2__group-toggle:focus-visible,
+.generation-canvas-v2__group-box:focus-visible { outline: 2px solid var(--oxlyc-accent); outline-offset: 3px; }
+.generation-canvas-v2__group-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.generation-canvas-v2__group-count { flex-shrink: 0; padding: 2px 6px; border-radius: var(--oxlyc-radius-sm); background: var(--workbench-hover); color: var(--workbench-muted); font-variant-numeric: tabular-nums; }

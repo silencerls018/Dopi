@@ -1,0 +1,185 @@
+[
+  {
+    "profile": "film-director",
+    "target": "SOUL.md",
+    "source": "film-crew-profiles-v2/profiles/film-director/SOUL.md",
+    "previousSha256": "b6e05a3965dcfa168eb8976f02d2576583a4bbc4a89d8fadf2f8ad75d7aef9aa"
+  },
+  {
+    "profile": "cinematographer",
+    "target": "SOUL.md",
+    "source": "film-crew-profiles-v2/profiles/cinematographer/SOUL.md",
+    "previousSha256": "33c1bbd8d5233537b8cef578728fc0e8f8e68ced54e191de1a6447c7fb215a17"
+  },
+  {
+    "profile": "gaffer",
+    "target": "SOUL.md",
+    "source": "film-crew-profiles-v2/profiles/gaffer/SOUL.md",
+    "previousSha256": "8563b51239f4fc04a63c74b76b64f6bac7ec892277e96cb4eb816c375733e92f"
+  },
+  {
+    "profile": "production-designer",
+    "target": "SOUL.md",
+    "source": "film-crew-profiles-v2/profiles/production-designer/SOUL.md",
+    "previousSha256": "4f2b3cdbb9db3f9dca92c52aaf907247e5318182913eff595617971b8c8801fc"
+  },
+  {
+    "profile": "screenwriter",
+    "target": "SOUL.md",
+    "source": "film-crew-profiles-v2/profiles/screenwriter/SOUL.md",
+    "previousSha256": [
+      "6702181de11ab3992ff204f4ea73a99d1ff52161b39c83dbfb34fee1553a9f2d",
+      "17985cb42a49ca5982a08d636e4896854330fd0f80930ce65d365dffcaa9bd4a"
+    ]
+  },
+  {
+    "profile": "blender-u5927-u5e08",
+    "target": "SOUL.md",
+    "source": "blender-bot/SOUL.md",
+    "previousSha256": "953df5c9baa4695d57b5ba443ff62ba7e37d31a64806f198d4abb8de7ff29942"
+  },
+  {
+    "profile": "oxlyc-bot-jubao",
+    "target": "SOUL.md",
+    "source": "drama-bot/SOUL.md",
+    "previousSha256": "01465745667367149e8162d0d232279b9944f93bae7c1bbe94eac9bbb15fb134"
+  },
+  {
+    "profile": "oxlyc-bot-jingzai",
+    "target": "SOUL.md",
+    "source": "visual-director-bot/SOUL.md",
+    "previousSha256": "7a12c42cde20b7973aa432290f9151868b140dc094abfc3429e3a4171d8a4c4e"
+  },
+  {
+    "profile": "oxlyc",
+    "target": "SOUL.md",
+    "source": "bot-personas/oxlyc.md",
+    "previousSha256": "a778663bce95d6b09e1cd655f52e78d77cdb73ba3df73f0d104d27459394d3ec"
+  },
+  {
+    "profile": "storyboard-artist",
+    "target": "SOUL.md",
+    "source": "standalone-storyboard/SOUL.md",
+    "previousSha256": "c1f53626a147eb7e1ca485a0ea7d0cef56d5d1d258200c67c818deb8c803d3a3"
+  },
+  {
+    "profile": "blender-u5927-u5e08",
+    "target": "skills/blender-core/references/oxlyc-host.md",
+    "source": "blender-bot/skills/blender-core/references/oxlyc-host.md",
+    "previousSha256": "056e05e14d0ba0d4c3375fae07a0c8dd26e730833698d64da54912f2755983a2"
+  },
+  {
+    "profile": "blender-u5927-u5e08",
+    "target": "skills/blender-core/SKILL.md",
+    "source": "blender-bot/skills/blender-core/SKILL.md",
+    "previousSha256": "07286e24538fc4e71bb6eea9a9b48a596657757c6a8b88d443e1afdaa9112463"
+  },
+  {
+    "profile": "oxlyc-bot-jubao",
+    "target": "skills/short-drama/references/oxlyc-host.md",
+    "source": "drama-bot/skills/short-drama/references/oxlyc-host.md",
+    "previousSha256": null
+  },
+  {
+    "profile": "oxlyc-bot-jubao",
+    "target": "skills/short-drama/SKILL.md",
+    "source": "drama-bot/skills/short-drama/SKILL.md",
+    "previousSha256": "e7655be12a554e420da98538ed4ec327f0dce5c3ce135930d784a6d53ab659c8"
+  },
+  {
+    "profile": "oxlyc-bot-jingzai",
+    "target": "skills/ai-visual-director/references/oxlyc-host.md",
+    "source": "visual-director-bot/skills/ai-visual-director/references/oxlyc-host.md",
+    "previousSha256": null
+  },
+  {
+    "profile": "oxlyc-bot-jingzai",
+    "target": "skills/ai-visual-director/SKILL.md",
+    "source": "visual-director-bot/skills/ai-visual-director/SKILL.md",
+    "previousSha256": "bd378fd917bfbd22a093db598e9a50f37aea42900f4bf4e623c5d1fa40e68517"
+  },
+  {
+    "profile": "screenwriter",
+    "target": "skills/screenwriting/SKILL.md",
+    "source": "film-crew-profiles-v2/profiles/screenwriter/skills/screenwriting/SKILL.md",
+    "previousSha256": "a9bfe5bbd3efbef27598ce541acef68052b03eaf108956b94410e7b6d59cd97c"
+  },
+  {
+    "profile": "gaffer",
+    "target": "skills/acting-direction/SKILL.md",
+    "source": "film-crew-profiles-v2/profiles/gaffer/skills/acting-direction/SKILL.md",
+    "previousSha256": "7e3173c6f8cda640b671c1e87127a0902a1c7d6d48ac293d7f784a7c317b5345"
+  },
+  {
+    "profile": "film-director",
+    "target": "skills/film-directing/SKILL.md",
+    "source": "film-crew-profiles-v2/profiles/film-director/skills/film-directing/SKILL.md",
+    "previousSha256": "20e85d2514efd3c98c2f61f04c569c95bae07ee1812480ce1b66af23912d307c"
+  },
+  {
+    "profile": "cinematographer",
+    "target": "skills/cinematography/SKILL.md",
+    "source": "film-crew-profiles-v2/profiles/cinematographer/skills/cinematography/SKILL.md",
+    "previousSha256": "679b3f869df62857243831cd78821b34d4d05c9e3c30522c7bb4787abe4876ae"
+  },
+  {
+    "profile": "production-designer",
+    "target": "skills/production-design/SKILL.md",
+    "source": "film-crew-profiles-v2/profiles/production-designer/skills/production-design/SKILL.md",
+    "previousSha256": "2080bad74c78e876adba55691c22a593f4cfce680377599328af1705a9674642"
+  },
+  {
+    "profile": "film-director",
+    "target": "skills/film-directing/references/workflow-bot.md",
+    "source": "film-crew-profiles-v2/profiles/film-director/skills/film-directing/references/workflow-bot.md",
+    "previousSha256": "222d4a91db4e671145954f5426a238e3fb5f51e7c38fad27abe8a25c73ffc5f6"
+  },
+  {
+    "profile": "film-director",
+    "target": "skills/film-directing/references/workflow-native.md",
+    "source": "film-crew-profiles-v2/profiles/film-director/skills/film-directing/references/workflow-native.md",
+    "previousSha256": "222d4a91db4e671145954f5426a238e3fb5f51e7c38fad27abe8a25c73ffc5f6"
+  },
+  {
+    "profile": "gaffer",
+    "target": "skills/acting-direction/references/handoff-contract.md",
+    "source": "film-crew-profiles-v2/profiles/gaffer/skills/acting-direction/references/handoff-contract.md",
+    "previousSha256": "6c6c42f2a81ec6889c32915d2a4ef1909b88f3ee927ecc25ba35054564e131e3"
+  },
+  {
+    "profile": "cinematographer",
+    "target": "skills/cinematography/references/grouping-and-validation.md",
+    "source": "film-crew-profiles-v2/profiles/cinematographer/skills/cinematography/references/grouping-and-validation.md",
+    "previousSha256": null
+  },
+  {
+    "profile": "cinematographer",
+    "target": "skills/cinematography/references/variant-delivery.md",
+    "source": "film-crew-profiles-v2/profiles/cinematographer/skills/cinematography/references/variant-delivery.md",
+    "previousSha256": null
+  },
+  {
+    "profile": "cinematographer",
+    "target": "skills/cinematography/scripts/check_design_doc.py",
+    "source": "film-crew-profiles-v2/profiles/cinematographer/skills/cinematography/scripts/check_design_doc.py",
+    "previousSha256": null
+  },
+  {
+    "profile": "cinematographer",
+    "target": "skills/cinematography/scripts/precheck_cinematography_payload.py",
+    "source": "film-crew-profiles-v2/profiles/cinematographer/skills/cinematography/scripts/precheck_cinematography_payload.py",
+    "previousSha256": null
+  },
+  {
+    "profile": "cinematographer",
+    "target": "skills/cinematography/scripts/validate_crew_payload.py",
+    "source": "film-crew-profiles-v2/profiles/cinematographer/skills/cinematography/scripts/validate_crew_payload.py",
+    "previousSha256": null
+  },
+  {
+    "profile": "production-designer",
+    "target": "skills/production-design/references/oxlyc-canvas-mcp.md",
+    "source": "film-crew-profiles-v2/profiles/production-designer/skills/production-design/references/oxlyc-canvas-mcp.md",
+    "previousSha256": "f45aa6c64650f4e8ce000166a204cdb61f3b5ec40b1327613adba91a3f8756a0"
+  }
+]

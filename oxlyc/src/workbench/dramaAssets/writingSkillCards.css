@@ -1,0 +1,120 @@
+.writing-skill-cards {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.writing-source-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  font-size: 13px;
+}
+.drama-sheet .writing-skill-cards .writing-source-follow {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 26px;
+  padding: 2px 5px;
+  border-radius: 5px;
+  color: var(--oxlyc-ink-80);
+  font-size: 12px;
+}
+.writing-source-follow:has(input:enabled):hover {
+  background: var(--oxlyc-ink-05);
+}
+.writing-skill-choices {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(180px, 100%), 1fr));
+  gap: 4px;
+  max-height: clamp(9.5rem, 26vh, 17rem);
+  padding: 2px;
+  margin: -2px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.writing-skill-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  overflow: hidden;
+  background: var(--oxlyc-paper);
+  border: 1px solid var(--oxlyc-line);
+  border-radius: 8px;
+}
+.writing-skill-row:has(.writing-skill-confirm) { grid-column: 1 / -1; }
+.writing-skill-row[data-selected] {
+  border-color: color-mix(in srgb, var(--oxlyc-accent) 50%, var(--oxlyc-line));
+  background: color-mix(in srgb, var(--oxlyc-accent) 5%, var(--oxlyc-paper));
+}
+.drama-sheet .writing-skill-cards label.writing-skill-card {
+  position: relative;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  min-width: 0;
+  gap: 5px;
+  padding: 6px 4px 6px 8px;
+}
+.writing-skill-symbol {
+  display: grid;
+  place-items: center;
+  width: 23px;
+  height: 32px;
+  border-radius: 6px;
+  color: var(--oxlyc-ink-60);
+  background: var(--oxlyc-bg);
+}
+.writing-skill-row[data-selected] .writing-skill-symbol { color: var(--oxlyc-accent); background: var(--oxlyc-accent-soft); }
+.writing-skill-identity { display: grid; gap: 1px; min-width: 0; }
+.writing-skill-identity strong { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; line-height: 1.28; font-size: 13px; font-weight: 600; }
+.writing-skill-identity small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; color: var(--oxlyc-ink-60); }
+.writing-skill-check { color: var(--oxlyc-accent); }
+.writing-skill-cards label:has(input:focus-visible) { outline: 2px solid var(--oxlyc-accent); outline-offset: -2px; border-radius: 5px; }
+.writing-skill-cards label:has(input:disabled) { opacity: .65; }
+.drama-sheet .writing-skill-cards input[type="radio"] {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+.drama-sheet .writing-skill-cards input:disabled { cursor: default; }
+.drama-workspace button.writing-skill-delete {
+  display: grid;
+  place-items: center;
+  min-width: 30px;
+  min-height: 30px;
+  margin-right: 4px;
+  padding: 0;
+  border: 0;
+  color: var(--oxlyc-ink-60);
+  background: transparent;
+}
+.drama-workspace button.writing-skill-delete:hover { color: var(--oxlyc-danger); background: var(--oxlyc-ink-05); }
+.writing-skill-confirm { grid-column: 1 / -1; padding: 8px; border-top: 1px solid var(--oxlyc-line); font-size: 12px; }
+.writing-skill-confirm > div { display: flex; justify-content: flex-end; gap: 5px; margin-top: 6px; }
+.drama-workspace .writing-skill-confirm button { padding: 4px 9px; font-size: 12px; }
+.drama-workspace .writing-skill-confirm .writing-skill-confirm-delete { color: var(--oxlyc-danger); border-color: currentColor; }
+.writing-skill-add { display: flex; flex-wrap: wrap; gap: 5px; }
+.drama-workspace .writing-skill-add button {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-height: 27px;
+  padding: 3px 7px;
+  border: 1px solid var(--oxlyc-line);
+  border-radius: 6px;
+  font-size: 12px;
+  background: var(--oxlyc-paper);
+}
+.writing-skill-cards > [role="alert"] { color: var(--oxlyc-danger); }

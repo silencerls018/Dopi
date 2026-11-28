@@ -1,0 +1,92 @@
+.drama-lookbook { min-width: 0; }
+.drama-lookbook .drama-lookbook-heading {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.drama-inspector .drama-lookbook-heading h3 { margin: 0; font-size: 16px; }
+.drama-lookbook-heading > span, .drama-look-appearances { font-size: 12px; color: var(--oxlyc-ink-60); }
+.drama-look-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(228px, 100%), 1fr));
+  align-items: start;
+  gap: 7px;
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+.drama-look {
+  min-width: 0;
+  padding: 8px 9px 9px;
+  border: 1px solid var(--oxlyc-line);
+  border-radius: 9px;
+  background: var(--oxlyc-paper);
+}
+.drama-look[data-current] {
+  border-color: var(--oxlyc-accent);
+  background: color-mix(in srgb, var(--oxlyc-accent) 4%, var(--oxlyc-paper));
+}
+.drama-look .drama-look-select {
+  display: grid;
+  grid-template-columns: 48px minmax(0, 1fr);
+  align-items: center;
+  width: 100%;
+  gap: 11px;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  text-align: start;
+}
+.drama-look .drama-look-select:has(img) { grid-template-columns: 68px minmax(0, 1fr); }
+.drama-look .drama-look-select:hover { background: transparent; color: var(--oxlyc-accent); }
+.drama-look-thumb {
+  display: grid;
+  place-items: center;
+  height: 44px;
+  overflow: hidden;
+  border-radius: 6px;
+  background: var(--oxlyc-ink-05);
+  color: var(--oxlyc-ink-60);
+}
+.drama-look-thumb img { width: 100%; height: 100%; object-fit: contain; }
+.drama-look-thumb:has(img) { height: 78px; }
+.drama-look-caption { min-width: 0; display: grid; gap: 2px; }
+.drama-look-caption strong { font-size: 14px; line-height: 1.45; overflow-wrap: anywhere; }
+.drama-inspector .drama-look-caption small { opacity: 1; font-size: 12px; color: var(--oxlyc-ink-60); }
+.drama-look-appearances { display: grid; gap: 4px; margin-top: 7px; }
+.drama-look-episode { display: flex; align-items: baseline; gap: 6px; }
+.drama-look-episode > span { flex: none; }
+.drama-look-episode > div { display: flex; flex-wrap: wrap; gap: 4px; }
+.drama-lookbook .drama-look-episode button {
+  min-width: 28px;
+  min-height: 25px;
+  padding: 2px 6px;
+  border: 0;
+  border-radius: 4px;
+  background: var(--oxlyc-ink-05);
+  color: var(--oxlyc-ink-80);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+@container drama-inspector (max-width: 760px) {
+  .drama-look-list {
+    grid-template-columns: none;
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(min(200px, 86%), 1fr);
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    padding: 2px 2px 5px;
+    scroll-snap-type: x proximity;
+  }
+  .drama-look-list > li { scroll-snap-align: start; }
+  .drama-look { padding: 7px; }
+  .drama-look .drama-look-select { grid-template-columns: 43px minmax(0, 1fr); gap: 7px; }
+  .drama-look .drama-look-select:has(img) { grid-template-columns: 54px minmax(0, 1fr); }
+  .drama-look-thumb { height: 38px; }
+  .drama-look-thumb:has(img) { height: 58px; }
+  .drama-look-caption strong { font-size: 13px; }
+  .drama-look-appearances { max-height: 5rem; overflow-y: auto; }
+  .drama-lookbook .drama-look-episode button { min-width: 25px; padding: 1px 4px; }
+}

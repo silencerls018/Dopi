@@ -1,0 +1,131 @@
+import { includedProps } from '../../../electron/shared/drama/productionRules'
+import { dramaAssetImagePrompt, wardrobeEditPrompt } from '../../../electron/shared/drama/wardrobeEdit'
+import type { CanvasAssistantPreferences } from '../generationCanvas/agent/canvasAssistantPreferences'
+import type { LibraryDocument } from './librarySession'
+import { assetNeedsWriting, type DramaAsset } from './model'
+import type { PromptProfile } from './originalBreakdownMerge'
+import { assetWritingInput, generateAssetPromptChanges, resolveWritingRules, sourceWritingProfile, type DramaImageTarget } from './promptRewrite'
+import { canvasExecutionChoice, type DramaExecutionSelection } from './dramaExecutionSelection'
+import type { DramaReferenceOverrides } from './generationReferences'
+import { directDramaImageWriting } from './generationReferences'
+import { resolveDramaImageWriting as resolveText, resolvedDramaImageWriting } from './imagePromptSelection'
+import { resolveDramaPromptText, type DramaPromptLanguage } from '../../../electron/shared/drama/promptLanguage'
+
+export type DramaImageWriting = {
+  prompt: string
+  negativePrompt?: string
+  /** A positive prompt was selected from a recognised bilingual pair. */
+  promptLanguage?: DramaPromptLanguage
+  /** When generation overrides the Skill's negative text, retain it for the next use of these writing rules. */
+  skillNegativePrompt?: string | null
+  profile: PromptProfile | { mode: 'asset'; source: '资产提示词' | '本次服装要求' | '图片节点 · 人物三视图' | '图片版本提示词' | '本次手动编辑' | '本次生图提示词'; fingerprint: '' }
+  inputHash?: string
+  promptSkillId?: string
+  editedFrom?: PromptProfile
+}
+
+export function dramaWritingSource(writing: DramaImageWriting) {
+  if (writing.editedFrom) return writing.editedFrom.source + ' · 本次手动编辑'
+  return writing.profile.mode === 'builtin' ? '总表内置规范' : writing.profile.source
+}
+
+export type ImagePromptText = Pick<DramaImageWriting, 'prompt' | 'negativePrompt'>
+export type VersionPrompt = ImagePromptText & { assetId: string; mediaKey: string }
+
+export function resolveDramaImageWriting(writing: DramaImageWriting, language: DramaPromptLanguage = 'en'): DramaImageWriting {
+  return resolveText(writing, language)
+}
+
+export function applyDramaNegativePrompt(writing: DramaImageWriting, override: string, language?: DramaPromptLanguage): DramaImageWriting {
+  if (language) {
+    writing = resolveDramaImageWriting(writing, language)
+    override = resolveDramaPromptText(override, language)
+  }
+  if (!override.trim() || override === writing.negativePrompt) return writing
+  const updated = { ...writing, skillNegativePrompt: writing.skillNegativePrompt === undefined ? writing.negativePrompt ?? null : writing.skillNegativePrompt,
+    negativePrompt: override }
+  return language ? resolvedDramaImageWriting(updated) : updated
+}
+
+function originalWriting(saved: DramaImageWriting, legacyOverride?: unknown): DramaImageWriting {
+  const { skillNegativePrompt, ...draft } = saved
+  if (skillNegativePrompt !== undefined || (typeof legacyOverride === 'string' && !!legacyOverride.trim() && legacyOverride === saved.negativePrompt)) {
+    delete draft.negativePrompt
+    if (skillNegativePrompt) draft.negativePrompt = skillNegativePrompt
+  }
+  return draft
+}
+
+// The asset card stores the positive and negative text together for editing and export.
+// Split them before appending any reference-image instructions.
+function capture(prompt: string, edits: string[], profile: PromptProfile): DramaImageWriting {
+  const [positive, negative] = prompt.split(/\r?\n[ \t]*(?:negative prompt|负向提示词)[：:][ \t]*/iu, 2)
+  return { prompt: [...new Set([positive.trim(), ...edits.map(text => text.trim())])].filter(Boolean).join('\n\n'),
+    ...(negative?.trim() && { negativePrompt: negative.trim() }), profile }
+}
+
+export async function prepareDramaImageWriting(input: {
+  projectId: string; canvasId: string; preferences: CanvasAssistantPreferences
+  doc: LibraryDocument; promptSkillId: string; assets: DramaAsset[]
+  imageTarget?: DramaImageTarget; writingExecution?: DramaExecutionSelection
+  referenceOverrides?: DramaReferenceOverrides; outfitNotes?: Record<string, string>; outfitReferences?: DramaReferenceOverrides
+  signal: AbortSignal; onStatus: (message: string) => void
+}): Promise<Map<string, DramaImageWriting>> {
+  const { projectId, doc, promptSkillId, signal } = input
+  const language = doc.imagePromptLanguage ?? 'en'
+  const result = new Map<string, DramaImageWriting>()
+  if (!input.assets.length) return result
+  const writing = await resolveWritingRules({ projectId, promptSkillId, skillId: doc.skillSource?.skillId })
+  signal.throwIfAborted()
+  const remaining: DramaAsset[] = []
+  const hashes = new Map<string, string>()
+  for (const asset of input.assets) {
+    const source = sourceWritingProfile(doc.skillSource?.raw, asset)
+    // Source profiles on imported cards do not identify a target model or writing agent.
+    // Model-specific runs can only reuse a prompt with a matching generation receipt.
+    const reference = input.referenceOverrides?.[asset.id]
+    const clothing = input.outfitReferences?.[asset.id]
+    const characterStill = asset.category === 'character' && !asset.dependencies.length && !reference && !clothing
+    if (!characterStill && !includedProps(asset.id, doc.library.assets).length && !reference && !clothing && !input.outfitNotes?.[asset.id]?.trim() && !input.imageTarget && !input.writingExecution && source && !assetNeedsWriting(asset) && source.fingerprint === writing.profile.fingerprint &&
+      source.mode === writing.profile.mode && source.source === writing.profile.source) {
+      const direct = directDramaImageWriting(asset, undefined, undefined, [], undefined, language)
+      const signed = direct.promptLanguage || direct.negativePrompt
+        ? { ...direct, profile: source }
+        : asset.category === 'character' && asset.dependencies.length
+          ? capture(dramaAssetImagePrompt(asset), [], source)
+          : capture(wardrobeEditPrompt(asset) ?? asset.prompt, asset.dependencies.map(d => d.editPrompt), source)
+      result.set(asset.id, resolvedDramaImageWriting({ ...signed, promptSkillId }))
+      continue
+    }
+    const bytes = new TextEncoder().encode(JSON.stringify([doc.library.title, assetWritingInput(asset, input.referenceOverrides, input.outfitNotes, input.outfitReferences, doc.library.assets),
+      input.imageTarget, input.writingExecution || canvasExecutionChoice(input.preferences), language, characterStill ? 'character-still-v1' : 'skill-output-v4',
+      ...(reference ? [reference.image.mediaKey] : []), ...(clothing ? [{ outfitMediaKey: clothing.image.mediaKey }] : [])]))
+    const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))
+    const hash = Array.from(digest, byte => byte.toString(16).padStart(2, '0')).join('')
+    hashes.set(asset.id, hash)
+    const record = doc.generation[asset.id]
+    const failedWriting = record?.status === 'failed' && !record.runTurnaroundSource ? record.runWriting : undefined
+    const delivered = [record?.selected, ...(record?.history || [])].flatMap(image => {
+      if (!image || record?.turnaroundSources?.[image.mediaKey]) return []
+      return record?.writingByImage?.[image.mediaKey] ?? []
+    })
+    const reusable = [failedWriting, ...delivered].find(previous =>
+      previous?.inputHash === hash && previous.promptSkillId === promptSkillId && !!previous.prompt.trim() &&
+      previous.profile.mode === writing.profile.mode && previous.profile.source === writing.profile.source &&
+      previous.profile.fingerprint === writing.profile.fingerprint)
+    if (reusable) result.set(asset.id, resolvedDramaImageWriting(originalWriting(reusable, reusable === failedWriting ? record?.runSettings?.imageSettings?.negative_prompt : undefined)))
+    else remaining.push(asset)
+  }
+  if (remaining.length) {
+    await generateAssetPromptChanges({ ...input, writing, imagePromptLanguage: language, assets: remaining, libraryAssets: doc.library.assets, title: doc.library.title,
+      onBatch: (changes, profile) => {
+        for (const { asset, prompt, editPrompt, negativePrompt, promptLanguage } of changes) {
+          result.set(asset.id, resolvedDramaImageWriting({ prompt: !input.imageTarget && editPrompt && editPrompt !== prompt ? prompt + '\n\n' + editPrompt : prompt,
+            ...(negativePrompt && { negativePrompt }), ...(promptLanguage && { promptLanguage }), profile, promptSkillId, inputHash: hashes.get(asset.id) }))
+        }
+      },
+    })
+  }
+  signal.throwIfAborted()
+  return result
+}

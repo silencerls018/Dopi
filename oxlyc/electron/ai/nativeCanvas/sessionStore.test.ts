@@ -1,0 +1,64 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import { nativeCanvasSessionStore } from './sessionStore';
+import { NATIVE_CANVAS_AGENTS } from '../../shared/nativeCanvas';
+
+const directories: string[] = [];
+function identity() {
+  const projectRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'oxlyc-native-store-test-')); directories.push(projectRoot);
+  return { projectRoot, projectId: 'project', canvasId: 'canvas', threadId: 'thread' };
+}
+afterEach(() => {
+  for (const root of directories.splice(0)) {
+    if (path.dirname(path.resolve(root)) === path.resolve(os.tmpdir()) && path.basename(root).startsWith('oxlyc-native-store-test-')) fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+describe('native canvas persisted ownership', () => {
+  it('keeps every agent in a different native session for the same visible identity and rejects swapped ownership', () => {
+    const data = identity()
+    const stores = NATIVE_CANVAS_AGENTS.map(agent => nativeCanvasSessionStore({ ...data, agent }))
+    expect(new Set(stores.map(store => store.workspace)).size).toBe(NATIVE_CANVAS_AGENTS.length)
+    stores.forEach((store, index) => store.write(`native-${NATIVE_CANVAS_AGENTS[index]}`, 'tools'))
+    stores.forEach((store, index) => expect(store.read()?.nativeThreadId).toBe(`native-${NATIVE_CANVAS_AGENTS[index]}`))
+    const targetFile = path.join(path.dirname(stores[3].workspace), 'session.json')
+    fs.writeFileSync(targetFile, JSON.stringify(stores[2].read()))
+    expect(() => stores[3].read()).toThrow('归属不一致')
+    expect(stores[2].read()?.nativeThreadId).toBe('native-qoder')
+  })
+  it('keeps old Codex mappings and isolates the same visible identity in Workbuddy', () => {
+    const data = identity(), codex = nativeCanvasSessionStore(data)
+    codex.write('codex-existing', 'tools')
+    expect(nativeCanvasSessionStore({ ...data, agent: 'codex' }).workspace).toBe(codex.workspace)
+    const workbuddy = nativeCanvasSessionStore({ ...data, agent: 'workbuddy' })
+    expect(workbuddy.read()).toBeNull()
+    expect(workbuddy.workspace).not.toBe(codex.workspace)
+    workbuddy.write('codebuddy:session-1', 'tools')
+    expect(workbuddy.read()).toMatchObject({ agent: 'workbuddy', nativeThreadId: 'codebuddy:session-1' })
+    expect(codex.read()?.nativeThreadId).toBe('codex-existing')
+  })
+  it('isolates visible chats, canvases, and project identities using non-path keys', () => {
+    const data = identity(), store = nativeCanvasSessionStore(data);
+    store.write('native-1', 'tools-hash');
+    expect(nativeCanvasSessionStore(data).read()?.nativeThreadId).toBe('native-1');
+    for (const change of [{ projectId: 'other' }, { canvasId: '../other' }, { threadId: '../../other' }]) {
+      const other = nativeCanvasSessionStore({ ...data, ...change });
+      expect(other.read()).toBeNull();
+      expect(path.relative(data.projectRoot, other.workspace).startsWith('..')).toBe(false);
+    }
+  });
+  it('rejects modified ownership without replacing the stored file', () => {
+    const data = identity(), store = nativeCanvasSessionStore(data); store.write('native-1', 'tools');
+    const file = path.join(path.dirname(store.workspace), 'session.json');
+    const tampered = { ...store.read(), canvasId: 'foreign' }; fs.writeFileSync(file, JSON.stringify(tampered));
+    expect(() => store.read()).toThrow('归属不一致');
+    expect(JSON.parse(fs.readFileSync(file, 'utf8')).canvasId).toBe('foreign');
+  });
+  it('refuses directory junctions in the private workspace path', () => {
+    const data = identity(), elsewhere = identity();
+    fs.symlinkSync(elsewhere.projectRoot, path.join(data.projectRoot, '.oxlyc'), 'junction');
+    expect(() => nativeCanvasSessionStore(data)).toThrow('不能包含链接');
+    fs.unlinkSync(path.join(data.projectRoot, '.oxlyc'));
+  });
+});

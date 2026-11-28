@@ -1,0 +1,200 @@
+{
+  "brief": {
+    "schema": "crew-brief/v3",
+    "creative_workflow": "director-acting-dp/v1",
+    "timing_owner": "dp-final-timing/v1",
+    "delivery_policy": "delivery-first/v1",
+    "brief_id": "t_root",
+    "brief_hash": "brief-v1:t_root",
+    "task_kind": "video_prompt",
+    "format_mode": "single_continuous_take",
+    "required_departments": [
+      "gaffer",
+      "cinematographer"
+    ],
+    "cut_plan": [
+      {
+        "cut_id": "cut_01",
+        "dramatic_intent": "他决定留下回应对方",
+        "acting_focus": "答话后松开门把",
+        "physical_anchor": "男子站在门内，右手握门把，脸朝门外",
+        "audible_speaker": "男子"
+      }
+    ],
+    "performance_blocks": [
+      {
+        "block_id": "line_01",
+        "cut_id": "cut_01",
+        "kind": "dialogue",
+        "participants": [
+          "男子"
+        ],
+        "audible_speaker": "男子",
+        "text": "我不会走。"
+      }
+    ],
+    "prompt_template": {
+      "schema": "video-prompt-template/v2",
+      "contexts": [
+        {
+          "context_id": "door",
+          "cut_ids": [
+            "cut_01"
+          ],
+          "scene_summary": "男子在门口回应来人，说完后松开门把。",
+          "references": [
+            {
+              "category": "scene",
+              "tag": "@门口场景",
+              "description": "傍晚木门朝向屋外道路。"
+            },
+            {
+              "category": "character",
+              "tag": "@男子",
+              "description": "穿深色外套，在门边回应来人。"
+            }
+          ],
+          "environment": {
+            "air_weather": "空气清透，门外微风吹入屋内。",
+            "scene_elements": "门框内缘有磨痕，门外道路空旷。",
+            "foreground_layers": "门框在男子前方形成局部前景，侧脸和握门把的手保持可见。"
+          },
+          "sound": {
+            "continuous_ambience": "门外持续传来微弱风声。"
+          },
+          "spatial": {
+            "positions": "男子站在门内，来人在门外，两人相距两米。",
+            "axis": "机位保持在两人连线靠门铰链的一侧。",
+            "eyelines": "男子朝屏幕右侧看向来人，来人朝屏幕左侧看向男子。"
+          }
+        }
+      ]
+    }
+  },
+  "acting": {
+    "schema": "performance-handoff/v2",
+    "role": "gaffer",
+    "task_id": "t_actor",
+    "root_task_id": "t_root",
+    "brief_id": "t_root",
+    "brief_hash": "brief-v1:t_root",
+    "task_kind": "video_prompt",
+    "format_mode": "single_continuous_take",
+    "total_duration": 5,
+    "status": "complete",
+    "director_decisions_needed": [],
+    "continuity_locks": [
+      "右手持门把，脸朝门外"
+    ],
+    "cuts": [
+      {
+        "cut_id": "cut_01",
+        "duration": 5,
+        "continuity_in": "男子站在门内，右手握门把",
+        "continuity_out": "右手垂在身侧，视线朝门外",
+        "events": [
+          {
+            "event_id": "evt_breath",
+            "subject": "男子",
+            "trigger": "门外的人叫他",
+            "action": "他呼出一口气，肩膀落下",
+            "continuity_in": "肩膀微抬",
+            "continuity_out": "肩膀落下",
+            "start_seconds": 0,
+            "end_seconds": 3,
+            "visibility": "optional"
+          },
+          {
+            "event_id": "evt_line",
+            "subject": "男子",
+            "trigger": "视线落在门外的人身上",
+            "action": "他看向门外，说完话后松开门把",
+            "continuity_in": "右手握门把",
+            "continuity_out": "右手垂在身侧",
+            "start_seconds": 1,
+            "end_seconds": 5,
+            "visibility": "must_show",
+            "speaker": "男子",
+            "dialogue": "我不会走。",
+            "delivery": "声音放低，句尾停住"
+          }
+        ],
+        "performance": "男子呼出一口气，肩膀放下，看向门外，低声说：“我不会走。”句尾停住，右手松开门把垂在身侧。"
+      }
+    ]
+  },
+  "dp": {
+    "schema": "cinematography-handoff/v2",
+    "role": "cinematographer",
+    "task_id": "t_dp",
+    "root_task_id": "t_root",
+    "brief_id": "t_root",
+    "brief_hash": "brief-v1:t_root",
+    "performance_source_task_id": "t_actor",
+    "task_kind": "video_prompt",
+    "format_mode": "single_continuous_take",
+    "total_duration": 7,
+    "status": "complete",
+    "director_decisions_needed": [],
+    "continuity_locks": [
+      "右手从门把落向身侧"
+    ],
+    "prompt_plan": {
+      "units": [
+        {
+          "shot_ids": [
+            "cut_01"
+          ],
+          "context_id": "door",
+          "format_mode": "single_continuous_take"
+        }
+      ]
+    },
+    "cuts": [
+      {
+        "cut_id": "cut_01",
+        "duration": 7,
+        "continuity_in": "侧面中景，男子与门把在画面中",
+        "continuity_out": "镜头停在垂下的右手",
+        "camera": {
+          "framing": "侧面中景收成手部近景",
+          "angle": "机位在屋内，朝向男子与门口",
+          "focus": "先让侧脸清晰，手松开时转到手上",
+          "movement": "答话时缓慢前推，右手放下时配合下摇，靠近到手部近景后停止推进与下摇。",
+          "optics": "50mm标准镜头，中等景深。",
+          "end_framing": "右手垂在身侧的近景。"
+        },
+        "layers": {
+          "foreground": "门框内缘遮住画面右边少量区域。",
+          "midground": "男子站在门内，侧脸与握门把的右手可见。",
+          "background": "门外道路向远处延伸。"
+        },
+        "lighting": "门外柔侧光照亮侧脸，屋内负补光拉开明暗反差，形成低调照明。",
+        "sound": "男子的低声答话、呼气声；右手松开时门把轻响。",
+        "performance_sync": [
+          {
+            "event_id": "evt_breath",
+            "start_seconds": 0,
+            "end_seconds": 3,
+            "trigger": "肩膀落下",
+            "framing_and_visibility": "侧脸和肩膀在中景中可见",
+            "focus": "侧脸清晰",
+            "movement": "保持机位",
+            "coverage_status": "covered"
+          },
+          {
+            "event_id": "evt_line",
+            "start_seconds": 1,
+            "end_seconds": 5,
+            "trigger": "右手松开门把",
+            "framing_and_visibility": "先看见答话的侧脸，再看见手松开门把",
+            "focus": "侧脸转到右手",
+            "movement": "手垂下时下摇并继续缓慢前推，在手部近景停止推进与下摇。",
+            "coverage_status": "covered"
+          }
+        ],
+        "lighting_effects": "稳定的侧逆光勾勒外套轮廓，手放下时离开亮区。"
+      }
+    ]
+  }
+}

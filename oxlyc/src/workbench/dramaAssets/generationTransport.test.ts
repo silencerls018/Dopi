@@ -1,0 +1,175 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import type { TaskRequestDto } from '../api/taskApi'
+import type { DramaAsset } from './model'
+import { generateDramaImage } from './generationTransport'
+import { runDramaGenerationBatch, type DramaGenerationRecord } from './generation'
+import { directDramaImageWriting } from './generationReferences'
+import { parseSingleAssetWriting } from './promptRewrite'
+
+const { submit } = vi.hoisted(() => ({ submit: vi.fn() }))
+vi.mock('../api/taskApi', async (original) => ({ ...await original<typeof import('../api/taskApi')>(), runWorkbenchTaskByVendor: submit,
+  mintSpendGrant: vi.fn(async () => 'test-grant') }))
+vi.mock('../../config/modelCatalogCache', async (original) => ({
+  ...await original<typeof import('../../config/modelCatalogCache')>(),
+  preloadModelOptions: async () => [{ value: 'agnes-image-2.1-flash', modelKey: 'agnes-image-2.1-flash', vendor: 'agnes', label: 'Agnes Image' },
+    { value: 'qwen-image-2.0', modelKey: 'qwen-image-2.0', vendor: 'apimart', label: 'Qwen Image',
+      meta: { parameterControls: [{ key: 'negative_prompt', label: '负向提示词', type: 'text', defaultValue: 'model default' }] } },
+    { value: 'mj-v8.2', modelKey: 'mj-v8.2', vendor: 'libtv-live', label: 'Style Image V8.2' },
+    { value: 'custom-t2i', modelKey: 'custom-t2i', vendor: 'custom', label: '纯文生图',
+      meta: { imageOptions: { supportsReferenceImages: false } } }],
+}))
+vi.mock('../api/modelCatalogApi', async (original) => ({
+  ...await original<typeof import('../api/modelCatalogApi')>(),
+  listWorkbenchModelCatalogVendors: async () => { throw new Error('使用测试模型目录') },
+}))
+
+const sourceUrl = 'oxlyc-local://asset/project-a/.oxlyc/drama-media/reference.png'
+const resultUrl = 'oxlyc-local://asset/project-a/output/new.png'
+const asset: DramaAsset = { id: 'variant', name: '夜装', category: 'character', prompt: '肖像', subject: '小雨', subjectId: 'r1',
+  isLead: false, sourcePrompt: '', scope: '', variant: '', archived: false, sourceName: '', canonicalName: '', usages: [], states: [],
+  dependencies: [{ sourceId: 'base', sourceName: '定妆', editPrompt: '保持原有面部特征' }] }
+
+describe('剧集资产生成请求', () => {
+  beforeEach(() => {
+    submit.mockReset()
+    submit.mockImplementation(async (_vendor, request: TaskRequestDto) => ({
+      id: 'task-1', status: 'succeeded', kind: request.kind, assets: [{ type: 'image', url: resultUrl }], raw: {},
+    }))
+  })
+  it('保留同一回执中所有不同的候选图及其返回顺序', async () => {
+    submit.mockResolvedValueOnce({ id:'multi', status:'succeeded', kind:'text_to_image',
+      assets:[{type:'image',url:resultUrl}, {type:'image',url:sourceUrl}, {type:'image',url:resultUrl}], raw:{} })
+    expect(await generateDramaImage({ projectId:'project-a', asset:{...asset,dependencies:[]}, references:[],
+      grantId:'authorized', runId:'multi-run', onQuery:vi.fn() })).toEqual([resultUrl, sourceUrl])
+  })
+  it.each(['en', 'zh'] as const)('直接生图和 Skill 写词向图片 API 发送所选 %s 正负词，单图回执保有同一成品', async language => {
+    const prompt = '中文：雨中的车票。\nEnglish: A rain-soaked ticket.'
+    const negative = '中文：水印\nEnglish: watermark'
+    const card = { ...asset, category: 'prop' as const, prompt, dependencies: [] }
+    const records: Record<string, DramaGenerationRecord> = {}
+    const options = { projectId: 'project-a', assets: [card], modelKey: 'qwen-image-2.0', vendor: 'apimart', imagePromptLanguage: language,
+      readRecords: () => records, onUpdate: (id: string, value: DramaGenerationRecord) => { records[id] = value },
+      bindImage: async () => ({ mediaKey: 'ticket-' + submit.mock.calls.length, projectId: 'project-a', url: resultUrl, name: '图' }) }
+    const expected = language === 'en' ? { prompt: 'A rain-soaked ticket.', negativePrompt: 'watermark' } : { prompt: '雨中的车票。', negativePrompt: '水印' }
+    const preview = directDramaImageWriting(card, undefined, undefined, [], undefined, language)
+    expect(preview).toMatchObject({ prompt: expected.prompt, promptLanguage: language })
+    await runDramaGenerationBatch({ ...options, imageSettings: { negative_prompt: negative } })
+    const skill = parseSingleAssetWriting(['## Creative Meeting', '讨论记录', '## FINAL PROMPT (English)', 'A rain-soaked ticket.',
+      '## 最终提示词（中文）', '雨中的车票。', '## NEGATIVE PROMPT (英文)', 'watermark', '## 负向提示词（中文）', '水印'].join('\n'), card, true, language)
+    await runDramaGenerationBatch({ ...options, regenerateIds: [card.id], reviewedWriting: new Map([[card.id,
+      { ...skill, profile: { mode: 'external', source: '测试 Skill', fingerprint: 'v1' } }]]) })
+    expect(submit).toHaveBeenCalledTimes(2)
+    for (const [, dto] of submit.mock.calls) expect(dto).toMatchObject({ prompt: expected.prompt, extras: { negative_prompt: expected.negativePrompt } })
+    for (const key of ['ticket-1', 'ticket-2']) expect(records[card.id].writingByImage?.[key]).toMatchObject({ ...expected, promptLanguage: language })
+    expect(card.prompt).toBe(prompt)
+  })
+  it('从实际图片模型档案选择改图模式，把参考、编辑提示、项目、授权和幂等键传给任务服务', async () => {
+    const checkpoint = vi.fn()
+    const result = await generateDramaImage({ projectId: 'project-a', asset, references: [sourceUrl],
+      grantId: 'authorized', runId: 'one-run', onQuery: checkpoint, regenerate: true })
+    expect(result).toBe(resultUrl)
+    expect(submit.mock.calls[0].slice(0, 2)).toEqual(['agnes', expect.objectContaining({
+      kind: 'image_edit', prompt: expect.stringContaining('保持原有面部特征'),
+      extras: expect.objectContaining({ grantId: 'authorized', nodeId: 'variant', projectId: 'project-a',
+        idempotencyKey: 'one-run', forceRerun: true, referenceImages: [sourceUrl] }),
+    })])
+    expect(checkpoint).toHaveBeenCalledWith(expect.objectContaining({ vendor: 'agnes', taskKind: 'image_edit' }))
+  })
+  it('无参考走文生图；超过参考槽容量时在提交前报错', async () => {
+    const request = { projectId: 'project-a', asset, references: [] as string[], grantId: 'ok', runId: 'k', onQuery: vi.fn() }
+    await expect(generateDramaImage(request)).rejects.toThrow('同一角色的底图')
+    await generateDramaImage({ ...request, asset: { ...asset, dependencies: [] } })
+    expect(submit.mock.calls[0].slice(0, 2)).toEqual(['agnes', expect.objectContaining({ kind: 'text_to_image' })])
+    await expect(generateDramaImage({ ...request, references: Array.from({ length: 7 }, (_, i) => sourceUrl + i) })).rejects.toThrow('全部参考图')
+    expect(submit).toHaveBeenCalledTimes(1)
+  })
+  it('自配目录模型显式不支持参考图时保留用户选择并阻止付费任务', async () => {
+    await expect(generateDramaImage({ projectId: 'project-a', asset: { ...asset, dependencies: [] }, references: [sourceUrl],
+      modelKey: 'custom-t2i', vendor: 'custom', grantId: 'authorized', runId: 'custom', onQuery: vi.fn() })).rejects.toThrow('全部参考图')
+    expect(submit).not.toHaveBeenCalled()
+  })
+  it('角色换装的双图按图1身份、图2服装的预览顺序发送到图片模型', async () => {
+    const clothingUrl = sourceUrl.replace('reference.png', 'outfit.png')
+    const writing = { prompt: 'Use image 1 for identity and image 2 for the clothing.',
+      profile: { mode: 'asset' as const, source: '本次服装要求' as const, fingerprint: '' as const } }
+    await generateDramaImage({ projectId: 'project-a', asset, references: [sourceUrl, clothingUrl], writing,
+      grantId: 'authorized', runId: 'two-images', onQuery: vi.fn() })
+    expect(submit.mock.calls[0][1]).toMatchObject({ kind: 'image_edit', prompt: writing.prompt,
+      extras: { referenceImages: [sourceUrl, clothingUrl] } })
+  })
+  it('三视图以定稿图为唯一参考，保留画布原词，沿用竖幅默认并允许覆盖', async () => {
+    const prompt = '正面、侧面、背面。保持这个角色的五官和服装。'
+    const input = { projectId: 'project-a', asset, references: [sourceUrl], modelKey: 'mj-v8.2', vendor: 'libtv-live',
+      runId: 'sheet', grantId: 'authorized', turnaround: true, onQuery: vi.fn(),
+      writing: { prompt, profile: { mode: 'asset' as const, source: '图片节点 · 人物三视图' as const, fingerprint: '' as const } } }
+    await generateDramaImage(input)
+    expect(submit.mock.calls[0][1]).toMatchObject({ kind: 'image_edit', prompt, extras: { ratio: '9:16', referenceImages: [sourceUrl] } })
+    await generateDramaImage({ ...input, imageSettings: { ratio: '3:4' } })
+    expect(submit.mock.calls[1][1]).toMatchObject({ prompt, extras: { ratio: '3:4' } })
+    await expect(generateDramaImage({ ...input, references: [] })).rejects.toThrow('定稿底图')
+    const withNegative = { ...input, writing: { ...input.writing, negativePrompt: 'extra figure' } }
+    await generateDramaImage(withNegative)
+    expect(submit.mock.calls[2][1].prompt).toBe(prompt + '\n\nNegative prompt: extra figure')
+    await generateDramaImage({ ...withNegative, replayLegacyTurnaround: true })
+    expect(submit.mock.calls[3][1].prompt).toBe(prompt)
+  })
+  it('用同一画布模型的比例、固定四张和高级参数提交整批，派生造型自动改用参考图', async () => {
+    const input = { projectId: 'project-a', asset: { ...asset, dependencies: [] }, modelKey: 'mj-v8.2', vendor: 'libtv-live',
+      runId: 'style', grantId: 'authorized', onQuery: vi.fn(), imageSettings: {
+        ratio: '3:4', count: 4, stylize: 280, weird: 0, chaos: 16, grantId: 'stale', unknownParameter: true,
+      } }
+    await generateDramaImage({ ...input, references: [] })
+    await generateDramaImage({ ...input, asset, references: [sourceUrl] })
+    for (const [, req] of submit.mock.calls) {
+      expect(req.extras).toMatchObject({ ratio: '3:4', count: 4, stylize: 280, weird: 0, chaos: 16, grantId: 'authorized' })
+      expect(req.extras).not.toHaveProperty('unknownParameter')
+    }
+    expect(submit.mock.calls[0][1].kind).toBe('text_to_image')
+    expect(submit.mock.calls[1][1]).toMatchObject({ kind: 'image_edit', extras: { referenceImages: [sourceUrl] } })
+  })
+  it('发送所选 Skill 写出的成品与负向词，保留参考图并适配图片模型的负向参数', async () => {
+    const writing = { prompt: 'The red ticket rests on worn oak.', negativePrompt: 'plastic texture',
+      profile: { mode: 'external' as const, source: 'cinematic-director', fingerprint: 'v2' } }
+    const input = { projectId: 'project-a', asset: { ...asset, dependencies: [] }, writing, references: [sourceUrl],
+      grantId: 'ok', runId: 'written', onQuery: vi.fn() }
+    await generateDramaImage(input)
+    expect(submit.mock.calls[0][1]).toMatchObject({ prompt: writing.prompt + '\n\nNegative prompt: plastic texture',
+      extras: { referenceImages: [sourceUrl] } })
+    await generateDramaImage({ ...input, modelKey: 'qwen-image-2.0', vendor: 'apimart' })
+    expect(submit.mock.calls[1][1]).toMatchObject({ prompt: writing.prompt, extras: { negative_prompt: 'plastic texture' } })
+  })
+  it('已预览的写词没有负向时丢弃模型默认负词，保留手工设置', async () => {
+    const writing = { prompt: 'An empty office.', profile: { mode: 'external' as const, source: 'my-skill', fingerprint: 'v1' } }
+    const input = { projectId: 'project-a', asset: { ...asset, dependencies: [] }, writing, references: [],
+      modelKey: 'qwen-image-2.0', vendor: 'apimart', grantId: 'ok', runId: 'preview', onQuery: vi.fn() }
+    await generateDramaImage(input)
+    expect(submit.mock.calls[0][1].prompt).toBe(writing.prompt)
+    expect(submit.mock.calls[0][1].extras).not.toHaveProperty('negative_prompt')
+    await generateDramaImage({ ...input, imageSettings: { negative_prompt: 'posters' } })
+    expect(submit.mock.calls[1][1].extras.negative_prompt).toBe('posters')
+  })
+  it('所选 Skill 的成品原样进入图片任务', async () => {
+    const prompt = 'A quiet office. --no posters, people --ar 16:9'
+    const writing = { prompt, profile: { mode: 'external' as const, source: 'my-skill', fingerprint: 'v2' } }
+    const input = { projectId: 'project-a', asset: { ...asset, dependencies: [] }, writing, references: [],
+      modelKey: 'mj-v8.2', vendor: 'libtv-live', grantId: 'ok', runId: 'native', onQuery: vi.fn() }
+    await generateDramaImage(input)
+    expect(submit.mock.calls[0][1].prompt).toBe(prompt)
+    expect(submit.mock.calls[0][1].extras).not.toHaveProperty('negative_prompt')
+  })
+  it('已有定妆只换服装时提交衣装变化，初始定妆仍提交完整人物词', async () => {
+    const portrait = '主体三视图从左到右排列。全身：上身穿黑色衬衫；身材高大。脸部：方下颌，鼻梁高。'
+    const change = '给图1中的人物换上素色圆领短袖，裤子换成深灰棉质直筒运动裤。'
+    const base = { ...asset, id: 'lead', prompt: portrait, sourcePrompt: portrait, dependencies: [] }
+    const outfit: DramaAsset = { ...asset, prompt: portrait, sourcePrompt: portrait,
+      dependencies: [{ sourceName: '定妆', sourceId: base.id, editKind: 'wardrobe', editPrompt: change }] }
+    const request = { projectId: 'project-a', grantId: 'authorized', runId: 'outfit-test', onQuery: vi.fn() }
+    await generateDramaImage({ ...request, asset: base, references: [] })
+    await expect(generateDramaImage({ ...request, asset: outfit, references: [] })).rejects.toThrow('定妆底图')
+    await generateDramaImage({ ...request, asset: outfit, references: [sourceUrl] })
+    expect(submit.mock.calls.map(call => [call[1].kind, call[1].prompt])).toEqual([
+      ['text_to_image', portrait], ['image_edit', change],
+    ])
+    expect(submit.mock.calls[1][1].extras.referenceImages).toEqual([sourceUrl])
+  })
+})

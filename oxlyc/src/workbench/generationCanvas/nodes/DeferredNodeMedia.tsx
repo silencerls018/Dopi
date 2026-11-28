@@ -1,0 +1,227 @@
+import React from 'react'
+import { enqueueCanvasPreview, useCanvasPerformanceStore } from '../../../media/canvasPerformanceStore'
+import { OxlycImage, type OxlycImageProps } from '../../../design/media'
+import { cn } from '../../../utils/cn'
+import { useDeferredNodeMediaSrc } from './deferredNodeMediaQueue'
+import { useCanvasMediaZoom } from './canvasMediaZoom'
+import { canUseResponsiveImagePreview } from './responsiveNodeImage'
+import { CanvasBitmapImage } from './CanvasBitmapImage'
+import { canvasImageBitmapCache } from './canvasImageBitmapCache'
+import { canvasVideoPosterKey, rememberCanvasVideoPoster, CANVAS_VIDEO_POSTER_WIDTH } from './canvasVideoPoster'
+
+export const DeferredNodeMediaPlaceholder = React.forwardRef<HTMLDivElement, { className?: string }>(
+  function DeferredNodeMediaPlaceholder({ className }, ref): JSX.Element {
+  return (
+    <div
+      ref={ref}
+      className={cn('generation-canvas-v2-node__media-loading', className)}
+      aria-hidden="true"
+    />
+  )
+  },
+)
+
+export type DeferredNodeImageProps = Omit<OxlycImageProps, 'src'> & {
+  src: string
+  previewSrc?: string
+  displayWidth?: number
+  priority?: boolean
+  placeholderClassName?: string
+  onNaturalSize?: (width: number, height: number) => void
+}
+
+export function DeferredNodeImage({
+  src,
+  previewSrc,
+  displayWidth,
+  priority = false,
+  placeholderClassName,
+  className,
+  onLoad,
+  onError,
+  onNaturalSize,
+  ...props
+}: DeferredNodeImageProps): JSX.Element {
+  const performanceMode = useCanvasPerformanceStore((state) => state.enabled)
+  const performancePreview = useCanvasPerformanceStore((state) => state.entries[src])
+  React.useEffect(() => { if (performanceMode) enqueueCanvasPreview(src, 'image', true) }, [performanceMode, src])
+  const devicePixelRatio = typeof window === 'undefined' ? 1 : window.devicePixelRatio || 1
+  const mediaZoom = useCanvasMediaZoom()
+  // Provider previews and bitmap tiers follow the same settled zoom.
+  const shouldUsePreview = canUseResponsiveImagePreview({
+      fullSrc: src,
+      previewSrc,
+      displayWidth,
+      // Provider thumbnails have no reliable pixel-size metadata. Retain their
+      // conservative source-switch boundary while bitmap backing uses finer zoom.
+      zoom: 2 ** Math.ceil(Math.log2(mediaZoom)),
+      devicePixelRatio,
+    })
+  const [failedPreviewSrc, setFailedPreviewSrc] = React.useState('')
+  const [nativeOnlySrc, setNativeOnlySrc] = React.useState('')
+  const normalizedPreviewSrc = previewSrc?.trim() || ''
+  const resolvedSrc = performanceMode && performancePreview?.status !== 'failed'
+    ? performancePreview?.result?.url || ''
+    : shouldUsePreview && failedPreviewSrc !== normalizedPreviewSrc ? normalizedPreviewSrc : src
+  const credentials = props.crossOrigin === 'use-credentials' ? 'include' : 'same-origin'
+  const cachedSrc = resolvedSrc && displayWidth && !onLoad && nativeOnlySrc !== resolvedSrc
+    ? canvasImageBitmapCache.hasCached(resolvedSrc, credentials) ? resolvedSrc : canvasImageBitmapCache.hasCached(src, credentials) ? src : undefined
+    : undefined
+  const media = useDeferredNodeMediaSrc({ src: resolvedSrc, kind: 'image', priority, preloadNearby: Boolean(resolvedSrc) && resolvedSrc !== src, retainPrevious: true, cachedSrc })
+  const showingFullResolution = media.deferredSrc === src
+  const hideUntilReady = media.loading && !media.hasLoadedMedia
+  return (
+    <>
+      {hideUntilReady || (performanceMode && !resolvedSrc) ? <DeferredNodeMediaPlaceholder ref={media.placeholderRef} className={placeholderClassName} /> : null}
+      {media.deferredSrc && displayWidth && !onLoad && nativeOnlySrc !== media.deferredSrc ? (
+        <CanvasBitmapImage
+          src={media.deferredSrc}
+          displayWidth={displayWidth}
+          className={cn(className, hideUntilReady && 'opacity-0')}
+          style={props.style}
+          alt={props.alt}
+          crossOrigin={props.crossOrigin}
+          priority={priority}
+          onReady={media.markLoaded}
+          onNaturalSize={showingFullResolution ? onNaturalSize : undefined}
+          onFallback={() => setNativeOnlySrc(media.deferredSrc || '')}
+        />
+      ) : media.deferredSrc ? (
+        <OxlycImage
+          {...props}
+          src={media.deferredSrc}
+          className={cn(className, hideUntilReady && 'opacity-0')}
+          onLoad={(event) => {
+            media.markLoaded()
+            // 缩略图的 naturalWidth/Height 不能写回节点元数据；只信任原图尺寸。
+            if (showingFullResolution) onLoad?.(event)
+            if (showingFullResolution) onNaturalSize?.(event.currentTarget.naturalWidth, event.currentTarget.naturalHeight)
+          }}
+          onError={(event) => {
+            media.markFailed()
+            if (performanceMode && performancePreview?.status === 'ready') {
+              useCanvasPerformanceStore.setState((state) => ({ entries: { ...state.entries, [src]: { status: 'failed' } } }))
+              return
+            }
+            if (!showingFullResolution && normalizedPreviewSrc) {
+              // 缩略图失效时自动回退原图，不把可恢复问题上抛成节点错误。
+              setFailedPreviewSrc(normalizedPreviewSrc)
+              return
+            }
+            onError?.(event)
+          }}
+        />
+      ) : null}
+    </>
+  )
+}
+
+export type DeferredNodeVideoProps = React.VideoHTMLAttributes<HTMLVideoElement> & {
+  src: string
+  priority?: boolean
+  placeholderClassName?: string
+}
+
+const VIDEO_POSTER_FRAME_TIME_SECONDS = 0.05
+
+/**
+ * `preload="metadata"` only guarantees dimensions/duration. Chromium may not
+ * decode a drawable frame until playback starts, leaving an otherwise healthy
+ * canvas video node blank. A tiny seek requests just the first media range,
+ * without turning every visible node into a full-video preload.
+ */
+function requestVideoPosterFrame(video: HTMLVideoElement): void {
+  if (video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) return
+  if (!Number.isFinite(video.duration) || video.duration <= 0) return
+  try {
+    video.currentTime = Math.min(VIDEO_POSTER_FRAME_TIME_SECONDS, video.duration / 2)
+  } catch {
+    /* Seeking can be temporarily unavailable for a malformed/streaming source. */
+  }
+}
+
+function releaseVideoElement(video: HTMLVideoElement | null): void {
+  if (!video) return
+  video.pause()
+  video.removeAttribute('src')
+  try {
+    video.load()
+  } catch {
+    /* Some test DOMs do not implement media loading. */
+  }
+}
+
+function CachedNodeVideoPoster({ src, credentials, className, style }: {
+  src: string; credentials: RequestCredentials; className?: string; style?: React.CSSProperties
+}) {
+  const ref = React.useRef<HTMLCanvasElement>(null)
+  React.useLayoutEffect(() => {
+    const handle = canvasImageBitmapCache.acquireCached(canvasVideoPosterKey(src), CANVAS_VIDEO_POSTER_WIDTH, credentials, true)
+    const canvas = ref.current
+    if (!handle || !canvas) { handle?.release(); return }
+    canvas.width = handle.bitmap.width
+    canvas.height = handle.bitmap.height
+    const context = canvas.getContext('2d')
+    if (context) { context.drawImage(handle.bitmap, 0, 0); canvas.dataset.posterPainted = 'true' }
+    return () => handle.release()
+  }, [src, credentials])
+  return <canvas ref={ref} data-node-video-poster="true" aria-hidden="true" className={className} style={{ ...style, position: 'absolute', inset: 0, pointerEvents: 'none' }} />
+}
+
+export const DeferredNodeVideo = React.forwardRef<HTMLVideoElement, DeferredNodeVideoProps>(function DeferredNodeVideo({
+  src,
+  priority = false,
+  placeholderClassName,
+  className,
+  onLoadedMetadata,
+  onLoadedData,
+  onError,
+  ...props
+}, forwardedRef): JSX.Element {
+  const media = useDeferredNodeMediaSrc({ src, kind: 'video', priority })
+  const credentials = props.crossOrigin === 'use-credentials' ? 'include' : 'same-origin'
+  const cachedPoster = canvasImageBitmapCache.hasCached(canvasVideoPosterKey(src), credentials)
+  const videoRef = React.useRef<HTMLVideoElement | null>(null)
+  const setVideoRef = React.useCallback((element: HTMLVideoElement | null) => {
+    if (videoRef.current && videoRef.current !== element) {
+      releaseVideoElement(videoRef.current)
+    }
+    videoRef.current = element
+    if (typeof forwardedRef === 'function') forwardedRef(element)
+    else if (forwardedRef) forwardedRef.current = element
+  }, [forwardedRef])
+
+  React.useEffect(() => {
+    return () => releaseVideoElement(videoRef.current)
+  }, [])
+
+  return (
+    <>
+      {media.loading && !cachedPoster ? <DeferredNodeMediaPlaceholder ref={media.placeholderRef} className={placeholderClassName} /> : null}
+      {media.loading && cachedPoster ? <div ref={media.placeholderRef} className="absolute inset-0 pointer-events-none"><CachedNodeVideoPoster src={src} credentials={credentials} className={className} style={props.style} /></div> : null}
+      {media.deferredSrc ? (
+        <video
+          {...props}
+          ref={setVideoRef}
+          src={media.deferredSrc}
+          className={cn(className, media.loading && 'opacity-0')}
+          onLoadedMetadata={(event) => {
+            requestVideoPosterFrame(event.currentTarget)
+            onLoadedMetadata?.(event)
+          }}
+          onLoadedData={(event) => {
+            // Do not remove the placeholder at `loadedmetadata`: at that point
+            // Chromium can know the size while still having no frame to draw.
+            media.markLoaded()
+            void rememberCanvasVideoPoster(src, event.currentTarget, credentials)
+            onLoadedData?.(event)
+          }}
+          onError={(event) => {
+            media.markFailed()
+            onError?.(event)
+          }}
+        />
+      ) : null}
+    </>
+  )
+})

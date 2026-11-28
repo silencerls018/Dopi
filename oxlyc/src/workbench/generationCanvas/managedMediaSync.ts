@@ -1,0 +1,93 @@
+import { getDesktopBridge } from '../../desktop/bridge'
+import { parseOxlycLocalAssetUrl } from '../../media/oxlycLocalAssetUrl'
+import { toast } from '../../ui/toast'
+import { useProjectCanvasStore } from '../project/projectCanvasStore'
+import { useGenerationCanvasStore } from './store/generationCanvasStore'
+import { readNodeVisualTag, type NodeVisualTag } from './nodes/nodeVisualTag'
+import type { GenerationCanvasNode } from './model/generationCanvasTypes'
+
+function nodeFileUrl(node: GenerationCanvasNode) {
+  return node.kind === 'text' && typeof node.meta?.markdownLinkUrl === 'string' ? node.meta.markdownLinkUrl : node.result?.url
+}
+
+/** Apply the actual filename (including any collision suffix) to every use of this file. */
+export function publishAssetName(projectId: string, url: string, title: string, tag?: NodeVisualTag | null) {
+  const project = useProjectCanvasStore.getState()
+  if (project.projectId !== projectId) return
+  const patch = (node: GenerationCanvasNode) => {
+    if (nodeFileUrl(node) !== url) return
+    const changeTag = tag !== undefined && readNodeVisualTag(node) !== tag
+    if (node.title === title && !changeTag) return
+    return { title, ...(changeTag ? { meta: { ...node.meta, visualTag: tag || undefined, visualTagSource: 'manual' } } : {}) }
+  }
+  const store = useGenerationCanvasStore.getState()
+  for (const node of store.nodes) {
+    const update = patch(node)
+    if (update) store.updateNode(node.id, update, { undo: false })
+  }
+  let changed = false
+  const canvases = project.canvases.map(canvas => {
+    if (canvas.id === project.activeCanvasId) return canvas
+    let dirty = false
+    const nodes = canvas.snapshot.nodes.map(node => {
+      const update = patch(node)
+      if (!update) return node
+      dirty = true
+      return { ...node, ...update }
+    })
+    if (!dirty) return canvas
+    changed = true
+    return { ...canvas, updatedAt: Date.now(), snapshot: { ...canvas.snapshot, nodes } }
+  })
+  const audioRename = Object.prototype.hasOwnProperty.call(project.audioAssetNames, url) && project.audioAssetNames[url] !== title
+  if (changed || audioRename) {
+    useProjectCanvasStore.setState({ canvases, ...(audioRename ? { audioAssetNames: { ...project.audioAssetNames, [url]: title } } : {}) })
+    store.commitPersistedChange()
+  }
+}
+
+export function initManagedMediaSync() {
+  const organize = getDesktopBridge()?.assets?.organize
+  if (!organize) return () => {}
+  let applying = false
+  const latest = new Map<string, object>()
+  return useGenerationCanvasStore.subscribe((state, prior) => {
+    const nodes = state.nodes
+    if (applying || nodes === prior.nodes || state.persistRevision === prior.persistRevision) return
+    const previous = prior.nodes
+    const project = useProjectCanvasStore.getState()
+    const before = new Map(previous.map(node => [node.id, node]))
+    for (const node of nodes) {
+      const old = before.get(node.id)
+      if (!old || old === node) continue
+      const url = nodeFileUrl(node)
+      if (!url) continue
+      const arrived = url !== nodeFileUrl(old)
+      const imported = arrived && ['asset-upload', 'workspace-file', 'asset-library', 'asset-browser-upload'].includes(String(node.meta?.source))
+      const renamed = node.title !== old.title
+      const nextTag = readNodeVisualTag(node)
+      const classified = nextTag !== readNodeVisualTag(old) && (node.meta?.visualTagSource === 'manual' || node.meta?.source === 'asset-browser-upload')
+      const localized = arrived && !node.meta?.classificationMirrorOf && ['image','video','audio'].includes(node.kind)
+        && node.meta?.source !== 'asset-library' && node.meta?.source !== 'workspace-file'
+      if (!renamed && !classified && !imported && !localized) continue
+      const file = parseOxlycLocalAssetUrl(url)
+      if (!file || file.projectId !== project.projectId) continue
+      if (arrived && !file.relativePath.startsWith('.oxlyc/media/')) continue
+      const tag = classified || node.meta?.visualTagSource === 'manual' || (imported && nextTag) ? nextTag : undefined
+      const request = {}
+      latest.set(url, request)
+      void organize({ ...file, title: node.title, tag }).then(result => {
+        if (!result || latest.get(url) !== request) return
+        applying = true
+        try { publishAssetName(file.projectId, url, result.title, tag) }
+        finally { applying = false }
+      }).catch(error => {
+        if (latest.get(url) !== request || useProjectCanvasStore.getState().projectId !== file.projectId) return
+        applying = true
+        try { if (!arrived) publishAssetName(file.projectId, url, old.title, classified ? readNodeVisualTag(old) : undefined) }
+        finally { applying = false }
+        toast(error instanceof Error ? error.message : String(error), 'error')
+      }).finally(() => { if (latest.get(url) === request) latest.delete(url) })
+    }
+  })
+}

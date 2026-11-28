@@ -1,0 +1,104 @@
+.depth-video-panel {
+  position: absolute;
+  left: calc(100% + 18px);
+  top: 0;
+  z-index: 12;
+  width: 280px;
+  padding: 16px;
+  border: 1px solid rgb(167 139 250 / 22%);
+  border-radius: 14px;
+  background: #242329;
+  color: #f4f1fa;
+  box-shadow: 0 12px 36px rgb(0 0 0 / 24%);
+  font-size: 12px;
+}
+.depth-video-panel__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.depth-video-panel__reset {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+  padding: 5px 6px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: #aaa6b5;
+  white-space: nowrap;
+}
+.depth-video-panel__reset:hover {
+  color: #f4f1fa;
+  background: rgb(255 255 255 / 6%);
+}
+.depth-video-panel__grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 12px 10px;
+  margin: 12px 0 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+.depth-video-panel__grid > label {
+  min-width: 0;
+  color: #aaa6b5;
+  font-size: 11px;
+}
+.depth-video-panel__field {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  height: 34px;
+  margin-top: 6px;
+  padding: 0 8px;
+  border: 1px solid rgb(255 255 255 / 12%);
+  border-radius: 7px;
+  background: #1b1a20;
+  color: #eeeaf5;
+  font: inherit;
+  font-size: 12px;
+  color-scheme: dark;
+}
+.depth-video-panel__field:focus-visible,
+.depth-video-panel button:focus-visible {
+  outline: 2px solid #a78bfa;
+  outline-offset: 2px;
+}
+.depth-video-panel__wide,
+.depth-video-panel__audio {
+  grid-column: 1 / -1;
+}
+.depth-video-panel__audio {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 2px 0;
+}
+.depth-video-panel__audio input {
+  accent-color: #a78bfa;
+  margin: 0;
+}
+.depth-video-panel__submit {
+  width: 100%;
+  min-height: 36px;
+  margin-top: 16px;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 8px;
+  background: #8b5cf6;
+  color: white;
+  font-size: 12px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.depth-video-panel__submit:hover {
+  background: #7c3aed;
+}
+.depth-video-panel :disabled {
+  opacity: 0.5;
+  cursor: default;
+}

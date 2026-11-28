@@ -1,0 +1,80 @@
+.canvas-end-time {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  overflow: hidden;
+  contain: strict;
+  background: radial-gradient(ellipse at 60% 50%, #241c22, #080a10 65%);
+}
+
+.canvas-end-time > canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.canvas-end-time[data-end-time-status='unavailable'] > canvas { visibility: hidden; }
+
+.canvas-end-time__unavailable {
+  position: absolute;
+  inset: 70px 24px auto auto;
+  max-width: calc(100% - 48px);
+  color: #b8b3ad;
+  font-size: 12px;
+}
+
+/* Siblings of the background: the node canvas creates its own transform context. */
+.canvas-end-time__camera-surface {
+  position: absolute;
+  inset: 0;
+  z-index: 40;
+  cursor: grab;
+  touch-action: none;
+  outline: none;
+  box-shadow: inset 0 0 0 1px rgb(226 172 116 / 30%);
+}
+
+.canvas-end-time__camera-surface:active { cursor: grabbing; }
+.canvas-end-time__camera-surface:focus-visible { box-shadow: inset 0 0 0 2px rgb(226 172 116 / 60%); }
+
+.canvas-end-time__camera-toolbar {
+  position: absolute;
+  right: 24px;
+  top: 72px;
+  z-index: 41;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+  max-width: calc(100% - 48px);
+  padding: 5px;
+  border: 1px solid rgb(209 173 138 / 22%);
+  border-radius: 12px;
+  background: rgb(17 18 24 / 90%);
+  color: #d9cec1;
+  font-size: 12px;
+  box-shadow: 0 6px 24px rgb(0 0 0 / 16%);
+}
+
+.canvas-end-time__camera-toolbar > span { padding: 0 7px; }
+.canvas-end-time__camera-toolbar > button {
+  padding: 7px 10px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  color: inherit;
+  background: transparent;
+  font: inherit;
+  cursor: pointer;
+}
+.canvas-end-time__camera-toolbar > button:hover { background: rgb(226 172 116 / 12%); }
+.canvas-end-time__camera-toolbar > button:focus-visible { outline: 2px solid #dfbc8f; outline-offset: 1px; }
+.canvas-end-time__camera-toolbar > button:last-child { color: #191614; background: #dfbc8f; }
+.workbench-generation[data-media-preview-open='true'] .canvas-end-time__camera-toolbar { visibility: hidden; }
+
+@media (max-width: 720px) {
+  .canvas-end-time__camera-toolbar { right: 12px; max-width: calc(100% - 24px); }
+  .canvas-end-time__camera-toolbar > span { flex-basis: 100%; text-align: right; }
+}

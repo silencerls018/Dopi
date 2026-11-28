@@ -1,0 +1,97 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { createHash, randomUUID } from 'node:crypto';
+import { parseDocument } from 'yaml';
+
+const SKILLS: Record<string, string> = {
+  'film-director': 'film-directing', gaffer: 'acting-direction',
+  cinematographer: 'cinematography', 'production-designer': 'production-design',
+};
+export const CREW_SAFETY_MARKER = '.oxlyc-crew-workflow-safety-v3.json';
+type Row = { profile: string; path: string; action: 'replace' | 'retire'; previousSha256: string[] };
+const hash = (value: string) => createHash('sha256').update(value.replace(/\r\n/g, '\n')).digest('hex');
+
+function checked(root: string, relative: string): string {
+  root = path.resolve(root);
+  const file = path.resolve(root, relative), rel = path.relative(root, file);
+  if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) throw new Error('Crew repair path outside profile');
+  for (let part = file; ; part = path.dirname(part)) {
+    if (fs.existsSync(part) && fs.lstatSync(part).isSymbolicLink()) throw new Error('Crew repair cannot follow symbolic links');
+    if (part === root) break;
+  }
+  return file;
+}
+
+/** Native Hermes settings; keep model, credentials, tools and other profile choices intact. */
+export function crewWorkflowSafetyConfig(text: string): string {
+  const doc = parseDocument(text);
+  if (doc.errors.length || !doc.contents || !doc.toJS() || Array.isArray(doc.toJS()) || typeof doc.toJS() !== 'object') {
+    throw new Error('Invalid crew profile configuration');
+  }
+  doc.setIn(['auxiliary', 'background_review', 'enabled'], false);
+  doc.setIn(['skills', 'write_approval'], true);
+  let disabled = doc.toJS().agent?.disabled_toolsets ?? [];
+  // Native Hermes accepts a scalar name or a quoted JSON/Python list as well.
+  if (typeof disabled === 'string') {
+    const parsed = disabled.trim().startsWith('[') ? parseDocument(disabled).toJS() : undefined;
+    disabled = Array.isArray(parsed) ? parsed : [disabled];
+  }
+  if (!Array.isArray(disabled) || disabled.some(value => typeof value !== 'string')) throw new Error('Invalid disabled toolsets configuration');
+  doc.setIn(['agent', 'disabled_toolsets'], [...new Set([...disabled, 'code_execution'])]);
+  // Native plugin host avoids loading project hooks in the concurrent model/MCP interpreter.
+  doc.setIn(['plugins', 'isolation'], 'host');
+  return doc.toString();
+}
+
+/** One-time, hash-audited repair. Unknown edits are preserved and recorded, never reset. */
+export function migrateCrewWorkflowSafety(sourceProfiles: string | undefined, profile: string, home: string): void {
+  const skill = SKILLS[profile];
+  if (!skill) return;
+  const marker = checked(home, CREW_SAFETY_MARKER);
+  if (fs.existsSync(marker)) return;
+  const config = checked(home, 'config.yaml');
+  if (!fs.existsSync(config)) return;
+  const manifest = sourceProfiles && path.join(sourceProfiles, '..', 'crew-workflow-safety-migration.json');
+  const rows: Row[] = manifest && fs.existsSync(manifest) ? JSON.parse(fs.readFileSync(manifest, 'utf8')) : [];
+  if (!Array.isArray(rows)) throw new Error('Invalid crew repair manifest');
+  const changes: Array<{ relative: string; file: string; before: string; after?: string }> = [];
+  const preserved: string[] = [];
+  for (const row of rows.filter(row => row.profile === profile)) {
+    if (!['replace', 'retire'].includes(row.action) || !Array.isArray(row.previousSha256)
+      || row.previousSha256.some(value => !/^[a-f0-9]{64}$/.test(value))
+      || !new RegExp(`^skills/${skill}/(?:SKILL\\.md|references/[a-z0-9-]+\\.md|scripts/[a-zA-Z0-9_.-]+)$`).test(row.path)) {
+      throw new Error('Invalid crew repair entry');
+    }
+    const file = checked(home, row.path);
+    if (!fs.existsSync(file)) continue; // Project profiles use external_dirs, not duplicate skills.
+    const before = fs.readFileSync(file, 'utf8');
+    const after = row.action === 'replace' ? fs.readFileSync(checked(path.join(sourceProfiles!, profile), row.path), 'utf8') : undefined;
+    if (after !== undefined && hash(before) === hash(after)) continue;
+    if (!row.previousSha256.includes(hash(before))) { preserved.push(row.path); continue; }
+    changes.push({ relative: row.path, file, before, after });
+  }
+  const before = fs.readFileSync(config, 'utf8'), after = crewWorkflowSafetyConfig(before);
+  if (after !== before) changes.push({ relative: 'config.yaml', file: config, before, after });
+  const backup = checked(home, `backups/crew-workflow-safety/${randomUUID()}`);
+  for (const change of changes) {
+    const target = checked(backup, change.relative);
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    fs.writeFileSync(target, change.before, 'utf8');
+  }
+  const applied: typeof changes = [];
+  try {
+    for (const change of changes) {
+      if (change.after === undefined) fs.unlinkSync(change.file);
+      else {
+        const temporary = `${change.file}.${randomUUID()}.tmp`;
+        try { fs.writeFileSync(temporary, change.after, 'utf8'); fs.renameSync(temporary, change.file); }
+        finally { fs.rmSync(temporary, { force: true }); }
+      }
+      applied.push(change);
+    }
+    fs.writeFileSync(marker, JSON.stringify({ updated: changes.map(row => row.relative), preserved, backup: changes.length ? backup : null }), 'utf8');
+  } catch (error) {
+    for (const change of applied.reverse()) fs.writeFileSync(change.file, change.before, 'utf8');
+    throw error;
+  }
+}

@@ -1,0 +1,29 @@
+.generate-action-icon { display: block; flex: none; pointer-events: auto; }
+.generate-action-icon__flame { opacity: .5; transform-origin: 12px 19px; }
+.generate-action-icon[data-animated='true'] .generate-action-icon__rocket {
+  animation: generate-rocket-idle var(--generate-cycle) ease-in-out infinite;
+}
+.generate-action-icon[data-animated='true'] .generate-action-icon__flame {
+  animation: generate-rocket-flame var(--generate-fast-cycle) steps(3, end) infinite;
+}
+.generate-action-icon[data-animated='true'] .generate-action-icon__chevron {
+  animation: generate-chevron-up var(--generate-cycle) steps(24, end) infinite;
+}
+.generate-action-icon[data-hovered='true'][data-animated='true'] .generate-action-icon__rocket {
+  animation-name: generate-rocket-launch;
+  animation-duration: var(--generate-fast-cycle);
+}
+.generate-action-icon[data-hovered='true'][data-animated='true'] .generate-action-icon__chevron {
+  animation-duration: var(--generate-fast-cycle);
+}
+.generate-action-icon[data-hovered='true'] { color: var(--oxlyc-accent); }
+.generate-action-icon[data-hovered='true'] .generate-action-icon__flame { fill: var(--oxlyc-warning); }
+.generate-action-button { transition: none; }
+.generate-action-button:hover:enabled { background: var(--oxlyc-ink); color: var(--oxlyc-accent); }
+@keyframes generate-rocket-idle { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-.65px); } }
+@keyframes generate-rocket-launch { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-1.8px); } }
+@keyframes generate-rocket-flame { 0%, 100% { opacity: .4; transform: scaleY(.65); } 50% { opacity: 1; transform: scaleY(1); } }
+@keyframes generate-chevron-up { from { transform: translateY(0); } to { transform: translateY(-24px); } }
+@media (prefers-reduced-motion: reduce) {
+  .generate-action-icon :is(g, path) { animation: none !important; }
+}

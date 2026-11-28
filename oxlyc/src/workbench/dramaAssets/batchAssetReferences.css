@@ -1,0 +1,191 @@
+.batch-characters, .batch-character-switch {
+  display: grid;
+  min-width: 0;
+  gap: 8px;
+}
+.batch-character-switch {
+  color: var(--oxlyc-ink-80);
+  font-size: 13px;
+}
+.batch-character-switch select { min-width: 0; width: 100%; }
+.batch-reference-card {
+  --batch-photo-width: 104px;
+  min-width: 0;
+  color: var(--oxlyc-ink);
+  background: var(--oxlyc-paper);
+  border: 1px solid var(--oxlyc-line);
+  border-radius: 12px;
+  overflow: hidden;
+}
+.batch-reference-heading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 42px;
+  padding: 9px 13px;
+  border-bottom: 1px solid var(--oxlyc-line-soft);
+  background: var(--oxlyc-bg);
+}
+.batch-reference-heading svg { flex: none; color: var(--oxlyc-ink-60); }
+.drama-sheet .batch-reference-heading h3 { margin: 0; font-weight: 650; font-size: 14px; }
+.batch-reference-body {
+  display: grid;
+  align-content: start;
+  gap: 10px;
+  padding: 12px;
+}
+.batch-reference-label, .batch-reference-field-heading label { font-size: 13px; font-weight: 600; }
+.batch-reference-inputs { display: grid; gap: 8px; }
+.batch-reference-summary { display: grid; gap: 6px; min-width: 0; }
+.batch-reference-summary .batch-reference-input small { color: var(--oxlyc-ink-60); }
+.batch-reference-related { display: grid; gap: 5px; }
+.batch-reference-related > div { display: flex; flex-wrap: wrap; gap: 6px; }
+.drama-workspace .batch-reference-related button {
+  display: inline-flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%;
+  border-radius: 6px; padding: 3px 7px 3px 3px; font-size: 12px;
+}
+.batch-reference-related img { width: 32px; height: 39px; border-radius: 3px; object-fit: contain; background: var(--oxlyc-bg); }
+.batch-reference-related span { max-width: 10em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.batch-reference-input {
+  display: flex;
+  align-items: center;
+  gap: 13px;
+  min-width: 0;
+}
+.batch-reference-card .batch-reference-input { padding: 0; }
+.batch-reference-summary .batch-reference-input { padding: 7px; border-radius: 8px; background: var(--oxlyc-bg); }
+.batch-reference-empty-icon {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 36px; height: 36px;
+  color: var(--oxlyc-ink-60);
+  background: var(--oxlyc-ink-05);
+  border-radius: 7px;
+}
+.drama-workspace .batch-reference-input .drama-preview-picture, .drama-workspace .batch-reference-input .batch-reference-add {
+  flex: none;
+  width: min(var(--batch-photo-width, 80px), 30%);
+  height: auto;
+  aspect-ratio: 4 / 5;
+  border-radius: 9px;
+  padding: 0;
+}
+.drama-workspace .batch-reference-input .drama-preview-picture {
+  overflow: hidden;
+  border: 1px solid var(--oxlyc-line-soft);
+  background: var(--oxlyc-bg);
+}
+.drama-workspace .batch-reference-input .batch-reference-add {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  border: 1px dashed color-mix(in srgb, var(--oxlyc-accent) 42%, var(--oxlyc-line));
+  color: var(--oxlyc-ink-80);
+  background: color-mix(in srgb, var(--oxlyc-accent-soft) 45%, var(--oxlyc-paper));
+  font-size: 12px;
+  font-weight: 550;
+}
+.drama-workspace .batch-reference-input .batch-reference-add:hover {
+  border-color: var(--oxlyc-accent);
+  background: var(--oxlyc-accent-soft);
+}
+.batch-reference-add svg { color: var(--oxlyc-accent); }
+.drama-workspace .batch-reference-input .drama-preview-picture img {
+  width: 100%; height: 100%; border-radius: inherit; object-fit: contain;
+}
+.batch-reference-input > div { display: grid; gap: 4px; min-width: 0; }
+.batch-reference-body strong { font-size: 13px; font-weight: 550; }
+.batch-reference-body small { font-size: 12px; color: var(--oxlyc-ink-60); line-height: 1.5; }
+.batch-reference-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 5px; margin-top: 4px; }
+.drama-workspace .batch-reference-actions button {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-height: 33px;
+  padding: 5px 9px;
+  border: 1px solid var(--oxlyc-line);
+  border-radius: 7px;
+  background: var(--oxlyc-paper);
+  font-size: 12px;
+  font-weight: 550;
+  cursor: pointer;
+}
+.drama-workspace .batch-reference-actions button:hover { background: var(--oxlyc-bg); }
+.drama-workspace .batch-reference-actions .batch-reference-reset { border-color: transparent; color: var(--oxlyc-ink-60); font-weight: 400; }
+.batch-reference-picker {
+  display: grid;
+  gap: 8px;
+  padding: 8px;
+  border-radius: 8px;
+  background: var(--oxlyc-bg);
+}
+.batch-reference-picker > input { width: 100%; min-width: 0; }
+.batch-reference-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(96px, 100%), 1fr));
+  gap: 6px;
+  max-height: 230px;
+  padding: 2px;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.drama-workspace .batch-reference-grid button {
+  display: grid;
+  align-content: start;
+  gap: 3px;
+  padding: 4px;
+  text-align: start;
+  font-size: 12px;
+}
+.batch-reference-grid img { width: 100%; height: 65px; border-radius: 3px; object-fit: contain; background: var(--oxlyc-bg); }
+.batch-reference-grid span { padding: 1px 3px; overflow-wrap: anywhere; }
+.drama-sheet .batch-reference-picker > p { margin: 0; padding: 4px; font-size: 12px; }
+.batch-reference-outfit { display: grid; gap: 5px; padding-top: 4px; }
+.batch-reference-field-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.batch-reference-field-heading small { margin-inline-start: 3px; font-weight: 400; }
+.drama-workspace .batch-reference-outfit textarea {
+  display: block;
+  width: 100%;
+  min-height: 52px;
+  max-height: 180px;
+  padding: 7px 9px;
+  resize: vertical;
+  line-height: 1.45;
+  font-size: 13px;
+}
+.batch-reference-error { color: var(--oxlyc-danger); }
+.outfit-reference-field { display: grid; gap: 8px; min-width: 0; border-top: 1px solid var(--oxlyc-line); padding-top: 12px; }
+.outfit-reference-field > .batch-reference-label { display: flex; align-items: center; gap: 6px; }
+.outfit-reference-field > .batch-reference-label svg { color: var(--oxlyc-ink-60); }
+.outfit-reference-field > .batch-reference-label small { font-weight: 400; color: var(--oxlyc-ink-60); }
+.outfit-reference-row { display: flex; align-items: center; min-width: 0; gap: 12px; }
+.outfit-reference-row > div { display: grid; min-width: 0; gap: 2px; }
+.outfit-reference-row strong { overflow-wrap: anywhere; }
+.drama-workspace .outfit-reference-row .drama-preview-picture {
+  flex: none; width: min(var(--batch-photo-width, 80px), 30%); aspect-ratio: 4 / 5; overflow: hidden;
+  height: auto; border: 1px solid var(--oxlyc-line-soft); border-radius: 9px; background: var(--oxlyc-bg); padding: 0;
+}
+.drama-workspace .outfit-reference-row .drama-preview-picture img { width: 100%; height: 100%; object-fit: contain; }
+.outfit-reference-field > [role="alert"] { color: var(--oxlyc-danger); font-size: 12px; }
+.outfit-image-picker .batch-reference-grid button[aria-selected=true] {
+  background: var(--oxlyc-accent-soft); border-color: var(--oxlyc-accent);
+}
+.outfit-image-picker .batch-reference-grid button small { padding: 0 3px; }
+.outfit-reference-summary {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, max(180px, 45%)), 1fr));
+  gap: 8px;
+}
+.outfit-reference-summary > div { display: grid; align-content: start; min-width: 0; gap: 6px; }
+.outfit-reference-summary .outfit-reference-row, .outfit-reference-summary .batch-reference-input {
+  min-width: 0; padding: 7px; gap: 8px; background: var(--oxlyc-bg); border-radius: 8px;
+}
+.outfit-reference-summary strong { overflow-wrap: anywhere; font-size: 13px; }
+@container drama-batch (max-width: 520px) {
+  .batch-reference-card { --batch-photo-width: 88px; }
+  .batch-reference-input { gap: 9px; }
+}

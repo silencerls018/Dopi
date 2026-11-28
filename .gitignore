@@ -1,0 +1,20 @@
+# pnpm content-addressable store (build artifact, large)
+.pnpm-store/
+node_modules/
+oxlyc/resources/prompt-library/sync-target.json
+
+# 本地运行时目录：Hermes venv / hermes-home / 用户启动设置等
+# 不入库、更新时不覆盖，保证用户自定义设置跨更新保留
+.runtime/
+/dependencies/
+
+# 本地修改备份与临时检查文件
+/.tmp/
+
+# Electron runtime diagnostics are local data, not source changes.
+/debug.log
+
+# oxlyc 本机项目输出与任务交接缓存（不上传仓库）
+.oxlyc/
+canvashandoff_*.json
+Hermes/$tmp

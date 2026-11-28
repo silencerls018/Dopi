@@ -1,0 +1,298 @@
+import React from 'react'
+import { DramaAssetGallery } from './DramaAssetGallery'
+import { addDramaCandidate, cleanDramaErrorText, dramaGenerationErrorText, recoverDramaGeneration, selectDramaImage, setProvisionalDramaImage, type DramaGenerationRecord } from './generation'
+import { dramaReservedAssetNames, dramaTurnaroundBase, namedDramaImages } from '../../../electron/shared/drama/imageVersions'
+import { useActiveDramaGenerationAssets, type LibraryDocument, type LibrarySession } from './librarySession'
+import { dramaAssetPromptVersions, type DramaAsset } from './model'
+import { inspectDramaPromptText } from '../../../electron/shared/drama/promptLanguage'
+import { AssetPromptLanguages } from './AssetPromptLanguages'
+import type { SceneVariantGroup } from './sceneVariants'
+import { wardrobeEditPrompt } from '../../../electron/shared/drama/wardrobeEdit'
+import { bindDramaImage, importDramaImage, type DramaImageRef } from './persistence'
+import { characterContinuity } from './characterContinuity'
+import { DramaPreviewImage } from './DramaPreviewImage'
+import { DramaImageChoice } from './DramaImageChoice'
+import { DramaWritingPreview } from './DramaWritingPreview'
+import { CharacterLookbook } from './CharacterLookbook'
+import type { CharacterGroup } from './characterLooks'
+import { dramaWritingSource, type VersionPrompt } from './generationWriting'
+import { sourceWritingProfile } from './promptRewrite'
+import './AssetInspector.css'
+
+type Props = { session: LibrarySession; doc: LibraryDocument; asset: DramaAsset; onLook: (id: string) => void; onScene: (id: string) => void; onGenerate: (id: string, text?: VersionPrompt) => void; onTurnaround: (id: string, source: DramaImageRef, text?: VersionPrompt) => void; close: () => void }
+const kinds = { character: '人物', scene: '场景', prop: '道具' }
+const states = { idle: '待制作', running: '生成中', ready: '已定稿', failed: '生成失败', recoverable: '待找回', review: '待选图' }
+type Editable = 'name' | 'prompt'
+type Draft = Partial<Record<Editable, { base: string; value: string }>>
+
+function requireLiveAsset(doc: LibraryDocument | null, id: string) {
+  const live = doc?.library.assets.find(a => a.id === id && !a.archived)
+  if (!doc || !live) throw new Error('该资产已归档或移除，请重新打开。')
+  return { doc, live }
+}
+
+export function AssetInspector(props: Props & { characterGroup?: CharacterGroup; sceneGroup?: SceneVariantGroup }) {
+  const [drafts, setDrafts] = React.useState<Record<string, Draft>>({})
+  const key = props.session.projectId + '/' + props.asset.id
+  const setDraft = (change: React.SetStateAction<Draft>) => setDrafts(all => {
+    const next = { ...all }
+    const draft = typeof change === 'function' ? change(all[key] ?? {}) : change
+    if (Object.keys(draft).length) next[key] = draft
+    else delete next[key]
+    return next
+  })
+  const { asset, characterGroup, sceneGroup, doc, onLook, onScene, close } = props
+  const character = asset.category === 'character'
+  const layout = React.useRef<HTMLDivElement>(null)
+  const showDetail = (id: string) => {
+    onLook(id)
+    if (layout.current && layout.current.clientWidth <= 760) requestAnimationFrame(() => {
+      const container = layout.current
+      const detail = container?.querySelector<HTMLElement>('.inspector-detail')
+      if (container && detail) {
+        container.scrollTop += detail.getBoundingClientRect().top - container.getBoundingClientRect().top
+        detail.querySelector<HTMLElement>('.inspector-back-to-looks')?.focus({ preventScroll: true })
+      }
+    })
+  }
+  const sceneIds = [...new Set(asset.usages.map(usage => usage.sceneId))]
+  const currentVersion = sceneGroup?.versions.find(version => version.asset.id === asset.id)
+  const variantLabel = currentVersion?.label || asset.variant
+  return <aside className={'drama-inspector drama-sheet' + (character ? ' has-lookbook' : '')} aria-label="资产详情">
+    <header className="inspector-top"><div>
+      <span className="inspector-kind">{kinds[asset.category]}{!character && variantLabel && ' · ' + variantLabel}</span>
+      <h2>{character ? characterGroup?.name || asset.subject || asset.name : sceneGroup?.name || asset.name}</h2>
+      {!character && sceneIds.length > 0 && <div className="inspector-scene-links" aria-label="出现场次">
+        <small>场次</small>{sceneIds.slice(0, 4).map(id =>
+          <button key={id} type="button" title={'查看场次 ' + id} onClick={() => onScene(id)}>{id}</button>)}
+        {sceneIds.length > 4 && <small>共 {sceneIds.length} 场</small>}
+      </div>}
+    </div><button type="button" aria-label="关闭资产详情" onClick={close}>关闭</button></header>
+    <div className="inspector-layout" ref={layout}>
+      {character && <div className="inspector-lookbook"><CharacterLookbook group={characterGroup} doc={doc} asset={asset} onLook={showDetail} onScene={onScene} /></div>}
+      {sceneGroup && <section className="inspector-scene-versions" aria-label="同地点版本对照">
+        <h3>同地点版本对照 <small>{sceneGroup.versions.length} 版</small></h3>
+        <ul>{sceneGroup.versions.map(({ asset: version, label, sceneIds: uses, evidence }) => (
+          <li key={version.id} data-current={version.id === asset.id || undefined}>
+            <button type="button" aria-pressed={version.id === asset.id} onClick={() => onLook(version.id)}>
+              <strong>{label}</strong>
+              <span>{uses.length ? '场次 ' + uses.join('、') : '仅作参考'}</span>
+            </button>
+            {evidence.map(({ kind, text }) => <p key={text}><small>{kind}</small><span>{text}</span></p>)}
+          </li>
+        ))}</ul>
+      </section>}
+      <Inspector key={key} {...props} draft={drafts[key] ?? {}} setDraft={setDraft} />
+    </div>
+  </aside>
+}
+
+function Inspector({ session, doc, asset, onScene, onGenerate, onTurnaround, draft, setDraft }: Props & {
+  draft: Draft; setDraft: React.Dispatch<React.SetStateAction<Draft>>
+}) {
+  const [picker, setPicker] = React.useState<{ trigger: HTMLButtonElement; reference?: string } | null>(null)
+  const [error, setError] = React.useState('')
+  const [busy, setBusy] = React.useState(false)
+  const [editingPrompt, setEditingPrompt] = React.useState(Boolean(draft.prompt))
+  const locked = React.useRef(false)
+  const run = async (action: () => Promise<void>) => {
+    if (locked.current) return
+    locked.current = true
+    setBusy(true); setError('')
+    try { await action() } catch (ex) { setError(cleanDramaErrorText(ex instanceof Error ? ex.message : String(ex))) }
+    finally { locked.current = false; setBusy(false) }
+  }
+  const record = doc.generation[asset.id]
+  const selected = record?.selected
+  const wardrobe = wardrobeEditPrompt(asset)
+  const dirty = Object.keys(draft).length > 0
+  const setField = (field: Editable, value: string) => setDraft(previous => {
+    const next = { ...previous }
+    const displayed = field === 'prompt' ? wardrobe ?? asset.prompt : asset.name
+    if (value === displayed) delete next[field]
+    else next[field] = { base: previous[field]?.base ?? displayed, value }
+    return next
+  })
+  const save = () => run(async () => {
+    await session.update(latest => {
+      const { doc: current, live } = requireLiveAsset(latest, asset.id)
+      const patch: Partial<Pick<DramaAsset, Editable>> = {}
+      for (const field of ['name', 'prompt'] as const) {
+        const change = draft[field]
+        if (!change) continue
+        const value = change.value.trim()
+        if (!value) throw new Error(field === 'name' ? '请填写资产名称' : '请填写生成提示词')
+        const currentValue = field === 'prompt' ? wardrobeEditPrompt(live) ?? live.prompt : live.name
+        if (change.base !== currentValue && currentValue !== value) throw new Error('此字段已有新版本。放弃当前草稿可载入已保存的版本。')
+        patch[field] = value
+      }
+      const renamed = patch.name && patch.name !== live.name
+        ? { referenceAliases: [...new Set([...(live.referenceAliases || []), live.name])].filter(n => n !== patch.name) } : {}
+      const updated = { ...live, ...patch, ...renamed }
+      if (patch.prompt && live.category === 'character' && live.dependencies.length === 1) {
+        updated.dependencies = live.dependencies.map(dep => ({ ...dep, editPrompt: patch.prompt! }))
+      }
+      return { ...current, library: { ...current.library, assets: current.library.assets.map(a => a.id === live.id ? updated : a) } }
+    })
+    setDraft({})
+    setEditingPrompt(false)
+  })
+  const updateRecord = (change: (current: DramaGenerationRecord, live: DramaAsset) => DramaGenerationRecord) =>
+    session.update(latest => {
+      const { doc: current, live } = requireLiveAsset(latest, asset.id)
+      const old = current.generation[asset.id] ?? { status: 'idle', history: [] }
+      return { ...current, generation: { ...current.generation, [asset.id]: change(old, live) } }
+    })
+  const addImage = (source: File | { name: string; url: string }) => run(async () => {
+    const ref = 'url' in source ? await bindDramaImage(session.projectId, source.url, source.name) : await importDramaImage(session.projectId, source)
+    const external = picker?.reference
+    await updateRecord((old, live) => {
+      if (old.status === 'running' || old.status === 'recoverable') throw new Error('请先完成或找回当前生成任务')
+      if (external !== undefined) {
+        if (!live.dependencies.some(dep => !dep.sourceId && dep.sourceName === external)) throw new Error('资产参考要求已变更，请重选。')
+        return { ...old, externalReferences: { ...old.externalReferences, [external]: ref } }
+      }
+      const history = addDramaCandidate(old.history ?? [], ref)
+      return { ...old, history, status: old.status === 'idle' ? 'review' : old.status }
+    })
+    setPicker(null)
+  })
+  const select = (image: DramaImageRef) => run(async () => {
+    await updateRecord(old => {
+      if (old.selected?.mediaKey !== image.mediaKey && !old.history?.some(candidate => candidate.mediaKey === image.mediaKey)) throw new Error('该候选图已变更')
+      if (old.status === 'running' || old.status === 'recoverable') throw new Error('请先完成或找回当前生成任务')
+      return selectDramaImage(old, image)
+    })
+  })
+  const setProvisional = (image?: DramaImageRef) => run(() => updateRecord((old) => setProvisionalDramaImage(old, image)))
+  const recover = () => run(async () => {
+    const before = session.records()[asset.id]
+    try {
+      await recoverDramaGeneration({ projectId: session.projectId, assets: doc.library.assets, assetId: asset.id,
+        readRecords: session.records, onUpdate: session.record, bindImage: bindDramaImage })
+    } catch (cause) {
+      // A saved recovery error is already displayed beside the recovery button.
+      const after = session.records()[asset.id]
+      if (after === before || !after?.error) throw cause
+    }
+  })
+  const processing = useActiveDramaGenerationAssets(session.projectId)?.has(asset.id)
+  const activeTask = processing || record?.status === 'running' || record?.status === 'recoverable'
+  const canRecover = !processing && (record?.status === 'running' || record?.status === 'recoverable') && !!(record.query || record.pendingUrl)
+  const picked = selected?.url
+  const writing = sourceWritingProfile(doc.skillSource?.raw, asset)
+  const versions = namedDramaImages(asset.name, record, dramaReservedAssetNames(doc.library.assets))
+  // Keep assigned version names while bringing the latest alternatives next to the current image.
+  const galleryVersions = [...versions.filter(v => v.current), ...versions.filter(v => !v.current).reverse()]
+  const character = asset.category === 'character'
+  const continuity = React.useMemo(() => character ? characterContinuity(asset, doc.library.assets) : [], [asset, character, doc.library.assets])
+  const base = character ? dramaTurnaroundBase(record) : undefined
+  const selectedEdit = selected && record?.editedPrompts?.[selected.mediaKey]
+  const selectedPrompt = selectedEdit && selected ? { assetId: asset.id, mediaKey: selected.mediaKey, ...selectedEdit } : undefined
+  const selectedSheet = selected && record?.turnaroundSources?.[selected.mediaKey]
+  const generationState = canRecover ? record?.pendingUrl ? '本次待保存' : '本次待查询'
+    : record?.runTurnaroundSource && record.status === 'running' ? '正在生成三视图'
+    : processing ? '处理中' : record?.provisional && !activeTask && record.status !== 'failed' ? '已暂用' : states[record?.status ?? 'idle']
+  const fallbackPrompt = wardrobe ?? asset.prompt
+  const title = wardrobe !== undefined ? '换装指令' : character && asset.dependencies.length ? '造型变化指令' : '生成提示词'
+  return <div className="inspector-detail">
+    {character && <button type="button" className="inspector-back-to-looks" onClick={event => {
+      const layout = event.currentTarget.closest<HTMLElement>('.inspector-layout')
+      layout?.querySelector<HTMLElement>('.drama-look-select[aria-pressed="true"]')?.focus({ preventScroll: true })
+      layout?.scrollTo({ top: 0 })
+    }}>返回全剧造型</button>}
+    <section className="inspector-gallery" aria-label="图片与候选">
+      <div className="inspector-gallery-title"><h3>{character ? asset.variant || '当前造型' : '资产图片'}</h3>
+        <small className="inspector-image-status" data-status={record?.status ?? 'idle'}>{versions.length ? `已存 ${versions.length} 张 · ` : ''}{generationState}</small>
+      </div>
+      <div className="inspector-actions">
+        <button disabled={busy || activeTask || asset.archived} onClick={event => { setError(''); setPicker({ trigger: event.currentTarget }) }}>添加候选图</button>
+        <button className={!base && !canRecover ? 'primary' : undefined}
+          title={dirty ? '请先保存或放弃当前修改' : undefined}
+          disabled={busy || dirty || asset.archived || processing || canRecover} onClick={() => onGenerate(asset.id, selectedSheet ? undefined : selectedPrompt)}>
+          {processing ? '正在处理' : picked ? '再生成候选图' : record?.status === 'running' ? '继续原任务' : '生成图片'}
+        </button>
+        {canRecover && <button className="primary" disabled={busy} onClick={recover}>找回任务结果</button>}
+      </div>
+      {!processing && (record?.error || canRecover) && <p className="inspector-task-error" data-recoverable={canRecover} role="status">{dramaGenerationErrorText(record)}</p>}
+      {versions.length > 0 && <div className="inspector-history" role="region" aria-label="图片版本" tabIndex={-1}>
+        {galleryVersions.map(choice => <DramaImageChoice key={choice.image.mediaKey}
+          asset={asset} session={session} record={record}
+          choice={choice} pressed={choice.role === 'selected'} disabled={busy || !!activeTask || asset.archived}
+          choose={() => { if (choice.role !== 'selected') void select(choice.image) }} onProvisional={setProvisional}
+          action={choice.role === 'selected' ? '当前定稿' : '选为定稿'}
+          turnaround={{ open: source => onTurnaround(asset.id, source, selectedSheet ? selectedPrompt : undefined),
+            blockedReason: dirty ? '请先保存或放弃当前修改' : undefined }}
+          onUse={text => {
+            if (dirty) { setError('请先保存或放弃资产修改，再开始生成。'); return }
+            if (record?.turnaroundSources?.[choice.image.mediaKey]) {
+              if (base) onTurnaround(asset.id, base, text)
+              else setError('请先选定角色底图，再生成三视图。')
+            } else onGenerate(asset.id, text)
+          }} />)}
+      </div>}
+      {(activeTask || record?.status === 'failed') && record?.runWriting?.prompt && (
+        <DramaWritingPreview title="本次任务提示词" items={[{ id: asset.id, name: asset.name,
+          prompt: record.runWriting.prompt, negativePrompt: record.runWriting.negativePrompt,
+          source: record.runWriting.profile ? dramaWritingSource(record.runWriting) : '' }]} />
+      )}
+      {picker && <DramaAssetGallery projectId={session.projectId} assetName={asset.name} reference={picker.reference} trigger={picker.trigger}
+        used={new Set(picker.reference === undefined ? versions.map(choice => choice.image.url)
+          : [record?.externalReferences?.[picker.reference]?.url].filter((url): url is string => !!url))}
+        busy={busy} error={error} onClose={() => setPicker(null)}
+        onPick={item => { void addImage({ url: item.renderUrl, name: item.name }) }} onUpload={file => { void addImage(file) }} />}
+    </section>
+    {character && <section className="inspector-continuity" aria-label="角色状态">
+      <strong>状态</strong>
+      {continuity.length === 0 ? <span>无变化</span> : <ul>
+        {continuity.map(({ label, locations }) => <li key={label}>
+          <span>{label}</span>{locations.map(({ sceneId, fragment }) =>
+            <button type="button" key={JSON.stringify([sceneId, fragment])} onClick={() => onScene(sceneId)}>
+              {sceneId}{fragment && ' · ' + fragment}
+            </button>)}
+        </li>)}
+      </ul>}
+    </section>}
+    <section className="inspector-settings">
+      <div className="inspector-edit-row">
+        <label className="inspector-name-field">资产名称<input disabled={busy || asset.archived} value={draft.name?.value ?? asset.name} onChange={e => setField('name', e.target.value)} /></label>
+        <button type="button" aria-expanded={editingPrompt} onClick={() => setEditingPrompt(value => !value)}>{editingPrompt ? '收起用词' : '编辑用词'}</button>
+      </div>
+      <AssetPromptLanguages versions={draft.prompt ? inspectDramaPromptText(draft.prompt.value) : dramaAssetPromptVersions(asset)}
+        editing={editingPrompt} edit={() => setEditingPrompt(true)} />
+      {editingPrompt && <div className="inspector-prompt-editor">
+        <textarea aria-label={title} disabled={busy || asset.archived} rows={5} value={draft.prompt?.value ?? fallbackPrompt} onChange={e => setField('prompt', e.target.value)} />
+        {writing && <small title={writing.fingerprint}>
+          写词来源 · {writing.mode === 'builtin' ? '总表内置规范' : writing.source}{asset.prompt !== asset.sourcePrompt && ' · 已手动编辑'}
+        </small>}
+      </div>}
+      {dirty && <div className="inspector-actions"><button disabled={busy} onClick={save}>保存修改</button><button disabled={busy} onClick={() => { setDraft({}); setError('') }}>放弃草稿</button></div>}
+    </section>
+    {!!asset.dependencies.length && <details className="inspector-dependencies"><summary>制作参考 · {asset.dependencies.length}</summary>
+      {asset.dependencies.map(dep => {
+        const origin = dep.sourceId ? doc.library.assets.find(a => a.id === dep.sourceId) : undefined
+        const ref = dep.sourceId ? doc.generation[dep.sourceId]?.selected : record?.externalReferences?.[dep.sourceName]
+        return <div className="inspector-dependency" key={dep.sourceName}>
+          {ref && <DramaPreviewImage src={ref.url} label={(origin?.name || dep.sourceName) + ' · 参考图'}>
+            <img src={ref.url} alt={ref.name} loading="lazy" />
+          </DramaPreviewImage>}
+          <div><strong>{origin?.name || dep.sourceName}</strong><small>{ref ? '参考图已就绪' : '等待参考图'}</small>
+            {!dep.sourceId && <button disabled={busy || activeTask || asset.archived} onClick={event => {
+              setError('')
+              setPicker({ trigger: event.currentTarget, reference: dep.sourceName })
+            }}>{ref ? '更换参考图' : '绑定参考图'}</button>}</div>
+          {wardrobe === undefined && dep.editPrompt && <p>{dep.editPrompt}</p>}
+        </div>
+      })}
+    </details>}
+    {!character && <details className="inspector-usages"><summary>出场与状态</summary>
+      {asset.usages.length === 0 && <p>{asset.scope || '仅作参考'}</p>}
+      {asset.usages.map((u, i) => <div className="inspector-usage" key={u.sceneId + '-' + i}>
+        <button onClick={() => onScene(u.sceneId)}>{u.sceneName && u.sceneName !== u.sceneId ? u.sceneId + ' · ' + u.sceneName : u.sceneId}</button>
+        <p>{[u.fragment, u.roleName, u.fit, u.state].filter(Boolean).join(' · ')}</p>
+      </div>)}
+      {asset.states.map((state, i) => <p key={i}>{state.label} · {state.scenes.join('、')}</p>)}
+    </details>}
+    {error && <p className="inspector-error" role="alert">{error}</p>}
+  </div>
+}

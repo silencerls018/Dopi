@@ -1,0 +1,8 @@
+.drama-workspace .drama-supplement { width: min(680px, 100%); display: grid; align-content: start; gap: 12px; overflow: auto; }
+.drama-prop-choice { margin: .6rem 0; padding: .6rem .8rem; border: 1px solid var(--oxlyc-line, #555); border-radius: .5rem; }
+.drama-prop-choice p { white-space: pre-wrap; }
+.drama-supplement > label, .drama-supplement-candidates { display: grid; gap: 6px; }
+.drama-supplement textarea { resize: vertical; }
+.drama-supplement > button, .drama-supplement-candidates > button { justify-self: start; }
+.drama-supplement-candidates > label { display: flex; gap: 8px; align-items: baseline; }
+.drama-supplement-candidates q { display: block; color: var(--oxlyc-ink-60); white-space: pre-wrap; }

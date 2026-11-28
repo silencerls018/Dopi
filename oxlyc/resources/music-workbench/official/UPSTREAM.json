@@ -1,0 +1,15 @@
+{
+  "project": "OpenMontage",
+  "repository": "https://github.com/calesthio/OpenMontage",
+  "revision": "08e2151fa02de28a5d6a312b3d575692bf147ad7",
+  "license": "AGPL-3.0",
+  "retrieved": "2026-09-14",
+  "usage": "Pinned upstream reference snapshot. skill-runtime.js loads music-related sections directly from the four cinematic role files. Python tools are retained as implementation/provenance references; desktop JavaScript implements their acquisition logic. Video editing and composition are outside this music workbench.",
+  "differences": [
+    "No silent fallback to unfiltered duration results or another provider.",
+    "Multiple complementary searches with duplicate removal and metadata-based candidate assessment.",
+    "User feedback starts a new search in the same provider and excludes rejected tracks.",
+    "Actual audio duration and level envelope are inspected locally; musical suitability still requires audition.",
+    "Mixkit and Incompetech remain additional user-selectable sources."
+  ]
+}

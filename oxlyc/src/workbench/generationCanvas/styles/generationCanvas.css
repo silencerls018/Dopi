@@ -1,0 +1,968 @@
+/* Empty media uses the same surfaces and dot language as the Studio workspace. */
+.generation-canvas-empty-surface { background: var(--oxlyc-studio-surface); }
+.generation-node-invitation {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  padding: 16px;
+  pointer-events: none;
+  font-family: var(--oxlyc-font-sans);
+  background: radial-gradient(ellipse at 50% 100%, color-mix(in srgb, var(--oxlyc-studio-accent) 8%, transparent), transparent 75%), var(--oxlyc-studio-surface);
+}
+.generation-node-invitation::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  opacity: 0.4;
+  background-image: radial-gradient(circle, var(--oxlyc-ink-20) 0.8px, transparent 1px);
+  background-size: 16px 16px;
+  mask-image: linear-gradient(transparent, black);
+}
+.generation-node-invitation__content {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  text-align: center;
+  text-wrap: balance;
+}
+.generation-node-invitation__mark { margin-bottom: 4px; color: var(--oxlyc-studio-accent); }
+
+/* Camera coordinates are consumed only by the stage background. Letting these
+   per-frame values inherit invalidates every node's styles during pan/zoom. */
+@property --generation-canvas-background-position-x {
+  syntax: '<length>';
+  inherits: false;
+  initial-value: 0px;
+}
+
+@property --generation-canvas-background-position-y {
+  syntax: '<length>';
+  inherits: false;
+  initial-value: 0px;
+}
+
+@property --generation-canvas-background-grid-size {
+  syntax: '<length>';
+  inherits: false;
+  initial-value: 24px;
+}
+
+:root {
+  /* 浅色画布色板：颜色名是语义，切深色主题时会在下方整套替换。 */
+  --generation-canvas-color-default: #f8f8f8;
+  --generation-canvas-color-warm-gray: #f0ede7;
+  --generation-canvas-color-cool-gray: #e9eef2;
+  --generation-canvas-color-paper-white: #f4f1e9;
+  --generation-canvas-color-mist-green: #edf2ec;
+  --generation-canvas-color-mist-blue: #eaf1f5;
+  --generation-canvas-color-light-purple: #f0edf6;
+  --generation-canvas-color-light-pink: #f5edef;
+  --generation-canvas-color-sand: #f2eada;
+  --generation-canvas-theme-pattern-color: rgb(71 82 76 / 0.16);
+}
+
+:root[data-theme='dark'],
+:root[data-mantine-color-scheme='dark'] {
+  /* 深色画布色板：对应参考图 4–6，同名颜色换成深色语义，不沿用浅色十六进制。 */
+  --generation-canvas-color-default: #090a09;
+  --generation-canvas-color-warm-gray: #211f1c;
+  --generation-canvas-color-cool-gray: #1c2226;
+  --generation-canvas-color-paper-white: #29251b;
+  --generation-canvas-color-mist-green: #1c261f;
+  --generation-canvas-color-mist-blue: #1c252a;
+  --generation-canvas-color-light-purple: #251f2d;
+  --generation-canvas-color-light-pink: #2b2024;
+  --generation-canvas-color-sand: #2b2417;
+  --generation-canvas-theme-pattern-color: rgb(139 151 144 / 0.16);
+}
+
+.generation-canvas-v2__stage {
+  position: absolute;
+  inset: 0;
+  /* clip 而非 hidden：hidden 仍是滚动容器，节点文本框 caret 的 scroll-into-view
+     会把 stage 滚走，所有 absolute 子层（星空/遮罩/变换层）随之整体上移露底。
+     clip 视觉裁切相同但不是滚动容器，scrollTop 恒为 0。 */
+  overflow: clip;
+  /* 空白左键拖=平移（grab→grabbing 是「拖我就能移动」的可见承诺）；Shift+左键拖=框选 */
+  cursor: var(--generation-canvas-cursor, default);
+  user-select: none;
+  background-color: var(--generation-canvas-background-color, var(--oxlyc-bg));
+  background-image: radial-gradient(circle, var(--generation-canvas-theme-pattern-color) 1px, transparent 1.2px);
+  background-position:
+    var(--generation-canvas-background-position-x, 0px)
+    var(--generation-canvas-background-position-y, 0px);
+  background-size:
+    var(--generation-canvas-background-grid-size, 24px)
+    var(--generation-canvas-background-grid-size, 24px);
+}
+
+.generation-canvas-v2__stage[data-canvas-background-style='grid'] {
+  background-image:
+    linear-gradient(to right, var(--generation-canvas-theme-pattern-color) 1px, transparent 1px),
+    linear-gradient(to bottom, var(--generation-canvas-theme-pattern-color) 1px, transparent 1px);
+  background-size:
+    var(--generation-canvas-background-grid-size, 24px)
+    var(--generation-canvas-background-grid-size, 24px);
+}
+
+.generation-canvas-v2__stage[data-canvas-background-style='solid'] {
+  background-image: none;
+}
+
+.generation-canvas-v2__stage[data-starfield='true'] {
+  background-color: #080d10;
+  background-image: none;
+}
+
+.generation-canvas-v2__stage[data-starfield='true'] > .creation-starfield {
+  z-index: 0;
+}
+
+.generation-canvas-v2__starfield-toggle[data-active='true'] {
+  background: color-mix(in srgb, #2dd4bf 16%, var(--oxlyc-paper)) !important;
+  color: color-mix(in srgb, #2dd4bf 78%, var(--oxlyc-ink)) !important;
+}
+
+.generation-canvas-v2__stage[data-space-pan] {
+  cursor: var(--generation-canvas-cursor-grab, grab);
+}
+
+/* Only an editor owns text selection. The prompt viewport also contains non-editable
+   space and reference controls that a drag can pass through. */
+.generation-canvas-v2-node__composer :is([contenteditable='true'], [contenteditable='plaintext-only'], textarea, input) {
+  user-select: text;
+}
+
+.generation-canvas-v2__stage[data-panning] {
+  cursor: var(--generation-canvas-cursor-grabbing, grabbing);
+}
+
+/* 普通节点表面沿用用户选择的画布光标；按钮、输入框、拖拽柄等仍保留各自的交互光标。 */
+.generation-canvas-v2__stage .generation-canvas-v2-node {
+  cursor: var(--generation-canvas-cursor, default);
+}
+
+/* 光标预设按完整套装工作：按钮、输入、拖动和缩放柄都跟随同一主题。 */
+.generation-canvas-v2__stage button:not(:disabled),
+.generation-canvas-v2__stage a[href],
+.generation-canvas-v2__stage [role='button']:not([aria-disabled='true']),
+.generation-canvas-v2__stage .cursor-pointer {
+  cursor: var(--generation-canvas-cursor-pointer, pointer) !important;
+}
+
+.generation-canvas-v2__stage input,
+.generation-canvas-v2__stage textarea,
+.generation-canvas-v2__stage [contenteditable='true'],
+.generation-canvas-v2__stage .ProseMirror,
+.generation-canvas-v2__stage .cursor-text {
+  cursor: var(--generation-canvas-cursor-text, text) !important;
+}
+
+.generation-canvas-v2__stage button:disabled,
+.generation-canvas-v2__stage [aria-disabled='true'],
+.generation-canvas-v2__stage .cursor-not-allowed {
+  cursor: var(--generation-canvas-cursor-not-allowed, not-allowed) !important;
+}
+
+.generation-canvas-v2__stage .cursor-grab { cursor: var(--generation-canvas-cursor-grab, grab) !important; }
+.generation-canvas-v2__stage .cursor-grabbing { cursor: var(--generation-canvas-cursor-grabbing, grabbing) !important; }
+.generation-canvas-v2__stage .cursor-move { cursor: var(--generation-canvas-cursor-move, move) !important; }
+.generation-canvas-v2__stage .cursor-crosshair { cursor: var(--generation-canvas-cursor-crosshair, crosshair) !important; }
+.generation-canvas-v2__stage .cursor-wait { cursor: var(--generation-canvas-cursor-wait, wait) !important; }
+.generation-canvas-v2__stage .cursor-ew-resize,
+.generation-canvas-v2__stage .cursor-col-resize { cursor: var(--generation-canvas-cursor-resize-horizontal, ew-resize) !important; }
+.generation-canvas-v2__stage .cursor-ns-resize,
+.generation-canvas-v2__stage .cursor-row-resize { cursor: var(--generation-canvas-cursor-resize-vertical, ns-resize) !important; }
+.generation-canvas-v2__stage .cursor-nwse-resize { cursor: var(--generation-canvas-cursor-resize-diagonal-a, nwse-resize) !important; }
+.generation-canvas-v2__stage .cursor-nesw-resize { cursor: var(--generation-canvas-cursor-resize-diagonal-b, nesw-resize) !important; }
+.generation-canvas-v2__stage .cursor-zoom-in { cursor: var(--generation-canvas-cursor-zoom-in, zoom-in) !important; }
+.generation-canvas-v2__stage .cursor-zoom-out { cursor: var(--generation-canvas-cursor-zoom-out, zoom-out) !important; }
+
+/* 媒体预览使用 40% 黑色透明遮罩时，浮动控件不能透过遮罩继续露出；打开期间统一隐藏，
+   关闭后由 NodeMediaPreviewDialog 清掉 data 属性，原布局与交互自动恢复。 */
+.workbench-generation[data-media-preview-open='true'] .generation-canvas-v2__navigation-stack,
+.workbench-generation[data-media-preview-open='true'] .generation-canvas-v2__background-controls,
+.workbench-generation[data-media-preview-open='true'] .generation-canvas-v2__selection-toolbar,
+.workbench-generation[data-media-preview-open='true'] .generation-canvas-v2-node__composer,
+.workbench-generation[data-media-preview-open='true'] .generation-canvas-v2-node [role='toolbar'],
+.workbench-generation[data-media-preview-open='true'] .workbench-generation__ai {
+  visibility: hidden;
+}
+
+.generation-canvas-v2__canvas {
+  position: absolute;
+  inset: 0;
+  transform-origin: 0 0;
+}
+
+.generation-canvas-v2__edges,
+.generation-canvas-v2__nodes {
+  position: absolute;
+  top: 0;
+  left: 0;
+  /* 不再钉死 4000x3000：节点/边均绝对定位且 overflow:visible，尺寸只需绑视口；
+     画布坐标无上限（节点位置不 clamp），靠出血绘制超出部分。 */
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+.generation-canvas-v2__selection-connection {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 30px;
+  height: 30px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--oxlyc-line);
+  border-radius: 50%;
+  background: var(--oxlyc-paper);
+  color: var(--oxlyc-ink);
+  cursor: crosshair;
+  pointer-events: auto;
+}
+.generation-canvas-v2__selection-connection:hover,
+.generation-canvas-v2__selection-connection:focus-visible {
+  border-color: var(--oxlyc-accent);
+  color: var(--oxlyc-accent);
+  outline: 2px solid var(--oxlyc-accent);
+  outline-offset: 2px;
+}
+
+.generation-canvas-v2__edges {
+  z-index: 2;
+  pointer-events: none;
+  overflow: visible;
+}
+
+/* Keep batched lines visible during camera movement; temporarily hide controls. */
+.generation-canvas-v2__stage[data-viewport-moving='true'] .generation-canvas-v2__edge-controls {
+  display: none;
+}
+
+/* 节点拖动预览不写 React/store：只保留与被拖节点相连的边，并由同一 rAF 直接更新 SVG 路径。
+   无关边、标签和选区覆盖层暂停，避免为了交互反馈让整层 React 重算。 */
+.generation-canvas-v2__stage[data-dragging='true'] .generation-canvas-v2__edge:not([data-drag-preview='true']),
+.generation-canvas-v2__stage[data-dragging='true'] .generation-canvas-v2__edge-preview,
+.generation-canvas-v2__stage[data-dragging='true'] .generation-canvas-v2__edge-controls,
+.generation-canvas-v2__stage[data-dragging='true'] .generation-canvas-v2__connection-highlights,
+.generation-canvas-v2__stage[data-dragging='true'] .generation-canvas-v2__selection-bounds,
+.generation-canvas-v2__stage[data-dragging='true'] .generation-canvas-v2__selection-toolbar {
+  visibility: hidden;
+}
+
+.generation-canvas-v2__selection-bounds {
+  box-sizing: border-box;
+  border: 1px solid color-mix(in oklch, var(--oxlyc-ink) 32%, transparent);
+  border-radius: 14px;
+  background: color-mix(in oklch, var(--oxlyc-paper) 5%, transparent);
+  box-shadow:
+    0 0 0 1px color-mix(in oklch, var(--oxlyc-paper) 22%, transparent) inset,
+    0 14px 34px color-mix(in oklch, var(--oxlyc-ink) 10%, transparent);
+}
+
+/* The shared selection frame already encloses these members; retain the group label and actions. */
+.generation-canvas-v2__group-box[data-selection-covered='true'][data-connectable='false'][data-collapsed='false'] {
+  border-color: transparent;
+  background: transparent;
+}
+
+.generation-canvas-v2__selection-bounds {
+  position: absolute;
+  left: 0;
+  top: 0;
+  z-index: 1;
+  pointer-events: auto;
+  cursor: var(--generation-canvas-cursor-move, move);
+}
+
+.generation-canvas-v2__nodes {
+  z-index: 3;
+  pointer-events: none;
+}
+
+.generation-canvas-v2-node {
+  position: absolute;
+  z-index: 2;
+  pointer-events: auto;
+  transition: opacity 180ms ease, filter 180ms ease;
+}
+
+/* 选中聚焦：只保留选中节点与其一跳关联节点，其余节点退到背景层。 */
+.generation-canvas-v2-node[data-selection-dimmed='true'] {
+  opacity: 0.24;
+  filter: saturate(0.55);
+}
+
+/* 悬停取景框：四角各由一短横、一短竖组成，不占命中区，也不改变节点尺寸。 */
+.generation-canvas-v2-node::after {
+  content: '';
+  position: absolute;
+  inset: -8px;
+  z-index: 30;
+  border-radius: 5px;
+  color: color-mix(in srgb, var(--oxlyc-ink) 68%, var(--oxlyc-accent));
+  background:
+    linear-gradient(currentColor, currentColor) left top / 13px 2px no-repeat,
+    linear-gradient(currentColor, currentColor) left top / 2px 13px no-repeat,
+    linear-gradient(currentColor, currentColor) right top / 13px 2px no-repeat,
+    linear-gradient(currentColor, currentColor) right top / 2px 13px no-repeat,
+    linear-gradient(currentColor, currentColor) left bottom / 13px 2px no-repeat,
+    linear-gradient(currentColor, currentColor) left bottom / 2px 13px no-repeat,
+    linear-gradient(currentColor, currentColor) right bottom / 13px 2px no-repeat,
+    linear-gradient(currentColor, currentColor) right bottom / 2px 13px no-repeat;
+  opacity: 0;
+  pointer-events: none;
+  transition:
+    inset 220ms cubic-bezier(0.2, 0.72, 0.25, 1),
+    opacity 210ms ease;
+  transition-delay: 60ms;
+}
+
+.generation-canvas-v2-node:hover::after,
+.generation-canvas-v2-node:focus-within::after {
+  inset: -10px;
+  opacity: 0.9;
+  transition-delay: 80ms;
+}
+
+/* 所有缩放级别都给选中节点及其一跳邻居加描边。屏幕粗细恒定，只旋转渐变角度，不做 scale/blur。 */
+.generation-canvas-v2__connection-highlights {
+  position: absolute;
+  inset: 0;
+  /* 流光只负责包住节点轮廓：盖住连线层，但必须位于节点正文与编辑面板之下。 */
+  z-index: 2;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.generation-canvas-v2__connection-highlight {
+  position: absolute;
+  left: 0;
+  top: 0;
+  box-sizing: border-box;
+  padding: var(--generation-connection-highlight-width, 3px);
+  /* 外扩轮廓的半径 = 正文圆角 + 外扩距离，缩放时保持四角同心。 */
+  border-radius: calc(var(--oxlyc-radius) + var(--generation-connection-highlight-gap, 4.5px));
+  background: conic-gradient(
+    from var(--generation-connection-highlight-angle),
+    color-mix(in oklch, var(--generation-connection-highlight) 42%, transparent) 0deg,
+    color-mix(in oklch, var(--generation-connection-highlight) 42%, transparent) 265deg,
+    color-mix(in oklch, var(--generation-connection-highlight) 82%, white) 302deg,
+    white 315deg,
+    color-mix(in oklch, var(--generation-connection-highlight) 82%, white) 328deg,
+    color-mix(in oklch, var(--generation-connection-highlight) 42%, transparent) 360deg
+  );
+  -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  animation: generation-connection-highlight-orbit var(--generation-connection-highlight-duration, 17s) linear infinite;
+}
+
+@property --generation-connection-highlight-angle {
+  syntax: '<angle>';
+  initial-value: 0deg;
+  inherits: false;
+}
+
+@keyframes generation-connection-highlight-orbit {
+  to { --generation-connection-highlight-angle: 360deg; }
+}
+
+/* 一键整理：仅整理瞬间给节点开 transform 过渡，让它们滑入归位。
+   只在 data-tidying 期间开——常驻会让拖拽迟滞跟手（手感 bug）。 */
+.generation-canvas-v2__nodes[data-tidying='true'] .generation-canvas-v2-node {
+  transition: transform 0.55s cubic-bezier(0.2, 0.7, 0.3, 1);
+}
+
+/* 新落点节点弹入（add/paste/Agent）。用**独立 scale 属性**而非 transform——
+   根节点 transform 已被 translate(定位) 占用，独立 scale 与之组合不冲突（不会把节点弹回原点）。 */
+.generation-canvas-v2-node[data-appear='true'] {
+  animation: generation-canvas-v2-node-in 340ms cubic-bezier(0.2, 0.7, 0.3, 1) both;
+}
+
+@keyframes generation-canvas-v2-node-in {
+  from {
+    opacity: 0;
+    scale: 0.82;
+  }
+  to {
+    opacity: 1;
+    scale: 1;
+  }
+}
+
+.generation-canvas-v2-node[data-focus-flash='true'] .generation-canvas-v2-node__preview {
+  animation: generation-canvas-v2-focus-pulse 1.35s ease-out;
+  outline: 3px solid color-mix(in srgb, var(--oxlyc-accent) 72%, white);
+  outline-offset: 5px;
+}
+
+.generation-canvas-v2-node__media-loading {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  overflow: hidden;
+  background:
+    radial-gradient(circle at 28% 22%, color-mix(in oklch, var(--oxlyc-paper) 88%, transparent), transparent 34%),
+    linear-gradient(135deg, var(--oxlyc-ink-05), color-mix(in srgb, var(--oxlyc-paper) 92%, var(--oxlyc-ink-05)));
+  pointer-events: none;
+}
+
+.generation-canvas-v2-node__media-loading::before {
+  content: '';
+  position: absolute;
+  inset: -45%;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    color-mix(in oklch, var(--oxlyc-paper) 72%, transparent) 48%,
+    transparent 100%
+  );
+  animation: generation-canvas-v2-media-loading-sweep 1.25s ease-in-out infinite;
+  transform: translateX(-38%);
+}
+
+.generation-canvas-v2-node__media-loading::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 34px;
+  height: 34px;
+  border-radius: 999px;
+  background: color-mix(in oklch, var(--oxlyc-paper) 82%, transparent);
+  box-shadow:
+    0 0 0 1px color-mix(in oklch, var(--oxlyc-ink) 8%, transparent),
+    0 10px 26px color-mix(in oklch, var(--oxlyc-ink) 10%, transparent);
+  transform: translate(-50%, -50%);
+}
+
+@keyframes generation-canvas-v2-media-loading-sweep {
+  0% {
+    transform: translateX(-42%);
+    opacity: 0.42;
+  }
+  50% {
+    opacity: 0.82;
+  }
+  100% {
+    transform: translateX(42%);
+    opacity: 0.42;
+  }
+}
+
+@keyframes generation-canvas-v2-focus-pulse {
+  0% {
+    filter: drop-shadow(0 0 0 rgba(80, 112, 255, 0));
+    transform: scale(1);
+  }
+  18% {
+    filter: drop-shadow(0 0 24px rgba(80, 112, 255, 0.42));
+    transform: scale(1.018);
+  }
+  100% {
+    filter: drop-shadow(0 0 0 rgba(80, 112, 255, 0));
+    transform: scale(1);
+  }
+}
+
+.generation-canvas-v2-node__derived-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 24px;
+  padding: 3px 8px;
+  border: 0;
+  border-radius: 999px;
+  background: color-mix(in oklch, var(--oxlyc-paper) 88%, transparent);
+  color: var(--oxlyc-accent);
+  font: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+  box-shadow: var(--oxlyc-shadow-md);
+  backdrop-filter: blur(8px);
+  cursor: pointer;
+}
+
+.generation-canvas-v2-node__derived-badge:hover:not(:disabled) {
+  background: var(--oxlyc-paper);
+  color: var(--oxlyc-ink);
+}
+
+.generation-canvas-v2-node__derived-badge:disabled {
+  color: var(--oxlyc-ink-40);
+  cursor: not-allowed;
+  opacity: 0.72;
+}
+
+/* Group surfaces and selection toolbar share canvasSelectionGroups.css. */
+
+.generation-canvas-v2__edge-path {
+  fill: none;
+  /* A′：所有边统一 accent 实线；vector-effect 锁屏幕像素线宽——缩小不变细、不消失（根因层治「边看不见」）。 */
+  stroke: var(--generation-connection-highlight, var(--oxlyc-ink-30));
+  stroke-width: var(--generation-edge-width, 1px);
+  stroke-linecap: round;
+  vector-effect: non-scaling-stroke;
+  pointer-events: none;
+  /* E5 降噪：边默认淡到近背景，多锚点不再「毛线球」；hover 边 / 选中节点的关联边 / 选中边 才点亮。 */
+  stroke-opacity: 0.18;
+  transition: stroke-opacity 140ms ease;
+}
+
+/* 终点圆点：指明「谁喂谁」的方向。半径恒定（非缩放）。 */
+.generation-canvas-v2__edge-dot {
+  fill: var(--generation-connection-highlight, var(--oxlyc-accent));
+  vector-effect: non-scaling-stroke;
+  pointer-events: none;
+  opacity: 0.18;
+  transition: opacity 140ms ease;
+}
+
+/* 点亮：hover 该边 / 该边属于聚焦（单选）节点 / 该边被选中。 */
+.generation-canvas-v2__edge[data-hovered='true'] .generation-canvas-v2__edge-path,
+.generation-canvas-v2__edge[data-incident='true'] .generation-canvas-v2__edge-path,
+.generation-canvas-v2__edge[data-active='true'] .generation-canvas-v2__edge-path {
+  stroke-opacity: 1;
+}
+
+.generation-canvas-v2__edge[data-hovered='true'] .generation-canvas-v2__edge-dot,
+.generation-canvas-v2__edge[data-incident='true'] .generation-canvas-v2__edge-dot,
+.generation-canvas-v2__edge[data-active='true'] .generation-canvas-v2__edge-dot {
+  opacity: 1;
+}
+
+.generation-canvas-v2__edge-hit {
+  fill: none;
+  stroke: rgba(18, 24, 38, 0.001);
+  stroke-width: 30;
+  pointer-events: stroke;
+  cursor: pointer;
+}
+
+.generation-canvas-v2__edge-hit:focus,
+.generation-canvas-v2__edge-hit:focus-visible {
+  outline: none;
+}
+
+.generation-canvas-v2__edge[data-active='true'] .generation-canvas-v2__edge-path {
+  stroke-width: var(--generation-active-edge-width, 1.5px);
+  filter: drop-shadow(0 0 4px rgba(18, 24, 38, 0.14));
+}
+
+.generation-canvas-v2__edge-cut-object {
+  overflow: visible;
+  pointer-events: all;
+}
+
+.generation-canvas-v2__edge-preview {
+  fill: none;
+  stroke: var(--generation-connection-highlight, var(--oxlyc-ink-30));
+  stroke-width: var(--generation-edge-width, 1px);
+  stroke-dasharray: 6 4;
+  vector-effect: non-scaling-stroke;
+  pointer-events: none;
+}
+
+/* A′：删旧四色 data-mode 着色（first/last/style/character/composition 各色）——
+   统一到 accent 实线，类型信息靠 typed 边的小标签补（P1 删并行版，不留四色彩虹）。 */
+
+.generation-canvas-v2__edge-cut-wrap {
+  display: grid;
+  width: 36px;
+  height: 36px;
+  place-items: center;
+  pointer-events: auto;
+}
+
+.generation-canvas-v2__edge-cut {
+  display: inline-grid;
+  width: 30px;
+  height: 30px;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: var(--oxlyc-paper);
+  color: var(--workbench-danger);
+  box-shadow: 0 8px 24px rgba(18, 24, 38, 0.18), 0 0 0 1px rgba(18, 24, 38, 0.08);
+  cursor: pointer;
+}
+
+.generation-canvas-v2__edge-cut:hover {
+  background: var(--workbench-danger);
+  color: var(--oxlyc-paper);
+}
+
+.generation-canvas-v2-node__handle {
+  pointer-events: auto;
+}
+
+.generation-canvas-v2-node__handle-dot {
+  width: 14px;
+  height: 14px;
+  border: 2px solid var(--workbench-surface-solid);
+  border-radius: 999px;
+  background: var(--workbench-muted-soft);
+  box-shadow: 0 4px 12px rgba(18, 24, 38, 0.14);
+  transition: transform 150ms ease, background 150ms ease, opacity 150ms ease;
+}
+
+.generation-canvas-v2-node__handle:hover .generation-canvas-v2-node__handle-dot,
+.generation-canvas-v2-node__handle[data-active='true'] .generation-canvas-v2-node__handle-dot {
+  background: var(--workbench-accent);
+  transform: scale(1.08);
+}
+
+.generation-canvas-v2-node__magnetic-handle-icon {
+  --connection-handle-reveal-x: 0px;
+  opacity: 0;
+  transform: translate(calc(-50% + var(--connection-handle-reveal-x)), -50%) scale(0.86);
+}
+
+.generation-canvas-v2-node__magnetic-handle[data-side='left'] .generation-canvas-v2-node__magnetic-handle-icon {
+  --connection-handle-reveal-x: 28px;
+}
+
+.generation-canvas-v2-node__magnetic-handle[data-side='right'] .generation-canvas-v2-node__magnetic-handle-icon {
+  --connection-handle-reveal-x: -28px;
+}
+
+.generation-canvas-v2-node:hover .generation-canvas-v2-node__magnetic-handle-icon,
+.generation-canvas-v2-node:focus-within .generation-canvas-v2-node__magnetic-handle-icon,
+.generation-canvas-v2-node__magnetic-handle:hover .generation-canvas-v2-node__magnetic-handle-icon,
+.generation-canvas-v2-node__magnetic-handle[data-active='true'] .generation-canvas-v2-node__magnetic-handle-icon,
+.generation-canvas-v2-node__magnetic-handle[data-following='true'] .generation-canvas-v2-node__magnetic-handle-icon {
+  --connection-handle-reveal-x: 0px;
+  opacity: 0.82;
+  transform: translate(-50%, -50%) scale(1);
+}
+
+.generation-canvas-v2-node:hover .generation-canvas-v2-node__magnetic-handle:hover .generation-canvas-v2-node__magnetic-handle-icon,
+.generation-canvas-v2-node__magnetic-handle[data-active='true'] .generation-canvas-v2-node__magnetic-handle-icon,
+.generation-canvas-v2-node__magnetic-handle[data-following='true'] .generation-canvas-v2-node__magnetic-handle-icon {
+  opacity: 1;
+}
+
+/* 布局/折叠态已迁到组件 Tailwind className（flex flex-col / data-collapsed 分支），
+   旧的 display:grid + grid-template-rows:auto minmax(0,1fr) auto 是给 3 子布局写的，
+   4 子（头/工具条/消息/composer）后工具条落进 1fr 行吃掉 ~120px 空白——删旧（R1/R10）。 */
+
+.generation-canvas-v2-assistant__launcher {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 36px;
+  padding: 0 14px 0 10px;
+  border: 1px solid var(--oxlyc-line);
+  border-radius: 999px;
+  background: var(--oxlyc-paper);
+  color: var(--oxlyc-ink);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  box-shadow: var(--oxlyc-shadow-sm);
+  cursor: pointer;
+}
+
+.generation-canvas-v2-assistant__launcher:hover {
+  box-shadow: var(--oxlyc-shadow-md);
+  transform: translateY(-1px);
+}
+
+.generation-canvas-v2-assistant__subtitle {
+  margin: 0;
+  color: var(--oxlyc-ink-40);
+  font-size: 11px;
+}
+
+.generation-canvas-v2-assistant__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 53px;
+  padding: 14px 16px;
+  border-bottom: 1px solid var(--oxlyc-line-soft);
+  background: var(--oxlyc-paper);
+}
+
+.generation-canvas-v2-assistant__header-actions {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: 6px;
+  margin-left: auto;
+}
+
+.generation-canvas-v2-assistant__title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.generation-canvas-v2-assistant__header p {
+  margin: 0;
+}
+
+.generation-canvas-v2-assistant__header-action,
+.generation-canvas-v2-assistant__collapse {
+  min-width: 26px;
+  width: 26px;
+  height: 26px;
+  display: inline-grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: var(--oxlyc-radius-sm);
+  background: transparent;
+  color: var(--oxlyc-ink-60);
+  font: inherit;
+  font-size: 12.5px;
+  cursor: pointer;
+}
+
+.generation-canvas-v2-assistant__header-action:hover,
+.generation-canvas-v2-assistant__collapse:hover {
+  background: var(--oxlyc-ink-05);
+  color: var(--oxlyc-ink);
+}
+
+.generation-canvas-v2-assistant__body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 0;
+  overflow: auto;
+  padding: 16px;
+}
+
+.generation-canvas-v2-assistant__empty {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  max-width: 240px;
+  margin: auto;
+  padding: 24px 12px;
+  text-align: center;
+}
+
+.generation-canvas-v2-assistant__empty-title {
+  color: var(--oxlyc-ink);
+  font-family: var(--oxlyc-font-display);
+  font-size: 17px;
+  font-weight: 500;
+}
+
+.generation-canvas-v2-assistant__empty-sub {
+  color: var(--oxlyc-ink-60);
+  font-size: 13px;
+  line-height: 1.55;
+}
+
+.generation-canvas-v2-assistant__suggestions {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
+  margin-top: 8px;
+}
+
+.generation-canvas-v2-assistant__suggestion {
+  min-height: 34px;
+  padding: 8px 12px;
+  border: 1px solid transparent;
+  border-radius: var(--oxlyc-radius);
+  background: var(--oxlyc-ink-05);
+  color: var(--oxlyc-ink-80);
+  font: inherit;
+  font-size: 12.5px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.generation-canvas-v2-assistant__suggestion:hover {
+  border-color: var(--oxlyc-line);
+  background: var(--oxlyc-paper);
+  color: var(--oxlyc-ink);
+}
+
+.generation-canvas-v2-assistant__message {
+  position: relative;
+  max-width: 90%;
+  padding: 10px 14px;
+  border-radius: var(--oxlyc-radius);
+  background: var(--oxlyc-ink-05);
+  color: var(--oxlyc-ink);
+  font-size: 13.5px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+}
+
+.generation-canvas-v2-assistant__message[data-role='user'] {
+  align-self: flex-end;
+  border-bottom-right-radius: 4px;
+  background: var(--oxlyc-ink);
+  color: var(--oxlyc-paper);
+}
+
+.generation-canvas-v2-assistant__message[data-role='assistant'] {
+  align-self: flex-start;
+  border-bottom-left-radius: 4px;
+}
+
+.generation-canvas-v2-assistant__message[data-role='tool'] {
+  align-self: flex-start;
+  background: var(--oxlyc-accent-soft);
+  color: var(--oxlyc-accent);
+}
+
+.generation-canvas-v2-assistant__confirm {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 8px;
+  border: 1px solid color-mix(in srgb, var(--workbench-accent) 32%, var(--workbench-border));
+  border-radius: 8px;
+  padding: 10px;
+  background: var(--workbench-surface-solid);
+  font-size: 12px;
+}
+
+.generation-canvas-v2-assistant__confirm button {
+  min-height: 28px;
+  border: 1px solid var(--workbench-border);
+  border-radius: var(--workbench-control-radius);
+  background: var(--workbench-surface-soft);
+  color: var(--workbench-ink);
+  font: inherit;
+  font-size: 12px;
+}
+
+.generation-canvas-v2-assistant__composer {
+  display: grid;
+  gap: 4px;
+  padding: 12px;
+  border-top: 1px solid var(--oxlyc-line-soft);
+  background: var(--oxlyc-paper);
+}
+
+.generation-canvas-v2-assistant__input {
+  width: 100%;
+  min-height: 40px;
+  padding: 0;
+  border: 0;
+  outline: 0;
+  resize: none;
+  background: transparent;
+  color: var(--oxlyc-ink);
+  font: inherit;
+  font-size: 13.5px;
+  line-height: 1.45;
+}
+
+.generation-canvas-v2-assistant__input::placeholder {
+  color: var(--oxlyc-ink-40);
+}
+
+.generation-canvas-v2-assistant__composer-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.generation-canvas-v2-assistant__mode {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.generation-canvas-v2-assistant__mode span {
+  color: var(--oxlyc-ink-40);
+  font-size: 11.5px;
+}
+
+.generation-canvas-v2-assistant__mode select {
+  height: 25px;
+  padding: 3px 6px;
+  border: 1px solid var(--oxlyc-line-soft);
+  border-radius: var(--oxlyc-radius-sm);
+  outline: 0;
+  background: var(--oxlyc-ink-05);
+  color: var(--oxlyc-ink-80);
+  font: inherit;
+  font-size: 12px;
+}
+
+.generation-canvas-v2-assistant__send {
+  width: 30px;
+  height: 30px;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 50%;
+  background: var(--oxlyc-ink);
+  color: var(--oxlyc-paper);
+  cursor: pointer;
+}
+
+.generation-canvas-v2-assistant__send:hover:not(:disabled) {
+  background: var(--oxlyc-accent);
+}
+
+.generation-canvas-v2-assistant__send:disabled {
+  background: var(--oxlyc-ink-20);
+  color: var(--oxlyc-ink-40);
+  cursor: not-allowed;
+}
+
+/* 窄屏响应也已迁到组件 max-[900px]:* Tailwind className（逐项等价），删旧 media（R10）。 */
+
+/* 智能连线：静态品牌底色，动态反馈交给悬停点阵。 */
+.generation-canvas-v2-node__magic-reference-button {
+  display: inline-flex;
+  height: 28px;
+  flex: none;
+  align-items: center;
+  gap: 5px;
+  border: 1px solid rgba(170, 151, 255, 0.48);
+  border-radius: 999px;
+  padding: 0 10px;
+  background: linear-gradient(112deg, rgba(117, 91, 215, 0.94), rgba(48, 151, 183, 0.92));
+  color: rgba(255, 255, 255, 0.96);
+  font: inherit;
+  font-size: 11px;
+  font-weight: 650;
+  line-height: 1;
+  letter-spacing: 0.01em;
+  cursor: pointer;
+  box-shadow: 0 0 0 1px rgba(151, 126, 255, 0.2);
+}
+
+.generation-canvas-v2-node__magic-reference-button[data-has-mentions='false'] {
+  opacity: 0.76;
+}
+
+.generation-canvas-v2-node__magic-reference-button:hover:not(:disabled) {
+  filter: saturate(1.12) brightness(1.08);
+}
+
+.generation-canvas-v2-node__magic-reference-button:disabled {
+  cursor: not-allowed;
+  opacity: 0.42;
+  animation: none;
+}

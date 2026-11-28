@@ -1,0 +1,5 @@
+name: oxlyc-project-scope
+version: 1.0.0
+description: Route Oxlyc project sessions to their native Hermes board and canvas.
+author: oxlyc
+kind: standalone

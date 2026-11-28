@@ -1,0 +1,176 @@
+import { canvasDragExceededThreshold } from '../workbench/generationCanvas/components/canvasPointerGestureModel'
+
+export const MEDIA_SPACE_TAP_MS = 250
+type Preview = (hovered: Element) => (() => void) | null
+type Pan = { start: () => void; end: () => void }
+type Point = { clientX: number; clientY: number }
+type Press = {
+  started: number; origin: Point | null; cancelled: boolean
+  preview?: { element: HTMLElement; resolve: Preview; activate: () => void; hovered: Element }
+  pan?: Pan
+}
+function createGestures(document: Document) {
+  const window = document.defaultView!
+  const previews = new Map<HTMLElement, Preview>()
+  const canvases = new Map<HTMLElement, Pan>()
+  let pointer: Point | null = null
+  let pointerButtons = 0
+  let listening = false
+  let press: Press | null = null
+
+  const isSpace = (event: KeyboardEvent) => event.code === 'Space' || event.key === ' '
+  const editable = (target: EventTarget | null) => target instanceof window.HTMLElement &&
+    (target.isContentEditable || Boolean(target.closest('input, textarea, select, .ProseMirror')))
+  const modified = (event: KeyboardEvent) => event.isComposing || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey
+  const hoveredElement = () => Array.from(document.querySelectorAll(':hover')).at(-1)
+  function spaceTarget(event: KeyboardEvent) {
+    const hovered = hoveredElement()
+    const focus = event.target instanceof window.HTMLElement ? event.target : null
+    // A keyboard-selected asset remains available after the pointer leaves the board.
+    // Hovering another card or a control still targets the item under the pointer.
+    if (focus?.matches('[data-drama-preview-src], .drama-art, .drama-name') &&
+      focus.closest('[data-drama-preview-src]') && !focus.closest('[inert]') &&
+      !hovered?.closest('[data-board-node], [data-drama-preview-src]') &&
+      (focus.matches(':focus-visible') || !hovered?.closest('button, a, input, textarea, select'))) return focus
+    return hovered
+  }
+  const blocked = () => Array.from(document.querySelectorAll<HTMLElement>('[role="dialog"][aria-modal="true"], [role="menu"], [data-oxlyc-whiteboard-modal="true"]'))
+    .some(element => element.getClientRects().length > 0)
+  const consume = (event: KeyboardEvent) => { event.preventDefault(); event.stopImmediatePropagation() }
+
+  function finish(): void {
+    const previous = press
+    press = null
+    previous?.pan?.end()
+  }
+
+  function keyDown(event: KeyboardEvent): void {
+    if (!isSpace(event)) {
+      if (press) press.cancelled = true
+      return
+    }
+    if (press) { press.cancelled ||= event.repeat; consume(event); return }
+    if (event.repeat || event.defaultPrevented || modified(event) || editable(event.target) || blocked()) return
+    const hovered = spaceTarget(event)
+    if (!hovered || hovered.closest('[inert]')) return
+    let preview: Press['preview']
+    let pan: Pan | undefined
+    for (let element: Element | null = hovered; element; element = element.parentElement) {
+      const resolve = previews.get(element as HTMLElement)
+      const activate = !preview && resolve?.(hovered)
+      if (resolve && activate) preview = { element: element as HTMLElement, resolve, activate, hovered }
+      const candidate = canvases.get(element as HTMLElement)
+      if (!candidate) continue
+      const lock = hovered.closest('[data-canvas-pointer-lock="true"]')
+      if (lock && element.contains(lock) && !lock.matches('.audio-waveform-track')) return
+      // A node owns Space even when a previously clicked control retains focus.
+      // Toolbar controls retain their native keyboard activation.
+      if (!hovered.closest('[data-node-id], [data-orb-node], [data-board-node]') &&
+        hovered.closest('button, a[href], [role="button"], [data-board-controls]')) return
+      pan = candidate
+      break
+    }
+    if (!preview && !pan) return
+    press = { started: performance.now(), origin: pointer, cancelled: pointerButtons !== 0, preview, pan }
+    consume(event)
+    pan?.start()
+  }
+
+  function keyUp(event: KeyboardEvent): void {
+    if (!isSpace(event) || !press) return
+    const completed = press
+    consume(event)
+    finish()
+    if (completed.cancelled || performance.now() - completed.started > MEDIA_SPACE_TAP_MS ||
+      modified(event) || editable(event.target) || blocked()) return
+    const { preview } = completed
+    const hovered = spaceTarget(event)
+    if (preview && hovered && preview.element.isConnected && preview.element.contains(hovered) &&
+      preview.element.contains(preview.hovered) && previews.get(preview.element) === preview.resolve) preview.activate()
+  }
+
+  function pointerMove(event: PointerEvent): void {
+    pointerButtons = event.buttons
+    pointer = { clientX: event.clientX, clientY: event.clientY }
+    if (!press) return
+    const origin = press.origin
+    if (!origin || event.buttons || canvasDragExceededThreshold(origin.clientX, origin.clientY, event.clientX, event.clientY)) press.cancelled = true
+  }
+  function pointerButton(event: PointerEvent): void {
+    pointerMove(event)
+    if (press) press.cancelled = true
+  }
+  function reset(): void { finish(); pointer = null; pointerButtons = 0 }
+  function visibility(): void { if (document.hidden) reset() }
+
+  function syncListeners(): void {
+    const enabled = previews.size + canvases.size > 0
+    if (listening === enabled) return
+    listening = enabled
+    if (enabled) {
+      window.addEventListener('keydown', keyDown, true)
+      window.addEventListener('keyup', keyUp, true)
+      window.addEventListener('pointermove', pointerMove, true)
+      window.addEventListener('pointerdown', pointerButton, true)
+      window.addEventListener('pointerup', pointerButton, true)
+      window.addEventListener('pointercancel', reset, true)
+      window.addEventListener('blur', reset)
+      document.addEventListener('visibilitychange', visibility)
+    } else {
+      window.removeEventListener('keydown', keyDown, true)
+      window.removeEventListener('keyup', keyUp, true)
+      window.removeEventListener('pointermove', pointerMove, true)
+      window.removeEventListener('pointerdown', pointerButton, true)
+      window.removeEventListener('pointerup', pointerButton, true)
+      window.removeEventListener('pointercancel', reset, true)
+      window.removeEventListener('blur', reset)
+      document.removeEventListener('visibilitychange', visibility)
+      reset()
+    }
+  }
+
+  /** One owner for the entire key sequence: pan immediately, act only on a still,
+   * short release. Capture also prevents focused media buttons from auto-clicking. */
+  function registerMediaSpacePreview(element: HTMLElement, action: Preview): () => void {
+    previews.set(element, action)
+    syncListeners()
+    return () => {
+      if (previews.get(element) !== action) return
+      previews.delete(element)
+      if (press?.preview?.element === element) press.preview = undefined
+      syncListeners()
+    }
+  }
+
+  function registerCanvasSpacePan(element: HTMLElement, pan: Pan): () => void {
+    canvases.set(element, pan)
+    syncListeners()
+    return () => {
+      if (canvases.get(element) !== pan) return
+      canvases.delete(element)
+      if (press?.pan === pan) { press.cancelled = true; press.pan = undefined; pan.end() }
+      syncListeners()
+    }
+  }
+  return { registerMediaSpacePreview, registerCanvasSpacePan }
+}
+
+const gesturesByDocument = new WeakMap<Document, ReturnType<typeof createGestures>>()
+
+function gesturesFor(element: HTMLElement) {
+  const doc = element.ownerDocument
+  let gestures = gesturesByDocument.get(doc)
+  if (!gestures) {
+    gestures = createGestures(doc)
+    gesturesByDocument.set(doc, gestures)
+  }
+  return gestures
+}
+
+export function registerMediaSpacePreview(element: HTMLElement, action: Preview) {
+  return gesturesFor(element).registerMediaSpacePreview(element, action)
+}
+
+export function registerCanvasSpacePan(element: HTMLElement, pan: Pan) {
+  return gesturesFor(element).registerCanvasSpacePan(element, pan)
+}

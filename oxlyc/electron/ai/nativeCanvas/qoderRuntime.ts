@@ -1,0 +1,223 @@
+import { randomUUID } from 'node:crypto';
+import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
+import { query, type ModelInfo, type Options, type Query, type SDKUserMessage } from '@qoder-ai/qoder-agent-sdk';
+import { beginCanvasAssistantTurn } from '../../capabilityCore/canvasAssistantScope';
+import type { NativeCanvasResult } from '../../shared/nativeCanvas';
+import { buildQoderSdkOptions, parseQoderMessage, type QoderQueryFactory } from '../qoderAgent/workerLaunch';
+import { resolveConfiguredQoderEntry } from '../qoderAgent/service';
+import { replyWaitNotice } from './replyWaitNotice';
+import { createCanvasMcpClient } from './mcpClient';
+import { createWorkBuddyMcpRelay } from './workbuddyMcpRelay';
+import { prepareNativeCanvasSkills } from './skillWorkspace';
+import { isBoundWritingSkillId } from '../../shared/boundWritingSkillId';
+import { needsFinalDramaReply } from '../../shared/dramaSkill';
+import { nativeCanvasSessionStore } from './sessionStore';
+import { stopNativeCanvasProcess } from './processStop';
+import { nativeCanvasTaskGuidance } from './taskGuidance';
+import { assertNativeReasoning } from './reasoning';
+import { qoderCanvasModel } from './qoderModelInventory';
+import { assertCanvasContextWindow } from '../../shared/canvasContextWindow';
+import { withNativeModelCatalog } from './modelCatalog';
+import type { NativeCanvasTurnInput } from './runtime';
+import { isCreativeSkillCatalogUpgrade, nativeCanvasToolsHash } from './toolCatalogCompatibility';
+
+type Dependencies = { resolveEntry?: typeof resolveConfiguredQoderEntry; createQuery?: QoderQueryFactory;
+  createMcpClient?: typeof createCanvasMcpClient; beginTurn?: typeof beginCanvasAssistantTurn; timeoutMs?: number;
+  spawn?: typeof spawn; stopProcess?: typeof stopNativeCanvasProcess };
+const BUILTINS = ['Read', 'Write', 'Edit', 'Bash', 'Glob', 'Grep'];
+function abortable<T>(operation: Promise<T>, signal: AbortSignal): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const abort = () => reject(signal.reason instanceof Error ? signal.reason : new Error('已停止'));
+    void operation.then(resolve, reject).finally(() => signal.removeEventListener('abort', abort));
+    if (signal.aborted) abort(); else signal.addEventListener('abort', abort, { once: true });
+  });
+}
+function selectedModel(models: ModelInfo[], id?: string) {
+  const model = id ? models.find(value => value.value === id || value.displayName === id)
+    : models.find(value => value.isDefault);
+  if (!model || model.isEnabled === false) throw new Error('所选 Qoder 模型已不可用，请刷新模型目录');
+  return model;
+}
+async function waitForShutdown(operations: Promise<unknown>[]): Promise<void> {
+  if (!operations.length) return;
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    await Promise.race([Promise.all(operations), new Promise<never>((_resolve, reject) => {
+      timer = setTimeout(() => reject(new Error('等待 Qoder 原生任务退出超时，请检查本机 Qoder 任务')), 8_000);
+    })]);
+  } finally { clearTimeout(timer); }
+}
+
+/** Independent native SDK session: Qoder owns history and the complete real-tool loop. */
+export async function runQoderCanvasTurn(input: NativeCanvasTurnInput, deps: Dependencies = {}): Promise<NativeCanvasResult> {
+  input.signal.throwIfAborted();
+  if (!input.message.trim()) throw new Error('请输入消息');
+  const entry = (deps.resolveEntry || resolveConfiguredQoderEntry)();
+  if (!entry) throw new Error('未找到本机 Qoder，请先安装并登录');
+  const controller = new AbortController();
+  const releaseLease = input.execution?.beginTurn() || (deps.beginTurn || beginCanvasAssistantTurn)(input,
+    activity => input.onEvent({ type: 'canvas-activity', activity }));
+  let released = false;
+  const release = () => { if (!released) { released = true; releaseLease(); } };
+  const children: ChildProcessWithoutNullStreams[] = [], stops: Promise<void>[] = [], closed: Promise<void>[] = [];
+  let stopFailure: unknown;
+  const stopChildren = () => { release(); for (const child of children.splice(0)) stops.push((deps.stopProcess || stopNativeCanvasProcess)(child)
+    .catch(error => { stopFailure ??= error; })); };
+  const waitChildren = async () => { await Promise.all(stops); if (stopFailure) throw stopFailure; await waitForShutdown(closed); };
+  controller.signal.addEventListener('abort', stopChildren, { once: true });
+  const abort = () => controller.abort(new Error('已停止'));
+  input.signal.addEventListener('abort', abort, { once: true });
+  let session: Query | undefined, relay: Awaited<ReturnType<typeof createWorkBuddyMcpRelay>> | undefined;
+  let deadline: ReturnType<typeof replyWaitNotice> | undefined;
+  let waiting = 0, active = false, text = '', streamed = false, skillsReported = false;
+  const status = (label: string) => { if (!controller.signal.aborted) input.onEvent({ type: 'runtime-status', label }); };
+  const restartDeadline = () => {
+    deadline?.clear();
+    if (active && !waiting && !controller.signal.aborted) deadline = replyWaitNotice('Qoder', status, deps.timeoutMs);
+  };
+  const wait = (start: boolean) => { waiting = Math.max(0, waiting + (start ? 1 : -1)); restartDeadline(); };
+  const setupTimer = setTimeout(() => controller.abort(new Error('Qoder 原生连接准备超时，请重试')), 45_000);
+  try {
+    const store = nativeCanvasSessionStore({ ...input, agent: 'qoder' });
+    const skills = prepareNativeCanvasSkills(input.skills, store.workspace), saved = store.read();
+    const markSkills = () => { if (!skillsReported) { skillsReported = true; for (const skill of skills) input.onEvent({ type: 'skill-loaded', skillId: skill.id }); } };
+    status(saved ? '正在恢复 Qoder 对话' : '正在连接本机 Qoder');
+    const mcp = input.execution?.mcpClient || withNativeModelCatalog((deps.createMcpClient || createCanvasMcpClient)(input, controller.signal));
+    const tools = await abortable(mcp.listTools(), controller.signal);
+    const toolsHash = nativeCanvasToolsHash(tools);
+    if (saved && saved.toolsHash !== toolsHash && (input.execution || input.scope || !isCreativeSkillCatalogUpgrade(tools, saved.toolsHash)))
+      throw new Error('画布工具已更新，请新建 Qoder 对话；原记录已保留');
+    relay = await createWorkBuddyMcpRelay(mcp, tools, controller.signal, (name, running) => {
+      wait(running); if (running) status(`Qoder 正在使用画布工具：${name}`);
+    });
+    controller.signal.throwIfAborted();
+    const allowed = tools.map(tool => `mcp__oxlyc_canvas__${tool.name}`);
+    const nativeId = saved?.nativeThreadId || randomUUID();
+    let submit!: () => void;
+    const ready = new Promise<void>(resolve => { submit = resolve; });
+    const prompt = (async function* (): AsyncGenerator<SDKUserMessage> {
+      await abortable(ready, controller.signal); controller.signal.throwIfAborted();
+      yield { type: 'user', parent_tool_use_id: null, session_id: nativeId, client_composed: true,
+        message: { role: 'user', content: [{ type: 'text', text: input.message }] } };
+    })();
+    const options: Options = {
+      ...buildQoderSdkOptions(entry, { prompt: '', model: input.model, reasoningEffort: input.reasoningEffort }, controller),
+      cwd: store.workspace, persistSession: true, ...(saved ? { resume: nativeId } : { sessionId: nativeId }),
+      tools: BUILTINS, skills: [], plugins: [], settingSources: [], memory: {}, evolution: {},
+      settings: { mcp: { lazyLoad: false }, disableAllHooks: true, enabledPlugins: {},
+        permissions: { ask: ['Bash', 'Write', 'Edit'], defaultMode: 'default' } },
+      strictMcpConfig: true, allowedMcpServerNames: ['oxlyc_canvas'], allowedTools: allowed,
+      mcpServers: { oxlyc_canvas: { type: 'http', url: relay.server.url,
+        headers: Object.fromEntries(relay.server.headers.map(header => [header.name, header.value])),
+        tools: tools.map(tool => ({ name: tool.name, alwaysLoad: true, permission_policy: 'always_allow' })) } },
+      systemPrompt: [input.execution?.instructions ?? [
+        'You are the native Qoder agent in the Oxlyc canvas. Supplied oxlyc_canvas tools operate only on the current canvas.', nativeCanvasTaskGuidance,
+        'Use canvas tools for canvas changes and media generation. The canvas host applies the current task authorization and cost notices; never bypass its tools with commands or external services.',
+        'Use the isolated current working directory for scripts and deliverables. Never write project storage, application files, or chat mappings through shell commands.',
+        'Manual Skill attachments apply only to the current message and take priority over built-in creative Skills for overlapping work. Resolve their references/scripts from their supplied directories. Native command permissions are handled by the host task policy.',
+        'Keep output files in this workspace and report their absolute paths. Do not claim a Skill was used unless its supplied instructions were loaded.',
+      ].join('\n'), input.hostContext,
+      `UI selection at send time (node IDs; read current canvas before editing): ${JSON.stringify(input.selectedNodeIds || [])}`,
+      `Current selected Skills: ${JSON.stringify(skills.map(skill => skill.name))}. Earlier manual selections are not active.`,
+      ...skills.filter(skill => !input.execution || !isBoundWritingSkillId(skill.id)).map(skill =>
+        `Read and apply the user-selected Skill at ${JSON.stringify(skill.path)} for this request. Resolve relative resources from its directory.`),
+      ].filter(Boolean).join('\n\n'),
+      canUseTool: async (name, args, request) => {
+        controller.signal.throwIfAborted();
+        if (allowed.includes(name)) return { behavior: 'allow', updatedInput: args };
+        if (!BUILTINS.includes(name)) return { behavior: 'deny', message: 'This native canvas session does not expose that tool.' };
+        wait(true);
+        try {
+          status('正在核对本轮 Qoder 操作授权');
+          const approved = await abortable(input.onApproval({ id: request.toolUseID || randomUUID(),
+            kind: name === 'Write' || name === 'Edit' ? 'file' : 'command',
+            description: `${request.title || name}\n工作目录：${store.workspace}\n${JSON.stringify(args).slice(0, 12000)}` }), controller.signal);
+          return approved ? { behavior: 'allow', updatedInput: args, permissionScope: 'once' }
+            : { behavior: 'deny', message: '用户拒绝了这次操作，请继续处理可完成的部分。' };
+        } finally { wait(false); }
+      },
+      resolveModel: context => {
+        controller.signal.throwIfAborted();
+        const model = selectedModel(context.availableModels, input.model);
+        if (input.reasoningEffort) assertNativeReasoning(qoderCanvasModel(model), input.reasoningEffort);
+        const metadata = qoderCanvasModel(model);
+        assertCanvasContextWindow(metadata, input.contextWindow);
+        const contextWindow = input.contextWindow ?? metadata.contextWindow?.defaultTokens;
+        return { model: model.value, ...(input.reasoningEffort || contextWindow !== undefined ? { parameters: {
+          ...(input.reasoningEffort ? { reasoningEffort: input.reasoningEffort } : {}), ...(contextWindow !== undefined ? { contextWindow } : {}),
+        } } : {}) };
+      },
+      onElicitation: async () => { status('Qoder 需要补充信息，请在聊天中说明'); return { action: 'decline' }; },
+      spawnQoderCLIProcess: request => {
+        const child = (deps.spawn || spawn)(entry.runtimeScript ? entry.hostExe : request.command, request.args,
+          { cwd: request.cwd, env: request.env, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'], detached: process.platform !== 'win32' }) as ChildProcessWithoutNullStreams;
+        children.push(child); child.stderr.resume();
+        closed.push(new Promise(resolve => child.once('close', () => resolve())));
+        if (controller.signal.aborted) stopChildren();
+        return child;
+      },
+    };
+    session = (deps.createQuery || query)({ prompt, options });
+    const initialized = await abortable(session.initializationResult(), controller.signal);
+    if (input.reasoningEffort) assertNativeReasoning(qoderCanvasModel(selectedModel(initialized.models, input.model)), input.reasoningEffort);
+    assertCanvasContextWindow(qoderCanvasModel(selectedModel(initialized.models, input.model)), input.contextWindow);
+    await abortable(relay.listed, controller.signal);
+    controller.signal.throwIfAborted();
+    active = true; clearTimeout(setupTimer); restartDeadline(); status('Qoder 正在准备回复'); submit();
+    let completed = false, usage: NativeCanvasResult['usage'];
+    const finalReplyOnly = needsFinalDramaReply(input);
+    // Drive the iterator explicitly: our lease/process-tree shutdown must run
+    // before SDK return()/close() can terminate only the CLI parent process.
+    for (;;) {
+      const next = await abortable(session.next(), controller.signal);
+      if (next.done) break;
+      const frame = next.value;
+      controller.signal.throwIfAborted();
+      if ('parent_tool_use_id' in frame && frame.parent_tool_use_id) continue;
+      if (frame.type === 'system' && frame.subtype === 'init') {
+        if (frame.session_id !== nativeId) throw new Error('Qoder 恢复了不同的原生会话，已停止以保护聊天归属');
+        store.write(nativeId, toolsHash);
+      }
+      const parsed = parseQoderMessage(frame as unknown as Record<string, unknown>);
+      if (parsed?.type === 'error') throw new Error(parsed.message);
+      if (parsed?.type === 'turn_start') streamed = false;
+      else if (parsed?.type === 'text' || parsed?.type === 'fallback_text') {
+        if (parsed.type === 'text' || !streamed) {
+          text += parsed.text;
+          if (!finalReplyOnly) input.onEvent({ type: 'content-delta', delta: parsed.text });
+        }
+        streamed = true; markSkills(); deadline?.progress();
+      } else if (parsed?.type === 'activity') {
+        const phase = parsed.activity.phase;
+        status(phase === 'queued' ? 'Qoder 模型正在排队' : phase === 'retrying' ? 'Qoder 正在重试连接'
+          : phase === 'compacting' ? 'Qoder 正在整理对话上下文' : 'Qoder 正在等待模型回复');
+        // Queue polling and transport retries are not model/tool progress.
+      } else if (parsed?.type === 'reasoning' || parsed?.type === 'progress') {
+        markSkills(); deadline?.progress(); status(parsed.type === 'progress' && parsed.activity === 'tool' ? 'Qoder 正在调用工具' : 'Qoder 正在思考');
+      }
+      if (text.length > 8 * 1024 * 1024) throw new Error('Qoder 回复过大');
+      if (frame.type === 'result') {
+        if (frame.subtype !== 'success' || frame.is_error) throw new Error('Qoder 未完成本轮，请检查连接后重试');
+        if (frame.session_id !== nativeId) throw new Error('Qoder 返回了不匹配的会话结果');
+        // The verified success frame carries the final answer. Earlier messages can announce a Skill read.
+        if (finalReplyOnly || !text) {
+          text = frame.result || '';
+          if (finalReplyOnly && text.length > 8 * 1024 * 1024) throw new Error('Qoder 回复过大');
+          if (text) input.onEvent({ type: 'content-delta', delta: text });
+        }
+        store.write(nativeId, toolsHash);
+        if (frame.usage) usage = { promptTokens: frame.usage.input_tokens || 0, completionTokens: frame.usage.output_tokens || 0,
+          totalTokens: (frame.usage.input_tokens || 0) + (frame.usage.output_tokens || 0), cachedPromptTokens: frame.usage.cache_read_input_tokens || 0 };
+        completed = true; markSkills(); break;
+      }
+    }
+    controller.signal.throwIfAborted();
+    if (!completed) throw new Error('Qoder 原生消息流结束，但未收到完成结果');
+    return { text, ...(usage ? { usage } : {}) };
+  } finally {
+    clearTimeout(setupTimer); deadline?.clear(); release(); controller.abort(); relay?.close();
+    input.signal.removeEventListener('abort', abort);
+    try { await waitForShutdown(session ? [session.close()] : []); }
+    finally { await waitChildren(); }
+  }
+}

@@ -1,0 +1,72 @@
+/* Shared custom video controls. Opaque neutral colors keep the timeline gray over every video frame. */
+.oxlyc-video-player__seek {
+  height: 12px;
+  margin: 0;
+  appearance: none;
+  -webkit-appearance: none;
+  accent-color: transparent;
+  border: 0;
+  outline: 0;
+  background: transparent;
+}
+
+.oxlyc-video-player__seek::-webkit-slider-runnable-track {
+  height: 2px;
+  border-radius: 999px;
+  background: linear-gradient(
+    to right,
+    rgb(198 201 205 / 94%) 0 var(--video-progress),
+    rgb(103 106 112 / 72%) var(--video-progress) 100%
+  );
+}
+
+.oxlyc-video-player__seek::-webkit-slider-thumb {
+  width: 8px;
+  height: 8px;
+  margin-top: -3px;
+  appearance: none;
+  -webkit-appearance: none;
+  border: 0;
+  border-radius: 999px;
+  background: rgb(218 220 223 / 96%);
+  box-shadow: 0 1px 3px rgb(0 0 0 / 25%);
+  opacity: 0;
+  transform: scale(0.75);
+  transition: opacity 120ms ease, transform 120ms ease;
+}
+
+.oxlyc-video-player__seek:hover::-webkit-slider-thumb,
+.oxlyc-video-player__seek:focus-visible::-webkit-slider-thumb,
+.oxlyc-video-player__seek:active::-webkit-slider-thumb {
+  opacity: 1;
+  transform: scale(1);
+}
+
+.oxlyc-video-player__volume {
+  height: 12px;
+  margin: 0;
+  appearance: none;
+  -webkit-appearance: none;
+  accent-color: transparent;
+  border: 0;
+  outline: 0;
+  background: transparent;
+}
+
+.oxlyc-video-player__volume::-webkit-slider-runnable-track {
+  height: 2px;
+  border-radius: 999px;
+  background: rgb(255 255 255 / 30%);
+}
+
+.oxlyc-video-player__volume::-webkit-slider-thumb {
+  width: 7px;
+  height: 7px;
+  margin-top: -2.5px;
+  appearance: none;
+  -webkit-appearance: none;
+  border: 0;
+  border-radius: 999px;
+  background: rgb(255 255 255 / 92%);
+  box-shadow: 0 1px 3px rgb(0 0 0 / 25%);
+}

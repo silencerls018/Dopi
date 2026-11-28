@@ -1,0 +1,152 @@
+{
+  "Hermes/tests/acp_adapter/test_acp_logging_redaction.py": [
+    "6eca5077c6adbea561aad22a37b512f1e1cf65172c9fd246951595eade82428c"
+  ],
+  "Hermes/tests/agent/test_anthropic_adapter.py": [
+    "0c8fc5a2a4aa1affb95634fa39d2f048cda5798021143436b0697269262cafa2",
+    "fadbd7fc7ccbb35db0c2aeaa8eb320d70f0198756e1b57852a4b7f164483c6f5",
+    "2c568b266e1db9e0f369865d58cef7314abe0cb9fb9d5cc433d802ecaabf61ba"
+  ],
+  "Hermes/tests/agent/test_anthropic_token_scope_isolation.py": [
+    "cea060883999f3063d6a291d2967fccaf785f9b13654f4f72eb6e38e18a8058c",
+    "5df9bb6b010b83f6260b4eddb5c9d11aed91c26456859939cdf2ff02d47b6304",
+    "e8d994215ec635b429926570a6fbc4a06464d450f9e2273d94ebd220d1d47fd1",
+    "45d155e8db19a30bec71d98765f21ec52c60ac6a576d60003f3d18b08ad863f1",
+    "8585386267085b1329bc2244a2008c00561daa41c3bbff824f1878863c1dcb02",
+    "670ba56e93d64a74439e855ef36a2f30f8201721b9feda9b7af9f62ad3f14318"
+  ],
+  "Hermes/tests/agent/test_copilot_acp_client.py": [
+    "65f761e5725450ec891deb862019e730372d27e49810147f149870ac49c77033"
+  ],
+  "Hermes/tests/agent/test_credential_pool.py": [
+    "97a9a4ec13d2b990a21952536d3a5131d4088db9f429b85decca4b845ddf5d6c",
+    "a817880253fd73964ebfa13004a1928c937c251c093dce38aad4417fe611c026",
+    "e86bdf8dcf68b7937f45a12c2229b443df76cc97daa3119f6835b458e9f96e10",
+    "69ab1db1ea4434b26b2271a2aa5e5ddde5f926d0e716a13d0b41f382f8c1987f",
+    "a1537d63c1ad27357f9568208c763c9d12068432b48525225cd1315858a46eeb"
+  ],
+  "Hermes/tests/agent/test_redact.py": [
+    "65f761e5725450ec891deb862019e730372d27e49810147f149870ac49c77033",
+    "3f67e5ea08498eeec216aec40cf88ccc6483ea955b13bda787dd58575382ae52",
+    "5a696d358e739ebe697080b1e9cc2f1cf25397b01078fb5ae4bdff54ff1a18af",
+    "b277f24fd013da24a72b58d0d5cb2d63c0486bfd0e39ac0dcd1fb0091002fbb2",
+    "5a1991f2cd432caca3d3ac0d88b11a447814bf00e9a0b30b0cde4d6ff2733be2",
+    "977b7ec104fb56cc781bf9316d207e203520660807d7a5c10e4894455c43c0e1"
+  ],
+  "Hermes/tests/agent/test_trace_upload.py": [
+    "d29887d602274257be92b3a69503ee46b39cd2f5b825c6b5e6a63bc0a5a96f35"
+  ],
+  "Hermes/tests/cli/test_quick_commands.py": [
+    "f13a7a28db0f3c1673032c006426b954819ad8c47b1832ac46ea331702cee6b1"
+  ],
+  "Hermes/tests/computer_use/test_cua_spawn_env_sanitization.py": [
+    "93339dbea09a86bd59d94b1932aa77c5aa3192634ebf309d59dcb4639ff20c0b"
+  ],
+  "Hermes/tests/gateway/test_api_server.py": [
+    "8d5319b69933d4229a85e87a079fb631f02ac87fa8b8fccc5592d6c5a23ff1f1",
+    "152cd9416332b9b96247f30fc7a05a4b09ac98e23a8d44f9ba9c285f1d9e2846",
+    "f064f64a5d316951fc34f0e1806f3ced3b99bd33f468f45945a270fdf7ec28cb",
+    "75f37669f659ca33b3ff4c030ad087bf96630e37b2662ff9b53b95f4b3d090db"
+  ],
+  "Hermes/tests/gateway/test_session_model_override_persistence.py": [
+    "82ffcd26324e4aea5675bfdde95944119c29ec121be403f419b0c41670b55744"
+  ],
+  "Hermes/tests/gateway/test_telegram_noise_filter.py": [
+    "98f7c9f513d2ab4f7d032b9f431a5b5fa7baba8a8dba31bb1ef67dbbe2f835b2",
+    "d48374f5b5f7028f48f4c945b5a9efa8395192e502aea84cdd7d2f7fbcedafdb"
+  ],
+  "Hermes/tests/hermes_cli/test_anthropic_model_flow_stale_oauth.py": [
+    "e5b24de4aa9e335638af0c5181c83abac53b5a8b6b40ef2a543249f248694147",
+    "2b6f1468d1c7badc0462132781981e4868cceea6304816c15a972f6199be3588"
+  ],
+  "Hermes/tests/hermes_cli/test_anthropic_oauth_flow.py": [
+    "c216cf337af502139bbf35993c9e4acb75352e44ee51292c5a58dd899aa2b4ad"
+  ],
+  "Hermes/tests/hermes_cli/test_debug.py": [
+    "7d14ba7b03ee0ade0192ed6c2245c2da8df975ab9ace52098f86a86fb48dc980",
+    "9fca4f17aa5e70ef6648dd1bb0645846403d04bb12e116053aa15b47b5425894",
+    "d50a243a9999df4ee713cb749e9b08964c7aeb8b9572bf3ed4b667f0546b36bb"
+  ],
+  "Hermes/tests/hermes_cli/test_inventory.py": [
+    "20ee715c61e5186382b3f805fff71717e586a1487ee17892f4222b537a363c8e"
+  ],
+  "Hermes/tests/hermes_cli/test_profile_export_credentials.py": [
+    "b277f24fd013da24a72b58d0d5cb2d63c0486bfd0e39ac0dcd1fb0091002fbb2"
+  ],
+  "Hermes/tests/hermes_cli/test_runtime_provider_resolution.py": [
+    "4a8eb0705677c5130798e9dc0e44b7e92edb54ff7866c545e3967341c861ff2a"
+  ],
+  "Hermes/tests/hermes_cli/test_sessions_export_md_cli.py": [
+    "dc02122a82429e55b4d5085dd4ce99cf23a5f28b2f7b8ac4e325fc60e642ca73"
+  ],
+  "Hermes/tests/hermes_cli/test_set_config_value.py": [
+    "cae8b801f9e3fba22a5e8e61ddbe8ad8f85a57010f19152f8096dbb08768c18d"
+  ],
+  "Hermes/tests/plugins/test_a2a_plugin.py": [
+    "e398495ce6f9682638693bc79c5e68e763856a427ca9c2eda4ac6f7fa8d6b27c"
+  ],
+  "Hermes/tests/run_agent/test_anthropic_third_party_oauth_guard.py": [
+    "268d15244e7c90c5e5c2ac035a06c1bd44b34d31ff42b461df593dae40f33db4",
+    "c586cd8960158b4cdd4d729554d3ad1b04f315cd5b9d535f263a4b7301984e13"
+  ],
+  "Hermes/tests/run_agent/test_run_agent.py": [
+    "77059f9a3e4325c751585ffa083e0166e05d93376d4422c2585e58bfd9316e1f",
+    "24ddb243bf67b2b495e1213689eaff1f88ef16dfe664e30c64974daa4bf2cf6c",
+    "46453b7a19c54008b8e083bcedae2c4ac6076571e36b3fb2fa6ba9207551c891",
+    "889da9e142c7070a3af5b9faeb150271a9b13311dae7c47a4654bf55e867b698"
+  ],
+  "Hermes/tests/skills/test_openclaw_migration_hardening.py": [
+    "30999cb66196cb839c5c4013d21960b84c3db2b355111442595bfaf2a2d89d4c"
+  ],
+  "Hermes/tests/test_command_secret_source.py": [
+    "cfbfd44eaff4f213dc10fd2988ce93c9321ca5afe4aaaed49b30e38227c96b16"
+  ],
+  "Hermes/tests/test_iron_proxy_e2e.py": [
+    "ff88c615873cc6f5e669d63738f3a2353ca63d8e07303a9f430a57f58290b06b",
+    "85f2aeb1d264b4380ca2aba63b839888092b525769a4d903a26d509818a0265e"
+  ],
+  "Hermes/tests/test_redaction_registry.py": [
+    "b39a5ef90410db3fa85fbb1b0fd5119e9aedc4e4215f014dfb1ca88909d5d91d"
+  ],
+  "Hermes/tests/tools/test_approval.py": [
+    "b37874663fb43f84335b45a8d343e2db10ea4300cf2e45035f6654fbf50be3f3"
+  ],
+  "Hermes/tests/tools/test_approval_plugin_hooks.py": [
+    "fca77af53e4a95471187f0ef4e080f00782a05c38e1b811b13a82eb9f68bfcef"
+  ],
+  "Hermes/tests/tools/test_memory_tool.py": [
+    "6ac31a86e9bb995464216399ddde2188efb9593810244b480c1838dba21dec90"
+  ],
+  "Hermes/tests/tools/test_process_registry.py": [
+    "65f761e5725450ec891deb862019e730372d27e49810147f149870ac49c77033",
+    "138bbe4093156e51d7d43fd8c9ccb4d5e2e525ff6d0fbb7c798ba243071d5c16",
+    "224473c47777c004017e1db169b631edf4c522b77cbf4959911a05083b36660d"
+  ],
+  "Hermes/tests/tools/test_terminal_error_redaction.py": [
+    "644cc1f30eb4f14e095d25a1ca63ae16e5405382c3b06965c3c7fd27db37052a"
+  ],
+  "Hermes/tests/tools/test_terminal_output_transform_hook.py": [
+    "5a696d358e739ebe697080b1e9cc2f1cf25397b01078fb5ae4bdff54ff1a18af"
+  ],
+  "Hermes/tests/tools/test_terminal_tool_exception_redaction.py": [
+    "6eca5077c6adbea561aad22a37b512f1e1cf65172c9fd246951595eade82428c"
+  ],
+  "Hermes/tests/tui_gateway/test_diagnostics_share_nous.py": [
+    "c99e03e40bc6c5bd935cc9b1248647ab10656fbd622a7cf5e9964ac3e8e03b07"
+  ],
+  "Hermes/website/docs/user-guide/features/credential-pools.md": [
+    "76703f094732905b5c7ed0f6441e59d384a37428e869f5cb05cc9ac80b364d1a"
+  ],
+  "Hermes/website/i18n/zh-Hans/docusaurus-plugin-content-docs/current/user-guide/features/credential-pools.md": [
+    "76703f094732905b5c7ed0f6441e59d384a37428e869f5cb05cc9ac80b364d1a"
+  ],
+  "oxlyc/electron/ai/hermes/modelRuntimeConfig.test.ts": [
+    "0c42e542ded595e15a2b33d52f19a1d02a6eca922c2026cb602759715cafac1a"
+  ],
+  "oxlyc/electron/providerAdapter/store.test.ts": [
+    "3350595a5476163e7ca057eddc5d8c5099c51e251ec6a167240eb8f45a92e91e"
+  ],
+  "oxlyc/scripts/relay-model-fetch-walkthrough.mjs": [
+    "d1fbff023ab407f222736f24ebf47551829e6f3df8e6fb7df9a2fd38e328d665"
+  ]
+}

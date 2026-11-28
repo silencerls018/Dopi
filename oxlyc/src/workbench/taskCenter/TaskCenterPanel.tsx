@@ -1,0 +1,359 @@
+// 任务中心面板（右上浮卡，照 OnboardingFloatingPanel 模式：不遮画布、不 dim、ESC/点外关）。
+// 方案：docs/archive/plan/2026-08-02-task-center-queue.md，样张 2026-08-02 拍板。
+//
+// 只负责画；分组/排序/可取消性判定全在纯函数 taskCenterEntries.ts（可单测）。
+import React from 'react'
+import { useTranslation } from 'react-i18next'
+import { Portal } from '@mantine/core'
+import { DotMatrixIcon } from '../../ui/app-shell/DotMatrixIcon'
+import './taskCenterPanel.css'
+import { useGenerationCanvasStore } from '../generationCanvas/store/generationCanvasStore'
+import { useGenerationQueueStore } from '../generationCanvas/runner/generationQueueStore'
+import { requestComfyuiCancel } from '../generationCanvas/runner/comfyuiTaskControl'
+// 重试复用既有链路（单发 confirmAndRunNode / 批量 confirmAndRunPlan），不另起一套付费路径。
+import { confirmAndRunNode } from '../generationCanvas/runner/generationRunController'
+import { confirmAndRunPlan } from '../generationCanvas/components/batchPlanPreview'
+import { buildDependencyWaves } from '../generationCanvas/runner/dependencyWaves'
+import { buildTaskCenterView, formatElapsed, type TaskCenterRow } from './taskCenterEntries'
+
+const PANEL_WIDTH = 380
+const TOP_OFFSET = 64
+const RIGHT_OFFSET = 12
+/** 进行中的已跑时长要走字，1s 一跳就够（别 rAF，白烧 CPU）。 */
+const TICK_MS = 1000
+
+type Props = {
+  opened: boolean
+  onClose: () => void
+  /** 点某一行 → 切到生成区并选中该节点。 */
+  onRevealNode?: (nodeId: string) => void
+}
+
+export function TaskCenterPanel({ opened, onClose, onRevealNode }: Props): JSX.Element | null {
+  const { t } = useTranslation()
+  const panelRef = React.useRef<HTMLDivElement>(null)
+  const entries = useGenerationQueueStore((state) => state.entries)
+  const batches = useGenerationQueueStore((state) => state.batches)
+  const nodes = useGenerationCanvasStore((state) => state.nodes)
+  const [now, setNow] = React.useState(() => Date.now())
+
+  React.useEffect(() => {
+    if (!opened) return
+    const id = window.setInterval(() => setNow(Date.now()), TICK_MS)
+    return () => window.clearInterval(id)
+  }, [opened])
+
+  React.useEffect(() => {
+    if (!opened) return
+    const handler = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') onClose()
+    }
+    window.addEventListener('keydown', handler)
+    return () => window.removeEventListener('keydown', handler)
+  }, [opened, onClose])
+
+  React.useEffect(() => {
+    if (!opened) return
+    const cleanup = { current: () => {} }
+    // rAF 延一帧再挂，否则「点开按钮」那次 mousedown 会立刻把自己关掉。
+    const frame = window.requestAnimationFrame(() => {
+      const handler = (event: MouseEvent) => {
+        if (panelRef.current && !panelRef.current.contains(event.target as Node)) onClose()
+      }
+      window.addEventListener('mousedown', handler)
+      cleanup.current = () => window.removeEventListener('mousedown', handler)
+    })
+    return () => {
+      window.cancelAnimationFrame(frame)
+      cleanup.current()
+    }
+  }, [opened, onClose])
+
+  const view = React.useMemo(
+    () => buildTaskCenterView({ entries, batches, nodes, fallbackTitle: t('taskCenter.untitledShot'), now }),
+    [entries, batches, nodes, t, now],
+  )
+
+  if (!opened) return null
+
+  const { rows, summary } = view
+  const running = rows.filter((row) => row.group === 'running')
+  const queued = rows.filter((row) => row.group === 'queued')
+  const done = rows.filter((row) => row.group === 'done')
+
+  const cancelQueued = (row: TaskCenterRow) => useGenerationQueueStore.getState().cancelEntry(row.batchId, row.nodeId)
+  const interruptRunning = (row: TaskCenterRow) => {
+    const node = nodes.find((candidate) => candidate.id === row.nodeId)
+    if (node) requestComfyuiCancel(node)
+  }
+  const cancelAllQueued = () => {
+    const batchIds = new Set(queued.map((row) => row.batchId))
+    batchIds.forEach((batchId) => useGenerationQueueStore.getState().cancelBatchRemaining(batchId))
+  }
+  // 失败重试：只对失败的重建依赖波次 → 走既有轻确认铸新令牌（不绕付费闸），成功的不重付。
+  const failedRows = done.filter((row) => row.outcome === 'error' && !row.recoverable)
+  const retryAllFailed = () => {
+    const state = useGenerationCanvasStore.getState()
+    void confirmAndRunPlan(
+      buildDependencyWaves(
+        failedRows.map((row) => row.nodeId),
+        { nodes: state.nodes, edges: state.edges },
+      ),
+    )
+  }
+
+  return (
+    <Portal>
+      <div
+        ref={panelRef}
+        role="dialog"
+        aria-label={t('taskCenter.title')}
+        data-oxlyc-right-panel="tasks"
+        className="task-center-panel flex flex-col overflow-hidden bg-oxlyc-paper border border-oxlyc-line shadow-oxlyc-lg"
+        style={{
+          position: 'fixed',
+          top: TOP_OFFSET,
+          right: RIGHT_OFFSET,
+          width: `min(${PANEL_WIDTH}px, calc(100vw - 24px))`,
+          maxHeight: `calc(100vh - ${TOP_OFFSET + 16}px)`,
+          borderRadius: 'var(--oxlyc-radius-lg)',
+          zIndex: 4000,
+          animation: 'oxlyc-panel-pop 140ms cubic-bezier(.2, .7, .3, 1)',
+        }}
+      >
+        <div className="task-center-panel__header flex items-center gap-2 px-3.5 pt-3 pb-2.5 border-b border-oxlyc-line">
+          <DotMatrixIcon name="tasks" size={22} className="text-oxlyc-ink-80" />
+          <span className="text-title text-oxlyc-ink">{t('taskCenter.title')}</span>
+          <span className="flex-1" />
+          <button
+            type="button"
+            aria-label={t('taskCenter.close')}
+            onClick={onClose}
+            className="oxlyc-feedback__close inline-flex items-center justify-center"
+          >
+            <DotMatrixIcon name="close" size={18} />
+          </button>
+        </div>
+
+        <TaskCenterSummaryBar
+          summary={summary}
+          onRetryAllFailed={failedRows.length > 0 ? retryAllFailed : undefined}
+          onCancelAll={cancelAllQueued}
+          onResume={() => summary.pausedBatchId && useGenerationQueueStore.getState().resumeBatch(summary.pausedBatchId)}
+          onCancelPaused={() =>
+            summary.pausedBatchId && useGenerationQueueStore.getState().cancelBatchRemaining(summary.pausedBatchId)
+          }
+        />
+
+        <div className="flex-1 min-h-0 overflow-y-auto py-1">
+          {running.length > 0 ? (
+            <SectionHeader icon={<DotMatrixIcon name="generation" size={16} className="animate-pulse motion-reduce:animate-none" />} label={t('taskCenter.sections.running', { count: running.length })} />
+          ) : null}
+          {running.map((row) => (
+            <TaskRow key={row.id} row={row} onReveal={onRevealNode} onCancel={() => interruptRunning(row)} />
+          ))}
+
+          {queued.length > 0 ? (
+            <SectionHeader
+              icon={<DotMatrixIcon name="clock" size={16} />}
+              label={t('taskCenter.sections.queued', { count: queued.length })}
+              note={t('taskCenter.freeToCancel')}
+            />
+          ) : null}
+          {queued.map((row) => (
+            <TaskRow key={row.id} row={row} onReveal={onRevealNode} onCancel={() => cancelQueued(row)} />
+          ))}
+
+          {done.length > 0 ? (
+            <SectionHeader icon={<DotMatrixIcon name="check" size={16} />} label={t('taskCenter.sections.done', { count: done.length })} />
+          ) : null}
+          {done.map((row) => (
+            <TaskRow
+              key={row.id}
+              row={row}
+              onReveal={onRevealNode}
+              {...(row.outcome === 'error' && !row.recoverable
+                ? { onRetry: () => void confirmAndRunNode(row.nodeId) }
+                : {})}
+            />
+          ))}
+
+          {rows.length === 0 ? (
+            <div className="px-3.5 py-9 text-center text-caption text-oxlyc-ink-40 leading-relaxed">
+              <DotMatrixIcon name="tasks" size={32} className="mx-auto mb-3 text-oxlyc-ink-30" />
+              {t('taskCenter.empty.title')}
+              <br />
+              {t('taskCenter.empty.hint')}
+            </div>
+          ) : null}
+        </div>
+
+        <style>{`
+          @keyframes oxlyc-panel-pop {
+            from { opacity: 0; transform: translateY(-4px) scale(0.985); }
+            to   { opacity: 1; transform: translateY(0) scale(1); }
+          }
+        `}</style>
+      </div>
+    </Portal>
+  )
+}
+
+function SectionHeader({ icon, label, note }: { icon: React.ReactNode; label: string; note?: string }): JSX.Element {
+  return (
+    <div className="flex items-center gap-1.5 px-3.5 pt-2 pb-1 text-micro text-oxlyc-ink-60">
+      <span className="inline-flex text-oxlyc-ink-40">{icon}</span>
+      {label}
+      {note ? <span className="text-oxlyc-accent">· {note}</span> : null}
+    </div>
+  )
+}
+
+function TaskCenterSummaryBar({
+  summary,
+  onCancelAll,
+  onRetryAllFailed,
+  onResume,
+  onCancelPaused,
+}: {
+  summary: ReturnType<typeof buildTaskCenterView>['summary']
+  onCancelAll: () => void
+  onRetryAllFailed?: () => void
+  onResume: () => void
+  onCancelPaused: () => void
+}): JSX.Element | null {
+  const { t } = useTranslation()
+  if (summary.pausedBatchId) {
+    // 连续失败刹车：这不是普通汇总，是要用户拿主意的一刻 —— 说清「为什么停」再给两条路。
+    return (
+      <div className="px-3.5 py-2.5 border-b border-oxlyc-line bg-oxlyc-ink-05 flex flex-col gap-1.5">
+        <div className="flex items-start gap-1.5 text-caption text-oxlyc-ink">
+          <DotMatrixIcon name="task-alert" size={18} className="mt-0.5 shrink-0 text-oxlyc-danger" />
+          <span>{t('taskCenter.brake.title')}</span>
+        </div>
+        <div className="text-micro text-oxlyc-ink-60 leading-relaxed">{t('taskCenter.brake.hint')}</div>
+        <div className="flex gap-1.5">
+          <SummaryAction label={t('taskCenter.brake.resume')} onClick={onResume} />
+          <SummaryAction label={t('taskCenter.brake.cancelRest')} onClick={onCancelPaused} />
+        </div>
+      </div>
+    )
+  }
+  const parts: string[] = []
+  if (summary.running > 0) parts.push(t('taskCenter.summary.running', { count: summary.running }))
+  if (summary.queued > 0) parts.push(t('taskCenter.summary.queued', { count: summary.queued }))
+  if (summary.failed > 0) parts.push(t('taskCenter.summary.failed', { count: summary.failed }))
+  if (parts.length === 0) return null
+  return (
+    <div className="flex items-center gap-2 px-3.5 py-2 border-b border-oxlyc-line bg-oxlyc-ink-05 text-caption text-oxlyc-ink-80">
+      <span className="flex-1">{parts.join(' · ')}</span>
+      {/* 还有没提交的 → 先给「停」；都跑完了才轮到「重试失败的」（同一时刻只给一个主动作，不堆按钮）。 */}
+      {summary.cancellable > 0 ? (
+        <SummaryAction label={t('taskCenter.cancelQueued', { count: summary.cancellable })} onClick={onCancelAll} />
+      ) : summary.running === 0 && summary.failed > 0 && onRetryAllFailed ? (
+        <SummaryAction label={t('taskCenter.retryFailed', { count: summary.failed })} onClick={onRetryAllFailed} />
+      ) : null}
+    </div>
+  )
+}
+
+function SummaryAction({ label, onClick }: { label: string; onClick: () => void }): JSX.Element {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className="shrink-0 text-micro text-oxlyc-ink-60 border border-oxlyc-line rounded-full px-2 py-0.5 hover:text-oxlyc-ink hover:border-oxlyc-ink-40 transition-[color,border-color] duration-[var(--oxlyc-transition-fast)]"
+    >
+      {label}
+    </button>
+  )
+}
+
+function TaskRow({
+  row,
+  onReveal,
+  onCancel,
+  onRetry,
+}: {
+  row: TaskCenterRow
+  onReveal?: (nodeId: string) => void
+  onCancel?: () => void
+  onRetry?: () => void
+}): JSX.Element {
+  const { t } = useTranslation()
+  const failed = row.outcome === 'error' && !row.recoverable
+  return (
+    <div
+      role="button"
+      tabIndex={0}
+      onClick={() => onReveal?.(row.nodeId)}
+      onKeyDown={(event) => {
+        if (event.key === 'Enter' || event.key === ' ') onReveal?.(row.nodeId)
+      }}
+      className="task-center-panel__row flex gap-2.5 px-3.5 py-2 items-start cursor-pointer hover:bg-oxlyc-ink-05 transition-[background] duration-[var(--oxlyc-transition-fast)]"
+    >
+      <DotMatrixIcon
+        name={row.group === 'running' ? 'generation' : row.group === 'queued' ? 'clock' : failed ? 'task-alert' : row.outcome === 'cancelled' ? 'close' : row.recoverable ? 'task-help' : 'check'}
+        size={17}
+        className={failed ? 'mt-0.5 text-oxlyc-danger' : 'mt-0.5 text-oxlyc-ink-40'}
+      />
+      <div className="flex-1 min-w-0">
+        <div className={['text-body-sm truncate', failed ? 'text-oxlyc-ink' : 'text-oxlyc-ink-80'].join(' ')}>{row.title}</div>
+        <div className={['text-micro mt-0.5 truncate', failed ? 'text-oxlyc-danger' : 'text-oxlyc-ink-60'].join(' ')}>
+          {row.group === 'queued'
+            ? row.waveIndex > 0
+              ? t('taskCenter.row.waitingWave', { wave: row.waveIndex + 1 })
+              : t('taskCenter.row.waitingSlot')
+            : row.group === 'running'
+              ? [row.phaseText, row.elapsedMs !== undefined ? t('taskCenter.row.elapsed', { time: formatElapsed(row.elapsedMs) }) : '']
+                  .filter(Boolean)
+                  .join(' · ')
+              : row.outcome === 'cancelled'
+                ? t('taskCenter.row.cancelled')
+                : row.recoverable
+                  ? t('taskCenter.row.recoverable')
+                  : failed
+                    ? row.error || t('taskCenter.row.failed')
+                    : t('taskCenter.row.took', { time: formatElapsed(row.elapsedMs) })}
+        </div>
+        {/* 只有真拿到百分比才画进度条。很多厂商不报进度，画一条永远空的槽会被读成分隔线（走查实锤），
+            也是在假装知道进度。没数就不画，靠区段标题 + 已跑时长表达「在跑」。 */}
+        {row.group === 'running' && typeof row.percent === 'number' ? (
+          <div className="h-[3px] bg-oxlyc-ink-10 rounded-full mt-1.5 overflow-hidden">
+            <div className="h-full bg-oxlyc-accent rounded-full transition-[width] duration-[var(--oxlyc-transition-fast)]" style={{ width: `${row.percent}%` }} />
+          </div>
+        ) : null}
+        {row.cancel === 'none' && row.group === 'running' ? (
+          // 诚实交付：云端提交后停不下来，钱已经花了。给个假的取消按钮等于撒谎。
+          <div className="flex items-center gap-1 text-micro text-oxlyc-ink-40 mt-1">
+            <DotMatrixIcon name="lock" size={13} />
+            {t('taskCenter.row.submittedNoStop')}
+          </div>
+        ) : null}
+      </div>
+      {row.cancel !== 'none' && onCancel ? (
+        <button
+          type="button"
+          onClick={(event) => {
+            event.stopPropagation()
+            onCancel()
+          }}
+          className="shrink-0 text-micro text-oxlyc-ink-60 border border-oxlyc-line rounded-full px-2 py-0.5 hover:text-oxlyc-ink hover:border-oxlyc-ink-40 transition-[color,border-color] duration-[var(--oxlyc-transition-fast)]"
+        >
+          {row.cancel === 'free' ? t('taskCenter.row.cancel') : t('taskCenter.row.interrupt')}
+        </button>
+      ) : onRetry ? (
+        <button
+          type="button"
+          onClick={(event) => {
+            event.stopPropagation()
+            onRetry()
+          }}
+          className="shrink-0 text-micro text-oxlyc-ink-60 border border-oxlyc-line rounded-full px-2 py-0.5 hover:text-oxlyc-ink hover:border-oxlyc-ink-40 transition-[color,border-color] duration-[var(--oxlyc-transition-fast)]"
+        >
+          {t('taskCenter.row.retry')}
+        </button>
+      ) : null}
+    </div>
+  )
+}

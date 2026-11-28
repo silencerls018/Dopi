@@ -1,0 +1,166 @@
+import { describe, expect, it, vi } from 'vitest'
+import { canSubmitDramaGenerationReview, getDramaGenerationPreview, type DramaGenerationPreviewContext, type DramaGenerationReview } from './generationPreviewSession'
+import type { DramaAsset } from './model'
+
+const context: DramaGenerationPreviewContext = {
+  initialIds: ['lead', 'coat'], ids: ['coat'], force: true, pause: true, writesPrompts: true,
+  selection: 'costume-skill', writer: { kind: 'hermes' },
+  target: { modelKey: 'image', label: '图片模型', parameters: { ratio: '9:16' } },
+}
+const review: DramaGenerationReview = {
+  document: { version: 1, library: { version: 1, title: '冬日', assets: [], scenes: [] }, layout: {}, generation: {} },
+  writing: new Map([['coat', { prompt: '换成一件蓝色外套', profile: { mode: 'asset', source: '资产提示词', fingerprint: '' } }]]),
+  writer: 'Hermes', target: context.target,
+}
+
+describe('project-owned generation previews', () => {
+  it('unrelated completions keep a review usable, but changed prompts and source images invalidate it', () => {
+    const lead: DramaAsset = { id: 'lead', name: '主角', canonicalName: '主角', category: 'character', prompt: '主角正面',
+      sourcePrompt: '', sourceName: '主角', subject: '主角', subjectId: 'lead', variant: '', scope: '', isLead: true,
+      usages: [], dependencies: [], states: [], archived: false }
+    const coat: DramaAsset = { ...lead, id: 'coat', isLead: false, prompt: '蓝色外套',
+      dependencies: [{ sourceId: 'lead', sourceName: '主角', editPrompt: '换装' }] }
+    const selected = { mediaKey: 'portrait', url: 'oxlyc-local://media/portrait', name: '底图', projectId: 'p' }
+    const document: DramaGenerationReview['document'] = { ...review.document,
+      library: { ...review.document.library, assets: [lead, coat] },
+      generation: { lead: { status: 'ready', history: [selected], selected } } }
+    const snapshot = { ...review, document }
+    const updated = { ...document, generation: { ...document.generation, prop: { status: 'review' as const, history: [] } } }
+    expect(canSubmitDramaGenerationReview(snapshot, updated)).toBe(true)
+    expect(canSubmitDramaGenerationReview(snapshot, { ...updated, imagePromptLanguage: 'en' })).toBe(true)
+    expect(canSubmitDramaGenerationReview(snapshot, { ...updated, imagePromptLanguage: 'zh' })).toBe(false)
+    const manifest = { ...snapshot, projectPlan: { waves: [['coat']], pausedIds: [], blocked: [] } }
+    expect(canSubmitDramaGenerationReview(manifest, updated, [])).toBe(false)
+    expect(canSubmitDramaGenerationReview(manifest, updated)).toBe(true)
+    expect(canSubmitDramaGenerationReview(manifest, { ...updated, library: { ...document.library,
+      assets: [lead, coat, { ...coat, id: 'another-look' }] } })).toBe(false)
+    expect(canSubmitDramaGenerationReview(snapshot, { ...updated, library: { ...document.library,
+      assets: [lead, { ...coat, prompt: '红色外套' }] } })).toBe(false)
+    const replacement = { ...selected, mediaKey: 'portrait-2', url: 'oxlyc-local://media/portrait-2' }
+    expect(canSubmitDramaGenerationReview(snapshot, { ...updated, generation: { ...updated.generation,
+      lead: { status: 'ready', history: [replacement, selected], selected: replacement } } })).toBe(false)
+    const withUpload = { ...snapshot, referenceOverrides: { coat: { sourceId: null, sourceName: '上传', image: selected } } }
+    expect(canSubmitDramaGenerationReview(withUpload, { ...updated, generation: { ...updated.generation,
+      lead: { status: 'ready', history: [replacement, selected], selected: replacement } } })).toBe(true)
+    const withProjectPortrait = { ...snapshot, referenceOverrides: { coat: { sourceId: 'lead', sourceName: '主角', image: selected } } }
+    expect(canSubmitDramaGenerationReview(withProjectPortrait, updated, [])).toBe(false)
+    const withOutfit = { ...withUpload, outfitReferences: { coat: { sourceId: 'lead', sourceName: '服装', image: selected } } }
+    expect(canSubmitDramaGenerationReview(withOutfit, updated, [])).toBe(false)
+    expect(canSubmitDramaGenerationReview(withOutfit, { ...updated, generation: { ...updated.generation,
+      lead: { status: 'ready', history: [replacement], selected: replacement } } })).toBe(false)
+    expect(canSubmitDramaGenerationReview(withProjectPortrait, { ...updated, generation: { ...updated.generation,
+      lead: { status: 'ready', history: [replacement], selected: replacement } } })).toBe(false)
+  })
+
+  it('continues without a mounted panel and returns the same scope and review on reopen', async () => {
+    const session = getDramaGenerationPreview('background')
+    const listener = vi.fn()
+    const unsubscribe = session.subscribe(listener)
+    let finish!: (value: DramaGenerationReview) => void
+    let progress!: (value: string) => void
+    let signal!: AbortSignal
+    const write = vi.fn((activeSignal: AbortSignal, status: typeof progress) => {
+      signal = activeSignal
+      progress = status
+      return new Promise<DramaGenerationReview>(resolve => { finish = resolve })
+    })
+    expect(session.start(context, write)).toBe(true)
+    expect(session.snapshot().progress).toBe('正在读取写词 Skill…')
+    unsubscribe()
+    progress('正在写第 1 项')
+    expect(session.snapshot().progress).toBe('正在写第 1 项')
+    expect(session.start(context, write)).toBe(false)
+    session.clear()
+    expect(signal.aborted).toBe(false)
+    finish(review)
+    await Promise.resolve()
+
+    const reopened = getDramaGenerationPreview('background')
+    expect(reopened.snapshot()).toMatchObject({ status: 'ready', context, review })
+    expect(reopened.snapshot().review?.document).toBe(review.document)
+    expect(reopened.start(context, write)).toBe(false)
+    expect(getDramaGenerationPreview('another-project').snapshot().status).toBe('idle')
+    expect(listener).toHaveBeenCalledTimes(1)
+    expect(write).toHaveBeenCalledTimes(1)
+    reopened.clear()
+    expect(session.snapshot().status).toBe('idle')
+  })
+
+  it('edits only the confirmed asset, keeps the Skill result immutable and restores its cache identity', async () => {
+    const session = getDramaGenerationPreview('edit-batch-text')
+    const original = { prompt: '蓝色外套', negativePrompt: '反光', inputHash: 'skill-input', promptSkillId: 'costume',
+      profile: { mode: 'external' as const, source: '造型', fingerprint: 'file-version' } }
+    const writing = new Map([['coat', original], ['lead', original]])
+    session.start(context, async () => ({ ...review, writing, document: { ...review.document,
+      generation: { lead: { status: 'running', runId: 'existing-task', history: [] } } } }))
+    await Promise.resolve()
+    session.editWriting('coat', { prompt: '  白色外套\n\n保持构图。\n' })
+    session.editWriting('coat', { negativePrompt: '' })
+    session.editWriting('lead', { prompt: '不能改的已提交任务' })
+    const edited = getDramaGenerationPreview('edit-batch-text').snapshot().review?.writing
+    expect(edited?.get('coat')).toEqual({ prompt: '  白色外套\n\n保持构图。\n', negativePrompt: '',
+      profile: { mode: 'asset', source: '本次手动编辑', fingerprint: '' }, editedFrom: original.profile, promptSkillId: 'costume' })
+    expect(edited?.get('lead')).toBe(original)
+    expect(writing.get('coat')?.prompt).toBe('蓝色外套')
+    session.editWriting('coat')
+    expect(session.snapshot().review?.writing.get('coat')).toBe(original)
+    session.clear()
+  })
+
+  it.each(['late success', 'late error'])('ignores %s and stale progress after cancel and retry', async outcome => {
+    const session = getDramaGenerationPreview(outcome)
+    let signal!: AbortSignal
+    let report!: (progress: string) => void
+    let settle!: () => void
+    session.start(context, (activeSignal, onStatus) => {
+      signal = activeSignal
+      report = onStatus
+      return new Promise((resolve, reject) => {
+        settle = () => outcome === 'late success' ? resolve(review) : reject(new Error('旧写词请求失败'))
+      })
+    })
+    session.cancel()
+    expect(signal.aborted).toBe(true)
+    expect(session.snapshot().status).toBe('idle')
+    const retry = { ...context, ids: ['lead'], writesPrompts: false }
+    const newReview = { ...review, writer: '新写词结果' }
+    session.start(retry, async () => newReview)
+    report('旧进度')
+    expect(session.snapshot().progress).toBe('正在整理提示词…')
+    settle()
+    await Promise.resolve()
+    expect(session.snapshot()).toMatchObject({ status: 'ready', context: retry, review: newReview })
+  })
+
+  it('retains errors until cleared or retried', async () => {
+    const session = getDramaGenerationPreview('error')
+    session.start(context, async () => { throw new Error('无法读取规则') })
+    await Promise.resolve()
+    expect(session.snapshot()).toMatchObject({ status: 'failed', context, error: '无法读取规则' })
+    session.clear()
+    expect(session.snapshot().status).toBe('idle')
+    expect(session.start(context, async () => review)).toBe(true)
+    await Promise.resolve()
+    expect(session.snapshot().status).toBe('ready')
+  })
+
+  it('invalidates a background or reopened preview when the project language changes', async () => {
+    const session = getDramaGenerationPreview('change-language')
+    let finish!: (value: DramaGenerationReview) => void
+    let signal!: AbortSignal
+    session.start(context, active => {
+      signal = active
+      return new Promise(resolve => { finish = resolve })
+    })
+    session.invalidateLanguage('en')
+    expect(signal.aborted).toBe(false)
+    session.invalidateLanguage('zh')
+    expect(signal.aborted).toBe(true)
+    session.start({ ...context, imagePromptLanguage: 'zh' }, async () => review)
+    finish(review)
+    await Promise.resolve()
+    expect(session.snapshot()).toMatchObject({ status: 'ready', context: { imagePromptLanguage: 'zh' } })
+    getDramaGenerationPreview('change-language').invalidateLanguage('en')
+    expect(session.snapshot().status).toBe('idle')
+  })
+})

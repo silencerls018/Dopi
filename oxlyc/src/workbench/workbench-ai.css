@@ -1,0 +1,66 @@
+.workbench-shell {
+  --workbench-ai-panel-bg: var(--workbench-surface);
+}
+
+.workbench-creation-ai {
+  color: var(--workbench-ink);
+  background: var(--workbench-ai-panel-bg) !important;
+}
+
+.workbench-creation-ai {
+  border: 1px solid var(--oxlyc-line);
+  border-radius: var(--oxlyc-radius-lg);
+  box-shadow: var(--oxlyc-shadow-sm);
+}
+
+.workbench-creation-ai__header {
+  height: 44px;
+  min-height: 44px;
+  padding: 0 12px !important;
+  border-bottom: 1px solid var(--workbench-border-soft);
+  background: var(--oxlyc-paper);
+}
+
+.workbench-editor__scroll {
+  scrollbar-color: transparent transparent;
+  scrollbar-width: thin;
+}
+
+.workbench-editor__scroll:hover,
+.workbench-editor__scroll:focus-within,
+.workbench-editor__scroll.workbench-scrollbar-visible {
+  scrollbar-color: color-mix(in srgb, var(--oxlyc-ink) 22%, transparent) transparent;
+}
+
+.workbench-editor__scroll::-webkit-scrollbar {
+  width: 0;
+  height: 0;
+}
+
+.workbench-editor__scroll:hover::-webkit-scrollbar,
+.workbench-editor__scroll:focus-within::-webkit-scrollbar,
+.workbench-editor__scroll.workbench-scrollbar-visible::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.workbench-editor__scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.workbench-editor__scroll::-webkit-scrollbar-thumb {
+  border-radius: 999px;
+  background: transparent;
+}
+
+.workbench-editor__scroll:hover::-webkit-scrollbar-thumb,
+.workbench-editor__scroll:focus-within::-webkit-scrollbar-thumb,
+.workbench-editor__scroll.workbench-scrollbar-visible::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--oxlyc-ink) 18%, transparent);
+}
+.workbench-autogrow {
+  scrollbar-width: none;
+}
+.workbench-autogrow::-webkit-scrollbar {
+  display: none;
+}

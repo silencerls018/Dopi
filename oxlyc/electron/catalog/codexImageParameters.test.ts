@@ -1,0 +1,37 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, expect, it } from 'vitest';
+import { codexImageCodeArguments, codexImageParameterReceipt } from './codexImageParameters';
+const roots: string[] = [];
+afterEach(() => { for (const root of roots.splice(0)) fs.rmSync(root, { recursive: true, force: true }); });
+it('requires the correct native background receipt for this thread and output path', () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'oxlyc-codex-params-')); roots.push(home);
+  const now = Date.UTC(2026, 9, 16), id = '01a13df3-5757-79a0-be50-53804b8cd387', image = path.join(home, 'image.png');
+  const dir = path.join(home, 'sessions/2026/10/16'); fs.mkdirSync(dir, { recursive: true });
+  const log = path.join(dir, `rollout-${id}.jsonl`);
+  const event = (transparent_background: boolean, saved_path = image) => ({ type: 'event_msg', payload: { type: 'image_generation_end', transparent_background, saved_path, success: true } });
+  fs.writeFileSync(log, JSON.stringify(event(false)));
+  expect(codexImageParameterReceipt(home, id, now, { transparent_background: true }, image)).toBeNull();
+  fs.writeFileSync(log, JSON.stringify(event(true, path.join(home, 'other.png'))));
+  expect(codexImageParameterReceipt(home, id, now, { transparent_background: true }, image)).toBeNull();
+  fs.writeFileSync(log, JSON.stringify(event(true)));
+  expect(codexImageParameterReceipt(home, id, now, { transparent_background: true }, image)).toEqual({ transparent_background: true });
+});
+it('accepts a literal native call only with its matching returned pixels, not prose or unevaluated code', () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'oxlyc-codex-code-params-')); roots.push(home);
+  const now = Date.UTC(2026, 9, 16), id = '01a13df3-5757-79a0-be50-53804b8cd387', image = path.join(home, 'image.png');
+  const pixels = Buffer.from('native-result-pixels'); fs.writeFileSync(image, pixels);
+  const dir = path.join(home, 'sessions/2026/10/16'); fs.mkdirSync(dir, { recursive: true });
+  const code = 'const result = await tools.image_gen__imagegen({transparent_background:true,prompt:"draw true: blue"}); generatedImage(result);';
+  expect(codexImageCodeArguments(code)).toEqual({ transparent_background: true, prompt: 'draw true: blue' });
+  expect(codexImageCodeArguments('if (false) { ' + code + ' }')).toBeNull();
+  expect(codexImageCodeArguments(code.replace('true,prompt', 'Boolean(1),prompt'))).toBeNull();
+  const log = path.join(dir, `rollout-${id}.jsonl`), call = { type: 'response_item', payload: { type: 'custom_tool_call', name: 'exec', call_id: 'native-call', input: code } };
+  const output = { type: 'response_item', payload: { type: 'custom_tool_call_output', call_id: 'native-call', output: [{ type: 'input_image', image_url: 'data:image/png;base64,' + pixels.toString('base64') }] } };
+  fs.writeFileSync(log, [call, output].map(row => JSON.stringify(row)).join('\n'));
+  expect(codexImageParameterReceipt(home, id, now, { transparent_background: true }, image)).toEqual({ transparent_background: true });
+  output.payload.call_id = 'unrelated-call';
+  fs.writeFileSync(log, [call, output].map(row => JSON.stringify(row)).join('\n'));
+  expect(codexImageParameterReceipt(home, id, now, { transparent_background: true }, image)).toBeNull();
+});

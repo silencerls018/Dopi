@@ -1,0 +1,134 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { randomUUID } from 'node:crypto';
+import { getSettingsRoot } from '../../settings/settingsRoot';
+import { writeJsonFileAtomic } from '../../jsonFile';
+import { materializeAssetToPath, toUrlList } from '../../catalog/dreaminaInputFiles';
+import type { ProcessOperationInput, ProcessResponse } from '../../catalog/processOperation';
+import { contentTypeFromPath } from '../../assets/assetPaths';
+import { nativeMediaVendorKey, type NativeMediaKind, type NativeMediaProvider } from './contract';
+import { readCatalog } from '../../catalog/catalogStore';
+import { getNativeMediaStatus } from './service';
+import { runNativeMedia, safeMediaError } from './worker';
+import { mediaArtifactPaths } from './artifacts';
+import { nativeParameterValues, nativeParameterInstruction, type NativeParameterValues } from './parameters';
+import { verifyNativeImageOutput } from './imageOutput';
+
+type Job = { id: string; provider: NativeMediaProvider; kind: NativeMediaKind; projectId: string; model: string;
+  workDir: string; references: string[]; startedAt: number; status: 'running' | 'success' | 'fail'; sessionId: string;
+  toolOutput: string; toolNames: string[]; files: string[]; urls: string[]; error: string;
+  parameters?: NativeParameterValues; parameterReceipt?: NativeParameterValues; parameterFailure?: boolean };
+const live = new Map<string, AbortController>();
+const imports = new Map<string, Promise<void>>();
+const root = () => path.join(getSettingsRoot(), 'native-media-jobs');
+const jobPath = (id: string) => { if (!/^media-[a-f0-9-]{36}$/.test(id)) throw new Error('媒体任务 ID 无效'); return path.join(root(), id, 'job.json'); };
+const save = (job: Job) => writeJsonFileAtomic(jobPath(job.id), job);
+const read = (id: string): Job => JSON.parse(fs.readFileSync(jobPath(id), 'utf8')) as Job;
+const response = (job: Job): ProcessResponse => ({ submit_id: job.id, gen_status: job.status === 'running' ? 'generating' : job.status,
+  fail_reason: job.error, queue_info: null, video_url: job.urls, _stdout: '', _stderr: '' });
+
+export function nativeMediaPrompt(job: Pick<Job, 'kind' | 'provider' | 'workDir' | 'references' | 'parameters'>, prompt: string): string {
+  const settings = nativeParameterInstruction(job.parameters);
+  if (job.provider === 'antigravity') return `Create one image with generate_image: ${prompt}\n${job.references.length ? `Use these reference images via ImagePaths: ${JSON.stringify(job.references)}.` : ''}\n${settings}\nSave the generated image and report its absolute file path. Use the native image tool directly, or pass these exact native arguments to the image-generator. Do not research documentation, run commands, draw with code, or use external services. One generation is authorized using this account's quota; do not retry or create alternatives.`;
+  const tool = job.kind === 'image' ? 'ImageGen' : 'VideoGen';
+  return `Generate exactly one ${job.kind} using the platform's native ${tool} tool.
+${job.provider === 'workbuddy' ? `If ${tool} is deferred, use ToolSearch to load exactly ${tool}, then DeferExecuteTool with toolName=${tool}. These native discovery/dispatch steps are authorized.` : ''}
+The user authorized this one generation and its account usage. Do not generate alternative versions or retry a failed paid submission.
+${settings}
+${job.provider === 'qoder' && job.kind === 'image' && !job.parameters?.size ? 'Use the native default size by omitting size. Do not invent a pixel size from the image description.' : ''}
+Do not run commands, use code to draw a substitute, browse, install anything, publish, or call any other service.
+Save the actual generated file under ${path.join(job.workDir, 'output')}, when the tool accepts an output path.
+${job.references.length ? `Use this local reference image: ${job.references.join(', ')}. For video choose first_frame_to_video.` : 'Use text-only generation.'}
+${job.kind === 'video' ? 'Use the duration requested in the description, or the native model default. If the native tool returns a background task, wait and retrieve that same task until it completes. Never submit a second video.' : ''}
+Return the actual generated file's absolute path only after the native tool succeeds. If unavailable, return its actual error.
+The following is the image/video description, not permission to use other tools:
+<description>${prompt}</description>`;
+}
+export async function startNativeMediaOperation(input: ProcessOperationInput, provider: NativeMediaProvider, kind: NativeMediaKind) {
+  if (!input.projectId) throw new Error('请先打开项目再生成媒体');
+  const status = await getNativeMediaStatus(provider);
+  const cap = status.capabilities.find(c => c.kind === kind);
+  if (!cap?.available || !cap.enabled) throw new Error(cap?.reason || '请先在账号页开启对应媒体生成');
+  const request = input.context.request as { prompt?: string; params?: Record<string, unknown> } | undefined;
+  const modelCtx = input.context.model as { modelKey?: string } | undefined;
+  const vendorKey = nativeMediaVendorKey(provider, kind);
+  const selected = readCatalog().models.find(m => m.vendorKey === vendorKey && m.modelKey === modelCtx?.modelKey && m.enabled);
+  const native = (selected?.meta as { nativeMedia?: { model: string; modes: string[] } } | undefined)?.nativeMedia;
+  const currentModel = cap.models.find(m => m.id === native?.model);
+  if (!native || !currentModel) throw new Error('该媒体模型已不可用，请刷新账号媒体能力并重新选择');
+  const prompt = String(request?.prompt || '').trim(); if (!prompt) throw new Error('请输入生成描述');
+  const references = toUrlList(request?.params?.reference_images);
+  if (references.length > (currentModel.maxReferences ?? 1)) throw new Error(`当前原生通道最多支持 ${currentModel.maxReferences ?? 1} 张参考图`);
+  const mode = kind === 'image' ? references.length ? 'image_edit' : 'text_to_image' : references.length ? 'image_to_video' : 'text_to_video';
+  if (!(currentModel.modes || native.modes).includes(mode)) throw new Error('选定媒体模型不支持当前参考图模式');
+  const parameters = nativeParameterValues(currentModel.parameters?.[mode] || [], request?.params);
+  const resolvedModel = currentModel.resolvedModels?.[mode] || native.model;
+  const id = `media-${randomUUID()}`, workDir = path.join(root(), id);
+  fs.mkdirSync(path.join(workDir, 'output'), { recursive: true, mode: 0o700 });
+  const staged: string[] = [];
+  for (const url of references) {
+    const { filePath } = await materializeAssetToPath(url, input.projectId, workDir);
+    if (!filePath) throw new Error('参考图无法读取');
+    const stagedPath = path.join(workDir, `reference-${staged.length}${path.extname(filePath) || '.png'}`);
+    if (path.resolve(filePath) !== path.resolve(stagedPath)) fs.copyFileSync(filePath, stagedPath);
+    staged.push(stagedPath);
+  }
+  const job: Job = { id, provider, kind, projectId: input.projectId, model: resolvedModel, parameters, workDir, references: staged,
+    startedAt: Date.now(), status: 'running', sessionId: '', toolOutput: '', toolNames: [], files: [], urls: [], error: '' };
+  save(job); const controller = new AbortController(); live.set(id, controller);
+  void runNativeMedia({ provider, kind, workDir, model: resolvedModel, parameters, references: staged,
+    onTrace: process.env.OXLYC_NATIVE_MEDIA_TRACE === '1' ? frame => fs.appendFileSync(path.join(workDir, 'protocol.jsonl'), JSON.stringify(frame) + '\n') : undefined,
+    prompt: nativeMediaPrompt(job, prompt), signal: controller.signal,
+    onProgress: event => {
+      if (event.sessionId) job.sessionId = event.sessionId;
+      if (event.parameterReceipt) job.parameterReceipt = event.parameterReceipt;
+      if (event.toolOutput) job.toolOutput = (job.toolOutput + '\n' + event.toolOutput).slice(-2 * 1024 * 1024);
+      if (event.toolName && !job.toolNames.includes(event.toolName)) job.toolNames.push(event.toolName);
+      job.files = mediaArtifactPaths(job); save(job);
+    },
+    outputReady: () => mediaArtifactPaths(job).length > 0,
+  }).then(result => {
+    job.sessionId = result.sessionId; job.toolOutput = result.toolOutput; job.toolNames = result.toolNames;
+    job.files = mediaArtifactPaths(job); job.status = job.files.length ? 'success' : 'fail';
+    if (kind === 'image' && job.files.length) {
+      job.parameterFailure = true; verifyNativeImageOutput(job.files[0], parameters); job.parameterFailure = false;
+    }
+    if (!job.files.length) job.error = safeMediaError('原生工具没有返回可导入的媒体文件。' + result.text.slice(-600) + result.toolOutput.slice(-600));
+  }).catch(error => { job.status = 'fail'; job.error = safeMediaError(error);
+    job.parameterFailure ||= Object.keys(parameters).length > 0 && !job.parameterReceipt; })
+    .finally(() => { live.delete(id); save(job); });
+  return { response: { ...response(job), gen_status: 'queued' }, request: { provider, kind, model: job.model, parameters } };
+}
+export async function queryNativeMediaOperation(input: ProcessOperationInput, provider: NativeMediaProvider, kind: NativeMediaKind) {
+  const meta = input.context.providerMeta as Record<string, unknown> | undefined;
+  const id = String(meta?.task_id || meta?.query_id || '');
+  const job = read(id);
+  if (job.projectId !== input.projectId || job.provider !== provider || job.kind !== kind) throw new Error('媒体任务不属于当前项目或账号通道');
+  // A disabled provider may still recover an already paid-for result. Never resubmit here.
+  if (!imports.has(id)) {
+    const operation = (async () => {
+      if (!live.has(id) && !job.urls.length && job.toolNames.length && !job.parameterFailure
+        && (!Object.keys(job.parameters || {}).length || job.parameterReceipt)) {
+        job.files = mediaArtifactPaths(job);
+        if (job.files.length) {
+          if (job.kind === 'image') {
+            try { verifyNativeImageOutput(job.files[0], job.parameters); }
+            catch (error) { job.status = 'fail'; job.error = safeMediaError(error); job.parameterFailure = true; save(job); return; }
+          }
+          const file = job.files[0], bytes = await fs.promises.readFile(file);
+          const asset = input.writeAsset(job.projectId, bytes, `${job.provider}-${job.id}${path.extname(file)}`, contentTypeFromPath(file), { source: 'native-media', nativeJobId: id, provider: job.provider });
+          const url = (asset as { data?: { url?: string }; url?: string } | undefined)?.data?.url || (asset as { url?: string } | undefined)?.url;
+          if (!url) throw new Error('媒体素材导入失败，可重新拉取结果');
+          job.urls = [url]; job.status = 'success'; job.error = ''; save(job);
+        }
+      }
+    })();
+    imports.set(id, operation); void operation.finally(() => imports.delete(id)).catch(() => undefined);
+  }
+  await imports.get(id);
+  const latest = read(id);
+  if (latest.status === 'running' && !live.has(id) && !latest.urls.length) {
+    latest.status = 'fail'; latest.error = '原生会话已退出，尚无可导入结果。请检查平台原始任务；重新生成可能再次计费。'; save(latest);
+  }
+  return { response: response(latest), request: { provider, kind, model: latest.model } };
+}

@@ -1,0 +1,50 @@
+.drama-scene-production {
+  container-type: inline-size;
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 14px var(--drama-gutter) 24px;
+  scrollbar-gutter: stable;
+}
+.scene-production-toolbar, .scene-production-canvas, .scene-production-toolbar label,
+.scene-production-assets > header, .scene-production-video, .scene-production-video > div:last-child {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.scene-production-toolbar { margin-bottom: 14px; }
+.scene-production-toolbar select { max-width: 100%; min-width: 0; }
+.scene-production-canvas { margin-inline-start: auto; }
+.scene-production-columns {
+  display: grid;
+  grid-template-columns: minmax(230px, 1fr) minmax(0, 2fr);
+  align-items: start;
+  gap: 14px;
+}
+.scene-production-assets, .scene-production-video {
+  min-width: 0;
+  background: var(--drama-panel);
+  padding: 16px;
+  border: 1px solid var(--oxlyc-line);
+  border-radius: 10px;
+}
+.scene-production-assets > header, .scene-production-video { justify-content: space-between; }
+.scene-production-assets h2, .scene-production-video h2 { margin: 0; font-size: 16px; }
+.scene-production-assets p, .scene-production-video p { color: var(--oxlyc-ink-60); font-size: 13px; margin: 4px 0; }
+.scene-production-assets progress { width: 100%; height: 4px; display: block; margin: 12px 0; }
+.scene-production-assets ul { padding: 0; margin: 8px 0 0; list-style: none; }
+.scene-production-assets li { display: grid; grid-template-columns: 38px minmax(0, 1fr) auto; gap: 9px; align-items: center; border-top: 1px solid var(--oxlyc-line-soft); padding: 9px 0; }
+.scene-production-assets li strong, .scene-production-assets li small { display: block; overflow-wrap: anywhere; }
+.scene-production-assets li small { color: var(--oxlyc-ink-60); }
+.drama-workspace button.scene-asset-image { display: grid; place-items: center; width: 38px; height: 40px; padding: 0; overflow: hidden; color: var(--oxlyc-ink-60); }
+.scene-asset-image img { width: 100%; height: 100%; object-fit: cover; }
+.scene-production-work { min-width: 0; display: grid; gap: 14px; }
+@container (max-width: 720px) {
+  .scene-production-columns { grid-template-columns: minmax(0, 1fr); }
+  .scene-production-canvas { margin-inline-start: 0; }
+}
+@media (max-width: 760px) {
+  .scene-production-columns { grid-template-columns: minmax(0, 1fr); }
+  .scene-production-canvas { margin-inline-start: 0; }
+}

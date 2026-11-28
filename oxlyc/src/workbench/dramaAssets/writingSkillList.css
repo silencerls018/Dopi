@@ -1,0 +1,94 @@
+.drama-skill-list {
+  display: grid;
+  min-width: 0;
+  gap: 7px;
+}
+.drama-skill-list-title {
+  color: var(--oxlyc-ink);
+  font-size: 13px;
+  font-weight: 600;
+}
+.drama-skill-list-frame {
+  overflow: hidden;
+  border: 1px solid var(--oxlyc-line);
+  border-radius: 10px;
+  background: var(--oxlyc-paper);
+}
+.drama-skill-list-scroll {
+  max-height: clamp(140px, 38vh, 320px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+.drama-skill-section { padding: 5px; }
+.drama-skill-section + .drama-skill-section { border-top: 1px solid var(--oxlyc-line-soft); }
+.drama-skill-section-title {
+  padding: 3px 9px 2px;
+  color: var(--oxlyc-ink-60);
+  font-size: 11px;
+}
+.drama-workspace .drama-skill-section label.drama-skill-choice {
+  position: relative;
+  display: grid;
+  grid-template-columns: 17px minmax(0, 1fr) 16px;
+  gap: 8px;
+  align-items: center;
+  min-height: 32px;
+  padding: 5px 9px;
+  border-radius: 6px;
+  color: var(--oxlyc-ink-60);
+  cursor: pointer;
+}
+.drama-skill-choice input[type="radio"] {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  margin: 0;
+  cursor: inherit;
+}
+.drama-skill-choice:has(input:enabled):hover { background: var(--oxlyc-ink-05); }
+.drama-workspace label.drama-skill-choice:has(input:checked) {
+  background: var(--oxlyc-accent-soft);
+  color: var(--oxlyc-accent);
+}
+.drama-skill-choice:has(input:focus-visible) { outline: 2px solid var(--oxlyc-accent); outline-offset: -2px; }
+.drama-workspace label.drama-skill-choice:has(input:disabled) { opacity: .65; cursor: default; }
+.drama-skill-choice-copy {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 1px 10px;
+  min-width: 0;
+  color: var(--oxlyc-ink);
+  font-size: 13px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.drama-skill-choice:has(input:checked) .drama-skill-choice-copy > span { font-weight: 600; }
+.drama-skill-choice-copy small { color: var(--oxlyc-ink-60); font-size: 11px; }
+.drama-skill-import {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 4px 6px;
+  border-top: 1px solid var(--oxlyc-line);
+  background: var(--oxlyc-ink-05);
+}
+.drama-workspace .drama-skill-import button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 28px;
+  padding: 3px 7px;
+  border: 0;
+  color: var(--oxlyc-ink-80);
+  background: transparent;
+  font-size: 12px;
+}
+.drama-workspace .drama-skill-import button:enabled:hover { background: var(--oxlyc-paper); }
+.drama-quick-writing > .drama-project-skill {
+  max-height: calc(100vh - 100px);
+  overflow-y: auto;
+}

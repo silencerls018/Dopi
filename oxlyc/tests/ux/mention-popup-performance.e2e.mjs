@@ -1,0 +1,90 @@
+// Production-bundled real editor and synthetic assets; no user data.
+import path from 'node:path'
+import assert from 'node:assert/strict'
+import { withProductionFixture } from './productionFixture.mjs'
+
+await withProductionFixture('tests/ux/mention-popup-performance.fixture.tsx', 'mention-popup-regression', async (page, { base, output }) => {
+  const open = async (query = '') => {
+    await page.goto(base + '/' + query)
+    await page.waitForFunction(() => window.mentionAudit?.editor)
+    await page.locator('.ProseMirror').click()
+    await page.keyboard.press('@')
+    await page.locator('[data-mention-list]').waitFor()
+    await page.locator('[data-mention-item]').first().waitFor()
+  }
+  const assertBounded = async () => {
+    const rows = await page.locator('[data-mention-item]').count()
+    assert(rows > 0 && rows <= 20, `Mounted ${rows} rows`)
+  }
+  await open()
+  await assertBounded()
+  assert.match(await page.locator('[data-mention-kind=image]').innerText(), /3000/)
+  assert.equal(await page.locator('[data-mention-group=current]').count(), 1)
+  assert((await page.locator('[data-mention-group=canvas]').count()) > 0)
+  await page.keyboard.press('ArrowUp') // Wrap to the last item, beyond the initial viewport.
+  await page.locator('[data-mention-item=item-2999][aria-current=true]').waitFor()
+  await assertBounded()
+  await page.keyboard.press('Enter')
+  await page.locator('[data-asset-mention]').waitFor()
+  assert.equal(await page.evaluate(() => window.mentionAudit.selected.url), '/image/2999.png')
+  assert.match(await page.locator('#prompt').innerText(), /asset:.*2999/)
+
+  await open()
+  await page.locator('[data-mention-scroll]').evaluate((element) => { element.scrollTop = element.scrollHeight })
+  await page.locator('[data-mention-item=item-2999]').waitFor()
+  await page.keyboard.type('asset-2999')
+  await page.waitForFunction(() => document.querySelectorAll('[data-mention-item]').length === 1)
+  await page.locator('[data-mention-item=item-2999]').click()
+  assert.equal(await page.evaluate(() => window.mentionAudit.selected.key), 'item-2999')
+
+  await open()
+  await page.locator('[data-mention-kind=audio]').click()
+  await page.locator('[data-mention-item=audio]').waitFor()
+  await page.keyboard.press('ArrowLeft')
+  await page.locator('[data-mention-item=video]').waitFor()
+  await page.keyboard.press('ArrowLeft')
+  await page.locator('[data-mention-item=item-0]').waitFor()
+  await page.keyboard.type('no-such-asset')
+  await page.waitForFunction(() => document.querySelectorAll('[data-mention-item]').length === 0)
+  await page.keyboard.press('Escape')
+  await page.waitForFunction(() => !document.querySelector('[data-mention-list]'))
+
+  await open('?local=1')
+  await page.waitForFunction(() => document.querySelector('[data-mention-item] img')?.getAttribute('src')?.startsWith('/thumbnail/'))
+  const localState = await page.evaluate(() => ({
+    requests: window.mentionAudit.requests,
+    sources: Array.from(document.querySelectorAll('[data-mention-item] img')).map((image) => image.getAttribute('src')),
+  }))
+  assert(localState.requests.length > 0 && localState.requests.length <= 20)
+  assert(localState.requests.every((request) => request.profile === 'thumbnail' && request.projectId === 'source-project'))
+  assert(localState.sources.every((url) => url.startsWith('/thumbnail/')))
+  await page.keyboard.press('Enter')
+  await page.locator('[data-asset-mention]').waitFor()
+  assert.equal(await page.evaluate(() => window.mentionAudit.selected.url), 'oxlyc-local://asset/source-project/image-0.png')
+  assert.match(await page.locator('#prompt').innerText(), /oxlyc-local/)
+  await page.waitForFunction(() => document.querySelector('[data-asset-mention] img')?.getAttribute('src')?.startsWith('/thumbnail/'))
+
+  await page.setViewportSize({ width: 390, height: 500 })
+  await open('?local=1')
+  await assertBounded()
+  const bounds = await page.locator('[data-mention-list]').boundingBox()
+  assert(bounds.x >= 0 && bounds.x + bounds.width <= 390 && bounds.y >= 0 && bounds.y + bounds.height <= 500)
+  await page.screenshot({ path: path.join(output, 'small-viewport.png') })
+  await page.setViewportSize({ width: 1100, height: 800 })
+  await open('?visual=1')
+  await page.evaluate(() => { document.documentElement.dataset.mantineColorScheme = 'dark'; document.body.style.background = '#211f1c' })
+  const rowLayout = await page.locator('[data-mention-item]').first().evaluate((row) => {
+    const image = row.querySelector('img'), label = row.querySelector('span.min-w-0')
+    return { rowHeight: row.getBoundingClientRect().height, imageWidth: image.getBoundingClientRect().width, imageHeight: image.getBoundingClientRect().height, fit: getComputedStyle(image).objectFit, title: row.title, labelHeight: label.getBoundingClientRect().height }
+  })
+  assert.equal(rowLayout.rowHeight, 64)
+  assert.equal(rowLayout.imageWidth, 48)
+  assert.equal(rowLayout.imageHeight, 48)
+  assert.equal(rowLayout.fit, 'contain')
+  assert.ok(rowLayout.labelHeight > 17 && rowLayout.labelHeight <= 34)
+  assert.match(rowLayout.title, /898094980/)
+  await assertBounded()
+  await page.locator('[data-mention-item] img').evaluateAll((images) => Promise.all(images.map((image) => image.decode())))
+  await page.screenshot({ path: path.join(output, 'larger-thumbnails.png') })
+  console.log('PASS: bounded DOM, all 3000 candidates accessible, keyboard wrap/scroll, search from bottom, groups/tabs, empty/escape, 96px profile requests, original reference identity, inline chip thumbnails, small viewport')
+})

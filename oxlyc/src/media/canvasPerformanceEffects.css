@@ -1,0 +1,45 @@
+/* Opt-in, canvas-only decoration overrides. No universal animation reset:
+   playback, progress, transforms, hit targets and edge visibility stay intact.
+   Removing the mode attribute restores the original cascade. */
+:root[data-canvas-performance='true'] .generation-canvas-v2__connection-highlight {
+  animation: none !important;
+  background: var(--generation-connection-highlight, var(--oxlyc-accent));
+}
+
+:root[data-canvas-performance='true'] .generation-canvas-v2-node[data-appear='true'],
+:root[data-canvas-performance='true'] .generation-canvas-v2-node[data-focus-flash='true'] .generation-canvas-v2-node__preview,
+:root[data-canvas-performance='true'] .generation-canvas-v2-node__magic-reference-button,
+:root[data-canvas-performance='true'] .generation-canvas-v2-node__magic-reference-button.is-busy svg,
+:root[data-canvas-performance='true'] .generation-canvas-v2-node [class*='remove-bg-pulse'] {
+  animation: none !important;
+}
+
+:root[data-canvas-performance='true'] .generation-canvas-v2-node__media-loading::before,
+:root[data-canvas-performance='true'] .generation-canvas-v2-node .cthink-model-selected::after {
+  animation: none !important;
+  content: none !important;
+  will-change: auto !important;
+}
+
+:root[data-canvas-performance='true'] .generation-canvas-v2-node,
+:root[data-canvas-performance='true'] .generation-canvas-v2-node::after,
+:root[data-canvas-performance='true'] .generation-canvas-v2__edge-path,
+:root[data-canvas-performance='true'] .generation-canvas-v2__edge-dot,
+:root[data-canvas-performance='true'] .generation-canvas-v2-node__magic-reference-button {
+  transition: none !important;
+}
+
+/* Preserve ring/focus shadows and user-assigned title colors. Only remove
+   backdrop sampling here; don't flatten all shadows throughout the app. */
+:root[data-canvas-performance='true'] .generation-canvas-v2-node [class*='backdrop-blur'],
+:root[data-canvas-performance='true'] .generation-canvas-v2-node__derived-badge,
+:root[data-canvas-performance='true'] [data-canvas-node-title='true'] {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+:root[data-canvas-performance='true'] [data-canvas-node-title='true'],
+:root[data-canvas-performance='true'] .generation-canvas-v2-node__magic-reference-button,
+:root[data-canvas-performance='true'] .generation-canvas-v2-node .cthink-result-frosted {
+  box-shadow: none !important;
+}

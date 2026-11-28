@@ -1,0 +1,196 @@
+(() => {
+  const get = id => document.getElementById(id);
+  const dirs = JSON.parse(get("group-data").textContent);
+  const records = [...document.querySelectorAll(".record")];
+  const catalog = [...document.querySelectorAll(".catalog-card")];
+  const buttons = [...document.querySelectorAll("[data-view]")];
+  const query = get("query"), changes = get("changes"), menu = get("directory");
+  const picker = get("mobile-directory"), dialog = get("prompt");
+  const all = Symbol("all");
+  const labels = {role:"角色",scene:"场次",assets:"类别"};
+  const selection = Object.fromEntries(Object.entries(dirs).map(([k,v]) => [k,v[0]?.key ?? all]));
+  selection.assets = catalog[0]?.dataset.category ?? all;
+  selection.role = records[0]?.dataset.role ?? all;
+  let mode = ["role","scene","assets"].includes(location.hash.slice(1)) ? location.hash.slice(1) : "assets";
+
+  const families = new Map();
+  for (const card of catalog) {
+    if (!card.dataset.family) continue;
+    const key = JSON.stringify([card.dataset.category, card.dataset.family]);
+    if (!families.has(key)) families.set(key, []);
+    families.get(key).push(card);
+  }
+  const sections = [];
+  for (const siblings of families.values()) {
+    if (siblings.length < 2) continue;
+    const first = siblings[0];
+    const section = document.createElement("section");
+    section.className = "catalog-family";
+    const head = document.createElement("header"); head.className = "family-head";
+    const title = document.createElement("h3"); title.textContent = first.dataset.family;
+    const count = document.createElement("span"); count.className = "family-count";
+    const unit = {"人物资产":" 套造型", "场景资产":" 张场景图", "道具资产":" 张道具图"}[first.dataset.category];
+    const contents = document.createElement("div"); contents.className = "family-cards";
+    first.before(section); head.append(title, count); section.append(head, contents);
+    contents.append(...siblings);
+    sections.push({section, siblings, count, unit});
+  }
+  function showInline(card, enabled) {
+    let block = card.querySelector(".inline-prompts");
+    if (enabled && !block) {
+      block = document.createElement("div"); block.className = "inline-prompts";
+      for (const chip of card.querySelectorAll("[data-asset]")) {
+        const item = catalog[Number(chip.dataset.asset)];
+        const asset = item.querySelector("template").content;
+        const name = document.createElement("h4");
+        name.textContent = asset.querySelector("h2").textContent;
+        block.append(name);
+        const input = asset.querySelector(".image-input");
+        // A record may show its costume reference above. Other assets need their own input beside the prompt.
+        if (input && card !== item && (item.dataset.category !== "人物资产" || !card.querySelector(".image-input"))) {
+          block.append(input.cloneNode(true));
+        }
+        for (const part of asset.querySelectorAll(".prompt-part")) {
+          const heading = part.querySelector("h3").cloneNode(true);
+          block.append(heading, part.querySelector(".prompt-text").cloneNode(true));
+        }
+      }
+      card.append(block);
+    }
+    if (block) block.hidden = !enabled;
+  }
+  const assetText = catalog.map(a => a.querySelector("template").content.textContent.toLocaleLowerCase());
+  for (const card of records) {
+    const prompts = [...card.querySelectorAll("[data-asset]")].map(b => assetText[Number(b.dataset.asset)]);
+    card.searchText = (card.textContent + " " + prompts.join(" ")).toLocaleLowerCase();
+  }
+  catalog.forEach((card, i) => card.searchText = (card.dataset.family + " " + card.textContent).toLocaleLowerCase() + " " + assetText[i]);
+
+  function update() {
+    const isCatalog = mode === "assets";
+    get("record-list").hidden = isCatalog;
+    get("catalog-list").hidden = !isCatalog;
+    changes.closest("label").hidden = isCatalog;
+    const entries = isCatalog ? catalog : records;
+    const field = isCatalog ? "category" : mode;
+    const words = query.value.trim().toLocaleLowerCase();
+    const matches = entries.filter(c => (!words || c.searchText.includes(words)) &&
+      (isCatalog || !changes.checked || c.dataset.changed === "1"));
+    const keys = new Set(matches.map(c => c.dataset[field]));
+    const selected = selection[mode];
+    const groups = dirs[mode].filter(g => g.key === selected || keys.has(g.key) ||
+      (!words && (!changes.checked || isCatalog)));
+    const group = groups.find(g => g.key === selected);
+    const visible = new Set(matches.filter(c => selected === all || c.dataset[field] === selected));
+    entries.forEach(c => c.hidden = !visible.has(c));
+    if (isCatalog) {
+      for (const {section, siblings, count, unit} of sections) {
+        const n = siblings.filter(c => visible.has(c)).length;
+        section.hidden = n === 0;
+        count.textContent = n + unit;
+      }
+    }
+    for (const card of visible) showInline(card, get("show-prompts").checked);
+    get("empty").hidden = visible.size > 0;
+    get("directory-title").textContent = isCatalog ? "资产类别" : labels[mode]+"目录";
+    get("directory-count").textContent = mode === "role" ?
+      groups.filter(g => g.key !== "public").length + " 个角色" : groups.length + (mode === "scene" ? " 场" : " 类");
+    document.body.dataset.view = mode;
+    menu.replaceChildren(); picker.replaceChildren();
+    const items = [{key:all, title:"全部"+(isCatalog?"资产":labels[mode]), count:""}, ...groups];
+    for (const [i,g] of items.entries()) {
+      const button = document.createElement("button");
+      button.className = "entry"; button.type = "button";
+      const name = document.createElement("span");
+      name.textContent = (mode === "scene" && g.eyebrow ? g.eyebrow+"　" : "") + g.title;
+      const num = document.createElement("span"); num.className = "number"; num.textContent = g.count;
+      button.append(name,num);
+      if (g.key === selected) button.setAttribute("aria-current", "true");
+      button.addEventListener("click", () => {
+        selection[mode] = g.key; update();
+        menu.querySelector('[aria-current=true]')?.focus({preventScroll:true});
+      });
+      menu.append(button);
+      picker.add(new Option(name.textContent, String(i), false, g.key === selected));
+    }
+    picker.onchange = () => {selection[mode] = items[picker.selectedIndex].key; update();};
+    get("kind").textContent = group?.eyebrow || "";
+    get("selected-title").textContent = group?.title || items[0].title;
+    get("selected-sub").textContent = group?.sub || "";
+    get("selected-line").textContent = group?.line || "";
+    buttons.forEach(b => b.setAttribute("aria-pressed", String(b.dataset.view === mode)));
+  }
+
+  function show(next, key) {
+    mode = next;
+    if (key !== undefined) selection[mode] = key;
+    query.value = "";
+    changes.checked = false;
+    if (mode !== "assets") {
+      const field = mode === "scene" ? "orderScene" : "orderRole";
+      const ordered = [...records].sort((a,b) => Number(a.dataset[field]) - Number(b.dataset[field]));
+      get("record-list").append(...ordered);
+    }
+    update();
+  }
+  buttons.forEach(b => b.addEventListener("click", () => show(b.dataset.view)));
+  query.addEventListener("input",update);
+  changes.addEventListener("change",update);
+  get("show-prompts").addEventListener("change",update);
+  get("print").addEventListener("click",() => window.print());
+  const trail = [];
+  const back = document.createElement("button");
+  back.type = "button"; back.id = "back-asset"; back.textContent = "返回上一张"; back.hidden = true;
+  get("close").before(back);
+  function openAsset(id) {
+    const template = get("asset-" + id).querySelector("template");
+    const content = get("prompt-content");
+    content.replaceChildren(template.content.cloneNode(true));
+    const heading = content.querySelector("h2");
+    heading.id = "prompt-title"; heading.tabIndex = -1;
+    dialog.setAttribute("aria-labelledby", heading.id);
+    get("copy-status").textContent = "";
+    back.hidden = trail.length < 2;
+    if (!dialog.open) dialog.showModal();
+    dialog.scrollTop = 0;
+    heading.focus({preventScroll:true});
+  }
+  back.addEventListener("click", () => {
+    trail.pop();
+    openAsset(trail[trail.length - 1]);
+  });
+  dialog.addEventListener("close", () => { trail.length = 0; });
+  document.addEventListener("click",e=>{
+    const jump = e.target.closest(".jump");
+    if (jump) {
+      if (dialog.open) dialog.close();
+      show(jump.dataset.mode, jump.dataset.key);
+      get("selected-title").scrollIntoView({block:"start"});
+      get("selected-title").setAttribute("tabindex","-1");
+      get("selected-title").focus({preventScroll:true});
+      return;
+    }
+    const b = e.target.closest("[data-open-source], [data-asset]");
+    if (!b) return;
+    const id = b.dataset.openSource ?? b.dataset.asset;
+    if (!dialog.open) trail.length = 0;
+    trail.push(id);
+    openAsset(id);
+  });
+  get("close").addEventListener("click",()=>dialog.close());
+  dialog.addEventListener("click",async event=>{
+    const button = event.target.closest("[data-copy]");
+    if (!button) return;
+    const text = button.closest(".prompt-part").querySelector(".prompt-text").textContent;
+    let ok = false;
+    try {await navigator.clipboard.writeText(text);ok = true;}
+    catch {
+      const field = document.createElement("textarea");
+      field.value = text;dialog.append(field);field.select();
+      try {ok = document.execCommand("copy");} finally {field.remove();}
+    }
+    get("copy-status").textContent = ok ? (button.dataset.copy === "edit" ? "已复制编辑指令" : "已复制提示词") : "可选中上方全文复制";
+  });
+  show(mode);
+})();
+

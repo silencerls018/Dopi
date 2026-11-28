@@ -1,0 +1,102 @@
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { canvasNativeAssistantRoleId } from '../shared/canvasAssistant'
+import { NATIVE_CANVAS_AGENTS } from '../shared/nativeCanvas'
+import { registerConversationsIpc } from './conversationsIpc'
+import { sanitizeMessages, type PersistedConversations } from './conversationsStore'
+
+type Handler = (...args: unknown[]) => Promise<unknown>
+const mock = vi.hoisted(() => ({ root: '', handlers: new Map<string, Handler>() }))
+vi.mock('electron', () => ({ ipcMain: { handle: (name: string, handler: Handler) => mock.handlers.set(name, handler) } }))
+vi.mock('../runtimePaths', () => ({ getWorkspaceRepositoryDeps: () => ({}) }))
+vi.mock('../workspace/workspaceRepository', () => ({ resolveWorkspaceProjectDir: () => mock.root }))
+vi.mock('../projects/projectTaskReset', () => ({ projectTaskResetAt: () => 0 }))
+beforeEach(() => {
+  mock.root = fs.mkdtempSync(path.join(os.tmpdir(), 'oxlyc-native-history-'))
+  fs.mkdirSync(path.join(mock.root, '.oxlyc'))
+  mock.handlers.clear()
+  registerConversationsIpc()
+})
+afterEach(() => { fs.rmSync(mock.root, { recursive: true, force: true }) })
+const area = (content: string) => ({ activeId: 't', threads: [{ id: 't', title: '', createdAt: 1, updatedAt: 2, messages: [{ id: 'm', role: 'user', content }] }] })
+const read = () => mock.handlers.get('oxlyc:conversations:read')!({}, { projectId: 'p' }) as Promise<{ ok: boolean; conversations: PersistedConversations }>
+const write = (roles: unknown) => mock.handlers.get('oxlyc:conversations:write')!({}, { projectId: 'p', roles, preserveLegacyCanvas: true })
+
+it('round-trips real output identities and sanitized activities without persisting raw tool data', async () => {
+  const role = canvasNativeAssistantRoleId('canvas-one')
+  const reference = { kind: 'group', id: 'g', projectId: 'p', canvasId: 'canvas-one', label: '人物组' }
+  const activity = { id: 'call', toolName: 'oxlyc_edit_canvas', label: '整理分组', status: 'done', references: [reference] }
+  const message = { id: 'result', role: 'assistant', content: '', status: 'done', canvasActivity: [{ ...activity, rawArgs: 'private' }],
+    canvasReferences: [{ ...reference, filePath: 'private' }] }
+  await write({ [role]: { creation: area('保留'), generation: { activeId: 't', threads: [{ id: 't', title: '整理', createdAt: 1, updatedAt: 2, messages: [message] }] } } })
+  expect((await read()).conversations.roles[role].generation.threads[0].messages[0]).toEqual({
+    id: 'result', role: 'assistant', content: '', status: 'done', canvasActivity: [activity], canvasReferences: [reference],
+  })
+  expect(sanitizeMessages([{ ...message, role: 'user' }])[0].canvasActivity).toBeUndefined()
+})
+
+it('round-trips per-message Skill receipts without changing the user text or legacy messages', async () => {
+  const role = canvasNativeAssistantRoleId('canvas-one')
+  const generation = area('整理这段原文')
+  const nativeSkill = { id: 'user:one', name: '我的中文 Skill', status: 'provided' as const }
+  Object.assign(generation.threads[0].messages[0], { nativeSkill })
+  await write({ [role]: { creation: area('旧消息'), generation } })
+  const stored = (await read()).conversations.roles[role]
+  expect(stored.generation.threads[0].messages[0]).toEqual({ id: 'm', role: 'user', content: '整理这段原文', nativeSkill })
+  expect(stored.creation.threads[0].messages[0]).toEqual({ id: 'm', role: 'user', content: '旧消息' })
+})
+
+it('round-trips uploaded files and node identities through real conversation storage without private preview data', async () => {
+  const role = canvasNativeAssistantRoleId('canvas-one')
+  const file = { id: 'sql', fileName: 'schema.sql', url: 'oxlyc-local://asset/p/assets/schema.sql', contentType: 'application/sql',
+    kind: 'file', sizeBytes: 20, status: 'ready', source: { projectId: 'p', canvasId: 'canvas-one', nodeId: 'node-one' } }
+  const generation = area('原文\n第二行，不能改。')
+  Object.assign(generation.threads[0].messages[0], { attachments: [{ ...file, previewUrl: 'blob:private', localPath: 'C:/private.sql' },
+    { ...file, id: 'corrupt', url: 'blob:expired' }] })
+  await write({ [role]: { creation: area('旧普通消息'), generation } })
+  expect((await read()).conversations.roles[role].generation.threads[0].messages[0]).toEqual({
+    id: 'm', role: 'user', content: '原文\n第二行，不能改。', attachments: [file],
+  })
+  const bytes = fs.readFileSync(path.join(mock.root, '.oxlyc', 'conversations.json'), 'utf8')
+  expect(bytes).not.toContain('blob:')
+  expect(bytes).not.toContain('C:/private.sql')
+  expect(sanitizeMessages([{ id: 'old', role: 'user', content: '原来的文字' }])).toEqual([{ id: 'old', role: 'user', content: '原来的文字' }])
+  expect(sanitizeMessages([{ id: 'a', role: 'assistant', content: '回复', attachments: [file] }])[0].attachments).toBeUndefined()
+})
+
+it('only persists bounded display metadata on user messages', () => {
+  const base = { id: 'm', role: 'user', content: '原文' }
+  const skill = { id: 'user:one', name: 'Skill', status: 'model-read', path: 'private path', body: 'not history metadata' }
+  expect(sanitizeMessages([{ ...base, nativeSkill: skill }])[0].nativeSkill).toEqual({ id: 'user:one', name: 'Skill' })
+  for (const nativeSkill of [{ ...skill, id: '' }, { ...skill, name: 'x'.repeat(201) }, { ...skill, id: 'a\0b' }]) {
+    expect(sanitizeMessages([{ ...base, nativeSkill }])[0]).toEqual(base)
+  }
+  expect(sanitizeMessages([{ ...base, role: 'assistant', nativeSkill: skill }])[0].nativeSkill).toBeUndefined()
+})
+
+it('round-trips per-canvas native buckets beyond the crew-role cap, including encoded canvas IDs', async () => {
+  const crew = Object.fromEntries(Array.from({ length: 32 }, (_, i) => [`crew-${i}`, { creation: area('角色'), generation: area('原聊天') }]))
+  const native = Object.fromEntries(Array.from({ length: 40 }, (_, i) => [canvasNativeAssistantRoleId(`画布 ${i}`, NATIVE_CANVAS_AGENTS[i % NATIVE_CANVAS_AGENTS.length]), { creation: area(''), generation: area(`智能体 ${i}`) }]))
+  expect(await write({ ...crew, ...native })).toEqual({ ok: true })
+  const result = await read()
+  expect(result.ok).toBe(true)
+  expect(Object.keys(result.conversations.roles)).toHaveLength(72)
+  expect(result.conversations.roles[canvasNativeAssistantRoleId('画布 39', NATIVE_CANVAS_AGENTS[39 % NATIVE_CANVAS_AGENTS.length])].generation.threads[0].messages[0].content).toBe('智能体 39')
+  for (let i = 0; i < 40; i++) expect(result.conversations.roles[canvasNativeAssistantRoleId(`画布 ${i}`, NATIVE_CANVAS_AGENTS[i % NATIVE_CANVAS_AGENTS.length])].generation.threads[0].messages[0].content).toBe(`智能体 ${i}`)
+})
+
+it('persists native updates while preserving legacy custom chats byte-for-value', async () => {
+  const native = canvasNativeAssistantRoleId('canvas-one')
+  const legacy = { ...area('原角色台词'), customExtra: { source: '用户自定义' } }
+  fs.writeFileSync(path.join(mock.root, '.oxlyc', 'conversations.json'), JSON.stringify({ v: 3, roles: {
+    custom: { creation: area('创作'), generation: legacy }, [native]: { creation: area(''), generation: area('旧 Codex') },
+  } }))
+  expect(await write({ custom: { creation: area('创作'), generation: area('不应覆盖原角色') },
+    [native]: { creation: area(''), generation: area('新 Codex') } })).toEqual({ ok: true })
+  const stored = JSON.parse(fs.readFileSync(path.join(mock.root, '.oxlyc', 'conversations.json'), 'utf8'))
+  expect(stored.roles.custom.generation).toEqual(legacy)
+  expect(stored.roles[native].generation.threads[0].messages[0].content).toBe('新 Codex')
+  expect((await read()).conversations.roles[native].generation.threads[0].messages[0].content).toBe('新 Codex')
+})

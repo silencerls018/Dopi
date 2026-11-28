@@ -1,0 +1,111 @@
+# Dependencies
+node_modules/
+.pnpm-store/
+.npm-cache/
+
+# Build output
+dist/
+dist-electron/
+dist-local/
+release/
+.generated/
+.tmp/
+.turbo/
+coverage/
+test-results/
+playwright-report/
+.artifacts/
+*.tsbuildinfo
+public/tailwind.generated.css
+src/styles/tailwind.generated.css
+
+# Environment and local secrets
+.env
+.env.*
+
+# Runtime data
+project-data/
+.data/
+**/.data/
+.agents/
+.claude/
+artifacts/
+orchestration/
+
+# OS / editor
+.DS_Store
+*.log
+*.out
+*.err
+.vscode/
+
+# Temporary release and design work
+temp-web-design-skill/
+oxlyc-landing/
+landing-page-*.html
+
+.tmp
+dist-electron
+
+# Onboarding lab — local secrets + per-trial outputs
+.secrets/
+docs/onboarding-trials/20*/
+
+# UX 走查截图产物（规则13）—— 不入库
+tests/ux/shots/
+tests/ux/__shots__/
+tests/ux/_stagingshot/
+tests/ux/_marketing/
+tests/system/runs/
+.scene3d-ux-lab/
+.scene3d-panorama-lab/
+.onboarding-demo-lab/
+.video-playback-heal-lab/
+.library-cover-walk-lab/
+.project-asset-healthcheck-lab/
+.toolbar-order-lab/
+
+# 3D 预设动作校准台的本地输出（pose-lab）
+.pose-lab/
+.pose-lab-vite.log
+
+# 浏览器自动化测试 profile 缓存（含 Service Worker 缓存里的第三方 key，绝不入库）
+.independent-retest/
+
+.tmp/
+
+# 下载量可视化看板：派生产物（pnpm stats:html 按需生成），数据每次都变故不提交
+docs/stats/dashboard.html
+
+# ── Feedback Radar 用户私有数据（微信聊天记录/评论/昵称/db_key）· 安全系统见 docs/security/ ──
+# whitelist 模式：docs/feedback/ 默认全部 ignore，只放行模板与说明（防"一不留神"新数据文件进 git）
+docs/feedback/*
+!docs/feedback/sources.example.json
+!docs/feedback/README.md
+# 微信取钥产物 / WeLive 配置 / 数据库文件——任何位置都不许进 git
+**/welive.yaml
+**/welive.yml
+**/all_keys.json
+**/keys.json
+**/wechat_keys.json
+**/wechat-export/
+*.db
+
+# R13 走查截图产物（scripts/*-walkthrough.mjs 输出，纯本地证据，不进 git）
+# 通用模式覆盖所有 .{name}-walk/ 输出目录；不合模式的特例单列
+.*-walk/
+.failure-walk-ok/
+.model-panel-shot/
+.custom-call-recon/
+
+# Python 运行副产物（decrypt_wechat.py 等被 import/执行时生成，绝不入库）
+__pycache__/
+*.pyc
+
+# 旧版独立工具包构建产物。
+resources/depth-models/
+.artifacts/depth-video-tool/
+
+# 内置工具包的固定运行时是交付资源，不是开发依赖，必须随源码交付。
+!resources/depth-video-tool/v1/node_modules/
+!resources/depth-video-tool/v1/node_modules/**

@@ -1,0 +1,2356 @@
+{
+  "schema": "dopi-edition-parity/v1",
+  "reviewedAt": "2026-11-14",
+  "rules": "V6 shared baseline; V8 preserves authorization, account login and product identity; custom preserves existing customer accounts, 6home and customer features. New native account entries retain plugin access checks. Personal source prompt media is excluded. Custom sign-in uses existing accounts with email password/code only; no registration, browser sign-in or WeChat entry.",
+  "editions": {
+    "v8": [
+      {
+        "file": ".gitignore",
+        "baseHash": "fada18d8f242407433afaf2b30893c729fd2d026a8ca1872de5ce77d63c9a30a",
+        "targetHash": "e69996dad261f56267a376731649461e181531659a903f5381b484dfbfd6a6d1"
+      },
+      {
+        "file": "V8-SOURCE-README.txt",
+        "baseHash": null,
+        "targetHash": "12a4af0d5afd2707f4c284fb7532f58dddb23f6a8c36a27e6caecbf0cd3234db"
+      },
+      {
+        "file": "oxlyc/deploy/licensing-lab/.gitattributes",
+        "baseHash": null,
+        "targetHash": "a79691a93b46e49ce460c26ef22afcc03d6eca1e63bf2edbc20e96159510f6c9"
+      },
+      {
+        "file": "oxlyc/deploy/licensing-lab/.gitignore",
+        "baseHash": null,
+        "targetHash": "5b55f4fe76b9cb8761ee323ab1f7e689b6c42e74581792321dbb6c6605e0d7e8"
+      },
+      {
+        "file": "oxlyc/deploy/licensing-lab/LIVE-ACCEPTANCE.md",
+        "baseHash": null,
+        "targetHash": "f0774a4948baba22ae8482554de6b9c167941c30c2b0df058d8afd6849d47787"
+      },
+      {
+        "file": "oxlyc/deploy/licensing-lab/PROTECTED-DOWNLOADS.md",
+        "baseHash": null,
+        "targetHash": "114e0628b0537f4972aa9e2c0c45c6c5ade71d5b23fc21043253450733d57ee9"
+      },
+      {
+        "file": "oxlyc/deploy/licensing-lab/README.md",
+        "baseHash": null,
+        "targetHash": "5b2d7a5bba7420cda926f92c333cdbfadb33246015679b94ac1b7551bcdb5735"
+      },
+      {
+        "file": "oxlyc/deploy/licensing-lab/admin-invitations.test.mjs",
+        "baseHash": null,
+        "targetHash": "abd9b3680ab7fc2e11c85bf474ae83e7bee1a3c849f3483d646704ad43ccde76"
+      },
+      {
+        "file": "oxlyc/deploy/licensing-lab/admin-store.mjs",
+        "baseHash": null,
+        "targetHash": "f83df19176e0ff87259ef6ab617bbb7ce87281055082124cc43606ac6248543d"
+      },
+      {
+        "file": "oxlyc/deploy/licensing-lab/admin.css",
+        "baseHash": null,
+        "targetHash": "38c09abba359c759cb54ee75f79bfc564311819ec19786001885d1eeb8f97f92"
+      },
+      {
+        "file": "oxlyc/deploy/licensing-lab/admin.html",
+        "baseHash": null,
+        "targetHash": "98355ce6bb1bca347437a998c46d2b0b3eb26cb1ec0b41ef6aadcc82cee114e1"
+      },
+      {
+        "file": "oxlyc/deploy/licensing-lab/admin.js",
+        "baseHash": null,
+        "targetHash": "aa7ecb8136de532dcad977b6e4e29b894212607d3105626b7ba083b68e4136f9"
+      },
+      {
+        "file": "oxlyc/deploy/licensing-lab/admin.mjs",
+        "baseHash": null,
+        "targetHash": "76479f16d542481d800fd7de21e13356f345155de1a4eea9e8050784f77b787c"
+      },
+      {
+        "file": "oxlyc/deploy/licensing-lab/admin.test.mjs",
+        "baseHash": null,
+        "targetHash": "919cb0329c7263ffe8474643bde060f7500e3d4fc2aea9386d34754a39b09029"
+      },
+      {
+        "file": "oxlyc/deploy/licensing-lab/auth-options.mjs",
+        "baseHash": null,
+        "targetHash": "a03bddd5f62b443f7bbb0f948f0ce53532595119379e11ee501c081073ac5be7"
+      },
+      {
+        "file": "oxlyc/deploy/licensing-lab/auth-options.test.mjs",
+        "baseHash": null,
+        "targetHash": "af9611e6df796b6effdcdfa920814206bc7aab542afce4f1db3049b46053dfe9"
+      },
+      {
+        "file": "oxlyc/deploy/licensing-lab/bootstrap-keygen.rb",
+        "baseHash": null,
+        "targetHash": "7a9dc202dd927acac64c1d6c3864702b21702bf2789faa86476a95f8036509ca"
+      },
+      {
+        "file": "oxlyc/deploy/licensing-lab/capabilities.mjs",
+        "baseHash": null,
+        "targetHash": "7dc0f499e2e116bcfbad93d1b2984a2a8e71d9434fc85b89a3cf4d3f76b791dd"
+      },
+      {
+        "file": "oxlyc/deploy/licensing-lab/claims.mjs",
+        "baseHash": null,
+        "targetHash": "f63d99e092903308563a110d675d157caf7f70571456d9584e2d85398736e9f4"
+      },
+      {
+        "file": "oxlyc/deploy/licensing-lab/claims.test.mjs",
+        "baseHash": null,
+        "targetHash": "2f38825a8639ee5e023ce363324444569f49c5d29ead31297fa4a00fdcb1ec38"
+      },
+      {
+        "file": "oxlyc/deploy/licensing-lab/cnb-private-artifacts-cli.mjs",
+        "baseHash": null,
+        "targetHash": "eb0e8542b80662d85693e51bc1c8de4fc5b62e3a36a53c55755adb78a1128498"
+      },
+      {
+        "file": "oxlyc/deploy/licensing-lab/cnb-private-artifacts.mjs",
+        "baseHash": null,
+        "targetHash": "3694e684ce6a6f0e2585c1334f5ff73813a57ad4c8f171ef26e88078ee5ff54c"
+      },
+      {
+        "file": "oxlyc/deploy/licensing-lab/cnb-private-artifacts.test.mjs",
+        "baseHash": null,
+        "targetHash": "88df9679674a17597bb43b89e7d0c32b90f318227e7c62f70cd4b89b144b8359"
+      },
+      {
+        "file": "oxlyc/deploy/licensing-lab/cnb-private-upload.example.yml",
+        "baseHash": null,
+        "targetHash": "22f0e7411b2f62702431dca14f21bae60a07db60e843d16a64c0aad80616cf0e"
+      },
+      {
+        "file": "oxlyc/deploy/licensing-lab/compose.desktop-session.example.yaml",
+        "baseHash": null,
+        "targetHash": "7ed3c68a8640d3191de84215a1482a2d455b82a057f4b4becc5cf7f74c61fd0d"
+      },
+      {
+        "file": "oxlyc/deploy/licensing-lab/compose.private-downloads.example.yaml",
+        "baseHash": null,
+        "targetHash": "ddc1971eccfd6680e58f7c1355a3631011931b5cfc01b6e571a7237a4b7b8f5d"
+      },
+      {
+        "file": "oxlyc/deploy/licensing-lab/compose.runtime-capabilities.example.yaml",
+        "baseHash": null,
+        "targetHash": "4f5691af672d26acc5c3d58a734317e3e6b8881a461936d724d7d429abcb9081"
+      },
+      {
+        "file": "oxlyc/deploy/licensing-lab/compose.session-lease.example.yaml",
+        "baseHash": null,
+        "targetHash": "37e8bb53526a10685309c30482d800b1e85096a3f0f466687f700568dd90d3a1"
+      },
+      {
+        "file": "oxlyc/deploy/licensing-lab/compose.small-host.yaml",
+        "baseHash": null,
+        "targetHash": "2c9c80190862cd205afa6ebeaa076a641b7163ef84e026ee5ff825e3dd449d17"
+      },
+      {
+        "file": "oxlyc/deploy/licensing-lab/compose.yaml",
+        "baseHash": null,
+        "targetHash": "ac2f51b59204060dad438e2a7461680f548ded0f3129f96d6b791cf6d4849cf1"
+      },
+      {
+        "file": "oxlyc/deploy/licensing-lab/configure-admin.py",
+        "baseHash": null,
+        "targetHash": "b1352e2553bdba6010fcec1a9d5c4a2a176513e20bf7ada4aaf407d8d9073630"
+      },
+      {
+        "file": "oxlyc/deploy/licensing-lab/configure-public.py",
+        "baseHash": null,
+        "targetHash": "4fec02a0a81566c199276fe6119954b94a913d9ddf13ec251eee555bc2ef9f53"
+      },
+      {
+        "file": "oxlyc/deploy/licensing-lab/configure-public.test.py",
+        "baseHash": null,
+        "targetHash": "b5c8e08ad04c4a61e093488a426a09f042f87e9d1d70c000a4531bfe37c44b5a"
+      },
+      {
+        "file": "oxlyc/deploy/licensing-lab/configure-smtp.py",
+        "baseHash": null,
+        "targetHash": "a21a221acbefd3b038fd911efd4c44d1c53cc184a996d4f220e742aadf12ff37"
+      },
+      {
+        "file": "oxlyc/deploy/licensing-lab/configure-smtp.test.py",
+        "baseHash": null,
+        "targetHash": "9a3bcbe2e70bc35efd0bc19564d3bbfea7358ada2fbdf704ce01d1bd907435b1"
+      },
+      {
+        "file": "oxlyc/deploy/licensing-lab/configure-wechat.py",
+        "baseHash": null,
+        "targetHash": "d6b8a27786ddc0120b60a08644b80c11daeeb6c3fa177e1c4841660d5e6294fd"
+      },
+      {
+        "file": "oxlyc/deploy/licensing-lab/deployment.mjs",
+        "baseHash": null,
+        "targetHash": "7ca970088cbb57568037574b9f184213dd79c16f7a9edb203bfa5f68eab36a53"
+      },
+      {
+        "file": "oxlyc/deploy/licensing-lab/deployment.test.mjs",
+        "baseHash": null,
+        "targetHash": "7cc200fa40f84864f6f05c95b91ddf5a2bfba0e3ed336c0df71b236e8a40af13"
+      },
+      {
+        "file": "oxlyc/deploy/licensing-lab/desktop-key-envelope.cjs",
+        "baseHash": null,
+        "targetHash": "8d0d79b5edf0383b15ebd6fdaed3690c6b7d8464773e1485dcdd832232b10dc9"
+      },
+      {
+        "file": "oxlyc/deploy/licensing-lab/desktop-key-envelope.test.cjs",
+        "baseHash": null,
+        "targetHash": "e322691872d474dd34a49c3397475ebb933e532c297192e3b2c191d1dd7733f6"
+      },
+      {
+        "file": "oxlyc/deploy/licensing-lab/desktop-renderer-keys.mjs",
+        "baseHash": null,
+        "targetHash": "a3c402f9b9dd4047ae354ed242303873f54aede94a022a994ce55a99efb91c2d"
+      },
+      {
+        "file": "oxlyc/deploy/licensing-lab/desktop-renderer-keys.test.mjs",
+        "baseHash": null,
+        "targetHash": "19e4904b0a0afa58fb09601d426f7e66003e61afe093edff87c264cf7c2995ed"
+      },
+      {
+        "file": "oxlyc/deploy/licensing-lab/desktop-session-live-acceptance.mjs",
+        "baseHash": null,
+        "targetHash": "211e179d969ccef2696cc56c1d5d337f90113eb31d7ebc7c9b5acf695b43423f"
+      },
+      {
+        "file": "oxlyc/deploy/licensing-lab/gateway.mjs",
+        "baseHash": null,
+        "targetHash": "80d5d99250bb03d6abf13a2350c0e1478370b2398808e26d29fbf2c9df34c016"
+      },
+      {
+        "file": "oxlyc/deploy/licensing-lab/gateway.test.mjs",
+        "baseHash": null,
+        "targetHash": "0374083a7f7110f3db7218474e1cc9d32d9bed7b143da29b22eeea3a7aeae1c3"
+      },
+      {
+        "file": "oxlyc/deploy/licensing-lab/images.lock.json",
+        "baseHash": null,
+        "targetHash": "767d8b4b440da664ab9f40edc2d579751ada4a9c2e5ef5b4138c89cf2bc94f93"
+      },
+      {
+        "file": "oxlyc/deploy/licensing-lab/init-postgres.sh",
+        "baseHash": null,
+        "targetHash": "27afebfc199ccb9daa110679501ce77ec00aea3679a3507605c2a289e68215a7"
+      },
+      {
+        "file": "oxlyc/deploy/licensing-lab/install-static-docker.sh",
+        "baseHash": null,
+        "targetHash": "55730540b8cc873d7a72b39d6bd7e284378a11708e2afa39c2efb6bdfce592a4"
+      },
+      {
+        "file": "oxlyc/deploy/licensing-lab/keygen-no-clickhouse.rb",
+        "baseHash": null,
+        "targetHash": "50cc97c85ffd681319ab71d9515aab35c70739992f4e51870cfb329c7dd38aee"
+      },
+      {
+        "file": "oxlyc/deploy/licensing-lab/lab.html",
+        "baseHash": null,
+        "targetHash": "da36a40bb3fc5536a2de331144d38b63f5bdd79d2c22f7402d02ac6337fad594"
+      },
+      {
+        "file": "oxlyc/deploy/licensing-lab/license-admin",
+        "baseHash": null,
+        "targetHash": "9c861a90ab3a421457141060be0e41ba5bbddcf6a93397b59d5a8386bb889090"
+      },
+      {
+        "file": "oxlyc/deploy/licensing-lab/license-admin.mjs",
+        "baseHash": null,
+        "targetHash": "07436a78815386df7222454c5e4c917dab425f65990fea3b464d765873658ce4"
+      },
+      {
+        "file": "oxlyc/deploy/licensing-lab/license-admin.test.mjs",
+        "baseHash": null,
+        "targetHash": "7e99cfb9e74d60e838a534cdba12f2404b76016489987d4f0f02c23ebb2f822f"
+      },
+      {
+        "file": "oxlyc/deploy/licensing-lab/license-tiers.mjs",
+        "baseHash": null,
+        "targetHash": "52a532d13d7f74fbc0323c99eeb804523e8df5586a2e3c475c6c0d2b7f74d5a6"
+      },
+      {
+        "file": "oxlyc/deploy/licensing-lab/live-acceptance.config.example.json",
+        "baseHash": null,
+        "targetHash": "1a5ed4fb074e65604e83e3b36ddbc7c699beb20e4f5f25258ed2721d7cb27365"
+      },
+      {
+        "file": "oxlyc/deploy/licensing-lab/live-acceptance.mjs",
+        "baseHash": null,
+        "targetHash": "e60d61c8606736b077fbafc0401f1e07322075d4e0d614f8b3f4cf7b8132e484"
+      },
+      {
+        "file": "oxlyc/deploy/licensing-lab/live-acceptance.test.mjs",
+        "baseHash": null,
+        "targetHash": "983c70df78d53bd1def76e05fda53a6f1268482fe9b607a227a38372ea2aabce"
+      },
+      {
+        "file": "oxlyc/deploy/licensing-lab/load-images.py",
+        "baseHash": null,
+        "targetHash": "2ff61bda3a130a09c00397d02f7c5ab6d83c5c937343e7433eb70d4e085b86c8"
+      },
+      {
+        "file": "oxlyc/deploy/licensing-lab/oxlyc-licensing.slice",
+        "baseHash": null,
+        "targetHash": "66ace274041449851cc695a81ce65c670a5cfd00c5021cb12964897b144d8f94"
+      },
+      {
+        "file": "oxlyc/deploy/licensing-lab/prepare.py",
+        "baseHash": null,
+        "targetHash": "42e3d72b5534217b9a843ccea1b7764c6d2d9897d0a5e79585ede78f03c63cd8"
+      },
+      {
+        "file": "oxlyc/deploy/licensing-lab/prepare_signing.py",
+        "baseHash": null,
+        "targetHash": "e39784f0d1734ccb564d8f3fb2c66caffc900d171ec64563987a4fdc5ad79b90"
+      },
+      {
+        "file": "oxlyc/deploy/licensing-lab/protected-downloads.mjs",
+        "baseHash": null,
+        "targetHash": "7eb9f262e3760b4df4bd53869ecf62f78f4955b02b5f915d8679adf4cac11be4"
+      },
+      {
+        "file": "oxlyc/deploy/licensing-lab/protected-downloads.test.mjs",
+        "baseHash": null,
+        "targetHash": "35d3d0ed4b0346ebfab55a5f87eaefb740be8f55b7e88819614881b4495b496b"
+      },
+      {
+        "file": "oxlyc/deploy/licensing-lab/public-controlled-runtime.conf",
+        "baseHash": null,
+        "targetHash": "94a74dc439404d91f8e2a88e80e75b6dcb9b906552af1dd000b5b893966401c0"
+      },
+      {
+        "file": "oxlyc/deploy/licensing-lab/public-identity-routes-pending.conf",
+        "baseHash": null,
+        "targetHash": "cbf97866fed2d4b352514c38e94fa9fbc06f07b88dcc769de6dec07b04bd5303"
+      },
+      {
+        "file": "oxlyc/deploy/licensing-lab/public-identity-routes.conf",
+        "baseHash": null,
+        "targetHash": "7d9bea8bd5346f120b53e3c81ee8994ff12a6d2f8080bcb97b43e4ccd9b6b185"
+      },
+      {
+        "file": "oxlyc/deploy/licensing-lab/public-nginx.conf",
+        "baseHash": null,
+        "targetHash": "2494c1d259ce837fd5569c74b1c8bd5419d952e2ee0a2aa54d18d0d667fbbd5e"
+      },
+      {
+        "file": "oxlyc/deploy/licensing-lab/request-budgets.mjs",
+        "baseHash": null,
+        "targetHash": "3099843b0fa2e93d95c8e7020a7992a31e93dae34f00d139ca17dd61c9fb7dbe"
+      },
+      {
+        "file": "oxlyc/deploy/licensing-lab/request-budgets.test.mjs",
+        "baseHash": null,
+        "targetHash": "e3beb98792f3b1245a6c780c52f87a1618878ca86b2771d23231bc423d9345ac"
+      },
+      {
+        "file": "oxlyc/deploy/licensing-lab/runtime-capabilities.mjs",
+        "baseHash": null,
+        "targetHash": "dc589ba857c6d45fccfaaf826fff461e381123bcde415018e0d7b116ba30c866"
+      },
+      {
+        "file": "oxlyc/deploy/licensing-lab/runtime-capabilities.test.mjs",
+        "baseHash": null,
+        "targetHash": "e29b79441369c016cc6f3de13e4a5bfa520e3a28dd99ff8c193b79b47b740735"
+      },
+      {
+        "file": "oxlyc/deploy/licensing-lab/runtime-policies.json",
+        "baseHash": null,
+        "targetHash": "791cd39a5ed397a561816e45ef5f15209092de3512a0b515b350c9e1c8adebf5"
+      },
+      {
+        "file": "oxlyc/deploy/licensing-lab/session-lease.mjs",
+        "baseHash": null,
+        "targetHash": "7a5b5e77abadb8aa55a7e31053ca484e1a702814f35e12d1c59eb75afd407b47"
+      },
+      {
+        "file": "oxlyc/deploy/licensing-lab/signed-response.mjs",
+        "baseHash": null,
+        "targetHash": "fe8598ced8c7d768ca0e1c1a8cbf82108bd09f8a31f308c9d45a93481e915057"
+      },
+      {
+        "file": "oxlyc/deploy/licensing-lab/signed-response.test.mjs",
+        "baseHash": null,
+        "targetHash": "b835bb2f088cca1f26a2abce29d035341f7a19a1e82d36744417cab1d72df497"
+      },
+      {
+        "file": "oxlyc/deploy/licensing-lab/smoke.mjs",
+        "baseHash": null,
+        "targetHash": "04eb6e400448485d0236f57b056a2b02651e2b403cd3f9575c23f93fbc836c1a"
+      },
+      {
+        "file": "oxlyc/deploy/licensing-lab/test_wechat_config.py",
+        "baseHash": null,
+        "targetHash": "158ef81a3f3b5447a80afdba1afd0347ea21a0e68f5d2600e3ca2ea6e59f37b4"
+      },
+      {
+        "file": "oxlyc/deploy/licensing-lab/tier-smoke.mjs",
+        "baseHash": null,
+        "targetHash": "c178dd7bc6acf5781e8379c8015d6a97432367af58694781502430c5a80850e6"
+      },
+      {
+        "file": "oxlyc/deploy/licensing-lab/wechat.config.example.json",
+        "baseHash": null,
+        "targetHash": "e61cd3c6f056d4d3f23f55970c687bf4cbc69de3497131302bdb42e4448c25d5"
+      },
+      {
+        "file": "oxlyc/docs/desktop-account-hardening.md",
+        "baseHash": null,
+        "targetHash": "3871f989112adf295f599bd0cb84712e3ef2e6203a0dc13c7ac84ccff841a284"
+      },
+      {
+        "file": "oxlyc/docs/guide/account-administration.md",
+        "baseHash": null,
+        "targetHash": "1091d8cc20375a552fb6d506e3f60a9302bd141f49d39584cbdbf473d76f6e52"
+      },
+      {
+        "file": "oxlyc/docs/guide/v8-installer.md",
+        "baseHash": null,
+        "targetHash": "89ac543e05da3c3d943c51a6747bd19d7315f96ea30b9f6a6683dfd2bfd2db29"
+      },
+      {
+        "file": "oxlyc/docs/release-packaging-policy.md",
+        "baseHash": "17a356dcd17d095371af15169d689ec09abf1f7a1da28d399a84e79d46a7229f",
+        "targetHash": "215171885ae34fc29eeaf74705baf1b75d18a16ab176e9299778dc079b0aac25"
+      },
+      {
+        "file": "oxlyc/docs/security/auth-chain-audit-2026-11-03.md",
+        "baseHash": null,
+        "targetHash": "3369ca6392e7944f1eb1facdce44e1e7fd8940ebbeb5dfe899a78c512501e7a0"
+      },
+      {
+        "file": "oxlyc/docs/security/bot-execution-boundary-2026-11-03.md",
+        "baseHash": null,
+        "targetHash": "d01965736c5174f4ceec55c590e0fababa014b073aff26cab0f494080688a9f0"
+      },
+      {
+        "file": "oxlyc/docs/security/controlled-runtime-admission-2026-11-03.md",
+        "baseHash": null,
+        "targetHash": "7810bbd1dedcd2d4ecdac86160c09faa26b833c13c351c2f1bdbfa066d4df7a9"
+      },
+      {
+        "file": "oxlyc/docs/security/v8-0.19.20-execution-hardening.md",
+        "baseHash": null,
+        "targetHash": "3e0b54f665eb912957e189b86e95087d71e7deea3f7fc4cba6336e6f80492dcb"
+      },
+      {
+        "file": "oxlyc/docs/security/v8-desktop-account-admission-2026-11-11.md",
+        "baseHash": null,
+        "targetHash": "ce46c222ec28bf0f39fddfee458ee46e5efb2929ce8608a25b2d944be2193a91"
+      },
+      {
+        "file": "oxlyc/docs/security/v8-local-tamper-review-2026-11-03.md",
+        "baseHash": null,
+        "targetHash": "346dc6aec6576aa03df45b2bd38ea4f6f2b5f032709b0cb2278c68401582d451"
+      },
+      {
+        "file": "oxlyc/docs/security/v8-runtime-hardening.md",
+        "baseHash": null,
+        "targetHash": "9cab3d871dba34425472837738c6fde1f186085a05b89737bd3f9ab56af09809"
+      },
+      {
+        "file": "oxlyc/electron/ai/hermes/agentChatIpc.test.ts",
+        "baseHash": "56682a25c97e0ff59512f61b4c018d14625326ccb3c69b511147551fbcb0c1b1",
+        "targetHash": "7c45cb50faca148362577a216cb2cddf018e74cd3d9751ad96ff65fc1d67e0a9"
+      },
+      {
+        "file": "oxlyc/electron/ai/hermes/agentChatIpc.ts",
+        "baseHash": "dbcc9203300e801148eefc182ad315e003c52540eb6bd75528a83a022a1af25b",
+        "targetHash": "2df244e045fa9cfd39ad47f3e8c28bdd6f5a6b2d3305c13b04ae235e3fcb1793"
+      },
+      {
+        "file": "oxlyc/electron/ai/hermes/canonicalGateway.test.ts",
+        "baseHash": null,
+        "targetHash": "85705486c8dfa2be1260e7551bb469e02f4d41f41bf69b9610ad8e0b2dc9c757"
+      },
+      {
+        "file": "oxlyc/electron/ai/hermes/canonicalGateway.ts",
+        "baseHash": "576fd381448da980aa9b4e2b9f122fb054eeed96ce9b2cd04d5350d2c917ef8b",
+        "targetHash": "3ddd18a3c286f4623f25c2f9c4c7d1064302eeb50f6cce3b0c9961390ad225a3"
+      },
+      {
+        "file": "oxlyc/electron/ai/hermes/controlledOfficialRuntime.test.ts",
+        "baseHash": null,
+        "targetHash": "a61f00d2b48dd79d0862bd12f97099c348fd589b371045756c69ff5a1ea98bc0"
+      },
+      {
+        "file": "oxlyc/electron/ai/hermes/controlledOfficialRuntime.ts",
+        "baseHash": null,
+        "targetHash": "ccc060e8989814122db200426ed878bfaec7f44080588e4490a433ca8a56bd06"
+      },
+      {
+        "file": "oxlyc/electron/ai/hermes/controlledRuntimePolicy.ts",
+        "baseHash": null,
+        "targetHash": "d49ce1c0e01e84ba7417c90d3e2782d76caff8d95e07667a9fa39b6403d182fd"
+      },
+      {
+        "file": "oxlyc/electron/ai/hermes/desktopRpc.ts",
+        "baseHash": "f303146345ddf1d83a2cb9de959972845f331d0a733974c343b34fae70b75143",
+        "targetHash": "3f791c2d95c6663c4d0530dbaf9108244934b9c8307ddf080d8391746c06831e"
+      },
+      {
+        "file": "oxlyc/electron/ai/hermes/nativeBotExecutionPolicy.test.ts",
+        "baseHash": null,
+        "targetHash": "4f9c0602d247f823a818d26e0f635db5df588e9c86d60262e07f28234d0bb488"
+      },
+      {
+        "file": "oxlyc/electron/ai/hermes/nativeBotExecutionPolicy.ts",
+        "baseHash": null,
+        "targetHash": "45c959653db43e561baff55d4baf6602a299482062abc1d4c890a491a6273cc1"
+      },
+      {
+        "file": "oxlyc/electron/ai/hermes/portable/config.ts",
+        "baseHash": "167ef7cffe710a123b6a1489d550dd12e581b657c679f3fb8d60df8127081eb1",
+        "targetHash": "62800ff17f779e1d4a6074a318e9b74e726137418c121c96669fa0ab110acf5f"
+      },
+      {
+        "file": "oxlyc/electron/ai/hermes/portable/controlledDownload.test.ts",
+        "baseHash": null,
+        "targetHash": "fa4e32dd7055a6b8ccd6b5798fe00ecc5fabd566a6e174e86aa9ffb073ae4358"
+      },
+      {
+        "file": "oxlyc/electron/ai/hermes/portable/controlledRelease.test.ts",
+        "baseHash": null,
+        "targetHash": "1bc6d816773ec3c6e53778651261bdfb1abd2e0765b337ccbcf0b699c64169a7"
+      },
+      {
+        "file": "oxlyc/electron/ai/hermes/portable/controlledRelease.ts",
+        "baseHash": null,
+        "targetHash": "98253663530ca69172840eea1a09f2c83d9394b7e81524b5698181edc2b54588"
+      },
+      {
+        "file": "oxlyc/electron/ai/hermes/portable/downloadSources.ts",
+        "baseHash": null,
+        "targetHash": "4fd58d1a37aac97066f00bb6767e5fb05d9da8763ea360f97d05c924f98b3233"
+      },
+      {
+        "file": "oxlyc/electron/ai/hermes/portable/restrictedDownloads.ts",
+        "baseHash": null,
+        "targetHash": "51e6bf21ff29b9d0de085c47eff2dc854fe861fca727264bf701a90fe404ce59"
+      },
+      {
+        "file": "oxlyc/electron/ai/hermes/portable/store.ts",
+        "baseHash": "71d2182d8ec493ff0bc31dde4f1e8c3e47e16bce7561bc78190a7742ecd0dd69",
+        "targetHash": "1edae32f976e8333f11f0d4090af837dc61bf6f8a7edf6567671a3fab4f36d6e"
+      },
+      {
+        "file": "oxlyc/electron/ai/hermes/portableRuntimeBinding.ts",
+        "baseHash": "e07b774fcfce0e87d2ea31a8fc2c0f13299d8698d26732fd6c22c21826050ed3",
+        "targetHash": "14928b00619b110ba40aa46f73c7bc780996722c13c66abb3e1120bc0994a4d1"
+      },
+      {
+        "file": "oxlyc/electron/ai/hermes/portableRuntimeHost.test.ts",
+        "baseHash": "bdce7f08483c9b7918e4be613802cdf4174af57a6f11ed5fd48051991b0a3256",
+        "targetHash": "0c446399bce5c4db9b4547828dc584ec39b336fdd2b63bcb190265617be85a40"
+      },
+      {
+        "file": "oxlyc/electron/ai/hermes/portableRuntimeHost.ts",
+        "baseHash": "1b1cabb953151db29363623328213bc8bdec7833a4bb0f8338ad8f7ffb316c2c",
+        "targetHash": "2327e16e84141310091c1686098193dc26f9bf5892314b16f57dc11ae5df9dfd"
+      },
+      {
+        "file": "oxlyc/electron/ai/hermes/portableRuntimeProcess.test.ts",
+        "baseHash": null,
+        "targetHash": "3dc6e32ecfc2ee8397bb6a80c1b144bea009c7e84800488c6026984ac0141f21"
+      },
+      {
+        "file": "oxlyc/electron/ai/hermes/portableRuntimeProcess.ts",
+        "baseHash": "1a21affa4a6a2bd3db73388439193a2ec5716218547aca2c3d3ec06ce6ee782f",
+        "targetHash": "7691e7f9528ac5959d7ee4dfb7388069f695142126c371b5b375e358db95467c"
+      },
+      {
+        "file": "oxlyc/electron/ai/hermes/runtimeExecutionRoutes.test.ts",
+        "baseHash": null,
+        "targetHash": "163534d8e87929e439f50029df9d58dd58534606bfbade60cf0c3dc5f4cec823"
+      },
+      {
+        "file": "oxlyc/electron/ai/hermes/runtimeIpc.test.ts",
+        "baseHash": "5d7be5cf247982746d9eedf91f7983823ed368075dfeb9174c3e247609d17ea7",
+        "targetHash": "94b8d0597cc2015f93e45744dc73d0ab487f11885b8e498822e2f997d17db558"
+      },
+      {
+        "file": "oxlyc/electron/ai/hermes/runtimeIpc.ts",
+        "baseHash": "c33778fe5b0f2068ffe0d996ea961ecc27906a671f559cb38869ebe272b064cb",
+        "targetHash": "c4219ea924ddddb43077f08d5986cbee9d6c55e627d5d57da3e1f0b6bf1e7cb2"
+      },
+      {
+        "file": "oxlyc/electron/ai/hermes/runtimeManager.test.ts",
+        "baseHash": "5798a2784237615ea2e6162b18435cc9fa270d8e4a19b1bcba1238e5c7fa5454",
+        "targetHash": "5ffa0ac7fef51522e2198e4d220ba824be6a96035f4568abce193725e3caf68c"
+      },
+      {
+        "file": "oxlyc/electron/ai/hermes/runtimeManager.ts",
+        "baseHash": "a5137545df8e73234ce5ca44fc12be9d49e37fec389fcac23ae21457935a75bd",
+        "targetHash": "01ac283aa00279e670aa065ee4c3c2176ef4f12c399d5a278dd9339874a4bf0b"
+      },
+      {
+        "file": "oxlyc/electron/ai/hermes/runtimeStorage.test.ts",
+        "baseHash": "d2082b33420f2419a4baee4bd709a660b75e4d441ecf8bb12a36a1e6464de45e",
+        "targetHash": "266557dacef84ab9f67948fafc98a45695efc76661291e1d989252bc459a097a"
+      },
+      {
+        "file": "oxlyc/electron/ai/hermes/runtimeStorage.ts",
+        "baseHash": "df9751b597ee1ffac4f08e50a09892359a631e58d98d3983efdbb781ac938a75",
+        "targetHash": "16dae162935e1233a11d29e61de52c0c58f4adfb0cc489326c8d017392157fb5"
+      },
+      {
+        "file": "oxlyc/electron/ai/nativeCanvas/ipc.test.ts",
+        "baseHash": "0dd81734b51d7f2aac22824650bb02666ef2598a7ec3d1001e52d56d7bc6e001",
+        "targetHash": "6444c7b538d8fef77b7529db5db1696ea7c341d97e223e8614fc8b9245c923ca"
+      },
+      {
+        "file": "oxlyc/electron/ai/nativeCanvas/ipc.ts",
+        "baseHash": "645542d180f26398fb7233f2a40b099759ea472f42bd1191d1c02e5b612c26cd",
+        "targetHash": "07e7a79943f1085a14de858185f72c987b4eec03b68920653e75e3f70f492f98"
+      },
+      {
+        "file": "oxlyc/electron/ai/nativeMedia/jobs.test.ts",
+        "baseHash": "654e2f857b272e59282cf09a4204d518a940f6f3a7dd0c85fc9c407cab8f8e55",
+        "targetHash": "e22c9c245cf4ef079c77f8050a6cf5b2603b487b910743b5d8778c170938c5af"
+      },
+      {
+        "file": "oxlyc/electron/ai/nativeMedia/jobs.ts",
+        "baseHash": "cd383989d8130a8be27c179b1d3e31cb31c5b4c9d7bb1e151981016abb952d68",
+        "targetHash": "6434ce0ccabf3b316524b8013ee03636b51a4770ac32e9f59d9c4edd2631d10c"
+      },
+      {
+        "file": "oxlyc/electron/ai/qoderAgent/chatServer.ts",
+        "baseHash": "bfa34f0dbea506e5105acd716c831e94e4a7d122f8198a853d33f15a229e6a82",
+        "targetHash": "44dcf7b39158d059cc45b84221c2bebf19f4530bbd8dbcf6304ddc5cefecf21a"
+      },
+      {
+        "file": "oxlyc/electron/bots/desktopBotIpc.test.ts",
+        "baseHash": "1dafc1bc07105116182af913fde0e9d9612507f2baad37ad6b5e2b8af4af3635",
+        "targetHash": "b61fa493c18001958bd607fafc0632d0e4040e747995e355d0c617af4a6d07e2"
+      },
+      {
+        "file": "oxlyc/electron/bots/desktopBotIpc.ts",
+        "baseHash": "b9b59c68cd317ba0ce37740453f9550d150b85d57cfa5785c7a016d9516af32e",
+        "targetHash": "17f15fbf5577c9218a95d8e1e0360528e144eb568940545c9bccec651fa7b588"
+      },
+      {
+        "file": "oxlyc/electron/capabilityCore/canvasAssistantAuthorization.test.ts",
+        "baseHash": "a09aae5bd27e2769337c363bf007ce2899f629e7cc425bdd9237af3249df15d4",
+        "targetHash": "ba528e2e5f474f366566f09b5788922e8ab79c21548edf8534ffe7d29c05db85"
+      },
+      {
+        "file": "oxlyc/electron/capabilityCore/dispatcher.ts",
+        "baseHash": "049a3ecefb4318c11fe0b9265e27f939f541f190f116fecca794c8a6de6e4a14",
+        "targetHash": "7842802ae77591d8a1bf1bdab0c4d95d88b1a6bab7298991e7577f24fa95ae2e"
+      },
+      {
+        "file": "oxlyc/electron/capabilityCore/mcpHttpServer.test.ts",
+        "baseHash": "dcfa53f8d00bf217475c9930bcf6a31282ec2657ecfbb92ef36a6149ce74068a",
+        "targetHash": "2551df90cc9e28400d7ef6fed79a47c371b679020095b05bc3cb0cbdeecf41df"
+      },
+      {
+        "file": "oxlyc/electron/capabilityCore/mcpHttpServer.ts",
+        "baseHash": "5493c0edffddb4ee17d1d03858e7a98128918dba19e3ba3185e78c1e5b72f613",
+        "targetHash": "6fdd67f23c0ccb27db7a97a4f846381b15d171b114e30c37fd78695d58eec33b"
+      },
+      {
+        "file": "oxlyc/electron/catalog/libtvMcpProxy.ts",
+        "baseHash": "68c120d511ebdbee031f71d6cf6d08a1782e61cffcadfde055a094a7348f5e6d",
+        "targetHash": "37c0e4475df37af22f6fb31d29cee0ee8ea82adea87157fffa406e52de2239b8"
+      },
+      {
+        "file": "oxlyc/electron/catalog/processOperation.test.ts",
+        "baseHash": "9db2c8ed3b45d4e628c1e234718039a14e38b6b12517e3ba0721f27cba77f82c",
+        "targetHash": "e863c1a618ae52ed1fecdc77a6721caeced4de25c75e72b324ac5c94040201b1"
+      },
+      {
+        "file": "oxlyc/electron/catalog/processOperation.ts",
+        "baseHash": "44e7bd4d23b2ffa95b146024938bf12fe83cb9ea407f50902b4aa3fd46bc17e9",
+        "targetHash": "6b84718ede9bedda10a63022240e53403451ce038dcda35b312f1adb1bad3ae1"
+      },
+      {
+        "file": "oxlyc/electron/contentSecurityPolicy.test.ts",
+        "baseHash": "be5dc65c280e9b8322898c1c2472b846cf20d9d65b5ab97126796874f03cd648",
+        "targetHash": "4e92f29bea7d1e01a0694a7047abd2ae0344c7312209be5615a6081a15dc76c3"
+      },
+      {
+        "file": "oxlyc/electron/contentSecurityPolicy.ts",
+        "baseHash": "0088eb4b6acaf6fd92731e8ded05c4c9ac3e6004231f8ce0e755391e3ff87058",
+        "targetHash": "8dbc5e76c01dd76f0607ad13b5d35e00a3aa9eece2322cb085252bc0929446ee"
+      },
+      {
+        "file": "oxlyc/electron/licensing/botExecutionAuthorization.test.ts",
+        "baseHash": null,
+        "targetHash": "2ca7e1dc4677a5cb5637236d567f65f9c4e9e051391b4606eafe53826307ab1b"
+      },
+      {
+        "file": "oxlyc/electron/licensing/botExecutionAuthorization.ts",
+        "baseHash": null,
+        "targetHash": "4dc3efc182e33588182bf09d48ff728f199ae2918327c8ea774f39b035459a85"
+      },
+      {
+        "file": "oxlyc/electron/licensing/botExecutionPolicy.ts",
+        "baseHash": null,
+        "targetHash": "c333dad026610c2b799c97a01ed1d2d9aff2963a086203904d38b19121822471"
+      },
+      {
+        "file": "oxlyc/electron/licensing/capabilityAdmission.test.ts",
+        "baseHash": null,
+        "targetHash": "76e12947e42dabbf630a4486a31a489f7d81651dbe6e327cd8fa30bdf7bdbc4f"
+      },
+      {
+        "file": "oxlyc/electron/licensing/capabilityAdmission.ts",
+        "baseHash": null,
+        "targetHash": "2549312c887d5de3842e5c21675e304603df4845ec4d58dfdeb603ea7cfa59b4"
+      },
+      {
+        "file": "oxlyc/electron/licensing/capabilityClient.test.ts",
+        "baseHash": null,
+        "targetHash": "b43e34c22d12c0cc5fe28f5c7a0e572a8e24ff83115811f7d349e05fd663eea4"
+      },
+      {
+        "file": "oxlyc/electron/licensing/client.ts",
+        "baseHash": null,
+        "targetHash": "4651c39819f7f4a41b9994bbe1a2c6bbd85117973a1a52ea1b7e10df5405ff3f"
+      },
+      {
+        "file": "oxlyc/electron/licensing/config.ts",
+        "baseHash": null,
+        "targetHash": "9f4c23b4240a59566f458c6dfbfeb17b447a1e28cce31bcc8334cb694d83eb79"
+      },
+      {
+        "file": "oxlyc/electron/licensing/creationAccess.ts",
+        "baseHash": null,
+        "targetHash": "4c2dea52ea80c053225793f06d0f8ba151c78081ee9c4e43a990e1acec68b945"
+      },
+      {
+        "file": "oxlyc/electron/licensing/desktopSessionPolicy.ts",
+        "baseHash": null,
+        "targetHash": "4e1d941144020ab02a3939b25d1d1ecca55cb4cc3c62c3224e51b8c772caac9c"
+      },
+      {
+        "file": "oxlyc/electron/licensing/deviceStore.ts",
+        "baseHash": null,
+        "targetHash": "e1b7850aeb950a63c9043c71b6e73ac0a7b3126174a7ff72fa4761fbca85479f"
+      },
+      {
+        "file": "oxlyc/electron/licensing/emailLogin.test.ts",
+        "baseHash": null,
+        "targetHash": "56e6555d57f53a4c275d47630ef8b79966f8c6bcecf63f83ec4a435f653c78b7"
+      },
+      {
+        "file": "oxlyc/electron/licensing/emailLogin.ts",
+        "baseHash": null,
+        "targetHash": "d444b2345797d007feb251502d0b8fad74bac8b68c5f7fcbcd8e286c5345f9ac"
+      },
+      {
+        "file": "oxlyc/electron/licensing/ipcGuard.test.ts",
+        "baseHash": null,
+        "targetHash": "47ab08a1514573b0e790fe7cfe547263fe4054137403f5cc6e3a4a780fb40b5a"
+      },
+      {
+        "file": "oxlyc/electron/licensing/ipcGuard.ts",
+        "baseHash": null,
+        "targetHash": "44f1b08834ffe003b486a7b1688cbb7e1686c939472d4e9187f9fcd4fe94ec22"
+      },
+      {
+        "file": "oxlyc/electron/licensing/licensing.test.ts",
+        "baseHash": null,
+        "targetHash": "111f74c11e438bab86ffd489218a82e84c18fdbe9141c5333040d56d01a5be98"
+      },
+      {
+        "file": "oxlyc/electron/licensing/oauth.ts",
+        "baseHash": null,
+        "targetHash": "066b9f0216ad1e26d840afb9cbcc888192251bf78c0ad507b162d62ab7aba429"
+      },
+      {
+        "file": "oxlyc/electron/licensing/pluginSlots.test.ts",
+        "baseHash": null,
+        "targetHash": "9f23b60e4076b5012653d5cd3791b32914ec66c8d022f9ba671c876393ec8762"
+      },
+      {
+        "file": "oxlyc/electron/licensing/pluginSlots.ts",
+        "baseHash": null,
+        "targetHash": "dcd651e2c63f5aff4d059b8bb5fc447274aff5c37491c4d9e78c5567536e83da"
+      },
+      {
+        "file": "oxlyc/electron/licensing/preload.ts",
+        "baseHash": null,
+        "targetHash": "227220b241551edb7985b808b9fb9801e399164a2a7973ecbcbff67cbb9c332d"
+      },
+      {
+        "file": "oxlyc/electron/licensing/projectSaveAfterLogout.test.ts",
+        "baseHash": null,
+        "targetHash": "01dcf03a70336e94280d3914f7691c88592071861ecad67089fbac977f2122a7"
+      },
+      {
+        "file": "oxlyc/electron/licensing/protectedDownload.test.ts",
+        "baseHash": null,
+        "targetHash": "e55e1327cd56cf4bef4cf565b6b008d183b5159e56d94fb7763accb954cec06d"
+      },
+      {
+        "file": "oxlyc/electron/licensing/protectedDownload.ts",
+        "baseHash": null,
+        "targetHash": "2556a58bf4ba60515cfc9392f4e2120d1e5f25544d30ee3b7220cfcd0e864689"
+      },
+      {
+        "file": "oxlyc/electron/licensing/runtimeCapabilityContext.ts",
+        "baseHash": null,
+        "targetHash": "9f35ddd89ac6bf30ed9170c926c9653c18dfe8682c2fdbad154dce63feb96d9c"
+      },
+      {
+        "file": "oxlyc/electron/licensing/service.test.ts",
+        "baseHash": null,
+        "targetHash": "cbaf87ca407eb62685f392eb68d19a340b0f11fcaba91b53a7593d42a543c5ca"
+      },
+      {
+        "file": "oxlyc/electron/licensing/service.ts",
+        "baseHash": null,
+        "targetHash": "e30bc1e2153adfa4b50feddf3bc88056a67fe6b05befb8cb7abb12271ee46b40"
+      },
+      {
+        "file": "oxlyc/electron/licensing/sessionLease.test.ts",
+        "baseHash": null,
+        "targetHash": "1a43bb4fe6e0fee94600d134fd34f670a1da6b33afb5d81c70c0f0e7fc797728"
+      },
+      {
+        "file": "oxlyc/electron/licensing/sessionLease.ts",
+        "baseHash": null,
+        "targetHash": "d57c2dd4a60e5ab03d29f75094262a088a1fceb30ce04848422378910adf27d1"
+      },
+      {
+        "file": "oxlyc/electron/licensing/signedResponse.test.ts",
+        "baseHash": null,
+        "targetHash": "f14bace49c6e984d0224298ee0c5cb7f259f12569f8b52d99be88930b99f1dae"
+      },
+      {
+        "file": "oxlyc/electron/licensing/signedResponse.ts",
+        "baseHash": null,
+        "targetHash": "b6d3f0666e870e4a516ab9f893fbcb8ba49b7cf1cbf3f5df16be40f1531d867b"
+      },
+      {
+        "file": "oxlyc/electron/licensing/window.test.ts",
+        "baseHash": null,
+        "targetHash": "0bf7322af30187a60ef80696eb6ec519974ab9417701b53fccb2a06426eb33fb"
+      },
+      {
+        "file": "oxlyc/electron/licensing/window.ts",
+        "baseHash": null,
+        "targetHash": "b1aacd1b5e66666bcbe42e86e2193063703a8473fd158da1fafb652352224780"
+      },
+      {
+        "file": "oxlyc/electron/main.ts",
+        "baseHash": "0e8ea63ea43fa8f589c5f8d35af43e240e3f4694af60fdc72fe97d44434f8c33",
+        "targetHash": "cdb558aaff144d10eab4414ad43e6839ab1345af829682be7985410a05d83464"
+      },
+      {
+        "file": "oxlyc/electron/music/musicAuthorization.test.ts",
+        "baseHash": null,
+        "targetHash": "94f566e4e2f0cc5e26b104bc572871c534fb8ae3444155447f87d0abda37606c"
+      },
+      {
+        "file": "oxlyc/electron/music/musicAuthorization.ts",
+        "baseHash": null,
+        "targetHash": "9746ebb05f70c01cd4675657c0fe4790c81f6aca43b44a41661c39d41de64d99"
+      },
+      {
+        "file": "oxlyc/electron/music/musicHermesExecution.test.ts",
+        "baseHash": "f4071b536cef30f841a62f962fb587cad9a678dd5df223d078d7931d40745908",
+        "targetHash": "4e7579a688c0a9b45d98aa2ac83c462a169ff16d71c5e2db06979ee6a3ba23fe"
+      },
+      {
+        "file": "oxlyc/electron/music/musicHermesExecution.ts",
+        "baseHash": "d3d412819d4e0618e47b2835dd3c170f0a554e26fbb7f041bc7dac9deda0ba71",
+        "targetHash": "14546602e6c3319183579d8497ad198b4b88824f61268078de2e23f3b95f9f86"
+      },
+      {
+        "file": "oxlyc/electron/music/musicHost.ts",
+        "baseHash": "96e588c2be2ffe56c3b4547a2bd2159e7d4a0499de1b717f3a897d802acac915",
+        "targetHash": "0ca86affb0d207f42df000dda7042c4ebf0b0f7aa715b099131bd5e9770487a8"
+      },
+      {
+        "file": "oxlyc/electron/music/musicNativeExecution.test.ts",
+        "baseHash": "ba0e8562c3aaf5e3140583f7364b23050866858974d7ddd499d7ca9fe9458c00",
+        "targetHash": "8db1f93f7fc2e351470daaf49316b3e62aa5312d9229535fc405d85248f59992"
+      },
+      {
+        "file": "oxlyc/electron/music/musicNativeExecution.ts",
+        "baseHash": "9de4a38e6ca3654e3f0ccf8c476795bb8b80f719496bac04c0998c755fe7a640",
+        "targetHash": "d344ba88d4b1da77b3d6e3352a370aced7efc96510099d1ed470d00931bc2a2f"
+      },
+      {
+        "file": "oxlyc/electron/music/musicProcess.ts",
+        "baseHash": "6a708874ab521efb11859d93f8f5c6307e7bb21dc25ee5224ebacafb19d12c0a",
+        "targetHash": "156a43811d9dd9249330ade8f98d16e8c3c2dbc07b6deda3e69ab8b89fc0e9d4"
+      },
+      {
+        "file": "oxlyc/electron/music/musicTransport.test.ts",
+        "baseHash": "291c277f59037eba26191c0f0d0b4fd00b0a414b25ca135059981dd9f6a97e69",
+        "targetHash": "47d919fbcfe7616eadf517fc42abba531b7cefd2ffa2dd2bc448cc5d8a9e8087"
+      },
+      {
+        "file": "oxlyc/electron/music/musicTransport.ts",
+        "baseHash": "7b785cdda4fd386618c0e8ec7223f78334b2a779f1bd4170dc2d6352db01ac43",
+        "targetHash": "d64a7aa7321b6108ceee0178150505929d52e490a0937843a039b3e0fea899ca"
+      },
+      {
+        "file": "oxlyc/electron/preload.ts",
+        "baseHash": "23ce85245ddd7c711d6e923bc257199ed54488b4cd1f6901263b95db9f15242e",
+        "targetHash": "440a8c90e4c361138c547fc7aa6902d15382248a11bb508b360d8ca1ad3ac0d9"
+      },
+      {
+        "file": "oxlyc/electron/promptLibrary/sharedPromptBundle.test.ts",
+        "baseHash": "e1083de165dcbe7843c28ff7c976f8848f727c1cecb03c602240df82f7dd93f1",
+        "targetHash": "7bad8f67360323c110626998cf850dccf6bfe0c786a75edf69d4f50337ce4153"
+      },
+      {
+        "file": "oxlyc/electron/runtime.ts",
+        "baseHash": "6601597caf1c08fee1fc662f6cc6747d956e22550c5360d309469746e9071b98",
+        "targetHash": "5f734e839ecffc8d731e13522390e05f8e8508976724a77b76004c7bf0c79b92"
+      },
+      {
+        "file": "oxlyc/electron/runtime/nativeDesktopRenderer.test.ts",
+        "baseHash": null,
+        "targetHash": "ce291104cb425840b373524a7fad48966cf81ccb78d8e1f66cf944b33a760bb5"
+      },
+      {
+        "file": "oxlyc/electron/runtime/nativeDesktopRenderer.ts",
+        "baseHash": null,
+        "targetHash": "f1bd452be448f7526a4849acaa7e2a84f14bca38832f42c10824954048e93321"
+      },
+      {
+        "file": "oxlyc/electron/runtime/nativeDesktopSession.ts",
+        "baseHash": null,
+        "targetHash": "3a1fc8e7f3270fd7e743d6c709c34f358fe5dd951eda5981e465362b89aceff7"
+      },
+      {
+        "file": "oxlyc/electron/runtime/nativeExecutionBroker.ts",
+        "baseHash": null,
+        "targetHash": "86bcaad18925a34ab3e07aa01c74ef6db9b531efa5828cda3e149baced04c61b"
+      },
+      {
+        "file": "oxlyc/electron/runtime/nativeRuntimeAdmission.ts",
+        "baseHash": null,
+        "targetHash": "553cc86383f5ed769ff21bb32c144d1d818e77e1d0a62f165ddf2d610b477781"
+      },
+      {
+        "file": "oxlyc/electron/shared/licenseAccess.ts",
+        "baseHash": null,
+        "targetHash": "8c6da30b9c277abbea2b05b75ea40b16940c2c576c2bcdcd6f792dee58144295"
+      },
+      {
+        "file": "oxlyc/electron/shared/portableRuntime.ts",
+        "baseHash": "9d5a7027839eaa59a9c75bac91f807348dd219c85b691b30ba0c84451dfaa6b8",
+        "targetHash": "5ab1de9ed02a7ec81cc1b6d0f4f858591c000acaa3ab2fa5e111e1d28e5eea2b"
+      },
+      {
+        "file": "oxlyc/electron/update/autoUpdater.ts",
+        "baseHash": "2675bd021a08e2879e260dbc964788b3ecacd154a324ac63fda16e63b12fc40a",
+        "targetHash": "9438432c80c5c3c2120ae6fa1f60ae11d29e35df846a4f4fbfcc760393142a2a"
+      },
+      {
+        "file": "oxlyc/electron/window/mainWindowLifecycle.ts",
+        "baseHash": "a8d832974cb77ec73c09f1d8545e9455c8a211de5d9da761d149546b8ee5e61f",
+        "targetHash": "3c4ab03fe7673ea8816c1f23806fdfcf30d89a981759ce2dbdc0bf52c785b236"
+      },
+      {
+        "file": "oxlyc/electron/window/windowsAppDetails.test.ts",
+        "baseHash": "13be889d3f932d301cdefc7bb271f944fe35afaddda9c9458e8fe8323d7a1fba",
+        "targetHash": "a9315b6c8f9784ce1fc6ca8f5ef3b09ce0eec249c9f7312de38c0bdc999dbc0d"
+      },
+      {
+        "file": "oxlyc/electron/window/windowsAppDetails.ts",
+        "baseHash": "64a8e1ea9ec41b97267b22ad4bf349fbc4a7b03a653ca68815ddc55c73601290",
+        "targetHash": "d0a40de4c269c58de87dd2899b5fad2f29233fcb602c868edae3cdf90af2a883"
+      },
+      {
+        "file": "oxlyc/native/execution-broker/.gitignore",
+        "baseHash": null,
+        "targetHash": "306fd52e74fca6746e12acc750f232de15e71da917756a1270d74c91f5eb7368"
+      },
+      {
+        "file": "oxlyc/native/execution-broker/Cargo.lock",
+        "baseHash": null,
+        "targetHash": "68535593169a46bda98776d42d299e134dfdd8c6765aa686746a6c9bec7a97aa"
+      },
+      {
+        "file": "oxlyc/native/execution-broker/Cargo.toml",
+        "baseHash": null,
+        "targetHash": "79a8d1783ea88e0dab7dba83686048bfe630ddbe6f8fe80ed141daa794139d7c"
+      },
+      {
+        "file": "oxlyc/native/execution-broker/README.md",
+        "baseHash": null,
+        "targetHash": "f96ab56c807bb582cc9dea648d85a503371bb6915e41c2bd7ff23c5c212c5b8d"
+      },
+      {
+        "file": "oxlyc/native/execution-broker/build.rs",
+        "baseHash": null,
+        "targetHash": "a24193d29737e449ac6ecc4beed641d840d33bafa03eaf4dfda3871f39dddcd5"
+      },
+      {
+        "file": "oxlyc/native/execution-broker/src/admission.rs",
+        "baseHash": null,
+        "targetHash": "7fd3506b53ee885c06fbcae37694a831e2a8592e6660e3a1ba78ce2b192dc23c"
+      },
+      {
+        "file": "oxlyc/native/execution-broker/src/desktop.rs",
+        "baseHash": null,
+        "targetHash": "a8f56c0cc729b3d11509e498f9961f57f0378a18ba980b17b0daa6de66b29b98"
+      },
+      {
+        "file": "oxlyc/native/execution-broker/src/launch.rs",
+        "baseHash": null,
+        "targetHash": "567ac3ea2404ea019df09cea7804db75cdc10c20c58d982af436cce98d08eaaa"
+      },
+      {
+        "file": "oxlyc/native/execution-broker/src/main.rs",
+        "baseHash": null,
+        "targetHash": "6bb8a3ad3195b4ab5e550625434646ad7d90122e177d4f1acb558300e51fcd9b"
+      },
+      {
+        "file": "oxlyc/native/execution-broker/src/runtime.rs",
+        "baseHash": null,
+        "targetHash": "cae12bca522da8e72c23339f203ec144a750e32746094ca715a7feaad5819149"
+      },
+      {
+        "file": "oxlyc/package.json",
+        "baseHash": "35b984aa3f4fb4f14c47a3b0c8f7ef653b234e171c7318dacf78154aae4c2854",
+        "targetHash": "207be8735030c1a24b718a670adb29fbd4a3574c32c820f9e602e08c125fa915"
+      },
+      {
+        "file": "oxlyc/pnpm-lock.yaml",
+        "baseHash": "7948da2ae5459e8db87c088ee340e76b28f83d41b2324b39254aee545dfa1dee",
+        "targetHash": "68d7c9b9f7cd962d6667820d15873387bd58dbb7e42f711314379c2a81dfeb7d"
+      },
+      {
+        "file": "oxlyc/public/license-gate.html",
+        "baseHash": null,
+        "targetHash": "8af9c0859bd5c3d8aeb9ae009a95e102f37dc61fcbb28b5799c88e242c455b94"
+      },
+      {
+        "file": "oxlyc/resources/licensing/config.example.json",
+        "baseHash": null,
+        "targetHash": "bf577fd2aebee7b8ac67a022e94554bdafae211bccd08f1bf98bcbe1211bce9a"
+      },
+      {
+        "file": "oxlyc/resources/licensing/config.json",
+        "baseHash": null,
+        "targetHash": "41673a216cf62c3af0f116b3561d3b77458d07305fc8c45ac8bbee417bd88187"
+      },
+      {
+        "file": "oxlyc/resources/licensing/controlled-runtime.json",
+        "baseHash": null,
+        "targetHash": "55872b30ff0e84a07cafbc30ab1661437820c1d94ad4b66a7cec89d5a8018aec"
+      },
+      {
+        "file": "oxlyc/resources/licensing/desktop-envelope.json",
+        "baseHash": null,
+        "targetHash": "7c15addf8af5c7632d78bb6c7bd3bb3d2469015e782bcdb8609ea53202d15402"
+      },
+      {
+        "file": "oxlyc/resources/licensing/native-startup-files.json",
+        "baseHash": null,
+        "targetHash": "4c9a55291ae1b518c385a4cd55ac7a205ba0721776e2b23da55cff3c6b3db909"
+      },
+      {
+        "file": "oxlyc/scripts/build-electron.mjs",
+        "baseHash": "2ef648df56076f2860ad1a6db57ab3bb80b8666fa36638d24cebd6c7daa41221",
+        "targetHash": "25c8398b0f99dee38cc3f988d58dbf41b927f49ef5c2ade9029eba03a341a29f"
+      },
+      {
+        "file": "oxlyc/scripts/build-license-gate.mjs",
+        "baseHash": null,
+        "targetHash": "0b0bea0d35d1adb7d384a695123e1fae7102c3aa03bb54c3001fab5132fcf6fb"
+      },
+      {
+        "file": "oxlyc/scripts/hermes_execution_overlay.py",
+        "baseHash": null,
+        "targetHash": "f8f4d4d93f9b2d34c0ef1cff0eef31b2015021854da7239ce737b9b5137d5ca2"
+      },
+      {
+        "file": "oxlyc/scripts/licensing/before-pack.cjs",
+        "baseHash": null,
+        "targetHash": "bc2878c92a074c84d971d5153008f1c7c249b5e51697c06f9614d7668a91487a"
+      },
+      {
+        "file": "oxlyc/scripts/licensing/start-lab.mjs",
+        "baseHash": null,
+        "targetHash": "5c70b482c6cc287511cbbadb344c8a770ce1d871a264d001f219c8ce11712dae"
+      },
+      {
+        "file": "oxlyc/scripts/packaging/build-controlled-runtime.cjs",
+        "baseHash": null,
+        "targetHash": "b23a1b5705efa6d27d7be20f87c8a9fd8eec1f5f5094cf33515dce81eb4937b1"
+      },
+      {
+        "file": "oxlyc/scripts/packaging/build-controlled-runtime.test.cjs",
+        "baseHash": null,
+        "targetHash": "95b10aad4d74891a8dc55dab7b78bedad507fe4566bbae310453e7549730f331"
+      },
+      {
+        "file": "oxlyc/scripts/packaging/build-v8.cjs",
+        "baseHash": null,
+        "targetHash": "e5c4bd46ce0a6275344e1f7dba4bb63ba242024f510f927623ef29ccdf16ae95"
+      },
+      {
+        "file": "oxlyc/scripts/packaging/desktop-renderer-bundle.cjs",
+        "baseHash": null,
+        "targetHash": "0317df57eb0c21bb55ce61bf3d9456b6f7209e701d4607e204d2ede002ba43bb"
+      },
+      {
+        "file": "oxlyc/scripts/packaging/desktop-renderer-bundle.test.cjs",
+        "baseHash": null,
+        "targetHash": "6f029c73836ab01eb2ef726a91c4b1e589a1d2f43e149a4946cdd84beafd7a32"
+      },
+      {
+        "file": "oxlyc/scripts/packaging/execution-policy.cjs",
+        "baseHash": null,
+        "targetHash": "48c49d2c46f09fd80ae77539a7cdcfd68bee688a17aa7f8fe2d19efd783b3714"
+      },
+      {
+        "file": "oxlyc/scripts/packaging/execution-policy.test.cjs",
+        "baseHash": null,
+        "targetHash": "d6eb6535ba7c0cd4154e05ed50e45cb83367de405d16602b9b4463b72fc905fa"
+      },
+      {
+        "file": "oxlyc/scripts/packaging/fixtures/desktop-worker-renderer.cjs",
+        "baseHash": null,
+        "targetHash": "4a18942f262ac80cec6dfeb7365f030ff56338f64c92344238fa2fb4214865f1"
+      },
+      {
+        "file": "oxlyc/scripts/packaging/fixtures/native-desktop-electron-main.cjs",
+        "baseHash": null,
+        "targetHash": "eaa80bf55bcd080d8534286414a9f0a8849f09022347076e69d893be3f32e23a"
+      },
+      {
+        "file": "oxlyc/scripts/packaging/fixtures/native-execution-electron-main.cjs",
+        "baseHash": null,
+        "targetHash": "cecd3c428f23c002fc205a6b7ed92c799748da97359af459d21ad96c7340f937"
+      },
+      {
+        "file": "oxlyc/scripts/packaging/fixtures/packaged-auth-tamper-main.cjs",
+        "baseHash": null,
+        "targetHash": "72e2c218451e6569e5adfa93212589dfd4deea11b75ee36ea2d4e9092682d0b9"
+      },
+      {
+        "file": "oxlyc/scripts/packaging/fixtures/packaged-canvas-double-click-audit.cjs",
+        "baseHash": null,
+        "targetHash": "ee897cdb85cd6bbf4b571b08a06472ae907ef2fde49b98dff919309ba8f2070a"
+      },
+      {
+        "file": "oxlyc/scripts/packaging/fixtures/packaged-canvas-media-audit.cjs",
+        "baseHash": null,
+        "targetHash": "cb6822ddb70601744db6662c1c27801ed5eb4a2f8959c9687e202c224e1a2ddc"
+      },
+      {
+        "file": "oxlyc/scripts/packaging/fixtures/packaged-native-desktop-tamper-main.cjs",
+        "baseHash": null,
+        "targetHash": "9fa31145c1e2423e7f8bfb12cb51c5688d0835c9e6cff4abc7ae97bc60cb1648"
+      },
+      {
+        "file": "oxlyc/scripts/packaging/fixtures/reported-license-patch-signatures.json",
+        "baseHash": null,
+        "targetHash": "bf381344fba1ff322477adab8a60a4694133065a8398043eba7dae40a4bd6064"
+      },
+      {
+        "file": "oxlyc/scripts/packaging/license-enforcement.cjs",
+        "baseHash": null,
+        "targetHash": "4fb67911e708433d2198925f86d07ff4163b635e28e6cce84ddada0c3e4cd6bd"
+      },
+      {
+        "file": "oxlyc/scripts/packaging/license-enforcement.test.cjs",
+        "baseHash": null,
+        "targetHash": "566abbcd2bf96436e1c1739e6413db2c4e6c2532257d528fdc020e14e6ab2f51"
+      },
+      {
+        "file": "oxlyc/scripts/packaging/license-obfuscation-archive.test.cjs",
+        "baseHash": null,
+        "targetHash": "cdcb0127670892664b2623c191b7126fd31e73b5bcee03e97c357a33bc45bb9a"
+      },
+      {
+        "file": "oxlyc/scripts/packaging/license-obfuscation-proofs.test.cjs",
+        "baseHash": null,
+        "targetHash": "95c39fb9f0ed62c07afd0df185c268495e8255c937a6633c7bb73c73ff5baae4"
+      },
+      {
+        "file": "oxlyc/scripts/packaging/license-obfuscation.cjs",
+        "baseHash": null,
+        "targetHash": "d6998a5f763adbb2afba051421b73d19a2ee3a8972f7b0e18114f7d3a5004069"
+      },
+      {
+        "file": "oxlyc/scripts/packaging/license-obfuscation.test.cjs",
+        "baseHash": null,
+        "targetHash": "959ee06b67140b8716c99fa66f5bcef8c054341375841b901fc7f727ded19fd6"
+      },
+      {
+        "file": "oxlyc/scripts/packaging/music-packaged-smoke.cjs",
+        "baseHash": null,
+        "targetHash": "2113da8993f6ba23fde69d996e983539954ba87ac837f60497538dea4312ff3c"
+      },
+      {
+        "file": "oxlyc/scripts/packaging/native-desktop-electron-acceptance.cjs",
+        "baseHash": null,
+        "targetHash": "8ea1bfd3664881f90d8f1b9e6ccf8f5635d39364de85e3a11ec02c13e3eb9724"
+      },
+      {
+        "file": "oxlyc/scripts/packaging/native-desktop-session.test.cjs",
+        "baseHash": null,
+        "targetHash": "946b26d73ed78ffa328bfee249bffe9c4a8d6833324f932214192228044c0424"
+      },
+      {
+        "file": "oxlyc/scripts/packaging/native-execution-broker.cjs",
+        "baseHash": null,
+        "targetHash": "2d075a9545674fe59aca9729e739d6da54a9dcb9ef3fe7de6a074bb80858a4f0"
+      },
+      {
+        "file": "oxlyc/scripts/packaging/native-execution-broker.test.cjs",
+        "baseHash": null,
+        "targetHash": "dc95b0f23c2e76f12b68efd4ad5f9887f77b2606aae7f22f309f1f48b7df7e6d"
+      },
+      {
+        "file": "oxlyc/scripts/packaging/native-execution-electron-acceptance.cjs",
+        "baseHash": null,
+        "targetHash": "44234137d362ae949d74f0a3fe8fc0b11f296e4cea7cd4ba8f4689f598230a28"
+      },
+      {
+        "file": "oxlyc/scripts/packaging/native-runtime-admission.test.cjs",
+        "baseHash": null,
+        "targetHash": "1f32eacd88aada30d413551ecbb3a36076f0894be1e103c5cfea90264d19422a"
+      },
+      {
+        "file": "oxlyc/scripts/packaging/native-runtime-launch.test.cjs",
+        "baseHash": null,
+        "targetHash": "389e6032f09113d66b877763285ae9ec8016b8348d26b713a0d4e7b34b690cdd"
+      },
+      {
+        "file": "oxlyc/scripts/packaging/packaged-auth-tamper-acceptance.cjs",
+        "baseHash": null,
+        "targetHash": "182946d192480646fc9c382a471a20afac0af7f8171d27a356579b63104cea27"
+      },
+      {
+        "file": "oxlyc/scripts/packaging/packaged-native-desktop-tamper-acceptance.cjs",
+        "baseHash": null,
+        "targetHash": "fe2ca4ec983845853143df7f67cd601b844bf2014da95c4d10b1f737e2bcc393"
+      },
+      {
+        "file": "oxlyc/scripts/packaging/production-runtime.cjs",
+        "baseHash": null,
+        "targetHash": "6b86012c27cea6ec11d8961b228ea0ef94035698618750c16c88419e6a07bce5"
+      },
+      {
+        "file": "oxlyc/scripts/packaging/production-runtime.test.cjs",
+        "baseHash": null,
+        "targetHash": "c5794d5e1adfebbf7cd611bed277fc7b7e2d3982cae17f987b0a64ca104998eb"
+      },
+      {
+        "file": "oxlyc/scripts/packaging/v8-after-pack.cjs",
+        "baseHash": null,
+        "targetHash": "3cd859f88dbec484aefa7d989e4926f630ece808696e7208a1d26703b59923b6"
+      },
+      {
+        "file": "oxlyc/scripts/packaging/v8-hardening-smoke.cjs",
+        "baseHash": null,
+        "targetHash": "f6cb5441fedf6eefe42302c1c31f1df2906ea0e99c604e02afed4d83b5ba930c"
+      },
+      {
+        "file": "oxlyc/scripts/packaging/v8-hardening.cjs",
+        "baseHash": null,
+        "targetHash": "53c47b17c9c112939b566af502a6f1f304bafd7dbb795c5e7907e17e0a776bcc"
+      },
+      {
+        "file": "oxlyc/scripts/packaging/v8-hardening.test.cjs",
+        "baseHash": null,
+        "targetHash": "73ebfd3b9e65f10b713241439cb0f58caaccc7a7588e0848aae45a6c280e1c56"
+      },
+      {
+        "file": "oxlyc/scripts/packaging/v8-launch.cjs",
+        "baseHash": null,
+        "targetHash": "615672463efe1f79c51e7b2d0a819b648894f1dc858a0954ff78c6abe2e93680"
+      },
+      {
+        "file": "oxlyc/scripts/packaging/v8-launch.test.cjs",
+        "baseHash": null,
+        "targetHash": "4386c233f78122953d9b5e0acbf8b7af685092ecf96ad1ae12d5823706204a88"
+      },
+      {
+        "file": "oxlyc/scripts/packaging/verify-release.cjs",
+        "baseHash": "ea26ea4cbca9698bf890489ead48116109b03854b793defb3b3de3802e7e750c",
+        "targetHash": "97f03c0fb326ed158feca58067f61fb53a24a68ad3810a54edb903eee127c882"
+      },
+      {
+        "file": "oxlyc/scripts/packaging/verify-release.test.mjs",
+        "baseHash": "c776dc3d23df4bde5274e77fe59e8be3b554dcc7a0f18ee22187959d1b4b35ad",
+        "targetHash": "26b2b91ceb09f25d8252eb7bde98f6319d83c75c77b065091f4c5fecea8cb41e"
+      },
+      {
+        "file": "oxlyc/scripts/runtime/creation-roles.json",
+        "baseHash": null,
+        "targetHash": "eae419ed4c7a06bca5c61f2e8f34b93de4950f979fbed959b32cee91b28dc20f"
+      },
+      {
+        "file": "oxlyc/scripts/runtime/dopi_execution_admission.py",
+        "baseHash": null,
+        "targetHash": "0e663485f02d1bf468ad274ae44f87a9a6f1de19b7900af36c3845e10a93918c"
+      },
+      {
+        "file": "oxlyc/scripts/runtime/rebuild-execution-bytecode.py",
+        "baseHash": null,
+        "targetHash": "9978f70707557d6d1c244e22cda322c5809418574643a211e8c8230887f41fb5"
+      },
+      {
+        "file": "oxlyc/scripts/test_hermes_execution_overlay.py",
+        "baseHash": null,
+        "targetHash": "4ff70e5098ee7f7fb801f825a53e0917132c54d3f75be2bc5b053cc7cd352636"
+      },
+      {
+        "file": "oxlyc/src/bundleAssetUrlBoundary.test.ts",
+        "baseHash": "dd2b77f185bf0f7a32543354e4695dfa0b80c56aabf83f3606e63b7cf10e225a",
+        "targetHash": "33da81a361b6215bf7889b065a90d08e60d8dc992e58aefded281e65fa203c5a"
+      },
+      {
+        "file": "oxlyc/src/config/modelCatalogCache.ts",
+        "baseHash": "adee439abdf588e4777082ac318bb7eace6696e84f79af3a9d2daca6704e97b7",
+        "targetHash": "d453bff324fb04399fa6f988bd07180f9e1796306dd535987ff1b8f819a2b8d4"
+      },
+      {
+        "file": "oxlyc/src/config/modelCatalogRefresh.test.ts",
+        "baseHash": "55c19ed31027302059c0c3c275cfc25903cea93637a568549ad63ff42155da5b",
+        "targetHash": "4c330b7cf3cc56c235b472da1952ea1c750e1a6f5ff1eb789ea6c819883660e2"
+      },
+      {
+        "file": "oxlyc/src/desktop/bundledWorker.d.ts",
+        "baseHash": null,
+        "targetHash": "90519798a6ba845bafb60e6f53cdb3dac5a0953a6490f313d30531d599d9632d"
+      },
+      {
+        "file": "oxlyc/src/desktop/createBundledWorker.test.ts",
+        "baseHash": null,
+        "targetHash": "27c4113a04992f31130184d775a49419981facd5f1a905434c3f39dbb8fd2307"
+      },
+      {
+        "file": "oxlyc/src/desktop/createBundledWorker.ts",
+        "baseHash": null,
+        "targetHash": "2e6133e94693d9c038cf6f81bf3e101f2245642cd04e31962089acbe2c9110af"
+      },
+      {
+        "file": "oxlyc/src/desktop/desktopBridgeContract.ts",
+        "baseHash": "b4f652c6eafc96191fca8ec61ed2871cad5527a8f8e79c605cebfd3f626178ae",
+        "targetHash": "fa2f415e5342194fcdba042a4d8ef6f22981129733cb2daf2e1ab4404236c915"
+      },
+      {
+        "file": "oxlyc/src/desktop/settingsBridge.ts",
+        "baseHash": "f7d07c036c3ddca1d370a0d3cda6758043b828bdc227222550785297d0f29776",
+        "targetHash": "a01aa94aabf4463857e1c391f8a07bed5b2cef680d3887fd2a884412b3c6552c"
+      },
+      {
+        "file": "oxlyc/src/i18n/locales/invitation.ts",
+        "baseHash": null,
+        "targetHash": "670fc17b8a6b2632e45c10fa09a8715f9db03c8e286f6fae019b02e2ac90a466"
+      },
+      {
+        "file": "oxlyc/src/i18n/locales/portableRuntime.ts",
+        "baseHash": "a2d50bfb2450d209c1aed0a9409d422006b2679aeb649ba4e504919ccd7dd8b5",
+        "targetHash": "07a8324453d0bcb9d7e8eb2e36c6c0175429a5cbf82a3cd622931bddd94f7f0b"
+      },
+      {
+        "file": "oxlyc/src/i18n/locales/settings.ts",
+        "baseHash": "871d156954a9762e2abf12e3eb00858c6ed131e1c9b5e91c66b776dd85de5ddc",
+        "targetHash": "f5710e408d0ee5c52f4349aa86e1a32fae6021eaf2a4cee54c48b95ea8b1e232"
+      },
+      {
+        "file": "oxlyc/src/lib/removeBackground.ts",
+        "baseHash": "2b82526101158f38c809d0aea4e2017b81e7186acac11da903754f6a8e80ba04",
+        "targetHash": "ebd1029be311a6facdf0d8bd94df66bd6ef8fcb6f56a687de4a65cdc0b5160a7"
+      },
+      {
+        "file": "oxlyc/src/licensing/AuthorContactPanel.tsx",
+        "baseHash": null,
+        "targetHash": "3e01a38ff0e266ea3de8ee80883ae5be45aac43167f59b1975ead4583ad184be"
+      },
+      {
+        "file": "oxlyc/src/licensing/BotAccessDialog.tsx",
+        "baseHash": null,
+        "targetHash": "490c7c77e4d179d4d72a3e18b877f6d7a6db15b1249a1dc9e3b4161710a24cf5"
+      },
+      {
+        "file": "oxlyc/src/licensing/PluginAccessGate.tsx",
+        "baseHash": null,
+        "targetHash": "9c8eaddda22d8d6cd45089eaddefc113c0f37caedd52f03eec04af87fd2d9a33"
+      },
+      {
+        "file": "oxlyc/src/licensing/accountSettingsNavigation.ts",
+        "baseHash": null,
+        "targetHash": "a208639f20c4d0ed873ac8e7aab2df9cf93b15afc0a956b98921add398aea1f2"
+      },
+      {
+        "file": "oxlyc/src/licensing/assets/author-douyin.png",
+        "baseHash": null,
+        "targetHash": "29a595930d46916db9ae63f0747033ddc93fb67c885931077c6df59c826d6488"
+      },
+      {
+        "file": "oxlyc/src/licensing/assets/author-wechat.png",
+        "baseHash": null,
+        "targetHash": "caffe705d5d0d7fee4e010b6f6c743a4f7ec48c844eedc991be4484853a315e5"
+      },
+      {
+        "file": "oxlyc/src/licensing/author-contact.css",
+        "baseHash": null,
+        "targetHash": "663075e1ec4d6c896fd3de0fef8226b4bbd5a481ae50c1c4f1955ccc04b326a6"
+      },
+      {
+        "file": "oxlyc/src/licensing/authorContactScene.ts",
+        "baseHash": null,
+        "targetHash": "f4d05881a703ca31bcf5ebba29185390c65bcf68ece203d668a5e0c2b38eaf45"
+      },
+      {
+        "file": "oxlyc/src/licensing/gate/ambientScene.ts",
+        "baseHash": null,
+        "targetHash": "8720390cebdef75036ba0cbad8b2185746595dde3d55808ca03e6d09731d70ad"
+      },
+      {
+        "file": "oxlyc/src/licensing/gate/assets/cyber-visor-cutout.png",
+        "baseHash": null,
+        "targetHash": "4b70ebaaa666b91c450d715dfe53d1a7173c87ac865123cf37e82fb27392c0d3"
+      },
+      {
+        "file": "oxlyc/src/licensing/gate/assets/cyber-visor-cutout.txt",
+        "baseHash": null,
+        "targetHash": "b232b1ee7afd202e585812e8f65ad9e01294aea96bd60effd218153431e8273d"
+      },
+      {
+        "file": "oxlyc/src/licensing/gate/assets/cyber-visor.png",
+        "baseHash": null,
+        "targetHash": "a87641927f7f02a902048db0eb3731f545a4ac56ddfb72cc3514b9294a750dc4"
+      },
+      {
+        "file": "oxlyc/src/licensing/gate/assets/cyber-visor.txt",
+        "baseHash": null,
+        "targetHash": "92e743175349cfda712afa5ef0f20ff0e208f2bf9cdf8ad3978ad194dd45c893"
+      },
+      {
+        "file": "oxlyc/src/licensing/gate/assets/cyber-visor.webp",
+        "baseHash": null,
+        "targetHash": "a3211afa41ca6db786bf0f0102c703853dcacfa32a0a93b9cbbd8d5b2220c58c"
+      },
+      {
+        "file": "oxlyc/src/licensing/gate/characterMaterial.ts",
+        "baseHash": null,
+        "targetHash": "1d11b69edbaee4c408c028d3de32ac89aec3c6f7ccdbc6620f54ec9f840f7367"
+      },
+      {
+        "file": "oxlyc/src/licensing/gate/license-gate.template.html",
+        "baseHash": null,
+        "targetHash": "f97ccbf9ca2f0637f064317996026d4e609c568813ff25db201ea0d9f4be66bb"
+      },
+      {
+        "file": "oxlyc/src/licensing/gate/scene.ts",
+        "baseHash": null,
+        "targetHash": "da3a7fc1ab93f0172f7b6e4eb66b39a06eed774fa505201b3b4b6b9ec127051c"
+      },
+      {
+        "file": "oxlyc/src/licensing/invitation.css",
+        "baseHash": null,
+        "targetHash": "13a220abf513dd9934b600f03b05818a8f6f8497ea8c76960366f132e7bc2b78"
+      },
+      {
+        "file": "oxlyc/src/licensing/invitationError.ts",
+        "baseHash": null,
+        "targetHash": "63f944a8770dd9cdb1ea18b84d7cf8876f510181daf0fa449d4cb652f2a94a9f"
+      },
+      {
+        "file": "oxlyc/src/licensing/useLicenseAccess.test.ts",
+        "baseHash": null,
+        "targetHash": "070d7f66a20f4356aac7465a396b03c0cf92757f3872eb46f4f9e49bb71dc568"
+      },
+      {
+        "file": "oxlyc/src/licensing/useLicenseAccess.ts",
+        "baseHash": null,
+        "targetHash": "a9619ddc8ddee8a28dad9e4622b05881449d4829c435733235c1a6135ccb3e68"
+      },
+      {
+        "file": "oxlyc/src/ui/app-shell/WorkbenchNavigationRail.tsx",
+        "baseHash": "bb07e15f30b0f9818f0878384ba821b07e29476eb79394085c32f3c628226fff",
+        "targetHash": "01e07607ac3fc80dd90f7b473e30fe01a46c3039e674c677a67f82ff997d4e4f"
+      },
+      {
+        "file": "oxlyc/src/ui/app-shell/useUpdater.ts",
+        "baseHash": "1beaf805ded6ef6c6427dd81f10fc821b4288185ccccf51842e379539b1ef72d",
+        "targetHash": "4132030f53cbc2322bc87aa2efff5ed4611a4541a32144fb23ea9d17fd2d2416"
+      },
+      {
+        "file": "oxlyc/src/ui/onboarding/CodexLocalImageCard.tsx",
+        "baseHash": "527af7b14d28c14723bc9172c8a5989d412553e920dd462c3f26697dd600c70b",
+        "targetHash": "393ca52ad762633fa1f1323cd5ed62971c59f6bc6c2202bb9030e0132b02a0fe"
+      },
+      {
+        "file": "oxlyc/src/ui/onboarding/DreaminaMemberCard.tsx",
+        "baseHash": "d3c9fe542212ee7d2f0b3fc79f174e4d3035eb3e5445678dc39450df35ae9f8b",
+        "targetHash": "8f67bcf3ad84511c88a18e7f7e16910557781ecdaebcc4a8f90bfebef6e2b5e9"
+      },
+      {
+        "file": "oxlyc/src/workbench/OxlycStudioApp.tsx",
+        "baseHash": "0fefecf3df6cdfce754f2cfb76db1c69d752a1723c446710fce849d895d99c0d",
+        "targetHash": "9aaaed6b9303efbec44dcb4144833dd7ab225ce2c4917c998ddf88e67afdc232"
+      },
+      {
+        "file": "oxlyc/src/workbench/WorkbenchShell.tsx",
+        "baseHash": "036277e93419ecde5b45311541fea2e7131eb012f0509671449a848d59612614",
+        "targetHash": "09d1de73763cc6f5e1c502dc80fd5971168f2cbc7cb32ae30366754289d134fb"
+      },
+      {
+        "file": "oxlyc/src/workbench/bots/HermesRuntimePreparation.tsx",
+        "baseHash": "f735130dca2003ca88daca85e8ffaa2294d89c46a995473eaa93aeded9d17112",
+        "targetHash": "3e23a0d92341a5351708e31c7da50e904e55e7fb0a6cd194c99f2ef3a8544d4c"
+      },
+      {
+        "file": "oxlyc/src/workbench/generationCanvas/components/canvasInteractionQuiet.ts",
+        "baseHash": "56a298d6175184e67814981dbee045e355a27293a50da026a993fdf634fa1a6b",
+        "targetHash": "59938d7ff665da143a780738d00156f77c3eee101dc8ce1fa1329e126f7afc09"
+      },
+      {
+        "file": "oxlyc/src/workbench/generationCanvas/nodes/CanvasBitmapImage.tsx",
+        "baseHash": "5c0755e19a09c35c426d37b05c6d58fe7cd8d25e7b142272ba26939b5c440e97",
+        "targetHash": "544c60e07a59310af3c23050aba25437f72dde4b7f843a5fb6d69f1576134a17"
+      },
+      {
+        "file": "oxlyc/src/workbench/generationCanvas/nodes/canvasImageDecodePool.test.ts",
+        "baseHash": "e25e12e6b31f7e944453f0295a95f945ae8eb9105f53abc84b462ec69c306d2c",
+        "targetHash": "13dcbac35e3372e886de0a230b5fc900196a74bd6a7b4236e8aa455c33001f5e"
+      },
+      {
+        "file": "oxlyc/src/workbench/generationCanvas/nodes/canvasImageDecodePool.ts",
+        "baseHash": "09ae108967d72321ec9c01ac8240c7be3121dabfd4a7a3f6fa7ac080b22dcd28",
+        "targetHash": "8871e73579ca03fc102fa6c41950a64c8a6dc73c1000182e231d125775c68d51"
+      },
+      {
+        "file": "oxlyc/src/workbench/generationCanvas/nodes/canvasMediaZoom.test.ts",
+        "baseHash": null,
+        "targetHash": "3ceb625a7a5d5d02a387aa103f7167e5b138e009d2ff05d701a6f89a396e08dc"
+      },
+      {
+        "file": "oxlyc/src/workbench/generationCanvas/nodes/canvasMediaZoom.ts",
+        "baseHash": "3984d081b3cb9f563963b885087a9fad1de7b8ac68f59092cb035a828b9c83c7",
+        "targetHash": "048f624fe5fca941b1f947a0b4568b0b6646e60176e317d21bd21987cd063f51"
+      },
+      {
+        "file": "oxlyc/src/workbench/settings/AboutSection.tsx",
+        "baseHash": "3c9e80e8040a7b2fe47a7fc0be967169552bc62542e58fff0551a809aec83b9d",
+        "targetHash": "adbe65936033fef43636b0054510a0d9e94ca98d71ed7922e078642b3bda0f72"
+      },
+      {
+        "file": "oxlyc/src/workbench/settings/AccountLoginSettings.tsx",
+        "baseHash": "dbcefab143b9531b3fa45ce8601862f13f4e78450e02c3b8ec879e394ee8beda",
+        "targetHash": "5bbb498694d0a2ba0b0081649c22ad621817b78b1d956149c9e7baddcd7954b9"
+      },
+      {
+        "file": "oxlyc/src/workbench/settings/CanvasAgentConnectionPanel.tsx",
+        "baseHash": "857abfbba6d35ea88baf3957a2296054b23c20193c2b50a3565d18539e9d9dfc",
+        "targetHash": "f8ebdf6dc16a0288574a1774bf38caa0a737ff973d9c2470f23b2c02090c2520"
+      },
+      {
+        "file": "oxlyc/src/workbench/settings/LegacyNativeAccountSettings.tsx",
+        "baseHash": "b0b7dfc7c55be2522c848b98e22a1ee22d241fa647e3884e28c6d59df377a859",
+        "targetHash": "f935f2a8a4599be2dd355b82592b79f96629862ad830a55a323192ebf4e3649c"
+      },
+      {
+        "file": "oxlyc/src/workbench/settings/LicensingSection.tsx",
+        "baseHash": null,
+        "targetHash": "9a22e6da6466140ddd4c3088dba45eac829c36d5b1a500f37daddfbf95be606b"
+      },
+      {
+        "file": "oxlyc/src/workbench/settings/PortableAgentRuntimeSettings.tsx",
+        "baseHash": "74acc0809cda42bdbac375e912d7c60c46dcac249b6f5a2fc1e62f10abf20979",
+        "targetHash": "8dce7a01eb4d39463ef4e5d0257b60120ab4eac5538b40d3303405078a66f167"
+      },
+      {
+        "file": "oxlyc/src/workbench/settings/PortableRuntimeSourcePicker.test.tsx",
+        "baseHash": "79dd7b9c9564f7ad90e18273383a0a15c286c62b4c5b26da62144c5cde98404b",
+        "targetHash": "23ea39c45efca247f34a37c768be5aac710058d5716005557d39309550df1ee7"
+      },
+      {
+        "file": "oxlyc/src/workbench/settings/PortableRuntimeSourcePicker.tsx",
+        "baseHash": "6a10a6f081085aa9f79e6dc5cd6c4955f58abb0291afc6b5f5e0a5f9f3ed3976",
+        "targetHash": "26c393dc631aa9994a88fc5b604ec0fb2c2f0076e24577221da133e97a82a1f0"
+      },
+      {
+        "file": "oxlyc/src/workbench/settings/SettingsDialog.tsx",
+        "baseHash": "7cb8996495bb0fa70548256311d060b765e1343dd2436ef754f4d63a5b1b15ff",
+        "targetHash": "49d2e77b5a6ec083c8e6281b032ff22faafedba904878c56e0ae40e3107e02ee"
+      },
+      {
+        "file": "oxlyc/src/workbench/settings/SettingsFrame.tsx",
+        "baseHash": "af7595238d11577be9715d0c52e583311f4c466cd3b3838cfbdbf04f820f1f8d",
+        "targetHash": "134082a4231ba328fc52a3cfe8fc91dbcd7032d30e5c2223a98aba467f8fdcc6"
+      },
+      {
+        "file": "oxlyc/src/workbench/settings/TestCodeEntry.tsx",
+        "baseHash": null,
+        "targetHash": "49b5c66051ce7385dbf585f80d82a0559a370d3f949df38c506041ba52716bfd"
+      },
+      {
+        "file": "oxlyc/tests/fixtures/hermes-runtime-settings-ui.tsx",
+        "baseHash": "f5ba04b545b01c83f70014e015924e67411d371cd5f877bbd1641988da218b96",
+        "targetHash": "51f7b469179a2f40b2673e14aa9dc7263e50b3a8d06d11cb71bd1d48f252395b"
+      },
+      {
+        "file": "oxlyc/tests/node/hermes-portable/client.test.ts",
+        "baseHash": "b88e9df89a0afaca9ff6a7bb07b9f195a537b93d05cbb3ebb5b5a9f5a50bdbc2",
+        "targetHash": "1ab8a1bc1552c1d73a1ee9e43b7ad49e25c97328547ecb6e19cd42049ee8ff80"
+      },
+      {
+        "file": "oxlyc/tests/ux/hermes-runtime-settings.e2e.mjs",
+        "baseHash": "fcff35072b48b07f5c8c39bd759f46c70d3dec2a36b9249c449c086c612882f7",
+        "targetHash": "3d743553b66bdedd4dd5a96e6d64524ed4e161f9d51de151bf56a03f0342278a"
+      },
+      {
+        "file": "oxlyc/tests/ux/invitation-access.e2e.mjs",
+        "baseHash": null,
+        "targetHash": "9308da4becbb07eb74ea625fc11d99cac68a1ab383981ed5200c157b371e4af2"
+      },
+      {
+        "file": "oxlyc/tests/ux/invitation-access.fixture.tsx",
+        "baseHash": null,
+        "targetHash": "fedeb2e39d0c8bacea7f4f3a9575927c82884b7774353ee3039ba0343643e237"
+      },
+      {
+        "file": "oxlyc/tests/ux/invitation-access.main.cjs",
+        "baseHash": null,
+        "targetHash": "fa6cf1f341bfb82175d84f1e3da34f951e6dbb7a2c824147c64b41b58a5b9ec6"
+      },
+      {
+        "file": "oxlyc/tests/ux/invitation-access.stubs.mjs",
+        "baseHash": null,
+        "targetHash": "4ad3adc1056d2b0a752d5956cda7e156c2d1d7b68d7a394f8a2a1f8e24d5afd6"
+      },
+      {
+        "file": "oxlyc/tests/ux/license-gate.e2e.mjs",
+        "baseHash": null,
+        "targetHash": "d22c90ed68c353dca68c6a567bbfc0fd8c3429c0554faf9edadc00c8241c418c"
+      },
+      {
+        "file": "start-licensing-lab.ps1",
+        "baseHash": null,
+        "targetHash": "f38b883a463d10bcd0dba78407a8c4ad93bb604d161db03827a1ea587970c7cb"
+      },
+      {
+        "file": "start-v8-source.cjs",
+        "baseHash": null,
+        "targetHash": "100d0acc90bd228c0c1dc0ababdcbe92f360e31bed3b700d43d3e631700194fc"
+      },
+      {
+        "file": "start-v8-source.cmd",
+        "baseHash": null,
+        "targetHash": "39034fd2e308a5bab8dc964bcd35eb4f2065081868d4b31f7e465f50fc663c6a"
+      },
+      {
+        "file": "启动-V8登录激活实验.cmd",
+        "baseHash": null,
+        "targetHash": "42a6fd0edfc9972a2d21e10419b33174a30cc9bade74e2966d3cd5de616328dd"
+      }
+    ],
+    "custom": [
+      {
+        "file": ".gitattributes",
+        "baseHash": "88e39e3030539267b9172d471d7cd96eecab416b6d471857187fa3ba48254e17",
+        "targetHash": "ff2e2096a122cdf5538bbb1678492bbe6d085f431b7aa318041e399877ca359a"
+      },
+      {
+        "file": ".gitignore",
+        "baseHash": "e69996dad261f56267a376731649461e181531659a903f5381b484dfbfd6a6d1",
+        "targetHash": "b0c959476e74875946cb6945cf60634e62252fd07f631fa525fb6adff94f8a82"
+      },
+      {
+        "file": "README.md",
+        "baseHash": "2d58396bd97bd61d3f8ed9602b6e29d623e39847a4cc791d680b020084a5ed0f",
+        "targetHash": "60cc16563108ad94cee815086fb92b49af65f9ad8e58403dbabc75b70fb300ef"
+      },
+      {
+        "file": "oxlyc/.codex/config.toml",
+        "baseHash": "d11f725cf227cf100022884bc054d7c175c5b4af136bbdba0bff02081cb5b57c",
+        "targetHash": null
+      },
+      {
+        "file": "oxlyc/.minimax/skills/dopi-vendor-channel/SKILL.md",
+        "baseHash": null,
+        "targetHash": "e064297fdf7184c3555a1b020e1c49534bdef874afa0d79e488734329fc51185"
+      },
+      {
+        "file": "oxlyc/.minimax/skills/dopi-vendor-channel/references/layering-rules.md",
+        "baseHash": null,
+        "targetHash": "ef6e3f99b01f2ce599588d1ada442c5da2923d732995fe5fa18a8e57dff474f7"
+      },
+      {
+        "file": "oxlyc/.minimax/skills/dopi-vendor-channel/references/sixhome-contract.md",
+        "baseHash": null,
+        "targetHash": "1b7a000afc0b604ea97a9cb7e270602b3137fda57676bad41157e6418c4c4cf3"
+      },
+      {
+        "file": "oxlyc/build/private-data-uninstall.nsh",
+        "baseHash": null,
+        "targetHash": "77f315a855e79389e4afad378de016cd0ded51e419889e82c95f4dd1362e92f5"
+      },
+      {
+        "file": "oxlyc/docs/custom-account-access.md",
+        "baseHash": null,
+        "targetHash": "947aae04682e9652787e3c6c4c73fe3971a1982b14f75f4a49303394bda3a990"
+      },
+      {
+        "file": "oxlyc/docs/guide/v8-installer.md",
+        "baseHash": "89ac543e05da3c3d943c51a6747bd19d7315f96ea30b9f6a6683dfd2bfd2db29",
+        "targetHash": "3cdf580ec90cd9e0a9a73811cbcc2979d3f8e5a95c80f6fef47c34ae5695bffb"
+      },
+      {
+        "file": "oxlyc/docs/prompt-library-sync.md",
+        "baseHash": "477e6320e7cd884b18787485d4d64940bce5be6598b7d7e89a1503f7e61ac63d",
+        "targetHash": "bcc5cdaceea9e0c453a222bec51de11843946e33b335966b4abcb69e7cb814f6"
+      },
+      {
+        "file": "oxlyc/electron/catalog/archetypeIdentifiers.generated.ts",
+        "baseHash": "4c4f50360165fd6aae50713c2efbd9796d5973eac16ab0b84e434fa6653ff60e",
+        "targetHash": "a03cf9496b4500063b7ff80eea77b8eabf626d922e4553dfa110636c928b892a"
+      },
+      {
+        "file": "oxlyc/electron/catalog/archetypeWireDefaults.generated.ts",
+        "baseHash": "dc6e97699607b39ff76d72d0f4ff06c5337a39744037be485e8a172dcdccada6",
+        "targetHash": "d3347747c4f9c826531607cad369be4948af908477e245d20f512a1442482461"
+      },
+      {
+        "file": "oxlyc/electron/catalog/processOperation.ts",
+        "baseHash": "6b84718ede9bedda10a63022240e53403451ce038dcda35b312f1adb1bad3ae1",
+        "targetHash": "f1950db542e834b5bcc3d76fd14ec79c7950a48ca5b211c581596d26f97b2af7"
+      },
+      {
+        "file": "oxlyc/electron/catalog/seedBuiltins.test.ts",
+        "baseHash": "fc101c3a58dcea26a27a872b953ddeffecc04c8b1068444bd294aef6566ea806",
+        "targetHash": "e312f0e05f2581da1b8bf9aa83dc8f7fdd9767d5c6fa76c0c8c0c4985b5639b7"
+      },
+      {
+        "file": "oxlyc/electron/catalog/seedBuiltins.ts",
+        "baseHash": "e17caef4cd292df35765591215bbeda63183e08bf6753e2a312c2acbc106afa5",
+        "targetHash": "2e839d7e1862e651bc7efef0f566c355e240be77060dec62e35dd424d961d1f3"
+      },
+      {
+        "file": "oxlyc/electron/catalog/sixhome.test.ts",
+        "baseHash": null,
+        "targetHash": "fe1f0c5edb3b841772910e5e289876f864f764fe572053ffcd4e6c9e868d55a9"
+      },
+      {
+        "file": "oxlyc/electron/catalog/sixhomeBrowser.ts",
+        "baseHash": null,
+        "targetHash": "30fbebc587530f7ee4f5e7dd428e80328e8eeb217886066227d48141876e59d0"
+      },
+      {
+        "file": "oxlyc/electron/catalog/sixhomeContract.ts",
+        "baseHash": null,
+        "targetHash": "b769f69f6d737b4d30784dabed34bc2e6cef43dd531b56490a68c26b4e7c9858"
+      },
+      {
+        "file": "oxlyc/electron/catalog/sixhomeDiagnostics.ts",
+        "baseHash": null,
+        "targetHash": "7631b2057a0896060fa80f3de1c7447800b32bdc5ab426eb6da416fdcb02a572"
+      },
+      {
+        "file": "oxlyc/electron/catalog/sixhomeImage.test.ts",
+        "baseHash": null,
+        "targetHash": "b3fb48c2cc6ebfa98988b077c506b111679342f2098a5b493dace1363baaa935"
+      },
+      {
+        "file": "oxlyc/electron/catalog/sixhomeImageContract.ts",
+        "baseHash": null,
+        "targetHash": "9292bb1a7b81fa2a368cfb8a6034af0c8e192699e7e9d6bdd87eddf0b1bf8de4"
+      },
+      {
+        "file": "oxlyc/electron/catalog/sixhomeImageDiagnostics.ts",
+        "baseHash": null,
+        "targetHash": "6f7458678f150089a397e6a15ecb6ddbc462a23009b8bde095b3e516a7109989"
+      },
+      {
+        "file": "oxlyc/electron/catalog/sixhomeImageJobs.ts",
+        "baseHash": null,
+        "targetHash": "b823afd3322a70e6e5a1864088e8f992c38e1fd1747078c4686f74f7342b254f"
+      },
+      {
+        "file": "oxlyc/electron/catalog/sixhomeImagePrep.test.ts",
+        "baseHash": null,
+        "targetHash": "f513c59b58ec0be5500a0df6e9d3561ee48ed94505d2e0aff55c2e6b354a8a32"
+      },
+      {
+        "file": "oxlyc/electron/catalog/sixhomeImagePrep.ts",
+        "baseHash": null,
+        "targetHash": "674a832a266f026e710d33e99337532044509d93cda74533ea2285e9407ee490"
+      },
+      {
+        "file": "oxlyc/electron/catalog/sixhomeJobs.ts",
+        "baseHash": null,
+        "targetHash": "593044ff141da51ebf454a19a383eae9661633f958d83946c9a85464c9a2f914"
+      },
+      {
+        "file": "oxlyc/electron/catalog/sixhomeLoginIpc.ts",
+        "baseHash": null,
+        "targetHash": "cca9787d11ec7bae9a1fe9a0299f757b439b9d024307da55cd29a440b13043ab"
+      },
+      {
+        "file": "oxlyc/electron/catalog/sixhomeMentions.test.ts",
+        "baseHash": null,
+        "targetHash": "3afd8c4d2385e6d50e6a17b293fdae086962d731317b8ac70d9007a11c0d9692"
+      },
+      {
+        "file": "oxlyc/electron/catalog/sixhomeMentions.ts",
+        "baseHash": null,
+        "targetHash": "e0ee2b78b1771dce183ab0faf45e66f1a1cd9166516e44219e5c0cc23ef30c8c"
+      },
+      {
+        "file": "oxlyc/electron/catalog/sixhomeNodeFileName.test.ts",
+        "baseHash": null,
+        "targetHash": "6f09bbb9e46aad4717dd02fd527842f794fce9047ba6e1538de527ce012af5e2"
+      },
+      {
+        "file": "oxlyc/electron/catalog/sixhomeNodeFileName.ts",
+        "baseHash": null,
+        "targetHash": "6d467cd5e4e055c3025bd63b764d88cb5faffe3b772497a8b5da1caa5b26e0d8"
+      },
+      {
+        "file": "oxlyc/electron/catalog/sixhomeQuery.test.ts",
+        "baseHash": null,
+        "targetHash": "36d6371e7adfc7cabf57f4be3df24d332551b0d93832dc18ecccddd36d438466"
+      },
+      {
+        "file": "oxlyc/electron/catalog/sixhomeSession.test.ts",
+        "baseHash": null,
+        "targetHash": "9843e3e3bacefa4513b1a1165b12c249984d237e51382ecedb8113d9f6bd2e68"
+      },
+      {
+        "file": "oxlyc/electron/catalog/sixhomeSession.ts",
+        "baseHash": null,
+        "targetHash": "2ace23b436a98ce22e1d55e380457cb19e2f7ab271c9286459948b1ca97f06f9"
+      },
+      {
+        "file": "oxlyc/electron/catalog/sixhomeTaskIdentity.test.ts",
+        "baseHash": null,
+        "targetHash": "2bca72c789a560e9aa85a0cedfad3e17451b1ab5fff46c964fdb5d50d2b192fd"
+      },
+      {
+        "file": "oxlyc/electron/catalog/sixhomeTaskIdentity.ts",
+        "baseHash": null,
+        "targetHash": "10acfb29e752c49c6947921b81dbd3815d2a5536444773e291ac9e9397697329"
+      },
+      {
+        "file": "oxlyc/electron/catalog/sixhomeVendor.ts",
+        "baseHash": null,
+        "targetHash": "c00aa7187c0313f04e27eec25d082fb976aa6a288e88a75f35ced764a4b98b03"
+      },
+      {
+        "file": "oxlyc/electron/catalog/types.ts",
+        "baseHash": "309a18c9f4074610d85ff4489c59cf97649bc82e017bffd676857d3c82a070b3",
+        "targetHash": "38bdfb38e0fc1ac4868cc62b33fa38ef5ecd994bedcadbea5efa956741fd95fb"
+      },
+      {
+        "file": "oxlyc/electron/licensing/accountAccess.ts",
+        "baseHash": null,
+        "targetHash": "762c84501eabbdfc285442903266eb86cac97f44bd6661193012c50b6ccc9cd2"
+      },
+      {
+        "file": "oxlyc/electron/licensing/capabilityClient.test.ts",
+        "baseHash": "b43e34c22d12c0cc5fe28f5c7a0e572a8e24ff83115811f7d349e05fd663eea4",
+        "targetHash": "0417fe3c0ce3ddf8f7e9bd9f0c1083c01d56d74c3e766245fa2d24fa53939b30"
+      },
+      {
+        "file": "oxlyc/electron/licensing/client.ts",
+        "baseHash": "4651c39819f7f4a41b9994bbe1a2c6bbd85117973a1a52ea1b7e10df5405ff3f",
+        "targetHash": "c66268a1a6a03a45c21cdf6b1ebfe59600765a2bd7e14bb13f3bfd60ea6c6be0"
+      },
+      {
+        "file": "oxlyc/electron/licensing/customAccounts.json",
+        "baseHash": null,
+        "targetHash": "68318d539265edcdfa9b41c46edd8b7e2d62604753efab83c5c2aa5ada7abef1"
+      },
+      {
+        "file": "oxlyc/electron/licensing/emailLogin.test.ts",
+        "baseHash": "56e6555d57f53a4c275d47630ef8b79966f8c6bcecf63f83ec4a435f653c78b7",
+        "targetHash": "b731a679c81d65ecfceaf61a30737f07160875aae6ab3cb9eed4ed8235ec5500"
+      },
+      {
+        "file": "oxlyc/electron/licensing/emailLogin.ts",
+        "baseHash": "d444b2345797d007feb251502d0b8fad74bac8b68c5f7fcbcd8e286c5345f9ac",
+        "targetHash": "375c3aef80b37ecb69605d17ea38d7135758a696f0796056fb7cb95c262ea303"
+      },
+      {
+        "file": "oxlyc/electron/licensing/licensing.test.ts",
+        "baseHash": "111f74c11e438bab86ffd489218a82e84c18fdbe9141c5333040d56d01a5be98",
+        "targetHash": "ea394e03bf532114b514f26b0192865b8c74988fbfe8b594700984a852e4e2df"
+      },
+      {
+        "file": "oxlyc/electron/licensing/preload.ts",
+        "baseHash": "227220b241551edb7985b808b9fb9801e399164a2a7973ecbcbff67cbb9c332d",
+        "targetHash": "24d63378609e22c78ab80b1cda28289c4dc0bb7d645bbea883017c6be8fb761a"
+      },
+      {
+        "file": "oxlyc/electron/licensing/sessionLease.test.ts",
+        "baseHash": "1a43bb4fe6e0fee94600d134fd34f670a1da6b33afb5d81c70c0f0e7fc797728",
+        "targetHash": "87e89d33d0e4f692dc0a6076a0c06d1e41acdc680decc84428b5cab6fd242174"
+      },
+      {
+        "file": "oxlyc/electron/licensing/signedResponse.test.ts",
+        "baseHash": "f14bace49c6e984d0224298ee0c5cb7f259f12569f8b52d99be88930b99f1dae",
+        "targetHash": "7ed92f7d9295acc209fc5ee2352c34e22de3e0e59814cfef8e83a25ecae78805"
+      },
+      {
+        "file": "oxlyc/electron/licensing/signedResponse.ts",
+        "baseHash": "b6d3f0666e870e4a516ab9f893fbcb8ba49b7cf1cbf3f5df16be40f1531d867b",
+        "targetHash": "b2bd6a9db1cbcce654c93b72175113c51f3817ff8ae288d465b631b696fa2223"
+      },
+      {
+        "file": "oxlyc/electron/licensing/window.test.ts",
+        "baseHash": "0bf7322af30187a60ef80696eb6ec519974ab9417701b53fccb2a06426eb33fb",
+        "targetHash": "17b6d9fecde6f8899c12ef596e3439619586169bf5f4cdeac9fa99aedd04057d"
+      },
+      {
+        "file": "oxlyc/electron/licensing/window.ts",
+        "baseHash": "b1aacd1b5e66666bcbe42e86e2193063703a8473fd158da1fafb652352224780",
+        "targetHash": "c7bc08ad95713c7c9c7315e65ed4c3ec0f9d9ff5604e85e75e5c06e0553e0715"
+      },
+      {
+        "file": "oxlyc/electron/main.ts",
+        "baseHash": "cdb558aaff144d10eab4414ad43e6839ab1345af829682be7985410a05d83464",
+        "targetHash": "864ab0c6e2ac81519ed600e7e357ae219942c002c6920dda172425cbd5fb2bb6"
+      },
+      {
+        "file": "oxlyc/electron/preload.custom.test.ts",
+        "baseHash": null,
+        "targetHash": "78283b680a55095ccdfbb8022ebf4d71eb49112e1c962ab1f0fc64fa393da95d"
+      },
+      {
+        "file": "oxlyc/electron/preload.ts",
+        "baseHash": "440a8c90e4c361138c547fc7aa6902d15382248a11bb508b360d8ca1ad3ac0d9",
+        "targetHash": "f01233a29e863b96aab65c94ee53f1c086a71e716022b6f7e7675a30ffc0f34f"
+      },
+      {
+        "file": "oxlyc/electron/promptLibrary/promptSyncTarget.test.ts",
+        "baseHash": "8a0dfcf0ccbb5d269a0b021c115d4d2e259d43f6b4f32e0207b54f1449893d08",
+        "targetHash": "e07f16f1fd6dc671a816d9bdd6d4601ea3294dbd8f5b2eeb58933d4c8b1c72c0"
+      },
+      {
+        "file": "oxlyc/electron/promptLibrary/promptSyncTarget.ts",
+        "baseHash": "921dd40c75de9799dd8dc93a25d3ba6ef93d6ddb0f6ceb0f8d95fe3cd407a9fa",
+        "targetHash": "9804e85e58f5ed602db6723f507c7518628fe6408acc33413b47e7e66a8225c6"
+      },
+      {
+        "file": "oxlyc/electron/promptLibrary/remotePromptSync.test.ts",
+        "baseHash": "f30960adc8a6baa5bf0c1b69522d724835abfda7566c3843693b1a909caef9c3",
+        "targetHash": "9a8b9ba2eb5f21d3e6464979b92e7fbbd2946d8c7d6fd3bbf3b0a78ce067909b"
+      },
+      {
+        "file": "oxlyc/electron/promptLibrary/remotePromptSync.ts",
+        "baseHash": "9b641cdcb3b1519e48ef2eda5a600c02e9d32bfe030c85d421977e35e4161cb9",
+        "targetHash": "8217f0b1ff1b223663312457a78e6c8116e7db2df7467df0bbe7969afe9f410d"
+      },
+      {
+        "file": "oxlyc/electron/runtime.assets.test.ts",
+        "baseHash": "625eadcfc68e6edb30081d53c308b9b510b4dabeb89b0d7cea253e95948a95d6",
+        "targetHash": "b40f14447aea54a63696d6c4a4109ebffb284f6f0a88c48e8ee1fa1961d5fcb6"
+      },
+      {
+        "file": "oxlyc/electron/runtime.ts",
+        "baseHash": "5f734e839ecffc8d731e13522390e05f8e8508976724a77b76004c7bf0c79b92",
+        "targetHash": "5fec31619148d37f7860ffce04a600f8cdbe7912893f8adb9d07cd5200bb4e69"
+      },
+      {
+        "file": "oxlyc/model-catalog.json",
+        "baseHash": "3d62fde89d5f90f358c9529d36ccb6e207d2676c27419428d6162d4600e142d8",
+        "targetHash": null
+      },
+      {
+        "file": "oxlyc/native/execution-broker/build.rs",
+        "baseHash": "a24193d29737e449ac6ecc4beed641d840d33bafa03eaf4dfda3871f39dddcd5",
+        "targetHash": "3a0a5bd7b89927f75c47beb59ff3ac0e88f8bd22441db8f77066590d1148dbc8"
+      },
+      {
+        "file": "oxlyc/native/execution-broker/src/admission.rs",
+        "baseHash": "7fd3506b53ee885c06fbcae37694a831e2a8592e6660e3a1ba78ce2b192dc23c",
+        "targetHash": "ac78e02e7680d4d71db8d9ac1b5a4163556fdc736083b92851cd99151bc30cab"
+      },
+      {
+        "file": "oxlyc/package.json",
+        "baseHash": "207be8735030c1a24b718a670adb29fbd4a3574c32c820f9e602e08c125fa915",
+        "targetHash": "5af359bb747bfffdb50fe51a536fcd652afaa187c00b76fc1b597cda8f02324f"
+      },
+      {
+        "file": "oxlyc/public/license-gate.html",
+        "baseHash": "8af9c0859bd5c3d8aeb9ae009a95e102f37dc61fcbb28b5799c88e242c455b94",
+        "targetHash": "e362427b91416908832175723730025bf0fcbdc646523101bdec1e6412ea0a02"
+      },
+      {
+        "file": "oxlyc/scripts/check-distribution-privacy.cjs",
+        "baseHash": null,
+        "targetHash": "dd14b11f74ee7cc2d46b0489b734f78ef0530850fd4ea88b7fd75f913931e0cc"
+      },
+      {
+        "file": "oxlyc/scripts/check-no-secrets.mjs",
+        "baseHash": "651b132bc47f43839bc17e3c33f49b270ed8e3636923ce9aeef53adbd1d050bd",
+        "targetHash": "7216b154c7c3f88b840c390316a1759cf719934825fc8aa0c54e529fa80e8109"
+      },
+      {
+        "file": "oxlyc/scripts/export-shared-prompts.mjs",
+        "baseHash": "bf266b39baca0b04f8efc123c552c310c4213fc9c5e403c2a4cc38976d871c27",
+        "targetHash": "7cf10bd4779f7c08e5381732b00183af91e0797e7731499d14f0a0bcefdb73c1"
+      },
+      {
+        "file": "oxlyc/scripts/packaging/build-v8.cjs",
+        "baseHash": "e5c4bd46ce0a6275344e1f7dba4bb63ba242024f510f927623ef29ccdf16ae95",
+        "targetHash": "1f5c75bde501f27a0460dde07bd8e25b578e11b86cc9f04fbba37ef936c508d6"
+      },
+      {
+        "file": "oxlyc/scripts/packaging/license-obfuscation.test.cjs",
+        "baseHash": "959ee06b67140b8716c99fa66f5bcef8c054341375841b901fc7f727ded19fd6",
+        "targetHash": "4bc1f42c4227260f3f62a5f326879352b777ee0ca179ab8e6f9f5d6ce473a6a9"
+      },
+      {
+        "file": "oxlyc/scripts/packaging/native-desktop-electron-acceptance.cjs",
+        "baseHash": "8ea1bfd3664881f90d8f1b9e6ccf8f5635d39364de85e3a11ec02c13e3eb9724",
+        "targetHash": "3ddb04d55c702835d062870b0941302bfac9b45f359f2886fc1a5554aa90ca38"
+      },
+      {
+        "file": "oxlyc/scripts/packaging/native-desktop-session.test.cjs",
+        "baseHash": "946b26d73ed78ffa328bfee249bffe9c4a8d6833324f932214192228044c0424",
+        "targetHash": "94c3527ee24e41daf9f36bbc2da4261849a7ad754277ff7a857718b123cfdf16"
+      },
+      {
+        "file": "oxlyc/scripts/packaging/native-execution-broker.cjs",
+        "baseHash": "2d075a9545674fe59aca9729e739d6da54a9dcb9ef3fe7de6a074bb80858a4f0",
+        "targetHash": "7ce64a0ed66923b301c0b5589d6c114d8edbbba6f12a9f0cc20b2b4f3caabb3e"
+      },
+      {
+        "file": "oxlyc/scripts/packaging/uninstall-private-data.cjs",
+        "baseHash": null,
+        "targetHash": "c788dc96bcbe4a465117282a3bf630c78d9e0b4cdb35d6049bed1bbec0777df4"
+      },
+      {
+        "file": "oxlyc/scripts/packaging/uninstall-private-data.test.cjs",
+        "baseHash": null,
+        "targetHash": "42f76c04c4311ba1c11a8900e58fb5aa63703440cb84311cc4fa3be696a7fce0"
+      },
+      {
+        "file": "oxlyc/scripts/packaging/v8-hardening.cjs",
+        "baseHash": "53c47b17c9c112939b566af502a6f1f304bafd7dbb795c5e7907e17e0a776bcc",
+        "targetHash": "ed48c9a2b30d9e5c523c142702dd961756b93f536d25d8b8175c01fb374aae7e"
+      },
+      {
+        "file": "oxlyc/scripts/packaging/v8-hardening.test.cjs",
+        "baseHash": "73ebfd3b9e65f10b713241439cb0f58caaccc7a7588e0848aae45a6c280e1c56",
+        "targetHash": "b363070f6157b7b0668eac9664350ce2d432fb986401fc3d388d84c04a80967c"
+      },
+      {
+        "file": "oxlyc/scripts/write-prompt-sync-target.mjs",
+        "baseHash": "6a13c76e2ee947b8ecc8b79007ba3eade7328192c491e4d29c8e20772162c938",
+        "targetHash": "8396edb18aebc229c16c1125509751f11738b56aa4a74749ffa11a5219d66a20"
+      },
+      {
+        "file": "oxlyc/src/config/modelArchetypes/index.ts",
+        "baseHash": "2b2b9ba8321ee44240e3310a0fb1a3a2501a533c41e9e165d30182833ee19835",
+        "targetHash": "164333a1a7da3906872f97ec024dc10cd6f4dceb0df7e11e0f62c34e8db51d1a"
+      },
+      {
+        "file": "oxlyc/src/config/modelArchetypes/sixhome.test.ts",
+        "baseHash": null,
+        "targetHash": "1c10f5dca9bfcacf9b32e8e401a72b6326ff2972e02833ae1f450266105486b9"
+      },
+      {
+        "file": "oxlyc/src/config/modelArchetypes/sixhome.ts",
+        "baseHash": null,
+        "targetHash": "dfc65b2dc8590b71ebd5f85d993966a57b94a49a69fdee766744a1f02c127ba3"
+      },
+      {
+        "file": "oxlyc/src/config/modelArchetypes/sixhomeImage.test.ts",
+        "baseHash": null,
+        "targetHash": "28b3120e03513ca50a9c16ba18455b4de4f0bacd635c2a3f18f5bfc27db354a2"
+      },
+      {
+        "file": "oxlyc/src/config/modelArchetypes/sixhomeImage.ts",
+        "baseHash": null,
+        "targetHash": "3d0c0a98c973c62bb5f4cfb2a64d4ec8ec77c914f18be3b6a1584327187c3923"
+      },
+      {
+        "file": "oxlyc/src/config/modelArchetypes/types.ts",
+        "baseHash": "4c8ea6deeaf854257fd3521f4ef8094cdbd3f8a845c835861319cfa54cca2b25",
+        "targetHash": "057bf52e0bad28c9f6358acbd12e3b18fb47fa8481598d8bd8f40ad5830c1989"
+      },
+      {
+        "file": "oxlyc/src/config/modelCatalogCache.ts",
+        "baseHash": "d453bff324fb04399fa6f988bd07180f9e1796306dd535987ff1b8f819a2b8d4",
+        "targetHash": "0733547c3e041330c275525164ad74125e75ad156c68e494b979ec074a66346e"
+      },
+      {
+        "file": "oxlyc/src/desktop/desktopBridgeContract.ts",
+        "baseHash": "fa2f415e5342194fcdba042a4d8ef6f22981129733cb2daf2e1ab4404236c915",
+        "targetHash": "26b84a43839f28d66bc3238953520efe39e8a0bc11b931eaa56e4caa3bbfa402"
+      },
+      {
+        "file": "oxlyc/src/i18n/locales/invitation.ts",
+        "baseHash": "670fc17b8a6b2632e45c10fa09a8715f9db03c8e286f6fae019b02e2ac90a466",
+        "targetHash": "ab2e36093ddfbd198831cf96cac2a02a49c48c6a57e1ab7a212815587d2ecbb6"
+      },
+      {
+        "file": "oxlyc/src/i18n/locales/onboardingProviders.ts",
+        "baseHash": "cf5c0f73b66b3c3afcf3ceffff205b51c435d70e59b02435bcc19b8db7b92932",
+        "targetHash": "75f12b285c2ee0216a20dfbd4fa5ec6855bcba1774fdb62b83c96f4af971ebc2"
+      },
+      {
+        "file": "oxlyc/src/licensing/PluginAccessGate.tsx",
+        "baseHash": "9c8eaddda22d8d6cd45089eaddefc113c0f37caedd52f03eec04af87fd2d9a33",
+        "targetHash": "78f3543fdf8ed96397acdec836f2b3604494d5efa230ef96c6bca0b182e1075b"
+      },
+      {
+        "file": "oxlyc/src/licensing/gate/license-gate.template.html",
+        "baseHash": "f97ccbf9ca2f0637f064317996026d4e609c568813ff25db201ea0d9f4be66bb",
+        "targetHash": "c478d2fa2e9c0ff5ff4642042717d44e964c044de13adbe1e96aeefce42a35f9"
+      },
+      {
+        "file": "oxlyc/src/licensing/invitationError.test.ts",
+        "baseHash": null,
+        "targetHash": "a01d8c7aacbbdd7516de3ae9e3f0369f71b157b99b566bf08993ba6d7a14f410"
+      },
+      {
+        "file": "oxlyc/src/licensing/invitationError.ts",
+        "baseHash": "63f944a8770dd9cdb1ea18b84d7cf8876f510181daf0fa449d4cb652f2a94a9f",
+        "targetHash": "7226b5980486d32b5bb41d20feed791ac77d5c776a633c18434a30d475f81c7c"
+      },
+      {
+        "file": "oxlyc/src/ui/onboarding/OnboardingDrawer.tsx",
+        "baseHash": "9a1c002db4e2f0d0aae1c81a1653822904805200208a1dfc6a01901974a68a54",
+        "targetHash": "369db5746700f807e0c61496144ef044c1d21ec7e0b1377c7327b8e7a6a93bda"
+      },
+      {
+        "file": "oxlyc/src/ui/onboarding/SixhomeCard.tsx",
+        "baseHash": null,
+        "targetHash": "5756399919311cc48b371d947a82f6ce4bfc5213875c9597b47abc772da2a9da"
+      },
+      {
+        "file": "oxlyc/src/workbench/assets/AssetMentionChip.tsx",
+        "baseHash": "d372bf5cc7ba6750892b6df59f22f8ffda5036c34f4b29502fffae439fbef44d",
+        "targetHash": "ed73e339b373a795045db8bdfb3fe7f2d420c90bb8904603a568eefdf2fe3f7d"
+      },
+      {
+        "file": "oxlyc/src/workbench/assets/AssetMentionNode.tsx",
+        "baseHash": "974de7292302b4a158a3213e8d0c5533bc4a34931fc0bccf9129f3d645368d79",
+        "targetHash": "0c7caf7d9a2bf79caff87dd759e18016af7f45733f9ec25fd80387346e419dcf"
+      },
+      {
+        "file": "oxlyc/src/workbench/assets/AssetMentionSuggestion.ts",
+        "baseHash": "50bddfda717dc5b5e5ccc71997e8fca6578a333a2384625151ca9103b20d57c6",
+        "targetHash": "f395dc97a1433553c1d60d0977ae376340f4479d73973e231335698b9211e867"
+      },
+      {
+        "file": "oxlyc/src/workbench/assets/AssetMentionSuggestionList.tsx",
+        "baseHash": "31cf0dd188e2ee6802d1b1e0f719aca1f01163c66d7a19b80220ab6aab02f9e8",
+        "targetHash": "71da93e3300d1b66bb02e9c1bb5794044bbef286bef290843b343aea22c76b62"
+      },
+      {
+        "file": "oxlyc/src/workbench/assets/AssetReference.tsx",
+        "baseHash": "f5e1158d088ec92cd66f9d8074eaba9412abd8e555ae3e724bc755ef3f1db64a",
+        "targetHash": "92efdff84a6fd68d90ce4498efdf3ee6a00c5e74f27e9c49f5642783d6a4d8d8"
+      },
+      {
+        "file": "oxlyc/src/workbench/assets/AssetTile.tsx",
+        "baseHash": "4cb96f4b9c793646fefe2d05ba5645538c478efb60da6a04d1a8faa1932efd18",
+        "targetHash": "4367aa06b6293fd5d716d008e5077687f7239e9822c0f4d67276d7611281fe9f"
+      },
+      {
+        "file": "oxlyc/src/workbench/assets/PromptDocumentPreview.tsx",
+        "baseHash": "16ed941226e9df9a1e2d7ec01db21c9e8c56420d13c9bb1390808bcf2057369d",
+        "targetHash": "b5d883db87a7d402031406a201a13dd35cdf2a81758eaa1581fa375cc29e67ae"
+      },
+      {
+        "file": "oxlyc/src/workbench/assets/PromptEditor.tsx",
+        "baseHash": "4da96dfe985ab8e568f7974a4828ba1c35e08d7b7667725527ec9b2a6ef69dc1",
+        "targetHash": "632d868ff8345fcdfa9fb9ae1a32e759dc9c63d54f121420241e15ed96ffaab0"
+      },
+      {
+        "file": "oxlyc/src/workbench/assets/promptEditorContent.test.ts",
+        "baseHash": "674a3aedab7b00cf247c48dcde710d1e73a41d218b3a9544cdd0a275012a30f9",
+        "targetHash": "d09967999e31cd46fc9e1850154a7a5d60c1ad40e7044a284adb3e5327921746"
+      },
+      {
+        "file": "oxlyc/src/workbench/assets/promptEditorContent.ts",
+        "baseHash": "ab9e7d62ebd0c95db5aea9cf92016f7db71d24ec57d8dae859104d3be33f9cb4",
+        "targetHash": "f0add4ef29f3b7c2c143870cbd579967ea070639a55e6a3ba80394ba1c2d0ea4"
+      },
+      {
+        "file": "oxlyc/src/workbench/assets/promptMentions.test.ts",
+        "baseHash": "c3cc9e5ca08d43cf62d3e2dc0459f3d602eb46a56162131360edb4dc2cacd180",
+        "targetHash": "42fdc3e4e6b82ecdb8953fa69fcdbe30b9db39df2cb97573fb24b8b196089500"
+      },
+      {
+        "file": "oxlyc/src/workbench/assets/promptMentions.ts",
+        "baseHash": "d1909b1b4f44aefdb20c2c4a3ae85273577867d49e3c0edbb8647708508a0673",
+        "targetHash": "fe5d660896ece7928641a90ce05f62b3876dedb09b6bf83b4bd308fe6026a564"
+      },
+      {
+        "file": "oxlyc/src/workbench/common/useDedupedModelSelect.ts",
+        "baseHash": "7c80cd7d49f9605844ad73e03a88c6bf88904121556b17113fff64d7950f4007",
+        "targetHash": "3715ca4a750d3b0bc15bab7a24b6ec18e76dbe6797bfc62ad6a703ea621705dd"
+      },
+      {
+        "file": "oxlyc/src/workbench/generationCanvas/agent/referenceEdgeCapability.arrayImageRef.test.ts",
+        "baseHash": null,
+        "targetHash": "741ccd4ad184b3d607ddeeb5f199ac8eac9f93fdfa2da6c29a4adfe79715a84b"
+      },
+      {
+        "file": "oxlyc/src/workbench/generationCanvas/agent/referenceEdgeCapability.ts",
+        "baseHash": "4679a67539929daf0df327a81d309285a5d962652610e4c14d22075efe20f0ce",
+        "targetHash": "5475a5797f9e747b7840047e66457b30cb5467cbcd5943d6a8134d4990a354b3"
+      },
+      {
+        "file": "oxlyc/src/workbench/generationCanvas/components/CanvasGenerationSettings.tsx",
+        "baseHash": "26de972c1eaf3d7c51198bcc3d4cf731683edcb1dca203fd1116337cc0c1b295",
+        "targetHash": "f1099e35bdcbf845382ab7428473081c8c46f8333a842e8a4cc9e89b5434ed2e"
+      },
+      {
+        "file": "oxlyc/src/workbench/generationCanvas/components/generationSettingsModel.omniLike.test.ts",
+        "baseHash": null,
+        "targetHash": "72df4ef61701dba18cb9fed06e07fd1a882bac2bba17c067c9797c87a2a54ea7"
+      },
+      {
+        "file": "oxlyc/src/workbench/generationCanvas/components/generationSettingsModel.ts",
+        "baseHash": "fcd78b9cf38b79e1050389fd997398c1d9ef3ee61bf42b5fb95e9d1bbff0a81c",
+        "targetHash": "f692e6ec5eba5eb8dff093b095ee152fa280415164f785688e62aef179b3ca8d"
+      },
+      {
+        "file": "oxlyc/src/workbench/generationCanvas/nodes/BaseGenerationNode.tsx",
+        "baseHash": "11a4dbc7dc736551792867d4ba2e6eb62d76619f51a6330de59d4a642e038230",
+        "targetHash": "249dc3bdc2aaf6ab672e02a370627d3deba73e753827101d02360cf46d92bca5"
+      },
+      {
+        "file": "oxlyc/src/workbench/generationCanvas/nodes/ExpandedNodePromptEditor.tsx",
+        "baseHash": "7e77ba8f79453093cc496d8cf04a5e165dcd3f8e9dffd1fbece5cccc9260021e",
+        "targetHash": "b34c56f6fa2e468d9fd9f1ece61b35f7122058896494bd387cba81187878a978"
+      },
+      {
+        "file": "oxlyc/src/workbench/generationCanvas/nodes/NodeGenerationComposer.tsx",
+        "baseHash": "5c112440de98d6e069be5ec4a5bc2b71d450db9cef78cb46b42f07396d94708d",
+        "targetHash": "b3636d2730ab9c5b307d7496e83be54b26743894d9fd47a8bb0acab850f0d658"
+      },
+      {
+        "file": "oxlyc/src/workbench/generationCanvas/nodes/NodeInlineComposer.tsx",
+        "baseHash": "0d9ef1cdcd31a466ae61c69af7d12ff7626882d812a7cbe4a773f7a61387beb8",
+        "targetHash": "0b068b5af879d14485cc2844dcab3b9e96240a5be1bb392aed8eb8ca6711132e"
+      },
+      {
+        "file": "oxlyc/src/workbench/generationCanvas/nodes/NodeParameterControls.tsx",
+        "baseHash": "df6bd99978ac6ca59fee2a6f6c211b53b613744fd89f2e91b4e0d9e155e1e79b",
+        "targetHash": "f4c4fe3a57ce524e88b35a062ce22a4829cd1814eaed988670890cba0665d43b"
+      },
+      {
+        "file": "oxlyc/src/workbench/generationCanvas/nodes/NodeRecoverableReport.tsx",
+        "baseHash": "fe5691596b8508f7e33d6e90d30e514023084856a5fc9b41dfd5ac95ccc8fe26",
+        "targetHash": "5a3f13347c5032dd05400512430baa3d462b680045f64b2ff679acc3738ff484"
+      },
+      {
+        "file": "oxlyc/src/workbench/generationCanvas/nodes/controls/archetypeMeta.ts",
+        "baseHash": "dd50090ed646cad577875d972d73f0e65d9ecee3b14da16f44c9940c3d6652cf",
+        "targetHash": "52de41413c75951b58c652da93bacbafab022aebb909709ff75cff001475b57d"
+      },
+      {
+        "file": "oxlyc/src/workbench/generationCanvas/nodes/mentionCandidates.test.ts",
+        "baseHash": "b3abb4f24a537335dbdb8260e954c2c06b4cd6a6b86c5c288fd99412e8bb3c27",
+        "targetHash": "3247811c99f68d3e2478efb85f963ee2026254475214a6644e7018e0311e6d42"
+      },
+      {
+        "file": "oxlyc/src/workbench/generationCanvas/nodes/mentionCandidates.ts",
+        "baseHash": "095f560769b8163fc5ca7d95b1bfb74eae12382bf42ea8b155d220724418a9b4",
+        "targetHash": "523d1b12ec096915a5f352a1f155c86d9610520e7f8a00306441acb115a06ee2"
+      },
+      {
+        "file": "oxlyc/src/workbench/generationCanvas/nodes/referenceNumbering.test.ts",
+        "baseHash": null,
+        "targetHash": "072b84e619d53bafbe096fa35aa565fb14774a57dbbb29193b82dafbf6097769"
+      },
+      {
+        "file": "oxlyc/src/workbench/generationCanvas/nodes/referenceNumbering.ts",
+        "baseHash": null,
+        "targetHash": "2ddf69166fca6417cc355266a2917e1886b49f31273ffa4cd2145a0af69bea67"
+      },
+      {
+        "file": "oxlyc/src/workbench/generationCanvas/nodes/useNodeDisplayPrompt.ts",
+        "baseHash": "4ca4cce54f6a73f92bcacf33afa11a2a4b4fdca76f46d4558a578c542b1fffe6",
+        "targetHash": "1742be13c05cfc244598327f60610876f4ee8c703a5dfb6bc23e83e4b94ed15f"
+      },
+      {
+        "file": "oxlyc/src/workbench/generationCanvas/nodes/useNodeMentionSource.ts",
+        "baseHash": "44c07d866db780c0f4f701c279571802b182667001df887f120c7cb9b0a8aa6b",
+        "targetHash": "8820c06b832baa3d74dea99f6bb7a59ca80589a0a080827cc769b33e58e2a0f2"
+      },
+      {
+        "file": "oxlyc/src/workbench/generationCanvas/nodes/useNodeModelAutoSelect.ts",
+        "baseHash": "627c47a63304790649d4dc62195c99e7972569b105b20641f0d57c284fabf55c",
+        "targetHash": "f767e4b74b2a4b232d7326abad75bf604bb874724931699d9fa0ec5ce1a659c0"
+      },
+      {
+        "file": "oxlyc/src/workbench/generationCanvas/runner/catalogTaskActions.test.ts",
+        "baseHash": "860762f5c0e8c81c7c0efe7149d46e02a75d9be57d6fd12cb420164b448544e2",
+        "targetHash": "8621cfe5e1d4b2badfed93a4dd4a0751d7748bc3dbd4ba78aa57106f4c748789"
+      },
+      {
+        "file": "oxlyc/src/workbench/generationCanvas/runner/catalogTaskActions.ts",
+        "baseHash": "bdb5816ea34d77b136098ffad0a13b45b60d9eb92e775233fb75cc152007ca87",
+        "targetHash": "165e6b1757ce105328523d027cf753bbb0d3d9c9280c5bbdad23f6c68ffe6679"
+      },
+      {
+        "file": "oxlyc/src/workbench/generationCanvas/runner/generationReferenceIndex.test.ts",
+        "baseHash": "f4f35b71117869c20799c462aee58e177b018d71ade74ca6033e707e597331de",
+        "targetHash": "7b7a20ebb4ceb993fe3bd1f821c64ac8c4efa04e7fc2282b9941cbffd342f4ec"
+      },
+      {
+        "file": "oxlyc/src/workbench/generationCanvas/runner/generationReferenceResolver.ts",
+        "baseHash": "1db91df9db0e5b1e4e0734654e7c69a0814bf262d16ab581803bf228dac9a3b7",
+        "targetHash": "f278a2878a1802a9db96d627d4d5618b461385c541dc7873a0d576aebb847742"
+      },
+      {
+        "file": "oxlyc/src/workbench/generationCanvas/runner/recoverableTimeout.ts",
+        "baseHash": "86440f4182e7529ae3bcd50a274141ed44db17857ce905e23210b09d3d6e2138",
+        "targetHash": "b5c3deed021d4803a9a062e07c97df9c97fd554bd1cfa4671eb30c342660cb8a"
+      },
+      {
+        "file": "oxlyc/src/workbench/generationCanvas/runner/resultAssetLocalization.test.ts",
+        "baseHash": "23f6b99766fbd63f151cc513c7b471e8674c56b9be65effb1f1b81c352572cb3",
+        "targetHash": "603ad0367b6f9d15da9a336819f95d958965cb842e282ca2977ce0a02dd03966"
+      },
+      {
+        "file": "oxlyc/src/workbench/generationCanvas/runner/resultAssetLocalization.ts",
+        "baseHash": "8cb6e959e0b090ecfc14d3622880b66b9a4942d4fedd6763e1a69c5d6aceb456",
+        "targetHash": "2b99b1e28544f9d67e11e8d9834cb2c329435676dea38c8507dae9162c7873d9"
+      },
+      {
+        "file": "oxlyc/src/workbench/generationCanvas/runner/semanticReferencePrompt.ts",
+        "baseHash": "8e4ab75359c4eed6bf5bc00dd096db8c48989bea15fb358c081ac2e202a8c299",
+        "targetHash": "30f8a4f7fa052f8c5cee114c1a135edf1a0696d17600f0ecb4e98c41472ba90b"
+      },
+      {
+        "file": "oxlyc/src/workbench/promptLibrary/PromptSyncButton.tsx",
+        "baseHash": "07499b2ea052fcfacaa721a01729457da286b331c3e53180eda02ea1760cbc1b",
+        "targetHash": "0221d0fb450448b2b06d443a68ccfaa92dfb3686950887a58e56f71e9c5b3406"
+      },
+      {
+        "file": "oxlyc/tests/ux/custom-provider-preload.e2e.mjs",
+        "baseHash": null,
+        "targetHash": "d6070b9243adda146befc5186ba41b67b3cdc555b7d4b6773f6147831d2a5413"
+      },
+      {
+        "file": "oxlyc/tests/ux/invitation-settings-layer.e2e.mjs",
+        "baseHash": null,
+        "targetHash": "85d3bc8774a2c2fecd986ee2a6fad4fef249e9000c957b014b7b3cf1f3be7337"
+      },
+      {
+        "file": "oxlyc/tests/ux/license-gate.e2e.mjs",
+        "baseHash": "d22c90ed68c353dca68c6a567bbfc0fd8c3429c0554faf9edadc00c8241c418c",
+        "targetHash": "c2603c1f8847d6755cef51a244ac253be01eb3486916796e35d0bfa2ac613b9a"
+      },
+      {
+        "file": "oxlyc/tests/ux/settings-performance.fixture.tsx",
+        "baseHash": "0c48d27e7f190e21290dfc6c0c899fbc855cb05fd2ba5cc156cdfbb287483a66",
+        "targetHash": "6f20043848908d2357d377861d8fc79c50e4c2f13d6c7480f91c1f517d9b2ee5"
+      }
+    ]
+  }
+}

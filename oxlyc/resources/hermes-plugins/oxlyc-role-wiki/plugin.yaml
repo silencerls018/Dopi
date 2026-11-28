@@ -1,0 +1,9 @@
+name: oxlyc-role-wiki
+version: 1.0.0
+description: Read-only access to the active oxlyc role Wiki.
+author: oxlyc
+kind: standalone
+provides_tools:
+  - wiki_index
+  - wiki_search
+  - wiki_read_page

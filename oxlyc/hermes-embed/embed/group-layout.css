@@ -1,0 +1,7 @@
+/* Both official group views use this column for the header, log and composer.
+   Expand only embedded group rooms; keep their native edge padding, flex-height
+   layout, scrolling and auto-growing input. Private chats and dialogs are separate. */
+[data-oxlyc-bot-workspace^='hermes-bots:group:'] .max-w-3xl {
+  max-width: none;
+  min-width: 0;
+}

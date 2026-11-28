@@ -1,0 +1,4 @@
+.cthink-logo__spectrum {
+  /* Static rainbow in every mode: decorative drift is intentionally removed. */
+  animation: none;
+}

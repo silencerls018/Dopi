@@ -1,0 +1,391 @@
+// BaseGenerationNode 的纯工具/常量：状态文案、尺寸边界、媒体尺寸推算、时间轴落点命中。
+// 从 BaseGenerationNode.tsx 抽出（纯函数 + 常量，无 React 依赖）。
+import type { GenerationCanvasNode } from "../model/generationCanvasTypes";
+import { readNodeAspectRatio } from "./aspectRatio";
+import { isCardRenderKind, resolveNodeRenderKind } from "./resolveRenderKind";
+import { getGenerationNodeDefaultSize } from '../model/generationNodeKinds';
+import { AUDIO_NODE_SIZE } from '../../../media/audioLayout';
+import { inlineComposerFootprintHeight } from './inlineComposerLayout';
+
+export const STATUS_LABEL: Record<string, string> = {
+    queued: "排队中",
+    running: "生成中",
+    error: "生成失败",
+};
+
+export type ResizeDirection = "n" | "s" | "e" | "w" | "ne" | "nw" | "se" | "sw";
+
+export const RESIZE_DIRECTIONS: ResizeDirection[] = [
+    "n",
+    "s",
+    "e",
+    "w",
+    "ne",
+    "nw",
+    "se",
+    "sw",
+];
+export const MIN_NODE_WIDTH = 240;
+export const MAX_NODE_WIDTH = 680;
+export const MIN_NODE_HEIGHT = 120;
+export const MAX_NODE_HEIGHT = 520;
+// 文本节点（C5）自由缩放边界——文档卡片要更宽更高才好写。
+export const TEXT_MIN_WIDTH = 280;
+export const TEXT_MAX_WIDTH = 680;
+export const TEXT_MIN_HEIGHT = 200;
+export const TEXT_MAX_HEIGHT = 800;
+export type NodeSizeBounds = {
+    minWidth: number;
+    maxWidth: number;
+    minHeight: number;
+    maxHeight: number;
+};
+export type ComposerAttachmentSide = "top" | "bottom";
+// 非媒体节点（含 text）自由缩放时的 min/max。媒体（图/视频）走比例锁定分支，
+// 仍用上面的 MIN/MAX_NODE_*，故此处只为「自由拉伸」路径按 kind 取边界。
+export function getNodeSizeBounds(kind: GenerationCanvasNode["kind"], meta?: GenerationCanvasNode["meta"]): NodeSizeBounds {
+    if (kind === "text") {
+        return {
+            minWidth: Array.isArray(meta?.markdownPromptOptions) ? 380 : TEXT_MIN_WIDTH,
+            maxWidth: TEXT_MAX_WIDTH,
+            minHeight: Array.isArray(meta?.markdownPromptOptions) ? 260 : TEXT_MIN_HEIGHT,
+            maxHeight: TEXT_MAX_HEIGHT,
+        };
+    }
+    return {
+        minWidth: MIN_NODE_WIDTH,
+        maxWidth: MAX_NODE_WIDTH,
+        minHeight: MIN_NODE_HEIGHT,
+        maxHeight: MAX_NODE_HEIGHT,
+    };
+}
+
+export const FOCUS_GENERATION_NODE_EVENT = "oxlyc-focus-generation-node";
+
+export function clampNumber(value: number, min: number, max: number): number {
+    return Math.max(min, Math.min(max, value));
+}
+
+/**
+ * 换画幅时保持节点的视觉面积，而不是固定宽度只压扁高度。
+ * 当最小/最大边界互相冲突（极端长条比例）时优先守住最大边界与真实比例，
+ * 允许短边略低于通用 resize 下限，避免节点跑出画布或谎报画幅。
+ */
+export function resolveAreaPreservingSize(
+    current: { width: number; height: number },
+    targetRatio: number,
+    bounds: NodeSizeBounds,
+): { width: number; height: number } {
+    if (!Number.isFinite(targetRatio) || targetRatio <= 0) return current;
+    const area = Math.max(1, current.width * current.height);
+    const raw = {
+        width: Math.sqrt(area * targetRatio),
+        height: Math.sqrt(area / targetRatio),
+    };
+    const minScale = Math.max(
+        bounds.minWidth / raw.width,
+        bounds.minHeight / raw.height,
+    );
+    const maxScale = Math.min(
+        bounds.maxWidth / raw.width,
+        bounds.maxHeight / raw.height,
+    );
+    const scale =
+        minScale <= maxScale ? clampNumber(1, minScale, maxScale) : maxScale;
+    return {
+        width: Math.max(1, Math.round(raw.width * scale)),
+        height: Math.max(1, Math.round(raw.height * scale)),
+    };
+}
+
+/** 保持 composer 与节点相连的那条边的中心点不动。 */
+export function anchorNodePosition(
+    position: { x: number; y: number },
+    current: { width: number; height: number },
+    next: { width: number; height: number },
+    side: ComposerAttachmentSide,
+): { x: number; y: number } {
+    return {
+        x: position.x + (current.width - next.width) / 2,
+        y:
+            side === "bottom"
+                ? position.y + current.height - next.height
+                : position.y,
+    };
+}
+
+export function readFiniteNumber(value: unknown): number | null {
+    const parsed =
+        typeof value === "number"
+            ? value
+            : typeof value === "string"
+              ? Number(value)
+              : NaN;
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
+}
+
+export function nodeWidthForAspectRatio(aspectRatio: number): number {
+    if (aspectRatio >= 1.75) return 420;
+    if (aspectRatio <= 0.72) return 260;
+    return 340;
+}
+
+export function mediaNodeSize(
+    width: number,
+    height: number,
+    preferredWidth?: number,
+    fitAspectRatio = true,
+): { width: number; height: number; previewHeight: number } | null {
+    if (
+        !Number.isFinite(width) ||
+        !Number.isFinite(height) ||
+        width <= 0 ||
+        height <= 0
+    )
+        return null;
+    const aspectRatio = width / height;
+    let nodeWidth = clampNumber(
+        preferredWidth || nodeWidthForAspectRatio(aspectRatio),
+        MIN_NODE_WIDTH,
+        MAX_NODE_WIDTH,
+    );
+    if (fitAspectRatio) {
+        // Apply both height limits to the width, scaling both axes together.
+        // For extreme ratios the maximum extent takes priority over the minimum.
+        nodeWidth = Math.min(MAX_NODE_WIDTH, MAX_NODE_HEIGHT * aspectRatio,
+            Math.max(nodeWidth, MIN_NODE_HEIGHT * aspectRatio));
+    }
+    const previewHeight = fitAspectRatio
+        ? nodeWidth / aspectRatio
+        : clampNumber(Math.round(nodeWidth / aspectRatio), MIN_NODE_HEIGHT, MAX_NODE_HEIGHT);
+    return {
+        width: nodeWidth,
+        height: previewHeight,
+        previewHeight,
+    };
+}
+
+export type MediaMetaPatch = {
+  size?: { width: number; height: number };
+  meta: Record<string, unknown>;
+};
+
+function isGridSplitImage(meta?: GenerationCanvasNode['meta']): boolean {
+    return typeof meta?.source === 'string' && meta.source.startsWith('image-grid-split-');
+}
+
+/**
+ * 媒体（图片/视频）loadedmetadata 回填的纯计算：据真实 W/H（视频再带真实时长）算出
+ * 节点尺寸 + meta 补丁；无变化返回 null（调用方不发空 update）。从 BaseGenerationNode 抽出
+ * 保持壳瘦身（R9）+ 可裸测。视频回填 meta.videoDuration 是「拖入视频一律 5 秒」的 catch-all 修复键。
+ */
+export function computeMediaMetaPatch(params: {
+  resultType: string | undefined;
+  meta: Record<string, unknown>;
+  currentSize: { width?: number; height?: number } | undefined;
+  width: number;
+  height: number;
+  durationSeconds?: number;
+}): MediaMetaPatch | null {
+  const { resultType, meta, currentSize, width, height, durationSeconds } = params;
+  const isVideo = resultType === "video";
+  const fitImage = resultType === 'image' && !isGridSplitImage(meta);
+  const nextSize = mediaNodeSize(width, height, currentSize?.width, fitImage);
+  if (!nextSize) return null;
+  const previousWidth = readFiniteNumber(meta.imageWidth ?? meta.videoWidth);
+  const previousHeight = readFiniteNumber(meta.imageHeight ?? meta.videoHeight);
+  const previousDuration = readFiniteNumber(meta.videoDuration);
+  const userResized = meta.userResized === true;
+  const nextDuration =
+    isVideo && Number.isFinite(durationSeconds) && (durationSeconds as number) > 0
+      ? Math.round((durationSeconds as number) * 1000) / 1000
+      : null;
+  const mediaPatch = isVideo
+    ? {
+        videoWidth: width,
+        videoHeight: height,
+        videoAspectRatio: width / height,
+        ...(nextDuration !== null ? { videoDuration: nextDuration } : {}),
+      }
+    : { imageWidth: width, imageHeight: height, imageAspectRatio: width / height };
+  const shouldPatchSize =
+    !userResized &&
+    (currentSize?.width !== nextSize.width || currentSize?.height !== nextSize.height);
+  if (
+    previousWidth === width &&
+    previousHeight === height &&
+    (nextDuration === null || previousDuration === nextDuration) &&
+    !shouldPatchSize
+  )
+    return null;
+  return {
+    ...(shouldPatchSize ? { size: { width: nextSize.width, height: nextSize.height } } : {}),
+    meta: {
+      ...meta, ...mediaPatch,
+      previewHeight: fitImage && userResized
+        ? readFiniteNumber(meta.previewHeight) ?? currentSize?.height ?? nextSize.previewHeight
+        : nextSize.previewHeight,
+    },
+  };
+}
+
+// 卡片模式（角色/场景/道具/音轨卡）按 cards-design-v1 §4 的固定宽度；高度部分卡固定、部分动态。
+export const CARD_FIXED_WIDTH: Record<string, number> = {
+    "character-card": 200,
+    "scene-card": 320,
+    "prop-card": 200,
+    "audio-strip": AUDIO_NODE_SIZE.width,
+};
+export const CARD_FIXED_HEIGHT: Record<string, number | null> = {
+    "character-card": null, // 动态：宽/比例
+    "scene-card": null,
+    "prop-card": null,
+    "audio-strip": AUDIO_NODE_SIZE.height,
+};
+
+export function cardFixedSize(
+    renderKind: string | undefined,
+    isCardKind: boolean,
+): { width: number | null; height: number | null } {
+    if (!isCardKind || !renderKind) return { width: null, height: null };
+    return {
+        width: CARD_FIXED_WIDTH[renderKind] ?? null,
+        height: CARD_FIXED_HEIGHT[renderKind] ?? null,
+    };
+}
+
+// 节点图像区高度的统一推算。优先级：卡片固定高 > 生成后真实图片比例（stored）>
+// 未生成态按选定画面比例 derive 形状（横/竖/方）> 回退到节点自身高度。
+export function resolvePreviewHeight(opts: {
+    node: GenerationCanvasNode;
+    hasResult: boolean;
+    isCardKind: boolean;
+    cardFixedWidth: number | null;
+    cardFixedHeight: number | null;
+    storedPreviewHeight: number | null;
+    sizeWidth: number;
+    sizeHeight: number;
+    bounds: NodeSizeBounds;
+}): number {
+    const {
+        node,
+        hasResult,
+        isCardKind,
+        cardFixedWidth,
+        cardFixedHeight,
+        storedPreviewHeight,
+        sizeWidth,
+        sizeHeight,
+        bounds,
+    } = opts;
+    // 未生成 + 非卡片时按选定画面比例 derive；生成后或卡片走各自分支。
+    const aspectRatio =
+        hasResult || isCardKind ? null : readNodeAspectRatio(node);
+    const aspectHeight = aspectRatio
+        ? clampNumber(
+              Math.round(
+                  (cardFixedWidth ?? Math.max(bounds.minWidth, sizeWidth)) /
+                      aspectRatio,
+              ),
+              bounds.minHeight,
+              bounds.maxHeight,
+          )
+        : null;
+    return (
+        cardFixedHeight ??
+        storedPreviewHeight ??
+        aspectHeight ??
+        clampNumber(sizeHeight, bounds.minHeight, bounds.maxHeight)
+    );
+}
+
+// 节点「真实渲染尺寸」的**单一真相源**。卡片类（角色/场景/道具/音轨/画板）按 cardFixedSize
+// 固定宽、resolvePreviewHeight 取高；其余按 size/比例。BaseGenerationNode 的可视外壳与所有
+// 几何子系统（连线锚点 / 最小地图 / fitView / 选框）都必须经此取尺寸，不能再用名义 node.size——
+// 名义 size 与渲染尺寸有差（character-card 名义宽 300、实渲固定宽 200），连线锚点用名义 size
+// 就会从节点右侧 100px 外的空中起笔，看着「连不上」(本次根因)。
+
+/** Layout/culling includes pinned editors only; media and edge anchors retain their size. */
+export function resolveNodeFootprintSize(node: Parameters<typeof resolveNodeVisualSize>[0]): { width: number; height: number } {
+    const media = resolveNodeVisualSize(node);
+    return { width: media.width, height: media.height + inlineComposerFootprintHeight(node) };
+}
+
+export function resolveNodeVisualSize(
+    node: Pick<GenerationCanvasNode, "kind" | "size" | "renderKind" | "categoryId" | "meta" | "result">,
+): { width: number; height: number } {
+    const size = node.size || getGenerationNodeDefaultSize(node.kind);
+    const renderKind = resolveNodeRenderKind(node);
+    const isCardKind = isCardRenderKind(renderKind);
+    const bounds = getNodeSizeBounds(node.kind, node.meta);
+    const { width: cardFixedWidth, height: cardFixedHeight } = cardFixedSize(renderKind, isCardKind);
+    const hasResult = Boolean(node.result?.url);
+    if (['scene-card', 'character-card', 'prop-card'].includes(renderKind || '')) {
+        const imageWidth = readFiniteNumber(node.meta?.imageWidth);
+        const imageHeight = readFiniteNumber(node.meta?.imageHeight);
+        const ratio = hasResult && imageWidth && imageHeight
+            ? imageWidth / imageHeight
+            : readNodeAspectRatio(node as GenerationCanvasNode);
+        if (ratio) {
+            // Scale both axes together; the image, anchors and split layout share this geometry.
+            const width = node.meta?.userResized === true ? size.width : (cardFixedWidth ?? size.width);
+            const scale = Math.min(1, bounds.maxWidth / width, bounds.maxHeight / (width / ratio));
+            return { width: width * scale, height: width * scale / ratio };
+        }
+    }
+    const isImageGridSplitNode = node.kind === 'image' && isGridSplitImage(node.meta);
+    if (!isCardKind && !isGridSplitImage(node.meta) && node.meta?.userResized !== true && hasResult && node.result?.type === 'image') {
+        const imageWidth = readFiniteNumber(node.meta?.imageWidth);
+        const imageHeight = readFiniteNumber(node.meta?.imageHeight);
+        if (imageWidth && imageHeight) {
+            const fitted = mediaNodeSize(imageWidth, imageHeight, size.width);
+            if (fitted) return { width: fitted.width, height: fitted.height };
+        }
+    }
+    const storedPreviewHeight =
+        typeof node.meta?.previewHeight === "number" && Number.isFinite(node.meta.previewHeight)
+            ? isImageGridSplitNode
+                ? Math.max(1, Math.round(node.meta.previewHeight))
+                : clampNumber(Math.round(node.meta.previewHeight), bounds.minHeight, bounds.maxHeight)
+            : null;
+    const previewHeight = resolvePreviewHeight({
+        node: node as GenerationCanvasNode,
+        hasResult,
+        isCardKind,
+        cardFixedWidth,
+        cardFixedHeight,
+        storedPreviewHeight,
+        sizeWidth: size.width,
+        sizeHeight: size.height,
+        bounds,
+    });
+    return {
+        width: cardFixedWidth ?? Math.max(bounds.minWidth, size.width),
+        height: previewHeight,
+    };
+}
+
+/**
+ * 比例变化的一次性 store patch：meta / size / position 同帧提交，外界不会看到
+ * 「尺寸已变、位置还没补」的断口。已有结果只更新下次生成参数，不扭曲当前媒体。
+ */
+export function buildAspectRatioNodePatch(
+    node: GenerationCanvasNode,
+    nextMeta: Record<string, unknown>,
+    targetRatio: number | null,
+    side: ComposerAttachmentSide,
+): Partial<GenerationCanvasNode> {
+    if (!targetRatio || node.result?.url) return { meta: nextMeta };
+    const current = resolveNodeVisualSize(node);
+    const size = resolveAreaPreservingSize(
+        current,
+        targetRatio,
+        getNodeSizeBounds(node.kind),
+    );
+    return {
+        meta: nextMeta,
+        size,
+        position: anchorNodePosition(node.position, current, size, side),
+    };
+}
+

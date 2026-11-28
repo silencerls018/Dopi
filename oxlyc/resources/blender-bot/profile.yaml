@@ -1,0 +1,8 @@
+description: blender大师 — 在blender里建模
+description_auto: false
+display_name: Blender大师
+ui_meta:
+  hermes-bots:
+    shape: blobatar
+    imageKind: photo
+    title: blender大师

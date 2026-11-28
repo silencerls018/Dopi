@@ -1,0 +1,53 @@
+import assert from 'node:assert/strict'
+
+export async function verifyCandidateReview({ page, lib, exampleJson }) {
+  const projectId = 'drama-ui-test'
+  const openLibrary = () => page.getByRole('button', { name: '全剧资产库', exact: true }).click()
+  await openLibrary()
+  await lib.getByRole('button', { name: '导入已有工作稿', exact: true }).click()
+  await lib.locator('.drama-file input').setInputFiles(exampleJson)
+  await lib.getByRole('button', { name: '铺入资产库', exact: true }).click()
+  await lib.getByText('已铺入全剧资产库。', { exact: false }).first().waitFor()
+  const id = await page.evaluate(async project => {
+    const api = window.oxlycDesktop.dramaAssets
+    const { document: doc, revision } = await api.read(project)
+    const asset = doc.library.assets.find(a => a.category === 'scene' && !a.archived)
+    const canvas = document.createElement('canvas')
+    canvas.width = canvas.height = 8
+    const images = []
+    for (const color of ['red', 'green']) {
+      const ctx = canvas.getContext('2d')
+      ctx.fillStyle = color
+      ctx.fillRect(0, 0, 8, 8)
+      images.push(await api.image(project, color + '.png', canvas.toDataURL()))
+    }
+    const saved = await api.write(project, revision, {
+      ...doc, generation: { ...doc.generation, [asset.id]: { status: 'review', history: images } },
+    })
+    if (!saved.ok) throw Error('Unable to seed candidate images')
+    return asset.id
+  }, projectId)
+  const openReview = async () => {
+    await openLibrary()
+    await lib.getByRole('button', { name: '资产节点', exact: true }).click()
+    await lib.getByRole('button', { name: '集中挑选定稿图', exact: true }).click()
+  }
+  const review = lib.getByRole('region', { name: '集中挑选定稿图' })
+  await page.reload()
+  await openReview()
+  await review.getByRole('button', { name: /选为定稿$/ }).first().click()
+  await review.getByText('已暂存 1 项，待保存定稿').waitFor()
+  const read = () => page.evaluate(async project => (await window.oxlycDesktop.dramaAssets.read(project)).document, projectId)
+  const before = await read()
+  const picked = before.candidateReviewChoices[id].key
+  assert.equal(before.generation[id].selected, undefined)
+  await review.getByRole('button', { name: '关闭' }).click()
+  await page.reload()
+  await openReview()
+  assert.equal(await review.getByRole('button', { name: /已选待保存$/ }).getAttribute('aria-pressed'), 'true')
+  await review.getByRole('button', { name: '保存选图', exact: true }).click()
+  await review.waitFor({ state: 'detached' })
+  const after = await read()
+  assert.equal(after.generation[id].selected.mediaKey, picked)
+  assert.equal(after.candidateReviewChoices[id], undefined)
+}

@@ -1,0 +1,111 @@
+import { ensureCharacterBases } from '../../../electron/shared/drama/characterBases'
+import { useCallback, useSyncExternalStore } from 'react'
+import { activeDramaGenerationAssets, watchDramaGenerationAssets, type DramaGenerationRecord } from './generation'
+import type { DramaLibrary } from './model'
+import { loadDramaLibrary, saveDramaLibrary } from './persistence'
+
+export type Point = { x: number; y: number }
+export const categoryNames = { character: '角色', scene: '场景', prop: '道具' } as const
+export type LibraryDocument = {
+  version: 1
+  imagePromptLanguage?: import('../../../electron/shared/drama/promptLanguage').DramaPromptLanguage
+  importedScript?: string
+  skillSource?: import('../../../electron/shared/dramaSkill').DramaSkillSource
+  sceneCanvases?: Record<string, string>
+  completedSkillDraftRevision?: number
+  appliedAnalysisTasks?: string[]
+  referenceHtml?: { name: string; html: string }
+  reportNodeRemoved?: boolean
+  candidateReviewChoices?: import('./candidateReviewDraft').CandidateReviewChoices
+  library: DramaLibrary
+  layout: Record<string, Point>
+  generation: Record<string, DramaGenerationRecord>
+}
+type SessionState = { document: LibraryDocument | null; loading: boolean; error: string }
+
+export class LibrarySession {
+  private revision = 0
+  private state: SessionState = { document: null, loading: true, error: '' }
+  private listeners = new Set<() => void>()
+  private pending: Promise<void> = Promise.resolve()
+  constructor(readonly projectId: string) {}
+  snapshot = () => this.state
+  subscribe = (listener: () => void) => {
+    this.listeners.add(listener)
+    return () => {
+      this.listeners.delete(listener)
+    }
+  }
+  private publish(change: Partial<SessionState>) {
+    this.state = { ...this.state, ...change }
+    this.listeners.forEach((listener) => listener())
+  }
+  private enqueue(task: () => Promise<void>) {
+    const next = this.pending.then(task)
+    this.pending = next.catch(() => {})
+    return next
+  }
+  load = () =>
+    this.enqueue(async () => {
+      try {
+        const data = await loadDramaLibrary<LibraryDocument>(this.projectId)
+        if (
+          data.document &&
+          (data.document.version !== 1 ||
+            !Array.isArray(data.document.library?.assets) ||
+            !Array.isArray(data.document.library.scenes) ||
+            !data.document.layout ||
+            !data.document.generation)
+        ) {
+          throw new Error('资产库文件格式无法识别。请从项目备份恢复。')
+        }
+        // Reopening the workspace may reattach to a preview captured before it was closed.
+        const document = !this.state.loading && data.revision === this.revision ? this.state.document
+          : data.document && { ...data.document, library: ensureCharacterBases(data.document.library) }
+        this.revision = data.revision
+        this.publish({ document, loading: false, error: '' })
+      } catch (e) {
+        this.publish({ loading: false, error: String(e instanceof Error ? e.message : e) })
+      }
+    })
+  update = (change: (doc: LibraryDocument | null) => LibraryDocument, finishDraftRevision?: number, analysis?: import('../../../electron/shared/drama/projectAnalysis').AnalysisImportGuard) =>
+    this.enqueue(async () => {
+      if (this.state.loading || this.state.error) throw new Error('请先重新载入资产库，再保存更改。')
+      const next = change(this.state.document)
+      try {
+        const saved = await saveDramaLibrary(this.projectId, this.revision, next, finishDraftRevision, analysis)
+        this.revision = saved.revision
+        this.publish({ document: saved.document })
+      } catch (e) {
+        this.publish({ error: e instanceof Error ? e.message : String(e) })
+        throw e
+      }
+    })
+  records = () => this.state.document?.generation ?? {}
+  record = (id: string, value: DramaGenerationRecord) =>
+    this.update((doc) => {
+      if (!doc || !doc.library.assets.some((a) => a.id === id)) throw new Error('资产已移除。')
+      // A queued generation receipt can be older than an edit saved on an image card.
+      const editedPrompts = doc.generation[id]?.editedPrompts ?? value.editedPrompts
+      return { ...doc, generation: { ...doc.generation, [id]: { ...value, editedPrompts } } }
+    })
+}
+
+// A running job owns its original project session even after the workspace dialog closes.
+const sessions = new Map<string, LibrarySession>()
+export function getLibrarySession(projectId: string) {
+  let session = sessions.get(projectId)
+  if (!session) {
+    session = new LibrarySession(projectId)
+    sessions.set(projectId, session)
+  }
+  return session
+}
+export function useLibraryState(session: LibrarySession) {
+  return useSyncExternalStore(session.subscribe, session.snapshot)
+}
+
+export function useActiveDramaGenerationAssets(projectId: string) {
+  const subscribe = useCallback((listener: () => void) => watchDramaGenerationAssets(projectId, listener), [projectId])
+  return useSyncExternalStore(subscribe, () => activeDramaGenerationAssets(projectId))
+}

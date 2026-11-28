@@ -1,0 +1,21 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { afterEach, expect, it, vi } from 'vitest';
+import { antigravityImageReceipts } from './antigravityReceipts';
+const roots: string[] = [];
+afterEach(() => { vi.restoreAllMocks(); for (const root of roots.splice(0)) fs.rmSync(root, { recursive: true, force: true }); });
+it('accepts the native image-generator media receipt but never assistant path claims or arbitrary logs', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'oxlyc-agy-receipt-')); roots.push(root); vi.spyOn(os, 'homedir').mockReturnValue(root);
+  const id = '5d1e4064-28b6-4e31-8ea3-c4fcac36fd24';
+  const log = path.join(root, '.gemini/antigravity-cli/brain', id, '.system_generated/logs/transcript.jsonl');
+  fs.mkdirSync(path.dirname(log), { recursive: true });
+  const image = path.join(root, 'image.png');
+  const child = { conversation_id: id, log_uri: pathToFileURL(log).href };
+  fs.writeFileSync(log, JSON.stringify({ type: 'PLANNER_RESPONSE', status: 'DONE', content: 'Saved ' + image }));
+  expect(antigravityImageReceipts([child])).toEqual([]);
+  fs.writeFileSync(log, [{ tool_calls: [{ name: 'generate_image' }] }, { type: 'GENERIC', status: 'DONE', media: [{ mime_type: 'image/png', uri: pathToFileURL(image).href }] }].map(x => JSON.stringify(x)).join('\n'));
+  expect(antigravityImageReceipts([child])).toEqual([image]);
+  expect(antigravityImageReceipts([{ ...child, log_uri: pathToFileURL(path.join(root, 'other.jsonl')).href }])).toEqual([]);
+});

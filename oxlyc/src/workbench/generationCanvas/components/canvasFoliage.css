@@ -1,0 +1,37 @@
+.generation-canvas-v2__main[data-foliage-frame='true'] {
+  overflow: clip;
+  isolation: isolate;
+}
+.generation-canvas-v2__stage[data-foliage-surface='true'] {
+  /* The fixed outer frame clips the moving stage. Overscan covers the screen edges. */
+  overflow: visible;
+  background: transparent;
+}
+.canvas-foliage {
+  position: absolute;
+  inset: -24px;
+  z-index: 0;
+  pointer-events: none;
+  background: radial-gradient(ellipse at 12% 12%, #e8e7c9, #b2ba9380 35%, transparent 65%), linear-gradient(125deg, #bec49a, #4f6e43 52%, #183e29);
+}
+.canvas-foliage canvas { display: block; width: 100%; height: 100%; }
+.canvas-foliage::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(110deg, #ffffff10, transparent 45%, #091a101c);
+}
+.canvas-foliage__fallback {
+  position: absolute;
+  right: 24px;
+  top: 72px;
+  z-index: 1;
+  max-width: 280px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: #f6f8efeb;
+  color: #263722;
+  font-size: 12px;
+  pointer-events: none;
+}

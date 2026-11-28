@@ -1,0 +1,115 @@
+import { fetchWorkbenchTaskResultByVendor, type TaskResultDto } from '../../api/taskApi'
+import { useGenerationCanvasStore } from '../store/generationCanvasStore'
+import { getActiveWorkbenchProjectId, persistActiveWorkbenchProjectNow } from '../../project/workbenchProjectSession'
+import { localizeRemoteResultUrl } from './resultAssetLocalization'
+import { captureGenerationOrigin, generationRunTarget } from './generationOwner'
+import { liveNodeRuns } from '../store/liveNodeRuns'
+import { waitForCatalogTaskResult } from './catalogTaskActions'
+import { resolveGenerationReferences } from './generationReferenceResolver'
+import { asTrimmedString, resolveTaskKind, selectedModelKey, selectedVendor } from './catalogTaskResolve'
+import { normalizeCatalogTaskResult } from './catalogTaskResultParse'
+import i18n from '../../../i18n'
+import { getDesktopBridge } from '../../../desktop/bridge'
+import { useProjectCanvasStore } from '../../project/projectCanvasStore'
+import { isTaskQueryFailure } from '../../../../electron/shared/canvasImageReceipt'
+
+/** 从一个 recoverable 节点重建续查所需的 {taskId, vendor, taskKind, modelKey}（全在节点上，taskId 已落盘）。 */
+function buildRecoverPayload(nodeId: string): { taskId: string; vendor: string; taskKind: ReturnType<typeof resolveTaskKind>; prompt: string; modelKey: string } | null {
+  const state = useGenerationCanvasStore.getState()
+  const node = state.nodes.find((candidate) => candidate.id === nodeId)
+  if (!node) return null
+  const query = node.runs?.[0]?.query ?? node.progress?.query
+  if (query?.taskId && query.vendor) return { ...query, prompt: node.prompt || '' }
+  const taskId = asTrimmedString(node.runs?.[0]?.taskId) || asTrimmedString(node.progress?.taskId)
+  const vendor = selectedVendor(node)
+  if (!taskId || !vendor) return null
+  // 用同一套 reference 解析还原原始 granular kind（image_to_video vs text_to_video…），
+  // 让主进程 findTaskMapping 命中与首发同一个 query 桶。
+  const references = resolveGenerationReferences(node, { nodes: state.nodes, edges: state.edges })
+  return {
+    taskId,
+    vendor,
+    taskKind: resolveTaskKind(node, references),
+    prompt: asTrimmedString(node.prompt),
+    modelKey: selectedModelKey(node) || '',
+  }
+}
+
+/**
+ * 重新拉取一个超时找回态节点的结果（query，不是 generate → 不铸付费令牌、不弹确认）。
+ * 主进程 fetchTaskResult 在内存缓存 miss 时用 {vendor,modelKey,taskKind,taskId} 无状态重建查询，
+ * 故重启 App 后仍可拉回。拉取期间节点显示 running（品牌 logo 转圈），出片 addNodeResult 回节点。
+ */
+export async function recoverNodeResult(nodeId: string): Promise<void> {
+  const id = String(nodeId || '').trim()
+  if (!id) return
+  const savedNode = useGenerationCanvasStore.getState().nodes.find(node => node.id === id)
+  const deliveryId = savedNode?.meta?.capabilityGenerationId
+  if (typeof deliveryId === 'string' && savedNode?.runs?.[0]?.id === deliveryId) {
+    const retry = getDesktopBridge()?.capability?.retryGeneration
+    const projectId = getActiveWorkbenchProjectId() || '', canvasId = useProjectCanvasStore.getState().activeCanvasId || ''
+    const stillCurrent = () => getActiveWorkbenchProjectId() === projectId && useProjectCanvasStore.getState().activeCanvasId === canvasId
+      && useGenerationCanvasStore.getState().nodes.find(node => node.id === id)?.runs?.[0]?.id === deliveryId
+    if (liveNodeRuns.has(deliveryId)) return
+    liveNodeRuns.add(deliveryId, { projectId, canvasId })
+    try {
+      if (!retry) throw new Error('请重启应用以加载生成结果恢复功能')
+      const reply = await retry({ projectId, canvasId, deliveryId })
+      if (reply.status !== 'succeeded') throw new Error(reply.error || '画布交付尚未恢复')
+      if (stillCurrent()) await persistActiveWorkbenchProjectNow()
+    } catch (error) {
+      if (stillCurrent()) useGenerationCanvasStore.getState().setNodeStatus(id, 'recoverable', error instanceof Error ? error.message : String(error))
+    } finally {
+      liveNodeRuns.delete(deliveryId)
+    }
+    return
+  }
+  const payload = buildRecoverPayload(id)
+  const store = useGenerationCanvasStore.getState()
+  if (!payload) {
+    store.setNodeStatus(id, 'error', i18n.t('generationCommon.recoverable.missingTask'))
+    return
+  }
+
+  const node = store.nodes.find((candidate) => candidate.id === id)
+  if (!node) return
+  const origin = captureGenerationOrigin(node.title)
+  const runId = node.runs?.[0]?.id
+  const key = runId || JSON.stringify([origin.projectId, origin.canvasId, id, payload.taskId])
+  if (liveNodeRuns.has(key)) return
+  liveNodeRuns.add(key, origin)
+  const target = generationRunTarget(origin, id, runId)
+  target.status('running')
+  target.progress({ runId, phase: 'still-generating', message: i18n.t('generationCommon.recoverable.retrievingResult'), taskId: payload.taskId })
+  try {
+    let current: TaskResultDto
+    try {
+      const { result } = await fetchWorkbenchTaskResultByVendor({ ...payload, projectId: origin.projectId, sceneName: origin.sceneName, nodeTitle: node.title, nodeId: id })
+      current = await waitForCatalogTaskResult(payload.vendor, {
+        kind: payload.taskKind, prompt: payload.prompt, extras: { nodeId: id, modelKey: payload.modelKey },
+      }, result, { origin, onProgress: progress => target.progress({ ...progress, runId }) })
+    } catch (error) {
+      target.status('recoverable', error instanceof Error ? error.message : String(error))
+      return
+    }
+    if (isTaskQueryFailure(current)) {
+      target.status('recoverable', current.error)
+      return
+    }
+    const normalized = normalizeCatalogTaskResult(current, node)
+    const localized = await localizeRemoteResultUrl(normalized, origin.projectId, id, origin)
+    target.complete(localized)
+  } catch (error) {
+    target.status('error', error instanceof Error ? error.message : String(error))
+  } finally {
+    liveNodeRuns.delete(key)
+    await persistActiveWorkbenchProjectNow().catch(() => {})
+  }
+}
+
+/** 放弃找回：用户明确把这个超时节点标为失败（进红色错误桶，可重试生成）。 */
+export function dismissRecoverableNode(nodeId: string): void {
+  const id = String(nodeId || '').trim()
+  if (!id) return
+  useGenerationCanvasStore.getState().setNodeStatus(id, 'error', '已标记为失败：生成超时，未找回结果。可重新生成。')
+}

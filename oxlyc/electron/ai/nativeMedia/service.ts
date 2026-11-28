@@ -1,0 +1,94 @@
+import { ipcMain } from 'electron';
+import { readCatalog, mutateCatalog } from '../../catalog/catalogStore';
+import { nativeMediaMappings, nativeMediaName, defaultMediaModes, NATIVE_MEDIA_PROVIDERS } from '../../catalog/nativeMediaCatalog';
+import { nativeMediaVendorKey, type NativeMediaKind, type NativeMediaProvider, type NativeMediaStatus, type NativeMediaModel } from './contract';
+import { mediaEntry, mediaLogin, nativeVersion, nativeMediaModels, versionSupportsMedia } from './inventory';
+import { nativeAccountNetworkKey } from '../nativeAccountNetwork';
+
+const pending = new Map<NativeMediaProvider, { network: string; operation: Promise<NativeMediaStatus> }>();
+const cache = new Map<NativeMediaProvider, { network: string; at: number; value: NativeMediaStatus }>();
+const object = (v: unknown): Record<string, unknown> => v && typeof v === 'object' ? v as Record<string, unknown> : {};
+export function reconcileNativeModels(provider: NativeMediaProvider, kind: NativeMediaKind, models: NativeMediaModel[], available: boolean) {
+  const vendorKey = nativeMediaVendorKey(provider, kind);
+  const previous = readCatalog();
+  mutateCatalog(tx => {
+    const vendor = previous.vendors.find(v => v.key === vendorKey);
+    tx.upsertVendor({ key: vendorKey, name: `${nativeMediaName(provider)} ${kind === 'image' ? '图片' : '视频'}（账号）`,
+      enabled: vendor?.enabled ?? false, authType: 'none', baseUrlHint: `local://${provider}/${kind}`,
+      meta: { ...object(vendor?.meta), nativeMedia: { provider, kind, available } } });
+    if (provider === 'codex') {
+      // Enrich the existing login model without replacing its mapping or user enablement.
+      const model = models[0];
+      if (model) for (const old of previous.models.filter(m => m.vendorKey === vendorKey)) tx.upsertModel({ ...old,
+        meta: { ...object(old.meta), nativeMedia: { ...model, provider, kind, model: model.id, available } } });
+      return;
+    }
+    for (const definition of nativeMediaMappings(provider, kind)) tx.upsertMapping({ ...definition, vendorKey, enabled: true });
+    const ids = new Set(models.map(m => `${vendorKey}/${m.id}`));
+    for (const old of previous.models.filter(m => m.vendorKey === vendorKey && !ids.has(m.modelKey))) {
+      const meta = object(old.meta), native = object(meta.nativeMedia);
+      tx.upsertModel({ ...old, enabled: false, meta: { ...meta, nativeMedia: { ...native, available: false,
+        userEnabled: native.available === false ? native.userEnabled : old.enabled } } });
+    }
+    for (const model of models) {
+      const modelKey = `${vendorKey}/${model.id}`;
+      const old = previous.models.find(m => m.vendorKey === vendorKey && m.modelKey === modelKey);
+      const meta = object(old?.meta), native = object(meta.nativeMedia);
+      tx.upsertModel({ vendorKey, modelKey, labelZh: `${nativeMediaName(provider)} · ${model.name}`, kind,
+        enabled: native.available === false ? native.userEnabled !== false : old?.enabled ?? true,
+        meta: { ...meta, nativeMedia: { ...model, provider, kind, model: model.id, available: true } } });
+    }
+  });
+}
+export async function getNativeMediaStatus(provider: NativeMediaProvider, force = false): Promise<NativeMediaStatus> {
+  if (!NATIVE_MEDIA_PROVIDERS.includes(provider)) throw new Error('未知账号平台');
+  const network = nativeAccountNetworkKey(provider);
+  const cached = cache.get(provider);
+  if (!force && cached?.network === network && Date.now() - cached.at < 30000) return withEnabled(cached.value);
+  const waiting = pending.get(provider);
+  if (waiting?.network === network) return waiting.operation;
+  const operation = (async () => {
+    const login = await mediaLogin(provider, force);
+    const entry = mediaEntry(provider);
+    const version = entry ? await nativeVersion(entry, provider) : '';
+    const capabilities = await Promise.all((['image', 'video'] as const).map(async kind => {
+      const supported = defaultMediaModes(provider, kind).length > 0;
+      const compatible = versionSupportsMedia(provider, kind, version);
+      let discoveryError = '';
+      const models = provider === 'workbuddy' && !login.loggedIn ? [] : await nativeMediaModels(provider, kind, entry)
+        .catch(() => { discoveryError = '官方模型目录读取失败，请刷新检测后重试。'; return []; });
+      const accountModels = provider !== 'workbuddy' || models.length > 0;
+      const available = supported && compatible && login.loggedIn && accountModels;
+      const reason = !supported ? '尚未确认该平台提供可接入的原生视频工具'
+        : !login.installed ? '请先安装客户端' : !login.loggedIn ? login.message || '请先完成账号登录'
+          : !compatible ? '当前客户端版本未通过媒体能力检测，请更新后刷新'
+            : !accountModels ? discoveryError || '官方 CLI 媒体入口尚未就绪，请刷新检测。'
+              : provider === 'workbuddy' ? '使用官方 CLI 默认媒体模型；公开接口未提供具体型号列表，当前账号的实际生成结果尚未验证。' : '';
+      if (supported) reconcileNativeModels(provider, kind, models, available);
+      return { kind, vendorKey: nativeMediaVendorKey(provider, kind), supported, available, enabled: false, reason, models };
+    }));
+    const value = withEnabled({ provider, version, capabilities }); cache.set(provider, { network, at: Date.now(), value }); return value;
+  })();
+  pending.set(provider, { network, operation });
+  try { return await operation; } finally { if (pending.get(provider)?.operation === operation) pending.delete(provider); }
+}
+function withEnabled(status: NativeMediaStatus): NativeMediaStatus {
+  const vendors = readCatalog().vendors;
+  return { ...status, capabilities: status.capabilities.map(cap => ({ ...cap, enabled: vendors.some(v => v.key === cap.vendorKey && v.enabled) })) };
+}
+export async function setNativeMediaEnabled(provider: NativeMediaProvider, kind: NativeMediaKind, enabled: boolean) {
+  if (!['image', 'video'].includes(kind) || typeof enabled !== 'boolean') throw new Error('媒体开关参数无效');
+  const status = await getNativeMediaStatus(provider);
+  const capability = status.capabilities.find(c => c.kind === kind)!;
+  if (enabled && !capability.available) throw new Error(capability.reason);
+  if (capability.supported) mutateCatalog(tx => tx.upsertVendor({ key: capability.vendorKey, enabled }));
+  return withEnabled(status);
+}
+export function registerNativeMediaIpc() {
+  ipcMain.handle('oxlyc:native-media:status', (_event, provider: NativeMediaProvider, force?: boolean) => getNativeMediaStatus(provider, force));
+  ipcMain.handle('oxlyc:native-media:enable', (_event, provider: NativeMediaProvider, kind: NativeMediaKind, enabled: boolean) => setNativeMediaEnabled(provider, kind, enabled));
+  const vendors = readCatalog().vendors;
+  for (const provider of NATIVE_MEDIA_PROVIDERS) if ((['image', 'video'] as const).some(kind => vendors.some(v => v.key === nativeMediaVendorKey(provider, kind) && v.enabled))) {
+    void getNativeMediaStatus(provider).catch(() => undefined);
+  }
+}

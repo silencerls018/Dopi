@@ -1,0 +1,270 @@
+import { useEffect, useMemo, useState } from 'react'
+import type { AnalysisDetail, ProjectAnalysisSummary } from '../../../electron/shared/drama/projectAnalysis'
+import type { DramaSkillSource } from '../../../electron/shared/dramaSkill'
+import { getDesktopBridge } from '../../desktop/bridge'
+import { useProjectCanvasStore } from '../project/projectCanvasStore'
+import { CharacterRelations } from './CharacterRelations'
+import { HtmlReference } from './HtmlReference'
+import { ImportIdentityChoices, type PairDecision } from './ImportIdentityChoices'
+import { PromptFileDelivery } from './PromptFileDelivery'
+import { ImportSummary } from './ImportSummary'
+import { SceneSupplementPanel } from './SceneSupplementPanel'
+import { addSceneSupplements } from '../../../electron/shared/drama/sceneSupplements'
+import { changeLibraryIdentity } from './identityDocument'
+import type { LibraryDocument, LibrarySession } from './librarySession'
+import { assetNeedsWriting, importDramaMasterTable, type DramaLibrary } from './model'
+import { exportDramaLibrary } from './persistence'
+import { PromptRewritePanel } from './PromptRewritePanel'
+import { linkKnownCanvases } from './SceneCanvasLink'
+
+const statusLabel = { collecting: '分析中', analysis: '分析草稿', ready: '待入库', published: '已入库' }
+const bridge = () => getDesktopBridge()?.dramaAssets
+const messageOf = (e: unknown) => (e instanceof Error ? e.message : String(e))
+
+export function AnalysisTaskEntries({ projectId, open }: { projectId: string; open: (id: string) => void }) {
+  const [tasks, setTasks] = useState<ProjectAnalysisSummary[]>([])
+  const [error, setError] = useState('')
+  useEffect(() => {
+    let live = true
+    let timer: ReturnType<typeof setTimeout>
+    async function refresh() {
+      try {
+        const rows = await bridge()?.analyses(projectId)
+        if (live && rows) {
+          setTasks(rows)
+          setError('')
+        }
+      } catch (e) {
+        if (live) setError(messageOf(e))
+      } finally {
+        if (live) timer = setTimeout(refresh, 4000)
+      }
+    }
+    void refresh()
+    return () => {
+      live = false
+      clearTimeout(timer)
+    }
+  }, [projectId])
+  if (error) return <p role="alert">{error}</p>
+  if (!tasks.length) return null
+  return (
+    <nav className="drama-analysis-tasks" aria-label="对话分析任务">
+      <strong>对话分析</strong>
+      {tasks.map((t) => (
+        <button key={t.taskId} onClick={() => open(t.taskId)}>
+          {t.scope} · {statusLabel[t.status]} · {t.completed}/{t.total}
+        </button>
+      ))}
+    </nav>
+  )
+}
+
+type Preview = { source: DramaSkillSource; library: DramaLibrary; previous?: DramaLibrary }
+type Props = {
+  id: string
+  session: LibrarySession
+  doc: LibraryDocument | null
+  close: () => void
+  applied: () => void
+}
+export function ChatAnalysisPanel({ id, session, doc, close, applied }: Props) {
+  const [task, setTask] = useState<AnalysisDetail>()
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [view, setView] = useState<'summary' | 'graph' | 'html' | 'write'>('summary')
+  const [preview, setPreview] = useState<Preview>()
+  const [supplementing, setSupplementing] = useState(false)
+  const [decisions, setDecisions] = useState<PairDecision[]>([])
+  const projectId = session.projectId
+  const [language, setLanguage] = useState<LibraryDocument['imagePromptLanguage']>()
+  const published = doc?.appliedAnalysisTasks?.includes(id)
+  useEffect(() => {
+    let live = true
+    let timer: ReturnType<typeof setTimeout>
+    async function refresh() {
+      try {
+        const api = bridge()
+        if (!api) throw new Error('请在桌面端打开项目')
+        const t = await api.analysis(projectId, id)
+        if (!live) return
+        setTask(t)
+        if (t.status === 'collecting') timer = setTimeout(refresh, 3000)
+      } catch (e) {
+        if (live) setError(messageOf(e))
+      }
+    }
+    void refresh()
+    return () => {
+      live = false
+      clearTimeout(timer)
+    }
+  }, [projectId, id])
+  const library = useMemo(
+    () => (task?.raw ? importDramaMasterTable(task.raw, undefined, true) : undefined),
+    [task?.raw],
+  )
+  async function perform(fn: () => Promise<void>) {
+    setBusy(true)
+    setError('')
+    try {
+      await fn()
+    } catch (e) {
+      setError(messageOf(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+  async function prepare() {
+    const api = bridge()
+    if (!api) throw new Error('请重新启动桌面端')
+    await session.load()
+    const state = session.snapshot()
+    if (state.error) throw new Error(state.error)
+    const previous = state.document?.library
+    const result = await api.prepareAnalysis(projectId, id)
+    const bytes = new Uint8Array(
+      await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify(previous ?? null))),
+    )
+    if (Array.from(bytes, (v) => v.toString(16).padStart(2, '0')).join('') !== result.base)
+      throw new Error('资产库已变化，请刷新入库预览')
+    setPreview({ source: result.source, library: importDramaMasterTable(result.source.raw, previous), previous })
+    setDecisions([])
+  }
+  async function commit() {
+    if (!preview || !task) return
+    const active = useProjectCanvasStore.getState()
+    if (active.projectId !== projectId) throw new Error('请返回分析所属项目')
+    await session.update(
+      (current) => {
+        if (current?.library !== preview.previous) throw new Error('资产库已变化，请刷新入库预览')
+        const next: LibraryDocument = {
+          ...current,
+          version: 1,
+          layout: current?.layout || {},
+          generation: current?.generation || {},
+          skillSource: preview.source,
+          library: preview.library,
+          ...(language && { imagePromptLanguage: language }),
+          appliedAnalysisTasks: [...new Set([...(current?.appliedAnalysisTasks || []), id])],
+          sceneCanvases: linkKnownCanvases(preview.library.scenes, active.canvases, current?.sceneCanvases),
+        }
+        return decisions.reduce(changeLibraryIdentity, next)
+      },
+      undefined,
+      { taskId: id, revision: task.revision },
+    )
+    applied()
+  }
+  if (supplementing && preview) return <SceneSupplementPanel projectId={projectId} library={preview.library}
+    script={preview.source.script} raw={preview.source.raw} close={() => setSupplementing(false)}
+    apply={async (id, items) => {
+      const library = addSceneSupplements(preview.library, id, items)
+      setPreview({ ...preview, library, source: { ...preview.source, raw: { ...preview.source.raw, dopi_asset_supplements: library.supplements } } })
+    }} />
+  if (view === 'write' && task?.raw && library)
+    return (
+      <PromptRewritePanel
+        session={session}
+        doc={doc}
+        draft={{
+          raw: task.raw,
+          library,
+          writing: task.writing,
+          apply: async (raw) => {
+            const api = bridge()
+            if (!api) throw new Error('请重新启动桌面端')
+            const updated = await api.analysisPrompts(projectId, id, task.revision, raw)
+            setTask(updated)
+            setView('summary')
+          },
+        }}
+        onClose={() => setView('summary')}
+      />
+    )
+  if (view === 'html' && task?.source)
+    return <HtmlReference source={{ name: '全场次总表', html: task.source.html }} close={() => setView('summary')} />
+  return (
+    <section aria-label="对话分析结果" className="drama-sheet drama-analysis-sheet">
+      <header>
+        <h2>{[task?.scriptTitle, task?.scope].filter(Boolean).join(' · ') || '项目分析'}</h2>
+        <button onClick={close}>返回资产库</button>
+      </header>
+      {task && (
+        <>
+          <p>
+            {published ? '已入库' : statusLabel[task.status]} · {task.completed} / {task.total} 段 · {task.promptSource}
+          </p>
+          {library && (
+            <p>
+              {library.scenes.length} 场 · {library.assets.length} 项资产
+            </p>
+          )}
+          {library && task.status === 'analysis' && (
+            <details>
+              <summary>查看资产草稿</summary>
+              {library.assets.map((asset) => (
+                <p key={asset.id}>
+                  {asset.name} · {asset.scope || '制作参考'} · {assetNeedsWriting(asset) ? '待写词' : '已写词'}
+                </p>
+              ))}
+            </details>
+          )}
+          {task.status !== 'collecting' && library && <PromptFileDelivery projectId={projectId} library={library} file={task.promptFile} />}
+          {task.raw && (
+            <div className="drama-segments">
+              <button aria-pressed={view === 'graph'} onClick={() => setView(view === 'graph' ? 'summary' : 'graph')}>
+                人物关系图
+              </button>
+              {task.source && (
+                <>
+                  <button onClick={() => setView('html')}>打开全屏总表</button>
+                  <button
+                    disabled={busy}
+                    onClick={() =>
+                      void perform(async () => {
+                        await exportDramaLibrary(
+                          projectId,
+                          (library?.title || '全剧') + ' · 全场次总表.html',
+                          task.source!.html,
+                        )
+                      })
+                    }
+                  >
+                    导出离线 HTML
+                  </button>
+                </>
+              )}
+              {task.status === 'analysis' && <button onClick={() => setView('write')}>补写缺失提示词</button>}
+            </div>
+          )}
+          {view === 'graph' && task.raw && <CharacterRelations raw={task.raw} script={task.script} />}
+          {task.error && <p role="alert">{task.error}</p>}
+          {task.status === 'collecting' && <p>在原对话继续提交分段，这里会更新进度。</p>}
+          {task.source && !published && (
+            <button disabled={busy} onClick={() => void perform(prepare)}>
+              {preview ? '刷新入库预览' : '预览入库'}
+            </button>
+          )}
+        </>
+      )}
+      {preview && !published && (
+        <>
+          <button onClick={() => setSupplementing(true)}>补漏</button>
+          <ImportSummary
+            language={language ?? doc?.imagePromptLanguage} onLanguageChange={setLanguage}
+            previous={preview.previous}
+            preview={preview.library}
+            todos={preview.library.todos || []}
+            setPreview={(library) => setPreview({ ...preview, library })}
+          />
+          <ImportIdentityChoices assets={preview.library.assets} rules={decisions} change={setDecisions} />
+          <button className="primary" disabled={busy} onClick={() => void perform(commit)}>
+            铺入资产库
+          </button>
+        </>
+      )}
+      {error && <p role="alert">{error}</p>}
+    </section>
+  )
+}

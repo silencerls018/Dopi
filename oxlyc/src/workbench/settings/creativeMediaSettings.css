@@ -1,0 +1,4 @@
+.creative-job { border: 1px solid var(--oxlyc-ink-10); border-radius: 12px; padding: 16px; margin-block: 12px; }
+.creative-job > summary { display: flex; flex-wrap: wrap; gap: 12px; cursor: pointer; }
+.creative-job > summary span { overflow-wrap: anywhere; color: var(--oxlyc-ink-60); }
+.creative-plan { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; font-size: 13px; line-height: 1.7; max-height: 420px; overflow: auto; padding: 12px; background: var(--oxlyc-ink-05); border-radius: 8px; }

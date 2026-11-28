@@ -1,0 +1,125 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { provisionBundledSkills } from './bundledSkillProvision';
+
+const hash = (data: string | Buffer) => crypto.createHash('sha256').update(data).digest('hex');
+
+describe('bundled skill provisioning', () => {
+  let temporaryRoot: string;
+  let source: string;
+  let home: string;
+  let files: { path: string; sha256: string }[];
+
+  function addFile(relative: string, data: string | Buffer) {
+    const target = path.join(source, relative);
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    fs.writeFileSync(target, data);
+    files.push({ path: relative, sha256: hash(data) });
+  }
+  function writeManifest() {
+    fs.writeFileSync(path.join(source, 'SOURCE.json'), JSON.stringify({ files }));
+  }
+  const provision = () => provisionBundledSkills(source, home, 'test-skills', '测试');
+
+  beforeEach(() => {
+    temporaryRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'oxlyc-skill-cache-'));
+    source = path.join(temporaryRoot, 'source');
+    home = path.join(temporaryRoot, 'profile');
+    fs.mkdirSync(source);
+    fs.writeFileSync(path.join(source, 'LICENSE'), 'license');
+    files = [];
+    addFile('skills/example/SKILL.md', '# Skill\n');
+    addFile('skills/example/state/confirmed.md', 'initial');
+    addFile('skills/example/examples/image.png', Buffer.alloc(1024 * 1024, 7));
+    writeManifest();
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    fs.rmSync(temporaryRoot, { recursive: true, force: true });
+  });
+
+  it('reads only the manifest on repeated listing, preserving edits and all user data', () => {
+    provision();
+    const skill = path.join(home, 'skills/example/SKILL.md');
+    const state = path.join(home, 'skills/example/state/confirmed.md');
+    fs.writeFileSync(skill, 'my workflow');
+    fs.writeFileSync(state, 'confirmed by user');
+    const credentials = path.join(home, '.env');
+    const chat = path.join(home, 'chat.json');
+    fs.writeFileSync(credentials, 'private placeholder');
+    fs.writeFileSync(chat, 'saved conversation');
+    const read = vi.spyOn(fs, 'readFileSync');
+    const write = vi.spyOn(fs, 'writeFileSync');
+    provision();
+    expect(read.mock.calls.map(call => String(call[0]))).toEqual([path.join(source, 'SOURCE.json')]);
+    expect(write).not.toHaveBeenCalled();
+    read.mockRestore();
+    expect(fs.readFileSync(skill, 'utf8')).toBe('my workflow');
+    expect(fs.readFileSync(state, 'utf8')).toBe('confirmed by user');
+    expect(fs.readFileSync(credentials, 'utf8')).toBe('private placeholder');
+    expect(fs.readFileSync(chat, 'utf8')).toBe('saved conversation');
+  });
+
+  it('repairs missing files with verified bytes while retaining neighboring user edits', () => {
+    provision();
+    const skill = path.join(home, 'skills/example/SKILL.md');
+    fs.unlinkSync(skill);
+    const state = path.join(home, 'skills/example/state/confirmed.md');
+    fs.writeFileSync(state, 'user state');
+    const read = vi.spyOn(fs, 'readFileSync');
+    provision();
+    expect(read.mock.calls.map(call => String(call[0]))).toEqual([
+      path.join(source, 'SOURCE.json'), path.join(source, 'skills/example/SKILL.md'),
+    ]);
+    read.mockRestore();
+    expect(fs.readFileSync(skill, 'utf8')).toBe('# Skill\n');
+    expect(fs.readFileSync(state, 'utf8')).toBe('user state');
+  });
+
+  it('revalidates a changed bundle and installs new files without replacing existing ones', () => {
+    provision();
+    const skill = path.join(home, 'skills/example/SKILL.md');
+    fs.writeFileSync(skill, 'edited');
+    addFile('skills/example/new.md', 'new version');
+    writeManifest();
+    const read = vi.spyOn(fs, 'readFileSync');
+    provision();
+    expect(read.mock.calls.map(call => String(call[0]))).toContain(path.join(source, 'skills/example/examples/image.png'));
+    expect(fs.readFileSync(path.join(home, 'skills/example/new.md'), 'utf8')).toBe('new version');
+    expect(fs.readFileSync(skill, 'utf8')).toBe('edited');
+  });
+
+  it('rejects damaged updates before installing anything and does not cache failed verification', () => {
+    provision();
+    addFile('skills/example/new.md', 'new version');
+    writeManifest();
+    const image = path.join(source, 'skills/example/examples/image.png');
+    fs.writeFileSync(image, 'damaged');
+    expect(provision).toThrow('校验失败');
+    expect(fs.existsSync(path.join(home, 'skills/example/new.md'))).toBe(false);
+    fs.writeFileSync(image, Buffer.alloc(1024 * 1024, 7));
+    provision();
+    expect(fs.readFileSync(path.join(home, 'skills/example/new.md'), 'utf8')).toBe('new version');
+  });
+
+  it('does not trust damaged source bytes when repairing a missing file from a cached version', () => {
+    provision();
+    const relative = 'skills/example/SKILL.md';
+    fs.unlinkSync(path.join(home, relative));
+    fs.writeFileSync(path.join(source, relative), 'damaged');
+    expect(provision).toThrow('校验失败');
+    expect(fs.existsSync(path.join(home, relative))).toBe(false);
+  });
+
+  it('installs independently into another profile after the bundle has been verified', () => {
+    provision();
+    home = path.join(temporaryRoot, 'second-profile');
+    provision();
+    expect(fs.readFileSync(path.join(home, 'skills/example/SKILL.md'), 'utf8')).toBe('# Skill\n');
+    expect(fs.statSync(path.join(home, 'skills/example/examples/image.png')).size).toBe(1024 * 1024);
+  });
+});

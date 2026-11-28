@@ -1,0 +1,226 @@
+{
+  "version": 1,
+  "profile": "blender-u5927-u5e08",
+  "name": "Blender大师",
+  "skills": [
+    "blender-core",
+    "blender-ops",
+    "blender-scene-assets",
+    "blender-setup",
+    "blender-workflow",
+    "deepwhite-blender-previs",
+    "interior-modeling-render"
+  ],
+  "source": "User-provided Blender role and seven installed skills; original skill metadata retained; Oxlyc host guidance added separately.",
+  "files": [
+    {
+      "path": "assets/avatar.png",
+      "sha256": "d8dc95e26cd473e2601ac1d4f692028d3304b3e39d8de2f4f39ce153ac4b653b"
+    },
+    {
+      "path": "config.yaml",
+      "sha256": "d3550715405a3220fb3f308b39f150b5dfcfb51103bf52175d350845e4154335",
+      "upstreamSha256": "f26cfe8d6a9d1c2c22bca7dbbb628c286fbe0a42f343473df8e0b6c3d2ac5283"
+    },
+    {
+      "path": "profile.yaml",
+      "sha256": "642f6c57e669077235a2046a1fcc04a20bac186920b8d067fc8fedc5b489962a"
+    },
+    {
+      "path": "skills/blender-core/meta.yaml",
+      "sha256": "67f2baa4c5ceea51ba5272ac54ae2af7b8f111dce00e208f48fd542b8650f0d4"
+    },
+    {
+      "path": "skills/blender-core/references/oxlyc-host.md",
+      "sha256": "7d9aa62452314b752a01ce2f62955c431de4e0042f5f8c920a7e99c127040fe3",
+      "upstreamSha256": "c506fd0e29b7ec2125daccef5a72d35aa0024d6cc8f594971912c90cdfd16d24"
+    },
+    {
+      "path": "skills/blender-core/scripts/blender_health.py",
+      "sha256": "79a41c2c9114b0899090fc699d56acb510d9d6342912b52fe8233f31e99a23e3"
+    },
+    {
+      "path": "skills/blender-core/scripts/blender_mcp_launcher.py",
+      "sha256": "c9541a915234442e25881fc9885ba60257a90f28c9ebf2f4543722e7df94aa32"
+    },
+    {
+      "path": "skills/blender-core/scripts/blender_platform.py",
+      "sha256": "194ecdc1ef462d8978cda7e3486c80a32758103a56c97449dfcd4d15e9af2a51"
+    },
+    {
+      "path": "skills/blender-core/scripts/blender_recipe.py",
+      "sha256": "d176c8693d3d700f1ae0f083f764a6e91b5c0965d6721b43ffeb40806cefd88e"
+    },
+    {
+      "path": "skills/blender-core/scripts/blender_setup.py",
+      "sha256": "abb8dd92655d4be62d3e942899d92dbf4deca6f0df46a955d1442e58c58f7efa"
+    },
+    {
+      "path": "skills/blender-core/SKILL.cn.md",
+      "sha256": "e0991a71887e6e3d9d391e497ec2e33fed0cd96ba723165f842b1a4b70ba7929"
+    },
+    {
+      "path": "skills/blender-core/SKILL.md",
+      "sha256": "eb9c655de8ed86c43abbe1c17cb140822762efa00b3fc326ec7d5d32590a430f",
+      "upstreamSha256": "83b4c2a8fe2611a3000f7acb6b049e21ff660103203fc1c221fe4bd73e760118"
+    },
+    {
+      "path": "skills/blender-ops/meta.yaml",
+      "sha256": "e11bd42f4e7af04e43fd19a9c751da126259a507cf79921644e2d6dc3b325661"
+    },
+    {
+      "path": "skills/blender-ops/SKILL.cn.md",
+      "sha256": "f827016cf07e5be3a3062ee18b1bb93fa4fe666a696f75ba6aa6e8bca6153830"
+    },
+    {
+      "path": "skills/blender-ops/SKILL.md",
+      "sha256": "edd66a21e6bd479e28a52d14e4372f4c4f81201edb444a021c48e927182f2242"
+    },
+    {
+      "path": "skills/blender-scene-assets/meta.yaml",
+      "sha256": "3e1ab816dce84a2b9ed801b77546aa498855e745b34828157874c1ad36291a91"
+    },
+    {
+      "path": "skills/blender-scene-assets/SKILL.cn.md",
+      "sha256": "c33ebaf5df9a8ca14e8c10c9102d9bba83861a808c8cb08a0a2b970f216849b4"
+    },
+    {
+      "path": "skills/blender-scene-assets/SKILL.md",
+      "sha256": "d9d3c6f74355d9682c6e20567987d333280d194fa619c3e8c9386bb9cfa2c4ee"
+    },
+    {
+      "path": "skills/blender-setup/meta.yaml",
+      "sha256": "9102a8d5fc4c9330220adb1e4f11756f91aa592b433f82edf31fa31cd1cae7e2"
+    },
+    {
+      "path": "skills/blender-setup/SKILL.cn.md",
+      "sha256": "93dd6a8684400cdd2e31180b7cd44393740b834225945d0305ef8406bbee3f99"
+    },
+    {
+      "path": "skills/blender-setup/SKILL.md",
+      "sha256": "c6a8d581d7c6ba58d045190885b400bf4a43c3ad8e8ea2f45fea68ec7320be3c"
+    },
+    {
+      "path": "skills/blender-workflow/meta.yaml",
+      "sha256": "b9958f07617a4abbc58e57ceb2f264cf329e1aa1c13f6e46b3fa1572b5f28115"
+    },
+    {
+      "path": "skills/blender-workflow/references/modeling-knowledge.md",
+      "sha256": "8c90f71f8b535da300b52eaf46e3d7cf432b86c552ee168ead9b0907957ced08"
+    },
+    {
+      "path": "skills/blender-workflow/scripts/blender-console-windows.py",
+      "sha256": "6a5a70b701253a7fdb71d7d525c4408557863a3f460d91dd24ea9e6cb9d3ff44"
+    },
+    {
+      "path": "skills/blender-workflow/scripts/blender-host.mjs",
+      "sha256": "22588ca4ce4b606e96d5f00da0ceb1f19f007f4573c2f2f5f45dd0f70f6e0899"
+    },
+    {
+      "path": "skills/blender-workflow/scripts/blender-service-bootstrap.py",
+      "sha256": "24a6f7e9603c6d4fc223bda7fd906ff924cfa77bb90453935583787a75a8f747"
+    },
+    {
+      "path": "skills/blender-workflow/scripts/blender-service-probe.py",
+      "sha256": "5cbaf33051b951987a4f53f5f8dd70fe010058ae48ef3c3cf68b59cf81a67077"
+    },
+    {
+      "path": "skills/blender-workflow/scripts/blender-service.mjs",
+      "sha256": "761afbf8d4776fee27e7c5b3787f1d0f732259b179376ea63e0a2ccdf9bbb251"
+    },
+    {
+      "path": "skills/blender-workflow/scripts/create_clean_work.py",
+      "sha256": "dc59ee1ac12b22793b9047fd3112d1427051bcbe5e5d0a3a5609b536510a3a1a"
+    },
+    {
+      "path": "skills/blender-workflow/scripts/prepare-connector.mjs",
+      "sha256": "d7d870d26ebe528c60669ffbbc37bfb6b432bb20250e0a3ed76cee2f0686890d"
+    },
+    {
+      "path": "skills/blender-workflow/scripts/windows-dependencies.mjs",
+      "sha256": "a3524511cf75367bb1513e78dac1a08c0dd93ce4dce5a4e1022720b1e320b313"
+    },
+    {
+      "path": "skills/blender-workflow/scripts/windows-dependencies.py",
+      "sha256": "a5f9c5468d5a628c4eb220b9981d1ac7632f4e8cd32f59bd7fedd3fa0365ccf3"
+    },
+    {
+      "path": "skills/blender-workflow/SKILL.md",
+      "sha256": "34e7b5c25a792f2d6e7f0a4489e32b99478d56d367fe0a46f2a70d85e0dab5d0"
+    },
+    {
+      "path": "skills/blender-workflow/tests/preparation-recovery.test.mjs",
+      "sha256": "15118e74299bb701a701b6629a0b8c3309f04ba1c0d0cfdd34538630028a290d"
+    },
+    {
+      "path": "skills/blender-workflow/tests/prepare-connector.test.mjs",
+      "sha256": "a33cd63fd31ebff62bfbb311e6cdd566d0318beb7b190ca980442e497593b993"
+    },
+    {
+      "path": "skills/blender-workflow/tests/service-startup.test.mjs",
+      "sha256": "6a42fbf18f46b32d91acae11cef504536099aec195802989dbc4c1f6b84d556b"
+    },
+    {
+      "path": "skills/blender-workflow/tests/test_console_windows.py",
+      "sha256": "0e221789fd44ec6b417822b3774398999a34a735cf9a9a97e16a6545fe0fb74e"
+    },
+    {
+      "path": "skills/blender-workflow/tests/test_service_bootstrap.py",
+      "sha256": "3c5d568a66164d35c5ae2fe41c13a6db2b09e236d00a286f7791a8fdcfa2faaf"
+    },
+    {
+      "path": "skills/blender-workflow/tests/test_windows_dependencies.py",
+      "sha256": "331e459d53162217ffbc7c73e673fe52fc24989422d59af4bf76879b7103bef9"
+    },
+    {
+      "path": "skills/blender-workflow/tests/VALIDATION.md",
+      "sha256": "a122ea134f9a9646d77097d3d826e1b4fa513d3408dda0815ef8e263e206485e"
+    },
+    {
+      "path": "skills/blender-workflow/tests/windows-host.test.mjs",
+      "sha256": "d048843a9781d9019420b6ca7be42f8fdb50e4e5460f226a68f369598c885cc7"
+    },
+    {
+      "path": "skills/blender-workflow/tests/windows-recovery.test.mjs",
+      "sha256": "02f2ada01b4b10fee31507b746512c595b372245d204861db99765ba0c89627b"
+    },
+    {
+      "path": "skills/blender-workflow/tests/windows-runtime.test.mjs",
+      "sha256": "2425b477a8c9ec7a7e95ba6c42f96fe613e3c296971b3c0a5eddef73a6d18885"
+    },
+    {
+      "path": "skills/deepwhite-blender-previs/meta.yaml",
+      "sha256": "17cf275a5089d93bcde0dd769ec62bb35c180eb1e15c1b4f1c97b5a9af435c7d"
+    },
+    {
+      "path": "skills/deepwhite-blender-previs/references/previs-reference-video-prompts.md",
+      "sha256": "ecf41524ee957a95e9decdd52affadd44e75c0f1121e49370a04c73d12c79d27"
+    },
+    {
+      "path": "skills/deepwhite-blender-previs/SKILL.md",
+      "sha256": "a481045ac9ea78429b7375be487d36d6d354cffb7da6485b5ce2579026bfc33a"
+    },
+    {
+      "path": "skills/interior-modeling-render/meta.yaml",
+      "sha256": "d2b00d9d6ca21d3f17d3ce85eb17fe99672beffefdc68467e693d299735996c2"
+    },
+    {
+      "path": "skills/interior-modeling-render/references/step5-photoreal-addendum.cn.md",
+      "sha256": "5dc92b112d47e403978463983cff53a6f237fa1c9fb28bb38c9db9bd956178cb"
+    },
+    {
+      "path": "skills/interior-modeling-render/references/step5-photoreal-addendum.md",
+      "sha256": "7864b3d167bca96e552ae1ad650db76ba067a6d83ae2f0224907c7e73dab3910"
+    },
+    {
+      "path": "skills/interior-modeling-render/SKILL.md",
+      "sha256": "ca615ed9a8d91bb8afa971a17431d3d946502ca746ba9f857bf8a00e4c06f08f"
+    },
+    {
+      "path": "SOUL.md",
+      "sha256": "ba0c0ce6fe317777aa6020611be7f3b9f55521e31a570543ec84bb8dac717d98",
+      "upstreamSha256": "c6ec5fc5887b9715b30c0d54e3d00f5f1c3e5e8e6b44b4589c2b86a41ace1a65"
+    }
+  ],
+  "oxlycAdaptation": "Persona workflows moved to the existing skill entry and references/oxlyc-host.md; upstream workflow retained."
+}

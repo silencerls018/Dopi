@@ -1,0 +1,55 @@
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { ModelEnabledQueue } from './modelEnabledQueue'
+import { modelEnabledKey, type ModelEnabledChange } from '../../../electron/catalog/modelEnabledChanges'
+
+const change = (modelKey: string, enabled: boolean): ModelEnabledChange => ({ vendorKey: 'fixture', modelKey, enabled })
+function deferred<T>() { let resolve!: (value: T) => void, reject!: (error: Error) => void; const promise = new Promise<T>((a, b) => { resolve = a; reject = b }); return { promise, resolve, reject } }
+afterEach(() => vi.useRealTimers())
+describe('model selection write queue', () => {
+  it('coalesces clicks and category selection into one write with the latest value per model', async () => {
+    vi.useFakeTimers()
+    const save = vi.fn(async (changes: ModelEnabledChange[]) => changes), changed = vi.fn(), saved = vi.fn(), failed = vi.fn()
+    const queue = new ModelEnabledQueue({ save, changed, saved, failed })
+    queue.enqueue([change('a', true)])
+    queue.enqueue([change('a', false), change('b', true)])
+    expect(save).not.toHaveBeenCalled()
+    expect(changed.mock.lastCall![0].get(modelEnabledKey(change('a', false))).enabled).toBe(false)
+    await vi.advanceTimersByTimeAsync(120)
+    expect(save).toHaveBeenCalledExactlyOnceWith([change('a', false), change('b', true)])
+    expect(changed.mock.lastCall![0].size).toBe(0)
+    expect(failed).not.toHaveBeenCalled()
+  })
+  it('serializes pending writes and keeps a newer selection visible when an old reply arrives', async () => {
+    vi.useFakeTimers()
+    const first = deferred<ModelEnabledChange[]>(), second = deferred<ModelEnabledChange[]>(), changed = vi.fn(), saved = vi.fn()
+    const save = vi.fn().mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise)
+    const queue = new ModelEnabledQueue({ save, changed, saved, failed: vi.fn() })
+    queue.enqueue([change('a', true)])
+    const flushing = queue.flush()
+    queue.enqueue([change('a', false)])
+    expect(save).toHaveBeenCalledTimes(1)
+    first.resolve([change('a', true)])
+    await vi.advanceTimersByTimeAsync(0)
+    expect(changed.mock.lastCall![0].get(modelEnabledKey(change('a', false))).enabled).toBe(false)
+    expect(save).toHaveBeenCalledTimes(2)
+    second.resolve([change('a', false)])
+    await flushing
+    expect(saved.mock.calls.map(call => call[0])).toEqual([[change('a', true)], [change('a', false)]])
+    expect(changed.mock.lastCall![0].size).toBe(0)
+  })
+  it('rolls back only the failed revision, then flushes newer choices even after the panel closes', async () => {
+    vi.useFakeTimers()
+    const first = deferred<ModelEnabledChange[]>(), changed = vi.fn(), failed = vi.fn()
+    const save = vi.fn().mockReturnValueOnce(first.promise).mockImplementation(async changes => changes)
+    const queue = new ModelEnabledQueue({ save, changed, saved: vi.fn(), failed })
+    queue.enqueue([change('a', true)])
+    const flushing = queue.flush()
+    queue.enqueue([change('a', false), change('b', true)])
+    const closeFlush = queue.flush()
+    first.reject(new Error('disk read-only'))
+    await Promise.all([flushing, closeFlush])
+    expect(failed).toHaveBeenCalledTimes(1)
+    expect(save).toHaveBeenLastCalledWith([change('a', false), change('b', true)])
+    expect(changed.mock.lastCall![0].size).toBe(0)
+  })
+})

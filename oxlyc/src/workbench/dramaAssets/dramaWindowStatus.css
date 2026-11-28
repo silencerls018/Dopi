@@ -1,0 +1,24 @@
+.drama-window-status {
+  position: fixed;
+  inset: 0;
+  z-index: 9100;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 12px;
+  padding: 24px;
+  background: var(--oxlyc-paper, #17191b);
+  color: var(--oxlyc-ink, #ececea);
+  font-size: 14px;
+  text-align: center;
+}
+.drama-window-status span { max-width: 30em; overflow-wrap: anywhere; }
+.drama-window-status > div { display: flex; gap: 8px; }
+.drama-window-status button {
+  border: 1px solid var(--oxlyc-line, #666);
+  border-radius: 6px;
+  padding: 5px 12px;
+  background: var(--oxlyc-paper);
+  color: inherit;
+  cursor: pointer;
+}

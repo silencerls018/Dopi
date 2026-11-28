@@ -1,0 +1,161 @@
+// Production app, real preload/IPC, bundled FFmpeg and isolated project data. No model calls.
+import assert from 'node:assert/strict'
+import { _electron as electron } from 'playwright'
+import { createRequire } from 'node:module'
+import { spawnSync } from 'node:child_process'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+const require = createRequire(import.meta.url), root = process.cwd()
+const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'oxlyc-split-desktop-'))
+const output = path.join(root, '.artifacts/video-audio-split-desktop')
+fs.mkdirSync(output, { recursive: true })
+const entry = path.join(temp, 'main.cjs'), userData = path.join(temp, 'user-data')
+fs.writeFileSync(entry, [
+  "const {app,BrowserWindow,ipcMain}=require('electron');",
+  `app.setAppPath(${JSON.stringify(root)});`,
+  "BrowserWindow.prototype.show=function(){};app.on('browser-window-created',(_event,win)=>win.hide());",
+  "app.commandLine.appendSwitch('disable-background-timer-throttling');app.commandLine.appendSwitch('disable-renderer-backgrounding');",
+  `const runner=require(${JSON.stringify(path.join(root, 'dist-electron/video/runFfmpegProcess.js'))});`,
+  'const realRun=runner.runFfmpegProcess;global.splitGate=null;global.releaseSplit=null;',
+  'runner.runFfmpegProcess=async(...args)=>{if(global.splitGate)await global.splitGate;return realRun(...args)};',
+  'const handle=ipcMain.handle.bind(ipcMain);ipcMain.handle=(channel,listener)=>handle(channel,async(...args)=>{',
+  "if(channel==='oxlyc:tasks:run')throw new Error('Model calls forbidden during local separation acceptance');",
+  "if(channel==='oxlyc:dreamina:status'||channel==='oxlyc:libtv:status')return{installed:false,loggedIn:false};",
+  "if(channel==='oxlyc:bots:desktop'&&args[1]?.kind!=='work-state'){const q=args[1];if(q.kind==='prepare')return{profile:'oxlyc',storage:{'group-chats':{}}};if(q.method==='profiles.list')return{profiles:[],bot_mode_protocol:true};if(q.method==='profiles.sessions'||q.method==='session.list')return{sessions:[]};return{};}",
+  `return listener(...args);});require(${JSON.stringify(path.join(root, 'dist-electron/main.js'))});`,
+].join('\n'))
+const env = { ...process.env, OXLYC_E2E: '1', OXLYC_E2E_ALLOW_MULTI_INSTANCE: '1', OXLYC_DISABLE_CAPABILITY_CORE: '1',
+  OXLYC_ELECTRON_USER_DATA_DIR: userData, OXLYC_SETTINGS_DIR: userData, OXLYC_PROJECTS_DIR: path.join(temp, 'projects'),
+  HERMES_HOME: path.join(temp, 'hermes'), OXLYC_HERMES_PYTHON: path.join(temp, 'no-python.exe'), OXLYC_DESKTOP_REMOTE_DEBUGGING_PORT: '0' }
+delete env.ELECTRON_RUN_AS_NODE; delete env.VITE_DEV_SERVER_URL; delete env.OXLYC_DESKTOP_DEV
+let app = await electron.launch({ executablePath: require('electron'), args: [entry], cwd: root, env })
+let page, projectRoot
+const errors = [], checks = []
+const saved = () => JSON.parse(fs.readFileSync(path.join(projectRoot, '.oxlyc/project.json'), 'utf8'))
+async function waitSaved(count) {
+  for (let i = 0; i < 120; i++) { if (saved().payload.generationCanvas.nodes.length === count) return saved(); await new Promise(resolve => setTimeout(resolve, 100)) }
+  throw new Error(`Expected ${count} persisted nodes, got ${saved().payload.generationCanvas.nodes.length}`)
+}
+async function openProject(id) {
+  await page.evaluate(id => { location.hash = `/studio?projectId=${id}` }, id)
+  await page.reload()
+  await page.locator('.generation-canvas-v2__stage').waitFor()
+  await page.locator('.canvas-loading-boundary[aria-busy="false"]').waitFor()
+}
+async function select(id) {
+  // Use the app's normal node-focus command so tall layouts do not put the toolbar under the app header.
+  await page.evaluate(id => window.dispatchEvent(new CustomEvent('oxlyc-focus-generation-node', { detail: { nodeId: id } })), id)
+  await page.waitForTimeout(300)
+  await page.getByRole('button', { name: '分离音视频', exact: true }).waitFor()
+}
+try {
+  page = await app.firstWindow(); page.setDefaultTimeout(20000)
+  page.on('pageerror', error => errors.push(error.message))
+  await page.waitForLoadState('domcontentloaded')
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1500, 1100))
+  projectRoot = await page.evaluate(async () => {
+    localStorage.setItem('oxlyc:locale:v1', 'zh-CN'); localStorage.setItem('oxlyc-color-scheme', 'dark')
+    for (const key of ['oxlyc:splash:v1', 'oxlyc:journey-tour:v1', 'oxlyc:canvas-gesture-hint:v1']) localStorage.setItem(key, 'seen')
+    const nodes = ['normal', 'silent', 'multi'].map((id, index) => ({ id, kind: 'video', categoryId: 'shots', title: { normal: '原始视频', silent: '无音轨样片', multi: '多音轨样片' }[id],
+      position: { x: 100 + index * 500, y: 250 }, size: { width: 340, height: 192 }, prompt: 'Original prompt', status: 'success',
+      meta: { ratio: '16:9' }, result: { id: `${id}-result`, type: 'video', createdAt: 100, url: `oxlyc-local://asset/split-test/assets/${id}.mp4` } }))
+    const record = await window.oxlycDesktop.projects.create({ id: 'split-test', name: '音视频分离隔离验收', version: 2,
+      payload: { generationCanvas: { nodes, edges: [], groups: [], selectedNodeIds: [] } } })
+    await window.oxlycDesktop.projects.create({ id: 'split-other', name: '其他项目', version: 2,
+      payload: { generationCanvas: { nodes: [], edges: [], groups: [], selectedNodeIds: [] } } })
+    return record.lastKnownRootPath
+  })
+  fs.mkdirSync(path.join(projectRoot, 'assets'), { recursive: true })
+  const ffmpeg = require('@ffmpeg-installer/ffmpeg').path
+  const run = args => { const result = spawnSync(ffmpeg, ['-v', 'error', '-y', ...args], { windowsHide: true }); assert.equal(result.status, 0, result.stderr.toString()) }
+  const image = ['-f', 'lavfi', '-i', 'testsrc=size=320x180:rate=25'], sound = ['-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=48000']
+  run([...image, ...sound, '-t', '2', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', path.join(projectRoot, 'assets/normal.mp4')])
+  run(['-i', path.join(projectRoot, 'assets/normal.mp4'), '-map', '0:v', '-c', 'copy', path.join(projectRoot, 'assets/silent.mp4')])
+  run([...image, ...sound, '-f', 'lavfi', '-i', 'sine=frequency=880:sample_rate=48000', '-map', '0:v', '-map', '1:a', '-map', '2:a', '-t', '2',
+    '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-metadata:s:a:0', 'language=eng', '-metadata:s:a:1', 'language=zho', path.join(projectRoot, 'assets/multi.mp4')])
+  await openProject('split-test')
+  await select('normal')
+  await page.screenshot({ path: path.join(output, 'toolbar.png') })
+  await page.getByRole('button', { name: '分离音视频', exact: true }).click()
+  const initial = await waitSaved(5)
+  const pair = initial.payload.generationCanvas.nodes.filter(node => node.meta?.splitJobId)
+  assert.equal(pair.length, 2)
+  assert.deepEqual(pair.map(node => node.kind).sort(), ['audio', 'video'])
+  assert.equal(initial.payload.generationCanvas.nodes.find(node => node.id === 'normal').result.url, 'oxlyc-local://asset/split-test/assets/normal.mp4')
+  checks.push('real FFmpeg creates paired nodes and preserves original')
+  await page.keyboard.press('Control+z')
+  await waitSaved(3)
+  await page.keyboard.press('Control+Shift+z')
+  await waitSaved(5)
+  checks.push('single undo and redo affect both results')
+  await page.getByRole('button', { name: '适应视图', exact: true }).click()
+  await page.waitForTimeout(300)
+  const boxes = await page.locator('.generation-canvas-v2-node').evaluateAll(nodes => nodes.map(node => {
+    const rect = node.getBoundingClientRect(); return { id: node.getAttribute('data-node-id'), x: rect.x, y: rect.y, width: rect.width, height: rect.height }
+  }))
+  for (const box of boxes.filter(box => pair.some(node => node.id === box.id))) {
+    for (const other of boxes.filter(other => other.id !== box.id)) {
+      assert.ok(box.x + box.width <= other.x + 1 || other.x + other.width <= box.x + 1 || box.y + box.height <= other.y + 1 || other.y + other.height <= box.y + 1, 'new media must not overlap other nodes')
+    }
+  }
+  checks.push('paired nodes avoid existing media in a crowded viewport')
+  const audioId = pair.find(node => node.kind === 'audio').id
+  await page.locator(`[data-node-id="${audioId}"] .audio-waveform-toggle`).click()
+  await page.waitForFunction(id => document.querySelector(`[data-node-id="${id}"] audio`)?.currentTime > 0.05, audioId)
+  const audioError = await page.locator(`[data-node-id="${audioId}"] audio`).evaluate(audio => audio.error?.message || '')
+  assert.equal(audioError, '')
+  const videoId = pair.find(node => node.kind === 'video').id
+  const playback = await page.locator(`[data-node-id="${videoId}"] video`).evaluate(async video => { await video.play(); return { duration: video.duration, error: video.error?.message || '' } })
+  assert.equal(playback.error, '')
+  checks.push('independent audio and silent video play in Electron')
+  await page.screenshot({ path: path.join(output, 'paired-nodes.png') })
+  await page.reload()
+  await page.locator('.canvas-loading-boundary[aria-busy="false"]').waitFor()
+  await waitSaved(5)
+  checks.push('results survive renderer reload without duplicates')
+  await select('silent')
+  await page.getByRole('button', { name: '分离音视频', exact: true }).click()
+  await page.getByText('该视频没有音频。', { exact: true }).waitFor()
+  assert.equal(saved().payload.generationCanvas.nodes.length, 5)
+  checks.push('no-audio message and no empty nodes')
+  await select('multi')
+  await page.getByRole('button', { name: '分离音视频', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: '选择音轨', exact: true })
+  await dialog.waitFor()
+  await page.screenshot({ path: path.join(output, 'audio-track-picker.png') })
+  await dialog.getByRole('button', { name: /音轨 2/ }).waitFor()
+  await dialog.getByRole('button', { name: '取消分离', exact: true }).click()
+  await dialog.waitFor({ state: 'hidden' })
+  assert.equal(saved().payload.generationCanvas.nodes.length, 5)
+  checks.push('multi-track picker and cancellation')
+  await page.getByRole('button', { name: '分离音视频', exact: true }).click()
+  await dialog.waitFor()
+  await app.evaluate(() => { global.splitGate = new Promise(resolve => { global.releaseSplit = resolve }) })
+  await dialog.getByRole('button', { name: /音轨 2/ }).click()
+  await openProject('split-other')
+  await app.evaluate(() => { global.releaseSplit(); global.splitGate = null })
+  await page.waitForTimeout(1500)
+  assert.equal(await page.locator('.generation-canvas-v2-node').count(), 0)
+  await openProject('split-test')
+  await waitSaved(7)
+  checks.push('pending results return only to the originating project after switching')
+  await app.close()
+  app = await electron.launch({ executablePath: require('electron'), args: [entry], cwd: root, env })
+  page = await app.firstWindow(); page.setDefaultTimeout(20000)
+  page.on('pageerror', error => errors.push(error.message))
+  await page.waitForLoadState('domcontentloaded')
+  await openProject('split-test')
+  await waitSaved(7)
+  await page.waitForTimeout(1500)
+  assert.equal(saved().payload.generationCanvas.nodes.length, 7)
+  checks.push('full Electron restart restores paired files and nodes without replaying acknowledged jobs')
+  assert.deepEqual(errors, [])
+  fs.writeFileSync(path.join(output, 'result.json'), JSON.stringify({ passed: true, productionElectron: true, realFfmpeg: true, checks, rendererErrors: errors, modelCalls: 0, temp }, null, 2))
+  console.log(JSON.stringify({ passed: true, output, checks, modelCalls: 0 }))
+} catch (error) {
+  await page?.screenshot({ path: path.join(output, 'failure.png') }).catch(() => {})
+  if (page) console.error((await page.locator('body').innerText()).slice(-2600))
+  console.error('Renderer errors', errors, 'Temp', temp)
+  throw error
+} finally { await app.close() }

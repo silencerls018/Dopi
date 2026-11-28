@@ -1,0 +1,39 @@
+.drama-writing-preview {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  padding: 12px;
+  border: 1px solid var(--oxlyc-line);
+  border-radius: 8px;
+}
+.inspector-gallery > .drama-writing-preview { margin-top: 12px; }
+.drama-writing-preview small { color: var(--oxlyc-ink-60); }
+.drama-writing-origin { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 12px; }
+.drama-writing-origin:empty { display: none; }
+.drama-workspace .drama-writing-origin button { padding: 2px 8px; font-size: 12px; }
+.drama-writing-asset-name { overflow-wrap: anywhere; }
+.drama-writing-preview select { width: 100%; min-width: 0; }
+.drama-writing-field { min-width: 0; }
+.drama-writing-field-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 8px;
+  margin-bottom: 4px;
+}
+.drama-writing-field-heading label { font-weight: 600; }
+.drama-workspace .drama-writing-field-heading button {
+  margin-inline-start: auto;
+  padding: 2px 8px;
+  font-size: 12px;
+}
+.drama-workspace .drama-writing-field textarea {
+  display: block;
+  width: 100%;
+  min-height: 3.25em;
+  max-height: min(32vh, 18em);
+  field-sizing: content;
+  resize: vertical;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}

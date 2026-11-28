@@ -1,0 +1,109 @@
+.drama-workspace .drama-sheet.drama-candidate-review {
+  container: drama-review / inline-size;
+  width: min(1200px, 100%);
+  height: min(820px, 100%);
+  max-height: 100%;
+  min-height: 0;
+  padding: 0;
+  gap: 0;
+  overflow: hidden;
+  border-radius: 12px;
+}
+.drama-candidate-review > header,
+.drama-candidate-review > footer {
+  flex: none;
+  padding: 12px 18px;
+}
+.drama-candidate-review > header { border-bottom: 1px solid var(--oxlyc-line); }
+.drama-review-body {
+  flex: 1;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  min-height: 0;
+}
+.drama-review-body[data-multiple='true'] { grid-template-columns: clamp(175px, 24%, 265px) minmax(0, 1fr); }
+.drama-review-queue, .drama-review-gallery {
+  min-height: 0;
+  min-width: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+}
+.drama-review-queue {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 14px 10px;
+  border-right: 1px solid var(--oxlyc-line);
+  background: var(--oxlyc-bg);
+}
+.drama-review-queue h3 { padding: 0 8px 5px; }
+.drama-review-queue h3 small { font-variant-numeric: tabular-nums; }
+.drama-workspace .drama-review-queue button {
+  display: grid;
+  gap: 3px;
+  padding: 8px 10px;
+  border-color: transparent;
+  background: transparent;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+.drama-review-queue small { font-size: 12px; }
+.drama-workspace .drama-review-queue button[aria-pressed='true'] {
+  background: var(--oxlyc-paper);
+  border-color: var(--oxlyc-accent);
+}
+.drama-candidate-review .drama-review-body .drama-review-switch { display: none; }
+.drama-review-gallery {
+  container: review-gallery / size;
+  padding: 14px 18px;
+}
+.drama-review-gallery > header {
+  display: flex;
+  justify-content: start;
+  align-items: baseline;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.drama-review-gallery h3 { overflow-wrap: anywhere; }
+.drama-review-empty { align-self: center; text-align: center; }
+.drama-candidate-review > footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  border-top: 1px solid var(--oxlyc-line);
+}
+.drama-candidate-review > footer > span {
+  margin-right: auto;
+  font-size: 13px;
+  color: var(--oxlyc-ink-60);
+}
+.drama-candidate-review .drama-review-error { padding: 8px 18px; color: var(--oxlyc-danger); }
+@container review-gallery (min-width: 540px) {
+  .drama-review-gallery .drama-candidates:not(:has(> :nth-child(3))) .drama-preview-picture img {
+    aspect-ratio: auto;
+    height: clamp(175px, calc(100cqh - 155px), 520px);
+    max-height: none;
+  }
+}
+@container drama-review (max-width: 700px) {
+  .drama-review-body[data-multiple='true'] {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+  .drama-review-queue { display: none; }
+  .drama-candidate-review .drama-review-body .drama-review-switch {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 7px 12px;
+    background: var(--oxlyc-bg);
+    font-size: 13px;
+  }
+  .drama-review-switch select { flex: 1; min-width: 0; }
+  .drama-review-gallery { padding: 10px 12px; }
+  .drama-candidate-review > header, .drama-candidate-review > footer { padding: 8px 12px; }
+}

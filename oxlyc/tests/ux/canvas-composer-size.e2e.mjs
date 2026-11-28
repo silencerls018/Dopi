@@ -1,0 +1,48 @@
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import path from 'node:path'
+import { withProductionFixture } from './productionFixture.mjs'
+
+await withProductionFixture('tests/ux/canvas-native-assistant.fixture.tsx', 'canvas-composer-size', async (page, { base, output }) => {
+  await page.goto(`${base}?theme=dark`)
+  const input = page.getByRole('textbox', { name: '画布助手输入' })
+  await input.waitFor()
+  const measure = () => input.evaluate(el => ({ width: el.clientWidth, height: el.getBoundingClientRect().height,
+    scrollHeight: el.scrollHeight, conversation: document.querySelector('.canvas-assistant__conversation').getBoundingClientRect().height }))
+  const evidence = []
+  for (const mode of ['Hermes', 'native']) {
+    if (mode === 'native') await page.getByRole('button', { name: '选择本机智能体', exact: true }).click()
+    for (const width of [340, 480, 280]) {
+      await page.evaluate(width => nativeCanvasFixture.resize(width), width)
+      await page.waitForTimeout(600) // The production sidebar uses a width spring.
+      const empty = await measure()
+      await input.fill('弟弟')
+      const typed = await measure()
+      evidence.push({ mode, width, empty, typed })
+      assert(Math.abs(empty.height - typed.height) <= 1, `${mode} ${width}: first input changed height ${empty.height} -> ${typed.height}`)
+      assert(Math.abs(empty.conversation - typed.conversation) <= 1, 'a single line must not move the conversation')
+      await input.fill(Array.from({ length: 24 }, (_, i) => `第 ${i + 1} 行内容`).join('\n'))
+      const long = await measure()
+      assert(long.height > typed.height && long.height <= 160, 'multiline input must grow only to the cap')
+      assert(long.scrollHeight > long.height, 'long input must scroll within its cap')
+      await input.fill('')
+      assert(Math.abs((await measure()).height - empty.height) <= 1, 'clearing text restores the empty height')
+    }
+    // Reproduce the collapsed-to-expanded spring: the textarea mounts at a narrow width.
+    await page.getByRole('button', { name: '收起助手', exact: true }).click()
+    await page.waitForTimeout(700)
+    await page.getByRole('button', { name: /Dopi AI/ }).click()
+    await input.waitFor()
+    await page.waitForTimeout(700)
+    const reopened = await measure()
+    await page.screenshot({ path: path.join(output, `${mode}-empty.png`) })
+    await input.fill('弟弟')
+    const typed = await measure()
+    evidence.push({ mode, reopened, typed })
+    await page.screenshot({ path: path.join(output, `${mode}-typed.png`) })
+    assert(Math.abs(reopened.height - typed.height) <= 1, `${mode}: reopening left a stale height ${reopened.height} -> ${typed.height}`)
+    await input.fill('')
+  }
+  fs.writeFileSync(path.join(output, 'measurements.json'), JSON.stringify(evidence, null, 2))
+  console.log('PASS composer sizing: empty/single-line stable, long text capped, width changes and reopening in both modes')
+})

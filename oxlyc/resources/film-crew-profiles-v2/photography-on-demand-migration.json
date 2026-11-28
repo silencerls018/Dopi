@@ -1,0 +1,42 @@
+[
+  {
+    "profile": "film-director",
+    "path": "skills/film-directing/SKILL.md",
+    "previousSha256": "e072bf42aad0b0cffafc1012db712338410c3686aa678f3dc3ea0d953f4570ea"
+  },
+  {
+    "profile": "film-director",
+    "path": "skills/film-directing/references/workflow-bot.md",
+    "previousSha256": "cbb1be1d7c85ed5768ad2e2a98ea8782d16e93b9641392ad6d33bdcc360742df"
+  },
+  {
+    "profile": "film-director",
+    "path": "skills/film-directing/references/workflow-native.md",
+    "previousSha256": "cbb1be1d7c85ed5768ad2e2a98ea8782d16e93b9641392ad6d33bdcc360742df"
+  },
+  {
+    "profile": "gaffer",
+    "path": "skills/acting-direction/SKILL.md",
+    "previousSha256": "e7bca4ef5838b5a48a1762ef97913f26259d112a72b52c1ad0ac53b964284c9e"
+  },
+  {
+    "profile": "production-designer",
+    "path": "skills/production-design/SKILL.md",
+    "previousSha256": "07576e85f9ae2067e08d5ab05efcdaa5f19778af18d7f0f4e9f0eab4f1686897"
+  },
+  {
+    "profile": "cinematographer",
+    "path": "skills/cinematography/SKILL.md",
+    "previousSha256": "83ce0329ab8f0b987aae03951f508f7685711985f33d06872d00e9600ffdbb83"
+  },
+  {
+    "profile": "cinematographer",
+    "path": "skills/cinematography/references/handoff-contract.md",
+    "previousSha256": "1d06067c4097b848ed261f57e9d93ac655ca42cc32d74661e8c13a5a5478cc99"
+  },
+  {
+    "profile": "cinematographer",
+    "path": "skills/cinematography/references/lighting-design.md",
+    "previousSha256": null
+  }
+]

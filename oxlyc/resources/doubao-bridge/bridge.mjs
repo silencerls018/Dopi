@@ -1,0 +1,200 @@
+import { createHash } from 'node:crypto';
+import { resolveApp, withApp } from './upstream/app.mjs';
+import { cdpStatus, findChatTarget, CdpClient } from './upstream/cdp.mjs';
+import { sendChatCompletion, switchConversationModel } from './upstream/protocol.mjs';
+import { inspectCompatibility } from './compatibility.mjs';
+import { accountModelsFromClient } from './models.mjs';
+import { waitTurn, stopTurn, readTurn } from './upstream/turns.mjs';
+import { hasNativeActions } from './native-actions.mjs';
+import { readCanvasDispatchReply } from './canvas-reconcile.mjs';
+
+const endpoint = 'http://127.0.0.1:9225';
+const fingerprint = value => createHash('sha256').update(String(value)).digest('hex');
+const connections = new Set();
+function context(options) {
+  return resolveApp('doubao', {DOUBAO_APP:options.executablePath, DOUBAO_DATA_DIR:options.dataDir, DOUBAO_CDP_ENDPOINT:endpoint});
+}
+async function connect() {
+  const status=await cdpStatus(endpoint,4000);
+  if(!status.available) throw new Error(status.identityMismatch ? '豆包调试端点身份不匹配，请检查 9225 端口。' : '豆包本机连接不可用。请从豆包菜单或托盘完整退出，再点“启动豆包连接”；只关闭窗口可能仍在后台运行。');
+  const target=await findChatTarget(endpoint,4000);
+  const url=new URL(target.webSocketDebuggerUrl);
+  if(url.protocol!=='ws:'||url.hostname!=='127.0.0.1'||url.port!=='9225') throw new Error('豆包调试端点身份不匹配。');
+  const client=new CdpClient(url.href);
+  const timer=setTimeout(()=>client.close(),5000);
+  try { await client.connect(); } finally { clearTimeout(timer); }
+  connections.add(client);
+  return client;
+}
+function close(client) { connections.delete(client); client.close(); }
+async function identity(client) {
+  const uid=await client.evaluate('localStorage.getItem("flow_tea_user_id")');
+  if(!uid||uid==='0') throw new Error('请先在豆包客户端登录，再刷新检测。');
+  return fingerprint(uid);
+}
+async function assertAccount(client, expected) {
+  if(!expected || await identity(client)!==expected) throw new Error('豆包登录账号已变化，请刷新检测后重试；未复用原会话。');
+}
+export async function connectionStatus(options) {
+  return withApp(context(options), () => cdpStatus(endpoint, 1500));
+}
+export async function probe(options) {
+  return withApp(context(options),async()=>{
+    const client=await connect();
+    const timer=setTimeout(()=>close(client),18000);
+    try {
+      const account=await identity(client);
+      const {version}=await inspectCompatibility(client);
+      const models=await accountModelsFromClient(client);
+      await assertAccount(client,account);
+      if(!models.length) throw new Error('豆包没有返回可用模型。');
+      return {account,version,models};
+    } finally {clearTimeout(timer);close(client);}
+  });
+}
+
+// No caller-supplied conversation ID, native project, workspace, or connector is accepted.
+// Each request gets a fresh cloud conversation. Only its own receipt can be cancelled.
+export async function run(options, signal, onReceipt=()=>{}) {
+  return runConversation(options, signal, onReceipt, null);
+}
+
+// Canvas owns the account/scope mapping. This separate entry never changes the
+// BOT provider's fresh-conversation contract and never selects a visible chat.
+export async function runCanvas(options, signal, onReceipt=()=>{}) {
+  const id=options.conversationId || null;
+  if(id && !/^\d{1,40}$/.test(id)) throw new Error('豆包画布会话标识无效。');
+  return runConversation(options, signal, onReceipt, id, true);
+}
+
+async function runConversation(options, signal, onReceipt, conversationId, trackSubmission=false) {
+  return withApp(context(options),async()=>{
+    signal.throwIfAborted();
+    let client=await connect();
+    let receipt={}, cancellation, completed=false, timedOut=false, hostCallbackFailed=false, unsafeReceipt=false;
+    const cancel=()=>{
+      if(completed||cancellation||!receipt.conversationId||!receipt.runId) return cancellation;
+      cancellation=(async()=>{
+        const control=await connect();
+        const timer=setTimeout(()=>close(control),15000);
+        try {
+          await assertAccount(control,options.account);
+          const stopped=await stopTurn(control,receipt.conversationId,{runId:receipt.runId,receipt,timeoutMs:10000});
+          if(!stopped.stopped) throw new Error('豆包未确认停止本次任务，请在豆包内检查该测试/生成会话。');
+        } finally {clearTimeout(timer);close(control);}
+      })();
+      // The caller still awaits and receives cancellation failure below.
+      cancellation.catch(()=>{});
+      return cancellation;
+    };
+    const aborted=()=>{void cancel();};
+    signal.addEventListener('abort',aborted,{once:true});
+    const timeoutMs=Math.min(300000,Math.max(1000,options.timeoutMs||120000));
+    const deadline=Date.now()+timeoutMs;
+    const timer=setTimeout(()=>{timedOut=true;void cancel();close(client);},timeoutMs);
+    const checkpoint=next=>{
+      // A rejected receipt must never become the target of stopTurn. Bind the
+      // conversation before merging or exposing it to host persistence; run IDs
+      // can legitimately change within this same conversation.
+      const boundConversationId=conversationId||receipt.conversationId;
+      if((boundConversationId&&next.conversationId!==undefined&&next.conversationId!==boundConversationId)
+        ||(next.conversationId&&(!/^\d{1,40}$/.test(next.conversationId)||typeof next.conversationId!=='string'))) {
+        unsafeReceipt=true;
+        throw new Error('豆包返回了不匹配的会话回执，已停止并保留原会话状态。');
+      }
+      receipt={...receipt,...Object.fromEntries(Object.entries(next).filter(([,value])=>value!==undefined))};
+      try { onReceipt({conversationId:receipt.conversationId,runId:receipt.runId,
+        ...(receipt.localMessageId ? {localMessageId:receipt.localMessageId} : {}),...(next.phase ? {phase:next.phase} : {})}); }
+      catch(error) { hostCallbackFailed=true; throw error; }
+      // An acknowledged canvas run belongs to the user until it finishes or they stop it.
+      if(trackSubmission&&receipt.conversationId&&receipt.runId) clearTimeout(timer);
+      if(signal.aborted||timedOut) void cancel();
+    };
+    const reconcile=async()=>{
+      if(!trackSubmission||hostCallbackFailed||unsafeReceipt||signal.aborted||timedOut||!receipt.conversationId||!receipt.localMessageId) return null;
+      let control;
+      try {
+        control=await connect();
+        const lookupDeadline=Date.now()+5000, lookupTimer=setTimeout(()=>close(control),5000);
+        try {
+          await assertAccount(control,options.account);
+          signal.throwIfAborted();
+          const found=await readCanvasDispatchReply(control,{...receipt,prompt:options.prompt,deadline:lookupDeadline});
+          await assertAccount(control,options.account);
+          if(found) checkpoint(found.receipt);
+          signal.throwIfAborted();
+          if(timedOut||Date.now()>=lookupDeadline||receipt.handoffs?.length) return null;
+          return found?.reply || null;
+        } finally {clearTimeout(lookupTimer);}
+      } catch {return null;}
+      finally {if(control) close(control);}
+    };
+    try {
+      await assertAccount(client,options.account);
+      signal.throwIfAborted();
+      await inspectCompatibility(client);
+      signal.throwIfAborted();
+      if(!options.model?.key||!Number.isFinite(options.model.ndt)) throw new Error('豆包模型参数不可用，请刷新模型列表。');
+      if(conversationId) await switchConversationModel(client,conversationId,options.model.key);
+      signal.throwIfAborted();
+      const sent=await sendChatCompletion(client,{conversationId,message:options.prompt,model:options.model,mode:'chat',
+        timeoutMs:Math.min(20000,timeoutMs),waitForReply:false,onReceipt:checkpoint,
+        ...(trackSubmission ? {onDispatch:dispatch=>{
+          signal.throwIfAborted();
+          if(timedOut) throw new Error('豆包提交前连接超时，未发送本条消息。');
+          checkpoint({phase:'submitting',conversationId:conversationId||undefined,localMessageId:dispatch?.localMessageId});
+        }} : {}),
+        taskContext:{runtime:'cloud',projectId:'',projectContext:{},previousProjectId:'',previousAgentParam:{},deviceId:'',deviceName:''}});
+      checkpoint(sent);
+      if(conversationId && sent.conversationId!==conversationId) throw new Error('豆包返回了其他会话，已停止；原有画布记录已保留。');
+      signal.throwIfAborted();
+      const responseDeadline=trackSubmission&&receipt.runId ? Infinity : deadline;
+      // A timed-out status read is inconclusive. Reconnect to observe the same
+      // accepted run; never resubmit the user's prompt or resume its stream twice.
+      let observeOnly=false;
+      const observe=async read=>{
+        for(;;) {
+          signal.throwIfAborted();
+          try { return await read(); }
+          catch(error) {
+            const cause=error.cause||error;
+            if(responseDeadline!==Infinity || !(cause.code==='timeout'||cause.name==='TimeoutError'||/^TimeoutError:/.test(cause.message))) throw error;
+            signal.throwIfAborted();
+            close(client); client=await connect();
+            await assertAccount(client,options.account);
+            observeOnly=true;
+          }
+        }
+      };
+      const result=await observe(()=>waitTurn(client,receipt.conversationId,{receipt,runId:receipt.runId,deadline:responseDeadline,signal,onReceipt:checkpoint,observeOnly}));
+      await assertAccount(client,options.account);
+      signal.throwIfAborted();
+      if(result.status!=='completed') throw new Error(`豆包任务状态为 ${result.status}，没有作为成功回复交给 BOT。`);
+      if(result.tasks?.total||receipt.handoffs?.length||result.artifacts?.length) throw new Error('豆包使用了自身的任务执行能力；未作为 BOT 工具结果接受。');
+      const snapshot=await observe(()=>readTurn(client,receipt.conversationId,{receipt,runId:receipt.runId,deadline:responseDeadline}));
+      await assertAccount(client,options.account);
+      signal.throwIfAborted();
+      if(hasNativeActions(snapshot)) throw new Error('豆包使用了自身的任务执行能力（内联工具）；未作为 BOT 工具结果接受。');
+      if(typeof result.reply?.text!=='string'||!result.reply.text.trim()) throw new Error('豆包未返回文本回复。');
+      completed=true;
+      return {text:result.reply.text,conversationId:result.conversationId,runId:result.runId};
+    } catch(caught) {
+      let error=caught;
+      // A host persistence/ownership callback may throw. Keep the receipt for
+      // cancellation even then, and do not skip the stop-confirmation path.
+      if(error.receipt) { try { checkpoint(error.receipt); } catch(callbackError) { error=callbackError; } }
+      const recovered=await reconcile();
+      if(recovered && !signal.aborted && !timedOut) {completed=true;return recovered;}
+      await cancel();
+      // Host may clear its pending marker only after the server confirms stop.
+      // Even if the original turn was stopped, an ownership mismatch is not a
+      // safe acknowledgement: retain the native host's pending marker.
+      if(cancellation&&!unsafeReceipt) error.doubaoStopped=true;
+      throw error;
+    } finally {
+      clearTimeout(timer);signal.removeEventListener('abort',aborted);
+      try {if(signal.aborted||timedOut) await cancel();} finally {close(client);}
+    }
+  });
+}
+export function closeConnections() { for(const client of connections) close(client); }

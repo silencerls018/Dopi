@@ -1,0 +1,33 @@
+export const zhLibtvSettings = {
+  connectedHint: '已连接 · 管理画布与创作服务', connectHint: '连接 LibTV，在画布中生成图片与视频。',
+  manage: '管理', connect: '连接', refresh: '刷新画布', loading: '正在读取…', connectionFailed: '连接状态读取失败，请重试。',
+  canvasTitle: '画布管理', canvasHint: '为当前 LibTV 账户选择生成内容的存放位置。',
+  current: '当前画布', noCanvas: '还没有选择画布', emptyHint: '选择已有画布，或新建一张属于你的画布。',
+  generationTarget: '后续图片与视频会生成到这里。', missing: '这张画布已不可访问，请重新选择。', unavailable: '不可用',
+  open: '打开当前画布', opened: '已在浏览器中打开当前画布。', rename: '修改画布名称',
+  choose: '切换画布', choosePlaceholder: '选择已有画布', switching: '正在切换画布…', selected: '当前画布已切换。',
+  newCanvas: '新建画布', newName: '新画布名称', namePlaceholder: '例如：短片 · 第一幕',
+  create: '创建并使用', created: '画布已创建，后续生成将使用这张画布。',
+  createHint: '新画布将出现在 LibTV 首页。', renameHint: '名称会同步更新到 LibTV。',
+  save: '保存名称', saving: '正在保存…', renamed: '画布名称已更新。', cancel: '取消',
+  restart: '请重启应用以加载画布管理功能。', cliRequired: '连接下方的画布生成服务，即可管理生成目标与打开画布。Agent 授权可独立使用。',
+  connections: '连接与模型', connectionsHint: '画布生成与 Agent 工具分别管理，可同时使用。',
+  apiCatalog: '模型 API 接入', apiHint: '按供应商管理模型、密钥与自定义接入。',
+}
+
+export const enLibtvSettings = {
+  connectedHint: 'Connected · Manage canvases and services', connectHint: 'Connect LibTV to generate images and videos on your canvas.',
+  manage: 'Manage', connect: 'Connect', refresh: 'Refresh canvases', loading: 'Loading…', connectionFailed: 'Could not check the connection. Please retry.',
+  canvasTitle: 'Canvases', canvasHint: 'Choose where generations from the current LibTV account are saved.',
+  current: 'CURRENT CANVAS', noCanvas: 'No canvas selected', emptyHint: 'Choose an existing canvas or create a new one.',
+  generationTarget: 'New images and videos will be generated here.', missing: 'This canvas is unavailable. Please choose another.', unavailable: 'Unavailable',
+  open: 'Open current canvas', opened: 'Opened the current canvas in your browser.', rename: 'Rename canvas',
+  choose: 'Switch canvas', choosePlaceholder: 'Choose an existing canvas', switching: 'Switching canvas…', selected: 'Current canvas updated.',
+  newCanvas: 'New canvas', newName: 'New canvas name', namePlaceholder: 'For example: Short film · Act one',
+  create: 'Create and use', created: 'Canvas created. New generations will use this canvas.',
+  createHint: 'The new canvas will appear on your LibTV home page.', renameHint: 'The name will also update in LibTV.',
+  save: 'Save name', saving: 'Saving…', renamed: 'Canvas renamed.', cancel: 'Cancel',
+  restart: 'Restart the app to load canvas management.', cliRequired: 'Connect the canvas generation service below to manage and open canvases. Agent authorization works independently.',
+  connections: 'Connections and models', connectionsHint: 'Manage canvas generation and Agent tools independently. Both can be used together.',
+  apiCatalog: 'Model API connections', apiHint: 'Manage models, API keys and custom connections by provider.',
+}

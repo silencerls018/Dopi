@@ -1,0 +1,1 @@
+export const accountButton = 'inline-flex min-h-8 items-center justify-center gap-1.5 rounded-oxlyc-sm border border-oxlyc-line bg-oxlyc-paper px-3 py-1.5 text-caption font-medium text-oxlyc-ink hover:bg-oxlyc-ink-05 focus-visible:outline focus-visible:outline-2 focus-visible:outline-oxlyc-accent disabled:cursor-not-allowed disabled:opacity-50'

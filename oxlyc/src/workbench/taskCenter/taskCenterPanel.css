@@ -1,0 +1,16 @@
+.task-center-panel { font-family: var(--oxlyc-font-sans); }
+.task-center-panel__header { position: relative; gap: 10px; padding: 14px 16px; border-bottom: 0; }
+.task-center-panel__header::after {
+  content: '';
+  position: absolute;
+  inset: auto 16px 0;
+  height: 1px;
+  background: radial-gradient(circle, var(--oxlyc-ink-20) 0.7px, transparent 1px) left center / 5px 1px repeat-x;
+}
+.task-center-panel__row { margin: 2px 8px; padding: 10px 8px; border-radius: var(--oxlyc-radius-sm); }
+.task-center-panel button:not(.oxlyc-feedback__close) { min-height: 28px; border-radius: var(--oxlyc-radius-sm); }
+.task-center-panel button:focus-visible,
+.task-center-panel__row:focus-visible { outline: 2px solid var(--oxlyc-accent); outline-offset: 2px; }
+@media (prefers-reduced-motion: reduce) {
+  .task-center-panel { animation: none !important; }
+}

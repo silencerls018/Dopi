@@ -1,0 +1,164 @@
+.asset-browser-category-nav {
+  min-width: 0;
+  border-bottom: 1px dashed var(--oxlyc-surface-border);
+  background: var(--oxlyc-bg);
+  padding-bottom: 8px;
+}
+
+.asset-browser-category-nav__scope {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  padding: 8px 12px 4px;
+}
+
+.asset-browser-category-nav__scope-control {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  color: var(--oxlyc-ink);
+}
+
+.asset-browser-category-nav__scope-control > .dot-matrix-icon {
+  position: absolute;
+  left: 8px;
+  pointer-events: none;
+}
+
+.asset-browser-category-nav__scope-control select {
+  height: 36px;
+  appearance: none;
+  border: 0;
+  border-radius: var(--oxlyc-radius-sm);
+  background: transparent;
+  padding: 0 26px 0 34px;
+  color: inherit;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.asset-browser-category-nav__scope-control option {
+  background: var(--oxlyc-paper);
+  color: var(--oxlyc-ink);
+}
+
+.asset-browser-category-nav__scope-chevron {
+  position: absolute;
+  right: 8px;
+  pointer-events: none;
+}
+
+.asset-browser-category-nav__context {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.asset-browser-category-nav__types,
+.asset-browser-category-nav__children {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  overflow-x: auto;
+  padding: 2px 12px;
+}
+
+.asset-browser-category-nav__type,
+.asset-browser-category-nav__child {
+  position: relative;
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  border: 0;
+  border-radius: var(--oxlyc-radius-sm);
+  background: transparent;
+  color: var(--oxlyc-ink-60);
+  cursor: pointer;
+  transition: color var(--oxlyc-transition-fast), background-color var(--oxlyc-transition-fast);
+}
+
+.asset-browser-category-nav__type {
+  height: 36px;
+  padding: 0 10px 4px;
+  font-weight: 500;
+}
+
+.asset-browser-category-nav__type[aria-pressed='true'],
+.asset-browser-category-nav__child[aria-pressed='true'] {
+  color: var(--oxlyc-accent);
+  background: var(--oxlyc-accent-soft);
+  font-weight: 600;
+}
+
+.asset-browser-category-nav__type-chevron {
+  opacity: 0.6;
+}
+
+.asset-browser-category-nav__type[aria-expanded='true'] .asset-browser-category-nav__type-chevron {
+  transform: rotate(180deg);
+}
+
+.asset-browser-category-nav__indicator {
+  position: absolute;
+  bottom: 3px;
+  display: flex;
+  gap: 3px;
+  opacity: 0;
+}
+
+.asset-browser-category-nav__indicator i,
+.asset-browser-category-nav__child-dot {
+  width: 3px;
+  height: 3px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.asset-browser-category-nav__type[aria-pressed='true'] .asset-browser-category-nav__indicator {
+  opacity: 1;
+}
+
+.asset-browser-category-nav__children {
+  padding: 6px 12px 0;
+}
+
+.asset-browser-category-nav__child {
+  height: 32px;
+  padding: 0 10px;
+}
+
+.asset-browser-category-nav__child-dot {
+  opacity: 0;
+}
+
+.asset-browser-category-nav__child[aria-pressed='true'] .asset-browser-category-nav__child-dot {
+  opacity: 1;
+}
+
+.asset-browser-category-nav__type:hover:not(:disabled),
+.asset-browser-category-nav__child:hover:not(:disabled),
+.asset-browser-category-nav__scope-control select:hover {
+  background: var(--oxlyc-ink-05);
+  color: var(--oxlyc-ink);
+}
+
+.asset-browser-category-nav :is(button, select):focus-visible {
+  outline: 2px solid var(--oxlyc-focus);
+  outline-offset: -2px;
+}
+
+.asset-browser-category-nav button:disabled {
+  cursor: not-allowed;
+  opacity: 0.3;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .asset-browser-category-nav button {
+    transition: none;
+  }
+}

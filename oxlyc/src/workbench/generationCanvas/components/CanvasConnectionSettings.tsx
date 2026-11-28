@@ -1,0 +1,41 @@
+import React from 'react'
+import { IconSettings, IconRefresh, IconX } from '@tabler/icons-react'
+import { WorkbenchIconButton } from '../../../design'
+import { AuthorSupport } from '../../../ui/support/AuthorSupport'
+import { NativeAccountNetworkSwitch } from '../../settings/NativeAccountNetworkSwitch'
+import type { NativeNetworkProvider } from '../../../../electron/ai/nativeAccountNetworkTypes'
+import type { NativeCanvasAgent } from '../agent/nativeCanvasClient'
+
+const NETWORK: Partial<Record<NativeCanvasAgent, NativeNetworkProvider>> = {
+  codex: 'codex', workbuddy: 'workbuddy', qoder: 'qoder', gemini: 'antigravity', doubaocli: 'doubaocli', trae: 'trae', minimax: 'minimax',
+}
+
+/** Connection actions live in the header, outside the message composer. */
+export function CanvasConnectionSettings({ agent, name, status, loading, refreshing, checkingClients, onRefresh }: {
+  agent: NativeCanvasAgent; name: string; status: string; loading: boolean; refreshing: boolean; checkingClients: boolean; onRefresh: () => void
+}): JSX.Element {
+  const [open, setOpen] = React.useState(false)
+  const ref = React.useRef<HTMLDivElement>(null)
+  const trigger = React.useRef<HTMLButtonElement>(null)
+  React.useEffect(() => { setOpen(false) }, [agent])
+  React.useEffect(() => {
+    if (!open) return
+    const dismiss = (event: PointerEvent) => { if (!ref.current?.contains(event.target as Node)) setOpen(false) }
+    window.addEventListener('pointerdown', dismiss)
+    return () => window.removeEventListener('pointerdown', dismiss)
+  }, [open])
+  const provider = NETWORK[agent]
+  return <div className="canvas-assistant__connection-settings" ref={ref}
+    onBlur={event => { if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget as Node)) setOpen(false) }} onKeyDown={event => {
+    if (event.key === 'Escape') { setOpen(false); trigger.current?.focus() }
+  }}>
+    <button ref={trigger} type="button" aria-label="智能体连接设置" title="连接设置" aria-expanded={open} aria-haspopup="dialog" onClick={() => setOpen(!open)}><IconSettings size={16} /></button>
+    {open ? <div className="canvas-assistant__connection-menu" role="dialog" aria-label="智能体连接设置">
+      <div className="canvas-assistant__skill-heading"><strong>{name} · 连接设置</strong><WorkbenchIconButton label="关闭连接设置" icon={<IconX size={14} />} onClick={() => setOpen(false)} /></div>
+      <div className="canvas-assistant__connection-status"><span role="status">{loading ? '正在检测…' : checkingClients ? '正在后台刷新…' : refreshing ? '正在更新模型列表…' : status}</span>
+        <WorkbenchIconButton label="刷新本机智能体" disabled={loading || refreshing || checkingClients} icon={<IconRefresh size={14} />} onClick={onRefresh} /></div>
+      {provider ? <NativeAccountNetworkSwitch key={agent} provider={provider} name={name} /> : null}
+      <AuthorSupport context="about" />
+    </div> : null}
+  </div>
+}
