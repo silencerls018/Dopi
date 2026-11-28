@@ -46,7 +46,7 @@ function Install-DopiLocalNode {
 }
 
 function Request-DopiDownload([string]$Message) {
-  Write-Host "[DOPI] $Message" -ForegroundColor Yellow
+  Write-Host "[Dopi] $Message" -ForegroundColor Yellow
   $answer = Read-Host '本地依赖不足。是否允许联网补齐？[y/N]'
   if ($answer -notmatch '^(y|yes)$') { throw '已停止；可将依赖包放入 dependencies 后重新启动，现有环境保留。' }
 }

@@ -1,5 +1,5 @@
-﻿# DOPI one-click launcher (Windows / PowerShell)
-# Double-click 启动-DOPI.cmd, or run this file.
+﻿# Dopi one-click launcher (Windows / PowerShell)
+# Double-click 启动-Dopi.cmd, or run this file.
 # Optional: --show-console   show Hermes console window
 # Personal overrides: .runtime\oxlyc-user-settings.ps1
 
@@ -9,7 +9,7 @@ $ErrorActionPreference = 'Stop'
 # app never changes a developer's checkout.
 if ($args -contains '--update') {
   $forwardArgs = @($args | Where-Object { $_ -ne '--update' })
-  & powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot '更新-DOPI.ps1') @forwardArgs
+  & powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot '更新-Dopi.ps1') @forwardArgs
   exit $LASTEXITCODE
 }
 
@@ -78,11 +78,11 @@ if ($args -contains '--diagnose') {
 }
 
 $normalizedAppRoot = [IO.Path]::GetFullPath($appRoot).TrimEnd('\') + '\'
-$runningApp = @(Get-Process -Name 'electron', 'oxlyc', 'DOPI' -ErrorAction SilentlyContinue | Where-Object {
+$runningApp = @(Get-Process -Name 'electron', 'oxlyc', 'Dopi' -ErrorAction SilentlyContinue | Where-Object {
   try { $_.Path -and $_.Path.StartsWith($normalizedAppRoot, [StringComparison]::OrdinalIgnoreCase) } catch { $false }
 })
 if ($runningApp.Count -gt 0) {
-  Write-Log 'DOPI is already running. Exit it normally before upgrading or starting the new runtime; active tasks were preserved.'
+  Write-Log 'Dopi is already running. Exit it normally before upgrading or starting the new runtime; active tasks were preserved.'
   exit 3
 }
 
@@ -109,6 +109,6 @@ if ($needBootstrap -or ($args -contains '--prepare-only') -or -not (Test-Path $r
   }
 }
 
-Write-Log "Dependencies ready. Starting DOPI..."
+Write-Log "Dependencies ready. Starting Dopi..."
 & powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File $runPs1 @args
 exit $LASTEXITCODE

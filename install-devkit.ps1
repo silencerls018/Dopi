@@ -18,7 +18,7 @@ function Get-DopiDevkitArchive {
     $candidate = Join-Path $folder $Release.file
     if ((Test-Path -LiteralPath $candidate -PathType Leaf) -and (Get-Item -LiteralPath $candidate).Length -eq $Release.size) {
       if ((Get-DopiFileSha256 $candidate) -ieq $Release.sha256) {
-        Write-Host ('[DOPI] Using verified local dependencies: ' + $candidate)
+        Write-Host ('[Dopi] Using verified local dependencies: ' + $candidate)
         return $candidate
       }
     }
@@ -44,7 +44,7 @@ function Get-DopiDevkitArchive {
       throw 'Dependency downloads require HTTPS.'
     }
     for ($attempt = 0; $attempt -lt 2; $attempt++) {
-      Write-Host ('[DOPI] Downloading dependencies automatically from ' + $url.Host + ' (' + $Release.size + ' bytes)...')
+      Write-Host ('[Dopi] Downloading dependencies automatically from ' + $url.Host + ' (' + $Release.size + ' bytes)...')
       try {
       $downloadUrl = $source.url
       $downloadHeaders = @{}
@@ -85,10 +85,10 @@ function Get-DopiDevkitArchive {
         Move-Item -LiteralPath $archive -Destination ($archive + '.invalid-' + [Guid]::NewGuid().ToString('N'))
       }
       Move-Item -LiteralPath $partial -Destination $archive
-      Write-Host '[DOPI] Dependency download and checksum verification completed.'
+      Write-Host '[Dopi] Dependency download and checksum verification completed.'
       return $archive
       } catch {
-        Write-Host ('[DOPI] ' + $_.Exception.Message)
+        Write-Host ('[Dopi] ' + $_.Exception.Message)
       }
     }
   }
@@ -121,7 +121,7 @@ function Initialize-DopiDevkit {
   if (-not $kitReady) {
     if ($Diagnose) { throw 'Offline devkit is not installed yet.' }
     $archive = Get-DopiDevkitArchive -Root $Root -Release $release
-    Write-Host '[DOPI] Verifying and unpacking local dependencies...'
+    Write-Host '[Dopi] Verifying and unpacking local dependencies...'
     if ((Get-DopiFileSha256 $archive) -ine $release.sha256) { throw 'Offline archive checksum mismatch; existing environment preserved.' }
     # Only our hash-pinned archive is extracted. ZIP contains regular files only.
     Add-Type -AssemblyName System.IO.Compression.FileSystem
@@ -155,7 +155,7 @@ function Initialize-DopiDevkit {
   & $env:OXLYC_NODE_EXE (Join-Path $Root 'oxlyc\scripts\development-dependencies.mjs') --compatible $Root
   if ($LASTEXITCODE -notin @(0, 1)) { throw 'Could not verify the development dependency manifest.' }
   $appModulesMatch = $LASTEXITCODE -eq 0
-  if (-not $appModulesMatch) { Write-Host '[DOPI] Reusing local runtime tools; additional branch dependencies will be installed automatically.' }
+  if (-not $appModulesMatch) { Write-Host '[Dopi] Reusing local runtime tools; additional branch dependencies will be installed automatically.' }
   $env:OXLYC_PYTHON = Join-Path $kit 'python\python.exe'
   $env:OXLYC_PNPM_CLI = Join-Path $kit 'pnpm\bin\pnpm.cjs'
   & $env:OXLYC_PYTHON -X utf8 -B (Join-Path $Root 'oxlyc\scripts\install-devkit-launchers.py') $kit

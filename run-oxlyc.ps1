@@ -10,7 +10,7 @@ $userSettings = Join-Path $runtimeRoot 'oxlyc-user-settings.ps1'
 
 function Write-LauncherError([string]$message) {
   Write-Host ''
-  Write-Host "[DOPI] $message" -ForegroundColor Red
+  Write-Host "[Dopi] $message" -ForegroundColor Red
 }
 
 function Get-RunningOxlycProcesses([string]$applicationRoot) {
@@ -18,9 +18,9 @@ function Get-RunningOxlycProcesses([string]$applicationRoot) {
   if ($env:OXLYC_E2E_ALLOW_MULTI_INSTANCE -eq '1' -and $env:OXLYC_ELECTRON_USER_DATA_DIR) { return @() }
   $normalizedRoot = [System.IO.Path]::GetFullPath($applicationRoot).TrimEnd('\') + '\'
   return @(
-    Get-Process -Name 'electron', 'oxlyc', 'DOPI' -ErrorAction SilentlyContinue |
+    Get-Process -Name 'electron', 'oxlyc', 'Dopi' -ErrorAction SilentlyContinue |
       Where-Object {
-        if ($_.ProcessName -in @('oxlyc', 'DOPI')) { return $true }
+        if ($_.ProcessName -in @('oxlyc', 'Dopi')) { return $true }
         try {
           return $_.Path -and $_.Path.StartsWith(
             $normalizedRoot,
@@ -70,8 +70,8 @@ try {
 }
 
 if ($args -contains '--diagnose') {
-  Write-Host "[DOPI] Node.js $($nodeRuntime.Version)：$nodeExecutable"
-  Write-Host "[DOPI] 构建状态：fresh=$($freshness.fresh)，reason=$($freshness.reason)"
+  Write-Host "[Dopi] Node.js $($nodeRuntime.Version)：$nodeExecutable"
+  Write-Host "[Dopi] 构建状态：fresh=$($freshness.fresh)，reason=$($freshness.reason)"
   exit 0
 }
 
@@ -79,10 +79,10 @@ $runningOxlyc = Get-RunningOxlycProcesses $appRoot
 if ($runningOxlyc.Count -gt 0) {
   $processSummary = ($runningOxlyc | ForEach-Object { "$($_.ProcessName) PID $($_.Id)" }) -join ', '
   Write-Host ''
-  Write-Host '[DOPI] 检测到本机已有 DOPI 实例正在运行。' -ForegroundColor Yellow
-  Write-Host "[DOPI] $processSummary"
-  Write-Host '[DOPI] 本次已中止，不会把焦点切回可能仍在使用旧构建的窗口。'
-  Write-Host '[DOPI] 请先完全退出已有 DOPI，再双击“启动-DOPI.cmd”；届时会先校验并构建最新版。'
+  Write-Host '[Dopi] 检测到本机已有 Dopi 实例正在运行。' -ForegroundColor Yellow
+  Write-Host "[Dopi] $processSummary"
+  Write-Host '[Dopi] 本次已中止，不会把焦点切回可能仍在使用旧构建的窗口。'
+  Write-Host '[Dopi] 请先完全退出已有 Dopi，再双击“启动-Dopi.cmd”；届时会先校验并构建最新版。'
   exit 3
 }
 
@@ -95,7 +95,7 @@ try {
   $runtimeSetup = Join-Path $appRoot 'scripts\hermes-runtime-setup.mjs'
   $runtimeJson = & $nodeExecutable $runtimeSetup --check
   if ($LASTEXITCODE -ne 0) {
-    Write-Host '[DOPI] 正在准备官方稳定版 Hermes / Python 3.14，旧运行环境会保留……'
+    Write-Host '[Dopi] 正在准备官方稳定版 Hermes / Python 3.14，旧运行环境会保留……'
     & $nodeExecutable (Join-Path $appRoot 'scripts\bootstrap.mjs') --hermes-only
     if ($LASTEXITCODE -ne 0) { throw 'Hermes runtime preparation failed; previous environment retained.' }
     $runtimeJson = & $nodeExecutable $runtimeSetup --check
@@ -112,15 +112,15 @@ $mustBuild = $previousBuildIncomplete -or (-not $freshness.fresh)
 
 if ($mustBuild) {
   if ($previousBuildIncomplete) {
-    Write-Host '[DOPI] 检测到上次构建未成功完成，本次将重新构建，绝不复用残缺产物。' -ForegroundColor Cyan
+    Write-Host '[Dopi] 检测到上次构建未成功完成，本次将重新构建，绝不复用残缺产物。' -ForegroundColor Cyan
   } elseif ($freshness.reason -eq 'input-newer') {
-    Write-Host "[DOPI] 检测到源码或构建配置比当前产物更新：$($freshness.newestInput.path)" -ForegroundColor Cyan
+    Write-Host "[Dopi] 检测到源码或构建配置比当前产物更新：$($freshness.newestInput.path)" -ForegroundColor Cyan
   } elseif ($freshness.reason -eq 'missing-input') {
-    Write-Host '[DOPI] 检测到构建所需的源码或配置缺失，将尝试重新构建并验证。' -ForegroundColor Cyan
+    Write-Host '[Dopi] 检测到构建所需的源码或配置缺失，将尝试重新构建并验证。' -ForegroundColor Cyan
   } else {
-    Write-Host '[DOPI] 检测到构建产物缺失或不完整。' -ForegroundColor Cyan
+    Write-Host '[Dopi] 检测到构建产物缺失或不完整。' -ForegroundColor Cyan
   }
-  Write-Host '[DOPI] 正在构建最新版，完成后才会启动应用……' -ForegroundColor Cyan
+  Write-Host '[Dopi] 正在构建最新版，完成后才会启动应用……' -ForegroundColor Cyan
 
   $pnpmCommand = Get-Command pnpm.cmd -ErrorAction SilentlyContinue
   if (-not $pnpmCommand) {
@@ -142,7 +142,7 @@ if ($mustBuild) {
       & $pnpmCommand.Source run build
       $buildExitCode = $LASTEXITCODE
     } else {
-      Write-Host '[DOPI] 未在 PATH 找到 pnpm，改用已安装的本地构建工具。' -ForegroundColor Yellow
+      Write-Host '[Dopi] 未在 PATH 找到 pnpm，改用已安装的本地构建工具。' -ForegroundColor Yellow
       $localBuildSteps = @(
         @{ Script = 'scripts\build-hermes-capabilities.mjs'; Args = @() },
         @{ Script = 'scripts\build-tailwind.mjs'; Args = @('--minify') },
@@ -152,7 +152,7 @@ if ($mustBuild) {
       $buildExitCode = 0
       foreach ($step in $localBuildSteps) {
         if (-not (Test-Path -LiteralPath $step.Script -PathType Leaf)) {
-          Write-Host "[DOPI] 缺少本地构建工具：$($step.Script)" -ForegroundColor Red
+          Write-Host "[Dopi] 缺少本地构建工具：$($step.Script)" -ForegroundColor Red
           $buildExitCode = 13
           break
         }
@@ -191,9 +191,9 @@ if ($mustBuild) {
     Write-LauncherError '构建已完成，但无法清除构建保护标记。为保证下次仍会复核，本次暂不启动。'
     exit 18
   }
-  Write-Host '[DOPI] 最新版构建完成并通过校验。' -ForegroundColor Green
+  Write-Host '[Dopi] 最新版构建完成并通过校验。' -ForegroundColor Green
 } else {
-  Write-Host '[DOPI] 构建产物已是最新版，正在快速启动……' -ForegroundColor Green
+  Write-Host '[Dopi] 构建产物已是最新版，正在快速启动……' -ForegroundColor Green
 }
 
 $env:OXLYC_HERMES_PYTHON = $hermesPython

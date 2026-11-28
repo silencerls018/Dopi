@@ -27,12 +27,12 @@ $remote = $remote.Trim()
 if (-not $branch -or -not $upstream -or -not $remote -or $remote -eq '.') {
   throw '当前分支没有可更新的远端跟踪分支，请先配置 upstream。'
 }
-Write-Host "[DOPI] 更新当前分支 $branch，跟踪 $upstream。"
+Write-Host "[Dopi] 更新当前分支 $branch，跟踪 $upstream。"
 Invoke-UpdateGit -GitArguments @('fetch', '--', $remote) | ForEach-Object { Write-Host $_ }
 Invoke-UpdateGit -GitArguments @('merge', '--ff-only', '--', $upstream) | ForEach-Object { Write-Host $_ }
-Write-Host '[DOPI] 拉取完成；启动脚本将检查 Hermes / Python 版本并校验构建产物。'
+Write-Host '[Dopi] 拉取完成；启动脚本将检查 Hermes / Python 版本并校验构建产物。'
 
-$launcher = Join-Path $bundleRoot '启动-DOPI.ps1'
+$launcher = Join-Path $bundleRoot '启动-Dopi.ps1'
 if (-not (Test-Path -LiteralPath $launcher -PathType Leaf)) { throw "启动脚本缺失：$launcher" }
 & powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File $launcher @args
 exit $LASTEXITCODE

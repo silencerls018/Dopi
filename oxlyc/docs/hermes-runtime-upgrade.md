@@ -28,11 +28,11 @@ Oxlyc 模型控件复用官方一分钟查询缓存，窗口聚焦与反复开�
 
 ## 首次部署和普通更新
 
-Windows 双击仓库根目录的 `启动-DOPI.cmd`；跨平台源码入口为 `cd oxlyc` 后运行 `pnpm start`。首次需要联网下载 Python、指定提交的官方源码和依赖，但不查询最新发行版。
+Windows 双击仓库根目录的 `启动-Dopi.cmd`；跨平台源码入口为 `cd oxlyc` 后运行 `pnpm start`。首次需要联网下载 Python、指定提交的官方源码和依赖，但不查询最新发行版。
 
 后端与界面使用同一提交，分别缓存到 `.runtime/hermes-agent-sources/<SHA>` 和 `.runtime/hermes-desktop-sources/<SHA>`，界面适配不会改写正在运行的 Agent 源码。0.23.1 使用独立的 `.runtime/hermes-venv-py314-3b4215785882`，保留原先的旧环境。
 
-本机选择保存在 `.runtime/hermes-deployment.json`。普通启动和 `启动-DOPI.cmd --update` 复用稳定基线或已安装的更新版本，不自动追新，不降级用户已经升级的版本。更新脚本只快进当前 upstream，遇到本地冲突或分叉会保留现场并报错。
+本机选择保存在 `.runtime/hermes-deployment.json`。普通启动和 `启动-Dopi.cmd --update` 复用稳定基线或已安装的更新版本，不自动追新，不降级用户已经升级的版本。更新脚本只快进当前 upstream，遇到本地冲突或分叉会保留现场并报错。
 
 启动准备先在临时 Hermes Home 中验证导入、网关、Bearer 鉴权、管理 API、Runs、技能、工具集和 MCP 配置接口；成功后才写安装与就绪标记。验证不向模型发送提示词。
 

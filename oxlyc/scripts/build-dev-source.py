@@ -3,7 +3,7 @@ import json, subprocess, sys, zipfile
 from pathlib import Path
 root, output = map(lambda p: Path(p).resolve(), sys.argv[1:3])
 tracked = subprocess.check_output(['git', 'ls-files', '-z', '--cached', '--others', '--exclude-standard'], cwd=root).decode().split('\0')
-entries = {'README.md','启动-DOPI.cmd','启动-DOPI.ps1','更新-DOPI.ps1','run-oxlyc.ps1','resolve-oxlyc-node.ps1','prepare-dev-tools.ps1','install-devkit.ps1','devkit-release.json','.gitignore'}
+entries = {'README.md','启动-Dopi.cmd','启动-Dopi.ps1','更新-Dopi.ps1','run-oxlyc.ps1','resolve-oxlyc-node.ps1','prepare-dev-tools.ps1','install-devkit.ps1','devkit-release.json','.gitignore'}
 with zipfile.ZipFile(output, 'w', zipfile.ZIP_DEFLATED, compresslevel=3) as archive:
     for name in sorted(set(tracked)):
         if not name or not (name.startswith('oxlyc/') or name in entries): continue

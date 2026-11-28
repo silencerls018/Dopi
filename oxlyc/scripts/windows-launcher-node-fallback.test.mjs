@@ -8,8 +8,8 @@ import { describe, expect, it } from 'vitest'
 const appRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const bundleRoot = path.resolve(appRoot, '..')
 const runScript = path.join(bundleRoot, 'run-oxlyc.ps1')
-const setupScript = path.join(bundleRoot, '启动-DOPI.ps1')
-const runCmd = path.join(bundleRoot, '启动-DOPI.cmd')
+const setupScript = path.join(bundleRoot, '启动-Dopi.ps1')
+const runCmd = path.join(bundleRoot, '启动-Dopi.cmd')
 const windowsRoot = process.env.SystemRoot || 'C:\\Windows'
 const powershell = path.join(windowsRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
 const minimalPath = [
@@ -35,7 +35,7 @@ function diagnosticEnv(nodeOverride) {
 function diagnose(scriptPath, nodeOverride, fresh = true) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'oxlyc-launcher-'))
   try {
-    for (const file of ['run-oxlyc.ps1', '启动-DOPI.ps1', 'resolve-oxlyc-node.ps1', 'prepare-dev-tools.ps1']) fs.copyFileSync(path.join(bundleRoot, file), path.join(root, file))
+    for (const file of ['run-oxlyc.ps1', '启动-Dopi.ps1', 'resolve-oxlyc-node.ps1', 'prepare-dev-tools.ps1']) fs.copyFileSync(path.join(bundleRoot, file), path.join(root, file))
     const scripts = path.join(root, 'oxlyc', 'scripts')
     fs.mkdirSync(scripts, { recursive: true })
     fs.writeFileSync(path.join(scripts, 'ensure-build-fresh.mjs'), 'console.log(JSON.stringify(' + JSON.stringify({ fresh, reason: 'isolated-fixture' }) + '))')
@@ -111,6 +111,7 @@ Write-Host 'LOCAL_NODE_OK'
   }, 25_000)
 
   it('keeps both launchers on the resolved absolute Node and forwards diagnostic arguments', () => {
+    expect(fs.readdirSync(bundleRoot)).toEqual(expect.arrayContaining(['启动-Dopi.cmd', '启动-Dopi.ps1', '更新-Dopi.ps1']))
     const runSource = fs.readFileSync(runScript, 'utf8')
     const setupSource = fs.readFileSync(setupScript, 'utf8')
     const cmdSource = fs.readFileSync(runCmd, 'utf8')
@@ -118,6 +119,6 @@ Write-Host 'LOCAL_NODE_OK'
     expect(setupSource).not.toMatch(/&\s+node(?:\.exe)?\b/i)
     expect(runSource).toContain("& $nodeExecutable 'scripts\\start-electron.mjs'")
     expect(setupSource).toContain('& $nodeExecutable $bootstrap')
-    expect(cmdSource).toContain('启动-DOPI.ps1" %*')
+    expect(cmdSource).toContain('启动-Dopi.ps1" %*')
   })
 })

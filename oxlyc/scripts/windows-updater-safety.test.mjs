@@ -5,7 +5,7 @@ import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it } from 'vitest'
 const roots = []
-const script = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../更新-DOPI.ps1')
+const script = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../更新-Dopi.ps1')
 const powershell = path.join(process.env.SystemRoot || 'C:/Windows', 'System32/WindowsPowerShell/v1.0/powershell.exe')
 afterEach(() => { for (const root of roots.splice(0)) fs.rmSync(root, { recursive: true, force: true }) })
 function git(cwd, ...args) {
@@ -22,15 +22,15 @@ function fixture() {
   fs.writeFileSync(path.join(producer, 'tracked.txt'), 'initial')
   git(producer, 'add', 'tracked.txt'); git(producer, 'commit', '-m', 'initial'); git(producer, 'push', '-u', 'origin', 'V6')
   git(root, 'clone', '--branch', 'V6', remote, consumer)
-  fs.copyFileSync(script, path.join(consumer, '更新-DOPI.ps1'))
-  fs.writeFileSync(path.join(consumer, '启动-DOPI.ps1'), "Set-Content -LiteralPath (Join-Path $PSScriptRoot 'launcher-ran.txt') -Value ($args -join ',')\nexit 0\n")
+  fs.copyFileSync(script, path.join(consumer, '更新-Dopi.ps1'))
+  fs.writeFileSync(path.join(consumer, '启动-Dopi.ps1'), "Set-Content -LiteralPath (Join-Path $PSScriptRoot 'launcher-ran.txt') -Value ($args -join ',')\nexit 0\n")
   fs.writeFileSync(path.join(consumer, 'local-user-data.txt'), 'preserve user data')
   fs.writeFileSync(path.join(producer, 'tracked.txt'), 'remote update')
   git(producer, 'add', 'tracked.txt'); git(producer, 'commit', '-m', 'remote update'); git(producer, 'push')
   return { producer, consumer }
 }
 function update(consumer) {
-  return spawnSync(powershell, ['-NoLogo', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(consumer, '更新-DOPI.ps1')], { cwd: consumer, encoding: 'utf8', windowsHide: true, timeout: 30_000 })
+  return spawnSync(powershell, ['-NoLogo', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(consumer, '更新-Dopi.ps1')], { cwd: consumer, encoding: 'utf8', windowsHide: true, timeout: 30_000 })
 }
 describe.skipIf(process.platform !== 'win32')('Windows updater preserves the chosen branch and local work', () => {
   it('fast-forwards V6 and launches without switching to main or deleting untracked data', () => {
