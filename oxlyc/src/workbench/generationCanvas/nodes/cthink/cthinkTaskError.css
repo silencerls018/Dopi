@@ -1,0 +1,71 @@
+.cthink-task-notice {
+  container: cthink-notice / size;
+  height: 100%;
+  color: var(--oxlyc-ink);
+  background: var(--oxlyc-paper);
+}
+.cthink-task-notice__layout {
+  height: 100%;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  gap: 10px;
+  padding: 14px;
+}
+.cthink-task-notice__heading, .cthink-task-notice__actions {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.cthink-task-notice__heading > svg { color: var(--oxlyc-warning); flex: none; }
+.cthink-task-notice__heading strong { font-size: 14px; font-weight: 600; }
+.cthink-task-notice__body {
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  overflow-wrap: anywhere;
+  font-size: 12px;
+  line-height: 1.65;
+  color: var(--oxlyc-ink-80);
+}
+.cthink-task-notice__body p { margin: 0; }
+.cthink-task-notice__body [role='status'] { color: var(--oxlyc-danger); }
+.cthink-task-notice__body pre {
+  white-space: pre-wrap;
+  user-select: text;
+  margin: 0;
+  padding: 6px 8px;
+  font-family: var(--oxlyc-font-mono);
+  font-size: 11px;
+  border-radius: var(--oxlyc-radius-sm);
+  background: var(--oxlyc-ink-05);
+}
+.cthink-task-notice button {
+  display: inline-flex;
+  gap: 4px;
+  align-items: center;
+  justify-content: center;
+  padding: 0 8px;
+  min-height: 28px;
+  border-radius: var(--oxlyc-radius-sm);
+  white-space: nowrap;
+  color: var(--oxlyc-ink-80);
+  font-size: 12px;
+}
+.cthink-task-notice button:focus-visible { outline: 2px solid var(--oxlyc-accent); outline-offset: 1px; }
+.cthink-task-notice button:disabled { opacity: .6; }
+.cthink-task-notice button:not(.cthink-task-notice__open):is(:hover, [aria-expanded='true']):enabled { background: var(--oxlyc-ink-05); }
+.cthink-task-notice__heading button, .cthink-task-notice__actions [aria-controls] { margin-left: auto; }
+.cthink-task-notice .cthink-task-notice__open {
+  font-weight: 600;
+  padding: 0 12px;
+  background: var(--oxlyc-accent);
+  color: var(--oxlyc-paper);
+}
+.cthink-task-notice .cthink-task-notice__open:hover:enabled { background: var(--oxlyc-accent); filter: brightness(1.08); }
+@container cthink-notice (max-width: 354px) or (max-height: 160px) {
+  .cthink-task-notice__layout { padding: 8px; gap: 4px; }
+  .cthink-task-notice__actions { gap: 3px; }
+  .cthink-task-notice__actions [aria-controls] span { display: none; }
+  .cthink-task-notice button { min-height: 26px; padding: 0 6px; }
+  .cthink-task-notice__heading strong { font-size: 13px; }
+}

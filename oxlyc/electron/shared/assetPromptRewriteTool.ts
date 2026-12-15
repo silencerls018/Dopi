@@ -1,0 +1,52 @@
+export const ASSET_PROMPT_REWRITE_METHOD = 'drama.rewritePrompts'
+export const ASSET_PROMPT_REWRITE_TOOL = 'oxlyc_asset_prompt_rewrite'
+export const WRITING_SELECTION_PATH = 'dopi://asset-writing/selection'
+
+export const assetPromptRewriteGuidance =
+  '给已入库资产写词、补词或重写提示词，用 ' + ASSET_PROMPT_REWRITE_TOOL + '。用户要调整一张已有卡的原词时，用 read_card(assetId 或 assetName) 核对唯一卡片，以该卡的现有正文为底稿；多张匹配时先询问。只想看文字、复制或贴给用户时直接回复。画布用户要求保存到这张卡时，用 update_card，复制 read_card 返回的 scope、version，只在 edits 中提交要求修改的语种。项目 BOT 用 read 和 submit 暂存待采纳候选。version_conflict 后按 read 重读并根据最新原词重写。' +
+  '询问全剧资产装了哪些写词 Skill 或当前用哪个时，调用 material(path="' + WRITING_SELECTION_PATH + '")，按项目实际名称和设置回答。成批写作时用 read 查正式资产库，点名 Skill 时传 promptSkill。' +
+  '收到 writing_skill_required 后等待用户选择。宿主已显示问题时结束本轮；需在聊天中询问时列出回执中全剧资产的写词 Skill 名称。收到选择后沿用原卡片范围并以所选 ID 作为 promptSkill 执行 read、material 和 submit。' +
+  '按用户指定范围，用现有卡片 ID 选择资产；“全部重写”覆盖全部在用卡，“为这个资产写”只选对应卡。' +
+  '跟随上一条明确的对象理解“ksrmj 写词”等简短回复。写作前用 material 读取 read 返回的 SKILL.md 或 writing-rules，按入口指引读取所需资料；同一规则正文已在当前上下文时可以复用。根据现有卡片资料按规则写作，按页用 submit 暂存候选。完成后告知用户在资产库“批量写提示词”查看并采纳。' +
+  '这个流程复用现有卡片，只处理提示词，保留原剧本和场次。用户指向画布节点并要求修改节点里的词时，读取并编辑该节点；独立创作单条提示词时直接在聊天交付。'
+
+const promptFields = {
+  prompt: { type: 'string', description: '完整的成品提示词，保留所用 Skill 的写法' },
+  negativePrompt: { type: 'string' },
+  editPrompt: { type: 'string', description: '有参考图依赖时的编辑提示词' },
+}
+
+export const assetPromptRewriteTool = {
+  name: ASSET_PROMPT_REWRITE_TOOL,
+  method: ASSET_PROMPT_REWRITE_METHOD,
+  description: '调整单张已有资产提示词时，read_card 按唯一 assetId 或 assetName 读原词、editable 及 version；明确要求写回时 update_card 传原 scope、version 和 edits，只改指定卡与相应语言。用户要求贴词时在聊天交付正文。成批写词用 read 按 assetIds、offset 取卡片，material 读规则，submit 用同一 scope、最新 version 和 changes 暂存到“批量写提示词”预览，由用户核对采纳。',
+  inputSchema: { type: 'object', properties: {
+    action: { type: 'string', enum: ['read', 'material', 'submit', 'read_card', 'update_card'] },
+    projectId: { type: 'string' },
+    promptSkill: { type: 'string', description: '已安装的写词 Skill 名称或 ID，省略则沿用项目设置。' },
+    assetIds: { type: 'array', items: { type: 'string' }, description: '指定目标卡片。read 与 submit 使用同一组选中 ID；全库写词时两者都省略。' },
+    assetId: { type: 'string', description: '单卡读取或保存使用正式资产卡 ID' },
+    assetName: { type: 'string', description: '单卡 read_card 可用用户指定的名称查找，和 assetId 二选一' },
+    edits: { type: 'object', properties: { zh: { type: 'string' }, en: { type: 'string' }, original: { type: 'string' } },
+      additionalProperties: false, minProperties: 1, description: 'update_card 仅填写 read_card.editable 中需要修改的完整正向词正文；其余版本与负向词由宿主保留' },
+    offset: { type: 'integer', minimum: 0, description: 'read 或 material 的下一页位置' },
+    path: { type: 'string', description: 'material 要读取的 Skill 内相对路径' },
+    version: { type: 'string', description: '单卡使用 read_card 的版本；批量使用同选区 read 或 submit 的版本' },
+    changes: { type: 'array', minItems: 1, items: { type: 'object', properties: {
+      id: { type: 'string' }, ...promptFields, statePrompts: { type: 'array', items: { type: 'object',
+        properties: { label: { type: 'string' }, ...promptFields }, required: ['label', 'prompt'], additionalProperties: false } },
+    }, required: ['id', 'prompt'], additionalProperties: false } },
+  }, required: ['action'], additionalProperties: false },
+  build: (args: Record<string, unknown>) => args,
+} as const
+
+// Project BOTs have a project token. Direct saves also require the canvas turn's card-edit authorization.
+const { edits: _cardEdits, ...previewProperties } = assetPromptRewriteTool.inputSchema.properties
+export const botAssetPromptRewriteCatalog = {
+  name: ASSET_PROMPT_REWRITE_TOOL,
+  description: 'read_card 按 assetId 或 assetName 读取单张卡的原词；read、material 和 submit 用于按选区暂存写词候选，由用户在全剧资产库核对并采纳。',
+  inputSchema: { ...assetPromptRewriteTool.inputSchema, properties: {
+    ...previewProperties, action: { type: 'string', enum: ['read', 'material', 'submit', 'read_card'] },
+    assetId: { type: 'string', description: '单卡读取使用正式资产卡 ID' },
+  } },
+}

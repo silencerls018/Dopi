@@ -1,26 +1,77 @@
 import { isProductionAsset } from '../../../electron/shared/drama/productionRules'
 import React from 'react'
-import { IconArrowUpRight, IconBooks, IconBox, IconBuildingSkyscraper, IconGripVertical, IconTrash, IconUser } from '@tabler/icons-react'
-import type { DramaAsset } from './model'
-import { categoryNames, type LibraryDocument, type Point } from './librarySession'
-import { clearPinnedCards, layoutAssetBoard, reportNodeId } from './assetBoardLayout'
-import { canvasDragExceededThreshold } from '../generationCanvas/components/canvasPointerGestureModel'
-import { useAssetBoardViewport } from './useAssetBoardViewport'
+import {
+  IconArrowUpRight, IconBooks, IconBox, IconBuildingSkyscraper, IconEyeOff, IconFileImport, IconFileText, IconLayoutGrid, IconUser,
+} from '@tabler/icons-react'
+import type { DramaAsset, DramaAssetCategory } from './model'
+import type { CharacterGroup } from './characterLooks'
+import { categoryNames, type LibraryDocument } from './librarySession'
 import { useHoverMediaPreview } from '../../media/useHoverMediaPreview'
 import { resolveDramaImagePreview, type DramaImagePreview } from './dramaImagePreview'
 import { dramaCardImage, dramaReservedAssetNames, namedDramaImages } from '../../../electron/shared/drama/imageVersions'
 import { boardAssetStatus, boardStatusNames } from './assetBoardSearch'
 import type { SceneVariant, SceneVariantGroup } from './sceneVariants'
 
-const categoryIcons = { character: IconUser, scene: IconBuildingSkyscraper, prop: IconBox }
-const arrowSteps: Record<string, Point> = {
-  ArrowLeft: { x: -1, y: 0 }, ArrowRight: { x: 1, y: 0 }, ArrowUp: { x: 0, y: -1 }, ArrowDown: { x: 0, y: 1 },
+const categoryIcons = { all: IconLayoutGrid, character: IconUser, scene: IconBuildingSkyscraper, prop: IconBox }
+type SceneBoardVersion = { group: SceneVariantGroup; version: SceneVariant }
+
+type BoardCategory = DramaAssetCategory | 'all'
+
+export function AssetCategoryFilters({ category, onCategory, matches, characterGroups, sceneVersions }: {
+  category: BoardCategory
+  onCategory: (key: BoardCategory) => void
+  matches: DramaAsset[]
+  characterGroups: CharacterGroup[]
+  sceneVersions: ReadonlyMap<string, SceneBoardVersion>
+}) {
+  const matchingIds = new Set(matches.map(asset => asset.id))
+  const characterCount = characterGroups.filter(group => group.looks.some(look => matchingIds.has(look.asset.id))).length
+  const outfitCount = matches.filter(asset => asset.category === 'character').length
+  const matchingScenes = matches.filter(asset => asset.category === 'scene')
+  const locationCount = new Set(matchingScenes.map(a => sceneVersions.get(a.id)?.group.id ?? a.id)).size
+  return <div className="drama-category-filters" role="group" aria-label="资产分类">
+    {(['all', 'character', 'scene', 'prop'] as const).map(key => {
+      const Icon = categoryIcons[key]
+      const count = key === 'character' ? `${characterCount} 组 · ${outfitCount} 套`
+        : key === 'scene' ? `${locationCount} 处 · ${matchingScenes.length} 版`
+        : (key === 'all' ? matches.length : matches.filter(asset => asset.category === key).length) + ' 项'
+      return <button type="button" key={key} data-category={key} aria-pressed={category === key} onClick={() => onCategory(key)}
+        title={key === 'character' ? characterCount + ' 个角色 · ' + outfitCount + ' 套造型'
+          : key === 'scene' ? locationCount + ' 处地点 · ' + matchingScenes.length + ' 个场景版本' : undefined}>
+        <Icon size={19} stroke={1.7} aria-hidden="true" />
+        <span>{key === 'all' ? '全部' : categoryNames[key]}</span>
+        <small>{count}</small>
+      </button>
+    })}
+  </div>
 }
 
-type Drag = { id: string; point: Point }
-type Gesture = { id: string; pointerId: number; start: Point; startClient: Point; client: Point; origin: Point; next: Point; moved: boolean }
-
-type SceneBoardVersion = { group: SceneVariantGroup; version: SceneVariant }
+export function EmptyAssetBoard({ category, query, filtered, showActions, onClearFilters, onAnalyze, onImport }: {
+  category: BoardCategory
+  query: string
+  filtered: boolean
+  showActions: boolean
+  onClearFilters: () => void
+  onAnalyze: () => void
+  onImport: () => void
+}) {
+  return <section className="drama-asset-list drama-start" aria-label="资产列表" tabIndex={0}>
+    <div className="drama-start-inner">
+      <div className="drama-start-art" aria-hidden="true">
+        <span data-category="scene"><IconBuildingSkyscraper /></span>
+        <span data-category="character"><IconUser /></span>
+        <span data-category="prop"><IconBox /></span>
+      </div>
+      <h2 aria-live="polite">{query ? '没有符合筛选条件的资产' : category === 'all' ? '从剧本建立资产库' : '暂无已入库的' + categoryNames[category]}</h2>
+      <p>分析剧本，按场次整理角色、场景和道具。</p>
+      {showActions && <div className="drama-start-actions">
+        {filtered && <button type="button" onClick={onClearFilters}>清除筛选</button>}
+        <button className="primary" type="button" onClick={onAnalyze}><IconFileText size={17} aria-hidden="true" />分析剧本</button>
+        <button type="button" onClick={onImport}><IconFileImport size={17} aria-hidden="true" />导入已有工作稿</button>
+      </div>}
+    </div>
+  </section>
+}
 
 function boardClusters(cards: DramaAsset[], versions: ReadonlyMap<string, SceneBoardVersion>) {
   const clusters: { group?: SceneVariantGroup; cards: DramaAsset[] }[] = []
@@ -43,7 +94,7 @@ function boardClusters(cards: DramaAsset[], versions: ReadonlyMap<string, SceneB
 }
 
 export function AssetBoard({
-  doc, visible, sceneVersions, filtered, grouped, viewKey, selected, onSelect, onInspect, onPreview, onScene, openReport, onRemoveReport, onMove, onClearFilters,
+  doc, visible, sceneVersions, filtered, grouped, viewKey, selected, onSelect, onInspect, onPreview, onScene, openReport, onRemoveReport, onClearFilters,
 }: {
   doc: LibraryDocument
   visible: DramaAsset[]
@@ -59,170 +110,28 @@ export function AssetBoard({
   openReport: () => void
   onRemoveReport: () => void
   onClearFilters: () => void
-  onMove: (id: string, point: Point) => Promise<void>
 }) {
-  const viewport = useAssetBoardViewport(viewKey)
-  const board = viewport.board
-  const plane = React.useRef<HTMLDivElement | null>(null)
-  const previewRef = useHoverMediaPreview<HTMLDivElement>(hovered => resolveDramaImagePreview(hovered, onPreview))
-  const setPlane = React.useCallback((element: HTMLDivElement | null) => { plane.current = element; previewRef(element) }, [previewRef])
-  const [viewportWidth, setViewportWidth] = React.useState(800)
-  const [heights, setHeights] = React.useState(new Map<string, number>())
+  const list = React.useRef<HTMLDivElement | null>(null)
+  const previewRef = useHoverMediaPreview<HTMLDivElement>(target => resolveDramaImagePreview(target, onPreview))
+  const listRef = React.useCallback((element: HTMLDivElement | null) => {
+    list.current = element
+    previewRef(element)
+  }, [previewRef])
+  React.useLayoutEffect(() => {
+    if (list.current) list.current.scrollTop = 0
+  }, [viewKey])
   const showReport = !filtered && !doc.reportNodeRemoved
-  const groups = React.useMemo(() => (grouped
-    ? (['character', 'scene', 'prop'] as const).map(category => ({ category, cards: visible.filter(a => a.category === category) }))
-        .filter(group => group.cards.length)
-    : [{ category: null, cards: visible }]).map(({ category, cards }) => {
-      const clusters = boardClusters(cards, sceneVersions)
-      return { category, clusters, ids: clusters.flatMap(cluster => cluster.cards.map(a => a.id)) }
-    }), [grouped, visible, sceneVersions])
-  const ids = React.useMemo(() => [...(showReport ? [reportNodeId] : []), ...groups.flatMap(group => group.ids)], [showReport, groups])
-  React.useLayoutEffect(() => {
-    const surface = board.current
-    if (!surface || !plane.current) return
-    const cards = Array.from(plane.current.querySelectorAll<HTMLElement>('[data-board-node]'))
-    const measure = () => {
-      if (surface.clientWidth) setViewportWidth(surface.clientWidth)
-      const sizes = new Map(cards.map(card => [card.dataset.boardNode!, card.offsetHeight]))
-      setHeights(old => old.size === sizes.size && [...sizes].every(([id, h]) => old.get(id) === h) ? old : sizes)
-    }
-    measure()
-    const observer = new ResizeObserver(measure)
-    observer.observe(surface)
-    for (const card of cards) observer.observe(card)
-    return () => observer.disconnect()
-  }, [ids, board])
-  const layout = React.useMemo(() => layoutAssetBoard(ids, viewportWidth, heights, doc.layout, grouped
-    ? groups.flatMap(group => group.category ? [{ category: group.category, ids: group.ids }] : [])
-    : undefined), [ids, viewportWidth, heights, doc.layout, groups, grouped])
-  const [drag, setDrag] = React.useState<Drag | null>(null)
-  const gesture = React.useRef<Gesture | null>(null)
-  const panFrame = React.useRef(0)
-  const suppressClick = React.useRef('')
-  React.useLayoutEffect(() => {
-    gesture.current = null
-    setDrag(null)
-    const escape = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || !gesture.current) return
-      if (gesture.current.moved) suppressClick.current = gesture.current.id
-      gesture.current = null
-      setDrag(null)
-      event.preventDefault()
-      event.stopPropagation()
-    }
-    const host = board.current?.ownerDocument.defaultView
-    host?.addEventListener('keydown', escape, true)
-    return () => {
-      host?.removeEventListener('keydown', escape, true)
-      cancelAnimationFrame(panFrame.current)
-      panFrame.current = 0
-    }
-  }, [viewKey, board])
-  const position = (id: string) => drag?.id === id ? drag.point : layout.positions.get(id)!
-  const commit = (id: string, drop: Point) => {
-    const point = clearPinnedCards(id, drop, layout.cardWidth, heights.get(id) || 190, layout.positions, heights, doc.layout, layout.nodeWidth)
-    const saving = { id, point }
-    setDrag(saving)
-    void onMove(id, point).finally(() => setDrag(current => current === saving ? null : current))
-  }
-  const move = (current: Gesture) => {
-    if (!current.moved && !canvasDragExceededThreshold(current.startClient.x, current.startClient.y, current.client.x, current.client.y)) return
-    const cursor = viewport.worldPoint(current.client)
-    const dx = cursor.x - current.start.x
-    const dy = cursor.y - current.start.y
-    current.moved = true
-    current.next = { x: Math.max(0, Math.round(current.origin.x + dx)), y: Math.max(0, Math.round(current.origin.y + dy)) }
-    setDrag({ id: current.id, point: current.next })
-  }
-  // Pointer capture keeps the card attached to the cursor as the board scrolls under it.
-  function panAtEdge() {
-    panFrame.current = 0
-    const current = gesture.current
-    const surface = board.current
-    if (!current?.moved || !surface) return
-    const bounds = surface.getBoundingClientRect()
-    const speed = (cursor: number, low: number, high: number) =>
-      cursor < low + 28 ? -Math.min(15, Math.ceil((low + 28 - cursor) / 2)) :
-      cursor > high - 28 ? Math.min(15, Math.ceil((cursor - high + 28) / 2)) : 0
-    const dx = speed(current.client.x, bounds.left, bounds.right)
-    const dy = speed(current.client.y, bounds.top, bounds.bottom)
-    const scrollX = current.next.x === 0 && dx < 0 ? 0 : dx
-    const scrollY = current.next.y === 0 && dy < 0 ? 0 : dy
-    if (scrollX || scrollY) {
-      viewport.panBy(-scrollX, -scrollY)
-      move(current)
-      panFrame.current = requestAnimationFrame(panAtEdge)
-    }
-  }
-  const cancel = (event: React.PointerEvent) => {
-    if (gesture.current?.pointerId !== event.pointerId) return
-    gesture.current = null
-    setDrag(null)
-  }
-  const cardProps = (id: string) => {
-    const { x, y } = position(id)
-    return {
-      'data-board-node': id,
-      'data-dragging': drag?.id === id || undefined,
-      style: { left: x, top: y, width: layout.nodeWidth(id) },
-      onPointerDown(event: React.PointerEvent<HTMLElement>) {
-        if (!event.isPrimary || event.button !== 0 || gesture.current) return
-        suppressClick.current = ''
-        const button = (event.target as Element).closest('button')
-        if (button && !button.matches('.drama-grip, .drama-art, .drama-name')) return
-        const origin = position(id)
-        const client = { x: event.clientX, y: event.clientY }
-        gesture.current = { id, origin, next: origin, pointerId: event.pointerId, startClient: client, client, start: viewport.worldPoint(client), moved: false }
-        const capture = button ?? event.currentTarget
-        capture.setPointerCapture(event.pointerId)
-      },
-      onPointerMove(event: React.PointerEvent) {
-        const current = gesture.current
-        if (current?.id !== id || current.pointerId !== event.pointerId) return
-        current.client = { x: event.clientX, y: event.clientY }
-        move(current)
-        if (current.moved && !panFrame.current) panFrame.current = requestAnimationFrame(panAtEdge)
-      },
-      onPointerUp(event: React.PointerEvent) {
-        const current = gesture.current
-        if (current?.id !== id || current.pointerId !== event.pointerId) return
-        gesture.current = null
-        if (!current.moved) return
-        suppressClick.current = id
-        if (current.origin.x === current.next.x && current.origin.y === current.next.y) setDrag(null)
-        else commit(id, current.next)
-      },
-      onPointerCancel: cancel,
-      onLostPointerCapture: cancel,
-      onClickCapture(event: React.MouseEvent) {
-        if (suppressClick.current === id && event.detail > 0) {
-          event.preventDefault()
-          event.stopPropagation()
-        }
-      },
-      onDoubleClickCapture(event: React.MouseEvent) {
-        if (suppressClick.current === id) event.stopPropagation()
-      },
-    }
-  }
-  const handle = (id: string) => (
-    <button type="button" className="drama-grip" aria-label="拖动节点" aria-keyshortcuts="ArrowUp ArrowDown ArrowLeft ArrowRight"
-      title="拖动节点，也可用方向键移动，按住 Shift 加快"
-      onKeyDown={event => {
-        const direction = arrowSteps[event.key]
-        if (!direction || event.ctrlKey || event.altKey || event.metaKey) return
-        event.preventDefault()
-        event.stopPropagation()
-        const from = position(id)
-        const step = event.shiftKey ? 32 : 8
-        commit(id, { x: Math.max(0, from.x + direction.x * step), y: Math.max(0, from.y + direction.y * step) })
-      }}>
-      <IconGripVertical size={17} />
-    </button>
-  )
+  const sections = React.useMemo(() => {
+    const groups = grouped
+      ? (['character', 'scene', 'prop'] as const).map(category => ({ category, cards: visible.filter(a => a.category === category) }))
+      : [{ category: null, cards: visible }]
+    return groups.filter(group => group.cards.length).map(({ category, cards }) => ({
+      category, count: cards.length, clusters: boardClusters(cards, sceneVersions),
+    }))
+  }, [grouped, visible, sceneVersions])
   const active = doc.library.assets.filter(isProductionAsset)
   const reservedNames = React.useMemo(() => dramaReservedAssetNames(doc.library.assets), [doc.library.assets])
-  const ready = active.filter(a => doc.generation[a.id]?.selected).length
+  const ready = active.filter(a => doc.generation[a.id]?.selected?.url).length
   const renderCard = (asset: DramaAsset) => {
     const record = doc.generation[asset.id]
     const { image, role: preview, label } = dramaCardImage(record)
@@ -236,9 +145,9 @@ export function AssetBoard({
     const suffix = asset.variant && ['（' + asset.variant + '）', '(' + asset.variant + ')'].find(ending => asset.name.endsWith(ending))
     const variant = asset.variant && !asset.name.includes(asset.variant) ? asset.variant : ''
     return (
-      <article {...cardProps(asset.id)} key={asset.id} id={'drama-card-' + asset.id} tabIndex={0}
+      <article key={asset.id} id={'drama-card-' + asset.id} tabIndex={0}
         aria-label={displayName} data-scene-group={sceneVersion?.group.id}
-        data-drama-preview-src={image?.url} data-drama-preview-label={image ? imageLabel : undefined}
+        data-drama-preview-src={image?.url} data-drama-preview-label={image ? imageLabel : undefined} data-drama-preview-asset={asset.id}
         data-category={asset.category} data-preview={preview} data-status={status}
         className={'drama-card' + (selected === asset.id ? ' is-selected' : '')}
         onClick={event => {
@@ -249,24 +158,23 @@ export function AssetBoard({
         onKeyDown={event => {
           if (event.target === event.currentTarget && event.key === 'Enter') { event.preventDefault(); onInspect(asset.id) }
         }}
-        onDoubleClick={() => onInspect(asset.id)}>
-        {sceneVersion && <div className="drama-scene-family">
-          <span>{sceneVersion.group.name}</span><small>全剧 {sceneVersion.group.versions.length} 版</small>
-        </div>}
-        <div className="drama-card-head">{!sceneVersion && <span>{categoryNames[asset.category]}</span>}
-          <small className="drama-card-status" data-status={status}>{boardStatusNames[status]}</small>
-        </div>
-        {handle(asset.id)}
-        <button type="button" className="drama-art" data-preview={preview} data-has-image={!!image} onClick={() => onInspect(asset.id)}
-          aria-label={'查看 ' + displayName} title={preview === 'candidate' ? '查看候选图' : '查看资产详情'}>
-          {image ? <img src={image.url} alt={imageLabel} draggable={false} />
-            : <CategoryIcon size={24} stroke={1.5} />}
-        </button>
-        <div className="drama-card-title">
-          <button type="button" className="drama-name" onClick={() => onInspect(asset.id)}>{sceneVersion ? sceneVersion.version.label : suffix
-            ? <>{asset.name.slice(0, -suffix.length)}<span className="drama-variant">{suffix}</span></>
-            : asset.name}</button>
-          {!sceneVersion && variant && <span className="drama-variant">{variant}</span>}
+        onDoubleClick={event => { if (!(event.target as Element).closest('button')) onInspect(asset.id) }}>
+        <div className="drama-card-summary">
+          <button type="button" className="drama-art" data-preview={preview} data-has-image={!!image} onClick={() => onInspect(asset.id)}
+            aria-label={'查看 ' + displayName} title={preview === 'candidate' ? '查看候选图' : '查看资产详情'}>
+            {image ? <img src={image.url} alt={imageLabel} loading="lazy" draggable={false} />
+              : <CategoryIcon size={24} stroke={1.5} aria-hidden="true" />}
+          </button>
+          <div className="drama-card-title">
+            {sceneVersion && <div className="drama-scene-family">
+              <span>{sceneVersion.group.name}</span><small>全剧 {sceneVersion.group.versions.length} 版</small>
+            </div>}
+            <button type="button" className="drama-name" onClick={() => onInspect(asset.id)}>{sceneVersion ? sceneVersion.version.label : suffix
+              ? <>{asset.name.slice(0, -suffix.length)}<span className="drama-variant">{suffix}</span></>
+              : asset.name}</button>
+            {!sceneVersion && variant && <span className="drama-variant">{variant}</span>}
+            <small className="drama-card-status" data-status={status}>{boardStatusNames[status]}</small>
+          </div>
         </div>
         {sceneVersion?.version.evidence.length ? <ul className="drama-scene-evidence" aria-label="可见差异">
           {sceneVersion.version.evidence.map(({ kind, text }) => <li key={kind} title={text}>
@@ -285,58 +193,48 @@ export function AssetBoard({
     )
   }
   return (
-    <div ref={board} className="drama-board" aria-label="资产画布" aria-description="滚轮缩放，拖动空白平移。短按空格看图，按住空格移动画布。"
-      role="region" tabIndex={0} {...viewport.stageEvents}>
-      <div ref={setPlane} className="drama-plane" style={{
-        width: Math.max(layout.width, drag ? drag.point.x + layout.nodeWidth(drag.id) + 20 : 0),
-        height: Math.max(layout.height, drag ? drag.point.y + (heights.get(drag.id) || 190) + 20 : 0),
-      }}>
-        {showReport && (
-          <article {...cardProps(reportNodeId)} className="drama-card drama-report-card"
-            data-compact={layout.nodeWidth(reportNodeId) < 620} data-icon-action={layout.nodeWidth(reportNodeId) < 370}
-            tabIndex={0} aria-label="全剧总表节点"
-            onDoubleClick={openReport} onKeyDown={event => {
-              if (event.target !== event.currentTarget || event.repeat || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || event.nativeEvent.isComposing) return
-              if (event.key === 'Delete' || event.key === 'Backspace') {
-                event.preventDefault()
-                onRemoveReport()
-              } else if (event.key === 'Enter') openReport()
-            }}>
-            {handle(reportNodeId)}
-            <span className="drama-report-emblem" aria-hidden="true"><IconBooks size={23} stroke={1.65} /></span>
-            <strong>{doc.library.title}</strong>
-            <div className="drama-report-meta"><span>全剧总表</span><small>{doc.library.scenes.length} 场 · 已选图 {ready} / {active.length}</small></div>
-            <button className="drama-report-open" type="button" onClick={openReport} title="打开全屏总表" aria-label="打开全屏总表">
-              <span>打开全屏总表</span><IconArrowUpRight size={15} aria-hidden="true" />
-            </button>
-            <button type="button" className="drama-remove-report" aria-label="删除总表节点" title="删除总表节点，保留资产和总表内容"
-              onClick={onRemoveReport} onDoubleClick={event => event.stopPropagation()}><IconTrash size={15} /></button>
-          </article>
-        )}
-        {groups.map(group => {
-          const heading = layout.headings.find(item => item.category === group.category)
-          const headingId = heading ? 'drama-group-' + heading.category : undefined
-          return <div key={group.category ?? 'filtered'} role={heading ? 'group' : undefined} aria-labelledby={headingId}>
-            {heading && <h2 className="drama-category-heading" id={headingId} data-category={heading.category}
-              style={{ left: heading.x, top: heading.y, width: heading.width }}>
-              {categoryNames[heading.category]}<span className="drama-category-count">{heading.count}</span>
-            </h2>}
-            {group.clusters.map(cluster => cluster.group
-              ? <div key={cluster.group.id} className="drama-scene-group" role="group" aria-label={cluster.group.name + ' · 场景版本'}>
-                  {cluster.cards.map(renderCard)}
-                </div>
-              : renderCard(cluster.cards[0]))}
+    <div ref={listRef} className="drama-asset-list" role="region" aria-label="资产列表" tabIndex={0}>
+      {showReport && <article className="drama-report-card" tabIndex={0} aria-label="全剧总表"
+        onDoubleClick={event => { if (!(event.target as Element).closest('button')) openReport() }}
+        onKeyDown={event => {
+          if (event.target !== event.currentTarget || event.repeat || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || event.nativeEvent.isComposing) return
+          if (event.key === 'Delete' || event.key === 'Backspace') {
+            event.preventDefault()
+            onRemoveReport()
+          } else if (event.key === 'Enter') { event.preventDefault(); openReport() }
+        }}>
+        <span className="drama-report-emblem" aria-hidden="true"><IconBooks size={24} stroke={1.65} /></span>
+        <div className="drama-report-info">
+          <strong>{doc.library.title}</strong>
+          <div className="drama-report-meta">
+            <span>全剧总表</span><small>{doc.library.scenes.length} 场 · 已选图 {ready} / {active.length}</small>
+            {active.length > 0 && <progress aria-label="全剧选图进度" value={ready} max={active.length} />}
           </div>
-        })}
-        {!ids.length && <div className="drama-board-empty"><p role="status">{filtered ? '没有符合筛选条件的资产' : '还没有资产'}</p>
-          {filtered && <button onClick={onClearFilters}>清除筛选</button>}
-        </div>}
-      </div>
-      <div className="drama-view-controls" role="group" aria-label="资产画布视图" data-board-controls="true">
-        <button type="button" aria-label="缩小画布" title="缩小画布" onClick={() => viewport.zoomAt(1 / 1.24)}>−</button>
-        <button type="button" aria-label="重置画布视图" title="回到起始视图（Ctrl+0）" onClick={viewport.reset}><span ref={viewport.percentage}>100%</span></button>
-        <button type="button" aria-label="放大画布" title="放大画布" onClick={() => viewport.zoomAt(1.24)}>+</button>
-      </div>
+        </div>
+        <button className="drama-report-open" type="button" onClick={openReport} title="打开全屏总表" aria-label="打开全屏总表">
+          <span>打开全屏总表</span><IconArrowUpRight size={15} aria-hidden="true" />
+        </button>
+        <button type="button" className="drama-remove-report" aria-label="隐藏总表卡片" title="隐藏总表卡片" onClick={onRemoveReport}>
+          <IconEyeOff size={16} aria-hidden="true" />
+        </button>
+      </article>}
+      {sections.map(({ category, count, clusters }) => <section key={category ?? 'filtered'} className="drama-asset-section"
+        data-category={category ?? undefined} aria-labelledby={category ? 'drama-group-' + category : undefined}>
+        {category && <h2 className="drama-category-heading" data-category={category} id={'drama-group-' + category}>
+          {categoryNames[category]}<span className="drama-category-count">{count}</span>
+        </h2>}
+        <div className="drama-asset-grid">
+          {clusters.map(cluster => cluster.group
+            ? <div key={cluster.group.id} className="drama-scene-group" role="group" aria-label={cluster.group.name + ' · 场景版本'}>
+                {cluster.cards.map(renderCard)}
+              </div>
+            : renderCard(cluster.cards[0]))}
+        </div>
+      </section>)}
+      {!visible.length && <div className="drama-asset-list-empty">
+        <p role="status">{filtered ? '没有符合筛选条件的资产' : '还没有资产'}</p>
+        {filtered && <button type="button" onClick={onClearFilters}>清除筛选</button>}
+      </div>}
     </div>
   )
 }

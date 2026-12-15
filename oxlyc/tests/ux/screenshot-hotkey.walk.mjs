@@ -1,169 +1,171 @@
-// R13 走查 —— 全局截图热键（SHUO backlog 第 7 项）。
-// 用法: node tests/ux/screenshot-hotkey.walk.mjs   产出: tests/ux/shots/screenshot-hotkey/*.png
-//
-// ⚠️ 诚实边界：**全局热键本身没法在这里按**（Playwright 只能往窗口里发键，发不出 OS 级全局按键）。
-// 所以这条走查分两段各自验真：
-//   ① 设置面板 → 真开关 → 主进程真 globalShortcut.register，用 electron.evaluate 读主进程状态对账；
-//   ② 抓屏落地链路 → 直接调主进程的 captureScreenToCanvas（热键回调调的就是它），验「抓到 → 选区面板 → 落节点」。
-// 热键那一下真按下去的手感，留给用户在真机上试——这里不假装验过。
+// Run after building both Electron and the renderer. No OS shortcut or real display is used.
 import { _electron as electron } from 'playwright'
-import fs from 'node:fs'
-import path from 'node:path'
-import { fileURLToPath, pathToFileURL } from 'node:url'
+import { expect } from 'playwright/test'
 import { createRequire } from 'node:module'
+import { fileURLToPath } from 'node:url'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { isolatedElectronLaunchOptions } from './helpers/electronFixture.mjs'
 
 const require = createRequire(import.meta.url)
-const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
-const shotsDir = path.join(repoRoot, 'tests/ux/shots/screenshot-hotkey')
-fs.rmSync(shotsDir, { recursive: true, force: true })
-fs.mkdirSync(shotsDir, { recursive: true })
-const userData = path.join(repoRoot, '.tmp', 'oxlyc-screenshot-userdata')
-fs.rmSync(userData, { recursive: true, force: true })
-fs.mkdirSync(userData, { recursive: true })
-
-let n = 0
-const fail = []
-function check(name, ok, detail) {
-  console.log(`  ${ok ? '✓' : '✗'} ${name}${detail ? ` — ${detail}` : ''}`)
-  if (!ok) fail.push(`${name}${detail ? ` — ${detail}` : ''}`)
-}
-async function snap(win, name, clip) {
-  n += 1
-  await win.screenshot({ path: path.join(shotsDir, `${String(n).padStart(2, '0')}-${name}.png`), ...(clip ? { clip } : {}) })
-  console.log(`  · shot ${String(n).padStart(2, '0')}-${name}`)
-}
-
-const app = await electron.launch({
-  executablePath: require('electron'),
-  args: ['.', `--user-data-dir=${userData}`, '--no-proxy-server'],
-  cwd: repoRoot,
-  env: { ...process.env, OXLYC_E2E: '1', OXLYC_E2E_ALLOW_MULTI_INSTANCE: '1', OXLYC_SETTINGS_DIR: userData },
+const root = fileURLToPath(new URL('../../', import.meta.url))
+const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'dopi-screenshot-'))
+const { env, paths } = isolatedElectronLaunchOptions(root, temp)
+const entry = path.join(temp, 'main.cjs')
+const home = path.join(temp, 'home')
+fs.mkdirSync(home)
+Object.assign(env, {
+  HOME: home, USERPROFILE: home, HERMES_HOME: path.join(temp, 'hermes'),
+  APPDATA: path.join(home, 'Roaming'), LOCALAPPDATA: path.join(home, 'Local'),
+  HTTP_PROXY: 'http://127.0.0.1:9', HTTPS_PROXY: 'http://127.0.0.1:9', NO_PROXY: 'localhost,127.0.0.1',
+  OXLYC_DISABLE_CAPABILITY_CORE: '1', OXLYC_HERMES_PYTHON: path.join(temp, 'unconfigured-python.exe'),
 })
-const win = await app.firstWindow()
-await win.waitForLoadState('domcontentloaded')
-await win.evaluate(() => {
-  window.localStorage.setItem('__oxlycE2E', '1')
-  for (const k of ['oxlyc:splash:v1', 'oxlyc:journey-tour:v1', 'oxlyc:canvas-gesture-hint:v1']) {
-    window.localStorage.setItem(k, 'seen')
-  }
-})
-await win.reload()
-await win.waitForLoadState('domcontentloaded')
-await win.waitForTimeout(2200)
-for (const label of ['新建空白项目', '开始一个项目']) {
-  const el = win.locator('button', { hasText: label }).first()
-  if (await el.count()) { await el.click({ timeout: 4000 }).catch(() => {}); break }
+for (const key of ['ELECTRON_RUN_AS_NODE', 'VITE_DEV_SERVER_URL', 'OXLYC_RENDERER_URL', 'OXLYC_DESKTOP_DEV']) delete env[key]
+
+// Install the fakes before importing the application. Fail closed if Electron rejects any replacement.
+fs.writeFileSync(entry, `
+'use strict'
+const { app, BrowserWindow, globalShortcut, desktopCapturer, nativeImage, systemPreferences } = require('electron')
+app.setAppPath(${JSON.stringify(root)})
+app.commandLine.appendSwitch('disable-background-networking')
+app.commandLine.appendSwitch('host-resolver-rules','MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1')
+app.commandLine.appendSwitch('proxy-server','http://127.0.0.1:9')
+app.setPath('documents', ${JSON.stringify(home)})
+app.commandLine.appendSwitch('disable-background-timer-throttling')
+app.commandLine.appendSwitch('disable-renderer-backgrounding')
+BrowserWindow.prototype.show = BrowserWindow.prototype.maximize = function () {}
+app.on('browser-window-created', (_, win) => win.hide())
+const probe = globalThis.captureProbe = { keys: new Map(), taken: '', calls: 0, access: 'denied' }
+globalShortcut.register = (key, callback) => {
+  if (key === probe.taken || probe.keys.has(key)) return false
+  probe.keys.set(key, callback)
+  return true
 }
-await win.waitForTimeout(2500)
-const genTab = win.locator('button', { hasText: /^画布$/ }).first()
-if (await genTab.count()) await genTab.click({ timeout: 5000 }).catch(() => {})
-await win.waitForTimeout(2000)
-
-// ── ① 默认必须是关的（拍板：不默认抢用户的全局键、不默认弹权限框）
-const bootStatus = await app.evaluate(async ({ globalShortcut }) => ({
-  anyRegistered: globalShortcut.isRegistered('Alt+Shift+Q'),
-}))
-console.log('  → 启动后主进程:', JSON.stringify(bootStatus))
-check('默认没注册任何全局键（默认关）', bootStatus.anyRegistered === false, JSON.stringify(bootStatus))
-
-// 打开设置 → 通用
-await win.locator('[aria-label="设置"], [title="设置"]').first().click({ timeout: 6000 }).catch(async () => {
-  await win.locator('button:has(svg)').filter({ hasText: '' }).nth(0).click().catch(() => {})
-})
-await win.waitForTimeout(1200)
-const dialog = win.locator('[role="dialog"][aria-label="设置"]').first()
-check('设置面板打开了', await dialog.count() > 0)
-await dialog.locator('button', { hasText: '通用' }).first().click({ timeout: 5000 })
-await win.waitForTimeout(900)
-await snap(win, 'settings-general-off')
-{
-  const box = await dialog.boundingBox().catch(() => null)
-  if (box) await snap(win, 'settings-general-off-zoom', { x: Math.max(0, box.x - 6), y: Math.max(0, box.y - 6), width: box.width + 12, height: box.height + 12 })
+globalShortcut.isRegistered = key => probe.keys.has(key)
+globalShortcut.unregister = key => { probe.keys.delete(key) }
+globalShortcut.unregisterAll = () => probe.keys.clear()
+if (process.platform === 'darwin') systemPreferences.getMediaAccessStatus = () => probe.access
+desktopCapturer.getSources = async () => {
+  probe.calls++
+  const width = 640, height = 360
+  const pixels = Buffer.alloc(width * height * 4)
+  for (let i = 0; i < width * height; i++) pixels.writeUInt32LE(i % width < width / 2 ? 0xff008866 : 0xffdd0022, i * 4)
+  return [{ display_id: '', thumbnail: nativeImage.createFromBitmap(pixels, { width, height }) }]
 }
-const sectionText = await dialog.textContent().catch(() => '')
-check('通用页有「全局截图热键」这一节', /全局截图热键/.test(sectionText || ''), (sectionText || '').slice(0, 60))
-check('说清了默认关 + macOS 要屏幕录制权限', /默认关/.test(sectionText || '') && /屏幕录制/.test(sectionText || ''))
+require(${JSON.stringify(path.join(root, 'dist-electron/main.js'))})
+`)
 
-// ── ② 打开开关 → 主进程必须真的注册上
-// Mantine 的 Switch 真 input 是视觉隐藏的（点不到）→ 点它的 track。
-const toggle = dialog.locator('.mantine-Switch-track').first()
-await toggle.click({ timeout: 5000 })
-await win.waitForTimeout(2000)
-const afterOn = await app.evaluate(async ({ globalShortcut }) => ({
-  q: globalShortcut.isRegistered('Alt+Shift+Q'),
-}))
-console.log('  → 开关打开后主进程:', JSON.stringify(afterOn))
-check('打开开关 → 主进程真的 register 了 ⌥⇧Q（不是只改了个 UI 状态）', afterOn.q === true, JSON.stringify(afterOn))
-await snap(win, 'settings-general-on')
-{
-  const box = await dialog.boundingBox().catch(() => null)
-  if (box) await snap(win, 'settings-general-on-zoom', { x: Math.max(0, box.x - 6), y: Math.max(0, box.y - 6), width: box.width + 12, height: box.height + 12 })
-}
-
-// 未授权时必须给人话 + 指路（macOS 上大概率就是未授权状态）
-const onText = await dialog.textContent().catch(() => '')
-const screenAccess = await app.evaluate(async ({ systemPreferences }) => {
-  try { return process.platform === 'darwin' ? systemPreferences.getMediaAccessStatus('screen') : 'granted' } catch { return 'unknown' }
-})
-console.log('  → 屏幕录制权限:', screenAccess)
-if (screenAccess !== 'granted') {
-  check('未授权时给了人话 + 指路系统设置（不静默失败）',
-    /屏幕录制/.test(onText) && /系统设置/.test(onText), onText.slice(-140))
-} else {
-  console.log('  · 本机已授权，跳过「未授权提示」这条')
-}
-
-// ── ③ 换键 → 旧键必须撤掉（不撤会越占越多）
-await dialog.locator('[data-screenshot-accelerator="Alt+Shift+S"]').first().click({ timeout: 5000 })
-await win.waitForTimeout(2000)
-const afterSwitch = await app.evaluate(async ({ globalShortcut }) => ({
-  q: globalShortcut.isRegistered('Alt+Shift+Q'),
-  s: globalShortcut.isRegistered('Alt+Shift+S'),
-}))
-console.log('  → 换键后:', JSON.stringify(afterSwitch))
-check('换键后新键注册上了', afterSwitch.s === true, JSON.stringify(afterSwitch))
-check('换键后**旧键撤掉了**（不撤会一直占着用户的键）', afterSwitch.q === false, JSON.stringify(afterSwitch))
-
-// ── ④ 关掉 → 必须真撤
-await toggle.click({ timeout: 5000 })
-await win.waitForTimeout(2000)
-const afterOff = await app.evaluate(async ({ globalShortcut }) => ({
-  q: globalShortcut.isRegistered('Alt+Shift+Q'),
-  s: globalShortcut.isRegistered('Alt+Shift+S'),
-}))
-console.log('  → 关掉后:', JSON.stringify(afterOff))
-check('关掉开关 → 全局键真的还给系统了', afterOff.q === false && afterOff.s === false, JSON.stringify(afterOff))
-
-await win.keyboard.press('Escape')
-await win.waitForTimeout(800)
-
-// ── ⑤ 抓屏落地链路（热键回调调的就是这个函数）
-if (screenAccess === 'granted') {
-  // 热键回调调的就是 captureScreenToCanvas。全局热键是 OS 级按键、Playwright 发不出去，
-  // 所以走 OXLYC_E2E 门禁下的那个入口去调**同一个函数**（不是另写一条测试逻辑）。
-  const callResult = await win.evaluate(async () => {
-    try {
-      await window.oxlycDesktop.screenshot.e2eCapture()
-      return 'ok'
-    } catch (error) { return String(error).slice(0, 160) }
+const app = await electron.launch({ executablePath: require('electron'), args: [entry], cwd: root, env })
+try {
+  const page = await app.firstWindow()
+  const errors = []
+  page.on('pageerror', err => errors.push(err.message))
+  page.setDefaultTimeout(20000)
+  await page.waitForURL(url => url.protocol === 'file:' && url.pathname.endsWith('/index.html'), { waitUntil: 'domcontentloaded' })
+  await page.addInitScript(() => {
+    Object.defineProperty(document, 'hidden', { configurable: true, get: () => false })
+    document.hasFocus = () => true
   })
-  console.log('  → 直调抓屏:', callResult)
-  await win.waitForTimeout(4000)
-  const overlay = await win.evaluate(() => Boolean(document.querySelector('[data-screenshot-crop]')))
-  check('抓完弹出选区面板', overlay)
-  await snap(win, 'crop-overlay')
-  if (overlay) {
-    const before = await win.evaluate(() => document.querySelectorAll('[data-node-id]').length)
-    await win.locator('[data-screenshot-commit]').first().click({ timeout: 5000 })
-    await win.waitForTimeout(4000)
-    const after = await win.evaluate(() => document.querySelectorAll('[data-node-id]').length)
-    check('确认后落成画布节点', after - before === 1, `${before} → ${after}`)
-    await snap(win, 'node-landed')
+  await page.evaluate(async () => {
+    const snapshot = { nodes: [], edges: [], groups: [], selectedNodeIds: [] }
+    await window.oxlycDesktop.projects.create({ id: 'screen-test', name: '截图测试', version: 2, payload: {
+      generationCanvas: snapshot, activeGenerationCanvasId: 'board',
+      generationCanvases: [{ id: 'board', name: '1-1', snapshot, createdAt: 1, updatedAt: 1 }],
+    } })
+    localStorage.setItem('oxlyc:locale:v1', 'zh-CN')
+    for (const key of ['oxlyc:splash:v1', 'oxlyc:journey-tour:v1', 'oxlyc:canvas-gesture-hint:v1']) localStorage.setItem(key, 'seen')
+    location.hash = '/studio?projectId=screen-test'
+  })
+  await page.reload()
+  await page.getByRole('button', { name: '画布', exact: true }).click()
+  await page.locator('.generation-canvas-v2[data-viewport-ready="true"]').waitFor()
+  await page.locator('.canvas-loading-overlay').waitFor({ state: 'hidden' })
+  const q = 'Alt+Shift+Q', s = 'Alt+Shift+S'
+  const registered = key => app.evaluate((_, key) => globalThis.captureProbe.keys.has(key), key)
+  const mac = process.platform === 'darwin'
+  const section = page.locator('[data-screenshot-settings]')
+  const toggle = section.getByLabel('全局截图热键', { exact: true })
+  const options = section.locator('[data-screenshot-accelerator]')
+  const option = key => section.locator('[data-screenshot-accelerator="' + key + '"]')
+  const permission = section.locator('[data-screenshot-warning="permission"]')
+  const conflict = section.locator('[data-screenshot-warning="taken"]')
+  const openSettings = async () => {
+    await page.getByRole('button', { name: '设置', exact: true }).first().click()
+    await page.locator('[data-settings-tab="general"]').click()
+    await expect(toggle).toBeEnabled()
   }
-} else {
-  console.log('  · 本机没有屏幕录制权限 → 抓屏链路这段跳过（这正是它该有的行为：不硬跑、不假装成功）')
-}
+  await openSettings()
+  expect(await registered(q)).toBe(false)
+  await expect(toggle).not.toBeChecked()
+  await expect(options).toHaveCount(0)
+  await toggle.press('Space')
+  await expect(option(q)).toHaveAttribute('aria-pressed', 'true')
+  expect(await registered(q)).toBe(true)
+  await expect(option(q)).toHaveText(mac ? '⌥⇧Q' : 'Alt + Shift + Q')
+  await expect(option('CommandOrControl+Alt+Q')).toHaveText(mac ? '⌘⌥Q' : 'Ctrl + Alt + Q')
+  if (mac) {
+    await expect(permission).toBeVisible()
+    await app.evaluate(() => { globalThis.captureProbe.access = 'granted' })
+  } else {
+    await expect(section).not.toContainText('macOS')
+    await expect(permission).toHaveCount(0)
+  }
 
-await app.close()
-console.log(fail.length ? `\n❌ ${fail.length} 条不达标:\n - ${fail.join('\n - ')}` : '\n✅ 全部达标')
-process.exit(fail.length ? 1 : 0)
+  await app.evaluate((_, key) => { globalThis.captureProbe.taken = key }, s)
+  await option(s).click()
+  await expect(conflict).toBeVisible()
+  expect(await registered(q)).toBe(false)
+  expect(await registered(s)).toBe(false)
+  await app.evaluate(() => { globalThis.captureProbe.taken = '' })
+  await conflict.getByRole('button', { name: '重试' }).click()
+  await expect(conflict).toHaveCount(0)
+  await expect(toggle).toBeEnabled()
+  expect(await registered(s)).toBe(true)
+  await expect(permission).toHaveCount(0)
+  await page.keyboard.press('Escape')
+  await section.waitFor({ state: 'detached' })
+
+  const overlay = page.locator('[data-screenshot-crop]')
+  const nodes = page.locator('.generation-canvas-v2-node[data-node-id]')
+  const imageFiles = () => fs.readdirSync(paths.projectsDir, { recursive: true }).filter(name => /\.png$/i.test(name))
+  const initial = imageFiles()
+  const capture = async () => {
+    await app.evaluate((_, key) => globalThis.captureProbe.keys.get(key)(), s)
+    await overlay.waitFor()
+    expect(imageFiles()).toEqual(initial)
+  }
+  await capture()
+  await page.keyboard.press('Escape')
+  await overlay.waitFor({ state: 'detached' })
+  await expect(nodes).toHaveCount(0)
+  expect(imageFiles()).toEqual(initial)
+
+  await capture()
+  await overlay.locator('img').evaluate(img => img.decode())
+  const rect = await overlay.locator('img').boundingBox()
+  await page.mouse.move(rect.x + rect.width * .1, rect.y + rect.height * .1)
+  await page.mouse.down()
+  await page.mouse.move(rect.x + rect.width * .4, rect.y + rect.height * .7, { steps: 8 })
+  await page.mouse.up()
+  expect(imageFiles()).toEqual(initial)
+  await overlay.locator('[data-screenshot-commit]').click()
+  await overlay.waitFor({ state: 'detached' })
+  await expect(nodes).toHaveCount(1)
+  const added = imageFiles().filter(name => !initial.includes(name))
+  expect(added).toHaveLength(1)
+  const crop = fs.readFileSync(path.join(paths.projectsDir, added[0]))
+  expect(Math.abs(crop.readUInt32BE(16) - 192)).toBeLessThanOrEqual(3)
+  expect(Math.abs(crop.readUInt32BE(20) - 216)).toBeLessThanOrEqual(3)
+  expect(await app.evaluate(() => globalThis.captureProbe.calls)).toBe(2)
+
+  await openSettings()
+  await expect(option(s)).toHaveAttribute('aria-pressed', 'true')
+  await toggle.press('Space')
+  await expect(options).toHaveCount(0)
+  expect(await registered(s)).toBe(false)
+  expect(errors).toEqual([])
+  console.log('PASS isolated screenshot settings, registration conflict, cancellation and crop-only storage')
+} finally {
+  await app.close()
+}

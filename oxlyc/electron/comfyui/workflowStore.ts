@@ -1,3 +1,4 @@
+import { invalidFilenameCharacters } from '../shared/textCharacters'
 import { uiText } from '../i18n/uiText'
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -95,7 +96,7 @@ export class WorkflowStore {
     for (const tab of session.tabs) {
       if (!tab.graph.nodes.length) continue;
       const hash = crypto.createHash('sha256').update(JSON.stringify([tab.path, tab.graph])).digest('hex').slice(0, 16);
-      const title = tab.title.replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').slice(0, 60) || '工作流';
+      const title = tab.title.replace(invalidFilenameCharacters, '_').slice(0, 60) || '工作流';
       const saved = path.join(root, 'userdata', 'workflows', '切换前自动保留', `${title}-${hash}.json`);
       if (!fs.existsSync(saved)) writeJsonFileAtomic(saved, tab.graph);
     }

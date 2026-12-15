@@ -1,0 +1,75 @@
+.scene-blocking-dialog.blocking-batch-dialog[open] {
+  width: min(630px, 94vw);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.blocking-batch-dialog > header {
+  flex-shrink: 0;
+}
+.blocking-batch-content {
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.blocking-batch-scroll {
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 14px 18px;
+  display: grid;
+  gap: 12px;
+}
+.blocking-batch-selection, .blocking-batch-selection label, .blocking-batch-scene, .blocking-batch-phases, .blocking-batch-phases label {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.blocking-batch-selection { flex-wrap: wrap; justify-content: space-between; font-variant-numeric: tabular-nums; }
+.blocking-batch-content label:has(input:enabled) { cursor: pointer; }
+.blocking-batch-content input[type=checkbox] { flex: none; width: 15px; height: 15px; accent-color: var(--oxlyc-studio-accent); }
+.blocking-batch-content ul {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.blocking-batch-content li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 4px 12px;
+  padding: 9px 0;
+  border-bottom: 1px solid var(--oxlyc-line-soft);
+  overflow-wrap: anywhere;
+}
+.blocking-batch-phases { justify-content: flex-end; flex-wrap: wrap; }
+.blocking-batch-phases label { padding: 5px 7px; border-radius: var(--oxlyc-radius-sm); }
+.blocking-batch-phases label:has(input:enabled):hover { box-shadow: inset 0 0 0 1px var(--oxlyc-line); }
+.blocking-batch-phases label:has(input:checked) { background: var(--oxlyc-accent-soft); color: var(--oxlyc-ink-80); }
+.blocking-batch-phases label:has(input:disabled), .blocking-batch-content li span {
+  color: var(--workbench-muted);
+}
+.blocking-batch-error { grid-column: 1 / -1; }
+.blocking-batch-content footer {
+  display: grid;
+  gap: 10px;
+  flex-shrink: 0;
+  padding: 10px 18px;
+  border-top: 1px solid var(--workbench-border);
+}
+.blocking-batch-content footer > div:last-child {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+.blocking-batch-content [role='alert'], .blocking-batch-content .blocking-batch-error {
+  max-height: 12vh;
+  overflow: auto;
+  color: var(--oxlyc-danger);
+}
+@media (max-width: 480px) {
+  .blocking-batch-content li { grid-template-columns: minmax(0, 1fr); }
+  .blocking-batch-phases { justify-content: flex-start; margin-left: 22px; }
+}

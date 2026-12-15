@@ -11,7 +11,8 @@ function SourcePreview({ doc, asset }: { doc: LibraryDocument; asset: DramaAsset
   const image = getReportImage(doc, asset.id)
   return <details>
     <summary>{asset.canonicalName} · {asset.usages.length} 条使用记录</summary>
-    {image && <img src={image} alt={asset.name} style={{ height: 70, maxWidth: '100%', objectFit: 'contain' }} />}
+    {image && <img src={image} alt={asset.name} data-drama-preview-src={image} data-drama-preview-label={asset.name} data-drama-preview-asset={asset.id}
+      style={{ height: 70, maxWidth: '100%', objectFit: 'contain' }} />}
     {asset.usages.map((u, i) => <p key={i}>{[u.sceneId + ' · ' + u.sceneName, u.fragment, u.roleName || '公共资产', u.fit, u.state].filter(Boolean).join(' ／ ')}
       {u.quote && <q>{u.quote}</q>}</p>)}
     {asset.usages.length === 0 && <p>仅作参考</p>}
@@ -48,7 +49,7 @@ export function LibraryIdentityPanel({ session, doc, close }: Props) {
     } catch (e) { setMessage(e instanceof Error ? e.message : String(e)) }
     finally { setPending(false) }
   }
-  return <section className="drama-sheet" aria-label="整理资产身份">
+  return <section className="drama-sheet drama-review-form" aria-label="整理资产身份">
     <header><h2>整理资产身份</h2><button type="button" onClick={close}>关闭</button></header>
     <div className="drama-segments">{([['compare', '对照两张卡'], ['split', '按片段拆分']] as const).map(([value, label]) =>
       <button type="button" aria-pressed={mode === value} key={value} onClick={() => { setMode(value); setMessage('') }}>{label}</button>)}</div>

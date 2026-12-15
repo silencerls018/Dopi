@@ -23,10 +23,18 @@ export function writePortableRuntimeSource(directory: string, source: PortableRu
   parsePortableRuntimeSource(source);
   mkdirSync(directory, { recursive: true });
   const temporary = path.join(directory, `${filename}.${randomUUID()}.tmp`);
+  let written = false;
   try {
     writeFileSync(temporary, JSON.stringify({ schema: 1, source }) + '\n', { flag: 'wx', mode: 0o600 });
+    written = true;
     renameSync(temporary, path.join(directory, filename));
-  } finally {
-    try { unlinkSync(temporary); } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
+  } catch (failure) {
+    if (!written && (failure as NodeJS.ErrnoException).code === 'EEXIST') throw failure;
+    try { unlinkSync(temporary); }
+    catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT')
+        throw new AggregateError([failure, error], 'RUNTIME_SOURCE_WRITE_CLEANUP_FAILED', { cause: error });
+    }
+    throw failure;
   }
 }

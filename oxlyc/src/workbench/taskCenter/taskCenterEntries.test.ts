@@ -8,6 +8,7 @@ function entry(patch: Partial<GenerationQueueEntry> & { nodeId: string }): Gener
   return {
     id: `b1:${patch.nodeId}`,
     batchId: 'b1',
+    runId: `run-${patch.nodeId}`,
     waveIndex: 0,
     state: 'queued',
     enqueuedAt: 1000,
@@ -16,7 +17,11 @@ function entry(patch: Partial<GenerationQueueEntry> & { nodeId: string }): Gener
 }
 
 function node(id: string, patch: Partial<GenerationCanvasNode> = {}): GenerationCanvasNode {
-  return { id, kind: 'image', title: `镜头 ${id}`, status: 'idle', ...patch } as GenerationCanvasNode
+  return { id, kind: 'image', title: `镜头 ${id}`, status: 'idle', runs: [{ id: `run-${id}` }], ...patch } as GenerationCanvasNode
+}
+
+function lookup(nodes: GenerationCanvasNode[]) {
+  return (entry: GenerationQueueEntry) => nodes.find(node => node.id === entry.nodeId)
 }
 
 const batches: Record<string, GenerationQueueBatch> = {
@@ -31,7 +36,7 @@ describe('buildTaskCenterView', () => {
         entry({ nodeId: 'cloud', state: 'running', startedAt: 1000 }),
       ],
       batches,
-      nodes: [node('q'), node('cloud', { status: 'running', progress: { phase: 'polling', updatedAt: 0 } as never })],
+      findNode: lookup([node('q'), node('cloud', { status: 'running', progress: { phase: 'polling', updatedAt: 0 } as never })]),
       fallbackTitle: '未命名',
       now: 2000,
     })
@@ -43,7 +48,7 @@ describe('buildTaskCenterView', () => {
     const view = buildTaskCenterView({
       entries: [entry({ nodeId: 'local', state: 'running', startedAt: 1000 })],
       batches,
-      nodes: [node('local', { status: 'running', progress: { phase: 'comfyui-node', updatedAt: 0 } as never })],
+      findNode: lookup([node('local', { status: 'running', progress: { phase: 'comfyui-node', updatedAt: 0 } as never })]),
       fallbackTitle: '未命名',
       now: 2000,
     })
@@ -57,7 +62,7 @@ describe('buildTaskCenterView', () => {
         entry({ nodeId: 'dead', state: 'error', startedAt: 1000, endedAt: 1200 }),
       ],
       batches,
-      nodes: [node('recov', { status: 'recoverable' }), node('dead', { status: 'error' })],
+      findNode: lookup([node('recov', { status: 'recoverable' }), node('dead', { status: 'error' })]),
       fallbackTitle: '未命名',
       now: 2000,
     })
@@ -75,7 +80,7 @@ describe('buildTaskCenterView', () => {
         entry({ nodeId: 'done2', state: 'success', startedAt: 3, endedAt: 4 }),
       ],
       batches,
-      nodes: ['done1', 'wave2', 'run', 'wave1', 'done2'].map((id) => node(id)),
+      findNode: lookup(['done1', 'wave2', 'run', 'wave1', 'done2'].map((id) => node(id))),
       fallbackTitle: '未命名',
       now: 2000,
     })
@@ -91,7 +96,7 @@ describe('buildTaskCenterView', () => {
         entry({ nodeId: 'd', state: 'error', startedAt: 1, endedAt: 2 }),
       ],
       batches,
-      nodes: ['a', 'b', 'c', 'd'].map((id) => node(id, id === 'd' ? { status: 'error' } : {})),
+      findNode: lookup(['a', 'b', 'c', 'd'].map((id) => node(id, id === 'd' ? { status: 'error' } : {}))),
       fallbackTitle: '未命名',
       now: 2000,
     })
@@ -102,7 +107,7 @@ describe('buildTaskCenterView', () => {
     const view = buildTaskCenterView({
       entries: [entry({ nodeId: 'a', state: 'queued' })],
       batches: { b1: { ...batches.b1, paused: true, consecutiveFailures: 3 } },
-      nodes: [node('a')],
+      findNode: lookup([node('a')]),
       fallbackTitle: '未命名',
       now: 2000,
     })
@@ -113,7 +118,7 @@ describe('buildTaskCenterView', () => {
     const view = buildTaskCenterView({
       entries: [entry({ nodeId: 'x', state: 'queued' })],
       batches,
-      nodes: [node('x', { title: '   ' })],
+      findNode: lookup([node('x', { title: '   ' })]),
       fallbackTitle: '未命名镜头',
       now: 2000,
     })

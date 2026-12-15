@@ -307,6 +307,7 @@ const providerLabels = {
 function setStatus(message, tone = 'idle') {
   const status = byId('status')
   status.textContent = message
+  status.title = message
   status.className = `status ${tone}`
 }
 
@@ -381,6 +382,7 @@ function renderAnalysis(analysis, skills = [], input = { script: elements.script
     number.className = 'concept-number'
     number.textContent = `方向 ${index + 1}`
     const title = document.createElement('h3')
+    title.id = `music-direction-${index}`
     title.textContent = concept.name
     const hook = document.createElement('strong')
     hook.textContent = concept.emotional_hook
@@ -388,11 +390,18 @@ function renderAnalysis(analysis, skills = [], input = { script: elements.script
     reason.textContent = concept.fit_reason
     const details = document.createElement('small')
     const direction = concept.audio_direction
-    details.textContent = `${direction.genre_style} · ${direction.mood} · ${direction.bpm} BPM · ${direction.instruments.join('、')}`
+    if (direction.bpm) {
+      const tempo = document.createElement('span')
+      tempo.className = 'concept-tempo'
+      tempo.textContent = `${direction.bpm} BPM`
+      number.append(tempo)
+    }
+    details.textContent = [direction.genre_style, direction.mood, direction.instruments.join('、')].filter(Boolean).join(' / ')
     const approve = document.createElement('button')
     approve.type = 'button'
     approve.className = 'secondary approve-concept'
-    approve.textContent = '选择这个方向 ↗'
+    approve.textContent = '选择这个方向'
+    approve.setAttribute('aria-describedby', title.id)
     approve.addEventListener('click', () => approveConcept(concept, card))
     const favorite = document.createElement('button')
     favorite.type = 'button'; favorite.className = 'secondary small favorite-direction'
@@ -455,9 +464,13 @@ async function approveConcept(concept, selectedCard, restoring = false) {
   document.querySelectorAll('audio').forEach((audio) => audio.pause())
   approvedConcept = concept
   directSearchMode = false
-  byId('conceptOptions').querySelectorAll('.concept-card').forEach((card) => card.classList.toggle('approved', card === selectedCard))
-  byId('conceptOptions').querySelectorAll('.approve-concept').forEach((button) => { button.textContent = '选择这个方向 ↗' })
-  selectedCard.querySelector('.approve-concept').textContent = '已选择 · 继续 ↗'
+  byId('conceptOptions').querySelectorAll('.concept-card').forEach(card => {
+    const selected = card === selectedCard
+    card.classList.toggle('approved', selected)
+    const action = card.querySelector('.approve-concept')
+    action.setAttribute('aria-current', String(selected))
+    action.textContent = selected ? '已选，继续找音乐' : '选择这个方向'
+  })
 
   const direction = concept.audio_direction
   byId('approvedName').textContent = concept.name

@@ -57,9 +57,23 @@ export function runtimeIsReady(runtime, spawn = spawnSync) {
     encoding: 'utf8', windowsHide: true, timeout: 30_000,
   })
   if (compatibility.status !== 0) return false
-  const result = spawn(runtime.python, ['-B', '-c', 'import os, sys, tempfile; assert sys.version_info[:2] == (3,14); t = tempfile.TemporaryDirectory(prefix="oxlyc-hermes-ready-"); os.environ["HERMES_HOME"] = t.name; import mcp, aiohttp; import tui_gateway.methods_onboarding'], {
+  const probe = [
+    'import os, sys, tempfile',
+    'assert sys.version_info[:2] == (3, 14)',
+    'with tempfile.TemporaryDirectory(prefix="oxlyc-hermes-ready-") as home:',
+    '    os.environ["HERMES_HOME"] = home',
+    '    os.environ.pop("HERMES_INSTALL_STATE_DIR", None)',
+    '    import hermes_cli.main',
+    '    from importlib import import_module, util',
+    '    modern = util.find_spec("tools.mcp") and util.find_spec("tools.mcp.connection")',
+    '    client = import_module("tools.mcp.connection" if modern else "tools.mcp_tool")',
+    '    assert client._ensure_mcp_sdk() and (callable(client.streamable_http_client) if modern else client._MCP_HTTP_AVAILABLE)',
+    '    import aiohttp, tui_gateway.methods_onboarding',
+  ].join('\n')
+  const result = spawn(runtime.python, ['-B', '-c', probe], {
     env: { ...process.env, PYTHONPATH: runtime.sourceRoot, HERMES_DISABLE_LAZY_INSTALLS: '1', PYTHONUTF8: '1' },
-    encoding: 'utf8', windowsHide: true, timeout: 30_000,
+    // Match the managed runtime's cold import budget before deciding to reinstall.
+    encoding: 'utf8', windowsHide: true, timeout: 90_000,
   })
   return result.status === 0
 }

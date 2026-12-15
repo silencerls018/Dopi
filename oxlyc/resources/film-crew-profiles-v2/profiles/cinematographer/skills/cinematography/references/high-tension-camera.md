@@ -120,7 +120,7 @@
 
 ## 来源与使用边界
 
-本库保留技法概念，情绪、设备参数和影片案例不作无条件执行指令。
+整理来源：用户于2026-10-17提供的 `%USERPROFILE%\Downloads\agent.md`。原文已保留在本次升级备份中；本库保留技法概念，情绪、设备参数和影片案例不作无条件执行指令。
 
 - [ARRI TRINITY官方说明](https://www.arri.com/en/cine-systems/camera-stabilizer-systems/legacy/trinity)：核实混合稳定及高低位转换的技术边界。
 - [NVIDIA BTimer项目](https://research.nvidia.com/labs/toronto-ai/bullet-timer/)：核实从视频重建指定时刻三维表示的研究性质，不据此推断当前视频模型能力。

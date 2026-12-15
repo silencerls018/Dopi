@@ -25,11 +25,11 @@ describe('sole current video package', () => {
     }
   })
   it('rejects multiple current variants and cross-version reuse', () => {
-    const value = videoTemplatePackage() as any
-    value.variants['15s'] = value.variants['30s']
-    expect(codes(value)).toContain('video_variants')
-    delete value.variants['15s']; value.variants['30s'][0].reuse_prompt_from='15s-001'
-    expect(codes(value)).toContain('video_unit_keys')
+    const value = videoTemplatePackage()
+    const units = value.variants['30s']
+    expect(codes({ ...value, variants: { ...value.variants, '15s': units } })).toContain('video_variants')
+    const reused = { ...units[0], reuse_prompt_from: '15s-001' }
+    expect(codes({ ...value, variants: { '30s': [reused] } })).toContain('video_unit_keys')
   })
   it.each([0,-1,10.5])('rejects a unit without positive integer timing: %s', n => {
     expect(parse(videoTemplatePackage(videoTemplatePrompt([n]),[n])).result).toBeNull()
@@ -102,7 +102,8 @@ describe('sole current video package', () => {
     const input={prompt:videoTemplatePrompt(),durationSeconds:10,shotIds:['CUT-01','CUT-02'],structuredTiming:true}
     expect(validateVideoPromptUnit(input)).toEqual([])
     expect(validateVideoPromptUnit({...input,referenceAssets:[]})).toEqual([])
-    const malformed=[{asset_id:'scene',name:'雨夜街道',reference_tag:'@雨夜街道',asset_type:'scene'}] as any
+    const malformed = [structuredClone(videoTemplateAssets[0])]
+    Reflect.deleteProperty(malformed[0], 'shot_ids')
     expect(()=>validateVideoPromptUnit({...input,referenceAssets:malformed})).not.toThrow()
     expect(validateVideoPromptUnit({...input,referenceAssets:malformed}).length).toBeGreaterThan(0)
   })

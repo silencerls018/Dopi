@@ -46,6 +46,17 @@ it('can recover an asynchronous provider id from the saved local receipt and ori
   expect(query).toHaveBeenCalledTimes(1)
 })
 
+it.each([true,false])('freezes the selected 4K edit delivery on the original local receipt (%s)',async contracted=>{
+  const request:TaskRequest={...payload.request,kind:'image_edit',extras:{...payload.request.extras,shotBlockingWhiteBase:contracted,
+    resolution:'2160p',aspect_ratio:'16:9'}}
+  await recordCanvasImageSubmission({vendor:'sixhome',request},async()=>({...done,kind:'image_edit',status:'queued',assets:[]}))
+  const queried=vi.fn(async()=>({vendor:'sixhome',result:{...done,kind:'image_edit' as const}}))
+  await queryCanvasImageSubmission({...lookup,shotBlocking4kDelivery:!contracted},queried)
+  const args=queried.mock.calls as unknown as Array<[Record<string,unknown>]>
+  expect(args[0][0]).toMatchObject({taskId:'provider-id',taskKind:'image_edit',vendor:'sixhome'})
+  expect(args[0][0].shotBlocking4kDelivery).toBe(contracted?true:undefined)
+})
+
 it('keeps uncertain submissions queryable without placing another order', async () => {
   const submit = vi.fn(async () => { throw new Error('gateway timeout') })
   await expect(recordCanvasImageSubmission(payload, submit)).rejects.toThrow('timeout')

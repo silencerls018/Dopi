@@ -1,4 +1,3 @@
-/* global AbortController */
 import crypto from 'node:crypto';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -10,7 +9,7 @@ vi.mock('../resources/doubao-bridge/upstream/cdp.mjs', () => ({
 vi.mock('../resources/doubao-bridge/compatibility.mjs', () => ({ inspectCompatibility: async () => ({ version: 'fixture' }) }));
 vi.mock('../resources/doubao-bridge/upstream/protocol.mjs', () => ({ sendChatCompletion: fixture.send, switchConversationModel: fixture.switchModel }));
 vi.mock('../resources/doubao-bridge/upstream/turns.mjs', () => ({ waitTurn: fixture.wait, stopTurn: fixture.stop, readTurn: fixture.read, messageBlocks: message => message.content_block || [], messageText: message => message.text || '' }));
-import { run, runCanvas } from '../resources/doubao-bridge/bridge.mjs';
+import { run, runCanvas, runMedia } from '../resources/doubao-bridge/bridge.mjs';
 const receipt = { conversationId: '123456789012345', runId: '987654321012345' };
 const localMessageId = '2e6472c7-7e2a-4153-abab-1c8b4b492c21';
 const options = () => ({ executablePath: 'Doubao.exe', dataDir: 'fixture', account: crypto.createHash('sha256').update('fixture-account').digest('hex'),
@@ -91,6 +90,13 @@ describe('Doubao canvas-specific bridge and unchanged BOT entry', () => {
     fixture.account = 'another-account';
     await expect(runCanvas({ ...options(), conversationId: receipt.conversationId }, new AbortController().signal)).rejects.toThrow('账号已变化');
     expect(fixture.send).not.toHaveBeenCalled(); expect(fixture.switchModel).not.toHaveBeenCalled();
+  });
+  it('rejects a media job queued under a different account before looking up its project chat', async () => {
+    const queued = { ...options(), kind: 'image', expectedAccount: options().account, previousTurn: { ...receipt, localMessageId } };
+    fixture.account = 'another-account';
+    await expect(runMedia(queued, new AbortController().signal)).rejects.toThrow('账号已切换');
+    expect(fixture.read).not.toHaveBeenCalled();
+    expect(fixture.send).not.toHaveBeenCalled();
   });
   it('rejects a foreign receipt before persisting or cancelling its conversation', async () => {
     const foreign={conversationId:'999999999999999',runId:'888888888888888'};

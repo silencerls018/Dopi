@@ -4,7 +4,7 @@ import path from 'node:path';
 import { createRequire } from 'node:module';
 import { createHash } from 'node:crypto';
 import { afterEach, expect, it } from 'vitest';
-import { readDesktopToolchain, assertDesktopToolchain, desktopDependencyPath, prepareDesktopDependencies } from './hermes-desktop-toolchain.mjs';
+import { buildNativeWebapp, readDesktopToolchain, assertDesktopToolchain, desktopDependencyPath, prepareDesktopDependencies } from './hermes-desktop-toolchain.mjs';
 
 const semver = createRequire(createRequire(import.meta.url).resolve('electron-builder'))('semver');
 const roots = [];
@@ -26,6 +26,40 @@ function fixture(manager = 'pnpm', node = '>=26') {
   return root;
 }
 afterEach(() => { for (const root of roots.splice(0)) fs.rmSync(root, { recursive: true, force: true }); });
+
+it('rebuilds a customized BOT cache from clean Webapp inputs and rejects mismatched output', async () => {
+  const official = fixture(), workspace = fixture(), out = path.join(workspace, 'renderer');
+  const input = 'apps/desktop/src/components/model-visibility-dialog.tsx';
+  write(workspace, input, 'customized dialog');
+  write(official, input, 'original dialog');
+  write(workspace, 'renderer', 'previously patched bundle');
+  write(official, 'scripts/build/freshness.mjs', `
+    import { readFileSync } from 'node:fs';
+    export const sourceHash = root => readFileSync(root + '/${input}', 'utf8');
+    export const productCurrent = ({source, out, product}) =>
+      product === 'webapp' && readFileSync(out, 'utf8') === sourceHash(source);
+  `);
+  write(official, 'apps/desktop/scripts/build-webapp.mjs', `
+    import { copyFileSync } from 'node:fs';
+    export const mirrorWebappInputs = (root, workspace) =>
+      copyFileSync(root + '/${input}', workspace + '/${input}');
+  `);
+  write(official, 'scripts/build/webapp.mjs', `
+    import { copyFileSync } from 'node:fs';
+    export const buildWebapp = ({workspace, out}) => copyFileSync(workspace + '/${input}', out);
+  `);
+  await buildNativeWebapp(workspace, official, out);
+  expect(fs.readFileSync(out, 'utf8')).toBe('original dialog');
+  write(workspace, input, 'separate embedded view');
+  await buildNativeWebapp(workspace, official, out);
+  expect(fs.readFileSync(path.join(workspace, input), 'utf8')).toBe('separate embedded view');
+  write(workspace, 'apps/desktop/src/embed/parent-bridge.ts', 'embedded');
+  await expect(buildNativeWebapp(workspace, workspace, out)).rejects.toThrow('CLEAN_SOURCE_REQUIRED');
+  const different = fixture();
+  write(different, 'scripts/build/freshness.mjs', 'export const productCurrent = () => false');
+  write(different, 'scripts/build/webapp.mjs', 'export const buildWebapp = () => {}');
+  await expect(buildNativeWebapp(different, different, out)).rejects.toThrow('OFFICIAL_INPUT_MISMATCH');
+});
 
 it('reuses an offline installed graph without consulting a store and rejects changed inputs', async () => {
   const original = fixture();

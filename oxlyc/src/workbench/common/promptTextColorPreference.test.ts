@@ -3,7 +3,7 @@ import { getSchema } from '@tiptap/core'
 import { EditorState } from '@tiptap/pm/state'
 import StarterKit from '@tiptap/starter-kit'
 import { createPromptTextColorHighlightPlugin, findPromptTextColorRanges } from './promptTextColorHighlight'
-import { normalizePromptTextColorRules, setPromptTextColorRules, type PromptTextColorRule } from './promptTextColorPreference'
+import { normalizePromptTextColorRules, promptTextDisplayColor, PROMPT_TEXT_COLOR_PRESETS, setPromptTextColorRules, type PromptTextColorRule } from './promptTextColorPreference'
 
 const rule: PromptTextColorRule = {
   id: 'colon',
@@ -23,6 +23,14 @@ const rule: PromptTextColorRule = {
 }
 
 describe('prompt text color rules', () => {
+  it('adapts preset colors at display time without rewriting saved values or changing custom colors', () => {
+    for (const color of [...PROMPT_TEXT_COLOR_PRESETS, '#245B78']) {
+      expect(promptTextDisplayColor(color)).toMatch(/^light-dark\(#[\da-f]{6}, #[\da-f]{6}\)$/i)
+      expect(normalizePromptTextColorRules([{ ...rule, color }])[0].color).toBe(color)
+    }
+    expect(promptTextDisplayColor('#A112F3')).toBe('#A112F3')
+  })
+
   it('colors after the start marker through the end marker for every occurrence', () => {
     expect(findPromptTextColorRanges('人物：看向窗外。声音：雨声。', [rule])).toEqual([
       { from: 3, to: 8, color: '#245B78', ruleId: 'colon' },

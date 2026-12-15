@@ -19,6 +19,12 @@
 import type { GenerationCanvasEdge, GenerationCanvasNode } from '../model/generationCanvasTypes'
 import { resolveReferenceSlots } from '../runner/referenceSlots'
 import { archetypeForNode } from '../agent/referenceEdgeCapability'
+import { blockingDiagramUrls } from '../../../../electron/shared/blockingVideoReferences'
+import { explicitShotDiagramReferenceUrls } from '../../../../electron/shared/shotBlockingMentions'
+import { promptMediaEdgeInputs } from '../../../../electron/shared/promptMediaEdges'
+import { videoPromptReferenceMedia } from '../../../../electron/shared/drama/videoCardSubmission'
+import { referenceInputMode, referenceSlotStorage } from './controls/archetypeMeta'
+import { shotVideoReferenceMode } from '../runner/shotVideoReferenceMode'
 import type { PromptMentionKind, PromptMentionReference } from '../../assets/promptMentions'
 
 export type ReferenceNumberingEntry = {
@@ -62,30 +68,62 @@ export function usesArchetypeMentionLabels(node: GenerationCanvasNode): boolean 
  * 节点当前参考的编号表（单一真相源）：面板顺序 + 同 kind 内序号 + 档案措辞。
  * 面板徽标、画布提示词行、文本框 chip、@ 候选、发送投影全部以它为准。
  */
-export function resolveReferenceNumbering(
+export function resolveReferencePanel(
   target: GenerationCanvasNode,
   nodes: readonly GenerationCanvasNode[],
   edges: readonly GenerationCanvasEdge[],
-): ReferenceNumberingEntry[] {
-  const counts: Record<PromptMentionKind, number> = { image: 0, video: 0, audio: 0 }
-  const entries: ReferenceNumberingEntry[] = []
-  for (const slot of resolveReferenceSlots(target, nodes as GenerationCanvasNode[], edges as GenerationCanvasEdge[])) {
+) {
+  const known = target.kind === 'video' && target.prompt?.includes('@[asset:') ? blockingDiagramUrls([],nodes) : []
+  const explicit = known.length ? explicitShotDiagramReferenceUrls(target.prompt ?? '',known) : []
+  const connected = target.kind === 'video' ? promptMediaEdgeInputs(target,nodes,edges).connectedDiagramUrls : []
+  const allowedDiagrams = new Set([...explicit,...connected])
+  const storedMedia = target.kind === 'video' && target.prompt?.includes('@[asset:') ? videoPromptReferenceMedia(target.prompt) : []
+  const archetype = allowedDiagrams.size || storedMedia.length ? archetypeForNode(target) : undefined
+  const mode = archetype && (allowedDiagrams.size ? shotVideoReferenceMode(archetype,target.meta ?? {}) : referenceInputMode(archetype,target.meta))
+  if (allowedDiagrams.size && mode && archetype) {
+    const meta = target.meta ?? {}
+    target = {...target,meta:{...meta,archetype:{...meta.archetype as object,id:archetype.id,modeId:mode.id}}}
+  }
+  const slots = resolveReferenceSlots(target, nodes as GenerationCanvasNode[], edges as GenerationCanvasEdge[], storedMedia).map(slot => {
     const kind = mentionKindForSlot(slot.slotKind)
-    if (!kind) continue
-    for (const fill of slot.fills) {
-      if (!fill.url) continue
-      counts[kind] += 1
-      const label = archetypeMentionLabel(target, kind)
-      entries.push({
-        url: fill.url,
-        kind,
-        index: counts[kind],
-        ...(label ? { label } : {}),
-        token: `${label || GENERIC_KIND_LABEL[kind]}${counts[kind]}`,
-      })
+    const fills = slot.fills.flatMap(fill => fill.url ? [fill.url] : [])
+    const legacyImages = slot.slotKind === 'image_ref' && mode && Array.isArray(target.meta?.referenceImages)
+      ? target.meta.referenceImages.filter((url):url is string => typeof url === 'string' && !!url) : []
+    const urls = legacyImages.length ? [...new Set([...legacyImages,...fills])].slice(0, slot.max) : fills
+    const visible = mode && kind === 'image' ? urls.filter(url => !known.includes(url) || allowedDiagrams.has(url)) : urls
+    return { slot, kind, urls: visible, pending: slot.fills.filter(fill => !fill.url).length }
+  })
+  if (mode) {
+    const media = [...storedMedia,...Array.from(allowedDiagrams,url=>({url,kind:'image' as const}))]
+    for (const {url,kind} of media) {
+      if (known.includes(url) && !allowedDiagrams.has(url)) continue
+      const destination = slots.find(item => item.slot.slotKind === kind + '_ref')
+      if (!destination || slots.some(item => item.kind === kind && item.urls.includes(url))) continue
+      const count = slots.reduce((total, item) => total + (item.kind === kind ? item.urls.length : 0), 0)
+      if (count >= destination.slot.max) continue
+      destination.urls.push(url)
     }
   }
-  return entries
+  return { target, slots }
+}
+
+/** 用存储键区分同类型素材的不同用途，例如参考图和首帧。 */
+export function referencePanelSlot(panel: ReturnType<typeof resolveReferencePanel> | undefined, key: string) {
+  return panel?.slots.find(({ slot }) => referenceSlotStorage({ kind: slot.slotKind })?.metaKey === key)
+}
+
+export function resolveReferenceNumbering(
+  target: GenerationCanvasNode, nodes: readonly GenerationCanvasNode[], edges: readonly GenerationCanvasEdge[],
+): ReferenceNumberingEntry[] {
+  const counts: Record<PromptMentionKind, number> = { image: 0, video: 0, audio: 0 }
+  return resolveReferencePanel(target,nodes,edges).slots.flatMap(({kind,urls}) => {
+    if (!kind) return []
+    const label = archetypeMentionLabel(target,kind)
+    return urls.map(url => {
+      const index = ++counts[kind]
+      return {url,kind,index,...(label && {label}),token:(label || GENERIC_KIND_LABEL[kind])+index}
+    })
+  })
 }
 
 /** 编号表 → 提示词 @ 引用的形状（url / kind / index / 档案措辞）。 */
@@ -107,25 +145,4 @@ export function orderedReferenceImageUrls(
   return resolveReferenceSlots(target, nodes as GenerationCanvasNode[], edges as GenerationCanvasEdge[])
     .filter((slot) => slot.slotKind === 'image_ref')
     .flatMap((slot) => slot.fills.map((fill) => fill.url).filter((url): url is string => Boolean(url)))
-}
-
-/**
- * 把图片 url 列表按**面板槽位顺序**重排（只动落在 image_ref 槽里的那些）。
- *
- * 存在的理由：6home 声明了 lastFrameToImageRef —— 尾帧边落 image_ref[1]（占位边），
- * 而发送侧是「边在前 + 上传在后」合并的 → 面板①（上传的第一张）与请求里的 @图1（尾帧）
- * 不是同一张图，张冠李戴。这里按面板的位置顺序重排，**其余档案一字不变**（由调用方按档案声明开关）。
- */
-export function orderImageUrlsByPanelSlots(
-  target: GenerationCanvasNode,
-  nodes: readonly GenerationCanvasNode[],
-  edges: readonly GenerationCanvasEdge[],
-  urls: readonly string[],
-): string[] {
-  if (!urls.length) return [...urls]
-  const panelOrder = orderedReferenceImageUrls(target, nodes, edges)
-  if (!panelOrder.length) return [...urls]
-  // 面板顺序在前（含 meta 上传来的那些），面板外的一律保持原有相对次序跟在后面。
-  const inPanel = new Set(panelOrder)
-  return [...panelOrder, ...urls.filter((url) => !inPanel.has(url))]
 }

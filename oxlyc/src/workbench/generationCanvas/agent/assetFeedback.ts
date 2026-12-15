@@ -1,13 +1,44 @@
-import { assetFeedbackMode } from '../../../../electron/shared/canvasAssetFeedback'
-import type { CanvasChatQuestion } from '../../../../electron/shared/canvasChat'
+import { assetFeedbackMode, isAssetPromptReturnOnly, isFeedbackFollowup } from '../../../../electron/shared/canvasAssetFeedback'
+import type { CanvasChatQuestion, CanvasChoiceReply } from '../../../../electron/shared/canvasChat'
+import { promptSource } from '../../../../electron/shared/canvasPromptRevision'
+import { resolvePromptRevision } from './promptRevisionTarget'
 import type { GenerationCanvasNode } from '../model/generationCanvasTypes'
+import type { WorkbenchAiMessage } from '../../ai/workbenchAiTypes'
 
-export function canvasAssetFeedback(text: string, nodes: readonly GenerationCanvasNode[], selected: string[], canvasId: string, previous?: CanvasChatQuestion) {
-  const visual = nodes.filter(node => ['image', 'asset', 'character', 'scene', 'keyframe'].includes(node.kind) || node.result?.type === 'image' || selected.includes(node.id) && node.prompt?.trim())
+/** User statements carry scope. An assistant's mistaken claim about a generated image or edited shot cannot change it. */
+export function priorVisualRequests(history: readonly WorkbenchAiMessage[], canvasId: string): string[] {
+  const requests: string[] = []
+  for (let i = history.length-1; i >= 0 && requests.length < 8; i--) {
+    const message = history[i]
+    if (message.role !== 'user') {
+      if (message.canvasReferences?.some(ref => ref.canvasId !== canvasId) || message.canvasActivity?.some(a =>
+        a.question?.directionCanvasId && a.question.directionCanvasId !== canvasId || a.feedbackCanvasId && a.feedbackCanvasId !== canvasId)) break
+      continue
+    }
+    if (message.attachments?.length || message.nativeSkill || !assetFeedbackMode(message.content, true)
+      && !isFeedbackFollowup(message.content) && !/所指资产卡「[^」]+」/u.test(message.content)) break
+    requests.unshift(message.content)
+  }
+  return requests.some(request => !isFeedbackFollowup(request)) ? requests : []
+}
+
+export function canvasAssetFeedback(text: string, nodes: readonly GenerationCanvasNode[], selected: string[], canvasId: string, previous?: CanvasChatQuestion, history: readonly WorkbenchAiMessage[] = [], choice?: CanvasChoiceReply) {
+  const visual = nodes.filter(node => node.kind !== 'video' && node.result?.type !== 'video' && (['image', 'asset', 'character', 'scene', 'keyframe'].includes(node.kind) || node.result?.type === 'image' || selected.includes(node.id) && node.prompt?.trim()))
   const question = previous?.directionCanvasId === canvasId ? previous : undefined
   const buttonAnswer = !!question && text.startsWith('关于“' + question.prompt + '”：')
-  const mode = buttonAnswer ? 'prompt' : assetFeedbackMode(text, !!visual.length, !!question)
+  const previousRequests = priorVisualRequests(history, canvasId)
+  const shortFollowup = previousRequests.length > 0 && isFeedbackFollowup(text)
+  const revision = resolvePromptRevision(text, nodes, selected, canvasId, previous, history, choice)
+  const pendingCardName = history.at(-1)?.canvasActivity?.some(activity => activity.toolName === 'canvas.feedbackCard'
+    && activity.feedbackCanvasId === canvasId && activity.cardNameRequested)
+  const suppliedCardName = pendingCardName && text.trim().length <= 160 && !/[。！？!?\n]/u.test(text) && !/(?:生成|出图|删[除掉]|创建|编辑|视频节点)/u.test(text)
+  let mode = buttonAnswer || shortFollowup || suppliedCardName ? 'prompt' as const : assetFeedbackMode(text, !!visual.length || !!previousRequests.length, !!question)
+  if (!mode && (question?.promptTarget || revision?.source === 'chat' || revision?.question && !promptSource(text))) mode = revision?.mode
   if (!mode) return
+  const previousCard = [...previousRequests].reverse().map(request => assetFeedbackMode(request, true)).find(item => item === 'cardDraft' || item === 'cardWrite')
+  if (suppliedCardName || buttonAnswer && /所指资产卡「[^」]+」/u.test(text)) mode = previousCard ?? 'cardDraft'
+  else if (mode === 'prompt' && revision?.source !== 'canvas' && revision?.source !== 'chat' && (previousCard || revision?.source === 'library')) mode = 'cardDraft'
+  if (isAssetPromptReturnOnly(text) && mode === 'cardWrite') mode = 'cardDraft'
   const names = visual.filter(node => node.title.trim() && text.includes(node.title.trim()))
   const named = names.filter(node => !names.some(other => other.title !== node.title && other.title.includes(node.title)))
   const pinned = visual.find(node => node.id === question?.directionNodeId)
@@ -21,11 +52,16 @@ export function canvasAssetFeedback(text: string, nodes: readonly GenerationCanv
   const selectedMatches = related.filter(node => selected.includes(node.id))
   const targets = selectedMatches.length === 1 ? selectedMatches : related.length ? related
     : visual.length === 1 && /这[个张版]|原词|我.{0,3}提示词/.test(text) ? visual : []
-  const target = targets.length === 1 ? targets[0] : undefined
-  const reference = [question && !buttonAnswer && '上一问：' + question.prompt,
+  const explicitCard = mode === 'cardDraft' || mode === 'cardWrite'
+  const sourceQuestion = mode === 'prompt' && (!buttonAnswer || question?.promptTarget) && !suppliedCardName ? revision?.question : undefined
+  const target = revision?.target ?? (!explicitCard && !sourceQuestion && !revision?.source && targets.length === 1 ? targets[0] : undefined)
+  const reference = [previousRequests.length > 0 && '同一段视觉反馈中用户此前的原话：' + JSON.stringify(previousRequests),
+    question && !buttonAnswer && '上一问：' + question.prompt,
     targets.length > 0 && '相关画布节点（按 ID 核实原文和版本）：' + JSON.stringify(targets.slice(0, 12).map(n => ({ nodeId: n.id, title: n.title }))),
     targets.length > 1 && '同名候选不唯一，先让用户点选版本。'].filter(Boolean).join('\n\n')
-  return { mode, context: [text, reference].filter(Boolean).join('\n\n'), reference, target, targets }
+  const fullReference = [reference, revision?.reference].filter(Boolean).join('\n\n')
+  return { mode, context: [text, fullReference].filter(Boolean).join('\n\n'), reference: fullReference, target, targets, requests: [...previousRequests, text],
+    sourceQuestion, competingNodes: !!revision?.competingNodes, source: revision?.source, suppliedCardName: !!suppliedCardName }
 }
 
 // A provider may answer in prose instead of emitting its question tool. Keep a usable choice card in that case.

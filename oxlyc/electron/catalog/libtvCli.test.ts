@@ -41,6 +41,17 @@ describe("LibTV prompt references", () => {
     );
   });
 
+  it("enforces the selected model's length after expanding the reference, counting Unicode code points", () => {
+    const source = "甲🙂 @image1";
+    const delivered = "甲🙂 {{Node image-node-a}}";
+    const length = [...delivered].length;
+    const schema = (maxLength: number) => ({ properties: { prompt: { maxLength } } });
+    expect(projectLibtvPromptReferences(source, upstream, schema(length))).toBe(delivered);
+    expect(() => projectLibtvPromptReferences(source, upstream, schema(length - 1))).toThrow(`实际提交文本为 ${length} 个字符`);
+    expect(projectLibtvPromptReferences(source, upstream, schema(0))).toBe(delivered);
+    expect(projectLibtvPromptReferences(source, upstream, {})).toBe(delivered);
+  });
+
   it("does not partially match a two-digit index", () => {
     const images = Array.from({ length: 10 }, (_, index) => `image-node-${index + 1}`);
     expect(projectLibtvPromptReferences("参考 @image10", { ...upstream, images })).toBe(

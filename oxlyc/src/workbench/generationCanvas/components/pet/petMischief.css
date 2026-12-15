@@ -1,0 +1,53 @@
+[data-pet-contact="left"] { --contact: -1; }
+[data-pet-contact="right"] { --contact: 1; }
+.pet-crumbs {
+  position: absolute;
+  left: calc(50% + var(--contact) * 61px);
+  z-index: -1;
+  scale: var(--contact) 1;
+  pointer-events: none;
+}
+.pet-crumbs i {
+  position: absolute;
+  width: 6px;
+  height: 5px;
+  border-radius: 60% 35% 50% 30%;
+  background: #ffd699;
+  box-shadow: inset -1px -2px #cf754899, 0 0 0 1px #fff2da;
+  --crumb: 19px;
+}
+.pet-crumbs i:nth-child(2) { --crumb: 32px; width: 4px; }
+.pet-crumbs i:nth-child(3) { --crumb: 5px; height: 4px; }
+.pet-crumbs i:nth-child(4) { --crumb: 40px; background: #f597ab; }
+.pet-crumbs i:nth-child(5) { --crumb: 12px; background: #ffc467; width: 4px; }
+[data-pet-snack="heart"] .pet-crumbs i { background: #ff81a2; border-radius: 60% 60% 50% 20%; }
+[data-pet-snack="gulp"] .pet-crumbs i { width: 8px; height: 7px; }
+@media (prefers-reduced-motion: no-preference) {
+  [data-pet-trick] .pet-character { transition: translate .2s ease-out; }
+  [data-pet-trick="kick"][data-pet-pose="flail"] .pet-character { animation: pet-kick .53s both; }
+  [data-pet-trick="push"][data-pet-pose="brace"] .pet-character { translate: calc(var(--contact) * -8px) 0; }
+  [data-pet-trick="push"][data-pet-pose="reachOut"] .pet-character { animation: pet-shove .42s both; }
+  .pet-crumbs i { animation: pet-crumble .51s ease-in both; }
+  .pet-crumbs i:nth-child(even) { animation-delay: .07s; }
+  [data-pet-trick="toss"][data-pet-pose="twirl"] .pet-character { animation: pet-launch .69s ease-out; }
+}
+@keyframes pet-kick {
+  0% { transform: rotate(calc(var(--contact) * -6deg)); }
+  42%, 51% { transform: translate(calc(var(--contact) * 33px), -8px) rotate(calc(var(--contact) * -13deg)); }
+  80% { transform: translate(calc(var(--contact) * -4px), 1px); }
+}
+@keyframes pet-shove {
+  0%, 14% { transform: translateX(calc(var(--contact) * 21px)) rotate(calc(var(--contact) * 12deg)); }
+  78% { transform: translateX(calc(var(--contact) * -7px)) rotate(calc(var(--contact) * -7deg)); }
+}
+@keyframes pet-crumble {
+  0% { opacity: 0; }
+  12% { opacity: 1; }
+  38% { transform: translate(calc(var(--crumb) * .55), -9px) rotate(-35deg); }
+  100% { opacity: 0; transform: translate(var(--crumb), 37px) rotate(170deg); }
+}
+@keyframes pet-launch {
+  0% { transform: translateY(3px) rotate(-9deg); }
+  33% { transform: translateY(-14px) rotate(7deg); }
+  74% { transform: translateY(1px) rotate(-3deg); }
+}

@@ -69,10 +69,8 @@ export function isRelayEdge(edge: PlannedEdge, kindByClientId: ReadonlyMap<strin
 }
 
 /**
- * Pure helper extracted from AgentPlanCard so it can be unit-tested
- * without pulling in React. Detects a `create_canvas_nodes` call
- * optionally paired with `connect_canvas_edges` and folds them into a
- * single summary the storyboard plan card can render.
+ * Summarizes a `create_canvas_nodes` call and optional
+ * `connect_canvas_edges` call as a single storyboard plan.
  */
 export function summarizeAgentPlan(calls: readonly PendingToolCallLike[]): AgentPlanSummary | null {
   const createCall = calls.find((call) => call.toolName === 'create_canvas_nodes')

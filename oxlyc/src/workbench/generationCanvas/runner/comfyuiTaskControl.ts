@@ -1,9 +1,10 @@
 // ComfyUI 任务的取消登记 + ws 进度 watch 帮手（P 轨 · 2026-08-01 拍板遮罩取消）。
-// 取消语义：① /interrupt + /queue delete（主进程 best-effort 双发）② 本地登记 nodeId → 轮询下一 tick
+// 取消语义：① /interrupt + /queue delete（主进程 best-effort 双发）② 本地登记 runId → 轮询下一 tick
 // 抛 ComfyuiTaskCancelledError（免费查询即刻停，不等 20min 硬超时）③ setNodeStatus(id,'idle') 走
 // 既有 cancelled 语义（canvasRunActions：最新 run 标 cancelled、节点回 idle，不进红色错误桶）。
 import { getDesktopBridge } from '../../../desktop/bridge'
-import { useGenerationCanvasStore } from '../store/generationCanvasStore'
+import type { GenerationCanvasNode } from '../model/generationCanvasTypes'
+import { captureGenerationOrigin, generationRunTarget, originDocument } from './generationOwner'
 import { useComfyuiPreviewStore } from '../store/comfyuiPreviewStore'
 
 const cancelRequested = new Set<string>()
@@ -26,29 +27,30 @@ export function isComfyuiTaskCancelledError(error: unknown): error is ComfyuiTas
   return error instanceof Error && error.name === 'ComfyuiTaskCancelledError'
 }
 
-export function isComfyuiCancelRequested(nodeId: string): boolean {
-  return cancelRequested.has(nodeId)
+export function isComfyuiCancelRequested(runId: string): boolean {
+  return cancelRequested.has(runId)
 }
 
-export function clearComfyuiCancel(nodeId: string): void {
-  cancelRequested.delete(nodeId)
+export function clearComfyuiCancel(runId: string): void {
+  cancelRequested.delete(runId)
 }
 
 /** 遮罩取消按钮入口。prompt_id 优先读 node.progress.taskId，回落 runs[0].taskId（progress 是整体替换、run 是保底）。 */
-export function requestComfyuiCancel(node: {
-  id: string
-  progress?: { taskId?: string } | null
-  runs?: Array<{ taskId?: string }> | null
-}): void {
-  cancelRequested.add(node.id)
-  const promptId = (node.progress?.taskId || node.runs?.[0]?.taskId || '').trim()
+export function requestComfyuiCancel(node: Pick<GenerationCanvasNode, 'id' | 'title' | 'runs' | 'progress'>,
+  origin = captureGenerationOrigin(node.title)): void {
+  const runId = node.runs?.[0]?.id
+  const current = originDocument(origin)?.nodes.find(candidate => candidate.id === node.id)
+  if (!current || current.runs?.[0]?.id !== runId || (current.status !== 'running' && current.status !== 'queued')) return
+  const promptId = (current.progress?.taskId || current.runs?.[0]?.taskId || '').trim()
+  if (!runId && (!promptId || promptId !== node.progress?.taskId)) return
+  cancelRequested.add(runId || JSON.stringify([origin.projectId, origin.canvasId, node.id, promptId]))
   const tasks = getDesktopBridge()?.tasks
   if (promptId) {
     void tasks?.comfyuiInterrupt?.(promptId).catch(() => undefined)
     void tasks?.comfyuiUnwatch?.(promptId).catch(() => undefined)
+    useComfyuiPreviewStore.getState().clearPreview(promptId)
   }
-  useComfyuiPreviewStore.getState().clearPreview(node.id)
-  useGenerationCanvasStore.getState().setNodeStatus(node.id, 'idle')
+  generationRunTarget(origin, node.id, runId).status('idle')
 }
 
 /** 提交拿到 prompt_id 后登记 ws 进度（fire-and-forget：桥不在/失败 = 没有进度，轮询照常兜底）。 */
@@ -65,5 +67,6 @@ export function watchComfyuiProgress(payload: {
 }
 
 export function unwatchComfyuiProgress(promptId: string): void {
+  useComfyuiPreviewStore.getState().clearPreview(promptId)
   void getDesktopBridge()?.tasks?.comfyuiUnwatch?.(promptId).catch(() => undefined)
 }

@@ -5,6 +5,7 @@ import { localizeRemoteResultUrl } from './resultAssetLocalization'
 import { captureGenerationOrigin, generationRunTarget } from './generationOwner'
 import { liveNodeRuns } from '../store/liveNodeRuns'
 import { waitForCatalogTaskResult } from './catalogTaskActions'
+import { clearComfyuiCancel, isComfyuiCancelRequested } from './comfyuiTaskControl'
 import { resolveGenerationReferences } from './generationReferenceResolver'
 import { asTrimmedString, resolveTaskKind, selectedModelKey, selectedVendor } from './catalogTaskResolve'
 import { normalizeCatalogTaskResult } from './catalogTaskResultParse'
@@ -12,9 +13,11 @@ import i18n from '../../../i18n'
 import { getDesktopBridge } from '../../../desktop/bridge'
 import { useProjectCanvasStore } from '../../project/projectCanvasStore'
 import { isTaskQueryFailure } from '../../../../electron/shared/canvasImageReceipt'
+import { useToastStore } from '../../../ui/toast'
+import { doubaoAspectRecovery } from '../store/doubaoAspectRecovery'
 
 /** 从一个 recoverable 节点重建续查所需的 {taskId, vendor, taskKind, modelKey}（全在节点上，taskId 已落盘）。 */
-function buildRecoverPayload(nodeId: string): { taskId: string; vendor: string; taskKind: ReturnType<typeof resolveTaskKind>; prompt: string; modelKey: string } | null {
+function buildRecoverPayload(nodeId: string): { taskId: string; vendor: string; taskKind: ReturnType<typeof resolveTaskKind>; prompt: string; modelKey: string; shotBlocking4kDelivery?:true } | null {
   const state = useGenerationCanvasStore.getState()
   const node = state.nodes.find((candidate) => candidate.id === nodeId)
   if (!node) return null
@@ -79,19 +82,45 @@ export async function recoverNodeResult(nodeId: string): Promise<void> {
   if (liveNodeRuns.has(key)) return
   liveNodeRuns.add(key, origin)
   const target = generationRunTarget(origin, id, runId)
-  target.status('running')
-  target.progress({ runId, phase: 'still-generating', message: i18n.t('generationCommon.recoverable.retrievingResult'), taskId: payload.taskId })
+  const originals = doubaoAspectRecovery(node)
   try {
+    // 旧画幅错误只查询本地已完成的任务。保留原错误供文件不可用时重试，不把编辑后的提示词写回旧作品。
+    if (originals) {
+      const readOriginal = async ({ query, createdAt }: typeof originals.current) => {
+        const { vendor, result } = await fetchWorkbenchTaskResultByVendor({ ...query, prompt: '', projectId: origin.projectId,
+          sceneName: origin.sceneName, nodeTitle: node.title, nodeId: id })
+        if (vendor !== query.vendor || result.id !== query.taskId || result.kind !== query.taskKind ||
+            result.status !== 'succeeded' || result.assets.length !== 1 || result.assets[0].type !== 'image' ||
+            !result.assets[0].url?.startsWith('oxlyc-local://')) throw new Error('Missing local Doubao image')
+        const image = normalizeCatalogTaskResult(result, node)
+        return { ...image, model: image.provenance?.modelKey || query.modelKey, createdAt: createdAt || image.createdAt }
+      }
+      const primary = await readOriginal(originals.current)
+      if (originals.older) {
+        try {
+          primary.batchResults = [await readOriginal(originals.older)]
+        } catch {
+          useToastStore.getState().push({ type: 'warning', message: i18n.t('generationCommon.recoverable.originalHistoryUnavailable') })
+        }
+      }
+      target.complete(primary)
+      return
+    }
+    target.status('running')
+    target.progress({ runId, phase: 'still-generating', message: i18n.t('generationCommon.recoverable.retrievingResult'), taskId: payload.taskId })
     let current: TaskResultDto
     try {
       const { result } = await fetchWorkbenchTaskResultByVendor({ ...payload, projectId: origin.projectId, sceneName: origin.sceneName, nodeTitle: node.title, nodeId: id })
       current = await waitForCatalogTaskResult(payload.vendor, {
-        kind: payload.taskKind, prompt: payload.prompt, extras: { nodeId: id, modelKey: payload.modelKey },
-      }, result, { origin, onProgress: progress => target.progress({ ...progress, runId }) })
+        kind: payload.taskKind, prompt: payload.prompt, extras: { nodeId: id, modelKey: payload.modelKey,
+          ...(payload.shotBlocking4kDelivery && {shotBlocking4kDelivery:true}) },
+      }, result, { origin, idempotencyKey: key, onProgress: progress => target.progress({ ...progress, runId }) })
     } catch (error) {
+      if (isComfyuiCancelRequested(key)) return
       target.status('recoverable', error instanceof Error ? error.message : String(error))
       return
     }
+    if (isComfyuiCancelRequested(key)) return
     if (isTaskQueryFailure(current)) {
       target.status('recoverable', current.error)
       return
@@ -99,9 +128,18 @@ export async function recoverNodeResult(nodeId: string): Promise<void> {
     const normalized = normalizeCatalogTaskResult(current, node)
     const localized = await localizeRemoteResultUrl(normalized, origin.projectId, id, origin)
     target.complete(localized)
+    if (localized.type === 'image' && node.meta?.sceneBlockingSceneId && node.meta.sceneBlockingSlot) {
+      // A recovered run can predate edits to the plan. Keep its image and let the user adopt it.
+      useToastStore.getState().push({ message: '站位图已从原任务找回，可在本场站位中采用。', type: 'success', actionLabel: '查看站位',
+        onAction: () => window.dispatchEvent(new CustomEvent('oxlyc:scene-blocking-open', { detail: {
+          projectId: origin.projectId, canvasId: origin.canvasId, sceneId: node.meta?.sceneBlockingSceneId, phase: node.meta?.sceneBlockingSlot,
+        } })) })
+    }
   } catch (error) {
-    target.status('error', error instanceof Error ? error.message : String(error))
+    if (originals) useToastStore.getState().push({ type: 'error', message: i18n.t('generationCommon.recoverable.originalUnavailable') })
+    else target.status('error', error instanceof Error ? error.message : String(error))
   } finally {
+    clearComfyuiCancel(key)
     liveNodeRuns.delete(key)
     await persistActiveWorkbenchProjectNow().catch(() => {})
   }
@@ -111,5 +149,8 @@ export async function recoverNodeResult(nodeId: string): Promise<void> {
 export function dismissRecoverableNode(nodeId: string): void {
   const id = String(nodeId || '').trim()
   if (!id) return
-  useGenerationCanvasStore.getState().setNodeStatus(id, 'error', '已标记为失败：生成超时，未找回结果。可重新生成。')
+  const store = useGenerationCanvasStore.getState()
+  const node = store.nodes.find(candidate => candidate.id === id)
+  store.setNodeStatus(id, 'error', node && doubaoAspectRecovery(node)
+    ? i18n.t('generationCommon.recoverable.originalDismissed') : '已标记为失败：生成超时，未找回结果。可重新生成。')
 }

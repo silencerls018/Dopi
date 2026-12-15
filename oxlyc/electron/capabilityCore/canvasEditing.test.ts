@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from 'vitest'
 import { editCanvas, editProjectCanvas } from './canvasEditing'
 import type { CanvasSnapshot } from './canvasGraph'
+import { storedFootprint } from '../shared/canvasInsertionGeometry'
+import { organizeCanvasTool } from '../shared/organizeCanvasTool'
 
 const fixture = (): CanvasSnapshot => ({ capabilityCanvasId: 'one', selectedNodeIds: ['a'], nodes: [
   { id: 'a', kind: 'text', title: '原名', prompt: '原文\n不能改', contentJson: { type: 'doc', content: [] }, position: { x: 10, y: 20 }, size: { width: 200, height: 100 } },
@@ -8,6 +10,80 @@ const fixture = (): CanvasSnapshot => ({ capabilityCanvasId: 'one', selectedNode
 ], edges: [{ id: 'e', source: 'a', target: 'b', mode: 'reference' }], groups: [] })
 
 describe('canvas assistant edits', () => {
+  it('uses real renderer sizes, preserves frozen groups and commits only coordinates in one write', async () => {
+    const source = fixture()
+    source.nodes.reverse()
+    source.nodes.push(
+      { id: 'empty', title: '空草稿', kind: 'image', position: { x: 9, y: 18 }, status: 'idle' },
+      { id: 'queued', title: '下一批', kind: 'image', position: { x: 9, y: 18 }, status: 'idle' },
+    )
+    source.groups = [{ id: 'g', name: '在做的分组', categoryId: 'shots', nodeIds: ['empty', 'queued'], createdAt: 1, updatedAt: 1 }]
+    source.capabilityLayout = { sizes: { a: { width: 2200, height: 120 } }, busyNodeIds: ['queued'] }
+    const original = structuredClone(source)
+    const readDoc = vi.fn(async () => source), apply = vi.fn()
+    const gateway = { readDoc, apply, confirmSpend: async () => null, confirmPlan: async () => true }
+    const { results } = await editProjectCanvas(gateway, organizeCanvasTool.build({}).operations)
+    expect(readDoc).toHaveBeenCalledWith(undefined, { forLayout: true })
+    expect(apply).toHaveBeenCalledTimes(1)
+    expect(apply.mock.calls[0][1]).toBe(source)
+    expect(source).toEqual(original)
+    const next: CanvasSnapshot = apply.mock.calls[0][0]
+    expect(next).not.toHaveProperty('capabilityLayout')
+    expect(next.nodes[1].position.x + 2200).toBeLessThan(next.nodes[0].position.x)
+    expect(next.nodes.slice(2)).toEqual(source.nodes.slice(2))
+    expect(next.groups).toEqual(source.groups)
+    expect(next.edges).toEqual(source.edges)
+    expect(results[0]).toMatchObject({ mode: 'flow', busyCount: 1, fixedGroupMemberCount: 1,
+      protectedCount: 2, overlapCount: 1, skippedGroupNames: ['在做的分组'] })
+    expect(results[0].message).toContain('未完成任务')
+    expect(results[0].message).toContain('重叠')
+  })
+  it('rejects invalid modes, mixed whole-canvas edits and misleading partial targets atomically', async () => {
+    const source = fixture(), apply = vi.fn()
+    const gateway = { readDoc: async () => source, apply, confirmSpend: async () => null, confirmPlan: async () => true }
+    const op = { type: 'organize_by_category', mode: 'flow' }
+    for (const operations of [[{ ...op, mode: 'unknown' }], [{ ...op, nodeIds: ['a'] }], [op, { type: 'update', nodeId: 'a', title: '改名' }]])
+      await expect(editProjectCanvas(gateway, operations)).rejects.toThrow()
+    expect(apply).not.toHaveBeenCalled()
+    expect(source).toEqual(fixture())
+  })
+  it('organizes 266 nodes into their existing category views in one undoable write and skips a repeat', async () => {
+    const source = fixture()
+    source.nodes = Array.from({ length: 266 }, (_, i) => ({
+      ...source.nodes[i % 2], id: 'n' + i, kind: 'image', position: { x: 0, y: 0 },
+      categoryId: i < 11 ? 'scene' : i < 14 ? 'prop' : i < 18 ? 'cast' : i < 104 ? 'shots' : undefined,
+    }))
+    source.edges = [{ id: 'link', source: 'n3', target: 'n48' }]
+    source.selectedNodeIds = ['n3', 'n48']
+    source.groups = [
+      { id: 'g1', name: '布景', categoryId: 'scene', nodeIds: ['n0', 'n2'], createdAt: 1, updatedAt: 1 },
+      { id: 'g2', name: '底图', categoryId: 'shots', nodeIds: [], createdAt: 1, updatedAt: 1 },
+      { id: 'g3', name: '走廊', categoryId: 'shots', parentGroupId: 'g2', nodeIds: ['n48', 'n148'], createdAt: 1, updatedAt: 1 },
+    ]
+    source.nodes[0].locked = true
+    source.nodes[2].position.x = 2000
+    const original = structuredClone(source)
+    let current = source
+    const apply = vi.fn(async (snapshot: CanvasSnapshot) => { current = snapshot })
+    const gateway = { readDoc: async () => current, apply, confirmSpend: async () => null, confirmPlan: async () => true }
+    const operations = [{ type: 'organize_by_category' }]
+    const first = await editProjectCanvas(gateway, operations)
+    expect(first.results[0].mode).toBe('type')
+    expect(first.results[0]).toMatchObject({ categoryCounts: { scene: 11, prop: 3, cast: 4, shots: 248 },
+      lockedCount: 1, fixedGroupMemberCount: 1 })
+    expect(first.results[0].movedCount).toBeGreaterThan(250)
+    expect(current.nodes[0]).toEqual(original.nodes[0])
+    expect(current.nodes[2]).toEqual(original.nodes[2])
+    expect({ ...current, nodes: current.nodes.map((n, i) => ({ ...n, position: original.nodes[i].position })) }).toEqual(original)
+    expect(source).toEqual(original)
+    const boxes = current.nodes.map(node => ({ ...node.position, ...storedFootprint(node) }))
+    const overlap = boxes.some((box, i) => boxes.slice(i + 1).some(other =>
+      box.x < other.x + other.width && box.x + box.width > other.x && box.y < other.y + other.height && box.y + box.height > other.y))
+    expect(overlap).toBe(false)
+    expect((await editProjectCanvas(gateway, operations)).results[0].movedCount).toBe(0)
+    expect(apply).toHaveBeenCalledTimes(1)
+    expect(apply).toHaveBeenCalledWith(current, source)
+  })
   it('renames without replacing prompt, rich text, ids or assets; moves and resizes atomically', () => {
     const before = fixture(), original = structuredClone(before)
     const { snapshot } = editCanvas(before, [{ type: 'update', nodeId: 'a', title: '新名', position: { x: 50, y: 80 }, size: { width: 300, height: 160 } }])
@@ -39,6 +115,26 @@ describe('canvas assistant edits', () => {
   it('lays out real node sizes with gaps and disconnects selected edges', () => {
     const { snapshot } = editCanvas(fixture(), [{ type: 'layout', nodeIds: ['a', 'b'], columns: 2, gap: 40 }, { type: 'disconnect', edgeIds: ['e'] }])
     expect(snapshot.nodes[1].position).toEqual({ x: 250, y: 20 }); expect(snapshot.edges).toEqual([])
+  })
+  it('keeps pending work and whole groups fixed for custom grids while preserving single-node editing', async () => {
+    const source = fixture()
+    source.groups = [{ id: 'grp', name: '第一场', categoryId: 'shots', nodeIds: ['a', 'b'], createdAt: 1, updatedAt: 1 }]
+    source.capabilityLayout = { sizes: {}, busyNodeIds: ['b'] }
+    const readDoc = vi.fn(async () => source), apply = vi.fn()
+    const gateway = { readDoc, apply, confirmSpend: async () => null, confirmPlan: async () => true }
+    const op = { type: 'layout', nodeIds: ['a'], position: { x: 540, y: 250 } }
+    for (const operations of [[op], [{ type: 'ungroup', groupId: 'grp' }, op]]) {
+      await expect(editProjectCanvas(gateway, operations)).rejects.toMatchObject({ reason: 'layout_protected', message: expect.stringContaining('未完成任务') })
+    }
+    expect(readDoc).toHaveBeenCalledWith(undefined, { forLayout: true })
+    expect(apply).not.toHaveBeenCalled()
+    const move = { type: 'update', nodeId: 'a', position: op.position }
+    expect(editCanvas(source, [move]).snapshot.nodes[0].position).toEqual(op.position)
+    const running = fixture()
+    running.nodes[1].status = 'running'
+    expect(() => editCanvas(running, [{ type: 'group', nodeIds: ['a', 'b'] }, op])).toThrow('未完成任务')
+    expect(() => editCanvas(running, [{ ...op, nodeIds: ['b'] }])).toThrow('未完成任务')
+    expect(editCanvas(running, [op]).snapshot.nodes[0].position).toEqual(op.position)
   })
   it('honors the schema position anchor for separate layouts and preserves every non-position field', () => {
     const before = fixture(), original = structuredClone(before)

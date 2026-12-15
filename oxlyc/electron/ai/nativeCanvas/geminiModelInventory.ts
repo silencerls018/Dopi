@@ -2,11 +2,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { readJsonFile, writeJsonFileAtomic } from '../../jsonFile';
 import { getSettingsRoot } from '../../settings/settingsRoot';
+import { uiText } from '../../i18n/uiText';
 import type { NativeCanvasModels, NativeCanvasModel } from '../../shared/nativeCanvas';
 import type { RpcLaunch } from '../codexAgent/rpcClient';
-import { resolveAntigravityAgentEntry } from '../antigravityAgent/workerLaunch';
+import { antigravityProbeEnv, resolveAntigravityAgentEntry } from '../antigravityAgent/workerLaunch';
 import { safeAntigravityError } from '../antigravityAgent/responseProtocol';
-import { buildNativeAccountEnv, nativeAccountNetworkKey } from '../nativeAccountNetwork';
+import { nativeAccountNetworkKey } from '../nativeAccountNetwork';
 import { GeminiCanvasRpc, assertGeminiCapabilities, geminiConfig, geminiObject, geminiOptions, initializeGemini } from './geminiAcp';
 import { reasoningLevels } from './reasoning';
 import { geminiModelOptions, selectGeminiConfig } from './geminiSelection';
@@ -72,7 +73,7 @@ export function createGeminiCanvasModelInventory(dependencies: { resolveEntry?: 
       try {
         const cwd = path.join(getSettingsRoot(), 'native-canvas', 'gemini', 'Dopi 模型列表');
         fs.mkdirSync(cwd, { recursive: true });
-        rpc = new GeminiCanvasRpc(entry.hostExe, cwd, buildNativeAccountEnv('antigravity'), dependencies.launch);
+        rpc = new GeminiCanvasRpc(entry.hostExe, cwd, antigravityProbeEnv(), dependencies.launch);
         const connection = rpc;
         timer = setTimeout(() => connection.close(new Error('读取 Antigravity 模型超时，请检查账号登录和代理设置')), dependencies.timeoutMs ?? 45_000);
         connection.onFrame = frame => { if (frame.method && frame.id !== undefined) connection.respondError(frame.id, 'Metadata probe does not execute tools'); };
@@ -109,7 +110,9 @@ export function createGeminiCanvasModelInventory(dependencies: { resolveEntry?: 
         if (!models.length) throw new Error('Antigravity ACP 未提供模型目录');
         return { installed: true, loggedIn: true, message: '', capabilityNote: '通过本机 Antigravity 连接；模型和推理档位按客户端实际返回显示。', models };
       } catch (error) {
-        return { installed: true, loggedIn: false, message: safeAntigravityError(error).message, models: [] };
+        const failure = safeAntigravityError(error);
+        return { installed: true, loggedIn: false, models: [],
+          message: failure.code === 'authentication_error' ? uiText('antigravityIsNotSignedInRunAgyIn') : failure.message };
       } finally {
         clearTimeout(timer); rpc?.close(); if (rpc) await rpc.stopped;
       }

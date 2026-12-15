@@ -57,7 +57,9 @@ try {
     localStorage.setItem('oxlyc.model-favorites.v1', JSON.stringify(['image-favorite', 'video-favorite']))
     for (const key of ['oxlyc:splash:v1', 'oxlyc:journey-tour:v1', 'oxlyc:canvas-gesture-hint:v1']) localStorage.setItem(key, 'seen')
     const nodes = ['image', 'video'].map((kind,index) => ({ id: kind + '-node', kind, categoryId: 'shots', title: kind + ' 验收节点',
-      position: { x: 140 + index * 500, y: 160 }, size: { width: 400, height: 240 }, prompt: '保留提示词', references: [], history: [], status: 'idle', meta: {} }))
+      position: { x: 140 + index * 500, y: 160 }, size: { width: 400, height: 240 }, prompt: '保留提示词', references: [], history: [], status: 'idle',
+      meta: kind === 'video' ? { modelKey: 'seedance-2', modelVendor: 'canvas-test', duration: 9 } : {} }))
+    nodes.push({ ...nodes[1], id: 'timed-video-node', title: '1-2 宴会大厅 · 镜1 惊醒与试探（13s）', position: { x: 1160, y: 160 } })
     for (let i = 0; i < 180; i++) nodes.push({ id: 'asset-' + i, kind: 'asset', categoryId: 'props', title: '素材 ' + i, createdAt: 1700000000000 + i,
       position: { x: 100 + i % 10 * 300, y: 100 + Math.floor(i / 10) * 260 }, size: { width: 240, height: 180 },
       result: { id: 'r-' + i, type: 'image', url: 'oxlyc-local://asset/canvas-settings-test/assets/imported/asset-' + i + '.png', createdAt: 1700000000000 + i },
@@ -76,8 +78,24 @@ try {
   await dialog().getByRole('tab', { name: '视频设定', exact: true }).click()
   await dialog().getByRole('button', { name: '生成模式', exact: true }).waitFor()
   assert.match(await dialog().getByRole('button', { name: '生成模式', exact: true }).textContent(), /全能参考/)
+  const autoDuration = () => dialog().getByRole('button', { name: '自动', exact: true })
+  assert.equal(await autoDuration().getAttribute('aria-pressed'), 'true')
+  const untimedDuration = (await saved()).payload.generationCanvas.nodes.find(node => node.id === 'video-node').meta.duration
+  assert.equal(untimedDuration, 9)
+  await dialog().getByRole('button', { name: /保存并应用到已有节点/ }).click()
+  await page.waitForFunction(async () => {
+    const record = await window.oxlycDesktop.projects.read('canvas-settings-test')
+    const canvas = record.payload.generationCanvas
+    return canvas.generationDefaults?.video?.videoDurationFromTitle === true &&
+      canvas.nodes.find(node => node.id === 'timed-video-node')?.meta.duration === 13
+  })
+  assert.equal((await saved()).payload.generationCanvas.nodes.find(node => node.id === 'video-node').meta.duration, untimedDuration)
+
+  await settings()
+  await dialog().getByRole('tab', { name: '视频设定', exact: true }).click()
+  await autoDuration().click()
   const duration = dialog().getByRole('spinbutton').first()
-  if (await duration.count()) await duration.fill('8')
+  await duration.fill('8')
   await dialog().getByRole('button', { name: '一次生成', exact: true }).click()
   await page.getByRole('option', { name: '2 份', exact: true }).click()
   await dialog().getByRole('combobox', { name: '生成音频', exact: true }).selectOption('false')
@@ -140,16 +158,14 @@ try {
   assert.equal(secondCalls['oxlyc:workspace:list-files'], firstCalls['oxlyc:workspace:list-files'], 'Reopening reuses project file scan')
   fs.writeFileSync(path.join(mediaDir, 'fresh-added.png'), png)
   await browser.getByRole('button', { name: '刷新素材', exact: true }).click()
-  await browser.getByRole('textbox').fill('fresh-added')
   await browser.getByRole('button', { name: 'fresh-added.png', exact: false }).waitFor()
-  await browser.getByRole('textbox').fill('')
   await browser.getByRole('button', { name: '关闭全部素材', exact: true }).click()
   // A genuinely new node created through the canvas context menu inherits these choices.
   await page.locator('.generation-canvas-v2__stage').click({ button: 'right', position: { x: 120, y: 130 } })
   await page.getByRole('menuitem', { name: '添加视频节点', exact: true }).click()
   await page.waitForTimeout(1100)
   const afterAdd = (await saved()).payload.generationCanvas
-  const added = afterAdd.nodes.find(node => node.kind === 'video' && node.id !== 'video-node')
+  const added = afterAdd.nodes.find(node => node.kind === 'video' && !['video-node', 'timed-video-node'].includes(node.id))
   assert.ok(added)
   assert.equal(added.meta.duration, 8)
   assert.equal(added.meta.generate_audio, false)
@@ -178,6 +194,8 @@ try {
   assert.equal((await saved()).payload.generationCanvas.generationDefaults, undefined)
   await settings()
   await dialog().getByRole('tab', { name: '视频设定', exact: true }).click()
+  assert.equal(await autoDuration().getAttribute('aria-pressed'), 'true')
+  await autoDuration().click()
   assert.equal(await dialog().getByRole('spinbutton').first().inputValue(), '5')
   assert.match(await dialog().getByRole('button', { name: '一次生成', exact: true }).textContent(), /1 份/)
   await dialog().getByRole('button', { name: '关闭', exact: true }).click()
@@ -187,11 +205,12 @@ try {
   await video.waitFor({ state: 'visible' })
   await app.close(); await start(); await openProject(); await settings()
   await dialog().getByRole('tab', { name: '视频设定', exact: true }).click()
+  assert.equal(await autoDuration().getAttribute('aria-pressed'), 'false')
   assert.match(await dialog().getByRole('button', { name: '生成模式', exact: true }).textContent(), /全能参考/)
   assert.deepEqual(errors, [])
   fs.writeFileSync(path.join(output, 'result.json'), JSON.stringify({ passed: true, realElectron: true, isolatedUserData: userData,
-    restartPersistence: true, independentCanvasDefaults: true, refreshDiscoversNewFile: true, bulkApply: true, newNodeInheritance: true, twoReferencesKeepOmni: true, promptContextMenu: true, lightAndDark: true, assets: 180, mountedBrowserItems: count, scanCallsAfterFirstOpen: firstCalls, scanCallsAfterReopen: secondCalls }, null, 2))
-  console.log('PASS: production Electron settings, favorites, @ media grid, collapsed tags, virtual browser, scan reuse and restart persistence')
+    restartPersistence: true, independentCanvasDefaults: true, refreshDiscoversNewFile: true, bulkApply: true, titleDuration: true, newNodeInheritance: true, twoReferencesKeepOmni: true, promptContextMenu: true, lightAndDark: true, assets: 180, mountedBrowserItems: count, scanCallsAfterFirstOpen: firstCalls, scanCallsAfterReopen: secondCalls }, null, 2))
+  console.log('PASS: production Electron settings, automatic title duration, fixed override, @ media, asset refresh and restart persistence')
 } catch (error) {
   fs.writeFileSync(path.join(output,'failure-errors.json'),JSON.stringify(errors));
   if (page) { await page.screenshot({ path: path.join(output, 'failure.png') }).catch(() => {}); fs.writeFileSync(path.join(output,'failure.txt'), await page.locator('body').innerText().catch(() => '')) }

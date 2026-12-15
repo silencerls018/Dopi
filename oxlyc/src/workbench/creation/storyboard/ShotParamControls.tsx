@@ -5,6 +5,7 @@ import { cn } from '../../../utils/cn'
 import type { ModelOption } from '../../../config/models'
 import { resolveArchetypeForModel } from '../../../config/modelArchetypes'
 import type { ModelParameterControl } from '../../../config/modelCatalogMeta'
+import { splitShotParams } from './shotParameterGroups'
 
 /**
  * 镜卡的模型参数控件（#1）。参数**全 derive 自模型档案**（archetype），不为某模型写专属 UI（P4）。
@@ -22,18 +23,6 @@ type ParamIO = {
   modeId?: string
   params: Record<string, unknown>
   onUpdate: (patch: { params?: Record<string, unknown>; modeId?: string }) => void
-}
-
-/** 拆分：inline=紧凑 select 前 2 个（去 duration）；drawer=其余。纯函数便于单测。 */
-export function splitShotParams(params: readonly ModelParameterControl[]): {
-  inline: ModelParameterControl[]
-  drawer: ModelParameterControl[]
-} {
-  const usable = params.filter((p) => p.key !== 'duration')
-  const inline = usable.filter((p) => p.type === 'select').slice(0, 2)
-  const inlineKeys = new Set(inline.map((p) => p.key))
-  const drawer = usable.filter((p) => !inlineKeys.has(p.key))
-  return { inline, drawer }
 }
 
 /** 解析选中模型的 archetype → 当前 mode + inline/drawer 参数分组。null = 无模型/无档案/无 mode。 */

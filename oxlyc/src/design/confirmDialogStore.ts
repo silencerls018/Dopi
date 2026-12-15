@@ -7,6 +7,7 @@ export type DialogRequest = {
   kind: DialogKind
   title: string
   message?: string
+  items?: string[]
   confirmLabel?: string
   cancelLabel?: string
   /** 危险动作（删除等）：确认键走警示色。 */
@@ -37,6 +38,7 @@ export function bindConfirmDialogHost(dispatch: ((request: DialogRequest) => voi
 export function confirmDialog(options: {
   title: string
   message?: string
+  items?: string[]
   confirmLabel?: string
   cancelLabel?: string
   danger?: boolean

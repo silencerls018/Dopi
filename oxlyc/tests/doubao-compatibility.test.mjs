@@ -1,4 +1,4 @@
-import { expect, test } from 'vitest';
+import { expect, test, vi } from 'vitest';
 import vm from 'node:vm';
 import { randomUUID } from 'node:crypto';
 import { inspectCompatibility } from '../resources/doubao-bridge/compatibility.mjs';
@@ -34,9 +34,45 @@ test.each(['2.32.6', '2.34.6', '99.0.1', undefined])('accepts compatible desktop
 test('reports the missing capability even on a previously validated version', async () => {
   await expect(inDoubao(() => inspectCompatibility(renderer('2.34.6', { TextDecoder: undefined })))).rejects.toThrow('缺少消息传输能力 TextDecoder');
 });
+test('a cold desktop becomes ready after the first chat resource, without a model send', async () => {
+  const getEntriesByType = vi.fn().mockReturnValueOnce([]).mockReturnValue([
+    { name: 'https://www.doubao.com/im/conversation/batch_get?aid=582478&device_id=fixture&doubao_pc_version=2.39.20' },
+  ]);
+  const client = renderer(undefined, { performance: { getEntriesByType } });
+  await expect(inDoubao(() => inspectCompatibility(client))).resolves.toEqual({ version: '2.39.20' });
+  expect(getEntriesByType).toHaveBeenCalledTimes(2);
+  expect(client.requests).toEqual([]);
+});
+test('stops waiting at the desktop deadline and asks to open chat without sending anything', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  try {
+    const getEntriesByType = vi.fn(() => {
+      vi.setSystemTime(Date.now() + 8000);
+      return [];
+    });
+    const client = renderer(undefined, { performance: { getEntriesByType } });
+    await expect(inDoubao(() => inspectCompatibility(client))).rejects.toThrow(/^豆包聊天页尚未就绪.*无需发送消息。$/);
+    expect(getEntriesByType).toHaveBeenCalledOnce();
+    expect(client.requests).toEqual([]);
+  } finally { vi.useRealTimers(); }
+});
+test('cancellation interrupts the desktop wait before a second probe', async () => {
+  const controller = new globalThis.AbortController();
+  const getEntriesByType = vi.fn(() => {
+    controller.abort();
+    return [];
+  });
+  const client = renderer(undefined, { performance: { getEntriesByType } });
+  await expect(inDoubao(() => inspectCompatibility(client, controller.signal))).rejects.toMatchObject({ name: 'AbortError' });
+  expect(getEntriesByType).toHaveBeenCalledOnce();
+  expect(client.requests).toEqual([]);
+});
 test('rejects another application identity regardless of version', async () => {
-  const client = renderer('2.34.6', { performance: { getEntriesByType: () => [{ name: 'https://www.doubao.com/im/test?aid=other&device_id=fixture' }] } });
+  const getEntriesByType = vi.fn(() => [{ name: 'https://www.doubao.com/im/test?aid=other&device_id=fixture' }]);
+  const client = renderer('2.34.6', { performance: { getEntriesByType } });
   await expect(inDoubao(() => inspectCompatibility(client))).rejects.toThrow('Runtime identity does not match');
+  expect(getEntriesByType).toHaveBeenCalledOnce();
+  expect(client.requests).toEqual([]);
 });
 test('new protocol retains model metadata and creates an isolated cloud conversation', async () => {
   const client = renderer('2.34.6');

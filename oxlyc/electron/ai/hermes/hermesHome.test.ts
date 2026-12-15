@@ -133,7 +133,7 @@ describe('hermesHome', () => {
     expect(config).toMatch(/^memory:\s*$/m)
     expect(config).toMatch(/^\s{2}memory_enabled: true\s*$/m)
     expect(config).toMatch(/^\s{2}user_profile_enabled: true\s*$/m)
-    expect(config).toMatch(/^\s{4}- memory\s*$/m)
+    expect(config).not.toContain('platform_toolsets:')
     const envText = fs.readFileSync(path.join(mainHome, '.env'), 'utf8')
     expect(envText).toContain('API_SERVER_KEY=')
   })

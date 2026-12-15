@@ -8,6 +8,40 @@ import { assertRuntimeDependencies } from './packaging/runtime-dependencies.mjs'
 const scriptRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const require = createRequire(import.meta.url);
 
+// Sandboxed preloads can require Electron, but cannot load local CommonJS modules.
+// Use the same esbuild as the renderer and keep Node built-ins out of the bundle.
+export async function bundlePreload(root, output) {
+  const esbuild = createRequire(require.resolve('vite/package.json'))('esbuild');
+  const outfile = path.join(output, 'preload.js');
+  await esbuild.build({
+    entryPoints: [path.join(root, 'electron/preload.ts')],
+    outfile,
+    bundle: true,
+    platform: 'browser',
+    format: 'cjs',
+    target: 'es2022',
+    external: ['electron'],
+    sourcemap: fs.existsSync(outfile + '.map') ? 'linked' : false,
+  });
+}
+
+// The music companion loads static HTML, outside Vite. Bundle the same QR
+// renderer used by the prompt library so packaged builds can encode it locally.
+async function bundleMusicQr(root, output) {
+  const entry = path.join(root, 'electron/music/musicSyncQrImage.ts');
+  if (!fs.existsSync(entry)) return;
+  const esbuild = createRequire(require.resolve('vite/package.json'))('esbuild');
+  await esbuild.build({
+    entryPoints: [entry],
+    outfile: path.join(output, 'music/musicSyncQrImage.js'),
+    bundle: true,
+    platform: 'node',
+    format: 'cjs',
+    target: 'es2022',
+    define: { 'process.env.NODE_ENV': '"production"' },
+  });
+}
+
 function run(script, args, cwd, env) {
   const result = spawnSync(process.execPath, [script, ...args], { cwd, env, stdio: 'inherit', windowsHide: true });
   if (result.error) throw result.error;
@@ -58,6 +92,7 @@ export async function buildElectron({
   try {
     await prepare(root);
     await compile(root, staging);
+    await Promise.all([bundlePreload(root, staging), bundleMusicQr(root, staging)]);
     await bundleGateway(root, staging);
     for (const entry of ['entry.js', 'main.js', 'preload.js', 'ai/hermes/officialGateway.cjs']) {
       if (!fs.statSync(path.join(staging, entry)).isFile()) throw new Error(`Electron build is missing ${entry}`);

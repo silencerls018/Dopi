@@ -1,44 +1,37 @@
 import '../styles.css'
 import './group-layout.css'
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import type { ReactNode } from 'react'
 import type { HermesApiRequest } from '@/global'
 import { createRoot } from 'react-dom/client'
 import { QueryClientProvider } from '@tanstack/react-query'
 import { HashRouter } from 'react-router'
-import { atom, Codicon, host, useValue, type PluginContext } from '@hermes/plugin-sdk'
+import { atom, host, type PluginContext } from '@hermes/plugin-sdk'
 import { computed } from 'nanostores'
 import { RootErrorBoundary } from '@/components/error-boundary'
 import { HapticsProvider } from '@/components/haptics-provider'
 import { RootTooltipProvider } from '@/components/ui/tooltip'
 import { ConfirmHost } from '@/components/confirm-host'
 import { NotificationStack } from '@/components/notifications'
-import { SessionPickerDialog } from '@/components/session-picker'
-import { PaneTab, PaneTabLabel, PaneTabStrip, PaneStripGlyph } from '@/components/ui/pane-tab'
-import { useActiveTabVisible } from '@/components/pane-shell/tree/renderer/tab-strip-scroll'
-import { chatMessageText } from '@/lib/chat-messages'
 import { I18nProvider } from '@/i18n'
 import { registerPluginLocales, translatePlugin } from '@/i18n/plugin-i18n'
 import { queryClient } from '@/lib/query-client'
-import { BotsPane } from '@/plugins/hermes-bots/roster-pane'
-import { displayName } from '@/plugins/hermes-bots/labels'
 import { BOTS_LOCALES } from '@/plugins/hermes-bots/i18n'
 import { setPluginCtx } from '@/plugins/hermes-bots/shared'
-import { botRosterKey, migrateBotMeta, ROSTER_KEY, useRoster } from '@/plugins/hermes-bots/data'
-import { openRosterBot } from '@/plugins/hermes-bots/roster-actions'
+import { migrateBotMeta, ROSTER_KEY } from '@/plugins/hermes-bots/data'
 import { loadBotSections } from '@/plugins/hermes-bots/user-sections'
 import { startFaceClock, stopFaceClock } from '@/plugins/hermes-bots/avatar'
 import { $selectedRosterKey, $selectedRosterHydrated, $botsPaneVisible, parseRosterKey } from '@/plugins/hermes-bots/bot-state'
 import { $groupChats, assignLegacyThreads, pullGroupChatServerState, scheduleGroupChatServerSync, stopGroupChatServerSync, setGroupChatSyncDisposed } from '@/plugins/hermes-bots/group-chat'
 import { installEmbeddedBotFileBridge, requestParent } from './parent-bridge'
-import { EmbeddedFilePreview } from './file-preview'
 import { stopGroupThread } from '@/plugins/hermes-bots/group-rounds'
-import { NativeDirectChat, openNativeChat, cachedNativeChat, nativeChatEvent, deactivateNativeChat, type ChatSnapshot, type NativeChatSession } from './native-chat'
+import { BotsApp } from './bots-view'
+import { openNativeChat, cachedNativeChat, nativeChatEvent, deactivateNativeChat, type ChatSnapshot, type NativeChatSession } from './native-chat-session'
 import { $activeSessionId as $nativeActiveSessionId, $busy as $nativeBusy, $gatewayState as $nativeGatewayState } from '@/store/session'
 import { installBotCapabilityGateway } from './bot-capability-gateway'
 import { botModelSetupNotice, botRpcError } from './bot-model-setup-notice'
 import { createBotSessionOpener } from './bot-session-open'
 
-type GatewayEvent = { type: string; session_id?: string; payload?: unknown }
+type GatewayEvent = Parameters<typeof nativeChatEvent>[1]
 type EmbeddedWorkspace = { id: string; title: string; render: () => ReactNode }
 const $workspace = atom<EmbeddedWorkspace | null>(null)
 const workspacePanes = new Map<string, EmbeddedWorkspace>()
@@ -54,7 +47,6 @@ const $focusedStored = atom<string | null>(null)
 const $activeSession = $nativeActiveSessionId
 const listeners = new Map<string, Set<(event: GatewayEvent) => void>>()
 let dmOpen = 0
-let initialRosterKey = ''
 const reads = new Map<string, Promise<unknown>>()
 const newChats = new Set<string>()
 const creationSurface = new URLSearchParams(window.location.search).get('surface') === 'creation'
@@ -76,10 +68,11 @@ async function rpc<T>(profile: string, method: string, params: Record<string, un
       void read.finally(() => { if (reads.get(key) === read) reads.delete(key) }).catch(() => undefined)
     }
   }
-  let result: any
+  let result: unknown
   try {
     result = await read
-    if (result?.__oxlycRpcError) throw botRpcError(result.__oxlycRpcError)
+    const failure = (result as { __oxlycRpcError?: Parameters<typeof botRpcError>[0] } | null)?.__oxlycRpcError
+    if (failure) throw botRpcError(failure)
     // The project gateway is also the group authority. Its readiness cannot
     // depend on activating a single-bot chat first.
     $nativeGatewayState.set('open')
@@ -89,8 +82,9 @@ async function rpc<T>(profile: string, method: string, params: Record<string, un
     }
     throw error
   }
-  if (method === 'profiles.list' && Array.isArray(result?.profiles)) {
-    result.profiles = result.profiles.map((bot: any) => localOwner(bot))
+  if (method === 'profiles.list') {
+    const roster = result as { profiles?: { name: string }[] } | null
+    if (Array.isArray(roster?.profiles)) roster.profiles = roster.profiles.map(bot => localOwner(bot))
   }
   return result as T
 }
@@ -104,7 +98,7 @@ function showChat(chat: NativeChatSession) {
   if (creationSurface) window.parent.postMessage({ channel: 'oxlyc-hermes-capabilities', kind: 'active-bot-profile', profile: chat.profile }, '*')
 }
 
-function showWorkspace(workspace: EmbeddedWorkspace) {
+function showWorkspace(workspace: EmbeddedWorkspace | null) {
   ++dmOpen
   deactivateNativeChat()
   $opening.set(null); $focusedStored.set(null); $focusedProfile.set(null); $dm.set(null)
@@ -126,17 +120,6 @@ function closeChatTab(chat: NativeChatSession) {
   const next = remaining[Math.min(index, remaining.length - 1)]
   if (next) selectChatTab(next)
   else { deactivateNativeChat(); $dm.set(null); $focusedProfile.set(null); $focusedStored.set(null) }
-}
-
-function ChatTab({ chat, active, label }: { chat: NativeChatSession; active: boolean; label: string }) {
-  const state = useValue(chat.$state)
-  const title = useValue(chat.$title)
-  const preview = state.messages.find(message => message.role === 'user')
-  const caption = title === 'Bot Chat' ? '主聊天' : title || (preview && chatMessageText(preview)) || '新聊天'
-  const name = `${label} · ${caption}`
-  return <PaneTab active={active} onClose={() => closeChatTab(chat)} data-tree-tab={`${chat.profile}:${chat.stored}`}>
-    <PaneTabLabel as="button" role="tab" aria-selected={active} title={name} onClick={() => selectChatTab(chat)}>{name}</PaneTabLabel>
-  </PaneTab>
 }
 
 function beginBotOpen(profile: string) {
@@ -174,100 +157,6 @@ async function startNewBotChat(profile: string): Promise<void> {
   } finally { newChats.delete(profile) }
 }
 
-function BotsApp() {
-  const { data } = useRoster()
-  const initialized = useRef(false)
-  const interacted = useRef(false)
-  const workspace = useValue($workspace)
-  const dm = useValue($dm)
-  const tabs = useValue($chatTabs)
-  const tabList = useRef<HTMLDivElement>(null)
-  useActiveTabVisible(tabList, dm ? `${dm.profile}:${dm.stored}` : '', { enabled: true, last: tabs.at(-1) === dm, tabCount: tabs.length })
-  const opening = useValue($opening)
-  const [historyOpen, setHistoryOpen] = useState(false)
-  const openHistory = () => {
-    queryClient.removeQueries({ queryKey: ['session-picker', 'sessions'] })
-    setHistoryOpen(true)
-  }
-  const resumeHistory = (stored: string) => {
-    // The official picker returns a durable id; its native listing supplies the
-    // owner. Resolve that owner before opening, never use the foreground bot.
-    const listing = queryClient.getQueryData<{ sessions: { id: string; profile?: string }[] }>(['session-picker', 'sessions'])
-    const matches = listing?.sessions.filter(row => row.id === stored) || []
-    if (matches.length !== 1 || !matches[0].profile) {
-      host.notifyError(new Error('无法确定聊天所属的机器人，请重新打开聊天记录'), '打开聊天失败')
-      return
-    }
-    void host.openSession(stored, { profile: matches[0].profile }).catch(error => host.notifyError(error, '打开聊天失败'))
-  }
-  useEffect(() => {
-    if (initialized.current || !data?.profiles?.length) return
-    initialized.current = true
-    // The roster's own hydration may seat a presentation-only selection.
-    // That is not a user navigation and must not suppress the first open.
-    if (interacted.current || $workspace.get() || $dm.get()) return
-    const bot = (initialCreationProfile ? data.profiles.find(row => row.name === initialCreationProfile) : undefined)
-      || data.profiles.find(row => botRosterKey(row) === initialRosterKey)
-      || data.profiles.find(row => row.name === 'film-director') || data.profiles[0]
-    beginBotOpen(bot.name)
-    void openRosterBot(bot).then(opened => {
-      if (!opened && $opening.get()?.profile === bot.name && !$opening.get()?.error) $opening.set({ profile: bot.name, error: '聊天暂时未能打开，请重试。' })
-    })
-  }, [data])
-  const retry = () => {
-    if (opening?.profile) openReplyProfile(opening.profile)
-  }
-  const selected = Boolean(workspace || dm || opening)
-  const openingBot = data?.profiles?.find(bot => bot.name === opening?.profile && bot.connectionId === 'local')
-  const openingTitle = openingBot ? displayName(openingBot) : opening?.profile
-  const pendingProfile = useRef<string | null>(null)
-  const openReplyProfile = useCallback((profile: string) => {
-    if ($dm.get()?.profile === profile && !$opening.get()) return
-    if ($opening.get()?.profile === profile && !$opening.get()?.error) return
-    interacted.current = true
-    const bot = data?.profiles?.find(row => row.name === profile && row.connectionId === 'local')
-    pendingProfile.current = bot ? null : profile
-    beginBotOpen(profile)
-    if (bot) { void openRosterBot(bot); return }
-    // Parent readiness can precede the first roster; newly added roles also arrive later.
-    void refreshBotsEmbed().catch(error => {
-      if (pendingProfile.current === profile) $opening.set({ profile, error: String(error) })
-    })
-  }, [data])
-  useEffect(() => {
-    const profile = pendingProfile.current
-    if (!profile || !data?.profiles?.length) return
-    const bot = data.profiles.find(row => row.name === profile && row.connectionId === 'local')
-    if (!bot) { $opening.set({ profile, error: '未找到此角色的 BOT，请刷新后重试。' }); return }
-    pendingProfile.current = null
-    beginBotOpen(profile)
-    void openRosterBot(bot)
-  }, [data])
-  useEffect(() => {
-    const receive = (event: MessageEvent) => {
-      if (event.source === window.parent && event.data?.channel === 'oxlyc-hermes-capabilities'
-        && event.data.kind === 'open-bot-profile' && typeof event.data.profile === 'string') openReplyProfile(event.data.profile)
-    }
-    window.addEventListener('message', receive)
-    return () => window.removeEventListener('message', receive)
-  }, [openReplyProfile])
-  return <div className={`grid h-dvh min-h-0 grid-cols-1 bg-background text-foreground ${creationSurface ? '' : 'md:grid-cols-[minmax(230px,320px)_minmax(0,1fr)]'}`} data-oxlyc-hermes-bots data-oxlyc-creation-bot={creationSurface || undefined}>
-    {!creationSurface && <aside onPointerDownCapture={() => { interacted.current = true }} onKeyDownCapture={() => { interacted.current = true }} className={`${selected ? 'hidden md:block' : 'block'} min-h-0 overflow-auto border-r`}><div className="border-b p-2"><button className="flex w-full items-center gap-2 rounded px-3 py-2 text-sm hover:bg-accent" onClick={openHistory}><Codicon name="history" />聊天记录</button></div><BotsPane /></aside>}
-    <main className={`${selected ? 'flex' : 'hidden md:flex'} min-h-0 min-w-0 flex-col overflow-hidden`}>
-      {tabs.length > 0 && <PaneTabStrip listRef={tabList} data-oxlyc-chat-tabs trailing={<>
-        {dm && <PaneStripGlyph icon={<Codicon name="add" />} label="与此机器人开始新聊天" onSelect={() => { void startNewBotChat(dm.profile) }} />}
-        <PaneStripGlyph icon={<Codicon name="history" />} label="聊天记录" onSelect={openHistory} />
-      </>}>
-        {tabs.map(chat => { const bot = data?.profiles?.find(row => row.name === chat.profile && row.connectionId === 'local'); return <ChatTab key={`${chat.profile}:${chat.stored}`} chat={chat} active={chat === dm} label={bot ? displayName(bot) : chat.profile} /> })}
-      </PaneTabStrip>}
-      {selected && !creationSurface ? <div className="border-b p-2 md:hidden"><button title="返回 BOT 列表" aria-label="返回 BOT 列表" className="grid size-8 place-items-center" onClick={() => { ++dmOpen; deactivateNativeChat(); $opening.set(null); $workspace.set(null); $dm.set(null); $focusedStored.set(null); $focusedProfile.set(null) }}><Codicon name="arrow-left" /></button></div> : null}
-      {opening ? <div role={opening.error ? 'alert' : 'status'} className="flex shrink-0 items-center gap-2 border-b px-4 py-2 text-sm text-muted-foreground" data-oxlyc-chat-loading><span className="min-w-0 flex-1 break-words">{opening.error ? `${openingTitle}：${opening.error}` : `${dm ? '正在同步' : '正在打开'} ${openingTitle} 的聊天…`}</span>{opening.error ? <button className="shrink-0 underline" onClick={retry}>重试</button> : null}</div> : null}
-      <div className="relative flex min-h-0 flex-1"><div className="min-h-0 min-w-0 flex-1" data-oxlyc-bot-workspace={workspace?.id}>{workspace ? workspace.render() : dm ? <NativeDirectChat key={`${dm.profile}:${dm.stored}`} chat={dm} openProfile={openReplyProfile} /> : <div className="grid h-full place-items-center text-sm text-muted-foreground">Hermes Bots</div>}</div><EmbeddedFilePreview /></div>
-    </main>
-    <SessionPickerDialog open={historyOpen} onOpenChange={setHistoryOpen} onResume={resumeHistory} activeStoredSessionId={dm?.$state.get().storedSessionId} />
-  </div>
-}
-
 /** Refresh server-owned data in place. Never unmount composers: their drafts,
  * attachment scopes and native queues (including group rounds) stay alive. */
 export async function refreshBotsEmbed(): Promise<void> {
@@ -281,6 +170,12 @@ export async function refreshBotsEmbed(): Promise<void> {
   const failed = results.find((result): result is PromiseRejectedResult => result.status === 'rejected')
   if (failed) throw failed.reason
 }
+
+const botWorkspace = {
+  $workspace, $dm, $chatTabs, $opening, creationSurface, initialCreationProfile,
+  beginBotOpen, startNewBotChat, selectChatTab, closeChatTab, showWorkspace, refreshBotsEmbed,
+}
+export type BotWorkspace = typeof botWorkspace
 
 type PreparedBots = { profile: string; storage: Record<string, unknown> }
 let initialization: Promise<void> | null = null
@@ -297,7 +192,7 @@ export async function mountBotsEmbed(): Promise<void> {
 async function initializeBotsEmbed(prepared: PreparedBots): Promise<void> {
   $profile.set(prepared.profile)
   installBotCapabilityGateway(prepared.profile, rpc)
-  initialRosterKey = String(prepared.storage['selected-roster-bot-v1'] || '')
+  const initialRosterKey = String(prepared.storage['selected-roster-bot-v1'] || '')
   $selectedRosterKey.set(initialRosterKey)
   const disposeSelection = $selectedRosterKey.listen(key => { const { name } = parseRosterKey(key); if (name) beginBotOpen(name) })
   const values = new Map(Object.entries(prepared.storage))
@@ -392,7 +287,7 @@ async function initializeBotsEmbed(prepared: PreparedBots): Promise<void> {
   setPluginCtx({ storage, i18n: { t: (key: string, ...args: unknown[]) => translatePlugin('hermes-bots', 'zh', key, args) }, register: () => () => undefined, onDispose: () => undefined } as unknown as PluginContext)
   loadBotSections()
   await migrateBotMeta(storage as PluginContext['storage'])
-  const rooms = storage.get('group-chats', {}) as Record<string, any>
+  const rooms = storage.get('group-chats', {}) as ReturnType<typeof $groupChats.get>
   $groupChats.set(Object.fromEntries(Object.entries(rooms).filter(([, room]) => room && Array.isArray(room.log)).map(([name, room]) => [name, { ...room, members: (room.members || []).map(localOwner), log: assignLegacyThreads(room.log), epoch: 0, running: false }])))
   $selectedRosterHydrated.set(true); $botsPaneVisible.set(true)
   const reportGroupWork = () => {
@@ -408,7 +303,7 @@ async function initializeBotsEmbed(prepared: PreparedBots): Promise<void> {
     if (event.source !== window.parent || event.data?.channel !== 'oxlyc-hermes-capabilities' || event.data?.kind !== 'gateway-event') return
     const gatewayEvent = event.data.payload.event as GatewayEvent
     if (gatewayEvent.type === 'oxlyc.connection-state') {
-      const state = (gatewayEvent.payload as { state?: string })?.state
+      const state = gatewayEvent.payload?.state
       if (state === 'open' || state === 'closed' || state === 'connecting' || state === 'error' || state === 'idle') $nativeGatewayState.set(state)
     }
     nativeChatEvent(event.data.payload.profile, gatewayEvent)
@@ -422,6 +317,6 @@ async function initializeBotsEmbed(prepared: PreparedBots): Promise<void> {
     if (!creationSurface) void requestParent('bots', { kind: 'work-state', running: false }).catch(() => undefined)
     stopFaceClock(); stopGroupChatServerSync(); disposeLocales(); window.removeEventListener('message', receive)
   }, { once: true })
-  createRoot(document.getElementById('root')!).render(<RootErrorBoundary><QueryClientProvider client={queryClient}><I18nProvider configClient={null} initialLocale="zh"><HapticsProvider><RootTooltipProvider><HashRouter useTransitions={false}><BotsApp /><ConfirmHost /><NotificationStack /></HashRouter></RootTooltipProvider></HapticsProvider></I18nProvider></QueryClientProvider></RootErrorBoundary>)
+  createRoot(document.getElementById('root')!).render(<RootErrorBoundary><QueryClientProvider client={queryClient}><I18nProvider configClient={null} initialLocale="zh"><HapticsProvider><RootTooltipProvider><HashRouter useTransitions={false}><BotsApp actions={botWorkspace} initialRosterKey={initialRosterKey} /><ConfirmHost /><NotificationStack /></HashRouter></RootTooltipProvider></HapticsProvider></I18nProvider></QueryClientProvider></RootErrorBoundary>)
   window.parent.postMessage({ channel: 'oxlyc-hermes-capabilities', kind: 'ready' }, '*')
 }

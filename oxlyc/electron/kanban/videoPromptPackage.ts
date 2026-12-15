@@ -186,7 +186,7 @@ function validateUnitIsolation(
   }
 
   const sws = parseSwsPromptLayout(prompt);
-  const timingSections = sws ? sws.timing.map((section) => section.body) : [promptSection(prompt, 7)];
+  const timingSections = sws ? sws.timing.map(section => sws.layoutVersion >= 4 ? section.heading : section.body) : [promptSection(prompt, 7)];
   // Local time applies to every model-facing section, not only ACTION TIMING.
   // Quoted dialogue may legitimately mention a longer wait than this clip.
   // In the current template each timing section is the entire shot, including
@@ -225,7 +225,7 @@ function validateUnitIsolation(
     return [...source.matchAll(new RegExp(TIME_RANGE.source, TIME_RANGE.flags))]
       .map((match) => ({ start: timeSeconds(match[1]), end: timeSeconds(match[2]) }));
   });
-  if (sws?.template && timingSections.some((timing, index) => {
+  if (sws?.template && sws.layoutVersion < 4 && timingSections.some((timing, index) => {
     const declared = timing.split(/\r?\n/u)[0].match(/（(\d+(?:\.\d+)?)秒）/u);
     const range = ranges[index];
     return !declared || !range || range.start === null || range.end === null
@@ -360,7 +360,20 @@ function validateReferenceTags(
   if (start < 0 || end < 0) return false;
   const activeStart = start + activeHeading.length;
   const activeSection = prompt.slice(activeStart, end).trim();
-  const all = referenceTags(prompt);
+  // Compact declarations carry the stable display name beside a pinned image.
+  // A multiline art description may name another person without declaring a second asset.
+  const compact = sws && sws.layoutVersion >= 4;
+  const referenceLines = compact ? activeSection.split(/\r?\n(?=- )/u)
+    .map(line => line.replace(/^- @\[asset:[^\]\r\n]+\] ([^：\r\n]+)：/u, '- @$1：'))
+    : activeSection.split(/\r?\n/u).map(line => line.trim()).filter(Boolean);
+  const declaration = (line: string) => /^- (@[^：\r\n]+)：/u.exec(line)?.[1];
+  const all = compact ? [
+    ...referenceTags(prompt).filter(item => item.index < activeStart || item.index >= end),
+    ...referenceLines.flatMap(line => {
+      const tag = declaration(line);
+      return tag ? [{ tag, index: activeStart }] : [];
+    }),
+  ] : referenceTags(prompt);
   const voiceTagIndexes = validVoiceReferenceTagIndexes(prompt, sws, audibleSpeakers, issues, taskId, path);
   // This is a program-owned first-frame placeholder, not an art-manifest asset.
   const firstFrameStart = sws?.template ? sws.timing[0]?.start : undefined;
@@ -382,9 +395,8 @@ function validateReferenceTags(
     issue(issues, taskId, "video_unit_reference_duplicate", `${path}.ACTIVE_REFERENCES`, `每个 @标签整条提示词只能出现一次；重复：${duplicated.join("、")}`);
     valid = false;
   }
-  const referenceLines = activeSection.split(/\r?\n/u).map((line) => line.trim()).filter(Boolean);
   for (const line of referenceLines) {
-    const lineTags = referenceTags(line).map((item) => item.tag);
+    const lineTags = compact ? [declaration(line)].filter(Boolean) : referenceTags(line).map((item) => item.tag);
     const assetLine = lineTags.length === 1 && /^-\s*@[^：:]+[：:]\s*\S/u.test(line);
     const textLine = lineTags.length === 0 && /^-\s*[^：:]+（文字设定）[：:]\s*\S/u.test(line);
     if (!assetLine && !textLine) {
@@ -433,7 +445,7 @@ function validateReferenceTags(
     }
   }
   for (const tag of counts.keys()) {
-    const line = referenceLines.find((candidate) => referenceTags(candidate).some((item) => item.tag === tag));
+    const line = referenceLines.find((candidate) => compact ? declaration(candidate) === tag : referenceTags(candidate).some((item) => item.tag === tag));
     const description = sws
       ? line?.split(/说明\s*[：:]/u, 2)[1] ?? line?.slice(line.indexOf(tag) + tag.length).replace(/^\s*[：:]\s*/u, '') ?? ''
       : line?.split(/[：:]/u, 2)[1]?.trim() ?? line?.replace(new RegExp(`^${tag.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*[：:]\\s*`, "u"), "") ?? "";
@@ -570,7 +582,7 @@ function parseUnits(
     const shotIds = Array.isArray(item.shot_ids) && item.shot_ids.every((id) => typeof id === "string")
       ? item.shot_ids.map((id) => id.trim())
       : [];
-    let prompt = typeof item.prompt === "string" ? normalizePromptLayout(item.prompt) : "";
+    const prompt = typeof item.prompt === "string" ? normalizePromptLayout(item.prompt) : "";
     const suppliedSpeakers = unitSpeakers(item);
     const groupShots = shotIds.map((id) => shotById.get(id)).filter((shot): shot is VideoPromptShot => Boolean(shot));
     const duration = groupShots.reduce((sum, shot) => sum + shot.duration_seconds, 0);

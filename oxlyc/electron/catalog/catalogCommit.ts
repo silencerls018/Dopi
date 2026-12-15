@@ -9,6 +9,7 @@ import type { AiSdkProviderKind, BillingModelKind, HttpOperation, Model, Profile
 import type { TaskRequest } from "../runtime";
 import {
   mutateCatalog,
+  prepareCatalogApiKey,
   normalizeProviderKind,
   readCatalog,
 } from "./catalogStore";
@@ -62,7 +63,7 @@ function mergeMissingParamsIntoBody(body: unknown, fieldKeys: string[]): unknown
  * status === "success". Returns the persisted Model so the caller can light up
  * the success UI.
  */
-export function commitOnboardedModelToCatalog(payload: {
+export async function commitOnboardedModelToCatalog(payload: {
   outcome: unknown;
   userApiKey: string;
   /** Optional display label override; otherwise we use draft.modelDisplayName. */
@@ -70,7 +71,7 @@ export function commitOnboardedModelToCatalog(payload: {
   /** How this model was added. Defaults to "agent" (the doc-reader path). The
    *  manual BaseURL entry passes "manual" so the catalog records provenance honestly. */
   addedVia?: "agent" | "manual";
-}): Model {
+}): Promise<Model> {
   const outcome = payload?.outcome as JsonRecord | null;
   if (!outcome || typeof outcome !== "object") throw new Error("outcome required");
   const draft = (outcome as JsonRecord).draft as JsonRecord | null;
@@ -168,6 +169,7 @@ export function commitOnboardedModelToCatalog(payload: {
   // 单次事务（P2·根治半截接入）：vendor + apiKey + model + mapping 在一份内存 state 上攒齐，
   // 全部成功才一次性落盘；任一步抛错则整体不写，绝不留「vendor 写了 model 没写成」的不可用空壳。
   // 与 importModelCatalogPackage 同构（共用 apply* 纯函数）。
+  const prepared = await prepareCatalogApiKey(vendorKey, { apiKey: userApiKey, enabled: true });
   const model = mutateCatalog((tx) => {
     // 1. vendor — carry draft.vendorMeta through so the manual-entry form's custom
     // request headers (vendorMeta.extraHeaders) persist and reach buildAiSdkModel.
@@ -183,7 +185,7 @@ export function commitOnboardedModelToCatalog(payload: {
       ...(draft.vendorMeta !== undefined ? { meta: draft.vendorMeta } : {}),
     });
     // 2. apiKey (auto-encrypted by upsert)
-    tx.upsertApiKey(vendorKey, { apiKey: userApiKey, enabled: true });
+    tx.upsertApiKey(prepared);
     // 3. model + onboarding evidence snapshot
     const committed = tx.upsertModel({
       modelKey,
@@ -401,7 +403,7 @@ function draftShapeForKind(
   return { targetKind: "text", modelFields: [] };
 }
 
-export function commitManualOpenAiCompatibleModels(payload: {
+export async function commitManualOpenAiCompatibleModels(payload: {
   vendorName: string;
   baseUrl: string;
   apiKey: string;
@@ -420,7 +422,7 @@ export function commitManualOpenAiCompatibleModels(payload: {
   /** Extra request headers for relay/proxy gateways, persisted on the vendor and
    *  replayed on every model call via buildAiSdkModel. */
   headers?: Record<string, string>;
-}): { vendorKey: string; committed: Array<{ modelKey: string; displayName: string }> } {
+}): Promise<{ vendorKey: string; committed: Array<{ modelKey: string; displayName: string }> }> {
   const rawBaseUrl = String(payload?.baseUrl || "").trim();
   const apiKey = String(payload?.apiKey || "").trim();
   const providerKind = normalizeProviderKind(payload?.providerKind);
@@ -497,7 +499,7 @@ export function commitManualOpenAiCompatibleModels(payload: {
         ...(shape.wireProfileId ? { wireProfileId: shape.wireProfileId } : {}),
       },
     };
-    commitOnboardedModelToCatalog({ outcome, userApiKey: apiKey, addedVia: "manual" });
+    await commitOnboardedModelToCatalog({ outcome, userApiKey: apiKey, addedVia: "manual" });
     committed.push({ modelKey: m.id, displayName });
   }
 

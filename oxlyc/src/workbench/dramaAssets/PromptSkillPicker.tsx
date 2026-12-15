@@ -32,7 +32,7 @@ const changedEvent = 'oxlyc-drama-writing-skills-changed'
 
 export function PromptSkillPicker({ projectId, value, onChange, disabled, projectDefault, draftRuleName,
   label = '提示词 Skill', compact, inlineCards, existingPromptOption, onInventoryDefault, onImportingChange, onSelectionUnavailable }: Props) {
-  const host = useDramaDocument().defaultView!
+  const doc = useDramaDocument()
   const [installed, setInstalled] = useState<NativeCanvasSkill[]>([])
   const [catalog, setCatalog] = useState<DramaWritingSkillInventory>()
   const [error, setError] = useState('')
@@ -64,17 +64,20 @@ export function PromptSkillPicker({ projectId, value, onChange, disabled, projec
   }, [projectId])
 
   useEffect(() => {
+    // Invalidate every outstanding request, including later focus refreshes.
+    const invalidate = () => { sequence.current += 1 }
+    const host = doc.defaultView
     const unsubscribe = getDesktopBridge()?.dramaAssets?.onWritingSkillsChanged?.(reload)
     void reload()
-    host.addEventListener('focus', reload)
+    host?.addEventListener('focus', reload)
     window.addEventListener(changedEvent, reload)
     return () => {
-      sequence.current++
+      invalidate()
       unsubscribe?.()
-      host.removeEventListener('focus', reload)
+      host?.removeEventListener('focus', reload)
       window.removeEventListener(changedEvent, reload)
     }
-  }, [reload, host])
+  }, [reload, doc])
 
   async function manage(action: 'file' | 'directory' | 'choose-directory') {
     if (managing.current || disabled) return

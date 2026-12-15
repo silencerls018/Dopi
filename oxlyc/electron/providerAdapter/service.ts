@@ -6,6 +6,7 @@ import { buildLanguageModelForVendor } from "../ai/vendorLanguageModel";
 import {
   extractVendorExtraHeaders,
   mutateCatalog,
+  prepareCatalogApiKey,
   normalizeProviderKind,
   readCatalog,
 } from "../catalog/catalogStore";
@@ -53,7 +54,7 @@ type LoadedConnection = {
 };
 
 export type ProviderAdapterCatalogPort = {
-  stage(input: ProviderAdapterStartInput & { vendorKey: string; runId: string }): { vendor: Vendor; models: Model[] };
+  stage(input: ProviderAdapterStartInput & { vendorKey: string; runId: string }): { vendor: Vendor; models: Model[] } | Promise<{ vendor: Vendor; models: Model[] }>;
   load(vendorKey: string, selectedModelKeys: readonly string[]): LoadedConnection | null;
   promote(input: {
     run: ProviderAdapterRun;
@@ -143,7 +144,8 @@ function standardTextDraft(connection: LoadedConnection): ProviderAdapterDraft {
 }
 
 const defaultCatalog: ProviderAdapterCatalogPort = {
-  stage(input) {
+  async stage(input) {
+    const prepared = await prepareCatalogApiKey(input.vendorKey, { apiKey: input.apiKey, enabled: true });
     const before = readCatalog();
     const existingVendor = before.vendors.find((vendor) => vendor.key === input.vendorKey);
     const cleanHeaders = Object.fromEntries(
@@ -164,7 +166,7 @@ const defaultCatalog: ProviderAdapterCatalogPort = {
           ...(Object.keys(cleanHeaders).length ? { extraHeaders: cleanHeaders } : {}),
         },
       });
-      tx.upsertApiKey(input.vendorKey, { apiKey: input.apiKey, enabled: true });
+      tx.upsertApiKey(prepared);
       const models = input.models.map((selected) => {
         const existing = before.models.find(
           (model) => model.vendorKey === input.vendorKey && model.modelKey === selected.modelKey,
@@ -391,12 +393,12 @@ export class ProviderAdapterService {
     this.dependencies = { ...defaultDependencies, ...dependencies };
   }
 
-  start(rawInput: ProviderAdapterStartInput): ProviderAdapterRun {
+  async start(rawInput: ProviderAdapterStartInput): Promise<ProviderAdapterRun> {
     const input = this.normalizeStartInput(rawInput);
     const id = this.dependencies.id();
     const vendorKey = input.vendorKey || deriveVendorKeyFromBaseUrl(input.baseUrl);
     if (!vendorKey) throw new Error("Unable to derive a provider id from the API base URL");
-    const staged = this.dependencies.catalog.stage({ ...input, vendorKey, runId: id });
+    const staged = await this.dependencies.catalog.stage({ ...input, vendorKey, runId: id });
     const timestamp = this.dependencies.now();
     const run: ProviderAdapterRun = {
       id,

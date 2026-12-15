@@ -65,15 +65,20 @@ describe('Desktop RPC transport', () => {
   it('holds concurrent session requests until capability negotiation finishes', async () => {
     handshake.autoReply = false;
     const rpc = new DesktopRpc('ws://localhost', vi.fn());
+    expect(rpc.isConnected()).toBe(false);
     const first = rpc.request('session.resume', { session_id: 's' });
     await vi.waitFor(() => expect(requests().at(-1)?.method).toBe('client.capabilities'));
+    expect(rpc.isConnected()).toBe(false);
     const second = rpc.request('session.list', {});
     await Promise.resolve();
     expect(requests().map(request => request.method)).toEqual(['client.capabilities']);
     sockets[0].dispatchEvent(frame({ id: requests()[0].id, result: { server_requests: ['approval'] } }));
     await vi.waitFor(() => expect(requests()).toHaveLength(3));
     for (const sent of requests().slice(1)) sockets[0].dispatchEvent(frame({ id: sent.id, result: {} }));
-    await Promise.all([first, second]); rpc.close();
+    await Promise.all([first, second]);
+    expect(rpc.isConnected()).toBe(true);
+    rpc.close();
+    expect(rpc.isConnected()).toBe(false);
   });
   it('retains one socket, routes IDs, and forwards gateway events', async () => {
     const onEvent = vi.fn();

@@ -1,6 +1,6 @@
 import React from 'react'
 import { DesignSearchInput } from '../../design'
-import { JoinAudioMenuItem, selectedAudioAssets } from './JoinAudioMenuItem'
+import { JoinAudioMenuItem } from './JoinAudioMenuItem'
 import { AudioClassificationMenu } from './AudioClassificationMenu'
 import { AudioWaveformPlayer } from '../../media/AudioWaveformPlayer'
 import { IconCut, IconFocusCentered, IconFolderOpen, IconPhoto, IconTrash } from '@tabler/icons-react'
@@ -13,7 +13,7 @@ import { ASSET_LIBRARY_DRAG_MIME, serializeAssetLibraryDrag } from './assetLibra
 import { assetToDragPayload } from './assetLibraryUsage'
 import { useAssetBrowserPool } from './useAssetBrowserPool'
 import { filterAndSortBrowserAssets, type AssetBrowserTab } from './assetBrowserModel'
-import type { AssetRef } from './assetTypes'
+import { selectedAudioAssets, type AssetRef } from './assetTypes'
 import { AssetBrowserCategoryNav } from './AssetBrowserCategoryNav'
 import { AssetBrowserUploadButton } from './AssetBrowserUploadButton'
 import { getDesktopBridge } from '../../desktop/bridge'
@@ -192,11 +192,11 @@ export default function AssetBrowserPanel({ projectId, active = true }: { projec
   }, [active, contextMenu])
 
   return (
-    <div ref={hoverPreviewRef} className="oxlyc-ui-chrome studio-surface flex min-h-0 flex-1 flex-col">
-      <div className="studio-toolbar shrink-0 space-y-2 px-3 py-3">
+    <div ref={hoverPreviewRef} className="oxlyc-ui-chrome studio-surface asset-browser-panel flex min-h-0 flex-1 flex-col">
+      <div className="studio-toolbar flex flex-wrap items-center gap-3 shrink-0 px-3 py-3">
         <DesignSearchInput value={query} onChange={setQuery} size="md" className="w-full"
           placeholder={t('assetLibrary.picker.searchPlaceholder')} ariaLabel={t('assetLibrary.picker.searchAria')} />
-        <div className="flex flex-wrap items-center gap-2 text-micro text-oxlyc-ink-60">
+        <div className="flex w-full flex-wrap items-center gap-2 text-caption tabular-nums text-oxlyc-ink-60">
           <span>{t('assetLibrary.assetCount', { count: filtered.length })}</span>
           <AssetBrowserUploadButton tab={tab} projectId={projectId} projectAssets={projectAssets} refresh={refresh} />
           <label className="ml-auto flex items-center gap-2">

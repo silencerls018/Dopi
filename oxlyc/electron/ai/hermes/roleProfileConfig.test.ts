@@ -91,10 +91,24 @@ describe("ensureApiServerMemoryToolset and ensurePersistentMemoryEnabled", () =>
     expect(ensureApiServerMemoryToolset(once)).toBe(once);
   });
 
-  it("forces both memory flags without dropping sibling memory settings", () => {
-    const next = ensurePersistentMemoryEnabled("memory:\n  memory_enabled: false\n  retention_days: 30\n");
-    expect(read(next).memory).toEqual({ memory_enabled: true, user_profile_enabled: true, retention_days: 30 });
-    expect(ensurePersistentMemoryEnabled(next)).toBe(next);
+  it.each([
+    "model: original\n",
+    "platform_toolsets:\n  api_server: []\n",
+    "platform_toolsets:\n  api_server: '[\"file\"]'\n",
+    "platform_toolsets:\n  api_server: [file]\nmemory:\n  memory_enabled: false\n",
+    "platform_toolsets:\n  api_server: [file]\nagent:\n  disabled_toolsets: [memory]\n",
+    "platform_toolsets:\n  api_server: [file]\nagent:\n  disabled_toolsets: '[\"memory\"]'\n",
+  ])("keeps native toolset defaults and opt-outs (%#)", text => {
+    expect(ensureApiServerMemoryToolset(text)).toBe(text);
+  });
+
+  it.each([
+    "memory:\n  memory_enabled: false\n  retention_days: 30\n",
+    "memory:\n  user_profile_enabled: false\n  write_approval: true\n",
+    "memory: null\n",
+    "memory: false\n",
+  ])("leaves native memory settings and omitted fields untouched (%#)", text => {
+    expect(ensurePersistentMemoryEnabled(text)).toBe(text);
   });
 });
 
@@ -182,7 +196,7 @@ describe("sanitizeKanbanOnlyConfig", () => {
     expect(config.model.default).toBe("deepseek-v4-flash");
     expect(config.model.provider).toBe("custom");
     expect(config.model.base_url).toBe("https://api.deepseek.com/v1");
-    expect(config.memory.memory_enabled).toBe(true);
+    expect(config.memory.memory_enabled).toBe(false);
     reparseable(next);
     expect(warn).not.toHaveBeenCalledWith(expect.stringContaining("解析失败"));
   });

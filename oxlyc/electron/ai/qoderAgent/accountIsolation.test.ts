@@ -13,10 +13,19 @@ import { readQoderAgentSettings, startQoderAgentBackend, startQoderAgentBackendA
 const roles = ['film-director', 'screenwriter', 'storyboard-artist', 'cinematographer', 'gaffer', 'production-designer', 'custom-bot'];
 const token = 'abcdefghij0123456789_-KLMNOPQRSTuvwx';
 const options = { port: 0, resolveEntry: () => ({ hostExe: 'fixture', installDir: 'fixture' }), runAgent: async () => undefined };
+vi.mock('electron', async original => ({
+  ...await original<typeof import('electron')>(),
+  safeStorage: {
+    isAsyncEncryptionAvailable: async () => true,
+    getSelectedStorageBackend: () => 'gnome_libsecret',
+    encryptStringAsync: async (value: string) => Buffer.from('fixture:' + value),
+    decryptStringAsync: async (bytes: Buffer) => ({ result: bytes.toString().slice('fixture:'.length), shouldReEncrypt: false }),
+  },
+}));
 let root: string, profiles: string;
-function add(vendorKey: string) {
+async function add(vendorKey: string) {
   upsertModelCatalogVendor({ key: vendorKey, name: vendorKey, enabled: true, authType: 'bearer', baseUrlHint: `https://${vendorKey}.example/v1` });
-  upsertModelCatalogVendorApiKey(vendorKey, { apiKey: `test-${vendorKey}`, enabled: true });
+  await upsertModelCatalogVendorApiKey(vendorKey, { apiKey: `test-${vendorKey}`, enabled: true });
   upsertModelCatalogModel({ vendorKey, modelKey: `${vendorKey}-model`, kind: 'text', enabled: true });
 }
 const ref = (vendorKey: string) => ({ vendorKey, modelKey: `${vendorKey}-model` });
@@ -27,12 +36,12 @@ function snapshot(directory: string): Record<string, string> {
   }));
 }
 const departmentSnapshot = () => Object.fromEntries(roles.map(role => [role, snapshot(path.join(profiles, role))]));
-beforeEach(() => {
+beforeEach(async () => {
   root = fs.mkdtempSync(path.join(os.tmpdir(), 'oxlyc-account-isolation-'));
   const hermes = path.join(root, 'hermes'); profiles = path.join(hermes, 'profiles');
   vi.stubEnv('OXLYC_SETTINGS_DIR', path.join(root, 'settings')); writeNativeTextCompatibility(true); vi.stubEnv('HERMES_HOME', hermes);
   vi.stubEnv('OXLYC_HERMES_PROFILE', 'oxlyc'); vi.stubEnv('OXLYC_PROJECTS_DIR', path.join(root, 'projects'));
-  add('workbuddy-agent'); add('codex-agent'); setDefaultTextApi(ref('workbuddy-agent'));
+  await add('workbuddy-agent'); await add('codex-agent'); setDefaultTextApi(ref('workbuddy-agent'));
   writeQoderAgentSettings({ enabled: true, token, model: 'Qwen3.8-Flash', reasoningEffort: 'high' });
   for (const role of [...roles, 'oxlyc']) {
     const home = path.join(profiles, role); fs.mkdirSync(path.join(home, 'sessions'), { recursive: true });
@@ -68,6 +77,9 @@ describe('Qoder account isolation with real catalog and profile synchronization'
     const mainConfig = () => parse(fs.readFileSync(path.join(profiles, 'oxlyc', 'config.yaml'), 'utf8')).model;
     expect(mainConfig().default).toBe('workbuddy-agent-model');
     const vendor = readCatalog().vendors.find(item => item.key === 'qoder-agent')!;
+    const key = readCatalog().apiKeysByVendor['qoder-agent'];
+    expect(key.enc).toBe('safeStorage');
+    expect(key.apiKey).not.toBe(token);
     expect((await fetch(vendor.baseUrlHint + '/models', { headers: { Authorization: `Bearer ${token}` } })).ok).toBe(true);
     await stopQoderAgentBackend();
     expect(departmentSnapshot()).toEqual(before);

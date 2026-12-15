@@ -40,7 +40,7 @@ export async function verifySceneVariants({ app, page, temp, pageErrors }) {
   const filters = lib.getByRole('group', { name: '资产分类' })
   const scenes = filters.locator('button[data-category="scene"]')
   const all = filters.locator('button[data-category="all"]')
-  const board = lib.getByRole('region', { name: '资产画布' })
+  const board = lib.getByRole('region', { name: '资产列表', exact: true })
   const family = board.getByRole('group', { name: courtyard + ' · 场景版本', exact: true })
   const cards = board.locator('article.drama-card[data-category="scene"]')
   await family.locator('.drama-name').first().waitFor()
@@ -103,7 +103,7 @@ export async function verifySceneVariants({ app, page, temp, pageErrors }) {
     assert.deepEqual(await row.locator('p span').allInnerTexts(), [version.evidence, version.light])
     await pick.click()
     assert.equal(await pick.getAttribute('aria-pressed'), 'true')
-    assert.equal(await lib.locator('.drama-board .drama-card.is-selected').getAttribute('id'), idOf(canonical(version)))
+    assert.equal(await lib.locator('.drama-asset-list .drama-card.is-selected').getAttribute('id'), idOf(canonical(version)))
     assert.equal(await inspector.getByRole('textbox', { name: '资产名称', exact: true }).inputValue(), byName.get(canonical(version)).name)
     assert.deepEqual(await inspector.locator('.inspector-scene-links button').allTextContents(), version.scenes)
   }

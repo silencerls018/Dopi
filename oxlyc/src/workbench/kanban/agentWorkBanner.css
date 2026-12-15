@@ -3,20 +3,117 @@
   display: flex;
   flex-wrap: nowrap;
   align-items: center;
-  gap: 8px;
+  gap: 4px;
   min-width: 0;
   min-height: 38px;
   overflow-x: auto;
-  padding: 4px 16px;
+  padding: 4px 10px;
   white-space: nowrap;
   scrollbar-width: thin;
 }
 .agent-banner__strip > *, .agent-banner__role { flex-shrink: 0; }
 .agent-banner__role { display: inline-flex; align-items: center; gap: 4px; }
+.agent-banner__role-button {
+  min-height: 28px;
+  border-radius: var(--workbench-control-radius);
+}
+.agent-banner__strip:focus-visible {
+  outline: 2px solid var(--oxlyc-focus);
+  outline-offset: -2px;
+}
+.agent-banner__state { font-variant-numeric: tabular-nums; }
+@media (prefers-reduced-motion: reduce) {
+  .agent-banner__role-button, .agent-banner__role-button > svg:last-child { transition: none; }
+}
+.agent-banner__role-button:enabled:is(:hover, [aria-expanded="true"]) {
+  box-shadow: inset 0 0 0 1px currentColor;
+}
+.agent-banner__role-button:focus-visible {
+  outline: 2px solid var(--oxlyc-accent);
+  outline-offset: 1px;
+}
+.agent-banner__role-button[data-state="idle"] {
+  background: transparent;
+  color: var(--oxlyc-ink-80);
+}
+.agent-banner__role-button[data-state="idle"] > span[aria-hidden="true"] {
+  background: transparent;
+  border: 1px solid var(--workbench-muted);
+}
+.agent-banner__role-button:disabled { cursor: default; }
+.agent-banner__role-button[data-state="idle"]:enabled:is(:hover, [aria-expanded="true"]) {
+  background: var(--oxlyc-ink-05);
+  box-shadow: inset 0 0 0 1px var(--oxlyc-line);
+}
+.agent-banner__role-button[data-state="idle"] .agent-banner__state {
+  color: var(--oxlyc-ink-60);
+}
+.agent-banner__role-button[data-state="done"] {
+  color: color-mix(in srgb, var(--workbench-success-ink) 76%, var(--oxlyc-ink));
+}
+.agent-banner__role-button[data-state="responded"] { color: var(--oxlyc-ink-80); }
+.agent-banner__role-button[data-state="responded"] > svg:first-child { color: var(--workbench-success-ink); }
+.agent-banner__role-button[data-state="otherProject"] {
+  color: color-mix(in srgb, var(--oxlyc-warning) 74%, var(--oxlyc-ink));
+}
+.agent-banner__role-button[data-state="error"] {
+  color: color-mix(in srgb, var(--oxlyc-danger) 80%, var(--oxlyc-ink));
+}
+.agent-banner__stop {
+  background: var(--oxlyc-danger);
+  color: var(--oxlyc-paper);
+}
 .agent-banner__name { max-width: 8em; overflow: hidden; text-overflow: ellipsis; }
 .agent-banner__strip button { white-space: nowrap; }
 .agent-banner__tokens { font-variant-numeric: tabular-nums; }
 .agent-banner__total { white-space: nowrap; }
 .agent-banner__details-anchor { height: 0; pointer-events: none; }
-.agent-banner__details { position: fixed; z-index: 10000; overflow: auto; isolation: isolate; box-shadow: 0 12px 36px #0004; border-radius: 8px; }
+.agent-banner__details { position: fixed; z-index: 10000; overflow: auto; overscroll-behavior: contain; isolation: isolate; box-shadow: var(--oxlyc-shadow-lg); border-radius: var(--oxlyc-radius); }
 .agent-banner__details > div { overflow-wrap: anywhere; }
+.agent-banner__panel {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  padding: 0 12px 10px;
+}
+.agent-banner__panel > header {
+  position: sticky;
+  top: 0;
+  padding: 10px 0 6px;
+  z-index: 1;
+}
+.agent-banner__record {
+  display: grid;
+  min-width: 0;
+  gap: 9px;
+  padding: 10px 12px;
+  border-radius: var(--oxlyc-radius-sm);
+  background: var(--workbench-surface-soft);
+}
+.agent-banner__meta, .agent-banner__actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  color: var(--workbench-muted);
+  font-size: var(--oxlyc-font-size-micro, 11px);
+  font-variant-numeric: tabular-nums;
+}
+.agent-banner__meta strong { font-weight: 600; }
+.agent-banner__passage { display: grid; gap: 3px; line-height: 1.55; }
+.agent-banner__passage > span:first-child {
+  color: var(--workbench-muted);
+  font-size: var(--oxlyc-font-size-micro, 11px);
+}
+.agent-banner__passage p { margin: 0; white-space: pre-wrap; user-select: text; cursor: text; }
+.agent-banner__action {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: var(--oxlyc-font-size-micro, 11px);
+  border-radius: var(--workbench-control-radius);
+  padding: 4px 6px;
+}
+.agent-banner__actions { gap: 4px; margin-left: -6px; }
+.agent-banner__action:hover { background: var(--oxlyc-ink-05); color: var(--oxlyc-ink); }
+.agent-banner__action:focus-visible { outline: 2px solid var(--oxlyc-focus); }

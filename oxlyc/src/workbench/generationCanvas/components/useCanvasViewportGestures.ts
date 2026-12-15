@@ -532,8 +532,19 @@ export function useCanvasViewportGestures({
   React.useEffect(() => {
     const stage = stageRef.current
     if (!stage) return undefined
+    // The screen-space pet is a sibling of the stage. Start a wheel gesture
+    // over her or her garden too, but leave the play menu's own scroll alone.
+    const host = stage.matches('.generation-canvas-v2__stage') ? stage.closest<HTMLElement>('.workbench-generation__canvas') : null
+    const overPet = (event: WheelEvent) => {
+      if (event.defaultPrevented || !(event.target instanceof Element)) return
+      if (event.target.closest('[data-canvas-pet]:not([data-carrying]), [data-pet-garden], [data-pet-mail]')) handleWheel(event)
+    }
     stage.addEventListener('wheel', handleWheel, { passive: false })
-    return () => stage.removeEventListener('wheel', handleWheel)
+    host?.addEventListener('wheel', overPet, { passive: false })
+    return () => {
+      stage.removeEventListener('wheel', handleWheel)
+      host?.removeEventListener('wheel', overPet)
+    }
   }, [handleWheel, stageRef])
 
   return {

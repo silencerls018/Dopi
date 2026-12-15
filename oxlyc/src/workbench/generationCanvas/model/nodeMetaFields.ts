@@ -17,18 +17,6 @@ import type { GenerationCanvasNode } from './generationCanvasTypes'
  */
 export type FieldProvenance = 'user' | { ai: number }
 
-export function isUserEdited(source: FieldProvenance | undefined): boolean {
-  return source === 'user'
-}
-
-export function isAiSourced(source: FieldProvenance | undefined): boolean {
-  return typeof source === 'object' && source !== null && 'ai' in source
-}
-
-export function aiProvenance(timestamp = Date.now()): FieldProvenance {
-  return { ai: timestamp }
-}
-
 // ----- 角色 (Cast) -----
 
 export type CharacterMeta = {
@@ -71,11 +59,6 @@ export function readPropMeta(node: GenerationCanvasNode): PropMeta {
 // ----- 声音 (Audio) -----
 
 export type AudioKindValue = 'bgm' | 'sfx' | 'vo'
-export const AUDIO_KIND_LABELS: Record<AudioKindValue, string> = {
-  bgm: 'BGM',
-  sfx: '音效',
-  vo: '旁白',
-}
 
 export type AudioMeta = {
   audioKind?: AudioKindValue

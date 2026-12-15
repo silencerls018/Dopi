@@ -1,8 +1,59 @@
-import { canReviewDramaImages, selectDramaImage } from './generation'
+import { activeDramaGenerationAssets, canReviewDramaImages, selectDramaImage, type DramaGenerationRecord } from './generation'
+import { isProductionAsset } from '../../../electron/shared/drama/productionRules'
 import type { LibraryDocument } from './librarySession'
+import type { DramaImageRef } from './persistence'
 
 export type CandidateChoice = { key: string; previous?: string }
 export type CandidateReviewChoices = Record<string, CandidateChoice>
+
+function sameImage(a: DramaImageRef | undefined, b: DramaImageRef) {
+  return a?.projectId === b.projectId && a.mediaKey === b.mediaKey
+}
+
+export function dramaCandidateRemovalIssue(record: DramaGenerationRecord | undefined, image: DramaImageRef): string | undefined {
+  if (!record || !image.mediaKey) return '候选图已移除或发生变化，请重新选择。'
+  if (record.status === 'running' || record.status === 'recoverable') return '请先完成或找回当前生成任务。'
+  if (sameImage(record.selected, image)) return '请先选定另一张定稿图，再移除这张图片。'
+  const versions = [record.selected, record.provisional, ...(record.history ?? [])]
+  if (!versions.some(version => sameImage(version, image))) return '候选图已移除或发生变化，请重新选择。'
+  if (versions.some(version => version?.projectId === image.projectId && version.mediaKey !== image.mediaKey &&
+      record.turnaroundSources?.[version.mediaKey] === image.mediaKey)) {
+    return '这张底图仍用于三视图，请先移除由它生成的三视图。'
+  }
+}
+
+/** Remove an asset's association with the image. Canvas references and shared on-disk media remain independent. */
+export function removeDramaCandidate(doc: LibraryDocument | null, projectId: string, assetId: string, image: DramaImageRef): LibraryDocument {
+  if (!doc || !doc.library.assets.some(asset => asset.id === assetId && !asset.archived)) throw Error('资产已归档或移除，请重新选择。')
+  if (image.projectId !== projectId) throw Error('候选图不属于当前项目。')
+  if (activeDramaGenerationAssets(projectId)?.has(assetId)) throw Error('请先完成当前生成任务。')
+  const record = doc.generation[assetId]
+  const issue = dramaCandidateRemovalIssue(record, image)
+  if (issue) throw Error(issue)
+  const key = image.mediaKey
+  const history = (record.history ?? []).filter(version => !sameImage(version, image))
+  const provisional = sameImage(record.provisional, image) ? undefined : record.provisional
+  const status = record.status === 'failed' ? record.status : record.selected ? 'ready' : provisional || history.length ? 'review' : 'idle'
+  function withoutImage<T>(entries?: Record<string, T>) {
+    if (!entries || !Object.prototype.hasOwnProperty.call(entries, key)) return entries
+    const retained = { ...entries }
+    delete retained[key]
+    return retained
+  }
+  const next: DramaGenerationRecord = {
+    ...record, history, provisional, status,
+    sourcesByImage: withoutImage(record.sourcesByImage), writingByImage: withoutImage(record.writingByImage),
+    editedPrompts: withoutImage(record.editedPrompts),
+    // Old backups can contain sheet/source pairs for versions no longer in the gallery.
+    turnaroundSources: record.turnaroundSources && Object.fromEntries(Object.entries(record.turnaroundSources)
+      .filter(([sheet, base]) => sheet !== key && base !== key)),
+  }
+  const generation = { ...doc.generation, [assetId]: next }
+  if (doc.candidateReviewChoices?.[assetId]?.key !== key) return { ...doc, generation }
+  const choices = { ...doc.candidateReviewChoices }
+  delete choices[assetId]
+  return { ...doc, generation, candidateReviewChoices: choices }
+}
 
 function sameChoice(a?: CandidateChoice, b?: CandidateChoice) {
   return a?.key === b?.key && a?.previous === b?.previous
@@ -11,7 +62,7 @@ function sameChoice(a?: CandidateChoice, b?: CandidateChoice) {
 export function candidateImage(doc: LibraryDocument, projectId: string, id: string, choice: CandidateChoice) {
   const record = doc.generation[id]
   if (!canReviewDramaImages(record) || record.selected?.mediaKey !== choice.previous ||
-      !doc.library.assets.some(a => a.id === id && !a.archived)) return
+      !doc.library.assets.some(a => a.id === id && isProductionAsset(a))) return
   return record.history.find(image => image.projectId === projectId && image.mediaKey === choice.key && image.url)
 }
 

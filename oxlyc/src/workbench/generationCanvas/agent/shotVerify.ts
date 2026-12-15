@@ -5,7 +5,7 @@
 // 真正调模型(把首帧图作 attachment 喂 runWorkbenchAgent)的副作用在 runner 层的薄编排里,不进这里。
 //
 // 三轴(MUSE identity/composition/continuity),每轴 1-5 档带锚点——让模型「对着标准打第几档」,
-// 比吐模糊小数稳。低于阈值的轴 → 一条「画面偏差」,喂进现有对账卡(ReconcileDeviationCard)。
+// 比吐模糊小数稳。低于阈值的轴各生成一条「画面偏差」，供对账使用。
 // 客观项(连线结构/数量/参数)仍归 reconcile.ts 结构对账,不在这里重复判。
 
 import type { ReconcileDeviation } from './reconcile'
@@ -117,7 +117,7 @@ export function parseShotVerifyVerdict(text: string): { scores: Record<ShotVerif
   if (fence) s = fence[1].trim()
   const brace = s.match(/\{[\s\S]*\}/)
   const candidate = brace ? brace[0] : s
-  const repaired = candidate.replace(/[\u0000-\u001f]+/g, " ").replace(/,(\s*[}\]])/g, "$1")
+  const repaired = candidate.replace(/[^\x20-\uFFFF]+/g, " ").replace(/,(\s*[}\]])/g, "$1")
   let parsed: unknown = null
   for (const c of [candidate, repaired]) {
     try {
@@ -174,8 +174,7 @@ export function deviationsFromVerdict(
 }
 
 /**
- * 画面偏差 → 对账偏差(喂进现有 ReconcileDeviationCard,与结构偏差同卡)。kind:'content' 让卡片
- * 走「直接显人话原因」分支(不套结构偏差的「批准 vs 实际」),并带 shotNodeId 供 Stage 2 闭环回指。
+ * 画面偏差转换为内容类对账记录，保留原因和原始镜头节点 ID。
  */
 export function contentDeviationsToReconcile(content: readonly ShotContentDeviation[]): ReconcileDeviation[] {
   return content.map((d) => ({

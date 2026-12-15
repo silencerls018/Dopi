@@ -6,6 +6,7 @@ import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { buildNativeAccountEnv } from '../ai/nativeAccountNetwork';
 import { nativeCliCandidates } from '../ai/nativeCliDiscovery';
+import { createWindowsCodexDiscovery } from './codexWindows';
 import type { JsonRecord } from "../jsonUtils";
 import { contentTypeFromPath } from "../assets/assetPaths";
 import type { ProcessResponse, WriteAsset } from "./processOperation";
@@ -96,9 +97,10 @@ function codexInstallDirs(platform: NodeJS.Platform, home: string): string[] {
 
 /** GUI Electron 的 PATH 极简（同 dreaminaCli 的坑）：mac 从 Finder 启动不含用户 shell PATH，
  *  裸 spawn("codex") 必 ENOENT——先探已知安装位拿绝对路径，探不到再回退裸名 + spawn 时补 PATH。 */
-export function candidateCodexBins(platform: NodeJS.Platform = process.platform, home: string = os.homedir()): string[] {
+export function candidateCodexBins(platform: NodeJS.Platform = process.platform, home: string = os.homedir(), firstOnPathOnly = false): string[] {
   if (platform === "win32") {
-    const desktopBin = path.join(home, 'AppData', 'Local', 'OpenAI', 'Codex', 'bin');
+    const local = home === os.homedir() && process.env.LOCALAPPDATA || path.join(home, 'AppData', 'Local');
+    const desktopBin = path.join(local, 'OpenAI', 'Codex', 'bin');
     let desktopCandidates: string[] = [];
     try {
       desktopCandidates = readdirSync(desktopBin, { withFileTypes: true })
@@ -109,9 +111,9 @@ export function candidateCodexBins(platform: NodeJS.Platform = process.platform,
     } catch { /* standalone CLI installations can use PATH */ }
     return [
       process.env.CODEX_BIN || "",
-      ...nativeCliCandidates('codex', process.env, home, platform),
+      ...nativeCliCandidates('codex', process.env, home, platform, firstOnPathOnly),
       ...desktopCandidates,
-      path.join(home, "AppData", "Local", "Microsoft", "WindowsApps", "codex.exe"),
+      path.join(local, "Microsoft", "WindowsApps", "codex.exe"),
       "codex.cmd",
       "codex.exe",
       "codex",
@@ -120,13 +122,30 @@ export function candidateCodexBins(platform: NodeJS.Platform = process.platform,
   return [...codexInstallDirs(platform, home).map((dir) => path.join(dir, "codex")), "codex"];
 }
 
+const windowsCodex = createWindowsCodexDiscovery();
+
 export function resolveCodexBin(): string {
   const override = (process.env.CODEX_BIN || "").trim();
-  if (override && existsSync(override)) return override;
+  if (override) return override;
+  const selected = windowsCodex.peek();
+  if (selected) return selected;
   for (const candidate of [...nativeCliCandidates('codex'), ...candidateCodexBins()]) {
     if (candidate.includes(path.sep) && existsSync(candidate)) return candidate;
   }
   return process.platform === "win32" ? "codex.cmd" : "codex";
+}
+
+/** Only probe the effective PATH command, never shadowed scripts further down PATH.
+ * The standalone installer, desktop export and registered Store app can coexist. */
+export async function discoverCodexBin(force = false, passive = false): Promise<string> {
+  if (process.platform !== 'win32' || process.env.CODEX_BIN?.trim()) return resolveCodexBin();
+  if (passive) {
+    const current = resolveCodexBin();
+    return path.isAbsolute(current) ? current : (await windowsCodex.locateStore()) || current;
+  }
+  const local = candidateCodexBins('win32', os.homedir(), true)
+    .filter(bin => path.isAbsolute(bin) && existsSync(bin));
+  return (await windowsCodex.select(local, force)) || resolveCodexBin();
 }
 
 /** codex 子进程 env：把已知安装位并进 PATH 兜底（裸名回退时也能命中终端里装的 codex）。 */
@@ -366,7 +385,7 @@ export async function startCodexImageOperation(input: CodexImageInput): Promise<
     ...imagePaths.flatMap((imagePath) => ["-i", imagePath]),
     "-",
   ];
-  const bin = resolveCodexBin();
+  const bin = await discoverCodexBin();
   const request = { bin: path.basename(bin), args: args.slice(0, -1), prompt: input.prompt, imageCount: imagePaths.length, parameters, promptPreferences };
   const jobId = `codex-${randomUUID()}`;
   const record: CodexImageJobRecord = {

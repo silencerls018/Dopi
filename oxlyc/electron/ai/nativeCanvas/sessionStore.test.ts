@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { nativeCanvasSessionStore } from './sessionStore';
+import { nativeCanvasSessionStore, readExistingNativeCanvasSession } from './sessionStore';
 import { NATIVE_CANVAS_AGENTS } from '../../shared/nativeCanvas';
 
 const directories: string[] = [];
@@ -16,6 +16,20 @@ afterEach(() => {
   }
 });
 describe('native canvas persisted ownership', () => {
+  it('reads only an existing receipt without creating session or workspace directories', () => {
+    const data = { ...identity(), agent: 'doubao' as const };
+    expect(readExistingNativeCanvasSession(data)).toBeNull();
+    expect(fs.readdirSync(data.projectRoot)).toEqual([]);
+
+    const store = nativeCanvasSessionStore(data);
+    store.write(`doubao:${'a'.repeat(64)}:100`, 'tools');
+    fs.rmdirSync(store.workspace);
+    expect(readExistingNativeCanvasSession(data)).toEqual(store.read());
+    expect(fs.existsSync(store.workspace)).toBe(false);
+    expect(readExistingNativeCanvasSession({ ...data, canvasId: 'other-canvas' })).toBeNull();
+    expect(fs.readdirSync(path.join(data.projectRoot, '.oxlyc', 'native-canvas'))).toHaveLength(1);
+  });
+
   it('keeps every agent in a different native session for the same visible identity and rejects swapped ownership', () => {
     const data = identity()
     const stores = NATIVE_CANVAS_AGENTS.map(agent => nativeCanvasSessionStore({ ...data, agent }))
@@ -59,6 +73,15 @@ describe('native canvas persisted ownership', () => {
     const data = identity(), elsewhere = identity();
     fs.symlinkSync(elsewhere.projectRoot, path.join(data.projectRoot, '.oxlyc'), 'junction');
     expect(() => nativeCanvasSessionStore(data)).toThrow('不能包含链接');
+    expect(() => readExistingNativeCanvasSession(data)).toThrow('不能包含链接');
     fs.unlinkSync(path.join(data.projectRoot, '.oxlyc'));
+  });
+
+  it('refuses the project root itself when it is a directory link in read-only lookup', () => {
+    const data = identity(), elsewhere = identity();
+    const link = path.join(data.projectRoot, 'linked-project');
+    fs.symlinkSync(elsewhere.projectRoot, link, 'junction');
+    try { expect(() => readExistingNativeCanvasSession({ ...data, projectRoot: link })).toThrow('不能包含链接'); }
+    finally { fs.unlinkSync(link); }
   });
 });

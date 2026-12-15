@@ -64,6 +64,7 @@ export type ModelCatalogVendorDto = {
 }
 
 export type ModelCatalogModelDto = {
+  imageTaskKinds?: Array<'text_to_image'|'image_edit'>
   modelKey: string
   vendorKey: string
   modelAlias?: string | null
@@ -226,6 +227,7 @@ export async function listModelCatalogVendors(): Promise<ModelCatalogVendorDto[]
 }
 
 export async function listModelCatalogModels(params?: {
+  includeImageTaskKinds?: boolean
   vendorKey?: string
   kind?: BillingModelKind
   enabled?: boolean
@@ -255,7 +257,7 @@ export async function upsertModelCatalogVendorApiKey(
   vendorKey: string,
   payload: { apiKey: string; enabled?: boolean },
 ): Promise<ModelCatalogVendorApiKeyStatusDto> {
-  return requireDesktopRuntime('model catalog').modelCatalog.upsertVendorApiKey(vendorKey, payload) as ModelCatalogVendorApiKeyStatusDto
+  return await requireDesktopRuntime('model catalog').modelCatalog.upsertVendorApiKey(vendorKey, payload) as ModelCatalogVendorApiKeyStatusDto
 }
 
 export async function clearModelCatalogVendorApiKey(vendorKey: string): Promise<ModelCatalogVendorApiKeyStatusDto> {
@@ -287,7 +289,7 @@ export async function exportModelCatalogPackage(params?: { includeApiKeys?: bool
 }
 
 export async function importModelCatalogPackage(payload: ModelCatalogImportPackageDto): Promise<ModelCatalogImportResultDto> {
-  return requireDesktopRuntime('model catalog').modelCatalog.importPackage(payload) as ModelCatalogImportResultDto
+  return await requireDesktopRuntime('model catalog').modelCatalog.importPackage(payload) as ModelCatalogImportResultDto
 }
 
 export async function fetchModelCatalogDocs(payload: { url: string }): Promise<ModelCatalogDocsFetchResultDto> {

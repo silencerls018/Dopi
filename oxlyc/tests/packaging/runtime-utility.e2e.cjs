@@ -36,7 +36,7 @@ async function main() {
 class FakeFlova { static void Main(string[] args) {
 Console.WriteLine("PID="+Process.GetCurrentProcess().Id);
 if(Environment.GetEnvironmentVariable("DOPI_FIXTURE_WAIT")=="1") { while(true) Thread.Sleep(100); }
-Console.WriteLine("{\\\"code\\\":0,\\\"data\\\":{}}");
+Console.WriteLine("{\\"code\\":0,\\"data\\":{}}");
 } }`);
   execFileSync(path.join(process.env.WINDIR, 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'), ['/nologo', '/target:exe', `/out:${fakeExe}`, fakeSource], { windowsHide: true });
   fs.writeFileSync(path.join(appDir, 'depth-fixture.cjs'), `if(process.env.NODE_OPTIONS||process.env.ELECTRON_RUN_AS_NODE)throw Error('Inherited injection');

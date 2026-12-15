@@ -36,11 +36,7 @@ const opt = (values: string[]): ModelParameterControl["options"] =>
   values.map((value) => ({ value, label: value }));
 
 /**
- * 时长用 select（线上也是下拉），且**不声明 min/max** —— 声明了会被 videoDurationPolicy 的
- * 产品硬档位（15 秒档 5~15、30 秒档 6~30）钳掉，而 6home 允许 1~15 秒（PixVerse V6）与 4/6/8（Veo）。
- *
- * 取值**逐个列线上给的值**（不是连号区间）——Veo 3.1 只支持 4/6/8 秒，连号会放出 5/7 秒这种
- * 上游不认的值。
+ * 时长按模型逐个列出可选秒数。例如 Veo 3.1 只支持 4、6、8 秒。
  */
 const durationOptions = (durations: number[]): ModelParameterControl["options"] =>
   durations.map((value) => ({ value, label: `${value}` }));

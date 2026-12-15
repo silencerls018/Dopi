@@ -10,11 +10,11 @@ vi.mock('./service', () => ({ getNativeMediaStatus: async () => ({ capabilities:
 vi.mock('../../catalog/catalogStore', () => ({ readCatalog: () => ({ models: [{ vendorKey: 'qoder-native-image', modelKey: 'qoder-native-image/default', enabled: true, meta: { nativeMedia: { model: 'default', modes: ['text_to_image'] } } }] }) }));
 vi.mock('./worker', async () => {
   const actual = await vi.importActual<typeof import('./worker')>('./worker');
-  return { ...actual, runNativeMedia: vi.fn(async (input: any) => {
+  return { ...actual, runNativeMedia: vi.fn(async (input: Parameters<typeof actual.runNativeMedia>[0]) => {
     const fs = await import('node:fs'), path = await import('node:path');
     const file = path.join(input.workDir, 'output', 'image.png');
     fs.writeFileSync(file, Buffer.concat([Buffer.from([137,80,78,71,13,10,26,10]), Buffer.alloc(100)]));
-    input.onProgress({ sessionId: 'test-native-session', toolName: 'ImageGen', toolOutput: file, parameterReceipt: input.parameters });
+    input.onProgress!({ sessionId: 'test-native-session', toolName: 'ImageGen', toolOutput: file, parameterReceipt: input.parameters });
     return { sessionId: 'test-native-session', toolNames: ['ImageGen'], toolOutput: file, text: '' };
   }) };
 });

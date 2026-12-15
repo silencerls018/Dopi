@@ -3,11 +3,15 @@ import { useCallback, useSyncExternalStore } from 'react'
 import { activeDramaGenerationAssets, watchDramaGenerationAssets, type DramaGenerationRecord } from './generation'
 import type { DramaLibrary } from './model'
 import { loadDramaLibrary, saveDramaLibrary } from './persistence'
+import { removeDramaBatchItems, type DramaImageBatch } from './generationBatchPersistence'
 
 export type Point = { x: number; y: number }
 export const categoryNames = { character: '角色', scene: '场景', prop: '道具' } as const
 export type LibraryDocument = {
   version: 1
+  preparedImageWriting?: Record<string, import('./generationWriting').DramaImageWriting>
+  preparedImageWritingBySkill?: Record<string, Record<string, import('./generationWriting').DramaImageWriting>>
+  pendingImageWriting?: import('./generationPreviewSession').PendingImageWriting
   imagePromptLanguage?: import('../../../electron/shared/drama/promptLanguage').DramaPromptLanguage
   importedScript?: string
   skillSource?: import('../../../electron/shared/dramaSkill').DramaSkillSource
@@ -20,6 +24,7 @@ export type LibraryDocument = {
   library: DramaLibrary
   layout: Record<string, Point>
   generation: Record<string, DramaGenerationRecord>
+  generationBatches?: Record<string, DramaImageBatch>
 }
 type SessionState = { document: LibraryDocument | null; loading: boolean; error: string }
 
@@ -82,12 +87,18 @@ export class LibrarySession {
       }
     })
   records = () => this.state.document?.generation ?? {}
-  record = (id: string, value: DramaGenerationRecord) =>
+  record = (id: string, value: DramaGenerationRecord, batchId?: string) =>
     this.update((doc) => {
       if (!doc || !doc.library.assets.some((a) => a.id === id)) throw new Error('资产已移除。')
       // A queued generation receipt can be older than an edit saved on an image card.
       const editedPrompts = doc.generation[id]?.editedPrompts ?? value.editedPrompts
-      return { ...doc, generation: { ...doc.generation, [id]: { ...value, editedPrompts } } }
+      // Recovery from an individual asset card also completes its original batch item.
+      const previous = doc.generation[id]
+      const owner = batchId ?? ((previous?.status === 'running' || previous?.status === 'recoverable') ? previous.batchId : undefined)
+      const complete = (value.status === 'ready' || value.status === 'review') && (!value.variantRuns ||
+        value.variantRuns.length === value.variantTotal && value.variantRuns.every(item => item.status === 'ready' || item.status === 'review'))
+      const next = owner && complete ? removeDramaBatchItems(doc, owner, new Set([id])) : doc
+      return { ...next, generation: { ...doc.generation, [id]: { ...value, editedPrompts, batchId: complete ? undefined : owner } } }
     })
 }
 

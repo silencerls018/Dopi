@@ -113,13 +113,17 @@ export function CanvasEndTimeBackground({ zoom, offset, liveViewport, onViewCont
     let held = false
     let covered = Boolean(document.querySelector(COVERING_OVERLAY))
     const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)')
-    const syncPlayback = () => sceneRef.current?.setPlaying(!reducedMotion.matches && !held && !covered)
+    const syncPlayback = () => sceneRef.current?.setPlaying(document.hasFocus() && !reducedMotion.matches && !held && !covered)
     const syncViewport = () => {
       const current = liveViewport?.read() ?? viewportRef.current
       // Reduced motion stops ambient animation, never an intentional viewport gesture.
       sceneRef.current?.setViewport({ ...current.offset, zoom: current.zoom })
     }
-    const resize = () => sceneRef.current?.resize(stage.clientWidth, stage.clientHeight)
+    const resize = () => {
+      const { clientWidth, clientHeight } = stage
+      canvas.toggleAttribute('data-stacked', clientWidth < clientHeight * 1.28 || clientWidth < 680)
+      sceneRef.current?.resize(clientWidth, clientHeight)
+    }
     const fail = () => {
       if (cancelled) return
       canvas.removeEventListener('webglcontextlost', fail)
@@ -141,6 +145,10 @@ export function CanvasEndTimeBackground({ zoom, offset, liveViewport, onViewCont
     const onLeave = () => sceneRef.current?.setPointer(0, 0)
     const onDown = () => { held = true; syncPlayback() }
     const onUp = () => { if (held) { held = false; syncPlayback() } }
+    const onBlur = () => {
+      held = false
+      sceneRef.current?.setPlaying(false)
+    }
     const overlayObserver = new MutationObserver(records => {
       // Full-screen media/dialogs also occlude the canvas without changing its intersection.
       const changed = records.some(record => [...record.addedNodes, ...record.removedNodes].some(node =>
@@ -158,7 +166,8 @@ export function CanvasEndTimeBackground({ zoom, offset, liveViewport, onViewCont
     stage.addEventListener('pointerdown', onDown, { passive: true, capture: true })
     window.addEventListener('pointerup', onUp, true)
     window.addEventListener('pointercancel', onUp, true)
-    window.addEventListener('blur', onUp)
+    window.addEventListener('blur', onBlur)
+    window.addEventListener('focus', syncPlayback)
     setStatus('loading')
     void import('./endTime/endTimeScene').then(({ createEndTimeScene }) => {
       if (cancelled) return
@@ -185,7 +194,8 @@ export function CanvasEndTimeBackground({ zoom, offset, liveViewport, onViewCont
       stage.removeEventListener('pointerdown', onDown, true)
       window.removeEventListener('pointerup', onUp, true)
       window.removeEventListener('pointercancel', onUp, true)
-      window.removeEventListener('blur', onUp)
+      window.removeEventListener('blur', onBlur)
+      window.removeEventListener('focus', syncPlayback)
       sceneRef.current?.dispose()
       sceneRef.current = null
     }

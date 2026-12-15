@@ -9,7 +9,7 @@ import { retireLegacyCrewDispatcherConfig } from "../ai/hermes/crewDispatcherCon
 import { releaseNativeSkillOwnership } from '../ai/hermes/nativeSkillOwnership';
 import { ensureProjectScopePlugin } from '../ai/hermes/projectScopePlugin';
 import { migrateCreativeWorkflowDefaults } from './creativeWorkflowMigration';
-import { migrateCreativeOnlyWorkflowDefaults } from './creativeOnlyWorkflowMigration';
+import { migrateCreativeOnlyWorkflowDefaults, migrateShotContinuityDefaults } from './creativeOnlyWorkflowMigration';
 import { migrateCrewWorkflowSafety } from './crewWorkflowSafetyMigration';
 import { retireLegacyArtReferences } from './retiredArtReferences';
 import fs from "node:fs";
@@ -620,7 +620,8 @@ export function provisionFilmCrewProfiles(options: FilmCrewProvisionOptions = {}
       if (fs.existsSync(nativeMarker) || existingScreenwriting) {
         migrateCreativeWorkflowDefaults(sourceDir, profile, home);
         migrateCreativeOnlyWorkflowDefaults(sourceDir, profile, home);
-        migrateCreativeOnlyWorkflowDefaults(sourceDir, profile, home, true);
+        migrateCreativeOnlyWorkflowDefaults(sourceDir, profile, home, 'prompt-template-v2');
+        migrateShotContinuityDefaults(sourceDir, profile, home);
         migrateCrewWorkflowSafety(sourceDir, profile, home);
         retireLegacyArtReferences(profile, home);
         retireLegacySkillLoading(home);
@@ -678,7 +679,8 @@ export function provisionFilmCrewProfiles(options: FilmCrewProvisionOptions = {}
       atomicWrite(nativeMarker, "Hermes owns the crew workflow.\n");
       migrateCreativeWorkflowDefaults(sourceDir, profile, home);
       migrateCreativeOnlyWorkflowDefaults(sourceDir, profile, home);
-      migrateCreativeOnlyWorkflowDefaults(sourceDir, profile, home, true);
+      migrateCreativeOnlyWorkflowDefaults(sourceDir, profile, home, 'prompt-template-v2');
+      migrateShotContinuityDefaults(sourceDir, profile, home);
       migrateCrewWorkflowSafety(sourceDir, profile, home);
       retireLegacyArtReferences(profile, home);
 

@@ -22,23 +22,6 @@ export function ensureMemoryFiles(home: string): void {
   }
 }
 
-/** 写 memories/MEMORY.md（角色长期记忆），避免每次覆盖已有记忆。 */
-export function writeMemory(home: string, text: string): void {
-  const dir = path.join(home, 'memories')
-  fs.mkdirSync(dir, { recursive: true })
-  const file = path.join(dir, 'MEMORY.md')
-  const content = text.trim()
-  if (!content) return
-  const existing = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : ''
-  // 只在项目记忆变化时追加/重建：用「oxlyc 项目记忆」作为章节追加，保留历史。
-  if (!existing.includes(content)) {
-    const next = existing.trim()
-      ? `${existing}\n\n## 项目事实（oxlyc 同步 ${new Date().toISOString().slice(0, 10)}）\n${content}\n`
-      : `# 角色记忆\n\n## 项目事实（oxlyc 同步 ${new Date().toISOString().slice(0, 10)}）\n${content}\n`
-    fs.writeFileSync(file, next, 'utf8')
-  }
-}
-
 /**
  * 初始化共享知识库的 llm-wiki 骨架（SCHEMA.md / index.md / log.md / 各层目录）。
  * 共享知识库是单一根（`${HERMES_HOME}/wiki`），各角色作为其中的子目录存在。

@@ -5,6 +5,7 @@ import { emitCanvasGesture } from '../generationCanvas/events/canvasEventEmitter
 import type { GenerationCanvasSnapshot } from '../generationCanvas/model/generationCanvasTypes'
 import type { ProjectGenerationCanvasEntry, WorkbenchProjectPayload } from './projectRecordSchema'
 import { setActiveProjectCanvasIdentity } from './projectCanvasIdentity'
+import { materializeShotBlockingEdges } from '../../../electron/shared/shotBlockingAssetEdges'
 
 const DEFAULT_CANVAS_ID = 'canvas-1-1'
 
@@ -34,9 +35,16 @@ function replaceActiveSnapshot(entries: ProjectGenerationCanvasEntry[], activeId
 
 export function hydrateProjectCanvases(projectId: string, payload: WorkbenchProjectPayload): GenerationCanvasSnapshot {
   const now = Date.now()
-  const persisted = payload.generationCanvases?.length
+  const stored = payload.generationCanvases?.length
     ? payload.generationCanvases
     : [{ id: DEFAULT_CANVAS_ID, name: '1-1', createdAt: now, updatedAt: now, snapshot: payload.generationCanvas }]
+  const persisted = stored.map(entry=>{
+    // Legacy documents accept unvalidated rows until their canvas is opened and normalized.
+    if (!entry.snapshot.nodes.every(node=>node && typeof node.id==='string' && typeof node.kind==='string') ||
+        !entry.snapshot.edges.every(edge=>edge && typeof edge.source==='string' && typeof edge.target==='string')) return entry
+    const {nodes,edges}=materializeShotBlockingEdges(entry.snapshot.nodes,entry.snapshot.edges)
+    return nodes===entry.snapshot.nodes && edges===entry.snapshot.edges ? entry : {...entry,snapshot:{...entry.snapshot,nodes,edges}}
+  })
   const requested = payload.activeGenerationCanvasId
   const active = persisted.find((entry) => entry.id === requested) || persisted[0]
   useProjectCanvasStore.setState({ projectId, activeCanvasId: active.id, canvases: persisted, audioAssetNames: payload.audioAssetNames || {} })
@@ -99,11 +107,16 @@ export function renameProjectCanvas(canvasId: string, name: string): boolean {
 }
 
 export function deleteProjectCanvas(canvasId: string): boolean {
+  return deleteProjectCanvases([canvasId])
+}
+
+export function deleteProjectCanvases(canvasIds: string[]): boolean {
   const state = useProjectCanvasStore.getState()
-  if (state.canvases.length <= 1 || !state.canvases.some((entry) => entry.id === canvasId)) return false
+  const ids = new Set(canvasIds)
+  if (!ids.size || ids.size >= state.canvases.length || state.canvases.filter(entry => ids.has(entry.id)).length !== ids.size) return false
   const current = replaceActiveSnapshot(state.canvases, state.activeCanvasId)
-  const canvases = current.filter((entry) => entry.id !== canvasId)
-  if (state.activeCanvasId === canvasId) {
+  const canvases = current.filter((entry) => !ids.has(entry.id))
+  if (ids.has(state.activeCanvasId)) {
     const active = canvases[0]
     useProjectCanvasStore.setState({ canvases, activeCanvasId: active.id })
     setActiveProjectCanvasIdentity({ id: active.id, name: active.name })

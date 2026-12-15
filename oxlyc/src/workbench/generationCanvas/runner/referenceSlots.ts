@@ -11,10 +11,13 @@
 // - **来源判别**：每个 fill 标明来自边（带源节点 id + 语义）还是上传。
 import type { GenerationCanvasEdge, GenerationCanvasEdgeMode, GenerationCanvasNode } from '../model/generationCanvasTypes'
 import type { ArchetypeReferenceSlot, ArchetypeReferenceSlotKind } from '../../../config/modelArchetypes'
-import { currentArchetypeMode, referenceSlotStorage } from '../nodes/controls/archetypeMeta'
+import { referenceInputMode, referenceSlotStorage } from '../nodes/controls/archetypeMeta'
 import { archetypeForNode, referenceAssetKindForNode, SLOT_ACCEPTS, type ReferenceAssetKind } from '../agent/referenceEdgeCapability'
 import { sortEdgesByOrder } from '../model/graphOps'
-import { asUrl, findNodeResultUrl } from './referenceUrl'
+import { asUrl, findNodeResultUrl, resolveReferenceUrl } from './referenceUrl'
+import { getGenerationReferenceNodeIndex } from './generationReferenceIndex'
+import { promptMediaEdgeInputs } from '../../../../electron/shared/promptMediaEdges'
+import { videoPromptReferenceMedia } from '../../../../electron/shared/drama/videoCardSubmission'
 
 export type ReferenceFillOrigin =
   | { type: 'edge'; sourceNodeId: string; semantic?: GenerationCanvasEdgeMode }
@@ -75,11 +78,13 @@ export function resolveReferenceSlots(
   target: GenerationCanvasNode,
   nodes: GenerationCanvasNode[],
   edges: GenerationCanvasEdge[],
+  promptMedia?: ReturnType<typeof videoPromptReferenceMedia>,
 ): ResolvedReferenceSlot[] {
   const archetype = archetypeForNode(target)
   if (!archetype) return []
   const meta = (target.meta || {}) as Record<string, unknown>
-  const mode = currentArchetypeMode(archetype, meta)
+  const mode = referenceInputMode(archetype, meta)
+  const automaticVideo = archetype.kind === 'video' && mode.id === archetype.automaticReferenceModeId
   const slots = mode.slots
   if (slots.length === 0) return []
   // 有独立「首尾帧」模式的模型（如 APIMart Seedance）切到**单图生视频**后，首尾帧模式遗留的
@@ -97,6 +102,7 @@ export function resolveReferenceSlots(
       (candidate) => candidate.id !== mode.id && candidate.slots.some((slot) => slot.kind === 'last_frame'),
     )
   const nodesById = new Map(nodes.map((n) => [n.id, n]))
+  const linked = promptMediaEdgeInputs(target,nodes,edges)
 
   // 每个槽一个定长 (max) 位置数组，先放边（含位置偏好）、再放上传到剩余空位、去重。
   const positionsBySlot: (ReferenceFill | null)[][] = slots.map((s) => Array.from({ length: Math.max(s.max, 0) }, () => null))
@@ -119,6 +125,7 @@ export function resolveReferenceSlots(
   //    **按 order 升序**落槽 → 数组参考 character1..N 顺序稳定，与生成侧同一口径（audit §1d）。
   for (const edge of sortEdgesByOrder(edges)) {
     if (edge.target !== target.id) continue
+    if (linked.pinnedEdgeIds.has(edge.id)) continue
     if (edge.mode === 'last_frame' && keepDedicatedLastFrameOutOfImageRef) continue
     const source = nodesById.get(edge.source)
     if (!source) continue
@@ -127,6 +134,7 @@ export function resolveReferenceSlots(
     const assignment = assignEdgeToSlot(edge.mode, assetKind, slots)
     if (!assignment) continue
     const slot = slots[assignment.slotIndex]
+    if (linked.diagramEdgeIds.has(edge.id) && (slot.kind !== 'image_ref' || mode.intent === 'single' || mode.intent === 'firstlast')) continue
     // 待抽帧接力判据必须按**媒体类型**（assetKind，line 110 已按 result.type 算），不能按 source.kind：
     // 导入的视频素材 kind='asset'（图/视频同种类），按 kind 判会漏判 → 视频 URL 落 first_frame 图槽
     // 渲染成 <img src=video.mp4> 加载失败（与「导入视频当参考被判成图」同一根因，只是换到 i2v 单首帧入口）。
@@ -142,6 +150,21 @@ export function resolveReferenceSlots(
   }
 
   // 2) 上传：meta 里手动放的值（无源节点），填剩余空位。
+  // Old projects also stored files directly on the node. Show them in the
+  // same media slots and order as the submission resolver so they can be removed.
+  if (automaticVideo) {
+    const first = asUrl(meta.firstFrameUrl) || asUrl(meta.first_frame_url) ||
+      resolveReferenceUrl(nodesById, meta.firstFrameRef) || resolveReferenceUrl(nodesById, meta.firstFrameReference)
+    const saved = [...(target.references ?? []).map(ref => resolveReferenceUrl(nodesById, ref)),
+      ...[meta.referenceImages, meta.upstreamResultUrls].flatMap(value => Array.isArray(value) ? value : [value]),
+      first].map(asUrl).filter(Boolean)
+    const kinds = saved.length ? getGenerationReferenceNodeIndex(nodes).assetKindByUrl : undefined
+    for (const url of saved) {
+      const kind = kinds?.get(url) ?? 'image'
+      const index = slots.findIndex(slot => slot.kind === kind + '_ref')
+      if (index >= 0) placeAt(index, { url, status: 'resolved', origin: { type: 'upload' } })
+    }
+  }
   slots.forEach((slot, slotIndex) => {
     const storage = referenceSlotStorage(slot)
     if (!storage) return
@@ -149,18 +172,33 @@ export function resolveReferenceSlots(
     const uploads = storage.isArray
       ? (Array.isArray(raw) ? raw : [])
       : [raw]
-    for (const value of uploads) {
+    const files = automaticVideo && slot.kind === 'image_ref' ? [...uploads, meta.referenceImageUrl] : uploads
+    for (const value of files) {
       const url = asUrl(value)
       if (!url) continue
       placeAt(slotIndex, { url, status: 'resolved', origin: { type: 'upload' } })
     }
   })
 
+  // 提示词「参考素材」区可能直接引用文件，和边、上传一起去重并占用音视频共用额度。
+  if (automaticVideo && target.prompt?.includes('@[asset:')) {
+    for (const { kind, url } of promptMedia ?? videoPromptReferenceMedia(target.prompt)) {
+      const index = slots.findIndex(slot => slot.kind === kind + '_ref')
+      if (index >= 0) placeAt(index, { url, status: 'resolved', origin: { type: 'upload' } })
+    }
+  }
+  const combined = mode.maxMediaReferences
+  function remainingLimit(slot: ArchetypeReferenceSlot) {
+    if (!combined || (slot.kind !== 'audio_ref' && slot.kind !== 'video_ref')) return slot.max
+    const other = slots.findIndex(s => s.kind === (slot.kind === 'audio_ref' ? 'video_ref' : 'audio_ref'))
+    const occupied = positionsBySlot[other]?.filter(Boolean).length ?? 0
+    return Math.max(0, Math.min(slot.max, combined - occupied))
+  }
   return slots.map((slot, slotIndex) => ({
     slotKind: slot.kind,
     label: slot.label,
     min: slot.min,
-    max: slot.max,
+    max: remainingLimit(slot),
     numbered: Boolean(slot.characterIndexed),
     accept: SLOT_ACCEPTS[slot.kind],
     fills: positionsBySlot[slotIndex].filter((cell): cell is ReferenceFill => cell !== null),

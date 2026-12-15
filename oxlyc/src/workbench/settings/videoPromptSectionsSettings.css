@@ -1,5 +1,6 @@
 .prompt-sections { min-width: 0; color: var(--oxlyc-ink); }
-.prompt-sections__heading { margin: 0 0 16px; font-size: 16px; font-weight: 600; }
+.prompt-sections__format-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-bottom: 16px; }
+.prompt-sections__heading { margin: 0; font-size: 16px; font-weight: 600; }
 .prompt-sections__toolbar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding-bottom: 16px; border-bottom: 1px solid var(--oxlyc-line); }
 .prompt-sections__button { display: inline-flex; align-items: center; justify-content: center; gap: 5px; min-height: 34px; padding: 5px 9px; border: 1px solid var(--oxlyc-line); border-radius: 7px; background: var(--oxlyc-paper); color: var(--oxlyc-ink); font-size: 12px; white-space: nowrap; cursor: pointer; }
 .prompt-sections__button--primary { background: var(--oxlyc-ink); color: var(--oxlyc-paper); border-color: var(--oxlyc-ink); }

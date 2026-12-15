@@ -12,7 +12,9 @@ export function appIconPath(): string {
 
 export function materializeWindowIcon(source: string, filename: string): string {
   if (process.platform !== "win32") return source;
-  const target = path.join(app.getPath("appData"), "OXLYC", "icons", filename);
+  const profile = process.env.OXLYC_ELECTRON_USER_DATA_DIR?.trim()
+    || path.join(app.getPath("appData"), "OXLYC");
+  const target = path.join(profile, "icons", filename);
   try {
     const bytes = fs.readFileSync(source);
     fs.mkdirSync(path.dirname(target), { recursive: true });

@@ -12,12 +12,13 @@ import { parameterGroup } from '../generationCanvas/nodes/groupedParameterModel'
 import { dramaTurnaroundBase, isFinalDramaTurnaround } from '../../../electron/shared/drama/imageVersions'
 import { directDramaImageWriting, dramaOutfitReferenceIssue, dramaReferenceInputs, type DramaReferenceOverrides } from './generationReferences'
 import { registerWaitingDramaAssets } from './generationQueue'
+import { imageSubmissionOutcomeUnknown } from '../../../electron/shared/canvasImageReceipt'
 export type { DramaImageRef } from './persistence'
 export { dramaOutfitPrompt, dramaReferenceInputs, dramaReferenceCount, type DramaReferenceOverrides, type DramaReferenceOverride } from './generationReferences'
 
 type SourceImage = { sourceId: string | null; sourceName: string; mediaKey: string; pinned?: true; role?: 'outfit' }
 type GenerationSettings = { modelKey?: string; vendor?: string; imageSettings?: Record<string, unknown>; includeTurnaroundNegative?: true }
-type VariantReceipt = Pick<DramaGenerationRecord, 'status' | 'query' | 'pendingUrl' | 'pendingUrls' | 'error'> & { runId: string }
+type VariantReceipt = Pick<DramaGenerationRecord, 'status' | 'query' | 'pendingUrl' | 'pendingUrls' | 'error' | 'retrySameRun'> & { runId: string }
 export type DramaGenerationRecord = {
   status: 'idle' | 'running' | 'ready' | 'review' | 'failed' | 'recoverable'
   selected?: DramaImageRef
@@ -39,6 +40,8 @@ export type DramaGenerationRecord = {
   editedPrompts?: Record<string, ImagePromptText>
   candidateOnly?: boolean
   runId?: string
+  batchId?: string
+  retrySameRun?: true
   query?: RecoverableTimeoutDetail
   pendingUrl?: string
   pendingUrls?: string[]
@@ -59,6 +62,7 @@ export function dramaGenerationErrorText(record?: DramaGenerationRecord): string
       return `已收到本次任务的图片结果，${reason}。点击「找回任务结果」继续保存。`
     }
     if (record.query) {
+      if (raw.includes('请在平台核对该次提交')) return '服务商尚未返回可查询的任务号。请先在服务商平台核对这次提交，避免重复生成。'
       const reason = /登录|授权|认证/.test(raw) ? '请先检查服务商的登录授权。' : ''
       return `本次任务已提交，尚未确认出图结果。${reason}点击「找回任务结果」查询原任务。`
     }
@@ -81,7 +85,9 @@ export function cleanDramaErrorText(message: string): string {
     .replace(/https?:\/\/[^\s<>"']+/gi, '（服务地址）')
 }
 
-type Scope = { assetIds?: readonly string[]; regenerateIds?: readonly string[]; leadId?: string; pauseForLead?: boolean; reviewReferenceIds?: ReadonlySet<string>; writeMissingPrompts?: boolean
+type Scope = { assetIds?: readonly string[]; regenerateIds?: readonly string[]; leadId?: string; pauseForLead?: boolean; reviewReferenceIds?: ReadonlySet<string>; writeMissingPrompts?: boolean; resumeBatchId?: string
+  savedBatchAssetIds?: ReadonlySet<string>
+  reviewedWriting?: ReadonlyMap<string, DramaImageWriting>
   referenceOverrides?: DramaReferenceOverrides; outfitReferences?: DramaReferenceOverrides; outfitNotes?: Record<string, string>; projectId?: string
   assetPromptDrafts?: Record<string, string>; versionPromptAssetId?: string; retryOnly?: boolean
   turnaround?: { assetId: string; sourceMediaKey: string; prompt: string; negativePrompt?: string; fromVersion?: boolean } }
@@ -90,6 +96,10 @@ export type DramaGenerationPlan = { waves: string[][]; blocked: { id: string; re
 export function canRetryDramaAsset(record?: DramaGenerationRecord) {
   return record?.status === 'failed' && !record.pendingUrl && !record.pendingUrls?.length
     && !record.variantRuns?.some(variant => variant.status !== 'failed' || variant.pendingUrl || variant.pendingUrls?.length)
+}
+
+function replayableRun(record?: DramaGenerationRecord) {
+  return !!record?.runId && (record.status === 'running' || !!record.retrySameRun)
 }
 
 export function canReviewDramaImages(record?: DramaGenerationRecord) {
@@ -152,12 +162,14 @@ function leadBase(asset: DramaAsset, scope: Scope) {
 
 export function buildDramaGenerationPlan(assets: readonly DramaAsset[], records: Records, scope: Scope = {}, busy?: ReadonlySet<string>): DramaGenerationPlan {
   const active = new Map(assets.filter(isProductionAsset).map(asset => [asset.id, asset]))
+  const savedBatchReason = '已在保存的批次中，可返回资产库点「继续本批出图」'
   if (scope.turnaround) {
     const { assetId, sourceMediaKey, prompt } = scope.turnaround
     const record = records[assetId]
     const source = dramaTurnaroundBase(record)
     let reason = ''
     if (busy?.has(assetId)) reason = '该资产正在处理'
+    else if (scope.savedBatchAssetIds?.has(assetId)) reason = savedBatchReason
     else if (active.get(assetId)?.category !== 'character') reason = '请选择有效的角色资产'
     else if (!source?.url || !source.mediaKey || source.mediaKey !== sourceMediaKey) reason = '角色定稿底图已变化或缺失，请重新选择'
     else if (!prompt.trim()) reason = '请填写角色三视图提示词'
@@ -165,8 +177,11 @@ export function buildDramaGenerationPlan(assets: readonly DramaAsset[], records:
     return { waves: reason ? [] : [[assetId]], blocked: reason ? [{ id: assetId, reason }] : [], pausedIds: [] }
   }
   const regenerating = new Set(scope.regenerateIds)
+  if (scope.resumeBatchId) for (const id of scope.assetIds ?? []) {
+    if (records[id]?.batchId === scope.resumeBatchId) regenerating.add(id)
+  }
   const resumingTurnaround = (id: string) => records[id]?.status === 'running' && !!records[id].runTurnaroundSource
-  const resumingInputs = (id: string) => records[id]?.status === 'running' && !!records[id].runId && !!records[id].runReferences
+  const resumingInputs = (id: string) => replayableRun(records[id]) && !!records[id].runReferences
   const dependencies = (asset: DramaAsset) => resumingTurnaround(asset.id) || resumingInputs(asset.id) ? []
     : dramaReferenceInputs(asset, records, scope.referenceOverrides).flatMap(link => !link.pinned && link.sourceId ? [link.sourceId] : [])
   function missingClosure(roots: readonly string[]) {
@@ -177,7 +192,7 @@ export function buildDramaGenerationPlan(assets: readonly DramaAsset[], records:
       const asset = active.get(id)
       if (missing.has(id) || !asset || (records[id]?.selected?.url && !regenerating.has(id))) continue
       missing.add(id)
-      if (!scope.retryOnly) stack.push(...dependencies(asset))
+      if (!scope.retryOnly && !scope.resumeBatchId && !scope.savedBatchAssetIds?.has(id)) stack.push(...dependencies(asset))
     }
     return missing
   }
@@ -207,6 +222,7 @@ export function buildDramaGenerationPlan(assets: readonly DramaAsset[], records:
     const record = records[id]
     if (scope.retryOnly && !canRetryDramaAsset(record)) blocked.set(id, '该资产已不是可重试的失败项')
     else if (busy?.has(id)) blocked.set(id, '该资产正在处理')
+    else if (scope.savedBatchAssetIds?.has(id)) blocked.set(id, savedBatchReason)
     else if (record?.status === 'recoverable' || (record?.status === 'running' && record.query)) blocked.set(id, '请先找回已提交的任务')
     else if (resumingTurnaround(id) || resumingInputs(id)) continue
     else {
@@ -220,7 +236,7 @@ export function buildDramaGenerationPlan(assets: readonly DramaAsset[], records:
       else if (unavailable) blocked.set(id, unavailable.role === 'outfit' ? '本次选择的服装参考图已变化或不可用，请重新选择' : '本次选择的角色原型图已变化或不可用，请重新选择')
       else if (missing) blocked.set(id, '缺少来源资产：' + missing.sourceName)
       else if (scope.assetPromptDrafts?.[id] !== undefined && !scope.assetPromptDrafts[id].trim()) blocked.set(id, '请填写本次生图提示词，或恢复原文')
-      else if (!scope.writeMissingPrompts && scope.versionPromptAssetId !== id && !scope.assetPromptDrafts?.[id] && !(wardrobeEditPrompt(asset) ?? asset.prompt).trim() &&
+      else if (!scope.writeMissingPrompts && !scope.reviewedWriting?.get(id)?.prompt.trim() && scope.versionPromptAssetId !== id && !scope.assetPromptDrafts?.[id] && !(wardrobeEditPrompt(asset) ?? asset.prompt).trim() &&
         !(asset.category === 'character' && inputs.length && (scope.outfitNotes?.[id]?.trim() || scope.outfitReferences?.[id]))) blocked.set(id, '缺少图片提示词')
     }
     if (blocked.has(id)) remaining.delete(id)
@@ -252,11 +268,11 @@ type LibraryIO = {
   onUpdate(id: string, record: DramaGenerationRecord): void | Promise<void>
   bindImage(projectId: string, url: string, name: string): Promise<DramaImageRef>
 }
-type BatchOptions = LibraryIO & Scope & GenerationSettings & {
+export type BatchOptions = LibraryIO & Scope & GenerationSettings & {
   imagePromptLanguage?: DramaPromptLanguage
-  reviewedWriting?: ReadonlyMap<string, DramaImageWriting>
   prepareWriting?: (assets: DramaAsset[]) => Promise<Map<string, DramaImageWriting>>
   onReady?: () => void
+  onPrepared?: (ids: string[], writing: Map<string, DramaImageWriting>) => Promise<void>
 }
 export type DramaGenerationSummary = { completed: string[]; partial: string[]; failed: string[]; blocked: DramaGenerationPlan['blocked']; pausedIds: string[]; stoppedIds?: string[] }
 const reservedByProject = new Map<string, ReadonlySet<string>>()
@@ -350,12 +366,12 @@ function variantIO(io: LibraryIO, group: DramaGenerationRecord, receipts: Varian
   return { ...io, async onUpdate(id, next) {
     const index = receipts.findIndex(item => item.runId === runId)
     const receipt: VariantReceipt = { runId, status: next.status, query: next.query ?? receipts[index]?.query,
-      pendingUrl: next.pendingUrl, pendingUrls: next.pendingUrls, error: next.error }
+      pendingUrl: next.pendingUrl, pendingUrls: next.pendingUrls, error: next.error, retrySameRun: next.retrySameRun }
     if (index < 0) receipts.push(receipt)
     else receipts[index] = receipt
     const outstanding = receipts.find(item => item.status === 'recoverable') ?? receipts.find(item => item.status === 'running')
     const delivered = receipts.some(item => item.status === 'ready' || item.status === 'review')
-    const keepRunInputs = !!outstanding || !delivered
+    const keepRunInputs = !!outstanding || !delivered || receipts.length < (group.variantTotal ?? 0) || receipts.some(item => item.status === 'failed')
     const errors = receipts.flatMap((item, i) => item.error ? [`第 ${i + 1} 份：${item.error}`] : [])
     const unsent = (group.variantTotal ?? receipts.length) - receipts.length
     if (unsent > 0) errors.push(`本批还有 ${unsent} 份尚未提交。`)
@@ -364,7 +380,7 @@ function variantIO(io: LibraryIO, group: DramaGenerationRecord, receipts: Varian
       query: outstanding?.query, pendingUrl: outstanding?.pendingUrl, pendingUrls: outstanding?.pendingUrls,
       runId: outstanding?.runId, runWriting: keepRunInputs ? group.runWriting : undefined,
       runTurnaroundSource: keepRunInputs ? group.runTurnaroundSource : undefined,
-      runSources: outstanding ? group.runSources : undefined, runReferences: outstanding ? group.runReferences : undefined,
+      runSources: keepRunInputs ? group.runSources : undefined, runReferences: keepRunInputs ? group.runReferences : undefined,
       runSettings: keepRunInputs ? group.runSettings : undefined,
       candidateOnly: true, error: errors.length ? errors.join('\n') : undefined, variantRuns: [...receipts], variantTotal: group.variantTotal,
     })
@@ -400,7 +416,9 @@ async function submitAssetImage(io: LibraryIO, asset: DramaAsset, initial: Drama
     await writes.catch(() => {})
     const timeout = isRecoverableTimeoutError(error)
     const rejected = error instanceof DramaProviderFailure || error instanceof CatalogTaskFailure
+    const ambiguous = !rejected && !record.query && !record.pendingUrl && imageSubmissionOutcomeUnknown(error)
     await io.onUpdate(id, withCurrentImages(io, id, { ...record, status: !rejected && (timeout || record.pendingUrl || record.query) ? 'recoverable' : 'failed',
+      ...(ambiguous && { retrySameRun: true }),
       ...(rejected && { pendingUrl: undefined, pendingUrls: undefined }), query: timeout ? error.detail : record.query, error: errorMessage(error) }))
     return false
   }
@@ -412,6 +430,17 @@ export async function runDramaGenerationBatch(options: BatchOptions): Promise<Dr
   if (!projectId) throw new Error('请选择项目')
   const busy = activeDramaGenerationAssets(projectId)
   const plan = buildDramaGenerationPlan(assets, readRecords(), options, busy)
+  // On resume, preserve the confirmed order even when completed prerequisites move later assets
+  // into an earlier dependency wave. Stop at the first item that can no longer run.
+  if (options.resumeBatchId && options.assetIds) {
+    const schedulable = new Set(plan.waves.flat())
+    const blockedIndex = options.assetIds.findIndex(id => !schedulable.has(id))
+    const ordered = options.assetIds.slice(0, blockedIndex < 0 ? undefined : blockedIndex)
+    plan.waves = ordered.length ? [ordered] : []
+    if (blockedIndex >= 0 && !plan.blocked.some(item => item.id === options.assetIds![blockedIndex])) {
+      plan.blocked.push({ id: options.assetIds[blockedIndex], reason: '资产或参考顺序已变化，请检查该项后继续。' })
+    }
+  }
   const summary: DramaGenerationSummary = { completed: [], partial: [], failed: [], blocked: [...plan.blocked], pausedIds: plan.pausedIds }
   const ids = plan.waves.flat()
   if (!ids.length) {
@@ -427,7 +456,7 @@ export async function runDramaGenerationBatch(options: BatchOptions): Promise<Dr
       summary.blocked.push({ id: turnaround.assetId, reason: '角色定稿底图不属于当前项目' })
       return summary
     }
-    const fresh = ids.filter(id => !(recordsAtStart[id]?.status === 'running' && recordsAtStart[id]?.runId))
+    const fresh = ids.filter(id => !replayableRun(recordsAtStart[id]))
     const reviewed = options.reviewedWriting
     if (reviewed && ids.some(id => !reviewed.get(id)?.prompt.trim())) throw new Error('资产范围已变化，请重新预览提示词。')
     const writing = reviewed ?? (turnaround || !fresh.length ? undefined : await options.prepareWriting?.(fresh.map(id => byId.get(id)!)))
@@ -447,12 +476,19 @@ export async function runDramaGenerationBatch(options: BatchOptions): Promise<Dr
         ? options.outfitNotes?.[id] : undefined, options.outfitReferences?.[id], assets, options.assetPromptDrafts?.[id], language)
       freshWriting.set(id, !reviewed && typeof override === 'string' ? applyDramaNegativePrompt(text, override, language) : text)
     }
+    if (options.onPrepared) {
+      const approved = new Map(freshWriting)
+      for (const id of ids) {
+        const text = recordsAtStart[id]?.runWriting ?? reviewed?.get(id)
+        if (!approved.has(id) && text) approved.set(id, text)
+      }
+      await options.onPrepared(ids.filter(id => !queue.stopped.has(id)), approved)
+    }
     options.onReady?.()
     const { mintSpendGrant } = await import('../api/taskApi')
     const quantity = parseGenerationVariantCount(String(options.imageSettings?.generationVariantCount ?? 1))
-    const grantId = await mintSpendGrant(ids, quantity)
     const regenerateIds = new Set(turnaround ? [turnaround.assetId] : options.regenerateIds)
-    for (const wave of plan.waves) {
+    execution: for (const wave of plan.waves) {
       const generate = async (id: string) => {
         queue.remove(id)
         if (queue.stopped.has(id)) return
@@ -462,9 +498,11 @@ export async function runDramaGenerationBatch(options: BatchOptions): Promise<Dr
           summary.blocked.push({ id, reason: '该资产已不是可重试的失败项' })
           return
         }
-        if (records[id]?.selected?.url && !regenerateIds.has(id)) return
         const previous = records[id]
-        const replay = previous?.status === 'running' && !!previous.runId
+        const inSavedBatch = !!options.resumeBatchId && previous?.batchId === options.resumeBatchId
+        if (previous?.selected?.url && !regenerateIds.has(id) && !inSavedBatch) return
+        const continuingVariants = inSavedBatch && !!previous.variantRuns?.length
+        const replay = replayableRun(previous) || continuingVariants
         const portrait = turnaround ? dramaTurnaroundBase(previous) : undefined
         if (turnaround && (!portrait?.url || portrait.mediaKey !== turnaround.sourceMediaKey || portrait.projectId !== projectId)) {
           summary.blocked.push({ id, reason: '角色定稿底图已变化，请重新选择' })
@@ -499,21 +537,33 @@ export async function runDramaGenerationBatch(options: BatchOptions): Promise<Dr
         const variants = replay ? previous.variantRuns?.slice() : quantity > 1 ? [] : undefined
         let succeeded = true
         // An interrupted request resumes only its original intent, even if the newly opened panel has other defaults.
-        for (let index = 0; index < (replay ? 1 : quantity); index++) {
-          const runId = replay ? previous.runId! : crypto.randomUUID()
+        const count = continuingVariants ? previous.variantTotal ?? quantity : replay ? 1 : quantity
+        const grantId = await mintSpendGrant([id], count)
+        for (let index = 0; index < count; index++) {
+          const prior = continuingVariants ? variants?.[index] : undefined
+          if (prior?.status === 'ready' || prior?.status === 'review') continue
+          const replaySlot = continuingVariants ? !!prior && (prior.status === 'running' || !!prior.retrySameRun) : replay
+          const runId = replaySlot ? prior?.runId ?? previous.runId! : crypto.randomUUID()
+          if (prior && variants && !replaySlot) variants[index] = { status: 'running', runId }
           const io = variants ? variantIO(options, base, variants, runId) : options
           const ok = await submitAssetImage(io, asset, { ...base, runId },
-            grantId, regenerateIds.has(id) || index > 0, replay)
-          if (!ok) succeeded = false
+            grantId, regenerateIds.has(id) || index > 0, replaySlot)
+          if (!ok) {
+            succeeded = false
+            break
+          }
         }
         if (variants?.some(item => item.status === 'ready' || item.status === 'review') &&
           (variants.length < (base.variantTotal ?? 0) || variants.some(item => item.status !== 'ready' && item.status !== 'review'))) summary.partial.push(id)
         else if (succeeded) summary.completed.push(id)
         else summary.failed.push(id)
       }
-      const workers = await Promise.allSettled(wave.map(id => generate(id).finally(() => release(id))))
-      const failure = workers.find(worker => worker.status === 'rejected')
-      if (failure?.status === 'rejected') throw failure.reason
+      for (const id of wave) {
+        const blocked = summary.blocked.length + summary.pausedIds.length
+        await generate(id).finally(() => release(id))
+        if (summary.failed.length || summary.partial.length ||
+          (options.resumeBatchId && summary.blocked.length + summary.pausedIds.length > blocked)) break execution
+      }
     }
     if (queue.stopped.size) summary.stoppedIds = [...queue.stopped]
     return summary

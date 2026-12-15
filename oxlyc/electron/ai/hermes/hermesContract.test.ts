@@ -7,6 +7,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { hermesRoot } from './hermesHome';
 import { ensureRoleProfile } from './roleProfileSync';
 import { sanitizeKanbanOnlyConfig } from './roleProfileConfig';
+import { inheritGroupTools } from '../../bots/projectBotGroupTools';
 import { hermesTestRuntime } from '../../../tests/helpers/hermesRuntime.mjs';
 
 // 审计 R5（docs/archive/plan/2026-10-05-hermes-connection-audit.md）：Oxlyc 依赖两类 Hermes
@@ -78,6 +79,58 @@ describe('selected Hermes runtime protocol contract', () => {
   it('uses constants from the selected source tree', () => {
     expect(existsSync(hermesConstantsPath)).toBe(true);
   });
+
+  it('keeps native BOT recall, group capabilities and profile opt-outs', () => {
+    const home = mkdtempSync(path.join(os.tmpdir(), 'oxlyc-contract-recall-'));
+    try {
+      writeFileSync(path.join(home, 'config.yaml'), 'model: fixture\n');
+      const group = {
+        platform_toolsets: { api_server: ['kanban', 'skills', 'wiki', 'oxlyc_fixture', 'memory'] },
+        mcp_servers: { oxlyc_fixture: { url: 'http://127.0.0.1:1/mcp' } },
+      };
+      inheritGroupTools(group, undefined);
+      const bundled = {
+        platform_toolsets: { api_server: ['terminal', 'file', 'skills', 'memory', 'oxlyc', 'kanban', 'wiki'] },
+        mcp_servers: { ...group.mcp_servers,
+          drama_fixture: { url: 'http://127.0.0.1:1/mcp/project-drama' }, user_tool: { url: 'http://127.0.0.1:1/user' } },
+      };
+      inheritGroupTools(bundled, undefined);
+      const result = JSON.parse(execFileSync(runtime.python, ['-B', '-c', [
+        'import json, sys',
+        'from hermes_cli.config import load_config',
+        'from tools.toolsets import _get_platform_tools',
+        'from gateway.hosted_room_execution_policy import execution_policy_mapping',
+        'cfg = load_config()',
+        'custom = {**cfg, "agent": {"disabled_toolsets": json.dumps(["memory"])}}',
+        'result = {"memory": cfg["memory"]}',
+        'for platform in ("cli", "api_server"):',
+        '    custom["platform_toolsets"] = {platform: json.dumps(["memory", "file"])}',
+        '    result[platform] = sorted(_get_platform_tools(cfg, platform))',
+        '    result[platform + "_custom"] = sorted(_get_platform_tools(custom, platform))',
+        'group = json.loads(sys.argv[1])',
+        'def room(config): return execution_policy_mapping(target_profile="fixture", config=config)["enabled_toolsets"]',
+        'result["group"] = room(group)',
+        'result["bundled"] = room(json.loads(sys.argv[2]))',
+        'result["restricted"] = room({**group, "agent": {"disabled_toolsets": ["terminal", "memory"]}})',
+        'print(json.dumps(result))',
+      ].join('\n'), JSON.stringify(group), JSON.stringify(bundled)], { env: { ...runtime.env, HERMES_HOME: home, HERMES_PROFILE: undefined },
+        encoding: 'utf8', windowsHide: true, timeout: 30000 }));
+      expect(result.memory).toMatchObject({ memory_enabled: true, user_profile_enabled: true });
+      expect(result.group).toEqual(expect.arrayContaining([
+        'bot_room', 'file', 'terminal', 'delegation', 'memory', 'session_search', 'skills', 'kanban', 'wiki', 'oxlyc_fixture',
+      ]));
+      expect(result.restricted).not.toContain('terminal');
+      expect(result.restricted).not.toContain('memory');
+      expect(result.bundled).toEqual(expect.arrayContaining([...result.group, 'drama_fixture', 'user_tool']));
+      expect(result.bundled).not.toContain('oxlyc');
+      for (const platform of ['cli', 'api_server']) {
+        expect(result[platform]).toEqual(expect.arrayContaining(['memory', 'session_search']));
+        expect(result[platform + '_custom']).toContain('file');
+        expect(result[platform + '_custom']).not.toContain('memory');
+        expect(result[platform + '_custom']).not.toContain('session_search');
+      }
+    } finally { rmSync(home, { recursive: true, force: true }); }
+  }, 35000);
 });
 
 // R4 事故的永久门岗：Oxlyc 配置引擎写出的 config.yaml，必须能被 Hermes 自己的
@@ -119,7 +172,7 @@ describe('配置引擎产物端到端：Hermes load_config 必须能读回（R4 
     }).trim();
   };
 
-  it('ensureRoleProfile 管道产物被 Hermes 原样加载，重复键被去重', () => {
+  it('ensureRoleProfile 管道产物被 Hermes 原样加载，重复键被去重', async () => {
     const home = mkdtempSync(path.join(os.tmpdir(), 'oxlyc-contract-config-'));
     const previousHome = process.env.HERMES_HOME;
     const previousSettings = process.env.OXLYC_SETTINGS_DIR;
@@ -132,7 +185,7 @@ describe('配置引擎产物端到端：Hermes load_config 必须能读回（R4 
       const projectDir = path.join(process.env.OXLYC_SETTINGS_DIR, 'projects', projectId);
       mkdirSync(projectDir, { recursive: true });
       const role = { id: 'director', name: '导演', department: '导演组', description: '契约验证', avatarText: '导', builtIn: true };
-      expect(ensureRoleProfile(projectId, role, { homeDir: home })).not.toBeNull();
+      expect(await ensureRoleProfile(projectId, role, { homeDir: home })).not.toBeNull();
 
       const mainConfig = path.join(home, 'profiles', 'oxlyc', 'config.yaml');
       const roleConfig = path.join(home, 'profiles', 'film-director', 'config.yaml');

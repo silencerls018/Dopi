@@ -1,4 +1,12 @@
 {
+  "tapnow": {
+    "file": "tapnow.png",
+    "website": "https://app.tapnow.media/",
+    "source": "https://app.tapnow.media/assets/favicons/apple-touch-icon.png",
+    "sourceElement": "link[rel=\"apple-touch-icon\"]",
+    "sha256": "930468e0400334cca321f7cc431b1664dd2ff012c132f613f7bbf3abd710c1d2",
+    "modified": false
+  },
   "xiaoyunque": {
     "file": "xiaoyunque.png",
     "website": "https://xyq.jianying.com/",

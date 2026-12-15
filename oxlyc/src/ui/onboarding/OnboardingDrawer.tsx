@@ -40,6 +40,7 @@ import { NetworkSection } from './NetworkSection'
 import { adapterProviderState } from './adapterVerificationViewModel'
 import { CODEX_LOCAL_VENDOR_KEY } from './codexLocalProvider'
 import { isNativeMediaVendor } from '../../desktop/nativeMediaBridgeTypes'
+import { TAPNOW_VENDOR } from '../../../electron/catalog/tapnowCatalog'
 import { CodexLocalImageCard } from './CodexLocalImageCard'
 import { KNOWN_VENDORS, isKnownVendor } from '../../config/knownVendors'
 import { getDesktopBridge } from '../../desktop/bridge'
@@ -153,8 +154,8 @@ export function OnboardingDrawer({ includeLibtv = true, presentation = 'drawer' 
     if (includeLibtv && bridge.libtv) {
       void bridge.libtv.status().then(async status => {
         if (!alive) return
-        setLibtvStatus(status as LibtvStatus)
         if (status.connectionState !== 'unavailable') await reconcileSession('libtv-live', Boolean(status.loggedIn), 'libtv-session')
+        if (alive) setLibtvStatus(status as LibtvStatus)
       }).catch(() => { if (alive) setLibtvStatus(null) })
     } else setLibtvStatus(null)
     // 6home：登录态在本地持久分区里；catalog 侧靠哨兵 apiKey 门控模型是否显示（authType=none）。
@@ -309,6 +310,7 @@ export function OnboardingDrawer({ includeLibtv = true, presentation = 'drawer' 
     !isKnownVendor(m.vendorKey) &&
     m.vendorKey !== 'dreamina' &&
     m.vendorKey !== 'libtv-live' &&
+    !(m.vendorKey === TAPNOW_VENDOR.key && vendorMeta.get(m.vendorKey)?.baseUrl === TAPNOW_VENDOR.baseUrl) &&
     m.vendorKey !== 'sixhome' &&
     !isComfyuiVendorKey(m.vendorKey) &&
     !isNativeMediaVendor(m.vendorKey),

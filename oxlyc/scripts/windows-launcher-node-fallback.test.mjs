@@ -22,7 +22,8 @@ const minimalPath = [
 function diagnosticEnv(nodeOverride) {
   const env = { ...process.env }
   for (const key of Object.keys(env)) {
-    if (key.toLowerCase() === 'path' || key === 'OXLYC_NODE_EXE') delete env[key]
+    // Windows PowerShell must resolve its own Archive module, even when Node runs inside PowerShell 7.
+    if (['path', 'psmodulepath', 'oxlyc_node_exe'].includes(key.toLowerCase())) delete env[key]
   }
   env.Path = minimalPath
   if (nodeOverride) env.OXLYC_NODE_EXE = nodeOverride

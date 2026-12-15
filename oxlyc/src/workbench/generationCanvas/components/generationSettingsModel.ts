@@ -3,12 +3,15 @@ import type { GenerationCanvasNode } from '../model/generationCanvasTypes'
 import type { ModelArchetype } from '../../../config/modelArchetypes'
 import { resolveRenderedControls } from '../nodes/nodeModelArchetype'
 import {
-  ASPECT_RATIO_KEYS, normalizeAspectRatioToWH,
+  normalizeAspectRatioToWH,
 } from '../nodes/aspectRatio'
 import {
-  defaultPatchForCatalogControl, defaultPatchForControls, isParameterControl, parseControlInput,
+  defaultPatchForCatalogControl, defaultPatchForControls, isParameterControl, manualAspectPatch, parseControlInput,
   optionValue, type DynamicModelControl,
 } from '../nodes/controls/parameterControlModel'
+import { markdownDurationSetting, videoDurationControl, videoSecondsValue } from '../nodes/markdownVideoSettings'
+import { parameterGroup, parameterLabel } from '../nodes/groupedParameterModel'
+import { applyVideoDurationFromTitle, videoOptionForDuration } from '../nodes/videoDurationFromTitle'
 
 /**
  * 这个档案有没有「多参考」模式（等价于全能参考）。
@@ -43,10 +46,7 @@ export function generationControlPatch(control: DynamicModelControl, value: stri
   const patch = isParameterControl(control)
     ? { [control.key]: parseControlInput(control, value) }
     : defaultPatchForCatalogControl({ ...control, defaultValue: value })
-  if (ASPECT_RATIO_KEYS.some(key => key === control.key) || (!isParameterControl(control) && control.binding === 'aspectRatio')) {
-    patch.aspect_ratio = normalizeAspectRatioToWH(patch[control.key]) ?? patch[control.key]
-    patch.aspect_ratio_user_set = true
-  }
+  Object.assign(patch, manualAspectPatch(control, patch[control.key]))
   return patch
 }
 
@@ -59,15 +59,47 @@ export function extractGenerationSettings(node: GenerationCanvasNode, option: Mo
     ...Object.keys(defaults), ...controls.map(control => control.key),
     'modelKey', 'modelAlias', 'modelVendor', 'vendor', 'modelLabel', 'archetype', 'nativeMedia',
     'videoModel', 'videoModelVendor', 'imageModel', 'imageModelVendor',
-    'aspect_ratio', 'aspect_ratio_user_set', 'generationVariantCount',
+    'aspect_ratio', 'aspect_ratio_user_set', 'pendingAspectRatio', 'generationVariantCount',
+    'videoDurationFromTitle',
   ])
   const result: Record<string, unknown> = { ...defaults }
   for (const key of keys) if (meta[key] !== undefined) result[key] = meta[key]
-  if (normalizeAspectRatioToWH(result.aspect_ratio)) result.aspect_ratio_user_set = true
+  if (!result.pendingAspectRatio && normalizeAspectRatioToWH(result.aspect_ratio)) result.aspect_ratio_user_set = true
   const quantity = generationQuantityPolicy(controls)
   if (quantity.control) {
     if (quantity.usesVariantCount) Object.assign(result, generationControlPatch(quantity.control, '1'))
     else result.generationVariantCount = 1
   }
   return result
+}
+
+/** Apply a canvas's video choices while keeping an untimed node's current duration. */
+export function applyCanvasVideoSettings(
+  node: GenerationCanvasNode,
+  meta: Record<string, unknown>,
+  selected: ModelOption,
+  options: readonly ModelOption[],
+) {
+  const next = { ...meta, videoDurationFromTitle: meta.videoDurationFromTitle !== false }
+  const fromTitle = applyVideoDurationFromTitle(node, next, selected)
+  if (fromTitle !== next || !next.videoDurationFromTitle) return fromTitle
+
+  const controls = resolveRenderedControls(selected, next, false, true)
+  const control = videoDurationControl(controls)
+  if (!control) return next
+  const previous = node.meta ?? {}
+  const previousControls = resolveRenderedControls(videoOptionForDuration(previous, options), previous, false, true)
+  const previousControl = videoDurationControl(previousControls)
+  const stored = previous[control.key]
+  if (stored === null && isParameterControl(control) && control.optional) return { ...next, [control.key]: null }
+  if (stored !== undefined && control.options.some(option => String(typeof option === 'string' ? option : option.value) === String(stored)))
+    return { ...next, ...generationControlPatch(control, String(stored)) }
+  const previousSeconds = previousControl ? videoSecondsValue(parameterLabel(previousControl, previous)) : null
+  const alias = Object.entries(previous).find(([key, value]) => parameterGroup({ key }) === 'duration' && videoSecondsValue(value) !== null)
+  const fallback = videoSecondsValue(stored) ?? (previousControl && previous[previousControl.key] !== undefined ? previousSeconds : null)
+    ?? videoSecondsValue(alias?.[1]) ?? previousSeconds
+  if (fallback === null) return next
+  if (isParameterControl(control) && control.type === 'number') return { ...next, [control.key]: fallback }
+  const setting = markdownDurationSetting(controls, fallback)
+  return setting?.seconds === fallback ? { ...next, ...setting.patch } : next
 }

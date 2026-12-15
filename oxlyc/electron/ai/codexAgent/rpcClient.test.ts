@@ -1,7 +1,7 @@
 import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
 import { describe, expect, it, vi } from 'vitest';
-import { CodexRpc, type RpcChild, type RpcLaunch } from './rpcClient';
+import { CodexRpc, safeCodexError, type RpcChild, type RpcLaunch } from './rpcClient';
 
 vi.mock('../../catalog/codexCli', () => ({
   buildCodexSpawnInvocation: (command: string, args: string[]) => ({ command, args }),
@@ -9,6 +9,10 @@ vi.mock('../../catalog/codexCli', () => ({
 }));
 
 describe('Codex RPC pipe decoding', () => {
+  it('keeps a single provider label and redacts credentials when an RPC error crosses multiple boundaries', () => {
+    const error = safeCodexError('Codex: Bearer secret-value');
+    expect(safeCodexError(error).message).toBe('Codex：Bearer [redacted]');
+  });
   it('preserves Chinese characters split across stdout chunks in responses and streamed notifications', async () => {
     const child = Object.assign(new EventEmitter(), { stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough(),
       exitCode: null, signalCode: null, kill: vi.fn(() => true) }) as unknown as RpcChild;

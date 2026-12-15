@@ -4,6 +4,7 @@ import { createHash, generateKeyPairSync, randomBytes, randomUUID, sign } from '
 import { execFileSync } from 'node:child_process';
 import { promises as fs, existsSync } from 'node:fs';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { Agent, createServer, type Server } from 'node:https';
 import type { AddressInfo } from 'node:net';
 import { gzipSync } from 'node:zlib';
@@ -373,7 +374,7 @@ test('accepts a manifest from the actual portable release signing tool', { skip:
   for (const [name, bytes] of Object.entries(baseFiles)) { const file = path.join(root, name); await fs.mkdir(path.dirname(file), { recursive: true }); await fs.writeFile(file, bytes); }
   const archive = path.join(folder, 'runtime.tar.gz'), privateKey = path.join(folder, 'signing.pem');
   await fs.writeFile(archive, value.archive); await fs.writeFile(privateKey, pair.privateKey.export({ format: 'pem', type: 'pkcs8' }));
-  const { buildEnvelope } = require(actualSigner);
+  const { default: { buildEnvelope } } = await import(pathToFileURL(actualSigner).href);
   await fs.writeFile(path.join(root, 'manifest.json'), JSON.stringify({ schema: 1, target: 'win32-x64', ref: value.data.hermes.sha,
     runtime: { storePython: value.data.runtime.python, pythonBootstrap: value.data.runtime.bootstrap,
       repoDir: value.data.runtime.repo, sitePackages: value.data.runtime.sitePackages, commands: { hermes: value.data.runtime.worker } } }));
@@ -806,11 +807,10 @@ test('revoking update access during download/preflight leaves the old selected p
 });
 
 test('first dashboard waiting on installation is not drained by its own activation', { timeout: 3000 }, async () => {
-  let first: Promise<unknown>;
   // RuntimeManager registers this dashboard promise before its readiness hook
   // finishes. Calling prepareUpdate here would wait on our own first install.
   const value = await hosted({ prepareUpdate: async () => { await first; } });
-  first = value.coordinator.ensure();
+  const first: Promise<unknown> = value.coordinator.ensure();
   const ready = await first;
   assert.ok(ready);
   assert.equal(value.calls.includes('pause'), false);

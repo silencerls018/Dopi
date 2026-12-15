@@ -88,6 +88,8 @@ export type ArchetypeMode = {
   vendorTerm: string;
   hint: string;
   slots: ArchetypeReferenceSlot[];
+  /** 参考视频与音频共用的数量上限，未声明时各槽独立计数。 */
+  maxMediaReferences?: number;
   /** 标量参数：复用现有控件类型（规则 1，不另造）。供应商无关的**缺省**集；某供应商字段枚举不同时用 vendorParams 覆盖。 */
   params: ModelParameterControl[];
   /**
@@ -164,6 +166,8 @@ export type ModelArchetype = {
   kind: "video" | "image" | "audio" | "model3d";
   modes: ArchetypeMode[];
   defaultModeId: string;
+  /** 文本模式也开放此模式的参考槽，素材增删时自动切换。其余视频档案保留手动模式选择。 */
+  automaticReferenceModeId?: string;
   /**
    * **变体轴**（可选，与 modes 正交）：一族「同能力、不同 model 字符串」的变体。声明后 UI 出变体分段
    * 选择器（VariantBar），picker 里这一族只占 1 项（基础 modelKey）。缺省（绝大多数模型）= 无变体，

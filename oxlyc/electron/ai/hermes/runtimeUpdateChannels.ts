@@ -5,8 +5,8 @@ export type HermesUpdateChannel = 'stable' | 'latest'
  * 不能自动漂到 main；latest 通道跟随官方 GitHub Releases（产品版本），不跟随 main tip。
  */
 export const OXLYC_APPROVED_HERMES = Object.freeze({
-  version: '0.23.3',
-  sha: 'caafe5389ae585ef77387a962aee05b1bcf17029',
+  version: '1.0.0',
+  sha: '2e0157dd930767521e3f9ed1a7f61a7b59a0576d',
 })
 
 export function normalizeHermesUpdateChannel(value: unknown): HermesUpdateChannel {

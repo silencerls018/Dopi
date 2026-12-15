@@ -1,7 +1,7 @@
 /* global byId, callMusic, setStatus, resultSourceNames, currentSearchSession, currentCandidate, browsedSearchSession,
    candidateIndex, candidateOperation:writable,
    renderCandidate, renderResultRows, cancelCandidatePlayback, updateCandidateControls, decorateListeningRow, revealSearchWorkspace, showSearchPage, preferLocalCandidate, sortMusicItems, musicSortPreference, saveMusicSortPreference, playMusicAudio */
-/* exported appendMusicActions, renderFavorites, saveMusicTrackAs, visibleFavoriteQueue */
+/* exported appendMusicActions, renderFavorites, refreshFavorites, saveMusicTrackAs, visibleFavoriteQueue */
 let favoriteData = { items: [], collections: [{ id: 'default', name: '默认收藏' }], downloading: [] }
 let favoriteFilter = 'all', favoriteQueue = [], favoriteTarget = null, favoriteRevision = 0
 let favoritePopoverAnchor = null, favoritePopoverPoint = null
@@ -15,7 +15,7 @@ favoriteSort.addEventListener('change', () => { saveMusicSortPreference('favorit
 function sortedFavorites() {
   return sortMusicItems(favoriteData.items.filter(item => favoriteFilter === 'all' || item.collectionId === favoriteFilter), favoriteSort.value)
 }
-async function retryFavoriteDownload(target) {
+async function repairFavorite(target) {
   const item = target.favorite
   if (!item || favoriteRetries.has(item.id) || favoriteData.downloading.includes(item.id)) return
   favoriteRetries.add(item.id); renderFavorites(); renderResultRows()
@@ -58,14 +58,15 @@ async function playFavorite(item) {
     const result = await callMusic('playFavorite', { id: item.id, collectionId: favoriteFilter })
     if (candidateOperation !== operation) return
     if (!result.ok) { setStatus(result.error, 'error'); return }
-    favoriteQueue = sortedFavorites().map(item => result.results.find(track => track.favoriteId === item.id)).filter(Boolean)
+    const tracksById = new Map(result.results.map(track => [track.favoriteId, track]))
+    favoriteQueue = sortedFavorites().map(item => tracksById.get(item.id)).filter(track => track && (track.audioUrl || track.filePath))
     renderCandidate(result, result.track.provider)
   } finally { if (candidateOperation === operation) { candidateOperation = null; updateCandidateControls(); renderFavorites() } }
 }
 async function addMusicFavorite(target, collectionId = 'default') {
   const result = await callMusic('addFavorite', { ...target.reference, collectionId })
   await refreshFavorites()
-  if (result.ok) setStatus(`已收藏到「${favoriteData.collections.find(item => item.id === collectionId)?.name || '默认收藏'}」并保存到音乐目录。`, 'success')
+  if (result.ok) setStatus(`已收藏到「${favoriteData.collections.find(item => item.id === collectionId)?.name || '默认收藏'}」。`, 'success')
   else if (!result.removed) setStatus(result.error || '收藏失败，请重试。', 'error')
   return result
 }
@@ -75,8 +76,8 @@ async function saveMusicTrackAs(track, index, sessionId = currentSearchSession) 
   if (result.ok) setStatus(`已另存为：${result.filePath}`, 'success')
   else if (!result.canceled) setStatus(result.error || '另存为失败。', 'error')
 }
-function appendMusicActions(row, track, index, sessionId = currentSearchSession) {
-  const favorite = favoriteFor(track), downloading = favorite && (favoriteData.downloading.includes(favorite.id) || favoriteRetries.has(favorite.id))
+function appendMusicActions(row, track, index, sessionId = currentSearchSession, favorite = favoriteFor(track)) {
+  const downloading = favorite && (favoriteData.downloading.includes(favorite.id) || favoriteRetries.has(favorite.id))
   const actions = document.createElement('div'); actions.className = 'music-row-actions'
   const group = document.createElement('div'); group.className = 'favorite-button-group'
   const star = document.createElement('button'); star.type = 'button'; star.className = 'row-favorite'
@@ -91,18 +92,23 @@ function appendMusicActions(row, track, index, sessionId = currentSearchSession)
   menu.setAttribute('aria-haspopup', 'dialog')
   menu.addEventListener('click', () => openFavoriteDialog(trackTarget(track, index, sessionId), menu))
   const save = document.createElement('button'); save.type = 'button'; save.className = 'row-save-as'; save.textContent = '↓ 另存为'
+  if (favorite?.status === 'linked' && !track.audioUrl && !track.filePath) { save.disabled = true; save.title = '请打开来源页获取音频。' }
   save.addEventListener('click', async () => { save.disabled = true; try { await saveMusicTrackAs(track, index, sessionId) } finally { save.disabled = false } })
   const source = document.createElement('button'); source.type = 'button'; source.className = 'result-source-link'; source.textContent = '来源 ↗'; source.title = '来源与授权'; source.hidden = !track.sourceUrl; source.setAttribute('aria-label', `查看「${track.title}」的来源与授权`)
-  source.addEventListener('click', () => { void window.musicApp.openSource(track.sourceUrl) })
+  source.addEventListener('click', async () => {
+    const result = await callMusic('openSource', track.sourceUrl)
+    if (!result.ok) setStatus(result.error || '无法打开来源页。', 'error')
+  })
   group.append(star, menu); actions.append(group, save, source); row.append(actions)
-  if (favorite && favorite.status !== 'ready') {
+  if (favorite && !['ready', 'linked'].includes(favorite.status)) {
     const retry = document.createElement('button'); retry.type = 'button'; retry.className = 'row-retry-download'
-    const recoverable = Boolean(track.audioUrl || favorite.status !== 'missing')
-    retry.textContent = downloading ? '下载中…' : recoverable ? '↓ 重新下载' : '文件缺失'
+    const hasLink = Boolean(track.audioUrl || track.sourceUrl)
+    const recoverable = hasLink || favorite.status !== 'missing'
+    retry.textContent = downloading ? '处理中…' : hasLink ? '保存音乐地址' : recoverable ? '重新检查文件' : '文件缺失'
     retry.disabled = Boolean(downloading) || !recoverable
     retry.setAttribute('aria-busy', String(Boolean(downloading)))
-    retry.title = recoverable ? '重新下载到音乐保存目录，保留原收藏分类' : '请恢复原音频文件；不会重新调用 AI 生成'
-    retry.addEventListener('click', () => { void retryFavoriteDownload(trackTarget(track, index, sessionId)) })
+    retry.title = hasLink ? '将已有收藏改为地址收藏' : '检查收藏引用的本地音频文件'
+    retry.addEventListener('click', () => { void repairFavorite(trackTarget(track, index, sessionId)) })
     actions.prepend(retry)
   }
   row.addEventListener('contextmenu', event => { event.preventDefault(); openFavoriteDialog(trackTarget(track, index, sessionId), event.target.closest('button') || row, event.clientX || event.clientY ? { x: event.clientX, y: event.clientY } : null) })
@@ -119,7 +125,7 @@ function renderFavoriteButton(button, favorite, downloading = false) {
   button.classList.toggle('is-favorite', Boolean(favorite))
   button.setAttribute('aria-pressed', String(Boolean(favorite)))
   button.setAttribute('aria-busy', String(Boolean(downloading)))
-  button.title = downloading ? '正在保存音乐' : favorite ? '管理收藏分类' : '收藏并下载'
+  button.title = downloading ? '正在保存收藏' : favorite ? '管理收藏分类' : '收藏'
 }
 function renderFavorites() {
   renderFavoriteButton(byId('favoriteCandidate'), currentCandidate && favoriteFor(currentCandidate))
@@ -134,7 +140,7 @@ function renderFavorites() {
     const count = group.id === 'all' ? favoriteData.items.length : favoriteData.items.filter(item => item.collectionId === group.id).length
     const button = document.createElement('button'); button.type = 'button'; button.className = 'source-filter'; button.dataset.collection = group.id
     button.textContent = `${group.name} ${count}`; button.setAttribute('aria-pressed', String(favoriteFilter === group.id))
-    button.addEventListener('click', () => { favoriteFilter = group.id; renderFavorites() })
+    button.addEventListener('click', () => { if (favoriteFilter !== group.id) { favoriteFilter = group.id; renderFavorites() } })
     const row = document.createElement('div'); row.className = 'favorite-collection-row'
     row.append(button)
     if (!['all', 'default', 'generated'].includes(group.id)) {
@@ -155,15 +161,17 @@ function renderFavorites() {
     const row = document.createElement('div'); row.className = 'music-result-row'; row.dataset.favoriteId = item.id
     row.classList.toggle('selected', currentCandidate?.favoriteId === item.id)
     const play = document.createElement('button'); play.type = 'button'; play.className = 'music-result-play'; play.disabled = Boolean(candidateOperation)
-    const marker = document.createElement('span'); marker.className = 'result-play-icon'; marker.textContent = currentCandidate?.favoriteId === item.id && !byId('candidatePlayer').paused ? 'Ⅱ' : '▷'
+    const sourceOnly = item.status === 'linked' && !track.audioUrl && !track.filePath
+    if (sourceOnly) { play.disabled = true; play.title = '点击「来源」前往原网站试听。' }
+    const marker = document.createElement('span'); marker.className = 'result-play-icon'; marker.textContent = sourceOnly ? '↗' : currentCandidate?.favoriteId === item.id && !byId('candidatePlayer').paused ? 'Ⅱ' : '▷'
     const info = document.createElement('span'); info.className = 'result-track-info'
     const title = document.createElement('strong'); title.textContent = track.title
-    const meta = document.createElement('small'); meta.textContent = [...new Set([track.artist, track.duration ? `${track.duration} 秒` : '', resultSourceNames[track.provider], favoriteData.collections.find(group => group.id === item.collectionId)?.name].filter(Boolean))].join(' · ')
+    const meta = document.createElement('small'); meta.textContent = [...new Set([track.artist, track.duration ? `${track.duration} 秒` : '', resultSourceNames[track.provider], favoriteData.collections.find(group => group.id === item.collectionId)?.name, item.status === 'linked' ? (sourceOnly ? '来源页收藏' : '地址收藏') : ''].filter(Boolean))].join(' · ')
     info.append(title, meta)
-    if (item.status !== 'ready') { const note = document.createElement('small'); note.className = 'favorite-download-note'; note.textContent = favoriteData.downloading.includes(item.id) || favoriteRetries.has(item.id) ? '正在下载到音乐目录…' : item.status === 'missing' && !track.audioUrl ? '本地文件缺失，请恢复原文件' : '下载未完成'; note.title = item.error || ''; info.append(note) }
+    if (!['ready', 'linked'].includes(item.status)) { const note = document.createElement('small'); note.className = 'favorite-download-note'; note.textContent = favoriteData.downloading.includes(item.id) || favoriteRetries.has(item.id) ? '正在更新收藏…' : item.status === 'missing' && !track.audioUrl && !track.sourceUrl ? '本地文件缺失，请恢复原文件' : '原收藏文件不可用'; note.title = item.error || ''; info.append(note) }
     play.append(marker, info); play.addEventListener('click', () => { void playFavorite(item) }); row.append(play)
     decorateListeningRow(row, track)
-    appendMusicActions(row, track, 0); list.append(row)
+    appendMusicActions(row, track, 0, currentSearchSession, item); list.append(row)
   }
   if (currentCandidate?.favoriteId) {
     const position = items.findIndex(item => item.id === currentCandidate.favoriteId)
@@ -226,8 +234,12 @@ byId('confirmFavoriteCollectionDelete').addEventListener('click', async () => {
     setStatus(result.moved ? `分类已删除，${result.moved} 首音乐已移回默认收藏，本地文件保留。` : '分类已删除。', 'success')
   } finally { collectionDeletePending = false; byId('confirmFavoriteCollectionDelete').disabled = false }
 })
+function showLocalTrackActions(available) {
+  byId('browseFavoriteFile').classList.toggle('hidden', !available)
+  byId('playFavoriteLocally').classList.toggle('hidden', !available)
+}
 function showFavoriteCreation() {
-  byId('browseFavoriteFile').classList.add('hidden')
+  showLocalTrackActions(false)
   byId('favoriteCollectionChoices').classList.add('hidden')
   byId('showFavoriteNewCollection').classList.add('hidden')
   byId('removeFavorite').classList.add('hidden')
@@ -238,7 +250,7 @@ function showFavoriteCreation() {
   byId('favoriteNewName').focus()
 }
 async function collectFavoriteInto(target, collectionId) {
-  if (target.favorite?.status === 'ready') {
+  if (target.favorite) {
     const result = await callMusic('moveFavorite', { id: target.favorite.id, collectionId })
     if (!result.ok) throw new Error(result.error)
     await refreshFavorites(); setStatus('收藏分类已更新。', 'success')
@@ -271,14 +283,14 @@ function openFavoriteDialog(target, anchor, point = null) {
   byId('favoriteForm').classList.add('hidden')
   byId('showFavoriteNewCollection').classList.remove('hidden')
   byId('removeFavorite').classList.toggle('hidden', !target?.favorite)
-  byId('browseFavoriteFile').classList.add('hidden')
+  showLocalTrackActions(false)
   byId('favoriteDialog').showPopover()
   positionFavoritePopover()
   if (!target) showFavoriteCreation()
   else (choices.querySelector('[aria-pressed="true"]') || choices.querySelector('button'))?.focus({ preventScroll: true })
   if (target && window.musicApp.localTrackFile) void callMusic('localTrackFile', target.reference).then(result => {
     if (favoriteTarget !== target || !byId('favoriteDialog').matches(':popover-open') || !byId('favoriteForm').classList.contains('hidden')) return
-    byId('browseFavoriteFile').classList.toggle('hidden', !result.ok || !result.available)
+    showLocalTrackActions(result.ok && result.available)
     positionFavoritePopover()
   })
 }
@@ -330,7 +342,7 @@ byId('removeFavorite').addEventListener('click', async () => {
   if (!result.ok) { byId('favoriteDialogStatus').textContent = result.error; return }
   if (currentCandidate?.favoriteId === id) cancelCandidatePlayback()
   closeFavoritePopover(); await refreshFavorites()
-  setStatus('已取消收藏，本地音乐文件保留。', 'success')
+  setStatus('已取消收藏。', 'success')
 })
 function closeMusicPopovers() { closeFavoritePopover(); closeCollectionDeletePopover() }
 document.addEventListener('scroll', event => { if (!byId('favoriteDialog').contains(event.target) && !byId('deleteFavoriteCollectionPopover').contains(event.target)) closeMusicPopovers() }, true)

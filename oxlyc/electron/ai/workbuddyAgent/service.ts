@@ -3,7 +3,7 @@ import { nativeTextCompatibilityMessage } from '../../shared/legacyNativeTextBri
 import path from 'node:path';
 import { readJsonFile, writeJsonFileAtomic } from '../../jsonFile';
 import { getSettingsRoot } from '../../settings/settingsRoot';
-import { mutateCatalog } from '../../catalog/catalogStore';
+import { mutateCatalog, prepareCatalogApiKey } from '../../catalog/catalogStore';
 import { WORKBUDDY_AGENT_FIXED_PORT, WORKBUDDY_AGENT_VENDOR_KEY, WORKBUDDY_AGENT_VENDOR_SEED } from '../../catalog/workbuddyAgentVendor';
 import { syncGeneralApiRuntimeToMainProfile } from '../hermes/roleProfileSync';
 import { startQoderAgentServer, newQoderAgentToken, isQoderAgentToken, type QoderAgentServerHandle, type QoderAgentServerOptions } from '../qoderAgent/chatServer';
@@ -66,9 +66,11 @@ export async function getWorkBuddyAgentStatus(force = false, options: Options = 
 export function refreshWorkBuddyAgentStatus(options: Options = {}): Promise<WorkBuddyAgentStatus> {
   return getWorkBuddyAgentStatus(true, options);
 }
-function applyCatalog(enabled: boolean, opened?: QoderAgentServerHandle) {
+async function applyCatalog(enabled: boolean, opened?: QoderAgentServerHandle) {
+  const preparedKey = opened ? await prepareCatalogApiKey(WORKBUDDY_AGENT_VENDOR_KEY, { apiKey: opened.token, enabled: true }) : null;
+  if (enabled && !isNativeTextBridgeEnabled()) throw new Error(nativeTextCompatibilityMessage());
   mutateCatalog(tx => {
-    if (opened) tx.upsertApiKey(WORKBUDDY_AGENT_VENDOR_KEY, { apiKey: opened.token, enabled: true });
+    if (preparedKey) tx.upsertApiKey(preparedKey);
     tx.upsertVendor({ key: WORKBUDDY_AGENT_VENDOR_KEY, name: WORKBUDDY_AGENT_VENDOR_SEED.name, enabled,
       authType: 'bearer', authHeader: null, providerKind: 'openai-compatible',
       baseUrlHint: opened?.baseUrl || WORKBUDDY_AGENT_VENDOR_SEED.baseUrl });
@@ -105,7 +107,7 @@ async function start(options: Options = {}) {
   if (!isNativeTextBridgeEnabled()) { if (result.ok) await result.handle.close(); return { ok: false as const, error: nativeTextCompatibilityMessage() }; }
   if (!result.ok) return result;
   try {
-    applyCatalog(true, result.handle);
+    await applyCatalog(true, result.handle);
     writeSettings({ ...settings, token, enabled: true });
     handle = result.handle;
     // Availability does not change the user's default or per-role API choices.
@@ -114,7 +116,7 @@ async function start(options: Options = {}) {
   } catch (error) {
     handle = undefined;
     await result.handle.close();
-    applyCatalog(false);
+    if (isNativeTextBridgeEnabled()) await applyCatalog(false);
     return { ok: false as const, error: error instanceof Error ? error.message : String(error) };
   }
 }
@@ -124,13 +126,13 @@ export function setWorkBuddyAgentEnabled(enabled: boolean, options: Options = {}
     if (!enabled) {
       const opened = handle; handle = undefined;
       writeSettings({ ...readWorkBuddySettings(), enabled: false });
-      applyCatalog(false);
+      await applyCatalog(false);
       if (opened) await opened.close();
       (options.resyncProfiles || syncGeneralApiRuntimeToMainProfile)();
       return { ok: true as const, status: await getWorkBuddyAgentStatus(false, options, true) };
     }
     const result = await start(options);
-    if (!result.ok && isNativeTextBridgeEnabled()) { writeSettings({ ...readWorkBuddySettings(), enabled: false }); applyCatalog(false); }
+    if (!result.ok && isNativeTextBridgeEnabled()) { writeSettings({ ...readWorkBuddySettings(), enabled: false }); await applyCatalog(false); }
     return { ...result, status: await getWorkBuddyAgentStatus(false, options, true) };
   });
 }
@@ -164,7 +166,7 @@ export function restoreWorkBuddyAgentBackend(force = false, options: Options = {
     if (!force && restoreAttempt?.key === key && Date.now() - restoreAttempt.at < 30_000) return restoreAttempt.error;
     restoreAttempt = { key, at: Date.now() };
     const result = await start(options).catch(() => ({ ok: false as const, error: 'WorkBuddy 接入启动失败，请在模型设置中刷新检测' }));
-    if (!result.ok) { if (isNativeTextBridgeEnabled()) applyCatalog(false); restoreAttempt.error = result.error; return result.error; }
+    if (!result.ok) { if (isNativeTextBridgeEnabled()) await applyCatalog(false); restoreAttempt.error = result.error; return result.error; }
   });
 }
 export function startWorkBuddyAgentBackendAtBoot(): Promise<string | undefined> {

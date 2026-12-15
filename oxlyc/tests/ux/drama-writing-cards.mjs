@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
 import path from 'node:path'
 import { zipSync } from 'fflate'
 
@@ -7,7 +8,7 @@ export async function verifyWritingCards({ app, page, lib, temp, sample, root })
   const uploads = path.join(temp, '写词素材')
   mkdirSync(uploads)
   const markdown = name => Buffer.from('---\nname: ' + name + '\ndescription: 用独立的光线与材质提示绘制角色。\n---\n保留角色造型。')
-  const names = ['portrait-light', 'studio-stills', 'film-grain', 'scene-palette']
+  const names = ['portrait-light', 'DOPI 视频节点提示词模板 v3.1 运镜', 'film-grain', 'midjourney-prompt-2.0']
   const sources = names.map((name, i) => path.join(uploads, name + ['', '.md', '.zip', '.skill'][i]))
   mkdirSync(sources[0])
   writeFileSync(path.join(sources[0], 'SKILL.md'), markdown(names[0]))
@@ -39,6 +40,22 @@ export async function verifyWritingCards({ app, page, lib, temp, sample, root })
     name: 'sample.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(sample)),
   })
   await lib.getByRole('button', { name: '铺入资产库', exact: true }).click()
+  await lib.getByRole('button', { name: '生成全剧缺失素材', exact: true }).waitFor()
+  const review = lib.getByRole('region', { name: '批量写提示词', exact: true })
+  const { readDramaLibraryLink } = createRequire(import.meta.url)(path.join(root, 'dist-electron/shared/dramaAnalysisTool.js'))
+  for (const [name, prompt] of [['车票', '纸票右下角磨损，朱红色戳印'], ['候车室', '斑驳的候车室墙面，暖色顶灯']]) {
+    const receipt = await app.evaluate(async (_, { name, prompt }) => {
+      const id = 'drama-ui-test'
+      const job = await globalThis.rewriteExistingAssets(id, { action: 'read', promptSkill: '' })
+      const asset = job.available.find(item => item.name === name)
+      return globalThis.rewriteExistingAssets(id, { action: 'submit', promptSkill: '', version: job.version, changes: [{ id: asset.id, prompt }] })
+    }, { name, prompt })
+    const href = /^\[.+\]\((.+)\)$/u.exec(receipt.libraryLink)[1]
+    const detail = readDramaLibraryLink(href, 'drama-ui-test')
+    await page.evaluate(detail => window.dispatchEvent(new CustomEvent('oxlyc:open-drama-assets', { detail })), detail)
+    await review.getByRole('checkbox', { name: '采纳 ' + name, exact: true }).waitFor()
+  }
+  await review.getByRole('button', { name: '关闭', exact: true }).click()
   const plan = lib.getByRole('region', { name: '批量出图计划' })
   const heading = name => plan.getByRole('heading', { name, level: 2, exact: true })
   await lib.getByRole('button', { name: '生成全剧缺失素材', exact: true }).click()
@@ -140,6 +157,18 @@ export async function verifyWritingCards({ app, page, lib, temp, sample, root })
     await radio(names[i]).waitFor()
     assert.equal(await radio(names[i]).isChecked(), true)
   }
+  const choices = skills.locator('.writing-skill-choices')
+  for (const width of [1280, 360]) {
+    await page.setViewportSize({ width, height: 600 })
+    assert.ok(await choices.evaluate(list => list.scrollHeight > list.clientHeight), 'The fixture must overflow the skill list')
+    const clipped = await choices.locator('.writing-skill-identity > *').evaluateAll(labels => labels.filter(label => {
+      const text = label.getBoundingClientRect()
+      const card = label.closest('.writing-skill-row').getBoundingClientRect()
+      return text.top < card.top - 1 || text.bottom > card.bottom + 1 || text.left < card.left - 1 || text.right > card.right + 1
+    }).map(label => label.textContent))
+    assert.deepEqual(clipped, [], `Skill titles and sources must fit their cards at ${width}px`)
+  }
+  await page.setViewportSize({ width: 1440, height: 1050 })
   await radio(names[0]).click()
   assert.equal(await radio(names[0]).isChecked(), true)
 
@@ -155,7 +184,8 @@ export async function verifyWritingCards({ app, page, lib, temp, sample, root })
   await model.click()
   assert.equal(await codex.getAttribute('aria-pressed'), 'true')
   assert.equal(await model.getAttribute('aria-pressed'), 'true')
-  assert.equal(await agents.getByRole('button').count(), 9)
+  const { NATIVE_CANVAS_AGENTS } = createRequire(import.meta.url)('../../dist-electron/shared/nativeCanvas.js')
+  assert.equal(await agents.getByRole('button').count(), NATIVE_CANVAS_AGENTS.length + 1) // includes Hermes
   assert.equal(await writer.getByRole('combobox').count(), 0)
   const api = writer.getByRole('group', { name: '文本模型 API' }).getByRole('button', { name: /验收连接 B/ })
   await api.click()
@@ -213,7 +243,7 @@ export async function verifyWritingCards({ app, page, lib, temp, sample, root })
   await writer.getByRole('button', { name: '刷新连接' }).click()
   await apiList.waitFor({ state: 'hidden' })
   assert.equal(await writer.getByRole('heading', { name: '文本模型 API' }).count(), 0)
-  assert.equal(await agents.getByRole('button').count(), 9)
+  assert.equal(await agents.getByRole('button').count(), NATIVE_CANVAS_AGENTS.length + 1)
   await hermes.click()
   await hermesModels.waitFor({ state: 'hidden' })
   console.log('Verified single-click choices, four import types, cancellation and removal. Screenshots:', temp)

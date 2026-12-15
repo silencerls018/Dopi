@@ -27,12 +27,15 @@ export type AgentsChatRequestDto = {
   temperature?: number
   systemPrompt?: string
   canvasTurnContext?: string
+  canvasTurnToken?: string
+  canvasToolMode?: 'agent' | 'refine'
   crewInput?: { label: string; text: string; scope: 'page' | 'script' }
   projectId?: string
   canvasId?: string
   roleId?: string
   botId?: string
   attachments?: AgentAttachmentPayload[]
+  priorDocuments?: AgentAttachmentPayload[]
 }
 
 export type AgentUsage = {
@@ -108,7 +111,7 @@ export type AgentChatV2ToolDecision =
 export type AgentChatV2Session = {
   sessionId: string
   confirmTool: (toolCallId: string, decision: AgentChatV2ToolDecision) => Promise<void>
-  cancel: () => Promise<void>
+  cancel: (waitForRelease?: boolean) => Promise<void>
   steer: (input: string) => Promise<{ ok: boolean; error?: string }>
 }
 
@@ -172,13 +175,16 @@ export async function openDesktopAgentsChatStream(
     return true
   }
 
-  const stop = async (): Promise<void> => {
+  const stop = async (waitForRelease = false): Promise<void> => {
     if (!finishCancellation()) return
     if (sessionId) {
       try {
-        await desktop.agents.cancelChatV2(sessionId)
-      } catch {
-        /* noop */
+        if (waitForRelease) {
+          const result = await desktop.agents.cancelChatV2(sessionId, true)
+          if (!result.ok && result.error !== 'session not found') throw new Error(result.error || '未确认旧回复已停止')
+        } else await desktop.agents.cancelChatV2(sessionId)
+      } catch (error) {
+        if (waitForRelease) throw error
       }
     }
   }

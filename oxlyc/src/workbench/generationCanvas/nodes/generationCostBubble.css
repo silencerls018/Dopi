@@ -1,0 +1,159 @@
+.generation-cost {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 15000;
+  pointer-events: none;
+  max-width: min(296px, calc(100vw - 16px));
+  width: max-content;
+  color: #deddf4;
+  --mist-a: #72e4e5;
+  --mist-b: #aa90ff;
+  --mist-bg: #1e1b32;
+  --mist-edge: rgb(208 202 255 / 32%);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.5;
+  letter-spacing: 0.015em;
+  font-variant-numeric: tabular-nums;
+  text-shadow: 0 1px 4px rgb(0 0 0 / 32%);
+  filter: drop-shadow(0 5px 12px rgb(9 8 25 / 32%));
+}
+.generation-cost[data-problem='true'] {
+  --mist-a: #ffcb95;
+  --mist-b: #d77892;
+  --mist-edge: rgb(255 205 171 / 34%);
+}
+.generation-cost__glass {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  border-radius: 14px;
+  padding: 7px 13px;
+  border: 1px solid var(--mist-edge);
+  background:
+    linear-gradient(115deg, rgb(133 147 205 / 19%), transparent 70%),
+    linear-gradient(150deg, rgb(21 22 39 / 96%), var(--mist-bg));
+  box-shadow: inset 0 1px 1px rgb(255 255 255 / 7%);
+  transform-origin: 0 var(--mist-tip);
+}
+.generation-cost::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: var(--mist-tip);
+  width: 8px;
+  height: 8px;
+  border: solid var(--mist-edge);
+  border-width: 0 1px 1px 0;
+  border-bottom-right-radius: 2px;
+  background: var(--mist-bg);
+  transform: translate(-45%, -50%) rotate(135deg);
+}
+.generation-cost[data-side='left']::after {
+  left: 100%;
+  transform: translate(-55%, -50%) rotate(-45deg);
+}
+.generation-cost[data-side='left'] .generation-cost__glass {
+  transform-origin: 100% var(--mist-tip);
+}
+.generation-cost__line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 21px;
+  overflow-wrap: anywhere;
+}
+.generation-cost__line strong {
+  font-weight: 680;
+  font-size: 16px;
+  line-height: 1.25;
+  letter-spacing: -0.025em;
+  color: #fff;
+}
+.generation-cost__unit {
+  margin-left: -2px;
+  color: #edeaff;
+  font-weight: 580;
+}
+.generation-cost__note {
+  text-align: right;
+  padding-top: 1px;
+  color: var(--mist-a);
+  font-size: 11px;
+}
+.generation-cost__spark {
+  flex-shrink: 0;
+  color: var(--mist-a);
+  filter: drop-shadow(0 0 5px color-mix(in srgb, currentColor 60%, transparent));
+}
+.generation-cost__mist {
+  position: absolute;
+  z-index: -1;
+  inset: -20%;
+  opacity: 0.62;
+  background:
+    radial-gradient(ellipse 30% 45% at 16% 80%, var(--mist-a), transparent 78%),
+    radial-gradient(ellipse 42% 55% at 70% 5%, var(--mist-b), transparent 74%);
+}
+.generation-cost__mist::before,
+.generation-cost__mist::after {
+  position: absolute;
+  content: '';
+  width: 84%;
+  height: 105%;
+  left: 7%;
+  top: 42%;
+  border-radius: 42% 68% 47% 60%;
+  box-shadow:
+    0 -3px 8px var(--mist-b),
+    inset 0 4px 7px var(--mist-b);
+  filter: blur(3px);
+  transform: rotate(-13deg);
+}
+.generation-cost__mist::after {
+  top: -49%;
+  left: 21%;
+  box-shadow: 0 3px 6px var(--mist-a);
+  transform: rotate(12deg);
+  opacity: 0.7;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .generation-cost[data-motion='true'] .generation-cost__glass {
+    animation: cost-rise 180ms ease-out both;
+  }
+  .generation-cost[data-motion='true'] .generation-cost__mist::before {
+    animation: cost-drift 5.4s ease-in-out alternate infinite;
+  }
+  .generation-cost[data-motion='true'] .generation-cost__mist::after {
+    animation: cost-drift 6.1s -3s ease-in-out alternate-reverse infinite;
+  }
+  .generation-cost[data-motion='true'][data-waiting='true'] .generation-cost__spark {
+    animation: cost-pulse 1.15s ease-in-out alternate infinite;
+  }
+}
+@keyframes cost-rise {
+  from {
+    opacity: 0;
+    transform: scale(0.94);
+    filter: blur(3px);
+  }
+}
+@keyframes cost-drift {
+  from {
+    transform: translate3d(-9%, 1px, 0) rotate(-13deg);
+  }
+  to {
+    transform: translate3d(10%, -4px, 0) rotate(11deg);
+  }
+}
+@keyframes cost-pulse {
+  from {
+    opacity: 0.45;
+    transform: scale(0.78);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1.06);
+  }
+}

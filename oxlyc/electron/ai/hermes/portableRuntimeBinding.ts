@@ -91,6 +91,11 @@ export function mapPythonInvocation(python: string, logicalArgs: readonly string
   const context = portableRuntimeForPython(python);
   if (!context) {
     if (required) throw new Error('Hermes 运行时尚未准备完成，无法调用未经验证的解释器。');
+    // An older parent launcher can still have the named-state override. It
+    // makes Hermes refuse all plugin publications, even dependency-free ones.
+    if (env.OXLYC_HERMES_PYTHON && identity(python) === identity(env.OXLYC_HERMES_PYTHON)) {
+      env = withoutNamedInstallState(env);
+    }
     return { command: python, args: [...logicalArgs], env };
   }
   const candidate = candidateScope.getStore();
@@ -104,10 +109,18 @@ export function mapPythonInvocation(python: string, logicalArgs: readonly string
   if (!args.length || (args[0].startsWith('-') && !['-m', '-c'].includes(args[0]))) {
     throw new Error('不支持的 Hermes Python 调用方式');
   }
-  const clean = { ...env };
+  const clean = withoutNamedInstallState(env);
   for (const name of ['PYTHONHOME', 'PYTHONPATH', 'PYTHONSTARTUP', 'PYTHONUSERBASE', 'PYTHONPYCACHEPREFIX',
     'VIRTUAL_ENV', 'HERMES_PYTHON_SRC_ROOT', 'HERMES_INSTALL_ROOT', 'HERMES_RUNTIME_DIR']) delete clean[name];
   Object.assign(clean, { PYTHONDONTWRITEBYTECODE: '1', PYTHONUTF8: '1', HERMES_BIN: context.worker,
     HERMES_WEB_DIST: context.desktop, OXLYC_HERMES_SOURCE_DIR: context.repo });
   return { command: context.python, args: ['-I', '-B', '-u', '-X', 'utf8', context.bootstrap, ...args], env: clean };
+}
+
+function withoutNamedInstallState(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const clean = { ...env };
+  for (const key of Object.keys(clean)) {
+    if (key.toUpperCase() === 'HERMES_INSTALL_STATE_DIR') delete clean[key];
+  }
+  return clean;
 }

@@ -27,7 +27,7 @@ window.oxlycDesktop = { previewCache: {
 } } as unknown as DesktopBridge
 useCanvasPerformanceStore.setState({ enabled: new URLSearchParams(location.search).has('performance') })
 useProjectCanvasStore.setState({ projectId: 'test', activeCanvasId: 'one', canvases: [] })
-useGenerationCanvasStore.setState({ nodes: Array.from({ length: params.has('audio') ? 3 : params.has('reference') ? 4 : 500 }, (_, index) => ({
+useGenerationCanvasStore.setState({ nodes: Array.from({ length: params.has('audio') ? 3 : params.has('reference') ? 12 : 500 }, (_, index) => ({
   id: `node-${index}`, title: `素材 ${String(index).padStart(3, '0')}`, kind: 'image',
   result: { id: `result-${index}`, type: params.has('audio') ? 'audio' : index % 2 ? 'video' : 'image', createdAt: 1_700_000_000_000 - index,
     url: params.has('audio') ? audioSample(index) : `oxlyc-local://asset/test/${index}.${index % 2 ? 'mp4' : 'png'}`,

@@ -6,23 +6,20 @@ import { IconLayoutBoard, IconMinimize, IconRefresh } from '../../../vendor/tabl
 import { useTranslation } from 'react-i18next'
 import { cn } from '../../../utils/cn'
 import PromptEditor from '../../assets/PromptEditor'
+import { videoPromptHeadingHighlightPluginKey } from '../../common/videoPromptHeadingHighlight'
 import { NodePromptReferenceRail } from './NodePromptReferenceRail'
 import type { MentionSuggestionItem } from '../../assets/AssetMentionSuggestionList'
 import type { PromptMentionReference } from '../../assets/promptMentions'
+import {
+  MIN_FONT_SCALE, MAX_FONT_SCALE, REFERENCE_DOCK_ORDER, nextExpandedPromptReferenceDock,
+  nextExpandedPromptFontScale, resizeExpandedPrompt,
+  expandedPromptSize, type ExpandedPromptSize, type ExpandedPromptReferenceDock,
+} from './expandedPromptLayout'
 
-const CANVAS_USAGE_RATIO = 0.85
-const MIN_EDITOR_WIDTH = 480
-const MIN_EDITOR_HEIGHT = 260
-const MIN_FONT_SCALE = 0.75
-const MAX_FONT_SCALE = 2
-const FONT_SCALE_STEP = 0.1
 // v2：尺寸会随正文体量和字号自适应；不继承 v1 的固定尺寸，避免旧值长期压住自动放大。
 const EXPANDED_PROMPT_SIZE_STORAGE_KEY = 'oxlyc.expandedPrompt.size.v2'
 const EXPANDED_PROMPT_FONT_SCALE_STORAGE_KEY = 'oxlyc.expandedPrompt.fontScale.v1'
 const EXPANDED_PROMPT_REFERENCE_DOCK_STORAGE_KEY = 'oxlyc.expandedPrompt.referenceDock.v1'
-
-export type ExpandedPromptReferenceDock = 'left' | 'bottom' | 'right' | 'top'
-const REFERENCE_DOCK_ORDER: readonly ExpandedPromptReferenceDock[] = ['left', 'bottom', 'right', 'top']
 
 type ResizeCorner = 'nw' | 'ne' | 'sw' | 'se'
 
@@ -36,8 +33,6 @@ const RESIZE_CORNERS: ReadonlyArray<{
   { corner: 'sw', buttonClass: 'bottom-0 left-0 cursor-nesw-resize', markClass: 'bottom-1 left-1 border-b-2 border-l-2' },
   { corner: 'se', buttonClass: 'bottom-0 right-0 cursor-nwse-resize', markClass: 'bottom-1 right-1 border-b-2 border-r-2' },
 ]
-
-export type ExpandedPromptSize = { width: number; height: number }
 
 function readSavedExpandedPromptSize(): ExpandedPromptSize | null {
   if (typeof window === 'undefined') return null
@@ -98,70 +93,15 @@ function saveReferenceDock(dock: ExpandedPromptReferenceDock): void {
   }
 }
 
-export function nextExpandedPromptReferenceDock(current: ExpandedPromptReferenceDock): ExpandedPromptReferenceDock {
-  return REFERENCE_DOCK_ORDER[(REFERENCE_DOCK_ORDER.indexOf(current) + 1) % REFERENCE_DOCK_ORDER.length]
-}
-
-export function nextExpandedPromptFontScale(current: number, wheelDeltaY: number): number {
-  if (wheelDeltaY === 0) return current
-  const next = current + (wheelDeltaY < 0 ? FONT_SCALE_STEP : -FONT_SCALE_STEP)
-  return Math.min(MAX_FONT_SCALE, Math.max(MIN_FONT_SCALE, Math.round(next * 100) / 100))
-}
-
-export function expandedPromptHorizontalWheelDelta(deltaX: number, deltaY: number): number {
-  return Math.abs(deltaY) > Math.abs(deltaX) ? deltaY : 0
-}
-
-export function resizeExpandedPrompt(
-  start: ExpandedPromptSize,
-  deltaX: number,
-  deltaY: number,
-  canvasWidth: number,
-  canvasHeight: number,
-): ExpandedPromptSize {
-  const maxWidth = Math.max(1, Math.floor(canvasWidth * CANVAS_USAGE_RATIO))
-  const maxHeight = Math.max(1, Math.floor(canvasHeight * CANVAS_USAGE_RATIO))
-  const minWidth = Math.min(MIN_EDITOR_WIDTH, maxWidth)
-  const minHeight = Math.min(MIN_EDITOR_HEIGHT, maxHeight)
-  return {
-    width: Math.round(Math.min(maxWidth, Math.max(minWidth, start.width + deltaX))),
-    height: Math.round(Math.min(maxHeight, Math.max(minHeight, start.height + deltaY))),
-  }
-}
-
-/**
- * 根据提示词体量估算舒适编辑尺寸。尺寸只会随内容增长，并始终被画布宽高的 85% 截住。
- * 中文按单字符估算；换行会显式增加高度，英文长句则按可用宽度估算折行。
- */
-export function expandedPromptSize(
-  prompt: string,
-  canvasWidth: number,
-  canvasHeight: number,
-): ExpandedPromptSize {
-  const maxWidth = Math.max(1, Math.floor(canvasWidth * CANVAS_USAGE_RATIO))
-  const maxHeight = Math.max(1, Math.floor(canvasHeight * CANVAS_USAGE_RATIO))
-  const minWidth = Math.min(MIN_EDITOR_WIDTH, maxWidth)
-  const minHeight = Math.min(MIN_EDITOR_HEIGHT, maxHeight)
-  const contentLength = Array.from(prompt).length
-  // 长提示词不再被旧的 840px 隐形上限卡住；窗口尺寸与字号缩放保持独立。
-  const width = Math.min(maxWidth, Math.round(minWidth + Math.sqrt(contentLength) * 24))
-  const estimatedCharactersPerLine = Math.max(18, Math.floor((width - 56) / 14))
-  const visualLines = Math.max(
-    1,
-    prompt.split('\n').reduce((total, line) => total + Math.max(1, Math.ceil(Array.from(line).length / estimatedCharactersPerLine)), 0),
-  )
-  const height = Math.min(maxHeight, Math.round(Math.max(minHeight, 112 + visualLines * 27)))
-  return { width, height }
-}
-
 type Props = {
+  nodeId: string
   renderReferences: (onInsertMention: (url: string) => void, browseAllRequest: number) => React.ReactNode
   host: HTMLElement
   value: string
   placeholder: string
   editable: boolean
   mentionCandidates: PromptMentionReference[]
-  mentionSearch?: (query: string) => MentionSuggestionItem[]
+  mentionSearch?: (query: string, insideAssetSection?: boolean) => MentionSuggestionItem[]
   onMentionSelect?: (item: MentionSuggestionItem) => PromptMentionReference | null
   onChange: (next: string) => void
   onBlur: () => void
@@ -171,6 +111,7 @@ type Props = {
 }
 
 export function ExpandedNodePromptEditor({
+  nodeId,
   host,
   renderReferences,
   value,
@@ -268,7 +209,11 @@ export function ExpandedNodePromptEditor({
   const handleEditorReady = React.useCallback((editor: Editor): void => {
     setEditor(editor)
     window.requestAnimationFrame(() => {
-      if (!editor.isDestroyed) editor.commands.focus('end')
+      if (editor.isDestroyed) return
+      const folding = videoPromptHeadingHighlightPluginKey.getState(editor.state)
+      const foldedEnd = folding?.sections.some(section => section.end === editor.state.doc.content.size && folding.collapsed.has(section.from))
+      // Moving the caret into a folded closing section would expand it on open.
+      editor.commands.focus(foldedEnd ? 'start' : 'end')
     })
   }, [])
   const insertReference = React.useCallback((url: string): void => {
@@ -324,6 +269,7 @@ export function ExpandedNodePromptEditor({
       ref={dialogRef}
       className="absolute inset-0 z-[40] flex select-text items-center justify-center bg-oxlyc-ink/25"
       data-expanded-node-prompt="true"
+      data-expanded-prompt-node-id={nodeId}
       data-canvas-wheel-lock="true"
       data-canvas-pointer-lock="true"
       role="dialog"

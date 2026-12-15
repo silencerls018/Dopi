@@ -51,7 +51,9 @@ export function AutoGrowTextarea({ maxHeight = 160, className, value, onChange, 
       placeholder={placeholder}
       onChange={(event) => {
         onChange?.(event)
-        resize()
+        // Controlled text is measured in the layout effect after React commits
+        // the value. Only an uncontrolled input needs to measure here.
+        if (value == null) resize()
       }}
       style={{ maxHeight }}
       className={cn('workbench-autogrow', 'w-full resize-none overflow-y-auto border-0 bg-transparent font-inherit outline-none focus:shadow-none', className)}

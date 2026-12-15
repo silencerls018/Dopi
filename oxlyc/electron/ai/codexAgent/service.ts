@@ -4,14 +4,14 @@ import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { readJsonFile, writeJsonFileAtomic } from '../../jsonFile';
 import { getSettingsRoot } from '../../settings/settingsRoot';
-import { resolveCodexBin } from '../../catalog/codexCli';
-import { mutateCatalog } from '../../catalog/catalogStore';
+import { discoverCodexBin, resolveCodexBin } from '../../catalog/codexCli';
+import { mutateCatalog, prepareCatalogApiKey } from '../../catalog/catalogStore';
 import { CODEX_AGENT_FIXED_PORT, CODEX_AGENT_VENDOR_KEY, CODEX_AGENT_VENDOR_SEED } from '../../catalog/codexAgentVendor';
 import { checkCodexLogin } from '../../roles/codexLogin';
 import { syncGeneralApiRuntimeToMainProfile } from '../hermes/roleProfileSync';
 import { startQoderAgentServer, newQoderAgentToken, isQoderAgentToken, type QoderAgentServerHandle, type QoderAgentServerOptions } from '../qoderAgent/chatServer';
 import type { QoderAgentEntry } from '../qoderAgent/workerLaunch';
-import { codexImageInputs, listCodexModels, runCodexText, type CodexModelOption } from './workerLaunch';
+import { codexImageInputs, readCodexModelCatalog, runCodexText, type CodexModelOption } from './workerLaunch';
 import { NativeAccountProbe } from '../nativeAccountProbe';
 import { nativeAccountNetworkKey } from '../nativeAccountNetwork';
 import { ensureNativeCli } from '../nativeCliInstall';
@@ -22,11 +22,12 @@ export type CodexAgentStatus = {
 };
 
 type Settings = { enabled: boolean; token: string; model: string; reasoningEffort: string };
-type Options = QoderAgentServerOptions & { checkLogin?: typeof checkCodexLogin; listModels?: typeof listCodexModels; resyncProfiles?: () => void };
+type Options = QoderAgentServerOptions & { checkLogin?: typeof checkCodexLogin; listModels?: (bin: string) => Promise<CodexModelOption[]>; resyncProfiles?: () => void };
 let handle: QoderAgentServerHandle | undefined;
 let mutation: Promise<unknown> = Promise.resolve();
-let cache: { bin: string; at: number; models: CodexModelOption[] } | undefined;
-let pending: { bin: string; promise: Promise<CodexModelOption[]> } | undefined;
+type Catalog = Awaited<ReturnType<typeof readCodexModelCatalog>>;
+let cache: { bin: string; at: number } & Catalog | undefined;
+let pending: { bin: string; promise: Promise<Catalog> } | undefined;
 const loginProbe = new NativeAccountProbe<Awaited<ReturnType<typeof checkCodexLogin>>>(value => value.ok);
 const settingsPath = () => path.join(getSettingsRoot(), 'codex-agent.json');
 
@@ -40,8 +41,7 @@ export function readCodexAgentSettings(): Settings {
   try { return normalizeCodexSettings(readJsonFile(settingsPath())); } catch { return normalizeCodexSettings(null); }
 }
 function writeSettings(settings: Settings) { writeJsonFileAtomic(settingsPath(), settings); }
-export function resolveCodexAgentEntry(): QoderAgentEntry | null {
-  let bin = resolveCodexBin();
+export function resolveCodexAgentEntry(bin = resolveCodexBin()): QoderAgentEntry | null {
   if (!path.isAbsolute(bin)) {
     const found = (process.env.PATH || '').split(path.delimiter).map(dir => path.join(dir, bin)).find(file => existsSync(file));
     if (!found) return null;
@@ -52,41 +52,53 @@ export function resolveCodexAgentEntry(): QoderAgentEntry | null {
 function serialize<T>(action: () => Promise<T>): Promise<T> {
   const result = mutation.then(action, action); mutation = result.catch(() => undefined); return result;
 }
-export const prepareCodexCli = () => ensureNativeCli('codex', resolveCodexAgentEntry, process.env.CODEX_BIN || '');
+export async function discoverCodexAgentEntry(force = false, passive = false) {
+  return resolveCodexAgentEntry(await discoverCodexBin(force, passive));
+}
+export async function prepareCodexCli() {
+  await discoverCodexAgentEntry();
+  return ensureNativeCli('codex', resolveCodexAgentEntry, process.env.CODEX_BIN || '');
+}
 const modelCacheKey = (bin: string | undefined) => JSON.stringify([bin, nativeAccountNetworkKey('codex')]);
-async function models(entry: QoderAgentEntry, force: boolean, list = listCodexModels) {
-  if (pending?.bin === modelCacheKey(entry.hostExe)) return pending.promise;
-  if (!force && cache?.bin === modelCacheKey(entry.hostExe) && Date.now() - cache.at < 60_000) return cache.models;
-  const key = modelCacheKey(entry.hostExe);
-  const promise = list(entry.hostExe).then(value => { cache = { bin: key, at: Date.now(), models: value }; return value; });
+async function models(bin: string, force: boolean, list?: Options['listModels']) {
+  const key = modelCacheKey(bin);
+  if (pending?.bin === key) return pending.promise;
+  if (!force && cache?.bin === key && Date.now() - cache.at < 60_000) return cache;
+  const read = list ? list(bin).then(models => ({ models, warning: '' })) : readCodexModelCatalog(bin);
+  const promise = read.then(value => {
+    if (pending?.promise === promise) cache = { bin: key, at: Date.now(), ...value };
+    return value;
+  });
   pending = { bin: key, promise };
   try { return await promise; } finally { if (pending?.promise === promise) pending = undefined; }
 }
 /** Fast login state is independent from the model-list request. */
-export async function getCodexAgentStatus(options: Options = {}, force = false, snapshot = false): Promise<CodexAgentStatus> {
-  const entry = (options.resolveEntry || resolveCodexAgentEntry)();
+export async function getCodexAgentStatus(options: Options = {}, force = false, snapshot = false, rescan = force): Promise<CodexAgentStatus> {
+  const entry = options.resolveEntry ? options.resolveEntry() : await discoverCodexAgentEntry(rescan);
   const settings = readCodexAgentSettings();
   const check = options.checkLogin || checkCodexLogin;
-  const login = entry ? await loginProbe.read(modelCacheKey(entry.hostExe), check, check, force, snapshot) : null;
-  const available = login?.ok && cache && cache.bin === modelCacheKey(entry?.hostExe) ? cache.models : [];
+  const login = entry ? await loginProbe.read(modelCacheKey(entry.hostExe), check, () => check(entry.hostExe), force, snapshot) : null;
+  const catalog = login?.ok && cache?.bin === modelCacheKey(entry?.hostExe) ? cache : undefined;
+  const available = catalog?.models || [];
   return { installed: !!entry, loggedIn: login?.ok === true,
     checkState: !entry ? 'unavailable' : login?.ok ? 'ready' : 'needs-login',
-    message: login?.error || '',
+    message: login?.error || catalog?.warning || '',
     enabled: isNativeTextBridgeEnabled() && settings.enabled, running: isNativeTextBridgeEnabled() && !!handle, baseUrl: isNativeTextBridgeEnabled() ? handle?.baseUrl || '' : '', executablePath: '', resolvedPath: entry?.hostExe || '',
     model: settings.model, reasoningEffort: settings.reasoningEffort, models: available.map(model => model.id), modelOptions: available };
 }
 export async function refreshCodexAgentModels(force = false, options: Options = {}) {
-  const status = await getCodexAgentStatus(options);
+  const status = await getCodexAgentStatus(options, false, false, force);
   if (!status.loggedIn) return { ok: false as const, error: status.message, status };
   try {
-    const entry = (options.resolveEntry || resolveCodexAgentEntry)()!;
-    const available = await models(entry, force, options.listModels);
-    return { ok: true as const, status: { ...status, models: available.map(model => model.id), modelOptions: available } };
+    const { models: available, warning } = await models(status.resolvedPath, force, options.listModels);
+    return { ok: true as const, status: { ...status, message: warning, models: available.map(model => model.id), modelOptions: available } };
   } catch (error) { return { ok: false as const, error: error instanceof Error ? error.message : String(error), status }; }
 }
-function applyCatalog(enabled: boolean, opened?: QoderAgentServerHandle) {
+async function applyCatalog(enabled: boolean, opened?: QoderAgentServerHandle) {
+  const preparedKey = opened ? await prepareCatalogApiKey(CODEX_AGENT_VENDOR_KEY, { apiKey: opened.token, enabled: true }) : null;
+  if (enabled && !isNativeTextBridgeEnabled()) throw new Error(nativeTextCompatibilityMessage());
   mutateCatalog(tx => {
-    if (opened) tx.upsertApiKey(CODEX_AGENT_VENDOR_KEY, { apiKey: opened.token, enabled: true });
+    if (preparedKey) tx.upsertApiKey(preparedKey);
     tx.upsertVendor({ key: CODEX_AGENT_VENDOR_KEY, name: CODEX_AGENT_VENDOR_SEED.name, enabled,
       authType: 'bearer', authHeader: null, providerKind: 'openai-compatible', baseUrlHint: opened?.baseUrl || CODEX_AGENT_VENDOR_SEED.baseUrl });
     tx.upsertModel({ vendorKey: CODEX_AGENT_VENDOR_KEY, modelKey: CODEX_AGENT_VENDOR_KEY, labelZh: 'Codex 文本（ChatGPT 登录额度）', kind: 'text', enabled });
@@ -95,7 +107,7 @@ function applyCatalog(enabled: boolean, opened?: QoderAgentServerHandle) {
 async function start(options: Options = {}) {
   if (!isNativeTextBridgeEnabled()) return { ok: false as const, error: nativeTextCompatibilityMessage() };
   if (handle) return { ok: true as const };
-  if (!(options.resolveEntry || resolveCodexAgentEntry)()) return { ok: false as const, error: '未检测到 Codex CLI，请先通过官方渠道安装并登录，再开启兼容接入。' };
+  if (!(options.resolveEntry ? options.resolveEntry() : await discoverCodexAgentEntry())) return { ok: false as const, error: '未检测到 Codex CLI，请先通过官方渠道安装并登录，再开启兼容接入。' };
   const result = await refreshCodexAgentModels(false, options);
   if (!result.ok) return { ok: false as const, error: result.error };
   const settings = readCodexAgentSettings();
@@ -120,11 +132,11 @@ async function start(options: Options = {}) {
   if (!isNativeTextBridgeEnabled()) { if (opened.ok) await opened.handle.close(); return { ok: false as const, error: nativeTextCompatibilityMessage() }; }
   if (!opened.ok) return opened;
   try {
-    applyCatalog(true, opened.handle); writeSettings({ ...settings, token, enabled: true }); handle = opened.handle;
+    await applyCatalog(true, opened.handle); writeSettings({ ...settings, token, enabled: true }); handle = opened.handle;
     (options.resyncProfiles || syncGeneralApiRuntimeToMainProfile)();
     return { ok: true as const };
   } catch (error) {
-    handle = undefined; await opened.handle.close(); applyCatalog(false);
+    handle = undefined; await opened.handle.close(); if (isNativeTextBridgeEnabled()) await applyCatalog(false);
     return { ok: false as const, error: error instanceof Error ? error.message : String(error) };
   }
 }
@@ -132,13 +144,13 @@ export function setCodexAgentEnabled(enabled: boolean, options: Options = {}) {
   return serialize(async () => {
     if (!isNativeTextBridgeEnabled()) return { ok: false as const, error: nativeTextCompatibilityMessage() };
     if (!enabled) {
-      const opened = handle; handle = undefined; writeSettings({ ...readCodexAgentSettings(), enabled: false }); applyCatalog(false);
+      const opened = handle; handle = undefined; writeSettings({ ...readCodexAgentSettings(), enabled: false }); await applyCatalog(false);
       if (opened) await opened.close();
       (options.resyncProfiles || syncGeneralApiRuntimeToMainProfile)();
       return { ok: true as const, status: await getCodexAgentStatus(options, false, true) };
     }
     const result = await start(options);
-    if (!result.ok && isNativeTextBridgeEnabled()) { writeSettings({ ...readCodexAgentSettings(), enabled: false }); applyCatalog(false); }
+    if (!result.ok && isNativeTextBridgeEnabled()) { writeSettings({ ...readCodexAgentSettings(), enabled: false }); await applyCatalog(false); }
     return { ...result, status: await getCodexAgentStatus(options, false, true) };
   });
 }
@@ -165,7 +177,7 @@ export function configureCodexAgent(input: { model?: string; reasoningEffort?: s
 export async function startCodexAgentBackendAtBoot() {
   return serialize(async () => {
     if (!isNativeTextBridgeEnabled() || !readCodexAgentSettings().enabled) return;
-    const result = await start(); if (!result.ok) { if (isNativeTextBridgeEnabled()) applyCatalog(false); return result.error; }
+    const result = await start(); if (!result.ok) { if (isNativeTextBridgeEnabled()) await applyCatalog(false); return result.error; }
   });
 }
 export function stopCodexAgentBackendOnQuit() {

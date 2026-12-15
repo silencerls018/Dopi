@@ -240,6 +240,24 @@ describe("runtime workspace project APIs", () => {
     expect(readProject("delete-legacy-id")).toBeNull();
   });
 
+  it("creates named projects under a missing default parent and preserves both copies when defaults change", () => {
+    const parentPath = path.join(mockedDocumentsRoot, "项目", "默认位置");
+    process.env.OXLYC_PROJECTS_DIR = parentPath;
+    const first = createProject({ parentPath, name: "同名", payload: { scenes: [] } });
+    const second = createProject({ parentPath, name: "同名", payload: { scenes: [] } });
+    expect(second.name).toBe("同名(1)");
+    const other = makeTempDir();
+    const external = createProject({ parentPath: other, name: "临时" });
+    expect(listProjects().find(item => item.id === external.id)).toMatchObject({ source: "folder", rootPath: path.join(other, "临时") });
+    process.env.OXLYC_PROJECTS_DIR = other;
+    for (const project of [first, second]) {
+      const dir = path.join(parentPath, project.name);
+      expect(listProjects().find(item => item.id === project.id)).toMatchObject({ source: "native", rootPath: dir });
+      expect(JSON.parse(fs.readFileSync(path.join(dir, ".oxlyc", "media-layout.json"), "utf8"))).toEqual({ version: 1 });
+      expect(readProject(project.id)?.id).toBe(project.id);
+    }
+  });
+
   it("createProject without a rootPath auto-creates a folder under the default projects root", () => {
     // 「新建项目」入口：不带 rootPath 时不再报错，而是在默认根下自动建项目文件夹，
     // 复用 workspace 的初始化/注册/资源落盘（这样用户不必每次选文件夹）。

@@ -29,7 +29,7 @@ describe("parseAspectRatioValue", () => {
 });
 
 // 回归（2026-06-27 用户报「尺寸显示成 440」）：像素尺寸串绝不能被当成比例。
-// AgentPlanCard 的「比例」chip 用这个判定——返回 null 就不显示比例 chip，不会把 448x1024 误标成「比例」。
+// 448x1024 等像素尺寸串应返回 null，避免误标成比例。
 describe("normalizeAspectRatioToWH — 像素串绝不当比例（440 误显回归）", () => {
   it("真比例（含 named bucket）→ 规范化 W:H", () => {
     expect(normalizeAspectRatioToWH("16:9")).toBe("16:9");

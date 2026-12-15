@@ -55,6 +55,8 @@
 .oxlyc-feedback__close:hover { color: var(--oxlyc-ink); background: var(--oxlyc-ink-05); border-color: var(--oxlyc-line); }
 .oxlyc-confirm { display: flex; flex-direction: column; gap: 18px; }
 .oxlyc-confirm__message { display: flex; align-items: flex-start; gap: 14px; }
+.oxlyc-confirm__items { max-height: min(38vh, 22rem); overflow: auto; margin: 0; padding-inline-start: 1.5rem; }
+.oxlyc-confirm__items li { padding-block: 0.2rem; overflow-wrap: anywhere; }
 .oxlyc-confirm__symbol {
   display: grid;
   place-items: center;

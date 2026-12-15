@@ -6,7 +6,7 @@ export class ProfileSyncError extends Error {
     const safeDetail = message
       .replace(/Bearer\s+\S+/gi, 'Bearer ***')
       .replace(/(api[_-]?key|token|secret|password)\s*[:=]\s*\S+/gi, '$1=***')
-      .replace(/[A-Za-z0-9_+\/-]{32,}/g, '***')
+      .replace(/[A-Za-z0-9_+/-]{32,}/g, '***')
       .slice(0, 180)
       .trim();
     const reason = message.startsWith('角色模型配置') ? '模型配置格式错误（不含密钥等隐私）'

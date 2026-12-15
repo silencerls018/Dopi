@@ -147,7 +147,7 @@ if ($mustBuild) {
         @{ Script = 'scripts\build-hermes-capabilities.mjs'; Args = @() },
         @{ Script = 'scripts\build-tailwind.mjs'; Args = @('--minify') },
         @{ Script = 'node_modules\vite\bin\vite.js'; Args = @('build', '--mode', 'production') },
-        @{ Script = 'node_modules\typescript\bin\tsc'; Args = @('-p', 'electron\tsconfig.json') }
+        @{ Script = 'scripts\build-electron.mjs'; Args = @() }
       )
       $buildExitCode = 0
       foreach ($step in $localBuildSteps) {
@@ -203,6 +203,8 @@ $env:OXLYC_HERMES_SOURCE_DIR = $hermesRuntime.sourceRoot
 $env:OXLYC_HERMES_PROFILE = 'oxlyc'
 $env:HERMES_PROFILE = 'oxlyc'
 $env:HERMES_HOME = Join-Path $root '.runtime\hermes-home'
+# Let Hermes publish and select plugin environments under each project's own home.
+Remove-Item Env:HERMES_INSTALL_STATE_DIR -ErrorAction SilentlyContinue
 
 # Preserve a Hermes process that belonged to an already-running oxlyc instance.
 $existingHermes = @(

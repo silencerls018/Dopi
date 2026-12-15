@@ -16,10 +16,8 @@
 //   ③ 生图页**没有 @ 引用**（整页 HTML 里一个 '@' 都没有）→ 档案不声明 mentionLabels，
 //      沿用通用英文 kind 口径，不假装上游认 @图N。
 
-import { claimFreshSixhomeCard, extractSixhomeCardPrompt } from "./sixhomeTaskIdentity";
+import { claimFreshSixhomeCard, decodeSixhomeHtmlEntities, extractSixhomeCardPrompt } from "./sixhomeTaskIdentity";
 import type { SixhomeClaimedCard } from "./sixhomeTaskIdentity";
-
-export const SIXHOME_IMAGE_VENDOR_KEY = "sixhome";
 
 /** 6home 图片档案 id（渲染层档案 + catalog 模型的 meta.archetypeId 共用这一份）。 */
 export const SIXHOME_IMAGE_ARCHETYPE_ID = "sixhome-image";
@@ -157,6 +155,15 @@ export function sixhomeImageModelByKey(modelKey: string | null | undefined): Six
 /** 线上默认档：创建页首次打开时选中（models 数组里 isDefault=1 的那个）。 */
 export const SIXHOME_IMAGE_DEFAULT_MODEL_KEY = "gpt-image-2.0";
 
+/** Each 6home catalog row selects one billable upstream model. A shared
+ * archetype's default in params.model must never replace that selected row. */
+export function sixhomeImageSubmissionModel(catalogKey: unknown, parameterKey: unknown): SixhomeImageModel {
+  const key = String(catalogKey ?? "").trim() || String(parameterKey ?? "").trim() || SIXHOME_IMAGE_DEFAULT_MODEL_KEY;
+  const model = SIXHOME_IMAGE_MODELS.find(candidate => candidate.modelKey === key);
+  if (!model) throw new Error(`6home 未识别所选生图模型「${key}」，请重新选择模型后提交。`);
+  return model;
+}
+
 /** 参考图上限：线上创建页固定 4 个槽位（refGrid 渲染 4 个 .ci-ref-slot）。 */
 export const SIXHOME_IMAGE_REFERENCE_MAX = 4;
 
@@ -170,9 +177,6 @@ export const SIXHOME_IMAGE_REFERENCE_MAX = 4;
  * 那是为上传速度做的降质，我们不照抄——只在**超过 20MB 闸门**时才压，且贴着闸门保真。
  */
 export const SIXHOME_IMAGE_FILE_MAX_BYTES = 20 * 1024 * 1024;
-
-/** 线上接受的参考图扩展名（客户端白名单）。 */
-export const SIXHOME_IMAGE_FILE_EXTENSIONS = ["jpg", "jpeg", "png", "gif", "webp"] as const;
 
 /** 提交生图的表单体（纯函数，可单测）。 */
 export type SixhomeImageSubmitInput = {
@@ -252,6 +256,8 @@ export type SixhomeImageTaskCard = {
   /** 线上显示的模型名（如 GPT Image 2.5 Sunburst）。 */
   modelName: string;
   prompt: string;
+  /** The merchant's full-text title, when present. Visible card text can be abbreviated. */
+  fullPrompt?: string;
   /** 成品图 URL（一张卡可能有 1-4 张）。 */
   imageUrls: string[];
   /** 本次消耗的积分（线上卡片右下角「积分 40」）。 */
@@ -303,7 +309,9 @@ export function parseSixhomeImageTaskList(html: string): SixhomeImageTaskCard[] 
     const statusLabel = labels.find((label) => label in SIXHOME_IMAGE_STATUS_BY_LABEL) ?? "";
     const modelName = labels.find((label) => label !== idLabel && label !== statusLabel) ?? "";
     const imageUrls = [...block.matchAll(/<a class="ci-thumb" href="([^"]+)"/g)].map((m) => m[1]);
-    const prompt = extractSixhomeCardPrompt(block, "div", "cv-card-prompt");
+    const promptTag = /<div\b(?=[^>]*\bclass="[^"]*\bcv-card-prompt\b[^"]*")[^>]*>/i.exec(block)?.[0];
+    const fullPrompt = decodeSixhomeHtmlEntities(/\stitle="([^"]*)"/i.exec(promptTag ?? "")?.[1] ?? "").trim();
+    const prompt = fullPrompt || extractSixhomeCardPrompt(block, "div", "cv-card-prompt");
     const credits = Number.parseInt(/<div class="ci-credits">[^<]*?(\d+)/.exec(block)?.[1] ?? "", 10) || 0;
     const error = textOf(
       /<div class="[^"]*(?:ci-error|cv-error|error|fail)[^"]*"[^>]*>([\s\S]*?)<\/div>/i.exec(block)?.[1] ?? "",
@@ -314,6 +322,7 @@ export function parseSixhomeImageTaskList(html: string): SixhomeImageTaskCard[] 
       statusLabel,
       modelName,
       prompt,
+      ...(fullPrompt && { fullPrompt }),
       imageUrls,
       credits,
       error,

@@ -28,6 +28,10 @@ Object.assign(window, { surfaceAudit: audit })
 window.oxlycDesktop = {
   assets: { list: async () => ({ items: [], cursor: null }), onUpdated: () => () => {} },
   projects: { list: () => [], listAsync: async () => [] },
+  workspace: {
+    openArchive: async () => { audit.writes++; return null },
+    exportArchive: async () => { audit.writes++; return null },
+  },
   promptLibrary: { userList: async () => ({ ok: true, prompts: titles.map((title, index) => ({ id: String(index), title, prompt: '清晨的竹林，微风吹过枝叶，平视镜头缓慢推进。', promptType: index % 2 ? 'video' : 'image', mediaUrl: index === 3 ? '' : cover(index), mediaType: 'image', origin: 'user' })) }) },
   previewCache: { lookup: async (requests: { url: string }[]) => requests.map((_, index) => ({ url: cover(index) })) },
 } as unknown as DesktopBridge
@@ -35,7 +39,15 @@ useProjectCanvasStore.setState({ projectId: 'fixture', activeCanvasId: 'one', ca
 useGenerationCanvasStore.setState({ nodes: titles.map((title, index) => ({ id: `node-${index}`, title, kind: 'image', result: { id: `result-${index}`, type: index % 2 ? 'video' : 'image', createdAt: 1_700_000_000_000 - index, url: `oxlyc-local://asset/fixture/${index}.png` } })) as GenerationCanvasNode[] })
 void i18n.changeLanguage('zh-CN')
 const projects = titles.map((name, index) => ({ id: `project-${index}`, name, source: index % 2 ? 'folder' as const : 'native' as const, createdAt: 1_700_000_000_000, updatedAt: Date.now() - index * 100000, ...(index % 2 ? { thumbnail: cover(index) } : {}) }))
-function Library() { return <ProjectLibraryPage embedded={view === 'compare'} projects={projects} onOpenProject={id => { audit.opened = id }} onNewProject={() => { audit.writes++ }} onDeleteProject={() => { audit.writes++ }} onOpenFolder={() => { audit.writes++ }} /> }
+function Library() {
+  return <ProjectLibraryPage
+    embedded={view === 'compare'} projects={projects} onOpenProject={id => { audit.opened = id }}
+    onNewProject={() => { audit.writes++ }} onDeleteProject={() => { audit.writes++ }}
+    onOpenFolder={() => { audit.writes++ }}
+    onOpenArchive={view === 'project' ? id => { audit.opened = id } : undefined}
+    beforeExport={view === 'project' ? async () => { audit.writes++ } : undefined}
+  />
+}
 function Panel({ title, children }: { title: string; children: React.ReactNode }) {
   return <section style={{ minWidth: 0, minHeight: 0, height: '100%', display: 'flex', flexDirection: 'column', borderRight: '1px solid var(--oxlyc-line)' }}><header className="studio-panel-header flex items-center">{title}</header>{children}</section>
 }

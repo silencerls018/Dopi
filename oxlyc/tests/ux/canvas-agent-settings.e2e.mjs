@@ -11,7 +11,7 @@ await withProductionFixture('tests/ux/settings-performance.fixture.tsx', 'canvas
   }
   await page.goto(`${base}/?ai=1&theme=dark`)
   await state('workbuddy', 'installed')
-  assert.equal(await page.locator('[data-account-group="text"] [role="tab"]').count(), 9)
+  assert.equal(await page.locator('[data-account-group="text"] [role="tab"]').count(), 10)
   assert.deepEqual(await page.evaluate(() => window.canvasAgentFixture.calls), [{ action: 'status', agent: 'workbuddy', verify: false }])
   assert.equal(await page.getByText('Hermes 默认文本 API', { exact: true }).count(), 0)
   assert.deepEqual(await page.evaluate(() => window.settingsFixture.asyncCalls.filter(name => name === 'textApis')), [])
@@ -27,7 +27,7 @@ await withProductionFixture('tests/ux/settings-performance.fixture.tsx', 'canvas
   await state('workbuddy', 'ready')
   const callsAfterScan = await page.evaluate(() => window.canvasAgentFixture.calls)
   assert.equal(callsAfterScan.filter(call => call.verify === true).length, 1)
-  assert.equal(new Set(callsAfterScan.filter(call => call.verify === false).map(call => call.agent)).size, 9)
+  assert.equal(new Set(callsAfterScan.filter(call => call.verify === false).map(call => call.agent)).size, 10)
 
   await pick('Codex')
   await state('codex', 'notInstalled')
@@ -156,22 +156,56 @@ await withProductionFixture('tests/ux/settings-performance.fixture.tsx', 'canvas
   await page.screenshot({ path: path.join(output, 'canvas-local-agents-narrow.png'), animations: 'disabled' })
   // Every fresh profile gets a usable action on the same panel, including desktop installers.
   await page.evaluate(() => { window.canvasAgentFixture.installed.clear(); window.canvasAgentFixture.signedIn.clear() })
-  for (const [agent, name] of [['codex','Codex'], ['workbuddy','WorkBuddy'], ['qoder','Qoder'], ['gemini','Gemini'], ['trae','TRAE'], ['minimax','MiniMax Code'], ['doubao','豆包'], ['doubaocli','豆包官方 CLI'], ['traedesktop','TRAE CN']]) {
+  const desktopUrls = {
+    doubao: 'https://www.doubao.com/download',
+    traedesktop: 'https://lf-cdn.trae.com.cn/obj/trae-com-cn/pkg/app/releases/stable/2.3.102387/win32/TRAE_CN-Setup-x64.exe',
+  }
+  for (const [agent, name] of [['codex','Codex'], ['workbuddy','WorkBuddy'], ['qoder','Qoder'], ['gemini','Gemini'], ['trae','TRAE'], ['minimax','MiniMax Code'], ['doubao','豆包'], ['doubaocli','豆包官方 CLI'], ['traedesktop','TRAE CN'], ['zcode', 'ZCode']]) {
     await pick(name)
     await state(agent, 'notInstalled')
-    if (agent === 'doubao' || agent === 'traedesktop') {
-      const url = agent === 'doubao' ? 'https://www.doubao.com/download' : 'https://lf-cdn.trae.com.cn/obj/trae-com-cn/pkg/app/releases/stable/2.3.102387/win32/TRAE_CN-Setup-x64.exe'
-      assert.equal(await panel(agent).getByRole('link', { name: '官网下载' }).getAttribute('href'), url)
+    if (desktopUrls[agent]) {
+      assert.equal(await panel(agent).getByRole('link', { name: '官网下载' }).getAttribute('href'), desktopUrls[agent])
       await page.evaluate(id => window.canvasAgentFixture.installed.add(id), agent)
       await panel(agent).getByRole('button', { name: '刷新连接' }).click()
     } else {
-      await panel(agent).getByRole('button', { name: '安装', exact: true }).click()
-      for (const phase of ['等待下载', '下载中', '正在后台安装']) {
+      const install = panel(agent).getByRole('button', { name: '安装', exact: true })
+      if (agent === 'zcode') {
+        assert.equal(await panel(agent).getByRole('link').count(), 0)
+        await page.evaluate(() => { window.canvasAgentFixture.failNextInstall = true })
+        await install.click()
+        await panel(agent).getByRole('progressbar', { name: '等待下载' }).waitFor()
+        await advanceInstall()
+        await panel(agent).getByText('50%', { exact: true }).waitFor()
+        await advanceInstall()
+        await panel(agent).getByRole('alert').filter({ hasText: '下载超时' }).waitFor()
+        await panel(agent).getByRole('button', { name: '重试安装' }).click()
+      } else await install.click()
+      for (const phase of ['等待下载', '下载中', ...(agent === 'zcode' ? ['正在校验安装包'] : []), '正在后台安装']) {
         await panel(agent).getByRole('progressbar', { name: phase }).waitFor()
+        if (agent === 'zcode' && phase === '下载中') {
+          await pick('Codex')
+          await page.locator('[data-account-tab="zcode"] small').getByText('下载中').waitFor()
+          await pick(name)
+          await panel(agent).getByText('50%', { exact: true }).waitFor()
+          assert.equal(await panel(agent).getByRole('alert').count(), 0)
+          await panel(agent).screenshot({ path: path.join(output, 'zcode-install.png'), animations: 'disabled' })
+        }
         await advanceInstall()
       }
     }
-    await panel(agent).getByRole('button', { name: agent === 'doubao' ? '打开豆包并连接' : '登录', exact: true }).waitFor()
+    const signIn = panel(agent).getByRole('button', { name: agent === 'doubao' ? '打开豆包并连接' : agent === 'zcode' ? '打开 ZCode' : '登录', exact: true })
+    await signIn.waitFor()
+    if (agent === 'zcode') {
+      await state(agent, 'installed')
+      assert.equal(await panel(agent).getByRole('link').count(), 0)
+      assert.equal(await page.evaluate(() => window.canvasAgentFixture.calls.filter(row => row.agent === 'zcode' && row.action === 'install').length), 2)
+      await signIn.click()
+      await panel(agent).getByRole('button', { name: '验证连接', exact: true }).click()
+      await state(agent, 'ready')
+      await panel(agent).locator('.canvas-agent-details summary').click()
+      await panel(agent).getByText('C:/Fixtures/zcode/client.exe', { exact: true }).waitFor()
+      assert.ok(await panel(agent).evaluate(element => element.scrollWidth <= element.clientWidth + 1))
+    }
     if (agent === 'doubaocli') {
       await panel(agent).getByText(/团队订阅或企业订阅/).waitFor()
       assert.equal(await panel(agent).getByRole('link', { name: '官方安装说明' }).getAttribute('href'), 'https://www.doubao.com/work/docs/zh-cn/doubao-cli')
@@ -179,5 +213,14 @@ await withProductionFixture('tests/ux/settings-performance.fixture.tsx', 'canvas
       await state(agent, 'ready')
     }
   }
+  await page.evaluate(() => {
+    window.oxlycDesktop.platform = 'darwin'
+    window.canvasAgentFixture.installed.delete('zcode')
+  })
+  await pick('Codex')
+  await pick('ZCode')
+  await state('zcode', 'notInstalled')
+  assert.equal(await panel('zcode').getByRole('link', { name: '官网下载' }).getAttribute('href'), 'https://zcode.z.ai/cn')
+  assert.equal(await panel('zcode').getByRole('button', { name: '安装', exact: true }).count(), 0)
   console.log('PASS: canvas agent setup, local-only detection, explicit verification/login, missing/error/zero-model states, late responses, official links, manual proxy settings, ordinary Hermes APIs and default-off compatibility with lazy legacy UI, warnings and cross-window changes; no real account or generation requests')
 })

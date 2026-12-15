@@ -22,17 +22,33 @@ import { connectNodes } from '../model/graphOps'
 import { applyArchetypeModeSwitch, currentArchetypeMode } from './controls/archetypeMeta'
 import { archetypeForNode, resolveTargetModeForEdge, resolveModeForConnectedReferences } from '../agent/referenceEdgeCapability'
 import { resolveReferenceSlots } from '../runner/referenceSlots'
+import { promptMediaEdgeInputs } from '../../../../electron/shared/promptMediaEdges'
+import { isBlockingDiagram } from '../../../../electron/shared/blockingLineArt'
 import i18n from '../../../i18n'
 
 type CompleteConnectionResult = { added: boolean; usable: boolean }
 
 type CanvasState = ReturnType<typeof useGenerationCanvasStore.getState>
 
+function hasOrdinaryDiagramEdge(state:CanvasState,sourceId:string,targetId:string) {
+  return state.edges.some(e=>e.source===sourceId && e.target===targetId && (!e.mode || e.mode==='reference' || e.mode==='character_ref')) &&
+    state.nodes.some(n=>n.id===sourceId && n.kind==='image' && isBlockingDiagram(n.meta)) &&
+    state.nodes.some(n=>n.id===targetId && n.kind==='video')
+}
+
+function pinnedDiagramEdge(sourceId:string,target:CanvasState['nodes'][number],nodes:CanvasState['nodes'],edges:CanvasState['edges']) {
+  const edge = edges.find(e=>e.source===sourceId && e.target===target.id && (!e.mode || e.mode==='reference' || e.mode==='character_ref'))
+  if (!edge) return false
+  const inputs=promptMediaEdgeInputs(target,nodes,[edge])
+  return inputs.diagramEdgeIds.has(edge.id) && inputs.pinnedEdgeIds.has(edge.id)
+}
+
 function connectionFits(state: CanvasState, sourceId: string, targetId: string): boolean {
   if (sourceId === targetId) return false
   const source = state.nodes.find(node => node.id === sourceId)
   const target = state.nodes.find(node => node.id === targetId)
   if (!source || !target || !isManualConnectionPairSupported(source, target)) return false
+  if (hasOrdinaryDiagramEdge(state,sourceId,targetId)) return true
   const mode = selectConnectionEdgeMode(source, target, state.edges.filter(edge => edge.target === targetId))
   if (!validateReferenceEdge(source, target, mode).ok) return false
   if (isTextPromptEdge(source, target, mode)) return true
@@ -41,9 +57,12 @@ function connectionFits(state: CanvasState, sourceId: string, targetId: string):
   const nextTarget = archetype && nextMode ? { ...target, meta: applyArchetypeModeSwitch(target.meta || {}, archetype, nextMode) } : target
   const before = resolveReferenceSlots(nextTarget, state.nodes, state.edges)
   if (!before.length) return true
-  const after = resolveReferenceSlots(nextTarget, state.nodes, connectNodes(state.edges, sourceId, targetId, mode))
+  const edges = connectNodes(state.edges, sourceId, targetId, mode)
+  const after = resolveReferenceSlots(nextTarget, state.nodes, edges)
+  if (after.some(slot => slot.fills.length > slot.max)) return false
   const fills = after.flatMap(slot => slot.fills)
-  const landed = fills.some(fill => fill.origin.type === 'edge' && fill.origin.sourceNodeId === sourceId)
+  const landed = fills.some(fill => fill.origin.type === 'edge' && fill.origin.sourceNodeId === sourceId) ||
+    pinnedDiagramEdge(sourceId,nextTarget,state.nodes,edges)
   // New edges must not displace uploaded references, which occupy the same capacity.
   const preserved = before.flatMap(slot => slot.fills).every(fill => fills.some(next => JSON.stringify(next.origin) === JSON.stringify(fill.origin) && next.url === fill.url))
   return landed && preserved
@@ -67,6 +86,10 @@ function completeSingleNodeConnection(connectedNodeId: string, notify = true): C
   const pendingNodeId = before.pendingConnectionSourceId
   const sourceNodeId = before.pendingConnectionSourceSide === 'left' ? connectedNodeId : pendingNodeId
   const targetNodeId = before.pendingConnectionSourceSide === 'left' ? pendingNodeId : connectedNodeId
+  if (hasOrdinaryDiagramEdge(before,sourceNodeId,targetNodeId)) {
+    before.cancelConnection()
+    return {added:false,usable:true}
+  }
   if (!connectionFits(before, sourceNodeId, targetNodeId)) {
     before.cancelConnection()
     if (notify) {
@@ -102,7 +125,8 @@ function completeSingleNodeConnection(connectedNodeId: string, notify = true): C
     }
     if (target) {
       const slots = resolveReferenceSlots(target, nodes, edges)
-      const landed = slots.some((s) => s.fills.some((f) => f.origin.type === 'edge' && f.origin.sourceNodeId === sourceNodeId))
+      const landed = slots.some((s) => s.fills.some((f) => f.origin.type === 'edge' && f.origin.sourceNodeId === sourceNodeId)) ||
+        pinnedDiagramEdge(sourceNodeId,target,nodes,edges)
       const hasEdge = edges.some((e) => e.source === sourceNodeId && e.target === targetNodeId)
       // 无档案/非生成容器（文本、画板）没有模型参考槽，连接本身就是有效的结构或编辑交接；
       // 只有目标确实声明了槽、但新边没落进去时，才属于“槽已满”。

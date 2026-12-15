@@ -27,7 +27,44 @@ for (const name of ['app','app-modules','cdp','config','models','sessions','sess
   let text=fs.readFileSync(path.join(checkout,'src',`${name}.mjs`),'utf8');
   text=text.replace(/\r\n/g,'\n');
   manifest.files[`${name}.mjs`]=createHash('sha256').update(text).digest('hex');
-  if(name==='cdp') {
+  // Record the original digest above. Apply local maintenance fixes only to the pinned layout.
+  const adapt = (before, after) => {
+    if (text.split(before).length !== 2) throw new Error('Unexpected upstream layout in ' + name + ': ' + before);
+    text = text.replace(before, () => after);
+  };
+  if (name === 'app') {
+    adapt("    } catch {}",
+      "    } catch { return 'Default'; }");
+  }
+  if (name === 'list-services') {
+    adapt("  do {",
+      "  for (;;) {");
+    adapt("  } while (true);",
+      "  }");
+  }
+  if (name === 'storage') {
+    adapt("throw new Error(`cannot read Doubao profile metadata at ${localStatePath}: ${error.message}`);",
+      "throw new Error(`cannot read Doubao profile metadata at ${localStatePath}: ${error.message}`, { cause: error });");
+    adapt("  if (!title || title.length > 240 || /[\\u0001-\\u0008\\u000b\\u000c\\u000e-\\u001f]/u.test(title)) return null;",
+      "  if (!title || title.length > 240) return null;\n  for (const char of title) {\n    if (char.charCodeAt(0) < 32 && !'\\t\\n\\r'.includes(char)) return null;\n  }");
+    adapt("throw new Error(`cannot read Doubao session cache at ${directory}: ${error.message}`);",
+      "throw new Error(`cannot read Doubao session cache at ${directory}: ${error.message}`, { cause: error });");
+  }
+  if (name === 'turns') {
+    // Observers must not resume a request. Bound each stream read even during open-ended polling.
+    adapt('let snapshot = options.snapshot, lastError, resumed = false;',
+      'let snapshot = options.snapshot, lastError, resumed = options.observeOnly === true;');
+    adapt('            timeoutMs: Math.max(1, deadline - Date.now()), waitForReply: true,', [
+      '            // Bound this single stream read. Polling the same run continues if the read expires.',
+      '            timeoutMs: Number.isFinite(deadline) ? Math.max(1, deadline - Date.now()) : 120000,',
+      '            waitForReply: true,',
+    ].join('\n'));
+    adapt("the task was not cancelled. ' + lastError?.message);",
+      "the task was not cancelled. ' + lastError?.message, { cause: lastError });");
+  }
+  if (name === 'cdp') {
+    adapt('import { currentApp, resolveApp, isAppTarget, activeProfile }',
+      'import { currentApp, resolveApp, isAppTarget }');
     // The adapter owns transport only. Never install a skin or decorate the user's app.
     text=text.replace("import { startConnectionBadge } from './connection-badge.mjs';\n",'')
       .replace("import { applyDesktopSkin } from './skin/index.mjs';\n",'');
@@ -41,21 +78,28 @@ for (const name of ['app','app-modules','cdp','config','models','sessions','sess
     // while retaining renderer authentication/stream handling. Work mode may
     // execute native tools even when the prompt asks for a JSON proposal only.
     const replacements = [
+      ["    .replace('%ARGS%', JSON.stringify(args));", "    .replace('%ARGS%', () => JSON.stringify(args));"],
+      ['    requestBody = args.resumeRequest || body;', [
+        '    if (args.mediaAbility) {',
+        '      body.chat_ability = args.mediaAbility;',
+        '      body.option.action_bar_skill_id = args.mediaAbility.ability_type;',
+        '      body.ext.action_bar_skill_id = String(args.mediaAbility.ability_type);',
+        "      body.ext.answer_with_suggest = '0';",
+        '    }',
+        '    requestBody = args.resumeRequest || body;',
+      ].join('\n')],
       ["    agent_mode: '1',", "    agent_mode: options.mode === 'chat' ? '2' : '1',"],
       ['        agent_mode: 1,', "        agent_mode: args.mode === 'chat' ? 2 : 1,"],
       ["reasoning_effort: args.reasoningEffort || '5', mode_id: '3',", "reasoning_effort: args.reasoningEffort || '5', mode_id: args.mode === 'chat' ? '1' : '3',"],
       ["mode_id: '3', agent_mode: '1', conversation_mode:", "mode_id: args.mode === 'chat' ? '1' : '3', agent_mode: args.mode === 'chat' ? '2' : '1', conversation_mode:"],
       ['taskContext, attachmentBlocks, goalId }) {', "taskContext, attachmentBlocks, goalId, mode = 'work' }) {"],
-      ['    receiptBinding, resumeRequest, runId,', '    receiptBinding, resumeRequest, runId, mode,'],
+      ['    receiptBinding, resumeRequest, runId,', "    receiptBinding, resumeRequest, runId, mode,\n    mediaAbility: mode === 'chat' && !resumeRequest && taskContext?.runtime === 'cloud' ? taskContext.mediaAbility : undefined,"],
       ['{ taskContext, goalId, existingConversation:', '{ taskContext, goalId, mode, existingConversation:'],
       ['debug, withExt, onReceipt, resumeRequest,', 'debug, withExt, onReceipt, onDispatch, resumeRequest,'],
       ['  try { result = await evaluateWithWatchdog(client, expression, Math.max(10_000, timeoutMs || 120_000) + 30_000); }',
         '  try {\n    // The canvas host records an uncertain submission before handing the fetch\n    // expression to CDP. A lost ACK must never make a dispatched turn retryable.\n    // Existing callers omit this hook and retain their original behavior.\n    onDispatch?.({ conversationId: conversationId || undefined, localMessageId });\n    result = await evaluateWithWatchdog(client, expression, Math.max(10_000, timeoutMs || 120_000) + 30_000);\n  }'],
     ];
-    for (const [before, after] of replacements) {
-      if (text.split(before).length !== 2) throw new Error('Unknown upstream chat-mode layout: ' + before);
-      text = text.replace(before, after);
-    }
+    for (const [before, after] of replacements) adapt(before, after);
   }
   fs.writeFileSync(path.join(root,'upstream',`${name}.mjs`),text);
 }

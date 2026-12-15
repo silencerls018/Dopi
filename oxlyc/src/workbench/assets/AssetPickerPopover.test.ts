@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { resolveAssetPickerPlacement } from './AssetPickerPopover'
+import { resolveAssetPickerPlacement } from './assetPickerPlacement'
 
 describe('adaptive asset picker placement', () => {
   it('opens beside the clicked add button in a vertical rail, not after its references', () => {

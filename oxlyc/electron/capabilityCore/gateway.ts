@@ -10,6 +10,8 @@
 import { readProject, saveProject } from '../projects/repository'
 import { mintSpendGrant } from '../spendGrant'
 import { normalizeSnapshot, type CanvasSnapshot } from './canvasGraph'
+import { uniqueNodeCanvas } from '../shared/canvasNodeLocation'
+import { compactCardCanvasNode, type CanvasCardScope } from '../shared/drama/canvasCardImage'
 import { isRendererAvailable, requestRenderer } from './rendererBridge'
 import { inspectGenerationDelivery, mergeGenerationDelivery, type CanvasGenerationDelivery, type CanvasGenerationReceipt } from '../shared/canvasGenerationDelivery'
 
@@ -23,6 +25,14 @@ export type SpendConfirmInfo = {
   vendor: string
   modelKey: string
   prompt: string
+  shotBlocking?: {
+    mode: 'initial' | 'edit'
+    videoTitle: string
+    modelLabel: string
+    sourceTitle?: string
+    sourceImageId?: string
+    scenePlan?: import('../shared/shotBlockingChatPlan').ShotBlockingPlanRow[]
+  }
 }
 
 /** 方案门（Phase B）：外部 agent 要往画布落一套节点方案时，弹应用内卡让用户一眼看懂 AI 要建什么。 */
@@ -35,8 +45,10 @@ export type PlanConfirmInfo = {
 }
 
 export interface ProjectGateway {
+  locateNode?(nodeId: string): Promise<string>
+  readOtherReferenceCanvases?(targetCanvasId: string): Promise<NonNullable<CanvasCardScope['otherCanvases']>>
   /** 读当前画布文档快照（A 模式读运行中 store，B 模式读盘）。 */
-  readDoc(targetCanvasId?: string): Promise<CanvasSnapshot>
+  readDoc(targetCanvasId?: string, options?: { forLayout?: boolean }): Promise<CanvasSnapshot>
   /** 写回画布快照（A 模式应用进 store→实时刷新，B 模式落盘）。 */
   apply(snapshot: CanvasSnapshot, expected?: CanvasSnapshot, targetCanvasId?: string): Promise<void>
   /** Atomic, target-scoped result delivery. It must never replace a stale whole-canvas snapshot. */
@@ -52,32 +64,45 @@ export interface ProjectGateway {
   confirmPlan(info: PlanConfirmInfo): Promise<boolean>
 }
 
-function selectedDiskCanvas(payload: Record<string, unknown>): Record<string, unknown> | undefined {
-  const canvases = Array.isArray(payload.generationCanvases)
-    ? payload.generationCanvases.filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object')) : []
+function diskCanvases(payload: unknown) {
+  const canvases = payload && typeof payload === 'object' && 'generationCanvases' in payload ? payload.generationCanvases : undefined
+  return Array.isArray(canvases) ? canvases.filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object')) : []
+}
+
+function selectedDiskCanvas(payload: Record<string, unknown>, targetCanvasId?: string): Record<string, unknown> | undefined {
+  const canvases = diskCanvases(payload)
+  if (targetCanvasId) {
+    const target = canvases.find(item => item.id === targetCanvasId)
+    if (!target && (canvases.length || targetCanvasId !== 'legacy')) throw new Error('指定的目标画布不在本项目中：' + targetCanvasId)
+    return target
+  }
   return canvases.find(item => item.id === payload.activeGenerationCanvasId) ?? canvases[0]
 }
 
-function readDiskSnapshot(projectId: string): CanvasSnapshot {
+function readDiskSnapshot(projectId: string, targetCanvasId?: string): CanvasSnapshot {
   const record = readProject(projectId)
   if (!record) throw new Error(`项目不存在: ${projectId}`)
   const payload = record.payload && typeof record.payload === 'object' ? (record.payload as Record<string, unknown>) : {}
-  const canvas = selectedDiskCanvas(payload)
-  return { ...normalizeSnapshot(canvas?.snapshot ?? payload.generationCanvas), capabilityCanvasId: String(canvas?.id ?? 'legacy') }
+  const canvas = selectedDiskCanvas(payload, targetCanvasId)
+  return { ...normalizeSnapshot(canvas?.snapshot ?? payload.generationCanvas), capabilityCanvasId: String(canvas?.id ?? 'legacy'),
+    ...(typeof canvas?.name === 'string' && { capabilitySceneName: canvas.name }) }
 }
 
-function writeDiskSnapshot(projectId: string, snapshot: CanvasSnapshot): void {
+function writeDiskSnapshot(projectId: string, snapshot: CanvasSnapshot, targetCanvasId?: string): void {
   const record = readProject(projectId)
   if (!record) throw new Error(`项目不存在: ${projectId}`)
   const payload = record.payload && typeof record.payload === 'object' ? { ...(record.payload as Record<string, unknown>) } : {}
-  const selected = selectedDiskCanvas(payload)
+  const selected = selectedDiskCanvas(payload, targetCanvasId)
+  const active = selectedDiskCanvas(payload)
+  const prior = selected?.snapshot ?? payload.generationCanvas
+  const updated = { ...(prior && typeof prior === 'object' ? prior : {}), ...snapshot }
   if (selected && Array.isArray(payload.generationCanvases)) {
     payload.generationCanvases = payload.generationCanvases.map(item => item === selected
-      ? { ...selected, snapshot, updatedAt: Date.now() } : item)
-    payload.activeGenerationCanvasId = selected.id
+      ? { ...selected, snapshot: updated, updatedAt: Date.now() } : item)
+    if (selected === active) payload.activeGenerationCanvasId = selected.id
   }
   // Keep the legacy mirror consistent with the scene snapshot the UI restores.
-  payload.generationCanvas = snapshot
+  if (selected === active) payload.generationCanvas = updated
   saveProject(projectId, { ...record, payload })
 }
 
@@ -90,26 +115,41 @@ function writeDiskSnapshot(projectId: string, snapshot: CanvasSnapshot): void {
  */
 export function createDiskGateway(projectId: string): ProjectGateway {
   return {
-    async readDoc() {
-      return readDiskSnapshot(projectId)
+    async readOtherReferenceCanvases(targetCanvasId) {
+      const project = readProject(projectId)
+      if (!project) throw new Error('项目不存在：' + projectId)
+      return diskCanvases(project.payload).filter(canvas => typeof canvas.id === 'string' && canvas.id !== targetCanvasId)
+        .map(canvas => ({ id: String(canvas.id), nodes: normalizeSnapshot(canvas.snapshot).nodes.map(compactCardCanvasNode) }))
     },
-    async apply(snapshot, expected) {
-      if (expected && JSON.stringify(readDiskSnapshot(projectId)) !== JSON.stringify(expected)) throw new Error('画布已变化，保留组装结果，请重试交付')
-      writeDiskSnapshot(projectId, snapshot)
+    async locateNode(nodeId) {
+      const record = readProject(projectId)
+      if (!record) throw new Error('项目不存在：' + projectId)
+      const payload = record.payload as Record<string, unknown> || {}
+      const canvases = diskCanvases(payload)
+      return uniqueNodeCanvas(nodeId, (canvases.length ? canvases : [{ id: 'legacy', snapshot: payload.generationCanvas }]).map(canvas =>
+        ({ id: String(canvas.id), name: String(canvas.name ?? ''), nodes: normalizeSnapshot(canvas.snapshot).nodes })))
     },
-    async deliverGeneration(delivery) {
+    async readDoc(targetCanvasId) {
+      return readDiskSnapshot(projectId, targetCanvasId)
+    },
+    async apply(snapshot, expected, targetCanvasId) {
+      if (expected && JSON.stringify(readDiskSnapshot(projectId, targetCanvasId)) !== JSON.stringify(expected)) throw new Error('画布已变化，保留组装结果，请重试交付')
+      writeDiskSnapshot(projectId, snapshot, targetCanvasId)
+    },
+    async deliverGeneration(delivery, targetCanvasId) {
       if (delivery.projectId !== projectId) throw new Error('生成结果不属于当前项目')
-      const current = readDiskSnapshot(projectId)
+      const current = readDiskSnapshot(projectId, targetCanvasId)
       const existing = inspectGenerationDelivery(current, delivery)
       if (existing) return existing
-      writeDiskSnapshot(projectId, mergeGenerationDelivery(current, delivery))
+      writeDiskSnapshot(projectId, mergeGenerationDelivery(current, delivery), targetCanvasId)
       return { nodeIds: [delivery.nodeId], resultIds: delivery.results.map(result => result.id) }
     },
-    async markGenerationPending(delivery, message) {
-      const current = readDiskSnapshot(projectId)
+    async markGenerationPending(delivery, message, targetCanvasId) {
+      if (delivery.projectId !== projectId) throw new Error('生成结果不属于当前项目')
+      const current = readDiskSnapshot(projectId, targetCanvasId)
       if (inspectGenerationDelivery(current, delivery)) return
       writeDiskSnapshot(projectId, { ...current, nodes: current.nodes.map(node => node.id === delivery.nodeId
-        ? { ...node, status: 'recoverable', error: message, progress: undefined } : node) })
+        ? { ...node, status: 'recoverable', error: message, progress: undefined } : node) }, targetCanvasId)
     },
     async confirmSpend(info) {
       return process.env.OXLYC_LOOP_SPEND_OK === '1' ? mintSpendGrant({ nodeIds: [info.nodeId] }) : null
@@ -137,20 +177,22 @@ const RENDERER_SPEND_TIMEOUT_MS = 65_000
  * app 关着时（headless）读/写盘 + 付费只认 env 逃生口（与磁盘网关一致），
  * 方案门依旧放行（免费可撤操作无人值守不阻断）。
  */
-export function createHermesGateway(projectId: string, projectOpen = true): ProjectGateway {
+export function createHermesGateway(projectId: string, projectOpen: () => boolean = () => true): ProjectGateway {
   const renderer = createRendererGateway(projectId)
   const disk = createDiskGateway(projectId)
   const available = () => isRendererAvailable()
-  const canvas = available() && projectOpen ? renderer : disk
+  const canvas = () => available() && projectOpen() ? renderer : disk
   return {
-    readDoc: canvas.readDoc,
-    apply: canvas.apply,
-    deliverGeneration: canvas.deliverGeneration,
-    markGenerationPending: canvas.markGenerationPending,
+    readDoc: (id, options) => options ? canvas().readDoc(id, options) : canvas().readDoc(id),
+    readOtherReferenceCanvases: id => canvas().readOtherReferenceCanvases!(id),
+    locateNode: id => canvas().locateNode!(id),
+    apply: (snapshot, expected, id) => canvas().apply(snapshot, expected, id),
+    deliverGeneration: (delivery, id) => canvas().deliverGeneration!(delivery, id),
+    markGenerationPending: (delivery, message, id) => canvas().markGenerationPending!(delivery, message, id),
     // 免费可撤：不弹方案卡，自动放行（与磁盘网关同口径）。
     confirmPlan: () => Promise.resolve(true),
     // 付费必须确认：渲染层弹实时卡，真人点了才铸令牌；无 UI 时拒发（不死等、不静默花钱）。
-    confirmSpend: available() ? renderer.confirmSpend : disk.confirmSpend,
+    confirmSpend: info => (available() ? renderer : disk).confirmSpend(info),
   }
 }
 
@@ -165,6 +207,8 @@ export function createHybridGateway(projectId: string): ProjectGateway {
   const renderer = createRendererGateway(projectId)
   return {
     readDoc: disk.readDoc,
+    readOtherReferenceCanvases: disk.readOtherReferenceCanvases,
+    locateNode: disk.locateNode,
     apply: disk.apply,
     deliverGeneration: disk.deliverGeneration,
     markGenerationPending: disk.markGenerationPending,
@@ -176,11 +220,23 @@ export function createHybridGateway(projectId: string): ProjectGateway {
 /** 渲染层网关（A 模式）。读/写转发进运行中 store；付费确认弹实时卡，真人点了才在主进程铸令牌。 */
 export function createRendererGateway(projectId: string): ProjectGateway {
   return {
-    async readDoc(targetCanvasId) {
-      return normalizeSnapshot(await requestRenderer('canvas.read-doc', { projectId, targetCanvasId }, RENDERER_APPLY_TIMEOUT_MS))
+    async readOtherReferenceCanvases(targetCanvasId) {
+      return await requestRenderer('canvas.reference-canvases', { projectId, targetCanvasId }, RENDERER_APPLY_TIMEOUT_MS) as NonNullable<CanvasCardScope['otherCanvases']>
+    },
+    async locateNode(nodeId) {
+      const id = await requestRenderer('canvas.locate-node', { projectId, nodeId }, RENDERER_APPLY_TIMEOUT_MS)
+      if (typeof id !== 'string' || !id) throw new Error('无法确认节点所属画布')
+      return id
+    },
+    async readDoc(targetCanvasId, options) {
+      const raw = await requestRenderer('canvas.read-doc', { projectId, targetCanvasId, requireActiveProject: true,
+        ...(options?.forLayout && { forLayout: true }) }, RENDERER_APPLY_TIMEOUT_MS) as CanvasSnapshot
+      const snapshot = normalizeSnapshot(raw)
+      if (options?.forLayout && raw?.capabilityLayout) snapshot.capabilityLayout = raw.capabilityLayout
+      return snapshot
     },
     async apply(snapshot, expected, targetCanvasId) {
-      await requestRenderer('canvas.apply', { projectId, snapshot, expected, targetCanvasId }, RENDERER_APPLY_TIMEOUT_MS)
+      await requestRenderer('canvas.apply', { projectId, snapshot, expected, targetCanvasId, requireActiveProject: true }, RENDERER_APPLY_TIMEOUT_MS)
     },
     async deliverGeneration(delivery, targetCanvasId) {
       if (delivery.projectId !== projectId) throw new Error('生成结果不属于当前项目')

@@ -21,6 +21,7 @@ export type HermesRuntimeProbeDto = {
 
 export type HermesRuntimeProbeService = {
   probe: () => Promise<HermesProbeResult>;
+  openWebapp?: (projectId: string) => Promise<void>;
 };
 
 function defaultService(): HermesRuntimeProbeService {
@@ -63,6 +64,10 @@ export type PortableRuntimeIpcService = {
 };
 
 export function registerHermesRuntimeIpc(service: HermesRuntimeProbeService = defaultService(), portable?: PortableRuntimeIpcService): void {
+  ipcMain.handle('oxlyc:hermes:webapp:open', (_event, projectId: unknown) => {
+    if (typeof projectId !== 'string' || !projectId || !service.openWebapp) throw Error('请先打开 DOPI 项目画布。');
+    return service.openWebapp(projectId);
+  });
   ipcMain.handle('oxlyc:hermes:portable:status', () => portable?.status() ?? { enabled: false, phase: 'missing' });
   ipcMain.handle('oxlyc:hermes:portable:source', (_event, source: unknown) => {
     if (!portable?.enabled()) throw Error('PORTABLE_RUNTIME_UNAVAILABLE');

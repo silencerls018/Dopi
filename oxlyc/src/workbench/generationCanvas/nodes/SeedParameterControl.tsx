@@ -14,7 +14,7 @@ export default function SeedParameterControl({ control, current, lastSubmittedSe
   const [fixed, setFixed] = useState(current !== '')
   const validPrevious = typeof lastSubmittedSeed === 'number' && Number.isInteger(lastSubmittedSeed)
     && lastSubmittedSeed >= (control.min ?? 0) && lastSubmittedSeed <= (control.max ?? Number.MAX_SAFE_INTEGER)
-  const useSeed = (seed: number) => { setFixed(true); onChange(String(seed)) }
+  const reuseSeed = (seed: number) => { setFixed(true); onChange(String(seed)) }
   return <div className="flex flex-col gap-2">
     <OxlycSegmented ariaLabel={t('generationCommon.parameters.seedMode')}
       value={fixed ? 'fixed' : 'random'} options={[
@@ -36,7 +36,7 @@ export default function SeedParameterControl({ control, current, lastSubmittedSe
     </label> : <div className="text-micro text-oxlyc-ink-60 leading-relaxed">{t('generationCommon.parameters.seedRandomUnknown')}</div>}
     {validPrevious ? <div className="flex flex-col items-start gap-1 text-micro text-oxlyc-ink-60">
       <span>{t('generationCommon.parameters.seedLastSubmitted', { seed: lastSubmittedSeed })}</span>
-      <button type="button" className="text-oxlyc-accent" onClick={() => useSeed(lastSubmittedSeed!)}>{t('generationCommon.parameters.seedReuse')}</button>
+      <button type="button" className="text-oxlyc-accent" onClick={() => reuseSeed(lastSubmittedSeed)}>{t('generationCommon.parameters.seedReuse')}</button>
     </div> : null}
   </div>
 }

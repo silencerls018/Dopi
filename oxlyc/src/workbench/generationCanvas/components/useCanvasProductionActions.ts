@@ -20,6 +20,7 @@ export function useCanvasProductionActions(params: {
 }) {
   const { activeCategoryId, selectedNodeIds } = params
   const nodes = useGenerationCanvasStore((state) => state.nodes)
+  const edges = useGenerationCanvasStore((state) => state.edges)
   const updateNodes = useGenerationCanvasStore((state) => state.updateNodes)
   const undo = useGenerationCanvasStore((state) => state.undo)
   const selectedSet = React.useMemo(() => new Set(selectedNodeIds), [selectedNodeIds])
@@ -38,6 +39,12 @@ export function useCanvasProductionActions(params: {
     () => groupGenerationNodesByExecutionKind(selectedNodes.filter((node) => !node.locked)),
     [selectedNodes],
   )
+  const eligibleCount = React.useMemo(() => {
+    if (!selectedNodes.some(node => node.meta?.shotBlockingPending) && selectedNodeIds.length) return eligibleIds.length
+    if (!nodes.some(node => node.meta?.shotBlockingPending)) return eligibleIds.length
+    const plan = buildDependencyWaves(eligibleIds,{nodes,edges})
+    return plan.waves.flat().length + plan.blocked.length
+  }, [nodes,edges,eligibleIds,selectedNodes,selectedNodeIds.length])
 
   const generate = React.useCallback(() => {
     if (eligibleIds.length === 0) return
@@ -87,6 +94,7 @@ export function useCanvasProductionActions(params: {
 
   return {
     eligibleIds,
+    eligibleCount,
     executionGroups,
     generate,
     applyModel,

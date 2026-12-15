@@ -7,6 +7,8 @@ import { addIdentityRule } from '../shared/drama/identity'
 import { writeDramaDocument } from './libraryStore'
 import { readDramaVideoAssets } from './videoAssetDirectory'
 import { createDramaVideoLookup } from '../shared/drama/videoReferenceLookup'
+import { findVideoCardImage } from '../shared/drama/videoCardSubmission'
+import { buildDramaCardReference } from '../shared/drama/cardReference'
 
 let root: string
 beforeEach(() => { root = fs.mkdtempSync(path.join(os.tmpdir(), 'dopi-video-directory-')) })
@@ -30,7 +32,8 @@ it('publishes exact current card names, stable versions, source aliases and scen
   expect(rows).toHaveLength(2)
   expect(rows.find(r => r.id === steel.id)).toEqual({ id: steel.id, name: '父亲的表', category: 'prop',
     aliases: expect.arrayContaining(['手表（机械）', '手表1-3', '手表', '腕表', '银表']), sceneIds: ['1-3'],
-    canvasIds: ['canvas-room'], sceneCanvases: { '1-3': 'canvas-room' }, imageUrl: 'oxlyc-local://asset/p/watch.png' })
+    canvasIds: ['canvas-room'], sceneCanvases: { '1-3': 'canvas-room' }, imageUrl: 'oxlyc-local://asset/p/watch.png',
+    finalImageUrl: 'oxlyc-local://asset/p/watch.png' })
   expect(rows.find(r => r.id === quartz.id)).toMatchObject({ name: '手表1-4', aliases: expect.arrayContaining(['手表', '手表（石英）']), sceneIds: ['1-4'] })
   expect(rows.find(r => r.id === quartz.id)).not.toHaveProperty('imageUrl')
   expect(() => readDramaVideoAssets(root, 'another-project')).toThrow()
@@ -54,6 +57,8 @@ it('gives the user-picked working image the card name and exposes the other vers
     ['奖杯', second.url], ['奖杯-2', first.url], ['奖杯-3', third.url],
   ])
   expect(views()[0].id).toBe(cup.id)
+  expect(views()[0].finalImageUrl).toBe(first.url)
+  expect(views().slice(1).every(row => !row.finalImageUrl)).toBe(true)
   expect(views()[0].imageVersionId).toBe(cup.id + ':image:b.png')
   expect(views()[1].sourceAssetId).toBe(cup.id)
   expect(views()[1].aliases).not.toContain('奖杯')
@@ -83,4 +88,28 @@ it('publishes the finalized turnaround for new references while an already place
     sourceAssetId: card.id, id: card.id + ':image:portrait', name: card.name + '-1', imageUrl: portrait.url,
   })
   expect(placed.result.url).toBe(portrait.url)
+})
+
+it('references a lone scene candidate by the card name, preserves its numbered spelling and leaves multiple candidates for review', () => {
+  const name = '五年前赛前冰场与球员通道'
+  const library = importDramaMasterTable({ roles: [], rows: [], scene_index: [], assets: {
+    人物资产: [], 场景资产: [[name, '', '闪回／监控']], 道具资产: [],
+  } })
+  const card = library.assets[0]
+  const image = { projectId: 'p', mediaKey: 'rink.png', url: 'oxlyc-local://asset/p/rink.png' }
+  const next = { ...image, mediaKey: 'rink2.png', url: 'oxlyc-local://asset/p/rink2.png' }
+  const generation = { [card.id]: { status: 'review', history: [image] } }
+  writeDramaDocument(root, 'p', 0, { library, generation })
+  const rows = readDramaVideoAssets(root, 'p')
+  const versionId = card.id + ':image:rink.png'
+  expect(rows).toHaveLength(1)
+  expect(rows[0].finalImageUrl).toBeUndefined()
+  expect(rows[0]).toMatchObject({ id: card.id, name, imageUrl: image.url, imageVersionId: versionId, aliases: expect.arrayContaining([name + '-1']) })
+  for (const id of [card.id, versionId]) {
+    expect(findVideoCardImage('p', buildDramaCardReference('p', id, name), rows)?.url).toBe(image.url)
+  }
+  writeDramaDocument(root, 'p', 1, { library, generation: { [card.id]: { status: 'review', history: [next, image] } } })
+  const choices = readDramaVideoAssets(root, 'p')
+  expect(choices.map(row => [row.name, row.imageUrl])).toEqual([[name, undefined], [name + '-1', image.url], [name + '-2', next.url]])
+  expect(findVideoCardImage('p', buildDramaCardReference('p', versionId, name), choices)?.url).toBe(image.url)
 })

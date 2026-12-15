@@ -2,28 +2,20 @@ import { _electron } from 'playwright'
 import assert from 'node:assert/strict'
 import path from 'node:path'
 import fs from 'node:fs'
+import { createHash } from 'node:crypto'
 import { createRequire } from 'node:module'
+import { botComposer, botModelCatalog, botWebappView, enterBotProject, liveBotLaunchOptions, waitForBotWebapp } from './helpers/hermesBotWebapp.mjs'
 
 const output = path.resolve(process.env.OXLYC_BOT_TEST_OUTPUT || `.tmp/bot-crew/live-validation-${Date.now()}`)
 const settingsRoot = path.join(output, 'electron-data')
 process.env.PW_TEST_SCREENSHOT_NO_FONTS_READY = '1'
 fs.mkdirSync(output, { recursive: true })
-const hermesHome = path.join(output, 'hermes-home')
-for (const profile of ['default', 'oxlyc', 'film-director', 'gaffer', 'cinematographer']) {
-  const relative = profile === 'default' ? '' : `profiles/${profile}`
-  const destination = path.join(hermesHome, relative)
-  fs.mkdirSync(destination, { recursive: true })
-  for (const name of ['config.yaml', '.env']) {
-    const source = path.resolve('../.runtime/hermes-home', relative, name)
-    if (fs.existsSync(source)) fs.copyFileSync(source, path.join(destination, name))
-  }
-}
-const app = await _electron.launch({ executablePath: path.resolve('node_modules/electron/dist/electron.exe'), args: ['.'], cwd: process.cwd(), timeout: 90000, env: {
-  ...process.env, OXLYC_E2E: '1', OXLYC_E2E_ALLOW_MULTI_INSTANCE: '1', OXLYC_ELECTRON_USER_DATA_DIR: settingsRoot, OXLYC_SETTINGS_DIR: settingsRoot,
-  OXLYC_PROJECTS_DIR: path.join(output, 'native-projects'), OXLYC_HERMES_PROFILE: 'oxlyc', HERMES_PROFILE: 'oxlyc',
-  HERMES_HOME: hermesHome, HERMES_GATEWAY_LOCK_DIR: path.join(output, 'gateway-locks'), OXLYC_HERMES_PYTHON: path.resolve('../.runtime/hermes-venv/Scripts/python.exe'),
-  OXLYC_HERMES_SOURCE_DIR: path.resolve('../Hermes'),
-} })
+const paid = process.env.OXLYC_LIVE_MODEL_TEST === '1'
+const catalog = paid ? null : await botModelCatalog()
+const launch = liveBotLaunchOptions(output, { paid, modelUrl: catalog?.url })
+// Keep the test's original settings path so a saved production run can resume.
+launch.env.OXLYC_SETTINGS_DIR = settingsRoot
+const app = await _electron.launch(launch)
 app.process().stderr.on('data', chunk => {
   const text = String(chunk)
   if (/Traceback|Error|exception|websocket|ws /i.test(text)) console.error(text.slice(-2500))
@@ -31,11 +23,6 @@ app.process().stderr.on('data', chunk => {
 let project
 try {
   const page = await app.firstWindow()
-  const pageErrors = []
-  page.on('console', message => { if (message.type() === 'error' && /frame-src|Content Security Policy/.test(message.text())) pageErrors.push(message.text()) })
-  await page.route('https://hermes-agent.nousresearch.com/**', route => route.fulfill({ status: 200, contentType: 'text/html',
-    headers: { 'Content-Security-Policy': "script-src 'unsafe-inline'" },
-    body: '<!doctype html><html><body><script>document.body.textContent="Official hub iframe scripts loaded"</script></body></html>' }))
   page.on('pageerror', error => console.error('RENDERER:', error.message))
   page.on('dialog', dialog => { void dialog.accept().catch(() => undefined) })
   await page.waitForLoadState('domcontentloaded')
@@ -109,50 +96,36 @@ try {
   })
   assert(session.created && session.resumed)
   console.log('LIVE_SESSION', JSON.stringify(session))
-  const url = new URL(page.url())
-  url.searchParams.set('step', 'create')
-  url.hash = `/studio?projectId=${encodeURIComponent(project.id)}`
-  await page.goto(url.toString())
-  await page.evaluate(() => { window.__botApiCalls = []; window.addEventListener('message', event => {
-    if (event.data?.channel === 'oxlyc-hermes-capabilities' && event.data.payload?.kind === 'api') window.__botApiCalls.push(event.data.payload.request.path)
-  }) })
-  console.log('UI', await page.locator('body').innerText())
-  await page.getByRole('button', { name: 'BOT 模式', exact: true }).waitFor({ timeout: 30000 })
-  if (!await page.locator('iframe[title="Hermes 官方 Bots 与群聊"]').count()) await page.getByRole('button', { name: 'BOT 模式', exact: true }).click()
-  const frame = page.frameLocator('iframe[title="Hermes 官方 Bots 与群聊"]')
-  try {
-    await frame.getByText('摄影指导', { exact: true }).first().waitFor({ timeout: 90000 })
-    await frame.getByText('虚拟剧组', { exact: true }).first().click()
-    await frame.getByText('虚拟剧组', { exact: true }).first().waitFor()
-  } catch (error) {
-    console.error('BOT_BODY', await frame.locator('body').innerText({ timeout: 1000 }).catch(() => page.locator('body').innerText()))
-    await page.screenshot({ path: path.join(output, 'live-failure.png') })
-    throw error
-  }
-  if (process.env.OXLYC_BOT_TEST_SCREENSHOTS === '1') await page.screenshot({ path: path.join(output, 'live-official-bots.png'), timeout: 10000 })
-  console.log('PASS live embedded official BOT roster')
+  const entry = await enterBotProject(page, project.id)
+  await entry.click()
+  const web = await waitForBotWebapp(app, page, project.id)
+  const editor = await botComposer(web)
+  assert.equal(await web.evaluate(() => typeof window.oxlycDesktop), 'undefined')
+  if (process.env.OXLYC_BOT_TEST_SCREENSHOTS === '1') await web.screenshot({ path: path.join(output, 'live-official-bots.png') })
+  console.log('PASS authenticated official BOT workspace and native composer')
   if (process.env.OXLYC_LIVE_MODEL_TEST !== '1') {
-    await frame.getByText('摄影指导', { exact: true }).first().click()
-    const chat = frame.locator('[data-oxlyc-native-chat]')
-    await chat.locator('[contenteditable="true"]').first().waitFor()
-    const attachment = path.join(output, 'script-attachment.txt')
-    fs.writeFileSync(attachment, '1-1 夜 内 值班室\n林夏：把门关上。', 'utf8')
-    await chat.locator('input[type="file"]').first().setInputFiles(attachment)
-    await chat.getByText('script-attachment.txt', { exact: true }).waitFor({ timeout: 30000 })
-    assert(!(await chat.innerText()).includes('Unsupported BOT RPC'))
-    console.log('PASS real native private composer and file attachment')
-    await frame.getByText('导演', { exact: true }).first().click({ button: 'right' })
-    await frame.getByRole('menuitem', { name: /编辑/ }).click()
-    await frame.getByRole('button', { name: /高级/ }).click()
-    await frame.locator('iframe[src*="hermes-agent.nousresearch.com/docs/skills"]').waitFor({ state: 'attached', timeout: 30000 })
-    const hub = frame.frameLocator('iframe[src*="hermes-agent.nousresearch.com/docs/skills"]')
-    await hub.getByText('Official hub iframe scripts loaded', { exact: true }).waitFor({ timeout: 30000 })
-    await frame.getByRole('button', { name: '重试', exact: true }).click()
-    await hub.getByText('Official hub iframe scripts loaded', { exact: true }).waitFor()
-    assert.deepEqual(pageErrors, [])
-    if (process.env.OXLYC_BOT_TEST_SCREENSHOTS === '1') await page.screenshot({ path: path.join(output, 'live-skills-hub.png'), timeout: 10000 })
-    console.log('PASS nested skills hub frame, remote CSP preservation and retry')
-    await page.keyboard.press('Escape')
+    const draft = 'Official BOT live acceptance draft'
+    await editor.fill(draft)
+    assert.equal(await editor.innerText(), draft)
+    await web.getByRole('button', { name: /add files or links|添加文件或链接/i }).click()
+    const [chooser] = await Promise.all([
+      web.waitForEvent('filechooser'),
+      web.getByRole('menuitem', { name: /files and photos|文件和照片/i }).click(),
+    ])
+    await chooser.setFiles({ name: 'script-attachment.txt', mimeType: 'text/plain', buffer: Buffer.from('1-1 夜 内 值班室') })
+    await web.getByText('script-attachment.txt', { exact: true }).first().waitFor()
+    const discovery = await web.evaluate(async () => {
+      const key = Object.keys(sessionStorage).find(key => key.startsWith('hermes.webapp.session.'))
+      const profile = new URLSearchParams(location.search).get('profile') || 'default'
+      const response = await fetch('/api/mcp/servers?profile=' + encodeURIComponent(profile), {
+        headers: { 'X-Hermes-Session-Token': sessionStorage.getItem(key) },
+      })
+      return { status: response.status, profile, servers: (await response.json()).servers?.map(server => server.name) }
+    })
+    assert.equal(discovery.status, 200)
+    const server = 'oxlyc_' + createHash('sha256').update(JSON.stringify([project.id, discovery.profile])).digest('hex').slice(0, 16)
+    assert(discovery.servers?.includes(server), 'Official BOT project exposes its scoped DOPI canvas MCP server')
+    console.log('PASS unsent draft, uploaded attachment and project canvas MCP discovery through official Webapp')
   }
   if (process.env.OXLYC_LIVE_MODEL_TEST === '1') {
     const response = await page.evaluate(async projectId => window.oxlycDesktop.bots.startProduction(projectId,
@@ -218,12 +191,12 @@ try {
   console.log('PASS live official profile roster and persistent session create/resume')
 } catch (error) {
   const page = app.windows()[0]
-  console.error('API_PATHS', await page.evaluate(() => window.__botApiCalls))
-  console.error('TEST_BODY', (await page.frameLocator('iframe[title="Hermes 官方 Bots 与群聊"]').locator('body').innerText({ timeout: 1500 }).catch(() => page.locator('body').innerText())).slice(0, 2000))
+  console.error('BOT state', await botWebappView(app), await page.locator('[data-hermes-bot-webapp]').allTextContents())
   if (process.env.OXLYC_BOT_TEST_SCREENSHOTS === '1') await page.screenshot({ path: path.join(output, 'live-failure.png'), timeout: 10000 }).catch(() => undefined)
   throw error
 } finally {
   await app.close()
+  catalog?.close()
   if (process.env.OXLYC_LIVE_TEST_CLEANUP === '1') {
     // Unlink only isolated folder bindings after autosave has stopped; retain evidence.
     const require = createRequire(import.meta.url)

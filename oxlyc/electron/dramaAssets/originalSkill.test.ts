@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { unzipSync } from 'fflate'
 import { afterEach, expect, it, vi } from 'vitest'
-import { bundledOriginalSkillPath, getOriginalSkillInfo, renderOriginalMasterTable } from './originalSkill'
+import { bundledOriginalSkillPath, getOriginalSkillInfo, originalExamplePath, renderOriginalMasterTable, renderVerifiedMasterTable, withOriginalExampleMaterials } from './originalSkill'
 
 const zip = fs.readFileSync(path.join(process.cwd(), 'resources/drama-master-table/drama-master-table.zip'))
 const originals = unzipSync(zip)
@@ -21,6 +21,18 @@ it('uses the pinned instructions and all four references from the user archive',
   expect(info.references).toHaveLength(4)
   for (const reference of info.references) expect(reference.text).toBe(read(reference.path))
   expect(info.promptSource).toContain('references/03-prompt-rules.md')
+})
+
+it('exposes the complete linked working example only for its bound schema and preserves saved examples', async () => {
+  const info = await getOriginalSkillInfo()
+  const materials = withOriginalExampleMaterials(info.references, info.version)
+  expect(materials.slice(info.references.length)).toEqual([{ path: originalExamplePath, text: read(example + '.json') }])
+  expect(withOriginalExampleMaterials(materials, info.version)).toBe(materials)
+  const saved = [...info.references, { path: originalExamplePath, text: 'saved snapshot' }]
+  expect(withOriginalExampleMaterials(saved, info.version)).toBe(saved)
+  const different = [{ path: 'references/02-data-schema.md', text: 'see ../assets/example/末班车.json' }]
+  expect(withOriginalExampleMaterials(different, info.version)).toBe(different)
+  expect(withOriginalExampleMaterials(info.references, '1.6')).toBe(info.references)
 })
 
 it('provides a complete verified directory for ordinary canvas Skill selection', () => {
@@ -46,6 +58,23 @@ it('renders the original four-scene example byte-for-byte with and without its s
   expect(checked).toEqual({ html: expected, sourceChecked: true })
   expect(await renderOriginalMasterTable(raw)).toEqual({ html: expected, sourceChecked: false })
   await expect(renderOriginalMasterTable(raw, source.replace('SC02', 'SC09'))).rejects.toThrow(/原版总表校验失败/)
+})
+
+it('binds a unique scene title followed by an inline action and still checks headings and scene quotes', async () => {
+  const raw = JSON.parse(read(example + '.json'))
+  const title = 'SC01 候车室 夜 内'
+  const fullLine = title + ' △钟声响起。'
+  const source = read(example + '.txt').replace(title, fullLine)
+  raw.scene_index[0].source_heading = title
+  const result = await renderVerifiedMasterTable(raw, source)
+  expect(result.sourceChecked).toBe(true)
+  expect(result.raw.scene_index).toMatchObject([{ source_heading: fullLine }, ...raw.scene_index.slice(1)])
+  await expect(renderOriginalMasterTable(raw, source + '\n' + title + ' △灯光熄灭。')).rejects.toThrow(/原文标题找不到|重复/)
+  raw.scene_index[0].source_heading = '第01集 ' + title
+  await expect(renderOriginalMasterTable(raw, source)).rejects.toThrow('按原文整行填写 source_heading：' + fullLine)
+  raw.scene_index[0].source_heading = title
+  raw.source_check[raw.scene_index[0].sc][0].quote = '秒针突然开始倒走。'
+  await expect(renderOriginalMasterTable(raw, source)).rejects.toThrow(/原文中找不到审校摘句/)
 })
 
 it('exports a wardrobe edit as copyable clothing instructions and keeps the original portrait as its reference', async () => {

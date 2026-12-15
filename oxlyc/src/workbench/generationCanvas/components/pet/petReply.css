@@ -1,0 +1,79 @@
+.pet-pending-choice {
+  position: absolute;
+  top: min(76px, 24%);
+  right: 16px;
+  z-index: 30;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 9px 7px 11px;
+  border: 1px solid #d6c5ef;
+  border-radius: 20px;
+  background: linear-gradient(115deg, #fffbff, #f1eaff);
+  box-shadow: 0 3px 12px #29173530, inset 0 0 0 1px #fff;
+  color: #4e3868;
+  font: 600 12px/1.5 var(--oxlyc-font-sans, sans-serif);
+  cursor: pointer;
+}
+.pet-pending-choice svg:first-child { color: #8962cf; }
+.pet-pending-choice:is(:hover, :focus-visible) { background: #fff; outline: 2px solid #a18ae4; }
+.pet-dialog .pet-reply {
+  display: flex;
+  flex-direction: column;
+  max-height: min(48vh, 395px, var(--pet-fit));
+  font-size: 13px;
+}
+.pet-reply .pet-dialog__title { padding-bottom: 9px; }
+.workbench-generation__canvas:has(> [data-pet-reply]) .pet-duty { display: none; }
+.pet-reply__body {
+  padding: 0 16px 4px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  min-height: 28px;
+  user-select: text;
+}
+.pet-reply__body .canvas-chat__question {
+  background: transparent;
+  padding: 4px 0;
+  border: 0;
+  margin: 0;
+}
+.pet-reply__body .canvas-chat__question p { font-size: 14px; font-weight: 550; line-height: 1.55; }
+.pet-reply__body .canvas-chat__question-options { gap: 7px; }
+.pet-reply__body .canvas-chat__question-options button {
+  border-radius: 12px;
+  padding: 8px 12px;
+  flex: 1 1 auto;
+  font-size: 13px;
+  text-align: center;
+  background: color-mix(in srgb, var(--pet-tint) 12%, var(--oxlyc-studio-surface));
+  border-color: color-mix(in srgb, var(--pet-tint) 35%, var(--workbench-border));
+}
+.pet-reply__body .canvas-chat__question-options button:enabled:hover { background: var(--oxlyc-accent-soft); }
+.pet-reply[data-phase="waiting"] .canvas-chat__body { color: var(--workbench-muted); }
+.pet-reply__actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  margin: 4px 13px 12px;
+}
+.pet-reply__actions .ai-reply-action { margin: 0; }
+.pet-reply__continue {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  flex: 1;
+  padding: 7px 10px;
+  background: var(--oxlyc-ink-05);
+  color: var(--workbench-ink);
+  border: 1px solid var(--workbench-border);
+  border-radius: 13px;
+  cursor: pointer;
+  font: inherit;
+}
+.pet-reply button:enabled { cursor: pointer; }
+.pet-reply__continue:hover, .pet-reply .pet-dialog__title button:hover { background: var(--oxlyc-accent-soft); }
+.pet-reply button:focus-visible { outline: 2px solid var(--oxlyc-studio-accent); outline-offset: 1px; }

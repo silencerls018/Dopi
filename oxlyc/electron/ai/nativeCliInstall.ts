@@ -59,7 +59,7 @@ export async function verifyNativeCli(entry: Entry, provider: NativeCliProvider)
   await readNativeCliVersion(entry, provider);
 }
 
-export async function readNativeCliVersion(entry: Entry, provider: InstallerClient): Promise<string> {
+export async function readNativeCliVersion(entry: Entry, provider: InstallerClient, timeout = 20_000): Promise<string> {
   let command = entry.hostExe;
   let args = entry.runtimeScript ? [entry.runtimeScript, '--version'] : ['--version'];
   const batch = /\.(cmd|bat)$/i.test(command);
@@ -73,8 +73,9 @@ export async function readNativeCliVersion(entry: Entry, provider: InstallerClie
   if (entry.runtimeScript && entry.hostExe === process.execPath && process.versions.electron) env.ELECTRON_RUN_AS_NODE = '1';
   if (provider === 'qoder' && entry.runtimeScript && /^qoder(?: cn)?\.exe$/i.test(path.basename(entry.hostExe))) env.ELECTRON_RUN_AS_NODE = '1';
   env.DISABLE_AUTOUPDATER = '1';
+  if (provider === 'antigravity') env.AGY_CLI_DISABLE_AUTO_UPDATE = 'true';
   return new Promise((resolve, reject) => {
-    execFile(command, args, { env, windowsHide: true, windowsVerbatimArguments: batch, timeout: 20_000, maxBuffer: 64 * 1024 }, (error, stdout, stderr) => {
+    execFile(command, args, { env, windowsHide: true, windowsVerbatimArguments: batch, timeout, maxBuffer: 64 * 1024 }, (error, stdout, stderr) => {
       const version = /(?:^|[^\w.])v?(\d+\.\d+(?:\.\d+)?(?:-[\w.-]+)?(?:\+[\w.-]+)?)\b/.exec(`${stdout}\n${stderr}`)?.[1];
       if (error || !version) reject(new Error(`无法读取 ${labels[provider]} 的客户端版本，请检查安装位置后重试。`));
       else resolve(version);

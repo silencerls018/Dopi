@@ -1,6 +1,6 @@
 import { _electron } from 'playwright'
 import { createRequire } from 'node:module'
-import { mkdtempSync, writeFileSync, readFileSync } from 'node:fs'
+import { mkdtempSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import assert from 'node:assert/strict'

@@ -2,11 +2,14 @@ import { describe, expect, it } from 'vitest'
 import { chooseDefaultModelOption, normalizeVariantForCatalog, resolveArchetypeForOption } from '../nodes/nodeModelArchetype'
 import { buildNodeModelChangePatch } from '../nodes/buildNodeModelChangePatch'
 import { useGenerationCanvasStore } from '../store/generationCanvasStore'
-import { extractGenerationSettings } from './generationSettingsModel'
+import { applyCanvasVideoSettings, extractGenerationSettings } from './generationSettingsModel'
 import { normalizeStoreSnapshot } from '../store/canvasSnapshotNormalizer'
 import { applyCanvasEvent } from '../events/canvasEventReducer'
 import type { ModelOption } from '../../../config/models'
 import type { GenerationCanvasNode } from '../model/generationCanvasTypes'
+import { buildCatalogTaskRequest } from '../runner/catalogTaskActions'
+import libtvDraft from '../../../../electron/catalog/fixtures/libtv-seedance25-draft.json'
+import { taskTemplateParams } from '../../../../electron/catalog/taskParams'
 
 const options: ModelOption[] = [
   { value: 'seedance-2', modelKey: 'seedance-2', label: 'Seedance', vendor: 'one', kind: 'video' },
@@ -58,5 +61,75 @@ describe('canvas generation defaults', () => {
     expect(replayed.generationDefaults?.video).toEqual(settings)
     const explicit = useGenerationCanvasStore.getState().addNode({ kind: 'video', meta: { modelKey: 'custom' } })
     expect(explicit.meta?.modelKey).toBe('custom')
+  })
+})
+
+describe('automatic video duration from the title', () => {
+  const libtv: ModelOption = {
+    value: libtvDraft.modelKey, modelKey: libtvDraft.modelKey, vendor: 'libtv-live', kind: 'video', label: 'LibTV draft',
+    meta: { libtvSchema: { ...libtvDraft.schema, modality: 'video' } },
+  }
+  const node: GenerationCanvasNode = {
+    id: 'draft', kind: 'video', title: '1-2 宴会大厅 · 镜1 惊醒与试探（23s）', prompt: '人物惊醒。',
+    position: { x: 0, y: 0 }, meta: { duration: 9 },
+  }
+  const targetMeta = buildNodeModelChangePatch({
+    node, nodes: [node], edges: [], modelOptions: [libtv], value: libtv.value, vendor: libtv.vendor,
+  }).meta
+
+  it.each([
+    [node.title, 23],
+    ['第一镜（12 秒）', 12],
+    ['全角（１６Ｓ）', 16],
+    ['Shot 5 · 18 seconds', 18],
+    ['落幕（二十五秒）', 25],
+    ['镜头 6（45s）', 30],
+  ] as const)('sets %s to %s seconds in the node and the LibTV request', (title, seconds) => {
+    const video = { ...node, title }
+    const meta = applyCanvasVideoSettings(video, { ...targetMeta, duration: 6 }, libtv, [libtv])
+    expect(meta).toMatchObject({ duration: seconds, videoDurationFromTitle: true })
+    const { request } = buildCatalogTaskRequest({ ...video, meta })
+    expect(request.extras).toMatchObject({ duration: seconds, archetypeInput: { modeType: 'mixed2video' } })
+    expect(taskTemplateParams(request).duration).toBe(seconds)
+    expect(request.extras).not.toHaveProperty('videoDurationFromTitle')
+  })
+
+  it('keeps the existing duration with an untimed or ambiguous title and honors fixed mode', () => {
+    for (const title of ['1-2 宴会大厅 · 镜1', '慢动作 24fps', '两段 8s 和 14s']) {
+      const video = { ...node, title, prompt: '23 秒', meta: { videoDuration: 9 } }
+      expect(applyCanvasVideoSettings(video, { ...targetMeta, duration: 6 }, libtv, [libtv]).duration).toBe(9)
+    }
+    const legacy = { ...node, title: '剧本分镜', meta: { duration: 5 } }
+    expect(applyCanvasVideoSettings(legacy, { ...targetMeta, duration: 6 }, libtv, [libtv]).duration).toBe(5)
+    expect(applyCanvasVideoSettings(node, { ...targetMeta, videoDurationFromTitle: false, duration: 6 }, libtv, [libtv]).duration).toBe(6)
+  })
+
+  it('uses the automatic canvas default on creation and renaming and retains manually supplied durations', () => {
+    const store = useGenerationCanvasStore.getState()
+    store.restoreSnapshot({ nodes: [], edges: [], groups: [] })
+    const newCanvasNode = store.addNode({ kind: 'video', title: node.title })
+    expect(newCanvasNode.meta?.videoDurationFromTitle).toBe(true)
+    const firstModel = buildNodeModelChangePatch({
+      node: newCanvasNode, nodes: [newCanvasNode], edges: [], modelOptions: [libtv], value: libtv.value, vendor: libtv.vendor,
+    })
+    expect(firstModel.meta.duration).toBe(23)
+    store.setGenerationDefaults({ video: { ...targetMeta, duration: 8 } })
+    const timed = store.addNode({ kind: 'video', title: node.title })
+    expect(timed.meta).toMatchObject({ duration: 23, videoDurationFromTitle: true })
+    const untimed = store.addNode({ kind: 'video', title: '下一镜' })
+    expect(untimed.meta).toMatchObject({ duration: 8, videoDurationFromTitle: true })
+    store.updateNode(untimed.id, { title: '下一镜（12s）' }, { canvasTitleEdit: true })
+    const read = () => useGenerationCanvasStore.getState().nodes.find(item => item.id === untimed.id)
+    expect(read()?.meta).toMatchObject({ duration: 12, canvasTitleOverride: true })
+    store.updateNode(untimed.id, { title: '下一镜' })
+    expect(read()?.meta?.duration).toBe(12)
+    store.updateNode(untimed.id, { meta: { ...read()?.meta, duration: 11, videoDurationFromTitle: false } })
+    store.updateNode(untimed.id, { title: '下一镜（21s）' })
+    expect(read()?.meta?.duration).toBe(11)
+    store.setGenerationDefaults({ video: { ...targetMeta, duration: 8, videoDurationFromTitle: true } })
+    const explicit = store.addNode({ kind: 'video', title: node.title, meta: { duration: 14 } })
+    expect(explicit.meta).toMatchObject({ duration: 14, videoDurationFromTitle: false })
+    store.setGenerationDefaults({ video: { ...targetMeta, duration: 10, videoDurationFromTitle: false } })
+    expect(store.addNode({ kind: 'video', title: node.title }).meta).toMatchObject({ duration: 10, videoDurationFromTitle: false })
   })
 })

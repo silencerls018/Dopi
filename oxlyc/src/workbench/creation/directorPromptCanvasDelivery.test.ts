@@ -1,9 +1,11 @@
-import { beforeEach, describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, onTestFinished } from 'vitest'
 import { videoTemplatePackage, videoTemplatePrompt } from '../../../electron/kanban/videoPromptTemplateFixtures'
 import { useGenerationCanvasStore } from '../generationCanvas/store/generationCanvasStore'
 import { useWorkbenchStore } from '../workbenchStore'
 import { deliverDirectorPromptToCanvas, parseFinalVideoPromptsPayload, isProgramFinalActivity, reconcileDirectorPromptReferences, pushDirectorPromptUnitToCanvas } from './directorPromptCanvasDelivery'
 import { encodeMention } from '../assets/promptMentions'
+import { useProjectCanvasStore, releaseProjectCanvases } from '../project/projectCanvasStore'
+import { createDefaultGenerationCanvasSnapshot } from '../generationCanvas/store/generationCanvasDefaults'
 
 const payload=()=>parseFinalVideoPromptsPayload(JSON.stringify(videoTemplatePackage()))!
 const video=()=>useGenerationCanvasStore.getState().nodes.find(n=>n.kind==='video')!
@@ -110,21 +112,37 @@ describe('current prompt canvas delivery and edit protection',()=>{
     expect(video().meta?.directorReferenceTags).toContain(`@${name}`)
     expect(useGenerationCanvasStore.getState().edges.some(edge=>edge.source===asset.id&&edge.target===video().id)).toBe(true)
   })
-  it('binds a real voice reference without treating it as a visual asset',()=>{
-    const audio=useGenerationCanvasStore.getState().addNode({kind:'audio',title:'高岩',prompt:'',select:false})
-    useGenerationCanvasStore.getState().addNodeResult(audio.id,{id:'voice',type:'audio',url:'oxlyc-local://gaoyan.wav',createdAt:Date.now()})
+  it.each(['ready', 'pending', 'missing'])('resolves a director voice when the local recording is %s', local => {
+    const store = useGenerationCanvasStore.getState()
+    const remoteUrl = 'oxlyc-local://asset/project/remote.wav'
+    const localUrl = 'oxlyc-local://asset/project/local.wav'
+    const remote = { id: 'away', kind: 'audio' as const, title: '高岩', position: { x: 0, y: 0 },
+      result: { id: 'away-file', type: 'audio' as const, url: remoteUrl, createdAt: 1 } }
+    useProjectCanvasStore.setState({ projectId: 'project', activeCanvasId: 'here', canvases: [
+      { id: 'other', name: '其他场', createdAt: 0, updatedAt: 0,
+        snapshot: { ...createDefaultGenerationCanvasSnapshot(), nodes: [remote] } },
+    ] })
+    onTestFinished(releaseProjectCanvases)
+    if (local !== 'missing') {
+      const audio = store.addNode({ kind: 'audio', categoryId: 'cast', title: '高岩', select: false })
+      if (local === 'ready') store.addNodeResult(audio.id, { id: 'voice', type: 'audio', url: localUrl, createdAt: 1 })
+    }
     const raw=videoTemplatePackage();raw.shots[0].audible_speaker='高岩';raw.variants['30s'][0].audible_speakers=['高岩']
     raw.variants['30s'][0].prompt=raw.variants['30s'][0].prompt.replace('全场空间基准 /','高岩音色参考：@高岩\n\n全场空间基准 /')
     const p=parseFinalVideoPromptsPayload(JSON.stringify(raw))!;expect(p).not.toBeNull()
     deliverDirectorPromptToCanvas(p,{deliveryKey:'voice',reveal:false})
     expect(video().meta?.directorReferenceTags).toEqual(['@雨夜街道','@林夏'])
-    expect(video().prompt).toContain(encodeMention('oxlyc-local://gaoyan.wav'))
-    expect(useGenerationCanvasStore.getState().edges.some(e=>e.source===audio.id&&e.target===video().id)).toBe(true)
+    const state = useGenerationCanvasStore.getState()
+    const urls = state.edges.filter(edge => edge.target === video().id)
+      .map(edge => state.nodes.find(node => node.id === edge.source)?.result?.url)
+    const expected = local === 'ready' ? localUrl : remoteUrl
+    expect(urls).toEqual(local === 'pending' ? [] : [expected])
+    expect(video().prompt).toContain(local === 'pending' ? '高岩音色参考：@高岩' : encodeMention(expected))
+    expect(reconcileDirectorPromptReferences()).toBe(0)
   })
   it('delivers a staging asset and binds its source image and the video idempotently',()=>{
     const scene=useGenerationCanvasStore.getState().addNode({kind:'image',title:'雨夜街道',prompt:'场景资产',select:false,meta:{assetId:'scene',referenceTag:'@雨夜街道',assetType:'scene'}})
-    const raw=videoTemplatePackage() as any
-    raw.staging_assets=[{assetId:'staging',referenceTag:'@站位图',sourceReferenceTags:['@雨夜街道'],title:'站位图',prompt:'按场景生成位置与朝向示意图。'}]
+    const raw = { ...videoTemplatePackage(), staging_assets: [{assetId:'staging',referenceTag:'@站位图',sourceReferenceTags:['@雨夜街道'],title:'站位图',prompt:'按场景生成位置与朝向示意图。'}] }
     raw.variants['30s'][0].prompt=raw.variants['30s'][0].prompt.replace('环境氛围与空间层次 /','- @站位图：人物位置与朝向示意。\n\n环境氛围与空间层次 /')
     const p=parseFinalVideoPromptsPayload(JSON.stringify(raw))!;expect(p).not.toBeNull()
     expect(deliverDirectorPromptToCanvas(p,{deliveryKey:'staging',reveal:false}).connectedEdges).toBe(3)

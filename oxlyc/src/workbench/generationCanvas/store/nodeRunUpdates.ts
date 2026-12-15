@@ -3,6 +3,8 @@ import { createProgress, getResultTaskKind, mergeRunRecord, type NodeProgressInp
 import { materializeDirectorReferenceMentions } from '../model/directorReferenceMentions'
 import { withCategoryDefaultVisualTag } from '../model/nodeClassification'
 import { mergeGenerationResultHistory } from '../model/generationResultHistory'
+import { updateShotBlockingResultMentions, type ShotMentionUpdate } from './shotBlockingResultMentions'
+import { doubaoAspectRecovery } from './doubaoAspectRecovery'
 
 export function detachBatchResults(result: GenerationNodeResult): {
   primary: GenerationNodeResult
@@ -58,10 +60,16 @@ export function updateRunProgress(node: GenerationCanvasNode, progress: NodeProg
   return needsCheckpoint
 }
 
-export function completeNodeRun(node: GenerationCanvasNode, result: GenerationNodeResult, nodes: GenerationCanvasNode[], edges: GenerationCanvasEdge[]): void {
+export function completeNodeRun(node: GenerationCanvasNode, result: GenerationNodeResult, nodes: GenerationCanvasNode[], edges: GenerationCanvasEdge[]): ShotMentionUpdate[] {
   const { primary, batch } = detachBatchResults(result)
   const previousResult = node.result
   const latestRun = node.runs?.[0]
+  const older = batch[1]?.taskId && batch[1].taskId === doubaoAspectRecovery(node)?.older?.query.taskId ? batch[1] : undefined
+  if (latestRun?.shotBlockingCue) {
+    for (const file of batch) {
+      if (file !== older && file.type === 'image' && !file.shotBlockingCue) file.shotBlockingCue = latestRun.shotBlockingCue
+    }
+  }
   const completedAt = primary.createdAt || Date.now()
   const runs = latestRun
     ? [
@@ -81,6 +89,12 @@ export function completeNodeRun(node: GenerationCanvasNode, result: GenerationNo
         ...(node.runs || []).slice(1),
       ]
     : node.runs
+  // 两次原图共用一次画布写回，各自保留所属任务和出图时间。
+  if (older && runs?.[1]) {
+    if (runs[1].shotBlockingCue) older.shotBlockingCue = runs[1].shotBlockingCue
+    runs[1] = mergeRunRecord(runs[1], { status: 'success', resultId: older.id, assetId: older.assetId,
+      assetRefId: older.assetRefId, raw: older.raw, error: undefined, completedAt: older.createdAt }, older.createdAt)
+  }
   node.result = primary
   if (primary.type === 'image') node.meta = withCategoryDefaultVisualTag(node.meta, node.categoryId)
   node.history = [...batch].reverse().reduce(
@@ -103,4 +117,5 @@ export function completeNodeRun(node: GenerationCanvasNode, result: GenerationNo
       target.meta = { ...(target.meta || {}), directorReferenceBindings: materialized.bindings }
     }
   }
+  return updateShotBlockingResultMentions(nodes, edges, [node])
 }

@@ -20,5 +20,13 @@ with tempfile.TemporaryDirectory(prefix="oxlyc-mcp-install-") as temporary:
     env["PYTHONNOUSERSITE"] = "1"
     subprocess.run([sys.executable, "-m", "pip", "--python", str(python), "install",
                     "--disable-pip-version-check", "--quiet", "-e", str(source) + "[mcp]"], env=env, check=True)
-    subprocess.run([str(python), "-c", "from tools import mcp_tool; assert mcp_tool._ensure_mcp_sdk() and mcp_tool._MCP_HTTP_AVAILABLE; print('PASS: clean Hermes MCP HTTP runtime')"], env=env, check=True)
+    probe = """
+import hermes_cli.main
+from importlib import import_module, util
+modern = util.find_spec("tools.mcp") and util.find_spec("tools.mcp.connection")
+client = import_module("tools.mcp.connection" if modern else "tools.mcp_tool")
+assert client._ensure_mcp_sdk() and (callable(client.streamable_http_client) if modern else client._MCP_HTTP_AVAILABLE), "OXLYC MCP HTTP dependency check failed after CLI activation"
+"""
+    subprocess.run([str(python), "-c", probe], env=env, check=True)
+    print("PASS: clean Hermes MCP HTTP runtime")
     subprocess.run([sys.executable, "-m", "pip", "--python", str(python), "check"], env=env, check=True)

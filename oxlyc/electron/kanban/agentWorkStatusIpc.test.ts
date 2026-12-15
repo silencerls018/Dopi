@@ -6,6 +6,16 @@ import type { ProjectBoardContext } from "./projectBoard";
 vi.mock("electron", () => ({ ipcMain: { handle: vi.fn() } }));
 
 describe("mergeA2aAgentStatus", () => {
+  it("excludes unscoped, earlier and other-project clarifications from role details", async () => {
+    const { projectClarifications } = await import("./agentWorkStatusIpc");
+    const row = { id: "q", kind: "a2a-request" as const, peer: "gaffer", taskId: "t", at: 123,
+      sourceSessionId: "oxlyc:role:film:gaffer:creation:s", content: "Location?" };
+    const events = [row, { ...row, at: 120 }, { ...row, sourceSessionId: "oxlyc:role:film2:gaffer:creation:s" },
+      { ...row, sourceSessionId: "unknown" }];
+    expect(projectClarifications(events, "film", 120000)).toEqual([row]);
+    expect(projectClarifications(events, "", 0)).toEqual([]);
+  });
+
   let mergeA2aAgentStatus: typeof import("./agentWorkStatusIpc").mergeA2aAgentStatus;
 
   beforeAll(async () => {

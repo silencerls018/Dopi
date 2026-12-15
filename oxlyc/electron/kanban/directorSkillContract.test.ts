@@ -1,6 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { CREW_COMPACT_PARTS, CREW_COMPACT_SHOT_GROUPS, CREW_WORLD_FIELDS } from '../shared/crewPromptPresentation';
+import { crewTemplateGuide } from '../capabilityCore/crewTemplateGuide';
 import { orderBlockingChanges, parseActorBlocking } from './actorBlocking';
 import type { CrewContractIssue } from './crewContractTypes';
 
@@ -57,6 +59,55 @@ describe('director skill matches the delivery contract', () => {
     expect(text).not.toMatch(/\b(?:projectId|sceneId|runId|revision|planVersion|actingRevision|handoffId)\b/);
     expect(text).not.toMatch(/scripts\/|oxlyc_submit_crew|oxlyc_crew_status|oxlyc_retry_crew_delivery/);
   });
+  it('keeps the current crew template and writing guidance aligned on shot and node handoffs', () => {
+    for (const [role, skill] of [['film-director', 'film-directing'], ['gaffer', 'acting-direction'],
+      ['cinematographer', 'cinematography'], ['production-designer', 'production-design']]) {
+      const dir = path.resolve('resources/film-crew-profiles-v2/profiles', role, 'skills', skill, 'references');
+      const body = fs.readFileSync(path.join(dir, 'prompt-template-body.md'), 'utf8').replace(/\r\n/g, '\n');
+      const sectionLines = body.split(/\r?\n/).filter(line => CREW_COMPACT_PARTS.some(part => part === line));
+      expect(sectionLines).toEqual(CREW_COMPACT_PARTS);
+      const [opening, references, shots, ending] = CREW_COMPACT_PARTS.map(heading => body.indexOf('\n' + heading + '\n'));
+      for (const field of CREW_WORLD_FIELDS) {
+        expect(body.slice(opening, references)).toContain(field);
+        expect(body.slice(ending)).not.toContain('- ' + field + '：');
+      }
+      expect(body.slice(ending)).toContain('- 本段变化：\n');
+      expect(body.slice(references, shots)).toMatch(/^- @林岚：灰色外套。$/m);
+      expect(body.slice(opening, references)).not.toContain('灰色外套');
+      const shotBody = body.slice(shots, ending);
+      expect(shotBody).toContain('镜头01｜0–3秒');
+      expect(shotBody.split(/\r?\n/).filter(line => line.startsWith('- '))).toEqual(CREW_COMPACT_SHOT_GROUPS.map(group => '- ' + group + '：'));
+      expect(body).not.toMatch(/^\s*(?:-\s*)?(?:空间衔接对照|关系轴|允许观察侧|起幅视线|空间变化依据)：/m);
+      for (const name of ['prompt-template-body.md', 'prompt-template-responsibilities.md', 'prompt-template-decisions.md']) {
+        expect(fs.readFileSync(path.join(dir, name), 'utf8')).not.toContain('groups[].initialState');
+      }
+    }
+    const current = crewTemplateGuide('cinematography', 1, 1);
+    for (const field of ['worldContinuity', 'anchors', 'movements', 'gazeTarget', 'dialoguePhase', 'segmentText']) {
+      expect(current).toContain(field);
+    }
+    expect(current).toContain('spatialContinuity 仅供内部校验');
+    expect(current).toContain('快照 appearance 逐字复用同名卡的造型短句');
+    expect(current).toContain('每镜画面、声光也各用一句短句');
+    expect(current).not.toContain('不可跨生成组');
+    expect(crewTemplateGuide('cinematography', 1)).toContain('不可跨生成组');
+  });
+
+  it('teaches current cinematography to allocate each natural performance beat to the shot that plays it', () => {
+    const role = path.resolve('resources/film-crew-profiles-v2/profiles/cinematographer/skills/cinematography');
+    const skill = fs.readFileSync(path.join(role, 'SKILL.md'), 'utf8');
+    const reference = fs.readFileSync(path.join(role, 'references/performance-coverage.md'), 'utf8');
+    const current = crewTemplateGuide('cinematography', 1, 1);
+    for (const text of [current, skill, reference]) {
+      expect(text).toContain('shotSegments');
+      expect(text).toContain('summary');
+    }
+    expect(crewTemplateGuide('cinematography', 1)).not.toContain('shotSegments');
+    const example = reference.match(/shotSegments: (\["[^\n]+?\])/);
+    expect(example).toBeTruthy();
+    expect(JSON.parse(example![1]).join('')).toBe('林岚右手压住封口，再把信封推到桌缝。');
+  });
+
   it('names a stale CUT reference in the blocking plan', () => {
     const issues: CrewContractIssue[] = [];
     const plan = { schema: 'actor-blocking/v1', scenes: [{ scene_id: '城头', geography: '城门上方', actors: [] }],

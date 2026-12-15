@@ -3,6 +3,24 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 afterEach(() => { vi.unstubAllGlobals(); vi.resetModules() })
 
 describe('video prompt section preferences', () => {
+  it('retains independent compact and archived customizations across a reload', async () => {
+    const storage = new Map<string, string>()
+    vi.stubGlobal('window', { localStorage: { getItem: (key: string) => storage.get(key) ?? null,
+      setItem: (key: string, value: string) => storage.set(key, value) }, addEventListener: vi.fn() })
+    const prefs = await import('./videoPromptSectionPreference')
+    const legacy = [prefs.createVideoPromptSectionRule('我的旧栏目')]
+    prefs.setVideoPromptSectionRules(legacy)
+    const rules = prefs.defaultVideoPromptSectionRules('compact').filter(rule => rule.id !== 'prompt-section-sound-light')
+    const compact = rules.map(rule => rule.id === 'prompt-section-performance' ? { ...rule, color: '#123456', defaultCollapsed: true } : rule)
+    prefs.setVideoPromptSectionRules(compact, 'compact')
+    vi.resetModules()
+    const reloaded = await import('./videoPromptSectionPreference')
+    expect(reloaded.readVideoPromptSectionRules('compact')).toEqual(compact)
+    expect(reloaded.readVideoPromptSectionRules()).toEqual(legacy)
+    reloaded.setVideoPromptSectionRules([], 'compact')
+    expect(reloaded.readVideoPromptSectionRules()).toEqual(legacy)
+    expect(reloaded.readVideoPromptSectionRules('compact')).toEqual([])
+  })
   it('migrates v2 default titles once without resetting custom titles, colors, folds or deleted rules', async () => {
     const saved = [
       { id: 'prompt-section-8', parentId: null, title: '焦段与焦点', color: '#123456', darkColor: '#abcdef', defaultCollapsed: true, tone: 'lens' },
@@ -27,7 +45,7 @@ describe('video prompt section preferences', () => {
     vi.stubGlobal('window', { localStorage: { getItem: (key: string) => storage.get(key) ?? null,
       setItem: (key: string, value: string) => storage.set(key, value) }, addEventListener: vi.fn() })
     const first = await import('./videoPromptSectionPreference')
-    expect(first.readVideoPromptSectionRules()).toHaveLength(36)
+    expect(first.readVideoPromptSectionRules()).toEqual(first.defaultVideoPromptSectionRules())
     const custom = { ...first.createVideoPromptSectionRule('自定义栏目'), color: '#123456', defaultCollapsed: true }
     const listener = vi.fn()
     const unsubscribe = first.subscribeVideoPromptSectionRules(listener)
@@ -77,7 +95,8 @@ describe('video prompt section preferences', () => {
   it('upgrades the old tree once, retains preferences and backups, and reuses custom template children', async () => {
     const prefsBefore = await import('./videoPromptSectionPreference')
     const previousIds = Array.from({ length: 14 }, (_, index) => `prompt-section-${index}`).concat(['prompt-section-lens-depth', 'prompt-section-focus'])
-    const saved = previousIds.map(id => prefsBefore.defaultVideoPromptSectionRules().find(rule => rule.id === id)!)
+    const previousRules = prefsBefore.rulesForVideoPromptMatching(prefsBefore.defaultVideoPromptSectionRules())
+    const saved = previousIds.map(id => ({ ...previousRules.find(rule => rule.id === id)! }))
     saved.find(rule => rule.id === 'prompt-section-8')!.color = '#123456'
     saved.find(rule => rule.id === 'prompt-section-8')!.defaultCollapsed = true
     saved.push({ ...prefsBefore.createVideoPromptSectionRule('空间层次', 'prompt-section-10'), id: 'my-layers', color: '#654321' })
@@ -112,6 +131,45 @@ describe('video prompt section preferences', () => {
     const rules = (await import('./videoPromptSectionPreference')).readVideoPromptSectionRules()
     expect(rules.some(rule => rule.id === 'prompt-section-10' || rule.parentId === 'prompt-section-10' || rule.parentId === 'prompt-section-8')).toBe(false)
     expect(rules.find(rule => rule.id === 'prompt-section-8')?.title).toBe('我的摄影说明')
+  })
+
+  it('leaves a customized v4 tree and its original storage unchanged', async () => {
+    const before = await import('./videoPromptSectionPreference')
+    const oldRules = [{ ...before.createVideoPromptSectionRule('我的节点位置'), id: 'prompt-section-6', defaultCollapsed: true }]
+    const raw = JSON.stringify(oldRules), storage = new Map([['oxlyc.video-prompt-sections.v4', raw]])
+    vi.resetModules()
+    vi.stubGlobal('window', { localStorage: { getItem: (key: string) => storage.get(key) ?? null,
+      setItem: (key: string, value: string) => storage.set(key, value) }, addEventListener: vi.fn() })
+    const prefs = await import('./videoPromptSectionPreference')
+    expect(prefs.readVideoPromptSectionRules()).toEqual(oldRules)
+    expect(storage.get('oxlyc.video-prompt-sections.v4')).toBe(raw)
+  })
+
+  it.each(['第一部分：基础设定与本段起始状态', '我的段落说明', null])('updates only the former default setup caption from v5 (%s)', async title => {
+    const before = await import('./videoPromptSectionPreference')
+    const rules = before.defaultVideoPromptSectionRules().filter(rule => rule.id === 'prompt-section-0' && title !== null)
+      .map(rule => ({ ...rule, title: title!, color: '#123456', darkColor: '#abcdef', defaultCollapsed: true }))
+    const backup = JSON.stringify(rules)
+    const storage = new Map([['oxlyc.video-prompt-sections.v5', backup]])
+    vi.stubGlobal('window', { localStorage: { getItem: (key: string) => storage.get(key) ?? null,
+      setItem: (key: string, value: string) => storage.set(key, value) }, addEventListener: vi.fn() })
+    vi.resetModules()
+    const prefs = await import('./videoPromptSectionPreference')
+    const expected = title === '第一部分：基础设定与本段起始状态' ? [{ ...rules[0], title: '第一部分：本段设定' }] : rules
+    expect(prefs.readVideoPromptSectionRules()).toEqual(expected)
+    expect(storage.get('oxlyc.video-prompt-sections.v5')).toBe(backup)
+    expect(JSON.parse(storage.get(prefs.VIDEO_PROMPT_SECTION_STORAGE_KEY)!)).toEqual(expected)
+  })
+
+  it('hides only the unedited space check from saved settings and keeps user overrides and child rules', async () => {
+    const prefs = await import('./videoPromptSectionPreference')
+    const defaults = prefs.defaultVideoPromptSectionRules()
+    const archived = prefs.rulesForVideoPromptMatching(defaults).find(rule => rule.id === 'prompt-section-spatial-continuity')!
+    expect(prefs.normalizeVideoPromptSectionRules([...defaults, archived])).toEqual(defaults)
+    const changed = { ...archived, color: '#123456', defaultCollapsed: true }
+    expect(prefs.normalizeVideoPromptSectionRules([...defaults, changed])).toContainEqual(changed)
+    const child = prefs.createVideoPromptSectionRule('我自己的镜头标记', archived.id)
+    expect(prefs.normalizeVideoPromptSectionRules([...defaults, archived, child])).toEqual([...defaults, archived, child])
   })
 
   it('repairs invalid parents, derives deep hierarchy and deletes only a selected subtree', async () => {

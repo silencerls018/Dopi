@@ -3,10 +3,11 @@ import type { WorkbenchProjectSummary } from '../project/projectRecordSchema'
 
 const mocks = vi.hoisted(() => ({
   swr: vi.fn(), mutate: vi.fn(), refresh: vi.fn(),
-  list: vi.fn(), listAsync: vi.fn(), save: vi.fn(),
+  list: vi.fn(), listAsync: vi.fn(), save: vi.fn(), rename: vi.fn(),
 }))
 vi.mock('react', () => ({ default: { useCallback: (fn: unknown) => fn } }))
 vi.mock('swr', () => ({ default: mocks.swr, mutate: mocks.mutate }))
+vi.mock('../../desktop/bridge', () => ({ getDesktopBridge: () => ({ projects: { rename: mocks.rename } }) }))
 vi.mock('../project/projectRepository', () => ({
   listLocalProjects: mocks.list, listLocalProjectsAsync: mocks.listAsync,
   saveLocalProject: mocks.save, createLocalProject: vi.fn(), deleteLocalProject: vi.fn(),
@@ -17,7 +18,7 @@ vi.mock('../project/projectCoverDerive', () => ({ deriveProjectCoverFromRaw: () 
 vi.mock('../assets/useAllProjectAssets', () => ({ refreshAllProjectAssets: vi.fn() }))
 
 // React and SWR are mocked; repeated calls exercise the renderer IO contract.
-import { saveLocalProject, useLocalProjects as renderProjectsForTest } from './localProjectStore'
+import { renameLocalProject, saveLocalProject, useLocalProjects as renderProjectsForTest } from './localProjectStore'
 import { createDefaultWorkbenchProjectPayload } from '../project/projectRecordSchema'
 
 beforeEach(() => {
@@ -29,6 +30,17 @@ beforeEach(() => {
 })
 
 describe('project list renderer IO contract', () => {
+  it('publishes rename metadata and ignores a late autosave receipt with the old title', async () => {
+    const original = { id: 'p1', name: 'Old', updatedAt: 100, createdAt: 10, revision: 5, thumbnail: 'cover' }
+    mocks.rename.mockResolvedValue({ id: 'p1', name: 'New', rootPath: '/projects/New', revision: 6, updatedAt: 110, savedAt: 110 })
+    await renameLocalProject('p1', 'New')
+    expect(mocks.rename).toHaveBeenCalledWith('p1', 'New')
+    const renamed = mocks.mutate.mock.lastCall![1]([original])
+    expect(renamed[0]).toMatchObject({ name: 'New', rootPath: '/projects/New', thumbnail: 'cover' })
+    mocks.save.mockReturnValue(original)
+    saveLocalProject('p1', createDefaultWorkbenchProjectPayload())
+    expect(mocks.mutate.mock.lastCall![1](renamed)).toEqual(renamed)
+  })
   it('does not read projects while rendering, including repeated renders', () => {
     for (let n = 0; n < 30; n++) expect(renderProjectsForTest().projects).toEqual([])
     expect(mocks.list).not.toHaveBeenCalled()

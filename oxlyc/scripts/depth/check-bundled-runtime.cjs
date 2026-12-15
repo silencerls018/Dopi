@@ -20,7 +20,7 @@ if (!process.versions.electron) {
         executionProviders: ["dml"],
         enableMemPattern: false,
         executionMode: "sequential",
-        graphOptimizationLevel: "all",
+        graphOptimizationLevel: "disabled",
       });
       console.log(`Electron / DirectML: ${size} model loaded`);
       await session.release();

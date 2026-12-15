@@ -33,6 +33,14 @@ describe('projectRepository workspace project creation', () => {
     expect(create).toHaveBeenCalledWith(expect.not.objectContaining({ rootPath: expect.any(String) }))
   })
 
+  it('preserves the displayed parent and keeps a named project out of draft cleanup', () => {
+    const create = vi.fn((record: unknown) => record)
+    mockedGetDesktopBridge.mockReturnValue({ projects: { create } } as unknown as NonNullable<ReturnType<typeof getDesktopBridge>>)
+    createLocalProject('手动项目', undefined, { parentPath: '/projects' })
+    expect(create.mock.calls[0][0]).toMatchObject({ name: '手动项目', parentPath: '/projects' })
+    expect(create.mock.calls[0][0]).not.toHaveProperty('draft')
+  })
+
   it('browser fallback still creates local project without rootPath', () => {
     mockedGetDesktopBridge.mockReturnValue(null)
 

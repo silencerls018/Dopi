@@ -1,6 +1,6 @@
 import { _electron } from 'playwright'
 import { createRequire } from 'node:module'
-import { mkdtempSync, writeFileSync, readFileSync, existsSync } from 'node:fs'
+import { mkdtempSync, writeFileSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
 import assert from 'node:assert/strict'
@@ -64,16 +64,18 @@ try {
   assert.deepEqual(await page.evaluate(() => ({ session: currentSearchSession, index: candidateIndex, url: document.getElementById('candidatePlayer').src })), playback)
   assert.equal(await page.locator('#candidatePlayer').evaluate(audio => audio.paused), false, 'Completion must not stop playback')
   await page.screenshot({ path: path.join(root, 'streaming-playback.png') })
-  // Favorites use the captured project and the user-defined category name, with no default subfolder.
+  // A bookmark and its category can change during playback without saving audio.
   const first = await page.evaluate(() => window.musicApp.addFavorite({sessionId:browsedSearchSession,index:0}))
   assert.equal(first.ok, true)
-  assert.equal(path.dirname(first.item.track.filePath), path.join(root, '音乐', '收藏音乐'))
+  assert.equal(first.item.status, 'linked')
+  assert.equal(first.item.track.filePath, undefined)
   const category = await page.evaluate(() => window.musicApp.createFavoriteCollection({name:'安静场景'}))
   const move = await page.evaluate(({id,collectionId}) => window.musicApp.moveFavorite({id,collectionId}), {id:first.item.id,collectionId:category.collection.id})
   assert.equal(move.ok, true)
   const favorite = JSON.parse(readFileSync(path.join(root,'music-favorites.json'),'utf8')).items[0]
-  assert.equal(path.dirname(favorite.track.filePath), path.join(root, '音乐', '收藏音乐', '安静场景'))
-  assert.equal(existsSync(favorite.track.filePath), true)
+  assert.equal(favorite.collectionId, category.collection.id)
+  assert.equal(favorite.track.audioUrl, first.item.track.audioUrl)
+  assert.equal(favorite.track.filePath, undefined)
   assert.deepEqual(errors, [])
-  console.log('PASS: source batches and pre-ranking results are playable; final update preserves audio/filter/index; category folders match;',root)
+  console.log('PASS: partial results and bookmarks preserve playback, filters and categories', root)
 } finally { await app?.close() }

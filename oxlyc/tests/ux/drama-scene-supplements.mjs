@@ -52,6 +52,7 @@ export async function verifySceneSupplements({ app, page, lib, exampleJson, scri
   assert.deepEqual(after.generation, before.generation)
   assert.equal(after.library.assets.at(-1).usages[0].quote, '秒针仍在走。')
   assert.equal((await app.evaluate(() => globalThis.sceneReviewCalls)).length, 1)
+  await lib.locator('.drama-management summary').click()
   await button(lib, '查看总表').click()
   const frame = page.frameLocator('iframe[title="原版全剧总表阅读器"]')
   const card = frame.locator('.catalog-card').filter({ hasText: '秒针' })

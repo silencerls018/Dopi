@@ -41,6 +41,6 @@ export function videoTemplatePackage(prompt = videoTemplatePrompt(), durations =
     schema: 'final-video-prompts/v3', script_title: '雨夜', first_actor: '林夏', staging_assets: [],
     shots: durations.map((duration_seconds, index) => ({ shot_id: shotIds[index], duration_seconds, audible_speaker: '' })),
     variants: { '30s': [{ unit_id: '30s-001', shot_ids: shotIds,
-      duration_seconds: durations.reduce((sum, duration) => sum + duration, 0), audible_speakers: [], prompt }] },
+      duration_seconds: durations.reduce((sum, duration) => sum + duration, 0), audible_speakers: [] as string[], prompt }] },
   }
 }

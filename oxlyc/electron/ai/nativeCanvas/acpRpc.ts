@@ -17,7 +17,8 @@ export class AcpRpc {
   private pending = new Map<number, { resolve(value: AcpJson): void; reject(error: Error): void }>();
   onFrame?: (frame: AcpFrame) => void;
   onError?: (error: Error) => void;
-  constructor(bin: string, cwd: string, args: string[], env: NodeJS.ProcessEnv, private readonly label: string, private readonly formatError: (error: unknown) => Error, launch: RpcLaunch = spawn) {
+  constructor(bin: string, cwd: string, args: string[], env: NodeJS.ProcessEnv, private readonly label: string, private readonly formatError: (error: unknown) => Error, launch: RpcLaunch = spawn,
+    private readonly wire: 'jsonrpc' | 'zcode' = 'jsonrpc') {
     this.child = launch(bin, args, { cwd, env, windowsHide: true, detached: process.platform !== 'win32',
       stdio: ['pipe', 'pipe', 'pipe'] }) as RpcChild;
     this.child.stdout.setEncoding('utf8');
@@ -31,7 +32,12 @@ export class AcpRpc {
       while ((end = this.buffer.indexOf('\n')) >= 0) {
         const line = this.buffer.slice(0, end); this.buffer = this.buffer.slice(end + 1);
         if (line.length > 8 * 1024 * 1024) { this.fail(new Error(this.label + " ACP 数据帧过大")); return; }
-        let frame: AcpFrame; try { frame = JSON.parse(line) as AcpFrame; } catch { continue; }
+        let frame: AcpFrame;
+        try { frame = JSON.parse(line) as AcpFrame; }
+        catch {
+          if (this.wire === 'zcode' && line.trim()) { this.fail(new Error('ZCode 返回了无法解析的消息，请检查本机版本')); return; }
+          continue;
+        }
         if (!isAcpObject(frame) || this.closed) continue;
         const waiting = !frame.method && typeof frame.id === 'number' ? this.pending.get(frame.id) : undefined;
         if (waiting) {
@@ -45,7 +51,7 @@ export class AcpRpc {
   }
   private send(frame: AcpFrame) {
     if (this.closed) throw new Error(this.label + " 连接已关闭");
-    this.child.stdin.write(JSON.stringify({ jsonrpc: '2.0', ...frame }) + '\n');
+    this.child.stdin.write(JSON.stringify(this.wire === 'zcode' ? frame : { jsonrpc: '2.0', ...frame }) + '\n');
   }
   request(method: string, params: AcpJson): Promise<AcpJson> {
     if (this.closed) return Promise.reject(new Error(this.label + " 连接已关闭"));

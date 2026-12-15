@@ -23,9 +23,7 @@ primeOxlycColorScheme()
 
 const container = document.getElementById('root')
 if (!container) throw new Error('Root container not found')
-const root = container ? createRoot(container) : null
-
-root?.render(
+createRoot(container).render(
   <React.StrictMode>
     <OxlycColorSchemeProvider>
       <OxlycAppProviders>

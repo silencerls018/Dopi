@@ -55,7 +55,7 @@ export function activeProfile(app = currentApp()) {
     try {
       const state = JSON.parse(fs.readFileSync(path.join(app.dataDir, 'Local State'), 'utf8'));
       profile = state.profile?.last_used || Object.keys(state.profile?.info_cache || {})[0];
-    } catch {}
+    } catch { return 'Default'; }
   }
   return profile || 'Default';
 }

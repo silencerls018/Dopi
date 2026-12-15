@@ -1,3 +1,5 @@
+import { DOUBAO_DESKTOP_CONNECT_LABEL } from '../../../electron/shared/canvasClientSetup'
+
 export const zhTextApi = {
   chooseDefault: '账号已接入，请选择默认文本模型；也可以在各 BOT 中单独选择。',
   doubao: {
@@ -6,7 +8,7 @@ export const zhTextApi = {
     hint: '复用 Windows 豆包登录，消耗该账号额度。支持文本和 BOT 工具决策；工具由 BOT 执行。客户端需保持运行。本接入为实验性功能，已验证豆包 2.34.6；更新后会检测实际兼容性。',
     modelHint: '刷新当前账号实际提供的模型。选择独立于豆包聊天界面，各 BOT 也可单独选择；已有会话保持不变。',
     installation: '豆包客户端', pathMissing: '未检测到 Windows 豆包客户端。', refresh: '刷新登录与模型',
-    loginAction: '启动豆包连接', loginReturn: '豆包本机连接已就绪，请在客户端完成登录后刷新检测。',
+    loginAction: DOUBAO_DESKTOP_CONNECT_LABEL, loginReturn: '豆包本机连接已就绪，请在客户端完成登录后刷新检测。',
     saved: '已保存，下次调用生效。', saveFailed: '豆包设置保存失败。', modelsFailed: '豆包模型列表获取失败。',
   },
   modesHint: '使用通用默认、选择已接入的文本 API，或手动填写独立 API。保存后从下一次任务生效。',
@@ -106,7 +108,7 @@ export const enTextApi = {
     hint: 'Uses your Windows Doubao sign-in and quota for text and BOT tool decisions. The BOT executes tools. Keep Doubao running. Experimental; verified with Doubao 2.34.6. Updates are checked for actual compatibility.',
     modelHint: 'Refresh models available to this account. Selections are independent of Doubao chat and can be overridden per BOT. Existing conversations are preserved.',
     installation: 'Doubao desktop', pathMissing: 'Windows Doubao desktop was not detected.', refresh: 'Refresh sign-in and models',
-    loginAction: 'Start Doubao connection', loginReturn: 'The local Doubao connection is ready. Finish signing in to the app, then refresh detection.',
+    loginAction: 'Open and connect Doubao', loginReturn: 'The local Doubao connection is ready. Finish signing in to the app, then refresh detection.',
     saved: 'Saved. Applies to the next call.', saveFailed: 'Could not save Doubao settings.', modelsFailed: 'Could not retrieve Doubao models.',
   },
   globalReasoning: 'Global BOT reasoning effort',

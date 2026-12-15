@@ -1,12 +1,15 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { BATCH_RUN_TOAST_ID, describeBlockedNotice, runPlanWithToasts } from './batchPlanPreview'
+import { BATCH_RUN_TOAST_ID, confirmAndRunPlan, describeBlockedNotice, runPlanWithToasts, useBatchPlanPreviewStore } from './batchPlanPreview'
 import type { DependencyWavePlan } from '../runner/dependencyWaves'
 import { runGenerationNodesByPlan } from '../runner/generationRunController'
+import { verifyShotsAndReport } from '../agent/shotVerifyStore'
 
 const mocks = vi.hoisted(() => ({
   toast: vi.fn(),
   toastPush: vi.fn(),
   mintSpendGrant: vi.fn(async () => 'retry-grant'),
+  activeCanvas: '01B',
+  origin: { projectId: 'p', canvasId: '01B', sceneName: '01B', nodeTitle: '' },
   nodes: [{ id: 'a', kind: 'image', title: 'A', position: { x: 0, y: 0 } }],
   edges: [],
 }))
@@ -20,8 +23,12 @@ vi.mock('../../api/taskApi', () => ({
   mintSpendGrant: mocks.mintSpendGrant,
 }))
 
-vi.mock('../store/generationCanvasStore', () => ({
-  useGenerationCanvasStore: { getState: () => ({ nodes: mocks.nodes, edges: mocks.edges }) },
+vi.mock('../runner/generationOwner', () => ({
+  captureGenerationOrigin: () => ({ ...mocks.origin, canvasId: mocks.activeCanvas }),
+  isOriginActive: (origin: typeof mocks.origin) => origin.canvasId === mocks.activeCanvas,
+  originDocument: (origin: typeof mocks.origin) => ({ nodes: origin.canvasId === '01B' ? mocks.nodes : [
+    { id: 'a', kind: 'image', title: '同 ID 的 02 镜头', shotIndex: 99 },
+  ], edges: mocks.edges }),
 }))
 
 vi.mock('../agent/shotVerifyStore', () => ({ verifyShotsAndReport: vi.fn() }))
@@ -33,6 +40,18 @@ vi.mock('../runner/generationRunController', () => ({
 function plan(over: Partial<DependencyWavePlan>): DependencyWavePlan {
   return { waves: [], blocked: [], edgesUsed: [], ...over }
 }
+
+it('runs a free pending reuse from the selection toolbar without requesting a spending grant', async () => {
+  vi.clearAllMocks()
+  const reuse = {id:'reuse',kind:'image',title:'站位',position:{x:0,y:0},meta:{blockingForVideoNodeId:'video',
+    sceneDraftKey:'shot-blocking:video',shotBlockingPending:{mode:'reuse',sourceVideoId:'previous-video'}}}
+  mocks.nodes.push(reuse)
+  try {
+    await confirmAndRunPlan(plan({waves:[['reuse']]}))
+    expect(mocks.mintSpendGrant).not.toHaveBeenCalled()
+    expect(runGenerationNodesByPlan).toHaveBeenCalledOnce()
+  } finally {mocks.nodes.pop()}
+})
 
 describe('describeBlockedNotice — 批量「缺啥提示啥」', () => {
   it('无 blocked → null（不提示）', () => {
@@ -65,8 +84,36 @@ describe('describeBlockedNotice — 批量「缺啥提示啥」', () => {
 describe('runPlanWithToasts concurrency', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    mocks.activeCanvas = '01B'
+    useBatchPlanPreviewStore.getState().cancel()
     vi.mocked(runGenerationNodesByPlan).mockResolvedValue({ totalCount: 1, successes: [], failures: [] })
     mocks.mintSpendGrant.mockResolvedValue('retry-grant')
+  })
+
+  it.each(['toolbar', 'preview'])('keeps %s submissions on 01B when authorization finishes on 02', async source => {
+    let authorize!: (grant: string) => void
+    mocks.mintSpendGrant.mockImplementationOnce(() => new Promise(resolve => { authorize = resolve }))
+    const dependencyPlan = plan({ waves: [['a']] })
+    if (source === 'preview') useBatchPlanPreviewStore.getState().open(dependencyPlan)
+    const submitted = source === 'preview' ? useBatchPlanPreviewStore.getState().confirm() : confirmAndRunPlan(dependencyPlan)
+    mocks.activeCanvas = '02'
+    authorize('grant-01B')
+    await submitted
+    expect(runGenerationNodesByPlan).toHaveBeenCalledWith(dependencyPlan, { grantId: 'grant-01B', origin: mocks.origin })
+    expect(mocks.activeCanvas).toBe('02')
+  })
+
+  it('does not retry a run replaced on its original canvas during authorization', async () => {
+    const node = { id: 'failed', kind: 'image', title: '失败镜头', position: { x: 0, y: 0 }, status: 'error', runs: [{ id: 'old' }] }
+    mocks.nodes.push(node)
+    mocks.mintSpendGrant.mockImplementationOnce(async () => {
+      node.runs[0].id = 'new'
+      return 'grant'
+    })
+    try {
+      await confirmAndRunPlan(plan({ waves: [['failed']] }), { expectedRuns: new Map([['failed', 'old']]) })
+      expect(runGenerationNodesByPlan).not.toHaveBeenCalled()
+    } finally { mocks.nodes.pop() }
   })
 
   it('passes the chosen concurrency to the dependency-wave runner', async () => {
@@ -75,6 +122,7 @@ describe('runPlanWithToasts concurrency', () => {
     await runPlanWithToasts(dependencyPlan, { grantId: 'grant-1', concurrency: 4 })
 
     expect(runGenerationNodesByPlan).toHaveBeenCalledWith(dependencyPlan, {
+      origin: mocks.origin,
       grantId: 'grant-1',
       concurrency: 4,
     })
@@ -99,7 +147,7 @@ describe('runPlanWithToasts concurrency', () => {
       .mockResolvedValueOnce({
         totalCount: 1,
         successes: [],
-        failures: [{ nodeId: 'a', error: 'mock failure' }],
+        failures: [{ nodeId: 'a', error: new Error('mock failure') }],
       })
       .mockResolvedValueOnce({
         totalCount: 1,
@@ -116,13 +164,17 @@ describe('runPlanWithToasts concurrency', () => {
       onAction: expect.any(Function),
     })
 
+    mocks.activeCanvas = '02'
     failedToast.onAction()
     await vi.waitFor(() => expect(runGenerationNodesByPlan).toHaveBeenCalledTimes(2))
 
     expect(runGenerationNodesByPlan).toHaveBeenLastCalledWith(expect.any(Object), {
+      origin: mocks.origin,
       grantId: 'retry-grant',
       concurrency: 4,
     })
     expect(mocks.toastPush.mock.calls.slice(2).every(([input]) => input.id === BATCH_RUN_TOAST_ID)).toBe(true)
+    expect(verifyShotsAndReport).not.toHaveBeenCalled()
+    expect(mocks.activeCanvas).toBe('02')
   })
 })

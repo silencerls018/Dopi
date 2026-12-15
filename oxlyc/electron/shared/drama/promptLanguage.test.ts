@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { dramaHeadingLanguage, inspectDramaPromptText, resolveDramaPromptText } from './promptLanguage'
+import { dramaHeadingLanguage, dramaPromptReadingVersions, inspectDramaPromptText, resolveDramaPromptText } from './promptLanguage'
 import { dramaAssetPromptVersions, importDramaMasterTable } from './model'
 
 const zh = '夜里的候车室，一盏钨丝灯照亮窗边。'
@@ -80,6 +80,27 @@ describe('explicit and unmarked drama prompts', () => {
     expect(dramaHeadingLanguage('### 最终提示词（中文）')).toBe('zh')
     expect(dramaHeadingLanguage('NEGATIVE PROMPT')).toBeUndefined()
     expect(dramaHeadingLanguage('imprint on bottle (English)')).toBeUndefined()
+  })
+
+  it('reads complete unlabelled paragraph versions from a reloaded master-table card in either order', () => {
+    const chinese = '一盏旧台灯放在木桌正中，磨砂灯罩照亮桌角。墙面保留细小的裂纹，门上的纸片写着“候车室”。'
+    const english = 'An old lamp stands in the middle of a wooden desk. Its frosted shade lights the corner; cracks cross the wall behind a door marked “候车室”.'
+    for (const raw of [chinese + '\n\n' + english, english + '\r\n \r\n' + chinese]) {
+      const { assets } = importDramaMasterTable({ assets: { 人物资产: [], 场景资产: [['候车室', '01', raw]], 道具资产: [] },
+        roles: [], rows: [], scene_index: [{ sc: '01', scname: '夜', scenes: ['候车室'] }] })
+      const card = JSON.parse(JSON.stringify(assets[0]))
+      expect(dramaPromptReadingVersions(dramaAssetPromptVersions(card))).toEqual({ kind: 'pair', zh: chinese, en: english })
+      expect(() => resolveDramaPromptText(card.prompt, 'zh')).toThrow('中英文版本边界不清')
+      expect(() => resolveDramaPromptText(card.prompt, 'en')).toThrow('中英文版本边界不清')
+      expect(card.sourcePrompt).toBe(raw)
+    }
+    for (const text of [
+      chinese + '\n\nKeep the same composition in the second shot. The lamp and the door must remain on the same side of the desk.',
+      '木桌放在长廊尽头，脚下是湿漉漉的石板。门牌占据了整个画面的中心。\n\n' + english,
+      chinese + '\n\n' + english + '\n\n最后一段补充只适用于英文版。',
+    ]) {
+      expect(dramaPromptReadingVersions(inspectDramaPromptText(text)).kind).not.toBe('pair')
+    }
   })
 
   it('derives both versions on import, legacy reload and manual edit without rewriting the source', () => {

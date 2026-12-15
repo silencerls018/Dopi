@@ -8,11 +8,16 @@ import { useTranslation } from 'react-i18next'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger, WorkbenchButton } from '../../design'
 import { cn } from '../../utils/cn'
 import { useGenerationCanvasStore } from '../generationCanvas/store/generationCanvasStore'
-import { useGenerationQueueStore } from '../generationCanvas/runner/generationQueueStore'
+import { useGenerationQueueStore, type GenerationQueueEntry } from '../generationCanvas/runner/generationQueueStore'
+import { originDocument } from '../generationCanvas/runner/generationOwner'
+import type { GenerationCanvasNode } from '../generationCanvas/model/generationCanvasTypes'
+import { useProjectCanvasStore } from '../project/projectCanvasStore'
 import { TaskCenterPanel } from './TaskCenterPanel'
 import { buildTaskCenterView, resolveTaskButtonTone } from './taskCenterEntries'
 import { useBatchFinishNotifier } from './useBatchFinishNotifier'
 import { DotMatrixIcon } from '../../ui/app-shell/DotMatrixIcon'
+import { WorkDotMatrix } from '../../ui/animation/WorkDotMatrix'
+import { useWorkPatternEnabled } from '../../ui/animation/workDotMatrixPreference'
 
 type Props = {
   /** 点任务行时把用户带到画布上那个节点。 */
@@ -25,6 +30,24 @@ export function TaskCenterButton({ onRevealNode }: Props): JSX.Element {
   const entries = useGenerationQueueStore((state) => state.entries)
   const batches = useGenerationQueueStore((state) => state.batches)
   const nodes = useGenerationCanvasStore((state) => state.nodes)
+  const { projectId, activeCanvasId, canvases } = useProjectCanvasStore()
+  const findNode = React.useMemo(() => {
+    const indices = new Map<string, Map<string, GenerationCanvasNode>>()
+    return (entry: GenerationQueueEntry) => {
+      const owner = batches[entry.batchId]?.owner
+      if (!owner) return
+      const key = JSON.stringify([owner.projectId, owner.canvasId])
+      let index = indices.get(key)
+      if (!index) {
+        const source = owner.projectId === projectId
+          ? (owner.canvasId === activeCanvasId ? nodes : canvases.find(canvas => canvas.id === owner.canvasId)?.snapshot.nodes)
+          : originDocument({ ...owner, sceneName: owner.sceneName, nodeTitle: '' })?.nodes
+        index = new Map(source?.map(node => [node.id, node]))
+        indices.set(key, index)
+      }
+      return index.get(entry.nodeId)
+    }
+  }, [activeCanvasId, batches, canvases, nodes, projectId])
 
   // 失焦提醒的订阅住这里：本按钮全程挂载（跟着顶栏），是最稳的宿主。
   useBatchFinishNotifier()
@@ -42,11 +65,12 @@ export function TaskCenterButton({ onRevealNode }: Props): JSX.Element {
   }, [])
 
   const summary = React.useMemo(
-    () => buildTaskCenterView({ entries, batches, nodes, fallbackTitle: '', now: Date.now() }).summary,
-    [entries, batches, nodes],
+    () => buildTaskCenterView({ entries, batches, findNode, fallbackTitle: '', now: Date.now() }).summary,
+    [entries, batches, findNode],
   )
   const tone = resolveTaskButtonTone(summary)
   const pending = summary.running + summary.queued
+  const patternEnabled = useWorkPatternEnabled()
 
   return (
     <>
@@ -70,11 +94,15 @@ export function TaskCenterButton({ onRevealNode }: Props): JSX.Element {
               data-task-center-trigger="true"
               onClick={() => setOpened((value) => !value)}
             >
-              <DotMatrixIcon
-                name={tone === 'failed' ? 'task-help' : 'task-alert'}
-                size={18}
-                className={tone === 'busy' ? 'animate-pulse motion-reduce:animate-none' : undefined}
-              />
+              {patternEnabled && summary.running > 0 && tone === 'busy' ? (
+                <WorkDotMatrix size={18} autoplay />
+              ) : (
+                <DotMatrixIcon
+                  name={tone === 'failed' ? 'task-help' : 'task-alert'}
+                  size={18}
+                  className={tone === 'busy' ? 'animate-pulse motion-reduce:animate-none' : undefined}
+                />
+              )}
               <span className="max-[1100px]:hidden">{t('taskCenter.title')}</span>
               {pending > 0 ? (
                 <span
@@ -88,7 +116,7 @@ export function TaskCenterButton({ onRevealNode }: Props): JSX.Element {
           <TooltipContent side="bottom">{t('taskCenter.title')}</TooltipContent>
         </Tooltip>
       </TooltipProvider>
-      <TaskCenterPanel opened={opened} onClose={() => setOpened(false)} {...(onRevealNode ? { onRevealNode } : {})} />
+      <TaskCenterPanel opened={opened} findNode={findNode} onClose={() => setOpened(false)} {...(onRevealNode ? { onRevealNode } : {})} />
     </>
   )
 }

@@ -1,3 +1,4 @@
+import { canvasRun } from './fixtures/canvasDirectoryCall';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -18,12 +19,18 @@ afterEach(() => vi.unstubAllEnvs());
 
 const roots: string[] = [];
 const temporary = () => { const root = fs.mkdtempSync(path.join(os.tmpdir(), 'oxlyc-minimax-unit-')); roots.push(root); return root; };
-afterEach(() => { for (const root of roots.splice(0)) fs.rmSync(root, { recursive: true, force: true }); });
+afterEach(async () => {
+  for (const root of roots.splice(0)) {
+    if (path.dirname(path.resolve(root)) === path.resolve(os.tmpdir()) && path.basename(root).startsWith('oxlyc-minimax-unit-')) {
+      await fs.promises.rm(root, { recursive: true, force: true, maxRetries: 4, retryDelay: 100 });
+    }
+  }
+});
 const tools = [{ name: 'oxlyc_read_canvas', inputSchema: { type: 'object' } }, { name: 'oxlyc_edit_canvas', inputSchema: { type: 'object' } }];
 const modelA = 'm:minimax:MiniMax-M3:u', modelB = 'm:fixture:Other%20Provider:v:thinking';
 const entry = { executable: 'node', args: ['fixture/cli.js'], cliPath: 'fixture/cli.js' };
 type Send = (frame: MiniMaxFrame) => void;
-function fixture(prompt: (frame: MiniMaxFrame, send: Send) => void, options: { rejectEffort?: boolean; rejectModel?: string; authError?: boolean; explicitDefault?: boolean;
+function fixture(prompt: (frame: MiniMaxFrame, send: Send) => void, options: { steer?: boolean; rejectEffort?: boolean; rejectModel?: string; authError?: boolean; explicitDefault?: boolean;
   loadOnly?: boolean; wrongResumeId?: boolean; version?: string; resumeError?: string; reply?: (frame: MiniMaxFrame, send: Send) => void } = {}) {
   const child = Object.assign(new EventEmitter(), { stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough(),
     exitCode: null, signalCode: null, kill: vi.fn(() => { child.emit('close', 0); return true; }) }) as unknown as RpcChild;
@@ -39,7 +46,8 @@ function fixture(prompt: (frame: MiniMaxFrame, send: Send) => void, options: { r
     while ((end = buffer.indexOf('\n')) >= 0) {
       const frame = JSON.parse(buffer.slice(0, end)) as MiniMaxFrame; buffer = buffer.slice(end + 1); requests.push(frame);
       queueMicrotask(() => {
-        if (frame.method === 'initialize') send({ id: frame.id, result: { protocolVersion: 1, agentInfo: { version: options.version || '0.7.7' }, agentCapabilities: {
+        if (frame.method === 'initialize') send({ id: frame.id, result: { protocolVersion: 1, agentInfo: { version: options.version || '0.7.7' },
+          ...(options.steer && { _meta: { 'minimax-code/extensions': { methods: ['mcode/session/steer'] } } }), agentCapabilities: {
           loadSession: true, promptCapabilities: { embeddedContext: false }, mcpCapabilities: { http: true },
           sessionCapabilities: options.loadOnly ? {} : { resume: {}, close: {} } } } });
         else if (frame.method === 'authenticate') send(options.authError
@@ -84,6 +92,68 @@ const deps = (fake: ReturnType<typeof fixture>, overrides = {}) => ({ resolveEnt
   timeoutMs: 2000, createMcpClient: () => ({ listTools: async () => tools, callTool: vi.fn(async () => ({ content: [{ type: 'text', text: 'receipt' }] })) }), ...overrides });
 
 describe('MiniMax Code official ACP canvas', () => {
+  it('submits the exact workspace draft through the scoped canvas relay and rejects a different filename', async () => {
+    const data = input(), fake = fixture(() => undefined);
+    const tool = 'oxlyc_drama_analysis', taskId = 'a'.repeat(64), unitId = 'unit-1';
+    const filename = `dopi-${taskId}-${unitId}.json`;
+    const payload = { rows: [], assets: { 道具资产: [] }, source_check: { '1-1': [{ quote: '色厉内荏', props: [] }] } };
+    const workspace = nativeCanvasSessionStore(data).workspace;
+    const callTool = vi.fn(async (_name: string, args: { action: string }) => ({
+      content: [{ type: 'text', text: args.action === 'start' ? JSON.stringify({ taskId, nextUnit: { unitId } }) : 'receipt' }],
+    }));
+    const running = runMiniMaxCanvasTurn(data, deps(fake, { createMcpClient: () => ({
+      listTools: async () => [{ name: tool, inputSchema: { type: 'object' } }], callTool,
+    }) }));
+    try {
+      await vi.waitFor(() => expect(fake.requests.some(frame => frame.method === 'session/prompt')).toBe(true));
+      expect(fake.systemPrompt).toContain('workspaceSubmit.path');
+      const server = fake.server, headers = Object.fromEntries(server.headers.map(header => [header.name, header.value]));
+      const call = async (args: Record<string, unknown>) => {
+        const params = canvasRun(tool, args);
+        const reply = await fetch(server.url, { method: 'POST', headers,
+          body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params }) });
+        return (await reply.json()).result;
+      };
+      const start = await call({ action: 'start' });
+      const { workspaceSubmit } = JSON.parse(start.content[0].text);
+      expect(workspaceSubmit).toEqual({ action: 'submit', taskId, unitId, path: filename });
+      callTool.mockClear();
+      expect((await call({ ...workspaceSubmit, path: '../project.json' })).isError).toBe(true);
+      expect((await call(workspaceSubmit)).isError).toBe(true);
+      fs.writeFileSync(path.join(workspace, filename), '{');
+      expect((await call(workspaceSubmit)).isError).toBe(true);
+      expect(callTool).not.toHaveBeenCalled();
+      fs.writeFileSync(path.join(workspace, filename), '\uFEFF' + JSON.stringify(payload));
+      expect((await call(workspaceSubmit)).content[0].text).toBe('receipt');
+      expect(callTool).toHaveBeenCalledExactlyOnceWith(tool, { action: 'submit', taskId, unitId, payload });
+    } finally {
+      const frame = fake.requests.find(frame => frame.method === 'session/prompt');
+      if (frame) done(frame, fake.send);
+      await running;
+    }
+  });
+  it.each([true, false])('registers in-turn input only for advertised extension methods (steer=%s)', async supported => {
+    const ready = vi.fn<NonNullable<NativeCanvasTurnInput['onSteerReady']>>(), submitted = vi.fn();
+    const fake = fixture(() => undefined, { steer: supported, reply: (frame, send) => {
+      if (frame.method === 'mcode/session/steer') send({ id: frame.id, result: { mode: 'steered', turnId: 'active' } });
+    } });
+    const pending = runMiniMaxCanvasTurn({ ...input(), onSteerReady: ready, onPromptSubmitted: submitted }, deps(fake));
+    await vi.waitFor(() => expect(fake.requests.some(frame => frame.method === 'session/prompt')).toBe(true));
+    expect(submitted).not.toHaveBeenCalled();
+    fake.send({ method: 'session/update', params: { sessionId: 'minimax:native', update: { sessionUpdate: 'agent_thought_chunk' } } });
+    await vi.waitFor(() => expect(submitted).toHaveBeenCalledOnce());
+    const steer = ready.mock.calls.find(([handler]) => handler)?.[0];
+    expect(!!steer).toBe(supported);
+    if (steer) {
+      await steer('queued-1', '保留道具');
+      expect(fake.requests.find(r => r.method === 'mcode/session/steer')?.params)
+        .toEqual({ sessionId: 'minimax:native', text: '保留道具', clientRequestId: 'queued-1' });
+    }
+    done(fake.requests.find(r => r.method === 'session/prompt')!, fake.send);
+    await pending;
+    expect(fake.requests.filter(r => r.method === 'session/prompt')).toHaveLength(1);
+    if (steer) await expect(steer('late', '补充')).rejects.toThrow();
+  });
   it('reads a changed JSON deliverable from the breakdown workspace without reusing an earlier file', async () => {
     const data = input(); data.scope = 'drama'; data.execution = createDraftExecution(data);
     const workspace = nativeCanvasSessionStore(data).workspace;
@@ -144,10 +214,10 @@ describe('MiniMax Code official ACP canvas', () => {
     const fake = fixture((frame, send) => { void (async () => {
       const server = fake.server, headers = Object.fromEntries(server.headers.map(header => [header.name, header.value]));
       const listed = await fetch(server.url, { method: 'POST', headers, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }) }).then(response => response.json());
-      expect(listed.result.tools).toHaveLength(2);
+      expect(listed.result.tools.map((tool: { name: string }) => tool.name)).toEqual(['oxlyc_canvas_directory', 'oxlyc_canvas_run']);
       for (const name of ['oxlyc_read_canvas', 'oxlyc_edit_canvas', 'oxlyc_read_canvas']) {
         const result = await fetch(server.url, { method: 'POST', headers,
-          body: JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name, arguments: {} } }) }).then(response => response.json());
+          body: JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: canvasRun(name) }) }).then(response => response.json());
         expect(result.result.content[0].text).toBe(name);
       }
       done(frame, send);

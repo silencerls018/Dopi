@@ -8,14 +8,11 @@
 import React from 'react'
 import { watchPendingNodePointer, type NodePointerSample } from './pendingNodePointer'
 import { DRAG_ISOLATION_TRIAL } from '../components/dragIsolationTrial'
-
-// Temporary user-requested A/B trial: bypass all three drag-start groups.
-// Set all three true to restore baseline. Deferred history preserves undo.
-const DRAG_START_TRIAL = { selection: true, edges: true, styles: true }
 import type { GenerationCanvasNode } from '../model/generationCanvasTypes'
 import { useGenerationCanvasStore } from '../store/generationCanvasStore'
 import { emitCanvasGesture } from '../events/canvasEventEmitter'
 import { setCanvasDragging } from '../components/canvasDraggingFlag'
+import { createPetHandoff } from '../components/pet/petHandoff'
 import { useCanvasEdgeAutoPan } from '../components/CanvasEdgeAutoPan'
 import {
   applyCanvasEdgeDragPreview,
@@ -75,6 +72,12 @@ export function useNodeDragResize({
   const edgeAutoPan = useCanvasEdgeAutoPan()
   const pendingPointerCleanup = React.useRef<(() => void) | null>(null)
   const dragStartRef = React.useRef<{
+    pointerId: number
+    origin: HTMLElement
+    stage?: Element | null
+    additive: boolean
+    handoff?: ReturnType<typeof createPetHandoff>
+    priorSelection: readonly string[]
     pointerX: number
     pointerY: number
     x: number
@@ -112,7 +115,7 @@ export function useNodeDragResize({
     pendingDragDeltaRef.current = null
     const dragStart = dragStartRef.current
     if (!delta || !dragStart?.dragging) return
-    applyCanvasDragPreview(dragStart.previewTargets, delta, DRAG_START_TRIAL.styles)
+    applyCanvasDragPreview(dragStart.previewTargets, delta)
     applyCanvasEdgeDragPreview(dragStart.edgePreviewTargets, delta)
   }, [])
 
@@ -184,28 +187,34 @@ export function useNodeDragResize({
     flushPendingResize()
   }, [flushPendingResize])
 
+  const cancelDrag = React.useCallback(() => {
+    pendingPointerCleanup.current?.()
+    pendingPointerCleanup.current = null
+    if (moveFrameRef.current !== null) window.cancelAnimationFrame(moveFrameRef.current)
+    moveFrameRef.current = null
+    pendingDragDeltaRef.current = null
+    const drag = dragStartRef.current
+    dragStartRef.current = null
+    // Unmounting an unrelated offscreen card must not cancel another drag.
+    if (!drag?.dragging) return
+    drag.handoff?.cancel()
+    clearCanvasDragPreview(drag.previewTargets)
+    clearCanvasEdgeDragPreview(drag.edgePreviewTargets)
+    edgeAutoPan.stop()
+    if (drag.stage?.isConnected) setCanvasDragging(drag.stage, false)
+    if (drag.origin.hasPointerCapture?.(drag.pointerId)) drag.origin.releasePointerCapture(drag.pointerId)
+  }, [edgeAutoPan])
+
   React.useEffect(
     () => () => {
-      pendingPointerCleanup.current?.()
-      if (moveFrameRef.current !== null) {
-        window.cancelAnimationFrame(moveFrameRef.current)
-        moveFrameRef.current = null
-      }
+      cancelDrag()
       if (resizeFrameRef.current !== null) {
         window.cancelAnimationFrame(resizeFrameRef.current)
         resizeFrameRef.current = null
       }
       pendingResizePatchRef.current = null
-      const dragStart = dragStartRef.current
-      if (dragStart) {
-        clearCanvasDragPreview(dragStart.previewTargets)
-        clearCanvasEdgeDragPreview(dragStart.edgePreviewTargets)
-      }
-      // Unmounting an unrelated offscreen card must not cancel another node's
-      // edge pan or remove the viewport gesture's shared rendering flag.
-      if (dragStart?.dragging) edgeAutoPan.stop()
     },
-    [edgeAutoPan],
+    [cancelDrag],
   )
 
   const handlePointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
@@ -226,9 +235,16 @@ export function useNodeDragResize({
     // <label> 弹文件框（角色/场景/道具卡上传，2026-08-03 群反馈）、画板「打开」、3D 空态启动器
     // 都栽过同一坑。capture 只有「真拖起来」才需要（接住画布外的 move/up），推迟到
     // handlePointerMove 跨过拖拽阈值那一刻再抢（见 dragStart.dragging 翻 true 处）。
-    if (DRAG_START_TRIAL.selection) captureHistory()
+    if (dragStartRef.current) {
+      if (dragStartRef.current.pointerId !== event.pointerId) return
+      cancelDrag()
+    }
     const dragSelection = selected && isMultiSelectActive && !event.shiftKey
     dragStartRef.current = {
+      pointerId: event.pointerId,
+      origin: event.currentTarget,
+      priorSelection: useGenerationCanvasStore.getState().selectedNodeIds,
+      additive: event.shiftKey || event.ctrlKey || event.metaKey,
       pointerX: event.clientX,
       pointerY: event.clientY,
       x: node.position.x,
@@ -243,9 +259,8 @@ export function useNodeDragResize({
       previewTargets: [],
       edgePreviewTargets: [],
     }
-    if (DRAG_START_TRIAL.selection && !dragSelection) selectNode(node.id, event.shiftKey)
-    pendingPointerCleanup.current?.()
-    pendingPointerCleanup.current = watchPendingNodePointer(event.currentTarget, event.pointerId, handlePointerMove, handlePointerUp)
+    if (!dragSelection) selectNode(node.id, event.shiftKey)
+    pendingPointerCleanup.current = watchPendingNodePointer(event.currentTarget, event.pointerId, handlePointerMove, handlePointerUp, cancelDrag)
   }
 
   const handlePointerMove = (event: NodePointerSample) => {
@@ -324,32 +339,22 @@ export function useNodeDragResize({
       return
     }
     const dragStart = dragStartRef.current
-    if (!dragStart) return
+    if (!dragStart || dragStart.pointerId !== event.pointerId) return
     // capture 推迟后，「阈值内松手在画布外」会收不到 pointerup——按键已松的残留 move 必须清态，
     // 否则节点会无按键跟着光标跑。
-    if (event.buttons === 0) {
-      pendingPointerCleanup.current?.()
-      pendingPointerCleanup.current = null
-      if (moveFrameRef.current !== null) {
-        window.cancelAnimationFrame(moveFrameRef.current)
-        moveFrameRef.current = null
-      }
-      pendingDragDeltaRef.current = null
-      clearCanvasDragPreview(dragStart.previewTargets)
-      clearCanvasEdgeDragPreview(dragStart.edgePreviewTargets)
-      dragStartRef.current = null
-      setCanvasDragging(event.currentTarget, false)
-      edgeAutoPan.stop()
-      return
-    }
+    if (event.buttons === 0) return cancelDrag()
     const effectiveZoom = useGenerationCanvasStore.getState().canvasZoom || 1
     const deltaX = Math.round((event.clientX - dragStart.pointerX) / effectiveZoom)
     const deltaY = Math.round((event.clientY - dragStart.pointerY) / effectiveZoom)
     if (!dragStart.dragging) {
       if (Math.abs(deltaX) < 2 && Math.abs(deltaY) < 2) return
       dragStart.dragging = true
+      dragStart.stage = event.currentTarget.closest('.generation-canvas-v2__stage')
+      if (!dragStart.multi && !dragStart.additive && !DRAG_ISOLATION_TRIAL) {
+        dragStart.handoff = createPetHandoff(event.currentTarget, node.id)
+      }
       dragStart.previewTargets = collectNodeDragPreviewTargets(event.currentTarget, dragStart.multi)
-      dragStart.edgePreviewTargets = !DRAG_START_TRIAL.edges ? [] : collectCanvasEdgeDragPreviewTargets(
+      dragStart.edgePreviewTargets = collectCanvasEdgeDragPreviewTargets(
         event.currentTarget,
         new Set(
           dragStart.previewTargets
@@ -357,7 +362,7 @@ export function useNodeDragResize({
             .filter(Boolean),
         ),
       )
-      if (DRAG_START_TRIAL.styles) setCanvasDragging(event.currentTarget, true)
+      setCanvasDragging(event.currentTarget, true)
 
       // 真开拖这一刻才抢 capture：从此 move/up 稳定送达外壳（可拖出画布），且 click 会被
       // 重定向到外壳=拖完不会误触子元素（label 不弹文件框）。短按（阈值内）永远不 capture，
@@ -373,18 +378,30 @@ export function useNodeDragResize({
     dragStart.lastDeltaX = deltaX
     dragStart.lastDeltaY = deltaY
     scheduleDragPreview({ x: deltaX, y: deltaY })
-    if (!DRAG_ISOLATION_TRIAL) edgeAutoPan.update(event.clientX, event.clientY, handleEdgePan)
+    if (dragStart.handoff?.move(event)) edgeAutoPan.stop()
+    else if (!DRAG_ISOLATION_TRIAL) edgeAutoPan.update(event.clientX, event.clientY, handleEdgePan)
   }
 
   const handlePointerUp = (event: NodePointerSample) => {
+    const dragStart = dragStartRef.current
+    if (dragStart && dragStart.pointerId !== event.pointerId) return
     pendingPointerCleanup.current?.()
     pendingPointerCleanup.current = null
+    if (dragStart?.handoff?.drop(event)) {
+      // Movement is still just a DOM preview. Restore it without touching
+      // the undo/redo journal, the persisted graph or its event stream.
+      cancelDrag()
+      const state = useGenerationCanvasStore.getState()
+      if (state.selectedNodeIds.length === 1 && state.selectedNodeIds[0] === node.id && !dragStart.priorSelection.includes(node.id)) {
+        state.selectNodes(dragStart.priorSelection)
+      }
+      return
+    }
     edgeAutoPan.stop()
     flushScheduledMove()
     flushScheduledResize()
-    const dragStart = dragStartRef.current
     if (dragStart?.dragging) {
-      if (!DRAG_START_TRIAL.selection) captureHistory()
+      captureHistory()
       if (dragStart.multi) {
         moveSelectedNodes(
           { x: dragStart.lastDeltaX, y: dragStart.lastDeltaY },
@@ -408,7 +425,7 @@ export function useNodeDragResize({
       if (dragStart?.dragging) emitDragSettled(dragStart.multi)
       commitPersistedChange()
     }
-    if (DRAG_START_TRIAL.selection && dragStart && !dragStart.dragging && dragStart.collapseSelectionOnClick) {
+    if (dragStart && !dragStart.dragging && dragStart.collapseSelectionOnClick) {
       selectNode(node.id, false)
     }
     dragStartRef.current = null

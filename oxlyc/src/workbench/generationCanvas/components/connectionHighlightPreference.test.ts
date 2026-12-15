@@ -29,10 +29,12 @@ describe('connection highlight preference', () => {
     Reflect.deleteProperty(globalThis, 'window')
   })
 
-  it('offers default plus six curated colors', () => {
-    expect(CONNECTION_HIGHLIGHT_COLORS).toHaveLength(7)
+  it('keeps the default and all existing choices alongside iris', () => {
+    expect(CONNECTION_HIGHLIGHT_COLORS.map(option => option.id).sort()).toEqual([
+      'auroraTeal', 'champagne', 'default', 'iris', 'moonstone', 'roseQuartz', 'sageMist', 'smokyAmethyst',
+    ])
     expect(CONNECTION_HIGHLIGHT_COLORS[0].id).toBe('default')
-    expect(new Set(CONNECTION_HIGHLIGHT_COLORS.map((option) => option.value)).size).toBe(7)
+    expect(new Set(CONNECTION_HIGHLIGHT_COLORS.map((option) => option.value)).size).toBe(CONNECTION_HIGHLIGHT_COLORS.length)
   })
 
   it('persists a valid selection and rejects unknown stored values', () => {

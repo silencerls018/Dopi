@@ -133,27 +133,37 @@ try {
       globalThis.__zoomRequests = []
     })))
   }
-  const observe = async () => win.evaluate(() => {
+  const observe = async mode => win.evaluate(mode => {
+    const mediaSurface = node => node?.querySelector('canvas[data-node-video-poster]') || node?.querySelector('canvas[data-node-preview-bitmap],video,img')
     const refs = Object.fromEntries(['image-a', 'image-b', 'video-c'].map(id => {
       const node = document.querySelector('[data-node-id="' + id + '"]')
-      return [id, { node, surface: node?.querySelector('canvas[data-node-preview-bitmap],video,img') }]
+      return [id, { node, surface: mediaSurface(node), lightweight: node?.dataset.renderMode === 'lightweight' }]
     }))
-    const result = { frames: 0, replaced: [], hidden: [], placeholders: [], blankPreviews: [], backingUpscales: 0, metadataReloads: 0 }
+    const transitions = Object.fromEntries(Object.keys(refs).map(id => [id, []]))
+    const result = { frames: 0, transitions, replaced: [], hidden: [], placeholders: [], blankPreviews: [], backingUpscales: 0, metadataReloads: 0 }
     window.__zoomResult = result
-    const video = refs['video-c'].surface
-    if (video?.tagName === 'VIDEO') for (const type of ['loadedmetadata', 'emptied']) video.addEventListener(type, () => result.metadataReloads++)
+    const video = refs['video-c'].node?.querySelector('video')
+    if (video) for (const type of ['loadedmetadata', 'emptied']) video.addEventListener(type, () => result.metadataReloads++)
     window.__zoomSampling = true
     const tick = () => {
       if (!window.__zoomSampling) return
       result.frames++
       for (const [id, ref] of Object.entries(refs)) {
         const node = document.querySelector('[data-node-id="' + id + '"]')
-        const surface = node?.querySelector('canvas[data-node-video-poster]') || node?.querySelector('canvas[data-node-preview-bitmap],video,img')
+        const surface = mediaSurface(node)
+        const lightweight = node?.dataset.renderMode === 'lightweight'
         const painted = surface?.tagName === 'CANVAS'
           ? surface.hasAttribute('data-node-video-poster') ? surface.dataset.posterPainted === 'true' : Boolean(surface.dataset.previewWidth)
           : surface?.tagName === 'VIDEO' ? surface.readyState >= 2 : surface?.naturalWidth > 0
         if (node && !painted && !result.blankPreviews.includes(id)) result.blankPreviews.push(id)
-        if (node !== ref.node || surface !== ref.surface) { if (!result.replaced.includes(id)) result.replaced.push(id) }
+        // Performance mode switches React components at the overview threshold.
+        // Only a painted handoff may reset the identity checked on subsequent frames.
+        if (mode === 'performance' && ref.node && ref.surface && node && painted && lightweight !== ref.lightweight) {
+          transitions[id].push(lightweight ? 'lightweight' : 'full')
+          Object.assign(ref, { node, surface, lightweight })
+        } else if ((node !== ref.node || surface !== ref.surface) && !result.replaced.includes(id)) {
+          result.replaced.push(id)
+        }
         if (surface && Number(getComputedStyle(surface).opacity) === 0) { if (!result.hidden.includes(id)) result.hidden.push(id) }
         if (node?.querySelector('.generation-canvas-v2-node__media-loading') && !result.placeholders.includes(id)) result.placeholders.push(id)
         if (surface?.tagName === 'CANVAS' && Number(surface.dataset.previewWidth) && surface.width > Number(surface.dataset.previewWidth)) result.backingUpscales++
@@ -161,7 +171,7 @@ try {
       requestAnimationFrame(tick)
     }
     requestAnimationFrame(tick)
-  })
+  }, mode)
   const finish = async () => win.evaluate(() => { window.__zoomSampling = false; return window.__zoomResult })
   const audits = {}
   for (const mode of ['normal', 'performance']) {
@@ -177,7 +187,7 @@ try {
       })
     }
     await resetRequests()
-    await observe()
+    await observe(mode)
     await zoomTo(0.45)
     if (mode === 'normal') await win.waitForFunction(() => document.querySelector('[data-node-id="image-a"] [data-node-preview-bitmap]')?.dataset.naturalWidth === '320')
     const firstZoomOutRequests = await previewRequests()
@@ -228,7 +238,13 @@ try {
         assert(!result.requests.some(url => url.endsWith('/fixture-b.png')), mode + ': warm source bitmap is reused')
         continue
       }
-      assert.deepEqual(result.replaced, [], mode + ': zoom keeps mounted media surfaces')
+      // With 87 nodes the zoom sequence enters and leaves overview three times.
+      const expected = mode === 'performance' ? ['lightweight', 'full', 'lightweight', 'full', 'lightweight', 'full'] : []
+      for (const [id, transitions] of Object.entries(result.transitions)) {
+        assert.deepEqual(transitions, expected, mode + ': expected overview transitions for ' + id)
+      }
+      assert.deepEqual(result.replaced, [], mode + ': zoom keeps mounted media surfaces within each detail level')
+      assert.deepEqual(result.blankPreviews, [], mode + ': previews remain painted across zoom and detail changes')
       assert.deepEqual(result.hidden, [], mode + ': loaded previews stay visible')
       assert.deepEqual(result.placeholders, [], mode + ': zoom does not restore loading placeholders')
       assert.equal(result.backingUpscales, 0, mode + ': backing never exceeds its decoded bitmap')

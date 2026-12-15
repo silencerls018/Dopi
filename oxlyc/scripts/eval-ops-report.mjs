@@ -40,7 +40,7 @@ function discoverProjectDirs() {
       projects.add(dir);
       continue;
     }
-    let entries = [];
+    let entries;
     try {
       entries = fs.readdirSync(dir, { withFileTypes: true });
     } catch {
@@ -57,7 +57,7 @@ function discoverProjectDirs() {
 
 function* eventLogFiles(projectDir) {
   const eventsDir = path.join(projectDir, ".oxlyc", "events");
-  let files = [];
+  let files;
   try {
     files = fs.readdirSync(eventsDir);
   } catch {

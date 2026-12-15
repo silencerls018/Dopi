@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+vi.mock('electron', async () => ({ safeStorage: (await import('../testSupport/testSafeStorage')).testSafeStorage }))
 import { parse } from 'yaml';
 const state = vi.hoisted(() => ({ roots: [] as string[], routes: [] as Array<{ home: string; profile: string }>, rpc: vi.fn(), native: false, accountEffort: 'high', compatibility: false }));
 vi.mock('../settings/nativeTextCompatibility', () => ({ isNativeTextBridgeEnabled: () => state.compatibility }));
@@ -50,13 +51,13 @@ it('leaves an ordinary API session override intact when compatibility is disable
   expect(state.rpc).toHaveBeenCalledTimes(1);
   expect(state.rpc.mock.calls[0][2]).toBe('session.activate');
 });
-beforeEach(() => {
+beforeEach(async () => {
   state.native = false; state.accountEffort = 'high'; state.compatibility = false;
   root = fs.mkdtempSync(path.join(os.tmpdir(), 'oxlyc-global-bots-'));
   vi.stubEnv('OXLYC_SETTINGS_DIR', path.join(root, 'settings')); vi.stubEnv('HERMES_HOME', path.join(root, 'shared'));
   for (const vendor of ['a', 'b']) {
     upsertModelCatalogVendor({ key: vendor, name: vendor, enabled: true, authType: 'bearer', baseUrlHint: `https://${vendor}.example/v1` });
-    upsertModelCatalogVendorApiKey(vendor, { apiKey: `test-${vendor}`, enabled: true });
+    await upsertModelCatalogVendorApiKey(vendor, { apiKey: `test-${vendor}`, enabled: true });
     upsertModelCatalogModel({ vendorKey: vendor, modelKey: 'text', modelAlias: `${vendor}-model`, kind: 'text', enabled: true, meta: { supports_reasoning: true, reasoning: { supported_efforts: ['low', 'high', 'adaptive-next'], mandatory: true } } });
   }
   state.roots = [path.join(root, 'project0'), path.join(root, 'project1')]; state.routes = [];

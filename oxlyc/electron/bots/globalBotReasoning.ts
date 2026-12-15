@@ -17,7 +17,17 @@ export function reasoningChoices(caps: BotModelCapabilities): Omit<TextApiReason
   return { state, options: [...new Set(['default', ...levels])], ...(caps.actualModel ? { actualModel: caps.actualModel } : {}) };
 }
 
-export async function globalReasoningChoices(ref: TextApiRef): Promise<Omit<TextApiReasoning, 'selected'>> {
+export type ReasoningLookup = 'connected-only' | 'start-if-needed';
+
+async function gatewayOptions(lookup: ReasoningLookup) {
+  if (lookup === 'connected-only') return hermesRuntimeManager.readConnectedModelOptions(8_000);
+  const route = hermesRuntimeManager.startedDesktopRoutes()[0];
+  return route && route.home !== hermesRoot()
+    ? hermesRuntimeManager.requestHomeDesktopRpc(route.home, route.profile, 'model.options', {}, 8_000)
+    : hermesRuntimeManager.requestProfileDesktopRpc(route?.profile || hermesActiveProfile(), 'model.options', {}, 8_000);
+}
+
+export async function globalReasoningChoices(ref: TextApiRef, lookup: ReasoningLookup = 'start-if-needed'): Promise<Omit<TextApiReasoning, 'selected'>> {
   const catalog = readCatalog();
   const model = catalog.models.find(row => row.vendorKey === ref.vendorKey && row.modelKey === ref.modelKey);
   const vendor = catalog.vendors.find(row => row.key === ref.vendorKey);
@@ -30,10 +40,7 @@ export async function globalReasoningChoices(ref: TextApiRef): Promise<Omit<Text
     const discovered = await discoveredTextModelReasoning(ref.vendorKey, model?.modelAlias || ref.modelKey);
     if (discovered) return reasoningChoices(discovered);
     try {
-      const route = hermesRuntimeManager.startedDesktopRoutes()[0];
-      const options = route && route.home !== hermesRoot()
-        ? await hermesRuntimeManager.requestHomeDesktopRpc(route.home, route.profile, 'model.options', {}, 8_000)
-        : await hermesRuntimeManager.requestProfileDesktopRpc(route?.profile || hermesActiveProfile(), 'model.options', {}, 8_000);
+      const options = await gatewayOptions(lookup);
       caps = { ...caps, ...gatewayModelCapabilities(options, ref.vendorKey, vendor?.name || ref.vendorKey,
         model?.modelAlias || ref.modelKey, `custom:${catalogProviderName(ref.vendorKey)}`) };
     } catch { /* Catalog metadata remains usable when the gateway is unavailable. */ }

@@ -1,6 +1,8 @@
 const { contextBridge, ipcRenderer } = require('electron')
 
 contextBridge.exposeInMainWorld('musicApp', {
+  supportsPlayerShortcut: process.platform === 'win32',
+  localPlayerCommand: (action, language, reference) => ipcRenderer.invoke('music:local-player', { action, language, reference }),
   onAudioAccess: callback => {
     const listener = (_event, value) => callback(value)
     ipcRenderer.on('music:audio-access', listener)
@@ -9,6 +11,12 @@ contextBridge.exposeInMainWorld('musicApp', {
   listeningHistory: () => ipcRenderer.invoke('music:listening-list'),
   markListened: (input) => ipcRenderer.invoke('music:listening-mark', input),
   favorites: () => ipcRenderer.invoke('music:favorites-list'),
+  favoriteLinksTarget: () => ipcRenderer.invoke('music:favorite-links-target'),
+  saveFavoriteLinksTarget: input => ipcRenderer.invoke('music:favorite-links-target-save', input),
+  favoriteLinksSetup: action => ipcRenderer.invoke('music:favorite-links-setup', action),
+  favoriteLinksQr: action => ipcRenderer.invoke('music:favorite-links-qr', action),
+  openFavoriteLinksAuth: url => ipcRenderer.invoke('music:favorite-links-open-auth', url),
+  syncFavoriteLinks: remote => ipcRenderer.invoke('music:favorite-links-sync', remote),
   creativeFavorites: () => ipcRenderer.invoke('music:creative-favorites-list'),
   addCreativeFavorite: input => ipcRenderer.invoke('music:creative-favorites-add', input),
   removeCreativeFavorite: input => ipcRenderer.invoke('music:creative-favorites-remove', input),

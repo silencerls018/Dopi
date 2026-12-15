@@ -3,12 +3,14 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 vi.mock("../settings/settingsRoot", () => ({ getSettingsRoot: () => process.env.MUSIC_SETTINGS_TEST_ROOT }));
-vi.mock("electron", () => ({ safeStorage: {
-  isEncryptionAvailable: () => true,
-  encryptString: (value: string) => Buffer.from([...value].reverse().join("")),
-  decryptString: (value: Buffer) => [...value.toString()].reverse().join(""),
-} }));
-import { musicCredentials, musicSettingsView, readMusicSettings, saveMusicSettings } from "./musicSettings";
+const storage = vi.hoisted(() => ({
+  isAsyncEncryptionAvailable: vi.fn(async () => true),
+  getSelectedStorageBackend: () => "gnome_libsecret",
+  encryptStringAsync: vi.fn(async (value: string) => Buffer.from([...value].reverse().join(""))),
+  decryptStringAsync: vi.fn(async (value: Buffer) => ({ result: [...value.toString()].reverse().join(""), shouldReEncrypt: false })),
+}));
+vi.mock("electron", () => ({ safeStorage: storage }));
+import { initializeMusicKeys, musicCredentials, musicSettingsView, readMusicSettings, saveMusicSettings } from "./musicSettings";
 import { resolveGeneralApiRuntimeWithCatalog } from "../catalog/generalApiRuntime";
 import type { CatalogState } from "../catalog/types";
 
@@ -30,6 +32,20 @@ describe("music API separation and general API inheritance", () => {
     vi.unstubAllEnvs();
     fs.rmSync(root, { recursive: true, force: true });
   });
+  it.each([null, {}, { models: [null], vendors: [] }, { models: makeCatalog().models }])(
+    "keeps startup and legacy music settings intact with an incomplete catalog %j", async catalog => {
+      const legacy = { analysisModelKey: "deepseek" };
+      write("music-settings.json", legacy);
+      write("model-catalog.json", catalog);
+      await initializeMusicKeys();
+      expect(readMusicSettings().analysisApiMode).toBe("custom");
+      expect(() => musicCredentials("analysis")).toThrow("完整填写自定义");
+      expect(read("music-settings.json")).toEqual(legacy);
+      expect(read("model-catalog.json")).toEqual(catalog);
+      write("model-catalog.json", makeCatalog());
+      expect(musicCredentials("analysis")).toMatchObject({ model: "deepseek-chat", apiKey: "general-key" });
+    },
+  );
   it("inherits the same general API as other roles without any music settings and follows edits", () => {
     const state = makeCatalog();
     write("model-catalog.json", state);
@@ -70,20 +86,20 @@ describe("music API separation and general API inheritance", () => {
     write("model-catalog.json", state);
     expect(() => musicCredentials("analysis")).toThrow("通用 API 尚未配置");
   });
-  it("only overrides analysis after custom mode is selected, and switches back to general", () => {
+  it("only overrides analysis after custom mode is selected, and switches back to general", async () => {
     write("model-catalog.json", makeCatalog());
     const custom = { ...readMusicSettings(), analysisBaseUrl: "https://analysis.example/v1", analysisModel: "custom-model", analysisApiKey: "custom-key" };
-    saveMusicSettings(custom);
+    await saveMusicSettings(custom);
     expect(musicCredentials("analysis").apiKey).toBe("general-key");
-    saveMusicSettings({ ...readMusicSettings(), analysisApiMode: "custom" });
+    await saveMusicSettings({ ...readMusicSettings(), analysisApiMode: "custom" });
     expect(musicCredentials("analysis")).toMatchObject({ apiKey: "custom-key", model: "custom-model", endpoint: "https://analysis.example/v1/chat/completions" });
-    saveMusicSettings({ ...readMusicSettings(), analysisApiMode: "general" });
+    await saveMusicSettings({ ...readMusicSettings(), analysisApiMode: "general" });
     expect(musicCredentials("analysis").apiKey).toBe("general-key");
     expect(read("model-catalog.json")).toEqual(makeCatalog());
   });
-  it("reports incomplete custom settings without silently falling back to the general key", () => {
+  it("reports incomplete custom settings without silently falling back to the general key", async () => {
     write("model-catalog.json", makeCatalog());
-    saveMusicSettings({ ...readMusicSettings(), analysisApiMode: "custom" });
+    await saveMusicSettings({ ...readMusicSettings(), analysisApiMode: "custom" });
     expect(() => musicCredentials("analysis")).toThrow("完整填写自定义");
   });
   it("requires separate external keys even if the catalog or launcher contains general keys", () => {
@@ -96,16 +112,16 @@ describe("music API separation and general API inheritance", () => {
     expect(() => musicCredentials("music")).toThrow("ElevenLabs");
     expect(() => musicCredentials("freesound")).toThrow("Freesound");
   });
-  it("uses each external key only with its official endpoint, independently of the catalog", () => {
-    saveMusicSettings({ ...readMusicSettings(), elevenLabsApiKey: "eleven-key", freesoundApiKey: "freesound-key" });
+  it("uses each external key only with its official endpoint, independently of the catalog", async () => {
+    await saveMusicSettings({ ...readMusicSettings(), elevenLabsApiKey: "eleven-key", freesoundApiKey: "freesound-key" });
     expect(musicCredentials("music")).toEqual({ apiKey: "eleven-key", endpoint: "https://api.elevenlabs.io/v1/music?output_format=mp3_44100_128", model: "music_v2" });
     expect(musicCredentials("freesound")).toEqual({ apiKey: "freesound-key", endpoint: "https://freesound.org/apiv2/search/text/", model: "" });
     write("model-catalog.json", makeCatalog());
     expect(musicCredentials("music").apiKey).toBe("eleven-key");
     expect(musicCredentials("freesound").apiKey).toBe("freesound-key");
   });
-  it("encrypts independent keys and never returns key material or records to the renderer", () => {
-    const view = saveMusicSettings({ ...readMusicSettings(), analysisApiKey: "analysis-secret", elevenLabsApiKey: "eleven-secret", freesoundApiKey: "freesound-secret" });
+  it("encrypts independent keys and never returns key material or records to the renderer", async () => {
+    const view = await saveMusicSettings({ ...readMusicSettings(), analysisApiKey: "analysis-secret", elevenLabsApiKey: "eleven-secret", freesoundApiKey: "freesound-secret" });
     const stored = fs.readFileSync(path.join(root, "music-settings.json"), "utf8");
     for (const secret of ["analysis-secret", "eleven-secret", "freesound-secret"]) {
       expect(stored).not.toContain(secret);
@@ -115,21 +131,57 @@ describe("music API separation and general API inheritance", () => {
     expect(read("music-settings.json").elevenLabsKeyRecord.enc).toBe("safeStorage");
     expect(view).toMatchObject({ hasAnalysisApiKey: true, hasElevenLabsApiKey: true, hasFreesoundApiKey: true });
   });
-  it("retains omitted keys, rotates without restart, and removes only an explicitly cleared key", () => {
-    saveMusicSettings({ ...readMusicSettings(), elevenLabsApiKey: "eleven-first", freesoundApiKey: "freesound-key" });
-    saveMusicSettings({ ...readMusicSettings(), musicModel: "music_v1" });
+  it("loads all three encrypted keys again after a cold start and follows external rotations", async () => {
+    await saveMusicSettings({ ...readMusicSettings(), analysisApiMode: "custom", analysisBaseUrl: "https://example.org",
+      analysisModel: "fixture-model", analysisApiKey: "analysis", elevenLabsApiKey: "first", freesoundApiKey: "sound" });
+    const saved = read("music-settings.json");
+    write("music-settings.json", {});
+    await initializeMusicKeys();
+    expect(() => musicCredentials("music")).toThrow("ElevenLabs");
+    write("music-settings.json", saved);
+    storage.decryptStringAsync.mockClear();
+    await initializeMusicKeys();
+    expect(storage.decryptStringAsync).toHaveBeenCalledTimes(3);
+    expect(musicCredentials("analysis").apiKey).toBe("analysis");
+    expect(musicCredentials("music").apiKey).toBe("first");
+    expect(musicCredentials("freesound").apiKey).toBe("sound");
+    saved.elevenLabsKeyRecord.apiKey = (await storage.encryptStringAsync("second")).toString("base64");
+    write("music-settings.json", saved);
+    await initializeMusicKeys();
+    expect(musicCredentials("music").apiKey).toBe("second");
+    expect(read("music-settings.json")).toEqual(saved);
+  });
+  it("serializes overlapping saves and leaves all previous records intact after an encryption failure", async () => {
+    const current = readMusicSettings();
+    await Promise.all([
+      saveMusicSettings({ ...current, elevenLabsApiKey: "first" }),
+      saveMusicSettings({ ...current, freesoundApiKey: "second" }),
+    ]);
+    const before = read("music-settings.json");
+    expect(musicCredentials("music").apiKey).toBe("first");
+    expect(musicCredentials("freesound").apiKey).toBe("second");
+    storage.isAsyncEncryptionAvailable.mockResolvedValueOnce(false);
+    await expect(saveMusicSettings({ ...current, elevenLabsApiKey: "new", freesoundApiKey: "" })).rejects.toThrow("系统安全存储");
+    expect(read("music-settings.json")).toEqual(before);
+    expect(musicCredentials("music").apiKey).toBe("first");
+    await saveMusicSettings({ ...current, elevenLabsApiKey: "retry" });
+    expect(musicCredentials("music").apiKey).toBe("retry");
+  });
+  it("retains omitted keys, rotates without restart, and removes only an explicitly cleared key", async () => {
+    await saveMusicSettings({ ...readMusicSettings(), elevenLabsApiKey: "eleven-first", freesoundApiKey: "freesound-key" });
+    await saveMusicSettings({ ...readMusicSettings(), musicModel: "music_v1" });
     expect(musicCredentials("music")).toMatchObject({ apiKey: "eleven-first", model: "music_v1" });
-    saveMusicSettings({ ...readMusicSettings(), elevenLabsApiKey: "eleven-second" });
+    await saveMusicSettings({ ...readMusicSettings(), elevenLabsApiKey: "eleven-second" });
     expect(musicCredentials("music").apiKey).toBe("eleven-second");
-    saveMusicSettings({ ...readMusicSettings(), elevenLabsApiKey: "" });
+    await saveMusicSettings({ ...readMusicSettings(), elevenLabsApiKey: "" });
     expect(() => musicCredentials("music")).toThrow("ElevenLabs");
     expect(musicCredentials("freesound").apiKey).toBe("freesound-key");
   });
-  it("preserves a legacy explicit analysis selection as custom without copying external vendor references", () => {
+  it("preserves a legacy explicit analysis selection as custom without copying external vendor references", async () => {
     write("model-catalog.json", makeCatalog());
     write("music-settings.json", { analysisModelKey: "deepseek", musicVendorKey: "v", freesoundVendorKey: "v", musicModel: "music_v1" });
     expect(readMusicSettings()).toMatchObject({ analysisApiMode: "custom", analysisModel: "deepseek-chat" });
-    saveMusicSettings(readMusicSettings());
+    await saveMusicSettings(readMusicSettings());
     expect(musicCredentials("analysis").apiKey).toBe("general-key");
     const stored = read("music-settings.json");
     expect(stored.version).toBe(2);
@@ -137,14 +189,14 @@ describe("music API separation and general API inheritance", () => {
     expect(stored.freesoundVendorKey).toBeUndefined();
     expect(() => musicCredentials("music")).toThrow("ElevenLabs");
   });
-  it("rejects invalid music versions, credentials and analysis URLs without overwriting settings", () => {
-    saveMusicSettings({ ...readMusicSettings(), elevenLabsApiKey: "saved-key" });
-    expect(() => saveMusicSettings({ ...readMusicSettings(), musicModel: "deepseek-chat" as never })).toThrow("音乐生成版本");
-    expect(() => saveMusicSettings({ ...readMusicSettings(), elevenLabsApiKey: "x".repeat(4097) })).toThrow("格式");
-    expect(() => saveMusicSettings({ ...readMusicSettings(), analysisBaseUrl: "https://user:secret@api.example" })).toThrow("API 地址");
+  it("rejects invalid music versions, credentials and analysis URLs without overwriting settings", async () => {
+    await saveMusicSettings({ ...readMusicSettings(), elevenLabsApiKey: "saved-key" });
+    await expect(saveMusicSettings({ ...readMusicSettings(), musicModel: "deepseek-chat" as never })).rejects.toThrow("音乐生成版本");
+    await expect(saveMusicSettings({ ...readMusicSettings(), elevenLabsApiKey: "x".repeat(4097) })).rejects.toThrow("格式");
+    await expect(saveMusicSettings({ ...readMusicSettings(), analysisBaseUrl: "https://user:secret@api.example" })).rejects.toThrow("API 地址");
     expect(musicCredentials("music").apiKey).toBe("saved-key");
   });
-  it('selects a saved API or client without changing the general default, and fails closed when removed', () => {
+  it('selects a saved API or client without changing the general default, and fails closed when removed', async () => {
     write('hermes-account-compatibility.json', { enabled: true });
     const state = makeCatalog();
     state.models.push({ modelKey: 'codex-agent', modelAlias: 'codex-agent', vendorKey: 'codex-agent', kind: 'text', enabled: true });
@@ -152,7 +204,7 @@ describe("music API separation and general API inheritance", () => {
     Object.assign(state.apiKeysByVendor, { 'codex-agent': { apiKey: 'local-token', enabled: true, enc: 'plain' } });
     Object.assign(state, { defaultTextModel: { vendorKey: 'v', modelKey: 'deepseek' } });
     write('model-catalog.json', state);
-    saveMusicSettings({ ...readMusicSettings(), analysisApiMode: 'catalog',
+    await saveMusicSettings({ ...readMusicSettings(), analysisApiMode: 'catalog',
       analysisSource: { vendorKey: 'codex-agent', modelKey: 'codex-agent', nativeModel: 'client-music-model' }, elevenLabsApiKey: 'music-secret' });
     expect(musicCredentials('analysis')).toMatchObject({ apiKey: 'local-token', model: 'codex-agent', nativeVendor: 'codex-agent', nativeModel: 'client-music-model' });
     expect(read('model-catalog.json')).toEqual(state);
@@ -161,7 +213,7 @@ describe("music API separation and general API inheritance", () => {
     state.vendors[1].enabled = false; write('model-catalog.json', state);
     expect(() => musicCredentials('analysis')).toThrow('不会自动切换账号');
     expect(readMusicSettings().analysisSource?.nativeModel).toBe('client-music-model');
-    saveMusicSettings({ ...readMusicSettings(), analysisApiMode: 'general' });
+    await saveMusicSettings({ ...readMusicSettings(), analysisApiMode: 'general' });
     expect(musicCredentials('analysis')).toMatchObject({ model: 'deepseek-chat', apiKey: 'general-key' });
   });
 });

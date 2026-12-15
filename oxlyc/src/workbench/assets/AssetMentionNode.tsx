@@ -31,6 +31,11 @@ export const AssetMention = Node.create({
         parseHTML: (element) => element.getAttribute('data-url') || '',
         renderHTML: (attributes) => ({ 'data-url': attributes.url as string }),
       },
+      referenceCaption: {
+        default: '',
+        parseHTML: element => element.getAttribute('data-reference-caption') || '',
+        renderHTML: attrs => attrs.referenceCaption ? { 'data-reference-caption': attrs.referenceCaption } : {},
+      },
       // 仅用于 UI 显示「图片N」，持久化仍只认 url；编号始终由当前有序参考图列表实时投影。
       index: {
         default: null,

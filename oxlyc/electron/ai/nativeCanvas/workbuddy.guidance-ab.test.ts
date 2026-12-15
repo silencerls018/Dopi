@@ -6,10 +6,11 @@ import { expect, it, vi } from 'vitest';
 import { createMcpProtocol } from '../../capabilityCore/mcpProtocol';
 import { CANVAS_ASSISTANT_METHODS } from '../../shared/canvasAssistant';
 import type { RpcLaunch } from '../codexAgent/rpcClient';
-import { runWorkBuddyCanvasTurn } from './workbuddyRuntime';
+import { nativeCanvasWorkBuddyArgs, runWorkBuddyCanvasTurn } from './workbuddyRuntime';
 import { nativeCanvasSessionStore } from './sessionStore';
 import { nativeCanvasTaskGuidance } from './taskGuidance';
 import type { CanvasMcpResult, CanvasMcpTool } from './mcpClient';
+import { withWorkBuddyModelCatalog } from './modelCatalog';
 
 vi.mock('../workbuddyAgent/service', () => ({ resolveConfiguredWorkBuddyEntry: () => null }));
 
@@ -59,9 +60,9 @@ it.skipIf(process.env.OXLYC_WORKBUDDY_GUIDANCE_AB !== '1')('compares one matched
         if (event.type === 'content-delta') firstTextMs ??= Math.round(performance.now() - started);
         if (event.type === 'runtime-status') console.log('AB_PHASE', arm, Math.round(performance.now() - started), event.label);
       } };
-    const result = await runWorkBuddyCanvasTurn(input, { launch, timeoutMs: 180_000,
-      resolveEntry: () => ({ hostExe: path.join(process.env.LOCALAPPDATA!, 'codebuddy', 'bin', 'codebuddy.exe'), installDir: '' }),
-      createMcpClient: () => ({ listTools: async () => tools, callTool: async (name, args) => {
+    // This historical experiment varies only the guidance and pins both arms to its original tool catalog.
+    const entry = { hostExe: path.join(process.env.LOCALAPPDATA!, 'codebuddy', 'bin', 'codebuddy.exe'), installDir: '' };
+    const benchmarkClient = withWorkBuddyModelCatalog({ listTools: async () => tools, callTool: async (name, args) => {
         calls.push({ name, atMs: Math.round(performance.now() - started) });
         if (name === 'oxlyc_list_models') return structuredClone(models);
         if (name === 'oxlyc_read_canvas') return structuredClone(canvas);
@@ -71,7 +72,10 @@ it.skipIf(process.env.OXLYC_WORKBUDDY_GUIDANCE_AB !== '1')('compares one matched
           return { content: [{ type: 'text', text: JSON.stringify({ nodeIds: ['isolated-draft-node'] }, null, 2) }] };
         }
         return { content: [{ type: 'text', text: JSON.stringify({ ok: true }) }] };
-      } }) });
+    } });
+    const result = await runWorkBuddyCanvasTurn({ ...input, execution: {
+      instructions: nativeCanvasWorkBuddyArgs(entry).at(-1)!, mcpClient: benchmarkClient, beginTurn: () => () => {},
+    } }, { launch, timeoutMs: 180_000, resolveEntry: () => entry });
     const elapsedMs = Math.round(performance.now() - started);
     const store = nativeCanvasSessionStore(input), id = store.read()!.nativeThreadId, hash = path.basename(path.dirname(store.workspace));
     const projectCatalog = path.join(os.homedir(), '.codebuddy', 'projects');

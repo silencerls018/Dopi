@@ -1,3 +1,4 @@
+import { invalidFilenameCharacters } from '../shared/textCharacters'
 import { uiText } from '../i18n/uiText'
 import { BrowserWindow, dialog, ipcMain, shell } from 'electron';
 import fs from 'node:fs';
@@ -166,7 +167,7 @@ export function registerComfyuiWorkflowIpc(canQuit?: () => boolean): void {
     const document = store.read(scope), graph = document.graph;
     if (!graph) throw new Error('尚未创建工作流');
     const title = document.editorSession?.tabs.find(tab => tab.path === document.editorSession?.activePath)?.title || 'workflow';
-    const filename = path.basename(title.replace(/[<>:"/\\|?*\x00-\x1f]/g, '_')).replace(/\.json$/i, '') + '.json';
+    const filename = path.basename(title.replace(invalidFilenameCharacters, '_')).replace(/\.json$/i, '') + '.json';
     const result = await dialog.showSaveDialog({ title: uiText('exportCurrentWorkflow'), defaultPath: filename, filters: [{ name: 'ComfyUI workflow', extensions: ['json'] }] });
     if (result.canceled || !result.filePath) return false;
     writeJsonFileAtomic(result.filePath, graph); return true;

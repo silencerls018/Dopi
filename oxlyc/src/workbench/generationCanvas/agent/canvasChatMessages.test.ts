@@ -39,6 +39,20 @@ describe('canvas chat receipts', () => {
     expect(updated.canvasReferences).toEqual([reference])
     expect(updated.canvasActivity![0].references).toEqual([reference])
   })
+  it('preserves only successful same-project node prompt edits from another canvas', () => {
+    const target = { ...reference, canvasId: '01B' }
+    const references: CanvasChatReference[] = [target, { ...target, kind: 'group' }, { ...target, projectId: 'other' }]
+    const edit: CanvasChatActivity = { ...event, toolName: 'oxlyc_set_node_prompt', status: 'done', references }
+    const completed = applyCanvasChatActivity(base, edit, scope)
+    expect(completed.canvasReferences).toEqual([target])
+    expect(completed.canvasActivity![0].references).toEqual([target])
+    for (const update of [{ status: 'running' }, { status: 'error' }, { status: 'cancelled' }, { kind: 'notice' },
+      { toolName: 'oxlyc_read_canvas' }, { toolName: 'oxlyc_generate' }] as const) {
+      const rejected = applyCanvasChatActivity(base, { ...edit, ...update }, scope)
+      expect(rejected.canvasActivity![0].references).toEqual([])
+      expect(rejected.canvasReferences).toBeUndefined()
+    }
+  })
   it('retains completed results when a later operation is stopped, without reporting it as successful', () => {
     const done = applyCanvasChatActivity(base, { ...event, status: 'done' }, scope)
     const pending = applyCanvasChatActivity(done, { ...event, id: 'second' }, scope)
@@ -46,5 +60,27 @@ describe('canvas chat receipts', () => {
     expect(stopped.canvasActivity!.map(item => item.status)).toEqual(['done', 'cancelled'])
     expect(stopped.canvasReferences).toEqual([reference])
     expect(settleCanvasChatActivities(pending, 'done').canvasActivity![1].status).toBe('cancelled')
+  })
+  it('keeps every ordinary image on the recorded delivery canvas when it differs from the chat canvas', () => {
+    const target = { ...reference, canvasId: 'subproject' }
+    const second = { ...target, id: 'second' }
+    const receipt: CanvasChatActivity = { ...event, status: 'done', targetCanvasId: target.canvasId, references: [
+      target, second, reference, { ...target, canvasId: 'another' }, { ...target, projectId: 'foreign' }, { ...target, kind: 'group' },
+    ] }
+    const result = applyCanvasChatActivity(base, receipt, scope)
+    expect(result.canvasReferences).toEqual([target, second])
+    expect(result.canvasActivity?.[0]).toMatchObject({ targetCanvasId: target.canvasId, references: [target, second] })
+  })
+  it('offers the delivered blocking image from the originating chat and keeps other-project and group references out', () => {
+    const target = { ...reference, canvasId: '01B' }
+    const receipt: CanvasChatActivity = { ...event, status: 'done', blockingForVideoNodeId: 'video-shot', references: [
+      target, { ...target, kind: 'group' }, { ...target, projectId: 'other-project' },
+    ] }
+    expect(applyCanvasChatActivity(base, receipt, scope).canvasReferences).toEqual([target])
+    for (const update of [{ kind: 'notice' }, { status: 'error' }, { status: 'running' }, { blockingForVideoNodeId: '' }] as const) {
+      const message = applyCanvasChatActivity(base, { ...receipt, ...update }, scope)
+      expect(message.canvasReferences).toBeUndefined()
+      expect(message.canvasActivity![0].references).toEqual([])
+    }
   })
 })

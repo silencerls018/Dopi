@@ -5,7 +5,7 @@ import { getDesktopBridge } from '../../desktop/bridge'
 import { DotMatrixIcon } from '../../ui/app-shell/DotMatrixIcon'
 
 export function MusicButton(): JSX.Element {
-  useTranslation()
+  const { t } = useTranslation()
   const [error, setError] = React.useState('')
   return (
     <div className="relative flex items-center">
@@ -13,18 +13,19 @@ export function MusicButton(): JSX.Element {
         type="button"
         aria-label={uiText('openOrFocusTheMusicWorkspace')}
         title={uiText('musicOpenOrFocusTheStandaloneWindow')}
-        className="grid size-8 place-items-center rounded-oxlyc-sm border-0 bg-transparent text-oxlyc-ink-60 hover:bg-oxlyc-ink-05 hover:text-oxlyc-ink cursor-pointer"
+        className="workbench-music-button inline-flex h-8 min-w-8 items-center justify-center gap-1.5 rounded-oxlyc-sm border-0 bg-transparent text-caption font-medium text-oxlyc-ink-80 cursor-pointer"
         onClick={() => {
           setError('')
           const bridge = getDesktopBridge()?.music
           if (!bridge) {
-            setError('请重新启动桌面软件以启用音乐工作台。')
+            setError(uiText('musicRestartToOpen'))
             return
           }
-          void bridge.open().catch((error) => setError(error instanceof Error ? error.message : '音乐窗口打开失败'))
+          void bridge.open().catch((error) => setError(error instanceof Error ? error.message : uiText('musicOpenFailed')))
         }}
       >
         <DotMatrixIcon name="music" size={18} />
+        <span className="hidden min-[1180px]:inline">{t('settings.tab.music')}</span>
       </button>
       {error ? (
         <button

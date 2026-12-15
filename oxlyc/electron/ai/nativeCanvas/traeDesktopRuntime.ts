@@ -1,3 +1,4 @@
+import { canvasSelectionContext } from './taskGuidance';
 import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -10,11 +11,10 @@ import { acquireTraeDesktopBridge } from './traeDesktopPool';
 import { traeDesktopModels } from './traeDesktopModelInventory';
 import { createTraeDesktopMcpRelay } from './traeDesktopMcpRelay';
 import { createCanvasMcpClient } from './mcpClient';
-import { withNativeModelCatalog } from './modelCatalog';
+import { providerCanvasTools } from './providerCanvasTools';
 import type { NativeCanvasTurnInput } from './runtime';
 import { nativeCanvasSessionStore } from './sessionStore';
-import { prepareNativeCanvasSkills } from './skillWorkspace';
-import { nativeCanvasTaskGuidance } from './taskGuidance';
+import { nativePromptSkills, prepareNativeCanvasSkills } from './skillWorkspace';
 import { withTraeDesktopSkills } from './traeDesktopSkills';
 
 type Dependencies = { connect?: typeof connectTraeDesktopBridge; createMcpClient?: typeof createCanvasMcpClient;
@@ -74,7 +74,7 @@ export async function runTraeDesktopCanvasTurn(input: NativeCanvasTurnInput, dep
   controller.signal.addEventListener('abort', stop, { once: true });
   let outcome: NativeCanvasResult | undefined, failure: unknown, cleanupFailure: unknown;
   try {
-    const skills = prepareNativeCanvasSkills(input.skills, store.workspace);
+    const skills = prepareNativeCanvasSkills(nativePromptSkills(input), store.workspace);
     status('正在连接 TRAE CN 个人桌面');
     bridge = dependencies.connect ? await dependencies.connect(store.workspace, controller.signal)
       : await acquireTraeDesktopBridge(store.workspace, controller.signal, { projectId: input.projectId });
@@ -85,7 +85,8 @@ export async function runTraeDesktopCanvasTurn(input: NativeCanvasTurnInput, dep
     if (!selected) throw new Error('请从 TRAE CN 实际模型目录选择一个可用模型');
     const effort = input.reasoningEffort ?? selected.defaultReasoningEffort;
     if (effort !== undefined && !selected.reasoningEfforts?.includes(effort)) throw new Error('TRAE CN 所选模型不支持此推理强度');
-    const mcp = input.execution?.mcpClient || withTraeDesktopSkills(withNativeModelCatalog((dependencies.createMcpClient || createCanvasMcpClient)(identity, controller.signal)), skills, controller.signal);
+    const hostTools = providerCanvasTools(input, () => (dependencies.createMcpClient || createCanvasMcpClient)(identity, controller.signal));
+    const mcp = input.execution ? hostTools.client : withTraeDesktopSkills(hostTools.client, skills, controller.signal);
     const tools = await mcp.listTools(); controller.signal.throwIfAborted();
     const toolsHash = createHash('sha256').update(JSON.stringify([...tools].sort((a, b) => a.name.localeCompare(b.name)))).digest('hex');
     // Each turn registers a fresh scoped server. Skill selection intentionally changes its catalog on resume.
@@ -165,22 +166,24 @@ export async function runTraeDesktopCanvasTurn(input: NativeCanvasTurnInput, dep
       }
       if (frame.event === 'stream_complete' && !completed) controller.abort(new Error('TRAE CN 流已关闭但未确认完成'));
     };
-    const instructions = [input.execution?.instructions || nativeCanvasTaskGuidance,
+    const pagedSkill = await hostTools.pagedSkillInstruction(skills);
+    const instructions = [input.execution?.instructions || hostTools.instructions,
       input.hostContext || '',
       'Only use the explicitly attached Dopi Canvas MCP tools. No native shell, filesystem writes, plugins, or other MCP servers.',
       'Current MCP parameter contracts, generated from the attached tools/list. Follow these schemas exactly; an isError receipt means the operation failed.\n'
         + JSON.stringify(tools.map(({ name, inputSchema }) => ({ name, inputSchema }))),
-      `UI selection at send time (node IDs; read current canvas before editing): ${JSON.stringify(input.selectedNodeIds || [])}`,
-      input.execution ? '' : skills.length ? 'Selected Skills for this turn only. Read references using oxlyc_read_skill_resource with skillId and relativePath; relativePath="." lists resources. Scripts may be read but not executed.\n'
+      !input.execution && !hostTools.previewInstructions ? canvasSelectionContext(input.selectedNodeIds) : '',
+      input.execution ? '' : pagedSkill || (skills.length ? 'Selected Skills for this turn only. Read references using oxlyc_read_skill_resource with skillId and relativePath; relativePath="." lists resources. Scripts may be read but not executed.\n'
         + skills.map(skill => `skillId=${skill.id}\n${skill.name}\n${skill.path}\n${skill.content}`).join('\n\n')
-        : 'No manual Skill is selected for this turn. Previously attached Skills are not instructions for this turn. Built-in creative Skills may be loaded on demand when their host tool is available.'].join('\n\n');
+        : 'No manual Skill is selected for this turn. Previously attached Skills are not instructions for this turn. Built-in creative Skills may be loaded on demand when their host tool is available.')].join('\n\n');
     deadlineStarted = true; syncDeadline();
     fs.writeFileSync(pendingFile, JSON.stringify({ version: 1, nativeThreadId: sessionId, startedAt: new Date().toISOString() }), { flag: 'wx', mode: 0o600 });
     pendingWritten = true;
     await bridge.request('renderer', 'prompt', { sessionId, messageId: randomUUID(), agentId: `oxlyc-${createHash('sha256').update(sessionId).digest('hex').slice(0, 24)}`,
       modelId: selected.id, effort, instructions, message: input.message, serverId: registration.serverId });
     controller.signal.throwIfAborted();
-    for (const skill of skills) input.onEvent({ type: 'skill-loaded', skillId: skill.id });
+    input.onPromptSubmitted?.();
+    if (!pagedSkill) for (const skill of skills) input.onEvent({ type: 'skill-loaded', skillId: skill.id });
     status('TRAE CN 正在思考'); outcome = await turn;
   } catch (error) {
     failure = error;

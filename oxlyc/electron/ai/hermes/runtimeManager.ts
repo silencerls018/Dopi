@@ -1,29 +1,32 @@
 import { HermesStartupDiagnostics } from './startupDiagnostics';
+import { botWebappTicket, enableDefaultWebapp, launchOfficialWebapp, officialWebappBundle } from './officialWebapp';
 import { existingHermesGateway } from './existingGateway';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import crypto from "node:crypto";
 import { waitForDesktopStartup } from '../../desktopStartupReadiness';
 import { DesktopRpc, type DesktopGatewayEvent } from './desktopRpc';
-import { CanonicalGateway } from './canonicalGateway';
+import { CanonicalGateway, HERMES_GATEWAY_STILL_STARTING } from './canonicalGateway';
 import { assertHermesDesktopImports, assertHermesGatewayConfiguration, assertHermesMcpDependencies } from "./runtimeDependencies";
 import { prepareHermesNetworkEnvironment } from "./runtimeNetwork";
+import { preparePluginRuntime } from './pluginRuntime';
 import { verifyHermesDesktopCompatibility } from "./desktopCompatibility";
 import { spawnHermesPython as spawn } from './portableRuntimeProcess';
 import { assertPortableRuntimeContext, getSelectedPortableRuntime, portableRuntimeForPython,
   portableRuntimeRequired, registerPortableRuntimeCandidate, runPortableRuntimeCandidate, waitForPortableRuntimeReady,
   type PortableRuntimeContext } from './portableRuntimeBinding';
 import { stopOwnedHermesProcess } from "./runtimeProcess";
-import { pauseOwnedHermesForUpdate } from './runtimeUpdatePause';
+import { hasHermesUpdateWork, pauseOwnedHermesForUpdate } from './runtimeUpdatePause';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { createServer } from "node:net";
+import { setTimeout as delay } from 'node:timers/promises';
 import { HermesClient, type HermesDesktopApiRequest } from "./client";
 import { readHermesConnectionConfig, type HermesConnectionConfig } from "./connectionConfig";
 import { HermesClientError, type HermesProbeResult } from "./types";
 import { ensureGatewayListenerKey, ensureMainProfile, hermesProfileHome, hermesRoot } from "./hermesHome";
-import { prepareHermesMcpProfiles } from "../../capabilityCore/hermesMcpRegistration";
+import { configuredHermesProfiles, prepareHermesMcpProfiles } from "../../capabilityCore/hermesMcpRegistration";
 import { profileNameForRole } from "./roleProfileSync";
 import {
   hermesRuntimeUpdateMarkerPath,
@@ -57,6 +60,7 @@ type HermesDashboardBackend = {
 };
 
 type RuntimeManagerOptions = {
+  webapp?: boolean;
   beforeStart?: () => Promise<void>;
   portableRuntime?: PortableRuntimeContext;
   signal?: AbortSignal;
@@ -74,9 +78,31 @@ type RuntimeManagerOptions = {
 };
 
 const LOOPBACK_HOST = "127.0.0.1";
-// Gateway startup discovers MCP tools for every multiplexed profile before exposing /health.
-// A cold start with the canvas + LibTV servers across seven roles takes about a minute on Windows.
-const DEFAULT_GATEWAY_STARTUP_TIMEOUT_MS = 120_000;
+// Multiplexed gateways can discover MCP tools serially before exposing /health.
+// Windows cold-start logs show 7-10s per canvas profile, in addition to interpreter startup.
+function gatewayStartupTimeoutMs(configuredProfiles: number): number {
+  return Math.min(15 * 60_000, Math.max(120_000, 30_000 + configuredProfiles * 15_000));
+}
+
+async function confirmUpdateIdle(profile: string, read: Promise<unknown>, checkWork?: () => Promise<boolean>): Promise<void> {
+  let busy: boolean;
+  try {
+    const snapshot = await read as { sessions?: Array<{ running?: boolean; queued?: unknown; status?: string }> } | null;
+    if (!Array.isArray(snapshot?.sessions)) throw new Error('无法确认 BOT 是否空闲，已暂缓更新。');
+    busy = snapshot.sessions.some(row => Boolean(row.running || row.queued || (row.status && !['idle', 'completed', 'error'].includes(row.status))));
+  } catch (error) {
+    if (!(error instanceof Error)) throw error;
+    const starting = 'code' in error && error.code === HERMES_GATEWAY_STILL_STARTING;
+    if (!starting && !/timed out/i.test(error.message)) throw error;
+    const message = `无法确认角色 ${profile} 的本地会话状态，已暂缓切换。请稍后重试。`;
+    if (!checkWork) throw new Error(message, { cause: error });
+    try { busy = await checkWork(); }
+    catch (cause) { throw new Error(message, { cause }); }
+  }
+  if (busy) {
+    throw new Error('BOT 仍有运行中或排队的消息，已暂缓更新；当前任务继续运行。');
+  }
+}
 // Desktop also warms the gateway module before serving its readiness endpoint.
 const DEFAULT_DESKTOP_STARTUP_TIMEOUT_MS = 120_000;
 const CHILD_EXIT_TIMEOUT_MS = 3_000;
@@ -321,7 +347,10 @@ export function safeHermesStartupDiagnostic(raw: string): string | undefined {
   return undefined;
 }
 
+export type ProjectGatewayPreflight = { consume: (generation: symbol, launch: ManagedHermesLaunch) => boolean };
+
 export class HermesRuntimeManager {
+  private runtimeGeneration = Symbol();
   private readonly options: RuntimeManagerOptions;
   private readonly env: Environment;
   private child: HermesChildProcess | undefined;
@@ -333,6 +362,8 @@ export class HermesRuntimeManager {
   private attachedGatewayPid: number | undefined;
   private startPromise: Promise<void> | undefined;
   private readonly dashboardBackends = new Map<string, Promise<HermesDashboardBackend>>();
+  private readonly dashboardAdmissionWaits = new Map<string, (reason: Error) => void>();
+  private readonly dashboardStartups = new Set<Promise<HermesDashboardBackend>>();
   private readonly desktopSockets = new Map<string, Promise<DesktopRpc>>();
   private readonly desktopListeners = new Set<(profile: string, event: DesktopGatewayEvent, home?: string) => void>();
   private readonly homeManagers = new Map<string, HermesRuntimeManager>();
@@ -465,10 +496,64 @@ export class HermesRuntimeManager {
     return this.ensureClient();
   }
 
+  async openOfficialWebapp(): Promise<void> {
+    const { launch, env, version } = await this.prepareOfficialWebapp();
+    const { health } = await this.probe();
+    if (health.version !== version) throw new Error('当前 Hermes 网关与官方 Webapp 版本不匹配，请在设置中更新 Hermes。');
+    await launchOfficialWebapp(launch, env, safeProfile(this.env));
+  }
+
+  async preflightProjectWebapp(home: string, signal: AbortSignal): Promise<ProjectGatewayPreflight | undefined> {
+    const manager = this.forHome(home);
+    await manager.awaitPreparedRuntime();
+    signal.throwIfAborted();
+    if (manager.startPromise || manager.child || manager.existingGateway()) return;
+    const launch = resolveManagedHermesLaunch(manager.options);
+    if (launch?.args[0] !== '-m' || launch.args[1] !== 'hermes_cli.main') return;
+    const generation = manager.runtimeGeneration;
+    await manager.checkGatewayMcp(launch, signal);
+    let used = false;
+    return { consume: (current, selected) => {
+      if (used || signal.aborted || current !== generation || selected.command !== launch.command || selected.pythonPathEntry !== launch.pythonPathEntry) return false;
+      used = true;
+      return true;
+    } };
+  }
+
+  async projectWebappTicket(home: string, profile: string, signal: AbortSignal, preflight?: ProjectGatewayPreflight): Promise<URL> {
+    signal.throwIfAborted();
+    const manager = this.forHome(home);
+    const { launch, env, version } = await manager.prepareOfficialWebapp(signal);
+    signal.throwIfAborted();
+    const controller = new AbortController();
+    const abort = AbortSignal.any([signal, controller.signal]);
+    const timeout = manager.options.startupTimeoutMs || gatewayStartupTimeoutMs(configuredHermesProfiles(home).length);
+    // The official control socket verifies this home's ready state and version as soon as
+    // the gateway can accept a login, without waiting for a second public API health probe.
+    const starting = manager.ensureClient(preflight);
+    const ticket = botWebappTicket(launch, env, profile, version, timeout, abort);
+    try { return await Promise.race([ticket, starting.then(() => ticket)]); }
+    finally { controller.abort(); }
+  }
+
+  private async prepareOfficialWebapp(signal?: AbortSignal) {
+    await this.awaitPreparedRuntime();
+    signal?.throwIfAborted();
+    const launch = resolveManagedHermesLaunch(this.options);
+    const webapp = launch && officialWebappBundle(launch, this.env, this.options.cwd || process.cwd());
+    if (!launch || !webapp) throw new Error('当前 Hermes 运行时缺少匹配的官方 Webapp，请在设置中更新 Hermes。');
+    this.assertStartupAllowed();
+    const root = hermesRoot(this.options.homeDir || homedir(), this.env);
+    return { launch, version: webapp.version, env: { ...this.env, HERMES_HOME: root, HERMES_PROFILE: undefined,
+      HERMES_GATEWAY_LOCK_DIR: path.join(root, 'cache', 'gateway-locks'), HERMES_WEBAPP_DIST: webapp.dist,
+      PYTHONPATH: appendPythonPath(launch.pythonPathEntry, this.env.PYTHONPATH), PYTHONUTF8: '1',
+    } };
+  }
+
   async verifyUpdateCandidate(sourceRoot: string, candidatePython?: string): Promise<void> {
     const launch = resolveManagedHermesLaunch(this.options);
     if (!launch || launch.args[0] !== '-m') throw new Error('Hermes 更新需要受管理的 Python 运行时。');
-    await this.verifyCandidate(sourceRoot, candidatePython || launch.command);
+    await this.verifyCandidate(sourceRoot, candidatePython || launch.command, undefined, this.options.signal);
   }
 
   private async verifyCandidate(sourceRoot: string, python: string, portableRuntime?: PortableRuntimeContext,
@@ -506,6 +591,7 @@ export class HermesRuntimeManager {
     }
     const candidate = new HermesRuntimeManager({ env, homeDir: home, portableRuntime, signal });
     const cancel = () => candidate.stop();
+    let validationFailure: { error: unknown } | undefined;
     signal?.addEventListener('abort', cancel, { once: true });
     try {
       signal?.throwIfAborted();
@@ -521,22 +607,42 @@ export class HermesRuntimeManager {
       await candidate.requestProfileDesktopRpc('oxlyc', 'profiles.list', {});
       // Exercise the native roster refresh and composer config reads before
       // replacing the running version; an import/health probe misses these.
-      await candidate.requestProfileDesktopRpc('oxlyc', 'groups.capabilities', { profile: 'oxlyc' });
-      await candidate.requestProfileDesktopRpc('oxlyc', 'groups.list', { profile: 'oxlyc', limit: 1, offset: 0 });
+      await candidate.verifyCandidateGroupRead('groups.capabilities', { profile: 'oxlyc' });
+      await candidate.verifyCandidateGroupRead('groups.list', { profile: 'oxlyc', limit: 1, offset: 0 });
       await candidate.requestProfileDesktopRpc('oxlyc', 'config.get', { profile: 'oxlyc', key: 'busy' });
       signal?.throwIfAborted();
+    } catch (error) {
+      validationFailure = { error };
     } finally {
       signal?.removeEventListener('abort', cancel);
-      try { await candidate.suspendForUpdate(); }
-      catch (error) {
-        // Never remove program files or the isolated profile while a candidate
-        // process may still hold them. The caller retains its build slot too.
-        throw Object.assign(new Error('HERMES_CANDIDATE_PROCESS_CLEANUP_FAILED', { cause: error }), { preserveCandidate: true });
+    }
+
+    try { await candidate.suspendForUpdate(); }
+    catch (error) {
+      // A live process may still hold the program files and isolated profile.
+      const failures = validationFailure ? [validationFailure.error, error] : [error];
+      throw Object.assign(new AggregateError(failures, 'HERMES_CANDIDATE_PROCESS_CLEANUP_FAILED', { cause: error }), { preserveCandidate: true });
+    }
+    // Windows can retain file handles after exit. A deferred removal is non-fatal.
+    await rm(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
+      .catch(error => console.warn('[Hermes update] 候选验证目录清理已延后:', home, error));
+    if (validationFailure) throw validationFailure.error;
+  }
+
+  /** REST can already be healthy while the owner of Group Chat is still starting. */
+  private async verifyCandidateGroupRead(method: 'groups.capabilities' | 'groups.list', params: Record<string, unknown>): Promise<void> {
+    const signal = this.options.signal;
+    for (let attempt = 1; ; attempt++) {
+      signal?.throwIfAborted();
+      try {
+        await this.requestProfileDesktopRpc('oxlyc', method, params);
+        return;
+      } catch (error) {
+        signal?.throwIfAborted();
+        // Hermes uses OWNER_LOST_CODE for a temporarily unavailable owner. Only replay candidate reads.
+        if (attempt >= 3 || !(error instanceof Error && 'code' in error && error.code === 5124)) throw error;
+        await delay(500, undefined, { signal });
       }
-      // Windows may retain file handles briefly after the owned processes exit.
-      // Cleanup must not mask an API validation error or reject a healthy candidate.
-      await rm(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
-        .catch(error => console.warn('[Hermes update] 候选验证目录清理已延后:', home, error));
     }
   }
 
@@ -678,6 +784,22 @@ export class HermesRuntimeManager {
     return routes;
   }
 
+  /** Picker reads may reuse a negotiated settings socket, including one owned by a project.
+   * A canonical chat gateway has no model catalog and a pending settings launch may take minutes. */
+  async readConnectedModelOptions(timeoutMs: number): Promise<unknown> {
+    if (this.stopped || this.isUpdateBlocked()) return;
+    for (const pending of this.desktopSockets.values()) {
+      // Only an already-settled entry wins this race. Leave starts owned by other callers alone.
+      const client = await Promise.race([pending, Promise.resolve(undefined)]).catch(() => undefined);
+      if (client?.isConnected()) return client.request('model.options', {}, timeoutMs);
+    }
+    for (const manager of this.homeManagers.values()) {
+      const options = await manager.readConnectedModelOptions(timeoutMs);
+      if (options !== undefined) return options;
+    }
+    return undefined;
+  }
+
   /** Native Bot Chats are install-scoped. Give each project its own native home,
    * retaining Hermes' own messaging, notifications, sessions and backend lifecycle. */
   private forHome(home: string): HermesRuntimeManager {
@@ -771,6 +893,13 @@ export class HermesRuntimeManager {
 
   private readonly canonicalSockets = new Map<string, CanonicalGateway>();
 
+  async reloadCanvasTools(profile: string): Promise<boolean> {
+    if (!/^canvas-[a-f0-9]{20}$/.test(profile)) return false;
+    const result = await this.requestCanonicalDesktopRpc(profile, 'reload.mcp', { confirm: true }, 12_000);
+    return !!result && typeof result === 'object' && 'status' in result && result.status === 'reloaded'
+      && (!('unavailable' in result) || (Array.isArray(result.unavailable) && result.unavailable.length === 0));
+  }
+
   private requestCanonicalDesktopRpc(profile: string, method: string, params: Record<string, unknown>, timeoutMs?: number): Promise<unknown> {
     if (this.isUpdateBlocked() && method !== 'session.active_list') throw new Error('Hermes 正在切换版本，请稍后重试。');
     if (!/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/.test(profile)) throw new Error('Invalid Hermes profile name');
@@ -780,12 +909,12 @@ export class HermesRuntimeManager {
       if (!launch || launch.args[0] !== '-m') throw new Error('Official Hermes Python runtime is required');
       const root = hermesRoot(this.options.homeDir || homedir(), this.env);
       const home = profile === 'default' ? root : path.join(root, 'profiles', profile);
-      client = new CanonicalGateway(launch.command, home, profile, { ...(this.options.portableRuntime ? {} : process.env), ...this.env,
+      client = new CanonicalGateway(launch.command, home, { ...(this.options.portableRuntime ? {} : process.env), ...this.env,
         HERMES_HOME: root, HERMES_PROFILE: undefined,
         HERMES_GATEWAY_LOCK_DIR: path.join(root, 'cache', 'gateway-locks'),
         PYTHONPATH: appendPythonPath(launch.pythonPathEntry, this.env.PYTHONPATH),
       }, event => this.updateValidation.exit(() => { for (const listener of this.desktopListeners) listener(String(event.profile || profile), event); }),
-      method => this.assertRpcAdmission(method));
+      method => this.assertRpcAdmission(method), this.options.startupTimeoutMs || gatewayStartupTimeoutMs(configuredHermesProfiles(root).length));
       this.canonicalSockets.set(profile, client);
     }
     return client.request(method, params, timeoutMs);
@@ -820,23 +949,34 @@ export class HermesRuntimeManager {
 
   /** Prevent new turns while checking native live state, before any process stops. */
   async prepareForUpdate(): Promise<void> {
-    const managers = [this, ...this.homeManagers.values()];
+    // Setting updating while an admitted gateway is probing makes its startup
+    // loop stop its own child. Let that bounded startup finish before checking
+    // for work. Re-snapshot project homes after each wait, then gate atomically.
+    let managers = [this, ...this.homeManagers.values()];
+    while (managers.some(manager => manager.startPromise || manager.dashboardStartups.size)) {
+      await Promise.all(managers.flatMap(manager => [manager.startPromise, ...manager.dashboardStartups]));
+      managers = [this, ...this.homeManagers.values()];
+    }
     for (const manager of managers) manager.updating = true;
     try {
       for (const manager of managers) {
-        for (const client of manager.canonicalSockets.values()) {
-          const result = await client.request('session.active_list', {}, 15_000) as { sessions?: Array<{ running?: boolean; queued?: unknown; status?: string }> };
-          if (!Array.isArray(result.sessions)) throw new Error('无法确认 BOT 是否空闲，已暂缓更新。');
-          if (result.sessions.some(row => row.running || row.queued || (row.status && !['idle', 'completed', 'error'].includes(row.status)))) {
-            throw new Error('BOT 仍有运行中或排队的消息，已暂缓更新；当前任务继续运行。');
-          }
+        for (const [profile, client] of manager.canonicalSockets) {
+          const snapshot = this.withRuntimeMaintenance(() => client.request('session.active_list', {}, 15_000));
+          await confirmUpdateIdle(profile, snapshot, async () => {
+            const launch = resolveManagedHermesLaunch(manager.options);
+            const pid = manager.child?.pid || manager.attachedGatewayPid;
+            if (!pid || launch?.args[0] !== '-m') throw new Error('Managed Hermes gateway identity unavailable');
+            const root = hermesRoot(manager.options.homeDir || homedir(), manager.env);
+            return this.withRuntimeMaintenance(() => hasHermesUpdateWork(launch.command, root, profile, pid, {
+              ...manager.env, HERMES_HOME: root, HERMES_PROFILE: undefined,
+              PYTHONPATH: appendPythonPath(launch.pythonPathEntry, manager.env.PYTHONPATH),
+            }));
+          });
         }
         for (const profile of manager.dashboardBackends.keys()) {
-          const result = await manager.requestProfileDesktopRpc(profile, 'session.active_list', {}, 15_000) as { sessions?: Array<{ status?: string; running?: boolean; queued?: unknown }> };
-          if (!Array.isArray(result.sessions)) throw new Error('无法确认 BOT 是否空闲，已暂缓更新。');
-          if (result.sessions.some(row => row.running || row.queued || (row.status && !['idle', 'completed', 'error'].includes(row.status)))) {
-            throw new Error('BOT 仍有运行中或排队的消息，已暂缓更新；当前任务继续运行。');
-          }
+          // A caller still waiting for runtime preparation has no backend or work to drain.
+          if (manager.dashboardAdmissionWaits.has(profile)) continue;
+          await confirmUpdateIdle(profile, manager.requestProfileDesktopRpc(profile, 'session.active_list', {}, 60_000));
         }
       }
     } catch (error) {
@@ -854,11 +994,12 @@ export class HermesRuntimeManager {
       const launch = resolveManagedHermesLaunch(manager.options);
       if (!launch || launch.args[0] !== '-m') throw new Error('当前 Hermes 无法执行官方暂停更新流程。');
       const root = hermesRoot(manager.options.homeDir || homedir(), manager.env);
+      const startupTimeoutMs = manager.options.startupTimeoutMs || gatewayStartupTimeoutMs(configuredHermesProfiles(root).length);
       await pauseOwnedHermesForUpdate(launch.command, root, child.pid, {
         ...(manager.options.portableRuntime ? {} : process.env), ...manager.env, HERMES_HOME: root,
         HERMES_GATEWAY_LOCK_DIR: path.join(root, 'cache', 'gateway-locks'),
         PYTHONPATH: appendPythonPath(launch.pythonPathEntry, manager.env.PYTHONPATH),
-      });
+      }, startupTimeoutMs, manager.options.signal);
     }
     });
   }
@@ -869,6 +1010,7 @@ export class HermesRuntimeManager {
   }
 
   async suspendForUpdate(): Promise<void> {
+    this.runtimeGeneration = Symbol();
     this.stopped = true;
     await this.startPromise?.catch(() => undefined);
     this.child = undefined;
@@ -885,6 +1027,7 @@ export class HermesRuntimeManager {
   }
 
   stop(): void {
+    this.runtimeGeneration = Symbol();
     this.stopped = true;
     this.child = undefined;
     this.attachedGatewayPid = undefined;
@@ -897,6 +1040,8 @@ export class HermesRuntimeManager {
   }
 
   private async stopDashboardBackends(): Promise<void> {
+    // Portable preparation may itself be waiting for this shutdown to finish.
+    for (const cancel of this.dashboardAdmissionWaits.values()) cancel(new Error('Hermes runtime is shutting down'));
     for (const client of this.canonicalSockets.values()) {
       client.close();
       if (client.hasRunningProcess()) this.closingCanonicalSockets.add(client);
@@ -916,7 +1061,7 @@ export class HermesRuntimeManager {
     const existing = this.dashboardBackends.get(profile);
     if (existing) return existing;
     const pending = this.startDashboardBackend(profile).catch((error) => {
-      this.dashboardBackends.delete(profile);
+      if (this.dashboardBackends.get(profile) === pending) this.dashboardBackends.delete(profile);
       throw error;
     });
     this.dashboardBackends.set(profile, pending);
@@ -924,11 +1069,21 @@ export class HermesRuntimeManager {
   }
 
   private async startDashboardBackend(profile: string): Promise<HermesDashboardBackend> {
-    await this.awaitPreparedRuntime();
-    if (this.isUpdateBlocked()) throw new Error('Hermes 正在切换版本，请稍后重试。');
-    if (this.stopped) throw new Error('Hermes runtime is shutting down');
+    const stopped = new Promise<never>((_, reject) => this.dashboardAdmissionWaits.set(profile, reject));
+    try {
+      await Promise.race([this.awaitPreparedRuntime(), stopped]);
+      this.assertStartupAllowed();
+    } finally { this.dashboardAdmissionWaits.delete(profile); }
+    const startup = this.launchDashboardBackend(profile);
+    this.dashboardStartups.add(startup);
+    try { return await startup; }
+    finally { this.dashboardStartups.delete(startup); }
+  }
+
+  private async launchDashboardBackend(profile: string): Promise<HermesDashboardBackend> {
     const gatewayLaunch = resolveManagedHermesLaunch(this.options);
     if (!gatewayLaunch) throw new HermesClientError("invalid-config", "Hermes is not installed");
+    this.preparePluginRuntime(gatewayLaunch);
     const profileArg = gatewayLaunch.args.indexOf("--profile");
     const prefix = profileArg >= 0 ? gatewayLaunch.args.slice(0, profileArg) : [];
     const port = await (this.options.allocatePort || allocateLoopbackPort)();
@@ -1014,7 +1169,7 @@ export class HermesRuntimeManager {
     }
   }
 
-  private async ensureClient(): Promise<HermesClient> {
+  private async ensureClient(preflight?: ProjectGatewayPreflight): Promise<HermesClient> {
     await this.awaitPreparedRuntime();
     if (this.isUpdateBlocked()) throw new Error('Hermes 正在切换版本，请稍后重试。');
     const externalKey = (this.env.API_SERVER_KEY || "").trim();
@@ -1027,7 +1182,7 @@ export class HermesRuntimeManager {
       if (this.stopped) throw new HermesClientError("network", "Hermes runtime is shutting down");
     }
     if (this.managedConfig && (this.child || (this.attachedGatewayPid && this.existingGateway()?.pid === this.attachedGatewayPid))) return this.makeClient(this.managedConfig);
-    this.startPromise ??= this.startManaged().finally(() => {
+    this.startPromise ??= this.startManaged(preflight).finally(() => {
       this.startPromise = undefined;
     });
     await this.startPromise;
@@ -1052,7 +1207,19 @@ export class HermesRuntimeManager {
     return existingHermesGateway(hermesRoot(home, this.env), safeProfile(this.env), home, this.env);
   }
 
-  private async startManaged(): Promise<void> {
+  private preparePluginRuntime(launch: ManagedHermesLaunch) {
+    if (portableRuntimeForPython(launch.command)) return;
+    preparePluginRuntime(hermesRoot(this.options.homeDir || homedir(), this.env), launch.pythonPathEntry, this.env);
+  }
+
+  private checkGatewayMcp(launch: ManagedHermesLaunch, signal?: AbortSignal) {
+    this.preparePluginRuntime(launch);
+    return assertHermesMcpDependencies(launch.command, {
+      ...this.env, PYTHONPATH: appendPythonPath(launch.pythonPathEntry, this.env.PYTHONPATH),
+    }, signal);
+  }
+
+  private async startManaged(preflight?: ProjectGatewayPreflight): Promise<void> {
     const existing = this.existingGateway();
     if (existing) {
       const apiKey = this.resolveRoleApiKey(safeProfile(this.env), '');
@@ -1076,10 +1243,8 @@ export class HermesRuntimeManager {
       );
     }
 
-    if (launch.args[0] === "-m" && launch.args[1] === "hermes_cli.main") {
-      await assertHermesMcpDependencies(launch.command, {
-        ...this.env, PYTHONPATH: appendPythonPath(launch.pythonPathEntry, this.env.PYTHONPATH),
-      }, this.options.signal);
+    if (launch.args[0] === "-m" && launch.args[1] === "hermes_cli.main" && !preflight?.consume(this.runtimeGeneration, launch)) {
+      await this.checkGatewayMcp(launch, this.options.signal);
     }
     // 主 Profile 必须在拉起网关前自举（目录骨架/config/.env/SOUL），
     // 否则 Hermes 网关对不存在的 Profile 直接退出（exit code 1）：
@@ -1096,9 +1261,11 @@ export class HermesRuntimeManager {
     // while /p/<profile> continues to authenticate with that profile's own key.
     // Keep both scoped credentials available across upgrades and rollbacks.
     ensureGatewayListenerKey(hermesRoot(this.options.homeDir || homedir(), this.env));
+    const webapp = this.options.webapp && officialWebappBundle(launch, this.env, this.options.cwd || process.cwd());
+    if (webapp) enableDefaultWebapp(hermesRoot(this.options.homeDir || homedir(), this.env), await allocateLoopbackPort());
     // Project synchronization may run after the UI opens: migrate the existing
     // profiles before the gateway takes its startup tool snapshot. Fail closed.
-    prepareHermesMcpProfiles(hermesRoot(this.options.homeDir || homedir(), this.env));
+    const configuredProfiles = prepareHermesMcpProfiles(hermesRoot(this.options.homeDir || homedir(), this.env));
     // 主 Profile 也走 resolveRoleApiKey：与角色 Profile（createClientForRole）一致，
     // 优先读取 profile .env 的静态 API_SERVER_KEY，网关侧对 named profile 按 profile
     // 作用域读同一份 .env 鉴权；只有读不到（无 .env / key 过短）才 fallback 到随机 key，
@@ -1110,6 +1277,7 @@ export class HermesRuntimeManager {
       ...(this.options.portableRuntime ? {} : process.env),
       ...this.env,
       HERMES_HOME: hermesRoot(this.options.homeDir || homedir(), this.env),
+      ...(webapp ? { HERMES_WEBAPP_DIST: webapp.dist } : {}),
       HERMES_PROFILE: undefined,
       // Official lock namespace override: independent project homes must never
       // discover or replace another project's (or the user's own) host gateway.
@@ -1157,7 +1325,7 @@ export class HermesRuntimeManager {
       );
     });
 
-    const startupTimeoutMs = this.options.startupTimeoutMs || DEFAULT_GATEWAY_STARTUP_TIMEOUT_MS;
+    const startupTimeoutMs = this.options.startupTimeoutMs || gatewayStartupTimeoutMs(configuredProfiles);
     const deadline = Date.now() + startupTimeoutMs;
     const startupAbort = new AbortController();
     const startupTimer = setTimeout(() => startupAbort.abort(), startupTimeoutMs);
@@ -1204,7 +1372,7 @@ export class HermesRuntimeManager {
   }
 }
 
-export const hermesRuntimeManager = new HermesRuntimeManager({ beforeStart: waitForDesktopStartup });
+export const hermesRuntimeManager = new HermesRuntimeManager({ beforeStart: waitForDesktopStartup, webapp: true });
 
 function readFileSafe(target: string): string {
   try {

@@ -69,6 +69,7 @@ export function DesignButton({
   return (
     <Button
       {...props}
+      data-studio-primary={variant === 'filled' && !props.color ? '' : undefined}
       className={rootClassName}
       disabled={disabled || isLoading}
       leftSection={isLoading ? <OxlycLoadingMark size={14} /> : leftSection}

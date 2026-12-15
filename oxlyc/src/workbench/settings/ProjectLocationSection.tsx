@@ -1,6 +1,6 @@
 import React from 'react'
 import { useTranslation } from 'react-i18next'
-import { IconFolderOpen, IconRefresh, IconSettings } from '@tabler/icons-react'
+import { IconFolderOpen, IconFolders, IconRefresh, IconPencil } from '@tabler/icons-react'
 import { DesignButton } from '../../design'
 import { getDesktopBridge } from '../../desktop/bridge'
 import type {
@@ -64,22 +64,20 @@ export function ProjectLocationSection(): JSX.Element {
   const unavailable = loading || busy || !api
 
   return (
-    <div className="border-t border-oxlyc-line pt-4" data-settings-project-location aria-busy={loading || busy}>
-      <div className="mb-1.5 text-body-sm text-oxlyc-ink">{t('settings.file.projectLocation')}</div>
-      <div
-        className="truncate rounded-oxlyc-sm bg-oxlyc-ink-05 px-2.5 py-2 font-mono text-caption text-oxlyc-ink-60"
-        data-project-location-path
-        title={location?.path || undefined}
-      >
-        {location?.path || (loading ? t('settings.file.projectLocationLoading') : t('settings.file.projectLocationUnavailable'))}
-      </div>
-
-      <div className="mt-2 flex flex-wrap gap-2">
+    <section className="settings-file" data-settings-project-location aria-busy={loading || busy}>
+      <h2 className="settings-file__label"><IconFolders size={18} stroke={1.7} aria-hidden="true" />{t('settings.file.projectLocation')}</h2>
+      <p className="settings-file__hint">
+        {managed ? t('settings.file.projectLocationManaged') : t('settings.file.projectLocationHint')}
+      </p>
+      <div className="settings-file__row">
+        <div className="settings-file__path" data-project-location-path title={location?.path || undefined}>
+          {location?.path || (loading ? t('settings.file.projectLocationLoading') : t('settings.file.projectLocationUnavailable'))}
+        </div>
         <DesignButton
           type="button"
           variant="filled"
           disabled={unavailable || managed}
-          leftSection={<IconSettings size={14} stroke={1.7} aria-hidden="true" />}
+          leftSection={<IconPencil size={16} stroke={1.7} aria-hidden="true" />}
           onClick={() => { if (api) void run(api.pick) }}
         >
           {t('settings.file.projectLocationChange')}
@@ -88,7 +86,7 @@ export function ProjectLocationSection(): JSX.Element {
           type="button"
           variant="default"
           disabled={unavailable || !location}
-          leftSection={<IconFolderOpen size={14} stroke={1.7} aria-hidden="true" />}
+          leftSection={<IconFolderOpen size={16} stroke={1.7} aria-hidden="true" />}
           onClick={() => { if (api) void run(api.reveal) }}
         >
           {t('settings.file.projectLocationReveal')}
@@ -98,17 +96,13 @@ export function ProjectLocationSection(): JSX.Element {
             type="button"
             variant="subtle"
             disabled={unavailable}
-            leftSection={<IconRefresh size={14} stroke={1.7} aria-hidden="true" />}
+            leftSection={<IconRefresh size={16} stroke={1.7} aria-hidden="true" />}
             onClick={() => { if (api) void run(api.reset) }}
           >
             {t('settings.file.projectLocationReset')}
           </DesignButton>
         ) : null}
       </div>
-
-      <div className="mt-2 text-caption leading-relaxed text-oxlyc-ink-40">
-        {managed ? t('settings.file.projectLocationManaged') : t('settings.file.projectLocationHint')}
-      </div>
-    </div>
+    </section>
   )
 }

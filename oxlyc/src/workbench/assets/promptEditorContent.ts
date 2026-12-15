@@ -1,5 +1,12 @@
 import type { JSONContent } from '@tiptap/react'
-import { parsePromptSegments, type PromptMentionReference } from './promptMentions'
+import { encodeMention, parsePromptSegments, type PromptMentionKind, type PromptMentionReference } from './promptMentions'
+import { mediaKindFromExtension } from '../../../electron/assets/mediaTypes'
+
+/** A disconnected clip or sound still needs its own icon even when there is no slot number. */
+export function mentionMediaKind(url: string): PromptMentionKind {
+  const kind = mediaKindFromExtension(url.split(/[?#]/, 1)[0])
+  return kind === 'audio' || kind === 'video' ? kind : 'image'
+}
 
 export function promptToContent(
   prompt: string,
@@ -8,7 +15,7 @@ export function promptToContent(
   const normalized = references.map((reference, index) => typeof reference === 'string'
     ? { url: reference, kind: 'image' as const, index: index + 1 }
     : reference)
-  const segments = parsePromptSegments(prompt)
+  const segments = parsePromptSegments(prompt, true)
   const paragraphs: JSONContent[] = [{ type: 'paragraph', content: [] }]
   const pushInline = (node: JSONContent) => { (paragraphs[paragraphs.length - 1].content as JSONContent[]).push(node) }
   for (const seg of segments) {
@@ -17,7 +24,8 @@ export function promptToContent(
       pushInline({
         type: 'assetMention',
         // label = 档案措辞（6home：图1 / 音频1）。缺省 null → chip 回落通用措辞（图片1 / Image 1）。
-        attrs: { url: seg.url, index: reference?.index ?? null, kind: reference?.kind ?? 'image', label: reference?.label ?? null },
+        attrs: { url: seg.url, index: reference?.index ?? null, kind: reference?.kind ?? mentionMediaKind(seg.url), label: reference?.label ?? null,
+          ...(seg.referenceCaption && { referenceCaption: seg.referenceCaption }) },
       })
       continue
     }
@@ -33,4 +41,12 @@ export function promptToContent(
       return inline.length ? { type: 'paragraph', content: inline } : { type: 'paragraph' }
     }),
   }
+}
+
+/** Keep the stored text of folded reference-list captions when editing the rest of a prompt. */
+export function contentToPrompt(doc: JSONContent): string {
+  return (doc.content ?? []).map(paragraph => (paragraph.content ?? []).map(node =>
+    node.type === 'assetMention'
+      ? encodeMention(String(node.attrs?.url || '')) + (node.attrs?.referenceCaption || '')
+      : (node.text || '')).join('')).join('\n')
 }

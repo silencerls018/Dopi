@@ -25,7 +25,7 @@ export type AssetOrigin =
 export type AssetRef = {
   /** Published library identity in video reference pickers. These rows are never project-file management entries. */
   dramaAsset?: import('../../../electron/shared/drama/videoAssetDirectory').DramaVideoAsset & { reservedBaseAliases?: string[] }
-  dramaSource?: { id: string; displayName?: string }
+  dramaSource?: { id: string; displayName?: string; canvasTitleOverride?: boolean }
   /** 其他场次仅按媒体 URL 引用，不能连到当前画布的同名节点。 */
   otherCanvas?: boolean
   canvasId?: string
@@ -77,6 +77,7 @@ export function canvasNodeToAssetRefs(node: GenerationCanvasNode): AssetRef[] {
       kind: result.type as AssetKind,
       name: (result.type === 'audio' ? audioDisplayName(node.title || '') : node.title?.trim()) || result.type,
       ...(typeof directoryId === 'string' ? { dramaSource: { id: directoryId,
+        ...(node.meta?.canvasTitleOverride === true && { canvasTitleOverride: true }),
         displayName: typeof node.meta?.dramaDisplayName === 'string' ? node.meta.dramaDisplayName : undefined } } : {}),
       createdAt: result.createdAt ? new Date(result.createdAt).toISOString() : undefined,
       updatedAt: result.createdAt ? new Date(result.createdAt).toISOString() : undefined,
@@ -140,4 +141,17 @@ export function flattenWorkspaceFiles(nodes: WorkspaceFileNode[]): WorkspaceFile
   }
   walk(nodes)
   return out
+}
+
+export function selectedAudioAssets(assets: readonly AssetRef[], ids: Iterable<string>, contextId: string): AssetRef[] {
+  const selected = Array.from(ids)
+  if (selected.length < 2 || !selected.includes(contextId)) return []
+  const byId = new Map(assets.map(asset => [asset.id, asset]))
+  const clips: AssetRef[] = []
+  for (const id of selected) {
+    const clip = byId.get(id)
+    if (clip?.kind !== 'audio' || !clip.renderUrl) return []
+    clips.push(clip)
+  }
+  return clips
 }

@@ -1,8 +1,10 @@
 // 异步任务「续查」收口（从 runtime.ts 拆出，巨壳门岗·只减不增 R12）。
 // 单一真相：缓存命中与无状态重建共用同一段 query。与 runtime 是调用时（函数体内）的循环依赖——
 // ESM/CJS 都按 live binding 在调用时取值，加载期不触碰，安全。
-import { trim, type JsonRecord } from "../jsonUtils";
-import type { Model, ProfileKind } from "../catalog/types";
+import { isJsonRecord, trim, type JsonRecord } from "../jsonUtils";
+import type { BillingModelKind, HttpOperation, Model, ProfileKind } from "../catalog/types";
+import { isDoubaoMediaVendor } from '../ai/nativeMedia/contract';
+import { isDoubaoMediaOperation } from '../catalog/adapterReadiness';
 import { readCatalog } from "../catalog/catalogStore";
 import { classifyTaskCacheMiss, wasTaskAdmitted } from "./taskAdmission";
 import { activeTaskProjectFallback, shouldDeferTaskAssetLocalization, unlocalizedTaskAsset } from "./activeProjectFallback";
@@ -10,6 +12,7 @@ import { traceVendorCompleted } from "../events/vendorCallTrace";
 import { rememberTaskResult } from "../vendor/fingerprintCache";
 import { taskContinuationError } from './taskContinuation';
 import { taskQueryFailureDetail } from '../shared/canvasImageReceipt';
+import { sixhomeShot4kDelivery } from '../shared/sixhomeShot4k';
 import {
   type CachedTask,
   type TaskResult,
@@ -24,6 +27,18 @@ import {
   taskCache,
 } from "../runtime";
 
+/** A submitted desktop job is already local. Disabling generation must not strand its output.
+ * Only permit the read-only job lookup, never a new submission, CLI or HTTP request. */
+function queryModel(vendorKey: string, modelKey: string, kind: BillingModelKind | undefined, query: HttpOperation) {
+  if (!isDoubaoMediaVendor(vendorKey)) return findExecutableModel(vendorKey, modelKey, kind);
+  if (!isDoubaoMediaOperation(vendorKey, query, 'query_result')) throw new Error('豆包媒体任务查询配置无效');
+  const catalog = readCatalog();
+  const vendor = catalog.vendors.find(v => v.key === vendorKey);
+  const model = catalog.models.find(m => m.vendorKey === vendorKey && m.modelKey === modelKey && vendorKey === `doubao-native-${m.kind}`);
+  if (!vendor || !model || (kind && kind !== model.kind)) throw new Error('无法找到豆包媒体任务的原模型');
+  return { vendor, model, apiKey: '' };
+}
+
 /**
  * 无状态重建续查上下文（治本核心）：内存 taskCache 是 TTL 1h/上限 200/重启即空 的工作缓存，
  * 但续查其实只需 {vendor, modelKey, taskKind, taskId}——mapping/model 都是 catalog 的纯函数产物，
@@ -36,19 +51,21 @@ function rebuildCachedTaskFromPayload(taskId: string, raw: JsonRecord): CachedTa
   const modelKey = trim(raw.modelKey);
   if (!vendorKey || !taskKind || !modelKey) return null;
   const wantedKind = billingKindForTaskKind(taskKind);
+  const mapping = findTaskMapping(vendorKey, taskKind, modelKey);
+  if (!mapping?.query) return null; // 同步模型无 query op，没法续查
   let model: Model;
   try {
-    model = findExecutableModel(vendorKey, modelKey, wantedKind).model;
+    model = queryModel(vendorKey, modelKey, wantedKind, mapping.query).model;
   } catch {
     return null; // 模型已不可用/未配置 → 无法重建，落回诚实诊断
   }
-  const mapping = findTaskMapping(vendorKey, taskKind, modelKey);
-  if (!mapping?.query) return null; // 同步模型无 query op，没法续查
   const projectId = trim(raw.projectId) || activeTaskProjectFallback();
   return {
     vendor: vendorKey,
     nodeId: trim(raw.nodeId),
-    request: { kind: taskKind, prompt: trim(raw.prompt), extras: { modelKey, ...(projectId ? { projectId } : {}), sceneName: trim(raw.sceneName), nodeTitle: trim(raw.nodeTitle), deferAssetLocalization: !!raw.nodeId && raw.deferAssetLocalization !== false } },
+    request: { kind: taskKind, prompt: trim(raw.prompt), extras: { modelKey, ...(projectId ? { projectId } : {}),
+      ...(sixhomeShot4kDelivery(vendorKey,{kind:taskKind,extras:{shotBlocking4kDelivery:raw.shotBlocking4kDelivery}}) && {shotBlocking4kDelivery:true}),
+      sceneName: trim(raw.sceneName), nodeTitle: trim(raw.nodeTitle), deferAssetLocalization: !!raw.nodeId && raw.deferAssetLocalization !== false } },
     raw: {},
     mapping,
     model,
@@ -65,7 +82,7 @@ async function executeTaskQuery(taskId: string, cached: CachedTask): Promise<{ v
     const continuationError = taskContinuationError(cached.mapping, { ...cached.providerMeta, task_id: cached.providerMeta?.task_id || taskId, query_id: cached.providerMeta?.query_id || taskId });
     if (continuationError) return { vendor: cached.vendor, result: { id: taskId, kind: cached.request.kind, status: 'failed', assets: [], raw: taskQueryFailureDetail(cached.raw), error: continuationError } };
     // 不再用缓存的明文 key，轮询时按 vendor 重新派生（并重新校验 key 仍可用）。
-    const { vendor, model, apiKey } = findExecutableModel(cached.vendor, cached.model.modelKey, cached.wantedKind);
+    const { vendor, model, apiKey } = queryModel(cached.vendor, cached.model.modelKey, cached.wantedKind, queryOperation);
     const executed = await executeProfileOperation({
       vendor,
       model,
@@ -93,10 +110,36 @@ async function executeTaskQuery(taskId: string, cached: CachedTask): Promise<{ v
       vendor,
       model,
     });
+    const actual = isJsonRecord(executed.response) ? executed.response.actualModel : undefined;
+    const framing = vendor.key === 'doubao-native-image' && isJsonRecord(executed.response)
+      ? executed.response.aspectMismatch : undefined;
+    const provenance = normalized.result.provenance;
+    if (vendor.key === 'doubao-native-image' && cached.request.kind === 'image_edit' && provenance &&
+        typeof actual === 'string' && /^Seedream \d+(?:\.\d+)?(?: [A-Za-z0-9]+){0,3}$/.test(actual)) {
+      const modelKey = vendor.key + '/' + actual.toLowerCase().replaceAll(' ', '-');
+      // Keep the requested recipe intact for the next run. This asset's
+      // provenance must describe the model on the actual Doubao receipt.
+      const billed = { ...provenance, modelKey, modelVersion: actual,
+        params: { ...provenance.params, modelKey, requestedModelKey: model.modelKey } };
+      normalized.result.provenance = billed;
+    }
+    const asset = normalized.result.assets[0];
+    if (asset?.type === 'image' && isJsonRecord(framing) && normalized.result.provenance) {
+      const { requestedAspectRatio, actualAspectRatio, actualWidth, actualHeight } = framing;
+      if (typeof requestedAspectRatio === 'string' && typeof actualAspectRatio === 'string'
+          && typeof actualWidth === 'number' && actualWidth > 0 && typeof actualHeight === 'number' && actualHeight > 0) {
+        asset.width = actualWidth;
+        asset.height = actualHeight;
+        const source = normalized.result.provenance;
+        source.params = { ...source.params, requestedAspectRatio, actualAspectRatio, actualWidth, actualHeight };
+      }
+    }
     if (normalized.result.status === "succeeded" || normalized.result.status === "failed") {
       // 终态才入日志(轮询 tick 不记);cache.delete 保证单次触发
       traceVendorCompleted(cached.projectId, { runId: taskId, nodeId: cached.nodeId, status: normalized.result.status, assetCount: normalized.result.assets.length });
-      rememberTaskResult(cached.projectId || "", cached.fingerprint, normalized.result);
+      // A portrait returned for a landscape request must not satisfy the next
+      // landscape generation from the recipe cache.
+      if (!framing) rememberTaskResult(cached.projectId || "", cached.fingerprint, normalized.result);
       taskCache.delete(taskId);
     } else {
       admitTask(taskId, {

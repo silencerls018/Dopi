@@ -40,7 +40,7 @@ export interface EndTimeScene {
 export function createEndTimeScene(canvas: HTMLCanvasElement, options: EndTimeSceneOptions = {}): EndTimeScene {
   const mobile = window.matchMedia('(max-width: 700px)').matches;
   const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-  const renderer = new THREE.WebGLRenderer({ canvas, antialias: !mobile, alpha: false, powerPreference: 'high-performance' });
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, alpha: false, powerPreference: 'low-power' });
   const resources = new Set<{ dispose(): void }>();
   let removeLifecycle: (() => void) | undefined;
   function releaseResources() {
@@ -58,22 +58,40 @@ export function createEndTimeScene(canvas: HTMLCanvasElement, options: EndTimeSc
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.autoClear = false;
   const scene = new THREE.Scene();
-  const camera = new THREE.PerspectiveCamera(42, 1, .1, 100);
-  const world = new THREE.Group(); scene.add(world);
-  world.rotation.z = -.075;
+  const camera = new THREE.PerspectiveCamera(39, 1, .1, 100);
+  const world = new THREE.Group();
+  scene.add(world);
+  world.rotation.z = .24;
 
+  let seed = 6187;
+  function random() {
+    seed = seed * 16807 % 2147483647;
+    return (seed - 1) / 2147483646;
+  }
+
+  // One seamless, mipmapped noise field for both the distant clouds and the rotating gas.
+  const noisePixels = new Uint8Array(256 * 256);
+  for (let i = 0; i < noisePixels.length; i++) noisePixels[i] = random() * 256;
+  const noiseMap = new THREE.DataTexture(noisePixels, 256, 256, THREE.RedFormat);
+  noiseMap.wrapS = noiseMap.wrapT = THREE.RepeatWrapping;
+  noiseMap.magFilter = THREE.LinearFilter;
+  noiseMap.minFilter = THREE.LinearMipmapLinearFilter;
+  noiseMap.generateMipmaps = true;
+  noiseMap.needsUpdate = true;
+  resources.add(noiseMap);
+
+  const palettes = [
+    ['#fff1ce', '#ff9953', '#789cfc'],
+    ['#eefff9', '#64dcf2', '#8375ea'],
+    ['#fff1ee', '#f199c4', '#8585ff']
+  ].map(palette => palette.map(color => new THREE.Color(color)));
   const uniforms = {
-    uTime: { value: 21 }, uProgress: { value: .15 }, uIntensity: { value: 1 },
-    uHot: { value: new THREE.Color('#fff3dc') }, uWarm: { value: new THREE.Color('#e5a276') },
-    uCool: { value: new THREE.Color('#8e789d') }, uActivity: { value: 0 },
-    uAspect: { value: 1 }, uComposition: { value: .63 }, uPixelRatio: { value: renderer.getPixelRatio() },
+    uTime: { value: 21 }, uIntensity: { value: 1 }, uNoise: { value: noiseMap },
+    uHot: { value: new THREE.Color() }, uWarm: { value: new THREE.Color() },
+    uCool: { value: new THREE.Color() }, uActivity: { value: 0 },
+    uAspect: { value: 1 }, uPixelRatio: { value: renderer.getPixelRatio() },
     uPointer: { value: new THREE.Vector2() }, uFocus: { value: new THREE.Vector3(.63, .5, 0) }
   };
-  const palettes = [
-    ['#fff3dc', '#e5a276', '#8e789d'],
-    ['#edffff', '#b0d8d7', '#557e9d'],
-    ['#f9edff', '#c9a1d9', '#746b9c']
-  ].map(p => p.map(c => new THREE.Color(c)));
   const pointer = new THREE.Vector2(), pointerTarget = new THREE.Vector2();
   let viewportBinding = createEndTimeViewportBinding();
   const cameraPan = new THREE.Vector2();
@@ -87,17 +105,32 @@ export function createEndTimeScene(canvas: HTMLCanvasElement, options: EndTimeSc
   const maxFps = Number.isFinite(requestedFps) ? Math.max(1, Math.min(60, requestedFps)) : 30;
   const frameInterval = 1000 / maxFps;
   let lastRenderedAt = -Infinity;
-  let azimuth = .28, elevation = .38, distance = END_TIME_DEFAULT_DISTANCE, manualDistance = END_TIME_DEFAULT_DISTANCE;
+  const initialElevation = .255;
+  let azimuth = .28, elevation = initialElevation, distance = END_TIME_DEFAULT_DISTANCE, manualDistance = END_TIME_DEFAULT_DISTANCE;
   let cameraGoal = { distance: END_TIME_DEFAULT_DISTANCE, panX: 0, panY: 0 };
   let azimuthVelocity = 0, elevationVelocity = 0, lastOrbit = 0;
-  let composition = .59, lastNow = performance.now(), lastNotify = -1000;
+  let lastNow = performance.now(), lastNotify = -1000;
   let focusStrength = 0;
   const noise = `
-    float hash21(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453123);}
-    float noise2(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);
-      return mix(mix(hash21(i),hash21(i+vec2(1.,0.)),f.x),mix(hash21(i+vec2(0.,1.)),hash21(i+vec2(1.)),f.x),f.y);}
-    float fbm(vec2 p){float n=.5*noise2(p);p=mat2(1.6,-1.2,1.2,1.6)*p;
-      n+=.25*noise2(p);p=mat2(1.6,-1.2,1.2,1.6)*p;n+=.125*noise2(p);return n;}
+    uniform sampler2D uNoise;
+    float noise2(vec2 p) { return texture2D(uNoise, (p + .5) / 256.).r; }
+    float fbm(vec2 p) {
+      const mat2 turn = mat2(1.62, -1.25, 1.25, 1.62);
+      float value = .50 * noise2(p);
+      p = turn * p;
+      value += .26 * noise2(p);
+      p = turn * p;
+      value += .14 * noise2(p);
+      return value + .10 * noise2(turn * p);
+    }
+  `;
+  // Fade a filament into its mean radiance when its period is smaller than a pixel.
+  const filaments = `
+    float strand(float phase) {
+      float detail = 1. - smoothstep(.65, 3.8, fwidth(phase));
+      float wave = .5 + .5 * cos(phase);
+      return mix(.2734, wave * wave * wave * wave, detail);
+    }
   `;
   function material<TExtras extends Record<string, THREE.IUniform<unknown>>>(
     vertexShader: string,
@@ -113,145 +146,160 @@ export function createEndTimeScene(canvas: HTMLCanvasElement, options: EndTimeSc
   }
   const fullscreenVertex = 'varying vec2 vUv;void main(){vUv=uv;gl_Position=vec4(position.xy,0.,1.);}';
   const backdropMaterial = material(fullscreenVertex, `
-    varying vec2 vUv;uniform float uAspect,uTime,uComposition,uIntensity;uniform vec3 uWarm,uCool;
+    varying vec2 vUv;
+    uniform float uAspect, uTime, uIntensity;
+    uniform vec2 uPointer;
+    uniform vec3 uWarm, uCool;
     ${noise}
-    void main(){vec2 p=vUv-vec2(uComposition,.51);p.x*=uAspect;
-      vec2 q=p*2.7+vec2(uTime*.0008,0.);
-      float n=fbm(q+vec2(fbm(q+2.7),fbm(q-6.3)));
-      float belt=exp(-pow((p.y+p.x*.12)*3.9,2.))*exp(-length(p)*.65);
-      vec3 c=vec3(.0006,.0009,.0017);
-      c+=uCool*pow(n,3.)*belt*.030*uIntensity;
-      c+=uWarm*pow(fbm(q*1.7-4.),4.)*belt*.033*uIntensity;
-      c+=uCool*exp(-length(p-vec2(.2,-.1))*3.5)*.0025;
-      gl_FragColor=vec4(c,1.);
+    void main() {
+      vec2 p = (vUv - .5) * vec2(uAspect, 1.) + uPointer * .006;
+      vec2 sky = vec2(p.x, p.y - p.x * .28);
+      vec2 q = sky * vec2(3.6, 6.4) + vec2(36.4 + uTime * .0018, 11.8);
+      float drift = fbm(q);
+      float clouds = fbm(q * 1.65 + vec2(drift * 2.7, drift * 1.8));
+      float wisps = fbm(q * 6.4 + clouds * 4.2);
+      float lane = sky.y + (drift - .5) * .32 + .035;
+      float belt = exp(-abs(lane) * 6.7);
+      float density = smoothstep(.22, .93, clouds * .62 + wisps * .38);
+      float veil = density * density * (.19 + .81 * belt);
+      vec3 color = vec3(.0013, .0024, .0061);
+      color += uCool * (.002 + .092 * veil) * uIntensity;
+      color += mix(uCool, uWarm, .65) * (.023 * belt * density * wisps) * uIntensity;
+      gl_FragColor = vec4(color, 1.);
     }`, {}, { depthWrite: false, depthTest: false });
   const backdrop = addMesh(new THREE.PlaneGeometry(2, 2), backdropMaterial, scene);
-  backdrop.frustumCulled = false; backdrop.renderOrder = -100;
+  backdrop.frustumCulled = false;
+  backdrop.renderOrder = -100;
 
-  // A real depth-writing sphere: the entire orbital system remains coherent from either side.
+  // The core occludes the far disk, while nearer gas and dust cross its silhouette.
+  const coreRadius = 1.74;
   const coreMaterial = material(`
-    varying vec3 vNormal,vWorld;void main(){vec4 w=modelMatrix*vec4(position,1.);
-      vNormal=normalize(mat3(modelMatrix)*normal);vWorld=w.xyz;gl_Position=projectionMatrix*viewMatrix*w;}
+    varying vec3 vNormal, vWorld;
+    void main() {
+      vec4 world = modelMatrix * vec4(position, 1.);
+      vNormal = mat3(modelMatrix) * normal;
+      vWorld = world.xyz;
+      gl_Position = projectionMatrix * viewMatrix * world;
+    }
   `, `
-    varying vec3 vNormal,vWorld;uniform vec3 uWarm,uCool;uniform float uIntensity;
-    void main(){vec3 v=normalize(cameraPosition-vWorld);float facing=max(0.,dot(normalize(vNormal),v));
-      float rim=pow(1.-facing,15.);
-      vec3 c=vec3(.00012,.00015,.00022)+uCool*.0003;
-      c+=uWarm*rim*.028*uIntensity;gl_FragColor=vec4(c,1.);
+    varying vec3 vNormal, vWorld;
+    uniform vec3 uWarm, uCool;
+    uniform float uIntensity;
+    void main() {
+      float facing = max(0., dot(normalize(vNormal), normalize(cameraPosition - vWorld)));
+      float rim = pow(1. - facing, 5.);
+      vec3 shadow = vec3(.00018, .00029, .0008) + uCool * .001 * (1. - facing);
+      gl_FragColor = vec4(shadow + uWarm * rim * .08 * uIntensity, 1.);
     }
   `);
-  addMesh(new THREE.SphereGeometry(1.74, mobile ? 48 : 80, mobile ? 32 : 56), coreMaterial);
-  const atmosphereMaterial = material(`
-    varying vec3 vNormal,vWorld;void main(){vec4 w=modelMatrix*vec4(position,1.);
-      vNormal=normalize(mat3(modelMatrix)*normal);vWorld=w.xyz;gl_Position=projectionMatrix*viewMatrix*w;}
+  addMesh(new THREE.SphereGeometry(coreRadius, mobile ? 64 : 96, mobile ? 40 : 64), coreMaterial);
+
+  // Project the lensed far side of the disk in its own sky plane. Its axis and
+  // apparent radius follow the orbit, including off-centre pans and reverse views.
+  const lensMaterial = material(`
+    uniform float uRadius;
+    varying vec2 vLens;
+    varying float vTilt;
+    void main() {
+      vec3 center = modelViewMatrix[3].xyz;
+      vec3 view = normalize(-center);
+      vec3 axis = normalize(modelViewMatrix[1].xyz);
+      vec3 right = cross(axis, view);
+      right = dot(right, right) > .000001 ? normalize(right) : vec3(1., 0., 0.);
+      vec3 up = cross(view, right);
+      vTilt = dot(axis, view);
+      vLens = position.xy;
+      float radius = uRadius * inversesqrt(1. - uRadius * uRadius / dot(center, center));
+      vec3 offset = (right * vLens.x + up * vLens.y) * radius;
+      gl_Position = projectionMatrix * vec4(center + offset, 1.);
+    }
   `, `
-    varying vec3 vNormal,vWorld;uniform vec3 uHot,uWarm,uCool;uniform float uIntensity;
-    void main(){float f=1.-max(0.,dot(normalize(vNormal),normalize(cameraPosition-vWorld)));
-      float rim=pow(f,7.)*.11+pow(f,24.)*.32;
-      vec3 c=mix(uCool,uHot,.67);gl_FragColor=vec4(c,rim*uIntensity);}
-  `, {}, { transparent: true, blending: THREE.AdditiveBlending, depthWrite: false });
-  const atmosphere = addMesh(new THREE.SphereGeometry(1.79, 64, 40), atmosphereMaterial);
-  atmosphere.renderOrder = 3;
-
-  let seed = 6187;
-  function random(){seed=seed*16807%2147483647;return(seed-1)/2147483646;}
-  function annulus(inner: number, outer: number, radial: number, angular: number){
-    const p: number[] = [], uv: number[] = [], ix: number[] = [];
-    for(let j=0;j<=radial;j++){
-      const t=j/radial,r=inner+(outer-inner)*t;
-      for(let k=0;k<=angular;k++){
-        const a=k/angular*Math.PI*2;
-        p.push(Math.cos(a)*r,0,Math.sin(a)*r);uv.push(t,k/angular);
-        if(j<radial&&k<angular){const n=j*(angular+1)+k;ix.push(n,n+angular+1,n+1,n+1,n+angular+1,n+angular+2);}
-      }
-    }
-    const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(p,3));
-    g.setAttribute('uv',new THREE.Float32BufferAttribute(uv,2));g.setIndex(ix);return g;
-  }
-  const diskGeometry = annulus(1.87, 6.85, mobile ? 22 : 36, mobile ? 192 : 320);
-  const diskVertex = `
-    varying vec3 vLocal;uniform float uTime,uLayer;
-    void main(){vec3 p=position;float r=length(p.xz),a=atan(p.z,p.x);
-      p.y+=sin(a*3.+r*2.5+uTime*.025)*.019+sin(a*7.-r*2.)*.009;
-      p.y+=uLayer*(.035+.014*r);
-      vLocal=p;gl_Position=projectionMatrix*modelViewMatrix*vec4(p,1.);}
-  `;
-  const diskFragment = `
-    varying vec3 vLocal;uniform vec3 uHot,uWarm,uCool;uniform float uTime,uLayer,uIntensity;
+    varying vec2 vLens;
+    varying float vTilt;
+    uniform float uTime, uIntensity;
+    uniform vec3 uHot, uWarm, uCool;
     ${noise}
-    void main(){float r=length(vLocal.xz),a=atan(vLocal.z,vLocal.x);
-      float q=(r-1.87)/4.98;
-      vec2 orbit=vec2(cos(a-uTime*.018),sin(a-uTime*.018));
-      float warp=noise2(orbit*3.2+vec2(r*.7,r*.3));
-      float phase=r*143.+sin(a*5.+r*1.6-uTime*.06)*1.8+warp*7.;
-      float filaments=pow(.5+.5*sin(phase),24.);
-      float secondary=pow(.5+.5*sin(r*267.+sin(a*9.+r)*2.4+warp*10.),40.);
-      float texture=fbm(orbit*vec2(7.,5.)+vec2(r*3.2,-r*1.7));
-      float swirls=pow(max(0.,sin(a*3.+r*2.0-uTime*.045)*.5+.5),4.);
-      float inner=smoothstep(1.87,2.08,r), outer=1.-smoothstep(4.1,6.85,r);
-      float radial=exp(-(r-2.)*.43);
-      float mass=(.024+filaments*.26+secondary*.12+texture*texture*.12);
-      mass*=mix(.36,1.3,texture)*(.65+swirls*.5)*inner*outer*radial;
-      if(abs(uLayer)>.1)mass*=.30;
-      vec3 c=mix(uHot,uWarm,smoothstep(1.93,3.5,r));
-      c=mix(c,uCool,smoothstep(3.4,6.8,r)*.70);
-      float flare=pow(max(0.,cos(a-r*.85+uTime*.012)),22.)*.28;
-      c*=1.+flare;
-      gl_FragColor=vec4(c,mass*uIntensity);}
-  `;
-  for(let layer=-1;layer<=1;layer++){
-    const mat=material(diskVertex,diskFragment,{uLayer:{value:layer}},{transparent:true,blending:THREE.AdditiveBlending,side:THREE.DoubleSide,depthWrite:false});
-    const disk=addMesh(diskGeometry,mat);disk.renderOrder=1;
-  }
-
-  // Narrow spatial ribbons float above and below the luminous sheet. Each has its own broken arc.
-  const ribbonCount = mobile ? 150 : 260, ribbonSegments = mobile ? 180 : 300;
-  const ribbonPositions: number[] = [], ribbonData: number[] = [], ribbonIndices: number[] = [];
-  for(let ring=0;ring<ribbonCount;ring++){
-    const t=(ring+random()*.8)/ribbonCount;
-    const radius=1.94+Math.pow(t,1.23)*4.88;
-    const start=random()*Math.PI*2, length=(.31+random()*.69)*Math.PI*2;
-    const baseHeight=(random()-.5)*(.055+radius*.043);
-    const id=random(), brightness=.28+Math.pow(random(),2)*1.15;
-    const base=ribbonPositions.length/3;
-    for(let j=0;j<=ribbonSegments;j++){
-      const along=j/ribbonSegments, angle=start+along*length;
-      for(let side=-1;side<=1;side+=2){
-        ribbonPositions.push(angle,radius,baseHeight);
-        ribbonData.push(id,side,along,brightness);
-      }
-      if(j<ribbonSegments){const n=base+j*2;ribbonIndices.push(n,n+1,n+2,n+1,n+3,n+2);}
+    ${filaments}
+    void main() {
+      float radius = length(vLens);
+      vec2 direction = vLens / max(radius, .001);
+      float opening = sqrt(max(0., 1. - vTilt * vTilt));
+      float side = direction.y * (2. * smoothstep(-.18, .18, vTilt) - 1.);
+      float upper = .5 + .5 * side * opening;
+      float width = .054 + (.065 + .15 * upper) * abs(direction.y) * opening;
+      float d = max(0., radius - 1.);
+      float t = d / width;
+      vec2 stream = direction * 8. + vec2(t * 3., uTime * .055);
+      float flow = noise2(stream);
+      float eddies = noise2(stream * 2.2 + t * 13.);
+      float bands = strand(t * 36. + flow * 3.5) + .48 * strand(t * 82. + eddies * 1.9);
+      float halo = exp(-d * 3.8) * (.023 + upper * .052);
+      float ring = exp(-abs(d - .021) * 105.) * .76 + exp(-abs(d - .092) * 48.) * .16;
+      float gas = smoothstep(0., .24, t) * exp(-t * 1.95) * (.18 + bands) * (.38 + flow * eddies * 2.4);
+      float beaming = 1. + direction.x * opening * .57;
+      vec3 glow = mix(uWarm, uCool, .11) * halo;
+      glow += mix(uHot, uWarm, smoothstep(.01, .19, d)) * ring * (.39 + .61 * upper);
+      glow += mix(uWarm, uHot, exp(-t * 2.)) * gas * (.24 + 1.6 * upper);
+      float edge = 1. - smoothstep(1.8, 2.5, radius);
+      gl_FragColor = vec4(glow * beaming * edge * uIntensity, 1.);
     }
-  }
-  const ribbonGeometry=new THREE.BufferGeometry();
-  ribbonGeometry.setAttribute('position',new THREE.Float32BufferAttribute(ribbonPositions,3));
-  ribbonGeometry.setAttribute('aData',new THREE.Float32BufferAttribute(ribbonData,4));ribbonGeometry.setIndex(ribbonIndices);resources.add(ribbonGeometry);
-  const ribbonMaterial=material(`
-    attribute vec4 aData;varying vec4 vData;varying float vRadius;uniform float uTime;
-    void main(){float r=position.y,seed=aData.x;
-      float a=position.x+uTime*(.014+.045/pow(r,1.25));
-      float warp=sin(a*3.+seed*41.+r)*.025+sin(a*7.-seed*29.)*.012+sin(a*13.+seed*13.)*.004;
-      r+=warp*(.5+r*.23)+aData.y*(.0015+seed*.0030);
-      vec3 p=vec3(cos(a)*r,position.z,sin(a)*r);
-      p.y+=sin(a*2.+seed*60.+uTime*.015)*(.012+r*.007);
-      p.x+=sin(seed*27.)*.018*r;p.z+=cos(seed*19.)*.012*r;
-      vData=aData;vRadius=r;gl_Position=projectionMatrix*modelViewMatrix*vec4(p,1.);}
-  `,`
-    varying vec4 vData;varying float vRadius;uniform vec3 uHot,uWarm,uCool;uniform float uIntensity,uTime;
-    void main(){float ends=smoothstep(0.,.055,vData.z)*(1.-smoothstep(.92,1.,vData.z));
-      float strands=.50+.50*pow(.5+.5*sin(vData.z*43.+vData.x*71.-uTime*.025),2.);
-      float radial=exp(-(vRadius-2.)*.31)*(1.-smoothstep(5.1,6.85,vRadius));
-      vec3 c=mix(uHot,uWarm,smoothstep(2.,3.5,vRadius));
-      c=mix(c,uCool,smoothstep(3.5,6.6,vRadius)*.74);
-      gl_FragColor=vec4(c,ends*strands*radial*vData.w*.57*uIntensity);}
-  `,{}, {transparent:true,blending:THREE.AdditiveBlending,side:THREE.DoubleSide,depthWrite:false});
-  const ribbons=new THREE.Mesh(ribbonGeometry,ribbonMaterial);ribbons.frustumCulled=false;ribbons.renderOrder=2;world.add(ribbons);
+  `, { uRadius: { value: coreRadius } }, { transparent: true, blending: THREE.AdditiveBlending, depthWrite: false });
+  const lens = addMesh(new THREE.PlaneGeometry(5, 5), lensMaterial);
+  lens.renderOrder = 1;
 
-  const particleCount = mobile ? 6500 : 14500;
+  // A single warped annulus replaces overlapping subpixel ribbon meshes.
+  const diskGeometry = new THREE.RingGeometry(1.86, 8.1, mobile ? 144 : 224, mobile ? 24 : 36);
+  diskGeometry.rotateX(-Math.PI / 2);
+  const diskMaterial = material(`
+    varying vec3 vLocal;
+    varying float vApproach;
+    uniform float uTime;
+    void main() {
+      vec3 p = position;
+      float r = length(p.xz);
+      float a = atan(p.z, p.x);
+      p.y += .027 * sin(a * 3. + r * 1.9 - uTime * .035) + .012 * sin(a * 5. - r * 2.5);
+      vLocal = p;
+      vec3 tangent = normalize(mat3(modelMatrix) * vec3(-p.z, 0., p.x));
+      vApproach = dot(tangent, normalize(cameraPosition - (modelMatrix * vec4(p, 1.)).xyz));
+      gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.);
+    }
+  `, `
+    varying vec3 vLocal;
+    varying float vApproach;
+    uniform vec3 uHot, uWarm, uCool;
+    uniform float uTime, uIntensity;
+    ${noise}
+    ${filaments}
+    void main() {
+      float r = length(vLocal.xz);
+      vec2 direction = vLocal.xz / r;
+      float turn = uTime * .14 / pow(r, 1.28);
+      vec2 orbit = mat2(cos(turn), -sin(turn), sin(turn), cos(turn)) * direction;
+      float ripple = noise2(orbit * 4. + vec2(r, -r * .64));
+      float radial = r + .048 * (ripple - .5);
+      float flow = fbm(orbit * vec2(4., 6.) + vec2(radial * 2., -radial * 5.));
+      float trails = noise2(orbit * 3. + vec2(radial * 10., radial * 22.));
+      float strands = strand(radial * 46. + flow * 3.8) + .62 * strand(radial * 101. + ripple * 5.);
+      float bands = .6 + .4 * cos(radial * 13. + ripple * 3. + orbit.x * 2.);
+      float mass = (.033 + .26 * strands + .071 * bands) * (.26 + flow * 1.5) * (.21 + trails * 1.65);
+      float falloff = smoothstep(1.86, 2.05, r) * (1. - smoothstep(4.8, 8.1, r)) * exp(-(r - 2.) * .61);
+      float boost = .89 + .55 * vApproach + .48 * pow(max(0., vApproach), 5.);
+      vec3 tint = mix(uHot, uWarm, smoothstep(1.94, 3.6, r));
+      tint = mix(tint, uCool, smoothstep(3.8, 7.6, r) * .86);
+      vec3 radiance = tint * mass * falloff * boost;
+      radiance += uWarm * .046 * falloff * (1. + vApproach * .75);
+      gl_FragColor = vec4(radiance * uIntensity, 1.);
+    }
+  `, {}, { transparent: true, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, depthWrite: false, forceSinglePass: true });
+  const disk = addMesh(diskGeometry, diskMaterial);
+  disk.renderOrder = 2;
+
+  const particleCount = mobile ? 3200 : 7200;
   const dustPositions=new Float32Array(particleCount*3), dustData=new Float32Array(particleCount*3);
   for(let i=0;i<particleCount;i++){
-    const r=1.95+Math.pow(random(),.72)*5.45, angle=random()*Math.PI*2;
-    const h=(random()+random()+random()-1.5)*(.055+r*.045);
+    const r = 1.95 + Math.pow(random(), .8) * 6.2, angle = random() * Math.PI * 2;
+    const h = (random() + random() + random() - 1.5) * (.075 + r * .06);
     dustPositions.set([angle,r,h],i*3);
     dustData.set([random(),.45+random()*1.7,random()<.018?1:0],i*3);
   }
@@ -265,9 +313,11 @@ export function createEndTimeScene(canvas: HTMLCanvasElement, options: EndTimeSc
       r+=sin(a*5.+aData.x*70.)*.025;
       vec3 p=vec3(cos(a)*r,position.z+sin(a*3.+aData.x*12.)*.045,sin(a)*r);
       vec4 mv=modelViewMatrix*vec4(p,1.);gl_Position=projectionMatrix*mv;
-      gl_PointSize=clamp(aData.y*18./(-mv.z),.45,3.2)*uPixelRatio;
-      if(aData.z>.5)gl_PointSize*=1.6;
-      vRadius=r;vSpark=aData.z;vAlpha=.30+.70*pow(sin(aData.x*123.+uTime*.13),2.);
+      gl_PointSize = max(1., clamp(aData.y * 19. / (-mv.z), 1., 3.8) * uPixelRatio);
+      if (aData.z > .5) gl_PointSize *= 1.8;
+      vRadius = r;
+      vSpark = aData.z;
+      vAlpha = (.6 + .4 * sin(aData.x * 123. + uTime * .23)) * (1. - smoothstep(4., 8.1, r));
       vScreen=gl_Position.xy/gl_Position.w*.5+.5;}
   `,`
     varying float vRadius,vAlpha,vSpark;varying vec2 vScreen;
@@ -277,7 +327,7 @@ export function createEndTimeScene(canvas: HTMLCanvasElement, options: EndTimeSc
       vec3 c=mix(uHot,uWarm,smoothstep(2.,3.8,vRadius));c=mix(c,uCool,smoothstep(3.7,7.,vRadius)*.78);
       c=mix(c,uHot,vSpark*.75);
       float focus=exp(-length(vScreen-uFocus.xy)*9.)*uFocus.z;
-      gl_FragColor=vec4(c,soft*vAlpha*(.30+vSpark*.30)*(1.+focus*.7+uActivity*.18)*uIntensity);}
+      gl_FragColor=vec4(c,soft*vAlpha*(.13+vSpark*.40)*(1.+focus*.7+uActivity*.18)*uIntensity);}
   `,{}, {transparent:true,blending:THREE.AdditiveBlending,depthWrite:false});
   const dust=new THREE.Points(dustGeometry,dustMaterial);dust.frustumCulled=false;dust.renderOrder=4;world.add(dust);
 
@@ -305,36 +355,63 @@ export function createEndTimeScene(canvas: HTMLCanvasElement, options: EndTimeSc
       c+=uWarm*(lit*.115+rim*.065)*uIntensity+uHot*spec*.13*uIntensity;
       gl_FragColor=vec4(c,1.);}
   `);
-  const fragmentCount=mobile?20:34;
+  const fragmentCount = mobile ? 10 : 22;
   const fragments=new THREE.InstancedMesh(fragmentGeometry,fragmentMaterial,fragmentCount);
   const dummy=new THREE.Object3D();
   for(let i=0;i<fragmentCount;i++){
-    const a=random()*Math.PI*2,r=3.3+random()*4.2;
+    const a = random() * Math.PI * 2, r = 5.4 + random() * 2.8;
     dummy.position.set(Math.cos(a)*r,(random()-.5)*(i%6===0?3.1:1.05),Math.sin(a)*r);
-    let size=.045+Math.pow(random(),2)*.22;if(i%9===0)size=.28+random()*.10;
+    const size = .01 + Math.pow(random(), 3) * .066;
     dummy.scale.set(size*(.7+random()*.7),size*(.65+random()*1.2),size*(.75+random()*.8));
     dummy.rotation.set(random()*6,random()*6,random()*6);dummy.updateMatrix();fragments.setMatrixAt(i,dummy.matrix);
   }
-  fragments.instanceMatrix.needsUpdate=true;world.add(fragments);
+  fragments.instanceMatrix.needsUpdate = true;
+  resources.add(fragments);
+  world.add(fragments);
 
-  const starCount=mobile?550:1100, starPositions=new Float32Array(starCount*3),starData=new Float32Array(starCount*2);
-  for(let i=0;i<starCount;i++){
-    const a=random()*Math.PI*2,z=random()*2-1,r=18+random()*25,s=Math.sqrt(1-z*z);
-    starPositions.set([Math.cos(a)*s*r,z*r,Math.sin(a)*s*r],i*3);
-    starData.set([random(),random()<.035?2.1:.35+random()*.9],i*2);
+  // Keep the star shell beyond the orbit camera even at its furthest dolly.
+  const starCount = mobile ? 5000 : 12500;
+  const starPositions = new Float32Array(starCount * 3);
+  const starData = new Float32Array(starCount * 2);
+  for (let i = 0; i < starCount; i++) {
+    const angle = random() * Math.PI * 2;
+    const z = random() * 2 - 1, radial = Math.sqrt(1 - z * z);
+    const radius = 46 + random() * 10;
+    starPositions.set([Math.cos(angle) * radial * radius, z * radius, Math.sin(angle) * radial * radius], i * 3);
+    starData.set([random(), Math.pow(random(), 6)], i * 2);
   }
-  const starGeometry=new THREE.BufferGeometry();starGeometry.setAttribute('position',new THREE.BufferAttribute(starPositions,3));
-  starGeometry.setAttribute('aData',new THREE.BufferAttribute(starData,2));resources.add(starGeometry);
-  const starMaterial=material(`
-    attribute vec2 aData;varying float vAlpha;uniform float uTime,uPixelRatio;
-    void main(){vec4 p=modelViewMatrix*vec4(position,1.);gl_Position=projectionMatrix*p;
-      gl_PointSize=aData.y*uPixelRatio;vAlpha=(.3+.7*aData.x)*(.7+.3*sin(uTime*.08+aData.x*32.));}
-  `,`
-    varying float vAlpha;uniform vec3 uHot,uCool;uniform float uIntensity;
-    void main(){float r=length(gl_PointCoord-.5);if(r>.5)discard;
-      gl_FragColor=vec4(mix(uCool,uHot,.4),exp(-r*r*24.)*vAlpha*.25*uIntensity);}
-  `,{}, {transparent:true,blending:THREE.AdditiveBlending,depthWrite:false});
-  const stars=new THREE.Points(starGeometry,starMaterial);scene.add(stars);
+  const starGeometry = new THREE.BufferGeometry();
+  starGeometry.setAttribute('position', new THREE.BufferAttribute(starPositions, 3));
+  starGeometry.setAttribute('aData', new THREE.BufferAttribute(starData, 2));
+  resources.add(starGeometry);
+  const starMaterial = material(`
+    attribute vec2 aData;
+    varying vec2 vStar;
+    uniform float uPixelRatio;
+    void main() {
+      vStar = aData;
+      gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.);
+      gl_PointSize = max(1., (1.6 + 3. * aData.y + 9. * smoothstep(.87, 1., aData.y)) * uPixelRatio);
+    }
+  `, `
+    varying vec2 vStar;
+    uniform vec3 uHot, uCool;
+    uniform float uTime, uIntensity;
+    void main() {
+      vec2 p = gl_PointCoord - .5;
+      float r2 = dot(p, p);
+      float bright = smoothstep(.87, 1., vStar.y);
+      float twinkle = .84 + .16 * sin(uTime * .56 + vStar.x * 83.);
+      float core = exp(-r2 * (22. + 230. * bright));
+      float glow = exp(-r2 * 14.) * .1 * bright;
+      float rays = exp(-min(abs(p.x), abs(p.y)) * 65. - r2 * 16.) * .28 * bright;
+      vec3 tint = mix(uCool, uHot, vStar.x * vStar.x);
+      float light = (core + glow + rays) * (.045 + vStar.y * .54) * twinkle;
+      gl_FragColor = vec4(tint * light * uIntensity, 1.);
+    }
+  `, {}, { transparent: true, blending: THREE.AdditiveBlending, depthWrite: false });
+  const stars = new THREE.Points(starGeometry, starMaterial);
+  scene.add(stars);
 
   // A small four-pass compositor preserves thin strands while giving only hot light a broad halo.
   const targetType=renderer.extensions.has('EXT_color_buffer_float')?THREE.HalfFloatType:THREE.UnsignedByteType;
@@ -344,11 +421,21 @@ export function createEndTimeScene(canvas: HTMLCanvasElement, options: EndTimeSc
   resources.add(sceneTarget);resources.add(bloomA);resources.add(bloomB);
   const postScene=new THREE.Scene(),postCamera=new THREE.Camera();
   const postGeometry=new THREE.PlaneGeometry(2,2);resources.add(postGeometry);
-  const brightMaterial=material(fullscreenVertex,`
-    varying vec2 vUv;uniform sampler2D uSource;
-    void main(){vec3 c=texture2D(uSource,vUv).rgb;float peak=max(c.r,max(c.g,c.b));
-      gl_FragColor=vec4(c*smoothstep(.13,.65,peak),1.);}
-  `,{uSource:{value:sceneTarget.texture}},{depthWrite:false,depthTest:false});
+  const brightMaterial = material(fullscreenVertex, `
+    varying vec2 vUv;
+    uniform sampler2D uSource;
+    uniform vec2 uBufferSize;
+    void main() {
+      // Filter before reducing resolution so bright stars cannot flash into a grid of bloom taps.
+      vec2 stepUv = .8 / uBufferSize;
+      vec3 c = texture2D(uSource, vUv + stepUv).rgb + texture2D(uSource, vUv - stepUv).rgb;
+      stepUv.x *= -1.;
+      c += texture2D(uSource, vUv + stepUv).rgb + texture2D(uSource, vUv - stepUv).rgb;
+      c *= .25;
+      float peak = max(c.r, max(c.g, c.b));
+      gl_FragColor = vec4(c * smoothstep(.045, .42, peak), 1.);
+    }
+  `, { uSource: { value: sceneTarget.texture }, uBufferSize: { value: bufferSize } }, { depthWrite: false, depthTest: false });
   const blurMaterial=material(fullscreenVertex,`
     varying vec2 vUv;uniform sampler2D uSource;uniform vec2 uDirection;
     void main(){vec3 c=texture2D(uSource,vUv).rgb*.227027;
@@ -357,14 +444,17 @@ export function createEndTimeScene(canvas: HTMLCanvasElement, options: EndTimeSc
       gl_FragColor=vec4(c,1.);}
   `,{uSource:{value:bloomA.texture},uDirection:{value:new THREE.Vector2()}},{depthWrite:false,depthTest:false});
   const compositeMaterial=material(fullscreenVertex,`
-    varying vec2 vUv;uniform sampler2D uSource,uBloom;uniform float uTime,uAspect;
-    float grain(vec2 p){return fract(sin(dot(p,vec2(12.9898,78.233)))*43758.5453);}
-    void main(){vec3 c=texture2D(uSource,vUv).rgb+texture2D(uBloom,vUv).rgb*.64;
-      c*=1.45;c=(c*(2.51*c+.03))/(c*(2.43*c+.59)+.14);
-      c=pow(max(c,0.),vec3(1./2.2));
-      float vignette=1.-smoothstep(.42,.85,length((vUv-.5)*vec2(.86,1.)));
-      c*=.80+.20*vignette;c+=(grain(gl_FragCoord.xy+floor(uTime*7.))-.5)*.0022;
-      gl_FragColor=vec4(c,1.);}
+    varying vec2 vUv;
+    uniform sampler2D uSource, uBloom;
+    void main() {
+      vec3 c = texture2D(uSource, vUv).rgb + texture2D(uBloom, vUv).rgb * .79;
+      c *= 1.36;
+      c = (c * (2.51 * c + .03)) / (c * (2.43 * c + .59) + .14);
+      c = pow(max(c, 0.), vec3(1. / 2.2));
+      float edge = smoothstep(.24, .78, length(vUv - .5));
+      float dither = fract(52.982 * fract(dot(gl_FragCoord.xy, vec2(.06711, .00584))));
+      gl_FragColor = vec4(c * (1. - .34 * edge) + (dither - .5) / 255., 1.);
+    }
   `,{uSource:{value:sceneTarget.texture},uBloom:{value:bloomA.texture}},{depthWrite:false,depthTest:false});
   const postQuad=new THREE.Mesh<THREE.PlaneGeometry, THREE.ShaderMaterial>(postGeometry,brightMaterial);postQuad.frustumCulled=false;postScene.add(postQuad);
   function postPass(mat: THREE.ShaderMaterial, targetBuffer: THREE.WebGLRenderTarget | null){postQuad.material=mat;renderer.setRenderTarget(targetBuffer);renderer.clear();renderer.render(postScene,postCamera);}
@@ -440,8 +530,8 @@ export function createEndTimeScene(canvas: HTMLCanvasElement, options: EndTimeSc
     cameraPan.x+=(cameraGoal.panX-cameraPan.x)*follow;
     cameraPan.y+=(cameraGoal.panY-cameraPan.y)*follow;
     pointer.lerp(pointerTarget,1-Math.exp(-dt*5));uniforms.uPointer.value.copy(pointer);
-    const desiredComposition=width<=720?.53:(mode==='canvas'?.59:.63);
-    composition+=(desiredComposition-composition)*(1-Math.exp(-dt*8));
+    const wide = THREE.MathUtils.smoothstep(width / height, 1., 1.52);
+    const composition = .52 + wide * (mode === 'canvas' ? .15 : .11);
     const d=distance;
     const a=azimuth+pointer.x*.008,e=elevation+pointer.y*.006;
     camera.position.set(Math.sin(a)*Math.cos(e)*d,Math.sin(e)*d,Math.cos(a)*Math.cos(e)*d);
@@ -452,33 +542,34 @@ export function createEndTimeScene(canvas: HTMLCanvasElement, options: EndTimeSc
     target.copy(cameraRight).multiplyScalar(-cameraPan.x*viewHeight*camera.aspect);
     target.addScaledVector(cameraUp,cameraPan.y*viewHeight);
     camera.position.add(target);
-    camera.setViewOffset(width,height,-width*(composition-.5),height*(width<=720?-.045:.008),width,height);
-    uniforms.uComposition.value=composition;
+    camera.setViewOffset(width, height, -width * (composition - .5), height * (.14 * wide - .17), width, height);
   }
   function renderFrame(now: number) {
     const elapsed = Math.max(0, (now - lastNow) / 1000);
     const dt = Math.min(.1, Math.max(.001, elapsed));
     lastNow = now;
-    if (playing) progress = (progress + Math.min(1, elapsed) / 140) % 1;
-    uniforms.uTime.value = progress * 140;
-    uniforms.uProgress.value = progress;
+    if (playing) {
+      // Only the palette loops. Gas, stars and fragments keep their orbital phase across the seam.
+      uniforms.uTime.value += Math.min(1, elapsed);
+      progress = (uniforms.uTime.value / 140) % 1;
+    }
     uniforms.uIntensity.value = intensity * (mode === 'canvas' ? .90 : 1);
     uniforms.uActivity.value += (activity - uniforms.uActivity.value) * (1 - Math.exp(-dt * 6));
     uniforms.uFocus.value.z += (focusStrength - uniforms.uFocus.value.z) * (1 - Math.exp(-dt * 8));
     applyPalette();
     updateCamera(dt, now);
-    fragments.rotation.y = progress * .24;
-    stars.rotation.y = progress * .008;
+    fragments.rotation.y = uniforms.uTime.value * .003;
+    stars.rotation.y = uniforms.uTime.value * .00018;
     renderer.setRenderTarget(sceneTarget);
     renderer.clear();
     renderer.render(scene, camera);
     if (!isAlive()) return;
     postPass(brightMaterial, bloomA);
     blurMaterial.uniforms.uSource.value = bloomA.texture;
-    blurMaterial.uniforms.uDirection.value.set(1.7 / bloomA.width, 0);
+    blurMaterial.uniforms.uDirection.value.set(1 / bloomA.width, 0);
     postPass(blurMaterial, bloomB);
     blurMaterial.uniforms.uSource.value = bloomB.texture;
-    blurMaterial.uniforms.uDirection.value.set(0, 1.7 / bloomA.height);
+    blurMaterial.uniforms.uDirection.value.set(0, 1 / bloomA.height);
     postPass(blurMaterial, bloomA);
     postPass(compositeMaterial, null);
     if (!isAlive()) return;
@@ -486,15 +577,13 @@ export function createEndTimeScene(canvas: HTMLCanvasElement, options: EndTimeSc
       lastNotify = now;
       options.onTime(progress);
     }
-    const desiredComposition = width <= 720 ? .53 : mode === 'canvas' ? .59 : .63;
     const moving = Math.abs(azimuthVelocity) + Math.abs(elevationVelocity) > .000015
       || Math.abs(distance - cameraGoal.distance) > .002
       || Math.abs(cameraPan.x - cameraGoal.panX) > .0001
       || Math.abs(cameraPan.y - cameraGoal.panY) > .0001
       || pointer.distanceToSquared(pointerTarget) > .00001
       || Math.abs(uniforms.uFocus.value.z - focusStrength) > .002
-      || Math.abs(uniforms.uActivity.value - activity) > .002
-      || Math.abs(composition - desiredComposition) > .0005;
+      || Math.abs(uniforms.uActivity.value - activity) > .002;
     if (playing || moving) requestRender();
   }
   function render(now: number) {
@@ -568,6 +657,7 @@ export function createEndTimeScene(canvas: HTMLCanvasElement, options: EndTimeSc
     setTime(value) {
       if (!isAlive() || !Number.isFinite(value)) return;
       progress = Math.max(0, Math.min(1, value));
+      uniforms.uTime.value = progress * 140;
       requestRender();
     },
     setPlaying(value) {
@@ -598,7 +688,7 @@ export function createEndTimeScene(canvas: HTMLCanvasElement, options: EndTimeSc
     },
     resetCamera() {
       if (!isAlive()) return;
-      azimuth = .28; elevation = .38; manualDistance = END_TIME_DEFAULT_DISTANCE;
+      azimuth = .28; elevation = initialElevation; manualDistance = END_TIME_DEFAULT_DISTANCE;
       refreshCameraGoal();
       azimuthVelocity = elevationVelocity = 0;
       pointerTarget.set(0, 0);

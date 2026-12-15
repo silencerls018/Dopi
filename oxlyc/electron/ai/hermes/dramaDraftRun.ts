@@ -12,7 +12,10 @@ import type { HermesClient } from './client'
 import { HermesClientError, type HermesUserContent } from './types'
 import type { RoleApiRuntime } from '../../roles/roleProfileStore'
 
-const draftInstructions = '根据本条消息的全场次总表 Skill、剧本和参考材料返回工作稿 JSON；单场补漏时按请求的 candidates 格式返回。应用负责校核与入库。'
+const draftInstructions = [
+  '按本条请求和所选 Skill 交付。请求列出本段资料目录时，可先单独回复 {"readBreakdownResource":"目录中的路径"} 或路径数组，向宿主取所需资料。这个回复只请求材料，收到后继续当前任务。',
+  '资料齐备后，场次拆分交付工作稿 JSON，单场补漏交付 candidates，单项资产写词直接交付该项的成品提示词。应用负责校核与入库。',
+].join('\n')
 
 async function readSegmentHistory(client: HermesClient, session: string, signal: AbortSignal) {
   // /v1/runs takes the session ID and the conversation input separately.

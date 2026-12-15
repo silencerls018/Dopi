@@ -17,13 +17,14 @@ import { withLocationHeadings } from './originalBreakdownUnits'
 import { addSceneSupplements } from '../../../electron/shared/drama/sceneSupplements'
 import type { LibraryDocument, LibrarySession } from './librarySession'
 import { importDramaMasterTable, type DramaLibrary } from './model'
-import { acceptBreakdownReply, activeProfile, parseBreakdownReply, replaceBreakdownRaw, retryLastBreakdownUnit } from './originalBreakdown'
+import { acceptBreakdownReply, activeProfile, breakdownNeedsModel, parseBreakdownReply, replaceBreakdownRaw, retryLastBreakdownUnit } from './originalBreakdown'
 import { MissingSceneQuote } from './originalBreakdownMerge'
 import { SceneQuoteCorrection } from './SceneQuoteCorrection'
 import { BreakdownDelivery } from './BreakdownDelivery'
 import { BreakdownProgress } from './BreakdownProgress'
+import { nextAssetLabel, savedBreakdownProgress } from './breakdownStatus'
 import { getSkillBreakdownTask, useSkillBreakdownTask, type SavedRun, type SkillPreview } from './skillBreakdownTask'
-import { linkKnownCanvases } from './SceneCanvasLink'
+import { linkKnownCanvases } from '../../../electron/shared/drama/sceneCanvasLinks'
 import { changeLibraryIdentity } from './identityDocument'
 import { ImportIdentityChoices } from './ImportIdentityChoices'
 import { followProject, PromptSkillPicker } from './PromptSkillPicker'
@@ -74,7 +75,9 @@ export function SkillImportPanel({ session, doc, close, background, applied }: P
   const saved = job.status === 'idle' ? localSaved : job.saved
   const { preferences } = useCanvasAssistantPreferences(projectId, saved?.canvasId ?? canvasId)
   const execution = picked === undefined ? canvasExecutionChoice(preferences) : picked
-  const needsGeneration = !saved || saved.draft.completed < saved.draft.units.length
+  const needsGeneration = !saved || breakdownNeedsModel(saved.draft)
+  const writing = saved?.draft.assetWriting
+  const pendingAsset = writing && writing.completed < writing.total ? writing : undefined
   const [localPreview, setLocalPreview] = useState<SkillPreview>()
   const preview = job.preview ?? localPreview
   const updatePreview = (next: SkillPreview) => {
@@ -91,7 +94,8 @@ export function SkillImportPanel({ session, doc, close, background, applied }: P
   const [check, setCheck] = useState<{ attempt: number; state: 'checking' | 'invalid' | 'failed' | 'saved'; issue?: MissingSceneQuote; segment: number }>()
   const quoteCorrection = useRef<HTMLDetailsElement>(null)
   const deliveryText = deliveryEdit ?? saved?.draft.rejectedReply?.text
-  const hasDelivery = !!saved && needsGeneration && deliveryText !== undefined
+  const awaitingSegment = !!saved && saved.draft.completed < saved.draft.units.length
+  const hasDelivery = awaitingSegment && deliveryText !== undefined
   const revision = useRef(0)
   const controller = useRef<AbortController | null>(null)
   const locked = useRef(false)
@@ -114,16 +118,19 @@ export function SkillImportPanel({ session, doc, close, background, applied }: P
   useEffect(() => {
     let live = true
     const beforeRead = task.snapshot()
-    void listNativeCanvasSkills()
+    void Promise.resolve().then(listNativeCanvasSkills)
       .then((items) => {
         if (live) setInstalled(items.filter((item) => item.name === 'drama-master-table'))
       })
       .catch(() => {})
     void Promise.resolve()
-      .then(() => Promise.all([dramaBridge().readDraft(projectId), dramaBridge().getWritingDefault(projectId)]))
-      .then(async ([snapshot, defaultId]) => {
+      .then(() => Promise.allSettled([dramaBridge().readDraft(projectId), dramaBridge().getWritingDefault(projectId)]))
+      .then(async ([savedDraft, writingDefault]) => {
         if (!live) return
-        setProjectDefault(defaultId || '')
+        if (savedDraft.status === 'rejected') throw savedDraft.reason
+        const snapshot = savedDraft.value
+        if (writingDefault.status === 'fulfilled') setProjectDefault(writingDefault.value || '')
+        else if (!snapshot.value) throw writingDefault.reason
         const latest = task.snapshot()
         const ownsDraft = latest.status === 'running' || latest.status === 'pausing'
         const sameDraft = latest.revision === snapshot.revision && !!latest.saved === !!snapshot.value
@@ -230,7 +237,7 @@ export function SkillImportPanel({ session, doc, close, background, applied }: P
       const info = await dramaBridge().skillInfo(projectId, saved.skillId, !snapshot && !saved.rules.trim() && !saved.promptSkillId)
       profile = await activeProfile({ ...info, ...(snapshot?.fromPackage
         ? { packagePrompt: saved.draft.promptRules, packageFingerprint: snapshot.fingerprint }
-        : snapshot ? { selectedPromptSkill: { name: snapshot.source, fingerprint: snapshot.fingerprint } } : {}) }, saved.draft.promptRules)
+        : snapshot ? { selectedPromptSkill: { name: snapshot.source, fingerprint: snapshot.fingerprint, promptSkillId: saved.promptSkillId || undefined } } : {}) }, saved.draft.promptRules)
     }
     let checked
     try { checked = acceptBreakdownReply(saved.draft, text, profile) }
@@ -426,11 +433,11 @@ export function SkillImportPanel({ session, doc, close, background, applied }: P
             <div className="drama-script-inputs">
               {saved ? (
                 <div className="drama-script-checkpoint">
-                  <strong>{saved.draft.completed
+                  <strong>{writing ? savedBreakdownProgress(saved.draft) : saved.draft.completed
                     ? `已暂存 ${saved.draft.completed} / ${saved.draft.units.length} 段`
                     : hasDelivery ? '已收到第 1 段工作稿' : '剧本已保存，第 1 段尚未完成'}</strong>
                   <p>{saved.draft.script.trim().split(/\r?\n/, 1)[0]}</p>
-                  <p>{hasDelivery ? `第 ${saved.draft.completed + 1} 段可直接查看、修订并在本地校核。` : needsGeneration ? `继续时从第 ${saved.draft.completed + 1} 段接着处理。` : '所有分段均已暂存，继续时只校核工作稿。'}</p>
+                  <p>{pendingAsset ? `待写提示词：${nextAssetLabel(pendingAsset)}` : hasDelivery ? `第 ${saved.draft.completed + 1} 段可直接查看、修订并在本地校核。` : awaitingSegment ? `继续时从第 ${saved.draft.completed + 1} 段接着处理。` : '工作稿已保存，可以继续校核。'}</p>
                   {saved.draft.raw && <BreakdownDelivery raw={saved.draft.raw} />}
                   {hasDelivery && <>{saved.draft.rejectedReply && <small>已保留模型回复 · {saved.draft.rejectedReply.text.length.toLocaleString()} 字符</small>}<BreakdownDelivery text={deliveryText} /></>}
                   {hasDelivery && check?.issue && <SceneQuoteCorrection key={check.attempt} issue={check.issue} detailsRef={quoteCorrection}
@@ -444,7 +451,7 @@ export function SkillImportPanel({ session, doc, close, background, applied }: P
                       setDeliveryEdit(text)
                       await checkDelivery(text)
                     })} />}
-                  {needsGeneration && <details open={hasDelivery || undefined}>
+                  {awaitingSegment && <details open={hasDelivery || undefined}>
                     <summary>本段交付文件与原始回复</summary>
                     <label>读取本段 JSON 文件<input aria-label="读取本段 JSON 文件" type="file" accept=".json,application/json" disabled={busy}
                       onChange={event => { const file = event.target.files?.[0]; event.target.value = ''; if (file) void perform(async () => {
@@ -530,7 +537,7 @@ export function SkillImportPanel({ session, doc, close, background, applied }: P
                   {saved && <details>
                     <summary>查看暂存剧本</summary><pre>{saved.draft.script}</pre>
                   </details>}
-                  {saved?.draft.raw && (
+                  {saved?.draft.raw && !pendingAsset && (
                     <details>
                       <summary>修订暂存工作稿</summary>
                       <textarea aria-label="修订暂存工作稿" rows={8}
@@ -602,7 +609,7 @@ export function SkillImportPanel({ session, doc, close, background, applied }: P
               onClick={() => void perform(() => checkDelivery(deliveryText!))}>{check?.state === 'checking' ? '正在本地校核…' : '本地校核并保存本段'}</button> : <button className="primary" disabled={!ready || busy ||
               (mode === 'json' ? !json.trim() : promptImporting || !script.trim() || (needsGeneration && (!execution || !sourceAvailable)))}
               onClick={() => runImport()}>
-              {mode === 'json' || (saved && !needsGeneration) ? '校核并预览' : saved ? `继续第 ${saved.draft.completed + 1} 段` : '开始分析'}
+              {mode === 'json' || (saved && !needsGeneration) ? '校核并预览' : pendingAsset ? `继续写第 ${pendingAsset.completed + 1} 项提示词` : saved ? `继续第 ${saved.draft.completed + 1} 段` : '开始分析'}
             </button>}
           </div>
         )}

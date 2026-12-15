@@ -29,7 +29,7 @@ export async function verifyCandidateReview({ page, lib, exampleJson }) {
   }, projectId)
   const openReview = async () => {
     await openLibrary()
-    await lib.getByRole('button', { name: '资产节点', exact: true }).click()
+    await lib.getByRole('button', { name: '资产列表', exact: true }).click()
     await lib.getByRole('button', { name: '集中挑选定稿图', exact: true }).click()
   }
   const review = lib.getByRole('region', { name: '集中挑选定稿图' })
@@ -50,4 +50,18 @@ export async function verifyCandidateReview({ page, lib, exampleJson }) {
   const after = await read()
   assert.equal(after.generation[id].selected.mediaKey, picked)
   assert.equal(after.candidateReviewChoices[id], undefined)
+  await page.evaluate(async ({ project, id, picked }) => {
+    const api = window.oxlycDesktop.dramaAssets
+    const { document: doc, revision } = await api.read(project)
+    doc.library.assets.find(asset => asset.id === id).archived = true
+    doc.candidateReviewChoices = { [id]: { key: picked } }
+    if (!(await api.write(project, revision, doc)).ok) throw Error('Unable to seed archived review draft')
+  }, { project: projectId, id, picked })
+  await page.reload()
+  await openReview()
+  await review.getByRole('button', { name: '清除失效选图' }).click()
+  await review.getByText('0 项可挑选', { exact: true }).waitFor()
+  assert.equal((await read()).candidateReviewChoices[id], undefined)
+  await review.getByRole('button', { name: '关闭' }).click()
+  assert.equal(await lib.getByRole('button', { name: '集中挑选定稿图' }).count(), 0)
 }

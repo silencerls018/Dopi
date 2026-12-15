@@ -5,7 +5,7 @@ import { randomUUID } from 'node:crypto'
 import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest'
 const mocks = vi.hoisted(() => ({ root: '', run: vi.fn(), catalog: { models: [] as Record<string, unknown>[] }, clear: vi.fn(), upsert: vi.fn(), key: vi.fn() }))
 vi.mock('./mediaCliProcess', async importOriginal => ({ ...await importOriginal<typeof import('./mediaCliProcess')>(), mediaCliRoot: (p: string) => path.join(mocks.root, p), mediaCliInstallation: () => ({ version: 'test' }), runMediaCli: mocks.run }))
-vi.mock('./catalogStore', () => ({ readCatalog: () => mocks.catalog, clearModelCatalogVendorApiKey: mocks.clear, mutateCatalog: (fn: (tx: unknown) => void) => fn({ upsertVendor: vi.fn(), upsertMapping: vi.fn(), upsertModel: mocks.upsert, upsertApiKey: mocks.key }) }))
+vi.mock('./catalogStore', () => ({ prepareCatalogApiKey: async (vendorKey: string, payload: object) => ({ vendorKey, ...payload }), readCatalog: () => mocks.catalog, clearModelCatalogVendorApiKey: mocks.clear, mutateCatalog: (fn: (tx: unknown) => void) => fn({ upsertVendor: vi.fn(), upsertMapping: vi.fn(), upsertModel: mocks.upsert, upsertApiKey: mocks.key }) }))
 import { mediaCliCanvases, selectMediaCliCanvas, syncMediaCliModels, mediaCliStatus, boundMediaCliCanvas, parseXiaoyunqueCanvas, createMediaCliCanvas, mediaCliCanvasUrl } from './mediaCliService'
 
 beforeEach(() => {
@@ -145,7 +145,7 @@ describe('media account and project isolation', () => {
     expect(await syncMediaCliModels('xiaoyunque')).toEqual({ updated: 1, skipped: 0 })
     expect(mocks.upsert).toHaveBeenCalledWith(expect.objectContaining({ modelKey: 'xiaoyunque:image:Dynamic model', enabled: false, meta: expect.objectContaining({ mediaCliAvailable: true }) }))
     expect(mocks.upsert).toHaveBeenCalledWith(expect.objectContaining({ modelKey: 'gone', enabled: false }))
-    expect(mocks.key.mock.calls[0][1].apiKey).toMatch(/^media-cli-session:/)
+    expect(mocks.key.mock.calls[0][0].apiKey).toMatch(/^media-cli-session:/)
   })
   it('does not revoke a current session because a retired model belongs to a previous account', async () => {
     const { scope } = await mediaCliStatus('xiaoyunque')

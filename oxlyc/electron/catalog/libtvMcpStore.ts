@@ -3,7 +3,7 @@ import path from 'node:path'
 import type { OAuthClientInformationMixed, OAuthTokens } from '@modelcontextprotocol/sdk/shared/auth.js'
 import { getSettingsRoot } from '../settings/settingsRoot'
 import { writeJsonFileAtomic } from '../jsonFile'
-import { decryptApiKeyRecord, makeApiKeyRecordFromPlain, type ApiKeyRecord } from './secrets'
+import { decryptApiKeyRecord, makeApiKeyRecordFromPlain, cacheApiKeyRecords, type ApiKeyRecord } from './secrets'
 
 export const LIBTV_MCP_URL = 'https://mcp.liblib.tv/mcp'
 export type LibtvMcpCredentials = {
@@ -38,11 +38,16 @@ export function libtvMcpConfigured(): boolean {
   return libtvMcpEnabled() && !!readLibtvMcpCredentials()
 }
 
-export function saveLibtvMcpCredentials(credentials: LibtvMcpCredentials): void {
-  const previous = read()
+export function initializeLibtvMcpKeys(): Promise<void> {
+  return cacheApiKeyRecords('libtv', [read().credentials])
+}
+
+export async function saveLibtvMcpCredentials(credentials: LibtvMcpCredentials, check?: () => void): Promise<void> {
   const now = new Date().toISOString()
-  const encrypted = makeApiKeyRecordFromPlain(JSON.stringify(credentials), 'libtv-mcp-oauth', true, now, now)
-  writeJsonFileAtomic(file(), { ...previous, credentials: encrypted })
+  const encrypted = await makeApiKeyRecordFromPlain(JSON.stringify(credentials), 'libtv-mcp-oauth', true, now, now)
+  check?.()
+  writeJsonFileAtomic(file(), { ...read(), credentials: encrypted })
+  await cacheApiKeyRecords('libtv', [encrypted])
 }
 
 export function setLibtvMcpEnabled(enabled: boolean): void {
@@ -52,4 +57,5 @@ export function setLibtvMcpEnabled(enabled: boolean): void {
 /** Disconnect only this application's MCP authorization; CLI credentials are untouched. */
 export function clearLibtvMcpCredentials(): void {
   writeJsonFileAtomic(file(), { enabled: false })
+  void cacheApiKeyRecords('libtv', [])
 }

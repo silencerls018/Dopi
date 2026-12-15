@@ -1,10 +1,10 @@
 import { expect, it, vi } from 'vitest';
 const runtime = vi.hoisted(() => ({
   routes: [{ home: '/shared', profile: 'main' }],
-  common: vi.fn(async () => ({ providers: [] })), project: vi.fn(async () => ({ providers: [] })),
+  common: vi.fn(async () => ({ providers: [] })), project: vi.fn(async () => ({ providers: [] })), connected: vi.fn(),
 }));
 vi.mock('../ai/hermes/runtimeManager', () => ({ hermesRuntimeManager: { startedDesktopRoutes: () => runtime.routes,
-  requestProfileDesktopRpc: runtime.common, requestHomeDesktopRpc: runtime.project } }));
+  requestProfileDesktopRpc: runtime.common, requestHomeDesktopRpc: runtime.project, readConnectedModelOptions: runtime.connected } }));
 vi.mock('../ai/hermes/hermesHome', () => ({ hermesRoot: () => '/shared', hermesActiveProfile: () => 'main' }));
 vi.mock('../catalog/catalogStore', () => ({ readCatalog: () => ({ vendors: [{ key: 'a', name: 'A' }], models: [{ vendorKey: 'a', modelKey: 'model', meta: { reasoning: { supported_efforts: ['low'] } } }] }) }));
 import { reasoningChoices, globalReasoningChoices } from './globalBotReasoning';
@@ -29,4 +29,15 @@ it('reuses the shared transport and preserves project transport ownership during
   runtime.routes = [{ home: '/project', profile: 'director' }];
   expect(await globalReasoningChoices({ vendorKey: 'a', modelKey: 'model' })).toMatchObject({ options: ['default', 'low'] });
   expect(runtime.project).toHaveBeenCalledWith('/project', 'director', 'model.options', {}, 8_000);
+});
+it('lists catalog efforts on cold picker reads and uses live capabilities when a settings socket is connected', async () => {
+  runtime.common.mockClear();
+  runtime.project.mockClear();
+  const ref = { vendorKey: 'a', modelKey: 'model' };
+  runtime.connected.mockResolvedValueOnce(undefined);
+  expect(await globalReasoningChoices(ref, 'connected-only')).toMatchObject({ options: ['default', 'low'] });
+  runtime.connected.mockResolvedValueOnce({ providers: [{ slug: 'a', capabilities: { model: { efforts: ['high'] } } }] });
+  expect(await globalReasoningChoices(ref, 'connected-only')).toMatchObject({ options: ['default', 'high'] });
+  expect(runtime.common).not.toHaveBeenCalled();
+  expect(runtime.project).not.toHaveBeenCalled();
 });

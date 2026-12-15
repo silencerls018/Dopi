@@ -1,10 +1,21 @@
+import { invalidFilenameCharacter } from '../../../electron/shared/textCharacters'
 import type { SceneCanvasRequest } from '../../../electron/shared/sceneCanvasTool'
+import { listSceneCanvasNodes } from './sceneCanvasDirectory'
+import { deferredShotVideoIntent, deferredShotVideoReceipt, shotCueWriteBlockReason, shotWriteBlockedReceipt } from '../../../electron/shared/shotCueWriteBlockReason'
+import { applyShotBlockingCue, assertBlockingVideo, assertShotBlockingDraft, formatShotBlockingCue, generationModelControls, legacyShotDiagramRefs, shotBlockingDraftKey, shotBlockingDrawingPrompt } from '../../../electron/shared/shotBlockingDraft'
+import { stagedShotBlockingPlan } from '../../../electron/shared/shotBlockingChatPlan'
+import { positionShotDiagram } from '../../../electron/shared/canvasInsertionGeometry'
+import { rejectShotOriginParams,shotPlacementOrigin } from '../../../electron/shared/shotBlockingOrigin'
+import { syncShotBlockingMentions } from '../../../electron/shared/shotBlockingMentions'
+import { materializeShotBlockingEdges } from '../../../electron/shared/shotBlockingAssetEdges'
 import { hasVideoAssetSection, resolveVideoAssetPrompt } from './videoAssetPrompts'
 import type { VideoCatalogAsset } from './videoAssetCatalog'
 import { createGenerationNode, excludeTransferredNodes } from '../generationCanvas/model/graphOps'
+import { inheritVideoDurationFromTitle } from '../generationCanvas/nodes/videoDurationFromTitle'
 import { getGenerationNodeFootprintSize } from '../generationCanvas/model/generationNodeKinds'
 import { nextShotIndex } from '../generationCanvas/model/shotNumbering'
-import type { GenerationCanvasSnapshot } from '../generationCanvas/model/generationCanvasTypes'
+import type { GenerationCanvasSnapshot, GenerationNodeResult } from '../generationCanvas/model/generationCanvasTypes'
+import { mergeGenerationResultHistory } from '../generationCanvas/model/generationResultHistory'
 import { resolveGroupInsertionDelta } from '../generationCanvas/store/resolveInsertionPosition'
 import { createDefaultGenerationCanvasSnapshot } from '../generationCanvas/store/generationCanvasDefaults'
 import { useGenerationCanvasStore } from '../generationCanvas/store/generationCanvasStore'
@@ -14,19 +25,23 @@ import type { ProjectGenerationCanvasEntry } from './projectRecordSchema'
 
 // Match zero-padded episode/scene numbers while retaining the actual name on disk.
 function sceneKey(value: string) {
+  const episode = /^第\s*(\d+)\s*集$/u.exec(value.normalize('NFKC'))
+  if (episode) return '第' + episode[1].replace(/^0+(?=\d)/, '') + '集'
   return /^\d+(?:-\d+)+$/.test(value) ? value.replace(/\b0+(?=\d)/g, '') : value.toLowerCase()
 }
 
-function findScene(entries: ProjectGenerationCanvasEntry[], name: string) {
+export function findScene(entries: ProjectGenerationCanvasEntry[], name: string) {
   const byId = entries.find(entry => entry.id === name)
   if (byId) return byId
-  const matches = entries.filter(entry => sceneKey(entry.name) === sceneKey(name))
+  const exact = entries.filter(entry => entry.name === name)
+  const key = sceneKey(name)
+  const matches = exact.length ? exact : entries.filter(entry => sceneKey(entry.name) === key)
   if (matches.length > 1) throw new Error('该场次名称有多个匹配，请用 list 返回的画布 ID 指定。')
   return matches[0]
 }
 
 function newScene(name: string): ProjectGenerationCanvasEntry {
-  if (name.length > 90 || /[<>:"/\\|?*\x00-\x1f]|[. ]$|\s{2}/.test(name)
+  if (name.length > 90 || invalidFilenameCharacter.test(name) || /[. ]$|\s{2}/.test(name)
     || /^(?:canvas-|\.oxlyc$|assets$|exports$|(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$))/i.test(name))
     throw new Error('请输入有效场次名称，例如 1-3。')
   const now = Date.now()
@@ -73,11 +88,13 @@ function transfer(source: GenerationCanvasSnapshot, target: GenerationCanvasSnap
 }
 
 /** One synchronous project edit. Neither canvas selection nor the assistant's session binding changes. */
-export function applyAssistantSceneRequest(projectId: string, expectedCanvasId: unknown, request: SceneCanvasRequest, assets: readonly VideoCatalogAsset[] = []) {
-  const state = useProjectCanvasStore.getState()
+export function applyAssistantSceneRequest(projectId: string, expectedCanvasId: unknown, request: SceneCanvasRequest, assets: readonly VideoCatalogAsset[] = [],
+  blockingResults?: ReadonlyMap<string, GenerationNodeResult>,openingModel?:{modelKey:string;vendor:string},
+  background?: { canvases: ProjectGenerationCanvasEntry[]; update: (canvases: ProjectGenerationCanvasEntry[]) => void }) {
+  const state = background ? { projectId, activeCanvasId: '', canvases: background.canvases } : useProjectCanvasStore.getState()
   const store = useGenerationCanvasStore.getState()
   const source = state.canvases.find(entry => entry.id === expectedCanvasId)
-  if (!source || !projectId || projectId !== state.projectId || !store.isReady)
+  if (!source || !projectId || projectId !== state.projectId || (!background && !store.isReady))
     throw new Error('项目或当前场次已切换，请在目标项目重试。')
   const snapshotOf = (entry: ProjectGenerationCanvasEntry) => entry.id === state.activeCanvasId ? store.readDocumentSnapshot() : entry.snapshot
   const sourceSnapshot = snapshotOf(source)
@@ -85,14 +102,23 @@ export function applyAssistantSceneRequest(projectId: string, expectedCanvasId: 
   if (request.action === 'list') {
     const offset = request.offset ?? 0
     if (request.scene && !match) throw new Error('项目内未找到该场次')
-    const entries = match ? snapshotOf(match).nodes
-      : state.canvases
-    const page = entries.slice(offset, offset + 100)
-    return { activeCanvasId: source.id, ...(match ? { scene: match.name, canvasId: match.id } : {}),
-      entries: page.map(item => 'snapshot' in item
-        ? { id: item.id, name: item.name, nodeCount: snapshotOf(item).nodes.length }
-        : { id: item.id, title: item.title, kind: item.kind }),
-      nextOffset: offset + page.length < entries.length ? offset + page.length : null }
+    if (request.afterScene && request.scene) throw new Error('afterScene 用于场次列表，读取单场节点时请只传 scene。')
+    const canvases = state.canvases.map(canvas => canvas.id === state.activeCanvasId
+      ? { ...canvas, snapshot: canvas.id === source.id ? sourceSnapshot : snapshotOf(canvas) } : canvas)
+    if (match) {
+      const target = canvases.find(canvas => canvas.id === match.id)!
+      const entries = listSceneCanvasNodes(canvases, target, offset)
+      return { activeCanvasId: source.id, scene: match.name, canvasId: match.id, entries,
+        nextOffset: offset + entries.length < target.snapshot.nodes.length ? offset + entries.length : null }
+    }
+    const after = request.afterScene ? findScene(state.canvases, request.afterScene) : undefined
+    if (request.afterScene && !after) throw new Error('项目内未找到起始场次，请核对侧栏名称或画布 ID。')
+    const start = after ? state.canvases.indexOf(after) + 1 : 0
+    const entries = canvases.slice(start + offset, start + offset + 100).map((canvas, index) => ({
+      id: canvas.id, name: canvas.name, nodeCount: canvas.snapshot.nodes.length, sidebarPosition: start + offset + index + 1,
+    }))
+    return { activeCanvasId: source.id, entries,
+      nextOffset: start + offset + entries.length < canvases.length ? offset + entries.length : null }
   }
 
   const target = match || newScene(request.scene)
@@ -121,43 +147,154 @@ export function applyAssistantSceneRequest(projectId: string, expectedCanvasId: 
   const byKey = new Map(nodes.filter(n => n.meta?.sceneDraftKey).map(n => [n.meta!.sceneDraftKey, n.id]))
   let y = nodes.reduce((bottom, node) => Math.max(bottom, node.position.y + getGenerationNodeFootprintSize(node.kind, node.size, node).height), 0) + 60
   let shot = nextShotIndex(nodes)
+  let corrected = false
+  const deferredVideoSync: ReturnType<typeof deferredShotVideoReceipt>[] = []
   for (const draft of request.drafts ?? []) {
-    let id = byKey.get(draft.key)
+    const videoId = draft.blockingForVideoNodeId
+    let deferred: { video: typeof nodes[number]; reason: NonNullable<ReturnType<typeof shotCueWriteBlockReason>> } | undefined
+    rejectShotOriginParams(draft.params)
+    if (videoId) {
+      if (!match) throw new Error('逐镜站位图必须放入视频节点所属的已有画布')
+      assertBlockingVideo(originalDestination.nodes, videoId)
+      if (draft.shotBlockingCue) {
+        const index = nodes.findIndex(node => node.id === videoId)
+        const video = nodes[index]
+        const previousLine = typeof video.meta?.shotBlockingCueLine === 'string' ? video.meta.shotBlockingCueLine : undefined
+        const line = formatShotBlockingCue(draft.shotBlockingCue)
+        const reason = shotCueWriteBlockReason(video)
+        const prompt = reason ? video.prompt : applyShotBlockingCue(video.prompt ?? '', draft.shotBlockingCue, previousLine)
+        if (reason) {
+          if (line !== previousLine || !video.prompt?.includes(line) || video.meta?.shotBlockingReferenceMentions !== true) deferred = { video, reason }
+        } else if (prompt !== video.prompt || line !== previousLine || video.meta?.shotBlockingReferenceMentions!==true) {
+          const oldRefs = legacyShotDiagramRefs(video.prompt ?? '')
+          const previousRefs = Array.isArray(video.meta?.shotBlockingDiagramRefs) ? video.meta.shotBlockingDiagramRefs : []
+          nodes[index] = { ...video, prompt, meta: { ...video.meta, shotBlockingCueLine: line, shotBlockingReferenceMentions:true,
+            ...(oldRefs.length && { shotBlockingDiagramRefs: [...new Set([...previousRefs, ...oldRefs])] }) } }
+          corrected = true
+        }
+      }
+    }
+    const key = videoId ? shotBlockingDraftKey(videoId) : draft.key
+    const origin = videoId ? shotPlacementOrigin(nodes,videoId,draft.newBlockingSpace) : {}
+    if (!videoId && key.startsWith('shot-blocking:')) throw new Error('逐镜站位草稿必须指定 blockingForVideoNodeId')
+    const params = videoId && draft.params ? generationModelControls(draft.params, true) : draft.params
+    let id = byKey.get(key)
+    const existingImage = id && videoId ? nodes.find(n=>n.id===id) : undefined
+    const drawingPrompt = videoId && draft.shotBlockingCue ? shotBlockingDrawingPrompt(draft.prompt, draft.shotBlockingCue, existingImage) : draft.prompt
+    const saved = existingImage?.meta
+    const useDefault = videoId && openingModel && !draft.modelKey && !saved?.modelKey && !existingImage?.result &&
+      !existingImage?.locked && !['running','queued','recoverable'].includes(existingImage?.status ?? '') &&
+      !saved?.blockingBaseImageNodeId && !saved?.shotBlockingPending && !saved?.shotBlockingReuse
+    const modelKey = useDefault ? openingModel.modelKey : draft.modelKey
+    const vendor = draft.vendor ?? (videoId && openingModel && modelKey===openingModel.modelKey ? openingModel.vendor : undefined)
+    const model = { ...(modelKey && {modelKey}), ...(vendor && {modelVendor:vendor,vendor,modelAlias:modelKey}) }
+    const kind = draft.kind || 'video'
+    if (id) {
+      const index = nodes.findIndex(n => n.id === id)
+      const existing = nodes[index]
+      if (videoId) {
+        assertShotBlockingDraft(nodes, id, videoId)
+        const sealed = existing.locked || existing.result || ['queued','running','recoverable'].includes(existing.status ?? '')
+        const cueChanged = !sealed && !!draft.shotBlockingCue && JSON.stringify(draft.shotBlockingCue) !== JSON.stringify(existing.meta?.shotBlockingCue)
+        const changed = Object.keys(origin).length > 0 || existing.prompt !== drawingPrompt || cueChanged || (!!modelKey && modelKey !== existing.meta?.modelKey)
+          || (!!vendor && vendor !== (existing.meta?.modelVendor ?? existing.meta?.vendor))
+          || Object.entries(params ?? {}).some(([name, value]) => existing.meta?.[name] !== value)
+          || (draft.references && JSON.stringify(draft.references) !== JSON.stringify(existing.references ?? []))
+        if (changed) {
+          const blocked = shotWriteBlockedReceipt(existing, target.id, target.name, videoId)
+          if (blocked) return blocked
+          if (sealed)
+            throw new Error('该镜站位图已出图、锁定或有未完成任务；请核对现有节点后再更改。')
+          nodes[index] = { ...existing, prompt: drawingPrompt, title: draft.title, references: draft.references ?? existing.references,
+            meta: { ...existing.meta, ...origin, ...params, ...model, ...(draft.shotBlockingCue && { shotBlockingCue: draft.shotBlockingCue }) } }
+          corrected = true
+        }
+      }
+      if (existing?.kind !== kind) throw new Error('场内草稿键已被其他类型使用：' + draft.key)
+      if (draft.blocking) {
+        if (existing.meta?.sceneBlockingSceneId !== draft.blocking.sceneId || existing.meta.sceneBlockingSlot !== draft.blocking.slot)
+          throw new Error('该节点不属于当前站位方案，请核对场次和站位：' + draft.key)
+        if (existing.prompt !== draft.prompt) {
+          if (existing.locked || ['queued','running','recoverable'].includes(existing.status || ''))
+            throw new Error('站位节点已锁定或有待完成任务，请保留现有结果并稍后更新：' + existing.title)
+          const history = existing.history || []
+          nodes[index] = { ...existing, prompt:draft.prompt, title:draft.title, result:undefined, status:'idle', error:undefined,
+            meta: { ...existing.meta, sceneBlockingPlanPrompt: draft.prompt },
+            history:existing.result && !history.some(r => r.id === existing.result!.id) ? [...history, existing.result] : history }
+          corrected = true
+        }
+      }
+    }
     if (!id) {
       id = 'node-' + crypto.randomUUID()
-      const node = createGenerationNode({ id, kind: 'video', title: draft.title, prompt: draft.prompt, x: 120, y })
-      nodes.push({ ...node, categoryId: 'shots', shotIndex: shot++, references: draft.references ?? [],
-        meta: { ...(!draft.modelKey ? destination.generationDefaults?.video : {}), ...draft.params,
-          ...(draft.modelKey ? { modelKey: draft.modelKey } : {}), sceneDraftKey: draft.key } })
-      y += getGenerationNodeFootprintSize(node.kind, node.size, node).height + 60
-      byKey.set(draft.key, id)
+      const node = createGenerationNode({ id, kind, title: draft.title, prompt: drawingPrompt, x: 120, y })
+      const source = videoId && nodes.find(existing => existing.id === videoId)
+      if (source) {
+        node.categoryId = source.categoryId ?? 'shots'
+        node.position = positionShotDiagram(nodes, source, node, card => getGenerationNodeFootprintSize(card.kind, card.size, card))
+      }
+      const defaults = destination.generationDefaults?.[kind]
+      nodes.push({ ...node, ...(kind === 'video' ? { categoryId: 'shots', shotIndex: shot++ } : {}), references: draft.references ?? [],
+        meta: inheritVideoDurationFromTitle(node, { ...(!draft.modelKey ? defaults : {}), ...params,
+          ...model, ...origin, sceneDraftKey: key,
+          ...(videoId && { blockingForVideoNodeId: videoId, stagingComposition: true, ...(draft.shotBlockingCue && {shotBlockingCue:draft.shotBlockingCue}) }),
+          ...(draft.blocking ? { sceneBlockingSceneId: draft.blocking.sceneId, sceneBlockingSlot: draft.blocking.slot,
+            sceneBlockingPlanPrompt: draft.prompt } : {}) }, defaults, params) })
+      y = Math.max(y, node.position.y + getGenerationNodeFootprintSize(node.kind, node.size, node).height + 60)
+      byKey.set(key, id)
+    }
+    if (deferred && draft.shotBlockingCue) {
+      const index = nodes.findIndex(node => node.id === id), image = nodes[index]
+      const previous = image.meta?.shotBlockingDeferredVideoSync
+      const intent = deferredShotVideoIntent(deferred.video, previous, draft.shotBlockingCue, true)
+      if (JSON.stringify(intent) !== JSON.stringify(previous)) {
+        const blocked = shotWriteBlockedReceipt(image, target.id, target.name, deferred.video.id)
+        if (blocked) return blocked
+        nodes[index] = { ...image, meta: { ...image.meta, shotBlockingDeferredVideoSync: intent } }
+        corrected = true
+      }
+      deferredVideoSync.push(deferredShotVideoReceipt(deferred.video, id, deferred.reason))
+    }
+    const result = draft.blocking && blockingResults?.get(draft.key)
+    if (result) {
+      const index = nodes.findIndex(n => n.id === id)
+      const existing = nodes[index]
+      if (existing.result?.id !== result.id) {
+        if (existing.locked || ['queued','running','recoverable'].includes(existing.status || ''))
+          throw new Error('站位节点已锁定或正在生成，请稍后重试放入画布。')
+        nodes[index] = { ...existing, result, references: draft.references ?? existing.references, status: 'success',
+          history: mergeGenerationResultHistory(result, existing.result, existing.history), error: undefined, progress: undefined }
+        corrected = true
+      }
     }
     placed.add(id)
   }
-  let corrected = false
   for (const [index, node] of nodes.entries()) {
-    if (!assets.length || !placed.has(node.id) || node.kind !== 'video' || !node.prompt || !hasVideoAssetSection(node.prompt)) continue
-    const resolved = resolveVideoAssetPrompt({ prompt: node.prompt, bindings: node.meta?.videoAssetBindings }, assets, target.name, target.id)
-    if (resolved.prompt === node.prompt && JSON.stringify(resolved.meta.videoAssetBindings) === JSON.stringify(node.meta?.videoAssetBindings)) continue
+    if (!placed.has(node.id) || node.kind !== 'video' || !node.prompt || !hasVideoAssetSection(node.prompt)) continue
+    const resolved = resolveVideoAssetPrompt({ prompt: node.prompt, bindings: node.meta?.videoAssetBindings, projectId }, assets, target.name, target.id)
+    if (resolved.prompt === node.prompt && (!resolved.meta.verifyVideoCardMentions || node.meta?.verifyVideoCardMentions === true)
+      && (!resolved.meta.videoAssetBindings || JSON.stringify(resolved.meta.videoAssetBindings) === JSON.stringify(node.meta?.videoAssetBindings))) continue
     if (node.locked || ['running', 'queued', 'recoverable'].includes(node.status || '')) throw new Error('镜头已锁定或仍在生成，请稍后校对素材：' + node.title)
     nodes[index] = { ...node, prompt: resolved.prompt, meta: { ...node.meta, ...resolved.meta } }
     corrected = true
   }
   const changed = corrected || !match || moving.size > 0 || nodes.length !== destination.nodes.length
   if (changed) {
-    destination = { ...destination, nodes }
+    destination = { ...destination, ...materializeShotBlockingEdges(syncShotBlockingMentions(nodes),destination.edges) }
     const now = Date.now()
     const updated = { ...target, snapshot: destination, updatedAt: now }
     const canvases = state.canvases.map(entry => entry.id === target.id ? updated
       : entry.id === source.id && moving.size ? { ...entry, snapshot: remaining, updatedAt: now } : entry)
-    useProjectCanvasStore.setState({ canvases: match ? canvases : [...canvases, updated] })
-    if (target.id === state.activeCanvasId) {
+    const next = match ? canvases : [...canvases, updated]
+    if (background) background.update(next)
+    else useProjectCanvasStore.setState({ canvases: next })
+    if (!background && target.id === state.activeCanvasId) {
       if (moving.size) {
         checkpointIncomingSceneTransfer(originalDestination, destination)
         useGenerationCanvasStore.setState({ nodes: destination.nodes, edges: destination.edges, groups: destination.groups, ...getHistoryFlags() })
         store.commitPersistedChange()
       } else store.applyExternalGraph(destination)
-    } else if (source.id === state.activeCanvasId && moving.size) {
+    } else if (!background && source.id === state.activeCanvasId && moving.size) {
       // A canvas-local undo cannot reverse a two-document transfer. Checkpoint the source
       // without clearing its viewport, selections on surviving nodes, or unrelated live tasks.
       checkpointSceneTransfer(remaining, moving, movedGroups)
@@ -165,7 +302,10 @@ export function applyAssistantSceneRequest(projectId: string, expectedCanvasId: 
         selectedNodeIds: store.selectedNodeIds.filter(id => !moving.has(id)), ...getHistoryFlags(),
         pendingConnectionSourceId: moving.has(store.pendingConnectionSourceId) ? '' : store.pendingConnectionSourceId })
     }
-    if (target.id !== state.activeCanvasId) store.commitPersistedChange()
+    if (!background && target.id !== state.activeCanvasId) store.commitPersistedChange()
   }
-  return { scene: target.name, canvasId: target.id, created: !match, changed, placed: [...placed], nodeCount: nodes.length }
+  const planShots = new Set((request.drafts ?? []).flatMap(draft => draft.kind === 'image' && draft.blockingForVideoNodeId && !draft.blockingCueOnly ? [draft.blockingForVideoNodeId] : []))
+  const blockingPlan = stagedShotBlockingPlan(nodes, planShots)
+  return { scene: target.name, canvasId: target.id, created: !match, changed, placed: [...placed], nodeCount: nodes.length,
+    ...(blockingPlan.length && {blockingPlan}), ...(deferredVideoSync.length && {deferredVideoSync}) }
 }

@@ -10,6 +10,7 @@ import type { PromptQrAction, PromptSyncSetupAction } from '../../electron/share
 
 const listeners = new Set<(progress: PromptSyncProgress) => void>()
 const fixture = { calls: 0, fail: false, hold: false, lastRemote: '', release: () => {}, locale: (value: string) => i18n.changeLanguage(value),
+  changeRemote: (remote: string) => { savedRemote = remote }, currentRemote: () => savedRemote,
   progress: (value: PromptSyncProgress) => { for (const listener of listeners) listener(value) } }
 let savedRemote = 'https://cnb.cool/oclyc/newoxlyc.git'
 let gitInstalled = false
@@ -33,9 +34,14 @@ Object.assign(window, { promptSyncFixture: fixture, oxlycDesktop: { promptLibrar
     if (action.kind === 'logout') accounts.delete(action.remote)
     return { ok: true, status: { gitInstalled, username: null, ...accounts.get(action.remote) } }
   },
-  setSyncTarget: async (remote: string) => { savedRemote = remote; return { ok: true, target: { remote, branch: 'prompt-library' } } },
+  setSyncTarget: async (remote: string, expectedRemote: string) => {
+    if (savedRemote !== remote && savedRemote !== expectedRemote) return { ok: false, error: '同步仓库已更改' }
+    savedRemote = remote
+    return { ok: true, target: { remote, branch: 'prompt-library' } }
+  },
   onSyncProgress: (listener: (progress: PromptSyncProgress) => void) => { listeners.add(listener); return () => { listeners.delete(listener) } },
   sync: async (remote?: string) => {
+    if (remote !== savedRemote) return { ok: false, error: '同步仓库已更改' }
     fixture.calls++
     fixture.lastRemote = remote ?? ''
     if (fixture.hold) await new Promise<void>(resolve => { fixture.release = resolve })

@@ -3,6 +3,7 @@ import React from 'react'
 import { useTranslation } from 'react-i18next'
 import { getDesktopBridge } from '../../desktop/bridge'
 import { NATIVE_CANVAS_AGENTS, type NativeCanvasAgent } from '../../../electron/shared/nativeCanvas'
+import type { CanvasSetupClient } from '../../../electron/shared/canvasClientSetup'
 import { canvasAgentSetup, type CanvasAgentConnectionStatus } from './canvasAgentSetup'
 
 export type CanvasAgentConnection = {
@@ -66,12 +67,25 @@ export function useCanvasAgentConnections(selected: NativeCanvasAgent | null, ac
   const setup = useCanvasClientSetup(active, (agent, verify) => {
     void Promise.resolve(reads.current.get(agent)).then(() => refresh(agent, verify))
   })
+  const refreshVersions = async (client?: CanvasSetupClient) => {
+    await setup.refresh(client)
+    // Refresh the local path without probing the account. A completed update
+    // separately publishes a change that rechecks the connection and models.
+    if (client && alive.current) await refresh(client)
+  }
   const scan = async () => {
     setScanning(true)
-    try { await Promise.all([setup.refresh(), ...NATIVE_CANVAS_AGENTS.map(agent => refresh(agent))]) }
+    try {
+      // Version comparison can select a different Codex than passive path inspection.
+      const versions = setup.refresh()
+      await Promise.all(NATIVE_CANVAS_AGENTS.map(async agent => {
+        if (agent === 'codex') await versions
+        if (alive.current) await refresh(agent)
+      }))
+    }
     finally { if (alive.current) setScanning(false) }
   }
-  return { connections, refresh, login, setup, scan,
+  return { connections, refresh, login, setup: { ...setup, refresh: refreshVersions }, scan,
     busy: scanning || setup.checking,
     available: Boolean(api?.connectionStatus),
   }

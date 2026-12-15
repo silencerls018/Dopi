@@ -1,5 +1,6 @@
 import { expect, it, vi } from 'vitest';
 import { ensureDoubaoConnection } from './connection';
+import { DOUBAO_DESKTOP_CONNECT_LABEL } from '../../shared/canvasClientSetup';
 
 const location = { executablePath: 'C:/Doubao.exe', dataDir: 'C:/User Data' };
 it('reuses a verified connection without launching another process', async () => {
@@ -19,7 +20,7 @@ it('does not report success when a normal background instance ignores launch fla
   const launch = vi.fn();
   await expect(ensureDoubaoConnection(location, { check: async () => ({ available: false }), launch,
     now: () => time, timeoutMs: 100, wait: async () => { time += 50; },
-  })).rejects.toThrow('从菜单或托盘完整退出');
+  })).rejects.toThrow(`从菜单或托盘完整退出后再点“${DOUBAO_DESKTOP_CONNECT_LABEL}”`);
   expect(launch).toHaveBeenCalledOnce();
 });
 it('rejects a port owned by a different application before launch', async () => {

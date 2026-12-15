@@ -112,7 +112,7 @@ export function CharacterWardrobeBoard({ groups, visible, doc, selected, filtere
                 return <article id={'drama-card-' + asset.id} key={asset.id} className="wardrobe-look"
                   data-character-look={asset.id} data-selected={asset.id === selected || undefined}>
                   <button type="button" className="wardrobe-look-open drama-name" aria-label={'查看 ' + asset.name}
-                    title={'查看造型详情 · ' + title} data-drama-preview-src={image?.url} data-drama-preview-label={previewLabel}
+                    title={'查看造型详情 · ' + title} data-drama-preview-src={image?.url} data-drama-preview-label={previewLabel} data-drama-preview-asset={asset.id}
                     onClick={() => { onSelect?.(asset.id); onInspect(asset.id) }}>
                     <span className="wardrobe-art" data-empty={!image || undefined}>
                       {image ? <img src={image.url} alt="" loading="lazy" draggable={false} /> : <IconHanger size={34} stroke={1.25} aria-hidden="true" />}

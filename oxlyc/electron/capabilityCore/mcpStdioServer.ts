@@ -6,6 +6,7 @@
 //     写经 GUI 网关（不撞正在编辑的工程，所见即所得）、付费生成弹应用内实时确认卡。
 //   · 没开 → 进程内 dispatch（磁盘网关，本进程是唯一写者，安全）。付费经 elicitation 真人确认后铸令牌放行。
 // 取代旧 scripts/oxlyc-mcp.mjs + scripts/lib/oxlycClient.mjs 的 MCP 路径：无 node 依赖、入口在包内永远存在（P1）。
+import fs from 'node:fs'
 import readline from 'node:readline'
 import { app, session } from 'electron'
 import { createMcpProtocol, type McpInvokeOptions } from './mcpProtocol'
@@ -15,6 +16,8 @@ import { readLiveInstance, type InstanceAdvertisement } from './lockfile'
 import { runTask, fetchTaskResult } from '../runtime'
 import { mintSpendGrant } from '../spendGrant'
 import { applySystemProxy } from '../systemProxy'
+import { initializeCatalogKeys } from '../catalog/catalogStore'
+import { readProxyPrefs } from '../proxySettings'
 
 // 传输兜底超时：须 ≥ 服务端最长合法耗时（core.ts 视频轮询 300s）才不误杀真生成；默认 360s，可经 env 调。
 function transportTimeoutMs(): number {
@@ -27,6 +30,8 @@ function makeConfirmedGateway(projectId: string): ProjectGateway {
   const disk = createDiskGateway(projectId)
   return {
     readDoc: disk.readDoc,
+    readOtherReferenceCanvases: disk.readOtherReferenceCanvases,
+    locateNode: disk.locateNode,
     apply: disk.apply,
     confirmSpend: async (info: SpendConfirmInfo) => mintSpendGrant({ nodeIds: [info.nodeId] }),
     confirmPlan: disk.confirmPlan, // 方案门免费可撤，headless 直放行（与 disk 一致）
@@ -47,7 +52,7 @@ async function callViaRpc(instance: InstanceAdvertisement, method: string, param
     })
   } catch (error) {
     if (error instanceof Error && error.name === 'AbortError') {
-      throw new Error(`Dopi 无响应（${Math.round(timeoutMs / 1000)}s 超时）——生成可能仍在后台跑，可稍后用 oxlyc_read_canvas 查结果。`)
+      throw new Error(`Dopi 无响应（${Math.round(timeoutMs / 1000)}s 超时）——生成可能仍在后台跑，可稍后用 oxlyc_read_canvas 查结果。`, { cause: error })
     }
     throw error
   } finally {
@@ -62,6 +67,8 @@ async function callViaRpc(instance: InstanceAdvertisement, method: string, param
 async function invoke(method: string, params: Record<string, unknown>, options?: McpInvokeOptions): Promise<unknown> {
   const instance = readLiveInstance()
   if (instance) return callViaRpc(instance, method, params)
+  // A long-lived stdio process can outlive a desktop credential change.
+  await initializeCatalogKeys()
   const makeGateway = options?.spendConfirmed ? makeConfirmedGateway : createDiskGateway
   return dispatch(method, params, { runTask, fetchTaskResult, makeGateway })
 }
@@ -78,9 +85,9 @@ export async function startMcpStdioServer(): Promise<void> {
   console.warn = toErr
   console.debug = toErr
 
-  // 和主 app 一致设代理（vendor fetch 在代理环境才通）；失败直连兜底，不崩。
+  // stdio 模式不会进入桌面启动流程，单独加载用户保存的网络设置。
   try {
-    await applySystemProxy(session.defaultSession)
+    await applySystemProxy(session.defaultSession, readProxyPrefs())
   } catch {
     /* 代理设失败 → 直连兜底 */
   }
@@ -91,7 +98,13 @@ export async function startMcpStdioServer(): Promise<void> {
     isAppOpen: () => Boolean(readLiveInstance()),
   })
 
-  const rl = readline.createInterface({ input: process.stdin })
+  // Electron on Windows can expose an empty placeholder stream for a valid
+  // inherited pipe. Only in that case read the original descriptor directly.
+  const input = process.platform === 'win32' && process.stdin.fd === undefined
+    ? fs.createReadStream('', { fd: 0, autoClose: false })
+    : process.stdin
+  const rl = readline.createInterface({ input })
+  rl.on('error', () => app.exit(1))
   rl.on('line', (line) => {
     const trimmed = line.trim()
     if (!trimmed) return
@@ -105,5 +118,5 @@ export async function startMcpStdioServer(): Promise<void> {
   })
   // 客户端关闭 stdin（断连/退出）→ 我们也退出，不留孤儿进程。
   rl.on('close', () => app.exit(0))
-  process.stdin.on('end', () => app.exit(0))
+  input.on('end', () => app.exit(0))
 }

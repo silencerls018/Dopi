@@ -4,6 +4,8 @@
  * electron/screenshot，与项目/模型/浏览器那几族无关）。
  */
 
+import type { ScreenshotCommit, ScreenshotPreview, ScreenshotTarget } from '../../electron/shared/canvasScreenshot'
+
 export type ScreenshotHotkeyStatus = {
   enabled: boolean
   accelerator: string
@@ -84,10 +86,12 @@ export type DesktopMediaBridge = {
     get: () => Promise<ScreenshotHotkeyStatus>
     set: (payload: { enabled: boolean; accelerator: string }) => Promise<ScreenshotHotkeyStatus>
     openPermissionSettings: () => Promise<{ ok: boolean }>
-    setProjectId: (projectId: string) => Promise<{ ok: boolean }>
+    setTarget: (target: ScreenshotTarget | null) => Promise<{ ok: boolean }>
+    commit: (request: ScreenshotCommit) => Promise<{ url: string }>
+    discard: (id: string) => Promise<{ ok: boolean }>
     /** 走查专用：handler 只在主进程 OXLYC_E2E=1 时注册（全局热键是 OS 级按键，Playwright 发不出去）。 */
     e2eCapture?: () => Promise<{ ok: boolean }>
-    onCaptured: (cb: (payload: { url: string; width: number; height: number }) => void) => () => void
+    onCaptured: (cb: (payload: ScreenshotPreview) => void) => () => void
     onDenied: (cb: (payload: { screenAccess: string }) => void) => () => void
     onFailed: (cb: (payload: { reason: string }) => void) => () => void
   }

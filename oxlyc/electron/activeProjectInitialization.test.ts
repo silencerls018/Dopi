@@ -29,6 +29,15 @@ describe('project-open initialization', () => {
     notify('A'); notify('A')
     expect(sync).toHaveBeenCalledTimes(2)
   })
+  it('shares pending async work and retries after an async failure', async () => {
+    const sync = vi.fn().mockResolvedValueOnce(false).mockResolvedValue(true)
+    const notify = createActiveProjectInitialization(sync)
+    await Promise.all([notify('A'), notify('A')])
+    expect(sync).toHaveBeenCalledTimes(1)
+    await notify('A')
+    await notify('A')
+    expect(sync).toHaveBeenCalledTimes(2)
+  })
   it('does not intercept explicit configuration refreshes', () => {
     const sync = vi.fn(() => true)
     const notify = createActiveProjectInitialization(sync)
@@ -46,6 +55,6 @@ describe('project-open initialization', () => {
     const settings = source.slice(source.indexOf('function syncActiveRoleApiProfiles('), source.indexOf('let hermesApiRuntimeReloadTimer'))
     expect(settings).toContain('ensureAllRoleProfiles(projectId)')
     expect(settings).not.toContain('initializeActiveProjectRoles')
-    expect(source).toMatch(/onCollaborationChanged: \(\) => \{\s*if \(!activeCapabilityProjectId \|\| !portableHermesPrepared\(\)\) return;\s*ensureAllRoleProfiles\(activeCapabilityProjectId\)/)
+    expect(source).toMatch(/onCollaborationChanged: \(\) => \{\s*if \(!activeCapabilityProjectId \|\| !portableHermesPrepared\(\)\) return;\s*void ensureAllRoleProfiles\(activeCapabilityProjectId\)/)
   })
 })

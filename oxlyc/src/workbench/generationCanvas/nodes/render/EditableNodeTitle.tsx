@@ -9,7 +9,8 @@
 import React from 'react'
 import { useTranslation } from 'react-i18next'
 import { cn } from '../../../../utils/cn'
-import { useGenerationCanvasStore } from '../../store/generationCanvasStore'
+import { renameCanvasNode } from '../renameCanvasNode'
+import { useProjectCanvasStore } from '../../../project/projectCanvasStore'
 
 type Props = {
   nodeId: string
@@ -19,81 +20,38 @@ type Props = {
 }
 
 export function EditableNodeTitle({ nodeId, value, placeholder, className }: Props): JSX.Element {
-  const updateNode = useGenerationCanvasStore((state) => state.updateNode)
+  const { projectId, activeCanvasId } = useProjectCanvasStore.getState()
   return <InlineEditableTitle value={value} placeholder={placeholder} className={className}
-    onSave={title => updateNode(nodeId, { title })} />
+    onSave={title => {
+      const current = useProjectCanvasStore.getState()
+      if (current.projectId === projectId && current.activeCanvasId === activeCanvasId) {
+        renameCanvasNode(nodeId, title)
+      }
+    }} />
 }
 
-export function InlineEditableTitle({ value, placeholder, className, onSave, beginEditing, onFinish, label }: Omit<Props, 'nodeId'> & {
+type InlineTitleProps = Omit<Props, 'nodeId'> & {
   onSave: (value: string) => void
   beginEditing?: boolean
   onFinish?: () => void
   label?: string
-}): JSX.Element {
+}
+
+export function InlineEditableTitle({ value, placeholder, className, onSave, beginEditing, onFinish, label }: InlineTitleProps): JSX.Element {
   const { t } = useTranslation()
   const resolvedPlaceholder = placeholder ?? t('generationCommon.node.unnamed')
   const [editing, setEditing] = React.useState(false)
-  const [draft, setDraft] = React.useState(value)
-  const inputRef = React.useRef<HTMLInputElement>(null)
   React.useEffect(() => { if (beginEditing) setEditing(true) }, [beginEditing])
-
-  React.useEffect(() => {
-    if (!editing) setDraft(value)
-  }, [value, editing])
-
-  React.useEffect(() => {
-    if (editing && inputRef.current) {
-      inputRef.current.focus()
-      inputRef.current.select()
-    }
-  }, [editing])
 
   const handleStart = React.useCallback((e: React.MouseEvent) => {
     e.stopPropagation()
     setEditing(true)
   }, [])
 
-  const commit = React.useCallback(() => {
-    const trimmed = draft.trim()
-    if (trimmed !== value) {
-      onSave(trimmed)
-    }
-    setEditing(false)
-    onFinish?.()
-  }, [draft, onSave, onFinish, value])
-
-  const cancel = React.useCallback(() => {
-    setDraft(value)
-    setEditing(false)
-    onFinish?.()
-  }, [value, onFinish])
-
   if (editing) {
-    return (
-      <input
-        ref={inputRef}
-        value={draft}
-        onChange={(e) => setDraft(e.currentTarget.value)}
-        aria-label={label}
-        onClick={event => event.stopPropagation()}
-        onDoubleClick={event => event.stopPropagation()}
-        onBlur={commit}
-        onKeyDown={(e) => {
-          if (e.nativeEvent.isComposing) { e.stopPropagation(); return }
-          if (e.key === 'Enter') commit()
-          else if (e.key === 'Escape') cancel()
-          e.stopPropagation()
-        }}
-        onMouseDown={(e) => e.stopPropagation()}
-        onPointerDown={(e) => e.stopPropagation()}
-        placeholder={resolvedPlaceholder}
-        className={cn(
-          'min-w-0 flex-1 outline-none border-0 bg-transparent p-0',
-          'text-body-sm font-semibold text-oxlyc-ink',
-          className,
-        )}
-      />
-    )
+    return <TitleInput value={value} placeholder={resolvedPlaceholder} className={className}
+      label={label ?? t('generationCommon.node.editName')} onSave={onSave}
+      onFinish={() => { setEditing(false); onFinish?.() }} />
   }
 
   const isEmpty = !value || value.trim().length === 0
@@ -116,4 +74,34 @@ export function InlineEditableTitle({ value, placeholder, className, onSave, beg
       {isEmpty ? resolvedPlaceholder : value}
     </span>
   )
+}
+
+function focusTitle(input: HTMLInputElement | null) {
+  if (!input) return
+  input.focus({ preventScroll: true })
+  input.select()
+}
+
+function TitleInput({ value, placeholder, className, label, onSave, onFinish }: InlineTitleProps) {
+  // Keep native selection, IME and undo local to the input while the graph or its media update.
+  const session = React.useRef({ initial: value, save: onSave, finished: false }).current
+  const finish = (draft?: string) => {
+    if (session.finished) return
+    session.finished = true
+    if (draft !== undefined && draft !== session.initial && draft.trim() !== value) session.save(draft.trim())
+    onFinish?.()
+  }
+  return <input ref={focusTitle} defaultValue={session.initial} aria-label={label} placeholder={placeholder}
+    onClick={event => event.stopPropagation()} onDoubleClick={event => event.stopPropagation()}
+    onMouseDown={event => event.stopPropagation()} onPointerDown={event => event.stopPropagation()}
+    onBlur={event => finish(event.currentTarget.value)}
+    onKeyDown={event => {
+      event.stopPropagation()
+      if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return
+      if (event.key === 'Enter' || event.key === 'Escape') {
+        event.preventDefault()
+        finish(event.key === 'Enter' ? event.currentTarget.value : undefined)
+      }
+    }}
+    className={cn('min-w-0 flex-1 outline-none border-0 bg-transparent p-0', 'text-body-sm font-semibold text-oxlyc-ink', className)} />
 }

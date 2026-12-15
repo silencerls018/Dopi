@@ -29,7 +29,7 @@ describe('canvas assistant selections', () => {
     } }).effortsByAgent).toEqual({ codex: { same: 'medium', another: 'low' }, workbuddy: { same: 'high' } })
     expect(normalizeCanvasAssistantPreferences({ effortsByAgent: { codex: ['low'], workbuddy: null } }).effortsByAgent).toEqual({})
   })
-  it.each(['qoder', 'gemini', 'doubao', 'doubaocli', 'trae', 'minimax', 'traedesktop'])('restores %s independently without moving legacy Codex preferences', agent => {
+  it.each(['qoder', 'gemini', 'doubao', 'doubaocli', 'trae', 'minimax', 'traedesktop', 'zcode'])('restores %s independently without moving legacy Codex preferences', agent => {
     expect(normalizeCanvasAssistantPreferences({ mode: 'native', agent, model: 'old-codex', skillIds: ['old-skill'],
       modelsByAgent: { [agent]: 'current' }, effortsByAgent: { [agent]: { current: 'high' } }, contextsByAgent: {} }))
       .toEqual({ mode: 'native', agent, modelsByAgent: { codex: 'old-codex', [agent]: 'current' }, effortsByAgent: { [agent]: { current: 'high' } }, contextsByAgent: {} })

@@ -15,16 +15,30 @@ import type { LibraryDocument, LibrarySession } from './librarySession'
 import { assetNeedsWriting, importDramaMasterTable, type DramaLibrary } from './model'
 import { exportDramaLibrary } from './persistence'
 import { PromptRewritePanel } from './PromptRewritePanel'
-import { linkKnownCanvases } from './SceneCanvasLink'
+import { linkKnownCanvases } from '../../../electron/shared/drama/sceneCanvasLinks'
+import { AnalysisTaskMenu, ContinueAnalysisButton, type ResumeAnalysis } from './AnalysisTaskMenu'
+import { taskStatus, taskTitle } from './analysisTaskText'
 
-const statusLabel = { collecting: '分析中', analysis: '分析草稿', ready: '待入库', published: '已入库' }
 const bridge = () => getDesktopBridge()?.dramaAssets
 const messageOf = (e: unknown) => (e instanceof Error ? e.message : String(e))
 
-export function AnalysisTaskEntries({ projectId, open }: { projectId: string; open: (id: string) => void }) {
+type EntriesProps = {
+  projectId: string
+  open: (id: string) => void
+  resume: ResumeAnalysis
+  emptyLibrary?: boolean
+  hidden?: boolean
+}
+
+export function AnalysisTaskEntries(props: EntriesProps) {
+  return <ProjectAnalysisTasks key={props.projectId} {...props} />
+}
+
+function ProjectAnalysisTasks({ projectId, hidden, ...actions }: EntriesProps) {
   const [tasks, setTasks] = useState<ProjectAnalysisSummary[]>([])
   const [error, setError] = useState('')
   useEffect(() => {
+    if (hidden) return
     let live = true
     let timer: ReturnType<typeof setTimeout>
     async function refresh() {
@@ -45,19 +59,8 @@ export function AnalysisTaskEntries({ projectId, open }: { projectId: string; op
       live = false
       clearTimeout(timer)
     }
-  }, [projectId])
-  if (error) return <p role="alert">{error}</p>
-  if (!tasks.length) return null
-  return (
-    <nav className="drama-analysis-tasks" aria-label="对话分析任务">
-      <strong>对话分析</strong>
-      {tasks.map((t) => (
-        <button key={t.taskId} onClick={() => open(t.taskId)}>
-          {t.scope} · {statusLabel[t.status]} · {t.completed}/{t.total}
-        </button>
-      ))}
-    </nav>
-  )
+  }, [projectId, hidden])
+  return <AnalysisTaskMenu tasks={tasks} error={error} hidden={hidden} {...actions} />
 }
 
 type Preview = { source: DramaSkillSource; library: DramaLibrary; previous?: DramaLibrary }
@@ -67,8 +70,9 @@ type Props = {
   doc: LibraryDocument | null
   close: () => void
   applied: () => void
+  resume: ResumeAnalysis
 }
-export function ChatAnalysisPanel({ id, session, doc, close, applied }: Props) {
+export function ChatAnalysisPanel({ id, session, doc, close, applied, resume }: Props) {
   const [task, setTask] = useState<AnalysisDetail>()
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
@@ -104,6 +108,10 @@ export function ChatAnalysisPanel({ id, session, doc, close, applied }: Props) {
     () => (task?.raw ? importDramaMasterTable(task.raw, undefined, true) : undefined),
     [task?.raw],
   )
+  // A published draft retains its own cast and scenes. Replay the project's
+  // saved merge/split decisions when locating those costumes in today's library.
+  const graphLibrary = useMemo(() => view === 'graph' && published && task?.raw && doc?.library
+    ? importDramaMasterTable(task.raw, doc.library, true) : library, [view, published, task?.raw, doc?.library, library])
   async function perform(fn: () => Promise<void>) {
     setBusy(true)
     setError('')
@@ -168,6 +176,7 @@ export function ChatAnalysisPanel({ id, session, doc, close, applied }: Props) {
         session={session}
         doc={doc}
         draft={{
+          taskId: id,
           raw: task.raw,
           library,
           writing: task.writing,
@@ -187,84 +196,100 @@ export function ChatAnalysisPanel({ id, session, doc, close, applied }: Props) {
   return (
     <section aria-label="对话分析结果" className="drama-sheet drama-analysis-sheet">
       <header>
-        <h2>{[task?.scriptTitle, task?.scope].filter(Boolean).join(' · ') || '项目分析'}</h2>
+        <h2>{task ? taskTitle(task) : '项目分析'}</h2>
         <button onClick={close}>返回资产库</button>
       </header>
-      {task && (
-        <>
-          <p>
-            {published ? '已入库' : statusLabel[task.status]} · {task.completed} / {task.total} 段 · {task.promptSource}
-          </p>
-          {library && (
+      <div className="drama-analysis-content" role="region" aria-label="分析与入库核对" tabIndex={0}>
+        {task && (
+          <>
             <p>
-              {library.scenes.length} 场 · {library.assets.length} 项资产
+              {published ? '已入库' : taskStatus(task)} · 已收 {task.completed} / {task.total} 段 · {task.promptSource}
             </p>
-          )}
-          {library && task.status === 'analysis' && (
-            <details>
-              <summary>查看资产草稿</summary>
-              {library.assets.map((asset) => (
-                <p key={asset.id}>
-                  {asset.name} · {asset.scope || '制作参考'} · {assetNeedsWriting(asset) ? '待写词' : '已写词'}
-                </p>
-              ))}
-            </details>
-          )}
-          {task.status !== 'collecting' && library && <PromptFileDelivery projectId={projectId} library={library} file={task.promptFile} />}
-          {task.raw && (
-            <div className="drama-segments">
-              <button aria-pressed={view === 'graph'} onClick={() => setView(view === 'graph' ? 'summary' : 'graph')}>
-                人物关系图
+            {library && (
+              <p>
+                {library.scenes.length} 场 · {library.assets.length} 项资产
+              </p>
+            )}
+            {library && task.status === 'analysis' && (
+              <details>
+                <summary>查看资产草稿</summary>
+                {library.assets.map((asset) => (
+                  <p key={asset.id}>
+                    {asset.name} · {asset.scope || '制作参考'} · {assetNeedsWriting(asset) ? '待写词' : '已写词'}
+                  </p>
+                ))}
+              </details>
+            )}
+            {task.status !== 'collecting' && library && <PromptFileDelivery projectId={projectId} library={library} file={task.promptFile} />}
+            {task.raw && (
+              <div className="drama-segments">
+                <button aria-pressed={view === 'graph'} onClick={() => setView(view === 'graph' ? 'summary' : 'graph')}>
+                  人物关系图
+                </button>
+                {task.source && (
+                  <>
+                    <button onClick={() => setView('html')}>打开全屏总表</button>
+                    <button
+                      disabled={busy}
+                      onClick={() =>
+                        void perform(async () => {
+                          await exportDramaLibrary(
+                            projectId,
+                            (library?.title || '全剧') + ' · 全场次总表.html',
+                            task.source!.html,
+                          )
+                        })
+                      }
+                    >
+                      导出离线 HTML
+                    </button>
+                  </>
+                )}
+                {task.status === 'analysis' && <button onClick={() => setView('write')}>补写缺失提示词</button>}
+              </div>
+            )}
+            {view === 'graph' && task.raw && <CharacterRelations raw={task.raw} library={graphLibrary} document={doc} script={task.script} />}
+            {task.status === 'collecting' && !published && <>
+              {task.finalReviewError ? <>
+                <p>末段工作稿已保存，总表校验需要修正。</p>
+                <p role="alert">{task.finalReviewError}</p>
+              </> : task.nextUnitLabel && <p>下一段 · {task.nextUnitLabel}</p>}
+              {task.error && !(task.finalReviewError && task.error.startsWith(task.finalReviewError)) &&
+                <p role="alert">上次提交遇到的问题：{task.error}</p>}
+              <ContinueAnalysisButton id={id} resume={resume} />
+            </>}
+            {task.status !== 'collecting' && task.error && <p role="alert">{task.error}</p>}
+            {task.source && !published && (
+              <button disabled={busy} onClick={() => void perform(prepare)}>
+                {preview ? '刷新入库预览' : '预览入库'}
               </button>
-              {task.source && (
-                <>
-                  <button onClick={() => setView('html')}>打开全屏总表</button>
-                  <button
-                    disabled={busy}
-                    onClick={() =>
-                      void perform(async () => {
-                        await exportDramaLibrary(
-                          projectId,
-                          (library?.title || '全剧') + ' · 全场次总表.html',
-                          task.source!.html,
-                        )
-                      })
-                    }
-                  >
-                    导出离线 HTML
-                  </button>
-                </>
-              )}
-              {task.status === 'analysis' && <button onClick={() => setView('write')}>补写缺失提示词</button>}
-            </div>
-          )}
-          {view === 'graph' && task.raw && <CharacterRelations raw={task.raw} script={task.script} />}
-          {task.error && <p role="alert">{task.error}</p>}
-          {task.status === 'collecting' && <p>在原对话继续提交分段，这里会更新进度。</p>}
-          {task.source && !published && (
-            <button disabled={busy} onClick={() => void perform(prepare)}>
-              {preview ? '刷新入库预览' : '预览入库'}
+            )}
+          </>
+        )}
+        {preview && !published && (
+          <>
+            <button onClick={() => setSupplementing(true)}>补漏</button>
+            <ImportSummary
+              language={language ?? doc?.imagePromptLanguage} onLanguageChange={setLanguage}
+              previous={preview.previous}
+              preview={preview.library}
+              todos={preview.library.todos || []}
+              setPreview={(library) => setPreview({ ...preview, library })}
+            />
+            <ImportIdentityChoices assets={preview.library.assets} rules={decisions} change={setDecisions} />
+          </>
+        )}
+      </div>
+      {(error || (preview && !published)) && (
+        <footer className="drama-analysis-actions">
+          {error && <p role="alert">{error}</p>}
+          {preview && !published && (
+            <button className="primary" disabled={busy} onClick={() => void perform(commit)}>
+              铺入资产库
             </button>
           )}
-        </>
+        </footer>
       )}
-      {preview && !published && (
-        <>
-          <button onClick={() => setSupplementing(true)}>补漏</button>
-          <ImportSummary
-            language={language ?? doc?.imagePromptLanguage} onLanguageChange={setLanguage}
-            previous={preview.previous}
-            preview={preview.library}
-            todos={preview.library.todos || []}
-            setPreview={(library) => setPreview({ ...preview, library })}
-          />
-          <ImportIdentityChoices assets={preview.library.assets} rules={decisions} change={setDecisions} />
-          <button className="primary" disabled={busy} onClick={() => void perform(commit)}>
-            铺入资产库
-          </button>
-        </>
-      )}
-      {error && <p role="alert">{error}</p>}
     </section>
   )
 }

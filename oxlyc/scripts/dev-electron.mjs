@@ -5,6 +5,7 @@ import path from "node:path";
 import net from "node:net";
 import { fileURLToPath } from "node:url";
 import { installChildProcessLifecycle } from "./child-process-lifecycle.mjs";
+import { configureWindowsConsoleEncoding, loadOnboardingAgentEnv } from "./electron-launch-env.mjs";
 import { ensureElectronSignature } from "./ensure-electron-signature.mjs";
 
 const require = createRequire(import.meta.url);
@@ -12,44 +13,8 @@ const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), ".."
 const buildTailwindScript = path.join(repoRoot, "scripts", "build-tailwind.mjs");
 const childProcessLifecycle = installChildProcessLifecycle();
 
-function configureWindowsConsoleEncoding() {
-  if (process.platform !== "win32" || process.env.OXLYC_SKIP_UTF8_CONSOLE === "1") return;
-  const command = process.env.ComSpec || "cmd.exe";
-  spawnSync(command, ["/d", "/s", "/c", "chcp 65001 >nul"], {
-    stdio: "ignore",
-    env: process.env,
-  });
-}
-
 configureWindowsConsoleEncoding();
 
-/**
- * Make the onboarding agent work in `pnpm dev` without manual `export`s.
- *
- * The onboarding agent LLM (dm-fox gpt-5.5) is configured via OXLYC_ONBOARDING_AGENT_*
- * env vars. Before this, a plain restart that forgot the exports left the wizard
- * showing "还没有配置用来阅读文档的 AI" even though the key file was sitting right
- * there. We auto-load `.secrets/agent.key` and apply the documented dm-fox defaults.
- * An already-exported env var always wins, so manual overrides still work.
- */
-function loadOnboardingAgentEnv() {
-  const out = {};
-  const keyPath = path.join(repoRoot, ".secrets", "agent.key");
-  let key = process.env.OXLYC_ONBOARDING_AGENT_KEY || "";
-  if (!key && fs.existsSync(keyPath)) {
-    try { key = fs.readFileSync(keyPath, "utf8").trim(); } catch { /* ignore */ }
-  }
-  if (!key) {
-    console.warn("⚠  No onboarding agent key (.secrets/agent.key missing and OXLYC_ONBOARDING_AGENT_KEY unset). Model onboarding will be disabled.");
-    return out;
-  }
-  out.OXLYC_ONBOARDING_AGENT_KEY = key;
-  out.OXLYC_ONBOARDING_AGENT_BASE_URL = process.env.OXLYC_ONBOARDING_AGENT_BASE_URL || "https://dm-fox.rjj.cc/codex/v1";
-  out.OXLYC_ONBOARDING_AGENT_MODEL = process.env.OXLYC_ONBOARDING_AGENT_MODEL || "gpt-5.5";
-  out.OXLYC_ONBOARDING_AGENT_PROVIDER = process.env.OXLYC_ONBOARDING_AGENT_PROVIDER || "openai-compatible";
-  console.log(`▶  Onboarding agent: ${out.OXLYC_ONBOARDING_AGENT_MODEL} via ${out.OXLYC_ONBOARDING_AGENT_BASE_URL}`);
-  return out;
-}
 const electron = require("electron");
 // macOS: if Apple revoked this dev Electron's notarization, re-sign it before we
 // ever spawn it — launching a revoked binary makes macOS SIGKILL and delete it.
@@ -103,7 +68,8 @@ function start(command, args, options = {}) {
 }
 
 function startElectron(options = {}) {
-  return start(electron, ["."], options);
+  const profile = options.env.OXLYC_ELECTRON_USER_DATA_DIR;
+  return start(electron, [`--user-data-dir=${profile}`, "."], options);
 }
 
 function startTailwindWatcher() {
@@ -344,12 +310,9 @@ async function warmCriticalRendererResources(vite, baseUrl) {
   const timeoutMs = readPositiveIntegerEnv("OXLYC_RENDERER_WARMUP_TIMEOUT_MS", 5000);
   const sourceModules = [
     "/src/main.tsx",
-    "/src/utils/startupDiagnostics.ts",
     "/src/OxlycRouterApp.tsx",
     "/src/desktop/bridge.ts",
     "/src/ui/toast.tsx",
-    "/src/workbench/library/ProjectLibraryStandaloneRoute.tsx",
-    "/src/workbench/library/ProjectLibraryRoute.tsx",
     "/src/workbench/library/ProjectLibraryPage.tsx",
     "/src/workbench/library/localProjectStore.ts",
     "/src/workbench/project/projectCoverDerive.ts",
@@ -402,11 +365,11 @@ async function warmRendererEntrypoints(baseUrl) {
     "/src/workbench/OxlycStudioApp.tsx",
     "/src/workbench/WorkbenchShell.tsx",
     "/src/workbench/generation/GenerationWorkspace.tsx",
-    "/src/workbench/generationCanvasV2/components/GenerationCanvas.tsx",
+    "/src/workbench/generationCanvas/components/GenerationCanvas.tsx",
     "/src/workbench/project/projectPersistenceService.ts",
     "/src/workbench/project/projectRepository.ts",
     "/src/workbench/project/workbenchProjectSession.ts",
-    "/src/workbench/generationCanvasV2/store/generationCanvasStore.ts",
+    "/src/workbench/generationCanvas/store/generationCanvasStore.ts",
   ];
   const startedAt = Date.now();
   const results = await Promise.allSettled(
@@ -473,7 +436,7 @@ const app = startElectron({
     OXLYC_ELECTRON_USER_DATA_DIR: path.join(repoRoot, ".tmp", "electron-user-data", `dev-${rendererPort}`),
     VITE_DEV_SERVER_URL: electronRendererUrl,
     OXLYC_RENDERER_URL: electronRendererUrl,
-    ...loadOnboardingAgentEnv(),
+    ...loadOnboardingAgentEnv(repoRoot, { logger: console }),
     OXLYC_LAUNCHER_PID: String(process.pid),
   }),
 });

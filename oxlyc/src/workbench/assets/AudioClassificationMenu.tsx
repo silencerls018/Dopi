@@ -1,6 +1,5 @@
 import { uiText } from '../../../electron/i18n/uiText'
 import { useTranslation } from 'react-i18next'
-import React from 'react'
 import type { AssetRef, AssetAudioTag } from './assetTypes'
 import { saveAudioClassifications } from './audioClassifications'
 import { useProjectCanvasStore } from '../project/projectCanvasStore'

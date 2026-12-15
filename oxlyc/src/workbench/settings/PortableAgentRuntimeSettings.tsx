@@ -4,6 +4,7 @@ import { DesignProgress } from '../../design'
 import { getDesktopBridge } from '../../desktop/bridge'
 import type { PortableRuntimeSource, PortableRuntimeStatus } from '../../../electron/shared/portableRuntime'
 import { PortableRuntimeError } from './PortableRuntimeError'
+import { AgentRuntimeUpdateError } from './AgentRuntimeUpdateError'
 import { PortableRuntimeSourcePicker } from './PortableRuntimeSourcePicker'
 import { AgentRuntimeSettingsCard, AgentRuntimeSettingsButton, AgentRuntimeUpdateChannel, type AgentRuntimeDisplay } from './AgentRuntimeSettingsCard'
 
@@ -129,7 +130,10 @@ export function PortableAgentRuntimeSettings({ initial }: { initial: PortableRun
   const updateMessage = update.phase === 'checking' ? t('portableRuntime.checking')
     : update.phase === 'updating' ? update.message || t('settings.ai.runtime.update.updatingStatus', { percent: update.percent })
     : update.phase === 'completed' ? t('portableRuntime.current') : t('settings.ai.runtime.update.idle')
-  const issue = notice || status.message || (status.phase !== 'ready' ? t(`portableRuntime.${status.phase}`) : updateMessage)
+  const failed = status.phase === 'error' || update.phase === 'error'
+  const issue = notice || (update.phase === 'error' ? update.message : undefined) || status.message
+    || (status.phase !== 'ready' ? t(`portableRuntime.${status.phase}`) : failed ? t('settings.ai.runtime.update.failed') : updateMessage)
+  const report = details || status.details || status.error
   const selectedTarget = target?.channel === channel ? target : null
   const installLabel = action === 'install' ? 'settings.ai.runtime.update.updating' : channel === 'stable'
     ? selectedTarget?.action === 'switch' ? 'portableRuntime.switchStable' : 'portableRuntime.downloadStable'
@@ -137,7 +141,7 @@ export function PortableAgentRuntimeSettings({ initial }: { initial: PortableRun
   const displayRuntime: AgentRuntimeDisplay = {
     ...runtime, version: runtime.version || status.version,
     status: status.phase === 'ready' ? runtime.status : busy ? 'loading' : 'unconfigured',
-    issues: status.phase === 'error' ? [status.message || t('portableRuntime.failed')] : runtime.issues,
+    issues: status.phase === 'error' ? [] : runtime.issues,
   }
 
   return <>
@@ -157,12 +161,13 @@ export function PortableAgentRuntimeSettings({ initial }: { initial: PortableRun
         <AgentRuntimeUpdateChannel channel={channel} busy={channelBusy} onChange={changeChannel} hint={channel === 'stable' ? t('portableRuntime.stableChannelHint') : undefined} />
         <DesignProgress value={progress} size="md" color="blue" striped={busy} animated={busy} aria-label={t('settings.ai.runtime.update.progressLabel')} />
         <div className="mt-1.5 flex items-start justify-between gap-3">
-          <div role="status" className={`min-w-0 whitespace-pre-wrap break-words text-micro ${status.phase === 'error' || update.phase === 'error' ? 'text-workbench-danger' : 'text-oxlyc-ink-40'}`}>{issue}</div>
+          {failed ? <AgentRuntimeUpdateError message={issue} details={report} />
+            : <div role="status" className="min-w-0 whitespace-pre-wrap break-words text-micro text-oxlyc-ink-40">{issue}</div>}
           {showPercent ? <span className="shrink-0 text-micro tabular-nums font-medium text-oxlyc-ink-60">{Math.round(progress)}%</span> : null}
         </div>
         {status.phase === 'downloading' && downloadPercent !== undefined ? <p className="mt-1 text-right text-micro tabular-nums text-oxlyc-ink-40">{t('portableRuntime.bytes', { done: ((status.bytes || 0) / 1024 ** 2).toFixed(1), total: ((status.total || 0) / 1024 ** 2).toFixed(1) })}</p> : null}
         <div className="mt-1 text-micro leading-relaxed text-oxlyc-ink-40">{t('portableRuntime.compatibilityHint')}</div>
-        <PortableRuntimeError details={details || status.details || status.error} />
+        {!failed && <PortableRuntimeError details={report} />}
         {status.version ? <details className="mt-2 text-micro text-oxlyc-ink-60" data-runtime-maintenance>
           <summary className="cursor-pointer">{t('portableRuntime.maintenance')}</summary>
           <p className="mt-2 leading-relaxed text-oxlyc-ink-40">{t('portableRuntime.preparedHint')}</p>

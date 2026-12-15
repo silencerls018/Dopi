@@ -1,10 +1,10 @@
 # 提示词库手动同步
 
-CNB 仓库可点击「扫码登录」，用手机扫描面板中的二维码并在 CNB 页面确认。DOPI 通过 CNB 官方客户端发起设备授权，然后验证当前仓库的 Git 权限。授权到期后可再次扫码。其他 HTTPS 仓库使用「登录仓库」填写访问令牌。
+CNB 仓库可点击「扫码登录」，用手机扫描面板中的二维码并在 CNB 页面确认。DOPI 使用桌面应用的网络设置直接发起 CNB OAuth 设备授权，然后验证当前仓库的 Git 权限。二维码到期后可重新扫码。如 CNB 授权服务暂时无法连接，也可用「登录仓库」填写访问令牌。其他 HTTPS 仓库使用访问令牌登录。
 
 共享提示词位于独立 `prompt-library` 分支的 `oxlyc/resources/prompt-library/prompts.json`，媒体位于同目录的 `media/`。该分支只存放提示词清单及媒体，不存放程序代码、账号设置或角色文件。V4 中已有的提示词作为安装包的初始内容保留；后续点击同步只读写 `prompt-library` 分支，不提交到 V4。
 
-打开提示词库和启动应用只读取本地库，不自动访问 Git。在提示词库上方 **2 秒内连续点击“全部”6 次**，才会显示仓库地址输入框、目标分支和“同步提示词”按钮。默认 HTTPS Git 地址为 `https://cnb.cool/oclyc/newoxlyc.git`；旧的默认 GitHub 提示词地址会迁移到 CNB，用户自定义地址保持原样。目标分支固定为 `prompt-library`，与当前检出的代码分支无关。地址可单独修改，保存在用户设置目录的 `prompt-sync-target.json`，仅供提示词同步使用；用户设置中的旧分支值不会覆盖固定目标分支。
+打开提示词库和启动应用只读取本地库，不自动访问 Git。在提示词库上方 **2 秒内连续点击“全部”6 次**，才会显示仓库地址输入框、目标分支和“同步提示词”按钮。默认 HTTPS Git 地址为 `https://cnb.cool/oclyc/newoxlyc.git`。旧的默认 GitHub 提示词地址会迁移到 CNB，用户自定义地址保持原样。提示词使用固定的 `prompt-library` 分支，与当前检出的代码分支无关。地址保存在用户设置目录的 `prompt-sync-target.json`。音乐收藏和提示词库共用仓库地址和登录信息，音乐收藏使用独立的 `music-favorites` 分支。
 
 CNB 的同步 Git 子进程会将 `cnb.cool` 加入自己的 `NO_PROXY`，避免继承已经停用的本机代理。该策略同时用于拉取和推送，不改写全局 Git 配置、系统代理或其他仓库的网络设置；自定义非 CNB 地址仍使用原有代理配置。`Failed to connect ... via 127.0.0.1` 属于连接阶段错误，应先检查代理，不应直接判断为登录过期。
 
@@ -22,7 +22,7 @@ CNB 的同步 Git 子进程会将 `cnb.cool` 加入自己的 `NO_PROXY`，避免
 
 同步前备份现有提示词库到用户设置目录下的 `prompt-library-backups`，写入通过原子替换完成。无变化时不改写、不重复备份；共享包损坏、本地库损坏或写入失败不会清空现有库。若推送成功但本地保存失败，按钮会明确提示再次同步；远端提交不会回滚。
 
-维护者更新共享内容时，在项目目录显式执行：
+V6 源码中的 `resources/prompt-library/prompts.json` 是空清单。开发版优先读取本机的 `.runtime/prompt-library/prompts.json` 及其同目录媒体。维护者在 `oxlyc` 目录运行以下命令可更新这份本地副本。
 
 ```powershell
 node scripts/export-shared-prompts.mjs --from "$env:APPDATA\oxlyc\prompt-library-user.json"

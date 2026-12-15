@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { CATEGORY_IDS } from './generationCanvasTypes'
+import { shotBlockingCue } from '../../../../electron/shared/sceneCanvasTool'
 import { GENERATION_NODE_KINDS } from './generationNodeKinds'
 import { normalizeNodeStickers } from '../stickers/stickerModel'
 
@@ -8,7 +8,8 @@ export const generationNodeKindSchema = z.enum(GENERATION_NODE_KINDS)
 export const generationNodeStatusSchema = z.enum(['idle', 'queued', 'running', 'success', 'error', 'recoverable'])
 export const generationNodeTaskKindSchema = z.enum(['text', 'image', 'video', 'audio', 'model3d', 'workflow', 'asset', 'unknown'])
 export const generationNodeRunStatusSchema = z.enum(['queued', 'running', 'success', 'error', 'cancelled', 'recoverable'])
-export const categoryIdSchema = z.enum(CATEGORY_IDS)
+// User-created categories use stable string IDs alongside the built-in categories.
+export const categoryIdSchema = z.string().trim().min(1)
 
 const generationQuerySchema = z.object({ taskId: z.string(), vendor: z.string(), taskKind: z.string(), modelKey: z.string() })
 export const generationNodeProgressSchema = z.object({
@@ -43,6 +44,9 @@ export const generationNodeResultSchema = z.object({
   text: z.string().optional(),
   model: z.string().optional(),
   durationSeconds: z.number().optional(),
+  width: z.number().int().positive().optional(),
+  height: z.number().int().positive().optional(),
+  providerUrl: z.string().optional(),
   taskId: z.string().optional(),
   taskKind: generationNodeTaskKindSchema.optional(),
   assetId: z.string().optional(),
@@ -50,6 +54,7 @@ export const generationNodeResultSchema = z.object({
   raw: z.unknown().optional(),
   createdAt: z.number(),
   provenance: generationProvenanceSchema.optional(),
+  shotBlockingCue: shotBlockingCue.optional(),
 })
 
 export const generationNodeRunRecordSchema = z.object({
@@ -62,6 +67,7 @@ export const generationNodeRunRecordSchema = z.object({
   assetRefId: z.string().optional(),
   progress: generationNodeProgressSchema.optional(),
   resultId: z.string().optional(),
+  shotBlockingCue: shotBlockingCue.optional(),
   error: z.string().optional(),
   raw: z.unknown().optional(),
   startedAt: z.number(),
@@ -154,6 +160,7 @@ export const generationCanvasEdgeSchema = z.object({
   order: z.number().optional(),
   // 溯源：由哪个组的输入/输出声明物化而来（只用于撤边时不误伤手工边）。
   viaGroupId: z.string().optional(),
+  viaPromptReference: z.boolean().optional(),
 })
 
 export const generationCanvasSnapshotSchema = z.object({

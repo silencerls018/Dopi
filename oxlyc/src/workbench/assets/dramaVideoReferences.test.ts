@@ -4,7 +4,7 @@ import type { GenerationCanvasNode } from '../generationCanvas/model/generationC
 import { buildMentionCandidates } from '../generationCanvas/nodes/mentionCandidates'
 import { buildProjectReferenceCandidates, findMagicReferenceIntents } from '../generationCanvas/nodes/magicReferenceLinks'
 import { dramaReferenceAssets, withDramaVideoReferences } from './useDramaVideoReferences'
-import type { AssetRef } from './assetTypes'
+import { canvasNodeToAssetRefs, type AssetRef } from './assetTypes'
 
 const firstUrl = 'oxlyc-local://asset/p/first.png'
 const nextUrl = 'oxlyc-local://asset/p/next.png'
@@ -37,6 +37,18 @@ describe('video reference directory consumers', () => {
     const search = (query: string) => buildMentionCandidates({ target, nodes: [node], edges: [], libraryAssets, query, currentLabel: () => '' })
     expect(search('').map(({ label, url }) => [label, url])).toEqual([['林岚-1', firstUrl], ['林岚', nextUrl]])
     expect(search('岚姐').map(row => row.url)).toEqual([nextUrl])
+  })
+
+  it('uses an explicitly chosen canvas title even when the library reassigns that name to a newer image', () => {
+    const renamed = { ...node, meta: { ...node.meta, canvasTitleOverride: true } }
+    const versions = [current, old]
+    const assets = withDramaVideoReferences(canvasNodeToAssetRefs(renamed), dramaReferenceAssets('p', versions))
+    expect(assets.find(row => row.source === 'canvas')?.name).toBe('林岚')
+    const choices = buildMentionCandidates({ target, nodes: [renamed], edges: [], libraryAssets: references(versions),
+      query: '林岚', currentLabel: () => '' })
+    expect(choices.map(row => row.url)).toEqual([firstUrl])
+    const [intent] = findMagicReferenceIntents('@林岚', magic(versions, renamed))
+    expect(intent.candidates.map(row => row.url)).toEqual([firstUrl])
   })
 
   it('keeps manual scene names but resolves official names, numbered aliases and prior version IDs to their actual image', () => {

@@ -1,6 +1,10 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { execFileSync } from 'node:child_process';
+import { resolveFfmpegPath } from './export/ffmpegPath';
+import { sixhomeShot4kDelivery } from './shared/sixhomeShot4k';
+import { fitSixhomeShot4kImage } from './assets/sixhomeShot4kImage';
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createProject, buildProfileTaskResult, importRemoteAsset, listProjectAssets, localizeTaskAsset, localizedTaskAssetFileName } from "./runtime";
 import { importLocalFile } from "./assets/localFileImport";
@@ -72,6 +76,48 @@ function createWorkspace(): { id: string; rootPath: string } {
 }
 
 describe("runtime workspace asset storage", () => {
+  it('delivers the full 5504x3072 drawing on a centered white 3840x2160 PNG, preserving ordinary files and the original order', async () => {
+    vi.useRealTimers()
+    const workspace = createWorkspace(), binary = resolveFfmpegPath(), rawFile = path.join(makeTempDir(), 'provider.png')
+    execFileSync(binary, ['-v','error','-f','lavfi','-i','color=black:s=5504x3072,drawbox=x=0:y=0:w=100:h=3072:color=red:t=fill',
+      '-frames:v','1','-threads','2',rawFile], {windowsHide:true})
+    const original = fs.readFileSync(rawFile), providerUrl = 'https://example.com/sixhome/2176.png'
+    const download = vi.fn(async () => new Response(original, {headers:{'content-type':'image/png'}}))
+    vi.stubGlobal('fetch', download)
+    const extras = {shotBlockingWhiteBase:true, resolution:'2160p', aspect_ratio:'16:9', sceneName:'1-1', nodeTitle:'站位'}
+    const request = {kind:'image_edit' as const, prompt:'move one actor', extras}
+    const owner = {projectId:workspace.id, nodeId:'shot-image', wantedKind:'image' as const,
+      vendor:{key:'sixhome'} as Parameters<typeof buildProfileTaskResult>[0]['vendor'],
+      taskIdFallback:'2176', mapping:{statusMapping:{succeeded:['succeeded']}} as Parameters<typeof buildProfileTaskResult>[0]['mapping'],
+      operation:{response_mapping:{task_id:'submit_id',status:'gen_status',image_url:'image_url'}} as Parameters<typeof buildProfileTaskResult>[0]['operation'],
+      response:{submit_id:'2176',gen_status:'succeeded',image_url:[providerUrl]}}
+    const ordinary = (await buildProfileTaskResult({...owner,request:{...request,extras:{...extras,shotBlockingWhiteBase:false}}})).result.assets[0]
+    const run = () => buildProfileTaskResult({...owner,request:{...request, extras:{...extras,deferAssetLocalization:true}}})
+    const {result} = await run(), asset = result.assets[0]
+    expect(result.id).toBe('2176')
+    expect(asset).toMatchObject({width:3840,height:2160,providerUrl})
+    expect(asset.url).not.toBe(ordinary.url)
+    const file = (url: string) => resolveProjectRelativePath(workspace.id, decodeURIComponent(new URL(url).pathname).split('/').slice(2).join('/'))
+    expect(fs.readFileSync(file(ordinary.url)).equals(original)).toBe(true)
+    const output = fs.readFileSync(file(asset.url))
+    expect([output.readUInt32BE(16),output.readUInt32BE(20)]).toEqual([3840,2160])
+    expect((await fitSixhomeShot4kImage(output)).bytes).toBe(output)
+    const smaller = fs.readFileSync(path.join(process.cwd(),'tests/ux/fixtures/reference-a.png'))
+    expect(await fitSixhomeShot4kImage(smaller)).toMatchObject({width:smaller.readUInt32BE(16),height:smaller.readUInt32BE(20)})
+    expect((await fitSixhomeShot4kImage(smaller)).bytes).toBe(smaller)
+    const pixels = execFileSync(binary, ['-v','error','-i',file(asset.url),'-vf','crop=1:2160:2:0,format=rgb24','-frames:v','1','-f','rawvideo','pipe:1'], {windowsHide:true})
+    const rgb = (row:number) => Array.from(pixels.subarray(row * 3, row * 3 + 3))
+    expect(rgb(0)).toEqual([255,255,255])
+    expect(rgb(2159)).toEqual([255,255,255])
+    expect(rgb(1080)[0]).toBeGreaterThan(245)
+    expect(rgb(1080)[1]).toBeLessThan(10)
+    expect((await run()).result.assets[0].url).toBe(asset.url)
+    expect(download).toHaveBeenCalledTimes(2)
+    expect(sixhomeShot4kDelivery('sixhome',{...request,extras:{...extras,quality:'1080p'}})).toBe(false)
+    expect(sixhomeShot4kDelivery('sixhome',{...request,kind:'text_to_image'})).toBe(false)
+    expect(sixhomeShot4kDelivery('other',request)).toBe(false)
+    expect(sixhomeShot4kDelivery('sixhome',{...request,extras:{...extras,aspect_ratio:'1:1'}})).toBe(false)
+  }, 30000)
   it("keeps managed files accessible after classification, rename, collisions and project listing", async () => {
     const parentPath = makeTempDir();
     const project = createProject({ parentPath, name: "A", payload: {} });

@@ -1,15 +1,5 @@
 import { uiText } from '../../../electron/i18n/uiText'
 import { ProjectBoardButton } from './ProjectBoardButton'
-// 看板 Agent 工作状态横幅（Issue #73：宇辰想知道"我给看板安排的 Agent 到底在不在干活"）。
-//
-// 位置：工作台 app-bar 下方，全局可见。轮询主进程读看板（kanban.db），按 Agent 显示：
-//   - 正在工作（只有 running 任务）→ 高亮 + 呼吸点
-//   - 异常（blocked）→ 红色提示；点击可看任务与脱敏错误
-//   - 工作完成（有 done 任务、无进行中）→ 绿色对勾
-//   - 空闲（无任务）→ 弱化
-//
-// 省算力策略：先调轻量 mtime 探针，只有看板数据库变了才真正触发 CLI 读取（避免每几秒 spawn
-// 一次 Hermes Python）。即便完全拿不到数据（Hermes 未装 / 无 kanban.db），横幅也不崩，回退为空态。
 import React from 'react'
 import { createPortal } from 'react-dom'
 import { useTranslation } from 'react-i18next'
@@ -18,75 +8,26 @@ import {
   IconCheck,
   IconChevronDown,
   IconClock,
-  IconPlayerPlay,
+  IconMessageCircle,
   IconPlayerStop,
   IconPlugConnectedX,
-  IconTrash,
 } from '@tabler/icons-react'
 import { cn } from '../../utils/cn'
 import { SemanticDotIcon } from '../../ui/animation/SemanticDotIcon'
 import { WorkDotMatrix } from '../../ui/animation/WorkDotMatrix'
 import { formatTokens, isAnimatedWork, visualState } from './agentBannerPresentation'
-import { AgentErrorText } from './AgentErrorText'
+import { AgentWorkDetails } from './AgentWorkDetails'
+import { formatTimestamp, historyKey, roleHistory, visibleRole } from './agentWorkHistory'
+import type { AgentWorkStatus as AgentWorkStatusItem } from '../../../electron/shared/agentWork'
 import './agentWorkBanner.css'
 import type { DesktopBotUsage } from '../../../electron/shared/desktopBotUsage'
 import { useProjectTaskHistoryState } from '../project/projectTaskHistoryState'
-import { useChatAutoScroll } from '../ai/useChatAutoScroll'
 import { getDesktopActiveProjectId, subscribeDesktopActiveProjectIdChange } from '../../desktop/activeProject'
 import {
   parsePromptExportContractError,
   summarizePromptExports,
   type PromptExportStatusItem,
 } from './promptExportStatusView'
-
-type AgentWorkStatusItem = {
-  assignee: string
-  displayName: string
-  status: 'working' | 'blocked' | 'done' | 'idle'
-  workSource?: 'bot'
-  botLabel?: string
-  botCanStop?: boolean
-  connectivity?: 'online' | 'offline'
-  activity?: 'idle' | 'a2a' | 'kanban'
-  outcome?: 'none' | 'responded' | 'done' | 'error' | 'stopped'
-  projectScope?: 'current' | 'other'
-  activeProjectId?: string
-  activeProjectName?: string
-  boardId?: string
-  usage?: { available?: boolean; inputTokens: number; outputTokens: number; totalTokens: number; deltaTokens?: number }
-  runningTask?: string
-  lastDoneTask?: string
-  counts: { running: number; blocked: number; pending: number; done: number }
-  tasks: Array<{
-    deliveryDiagnostic?: { stage: string; summary: string; stopped: boolean; draftSaved: boolean; updatedAt: number }
-    waitingReason?: string
-    id: string
-    title: string
-    status: string
-    startedAt?: number | null
-    completedAt?: number | null
-    createdAt?: number | null
-    updatedAt?: number | null
-    currentRunId?: number | null
-    projectId?: string
-    projectName?: string
-    boardId?: string
-    usage?: { available?: boolean; inputTokens: number; outputTokens: number; totalTokens: number; deltaTokens?: number }
-  }>
-  diagnostic?: {
-    phase: 'running' | 'thinking' | 'tool' | 'waiting' | 'blocked' | 'error' | 'done' | 'idle'
-    latestActivity?: string
-    latestActivityAt?: number
-    lastError?: string
-    lastErrorAt?: number
-    events?: Array<{
-      id: string
-      at: number
-      kind: 'activity' | 'thinking' | 'tool' | 'error' | 'reply'
-      summary: string
-    }>
-  }
-}
 
 type AgentWorkStatusPayload = {
   ok: boolean
@@ -154,7 +95,7 @@ function withIdleCrewRoster(agents: AgentWorkStatusItem[], translate: (key: stri
 
 /** 轮询间隔：跟看板 dispatcher 节奏匹配即可，别太频繁烧算力。 */
 const POLL_MS = 8_000
-const CLEARED_AT_KEY = 'oxlyc.agent-work-banner.cleared-at.v1'
+const CLEARED_AT_KEY = 'oxlyc.agent-work-banner.cleared-at.v2'
 const PROMPT_EXPORT_PANEL_ID = '__prompt-export__'
 
 function BannerDetails({ host, children, onClose }: { host: HTMLDivElement | null; children: React.ReactNode; onClose: () => void }): React.ReactPortal | null {
@@ -165,9 +106,11 @@ function BannerDetails({ host, children, onClose }: { host: HTMLDivElement | nul
     const place = () => {
       const rect = host.getBoundingClientRect()
       const margin = 12
-      const width = Math.min(720, window.innerWidth - margin * 2)
+      const trigger = host.parentElement?.querySelector('.agent-banner__role-button[aria-expanded="true"]')
+      const left = trigger?.getBoundingClientRect().left ?? rect.left + 16
+      const width = Math.min(trigger ? 540 : 720, window.innerWidth - margin * 2)
       const top = Math.min(rect.bottom + 6, window.innerHeight - margin)
-      setStyle({ left: Math.max(margin, Math.min(rect.left + 16, window.innerWidth - width - margin)), top, width, maxHeight: Math.max(0, window.innerHeight - top - margin) })
+      setStyle({ left: Math.max(margin, Math.min(left, window.innerWidth - width - margin)), top, width, maxHeight: Math.max(0, window.innerHeight - top - margin) })
     }
     place()
     window.addEventListener('resize', place)
@@ -193,28 +136,6 @@ function BannerDetails({ host, children, onClose }: { host: HTMLDivElement | nul
   return host ? createPortal(<div ref={panelRef} style={style} className="agent-banner__details" role="region">{children}</div>, document.body) : null
 }
 
-function timestampMs(value?: number | null): number {
-  if (!value || !Number.isFinite(value)) return 0
-  return value < 10_000_000_000 ? value * 1_000 : value
-}
-
-function formatTimestamp(value?: number | null, locale = 'zh-CN'): string {
-  const at = timestampMs(value)
-  if (!at) return ''
-  return new Intl.DateTimeFormat(locale, {
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-    hour12: false,
-  }).format(new Date(at))
-}
-
-function taskTimestamp(task: AgentWorkStatusItem['tasks'][number]): number {
-  return timestampMs(task.updatedAt ?? task.completedAt ?? task.startedAt ?? task.createdAt)
-}
-
 /** 读取当前看板 Agent 状态（走桌面 bridge）。 */
 async function fetchAgentStatus(projectId: string): Promise<AgentWorkStatusPayload | null> {
   if (!window.oxlycDesktop?.kanban?.agentStatus) return null
@@ -228,18 +149,19 @@ async function fetchAgentStatus(projectId: string): Promise<AgentWorkStatusPaylo
   }
 }
 
-export function AgentWorkBanner({ onOpenBot, actions }: { onOpenBot?: (profile: string) => void; actions?: React.ReactNode } = {}): JSX.Element | null {
+export function AgentWorkBanner({ onOpenBot, onOpenSession, actions }: {
+  onOpenBot?: (profile: string) => void
+  onOpenSession?: (profile: string, sessionId: string) => void
+  actions?: React.ReactNode
+} = {}): JSX.Element | null {
   const { i18n, t } = useTranslation()
   const [agents, setAgents] = React.useState<AgentWorkStatusItem[]>([])
   const [promptExports, setPromptExports] = React.useState<PromptExportStatusItem[]>([])
   const [runUsage, setRunUsage] = React.useState<CrewRunUsageHistory>({})
   const [botUsage, setBotUsage] = React.useState<DesktopBotUsage>()
-  const [, setHasBoard] = React.useState<boolean | null>(null)
-  const [, setError] = React.useState<string | null>(null)
   const [expanded, setExpanded] = React.useState<string | null>(null)
   const [detailsHost, setDetailsHost] = React.useState<HTMLDivElement | null>(null)
   const [stoppingTaskId, setStoppingTaskId] = React.useState<string | null>(null)
-  const [acknowledgedProjects, setAcknowledgedProjects] = React.useState<Record<string, boolean>>({})
   const [actionError, setActionError] = React.useState<string | null>(null)
   const [projectId, setProjectId] = React.useState(() => getDesktopActiveProjectId())
   const taskEpoch = useProjectTaskHistoryState((state) => state.epochs[projectId] ?? 0)
@@ -257,14 +179,15 @@ export function AgentWorkBanner({ onOpenBot, actions }: { onOpenBot?: (profile: 
 
   React.useEffect(() => subscribeDesktopActiveProjectIdChange(setProjectId), [])
 
-  React.useEffect(() => {
+  React.useLayoutEffect(() => {
     if (!canRead) return
+    setExpanded(null)
     setAgents([])
     setPromptExports([])
     setRunUsage({})
     setBotUsage(undefined)
     setActionError(null)
-    if (resetting) return
+    if (resetting || !projectId) return
     let cancelled = false
     let polling = false
     let refreshPending = false
@@ -275,41 +198,12 @@ export function AgentWorkBanner({ onOpenBot, actions }: { onOpenBot?: (profile: 
       if (polling) { refreshPending = true; return }
       polling = true
       try {
-      // 轻量探针：数据库没变就跳过真正的 CLI 读取（省 spawn）。
-      if (window.oxlycDesktop?.kanban?.agentStatusMtime) {
-        try {
-          const mtime = await window.oxlycDesktop.kanban.agentStatusMtime()
-          if (mtime < 0) {
-            // 没有任务数据库也继续读取角色连通状态；五个角色必须始终可见。
-            if (!cancelled) {
-              setHasBoard(false)
-              setPromptExports([])
-              setError(null)
-            }
-          }
-        } catch {
-          /* 探针失败就继续走全量读取 */
-        }
-      }
-      if (!projectId) {
-        if (!cancelled) {
-          setHasBoard(false)
-          setAgents([])
-          setPromptExports([])
-          setRunUsage({})
-          setBotUsage(undefined)
-          setError(null)
-        }
-        return
-      }
-      const payload = await fetchAgentStatus(projectId)
-      if (cancelled || !payload || taskEpoch !== (useProjectTaskHistoryState.getState().epochs[projectId] ?? 0)) return
-      setHasBoard(true)
-      setAgents(payload.agents)
-      setPromptExports(payload.promptExports ?? [])
-      setRunUsage(payload.runUsage ?? {})
-      setBotUsage(payload.botUsage)
-      setError(payload.warning ?? null)
+        const payload = await fetchAgentStatus(projectId)
+        if (cancelled || !payload || taskEpoch !== (useProjectTaskHistoryState.getState().epochs[projectId] ?? 0)) return
+        setAgents(payload.agents)
+        setPromptExports(payload.promptExports ?? [])
+        setRunUsage(payload.runUsage ?? {})
+        setBotUsage(payload.botUsage)
       } finally {
         polling = false
         if (refreshPending && !cancelled) {
@@ -361,26 +255,14 @@ export function AgentWorkBanner({ onOpenBot, actions }: { onOpenBot?: (profile: 
         : issues,
     })
   }
-  const displayAgents = withIdleCrewRoster(agents, t).map((item) => {
-    const cutoff = clearedAt[item.assignee] || 0
-    const tasks = item.tasks.filter((task) => task.status === 'running' || taskTimestamp(task) > cutoff)
-    const events = (item.diagnostic?.events || []).filter((event) => event.at > cutoff)
-    const hasBlocked = tasks.some((task) => task.status === 'blocked')
-    const hasDone = tasks.some((task) => task.status === 'done' || task.status === 'archived')
-    // Without an explicit history clear, the backend status remains authoritative even if task details are absent.
-    const status: AgentWorkStatusItem['status'] =
-      item.status === 'working' || !cutoff ? item.status : hasBlocked ? 'blocked' : hasDone ? 'done' : 'idle'
-    const phase = status === 'idle' || status === 'done'
-      ? status
-      : item.diagnostic?.phase ?? (status === 'working' ? 'running' : 'blocked')
-    return {
-      ...item,
-      status,
-      tasks,
-      diagnostic: item.diagnostic ? { ...item.diagnostic, phase, events } : undefined,
-      cutoff,
-    }
+  const displayAgents = withIdleCrewRoster(agents, t).map(item => {
+    const visible = visibleRole(item, clearedAt[historyKey(projectId, item.assignee)] || 0)
+    const hidden = visible.tasks.length < item.tasks.length || (visible.botWork?.length ?? 0) < (item.botWork?.length ?? 0)
+      || (visible.diagnostic?.events?.length ?? 0) < (item.diagnostic?.events?.length ?? 0)
+      || Boolean((item.diagnostic?.lastError && !visible.diagnostic?.lastError) || (item.diagnostic?.latestActivity && !visible.diagnostic?.latestActivity))
+    return { ...visible, hidden }
   })
+  const roleName = (profile: string) => displayAgents.find(agent => agent.assignee === profile)?.displayName || profile
   const totalUsage = botUsage?.totalTokens ?? runUsage.current?.totalTokens ?? 0
   const totalAvailable = botUsage ? botUsage.available !== false : Boolean(runUsage.current && runUsage.current.available !== false)
   const totalDelta = botUsage ? 0 : runUsage.current?.deltaTokens ?? 0
@@ -388,19 +270,13 @@ export function AgentWorkBanner({ onOpenBot, actions }: { onOpenBot?: (profile: 
   const usageHint = botUsage ? t('agentBanner.tokens.botTotalHint') : ''
   const promptExportSummary = summarizePromptExports(promptExports)
   const taskTitles = new Map(agents.flatMap((agent) => agent.tasks.map((task) => [task.id, task.title] as const)))
-  const expandedAgent = displayAgents.find((item) => item.assignee === expanded)
-  const expandedEvents = expandedAgent?.diagnostic?.events ?? []
-  const timelineScrollRef = React.useRef<HTMLDivElement>(null)
-  useChatAutoScroll({
-    scrollRef: timelineScrollRef,
-    messages: expandedEvents.map((event) => ({ id: event.id, role: 'activity', content: event.summary })),
-    contextKey: `agent-banner:${expanded ?? 'closed'}`,
-    activityKey: expandedEvents.at(-1)?.id ?? '',
-    disabled: !expandedAgent,
-  })
-
-  const clearHistory = (assignee: string): void => {
-    const next = { ...clearedAt, [assignee]: Date.now() }
+  const setHistoryHidden = (assignee: string, hidden: boolean): void => {
+    const key = historyKey(projectId, assignee)
+    const next = { ...clearedAt }
+    if (hidden) {
+      next[key] = Date.now()
+      setExpanded(null)
+    } else delete next[key]
     setClearedAt(next)
     try {
       window.localStorage.setItem(CLEARED_AT_KEY, JSON.stringify(next))
@@ -425,12 +301,13 @@ export function AgentWorkBanner({ onOpenBot, actions }: { onOpenBot?: (profile: 
       })
       if (!result.ok) throw new Error(result.error || t('agentBanner.actions.stopFailed'))
       const refreshed = await fetchAgentStatus(projectId)
-      if (refreshed?.ok) {
+      if (refreshed?.ok && getDesktopActiveProjectId() === projectId && taskEpoch === (useProjectTaskHistoryState.getState().epochs[projectId] ?? 0)) {
         setAgents(refreshed.agents)
         setRunUsage(refreshed.runUsage ?? {})
         setBotUsage(refreshed.botUsage)
       }
     } catch (error) {
+      if (getDesktopActiveProjectId() !== projectId) return
       setActionError(error instanceof Error ? error.message : t('agentBanner.actions.stopFailed'))
       setExpanded(item.assignee)
     } finally {
@@ -438,7 +315,6 @@ export function AgentWorkBanner({ onOpenBot, actions }: { onOpenBot?: (profile: 
     }
   }
 
-  // 打开项目时五个角色始终可见；没有 Board 只表示尚无任务，不再隐藏运行可观测入口。
   if (!canRead || !projectId) return actions || projectId ? <div className="flex min-h-10 shrink-0 items-center justify-end gap-2 border-b border-workbench-border px-2">{projectId ? <ProjectBoardButton projectId={projectId} /> : null}{actions}</div> : null
 
   return (
@@ -446,7 +322,7 @@ export function AgentWorkBanner({ onOpenBot, actions }: { onOpenBot?: (profile: 
       className={cn(
         'agent-banner',
         'relative select-none',
-        'border-b border-workbench-border bg-workbench-surface-soft text-workbench-muted',
+        'border-b border-workbench-border bg-workbench-surface text-workbench-muted',
         'text-caption',
       )}
       role="status"
@@ -459,204 +335,98 @@ export function AgentWorkBanner({ onOpenBot, actions }: { onOpenBot?: (profile: 
         const state = visualState(item)
         const isWorking = state === 'working' || state === 'otherProject'
         const isBlocked = state === 'error'
-        const isDone = state === 'done' || state === 'responded'
+        const isDone = state === 'done'
         const isOtherProject = state === 'otherProject'
         const isA2a = state === 'a2a'
         const isOffline = state === 'offline'
         const animatedWork = isAnimatedWork(state)
         const phase = item.diagnostic?.phase
-        const stateLabel = item.botLabel || (state === 'working' && phase && ['thinking', 'running', 'tool', 'waiting'].includes(phase)
+        const stateLabel = (locale.startsWith('zh') && item.botLabel) || (state === 'working' && phase && ['thinking', 'running', 'tool', 'waiting'].includes(phase)
           ? t(`settings.workAnimation.${phase}`)
           : t(`agentBanner.state.${state}`))
         const tokenCount = item.usage?.totalTokens ?? 0
         const usageAvailable = Boolean(item.usage && item.usage.available !== false)
-        const showState = animatedWork || isBlocked || isOffline || tokenCount <= 0
+        const showState = animatedWork || isBlocked || isOffline || state === 'responded' || tokenCount <= 0
+        const history = roleHistory(item)
+        const hasDetails = Boolean(history.rows.length || history.events.length || item.hidden || isOtherProject || (usageAvailable && tokenCount > 0)
+          || (onOpenBot && item.workSource === 'bot') || (actionError && expanded === item.assignee))
         const activeTask = item.workSource === 'bot' ? undefined : item.tasks.find((task) => task.status === 'running')
         const hasActiveWork = Boolean(activeTask) || item.status === 'working' || item.activity === 'a2a'
         const stopActionId = activeTask?.id || `${item.assignee}:foreground`
+        const stopping = stoppingTaskId === stopActionId
         return (
           <span className="agent-banner__role" key={item.assignee}>
             <button
               type="button"
               className={cn(
-                'inline-flex shrink-0 items-center gap-1.5 rounded-pill px-2 py-0.5 transition-colors',
-                'hover:bg-workbench-surface-solid focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-workbench-accent',
+                'agent-banner__role-button inline-flex shrink-0 items-center gap-1.5 px-2 py-0.5 transition-colors',
                 isWorking && 'bg-workbench-accent-soft text-workbench-ink',
-                isOtherProject && 'bg-oxlyc-warning/10 text-oxlyc-warning',
-                isBlocked && 'bg-workbench-danger-soft text-workbench-danger',
-                isDone && 'bg-workbench-success-soft text-workbench-success',
+                isOtherProject && 'bg-oxlyc-warning/10',
+                isBlocked && 'bg-workbench-danger-soft',
+                isDone && 'bg-workbench-success-soft',
                 isA2a && 'bg-oxlyc-accent-soft text-oxlyc-accent',
-                isOffline && 'bg-workbench-surface-solid text-workbench-muted opacity-70',
-                !isWorking && !isBlocked && !isDone && !isA2a && !isOffline && 'bg-workbench-surface-solid text-workbench-muted',
+                isOffline && 'text-workbench-muted',
               )}
-              aria-expanded={expanded === item.assignee}
+              data-state={state}
+              disabled={!hasDetails}
+              aria-expanded={hasDetails ? expanded === item.assignee : undefined}
               title={`${item.displayName} · ${stateLabel} · ${usageAvailable ? `${formatTokens(tokenCount)} Token (${tokenCount.toLocaleString()})` : 'Token —'}${(item.usage?.deltaTokens ?? 0) > 0 ? ` · +${formatTokens(item.usage?.deltaTokens)}` : ''}${botUsage?.roles[item.assignee] ? ` · ${usageHint}` : ''}`}
-              onClick={() => setExpanded((current) => (current === item.assignee ? null : item.assignee))}
+              onClick={() => {
+                setActionError(null)
+                setExpanded(current => current === item.assignee ? null : item.assignee)
+              }}
             >
               {isOffline ? (
                 <IconPlugConnectedX size={12} stroke={1.8} aria-hidden="true" />
               ) : animatedWork ? (
-                phase === 'waiting' ? <SemanticDotIcon kind="coffee" size={16} autoplay /> : <WorkDotMatrix size={16} autoplay />
+                phase === 'waiting'
+                  ? <SemanticDotIcon kind="coffee" size={16} active={!stopping} autoplay />
+                  : <WorkDotMatrix size={20} active={!stopping} autoplay />
               ) : isBlocked ? (
                 <IconAlertCircle size={12} stroke={2} aria-hidden="true" />
+              ) : state === 'responded' ? (
+                <IconMessageCircle size={14} aria-hidden="true" />
               ) : isDone ? (
                 <SemanticDotIcon kind="done" size={16} />
               ) : (
                 <span className="inline-flex h-1.5 w-1.5 rounded-full bg-workbench-border-strong" aria-hidden="true" />
               )}
               <span className="agent-banner__name font-medium">{item.displayName}</span>
-              {showState ? <span className="opacity-70">{stateLabel}</span> : null}
-              {(animatedWork || usageAvailable) ? (
+              {showState ? <span className="agent-banner__state">{stateLabel}</span> : null}
+              {(animatedWork || (usageAvailable && tokenCount > 0)) ? (
                 <span className="agent-banner__tokens font-mono text-micro opacity-75">
                   {usageAvailable ? formatTokens(tokenCount) : '—'}
                 </span>
               ) : null}
-              <IconChevronDown
+              {hasDetails && <IconChevronDown
                 size={11}
                 className={cn('transition-transform', expanded === item.assignee && 'rotate-180')}
-              />
+              />}
             </button>
             {hasActiveWork && item.botCanStop !== false ? (
               <button
                 type="button"
-                className="inline-flex shrink-0 items-center gap-1 rounded-pill bg-workbench-danger px-2 py-0.5 text-micro text-white hover:opacity-90 disabled:opacity-50"
+                className="agent-banner__stop inline-flex shrink-0 items-center gap-1 rounded-pill px-2 py-0.5 text-micro hover:opacity-90 disabled:opacity-50"
                 disabled={stoppingTaskId !== null}
                 title={`${item.displayName} · ${t('agentBanner.actions.stop')}`}
                 aria-label={`${item.displayName} · ${t('agentBanner.actions.stop')}`}
                 onClick={() => void stopTask(item)}
               >
-                {stoppingTaskId === stopActionId ? (
-                  <WorkDotMatrix size={14} autoplay />
-                ) : (
-                  <IconPlayerStop size={12} aria-hidden="true" />
-                )}
+                <span className="grid size-4 shrink-0 place-items-center" aria-hidden="true">
+                  {stopping ? <WorkDotMatrix size={16} autoplay /> : <IconPlayerStop size={12} />}
+                </span>
                 {t('agentBanner.actions.stop')}
               </button>
             ) : null}
             {expanded === item.assignee ? (
               <BannerDetails host={detailsHost} onClose={() => setExpanded(null)}>
-              <div className="order-last w-full rounded-lg border border-workbench-border bg-workbench-surface-solid p-3 text-caption text-workbench-ink shadow-sm">
-                <div className="mb-2 flex items-center justify-between gap-3">
-                  <div>
-                    <strong>
-                      {item.displayName} · {t('agentBanner.details')}
-                    </strong>
-                    <div className="mt-0.5 text-micro font-normal text-workbench-muted">
-                      {isOtherProject
-                        ? t('agentBanner.otherProjectHint', { project: item.activeProjectName || item.activeProjectId || '-' })
-                        : t('agentBanner.readOnlyHint')}
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <span className="text-workbench-muted">
-                      {item.botLabel || t(`agentBanner.phases.${item.diagnostic?.phase ?? item.status}`)}
-                    </span>
-                    {onOpenBot && item.workSource === 'bot' && !isOtherProject ? (
-                      <button type="button" className="rounded-md border border-workbench-border px-2 py-1 text-micro hover:bg-workbench-surface-soft"
-                        onClick={() => { onOpenBot(item.assignee); setExpanded(null) }}>{uiText('openRoleConversation')}</button>
-                    ) : null}
-                    <button
-                      type="button"
-                      className="inline-flex items-center gap-1 rounded-md border border-workbench-border px-2 py-1 text-micro text-workbench-muted hover:bg-workbench-surface-soft hover:text-workbench-ink"
-                      onClick={() => clearHistory(item.assignee)}
-                    >
-                      <IconTrash size={12} aria-hidden="true" />
-                      {t('agentBanner.clearHistory')}
-                    </button>
-                  </div>
-                </div>
-                {item.usage && usageAvailable ? (
-                  <div className="mb-2 flex flex-wrap items-center gap-x-4 gap-y-1 rounded-md border border-workbench-border bg-workbench-surface-soft px-2 py-1.5 font-mono text-micro">
-                    <span>{t('agentBanner.tokens.input')}: {item.usage.inputTokens.toLocaleString()}</span>
-                    <span>{t('agentBanner.tokens.output')}: {item.usage.outputTokens.toLocaleString()}</span>
-                    <span>{t('agentBanner.tokens.total')}: {item.usage.totalTokens.toLocaleString()} {uiText('token')}</span>
-                    {botUsage?.roles[item.assignee] && <span className="w-full text-workbench-muted">{usageHint}</span>}
-                    {(item.usage.deltaTokens ?? 0) > 0 ? <span className="text-workbench-accent">+{formatTokens(item.usage.deltaTokens)}</span> : null}
-                  </div>
-                ) : null}
-                <div className="grid gap-1.5">
-                  {item.diagnostic?.latestActivity ? (
-                    <div className="rounded-md bg-workbench-surface-soft px-2 py-2" aria-live="polite">
-                      {item.diagnostic.latestActivity}
-                    </div>
-                  ) : null}
-                  {item.tasks.slice(0, 4).map((task) => (
-                    <div key={task.id} className="rounded-md bg-workbench-surface-soft px-2 py-1.5">
-                      <div className="font-medium">{task.title}</div>
-                      {task.deliveryDiagnostic || task.waitingReason ? (
-                        <div className={cn('mt-1 whitespace-pre-wrap text-caption', task.deliveryDiagnostic?.stopped ? 'text-workbench-danger' : 'text-workbench-muted')}>
-                          {task.deliveryDiagnostic?.summary ?? task.waitingReason}
-                        </div>
-                      ) : null}
-                      <div className="mt-0.5 font-mono text-micro text-workbench-muted">
-                        {t('agentBanner.taskId')}: {task.id} · {t('agentBanner.taskStatus')}: {task.status}
-                        {task.projectName || task.projectId ? ` · ${t('agentBanner.project')}: ${task.projectName || task.projectId}` : ''}
-                        {taskTimestamp(task) ? ` · ${formatTimestamp(taskTimestamp(task), locale)}` : ''}
-                      </div>
-                      {task.usage?.totalTokens ? (
-                        <div className="mt-0.5 font-mono text-micro text-workbench-muted">
-                          {t('agentBanner.tokens.unit')}: {formatTokens(task.usage.totalTokens)}
-                          {(task.usage.deltaTokens ?? 0) > 0 ? ` (+${formatTokens(task.usage.deltaTokens)})` : ''}
-                        </div>
-                      ) : null}
-                    </div>
-                  ))}
-                  {isOtherProject ? (
-                    <div className="flex flex-wrap items-center gap-2 py-1">
-                      <button
-                        type="button"
-                        className="inline-flex items-center gap-1 rounded-md border border-workbench-border px-2 py-1 text-micro hover:bg-workbench-surface-soft"
-                        onClick={() => setAcknowledgedProjects((current) => ({ ...current, [item.assignee]: true }))}
-                      >
-                        <IconPlayerPlay size={12} aria-hidden="true" />
-                        {acknowledgedProjects[item.assignee]
-                          ? t('agentBanner.actions.continuing')
-                          : t('agentBanner.actions.continue')}
-                      </button>
-                    </div>
-                  ) : null}
-                  {actionError && expanded === item.assignee ? (
-                    <div className="rounded-md bg-workbench-danger-soft px-2 py-1.5 text-workbench-danger">{actionError}</div>
-                  ) : null}
-                  <div className="mt-1 font-medium">{t('agentBanner.timeline')}</div>
-                  {(item.diagnostic?.events || []).length ? (
-                    <div ref={timelineScrollRef} className="grid max-h-56 gap-1 overflow-y-auto rounded-md border border-workbench-border p-2">
-                      {(item.diagnostic?.events || []).map((event) => (
-                        <div key={event.id} className="flex gap-2 text-micro leading-5">
-                          <span className="inline-flex min-w-[70px] items-center gap-1 font-mono text-workbench-muted">
-                            <IconClock size={11} aria-hidden="true" />
-                            {formatTimestamp(event.at, locale)}
-                          </span>
-                          <span
-                            className={cn(
-                              event.kind === 'error' && 'text-workbench-danger',
-                              event.kind === 'reply' && 'text-workbench-success',
-                            )}
-                          >
-                            {event.kind === 'error' ? <AgentErrorText error={event.summary} /> : event.summary}
-                          </span>
-                        </div>
-                      ))}
-                    </div>
-                  ) : (
-                    <div className="rounded-md bg-workbench-surface-soft px-2 py-1.5 text-workbench-muted">
-                      {t('agentBanner.noActivity')}
-                    </div>
-                  )}
-                  {item.diagnostic?.lastError && (item.diagnostic.lastErrorAt || 0) > item.cutoff
-                    && !item.tasks.some(task => task.deliveryDiagnostic?.summary === item.diagnostic?.lastError) ? (
-                    <div className="rounded-md bg-workbench-danger-soft px-2 py-1.5 text-workbench-danger">
-                      <div className="mb-0.5 flex items-center justify-between gap-2">
-                        <span className="font-medium">{t('agentBanner.latestError')}</span>
-                        <span className="font-mono text-micro opacity-70">
-                          {formatTimestamp(item.diagnostic.lastErrorAt, locale)}
-                        </span>
-                      </div>
-                      <AgentErrorText error={item.diagnostic.lastError} />
-                    </div>
-                  ) : null}
-                </div>
-              </div>
+                <AgentWorkDetails
+                  item={item} history={history} roleName={roleName}
+                  usageHint={botUsage?.roles[item.assignee] ? usageHint : undefined}
+                  actionError={actionError} onOpenBot={onOpenBot} onOpenSession={onOpenSession}
+                  onHide={() => setHistoryHidden(item.assignee, true)} onClose={() => setExpanded(null)}
+                  onRestore={item.hidden ? () => setHistoryHidden(item.assignee, false) : undefined}
+                />
               </BannerDetails>
             ) : null}
           </span>

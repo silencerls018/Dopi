@@ -28,9 +28,9 @@ export function DesignSearchInput({
   className,
 }: DesignSearchInputProps): JSX.Element {
   return (
-    <div
+    <label
       className={cn(
-        'studio-search inline-flex items-center gap-2 text-oxlyc-ink-60',
+        'studio-search inline-flex cursor-text items-center gap-2 text-oxlyc-ink-60',
         'transition-[border-color,box-shadow] duration-150',
         size === 'md' ? 'h-9 px-3' : 'h-[30px] px-2.5',
         className,
@@ -44,8 +44,8 @@ export function DesignSearchInput({
         placeholder={placeholder}
         aria-label={ariaLabel ?? placeholder}
         onChange={(event) => onChange(event.currentTarget.value)}
-        className="flex-1 min-w-0 border-0 bg-transparent outline-none text-body-sm text-oxlyc-ink placeholder:text-oxlyc-ink-60 [&::-webkit-search-cancel-button]:hidden"
+        className="h-full flex-1 min-w-0 border-0 bg-transparent outline-none text-body-sm text-oxlyc-ink placeholder:text-oxlyc-ink-60"
       />
-    </div>
+    </label>
   )
 }

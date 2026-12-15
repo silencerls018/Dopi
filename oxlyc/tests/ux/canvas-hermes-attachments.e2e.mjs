@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import path from 'node:path'
+import { strToU8, zipSync } from 'fflate'
 import { withProductionFixture } from './productionFixture.mjs'
 
 await withProductionFixture('tests/ux/canvas-native-assistant.fixture.tsx', 'canvas-hermes-attachments', async (page, { base, output }) => {
@@ -58,4 +59,117 @@ await withProductionFixture('tests/ux/canvas-native-assistant.fixture.tsx', 'can
   assert.equal(await page.evaluate(() => nativeCanvasAudit.emptyDrops), 1)
   assert.equal(await page.evaluate(() => nativeCanvasAudit.requests.length), 0)
   await page.screenshot({ path: path.join(output, 'hermes-upload-and-node-reference.png'), fullPage: true })
+
+  // Recover the original file in a saved conversation after a provider emits its tool protocol as text.
+  await page.goto(base + '?attachments=1&receipts=1')
+  await page.getByText('Hermes 保存的原对话', { exact: true }).waitFor()
+  const documentName = '冰场剧本.docx'
+  const chooseDocument = page.waitForEvent('filechooser')
+  await page.getByRole('button', { name: '添加文件', exact: true }).click()
+  const documentBytes = zipSync({ 'word/document.xml': strToU8('<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>第一场，冰场入口。</w:t></w:r></w:p></w:body></w:document>') })
+  await (await chooseDocument).setFiles({ name: documentName,
+    mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', buffer: Buffer.from(documentBytes) })
+  await composer.locator('[data-attachment-status="ready"]').filter({ hasText: documentName }).waitFor()
+  await input.fill('这个就是')
+  await page.getByRole('button', { name: '发送', exact: true }).click()
+  await page.waitForFunction(() => nativeCanvasAudit.hermesRequests.length === 1)
+  const original = await page.evaluate(() => nativeCanvasAudit.hermesRequests[0])
+  const marker = '<｜DSML｜calls><｜DSML｜invoke name="tool_search"><｜DSML｜parameter name="query" string="true">oxlyc_read_chat_attachment</｜DSML｜parameter></｜DSML｜invoke></｜DSML｜calls>'
+  const first = '<｜DS'
+  await page.evaluate(value => nativeCanvasFixture.emitHermes({ type: 'content-delta', delta: value }), first)
+  assert.equal(await page.getByText(first, { exact: false }).count(), 0)
+  await page.evaluate(({ marker, first }) => {
+    nativeCanvasFixture.emitHermes({ type: 'content-delta', delta: marker.slice(first.length) })
+    nativeCanvasFixture.finishHermes(marker)
+  }, { marker, first })
+  const retry = page.getByRole('button', { name: '重发原消息', exact: true })
+  await retry.waitFor()
+  assert.equal(await page.getByText('oxlyc_read_chat_attachment', { exact: false }).count(), 0)
+  await page.waitForFunction(() => sessionStorage.getItem('receipt-conversations')?.includes('这一步没有返回处理结果') || sessionStorage.getItem('receipt-conversations')?.includes('DSML'))
+  await page.reload()
+  await retry.waitFor()
+  // Older versions saved the raw tool request as a successful response.
+  await page.evaluate(marker => {
+    const saved = JSON.parse(sessionStorage.getItem('receipt-conversations'))
+    const area = saved.roles['canvas-assistant'].generation
+    const last = area.threads.find(thread => thread.id === area.activeId).messages.at(-1)
+    Object.assign(last, { content: marker.replaceAll('｜', '｜｜'), status: 'done' })
+    sessionStorage.setItem('receipt-conversations', JSON.stringify(saved))
+  }, marker)
+  await page.reload()
+  await retry.waitFor()
+  assert.equal(await page.getByText('oxlyc_read_chat_attachment', { exact: false }).count(), 0)
+  await input.fill('这是我下一条要发的消息')
+  await retry.click()
+  await page.waitForFunction(() => nativeCanvasAudit.hermesRequests.length === 1)
+  const resent = await page.evaluate(() => nativeCanvasAudit.hermesRequests[0])
+  assert.deepEqual(resent.attachments, original.attachments)
+  assert.match(resent.prompt, /这个就是/u)
+  assert.equal(await page.evaluate(() => nativeCanvasAudit.uploaded.length), 0)
+  assert.equal(await input.inputValue(), '这是我下一条要发的消息')
+  await finish('第一场发生在冰场入口。')
+
+  // A completed attachment read can be followed by a search which never executed.
+  await input.fill('按场次放置视频草稿')
+  await page.getByRole('button', { name: '发送', exact: true }).click()
+  await page.waitForFunction(() => nativeCanvasAudit.hermesRequests.length === 2)
+  const search = '<tool_search> <query>oxlyc_scene_canvas</query> </tool_search> <tool_search> <query>oxlyc_create_video_node oxlyc_add_nodes</query> </tool_search>'
+  await page.evaluate(() => {
+    nativeCanvasFixture.emitHermes({ type: 'canvas-activity', activity: { id: 'read-script',
+      toolName: 'oxlyc_read_chat_attachment', label: '读取聊天附件', status: 'done', startedAt: 10, finishedAt: 11 } })
+    nativeCanvasFixture.emitHermes({ type: 'content-delta', delta: '<tool_se' })
+  })
+  assert.equal(await page.getByText('<tool_se', { exact: false }).count(), 0)
+  await page.evaluate(search => {
+    nativeCanvasFixture.emitHermes({ type: 'content-delta', delta: search.slice('<tool_se'.length) })
+    nativeCanvasFixture.finishHermes(search)
+  }, search)
+  const lastReply = page.locator('article').last()
+  await lastReply.getByRole('button', { name: '重发原消息' }).waitFor()
+  assert.equal(await lastReply.getByText('oxlyc_scene_canvas', { exact: false }).count(), 0)
+  await lastReply.locator('summary').click()
+  await lastReply.getByText('读取聊天附件', { exact: true }).waitFor()
+  await lastReply.getByText('已完成', { exact: true }).waitFor()
+  await page.waitForFunction(() => sessionStorage.getItem('receipt-conversations')?.includes('read-script'))
+  await page.evaluate(search => {
+    const saved = JSON.parse(sessionStorage.getItem('receipt-conversations'))
+    const area = saved.roles['canvas-assistant'].generation
+    const last = area.threads.find(thread => thread.id === area.activeId).messages.at(-1)
+    Object.assign(last, { content: search, status: 'done' })
+    sessionStorage.setItem('receipt-conversations', JSON.stringify(saved))
+  }, search)
+  await page.reload()
+  await lastReply.getByRole('button', { name: '重发原消息' }).click()
+  await page.waitForFunction(() => nativeCanvasAudit.hermesRequests.length === 1)
+  assert.match((await page.evaluate(() => nativeCanvasAudit.hermesRequests[0])).prompt, /按场次放置视频草稿/u)
+  await finish('已按场次放置视频草稿。')
+
+  // Older assistants reported a normal reply after reading the file and declining the task.
+  await upload('按集分组.md')
+  await input.fill('每集放到新的子项目，按每组的名称建视频节点')
+  await page.getByRole('button', { name: '发送', exact: true }).click()
+  await page.waitForFunction(() => nativeCanvasAudit.hermesRequests.length === 2)
+  const episodeRequest = await page.evaluate(() => nativeCanvasAudit.hermesRequests.at(-1))
+  await page.evaluate(() => nativeCanvasFixture.emitHermes({ type: 'canvas-activity',
+    activity: { id: 'read-episodes', toolName: 'oxlyc_read_chat_attachment', label: '读取聊天附件', status: 'done' } }))
+  await finish('我读了附件，请先手动创建子项目。')
+  for (const count of [3, 4]) {
+    await input.fill('给你权限了')
+    await page.getByRole('button', { name: '发送', exact: true }).click()
+    await page.waitForFunction(count => nativeCanvasAudit.hermesRequests.length === count, count)
+    await finish('这次未执行。' + count)
+  }
+  await page.waitForFunction(() => sessionStorage.getItem('receipt-conversations')?.includes('这次未执行。4'))
+  await page.reload()
+  const withOriginal = page.locator('article').filter({ hasText: '我读了附件，请先手动创建子项目。' })
+  await withOriginal.getByRole('button', { name: '重发原消息' }).click()
+  await page.waitForFunction(() => nativeCanvasAudit.hermesRequests.length === 1)
+  const episodeRetry = await page.evaluate(() => nativeCanvasAudit.hermesRequests[0])
+  assert.equal(episodeRetry.prompt, episodeRequest.prompt)
+  assert.deepEqual(episodeRetry.attachments, episodeRequest.attachments)
+  assert.equal(await page.evaluate(() => nativeCanvasAudit.uploaded.length), 0)
+  await page.evaluate(() => nativeCanvasFixture.emitHermes({ type: 'canvas-activity',
+    activity: { id: 'place-episodes', toolName: 'oxlyc_scene_canvas', label: '整理子项目', status: 'done' } }))
+  await finish('已按集建好子项目。')
+  assert.equal(await lastReply.getByRole('button', { name: '重发原消息' }).count(), 0)
 })

@@ -2,7 +2,7 @@ import { uiText } from '../i18n/uiText'
 import fs from 'node:fs'
 import path from 'node:path'
 import { writeJsonFileAtomic } from '../jsonFile'
-import { clearModelCatalogVendorApiKey, mutateCatalog, readCatalog } from './catalogStore'
+import { clearModelCatalogVendorApiKey, mutateCatalog, prepareCatalogApiKey, readCatalog } from './catalogStore'
 import { OIIOII_VENDOR_SEED, OIIOII_MAPPINGS } from './oiioiiCatalog'
 import { OIIOII_VENDOR, type OiioiiCanvas, type OiioiiCanvasInput, type OiioiiCanvasState, type OiioiiStatus, type OiioiiSync } from './oiioiiContract'
 import { oiioiiAllowed, oiioiiArchetype, oiioiiModelKey, parseOiioiiModel } from './oiioiiSchema'
@@ -64,6 +64,7 @@ async function sync(): Promise<OiioiiSync> {
   if (!Array.isArray(catalog.models)) throw new Error('OiiOii 模型目录响应无效，保留原有目录。')
   const models = catalog.models.map(parseOiioiiModel).filter(model => model !== null)
   if (catalog.models.length && !models.length) throw new Error('OiiOii 模型协议暂不兼容，保留原有目录。')
+  const prepared = await prepareCatalogApiKey(OIIOII_VENDOR, { apiKey: `oiioii-session:${identity.scope}`, enabled: true })
   assertOiioiiIdentity(identity.scope)
   const existing = readCatalog().models.filter(model => model.vendorKey === OIIOII_VENDOR)
   const seen = new Set<string>(); let updated = 0, restricted = 0, skipped = catalog.models.length - models.length
@@ -87,7 +88,7 @@ async function sync(): Promise<OiioiiSync> {
       const meta = (previous.meta || {}) as Record<string, unknown>
       tx.upsertModel({ ...previous, enabled: false, meta: { ...meta, oiioiiAvailable: false, oiioiiUserEnabled: meta.oiioiiAvailable === false ? meta.oiioiiUserEnabled : previous.enabled } })
     }
-    tx.upsertApiKey(OIIOII_VENDOR, { apiKey: `oiioii-session:${identity.scope}`, enabled: true })
+    tx.upsertApiKey(prepared)
   })
   return { updated, restricted, skipped }
 }

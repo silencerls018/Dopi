@@ -57,6 +57,18 @@ describe('photography finishes 30-second delivery without director callback', ()
     expect(snapshot.nodes.map(n => n.id)).toEqual(ids)
     expect(gateway.confirmSpend).not.toHaveBeenCalled()
   })
+  it('retains a user duration through retry and reports its difference from the script', async () => {
+    const all = sources([8], [[0]])
+    for (const submission of Object.values(all)) await send(submission)
+    const video = snapshot.nodes[0]
+    expect(video.meta).toMatchObject({ duration: 8, crewAuthoredDuration: 8 })
+    video.meta!.duration = 5
+    video.meta!.modelKey = 'my-model'
+    const result = await crewDelivery('retry', scope, gateway, () => dir) as CrewState
+    expect(snapshot.nodes[0].meta).toMatchObject({ duration: 5, crewAuthoredDuration: 8, modelKey: 'my-model' })
+    expect(result.issues).toContainEqual(expect.objectContaining({ path: 'units.video-0.duration' }))
+    expect(gateway.confirmSpend).not.toHaveBeenCalled()
+  })
   it('keeps small photographic shots inside three full generation units', () => {
     const all = sources([7, 7, 10, 8, 8, 10, 10, 10], [[0, 1, 2], [3, 4, 5], [6, 7]])
     const built = composeCrewPrompts(all)

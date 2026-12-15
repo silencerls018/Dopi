@@ -2,10 +2,10 @@ import fs from "node:fs";
 import path from "node:path";
 import { getSettingsRoot } from "../settings/settingsRoot";
 import { writeJsonFileAtomic } from "../jsonFile";
-import { decryptApiKeyRecord, makeApiKeyRecordFromPlain, type ApiKeyRecord } from "../catalog/secrets";
+import { decryptApiKeyRecord, makeApiKeyRecordFromPlain, cacheApiKeyRecords, type ApiKeyRecord } from "../catalog/secrets";
 import { resolveCatalogTextApi, resolveGeneralApiRuntimeWithCatalog, textApiSelection } from "../catalog/generalApiRuntime";
 import { endpoint } from "../vendorEndpoint";
-import type { CatalogState } from "../catalog/types";
+import { CURRENT_CATALOG_VERSION, type CatalogState } from "../catalog/types";
 import type { MusicSettings, MusicSettingsUpdate, MusicSettingsView } from "./musicContract";
 import { musicExecutionSelection } from './musicExecutionSelection';
 
@@ -22,10 +22,15 @@ const keyValue = (record?: ApiKeyRecord) => record?.enabled === false ? "" : dec
 // Read-only: the companion must never migrate or write the shared catalog.
 export function readMusicCatalog(): CatalogState {
   try {
-    return JSON.parse(fs.readFileSync(path.join(getSettingsRoot(), "model-catalog.json"), "utf8"));
-  } catch {
-    return { vendors: [], models: [], apiKeysByVendor: {} } as unknown as CatalogState;
-  }
+    const data: CatalogState | null = JSON.parse(fs.readFileSync(path.join(getSettingsRoot(), "model-catalog.json"), "utf8"));
+    // Startup resolves old analysisModelKey references before the main catalog is ready.
+    if (Array.isArray(data?.models) && data.models.every(m => typeof m?.modelKey === "string") &&
+        Array.isArray(data.vendors) && data.vendors.every(v => typeof v?.key === "string")) {
+      const keys = data.apiKeysByVendor;
+      return { ...data, apiKeysByVendor: keys && typeof keys === "object" && !Array.isArray(keys) ? keys : {} };
+    }
+  } catch { /* Missing or unreadable. The next read can recover without touching either file. */ }
+  return { version: CURRENT_CATALOG_VERSION, vendors: [], models: [], mappings: [], apiKeysByVendor: {} };
 }
 function publicSettings(value: Partial<MusicSettings>): MusicSettings {
   return {
@@ -83,13 +88,33 @@ function validateBaseUrl(base: string): void {
   if (!["https:", "http:"].includes(url.protocol) || url.username || url.password || url.search || url.hash)
     throw new Error("剧本分析 API 地址须使用 HTTP 或 HTTPS，且不能包含账号、密钥、查询参数或片段。");
 }
-export function saveMusicSettings(raw: MusicSettingsUpdate): MusicSettingsView {
+function loadMusicKeys(stored: StoredSettings): Promise<void> {
+  return cacheApiKeyRecords("music", [stored.analysisKeyRecord, stored.elevenLabsKeyRecord, stored.freesoundKeyRecord]);
+}
+
+export function initializeMusicKeys(): Promise<void> {
+  return loadMusicKeys(readStored().stored);
+}
+
+// A second save that omits a key must see the result of the first OS encryption.
+let pendingSave = Promise.resolve();
+export function saveMusicSettings(raw: MusicSettingsUpdate, afterWrite?: (previous?: ApiKeyRecord) => Promise<void>): Promise<MusicSettingsView> {
+  const result = pendingSave.then(async () => {
+    const previous = await writeMusicSettings(raw);
+    await afterWrite?.(previous);
+    return musicSettingsView();
+  });
+  pendingSave = result.then(() => undefined, () => undefined);
+  return result;
+}
+
+async function writeMusicSettings(raw: MusicSettingsUpdate): Promise<ApiKeyRecord | undefined> {
   const previous = readStored().stored;
   const settings = publicSettings(raw || {});
   if (settings.analysisBaseUrl) validateBaseUrl(settings.analysisBaseUrl);
   if (typeof raw?.musicModel !== 'string' || !/^music_[\w.-]+$/.test(raw.musicModel))
     throw new Error("请选择 ElevenLabs 提供的音乐生成版本。");
-  const saveKey = (value: unknown, previousKey: ApiKeyRecord | undefined, service: string) => {
+  const saveKey = async (value: unknown, previousKey: ApiKeyRecord | undefined, service: string) => {
     if (value === undefined && (!previousKey || previousKey.enc === "safeStorage" || !keyValue(previousKey))) return previousKey;
     if (value === undefined) value = keyValue(previousKey);
     if (typeof value !== "string" || value.length > 4096) throw new Error(`${service} API Key 格式不正确。`);
@@ -98,14 +123,15 @@ export function saveMusicSettings(raw: MusicSettingsUpdate): MusicSettingsView {
     const now = new Date().toISOString();
     return makeApiKeyRecordFromPlain(plain, service, true, previousKey?.createdAt || now, now);
   };
-  const stored: StoredSettings = {
-    ...settings, version: 2,
-    analysisKeyRecord: saveKey(raw.analysisApiKey, previous.analysisKeyRecord, "music-analysis"),
-    elevenLabsKeyRecord: saveKey(raw.elevenLabsApiKey, previous.elevenLabsKeyRecord, "elevenlabs-music"),
-    freesoundKeyRecord: saveKey(raw.freesoundApiKey, previous.freesoundKeyRecord, "freesound"),
-  };
+  const [analysisKeyRecord, elevenLabsKeyRecord, freesoundKeyRecord] = await Promise.all([
+    saveKey(raw.analysisApiKey, previous.analysisKeyRecord, "music-analysis"),
+    saveKey(raw.elevenLabsApiKey, previous.elevenLabsKeyRecord, "elevenlabs-music"),
+    saveKey(raw.freesoundApiKey, previous.freesoundKeyRecord, "freesound"),
+  ]);
+  const stored: StoredSettings = { ...settings, version: 2, analysisKeyRecord, elevenLabsKeyRecord, freesoundKeyRecord };
   writeJsonFileAtomic(settingsFile(), stored);
-  return musicSettingsView();
+  await loadMusicKeys(stored);
+  return previous.elevenLabsKeyRecord;
 }
 export function musicSettingsView(): MusicSettingsView {
   const { stored, legacyExternalCredentials } = readStored();

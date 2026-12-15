@@ -70,6 +70,7 @@ export function ImportSummary({
       {!!todos.length && (
         <details>
           <summary>待确认事项（{todos.length}）</summary>
+          <p>这些核对备注会随工作稿保留。</p>
           <ul>
             {todos.map((s, i) => (
               <li key={i}>{s}</li>

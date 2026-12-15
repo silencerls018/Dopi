@@ -5,11 +5,17 @@ import { unzipSync } from "fflate";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { detail, requireAnalysis, runProjectDramaAnalysis } from "./projectAnalysis";
 import { assertAnalysisImport, prepareAnalysisImport, saveAnalysisPrompts } from "./analysisReview";
+import { digest, saveAnalysisTask } from "./analysisStore";
 import { importDramaMasterTable } from "../shared/drama/model";
 import { writeDramaDocument } from "./libraryStore";
 import { splitBreakdownUnits } from "../shared/drama/originalBreakdownUnits";
-import { setWritingDirectory } from "./writingDirectory";
+import { priorDirectory } from "../shared/drama/originalBreakdownMerge";
+import { listDirectoryWritingSkills, setWritingDirectory } from "./writingDirectory";
+import { setProjectPromptSkill } from "./writingSettings";
 import * as projects from "../projects/repository";
+import { withCanvasDirectory } from "../ai/nativeCanvas/canvasDirectory";
+import { createWorkBuddyMcpRelay } from "../ai/nativeCanvas/workbuddyMcpRelay";
+import { dramaAnalysisTool } from "../shared/dramaAnalysisTool";
 
 const zip = unzipSync(fs.readFileSync("resources/drama-master-table/drama-master-table.zip"));
 const fixture = (ext: string) => Buffer.from(zip["drama-master-table/assets/example/末班车." + ext]).toString("utf8");
@@ -46,6 +52,131 @@ beforeEach(() => {
 afterEach(() => { vi.unstubAllEnvs(); fs.rmSync(root, { recursive: true, force: true }) });
 const run = (args: Record<string, unknown>) => runProjectDramaAnalysis(root, projectId, args);
 const manifestPath = () => path.join(root, ".oxlyc/project.json");
+it("serves the schema's complete example on new and resumed tasks with the matching contract", async () => {
+  const path = "assets/example/末班车.json";
+  const { taskId, materialPaths } = await run({ action: "start" });
+  const read = () => run({ action: "material", taskId, path });
+  expect(materialPaths).toContain(path);
+  expect((await run({ action: "next", taskId })).materialPaths).toContain(path);
+  expect(await read()).toMatchObject({ path, text: fixture("json"), complete: true });
+
+  const saved = requireAnalysis(root, projectId, taskId);
+  expect(saved.materials.find(m => m.path === path)?.text).toBe(fixture("json"));
+  saved.materials = saved.materials.filter(m => m.path !== path);
+  saveAnalysisTask(root, saved);
+  expect((await run({ action: "next", taskId })).materialPaths).toContain(path);
+  expect(await read()).toMatchObject({ path, text: fixture("json"), complete: true });
+  await expect(run({ action: "material", taskId, path: "assets/example/legacy-synthetic.json" })).rejects.toThrow("没有这份材料");
+  await expect(run({ action: "material", taskId, path: "assets/example/../../SKILL.md" })).rejects.toThrow("没有这份材料");
+
+  saved.materials.find(m => m.path === "references/02-data-schema.md")!.text += "\n另一字段契约";
+  saveAnalysisTask(root, saved);
+  expect((await run({ action: "next", taskId })).materialPaths).not.toContain(path);
+  await expect(read()).rejects.toThrow("没有这份材料");
+});
+
+it("keeps bare canvas breakdowns in analysis mode and asks which writer to use when there are several", async () => {
+  const canvasStart = (args = {}) => runProjectDramaAnalysis(root, projectId, { action: "start", ...args }, true);
+  expect(await canvasStart()).toMatchObject({ mode: "analysis" });
+  expect(await run({ action: "start" })).toMatchObject({ mode: "full" });
+  const dir = path.join(root, "skills", "cinematic-director");
+  fs.mkdirSync(dir);
+  fs.writeFileSync(path.join(dir, "SKILL.md"), "# 电影摄影\n按剧本写词");
+  const secondFile = path.join(root, "skills", "水墨.md");
+  fs.writeFileSync(secondFile, "# 水墨\n留白写意");
+  const writers = listDirectoryWritingSkills();
+  const ink = writers.find(w => w.fileName === "水墨.md")!;
+  const tasksBefore = await run({ action: "status" });
+  const required = { status: "writing_skill_required", choices: [...writers.map(w => ({ id: w.id, name: w.name })), { id: "" }] };
+  expect(await canvasStart()).toMatchObject(required);
+  expect(await canvasStart({ mode: "full" })).toMatchObject(required);
+  expect(await run({ action: "start" })).toMatchObject(required);
+  expect(await run({ action: "status" })).toEqual(tasksBefore);
+  const deferred = await canvasStart({ mode: "analysis" });
+  expect(deferred.materialPaths).not.toContain("writing/SKILL.md");
+  expect(detail(requireAnalysis(root, projectId, deferred.taskId)).writing).toBeUndefined();
+  const selected = await canvasStart({ promptSkill: ink.id });
+  expect(selected).toMatchObject({ mode: "full", promptSource: "水墨" });
+  expect(requireAnalysis(root, projectId, selected.taskId).profile).toMatchObject({ promptSkillId: ink.id });
+  const handWritten = await canvasStart({ rules: "使用本次手绘写法", promptSkill: ink.id });
+  expect(handWritten).toMatchObject({ mode: "full", promptSource: "本次写词规则" });
+  const manualTask = requireAnalysis(root, projectId, handWritten.taskId);
+  expect(manualTask.profile).not.toHaveProperty("promptSkillId");
+  expect(manualTask.promptSkillId).toBeUndefined();
+  const builtin = await canvasStart({ promptSkill: "" });
+  expect(requireAnalysis(root, projectId, builtin.taskId).profile).toMatchObject({ mode: "builtin", promptSkillId: "" });
+  setProjectPromptSkill(root, projectId, ink.id);
+  expect(await canvasStart()).toMatchObject({ ...required, projectDefault: ink.id });
+  expect(await canvasStart({ mode: "full" })).toMatchObject({ mode: "full", promptSource: "水墨" });
+  fs.unlinkSync(secondFile);
+  expect(await canvasStart({ mode: "full" })).toMatchObject({ status: "writing_skill_required", projectDefault: null });
+  const stale = await canvasStart({ mode: "analysis" });
+  expect(detail(requireAnalysis(root, projectId, stale.taskId)).writing).toBeUndefined();
+});
+
+it('keeps a one-line imported scene out of the display heading and selected scope while preserving its exact source', async () => {
+  const heading = 'SC01 ' + '暮色中的长镜头。'.repeat(1400) + '最后一句。';
+  writeScript(heading);
+  const work = await run({ action: 'start', scenes: ['01'] });
+  const { headingsMaterial, textMaterial } = work.nextUnit as { headingsMaterial: { path: string }; textMaterial: { path: string } };
+  expect(JSON.stringify(work)).not.toContain('最后一句。');
+  const read = (path: string) => run({ action: 'material', taskId: work.taskId, path });
+  expect((await read(textMaterial.path)).text).toBe(heading);
+  expect(JSON.parse(String((await read(headingsMaterial.path)).text)).heading).toBe(heading);
+  expect((await read((work.scopeMaterial as { path: string }).path)).text).toBe(heading);
+});
+
+it("pages a long scene and all three saved project lookups without splitting the unit or leaking another unit's material", async () => {
+  const opening = 'SC01 车站夜\n';
+  const script = opening + '雨'.repeat(15999 - opening.length) + '🌧尾句。'.repeat(5000) + '\n' + 'SC02 清晨\n列车进站。';
+  writeScript(script);
+  const { taskId } = await run({ action: 'start', mode: 'analysis' });
+  const saved = requireAnalysis(root, projectId, taskId);
+  expect(saved.total).toBe(2);
+  // Existing v1 tasks already have these snapshots. Recovery must work without
+  // copying the material into the saved task or requiring new checkpoint fields.
+  saved.raw = { ...sample, canon: { note: '此前接受的角色与场次。'.repeat(2500) } };
+  saved.projectDirectory = priorDirectory({ ...sample, canon: { note: '已有的项目参考。'.repeat(2800) } });
+  saved.confirmedAssets = [{ name: '钟面', reference: '钟面.png', prompt: '用户亲自确认的提示词。'.repeat(2500) }];
+  saveAnalysisTask(root, saved);
+
+  const result = await run({ action: 'next', taskId });
+  const restarted = await run({ action: 'start', mode: 'analysis' });
+  expect(restarted.nextUnit).toEqual(result.nextUnit);
+  const skill = saved.materials.find(item => item.path === 'SKILL.md')!;
+  expect(restarted.skill).toMatchObject({ instructionsMaterial: { path: skill.path, characters: skill.text.length } });
+  expect(await run({ action: 'material', taskId, path: skill.path })).toMatchObject({ text: skill.text, complete: true });
+  expect(result).toMatchObject({ taskId, total: 2, completed: 0, nextUnit: { unitId: saved.units[0].id } });
+  const advertised = JSON.stringify(result);
+  expect(advertised).not.toMatch(/🌧|用户亲自确认|已有的项目参考|此前接受的角色与场次/u);
+  const materials = [
+    [(result.nextUnit as {textMaterial:{path:string}}).textMaterial, saved.units[0].text],
+    [result.confirmedAssetsMaterial, JSON.stringify(saved.confirmedAssets)],
+    [result.priorDirectoryMaterial, JSON.stringify(priorDirectory(saved.raw))],
+    [result.existingProjectDirectoryMaterial, JSON.stringify(saved.projectDirectory)],
+  ] as Array<[{ path: string; characters: number }, string]>;
+  for (const [resource, expected] of materials) {
+    expect(result.materialPaths).toContain(resource.path);
+    expect(resource.characters).toBe(expected.length);
+    let offset = 0, complete = false, joined = '';
+    while (!complete) {
+      const page = await run({ action: 'material', taskId, path: resource.path, offset });
+      const chunk = page.text as string;
+      expect(chunk.length).toBeLessThanOrEqual(16000);
+      expect(chunk).not.toMatch(/[\uD800-\uDBFF]$/u);
+      joined += chunk;
+      expect(page.nextOffset).toBe(joined.length);
+      offset = Number(page.nextOffset); complete = page.complete === true;
+    }
+    expect(joined).toBe(expected);
+  }
+  const path = materials[0][0].path;
+  await expect(runProjectDramaAnalysis(root, 'different-project', { action: 'material', taskId, path })).rejects.toThrow();
+  await expect(run({ action: 'material', taskId, path, offset: -1 })).rejects.toThrow('读取位置');
+  saved.completed = 1; saveAnalysisTask(root, saved);
+  await expect(run({ action: 'material', taskId, path })).rejects.toThrow();
+  expect(await run({ action: 'next', taskId })).toMatchObject({ nextUnit: { unitId: saved.units[1].id, text: saved.units[1].text } });
+});
 it("reads the live default writing folder for new analyses and retains an existing task's writing snapshot", async () => {
   const local = path.join(root, "skills", "cinematic-director");
   fs.mkdirSync(local);
@@ -92,10 +223,10 @@ const textNode = (id: string, title: string, script: string) => ({
     content: script.split("\n").map((text) => ({ type: "paragraph", content: [{ type: "text", text }] })),
   },
 });
-function firstScene() {
-  const sc = sample.scene_index[0].sc;
+function sceneDraft(index = 0) {
+  const sc = sample.scene_index[index].sc;
   const raw = structuredClone(sample);
-  raw.scene_index = raw.scene_index.slice(0, 1);
+  raw.scene_index = raw.scene_index.slice(index, index + 1);
   raw.rows = raw.rows.filter((row: { sc: string }) => row.sc === sc);
   raw.source_check = { [sc]: raw.source_check[sc] };
   for (const [category, entries] of Object.entries(raw.assets)) {
@@ -117,6 +248,178 @@ function firstScene() {
   raw.look_edits = {};
   return raw;
 }
+const firstScene = () => sceneDraft();
+
+it("resumes the same leased upload through chat ID changes, keeps revisions distinct and verifies import against the attached text", async () => {
+  writeScript("");
+  const attachment = { attachmentId: "turn-1", attachmentUrl: "oxlyc-local://asset/" + projectId + "/assets/imported/01.docx",
+    title: "01.docx", script: units[0].text, assertActive: vi.fn() };
+  const start = (source = attachment, args: Record<string, unknown> = {}) => runProjectDramaAnalysis(root, projectId, {
+    action: "start", mode: "full", attachmentId: source.attachmentId, ...args,
+  }, true, source);
+  await expect(run({ action: "start", attachmentId: attachment.attachmentId })).rejects.toThrow("对话可读取");
+  await expect(start(attachment, { attachmentId: "wrong" })).rejects.toThrow("对话可读取");
+  await expect(start(attachment, { sourceNodeId: "script" })).rejects.toThrow("一个剧本来源");
+  const expired = vi.fn().mockImplementationOnce(() => {}).mockImplementation(() => { throw new Error("已停止"); });
+  await expect(start({ ...attachment, assertActive: expired })).rejects.toThrow("已停止");
+  expect((await run({ action: "status" })).tasks).toEqual([]);
+  const task = await start();
+  expect(task).toMatchObject({ scriptTitle: "01.docx", scope: "01.docx", nextUnit: { text: units[0].text } });
+  expect((await start({ ...attachment, attachmentId: "remembered-document" })).taskId).toBe(task.taskId);
+  expect((await start({ ...attachment, script: units[1].text })).taskId).not.toBe(task.taskId);
+  const saved = requireAnalysis(root, projectId, task.taskId);
+  expect(saved.sourceRef).toEqual({ attachmentUrl: attachment.attachmentUrl, textSha256: expect.stringMatching(/^[a-f0-9]{64}$/) });
+  const submitted = await run({ action: "submit", taskId: task.taskId, unitId: saved.units[0].id, payload: firstScene() });
+  writeScript("SC01 新剧本\n内容已经修改。");
+  writeDramaDocument(root, projectId, 0, { version: 1, library: importDramaMasterTable(sample),
+    skillSource: { skillId: saved.skillId, raw: sample, script: fixture("txt").trim(), sourceChecked: true }, layout: {}, generation: {} });
+  const prepared = await prepareAnalysisImport(root, projectId, saved.taskId);
+  expect(importDramaMasterTable(prepared.source.raw).scenes.map(scene => scene.id)).toEqual(sample.scene_index.map((s: { sc: string }) => s.sc));
+  expect(() => assertAnalysisImport(root, projectId, { taskId: saved.taskId, revision: Number(submitted.revision) })).not.toThrow();
+});
+
+it("retains the original episode and scene order when only part of an attachment is analyzed", async () => {
+  const attachment = { attachmentId: "document-from-chat", attachmentUrl: "oxlyc-local://asset/" + projectId + "/assets/imported/episode.docx",
+    title: "episode.docx", script: fixture("txt").trim(), assertActive() {} };
+  const task = await runProjectDramaAnalysis(root, projectId,
+    { action: "start", attachmentId: attachment.attachmentId, mode: "full", scenes: ["01"] }, true, attachment);
+  const saved = requireAnalysis(root, projectId, task.taskId);
+  expect(saved.sourceRef).toMatchObject({ fullScript: attachment.script });
+  await run({ action: "submit", taskId: saved.taskId, unitId: saved.units[0].id, payload: firstScene() });
+  writeScript("");
+  expect((await prepareAnalysisImport(root, projectId, saved.taskId)).source.script).toBe(saved.units[0].text);
+});
+
+it('repairs an accepted scene after final validation without rebuilding the task or resubmitting its last unit', async () => {
+  const { taskId } = await run({ action: 'start', scenes: ['01', '03'] });
+  const [first, last] = requireAnalysis(root, projectId, taskId).units;
+  const good = firstScene(), bad = structuredClone(good);
+  bad.scene_index[0].source_heading = 'SC01 不存在的标题';
+  const submit = (unitId: string, payload: unknown) => run({ action: 'submit', unitId, payload, taskId });
+  await submit(first.id, bad);
+  const end = sceneDraft(2);
+  await expect(submit(last.id, end)).rejects.toThrow('status.recovery');
+  const failed = requireAnalysis(root, projectId, taskId);
+  expect(failed).toMatchObject({ completed: 1, status: 'collecting', error: expect.stringContaining('原文标题找不到') });
+  await expect(submit(last.id, end)).rejects.toThrow('status.recovery');
+  const status = await run({ action: 'status', taskId });
+  expect(status.revision).toBe(failed.revision);
+  const recovery = status.recovery as { units: { unitId: string; draftPath: string; sourcePath: string }[] };
+  const clue = recovery.units.find(u => u.unitId === first.id)!;
+  expect(clue).toMatchObject({ matchesScene: '01' });
+  const next = await run({ action: 'next', taskId });
+  expect(next.recovery).toEqual(recovery);
+  expect(next.guide).toEqual(expect.stringContaining(first.id));
+  expect(next).not.toHaveProperty('nextUnit');
+  expect((await run({ action: 'start', scenes: ['01', '03'] })).nextUnit).toBeUndefined();
+  expect(JSON.parse(String((await run({ action: 'material', taskId, path: clue.draftPath })).text))).toEqual(bad);
+  expect((await run({ action: 'material', taskId, path: clue.sourcePath })).text).toBe(first.text);
+  await expect(submit(first.id, { repairRevision: failed.revision - 1, draft: good })).rejects.toThrow('版本已变化');
+  await expect(submit(first.id, { repairRevision: failed.revision, draft: { ...good, source_check: [] } })).rejects.toThrow('source_check 应为对象');
+  const retry = await run({ action: 'next', taskId });
+  expect(retry).toMatchObject({
+    status: 'collecting', completed: 1, guide: expect.stringContaining('draft.json'),
+    recovery: { reason: expect.stringContaining('原文标题找不到'), lastAttemptError: expect.stringContaining('source_check 应为对象'),
+      units: [{ unitId: first.id, matchesScene: '01' }, { unitId: last.id }] },
+  });
+  expect(retry).not.toHaveProperty('nextUnit');
+  expect(retry.revision).toBeGreaterThan(failed.revision);
+  const lastDraft = await run({ action: 'material', taskId, path: 'repair/' + last.id + '/draft.json' });
+  expect(JSON.parse(String(lastDraft.text))).toEqual(end);
+  const final = await submit(first.id, { repairRevision: retry.revision, draft: good });
+  expect(final).toMatchObject({ status: 'ready', completed: 2, total: 2, taskId });
+  expect((await submit(last.id, end)).revision).toBe(final.revision);
+  const saved = requireAnalysis(root, projectId, taskId);
+  expect(saved.failedFinal).toBeUndefined();
+  expect(saved.submissions).toBeUndefined();
+  expect(saved.raw?.scene_index).toEqual([...good.scene_index, ...end.scene_index]);
+});
+
+it("recovers four accepted units and a saved fifth through the WorkBuddy MCP directory using only the corrected evidence field", async () => {
+  // Extend the public example with a fifth scene and omit one evidenced character
+  // from the first scene's source check, as in the interrupted workflow.
+  writeScript(fixture("txt").trim() + "\n\n" + units[2].text.replaceAll("SC03", "SC05"));
+  const drafts = [0, 1, 2, 3].map(sceneDraft);
+  drafts.push(JSON.parse(JSON.stringify(sceneDraft(2)).replaceAll("03", "05")));
+  const correct = drafts[0];
+  const missingCharacter = structuredClone(correct);
+  delete missingCharacter.source_check["01"][2].cast;
+  const { taskId } = await run({ action: "start", mode: "full", rules: "沿用示例中的角色定妆。" });
+  const unitIds = requireAnalysis(root, projectId, taskId).units.map(unit => unit.id);
+  expect(unitIds).toHaveLength(5);
+  for (let i = 0; i < 4; i++) {
+    await run({ action: "submit", taskId, unitId: unitIds[i], payload: i === 0 ? missingCharacter : drafts[i] });
+  }
+  await expect(run({ action: "submit", taskId, unitId: unitIds[4], payload: drafts[4] })).rejects.toThrow("工作稿多列");
+
+  const business = vi.fn(async (name: string, args: unknown) => {
+    expect(name).toBe(dramaAnalysisTool.name);
+    const result = await runProjectDramaAnalysis(root, projectId, dramaAnalysisTool.build(args as Record<string, unknown>), true);
+    return { content: [{ type: "text", text: JSON.stringify(result) }] };
+  });
+  const directory = withCanvasDirectory({ listTools: async () => [dramaAnalysisTool], callTool: business },
+    { argumentFormat: "object-or-json", continuationTaskId: String(taskId) });
+  const relay = await createWorkBuddyMcpRelay(directory, await directory.listTools(), new AbortController().signal);
+  let sequence = 0;
+  async function call(args: unknown, direct = false) {
+    const response = await fetch(relay.server.url, {
+      method: "POST", headers: { "Content-Type": "application/json", Authorization: relay.server.headers[0].value },
+      body: JSON.stringify({ jsonrpc: "2.0", id: ++sequence, method: "tools/call",
+        params: direct ? { name: dramaAnalysisTool.name, arguments: args }
+          : { name: "oxlyc_canvas_run", arguments: { name: dramaAnalysisTool.name, arguments: args } } }),
+    });
+    expect(response.ok).toBe(true);
+    const { result } = await response.json();
+    if (result.isError) throw new Error(result.content[0].text);
+    return JSON.parse(result.content[0].text);
+  }
+  const submit = (payload: unknown) => ({ action: "submit", taskId, unitId: unitIds[0], payload });
+  try {
+    const { recovery } = await call({ action: "status", taskId });
+    expect(recovery.units[0]).toMatchObject({ unitId: unitIds[0], matchesScene: "01" });
+    const read = (path: string) => call({ action: "material", taskId, path });
+    const base = await read(recovery.units[0].draftPath);
+    expect(base.complete).toBe(true);
+    expect(JSON.parse(base.text)).toEqual(missingCharacter);
+    expect((await read(recovery.units[0].sourcePath)).text).toBe(units[0].text);
+
+    const full = submit({ repairRevision: recovery.revision, draft: correct });
+    const reached = business.mock.calls.length;
+    await expect(call(JSON.stringify(full).slice(0, -1))).rejects.toThrow("本次未执行");
+    expect(business).toHaveBeenCalledTimes(reached);
+    expect(requireAnalysis(root, projectId, taskId).revision).toBe(recovery.revision);
+
+    const metadataOnly = submit({ repairRevision: recovery.revision, draft: { meta: { title: "校对示例" } } });
+    await expect(call(metadataOnly)).rejects.toThrow("scene_index");
+    await expect(call(submit({ repairRevision: recovery.revision, draft: { ...correct, roles: [], rows: [] } }))).rejects.toThrow("版本");
+    const retry = await call(JSON.stringify({ action: "status", taskId }));
+    expect(retry).toMatchObject({ status: "collecting", completed: 4, total: 5, recovery: { lastAttemptError: expect.stringContaining("scene_index") } });
+    const fields = { source_check: correct.source_check };
+    const revision = retry.revision;
+    for (const [invalid, reason] of [
+      [{ fields }, "repairRevision"],
+      [{ repairRevision: revision, fields: {} }, "顶层字段"],
+      [{ repairRevision: revision, fields: { unknownField: true } }, "顶层字段"],
+      [{ repairRevision: revision, fields: [] }, "应为对象"],
+      [{ repairRevision: revision, draft: correct, fields }, "其中之一"],
+      [{ repairRevision: recovery.revision, fields }, "版本"],
+    ] as const) {
+      await expect(call(submit(invalid))).rejects.toThrow(reason);
+    }
+    const pending = requireAnalysis(root, projectId, taskId);
+    expect(pending.submissions?.[unitIds[0]]).toEqual(missingCharacter);
+    expect(pending.failedFinal?.payload).toEqual(drafts[4]);
+    expect(pending.revision).toBe(revision);
+
+    const completed = await call({ action: "submit", unitId: unitIds[0], payload: { repairRevision: revision, fields } }, true);
+    expect(completed).toMatchObject({ status: "ready", completed: 5, total: 5, taskId });
+    const saved = requireAnalysis(root, projectId, taskId);
+    expect(saved.receipts).toEqual(Object.fromEntries(unitIds.map((id, i) => [id, digest(drafts[i])])));
+    expect(saved.promptSource).toBe(pending.promptSource);
+    expect(saved.failedFinal).toBeUndefined();
+    expect(saved.raw?.source_check).toMatchObject(correct.source_check);
+  } finally { relay.close(); }
+});
 
 it.each([
   ["single-portrait", "半身侧面自然光人像。", "林岚穿灰雨衣，半身侧面，站台的天光落在领口。"],
@@ -145,6 +448,7 @@ it.each([
 it("resumes a scoped task across sessions, rejects a wrong quote, accepts idempotent delivery, and strictly renders before import", async () => {
   const { taskId, nextUnit, modeInstruction } = await run({ action: "start", scenes: ["01"] });
   expect(modeInstruction).toContain("只写换上的衣物");
+  expect(modeInstruction).toContain("「中文：」和「English:」");
   expect((await run({ action: "start", scenes: [units[0].label] })).taskId).toBe(taskId);
   expect(await run({ action: "material", taskId, path: "SKILL.md" })).toHaveProperty(
     "text",
@@ -157,7 +461,7 @@ it("resumes a scoped task across sessions, rejects a wrong quote, accepts idempo
   await expect(run({ action: "submit", taskId, unitId, payload: wrong })).rejects.toThrow("原文中找不到");
   const submit = { action: "submit", taskId, unitId, payload: raw };
   const replies = await Promise.all([run(submit), run(submit)]);
-  expect(replies[0]).toMatchObject({ status: "ready", completed: 1 });
+  expect(replies[0]).toMatchObject({ status: "ready", completed: 1, deliveryStatus: expect.stringContaining("待入库") });
   expect(replies[0].revision).toBe(replies[1].revision);
   const prepared = await prepareAnalysisImport(root, projectId, String(taskId));
   expect(prepared.source).toMatchObject({ sourceChecked: true, html: expect.stringContaining("<html") });
@@ -169,7 +473,9 @@ it("resumes a scoped task across sessions, rejects a wrong quote, accepts idempo
     generation: {},
     appliedAnalysisTasks: [taskId],
   });
-  expect((await run({ action: "status", taskId })).status).toBe("published");
+  const published = { status: "published", deliveryStatus: expect.stringContaining("已入库") };
+  expect(await run({ action: "status", taskId })).toMatchObject(published);
+  expect(await run(submit)).toMatchObject(published);
   writeScript("SC01 新剧本\n内容已经修改。");
   await expect(prepareAnalysisImport(root, projectId, String(taskId))).rejects.toThrow("剧本已经修改");
   expect(() =>
@@ -304,8 +610,12 @@ it("keeps the relationship draft readable with empty prompts and publishes HTML 
   expect(a.modeInstruction).toContain("edit_kind=wardrobe");
   expect(a.modeInstruction).toContain("第三列写空串");
   const raw = firstScene();
+  await expect(run({ action: "submit", taskId: a.taskId, unitId: (a.nextUnit as { unitId: string }).unitId, payload: raw }))
+    .rejects.toThrow("本次只拆资产清单");
+  expect(requireAnalysis(root, projectId, a.taskId)).toMatchObject({ completed: 0, raw: null });
   for (const rows of Object.values(raw.assets) as string[][][]) for (const row of rows) row[2] = "";
-  await run({ action: "submit", taskId: a.taskId, unitId: (a.nextUnit as { unitId: string }).unitId, payload: raw });
+  expect(await run({ action: "submit", taskId: a.taskId, unitId: (a.nextUnit as { unitId: string }).unitId, payload: raw }))
+    .toMatchObject({ status: "analysis", deliveryStatus: expect.stringContaining("分析草稿待审核") });
   const d = detail(requireAnalysis(root, projectId, a.taskId));
   expect(d.status).toBe("analysis");
   if (!d.promptFile || !('relativePath' in d.promptFile)) throw new Error('缺少分析提示词文件');
@@ -335,4 +645,28 @@ it("keeps the relationship draft readable with empty prompts and publishes HTML 
   const finalText = fs.readFileSync(markdown, 'utf8');
   expect(finalText).not.toContain('待写词');
   expect(finalText).toContain('```text\n' + lastPrompt + '\n```');
+});
+
+it("accepts matching legacy scene prompt copies and still rejects unrelated scene edits", async () => {
+  const start = await run({ action: "start", mode: "analysis", scenes: ["01"] });
+  const raw = firstScene();
+  for (const rows of Object.values(raw.assets) as string[][][]) for (const row of rows) row[2] = "";
+  await run({ action: "submit", taskId: start.taskId, unitId: (start.nextUnit as { unitId: string }).unitId, payload: raw });
+  const old = requireAnalysis(root, projectId, start.taskId);
+  const row = (old.raw!.rows as { props: string[]; prop_items?: string[][] }[])[0];
+  const prop = row.props[0];
+  row.prop_items = [[prop, ""]];
+  saveAnalysisTask(root, old);
+  const update = structuredClone(old.raw!);
+  const prompt = "一张缺角的红色纸质车票。";
+  (update.assets as Record<string, string[][]>)["道具资产"].find(([name]) => name === prop)![2] = prompt;
+  const copy = (update.rows as { prop_items: string[][] }[])[0].prop_items[0];
+  copy[1] = "与已采纳的提示词不同";
+  const save = () => saveAnalysisPrompts(root, projectId, old.taskId, old.revision, update);
+  await expect(save()).rejects.toThrow("场次与摘句已改变");
+  copy[1] = prompt;
+  copy[0] = "另一个道具";
+  await expect(save()).rejects.toThrow("场次与摘句已改变");
+  copy[0] = prop;
+  expect((await save()).raw?.rows).toEqual(update.rows);
 });

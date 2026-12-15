@@ -5,9 +5,13 @@ import { getSettingsRoot } from "./settingsRoot";
 
 export type CollaborationSettings = {
   a2aEnabled: boolean;
-  /** 保存始终开启；本开关只控制角色能否主动检索已保存的历史会话。 */
+  /** Legacy role permission only. It never governs chat storage or manual browsing. */
   sessionSearchEnabled: boolean;
 };
+
+export type CollaborationSettingsPatch =
+  | { a2aEnabled: boolean; sessionSearchEnabled?: never }
+  | { sessionSearchEnabled: false; a2aEnabled?: never };
 
 export const DEFAULT_COLLABORATION_SETTINGS: CollaborationSettings = {
   a2aEnabled: false,
@@ -38,4 +42,47 @@ export function writeCollaborationSettings(value: unknown): CollaborationSetting
   const next = normalizeCollaborationSettings(value);
   writeJsonFileAtomic(collaborationSettingsPath(), next);
   return next;
+}
+
+// Background role provisioning can use safe defaults, but the editor must not
+// mistake a failed read for a fresh install and overwrite the user's choices.
+function readEditableRecord(): Record<string, unknown> {
+  let value: unknown;
+  try {
+    value = readJsonFile(collaborationSettingsPath());
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return {};
+    throw error;
+  }
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    throw new Error("Invalid collaboration settings");
+  }
+  const record = value as Record<string, unknown>;
+  for (const key of Object.keys(DEFAULT_COLLABORATION_SETTINGS)) {
+    if (Object.hasOwn(record, key) && typeof record[key] !== "boolean") {
+      throw new Error("Invalid collaboration setting: " + key);
+    }
+  }
+  return record;
+}
+
+export function readEditableCollaborationSettings(): CollaborationSettings {
+  return normalizeCollaborationSettings(readEditableRecord());
+}
+
+/** Only the changed field crosses IPC. Older search permissions may be revoked, never granted. */
+export function patchCollaborationSettings(payload: unknown): { settings: CollaborationSettings; changed: boolean } {
+  if (!payload || typeof payload !== "object" || Array.isArray(payload) || Object.keys(payload).length !== 1) {
+    throw new TypeError("Expected one collaboration setting");
+  }
+  const [key, value] = Object.entries(payload)[0];
+  if (!(key === "a2aEnabled" && typeof value === "boolean") && !(key === "sessionSearchEnabled" && value === false)) {
+    throw new TypeError("Invalid collaboration settings update");
+  }
+  const record = readEditableRecord();
+  const settings = normalizeCollaborationSettings(record);
+  if (settings[key] === value) return { settings, changed: false };
+  const next = { ...record, [key]: value };
+  writeJsonFileAtomic(collaborationSettingsPath(), next);
+  return { settings: normalizeCollaborationSettings(next), changed: true };
 }

@@ -1,4 +1,4 @@
-import type { CanvasChatReference } from '../../../../electron/shared/canvasChat'
+import type { CanvasChatActivity, CanvasChatReference } from '../../../../electron/shared/canvasChat'
 import type { GenerationCanvasNode, NodeGroup } from '../model/generationCanvasTypes'
 import { getGroupDescendantNodeIds } from '../model/groupHierarchy'
 
@@ -8,10 +8,20 @@ export type CanvasChatScope = { projectId: string; canvasId: string }
 export const canvasReferenceKey = (reference: CanvasChatReference): string => JSON.stringify([reference.projectId, reference.canvasId, reference.kind, reference.id])
 export const canvasReferenceHref = (reference: CanvasChatReference): string => `#canvas-reference/${encodeURIComponent(canvasReferenceKey(reference))}`
 
+/** At ingestion, only a host-confirmed operation may report a node outside the turn's original canvas. */
+export function isCrossCanvasNodeReceipt(activity: CanvasChatActivity, reference: CanvasChatReference): boolean {
+  return !activity.kind && activity.status === 'done' && reference.kind === 'node'
+    && (activity.toolName === 'oxlyc_set_node_prompt' || (activity.toolName === 'oxlyc_generate'
+      && (activity.targetCanvasId ? activity.targetCanvasId === reference.canvasId : !!activity.blockingForVideoNodeId)))
+}
+
+type CanvasEntry = { id: string; name: string; snapshot: { nodes: readonly GenerationCanvasNode[]; groups?: readonly NodeGroup[] } }
+
 export type ResolvedCanvasChatReference = {
   reference: CanvasChatReference
   label: string
-  unavailable?: '其他项目' | '其他画布' | '素材已移除' | '分组已移除' | '分组为空'
+  destinationCanvasName?: string
+  unavailable?: '其他项目' | '其他画布' | '原画布已移除' | '素材已移除' | '分组已移除' | '分组为空'
   node?: GenerationCanvasNode
   group?: NodeGroup
   nodeIds: string[]
@@ -49,22 +59,53 @@ export function uniqueCanvasReferences(references: readonly CanvasChatReference[
 
 /** Keep chat snapshots stable through canvas drags/progress on unrelated nodes.
  * Position and selection are deliberately absent: clicking reads fresh state in the focus handler. */
-export function createCanvasChatReferenceSelector(references: readonly CanvasChatReference[], scope: CanvasChatScope) {
+export function createCanvasChatReferenceSelector(references: readonly CanvasChatReference[], scope: CanvasChatScope,
+  canvases?: readonly CanvasEntry[]) {
   let previous: ResolvedCanvasChatReference[] = []
+  let previousNodes: readonly GenerationCanvasNode[] | undefined
+  let previousGroups: readonly NodeGroup[] | undefined
   return (state: { nodes: readonly GenerationCanvasNode[]; groups: readonly NodeGroup[] }): ResolvedCanvasChatReference[] => {
-    if (!references.length) return previous
-    const next = references.map(reference => resolveCanvasChatReference(reference, scope, state.nodes, state.groups))
+    // Scope and remote snapshots are fixed per selector. Chat updates preserve both graph arrays.
+    if (!references.length || (state.nodes === previousNodes && state.groups === previousGroups)) return previous
+    const next = references.map(reference => {
+      if (canvases && reference.projectId === scope.projectId && reference.canvasId !== scope.canvasId) {
+        const canvas = canvases.find(entry => entry.id === reference.canvasId)
+        if (!canvas) return { ...resolveCanvasChatReference(reference, scope, [], []), unavailable: '原画布已移除' as const }
+        return { ...resolveCanvasChatReference(reference, { ...scope, canvasId: canvas.id }, canvas.snapshot.nodes, canvas.snapshot.groups || []),
+          destinationCanvasName: canvas.name || canvas.id }
+      }
+      return resolveCanvasChatReference(reference, scope, state.nodes, state.groups)
+    })
     const same = next.length === previous.length && next.every((target, index) => {
       const old = previous[index]
       return target.label === old.label && target.unavailable === old.unavailable && target.categoryId === old.categoryId
+        && target.destinationCanvasName === old.destinationCanvasName
         && target.node?.kind === old.node?.kind && target.node?.result === old.node?.result
         && target.node?.prompt === old.node?.prompt && target.node?.meta?.fileName === old.node?.meta?.fileName
         && target.node?.status === old.node?.status && Boolean(target.group) === Boolean(old.group)
         && target.nodeIds.length === old.nodeIds.length && target.nodeIds.every((id, i) => id === old.nodeIds[i])
     })
     if (!same) previous = next
+    previousNodes = state.nodes
+    previousGroups = state.groups
     return previous
   }
+}
+
+/** Check the destination again on click. Receiving/rendering a receipt never changes the active canvas. */
+export function activateCanvasChatReference(target: ResolvedCanvasChatReference,
+  project: { projectId: string; activeCanvasId: string; canvases: readonly CanvasEntry[] },
+  switchCanvas: (id: string) => boolean, focus: (reference: CanvasChatReference, switched: boolean) => void): void {
+  const { reference } = target
+  if (target.unavailable || reference.projectId !== project.projectId) return
+  const switched = project.activeCanvasId !== reference.canvasId
+  if (switched) {
+    if (!target.destinationCanvasName) return
+    const canvas = project.canvases.find(entry => entry.id === reference.canvasId)
+    if (!canvas || resolveCanvasChatReference(reference, { projectId: project.projectId, canvasId: canvas.id },
+      canvas.snapshot.nodes, canvas.snapshot.groups || []).unavailable || !switchCanvas(canvas.id)) return
+  }
+  focus(reference, switched)
 }
 
 /** Only names belonging to recorded receipts can become links; ambiguous names stay text. */

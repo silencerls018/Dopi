@@ -2,6 +2,7 @@ import { encodeMention } from '../../assets/promptMentions'
 import { ASSET_REFERENCE_TAG_SOURCE } from '../../../shared/assetReferenceName'
 import type { GenerationCanvasEdge, GenerationCanvasNode } from './generationCanvasTypes'
 import { resultUrl } from '../runner/referenceUrl'
+import { CREW_COMPACT_PARTS, CREW_FRAME_GLOBAL_HEADINGS, CREW_WORLD_START } from '../../../../electron/shared/crewPromptPresentation'
 
 type DirectorReferenceBinding = { tag: string; assetId: string; url?: string }
 
@@ -46,14 +47,19 @@ export function materializeDirectorReferenceMentions(
   if (target.kind === 'video' && Array.isArray(target.meta?.crewReferenceRequests)) {
     // Program deliveries use stable asset IDs, never mutable display titles.
     let prompt = target.prompt || ''
-    if (target.locked || target.result || (target.status && target.status !== 'idle') || target.history?.length || target.runs?.length
+    if (target.meta.crewSuperseded || target.locked || target.result || (target.status && target.status !== 'idle') || target.history?.length || target.runs?.length
       || (typeof target.meta.crewSourcePrompt === 'string' && target.meta.crewSourcePrompt !== prompt)) return { prompt, bindings: bindingsOf(target) }
-    const v2 = prompt.includes('2. 场景与角色设定 / Set & Character Setup (Active References)\n\n')
-    const heading = v2 ? '2. 场景与角色设定 / Set & Character Setup (Active References)\n\n' : '当前有效参考素材 / ACTIVE REFERENCES\n\n'
+    const namedHeading = '2. ' + CREW_FRAME_GLOBAL_HEADINGS[1] + '\n\n'
+    const compact = prompt.startsWith(CREW_COMPACT_PARTS[0] + '\n')
+    const v2 = compact || prompt.includes(namedHeading)
+    const heading = compact ? CREW_COMPACT_PARTS[1] + '\n' : v2 ? namedHeading : '当前有效参考素材 / ACTIVE REFERENCES\n\n'
     const begin = prompt.indexOf(heading)
-    const end = prompt.indexOf(v2 ? '\n\n3. 现场气氛与环境活动' : '\n\n环境氛围与空间层次 / Atmosphere & Spatial Layers', begin)
-    if (begin < 0 || end < 0) return { prompt, bindings: bindingsOf(target) }
+    if (begin < 0) return { prompt, bindings: bindingsOf(target) }
     const at = begin + heading.length
+    const boundaries = compact ? ['\n- 声音规则：'] : v2 ? ['\n\n3. ' + CREW_WORLD_START, '\n\n3. 现场气氛与环境活动'] : ['\n\n环境氛围与空间层次 / Atmosphere & Spatial Layers']
+    const offsets = boundaries.map(marker => prompt.indexOf(marker, at)).filter(index => index >= 0)
+    if (!offsets.length) return { prompt, bindings: bindingsOf(target) }
+    const end = Math.min(...offsets)
     let section = prompt.slice(at, end)
     const lines = section.split('\n')
     for (const raw of target.meta.crewReferenceRequests as unknown[]) {
@@ -67,14 +73,14 @@ export function materializeDirectorReferenceMentions(
       const category = { scene: '场景', character: '人物', prop: '道具' }[String(ref.category)]
       const index = ref.referenceIndex!
       // Only replace the original unresolved line. Never rewrite edited references or prior image versions.
-      if (v2 && url && ref.name && ref.unresolvedLine?.startsWith(`- @${ref.name} ${ref.name}：`)) {
+      if (v2 && url && ref.name && ref.unresolvedLine?.startsWith(compact ? `- @${ref.name}：` : `- @${ref.name} ${ref.name}：`)) {
         // A description can contain newlines. Match the complete original entry,
         // not its presumed physical line number, and never rewrite an edited entry.
         const entry = ref.unresolvedLine, offset = section.indexOf(entry)
         if (offset >= 0 && section.indexOf(entry, offset + entry.length) < 0
           && (offset === 0 || section[offset - 1] === '\n')
           && (offset + entry.length === section.length || section[offset + entry.length] === '\n')) {
-          section = section.slice(0, offset) + `- ${encodeMention(url)}${entry.slice(`- @${ref.name}`.length)}` + section.slice(offset + entry.length)
+          section = section.slice(0, offset) + `- ${encodeMention(url)}${compact ? ` ${ref.name}` : ''}${entry.slice(`- @${ref.name}`.length)}` + section.slice(offset + entry.length)
         }
       } else if (!v2 && url && category && lines[index] === `- ${category}（文字设定）：${ref.description}`) lines[index] = `- ${encodeMention(url)}：${ref.description}`
     }

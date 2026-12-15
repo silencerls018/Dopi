@@ -1,5 +1,6 @@
 /** First-party, read-only methods; bodies are loaded only through the scoped canvas tool. */
 export const CANVAS_CREATIVE_SKILL_TOOL = 'oxlyc_load_canvas_skill'
+export const CANVAS_SKILL_PAGE_CHARS = 16_000
 
 export const CANVAS_CREATIVE_SKILLS = [
   { name: 'character-reference', title: '角色参考', description: '制作或修改角色设定图、定妆图、三视图，或为多镜头创作建立可复用的人物外观参考；普通单张肖像、仅讨论人物性格时不额外制作角色卡。' },

@@ -7,8 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
 import { spawnSync } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
-import { parse, stringify } from 'yaml';
+import { stringify } from 'yaml';
 import assert from 'node:assert/strict';
 
 const require = createRequire(import.meta.url);
@@ -93,11 +92,6 @@ try {
     location.hash = '/studio?projectId=model-selector';
   }, base);
   await page.reload();
-  const rpc = (method, params = {}) => page.evaluate(async ({ profile, method, params }) => {
-    const result = await window.oxlycDesktop.bots.desktop('model-selector', { kind: 'rpc', profile, method, params: { ...params, profile }, timeoutMs: 90000 });
-    if (result?.__oxlycRpcError) throw new Error(result.__oxlycRpcError.message);
-    return result;
-  }, { profile, method, params });
   const request = payload => page.evaluate(({ profile, payload }) => window.oxlycDesktop.bots.desktop('model-selector', { profile, ...payload }), { profile, payload });
   await page.evaluate(profile => { window.__modelEvents = []; window.oxlycDesktop.bots.onDesktopEvent(value => { if (value.profile === profile) window.__modelEvents.push(value.event); }); }, profile);
   await app.evaluate((_electron, { root, profile, home }) => {

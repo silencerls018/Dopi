@@ -17,8 +17,9 @@
 import http from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { readRequestBody as readBody } from '../http/readRequestBody'
-import { session } from 'electron'
 import { createMcpProtocol } from './mcpProtocol'
+import { withCanvasDirectory } from '../ai/nativeCanvas/canvasDirectory'
+import type { CanvasMcpTool, CanvasMcpResult } from '../ai/nativeCanvas/mcpClient'
 import { dispatch } from './dispatcher'
 import { createHermesGateway } from './gateway'
 import { readLiveInstance, writeMcpPort } from './lockfile'
@@ -27,12 +28,16 @@ import { verifyToken } from './security'
 import { CANVAS_ASSISTANT_MCP_PATH, verifyCanvasScopeToken, scopedCanvasParams, observeCanvasAssistantCall, canvasAssistantHasAttachmentTools, canvasAssistantAllowsDramaAnalysis } from './canvasAssistantScope'
 import { CANVAS_ASSISTANT_METHODS } from '../shared/canvasAssistant'
 import { loadCanvasCreativeSkill } from './canvasCreativeSkills'
-import { DRAMA_BOT_MCP_PATH, invokeProjectDrama, verifyBotDramaToken } from './dramaProjectBridge'
+import { CANVAS_BOT_MCP_PATH, DRAMA_BOT_MCP_PATH, invokeProjectDrama, verifyBotCanvasToken, verifyBotDramaToken } from './dramaProjectBridge'
 import { DRAMA_ANALYSIS_METHOD } from '../shared/dramaAnalysisTool'
-import { assertCanvasAssistantAction } from './canvasAssistantScope'
+import { ASSET_PROMPT_REWRITE_METHOD } from '../shared/assetPromptRewriteTool'
+import { SCENE_BLOCKING_METHOD } from '../shared/sceneBlockingTool'
+import { BOT_SHOT_METHOD } from '../bots/shotBlockingTool'
+import { assertCanvasAssistantAction, canvasAssistantAcceptsShotPreview, presentCanvasWritingChoice, resolveCanvasRequest } from './canvasAssistantScope'
+import { CANVAS_INTENT_METHOD } from '../shared/canvasRequestIntent'
+import { shotReceiptPreview } from './shotReceiptPreview'
 import { readCanvasChatAttachment } from './canvasAttachmentReader'
 import { installCanvasSkillAttachment } from './canvasSkillInstaller'
-import { applySystemProxy } from '../systemProxy'
 import { handleLibtvMcpRequest, LIBTV_MCP_LOCAL_PATH } from '../catalog/libtvMcpProxy'
 
 const MCP_PATH = '/mcp'
@@ -92,17 +97,11 @@ async function invoke(method: string, params: Record<string, unknown>): Promise<
  * 启动 MCP HTTP server（StreamableHTTP 子集），监听 127.0.0.1 固定端口。
  * 优先使用 MCP_FIXED_PORT，若被占用则顺序回退到下一个空闲端口，并把实际端口
  * 持久化到固定路径（writeMcpPort），供未运行 app 的角色同步场景读取稳定端点。
- * main.ts 在 GUI whenReady 后调用（与 startCapabilityCore 并列）。Bearer token 与 RPC server 同源。
+ * 由主程序的 startCapabilityCore 启动，复用桌面进程当前的代理设置和 RPC token。
  */
 export async function startMcpHttpServer(): Promise<McpHttpServerHandle> {
-  // 和主 app 一致设代理（vendor fetch 在代理环境才通）；失败直连兜底，不崩。
-  try {
-    await applySystemProxy(session.defaultSession)
-  } catch {
-    /* 代理设失败 → 直连兜底 */
-  }
-
   const makeProtocol = () => createMcpProtocol({
+    projectCanvasTools: true,
     send: () => {
       // 服务端→客户端请求（elicitation）不在此传输实现——画布/生成工具在 GUI 场景
       // 全部走应用内确认卡（isAppOpen 恒 true），不走 elicitation。
@@ -163,19 +162,38 @@ async function handleMcpRequest(
   try {
     const canvasScope = req.url === CANVAS_ASSISTANT_MCP_PATH ? verifyCanvasScopeToken(bearerToken(req)) : null
     const botProject = req.url === DRAMA_BOT_MCP_PATH ? verifyBotDramaToken(bearerToken(req)) : null
-    if (req.method !== 'POST' || (req.url !== MCP_PATH && req.url !== CANVAS_ASSISTANT_MCP_PATH && req.url !== DRAMA_BOT_MCP_PATH)) {
+    const canvasProject = req.url === CANVAS_BOT_MCP_PATH ? verifyBotCanvasToken(bearerToken(req)) : null
+    if (req.method !== 'POST' || ![MCP_PATH, CANVAS_ASSISTANT_MCP_PATH, DRAMA_BOT_MCP_PATH, CANVAS_BOT_MCP_PATH].includes(req.url || '')) {
       res.writeHead(404, { 'content-type': 'application/json' })
       res.end(JSON.stringify({ jsonrpc: '2.0', error: { code: -32601, message: `Not Found: ${req.method} ${req.url}` } }))
       return
     }
-    if (!(canvasScope || botProject || (req.url === MCP_PATH && verifyToken(bearerToken(req))))) {
+    if (!(canvasScope || botProject || canvasProject || (req.url === MCP_PATH && verifyToken(bearerToken(req))))) {
       res.writeHead(401, { 'content-type': 'application/json' })
       res.end(JSON.stringify({ jsonrpc: '2.0', error: { code: -32001, message: 'Unauthorized' } }))
       return
     }
+    if (canvasProject) protocol = createMcpProtocol({
+      send: () => {}, isAppOpen: () => Boolean(readLiveInstance()),
+      projectCanvasTools: true, boundProjectId: canvasProject,
+      allowedMethods: ['project.list', 'models.list', 'canvas.read', 'canvas.addNodes', 'canvas.addAssetGroups',
+        'canvas.connect', 'canvas.setPrompt', 'canvas.deleteNodes', 'canvas.edit', 'canvas.control', 'canvas.manageScenes',
+        'canvas.ask', 'generate', 'crew.work', 'crew.source', 'crew.submit', 'crew.status', 'crew.retry'],
+      invoke: async (method, params) => {
+        if (method !== 'project.list') return invoke(method, { ...params, projectId: canvasProject })
+        const { projects, activeProjectId } = await invoke(method, {}) as { projects: { id: string }[]; activeProjectId: string | null }
+        return { projects: projects.filter(project => project.id === canvasProject), activeProjectId: activeProjectId === canvasProject ? canvasProject : null }
+      },
+    })
     if (botProject) protocol = createMcpProtocol({
-      send: () => {}, isAppOpen: () => true, allowedMethods: [DRAMA_ANALYSIS_METHOD], projectDramaAnalysis: true,
-      invoke: (method, params) => invokeProjectDrama(botProject, method, params),
+      send: () => {}, isAppOpen: () => true, allowedMethods: [DRAMA_ANALYSIS_METHOD, ASSET_PROMPT_REWRITE_METHOD, SCENE_BLOCKING_METHOD, BOT_SHOT_METHOD],
+      projectDramaAnalysis: true, projectBotShots: true,
+      shotPreview:(args,value)=>shotReceiptPreview(botProject,args,value),
+      invoke: (method, params) => {
+        if (method !== BOT_SHOT_METHOD) return invokeProjectDrama(botProject, method, params)
+        if (params.projectId !== undefined && params.projectId !== botProject) throw new Error('只能操作本次 BOT 会话绑定的项目。')
+        return invoke(method, { projectId: botProject, request: params.request })
+      },
     })
     if (canvasScope) protocol = createMcpProtocol({
       send: () => {}, isAppOpen: () => Boolean(readLiveInstance()),
@@ -185,15 +203,24 @@ async function handleMcpRequest(
       projectDramaAnalysis: canvasAssistantAllowsDramaAnalysis(canvasScope),
       canvasAttachments: canvasAssistantHasAttachmentTools(canvasScope),
       canvasTaskAuthorization: true,
+      hermesCanvasReceipts: canvasScope.attachmentReader === 'hermes',
+      shotPreview:async(args,value)=>{
+        if (!canvasAssistantAcceptsShotPreview(canvasScope)) return
+        const image=await shotReceiptPreview(canvasScope.projectId,args,value)
+        return canvasAssistantAcceptsShotPreview(canvasScope) ? image : undefined
+      },
       invoke: (method, params) => {
-        const scoped = scopedCanvasParams(canvasScope, method, params)
-        assertCanvasAssistantAction(scoped, method)
-        if (method === DRAMA_ANALYSIS_METHOD) {
-          return observeCanvasAssistantCall(canvasScope, method, scoped, () => invokeProjectDrama(canvasScope.projectId, method, scoped))
-        }
-        return observeCanvasAssistantCall(canvasScope, method, scoped, () => method === 'canvas.skill' ? loadCanvasCreativeSkill(scoped)
-          : method === 'canvas.attachment' ? readCanvasChatAttachment(scoped)
-            : method === 'canvas.installSkill' ? installCanvasSkillAttachment(scoped) : invoke(method, scoped))
+        const scoped = scopedCanvasParams(canvasScope, method, { ...params, canvasIntentCheck: true })
+        return observeCanvasAssistantCall(canvasScope, method, scoped, async () => {
+          if (method === CANVAS_INTENT_METHOD) return resolveCanvasRequest(scoped)
+          assertCanvasAssistantAction(scoped, method)
+          if ([DRAMA_ANALYSIS_METHOD, ASSET_PROMPT_REWRITE_METHOD, SCENE_BLOCKING_METHOD].includes(method)) {
+            return presentCanvasWritingChoice(scoped, method, await invokeProjectDrama(canvasScope.projectId, method, scoped, true))
+          }
+          return method === 'canvas.skill' ? loadCanvasCreativeSkill(scoped)
+            : method === 'canvas.attachment' ? readCanvasChatAttachment(scoped)
+              : method === 'canvas.installSkill' ? installCanvasSkillAttachment(scoped) : invoke(method, scoped)
+        })
       },
     })
     const raw = await readBody(req)
@@ -215,25 +242,28 @@ async function handleMcpRequest(
       return
     }
 
-    // 等协议层回响应帧：set collector → handleIncoming → 收帧 → 回 HTTP。
-    const frame = await new Promise<unknown>((resolveFrame, rejectFrame) => {
-      const timer = setTimeout(() => {
-        protocol.collectResponse(null)
-        rejectFrame(new Error('MCP 请求处理超时'))
-      }, REQUEST_TIMEOUT_MS)
-      protocol.collectResponse((f) => {
-        clearTimeout(timer)
-        protocol.collectResponse(null)
-        resolveFrame(f)
-      })
-      try {
-        protocol.handleIncoming(msg)
-      } catch (error) {
-        clearTimeout(timer)
-        protocol.collectResponse(null)
-        rejectFrame(error)
+    const directory = canvasScope?.attachmentReader === 'hermes' && canvasScope.toolDirectory
+    let frame: ProtocolReply
+    if (directory && (msg.method === 'tools/list' || msg.method === 'tools/call')) {
+      // Use the same scoped protocol for discovery and execution, including its receipts and spend checks.
+      const request = async (method: string, params?: Record<string, unknown>) => {
+        const reply = await protocolReply(protocol, { jsonrpc: '2.0', id: msg.id, method, params })
+        if (reply.error) throw new Error(reply.error.message)
+        return reply.result
       }
-    })
+      const client = withCanvasDirectory({
+        listTools: async () => (await request('tools/list')).tools as CanvasMcpTool[],
+        callTool: async (name, args) => await request('tools/call', { name, arguments: args }) as CanvasMcpResult,
+      })
+      const result = msg.method === 'tools/list' ? { tools: await client.listTools() }
+        : await client.callTool(String(msg.params?.name || ''), msg.params?.arguments || {})
+      frame = { jsonrpc: '2.0', id: msg.id, result }
+    } else {
+      frame = await protocolReply(protocol, msg)
+      if (directory && msg.method === 'initialize' && frame.result) {
+        frame.result.instructions = '用 oxlyc_canvas_directory 查询参数，用 oxlyc_canvas_run 执行。blocked 表示本次未执行，按回执核对范围或参数再调用。awaiting_user 表示请结束本轮，等待选择卡回复。'
+      }
+    }
 
     res.writeHead(200, { 'content-type': 'application/json' })
     res.end(JSON.stringify(frame))
@@ -241,4 +271,27 @@ async function handleMcpRequest(
     res.writeHead(500, { 'content-type': 'application/json' })
     res.end(JSON.stringify({ jsonrpc: '2.0', error: { code: -32603, message: error instanceof Error ? error.message : String(error) } }))
   }
+}
+
+type ProtocolReply = { jsonrpc: string; id: unknown; result: Record<string, unknown>; error?: { message: string } }
+
+function protocolReply(protocol: ReturnType<typeof createMcpProtocol>, message: Parameters<typeof protocol.handleIncoming>[0]): Promise<ProtocolReply> {
+  return new Promise<ProtocolReply>((resolveFrame, rejectFrame) => {
+    const timer = setTimeout(() => {
+      protocol.collectResponse(null)
+      rejectFrame(new Error('MCP 请求处理超时'))
+    }, REQUEST_TIMEOUT_MS)
+    protocol.collectResponse((f) => {
+      clearTimeout(timer)
+      protocol.collectResponse(null)
+      resolveFrame(f as ProtocolReply)
+    })
+    try {
+      protocol.handleIncoming(message)
+    } catch (error) {
+      clearTimeout(timer)
+      protocol.collectResponse(null)
+      rejectFrame(error)
+    }
+  })
 }

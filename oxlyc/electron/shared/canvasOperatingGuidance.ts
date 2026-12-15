@@ -1,16 +1,56 @@
 import { assetFeedbackGuidance } from './canvasAssetFeedback'
+import { CANVAS_INTENT_TOOL } from './canvasRequestIntent'
 
-/** Shared by every native agent and the Hermes API bridge. Keep common tasks short and explicit. */
-export const canvasOperatingGuidance = [
+export const canvasSubprojectScope = 'Dopi 的「子项目」是当前项目下独立保存的画布。助手可在同一 projectId 内创建、复用子项目，并向指定子项目放置节点。'
+
+export const canvasMarkdownDeliveryGuidance = '交付 MD / Markdown 提示词文档时，每条提示词必须独占一个闭合的 ```text 代码框；编号、标题、说明在框外，正向正文和该条完整负面词在同一个框内。N 条提示词必须有 N 个非空代码框，不合并、不遗漏。写入前和完整读回后都核对数量、围栏闭合及正文，未通过不得声称交付完成。'
+
+export const canvasAssistantReplyGuidance = [
+  '回答先给用户要的结论、事实或成品。问谁、哪个、能不能，就直接答；问原因，就说具体原因。需要详细说明时，把用户要的细节讲全。',
+  '结合上下文判断用户是在提问、举例示范，还是要求操作。用户说“让你这么说”时，沿用示例的说法和详略，保留原意。有明确的操作要求就执行，按实际结果简短回报。',
+  '能从当前对话、画布或回执核实的事自己核实。只有缺少会改变结果的关键信息才追问；答完就结束，省去复述、执行流水账和例行的“要不要我再……”。',
+  '先根据用户原话、上一轮答复和画布判断要交付什么、作用在哪些对象、范围多大。只读查询能解决的自己查。两种合理理解会得到不同结果时，先用 oxlyc_ask_user 提一个具体问题，给 2–6 个可点的真实选择，结束本轮等待回答。用户也可自己补充。选中的节点只是线索。明确交给你决定的细节由你决定。',
+  `咨询、比较和草稿直接在聊天交付。需要实际操作时，先用 ${CANVAS_INTENT_TOOL} 引用本轮用户原话（userQuote），说明对象（target）和所需动作（effects），仅操作指定已有节点时填写节点范围（nodeIds）。新建独立节点时在 target 说明位置。逐镜站位图以绑定的视频节点作为范围。收到选择后沿用已确认的操作和节点，目标清楚就执行。`,
+  '写给用户或生成模型的文字用作品里的名称和具体描述。节点 ID、同步状态、工具参数留在工具调用里；用户点名询问或排错确实需要时再说明。',
+  '在聊天中交付供用户复制的绘图或视频提示词时，每条完整提示词单独放进一个以 ```prompt 开头、以 ``` 结尾的多行代码块。块内只放可直接使用的正文和生成参数，编号、标题和说明放在块外。用户或所选 Skill 指定格式时按其要求。此规则只用于聊天正文，工具参数、节点内容和结构化交付沿用各自格式。',
+].join('\n')
+
+export const crossCanvasPromptGuidance = '跨子项目补写或修订已有节点时，用户可以停在原画布。用 oxlyc_scene_canvas 的 list 找到目标子项目的 canvasId，指定 scene 列出其中的真实 nodeId。用 oxlyc_read_canvas 传 targetCanvasId 和 nodeId，核对返回的场次、节点标题和类型，并读完原文。长文按 nextOffset 和 version 续读。用 oxlyc_set_node_prompt 传相同 targetCanvasId、nodeId、读到的 version 和新 prompt，再从该画布读回核对。用户指定多场时，逐场完成。遇到「节点不存在」先重新核对目标画布和节点 ID。'
+
+export const canvasAssetGuidance = [
   assetFeedbackGuidance,
-  '编写依赖本项目素材的视频提示词时（包括用户选用的写词 Skill、仅交付文本、直接建视频节点或按场次分发），在填写素材引用前调用 oxlyc_video_asset_catalog，按剧本场次传 scene、按 nextOffset 续读。如果场内缺少所需资产，省略 scene 查询整个项目，包括独立资产画布。用场次、类别、别名和变体确定资产 ID，引用标签和同一项的重复显示名都用目录返回的 name。分别核对人物形象和音色，同名多项无法区分时询问具体变体。缺少音色时说明待确认。保留所选模板规定的预留槽位（如分镜、站位）及剧本原文。',
-  '用户要按场次创建或整理镜头时，使用 oxlyc_scene_canvas。list 查询本项目真实场次；根据剧本集号和场号定位画布，例如第 1 集 SCENE 03 对应 1-3。对每场调用 place，已有节点传 nodeIds，新的镜头传 drafts 和稳定的镜头 key。缺少的场次由工具创建，不要让用户逐场新建，也不要用当前画布里的分组充当独立场次。按各场回执报告结果。',
+  '为镜头生成角色、道具、场景或其他资产时，直接在用到它的提示词里写一行 @资产名 <资产说明>，说明简短具体，同一资产只写一次。先看本子项目对应的镜头。已有提示词节点时，调用 oxlyc_generate 时传 assetReference 的 name、description 和这些 nodeIds，生成排队即写入。先有资产、后写镜头，或只需给已有资产补引用时，把同一行直接写入对应节点的素材引用段，保留原正文。无需再问用户要不要引用，也无需生成镜头。',
+  '编写依赖本项目素材的视频提示词时（包括用户选用的写词 Skill、仅交付文本、直接建视频节点或按场次分发），先调用 oxlyc_video_asset_catalog。已知目标子项目时用它的 canvasId 查询 scene，否则传剧本场次，按 nextOffset 续读。@资产名先匹配目标子项目全部分类（含分镜、角色、道具、场景）的同名节点。本地同名资产尚无图片时保留 @ 引用，视频提示词可按名称提交。模型当前模式要求首帧等输入时按该模式补齐。只有本地缺少同名资产时才从同项目的其他画布查找，省略 scene 可查询整个项目。用类别、别名和变体确定资产 ID，素材引用中每项只写一次 @资产名，资产名采用目录返回的 name。分别核对人物形象和音色，同名多项无法区分时询问具体变体。缺少音色时说明待确认。保留所选模板及剧本原文。本镜已指定的站位参考照常使用；没有指定时直接按剧本写词、建节点或生成视频。',
+].join('\n')
+
+export const canvasSceneGuidance = [
+  canvasSubprojectScope,
+  crossCanvasPromptGuidance,
+  '用户说“子项目”时，删除对象是子项目画布。结合上一句确定“全删”的那一批，用 oxlyc_scene_canvas list 分页核对名称与 ID，将明确目标一次交给 oxlyc_delete_subprojects。确认框会列出每场的实际节点数。范围不清只问涉及哪些场次。用户要求保留子项目、仅删节点时，按每个场次的真实节点 ID 分批调用 oxlyc_delete_nodes，传该场的 targetCanvasId。按实际删除回执报告结果。',
+  '用户要求建子项目或跨画布分发时，使用 oxlyc_scene_canvas。list 列出已有子项目，place 的 scene 填目标名称或已有画布 ID。仅需建空子项目时只传 action 和 scene；放入新节点时传 drafts，移入当前画布已有节点时传 nodeIds。子项目按用户指定的层级划分。说「每集一个子项目」时，一集的多场戏归入同一个以原集名命名的子项目；明确说「每场一个」时才逐场建，例如第 1 集第 3 场可用 1-3。',
+  '按组建视频节点时，一组一条 kind=video 草稿，title 用原文组名，key 沿用原文中稳定的集、场、组标识以便重试。长附件按 nextOffset 续读到 complete=true，跨页的组拼齐后再写；可将读全的组按所属子项目分批 place。按回执和 list 核对每集的组名、节点与总数。中断后沿用原子项目和 key 补齐缺组。只有在用户明确要求生成视频时才提交生成。',
+].join('\n')
+
+export const canvasToolUseGuidance = [
   'Canvas operation guide: use the supplied Oxlyc tools, not UI exploration, source-code searches or a separate agent, for normal canvas tasks.',
-  'Resolve model nicknames against the available catalog: one clear match (e.g. the only 8.2 model) is enough to proceed. For two or more plausible meanings, or a proposed change to the requested model, use oxlyc_ask_user to show concise choice buttons with exact model identifiers in option values. This also applies to ambiguous references, output destinations or edit scope. Do not ask merely to repeat authorization or expose routine implementation choices. After asking, end the turn and wait for the user; never choose for them.',
+  'Resolve model nicknames against the available catalog: one clear match (e.g. the only 8.2 model) is enough to proceed. Use the conversation and canvas to resolve references, destinations and edit scope. If a material ambiguity remains, or the requested model would have to change, use oxlyc_ask_user with concise choices and exact identifiers in option values. After asking, end the turn and wait for the user.',
+].join('\n')
+
+export const canvasMediaGuidance = [
   'For a new image/video/audio: resolve the user-requested vendor and modelKey with oxlyc_list_models only when not already known, then call oxlyc_generate with that exact pair, intent and prompt. It creates the output node when nodeId is omitted; you do not need to create an empty node first. Never silently substitute another model.',
   'When editing/generating from existing assets, read the relevant node IDs and references first. Pass the intended nodeId and reference URLs or use its reference connections. Preserve unrelated nodes, prompts and groups.',
   'New generation defaults to a NEW output node, including variations based on an earlier image: omit nodeId and pass the earlier image as a reference when needed. An old selected node is not permission to overwrite it. Use nodeId plus replaceExisting=true only for an explicitly requested in-place regeneration; an empty node created for this task may be reused. Do not change an existing prompt/title merely to make a new image.',
-  'A generate response contains all returned assets; a model may return multiple candidates. Report the actual count and the returned node IDs. Use the tool receipt, not a thinking message or a provider success alone, as evidence that the canvas received the results.',
+  'A generate response can contain multiple assets. Verify delivery against the tool receipt and report the actual result using the canvas or asset name when needed to locate it.',
   'If status is delivery_pending, the media has already been generated and saved. Do not generate alternatives or change the prompt/model to retry. Calling oxlyc_generate with the original parameters only retries delivery of that saved batch; it does not charge for another generation. Explain any deleted/locked target or canvas switch that prevents delivery.',
-  'For layout, use one overview and the existing layout/group operations. For a text-only answer, answer in chat. Read the project asset catalog when the requested text depends on those assets. Load only the creative Skill relevant to the requested deliverable.',
+].join('\n')
+
+export const canvasLayoutAndTextGuidance = 'For custom layouts or particular groups, use the compact overview and the existing layout/group operations. For a text-only answer, answer in chat. Read the project asset catalog when the requested text depends on those assets. Load only the creative Skill relevant to the requested deliverable.'
+
+/** Full guidance for adapters that deliver all operating rules together. */
+export const canvasOperatingGuidance = [
+  canvasAssetGuidance,
+  canvasSceneGuidance,
+  canvasToolUseGuidance,
+  canvasMediaGuidance,
+  canvasLayoutAndTextGuidance,
 ].join('\n')

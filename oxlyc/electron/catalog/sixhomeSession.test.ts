@@ -15,12 +15,16 @@ const state = vi.hoisted(() => ({
   clearStorageData: vi.fn(),
   fetch: vi.fn(),
   encryptionAvailable: true,
-  upsertApiKey: vi.fn(),
+  encrypt: vi.fn(async (value: string) => Buffer.from(value).reverse()),
+  decrypt: vi.fn(async (bytes: Buffer) => ({ result: Buffer.from(bytes).reverse().toString(), shouldReEncrypt: false })),
+  upsertApiKey: vi.fn(async () => undefined),
   clearApiKey: vi.fn(),
 }));
 
 vi.mock("electron", () => ({
-  safeStorage: { getSelectedStorageBackend: () => "gnome_libsecret", encryptString: () => Buffer.from("encrypted") },
+  safeStorage: { getSelectedStorageBackend: () => "gnome_libsecret",
+    isAsyncEncryptionAvailable: async () => state.encryptionAvailable,
+    encryptStringAsync: state.encrypt, decryptStringAsync: state.decrypt },
   session: {
     fromPartition: () => ({
       cookies: state.cookies,
@@ -31,13 +35,12 @@ vi.mock("electron", () => ({
 }));
 
 vi.mock("../settings/settingsRoot", () => ({ getSettingsRoot: () => state.root }));
-vi.mock("./secrets", () => ({ isSafeStorageAvailable: () => state.encryptionAvailable }));
 vi.mock("./catalogStore", () => ({
   upsertModelCatalogVendorApiKey: state.upsertApiKey,
   clearModelCatalogVendorApiKey: state.clearApiKey,
 }));
 
-import { readSixhomeCredentials, sixhomeLogout, sixhomeStatus, writeSixhomeCredentials } from "./sixhomeSession";
+import { ensureSixhomeSession, readSixhomeCredentials, sixhomeLogout, sixhomeStatus, writeSixhomeCredentials } from "./sixhomeSession";
 import { sixhomeLoginRequest, sixhomeLogoutRequest } from "./sixhomeLoginIpc";
 
 const LOGIN_PAGE = `<html><body><form action="/loginact" method="post">
@@ -106,11 +109,58 @@ describe("6home 账号登录", () => {
     expect(readSixhomeCredentials()).toBeNull();
     expect(state.upsertApiKey).not.toHaveBeenCalled();
   });
+
+  it.each(["safeStorage", "plain"])("可用旧版 %s 记录续登，续登成功后只保存密文", async enc => {
+    const saved = enc === "plain" ? "prior-secret" : Buffer.from("prior-secret").reverse().toString("base64");
+    fs.mkdirSync(path.join(state.root, "sixhome"));
+    fs.writeFileSync(path.join(state.root, "sixhome", "credentials.json"), JSON.stringify({
+      username: "old", password: saved, enc,
+    }));
+    state.fetch.mockResolvedValueOnce(new Response(LOGIN_PAGE, { status: 401 }));
+    mockLoginResponse({ status: "0" });
+    await expect(ensureSixhomeSession()).resolves.toBe("password");
+    expect(state.fetch).toHaveBeenLastCalledWith(expect.any(String), expect.objectContaining({
+      body: "username=old&password=prior-secret",
+    }));
+    expect(readSixhomeCredentials()).toMatchObject({ username: "old", enc: "safeStorage" });
+    expect(readSixhomeCredentials()?.password).not.toContain("prior-secret");
+  });
+
+  it("登出后不允许延迟返回的加密操作恢复登录", async () => {
+    let finish!: (encrypted: Buffer) => void;
+    state.encrypt.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    const write = writeSixhomeCredentials("someone", "secret");
+    await vi.waitFor(() => expect(finish).toBeTypeOf("function"));
+    await sixhomeLogout();
+    finish(Buffer.from("cipher"));
+    await expect(write).rejects.toThrow("登录已变更");
+    expect(readSixhomeCredentials()).toBeNull();
+  });
+
+  it("并发生成共用一次续登，避免重复请求和互相取消", async () => {
+    await writeSixhomeCredentials("someone", "secret");
+    state.fetch.mockResolvedValueOnce(new Response(LOGIN_PAGE, { status: 401 }));
+    mockLoginResponse({ status: "0" });
+    await expect(Promise.all([ensureSixhomeSession(), ensureSixhomeSession()])).resolves.toEqual(["password", "password"]);
+    expect(state.fetch).toHaveBeenCalledTimes(2);
+    expect(state.decrypt).toHaveBeenCalledOnce();
+  });
+
+  it("系统钥匙串临时锁定时保留原密文，不发起续登", async () => {
+    await writeSixhomeCredentials("someone", "secret");
+    const previous = readSixhomeCredentials();
+    state.encryptionAvailable = false;
+    state.fetch.mockResolvedValueOnce(new Response(LOGIN_PAGE, { status: 401 }));
+    await expect(ensureSixhomeSession()).rejects.toThrow("请重新登录");
+    expect(readSixhomeCredentials()).toEqual(previous);
+    expect(state.fetch).toHaveBeenCalledOnce();
+    expect(state.decrypt).not.toHaveBeenCalled();
+  });
 });
 
 describe("6home 登出：必须把会话 cookie 一起清掉", () => {
   it("清凭据 + 逐个删 cookie + 按 origin 清一遍", async () => {
-    writeSixhomeCredentials("someone", "secret");
+    await writeSixhomeCredentials("someone", "secret");
     expect(readSixhomeCredentials()).not.toBeNull();
 
     await sixhomeLogout();

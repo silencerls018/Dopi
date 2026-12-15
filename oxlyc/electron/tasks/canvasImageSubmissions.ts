@@ -7,8 +7,9 @@ import { writeJsonFileAtomic } from '../jsonFile'
 import { projectDirById } from '../projects/repository'
 import { canvasImageReceiptId, IMAGE_RECEIPT_PREFIX, imageSubmissionOutcomeUnknown, isImageTask, isTaskQueryFailure } from '../shared/canvasImageReceipt'
 import type { TaskRequest, TaskResult } from '../runtime'
+import { sixhomeShot4kDelivery } from '../shared/sixhomeShot4k'
 
-type Receipt = { vendor: string; nodeId: string; modelKey: string; sceneName: string; nodeTitle: string; result: TaskResult }
+type Receipt = { vendor: string; nodeId: string; modelKey: string; sceneName: string; nodeTitle: string; result: TaskResult; shotBlocking4kDelivery?: true }
 const pending = new Set<string>()
 
 function receiptFile(projectId: string, id: string): string | null {
@@ -30,6 +31,7 @@ export async function recordCanvasImageSubmission(payload: { vendor: string; req
     return saved.result
   }
   const receipt: Receipt = { vendor, nodeId: String(extras.nodeId || ''), sceneName: String(extras.sceneName || ''),
+    ...(sixhomeShot4kDelivery(vendor,request) && {shotBlocking4kDelivery:true}),
     nodeTitle: String(extras.nodeTitle || ''), modelKey: String(extras.modelKey || ''),
     result: { id, kind: request.kind, status: 'running', assets: [], raw: null } }
   writeJsonFileAtomic(file, receipt)
@@ -55,16 +57,19 @@ export async function queryCanvasImageSubmission(payload: Record<string, unknown
   if (!id.startsWith(IMAGE_RECEIPT_PREFIX)) return query(payload)
   const file = receiptFile(String(payload.projectId || ''), id)
   if (!file || !fs.existsSync(file)) throw new Error('找不到图片提交回执，请检查原项目')
-  const { result, vendor, nodeId, modelKey, sceneName, nodeTitle } = JSON.parse(fs.readFileSync(file, 'utf8')) as Receipt
+  const receipt = JSON.parse(fs.readFileSync(file, 'utf8')) as Receipt
+  const { result, vendor, nodeId, modelKey, sceneName, nodeTitle } = receipt
   if (nodeId !== payload.nodeId) throw new Error('图片回执与节点不匹配')
   if (result.status === 'succeeded' || result.status === 'failed') return { result, vendor }
   if (result.id === id) {
     if (!pending.has(file)) throw new Error('供应商尚未返回可查询的任务号，请在平台核对该次提交')
     return { result, vendor }
   }
-  const reply = await query({ ...payload, vendor, modelKey, nodeId, sceneName, nodeTitle, taskKind: result.kind, taskId: result.id })
+  const {shotBlocking4kDelivery:_callerFlag,...rest}=payload
+  const reply = await query({ ...rest, vendor, modelKey, nodeId, sceneName, nodeTitle, taskKind: result.kind, taskId: result.id,
+    ...(receipt.shotBlocking4kDelivery && {shotBlocking4kDelivery:true}) })
   if (reply.result.status === 'succeeded' || (reply.result.status === 'failed' && !isTaskQueryFailure(reply.result))) {
-    writeJsonFileAtomic(file, { vendor, nodeId, modelKey, sceneName, nodeTitle, result: { ...reply.result, raw: null } })
+    writeJsonFileAtomic(file, { ...receipt, result: { ...reply.result, raw: null } })
   }
   return reply
 }

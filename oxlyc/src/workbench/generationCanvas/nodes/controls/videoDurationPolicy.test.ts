@@ -3,11 +3,17 @@ import { clampVideoDuration, enforceVideoDurationControl } from './videoDuration
 
 const control = (max: number, min = 1) => ({ key: 'duration', label: 'duration', type: 'number' as const, options: [], min, max, defaultValue: min })
 
-describe('video duration hard tiers', () => {
-  it('enforces the 15 second tier', () => expect(enforceVideoDurationControl(control(15))).toMatchObject({ min: 5, max: 15, defaultValue: 5 }))
-  it('enforces the 30 second tier', () => expect(enforceVideoDurationControl(control(30))).toMatchObject({ min: 6, max: 30, defaultValue: 6 }))
-  it('clamps stored and agent values', () => {
-    expect(clampVideoDuration(control(15), 4)).toBe(5)
-    expect(clampVideoDuration(control(30), 99)).toBe(30)
+describe('model-defined video durations', () => {
+  it.each([[3, 15], [4, 30], [1, 60]])('keeps the full %i–%i second range', (min, max) => {
+    const model = control(max, min)
+    expect(enforceVideoDurationControl(model)).toEqual(model)
+    expect(clampVideoDuration(model, min)).toBe(min)
+    expect(clampVideoDuration(model, max)).toBe(max)
+  })
+  it('keeps an optional duration empty and only adjusts values outside the selected model range', () => {
+    const model = control(30, 4)
+    expect(clampVideoDuration(model, '')).toBe('')
+    expect(clampVideoDuration(model, 1)).toBe(4)
+    expect(clampVideoDuration(model, 99)).toBe(30)
   })
 })

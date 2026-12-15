@@ -11,7 +11,7 @@ import './modelConnections.css'
 type Props = {
   onOpenRoles: () => void
   libtvConnection?: LibtvConnection
-  initialAccount?: 'libtv'
+  initialAccount?: 'libtv' | 'doubao' | 'tapnow'
   view: 'accounts' | 'api'
   onViewChange: (view: 'accounts' | 'api') => void
 }

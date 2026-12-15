@@ -5,6 +5,7 @@ import { localAssetUrl } from '../assets/assetPaths'
 import { sniffMediaContentType } from '../assets/sniffMediaContentType'
 import { writeJsonFileAtomic } from '../jsonFile'
 import { resolveWorkspaceRelativePath } from '../workspace/workspacePaths'
+import { isDramaImageKey } from '../shared/drama/managedImageKey'
 
 const documentPath = '.oxlyc/drama-assets.json'
 const backupPath = '.oxlyc/drama-assets.backup.json'
@@ -72,6 +73,16 @@ export function dramaImageKey(bytes: Uint8Array): string {
   if (!ext) throw new Error('请选择 PNG、JPEG、WebP、GIF、AVIF 或 BMP 图片')
   const hash = createHash('sha256').update(bytes).digest('hex')
   return '.oxlyc/drama-media/' + hash + '.' + ext
+}
+
+export async function readVerifiedDramaImage(root: string, key: string, signal?: AbortSignal): Promise<Buffer> {
+  if (!isDramaImageKey(key)) throw new Error('不是全剧资产库的原图。')
+  const file = resolveWorkspaceRelativePath(root, key)
+  const stat = await fs.promises.lstat(file)
+  if (!stat.isFile() || stat.size > maxDramaImageBytes) throw new Error('资产原图无效或超过大小上限。')
+  const bytes = await fs.promises.readFile(file, { signal })
+  if (dramaImageKey(bytes) !== key) throw new Error('资产原图内容已变更。')
+  return bytes
 }
 
 export function saveDramaImage(root: string, projectId: string, name: string, bytes: Buffer): DramaImageRef {

@@ -152,7 +152,7 @@ describe("ProviderAdapterService", () => {
     const never = vi.fn(async () => { throw new Error('Paid or network path must not run'); });
     deps.verify = never; deps.compile = never; deps.discover = never;
     const service = new ProviderAdapterService(store(), deps);
-    const run = service.start({ ...startInput, baseUrl, models, verifyGeneration: false });
+    const run = await service.start({ ...startInput, baseUrl, models, verifyGeneration: false });
     await service.executeRun(run.id);
     expect(never).not.toHaveBeenCalled();
     expect(service.getRun(run.id)?.stage).toBe('failed');
@@ -171,7 +171,7 @@ describe("ProviderAdapterService", () => {
     const never = vi.fn(async () => { throw new Error('Paid or network path must not run'); });
     deps.verify = never; deps.compile = never; deps.discover = never;
     const service = new ProviderAdapterService(store(), deps);
-    const run = service.start({ ...startInput, verifyGeneration: undefined, vendorKey: 'apimart', baseUrl: vendor.baseUrlHint, models });
+    const run = await service.start({ ...startInput, verifyGeneration: undefined, vendorKey: 'apimart', baseUrl: vendor.baseUrlHint, models });
     await service.executeRun(run.id);
     expect(never).not.toHaveBeenCalled();
     expect(service.getRun(run.id)?.stage).toBe('completed');
@@ -198,7 +198,7 @@ describe("ProviderAdapterService", () => {
     const deps = dependencies(catalog);
     deps.discover = vi.fn(async () => { throw new Error('Unknown model docs unavailable'); });
     const service = new ProviderAdapterService(store(), deps);
-    const run = service.start({ ...startInput, vendorKey: 'apimart', baseUrl: vendor.baseUrlHint, models });
+    const run = await service.start({ ...startInput, vendorKey: 'apimart', baseUrl: vendor.baseUrlHint, models });
     await service.executeRun(run.id);
     expect(deps.discover).toHaveBeenCalledWith(expect.objectContaining({ modelKeys: ['unknown-image'] }));
     expect(service.getRun(run.id)?.stage).toBe('partial');
@@ -218,7 +218,7 @@ describe("ProviderAdapterService", () => {
     deps.resolveLanguageModels = vi.fn(() => { throw new Error('must not require AI'); });
     deps.verify = vi.fn(async ({ mode }) => ({ ok: true as const, taskKind: mode.taskKind }));
     const service = new ProviderAdapterService(store(), deps);
-    const run = service.start({ ...startInput, vendorKey: 'apimart', baseUrl: vendor.baseUrlHint, models });
+    const run = await service.start({ ...startInput, vendorKey: 'apimart', baseUrl: vendor.baseUrlHint, models });
     await service.executeRun(run.id);
     expect(deps.discover).not.toHaveBeenCalled();
     expect(deps.resolveLanguageModels).not.toHaveBeenCalled();
@@ -232,11 +232,11 @@ describe("ProviderAdapterService", () => {
     expect(ext.modes[0].create.headers).toHaveProperty('X-APIMart-Response-Version', '2026-07-27');
     expect(ext.parameters?.find(control => control.key === 'resolution')?.options?.map(item => item.value)).toEqual(['1K', '2K', '4K']);
   });
-  it('stages discovered models under the saved vendor key', () => {
+  it('stages discovered models under the saved vendor key', async () => {
     const catalog = fakeCatalog();
     const stage = vi.spyOn(catalog, 'stage');
     const service = new ProviderAdapterService(store(), dependencies(catalog));
-    service.start({ ...startInput, vendorKey: 'apimart' });
+    await service.start({ ...startInput, vendorKey: 'apimart' });
     expect(stage).toHaveBeenCalledWith(expect.objectContaining({ vendorKey: 'apimart' }));
   });
   it("preserves the last-known-good model metadata when a new candidate has no verified mode", () => {
@@ -317,7 +317,7 @@ describe("ProviderAdapterService", () => {
         : { ok: true, taskKind: mode.taskKind };
     deps.repair = async () => draft();
     const service = new ProviderAdapterService(store(), deps);
-    const started = service.start(startInput);
+    const started = await service.start(startInput);
 
     await service.executeRun(started.id);
 
@@ -336,7 +336,7 @@ describe("ProviderAdapterService", () => {
     deps.compile = compile;
     deps.verify = verify;
     const service = new ProviderAdapterService(store(), deps);
-    const started = service.start({ ...startInput, models: [startInput.models[0]] });
+    const started = await service.start({ ...startInput, models: [startInput.models[0]] });
 
     await service.executeRun(started.id);
 
@@ -359,7 +359,7 @@ describe("ProviderAdapterService", () => {
     deps.verify = verify;
     deps.repair = vi.fn(async () => draft());
     const service = new ProviderAdapterService(store(), deps);
-    const started = service.start(startInput);
+    const started = await service.start(startInput);
 
     await service.executeRun(started.id);
 
@@ -383,7 +383,7 @@ describe("ProviderAdapterService", () => {
     deps.verify = async ({ mode }) => ({ ok: false, taskKind: mode.taskKind, stage: "create", error: "HTTP 500" });
     deps.repair = async () => ({ ...draft(), models: [draft().models[1]] });
     const service = new ProviderAdapterService(store(), deps);
-    const started = service.start({ ...startInput, models: [startInput.models[1]] });
+    const started = await service.start({ ...startInput, models: [startInput.models[1]] });
 
     await service.executeRun(started.id);
 
@@ -398,7 +398,7 @@ describe("ProviderAdapterService", () => {
       throw new Error("No official API documentation could be discovered");
     };
     const service = new ProviderAdapterService(store(), deps);
-    const started = service.start(startInput);
+    const started = await service.start(startInput);
 
     await service.executeRun(started.id);
 
@@ -417,7 +417,7 @@ describe("ProviderAdapterService", () => {
       throw new Error("No object generated: could not parse the response");
     };
     const service = new ProviderAdapterService(store(), deps);
-    const started = service.start(startInput);
+    const started = await service.start(startInput);
 
     await service.executeRun(started.id);
 
@@ -436,7 +436,7 @@ describe("ProviderAdapterService", () => {
       failures: [{ modelKey: "text-v1", error: "No documented chat mode" }],
     });
     const service = new ProviderAdapterService(store(), deps);
-    const started = service.start(startInput);
+    const started = await service.start(startInput);
 
     await service.executeRun(started.id);
 
@@ -452,14 +452,14 @@ describe("ProviderAdapterService", () => {
     });
   });
 
-  it("schedules interrupted non-terminal runs for resume", () => {
+  it("schedules interrupted non-terminal runs for resume", async () => {
     const catalog = fakeCatalog();
     const deps = dependencies(catalog);
     const schedule = vi.fn();
     deps.schedule = schedule;
     const adapterStore = store();
     const first = new ProviderAdapterService(adapterStore, { ...deps, schedule: () => {} });
-    const started = first.start({ ...startInput, verifyGeneration: false });
+    const started = await first.start({ ...startInput, verifyGeneration: false });
 
     const restarted = new ProviderAdapterService(adapterStore, deps);
     restarted.resumeInterrupted();
@@ -468,10 +468,10 @@ describe("ProviderAdapterService", () => {
     expect(schedule.mock.calls[0]?.[0]).toBe(started.id);
   });
 
-  it('preserves submitted task receipts instead of replaying interrupted paid verification', () => {
+  it('preserves submitted task receipts instead of replaying interrupted paid verification', async () => {
     const deps = dependencies(fakeCatalog());
     const adapterStore = store();
-    const started = new ProviderAdapterService(adapterStore, { ...deps, schedule: () => {} }).start(startInput);
+    const started = await new ProviderAdapterService(adapterStore, { ...deps, schedule: () => {} }).start(startInput);
     adapterStore.updateRun(started.id, run => ({ ...run, stage: 'testing', models: run.models.map(model => ({ ...model,
       modes: [{ taskKind: 'text_to_image', state: 'testing', attempts: 1, providerTaskId: 'provider-task-1' }],
     })) }));
@@ -489,8 +489,8 @@ describe("ProviderAdapterService", () => {
     let sequence = 0;
     deps.id = () => `run-${++sequence}`;
     const service = new ProviderAdapterService(store(), deps);
-    const older = service.start(startInput);
-    const newer = service.start(startInput);
+    const older = await service.start(startInput);
+    const newer = await service.start(startInput);
 
     await service.executeRun(older.id);
     await service.executeRun(newer.id);

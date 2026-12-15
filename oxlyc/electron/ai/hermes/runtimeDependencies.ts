@@ -1,13 +1,26 @@
 import { execHermesPython } from './portableRuntimeProcess';
+import type { ExecFileException } from 'node:child_process'
 
-export const MCP_DEPENDENCY_CHECK = 'from tools import mcp_tool; assert mcp_tool._ensure_mcp_sdk() and mcp_tool._MCP_HTTP_AVAILABLE, "OXLYC MCP HTTP dependency check failed"'
+export const MCP_DEPENDENCY_CHECK = [
+  'import hermes_cli.main',
+  'from importlib import import_module, util',
+  'modern = util.find_spec("tools.mcp") and util.find_spec("tools.mcp.connection")',
+  'client = import_module("tools.mcp.connection" if modern else "tools.mcp_tool")',
+  'assert client._ensure_mcp_sdk() and (callable(client.streamable_http_client) if modern else client._MCP_HTTP_AVAILABLE), "OXLYC MCP HTTP dependency check failed after CLI activation"',
+].join('\n')
+const MCP_IMPORT_TIMEOUT_MS = 90_000
 
 /** No network or package mutation at startup; reject incomplete runtimes before model calls. */
 export async function assertHermesMcpDependencies(python: string, env: NodeJS.ProcessEnv, signal?: AbortSignal): Promise<void> {
   try {
-    await execHermesPython(python, ['-c', MCP_DEPENDENCY_CHECK], { env, ...(signal ? { signal } : {}), windowsHide: true, timeout: 20_000 })
-  } catch {
-    throw new Error('Hermes 的 MCP 画布依赖缺失或无法加载，已停止启动，避免角色无工具运行。请在设置中重新准备 Hermes，完成后重试。')
+    await execHermesPython(python, ['-c', MCP_DEPENDENCY_CHECK], { env, ...(signal ? { signal } : {}), windowsHide: true, timeout: MCP_IMPORT_TIMEOUT_MS })
+  } catch (error) {
+    signal?.throwIfAborted()
+    const failure = error as ExecFileException | undefined
+    if (failure?.code === 'ETIMEDOUT' || (failure?.killed && failure.signal === 'SIGTERM' && failure.code == null)) {
+      throw new Error(`Hermes 的 MCP 画布依赖检查在 ${MCP_IMPORT_TIMEOUT_MS / 1000} 秒内未完成，请重试。`, { cause: error })
+    }
+    throw new Error('Hermes 的 MCP 画布依赖缺失或无法加载，已停止启动，避免角色无工具运行。请在设置中重新准备 Hermes，完成后重试。', { cause: error })
   }
 }
 

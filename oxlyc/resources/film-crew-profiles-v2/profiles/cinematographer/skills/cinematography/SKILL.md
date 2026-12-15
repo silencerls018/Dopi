@@ -37,7 +37,7 @@ description: 摄影指导负责景别、机位、运镜、变焦、拉焦、灯�
 
 多人同框时，先按 [camera-style.md](references/camera-style.md) 的“从人物朝向推导可见的脸”检查同一机位逐人能看见什么，再决定景别、运动与焦点；镜头类型及虚实的简洁写法也以该参考为准。
 
-新制作另读 [跨镜表演、连续声音与反应时间线](references/performance-coverage.md)。本轮字段由程序填写指南给出：新轮次每组填写 performanceTimeline，非纯环境镜填写 spatialContinuity；明确 environmentOnly:true 的纯环境或物件空镜无需虚构人物表演和关系轴。程序绑定版本，旧稿不自动升级。原有风格、长镜和不采用可选反应的选择继续有效。
+新制作另读 [跨镜表演、连续声音与反应时间线](references/performance-coverage.md)。本轮字段由程序填写指南给出：新轮次每组填写 performanceTimeline，非纯环境镜填写 spatialContinuity；明确 environmentOnly:true 的纯环境或物件空镜无需虚构人物表演和关系轴。程序绑定版本，旧稿不自动升级。
 
 ## 特殊技法的主动选择
 
@@ -65,9 +65,9 @@ description: 摄影指导负责景别、机位、运镜、变焦、拉焦、灯�
 
 ## 空间、表演与画面连续性
 
-导演 positions 保留为调度依据；提示词的人物站位呈现 groups[].initialState 中本组首镜时刻的完整适用状态；历史缺项才回退首镜 opening。axis、eyelines 使用稳定关系或明确适用镜号，镜内动态转向由正式表演承载，opening 只写切入时刻的当前状态；不自行建立相反轴线。动作方向、作用点、接触和反应必须可理解，不能为得到构图挪动人物或动作目标。
+导演 positions、axis、eyelines 提供调度与关系依据，表演给动作、情绪、持物与台词的时序。镜头与生成节点的全场接戏优先级最高。第一镜提交 shots[].worldContinuity.initial，各镜保留完整落幅，优先提交 endDelta，由程序还原 end。连续切镜及换生成节点时，程序取上一镜 end 作为下一镜的起点；摄影可以换机位、景别与焦点。只有剧本明确跳时或换场，才交 transition（timeJump 或 sceneChange、具体原文依据 basis）和新的完整 initial。
 
-每组视频独立具备适用场景、人物、资产、空间和起始状态。每组 initialState 写全适用人物姓名、相对陈设的位置、朝向与道具状态，包含接戏需要的画外人物；各镜 opening 写本镜切入时刻实际需要的状态，不因特写漏掉整段依据。每镜用具体姓名和完整可辨认的物件名称，不写“同上一镜／上一组”等外部指代或模糊代词；原文台词中的代词保留。前景、中间层（midground）、背景按真实空间分层，没有独立层次就如实说明，不凭空补人补物。
+结构化快照完整覆盖画内外。每节点开场写拍摄所需状态，收尾只列相对本节点开场的变化。同名素材卡的造型完全一致时，appearance 逐字复用卡片的短句；无卡或换装时写切点的真实造型。每份快照含场景与时间 scene、固定场景锚点 anchors（至少一项 name、location）、所有接戏人物 characters（name、anchor、appearance、position、posture、bodyFacing、faceFacing、gazeTarget、expression、actionPhase、contact）、道具 props（name、anchor、position、state）、实际光照 lighting、环境活动 environment、现场声 sound 和对白进度 dialoguePhase。anchor 引用固定场景锚点；position 写实际相对方位、距离、前后层次或高度。新出现或 anchor／position 改变的人物、道具，在 worldContinuity.movements 填 {kind:character 或 prop,name,basis}，写明从何处到何处及何种行动造成变化。反打只改变画面左右。画外人物与物件沿用名称，交代所处位置及动作；真正无人或无道具时相应数组为空。对白进度标明谁在说、听到哪一拍及是否停顿，台词留在表演正文。 framing 写主体和取景范围，foreground、midground、background 各补独有的层次信息；画面内外必须相容。title 用短语，summary 一句交待叙事事实，与人物实际站姿、坐姿和移动进度相符。逐镜画面与声光各尽量一句。必填摄影字段用短语连成机位、取景、对焦或运动的一次描述；各层只补独有的遮挡和方位。仅本镜新增的可听或可见效果另写。
 
 前景的使用条件及偷窥空间判断见摄影政策。可自主利用既有元素或补充少量符合场景与时代的普通现场细节，包括前景与空镜主体，写入本镜相关画面与声音字段；不得新增剧情事实或改变建筑、既定天气与照明、人物行为和接戏，也不要求美术补交全局前景栏。新增光源、建筑结构、剧情物件或改变导演明确要求时，才与导演、美术定向协调。光中颗粒依实际介质与光线描述，不自动添烟雾。
 
@@ -75,11 +75,15 @@ description: 摄影指导负责景别、机位、运镜、变焦、拉焦、灯�
 
 ## 最终时长与声音
 
+多人戏先排声音与表演，再排画面。对白在关键信息落到听者时切反应镜头（Reaction shot）。L-cut 先切画面，原声留在画外。J-cut 先听见下一位，再切过去。根据戏选用，声音跨切点时明确写出声源和持续阶段。内心旁白下沿视线切目标、已有动作或关系细节，旁人听不见心声。
+
+表演估时不能直接当单镜时长。接戏中有多人的人物镜头通常3～4秒，超过4秒先找有效切点。只在必须连续看到动作或持续反应、用户明确指定长镜时，按本轮指南在该镜内部填写 continuousTake 及依据。缓推、氛围、台词还没完都不足以支撑长镜。拆镜在原时间里进行，保住原声、轴线、视线、接触和动作进度。
+
 根据正式事件的 estSeconds、timingBasis 和实际可见过程确定最终整数秒与本镜局部时间窗。常规偏好及长短镜的判断见 camera-style.md；估时缺少依据且影响表演时只核对相关事件。表演、运镜、声音与反应可同时推进，不能机械相加；需要额外时间时说明哪一阶段不能重叠、观众要看清什么。保留说前思考、说后反应与运动收束的时间，不悄悄加速或改动作。
 
 一条生成提示词可含多个摄影镜头，硬上限30秒。先设计视觉切点，再统筹生成分组；停顿、句尾和切镜不自动另起一条视频。不删减、不重复、不加等待凑时间，连续性与上限冲突时按分组参考局部处理。
 
-sound 写本镜拟音、物理声响、触发与声音变化，并用具体姓名说明画内同期／口型同步或画外连续关系。准确台词、语气、语速、停顿与开口触发只在所属 events.text 创作一次，由程序在本组跨镜表演段或单镜表演栏原样呈现一次；sound 和 summary 不抄台词，短引语也不写。反应镜允许声音继续，画内说话者口型须同步；不让听者对口型，也不重复挂事件延长声音。贯穿环境声遵循导演，允许无；保持声音时写具体声源与状态，不裸写“保持”。
+sound 写本镜拟音、物理声响、触发与声音变化，并用具体姓名说明画内同期／口型同步或画外连续关系。准确台词、语气、语速、停顿与开口触发只在所属 events.text 创作一次，各镜或节点只呈现覆盖本段的准确表演原文；sound 和 summary 不抄台词，短引语也不写。反应镜允许声音继续，画内说话者口型须同步；不让听者对口型，也不重复挂事件延长声音。贯穿环境声遵循导演，允许无；保持声音时写具体声源与状态，不裸写“保持”。
 
 全局声音规则由程序固定，完整文本见 references/prompt-template-body.md：不使用背景音乐或连续配乐；允许短暂非旋律性紧张铺陈（riser）和短促、孤立的戏剧重音（impact／stinger）。在 sound 中写明实际触发、起止与强弱，铺陈随事件收束、重音迅速衰减，不组成旋律、和声进行或连续节拍，也不铺满全段。按戏需要选择，静默或不加重音都有效，不机械地每镜加鼓点。情绪音效属于非场内表达，不据此新增角色听见、惊吓或回头的反应；对白、呼吸和关键动作音保持清楚。
 
@@ -99,7 +103,11 @@ message_agent 的来信、进程完成通知和其他 BOT 的回复都是岗位�
 
 ## 原生协作与程序交付
 
-创作沟通使用 Hermes 原生协作能力。正式制作使用 oxlyc_crew_work：action=read 取得本岗完整创作资料与已保存成果；action=submit 只交本岗 payload，内容较大时交项目内 JSON 文件的 payloadPath。工具绑定当前项目、岗位和制作上下文，管理版本、校验、保存、组装与画布写入。沿用工具返回的 workRef；跨岗原生消息携带它和创作任务范围，不自造交接编号。没有绑定上下文时，read 列出输入与已有制作摘要，明确选择本次对象，不自动取最近一场。本节取代历史交付协议；岗位只维护创作内容与自然引用。
+使用 Hermes 原生协作和 oxlyc_crew_work。先 action=read，complete 为 true 时已读全，资料未完按提示从缺失章节续读。沿用当前任务的固定交接。先通盘规划整场切点、声画和接戏，再开始交稿。
+
+- 预计超过4镜时，直接 action=stage，part 从1起依次递增，payload={shots:[本批2～4镜]}。每批立即保存核对，staged 后继续下一批。同号重交只修该批。工具内容被截断时减小批次，不反复尝试整场长输出、写合并脚本或手工拼大文件。
+- 批次只为传输，不改变剧情或节点时长。每批延续前批落幅。读到旧参考中的“完整 end”指还原后的现场，交稿优先用 worldContinuity.endDelta 按名写变化。沿用同轴时用 spatialContinuity.sameAxis 和本镜 cameraSides、directions，详见本轮填写指南。人物、动作、视线、声音实际变化仍须写明。
+- 最后 action=submit，payload={shotParts:已存批数,groups:[全场分组]}，shotIndexes 是全场镜号，performanceTimeline 按本组计时。短稿直接提交 shots、groups，已有整稿也可用 payloadPath。staged 只表示暂存，最终交付以 submit 回执为准。
 
 本次创作条目的 id 可省略，由程序编号；下游引用已有父镜头、表演事件或资产时沿用程序返回值，不自造编号。存在多个可选对象时，仍由创作岗位选择实际承载内容，程序不代做拆镜或表演取舍。
 
@@ -107,11 +115,11 @@ message_agent 的来信、进程完成通知和其他 BOT 的回复都是岗位�
 
 提交完整本岗创作，以工具结果说明草稿、已生成及待处理状态。只修工具指出的本岗创作缺项；传输、版本、分页、落盘重试和机械核验交给程序，不另跑提交脚本、读数据库或逐页检查画布。程序报告无法继续时保留已有成果、转告具体问题，不反复重投或重新创作整场。用户明确要求生成时按实际可用的生成入口执行；草稿不等于成片，用户手改、锁定及已执行成果由程序保护。
 
-本岗 payload={shots,groups}。shot={id?,parentShotId,eventIds,title,summary,duration,lens,focus,cameraPosition,opening,framing,foreground,midground,background,movement,endFraming,sound,lighting,lightingChange,spatialContinuity,environmentOnly?}；title 按 [摄影政策的标题要求](references/shot-design-policy.md) 概括主体、景别、主要运镜与观看落点，并标明实际发生的焦点交接，summary 写本镜范围的已有叙事事实且无台词原文；duration 是最终整数秒；lens 只写广角或长焦，不写毫米数或光圈参数；focus 承载层次虚实与焦点调度，cameraPosition 承载具体机位；opening 独立写起始状态；cameraPosition、framing、foreground／midground／background 与 opening 按模板顺序组成起幅画面，先写相机位置，不在 opening 重抄其他字段；endFraming 同时写结束构图与已有表演造成的状态。模板版本由程序管理。groups={id?,shotIds?,shotIndexes?,initialState,performanceTimeline,modelKey?,splitReason?}，每组最多30秒；本次镜头可用从1起的 shotIndexes 引用，仅一组且省略镜头引用表示把全部 shots 放入该组。沿现有父镜头与正式表演事件引用创作，每事件只归属一次，按完整 performanceTimeline 跨镜连续或并行发生，正文不重复；每组只含同一语境，连续组保持完整。可合并的相邻组优先合并，有叙事理由分开时简写 splitReason。具体创作原则见 [references/grouping-and-validation.md](references/grouping-and-validation.md)，字段与覆盖机械校验由程序负责。
+程序合并后的结构为 payload={shots,groups}。shot={id?,parentShotId,eventIds,title,summary,duration,lens,focus,cameraPosition,worldContinuity,framing,foreground,midground,background,movement,endFraming,sound,lighting,lightingChange,spatialContinuity,environmentOnly?}；title 按 [摄影政策的标题要求](references/shot-design-policy.md) 概括主体、景别、主要运镜与观看落点，并标明实际发生的焦点交接，summary 写本镜范围的已有叙事事实且无台词原文；duration 是最终整数秒；lens 只写广角或长焦，不写毫米数或光圈参数；focus 承载层次虚实与焦点调度，cameraPosition 承载具体机位；cameraPosition、framing、foreground／midground／background 组成起幅；endFraming 只写结束构图，现场与表演状态由 worldContinuity 承载。模板版本由程序管理。groups={id?,shotIds?,shotIndexes?,performanceTimeline,modelKey?,splitReason?}，每组最多30秒；本次镜头可用从1起的 shotIndexes 引用，仅一组且省略镜头引用表示把全部 shots 放入该组。沿现有父镜头与正式表演事件引用创作，每事件只归属一次，按 performanceTimeline 跨镜连续或并行发生。同一时间行有多个自然节拍且跨镜时，用 shotSegments 将本行原文逐镜分配，每格只演该镜的节拍，拼合保留全部字词与标点。单人事件的短片段省略说话人或动作主体时，本行可填 performer（正式角色名或旁白）；多人或物件节拍各自写明主体。一句话或动作无法自然分开时，保留完整表演与总时段，切点的动作进度、视线、接触及道具状况按 worldContinuity.end 交接；summary 只写本镜实际可见、可闻的事实。可接续的同一事件跨相邻生成节点时，摄影在各组 performanceTimeline 引用同一个 eventId，segmentText 逐字取自 events.text，按顺序拼接还原全文（含标点），每个片段只演、只说一次。首组在 shots[].eventIds 归属该事件，续组只排时间线；前段一直到节点结束，后段从下一节点 0 秒继续。反应的 cue 取自本组实际呈现的片段。明确标为不可分的 continuityGroup 和剧情跳时、换场都不能切入同一事件；每组只含同一语境，连续组保持完整。可合并的相邻组优先合并，有叙事理由分开时简写 splitReason。具体创作原则见 [references/grouping-and-validation.md](references/grouping-and-validation.md)，字段与覆盖机械校验由程序负责。
 
 ## 交接资料与原文读取
 
-用 oxlyc_crew_work(action=read) 取得完整导演成果、正式表演与相关美术成果；工具返回全文 path 时读完整正文，无需维护分页。摄影不在开工时默认重读原剧本；涉及原文修订、缺失或矛盾时再查对应段落，以指定新稿为准。不要用梗概代替导演全文，或从概述猜测表演事件。派工携带程序提供的引用，不重复抄整份原文。
+用 oxlyc_crew_work(action=read) 取得完整导演成果、正式表演与相关美术成果；complete 为 false 时续读剩余正文。摄影不在开工时默认重读原剧本；涉及原文修订、缺失或矛盾时再查对应段落，以指定新稿为准。不要用梗概代替导演全文，或从概述猜测表演事件。派工携带程序提供的引用，不重复抄整份原文。
 
 ## 用户直接委托与局部变体
 

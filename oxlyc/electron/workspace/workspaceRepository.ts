@@ -107,6 +107,7 @@ export function recoverWorkspaceProject(
   }
   const recovered = writeWorkspaceManifest(diagnostic.rootPath, {
     ...backup,
+    name: findRecentWorkspace(deps.settingsRoot, projectId)?.name ?? backup.name,
     lastKnownRootPath: diagnostic.rootPath,
   });
   rememberWorkspace(deps.settingsRoot, recovered);
@@ -136,6 +137,7 @@ export { deriveProjectCoverFromRaw as deriveProjectCover } from './projectCoverD
 export type { ProjectCover } from './projectCoverDerive';
 
 type RecordInput = {
+  preserveProjectName?: boolean;
   id?: unknown;
   name?: unknown;
   seedKey?: unknown;
@@ -313,7 +315,7 @@ export function saveWorkspaceProject(
     ...existing,
     // 首次真实保存 = 从草稿态 promote 为持久态：清掉 draft 标记，此后 GC 永不回收它。
     draft: undefined,
-    name: inputName(record, existing.name),
+    name: asRecordInput(record).preserveProjectName ? existing.name : inputName(record, existing.name),
     updatedAt: now,
     savedAt: now,
     revision: existing.revision + 1,

@@ -43,7 +43,7 @@ try {
   const errors = []
   page.on('pageerror', error => errors.push(error.message))
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1440, 960))
-  await page.waitForLoadState('domcontentloaded')
+  await page.waitForURL(url => url.hash.startsWith('#/studio'), { waitUntil: 'load' })
   await page.evaluate(async () => {
     const doc = text => ({ type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text }] }] })
     const snapshot = { nodes: ['focus-a', 'linked-b', 'other-c'].map((id, i) => ({
@@ -70,7 +70,8 @@ try {
   await page.locator('.canvas-loading-overlay').waitFor({ state: 'hidden' })
   const read = () => page.evaluate(() => Object.fromEntries(['focus-a', 'linked-b', 'other-c'].map(id => {
     const node = document.querySelector(`.generation-canvas-v2-node[data-node-id="${id}"]`)
-    return [id, { selected: node.dataset.selected === 'true', dimmed: node.dataset.selectionDimmed === 'true', opacity: Number(getComputedStyle(node).opacity) }]
+    const body = node.querySelector('[data-focus-body]')
+    return [id, { selected: node.dataset.selected === 'true', dimmed: node.dataset.selectionDimmed === 'true', opacity: Number(getComputedStyle(body).opacity) }]
   })))
   // The separate title control edits its name and deliberately stops selection events.
   const select = async id => {
@@ -81,25 +82,47 @@ try {
     await node.click({ position: { x: bounds.width - 40, y: bounds.height - 40 } })
     await page.waitForFunction(id => document.querySelector(`.generation-canvas-v2-node[data-node-id="${id}"]`)?.dataset.selected === 'true', id)
   }
-  const waitDimming = () => page.waitForFunction(() => {
-    const other = document.querySelector('.generation-canvas-v2-node[data-node-id="other-c"]')
-    return other?.dataset.selectionDimmed === 'true' && Number(getComputedStyle(other).opacity) === 0.24
-  })
+  const stage = page.locator('.generation-canvas-v2__stage')
+  const otherBody = page.locator('[data-node-id="other-c"] > [data-focus-body]')
+  const focusSettings = page.locator('[data-selection-focus-settings]')
+  const choose = async choice => {
+    await page.getByRole('button', { name: '设置', exact: true }).first().click()
+    await page.locator('[data-settings-tab="general"]').click()
+    await focusSettings.waitFor()
+    assert.equal(await focusSettings.getByRole('radio').count(), 7)
+    if (choice === 'dots') await focusSettings.getByRole('button').click()
+    else await focusSettings.locator(`[data-selection-focus-mode="${choice}"]`).check()
+    await page.locator(`.generation-canvas-v2__stage[data-selection-focus="${choice}"]`).waitFor()
+    assert.ok(await focusSettings.locator(`[data-selection-focus-mode="${choice}"]`).isChecked())
+    await page.keyboard.press('Escape')
+    await focusSettings.waitFor({ state: 'hidden' })
+    await page.mouse.move(5, 5)
+  }
+  assert.equal(await stage.getAttribute('data-selection-focus'), 'dots')
   for (const mode of ['normal', 'performance']) {
     if (mode === 'performance') await page.getByRole('button', { name: '进入性能模式', exact: true }).click()
     await select('focus-a')
-    await waitDimming()
+    await page.waitForFunction(() => getComputedStyle(document.querySelector('[data-node-id="other-c"] > [data-focus-body]')).maskImage.includes('radial-gradient'))
+    await page.screenshot({ path: path.join(output, `dots-${mode}.png`) })
+    await otherBody.hover()
+    assert.equal(await otherBody.evaluate(el => getComputedStyle(el).maskImage), 'none')
+    assert.equal((await read())['focus-a'].selected, true)
+    await page.mouse.move(5, 5)
+    assert.match(await otherBody.evaluate(el => getComputedStyle(el).maskImage), /radial-gradient/)
+    await choose('current')
+    await select('focus-a')
+    await page.waitForFunction(() => Number(getComputedStyle(document.querySelector('[data-node-id="other-c"] > [data-focus-body]')).opacity) === 0.24)
     const state = await read()
     assert.deepEqual(state['focus-a'], { selected: true, dimmed: false, opacity: 1 })
     assert.deepEqual(state['linked-b'], { selected: false, dimmed: false, opacity: 1 })
     assert.deepEqual(state['other-c'], { selected: false, dimmed: true, opacity: 0.24 })
     await page.screenshot({ path: path.join(output, `${mode}.png`) })
-    const stage = page.locator('.generation-canvas-v2__stage')
     const bounds = await stage.boundingBox()
     await stage.click({ position: { x: bounds.width / 2, y: 100 } })
     await page.waitForFunction(() => [...document.querySelectorAll('.generation-canvas-v2-node')].every(node => Number(getComputedStyle(node).opacity) === 1 && node.dataset.selected !== 'true'))
     assert(Object.values(await read()).every(node => !node.dimmed && node.opacity === 1))
-    console.log(`PASS ${mode}: selected + connected nodes stay clear; unrelated node fades; deselection restores all`)
+    await choose('dots')
+    console.log(`PASS ${mode}: dots, hover, saved selection, dimming, deselection, reset`)
   }
   const record = await page.evaluate(() => window.oxlycDesktop.projects.readAsync('selection-dimming'))
   assert.equal(record.payload.generationCanvas.nodes.length, 3)

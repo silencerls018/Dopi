@@ -37,27 +37,32 @@ export function setProjectPromptSkill(root: string, projectId: string, id: strin
   writeJsonFileAtomic(resolveWorkspaceRelativePath(root, settingsFile), { projectId, skillId: canonicalWritingSkillId(id) })
 }
 
-function projectSelection(root: string, projectId: string) {
+export function projectWritingSelection(root: string, projectId: string): {
+  projectDefault: string | undefined; hasWritingSelection: boolean; unavailable?: boolean; inheritedFromImport?: true
+} {
   const saved = getProjectPromptSkill(root, projectId)
   if (saved !== undefined) {
     const removed = wasDirectoryWritingSkillRemoved(saved) || (saved.startsWith('user:') && hiddenInstalledWritingSkills().includes(saved))
-    return { projectDefault: removed ? '' : canonicalWritingSkillId(saved), hasWritingSelection: true }
+    return { projectDefault: removed ? '' : canonicalWritingSkillId(saved), hasWritingSelection: true, ...(removed && { unavailable: true }) }
   }
   const source = readDramaDocument(root, projectId, { readOnly: true }).document?.skillSource
   if (source && typeof source === 'object' && 'promptSkillId' in source && typeof source.promptSkillId === 'string' && source.promptSkillId) {
-    return { projectDefault: canonicalWritingSkillId(source.promptSkillId), hasWritingSelection: true }
+    return { projectDefault: canonicalWritingSkillId(source.promptSkillId), hasWritingSelection: true, inheritedFromImport: true }
   }
   return { projectDefault: defaultDirectoryWritingSkillId(), hasWritingSelection: false }
 }
 
 export function effectiveProjectPromptSkill(root: string, projectId: string) {
-  return projectSelection(root, projectId).projectDefault
+  return projectWritingSelection(root, projectId).projectDefault
 }
 
 export function projectWritingInventory(root: string, projectId: string): DramaWritingSkillInventory {
   const entries = listDirectoryWritingSkills().map(({ source, ...row }) => ({ ...row, sourceType: source }))
   const hiddenInstalledIds = hiddenInstalledWritingSkills()
-  return { directory: getWritingDirectory(), entries, ...projectSelection(root, projectId),
+  const selection = projectWritingSelection(root, projectId)
+  const id = selection.projectDefault
+  const missing = id && ((isDirectoryWritingSkill(id) && !entries.some(entry => entry.id === id)) || hiddenInstalledIds.includes(id))
+  return { directory: getWritingDirectory(), entries, ...selection, ...(missing && { unavailable: true }),
     ...(hiddenInstalledIds.length && { hiddenInstalledIds }) }
 }
 

@@ -1,24 +1,20 @@
 import { applyGeneratedLooks } from './characterBases'
 import { importDramaMasterTable } from './model'
 import { readCharacterRelations } from './characterRelations'
+import { arrayField as items, objectField as record } from './draftFields'
+
+export { record }
 
 export type RawProject = Record<string, unknown>
 export class MissingSceneQuote extends Error {
   constructor(readonly scene: string, readonly entry: number, readonly quote: string) {
-    super('本段原文中找不到第 ' + scene + ' 场摘句：' + quote.replace(/\s+/gu, ' ').trim())
+    super(`本段原文中找不到第 ${scene} 场摘句（source_check[${JSON.stringify(scene)}][${entry}].quote）：` +
+      quote.replace(/\s+/gu, ' ').trim() + '。请从本段剧本原文直接复制对应的连续原句，替换该字段。')
   }
 }
-export type PromptProfile = { mode: 'external' | 'builtin'; source: string; fingerprint: string }
+export type PromptProfile = { mode: 'external' | 'builtin'; source: string; fingerprint: string; promptSkillId?: string }
 const categories = ['人物资产', '场景资产', '道具资产'] as const
 
-export function record(value: unknown, path: string): RawProject {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error(path + ' 应为对象')
-  return value as RawProject
-}
-function items(value: unknown, path: string): unknown[] {
-  if (!Array.isArray(value)) throw new Error(path + ' 应为数组')
-  return value
-}
 function str(value: unknown, path: string) {
   if (typeof value !== 'string' || !value.trim()) throw new Error(path + ' 不能为空')
   return value
@@ -27,15 +23,17 @@ function dictionary(value: unknown, path: string) {
   return record(value ?? {}, path)
 }
 function records(value: unknown, path: string) {
-  return items(value, path).map(item => record(item, path))
+  return items(value, path).map((item, index) => record(item, `${path}[${index}]`))
 }
 function rowsByName(value: unknown, path: string, analysisOnly = false) {
   const table = new Map<string, [string, string, string]>()
-  for (const row of items(value, path)) {
-    if (!Array.isArray(row) || row.length !== 3 || typeof row[1] !== 'string') throw new Error(path + ' 需要名称、范围、提示词三列')
-    const key = str(row[0], path + ' 标准名')
+  for (const [index, item] of items(value, path).entries()) {
+    const rowPath = `${path}[${index}]`
+    const row = items(item, rowPath)
+    if (row.length !== 3 || typeof row[1] !== 'string') throw new Error(rowPath + ' 需要名称、范围、提示词三列，范围应为文本')
+    const key = str(row[0], rowPath + '[0] 标准名')
     if (table.has(key)) throw new Error(path + ' 标准名重复：' + key)
-    table.set(key, [key, row[1], analysisOnly && row[2] === '' ? '' : str(row[2], path + ' 提示词')])
+    table.set(key, [key, row[1], analysisOnly && row[2] === '' ? '' : str(row[2], rowPath + '[2] 提示词')])
   }
   return table
 }
@@ -112,16 +110,17 @@ export function mergeBreakdownUnit(base: RawProject | null, delta: RawProject, u
     }
     return row
   }
-  const source = Object.fromEntries(Object.entries(record(delta.source_check, '本段 source_check'))
-    .map(([sc, entries]) => [sc, records(entries, '第 ' + sc + ' 场摘句').map(sourceSpelling)]))
+  const source: Record<string, RawProject[]> = Object.fromEntries(Object.entries(record(delta.source_check, '本段 source_check'))
+    .map(([sc, entries]) => [sc, records(entries, `source_check[${JSON.stringify(sc)}]`).map(sourceSpelling)]))
   for (const s of scenes) {
     const sc = str(s.sc, 'scene_index.sc')
     if (seen.has(sc)) throw new Error('场号「' + sc + '」与已登记场次重复，请按原文区分集场号或同号异场。')
     seen.add(sc)
-    const evidence = records(source[sc], '第 ' + sc + ' 场摘句')
+    const evidencePath = `source_check[${JSON.stringify(sc)}]`
+    const evidence = records(source[sc], evidencePath)
     if (!evidence.length) throw new Error('第 ' + sc + ' 场缺少原文摘句')
     for (const [entry, e] of evidence.entries()) {
-      const quote = str(e.quote, 'source_check.quote').replace(/\s+/gu, ' ').trim()
+      const quote = str(e.quote, `${evidencePath}[${entry}].quote`).replace(/\s+/gu, ' ').trim()
       if (!normalizedText.includes(quote)) throw new MissingSceneQuote(sc, entry, e.quote as string)
     }
   }
@@ -166,11 +165,11 @@ export function mergeBreakdownUnit(base: RawProject | null, delta: RawProject, u
   const touched = new Map<string, Set<string>>()
   const declared = new Map<string, Set<string>>()
   for (const category of categories) {
-    const old = rowsByName(oldAssets[category] ?? [], category, analysisOnly)
+    const old = rowsByName(oldAssets[category] ?? [], '已有工作稿 assets.' + category, analysisOnly)
     touched.set(category, new Set(old.keys()))
     const profiles = { ...dictionary(perAsset[category], 'asset_prompt_profiles.' + category) }
     const updated = new Map(old)
-    const newNames = rowsByName(added[category], category, analysisOnly)
+    const newNames = rowsByName(added[category], 'assets.' + category, analysisOnly)
     const kind = category === '场景资产' ? 'scene' : category === '道具资产' ? 'prop' : ''
     const aliases = dictionary(canon[kind], 'canon.' + kind)
     const reported = new Set<string>()
@@ -184,9 +183,12 @@ export function mergeBreakdownUnit(base: RawProject | null, delta: RawProject, u
       reported.add(key)
       const already = old.get(key)
       if (already) {
-        if (already[2] !== row[2]) notices.add(category + '「' + key + '」提示词与已有工作稿不同，已保留原提示词。')
+        if (already[2] !== row[2] && (!analysisOnly || row[2])) notices.add(category + '「' + key + '」提示词与已有工作稿不同，已保留原提示词。')
         updated.set(key, [key, appendScope(updated.get(key)![1], row[1]), already[2]])
       } else {
+        if (analysisOnly && generated && row[2]) {
+          throw new Error('本次只拆资产清单，请将新增资产「' + key + '」的提示词留空后重交本段。')
+        }
         updated.set(key, row)
         if (JSON.stringify(profile) !== JSON.stringify(oldProfile)) Object.defineProperty(profiles, key, { value: profile, enumerable: true, configurable: true, writable: true })
       }
@@ -199,13 +201,14 @@ export function mergeBreakdownUnit(base: RawProject | null, delta: RawProject, u
   for (const key of ['looks','canon','asset_versions','look_edits','prop_edits']) {
     if (delta[key] !== undefined || previous[key] !== undefined) merged[key] = mergeField(previous[key], delta[key], key, notices)
   }
-  const newChecks = Object.fromEntries(Object.entries(source).map(([sc, entries]) => [sc, records(entries, 'source_check.' + sc).map(evidence => {
+  const newChecks = Object.fromEntries(Object.entries(source).map(([sc, entries]) => [sc, entries.map((evidence, index) => {
     const normalized = { ...evidence }
     for (const [field, kind] of [['scenes','scene'], ['props','prop']] as const) {
       if (evidence[field] === undefined) continue
       const aliases = dictionary(canon[kind], 'canon.' + kind)
-      normalized[field] = items(evidence[field], 'source_check.' + field).map(item => {
-        const name = str(item, field)
+      const fieldPath = `source_check[${JSON.stringify(sc)}][${index}].${field}`
+      normalized[field] = items(evidence[field], fieldPath).map((item, itemIndex) => {
+        const name = str(item, `${fieldPath}[${itemIndex}]`)
         return Object.prototype.hasOwnProperty.call(aliases, name) ? aliases[name] : name
       })
     }
@@ -246,7 +249,7 @@ export function priorDirectory(raw: RawProject | null) {
   return { project: raw.meta && { title: (raw.meta as RawProject).title, style: (raw.meta as RawProject).style },
     roles, sceneIds: indexOfProject(raw).map(s => s.sc), canon: raw.canon, assets: Object.fromEntries(categories.map(c => {
       const specs = dictionary(versions[c], c)
-    return [c, [...rowsByName(assets[c] ?? [], c, true).keys()].map(n => {
+      return [c, [...rowsByName(assets[c] ?? [], 'assets.' + c, true).keys()].map(n => {
         const spec = dictionary(Object.prototype.hasOwnProperty.call(specs,n) ? specs[n] : undefined, n)
         return [n, spec.role_key ?? (c === '人物资产' ? owner.get(n) : '') ?? '', spec.family ?? '', spec.variant ?? '', ...(c === '人物资产' ? [dictionary(Object.prototype.hasOwnProperty.call(raw.look_edits ?? {}, n) ? dictionary(raw.look_edits, 'look_edits')[n] : undefined, n).source_asset ?? '基础形象'] : [])]
       })]

@@ -1,11 +1,12 @@
 import { includedProps, includePropsInPrompt } from '../../../electron/shared/drama/productionRules'
 import type { DramaPromptLanguage } from '../../../electron/shared/drama/promptLanguage'
+import { getDramaStatePromptText } from '../../../electron/shared/drama/statePromptText'
 import type { DramaGenerationRecord } from './generation'
 import type { DramaAsset } from './model'
 import type { DramaImageWriting } from './generationWriting'
 import type { DramaImageRef } from './persistence'
 import { dramaAssetImagePrompt, isWardrobeEdit } from '../../../electron/shared/drama/wardrobeEdit'
-import { resolveDramaImageWriting, resolvedDramaImageWriting } from './imagePromptSelection'
+import { resolveDramaImageWriting, resolvedDramaImageWriting, selectDramaPromptText } from './imagePromptSelection'
 
 /** A batch choice pins a particular project image, even if the source's selection later changes. */
 export type DramaReferenceOverride = { image: DramaImageRef; sourceId: string | null; sourceName: string }
@@ -37,11 +38,16 @@ export function directDramaImageWriting(asset: DramaAsset, outfit?: string, clot
   promptDraft?: string, language: DramaPromptLanguage = 'en'): DramaImageWriting {
   const raw = rawDirectDramaImageWriting(asset, outfit, clothingImage, assets, promptDraft)
   if (promptDraft !== undefined) return resolveDramaImageWriting(raw, language, asset.name)
-  let paired = false
+  const defaultState = !outfit?.trim() && !clothingImage ? asset.statePrompts?.[0] : undefined
+  const saved = defaultState && getDramaStatePromptText(asset, defaultState, true)
+  let promptLanguage = saved?.promptLanguage
+  let selectedText = false
   const negatives = new Set<string>()
+  if (saved?.negativePrompt) negatives.add(selectDramaPromptText(saved.negativePrompt, language, asset.name))
   const select = (prompt: string) => {
     const selected = resolveDramaImageWriting({ prompt }, language, asset.name)
-    if (selected.promptLanguage) paired = true
+    if (selected.promptLanguage) promptLanguage = selected.promptLanguage
+    if (selected.prompt !== prompt) selectedText = true
     if (selected.negativePrompt) negatives.add(selected.negativePrompt)
     return selected.prompt
   }
@@ -65,13 +71,13 @@ export function directDramaImageWriting(asset: DramaAsset, outfit?: string, clot
     const prompt = select(asset.prompt)
     card = { ...asset, prompt, dependencies: asset.dependencies.map(link => ({ ...link, editPrompt: select(link.editPrompt) })) }
   }
-  if (!paired && !negatives.size) return resolvedDramaImageWriting(raw)
-  const english = paired && language === 'en'
+  if (!promptLanguage && !negatives.size && !selectedText) return resolvedDramaImageWriting(raw)
+  const english = promptLanguage === 'en'
   let prompt = dramaOutfitPrompt(card, outfit, clothingImage, english)
   const props = includedProps(asset.id, assets)
   if (english && props.length) prompt = 'Include these props in the image: ' + props.join(', ') + '.\n' + prompt
   else prompt = includePropsInPrompt(asset, assets, prompt)
-  return resolvedDramaImageWriting({ ...raw, prompt, ...(paired ? { promptLanguage: language } : {}), ...(negatives.size ? { negativePrompt: [...negatives].join('\n\n') } : {}) })
+  return resolvedDramaImageWriting({ ...raw, prompt, ...(promptLanguage && { promptLanguage }), ...(negatives.size ? { negativePrompt: [...negatives].join('\n\n') } : {}) })
 }
 
 /** A project default can style ordinary cards while a referenced character uses the user's outfit verbatim. */

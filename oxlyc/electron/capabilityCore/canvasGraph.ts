@@ -9,12 +9,20 @@
 // 任何业务逻辑**，只按那份形状增删改 JSON。建出的节点是「最小合法节点」——renderer 载入时
 // 走既有 normalize（categoryMigration / getNodeSize 等）补全，不在这里抢着算。
 import { randomUUID } from 'node:crypto'
+import { canvasNodeKinds } from '../shared/canvasControl'
+import { upsertPromptAssetReference } from '../shared/assetReferenceName'
 import { markdownToTiptapContent } from './markdownToTiptap'
+import { materializeShotBlockingEdges } from '../shared/shotBlockingAssetEdges'
+import { rejectShotOriginParams } from '../shared/shotBlockingOrigin'
+import { shotBlockingUsagesForNode, type ShotBlockingUsage } from '../shared/shotBlockingUsages'
 
 /** 画布快照（project.json payload.generationCanvas 的纯 JSON 形状）。 */
 export type CanvasSnapshot = {
+  /** Transient, only requested for layout. Never part of a saved project. */
+  capabilityLayout?: { sizes: Record<string, { width: number; height: number }>; busyNodeIds: string[] }
   capabilityCanvasId?: string
   capabilitySceneName?: string
+  capabilityCategoryId?: string
   nodes: CanvasNode[]
   edges: CanvasEdge[]
   groups?: CanvasGroup[]
@@ -41,6 +49,7 @@ export type CanvasEdge = {
   target: string
   mode?: string
   order?: number
+  viaPromptReference?: boolean
 }
 
 export type CanvasGroup = {
@@ -77,6 +86,8 @@ export type AssetGroupSpec = {
   parentGroup?: { key?: string; name?: string }
   nodes?: Array<NodeSpec & { assetId?: string }>
 }
+
+export type GeneratedAssetReference = { name: string; description: string; nodeIds: string[] }
 
 export type ConnectionSpec = {
   source: string
@@ -136,6 +147,7 @@ export function normalizeSnapshot(value: unknown): CanvasSnapshot {
   return {
     ...(typeof raw.capabilityCanvasId === 'string' ? { capabilityCanvasId: raw.capabilityCanvasId } : {}),
     ...(typeof raw.capabilitySceneName === 'string' && raw.capabilitySceneName.trim() ? { capabilitySceneName: raw.capabilitySceneName.trim() } : {}),
+    ...(typeof raw.capabilityCategoryId === 'string' && raw.capabilityCategoryId ? { capabilityCategoryId: raw.capabilityCategoryId } : {}),
     nodes: nodes.filter((node) => node && typeof node.id === 'string'),
     edges: edges.filter((edge) => edge && typeof edge.id === 'string' && typeof edge.source === 'string' && typeof edge.target === 'string'),
     groups: Array.isArray(raw.groups)
@@ -148,12 +160,15 @@ export function normalizeSnapshot(value: unknown): CanvasSnapshot {
 }
 
 /** 读画布：返回精简到「外部 agent 需要据此决策」的字段，不灌完整 raw（R2 极简）。 */
-export function readCanvas(snapshot: CanvasSnapshot): {
+export function readCanvas(snapshot: CanvasSnapshot, inspectNodeId?: string): {
+  shotBlocking?: {nodeId:string; usages:ShotBlockingUsage[]}
   nodes: Array<{ id: string; kind: string; title: string; prompt: string; status: string; position: { x: number; y: number }; size?: { width: number; height: number }; locked: boolean; references?: string[]; modelKey?: string; hasResult: boolean; categoryId: string; groupId: string }>
   edges: Array<{ id: string; source: string; target: string; mode: string }>
   groups: Array<{ id: string; name: string; categoryId: string; nodeIds: string[]; groupKey: string }>
 } {
   return {
+    ...(inspectNodeId && { shotBlocking:{nodeId:inspectNodeId,
+      usages:shotBlockingUsagesForNode(inspectNodeId,snapshot.nodes,snapshot.edges)} }),
     nodes: snapshot.nodes.map((node) => ({
       id: node.id,
       kind: node.kind,
@@ -198,9 +213,12 @@ export function addNodes(
   // 起始落点：现有节点最大 y 之下，避免叠在已有内容上。
   const baseY = next.nodes.reduce((max, node) => Math.max(max, (node.position?.y ?? 0) + (node.size?.height ?? DEFAULT_NODE_SIZE.height)), 0)
   specs.forEach((spec, index) => {
+    rejectShotOriginParams(spec.meta)
+    rejectShotOriginParams(spec.params)
     const id = genId('node')
     ids.push(id)
     const kind = (spec.kind && spec.kind.trim()) || 'text'
+    if (!canvasNodeKinds.some(value => value === kind)) throw new Error(`未知画布节点类型：${kind}`)
     // 把「推荐模型 + 生成参数 + 其它元数据」合并进 node.meta（renderer 的 plannedNodeMeta 自铺同源）。
     const meta: Record<string, unknown> = { ...(spec.meta || {}) }
     if (spec.modelKey) meta.modelKey = spec.modelKey
@@ -225,6 +243,8 @@ export function addNodes(
       status: 'idle',
     })
   })
+  if (specs.some(spec=>spec.kind==='video' && spec.prompt?.includes('@[asset:')))
+    Object.assign(next,materializeShotBlockingEdges(next.nodes,next.edges,new Set(ids)))
   return { snapshot: next, ids }
 }
 
@@ -431,7 +451,37 @@ export function setNodePrompt(
     ...(next.nodes[index].kind === 'text' ? { contentJson: { type: 'doc', content: markdownToTiptapContent(prompt) } } : {}),
     ...(typeof title === 'string' && title.trim() ? { title: title.trim() } : {}),
   }
+  if (next.nodes[index].kind==='video' && prompt!==snapshot.nodes[index].prompt)
+    Object.assign(next,materializeShotBlockingEdges(next.nodes,next.edges,new Set([nodeId])))
   return { snapshot: next, changed: true }
+}
+
+/** Save the authored mention while the asset is still queued. A video can resolve the file by node ID once ready. */
+export function writeGeneratedAssetReferences(snapshot: CanvasSnapshot, asset: CanvasNode, reference: GeneratedAssetReference): CanvasSnapshot {
+  const canvasId = snapshot.capabilityCanvasId ?? 'legacy'
+  const name = reference.name.trim()
+  const file = (asset.result as { url?: string } | undefined)?.url
+  for (const id of new Set(reference.nodeIds)) {
+    const target = snapshot.nodes.find(item => item.id === id)
+    if (!target || target.id === asset.id) throw new Error(`请核对本画布使用该资产的提示词节点：${id}`)
+    const bindings = Array.isArray(target.meta?.videoAssetBindings) ? target.meta.videoAssetBindings : []
+    const named = bindings.filter(b => b?.name === name || b?.tag === name)
+    const files = [file, ...named.map(b => b.imageUrl)].filter((url): url is string => typeof url === 'string')
+    const prompt = upsertPromptAssetReference(target.prompt ?? '', name, reference.description, files)
+    const pinned = named.some(b => b.imageUrl || (typeof b.id === 'string' && b.id.includes(':image:')) || (b.nodeId && b.canvasId === canvasId))
+    const bind = target.kind === 'video' && !pinned
+    if (prompt === target.prompt && !bind) continue
+    if (target.locked) throw new Error(`提示词节点已锁定：${target.title || id}`)
+    snapshot = setNodePrompt(snapshot, id, prompt).snapshot
+    if (bind) {
+      const saved = snapshot.nodes.find(item => item.id === id)!
+      const stableId = asset.meta?.dramaAssetId || asset.meta?.assetId
+      const binding = { id: typeof stableId === 'string' ? stableId : 'node:' + canvasId + ':' + asset.id,
+        name, tag: name, canvasId, nodeId: asset.id }
+      saved.meta = { ...saved.meta, videoAssetBindings: [...bindings.filter(b => !named.includes(b)), binding] }
+    }
+  }
+  return snapshot
 }
 
 /** 删节点 + 其关联边（入边出边都删，避免悬挂边）。返回新快照 + 实删 id。 */

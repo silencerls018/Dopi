@@ -1,6 +1,6 @@
 import { _electron } from 'playwright'
 import { createRequire } from 'node:module'
-import { mkdtempSync, writeFileSync, readFileSync, existsSync, unlinkSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, unlinkSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import assert from 'node:assert/strict'
@@ -244,11 +244,11 @@ try {
     await page.waitForFunction(() => currentCandidate?.provider === 'chosic' && currentCandidate.preview && !candidateOperation)
     await page.locator('#candidatePlayer').evaluate(async audio => { audio.muted = true; audio.currentTime = 0.5; await audio.play() })
     await page.locator('#musicResultList .row-favorite').first().click()
-    await page.waitForFunction(() => favoriteData.items.some(item => item.track.provider === 'chosic' && item.status === 'ready'))
+    await page.waitForFunction(() => favoriteData.items.some(item => item.track.provider === 'chosic' && item.status === 'linked'))
     let firstFavorite = await page.evaluate(() => favoriteData.items.find(item => item.track.provider === 'chosic'))
-    await page.waitForFunction(filePath => currentCandidate?.filePath === filePath && !currentCandidate.preview && document.getElementById('candidatePlayer').currentTime >= 0.5 && !document.getElementById('candidatePlayer').paused, firstFavorite.track.filePath)
-    assert.match(await page.locator('#candidatePlayer').getAttribute('src'), /^file:/)
-    assert.equal(await page.evaluate(() => currentCandidate.favoriteId), undefined, 'Using a favorite file must not change the search playback queue')
+    assert.equal(firstFavorite.track.filePath, undefined)
+    assert.match(await page.locator('#candidatePlayer').getAttribute('src'), /^music-preview:/)
+    assert.equal(await page.evaluate(() => currentCandidate.favoriteId), undefined, 'Bookmarking keeps the search playback queue')
     await page.locator('#candidatePlayer').evaluate(audio => audio.pause())
     assert.equal(await page.locator('#musicResultList .row-favorite').first().getAttribute('aria-pressed'), 'true')
     assert.equal(await page.locator('#musicResultList .favorite-label').first().innerText(), '收藏', 'The label stays the same after saving; only the heart changes')
@@ -256,17 +256,29 @@ try {
     assert.notEqual(heart.fill, 'none'); assert.equal(heart.fill, heart.color)
     const rgb = heart.color.match(/\d+/g).map(Number); assert.ok(rgb[0] > rgb[1] && rgb[0] > rgb[2], 'Saved favorites use a red heart')
     assert.equal(firstFavorite.collectionId, 'default')
-    assert.equal(path.dirname(firstFavorite.track.filePath), path.join(temp, '音乐', '收藏音乐'))
-    const firstBytes = readFileSync(firstFavorite.track.filePath)
     const copy = path.join(temp, 'music-copy.mp3')
     await app.evaluate(({ dialog }, filePath) => { dialog.showSaveDialog = async () => ({ canceled: false, filePath }) }, copy)
     await page.locator('#musicResultList .row-save-as').first().click()
     await page.waitForFunction(destination => document.getElementById('status').textContent.includes(destination), copy)
-    assert.deepEqual(readFileSync(copy), firstBytes)
-    assert.deepEqual(readFileSync(firstFavorite.track.filePath), firstBytes)
+    const firstBytes = readFileSync(copy)
+    assert.ok(firstBytes.length > 1024)
     await app.evaluate(({ dialog }) => { dialog.showSaveDialog = async () => ({ canceled: true }) })
     await page.locator('#musicResultList .row-save-as').first().click()
     assert.equal(await page.evaluate(() => favoriteData.items.length), 1)
+    // Older versions stored a full audio copy. Exercise category moves, reveal
+    // and offline playback with that on-disk format as well as new bookmarks.
+    const { createMusicFavorites } = require('../../resources/music-workbench/music-favorites')
+    const legacyStore = createMusicFavorites(temp)
+    function seedLegacyDownload(item) {
+      const root = path.join(temp, '音乐')
+      const directory = path.join(root, '收藏音乐')
+      mkdirSync(directory, { recursive: true })
+      const filePath = path.join(directory, item.id + '.mp3')
+      writeFileSync(filePath, firstBytes)
+      return legacyStore.complete(item.id, { ...item.track, filePath }, root)
+    }
+    firstFavorite = seedLegacyDownload(firstFavorite)
+    await page.evaluate(() => refreshFavorites())
     // Right-clicking a search result offers the same category picker as the arrow.
     await app.evaluate(({ shell }) => { globalThis.musicRevealedFiles = []; shell.showItemInFolder = filePath => { globalThis.musicRevealedFiles.push(filePath) } })
     await page.locator('#musicResultList .music-result-row').first().click({ button: 'right' })
@@ -301,14 +313,14 @@ try {
     await page.waitForFunction(({ id, category }) => favoriteData.items.find(item => item.id === id).collectionId === category, { id: firstFavorite.id, category: battle.id })
     firstFavorite = await page.evaluate(id => favoriteData.items.find(item => item.id === id), firstFavorite.id)
     assert.equal(path.dirname(firstFavorite.track.filePath), path.join(temp, '音乐', '收藏音乐', '战斗类'))
-    // A failed transfer remains recorded, then succeeds on an explicit retry.
+    // The second bookmark succeeds even when the audio site rejects requests.
     await app.evaluate(() => { globalThis.musicRejectAudio = true })
     await page.locator('#musicResultList .row-favorite').nth(1).click()
-    await page.waitForFunction(() => favoriteData.items.some(item => item.status === 'failed'))
+    await page.waitForFunction(() => favoriteData.items.some(item => item.status === 'linked'))
     assert.equal(await page.evaluate(() => favoriteData.items.length), 2)
     await app.evaluate(() => { globalThis.musicRejectAudio = false })
-    await page.locator('#musicResultList .row-retry-download').click()
-    await page.waitForFunction(() => favoriteData.items.length === 2 && favoriteData.items.every(item => item.status === 'ready'))
+    seedLegacyDownload(await page.evaluate(() => favoriteData.items.find(item => item.status === 'linked')))
+    await page.evaluate(() => refreshFavorites())
     // Generated audio uses a synthetic service response; no paid request is made.
     await app.evaluate(() => {
       globalThis.oxlycMusicIntegration.credentials = kind => {

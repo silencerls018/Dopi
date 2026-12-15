@@ -14,7 +14,8 @@ describe('canvas native fullscreen contract', () => {
     expect(shell).not.toContain('.then(applyCanvasFocusMode)')
     expect(shell).not.toContain('applyCanvasFocusMode(fullscreen)')
     expect(shell).toContain('if (document.fullscreenElement || event.repeat) return')
-    expect(shell).toContain('if (!active) return')
+    // Ignore both the success and failure callbacks when a newer request took over.
+    expect(shell.match(/if \(!active \|\| canvasFocusModeRef\.current !== next\) return/g)).toHaveLength(2)
     expect(shell).toContain('applyCanvasFocusMode(!next)')
   })
   it('routes explicit fullscreen state through the sender-owned BrowserWindow', () => {

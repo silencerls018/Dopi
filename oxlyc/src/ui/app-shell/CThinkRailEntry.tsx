@@ -36,7 +36,7 @@ export function CThinkRailEntry() {
             title={uiText('cThinkAi')}
             disabled={opening}
             onClick={() => void open()}
-            className="relative flex w-12 cursor-pointer flex-col items-center justify-center gap-1 rounded-oxlyc-sm border-0 bg-transparent py-1.5 text-oxlyc-ink-60 transition-colors hover:bg-oxlyc-ink-05 hover:text-oxlyc-ink disabled:opacity-60"
+            className="studio-rail__button relative flex w-12 cursor-pointer flex-col items-center justify-center gap-1 rounded-oxlyc-sm border-0 bg-transparent py-1.5 text-oxlyc-ink-60 transition-colors hover:bg-oxlyc-ink-05 hover:text-oxlyc-ink disabled:opacity-60"
           >
             <CThinkLogo />
             <span className={NAVIGATION_RAIL_LABEL_CLASS}>{uiText('cThinkAi')}</span>

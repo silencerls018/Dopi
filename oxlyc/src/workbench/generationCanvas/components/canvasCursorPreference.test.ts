@@ -1,13 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   CANVAS_CURSOR_PRESETS,
-  FEATURED_CANVAS_CURSOR_PRESETS,
-  hideCanvasCursorPreset,
   readCanvasCursorPreference,
   readCustomCanvasCursor,
-  readHiddenCanvasCursorIds,
   removeCustomCanvasCursor,
-  restoreHiddenCanvasCursorPresets,
   resolveCanvasCursorCss,
   resolveCanvasCursorSet,
   setCanvasCursorPreference,
@@ -28,42 +24,45 @@ beforeEach(() => {
 })
 
 describe('canvas cursor preference', () => {
-  it('ships the requested cursor families with valid CSS fallbacks', () => {
-    expect(FEATURED_CANVAS_CURSOR_PRESETS.map((preset) => preset.id)).toEqual([
-      'system',
-      'bibataModernIce',
-      'bibataModernClassic',
-      'capitaineDark',
-      'capitaineLight',
-    ])
-    expect(CANVAS_CURSOR_PRESETS).toHaveLength(85)
-    expect(CANVAS_CURSOR_PRESETS.filter((preset) => preset.source === 'Catppuccin')).toHaveLength(64)
-    expect(CANVAS_CURSOR_PRESETS.filter((preset) => preset.source === 'Apple Catppuccin')).toHaveLength(10)
-    expect(CANVAS_CURSOR_PRESETS.filter((preset) => preset.source === 'Kenney')).toHaveLength(4)
-    expect(CANVAS_CURSOR_PRESETS.filter((preset) => preset.source === 'Phinger')).toHaveLength(1)
-    expect(CANVAS_CURSOR_PRESETS.filter((preset) => preset.source === 'Blue Archive')).toHaveLength(1)
-    for (const preset of CANVAS_CURSOR_PRESETS) {
-      expect(preset.preview).toMatch(/^data:image\/(?:svg\+xml|png|x-icon)/)
-      expect(resolveCanvasCursorCss(preset.id)).toMatch(/default$/)
-      expect(Object.keys(resolveCanvasCursorSet(preset.id))).toHaveLength(15)
-      expect(Object.values(resolveCanvasCursorSet(preset.id)).every((cursor) => typeof cursor === 'string' && cursor.length > 0)).toBe(true)
+  it('features original drawings with matching preview, hotspot and native tool cursors', () => {
+    const [system, ...drawings] = CANVAS_CURSOR_PRESETS
+    expect(readCanvasCursorPreference()).toBe('system')
+    expect(system.id).toBe('system')
+    expect(system.css).toBe('default')
+    expect(new Set(CANVAS_CURSOR_PRESETS.map((preset) => preset.id)).size).toBe(CANVAS_CURSOR_PRESETS.length)
+    expect(Object.keys(resolveCanvasCursorSet('system'))).toHaveLength(15)
+    expect(drawings).toHaveLength(11)
+    expect(new Set(drawings.map((item) => item.preview)).size).toBe(drawings.length)
+    for (const preset of drawings) {
+      expect(preset.id).toMatch(/^dopi-/)
+      expect(decodeURIComponent(preset.preview)).toContain('width="32" height="32" viewBox="0 0 32 32"')
+      expect(preset.css.startsWith(`url("${preset.preview}") `)).toBe(true)
+      expect(preset.css).toMatch(preset.id === 'dopi-focus' ? / 16 16, default$/ : / [3-6] [34], default$/)
+      expect(resolveCanvasCursorSet(preset.id)).toEqual({ ...resolveCanvasCursorSet('system'), default: preset.css })
     }
   })
 
-  it('persists removed presets and safely resets an active removed cursor', () => {
-    setCanvasCursorPreference('catppuccin-mocha-pink')
-    hideCanvasCursorPreset('catppuccin-mocha-pink')
-    expect(readHiddenCanvasCursorIds()).toEqual(['catppuccin-mocha-pink'])
-    expect(readCanvasCursorPreference()).toBe('system')
-
-    restoreHiddenCanvasCursorPresets()
-    expect(readHiddenCanvasCursorIds()).toEqual([])
+  it('uses the system pointer for retired or unknown IDs without losing a saved upload', () => {
+    const upload = 'data:image/png;base64,AAAA'
+    setCustomCanvasCursor(upload)
+    for (const id of ['bibataModernIce', 'capitaineDark', 'catppuccin-mocha-pink', 'macos-black', 'kenney-pixel', 'blue-archive', 'phinger-dark', 'unknown']) {
+      storage.set('oxlyc.canvas-cursor-preset.v1', id)
+      expect(readCanvasCursorPreference()).toBe('system')
+      expect(resolveCanvasCursorSet(id)).toEqual(resolveCanvasCursorSet('system'))
+      expect(readCustomCanvasCursor()).toBe(upload)
+    }
   })
 
-  it('persists a preset and falls back from unknown values', () => {
-    setCanvasCursorPreference('bibataModernIce')
-    expect(readCanvasCursorPreference()).toBe('bibataModernIce')
-    storage.set('oxlyc.canvas-cursor-preset.v1', 'unknown')
+  it('keeps original drawings available even when older versions hid them', () => {
+    storage.set('oxlyc.canvas-cursor-hidden.v1', JSON.stringify(['dopi-prism']))
+    setCanvasCursorPreference('dopi-prism')
+    expect(readCanvasCursorPreference()).toBe('dopi-prism')
+  })
+
+  it('falls back when the selected upload is missing or malformed', () => {
+    storage.set('oxlyc.canvas-cursor-preset.v1', 'custom')
+    expect(readCanvasCursorPreference()).toBe('system')
+    storage.set('oxlyc.canvas-cursor-custom.v1', 'not-an-image')
     expect(readCanvasCursorPreference()).toBe('system')
   })
 
@@ -75,6 +74,14 @@ describe('canvas cursor preference', () => {
     expect(resolveCanvasCursorCss('custom')).toContain(custom)
     removeCustomCanvasCursor()
     expect(readCanvasCursorPreference()).toBe('system')
+    expect(readCustomCanvasCursor()).toBeNull()
+  })
+
+  it('keeps the selected drawing when an unused upload is removed', () => {
+    setCustomCanvasCursor('data:image/png;base64,AAAA')
+    setCanvasCursorPreference('dopi-prism')
+    removeCustomCanvasCursor()
+    expect(readCanvasCursorPreference()).toBe('dopi-prism')
     expect(readCustomCanvasCursor()).toBeNull()
   })
 })

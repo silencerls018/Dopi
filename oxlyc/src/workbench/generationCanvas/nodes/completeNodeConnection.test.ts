@@ -48,6 +48,22 @@ const edgesTo = (id: string) => useGenerationCanvasStore.getState().edges.filter
 
 beforeEach(() => seed([]))
 
+it('draws a regular image edge for a blocking drawing with no mention, and treats a saved reference edge as the same connection', () => {
+  const source={...imageNode('drawing'),result:{id:'r',type:'image' as const,url:'https://media.example/start.png'},meta:{sceneDraftKey:'shot-blocking:other',blockingForVideoNodeId:'other'}}
+  const target={...plainVideoNode('video'),meta:{modelKey:'seedance-2.5',vendor:'sixhome',archetype:{id:'sixhome-video',modeId:'reference'}}}
+  seed([source,target])
+  const store=useGenerationCanvasStore.getState
+  store().startConnection(source.id)
+  expect(canCompleteNodeConnection(target.id)).toBe(true)
+  completeNodeConnection(target.id)
+  expect(edgesTo(target.id)).toMatchObject([{source:source.id,target:target.id,mode:'character_ref'}])
+  expect(store().nodes.find(n=>n.id===target.id)?.prompt).toBe('')
+  store().updateEdgeMode(edgesTo(target.id)[0].id,'reference')
+  store().startConnection(source.id)
+  completeNodeConnection(target.id)
+  expect(edgesTo(target.id)).toMatchObject([{source:source.id,mode:'reference'}])
+})
+
 it('connecting ten images preserves the explicitly chosen video mode', () => {
   const sources = Array.from({ length: 10 }, (_, index) => imageNode(`image-${index}`, `https://cdn/${index}.png`))
   const target = { ...plainVideoNode('dst'), meta: { archetype: { id: 'libtv-seedance-25', modeId: 't2v' } } }

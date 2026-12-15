@@ -53,6 +53,10 @@ export function NodeVideoPlaybackGuard({
     if (DRAG_ISOLATION_TRIAL) videoRef.current?.pause()
   }, [])
   const hoverPlayTimerRef = React.useRef<number | null>(null)
+  const cancelHoverPlay = React.useCallback(() => {
+    if (hoverPlayTimerRef.current !== null) window.clearTimeout(hoverPlayTimerRef.current)
+    hoverPlayTimerRef.current = null
+  }, [])
   const [hovered, setHovered] = React.useState(false)
   const [paused, setPaused] = React.useState(true)
   const [muted, setMuted] = React.useState(Boolean(initialMuted))
@@ -76,6 +80,7 @@ export function NodeVideoPlaybackGuard({
 
   const togglePlayback = React.useCallback(() => {
     if (generating) return
+    cancelHoverPlay()
     const video = videoRef.current
     if (!video) return
     if (video.paused) {
@@ -85,40 +90,42 @@ export function NodeVideoPlaybackGuard({
     } else {
       video.pause()
     }
-  }, [generating])
+  }, [cancelHoverPlay, generating])
 
   const toggleMuted = React.useCallback(() => {
+    cancelHoverPlay()
     const video = videoRef.current
     if (!video) return
     video.muted = !video.muted
     setMuted(video.muted)
-  }, [])
+  }, [cancelHoverPlay])
 
   const stopNodeGesture = React.useCallback((event: React.SyntheticEvent) => {
     event.stopPropagation()
   }, [])
 
   const handlePointerEnter = React.useCallback(() => {
-    if (DRAG_ISOLATION_TRIAL) return
+    // Chromium can emit another enter when the button or SVG under the
+    // pointer is replaced. One physical hover must schedule only one preview.
+    if (DRAG_ISOLATION_TRIAL || hovered) return
     setHovered(true)
     if (generating) return
-    if (hoverPlayTimerRef.current !== null) window.clearTimeout(hoverPlayTimerRef.current)
+    cancelHoverPlay()
     hoverPlayTimerRef.current = window.setTimeout(() => {
       hoverPlayTimerRef.current = null
       const video = videoRef.current
-      if (!video) return
+      if (!video?.paused) return
       if (video.closest('.generation-canvas-v2__stage')?.getAttribute('data-dragging') === 'true') return
       video.muted = true
       setMuted(true)
       void video.play().catch(() => {})
     }, VIDEO_HOVER_INTENT_MS)
-  }, [generating])
+  }, [cancelHoverPlay, generating, hovered])
 
   const handlePointerLeave = React.useCallback(() => {
     if (DRAG_ISOLATION_TRIAL) return
     setHovered(false)
-    if (hoverPlayTimerRef.current !== null) window.clearTimeout(hoverPlayTimerRef.current)
-    hoverPlayTimerRef.current = null
+    cancelHoverPlay()
     const video = videoRef.current
     if (!video) return
     video.pause()
@@ -128,20 +135,17 @@ export function NodeVideoPlaybackGuard({
     } catch {
       // Metadata may not be ready yet, in which case there is nothing to rewind.
     }
-  }, [syncTime])
+  }, [cancelHoverPlay, syncTime])
 
-  React.useEffect(() => () => {
-    if (hoverPlayTimerRef.current !== null) window.clearTimeout(hoverPlayTimerRef.current)
-  }, [])
+  React.useEffect(() => cancelHoverPlay, [cancelHoverPlay])
 
   React.useLayoutEffect(() => {
     if (!generating) return
     // Cancel even a hover preview queued just before generation starts.
-    if (hoverPlayTimerRef.current !== null) window.clearTimeout(hoverPlayTimerRef.current)
-    hoverPlayTimerRef.current = null
+    cancelHoverPlay()
     videoRef.current?.pause()
     setPaused(true)
-  }, [generating])
+  }, [cancelHoverPlay, generating])
 
   return (
     <div
@@ -149,6 +153,7 @@ export function NodeVideoPlaybackGuard({
       data-node-video-player="true"
       onPointerEnter={handlePointerEnter}
       onPointerLeave={handlePointerLeave}
+      onPointerDownCapture={cancelHoverPlay}
     >
       <DeferredNodeVideo
         {...rest}
@@ -242,6 +247,7 @@ export function NodeVideoPlaybackGuard({
           volume={volume}
           onToggleMuted={toggleMuted}
           onVolumeChange={(nextVolume) => {
+            cancelHoverPlay()
             const video = videoRef.current
             if (!video) return
             video.volume = nextVolume

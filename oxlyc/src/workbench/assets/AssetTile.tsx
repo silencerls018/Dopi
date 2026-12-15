@@ -7,7 +7,7 @@ import { AssetVideoCover } from './AssetVideoCover'
 import type { AssetRef } from './assetTypes'
 import { AssetThumbnail } from '../../media/AssetThumbnail'
 import { parseOxlycLocalAssetUrl } from '../../media/oxlycLocalAssetUrl'
-import { useAssetHoverPreview } from './AssetHoverPreview'
+import { useAssetHoverPreview } from './useAssetHoverPreview'
 import type { PreviewProfile } from '../../../electron/media/previewCacheContract'
 
 // 通用素材块(P0.2,样张 v4)。形态自明 > 文字解释:

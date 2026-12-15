@@ -1,4 +1,5 @@
-import { IconBox, IconBuildingSkyscraper, IconUser } from '@tabler/icons-react'
+import { useState } from 'react'
+import { IconChevronLeft, IconChevronRight, IconCircleCheck, IconMovie, IconPlus, IconTable, IconBox, IconBuildingSkyscraper, IconUser } from '@tabler/icons-react'
 import { dramaCardImage } from '../../../electron/shared/drama/imageVersions'
 import { useProjectCanvasStore, switchProjectCanvas } from '../project/projectCanvasStore'
 import { useGenerationCanvasStore } from '../generationCanvas/store/generationCanvasStore'
@@ -8,8 +9,10 @@ import { boardAssetStatus, boardStatusNames } from './assetBoardSearch'
 import { canRetryDramaAsset, canReviewDramaImages, type DramaGenerationRecord } from './generation'
 import { categoryNames, type LibraryDocument, type LibrarySession } from './librarySession'
 import type { DramaAsset } from './model'
-import { linkKnownCanvases, SceneCanvasLink } from './SceneCanvasLink'
+import { SceneCanvasLink } from './SceneCanvasLink'
+import { linkKnownCanvases } from '../../../electron/shared/drama/sceneCanvasLinks'
 import { SceneProductionShots } from './SceneProductionShots'
+import { SceneBlockingEntry } from './SceneBlockingEntry'
 import './sceneProduction.css'
 
 const assetIcons = { character: IconUser, scene: IconBuildingSkyscraper, prop: IconBox }
@@ -32,6 +35,7 @@ export function SceneProduction({ doc, session, sceneId, assets, onScene, onRepo
   enterCanvas: () => void
   notify: (message: string) => void
 }) {
+  const [section, setSection] = useState<'assets' | 'shots'>('shots')
   const state = useProjectCanvasStore()
   const projectId = session.projectId
   const canvasId = state.projectId === projectId
@@ -43,7 +47,6 @@ export function SceneProduction({ doc, session, sceneId, assets, onScene, onRepo
   const missing = assets.filter(a => needsGeneration(doc.generation[a.id]))
   const drafts = assets.filter(a => doc.candidateReviewChoices?.[a.id])
   const candidates = assets.some(a => canReviewDramaImages(doc.generation[a.id]))
-  const ordered = [...assets].sort((a, b) => Number(!!doc.generation[a.id]?.selected?.url) - Number(!!doc.generation[b.id]?.selected?.url))
   const openCanvas = (nodeId?: string) => {
     if (useProjectCanvasStore.getState().projectId !== projectId || !switchProjectCanvas(canvasId)) {
       notify('本场画布已变化，请重新选择。')
@@ -63,56 +66,87 @@ export function SceneProduction({ doc, session, sceneId, assets, onScene, onRepo
     enterCanvas()
     openSceneVideoReview({ projectId, canvasId, mode })
   }
+  const sceneIndex = doc.library.scenes.indexOf(scene)
+  const pending = assets.filter(a => !doc.generation[a.id]?.selected?.url)
+  const renderAsset = (asset: DramaAsset) => {
+    const record = doc.generation[asset.id]
+    const { image, role } = dramaCardImage(record)
+    const status = boardAssetStatus(asset, record, role)
+    const review = !record?.selected?.url && canReviewDramaImages(record)
+    const generate = needsGeneration(record)
+    const Icon = assetIcons[asset.category]
+    const subtitle = [asset.variant || categoryNames[asset.category], status === 'idle' ? '库内待生成' : boardStatusNames[status]].join(' · ')
+    return <li key={asset.id}>
+      <button type="button" className="scene-asset-image" aria-label={'查看 ' + asset.name} onClick={() => onInspect(asset.id)}>
+        <span className="scene-asset-thumb" data-category={asset.category}
+          data-drama-preview-src={image?.url} data-drama-preview-label={asset.name} data-drama-preview-asset={asset.id}>
+          {image ? <img src={image.url} alt="" loading="lazy"/> : <Icon size={19} aria-hidden="true"/>}
+        </span>
+        <span className="scene-asset-name"><strong>{asset.name}</strong><small title={subtitle}>{subtitle}</small></span>
+      </button>
+      {review || generate || status === 'recoverable'
+        ? <button type="button" onClick={() => review ? onReviewAsset(asset.id) : generate ? onGenerate([asset.id]) : onInspect(asset.id)}>
+          {review ? '挑图' : generate ? status === 'failed' ? '重试' : '生成' : '找回结果'}
+        </button>
+        : record?.selected?.url && <IconCircleCheck className="scene-ready" size={16} aria-hidden="true" />}
+    </li>
+  }
   return <section className="drama-scene-production" aria-label="按场制作">
     <div className="scene-production-toolbar">
-      <label>制作场次
+      <div className="scene-production-picker">
         <select aria-label="制作场次" value={sceneId} onChange={e => onScene(e.target.value)}>
           {doc.library.scenes.map(s => <option value={s.id} key={s.id}>{s.id} · {s.name}</option>)}
         </select>
-      </label>
-      <button onClick={() => onReport(sceneId)}>查看本场总表</button>
-      <div className="scene-production-canvas">
-        <span>场次画布</span>
-        <SceneCanvasLink allowCreate doc={doc} session={session} scene={sceneId} onScene={onScene} close={enterCanvas} notify={notify}/>
+        {doc.library.scenes.length > 1 && <>
+          <button type="button" aria-label="上一场" title="上一场" disabled={!sceneIndex}
+            onClick={() => onScene(doc.library.scenes[sceneIndex - 1].id)}><IconChevronLeft size={16} /></button>
+          <button type="button" aria-label="下一场" title="下一场" disabled={sceneIndex === doc.library.scenes.length - 1}
+            onClick={() => onScene(doc.library.scenes[sceneIndex + 1].id)}><IconChevronRight size={16} /></button>
+        </>}
+      </div>
+      <div className="scene-production-tools">
+        <button type="button" aria-label="查看本场总表" onClick={() => onReport(sceneId)}><IconTable size={16} aria-hidden="true" />本场总表</button>
+        <SceneBlockingEntry key={projectId + ':' + sceneId} projectId={projectId} sceneId={sceneId} canvasId={canvasId}
+          sceneName={scene.name} enterCanvas={enterCanvas} />
+        {canvasId && <div className="scene-production-canvas">
+          <SceneCanvasLink allowCreate doc={doc} session={session} scene={sceneId} onScene={onScene} close={enterCanvas} notify={notify}/>
+        </div>}
       </div>
     </div>
-    <div className="scene-production-columns">
+    <div role="group" aria-label="本场工作区" className="scene-production-modes">
+      <button type="button" aria-pressed={section === 'assets'} onClick={() => setSection('assets')}>本场素材 · {assets.length}</button>
+      <button type="button" aria-pressed={section === 'shots'} onClick={() => setSection('shots')}>本场镜头</button>
+    </div>
+    <div className="scene-production-columns" data-section={section}>
       <section className="scene-production-assets" aria-label="本场素材">
-        <header><div><h2>本场素材</h2><p>已定稿 {ready.length} / {assets.length}</p></div>
-          <button onClick={onSupplement}>补漏</button></header>
-        <progress aria-label="素材定稿进度" value={ready.length} max={Math.max(assets.length, 1)} />
-        {(candidates || drafts.length > 0) && <button onClick={() => onReviewAsset()}>
+        <header><h2>本场素材 <small>{assets.length}</small></h2>
+          <button type="button" onClick={onSupplement}><IconPlus size={15} aria-hidden="true" />补漏</button></header>
+        {assets.length > 0 && <>
+          <div className="scene-ready-count">已定稿 <span><b>{ready.length}</b> / {assets.length}</span></div>
+          <progress aria-label="素材定稿进度" value={ready.length} max={assets.length} />
+        </>}
+        {(candidates || drafts.length > 0) && <button type="button" onClick={() => onReviewAsset()}>
           {drafts.length ? '继续挑图（已暂存 ' + drafts.length + ' 项）' : '集中挑选本场定稿图'}
         </button>}
-        {missing.length > 0 && <button className="scene-prepare-assets" onClick={() => onGenerate(missing.map(a => a.id))}>生成本场缺失素材（{missing.length}）</button>}
+        {missing.length > 1 && <button type="button" className="scene-prepare-assets" onClick={() => onGenerate(missing.map(a => a.id))}>生成本场缺失素材（{missing.length}）</button>}
         {assets.length === 0 && <p>本场还没有素材。可用「补漏」添加角色、场景或道具。</p>}
-        <ul>{ordered.map(asset => {
-          const record = doc.generation[asset.id]
-          const { image, role } = dramaCardImage(record)
-          const status = boardAssetStatus(asset, record, role)
-          const review = !record?.selected?.url && canReviewDramaImages(record)
-          const generate = needsGeneration(record)
-          const Icon = assetIcons[asset.category]
-          return <li key={asset.id}>
-            <button className="scene-asset-image" aria-label={'查看 ' + asset.name} onClick={() => onInspect(asset.id)}
-              data-drama-preview-src={image?.url} data-drama-preview-label={asset.name}>
-              {image ? <img src={image.url} alt="" loading="lazy"/> : <Icon size={20} aria-hidden="true"/>}
-            </button>
-            <div><strong>{asset.name}</strong><small>{categoryNames[asset.category]} · {boardStatusNames[status]}</small></div>
-            <button onClick={() => review ? onReviewAsset(asset.id) : generate ? onGenerate([asset.id]) : onInspect(asset.id)}>
-              {review ? '挑图' : generate ? status === 'failed' ? '重试' : '生成' : status === 'recoverable' ? '找回结果' : '查看'}
-            </button>
-          </li>
-        })}</ul>
+        <div key={sceneId} className="scene-asset-list">
+          {pending.length > 0 && <><h3>未定稿 · {pending.length}</h3><ul>{pending.map(renderAsset)}</ul></>}
+          {ready.length > 0 && <><h3>已定稿 · {ready.length}</h3><ul>{ready.map(renderAsset)}</ul></>}
+        </div>
       </section>
       <div className="scene-production-work">
-        <SceneProductionShots key={sceneId} projectId={projectId} canvasId={canvasId} doc={doc} sceneId={sceneId}
-          onInspect={onInspect} onGenerate={id => onGenerate([id])} onReviewAsset={onReviewAsset} onOpenShot={openCanvas} onOpenCanvas={() => openCanvas()} />
-        <section className="scene-production-video" aria-label="本场视频"><div><h2>本场视频</h2>
-          <p>{canvasId ? '按镜头顺序审片，导出选定的视频素材。' : '关联场次画布后可审片和导出。'}</p></div>
-          <div><button disabled={!canvasId} onClick={() => openVideo('review')}>审看本场视频</button>
-            <button disabled={!canvasId} onClick={() => openVideo('export')}>导出本场视频素材</button></div>
-        </section>
+        {canvasId ? <SceneProductionShots key={sceneId + ':' + canvasId} projectId={projectId} canvasId={canvasId} doc={doc} sceneId={sceneId}
+          onInspect={onInspect} onGenerate={id => onGenerate([id])} onReviewAsset={onReviewAsset} onOpenShot={openCanvas}
+          onOpenVideo={openVideo} onOpenCanvas={() => openCanvas()} /> :
+          <section className="scene-shot-empty">
+            <IconMovie size={30} aria-hidden="true" />
+            <h3>本场还没有关联画布</h3>
+            <p>关联已有画布或新建画布后，就能核对镜头、审片和导出。</p>
+            <div className="scene-production-canvas">
+              <SceneCanvasLink allowCreate doc={doc} session={session} scene={sceneId} onScene={onScene} close={enterCanvas} notify={notify}/>
+            </div>
+          </section>}
       </div>
     </div>
   </section>

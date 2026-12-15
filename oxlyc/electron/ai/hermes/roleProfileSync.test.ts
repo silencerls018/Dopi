@@ -124,12 +124,12 @@ describe('roleProfileSync', () => {
     expect(roleWikiHome('director', homeDir)).toBe(path.join(homeDir, 'wiki', 'roles', 'film-director'))
   })
 
-  it('ensureRoleProfile creates profile dirs, SOUL.md, persistent memory, and API key', () => {
+  it('ensureRoleProfile creates profile dirs, SOUL.md, persistent memory, and API key', async () => {
     const projectId = 'proj-1'
     makeProjectDir(projectId)
     const role = { id: 'director', name: '导演', department: '导演组', description: '', avatarText: '导', builtIn: true }
 
-    const result = ensureRoleProfile(projectId, role, { homeDir })
+    const result = await ensureRoleProfile(projectId, role, { homeDir })
     expect(result).not.toBeNull()
     expect(result!.created).toBe(true)
     expect(result!.profile).toBe('film-director')
@@ -152,14 +152,14 @@ describe('roleProfileSync', () => {
     expect(ensureRoleProfileApiKey('director', homeDir).length).toBeGreaterThanOrEqual(16)
   })
 
-  it('ensureRoleProfile enables skills, memory, and read-only Wiki while stripping leftover a2a', () => {
+  it('ensureRoleProfile enables skills, memory, and read-only Wiki while stripping leftover a2a', async () => {
     const projectId = 'proj-a2a-role'
     makeProjectDir(projectId)
     const role = { id: 'director', name: '导演', department: '导演组', description: '', avatarText: '导', builtIn: true }
     const configPath = roleConfigPath('director', homeDir)
     fs.mkdirSync(path.dirname(configPath), { recursive: true })
     fs.writeFileSync(configPath, 'platform_toolsets:\n  api_server:\n    - a2a\n    - skills\n', 'utf8')
-    ensureRoleProfile(projectId, role, { homeDir })
+    await ensureRoleProfile(projectId, role, { homeDir })
 
     const config = fs.readFileSync(configPath, 'utf8')
     expect(config).toMatch(/^\s{4}- skills\s*$/m)
@@ -170,7 +170,7 @@ describe('roleProfileSync', () => {
     expect(fs.existsSync(path.join(roleProfileHome('director', homeDir), 'plugins', 'oxlyc-project-board', '__init__.py'))).toBe(false)
     expect(fs.existsSync(path.join(roleProfileHome('director', homeDir), 'plugins', 'oxlyc-role-wiki', '__init__.py'))).toBe(true)
     expect(config).not.toMatch(/^\s{4}- a2a\s*$/m)
-    ensureRoleProfile(projectId, role, { homeDir })
+    await ensureRoleProfile(projectId, role, { homeDir })
     const config2 = fs.readFileSync(configPath, 'utf8')
     expect((config2.match(/^\s{4}- a2a\s*$/gm) || []).length).toBe(0)
     expect((config2.match(/^\s{4}- skills\s*$/gm) || []).length).toBe(1)
@@ -179,25 +179,25 @@ describe('roleProfileSync', () => {
     expect((config2.match(/^\s{4}- oxlyc-role-wiki\s*$/gm) || []).length).toBe(1)
   })
 
-  it('exposes session_search only while the user setting is enabled', () => {
+  it('exposes session_search only while the user setting is enabled', async () => {
     const projectId = 'proj-session-search'
     makeProjectDir(projectId)
     const role = { id: 'director', name: '导演', department: '导演组', description: '', avatarText: '导', builtIn: true }
     const configPath = roleConfigPath('director', homeDir)
 
-    ensureRoleProfile(projectId, role, { homeDir })
+    await ensureRoleProfile(projectId, role, { homeDir })
     expect(fs.readFileSync(configPath, 'utf8')).not.toMatch(/^\s{4}- session_search\s*$/m)
 
     writeCollaborationSettings({ a2aEnabled: false, sessionSearchEnabled: true })
-    ensureRoleProfile(projectId, role, { homeDir })
+    await ensureRoleProfile(projectId, role, { homeDir })
     expect(fs.readFileSync(configPath, 'utf8')).toMatch(/^\s{4}- session_search\s*$/m)
 
     writeCollaborationSettings({ a2aEnabled: false, sessionSearchEnabled: false })
-    ensureRoleProfile(projectId, role, { homeDir })
+    await ensureRoleProfile(projectId, role, { homeDir })
     expect(fs.readFileSync(configPath, 'utf8')).not.toMatch(/^\s{4}- session_search\s*$/m)
   })
 
-  it('ensureRoleProfile preserves existing MEMORY.md and USER.md content', () => {
+  it('ensureRoleProfile preserves existing MEMORY.md and USER.md content', async () => {
     const projectId = 'proj-memory-preserve'
     makeProjectDir(projectId)
     const role = { id: 'director', name: '导演', department: '导演组', description: '', avatarText: '导', builtIn: true }
@@ -207,13 +207,13 @@ describe('roleProfileSync', () => {
     fs.writeFileSync(path.join(memories, 'MEMORY.md'), '已验证的工作经验', 'utf8')
     fs.writeFileSync(path.join(memories, 'USER.md'), '用户偏好简洁汇报', 'utf8')
 
-    ensureRoleProfile(projectId, role, { homeDir })
+    await ensureRoleProfile(projectId, role, { homeDir })
 
     expect(fs.readFileSync(path.join(memories, 'MEMORY.md'), 'utf8')).toBe('已验证的工作经验')
     expect(fs.readFileSync(path.join(memories, 'USER.md'), 'utf8')).toBe('用户偏好简洁汇报')
   })
 
-  it('keeps project facts and project-specific role knowledge out of the global profile files', () => {
+  it('keeps project facts and project-specific role knowledge out of the global profile files', async () => {
     const projectId = 'proj-memory-boundary'
     const projectRoot = makeProjectDir(projectId)
     const role = { id: 'director', name: '导演', department: '导演组', description: '', avatarText: '导', builtIn: true }
@@ -224,14 +224,14 @@ describe('roleProfileSync', () => {
     }))
     addRoleKnowledge(projectId, 'director', '调度群像场面时先明确每个人的场景目标。')
 
-    const result = ensureRoleProfile(projectId, role, { homeDir })
+    const result = await ensureRoleProfile(projectId, role, { homeDir })
     expect(result).not.toBeNull()
     const memory = fs.readFileSync(path.join(roleProfileHome('director', homeDir), 'memories', 'MEMORY.md'), 'utf8')
     expect(memory).toBe('')
     expect(fs.existsSync(path.join(result!.wiki, 'concepts', 'knowledge-1.md'))).toBe(false)
   })
 
-  it('preserves imported Hermes Wiki pages and their maintained index verbatim', () => {
+  it('preserves imported Hermes Wiki pages and their maintained index verbatim', async () => {
     const projectId = 'proj-wiki-import-index'
     makeProjectDir(projectId)
     const role = { id: 'director', name: '导演', department: '导演组', description: '', avatarText: '导', builtIn: true }
@@ -246,12 +246,12 @@ describe('roleProfileSync', () => {
     const maintainedIndex = '# Wiki Index\n\n> Last updated: 2026-09-01 | Total pages: 1\n\n## Concepts\n- [[dramatic-rhythm]]：戏剧节奏\n'
     fs.writeFileSync(path.join(roleWiki, 'index.md'), maintainedIndex, 'utf8')
 
-    const result = ensureRoleProfile(projectId, role, { homeDir })
+    const result = await ensureRoleProfile(projectId, role, { homeDir })
     expect(result).not.toBeNull()
     expect(fs.readFileSync(path.join(result!.wiki, 'index.md'), 'utf8')).toBe(maintainedIndex)
   })
 
-  it('ensureRoleProfile re-enables disabled native memory without changing approval policy', () => {
+  it('ensureRoleProfile respects native memory opt-outs and approval policy', async () => {
     const projectId = 'proj-memory-config'
     makeProjectDir(projectId)
     const role = { id: 'director', name: '导演', department: '导演组', description: '', avatarText: '导', builtIn: true }
@@ -262,55 +262,56 @@ describe('roleProfileSync', () => {
       'utf8',
     )
 
-    ensureRoleProfile(projectId, role, { homeDir })
+    await ensureRoleProfile(projectId, role, { homeDir })
     const once = fs.readFileSync(configPath, 'utf8')
-    ensureRoleProfile(projectId, role, { homeDir })
+    await ensureRoleProfile(projectId, role, { homeDir })
     const twice = fs.readFileSync(configPath, 'utf8')
 
-    expect(once).toMatch(/^\s{2}memory_enabled: true\s*$/m)
-    expect(once).toMatch(/^\s{2}user_profile_enabled: true\s*$/m)
+    expect(once).toMatch(/^\s{2}memory_enabled: false\s*$/m)
+    expect(once).toMatch(/^\s{2}user_profile_enabled: false\s*$/m)
+    expect(once).not.toMatch(/^\s{4}- memory\s*$/m)
     expect(once).toMatch(/^\s{2}write_approval: true\s*$/m)
     expect(twice).toBe(once)
   })
 
-  it('does not inject external native skill paths even when the Hermes source directory is available', () => {
+  it('does not inject external native skill paths even when the Hermes source directory is available', async () => {
     const projectId = 'proj-ext-dirs'
     makeProjectDir(projectId)
     process.env.OXLYC_HERMES_SOURCE_DIR = path.join(tmpRoot, 'hermes-src')
     fs.mkdirSync(path.join(process.env.OXLYC_HERMES_SOURCE_DIR, 'skills', 'research', 'llm-wiki'), { recursive: true })
     const role = { id: 'director', name: '导演', department: '导演组', description: '', avatarText: '导', builtIn: true }
-    ensureRoleProfile(projectId, role, { homeDir })
+    await ensureRoleProfile(projectId, role, { homeDir })
 
     const config = fs.readFileSync(roleConfigPath('director', homeDir), 'utf8')
     expect(config).not.toContain('external_dirs:')
     expect(config).not.toContain(path.join(process.env.OXLYC_HERMES_SOURCE_DIR, 'skills'))
 
     // 幂等：重复同步不重复追加 external_dirs
-    ensureRoleProfile(projectId, role, { homeDir })
+    await ensureRoleProfile(projectId, role, { homeDir })
     const config2 = fs.readFileSync(roleConfigPath('director', homeDir), 'utf8')
     const expectedDir = path.join(process.env.OXLYC_HERMES_SOURCE_DIR!, 'skills')
     const occurrences = config2.split('\n').filter((line) => line.trim().startsWith('-') && line.includes(expectedDir)).length
     expect(occurrences).toBe(0)
   })
 
-  it('leaves native skill installation and loading to Hermes on normal profile sync', () => {
+  it('leaves native skill installation and loading to Hermes on normal profile sync', async () => {
     const projectId = 'proj-no-bundled-marker'
     makeProjectDir(projectId)
     process.env.OXLYC_HERMES_SOURCE_DIR = path.join(tmpRoot, 'hermes-src-marker')
     fs.mkdirSync(path.join(process.env.OXLYC_HERMES_SOURCE_DIR, 'skills', 'research', 'llm-wiki'), { recursive: true })
     const role = { id: 'director', name: '导演', department: '导演组', description: '', avatarText: '导', builtIn: true }
-    ensureRoleProfile(projectId, role, { homeDir })
+    await ensureRoleProfile(projectId, role, { homeDir })
 
     // 不写入控制 Hermes 原生技能的 opt-out 标记。
     expect(fs.existsSync(path.join(roleProfileHome('director', homeDir), '.no-bundled-skills'))).toBe(false)
     // 幂等：重复同步不报错，标记仍在
-    ensureRoleProfile(projectId, role, { homeDir })
+    await ensureRoleProfile(projectId, role, { homeDir })
     expect(fs.existsSync(path.join(roleProfileHome('director', homeDir), '.no-bundled-skills'))).toBe(false)
     const config = fs.readFileSync(roleConfigPath('director', homeDir), 'utf8')
     expect(config).not.toContain(path.join(process.env.OXLYC_HERMES_SOURCE_DIR, 'skills'))
   })
 
-  it('preserves every native skill copy, edited skill, category description and custom sibling', () => {
+  it('preserves every native skill copy, edited skill, category description and custom sibling', async () => {
     const projectId = 'proj-prune'
     makeProjectDir(projectId)
     process.env.OXLYC_HERMES_SOURCE_DIR = path.join(tmpRoot, 'hermes-src-prune')
@@ -333,7 +334,7 @@ describe('roleProfileSync', () => {
     fs.mkdirSync(path.join(sourceResearch, 'edited-skill'), { recursive: true })
     fs.writeFileSync(path.join(sourceResearch, 'edited-skill', 'SKILL.md'), '# Official original')
     const role = { id: 'director', name: '导演', department: '导演组', description: '', avatarText: '导', builtIn: true }
-    ensureRoleProfile(projectId, role, { homeDir })
+    await ensureRoleProfile(projectId, role, { homeDir })
 
     // 与 external_dirs 源目录同名的 bundled 副本被清理
     expect(fs.readFileSync(path.join(localResearch, 'llm-wiki', 'SKILL.md'), 'utf8')).toBe('# Official wiki')
@@ -347,7 +348,7 @@ describe('roleProfileSync', () => {
     expect(fs.existsSync(path.join(directorHome, 'skills', 'oxlyc-roles', 'my-role-skill'))).toBe(true)
   })
 
-  it('writeRoleSkillsToProfile does not duplicate a toolkit skill into oxlyc-roles', () => {
+  it('writeRoleSkillsToProfile does not duplicate a toolkit skill into oxlyc-roles', async () => {
     const projectId = 'proj-no-dup-skill'
     makeProjectDir(projectId)
     const directorHome = roleProfileHome('director', homeDir)
@@ -356,12 +357,12 @@ describe('roleProfileSync', () => {
     fs.mkdirSync(path.join(directorHome, 'skills', 'oxlyc-roles', 'film-directing'), { recursive: true })
     fs.writeFileSync(path.join(directorHome, 'skills', 'oxlyc-roles', 'film-directing', 'SKILL.md'), '# duplicate\n', 'utf8')
     const role = { id: 'director', name: '导演', department: '导演组', description: '', avatarText: '导', builtIn: true }
-    ensureRoleProfile(projectId, role, { homeDir })
+    await ensureRoleProfile(projectId, role, { homeDir })
     expect(fs.existsSync(path.join(directorHome, 'skills', 'film-directing', 'SKILL.md'))).toBe(true)
     expect(fs.existsSync(path.join(directorHome, 'skills', 'oxlyc-roles', 'film-directing', 'SKILL.md'))).toBe(false)
   })
 
-  it('ensureRoleProfile strips leftover a2a_agents from the role profile', () => {
+  it('ensureRoleProfile strips leftover a2a_agents from the role profile', async () => {
     const projectId = 'proj-a2a-agents'
     makeProjectDir(projectId)
     const configPath = roleConfigPath('director', homeDir)
@@ -371,19 +372,19 @@ describe('roleProfileSync', () => {
       'a2a_agents:\n  cinematographer:\n    url: "http://127.0.0.1:9900/cinematographer"\n',
       'utf8',
     )
-    ensureRoleProfile(projectId, { id: 'director', name: '导演', department: '导演组', description: '', avatarText: '导', builtIn: true }, { homeDir })
+    await ensureRoleProfile(projectId, { id: 'director', name: '导演', department: '导演组', description: '', avatarText: '导', builtIn: true }, { homeDir })
 
     const directorConfig = fs.readFileSync(configPath, 'utf8')
     expect(directorConfig).not.toContain('a2a_agents:')
     expect(directorConfig).not.toContain('http://127.0.0.1:9900/cinematographer')
   })
 
-  it('ensureRoleProfile writes project skills directly into the profile skills dir (no external_dirs)', () => {
+  it('ensureRoleProfile writes project skills directly into the profile skills dir (no external_dirs)', async () => {
     const projectId = 'proj-2'
     makeProjectDir(projectId)
     const role = { id: 'director', name: '导演', department: '导演组', description: '', avatarText: '导', builtIn: true }
 
-    const result = ensureRoleProfile(projectId, role, { homeDir })
+    const result = await ensureRoleProfile(projectId, role, { homeDir })
     expect(result!.skillsLinked).toBe(true)
     const profileHome = roleProfileHome('director', homeDir)
     // 角色 skill 直接落盘为 Hermes 原生 skill（profile/skills/oxlyc-roles/<name>/SKILL.md）
@@ -403,7 +404,7 @@ describe('roleProfileSync', () => {
     expect(config).toContain('enabled: false')
   })
 
-  it('ensureRoleProfile unconditionally registers oxlyc MCP into the role profile (no live-app gate)', () => {
+  it('ensureRoleProfile unconditionally registers oxlyc MCP into the role profile (no live-app gate)', async () => {
     const projectId = 'proj-mcp'
     makeProjectDir(projectId)
     const role = { id: 'director', name: '导演', department: '导演组', description: '', avatarText: '导', builtIn: true }
@@ -412,7 +413,7 @@ describe('roleProfileSync', () => {
     mockMcp.port = 49152
     mockMcp.token = 'secret-token'
 
-    const result = ensureRoleProfile(projectId, role, { homeDir })
+    const result = await ensureRoleProfile(projectId, role, { homeDir })
     expect(result).not.toBeNull()
 
     // 角色 Profile 的 config.yaml 应无条件包含 oxlyc MCP 条目（mcp_servers.oxlyc），
@@ -420,13 +421,13 @@ describe('roleProfileSync', () => {
     const configPath = path.join(roleProfileHome('director', homeDir), 'config.yaml')
     const config = fs.readFileSync(configPath, 'utf8')
     expect(config).toContain('mcp_servers:')
-    expect(config).toMatch(/^  oxlyc_[a-f0-9]{16}:$/m)
+    expect(config).toMatch(/^ {2}oxlyc_[a-f0-9]{16}:$/m)
     expect(config).toContain('http://127.0.0.1:49152/mcp')
     expect(config).toContain('Authorization: "Bearer secret-token"')
     expect(config).toContain('enabled: true')
   })
 
-  it('ensureRoleProfile uses persisted port (回退端口) when available', () => {
+  it('ensureRoleProfile uses persisted port (回退端口) when available', async () => {
     const projectId = 'proj-mcp-fallback'
     makeProjectDir(projectId)
     const role = { id: 'director', name: '导演', department: '导演组', description: '', avatarText: '导', builtIn: true }
@@ -435,13 +436,13 @@ describe('roleProfileSync', () => {
     mockMcp.port = 49153
     mockMcp.token = 'secret-token'
 
-    ensureRoleProfile(projectId, role, { homeDir })
+    await ensureRoleProfile(projectId, role, { homeDir })
     const configPath = path.join(roleProfileHome('director', homeDir), 'config.yaml')
     const config = fs.readFileSync(configPath, 'utf8')
     expect(config).toContain('http://127.0.0.1:49153/mcp')
   })
 
-  it('ensureRoleProfile skips MCP registration when port or token unavailable', () => {
+  it('ensureRoleProfile skips MCP registration when port or token unavailable', async () => {
     const projectId = 'proj-nomcp'
     makeProjectDir(projectId)
     const role = { id: 'director', name: '导演', department: '导演组', description: '', avatarText: '导', builtIn: true }
@@ -450,7 +451,7 @@ describe('roleProfileSync', () => {
     mockMcp.port = null
     mockMcp.token = 'secret-token'
 
-    ensureRoleProfile(projectId, role, { homeDir })
+    await ensureRoleProfile(projectId, role, { homeDir })
     const configPath = path.join(roleProfileHome('director', homeDir), 'config.yaml')
     const config = fs.readFileSync(configPath, 'utf8')
     expect(config).not.toContain('mcp_servers:')
@@ -458,16 +459,16 @@ describe('roleProfileSync', () => {
     // token 缺失（从未 ensureToken）→ 同样跳过。
     mockMcp.port = 49152
     mockMcp.token = null
-    ensureRoleProfile(projectId, role, { homeDir })
+    await ensureRoleProfile(projectId, role, { homeDir })
     expect(config).not.toContain('mcp_servers:')
   })
 
-  it('ensureRoleProfile provisions an independent wiki and sets WIKI_PATH', () => {
+  it('ensureRoleProfile provisions an independent wiki and sets WIKI_PATH', async () => {
     const projectId = 'proj-wiki'
     makeProjectDir(projectId)
     const role = { id: 'director', name: '导演', department: '导演组', description: '', avatarText: '导', builtIn: true }
 
-    const result = ensureRoleProfile(projectId, role, { homeDir })
+    const result = await ensureRoleProfile(projectId, role, { homeDir })
     expect(result).not.toBeNull()
 
     const wikiDir = result!.wiki
@@ -497,29 +498,29 @@ describe('roleProfileSync', () => {
     expect(fs.existsSync(path.join(roleProfileHome('director', homeDir), 'wiki'))).toBe(false)
   })
 
-  it('ensureRoleProfile is idempotent for wiki provisioning', () => {
+  it('ensureRoleProfile is idempotent for wiki provisioning', async () => {
     const projectId = 'proj-wiki-2'
     makeProjectDir(projectId)
     const role = { id: 'director', name: '导演', department: '导演组', description: '', avatarText: '导', builtIn: true }
 
-    ensureRoleProfile(projectId, role, { homeDir })
-    ensureRoleProfile(projectId, role, { homeDir })
+    await ensureRoleProfile(projectId, role, { homeDir })
+    await ensureRoleProfile(projectId, role, { homeDir })
     const env = fs.readFileSync(path.join(roleProfileHome('director', homeDir), '.env'), 'utf8')
     const occurrences = env.split('WIKI_PATH=').length - 1
     expect(occurrences).toBe(1)
   })
 
-  it('ensureAllRoleProfiles syncs builtin + custom roles', () => {
+  it('ensureAllRoleProfiles syncs builtin + custom roles', async () => {
     const projectId = 'proj-3'
     makeProjectDir(projectId)
-    const count = ensureAllRoleProfiles(projectId, { homeDir })
+    const count = await ensureAllRoleProfiles(projectId, { homeDir })
     // director / screenwriter / cinematographer / gaffer / art-director / custom-abc
     expect(count).toBeGreaterThanOrEqual(6)
     expect(fs.existsSync(roleProfileHome('screenwriter', homeDir))).toBe(true)
     expect(fs.existsSync(roleProfileHome('custom-abc', homeDir))).toBe(true)
   })
 
-  it('configureA2aForRoleProfiles strips leftover A2A from oxlyc and role profiles', () => {
+  it('configureA2aForRoleProfiles strips leftover A2A from oxlyc and role profiles', async () => {
     const projectId = 'proj-a2a'
     makeProjectDir(projectId)
     const configPath = path.join(homeDir, 'profiles', 'oxlyc', 'config.yaml')
@@ -541,7 +542,7 @@ describe('roleProfileSync', () => {
       ].join('\n'),
       'utf8',
     )
-    configureA2aForRoleProfiles(projectId, homeDir)
+    await configureA2aForRoleProfiles(projectId, homeDir)
     const config = fs.readFileSync(configPath, 'utf8')
     expect(config).toContain('enabled: false')
     expect(config).not.toContain('a2a_agents:')
@@ -549,20 +550,20 @@ describe('roleProfileSync', () => {
     expect(config).toMatch(/^\s{4}- skills\s*$/m)
   })
 
-  it('configureA2aForRoleProfiles is idempotent after stripping A2A leftovers', () => {
+  it('configureA2aForRoleProfiles is idempotent after stripping A2A leftovers', async () => {
     const projectId = 'proj-a2a-idempotent'
     makeProjectDir(projectId)
     const configPath = path.join(homeDir, 'profiles', 'oxlyc', 'config.yaml')
     fs.mkdirSync(path.dirname(configPath), { recursive: true })
     fs.writeFileSync(configPath, 'a2a_agents:\n  cinematographer:\n    url: "http://127.0.0.1:9900/cinematographer"\n', 'utf8')
-    configureA2aForRoleProfiles(projectId, homeDir)
-    configureA2aForRoleProfiles(projectId, homeDir)
-    configureA2aForRoleProfiles(projectId, homeDir)
+    await configureA2aForRoleProfiles(projectId, homeDir)
+    await configureA2aForRoleProfiles(projectId, homeDir)
+    await configureA2aForRoleProfiles(projectId, homeDir)
     const config = fs.readFileSync(configPath, 'utf8')
     expect((config.match(/^a2a_agents:\s*$/gm) || []).length).toBe(0)
   })
 
-  it('configureA2aForRoleProfiles strips CRLF A2A leftovers that the running app may rewrite', () => {
+  it('configureA2aForRoleProfiles strips CRLF A2A leftovers that the running app may rewrite', async () => {
     const projectId = 'proj-a2a-crlf'
     makeProjectDir(projectId)
     const configPath = path.join(homeDir, 'profiles', 'oxlyc', 'config.yaml')
@@ -584,31 +585,31 @@ describe('roleProfileSync', () => {
       ].join('\r\n'),
       'utf8',
     )
-    configureA2aForRoleProfiles(projectId, homeDir)
+    await configureA2aForRoleProfiles(projectId, homeDir)
     const config = fs.readFileSync(configPath, 'utf8')
     expect(config).not.toContain('a2a_agents:')
     expect(config).not.toMatch(/^\s+-\s+a2a\s*$/m)
     expect(config).toMatch(/enabled:\s*false/)
   })
 
-  it('configureA2aForRoleProfiles disables an existing A2A skeleton instead of expanding it', () => {
+  it('configureA2aForRoleProfiles disables an existing A2A skeleton instead of expanding it', async () => {
     const projectId = 'proj-a2a-skeleton'
     makeProjectDir(projectId)
     const mainConfig = path.join(homeDir, 'profiles', 'oxlyc', 'config.yaml')
     fs.mkdirSync(path.dirname(mainConfig), { recursive: true })
     fs.writeFileSync(mainConfig, 'model:\n  default: ""\nplatforms:\n  a2a:\n    enabled: true\n')
-    configureA2aForRoleProfiles(projectId, homeDir)
+    await configureA2aForRoleProfiles(projectId, homeDir)
     const config = fs.readFileSync(mainConfig, 'utf8')
     expect(config).toContain('enabled: false')
     expect(config).not.toContain('port: 9900')
     expect(config).not.toContain('profile: "film-director"')
   })
 
-  it('deleteRoleProfile removes the profile dir idempotently', () => {
+  it('deleteRoleProfile removes the profile dir idempotently', async () => {
     const projectId = 'proj-4'
     makeProjectDir(projectId)
     const role = { id: 'custom-abc', name: '选角导演', department: '导演组', description: '', avatarText: '选', builtIn: false }
-    ensureRoleProfile(projectId, role, { homeDir })
+    await ensureRoleProfile(projectId, role, { homeDir })
     const home = roleProfileHome('custom-abc', homeDir)
     expect(fs.existsSync(home)).toBe(true)
     expect(deleteRoleProfile('custom-abc', homeDir)).toBe(true)
@@ -616,13 +617,13 @@ describe('roleProfileSync', () => {
     expect(deleteRoleProfile('custom-abc', homeDir)).toBe(true)
   })
 
-  it('ensureRoleProfile is idempotent (skill files not duplicated, config not repeated)', () => {
+  it('ensureRoleProfile is idempotent (skill files not duplicated, config not repeated)', async () => {
     const projectId = 'proj-5'
     makeProjectDir(projectId)
     const role = { id: 'director', name: '导演', department: '导演组', description: '', avatarText: '导', builtIn: true }
 
-    ensureRoleProfile(projectId, role, { homeDir })
-    ensureRoleProfile(projectId, role, { homeDir })
+    await ensureRoleProfile(projectId, role, { homeDir })
+    await ensureRoleProfile(projectId, role, { homeDir })
     const profileHome = roleProfileHome('director', homeDir)
     // skill 落盘幂等：SKILL.md 只出现一次、内容一致
     const skillMd = path.join(profileHome, 'skills', 'oxlyc-roles', 'director-skill', 'SKILL.md')
@@ -642,7 +643,7 @@ describe('roleProfileSync', () => {
     expect((config.match(/^\s{4}- skills\s*$/gm) || []).length).toBe(1)
   })
 
-  it('ensureRoleProfile syncs the resolved API runtime into the role profile config + .env (so A2A-forwarded hermes chat has a provider)', () => {
+  it('ensureRoleProfile syncs the resolved API runtime into the role profile config + .env (so A2A-forwarded hermes chat has a provider)', async () => {
     // 模拟 app 里已配置好共享推理提供方（这正是「单独和摄影师说话可以」的前提）。
     // 但此前该配置只随每轮请求由 app 下发，角色 Profile 自身 config.yaml/.env 没有；
     // 导演 a2a_call 摄影师时 Hermes 以 HERMES_HOME 指向摄影师 Profile 重新拉起
@@ -661,7 +662,7 @@ describe('roleProfileSync', () => {
     const projectId = 'proj-provider'
     makeProjectDir(projectId)
     const role = { id: 'director', name: '导演', department: '导演组', description: '', avatarText: '导', builtIn: true }
-    ensureRoleProfile(projectId, role, { homeDir })
+    await ensureRoleProfile(projectId, role, { homeDir })
 
     // config.yaml 应写入 model 块（provider=custom + model + base_url）
     const configPath = path.join(homeDir, 'profiles', 'film-director', 'config.yaml')
@@ -688,7 +689,7 @@ describe('roleProfileSync', () => {
     expect(mainEnv).toContain('EXAMPLE_API_KEY=sk-abc123')
 
     // 幂等：再调一次不产生重复 model 块 / 重复 key
-    ensureRoleProfile(projectId, role, { homeDir })
+    await ensureRoleProfile(projectId, role, { homeDir })
     const config2 = fs.readFileSync(configPath, 'utf8')
     expect((config2.match(/^model:\s*$/gm) || []).length).toBe(1)
     expect(parse(config2).model.provider).toBe('custom')
@@ -701,13 +702,13 @@ describe('roleProfileSync', () => {
     }
   })
 
-  it('configureA2aForRoleProfiles enables A2A routing while keeping Kanban when the setting is on', () => {
+  it('configureA2aForRoleProfiles enables A2A routing while keeping Kanban when the setting is on', async () => {
     const projectId = 'proj-a2a-enabled'
     makeProjectDir(projectId)
-    ensureAllRoleProfiles(projectId, { homeDir })
+    await ensureAllRoleProfiles(projectId, { homeDir })
     writeCollaborationSettings({ a2aEnabled: true })
 
-    configureA2aForRoleProfiles(projectId, homeDir)
+    await configureA2aForRoleProfiles(projectId, homeDir)
 
     const main = fs.readFileSync(path.join(homeDir, 'profiles', 'oxlyc', 'config.yaml'), 'utf8')
     expect(main).toMatch(/^\s{2}a2a:\s*\n\s{4}enabled:\s*true/m)
@@ -724,7 +725,7 @@ describe('roleProfileSync', () => {
     // 每轮对话都会再次 ensureRoleProfile；开启状态不能被这一步清回 Kanban-only。
     const directorRole = listProjectRoleProfiles(projectId).find((role) => role.id === 'director')
     expect(directorRole).toBeTruthy()
-    ensureRoleProfile(projectId, directorRole!, { homeDir })
+    await ensureRoleProfile(projectId, directorRole!, { homeDir })
     const afterTurnSync = fs.readFileSync(roleConfigPath('director', homeDir), 'utf8')
     expect(afterTurnSync).toContain('a2a_agents:')
     expect(afterTurnSync).toMatch(/^\s{4}- a2a\s*$/m)

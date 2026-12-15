@@ -4,15 +4,12 @@ import { useTranslation } from 'react-i18next'
 import { cn } from '../../utils/cn'
 import { promptVariantDurationSeconds } from '../../shared/promptDuration'
 import {
+  archivedPromptSelectionKey,
   directorPromptArchiveVariants,
   type ArchivedPromptSelection,
   type DirectorPromptArchiveEntry,
   type DirectorPromptVariant,
 } from './directorPromptArchive'
-
-export function archivedPromptSelectionKey(selection: ArchivedPromptSelection): string {
-  return `${selection.entryId}:${selection.variant}:${selection.unit.unitId}`
-}
 
 type Props = {
   entry: DirectorPromptArchiveEntry

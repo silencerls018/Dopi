@@ -359,6 +359,12 @@ const SEND_EXPRESSION = `(async () => {
       body.option.general_task_param = JSON.parse(args.ext.general_task_param);
       body.user_context = [];
     }
+    if (args.mediaAbility) {
+      body.chat_ability = args.mediaAbility;
+      body.option.action_bar_skill_id = args.mediaAbility.ability_type;
+      body.ext.action_bar_skill_id = String(args.mediaAbility.ability_type);
+      body.ext.answer_with_suggest = '0';
+    }
     requestBody = args.resumeRequest || body;
     if (args.resumeRequest) requestBody.option.recovery_option.is_recovery = true;
     const resp = await fetch(args.url, {
@@ -511,7 +517,7 @@ const MODIFY_EXPRESSION = `(async () => {
 function buildExpression(template, args) {
   return template
     .replace('%REDUCER%', reduceStreamEvent.toString()).replace('%LIVE_CONTROLS%', updateLiveControls.toString())
-    .replace('%ARGS%', JSON.stringify(args));
+    .replace('%ARGS%', () => JSON.stringify(args));
 }
 
 // Races a page-side evaluation against a hard deadline: closing the socket
@@ -563,6 +569,7 @@ export async function sendChatCompletion(client, { conversationId, message, mode
   const createNew = !conversationId;
   const expression = buildExpression(SEND_EXPRESSION, {
     receiptBinding, resumeRequest, runId, mode,
+    mediaAbility: mode === 'chat' && !resumeRequest && taskContext?.runtime === 'cloud' ? taskContext.mediaAbility : undefined,
     url: `${CHAT_URL}?${runtime.query}`,
     botId: BOT_ID,
     conversationId: conversationId || null,

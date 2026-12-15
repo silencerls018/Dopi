@@ -1,30 +1,61 @@
-/* The library is a media workspace even when the surrounding editor uses its light theme. */
+/* The popup mirrors the editor's theme. Only media stages use a fixed dark ground. */
 .drama-workspace,
 body:has(dialog.drama-workspace:modal) .oxlyc-confirm-layer {
-  color-scheme: dark;
-  --oxlyc-bg: var(--oxlyc-media-ground);
-  --oxlyc-paper: var(--oxlyc-media-surface);
-  --oxlyc-ink: var(--oxlyc-media-ink);
-  --oxlyc-ink-80: color-mix(in srgb, var(--oxlyc-ink) 85%, var(--oxlyc-paper));
-  --oxlyc-ink-70: color-mix(in srgb, var(--oxlyc-ink) 76%, var(--oxlyc-paper));
-  --oxlyc-ink-60: color-mix(in srgb, var(--oxlyc-ink) 68%, var(--oxlyc-paper));
-  --oxlyc-ink-50: color-mix(in srgb, var(--oxlyc-ink) 60%, var(--oxlyc-paper));
-  --oxlyc-ink-40: color-mix(in srgb, var(--oxlyc-ink) 52%, var(--oxlyc-paper));
-  --oxlyc-ink-30: color-mix(in srgb, var(--oxlyc-ink) 34%, var(--oxlyc-paper));
-  --oxlyc-ink-20: color-mix(in srgb, var(--oxlyc-ink) 22%, var(--oxlyc-paper));
-  --oxlyc-ink-10: color-mix(in srgb, var(--oxlyc-ink) 11%, var(--oxlyc-paper));
-  --oxlyc-ink-05: color-mix(in srgb, var(--oxlyc-ink) 5%, var(--oxlyc-paper));
-  --oxlyc-line: color-mix(in srgb, var(--oxlyc-ink) 16%, var(--oxlyc-paper));
-  --oxlyc-line-soft: color-mix(in srgb, var(--oxlyc-ink) 9%, var(--oxlyc-paper));
-  --oxlyc-surface-border: var(--oxlyc-line);
-  --oxlyc-accent: var(--oxlyc-media-success);
-  --oxlyc-accent-soft: color-mix(in srgb, var(--oxlyc-accent) 12%, var(--oxlyc-paper));
-  --oxlyc-danger: var(--oxlyc-media-danger);
-  --oxlyc-warning: var(--oxlyc-media-warning);
-  --drama-panel: color-mix(in srgb, var(--oxlyc-accent) 3%, var(--oxlyc-paper));
-  --drama-frost: linear-gradient(115deg, rgb(255 255 255 / 3.5%), transparent 68%), var(--drama-panel);
-  --drama-dot-grid: radial-gradient(circle at 1px 1px, rgb(92 255 205 / 9%) 1px, transparent 1.3px);
-  --drama-keyline: color-mix(in srgb, var(--oxlyc-accent) 24%, var(--oxlyc-paper));
-  --drama-shadow: 0 18px 64px rgb(0 0 0 / 46%);
+  --oxlyc-ink-70: color-mix(in srgb, var(--oxlyc-ink-80), var(--oxlyc-ink-60));
+  --oxlyc-ink-50: color-mix(in srgb, var(--oxlyc-ink-60), var(--oxlyc-ink-40));
+  --drama-panel: var(--oxlyc-paper);
+  --drama-frost: color-mix(in srgb, var(--oxlyc-bg) 60%, var(--oxlyc-paper));
+  --drama-dot-grid: var(--oxlyc-grid-image);
+  --drama-keyline: color-mix(in srgb, var(--oxlyc-accent) 27%, var(--oxlyc-line));
+  --drama-shadow: var(--oxlyc-shadow-lg);
   accent-color: var(--oxlyc-accent);
+  color-scheme: dark;
+}
+
+:root:not([data-mantine-color-scheme='dark']) :is(.drama-workspace, body:has(dialog.drama-workspace:modal) .oxlyc-confirm-layer) {
+  color-scheme: light;
+  --oxlyc-media-success: oklch(0.465 0.094 158);
+  --oxlyc-media-accent: oklch(0.46 0.082 215);
+  --oxlyc-media-video: oklch(0.485 0.143 308);
+  --oxlyc-media-warning: oklch(0.475 0.109 66);
+  --oxlyc-media-danger: var(--oxlyc-danger);
+  --oxlyc-warning: var(--oxlyc-media-warning);
+}
+
+.drama-workspace :is(.drama-report-meta, .scene-production-assets) progress {
+  appearance: none;
+  height: 5px;
+  border-radius: 4px;
+  overflow: hidden;
+}
+.drama-workspace :is(.drama-report-meta, .scene-production-assets) progress::-webkit-progress-bar { background: var(--oxlyc-ink-20); }
+.drama-workspace :is(.drama-report-meta, .scene-production-assets) progress::-webkit-progress-value {
+  background: var(--oxlyc-accent);
+  border-radius: 4px;
+}
+
+dialog.drama-workspace button.primary {
+  background: var(--oxlyc-accent);
+  border-color: transparent;
+  color: var(--oxlyc-bg);
+  font-weight: 600;
+  box-shadow: var(--oxlyc-shadow-sm);
+}
+
+dialog.drama-workspace button.primary:enabled:hover {
+  background: color-mix(in srgb, var(--oxlyc-accent) 87%, var(--oxlyc-ink));
+}
+
+dialog.drama-workspace button.primary:disabled {
+  background: var(--oxlyc-ink-10);
+  color: var(--oxlyc-ink-60);
+  box-shadow: none;
+  opacity: .85;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .drama-workspace :where(.drama-top, .drama-views, .drama-filters, .drama-asset-list, .drama-sheet) :where(button, summary, .drama-card) {
+    transition: background-color var(--oxlyc-transition-fast), border-color var(--oxlyc-transition-fast),
+      color var(--oxlyc-transition-fast), box-shadow var(--oxlyc-transition-fast);
+  }
 }

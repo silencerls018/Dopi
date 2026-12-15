@@ -2,12 +2,15 @@
 // 注意：这是 store 专用的深度归一化（过滤未知 kind、position 兜底、groups 走 zod、edges 校验端点），
 // 与 workbenchPersistence.ts 的轻量直通版 normalizeGenerationCanvasSnapshot 行为不同，故改名 normalizeStoreSnapshot。
 import { liveNodeRuns } from './liveNodeRuns'
+import { doubaoAspectRecovery } from './doubaoAspectRecovery'
 import { isGenerationNodeKind } from '../model/generationNodeKinds'
 import { normalizeNodeStickers } from '../stickers/stickerModel'
 import { nodeGroupSchema } from '../model/generationCanvasSchema'
 import { isCategoryId } from './canvasGuards'
 import { createDefaultGenerationCanvasSnapshot } from './generationCanvasDefaults'
 import { materializeDirectorReferenceMentions } from '../model/directorReferenceMentions'
+import { materializeShotBlockingEdges } from '../../../../electron/shared/shotBlockingAssetEdges'
+import { syncShotBlockingMentions } from '../../../../electron/shared/shotBlockingMentions'
 import type {
   GenerationCanvasEdge,
   GenerationCanvasNode,
@@ -27,7 +30,7 @@ import type {
 function convergeStuckMidFlightNode(
   node: Omit<GenerationCanvasNode, 'categoryId'>,
 ): Omit<GenerationCanvasNode, 'categoryId'> {
-  if (node.status !== 'running' && node.status !== 'queued') return node
+  if (node.status !== 'running' && node.status !== 'queued' && !(node.status === 'error' && doubaoAspectRecovery(node))) return node
   const runs: GenerationNodeRunRecord[] = Array.isArray(node.runs) ? node.runs : []
   if (runs[0] && liveNodeRuns.has(runs[0].id)) return node
   const taskId = (runs[0]?.taskId || (node.progress as GenerationNodeProgress | undefined)?.taskId || '').trim()
@@ -177,8 +180,7 @@ export function normalizeStoreSnapshot(input: unknown, options: { preserveInFlig
   })
   return {
     ...(raw.generationDefaults && typeof raw.generationDefaults === 'object' ? { generationDefaults: raw.generationDefaults as GenerationCanvasSnapshot['generationDefaults'] } : {}),
-    nodes: materializedNodes,
-    edges,
+    ...materializeShotBlockingEdges(syncShotBlockingMentions(materializedNodes,{upgradeExistingOnly:true}),edges),
     groups,
     selectedNodeIds,
   }

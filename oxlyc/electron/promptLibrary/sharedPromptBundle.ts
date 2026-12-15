@@ -18,8 +18,12 @@ export function promptFingerprint(item: Pick<SharedPrompt, 'title' | 'prompt' | 
   return crypto.createHash('sha256').update(JSON.stringify([item.title, item.prompt, item.promptType, item.tags ?? []])).digest('hex')
 }
 
-export function sharedPromptBundlePath(): string {
-  return path.join(app.getAppPath(), 'resources', 'prompt-library', 'prompts.json')
+export function sharedPromptBundlePath(appRoot = app.getAppPath()): string {
+  if (!app.isPackaged) {
+    const localBundle = path.join(appRoot, '.runtime', 'prompt-library', 'prompts.json')
+    if (fs.existsSync(localBundle)) return localBundle
+  }
+  return path.join(appRoot, 'resources', 'prompt-library', 'prompts.json')
 }
 
 export function readSharedPromptBundle(file = sharedPromptBundlePath()): SharedPromptBundle {

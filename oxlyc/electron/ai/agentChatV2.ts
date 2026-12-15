@@ -5,7 +5,6 @@ import { z } from "zod";
 import { capAgentHistory, createLinkedAbortController } from "./agentChatHarness";
 import {
   clearAgentSession,
-  hasPersistedAgentSession,
   loadAgentSession,
   saveAgentSession,
 } from "./agentSessionStore";
@@ -19,12 +18,12 @@ import { getModelProfile } from "./modelProfiles";
 import { describeEmptyAgentReply } from "./agentError";
 import { sanitizeForBroadCompat } from "./promptSanitize";
 import {
-  canvasNodeKindSchema,
   plannedEdgeSchema,
   plannedNodeSchema,
   storyboardPlanParamsSchema,
   stagingReferenceParamsSchema,
   cameraMoveParamsSchema,
+  tidyCanvasDescription,
   type CanvasToolName,
 } from "./canvasTools";
 import {
@@ -291,7 +290,7 @@ function buildCanvasToolsForV2(hooks: AgentChatV2Hooks) {
     ),
     tidy_canvas: makeTool(
       "tidy_canvas",
-      "Tidy one canvas category. mode='type' groups media by type and subtype; mode='flow' (default) lays out source/reference assets to downstream/final results from left to right and reduces edge crossings. Non-destructive, free, and undoable. Omit categoryId to tidy the category the user is viewing.",
+      tidyCanvasDescription,
       z.object({
         categoryId: z.string().optional(),
         mode: z.enum(["type", "flow"]).optional(),
@@ -307,9 +306,6 @@ function buildCanvasToolsForV2(hooks: AgentChatV2Hooks) {
       "Append a camera-motion instruction to a shot VIDEO prompt. Set shotClientId to the video node, use customMove and omit move. Use only for intended camera motion, not static shots. The legacy 3D renderer has been removed: enum-based move rendering requests require a separately registered replacement provider and otherwise fail without creating nodes. Do not promise a rendered reference clip.",
       cameraMoveParamsSchema,
     ),
-    // Silence unused-import warning for canvasNodeKindSchema by re-exporting
-    // it through the tool registry shape (it's enforced via plannedNodeSchema).
-    _kindSchema: canvasNodeKindSchema,
   } as const;
 }
 
@@ -343,9 +339,7 @@ function buildToolsForSkill(skillKey: string | undefined, hooks: AgentChatV2Hook
   if (typeof skillKey === "string" && skillKey.startsWith("workbench.creation.")) {
     return buildDocumentToolsForV2(hooks);
   }
-  const { _kindSchema, ...canvasTools } = buildCanvasToolsForV2(hooks);
-  void _kindSchema;
-  return canvasTools;
+  return buildCanvasToolsForV2(hooks);
 }
 
 export type RunAgentChatV2Payload = {
@@ -378,15 +372,6 @@ export type RunAgentChatV2Payload = {
 // session (cleared on quit). Capped per key (capAgentHistory) so prompts can't
 // grow unbounded. History/maxSteps/repair helpers live in ./ai/agentChatHarness.
 const agentChatV2History = new Map<string, CoreMessage[]>();
-
-/** S1b 诚实探针:LLM 是否还记得这个会话(气泡在而记忆空 → UI 必须画「新会话」分隔线)。 */
-export function hasAgentChatV2History(sessionKey: string): boolean {
-  const key = String(sessionKey || "").trim();
-  if (!key) return false;
-  if ((agentChatV2History.get(key)?.length ?? 0) > 0) return true;
-  // 选项②:内存 Map 冷启动为空时,磁盘有持久工作缓存 → 重启后仍算"记得"(首个请求会回灌)。
-  return hasPersistedAgentSession(key);
-}
 
 /** Drop stored history for a session (or all sessions when no key given). */
 export function clearAgentChatV2History(sessionKey?: string): void {
@@ -424,27 +409,6 @@ export function bubblesToSeedTurns(bubbles: ReadonlyArray<{ role?: string; conte
   while (turns.length && turns[0].role === "assistant") turns.shift();
   while (turns.length && turns[turns.length - 1].role === "user") turns.pop();
   return turns;
-}
-
-/**
- * 会话历史(2026-06-14):翻回旧对话时,从该线程的界面气泡重建模型工作缓存,让模型「记起」这段、
- * 能无缝接着聊。空 → 等价 clear。规范化见 bubblesToSeedTurns。
- */
-export function seedAgentChatV2History(
-  sessionKey: string,
-  bubbles: ReadonlyArray<{ role?: string; content?: string }>,
-): void {
-  const key = String(sessionKey || "").trim();
-  if (!key) return;
-  const turns = bubblesToSeedTurns(bubbles);
-  if (turns.length === 0) {
-    agentChatV2History.delete(key);
-    clearAgentSession(key);
-    return;
-  }
-  const capped = capAgentHistory(turns);
-  agentChatV2History.set(key, capped);
-  saveAgentSession(key, capped);
 }
 
 function readAgentAttachments(payload: RunAgentChatV2Payload): AgentUserAttachment[] {

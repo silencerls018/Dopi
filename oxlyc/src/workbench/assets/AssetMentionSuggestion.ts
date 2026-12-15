@@ -3,6 +3,7 @@ import Suggestion, { exitSuggestion } from '@tiptap/suggestion'
 import { ReactRenderer } from '@tiptap/react'
 import AssetMentionSuggestionList, { type MentionSuggestionItem, type MentionSuggestionListRef } from './AssetMentionSuggestionList'
 import type { PromptMentionReference } from './promptMentions'
+import { videoAssetReferenceRange } from '../../../electron/shared/assetReferenceName'
 
 // 打 @ 唤起 suggestion(规范 §4 快捷路径)。候选由 getCandidates(query) 注入 —— 三组：
 // 「当前参考」(已在 image_ref 槽里、与发送投影同一数组) / 「画布」已出图的节点 / 「素材库」。
@@ -28,7 +29,7 @@ function positionPopup(el: HTMLElement, rect: DOMRect | null): void {
 }
 
 export function createAssetMentionSuggestion(options: {
-  getCandidates: (query: string) => MentionSuggestionItem[]
+  getCandidates: (query: string, insideAssetSection: boolean) => MentionSuggestionItem[]
   isEnabled?: () => boolean
   /**
    * 选中一条候选。返回该 chip 的**最终引用**（编号 + 档案措辞；建边/落槽后算出来的）；
@@ -49,7 +50,11 @@ export function createAssetMentionSuggestion(options: {
           allowSpaces: false,
           startOfLine: false,
           allow: () => options.isEnabled?.() ?? true,
-          items: ({ query }): MentionSuggestionItem[] => options.getCandidates(query || ''),
+          items: ({ query, editor }): MentionSuggestionItem[] => {
+            const prefix = editor.state.doc.textBetween(0, editor.state.selection.from, '\n', '\uFFFC')
+            const section = videoAssetReferenceRange(prefix)
+            return options.getCandidates(query || '', section?.end === prefix.length)
+          },
           command: ({ editor, range, props }) => {
             const item = props as MentionSuggestionItem
             // 先建立真实引用（可能被能力校验拒），拿到最终编号再插 chip；拒了就只删掉 @ 触发段、不留假引用。

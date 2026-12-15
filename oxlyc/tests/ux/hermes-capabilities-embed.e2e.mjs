@@ -77,6 +77,7 @@ try {
   await page.locator('[data-roster-key="local::oxlyc-smoke"]').click({ button: 'right' })
   await page.getByRole('menuitem', { name: /编辑|Edit/ }).click()
   await page.getByRole('button', { name: /^高级|^Advanced/ }).click()
+  await page.getByRole('button', { name: /^(技能|Skills)\s*\d*$/ }).first().click()
   const skillSearch = page.locator('[data-catalog="skills"] input').first()
   if (await skillSearch.count()) await skillSearch.fill('compatibility-smoke')
   await page.getByText('Pinned renderer skill', { exact: true }).first().waitFor({ timeout: 15000 })

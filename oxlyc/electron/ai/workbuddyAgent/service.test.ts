@@ -5,11 +5,14 @@ import os from 'node:os';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const state = vi.hoisted(() => ({ writes: [] as Array<{ type: string; input: Record<string, unknown> }>, sync: vi.fn() }));
-vi.mock('../../catalog/catalogStore', () => ({ mutateCatalog: (fn: (tx: unknown) => void) => fn({
-  upsertVendor: (input: Record<string, unknown>) => state.writes.push({ type: 'vendor', input }),
-  upsertModel: (input: Record<string, unknown>) => state.writes.push({ type: 'model', input }),
-  upsertApiKey: (key: string, input: Record<string, unknown>) => state.writes.push({ type: 'key', input: { key, ...input } }),
-}) }));
+vi.mock('../../catalog/catalogStore', () => ({
+  prepareCatalogApiKey: async (vendorKey: string, input: { apiKey: string; enabled: boolean }) => ({ vendorKey, apiKey: 'prepared-' + input.apiKey, enabled: input.enabled }),
+  mutateCatalog: (fn: (tx: unknown) => void) => fn({
+    upsertVendor: (input: Record<string, unknown>) => state.writes.push({ type: 'vendor', input }),
+    upsertModel: (input: Record<string, unknown>) => state.writes.push({ type: 'model', input }),
+    upsertApiKey: (input: Record<string, unknown>) => state.writes.push({ type: 'key', input }),
+  }),
+}));
 vi.mock('../hermes/roleProfileSync', () => ({ syncGeneralApiRuntimeToMainProfile: state.sync }));
 import { configureWorkBuddyAgent, getWorkBuddyAgentStatus, refreshWorkBuddyAgentStatus, normalizeWorkBuddySettings, readWorkBuddySettings, restoreWorkBuddyAgentBackend, setWorkBuddyAgentEnabled } from './service';
 import type { WorkBuddyLoginState } from './workerLaunch';
@@ -30,8 +33,10 @@ afterEach(async () => {
   if (previous === undefined) delete process.env.OXLYC_SETTINGS_DIR; else process.env.OXLYC_SETTINGS_DIR = previous;
 });
 async function enable() {
-  return setWorkBuddyAgentEnabled(true, { port: 0, resolveEntry: () => entry, probe: async () => ready,
+  const result = await setWorkBuddyAgentEnabled(true, { port: 0, resolveEntry: () => entry, probe: async () => ready,
     runAgent: async (_entry, _prompt, _system, onText) => { onText('fixture response'); } });
+  if (!result.ok) throw new Error(result.error);
+  return result;
 }
 describe('WorkBuddy backend lifecycle', () => {
   it('uses the verified model snapshot for new jobs after TTL expiry; only refresh probes again', async () => {
@@ -82,6 +87,7 @@ describe('WorkBuddy backend lifecycle', () => {
     expect(state.writes.find(w => w.type === 'vendor')?.input).toMatchObject({ key: 'workbuddy-agent', enabled: true, authType: 'bearer' });
     const settings = readWorkBuddySettings();
     expect(settings.token.length).toBeGreaterThan(30);
+    expect(state.writes.find(w => w.type === 'key')?.input).toEqual({ vendorKey: 'workbuddy-agent', apiKey: 'prepared-' + settings.token, enabled: true });
     expect(Object.keys(settings).sort()).toEqual(['enabled', 'executablePath', 'model', 'reasoningEffort', 'token']);
     const baseUrl = result.status.baseUrl;
     expect((await fetch(baseUrl + '/models')).status).toBe(401);

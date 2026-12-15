@@ -4,7 +4,7 @@ import path from 'node:path';
 import { openNativeCliTerminal } from '../nativeCliTerminal';
 import { readJsonFile, writeJsonFileAtomic } from '../../jsonFile';
 import { getSettingsRoot } from '../../settings/settingsRoot';
-import { mutateCatalog } from '../../catalog/catalogStore';
+import { mutateCatalog, prepareCatalogApiKey } from '../../catalog/catalogStore';
 import { ANTIGRAVITY_AGENT_FIXED_PORT, ANTIGRAVITY_AGENT_VENDOR_KEY, ANTIGRAVITY_AGENT_VENDOR_SEED } from '../../catalog/antigravityAgentVendor';
 import { syncGeneralApiRuntimeToMainProfile } from '../hermes/roleProfileSync';
 import { startQoderAgentServer, newQoderAgentToken, isQoderAgentToken, type QoderAgentServerHandle, type QoderAgentServerOptions } from '../qoderAgent/chatServer';
@@ -16,7 +16,6 @@ import { createAntigravityMcpSessions } from './mcpSessions';
 import { checkAntigravityLogin, resolveAntigravityAgentEntry,
   type AntigravityModelOption } from './workerLaunch';
 import { antigravityHttpError } from './responseProtocol';
-import { ensureNativeCli } from '../nativeCliInstall';
 
 export type AntigravityAgentStatus = {
   installed: boolean; loggedIn: boolean; checkState: 'ready' | 'needs-login' | 'unavailable' | 'error'; message: string;
@@ -47,7 +46,6 @@ function writeSettings(settings: Settings) { writeJsonFileAtomic(settingsPath(),
 export function resolveAntigravityAgentEntrySafe(): QoderAgentEntry | null {
   return resolveAntigravityAgentEntry();
 }
-export const prepareAntigravityCli = () => ensureNativeCli('antigravity', resolveAntigravityAgentEntrySafe, process.env.AGY_BIN || '');
 
 function serialize<T>(action: () => Promise<T>): Promise<T> {
   const result = mutation.then(action, action); mutation = result.catch(() => undefined); return result;
@@ -85,9 +83,11 @@ export async function refreshAntigravityAgentModels(force = false, options: Opti
     return { ok: true as const, status: { ...status, loggedIn: true, models: available.map(model => model.id), modelOptions: available } };
   } catch (error) { return { ok: false as const, error: error instanceof Error ? error.message : String(error), status }; }
 }
-function applyCatalog(enabled: boolean, opened?: QoderAgentServerHandle) {
+async function applyCatalog(enabled: boolean, opened?: QoderAgentServerHandle) {
+  const preparedKey = opened ? await prepareCatalogApiKey(ANTIGRAVITY_AGENT_VENDOR_KEY, { apiKey: opened.token, enabled: true }) : null;
+  if (enabled && !isNativeTextBridgeEnabled()) throw new Error(nativeTextCompatibilityMessage());
   mutateCatalog(tx => {
-    if (opened) tx.upsertApiKey(ANTIGRAVITY_AGENT_VENDOR_KEY, { apiKey: opened.token, enabled: true });
+    if (preparedKey) tx.upsertApiKey(preparedKey);
     tx.upsertVendor({ key: ANTIGRAVITY_AGENT_VENDOR_KEY, name: ANTIGRAVITY_AGENT_VENDOR_SEED.name, enabled,
       authType: 'bearer', authHeader: null, providerKind: 'openai-compatible', baseUrlHint: opened?.baseUrl || ANTIGRAVITY_AGENT_VENDOR_SEED.baseUrl });
     tx.upsertModel({ vendorKey: ANTIGRAVITY_AGENT_VENDOR_KEY, modelKey: ANTIGRAVITY_AGENT_VENDOR_KEY,
@@ -118,9 +118,9 @@ async function start(options: Options = {}) {
   if (!isNativeTextBridgeEnabled()) { if (opened.ok) await opened.handle.close(); return { ok: false as const, error: nativeTextCompatibilityMessage() }; }
   if (!opened.ok) return opened;
   try {
-    applyCatalog(true, opened.handle); writeSettings({ ...settings, token, enabled: true }); handle = opened.handle;
+    await applyCatalog(true, opened.handle); writeSettings({ ...settings, token, enabled: true }); handle = opened.handle;
   } catch (error) {
-    handle = undefined; await closeWithTimeout(opened.handle); applyCatalog(false);
+    handle = undefined; await closeWithTimeout(opened.handle); if (isNativeTextBridgeEnabled()) await applyCatalog(false);
     return { ok: false as const, error: error instanceof Error ? error.message : String(error) };
   }
   // Profile 同步是容错旁路（roleProfileSync 的既定口径）：失败只记日志，绝不回滚已经起好的后端，
@@ -137,13 +137,13 @@ export function setAntigravityAgentEnabled(enabled: boolean, options: Options = 
   return serialize(async () => {
     if (!isNativeTextBridgeEnabled()) return { ok: false as const, error: nativeTextCompatibilityMessage() };
     if (!enabled) {
-      const opened = handle; handle = undefined; writeSettings({ ...readAntigravityAgentSettings(), enabled: false }); applyCatalog(false);
+      const opened = handle; handle = undefined; writeSettings({ ...readAntigravityAgentSettings(), enabled: false }); await applyCatalog(false);
       if (opened) await closeWithTimeout(opened);
       (options.resyncProfiles || syncGeneralApiRuntimeToMainProfile)();
       return { ok: true as const, status: await getAntigravityAgentStatus(options, false, true) };
     }
     const result = await start(options);
-    if (!result.ok && isNativeTextBridgeEnabled()) { writeSettings({ ...readAntigravityAgentSettings(), enabled: false }); applyCatalog(false); }
+    if (!result.ok && isNativeTextBridgeEnabled()) { writeSettings({ ...readAntigravityAgentSettings(), enabled: false }); await applyCatalog(false); }
     return { ...result, status: await getAntigravityAgentStatus(options, false, true) };
   });
 }
@@ -175,7 +175,7 @@ export async function openAntigravitySignIn(): Promise<{ ok: boolean; error?: st
 export async function startAntigravityAgentBackendAtBoot() {
   return serialize(async () => {
     if (!isNativeTextBridgeEnabled() || !readAntigravityAgentSettings().enabled) return;
-    const result = await start(); if (!result.ok) { if (isNativeTextBridgeEnabled()) applyCatalog(false); return result.error; }
+    const result = await start(); if (!result.ok) { if (isNativeTextBridgeEnabled()) await applyCatalog(false); return result.error; }
   });
 }
 export function stopAntigravityAgentBackendOnQuit() {

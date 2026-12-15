@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { selectionMediaType, selectionSquareLayout } from './selectionSquareLayout'
-import { getGenerationNodeFootprintSize, NODE_RENDER_SAFETY } from '../model/generationNodeKinds'
+import { NODE_RENDER_SAFETY } from '../model/generationNodeKinds'
+import { resolveNodeFootprintSize } from '../nodes/nodeSizing'
 import { tidyCanvasLayout } from './tidyCanvasLayout'
 import type { GenerationCanvasNode, GenerationResultType } from '../model/generationCanvasTypes'
 
@@ -13,15 +14,17 @@ describe('selected material square layout', () => {
   it('matches whole-canvas tidy spacing horizontally and vertically without square-cell padding', () => {
     const nodes = Array.from({ length: 9 }, (_, i) => node(`${i}`, i))
     const selected = selectionSquareLayout(nodes, 'time')!
-    const whole = tidyCanvasLayout(nodes, [], 1.3, 'type')
+    const whole = tidyCanvasLayout(nodes, [], 1.4, 'type')
     const relativePositions = (positions: Map<string, { x: number; y: number }>) => {
       const points = [...positions.values()].sort((a, b) => a.y - b.y || a.x - b.x)
       return points.map(point => ({ x: point.x - points[0].x, y: point.y - points[0].y }))
     }
     expect(relativePositions(selected.positions)).toEqual(relativePositions(whole))
     const positions = relativePositions(selected.positions)
-    expect(positions[1].x - positions[0].x - nodes[0].size!.width).toBe(NODE_RENDER_SAFETY)
-    expect(positions[3].y - positions[0].y - nodes[0].size!.height).toBe(NODE_RENDER_SAFETY)
+    const rendered = resolveNodeFootprintSize(nodes[0])
+    expect(rendered.width).toBeGreaterThan(nodes[0].size!.width) // old files can be narrower than the rendered minimum
+    expect(positions[1].x - positions[0].x - rendered.width).toBe(NODE_RENDER_SAFETY)
+    expect(positions[3].y - positions[0].y - rendered.height).toBe(NODE_RENDER_SAFETY)
   })
   it.each([[2, 2], [3, 2], [5, 3], [9, 3], [30, 6], [50, 8]])('reserves a square for %i mixed-size materials', (count, columns) => {
     const nodes = Array.from({ length: count }, (_, i) => ({ ...node(`${i}`, i), size: { width: 150 + i % 3 * 130, height: 90 + i % 4 * 170 } }))
@@ -31,7 +34,10 @@ describe('selected material square layout', () => {
     expect(layout.bounds.width).toBe(layout.bounds.height)
     expect(layout.positions.size).toBe(count)
     expect([...layout.positions.keys()][0]).toBe(`${count - 1}`)
-    const boxes = nodes.map(n => ({ ...layout.positions.get(n.id)!, ...getGenerationNodeFootprintSize(n.kind, n.size) }))
+    const boxes = nodes.map(n => {
+      const size = resolveNodeFootprintSize(n)
+      return { ...layout.positions.get(n.id)!, width: size.width + NODE_RENDER_SAFETY, height: size.height + NODE_RENDER_SAFETY }
+    })
     for (const [index, box] of boxes.entries()) {
       expect(box.x + box.width).toBeLessThanOrEqual(layout.bounds.x + layout.bounds.width)
       expect(box.y + box.height).toBeLessThanOrEqual(layout.bounds.y + layout.bounds.height)
@@ -62,7 +68,7 @@ describe('selected material square layout', () => {
   it('moves the whole square clear of obstacles, including the dense fallback', () => {
     const nodes = [node('a', 1), node('b', 2)]
     const obstacle = { ...node('obstacle'), position: { x: -100000, y: -100000 }, size: { width: 200000, height: 200000 } }
-    const bounds = selectionSquareLayout(nodes, 'time', [obstacle])!.bounds
+    const bounds = selectionSquareLayout(nodes, 'time', [obstacle], { [obstacle.id]: obstacle.size })!.bounds
     expect(bounds.x).toBeGreaterThanOrEqual(obstacle.position.x + obstacle.size.width + NODE_RENDER_SAFETY)
     expect(obstacle.position).toEqual({ x: -100000, y: -100000 })
   })

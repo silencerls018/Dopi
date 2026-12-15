@@ -1,62 +1,63 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { safeStorage } from "electron";
+import { cacheApiKeyRecords, decryptApiKeyRecord, decryptApiKeyRecordAsync,
+  isSafeStorageAvailable, makeApiKeyRecordFromPlain, type ApiKeyRecord } from "./secrets";
 
-// 可控的 safeStorage mock：可用；encrypt/decrypt 互为逆（identity 编码，便于断言往返）；
-// 对哨兵明文 "FAIL" 在解密时抛错，用来覆盖解密失败分支。
-vi.mock("electron", () => ({
-  safeStorage: {
-    isEncryptionAvailable: () => true,
-    encryptString: (plain: string) => Buffer.from(plain, "utf8"),
-    decryptString: (buf: Buffer) => {
-      const s = buf.toString("utf8");
-      if (s === "FAIL") throw new Error("decrypt failed");
-      return s;
-    },
-  },
-}));
+vi.mock("electron", async () => ({ safeStorage: (await import("../testSupport/testSafeStorage")).testSafeStorage }));
 
-import { decryptApiKeyRecord, isSafeStorageAvailable, makeApiKeyRecordFromPlain } from "./secrets";
+const sample = (apiKey: string, enc?: ApiKeyRecord["enc"]): ApiKeyRecord =>
+  ({ vendorKey: "fixture", apiKey, enc, enabled: true, createdAt: "c", updatedAt: "u" });
+const encrypted = (value: string) => sample(Buffer.from(value).toString("base64"), "safeStorage");
 
-describe("isSafeStorageAvailable", () => {
-  it("reports availability from safeStorage", () => {
-    expect(isSafeStorageAvailable()).toBe(true);
-  });
+afterEach(async () => {
+  vi.restoreAllMocks();
+  await cacheApiKeyRecords("catalog", []);
 });
 
-describe("makeApiKeyRecordFromPlain + decryptApiKeyRecord round-trip", () => {
-  it("encrypts to base64 with enc=safeStorage and decrypts back to plaintext", () => {
-    const rec = makeApiKeyRecordFromPlain("sk-secret", "openai", true, "c1", "u1");
-    expect(rec.enc).toBe("safeStorage");
-    expect(rec.vendorKey).toBe("openai");
-    expect(rec.enabled).toBe(true);
-    expect(rec.apiKey).not.toBe("sk-secret"); // 不是明文
-    expect(rec.apiKey).toBe(Buffer.from("sk-secret", "utf8").toString("base64"));
+describe("OS credential storage", () => {
+  it("round-trips without synchronous calls, including a fresh read of legacy ciphertext", async () => {
+    expect(await isSafeStorageAvailable()).toBe(true);
+    const rec = await makeApiKeyRecordFromPlain("sk-secret", "fixture", true, "c", "u");
+    expect(rec).toEqual(encrypted("sk-secret"));
     expect(decryptApiKeyRecord(rec)).toBe("sk-secret");
+    const fromDisk = { ...rec };
+    const decrypt = vi.spyOn(safeStorage, "decryptStringAsync");
+    await cacheApiKeyRecords("catalog", [fromDisk]);
+    expect(decrypt).toHaveBeenCalledTimes(1);
+    expect(decryptApiKeyRecord(fromDisk)).toBe("sk-secret");
+    expect(decryptApiKeyRecord(encrypted("different"))).toBe("");
+    await cacheApiKeyRecords("catalog", []);
+    expect(decryptApiKeyRecord(fromDisk)).toBe("");
   });
-});
 
-describe("decryptApiKeyRecord branches", () => {
-  it("returns plaintext for enc=plain and legacy (no enc) records", () => {
-    expect(decryptApiKeyRecord({ vendorKey: "v", apiKey: "raw", enc: "plain", enabled: true, createdAt: "c", updatedAt: "u" })).toBe("raw");
-    expect(decryptApiKeyRecord({ vendorKey: "v", apiKey: "legacy", enabled: true, createdAt: "c", updatedAt: "u" })).toBe("legacy");
-  });
-
-  it("returns '' for missing record or empty key", () => {
+  it("reads plain v1/v2 values and empty records", () => {
+    expect(decryptApiKeyRecord(sample("raw", "plain"))).toBe("raw");
+    expect(decryptApiKeyRecord(sample("legacy"))).toBe("legacy");
     expect(decryptApiKeyRecord(undefined)).toBe("");
-    expect(decryptApiKeyRecord({ vendorKey: "v", apiKey: "", enabled: true, createdAt: "c", updatedAt: "u" })).toBe("");
+    expect(decryptApiKeyRecord(sample(""))).toBe("");
   });
 
-  it("returns '' (not throw) when a safeStorage value fails to decrypt", () => {
-    const spy = vi.spyOn(console, "error").mockImplementation(() => undefined);
-    const corrupted = {
-      vendorKey: "v",
-      apiKey: Buffer.from("FAIL", "utf8").toString("base64"),
-      enc: "safeStorage" as const,
-      enabled: true,
-      createdAt: "c",
-      updatedAt: "u",
-    };
-    expect(decryptApiKeyRecord(corrupted)).toBe("");
-    expect(spy).toHaveBeenCalled();
-    spy.mockRestore();
+  it("does not downgrade new keys to plaintext when storage is temporarily locked", async () => {
+    vi.spyOn(safeStorage, "isAsyncEncryptionAvailable").mockRejectedValueOnce(new Error("locked"));
+    await expect(makeApiKeyRecordFromPlain("fixture", "vendor", true, "c", "u")).rejects.toThrow("未保存");
+    expect(await isSafeStorageAvailable()).toBe(true);
+  });
+
+  it("keeps a failed decryption retryable and does not log sensitive details", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const value = encrypted("private");
+    vi.spyOn(safeStorage, "decryptStringAsync").mockRejectedValueOnce(new Error("private"));
+    expect(await decryptApiKeyRecordAsync(value)).toBe("");
+    expect(log).toHaveBeenCalled();
+    expect(JSON.stringify(log.mock.calls)).not.toContain("private");
+    expect(await decryptApiKeyRecordAsync(value)).toBe("private");
+  });
+
+  it("never reinstates a key if a deletion finishes while decryption is pending", async () => {
+    const value = encrypted("private");
+    const loading = cacheApiKeyRecords("catalog", [value]);
+    await cacheApiKeyRecords("catalog", []);
+    await loading;
+    expect(decryptApiKeyRecord(value)).toBe("");
   });
 });

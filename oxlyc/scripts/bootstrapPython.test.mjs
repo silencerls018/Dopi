@@ -36,7 +36,7 @@ describe('bootstrap Python launcher detection', () => {
   })
 
   it('preserves an explicit Unicode Python path without round-tripping through stdout', () => {
-    const unicodePath = 'C:\\Users\\ZY宇辰\\Python314\\python.exe'
+    const unicodePath = 'C:\\Users\\测试用户\\Python314\\python.exe'
     const launcher = findPythonLauncher({
       isWin: true,
       env: { OXLYC_PYTHON: unicodePath },

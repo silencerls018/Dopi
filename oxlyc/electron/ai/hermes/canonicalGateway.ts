@@ -1,4 +1,5 @@
 import type { ChildProcess } from 'node:child_process';
+import { createRequire } from 'node:module';
 import { execHermesPython } from './portableRuntimeProcess';
 import type { DesktopGatewayEvent } from './desktopRpc';
 import { SharedRead } from './sharedRead';
@@ -16,20 +17,42 @@ type OfficialClient = {
 
 // Discovery and Windows SID-checked ticket minting stay inside the installed runtime.
 // A host grant is official Desktop policy: it seats sibling profiles in one group.
+export const HERMES_GATEWAY_STILL_STARTING = 'HERMES_GATEWAY_STILL_STARTING';
 const TICKET = `import sys,json,pathlib,time
 from hermes_cli.gateway_runtime import discover_gateway_endpoint
 from hermes_cli.gateway_client import _session_ticket,gateway_ws_target
 home=pathlib.Path(sys.argv[1]).resolve()
+deadline=time.monotonic()+float(sys.argv[2])/1000
 d=discover_gateway_endpoint(home,timeout=5)
-deadline=time.monotonic()+60
-while d.state=='starting' and time.monotonic()<deadline:
- time.sleep(0.25)
- d=discover_gateway_endpoint(home,timeout=5)
+while d.state=='starting':
+ time.sleep(min(0.25,max(0,deadline-time.monotonic())))
+ remaining=deadline-time.monotonic()
+ if remaining<=0:
+  print('${HERMES_GATEWAY_STILL_STARTING}',file=sys.stderr)
+  sys.exit(75)
+ d=discover_gateway_endpoint(home,timeout=min(5,remaining))
 if d.state!='ready' or d.endpoint is None: raise RuntimeError('Project gateway is not ready: '+d.state)
 ticket=_session_ticket(home,d.endpoint,scope='host')
 url,protocols=gateway_ws_target(d.endpoint,ticket)
 print(json.dumps({'url':url,'protocols':protocols}))
 `;
+
+export function startGatewayDiscovery(python: string, home: string, env: NodeJS.ProcessEnv,
+  signal: AbortSignal, timeoutMs: number) {
+  const discovery = execHermesPython(python, ['-X', 'utf8', '-c', TICKET, home, String(timeoutMs)],
+    { env, signal, windowsHide: true, timeout: timeoutMs + 15_000, maxBuffer: 128 * 1024 });
+  const result = discovery.catch((error: unknown) => {
+    signal.throwIfAborted();
+    // Check stderr itself: execFile also includes the Python source in error.message.
+    if (error instanceof Error && 'code' in error && error.code === 75
+      && 'stderr' in error && typeof error.stderr === 'string'
+      && error.stderr.trimEnd().split(/\r?\n/u).at(-1) === HERMES_GATEWAY_STILL_STARTING) {
+      throw Object.assign(new Error('Hermes 网关在启动等待期结束时仍未就绪。'), { code: HERMES_GATEWAY_STILL_STARTING, cause: error });
+    }
+    throw error;
+  });
+  return { child: discovery.child, result };
+}
 
 /** Only transport plumbing; session admission, replay, controls and notifications are upstream. */
 export class CanonicalGateway {
@@ -45,11 +68,12 @@ export class CanonicalGateway {
   private readonly reads = new SharedRead();
   private readonly requests = new Map<string, ServerRequest>();
 
-  constructor(private readonly python: string, private readonly home: string, private readonly profile: string,
+  constructor(private readonly python: string, private readonly home: string,
     private readonly env: NodeJS.ProcessEnv, onEvent: (event: DesktopGatewayEvent) => void,
-    private readonly beforeRequest?: (method: string) => void) {
+    private readonly beforeRequest?: (method: string) => void,
+    private readonly discoveryTimeoutMs = 120_000) {
     // Emitted beside this module by build-hermes-gateway.mjs, from the pinned official sources.
-    const { HermesGateway } = require('./officialGateway.cjs') as { HermesGateway: new () => OfficialClient };
+    const { HermesGateway } = createRequire(__filename)('./officialGateway.cjs') as { HermesGateway: new () => OfficialClient };
     this.client = new HermesGateway();
     this.client.onEvent(onEvent);
     this.client.onState(state => onEvent({ type: 'oxlyc.connection-state', payload: { state } }));
@@ -66,10 +90,10 @@ export class CanonicalGateway {
     if (this.opening) return this.opening;
     if (this.client.connectionState === 'open') return;
     this.opening = (async () => {
-      const discovery = execHermesPython(this.python, ['-X', 'utf8', '-c', TICKET, this.home],
-        { env: this.env, signal: this.discoveryAbort.signal, windowsHide: true, timeout: 75_000, maxBuffer: 128 * 1024 });
+      const discovery = startGatewayDiscovery(this.python, this.home, this.env,
+        this.discoveryAbort.signal, this.discoveryTimeoutMs);
       this.discoveryChild = discovery.child;
-      const { stdout } = await discovery.finally(() => {
+      const { stdout } = await discovery.result.finally(() => {
         if (this.discoveryChild === discovery.child) this.discoveryChild = undefined;
       });
       if (this.stopped) throw new Error('Hermes gateway client stopped');

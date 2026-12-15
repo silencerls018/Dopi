@@ -34,6 +34,16 @@ function options(extra = {}) {
   };
 }
 
+it('includes local imports in the sandboxed preload without enabling Node modules', async () => {
+  fs.writeFileSync(path.join(root, 'electron/bridge.ts'), "export const message = 'sandboxed bridge';");
+  fs.writeFileSync(path.join(root, 'electron/preload.ts'),
+    "import { message } from './bridge'; globalThis.console.log(message);");
+  const output = await buildElectron(options());
+  const preload = fs.readFileSync(path.join(output, 'preload.js'), 'utf8');
+  expect(preload).toContain('sandboxed bridge');
+  expect(preload).not.toContain('require(');
+});
+
 it('removes deleted source outputs and excludes test support from a successful build', async () => {
   fs.writeFileSync(path.join(root, 'electron/removed.ts'), 'export const oldFeature = true;');
   fs.mkdirSync(path.join(root, 'electron/testSupport'));

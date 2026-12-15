@@ -11,6 +11,22 @@ function fixture() {
 }
 
 describe('MCP canvas overview and exact target prompts', () => {
+  it('gives the assistant the same shot usages as the selected node, including an @ with its line cut', () => {
+    const diagram='file:///blocking.png'
+    const snapshot=emptyCanvasSnapshot()
+    snapshot.nodes=[
+      {id:'v',kind:'video',title:'N14',position:{x:0,y:0},prompt:'[素材引用]\n结束站位图：@[asset:'+encodeURIComponent(diagram)+']'},
+      {id:'i',kind:'image',title:'站位',position:{x:0,y:0},meta:{sceneDraftKey:'shot-blocking:v',blockingForVideoNodeId:'v'},
+        result:{type:'image',id:'r',url:diagram}},
+    ]
+    for(const nodeId of ['v','i']) {
+      const canvas=readCanvas(snapshot,nodeId)
+      expect(canvasReadView(canvas,{nodeId})).toMatchObject({shotBlockingUsages:[
+        {role:'end',imageId:'i',videoId:'v',historical:false,fileUrl:diagram},
+      ]})
+      expect(canvasReadView(canvas,{})).not.toHaveProperty('shotBlockingUsages')
+    }
+  })
   it('returns all 94 realistic layout records in one native page while keeping public pages small', () => {
     const snapshot = addNodes(emptyCanvasSnapshot(), Array.from({ length: 94 }, (_, i) => ({
       kind: i % 3 ? 'image' : 'text', title: `镜头${i + 1}：庭院对话与人物素材`, prompt: '不可覆盖的原始正文。'.repeat(400),
@@ -105,7 +121,7 @@ describe('MCP canvas overview and exact target prompts', () => {
     expect(() => canvasReadView(canvas, { offset: -1 })).toThrow('非负整数')
     expect(() => canvasReadView(canvas, { nodeId: canvas.nodes[1].id, promptOffset: 2 })).toThrow('version')
   })
-  it('exposes target reading through the actual MCP entry point without writing or changing RPC semantics', async () => {
+  it('passes the target node ID through the MCP entry point to locate its canvas before reading the selected page', async () => {
     const canvas = fixture()
     const replies: unknown[] = []
     const invoke = vi.fn(async () => canvas)
@@ -116,7 +132,7 @@ describe('MCP canvas overview and exact target prompts', () => {
     await vi.waitFor(() => expect(replies).toHaveLength(1))
     const reply = replies[0] as { result: { content: { text: string }[] } }
     expect(JSON.parse(reply.result.content[0].text)).toMatchObject({ nodeId: canvas.nodes[5].id, complete: false })
-    expect(invoke).toHaveBeenCalledExactlyOnceWith('canvas.read', { projectId: 'p' })
+    expect(invoke).toHaveBeenCalledExactlyOnceWith('canvas.read', { projectId: 'p', nodeId: canvas.nodes[5].id })
   })
 })
 

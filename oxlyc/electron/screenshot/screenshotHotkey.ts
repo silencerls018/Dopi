@@ -1,22 +1,10 @@
-// 全局截图热键：应用没在前台时也能按一下把屏幕抓进画布。
-//
-// 用户 2026-08-02 拍板 **默认关**：全局热键会抢占用户在别的软件里的按键、macOS 还要「屏幕录制」系统权限，
-// 装完就默认占一组键 + 弹权限框太打扰。开关和键都在设置里，随时改、随时关。
-//
-// 权限的诚实交付（R5 查过官方文档，别凭记忆）：
-// - `systemPreferences.getMediaAccessStatus('screen')` 能查状态；
-// - **`askForMediaAccess` 只支持 'microphone' / 'camera'，不支持 'screen'** —— 屏幕录制**没法程序化申请**，
-//   只能指路系统设置。所以未授权时必须给人话 + 一键跳「系统设置 > 隐私与安全性 > 屏幕录制」，
-//   绝不静默失败（按了没反应是最糟的形态）。
-//
-// 另一个官方文档明说的坑：`globalShortcut.register` 在**键已被别的应用占用时会静默失败**、只返回 false。
-// 所以注册结果必须回给 UI，让用户知道「这组键没抢到，换一个」。
+// The global shortcut is opt-in. Only an explicit confirmation may write project media.
 import { app, desktopCapturer, globalShortcut, screen, shell, systemPreferences } from "electron";
 import path from "node:path";
 import { getSettingsRoot, ensureDir, readJson } from "../runtimePaths";
 import { writeJsonFileAtomic } from "../jsonFile";
 import { getMainWindow } from "../mainWindowRegistry";
-import { writeAsset } from "../runtime";
+import { discardScreenshot, hasPendingScreenshot, previewScreenshot, screenshotTarget } from "./screenshotSession";
 
 const PREFS_FILE = "screenshot-hotkey-prefs.json";
 
@@ -50,12 +38,8 @@ export function readScreenshotHotkeyPrefs(): ScreenshotHotkeyPrefs {
 
 export function writeScreenshotHotkeyPrefs(next: unknown): ScreenshotHotkeyPrefs {
   const normalized = normalizeScreenshotHotkeyPrefs(next);
-  try {
-    ensureDir(getSettingsRoot());
-    writeJsonFileAtomic(prefsPath(), normalized);
-  } catch {
-    /* best-effort：写不进去也不该让设置面板崩 */
-  }
+  ensureDir(getSettingsRoot());
+  writeJsonFileAtomic(prefsPath(), normalized);
   return normalized;
 }
 
@@ -137,11 +121,7 @@ export function disposeScreenshotHotkey(): void {
 /** 指路系统设置的屏幕录制页（macOS 没法程序化申请这项权限，只能带用户过去）。 */
 export async function openScreenRecordingSettings(): Promise<void> {
   if (process.platform !== "darwin") return;
-  await shell
-    .openExternal("x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")
-    .catch(() => {
-      /* 打不开就算了，UI 上已经写清了路径 */
-    });
+  await shell.openExternal("x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture");
 }
 
 /** 抓「鼠标所在那块屏」——多显示器下抓主屏是错的，用户正看着的才是他要的。 */
@@ -150,81 +130,57 @@ function displayUnderCursor(): Electron.Display {
   return screen.getDisplayNearestPoint(point);
 }
 
-export type ScreenshotCapture = {
-  /** 整屏原图（oxlyc-local:// 项目素材）。选区在渲染层做（见 ScreenshotCropOverlay）。 */
-  url: string;
-  width: number;
-  height: number;
-};
+let capturing = false;
 
-/**
- * 抓屏 → 落项目素材 → 通知渲染层开选区面板。
- * 抓的是**整块屏**：选区交给渲染层做，这样用户能看清、能重选、能取消，而不是在一层看不清的浮层上盲拖。
- */
 export async function captureScreenToCanvas(): Promise<void> {
   const win = getMainWindow();
-  if (!win || win.isDestroyed()) return;
-
+  if (!win || capturing) return;
+  const owner = screenshotTarget();
+  const reveal = () => { win.show(); win.focus(); };
+  if (!owner) {
+    win.webContents.send("oxlyc:screenshot:failed", { reason: "no-project" });
+    reveal();
+    return;
+  }
+  if (hasPendingScreenshot()) { reveal(); return; }
   const access = screenAccessStatus();
   if (access !== "granted") {
-    // 未授权：给人话 + 指路，绝不静默什么都不发生。
     win.webContents.send("oxlyc:screenshot:denied", { screenAccess: access });
-    win.show();
-    win.focus();
+    reveal();
     return;
   }
 
-  const display = displayUnderCursor();
-  const scale = display.scaleFactor || 1;
-  const sources = await desktopCapturer.getSources({
-    types: ["screen"],
-    // 按物理像素要图，否则 Retina 上拿到的是半分辨率的糊图。
-    thumbnailSize: {
-      width: Math.round(display.size.width * scale),
-      height: Math.round(display.size.height * scale),
-    },
-  });
-  const source =
-    sources.find((candidate) => String(candidate.display_id) === String(display.id)) ?? sources[0];
-  if (!source || source.thumbnail.isEmpty()) {
-    win.webContents.send("oxlyc:screenshot:failed", { reason: "empty" });
-    return;
+  capturing = true;
+  try {
+    const display = displayUnderCursor();
+    const scale = display.scaleFactor || 1;
+    const sources = await desktopCapturer.getSources({
+      types: ["screen"],
+      thumbnailSize: {
+        width: Math.round(display.size.width * scale),
+        height: Math.round(display.size.height * scale),
+      },
+    });
+    if (owner !== screenshotTarget() || win !== getMainWindow()) return;
+    const source = sources.find(item => item.display_id === String(display.id))
+      ?? (sources.length === 1 && !sources[0].display_id ? sources[0] : undefined);
+    if (!source) throw new Error("Screen unavailable");
+    const preview = previewScreenshot(owner, source.thumbnail);
+    try {
+      win.webContents.send("oxlyc:screenshot:captured", preview);
+    } catch (error) {
+      discardScreenshot(preview.id);
+      throw error;
+    }
+    reveal();
+  } catch (error) {
+    if (owner !== screenshotTarget() || win !== getMainWindow()) return;
+    console.error("[oxlyc:screenshot] capture failed:", error);
+    win.webContents.send("oxlyc:screenshot:failed", { reason: "capture" });
+    reveal();
+  } finally {
+    capturing = false;
   }
-
-  const size = source.thumbnail.getSize();
-  const projectId = currentProjectIdForCapture();
-  if (!projectId) {
-    win.webContents.send("oxlyc:screenshot:failed", { reason: "no-project" });
-    win.show();
-    win.focus();
-    return;
-  }
-
-  const record = writeAsset(
-    projectId,
-    source.thumbnail.toPNG(),
-    `screenshot-${Date.now()}.png`,
-    "image/png",
-    { kind: "generated", source: "screen-capture" },
-  ) as { data?: { url?: string } };
-  const url = record?.data?.url;
-  if (!url) {
-    win.webContents.send("oxlyc:screenshot:failed", { reason: "write" });
-    return;
-  }
-
-  win.show();
-  win.focus();
-  win.webContents.send("oxlyc:screenshot:captured", { url, width: size.width, height: size.height });
-}
-
-/** 抓屏时用哪个项目落素材——由渲染层在项目切换时报上来（主进程不自己猜当前项目）。 */
-let activeProjectId = "";
-export function setScreenshotProjectId(projectId: string): void {
-  activeProjectId = String(projectId || "").trim();
-}
-function currentProjectIdForCapture(): string {
-  return activeProjectId;
 }
 
 app.on("will-quit", () => {

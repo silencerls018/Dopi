@@ -273,7 +273,7 @@ function TextDocumentNodeImpl({ node }: Props): JSX.Element {
         toast(error instanceof Error ? error.message : String(error), 'error')
       }
     },
-    [node.id, node.meta, updateNode, batchNodeKind, batchModelValue, applyBatchSettings],
+    [node.id, updateNode, batchNodeKind, batchModelValue, applyBatchSettings],
   )
   const refreshLinkedMarkdown = React.useCallback(async (): Promise<void> => {
     if (refreshingMarkdown) return
@@ -374,6 +374,7 @@ function TextDocumentNodeImpl({ node }: Props): JSX.Element {
       const existingIds = new Set(store.nodes.map((target) => target.id))
       const result = deriveLinkedMarkdownPromptNodes(store, node.id, {
         kind: batchNodeKind,
+        aspectRatio: batchAspectRatio,
         preparedVideos,
       })
       applyBatchSettings(result.nodeIds.filter((id) => !existingIds.has(id)))

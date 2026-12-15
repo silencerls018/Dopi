@@ -1,6 +1,7 @@
 // NodeParameterControls 的模型/档案派生纯函数。
 // 从 NodeParameterControls.tsx 抽出，供组件、InlineParameterBar、useNodeModelAutoSelect 共用（单一来源）。
 import { dedupeModelOptions } from '../../../config/modelIdentity'
+import { isDoubaoMediaVendor } from '../../../desktop/nativeMediaBridgeTypes'
 import { buildModelSelectOptions, pickHealthiestProvider } from '../../common/useDedupedModelSelect'
 import type { ModelOption } from '../../../config/models'
 import { hasProtocolParameterControls, parseModelParameterControls } from '../../../config/modelCatalogMeta'
@@ -56,7 +57,10 @@ export function chooseDefaultModelOption(
     /image-to-image|img2img|i2i|image2video|edit|inpaint/i.test(
       `${option.value} ${option.modelKey || ''} ${option.modelAlias || ''}`,
     )
-  const recognized = options.filter((option) => Boolean(resolveArchetypeForOption(option)))
+  // Enabling Doubao should not replace an existing default, unless explicitly favorited.
+  const existing = options.filter(option => !isDoubaoMediaVendor(option.vendor))
+  const defaults = existing.length ? existing : options
+  const recognized = defaults.filter((option) => Boolean(resolveArchetypeForOption(option)))
   const runnable = recognized.filter((option) => !needsReference(option))
   // 健康避让（modelHealthMemory）：近 24h 连败 ≥2 的模型让出「自动默认」位——上游挂掉的模型
   // 不再霸占默认让新节点必死（2026-07-29 批量体检根治）。只影响自动默认（手动选择不拦）；
@@ -65,7 +69,7 @@ export function chooseDefaultModelOption(
     runnable.find((option) => !isModelRecentlyAiling(option.modelKey || option.value)) ||
     runnable[0] ||
     recognized[0] ||
-    options[0]
+    defaults[0]
   )
 }
 

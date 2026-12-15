@@ -11,10 +11,11 @@ import { app, session } from 'electron'
 
 import { dispatch, RpcError } from './dispatcher'
 import { createDiskGateway } from './gateway'
-import { ensureBuiltinModelSeeds } from '../catalog/catalogStore'
+import { ensureBuiltinModelSeeds, initializeCatalogKeys } from '../catalog/catalogStore'
 import { runTask, fetchTaskResult } from '../runtime'
 import { verifyToken } from './security'
 import { applySystemProxy } from '../systemProxy'
+import { readProxyPrefs } from '../proxySettings'
 
 // 身份对齐（解密 vendor key 的前提）：CLI 用 `electron host.js` spawn 时 getName 默认 "Electron"，与主 app
 // 加密 safeStorage key 时的身份不符 → 解不开 key（真机实测「API key missing」根因）。spawner 经 OXLYC_APP_NAME
@@ -76,16 +77,16 @@ async function run(): Promise<number> {
 app.whenReady().then(async () => {
   let code = 1
   try {
-    // 和主 app 一致设代理(main.ts:436):headless host 默认 session 不设代理 → 代理后的机器 vendor fetch 失败。
-    // 失败兜底直连(不崩),与主 app 同一不变量。
+    // 独立进程没有桌面会话，按用户保存的全局网络设置初始化。
     try {
-      await applySystemProxy(session.defaultSession)
+      await applySystemProxy(session.defaultSession, readProxyPrefs())
     } catch {
       /* 代理设失败 → 直连兜底 */
     }
     // 内置种子对账（与主 app 启动 main.ts 同一步）：headless 此前从不调它 → 代码改了 curated mapping 后只有
     // 开过 GUI 才同步，纯 MCP/CLI 用户跑旧目录。幂等：无变化不写盘、atomic 写。userData 由顶部 setPath 钉死同源。
     try {
+      await initializeCatalogKeys(true)
       ensureBuiltinModelSeeds()
     } catch (error) {
       process.stderr.write(`seed reconcile failed: ${error instanceof Error ? error.message : String(error)}\n`)

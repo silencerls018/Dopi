@@ -99,7 +99,7 @@ function SceneCut({ request }: { request: SceneVideoReviewRequest }) {
         <input type="checkbox" aria-label={'纳入顺播和导出：' + shot.title} disabled={busy || !shot.take} checked={!!shot.take && !edit.skipped?.includes(shot.id)}
           onChange={event => update({ ...edit, skipped: event.target.checked ? (edit.skipped || []).filter(id => id !== shot.id) : [...(edit.skipped || []), shot.id] })} />
         <button type="button" aria-pressed={current?.id === shot.id} onClick={() => { setContinuous(false); setFocus(shot.id) }}>
-          {String(i + 1).padStart(2, '0')}　{shot.title || '未命名镜头'}</button>
+          {String(i + 1).padStart(2, '0')}{'\u3000'}{shot.title || '未命名镜头'}</button>
         {shot.takes.length ? <select aria-label={shot.title + ' 的视频版本'} value={shot.take?.id || ''} disabled={busy}
           onChange={event => { setFocus(shot.id); update({ ...edit, takes: { ...edit.takes, [shot.id]: event.target.value } }) }}>
           {!shot.take && <option value="">原版本已移除，请重选</option>}

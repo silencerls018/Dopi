@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto'
 import type { readCanvas } from './canvasGraph'
 
-type Canvas = ReturnType<typeof readCanvas>
+type Canvas = ReturnType<typeof readCanvas> & { targetCanvasId?: string; canvasName?: string }
+export const canvasPromptVersion = (prompt: string) => createHash('sha256').update(prompt).digest('hex')
 const SUMMARY_LENGTH = 60
 type PagePolicy = { maxSize: number; maxItems: number; bytes?: boolean }
 const NATIVE_NODES: PagePolicy = { maxSize: 64 * 1024, maxItems: 200, bytes: true }
@@ -39,8 +40,8 @@ export function canvasReadView(canvas: Canvas, args: Record<string, unknown>, op
   if (args.nodeId !== undefined) {
     if (typeof args.nodeId !== 'string' || !args.nodeId) throw new Error('nodeId 必须是有效节点 ID')
     const node = canvas.nodes.find((item) => item.id === args.nodeId)
-    if (!node) throw new Error(`节点不存在: ${args.nodeId}`)
-    const version = createHash('sha256').update(node.prompt).digest('hex')
+    if (!node) throw new Error(`节点不存在: ${args.nodeId}${canvas.targetCanvasId ? '；请核对画布「' + (canvas.canvasName || canvas.targetCanvasId) + '」的节点 ID。' : ''}`)
+    const version = canvasPromptVersion(node.prompt)
     const offset = offsetOf(args.promptOffset)
     if ((offset > 0 && args.version !== version) || (args.version !== undefined && args.version !== version)) {
       throw new Error('提示词已变化或缺少 version，请从 promptOffset=0 重新读取，勿拼接不同版本')
@@ -51,9 +52,12 @@ export function canvasReadView(canvas: Canvas, args: Record<string, unknown>, op
     while (JSON.stringify(node.prompt.slice(offset, end)).length > 3800) end = offset + Math.floor((end - offset) / 2)
     if (end < node.prompt.length && /[\uD800-\uDBFF]/.test(node.prompt.charAt(end - 1))) end -= 1
     return {
-      nodeId: node.id, title: node.title.slice(0, 200), version,
+      ...(canvas.targetCanvasId && { targetCanvasId: canvas.targetCanvasId }),
+      ...(canvas.canvasName && { canvasName: canvas.canvasName }),
+      nodeId: node.id, kind: node.kind, title: node.title.slice(0, 200), version,
       position: node.position, size: node.size, locked: node.locked, categoryId: node.categoryId,
       groupId: node.groupId, references: node.references, modelKey: node.modelKey,
+      ...(canvas.shotBlocking?.nodeId===node.id && { shotBlockingUsages:canvas.shotBlocking.usages }),
       prompt: node.prompt.slice(offset, end), promptOffset: offset,
       totalCharacters: node.prompt.length, nextOffset: end < node.prompt.length ? end : null,
       complete: end === node.prompt.length,
@@ -73,12 +77,14 @@ export function canvasReadView(canvas: Canvas, args: Record<string, unknown>, op
     ...(native ? { categoryId: group.categoryId } : {}),
   })), offsetOf(args.groupOffset), native ? NATIVE_GROUPS : undefined)
   return {
+    ...(canvas.targetCanvasId && { targetCanvasId: canvas.targetCanvasId }),
+    ...(canvas.canvasName && { canvasName: canvas.canvasName }),
     nodes: nodes.items, edges: edges.items, groups: groups.items,
     totalNodes: nodes.total, totalEdges: edges.total, totalGroups: groups.total,
     nextOffset: nodes.nextOffset, nextEdgeOffset: edges.nextOffset, nextGroupOffset: groups.nextOffset,
     ...(native ? { promptsLoaded: false } : {}),
     instruction: native
-      ? '这是布局概览，prompt 仅为摘要、全文未加载，不能覆盖原文。布局/改名/分组无需读取正文；只有修改提示词时才用 nodeId 按 version 读完全文。各列表仅在对应 nextOffset 非空时继续分页，不能猜固定步长。layout 用 position:{x,y} 指定起点；group 仅允许同一 categoryId 的节点，跨分类可直接 layout。'
+      ? '这是布局概览，prompt 仅为摘要、全文未加载，不能覆盖原文。布局/改名/分组无需读取正文；只有修改提示词时才用 nodeId 按 version 读完全文。仅在目标尚未定位或确需全量清单时，按对应列表的 nextOffset 续读。layout 用 position:{x,y} 指定起点；group 仅允许同一 categoryId 的节点，跨分类可直接 layout。'
       : '这里仅为概览，prompt 是摘要，不能用来覆盖原文。用 nodeId 读取目标节点完整提示词；各列表按对应 nextOffset 分页。',
   }
 }

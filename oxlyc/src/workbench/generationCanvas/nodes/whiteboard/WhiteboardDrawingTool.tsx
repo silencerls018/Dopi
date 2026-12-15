@@ -2,6 +2,9 @@ import React from 'react'
 import { useTranslation } from 'react-i18next'
 import {
   IconBrush,
+  IconEraser,
+  IconPointer,
+  IconSquare,
   IconCamera,
   IconCheck,
   IconPhotoPlus,
@@ -25,7 +28,7 @@ import {
   loadImageSize,
   serializeWhiteboardState,
 } from './whiteboardState'
-import { AspectRatioPopover, TOOL_ITEMS, ToolIconButton } from './WhiteboardToolbarControls'
+import { AspectRatioPopover, ToolIconButton } from './WhiteboardToolbarControls'
 import { WhiteboardLibraryPanel, type WhiteboardLibraryTabKey } from './WhiteboardLibraryPanel'
 import { blobToDataUrl, removeBackgroundBlob } from '../../../../lib/removeBackground'
 import {
@@ -41,6 +44,18 @@ import {
   type AssetPanelItem,
   type LibraryDragPayload,
 } from './whiteboardStateOps'
+
+const TOOL_ITEMS: Array<{
+  key: ToolKey
+  labelKey: 'brush' | 'select' | 'eraser' | 'shape'
+  icon: React.ReactNode
+  disabled?: boolean
+}> = [
+  { key: 'brush', labelKey: 'brush', icon: <IconBrush size={17} stroke={1.7} /> },
+  { key: 'select', labelKey: 'select', icon: <IconPointer size={17} stroke={1.7} /> },
+  { key: 'eraser', labelKey: 'eraser', icon: <IconEraser size={17} stroke={1.7} /> },
+  { key: 'shape', labelKey: 'shape', icon: <IconSquare size={17} stroke={1.7} />, disabled: true },
+]
 
 export type WhiteboardDrawingToolHandle = {
   captureViewportFile: (filename?: string) => Promise<File>

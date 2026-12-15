@@ -5,7 +5,7 @@ import crypto from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { listProjectRoleProfiles, readRoleWorkspaceSettings, resolveGeneralApiRuntime, resolveRoleApiRuntime, type ProjectRoleProfile, type ProjectRoleSkillFile, type RoleApiRuntime } from '../../roles/roleProfileStore'
+import { listProjectRoleProfiles, readRoleApiSettings, readRoleWorkspaceSettings, resolveGeneralApiRuntime, resolveRoleSettingsRuntime, type ProjectRoleProfile, type ProjectRoleSkillFile, type RoleApiRuntime } from '../../roles/roleProfileStore'
 import { hermesActiveProfile, hermesRoot, hermesProfileHome, ensureMainProfile, ensureProfileDirs } from './hermesHome'
 import { readMcpPort } from '../../capabilityCore/lockfile'
 import { registerOxlycMcpInHermes } from '../../capabilityCore/hermesMcpRegistration'
@@ -63,22 +63,12 @@ export { vendorApiKeyEnvName, vendorBaseUrlEnvName } from './roleProfileConfig'
  *   - 密钥不落日志、不跨 IPC 明文暴露。
  */
 
-export const DEFAULT_ROLE_PROFILE = 'oxlyc'
-
 export function roleProfileHome(roleId: string, homeDir = os.homedir()): string {
   return hermesProfileHome(profileNameForRole(roleId), homeDir)
 }
 
 export function roleConfigPath(roleId: string, homeDir = os.homedir()): string {
   return path.join(roleProfileHome(roleId, homeDir), 'config.yaml')
-}
-
-export function roleEnvPath(roleId: string, homeDir = os.homedir()): string {
-  return path.join(roleProfileHome(roleId, homeDir), '.env')
-}
-
-export function roleSoulPath(roleId: string, homeDir = os.homedir()): string {
-  return path.join(roleProfileHome(roleId, homeDir), 'SOUL.md')
 }
 
 /** 共享知识库根（Hermes llm-wiki 维护的单一知识库根）。位于 `${HERMES_HOME}/wiki`。 */
@@ -89,11 +79,6 @@ export function roleWikiRoot(homeDir = os.homedir()): string {
 /** 角色在共享知识库内对应的子目录（不在角色 Profile 里另建独立 wiki）。 */
 export function roleWikiHome(roleId: string, homeDir = os.homedir()): string {
   return path.join(roleWikiRoot(homeDir), 'roles', profileNameForRole(roleId))
-}
-
-/** Profile 级 API_SERVER_KEY 的 env 名（Hermes multiplex 每个 named profile 独立 key）。 */
-export function profileApiKeyEnvName(roleId: string): string {
-  return `API_SERVER_KEY_ROLE_${profileNameForRole(roleId).toUpperCase().replace(/[^A-Z0-9_]/g, '_')}`
 }
 
 function readOrInitConfig(home: string): string {
@@ -279,11 +264,6 @@ export function syncGeneralApiRuntimeToMainProfile(homeDir = os.homedir()): bool
   }
 }
 
-function syncRoleApiRuntimeToProfile(projectId: string, role: ProjectRoleProfile, home: string): void {
-  syncApiRuntimeToProfile(resolveRoleApiRuntime(projectId, role.id), home)
-  atomicWrite(path.join(home, '.oxlyc-runtime-source.json'), JSON.stringify({ mode: readRoleWorkspaceSettings(projectId, role.id).apiMode }))
-}
-
 /** 幂等合并 .env：同步项以当前 app 配置为准，已有 key 原位更新，其余配置保持不变。 */
 function upsertEnv(home: string, entries: Record<string, string>): void {
   const file = path.join(home, '.env')
@@ -395,7 +375,7 @@ function registerOxlycMcpForRoleProfile(roleId: string, homeDir = os.homedir()):
  * 保证项目角色有对应 Hermes Profile，并同步 SOUL / skills 外链 / 记忆 / 密钥。
  * 返回同步结果；任何异常返回 null（调用方只记日志，不阻断主流程）。
  */
-export function ensureRoleProfile(projectId: string, role: ProjectRoleProfile, options: SyncOptions = {}): RoleProfileSyncResult | null {
+export async function ensureRoleProfile(projectId: string, role: ProjectRoleProfile, options: SyncOptions = {}): Promise<RoleProfileSyncResult | null> {
   try {
     const homeDir = options.homeDir || os.homedir()
     const home = roleProfileHome(role.id, homeDir)
@@ -409,12 +389,9 @@ export function ensureRoleProfile(projectId: string, role: ProjectRoleProfile, o
     if (!standalone) ensureProjectBoardPlugin(home)
 
     // 1) SOUL.md
-    let soul = ''
-    try {
-      soul = readRoleWorkspaceSettings(projectId, role.id).soul || ''
-    } catch {
-      soul = ''
-    }
+    // Use one snapshot for persona, skills and model. Dormant keys stay sealed.
+    const settings = await readRoleWorkspaceSettings(projectId, role.id, false)
+    let soul = settings.soul
     if (!soul) {
       // 内置角色没有自定义 SOUL 时，用角色定义生成一个。
       soul = `# ${role.name}\n\n你是当前影视项目的${role.name}，隶属${role.department}。${role.description ? `\n\n${role.description}` : ''}\n`
@@ -426,8 +403,7 @@ export function ensureRoleProfile(projectId: string, role: ProjectRoleProfile, o
     // 取代此前的 skills.external_dirs 外链（外部目录引用 → 真实持有文件本体）。
     let skillsLinked = false
     try {
-      const roleSkills = readRoleWorkspaceSettings(projectId, role.id).skills || []
-      skillsLinked = writeRoleSkillsToProfile(home, roleSkills) > 0
+      skillsLinked = writeRoleSkillsToProfile(home, settings.skills) > 0
     } catch {
       skillsLinked = false
     }
@@ -463,7 +439,8 @@ export function ensureRoleProfile(projectId: string, role: ProjectRoleProfile, o
     // 这样导演 a2a_call 摄影师等角色、Hermes 以 HERMES_HOME 指向该 Profile 重新拉起
     // `hermes chat` 时，该 Profile 自带推理提供方（model/provider/base_url + key），
     // 不再报「当前环境未配置推理提供方」。幂等；失败静默（Hermes 直连链路仍可用）。
-    syncRoleApiRuntimeToProfile(projectId, role, home)
+    syncApiRuntimeToProfile(resolveRoleSettingsRuntime(settings), home)
+    atomicWrite(path.join(home, '.oxlyc-runtime-source.json'), JSON.stringify({ mode: settings.apiMode }))
 
     // 3) MEMORY.md 只归 Hermes 原生 memory 工具维护，保存跨项目通用经验。
     // 项目事实和项目专属角色知识都由会话入口按 projectId 动态注入，避免跨项目串库。
@@ -512,7 +489,7 @@ export function setRoleProfileSyncDirResolverForTests(_resolver: (projectId: str
 }
 
 /** 确保项目所有角色（内置 + 自定义）都有 Hermes Profile。返回成功同步的角色数。 */
-export function ensureAllRoleProfiles(projectId: string, options: SyncOptions = {}): number {
+export async function ensureAllRoleProfiles(projectId: string, options: SyncOptions = {}): Promise<number> {
   // Main/gateway profile powers background wakes, decision/judge helpers and
   // other non-role Hermes paths. It must inherit the same frontend general API.
   syncGeneralApiRuntimeToMainProfile(options.homeDir)
@@ -524,12 +501,12 @@ export function ensureAllRoleProfiles(projectId: string, options: SyncOptions = 
   }
   let count = 0
   for (const role of roles) {
-    const result = ensureRoleProfile(projectId, role, options)
+    const result = await ensureRoleProfile(projectId, role, options)
     if (result) count += 1
   }
   // 非会议场景 A2A：导演等角色通过 A2A 直接找其它角色 Profile 沟通。
   try {
-    configureA2aForRoleProfiles(projectId, options.homeDir)
+    await configureA2aForRoleProfiles(projectId, options.homeDir)
   } catch {
     // A2A 配置失败不阻断主流程。
   }
@@ -563,11 +540,11 @@ function atomicWrite(target: string, content: string): void {
  * 清掉残留 A2A（platform_toolsets / a2a_agents / platforms.a2a.enabled），
  * 避免导演继续误调 a2a_call。
  */
-export function configureA2aForRoleProfiles(_projectId: string, homeDir = os.homedir()): void {
+export async function configureA2aForRoleProfiles(_projectId: string, homeDir = os.homedir()): Promise<void> {
   try {
     if (readCollaborationSettings().a2aEnabled) {
       enableA2aForRoleProfiles(_projectId, homeDir)
-      syncCrewApiRuntimes(_projectId, homeDir)
+      await syncCrewApiRuntimes(_projectId, homeDir)
       return
     }
     const homes = new Set<string>([ensureMainProfile(homeDir)])
@@ -595,7 +572,7 @@ export function configureA2aForRoleProfiles(_projectId: string, homeDir = os.hom
         // 旧工具缓存清不掉不阻断。
       }
     }
-    syncCrewApiRuntimes(_projectId, homeDir)
+    await syncCrewApiRuntimes(_projectId, homeDir)
   } catch {
     // 清理失败不阻断主流程。
   }
@@ -718,15 +695,16 @@ function extractModelRuntime(configText: string): ProfileModelRuntime | null {
 }
 
 /** Project dispatch always uses each department's own selection. General means general, not director. */
-export function syncCrewApiRuntimes(projectId: string, homeDir = os.homedir()): void {
+export async function syncCrewApiRuntimes(projectId: string, homeDir = os.homedir()): Promise<void> {
   for (const roleId of ['cinematographer', 'gaffer', 'art-director', 'screenwriter']) {
     const home = roleProfileHome(roleId, homeDir)
     if (!fs.existsSync(home)) continue
     try {
-      const runtime = resolveRoleApiRuntime(projectId, roleId)
+      const settings = await readRoleApiSettings(projectId, roleId)
+      const runtime = resolveRoleSettingsRuntime(settings)
       if (!runtime) throw new Error('text-api-unavailable')
       syncApiRuntimeToProfile(runtime, home)
-      atomicWrite(path.join(home, '.oxlyc-runtime-source.json'), JSON.stringify({ mode: readRoleWorkspaceSettings(projectId, roleId).apiMode }))
+      atomicWrite(path.join(home, '.oxlyc-runtime-source.json'), JSON.stringify({ mode: settings.apiMode }))
     } catch (error) { throw new ProfileSyncError(profileNameForRole(roleId), '部门模型同步', error) }
   }
   // Main profile is not a department; its unrelated failure must not block a valid director.

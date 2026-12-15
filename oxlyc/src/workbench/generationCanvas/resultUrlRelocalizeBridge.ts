@@ -50,15 +50,13 @@ async function relocalizeNode(nodeId: string, result: GenerationNodeResult): Pro
 
 /** 订阅画布 store，对带 http(s) 结果的节点后台补一次本地化。返回解除函数。 */
 export function initResultUrlRelocalizeBridge(): () => void {
-  const sweep = (): void => {
-    for (const node of useGenerationCanvasStore.getState().nodes) {
+  return useGenerationCanvasStore.subscribe(state => state.nodes, nodes => {
+    for (const node of nodes) {
       if (!shouldRelocalizeResult(node.result)) continue
       const key = `${node.id}:${String(node.result?.url || '')}`
       if (attempted.has(key)) continue
       attempted.add(key)
       void relocalizeNode(node.id, node.result as GenerationNodeResult)
     }
-  }
-  sweep()
-  return useGenerationCanvasStore.subscribe(sweep)
+  }, { fireImmediately: true })
 }

@@ -1,4 +1,4 @@
-import { openCanvasConnection, refreshCanvasConnection, waitCanvasConnection } from './helpers/canvasConnection.mjs'
+import { refreshCanvasConnection } from './helpers/canvasConnection.mjs'
 import assert from 'node:assert/strict'
 import path from 'node:path'
 import { withProductionFixture } from './productionFixture.mjs'

@@ -1,0 +1,192 @@
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
+import type { GenerationCost } from '../../../../electron/shared/generationCost'
+import { getDesktopBridge } from '../../../desktop/bridge'
+import type { GenerationCanvasNode } from '../model/generationCanvasTypes'
+import { useGenerationCanvasStore } from '../store/generationCanvasStore'
+import { buildGenerationCostRequest, ManualCostRequired } from '../runner/generationCostRequest'
+
+export type CostDisplay = GenerationCost | { state: 'loading' | 'uploading' | 'checking' | 'manual' }
+type Preview = { value: CostDisplay; at: number }
+const ttl = 90_000
+
+/** A click can spend only after the current TapNow estimate was shown. No
+ * hover may upload files or submit a prompt. Other providers are advisory. */
+export function useGenerationCost(node: GenerationCanvasNode, vendor: string, variants: number, enabled: boolean) {
+  const ref = useRef<HTMLButtonElement>(null)
+  const id = useId()
+  const supported = vendor === 'tapnow' || vendor === 'runninghub' || vendor === 'oiioii'
+  const api = enabled && supported ? getDesktopBridge()?.tasks?.previewCost : undefined
+  const [hover, setHover] = useState(false)
+  const [focus, setFocus] = useState(false)
+  const [pinned, setPinned] = useState(false)
+  const [preview, setPreview] = useState<Preview>()
+  const epoch = useRef(0)
+  const working = useRef(false)
+  const warmed = useRef(false)
+  const revealed = useRef(false)
+  const visible = !!api && (hover || focus || pinned)
+  const invalidate = useCallback(() => {
+    epoch.current++
+    working.current = false
+    revealed.current = false
+  }, [])
+  const reset = useCallback(() => {
+    invalidate()
+    setPreview(undefined)
+    setPinned(false)
+  }, [invalidate])
+  useLayoutEffect(() => {
+    reset()
+    return invalidate
+  }, [reset, invalidate, node.id, node.meta, node.prompt, vendor, api, variants])
+  useLayoutEffect(() => {
+    warmed.current = false
+  }, [node.id, api, vendor])
+  // A pointer-down may focus a button before even one frame of the estimate has
+  // been painted. Never treat that click (or a first tap) as consent to upload/spend.
+  useLayoutEffect(() => {
+    revealed.current = false
+    if (!visible || !preview || !['inputs', 'price'].includes(preview.value.state)) return
+    let timer = 0
+    const frame = requestAnimationFrame(() => {
+      timer = window.setTimeout(() => {
+        revealed.current = true
+      }, 130)
+    })
+    return () => {
+      cancelAnimationFrame(frame)
+      window.clearTimeout(timer)
+    }
+  }, [visible, preview])
+  useEffect(() => {
+    if (!api) return
+    // Changes to a connected node need not re-render the destination composer.
+    return useGenerationCanvasStore.subscribe((state, prev) => {
+      if (state.nodes === prev.nodes && state.edges === prev.edges) return
+      if (
+        state.edges === prev.edges &&
+        !state.edges.some(
+          (edge) =>
+            edge.target === node.id &&
+            state.nodes.find((n) => n.id === edge.source) !== prev.nodes.find((n) => n.id === edge.source),
+        )
+      )
+        return
+      reset()
+    })
+  }, [api, node.id, reset])
+
+  const load = useCallback(
+    async (sendInputs = false, images = 0) => {
+      if (!api || !supported || working.current) return
+      const key = ++epoch.current
+      working.current = true
+      const update = (value: CostDisplay) => {
+        if (epoch.current === key) setPreview({ value, at: Date.now() })
+      }
+      update({ state: !sendInputs ? 'loading' : images ? 'uploading' : 'checking' })
+      try {
+        const built = await buildGenerationCostRequest(node.id)
+        if (key !== epoch.current) return
+        if (built.vendor !== vendor) {
+          update({ state: 'manual' })
+          return
+        }
+        update(await api({ vendor, request: built.request, variants, sendInputs }))
+      } catch (error) {
+        if (error instanceof Error && error.name === 'AbortError' && key === epoch.current) {
+          setPreview(undefined)
+          return
+        }
+        update(
+          error instanceof ManualCostRequired
+            ? { state: 'manual' }
+            : {
+                state: 'unavailable',
+                message: error instanceof Error ? error.message : undefined,
+              },
+        )
+      } finally {
+        if (key === epoch.current) working.current = false
+      }
+    },
+    [api, node.id, vendor, supported, variants],
+  )
+
+  useEffect(() => {
+    if (!api || preview || working.current || (!visible && (vendor !== 'tapnow' || warmed.current))) return
+    // Warm once after editing settles. No repeated background polling while idle or typing.
+    const timer = window.setTimeout(
+      () => {
+        if (document.hidden) return
+        warmed.current = true
+        void load()
+      },
+      visible ? 100 : 650,
+    )
+    return () => window.clearTimeout(timer)
+  }, [api, preview, visible, vendor, load, node.meta, node.prompt])
+  useEffect(() => {
+    if (!preview || working.current) return
+    const timer = window.setTimeout(reset, Math.max(0, preview.at + ttl - Date.now()))
+    return () => window.clearTimeout(timer)
+  }, [preview, reset])
+
+  const dismiss = () => {
+    setHover(false)
+    setFocus(false)
+    setPinned(false)
+  }
+  // null means the click was used for a quote, undefined means ordinary execution.
+  function beforeGenerate(): string | null | undefined {
+    if (!api || vendor !== 'tapnow') return undefined
+    const value = preview?.value
+    if (value?.state === 'manual') return undefined
+    if (
+      value?.state === 'price' &&
+      value.ticket &&
+      !value.insufficient &&
+      visible &&
+      revealed.current &&
+      preview &&
+      Date.now() - preview.at < ttl
+    ) {
+      dismiss()
+      reset()
+      return value.ticket
+    }
+    setPinned(true)
+    if (working.current) return null
+    if (value?.state === 'inputs') {
+      if (visible && revealed.current) void load(true, value.images)
+    } else if (
+      !value ||
+      value.state === 'unavailable' ||
+      (value.state === 'price' && (value.insufficient || !preview || Date.now() - preview.at >= ttl))
+    ) {
+      void load()
+    }
+    return null
+  }
+  const value = visible ? preview?.value : undefined
+  const events = api
+    ? {
+        ref,
+        'aria-describedby': value ? id : undefined,
+        onPointerEnter: () => setHover(true),
+        onPointerLeave: () => {
+          setHover(false)
+          if (!pinned) setFocus(false)
+        },
+        onFocus: () => setFocus(true),
+        onBlur: () => {
+          setFocus(false)
+          setPinned(false)
+        },
+        onKeyDown: (e: React.KeyboardEvent) => {
+          if (e.key === 'Escape') dismiss()
+        },
+      }
+    : {}
+  return { active: !!api, beforeGenerate, events, bubble: value ? { id, anchor: ref, value, pinned } : null }
+}

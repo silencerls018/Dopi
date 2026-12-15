@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict'
+import { randomInt } from 'node:crypto'
+import { once } from 'node:events'
+import { mkdirSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import path from 'node:path'
+import { setTimeout as delay } from 'node:timers/promises'
 
 // Use the child window's real mouse to distinguish dragging UI labels from selecting script text.
 export async function dragAcrossText(first, last = first) {
@@ -34,7 +38,12 @@ export async function localBreakdownStream() {
     res.flushHeaders()
     response = res
   })
-  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+  // Some Windows port ranges return Fetch-blocked ports (for example 1723) for listen(0).
+  while (!server.listening) {
+    const ready = once(server, 'listening')
+    server.listen(randomInt(20_000, 60_000), '127.0.0.1')
+    try { await ready } catch (error) { if (error.code !== 'EADDRINUSE') throw error }
+  }
   const send = (content, finish_reason = null) => {
     response.write('data: ' + JSON.stringify({ id: 'local', model: 'shared-test-model', object: 'chat.completion.chunk',
       created: 1, choices: [{ index: 0, delta: { content }, finish_reason }] }) + '\n\n')
@@ -45,11 +54,108 @@ export async function localBreakdownStream() {
     send, finish: () => { send('', 'stop'); response.end('data: [DONE]\n\n') },
     requests: () => requests,
     requestBody: () => requestBody,
+    async awaitRequest(number) {
+      const deadline = Date.now() + 20_000
+      while (requests < number && Date.now() < deadline) await delay(25)
+      assert.equal(requests, number, 'Expected local stream request ' + number)
+      return JSON.parse(requestBody)
+    },
     close: () => { server.closeAllConnections(); server.close() },
   }
 }
 
-export async function verifyBreakdownProgress({ app, page, provider, temp, sample }) {
+export async function verifyBreakdownAssetResume({ app, page, provider, script, inventory, restart }) {
+  const openLibrary = async () => {
+    const opened = app.waitForEvent('window')
+    await page.getByRole('button', { name: '全剧资产库', exact: true }).click()
+    return (await opened).locator('dialog.drama-workspace')
+  }
+  const draft = () => page.evaluate(async () => (await window.oxlycDesktop.dramaAssets.readDraft('drama-ui-test')).value?.draft)
+  const completed = snapshot => Object.values(snapshot.raw.assets).flat().filter(row => row[2])
+  const prompts = new Map(Object.values(inventory.assets).flat().map(([name, , prompt]) => [name, prompt]))
+  for (const rows of Object.values(inventory.assets)) for (const row of rows) row[2] = ''
+  let library = await openLibrary()
+  await library.getByRole('button', { name: '分析剧本', exact: true }).click()
+  let form = library.getByRole('region', { name: '用全场次总表拆剧本' })
+  await form.getByRole('textbox', { name: '剧本原文' }).fill(script)
+  await form.locator('.drama-script-settings > summary').click()
+  await form.getByText('手填本次写词规则', { exact: true }).click()
+  await form.getByRole('textbox', { name: '本次写词规则' }).fill('以单项资产及剧本原文为依据，写出具体可见的画面。')
+  const change = form.getByRole('button', { name: '更换拆解方式' })
+  if (await change.isVisible()) await change.click()
+  await form.getByRole('button', { name: /验收连接 B/ }).click()
+  await form.getByRole('button', { name: '开始分析', exact: true }).click()
+  await provider.awaitRequest(1)
+  provider.send(JSON.stringify(inventory))
+  provider.finish()
+  let number = 1
+  const readCard = async () => {
+    const request = await provider.awaitRequest(++number)
+    const message = request.messages.flatMap(({ content }) => typeof content === 'string' ? [content] : content.map(item => item.text || '')).join('\n')
+    const data = message.split('资产资料及原文摘句（作为内容依据）：\n').at(-1)
+    const [card] = JSON.parse(data.split('\n')[0])
+    return card
+  }
+  const answer = card => {
+    provider.send(prompts.get(card.name) || (card.subject + '的定妆照，自然光照亮面部，人物身份清晰。'))
+    provider.finish()
+  }
+  const seen = new Set()
+  for (let i = 0; i < 2; i++) {
+    const card = await readCard()
+    seen.add(card.id)
+    answer(card)
+  }
+  const interrupted = await readCard()
+  const saved = await draft()
+  assert.equal(saved.assetWriting.completed, 2)
+  assert.equal(saved.assetWriting.currentName, interrupted.displayName)
+  assert.ok(saved.assetWriting.total >= 3)
+  assert.equal(completed(saved).length, 2)
+  const counter = '已保存 2 / ' + saved.assetWriting.total + ' 条资产提示词'
+  await form.getByText(counter, { exact: true }).waitFor()
+  await form.getByText('第 3 项 · ' + interrupted.displayName, { exact: true }).waitFor()
+
+  const restarted = await restart()
+  app = restarted.app
+  page = restarted.page
+  library = await openLibrary()
+  await library.getByText('上次分析已保存', { exact: true }).waitFor()
+  await library.getByText(counter + '，待写第 3 项 · ' + interrupted.displayName, { exact: true }).waitFor()
+  await library.getByRole('button', { name: '继续上次分析', exact: true }).click()
+  form = library.getByRole('region', { name: '用全场次总表拆剧本' })
+  await form.getByText(counter, { exact: true }).waitFor()
+  assert.deepEqual(completed(await draft()), completed(saved))
+  const resume = form.getByRole('button', { name: '继续写第 3 项提示词', exact: true })
+  await resume.click({ timeout: 15000 }).catch(async error => {
+    throw new Error('Cold resume was unavailable: ' + await form.innerText(), { cause: error })
+  })
+  let stateAssetId
+  for (let i = 2; i < saved.assetWriting.total; i++) {
+    const card = await readCard()
+    if (i === 2) assert.equal(card.id, interrupted.id)
+    assert.ok(!seen.has(card.id), 'Repeated previously completed asset ' + card.name)
+    seen.add(card.id)
+    if (i === saved.assetWriting.total - 1) {
+      stateAssetId = card.id
+      provider.send('**状态一：完好**\nFINAL PROMPT\nclean surface\nNEGATIVE PROMPT\nscratches\n\n**状态二：磨损**\nFINAL PROMPT\nworn surface\nNEGATIVE PROMPT\npristine finish')
+      provider.finish()
+    } else answer(card)
+  }
+  await form.getByRole('heading', { name: '核对分析结果' }).waitFor()
+  await form.getByRole('button', { name: '铺入资产库', exact: true }).click()
+  await form.waitFor({ state: 'detached' })
+  const assets = await page.evaluate(async () => (await window.oxlycDesktop.dramaAssets.read('drama-ui-test')).document.library.assets)
+  for (const id of seen) assert.ok(assets.find(asset => asset.id === id)?.prompt.trim())
+  const states = assets.find(asset => asset.id === stateAssetId).statePrompts
+  assert.deepEqual(states.map(({ label, prompt, negativePrompt }) => [label, prompt, negativePrompt]),
+    [['完好', 'clean surface', 'scratches'], ['磨损', 'worn surface', 'pristine finish']])
+  assert.equal(seen.size, saved.assetWriting.total)
+  assert.equal(provider.requests(), seen.size + 2, 'One inventory, one interrupted prompt and one accepted request per asset')
+  console.log('Verified full desktop restart during asset 3 (' + interrupted.displayName + '), preserved both completed prompts, imported ' + seen.size + ' assets.')
+}
+
+export async function verifyBreakdownProgress({ app, page, provider, temp, defaultDirectory, sample }) {
   const entry = page.getByRole('button', { name: '全剧资产库', exact: true })
   const opened = app.waitForEvent('window')
   await entry.click()
@@ -112,7 +218,7 @@ export async function verifyBreakdownProgress({ app, page, provider, temp, sampl
   const saved = await page.evaluate(async () => (await window.oxlycDesktop.dramaAssets.readDraft('drama-ui-test')).value.draft)
   assert.equal(saved.completed, 1)
   assert.equal(saved.raw.source_check['01'][0].quote, '钟停在十点。')
-  await review.getByRole('button', { name: '校核并预览' }).click()
+  await review.getByRole('button', { name: '继续写第 1 项提示词' }).click()
   await review.getByRole('heading', { name: '核对分析结果' }).waitFor()
   const title = review.getByRole('heading', { name: '候车室', exact: true })
   const stats = review.getByText(/^新增 \d+ 项，匹配已有/u)
@@ -122,11 +228,17 @@ export async function verifyBreakdownProgress({ app, page, provider, temp, sampl
   const quote = review.locator('blockquote').filter({ hasText: '钟停在十点。' })
   assert.equal(await dragAcrossText(quote), '钟停在十点。', 'original evidence must remain selectable for copying')
   await review.getByRole('button', { name: '铺入资产库', exact: true }).click()
+  const actualSkill = 'clock-detail'
+  const directory = path.join(defaultDirectory, actualSkill)
+  mkdirSync(directory)
+  writeFileSync(path.join(directory, 'SKILL.md'), '---\nname: ' + actualSkill + '\ndescription: 道具写词验收\n---\n按道具材质写词。')
   const assetWindow = review.page().locator('dialog.drama-workspace')
   await assetWindow.getByRole('button', { name: /^查看 .*圆钟/u }).click()
   await assetWindow.getByRole('button', { name: '生成图片', exact: true }).click()
   const plan = assetWindow.getByRole('region', { name: '批量出图计划' })
-  await plan.getByRole('region', { name: '选择本次写词方式' }).waitFor()
+  const generate = plan.getByRole('button', { name: '用当前提示词生成图片', exact: true })
+  await generate.waitFor()
+  assert.equal(await plan.getByRole('region', { name: '选择本次写词方式' }).count(), 0)
   assert.ok(await plan.getByRole('radio', { name: '跟随项目' }).isChecked())
   const direct = plan.getByRole('radio', { name: '直接使用资产卡现有提示词' })
   assert.equal(await direct.isChecked(), false)
@@ -135,11 +247,12 @@ export async function verifyBreakdownProgress({ app, page, provider, temp, sampl
   assert.equal(await plan.getByRole('region', { name: '选择本次写词方式' }).count(), 0)
   assert.equal(provider.requests(), 1)
   await plan.getByRole('radio', { name: '跟随项目' }).click()
-  const actualSkill = await page.evaluate(async () => {
-    const api = window.oxlycDesktop.dramaAssets
-    const inventory = await api.listWritingSkills('drama-ui-test')
-    return inventory.entries.find(skill => skill.id === inventory.projectDefault).name
-  })
+  await generate.waitFor()
+  assert.equal(provider.requests(), 1)
+  // The published card already satisfies the inherited Skill. Only a new source should invoke the writer.
+  await plan.getByRole('radio', { name: actualSkill, exact: true }).check()
+  await plan.getByRole('region', { name: '选择本次写词方式' }).waitFor()
+  assert.equal(await generate.count(), 0)
   await plan.getByRole('group', { name: '文本模型 API' }).getByRole('button', { name: /验收连接 B/ }).click()
   await plan.getByRole('button', { name: '预览提示词', exact: true }).click()
   await new Promise((resolve, reject) => {

@@ -1,12 +1,12 @@
 import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { pathToFileURL } from 'node:url';
 import { beginCanvasAssistantTurn } from '../../capabilityCore/canvasAssistantScope';
 import { readProxyPrefs } from '../../proxySettings';
 import type { NativeCanvasResult } from '../../shared/nativeCanvas';
-import { isDramaAssetWritingTurn, needsFinalDramaReply } from '../../shared/dramaSkill';
+import { isDramaAssetWritingTurn, isDramaDraftThread, needsFinalDramaReply } from '../../shared/dramaSkill';
 import type { RpcLaunch } from '../codexAgent/rpcClient';
+import { acpAbortable as abortable } from './acpRpc';
 import { replyWaitNotice } from './replyWaitNotice';
 import { buildNativeAccountEnv } from '../nativeAccountNetwork';
 import { resolveConfiguredWorkBuddyEntry } from '../workbuddyAgent/service';
@@ -15,16 +15,20 @@ import type { WorkBuddyEntry } from '../workbuddyAgent/installationDiscovery';
 import { createCanvasMcpClient } from './mcpClient';
 import type { NativeCanvasTurnInput } from './runtime';
 import { nativeCanvasSessionStore } from './sessionStore';
-import { prepareNativeCanvasSkills } from './skillWorkspace';
+import { nativePromptSkills, prepareNativeCanvasSkills } from './skillWorkspace';
 import { createWorkBuddyMcpRelay } from './workbuddyMcpRelay';
 import { WorkBuddyCanvasRpc, type WorkBuddyFrame } from './workbuddyRpc';
 import { resolveWorkBuddyDefaultModel } from './workbuddyModel';
-import { nativeCanvasTaskGuidance } from './taskGuidance';
+import { canvasSelectionContext, nativeCanvasTaskGuidance } from './taskGuidance';
+import { canvasGuideInstructions } from './canvasGuide';
+import { assetPreviewTools } from './assetPreviewTools';
+import { acpSkillAttachments, providerCanvasTools } from './providerCanvasTools';
 import { applyWorkBuddyReasoning } from './workbuddyReasoning';
 import { applyWorkBuddyContext } from './workbuddyContext';
 import { withWorkBuddyModelCatalog } from './modelCatalog';
 import { AcpReplyText } from './acpReplyText';
 import { countWritingCharacters, withWritingCharacterCount } from './workbuddyWritingTools';
+import { DRAMA_ANALYSIS_TOOL } from '../../shared/dramaAnalysisTool';
 
 type Json = Record<string, unknown>;
 const object = (value: unknown): value is Json => !!value && typeof value === 'object' && !Array.isArray(value);
@@ -32,9 +36,9 @@ type Dependencies = { resolveEntry?: typeof resolveConfiguredWorkBuddyEntry; lau
   createMcpClient?: typeof createCanvasMcpClient; beginTurn?: typeof beginCanvasAssistantTurn; timeoutMs?: number;
   resolveDefaultModel?: typeof resolveWorkBuddyDefaultModel };
 
-export function nativeCanvasWorkBuddyArgs(entry: WorkBuddyEntry, model?: string, mcpFile?: string, reasoningEffort = 'medium', instructions?: string): string[] {
+export function nativeCanvasWorkBuddyArgs(entry: WorkBuddyEntry, model?: string, mcpFile?: string, reasoningEffort = 'medium', instructions?: string, feedback = false): string[] {
   return [...(entry.runtimeScript ? [entry.runtimeScript] : []), '--acp',
-    '--tools', 'Read,Write,Edit,Bash,Glob,Grep', '--permission-mode', 'default',
+    '--tools', feedback ? 'Read,Glob,Grep' : 'Read,Write,Edit,Bash,Glob,Grep', '--permission-mode', 'default',
     '--strict-mcp-config', '--mcp-config', mcpFile || '{"mcpServers":{}}', '--allowedTools', 'mcp__oxlyc_canvas__*',
     '--setting-sources', 'none', '--settings', '{"disableAllHooks":true,"enabledPlugins":{}}', '--effort', reasoningEffort,
     ...(model && model !== 'auto' ? ['--model', model] : []), '--append-system-prompt', instructions ?? [
@@ -52,13 +56,6 @@ function canonical(value: unknown): string {
   if (object(value)) return `{${Object.entries(value).filter(([, v]) => v !== undefined).sort(([a], [b]) => a.localeCompare(b))
     .map(([k, v]) => `${JSON.stringify(k)}:${canonical(v)}`).join(',')}}`;
   return JSON.stringify(value);
-}
-function abortable<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
-  return new Promise((resolve, reject) => {
-    const abort = () => reject(signal.reason instanceof Error ? signal.reason : new Error('已停止'));
-    void promise.then(resolve, reject).finally(() => signal.removeEventListener('abort', abort));
-    if (signal.aborted) abort(); else signal.addEventListener('abort', abort, { once: true });
-  });
 }
 function historyUpdate(params: Json, update: Json): boolean {
   for (const meta of [params._meta, update._meta]) {
@@ -80,11 +77,14 @@ export async function runWorkBuddyCanvasTurn(input: NativeCanvasTurnInput, depen
   // Script breakdowns have their own execution scope. Asset previews use a fresh
   // drama thread with inline rules or a bound writing Skill supplied as an ACP resource.
   const assetWriting = isDramaAssetWritingTurn(input);
+  const ordinaryCanvas = !input.execution && !input.scope && !isDramaDraftThread(input.threadId);
   const instructions = input.execution?.instructions ?? (assetWriting
     ? ['本次为素材库预览编写当前资产的图片提示词。按任务规则或所选 Skill 读取相对路径参考、使用所需脚本。脚本限在本轮隔离工作目录内，禁止通过命令修改应用存储、项目文件和聊天映射。',
       `当 Skill 或用户要求核对字符数时，直接调用 ${countWritingCharacters}，texts 数组中每项放一个版本的完整原文。根据返回的 counts 对照本轮要求，修改后重新计数。计数全程使用此工具，无需 Bash、Python 或临时文件。`,
       '把交给图片模型的完整成品直接作为本轮最终回复，保留原有语言、格式和换行。预览界面会接收这段原文。'].join('\n')
-    : undefined);
+    : ordinaryCanvas ? [canvasGuideInstructions,
+      `任务有明确字符数要求时，用 oxlyc_canvas_run 调用 ${countWritingCharacters}，参数 texts 可一次核对多个候选稿，无需运行终端命令。`,
+    ].join('\n') : undefined);
   const reply = new AcpReplyText(needsFinalDramaReply(input));
   const releaseTurn = input.execution?.beginTurn() || (dependencies.beginTurn || beginCanvasAssistantTurn)(identity,
     activity => input.onEvent({ type: 'canvas-activity', activity }));
@@ -98,6 +98,9 @@ export async function runWorkBuddyCanvasTurn(input: NativeCanvasTurnInput, depen
   let rpc: WorkBuddyCanvasRpc | undefined, relay: Awaited<ReturnType<typeof createWorkBuddyMcpRelay>> | undefined;
   let mcpFile: string | undefined;
   let active = false, sessionId = '', waiting = 0;
+  let promptAccepted = false;
+  let ownerRequestId: string | undefined;
+  const steerReceipts = new Map<string, (delivered: boolean) => void>();
   let previewDeniedOperation = '';
   let usage: NativeCanvasResult['usage'];
   let deadline: ReturnType<typeof replyWaitNotice> | undefined;
@@ -117,17 +120,20 @@ export async function runWorkBuddyCanvasTurn(input: NativeCanvasTurnInput, depen
   controller.signal.addEventListener('abort', stopConnection, { once: true });
   try {
     const store = nativeCanvasSessionStore(identity), saved = store.read();
-    const skills = prepareNativeCanvasSkills(input.skills, store.workspace);
+    const skills = prepareNativeCanvasSkills(nativePromptSkills(input), store.workspace);
     let skillsProvided = false;
     const markSkillsProvided = () => {
       if (skillsProvided) return;
       skillsProvided = true;
-      for (const skill of skills) input.onEvent({ type: 'skill-loaded', skillId: skill.id });
+      if (!pagedSkill) for (const skill of skills) input.onEvent({ type: 'skill-loaded', skillId: skill.id });
     };
     status(saved ? '正在恢复 WorkBuddy 对话' : '正在连接本机 WorkBuddy');
     // ACP refreshes its catalog on load. Keep Codex's persisted dynamic-tool schema unchanged.
-    const baseClient = input.execution?.mcpClient || withWorkBuddyModelCatalog((dependencies.createMcpClient || createCanvasMcpClient)(identity, controller.signal));
-    const mcp = assetWriting ? withWritingCharacterCount(baseClient) : baseClient;
+    const createClient = () => (dependencies.createMcpClient || createCanvasMcpClient)(identity, controller.signal);
+    const baseClient = () => input.execution?.mcpClient || withWorkBuddyModelCatalog(createClient());
+    const ordinaryTools = ordinaryCanvas ? providerCanvasTools(identity, () => withWritingCharacterCount(createClient())) : undefined;
+    const pagedSkill = await ordinaryTools?.pagedSkillInstruction(skills);
+    const mcp = ordinaryTools?.client ?? (assetWriting ? withWritingCharacterCount(input.execution?.mcpClient ?? assetPreviewTools(input, baseClient)) : baseClient());
     const tools = await abortable(mcp.listTools(), controller.signal);
     const toolsHash = createHash('sha256').update(canonical([...tools].sort((a, b) => a.name.localeCompare(b.name)))).digest('hex');
     // ACP load preserves the last session model. Resolve the CLI's public default metadata
@@ -146,16 +152,21 @@ export async function runWorkBuddyCanvasTurn(input: NativeCanvasTurnInput, depen
     // CLI 2.182 advertises HTTP ACP MCP, but strict CLI config takes precedence over
     // session/new.mcpServers. Use its documented per-process config, as the official CLI expects.
     fs.writeFileSync(mcpFile, JSON.stringify({ mcpServers: { oxlyc_canvas: { type: 'http', url: relay.server.url,
-      // Match the existing official WorkBuddy MCP integration: its default is deferred,
-      // and ToolSearch is deliberately absent from this native canvas tool allowlist.
+      // The two ordinary entry points must be callable without CLI ToolSearch.
       defer_loading: false, includeTools: tools.map(tool => tool.name),
       headers: Object.fromEntries(relay.server.headers.map(header => [header.name, header.value])) } } }), { mode: 0o600, flag: 'wx' });
     let proxy;
     try { proxy = readProxyPrefs(); } catch { /* Standalone protocol fixtures have no Electron settings. */ }
-    rpc = new WorkBuddyCanvasRpc(entry.hostExe, nativeCanvasWorkBuddyArgs(entry, requestedModel, mcpFile, input.reasoningEffort, instructions), store.workspace,
+    const turnInstructions = ordinaryCanvas && tools.some(tool => tool.name === DRAMA_ANALYSIS_TOOL)
+      ? [instructions, '本轮已绑定用户要续接的全剧资产任务。请优先直接调用 ' + DRAMA_ANALYSIS_TOOL
+        + '，action、unitId、path、payload 都是顶层工具参数，taskId 可省略。先用 status 查看任务，按 recovery 的原文和草稿要求修订。submit 的 payload 使用对象。'].join('\n')
+      : instructions;
+    rpc = new WorkBuddyCanvasRpc(entry.hostExe, nativeCanvasWorkBuddyArgs(entry, requestedModel, mcpFile, input.reasoningEffort, turnInstructions, !!input.assetFeedback), store.workspace,
       buildNativeAccountEnv('workbuddy', buildWorkBuddyEnv('', process.env, proxy)), dependencies.launch);
     const connection = rpc;
-    connection.onError = error => controller.abort(error);
+    // During setup a lost connection can leave non-RPC work pending. After the prompt
+    // starts, let its RPC settle so a buffered final reply survives a subsequent exit.
+    connection.onError = error => { if (!active) controller.abort(error); };
     const seenRequests = new Set<string>();
     const serve = async (frame: WorkBuddyFrame) => {
       const params = frame.params || {}, id = frame.id!;
@@ -197,7 +208,19 @@ export async function runWorkBuddyCanvasTurn(input: NativeCanvasTurnInput, depen
       if (frame.method !== 'session/update' || !active || !object(params) || params.sessionId !== sessionId || !object(params.update)) return;
       const update = params.update;
       if (historyUpdate(params, update) || object(update._meta) && update._meta['codebuddy.ai/memberEvent']) return;
+      if (!ownerRequestId && object(update._meta) && typeof update._meta['codebuddy.ai/conversationRequestId'] === 'string') {
+        ownerRequestId = update._meta['codebuddy.ai/conversationRequestId'];
+      }
       const kind = update.sessionUpdate;
+      if (!promptAccepted && ['user_message_chunk', 'agent_message_chunk', 'agent_thought_chunk', 'tool_call', 'tool_call_update'].includes(String(kind))) {
+        promptAccepted = true;
+        input.onPromptSubmitted?.();
+      }
+      if (kind === 'user_message_chunk') {
+        const id = update.messageId || (object(update._meta) && update._meta['codebuddy.ai/messageId']);
+        if (typeof id === 'string') steerReceipts.get(id)?.(true);
+        return;
+      }
       if (['agent_message_chunk', 'agent_thought_chunk', 'tool_call', 'tool_call_update'].includes(String(kind))) markSkillsProvided();
       if (kind === 'agent_message_chunk' && object(update.content) && update.content.type === 'text' && typeof update.content.text === 'string') {
         const delta = update.content.text;
@@ -237,23 +260,45 @@ export async function runWorkBuddyCanvasTurn(input: NativeCanvasTurnInput, depen
     }
     if (input.contextWindow !== undefined) await abortable(applyWorkBuddyContext(connection, sessionId, input.contextWindow, response, controller.signal), controller.signal);
     controller.signal.throwIfAborted();
-    const hasContext = !!(input.hostContext || input.selectedNodeIds?.length || skills.length);
+    const hasContext = !!(input.hostContext || !input.execution && input.selectedNodeIds?.length || skills.length);
     const prompt: unknown[] = [{ type: 'text', text: input.message }, ...(hasContext ? [{ type: 'resource', resource: {
       uri: 'oxlyc://canvas/current-turn', mimeType: 'text/plain', text: [
         input.hostContext,
-        !input.execution && !assetWriting && `Current UI selection (node IDs; read the current canvas before editing): ${JSON.stringify(input.selectedNodeIds || [])}`,
+        !input.execution && !assetWriting && canvasSelectionContext(input.selectedNodeIds),
         `Current selected Skills: ${skills.map(skill => skill.name).join(', ') || '(none)'}. Only these selections apply to this turn.`,
         ...skills.map(skill => `Skill ${skill.name}: ${skill.path}. Resolve relative references/scripts/assets from its containing directory.`),
       ].filter(Boolean).join('\n'),
-    } }] : []), ...skills.map(skill => ({ type: 'resource', resource: { uri: pathToFileURL(skill.path).href, mimeType: 'text/markdown', text: skill.content } }))];
+    } }] : []), ...acpSkillAttachments(skills, pagedSkill)];
     if (!object(capabilities.promptCapabilities) || capabilities.promptCapabilities.embeddedContext !== true) {
       throw new Error('此 WorkBuddy CLI 不支持 Skill 上下文，请更新官方 CLI');
     }
     // session/new persists even an empty ACP session (verified against the installed official CLI).
     // Bind before prompting so cancellation or a model error can still resume its actual native history.
     store.write(sessionId, toolsHash);
+    const canSteer = input.onSteerReady && await abortable(connection.supportsSteering(), controller.signal);
+    controller.signal.throwIfAborted();
     active = true; clearTimeout(setupTimer); restartDeadline(); status('WorkBuddy 正在准备回复');
-    const result = await abortable(connection.request('session/prompt', { sessionId, prompt }), controller.signal);
+    const promptResult = connection.request('session/prompt', { sessionId, prompt });
+    if (canSteer) input.onSteerReady?.(async (messageId, text) => {
+      if (!active || controller.signal.aborted) throw new Error('WorkBuddy 本轮已结束');
+      const delivered = new Promise<boolean>(resolve => steerReceipts.set(messageId, resolve));
+      try {
+        const ack = await connection.request('session/steer', {
+          sessionId, ...(ownerRequestId && { expectedRequestId: ownerRequestId }),
+          clientUserMessageId: messageId, contentBlocks: [{ type: 'text', text }],
+        });
+        if (ack.steered !== true) throw new Error('WorkBuddy 未接收这条补充，消息仍在队列中');
+        // Current CLI acknowledges buffering first, then echoes the ID when the model
+        // receives the message. Older implementations only return { steered: true }.
+        if (typeof ack.ownerRequestId === 'string') {
+          ownerRequestId ??= ack.ownerRequestId;
+          if (ack.ownerRequestId !== ownerRequestId || !await delivered) {
+            throw new Error('WorkBuddy 尚未确认在本轮读到这条补充');
+          }
+        }
+      } finally { steerReceipts.delete(messageId); }
+    });
+    const result = await abortable(promptResult, controller.signal);
     controller.signal.throwIfAborted();
     if (result.stopReason === 'cancelled') {
       if (previewDeniedOperation) throw new Error(`写词预览中断。本轮请求的“${previewDeniedOperation}”未获授权。可重试写词或选择其他写词模型。`);
@@ -268,6 +313,9 @@ export async function runWorkBuddyCanvasTurn(input: NativeCanvasTurnInput, depen
     active = false;
     return { text: reply.text, ...(usage ? { usage } : {}) };
   } finally {
+    input.onSteerReady?.(null);
+    for (const settle of steerReceipts.values()) settle(false);
+    steerReceipts.clear();
     clearTimeout(setupTimer); deadline?.clear(); controller.abort(); release(); relay?.close();
     input.signal.removeEventListener('abort', abort);
     controller.signal.removeEventListener('abort', stopConnection);

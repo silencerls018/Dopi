@@ -46,6 +46,16 @@ afterEach(() => {
   vi.unstubAllEnvs()
   fs.rmSync(mocks.root, { recursive: true, force: true })
 })
+it('returns the relative path of the named original from the requested project', async () => {
+  const image = mocks.handlers.get('oxlyc:drama-assets:image')!
+  const prepare = mocks.handlers.get('oxlyc:drama-assets:prepare-named-image')!
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+j8l8AAAAASUVORK5CYII=', 'base64')
+  const stored = await image({}, 'P1', 'upload.png', png) as DramaImageRef
+  const relative = await prepare({}, 'P1', stored.mediaKey, '钟楼 夜景') as string
+  expect(relative).toBe('全剧资产原图/钟楼 夜景.png')
+  expect(fs.readFileSync(path.join(mocks.root, relative))).toEqual(png)
+  expect(() => prepare({}, 'P2', stored.mediaKey, '钟楼')).toThrow('项目目录')
+})
 it('keeps a background draft bound to its original project across navigation and revokes it on reload', async () => {
   const invoke = (name: string, event: unknown, ...args: unknown[]) => mocks.handlers.get('oxlyc:drama-assets:' + name)!(event, ...args)
   let url = 'file:///app#studio?projectId=P1'

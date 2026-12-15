@@ -6,13 +6,7 @@ import { create } from 'zustand'
  * 保留默认 store 作为旧调用兼容入口；创作面板使用 getCreationTurnStore。
  */
 
-/** 写文档工具映射；与 CreationAiPanel 的写卡渲染共用。 */
-export const WRITE_TOOL_NAMES = ['insert_at_cursor', 'replace_selection', 'append_to_end'] as const
-export type WriteToolName = (typeof WRITE_TOOL_NAMES)[number]
-
-export function isWriteTool(name: string): name is WriteToolName {
-  return (WRITE_TOOL_NAMES as readonly string[]).includes(name)
-}
+export type WriteToolName = 'insert_at_cursor' | 'replace_selection' | 'append_to_end'
 
 export type ToolDecision =
   | { ok: true; result?: unknown }

@@ -55,8 +55,6 @@ export type ClipboardMediaPasteOptions = {
   importOptions?: Partial<ImportImageFilesOptions>
 }
 
-export type ClipboardImagePasteOptions = ClipboardMediaPasteOptions
-
 export type ClipboardMediaPasteResult = {
   handled: boolean
   importedCount: number
@@ -64,8 +62,6 @@ export type ClipboardMediaPasteResult = {
   skippedTooLargeCount: number
   usedExternalUrl: boolean
 }
-
-export type ClipboardImagePasteResult = ClipboardMediaPasteResult
 
 function emptyResult(handled = false): ClipboardMediaPasteResult {
   return {
@@ -110,8 +106,6 @@ export function extractClipboardMediaFiles(data: DataTransfer | null | undefined
   })
   return files
 }
-
-export const extractClipboardImageFiles = extractClipboardMediaFiles
 
 function decodeHtmlAttribute(value: string): string {
   return value
@@ -223,8 +217,6 @@ export function extractClipboardMediaUrl(data: DataTransfer | null | undefined):
   if (trustAsMedia || isRemoteUrl(plainUrl)) return { url: plainUrl, kind, trustAsMedia, source: 'plain' }
   return null
 }
-
-export const extractClipboardImageUrl = extractClipboardMediaUrl
 
 function extensionForMime(type: string): string {
   return MIME_EXTENSION[type.toLowerCase()] || 'bin'
@@ -538,12 +530,6 @@ export async function pasteClipboardMediaToGenerationCanvas(
   return emptyResult(false)
 }
 
-export async function pasteClipboardImageToGenerationCanvas(
-  options: ClipboardImagePasteOptions,
-): Promise<ClipboardImagePasteResult> {
-  return pasteClipboardMediaToGenerationCanvas(options)
-}
-
 export function showClipboardMediaPasteNotes(result: ClipboardMediaPasteResult): void {
   if (!result.handled) return
   const notes: string[] = []
@@ -552,5 +538,3 @@ export function showClipboardMediaPasteNotes(result: ClipboardMediaPasteResult):
   if (result.usedExternalUrl) notes.push('网页媒体已作为外链引用')
   if (notes.length) toast(notes.join('；'), result.failedCount > 0 ? 'error' : 'info')
 }
-
-export const showClipboardImagePasteNotes = showClipboardMediaPasteNotes

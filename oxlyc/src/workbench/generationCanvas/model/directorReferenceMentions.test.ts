@@ -22,14 +22,30 @@ describe('program crew references arriving after node creation', () => {
     const bound = target(); bound.prompt = text.replace('人物（文字设定）', '@[asset:original]')
     expect(materializeDirectorReferenceMentions(bound, [source()], edges).prompt).toBe(bound.prompt)
   })
-  it('materializes the new template after art generation, preserving the written name and exact design', () => {
-    const unresolvedLine = '- @朱雀 朱雀：深红衣袍；\n朱雀听话后的反应'
+  it('binds a compact entry once without duplicating its name or changing state and other references', () => {
+    const unresolvedLine = '- @朱雀：深红衣袍；\n  袖口是白色。'
+    const summary = '开场接戏\n- 场景：门边。\n素材与声音规则\n\n- @院子：门边。\n' + unresolvedLine
+    const tail = '\n\n- 声音规则：保持。\n逐镜拍摄\n镜头01｜0–2秒\n' + unresolvedLine
     const named = target()
-    named.prompt = `2. 场景与角色设定 / Set & Character Setup (Active References)\n\n- @帅帐 帅帐：宽大帅案。\n空置的案面。\n${unresolvedLine}\n\n3. 现场气氛与环境活动`
+    named.prompt = summary + tail
+    named.meta = { crewReferenceRequests: [{ assetId: 'stable-id', name: '朱雀', description: '外观', unresolvedLine, referenceIndex: 1 }] }
+    const bound = materializeDirectorReferenceMentions(named, [source()], edges)
+    expect(bound.prompt).toBe(summary.replace('- @朱雀：', '- @[asset:oxlyc-local%3A%2F%2Freal.png] 朱雀：') + tail)
+    expect(materializeDirectorReferenceMentions({ ...named, prompt: bound.prompt }, [source()], edges).prompt).toBe(bound.prompt)
+    const edited = { ...named, prompt: named.prompt.replace('深红', '亮红') }
+    expect(materializeDirectorReferenceMentions(edited, [source()], edges).prompt).toBe(edited.prompt)
+  })
+  it.each(['3. 现场气氛与环境活动', '3. 本段起始状态 / Initial World State'])('binds late art within the references before %s, preserving exact design and world state', (nextHeading) => {
+    const unresolvedLine = '- @朱雀 朱雀：深红衣袍；\n朱雀听话后的反应'
+    const remaining = nextHeading + '\n\n- 人物站位与状态：朱雀站在帅案西侧。\n' + unresolvedLine
+    const named = target()
+    named.prompt = `2. 场景与角色设定 / Set & Character Setup (Active References)\n\n- @帅帐 帅帐：宽大帅案。\n空置的案面。\n${unresolvedLine}\n\n${remaining}`
     named.meta = { ...named.meta, crewReferenceRequests: [{ assetId: 'stable-id', name: '朱雀', unresolvedLine, category: 'character', description: '朱雀听话后的反应', referenceIndex: 1 }] }
     const result = materializeDirectorReferenceMentions(named, [source()], edges)
     expect(result.prompt).toContain('- @[asset:oxlyc-local%3A%2F%2Freal.png] 朱雀：深红衣袍；\n朱雀听话后的反应')
-    expect(result.prompt).not.toContain('朱雀 朱雀')
+    expect(result.prompt.endsWith(remaining)).toBe(true)
+    const archived = { ...named, meta: { ...named.meta, crewSuperseded: true } }
+    expect(materializeDirectorReferenceMentions(archived, [source()], edges).prompt).toBe(named.prompt)
     expect(materializeDirectorReferenceMentions(named, [source()], []).prompt).toBe(named.prompt)
     const edited = { ...named, prompt: named.prompt.replace('深红衣袍', '用户改成蓝衣') }
     expect(materializeDirectorReferenceMentions(edited, [source()], edges).prompt).toBe(edited.prompt)

@@ -6,7 +6,6 @@
 import { _electron as electron } from 'playwright'
 import fs from 'node:fs'
 import path from 'node:path'
-import os from 'node:os'
 import { execFileSync } from 'node:child_process'
 import { createRequire } from 'node:module'
 
@@ -131,7 +130,7 @@ try {
     await getWin().waitForTimeout(1500)
     const docs = projectsDir
     const found = []
-    const scan = (dir, depth) => { if (depth > 4) return; let ents = []; try { ents = fs.readdirSync(dir, { withFileTypes: true }) } catch { return }
+    const scan = (dir, depth) => { if (depth > 4) return; let ents; try { ents = fs.readdirSync(dir, { withFileTypes: true }) } catch { return }
       for (const e of ents) { const p = path.join(dir, e.name); if (e.isDirectory()) scan(p, depth + 1); else if (e.name.endsWith('.mp4') && p.includes('/exports/')) { try { if (fs.statSync(p).mtimeMs > testStart) found.push(p) } catch { /* */ } } } }
     try { scan(docs, 0) } catch { /* */ }
     if (found.length) out = found.sort((a, b) => fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs)[0]

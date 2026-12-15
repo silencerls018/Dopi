@@ -4,8 +4,8 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { createRequire } from 'node:module'
 
-// Actual production iframe, code-copy control and OS clipboard. Only the chat
-// transport is a fixture; no generation or writes to the user's projects.
+// Real iframe, IPC bridge and Electron ClipboardItems. Keep the clipboard
+// in this test process so a copy or failure never alters the OS clipboard.
 const require = createRequire(import.meta.url)
 const broken = process.env.OXLYC_EXPECT_BROKEN_CLIPBOARD === '1'
 const output = path.resolve(`.artifacts/bot-clipboard-${broken ? 'before' : 'after'}-${Date.now()}`)
@@ -21,7 +21,7 @@ const env = { ...process.env, OXLYC_E2E: '1', OXLYC_E2E_ALLOW_MULTI_INSTANCE: '1
 delete env.ELECTRON_RUN_AS_NODE
 const app = await _electron.launch({ executablePath: require('electron'), args: ['.'], cwd: process.cwd(), env, timeout: 90000 })
 let page
-const evidence = { checks: [], modelCalls: 0, productionIframe: true, nativeClipboard: true }
+const evidence = { checks: [], modelCalls: 0, productionIframe: true, nativeClipboard: false }
 try {
   page = await app.firstWindow()
   page.setDefaultTimeout(15000)
@@ -30,18 +30,21 @@ try {
   const consoleErrors = []
   page.on('pageerror', error => errors.push(error.message))
   page.on('console', message => { if (message.type() === 'error') consoleErrors.push(message.text()) })
-  const project = await app.evaluate(({ app, ipcMain, clipboard, dialog }, { output, markdown }) => {
+  const project = await app.evaluate(({ app, ipcMain, clipboard, ClipboardItem, dialog }, { output, markdown }) => {
     const require = process.mainModule.require.bind(process.mainModule)
     const repository = require(require('node:path').join(app.getAppPath(), 'dist-electron/projects/repository.js'))
     const project = repository.createProject({ name: 'BOT 剪贴板验收', rootPath: require('node:path').join(output, 'project') })
-    global.__clipboardBackup = clipboard.availableFormats().map(format => [format, clipboard.readBuffer(format)])
-    global.__clipboardSignature = () => {
-      const hash = require('node:crypto').createHash('sha256')
-      for (const format of clipboard.availableFormats().sort()) hash.update(format).update(clipboard.readBuffer(format))
-      return hash.digest('hex')
+    let items = [new ClipboardItem({ 'text/plain': 'OXLYC clipboard audit sentinel' })]
+    clipboard.read = async () => items
+    clipboard.write = async entries => { items = entries }
+    clipboard.readText = async () => {
+      const item = items.find(entry => entry.types.includes('text/plain'))
+      return item ? (await item.getType('text/plain')).text() : ''
     }
-    clipboard.writeText('OXLYC clipboard audit sentinel')
-    global.__clipboardLast = global.__clipboardSignature()
+    clipboard.writeText = async text => {
+      if (global.__clipboardFailure) throw new Error('隔离测试：剪贴板暂时不可用')
+      items = [new ClipboardItem({ 'text/plain': text })]
+    }
     const profile = 'production-designer'
     const snapshot = { session_id: 'clipboard-runtime', stored_session_id: 'clipboard-stored',
       messages: [{ role: 'user', row_id: 1, text: '写一段提示词' }, { role: 'assistant', row_id: 2, text: markdown }],
@@ -63,10 +66,7 @@ try {
       if (request.kind === 'file') return original(event, request)
       if (request.kind === 'clipboard') {
         global.__clipboardRequests.push({ action: request.action, length: request.text?.length })
-        if (global.__clipboardFailure) throw new Error('隔离测试：剪贴板暂时不可用')
-        const result = await original(event, request)
-        if (request.action === 'write-text') global.__clipboardLast = global.__clipboardSignature()
-        return result
+        return original(event, request)
       }
       if (request.kind === 'prepare') return { profile, projectRoot: project.rootPath, projectId: project.id, storage, resetAt: 0 }
       if (request.kind === 'storage') { storage[request.key] = request.value; return { ok: true } }
@@ -105,7 +105,7 @@ try {
   evidence.clipboardRequests = await app.evaluate(() => global.__clipboardRequests)
   if (broken) {
     assert.equal(value, 'OXLYC clipboard audit sentinel')
-    evidence.checks.push('reproduced: real code-copy click leaves OS clipboard unchanged')
+    evidence.checks.push('reproduced: real code-copy click leaves the clipboard fixture unchanged')
     evidence.consoleErrors = consoleErrors
   } else {
     assert.equal(value, expectedCode)
@@ -139,11 +139,10 @@ try {
     await tools.click()
     await frame.getByRole('menuitem', { name: '粘贴图片', exact: true }).click()
     await frame.getByText(/剪贴板中没有图片/).waitFor()
-    await app.evaluate(({ clipboard, nativeImage }) => {
+    await app.evaluate(async ({ clipboard, ClipboardItem, nativeImage }) => {
       const image = nativeImage.createFromBuffer(Buffer.from([255, 0, 0, 255]), { width: 1, height: 1 })
       if (image.isEmpty()) throw new Error('Image fixture is empty')
-      clipboard.writeImage(image)
-      global.__clipboardLast = global.__clipboardSignature()
+      await clipboard.write([new ClipboardItem({ 'image/png': new Blob([image.toPNG()], { type: 'image/png' }) })])
     })
     await tools.click()
     await frame.getByRole('menuitem', { name: '粘贴图片', exact: true }).click()
@@ -178,12 +177,5 @@ try {
   if (page) await page.screenshot({ path: path.join(output, 'failure.png') }).catch(() => {})
   throw error
 } finally {
-  await app.evaluate(({ clipboard }) => {
-    // Do not overwrite a clipboard change the user made while the test ran.
-    if (!Array.isArray(global.__clipboardBackup) || typeof global.__clipboardSignature !== 'function') return
-    if (global.__clipboardSignature?.() !== global.__clipboardLast) return
-    clipboard.clear()
-    for (const [format, buffer] of global.__clipboardBackup || []) clipboard.writeBuffer(format, buffer)
-  }).catch(() => {})
   await app.close()
 }

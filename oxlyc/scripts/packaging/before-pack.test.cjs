@@ -6,6 +6,25 @@ const root = path.resolve(__dirname, '../..');
 const pkg = require('../../package.json');
 const runtime = require('../runtime/prepare-node-runtime.cjs');
 
+test('Windows builder puts only the staged verifier and manifest inside ASAR with the Python entry unpacked', () => {
+  const { createRequire } = require('node:module');
+  const builder = createRequire(require.resolve('electron-builder'));
+  const { doMergeConfigs } = builder('app-builder-lib/out/util/config/config.js');
+  const { getFileMatchers } = builder('app-builder-lib/out/fileMatcher.js');
+  const config = doMergeConfigs([pkg.build]);
+  const destination = path.join(root, 'release/app');
+  const options = { defaultSrc: root, globalOutDir: path.join(root, 'release'),
+    customBuildOptions: config.win, macroExpander: value => value };
+  const files = getFileMatchers(config, 'files', destination, options);
+  assert.equal(files.filter(set => set.from === root).length, 1);
+  const checks = files.find(set => set.from === path.join(root, '.generated/release-defaults/runtime-entries'));
+  assert.equal(checks.to, destination);
+  assert.deepEqual(checks.patterns, ['runtime-integrity.cjs', 'resources/runtime-integrity.json']);
+  const [unpack] = getFileMatchers(config, 'asarUnpack', destination, options);
+  assert.ok(unpack.patterns.includes('resources/hermes-native-bots/prepare_home.py'));
+  assert.ok(unpack.patterns.includes('node_modules/node-pty/**'));
+});
+
 test('Windows packaging includes the pinned Node and official Hermes builder needed by the shared updater', () => {
   assert.ok(['scripts/packaging/before-pack.cjs', 'scripts/licensing/before-pack.cjs'].includes(pkg.build.beforePack));
   const node = pkg.build.win.extraResources.find(item => item.to === 'node-runtime');

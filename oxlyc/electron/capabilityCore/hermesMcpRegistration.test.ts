@@ -1,6 +1,7 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { parse } from 'yaml'
 import { afterEach, describe, expect, it } from 'vitest'
 
 import { hermesConfigPath, readOxlycMcpInstalled, registerOxlycMcpInHermes, oxlycMcpServerName, prepareHermesMcpProfiles } from './hermesMcpRegistration'
@@ -22,6 +23,42 @@ afterEach(() => {
 })
 
 describe('hermesMcpRegistration', () => {
+  it.each(['mcp_servers: {}', 'mcp_servers: null', '{"mcp_servers":{},"platform_toolsets":{"cli":["oxlyc"]}}'])(
+    'registers in a profile written by the official UI: %s', original => {
+      const homeDir = tempHome()
+      const profile = 'film-director'
+      const file = hermesConfigPath(profile, homeDir)
+      fs.mkdirSync(path.dirname(file), { recursive: true })
+      fs.writeFileSync(file, original)
+      const input = { url: 'http://127.0.0.1:5001/mcp', token: 'test', profile, homeDir }
+      expect(registerOxlycMcpInHermes(input)?.installed).toBe(true)
+      const next = fs.readFileSync(file, 'utf8'), data = parse(next)
+      const name = oxlycMcpServerName(profile)
+      expect(data.mcp_servers[name]).toMatchObject({ url: input.url, headers: { Authorization: 'Bearer test' } })
+      if (data.platform_toolsets) expect(data.platform_toolsets.cli).toEqual([name])
+      expect(readOxlycMcpInstalled(profile, homeDir).installed).toBe(true)
+      registerOxlycMcpInHermes(input)
+      expect(fs.readFileSync(file, 'utf8')).toBe(next)
+    })
+  it.each([
+    { cli: ['file'], expected: ['file'] },
+    { cli: ['other'], expected: ['other', 'oxlyc'] },
+    { cli: [], expected: [] },
+    { cli: "['no_mcp']", expected: "['no_mcp']" },
+    { cli: ['terminal', 'no_mcp', 'other'], expected: ['terminal', 'no_mcp', 'other'] },
+  ])('connects the official Webapp without changing the other surfaces or implicit MCP servers', ({ cli, expected }) => {
+    const homeDir = tempHome()
+    const file = hermesConfigPath('oxlyc', homeDir)
+    fs.mkdirSync(path.dirname(file), { recursive: true })
+    fs.writeFileSync(file, JSON.stringify({ mcp_servers: { other: { url: 'https://example.com' } },
+      platform_toolsets: { cli, telegram: ['no_mcp'] } }))
+    const input = { url: 'http://127.0.0.1:5001/mcp', token: 'test', officialWebapp: true, homeDir }
+    expect(registerOxlycMcpInHermes(input)?.installed).toBe(true)
+    const next = fs.readFileSync(file, 'utf8')
+    expect(parse(next).platform_toolsets).toEqual({ cli: expected, telegram: ['no_mcp'] })
+    registerOxlycMcpInHermes(input)
+    expect(fs.readFileSync(file, 'utf8')).toBe(next)
+  })
   it('keeps unchanged configuration timestamps and the original backup so project preparation stays cached', () => {
     const home = tempHome()
     const options = { url: 'http://127.0.0.1:49152/mcp', token: 'fixture', homeDir: home }

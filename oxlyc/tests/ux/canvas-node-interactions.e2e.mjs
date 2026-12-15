@@ -4,6 +4,7 @@ import { withProductionFixture } from './productionFixture.mjs'
 
 await withProductionFixture('tests/ux/canvas-node-interactions.fixture.tsx', 'canvas-node-interactions', async (page, { base, output }) => {
   await page.setViewportSize({ width: 1600, height: 1100 })
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
   await page.route('**/image/*.png', route => route.fulfill({ contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="500" height="300"><rect width="500" height="300" fill="#324f5a"/><circle cx="360" cy="90" r="50" fill="#ddc9a5"/></svg>' }))
   const state = () => page.evaluate(() => { const s = interactionTest.canvas.getState(); return { pending: s.pendingConnectionSourceId, selected: s.selectedNodeIds, edges: s.edges, nodes: s.nodes } })
   const menus = () => page.locator('.generation-canvas-v2__connection-create-menu, .generation-canvas-v2__context-node-menu, [data-node-visual-tag-menu]')
@@ -26,6 +27,26 @@ await withProductionFixture('tests/ux/canvas-node-interactions.fixture.tsx', 'ca
   for (const zoom of [1, 0.35, 1.5]) {
     await page.goto(`${base}?zoom=${zoom}`)
     await page.locator('[data-node-id="node-0"]').waitFor()
+    const toolbar = page.locator('[data-node-id="node-0"] [data-node-floating-toolbar]')
+    const bounds = await toolbar.evaluateHandle(async el => {
+      await Promise.all(el.parentElement.getAnimations({ subtree: true })
+        .filter(a => a.effect?.getTiming().iterations !== Infinity).map(a => a.finished.catch(() => {})))
+      const measurements = { before: el.getBoundingClientRect().toJSON() }
+      // Capture the first exit layout even if the fade ends before Playwright polls again.
+      const observer = new MutationObserver(() => {
+        if (el.getAttribute('aria-hidden') !== 'true') return
+        measurements.exit = el.getBoundingClientRect().toJSON()
+        observer.disconnect()
+      })
+      observer.observe(el, { attributes: true, attributeFilter: ['aria-hidden'] })
+      return measurements
+    })
+    await page.mouse.click(50, 580)
+    assert.deepEqual((await state()).selected, [])
+    await toolbar.waitFor({ state: 'detached' })
+    const { before, exit } = await bounds.jsonValue()
+    await bounds.dispose()
+    assert.deepEqual(exit, before, `Toolbar must fade in place on blank click at zoom ${zoom}`)
     const p = await sourceHandle()
     await page.mouse.move(p.x, p.y)
     await page.mouse.click(p.x, p.y)
@@ -44,7 +65,7 @@ await withProductionFixture('tests/ux/canvas-node-interactions.fixture.tsx', 'ca
     await page.mouse.up()
     assert.equal((await state()).pending, '')
     assert.equal(await menus().count(), 0)
-    console.log(`PASS zoom ${zoom}: click/drag threshold, secondary chord and Escape`)
+    console.log(`PASS zoom ${zoom}: toolbar fade, click/drag threshold, secondary chord and Escape`)
   }
   await page.goto(`${base}?zoom=0.7`)
   await page.locator('[data-node-id="node-0"]').waitFor()

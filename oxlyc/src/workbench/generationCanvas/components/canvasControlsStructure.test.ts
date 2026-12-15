@@ -68,14 +68,13 @@ describe('generation canvas control structure', () => {
     expect(navigationStack).toContain('aria-haspopup="menu"')
   })
 
-  it('keeps settings copy aligned with the fixed wheel gestures', () => {
-    const settings = source('../../../i18n/locales/settings.ts')
-
-    // 设置页只描述当前固定滚轮契约，不再展示已经移除的二档偏好。
-    expect(settings).not.toContain('空白处左键拖动直接框选')
-    expect(settings).not.toContain('left-drag empty space directly box-selects')
-    expect(settings).toContain('Ctrl + 滚轮缩放')
-    expect(settings).toContain('Ctrl + wheel zooms')
+  it('explains the fixed wheel gestures inside canvas shortcut help', () => {
+    const help = source('./CanvasShortcutHelp.tsx')
+    expect(source('./CanvasAppearanceControl.tsx')).toContain('<CanvasShortcutHelp')
+    expect(help).toContain("['zoom', 'Ctrl', 'wheel']")
+    expect(help).toContain("['panX', 'Shift', 'wheel']")
+    expect(help).toContain("['panY', null, 'wheel']")
+    expect(source('../../settings/SettingsDialog.tsx')).not.toContain('CanvasGestureSection')
   })
 
   it('keeps Space available to focused controls and gives disabled tooltip triggers a name', () => {
@@ -262,7 +261,8 @@ describe('generation canvas control structure', () => {
     expect(baseNode).toContain('prev.dimmed === next.dimmed')
     expect(lightweightNode).toContain("data-selection-dimmed={dimmed ? 'true' : undefined}")
     expect(lightweightNode).toContain('prev.dimmed === next.dimmed')
-    expect(canvasStyles).toContain(".generation-canvas-v2-node[data-selection-dimmed='true']")
+    expect(canvasStyles).toContain("@import './selectionFocus.css'")
+    expect(source('../styles/selectionFocus.css')).toContain(".generation-canvas-v2-node[data-selection-dimmed='true']")
     expect(canvasStyles).toContain('.generation-canvas-v2-node:hover::after')
   })
 

@@ -27,7 +27,7 @@ const server = createServer((req, res) => {
     res.end(wav.subarray(start, end + 1)); return
   }
   const filename = req.url === '/' ? 'index.html' : req.url.slice(1)
-  if (!['index.html', 'styles.css', 'workspace-layout.css', 'model-selection.js', 'waveform.js', 'music-sort.js', 'app.js', 'listening.js', 'search-results.js', 'search-history.js', 'music-plans.js', 'favorites.js', 'integration.js', 'brief.js', 'matrix.js', 'query-notes.js', 'spectrum.js', 'workflow-ui.js', 'player-dock.js'].includes(filename)) { res.writeHead(404).end(); return }
+  if (!['index.html', 'styles.css', 'workspace-layout.css', 'model-selection.js', 'waveform.js', 'music-sort.js', 'app.js', 'listening.js', 'search-results.js', 'search-history.js', 'music-plans.js', 'favorites.js', 'creative-favorites.js', 'favorite-sync-access.js', 'favorite-link-sync.js', 'integration.js', 'brief.js', 'matrix.js', 'query-notes.js', 'spectrum.js', 'workflow-ui.js', 'player-dock.js', 'local-player.js'].includes(filename)) { res.writeHead(404).end(); return }
   res.setHeader('Content-Type', filename.endsWith('.js') ? 'text/javascript' : filename.endsWith('.css') ? 'text/css' : 'text/html; charset=utf-8')
   res.end(readFileSync(path.join(root, filename)))
 })
@@ -91,7 +91,23 @@ try {
     }
   })
   await page.goto(`http://127.0.0.1:${server.address().port}`)
-  const shot = async name => page.screenshot({ path: path.join(output, `${name}.png`), fullPage: true })
+  // At this width the direct-search label wraps inside the scrollable ideas pane.
+  await page.setViewportSize({ width: 533, height: 373 })
+  const directSearch = page.getByRole('button', { name: /用输入的关键词直接找音乐/ })
+  await directSearch.scrollIntoViewIfNeeded()
+  assert.ok(await directSearch.evaluate(button => {
+    const rect = button.getBoundingClientRect()
+    const label = document.createRange()
+    label.selectNodeContents(button)
+    return Array.from(label.getClientRects()).every(line => line.top >= rect.top && line.bottom <= rect.bottom) &&
+      button.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2))
+  }), 'All lines of the direct search button must fit and the button must be reachable')
+  await page.setViewportSize({ width: 1280, height: 820 })
+  const shot = async name => {
+    // Chromium may still be rasterizing the previous viewport after a window resize.
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
+    return page.screenshot({ path: path.join(output, `${name}.png`) })
+  }
   const assertSearchDialogFits = async () => {
     const bounds = await page.evaluate(() => {
       const dialog = document.getElementById('searchDialog').getBoundingClientRect()
@@ -128,7 +144,34 @@ try {
     assert.equal(await player.evaluate(audio => audio.paused), true, 'Native audio controls must not toggle a second time')
   }
   const assertFit = async () => assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth && (innerWidth < 760 || document.documentElement.scrollHeight <= innerHeight)), true, 'Workspace should stay inside its viewport')
+  for (const id of ['duration', 'analyze', 'directSearch', 'openSkills']) {
+    assert.ok(await page.locator(`#${id}`).evaluate(control => {
+      const r = control.getBoundingClientRect()
+      return control.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2))
+    }), `${id} must be exposed at desktop width`)
+  }
   await shot('empty')
+  // Icon-only tools at narrow widths must remain reachable and expose their names.
+  for (const width of [320, 480, 760, 960, 1440]) {
+    await page.setViewportSize({ width, height: 720 })
+    const clipped = await page.locator('.header-tools > button, .workspace-tabs > button').evaluateAll(buttons =>
+      buttons.filter(button => {
+        const box = button.getBoundingClientRect()
+        return box.left < 0 || box.right > innerWidth || !button.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2))
+      }).map(button => button.id))
+    assert.deepEqual(clipped, [], `All top-level music controls should fit at ${width}px`)
+    assert.equal(await page.getByRole('button', { name: '搜索历史', exact: true }).count(), 1)
+  }
+  await page.setViewportSize({ width: 1280, height: 820 })
+  await page.evaluate(() => { window.audit.theme = 'dark'; window.dispatchEvent(new Event('focus')) })
+  await page.waitForFunction(() => document.documentElement.dataset.theme === 'dark')
+  await shot('empty-dark')
+  await page.evaluate(() => { window.audit.theme = 'light'; window.dispatchEvent(new Event('focus')) })
+  await page.waitForFunction(() => document.documentElement.dataset.theme === 'light')
+  await page.getByRole('button', { name: '填写配乐需求' }).click()
+  assert.equal(await page.locator('#script').evaluate(node => node === document.activeElement), true)
+  assert.equal(await page.evaluate(() => window.audit.lastInput), undefined)
+
   await page.locator('#openFavorites').click()
   assert.equal(await page.locator('#favoritesPage').isVisible(), true, 'Favorites can open before any search or analysis')
   assert.equal(await page.locator('.input-panel').isVisible(), false)
@@ -137,7 +180,7 @@ try {
   await page.locator('#generateTab').click()
   assert.equal(await page.locator('#aiGeneration').isVisible(), true)
   assert.equal(await page.locator('#generate').isEnabled(), false)
-  assert.match(await page.locator('#generationPrerequisites').innerText(), /先规划配乐/)
+  assert.equal(await page.locator('#generationPrompt').isEditable(), true, 'An independent composition can be drafted before planning music')
   assert.equal(await page.locator('#enableAiGeneration, #aiMusicEnabled').count(), 0, 'Composition needs no extra enable switch')
   assert.equal(await page.evaluate(() => window.audit.generationInput), undefined, 'Configured credentials must not automatically send a generation request')
   await page.locator('#directionsTab').click()
@@ -150,6 +193,7 @@ try {
   await page.waitForFunction(previous => document.getElementById('ambientMatrix').toDataURL() !== previous, matrix)
   await page.emulateMedia({ reducedMotion: 'reduce' })
   await page.locator('#script').fill('英雄登场')
+  assert.equal((await page.locator('#planFromDirections').innerText()).trim(), '规划配乐')
   await page.locator('#analyze').click()
   await page.locator('#analysisTitle').filter({ hasText: '英雄登场' }).waitFor({ state: 'attached' })
   assert.equal(await page.evaluate(() => window.audit.lastInput.inputMode), 'auto')
@@ -181,9 +225,11 @@ try {
   await page.evaluate(() => { window.audit.failAnalysis = false })
   await page.locator('#analyze').click()
   await page.locator('.concept-card').first().waitFor()
+  assert.deepEqual(await page.locator('.concept-tempo').allTextContents(), ['72 BPM', '78 BPM', '84 BPM'])
   await shot('directions')
   await assertFit()
   await page.locator('.approve-concept').first().click()
+  assert.equal(await page.locator('.concept-card.approved .approve-concept[aria-current="true"]').count(), 1)
   assert.equal(await page.locator('.query-note').first().innerText(), '极简、抒情的钢琴配乐')
   await page.locator('.query-chip').nth(1).click()
   assert.equal(await page.locator('#directionsPanel').isVisible(), false)
@@ -443,6 +489,7 @@ try {
   assert.equal(await page.locator('#aiGeneration').isVisible(), true)
   assert.equal(await page.locator('#generate').isEnabled(), true)
   assert.equal(await page.locator('#generationGuide').isVisible(), false)
+  await page.locator('#searchTab').click()
   await page.locator('#changeDirection').click()
   await page.locator('.approve-concept').nth(2).click()
   assert.equal(await page.locator('#searchEmpty').isVisible(), true)

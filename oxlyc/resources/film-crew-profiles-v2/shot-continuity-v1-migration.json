@@ -1,0 +1,177 @@
+[
+  {
+    "profile": "cinematographer",
+    "path": "skills/cinematography/SKILL.md",
+    "previousSha256": [
+      "625a755b27112f1ec107d86f311cb634d7d418303c766ba46459d2654f8fe8d0"
+    ]
+  },
+  {
+    "profile": "cinematographer",
+    "path": "skills/cinematography/references/camera-style.md",
+    "previousSha256": [
+      "d3e1eab28164183dd833e0dd16e241b27b2707db36d0894a846e66ab5caf81a5"
+    ]
+  },
+  {
+    "profile": "cinematographer",
+    "path": "skills/cinematography/references/grouping-and-validation.md",
+    "previousSha256": [
+      "7f39bcf03d7b433d5e5f75d856dc14e3a1bbe104db8954ea8aac9bfeee05dde5"
+    ]
+  },
+  {
+    "profile": "cinematographer",
+    "path": "skills/cinematography/references/performance-coverage.md",
+    "previousSha256": [
+      "9ca76d9d822d6c5241ef018d16623547a405af1926bc8a7e13eb0c6f560f6d56"
+    ]
+  },
+  {
+    "profile": "cinematographer",
+    "path": "skills/cinematography/references/prompt-template-body.md",
+    "previousSha256": [
+      "3d96dbd659c0679b13b1e65465f05ebae5426b766b797e96abe76a99ea61801d"
+    ]
+  },
+  {
+    "profile": "cinematographer",
+    "path": "skills/cinematography/references/prompt-template-decisions.md",
+    "previousSha256": [
+      "f724e3d52c8e57f2ecb88d7cfb789f6ba03ccde226bc5595c48ff011d2f6ed25"
+    ]
+  },
+  {
+    "profile": "cinematographer",
+    "path": "skills/cinematography/references/prompt-template-responsibilities.md",
+    "previousSha256": [
+      "a4974674b7439a728c1b4954b0bc6750def37a4e4cfe53c99392a5c640a8c41f"
+    ]
+  },
+  {
+    "profile": "cinematographer",
+    "path": "skills/cinematography/references/shot-design-policy.md",
+    "previousSha256": [
+      "0dc9b46c9df821606a792cfb40f29fc6ba941bd0800a33ef307e6ce63e318c1d"
+    ]
+  },
+  {
+    "profile": "cinematographer",
+    "path": "skills/cinematography/references/spatial-continuity.md",
+    "previousSha256": [
+      "f56140a52565bd064a848fd5066aa7256a82e4193625c2de2cfc341fcd3594f9"
+    ]
+  },
+  {
+    "profile": "film-director",
+    "path": "skills/film-directing/SKILL.md",
+    "previousSha256": [
+      "a4427e90383ecafbdee087cfdbf253434e5b826d585efd2d85593b4d42e4353e"
+    ]
+  },
+  {
+    "profile": "film-director",
+    "path": "skills/film-directing/references/prompt-template-body.md",
+    "previousSha256": [
+      "a3224a1115923cd3132154718605afef97825cca62529b006251bbf80d8738c7"
+    ]
+  },
+  {
+    "profile": "film-director",
+    "path": "skills/film-directing/references/prompt-template-decisions.md",
+    "previousSha256": [
+      "e0e1ff2f2dc164d357abf1270aaf4ff865109ec7b22f41779e40c8a428c7e01e"
+    ]
+  },
+  {
+    "profile": "film-director",
+    "path": "skills/film-directing/references/prompt-template-responsibilities.md",
+    "previousSha256": [
+      "214c3cb176b7a14e7b994f0986a42da822bfbf1252a7bd3e40b4b88b3ba0d9fc"
+    ]
+  },
+  {
+    "profile": "film-director",
+    "path": "skills/film-directing/references/spatial-continuity.md",
+    "previousSha256": [
+      "f56140a52565bd064a848fd5066aa7256a82e4193625c2de2cfc341fcd3594f9"
+    ]
+  },
+  {
+    "profile": "gaffer",
+    "path": "skills/acting-direction/SKILL.md",
+    "previousSha256": [
+      "ccc6117aeff7c862eef2a0f38986326c4d80f3c4076ed4f635e5bcd42591c0c0"
+    ]
+  },
+  {
+    "profile": "gaffer",
+    "path": "skills/acting-direction/references/performance-timing.md",
+    "previousSha256": [
+      "0578c8d35c3f838214537f993b907f5d522e867559a1e7c09c639aae8a102131"
+    ]
+  },
+  {
+    "profile": "gaffer",
+    "path": "skills/acting-direction/references/prompt-template-body.md",
+    "previousSha256": [
+      "a3224a1115923cd3132154718605afef97825cca62529b006251bbf80d8738c7"
+    ]
+  },
+  {
+    "profile": "gaffer",
+    "path": "skills/acting-direction/references/prompt-template-decisions.md",
+    "previousSha256": [
+      "e0e1ff2f2dc164d357abf1270aaf4ff865109ec7b22f41779e40c8a428c7e01e"
+    ]
+  },
+  {
+    "profile": "gaffer",
+    "path": "skills/acting-direction/references/prompt-template-responsibilities.md",
+    "previousSha256": [
+      "214c3cb176b7a14e7b994f0986a42da822bfbf1252a7bd3e40b4b88b3ba0d9fc"
+    ]
+  },
+  {
+    "profile": "gaffer",
+    "path": "skills/acting-direction/references/spatial-continuity.md",
+    "previousSha256": [
+      "f56140a52565bd064a848fd5066aa7256a82e4193625c2de2cfc341fcd3594f9"
+    ]
+  },
+  {
+    "profile": "production-designer",
+    "path": "skills/production-design/SKILL.md",
+    "previousSha256": [
+      "94935145a63f7160303854db52309bc3da237bb0e146b934ba634ec783e24046"
+    ]
+  },
+  {
+    "profile": "production-designer",
+    "path": "skills/production-design/references/prompt-template-body.md",
+    "previousSha256": [
+      "ad4af03df0084fefdf6afb4d93a489ed3ea7090ddc3d101757eb0e2793a15206"
+    ]
+  },
+  {
+    "profile": "production-designer",
+    "path": "skills/production-design/references/prompt-template-decisions.md",
+    "previousSha256": [
+      "e0e1ff2f2dc164d357abf1270aaf4ff865109ec7b22f41779e40c8a428c7e01e"
+    ]
+  },
+  {
+    "profile": "production-designer",
+    "path": "skills/production-design/references/prompt-template-responsibilities.md",
+    "previousSha256": [
+      "214c3cb176b7a14e7b994f0986a42da822bfbf1252a7bd3e40b4b88b3ba0d9fc"
+    ]
+  },
+  {
+    "profile": "production-designer",
+    "path": "skills/production-design/references/spatial-continuity.md",
+    "previousSha256": [
+      "63be0f3dfa2ba972efaa0fc0f2a30ab3dc674a8f4d5df1c1d2e74974c15b925b"
+    ]
+  }
+]

@@ -1,18 +1,24 @@
+import { setTimeout as delay } from 'node:timers/promises';
 import { beginCanvasAssistantTurn } from '../../capabilityCore/canvasAssistantScope';
 import { CodexRpc, safeCodexError, type CodexRpcFrame, type RpcLaunch } from '../codexAgent/rpcClient';
 import { resolveCodexAgentEntry } from '../codexAgent/service';
 import { replyWaitNotice } from './replyWaitNotice';
-import { createCanvasMcpClient, type CanvasMcpClient, type CanvasMcpResult } from './mcpClient';
+import { canvasMcpTimeoutMs, createCanvasMcpClient, type CanvasMcpClient, type CanvasMcpResult, type CanvasMcpTool } from './mcpClient';
 import { nativeCanvasSessionStore, type NativeCanvasIdentity } from './sessionStore';
 import type { NativeCanvasResult, NativeCanvasApprovalRequest, NativeCanvasSteer } from '../../shared/nativeCanvas';
 import type { CanvasChatActivity } from '../../shared/canvasChat';
 import { DRAMA_ANALYSIS_TOOL } from '../../shared/dramaAnalysisTool';
-import { needsFinalDramaReply } from '../../shared/dramaSkill';
+import { DELETE_SUBPROJECTS_TOOL } from '../../shared/deleteSubprojectsTool';
+import { isDramaAssetWritingTurn, isDramaDraftThread, needsFinalDramaReply } from '../../shared/dramaSkill';
+import { assetPreviewInstructions, assetPreviewTools, writingAttachmentManifest } from './assetPreviewTools';
 import { stopNativeCanvasProcess } from './processStop';
 import { resolveNativeCanvasThreadConfig } from './config';
-import { prepareNativeCanvasSkills } from './skillWorkspace';
-import { canvasTurnInstructions, nativeCanvasTaskGuidance } from './taskGuidance';
-import type { CanvasAssistantAttachment } from '../../shared/canvasAttachments';
+import { nativePromptSkills, prepareNativeCanvasSkills } from './skillWorkspace';
+import { canvasSelectionContext, canvasTurnInstructions, nativeCanvasTaskGuidance } from './taskGuidance';
+import { canvasDirectoryTools, withCanvasDirectory } from './canvasDirectory';
+import { canvasGuideInstructions } from './canvasGuide';
+import { withNativeModelCatalog } from './modelCatalog';
+import { canvasTurnAttachmentManifest, type CanvasAssistantAttachment } from '../../shared/canvasAttachments';
 import { createWorkBuddyMcpRelay } from './workbuddyMcpRelay';
 import { CREATIVE_SKILL_LOADER_TOOL, nativeCanvasToolCatalogUpgrade, nativeCanvasToolsHash } from './toolCatalogCompatibility';
 
@@ -21,17 +27,25 @@ export type NativeCanvasEvent = { type: 'content-delta'; delta: string } | { typ
 export type NativeCanvasApproval = NativeCanvasApprovalRequest;
 export type NativeCanvasUsage = NonNullable<NativeCanvasResult['usage']>;
 export type NativeCanvasTurnInput = NativeCanvasIdentity & {
+  /** Main process only. Selected during the model preflight for this turn. */
+  codexExecutable?: string;
+  expectedDoubaoAccount?: string;
   assetFeedback?: import('../../shared/canvasAssetFeedback').AssetFeedbackMode;
+  assetFeedbackCardId?: string;
+  assetReference?: string;
   message: string; model?: string; reasoningEffort?: string; contextWindow?: number; skills: Array<{ id: string; name: string; path: string }>;
   selectedNodeIds?: string[];
   attachments?: CanvasAssistantAttachment[];
+  priorDocuments?: CanvasAssistantAttachment[];
   /** Assembled by the host for native connectors with a separate instruction channel. */
   hostContext?: string;
   /** Internal host extension. Renderer IPC cannot supply executable callbacks. */
   execution?: { instructions: string; mcpClient: CanvasMcpClient; beginTurn(): () => void };
   signal: AbortSignal; onEvent(event: NativeCanvasEvent): void;
   onApproval(approval: NativeCanvasApproval): Promise<boolean>;
-  onSteerReady?: (steer: NativeCanvasSteer | null) => void;
+  onSteerReady?: (steer: NativeCanvasSteer | null, mode?: 'interrupt') => void;
+  /** The prompt has been submitted and this native conversation can now be resumed. */
+  onPromptSubmitted?: () => void;
 };
 type Dependencies = {
   resolveEntry?: typeof resolveCodexAgentEntry; launch?: RpcLaunch;
@@ -68,11 +82,52 @@ function abortable<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
   });
 }
 
+async function resumeCanvasThread(rpc: CodexRpc, threadId: string, config: Record<string, unknown>,
+  signal: AbortSignal, onEvent: NativeCanvasTurnInput['onEvent']) {
+  try {
+    const result = await rpc.request('thread/resume', { ...config, threadId, excludeTurns: true });
+    const thread = result.thread as { id?: string } | undefined;
+    if (thread?.id !== threadId) throw new Error('Codex 返回了不匹配的原生会话');
+    return threadId;
+  } catch (error) {
+    const reason = safeCodexError(error).message.replace(/^Codex：/, '');
+    if (reason !== `thread ${threadId} already has an active writer`) {
+      throw new Error(`无法恢复原生会话，原记录已保留。原因是 ${reason}`, { cause: error });
+    }
+  }
+  // Another app-server owns the writer. Fork a bounded history snapshot without touching its owner.
+  const readLatestTurn = async () => {
+    signal.throwIfAborted();
+    const page = await rpc.request('thread/turns/list', { threadId, sortDirection: 'desc', limit: 1, itemsView: 'notLoaded' });
+    signal.throwIfAborted();
+    return Array.isArray(page.data) ? page.data[0] : undefined;
+  };
+  let latest = await readLatestTurn();
+  if (latest?.status === 'inProgress') {
+    onEvent({ type: 'runtime-status', label: '正在等待上一轮结束，以继续这条消息…' });
+    for (const waitMs of [500, 1000, 2000]) {
+      await delay(waitMs, undefined, { signal });
+      latest = await readLatestTurn();
+      if (latest?.status !== 'inProgress') break;
+    }
+  }
+  if (latest?.status === 'inProgress') throw new Error('原生会话中的上一轮仍在执行。请等它结束后再发送本条消息。');
+  if (!latest?.id || !['completed', 'failed', 'interrupted'].includes(latest.status)) {
+    throw new Error('原生会话正被占用，未能核实可接续的历史。原记录已保留。');
+  }
+  signal.throwIfAborted();
+  onEvent({ type: 'runtime-status', label: 'Codex 会话正被占用，正在从已有记录继续' });
+  const result = await rpc.request('thread/fork', { ...config, threadId, lastTurnId: latest.id, excludeTurns: true, ephemeral: false });
+  const fork = result.thread as { id?: string; forkedFromId?: string } | undefined;
+  if (!fork?.id || fork.id === threadId || fork.forkedFromId !== threadId) throw new Error('Codex 返回了不匹配的历史分支');
+  return fork.id;
+}
+
 /** No model call is made until turn/start; RPC fixtures exercise the complete lifecycle offline. */
 export async function runNativeCanvasTurn(input: NativeCanvasTurnInput, dependencies: Dependencies = {}): Promise<{ text: string; usage?: NativeCanvasUsage }> {
   if (input.signal.aborted) throw new Error('已停止');
   if (!input.message.trim()) throw new Error('请输入消息');
-  const entry = (dependencies.resolveEntry || resolveCodexAgentEntry)();
+  const entry = (dependencies.resolveEntry || resolveCodexAgentEntry)(input.codexExecutable);
   if (!entry) throw new Error('未找到本机 Codex，请在模型连接中安装并登录');
   const release = input.execution?.beginTurn() || (dependencies.beginTurn || beginCanvasAssistantTurn)(input,
     activity => input.onEvent({ type: 'canvas-activity', activity }));
@@ -80,27 +135,50 @@ export async function runNativeCanvasTurn(input: NativeCanvasTurnInput, dependen
   const cancelConnection = () => controller.abort();
   input.signal.addEventListener('abort', cancelConnection, { once: true });
   let rpc: CodexRpc | undefined;
+  let ownedThreadId: string | undefined;
   let skillRelay: Awaited<ReturnType<typeof createWorkBuddyMcpRelay>> | undefined;
   try {
     const store = nativeCanvasSessionStore(input);
-    const preparedSkills = prepareNativeCanvasSkills(input.skills, store.workspace);
+    const preparedSkills = prepareNativeCanvasSkills(nativePromptSkills(input), store.workspace);
     const skills = preparedSkills.map(skill => ({ type: 'skill', name: skill.name, path: skill.path }));
     const saved = store.read();
-    const mcp = input.execution?.mcpClient || (dependencies.createMcpClient || createCanvasMcpClient)(input, controller.signal);
+    const createScopedClient = () => input.execution?.mcpClient || (dependencies.createMcpClient || createCanvasMcpClient)(input, controller.signal);
+    // Codex persists the registration for the life of a native thread. A legacy
+    // thread must keep its original direct tools, including any compatible upgrades.
+    const ordinary = !input.execution && !input.scope && !isDramaDraftThread(input.threadId);
+    const preview = !input.execution && !input.scope && isDramaAssetWritingTurn(input);
+    const useDirectory = ordinary && (!saved || saved.toolsHash === nativeCanvasToolsHash(canvasDirectoryTools));
+    const mcp = useDirectory ? withCanvasDirectory(() => withNativeModelCatalog(createScopedClient()))
+      : preview ? assetPreviewTools(input, createScopedClient) : createScopedClient();
     input.onEvent({ type: 'runtime-status', label: saved ? '正在恢复 Codex 对话' : '正在连接本机 Codex' });
     const setupDeadline = setTimeout(() => controller.abort(), 30_000);
-    let tools;
+    let tools: CanvasMcpTool[];
     try { tools = await abortable(mcp.listTools(), controller.signal); }
     catch (error) { if (!input.signal.aborted && controller.signal.aborted) throw new Error('连接画布工具超时，请重启应用后重试', { cause: error }); throw error; }
     finally { clearTimeout(setupDeadline); }
     if (input.signal.aborted) throw new Error('已停止');
     const toolsHash = nativeCanvasToolsHash(tools);
-    const catalogUpgrade = saved && !input.execution && !input.scope ? nativeCanvasToolCatalogUpgrade(tools, saved.toolsHash) : null;
+    // Old native threads retain their registered function names. Only the current preview allowlist
+    // can execute, and its current attachment reader remains reachable through the per-turn relay.
+    const catalogUpgrade = saved && saved.toolsHash !== toolsHash && !input.execution && !input.scope
+      ? preview ? { relayTools: tools } : nativeCanvasToolCatalogUpgrade(tools, saved.toolsHash)
+      : null;
     if (saved && saved.toolsHash !== toolsHash && !catalogUpgrade) throw new Error('画布工具已更新，请新建原生对话；原有对话记录已保留');
     // Codex persists dynamicTools at thread/start and cannot replace them on resume.
-    // Retain the saved catalog and expose its new tools through the turn-scoped MCP relay.
-    if (catalogUpgrade) skillRelay = await (dependencies.createSkillRelay || createWorkBuddyMcpRelay)(mcp,
-      catalogUpgrade.relayTools, controller.signal);
+    // Keep the original dynamic calls and make today's searchable directory available on the resume relay.
+    const legacyDirectory = saved && ordinary && !useDirectory ? withCanvasDirectory(withNativeModelCatalog({
+      listTools: async () => tools, callTool: (name, args) => mcp.callTool(name, args),
+    })) : undefined;
+    const additions = catalogUpgrade?.relayTools ?? [];
+    const relayTools = legacyDirectory ? [...canvasDirectoryTools, ...additions] : additions;
+    if (relayTools.length) {
+      const client: CanvasMcpClient = legacyDirectory ? {
+        listTools: async () => relayTools,
+        callTool: (name, args) => canvasDirectoryTools.some(tool => tool.name === name)
+          ? legacyDirectory.callTool(name, args) : mcp.callTool(name, args),
+      } : mcp;
+      skillRelay = await (dependencies.createSkillRelay || createWorkBuddyMcpRelay)(client, relayTools, controller.signal);
+    }
     controller.signal.throwIfAborted();
     const connection = rpc = new CodexRpc(entry.hostExe, store.workspace, dependencies.launch,
       { args: nativeCanvasCodexArgs(input.reasoningEffort), clientName: 'oxlyc_native_canvas', detached: process.platform !== 'win32', stopProcess: stopNativeCanvasProcess });
@@ -111,53 +189,68 @@ export async function runNativeCanvasTurn(input: NativeCanvasTurnInput, dependen
       // Canvas turns need the local execution environment. Drafts receive a
       // host-owned, read-only Skill and reference reader instead of a shell.
       const draft = input.scope === 'drama';
-      if (!draft) {
+      const readOnly = draft || !!input.assetFeedback;
+      if (!readOnly) {
         const environment = await connection.request('environment/status', { environmentId: 'local' });
         if (environment.status !== 'ready') throw new Error('Codex 本机执行环境不可用，请更新或重新启动本机 Codex');
       }
+      const selection = canvasSelectionContext(input.selectedNodeIds);
+      const selectedSkills = `Current selected Skills: ${preparedSkills.map(skill => `${skill.name} (${skill.path})`).join(', ') || '(none)'}.`;
+      const windowsSkillRead = process.platform === 'win32' ? ['If PowerShell displays CJK reference text incorrectly, use Get-Content -LiteralPath <path> -Raw -Encoding UTF8 | ConvertTo-Json -EscapeHandling EscapeNonAscii. Avoid changing console encoding in restricted language mode.'] : [];
       const common = {
         config: { ...config, model_reasoning_effort: input.reasoningEffort || 'medium', ...(skillRelay ? {
           mcp_servers: { ...config.mcp_servers, oxlyc_creative_skills: { enabled: true, required: true,
             url: skillRelay.server.url, http_headers: Object.fromEntries(skillRelay.server.headers.map(header => [header.name, header.value])),
-            enabled_tools: catalogUpgrade!.relayTools.map(tool => tool.name), startup_timeout_sec: 15,
-            tool_timeout_sec: catalogUpgrade!.relayTools.some(tool => tool.name === DRAMA_ANALYSIS_TOOL) ? 120 : 30 } },
+            enabled_tools: relayTools.map(tool => tool.name), startup_timeout_sec: 15,
+            tool_timeout_sec: legacyDirectory ? Math.ceil(canvasMcpTimeoutMs('oxlyc_generate') / 1000) + 5
+              : additions.some(tool => tool.name === DELETE_SUBPROJECTS_TOOL) ? 210
+              : additions.some(tool => tool.name === DRAMA_ANALYSIS_TOOL) ? 120 : 30 } },
         } : {}) },
         ...(input.model ? { model: input.model } : {}), modelProvider: 'openai', cwd: store.workspace,
-        runtimeWorkspaceRoots: [store.workspace], sandbox: draft ? 'read-only' : 'workspace-write', approvalPolicy: draft ? 'never' : 'on-request', approvalsReviewer: 'user',
-        developerInstructions: canvasTurnInstructions(input.execution?.instructions ?? [
-          'You are the native Codex agent working in the Oxlyc canvas. The supplied oxlyc tools operate only on the current canvas.',
+        runtimeWorkspaceRoots: [store.workspace], sandbox: readOnly ? 'read-only' : 'workspace-write', approvalPolicy: readOnly ? 'never' : 'on-request', approvalsReviewer: 'user',
+        developerInstructions: canvasTurnInstructions(input.execution?.instructions ?? (preview ? [
+          assetPreviewInstructions, selectedSkills, ...(preparedSkills.length ? windowsSkillRead : []),
+        ] : ordinary ? [
+          canvasGuideInstructions,
+          ...(legacyDirectory ? ['已有直连工具仍可使用。按需查询目录或执行目录中的操作时，调用 oxlyc_creative_skills MCP 服务里对应的 oxlyc_canvas_directory 或 oxlyc_canvas_run。'] : []),
+          ...(legacyDirectory && additions.some(tool => tool.name === CREATIVE_SKILL_LOADER_TOOL)
+            ? ['The original Skill loader may have an outdated name enum. Use the current loader from the oxlyc_creative_skills relay.'] : []),
+          selection, selectedSkills, ...(preparedSkills.length ? windowsSkillRead : []),
+        ] : [
+          'You are the native Codex agent working in the current Dopi project.',
           nativeCanvasTaskGuidance,
-          ...(catalogUpgrade ? [`This resumed thread retains its original dynamic tool catalog. The oxlyc_creative_skills MCP server supplies only these current canvas tools: ${catalogUpgrade.relayTools.map(tool => tool.name).join(', ')}. Use those scoped MCP tools when needed; all other original tools remain available.`] : []),
-          ...(catalogUpgrade?.relayTools.some(tool => tool.name === CREATIVE_SKILL_LOADER_TOOL)
-            ? ['For built-in creative Skills, always use the current oxlyc_creative_skills MCP server tool whose name ends with oxlyc_load_canvas_skill. This resumed thread may also retain an older unprefixed dynamic tool with an outdated name enum; use the current MCP tool instead.'] : []),
-          `UI selection at send time (node IDs; read current canvas before editing): ${JSON.stringify(input.selectedNodeIds || [])}`,
+          selection,
           'Use canvas tools for canvas changes and media generation. The canvas host applies the current task authorization and cost notices; do not bypass its tools with commands or other services.',
           'Use this isolated working directory for scripts and deliverables. Never edit project storage, chat mappings, or application files through shell commands.',
           'Manual Skill attachments apply only to the current turn; previous manual selections do not remain selected. Separately, use the built-in creative Skill loader when available and relevant under the discovery rules above.',
-          `Current selected Skills: ${preparedSkills.map(skill => `${skill.name} (${skill.path})`).join(', ') || '(none)'}.`,
+          selectedSkills,
           'For each selected Skill, follow its SKILL.md and resolve relative references/scripts against that Skill directory. Do not claim a Skill was used unless its instructions were loaded.',
-          ...(process.platform === 'win32' ? ['If PowerShell displays CJK reference text incorrectly, use Get-Content -LiteralPath <path> -Raw -Encoding UTF8 | ConvertTo-Json -EscapeHandling EscapeNonAscii. Avoid changing console encoding in restricted language mode.'] : []),
+          ...windowsSkillRead,
           'Keep generated files in the working directory and report their absolute paths. Preserve user supplied text when editing creative material.',
-        ].join('\n'), input.hostContext),
+        ]).join('\n'), input.hostContext),
       };
-      let response: Record<string, unknown>;
-      if (saved) {
-        try { response = await connection.request('thread/resume', { ...common, threadId: saved.nativeThreadId, excludeTurns: true }); }
-        catch (error) { throw new Error(`无法恢复原生会话，原记录已保留；请重试或新建对话。${safeCodexError(error).message}`, { cause: error }); }
-      } else {
-        response = await connection.request('thread/start', { ...common, allowProviderModelFallback: false,
-          ephemeral: false, environments: draft ? [] : [{ environmentId: 'local', cwd: store.workspace, runtimeWorkspaceRoots: [store.workspace] }], selectedCapabilityRoots: [],
+      let id: string | undefined;
+      if (saved) id = await resumeCanvasThread(connection, saved.nativeThreadId, common, controller.signal, input.onEvent);
+      else {
+        const response = await connection.request('thread/start', { ...common, allowProviderModelFallback: false,
+          ephemeral: false, environments: readOnly ? [] : [{ environmentId: 'local', cwd: store.workspace, runtimeWorkspaceRoots: [store.workspace] }], selectedCapabilityRoots: [],
           dynamicTools: tools.map(tool => ({ type: 'function', name: tool.name, description: tool.description || tool.name, inputSchema: tool.inputSchema })),
         });
+        id = (response.thread as { id?: string } | undefined)?.id;
       }
-      const id = (response.thread as { id?: string } | undefined)?.id;
-      if (!id || saved && id !== saved.nativeThreadId) throw new Error('Codex 返回了不匹配的原生会话');
+      if (!id) throw new Error('Codex 返回了不匹配的原生会话');
+      ownedThreadId = id;
       // Fail before inference if this Codex version did not discover the required relay.
       if (skillRelay) await abortable(skillRelay.listed, controller.signal);
       if (controller.signal.aborted) throw new Error('已停止');
+      const manifest = preview || draft ? writingAttachmentManifest(input.attachments, draft ? [] : input.priorDocuments)
+        : canvasTurnAttachmentManifest(input.attachments, input.priorDocuments);
+      const textInputs = [input.message, manifest].filter(Boolean).map(text => ({ type: 'text', text, text_elements: [] }));
       // Codex does not persist an empty thread/start. Bind it only after the first turn is accepted.
-      return { nativeThreadId: id, turnInput: [{ type: 'text', text: input.message, text_elements: [] }, ...skills],
-        workspace: store.workspace, onStarted: () => { if (!saved) store.write(id, toolsHash); } };
+      return { nativeThreadId: id, turnInput: [...textInputs, ...skills],
+        workspace: store.workspace, onStarted: () => {
+          if (saved?.nativeThreadId !== id) store.write(id, saved?.toolsHash ?? toolsHash);
+        } };
     });
   } finally {
     controller.abort();
@@ -165,6 +258,13 @@ export async function runNativeCanvasTurn(input: NativeCanvasTurnInput, dependen
     release();
     input.signal.removeEventListener('abort', cancelConnection);
     if (rpc) {
+      if (ownedThreadId && !input.signal.aborted) {
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        try {
+          await Promise.race([rpc.request('thread/unsubscribe', { threadId: ownedThreadId }).catch(() => undefined),
+            new Promise<void>(resolve => { timer = setTimeout(resolve, 500); })]);
+        } finally { clearTimeout(timer); }
+      }
       rpc.close();
       await rpc.stopped;
       await new Promise<void>(resolve => {
@@ -199,7 +299,6 @@ function runSession(rpc: CodexRpc, mcp: CanvasMcpClient, tools: Array<{ name: st
       input.onSteerReady?.(null);
       if (error && nativeThreadId && turnId) void rpc.request('turn/interrupt', { threadId: nativeThreadId, turnId }).catch(() => undefined);
       controller.abort();
-      rpc.close();
       if (error) reject(error);
       else {
         if (finalReplyOnly && text) input.onEvent({ type: 'content-delta', delta: text });
@@ -222,7 +321,7 @@ function runSession(rpc: CodexRpc, mcp: CanvasMcpClient, tools: Array<{ name: st
       if (!persistStarted) return true;
       try {
         persistStarted(); persistStarted = undefined;
-        for (const skill of input.skills) input.onEvent({ type: 'skill-loaded', skillId: skill.id });
+        for (const skill of nativePromptSkills(input)) input.onEvent({ type: 'skill-loaded', skillId: skill.id });
         return true;
       }
       catch (error) { finish(safeCodexError(error)); return false; }
@@ -363,7 +462,7 @@ function runSession(rpc: CodexRpc, mcp: CanvasMcpClient, tools: Array<{ name: st
       status('已连接本机 Codex，正在等待模型响应');
       const response = await rpc.request('turn/start', { threadId: nativeThreadId, input: prepared.turnInput,
         cwd: prepared.workspace, runtimeWorkspaceRoots: [prepared.workspace],
-        ...(input.scope === 'drama' ? { environments: [], approvalPolicy: 'never' } : {
+        ...(input.scope === 'drama' || input.assetFeedback ? { environments: [], approvalPolicy: 'never' } : {
           environments: [{ environmentId: 'local', cwd: prepared.workspace, runtimeWorkspaceRoots: [prepared.workspace] }],
           approvalPolicy: 'on-request', approvalsReviewer: 'user',
           sandboxPolicy: { type: 'workspaceWrite', writableRoots: [prepared.workspace], networkAccess: false, excludeTmpdirEnvVar: true, excludeSlashTmp: true },

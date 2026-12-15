@@ -47,10 +47,6 @@ export function closeConverterWindow(base: string): void {
   } catch { /* 已销毁 */ }
 }
 
-export function closeAllConverterWindows(): void {
-  for (const base of [...windowsByBase.keys()]) closeConverterWindow(base);
-}
-
 function ensureWindow(base: string): Holder {
   const existing = windowsByBase.get(base);
   if (existing && !existing.win.isDestroyed()) return existing;

@@ -69,6 +69,34 @@ it('uses the same application-relative path when the application root is an asar
   expect(await loadCanvasCreativeSkill(params)).toMatchObject({ name: 'scene-reference', title: '场景参考' })
 })
 
+it('reads a manually selected package entry and its reference through exact Unicode-safe pages', async () => {
+  const name = 'user:12345678-1234-1234-1234-123456789abc'
+  const scope = { projectId: 'skill-project', canvasId: 'canvas', agent: 'workbuddy', skills: [{ id: name }] }
+  const root = path.join(application.root, 'user-skill')
+  await fs.mkdir(root)
+  release()
+  release = beginCanvasAssistantTurn(scope)
+  const args = scopedCanvasParams(scope, 'canvas.skill', { name })
+  for (const resource of ['SKILL.md', 'notes.txt']) {
+    const source = '文'.repeat(15999) + '😀' + resource.repeat(6000)
+    await fs.writeFile(path.join(root, resource), source)
+    await expect(loadCanvasCreativeSkill({ ...args, resource, offset: 16000 })).rejects.toThrow(/偏移/)
+    let text = '', offset: number | undefined = 0
+    do {
+      const page = await loadCanvasCreativeSkill({ ...args, resource, offset })
+      expect(page.content.length).toBeLessThanOrEqual(16000)
+      expect(page.complete).toBe(page.nextOffset === undefined)
+      if (offset) expect(page.files).toBeUndefined()
+      text += page.content
+      offset = page.nextOffset
+    } while (offset !== undefined)
+    expect(text).toBe(source)
+    await fs.writeFile(path.join(root, resource), '新' + source)
+    await expect(loadCanvasCreativeSkill({ ...args, resource, offset: 15999 })).rejects.toThrow('文件已变化')
+    expect((await loadCanvasCreativeSkill({ ...args, resource })).content.startsWith('新')).toBe(true)
+  }
+})
+
 it('rejects traversal, arbitrary paths and missing leases without reading any skill body', async () => {
   const read = vi.spyOn(fs, 'readFile')
   for (const name of ['../scene-reference', '/etc/passwd', 'C:\\outside\\SKILL.md', 'toString', undefined]) {

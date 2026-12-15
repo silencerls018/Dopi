@@ -1,4 +1,3 @@
-import React from 'react'
 import { useTranslation } from 'react-i18next'
 import { OxlycSegmented } from '../../design/OxlycSegmented'
 import type { PortableRuntimeSource } from '../../../electron/shared/portableRuntime'

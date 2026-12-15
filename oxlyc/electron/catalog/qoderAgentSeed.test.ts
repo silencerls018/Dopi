@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+vi.mock('electron', async () => ({ safeStorage: (await import('../testSupport/testSafeStorage')).testSafeStorage }))
 vi.mock('../settings/nativeTextCompatibility', () => ({ isNativeTextBridgeEnabled: () => true }));
 import type { CatalogState } from "./types";
 import { applyBuiltinSeeds } from "./seedBuiltins";
@@ -48,13 +49,13 @@ describe("Qoder 本机文本后端 seed", () => {
     expect(resolveCatalogTextApi(state, { vendorKey: QODER_AGENT_VENDOR_KEY, modelKey: QODER_AGENT_MODEL_KEY })).toBeNull();
   });
 
-  it("翻开供应商后：走 custom provider、Bearer 用本机 token、地址即固定回环端点", () => {
+  it("翻开供应商后：走 custom provider、Bearer 用本机 token、地址即固定回环端点", async () => {
     const opened: CatalogState = {
       ...state,
       vendors: state.vendors.map((v) => (v.key === QODER_AGENT_VENDOR_KEY ? { ...v, enabled: true } : v)),
       apiKeysByVendor: {
         ...state.apiKeysByVendor,
-        [QODER_AGENT_VENDOR_KEY]: makeApiKeyRecordFromPlain("local-loopback-token", QODER_AGENT_VENDOR_KEY, true, NOW, NOW),
+        [QODER_AGENT_VENDOR_KEY]: await makeApiKeyRecordFromPlain("local-loopback-token", QODER_AGENT_VENDOR_KEY, true, NOW, NOW),
       },
     };
     expect(resolveCatalogTextApi(opened, { vendorKey: QODER_AGENT_VENDOR_KEY, modelKey: QODER_AGENT_MODEL_KEY })).toMatchObject({

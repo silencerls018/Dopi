@@ -1,10 +1,14 @@
-// The real scoped MCP, RPC, renderer, and project repository. No model or media-generation calls.
+// The real scoped MCP, RPC, renderer, project repository and job client. Providers are fixtures.
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { createRequire } from 'node:module'
+import { spawn } from 'node:child_process'
 import { _electron as electron } from 'playwright'
+import { verifyCrossCanvasPrompts } from './assistant-cross-canvas-prompts.mjs'
+import { verifySavedModelQuestion } from './assistant-saved-model-question.mjs'
+import { installBlockingProvider, verifyCrossCanvasBlocking, verifyExplicitRawRpcModel, verifyRestartedShotModelPicker } from './assistant-cross-canvas-blocking.mjs'
 
 const require = createRequire(import.meta.url)
 const root = process.cwd()
@@ -32,11 +36,21 @@ fs.writeFileSync(entry, [
   "const { app, BrowserWindow } = require('electron')",
   'app.setAppPath(' + JSON.stringify(root) + ')',
   'BrowserWindow.prototype.show = function () {}',
+  ';(' + installBlockingProvider.toString() + ')(require(' + modulePath('catalog/sixhomeSession.js') + '), require("node:fs").readFileSync(' + JSON.stringify(path.join(root, 'tests/ux/fixtures/reference-a.png')) + '))',
   'const { beginCanvasAssistantTurn } = require(' + modulePath('capabilityCore/canvasAssistantScope.js') + ')',
   'const { createCanvasMcpClient } = require(' + modulePath('ai/nativeCanvas/mcpClient.js') + ')',
+  'global.sceneFolderInfo = name => require(' + modulePath('workspace/sceneFolder.js') + ').resolveSceneFolder("scene-routing", name)',
   'const native = require(' + modulePath('ai/nativeCanvas/ipc.js') + ')',
   'const register = native.registerNativeCanvasIpc',
   'global.cancelledWorkBuddy = 0',
+  'global.connectWorkBuddyTools = () => {',
+  '  const turn = global.pendingWorkBuddy',
+  '  const { projectId, canvasId, threadId, signal, message } = turn.input',
+  '  const scope = { projectId, canvasId, threadId, agent: "workbuddy", message }',
+  '  turn.endTools = beginCanvasAssistantTurn(scope, activity => turn.input.onEvent({ type: "canvas-activity", activity }))',
+  '  turn.tools = createCanvasMcpClient(scope, signal)',
+  '  return { projectId, canvasId }',
+  '}',
   'native.registerNativeCanvasIpc = () => register({ models: async () => ({ installed: true, loggedIn: true, models: [{ id: "qa", name: "QA", isDefault: true }] }), runWorkBuddy: ' + holdWorkBuddyTurn.toString() + ' })',
   'global.backgroundCanvasTools = async () => {',
   '  const { input } = global.pendingWorkBuddy',
@@ -62,6 +76,15 @@ fs.writeFileSync(entry, [
   '    return JSON.parse(reply.content[0].text)',
   '  } finally { end() }',
   '}',
+  'global.startHermesSearchTest = () => {',
+  "  const scope = { projectId: 'scene-routing', canvasId: 'canvas-1-1', attachmentReader: 'hermes' }",
+  "  global.endHermesSearchTest = beginCanvasAssistantTurn({ ...scope, agent: 'hermes' })",
+  '  const { canvasScopeToken, CANVAS_ASSISTANT_MCP_PATH } = require(' + modulePath('capabilityCore/canvasAssistantScope.js') + ')',
+  '  const { canvasAssistantConfig } = require(' + modulePath('ai/hermes/canvasAssistantConfig.js') + ')',
+  '  const { canvasMcpServerName } = require(' + modulePath('ai/hermes/canvasAssistantProfile.js') + ')',
+  '  const { readMcpPort } = require(' + modulePath('capabilityCore/lockfile.js') + ')',
+  "  return canvasAssistantConfig({}, canvasMcpServerName('canvas-0123456789abcdef0000'), 'http://127.0.0.1:' + readMcpPort() + CANVAS_ASSISTANT_MCP_PATH, canvasScopeToken(scope), true)",
+  '}',
   'require(' + modulePath('main.js') + ')',
 ].join('\n'))
 const env = { ...process.env, OXLYC_E2E: '1', OXLYC_E2E_ALLOW_MULTI_INSTANCE: '1',
@@ -69,8 +92,9 @@ const env = { ...process.env, OXLYC_E2E: '1', OXLYC_E2E_ALLOW_MULTI_INSTANCE: '1
   OXLYC_CAPABILITY_DIR: path.join(temp, 'capability'), OXLYC_PROJECTS_DIR: path.join(temp, 'projects'),
   HERMES_HOME: path.join(temp, 'hermes'), OXLYC_HERMES_PYTHON: path.join(temp, 'no-python.exe'), OXLYC_DESKTOP_REMOTE_DEBUGGING_PORT: '0' }
 for (const key of ['ELECTRON_RUN_AS_NODE', 'VITE_DEV_SERVER_URL', 'OXLYC_DESKTOP_DEV', 'OXLYC_DISABLE_CAPABILITY_CORE']) delete env[key]
-const app = await electron.launch({ executablePath: require('electron'), args: [entry], cwd: root, env })
-try {
+const launchFixture = () => electron.launch({ executablePath: require('electron'), args: [entry], cwd: root, env })
+let app = await launchFixture()
+async function verifySceneRouting() {
   const page = await app.firstWindow()
   await page.waitForLoadState('domcontentloaded')
   await page.evaluate(async () => {
@@ -186,13 +210,69 @@ try {
   const written = await call({ action: 'place', scene: '1-3', drafts: [{ key: 'v3-asset-check', title: '素材核对', prompt: template }] })
   const persisted = await page.evaluate(() => window.oxlycDesktop.projects.read('scene-routing'))
   const shot = persisted.payload.generationCanvases.find(c => c.name === '1-3').snapshot.nodes.find(n => n.id === written.placed[0])
-  assert.equal(shot.prompt, template.replace('@林岚 林岚；', '@林岚·执勤制服 林岚·执勤制服；'))
+  const pendingLook = '@[asset:' + encodeURIComponent('oxlyc-card://asset/scene-routing/look-1?name=' + encodeURIComponent('林岚·执勤制服')) + '] 林岚·执勤制服；'
+  assert.equal(shot.prompt, template.replace('@林岚 林岚；', pendingLook))
+  assert.equal(shot.meta.verifyVideoCardMentions, true)
   assert.deepEqual(shot.meta.videoAssetBindings[0], { id: 'look-1', tag: '林岚', name: '林岚·执勤制服', nodeId: 'uniform-node', canvasId: 'asset-canvas' })
   const standalone = template.replace('@林岚 林岚；', '@林岚（制服） 林岚（制服）；')
   const newVideo = await call({ tool: 'oxlyc_create_video_node', input: { prompt: standalone, title: 'SCENE 03' } })
   const read = await call({ tool: 'oxlyc_read_canvas', input: { nodeId: newVideo.ids[0] } })
-  assert.ok(JSON.stringify(read).includes('@林岚·执勤制服 林岚·执勤制服；'))
+  assert.ok(JSON.stringify(read).includes(pendingLook))
   console.log('PASS · 全剧资产名录 → 视频模板 → 对应场次的持久化节点')
+  if (process.env.CANVAS_TEST_PYTHON && process.env.CANVAS_TEST_HERMES_SOURCE) {
+    const config = await app.evaluate(() => global.startHermesSearchTest())
+    try {
+      const fixture = path.join(root, 'tests/hermes/canvas_multiplex_loopback.py')
+      const child = spawn(process.env.CANVAS_TEST_PYTHON, ['-B', fixture], { cwd: temp, windowsHide: true,
+        env: { ...process.env, HERMES_HOME: path.join(temp, 'probe-home'), HERMES_PROFILE: 'default',
+          PYTHONPATH: process.env.CANVAS_TEST_HERMES_SOURCE, PYTHONUTF8: '1', NO_PROXY: '127.0.0.1,localhost' },
+        timeout: 120000 })
+      let log = ''
+      child.stdout.on('data', chunk => { log += chunk })
+      child.stderr.on('data', chunk => { log += chunk })
+      child.stdin.end(JSON.stringify(config))
+      const code = await new Promise((resolve, reject) => { child.once('error', reject); child.once('close', resolve) })
+      assert.equal(code, 0, log.slice(-3500))
+    } finally { await app.evaluate(() => global.endHermesSearchTest()) }
+    const after = await page.evaluate(() => window.oxlycDesktop.projects.read('scene-routing'))
+    const scenes = after.payload.generationCanvases
+    const episodeNodes = name => scenes.find(item => item.name === name)?.snapshot.nodes.map(n => [n.kind, n.title, n.prompt]) || []
+    assert.deepEqual(episodeNodes('第01集'), [['video', '入场', '球员穿过入口。'], ['video', '赛前九十分钟', '队长推开更衣室门。']])
+    assert.deepEqual(episodeNodes('第02集'), [['video', '入场', '客队沿冰面右侧入场，镜头低位跟拍。']])
+    assert(!scenes.filter(item => !['第01集', '第02集'].includes(item.name)).some(item => item.snapshot.nodes.some(node => node.title === '入场')))
+    assert.equal(after.payload.activeGenerationCanvasId, 'canvas-1-1')
+    for (const episode of ['第01集', '第02集']) {
+      const folder = await app.evaluate((_, name) => global.sceneFolderInfo(name), episode)
+      const savedMarker = JSON.parse(fs.readFileSync(path.join(folder.absolutePath, '.oxlyc-scene.json'), 'utf8'))
+      assert.equal(savedMarker.name, episode)
+    }
+    const again = await call({ action: 'place', scene: '第 1 集', drafts: [
+      { key: 'group-2', title: '赛前九十分钟', kind: 'video', prompt: '队长推开更衣室门。' },
+    ] })
+    assert.equal(again.created, false)
+    assert.equal(again.canvasId, scenes.find(item => item.name === '第01集').id)
+    assert.equal(again.nodeCount, 2)
+    await openScene('第02集')
+    assert.equal(await activeName.textContent(), '第02集')
+    console.log('PASS · Hermes 真实网关旧会话建子项目，随后在原场按目标 ID 读取、改写并复核第02集已有节点，第01集同名镜头保留原稿')
+  }
+}
+try {
+  if (process.argv.includes('--saved-model-question')) {
+    await verifySavedModelQuestion(app)
+  } else if (process.argv.includes('--sixhome-raw-rpc')) {
+    process.env.OXLYC_CAPABILITY_DIR = env.OXLYC_CAPABILITY_DIR
+    await verifyExplicitRawRpcModel(app)
+  } else {
+    if (!process.argv.includes('--cross-canvas-prompts') && !process.argv.includes('--cross-canvas-blocking')) await verifySceneRouting()
+    await verifyCrossCanvasPrompts(app)
+    if (!process.argv.includes('--cross-canvas-prompts')) {
+      await verifyCrossCanvasBlocking(app)
+      await app.close()
+      app=await launchFixture()
+      await verifyRestartedShotModelPicker(app)
+    }
+  }
 } finally {
   await app.close()
   fs.rmSync(temp, { recursive: true, force: true, maxRetries: 4, retryDelay: 200 })

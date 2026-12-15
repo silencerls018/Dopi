@@ -282,11 +282,11 @@ export const createCanvasGraphActions: CanvasSliceCreator<CanvasGraphActions> = 
     }
     return { ok: true, connected: outcome.connected.length, skipped: outcome.skipped, alreadyConnected: outcome.alreadyConnected }
   },
-  connectNodes: (sourceNodeId, targetNodeId, mode) => {
+  connectNodes: (sourceNodeId, targetNodeId, mode, placement) => {
     const pre = get()
     const beforeEdges = pre.edges
     set((state) => {
-      const nextEdges = connectNodes(state.edges, sourceNodeId, targetNodeId, mode)
+      const nextEdges = connectNodes(state.edges, sourceNodeId, targetNodeId, mode, placement)
       if (nextEdges === state.edges) return
       state.edges = nextEdges
       reconcileAutomaticImageModes(state.nodes, state.edges)

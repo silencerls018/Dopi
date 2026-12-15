@@ -33,7 +33,7 @@ if (!match) {
 
 const taskId = match[0].slice(1, -1) // 去掉 [ ]
 
-let diff = ''
+let diff
 try {
   diff = execSync(`git diff --cached --unified=0 -- "${PLAN_PATH}"`, {
     encoding: 'utf8',

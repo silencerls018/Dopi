@@ -1,4 +1,4 @@
-import { copyFileSync, cpSync, existsSync, readFileSync, readdirSync, renameSync, rmSync } from 'node:fs';
+import { copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync } from 'node:fs';
 import { basename, dirname, resolve } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { createRequire } from 'node:module';
@@ -103,11 +103,18 @@ export function modelPickerEntry(desktopRoot, ts = desktopSourceParser()) {
 // The BOT catalog is managed in DOPI settings. Add an opt-out to the official
 // picker in the renderer cache only; all other callers retain upstream behavior.
 export function modelPickerEmbedSource(source) {
+  // Hermes 1.0.3 enriches the provider rows with live usage before applying
+  // custom models. Keep that data even when Dopi restricts the catalog.
+  const inputs = ['modelOptions.data?.providers', 'rows'].filter(input =>
+    source.includes(`withCustomModels(${input} ?? [], customModels)`));
+  const incompatible = () => new Error('Pinned Hermes custom model picker changed; review the embedded catalog-only adapter before building.');
+  if (inputs.length !== 1) throw incompatible();
+  const providers = `${inputs[0]} ?? []`;
   const changes = [
     ['  contentClassName?: string\n', '  contentClassName?: string\n  allowCustomModels?: boolean\n'],
     ['  contentClassName\n}: ModelPickerDialogProps', '  contentClassName,\n  allowCustomModels = true\n}: ModelPickerDialogProps'],
-    ['  const providers = withCustomModels(modelOptions.data?.providers ?? [], customModels)',
-      '  const providers = allowCustomModels\n    ? withCustomModels(modelOptions.data?.providers ?? [], customModels)\n    : modelOptions.data?.providers ?? []'],
+    [`  const providers = withCustomModels(${providers}, customModels)`,
+      `  const providers = allowCustomModels\n    ? withCustomModels(${providers}, customModels)\n    : ${providers}`],
     ['              offerCustom={slugEntry}\n', '              offerCustom={slugEntry}\n              allowCustomModels={allowCustomModels}\n'],
     ['          <Button className="mr-auto" onClick={enterSlug} variant="ghost">\n            {copy.addCustomModelAction}\n          </Button>',
       '          {allowCustomModels && <Button className="mr-auto" onClick={enterSlug} variant="ghost">\n            {copy.addCustomModelAction}\n          </Button>}'],
@@ -119,9 +126,7 @@ export function modelPickerEmbedSource(source) {
   let result = source.replace(/\r\n/g, '\n');
   for (const [before, after] of changes) {
     if (result.includes(after)) continue;
-    if (result.split(before).length !== 2) {
-      throw new Error('Pinned Hermes custom model picker changed; review the embedded catalog-only adapter before building.');
-    }
+    if (result.split(before).length !== 2) throw incompatible();
     result = result.replace(before, after);
   }
   return result;
@@ -133,6 +138,14 @@ export function desktopAssetsExist(outputRoot) {
   const html = readFileSync(index, 'utf8');
   const entry = html.match(/src="\.\/(assets\/[^"']+\.js)"/)?.[1];
   return Boolean(entry && !entry.includes('..') && existsSync(resolve(outputRoot, entry)));
+}
+
+export function profileEditorEmbedSource(source) {
+  if (source.includes("from '@/embed/bot-defaults'")) return source;
+  const footer = /<DialogFooter(?:\s+[^<>]*)?>/g;
+  if ([...source.matchAll(footer)].length !== 1) throw Error('Pinned Hermes profile editor footer changed.');
+  return "import { BundledBotDefaults } from '@/embed/bot-defaults'\n" + source.replace(footer,
+    match => match + '\n          <BundledBotDefaults profile={bot.name} disabled={busy} onBusy={setBusy} onRestored={onClose} />');
 }
 
 export function embeddedDesktopBootPlan(index, nativeEntry) {
@@ -259,6 +272,33 @@ export function canonicalGroupEmbedPlan(desktopRoot, ts = desktopSourceParser())
   return { layout: 'native-roster', edits: [] };
 }
 
+export function buildHermesDesktopOutput(outputRoot, { candidate }, build) {
+  // The validated update request already points inside an unpublished transaction.
+  // Vite/Windows may still hold its output directory after the build has exited.
+  if (candidate) {
+    build(outputRoot);
+    if (!desktopAssetsExist(outputRoot)) throw new Error('Hermes Desktop candidate build is incomplete');
+    return;
+  }
+  const stagingRoot = resolve(dirname(outputRoot), '.hermes-desktop-build-' + randomUUID());
+  mkdirSync(stagingRoot, { recursive: true });
+  try {
+    build(stagingRoot);
+    publishHermesDesktop(outputRoot, stagingRoot);
+  } finally {
+    removeBuildDirectory(stagingRoot);
+  }
+}
+
+function removeBuildDirectory(directory) {
+  try { rmSync(directory, { recursive: true, force: true, maxRetries: 3 }); }
+  catch (error) { console.warn(`Hermes Desktop cache cleanup deferred: ${directory}: ${error.message}`); }
+}
+
+function isWindowsSharingError(error) {
+  return process.platform === 'win32' && ['EPERM', 'EBUSY', 'EACCES'].includes(error.code);
+}
+
 // Build into a sibling staging directory so a failed build cannot empty the
 // last working renderer. Restore it if the final rename fails.
 export function publishHermesDesktop(outputRoot, stagingRoot, rename = renameSync) {
@@ -272,7 +312,7 @@ export function publishHermesDesktop(outputRoot, stagingRoot, rename = renameSyn
   if (hadOutput) {
     try { rename(outputRoot, backup); }
     catch (error) {
-      if (process.platform !== 'win32' || !['EPERM', 'EBUSY', 'EACCES'].includes(error.code)) throw error;
+      if (!isWindowsSharingError(error)) throw error;
       // Windows can hold a directory handle after a browser closes. Publish
       // immutable assets first and swap only the entry last; keep old chunks
       // available to already-open pages. No active browser needs to be killed.
@@ -290,13 +330,20 @@ export function publishHermesDesktop(outputRoot, stagingRoot, rename = renameSyn
     }
   }
   try {
-    renameSync(stagingRoot, outputRoot);
+    try { rename(stagingRoot, outputRoot); }
+    catch (error) {
+      if (!isWindowsSharingError(error)) throw error;
+      // Vite's original directory can remain held even when no reader has
+      // opened the destination. Finish a separate copy before exposing it.
+      const copy = resolve(dirname(outputRoot), `.hermes-desktop-build-${randomUUID()}`);
+      try {
+        cpSync(stagingRoot, copy, { recursive: true });
+        rename(copy, outputRoot);
+      } finally { removeBuildDirectory(copy); }
+    }
   } catch (error) {
-    if (hadOutput) renameSync(backup, outputRoot);
+    if (hadOutput) rename(backup, outputRoot);
     throw error;
   }
-  if (hadOutput) {
-    try { rmSync(backup, { recursive: true, force: true }); }
-    catch { console.warn(`Hermes Desktop built successfully; old cache cleanup deferred: ${backup}`); }
-  }
+  if (hadOutput) removeBuildDirectory(backup);
 }

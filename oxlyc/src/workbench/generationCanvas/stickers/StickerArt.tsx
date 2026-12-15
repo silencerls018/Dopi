@@ -1,6 +1,5 @@
-import React from 'react'
-import { stickerSvg, type StickerKind } from './stickerCatalog'
+import { stickerImage, type StickerKind } from './stickerCatalog'
 
-export function StickerArt({ kind }: { kind: StickerKind }): JSX.Element {
-  return <span className="canvas-sticker-art" aria-hidden="true" dangerouslySetInnerHTML={{ __html: stickerSvg(kind) }} />
+export function StickerArt({ kind, surface = 'icon' }: { kind: StickerKind; surface?: 'icon' | 'stamp' }): JSX.Element {
+  return <img className="canvas-sticker-art" alt="" aria-hidden="true" draggable={false} src={stickerImage(kind, surface)} />
 }

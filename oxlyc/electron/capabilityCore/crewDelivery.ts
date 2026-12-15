@@ -10,6 +10,7 @@ import { readCrewHandoff, saveCrewHandoff } from './crewHandoff'
 import { atomicJson, crewDeliveryRoot, deliveryDirectory, digest, readState, saveState, scopeKey, serializeCrew, validateScope, type CrewScope, type CrewState } from './crewDeliveryStore'
 import { authoredPayloadHash, crewCompositionSources, directorCreativeHash, prepareAutomaticSubmission, rememberCrewDependencies } from './crewDeliveryDependencies'
 import { CrewDeliveryDeferred } from './crewDeliveryResume'
+import { crewVideoPromptDuration } from '../kanban/swsPromptLayout'
 
 export const CREW_DELIVERY_MAX_ATTEMPTS = 3
 export type CrewDeliveryOptions = { autoRevision?: boolean; expectedRevision?: number; expectedSourcesHash?: string; resumePending?: boolean; isResumeCurrent?: () => boolean }
@@ -25,6 +26,18 @@ function protectedNode(node: CanvasNode): boolean {
     || (node.status && node.status !== 'idle') || node.contentJson
     || (typeof node.meta?.crewSourcePrompt === 'string' ? node.meta.crewSourcePrompt !== node.prompt : node.meta?.crewSourceHash !== digest(node.prompt ?? '')))
 }
+
+const numberedTitle = (sequence: number, title: string) => `第${String(sequence).padStart(2, '0')}段 · ${title}`
+function managedUnitTitle(node: CanvasNode, priorTitle?: string): string | undefined {
+  if (node.meta && Object.hasOwn(node.meta, 'crewManagedTitle')) {
+    return typeof node.meta.crewManagedTitle === 'string' ? node.meta.crewManagedTitle : undefined
+  }
+  // Before the title baseline existed, recognize only the exact title we previously produced.
+  const sequence = (node.meta?.crewContinuity as {sequence?: number} | undefined)?.sequence
+  if (priorTitle && sequence && node.title === numberedTitle(sequence, priorTitle)) return node.title
+  return undefined
+}
+const visibleSequence = (title: string) => Number(/^第(\d+)段(?:\s|[·｜]|$)/u.exec(title)?.[1])
 
 /** Persisted receipts, deterministic assembly, recoverable canvas publication. */
 export async function crewDelivery(
@@ -49,6 +62,9 @@ export async function crewDelivery(
       const candidate = input as Submission
       if (state.sources.director?.payload.coverageVersion === 1 && candidate.role !== 'art' && candidate.payload?.coverageVersion !== 1) {
         issues.push({ path: 'payload.coverageVersion', message: '本制作已绑定声画与空间对照，不能通过旧接口省略标记降级；原稿已保留' })
+      }
+      if (state.sources.director && candidate.role !== 'art' && state.sources.director.payload.continuityVersion !== candidate.payload?.continuityVersion) {
+        issues.push({ path: 'payload.continuityVersion', message: '沿用本次制作已绑定的现场状态协议；旧稿不自动升级，新稿不能省略标记降级' })
       }
       if (!issues.length && candidate.role === 'art') issues.push(...validateArtReferenceNames(state.sources.director?.payload, candidate.payload.assets ?? []))
       const existing = state.sources[candidate.role]
@@ -155,6 +171,7 @@ export async function resumePendingCrewDeliveries(projectId: string, gateway: Pr
 async function publish(state: CrewState, dir: string, gateway: ProjectGateway) {
   // Save authored previews even when the running canvas is unavailable.
   const compositionSources = crewCompositionSources(state)
+  const priorUnits = new Map(state.units.map(unit => [`unit:${unit.id}`, unit]))
   const initial = composeCrewPrompts(compositionSources)
   state.units = initial.units; state.issues = initial.issues; state.status = 'assembled'
   saveState(dir, state)
@@ -175,13 +192,27 @@ async function publish(state: CrewState, dir: string, gateway: ProjectGateway) {
       issues.push({ path: id, message: '已交付节点不在当前画布，可能切换了画布或节点已删除；不会重建副本，请返回原画布重试' })
       return undefined
     }
-    const exact = node && node.prompt === prompt && Object.entries(metadata).every(([k, v]) => JSON.stringify(node.meta?.[k]) === JSON.stringify(v))
-    if (exact) return { node, writable: !protectedNode(node) }
+    if (node?.meta && kind === 'video') {
+      const priorDuration = node.meta.crewAuthoredDuration ?? crewVideoPromptDuration(node.meta, String(node.meta.crewSourcePrompt ?? node.prompt ?? '')) ?? priorUnits.get(id)?.duration
+      if (priorDuration !== undefined && node.meta.duration != null && Number(node.meta.duration) !== Number(priorDuration)) delete metadata.duration
+      const priorModel = node.meta.crewRecommendedModelKey ?? priorUnits.get(id)?.modelKey
+      if (node.meta.modelKey && node.meta.modelKey !== priorModel) delete metadata.modelKey
+    }
+    const managed = Boolean(metadata.crewContinuity)
+    const sourceTitle = node && managed ? managedUnitTitle(node, priorUnits.get(id)?.title) : undefined
+    const ownsTitle = !node || node.title === sourceTitle
+    const nextManagedTitle = ownsTitle ? title : null
+    const updateTitle = Boolean(node && managed && ownsTitle && node.title !== title)
+    const exact = node && !updateTitle && (!managed || !node.meta?.crewSuperseded) && node.prompt === prompt && Object.entries(metadata).every(([k, v]) => JSON.stringify(node.meta?.[k]) === JSON.stringify(v))
+    if (exact) {
+      if (managed && node.meta && !protectedNode(node) && node.meta.crewManagedTitle !== nextManagedTitle) node.meta.crewManagedTitle = nextManagedTitle
+      return { node, writable: !protectedNode(node), current: true }
+    }
     if (node && protectedNode(node)) {
       issues.push({ path: id, message: '节点已手改、锁定或执行，保留现有内容；新版本保存在组装预览中' })
-      return { node, writable: false }
+      return { node, writable: false, current: false }
     }
-    const meta = { ...metadata, crewKey: key, crewItemId: id, crewSourceHash: digest(prompt), crewSourcePrompt: prompt, crewSceneId: state.scope.sceneId, crewRunId: state.scope.runId }
+    const meta = { ...metadata, ...(managed ? {crewManagedTitle: nextManagedTitle} : {}), crewKey: key, crewItemId: id, crewSourceHash: digest(prompt), crewSourcePrompt: prompt, crewSceneId: state.scope.sceneId, crewRunId: state.scope.runId }
     if (!node) {
       const added = addNodes(snapshot, [{ kind, title, prompt, meta }])
       snapshot = added.snapshot
@@ -189,10 +220,11 @@ async function publish(state: CrewState, dir: string, gateway: ProjectGateway) {
       created++
     } else {
       // Preserve a user-renamed title and existing position, model selection and manual parameters.
-      Object.assign(node, { prompt, meta: { ...node.meta, ...meta } })
+      Object.assign(node, { ...(updateTitle ? {title} : {}), prompt, meta: { ...node.meta, ...meta } })
+      if (managed) delete node.meta!.crewSuperseded
     }
     nextNodeIds[id] = node.id
-    return { node, writable: true }
+    return { node, writable: true, current: true }
   }
   const views: AssetView[] = []
   for (const a of state.sources.art?.payload.assets ?? []) {
@@ -219,18 +251,44 @@ async function publish(state: CrewState, dir: string, gateway: ProjectGateway) {
   saveState(dir, state)
   const waitingAssets: string[] = []
   const delivered: string[] = []
-  for (const unit of state.units) {
+  const currentUnitNodes = new Map<string, string>()
+  for (const [index, unit] of state.units.entries()) {
     if (composed.issues.length || unit.issues.length) continue
-    const result = upsert(`unit:${unit.id}`, 'video', unit.title, unit.prompt, {
-      duration: unit.duration,
+    const previousId = unit.continuity?.previousUnitId
+    const previousNodeId = previousId && currentUnitNodes.get(previousId)
+    if (previousId && !previousNodeId) {
+      issues.push({ path: `units.${unit.id}.continuity`, message: `前一节点 ${previousId} 的当前稿尚未交付，已保留本段预览，待接戏依据一致后再交付` })
+      continue
+    }
+    const title = unit.continuity ? numberedTitle(index + 1, unit.title) : unit.title
+    const result = upsert(`unit:${unit.id}`, 'video', title, unit.prompt, {
+      duration: unit.duration, crewAuthoredDuration: unit.duration, crewRecommendedModelKey: unit.modelKey ?? null,
+      ...(unit.continuity ? { crewContinuity: { sequence: index + 1, previousNodeId: previousNodeId ?? null } } : {}),
       ...(unit.modelKey ? { modelKey: unit.modelKey } : {}),
       crewReferenceRequests: unit.references.flatMap((r, referenceIndex) => r.assetId ? [{
-        assetId: `${key}:${r.assetId}`, category: r.category, description: r.description, referenceIndex,
+        assetId: `${key}:${r.assetId}`, category: r.category, description: r.description, referenceIndex, ...(r.mode ? { mode: r.mode } : {}),
         ...(state.sources.director?.payload.templateVersion === 2 && r.name
-          ? { name: r.name, unresolvedLine: referenceLineV2(r, [], state.sources.art?.payload.assets ?? []) } : {}),
+          ? { name: r.name, unresolvedLine: referenceLineV2(r, [], state.sources.art?.payload.assets ?? [], Boolean(unit.continuity)) } : {}),
       }] : []),
     })
     if (!result) continue
+    if (result.current && result.node.meta?.duration != null && Number(result.node.meta.duration) !== unit.duration) {
+      issues.push({ path: `units.${unit.id}.duration`, message: `本段分镜为 ${unit.duration} 秒，画布现有时长设置为 ${result.node.meta.duration} 秒。请核对后生成。` })
+    }
+    if (unit.continuity) {
+      // A protected or user-edited predecessor can still exist on the canvas with an older ending.
+      // Resume from it only if its actual prompt matches the current authored delivery.
+      if (!result.current) continue
+      if (result.node.contentJson) {
+        issues.push({ path: `units.${unit.id}.continuity`, message: '当前节点已有富文本编辑，新版接戏依据已保存在预览中' })
+        continue
+      }
+      const label = visibleSequence(result.node.title)
+      if (Number.isFinite(label) && label !== index + 1) {
+        issues.push({path: `units.${unit.id}.title`, message: `保留自定义标题“${result.node.title}”；该节点当前为第${index + 1}段，请核对标题段号。`})
+      }
+      currentUnitNodes.set(unit.id, result.node.id)
+    }
     for (const ref of unit.references) if (ref.assetId && !views.find(a => a.id === ref.assetId)?.url) waitingAssets.push(ref.assetId)
     if (result.writable) {
       // Remove only edges owned by this exact unit, preserving manually added edges.
@@ -250,6 +308,29 @@ async function publish(state: CrewState, dir: string, gateway: ProjectGateway) {
     delivered.push(unit.id)
   }
   issues.push(...state.units.flatMap(u => u.issues))
+  // Only a fully publishable new sequence can supersede older groups. Keep all nodes and edges.
+  const publishedSequence = state.units.length > 0 && state.units.every(unit => unit.continuity && currentUnitNodes.has(unit.id))
+  if (publishedSequence && issues.length === 0 && waitingAssets.length === 0) {
+    for (const node of snapshot.nodes) {
+      const meta = node.meta
+      if (node.kind !== 'video' || meta?.crewKey !== key || typeof meta.crewItemId !== 'string' || !meta.crewItemId.startsWith('unit:')) continue
+      if (currentUnitNodes.has(meta.crewItemId.slice(5))) continue
+      if (meta.crewSuperseded && !meta.crewContinuity && !Number.isFinite(visibleSequence(node.title))) continue
+      if (protectedNode(node)) {
+        issues.push({path: meta.crewItemId, message: `本次分组已替换“${node.title}”。该节点已手改、锁定或执行，画布保留原稿，请核对旧段号。`})
+        continue
+      }
+      if (!meta.crewSuperseded && node.title === managedUnitTitle(node, priorUnits.get(meta.crewItemId)?.title)) {
+        node.title = '已替换 · ' + node.title
+        meta.crewManagedTitle = node.title
+      }
+      meta.crewSuperseded = true
+      delete meta.crewContinuity
+      if (Number.isFinite(visibleSequence(node.title))) {
+        issues.push({path: meta.crewItemId, message: `已将“${node.title}”标记为已替换并保留其自定义标题；标题仍带有旧段号，请核对。`})
+      }
+    }
+  }
   // Ownership in node metadata makes retry safe even if apply succeeded but its reply was lost.
   if (JSON.stringify(snapshot) !== JSON.stringify(original)) {
     if (created && !await gateway.confirmPlan({ projectId: state.scope.projectId, nodeCount: created, titles: snapshot.nodes.filter(n => n.meta?.crewKey === key).map(n => n.title) })) throw new PublicationBlocked('节点方案尚未确认')
@@ -266,6 +347,11 @@ async function publish(state: CrewState, dir: string, gateway: ProjectGateway) {
     || applied.nodes.filter(n => n.meta?.crewKey === key).length !== expectedNodes.length
     || applied.edges.filter(e => e.id.startsWith(`crew-${key}-`)).length !== expectedEdges.length
     || expectedNodes.some(n => !applied.nodes.some(a => a.id === n.id && a.meta?.crewKey === key && a.prompt === n.prompt
+      && (!n.meta?.crewContinuity && !n.meta?.crewSuperseded || (a.title === n.title
+        && a.meta.crewManagedTitle === n.meta.crewManagedTitle && a.meta.crewSuperseded === n.meta.crewSuperseded
+        && digest(a.meta.crewContinuity ?? null) === digest(n.meta.crewContinuity ?? null)))
+      && (n.kind !== 'video' || !n.meta?.crewAuthoredDuration || (a.meta?.crewAuthoredDuration === n.meta.crewAuthoredDuration
+        && String(a.meta?.duration) === String(n.meta.duration)))
       && a.meta?.crewItemId === n.meta?.crewItemId && a.meta?.crewSourceHash === n.meta?.crewSourceHash && a.meta?.crewSourcePrompt === n.meta?.crewSourcePrompt))
     || expectedEdges.some(e => !applied.edges.some(a => a.id === e.id && a.source === e.source && a.target === e.target && a.mode === e.mode && a.order === e.order))) {
     throw new Error('画布读回的本轮节点正文、身份或参考边与写入内容不一致；成果已保存，程序将安全重试')

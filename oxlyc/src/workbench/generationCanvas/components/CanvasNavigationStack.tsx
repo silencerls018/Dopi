@@ -46,11 +46,22 @@ function CanvasTidyMenu({ onTidy }: { onTidy: (mode: TidyLayoutMode) => void }):
 
   React.useEffect(() => {
     if (!open) return
+    rootRef.current?.querySelector<HTMLButtonElement>('[role="menuitem"]')?.focus({ preventScroll: true })
     const handlePointerDown = (event: PointerEvent) => {
       if (!rootRef.current?.contains(event.target as Node)) setOpen(false)
     }
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setOpen(false)
+      if (event.key === 'Escape' || event.key === 'Tab') {
+        setOpen(false)
+        rootRef.current?.querySelector<HTMLButtonElement>('[aria-haspopup="menu"]')?.focus({ preventScroll: true })
+      }
+      if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
+        const buttons = rootRef.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')
+        if (!buttons?.length) return
+        event.preventDefault()
+        const index = Array.from(buttons).findIndex(button => button === document.activeElement)
+        buttons[(index + buttons.length + (event.key === 'ArrowDown' ? 1 : -1)) % buttons.length]?.focus()
+      }
     }
     document.addEventListener('pointerdown', handlePointerDown)
     document.addEventListener('keydown', handleKeyDown)
@@ -62,6 +73,7 @@ function CanvasTidyMenu({ onTidy }: { onTidy: (mode: TidyLayoutMode) => void }):
 
   const choose = React.useCallback((mode: TidyLayoutMode) => {
     setOpen(false)
+    rootRef.current?.querySelector<HTMLButtonElement>('[aria-haspopup="menu"]')?.focus({ preventScroll: true })
     onTidy(mode)
   }, [onTidy])
 
@@ -81,24 +93,24 @@ function CanvasTidyMenu({ onTidy }: { onTidy: (mode: TidyLayoutMode) => void }):
             type="button"
             role="menuitem"
             className="flex w-full items-start gap-2.5 rounded-workbench-control px-2.5 py-2 text-left hover:bg-workbench-hover"
-            onClick={() => choose('type')}
-          >
-            <IconLayoutGrid className="mt-0.5 shrink-0 text-oxlyc-accent" size={17} stroke={1.8} aria-hidden="true" />
-            <span className="min-w-0">
-              <span className="block text-xs font-semibold text-oxlyc-ink">{t('generationCommon.navigation.tidyByType')}</span>
-              <span className="mt-0.5 block text-micro leading-4 text-workbench-muted">{t('generationCommon.navigation.tidyByTypeHint')}</span>
-            </span>
-          </button>
-          <button
-            type="button"
-            role="menuitem"
-            className="mt-1 flex w-full items-start gap-2.5 rounded-workbench-control px-2.5 py-2 text-left hover:bg-workbench-hover"
             onClick={() => choose('flow')}
           >
             <IconRoute className="mt-0.5 shrink-0 text-oxlyc-accent" size={17} stroke={1.8} aria-hidden="true" />
             <span className="min-w-0">
               <span className="block text-xs font-semibold text-oxlyc-ink">{t('generationCommon.navigation.tidyByFlow')}</span>
               <span className="mt-0.5 block text-micro leading-4 text-workbench-muted">{t('generationCommon.navigation.tidyByFlowHint')}</span>
+            </span>
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            className="mt-1 flex w-full items-start gap-2.5 rounded-workbench-control px-2.5 py-2 text-left hover:bg-workbench-hover"
+            onClick={() => choose('type')}
+          >
+            <IconLayoutGrid className="mt-0.5 shrink-0 text-oxlyc-accent" size={17} stroke={1.8} aria-hidden="true" />
+            <span className="min-w-0">
+              <span className="block text-xs font-semibold text-oxlyc-ink">{t('generationCommon.navigation.tidyByType')}</span>
+              <span className="mt-0.5 block text-micro leading-4 text-workbench-muted">{t('generationCommon.navigation.tidyByTypeHint')}</span>
             </span>
           </button>
         </div>
@@ -206,9 +218,11 @@ export function CanvasNavigationStack({
             min="20"
             max="300"
             value={zoomPercent}
+            aria-valuetext={zoomPercent + '%'}
             aria-label={t('generationCommon.navigation.zoomRatio')}
             onChange={(event) => onZoomTo(Number(event.target.value) / 100)}
           />
+          <span className="generation-canvas-v2__zoom-value" aria-hidden="true">{zoomPercent}%</span>
           {!readOnly ? <CanvasTidyMenu onTidy={onTidy} /> : null}
           <CanvasNavigationTooltipButton
             label={

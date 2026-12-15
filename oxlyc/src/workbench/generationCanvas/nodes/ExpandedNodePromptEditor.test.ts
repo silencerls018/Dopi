@@ -5,7 +5,7 @@ import {
   nextExpandedPromptFontScale,
   nextExpandedPromptReferenceDock,
   resizeExpandedPrompt,
-} from './ExpandedNodePromptEditor'
+} from './expandedPromptLayout'
 
 describe('expandedPromptSize', () => {
   it('starts at a comfortable editor size for short prompts', () => {

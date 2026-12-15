@@ -25,7 +25,7 @@ const server = http.createServer(async (req, res) => {
   let raw = ''; for await (const chunk of req) raw += chunk
   const message = JSON.parse(raw)
   if (message.id === undefined) { res.writeHead(202).end(); return }
-  const protocol = createMcpProtocol({ send: () => {}, allowedMethods: CANVAS_ASSISTANT_METHODS, isAppOpen: () => true,
+  const protocol = createMcpProtocol({ send: () => {}, allowedMethods: CANVAS_ASSISTANT_METHODS, canvasTaskAuthorization: true, isAppOpen: () => true,
     invoke: async (method, args) => {
       assert.equal(args.projectId, 'test-project')
       assert.equal(method, 'canvas.edit')
@@ -49,8 +49,9 @@ from model_tools import get_tool_definitions
 config = load_config()
 registered = register_mcp_servers(config['mcp_servers'])
 enabled = _get_platform_tools(config, 'api_server')
-schemas = get_tool_definitions(enabled_toolsets=list(enabled), quiet_mode=True, skip_tool_search_assembly=True)
+schemas = get_tool_definitions(enabled_toolsets=list(enabled), quiet_mode=True)
 names = [s['function']['name'] for s in schemas]
+assert any(n.endswith('oxlyc_scene_canvas') for n in names), (enabled, names, registered)
 assert any(n.endswith('oxlyc_edit_canvas') for n in names), (enabled, names, registered)
 assert all(n.startswith('mcp__canvas_test__oxlyc_') for n in names), names
 assert not any('crew_' in n or 'create_project' in n or n == 'terminal' for n in names), names

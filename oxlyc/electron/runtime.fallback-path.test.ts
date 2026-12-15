@@ -20,16 +20,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 let mockedUserDataRoot = "";
 const tempRoots: string[] = [];
 
-vi.mock("electron", () => ({
+vi.mock("electron", async () => ({
   app: {
     getPath: () => mockedUserDataRoot,
     getAppPath: () => process.cwd(),
   },
-  safeStorage: {
-    isEncryptionAvailable: () => false,
-    encryptString: (s: string) => Buffer.from(s),
-    decryptString: (b: Buffer) => b.toString(),
-  },
+  safeStorage: (await import('./testSupport/testSafeStorage')).testSafeStorage,
 }));
 
 function makeTempDir(prefix: string): string {
@@ -68,7 +64,7 @@ async function seedFallbackImageVendor(): Promise<void> {
     baseUrlHint: "https://relay.example.com/v1",
     meta: { extraHeaders: { "HTTP-Referer": "https://oxlyc.app", "X-Title": "oxlyc" } },
   });
-  store.upsertModelCatalogVendorApiKey("relay", { apiKey: "sk-relay" });
+  await store.upsertModelCatalogVendorApiKey("relay", { apiKey: "sk-relay" });
   store.upsertModelCatalogModel({ vendorKey: "relay", modelKey: "some-image-model", kind: "image", enabled: true });
 }
 
@@ -136,7 +132,7 @@ async function seedAsyncVideoVendorWithMapping(): Promise<void> {
     authType: "bearer",
     baseUrlHint: "https://asyncv.example.com",
   });
-  store.upsertModelCatalogVendorApiKey("asyncv", { apiKey: "sk-async" });
+  await store.upsertModelCatalogVendorApiKey("asyncv", { apiKey: "sk-async" });
   store.upsertModelCatalogModel({ vendorKey: "asyncv", modelKey: "vid-model", kind: "video", enabled: true });
   store.upsertModelCatalogMapping({
     vendorKey: "asyncv",

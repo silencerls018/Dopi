@@ -1,4 +1,5 @@
 import { createHash, createPublicKey, verify } from 'node:crypto';
+import { asciiControl } from '../../../shared/textCharacters';
 
 export class PortableRuntimeError extends Error {
   constructor(readonly code: string, detail = '') { super(detail ? `${code}: ${detail}` : code); this.name = 'PortableRuntimeError'; }
@@ -32,7 +33,8 @@ function fields(value: unknown, keys: string[], code: string): asserts value is 
 function integer(value: unknown, min: number, max: number): value is number { return Number.isSafeInteger(value) && Number(value) >= min && Number(value) <= max; }
 const digest = (value: unknown): value is string => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
 export function safeRelativePath(value: unknown): value is string {
-  return typeof value === 'string' && value.length > 0 && Buffer.byteLength(value) <= 4096 && !/[\\:\x00-\x1f\x7f<>"|?*]/.test(value)
+  return typeof value === 'string' && value.length > 0 && Buffer.byteLength(value) <= 4096
+    && !asciiControl.test(value) && !/[\\:<>"|?*]/.test(value)
     && value.split('/').every(part => part.length > 0 && part.length <= 255 && part !== '.' && part !== '..'
       && !/[. ]$/.test(part) && !/^(?:con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])(?:\.|$)/i.test(part));
 }

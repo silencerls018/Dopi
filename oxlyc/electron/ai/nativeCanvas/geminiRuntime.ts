@@ -1,5 +1,4 @@
 import { createHash } from 'node:crypto';
-import { pathToFileURL } from 'node:url';
 import { beginCanvasAssistantTurn } from '../../capabilityCore/canvasAssistantScope';
 import type { NativeCanvasResult } from '../../shared/nativeCanvas';
 import type { RpcLaunch } from '../codexAgent/rpcClient';
@@ -11,13 +10,13 @@ import { AcpReplyText } from './acpReplyText';
 import { createCanvasMcpClient } from './mcpClient';
 import type { NativeCanvasTurnInput } from './runtime';
 import { nativeCanvasSessionStore } from './sessionStore';
-import { prepareNativeCanvasSkills } from './skillWorkspace';
+import { nativePromptSkills, prepareNativeCanvasSkills } from './skillWorkspace';
 import { createWorkBuddyMcpRelay } from './workbuddyMcpRelay';
-import { canvasTurnInstructions, nativeCanvasTaskGuidance } from './taskGuidance';
+import { canvasSelectionContext, canvasTurnInstructions } from './taskGuidance';
 import { GeminiCanvasRpc, assertGeminiCapabilities, geminiAbortable, geminiConfig, geminiObject, geminiOptions,
   initializeGemini, type GeminiFrame, type GeminiJson } from './geminiAcp';
 import { geminiModelOptions, selectGeminiConfig } from './geminiSelection';
-import { withNativeModelCatalog } from './modelCatalog';
+import { acpSkillAttachments, providerCanvasTools } from './providerCanvasTools';
 
 type Dependencies = { resolveEntry?: typeof resolveAntigravityAgentEntry; launch?: RpcLaunch;
   createMcpClient?: typeof createCanvasMcpClient; beginTurn?: typeof beginCanvasAssistantTurn; timeoutMs?: number };
@@ -60,14 +59,16 @@ export async function runGeminiCanvasTurn(input: NativeCanvasTurnInput, dependen
   controller.signal.addEventListener('abort', stop, { once: true });
   try {
     const store = nativeCanvasSessionStore(identity), saved = store.read();
-    const skills = prepareNativeCanvasSkills(input.skills, store.workspace);
+    const skills = prepareNativeCanvasSkills(nativePromptSkills(input), store.workspace);
     let skillsProvided = false;
     const markSkills = () => {
       if (skillsProvided) return; skillsProvided = true;
-      for (const skill of skills) input.onEvent({ type: 'skill-loaded', skillId: skill.id });
+      if (!pagedSkill) for (const skill of skills) input.onEvent({ type: 'skill-loaded', skillId: skill.id });
     };
     status(saved ? '正在恢复 Gemini（Antigravity）对话' : '正在连接本机 Antigravity');
-    const mcp = input.execution?.mcpClient || withNativeModelCatalog((dependencies.createMcpClient || createCanvasMcpClient)(identity, controller.signal));
+    const hostTools = providerCanvasTools(input, () => (dependencies.createMcpClient || createCanvasMcpClient)(identity, controller.signal));
+    const mcp = hostTools.client;
+    const pagedSkill = await hostTools.pagedSkillInstruction(skills);
     const tools = await geminiAbortable(mcp.listTools(), controller.signal);
     const toolsHash = createHash('sha256').update(JSON.stringify([...tools].sort((a, b) => a.name.localeCompare(b.name)))).digest('hex');
     relay = await geminiAbortable(createWorkBuddyMcpRelay(mcp, tools, controller.signal, (name, started) => {
@@ -129,12 +130,12 @@ export async function runGeminiCanvasTurn(input: NativeCanvasTurnInput, dependen
     const caps = assertGeminiCapabilities(await geminiAbortable(initializeGemini(connection), controller.signal), !!saved);
     const vendor = geminiObject(caps._meta) && caps._meta.antigravity;
     const systemAppend = geminiObject(vendor) && geminiObject(vendor.systemPrompt) && vendor.systemPrompt.append === true;
-    const context = canvasTurnInstructions(input.execution?.instructions ?? [
+    const context = canvasTurnInstructions(input.execution?.instructions ?? hostTools.previewInstructions ?? [
       'You are the native Antigravity agent in the Oxlyc canvas, using the user-selected model. Use the supplied oxlyc_canvas MCP tools for canvas operations.',
-      nativeCanvasTaskGuidance,
+      hostTools.instructions,
       'Paid media generation must use those tools and the current host task policy, including cost notices; never bypass them with native media, shell or external services.',
       'Use the isolated current working directory for file work and deliverables. Never edit application storage, project files or chat mappings with native file/command tools.',
-      `Current selected node IDs: ${JSON.stringify(input.selectedNodeIds || [])}. Read the current canvas before changing it.`,
+      canvasSelectionContext(input.selectedNodeIds),
       `Current selected Skills: ${skills.map(skill => skill.name).join(', ') || '(none)'}. These are manual attachments for this turn; earlier manual selections are not active. Built-in creative Skills remain available on demand.`,
       ...skills.map(skill => `Skill ${skill.name}: ${skill.path}. Resolve references/scripts/assets from its containing folder. Native command permissions are handled by the host task policy.`),
     ].join('\n'), input.hostContext);
@@ -144,7 +145,7 @@ export async function runGeminiCanvasTurn(input: NativeCanvasTurnInput, dependen
     }), controller.signal);
     // Official agy 1.5.7 eagerly lists the session's HTTP MCP tools before session/new resolves.
     // Keep an explicit readiness gate on both new/load so a prompt cannot outrun tool discovery.
-    await geminiAbortable(relay.listed, controller.signal);
+    if (tools.length) await geminiAbortable(relay.listed, controller.signal);
     sessionId = saved?.nativeThreadId || (typeof session.sessionId === 'string' ? session.sessionId : '');
     if (!sessionId) throw new Error('Antigravity 未返回原生会话标识');
     const models = geminiModelOptions(session);
@@ -167,7 +168,7 @@ export async function runGeminiCanvasTurn(input: NativeCanvasTurnInput, dependen
     }
     const prompt = [{ type: 'text', text: input.message }, ...(systemAppend ? [] : [{ type: 'resource', resource: {
       uri: 'oxlyc://canvas/current-turn', mimeType: 'text/plain', text: context,
-    } }]), ...skills.map(skill => ({ type: 'resource', resource: { uri: pathToFileURL(skill.path).href, mimeType: 'text/markdown', text: skill.content } }))];
+    } }]), ...acpSkillAttachments(skills, pagedSkill)];
     controller.signal.throwIfAborted();
     store.write(sessionId, toolsHash);
     active = true; clearTimeout(setupTimer); restartDeadline(); status('Gemini 正在准备回复');

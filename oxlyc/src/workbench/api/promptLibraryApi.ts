@@ -93,8 +93,8 @@ export async function promptSyncQr(action: import('../../../electron/shared/prom
   return result
 }
 
-export async function savePromptSyncTarget(remote: string): Promise<{ remote: string; branch: string }> {
-  const result = await requireDesktopRuntime('prompt sync target').promptLibrary?.setSyncTarget?.(remote)
+export async function savePromptSyncTarget(remote: string, expectedRemote: string): Promise<{ remote: string; branch: string }> {
+  const result = await requireDesktopRuntime('prompt sync target').promptLibrary?.setSyncTarget?.(remote, expectedRemote)
   if (!result?.ok || !result.target) throw new Error(result?.error || i18n.t('libraries.prompt.sync.unavailable'))
   return result.target
 }

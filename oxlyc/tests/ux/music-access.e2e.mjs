@@ -42,21 +42,21 @@ try {
   app = await _electron.launch({ executablePath: require('electron'), args: [entry], env })
   const page = await app.firstWindow({ timeout: 20000 }), errors = []
   page.on('pageerror', error => errors.push(error.message))
-  await page.waitForFunction(() => currentSearchSession && !historyBusy)
+  await page.waitForFunction(() => typeof currentSearchSession !== 'undefined' && currentSearchSession && !historyBusy)
   await page.evaluate(() => { document.getElementById('candidatePlayer').muted = true; document.getElementById('continuousPlayback').checked = false })
   let popupPromise = app.waitForEvent('window', { timeout: 15000 })
   await page.locator('#musicResultList .music-result-play').nth(0).click()
   let popup = await popupPromise
   await popup.getByRole('button', { name: '完成模拟验证' }).waitFor()
   await page.waitForFunction(() => document.getElementById('prefetchStatus').textContent.includes('需要安全验证'))
-  // A concurrent favorite download joins the same native verification window.
+  // A bookmark can be saved even while the source requires playback verification.
   await page.locator('#favoriteCandidate').click()
-  await page.waitForFunction(() => favoriteData.downloading.length === 1)
+  await page.waitForFunction(() => favoriteData.items[0]?.status === 'linked')
+  assert.equal(await page.evaluate(() => favoriteData.items[0].track.filePath), undefined)
   assert.equal((await app.windows()).length, 2)
   await popup.screenshot({ path: path.join(temp, 'verification-window.png') })
   await popup.getByRole('button', { name: '完成模拟验证' }).click()
   await page.waitForFunction(() => !document.getElementById('candidatePlayer').paused && document.getElementById('candidatePlayer').currentTime > 0.1)
-  await page.waitForFunction(() => favoriteData.items[0]?.status === 'ready')
   assert.equal((await app.windows()).length, 1)
   assert.equal(await app.evaluate(() => globalThis.sourceVisits), 1)
   await page.locator('#candidatePlayer').evaluate(audio => audio.pause())
@@ -81,5 +81,5 @@ try {
   assert.equal(await app.evaluate(() => globalThis.sourceVisits), visits, '404 must not trigger a verification popup')
   assert.equal((await app.windows()).length, 1)
   assert.deepEqual(errors, [])
-  console.log(JSON.stringify({ passed: true, scenarios: ['popup then resume', 'shared download', 'close and retry', '404 without popup'], folder: temp }))
+  console.log(JSON.stringify({ passed: true, scenarios: ['popup then resume', 'bookmark during verification', 'close and retry', '404 without popup'], folder: temp }))
 } finally { await app?.close() }

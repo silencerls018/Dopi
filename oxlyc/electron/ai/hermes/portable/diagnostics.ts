@@ -1,5 +1,10 @@
 export type RuntimeErrorContext = { phase?: string; releaseId?: string; occurredAt?: string };
 
+/** Cleanup diagnostics must not replace the operation that originally failed. */
+export function runtimeCleanupError(code: string, failure: unknown, cleanup: unknown): AggregateError {
+  return new AggregateError([failure, cleanup], code, { cause: failure });
+}
+
 const redacted = '[REDACTED]';
 function sensitiveField(key: string): boolean {
   const normalized = key.replace(/[-_\s]/g, '').toLowerCase();

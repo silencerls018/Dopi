@@ -7,7 +7,6 @@ import {
   getAssistantRole,
   listAssistantRoles,
   setCustomAssistantRoles,
-  setDisabledBuiltinRoles,
 } from './assistantRoles'
 
 describe('assistant roles', () => {
@@ -21,25 +20,12 @@ describe('assistant roles', () => {
     }
   })
 
-  it('keeps all five built-in crew roles undeletable', () => {
-    for (const role of BUILTIN_ASSISTANT_ROLES) {
-      expect(role.builtIn).toBe(true)
-    }
-  })
-
-  it('keeps the director undeletable while other built-in roles are deletable', () => {
-    expect(BUILTIN_ASSISTANT_ROLES.find((role) => role.id === 'director')?.builtIn).toBe(true)
-    expect(BUILTIN_ASSISTANT_ROLES.find((role) => role.id === 'cinematographer')?.builtIn).toBe(true)
-    expect(BUILTIN_ASSISTANT_ROLES.find((role) => role.id === 'gaffer')?.builtIn).toBe(true)
-    expect(BUILTIN_ASSISTANT_ROLES.find((role) => role.id === 'screenwriter')?.builtIn).toBe(true)
-    expect(BUILTIN_ASSISTANT_ROLES.find((role) => role.id === 'art-director')?.builtIn).toBe(true)
-  })
-
-  it('ignores legacy disabled-builtin markers and always keeps all five default roles', () => {
+  it('keeps every current crew role available when older data marks built-ins as disabled', () => {
     setCustomAssistantRoles([])
-    setDisabledBuiltinRoles(['screenwriter', 'gaffer', 'director', 'art-director', 'cinematographer'])
-    const ids = listAssistantRoles().map((role) => role.id)
-    expect(ids).toEqual(['director', 'screenwriter', 'cinematographer', 'gaffer', 'art-director', 'storyboard-artist'])
+    const ids = BUILTIN_ASSISTANT_ROLES.map(role => role.id)
+    const records = BUILTIN_ASSISTANT_ROLES.map(role => ({ ...role, disabled: true }))
+    expect(applyAssistantRoleProfiles(records).map(role => role.id)).toEqual(ids)
+    expect(listAssistantRoles().every(role => role.builtIn)).toBe(true)
   })
 
   it('falls back to the director for an unknown persisted role', () => {

@@ -11,6 +11,7 @@ import { layoutPlannedNodes, layoutStoryboardNodes } from './trajectoryLayout'
 import { formatCanvasForAgent } from './canvasPromptContext'
 import { buildDependencyWaves } from '../runner/dependencyWaves'
 import { runPlanWithToasts } from '../components/batchPlanPreview'
+import { captureGenerationOrigin } from '../runner/generationOwner'
 import { mintSpendGrant } from '../../api/taskApi'
 import { parseStoryboardPlan } from './storyboardPlan'
 import { useWorkbenchStore } from '../../workbenchStore'
@@ -447,8 +448,9 @@ export async function applyCanvasToolCall(toolName: string, args: unknown, gestu
     }
     // 付费守卫：本分支只在用户批准 pending 卡后到达（人手势在上游）→ 铸令牌绑受理节点，
     // 随 plan 下到主进程 runTask 核验。删了 defaultExecuteToolCall 的自动放行旁路后此处不会被 AI 静默触发。
+    const origin = captureGenerationOrigin('')
     void mintSpendGrant(accepted)
-      .then((grantId) => runPlanWithToasts(plan, { grantId }))
+      .then((grantId) => runPlanWithToasts(plan, { grantId, origin }))
       .catch(() => {}) // 进度/结果全走 toast+run 域事件,此处不再有未处理拒绝
     return {
       accepted: true,
@@ -468,11 +470,8 @@ export async function applyCanvasToolCall(toolName: string, args: unknown, gestu
     const aspect =
       typeof window !== 'undefined' && window.innerHeight > 0 ? window.innerWidth / window.innerHeight : 16 / 9
     const mode = record.mode === 'type' ? 'type' : 'flow'
-    const count = useGenerationCanvasStore
-      .getState()
-      .nodes.filter((node) => (node.categoryId || 'shots') === categoryId).length
-    inCtx(() => useGenerationCanvasStore.getState().tidyCategory(categoryId, aspect, mode))
-    return { tidied: categoryId, mode, nodeCount: count }
+    const summary = inCtx(() => useGenerationCanvasStore.getState().tidyCategory(categoryId, aspect, mode))
+    return { tidied: categoryId, mode, nodeCount: summary.categoryCounts[categoryId] ?? 0, ...summary }
   }
 
   throw new Error(`unknown tool ${toolName}`)

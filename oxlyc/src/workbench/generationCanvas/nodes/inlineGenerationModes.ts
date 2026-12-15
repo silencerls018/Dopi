@@ -20,3 +20,29 @@ export function inlineGenerationModes(node: GenerationModeNode): Presentation {
   cache.set(node.meta, result)
   return result
 }
+
+function doubaoAspectMismatch(params?: Record<string, unknown>) {
+  if (!params) return
+  const { requestedAspectRatio, actualAspectRatio, actualWidth, actualHeight } = params
+  const ratio = /^[1-9]\d*:[1-9]\d*$/
+  if (typeof requestedAspectRatio !== 'string' || !ratio.test(requestedAspectRatio)
+    || typeof actualAspectRatio !== 'string' || !ratio.test(actualAspectRatio) || requestedAspectRatio === actualAspectRatio
+    || typeof actualWidth !== 'number' || !Number.isSafeInteger(actualWidth) || actualWidth <= 0
+    || typeof actualHeight !== 'number' || !Number.isSafeInteger(actualHeight) || actualHeight <= 0) return
+  return { requestedAspectRatio, actualAspectRatio, actualWidth, actualHeight }
+}
+
+/** The current selection applies to the next run. Keep model and aspect
+ * notices tied to the displayed result when the user changes the controls. */
+export function doubaoImageNotices(node: Pick<GenerationCanvasNode, 'kind' | 'meta' | 'result'>) {
+  const key = String(node.meta?.modelKey || '')
+  const billingWarning = key.startsWith('doubao-native-image/seedream-') && key !== 'doubao-native-image/seedream-5.5'
+    && inlineGenerationModes(node)?.activeId === 'image_edit'
+  const receipt = node.result?.provenance
+  const requested = receipt?.params?.requestedModelKey
+  const actualModel = receipt?.provider === 'doubao-native-image' && receipt.modelKey
+    && typeof requested === 'string' && requested.trim() && requested !== receipt.modelKey
+    ? receipt.modelVersion?.trim() : undefined
+  const aspectMismatch = receipt?.provider === 'doubao-native-image' ? doubaoAspectMismatch(receipt.params) : undefined
+  return { billingWarning, actualModel, aspectMismatch }
+}

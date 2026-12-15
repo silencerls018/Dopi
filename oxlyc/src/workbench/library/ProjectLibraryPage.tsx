@@ -13,7 +13,9 @@ import {
 } from '@tabler/icons-react'
 import { cn } from '../../utils/cn'
 import { ActionCard, DesignEmptyState, DesignSearchInput, confirmDialog, promptDialog } from '../../design'
+import { ProjectNameField } from '../project/ProjectNameField'
 import { ProjectLibraryHeading } from './ProjectLibraryHeading'
+import { OpenProjectArchiveCard, ProjectArchiveButton } from './ProjectArchiveActions'
 import { CanvasGenerationIndicator } from './CanvasGenerationIndicator'
 import { OxlycImage } from '../../design/media'
 import { WindowControls } from '../../ui/app-shell/WindowControls'
@@ -28,9 +30,11 @@ type Props = {
   onOpenProject: (projectId: string) => void
   onDeleteProject: (project: LocalProjectSummary) => void
   /** 列表页双击项目名改名（不用点进项目）；缺省则名字不可编辑。 */
-  onRenameProject?: (projectId: string, name: string) => void
+  onRenameProject?: (projectId: string, name: string) => void | Promise<void>
   onNewProject: (templateId?: ProjectTemplateId) => void
   onOpenFolder?: () => void
+  onOpenArchive?: (projectId: string) => void
+  beforeExport?: (projectId: string) => Promise<void>
   onRevealProjectFolder?: (projectId: string) => void
   onOpenModelCatalog?: () => void
   /** null = 查询中（不渲染告警）；false 时显示缺少文本模型的状态条。 */
@@ -63,15 +67,48 @@ function formatUpdatedAt(value: number): string {
   return new Date(value).toLocaleDateString(getAppLocale())
 }
 
+function LibrarySlate(): JSX.Element {
+  return (
+    <svg className="library-slate" viewBox="0 0 192 144" aria-hidden="true" focusable="false">
+      <g transform="rotate(-5 96 76)">
+        <path fill="currentColor" d="M20 57h152v64a5 5 0 0 1-5 5H25a5 5 0 0 1-5-5z" />
+        <g fill="var(--oxlyc-media-surface)">
+          <path d="M20 57h152v13H20z" />
+          <path d="M29 80h134v2H29zm0 24h134v2H29zm0 11h67v2H29z" opacity=".68" />
+          <path d="M79 81h2v24h-2zm44 0h2v24h-2z" opacity=".68" />
+        </g>
+        <path fill="currentColor" d="m37 57 15 0-9 13H28zm34 0h15l-9 13H62zm34 0h15l-9 13H96zm34 0h15l-9 13h-15z" />
+        <g className="library-slate__arm" transform="rotate(-13 24 57)">
+          <rect x="20" y="41" width="152" height="14" rx="2" fill="currentColor" />
+          <path fill="var(--oxlyc-media-surface)" d="M37 41h16l-10 14H27zm34 0h16l-10 14H61zm34 0h16l-10 14H95zm34 0h16l-10 14h-16z" />
+          <rect x="20" y="41" width="152" height="14" rx="2" fill="none" stroke="currentColor" />
+        </g>
+        <path fill="var(--oxlyc-media-surface)" stroke="currentColor" strokeWidth="1.5" d="M20 48q0-3 4-3h2l14 19q2 4-3 4H20z" />
+        <circle cx="25" cy="51" r="2" fill="currentColor" />
+        <circle cx="26" cy="63" r="2" fill="currentColor" />
+      </g>
+    </svg>
+  )
+}
+
 function CoverPlaceholder({ coverKey = '', thumbStyle }: { coverKey?: string; thumbStyle?: string }): JSX.Element {
-  const tone = [...coverKey].reduce((value, character) => value + character.charCodeAt(0), 0) % 3
+  const tone = [...coverKey].reduce((value, character) => value + character.charCodeAt(0), 0) % 4
   return (
     <div className="library-cover-placeholder" data-cover-tone={tone} style={thumbStyle ? { background: thumbStyle } : undefined} aria-hidden="true">
-      <span className="library-cover-placeholder__frame library-cover-placeholder__frame--back" />
-      <span className="library-cover-placeholder__frame library-cover-placeholder__frame--front">
-        <IconMovie size={28} stroke={1.2} />
-      </span>
-      <span className="library-cover-placeholder__line" />
+      <svg viewBox="0 0 320 180" preserveAspectRatio="xMidYMid slice" fill="none" stroke="currentColor" focusable="false">
+        <path d="M0 9h320M0 171h320" strokeWidth="5" strokeDasharray="7 11" opacity=".44" />
+        <path d="M0 19h320M0 161h320" opacity=".25" />
+        <g strokeWidth="1.5" opacity=".65">
+          <path d="M54 58V42h24m164 0h24v16m0 64v16h-24m-164 0H54v-16" />
+          <circle cx="160" cy="90" r="46" strokeDasharray="1 4.16" />
+          <g transform={`translate(160 90) rotate(${tone * 15})`}>
+            {Array.from({ length: 6 }, (_, blade) => (
+              <path key={blade} transform={`rotate(${blade * 60})`} d="M-35 -11 A37 37 0 0 1 -8 -36 L7 -12 Z"
+                fill="currentColor" fillOpacity={0.28 + blade * 0.12} stroke="none" />
+            ))}
+          </g>
+        </g>
+      </svg>
     </div>
   )
 }
@@ -118,6 +155,8 @@ export default function ProjectLibraryPage({
   onRenameProject,
   onNewProject,
   onOpenFolder,
+  onOpenArchive,
+  beforeExport,
   onRevealProjectFolder,
   onOpenModelCatalog,
   hasTextModel = null,
@@ -133,24 +172,11 @@ export default function ProjectLibraryPage({
   const { t } = useTranslation()
   const [query, setQuery] = React.useState('')
   const [sourceFilter, setSourceFilter] = React.useState<'all' | 'native' | 'folder'>('all')
-  // 双击项目名进入 inline 编辑：editingId 记哪张卡在编辑、editValue 是输入中的名字。
-  const [editingId, setEditingId] = React.useState('')
-  const [editValue, setEditValue] = React.useState('')
   const [browsedProjectId, setBrowsedProjectId] = React.useState('')
   const [browsedCanvases, setBrowsedCanvases] = React.useState<ProjectGenerationCanvasEntry[]>([])
   const [loadingCanvases, setLoadingCanvases] = React.useState(false)
   const [sceneFolderImages, setSceneFolderImages] = React.useState<Record<string, Array<{ url: string; createdAt: number }>>>({})
   const [assetRevision, setAssetRevision] = React.useState(0)
-  const beginRename = (project: LocalProjectSummary): void => {
-    if (!onRenameProject || project.missing) return
-    setEditingId(project.id)
-    setEditValue(project.name)
-  }
-  const commitRename = (projectId: string, originalName: string): void => {
-    const next = editValue.trim()
-    if (next && next !== originalName) onRenameProject?.(projectId, next)
-    setEditingId('')
-  }
   const normalizedQuery = query.trim().toLowerCase()
   const searchedProjects = normalizedQuery
     ? projects.filter((project) => project.name.toLowerCase().includes(normalizedQuery))
@@ -356,16 +382,17 @@ export default function ProjectLibraryPage({
               >
                 <IconArrowLeft size={18} stroke={1.8} />
               </button>
-              <div className="min-w-0">
+              <div className="min-w-0 flex-1">
                 <h2 className="m-0 truncate text-title font-semibold text-oxlyc-ink">{browsedProject.name}</h2>
                 <p className="m-0 mt-1 text-caption text-oxlyc-ink-60">{t('library.chooseSceneCanvas')}</p>
               </div>
+              {beforeExport && <ProjectArchiveButton project={browsedProject} beforeExport={beforeExport} />}
             </div>
 
             {loadingCanvases ? (
               <div className="py-12 text-center text-body-sm text-oxlyc-ink-40">{t('common.loading')}</div>
             ) : browsedCanvases.length ? (
-              <div className="grid shrink-0 grid-cols-[repeat(auto-fill,minmax(210px,1fr))] gap-3">
+              <div className="library-scene-grid">
                 {browsedCanvases.map((canvas) => {
                   const previewUrls = scenePreviewUrls(canvas)
                   return (
@@ -375,11 +402,14 @@ export default function ProjectLibraryPage({
                     tabIndex={0}
                     onClick={() => onOpenProjectCanvas?.(browsedProject.id, canvas.id)}
                     onKeyDown={(event) => {
-                      if (event.target === event.currentTarget && event.key === 'Enter') onOpenProjectCanvas?.(browsedProject.id, canvas.id)
+                      if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) {
+                        event.preventDefault()
+                        onOpenProjectCanvas?.(browsedProject.id, canvas.id)
+                      }
                     }}
                     className={cn(
-                      'group overflow-hidden rounded-oxlyc-lg border border-oxlyc-line bg-oxlyc-paper p-0 text-left font-inherit cursor-pointer',
-                      'transition-[box-shadow,transform,border-color] duration-150 hover:-translate-y-0.5 hover:border-oxlyc-ink-20 hover:shadow-oxlyc-md',
+                      'library-scene-card group overflow-hidden rounded-oxlyc border border-oxlyc-line bg-oxlyc-paper p-0 text-left font-inherit cursor-pointer',
+                      'transition-[box-shadow,border-color] duration-150 hover:border-oxlyc-ink-40 hover:shadow-oxlyc-sm',
                     )}
                   >
                     <div className="aspect-video grid grid-cols-3 overflow-hidden bg-oxlyc-ink-05 text-oxlyc-ink-30">
@@ -399,7 +429,7 @@ export default function ProjectLibraryPage({
                     <div className="flex items-center gap-2 px-3 py-3">
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-2 text-body-sm font-semibold text-oxlyc-ink">
-                          <span className="truncate">{canvas.name}</span>
+                          <span className="truncate" title={canvas.name}>{canvas.name}</span>
                           <CanvasGenerationIndicator projectId={browsedProject.id} canvasId={canvas.id} />
                         </div>
                         <div className="mt-1 text-micro text-oxlyc-ink-40">
@@ -453,7 +483,7 @@ export default function ProjectLibraryPage({
               description={t('library.newBlankProjectDescription')}
               onClick={() => onNewProject()}
               actionLabel={t('library.newProjectAction')}
-              decoration={<span className="library-start-art"><span /><span /><span /><IconPlus size={30} stroke={1} /></span>}
+              decoration={<LibrarySlate />}
             />
             {onOpenFolder ? (
               <ActionCard
@@ -465,6 +495,7 @@ export default function ProjectLibraryPage({
                 actionLabel={t('library.openFolderAction')}
               />
             ) : null}
+            {onOpenArchive && <OpenProjectArchiveCard onOpen={onOpenArchive} />}
           </section>
 
           {/* ── 缺文本模型 → 状态条升权（模型接入的唯一入口形态） ── */}
@@ -497,31 +528,23 @@ export default function ProjectLibraryPage({
           ) : null}
 
           {/* ── 最近项目：标题 + 来源筛选（名词，与动作动词区隔）｜搜索同行 ── */}
-          <div className="library-recent-heading">
-            <h2>{t('library.recentProjects')}<span className="library-project-count">{projects.length}</span></h2>
-          </div>
           <div className="library-toolbar">
-              <div
-                className="library-source-filter"
-                aria-label={t('library.sourceFilter')}
-              >
-                {sourceOptions.map((option) => (
-                  <button
-                    key={option.id}
-                    type="button"
-                    aria-pressed={sourceFilter === option.id}
-                    onClick={() => setSourceFilter(option.id)}
-                    className={cn(
-                      'h-7 px-3 rounded-full border-0 bg-transparent text-caption font-medium font-inherit cursor-pointer',
-                      'text-oxlyc-ink-60 transition-[background,color] duration-150',
-                      sourceFilter === option.id && 'bg-oxlyc-ink-10 text-oxlyc-ink',
-                      option.count === 0 && 'text-oxlyc-ink-30',
-                    )}
-                  >
-                    {option.label}<span className="library-filter-count">{option.count}</span>
-                  </button>
-                ))}
-              </div>
+            <div className="library-recent-heading">
+              <h2>{t('library.recentProjects')}<span className="library-project-count">{projects.length}</span></h2>
+            </div>
+            <div className="library-source-filter" role="group" aria-label={t('library.sourceFilter')}>
+              {sourceOptions.map((option) => (
+                <button
+                  key={option.id}
+                  type="button"
+                  aria-pressed={sourceFilter === option.id}
+                  onClick={() => setSourceFilter(option.id)}
+                  className="border-0 bg-transparent font-medium font-inherit cursor-pointer transition-colors duration-150"
+                >
+                  {option.label}<span className="library-filter-count">{option.count}</span>
+                </button>
+              ))}
+            </div>
             <DesignSearchInput
               size="md"
               className="library-search"
@@ -564,10 +587,10 @@ export default function ProjectLibraryPage({
                   data-project-card="true"
                   className={cn(
                     'studio-card library-project-card group overflow-hidden text-left',
-                    'transition-[box-shadow,transform,border-color] duration-150',
+                    'transition-[box-shadow,border-color] duration-150',
                     project.missing
                       ? 'opacity-50 cursor-not-allowed'
-                      : 'cursor-pointer hover:shadow-oxlyc-md hover:border-oxlyc-ink-20 hover:-translate-y-0.5 active:translate-y-0 active:shadow-none',
+                      : 'cursor-pointer hover:shadow-oxlyc-sm hover:border-oxlyc-ink-40 active:shadow-none',
                   )}
                   role={project.missing ? undefined : 'button'}
                   tabIndex={project.missing ? undefined : 0}
@@ -584,12 +607,11 @@ export default function ProjectLibraryPage({
                   >
                     <ThumbnailMosaic urls={urls} videoUrl={project.coverVideoUrl} coverKey={project.id} thumbStyle={project.thumbStyle} />
                     <span className="library-project-source">{project.source === 'folder' ? <IconFolderOpen size={12} stroke={1.6} /> : <IconMovie size={12} stroke={1.6} />}{t(project.source === 'folder' ? 'library.folders' : 'library.local')}</span>
-                    {!project.missing ? <span className="library-project-open" aria-hidden="true"><IconArrowRight size={16} stroke={1.7} /></span> : null}
                     <div
                       className={cn(
-                        'absolute inset-0 bg-oxlyc-scrim opacity-0 transition-opacity duration-150',
+                        'library-project-overlay absolute inset-0 bg-oxlyc-scrim opacity-0 transition-opacity duration-150',
                         'flex items-center justify-center z-[2]',
-                        'group-hover:opacity-100 group-focus-within:opacity-100',
+                        project.missing ? 'opacity-100' : 'group-hover:opacity-100 group-focus-within:opacity-100',
                       )}
                     >
                       <button
@@ -610,13 +632,13 @@ export default function ProjectLibraryPage({
                         <IconTrash size={14} stroke={1.8} />
                       </button>
                       {project.missing ? (
-                        <span className="h-8 px-3 rounded-oxlyc-sm text-caption font-medium text-oxlyc-paper/80 flex items-center">
+                        <span className="library-project-unavailable h-8 px-3 rounded-oxlyc-sm text-caption font-medium flex items-center">
                           {t('library.folderUnavailable')}
                         </span>
                       ) : (
                         <button
                           className={cn(
-                            'h-8 px-3 rounded-oxlyc-sm border-none',
+                            'inline-flex items-center gap-1.5 h-8 px-3 rounded-oxlyc-sm border-none',
                             'bg-oxlyc-paper/90 text-oxlyc-ink font-inherit text-caption font-medium cursor-pointer',
                             'transition-colors duration-150 hover:bg-oxlyc-paper',
                           )}
@@ -627,54 +649,19 @@ export default function ProjectLibraryPage({
                           }}
                         >
                           {t('library.continueCreating')}
+                          <IconArrowRight size={15} stroke={1.7} aria-hidden="true" />
                         </button>
                       )}
                     </div>
                   </div>
                   <div className="library-project-info grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2">
-                    <div className="min-w-0">
-                      {editingId === project.id ? (
-                        <input
-                          type="text"
-                          className={cn(
-                            'w-full text-body-sm font-medium text-oxlyc-ink mb-0.5 outline-none',
-                            'bg-oxlyc-paper border border-oxlyc-accent rounded-oxlyc-sm px-1.5 py-0.5',
-                          )}
-                          value={editValue}
-                          autoFocus
-                          aria-label={t('library.renameProject', { name: project.name })}
-                          onChange={(e) => setEditValue(e.target.value)}
-                          onClick={(e) => e.stopPropagation()}
-                          onKeyDown={(e) => {
-                            e.stopPropagation()
-                            if (e.key === 'Enter') commitRename(project.id, project.name)
-                            else if (e.key === 'Escape') setEditingId('')
-                          }}
-                          onBlur={() => commitRename(project.id, project.name)}
-                        />
-                      ) : (
-                        <div
-                          className={cn(
-                            'text-body-sm font-medium text-oxlyc-ink truncate mb-0.5',
-                            onRenameProject && !project.missing && 'cursor-text',
-                          )}
-                          title={onRenameProject && !project.missing ? t('library.renameHint') : undefined}
-                          // 名字区单击不打开项目（留给双击改名）；缩略图/「继续创作」仍单击打开。
-                          onClick={onRenameProject && !project.missing ? (e) => e.stopPropagation() : undefined}
-                          onDoubleClick={
-                            onRenameProject && !project.missing
-                              ? (e) => {
-                                  e.stopPropagation()
-                                  beginRename(project)
-                                }
-                              : undefined
-                          }
-                        >
-                          {project.name}
-                        </div>
-                      )}
+                    <div className="library-project-text">
+                      <ProjectNameField library projectId={project.id} name={project.name}
+                        onRename={onRenameProject && !project.missing ? name => onRenameProject(project.id, name) : undefined} />
                       <div className="text-micro text-oxlyc-ink-40">{formatUpdatedAt(project.updatedAt)}</div>
                     </div>
+                    <div className="flex items-center gap-1">
+                    {beforeExport && <ProjectArchiveButton project={project} beforeExport={beforeExport} />}
                     {onRevealProjectFolder && project.rootPath ? (
                       <button
                         type="button"
@@ -696,6 +683,7 @@ export default function ProjectLibraryPage({
                         <IconFolderShare size={15} stroke={1.6} aria-hidden="true" />
                       </button>
                     ) : null}
+                    </div>
                   </div>
                 </div>
               )

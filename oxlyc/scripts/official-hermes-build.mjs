@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, resolve, relative, isAbsolute } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { capabilitiesEntry, modelPickerEntry, modelPickerEmbedSource, canonicalGroupEmbedPlan, embeddedDesktopBootPlan, desktopSourceParser } from './hermes-desktop-build.mjs';
+import { profileEditorEmbedSource, capabilitiesEntry, modelPickerEntry, modelPickerEmbedSource, canonicalGroupEmbedPlan, embeddedDesktopBootPlan, desktopSourceParser } from './hermes-desktop-build.mjs';
 import { skillsHubEmbedPlan } from './hermes-skills-embed.mjs';
 
 // This helper only adapts the candidate's source tree. The main process owns
@@ -25,18 +25,12 @@ write(pickerFile, modelPickerEmbedSource(readFileSync(pickerFile, 'utf8')));
 write(resolve(desktopRoot, 'src/embed/capabilities-entry.ts'), entry);
 write(resolve(desktopRoot, 'src/embed/upstream-model-picker.ts'), pickerEntry);
 for (const file of ['bootstrap.ts', 'embed/parent-bridge.ts', 'embed/kanban-root.tsx', 'embed/bots-root.tsx', 'embed/bot-capability-gateway.ts', 'embed/bot-session-open.ts',
-  'embed/native-chat.tsx', 'embed/provider-activity.tsx', 'embed/provider-activity-types.d.ts', 'embed/chat-snapshot.ts', 'embed/agent-reply.tsx',
-  'embed/agent-reply-context.ts', 'embed/bot-model-controls.tsx', 'embed/bot-model-setup-notice.ts', 'embed/bot-defaults.tsx', 'embed/group-actions.tsx', 'embed/turn-failure-notice.ts',
+  'embed/bots-view.tsx', 'embed/native-chat.tsx', 'embed/native-chat-session.ts', 'embed/provider-activity.tsx', 'embed/provider-activity-types.d.ts', 'embed/chat-snapshot.ts', 'embed/agent-reply.tsx',
+  'embed/agent-reply-context.ts', 'embed/bot-model-controls.tsx', 'embed/bot-model-setup-notice.ts', 'embed/bot-defaults.tsx', 'embed/group-actions.tsx', 'embed/group-layout.css', 'embed/turn-failure-notice.ts',
   'embed/skill-hub-frame.tsx', 'embed/file-preview.tsx']) write(resolve(desktopRoot, 'src', file), readFileSync(resolve(overlayRoot, file), 'utf8'));
 for (const edit of groupPlan.edits) write(edit.path, edit.source);
 const editorFile = resolve(desktopRoot, 'src/plugins/hermes-bots/edit-profile-dialog.tsx');
-let editor = readFileSync(editorFile, 'utf8');
-if (!editor.includes("from '@/embed/bot-defaults'")) {
-  if (editor.split('<DialogFooter>').length !== 2) throw Error('Official profile editor changed; current runtime retained');
-  editor = "import { BundledBotDefaults } from '@/embed/bot-defaults'\n" + editor.replace('<DialogFooter>',
-    '<DialogFooter>\n          <BundledBotDefaults profile={bot.name} disabled={busy} onBusy={setBusy} onRestored={onClose} />');
-  write(editorFile, editor);
-}
+write(editorFile, profileEditorEmbedSource(readFileSync(editorFile, 'utf8')));
 const threadFile = resolve(desktopRoot, 'src/components/assistant-ui/thread/index.tsx');
 const originalSystem = "import { SystemMessage } from '@/components/assistant-ui/thread/system-message'";
 const embeddedSystem = "import { EmbeddedSystemMessage as SystemMessage } from '@/embed/agent-reply'";

@@ -163,11 +163,6 @@ export async function extractVideoFrameToAsset(payload: ExtractVideoFramePayload
   }
 }
 
-/** 测试用：清缓存。 */
-export function resetVideoFrameCacheForTests(): void {
-  frameCache.clear();
-}
-
 // ---------- 胶片缩略图条（时间轴 clip 全员真帧的基建） ----------
 
 export type ExtractFilmstripPayload = {
@@ -266,10 +261,4 @@ export async function extractVideoFilmstripToAsset(payload: ExtractFilmstripPayl
   } finally {
     filmstripInflight.delete(key);
   }
-}
-
-/** 测试用：清胶片缓存。 */
-export function resetFilmstripCacheForTests(): void {
-  filmstripCache.clear();
-  filmstripInflight.clear();
 }

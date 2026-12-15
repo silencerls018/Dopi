@@ -6,6 +6,7 @@ import { existsSync, readdirSync, statSync } from "node:fs";
 import { query, qodercliAuth, ProcessTransport, type Options, type Query } from "@qoder-ai/qoder-agent-sdk";
 import os from "node:os";
 import path from "node:path";
+import { stripVTControlCharacters } from "node:util";
 import { discoveredQoderPaths } from './installationDiscovery';
 import { nativeCliCandidates } from '../nativeCliDiscovery';
 import { inactivityTimer } from '../inactivityTimer';
@@ -99,6 +100,10 @@ function candidateInstallDirs(env: NodeJS.ProcessEnv, home: string): string[] {
   return out;
 }
 
+function isFile(file: string): boolean {
+  try { return statSync(file).isFile(); } catch { return false; }
+}
+
 /** 解析本机无头 Qoder 入口；找不到返回 null。 */
 export function resolveQoderAgentEntry(
   env: NodeJS.ProcessEnv = process.env,
@@ -108,25 +113,29 @@ export function resolveQoderAgentEntry(
 ): QoderAgentEntry | null {
   const candidates = executablePath ? [executablePath] : [...nativeCliCandidates('qoder', env, home), ...discovered, ...candidateInstallDirs(env, home)];
   for (const candidate of candidates) {
-    const dir = /\.(exe|ico)$/i.test(candidate) ? path.dirname(candidate) : candidate;
-    if (/qodercli(?:\.exe)?$/i.test(candidate) && statSync(candidate, { throwIfNoEntry: false })?.isFile()) {
+    const name = path.basename(candidate);
+    const file = isFile(candidate);
+    const dir = file || /\.(exe|ico)$/i.test(candidate) ? path.dirname(candidate) : candidate;
+    if (file && /^qodercli(?:\.exe)?$/i.test(name)) {
       return { hostExe: candidate, installDir: dir };
     }
-    const runtimeScript = RUNTIME_RELATIVES.map(relative => path.join(dir, relative)).find(existsSync);
+    const runtimeScript = RUNTIME_RELATIVES.map(relative => path.join(dir, relative)).find(isFile);
     if (!runtimeScript) {
-      // The desktop and new CLI both use Qoder.exe. Only treat it as a
-      // standalone CLI when it is outside the desktop installation layout.
-      if (/qoder(?:\.exe)?$/i.test(candidate) && existsSync(candidate) && !existsSync(path.join(dir, 'resources', 'app.asar')))
+      // Older IDEs ship resources/app instead of app.asar. Running their
+      // Qoder.exe as a standalone CLI would open the editor during a probe.
+      if (file && /^qoder(?:\.exe)?$/i.test(name)
+        && !existsSync(path.join(dir, 'resources', 'app.asar'))
+        && !existsSync(path.join(dir, 'resources', 'app')))
         return { hostExe: candidate, installDir: dir };
       continue;
     }
     const hosts = /\.exe$/i.test(candidate) ? [candidate] : [path.join(dir, "Qoder.exe"), path.join(dir, "Qoder CN.exe")];
-    const ideHost = hosts.find(host => /^Qoder(?: CN)?\.exe$/i.test(path.basename(host)) && existsSync(host));
+    const ideHost = hosts.find(host => /^Qoder(?: CN)?\.exe$/i.test(path.basename(host)) && isFile(host));
     if (ideHost) return { hostExe: ideHost, runtimeScript, installDir: dir };
   }
   if (executablePath) return null; // Never silently fall back from an explicit selection.
   const standalone = path.join(home, ".qoder", "bin", "qodercli", "qodercli.exe");
-  if (existsSync(standalone)) return { hostExe: standalone, installDir: path.dirname(standalone) };
+  if (isFile(standalone)) return { hostExe: standalone, installDir: path.dirname(standalone) };
   return null;
 }
 
@@ -391,7 +400,7 @@ export type QoderAgentLoginState = {
 };
 
 export function parseQoderModels(output: string): string[] {
-  const lines = output.replace(/\x1b\[[0-9;]*m/g, '').split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+  const lines = stripVTControlCharacters(output).split(/\r?\n/).map(line => line.trim()).filter(Boolean);
   const header = lines.findIndex(line => line === 'MODEL');
   if (header < 0) return [];
   return [...new Set(lines.slice(header + 1).filter(line => /^[\p{L}\p{N}][\p{L}\p{N} ._:/()+-]{0,127}$/u.test(line)))];
@@ -424,16 +433,4 @@ export async function checkQoderAgentLogin(
     clearTimeout(timeout);
     try { await session?.close(); } finally { await Promise.all(closed); }
   }
-}
-
-/**
- * 唤起 Qoder 登录。这是用户账号动作（多半开浏览器），oxlyc 只负责把它拉起来并
- * 把输出交给调用方显示——不经手、不读取、不转存任何凭证。
- */
-export function spawnQoderAgentLogin(entry: QoderAgentEntry): ChildProcess {
-  return spawn(entry.hostExe, [entry.runtimeScript, "login"].filter(Boolean) as string[], {
-    env: buildQoderAgentEnv(entry),
-    windowsHide: false,
-    stdio: "inherit",
-  });
 }

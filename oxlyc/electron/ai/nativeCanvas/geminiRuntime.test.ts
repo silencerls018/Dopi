@@ -1,3 +1,4 @@
+import { canvasRun } from './fixtures/canvasDirectoryCall';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -134,7 +135,7 @@ describe('Gemini via official Antigravity ACP canvas', () => {
     const fake = fixture((frame, send) => { void (async () => {
       const server = fake.server;
       const result = await fetch(server.url, { method: 'POST', headers: Object.fromEntries(server.headers.map(header => [header.name, header.value])),
-        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'oxlyc_list_models', arguments: { kind: 'image', limit: 1 } } }) }).then(response => response.json());
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: canvasRun('oxlyc_list_models', { kind: 'image', limit: 1 }) }) }).then(response => response.json());
       expect(JSON.parse(result.result.content[0].text)).toMatchObject({ total: 1, offset: 0, nextOffset: null, models: [{ modelKey: 'fixture-image' }] });
       done(frame, send);
     })(); });
@@ -159,7 +160,7 @@ describe('Gemini via official Antigravity ACP canvas', () => {
       const server = fake.server, headers = Object.fromEntries(server.headers.map(header => [header.name, header.value]));
       for (const name of ['oxlyc_read_canvas', 'oxlyc_edit_canvas', 'oxlyc_read_canvas']) {
         const result = await fetch(server.url, { method: 'POST', headers,
-          body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: {} } }) }).then(response => response.json());
+          body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: canvasRun(name) }) }).then(response => response.json());
         expect(result).toMatchObject({ result: { content: [{ text: name }] } });
       }
       done(frame, send);
@@ -254,9 +255,14 @@ it('uses advertised Gemini system instructions on both new and restored sessions
 });
 
 it('uses all live ACP model/config choices and model-specific effort snapshots without generating', async () => {
+  vi.stubEnv('AGY_CLI_DISABLE_AUTO_UPDATE', 'false');
   const fake = fixture(() => { throw new Error('metadata must not generate'); });
   const models = createGeminiCanvasModelInventory({ resolveEntry: () => ({ hostExe: 'fixture', installDir: '' }), launch: fake.launch, networkKey: () => 'route', timeoutMs: 2000 });
   const result = await models(false);
+  expect(fake.launch).toHaveBeenCalledWith('fixture', expect.arrayContaining(['acp']), expect.objectContaining({
+    env: expect.objectContaining({ AGY_CLI_DISABLE_AUTO_UPDATE: 'true' }),
+  }));
+  expect(process.env.AGY_CLI_DISABLE_AUTO_UPDATE).toBe('false');
   expect(result.models).toEqual([
     { id: 'gemini-fixture', name: 'Gemini fixture', isDefault: true, reasoningEfforts: ['low', 'medium', 'high'], defaultReasoningEffort: 'high' },
     { id: 'gemini-second', name: 'Gemini second', isDefault: false, reasoningEfforts: ['low', 'high'], defaultReasoningEffort: 'high' },
@@ -275,6 +281,16 @@ it('keeps a rejected model visible without removing working models or borrowing 
   expect(result.models[1]).toMatchObject({ id: 'gemini-second', unavailableReason: expect.stringContaining('cannot select') });
   expect(result.models[1]).not.toHaveProperty('reasoningEfforts');
   expect(result.models[2]).toEqual({ id: 'claude-fixture', name: 'claude-fixture', isDefault: false });
+});
+
+it('shows the sign-in action when the Antigravity catalog requires authentication, then recovers', async () => {
+  const first = fixture(done), next = fixture(done);
+  const launch = vi.fn().mockImplementationOnce(first.launch).mockImplementationOnce(next.launch) as unknown as RpcLaunch;
+  const models = createGeminiCanvasModelInventory({ resolveEntry: () => ({ hostExe: 'fixture', installDir: '' }), launch, timeoutMs: 2000 });
+  const read = models(false);
+  first.send({ id: 1, error: { code: -32000, message: 'Authentication required' } });
+  expect(await read).toMatchObject({ installed: true, loggedIn: false, models: [], message: expect.stringMatching(/agy/) });
+  expect((await models(false)).models).toHaveLength(3);
 });
 
 it('force refresh queries a new native session instead of retaining a cached capability failure', async () => {

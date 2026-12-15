@@ -1,0 +1,382 @@
+.canvas-assistant__skill-picker {
+  display: flex;
+  flex-shrink: 0;
+  gap: 3px;
+}
+
+.canvas-assistant__skill-picker > button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 27px;
+  padding: 3px 6px;
+  border: 1px solid var(--workbench-border);
+  border-radius: 7px;
+  background: transparent;
+  color: var(--workbench-ink);
+  font: inherit;
+  font-size: 12px;
+}
+
+.canvas-assistant__skill-picker > button:enabled:hover { background: var(--workbench-hover); }
+.canvas-assistant__skill-picker > button[aria-expanded=true] {
+  color: var(--oxlyc-accent);
+  background: var(--oxlyc-accent-soft);
+  border-color: var(--oxlyc-focus-soft);
+}
+
+.canvas-assistant__skill-chips {
+  display: flex;
+  margin: 3px 0 6px;
+  max-height: 74px;
+  overflow-y: auto;
+}
+
+.canvas-assistant__skill-chips > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  padding: 2px 3px 2px 7px;
+  border-radius: var(--oxlyc-radius-sm);
+  background: var(--oxlyc-accent-soft);
+  color: var(--workbench-ink);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.canvas-assistant__skill-chips > span > span { min-width: 0; overflow-wrap: anywhere; }
+.canvas-assistant__skill-chips button {
+  display: grid;
+  flex-shrink: 0;
+  place-items: center;
+  align-self: flex-start;
+  padding: 3px;
+  border: 0;
+  background: transparent;
+  color: var(--workbench-muted);
+}
+
+/* Anchor to native-controls, spanning the send button and the composer's padding. */
+.canvas-assistant__skill-menu {
+  position: absolute;
+  inset: auto -45px calc(100% + 7px) -9px;
+  z-index: 25;
+  display: flex;
+  flex-direction: column;
+  max-width: 480px;
+  max-height: min(392px, 62vh);
+  overflow: hidden;
+  border: 1px solid var(--oxlyc-surface-border);
+  border-radius: 12px;
+  background: var(--oxlyc-studio-surface);
+  color: var(--workbench-ink);
+  box-shadow: var(--oxlyc-shadow-lg);
+  font-size: 12px;
+  line-height: 1.5;
+  text-align: start;
+}
+
+.canvas-assistant__skill-search {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 9px;
+  padding: 7px 8px 7px 13px;
+  color: var(--workbench-muted);
+  border-bottom: 1px solid var(--workbench-border);
+}
+
+.canvas-assistant__skill-search:focus-within > svg { color: var(--oxlyc-accent); }
+.canvas-assistant__skill-search input {
+  flex: 1;
+  min-width: 0;
+  padding: 3px 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--workbench-ink);
+  font: inherit;
+  font-size: 13px;
+}
+.canvas-assistant__skill-search input::placeholder { color: var(--workbench-muted); }
+.canvas-assistant__skill-search input::-webkit-search-cancel-button { cursor: pointer; }
+
+.canvas-assistant__skill-search button,
+.canvas-assistant__skill-actions button {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border: 0;
+  border-radius: var(--oxlyc-radius-sm);
+  background: transparent;
+  color: var(--workbench-muted);
+  cursor: pointer;
+}
+
+.canvas-assistant__skill-search button {
+  width: auto;
+  height: 22px;
+  padding: 0 6px;
+  border: 1px solid var(--workbench-border);
+  font-size: 11px;
+  font-weight: 500;
+}
+.canvas-assistant__skill-search button:hover,
+.canvas-assistant__skill-chips button:hover { color: var(--workbench-ink); background: var(--workbench-hover); }
+
+.canvas-assistant__skill-results {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scroll-padding-block: 29px 6px;
+  padding: 0 6px 6px;
+}
+
+.canvas-assistant__skill-results h3 {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 7px 4px;
+  margin: 0;
+  background: var(--oxlyc-studio-surface);
+  color: var(--workbench-muted);
+  font-size: 11px;
+  line-height: 17px;
+  font-weight: 550;
+}
+
+.canvas-assistant__skill-results h3 span {
+  font-variant-numeric: tabular-nums;
+  font-weight: 450;
+}
+
+.canvas-assistant__skill-option {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  border-radius: 7px;
+  padding-inline: 7px;
+}
+
+.canvas-assistant__skill-option:hover,
+.canvas-assistant__skill-option:focus-within,
+.canvas-assistant__skill-menu:has(input[type=search]:focus):not(:has(.canvas-assistant__skill-option:hover)) [data-match] {
+  background: var(--workbench-hover);
+}
+
+.canvas-assistant__skill-option[data-selected] {
+  background: var(--oxlyc-accent-soft);
+  color: var(--oxlyc-accent);
+}
+
+.canvas-assistant__skill-option:has(input:focus-visible) {
+  outline: 2px solid var(--oxlyc-accent);
+  outline-offset: -2px;
+}
+
+.canvas-assistant__skill-option > label {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  align-items: flex-start;
+  gap: 9px;
+  padding-block: 8px;
+  cursor: pointer;
+}
+
+.canvas-assistant__skill-mark {
+  position: relative;
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  margin-top: 2px;
+  color: var(--oxlyc-ink-60);
+  background: var(--oxlyc-ink-05);
+  border-radius: 7px;
+}
+
+.canvas-assistant__skill-mark[data-script] {
+  color: var(--oxlyc-accent);
+  background: var(--oxlyc-accent-soft);
+}
+
+.canvas-assistant__skill-option[data-selected] .canvas-assistant__skill-mark {
+  color: var(--oxlyc-bg);
+  background: var(--oxlyc-accent);
+}
+
+.canvas-assistant__skill-mark input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.canvas-assistant__skill-copy { display: block; flex: 1; min-width: 0; }
+.canvas-assistant__skill-title-row { display: flex; align-items: baseline; gap: 6px; }
+.canvas-assistant__skill-number {
+  flex: none;
+  font: 500 11px/16px var(--oxlyc-font-mono);
+  color: var(--oxlyc-ink-60);
+}
+.canvas-assistant__skill-title {
+  min-width: 0;
+  text-wrap: pretty;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 19px;
+}
+
+.canvas-assistant__skill-description {
+  display: block;
+  margin-top: 2px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--workbench-muted);
+  font-size: 12px;
+  line-height: 17px;
+}
+
+.canvas-assistant__skill-script {
+  padding-right: 6px;
+  margin-right: 6px;
+  border-right: 1px solid var(--workbench-border);
+  color: var(--oxlyc-accent);
+  font-size: 11px;
+}
+
+.canvas-assistant__skill-actions {
+  position: absolute;
+  inset: auto 4px 3px auto;
+  display: flex;
+  gap: 2px;
+}
+.canvas-assistant__skill-option:has(.canvas-assistant__skill-actions) .canvas-assistant__skill-description {
+  padding-inline-end: 56px;
+}
+@media (hover: hover) and (pointer: fine) and (not (any-pointer: coarse)) {
+  .canvas-assistant__skill-option:not(:hover,:focus-within) .canvas-assistant__skill-actions { opacity: 0; }
+  .canvas-assistant__skill-option:not(:hover,:focus-within) .canvas-assistant__skill-description { padding-inline-end: 0; }
+}
+.canvas-assistant__skill-actions button:is(:hover,:focus-visible) {
+  color: var(--oxlyc-accent);
+  background: var(--oxlyc-accent-soft);
+}
+.canvas-assistant__skill-actions .canvas-assistant__skill-delete:is(:hover,:focus-visible) {
+  color: var(--oxlyc-danger);
+  background: color-mix(in srgb, var(--oxlyc-danger) 10%, transparent);
+}
+
+.canvas-assistant__skill-empty {
+  display: grid;
+  align-content: center;
+  min-height: 100%;
+  gap: 5px;
+  justify-items: center;
+  padding: 22px 12px;
+  text-align: center;
+  color: var(--workbench-muted);
+}
+
+.canvas-assistant__skill-empty strong { color: var(--workbench-ink); font-size: 13px; }
+.canvas-assistant__skill-empty button { border: 0; padding: 4px 7px; background: transparent; color: var(--oxlyc-accent); font: inherit; cursor: pointer; }
+.canvas-assistant__skill-hint {
+  flex: none;
+  padding: 7px 13px;
+  border-top: 1px solid var(--workbench-border);
+  background: var(--oxlyc-ink-05);
+  color: var(--workbench-muted);
+  font-size: 11px;
+}
+
+.canvas-assistant__skill-editor {
+  display: grid;
+  gap: 10px;
+  padding: 14px;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.canvas-assistant__skill-editor h3 {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+.canvas-assistant__skill-editor h3 svg { color: var(--oxlyc-accent); }
+.canvas-assistant__skill-editor label { display: grid; gap: 6px; min-width: 0; }
+.canvas-assistant__skill-editor input {
+  width: 100%;
+  min-width: 0;
+  border: 1px solid var(--workbench-border);
+  border-radius: 7px;
+  background: var(--oxlyc-studio-bg);
+  padding: 7px 9px;
+  color: var(--workbench-ink);
+  font-size: 13px;
+}
+.canvas-assistant__skill-editor input:focus {
+  outline: 2px solid var(--oxlyc-focus-soft);
+  border-color: var(--oxlyc-accent);
+}
+.canvas-assistant__skill-editor p {
+  margin: 0;
+  color: var(--workbench-muted);
+  overflow-wrap: anywhere;
+}
+.canvas-assistant__skill-editor [role=alert] { color: var(--oxlyc-danger); }
+.canvas-assistant__skill-editor > div {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 5px;
+  padding-top: 2px;
+}
+.canvas-assistant__skill-editor button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-height: 30px;
+  padding: 4px 10px;
+  border-radius: var(--oxlyc-radius-sm);
+  border: 1px solid var(--workbench-border);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.canvas-assistant__skill-editor button:has(svg) { padding-inline: 3px; margin-right: auto; border-color: transparent; color: var(--workbench-muted); }
+.canvas-assistant__skill-editor button:enabled:hover { background: var(--workbench-hover); }
+.canvas-assistant__skill-editor button:last-child {
+  background: var(--oxlyc-accent);
+  border-color: transparent;
+  color: var(--oxlyc-bg);
+  font-weight: 600;
+}
+.canvas-assistant__skill-editor button:last-child:enabled:hover {
+  background: color-mix(in srgb, var(--oxlyc-accent) 88%, var(--oxlyc-ink));
+}
+
+@container assistant-panel (max-height: 370px) {
+  .canvas-assistant__skill-hint { display: none; }
+  .canvas-assistant__skill-search { padding-block: 4px; }
+  .canvas-assistant__skill-results h3 { position: static; padding-block: 4px; }
+}

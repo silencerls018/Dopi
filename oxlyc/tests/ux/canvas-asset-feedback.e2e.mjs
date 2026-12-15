@@ -1,6 +1,12 @@
 import assert from 'node:assert/strict'
 import { withProductionFixture } from './productionFixture.mjs'
 
+function assetReference(request) {
+  if (request.assetReference !== undefined) return request.assetReference
+  const data = request.canvasTurnContext.split('\n\n').find(block => block.startsWith('{'))
+  return JSON.parse(data).assetReference
+}
+
 await withProductionFixture('tests/ux/canvas-native-assistant.fixture.tsx', 'canvas-asset-feedback', async (page, { base }) => {
   const prompt = '十八世纪法国，修道院门厅。少女穿亚麻礼服。古装悬疑电影，克制的烛光。'
   const original = '该版实际用词：旧石墙，浅金色长裙，柔和侧光。'
@@ -28,8 +34,8 @@ await withProductionFixture('tests/ux/canvas-native-assistant.fixture.tsx', 'can
     })
     const first = await page.evaluate(key => nativeCanvasAudit[key][0], requests)
     assert.equal(first.assetFeedback, 'directions')
-    assert.ok((first.message || first.prompt).includes(prompt))
-    assert.ok((first.message || first.prompt).includes(original))
+    assert.ok(assetReference(first).includes(prompt))
+    assert.ok(assetReference(first).includes(original))
     await page.getByRole('note', { name: '已读取原提示词' }).waitFor()
     if (agent === 'workbuddy') {
       assert.equal(first.agent, 'workbuddy')
@@ -51,8 +57,109 @@ await withProductionFixture('tests/ux/canvas-native-assistant.fixture.tsx', 'can
     await page.waitForFunction(key => nativeCanvasAudit[key].length === 2, requests)
     const second = await page.evaluate(key => nativeCanvasAudit[key][1], requests)
     assert.equal(second.assetFeedback, 'prompt')
-    assert.ok((second.message || second.prompt).includes(prompt))
+    assert.ok(assetReference(second).includes(prompt))
+
+    const finishTurn = text => page.evaluate(([agent, text]) => {
+      if (agent === 'workbuddy') nativeCanvasFixture.emit({ type: 'result', result: { text } })
+      else nativeCanvasFixture.finishHermes(text)
+    }, [agent, text])
+    await finishTurn('已给出该版提示词。')
+    await page.getByRole('button', { name: '停止回复', exact: true }).waitFor({ state: 'hidden' })
+    await send('妮刻娅的造型太假了，先给几个修改方向。')
+    await page.waitForFunction(key => nativeCanvasAudit[key].length === 3, requests)
+    const consultation = await page.evaluate(key => nativeCanvasAudit[key][2], requests)
+    assert.equal(consultation.assetFeedback, 'directions')
+    if (agent === 'workbuddy') await page.evaluate(() => nativeCanvasFixture.emit({ type: 'steer-availability', available: true }))
+    const fallback = page.getByRole('region', { name: '「妮刻娅-3」更接近哪种感觉？' })
+    const originalQuestions = await fallback.count()
+    const clarification = '我问你的是原图是哪个，你能显示出来给我看么？'
+    await send(clarification)
+    await page.getByRole('button', { name: '立刻发送', exact: true }).click()
+    await page.locator('.canvas-assistant__messages').getByText(clarification, { exact: true }).waitFor()
+    assert.deepEqual(await page.evaluate(() => nativeCanvasAudit.steers.map(s => s.text)), [clarification])
+    assert.equal(await page.evaluate(key => nativeCanvasAudit[key].length, requests), 3)
+    await finishTurn('原图是妮刻娅-3。')
+    await page.getByText('原图是妮刻娅-3。', { exact: true }).waitFor()
+    assert.equal(await fallback.count(), originalQuestions, 'the old directions question must not replace the answer to the clarification')
+
+    // The scene is only in the library. The selected video is not the user's rewrite target.
+    await page.evaluate(() => {
+      const asset = { id: 'scene-restroom', category: 'scene', name: '洗手间', canonicalName: '洗手间', sourceName: '洗手间',
+        prompt: '灰色墙砖，白色顶灯照亮水池。', sourcePrompt: '灰色墙砖，白色顶灯照亮水池。', subject: '', subjectId: '',
+        variant: '', scope: '', isLead: false, archived: false, usages: [], dependencies: [], states: [] }
+      const corridor = { ...asset, id: 'scene-hall', name: '走廊', sourceName: '走廊', canonicalName: '走廊', prompt: '白墙与扶手' }
+      const doc = { version: 1, library: { version: 1, title: '隔离测试', assets: [asset, corridor], scenes: [] }, generation: {}, layout: {} }
+      nativeCanvasAudit.libraryReads = []
+      nativeCanvasAudit.libraryWrites = []
+      window.oxlycDesktop.dramaAssets = {
+        read: async project => { nativeCanvasAudit.libraryReads.push(project); return { revision: 3, document: structuredClone(doc) } },
+        write: async (...args) => { nativeCanvasAudit.libraryWrites.push(args); throw new Error('Unexpected library change') },
+      }
+      nativeCanvasFixture.seedCanvas([{ id: 'video-01', kind: 'video', title: '第一镜', prompt: '无关视频词', position: { x: 1, y: 1 } }], [])
+      nativeCanvasFixture.selectNode('video-01')
+    })
+    const prompts = ['洗手间的灯光太亮了', '提示词重新写', '不生成', '贴给我']
+    for (const [index, text] of prompts.entries()) {
+      await send(text)
+      await page.waitForFunction(([key, count]) => nativeCanvasAudit[key].length === count, [requests, 4 + index])
+      const request = await page.evaluate(key => nativeCanvasAudit[key].at(-1), requests)
+      assert.equal(request.assetFeedback, 'cardDraft', agent + ' · ' + text)
+      assert.equal(request.assetFeedbackCardId, 'scene-restroom')
+      assert.match(assetReference(request), /洗手间/u, agent + ' lost the library asset during ' + text)
+      assert.ok(assetReference(request).includes('灰色墙砖，白色顶灯照亮水池。'))
+      assert.doesNotMatch(assetReference(request), /无关视频词/u)
+      assert.equal(request.canvasId, 'canvas-one')
+      assert.equal(request.projectId, 'native-fixture')
+      await finishTurn('回复 ' + (index + 1))
+      await page.getByRole('button', { name: '停止回复', exact: true }).waitFor({ state: 'hidden' })
+    }
+    await page.evaluate(agent => {
+      const target = agent === 'workbuddy' ? window.oxlycDesktop.nativeCanvas : window.oxlycDesktop.agents
+      const method = agent === 'workbuddy' ? 'cancel' : 'cancelChatV2'
+      const cancel = target[method]
+      target[method] = async (id, waitForRelease) => {
+        const result = await cancel.call(target, id)
+        if (waitForRelease) await new Promise(resolve => { nativeCanvasFixture.releaseStoppedTurn = resolve })
+        return result
+      }
+    }, agent)
+    await send('请把洗手间的提示词写回资产卡')
+    await page.waitForFunction(key => nativeCanvasAudit[key].length === 8, requests)
+    assert.equal(await page.evaluate(key => nativeCanvasAudit[key][7].assetFeedback, requests), 'cardWrite')
+    for (const [index, [text, cardId]] of [
+      ['不保存，把洗手间的提示词贴给我', 'scene-restroom'],
+      ['把走廊的资产提示词贴给我', 'scene-hall'],
+    ].entries()) {
+      if (agent === 'workbuddy') await page.evaluate(() => nativeCanvasFixture.emit({ type: 'steer-availability', available: true }))
+      await send(text)
+      const next = page.getByRole('button', { name: '停止旧轮并发送', exact: true })
+      await next.click()
+      await page.waitForFunction(() => typeof nativeCanvasFixture.releaseStoppedTurn === 'function')
+      assert.equal(await page.evaluate(key => nativeCanvasAudit[key].length, requests), 8 + index)
+      assert.equal(await next.isDisabled(), true)
+      await page.evaluate(() => {
+        nativeCanvasFixture.releaseStoppedTurn()
+        delete nativeCanvasFixture.releaseStoppedTurn
+      })
+      await page.waitForFunction(([key, count]) => nativeCanvasAudit[key].length === count, [requests, 9 + index])
+      const request = await page.evaluate(key => nativeCanvasAudit[key].at(-1), requests)
+      assert.equal(request.assetFeedback, 'cardDraft')
+      assert.equal(request.assetFeedbackCardId, cardId)
+      assert.deepEqual(await page.evaluate(() => nativeCanvasAudit.steers.map(row => row.text)), [clarification])
+    }
+    if (agent === 'workbuddy') await page.evaluate(() => nativeCanvasFixture.emit({ type: 'steer-availability', available: true }))
+    await send('把走廊的提示词贴给我，保留白墙。')
+    await page.getByRole('button', { name: '立刻发送', exact: true }).click()
+    await page.waitForFunction(() => nativeCanvasAudit.steers.at(-1)?.text === '把走廊的提示词贴给我，保留白墙。')
+    assert.equal(await page.evaluate(key => nativeCanvasAudit[key].length, requests), 10)
+    await finishTurn('已把新版走廊提示词贴在聊天中。')
+    const audit = await page.evaluate(() => ({ reads: nativeCanvasAudit.libraryReads, writes: nativeCanvasAudit.libraryWrites,
+      approvals: nativeCanvasAudit.approvals, videoPrompt: nativeCanvasFixture.canvasState().nodes.find(n => n.id === 'video-01').prompt }))
+    assert.ok(audit.reads.length > 0 && audit.reads.every(id => id === 'native-fixture'))
+    assert.deepEqual(audit.writes, [])
+    assert.deepEqual(audit.approvals, [])
+    assert.equal(audit.videoPrompt, '无关视频词')
     await page.evaluate(() => sessionStorage.clear())
   }
-  console.log('Verified WorkBuddy and Hermes read the original and version prompts, choice and free-text answers stay in prompt-only mode.')
+  console.log('Verified WorkBuddy and Hermes preserve the asset and read-only scope over four turns, wait for release when changing write permissions or target, and steer same-target clarifications.')
 })

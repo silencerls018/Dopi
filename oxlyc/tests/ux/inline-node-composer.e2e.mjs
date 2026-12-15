@@ -158,10 +158,16 @@ await withProductionFixture('tests/ux/inline-node-composer.fixture.tsx', 'inline
   for (const name of ['抽首帧', '抽尾帧', '按镜头拆', '下载']) assert.ok(await videoToolbar.getByRole('button', { name, exact: true }).isVisible(), name)
   assert.equal(await videoToolbar.getByRole('button', { name: /全屏/ }).count(), 0)
   // Small and portrait nodes keep a single parameter row with usable triggers.
-  await page.evaluate(() => window.inlineTest.canvas.getState().updateNode('node-0', { size: { width: 260, height: 400 } }))
+  await page.evaluate(() => window.inlineTest.performance(false))
+  const resize = (id, width, height) => page.evaluate(({ id, width, height }) => {
+    const store = window.inlineTest.canvas.getState()
+    const node = store.nodes.find(item => item.id === id)
+    store.updateNode(id, { size: { width, height }, meta: { ...node.meta, userResized: true, previewHeight: height } })
+  }, { id, width, height })
+  await resize('node-0', 260, 400)
   await page.waitForTimeout(150)
   const row = await node.locator('.node-inline-composer__parameters').evaluate(element => ({ width: element.clientWidth, scroll: element.scrollWidth }))
-  assert.ok(row.scroll <= row.width + 1, JSON.stringify(row))
+  assert.ok(row.width > 0 && row.scroll <= row.width + 1, JSON.stringify(row))
   await page.screenshot({ path: path.join(output, 'compact-video.png') })
   // Real seven-mode LibTV profile, mixed references and a long portrait prompt.
   await page.evaluate(() => { window.inlineTest.load(); window.inlineTest.portrait() })
@@ -182,7 +188,7 @@ await withProductionFixture('tests/ux/inline-node-composer.fixture.tsx', 'inline
   const portrait = await node.locator('[data-inline-composer]').evaluate(element => ({ width: element.offsetWidth, height: element.offsetHeight, scroll: element.scrollWidth }))
   assert.ok(portrait.height <= 260, JSON.stringify(portrait))
   assert.ok(portrait.scroll <= portrait.width + 47, JSON.stringify(portrait)) // External pendants deliberately extend 46px beyond the text panel.
-  assert.equal(portrait.width, 320)
+  assert.equal(portrait.width, Math.round(520 * 9 / 16))
   const actionControls = await node.locator('.node-inline-composer__card').evaluate(element => {
     return ['[data-add-asset]', '.node-inline-composer__tools', '[data-inline-generate]'].map(selector => {
       const box = element.querySelector(selector).getBoundingClientRect()
@@ -355,7 +361,7 @@ await withProductionFixture('tests/ux/inline-node-composer.fixture.tsx', 'inline
     await page.evaluate(zoom => window.inlineTest.zoom(zoom), zoom)
     await page.waitForTimeout(140)
     const width = await node.locator('[data-inline-composer]').evaluate(element => element.getBoundingClientRect().width)
-    assert.ok(Math.abs(width - 600 * zoom) < 1, `Pinned width ${width} at ${zoom}`)
+    assert.ok(Math.abs(width - 520 * zoom) < 1, `Pinned width ${width} at ${zoom}`)
   }
   // Images expose both supported modes. Add switches to reference mode and can commit multiple assets.
   await page.evaluate(() => window.inlineTest.imageReferences())
@@ -412,7 +418,7 @@ await withProductionFixture('tests/ux/inline-node-composer.fixture.tsx', 'inline
   await imageNode.locator('.node-inline-composer__prompt-preview').click()
   await imageNode.locator('.ProseMirror').waitFor()
   await page.screenshot({ path: path.join(output, 'image-reference-mode.png') })
-  await page.evaluate(() => window.inlineTest.canvas.getState().updateNode('node-1', { size: { width: 320, height: 568 } }))
+  await resize('node-1', 320, 568)
   const modeFit = await imageMode.evaluate(element => ({ width: element.clientWidth, scroll: element.scrollWidth }))
   assert.ok(modeFit.scroll <= modeFit.width + 1, JSON.stringify(modeFit))
   const imageBar = await imageNode.locator('.node-inline-composer__parameters').evaluate(element => ({ width: element.clientWidth, scroll: element.scrollWidth }))

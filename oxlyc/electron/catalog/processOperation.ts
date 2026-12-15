@@ -28,7 +28,7 @@ import { startSixhomeBrowserOperation } from './sixhomeBrowser';
 import { startSixhomeImageOperation, querySixhomeImageOperation } from './sixhomeImageJobs';
 import { readSixhomeConnectionMode } from './sixhomeSession';
 import { startNativeMediaOperation, queryNativeMediaOperation } from '../ai/nativeMedia/jobs';
-import type { NativeMediaKind, NativeMediaProvider } from '../ai/nativeMedia/contract';
+import { isNativeMediaVendor, type NativeMediaKind, type NativeMediaProvider } from '../ai/nativeMedia/contract';
 
 /** runtime 注入的写资产原语（写本地字节进项目素材，返回含 data.url 的记录）。 */
 export type WriteAsset = (projectId: string, bytes: Buffer, fileName: string, contentType: string, meta: JsonRecord) => unknown;
@@ -80,10 +80,14 @@ export async function executeProcessOperation(input: ProcessOperationInput): Pro
     return input.process.args[0] === 'query' ? queryMediaCliOperation(provider, input) : startMediaCliOperation(provider, input);
   }
   if (input.process.parser === 'oiioii-cli') return input.process.args[0] === 'query' ? queryOiioiiOperation(input) : startOiioiiOperation(input);
+  if (input.process.parser === 'tapnow-mcp') {
+    const { executeTapnowOperation } = await import('./tapnowJobs');
+    return executeTapnowOperation(input);
+  }
   if (input.process.parser === 'native-media') {
-    const [, provider, kind] = input.process.args;
-    if (!['qoder', 'workbuddy', 'antigravity'].includes(provider) || !['image', 'video'].includes(kind)) throw new Error('原生媒体映射无效');
-    return input.process.args[0] === 'query_result'
+    const [action, provider, kind] = input.process.args;
+    if (!isNativeMediaVendor(`${provider}-native-${kind}`) || !['create', 'query_result'].includes(action)) throw new Error('原生媒体映射无效');
+    return action === 'query_result'
       ? queryNativeMediaOperation(input, provider as NativeMediaProvider, kind as NativeMediaKind)
       : startNativeMediaOperation(input, provider as NativeMediaProvider, kind as NativeMediaKind);
   }

@@ -27,10 +27,10 @@ function privateId(row: PrivateConnection) {
   return JSON.stringify([row.source, row.owner, row.model, createHash('sha256').update(JSON.stringify([row.endpoint, row.protocol])).digest('hex')])
 }
 
-function privateConnections(projectId: string, root: string): PrivateConnection[] {
+async function privateConnections(projectId: string, root: string): Promise<PrivateConnection[]> {
   const result: PrivateConnection[] = []
   for (const role of readProjectRoleProfiles(projectId)) {
-    const settings = readRoleApiSettings(projectId, role.id)
+    const settings = await readRoleApiSettings(projectId, role.id)
     if (settings.apiMode !== 'custom') continue
     const { customApiBaseUrl: endpoint, customApiModel: model, customApiKey: apiKey, customApiType: protocol } = settings
     if (!apiKey.trim() || protocol === 'codex-login') continue
@@ -68,7 +68,7 @@ function connectionReason(row: PrivateConnection) {
   return row.credentials ? undefined : '待填写密钥'
 }
 
-export function listDramaExecutionApis(projectId: string, root: string): DramaExecutionApiChoice[] {
+export async function listDramaExecutionApis(projectId: string, root: string): Promise<DramaExecutionApiChoice[]> {
   const catalog = readCatalog()
   const reasons = { 'missing-key': '待填写密钥', 'missing-url': '待填写 API 地址', disabled: '连接或模型已停用',
     'invalid-protocol': '模型与连接协议不匹配', 'compatibility-disabled': '账号文本兼容模式已关闭' }
@@ -83,7 +83,7 @@ export function listDramaExecutionApis(projectId: string, root: string): DramaEx
     choices.push({ source: 'catalog', id: catalogDramaApiId(vendor.key, ''), label: vendor.name,
       vendorKey: vendor.key, available: false, reason: vendor.enabled ? '待选择文本模型' : '连接已停用' })
   }
-  for (const row of privateConnections(projectId, root)) {
+  for (const row of await privateConnections(projectId, root)) {
     const reason = connectionReason(row)
     choices.push({ id: privateId(row), source: row.source, label: row.name + (row.model ? ' · ' + row.model : ''),
       available: !reason, reason })
@@ -91,11 +91,21 @@ export function listDramaExecutionApis(projectId: string, root: string): DramaEx
   return choices
 }
 
+// SDK errors may carry private request bodies. Keep only the HTTP status in diagnostics.
+function privateApiError(error: unknown): Error {
+  const status = (error as { statusCode?: unknown })?.statusCode
+  const cause = typeof status === 'number' ? { statusCode: status } : undefined
+  if (status === 401 || status === 403) return new Error('拆解 API 拒绝认证，请检查此连接的密钥和模型权限。', { cause })
+  if (status === 429) return new Error('拆解 API 达到速率或额度限制，请稍后续做或更换连接。', { cause })
+  return new Error('拆解 API 未返回可用文本，请检查该连接及其模型后续做。', { cause })
+}
+
 export async function runPrivateDramaApi(projectId: string, root: string, id: string, prompt: string,
   attachments: CanvasAssistantAttachment[] | undefined, signal: AbortSignal): Promise<string> {
   if (typeof prompt !== 'string' || !prompt.trim() || prompt.length > 1_000_000) throw new Error('拆解请求内容无效')
   signal.throwIfAborted()
-  const row = privateConnections(projectId, root).find(item => privateId(item) === id)
+  const row = (await privateConnections(projectId, root)).find(item => privateId(item) === id)
+  signal.throwIfAborted()
   if (!row) throw new Error('选定的 API 连接或模型已变更，请重新选择。')
   const reason = connectionReason(row)
   if (reason || !row.credentials) throw new Error(reason || 'API 凭证不可用')
@@ -115,9 +125,6 @@ export async function runPrivateDramaApi(projectId: string, root: string, id: st
     return result.text
   } catch (error) {
     signal.throwIfAborted()
-    const status = (error as { statusCode?: unknown })?.statusCode
-    if (status === 401 || status === 403) throw new Error('拆解 API 拒绝认证，请检查此连接的密钥和模型权限。')
-    if (status === 429) throw new Error('拆解 API 达到速率或额度限制，请稍后续做或更换连接。')
-    throw new Error('拆解 API 未返回可用文本，请检查该连接及其模型后续做。')
+    throw privateApiError(error)
   }
 }

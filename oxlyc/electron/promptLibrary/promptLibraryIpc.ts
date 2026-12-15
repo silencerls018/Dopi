@@ -4,9 +4,8 @@ import { savePromptCover } from './promptCoverStorage';
 import type { UserPromptInput } from "./userPromptStore";
 import { addUserPrompt, deleteUserPrompt, listUserPrompts, updateUserPrompt } from "./userPromptStore";
 import { syncRemotePrompts } from './remotePromptSync';
-import { currentPromptSyncTarget, savePromptSyncRemote, validatePromptSyncRemote } from './promptSyncTarget';
-import { hasPromptGit, installPromptGit } from './promptSyncGitSetup';
-import { loginPromptSync, logoutPromptSync, promptSyncAccountStatus } from './promptSyncAccount';
+import { currentPromptSyncTarget, savePromptSyncRemote } from './promptSyncTarget';
+import { updatePromptSyncSetup } from './promptSyncSetup';
 import type { PromptSyncSetupAction, PromptSyncSetupResult } from '../shared/promptSyncSetup';
 
 export function registerPromptLibraryIpc(): void {
@@ -17,25 +16,14 @@ export function registerPromptLibraryIpc(): void {
     } catch (error) { return { ok: false, error: error instanceof Error ? error.message : 'CNB 扫码登录失败。' }; }
   });
   ipcMain.handle('oxlyc:prompt-library:sync-setup', async (_event, action: PromptSyncSetupAction): Promise<PromptSyncSetupResult> => {
-    try {
-      const remote = validatePromptSyncRemote(action.remote);
-      let downloadOpened = false;
-      switch (action.kind) {
-        case 'install': downloadOpened = !await installPromptGit(); break;
-        case 'login': await loginPromptSync(remote, action.username, action.token); break;
-        case 'logout': logoutPromptSync(remote); break;
-        case 'status': break;
-        default: throw new Error('未知的仓库设置操作。');
-      }
-      return { ok: true, status: { gitInstalled: await hasPromptGit(), ...promptSyncAccountStatus(remote), downloadOpened } };
-    } catch (error) { return { ok: false, error: error instanceof Error ? error.message : '仓库设置失败。' }; }
+    try { return { ok: true, status: await updatePromptSyncSetup(action) }; }
+    catch (error) { return { ok: false, error: error instanceof Error ? error.message : '仓库设置失败。' }; }
   });
   ipcMain.handle('oxlyc:prompt-library:sync', async (event, remote?: string) => {
     try {
-      if (remote !== undefined) savePromptSyncRemote(remote);
       return { ok: true, ...await syncRemotePrompts(progress => {
         if (!event.sender.isDestroyed()) event.sender.send('oxlyc:prompt-library:sync-progress', progress);
-      }) };
+      }, remote) };
     }
     catch (error) { return { ok: false, error: error instanceof Error ? error.message : String(error) }; }
   });
@@ -43,8 +31,8 @@ export function registerPromptLibraryIpc(): void {
     try { return { ok: true, target: currentPromptSyncTarget() }; }
     catch (error) { return { ok: false, error: error instanceof Error ? error.message : String(error) }; }
   });
-  ipcMain.handle('oxlyc:prompt-library:sync-target-set', (_event, remote: string) => {
-    try { return { ok: true, target: savePromptSyncRemote(remote) }; }
+  ipcMain.handle('oxlyc:prompt-library:sync-target-set', (_event, remote: string, expectedRemote?: string) => {
+    try { return { ok: true, target: savePromptSyncRemote(remote, expectedRemote) }; }
     catch (error) { return { ok: false, error: error instanceof Error ? error.message : String(error) }; }
   });
   ipcMain.handle('oxlyc:prompt-library:upload-cover', (_event, input) => savePromptCover(input));

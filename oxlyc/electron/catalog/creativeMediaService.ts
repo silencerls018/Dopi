@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { createHash } from 'node:crypto'
 import { writeJsonFileAtomic } from '../jsonFile'
-import { clearModelCatalogVendorApiKey, mutateCatalog, readCatalog } from './catalogStore'
+import { clearModelCatalogVendorApiKey, mutateCatalog, prepareCatalogApiKey, readCatalog } from './catalogStore'
 import { decryptApiKeyRecord } from './secrets'
 import type { HttpOperation } from './types'
 import { cliRecord as rec } from './mediaCliContract'
@@ -74,7 +74,8 @@ export const loginFlova = () => mutation('flova', async () => {
 })
 export const saveCreativeKey = (p: CreativeProvider, raw: string) => mutation(p, async () => {
   if (p === 'flova' || typeof raw !== 'string' || !raw.trim() || raw.length > 8192 || /[\r\n]/.test(raw)) throw new Error('API Key 格式无效。')
-  mutateCatalog(tx => { tx.upsertVendor(vendor(p)); tx.upsertApiKey(p, { apiKey: raw.trim(), enabled: true }) })
+  const prepared = await prepareCatalogApiKey(p, { apiKey: raw.trim(), enabled: true })
+  mutateCatalog(tx => { tx.upsertVendor(vendor(p)); tx.upsertApiKey(prepared) })
 })
 export const disconnectCreative = (p: CreativeProvider) => mutation(p, async () => {
   if (p === 'flova') projectSnapshot = undefined
@@ -103,6 +104,7 @@ export const syncCreativeModels = (p: CreativeProvider) => mutation(p, async () 
       if (model) models.push(model); else skipped++
     }
   }
+  const prepared = p === 'flova' ? await prepareCatalogApiKey(p, { apiKey: `flova-session:${scope}`, enabled: true }) : null
   await requireCreativeIdentity(p, scope)
   const existing = readCatalog().models.filter(m => m.vendorKey === p), seen = new Set<string>()
   mutateCatalog(tx => {
@@ -115,7 +117,7 @@ export const syncCreativeModels = (p: CreativeProvider) => mutation(p, async () 
         meta: { ...meta, creativeModel: model, creativeScope: scope, creativeAvailable: true, creativeUserEnabled: enabled, creativeVersion: p === 'flova' ? FLOVA_VERSION : '1', capabilityOnly: p !== 'flova' } })
     }
     for (const previous of existing) if (!seen.has(previous.modelKey)) tx.upsertModel({ ...previous, enabled: false, meta: { ...rec(previous.meta), creativeAvailable: false, creativeUserEnabled: rec(previous.meta).creativeAvailable === false ? rec(previous.meta).creativeUserEnabled : previous.enabled } })
-    if (p === 'flova') tx.upsertApiKey(p, { apiKey: `flova-session:${scope}`, enabled: true })
+    if (prepared) tx.upsertApiKey(prepared)
   })
   return { updated: seen.size, skipped }
 }, 'sync')

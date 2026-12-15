@@ -5,9 +5,21 @@ import { getOfficialCodeBuddyModelInventorySnapshot, type OfficialCodeBuddyModel
 import { nativeReasoning } from './reasoning'
 import { canvasContextWindow } from '../../shared/canvasContextWindow'
 
-function codexModels(models: NonNullable<Awaited<ReturnType<typeof getCodexAgentStatus>>['modelOptions']>): NativeCanvasModels['models'] {
-  return models.map(model => ({ id: model.id, name: model.name, isDefault: model.isDefault,
-    ...nativeReasoning(model.supportedReasoningEfforts?.map(level => level.reasoningEffort), model.defaultReasoningEffort) }))
+// Keep the executable on the host. A second window may discover a new version
+// while this turn is being prepared. Never accept a binary path from the renderer.
+const catalogClients = new WeakMap<NativeCanvasModels, string>()
+export const codexClientForCatalog = (catalog: NativeCanvasModels) => catalogClients.get(catalog)
+
+function codexCatalog(status: Awaited<ReturnType<typeof getCodexAgentStatus>>, error?: string): NativeCanvasModels {
+  const catalog: NativeCanvasModels = {
+    installed: status.installed, loggedIn: status.loggedIn, message: error || status.message,
+    models: !error && status.loggedIn ? (status.modelOptions || []).map(model => ({
+      id: model.id, name: model.name, isDefault: model.isDefault,
+      ...nativeReasoning(model.supportedReasoningEfforts?.map(level => level.reasoningEffort), model.defaultReasoningEffort),
+    })) : [],
+  }
+  if (catalog.models.length && status.resolvedPath) catalogClients.set(catalog, status.resolvedPath)
+  return catalog
 }
 
 /** Inventories come from each local client's actual account capabilities, never a guessed model catalog. */
@@ -26,6 +38,7 @@ export function createNativeCanvasModelInventory(): (force: boolean, agent?: Nat
         trae: () => import('./traeModelInventory').then(module => module.createTraeCanvasModelInventory()),
         minimax: () => import('./minimaxModelInventory').then(module => module.createMiniMaxCanvasModelInventory()),
         traedesktop: () => import('./traeDesktopModelInventory').then(module => module.createTraeDesktopCanvasModelInventory()),
+        zcode: () => import('./zcodeModelInventory').then(module => module.createZCodeCanvasModelInventory()),
       }
       const pending = extended[agent] ||= loaders[agent]()
       try { return await (await pending)(force) }
@@ -52,20 +65,17 @@ export function createNativeCanvasModelInventory(): (force: boolean, agent?: Nat
             ...nativeReasoning(native?.reasoning?.supportedEfforts, native?.reasoning?.defaultEffort || native?.reasoning?.effort) }
         }) : [] }
     }
-    if (!force) {
-      // The service invalidates snapshots when the executable or network route changes.
-      const snapshot = Date.now() < codexValidUntil
-      const status = await getCodexAgentStatus({}, false, snapshot)
-      if (!snapshot && status.loggedIn) codexValidUntil = Date.now() + 5 * 60_000
+    // Status can carry the last catalog indefinitely. Only a model-list read
+    // may renew its deadline, even when the cached account is still valid.
+    if (!force && Date.now() < codexValidUntil) {
+      const status = await getCodexAgentStatus({}, false, true)
+      if (!status.installed || !status.loggedIn) codexValidUntil = 0
       if (!status.installed || !status.loggedIn || status.modelOptions?.length) {
-        return { installed: status.installed, loggedIn: status.loggedIn, message: status.message,
-          models: status.loggedIn ? codexModels(status.modelOptions || []) : [] }
+        return codexCatalog(status)
       }
     }
     const result = await refreshCodexAgentModels(force)
-    codexValidUntil = result.ok ? Date.now() + 5 * 60_000 : 0
-    return { installed: result.status.installed, loggedIn: result.status.loggedIn,
-      message: result.ok ? result.status.message : result.error || '请先在账号设置中登录 Codex',
-      models: result.ok ? codexModels(result.status.modelOptions || []) : [] }
+    codexValidUntil = result.ok && !result.status.message ? Date.now() + 5 * 60_000 : 0
+    return codexCatalog(result.status, result.ok ? undefined : result.error || '请先在账号设置中登录 Codex')
   }
 }

@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { spawn } from "node:child_process";
 
-import { resolveFfmpegPath } from "./ffmpegPath";
+import { bundledMediaBinaryPath, commandExists, executablePathForRuntime, resolveFfmpegPath } from "./ffmpegPath";
 import { ensureExecutable } from "./ensureExecutable";
 import type { SplitAudioTrack } from '../video/videoAudioSplitContract';
 
@@ -230,19 +230,6 @@ export function parseFfprobeJson(json: string): MediaProbeMetadata {
   return metadata;
 }
 
-function executablePathForRuntime(candidate: string): string {
-  if (!candidate.includes("app.asar")) return candidate;
-  return candidate.replace(/app\.asar(?!\.unpacked)/g, "app.asar.unpacked");
-}
-
-function commandExists(command: string): boolean {
-  if (!command) return false;
-  const runtimeCommand = executablePathForRuntime(command);
-  if (path.isAbsolute(runtimeCommand)) return fs.existsSync(runtimeCommand);
-  const pathParts = String(process.env.PATH || "").split(path.delimiter).filter(Boolean);
-  return pathParts.some((dir) => fs.existsSync(path.join(dir, runtimeCommand)));
-}
-
 function siblingFfprobePath(ffmpegPath: string): string {
   if (!ffmpegPath || !path.isAbsolute(ffmpegPath)) return "";
   const executableName = process.platform === "win32" ? "ffprobe.exe" : "ffprobe";
@@ -251,13 +238,8 @@ function siblingFfprobePath(ffmpegPath: string): string {
 
 function bundledFfprobePath(): string {
   // 打包随附的 ffprobe（@ffprobe-installer），让"双击即用"用户无需自装 ffprobe 即可探测音轨
-  try {
-    const installer = require("@ffprobe-installer/ffprobe") as { path?: string };
-    const installerPath = typeof installer?.path === "string" ? executablePathForRuntime(installer.path) : "";
-    return installerPath && commandExists(installerPath) ? installerPath : "";
-  } catch {
-    return "";
-  }
+  const installerPath = executablePathForRuntime(bundledMediaBinaryPath("ffprobe"));
+  return commandExists(installerPath) ? installerPath : "";
 }
 
 function resolveFfprobePath(explicitFfprobePath?: string, explicitFfmpegPath?: string): string {

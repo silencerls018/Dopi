@@ -1,0 +1,257 @@
+/* Hallmark · shape: app screen · screen: settings · redesign: full · theme: warm paper, graphite, iris focus · v2.0.0 */
+/* Keep saved paths and connection states readable. Reserve the accent for current controls and focus. */
+.settings-frame__index {
+  background: var(--oxlyc-bg);
+}
+
+.settings-frame__identity {
+  padding-block: 8px 20px;
+}
+
+.settings-frame__symbol {
+  color: var(--oxlyc-media-ink);
+  background: var(--oxlyc-media-surface);
+  box-shadow: inset 0 0 0 1px var(--oxlyc-surface-border);
+}
+
+.settings-frame__index nav,
+.settings-frame__panel {
+  scrollbar-width: thin;
+  scrollbar-color: var(--oxlyc-ink-30) transparent;
+  overscroll-behavior: contain;
+  scroll-padding: 8px;
+}
+
+.settings-frame__index [role='tab'],
+.settings-frame__header button {
+  position: relative;
+  min-height: 36px;
+  background: transparent;
+  color: var(--oxlyc-ink-80);
+  cursor: pointer;
+  transition: background-color var(--oxlyc-transition-fast), color var(--oxlyc-transition-fast);
+}
+
+.settings-frame__index [role='tab'] {
+  border-radius: var(--oxlyc-radius-sm);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.settings-frame__index svg {
+  flex-shrink: 0;
+}
+
+@media (hover: hover) {
+  .settings-frame__index [role='tab']:hover,
+  .settings-frame__header button:hover {
+    background-color: var(--oxlyc-ink-05);
+    color: var(--oxlyc-ink);
+  }
+}
+
+.settings-frame__index [role='tab'][aria-selected='true'] {
+  background-color: color-mix(in srgb, var(--oxlyc-accent-soft) 72%, var(--oxlyc-paper));
+  color: color-mix(in srgb, var(--oxlyc-accent) 70%, var(--oxlyc-ink));
+  font-weight: 600;
+}
+
+.settings-frame__index [aria-selected='true']::before {
+  content: '';
+  position: absolute;
+  inset-inline: 30%;
+  inset-block-end: 0;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--oxlyc-accent);
+}
+
+.settings-frame :where(button, summary, a):focus-visible {
+  outline: 2px solid var(--oxlyc-accent);
+  outline-offset: 2px;
+}
+
+.settings-frame__index [role='tab']:focus-visible {
+  outline-offset: -2px;
+}
+
+.settings-frame__save-note {
+  border-top: 1px solid var(--oxlyc-line);
+  padding-block: 16px 4px;
+}
+
+.settings-frame__header,
+.settings-frame__panel {
+  background: var(--oxlyc-paper);
+}
+
+.settings-frame__header {
+  border-color: var(--oxlyc-line);
+  align-items: center;
+}
+
+.settings-frame__header h1 {
+  min-width: 0;
+  font-size: 22px;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+
+.settings-frame__panel {
+  container-type: inline-size;
+}
+
+.settings-frame__panel:is([data-settings-panel='general'], [data-settings-panel='file'], [data-settings-panel='music']) {
+  background: color-mix(in srgb, var(--oxlyc-bg) 60%, var(--oxlyc-paper));
+}
+
+.settings-frame .settings-group > h2 {
+  font-size: 15px;
+}
+
+.settings-frame__panel[data-settings-panel='music'] fieldset {
+  min-inline-size: 0;
+}
+
+.settings-frame__panel[data-settings-panel='music'] fieldset > section {
+  grid-template-columns: minmax(0, 1fr);
+  overflow-wrap: anywhere;
+}
+
+.settings-frame__panel[data-settings-panel='music'] h3 {
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.settings-frame__panel [aria-labelledby='music-analysis-heading'] > button {
+  justify-self: start;
+  padding: 8px 12px;
+  border-radius: var(--oxlyc-radius-sm);
+  color: var(--oxlyc-ink);
+  background: var(--oxlyc-ink-05);
+  font-size: var(--tc-font-size-body-sm);
+  font-weight: 500;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+@media (hover: hover) {
+  .settings-frame__panel [aria-labelledby='music-analysis-heading'] > button:enabled:hover {
+    background: var(--oxlyc-accent-soft);
+  }
+}
+
+@container (min-width: 600px) {
+  .settings-frame__panel[data-settings-panel='music'] fieldset > [aria-labelledby='music-analysis-heading'] {
+    grid-template-columns: minmax(0, 1fr) auto;
+    row-gap: 6px;
+  }
+  .settings-frame__panel [aria-labelledby='music-analysis-heading'] > button {
+    grid-area: 1 / 2 / 4;
+    align-self: center;
+  }
+}
+
+.settings-frame__panel[data-settings-panel='music'] fieldset > section,
+.settings-file {
+  min-width: 0;
+  padding: 20px;
+  border: 1px solid var(--oxlyc-line);
+  border-radius: var(--oxlyc-radius);
+  background: var(--oxlyc-paper);
+}
+
+.settings-files {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+}
+
+.settings-file__label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--oxlyc-ink);
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.5;
+}
+
+.settings-file__label svg {
+  flex-shrink: 0;
+  color: var(--oxlyc-ink-60);
+}
+
+.settings-file__hint {
+  margin-block: 8px 16px;
+  font-size: var(--tc-font-size-body-sm);
+  color: var(--oxlyc-ink-60);
+  line-height: 1.65;
+  text-wrap: pretty;
+}
+
+.settings-file__row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.settings-file__path {
+  flex: 1 1 200px;
+  min-width: 0;
+  padding: 8px 12px;
+  border-radius: var(--oxlyc-radius-sm);
+  background: var(--oxlyc-ink-05);
+  color: var(--oxlyc-ink-80);
+  font-size: var(--tc-font-size-body-sm);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.settings-file__path > span {
+  margin-inline-end: 12px;
+  color: var(--oxlyc-ink-60);
+}
+
+.settings-file__path[data-disabled='true'] {
+  color: var(--oxlyc-ink-60);
+}
+
+@media (min-width: 640px) {
+  .settings-frame__index [aria-selected='true']::before {
+    inset-inline: 0 auto;
+    inset-block: 25%;
+    width: 3px;
+    height: auto;
+  }
+}
+
+@media (max-width: 639px) {
+  .settings-frame__identity { padding-block: 0 8px; }
+  .settings-frame__index [role='tab'] { white-space: nowrap; }
+  .settings-frame__header { padding: 14px 16px; }
+  .settings-frame__header h1 { font-size: 20px; }
+  .settings-frame__panel { padding: 16px; }
+}
+
+@container (max-width: 540px) {
+  .settings-frame .settings-group,
+  .settings-frame__panel[data-settings-panel='music'] fieldset > section,
+  .settings-file { padding: 14px; }
+  .settings-file__path { flex-basis: 100%; }
+}
+
+@media (max-height: 540px) {
+  .settings-frame__identity,
+  .settings-frame__save-note { display: none; }
+  .settings-frame__header { padding-block: 10px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .settings-frame__index [role='tab'],
+  .settings-frame__header button,
+  .settings-file button { transition: none; }
+}

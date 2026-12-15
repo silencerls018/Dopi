@@ -319,17 +319,8 @@ function deriveLinkedMarkdownOptions(
   const originX = source.position.x + sourceSize.width + 120
   const originY = source.position.y
   const rowCount = 4
-  const columnWidth =
-    Math.max(...allOptions.map((option) => getGenerationNodeFootprintSize(deriveOptions.kind || option.kind).width)) +
-    32
-  const rowHeight =
-    Math.max(...allOptions.map((option) => getGenerationNodeFootprintSize(deriveOptions.kind || option.kind).height)) +
-    32
-  let created = 0
-  let reused = 0
-  const nodeIds: string[] = []
-
-  indexedOptions.forEach(({ option, index }) => {
+  // Keep the original slot for single-item creation, using the same ratio as the new nodes.
+  const slots = allOptions.map((option) => {
     const targetKind = deriveOptions.kind || option.kind
     const prepared = targetKind === 'video' ? deriveOptions.preparedVideos?.get(option.id) : undefined
     const prompt = prepared?.prompt ?? option.text
@@ -337,8 +328,22 @@ function deriveLinkedMarkdownOptions(
       ...(targetKind === 'video' ? { preferredArchetypeModeId: 'omni' } : {}),
       ...(deriveOptions.modelMeta || {}),
       ...prepared?.meta,
-      ...(deriveOptions.aspectRatio ? { aspect_ratio: deriveOptions.aspectRatio } : {}),
+      ...(deriveOptions.aspectRatio && targetKind !== 'audio'
+        ? { aspect_ratio: deriveOptions.aspectRatio, aspect_ratio_user_set: true, pendingAspectRatio: undefined } : {}),
     }
+    const footprint = getGenerationNodeFootprintSize(targetKind, undefined, {
+      categoryId: source.categoryId, meta: configuredMeta, prompt,
+    })
+    return { targetKind, prompt, configuredMeta, footprint }
+  })
+  const columnWidth = Math.max(...slots.map(({ footprint }) => footprint.width)) + 32
+  const rowHeight = Math.max(...slots.map(({ footprint }) => footprint.height)) + 32
+  let created = 0
+  let reused = 0
+  const nodeIds: string[] = []
+
+  indexedOptions.forEach(({ option, index }) => {
+    const { targetKind, prompt, configuredMeta } = slots[index]
     let target = existingByPrompt.get(option.id)
     if (target) {
       reused += 1

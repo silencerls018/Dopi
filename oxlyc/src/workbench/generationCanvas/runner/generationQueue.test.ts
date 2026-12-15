@@ -4,7 +4,7 @@
 //   ③ batchId 不传时行为与接队列前完全一致（退化路径，回滚保险）
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { runGenerationNodesBatch, runGenerationNodesByPlan } from './generationRunController'
-import { QUEUE_BRAKE_THRESHOLD, useGenerationQueueStore } from './generationQueueStore'
+import { QUEUE_BRAKE_THRESHOLD, selectIsNodeQueued, useGenerationQueueStore } from './generationQueueStore'
 import { useGenerationCanvasStore } from '../store/generationCanvasStore'
 import { setCanvasEventSinkForTests } from '../events/canvasEventEmitter'
 import { __resetCanvasUndoJournalForTests } from '../events/canvasUndoJournal'
@@ -40,6 +40,15 @@ describe('生成队列外化', () => {
 
   afterEach(() => {
     setCanvasEventSinkForTests(null)
+  })
+
+  it('只在原画布的同 ID 节点显示排队标记', () => {
+    const origin = { projectId: 'p', canvasId: '01B' }
+    useGenerationQueueStore.getState().enqueueBatch([['shared']], origin)
+    const state = useGenerationQueueStore.getState()
+    expect(selectIsNodeQueued(state, 'shared', origin)).toBe(true)
+    expect(selectIsNodeQueued(state, 'shared', { ...origin, canvasId: '02' })).toBe(false)
+    expect(selectIsNodeQueued(state, 'shared', { ...origin, projectId: 'other' })).toBe(false)
   })
 
   it('整批一次登记：后续波次的节点立刻可见为「排队中」，不再是 idle', async () => {

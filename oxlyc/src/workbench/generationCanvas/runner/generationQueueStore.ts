@@ -25,6 +25,7 @@ export type GenerationQueueEntry = {
   id: string
   batchId: string
   nodeId: string
+  runId?: string
   /** 0-based 波次序号，驱动「第 2 波 · 等上游参考」文案。 */
   waveIndex: number
   state: QueueEntryState
@@ -37,7 +38,7 @@ export type GenerationQueueEntry = {
 
 export type GenerationQueueBatch = {
   id: string
-  owner?: GenerationCanvasScope
+  owner?: GenerationCanvasScope & { sceneName?: string }
   createdAt: number
   total: number
   /** 用户点了「取消排队」：worker 取任务前据此跳出，已提交的不动。 */
@@ -76,7 +77,7 @@ type GenerationQueueState = {
   batches: Record<string, GenerationQueueBatch>
   /** 登记整个计划（含后续波次）→ 这就是「排队可见」的全部秘密。返回 batchId。 */
   enqueueBatch: (waves: readonly (readonly string[])[], owner?: GenerationCanvasScope) => string
-  markRunning: (batchId: string, nodeId: string) => void
+  markRunning: (batchId: string, nodeId: string, runId?: string) => void
   /** countsTowardBrake=false 用于「上游本批失败 → 下游连带失败」：那不是模型挂了，不该触发刹车。 */
   markSettled: (
     batchId: string,
@@ -126,11 +127,11 @@ export const useGenerationQueueStore = create<GenerationQueueState>()((set, get)
     return id
   },
 
-  markRunning: (batchId, nodeId) => {
+  markRunning: (batchId, nodeId, runId) => {
     set((state) => ({
       entries: state.entries.map((entry) =>
         entry.id === entryId(batchId, nodeId) && entry.state === 'queued'
-          ? { ...entry, state: 'running', startedAt: Date.now() }
+          ? { ...entry, state: 'running', runId, startedAt: Date.now() }
           : entry,
       ),
     }))
@@ -262,6 +263,9 @@ export function beginSingletonBatch(nodeId: string, owner?: GenerationCanvasScop
 }
 
 /** 该节点当前是否「已排队但还没开跑」——画布节点据此显示「排队中」。 */
-export function selectIsNodeQueued(state: GenerationQueueState, nodeId: string): boolean {
-  return state.entries.some((entry) => entry.nodeId === nodeId && entry.state === 'queued')
+export function selectIsNodeQueued(state: GenerationQueueState, nodeId: string, scope: GenerationCanvasScope): boolean {
+  return state.entries.some(entry => {
+    const owner = state.batches[entry.batchId]?.owner
+    return entry.nodeId === nodeId && entry.state === 'queued' && owner?.projectId === scope.projectId && owner.canvasId === scope.canvasId
+  })
 }

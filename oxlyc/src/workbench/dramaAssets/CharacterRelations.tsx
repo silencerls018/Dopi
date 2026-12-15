@@ -1,14 +1,16 @@
-import { useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react'
-import { IconFocusCentered, IconMinus, IconPlus } from '@tabler/icons-react'
+import { useId, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react'
+import { IconFocusCentered, IconMinus, IconPhoto, IconPlus } from '@tabler/icons-react'
 import type { DramaLibrary } from './model'
-import { buildCharacterGraph, projectCharacterGraph, type CharacterGraph, type GraphEdge, type GraphMode } from './characterGraph'
-import { graphLabel, layoutCharacters, type GraphPoint } from './characterGraphLayout'
+import type { LibraryDocument } from './librarySession'
+import { buildCharacterGraph, characterGraphPortrait, projectCharacterGraph, type CharacterGraph, type CharacterGraphAsset, type GraphEdge, type GraphMode } from './characterGraph'
+import { graphCardHeight, graphLabel, layoutCharacters, portraitWidth, relationshipPath, type GraphPoint } from './characterGraphLayout'
 import './CharacterRelations.css'
 
 type Props = {
   raw?: Record<string, unknown>
   script?: string
   library?: DramaLibrary
+  document?: LibraryDocument | null
   onAsset?: (id: string) => void
   onScene?: (id: string) => void
 }
@@ -22,9 +24,40 @@ function keyboardSelect(e: KeyboardEvent, action: () => void) {
   action()
 }
 
-function Diagram({ graph, selection, select, mode }: {
+function portraitStatus(asset?: CharacterGraphAsset) {
+  if (!asset) return '暂无造型资产'
+  if (!asset.inLibrary) return '造型待入库'
+  if (asset.hasFinal) return ['running', 'failed', 'recoverable'].includes(asset.status) ? '已定稿 · ' + asset.statusLabel : '已定稿'
+  if (asset.status === 'review') return '有候选图 · 待定稿'
+  if (asset.status === 'provisional') return '暂用图 · 待定稿'
+  return asset.statusLabel
+}
+
+function RoleCard({ name, width, asset, clipId }: { name: string; width: number; asset?: CharacterGraphAsset; clipId: string }) {
+  const [unavailable, setUnavailable] = useState(false)
+  const left = -width / 2 + 8, top = -graphCardHeight / 2 + 8, textX = left + portraitWidth + 10
+  const photo = !unavailable && asset?.finalImageUrl
+  const status = unavailable ? '定稿图加载失败' : portraitStatus(asset)
+  return <>
+    <title>{[name, asset?.name, status].filter(Boolean).join(' · ')}</title>
+    <rect className="dr-graph-card" x={-width / 2} y={-graphCardHeight / 2} width={width} height={graphCardHeight} rx={10} />
+    <rect className="dr-graph-thumbnail" x={left} y={top} width={portraitWidth} height={graphCardHeight - 16} rx={6} />
+    {photo
+      ? <image href={photo} x={left} y={top} width={portraitWidth} height={graphCardHeight - 16}
+          clipPath={`url(#${clipId})`} preserveAspectRatio={asset?.finalImageLabel === '正式三视图' ? 'xMidYMid meet' : 'xMidYMid slice'}
+          onError={() => setUnavailable(true)} />
+      : <IconPhoto x={left + portraitWidth / 2 - 10} y={-10} size={20} stroke={1.25} className="dr-graph-empty-photo" aria-hidden="true" />}
+    <text className="dr-graph-name" x={textX} y={-3}>{graphLabel(name)}</text>
+    <text className="dr-graph-status" x={textX} y={15}>{status}</text>
+  </>
+}
+
+function Diagram({ graph, portraits, selection, select, mode }: {
   graph: ReturnType<typeof projectCharacterGraph>; selection: Selection; select: (s: Selection) => void; mode: GraphMode
+  portraits: Map<string, CharacterGraphAsset | undefined>
 }) {
+  const id = useId()
+  const arrow = id + '-arrow', clip = id + '-portrait'
   const [pins, setPins] = useState(new Map<string, GraphPoint>())
   const [drag, setDrag] = useState<{ key: string; point: GraphPoint } | null>(null)
   const [zoomIndex, setZoomIndex] = useState(1)
@@ -50,7 +83,7 @@ function Diagram({ graph, selection, select, mode }: {
     const pointer = screenPoint(e)
     const w = layout.points.get(d.key)!.w / 2 + 6
     const point = { x: Math.max(w, Math.min(layout.width - w, pointer.x + d.offset.x)),
-      y: Math.max(23, Math.min(layout.height - 23, pointer.y + d.offset.y)) }
+      y: Math.max(graphCardHeight / 2 + 8, Math.min(layout.height - graphCardHeight / 2 - 8, pointer.y + d.offset.y)) }
     if (release) {
       if (Math.hypot(pointer.x - d.start.x, pointer.y - d.start.y) > 2) setPins(prev => new Map(prev).set(d.key, point))
       moving.current = null
@@ -67,33 +100,44 @@ function Diagram({ graph, selection, select, mode }: {
     </div>
     <div className="dr-graph-scroll">
       <svg ref={svgRef} role="group" aria-label="力导向人物关系图" viewBox={`0 0 ${layout.width} ${layout.height}`}
-        style={{ width: zoomLevels[zoomIndex] * 100 + '%', minWidth: Math.max(440, Math.round(layout.width * 0.65)) * zoomLevels[zoomIndex] }}
+        style={{ width: zoomLevels[zoomIndex] * 100 + '%', minWidth: Math.round(layout.width * 0.85 * zoomLevels[zoomIndex]) }}
         onPointerMove={e => move(e, false)} onPointerUp={e => move(e, true)}
         onPointerCancel={() => { moving.current = null; setDrag(null) }}>
+        <defs>
+          <marker id={arrow} viewBox="0 0 10 10" markerWidth="11" markerHeight="11" refX="9" refY="5"
+            markerUnits="userSpaceOnUse" orient="auto-start-reverse">
+            <path d="M 0 0.5 L 9 5 L 0 9.5 Z" fill="context-stroke" />
+          </marker>
+          <clipPath id={clip} clipPathUnits="objectBoundingBox"><rect width="1" height="1" rx=".12" /></clipPath>
+        </defs>
         {graph.edges.map(edge => {
-          const a = pos(edge.from), b = pos(edge.to)
+          const path = relationshipPath(pos(edge.from), layout.points.get(edge.from)!.w, pos(edge.to), layout.points.get(edge.to)!.w, edge.parallelOffset)
+          if (!path) return null
           const selected = selection && 'edge' in selection && selection.edge === edge.id
           const label = mode === 'relations' ? [...new Set(edge.evidence.map(e => e.label))].join('、') : edge.scenes.size + ' 场'
+          const description = `${rolesByKey.get(edge.from)} ${edge.bidirectional ? '↔' : '→'} ${rolesByKey.get(edge.to)}，${label}`
           const choose = () => select({ edge: edge.id })
           return <g key={edge.id} className={'dr-graph-edge ' + (selected ? 'selected' : '')} role="button" tabIndex={0}
             onClick={choose} onKeyDown={e => keyboardSelect(e, choose)}
-            aria-label={`${rolesByKey.get(edge.from)}与${rolesByKey.get(edge.to)}，${label}`}>
-            <line className="dr-graph-hit" x1={a.x} y1={a.y} x2={b.x} y2={b.y} />
-            <line className="dr-graph-line" strokeDasharray={mode === 'relations' ? undefined : '5 4'}
-              x1={a.x} y1={a.y} x2={b.x} y2={b.y} strokeWidth={selected ? 3 : Math.min(4, 1.5 + Math.log(edge.scenes.size))} />
-            {(selected || (mode === 'relations' && graph.edges.length <= 9)) &&
-              <text x={(a.x+b.x)/2} y={(a.y+b.y)/2-4} textAnchor="middle">{graphLabel(label)}</text>}
+            data-from={edge.from} data-to={edge.to} aria-label={description}>
+            <title>{description}</title>
+            <path className="dr-graph-hit" d={path.d} />
+            <path className="dr-graph-line" d={path.d} strokeDasharray={mode === 'relations' ? undefined : '5 4'}
+              markerEnd={`url(#${arrow})`} markerStart={edge.bidirectional ? `url(#${arrow})` : undefined}
+              strokeWidth={selected ? 3 : Math.min(4, 1.5 + Math.log(edge.scenes.size))} />
+            <text x={path.label.x} y={path.label.y-6} textAnchor="middle"
+              className={!selected && (mode !== 'relations' || graph.edges.length > 9) ? 'dr-graph-label-on-focus' : undefined}>{graphLabel(label)}</text>
           </g>
         })}
         {graph.roles.map(role => {
           const p = pos(role.key), w = layout.points.get(role.key)!.w
           const choose = () => select({ role: role.key })
-          return <g key={role.key} transform={`translate(${p.x} ${p.y})`}
+          const asset = portraits.get(role.key)
+          return <g key={role.key} data-role-key={role.key} transform={`translate(${p.x} ${p.y})`}
             className={'dr-graph-node' + (selectedRole === role.key ? ' selected' : '')}
             tabIndex={0} role="button" aria-label={'查看人物 ' + role.name} aria-pressed={selectedRole === role.key}
             onPointerDown={e => dragRole(e, role.key)} onClick={choose} onKeyDown={e => keyboardSelect(e, choose)}>
-            <title>{role.name}</title><rect x={-w/2} y="-17" rx="17" width={w} height="34" />
-            <text y="5" textAnchor="middle">{graphLabel(role.name)}</text>
+            <RoleCard key={asset?.finalImageUrl} name={role.name} width={w} asset={asset} clipId={clip} />
           </g>
         })}
       </svg>
@@ -103,12 +147,12 @@ function Diagram({ graph, selection, select, mode }: {
 
 function EdgeDetails({ edge, graph, onScene }: { edge: GraphEdge; graph: CharacterGraph; onScene?: Props['onScene'] }) {
   return <div>
-    <h3>{graph.roles.get(edge.from)?.name} · {graph.roles.get(edge.to)?.name}</h3>
+    <h3>{graph.roles.get(edge.from)?.name} {edge.bidirectional ? '↔' : '→'} {graph.roles.get(edge.to)?.name}</h3>
     {[...edge.scenes].map(id => <section key={id}>
       {onScene ? <button onClick={() => onScene(id)}>查看场次 {id} · {graph.scenes.get(id)?.name}</button>
         : <h4>{id} · {graph.scenes.get(id)?.name}</h4>}
       {edge.evidence.filter(e => e.sceneId === id).map((e, i) => <div key={i}>
-        <h4>{graph.roles.get(e.from)?.name} → {graph.roles.get(e.to)?.name} · {e.label}</h4>
+        <h4>{graph.roles.get(e.from)?.name} {edge.bidirectional ? '↔' : '→'} {graph.roles.get(e.to)?.name} · {e.label}</h4>
         <blockquote>{e.quote}</blockquote>
       </div>)}
       {edge.fragments.get(id)?.size ? <p>{[...edge.fragments.get(id)!].join('、')}</p> : null}
@@ -130,6 +174,7 @@ function GraphView({ graph, onScene, onAsset }: { graph: CharacterGraph } & Pick
   }, [graph, scene])
   const scopeFocus = scopedRoles.some(r => r.key === focusedRole) ? focusedRole : (scopedRoles.length > 60 ? scopedRoles[0].key : '')
   const visible = useMemo(() => projectCharacterGraph(graph, mode, scene, scopeFocus), [graph, mode, scene, scopeFocus])
+  const portraits = useMemo(() => new Map(visible.roles.map(r => [r.key, characterGraphPortrait(graph.assetsByRole.get(r.key), scene)])), [visible, graph, scene])
   const edge = selection && 'edge' in selection ? visible.edges.find(e => e.id === selection.edge) : undefined
   const role = visible.roles.find(r => selection && 'role' in selection && r.key === selection.role) || visible.roles[0]
   const uses = new Set(graph.appearances.filter(a => a.roleKey === role?.key && (!scene || a.sceneId === scene)).map(a => a.sceneId))
@@ -151,7 +196,7 @@ function GraphView({ graph, onScene, onAsset }: { graph: CharacterGraph } & Pick
     <div className="dr-graph-body">
       <div>
         <p className="dr-graph-summary">{visible.roles.length} 位人物 · {visible.edges.length} 组{modes[mode]}</p>
-        <Diagram key={JSON.stringify([scene, mode, scopeFocus])} graph={visible}
+        <Diagram key={JSON.stringify([scene, mode, scopeFocus])} graph={visible} portraits={portraits}
           selection={edge ? { edge: edge.id } : role ? { role: role.key } : null} select={setSelection} mode={mode} />
         {!visible.edges.length && <p className="dr-graph-summary">{mode === 'relations' ? '当前范围尚无附原文依据的剧情关系。' :
           mode === 'fragment' ? '当前范围没有两人共同出现的已标注片段。' : '当前范围没有两人共同出现的场次。'}</p>}
@@ -173,11 +218,11 @@ function GraphView({ graph, onScene, onAsset }: { graph: CharacterGraph } & Pick
   </section>
 }
 
-export function CharacterRelations({ raw, script, library, onScene, onAsset }: Props) {
+export function CharacterRelations({ raw, script, library, document, onScene, onAsset }: Props) {
   const result = useMemo(() => {
-    try { return { graph: buildCharacterGraph(raw, library, script) } }
+    try { return { graph: buildCharacterGraph(raw, library, script, document) } }
     catch (e) { return { error: e instanceof Error ? e.message : String(e) } }
-  }, [raw, script, library])
+  }, [raw, script, library, document])
   return result.graph ? <GraphView graph={result.graph} onScene={onScene} onAsset={onAsset} /> :
     <p role="alert" className="drama-notice">{result.error}</p>
 }

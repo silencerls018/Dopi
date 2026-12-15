@@ -124,7 +124,7 @@ async function deleteAssetResultUnlocked(
             generationCanvases: project.payload.generationCanvases.map(entry => entry.id !== project.payload.activeGenerationCanvasId
               ? entry : { ...entry, snapshot: { ...entry.snapshot, nodes } }),
           } : {}),
-        }, project.name)
+        })
         removedResultCount += plan.matches.length
       }
     }

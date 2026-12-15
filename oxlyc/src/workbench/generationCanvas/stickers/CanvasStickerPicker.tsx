@@ -1,7 +1,7 @@
 import { uiText } from '../../../../electron/i18n/uiText'
 import React from 'react'
 import { useTranslation } from 'react-i18next'
-import { IconSticker, IconX } from '@tabler/icons-react'
+import { IconRubberStamp, IconSticker, IconX } from '@tabler/icons-react'
 import { Tooltip, TooltipContent, TooltipTrigger, WorkbenchButton } from '../../../design'
 import { STICKER_KINDS, type StickerKind } from './stickerCatalog'
 import { StickerArt } from './StickerArt'
@@ -49,7 +49,10 @@ export function CanvasStickerPicker({ active, open, rootRef, onToggle, onClose, 
           <StickerArt kind={kind} /><span>{t(`canvasStickers.names.${kind}`)}</span>
         </button>)}
       </div>
-      <p>{t('canvasStickers.hint')}</p>
+      <div className="canvas-sticker-picker__footer">
+        <span><IconRubberStamp size={14} aria-hidden="true" />{t('canvasStickers.stampHint')}</span>
+        <span>{t('canvasStickers.exitHint')}</span>
+      </div>
     </div> : null}
     {active ? <span role="status" className="canvas-sticker-mode-hint"><span />{t('canvasStickers.active')}<kbd>{uiText('esc')}</kbd></span> : null}
   </div>

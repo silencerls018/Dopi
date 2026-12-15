@@ -1,20 +1,28 @@
 import type { AssetRef } from '../../assets/assetTypes'
 import { useProjectCanvasStore } from '../../project/projectCanvasStore'
-import { magicBindings, pendingReferenceChoices, restoreMagicReferenceNames, type LostReference, type MagicReferenceBinding } from '../model/magicReferenceBindings'
+import { magicBindings, pendingReferenceChoices, releaseDeletedVideoBindings, restoreMagicReferenceNames, type LostReference, type MagicReferenceBinding } from '../model/magicReferenceBindings'
 import { useCanvasComposerPreference } from '../store/canvasComposerPreference'
 import { useGenerationCanvasStore } from '../store/generationCanvasStore'
 import { applyMagicReferences, uniqueLocalReference } from './applyMagicReferences'
 import { disconnectMagicReferenceUrl } from './magicReferenceConnection'
-import { buildProjectReferenceCandidates, findMagicReferenceIntents } from './magicReferenceLinks'
+import { buildProjectReferenceCandidates, findMagicReferenceIntents, pendingCanvasReferenceNames } from './magicReferenceLinks'
 import type { SceneCharacterLooks } from '../../project/videoAssetCatalog'
-import { sceneBlockingChoices } from './referenceFileChoices'
+import { canvasLibraryImageChoices, currentCanvasImageChoices, isBlockingReference, isPinnedCardVersion, sceneBlockingChoices } from './referenceFileChoices'
+import { parseDramaCardReference } from '../../../../electron/shared/drama/cardReference'
+import { hasVideoCardMentions } from '../../../../electron/shared/drama/videoCardSubmission'
+import { currentMentionReferences } from './mentionCandidates'
+import { shotDiagramSources } from './shotDiagramSources'
+import { shotBlockingMentionRows } from '../../../../electron/shared/shotBlockingMentions'
+import { videoReferenceListRanges } from '../../../../electron/shared/drama/sceneAnchorReference'
 
 /** One pass for the canvas, including unselected or off-screen video nodes. Never opens a picker. */
 export function reconcileCanvasMagicReferences(files: readonly AssetRef[], filesLoaded: boolean, directoryChecked = true, sceneLooks?: SceneCharacterLooks): void {
   const store = useGenerationCanvasStore.getState()
   const automatic = useCanvasComposerPreference.getState().automaticReferences
   const project = useProjectCanvasStore.getState()
-  let local: ReturnType<typeof buildProjectReferenceCandidates> | undefined
+  const diagrams = shotDiagramSources(project.activeCanvasId, store.nodes, project.canvases)
+  let projectCandidates: ReturnType<typeof buildProjectReferenceCandidates> | undefined
+  let pendingNames: ReturnType<typeof pendingCanvasReferenceNames> | undefined
   let fileUrls: Set<string> | undefined
   const sourcesByCanvas = new Map<string, Map<string, string | undefined>>()
   function bindingIsMissing(binding: MagicReferenceBinding): boolean {
@@ -35,13 +43,17 @@ export function reconcileCanvasMagicReferences(files: readonly AssetRef[], files
 
   for (const target of store.nodes) {
     if (target.kind !== 'video') continue
-    const bindings = magicBindings(target)
+    if (!directoryChecked) continue
+    // Earlier canvases kept a deleted source's physical-file pin alongside the restored @name.
+    let node = releaseDeletedVideoBindings(target, row => row.canvasId === project.activeCanvasId &&
+      !store.nodes.some(source => source.id === row.nodeId))
+    if (node !== target) store.updateNode(node.id, { meta: node.meta }, { undo: false })
+    const bindings = magicBindings(node)
     const canLink = automatic && !target.locked
-    if (!bindings.length && (!canLink || !target.prompt?.includes('@'))) continue
-    let node = target
+    if (!bindings.length && (!canLink || !node.prompt?.includes('@'))) continue
     const lost = new Map<string, LostReference>()
     for (const binding of bindings) {
-      if (bindingIsMissing(binding)) lost.set(binding.url, { name: binding.name })
+      if (!diagrams.urls.has(binding.url) && bindingIsMissing(binding)) lost.set(binding.url, { name: binding.name })
     }
     if (lost.size) {
       for (const url of lost.keys()) disconnectMagicReferenceUrl(target.id, url)
@@ -50,23 +62,74 @@ export function reconcileCanvasMagicReferences(files: readonly AssetRef[], files
       node = restoreMagicReferenceNames(live, lost, store.nodes)
       store.updateNode(target.id, { prompt: node.prompt, meta: node.meta }, { undo: false })
     }
-    // Resolved @[asset:…] markers need binding maintenance only. Build the local list once for all remaining prompts.
-    if (!canLink || !node.prompt || !/@(?!\[asset:)/.test(node.prompt)) continue
-    local ??= buildProjectReferenceCandidates({ activeCanvasId: project.activeCanvasId, currentNodes: store.nodes,
-      canvases: project.canvases, currentCanvasOnly: true, targetNodeId: '',
+    // Build the project directory once for every target that needs name resolution.
+    if (!canLink || !node.prompt) continue
+    const legacy = hasVideoCardMentions(node.prompt)
+    const savedSources = Array.isArray(node.meta?.videoAssetBindings) ? node.meta.videoAssetBindings : []
+    const pinnedSources = savedSources.filter(source => source?.canvasId === project.activeCanvasId &&
+      typeof source.nodeId === 'string' && typeof source.imageUrl === 'string' &&
+      !bindings.some(binding => binding.url === source.imageUrl && binding.nodeId === source.nodeId))
+    if (!legacy && !pinnedSources.length && !/@(?!\[asset:)/.test(node.prompt)) continue
+    projectCandidates ??= buildProjectReferenceCandidates({ projectId: project.projectId, activeCanvasId: project.activeCanvasId, currentNodes: store.nodes,
+      canvases: project.canvases, targetNodeId: '', shotDiagrams: diagrams,
       projectAssets: files.flatMap(file => file.dramaAsset && file.origin.source === 'project' && file.origin.projectId === project.projectId
         ? [{ id: file.id, name: file.name, url: file.renderUrl, kind: file.kind, dramaAsset: file.dramaAsset }] : []) })
-    const candidates = node.result?.url ? local.filter(row => row.nodeId !== node.id) : local
-    const intents = findMagicReferenceIntents(node.prompt, candidates, [], node.meta?.videoAssetBindings, sceneLooks)
+    const candidates = node.result?.url ? projectCandidates.filter(row => !row.currentCanvas || row.nodeId !== node.id) : projectCandidates
+    pendingNames ??= pendingCanvasReferenceNames(store.nodes)
+    const inputs = new Set(store.edges.filter(edge => edge.target === node.id).map(edge => edge.source))
+    const attached = legacy || inputs.size ? new Set(currentMentionReferences(node, store.nodes, store.edges).map(ref => ref.url)) : undefined
+    const connected = candidates.filter(row => row.currentCanvas && inputs.has(row.nodeId) && attached?.has(row.url))
+    const names = connected.map(({ canvasId, nodeId, url, title }) => ({ canvasId, nodeId, url, name: title }))
+    const intents = findMagicReferenceIntents(node.prompt, candidates, names, node.meta?.videoAssetBindings, sceneLooks, project.projectId,
+      node.kind, { names: pendingNames, targetId: node.id })
+    // Leave mixed saved prompts intact when some fixed files are not attached.
+    // Submission can then place them all in the original order without displacing another edge.
+    const deferCards = legacy && attached && intents.some(intent => intent.structured && !intent.legacyCard && !attached.has(intent.url!))
     const pending = pendingReferenceChoices(node)
+    const sections = videoReferenceListRanges(node.prompt)
+    const inReferenceList = (occurrence: { start: number; end: number }) =>
+      sections.some(section => occurrence.start >= section.start && occurrence.end <= section.end)
+    const materialCandidates = diagrams.urls.size ? candidates.filter(row => !diagrams.urls.has(row.url)) : candidates
+    let ownUrls:Set<string> | undefined
+    const belongsToShot = (url:string) => (ownUrls ??= new Set(shotBlockingMentionRows(node,store.nodes).map(row=>row.url))).has(url)
     const matches = intents.flatMap(intent => {
-      if (intent.structured) return []
-      const candidate = uniqueLocalReference({ ...intent, candidates: sceneBlockingChoices(intent) })
-      if (!candidate || (candidate.node.meta?.dramaAssetId && !directoryChecked) ||
-        pending.some(choice => choice.name === intent.name && ('mediaKind' in choice
-          ? choice.mediaKind === candidate.assetKind : choice.nodeId === candidate.nodeId && choice.url === candidate.url))) return []
-      return [{ ...intent, candidates: [candidate] }]
+      const card = intent.legacyCard && parseDramaCardReference(intent.url ?? '')
+      const logical = card && !intent.pinnedFile && card.projectId === project.projectId && !isPinnedCardVersion(card.assetId, candidates) &&
+        !isBlockingReference(card.name) && !/^分镜(?:图)?$/u.test(card.name)
+      if ((!intent.structured || logical) &&
+          canvasLibraryImageChoices(intent, materialCandidates, sceneLooks, node.meta?.videoAssetBindings, project.projectId)) return []
+      const localCard = logical ? currentCanvasImageChoices(intent.name, materialCandidates) : []
+      if (logical && !localCard.length && pendingNames?.get(intent.name.normalize('NFKC').trim().toLowerCase())?.some(row =>
+        row.id !== target.id && row.kind === 'image')) return []
+      if (localCard.length > 1 || (intent.legacyCard && deferCards && !localCard.length && !intent.pinnedFile)) return []
+      let choices = (localCard.length ? localCard : sceneBlockingChoices(intent)).filter(row => !diagrams.urls.has(row.url) ||
+        (intent.occurrences.every(inReferenceList) &&
+          (!isBlockingReference(intent.name) || belongsToShot(row.url))))
+      if (intent.structured && !intent.legacyCard) {
+        if (!intent.occurrences.every(inReferenceList)) return []
+        choices = choices.filter(row => row.currentCanvas && row.url === intent.url &&
+          pinnedSources.some(source => source.imageUrl === row.url && source.nodeId === row.nodeId))
+        if (choices.length !== 1) return []
+      }
+      const needsSelection = (row: { nodeId: string; url: string }) => pending.some(choice => choice.name === intent.name &&
+        'nodeId' in choice && choice.nodeId === row.nodeId && choice.url === row.url)
+      if (!intent.structured) {
+        const removedKinds = pending.flatMap(choice => choice.name === intent.name && 'mediaKind' in choice &&
+          (!intent.key.startsWith('voice:') || choice.mediaKind === 'audio') ? [choice.mediaKind] : [])
+        if (removedKinds.length) choices = choices.filter(row => row.currentCanvas && removedKinds.includes(row.assetKind) &&
+          row.title.normalize('NFKC').trim().toLowerCase() === intent.name.normalize('NFKC').trim().toLowerCase() &&
+          !needsSelection(row))
+      }
+      const linked = choices.filter(row => connected.includes(row))
+      const candidate = uniqueLocalReference({ ...intent, candidates: choices, connectedKey: linked.length === 1 ? linked[0].key : undefined })
+      if (!candidate || needsSelection(candidate)) return []
+      return [{ ...intent, ...(localCard.length && { localCardReplacement: true }), candidates: [candidate] }]
     })
-    if (matches.length) applyMagicReferences(node.id, matches)
+    if (matches.length) {
+      // Undo a replacement by undoing the deletion or rename that triggered it.
+      const replacement = matches.some(intent => !intent.structured && pending.some(choice =>
+        choice.name === intent.name && 'mediaKind' in choice && choice.mediaKind === intent.candidates[0].assetKind))
+      applyMagicReferences(node.id, matches, { undo: !replacement, automatic: true })
+    }
   }
 }

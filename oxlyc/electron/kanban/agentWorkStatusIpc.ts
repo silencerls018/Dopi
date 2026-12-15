@@ -52,7 +52,7 @@ type AgentWorkStatusPayload = AgentWorkStatusResult & {
 
 /**
  * 主进程侧缓存：看板数据库 mtime 没变就复用上次结果，避免每 8 秒 spawn 一次 Hermes Python。
- * 前端横幅的 mtime 探针是"第一道闸"，这里做主进程"第二道闸"，双保险。
+ * BOT 数据单独读取，直接对话和派工不一定会改变看板数据库。
  */
 let cachedMtime = -1;
 let cachedProjectId = "";
@@ -80,6 +80,12 @@ const A2A_PEER_DISPLAY: Record<string, string> = {
   screenwriter: "编剧",
   "storyboard-artist": "分镜师",
 };
+
+export function projectClarifications(events: Awaited<ReturnType<typeof readA2aActivity>>, projectId: string, resetAt: number) {
+  if (!projectId) return [];
+  return events.filter(event => event.sourceSessionId?.startsWith(`oxlyc:role:${projectId}:`)
+    && (event.at < 1_000_000_000_000 ? event.at * 1000 : event.at) > resetAt);
+}
 
 /** A2A 只是澄清通信时间线，不改变 Kanban 的工作状态或任务计数。 */
 export function mergeA2aAgentStatus(
@@ -325,8 +331,14 @@ export function registerAgentWorkStatusIpc(options: AgentWorkStatusIpcOptions = 
     const revision = cacheRevision;
     const statusPromise = (async (): Promise<AgentWorkStatusPayload> => {
     const native = projectId ? await readDesktopBotStatus(projectId, projectTaskResetAt(projectId, options.homeDir)) : { sessions: [] };
-    const withBots = (agents: AgentWorkStatus[]) => withDesktopBotUsage(mergeDesktopBotBannerStatus(agents, projectId,
-      [...listDesktopBotSessionWork(), ...native.sessions].filter(session => session.projectId !== projectId || session.updatedAt > projectTaskResetAt(projectId, options.homeDir))), native.usage);
+    const withBots = (agents: AgentWorkStatus[]) => {
+      // A reset can finish during a board scan. Read its marker once at publication,
+      // rather than doing a synchronous file read per conversation or dispatch.
+      const cutoff = projectTaskResetAt(projectId, options.homeDir);
+      const sessions = [...listDesktopBotSessionWork(), ...native.sessions]
+        .filter(row => row.projectId !== projectId || row.updatedAt > cutoff);
+      return withDesktopBotUsage(mergeDesktopBotBannerStatus(agents, projectId, sessions), native.usage);
+    };
     const kanbanMtime = Math.max(
       kanbanDbMtimeMs({ homeDir: options.homeDir, env: options.env }),
       projectBoardMtimeMs({ homeDir: options.homeDir }),
@@ -361,8 +373,7 @@ export function registerAgentWorkStatusIpc(options: AgentWorkStatusIpcOptions = 
       readAllProjectAgentStatus(options, projectId),
       readA2aActivity({ homeDir: options.homeDir }),
     ]);
-    const projectA2aEvents = a2aEvents.filter((event) =>
-      !event.sourceSessionId.startsWith(`oxlyc:role:${projectId}:`) || (event.at < 1_000_000_000_000 ? event.at * 1000 : event.at) > resetAt);
+    const projectA2aEvents = projectClarifications(a2aEvents, projectId, resetAt);
     const promptExports = (options.readPromptExportStatus?.(projectId || undefined).tasks ?? []);
     // 失败时返回一个稳定的"空态"，让横幅显示"暂无看板任务"，而不是抛异常打断 UI。
     const mergedAgents = mergeA2aAgentStatus(boardStatus.agents, projectA2aEvents);

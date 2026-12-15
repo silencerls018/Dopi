@@ -21,7 +21,7 @@ type OxlycAppBarProps = {
   onRevealTaskNode?: (nodeId: string) => void
 }
 
-export default function OxlycAppBar({ workspaceMode, onRevealTaskNode, projectId, projectName }: OxlycAppBarProps): JSX.Element {
+export default function OxlycAppBar({ workspaceMode, onRevealTaskNode, projectId, projectName, onRenameProject }: OxlycAppBarProps): JSX.Element {
   const { t } = useTranslation()
 
   return (
@@ -62,7 +62,7 @@ export default function OxlycAppBar({ workspaceMode, onRevealTaskNode, projectId
 
       </div>
       <div className="app-no-drag inline-flex items-center justify-self-end">
-        <WorkbenchTitlebarActions projectId={projectId} projectName={projectName} {...(onRevealTaskNode ? { onRevealTaskNode } : {})} />
+        <WorkbenchTitlebarActions projectId={projectId} projectName={projectName} onRenameProject={onRenameProject} {...(onRevealTaskNode ? { onRevealTaskNode } : {})} />
       </div>
     </header>
   )

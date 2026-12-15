@@ -1,4 +1,5 @@
-import { IconColumns3 } from '@tabler/icons-react'
+import { useId, useState } from 'react'
+import { IconColumns3, IconPhotoPlus, IconTrash } from '@tabler/icons-react'
 import type { DramaImageRef } from './persistence'
 import type { VersionPrompt } from './generationWriting'
 import type { LibrarySession } from './librarySession'
@@ -7,23 +8,50 @@ import { ImageVersionPrompt } from './ImageVersionPrompt'
 import { DramaPreviewImage } from './DramaPreviewImage'
 import type { DramaGenerationRecord } from './generation'
 import { dramaTurnaroundBase, isFinalDramaTurnaround } from '../../../electron/shared/drama/imageVersions'
+import { dramaCandidateRemovalIssue } from './candidateReviewDraft'
+import { addDramaImageToCurrentCanvas } from './dramaImageCanvas'
 
 type Choice = { image: DramaImageRef; name: string; role: 'candidate' | 'provisional' | 'selected'; current: boolean }
+export type DramaImageCanvasTarget = { id: string; name: string; reveal: (nodeId: string) => void }
 
-export function DramaImageChoice({ choice, pressed, disabled, choose, onProvisional, action, asset, session, record, onUse, turnaround }: {
+export function DramaImageChoice({ choice, pressed, disabled, choose, onProvisional, onRemove, action, asset, session, record, onUse, turnaround, canvasTarget }: {
   choice: Choice
   pressed: boolean
   disabled: boolean
   choose: () => void
   onProvisional: (image?: DramaImageRef) => void
+  onRemove: (image: DramaImageRef) => Promise<void | boolean>
   action: string
   asset: DramaAsset
   session: LibrarySession
+  canvasTarget?: DramaImageCanvasTarget
   record?: DramaGenerationRecord
   onUse?: (text: VersionPrompt) => void
   turnaround?: { open: (source: DramaImageRef) => void; blockedReason?: string }
 }) {
   const { image, name, role, current } = choice
+  const [removing, setRemoving] = useState(false)
+  const [placement, setPlacement] = useState<{ canvasId: string; message: string; nodeId?: string } | null>(null)
+  const receipt = placement?.canvasId === canvasTarget?.id ? placement : null
+  const placedNodeId = receipt?.nodeId
+  const placementIssue = !canvasTarget ? '请先打开当前项目的画布'
+    : asset.archived ? '该资产已归档' : image.projectId !== session.projectId || !image.url ? '图片在当前项目中不可用' : undefined
+  const placeImage = () => {
+    if (!canvasTarget) return
+    try {
+      const result = addDramaImageToCurrentCanvas({
+        projectId: session.projectId, canvasId: canvasTarget.id, assetId: asset.id, image,
+      }, session.snapshot().document)
+      setPlacement({ canvasId: canvasTarget.id, nodeId: result.nodeId, message: result.status === 'added'
+        ? '已添加到「' + result.canvasName + '」。' : '已定位「' + result.canvasName + '」中的已有节点。' })
+    } catch (error) {
+      setPlacement({ canvasId: canvasTarget.id, message: error instanceof Error ? error.message : String(error) })
+    }
+  }
+  const removalNoteId = useId()
+  const removalIssue = role !== 'selected' ? dramaCandidateRemovalIssue(record, image) : undefined
+  const removalNote = removalIssue || (role === 'provisional'
+    ? record?.selected ? '移除暂用图后，视频将恢复使用定稿图。' : '移除后，可重新选择视频暂用图。' : undefined)
   const characterRecord = asset.category === 'character' ? record : undefined
   const sources = characterRecord?.turnaroundSources
   const isTurnaround = Boolean(sources?.[image.mediaKey])
@@ -37,7 +65,7 @@ export function DramaImageChoice({ choice, pressed, disabled, choose, onProvisio
     ? (role === 'selected' ? '当前正式资产' : '用作正式资产')
     : formal ? '改选为定稿底图' : action
   return <div className="drama-preview-tile drama-image-choice" data-image-role={role} data-current={current || undefined}>
-    <DramaPreviewImage src={image.url} label={name}>
+    <DramaPreviewImage src={image.url} label={name} assetId={asset.id}>
       <img className={role === 'selected' ? 'inspector-selected' : role === 'provisional' ? 'inspector-provisional' : undefined} src={image.url} alt={name} loading="lazy" />
     </DramaPreviewImage>
     <div className="drama-choice-caption"><strong>{name}</strong>
@@ -45,7 +73,8 @@ export function DramaImageChoice({ choice, pressed, disabled, choose, onProvisio
     </div>
     <div className="drama-choice-actions">
       <button type="button" className="drama-choice-select" disabled={disabled} onClick={choose}
-        data-drama-preview-src={image.url} data-drama-preview-label={name}
+        data-drama-preview-src={image.url} data-drama-preview-label={name} data-drama-preview-asset={asset.id}
+        title={role === 'selected' ? '另选定稿后，可将这张图作为候选移除。' : undefined}
         aria-pressed={pressed} aria-label={name + ' · ' + choiceAction}>{choiceAction}</button>
       {canShowTurnaround && <button type="button" className="primary drama-choice-turnaround"
         disabled={disabled || !!turnaround.blockedReason} title={turnaround.blockedReason ?? '用这张定稿底图生成角色的正面、侧面和背面'}
@@ -56,7 +85,23 @@ export function DramaImageChoice({ choice, pressed, disabled, choose, onProvisio
         title="暂用图以资产正式名称供给视频节点">
         {role === 'provisional' ? '取消暂用' : role === 'selected' ? (current ? '使用定稿中' : '恢复用定稿') : '暂用此图'}
       </button>}
+      <button type="button" className="drama-choice-canvas" disabled={removing || !!placementIssue}
+        aria-label={name + ' · 添加到当前画布'} title={placementIssue ?? ('目标画布：' + canvasTarget?.name)}
+        onClick={placeImage}><IconPhotoPlus size={15} aria-hidden="true" />添加到当前画布</button>
+      {role !== 'selected' && <button type="button" className="drama-choice-remove" disabled={disabled || removing || !!removalIssue}
+        aria-label={name + ' · 移除候选图'} aria-describedby={removalNote ? removalNoteId : undefined}
+        title={removalNote} aria-busy={removing || undefined} onClick={() => {
+          setRemoving(true)
+          void onRemove(image).finally(() => setRemoving(false))
+        }}>
+        <IconTrash size={14} aria-hidden="true" />{removing ? '正在移除…' : '移除候选图'}
+      </button>}
     </div>
+    {receipt && <div className="drama-choice-placement" role={receipt.nodeId ? 'status' : 'alert'}>
+      <span>{receipt.message}</span>
+      {placedNodeId && canvasTarget && <button type="button" onClick={() => canvasTarget.reveal(placedNodeId)}>查看画布</button>}
+    </div>}
+    {removalNote && <small id={removalNoteId} className="drama-choice-removal-note">{removalNote}</small>}
     <ImageVersionPrompt asset={asset} session={session} record={record} mediaKey={image.mediaKey} name={name} disabled={disabled} onUse={onUse} />
   </div>
 }

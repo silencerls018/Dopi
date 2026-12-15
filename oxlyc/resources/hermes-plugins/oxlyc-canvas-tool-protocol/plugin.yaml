@@ -1,0 +1,5 @@
+name: oxlyc-canvas-tool-protocol
+version: 1.4.0
+description: Verify the canvas tool catalog, handle interrupted canvas connections, and recover supported tool replies.
+author: Dopi
+kind: standalone

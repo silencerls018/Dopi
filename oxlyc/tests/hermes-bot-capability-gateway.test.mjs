@@ -14,7 +14,8 @@ import { createBotProjectGateway, installBotCapabilityGateway } from '../hermes-
 afterEach(() => vi.unstubAllGlobals());
 
 it('uses the project IPC route for explicit and primary profiles without exposing a socket', async () => {
-  vi.stubGlobal('window', { hermesDesktop: {} });
+  const window = { hermesDesktop: {} };
+  vi.stubGlobal('window', window);
   const request = vi.fn(async () => ({ available: true }));
   installBotCapabilityGateway('oxlyc', request);
   expect(state.profile).toBe('oxlyc');

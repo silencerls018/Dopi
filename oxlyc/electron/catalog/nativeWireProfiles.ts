@@ -86,8 +86,3 @@ export function nativeWireProfileForArchetype(archetypeId: string | null | undef
   if (!id) return null;
   return PROFILES.find((p) => p.archetypeId === id) ?? null;
 }
-
-/** 全部配方（探测/自愈遍历用）。 */
-export function listNativeWireProfiles(): NativeWireProfile[] {
-  return PROFILES;
-}

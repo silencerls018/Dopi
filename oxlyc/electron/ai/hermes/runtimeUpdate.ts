@@ -448,8 +448,9 @@ async function installHermesRuntimeUpdateTransaction(
       candidate = await prepareHermesUpdateCandidate(python, sourceRoot)
       emit({ phase: 'updating', percent: 39, message: uiText('startingTheCandidateGatewayAndVerifyingRoleRouting') })
       await manager.verifyUpdateCandidate(sourceRoot, candidate.python)
+      emit({ phase: 'updating', percent: 40, message: uiText('checkingCurrentHermesSessionsBeforeSwitching') })
       await manager.prepareForUpdate()
-      emit({ phase: 'updating', percent: 40, message: uiText('finishingWorkAndPausingHermesAgentThroughIts') })
+      emit({ phase: 'updating', percent: 41, message: uiText('finishingWorkAndPausingHermesAgentThroughIts') })
       await manager.pauseForUpdate()
       suspended = true
       await manager.suspendForUpdate()
@@ -513,7 +514,7 @@ async function installHermesRuntimeUpdateTransaction(
       try { await manager.restartForUpdateValidation() } catch { /* probe will surface restart failure */ }
     }
     const baseError = explainHermesUpdateError(caught)
-    const error = `${baseError}${rollbackSuffix}`
+    const error = redactHermesUpdateLog(`${baseError}${rollbackSuffix}`)
     emit({ phase: 'error', percent: 0, message: error })
     return { ok: false, error }
   } finally {

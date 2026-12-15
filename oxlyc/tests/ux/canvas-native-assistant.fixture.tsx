@@ -12,22 +12,24 @@ import i18n from '../../src/i18n'
 import CanvasAssistantEntry from '../../src/workbench/generationCanvas/components/CanvasAssistantEntry'
 import GenerationWorkspace from '../../src/workbench/generation/GenerationWorkspace'
 import { useGenerationCanvasStore } from '../../src/workbench/generationCanvas/store/generationCanvasStore'
-import { useProjectCanvasStore } from '../../src/workbench/project/projectCanvasStore'
+import { switchProjectCanvas, useProjectCanvasStore } from '../../src/workbench/project/projectCanvasStore'
+import { editInactiveCanvas } from '../../src/workbench/generationCanvas/runner/generationOwner'
 import { useWorkbenchStore } from '../../src/workbench/workbenchStore'
 import { setDesktopActiveProjectId } from '../../src/desktop/activeProject'
 import { initConversationPersistence, loadProjectConversations } from '../../src/workbench/ai/conversationPersistence'
 import type { CanvasClientSetupState, CanvasSetupClient, CanvasSetupSnapshot } from '../../electron/shared/canvasClientSetup'
 import type { DesktopBridge } from '../../src/desktop/bridge'
-import type { NativeCanvasAgent, NativeCanvasEvent, NativeCanvasModel, NativeCanvasRequest, NativeCanvasSkill } from '../../electron/shared/nativeCanvas'
+import type { CanvasTurnScope, NativeCanvasAgent, NativeCanvasEvent, NativeCanvasModel, NativeCanvasRequest, NativeCanvasSkill } from '../../electron/shared/nativeCanvas'
 import { NATIVE_CANVAS_AGENT_NAMES } from '../../electron/shared/nativeCanvas'
 import { useCanvasChatFocus } from '../../src/workbench/generationCanvas/components/useCanvasChatFocus'
-import type { GenerationCanvasNode, NodeGroup } from '../../src/workbench/generationCanvas/model/generationCanvasTypes'
+import type { GenerationCanvasNode, GenerationNodeResult, NodeGroup } from '../../src/workbench/generationCanvas/model/generationCanvasTypes'
 import { useDragToConnect } from '../../src/workbench/generationCanvas/components/useDragToConnect'
 import { CanvasNodeCreationMenus, type CanvasConnectionCreateMenu } from '../../src/workbench/generationCanvas/components/CanvasNodeCreationMenus'
 import { queueCanvasNodeForChat } from '../../src/workbench/generationCanvas/components/canvasChatConnectionTarget'
 
 const theme = new URLSearchParams(location.search).get('theme') === 'dark' ? 'dark' : 'light'
 const receiptFixture = new URLSearchParams(location.search).has('receipts')
+const backgroundReceiptFixture = new URLSearchParams(location.search).has('backgroundReceipt')
 const attachmentFixture = new URLSearchParams(location.search).has('attachments')
 document.documentElement.dataset.theme = theme
 document.documentElement.setAttribute('data-mantine-color-scheme', theme)
@@ -35,12 +37,17 @@ const events = new Map<string, (event: NativeCanvasEvent) => void>()
 const hermesEvents = new Map<string, (event: Record<string, unknown>) => void>()
 const skills: NativeCanvasSkill[] = JSON.parse(sessionStorage.getItem('native-fixture-skills') || 'null') || [{ id: 'builtin-text', name: '文字整理', description: '保留原意，整理段落。', source: 'builtin', hasScripts: false }]
 const audit = { requests: [] as NativeCanvasRequest[], imports: [] as string[], approvals: [] as unknown[], cancelled: [] as string[],
+  fileActions: [] as Array<{ projectId: string; path: string; action: 'open' | 'reveal' }>, rejectNextFileAction: false,
+  imagePreviews: [] as Array<{ projectId: string; path: string }>, repairedImage: false,
   deletedSkills: [] as string[], uploaded: [] as Array<{ projectId: string; fileName: string; contentType: string; text: string }>, deferNextUpload: false, emptyDrops: 0,
   hermesRequests: [] as unknown[], seeded: [] as unknown[], writes: [] as unknown[], modelQueries: [] as NativeCanvasAgent[], modelRefreshes: [] as boolean[],
   versionChecks: 0, installed: true, loggedIn: true, deferNextImport: false, deferNextModels: '' as string, rejectNextModels: '' as string, rejectNextSkills: false, rejectNextStart: false, deferNextStart: false,
-  failNextLogin: false, loginRegions: [] as Array<string | undefined>,
+  failNextLogin: false, rejectNextApproval: false, loginRegions: [] as Array<string | undefined>,
+  doubaoAccount: 'a'.repeat(64), doubaoSwitchOpens: 0,
+  doubaoLegacyOwners: JSON.parse(sessionStorage.getItem('doubao-legacy-owners') || '{}') as Record<string, string>,
   modelOverrides: {} as Partial<Record<NativeCanvasAgent, NativeCanvasModel[]>>,
-  steers: [] as Array<{ sessionId: string; messageId: string; text: string }>, rejectNextSteer: false,
+  extraHermesModel: '',
+  reservations: [] as CanvasTurnScope[], steers: [] as Array<{ sessionId: string; messageId: string; text: string }>, rejectNextSteer: false,
   viewports: [] as Array<{ zoom: number; offset: { x: number; y: number } }> }
 let setupSnapshot: CanvasSetupSnapshot = { revision: 0, clients: {} }
 const setupListeners = new Set<(snapshot: CanvasSetupSnapshot) => void>()
@@ -52,8 +59,26 @@ let completeImport = () => {}
 let completeModels = () => {}
 let completeStart = () => {}
 let completeUpload = () => {}
-const emit = (event: NativeCanvasEvent) => { const last = audit.requests.at(-1); if (last) events.get(last.requestId)?.(event) }
+const emit = (event: NativeCanvasEvent, requestId = audit.requests.at(-1)?.requestId) => {
+  if (requestId) events.get(requestId)?.(event)
+}
 window.oxlycDesktop = {
+  ...(backgroundReceiptFixture && { previewCache: {
+    lookup: async (requests: { url: string }[]) => requests.map(({ url }) =>
+      ({ url: '/receipt-test/' + url.slice(url.lastIndexOf('/') + 1) })),
+  } }),
+  workspace: {
+    assistantFile: async (input: { projectId: string; path: string; action: 'open' | 'reveal' | 'preview' }) => {
+      if (input.action === 'preview') {
+        audit.imagePreviews.push({ projectId: input.projectId, path: input.path })
+        const url = input.path.endsWith('损坏.png') && !audit.repairedImage ? '/invalid-image' : '/image/fixture.png'
+        return { ok: true, url: new URL(url, location.href).href }
+      }
+      audit.fileActions.push({ ...input, action: input.action })
+      if (audit.rejectNextFileAction) { audit.rejectNextFileAction = false; throw new Error('找不到文件') }
+      return { ok: true }
+    },
+  },
   assets: {
     importFile: async (input: { projectId: string; fileName: string; contentType: string; bytes: ArrayBuffer }) => {
       audit.uploaded.push({ ...input, text: new TextDecoder().decode(input.bytes) })
@@ -74,6 +99,7 @@ window.oxlycDesktop = {
   },
   roleProfiles: { migrateTextApis: async () => ({ ok: true }), canvasTextApi: async preferred => ({
     choices: [{ vendorKey: 'fixture-api', modelKey: 'hermes-a', label: 'Hermes 测试模型 A', available: true },
+        ...(audit.extraHermesModel ? [{ vendorKey: 'fixture-api', modelKey: audit.extraHermesModel, label: audit.extraHermesModel, available: true }] : []),
         { vendorKey: 'fixture-api', modelKey: 'hermes-b', label: 'Hermes 测试模型 B', available: true },
         { vendorKey: 'fixture-api', modelKey: 'hermes-disabled', label: '不可用的 Hermes 模型', available: false }],
     selected: preferred || null, effective: preferred || { vendorKey: 'fixture-api', modelKey: 'hermes-a' },
@@ -85,6 +111,7 @@ window.oxlycDesktop = {
     steerChatV2: async (sessionId: string, text: string) => { audit.steers.push({ sessionId, messageId: '', text }); return { ok: true } },
     cancelChatV2: async () => ({ ok: true }) },
   nativeCanvas: {
+    reserveTurn: async (scope: CanvasTurnScope) => { audit.reservations.push(scope); return 'fixture-token-' + audit.reservations.length },
     textCompatibility: async () => ({ enabled: false }),
     setTextCompatibility: async enabled => ({ enabled }),
     onTextCompatibilityChanged: () => () => {},
@@ -95,6 +122,8 @@ window.oxlycDesktop = {
       return () => setupListeners.delete(listener)
     },
     refreshClients: async () => { audit.versionChecks++ },
+    openDoubaoAccountSwitcher: async () => { audit.doubaoSwitchOpens++; return { ok: true } },
+    verifyDoubaoChatAccount: async (_projectId: string, _canvasId: string, threadId: string, account: string) => audit.doubaoLegacyOwners[threadId] === account,
     installClient: async (client: CanvasSetupClient) => {
       audit.installed = true
       publishSetup(client, { installed: true, changed: { revision: setupSnapshot.revision + 1, action: 'install' } })
@@ -114,11 +143,12 @@ window.oxlycDesktop = {
     models: async (agent: NativeCanvasAgent = 'codex', force = false) => {
       audit.modelQueries.push(agent)
       audit.modelRefreshes.push(force)
+      const account = agent === 'doubao' && audit.loggedIn ? { accountKey: audit.doubaoAccount } : {}
       if (audit.deferNextModels === agent) { audit.deferNextModels = ''; await new Promise<void>(resolve => { completeModels = resolve }) }
       if (audit.rejectNextModels === agent) { audit.rejectNextModels = ''; throw new Error("Error invoking remote method 'oxlyc:native-canvas:models': Error: 测试目录连接暂时超时") }
-      if (audit.modelOverrides[agent]) return { installed: audit.installed, loggedIn: audit.loggedIn, message: '', models: structuredClone(audit.modelOverrides[agent]!) }
+      if (audit.modelOverrides[agent]) return { installed: audit.installed, loggedIn: audit.loggedIn, message: '', ...account, models: structuredClone(audit.modelOverrides[agent]!) }
       if (agent !== 'codex' && agent !== 'workbuddy') return {
-        installed: audit.installed, loggedIn: audit.loggedIn, message: '',
+        installed: audit.installed, loggedIn: audit.loggedIn, message: '', ...account,
         capabilityNote: agent === 'doubao' ? '通过豆包桌面客户端连接；支持文字和画布工具，不支持直接读图、本机终端或 Skill 脚本。'
           : agent === 'gemini' ? '通过本机 Antigravity 客户端连接 Gemini。' : undefined,
         models: [{ id: `${agent}-a`, name: `${NATIVE_CANVAS_AGENT_NAMES[agent]} 模型 A`, isDefault: true },
@@ -134,6 +164,13 @@ window.oxlycDesktop = {
     skills: async () => {
       if (audit.rejectNextSkills) { audit.rejectNextSkills = false; throw new Error('测试 Skill 读取暂时失败') }
       return skills.slice()
+    },
+    renameSkill: async (id: string, displayName: string) => {
+      const index = skills.findIndex(skill => skill.id === id && skill.source === 'user')
+      if (index < 0) throw new Error('只能重命名用户 Skill')
+      skills[index] = { ...skills[index], displayName: displayName || undefined }
+      sessionStorage.setItem('native-fixture-skills', JSON.stringify(skills))
+      return skills[index]
     },
     deleteSkill: async (id: string) => {
       const index = skills.findIndex(skill => skill.id === id && skill.source === 'user')
@@ -167,11 +204,14 @@ window.oxlycDesktop = {
       audit.steers.push({ sessionId, messageId, text })
       if (audit.rejectNextSteer) { audit.rejectNextSteer = false; throw new Error('客户端拒绝追加，原文保留') }
     },
-    approve: async (id: string, approvalId: string, approved: boolean) => { audit.approvals.push({ id, approvalId, approved }) },
+    approve: async (id: string, approvalId: string, approved: boolean) => {
+      if (audit.rejectNextApproval) { audit.rejectNextApproval = false; throw new Error('测试回执失败') }
+      audit.approvals.push({ id, approvalId, approved })
+    },
   },
 } as unknown as DesktopBridge
 setDesktopActiveProjectId('native-fixture')
-useProjectCanvasStore.setState({ projectId: 'native-fixture', activeCanvasId: 'canvas-one', canvases: [] })
+useProjectCanvasStore.setState({ projectId: 'native-fixture', activeCanvasId: backgroundReceiptFixture ? 'canvas-01b' : 'canvas-one', canvases: [] })
 useGenerationCanvasStore.setState({ generationAiCollapsed: false, nodes: [], edges: [], groups: [] })
 useWorkbenchStore.setState({ assistantWidth: 340 })
 Object.assign(window, { nativeCanvasAudit: audit, nativeCanvasFixture: {
@@ -186,14 +226,40 @@ Object.assign(window, { nativeCanvasAudit: audit, nativeCanvasFixture: {
     if (audit.requests.length) emit({ type: 'canvas-activity', activity })
   },
   emitHermes: (event: Record<string, unknown>) => hermesEvents.get(`hermes-${audit.hermesRequests.length}`)?.(event),
-  finishHermes: (text: string) => {
-    const listener = hermesEvents.get(`hermes-${audit.hermesRequests.length}`)
+  finishHermes: (text: string, sessionId = `hermes-${audit.hermesRequests.length}`) => {
+    const listener = hermesEvents.get(sessionId)
     listener?.({ type: 'result', result: { text } }); listener?.({ type: 'done', reason: 'finished' })
   },
   emit, finishImport: () => completeImport(), finishModels: () => completeModels(), finishStart: () => completeStart(), finishUpload: () => completeUpload(), switchCanvas: (id: string) => useProjectCanvasStore.setState({ activeCanvasId: id }),
+  loadQueueCanvases() {
+    const state = useGenerationCanvasStore.getState()
+    const canvases = ['one', 'two'].map((scene, index) => {
+      const node: GenerationCanvasNode = { id: 'node-' + scene, title: '场景节点 ' + scene, kind: 'text', position: { x: 0, y: 0 } }
+      return { id: 'canvas-' + scene, name: '测试场次 ' + scene, createdAt: index, updatedAt: index,
+        snapshot: { ...state.readDocumentSnapshot(), nodes: [node], edges: [], groups: [] } }
+    })
+    useProjectCanvasStore.setState({ activeCanvasId: canvases[0].id, canvases })
+    state.restoreSnapshot(canvases[0].snapshot)
+  },
+  switchProjectCanvas,
+  loadReceiptCanvases(scenes: { id: string; name: string; nodes: GenerationCanvasNode[] }[], activeCanvasId: string) {
+    const state = useGenerationCanvasStore.getState()
+    const canvases = scenes.map(scene => ({ id: scene.id, name: scene.name, createdAt: 1, updatedAt: 1,
+      snapshot: { ...state.readDocumentSnapshot(), nodes: scene.nodes, edges: [], groups: [], selectedNodeIds: [] } }))
+    useProjectCanvasStore.setState({ activeCanvasId, canvases })
+    state.restoreSnapshot(canvases.find(canvas => canvas.id === activeCanvasId)!.snapshot)
+  },
+  finishInactiveImage(canvasId: string, nodeId: string, result: GenerationNodeResult) {
+    editInactiveCanvas({ projectId: 'native-fixture', canvasId, sceneName: '', nodeTitle: '' }, snapshot => {
+      const node = snapshot.nodes.find(candidate => candidate.id === nodeId)!
+      node.result = result
+      node.status = 'success'
+    })
+  },
+  selectNode: (id: string) => useGenerationCanvasStore.getState().selectNode(id),
   resize: (width: number) => useWorkbenchStore.setState({ assistantWidth: width }),
   seedCanvas: (nodes: GenerationCanvasNode[], groups: NodeGroup[]) => useGenerationCanvasStore.setState({ nodes, groups }),
-  canvasState: () => ({ nodes: useGenerationCanvasStore.getState().nodes, groups: useGenerationCanvasStore.getState().groups,
+  canvasState: () => ({ canvasId: useProjectCanvasStore.getState().activeCanvasId, nodes: useGenerationCanvasStore.getState().nodes, groups: useGenerationCanvasStore.getState().groups,
     selected: useGenerationCanvasStore.getState().selectedNodeIds, category: useWorkbenchStore.getState().activeCategoryId }),
 } })
 
@@ -233,8 +299,9 @@ void i18n.changeLanguage('zh-CN')
 void loadProjectConversations('native-fixture').then(() => {
   function App() {
     const collapsed = useGenerationCanvasStore(state => state.generationAiCollapsed)
+    const canvasId = useProjectCanvasStore(state => state.activeCanvasId)
     return <MantineProvider theme={buildOxlycTheme()} forceColorScheme={theme}><div className="workbench-shell" style={{ height: '100dvh', display: 'flex', flexDirection: 'column' }}>
-      <GenerationWorkspace aiLayout={collapsed ? 'overlay' : 'sidebar'} canvas={attachmentFixture ? <AttachmentCanvasFixture /> : receiptFixture ? <FocusFixture /> : <div className="studio-grid" style={{ height: '100%' }}>测试画布</div>} aiSidebar={<CanvasAssistantEntry defaultCollapsed={false} />} />
+      <GenerationWorkspace aiLayout={collapsed ? 'overlay' : 'sidebar'} canvas={attachmentFixture ? <AttachmentCanvasFixture /> : receiptFixture ? <FocusFixture key={canvasId} /> : <div className="studio-grid" style={{ height: '100%' }}>测试画布</div>} aiSidebar={<CanvasAssistantEntry defaultCollapsed={false} />} />
     </div></MantineProvider>
   }
   createRoot(document.getElementById('root')!).render(<App />)

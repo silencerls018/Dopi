@@ -105,6 +105,17 @@ export function currentArchetypeMode(
   )
 }
 
+export function automaticReferenceMode(archetype: ModelArchetype): ArchetypeMode | undefined {
+  const id = archetype.automaticReferenceModeId
+  return id ? archetype.modes.find(mode => mode.id === id && mode.slots.length > 0) : undefined
+}
+
+/** “＋”、拖入和连线需要先知道能接收哪些素材。这里只预览槽，不修改实际提交模式。 */
+export function referenceInputMode(archetype: ModelArchetype, meta: Record<string, unknown> | undefined): ArchetypeMode {
+  const current = currentArchetypeMode(archetype, meta)
+  return current.intent === 'text' ? automaticReferenceMode(archetype) ?? current : current
+}
+
 /**
  * 当前激活的变体（对称 currentArchetypeMode）。读 `meta.archetype.variantId`，回落 defaultVariantId，
  * 再回落 variants[0]。无 variants 档案 → null（UI 不显示变体段，传输不带变体 model）。
@@ -347,6 +358,11 @@ function clampMetaToModeParams(
     if (!(param.key in next)) continue
     const allowed = param.options.map((o) => o.value)
     if (allowed.includes(next[param.key] as string)) continue
+    const equivalent = allowed.find(value => String(value) === String(next[param.key]))
+    if (equivalent !== undefined) {
+      next = { ...next, [param.key]: equivalent }
+      continue
+    }
     // 存量值越界 → 回落该参数 defaultValue（无 default 则删键，由下游取档案默认）。
     next = { ...next }
     if (param.defaultValue !== undefined) next[param.key] = param.defaultValue

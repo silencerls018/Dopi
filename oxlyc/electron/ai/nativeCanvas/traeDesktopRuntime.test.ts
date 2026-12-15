@@ -12,7 +12,7 @@ import { bindFixtureBreakdownTurn, bindFixtureWritingTurn, entryMarker, referenc
 afterEach(() => vi.unstubAllEnvs());
 
 const directories: string[] = [];
-afterEach(() => { vi.useRealTimers(); for (const directory of directories.splice(0)) fs.rmSync(directory, { recursive: true, force: true }); });
+afterEach(() => { vi.useRealTimers(); for (const directory of directories.splice(0)) fs.rmSync(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); });
 function fixture(onPrompt: (bridge: TraeDesktopBridge) => void) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'oxlyc-trae-desktop-unit-')); directories.push(root);
   const input: NativeCanvasTurnInput = { projectRoot: root, projectId: 'p', canvasId: 'c', threadId: 't', agent: 'traedesktop',
@@ -36,6 +36,15 @@ function answer(bridge: TraeDesktopBridge, summary = 'OK') {
   bridge.onEvent?.({ event: 'done', sessionId: 'own-session', data: { status: 'completed' } });
 }
 describe('personal TRAE native canvas lifecycle', () => {
+  it('makes the session available for continuation after the desktop accepts the prompt', async () => {
+    const f = fixture(() => undefined);
+    const submitted = vi.fn();
+    const running = runTraeDesktopCanvasTurn({ ...f.input, onPromptSubmitted: submitted }, f.dependencies);
+    await vi.waitFor(() => expect(submitted).toHaveBeenCalledOnce());
+    expect(f.requests.some(row => row.method === 'prompt')).toBe(true);
+    answer(f.bridge);
+    await running;
+  });
   it.each(['', '{"rows":[]}'])('uses only the answer following a breakdown tool read (answer=%s)', async final => {
     const f = fixture(() => undefined);
     bindFixtureBreakdownTurn(f.input);

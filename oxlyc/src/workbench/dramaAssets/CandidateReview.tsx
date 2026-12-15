@@ -1,16 +1,17 @@
 import { useState } from 'react'
 import { canReviewDramaImages, setProvisionalDramaImage } from './generation'
-import { candidateImage, commitCandidateChoices, setCandidateChoice } from './candidateReviewDraft'
+import { candidateImage, commitCandidateChoices, removeDramaCandidate, setCandidateChoice } from './candidateReviewDraft'
 import { dramaReservedAssetNames, namedDramaImages } from '../../../electron/shared/drama/imageVersions'
-import { categoryNames, type LibraryDocument, type LibrarySession } from './librarySession'
+import { categoryNames, useActiveDramaGenerationAssets, type LibraryDocument, type LibrarySession } from './librarySession'
 import type { DramaAsset } from './model'
-import { DramaImageChoice } from './DramaImageChoice'
+import { DramaImageChoice, type DramaImageCanvasTarget } from './DramaImageChoice'
 import type { DramaImageRef } from './persistence'
 import './candidateReview.css'
 
 export function CandidateReview({
   doc,
   session,
+  canvasTarget,
   assets,
   scoped,
   initialAssetId,
@@ -19,6 +20,7 @@ export function CandidateReview({
 }: {
   doc: LibraryDocument
   session: LibrarySession
+  canvasTarget?: DramaImageCanvasTarget
   assets: DramaAsset[]
   scoped: boolean
   initialAssetId?: string
@@ -28,11 +30,11 @@ export function CandidateReview({
   const [error, setError] = useState('')
   const [pending, setPending] = useState(false)
   const [activeId, setActiveId] = useState(initialAssetId ?? '')
+  const generating = useActiveDramaGenerationAssets(session.projectId)
   const waiting = assets.filter(a => canReviewDramaImages(doc.generation[a.id]))
   const active = waiting.find(asset => asset.id === activeId) ?? waiting[0]
   const scope = new Set(assets.map(a => a.id))
-  const drafts = Object.entries(doc.candidateReviewChoices ?? {}).filter(([id]) =>
-    scope.has(id) || (!scoped && !doc.library.assets.some(asset => asset.id === id && !asset.archived)))
+  const drafts = Object.entries(doc.candidateReviewChoices ?? {}).filter(([id]) => !scoped || scope.has(id))
   const choices = Object.fromEntries(drafts.filter(([id, choice]) => candidateImage(doc, session.projectId, id, choice)))
   const stale = drafts.filter(([id]) => !choices[id])
   const changed = Object.keys(choices).length
@@ -108,13 +110,14 @@ export function CandidateReview({
             {namedDramaImages(active.name, doc.generation[active.id], reservedNames).map(choice => {
               const picked = choices[active.id]?.key === choice.image.mediaKey
               return <DramaImageChoice key={choice.image.mediaKey} choice={choice}
-                asset={active} session={session} record={doc.generation[active.id]}
-                pressed={picked || (!choices[active.id] && choice.role === 'selected')} disabled={pending}
+                asset={active} session={session} record={doc.generation[active.id]} canvasTarget={canvasTarget}
+                pressed={picked || (!choices[active.id] && choice.role === 'selected')} disabled={pending || !!generating?.has(active.id)}
                 action={picked ? '已选待保存' : choice.role === 'selected' ? '当前定稿' : '选为定稿'}
                 choose={() => void update(current => setCandidateChoice(current, session.projectId, active.id,
                   doc.candidateReviewChoices?.[active.id], choice.role === 'selected' || picked ? undefined :
                     { key: choice.image.mediaKey, previous: doc.generation[active.id]?.selected?.mediaKey }))}
-                onProvisional={image => void setProvisional(active.id, image)} />
+                onProvisional={image => void setProvisional(active.id, image)}
+                onRemove={image => update(current => removeDramaCandidate(current, session.projectId, active.id, image))} />
             })}
           </div>
         </section> : <p className="drama-review-empty">当前范围没有待挑选的候选图。</p>}

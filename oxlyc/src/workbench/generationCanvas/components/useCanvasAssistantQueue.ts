@@ -1,34 +1,53 @@
 import React from 'react'
 import { CANVAS_QUEUE_LIMIT, type CanvasQueuedMessage } from '../../../../electron/shared/canvasAssistantQueue'
 import { readCanvasMessageQueue, updateCanvasMessageQueue } from '../../ai/conversationPersistence'
+import type { WorkbenchAiMessage } from '../../ai/workbenchAiTypes'
 
-export function useCanvasAssistantQueue(projectId: string, canvasId: string, roleId: string, threadId: string) {
+export function pauseChatQueue(projectId: string, roleId: string, threadId: string, reason: string) {
+  updateCanvasMessageQueue(projectId, roleId, threadId, rows => {
+    if (!rows.some(row => row.state === 'queued' || row.state === 'editing')) return rows
+    return rows.map(row => row.state === 'queued' || row.state === 'editing' ? { ...row, state: 'held', error: reason } : row)
+  })
+}
+
+export function lastQuestionTime(message: WorkbenchAiMessage | undefined, canvasId: string): number | undefined {
+  if (message?.role !== 'assistant') return
+  const question = message.canvasActivity?.slice().reverse().find(entry => entry.question?.originCanvasId === canvasId)
+  return question ? question.finishedAt ?? message.createdAt : undefined
+}
+
+export function createCanvasQueueActions(projectId: string, canvasId: string, roleId: string, threadId: string) {
   const scope = JSON.stringify([projectId, canvasId, roleId, threadId])
-  const update = React.useCallback((fn: (rows: CanvasQueuedMessage[]) => CanvasQueuedMessage[]) => {
+  const update = (fn: (rows: CanvasQueuedMessage[]) => CanvasQueuedMessage[]) => {
     if (projectId && canvasId && threadId) updateCanvasMessageQueue(projectId, roleId, threadId, fn)
-  }, [projectId, canvasId, roleId, threadId])
-  const rows = projectId && threadId ? readCanvasMessageQueue(projectId, roleId, threadId).filter(row => row.canvasId === canvasId) : []
-  const remove = React.useCallback((id: string) => update(all => all.filter(row => row.id !== id || row.canvasId !== canvasId)), [update, canvasId])
-  const hold = React.useCallback((error: string, id?: string) => update(all => {
+  }
+  const remove = (id: string) => update(all => all.filter(row => row.id !== id || row.canvasId !== canvasId))
+  const hold = (error: string, id?: string) => update(all => {
     let changed = false
     const next = all.map(row => {
       if (row.canvasId !== canvasId || (id && row.id !== id) || (!id && row.state !== 'queued' && row.state !== 'editing')) return row
       changed = true; return { ...row, state: 'held' as const, error }
     })
     return changed ? next : all
-  }), [update, canvasId])
-  React.useEffect(() => () => hold('会话已切换，点击立刻发送继续。'), [scope, hold])
-  const enqueue = (text: string, config: Pick<CanvasQueuedMessage, 'model' | 'reasoningEffort' | 'selectedNodeIds' | 'attachments' | 'nativeSkill'>) => {
+  })
+  const holdUnfinishedEdits = () => update(all => {
+    if (!all.some(row => row.canvasId === canvasId && row.state === 'editing')) return all
+    return all.map(row => row.canvasId === canvasId && row.state === 'editing'
+      ? { ...row, state: 'held' as const, error: '修改尚未发送，请核对后继续。' } : row)
+  })
+  const enqueue = (text: string, config: Pick<CanvasQueuedMessage, 'model' | 'reasoningEffort' | 'contextWindow' | 'hermesModel' | 'selectedNodeIds' | 'pinnedNodeId' | 'attachments' | 'nativeSkill' | 'canvasChoice'>, questionTime?: number) => {
     if (!text.trim() || text.length > 256_000 || text.includes('\0')) throw new Error('消息为空或过长')
     update(all => {
       if (all.length >= CANVAS_QUEUE_LIMIT) throw new Error(`最多排队 ${CANVAS_QUEUE_LIMIT} 条，请先发送或删除部分消息`)
-      return [...all, { ...config, id: crypto.randomUUID(), canvasId, text, createdAt: Date.now(), state: 'queued' }]
+      const message: CanvasQueuedMessage = { ...config, id: crypto.randomUUID(), canvasId, text, createdAt: Date.now(), state: 'queued' }
+      const before = questionTime === undefined ? -1 : all.findIndex(row => row.canvasId === canvasId && row.state !== 'sending' && row.createdAt < questionTime)
+      return before < 0 ? [...all, message] : [...all.slice(0, before), message, ...all.slice(before)]
     })
   }
   const claim = (id: string): CanvasQueuedMessage | undefined => {
     let claimed: CanvasQueuedMessage | undefined
     update(all => {
-      if (all.some(row => row.canvasId === canvasId && row.state === 'sending')) return all
+      if (all.some(row => row.state === 'sending')) return all
       return all.map(row => {
         if (row.canvasId !== canvasId || row.id !== id || row.state === 'editing') return row
         claimed = row
@@ -40,7 +59,8 @@ export function useCanvasAssistantQueue(projectId: string, canvasId: string, rol
   const edit = (id: string, text: string) => {
     if (!text.trim() || text.length > 256_000 || text.includes('\0')) return
     update(all => all.map(row => row.canvasId === canvasId && row.id === id && row.state !== 'sending'
-      ? { ...row, id: crypto.randomUUID(), text, state: row.state === 'held' ? 'held' : 'queued', error: row.state === 'held' ? row.error : undefined } : row))
+      ? { ...row, id: crypto.randomUUID(), text, canvasChoice: text === row.text ? row.canvasChoice : undefined,
+        state: row.state === 'held' ? 'held' : 'queued', error: row.state === 'held' ? row.error : undefined } : row))
   }
   const startEdit = (id: string) => update(all => all.map(row => row.canvasId === canvasId && row.id === id && row.state !== 'sending'
     ? { ...row, state: 'editing', error: undefined } : row))
@@ -48,5 +68,12 @@ export function useCanvasAssistantQueue(projectId: string, canvasId: string, rol
     ? { ...row, state: original.state, error: original.error } : row))
   const restore = (id: string, state: CanvasQueuedMessage['state'], error?: string) => update(all => all.map(row => row.canvasId === canvasId && row.id === id
     ? { ...row, state, error } : row))
-  return { scope, rows, enqueue, claim, remove, hold, edit, restore, startEdit, cancelEdit }
+  return { scope, enqueue, claim, remove, hold, edit, restore, startEdit, cancelEdit, holdUnfinishedEdits }
+}
+
+export function useCanvasAssistantQueue(projectId: string, canvasId: string, roleId: string, threadId: string) {
+  const actions = React.useMemo(() => createCanvasQueueActions(projectId, canvasId, roleId, threadId), [projectId, canvasId, roleId, threadId])
+  React.useEffect(() => actions.holdUnfinishedEdits, [actions])
+  const rows = projectId && threadId ? readCanvasMessageQueue(projectId, roleId, threadId).filter(row => row.canvasId === canvasId) : []
+  return { ...actions, rows }
 }

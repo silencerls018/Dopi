@@ -21,6 +21,7 @@ type Props = {
   allowOutfitNotes: boolean
   outfitNotes: Record<string, string>
   assetPromptDrafts?: Record<string, string>
+  savedPromptEditIds?: string[]
   onAssetPromptChange: (id: string, value?: string) => void
   onOutfitNoteChange: (id: string, value: string) => void
   outfitReferences: DramaReferenceOverrides
@@ -38,6 +39,7 @@ function referenceViews(asset: DramaAsset, doc: LibraryDocument, overrides?: Dra
   if (replay && record.runReferences) {
     const sources = submittedSources(record)
     return record.runReferences.flatMap((url, i) => sources[i]?.role === 'outfit' ? [] : [{
+      sourceId: record.runTurnaroundSource ? asset.id : sources[i]?.sourceId,
       sourceName: record.runTurnaroundSource ? '角色三视图底图' : sources[i]?.sourceName || '任务参考图',
       url, state: '原任务已使用',
     }])
@@ -45,6 +47,7 @@ function referenceViews(asset: DramaAsset, doc: LibraryDocument, overrides?: Dra
   return dramaReferenceInputs(asset, doc.generation, replay ? undefined : overrides).map(input => {
     const source = input.sourceId ? doc.library.assets.find(item => item.id === input.sourceId) : undefined
     return {
+      sourceId: input.sourceId,
       sourceName: input.pinned ? input.sourceName : source?.name || input.sourceName,
       url: input.image?.url,
       state: input.image ? (input.pinned ? (input.sourceId ? '本次选用 · 项目定稿' : '本次选用 · 本地图片') : '已关联底图')
@@ -58,7 +61,7 @@ function ReferenceImages({ inputs, emptyThumb, actions, roleName = '角色原型
 }) {
   return <div className="batch-reference-inputs">
     {inputs.map((input, index) => <div className="batch-reference-input" key={index}>
-      {input.url ? <DramaPreviewImage src={input.url} label={input.sourceName + ' · ' + roleName}>
+      {input.url ? <DramaPreviewImage src={input.url} label={input.sourceName + ' · ' + roleName} assetId={input.sourceId ?? undefined} sourceName={input.sourceName}>
         <img src={input.url} alt={(roleName === '角色原型' ? '当前原型图' : roleName) + ' · ' + input.sourceName} />
       </DramaPreviewImage> : emptyThumb || <span className="batch-reference-empty-icon"><IconPhoto size={24} stroke={1.5} aria-hidden="true" /></span>}
       <div><strong>{input.sourceName}</strong><small>{input.state}</small>{index === 0 && actions}</div>
@@ -140,7 +143,7 @@ export function BatchAssetReferences(props: Props) {
 
 function CharacterReference({ projectId, doc, asset, overrides, onChange, disabled, onImportingChange,
   allowOutfitNotes, outfitNotes, onOutfitNoteChange, outfitReferences, onOutfitReferenceChange,
-  assetPromptDrafts, onAssetPromptChange }: Props & { asset: DramaAsset }) {
+  assetPromptDrafts, onAssetPromptChange, savedPromptEditIds }: Props & { asset: DramaAsset }) {
   const [choosing, setChoosing] = useState(false)
   const [query, setQuery] = useState('')
   const [importing, setImporting] = useState(false)
@@ -243,7 +246,7 @@ function CharacterReference({ projectId, doc, asset, overrides, onChange, disabl
           if (file) void upload(file)
         }} />}
       <div className="batch-reference-label">角色原型图</div>
-      <ReferenceImages inputs={inputs.length ? inputs : [{ sourceName: replay ? '原任务未使用底图' : '尚未选择原型图',
+      <ReferenceImages inputs={inputs.length ? inputs : [{ sourceId: null, sourceName: replay ? '原任务未使用底图' : '尚未选择原型图',
         url: undefined, state: replay ? '' : '换装时选用同一角色的底图，保留人物长相。' }]} actions={actions}
         emptyThumb={!replay && <button className="batch-reference-add" type="button" disabled={locked} onClick={() => filePicker.current?.click()}
           title="点击选择或拖入本地图片" aria-label={'选择本地原型图 · ' + asset.name}>
@@ -253,6 +256,7 @@ function CharacterReference({ projectId, doc, asset, overrides, onChange, disabl
         {!choosing && sameCharacter.length > 0 && <div className="batch-reference-related" role="group" aria-label="同角色定稿">
           <small>同角色定稿</small>
           <div>{sameCharacter.map(item => <button type="button" key={item.other.id}
+            data-drama-preview-src={item.image.url} data-drama-preview-label={item.other.name} data-drama-preview-asset={item.other.id}
             aria-label={'用作原型 · ' + item.other.name} title={'使用定稿图 · ' + item.other.name}
             onClick={() => chooseCandidate(item)}>
             <img src={item.image.url} alt="" loading="lazy" />
@@ -265,6 +269,7 @@ function CharacterReference({ projectId, doc, asset, overrides, onChange, disabl
           {candidates.length > 6 && <input type="search" value={query} aria-label="搜索项目定稿图" placeholder="搜索资产名称" onChange={e => setQuery(e.target.value)} />}
           {visible.length ? <div className="batch-reference-grid">
             {visible.map(item => <button type="button" key={item.other.id} disabled={locked}
+              data-drama-preview-src={item.image.url} data-drama-preview-label={item.other.name} data-drama-preview-asset={item.other.id}
               aria-label={'使用定稿图 · ' + item.other.name} onClick={() => chooseCandidate(item)}>
               <img src={item.image.url} alt="" loading="lazy" /><span>{item.other.name}</span></button>)}
           </div> : <p>{candidates.length ? '没有匹配的定稿图。' : '项目中还没有定稿图，可从本地上传原型图。'}</p>}
@@ -274,7 +279,8 @@ function CharacterReference({ projectId, doc, asset, overrides, onChange, disabl
       {allowOutfitNotes && !replay && <OutfitReferenceField projectId={projectId} doc={doc} characterName={asset.name}
         value={outfitReferences[asset.id]} onChange={value => onOutfitReferenceChange(asset.id, value)}
         note={note} onNoteChange={text => editingPrompt ? onAssetPromptChange(asset.id, text) : onOutfitNoteChange(asset.id, text)}
-        editingPrompt={editingPrompt} onRestore={editingPrompt && draft !== undefined ? () => onAssetPromptChange(asset.id) : undefined}
+        editingPrompt={editingPrompt} showNote={!savedPromptEditIds?.includes(asset.id)}
+        onRestore={editingPrompt && draft !== undefined ? () => onAssetPromptChange(asset.id) : undefined}
         hasPrototype={inputs.length > 0} disabled={locked}
         onBusyChange={busy => { setBindingOutfit(busy); onImportingChange(busy) }} />}
       {replay && outfit && <ReviewedOutfitPhoto outfit={outfit} />}

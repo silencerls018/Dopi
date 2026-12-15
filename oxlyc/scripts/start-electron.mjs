@@ -5,45 +5,18 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { installChildProcessLifecycle } from "./child-process-lifecycle.mjs";
+import { configureWindowsConsoleEncoding, loadOnboardingAgentEnv } from "./electron-launch-env.mjs";
 
 const require = createRequire(import.meta.url);
 const electron = require("electron");
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
-// Auto-load the onboarding agent LLM (dm-fox gpt-5.5) from .secrets/agent.key so
-// model onboarding works without manual `export`s. Already-set env vars win.
-function loadOnboardingAgentEnv() {
-  const out = {};
-  let key = process.env.OXLYC_ONBOARDING_AGENT_KEY || "";
-  const keyPath = path.join(repoRoot, ".secrets", "agent.key");
-  if (!key && fs.existsSync(keyPath)) {
-    try { key = fs.readFileSync(keyPath, "utf8").trim(); } catch { /* ignore */ }
-  }
-  if (!key) return out;
-  out.OXLYC_ONBOARDING_AGENT_KEY = key;
-  out.OXLYC_ONBOARDING_AGENT_BASE_URL = process.env.OXLYC_ONBOARDING_AGENT_BASE_URL || "https://dm-fox.rjj.cc/codex/v1";
-  out.OXLYC_ONBOARDING_AGENT_MODEL = process.env.OXLYC_ONBOARDING_AGENT_MODEL || "gpt-5.5";
-  out.OXLYC_ONBOARDING_AGENT_PROVIDER = process.env.OXLYC_ONBOARDING_AGENT_PROVIDER || "openai-compatible";
-  return out;
-}
-
 const env = {
   ...process.env,
-  ...loadOnboardingAgentEnv(),
+  ...loadOnboardingAgentEnv(repoRoot),
   OXLYC_LAUNCHER_PID: String(process.pid),
 };
 delete env.ELECTRON_RUN_AS_NODE;
-
-// Windows 下把控制台切到 UTF-8（chcp 65001），与 dev-electron 保持一致，
-// 避免中文路径/用户名下 Electron 子进程输出乱码。可用 OXLYC_SKIP_UTF8_CONSOLE=1 关闭。
-function configureWindowsConsoleEncoding() {
-  if (process.platform !== "win32" || process.env.OXLYC_SKIP_UTF8_CONSOLE === "1") return;
-  const command = process.env.ComSpec || "cmd.exe";
-  spawnSync(command, ["/d", "/s", "/c", "chcp 65001 >nul"], {
-    stdio: "ignore",
-    env: process.env,
-  });
-}
 
 configureWindowsConsoleEncoding();
 
@@ -167,6 +140,10 @@ function buildElectronArgs() {
 }
 
 const args = buildElectronArgs();
+const profile = env.OXLYC_ELECTRON_USER_DATA_DIR?.trim();
+if (profile && !args.some((arg) => arg === "--user-data-dir" || arg.startsWith("--user-data-dir="))) {
+  args.unshift(`--user-data-dir=${path.resolve(profile)}`);
+}
 
 const childProcessLifecycle = installChildProcessLifecycle();
 const child = childProcessLifecycle.track(spawn(electron, args, {

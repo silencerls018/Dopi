@@ -8,6 +8,7 @@ import type { GenerationCanvasNode } from '../model/generationCanvasTypes'
 import { dropKindFromFile } from '../model/nodeAssetDrop'
 import { readVideoDurationSeconds } from '../../../media/videoDurationProbe'
 import { getGenerationNodeFootprintSize } from '../model/generationNodeKinds'
+import { defaultMediaSize } from '../nodes/mediaPreviewSize'
 import { useGenerationCanvasStore } from '../store/generationCanvasStore'
 import { positionInsertionBatch } from '../store/positionInsertionBatch'
 import { getInsertionViewport } from '../store/insertionViewport'
@@ -61,37 +62,6 @@ function isValidImageDimensions(value: ImageDimensions | null): value is ImageDi
     value.width > 0 &&
     value.height > 0,
   )
-}
-
-function previewHeightForDimensions(dimensions: ImageDimensions): number {
-  const nodeWidth = nodeWidthForDimensions(dimensions)
-  const rawHeight = Math.round(nodeWidth * (dimensions.height / dimensions.width))
-  return Math.min(520, Math.max(120, rawHeight))
-}
-
-function nodeWidthForDimensions(dimensions: ImageDimensions): number {
-  const aspectRatio = dimensions.width / dimensions.height
-  if (aspectRatio >= 1.75) return 420
-  if (aspectRatio <= 0.72) return 260
-  return 340
-}
-
-function nodeSizeForDimensions(dimensions: ImageDimensions | null): { width: number; height: number } | undefined {
-  if (!isValidImageDimensions(dimensions)) return undefined
-  return {
-    width: nodeWidthForDimensions(dimensions),
-    height: previewHeightForDimensions(dimensions) + 188,
-  }
-}
-
-function imageMetaForDimensions(dimensions: ImageDimensions | null): Record<string, unknown> {
-  if (!isValidImageDimensions(dimensions)) return {}
-  return {
-    imageWidth: dimensions.width,
-    imageHeight: dimensions.height,
-    imageAspectRatio: dimensions.width / dimensions.height,
-    previewHeight: previewHeightForDimensions(dimensions),
-  }
 }
 
 function layoutColumns(count: number): number {
@@ -363,7 +333,7 @@ export async function importLocalMediaFilesToGenerationCanvas(
       } catch { /* A failed preview probe must not discard the file or its siblings. */ }
       finally { revokeObjectUrl(objectUrl) }
     }
-    const size = nodeSizeForDimensions(dimensions)
+    const size = isValidImageDimensions(dimensions) ? defaultMediaSize(dimensions.width / dimensions.height) : undefined
     return { file, kind, dimensions, size }
   })
   const positions = layoutImportPositions(options.basePosition, prepared)
@@ -393,7 +363,12 @@ export async function importLocalMediaFilesToGenerationCanvas(
         source: 'local-drop',
         fileName: file.name,
         uploadStatus: 'uploading',
-        ...imageMetaForDimensions(dimensions),
+        ...(dimensions && size && {
+          imageWidth: dimensions.width,
+          imageHeight: dimensions.height,
+          imageAspectRatio: dimensions.width / dimensions.height,
+          previewHeight: size.height,
+        }),
       },
     }, { persist: false })
     created.push({ node, file, kind })

@@ -103,11 +103,12 @@ await withProductionFixture('tests/ux/canvas-native-assistant.fixture.tsx', 'can
   await blocks.first().getByRole('button', { name: '复制框内内容' }).click()
   assert.equal(await readClipboard(), prompt, 'stream completion copies the newest content')
 
+  const setTheme = theme => page.evaluate(theme => {
+    document.documentElement.dataset.theme = theme
+    document.documentElement.setAttribute('data-mantine-color-scheme', theme)
+  }, theme)
   for (const theme of ['dark', 'light']) {
-    await page.evaluate(theme => {
-      document.documentElement.dataset.theme = theme
-      document.documentElement.setAttribute('data-mantine-color-scheme', theme)
-    }, theme)
+    await setTheme(theme)
     for (const width of [460, 320]) {
       await page.evaluate(width => nativeCanvasFixture.resize(width), width)
       await selectAndOpen(blocks.first().locator('pre'), '保留缩进与中文')
@@ -125,9 +126,76 @@ await withProductionFixture('tests/ux/canvas-native-assistant.fixture.tsx', 'can
     }
   }
   // Restored historical replies also expose the same controls.
-  await page.waitForFunction(() => (sessionStorage.getItem('receipt-conversations') || '').includes('Natural skin texture'))
+  await page.waitForFunction(reply => {
+    const saved = JSON.parse(sessionStorage.getItem('receipt-conversations') || 'null')
+    const threads = saved?.roles['canvas-native-codex:canvas-one']?.generation.threads || []
+    return threads.some(thread => thread.messages.some(message => message.role === 'assistant' && message.content === reply))
+  }, reply)
   await page.reload()
   await blocks.first().getByRole('button', { name: '复制框内内容' }).click()
   assert.equal(await readClipboard(), prompt)
-  console.log('PASS chat copy: Hermes/native/history, both fence formats, exact OS clipboard text, selection menu, dismissals, failures/retry, streamed updates, narrow light/dark layout')
+
+  // The model switch still works on a desktop that provides the official webapp.
+  await page.getByRole('button', { name: '选择本机智能体', exact: true }).click()
+  await page.getByRole('dialog', { name: '选择本机智能体' }).getByRole('button', { name: '豆包', exact: true }).click()
+  await page.locator('.canvas-assistant__current-agent').getByText('豆包', { exact: true }).waitFor()
+  await page.evaluate(() => {
+    window.oxlycDesktop.agentRuntime = { openWebapp: async () => ({ ok: true }) }
+    nativeCanvasFixture.resize(360)
+  })
+  await page.getByRole('button', { name: 'Hermes 模式' }).click()
+  await page.getByRole('combobox', { name: 'Hermes 对话模型' }).waitFor()
+  assert.equal(await page.getByRole('button', { name: /Hermes.*官方页面/ }).count(), 0)
+
+  const sendHermes = async (request, text) => {
+    const before = await page.evaluate(() => nativeCanvasAudit.hermesRequests.length)
+    await input.fill(request)
+    await page.getByRole('button', { name: '发送', exact: true }).click()
+    await page.waitForFunction(count => nativeCanvasAudit.hermesRequests.length > count, before)
+    await page.evaluate(result => nativeCanvasFixture.finishHermes(result), text)
+  }
+  const copyPrompt = async (block, expected) => {
+    await block.getByRole('button', { name: '复制提示词', exact: true }).click()
+    await block.getByText('已复制', { exact: true }).waitFor()
+    assert.equal(await readClipboard(), expected, 'copy just one prompt without its title, fences, trailing newline or comments')
+    assert.equal(await block.locator('pre').evaluate(el => el.scrollWidth <= el.clientWidth + 1), true)
+  }
+  const heading = 'PROMPT 06 — Sena Rho, Close-Up'
+  const portrait = 'An authentic cinematic movie still of Sena Rho, a young crystal forager with shaved-side silver hair and luminous lime eyes, dramatic close-up portrait shot, natural skin texture, subtle organic film grain --ar 16:9 --hd'
+  const note = '特写用了 16:9，要竖幅的话说一声。'
+  const legacy = heading + '\n' + portrait + '\n\n' + note
+  await sendHermes('你写个人物特写的，我看看出图是不是真人', legacy)
+  const oldMessage = page.locator('.canvas-chat__message').filter({ hasText: heading })
+  await oldMessage.getByText(note, { exact: true }).waitFor()
+  const oldBlock = oldMessage.locator('.markdown-code-block')
+  await oldBlock.getByText('复制提示词', { exact: true }).waitFor()
+  await oldMessage.scrollIntoViewIfNeeded()
+  for (const theme of ['dark', 'light']) {
+    await setTheme(theme)
+    await page.locator('.canvas-assistant').screenshot({ path: path.join(output, `copy-legacy-prompt-${theme}.png`) })
+    assert.ok(await oldBlock.evaluate(block => {
+      const button = block.querySelector('button').getBoundingClientRect()
+      const text = block.querySelector('pre').getBoundingClientRect()
+      return button.top >= text.bottom && button.right <= block.getBoundingClientRect().right
+    }), 'narrow prompt toolbar stays inside the block and below the prompt')
+  }
+  await copyPrompt(oldBlock, portrait)
+  await oldMessage.getByRole('button', { name: '复制回复', exact: true }).click()
+  assert.equal(await readClipboard(), legacy, 'rendering an old prompt does not rewrite the entire reply')
+
+  const versions = ['雨后街灯，镜头缓慢向前。\n  保持同一侧光。', 'A quiet city in blue hour. --ar 9:16']
+  const prompts = versions.map((body, index) => '方案 ' + (index + 1) + '\n\n```prompt\n' + body + '\n```').join('\n\n')
+  await sendHermes('再写两个方案', prompts)
+  const alternatives = page.locator('.canvas-chat__message').filter({ hasText: '方案 1' })
+  await alternatives.getByText('方案 2', { exact: true }).waitFor()
+  for (const [i, expected] of versions.entries()) await copyPrompt(alternatives.locator('.markdown-code-block').nth(i), expected)
+  await alternatives.getByRole('button', { name: '复制回复', exact: true }).click()
+  assert.equal(await readClipboard(), prompts)
+  await page.waitForFunction(text => {
+    const saved = JSON.parse(sessionStorage.getItem('receipt-conversations') || 'null')
+    return saved?.roles['canvas-assistant']?.generation.threads.some(thread => thread.messages.some(message => message.content === text))
+  }, prompts)
+  await page.reload()
+  await copyPrompt(oldBlock, portrait)
+  console.log('PASS chat copy: Hermes/Doubao switching, native/history, legacy and fenced prompts, exact clipboard text, selection, failures/retry, streamed updates, narrow light/dark layout')
 })

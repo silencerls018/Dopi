@@ -23,16 +23,15 @@ describe('SimpAI run payload compatibility', () => {
       generation_config: { image_number: 1 }, resolution_config: { template: 'Flux' },
     }
     const payload = buildSimpaiRunPayload({ ...base, preset })
-    const node = payload.preset_node as Record<string, any>
-    expect(node.node_type).toBe('classic')
-    expect(node.type).toBeUndefined()
-    expect(node.runtime.scene_frontend).toBe('')
-    expect(node.classic_mode).toBe('t2i')
-    expect(node.params.seed_random).toBe(true)
-    expect(node.ip_params.types).toHaveLength(4)
-    expect(node.enhance_params.regions).toHaveLength(3)
-    expect(node.models_config.defaults).toBe(preset.models_config)
-    expect(node.models_config.defaults.loras[0].model).toBe('default.safetensors')
+    expect(payload.preset_node).toMatchObject({
+      node_type: 'classic', runtime: { scene_frontend: '' }, classic_mode: 't2i',
+      params: { seed_random: true },
+    })
+    expect(payload.preset_node).not.toHaveProperty('type')
+    expect(payload.preset_node).toHaveProperty('ip_params.types.length', 4)
+    expect(payload.preset_node).toHaveProperty('enhance_params.regions.length', 3)
+    expect(payload.preset_node).toHaveProperty('models_config.defaults.loras.0.model', 'default.safetensors')
+    expect((payload.preset_node as { models_config: { defaults: unknown } }).models_config.defaults).toBe(preset.models_config)
   })
 
   it('uses theme defaults and task method for a scene preset', () => {
@@ -51,9 +50,9 @@ describe('SimpAI run payload compatibility', () => {
     expect(defaults).toMatchObject({ prompt: '默认提示词', negative_prompt: '', seed_random: true, image_seed: 0, scene_steps: 18 })
     expect(defaults.scene_aspect_ratio).toBeUndefined()
     const payload = buildSimpaiRunPayload({ ...base, preset, theme: 'portrait', params: defaults })
-    const node = payload.preset_node as Record<string, any>
-    expect(node.type).toBe('preset')
-    expect(node.runtime).toMatchObject({ scene_frontend: 'scene', scene_theme: 'portrait', task_method: 'portrait_task' })
+    expect(payload.preset_node).toMatchObject({
+      type: 'preset', runtime: { scene_frontend: 'scene', scene_theme: 'portrait', task_method: 'portrait_task' },
+    })
   })
 
   it('turns a selected canvas ratio into explicit backend dimensions and compatible params', () => {
@@ -66,14 +65,13 @@ describe('SimpAI run payload compatibility', () => {
       preset,
       resolutionOverrides: { aspect_ratio: '1280*720' },
     })
-    const node = payload.preset_node as Record<string, any>
-    expect(node.resolution_config.mode).toBe('custom')
-    expect(node.resolution_config.overrides).toMatchObject({
+    expect(payload.preset_node).toHaveProperty('resolution_config.mode', 'custom')
+    expect(payload.preset_node).toHaveProperty('resolution_config.overrides', expect.objectContaining({
       aspect_ratio: '1280*720', width: 1280, height: 720, use_input_aspect: false,
       random_aspect_ratio: false, random_aspect_ratio_checkbox: false,
-    })
-    expect(node.params).toMatchObject({
+    }))
+    expect(payload.preset_node).toHaveProperty('params', expect.objectContaining({
       aspect_ratio: '1280*720', aspect_ratios_selection: '1280*720', scene_aspect_ratio: '1280*720',
-    })
+    }))
   })
 })

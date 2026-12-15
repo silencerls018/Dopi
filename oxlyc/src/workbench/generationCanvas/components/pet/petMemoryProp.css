@@ -1,0 +1,38 @@
+[data-pet-memory-prop] {
+  position: absolute;
+  left: -36px;
+  bottom: 9px;
+  width: 46px;
+  height: 54px;
+  pointer-events: none;
+  overflow: visible;
+  filter: drop-shadow(0 1px 1px #4b164858);
+}
+.pet-prop-light { filter: drop-shadow(0 0 3px #ffae64cf); }
+@media (prefers-reduced-motion: no-preference) {
+  [data-prop-playing] .pet-prop-hang { transform-origin: 22px 7px; animation: pet-prop-swing 1.65s ease-in-out; }
+  [data-prop-playing] .pet-prop-stem { transform-origin: 22px 45px; animation: pet-prop-swing 1.35s ease-in-out; }
+  [data-prop-playing] .pet-prop-clap { transform-origin: 9px 29px; animation: pet-prop-clap .98s ease-in-out; }
+  [data-prop-playing] .pet-prop-flight { transform-origin: 22px 24px; animation: pet-prop-flight 1.7s ease-in-out; }
+  [data-prop-playing] .pet-prop-kite { transform-origin: 14px 44px; animation: pet-prop-swing 1.7s ease-in-out reverse; }
+  [data-prop-playing] .pet-prop-fin { transform-origin: 15px 22px; animation: pet-prop-swing .55s ease-in-out 3; }
+  [data-prop-playing] .pet-prop-bob { animation: pet-prop-bob .8s ease-in-out 2; }
+  [data-prop-playing] .pet-prop-spray { animation: pet-prop-rise .75s ease-out 2; }
+  [data-prop-playing] .pet-prop-rise { animation: pet-prop-rise 1.5s ease-out; }
+  [data-prop-playing] .pet-prop-toast { transform-origin: 0 43px; animation: pet-prop-toast 1.2s ease-in-out; }
+  [data-prop-playing] .pet-prop-share { animation: pet-prop-share 1.35s ease-in-out; }
+}
+@keyframes pet-prop-swing { 24% { rotate: 11deg; } 52% { rotate: -8deg; } 79% { rotate: 4deg; } }
+@keyframes pet-prop-clap { 45% { rotate: -18deg; } 57% { rotate: 0deg; } 68% { rotate: -5deg; } }
+@keyframes pet-prop-flight {
+  32% { transform: translate(2px,-6px) rotate(-10deg); }
+  68% { transform: translate(-2px,1px) rotate(8deg); }
+}
+@keyframes pet-prop-bob { 50% { transform: translateY(-4px); } }
+@keyframes pet-prop-rise {
+  65% { transform: translateY(-6px); opacity: 1; }
+  77% { transform: translateY(-8px); opacity: 0; }
+  78% { transform: translateY(3px); opacity: 0; }
+}
+@keyframes pet-prop-toast { 36%, 52% { transform: translateY(-4px) rotate(6deg); } 70% { rotate: -4deg; } }
+@keyframes pet-prop-share { 26%, 54% { transform: translateX(2px); } 78% { transform: translateX(-2px); } }

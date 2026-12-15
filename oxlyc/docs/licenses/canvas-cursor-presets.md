@@ -1,6 +1,6 @@
 # Canvas cursor preset notices
 
-The canvas cursor selector includes unmodified pointer geometry from these upstream open-source cursor projects.
+These notices document the retired cursor library used in earlier builds. The current canvas selector contains the system pointer, original Dopi drawings and user uploads.
 
 ## Bibata Cursor
 

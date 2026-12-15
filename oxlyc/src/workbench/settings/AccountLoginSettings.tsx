@@ -10,6 +10,8 @@ import { nativeCanvasAgentChoices } from '../generationCanvas/agent/nativeCanvas
 import { isNativeCanvasAgent, type NativeCanvasAgent } from '../../../electron/shared/nativeCanvas'
 import libtvLogo from '../../assets/account-login/libtv.png'
 // Official website icons, copied unchanged; provenance: assets/account-login/official-media-icons.json.
+import tapnowLogo from '../../assets/account-login/tapnow.png'
+import { TapnowSettingsSection } from './TapnowSettingsSection'
 import oiioiiLogo from '../../assets/account-login/oiioii.ico'
 import { OiioiiSettingsSection } from './OiioiiSettingsSection'
 import { MediaCliSettingsSection } from './MediaCliSettingsSection'
@@ -25,7 +27,7 @@ import { LibtvConnectionSection } from './LibtvConnectionSection'
 import type { LibtvConnection } from './useLibtvConnection'
 
 const accounts = nativeCanvasAgentChoices
-type AccountSelection = NativeCanvasAgent | 'libtv' | 'oiioii' | MediaCliProvider | CreativeProvider
+type AccountSelection = NativeCanvasAgent | 'libtv' | 'tapnow' | 'oiioii' | MediaCliProvider | CreativeProvider
 
 export function AccountLoginSettings({ libtvConnection, initialAccount = 'workbuddy', active = true }: { libtvConnection?: LibtvConnection; initialAccount?: AccountSelection; active?: boolean }): JSX.Element {
   const { t } = useTranslation()
@@ -35,7 +37,9 @@ export function AccountLoginSettings({ libtvConnection, initialAccount = 'workbu
     setSelected(id)
     setVisited(current => current.includes(id) ? current : [...current, id])
   }
-  const providers = [...accounts, ...(libtvConnection ? [{ id: 'libtv' as const, name: 'LibTV', logo: libtvLogo }] : []), { id: 'oiioii' as const, name: 'OiiOii', logo: oiioiiLogo }, { id: 'xiaoyunque' as const, name: '小云雀', logo: xiaoyunqueLogo }, { id: 'nadou' as const, name: '纳逗 Pro', logo: nadouLogo },
+  const providers = [...accounts, ...(libtvConnection ? [{ id: 'libtv' as const, name: 'LibTV', logo: libtvLogo }] : []),
+    { id: 'tapnow' as const, name: 'TapNow', logo: tapnowLogo }, { id: 'oiioii' as const, name: 'OiiOii', logo: oiioiiLogo },
+    { id: 'xiaoyunque' as const, name: '小云雀', logo: xiaoyunqueLogo }, { id: 'nadou' as const, name: '纳逗 Pro', logo: nadouLogo },
     { id: 'flova' as const, name: 'Flova', logo: flovaLogo }, { id: 'seko' as const, name: 'Seko', logo: sekoLogo }, { id: 'skywork' as const, name: '天工 · Skywork', logo: skyworkLogo }]
   const groups = [
     { key: 'text', icon: IconMessageCircle, providers: providers.slice(0, accounts.length) },
@@ -75,8 +79,10 @@ export function AccountLoginSettings({ libtvConnection, initialAccount = 'workbu
         {group.providers.map((account, index) => <button key={account.id} type="button" id={`${id}-${account.id}-tab`} data-account-tab={account.id} role="tab" aria-label={account.id === 'libtv' ? t('settings.connections.accountProvider', { name: account.name }) : account.name}
             aria-controls={`${id}-${account.id}-panel`} aria-describedby={`${id}-${group.key}-title`} aria-selected={selected === account.id} tabIndex={selected === account.id || index === 0 && !group.providers.some(item => item.id === selected) ? 0 : -1}
             onClick={() => selectProvider(account.id)} className="account-provider">
-            <span className={cn('account-provider-logo', account.id === 'libtv' && 'account-provider-logo-libtv')}><img src={account.logo} alt="" style={account.id === 'doubao' || account.id === 'doubaocli' ? { transform: 'scale(2.7)' } : undefined} /></span>
-            <strong>{account.name}</strong><small>{isNativeCanvasAgent(account.id)
+            <span className={cn('account-provider-logo', account.id === 'libtv' && 'account-provider-logo-libtv')}><img src={account.logo} alt="" /></span>
+            <strong>{account.name}</strong><small>{account.id === 'zcode' && connections.setup.clients.zcode?.progress
+              ? t(`settings.connections.canvasAgents.${connections.setup.clients.zcode.progress.phase}`)
+              : isNativeCanvasAgent(account.id)
               ? t(`settings.connections.canvasAgents.states.${connections.connections[account.id].pending ? 'checking' : canvasAgentConnectionState(connections.connections[account.id].status, connections.connections[account.id].error)}`)
               : t(`settings.connections.${account.id === 'seko' ? 'videoOnly' : account.id === 'skywork' ? 'imageOnly' : 'media'}`)}</small>
           </button>)}
@@ -88,6 +94,9 @@ export function AccountLoginSettings({ libtvConnection, initialAccount = 'workbu
       </div> })}
       </div>
     <div className="account-provider-details" hidden={isNativeCanvasAgent(selected)}>
+      <div id={`${id}-tapnow-panel`} role="tabpanel" aria-labelledby={`${id}-tapnow-tab`} hidden={selected !== 'tapnow'}>
+        {visited.includes('tapnow') ? <TapnowSettingsSection active={active && selected === 'tapnow'} /> : null}
+      </div>
       {(['flova', 'seko', 'skywork'] as const).map(provider => <div key={provider} id={`${id}-${provider}-panel`} role="tabpanel" aria-labelledby={`${id}-${provider}-tab`} hidden={selected !== provider}>
         {visited.includes(provider) ? <CreativeMediaSettingsSection provider={provider} active={selected === provider} /> : null}
       </div>)}

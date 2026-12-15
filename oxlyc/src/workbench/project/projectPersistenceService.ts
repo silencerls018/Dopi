@@ -102,7 +102,6 @@ function writeLastActiveProjectId(projectId: string): void {
 export type WorkbenchProjectPersistenceService = {
   hydrateProject: (projectId: string) => Promise<WorkbenchProjectRecordV1 | null>
   hydrateInitialProject: () => Promise<WorkbenchProjectRecordV1 | null>
-  persistProject: (project: LocalProjectSummary, payload: WorkbenchProjectPayload) => Promise<WorkbenchProjectRecordV1>
   bindProjectPersistence: (input: {
     project: LocalProjectSummary
     isHydrating: () => boolean
@@ -113,13 +112,6 @@ export type WorkbenchProjectPersistenceService = {
 }
 
 export function createWorkbenchProjectPersistenceService(deps: Dependencies): WorkbenchProjectPersistenceService {
-  const persistProject = async (project: LocalProjectSummary, payload: WorkbenchProjectPayload): Promise<WorkbenchProjectRecordV1> => {
-    const localSaved = await saveLocalProjectAsync(project.id, payload, project.name)
-    writeLastActiveProjectId(localSaved.id)
-    deps.setActiveProject(localSaved)
-    return localSaved
-  }
-
   const bindProjectPersistence = (input: {
     project: LocalProjectSummary
     isHydrating: () => boolean
@@ -133,9 +125,9 @@ export function createWorkbenchProjectPersistenceService(deps: Dependencies): Wo
       savedAt: input.project.savedAt,
       isHydrating: input.isHydrating,
       canPersist: input.canPersist,
-      saveProjectSync: saveLocalProject,
-      saveProject: async (_projectId, payload, _projectName) => {
-        const localSaved = await saveLocalProjectAsync(input.project.id, payload, input.project.name)
+      saveProjectSync: (id, payload) => saveLocalProject(id, payload),
+      saveProject: async (_projectId, payload) => {
+        const localSaved = await saveLocalProjectAsync(input.project.id, payload)
         writeLastActiveProjectId(localSaved.id)
         return localSaved
       },
@@ -175,7 +167,7 @@ export function createWorkbenchProjectPersistenceService(deps: Dependencies): Wo
       lastCategoryMigrationDiagnostic = diagnostic
     }
     const savedAt = changed
-      ? (await saveLocalProjectAsync(upgraded.id, upgraded.payload, upgraded.name)).savedAt
+      ? (await saveLocalProjectAsync(upgraded.id, upgraded.payload)).savedAt
       : upgraded.savedAt
     initializeProjectSaveStatus(upgraded.id, savedAt, true)
     restoreWorkbenchProjectPayload(upgraded.payload, upgraded.id)
@@ -199,7 +191,6 @@ export function createWorkbenchProjectPersistenceService(deps: Dependencies): Wo
   return {
     hydrateProject,
     hydrateInitialProject,
-    persistProject,
     bindProjectPersistence,
   }
 }

@@ -2,10 +2,10 @@
 // 把 useCanvasViewportGestures（平移/缩放）与 useMarqueeSelection（框选）组合成一组
 // stage handler，让 GenerationCanvas 只挂一处、不必关心二者分工：
 //   · capture 阶段：空格/中键/右键平移抢在节点之前（gestures）。
-//   · bubble 阶段：**这里是唯一的仲裁点**——空白左键拖=平移、Shift+左键拖=框选、
+//   · bubble 阶段：空白左键拖=框选（Shift 追加）、只读时为平移，
 //     空白左键点一下（没超阈值）=清空选区。命中节点/控件的事件根本到不了这（它们自己 stopPropagation）。
 import React from 'react'
-import { resolveCanvasPointerDownAction, isCanvasInteractiveTarget } from './canvasPointerGestureModel'
+import { CANVAS_BLANK_CLICK_EVENT, resolveCanvasPointerDownAction, isCanvasInteractiveTarget } from './canvasPointerGestureModel'
 import { useCanvasViewportGestures } from './useCanvasViewportGestures'
 import { useMarqueeSelection, type MarqueeRect } from './useMarqueeSelection'
 
@@ -53,15 +53,20 @@ export function useCanvasPointerInteractions(args: Args): CanvasPointerInteracti
     setActiveEdge: args.setActiveEdge,
     activeEdgeId: args.activeEdgeId,
   })
+  const { readOnly, clearSelection, stageRef } = args
+  // Only notify overlays in this workspace once the gesture has resolved to a click.
+  const onBlankClick = React.useCallback(() => {
+    if (!readOnly) clearSelection()
+    stageRef.current?.dispatchEvent(new Event(CANVAS_BLANK_CLICK_EVENT, { bubbles: true }))
+  }, [clearSelection, readOnly, stageRef])
   const marquee = useMarqueeSelection({
     stageRef: args.stageRef,
     offsetRef: args.offsetRef,
     zoomRef: args.zoomRef,
     activeCategoryId: args.activeCategoryId,
     selectNodesInRect: args.selectNodesInRect,
-    clearSelection: args.clearSelection,
+    onBlankClick,
   })
-  const { readOnly, clearSelection } = args
 
   const onPointerDown = React.useCallback((event: React.PointerEvent<HTMLDivElement>) => {
     // spaceHeld 恒传 false：空格档已在 capture 阶段接走并 stopPropagation，走不到这。
@@ -85,10 +90,9 @@ export function useCanvasPointerInteractions(args: Args): CanvasPointerInteracti
   }, [gestures, marquee])
   const onPointerUp = React.useCallback((event: React.PointerEvent<HTMLDivElement>) => {
     // 「拖动画布」与「点空白取消选中」是同一个手势，抬手时才分得开（见 gestures.handlePointerUp）。
-    const emptyClick = gestures.handlePointerUp(event)
-    if (emptyClick && !readOnly) clearSelection()
+    if (gestures.handlePointerUp(event)) onBlankClick()
     marquee.handlePointerUp(event)
-  }, [clearSelection, gestures, marquee, readOnly])
+  }, [gestures, marquee, onBlankClick])
   const onPointerCancel = React.useCallback((event: React.PointerEvent<HTMLDivElement>) => {
     gestures.handlePointerCancel(event)
     marquee.handlePointerCancel(event)

@@ -60,6 +60,7 @@ try {
   const page = await host.firstWindow()
   await page.waitForLoadState('load')
   const mainId = await host.evaluate(() => global.mainWindow.id)
+  assert.equal(await host.evaluate(() => global.mainWindow.webContents.getLastWebPreferences().sandbox), true)
   const main = await inspect(host, mainId)
   const popupCreated = host.waitForEvent('window')
   await page.evaluate(() => {
@@ -74,7 +75,10 @@ try {
   checkTool(cthink, 'cthink', 'resources/window-icons/cthink.ico')
 
   const libraryCreated = host.waitForEvent('window')
-  await page.evaluate(() => window.open('about:blank', 'oxlyc-drama-library', 'popup=yes') !== null)
+  assert.equal(await page.evaluate(() => {
+    const library = window.open('about:blank', 'oxlyc-drama-library', 'popup=yes')
+    return library?.opener === window && !!library.document.body
+  }), true, 'asset library retains its same-origin opener')
   await libraryCreated
   const libraryId = await host.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find(win => win.getTitle() === '全剧资产库').id)
   const library = await inspect(host, libraryId)

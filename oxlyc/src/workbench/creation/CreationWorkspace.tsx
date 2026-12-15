@@ -2,7 +2,7 @@ import { uiText } from '../../../electron/i18n/uiText'
 import React from 'react'
 import { useTranslation } from 'react-i18next'
 import { cn } from '../../utils/cn'
-import CreationAiPanel from './CreationAiPanel'
+import { CreationBotPanel } from './CreationBotPanel'
 import WorkbenchEditor from './WorkbenchEditor'
 import StoryboardPlanEditor from './storyboard/StoryboardPlanEditor'
 import CreationOutline from './CreationOutline'
@@ -10,11 +10,8 @@ import { OxlycAILabel, WorkbenchButton } from '../../design'
 import { useWorkbenchStore } from '../workbenchStore'
 import { extractWorkbenchDocumentText } from './creationAiModes'
 import { parseScriptScenes } from './scriptOutline'
-import { readWindowUrlParam } from '../windowUrlParam'
-import { saveCreationReadingContext } from './roleReadingContext'
 import ArchivedPromptViewer from './ArchivedPromptViewer'
-import { archivedPromptSelectionKey } from './ScenePromptArchiveTree'
-import type { ArchivedPromptSelection } from './directorPromptArchive'
+import { archivedPromptSelectionKey, type ArchivedPromptSelection } from './directorPromptArchive'
 import { setCreationBackgroundMode, useCreationBackgroundMode } from './creationBackgroundPreference'
 import './creation-background.css'
 import { useProjectTaskHistoryState } from '../project/projectTaskHistoryState'
@@ -49,19 +46,6 @@ export default function CreationWorkspace(): JSX.Element {
   const activeScene = scenes.find((scene) => scene.id === activeSceneId) || null
   const activeShot = storyboardPlan?.shots.find((shot) => shot.index === activeShotIndex) || null
   React.useEffect(() => {
-    const fullScript = extractWorkbenchDocumentText(workbenchDocument)
-    const lines = fullScript.replace(/\r\n?/g, '\n').split('\n')
-    const currentLabel = activePrompt
-      ? `当前提示词 ${activePrompt.sceneCode} · ${activePrompt.variant}`
-      : activeShot ? `当前镜头 ${activeShot.index}` : activeScene ? `当前场次 ${activeScene.title}` : '当前页面（全文）'
-    const currentText = activePrompt
-      ? activePrompt.unit.prompt
-      : activeShot
-      ? [`镜头 ${activeShot.index}`, activeShot.sceneId && `所属场次：${activeShot.sceneId}`, `提示词：${activeShot.prompt}`, `时长：${activeShot.durationSec}秒`].filter(Boolean).join('\n')
-      : activeScene ? lines.slice(activeScene.startLine, activeScene.endLine + 1).join('\n') : fullScript
-    saveCreationReadingContext(readWindowUrlParam('projectId') || '', { scriptTitle: workbenchDocument.title, fullScript, currentLabel, currentText })
-  }, [activePrompt, activeScene, activeShot, workbenchDocument])
-  React.useEffect(() => {
     if (activeSceneId && !scenes.some((scene) => scene.id === activeSceneId)) setActiveSceneId(null)
   }, [activeSceneId, scenes])
   React.useEffect(() => {
@@ -85,7 +69,7 @@ export default function CreationWorkspace(): JSX.Element {
               // 断点 1120→880（2026-08-07 飞书反馈「为什么变成上下了」）：1120 太宽，
               // 常规窗口就触发上下堆叠，违背「常驻右栏」拍板（2026-07-25）；右栏 344 + 主区
               // 最小可用 ~536 = 880 以下才真正需要堆叠。
-              'max-[880px]:grid-cols-[minmax(0,1fr)] max-[880px]:grid-rows-[minmax(420px,1fr)_minmax(320px,42vh)]',
+              'max-[880px]:grid-cols-[minmax(0,1fr)] max-[880px]:grid-rows-[minmax(420px,1fr)_minmax(320px,42vh)] max-[880px]:overflow-y-auto',
             ),
       )}
       aria-label={t('creationAi.workspace.aria')}
@@ -177,7 +161,7 @@ export default function CreationWorkspace(): JSX.Element {
         </WorkbenchButton>
       ) : null}
       <div className={collapsed ? 'hidden' : 'min-h-0 min-w-0 h-full'} aria-hidden={collapsed || undefined}>
-        <CreationAiPanel activeScene={activeScene} activeShot={activeShot}
+        <CreationBotPanel activeScene={activeScene} activeShot={activeShot}
           currentPrompt={activePrompt ? { label: uiText('currentPrompt', { value1: activePrompt.sceneCode, value2: activePrompt.variant }), text: activePrompt.unit.prompt } : undefined}
           onCollapse={() => setCollapsed(true)} />
       </div>

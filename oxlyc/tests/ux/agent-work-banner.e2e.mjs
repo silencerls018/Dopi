@@ -10,9 +10,9 @@ import { fileURLToPath } from 'node:url'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
 const output = await fs.mkdtemp(path.join(os.tmpdir(), 'oxlyc-crew-banner-'))
-const server = await createServer({ root, configFile: false, appType: 'custom', plugins: [react()],
+const server = await createServer({ root, cacheDir: path.join(output, 'vite'), configFile: false, appType: 'custom', plugins: [react()],
   optimizeDeps: { entries: [], include: ['react', 'react-dom/client', 'react-dom', 'react-i18next', 'i18next', '@mantine/core', '@tabler/icons-react', 'clsx', 'tailwind-merge', 'zustand', 'zustand/middleware', 'zustand/middleware/immer', 'immer'] },
-  server: { host: '127.0.0.1', port: 0 },
+  server: { host: '127.0.0.1', port: 0, hmr: false, watch: null },
 })
 server.middlewares.use('/__crew-preview', async (_req, res) => {
   res.setHeader('Content-Type', 'text/html; charset=utf-8')
@@ -43,7 +43,11 @@ function payload(){return {ok:true,dbMtimeMs:1,fetchedAt:Date.now(),agents:roles
  counts:{running:1,blocked:0,pending:0,done:0},tasks:[],
  diagnostic:{phase:index===0?'thinking':'running',events:[]},
 })),runUsage:{current:{totalTokens:window.scenario==='long'?499999995:44000},previous:{totalTokens:399999995}}};}
-window.oxlycDesktop={kanban:{agentStatus:async()=>payload(),stopTask:async(input)=>{window.stopped.push(input);return {ok:true}}}};
+window.oxlycDesktop={kanban:{agentStatus:async()=>payload(),stopTask:async(input)=>{
+  window.stopped.push(input)
+  await new Promise(resolve=>{window.finishStop=resolve})
+  return {ok:true}
+}}};
 window.preview={performance:setCanvasPerformanceMode,preference:setWorkDotPreference,read:()=>useWorkDotPreference.getState(),language:lng=>i18n.changeLanguage(lng)};
 function App(){const [version,setVersion]=React.useState(0);window.refreshBanner=()=>setVersion(v=>v+1);return React.createElement(MantineProvider,{forceColorScheme:'dark'},React.createElement('div',{className:'workbench-shell'},React.createElement(AgentWorkBanner,{key:version}),React.createElement('div',{className:'preview-settings'},React.createElement(WorkAnimationSection))))}
 createRoot(document.getElementById('root')).render(React.createElement(App));
@@ -60,6 +64,7 @@ try {
   page.on('pageerror', error => { errors.push(error.message); console.error(error.message) })
   await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/__crew-preview`, { waitUntil: 'domcontentloaded', timeout: 60000 })
   await page.getByRole('button', { name: '斜向波纹', exact: true }).waitFor({ timeout: 60000 })
+  assert.equal(await page.locator('[data-motion-style]:not([data-motion-style="custom"])').count(), 11)
   const strip = page.locator('.agent-banner__strip')
   await page.waitForFunction(() => document.querySelector('.agent-banner__strip')?.textContent.includes('思考中')).catch(async error => {
     console.error(await page.locator('body').innerText()); throw error
@@ -67,9 +72,12 @@ try {
   assert.match(await strip.textContent(), /12.4K/)
   assert.match(await strip.textContent(), /空闲/)
   assert.match(await strip.textContent(), /出错/)
-  assert.equal(await strip.locator('[data-animated="true"]').count(), 0)
-  await strip.getByRole('button', { name: /导演 思考中/ }).hover()
-  await page.waitForFunction(() => document.querySelectorAll('.agent-banner__strip [data-animated="true"]').length === 1)
+  // Both active roles animate without hover. Idle and terminal roles stay still.
+  assert.equal(await strip.locator('[data-animated="true"]').count(), 2)
+  const director = strip.getByRole('button', { name: /导演 思考中/ })
+  assert.equal(await director.locator('.work-dot-matrix').getAttribute('width'), '20')
+  await director.hover()
+  assert.equal(await strip.locator('[data-animated="true"]').count(), 2)
   assert.ok(await strip.evaluate(el => el.getAnimations({ subtree: true }).length) > 0)
   await page.locator('.agent-banner').screenshot({ path: path.join(output, 'banner.png') })
   await page.locator('.preview-settings').screenshot({ path: path.join(output, 'settings.png') })
@@ -81,8 +89,15 @@ try {
   await strip.getByRole('button', { name: /导演 思考中/ }).click()
   assert.equal(await page.locator('.agent-banner__details').getByText('导演 · 工作详情', { exact: true }).count(), 1)
   assert.equal(await strip.locator('.order-last').count(), 0)
-  await strip.getByRole('button', { name: '导演 · 停止任务', exact: true }).click()
+  const stop = strip.getByRole('button', { name: '导演 · 停止任务', exact: true })
+  const beforeStop = await stop.boundingBox()
+  await stop.click()
+  await stop.locator('.work-dot-matrix[data-animated="true"][width="16"]').waitFor()
+  assert.equal(await director.locator('.work-dot-matrix').getAttribute('data-animated'), 'false')
+  assert.deepEqual(await stop.boundingBox(), beforeStop, 'Stopping must keep the button in place')
   assert.equal(await page.evaluate(() => window.stopped[0].assignee), 'film-director')
+  await page.evaluate(() => window.finishStop())
+  await stop.locator('.work-dot-matrix').waitFor({ state: 'detached' })
   await strip.getByRole('button', { name: /导演 思考中/ }).click()
 
   // Performance mode removes CSS animation names, not just visual opacity.
@@ -96,10 +111,14 @@ try {
   await page.emulateMedia({ reducedMotion: 'no-preference' })
 
   // Custom pixel editor, shape, speed, persistence, and global off switch.
+  await page.locator('[data-motion-style="heart"]').click()
+  await director.locator('[data-pattern="heart"]').waitFor()
   await page.getByRole('button', { name: '绘制你的点阵', exact: true }).click()
   await page.getByRole('button', { name: '清空图案', exact: true }).click()
+  await director.locator('[data-pattern="wave"]').waitFor()
   await page.getByRole('button', { name: '第 3 行，第 3 列', exact: true }).click()
-  await page.getByLabel('点的形状', { exact: true }).selectOption('square')
+  await director.locator('[data-pattern="custom"] circle').waitFor()
+  await page.getByRole('button', { name: '方点', exact: true }).click()
   const speed = page.getByLabel('播放速度', { exact: true })
   await speed.focus()
   await page.keyboard.press('Home')
@@ -115,6 +134,8 @@ try {
   await page.keyboard.press('Space')
   await page.waitForFunction(() => document.querySelectorAll('.work-dot-matrix[data-animated="true"]').length === 0)
   await page.getByRole('button', { name: '恢复默认', exact: true }).click()
+  assert.equal((await page.evaluate(() => window.preview.read())).customPattern, saved.customPattern)
+  await director.locator('[data-pattern="wave"]').waitFor()
 
   // Worst-case names, all roles working, huge counts, English labels, narrow windows.
   await page.evaluate(() => { window.scenario = 'long'; window.refreshBanner() })
@@ -141,7 +162,7 @@ try {
   await page.waitForFunction(() => document.querySelectorAll('.agent-banner__role').length === 6)
   assert.equal(await strip.locator('.work-dot-matrix').count(), 0)
   assert.deepEqual(errors, [])
-  console.log(JSON.stringify({ output, checks: 'Single row, long names, K counts, details, stop, nine presets, custom persistence, performance mode, reduced motion, idle and English passed.' }))
+  console.log(JSON.stringify({ output, checks: 'Single row, long names, K counts, details, stop, eleven presets, custom persistence, performance mode, reduced motion, idle and English passed.' }))
 } finally {
   await browser?.close()
   await server.close()

@@ -285,6 +285,9 @@ export const canvasToolNames = [
 ] as const;
 export type CanvasToolName = (typeof canvasToolNames)[number];
 
+export const tidyCanvasDescription =
+  "Tidy one canvas category, defaulting to the current view. Use flow by default to place sources before results from left to right and new attempts below the previous round. Use type only when explicitly requested. Preserve content, empty nodes and groups. Leave locked nodes, pending work and their groups in place. Report moved and skipped nodes, the reasons and any remaining overlaps in one or two lines. One undo restores a changed layout.";
+
 export const canvasTools = {
   read_canvas_state: tool({
     description:
@@ -347,8 +350,7 @@ export const canvasTools = {
   }),
   // 一键整理画布：支持素材盘点(type)与引用流程(flow)两种布局。零扣费、非破坏、⌘Z 可撤销。
   tidy_canvas: tool({
-    description:
-      "Tidy one canvas category using one of two deterministic layouts. mode='type' groups images, video, audio, and text; images are further grouped as characters, scenes, props, and shots, while generated video is ordered by creation time. mode='flow' (default) places source/reference assets on the left and downstream/final results to the right while reducing edge crossings. Non-destructive, costs nothing, and can be undone with ⌘Z. Omit categoryId to tidy the category currently being viewed.",
+    description: tidyCanvasDescription,
     parameters: z.object({
       categoryId: z
         .string()
@@ -373,8 +375,6 @@ export const canvasTools = {
     parameters: cameraMoveParamsSchema,
   }),
 } as const;
-
-export type CanvasTools = typeof canvasTools;
 
 export type PlannedNode = z.infer<typeof plannedNodeSchema>;
 export type PlannedEdge = z.infer<typeof plannedEdgeSchema>;

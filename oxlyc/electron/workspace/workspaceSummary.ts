@@ -44,6 +44,16 @@ export function writeWorkspaceSummary(rootPath: string, record: WorkspaceProject
   return summary;
 }
 
+/** Renaming changes no canvas data. Reuse the known cover without loading the entire manifest on the UI's next read. */
+export function renameWorkspaceSummary(root: string, cached: WorkspaceManifestSummary, fields: {
+  name: string; updatedAt: number; savedAt: number; revision: number
+}): void {
+  try {
+    writeJsonFileAtomic(summaryPath(root), { version: 1, source: manifestSignature(root),
+      summary: { ...cached, ...fields, lastKnownRootPath: root, draft: undefined } });
+  } catch { /* The standard cache reader can rebuild this file. */ }
+}
+
 export function readWorkspaceSummary(
   rootPath: string,
   loadManifest: () => WorkspaceProjectRecordV2 | null,

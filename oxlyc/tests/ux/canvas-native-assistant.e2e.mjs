@@ -1,4 +1,4 @@
-import { openCanvasConnection, refreshCanvasConnection, waitCanvasConnection } from './helpers/canvasConnection.mjs'
+import { refreshCanvasConnection, waitCanvasConnection } from './helpers/canvasConnection.mjs'
 import assert from 'node:assert/strict'
 import path from 'node:path'
 import { withProductionFixture } from './productionFixture.mjs'
@@ -13,6 +13,7 @@ await withProductionFixture('tests/ux/canvas-native-assistant.fixture.tsx', 'can
     await page.getByRole('button', { name: '选择本机智能体', exact: true }).click()
     await page.getByRole('dialog', { name: '选择本机智能体', exact: true }).getByRole('button', { name, exact: true }).click()
   }
+  await page.addInitScript(() => localStorage.setItem('oxlyc.work-dot-matrix.v1', JSON.stringify({ mode: 'pattern', style: 'heart' })))
   await page.goto(base)
   await page.getByText('Hermes 保存的原对话', { exact: true }).waitFor()
   const seeded = await page.evaluate(() => nativeCanvasAudit.seeded.length)
@@ -76,12 +77,17 @@ await withProductionFixture('tests/ux/canvas-native-assistant.fixture.tsx', 'can
   await page.evaluate(() => nativeCanvasFixture.finishStart())
   await page.getByRole('status', { name: 'Skill 选择状态' }).getByText('未选择 Skill', { exact: true }).waitFor()
   const pending = page.locator('.canvas-assistant__messages [data-role="assistant"]').last().locator('.canvas-chat__waiting[role="status"]')
+  const activeMark = pending.locator('.work-dot-matrix[data-pattern="heart"][data-animated="true"]')
   await pending.getByText('Codex 正在处理当前画布', { exact: true }).waitFor()
+  assert.equal(await activeMark.count(), 1)
+  assert.equal(await pending.locator('.oxlyc-loading-mark').count(), 0)
+  assert.equal(await pending.getByRole('status').count(), 0, 'The waiting text alone announces assistant activity')
   const beforeRefresh = await page.evaluate(() => [nativeCanvasAudit.modelQueries.length, nativeCanvasAudit.versionChecks])
   await refreshCanvasConnection(page)
   assert.deepEqual(await page.evaluate(() => [nativeCanvasAudit.modelQueries.length, nativeCanvasAudit.versionChecks]), [beforeRefresh[0], beforeRefresh[1] + 1])
   await page.evaluate(() => nativeCanvasFixture.emit({ type: 'runtime-status', label: '正在操作画布：oxlyc_read_canvas' }))
   await pending.getByText('正在读取当前画布', { exact: true }).waitFor()
+  assert.equal(await activeMark.count(), 1)
   assert.equal(await page.getByText('正在操作画布：oxlyc_read_canvas', { exact: true }).count(), 0)
   await page.screenshot({ path: path.join(output, 'native-progress.png') })
   const first = await page.evaluate(() => nativeCanvasAudit.requests[0])
@@ -93,7 +99,7 @@ await withProductionFixture('tests/ux/canvas-native-assistant.fixture.tsx', 'can
   assert.equal(first.message, '请整理原生对话文字')
   assert.equal(await page.evaluate(() => nativeCanvasAudit.hermesRequests.length), 0)
   assert.equal(await page.evaluate(() => nativeCanvasAudit.seeded.length), seeded)
-  assert.equal(await page.getByRole('button', { name: 'Hermes 模式' }).isDisabled(), true)
+  assert.equal(await page.getByRole('button', { name: 'Hermes 模式' }).isEnabled(), true)
   await page.evaluate(() => nativeCanvasFixture.emit({ type: 'approval', approval: { id: 'command-one', kind: 'command', description: '运行：node ./整理文本.js' } }))
   await page.waitForFunction(() => nativeCanvasAudit.approvals.length === 1)
   await page.evaluate(() => nativeCanvasFixture.emit({ type: 'approval', approval: { id: 'file-one', kind: 'file', description: '修改：当前项目/说明.txt' } }))
@@ -124,8 +130,16 @@ await withProductionFixture('tests/ux/canvas-native-assistant.fixture.tsx', 'can
   assert.equal(await page.locator('.canvas-assistant__skill-chips').count(), 0)
   await input.fill('这轮需要停止')
   await page.getByRole('button', { name: '发送', exact: true }).click()
+  await page.waitForFunction(() => nativeCanvasAudit.requests.length === 2)
+  await page.evaluate(() => nativeCanvasFixture.emit({ type: 'canvas-activity', activity: {
+    id: 'read', toolName: 'oxlyc_read_canvas', label: '读取画布', status: 'running', startedAt: Date.now(),
+  } }))
+  await pending.getByText('读取画布中…', { exact: true }).waitFor()
+  assert.equal(await activeMark.count(), 1)
+  assert.equal(await page.locator('.canvas-chat__activity summary .canvas-chat__spin').count(), 0)
   await page.getByRole('button', { name: '停止回复' }).click()
   await page.waitForFunction(() => nativeCanvasAudit.cancelled.length === 1)
+  await pending.waitFor({ state: 'detached' })
   assert.notEqual(await page.evaluate(() => nativeCanvasAudit.requests[1].threadId), first.threadId)
   assert.deepEqual(await page.evaluate(() => nativeCanvasAudit.requests[1].skillIds), [])
   await page.evaluate(() => nativeCanvasFixture.switchCanvas('canvas-two'))
@@ -207,11 +221,11 @@ await withProductionFixture('tests/ux/canvas-native-assistant.fixture.tsx', 'can
   await page.getByRole('button', { name: '选择本机智能体', exact: true }).click()
   const agentMenu = page.getByRole('dialog', { name: '选择本机智能体', exact: true })
   assert.equal(await agentMenu.getByRole('button', { name: 'Codex', exact: true }).getAttribute('aria-pressed'), 'true')
-  for (const name of ['Qoder', 'Gemini', '豆包', 'TRAE', 'MiniMax Code', 'TRAE CN']) assert.equal(await agentMenu.getByRole('button', { name, exact: true }).isEnabled(), true)
+  for (const name of ['Qoder', 'Gemini', '豆包', 'TRAE', 'MiniMax Code', 'TRAE CN', 'ZCode']) assert.equal(await agentMenu.getByRole('button', { name, exact: true }).isEnabled(), true)
   await agentMenu.getByText('Antigravity', { exact: true }).waitFor()
   await agentMenu.getByText('个人桌面', { exact: true }).waitFor()
   await agentMenu.getByText('企业 CLI', { exact: true }).waitFor()
-  assert.equal(await agentMenu.locator('button').count(), 9)
+  assert.equal(await agentMenu.locator('button').count(), 10)
   assert.equal(await agentMenu.evaluate(element => element.scrollWidth <= element.clientWidth + 1), true)
   await page.screenshot({ path: path.join(output, 'native-agents-360.png') })
   await agentMenu.getByRole('button', { name: 'WorkBuddy', exact: true }).click()
@@ -238,7 +252,7 @@ await withProductionFixture('tests/ux/canvas-native-assistant.fixture.tsx', 'can
   await input.fill('WorkBuddy 独立会话')
   await page.getByRole('button', { name: '发送', exact: true }).click()
   await page.getByRole('button', { name: '停止回复' }).waitFor()
-  assert.equal(await page.getByRole('button', { name: '选择本机智能体', exact: true }).isDisabled(), true)
+  assert.equal(await page.getByRole('button', { name: '选择本机智能体', exact: true }).isEnabled(), true)
   const workbuddyRequest = await page.evaluate(() => nativeCanvasAudit.requests.at(-1))
   assert.equal(workbuddyRequest.agent, 'workbuddy')
   assert.equal(workbuddyRequest.model, 'wb-b')
@@ -252,7 +266,8 @@ await withProductionFixture('tests/ux/canvas-native-assistant.fixture.tsx', 'can
   await page.evaluate(() => nativeCanvasFixture.emit({ type: 'result', result: { text: 'WorkBuddy 已完成' } }))
   await page.getByText('WorkBuddy 已完成', { exact: true }).waitFor()
   const additionalThreads = new Set([first.threadId, workbuddyRequest.threadId])
-  for (const [agent, name] of [['qoder', 'Qoder'], ['gemini', 'Gemini'], ['doubao', '豆包'], ['doubaocli', '豆包官方 CLI'], ['trae', 'TRAE'], ['minimax', 'MiniMax Code'], ['traedesktop', 'TRAE CN']]) {
+  const additionalAgents = [['qoder', 'Qoder'], ['gemini', 'Gemini'], ['doubao', '豆包'], ['doubaocli', '豆包官方 CLI'], ['trae', 'TRAE'], ['minimax', 'MiniMax Code'], ['traedesktop', 'TRAE CN'], ['zcode', 'ZCode']]
+  for (const [agent, name] of additionalAgents) {
     await selectAgent(name)
     await waitCanvasConnection(page, `本机 ${name} 已连接`)
     assert.equal(await page.locator('.canvas-assistant__messages [data-role="assistant"]').count(), 0)
@@ -275,7 +290,7 @@ await withProductionFixture('tests/ux/canvas-native-assistant.fixture.tsx', 'can
     await page.evaluate(name => nativeCanvasFixture.emit({ type: 'result', result: { text: `${name} 已完成` } }), name)
     await page.getByText(`${name} 已完成`, { exact: true }).waitFor()
   }
-  for (const [agent, name] of [['qoder', 'Qoder'], ['gemini', 'Gemini'], ['doubao', '豆包'], ['doubaocli', '豆包官方 CLI'], ['trae', 'TRAE'], ['minimax', 'MiniMax Code'], ['traedesktop', 'TRAE CN']]) {
+  for (const [agent, name] of additionalAgents) {
     await selectAgent(name)
     await page.getByText(`${name} 已完成`, { exact: true }).waitFor()
     assert.equal(await page.getByRole('combobox', { name: '本机对话模型' }).inputValue(), `${agent}-b`)

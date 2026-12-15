@@ -73,13 +73,7 @@ export class GeminiCanvasRpc {
   }
 }
 
-export function geminiAbortable<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
-  return new Promise((resolve, reject) => {
-    const abort = () => reject(signal.reason instanceof Error ? signal.reason : new Error('已停止'));
-    void promise.then(resolve, reject).finally(() => signal.removeEventListener('abort', abort));
-    if (signal.aborted) abort(); else signal.addEventListener('abort', abort, { once: true });
-  });
-}
+export { acpAbortable as geminiAbortable } from './acpRpc';
 
 export function geminiConfig(session: GeminiJson, id: string): GeminiJson | undefined {
   return Array.isArray(session.configOptions) ? session.configOptions.find(value => geminiObject(value) && value.id === id) : undefined;

@@ -141,12 +141,13 @@ describe('Hermes cache cleanup cannot roll back a verified update', () => {
   })
 
   it('leaves the backend alone when building the matching UI fails', async () => {
-    vi.mocked(prepareHermesDesktopUpdate).mockRejectedValueOnce(new Error('incompatible model picker'))
+    vi.mocked(prepareHermesDesktopUpdate).mockRejectedValueOnce(new Error('incompatible model picker\nAPI_SERVER_KEY=test-secret'))
     const manager = { prepareForUpdate: vi.fn(), pauseForUpdate: vi.fn(), cancelUpdatePreparation: vi.fn(),
       verifyUpdateCandidate: vi.fn(), suspendForUpdate: vi.fn(), restartForUpdateValidation: vi.fn() }
     const result = await installHermesRuntimeUpdate({ channel: 'latest', available: true, currentVersion: '0.21.0',
       latestVersion: '0.22.0', currentSha: previousSha, latestSha: currentSha, source: 'github' }, vi.fn(), manager as unknown as HermesRuntimeManager)
     expect(result).toMatchObject({ ok: false, error: expect.stringContaining('incompatible model picker') })
+    expect(result).toMatchObject({ error: expect.not.stringContaining('test-secret') })
     expect(manager.pauseForUpdate).not.toHaveBeenCalled()
     expect(prepareHermesUpdateCandidate).not.toHaveBeenCalled()
     expect(spawn).not.toHaveBeenCalled()

@@ -1,6 +1,7 @@
 import type { GenerationCanvasEdge, GenerationCanvasNode } from './generationCanvasTypes'
+import { videoPromptReferenceMedia } from '../../../../electron/shared/drama/videoCardSubmission'
 import { archetypeForNode, referenceAssetKindForNode } from '../agent/referenceEdgeCapability'
-import { applyArchetypeModeSwitch, currentArchetypeMode } from '../nodes/controls/archetypeMeta'
+import { applyArchetypeModeSwitch, automaticReferenceMode, currentArchetypeMode } from '../nodes/controls/archetypeMeta'
 
 /** Record derived mode changes in the same gesture as the graph mutation.
  * Replay must use the committed metadata rather than rerunning today's model
@@ -22,18 +23,29 @@ export function automaticImageModeChangeEvents(before: readonly GenerationCanvas
 
 /** Reconcile only on reference/graph mutations, never on selection, zoom or pan. */
 export function reconcileAutomaticImageModes(nodes: GenerationCanvasNode[], edges: GenerationCanvasEdge[]): void {
-  const imageSources = new Set(nodes.filter(node => referenceAssetKindForNode(node) === 'image').map(node => node.id))
-  const targets = new Set(edges.filter(edge => imageSources.has(edge.source)).map(edge => edge.target))
+  const sources = new Map(nodes.map(node => [node.id, referenceAssetKindForNode(node)]))
+  const targets = new Set<string>(), mediaTargets = new Set<string>()
+  for (const edge of edges) {
+    const source = sources.get(edge.source)
+    if (source === 'image') targets.add(edge.target)
+    if (source === 'video' || source === 'audio') mediaTargets.add(edge.target)
+  }
   for (const node of nodes) {
-    if (node.kind !== 'image') continue
+    if (node.kind !== 'image' && node.kind !== 'video') continue
     const archetype = archetypeForNode(node)
-    if (!archetype) continue
+    if (!archetype || (node.kind === 'video' && !archetype.automaticReferenceModeId)) continue
     const text = archetype.modes.find(mode => mode.intent === 'text' && mode.slots.length === 0)
-    const edit = archetype.modes.find(mode => mode.slots.some(slot => slot.kind === 'image_ref' || slot.kind === 'first_frame'))
+    const edit = automaticReferenceMode(archetype) ?? (node.kind === 'image'
+      ? archetype.modes.find(mode => mode.slots.some(slot => slot.kind === 'image_ref' || slot.kind === 'first_frame'))
+      : undefined)
     // Text-only and edit-only models retain their actual capabilities.
     if (!text || !edit) continue
     const meta = node.meta || {}
     const local = (Array.isArray(meta.referenceImageUrls) && meta.referenceImageUrls.some(Boolean)) || Boolean(meta.firstFrameUrl)
+      || (node.kind === 'video' && (mediaTargets.has(node.id) || meta.referenceImageUrl || meta.first_frame_url || meta.firstFrameRef ||
+        meta.firstFrameReference || node.references?.length || (node.prompt?.includes('@[asset:') && videoPromptReferenceMedia(node.prompt).length) ||
+        [meta.referenceImages, meta.referenceVideoUrls, meta.referenceAudioUrls, meta.upstreamResultUrls]
+          .some(values => Array.isArray(values) ? values.some(Boolean) : typeof values === 'string' && values.trim())))
     const next = targets.has(node.id) || local ? edit : text
     if (currentArchetypeMode(archetype, meta)?.id !== next.id) node.meta = applyArchetypeModeSwitch(meta, archetype, next.id)
   }

@@ -1,14 +1,15 @@
 import { applyMagicReferences } from '../generationCanvas/nodes/applyMagicReferences'
 import { useGenerationCanvasStore } from '../generationCanvas/store/generationCanvasStore'
 import { switchProjectCanvas, useProjectCanvasStore } from '../project/projectCanvasStore'
-import { linkKnownCanvases } from './SceneCanvasLink'
+import { linkKnownCanvases } from '../../../electron/shared/drama/sceneCanvasLinks'
 import { makeShotDirectory, orderedSceneProductionNodes, sceneShotReferences, sceneShotVersionAlternatives } from './sceneProductionShotModel'
 import type { LibraryDocument } from './librarySession'
 
 export type ShotAttachment = { projectId: string; sceneId: string; canvasId: string; nodeId: string; candidateKey: string; intentKey?: string; replaceUrl?: string }
 
-export function attachSceneShotVersion(request: ShotAttachment, doc: LibraryDocument) {
-  const { projectId, sceneId, canvasId, nodeId, candidateKey, intentKey } = request
+export type ShotTarget = Pick<ShotAttachment, 'projectId' | 'sceneId' | 'canvasId' | 'nodeId'>
+
+export function readSceneShotTarget({ projectId, sceneId, canvasId, nodeId }: ShotTarget, doc: LibraryDocument) {
   const project = useProjectCanvasStore.getState()
   if (project.projectId !== projectId || linkKnownCanvases(doc.library.scenes, project.canvases, doc.sceneCanvases)[sceneId] !== canvasId)
     throw new Error('项目或场次关联已变化，请重新选择镜头。')
@@ -24,10 +25,16 @@ export function attachSceneShotVersion(request: ShotAttachment, doc: LibraryDocu
     ? { ...entry, snapshot: graph.readDocumentSnapshot() } : entry)
   const directory = makeShotDirectory(doc, projectId)
   const model = sceneShotReferences(node, source.nodes, source.edges, canvas, canvases, sceneId, directory)
+  return { node, model, cards: directory.cards, active }
+}
+
+export function attachSceneShotVersion(request: ShotAttachment, doc: LibraryDocument) {
+  const { canvasId, nodeId, candidateKey, intentKey } = request
+  const { model, cards, active } = readSceneShotTarget(request, doc)
   const intent = intentKey ? model.intents.find(item => item.key === intentKey) :
     request.replaceUrl ? model.intents.find(item => item.url === request.replaceUrl) : undefined
   if (intentKey && !intent) throw new Error('镜头引用已变化，请重新选择版本。')
-  const choices = request.replaceUrl ? sceneShotVersionAlternatives(model, directory.cards, request.replaceUrl) : intent?.candidates ?? model.candidates
+  const choices = request.replaceUrl ? sceneShotVersionAlternatives(model, cards, request.replaceUrl) : intent?.candidates ?? model.candidates
   const candidate = choices.find(item => item.key === candidateKey)
   if (!candidate) throw new Error('素材版本已变化，请重新选择。')
   if (!active && !switchProjectCanvas(canvasId)) throw new Error('无法进入关联画布。')

@@ -1,11 +1,11 @@
-import { DRAMA_REVEAL_CANVAS_EVENT } from '../../../electron/shared/dramaAnalysisTool'
+import { DRAMA_REVEAL_CANVAS_EVENT, type DramaLibraryRequest } from '../../../electron/shared/dramaAnalysisTool'
 import React from 'react'
 import { createPortal } from 'react-dom'
 import {
-  IconAdjustmentsHorizontal, IconBox, IconBuildingSkyscraper, IconCheck, IconChevronDown, IconLayoutGrid, IconListTree, IconMaximize,
-  IconMinimize, IconMovie, IconPhotoStar, IconSearch, IconSortAscending2, IconTable, IconUser, IconWriting, IconX,
+  IconAdjustmentsHorizontal, IconArrowLeft, IconChevronDown, IconFileText, IconLayoutGrid, IconListTree, IconMaximize,
+  IconMinimize, IconMovie, IconPhotoStar, IconSearch, IconTable, IconWriting, IconX,
 } from '@tabler/icons-react'
-import { AssetBoard } from './AssetBoard'
+import { AssetBoard, AssetCategoryFilters, EmptyAssetBoard } from './AssetBoard'
 import { PropProductionReview } from './PropProductionReview'
 import { decideProp, isProductionAsset } from '../../../electron/shared/drama/productionRules'
 import { SceneSupplementPanel } from './SceneSupplementPanel'
@@ -13,16 +13,19 @@ import { addSceneSupplements } from '../../../electron/shared/drama/sceneSupplem
 import { CharacterWardrobeBoard } from './CharacterWardrobeBoard'
 import { buildCharacterGroups, type CharacterGroup } from './characterLooks'
 import { useProjectCanvasStore } from '../project/projectCanvasStore'
+import { requestCanvasChatFocusAfterSwitch } from '../generationCanvas/components/useCanvasChatFocus'
+import { useCanvasOpeningStore } from '../generationCanvas/loading/canvasOpeningStore'
 import { ImagePreviewDialog } from '../../media/ImagePreviewDialog'
+import { useDramaImageFileMenu } from './useDramaImageFileMenu'
 import { useHoverMediaPreview } from '../../media/useHoverMediaPreview'
 import { resolveDramaImagePreview, type DramaImagePreview } from './dramaImagePreview'
-import { reportNodeId } from './assetBoardLayout'
 import { boardOrders, orderBoardAssets, readBoardOrder, type BoardOrder } from './assetBoardOrder'
 import { matchesBoardSearch } from './assetBoardSearch'
 import { buildSceneVariantGroups, type SceneVariant, type SceneVariantGroup } from './sceneVariants'
 import { AssetInspector } from './AssetInspector'
 import { GenerationPanel, type TurnaroundDraft } from './GenerationPanel'
-import type { VersionPrompt } from './generationWriting'
+import { GenerationPreviewConflict } from './GenerationPreviewConflict'
+import type { StoredImagePrompt } from './generationWriting'
 import { getDramaGenerationPreview } from './generationPreviewSession'
 import { readCharacterTurnaroundPrompt } from '../generationCanvas/fixation/characterTurnaroundPromptPreference'
 import { ImportPanel } from './ImportPanel'
@@ -30,7 +33,7 @@ import { ReportView } from './ReportView'
 import { renderDramaReportHtml } from './reportExport'
 import { exportPromptFile } from './promptFile'
 import { exportDramaLibrary } from './persistence'
-import { categoryNames, getLibrarySession, useLibraryState, type Point } from './librarySession'
+import { getLibrarySession, useLibraryState } from './librarySession'
 import type { DramaAssetCategory } from './model'
 import './dramaWorkspace.css'
 import './dramaLibraryWindow.css'
@@ -38,16 +41,20 @@ import { useDramaLibraryWindow } from './useDramaLibraryWindow'
 import { HtmlReference } from './HtmlReference'
 import { LibraryIdentityPanel } from './LibraryIdentityPanel'
 import { LibraryBackupMenu } from './LibraryBackupMenu'
+import { OrganizeDramaImagesButton } from './OrganizeDramaImagesButton'
 import { canReviewDramaImages, getStaleDramaAssets } from './generation'
 import { SkillImportPanel } from './SkillImportPanel'
 import { PromptRewritePanel } from './PromptRewritePanel'
 import { ProjectPromptSkillPicker } from './PromptSkillPicker'
 import { AnalysisTaskEntries, ChatAnalysisPanel } from './ChatAnalysisPanel'
+import { analysisContinuationPrompt } from './analysisTaskText'
+import { requestDramaAnalysisContinuation } from '../generationCanvas/agent/dramaAnalysisContinuation'
 import { getSkillBreakdownTask } from './skillBreakdownTask'
 import { BreakdownTaskNotice } from './BreakdownProgress'
 import { OriginalReport } from './OriginalReport'
 import { CharacterRelations } from './CharacterRelations'
-import { linkKnownCanvases, SceneCanvasLink } from './SceneCanvasLink'
+import { SceneCanvasLink } from './SceneCanvasLink'
+import { linkKnownCanvases } from '../../../electron/shared/drama/sceneCanvasLinks'
 import { SceneProduction } from './SceneProduction'
 import { CandidateReview } from './CandidateReview'
 import { DramaBatchControls } from './DramaBatchControls'
@@ -56,28 +63,31 @@ import { DotMatrixIcon } from '../../ui/app-shell/DotMatrixIcon'
 
 type Panel = 'prop-review' | 'supplement' | 'import' | 'skill' | 'generate' | 'turnaround' | 'inspect' | 'versions' | 'identity' | 'candidates' | 'writing-settings' | 'rewrite' | 'analysis' | null
 type WorkspaceView = 'assets' | 'relations' | 'production'
+type GenerationOptions = { redo?: boolean; text?: StoredImagePrompt; missing?: boolean; retryOnly?: boolean }
 function readProductionScene(projectId: string) {
   try { return localStorage.getItem('oxlyc:drama-production-scene:' + projectId) || '' } catch { return '' }
 }
 const noCanvases: { id: string; name: string }[] = []
-const categoryIcons = { all: IconLayoutGrid, character: IconUser, scene: IconBuildingSkyscraper, prop: IconBox }
 type WorkspaceProps = {
   projectId: string
-  request: { openSkill?: boolean; taskId?: string }
+  request: DramaLibraryRequest
   ownerDocument?: Document
   close: () => void
 }
 
 export default function DramaWorkspace({ projectId, request, ownerDocument, close }: WorkspaceProps) {
   const workspaceDocument = ownerDocument ?? document
-  const viewWindow = workspaceDocument.defaultView!
   const { taskId: initialTask, openSkill } = request
   const session = React.useMemo(() => getLibrarySession(projectId), [projectId])
   const { document: doc, loading, error } = useLibraryState(session)
+  const imageFile = useDramaImageFileMenu(workspaceDocument, doc)
   const dialog = React.useRef<HTMLDialogElement | null>(null)
   const content = React.useRef<HTMLDivElement | null>(null)
   const previewSession = getDramaGenerationPreview(projectId)
   const preview = React.useSyncExternalStore(previewSession.subscribe, previewSession.snapshot)
+  React.useEffect(() => {
+    if (!loading && !error) previewSession.attach(session)
+  }, [previewSession, session, loading, error])
   const imagePromptLanguage = doc ? doc.imagePromptLanguage ?? 'en' : undefined
   React.useEffect(() => {
     if (imagePromptLanguage) previewSession.invalidateLanguage(imagePromptLanguage)
@@ -93,38 +103,38 @@ export default function DramaWorkspace({ projectId, request, ownerDocument, clos
     registerPreview(element)
   }, [registerPreview])
   const management = React.useRef<HTMLDetailsElement>(null)
-  const [panel, setPanel] = React.useState<Panel>(initialTask ? 'analysis' : openSkill ? 'skill' : null)
+  const [panel, setPanel] = React.useState<Panel>(initialTask ? 'analysis' : openSkill ? 'skill' : request.openRewrite ? 'rewrite' : null)
   const [analysisId, setAnalysisId] = React.useState(initialTask ?? '')
   React.useEffect(() => {
     if (request.taskId) {
       setAnalysisId(request.taskId)
       setPanel('analysis')
     } else if (request.openSkill) setPanel('skill')
-    if (request.taskId || request.openSkill) { setShowReport(false); setOriginal(false) }
+    else if (request.openRewrite) setPanel('rewrite')
+    if (request.taskId || request.openSkill || request.openRewrite) { setShowReport(false); setOriginal(false) }
   }, [request])
   const [ids, setIds] = React.useState<string[]>([])
   const [force, setForce] = React.useState(false)
   const [projectMissing, setProjectMissing] = React.useState(false)
   const [retryOnly, setRetryOnly] = React.useState(false)
-  const [versionPrompt, setVersionPrompt] = React.useState<VersionPrompt>()
+  const [versionPrompt, setVersionPrompt] = React.useState<StoredImagePrompt>()
+  const [conflictingRequest, setConflictingRequest] = React.useState<GenerationOptions & { target: string[] }>()
   const [turnaround, setTurnaround] = React.useState<TurnaroundDraft>()
   const [{ message, imported }, setNotice] = React.useState({ message: '', imported: false })
   const setMessage = React.useCallback((message: string) => setNotice({ message, imported: false }), [])
   const finishImport = () => setNotice({ message: '已铺入全剧资产库。', imported: true })
   const orderKey = 'oxlyc:drama-board-order:' + projectId
   const [order, setOrder] = React.useState(() => readBoardOrder(orderKey))
-  const [arrangementRevision, setArrangementRevision] = React.useState(0)
-  const arranging = React.useRef(false)
-  const [layoutUndo, setLayoutUndo] = React.useState<{ projectId: string; order: BoardOrder; points: Record<string, Point> } | null>(null)
   const [category, setCategory] = React.useState<DramaAssetCategory | 'all'>('all')
-  const [characterView, setCharacterView] = React.useState<'wardrobe' | 'canvas'>('wardrobe')
+  const [characterView, setCharacterView] = React.useState<'wardrobe' | 'looks'>('wardrobe')
   const showWardrobe = category === 'character' && characterView === 'wardrobe'
   const [scene, setScene] = React.useState('')
   const [search, setSearch] = React.useState('')
   const [selected, setSelected] = React.useState('')
   const [showReport, setShowReport] = React.useState(false)
   const [productionScene, setProductionScene] = React.useState(() => readProductionScene(projectId))
-  const [view, setView] = React.useState<WorkspaceView>(() => readProductionScene(projectId) ? 'production' : 'assets')
+  const [chosenView, setView] = React.useState<WorkspaceView>()
+  const view = chosenView ?? (doc?.library.scenes.some(s => s.id === productionScene) ? 'production' : 'assets')
   const [candidateAssetId, setCandidateAssetId] = React.useState<string>()
   const [openedSkillReport, setOpenedSkillReport] = React.useState(false)
   const [readScene, setReadScene] = React.useState('')
@@ -140,13 +150,14 @@ export default function DramaWorkspace({ projectId, request, ownerDocument, clos
   }, [session])
   React.useLayoutEffect(() => {
     const element = dialog.current
-    if (!element) return
+    if (!element?.ownerDocument.defaultView) return
     element.showModal()
     return () => element.close()
   }, [])
   React.useLayoutEffect(() => {
     const root = content.current
-    if (!root) return
+    const viewWindow = workspaceDocument.defaultView
+    if (!root || !viewWindow) return
     const current = root.querySelector<HTMLElement>(
       panel && !reportingFromInspector ? '.drama-shade' : original ? '.drama-original' : showReport ? '.drama-report-layer' : '.drama-top',
     )
@@ -173,7 +184,7 @@ export default function DramaWorkspace({ projectId, request, ownerDocument, clos
       })
       if (previous?.isConnected) previous.focus({ preventScroll: true })
     }
-  }, [panel, inspecting, original, showReport, reportingFromInspector, workspaceDocument, viewWindow])
+  }, [panel, inspecting, original, showReport, reportingFromInspector, workspaceDocument])
   React.useLayoutEffect(() => {
     if (!restoreFocus || showReport) return
     const card = workspaceDocument.getElementById('drama-card-' + restoreFocus)
@@ -182,8 +193,10 @@ export default function DramaWorkspace({ projectId, request, ownerDocument, clos
     setRestoreFocus('')
   }, [restoreFocus, showReport, workspaceDocument])
   const active = doc?.library.assets.filter(isProductionAsset) || []
+  const missingAssetIds = active.filter(a => !doc?.generation[a.id]?.selected?.url).map(a => a.id)
   const canvases = useProjectCanvasStore(s => s.projectId === projectId ? s.canvases : noCanvases)
   const activeCanvas = useProjectCanvasStore(s => s.projectId === projectId ? s.activeCanvasId : '')
+  const canvasLoading = useCanvasOpeningStore(s => s.reading)
   const productionId = doc?.library.scenes.some(s => s.id === productionScene) ? productionScene :
     doc && Object.entries(linkKnownCanvases(doc.library.scenes, canvases, doc.sceneCanvases)).find(([, id]) => id && id === activeCanvas)?.[0] || doc?.library.scenes[0]?.id || ''
   const scopedScene = view === 'production' ? productionId : scene
@@ -206,7 +219,8 @@ export default function DramaWorkspace({ projectId, request, ownerDocument, clos
     }
     return index
   }, [characterGroups])
-  const sceneAssets = scopedScene ? active.filter(a => a.usages.some(u => u.sceneId === scopedScene) || characterIndex.get(a.id)?.scenes.includes(scopedScene)) : active
+  const assetsForScene = (id: string) => active.filter(a => a.usages.some(u => u.sceneId === id) || characterIndex.get(a.id)?.scenes.includes(id))
+  const sceneAssets = scopedScene ? assetsForScene(scopedScene) : active
   React.useEffect(() => { if (showReport && doc?.skillSource) setOpenedSkillReport(true) }, [showReport, doc?.skillSource])
   const stale = doc ? getStaleDramaAssets(active, doc.generation) : []
   const selectedAsset = doc?.library.assets.find((a) => a.id === selected)
@@ -215,17 +229,10 @@ export default function DramaWorkspace({ projectId, request, ownerDocument, clos
     ? sceneAssets.filter(a => matchesBoardSearch(a, doc?.generation[a.id], query) || characterIndex.get(a.id)?.group.name.toLocaleLowerCase().includes(query) ||
       sceneVersionByAsset.get(a.id)?.version.evidence.some(({ text }) => text.toLocaleLowerCase().includes(query)))
     : sceneAssets
-  const matchingIds = new Set(matches.map(asset => asset.id))
-  const characterCount = characterGroups.filter(group => group.looks.some(look => matchingIds.has(look.asset.id))).length
-  const outfitCount = matches.filter(asset => asset.category === 'character').length
-  const matchingScenes = matches.filter(asset => asset.category === 'scene')
-  const locationCount = new Set(matchingScenes.map(a => sceneVersionByAsset.get(a.id)?.group.id ?? a.id)).size
   const visible = orderBoardAssets(category === 'all' ? matches : matches.filter(a => a.category === category), doc?.library.scenes ?? [], order)
   const isFiltered = category !== 'all' || !!scene || !!query
-  const positionedIds = visible.map(a => a.id)
-  if (doc && !isFiltered && !doc.reportNodeRemoved) positionedIds.push(reportNodeId)
-  const hasManualPositions = positionedIds.some(id => doc?.layout[id])
-  const hasCandidates = sceneAssets.some(a => canReviewDramaImages(doc?.generation[a.id]))
+  const hasCandidates = sceneAssets.some(a => canReviewDramaImages(doc?.generation[a.id]) || doc?.candidateReviewChoices?.[a.id]) ||
+    (!scopedScene && Object.keys(doc?.candidateReviewChoices ?? {}).length > 0)
   const closeTop = () => {
     const openMenu = dialog.current?.querySelector<HTMLDetailsElement>('details[data-library-menu][open]')
     if (openMenu) {
@@ -267,43 +274,43 @@ export default function DramaWorkspace({ projectId, request, ownerDocument, clos
     setCandidateAssetId(id)
     setPanel('candidates')
   }
-  const openPreview = () => {
-    const context = previewSession.snapshot().context
-    if (!context) return
-    setIds(context.initialIds)
-    setForce(context.force)
-    setProjectMissing(!!context.projectMissing)
-    setRetryOnly(!!context.retryOnly)
-    setVersionPrompt(context.versionPrompt)
-    setPanel('generate')
-  }
-  const generate = (target: string[], { redo = false, text, missing = false, retryOnly = false }: { redo?: boolean; text?: VersionPrompt; missing?: boolean; retryOnly?: boolean } = {}) => {
-    const context = previewSession.snapshot().context
-    if (context) {
-      const sameVersion = !text || (text.mediaKey === context.versionPrompt?.mediaKey && text.prompt === context.versionPrompt.prompt && text.negativePrompt === context.versionPrompt.negativePrompt)
-      const sameBatch = missing ? context.projectMissing : !context.projectMissing && sameVersion && redo === context.force && retryOnly === !!context.retryOnly &&
-        target.length === context.initialIds.length && target.every(id => context.initialIds.includes(id))
-      if (sameBatch) {
-        openPreview()
-      } else {
-        setPanel(null)
-        setShowReport(false)
-        setMessage('项目已有一批写词预览。请先查看并处理，再开始另一批。')
-      }
-      return
-    }
-    if (!target.length) {
-      if (missing) setMessage('全剧素材均已定稿。')
-      return
-    }
+  const openGeneration = (target: string[], { redo = false, text, missing = false, retryOnly = false }: GenerationOptions) => {
     setIds(target)
     setForce(redo)
     setProjectMissing(missing)
     setRetryOnly(retryOnly)
     setVersionPrompt(text)
+    setConflictingRequest(undefined)
     setPanel('generate')
   }
+  const openPreview = () => {
+    const context = previewSession.snapshot().context
+    if (context) openGeneration(context.initialIds, {
+      redo: context.force, missing: context.projectMissing, retryOnly: context.retryOnly, text: context.versionPrompt,
+    })
+  }
+  const generate = (target: string[], options: GenerationOptions = {}) => {
+    const { redo = false, text, missing = false, retryOnly = false } = options
+    const context = previewSession.snapshot().context
+    if (context) {
+      const previous = context.versionPrompt
+      const sameVersion = !text || !!previous && text.assetId === previous.assetId && text.prompt === previous.prompt && text.negativePrompt === previous.negativePrompt && (
+        'stateLabel' in text ? 'stateLabel' in previous && text.stateLabel === previous.stateLabel && text.promptLanguage === previous.promptLanguage
+          : 'mediaKey' in previous && text.mediaKey === previous.mediaKey)
+      const sameBatch = missing ? context.projectMissing : !context.projectMissing && sameVersion && redo === context.force && retryOnly === !!context.retryOnly &&
+        target.length === context.initialIds.length && target.every(id => context.initialIds.includes(id))
+      if (sameBatch) { openPreview(); return }
+    }
+    if (!target.length) {
+      if (missing) setMessage('全剧素材均已定稿。')
+      return
+    }
+    if (context) setConflictingRequest({ ...options, target })
+    else openGeneration(target, options)
+  }
   const openScene = (id: string) => {
+    const viewWindow = workspaceDocument.defaultView
+    if (!viewWindow) return
     if (inspecting) sceneTrigger.current = workspaceDocument.activeElement instanceof viewWindow.HTMLElement ? workspaceDocument.activeElement : null
     else setPanel(null)
     setReadScene(id)
@@ -347,7 +354,7 @@ export default function DramaWorkspace({ projectId, request, ownerDocument, clos
       requestAnimationFrame(() => {
         const root = dialog.current
         if (root && (workspaceDocument.activeElement === workspaceDocument.body || workspaceDocument.activeElement === root)) {
-          root.querySelector<HTMLElement>(removed ? '.drama-restore-report' : '.drama-report-card')?.focus()
+          root.querySelector<HTMLElement>(removed ? '.drama-management > summary' : '.drama-report-card')?.focus()
         }
       })
     } catch (e) {
@@ -356,47 +363,7 @@ export default function DramaWorkspace({ projectId, request, ownerDocument, clos
   }
   const rememberOrder = (next: BoardOrder) => {
     setOrder(next)
-    setArrangementRevision(revision => revision + 1)
     try { localStorage.setItem(orderKey, next) } catch { /* Keep the order for this session. */ }
-  }
-  const resetPositions = async (next: BoardOrder = order) => {
-    if (arranging.current || (!hasManualPositions && next === order)) return
-    arranging.current = true
-    const points: Record<string, Point> = {}
-    try {
-      if (hasManualPositions) await session.update(current => {
-        if (!current) throw new Error('资产库已关闭')
-        const layout = { ...current.layout }
-        for (const id of positionedIds) {
-          if (!layout[id]) continue
-          points[id] = layout[id]
-          delete layout[id]
-        }
-        return { ...current, layout }
-      })
-      setLayoutUndo({ projectId, order, points })
-      rememberOrder(next)
-    } catch (e) {
-      setMessage(e instanceof Error ? e.message : String(e))
-    } finally {
-      arranging.current = false
-    }
-  }
-  const undoPositions = async () => {
-    if (layoutUndo?.projectId !== projectId || arranging.current) return
-    arranging.current = true
-    try {
-      if (Object.keys(layoutUndo.points).length) await session.update(current => {
-        if (!current) throw new Error('资产库已关闭')
-        return { ...current, layout: { ...layoutUndo.points, ...current.layout } }
-      })
-      rememberOrder(layoutUndo.order)
-      setLayoutUndo(null)
-    } catch (e) {
-      setMessage(e instanceof Error ? e.message : String(e))
-    } finally {
-      arranging.current = false
-    }
   }
   const exportHtml = async () => {
     if (!doc) return
@@ -411,10 +378,36 @@ export default function DramaWorkspace({ projectId, request, ownerDocument, clos
       setMessage(e instanceof Error ? e.message : String(e))
     }
   }
-  const enterCanvas = () => {
-    window.dispatchEvent(new CustomEvent(DRAMA_REVEAL_CANVAS_EVENT, { detail: { projectId } }))
+  const focusCanvasWindow = () => {
     if (ownerDocument) getDesktopBridge()?.dramaAssets?.focusWindow?.('canvas')
     else close()
+  }
+  const enterCanvas = () => {
+    window.dispatchEvent(new CustomEvent(DRAMA_REVEAL_CANVAS_EVENT, { detail: { projectId } }))
+    focusCanvasWindow()
+  }
+  const resumeAnalysis = async (id: string) => {
+    const api = getDesktopBridge()?.dramaAssets
+    if (!api) throw new Error('请在桌面端打开项目。')
+    const task = (await api.analyses(projectId)).find(row => row.taskId === id)
+    if (!task) throw new Error('当前项目找不到这项分析任务。')
+    if (task.status !== 'collecting') {
+      setAnalysisId(id)
+      setPanel('analysis')
+      return
+    }
+    requestDramaAnalysisContinuation(projectId, analysisContinuationPrompt(task))
+    focusCanvasWindow()
+  }
+  const currentCanvas = canvasLoading ? undefined : canvases.find(canvas => canvas.id === activeCanvas)
+  const imageCanvasTarget = currentCanvas && {
+    id: currentCanvas.id, name: currentCanvas.name,
+    reveal: (nodeId: string) => {
+      const live = useProjectCanvasStore.getState()
+      if (live.projectId !== projectId || live.activeCanvasId !== currentCanvas.id) return
+      requestCanvasChatFocusAfterSwitch({ kind: 'node', id: nodeId, projectId, canvasId: currentCanvas.id })
+      enterCanvas()
+    },
   }
   return createPortal(
     <dialog
@@ -422,6 +415,8 @@ export default function DramaWorkspace({ projectId, request, ownerDocument, clos
       data-window-expanded={!!ownerDocument || libraryWindow.maximized || showReport || original || undefined}
       ref={workspaceRef}
       aria-label="全剧资产库"
+      onContextMenu={event => imageFile.open(event)}
+      onContextMenuCapture={event => { if (imagePreview) imageFile.open(event, imagePreview) }}
       onPointerDown={(e) => e.stopPropagation()}
       onClick={(e) => {
         e.stopPropagation()
@@ -431,8 +426,18 @@ export default function DramaWorkspace({ projectId, request, ownerDocument, clos
       }}
       onDoubleClick={(e) => e.stopPropagation()}
       onWheel={(e) => e.stopPropagation()}
-      onKeyDown={(e) => e.stopPropagation()}
+      onKeyDown={(e) => {
+        e.stopPropagation()
+        if (e.key !== 'Escape' || e.defaultPrevented || e.nativeEvent.isComposing) return
+        const workspace = e.currentTarget
+        if ((e.target as Element).closest('dialog') !== workspace || workspace.querySelector(':popover-open, select:open')) return
+        // A native Escape can issue a non-cancelable close and hide the entire workspace.
+        // requestClose() lets the current layer handle a cancelable request instead.
+        e.preventDefault()
+        if (!e.repeat) workspace.requestClose()
+      }}
       onCancel={(e) => {
+        if (e.target !== e.currentTarget || e.defaultPrevented) return
         e.preventDefault()
         closeTop()
       }}
@@ -445,26 +450,25 @@ export default function DramaWorkspace({ projectId, request, ownerDocument, clos
             {doc && <span title={doc.library.title}>{doc.library.title}</span>}
           </div>
         </div>
-        <nav>
+        <div role="navigation" className="drama-view-switch" hidden={layerOpen} aria-label="资产库视图">
+          <button aria-pressed={view === 'assets'} onClick={() => chooseView('assets')}><IconLayoutGrid size={17} aria-hidden="true" />资产列表</button>
+          <button aria-pressed={view === 'production'} onClick={() => openProduction(view === 'assets' && scene || productionId)}><IconMovie size={17} aria-hidden="true" />按场制作</button>
+          <button aria-pressed={view === 'relations'} onClick={() => chooseView('relations')}><IconListTree size={17} aria-hidden="true" />人物关系</button>
+        </div>
+        <nav aria-label="资产库操作">
+          <button type="button" onClick={enterCanvas}><IconArrowLeft size={16} aria-hidden="true" />返回画布</button>
+          {!loading && !error && <AnalysisTaskEntries projectId={projectId} resume={resumeAnalysis} emptyLibrary={!doc} hidden={layerOpen}
+            open={id => { setAnalysisId(id); setPanel('analysis') }} />}
           {!layerOpen && <>
-          <details className="drama-quick-writing" data-library-menu>
-            <summary aria-label="写词 Skill" title="写词 Skill"><IconAdjustmentsHorizontal size={16} aria-hidden="true" /><span>写词 Skill</span></summary>
-            <ProjectPromptSkillPicker key={projectId} projectId={projectId} />
-          </details>
-          {doc && <button disabled={loading || !!error} onClick={() => setPanel('skill')}>分析剧本</button>}
-          {doc && view !== 'production' && (
-            <button
-              className="primary"
-              disabled={!!error || !active.length}
-              onClick={() => generate(active.filter(a => !doc.generation[a.id]?.selected?.url).map(a => a.id), { missing: true })}
-            >
-              生成全剧缺失素材
-            </button>
-          )}
+          {!doc && view !== 'assets' && !loading && !error && <>
+            <button onClick={() => setPanel('skill')}>分析剧本</button>
+            <button onClick={() => setPanel('import')}>导入已有工作稿</button>
+          </>}
           {!loading && !error && (
             <details className="drama-management" ref={management} data-library-menu
               onBlur={e => {
-                if (e.relatedTarget instanceof viewWindow.Node && !e.currentTarget.contains(e.relatedTarget)) e.currentTarget.open = false
+                const viewWindow = workspaceDocument.defaultView
+                if (viewWindow && e.relatedTarget instanceof viewWindow.Node && !e.currentTarget.contains(e.relatedTarget)) e.currentTarget.open = false
               }}>
               <summary>资产库管理 <IconChevronDown size={14} aria-hidden="true" /></summary>
               <div className="drama-management-actions" onClick={() => {
@@ -473,15 +477,16 @@ export default function DramaWorkspace({ projectId, request, ownerDocument, clos
                   management.current.querySelector('summary')?.focus()
                 }
               }}>
+                {doc && <button onClick={openReport}><IconTable size={16} aria-hidden="true" />查看总表</button>}
+                {doc?.reportNodeRemoved && <button onClick={() => { filterScene(''); void setReportNodeRemoved(false) }}>恢复总表卡片</button>}
+                {doc && view !== 'assets' && <button onClick={() => setPanel('skill')}>分析剧本</button>}
                 <button onClick={() => setPanel('writing-settings')}>项目写词设置</button>
                 {doc && <button onClick={() => setPanel('import')}>导入已有工作稿</button>}
                 {doc && <button onClick={() => void exportPromptFile(projectId, doc.library).then(result => {
                   if (!result.canceled) setMessage('已导出资产提示词 MD。')
                 }).catch(e => setMessage(e instanceof Error ? e.message : String(e)))}>导出资产提示词 MD</button>}
                 {doc && <button onClick={() => setPanel('identity')}>整理资产身份</button>}
-                {doc?.reportNodeRemoved && (isFiltered || view !== 'assets') && (
-                  <button onClick={() => { filterScene(''); void setReportNodeRemoved(false) }}>恢复总表节点</button>
-                )}
+                {doc && <OrganizeDramaImagesButton doc={doc} projectId={projectId} notify={setMessage} />}
                 {doc?.referenceHtml && <button onClick={() => setOriginal(true)}>查看导入网页</button>}
                 {!!stale.length && <button onClick={() => generate(stale, { redo: true })}>底图已更新 · 重做候选（{stale.length}）</button>}
                 <LibraryBackupMenu session={session} doc={doc} notify={setMessage} />
@@ -507,10 +512,9 @@ export default function DramaWorkspace({ projectId, request, ownerDocument, clos
           : preview.status === 'ready' ? '写词预览已就绪，等待确认生成。' : '写词预览未完成。'}</span>
         <button onClick={openPreview}>{preview.context?.overview ? '查看生成清单' : '查看写词预览'}</button>
       </div>}
-      {doc && !layerOpen && !error && <DramaBatchControls projectId={projectId} doc={doc}
+      {doc && !layerOpen && !error && <DramaBatchControls session={session} doc={doc}
         assetIds={scopedScene ? sceneAssets.map(asset => asset.id) : undefined}
         onRetry={target => generate(target, { redo: true, retryOnly: true })} />}
-      {!loading && !error && <AnalysisTaskEntries projectId={projectId} open={id => { setAnalysisId(id); setPanel('analysis') }}/>}
       {error && (
         <div role="alert" className="drama-notice">
           {error} <button onClick={() => void session.load()}>重新载入</button>
@@ -521,117 +525,82 @@ export default function DramaWorkspace({ projectId, request, ownerDocument, clos
           {message}{' '}
           {imported && !!doc?.library.scenes.length && <>{doc.library.scenes.length} 场 · {active.length} 项制作素材{' '}
             <button onClick={() => openProduction(doc.library.scenes[0].id)}>开始按场制作</button></>}
-          <button onClick={() => setMessage('')} aria-label="关闭提示">
-            ×
+          <button className="drama-notice-close" onClick={() => setMessage('')} aria-label="关闭提示">
+            <IconX size={15} aria-hidden="true" />
           </button>
-        </div>
-      )}
-      {layoutUndo?.projectId === projectId && (
-        <div role="status" className="drama-notice">
-          已整理当前布局。 <button onClick={() => void undoPositions()}>撤销排列</button>{' '}
-          <button aria-label="关闭排列提示" onClick={() => setLayoutUndo(null)}>×</button>
         </div>
       )}
       {loading ? (
         <p className="drama-empty">正在读取项目资产…</p>
-      ) : !doc ? (
-        <div className="drama-empty">
-          <span className="drama-empty-mark" aria-hidden="true"><DotMatrixIcon name="assets" size={35} /></span>
-          <h2>从剧本建立资产库</h2>
-          <p>从剧本提取人物、场景和道具，查看人物关系与全场次总表。</p>
-          <div className="drama-empty-actions">
-            <button className="primary" disabled={!!error} onClick={() => setPanel('skill')}>分析剧本</button>
-            <button disabled={!!error} onClick={() => setPanel('import')}>导入已有工作稿</button>
-          </div>
-        </div>
-      ) : (
+      ) : (!error || doc) && (
         <>
-          <div className="drama-views">
-            <nav className="drama-view-switch" aria-label="资产库视图">
-              <button aria-pressed={view === 'assets'} onClick={() => chooseView('assets')}><IconLayoutGrid size={17} aria-hidden="true" />资产节点</button>
-              <button aria-pressed={view === 'production'} onClick={() => openProduction(view === 'assets' && scene || productionId)}><IconMovie size={17} aria-hidden="true" />按场制作</button>
-              <button aria-pressed={view === 'relations'} onClick={() => chooseView('relations')}><IconListTree size={17} aria-hidden="true" />人物关系</button>
-              <button onClick={openReport}><IconTable size={17} aria-hidden="true" />查看总表</button>
-            </nav>
+          {view === 'assets' && <div className="drama-views">
             <div className="drama-view-tools">
-              {view === 'assets' && doc.library.assets.some(a => !a.archived && a.propProduction) &&
+              {doc?.library.assets.some(a => !a.archived && a.propProduction) &&
                 <button onClick={() => setPanel('prop-review')}>道具制作取舍</button>}
-              {view === 'assets' && !scene && doc.library.scenes.length > 0 && <button onClick={() => setPanel('supplement')}>补漏</button>}
-              {view === 'assets' && hasCandidates &&
+              {!scene && !!doc?.library.scenes.length && <button onClick={() => setPanel('supplement')}>补漏</button>}
+              {hasCandidates &&
                 <button onClick={() => reviewAsset()} title="集中挑选定稿图"><IconPhotoStar size={16} aria-hidden="true" /><span>集中挑选定稿图</span></button>}
-              {view !== 'production' && <button disabled={!active.length} onClick={() => setPanel('rewrite')} title="批量写提示词"><IconWriting size={16} aria-hidden="true" /><span>批量写提示词</span></button>}
+              {doc && <button disabled={!active.length} onClick={() => setPanel('rewrite')} title="批量写提示词"><IconWriting size={16} aria-hidden="true" /><span>批量写提示词</span></button>}
             </div>
-          </div>
-          {view === 'production' ? <SceneProduction doc={doc} session={session} sceneId={productionId} assets={sceneAssets}
-            onScene={openProduction} onReport={openScene} onInspect={inspect} onGenerate={generate} onReviewAsset={reviewAsset}
-            onSupplement={() => setPanel('supplement')} enterCanvas={enterCanvas} notify={setMessage} /> : view === 'relations' ? <CharacterRelations raw={doc.skillSource?.raw} script={doc.skillSource?.script}
-            library={doc.library} onAsset={inspect} onScene={openScene} /> : <>
-          <div className="drama-filters">
-            <div className="drama-category-filters" role="group" aria-label="资产分类">
-              {(['all', 'character', 'scene', 'prop'] as const).map(key => {
-                const Icon = categoryIcons[key]
-                const count = key === 'character' ? `${characterCount} 组 · ${outfitCount} 套`
-                  : key === 'scene' ? `${locationCount} 处 · ${matchingScenes.length} 版`
-                  : (key === 'all' ? matches.length : matches.filter(asset => asset.category === key).length) + ' 项'
-                return <button type="button" key={key} data-category={key} aria-pressed={category === key} onClick={() => setCategory(key)}
-                  title={key === 'character' ? characterCount + ' 个角色 · ' + outfitCount + ' 套造型'
-                    : key === 'scene' ? locationCount + ' 处地点 · ' + matchingScenes.length + ' 个场景版本' : undefined}>
-                  <Icon size={22} stroke={1.7} aria-hidden="true" />
-                  <span>{key === 'all' ? '全部' : categoryNames[key]}</span>
-                  <small>{count}</small>
+            <div className="drama-view-actions">
+              <details className="drama-quick-writing" data-library-menu>
+                <summary aria-label="写词 Skill" title="写词 Skill"><IconAdjustmentsHorizontal size={16} aria-hidden="true" /><span>写词 Skill</span></summary>
+                <ProjectPromptSkillPicker key={projectId} projectId={projectId} />
+              </details>
+              {doc && <button disabled={loading || !!error} onClick={() => setPanel('skill')}>
+                <IconFileText size={16} aria-hidden="true" />分析剧本
+              </button>}
+              {!!active.length && (missingAssetIds.length || preview.context?.projectMissing ? (
+                <button className="primary" disabled={!!error} onClick={() => generate(missingAssetIds, { missing: true })}>
+                  <DotMatrixIcon name="generation" size={17} />生成全剧缺失素材
                 </button>
-              })}
+              ) : <span className="drama-all-approved">全剧素材已定稿</span>)}
             </div>
-            <label className="drama-scene-filter">
+          </div>}
+          {view === 'production' ? (doc ? <SceneProduction doc={doc} session={session} sceneId={productionId} assets={sceneAssets}
+            onScene={openProduction} onReport={openScene} onInspect={inspect} onGenerate={generate} onReviewAsset={reviewAsset}
+            onSupplement={() => setPanel('supplement')} enterCanvas={enterCanvas} notify={setMessage} /> :
+            <p className="drama-empty">还没有已入库的场次。</p>) : view === 'relations' ? <CharacterRelations raw={doc?.skillSource?.raw} script={doc?.skillSource?.script}
+            library={doc?.library} document={doc} onAsset={inspect} onScene={openScene} /> : <>
+          <div className="drama-filters" data-empty={!doc || undefined}>
+            <AssetCategoryFilters category={category} onCategory={setCategory} matches={matches}
+              characterGroups={characterGroups} sceneVersions={sceneVersionByAsset} />
+            {doc && <label className="drama-scene-filter">
               <span className="sr-only">筛选场次</span>
               <select value={scene} onChange={(e) => setScene(e.target.value)}>
                 <option value="">全部场次</option>
-                {doc.library.scenes.map((s) => (
+                {doc?.library.scenes.map((s) => (
                   <option value={s.id} key={s.id}>
                     {s.id} · {s.name}
                   </option>
                 ))}
               </select>
-            </label>
+            </label>}
             <label className="drama-search">
               <IconSearch size={16} aria-hidden="true" />
               <input aria-label="搜索资产" type="search" placeholder="搜名称、造型、场次或状态" title="搜索资产名称、造型、场次或制作状态" value={search} onChange={e => setSearch(e.target.value)} />
             </label>
             {category === 'character' && <div className="drama-segments" role="group" aria-label="角色展示方式">
               <button type="button" aria-pressed={showWardrobe} onClick={() => setCharacterView('wardrobe')}>按角色</button>
-              <button type="button" aria-pressed={!showWardrobe} onClick={() => setCharacterView('canvas')}>自由画布</button>
+              <button type="button" aria-pressed={!showWardrobe} onClick={() => setCharacterView('looks')}>按造型</button>
             </div>}
-            {!showWardrobe && <details className="drama-arrangement" data-library-menu>
-              <summary title="整理布局"><IconSortAscending2 size={16} aria-hidden="true" /><span>整理布局</span><IconChevronDown size={13} aria-hidden="true" /></summary>
-              <div className="drama-arrangement-menu" onClick={e => {
-                if ((e.target as Element).closest('button')) {
-                  const menu = e.currentTarget.closest('details')!
-                  menu.open = false
-                  menu.querySelector('summary')?.focus()
-                }
-              }}>
-                {(Object.entries(boardOrders) as [BoardOrder, string][]).map(([id, label]) =>
-                  <button key={id} aria-pressed={order === id} onClick={() => void resetPositions(id)}>{label}
-                    {order === id && <IconCheck size={15} aria-hidden="true" />}</button>)}
-                <button className="drama-arrange-reset" disabled={!hasManualPositions} onClick={() => void resetPositions()}>
-                  恢复当前节点自动排列
-                </button>
-              </div>
-            </details>}
-            {!scene && doc.skillSource && <SceneCanvasLink doc={doc} session={session} scene={scene} onScene={filterScene} close={enterCanvas} notify={setMessage} />}
-            {doc.reportNodeRemoved && !isFiltered && (
-              <button className="drama-restore-report" onClick={() => void setReportNodeRemoved(false)}>恢复总表节点</button>
-            )}
+            {!showWardrobe && <select aria-label="资产排序" value={order} onChange={e => rememberOrder(e.target.value as BoardOrder)}>
+              {Object.entries(boardOrders).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+            </select>}
+            {!scene && doc && <SceneCanvasLink doc={doc} session={session} scene={scene} onScene={filterScene} close={enterCanvas} notify={setMessage} />}
           </div>
-          {scene && (
+          {scene && doc && (
             <div className="drama-scene-tools" role="group" aria-label="场次操作">
               <button onClick={() => openProduction(scene)}>制作本场</button>
               <button onClick={() => setPanel('supplement')}>补漏</button>
-              {doc.skillSource && <SceneCanvasLink doc={doc} session={session} scene={scene} onScene={filterScene} close={enterCanvas} notify={setMessage} />}
+              <SceneCanvasLink doc={doc} session={session} scene={scene} onScene={filterScene} close={enterCanvas} notify={setMessage} />
               <button className="primary" disabled={!sceneAssets.length} onClick={() => generate(sceneAssets.map(a => a.id))}>生成本场缺失项</button>
             </div>
           )}
-          {showWardrobe ? <CharacterWardrobeBoard doc={doc} groups={characterGroups} visible={visible}
+          {!doc ? <EmptyAssetBoard category={category} query={query} filtered={isFiltered} showActions={!layerOpen}
+            onClearFilters={() => filterScene('')} onAnalyze={() => setPanel('skill')} onImport={() => setPanel('import')} />
+          : showWardrobe ? <CharacterWardrobeBoard doc={doc} groups={characterGroups} visible={visible}
             filtered={!!scene || !!query} selected={selected} onSelect={setSelected} onInspect={inspect}
             onScene={openScene} onPreview={setImagePreview} onClearFilters={() => { setSearch(''); setScene('') }} /> : <AssetBoard
             doc={doc}
@@ -639,7 +608,7 @@ export default function DramaWorkspace({ projectId, request, ownerDocument, clos
             sceneVersions={sceneVersionByAsset}
             grouped={category === 'all'}
             filtered={isFiltered}
-            viewKey={JSON.stringify([category, scene, query, arrangementRevision])}
+            viewKey={JSON.stringify([category, scene, query, order])}
             selected={selected}
             onSelect={setSelected}
             onPreview={setImagePreview}
@@ -648,23 +617,13 @@ export default function DramaWorkspace({ projectId, request, ownerDocument, clos
             onClearFilters={() => filterScene('')}
             onInspect={inspect}
             onScene={openScene}
-            onMove={async (id, point) => {
-              try {
-                await session.update((current) => {
-                  if (!current) throw new Error('资产库已关闭')
-                  return { ...current, layout: { ...current.layout, [id]: point } }
-                })
-              } catch (e) {
-                setMessage(e instanceof Error ? e.message : String(e))
-              }
-            }}
           />}
           </>}
-          <div hidden={!showReport} className="drama-report-layer">
+          {doc && <div hidden={!showReport || panel === 'generate'} className="drama-report-layer">
             {doc.skillSource ? (showReport || openedSkillReport) && <OriginalReport
               projectId={projectId} html={doc.skillSource.html} doc={doc} sceneId={readScene} sceneJump={sceneJump}
               onLocate={locate} onFilterScene={filterScene} onProduceScene={openProduction} onSupplement={supplementScene}
-              onGenerateMissing={id => generate(active.filter(a => a.usages.some(u => u.sceneId === id)).map(a => a.id))}
+              onGenerateMissing={id => generate(assetsForScene(id).map(a => a.id))}
               close={() => setShowReport(false)} notify={setMessage}
             /> : <ReportView
               doc={doc}
@@ -676,8 +635,8 @@ export default function DramaWorkspace({ projectId, request, ownerDocument, clos
               close={() => setShowReport(false)}
               onExport={() => void exportHtml()}
             />}
-          </div>
-          {original && doc.referenceHtml && (
+          </div>}
+          {original && doc?.referenceHtml && (
             <HtmlReference source={doc.referenceHtml} close={() => setOriginal(false)} />
           )}
         </>
@@ -706,12 +665,13 @@ export default function DramaWorkspace({ projectId, request, ownerDocument, clos
               else filterScene(id)
               setMessage('已补入场次 ' + id + '。')
             }} />}
-          {panel === 'analysis' && <ChatAnalysisPanel key={analysisId} id={analysisId} session={session} doc={doc} close={() => setPanel(null)}
+          {panel === 'analysis' && <ChatAnalysisPanel key={analysisId} id={analysisId} session={session} doc={doc} close={() => setPanel(null)} resume={resumeAnalysis}
             applied={() => { setPanel(null); setCategory('all'); setScene(''); setSearch(''); finishImport() }}/>}
           {(panel === 'writing-settings' || panel === 'rewrite') && <PromptRewritePanel key={panel}
+            refreshRequest={panel === 'rewrite' && request.openRewrite ? request : undefined}
             session={session} doc={doc} settingsOnly={panel === 'writing-settings'} initialScene={scene}
             initialCategory={category} onClose={() => setPanel(null)} />}
-          {panel === 'candidates' && doc && <CandidateReview doc={doc} session={session}
+          {panel === 'candidates' && doc && <CandidateReview doc={doc} session={session} canvasTarget={imageCanvasTarget}
             assets={candidateAssetId && !sceneAssets.some(a => a.id === candidateAssetId) ? active.filter(a => a.id === candidateAssetId) : sceneAssets}
             initialAssetId={candidateAssetId} scoped={!!scopedScene}
             close={() => setPanel(null)} next={() => generate(sceneAssets.map(a => a.id))} />}
@@ -771,6 +731,7 @@ export default function DramaWorkspace({ projectId, request, ownerDocument, clos
           {inspecting && doc && selectedAsset && (
             <AssetInspector
               asset={selectedAsset}
+              canvasTarget={imageCanvasTarget}
               characterGroup={characterIndex.get(selectedAsset.id)?.group}
               sceneGroup={sceneVersionByAsset.get(selectedAsset.id)?.group}
               session={session}
@@ -802,6 +763,7 @@ export default function DramaWorkspace({ projectId, request, ownerDocument, clos
               versionPrompt={panel === 'generate' ? versionPrompt : undefined}
               close={() => setPanel(panel === 'turnaround' ? 'inspect' : null)}
               started={assetNames => {
+                setShowReport(false)
                 setPanel(panel === 'turnaround' ? 'inspect' : null)
                 setMessage(panel === 'turnaround' ? '正在用定稿底图生成' + assetNames + '的角色三视图。' : '正在生成' + assetNames + '。')
               }}
@@ -816,6 +778,15 @@ export default function DramaWorkspace({ projectId, request, ownerDocument, clos
         title="拖动调整窗口大小，方向键微调，双击或回车恢复默认大小" {...libraryWindow.gripProps} />}
       {imagePreview && <ImagePreviewDialog nativeModal url={imagePreview.url} title={imagePreview.label}
         ariaLabel={'查看大图 · ' + imagePreview.label} onOpenStateElement={dialog.current} onClose={closePreview} />}
+      {conflictingRequest && doc && <GenerationPreviewConflict assets={doc.library.assets}
+        existing={preview.context} requested={conflictingRequest} running={preview.status === 'running'}
+        onBack={() => setConflictingRequest(undefined)} onReview={openPreview}
+        onSwitch={async () => {
+          if (preview.context) await previewSession.discardForSwitch(preview.context)
+          if (previewSession.snapshot().context) throw new Error('已有预览已更新，请重新核对后再切换。')
+          openGeneration(conflictingRequest.target, conflictingRequest)
+        }} />}
+      {imageFile.menu}
     </dialog>,
     workspaceDocument.body,
   )

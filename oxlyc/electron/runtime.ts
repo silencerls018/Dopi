@@ -19,6 +19,7 @@ import { buildNormalizedRecipe, buildTaskProvenance } from "./vendor/provenance"
 import { traceVendorCompleted, traceVendorRequested } from "./events/vendorCallTrace";
 import { scheduleTechnicalReview } from "./review/reviewTrace";
 import { localizedTaskAssetFileName, probeLocalizedDurationSeconds } from "./assets/localizedAsset";
+import { sixhomeShot4kDelivery } from './shared/sixhomeShot4k';
 import {
   type AuthType,
   authHeaders as buildAuthHeaders,
@@ -142,6 +143,8 @@ export type TaskResult = {
     /** 原始 CDN URL（https://...）。供后续生成直接用，无需上传。可能过期，过期后退回本地字节。 */
     providerUrl?: string | null;
     durationSeconds?: number;
+    width?: number;
+    height?: number;
   }>;
   raw: unknown;
   /** failed 时的上游真实原因（tasks/responseParsing.taskFailureMessageFromResponse 取；渲染层只读这一处）。 */
@@ -207,6 +210,7 @@ export async function localizeTaskAsset(
   type: "image" | "video" | "audio" | "model3d",
   nodeId?: string, vendor?: Pick<Vendor, "key" | "baseUrlHint">, sceneName?: string, nodeTitle?: string,
   preferredFileName?: string,
+  shotBlocking4kDelivery = false,
 ): Promise<TaskResult["assets"][number]> {
   const imported = (await importRemoteAsset({
     projectId,
@@ -217,7 +221,9 @@ export async function localizeTaskAsset(
     nodeTitle,
     preferredFileName,
     sceneName: sceneName || null,
-  }, { trustedPrivateOrigin: trustedLocalOutputOrigin(vendor) || undefined })) as { id?: string; name?: string; data?: { url?: string; absolutePath?: string } };
+  }, { trustedPrivateOrigin: trustedLocalOutputOrigin(vendor) || undefined, shotBlocking4kDelivery })) as {
+    id?: string; name?: string; data?: { url?: string; absolutePath?: string; width?: number; height?: number }
+  };
   const durationSeconds = await probeLocalizedDurationSeconds(type, imported.data?.absolutePath);
   if (type === "image" || type === "video")
     scheduleTechnicalReview({
@@ -234,6 +240,7 @@ export async function localizeTaskAsset(
     assetId: imported.id || null,
     assetName: imported.name || null,
     ...(durationSeconds !== undefined ? { durationSeconds } : {}),
+    ...(shotBlocking4kDelivery && imported.data?.width && imported.data.height ? {width:imported.data.width, height:imported.data.height} : {}),
     // 原始 CDN URL 留存：任何 vendor 都能直接使用，不需要再上传或转 base64。
     providerUrl: /^https?:\/\//i.test(assetUrl) ? assetUrl : null,
   };
@@ -356,9 +363,10 @@ export async function buildProfileTaskResult(input: {
     input.wantedKind === "video" ? "video" : input.wantedKind === "audio" ? "audio" : input.wantedKind === "model3d" ? "model3d" : "image";
   // 通道可选地给成品起名（response_mapping.asset_name）：6home 给的是**节点的文件名**。
   const assetFileName = firstMappedString(response, responseMapping, "asset_name");
-  const assets = input.projectId && !shouldDeferTaskAssetLocalization(input.request)
+  const shot4k = type === 'image' && sixhomeShot4kDelivery(input.vendor?.key, input.request);
+  const assets = input.projectId && (shot4k || !shouldDeferTaskAssetLocalization(input.request))
     ? await Promise.all(assetUrls.map((url) => localizeTaskAsset(input.projectId || "", url, type, input.nodeId, input.vendor,
-      String(input.request.extras?.sceneName || ""), String(input.request.extras?.nodeTitle || ""), assetFileName || undefined)))
+      String(input.request.extras?.sceneName || ""), String(input.request.extras?.nodeTitle || ""), assetFileName || undefined, shot4k)))
     : assetUrls.map((url) => ({ ...unlocalizedTaskAsset(type, url), ...(assetFileName ? { assetName: assetFileName } : {}) }));
   return {
     providerMeta,

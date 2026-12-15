@@ -1,3 +1,4 @@
+import { c0Control } from '../shared/textCharacters';
 import { getSelectedPortableRuntime, portableRuntimeRequired } from '../ai/hermes/portableRuntimeBinding';
 import { app, net, protocol } from "electron";
 import fs from "node:fs";
@@ -63,7 +64,7 @@ export function hermesMediaPathFromUrl(rawUrl: string): string | null {
     if (url.protocol !== 'hermes-media:' || url.hostname !== 'stream' || url.port || url.username || url.password || url.search || url.hash) return null;
     let file = decodeURIComponent(url.pathname.slice(1));
     if (process.platform === 'win32' && /^\/[a-z]:[\\/]/i.test(file)) file = file.slice(1);
-    if (!path.isAbsolute(file) || /[\x00-\x1f]/.test(file)) return null;
+    if (!path.isAbsolute(file) || c0Control.test(file)) return null;
     return /^(video|audio)\//.test(contentTypeFromPath(file)) ? file : null;
   } catch { return null; }
 }

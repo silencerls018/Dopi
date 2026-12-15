@@ -1,5 +1,4 @@
 import { createHash } from 'node:crypto';
-import { pathToFileURL } from 'node:url';
 import { beginCanvasAssistantTurn } from '../../capabilityCore/canvasAssistantScope';
 import type { NativeCanvasResult } from '../../shared/nativeCanvas';
 import type { RpcLaunch } from '../codexAgent/rpcClient';
@@ -10,13 +9,13 @@ import { AcpReplyText } from './acpReplyText';
 import { createCanvasMcpClient } from './mcpClient';
 import type { NativeCanvasTurnInput } from './runtime';
 import { nativeCanvasSessionStore } from './sessionStore';
-import { prepareNativeCanvasSkills } from './skillWorkspace';
+import { nativePromptSkills, prepareNativeCanvasSkills } from './skillWorkspace';
 import { createWorkBuddyMcpRelay } from './workbuddyMcpRelay';
-import { canvasTurnInstructions, nativeCanvasTaskGuidance } from './taskGuidance';
+import { canvasSelectionContext, canvasTurnInstructions } from './taskGuidance';
 import { TraeCanvasRpc, assertTraeCapabilities, traeAbortable, traeConfig, traeObject, traeOptions,
   initializeTrae, readTraeMetadata, resolveTraeCanvasEntry, traeIsolationArgs, TRAE_INSTALL_MESSAGE, type TraeFrame, type TraeJson } from './traeAcp';
 import { traeCanvasModels } from './traeModelInventory';
-import { withNativeModelCatalog } from './modelCatalog';
+import { acpSkillAttachments, providerCanvasTools } from './providerCanvasTools';
 
 type Dependencies = { resolveEntry?: typeof resolveTraeCanvasEntry; readMetadata?: typeof readTraeMetadata; launch?: RpcLaunch;
   createMcpClient?: typeof createCanvasMcpClient; beginTurn?: typeof beginCanvasAssistantTurn; timeoutMs?: number };
@@ -38,7 +37,7 @@ export async function runTraeCanvasTurn(input: NativeCanvasTurnInput, dependenci
   input.signal.addEventListener('abort', abort, { once: true });
   let rpc: TraeCanvasRpc | undefined, relay: Awaited<ReturnType<typeof createWorkBuddyMcpRelay>> | undefined;
   const reply = new AcpReplyText(needsFinalDramaReply(input));
-  let active = false, sessionId = '', waiting = 0, lastStatus = '';
+  let active = false, promptSubmitted = false, sessionId = '', waiting = 0, lastStatus = '';
   let deadline: ReturnType<typeof replyWaitNotice> | undefined;
   const status = (label: string) => { if (label !== lastStatus && !controller.signal.aborted) { lastStatus = label; input.onEvent({ type: 'runtime-status', label }); } };
   const restartDeadline = () => {
@@ -55,11 +54,11 @@ export async function runTraeCanvasTurn(input: NativeCanvasTurnInput, dependenci
   controller.signal.addEventListener('abort', stop, { once: true });
   try {
     const store = nativeCanvasSessionStore(identity), saved = store.read();
-    const skills = prepareNativeCanvasSkills(input.skills, store.workspace);
+    const skills = prepareNativeCanvasSkills(nativePromptSkills(input), store.workspace);
     let skillsProvided = false;
     const markSkills = () => {
       if (skillsProvided) return; skillsProvided = true;
-      for (const skill of skills) input.onEvent({ type: 'skill-loaded', skillId: skill.id });
+      if (!pagedSkill) for (const skill of skills) input.onEvent({ type: 'skill-loaded', skillId: skill.id });
     };
     status(saved ? '正在恢复 TRAE 对话' : '正在连接本机 TRAE');
     const metadata = await traeAbortable((dependencies.readMetadata || readTraeMetadata)(entry, store.workspace,
@@ -70,7 +69,9 @@ export async function runTraeCanvasTurn(input: NativeCanvasTurnInput, dependenci
     if (!selectedModel) throw new Error('TRAE 未提供所选模型或有效默认模型，请刷新模型列表');
     const effort = input.reasoningEffort ?? selectedModel.defaultReasoningEffort;
     if (effort !== undefined && !selectedModel.reasoningEfforts?.includes(effort)) throw new Error('TRAE 所选模型不支持此推理强度');
-    const mcp = input.execution?.mcpClient || withNativeModelCatalog((dependencies.createMcpClient || createCanvasMcpClient)(identity, controller.signal));
+    const hostTools = providerCanvasTools(input, () => (dependencies.createMcpClient || createCanvasMcpClient)(identity, controller.signal));
+    const mcp = hostTools.client;
+    const pagedSkill = await hostTools.pagedSkillInstruction(skills);
     const tools = await traeAbortable(mcp.listTools(), controller.signal);
     const toolsHash = createHash('sha256').update(JSON.stringify([...tools].sort((a, b) => a.name.localeCompare(b.name)))).digest('hex');
     relay = await traeAbortable(createWorkBuddyMcpRelay(mcp, tools, controller.signal, (name, started) => {
@@ -117,6 +118,10 @@ export async function runTraeCanvasTurn(input: NativeCanvasTurnInput, dependenci
       const params = frame.params;
       if (frame.method !== 'session/update' || !active || !traeObject(params) || params.sessionId !== sessionId || !traeObject(params.update)) return;
       const update = params.update;
+      if (!promptSubmitted && ['user_message_chunk', 'agent_thought_chunk', 'agent_message_chunk', 'tool_call', 'tool_call_update'].includes(String(update.sessionUpdate))) {
+        promptSubmitted = true;
+        input.onPromptSubmitted?.();
+      }
       if (update.sessionUpdate === 'agent_message_chunk' && traeObject(update.content) && update.content.type === 'text' && typeof update.content.text === 'string') {
         markSkills(); const delta = update.content.text; reply.append(delta, update.messageId);
         if (reply.receivedCharacters > 8 * 1024 * 1024) { controller.abort(new Error('TRAE 回复过大')); return; }
@@ -128,7 +133,9 @@ export async function runTraeCanvasTurn(input: NativeCanvasTurnInput, dependenci
         markSkills(); deadline?.progress(); status(`TRAE 正在执行：${String(update.title || '工具操作').slice(0, 120)}`);
       }
     };
-    assertTraeCapabilities(await traeAbortable(initializeTrae(connection), controller.signal), !!saved);
+    const initialized = await traeAbortable(initializeTrae(connection), controller.signal);
+    assertTraeCapabilities(initialized, !!saved);
+    const steering = traeObject(initialized._meta) ? initialized._meta.steering : undefined;
     let session = await traeAbortable(connection.request(saved ? 'session/load' : 'session/new', {
       ...(saved ? { sessionId: saved.nativeThreadId } : {}), cwd: store.workspace, mcpServers: [relay.server],
     }), controller.signal);
@@ -163,22 +170,34 @@ export async function runTraeCanvasTurn(input: NativeCanvasTurnInput, dependenci
       if (!session.modes.availableModes.some(value => traeObject(value) && value.id === 'default')) throw new Error('TRAE 未提供默认审批模式');
       await traeAbortable(connection.request('session/set_mode', { sessionId, modeId: 'default' }), controller.signal);
     }
-    const context = input.execution?.instructions ?? [
+    const context = input.execution?.instructions ?? hostTools.previewInstructions ?? [
       'You are the native TRAE CLI agent in the Oxlyc canvas. Use the supplied oxlyc_canvas MCP tools for canvas operations.',
-      nativeCanvasTaskGuidance,
+      hostTools.instructions,
       'Paid media generation must use those tools and the current host task policy, including cost notices; never bypass them with native media, shell or external services.',
       'Use the isolated current working directory for file work and deliverables. Never edit application storage, project files or chat mappings with native file/command tools.',
-      `Current selected node IDs: ${JSON.stringify(input.selectedNodeIds || [])}. Read the current canvas before changing it.`,
+      canvasSelectionContext(input.selectedNodeIds),
       `Current selected Skills: ${skills.map(skill => skill.name).join(', ') || '(none)'}. These are manual attachments for this turn; earlier manual selections are not active. Built-in creative Skills remain available on demand.`,
       ...skills.map(skill => `Skill ${skill.name}: ${skill.path}. Resolve references/scripts/assets from its containing folder. Native command permissions are handled by the host task policy.`),
     ].join('\n');
     const prompt = [{ type: 'text', text: input.message }, { type: 'resource', resource: {
       uri: 'oxlyc://canvas/current-turn', mimeType: 'text/plain', text: canvasTurnInstructions(context, input.hostContext),
-    } }, ...skills.map(skill => ({ type: 'resource', resource: { uri: pathToFileURL(skill.path).href, mimeType: 'text/markdown', text: skill.content } }))];
+    } }, ...acpSkillAttachments(skills, pagedSkill)];
     controller.signal.throwIfAborted();
     store.write(sessionId, toolsHash);
     active = true; clearTimeout(setupTimer); restartDeadline(); status('TRAE 正在准备回复');
-    const result = await traeAbortable(connection.request('session/prompt', { sessionId, prompt }), controller.signal);
+    const promptResult = connection.request('session/prompt', { sessionId, prompt });
+    if (traeObject(steering) && steering.supported === true) {
+      input.onSteerReady?.(async (_messageId, message) => {
+        controller.signal.throwIfAborted();
+        if (!active) throw new Error('TRAE 当前轮次已结束');
+        const result = await traeAbortable(connection.request('_session/steering', {
+          sessionId, prompt: [{ type: 'text', text: message }],
+          _meta: { steering: { idleBehavior: 'promptRequired' } },
+        }), controller.signal);
+        if (result.outcome !== 'injected') throw new Error('TRAE 未确认将补充消息加入本轮');
+      });
+    }
+    const result = await traeAbortable(promptResult, controller.signal);
     controller.signal.throwIfAborted();
     if (result.stopReason === 'cancelled') throw new Error('已停止');
     if (result.stopReason && result.stopReason !== 'end_turn') throw new Error(`TRAE 提前结束了本轮（${String(result.stopReason)}）`);
@@ -188,6 +207,7 @@ export async function runTraeCanvasTurn(input: NativeCanvasTurnInput, dependenci
     const usage = traeUsage(result);
     return { text, ...(usage ? { usage } : {}) };
   } finally {
+    input.onSteerReady?.(null);
     clearTimeout(setupTimer); deadline?.clear(); controller.abort(); release(); relay?.close();
     input.signal.removeEventListener('abort', abort); controller.signal.removeEventListener('abort', stop);
     rpc?.close(); if (rpc) await rpc.stopped;

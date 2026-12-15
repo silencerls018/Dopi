@@ -49,7 +49,7 @@ export function CustomVendorManage({
     setKeyEditing(!hasApiKey)
   }, [hasApiKey])
 
-  const handleSaveKey = React.useCallback(() => {
+  const handleSaveKey = React.useCallback(async () => {
     const apiKey = keyDraft.trim()
     if (!apiKey) {
       setError(t('onboardingProviders.vendorCard.pasteApiKeyFirst'))
@@ -60,7 +60,7 @@ export function CustomVendorManage({
     setBusy(true)
     setError('')
     try {
-      bridge.modelCatalog.upsertVendorApiKey(vendorKey, { apiKey, enabled: true })
+      await bridge.modelCatalog.upsertVendorApiKey(vendorKey, { apiKey, enabled: true })
       setKeyDraft('')
       setKeyEditing(false)
       onChanged()

@@ -1,0 +1,22 @@
+[
+  {
+    "profile": "cinematographer",
+    "path": "skills/cinematography/SKILL.md",
+    "previousSha256": [
+      "e22e4228d3754f2791f89a82f726887220cba6e51114861827387004cc87e990",
+      "640ffedd4529ce1117a3705016e6e453518a393d206892ea99832092ff533384",
+      "625a755b27112f1ec107d86f311cb634d7d418303c766ba46459d2654f8fe8d0",
+      "bb2fa01a2a726b562a8ebcabd69d673b460efbc8ff6370f3086a7bd626178f0a",
+      "edbdd70281b14e71802dc7a797d2ab1eb633a367634e378af288f7afe86626f3"
+    ]
+  },
+  {
+    "profile": "cinematographer",
+    "path": "skills/cinematography/references/performance-coverage.md",
+    "previousSha256": [
+      "20c5f87366be6c6bcdf9fc8ac4b2c320833d3e55189bf093f5b58f9cf381c7b3",
+      "21f25313b7492ca91f3d3f7ff860afd5ba6a612e08ed92a04a4b9c5f029840d6",
+      "9ca76d9d822d6c5241ef018d16623547a405af1926bc8a7e13eb0c6f560f6d56"
+    ]
+  }
+]

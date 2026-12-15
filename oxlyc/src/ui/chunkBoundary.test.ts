@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { importWithRetry, isChunkLoadNetworkError, lazyWithChunkBoundary } from './chunkBoundary'
+import { lazyWithChunkBoundary } from './chunkBoundary'
+import { importWithRetry, isChunkLoadNetworkError } from './chunkLoad'
 
 // 审计 A5：chunk 加载的瞬时失败（构建竞态/IO 抖动）由工厂层自动重试吃掉，
 // 持久失败再交给 ChunkErrorBoundary 降级该区域（不再全 app 崩根错误页）。

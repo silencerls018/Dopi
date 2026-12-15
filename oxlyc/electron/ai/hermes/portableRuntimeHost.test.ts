@@ -1,16 +1,28 @@
 import { beforeEach, expect, it, vi } from 'vitest';
+import type { RuntimeProgress } from './portable/store';
+import type { PortableRuntimeCoordinator } from './portable/coordinator';
+import type { OfficialRuntimeController } from './officialRuntimeController';
+import type { prepareHermesRuntimeStorage } from './runtimeStorage';
+
+type CoordinatorConfiguration = ConstructorParameters<typeof PortableRuntimeCoordinator>[0];
+type OfficialOptions = ConstructorParameters<typeof OfficialRuntimeController>[0];
+type StorageArgs = Parameters<typeof prepareHermesRuntimeStorage>;
+type CoordinatorHost = {
+  progress(value: RuntimeProgress): void;
+  captureRollbackSelection(previous: typeof runtime): { hasRuntime: boolean; restore(): void };
+};
 
 const state = vi.hoisted(() => ({
-  authenticated: true, current: undefined as any, progress: undefined as undefined | ((value: any) => void),
-  status: { phase: 'missing' } as any, send: vi.fn(), start: vi.fn(), ensure: vi.fn(), installed: vi.fn(), repair: vi.fn(), binding: vi.fn(), suspend: vi.fn(),
+  authenticated: true, current: undefined as typeof runtime | undefined, progress: undefined as CoordinatorHost['progress'] | undefined,
+  status: { phase: 'missing' } as RuntimeProgress, send: vi.fn(), start: vi.fn(), ensure: vi.fn(), installed: vi.fn(), repair: vi.fn(), binding: vi.fn(), suspend: vi.fn(),
   source: 'github' as 'github' | 'cnb', writeSource: vi.fn(), configure: vi.fn(), idle: vi.fn(),
-  paid: true, update: vi.fn(), check: vi.fn(), toolchain: vi.fn(), official: undefined as any,
+  paid: true, update: vi.fn(), check: vi.fn(), toolchain: vi.fn(), official: undefined as typeof officialRuntime | undefined,
   officialInstall: vi.fn(), officialCheck: vi.fn(), officialSwitch: vi.fn(), officialBusy: false,
-  coordinatorHost: undefined as any,
+  coordinatorHost: undefined as CoordinatorHost | undefined,
   officialLoad: vi.fn(), officialIdentity: vi.fn(), officialStored: vi.fn(), hasRunning: vi.fn(),
-  officialProgress: undefined as any,
-  prepareStorage: vi.fn(), acknowledgeStorage: vi.fn(), storageOptions: undefined as any,
-  coordinatorConfiguration: undefined as any, officialOptions: undefined as any, appName: 'oxlyc',
+  officialProgress: undefined as RuntimeProgress | undefined,
+  prepareStorage: vi.fn(), acknowledgeStorage: vi.fn(), storageOptions: undefined as StorageArgs[2],
+  coordinatorConfiguration: undefined as CoordinatorConfiguration | undefined, officialOptions: undefined as OfficialOptions | undefined, appName: 'oxlyc',
 }));
 vi.mock('electron', () => ({
   app: { isPackaged: true, getName: () => state.appName,
@@ -22,7 +34,7 @@ vi.mock('./runtimeStorage', () => ({
     stable: 'E:/Apps/DOPI.hermes-runtime/stable', official: 'E:/Apps/DOPI.hermes-runtime/official',
     build: 'E:/Apps/DOPI.hermes-runtime/build', legacyStable: 'C:/isolated-test-user/hermes-runtime',
     legacyOfficial: 'C:/isolated-test-user/hermes-runtime-official' }),
-  prepareHermesRuntimeStorage: (...args: unknown[]) => { state.storageOptions = args[2]; return state.prepareStorage(...args); },
+  prepareHermesRuntimeStorage: (...args: StorageArgs) => { state.storageOptions = args[2]; return state.prepareStorage(...args); },
   acknowledgeLegacyOfficialSelection: state.acknowledgeStorage,
 }));
 vi.mock('./portable/config', () => ({ PORTABLE_BASELINE_RELEASE: 'test', portableReleasePolicy: () => ({}),
@@ -33,7 +45,7 @@ vi.mock('./portable/sourcePreference', () => ({ readPortableRuntimeSource: () =>
 vi.mock('./portableRuntimeBinding', () => ({ configurePortableRuntimeBinding: state.binding, selectPortableRuntime: vi.fn() }));
 vi.mock('./runtimeManager', () => ({ hermesRuntimeManager: { start: state.start, suspendForUpdate: state.suspend, hasRunningProcesses: state.hasRunning } }));
 vi.mock('./officialRuntimeController', () => ({ OfficialRuntimeController: class {
-  constructor(options: unknown) { state.officialOptions = options; }
+  constructor(options: OfficialOptions) { state.officialOptions = options; }
   current() { return state.official; }
   hasSelectedDistribution() { return Boolean(state.official); }
   selectedIdentityStatus() { return state.official?.release.hermes; }
@@ -49,7 +61,7 @@ vi.mock('./officialRuntimeController', () => ({ OfficialRuntimeController: class
   close() { this.cancel(); }
 } }));
 vi.mock('./portable/coordinator', () => ({ PortableRuntimeCoordinator: class {
-  constructor(configuration: unknown, host: { progress: (value: unknown) => void }) { state.coordinatorConfiguration = configuration; state.progress = host.progress; state.coordinatorHost = host; }
+  constructor(configuration: CoordinatorConfiguration, host: CoordinatorHost) { state.coordinatorConfiguration = configuration; state.progress = host.progress; state.coordinatorHost = host; }
   snapshot() { return { ...state.status }; }
   current() { return state.current; }
   assertDownloadsIdle() { state.idle(); }
@@ -92,9 +104,9 @@ beforeEach(() => {
 
 it('uses installation-local stores and build workspace while keeping account/source preferences in userData', async () => {
   const host = await load();
-  expect(state.coordinatorConfiguration.directory).toBe('E:/Apps/DOPI.hermes-runtime/stable');
-  expect(state.officialOptions.directory).toBe('E:/Apps/DOPI.hermes-runtime/official');
-  expect(state.officialOptions.buildTemporaryDirectory).toBe('E:/Apps/DOPI.hermes-runtime/build');
+  expect(state.coordinatorConfiguration?.directory).toBe('E:/Apps/DOPI.hermes-runtime/stable');
+  expect(state.officialOptions?.directory).toBe('E:/Apps/DOPI.hermes-runtime/official');
+  expect(state.officialOptions?.buildTemporaryDirectory).toBe('E:/Apps/DOPI.hermes-runtime/build');
   await host.preparePortableHermesRuntime();
   await host.setPortableHermesSource('cnb');
   expect(state.prepareStorage).toHaveBeenCalledOnce();
@@ -121,7 +133,7 @@ it('reports an unwritable installation without falling back to AppData, and perm
   expect(host.portableHermesStatus().error).toContain('HERMES_RUNTIME_LOCATION_NOT_WRITABLE');
   expect(await host.preparePortableHermesRuntime()).toEqual({ ok: true });
   expect(state.prepareStorage).toHaveBeenCalledTimes(2);
-  expect(state.coordinatorConfiguration.directory).toBe('E:/Apps/DOPI.hermes-runtime/stable');
+  expect(state.coordinatorConfiguration?.directory).toBe('E:/Apps/DOPI.hermes-runtime/stable');
 });
 
 it('cancels an in-flight migration before runtime admission', async () => {
@@ -132,7 +144,7 @@ it('cancels an in-flight migration before runtime admission', async () => {
   await vi.waitFor(() => expect(state.prepareStorage).toHaveBeenCalledOnce());
   host.cancelPortableHermesPreparation();
   expect((await result).ok).toBe(false);
-  expect(state.storageOptions.signal.aborted).toBe(true);
+  expect(state.storageOptions?.signal?.aborted).toBe(true);
   expect(state.ensure).not.toHaveBeenCalled(); expect(state.start).not.toHaveBeenCalled();
 });
 
@@ -156,8 +168,8 @@ it('requires explicit resolution of an old source-built selection and acknowledg
 it.each(['oxlyc', 'oxlyc-v8'])('uses the installation drive for %s while retaining its separate user profile', async appName => {
   state.appName = appName; const host = await load(); await host.preparePortableHermesRuntime();
   expect(state.prepareStorage).toHaveBeenCalledOnce();
-  expect(state.coordinatorConfiguration.directory.replaceAll('\\', '/')).toBe('E:/Apps/DOPI.hermes-runtime/stable');
-  expect(state.officialOptions.buildTemporaryDirectory).toBe('E:/Apps/DOPI.hermes-runtime/build');
+  expect(state.coordinatorConfiguration?.directory.replaceAll('\\', '/')).toBe('E:/Apps/DOPI.hermes-runtime/stable');
+  expect(state.officialOptions?.buildTemporaryDirectory).toBe('E:/Apps/DOPI.hermes-runtime/build');
 });
 
 it('rebuilds an explicitly selected official distribution at the new location even when its SHA matches stable', async () => {
@@ -386,7 +398,7 @@ it('cancels stale checks without poisoning a later account cleanup', async () =>
 
 it('captures the actual official rollback selection before logout clears its current pointer', async () => {
   const host = await load(); state.official = officialRuntime;
-  const restore = state.coordinatorHost.captureRollbackSelection(runtime);
+  const restore = state.coordinatorHost!.captureRollbackSelection(runtime);
   expect(restore.hasRuntime).toBe(true);
   host.cancelPortableHermesPreparation();
   restore.restore();

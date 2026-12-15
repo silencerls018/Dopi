@@ -11,7 +11,7 @@ describe('Hermes update acceptance includes the embedded management APIs', () =>
     await verifyHermesDesktopCompatibility(request)
     expect(request.mock.calls.map(([arg]) => arg)).toEqual([
       { path: '/api/skills', method: 'GET', timeoutMs: 15_000 },
-      { path: '/api/tools/toolsets', method: 'GET', timeoutMs: 15_000 },
+      { path: '/api/tools/toolsets', method: 'GET', timeoutMs: 60_000 },
       { path: '/api/mcp/servers', method: 'GET', timeoutMs: 15_000 },
     ])
   })

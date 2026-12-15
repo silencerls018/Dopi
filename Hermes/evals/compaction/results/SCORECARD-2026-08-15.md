@@ -113,7 +113,7 @@ mining, per-epoch anchor windows) before default flip.
    gold: `add config gate for title generation`
 7. **Which file path is noted as containing the #34034/#28149 manifest guard 'test_bundled_plugin_manifests_ship_in_both_wheel_and_sdist'?**  
    gold: `tests/test_packaging_metadata.py`
-8. **What was the result of the 'npm ci' command run in /home/teknium/salv-desktop according to the background process notification?**  
+8. **What was the result of the 'npm ci' command run in ~/salv-desktop according to the background process notification?**
    gold: `completed normally (exit code 0)`
 9. **What was the 'Root Cause A' identified for why 'uv sync --extra all --locked' failed daily in issue #79434?**  
    gold: `relative exclude-newer makes the committed lock stale every day`
@@ -153,7 +153,7 @@ mining, per-epoch anchor windows) before default flip.
 9. **Which two properties shape almost every design decision in Hermes according to the Development Guide?**  
    gold: `Per-conversation prompt caching is sacred and The core is a narrow waist; capability lives at the edges.`
 10. **What error message does the live-checkout git guard display when blocking a history-rewriting command?**  
-   gold: `Blocked: `git <op>` would rewrite Hermes's live source checkout (/home/teknium/.hermes/hermes-agent) and can mix module `
+   gold: `Blocked: `git <op>` would rewrite Hermes's live source checkout (~/.hermes/hermes-agent) and can mix module `
 11. **What happened to the Desktop cluster's 'npm ci' command that resulted in an error writing to /tmp/ccH06T4r.s?**  
    gold: `No space left on device`
 12. **What was the GraphQL API rate limit remaining for the user when the 'API rate limit already exceeded' error first occurred?**  
@@ -310,7 +310,7 @@ mining, per-epoch anchor windows) before default flip.
 5. **What is the mandatory line limit for PR reviews requested by Teknium?**  
    gold: `<= 15 lines`
 6. **What exact error message did the agent receive when attempting to checkout a worktree while in the live source directory?**  
-   gold: `Blocked: `git checkout` would rewrite Hermes's live source checkout (/home/teknium/.hermes/hermes-agent) and can mix mod`
+   gold: `Blocked: `git checkout` would rewrite Hermes's live source checkout (~/.hermes/hermes-agent) and can mix mod`
 7. **Why was PR #74658 necessary to fix Slack 'broken on main'?**  
    gold: `SlackResponse isn't a dict subclass, so every gate is always False.`
 8. **What was the final merge commit SHA for the Slack SDK response fix on main?**  

@@ -1,6 +1,9 @@
 import React from 'react'
 import { createPortal } from 'react-dom'
 import { useTranslation } from 'react-i18next'
+import { translateModelDisplayText } from '../../../i18n/modelDisplayText'
+import { isDoubaoMediaVendor } from '../../../desktop/nativeMediaBridgeTypes'
+import { getDesktopBridge } from '../../../desktop/bridge'
 import { IconAspectRatio, IconChevronDown, IconCheck, IconAdjustmentsHorizontal } from '@tabler/icons-react'
 import { cn } from '../../../utils/cn'
 import { DesignSwitch, OxlycSegmented, OxlycSelect, type OxlycSegmentedOption } from '../../../design'
@@ -31,6 +34,7 @@ import './nodeInlineComposer.css'
 
 type InlineParameterBarProps = {
   inline?: boolean
+  mediaNode?: boolean
   /** Keep model menus and parameter popovers inside a native modal's top layer. */
   portalTarget?: HTMLElement | null
   alwaysShowAdvanced?: boolean
@@ -122,6 +126,7 @@ function summaryPart(control: DynamicModelControl, meta: Record<string, unknown>
 
 export default function InlineParameterBar({
   inline = false,
+  mediaNode = false,
   portalTarget,
   alwaysShowAdvanced = false,
   quantity = 1,
@@ -145,6 +150,7 @@ export default function InlineParameterBar({
   onModeSelect,
 }: InlineParameterBarProps): JSX.Element {
   const { t } = useTranslation()
+  const nativeNotice = (meta.nativeMedia as { parameterNotice?: string } | undefined)?.parameterNotice
   const parameterListId = React.useId()
   const [customKeys, setCustomKeys] = React.useState<string[]>([])
   React.useEffect(() => { setCustomKeys([]) }, [selectedModelOption?.vendor, selectedModelOption?.value])
@@ -190,13 +196,11 @@ export default function InlineParameterBar({
   const PANEL_W = 320
   const PANEL_GAP = 6
 
-  const openPanel = (trigger = pillRef.current, controlKey: string | null = null): void => {
-    const rect = trigger?.getBoundingClientRect()
-    if (!rect) return
-    activeTriggerRef.current = trigger
-    setActiveControl(controlKey)
-    const vw = window.innerWidth
-    const vh = window.innerHeight
+  const positionPanel = React.useCallback((trigger: HTMLButtonElement) => {
+    const rect = trigger.getBoundingClientRect()
+    const view = trigger.ownerDocument.defaultView || window
+    const vw = view.innerWidth
+    const vh = view.innerHeight
     const centeredLeft = rect.left + rect.width / 2 - PANEL_W / 2
     const left = Math.min(Math.max(8, centeredLeft), Math.max(8, vw - PANEL_W - 8))
     const spaceAbove = rect.top - 12
@@ -205,10 +209,19 @@ export default function InlineParameterBar({
       ? (spaceAbove > vh - rect.bottom ? 'above' : 'below')
       : (inline || spaceAbove >= 240 ? 'above' : 'below')
     const belowLimit = portalTarget ? 560 : 420
-    const maxHeight = side === 'above' ? Math.max(64, Math.min(560, spaceAbove)) : Math.min(belowLimit, Math.max(160, vh - rect.bottom - 18))
+    const available = side === 'above' ? spaceAbove : vh - rect.bottom - 18
+    const minimum = portalTarget ? 0 : side === 'above' ? 64 : 160
+    const maxHeight = Math.max(minimum, Math.min(side === 'above' ? 560 : belowLimit, available))
     // above 用 bottom 锚（面板实高小于 maxHeight 时依然贴住 pill 顶）；below 用 top 锚。
     const top = side === 'above' ? vh - rect.top + PANEL_GAP : rect.bottom + PANEL_GAP
     setPanelInit({ left, top, maxHeight, side })
+  }, [inline, portalTarget])
+
+  const openPanel = (trigger = pillRef.current, controlKey: string | null = null): void => {
+    if (!trigger) return
+    activeTriggerRef.current = trigger
+    setActiveControl(controlKey)
+    positionPanel(trigger)
     setFrozenSummary(summaryText)
     setPanelOpen(true)
   }
@@ -219,6 +232,9 @@ export default function InlineParameterBar({
 
   React.useEffect(() => {
     if (!panelOpen) return
+    const panelDocument = panelRef.current?.ownerDocument || document
+    const view = panelDocument.defaultView || window
+    const onResize = () => { if (activeTriggerRef.current) positionPanel(activeTriggerRef.current) }
     const onPointerDown = (event: PointerEvent): void => {
       const target = event.target as Node
       // 防御：panelRef 尚未挂上（portal 首帧/HMR 重建瞬间）时绝不误关——否则点面板内选项
@@ -230,24 +246,29 @@ export default function InlineParameterBar({
     }
     const onKeyDown = (event: KeyboardEvent): void => {
       if (event.key !== 'Escape') return
-      const modal = event.target instanceof Element && event.target.closest('dialog:modal')
+      const modal = event.target instanceof view.Element && event.target.closest('dialog:modal')
       if (modal && !modal.contains(panelRef.current)) return
       if (portalTarget) event.preventDefault()
       event.stopPropagation()
       closePanel()
       activeTriggerRef.current?.focus()
     }
-    document.addEventListener('pointerdown', onPointerDown, true)
-    window.addEventListener('keydown', onKeyDown, true)
+    panelDocument.addEventListener('pointerdown', onPointerDown, true)
+    view.addEventListener('keydown', onKeyDown, true)
+    if (portalTarget) view.addEventListener('resize', onResize)
     return () => {
-      document.removeEventListener('pointerdown', onPointerDown, true)
-      window.removeEventListener('keydown', onKeyDown, true)
+      panelDocument.removeEventListener('pointerdown', onPointerDown, true)
+      view.removeEventListener('keydown', onKeyDown, true)
+      if (portalTarget) view.removeEventListener('resize', onResize)
     }
-  }, [panelOpen, closePanel, portalTarget])
+  }, [panelOpen, closePanel, portalTarget, positionPanel])
 
   React.useEffect(() => {
     if (!panelOpen) return
-    panelRef.current?.querySelector<HTMLElement>('button[aria-pressed="true"], button, input')?.focus()
+    const panel = panelRef.current
+    const selected = panel?.querySelector<HTMLElement>('button[aria-pressed="true"]')
+    const target = selected ?? panel?.querySelector<HTMLElement>('button, input')
+    target?.focus()
   }, [panelOpen, activeControl])
 
   // 面板打开期间 pill 文本冻结（宽度稳定）；关闭后回到实时值。
@@ -298,7 +319,8 @@ export default function InlineParameterBar({
       }
     })
     const anyShape = entries.some((e) => e.shape)
-    if (anyShape) {
+    const doubaoRatios = anyShape && isDoubaoMediaVendor(selectedModelOption?.vendor)
+    if (anyShape && !doubaoRatios) {
       // Array.sort 稳定：同键项保持声明相对序。
       const rank = (entry: typeof entries[number]) => {
         const wh = normalizeAspectRatioToWH(entry.value) ?? normalizeAspectRatioToWH(entry.text)
@@ -307,7 +329,8 @@ export default function InlineParameterBar({
       }
       entries = [...entries].sort((a, b) => rank(a) - rank(b))
     }
-    if (inline) return <div className={anyShape ? 'node-inline-parameter-grid' : 'node-inline-parameter-options node-inline-parameter-options--grid'} role="group" aria-label={label}>
+    if (inline) return <div className={anyShape ? 'node-inline-parameter-grid' : 'node-inline-parameter-options node-inline-parameter-options--grid'}
+      style={doubaoRatios ? { gridTemplateColumns: 'repeat(4, minmax(0, 1fr))' } : undefined} role="group" aria-label={label}>
       {entries.map(option => <button type="button" key={option.value} aria-pressed={value === option.value}
         onClick={() => { onChange(option.value); if (activeControl && activeControl !== 'advanced' && option.value !== '__custom__') { closePanel(); activeTriggerRef.current?.focus() } }}>
         {anyShape ? shapedGroupLabel(option.text, option.shape) : option.text}
@@ -440,6 +463,18 @@ export default function InlineParameterBar({
 
   if (inline) rememberInlineParameterPresentation(meta, renderedControls, alwaysShowAdvanced || hasAdvanced)
 
+  const modelActions = []
+  if (!modelOptions.length) modelActions.push({
+    label: t('generationCommon.parameters.configure'),
+    onSelect: () => window.dispatchEvent(new CustomEvent('oxlyc-open-model-catalog')),
+  })
+  if (inline && mediaNode && getDesktopBridge()?.nativeMedia && !modelOptions.some(option => isDoubaoMediaVendor(option.vendor))) {
+    modelActions.push({
+      label: t('generationCommon.parameters.connectDoubao'),
+      onSelect: () => window.dispatchEvent(new CustomEvent('oxlyc-open-model-catalog', { detail: { account: 'doubao' } })),
+    })
+  }
+
   return (
     <div className={cn('generation-canvas-v2-node__params--parameters', 'flex items-center gap-2 min-w-0')}>
       <OxlycSelect
@@ -456,10 +491,7 @@ export default function InlineParameterBar({
         value={modelSelect.modelValue}
         options={modelSelect.modelOptions}
         onChange={modelSelect.onModelPick}
-        footerAction={modelOptions.length ? undefined : {
-          label: t('generationCommon.parameters.configure'),
-          onSelect: () => window.dispatchEvent(new CustomEvent('oxlyc-open-model-catalog')),
-        }}
+        footerActions={modelActions}
         onFavoriteToggle={modelSelect.onModelFavoriteToggle}
         favoriteActionLabel={option => t(`generationCommon.parameters.${option.favorite ? 'unfavoriteModel' : 'favoriteModel'}`, { model: option.label })}
       />
@@ -541,17 +573,17 @@ export default function InlineParameterBar({
                     width: portalTarget ? `min(${PANEL_W}px, calc(100vw - 16px))` : PANEL_W,
                     maxHeight: panelInit.maxHeight,
                     overscrollBehavior: 'contain',
-                    boxShadow: 'var(--workbench-shadow-pop)',
+                    boxShadow: 'var(--oxlyc-shadow-lg)',
                   }}
                   onPointerDown={event => event.stopPropagation()}
                   onWheel={event => event.stopPropagation()}
                 >
+                  <div className="text-body-sm font-semibold text-oxlyc-ink">{t(activeControl === 'advanced' ? 'generationCommon.parameters.advancedSettings' : 'generationCommon.parameters.generationParameters')}</div>
                   {inline && activeControl === 'advanced' && variantChoices && variantChoices.length > 1 ? <div className="flex flex-col gap-1.5">
                     <div className="text-micro font-semibold text-oxlyc-ink-40">{t('generationCommon.parameters.variant')}</div>
                     {renderSegmented(t('generationCommon.parameters.variant'), activeVariantId || '', variantChoices.map(variant => ({ value: variant.id, text: variant.label })), value => onVariantSelect?.(value))}
                   </div> : null}
-                  <div className="text-caption font-semibold text-oxlyc-ink-80">{t(activeControl === 'advanced' ? 'generationCommon.parameters.advancedSettings' : 'generationCommon.parameters.generationParameters')}</div>
-                  {typeof (meta.nativeMedia as { parameterNotice?: string } | undefined)?.parameterNotice === 'string' ? <p className="text-micro text-oxlyc-ink-60">{(meta.nativeMedia as { parameterNotice: string }).parameterNotice}</p> : null}
+                  {typeof nativeNotice === 'string' ? <p className="text-micro text-oxlyc-ink-60">{translateModelDisplayText(nativeNotice)}</p> : null}
                   {inline && activeControl === 'advanced' && !hasAdvanced ? <div className="text-caption text-oxlyc-ink-60">{t('generationCommon.parameters.noAdvancedOptions')}</div> : null}
                   {(inline ? activeControl === 'advanced' ? advancedControls : outputControls : renderedControls)
                     .filter(control => !fixedCount || parameterGroup(control) !== 'count').map(renderPanelGroup)}

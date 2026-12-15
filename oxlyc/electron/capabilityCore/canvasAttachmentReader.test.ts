@@ -5,9 +5,12 @@ import { zipSync, strToU8 } from 'fflate'
 import { afterEach, expect, it, vi } from 'vitest'
 vi.mock('./security', () => ({ readToken: () => 'test-only-secret' }))
 import { beginCanvasAssistantTurn, scopedCanvasParams, resolveCanvasAssistantAttachment, canvasAssistantHasAttachmentTools } from './canvasAssistantScope'
-import { readCanvasChatAttachment, resolveAttachmentAsset, type AttachmentReaderDependencies } from './canvasAttachmentReader'
+import { readCanvasAnalysisAttachment, readCanvasChatAttachment, resolveAttachmentAsset, type AttachmentReaderDependencies } from './canvasAttachmentReader'
 import { isCanvasAttachmentResult } from './canvasAttachmentResult'
+import { preparePriorCanvasDocuments, priorCanvasDocuments } from '../shared/canvasAttachments'
 import { CANVAS_ATTACHMENT_FILE_MAX_BYTES, CANVAS_ATTACHMENT_VIDEO_MAX_BYTES, type CanvasAssistantAttachment } from '../shared/canvasAttachments'
+import { createMediaKey, indexMedia } from '../assets/managedMedia'
+import { buildOxlycLocalAssetUrl } from '../shared/oxlycLocalAssetUrl'
 
 const cleanups: Array<() => void | Promise<void>> = []
 afterEach(async () => { for (const cleanup of cleanups.splice(0).reverse()) await cleanup() })
@@ -32,6 +35,28 @@ function metadata(result: Awaited<ReturnType<typeof readCanvasChatAttachment>>) 
   if (content.type !== 'text') throw new Error('Expected text metadata')
   return JSON.parse(content.text)
 }
+
+it('binds the complete DOCX from the current or prior chat lease and invalidates it on stop', async () => {
+  const story = '第一场。' + '场内原文。'.repeat(27_000) + '最后一行。'
+  const bytes = zipSync({
+    '[Content_Types].xml': strToU8('<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>'),
+    '_rels/.rels': strToU8('<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="r1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>'),
+    'word/document.xml': strToU8('<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>' + story + '</w:t></w:r></w:p></w:body></w:document>'),
+  })
+  const f = await fixture('01.docx', Buffer.from(bytes))
+  const current = await readCanvasAnalysisAttachment(f.params(), f.deps.resolve)
+  expect(current.script.trim()).toBe(story)
+  f.release()
+  expect(current.assertActive).toThrow('过期')
+  const documents = preparePriorCanvasDocuments([f.attachment], f.scope.projectId, f.scope.canvasId)
+  const release = beginCanvasAssistantTurn({ ...f.scope, priorDocuments: documents })
+  cleanups.push(release)
+  await expect(readCanvasAnalysisAttachment(f.params(), f.deps.resolve)).rejects.toThrow('本轮')
+  const args = f.params({ attachmentId: documents[0].id })
+  const prior = await readCanvasAnalysisAttachment(args, f.deps.resolve)
+  expect(prior).toMatchObject({ title: '01.docx', attachmentUrl: current.attachmentUrl, script: current.script })
+  await expect(readCanvasAnalysisAttachment(args, async () => { release(); return f.file })).rejects.toThrow('过期')
+})
 
 it('lists ZIP files and reads exact package entries without extracting or installing them', async () => {
   const f = await fixture('my-skill.zip', Buffer.from(zipSync({ 'package/SKILL.md': strToU8('# 我的 Skill\n正文'), 'package/references/example.txt': strToU8('参考内容') })), 'hermes')
@@ -74,11 +99,56 @@ it('holds an immutable current-turn allow-list and rejects foreign, stale and mi
   await expect(readCanvasChatAttachment(f.params(), f.deps)).rejects.toThrow('本轮')
 })
 
+it.each(['hermes', 'workbuddy'])('resumes two earlier Markdown documents independently in a follow-up from %s', async agent => {
+  const f = await fixture('N05.md', Buffer.from('N05 上半场\nN06 调度'), agent)
+  const second = { ...f.attachment, id: 'notes', fileName: '附记.md', url: f.attachment.url.replace('N05.md', 'notes.md') }
+  await fs.writeFile(path.join(path.dirname(f.file), 'notes.md'), '另一个文档')
+  const firstPage = metadata(await readCanvasChatAttachment(f.params({ limit: 8 }), f.deps))
+  expect(firstPage.complete).toBe(false)
+  f.release()
+  const history = [{ role: 'user', attachments: [second, f.attachment] }, { role: 'assistant', attachments: [second] },
+    { role: 'user', attachments: [f.attachment, { ...second, id: 'foreign', source: { projectId: f.scope.projectId, canvasId: 'other', nodeId: '1' } }] }]
+  const previous = priorCanvasDocuments(history, [], f.scope.projectId, f.scope.canvasId)
+  expect(previous.map(file => file.id)).toEqual([f.attachment.id, second.id])
+  expect(priorCanvasDocuments(history, [f.attachment], f.scope.projectId, f.scope.canvasId).map(file => file.id)).toEqual([second.id])
+  expect(priorCanvasDocuments(history, [], 'other-project', f.scope.canvasId)).toEqual([])
+  const docs = preparePriorCanvasDocuments(previous, f.scope.projectId, f.scope.canvasId)
+  const original = { ...f.scope, threadId: 'original' }, other = { ...f.scope, threadId: 'another' }
+  const params = (args: Record<string, unknown>) => scopedCanvasParams(original, 'canvas.attachment', args)
+  const end = beginCanvasAssistantTurn({ ...original, priorDocuments: docs })
+  cleanups.push(end)
+  expect(firstPage.text + metadata(await readCanvasChatAttachment(params({ attachmentId: docs[0].id, offset: firstPage.nextOffset }), f.deps)).text)
+    .toBe('N05 上半场\nN06 调度')
+  expect(metadata(await readCanvasChatAttachment(params({ attachmentId: docs[1].id }), f.deps)).text).toBe('另一个文档')
+  expect(() => resolveCanvasAssistantAttachment(params({ attachmentId: docs[0].id }))).toThrow('本轮')
+  cleanups.push(beginCanvasAssistantTurn(other))
+  await expect(readCanvasChatAttachment(scopedCanvasParams(other, 'canvas.attachment', { attachmentId: docs[0].id }), f.deps)).rejects.toThrow('本轮')
+})
+
 it('does not expose attachments through an unqualified legacy scope', () => {
   const scope = { projectId: 'hermes-no-attachments', canvasId: 'c' }
   const release = beginCanvasAssistantTurn(scope); cleanups.push(release)
   expect(canvasAssistantHasAttachmentTools(scope)).toBe(false)
   expect(() => resolveCanvasAssistantAttachment(scopedCanvasParams(scope, 'canvas.attachment', { attachmentId: 'x' }))).toThrow('已授权')
+})
+
+it.each([
+  { folder: '素材/未分类', legacy: false },
+  { folder: '成果/第一场/图片', legacy: true },
+])('reads an indexed attachment from $folder after the file moves', async ({ folder, legacy }) => {
+  const bytes = Buffer.from('reference image')
+  const f = await fixture('reference.png', bytes)
+  const key = legacy ? 'assets/imported/reference.png' : createMediaKey(f.file)
+  const directory = path.join(f.root, folder), file = path.join(directory, '人物参考.png')
+  await fs.mkdir(directory, { recursive: true })
+  await fs.rename(f.file, file)
+  await fs.writeFile(file + '.meta', JSON.stringify({ kind: 'image', mediaKey: key }))
+  indexMedia(f.root, key, file)
+  const url = buildOxlycLocalAssetUrl(f.scope.projectId, key)
+  const resolved = await resolveAttachmentAsset(url, f.scope.projectId, f.root)
+  expect(await fs.readFile(resolved)).toEqual(bytes)
+  await fs.writeFile(file + '.meta', JSON.stringify({ kind: 'image', mediaKey: createMediaKey(file) }))
+  await expect(resolveAttachmentAsset(url, f.scope.projectId, f.root)).rejects.toThrow()
 })
 
 it('rejects project metadata, cross-project paths, traversal and symlinks outside real asset buckets', async () => {

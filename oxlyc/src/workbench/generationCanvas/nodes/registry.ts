@@ -1,4 +1,5 @@
 import type { ComponentType } from 'react'
+import { canvasNodeKinds } from '../../../../electron/shared/canvasControl'
 import { AUDIO_NODE_SIZE } from '../../../media/audioLayout'
 import type { BillingModelKind } from '../../../api/desktopClient'
 
@@ -7,6 +8,7 @@ export type GenerationNodeRenderProps<TNode = unknown> = {
   selected: boolean
   /** 画布已有选择时，既未选中也不与选中节点直接相连。 */
   dimmed?: boolean
+  secondHop?: boolean
   readOnly?: boolean
   focusFlash?: boolean
   /** 新落点（add/paste/Agent）一次性弹入动画；开项目已有节点不传（不齐闪）。 */
@@ -43,13 +45,14 @@ export type GenerationNodePluginDefinition<TKind extends string = string> = {
   catalogKind: BillingModelKind
   executionKind?: GenerationNodeExecutionKind
   quickAdd?: boolean
-  agentCreatable?: boolean
   providesImageReference?: boolean
   promptPlaceholder?: string
 }
 
+type RegisteredNode = GenerationNodePluginDefinition<(typeof canvasNodeKinds)[number]>
+
 function defineGenerationNodePlugins<
-  const TPlugins extends readonly [GenerationNodePluginDefinition, ...GenerationNodePluginDefinition[]],
+  const TPlugins extends readonly [RegisteredNode, ...RegisteredNode[]],
 >(plugins: TPlugins): TPlugins {
   return plugins
 }
@@ -63,7 +66,7 @@ export const GENERATION_NODE_PLUGINS = defineGenerationNodePlugins([
   {
     kind: 'comfyui', label: 'ComfyUI', menuLabel: 'ComfyUI 工作流', component: loadBaseGenerationNode,
     icon: 'comfyui', defaultTitle: 'ComfyUI 工作流', defaultSize: { width: 390, height: 300 },
-    catalogKind: 'image', quickAdd: true, agentCreatable: false,
+    catalogKind: 'image', quickAdd: true,
     promptPlaceholder: '新建或导入 ComfyUI 工作流...',
   },
   {
@@ -76,7 +79,6 @@ export const GENERATION_NODE_PLUGINS = defineGenerationNodePlugins([
     defaultSize: { width: 360, height: 240 },
     catalogKind: 'video',
     quickAdd: true,
-    agentCreatable: false,
     promptPlaceholder: '打开本地 AI 工作台...',
   },
   {
@@ -90,7 +92,6 @@ export const GENERATION_NODE_PLUGINS = defineGenerationNodePlugins([
     catalogKind: 'text',
     executionKind: 'text',
     quickAdd: true,
-    agentCreatable: true,
     promptPlaceholder: 'Enter text...',
   },
   {
@@ -104,7 +105,6 @@ export const GENERATION_NODE_PLUGINS = defineGenerationNodePlugins([
     catalogKind: 'image',
     executionKind: 'image',
     quickAdd: true,
-    agentCreatable: true,
     providesImageReference: true,
     promptPlaceholder: 'Describe the character...',
   },
@@ -119,7 +119,6 @@ export const GENERATION_NODE_PLUGINS = defineGenerationNodePlugins([
     catalogKind: 'image',
     executionKind: 'image',
     quickAdd: true,
-    agentCreatable: true,
     providesImageReference: true,
     promptPlaceholder: 'Describe the scene...',
   },
@@ -134,7 +133,6 @@ export const GENERATION_NODE_PLUGINS = defineGenerationNodePlugins([
     catalogKind: 'image',
     executionKind: 'image',
     quickAdd: true,
-    agentCreatable: true,
     providesImageReference: true,
     promptPlaceholder: 'Describe this frame...',
   },
@@ -163,7 +161,6 @@ export const GENERATION_NODE_PLUGINS = defineGenerationNodePlugins([
     catalogKind: 'video',
     executionKind: 'video',
     quickAdd: true,
-    agentCreatable: true,
     promptPlaceholder: 'Describe the video...',
   },
   {
@@ -179,7 +176,6 @@ export const GENERATION_NODE_PLUGINS = defineGenerationNodePlugins([
     catalogKind: 'audio',
     executionKind: 'audio',
     quickAdd: true,
-    agentCreatable: true,
     promptPlaceholder: 'Enter dialogue or narration...',
   },
   {
@@ -229,7 +225,6 @@ export const GENERATION_NODE_PLUGINS = defineGenerationNodePlugins([
     defaultSize: { width: 480, height: 320 },
     catalogKind: 'text',
     quickAdd: false,
-    agentCreatable: false,
     providesImageReference: true,
     promptPlaceholder: 'Existing scene data is preserved.',
   },
@@ -262,13 +257,12 @@ export const GENERATION_NODE_PLUGINS = defineGenerationNodePlugins([
     catalogKind: 'model3d',
     executionKind: 'model3d',
     quickAdd: true,
-    agentCreatable: true,
     promptPlaceholder: 'Describe the 3D model...',
   },
   {
     // 素材：导入图 / 文件树拖入 / 本地切图裁剪旋转衍生物。它就是一张图，不是生成节点：
     // 无 executionKind（不会生成）、无 composer（壳按 isAssetKind 关闭）、不可手动新建（quickAdd:false）、
-    // 不进 agent 工具（agentCreatable 缺省 false）。仍可作参考被连线（providesImageReference）。
+    // 仍可作参考被连线（providesImageReference）。
     kind: 'asset',
     label: 'Asset',
     menuLabel: 'Asset',
@@ -285,10 +279,7 @@ export const GENERATION_NODE_PLUGINS = defineGenerationNodePlugins([
 export type GenerationNodePlugin = (typeof GENERATION_NODE_PLUGINS)[number]
 export type GenerationNodeKind = GenerationNodePlugin['kind']
 
-export const GENERATION_NODE_KINDS = GENERATION_NODE_PLUGINS.map((plugin) => plugin.kind) as [
-  GenerationNodeKind,
-  ...GenerationNodeKind[],
-]
+export const GENERATION_NODE_KINDS: [GenerationNodeKind, ...GenerationNodeKind[]] = [...canvasNodeKinds]
 
 export const GENERATION_NODE_PLUGIN_BY_KIND: Record<GenerationNodeKind, GenerationNodePlugin> = Object.fromEntries(
   GENERATION_NODE_PLUGINS.map((plugin) => [plugin.kind, plugin]),

@@ -13,7 +13,7 @@ await withProductionFixture('tests/ux/settings-performance.fixture.tsx', 'model-
   await page.waitForFunction(() => document.querySelector('[data-canvas-agent-panel="workbuddy"] .canvas-agent-status')?.getAttribute('data-state') === 'installed')
   assert.equal(await page.getByRole('tab', { name: '模型 API 接入', exact: true }).count(), 0)
   assert.equal(await page.getByRole('tab', { name: '账号与 AI', exact: true }).count(), 0)
-  assert.equal(await page.locator('[data-account-group="text"] .account-provider').count(), 9)
+  assert.equal(await page.locator('[data-account-group="text"] .account-provider').count(), 10)
   assert.equal(await page.locator('[data-legacy-native-accounts]').count(), 0)
   await page.waitForFunction(() => Array.from(document.querySelectorAll('.account-provider img')).every(img => img.complete && img.naturalWidth > 0))
   await capture('accounts-dark')

@@ -2,15 +2,19 @@ import crypto from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { afterEach, expect, it } from 'vitest'
-import { persistProjectBoardBinding } from './projectBoardBinding'
+import { afterEach, expect, it, vi } from 'vitest'
+import { persistProjectBoardBinding, relocateProjectBoardDirectory } from './projectBoardBinding'
 import { projectBoardId } from '../../kanban/projectBoard'
 
 const roots: string[] = []
-afterEach(() => { for (const root of roots.splice(0)) fs.rmSync(root, { recursive: true, force: true }) })
+afterEach(() => {
+  vi.unstubAllEnvs()
+  for (const root of roots.splice(0)) fs.rmSync(root, { recursive: true, force: true })
+})
 function setup() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'oxlyc-binding-'))
   roots.push(root)
+  vi.stubEnv('OXLYC_SETTINGS_DIR', root)
   return root
 }
 it('persists separate immutable session bindings without changing the global board', () => {
@@ -27,6 +31,23 @@ it('persists separate immutable session bindings without changing the global boa
     expect(() => persistProjectBoardBinding({ ...request, workingDirectory: root }, root)).toThrow('会话已绑定')
   }
   expect(fs.readFileSync(path.join(root, 'kanban', 'current'), 'utf8')).toBe('old-board')
+})
+it('updates the same board and session when the registered project folder moves', () => {
+  const root = setup()
+  const previous = path.join(root, 'first'), directory = path.join(root, 'second')
+  fs.mkdirSync(directory)
+  const id = 'a', board = projectBoardId(id)
+  const metadata = path.join(root, 'kanban', 'boards', board, 'board.json')
+  fs.mkdirSync(path.dirname(metadata), { recursive: true })
+  fs.writeFileSync(metadata, JSON.stringify({ project_id: id, default_workdir: previous }))
+  const request = { input: '', sessionId: 'original', sessionKey: 'original', projectId: id, kanbanBoard: board }
+  persistProjectBoardBinding({ ...request, workingDirectory: previous }, root)
+  fs.writeFileSync(path.join(root, 'recent-workspaces.json'), JSON.stringify([{ id, name: 'second', rootPath: directory, lastOpenedAt: 1 }]))
+  relocateProjectBoardDirectory(id, previous, directory, root)
+  persistProjectBoardBinding({ ...request, workingDirectory: directory }, root)
+  expect(JSON.parse(fs.readFileSync(metadata, 'utf8')).default_workdir).toBe(directory)
+  const bindings = path.join(root, 'oxlyc/project-bindings')
+  expect(JSON.parse(fs.readFileSync(path.join(bindings, fs.readdirSync(bindings)[0]), 'utf8')).directory).toBe(directory)
 })
 it('refuses invalid project routing, but leaves non-board runs untouched', () => {
   const root = setup()

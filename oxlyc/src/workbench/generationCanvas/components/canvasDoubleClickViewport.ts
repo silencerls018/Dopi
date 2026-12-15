@@ -1,4 +1,5 @@
-export const CANVAS_MIN_ZOOM = 0.2
+import { canvasZoomRange } from '../../../../electron/shared/canvasControl'
+export const CANVAS_MIN_ZOOM = canvasZoomRange.min
 export const CANVAS_RESET_ZOOM = 1
 export const CANVAS_DOUBLE_CLICK_ZOOM = 2
 

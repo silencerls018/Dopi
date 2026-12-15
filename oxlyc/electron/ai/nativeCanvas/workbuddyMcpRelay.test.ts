@@ -8,6 +8,19 @@ function controller() { const value = new AbortController(); controllers.push(va
 afterEach(() => { for (const value of controllers.splice(0)) value.abort(); vi.restoreAllMocks(); });
 
 describe('per-turn WorkBuddy MCP relay', () => {
+  it('rebinds before publishing a port that Fetch would reject', async () => {
+    const realAddress = http.Server.prototype.address;
+    const address = vi.spyOn(http.Server.prototype, 'address').mockImplementationOnce(function (this: http.Server) {
+      const value = realAddress.call(this);
+      if (!value || typeof value === 'string') throw new Error('Expected a bound TCP listener');
+      return { ...value, port: 6667 };
+    });
+    const relay = await createWorkBuddyMcpRelay({ listTools: async () => tools, callTool: vi.fn() }, tools, controller().signal);
+    expect(address.mock.calls.length).toBeGreaterThan(1);
+    expect(new URL(relay.server.url).port).not.toBe('6667');
+    expect((await fetch(relay.server.url, { method: 'POST' })).status).toBe(401);
+  });
+
   it('exposes only declared tools to its bearer and returns the real MCP result', async () => {
     const control = controller(), callTool = vi.fn(async () => ({ content: [{ type: 'text', text: 'receipt' }] }));
     const relay = await createWorkBuddyMcpRelay({ listTools: async () => tools, callTool }, tools, control.signal);

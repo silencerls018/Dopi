@@ -1,4 +1,5 @@
-/* Shared library/workspace surfaces. Reading and media surfaces stay solid. */
+/* Hallmark · shape: app screen · screen: workspace surfaces · redesign: full · genre: modern-minimal · posture: restrained · theme: warm paper, graphite, iris focus · v2.0.0 */
+/* Keep pattern and accent out of reading surfaces. The same keyboard focus ring works in every library. */
 .studio-surface {
   color: var(--oxlyc-ink);
   background-color: var(--oxlyc-bg);
@@ -14,14 +15,14 @@
 
 .studio-toolbar,
 .studio-panel-header {
-  background-color: var(--oxlyc-bg);
-  border-bottom: 1px dashed var(--oxlyc-surface-border);
+  background-color: var(--oxlyc-paper);
+  border-bottom: 1px solid var(--oxlyc-line);
 }
 
 .studio-panel-header {
   min-height: 48px;
   padding-inline: 12px;
-  font-size: 13px;
+  font-size: 14px;
   font-weight: 600;
 }
 
@@ -33,27 +34,66 @@
   transition: border-color var(--oxlyc-transition-fast), box-shadow var(--oxlyc-transition-fast);
 }
 
-.studio-card:hover {
-  border-color: var(--oxlyc-accent);
-  box-shadow: var(--oxlyc-shadow-md);
+@media (hover: hover) {
+  .studio-card:hover {
+    border-color: var(--oxlyc-ink-40);
+    box-shadow: var(--oxlyc-shadow-md);
+  }
 }
 
 .studio-card[aria-pressed='true'] {
   border-color: var(--oxlyc-accent);
+  box-shadow: 0 0 0 1px var(--oxlyc-accent);
+}
+
+.studio-card:focus-visible {
+  outline: 2px solid var(--oxlyc-accent);
+  outline-offset: 2px;
 }
 
 .studio-search {
   min-width: 0;
-  border: 1px solid var(--oxlyc-surface-border);
+  border: 1px solid var(--oxlyc-ink-40);
   border-radius: var(--oxlyc-radius);
   background-color: var(--oxlyc-paper);
 }
 
+.studio-search input:focus-visible { outline: none; }
+.studio-search input::-webkit-search-cancel-button { cursor: pointer; }
+
 .studio-search:focus-within {
   border-color: var(--oxlyc-accent);
+  outline: 2px solid var(--oxlyc-accent);
+  outline-offset: 1px;
   box-shadow: 0 0 0 2px var(--oxlyc-focus-soft);
 }
 
+.tc-design-button[data-studio-primary]:enabled {
+  background-color: var(--oxlyc-accent);
+  color: var(--oxlyc-bg);
+  box-shadow: var(--oxlyc-shadow-sm);
+}
+
+@media (hover: hover) {
+  .tc-design-button[data-studio-primary]:enabled:hover {
+    background-color: color-mix(in srgb, var(--oxlyc-accent) 88%, var(--oxlyc-ink));
+  }
+}
+
+.tc-design-button:focus-visible, .tc-icon-action-button:focus-visible {
+  outline: 2px solid var(--oxlyc-accent);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .tc-design-button:enabled, .tc-icon-action-button:enabled {
+    transition: background-color var(--oxlyc-transition-fast), color var(--oxlyc-transition-fast),
+      border-color var(--oxlyc-transition-fast), transform 120ms ease-out;
+  }
+  .tc-design-button:enabled:active { transform: scale(.98); }
+  .tc-icon-action-button:enabled:active { transform: scale(.96); }
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .studio-card, .studio-search { transition: none; }
+  .studio-card, .studio-search, .tc-design-button, .tc-icon-action-button { transition: none; }
 }

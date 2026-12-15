@@ -37,18 +37,63 @@ def install(source: Path, destination: Path) -> None:
 
     sys.path.insert(0, str(source))
     tools_root = destination.parent / "hermes-build-tools"
-    # PM acquisition must not load or edit the user's active profile.
-    os.environ["HERMES_HOME"] = str(tools_root / "pm-home")
+    # A copied install or another updater may own the old PM tools on Windows.
+    # Keep executable trees private. Caches hold downloads, never live tools.
+    with tempfile.TemporaryDirectory(prefix="dopi-hermes-pm-") as temporary:
+        install_locked(source, destination, python, tools_root, Path(temporary))
+
+
+def acquire_uv(source: Path, home: Path, archive_cache: Path) -> Path:
+    # The venv already has the interpreter that PythonEnvironment targets.
+    # Asking PM to ensure the uv *closure* would install a second Python.
+    from pm.lock import Lockfile
+    from pm.registry import get_package
+    from pm.store import Store, current_target
+
+    lock = Lockfile(source / "pm/lock.json")
+    target = current_target()
+    version, artifacts = lock.version("uv"), lock.artifacts("uv", target)
+    if not version or len(artifacts) != 1 or not re.fullmatch(r"[0-9a-f]{64}", artifacts[0].get("sha256", "")):
+        raise RuntimeError(f"Official Hermes PM must pin one uv archive with SHA-256 for {target}")
+    artifact, = artifacts
+    package = get_package("uv")
+    if reason := package.missing_reason(target):
+        raise RuntimeError(f"Official Hermes PM does not support uv on {target}: {reason}")
+    staged = home / "uv"
+    for cache in (archive_cache, home / "archives"):
+        store = Store(cache)
+        try:
+            with store.install_lock(), store.scratch() as scratch:
+                # PM's downloader checks the lock digest on cache hits as well as downloads.
+                archive = store.fetch(artifact["url"], artifact["sha256"], scratch)
+                package.unpack(archive, staged, target)
+            break
+        except PermissionError:
+            if cache != archive_cache:
+                raise
+            print("Shared uv archive cache is inaccessible; using private download cache.", flush=True)
+    package.stage(Store(home / "tools"), staged, version, target)
+    reason = package.verify(staged, target)
+    if reason:
+        reason, _ = package.repair_staged_verification(staged, target, reason)
+    if reason:
+        raise RuntimeError(f"Official Hermes PM rejected its uv executable: {reason}")
+    binary = package.binary(staged, target)
+    if binary is None or not binary.is_file() or not binary.resolve().is_relative_to(staged.resolve()):
+        raise RuntimeError("Official Hermes PM did not provide the staged uv executable")
+    return binary
+
+
+def install_locked(source: Path, destination: Path, python: Path, tools_root: Path, home: Path) -> None:
+    os.environ["HERMES_HOME"] = str(home)
+    os.environ["HERMES_RUNTIME_DIR"] = str(home / "tools")
     os.environ.pop("HERMES_PROFILE", None)
     os.environ.pop("HERMES_INSTALL_ROOT", None)
+    os.environ.pop("HERMES_INSTALL_STATE_DIR", None)
     from pm.environment import PythonEnvironment
-    from pm.install import ensure, uv_launcher
 
     print("Acquiring Hermes' pinned uv through official PM…", flush=True)
-    ensure("uv", explicit=True)
-    uv = uv_launcher("uv")
-    if uv is None:
-        raise RuntimeError("Official Hermes PM did not provide its pinned uv")
+    uv = acquire_uv(source, home, tools_root / "uv-archives")
     environment = PythonEnvironment(uv=uv, python=python, destination=destination,
                                     cache=tools_root / "uv-cache", env=os.environ.copy(),
                                     no_config=True, output=sys.stdout)

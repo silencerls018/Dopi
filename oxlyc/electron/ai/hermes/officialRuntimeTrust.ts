@@ -1,8 +1,10 @@
 import { constants, promises as fs, type Stats } from 'node:fs';
 import path from 'node:path';
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
+import type { SafeStorage } from 'electron';
 import { assertSafeAncestors } from './portable/archive';
 import { fail, safeRelativePath, type ReleaseData } from './portable/manifest';
+import { hasOfficialWebapp } from './webappAssets';
 
 export type OfficialReleaseIdentity = { version: string; sha: string; tagName: string };
 export type OfficialVerifiedRelease = Readonly<{
@@ -15,10 +17,8 @@ export function assertOfficialVerifiedRelease(value: unknown): asserts value is 
   if (!value || typeof value !== 'object' || !admissions.has(value)) fail('OFFICIAL_RUNTIME_NOT_VERIFIED');
 }
 
-type Storage = {
-  isEncryptionAvailable(): boolean; encryptString(value: string): Buffer; decryptString(value: Buffer): string;
-  getSelectedStorageBackend?: () => string;
-};
+type Storage = Pick<SafeStorage, 'isAsyncEncryptionAvailable' | 'encryptStringAsync' | 'decryptStringAsync'>
+  & Partial<Pick<SafeStorage, 'getSelectedStorageBackend'>>;
 type Options = { storage?: () => Promise<Storage> };
 type Entry = { size: number; sha256: string };
 type Inventory = { files: Record<string, Entry>; directories: string[] };
@@ -150,7 +150,7 @@ async function inventory(root: string, signal?: AbortSignal): Promise<Inventory>
   }
   return { files, directories: directories.sort() };
 }
-function validateRuntime(runtime: unknown, contents: Inventory): asserts runtime is ReleaseData['runtime'] {
+function validateRuntime(runtime: unknown, contents: Inventory, root: string, version: string): asserts runtime is ReleaseData['runtime'] {
   fields(runtime, runtimeKeys);
   for (const key of runtimeKeys) {
     const relative = runtime[key];
@@ -162,6 +162,7 @@ function validateRuntime(runtime: unknown, contents: Inventory): asserts runtime
   for (const name of [`${runtime.desktop}/index.html`, `${runtime.desktop}/oxlyc-build.json`]) {
     if (!Object.hasOwn(contents.files, name)) fail('OFFICIAL_RUNTIME_PATHS_INVALID');
   }
+  if (Number(version.split('.')[0]) >= 1 && !hasOfficialWebapp(path.join(root, String(runtime.desktop)))) fail('MISSING_OFFICIAL_WEBAPP');
 }
 function admit(receipt: Receipt): OfficialInstalledRuntime {
   const release: OfficialVerifiedRelease = Object.freeze({
@@ -196,16 +197,21 @@ export class OfficialRuntimeTrust {
   }
   private async key(create: boolean): Promise<Buffer> {
     const storage = await this.storage();
-    if (!storage?.isEncryptionAvailable() || storage.getSelectedStorageBackend?.() === 'basic_text') fail('OFFICIAL_SECURE_STORAGE_UNAVAILABLE');
+    const available = await storage?.isAsyncEncryptionAvailable().catch(() => false);
+    if (!available || storage.getSelectedStorageBackend?.() === 'basic_text') fail('OFFICIAL_SECURE_STORAGE_UNAVAILABLE');
     const file = path.join(this.directory, 'local-build-key.bin');
     await assertSafeAncestors(this.directory);
     let bytes: Buffer;
     try { bytes = await readFile(file, 64 * 1024); }
     catch (error) {
       if (!create || (error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
-      const secret = randomBytes(32), encrypted = storage.encryptString(KEY_PREFIX + secret.toString('base64'));
-      secret.fill(0);
-      if (!encrypted.length || encrypted.length > 64 * 1024) fail('OFFICIAL_KEY_INVALID');
+      const secret = randomBytes(32);
+      let encrypted: Buffer;
+      try { encrypted = await storage.encryptStringAsync(KEY_PREFIX + secret.toString('base64')); }
+      catch { fail('OFFICIAL_SECURE_STORAGE_UNAVAILABLE'); }
+      finally { secret.fill(0); }
+      if (!Buffer.isBuffer(encrypted) || !encrypted.length || encrypted.length > 64 * 1024) fail('OFFICIAL_KEY_INVALID');
+      await assertSafeAncestors(this.directory);
       let handle;
       try { handle = await fs.open(file, 'wx', 0o600); }
       catch (error) { if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error; }
@@ -213,8 +219,17 @@ export class OfficialRuntimeTrust {
       bytes = await readFile(file, 64 * 1024);
     }
     let decoded: string;
-    try { decoded = storage.decryptString(bytes); } catch { fail('OFFICIAL_KEY_INVALID'); }
-    if (!decoded.startsWith(KEY_PREFIX)) fail('OFFICIAL_KEY_INVALID');
+    // Existing receipts share this key. Verification must not rewrite it on a key-rotation hint.
+    try { decoded = (await storage.decryptStringAsync(bytes)).result; }
+    catch (error) {
+      // Electron 45.7 reports the transient condition in the rejection message.
+      if ((error as { isTemporarilyUnavailable?: boolean })?.isTemporarilyUnavailable === true
+        || (error instanceof Error && error.message.startsWith('safeStorage.decryptStringAsync is temporarily unavailable'))) {
+        fail('OFFICIAL_SECURE_STORAGE_UNAVAILABLE');
+      }
+      fail('OFFICIAL_KEY_INVALID');
+    }
+    if (typeof decoded !== 'string' || !decoded.startsWith(KEY_PREFIX)) fail('OFFICIAL_KEY_INVALID');
     const encoded = decoded.slice(KEY_PREFIX.length), key = Buffer.from(encoded, 'base64');
     if (key.length !== 32 || key.toString('base64') !== encoded) fail('OFFICIAL_KEY_INVALID');
     return key;
@@ -225,7 +240,7 @@ export class OfficialRuntimeTrust {
     // Snapshot caller inputs before asynchronous I/O.
     const identityCopy = { ...releaseIdentity }, runtimeCopy = { ...runtime };
     const location = await this.location(versionDirectory), contents = await inventory(location.root, signal);
-    validateRuntime(runtimeCopy, contents);
+    validateRuntime(runtimeCopy, contents, location.root, identityCopy.version);
     const receipt: Receipt = { schema: 'dopi-hermes-official-local/v1', ...location, createdAt: new Date().toISOString(),
       identity: identityCopy, runtime: runtimeCopy, ...contents };
     const payload = JSON.stringify(receipt), key = await this.key(true);
@@ -275,7 +290,7 @@ export class OfficialRuntimeTrust {
     // and empty directories as well as every size and SHA256.
     if (JSON.stringify(receipt.files) !== JSON.stringify(contents.files)
       || JSON.stringify(receipt.directories) !== JSON.stringify(contents.directories)) fail('OFFICIAL_INVENTORY_MISMATCH');
-    validateRuntime(receipt.runtime, contents);
+    validateRuntime(receipt.runtime, contents, location.root, receipt.identity.version);
     await this.location(versionDirectory);
     signal?.throwIfAborted();
     return admit(receipt);

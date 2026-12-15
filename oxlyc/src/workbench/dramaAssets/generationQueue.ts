@@ -16,11 +16,16 @@ function publish(projectId: string, next: Map<string, () => void>) {
 }
 export function stopWaitingDramaAssets(projectId: string, ids: readonly string[]) {
   const current = new Map(waitingDramaAssets(projectId))
+  const stopped = new Set<string>()
   for (const id of ids) {
-    current.get(id)?.()
+    const stop = current.get(id)
+    if (!stop) continue
+    stop()
+    stopped.add(id)
     current.delete(id)
   }
   publish(projectId, current)
+  return stopped
 }
 /** Only unstarted assets are registered. Each independent batch removes its own entries. */
 export function registerWaitingDramaAssets(projectId: string, ids: string[], onStop: (id: string) => void) {

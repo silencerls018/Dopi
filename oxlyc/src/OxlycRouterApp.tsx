@@ -1,8 +1,7 @@
 import React from 'react'
 import { HashRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom'
 import { OxlycLoadingMark } from './design'
-import { buildStudioUrl } from './utils/appRoutes'
-import { getAppRoutePath } from './utils/routes'
+import { STUDIO_PATH } from './utils/appRoutes'
 import { lazyWithChunkBoundary } from './ui/chunkBoundary'
 import { useTranslation } from 'react-i18next'
 
@@ -10,7 +9,7 @@ const OxlycStudioApp = lazyWithChunkBoundary('i18n:router.mainInterface', () => 
 
 function RedirectToStudio(): JSX.Element {
   const location = useLocation()
-  return <Navigate to={`${buildStudioUrl()}${location.search || ''}`} replace />
+  return <Navigate to={{ pathname: STUDIO_PATH, search: location.search }} replace />
 }
 
 function RouteLoading(): JSX.Element {
@@ -31,16 +30,14 @@ export default function OxlycRouterApp(): JSX.Element {
     <HashRouter>
       <Routes>
         <Route
-          path={getAppRoutePath('OxlycStudioApp')}
+          path={`${STUDIO_PATH}/*`}
           element={(
             <React.Suspense fallback={<RouteLoading />}>
               <OxlycStudioApp />
             </React.Suspense>
           )}
         />
-        <Route path={getAppRoutePath('RedirectToStudio', '/')} element={<RedirectToStudio />} />
-        <Route path={getAppRoutePath('RedirectToStudio', '/workspace/*')} element={<RedirectToStudio />} />
-        <Route path={getAppRoutePath('RedirectToStudio', '*')} element={<RedirectToStudio />} />
+        <Route path="*" element={<RedirectToStudio />} />
       </Routes>
     </HashRouter>
   )

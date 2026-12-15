@@ -37,7 +37,7 @@ function providerFor(data: LibtvMcpCredentials, options: {
 }): OAuthClientProvider {
   let verifier = ''
   const check = () => { if (epoch !== options.epoch || options.signal?.aborted) throw new Error('LibTV authorization cancelled') }
-  const save = () => { check(); if (options.persist) saveLibtvMcpCredentials(data) }
+  const save = () => { check(); if (options.persist) return saveLibtvMcpCredentials(data, check) }
   return {
     get redirectUrl() { return data.redirectUrl },
     get clientMetadata() { return {
@@ -47,13 +47,13 @@ function providerFor(data: LibtvMcpCredentials, options: {
     } },
     state: () => options.state ?? '',
     clientInformation: () => data.client,
-    saveClientInformation: client => { check(); data.client = client; save() },
+    saveClientInformation: client => { check(); data.client = client; return save() },
     tokens: () => data.tokens,
     saveTokens: tokens => {
       check()
       data.tokens = { ...tokens, refresh_token: tokens.refresh_token ?? data.tokens?.refresh_token }
       data.expiresAt = typeof tokens.expires_in === 'number' ? Date.now() + tokens.expires_in * 1000 : undefined
-      save()
+      return save()
     },
     saveCodeVerifier: value => { check(); verifier = value },
     codeVerifier: () => { check(); if (!verifier) throw new Error('Missing PKCE verifier'); return verifier },
@@ -67,7 +67,7 @@ function providerFor(data: LibtvMcpCredentials, options: {
       if (scope === 'all' || scope === 'client') data.client = undefined
       if (scope === 'all' || scope === 'tokens') { data.tokens = undefined; data.expiresAt = undefined }
       if (scope === 'all' || scope === 'verifier') verifier = ''
-      save()
+      return save()
     },
   }
 }
@@ -189,7 +189,11 @@ async function login(): Promise<{ ok: boolean; message: string }> {
       await auth(provider, { serverUrl: LIBTV_MCP_URL, authorizationCode: await code, scope: SCOPES, fetchFn })
     }
     if (!data.tokens?.access_token || epoch !== currentEpoch || controller.signal.aborted) throw new Error('Authorization cancelled')
-    saveLibtvMcpCredentials(data)
+    const check = () => {
+      if (epoch !== currentEpoch || controller.signal.aborted) throw new Error('Authorization cancelled')
+    }
+    await saveLibtvMcpCredentials(data, check)
+    check()
     setLibtvMcpEnabled(true)
     return { ok: true, message: uiText('libtvMcpAuthorizedCliSignInIsUnchanged') }
   } catch {

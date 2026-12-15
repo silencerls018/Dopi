@@ -3,7 +3,7 @@ import path from 'node:path'
 import { createHash, randomUUID } from 'node:crypto'
 import { loadNativeSkillPackage, NATIVE_SKILL_LIMITS, writeSkillDirectory, type NativeSkillPackage } from '../ai/nativeCanvas/skillPackage'
 import type { DramaWritingSkillInventory } from '../shared/dramaSkill'
-import { readJsonFile, writeJsonFileAtomic } from '../jsonFile'
+import { readJsonFile, renameSyncWithRetry, writeJsonFileAtomic } from '../jsonFile'
 import { getSettingsRoot } from '../settings/settingsRoot'
 import { directorFolder, provisionDefaultWritingDirectory } from './defaultWritingSkill'
 
@@ -164,7 +164,7 @@ export function importDirectoryWritingSkill(sourcePath: string): string {
         }
         continue
       }
-      fs.renameSync(staged, target)
+      renameSyncWithRetry(staged, target)
       return candidates(root).find(item => item.fileName === fileName)!.id
     }
   } finally {

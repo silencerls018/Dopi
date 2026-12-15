@@ -126,6 +126,10 @@ def extract(archive: Path, destination: Path, commit: str) -> None:
 
 def prepare_pnpm(source: Path, site_packages: Path, store: Path, output: Path, *, distribution: bool = False) -> None:
     """Use the candidate's official PM pin, downloader and verified tool receipts."""
+    # The development kit links its frozen tools here. Verify them read-only;
+    # acquire a changed lock into a separate store, never through the link.
+    linked_store = store.is_symlink() or (os.name == 'nt' and store.is_junction())
+    private_store = store.parent / 'candidate-tools'
     source, store = source.resolve(), store.resolve()
     os.environ['HERMES_RUNTIME_DIR'] = str(store)
     site.addsitedir(str(site_packages.resolve()))
@@ -140,8 +144,16 @@ def prepare_pnpm(source: Path, site_packages: Path, store: Path, output: Path, *
     # The installed distribution also owns Git and npm. 0.23.3 updates both
     # pins independently of pnpm; bring the copied tools up to its lock.
     names = ['pnpm', 'git', 'npm'] if distribution else ['pnpm']
-    prepare_tools(names, out=store, target=target)
-    selection = verified_tools(names, source_store=store, target=target)
+    if linked_store:
+        try:
+            selection = verified_tools(names, source_store=store, target=target)
+        except (OSError, RuntimeError, ValueError):
+            store = private_store.resolve()
+            os.environ['HERMES_RUNTIME_DIR'] = str(store)
+            linked_store = False
+    if not linked_store:
+        prepare_tools(names, out=store, target=target)
+        selection = verified_tools(names, source_store=store, target=target)
     pnpm, node = selection.entries.get('pnpm'), selection.entries.get('node')
     if not pnpm or not pnpm.binary or not node or not node.binary:
         raise RuntimeError('Official PM did not prepare the pnpm toolchain')

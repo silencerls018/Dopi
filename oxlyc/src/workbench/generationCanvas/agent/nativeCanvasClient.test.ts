@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { NativeCanvasBridge, NativeCanvasEvent, NativeCanvasRequest } from '../../../../electron/shared/nativeCanvas'
 import { listNativeCanvasModels, sendNativeCanvasMessage } from './nativeCanvasClient'
+import { dramaContinuationReceiptPrefix } from '../../../../electron/shared/dramaContinuation'
 
 const state = vi.hoisted(() => ({ api: undefined as NativeCanvasBridge | undefined }))
 vi.mock('../../../desktop/bridge', () => ({ getDesktopBridge: () => ({ nativeCanvas: state.api }) }))
@@ -9,8 +10,9 @@ function fixture(start?: (input: NativeCanvasRequest) => Promise<{ sessionId: st
   let listener: ((event: NativeCanvasEvent) => void) | undefined
   const unsubscribe = vi.fn(() => { listener = undefined })
   const api: NativeCanvasBridge = { textCompatibility: vi.fn(), setTextCompatibility: vi.fn(), onTextCompatibilityChanged: vi.fn(),
+    reserveTurn: vi.fn(), usage: vi.fn(),
     clientSetup: vi.fn(), onClientSetupChanged: vi.fn(), refreshClients: vi.fn(), installClient: vi.fn(),
-    connectionStatus: vi.fn(), login: vi.fn(), models: vi.fn(), skills: vi.fn(), importSkill: vi.fn(), deleteSkill: vi.fn(),
+    connectionStatus: vi.fn(), openDoubaoAccountSwitcher: vi.fn(), login: vi.fn(), models: vi.fn(), skills: vi.fn(), importSkill: vi.fn(), deleteSkill: vi.fn(), renameSkill: vi.fn(),
     start: vi.fn(start || (async input => ({ sessionId: input.requestId }))),
     cancel: vi.fn(async () => {}), approve: vi.fn(async () => {}), steer: vi.fn(async () => {}),
     onEvent: vi.fn((_id, callback) => { listener = callback; return unsubscribe }) }
@@ -19,6 +21,12 @@ function fixture(start?: (input: NativeCanvasRequest) => Promise<{ sessionId: st
 }
 const input = { projectId: 'p', canvasId: 'c', threadId: 't', message: '整理画布', model: 'available-model', skillIds: ['builtin:canvas-organize'] }
 describe('native canvas stream client', () => {
+  it('forwards a typed continuation receipt to native IPC on an ordinary turn', async () => {
+    const f = fixture(), assetReference = dramaContinuationReceiptPrefix + JSON.stringify(['a'.repeat(64)])
+    const result = sendNativeCanvasMessage({ ...input, message: '继续', assetReference })
+    expect(f.api.start).toHaveBeenCalledWith(expect.objectContaining({ assetReference }))
+    f.emit({ type: 'result', result: { text: 'done' } }); await result
+  })
   it('snapshots attachment IDs, URLs and node scope before awaiting IPC acceptance', async () => {
     let accept!: (value: { sessionId: string }) => void
     const f = fixture(() => new Promise(resolve => { accept = resolve }))
@@ -48,6 +56,17 @@ describe('native canvas stream client', () => {
     expect(onSteerReady).toHaveBeenLastCalledWith(null)
     await expect(steer('late-id', '迟到补充')).rejects.toThrow()
     expect(f.api.steer).toHaveBeenCalledOnce()
+  })
+  it('sends the interrupt mode only for an explicitly advertised stop-and-send action', async () => {
+    const f = fixture(), onSteerReady = vi.fn()
+    const reply = sendNativeCanvasMessage({ ...input, onSteerReady })
+    f.emit({ type: 'steer-availability', available: true, mode: 'interrupt' })
+    const [stopAndSend, mode] = onSteerReady.mock.calls.at(-1)!
+    expect(mode).toBe('interrupt')
+    await stopAndSend('queued-id', '请显示原图')
+    expect(f.api.steer).toHaveBeenCalledWith(expect.any(String), 'queued-id', '请显示原图', 'interrupt')
+    f.emit({ type: 'result', result: { text: '完成' } })
+    await reply
   })
   it('forwards actual activity receipts only while its request is active', async () => {
     const f = fixture(), onCanvasActivity = vi.fn()

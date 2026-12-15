@@ -3,7 +3,7 @@ import os from 'node:os'
 import path from 'node:path'
 
 /** Only our own temporary metadata workspace, never a native account or user project. */
-export async function cleanupModelProbeDirectory(directory: string, agent: 'gemini' | 'minimax' | 'trae'): Promise<void> {
+export async function cleanupModelProbeDirectory(directory: string, agent: 'gemini' | 'minimax' | 'trae' | 'zcode'): Promise<void> {
   const target = path.resolve(directory), parent = path.resolve(os.tmpdir()), prefix = `oxlyc-${agent}-models-`
   if (path.dirname(target) !== parent || !path.basename(target).startsWith(prefix) || path.basename(target).length <= prefix.length) return
   try {

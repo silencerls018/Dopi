@@ -13,12 +13,13 @@ const selection = { required: false, tools: [{ type: 'function' as const, functi
   parameters: { type: 'object', $defs: { file: { type: 'string' } },
     properties: { path: { $ref: '#/$defs/file' } }, required: ['path'] } } }] };
 const initial: ChatMessage[] = [{ role: 'user', content: '读取中文.txt' }];
-async function connect(config: any) {
+type BridgeConfig = Awaited<ReturnType<typeof startAntigravityMcpBridge>>['config'];
+async function connect(config: BridgeConfig['mcpServers']['hermes']) {
   const client = new Client({ name: 'native-peer', version: '1' });
   await client.connect(new StreamableHTTPClientTransport(new URL(config.url), { requestInit: { headers: config.headers } }));
   return client;
 }
-const configFor = (input: QoderAgentLaunchInput) => (input.mcpConfig as any).mcpServers.hermes;
+const configFor = (input: QoderAgentLaunchInput) => (input.mcpConfig as BridgeConfig).mcpServers.hermes;
 const append = (messages: ChatMessage[], calls: ChatToolCall[], receipt: string) => [...messages,
   { role: 'assistant', content: null, tool_calls: calls },
   ...calls.map(call => ({ role: 'tool', tool_call_id: call.id, content: receipt }))];
@@ -72,9 +73,13 @@ describe('Antigravity official MCP through the Hermes executor', () => {
       const receipt = '真实结果😀'.repeat(1000) + 'EXACT_END';
       bridge.deliver(captured[0].id, receipt);
       const response = await pending;
-      let uri = JSON.parse((response.content as any)[0].text).hermes_result_resource, restored = '';
+      const block = Array.isArray(response.content) ? response.content[0] : undefined;
+      if (block?.type !== 'text' || typeof block.text !== 'string') throw Error('Missing MCP resource pointer');
+      let uri = JSON.parse(block.text).hermes_result_resource, restored = '';
       while (uri) {
-        const page = JSON.parse((await client.readResource({ uri })).contents[0].text as string);
+        const resource = (await client.readResource({ uri })).contents[0];
+        if (!resource || !('text' in resource)) throw Error('Missing MCP resource text');
+        const page = JSON.parse(resource.text);
         restored += page.text; uri = page.next_uri;
       }
       expect(restored).toBe(receipt);

@@ -18,8 +18,15 @@ import type { GenerationCanvasEdge, GenerationCanvasEdgeMode, GenerationCanvasNo
 import { getGenerationNodeDefinition, getGenerationNodeExecutionKind } from '../model/generationNodeKinds'
 import type { ArchetypeMode, ArchetypeReferenceSlotKind, ModelArchetype } from '../../../config/modelArchetypes'
 import { getArchetypeById, resolveArchetypeForModel } from '../../../config/modelArchetypes'
-import { currentArchetypeMode } from '../nodes/controls/archetypeMeta'
+import { currentArchetypeMode, referenceInputMode } from '../nodes/controls/archetypeMeta'
+import { isNativeMediaVendor } from '../../../desktop/nativeMediaBridgeTypes'
 import { isElevenLabsVoiceSampleEdge } from '../model/elevenLabsVoiceSamples'
+import { isBlockingDiagram } from '../../../../electron/shared/blockingLineArt'
+
+const isVideoDiagramEdge = (source:GenerationCanvasNode,target:GenerationCanvasNode) =>
+  target.kind === 'video' && source.kind === 'image' && isBlockingDiagram(source.meta)
+const hasOrdinaryImageSlot = (mode:ArchetypeMode) =>
+  mode.intent !== 'firstlast' && mode.intent !== 'single' && mode.slots.some(slot => slot.kind === 'image_ref')
 
 /** 源节点产出的可参考资产类型;text/shot/output 等无产出 → null(不能作参考源)。 */
 export type ReferenceAssetKind = 'image' | 'video' | 'audio'
@@ -146,8 +153,11 @@ export function archetypeForNode(node: GenerationCanvasNode): ModelArchetype | n
   const meta = node.meta
   if (!meta || typeof meta !== 'object') return null
   const record = meta as Record<string, unknown>
-  if (record.modelVendor === 'libtv-live' && record.libtvSchema && typeof record.modelKey === 'string') {
-    const synced = resolveArchetypeForModel({ modelKey: record.modelKey, vendorKey: 'libtv-live', meta })
+  // A saved static archetype can belong to the previous model after switching providers.
+  const vendor = record.modelVendor || record.vendor
+  if (typeof record.modelKey === 'string' && typeof vendor === 'string' && (isNativeMediaVendor(vendor) ||
+      (vendor === 'libtv-live' && record.libtvSchema) || (vendor === 'tapnow' && record.tapnowModel))) {
+    const synced = resolveArchetypeForModel({ modelKey: record.modelKey, vendorKey: vendor, meta })
     if (synced) return synced
   }
   const arch = record.archetype
@@ -158,10 +168,9 @@ export function archetypeForNode(node: GenerationCanvasNode): ModelArchetype | n
   }
   const modelKey = record.modelKey
   if (typeof modelKey === 'string' && modelKey) {
-    const modelVendor = record.modelVendor
     return resolveArchetypeForModel({
       modelKey,
-      vendorKey: typeof modelVendor === 'string' ? modelVendor : null,
+      vendorKey: typeof vendor === 'string' ? vendor : null,
       meta,
     })
   }
@@ -218,6 +227,10 @@ export function validateReferenceEdge(
   const asset = referenceAssetKindForNode(source)
   if (!asset) return { ok: false, reason: 'source_not_referenceable' }
   const archetype = archetypeForNode(target)
+  if (isVideoDiagramEdge(source,target)) {
+    const ordinary = !mode || mode === 'reference' || mode === 'character_ref'
+    return ordinary && (!archetype || archetype.modes.some(hasOrdinaryImageSlot)) ? {ok:true} : {ok:false,reason:'unsupported_reference'}
+  }
   const slotKinds = targetSlotKinds(target)
   if (!slotKinds) return { ok: true }
   const required = edgeModeAcceptableSlots(mode, archetype)
@@ -244,11 +257,14 @@ export function selectConnectionEdgeMode(
 ): GenerationCanvasEdgeMode {
   const sourceKind = referenceAssetKindForNode(source)
   if (sourceKind === 'image' && target.kind === 'video') {
+    if (isVideoDiagramEdge(source,target)) return 'character_ref'
     const archetype = archetypeForNode(target)
     if (archetype) {
-      const mode = currentArchetypeMode(archetype, (target.meta || {}) as Record<string, unknown>)
+      const mode = referenceInputMode(archetype, target.meta)
       const hasCharacterArray = mode.slots.some((slot) => slot.kind === 'image_ref' && Boolean(slot.characterIndexed))
       if (hasCharacterArray) return 'character_ref'
+      // 普通多图参考按顺序追加，第二张图不应自动变成指定尾帧。
+      if (mode.id === archetype.automaticReferenceModeId && hasOrdinaryImageSlot(mode) && !archetype.lastFrameToImageRef) return 'reference'
     }
     // 单帧 i2v：首帧空位优先，再尾帧（与历史行为一致）。
     if (!existingEdgesToTarget.some((e) => e.mode === 'first_frame')) return 'first_frame'
@@ -279,6 +295,10 @@ export function resolveTargetModeForEdge(
   if (!asset) return null
   const archetype = archetypeForNode(target)
   if (!archetype) return null
+  if (isVideoDiagramEdge(source,target)) {
+    const current = currentArchetypeMode(archetype,target.meta ?? {})
+    return hasOrdinaryImageSlot(current) ? null : archetype.modes.find(hasOrdinaryImageSlot)?.id ?? null
+  }
   return resolveModeForReferenceDemand(archetype, (target.meta || {}) as Record<string, unknown>, [
     { slots: edgeModeAcceptableSlots(mode, archetype), asset },
   ])
@@ -297,8 +317,7 @@ export function resolveModeForReferenceDemand(
   meta: Record<string, unknown> | undefined,
   demands: readonly ReferenceDemand[],
 ): string | null {
-  // A video mode is an explicit choice, independent of the number/type of references.
-  if (archetype.kind === 'video') return null
+  if (archetype.kind === 'video' && !archetype.automaticReferenceModeId) return null
   if (!demands.length) return null
   const accepts = (m: ArchetypeMode, d: ReferenceDemand): boolean =>
     m.slots.some((slot) => d.slots.includes(slot.kind) && SLOT_ACCEPTS[slot.kind].includes(d.asset))

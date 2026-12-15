@@ -467,7 +467,7 @@ var uiCanvas = {
   "loadExistingNodesAndFrontendExtensionsAtStartup": { "zh": "\u542F\u52A8\u65F6\u52A0\u8F7D\u539F\u6709\u8282\u70B9\u4E0E\u524D\u7AEF\u6269\u5C55\uFF1B\u4E0D\u81EA\u52A8\u5B89\u88C5\u63D2\u4EF6\u3002", "en": "Load existing nodes and frontend extensions at startup; do not install plugins automatically." },
   "coreModeDisablesThirdPartyPluginsWorkflowsThat": { "zh": "\u6838\u5FC3\u6A21\u5F0F\uFF1A\u7B2C\u4E09\u65B9\u63D2\u4EF6\u4E0D\u52A0\u8F7D\uFF0C\u4F9D\u8D56\u5B83\u4EEC\u7684\u5DE5\u4F5C\u6D41\u4F1A\u63D0\u793A\u7F3A\u5931\u8282\u70B9\u3002", "en": "Core mode disables third-party plugins. Workflows that depend on them will report missing nodes." },
   "theCurrentServiceIsStillInCoreMode": { "zh": "\u5F53\u524D\u670D\u52A1\u4ECD\u4E3A\u6838\u5FC3\u6A21\u5F0F\uFF0C\u4E0B\u65B9\u6309\u94AE\u4F1A\u542F\u52A8\u5305\u542B\u63D2\u4EF6\u7684\u670D\u52A1\u3002", "en": "The current service is still in core mode. The button below starts it with plugins enabled." },
-  "useThisInstallationSPythonModelsAndPlugins": { "zh": "\u76F4\u63A5\u4F7F\u7528\u6B64\u5B89\u88C5\u7684 Python\u3001\u6A21\u578B\u548C\u63D2\u4EF6\uFF0C\u4E0D\u590D\u5236\u73AF\u5883\u3002DOPI \u4E0D\u81EA\u52A8\u6539\u4F9D\u8D56\uFF1B\u63D2\u4EF6\u81EA\u8EAB\u53EF\u80FD\u6267\u884C\u521D\u59CB\u5316\u6216\u66F4\u65B0\u3002", "en": "Use this installation\u2019s Python, models, and plugins without copying it. Dopi does not change dependencies automatically; plugins may run their own initialization or updates." },
+  "useThisInstallationSPythonModelsAndPlugins": { "zh": "\u76F4\u63A5\u4F7F\u7528\u6B64\u5B89\u88C5\u7684 Python\u3001\u6A21\u578B\u548C\u63D2\u4EF6\uFF0C\u4E0D\u590D\u5236\u73AF\u5883\u3002Dopi \u4E0D\u81EA\u52A8\u6539\u4F9D\u8D56\uFF1B\u63D2\u4EF6\u81EA\u8EAB\u53EF\u80FD\u6267\u884C\u521D\u59CB\u5316\u6216\u66F4\u65B0\u3002", "en": "Use this installation\u2019s Python, models, and plugins without copying it. Dopi does not change dependencies automatically; plugins may run their own initialization or updates." },
   "environmentDetailsAndAdvancedSettings": { "zh": "\u73AF\u5883\u8BE6\u60C5\u4E0E\u9AD8\u7EA7\u8BBE\u7F6E", "en": "Environment details and advanced settings" },
   "installationPath": { "zh": "\u5B89\u88C5\u8DEF\u5F84", "en": "Installation path" },
   "existingComfyuiInstallationPath": { "zh": "\u5DF2\u6709 ComfyUI \u5B89\u88C5\u8DEF\u5F84", "en": "Existing ComfyUI installation path" },
@@ -785,6 +785,15 @@ var uiMedia = {
   "defaultModel": { "zh": "\u9ED8\u8BA4\u6A21\u578B", "en": "Default model" },
   "noAvailableModels": { "zh": "\u6682\u65E0\u53EF\u7528\u6A21\u578B", "en": "No available models" },
   "sharedAspectRatio": { "zh": "\u7EDF\u4E00\u753B\u5E45", "en": "Shared aspect ratio" },
+  "markdownVideoResolution": { "zh": "\u89C6\u9891\u5206\u8FA8\u7387", "en": "Video resolution" },
+  "markdownModelDefault": { "zh": "\u6A21\u578B\u9ED8\u8BA4", "en": "Model default" },
+  "markdownUpdateSettingsTitle": { "zh": "\u66F4\u65B0\u5DF2\u6709\u8282\u70B9\u7684\u751F\u6210\u8BBE\u7F6E\uFF1F", "en": "Update generation settings on existing nodes?" },
+  "markdownUpdateSettings": { "zh": "\u66F4\u65B0\u751F\u6210\u8BBE\u7F6E", "en": "Update settings" },
+  "markdownUpdateVideoSettings": { "zh": "\u5C06 {{count}} \u4E2A\u5DF2\u6709\u8282\u70B9\u8BBE\u4E3A {{model}}\uFF0C\u753B\u5E45 {{ratio}}\uFF0C\u5206\u8FA8\u7387 {{resolution}}\u3002\u65F6\u957F\u6309\u5404\u8282\u70B9\u6807\u9898\u4E2D\u7684\u79D2\u6570\u8BBE\u7F6E\uFF0C\u5176\u4ED6\u751F\u6210\u53C2\u6570\u91C7\u7528\u6A21\u578B\u9ED8\u8BA4\u503C\u3002", "en": "Apply {{model}}, {{ratio}}, and resolution {{resolution}} to {{count}} existing nodes? Each title sets the duration when it specifies seconds. Other generation settings use the model defaults." },
+  "markdownUnsupportedSettings": { "zh": "\u5F53\u524D\u6A21\u578B\u6A21\u5F0F\u4E0D\u652F\u6301 {{settings}}\uFF0C\u8BF7\u8C03\u6574\u751F\u6210\u8BBE\u7F6E\u3002", "en": "The current model mode does not support {{settings}}. Choose different generation settings." },
+  "markdownUpdatedSettings": { "zh": "\u5DF2\u66F4\u65B0 {{count}} \u4E2A\u5DF2\u6709\u8282\u70B9\u7684\u751F\u6210\u8BBE\u7F6E\u3002", "en": "Updated generation settings on {{count}} existing nodes." },
+  "markdownSkippedSettings": { "zh": "{{count}} \u4E2A\u8282\u70B9\u7684\u5F53\u524D\u6A21\u5F0F\u4E0D\u652F\u6301\u6240\u9009\u753B\u5E45\u6216\u5206\u8FA8\u7387\uFF0C\u5DF2\u8DF3\u8FC7\u8BBE\u7F6E\u3002", "en": "Skipped settings on {{count}} nodes whose mode does not support the selected aspect ratio or resolution." },
+  "markdownDurationAdjusted": { "zh": "\u5DF2\u6309\u6A21\u578B\u652F\u6301\u7684\u65F6\u957F\u8C03\u6574\uFF08{{changes}}\uFF09\u3002", "en": "Adjusted to the model\u2019s supported durations ({{changes}})." },
   "createInBulk": { "zh": "\u6279\u91CF\u521B\u5EFA", "en": "Create in bulk" },
   "processingInBackgroundQueuedWhenBusy": { "zh": "\u540E\u53F0\u5904\u7406\u4E2D\uFF08\u6709\u4EFB\u52A1\u65F6\u81EA\u52A8\u6392\u961F\uFF09\u2026", "en": "Processing in background (queued when busy)\u2026" },
   "depthVideoComplete": { "zh": "\u6DF1\u5EA6\u89C6\u9891\u5DF2\u5B8C\u6210", "en": "Depth video complete" },
@@ -1348,6 +1357,14 @@ function validateCreativeHandoff(result, role, brief, taskId, issues, acting) {
 var translations = {
   "zh-CN": {
     "workspace.selectTitle": "\u9009\u62E9 Dopi \u9879\u76EE\u6587\u4EF6\u5939",
+    "workspace.exportPackage": "\u4FDD\u5B58\u9879\u76EE\u538B\u7F29\u5305",
+    "workspace.openPackage": "\u6253\u5F00\u9879\u76EE\u538B\u7F29\u5305",
+    "workspace.packageFilter": "DOPI \u9879\u76EE\u538B\u7F29\u5305",
+    "workspace.invalidPackage": "\u672A\u627E\u5230\u6709\u6548\u7684 DOPI \u9879\u76EE\u6E05\u5355\u3002\u8BF7\u9009\u62E9\u5B8C\u6574\u7684\u9879\u76EE\u538B\u7F29\u5305\u6216\u9879\u76EE\u6587\u4EF6\u5939\u3002",
+    "workspace.projectUnavailable": "\u627E\u4E0D\u5230\u9879\u76EE\u6587\u4EF6\u5939\uFF0C\u8BF7\u68C0\u67E5\u9879\u76EE\u4F4D\u7F6E\u3002",
+    "workspace.duplicateTitle": "\u9879\u76EE\u5E93\u4E2D\u5DF2\u6709\u6B64\u9879\u76EE\uFF0C\u8981\u6253\u5F00\u672C\u5730\u7248\u672C\u5417\uFF1F",
+    "workspace.duplicateDetail": "\u672C\u5730\u9879\u76EE\u4F4D\u4E8E {{path}}\u3002\u6253\u5F00\u672C\u5730\u7248\u672C\u4F1A\u4F7F\u7528\u8FD9\u4E2A\u6587\u4EF6\u5939\u4E2D\u7684\u5185\u5BB9\u3002\u8981\u6253\u5F00\u6536\u5230\u7684\u7248\u672C\uFF0C\u8BF7\u5148\u4ECE\u9879\u76EE\u5E93\u79FB\u9664\u672C\u5730\u9879\u76EE\uFF0C\u518D\u91CD\u65B0\u6253\u5F00\u6536\u5230\u7684\u6587\u4EF6\u3002",
+    "workspace.openExisting": "\u6253\u5F00\u672C\u5730\u7248\u672C",
     "workspace.openButton": "\u6253\u5F00\u6587\u4EF6\u5939",
     "workspace.invalidFolder": "\u672A\u9009\u62E9\u6709\u6548\u7684\u6587\u4EF6\u5939",
     "workspace.protectedFolder": "\u201C{{path}}\u201D \u662F\u4E3B\u76EE\u5F55\u6216\u7CFB\u7EDF\u5173\u952E\u76EE\u5F55\uFF0C\u4E0D\u80FD\u4F5C\u4E3A Dopi \u9879\u76EE\u6587\u4EF6\u5939\uFF08\u4F1A\u6C61\u67D3\u4F60\u7684\u7167\u7247/\u97F3\u4E50/\u7CFB\u7EDF\u6587\u4EF6\uFF09\u3002\u8BF7\u65B0\u5EFA\u6216\u53E6\u9009\u4E00\u4E2A\u7A7A\u6587\u4EF6\u5939\u3002",
@@ -1356,14 +1373,15 @@ var translations = {
     "common.cancel": "\u53D6\u6D88",
     "common.initialize": "\u521D\u59CB\u5316",
     "common.unknownError": "\u672A\u77E5\u9519\u8BEF",
-    "dreamina.reusedLogin": "\u5373\u68A6\u5DF2\u590D\u7528\u672C\u673A\u767B\u5F55\u6001\uFF0C\u65E0\u9700\u91CD\u65B0\u626B\u7801\u3002DOPI \u4F1A\u5237\u65B0\u5F53\u524D\u767B\u5F55\u72B6\u6001\u3002",
+    "dreamina.reusedLogin": "\u5373\u68A6\u5DF2\u590D\u7528\u672C\u673A\u767B\u5F55\u6001\uFF0C\u65E0\u9700\u91CD\u65B0\u626B\u7801\u3002Dopi \u4F1A\u5237\u65B0\u5F53\u524D\u767B\u5F55\u72B6\u6001\u3002",
     "dreamina.loginStartFailed": "\u53D1\u8D77\u5373\u68A6\u767B\u5F55\u5931\u8D25\uFF1A{{message}}",
     "dreamina.missingDeviceCode": "\u7F3A\u5C11 device_code",
     "dreamina.loginSuccess": "\u767B\u5F55\u6210\u529F",
     "dreamina.waiting": "\u7B49\u5F85\u6388\u6743\u4E2D\u2026",
     "dreamina.loginFailed": "\u767B\u5F55\u5931\u8D25",
     "dreamina.installed": "\u5373\u68A6 CLI \u5DF2\u5B89\u88C5",
-    "dreamina.windowsInstall": "Windows \u6682\u8BF7\u5728 WSL \u6216\u624B\u52A8\u5B89\u88C5\u5373\u68A6 CLI\uFF08curl -fsSL https://jimeng.jianying.com/cli | bash\uFF09\u3002",
+    "dreamina.windowsArch": "\u5373\u68A6\u5B98\u65B9\u76EE\u524D\u63D0\u4F9B Windows x64 \u7EC4\u4EF6\u3002\u5F53\u524D\u67B6\u6784\u4E3A {{arch}}\u3002",
+    "dreamina.invalidDownload": "\u5373\u68A6\u5B98\u65B9\u7EC4\u4EF6\u6821\u9A8C\u5931\u8D25\uFF0C\u8BF7\u91CD\u65B0\u5B89\u88C5\u3002",
     "dreamina.installTimeout": "\u5B89\u88C5\u8D85\u65F6\uFF0C\u8BF7\u7A0D\u540E\u91CD\u8BD5\u6216\u7EC8\u7AEF\u624B\u52A8\u5B89\u88C5\u3002",
     "dreamina.installFailed": "\u5B89\u88C5\u5931\u8D25\uFF1A{{message}}",
     "dreamina.installComplete": "\u5373\u68A6 CLI \u5B89\u88C5\u5B8C\u6210\u3002",
@@ -1388,7 +1406,7 @@ var translations = {
     "updater.accessDenied": "\u66F4\u65B0\u670D\u52A1\u5668\u62D2\u7EDD\u8BBF\u95EE\uFF0C\u8BF7\u786E\u8BA4 CNB \u5B89\u88C5\u5305\u5DF2\u5F00\u653E\u4E0B\u8F7D\u3002",
     "agent.confirmTimeout": "\u5DE5\u5177\u786E\u8BA4\u8D85\u65F6\uFF08\u957F\u65F6\u95F4\u65E0\u54CD\u5E94\uFF0C\u5DF2\u81EA\u52A8\u8DF3\u8FC7\uFF09",
     "agent.sessionCancelled": "\u4F1A\u8BDD\u5DF2\u53D6\u6D88",
-    "agent.hermesRetry": "Hermes \u8FDE\u63A5\u4E2D\u65AD\uFF0CDOPI \u6B63\u5728\u91CD\u8BD5",
+    "agent.hermesRetry": "Hermes \u8FDE\u63A5\u4E2D\u65AD\uFF0CDopi \u6B63\u5728\u91CD\u8BD5",
     "agent.waitingOxlycConfirmation": "\u7B49\u5F85 Dopi \u786E\u8BA4",
     "agent.hermesReasoning": "Hermes \u6B63\u5728\u601D\u8003",
     "agent.hermesTool": "Hermes \u5DE5\u5177",
@@ -1396,7 +1414,7 @@ var translations = {
     "scriptImport.title": "\u5BFC\u5165\u5267\u672C",
     "scriptImport.documentFilter": "\u5267\u672C\u6587\u6863",
     "scriptImport.allFilesFilter": "\u6240\u6709\u6587\u4EF6",
-    "scriptImport.readFailed": "\u65E0\u6CD5\u8BFB\u53D6\u8FD9\u4E2A\u6587\u4EF6\uFF0C\u8BF7\u4F7F\u7528 TXT\u3001Markdown \u6216 DOCX \u5267\u672C\u3002",
+    "scriptImport.readFailed": "\u65E0\u6CD5\u8BFB\u53D6\u5267\u672C\uFF0C\u8BF7\u68C0\u67E5\u6587\u4EF6\u662F\u5426\u5B8C\u6574\u5E76\u5305\u542B\u53EF\u63D0\u53D6\u7684\u6B63\u6587\u3002",
     "crewContract.finalTaskMissing": "\u627E\u4E0D\u5230\u6700\u7EC8\u4EFB\u52A1",
     "promptExport.finalTitle": "\u6700\u7EC8\u63D0\u793A\u8BCD",
     "promptExport.validationUnavailable": "\u5267\u7EC4\u4EA4\u4ED8\u6821\u9A8C\u65E0\u6CD5\u8FD0\u884C\uFF1A{{message}}",
@@ -1414,6 +1432,14 @@ var translations = {
   },
   en: {
     "workspace.selectTitle": "Choose an Dopi project folder",
+    "workspace.exportPackage": "Save project archive",
+    "workspace.openPackage": "Open project archive",
+    "workspace.packageFilter": "DOPI project archive",
+    "workspace.invalidPackage": "No valid DOPI project manifest was found. Choose a complete project archive or project folder.",
+    "workspace.projectUnavailable": "Could not find the project folder. Check the project location.",
+    "workspace.duplicateTitle": "This project is already in your library. Open the local version?",
+    "workspace.duplicateDetail": "The local version uses the files in {{path}}. To open the incoming version, first remove the local project from your library, then open the incoming file again.",
+    "workspace.openExisting": "Open local version",
     "workspace.openButton": "Open folder",
     "workspace.invalidFolder": "No valid folder was selected",
     "workspace.protectedFolder": "\u201C{{path}}\u201D is your home folder or a protected system folder and cannot be used as an Dopi project folder. Choose or create an empty folder instead.",
@@ -1429,7 +1455,8 @@ var translations = {
     "dreamina.waiting": "Waiting for authorization\u2026",
     "dreamina.loginFailed": "Sign-in failed",
     "dreamina.installed": "Dreamina CLI is installed",
-    "dreamina.windowsInstall": "On Windows, install Dreamina CLI in WSL or manually with: curl -fsSL https://jimeng.jianying.com/cli | bash",
+    "dreamina.windowsArch": "The official Dreamina component is available for Windows x64. Current architecture: {{arch}}.",
+    "dreamina.invalidDownload": "The official Dreamina component could not be verified. Please retry installation.",
     "dreamina.installTimeout": "Installation timed out. Try again later or install it manually in a terminal.",
     "dreamina.installFailed": "Installation failed: {{message}}",
     "dreamina.installComplete": "Dreamina CLI installation completed.",
@@ -1462,7 +1489,7 @@ var translations = {
     "scriptImport.title": "Import script",
     "scriptImport.documentFilter": "Script documents",
     "scriptImport.allFilesFilter": "All files",
-    "scriptImport.readFailed": "This file could not be read. Use a TXT, Markdown, or DOCX script.",
+    "scriptImport.readFailed": "Could not read the script. Check that the file is complete and contains readable text.",
     "crewContract.finalTaskMissing": "The final task could not be found",
     "promptExport.finalTitle": "Final prompt",
     "promptExport.validationUnavailable": "Crew delivery validation could not run: {{message}}",
@@ -1974,6 +2001,18 @@ var CREW_FRAME_SHOT_FIELDS = [
   "\u57FA\u7840\u5E03\u5149",
   "\u5149\u5F71\u53D8\u5316"
 ];
+var CREW_WORLD_START = "\u672C\u6BB5\u8D77\u59CB\u72B6\u6001 / Initial World State";
+var CREW_WORLD_SETUP = "\u7B2C\u4E00\u90E8\u5206\uFF1A\u672C\u6BB5\u8BBE\u5B9A";
+var CREW_WORLD_END = "\u7B2C\u4E09\u90E8\u5206\uFF1A\u672C\u6BB5\u7ED3\u675F\u72B6\u6001";
+var CREW_WORLD_PARTS = [CREW_WORLD_SETUP, CREW_FRAME_PARTS[1], CREW_WORLD_END];
+var CREW_WORLD_FIELDS = ["\u573A\u666F", "\u56FA\u5B9A\u7A7A\u95F4\u53C2\u7167", "\u4EBA\u7269\u7AD9\u4F4D\u4E0E\u72B6\u6001", "\u9053\u5177\u4F4D\u7F6E\u4E0E\u72B6\u6001", "\u5149\u7167", "\u73AF\u5883", "\u73B0\u573A\u58F0", "\u5BF9\u767D\u8FDB\u5EA6"];
+var CREW_WORLD_GLOBAL_HEADINGS = [
+  CREW_FRAME_GLOBAL_HEADINGS[0],
+  CREW_FRAME_GLOBAL_HEADINGS[1],
+  CREW_WORLD_START,
+  CREW_FRAME_GLOBAL_HEADINGS[4]
+];
+var CREW_WORLD_SHOT_FIELDS = CREW_FRAME_SHOT_FIELDS.flatMap((field2) => field2 === "\u8D77\u59CB\u72B6\u6001" ? [] : field2 === "\u7ED3\u675F\u6784\u56FE\u4E0E\u72B6\u6001" ? ["\u7ED3\u675F\u6784\u56FE", "\u72B6\u6001\u53D8\u5316"] : [field2]);
 
 // electron/kanban/swsPromptLayout.ts
 var VIDEO_TEMPLATE_HEADINGS = [
@@ -1991,6 +2030,7 @@ var VIDEO_TEMPLATE_V2_HEADINGS = [
   "\u58F0\u97F3\u8BBE\u8BA1 / Sound Design"
 ];
 var VIDEO_TEMPLATE_V2_PARTS = ["\u7B2C\u4E00\u90E8\u5206\uFF1A\u5168\u573A\u5168\u5C40\u8BBE\u5B9A", "\u7B2C\u4E8C\u90E8\u5206\uFF1A\u9010\u955C\u63CF\u8FF0"];
+var knownParts = /* @__PURE__ */ new Set([...CREW_WORLD_PARTS, ...CREW_FRAME_PARTS, ...VIDEO_TEMPLATE_V2_PARTS]);
 var VIDEO_TEMPLATE_HANDHELD = "\u624B\u6301\u62CD\u6444\uFF0C\u6643\u52A8\u5F3A\u5EA6\u968F\u5267\u60C5\u53D8\u5316\u3002";
 var VIDEO_TEMPLATE_LEGACY_HANDHELD = "\u624B\u6301\u62CD\u6444\uFF0C\u753B\u9762\u4FDD\u6301\u8F7B\u5FAE\u7684\u547C\u5438\u611F\u6643\u52A8\u3002";
 var VIDEO_TEMPLATE_NO_MUSIC = "\u4E0D\u8981\u51FA\u73B0\u97F3\u4E50\uFF0C\u4E0D\u8981\u914D\u4E50";
@@ -2022,7 +2062,7 @@ function parseVideoTemplate(source) {
     const heading = headingText(line);
     if (VIDEO_TEMPLATE_HEADINGS.includes(heading) || /^镜头\d+ /u.test(heading)) {
       marks.push({ heading: line, start: offset, contentStart: offset + line.length + 1 });
-    } else if (/^#{1,6}\s+/u.test(line)) return null;
+    } else if (knownParts.has(heading) || /^#{1,6}\s+/u.test(line)) return null;
     offset += line.length + 1;
   }
   if (marks.length < 6 || marks[0].start !== 0 || marks.slice(0, 5).some((mark, index) => headingText(mark.heading) !== VIDEO_TEMPLATE_HEADINGS[index])) return null;
@@ -2070,9 +2110,9 @@ function parseVideoTemplate(source) {
   };
 }
 var v2HeadingText = (line) => headingText(line).replace(/^\d+[.、)]\s*/u, "");
-function parseVideoTemplateV2(source, openingFrame = false) {
-  const headings = openingFrame ? CREW_FRAME_GLOBAL_HEADINGS : VIDEO_TEMPLATE_V2_HEADINGS;
-  const partHeadings = openingFrame ? CREW_FRAME_PARTS : VIDEO_TEMPLATE_V2_PARTS;
+function parseVideoTemplateV2(source, openingFrame = false, world = false) {
+  const headings = world ? CREW_WORLD_GLOBAL_HEADINGS : openingFrame ? CREW_FRAME_GLOBAL_HEADINGS : VIDEO_TEMPLATE_V2_HEADINGS;
+  const partHeadings = world ? CREW_WORLD_PARTS : openingFrame ? CREW_FRAME_PARTS : VIDEO_TEMPLATE_V2_PARTS;
   const marks = [];
   const parts = [];
   let offset = 0;
@@ -2080,16 +2120,21 @@ function parseVideoTemplateV2(source, openingFrame = false) {
     const heading = v2HeadingText(line);
     if (headings.includes(heading) || /^镜头\d+ /u.test(heading)) {
       marks.push({ heading: line, start: offset, contentStart: offset + line.length + 1 });
-    } else if (partHeadings.includes(heading)) {
-      parts.push({ heading, start: offset, end: offset + line.length + 1 });
+    } else if (knownParts.has(heading)) {
+      const part = world && heading === CREW_FRAME_PARTS[0] ? CREW_WORLD_PARTS[0] : heading;
+      if (!partHeadings.includes(part)) return null;
+      parts.push({ heading: part, start: offset, end: offset + line.length + 1 });
     } else if (/^#{1,6}\s+/u.test(line)) return null;
     offset += line.length + 1;
   }
-  if (marks.length < 6 || marks.slice(0, 5).some((mark, index) => v2HeadingText(mark.heading) !== headings[index])) return null;
+  const shotStart = headings.length;
+  if (marks.length <= shotStart || marks.slice(0, shotStart).some((mark, index) => v2HeadingText(mark.heading) !== headings[index])) return null;
   const firstPart = parts.find((part) => part.heading === partHeadings[0]);
   const secondPart = parts.find((part) => part.heading === partHeadings[1]);
-  if (parts.length !== Number(Boolean(firstPart)) + Number(Boolean(secondPart)) || (firstPart ? firstPart.start !== 0 || source.slice(firstPart.end, marks[0].start).trim() !== "" : marks[0].start !== 0) || secondPart && (secondPart.start < marks[4].contentStart || secondPart.end > marks[5].start || source.slice(secondPart.end, marks[5].start).trim() !== "")) return null;
-  const shots = marks.slice(5);
+  const endPart = world ? parts.find((part) => part.heading === CREW_WORLD_END) : void 0;
+  if (world && (!firstPart || !secondPart || !endPart || endPart.start <= marks[marks.length - 1].contentStart || !hasFields(source.slice(endPart.end), CREW_WORLD_FIELDS))) return null;
+  if (parts.length !== Number(Boolean(firstPart)) + Number(Boolean(secondPart)) + Number(Boolean(endPart)) || (firstPart ? firstPart.start !== 0 || source.slice(firstPart.end, marks[0].start).trim() !== "" : marks[0].start !== 0) || secondPart && (secondPart.start < marks[shotStart - 1].contentStart || secondPart.end > marks[shotStart].start || source.slice(secondPart.end, marks[shotStart].start).trim() !== "")) return null;
+  const shots = marks.slice(shotStart);
   if (shots.some((mark, index) => {
     const number = String(index + 1).padStart(2, "0");
     return !new RegExp(`^\u955C\u5934${number} / Shot ${number}[\uFF1A:]\\s*\\S`, "u").test(v2HeadingText(mark.heading));
@@ -2099,11 +2144,16 @@ function parseVideoTemplateV2(source, openingFrame = false) {
     const end = parts.find((part) => part.start >= mark.contentStart && part.start < next)?.start ?? next;
     return { heading: mark.heading, body: source.slice(mark.contentStart, end).trim(), start: mark.start, end };
   });
-  if (sections.some((section2) => !section2.body) || !hasFields(sections[2].body, ["\u7A7A\u6C14\u4E0E\u5929\u6C14\u6548\u679C"]) || !hasFields(sections[3].body, [openingFrame ? CREW_INITIAL_STATE_FIELD : "\u4EBA\u7269\u7AD9\u4F4D\u4E0E\u7A7A\u95F4\u5173\u7CFB / Positions & Spatial Relationships", "\u8F74\u7EBF\u57FA\u51C6 / 180-Degree Rule", "\u89C6\u7EBF\u57FA\u51C6 / Master Eye-lines"]) || !hasV2Sound(sections[4].body) || source.split("@\u9996\u5E27\u56FE\u7247").length > 2) return null;
-  if (source.includes("@\u9996\u5E27\u56FE\u7247") && !sections[5].body.includes("@\u9996\u5E27\u56FE\u7247")) return null;
-  for (const [index, section2] of sections.slice(5).entries()) {
+  const sound = sections[shotStart - 1];
+  if (sections.some((section2) => !section2.body) || source.split("@\u9996\u5E27\u56FE\u7247").length > 2) return null;
+  if (world) {
+    if (!hasFields(sections[2].body, CREW_WORLD_FIELDS) || !hasFixedSoundPolicy(sound.body)) return null;
+  } else if (!hasFields(sections[2].body, ["\u7A7A\u6C14\u4E0E\u5929\u6C14\u6548\u679C"]) || !hasFields(sections[3].body, [openingFrame ? CREW_INITIAL_STATE_FIELD : "\u4EBA\u7269\u7AD9\u4F4D\u4E0E\u7A7A\u95F4\u5173\u7CFB / Positions & Spatial Relationships", "\u8F74\u7EBF\u57FA\u51C6 / 180-Degree Rule", "\u89C6\u7EBF\u57FA\u51C6 / Master Eye-lines"]) || !hasV2Sound(sound.body)) return null;
+  const timing = sections.slice(shotStart);
+  if (source.includes("@\u9996\u5E27\u56FE\u7247") && !timing[0].body.includes("@\u9996\u5E27\u56FE\u7247")) return null;
+  for (const [index, section2] of timing.entries()) {
     if (!/^-\s+\d+(?:\.\d+)?s\s*[–—-]\s*\d+(?:\.\d+)?s（\d+(?:\.\d+)?秒）$/u.test(section2.body.split("\n")[0])) return null;
-    if (!hasFields(section2.body, openingFrame ? CREW_FRAME_SHOT_FIELDS : [
+    if (!hasFields(section2.body, world ? CREW_WORLD_SHOT_FIELDS : openingFrame ? CREW_FRAME_SHOT_FIELDS : [
       "\u7126\u6BB5\u4E0E\u666F\u6DF1",
       "\u7126\u70B9\u8C03\u5EA6",
       "\u673A\u4F4D\u4E0E\u89D2\u5EA6",
@@ -2131,24 +2181,25 @@ function parseVideoTemplateV2(source, openingFrame = false) {
     if (index > 0 && section2.body.includes("@\u9996\u5E27\u56FE\u7247")) return null;
     if (index === 0 && section2.body.includes("@\u9996\u5E27\u56FE\u7247") && !opening.includes(VIDEO_TEMPLATE_FIRST_FRAME) && !frameBindings.some((line) => line.includes(VIDEO_TEMPLATE_FIRST_FRAME))) return null;
   }
+  if (endPart) sections.push({ heading: endPart.heading, start: endPart.start, end: source.length, body: source.slice(endPart.end).trim() });
   return {
     template: "video-prompt-template/v2",
-    layoutVersion: 2,
+    layoutVersion: world ? 3 : 2,
     mode: shots.length === 1 ? "single" : "multi",
     sections,
     references: sections[1],
     environment: sections[2],
-    sound: sections[4],
-    timing: sections.slice(5)
+    sound,
+    timing
   };
 }
 function parseSwsPromptLayout(value) {
   const source = value.replace(/\r\n/g, "\n");
   if (!source || source !== source.trim()) return null;
-  return parseVideoTemplateV2(source, true) ?? parseVideoTemplateV2(source) ?? parseVideoTemplate(source);
+  return parseVideoTemplateV2(source, true, true) ?? parseVideoTemplateV2(source, true) ?? parseVideoTemplateV2(source) ?? parseVideoTemplate(source);
 }
 function swsSoundValid(layout) {
-  return Boolean(layout && (layout.layoutVersion === 2 ? hasV2Sound(layout.sound.body) : layout.sound.body.includes(VIDEO_TEMPLATE_NO_MUSIC) || layout.sound.body.includes(CREW_SOUND_POLICY)));
+  return Boolean(layout && (layout.layoutVersion === 3 ? hasFixedSoundPolicy(layout.sound.body) : layout.layoutVersion === 2 ? hasV2Sound(layout.sound.body) : layout.sound.body.includes(VIDEO_TEMPLATE_NO_MUSIC) || layout.sound.body.includes(CREW_SOUND_POLICY)));
 }
 function diagnoseSwsPromptLayout(value) {
   if (parseSwsPromptLayout(value)) return null;

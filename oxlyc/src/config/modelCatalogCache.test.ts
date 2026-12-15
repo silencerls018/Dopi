@@ -24,6 +24,12 @@ describe('isCatalogVendorConnected', () => {
     expect(isCatalogVendorConnected({ key: 'comfyui-local', enabled: true, authType: 'none' })).toBe(true)
     expect(isCatalogVendorConnected({ key: 'codex-local', enabled: true, authType: 'none' })).toBe(true)
   })
+
+  it.each(['codex-local', 'workbuddy-native-image'])('observes the latest account capability for %s', key => {
+    const vendor = { key, enabled: true, authType: 'none' }
+    expect(isCatalogVendorConnected({ ...vendor, meta: { nativeMedia: { available: false } } })).toBe(false)
+    expect(isCatalogVendorConnected({ ...vendor, meta: { nativeMedia: { available: true } } })).toBe(true)
+  })
 })
 
 it('inactive node subscribers receive catalog load/refresh and share a stable cached snapshot', async () => {

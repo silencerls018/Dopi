@@ -77,7 +77,9 @@ async function createSession(input: OnnxDepthInput): Promise<{ runtime: OrtRunti
       executionProviders: ["dml"],
       enableMemPattern: false,
       executionMode: "sequential",
-      graphOptimizationLevel: "all",
+      // ORT's optimized DirectML graph for this 32-frame model can hang the
+      // display driver on a GTX 1060. The unoptimized graph still runs on DirectML.
+      graphOptimizationLevel: "disabled",
       intraOpNumThreads: 1,
       interOpNumThreads: 1,
     });
@@ -158,7 +160,7 @@ async function inferWindow(runtime: OrtRuntime, session: OrtSession, frames: Flo
   return Array.from({ length: INFER_LENGTH }, (_, index) => depth.slice(index * pixels, (index + 1) * pixels));
 }
 
-function scaleAndShift(prediction: Float32Array[], target: Float32Array[]): [number, number] {
+export function scaleAndShift(prediction: Float32Array[], target: Float32Array[]): [number, number] {
   let a00 = 0;
   let a01 = 0;
   let b0 = 0;
@@ -179,7 +181,10 @@ function scaleAndShift(prediction: Float32Array[], target: Float32Array[]): [num
   }
   const determinant = a00 * count - a01 * a01;
   if (!Number.isFinite(determinant) || Math.abs(determinant) < 1e-8) return [1, 0];
-  return [(count * b0 - a01 * b1) / determinant, (-a01 * b0 + a00 * b1) / determinant];
+  const scale = (count * b0 - a01 * b1) / determinant;
+  const shift = (-a01 * b0 + a00 * b1) / determinant;
+  // A flat reference window has no depth scale to carry forward.
+  return Number.isFinite(scale) && scale > 0 && Number.isFinite(shift) ? [scale, shift] : [1, 0];
 }
 
 function transformed(frame: Float32Array, scale: number, shift: number): Float32Array {
@@ -231,25 +236,41 @@ class AlignedDepthWriter {
   }
 }
 
-function scanDepthRange(file: string, frameCount: number, pixels: number): [number, number] {
-  const handle = fs.openSync(file, "r");
+export class DepthSignalError extends Error {
+  readonly code = "DEPTH_NO_SIGNAL";
+}
+
+export function scanDepthRange(file: string, frameCount: number, size: number, fitted: ReturnType<typeof fittedSquare>): [number, number] {
+  const pixels = size * size;
   const bytes = pixels * 4;
   const source = Buffer.allocUnsafe(bytes);
   let min = Number.POSITIVE_INFINITY;
   let max = Number.NEGATIVE_INFINITY;
+  let spatialVariation = false;
+  const handle = fs.openSync(file, "r");
   try {
     for (let frameIndex = 0; frameIndex < frameCount; frameIndex += 1) {
       if (fs.readSync(handle, source, 0, bytes, frameIndex * bytes) !== bytes) throw new Error("深度缓存帧不完整");
       const values = new Float32Array(source.buffer, source.byteOffset, pixels);
-      for (const value of values) {
-        if (value < min) min = value;
-        if (value > max) max = value;
+      let frameMin = Number.POSITIVE_INFINITY;
+      let frameMax = Number.NEGATIVE_INFINITY;
+      for (let y = fitted.y; y < fitted.y + fitted.contentHeight; y += 1) {
+        const row = y * size + fitted.x;
+        for (let i = row; i < row + fitted.contentWidth; i += 1) {
+          const value = values[i];
+          if (!Number.isFinite(value)) throw new DepthSignalError("深度模型输出了无效数值，无法生成深度视频。");
+          if (value < frameMin) frameMin = value;
+          if (value > frameMax) frameMax = value;
+        }
       }
+      min = Math.min(min, frameMin);
+      max = Math.max(max, frameMax);
+      if (frameMax > frameMin) spatialVariation = true;
     }
   } finally {
     fs.closeSync(handle);
   }
-  if (!Number.isFinite(min) || !Number.isFinite(max)) throw new Error("深度模型没有产生有效数据");
+  if (!spatialVariation) throw new DepthSignalError("整段视频的深度输出均为平面，模型未产生可用的空间深度。");
   return [min, max];
 }
 
@@ -258,6 +279,8 @@ async function encodeDepth(input: OnnxDepthInput, frameCount: number): Promise<v
   const pixels = size * size;
   const fitted = fittedSquare(input.width, input.height, size);
   const output = outputDimensions(input.width, input.height, input.settings.maxResolution);
+  const [min, max] = scanDepthRange(input.depthScratchPath, frameCount, size, fitted);
+  const range = max - min;
   const fps = input.settings.targetFps > 0 ? input.settings.targetFps : input.sourceFps;
   const audioArgs = input.settings.preserveAudio
     ? ["-i", input.sourcePath, "-map", "0:v:0", "-map", "1:a?", "-c:a", "aac", "-shortest"]
@@ -278,8 +301,6 @@ async function encodeDepth(input: OnnxDepthInput, frameCount: number): Promise<v
   const depthBytes = pixels * 4;
   const source = Buffer.allocUnsafe(depthBytes);
   const rgb = Buffer.allocUnsafe(pixels * 3);
-  const [min, max] = scanDepthRange(input.depthScratchPath, frameCount, pixels);
-  const range = Math.max(max - min, 1e-8);
   try {
     for (let frameIndex = 0; frameIndex < frameCount; frameIndex += 1) {
       const read = fs.readSync(handle, source, 0, depthBytes, frameIndex * depthBytes);

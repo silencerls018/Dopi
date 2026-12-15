@@ -1,6 +1,7 @@
 import { uiText } from '../i18n/uiText'
 import fs from "node:fs";
 import path from "node:path";
+import { createHash } from "node:crypto";
 import { execFileSync, spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { app, dialog, ipcMain } from "electron";
 import { writeAsset } from "../runtime";
@@ -9,6 +10,14 @@ import { simpaiStopCandidates, type SimpaiProcessInfo } from "./processOwnership
 import { simpaiLaunchArguments } from "./launchProcess";
 
 const CONFIG_FILE = "simpai-connection.json";
+const DEFAULT_BASE_URL = "http://127.0.0.1:8191";
+const KNOWN_PROBE_TIMEOUT = 3500;
+const MAX_SAVED_RUNS = 128;
+const RUN = "/canvas-workbench/run-node";
+const POLL = "/canvas-workbench/poll-run";
+const CONTROL = "/canvas-workbench/control-run";
+const UNREACHABLE = "[CTHINK_UNREACHABLE]";
+type ConnectionConfig = { baseUrl?: string; installDir?: string; runHosts?: Record<string, string> };
 let activeBaseUrl = "";
 let launchedProcess: ChildProcessWithoutNullStreams | null = null;
 let launchLogTail = "";
@@ -19,8 +28,8 @@ function servicePresence(): Promise<{ ok: boolean; baseUrl?: string }> {
   if (presenceRequest) return presenceRequest;
   presenceRequest = (async () => {
     const wasConnected = Boolean(activeBaseUrl);
-    const candidates = [...new Set([activeBaseUrl, savedBaseUrl(), "http://127.0.0.1:8191"].filter(Boolean))];
-    const checked = await Promise.all(candidates.map(async (baseUrl) => (await probe(baseUrl)) ? baseUrl : ""));
+    const candidates = [...new Set([activeBaseUrl, savedBaseUrl(), DEFAULT_BASE_URL].filter(Boolean))];
+    const checked = await Promise.all(candidates.map(async (baseUrl) => (await probe(baseUrl, KNOWN_PROBE_TIMEOUT)) ? baseUrl : ""));
     const found = checked.find(Boolean);
     if (found) { activeBaseUrl = found; return { ok: true, baseUrl: found }; }
     if (wasConnected) { activeBaseUrl = ""; return { ok: false }; }
@@ -46,9 +55,10 @@ type LaunchStatus = {
 
 let launchStatus: LaunchStatus = { state: "stopped", percent: 0, get message() { return uiText('cThinkAiIsNotRunning') } };
 
-function connectionConfig(): { baseUrl?: string; installDir?: string } {
+function connectionConfig(): ConnectionConfig {
   try {
-    return JSON.parse(fs.readFileSync(path.join(app.getPath("userData"), CONFIG_FILE), "utf8"));
+    const value = JSON.parse(fs.readFileSync(path.join(app.getPath("userData"), CONFIG_FILE), "utf8"));
+    return value && typeof value === "object" && !Array.isArray(value) ? value : {};
   } catch {
     return {};
   }
@@ -66,15 +76,25 @@ function parseApiBody(value: unknown): Record<string, unknown> {
   return next && typeof next === "object" ? (next as Record<string, unknown>) : {};
 }
 
-function savedBaseUrl(): string {
-  const raw = connectionConfig();
-  return typeof raw.baseUrl === "string" ? raw.baseUrl : "";
+function localOrigin(value: unknown): string {
+  if (typeof value !== "string") return "";
+  try {
+    const url = new URL(value);
+    if (url.protocol !== "http:" || !["127.0.0.1", "localhost", "[::1]"].includes(url.hostname)) return "";
+    if (url.username || url.password || url.search || url.hash || url.pathname !== "/") return "";
+    return url.origin;
+  } catch {
+    return "";
+  }
 }
 
-function rememberConnection(patch: { baseUrl?: string; installDir?: string }, required = false): void {
+function savedBaseUrl(): string {
+  return localOrigin(connectionConfig().baseUrl);
+}
+
+function rememberConnection(patch: ConnectionConfig, required = false): void {
   const current = connectionConfig();
   const next = { ...current, ...patch };
-  if (typeof next.baseUrl === "string") activeBaseUrl = next.baseUrl;
   try {
     fs.writeFileSync(path.join(app.getPath("userData"), CONFIG_FILE), JSON.stringify(next));
   } catch (error) {
@@ -169,18 +189,19 @@ function updateLaunchFromOutput(chunk: Buffer): void {
   launchStatus = { state: "starting", percent, message };
 }
 
-async function waitForLaunchedService(): Promise<void> {
+async function waitForLaunchedService(child: ChildProcessWithoutNullStreams): Promise<void> {
   const startedAt = Date.now();
-  while (launchStatus.state === "starting" && Date.now() - startedAt < 240_000) {
+  while (launchedProcess === child && launchStatus.state === "starting" && Date.now() - startedAt < 240_000) {
     try {
       const baseUrl = await discover(true);
+      if (launchedProcess !== child || launchStatus.state !== "starting") return;
       launchStatus = { state: "running", percent: 100, message: uiText('cThinkAiStarted'), baseUrl };
       return;
     } catch {
       await new Promise((resolve) => setTimeout(resolve, 1200));
     }
   }
-  if (launchStatus.state === "starting") {
+  if (launchedProcess === child && launchStatus.state === "starting") {
     launchStatus = {
       state: "error",
       percent: launchStatus.percent,
@@ -194,6 +215,7 @@ async function waitForLaunchedService(): Promise<void> {
 }
 
 async function launchSimpai(): Promise<LaunchStatus> {
+  if (launchStatus.state === "stopping") return launchStatus;
   try {
     const baseUrl = await discover(true);
     launchStatus = { state: "running", percent: 100, message: uiText('cThinkAiStarted'), baseUrl };
@@ -201,13 +223,20 @@ async function launchSimpai(): Promise<LaunchStatus> {
   } catch {
     /* start below */
   }
-  if (launchStatus.state === "starting" && launchedProcess && !launchedProcess.killed) return launchStatus;
+  // A slow catalog does not mean the owned Python process has exited.
+  if (launchedProcess && launchedProcess.exitCode === null && !launchedProcess.killed) {
+    if (launchStatus.state !== "starting") {
+      launchStatus = { state: "starting", percent: 6, message: uiText('requestingCThinkAiStartup') };
+      void waitForLaunchedService(launchedProcess);
+    }
+    return launchStatus;
+  }
   try {
     const installDir = simpaiInstallDir();
     const executable = path.join(installDir, "python_embeded", process.platform === "win32" ? "python.exe" : "python");
     launchStatus = { state: "starting", percent: 6, message: uiText('creatingTheCThinkAiProcess') };
     launchLogTail = "";
-    launchedProcess = spawn(executable, simpaiLaunchArguments([
+    const child = spawn(executable, simpaiLaunchArguments([
       path.join("SimpAI_Studio", "entry_without_update.py"),
       "--listen",
       "0.0.0.0",
@@ -220,13 +249,16 @@ async function launchSimpai(): Promise<LaunchStatus> {
       windowsHide: true,
       env: { ...process.env, PYTHONUTF8: "1", PYTHONIOENCODING: "utf-8", PYTHONUNBUFFERED: "1" },
     });
-    launchedProcess.stdout.on("data", updateLaunchFromOutput);
-    launchedProcess.stderr.on("data", updateLaunchFromOutput);
-    launchedProcess.once("error", (error) => {
+    launchedProcess = child;
+    child.stdout.on("data", updateLaunchFromOutput);
+    child.stderr.on("data", updateLaunchFromOutput);
+    child.once("error", (error) => {
+      if (launchedProcess !== child) return;
       launchStatus = { state: "error", percent: launchStatus.percent, message: uiText('cThinkAiFailedToStart'), error: error.message };
       launchedProcess = null;
     });
-    launchedProcess.once("exit", (code, signal) => {
+    child.once("exit", (code, signal) => {
+      if (launchedProcess !== child) return;
       if (launchStatus.state === "starting") {
         launchStatus = {
           state: "error",
@@ -237,10 +269,12 @@ async function launchSimpai(): Promise<LaunchStatus> {
             launchLogTail ? `最后的启动日志：${launchLogTail}` : "没有收到启动日志。",
           ].join(" "),
         };
+      } else if (launchStatus.state === "running") {
+        launchStatus = { state: "stopped", percent: 0, message: uiText('cThinkAiIsNotRunning') };
       }
       launchedProcess = null;
     });
-    void waitForLaunchedService();
+    void waitForLaunchedService(child);
   } catch (error) {
     const missingInstallDir = !findSimpaiInstallDir();
     launchStatus = {
@@ -293,7 +327,7 @@ function terminateSimpaiProcessesSync(discover = false): number {
 
 async function stopSimpai(): Promise<LaunchStatus> {
   launchStatus = { state: "stopping", percent: 100, message: uiText('stoppingCThinkAi') };
-  const knownUrl = activeBaseUrl || savedBaseUrl() || "http://127.0.0.1:8191";
+  const knownUrl = activeBaseUrl || savedBaseUrl() || DEFAULT_BASE_URL;
   const stopped = terminateSimpaiProcessesSync(true);
   for (let attempt = 0; attempt < 20; attempt += 1) {
     if (!(await probe(knownUrl))) {
@@ -318,21 +352,56 @@ export function stopSimpaiOnExit(): void {
   if (stopped > 0) console.log(`[oxlyc:simpai] stopped ${stopped} C-Think AI process(es) on quit`);
 }
 
+// Polling is safe to repeat. For a lost submission acknowledgement, the
+// renderer can only query the original run ID, never submit the job again.
+class ServiceUnavailable extends Error {
+  constructor(recoverable: boolean, status?: number) {
+    const reason = status ? `C-Think AI HTTP ${status}` : uiText('couldNotDetectCThinkAi');
+    super(recoverable ? `${UNREACHABLE} ${reason}` : reason);
+  }
+}
+
+function failedBeforeSend(error: unknown): boolean {
+  const cause = error instanceof Error ? error.cause ?? error : error;
+  const code = (cause as { code?: string } | undefined)?.code;
+  return !!code && ["ECONNREFUSED", "ENOTFOUND", "EAI_AGAIN", "ENETUNREACH", "EHOSTUNREACH", "UND_ERR_CONNECT_TIMEOUT"].includes(code);
+}
+
 async function post(
   baseUrl: string,
   endpoint: string,
   payload: unknown,
   timeoutMs = 5000,
 ): Promise<Record<string, unknown>> {
-  const response = await fetch(`${baseUrl}${endpoint}`, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify(payload ?? {}),
-    signal: AbortSignal.timeout(timeoutMs),
-  });
-  const body = parseApiBody(await response.json());
+  const data = JSON.stringify(payload ?? {});
+  let response: Response;
+  try {
+    response = await fetch(`${baseUrl}${endpoint}`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: data,
+      redirect: "error",
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+  } catch (error) {
+    throw new ServiceUnavailable(endpoint === POLL || (endpoint === RUN && !failedBeforeSend(error)));
+  }
+  const temporary = response.status >= 500 || response.status === 408 || response.status === 429;
+  let body: Record<string, unknown>;
+  try {
+    body = parseApiBody(await response.json());
+  } catch {
+    if (!response.ok && !temporary) throw new Error(`C-Think AI HTTP ${response.status}`);
+    const uncertainRun = endpoint === RUN && (response.ok || response.status >= 500);
+    throw new ServiceUnavailable(endpoint === POLL || uncertainRun, response.ok ? undefined : response.status);
+  }
+  if (endpoint === POLL && temporary) throw new ServiceUnavailable(true, response.status);
   if (!response.ok || body.ok === false)
-    throw new Error(String(body.details || body.error || `C-Think AI HTTP ${response.status}`));
+    throw new Error(String(body.details || body.error || body.detail || body.message || `C-Think AI HTTP ${response.status}`));
+  if (endpoint === POLL && !body.state) {
+    if (body.details || body.error) throw new Error(String(body.details || body.error));
+    throw new ServiceUnavailable(true);
+  }
   return body;
 }
 
@@ -343,9 +412,9 @@ async function getJson(baseUrl: string, endpoint: string, timeoutMs = 5000): Pro
   return body;
 }
 
-async function probe(baseUrl: string): Promise<boolean> {
+async function probe(baseUrl: string, timeoutMs = 700): Promise<boolean> {
   try {
-    const body = await post(baseUrl, "/canvas-workbench/preset-catalog", {}, 700);
+    const body = await post(baseUrl, "/canvas-workbench/preset-catalog", {}, timeoutMs);
     return (
       body.ok === true &&
       Array.isArray(body.presets) &&
@@ -360,15 +429,15 @@ async function probe(baseUrl: string): Promise<boolean> {
 }
 
 async function discover(force = false): Promise<string> {
-  if (!force && activeBaseUrl && (await probe(activeBaseUrl))) return activeBaseUrl;
-  const preferred = [savedBaseUrl(), "http://127.0.0.1:8191"].filter(Boolean);
-  for (const candidate of [...new Set(preferred)]) {
-    if (await probe(candidate)) {
-      rememberBaseUrl(candidate);
+  const preferred = new Set([force ? "" : activeBaseUrl, savedBaseUrl(), DEFAULT_BASE_URL].filter(Boolean));
+  for (const candidate of preferred) {
+    if (await probe(candidate, KNOWN_PROBE_TIMEOUT)) {
+      if (candidate !== activeBaseUrl || force) rememberBaseUrl(candidate);
       return candidate;
     }
   }
-  const ports = Array.from({ length: 100 }, (_, index) => 8186 + index);
+  const ports = Array.from({ length: 100 }, (_, index) => 8186 + index)
+    .filter(port => !preferred.has(`http://127.0.0.1:${port}`));
   for (let offset = 0; offset < ports.length; offset += 10) {
     const found = await Promise.all(
       ports.slice(offset, offset + 10).map(async (port) => {
@@ -390,10 +459,61 @@ async function call(endpoint: string, payload: unknown, timeoutMs?: number): Pro
   try {
     return await post(baseUrl, endpoint, payload, timeoutMs);
   } catch (firstError) {
-    const nextUrl = await discover(true);
-    if (nextUrl === baseUrl) throw firstError;
+    if (!(firstError instanceof ServiceUnavailable) || endpoint === "/canvas-workbench/preset-model-downloads") throw firstError;
+    const nextUrl = await discover(true).catch(() => "");
+    if (!nextUrl || nextUrl === baseUrl) throw firstError;
     return post(nextUrl, endpoint, payload, timeoutMs);
   }
+}
+
+function runKey(payload: unknown): string {
+  const id = (payload as { run_id?: unknown } | null)?.run_id;
+  if (typeof id !== "string" || !id.trim()) throw new Error("C-Think AI: missing run_id");
+  return createHash("sha256").update(id).digest("hex");
+}
+
+// The catalog may be busy during generation. A submitted job belongs to its
+// original local service, regardless of subsequent discovery/presence results.
+// Persist only bounded local routing metadata, never a project URL or payload.
+function registerRunHandlers(): void {
+  const hosts = new Map<string, string>();
+  for (const [key, value] of Object.entries(connectionConfig().runHosts ?? {}).slice(-MAX_SAVED_RUNS)) {
+    const origin = localOrigin(value);
+    if (/^[a-f0-9]{64}$/.test(key) && origin) hosts.set(key, origin);
+  }
+  function bind(key: string, baseUrl: string) {
+    hosts.set(key, baseUrl);
+    if (hosts.size > MAX_SAVED_RUNS) hosts.delete(hosts.keys().next().value!);
+    rememberConnection({ runHosts: Object.fromEntries(hosts) });
+  }
+
+  ipcMain.handle("oxlyc:simpai:run", async (_event, payload) => {
+    const key = runKey(payload);
+    if (hosts.has(key)) throw new Error("C-Think AI: duplicate run_id");
+    const baseUrl = await discover();
+    // Discovery yields to concurrent requests for the same ID.
+    if (hosts.has(key)) throw new Error("C-Think AI: duplicate run_id");
+    // The request can reach the service even when its response is lost.
+    bind(key, baseUrl);
+    return post(baseUrl, RUN, payload, 30_000);
+  });
+  ipcMain.handle("oxlyc:simpai:poll", async (_event, payload) => {
+    const key = runKey(payload);
+    const original = hosts.get(key);
+    // Older Dopi versions saved only the last service. Only a successful
+    // read of that job may establish ownership for subsequent control calls.
+    const baseUrl = original ?? savedBaseUrl();
+    if (!baseUrl) throw new ServiceUnavailable(true);
+    const record = await post(baseUrl, POLL, payload, 15_000);
+    if (record.run_id != null && record.run_id !== payload.run_id) throw new Error("C-Think AI returned a different run ID");
+    if (!original && !hosts.has(key)) bind(key, baseUrl);
+    return record;
+  });
+  ipcMain.handle("oxlyc:simpai:control", async (_event, payload) => {
+    const baseUrl = hosts.get(runKey(payload));
+    if (!baseUrl) throw new Error("C-Think AI: unknown run_id");
+    return post(baseUrl, CONTROL, payload, 15_000);
+  });
 }
 
 function outputContentType(filePath: string): string {
@@ -484,9 +604,7 @@ export function registerSimpaiIpc(): void {
     call("/canvas-workbench/preset-model-status", payload, 30_000),
   );
   ipcMain.handle("oxlyc:simpai:dry-run", (_event, payload) => call("/canvas-workbench/dry-run", payload, 30_000));
-  ipcMain.handle("oxlyc:simpai:run", (_event, payload) => call("/canvas-workbench/run-node", payload, 30_000));
-  ipcMain.handle("oxlyc:simpai:poll", (_event, payload) => call("/canvas-workbench/poll-run", payload, 15_000));
-  ipcMain.handle("oxlyc:simpai:control", (_event, payload) => call("/canvas-workbench/control-run", payload, 15_000));
+  registerRunHandlers();
   ipcMain.handle("oxlyc:simpai:import-output", async (_event, payload) => {
     const projectId = String(payload?.projectId || "").trim();
     const filePath = path.resolve(String(payload?.path || ""));

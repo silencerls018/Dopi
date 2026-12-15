@@ -2,13 +2,16 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { CANVAS_ASSISTANT_ID, canvasNativeAssistantRoleId } from '../../../electron/shared/canvasAssistant'
 import { useGenerationCanvasStore } from '../generationCanvas/store/generationCanvasStore'
 import { startCanvasAssistantTurn } from '../generationCanvas/agent/canvasAssistantTurn'
-import { getActiveThread, hydrateArea, serializeArea, syncActiveMessages } from './conversationThreads'
+import { createCanvasQueueActions } from '../generationCanvas/components/useCanvasAssistantQueue'
+import { alignDoubaoAccountThread, getActiveThread, hydrateArea, serializeArea, syncActiveMessages } from './conversationThreads'
 import { normalizeToV3 } from '../../../electron/conversations/conversationsStore'
-import { getActiveConversationId, getCanvasAssistantRole, initConversationPersistence, listConversations,
-  listLegacyCanvasConversations, loadProjectConversations, prepareConversationsForTaskReset,
-  switchCanvasAssistantRole, updateRoleConversationMessages } from './conversationPersistence'
+import type { PersistedConversationsV3 } from '../../desktop/bridgeSharedTypes'
+import { beginCreationProjectSwitch } from '../creation/creationBackgroundTurn'
+import { alignDoubaoCanvasAccount, bindDoubaoCanvasThread, flushConversationsNow, getActiveConversationId,
+  getCanvasAssistantRole, initConversationPersistence, listConversations, listLegacyCanvasConversations, loadProjectConversations, persistActiveProjectConversations,
+  startNewConversation, switchCanvasAssistantRole, switchConversation, updateRoleConversationMessages } from './conversationPersistence'
 
-const api = vi.hoisted(() => ({ read: vi.fn(async () => ({ ok: true, conversations: null })),
+const api = vi.hoisted(() => ({ read: vi.fn(async (): Promise<{ ok: boolean; conversations: PersistedConversationsV3 | null }> => ({ ok: true, conversations: null })),
   write: vi.fn(async () => ({ ok: true })), seed: vi.fn() }))
 vi.mock('../../desktop/bridge', () => ({ getDesktopBridge: () => ({ conversations: api }) }))
 vi.mock('../../api/desktopClient', () => ({ seedWorkbenchAgentSession: api.seed }))
@@ -16,6 +19,160 @@ let dispose: (() => void) | undefined
 afterEach(() => { dispose?.(); vi.clearAllMocks() })
 
 describe('native canvas conversation isolation', () => {
+  it('resumes legacy Doubao threads only after their native account ownership is verified', async () => {
+    const projectId = 'doubao-proven-legacy', roleId = canvasNativeAssistantRoleId('main-canvas', 'doubao')
+    const accountA = 'a'.repeat(64), accountB = 'b'.repeat(64)
+    const legacy = ['known-a', 'known-b', 'unknown'].map((id, index) => ({ id, title: '', createdAt: index, updatedAt: index,
+      messages: [{ id: 'msg-' + id, role: 'user', content: '旧会话 ' + id }],
+    }))
+    api.read.mockResolvedValueOnce({ ok: true, conversations: { v: 3, roles: { [roleId]: {
+      creation: { activeId: null, threads: [] }, generation: { activeId: 'unknown', threads: legacy },
+    } } } })
+    dispose = initConversationPersistence(() => projectId)
+    await loadProjectConversations(projectId)
+    switchCanvasAssistantRole(roleId)
+    expect(bindDoubaoCanvasThread(projectId, roleId, 'known-a', accountA)).toBe(true)
+    expect(bindDoubaoCanvasThread(projectId, roleId, 'known-b', accountB)).toBe(true)
+    expect(alignDoubaoCanvasAccount(projectId, roleId, accountA, accountB)).toBe('known-a')
+    expect(alignDoubaoCanvasAccount(projectId, roleId, accountB, accountA)).toBe('known-b')
+    expect(alignDoubaoCanvasAccount(projectId, roleId, accountA, accountB)).toBe('known-a')
+    expect(listConversations('generation')).toHaveLength(3)
+    expect(listConversations('generation').find(thread => thread.id === 'unknown')?.doubaoAccountKey).toBeUndefined()
+    expect(useGenerationCanvasStore.getState().generationAiMessages[0]?.content).toBe('旧会话 known-a')
+  })
+
+  it('restores each Doubao account thread and preserves other accounts, old blank chats, and queues across disk reload', async () => {
+    const projectId = 'doubao-account-history', canvasId = 'scene-one'
+    const roleId = canvasNativeAssistantRoleId(canvasId, 'doubao')
+    const accountA = 'a'.repeat(64), accountB = 'b'.repeat(64)
+    const legacy = Array.from({ length: 30 }, (_, index) => ({
+      id: `legacy-${index}`, title: '', createdAt: index, updatedAt: index,
+      messages: index === 29 ? [] : [{ id: 'old-message', role: 'user', content: '旧会话' }],
+    }))
+    api.read.mockResolvedValueOnce({ ok: true, conversations: { v: 3, roles: { [roleId]: {
+      creation: { activeId: null, threads: [] }, generation: { activeId: 'legacy-29', threads: legacy },
+    } } } })
+    dispose = initConversationPersistence(() => projectId)
+    await loadProjectConversations(projectId)
+    switchCanvasAssistantRole(roleId)
+    const threadA = alignDoubaoCanvasAccount(projectId, roleId, accountA)!
+    expect(threadA).not.toBe('legacy-29')
+    updateRoleConversationMessages('generation', roleId, threadA, () => [{ id: 'a-msg', role: 'user', content: 'A 的消息' }], projectId)
+    const queueA = createCanvasQueueActions(projectId, canvasId, roleId, threadA)
+    queueA.enqueue('A 的补充', {})
+    const threadB = alignDoubaoCanvasAccount(projectId, roleId, accountB, accountA)!
+    expect(threadB).not.toBe(threadA)
+    expect(alignDoubaoCanvasAccount(projectId, roleId, accountB)).toBe(threadB)
+    expect(useGenerationCanvasStore.getState().generationAiMessages).toEqual([])
+    expect(bindDoubaoCanvasThread(projectId, roleId, threadB, accountA)).toBe(false)
+    expect(bindDoubaoCanvasThread(projectId, roleId, threadB, accountB)).toBe(true)
+    startNewConversation('generation', accountB)
+    expect(getActiveConversationId('generation')).toBe(threadB)
+    switchConversation('generation', threadA)
+    expect(getActiveConversationId('generation')).toBe(threadB)
+    expect(alignDoubaoCanvasAccount(projectId, roleId, accountA, accountB)).toBe(threadA)
+    const stored = normalizeToV3({ v: 3, roles: { [roleId]: {
+      generation: serializeArea(projectId, 'generation', Date.now(), roleId),
+    } } }, Date.now()).roles[roleId].generation
+    expect(stored.threads).toHaveLength(32)
+    expect(stored.threads.filter(thread => !thread.doubaoAccountKey).map(thread => thread.id)).toEqual(legacy.map(thread => thread.id).reverse())
+    expect(stored.threads.find(thread => thread.id === threadA)?.canvasQueue?.[0].text).toBe('A 的补充')
+    expect(stored.threads.find(thread => thread.id === threadB)).toMatchObject({ doubaoAccountKey: accountB, messages: [] })
+    hydrateArea('doubao-account-reload', 'generation', JSON.parse(JSON.stringify(stored)), Date.now(), roleId)
+    expect(alignDoubaoAccountThread('doubao-account-reload', roleId, accountB, Date.now())?.id).toBe(threadB)
+    expect(alignDoubaoAccountThread('doubao-account-reload', roleId, accountA, Date.now())?.id).toBe(threadA)
+    expect(alignDoubaoAccountThread('doubao-account-reload', canvasNativeAssistantRoleId('scene-two', 'doubao'), accountA, Date.now())?.id).not.toBe(threadA)
+  })
+
+  it('keeps deferred queue actions bound to their canvas and thread after navigation', async () => {
+    const projectId = 'deferred-queue-actions', roleId = CANVAS_ASSISTANT_ID
+    dispose = initConversationPersistence(() => projectId)
+    await loadProjectConversations(projectId)
+    switchCanvasAssistantRole(roleId)
+    const owner = getActiveThread(projectId, 'generation', 1, roleId)
+    const a = createCanvasQueueActions(projectId, 'a', roleId, owner.id)
+    const b = createCanvasQueueActions(projectId, 'b', roleId, owner.id)
+    a.enqueue('场次 A 的补充', {})
+    b.enqueue('场次 B 的补充', {})
+    const [first, second] = owner.canvasQueue!
+    b.startEdit(second.id)
+    a.holdUnfinishedEdits()
+    expect(owner.canvasQueue?.map(row => row.state)).toEqual(['queued', 'editing'])
+    b.holdUnfinishedEdits()
+    expect(owner.canvasQueue?.[1]).toMatchObject({ state: 'held', error: expect.stringContaining('修改') })
+    startNewConversation('generation')
+    const visible = getActiveThread(projectId, 'generation', 2, roleId)
+    expect(visible.id).not.toBe(owner.id)
+    expect(a.claim(first.id)).toEqual(first)
+    expect(b.claim(second.id)).toBeUndefined()
+    b.remove(first.id)
+    expect(owner.canvasQueue).toHaveLength(2)
+    a.remove(first.id)
+    expect(b.claim(second.id)?.id).toBe(second.id)
+    b.remove(second.id)
+    expect(owner.canvasQueue).toEqual([])
+    expect(visible.canvasQueue).toBeUndefined()
+  })
+  it('retains the last background receipt through the outgoing flush and an immediate return before disk catches up', async () => {
+    const origin = 'switching-canvas-receipts'
+    let visible = origin
+    dispose = initConversationPersistence(() => visible)
+    await loadProjectConversations(origin)
+    const role = canvasNativeAssistantRoleId('shared-canvas', 'workbuddy')
+    switchCanvasAssistantRole(role)
+    const threadId = getActiveConversationId('generation')!
+    const receipt = { id: 'reply', role: 'assistant' as const, content: '第一步', status: 'pending' as const }
+    updateRoleConversationMessages('generation', role, threadId, () => [receipt], origin)
+    const endSwitch = beginCreationProjectSwitch()
+    try {
+      updateRoleConversationMessages('generation', role, threadId, () => [{ ...receipt, content: '第二步' }], origin)
+      expect(useGenerationCanvasStore.getState().generationAiMessages[0]?.content).toBe('第一步')
+      flushConversationsNow(origin)
+      expect(getActiveThread(origin, 'generation', 0, role).messages[0].content).toBe('第二步')
+      visible = 'other-canvas-receipts'
+    } finally { endSwitch() }
+    await loadProjectConversations(visible)
+    updateRoleConversationMessages('generation', role, threadId, () => [{ ...receipt, content: '任务完成', status: 'done' }], origin)
+    expect(useGenerationCanvasStore.getState().generationAiMessages).toEqual([])
+    visible = origin
+    await loadProjectConversations(origin)
+    expect(getActiveConversationId('generation')).toBe(threadId)
+    expect(useGenerationCanvasStore.getState().generationAiMessages[0]).toMatchObject({ content: '任务完成', status: 'done' })
+  })
+  it('retains every live chat during a stale read and never reseeds a running Hermes thread', async () => {
+    const projectId = 'parallel-canvas-chats'
+    const canvasId = 'scene'
+    dispose = initConversationPersistence(() => projectId)
+    await loadProjectConversations(projectId)
+    const finishes: (() => void)[] = []
+    const run = (roleId: string, content: string) => {
+      switchCanvasAssistantRole(roleId)
+      const threadId = getActiveConversationId('generation')!
+      const finish = startCanvasAssistantTurn({ projectId, canvasId, roleId, threadId,
+        scope: JSON.stringify([projectId, canvasId, roleId, threadId]), cancel: vi.fn(), prepareFollowup: () => () => {} }, '')
+      if (!finish) throw new Error('并行对话启动失败')
+      finishes.push(finish)
+      updateRoleConversationMessages('generation', roleId, threadId, () => [{ id: threadId, role: 'assistant', content, status: 'pending' }], projectId)
+      return threadId
+    }
+    try {
+      const first = run(CANVAS_ASSISTANT_ID, '第一个回复')
+      startNewConversation('generation')
+      const second = run(CANVAS_ASSISTANT_ID, '第二个回复')
+      const native = canvasNativeAssistantRoleId(canvasId, 'codex')
+      run(native, '本机回复')
+      await loadProjectConversations(projectId)
+      expect(useGenerationCanvasStore.getState().generationAiMessages[0].content).toBe('本机回复')
+      api.seed.mockClear()
+      switchCanvasAssistantRole(CANVAS_ASSISTANT_ID)
+      expect(getActiveConversationId('generation')).toBe(second)
+      expect(useGenerationCanvasStore.getState().generationAiMessages[0].content).toBe('第二个回复')
+      switchConversation('generation', first)
+      expect(useGenerationCanvasStore.getState().generationAiMessages[0].content).toBe('第一个回复')
+      expect(api.seed).not.toHaveBeenCalled()
+    } finally { finishes.forEach(finish => finish()) }
+  })
+
   it('keeps a live reply attached to its original scene through a role change and a stale project read', async () => {
     const projectId = 'running-workbuddy'
     dispose = initConversationPersistence(() => projectId)
@@ -42,6 +199,14 @@ describe('native canvas conversation isolation', () => {
     } finally {
       finish()
     }
+  })
+  it('preserves a failed Hermes response with no tool receipt after saving and reopening the project', () => {
+    const role = CANVAS_ASSISTANT_ID
+    const message = { id: 'reply', role: 'assistant' as const, content: '这一步没有返回处理结果。', status: 'error' as const }
+    syncActiveMessages('no-tool-response', 'generation', [message], 2, role)
+    const saved = serializeArea('no-tool-response', 'generation', 3, role)
+    const stored = normalizeToV3({ v: 3, roles: { [role]: { generation: saved } } }, 4)
+    expect(hydrateArea('restored-error', 'generation', stored.roles[role].generation, 5, role)).toEqual([message])
   })
   it('keeps tool-only receipts across save/reload and marks interrupted work honestly', () => {
     const role = canvasNativeAssistantRoleId('receipt-history')
@@ -131,7 +296,7 @@ describe('native canvas conversation isolation', () => {
     expect(api.seed).not.toHaveBeenCalled()
     switchCanvasAssistantRole(CANVAS_ASSISTANT_ID)
     expect(useGenerationCanvasStore.getState().generationAiMessages).toEqual(hermes)
-    await prepareConversationsForTaskReset('native-isolation')
+    await persistActiveProjectConversations('native-isolation')
     expect(api.write).toHaveBeenCalledWith('native-isolation', expect.objectContaining({ roles: expect.objectContaining({
       [native]: expect.objectContaining({ generation: expect.objectContaining({ threads: expect.arrayContaining([
         expect.objectContaining({ messages: expect.arrayContaining([expect.objectContaining({ content: 'Codex 回复' })]) }),

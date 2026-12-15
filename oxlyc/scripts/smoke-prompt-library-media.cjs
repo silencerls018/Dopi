@@ -17,7 +17,8 @@ let exitCode = 0
 void app.whenReady().then(async () => {
   require('../dist-electron/protocol/localProtocol.js').registerLocalProtocol()
   const { syncSharedPrompts } = require('../dist-electron/promptLibrary/userPromptStore.js')
-  const bundleFile = process.argv[2] || path.resolve(__dirname, '../resources/prompt-library/prompts.json')
+  const { sharedPromptBundlePath } = require('../dist-electron/promptLibrary/sharedPromptBundle.js')
+  const bundleFile = process.argv[2] || sharedPromptBundlePath(path.resolve(__dirname, '..'))
   const bundle = JSON.parse(fs.readFileSync(bundleFile, 'utf8'))
   const result = await syncSharedPrompts(bundleFile)
   assert.equal(result.added, bundle.prompts.length)

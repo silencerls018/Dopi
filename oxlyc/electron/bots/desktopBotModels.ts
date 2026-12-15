@@ -119,7 +119,14 @@ export async function botModelOptions(profile: string, params: Record<string, un
 /** Preparation never changes the model default. The official gateway decides
  * confirmation/deferred application; only an explicit save persists default. */
 export async function handleBotModelRequest(profile: string, payload: Record<string, unknown>, rpc: Rpc, homes: Homes = hermesProfileHome) {
-  if (payload.kind === 'catalog-models') return botModelOptions(profile, payload, rpc, homes);
+  if (payload.kind === 'catalog-models') {
+    // Hermes 1.0.3 asks for usage separately when the picker opens. The
+    // profile-scoped reply contains gauges only, not a model catalog to merge.
+    if (payload.picker_usage === true) {
+      return rpc(profile, 'model.options', { profile, explicit_only: true, picker_usage: true }, 30_000);
+    }
+    return botModelOptions(profile, payload, rpc, homes);
+  }
   const vendorKey = String(payload.vendorKey || '');
   const modelKey = String(payload.modelKey || '');
   assertTextVendorCompatibility(vendorKey, isNativeTextBridgeEnabled());

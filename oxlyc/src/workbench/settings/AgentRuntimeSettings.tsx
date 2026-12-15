@@ -4,11 +4,12 @@ import React from 'react'
 import { useTranslation } from 'react-i18next'
 import { DesignProgress } from '../../design'
 import { getDesktopBridge } from '../../desktop/bridge'
+import { AgentRuntimeUpdateError } from './AgentRuntimeUpdateError'
 import { AgentRuntimeSettingsCard, AgentRuntimeSettingsButton, AgentRuntimeUpdateChannel, type AgentRuntimeDisplay } from './AgentRuntimeSettingsCard'
 
 type RuntimeUpdateChannel = 'stable' | 'latest'
 type RuntimeUpdateTarget = { channel: RuntimeUpdateChannel; available: boolean; currentVersion: string; latestVersion: string; currentSha: string; latestSha: string; source: 'git' | 'github' | 'cnb' | 'pypi'; behindCount?: number; error?: string; desktopVersion?: string; desktopUpdateRequired?: boolean }
-type RuntimeUpdateState = { phase: 'idle' | 'checking' | 'available' | 'up-to-date' | 'updating' | 'completed' | 'error'; percent: number; message?: string }
+type RuntimeUpdateState = { phase: 'idle' | 'checking' | 'available' | 'up-to-date' | 'updating' | 'completed' | 'error'; percent: number; message?: string; details?: string }
 
 const HERMES_UPDATE_CHANNEL_KEY = 'oxlyc:hermes-update-channel'
 
@@ -104,7 +105,7 @@ function LegacyAgentRuntimeSettings(): JSX.Element {
         setRuntimeUpdate({ phase: 'completed', percent: 100 })
         probeRuntime()
       } else {
-        setRuntimeUpdate({ phase: 'error', percent: 0, message: result.error || t('settings.ai.runtime.update.failed') })
+        setRuntimeUpdate({ phase: 'error', percent: 0, message: result.error || t('settings.ai.runtime.update.failed'), details: result.details })
       }
     }).catch((caught: unknown) => {
       setRuntimeUpdate({ phase: 'error', percent: 0, message: caught instanceof Error ? caught.message : t('settings.ai.runtime.update.failed') })
@@ -167,9 +168,9 @@ function LegacyAgentRuntimeSettings(): JSX.Element {
               aria-label={t('settings.ai.runtime.update.progressLabel')}
             />
             <div className="mt-1.5 flex items-start justify-between gap-3">
-              <div className={`min-w-0 whitespace-pre-wrap break-words text-micro ${runtimeUpdate.phase === 'error' ? 'text-workbench-danger' : 'text-oxlyc-ink-40'}`}>
-                {updateStatus}
-              </div>
+              {runtimeUpdate.phase === 'error'
+                ? <AgentRuntimeUpdateError message={updateStatus} details={runtimeUpdate.details} />
+                : <div role="status" className="min-w-0 whitespace-pre-wrap break-words text-micro text-oxlyc-ink-40">{updateStatus}</div>}
               {showUpdatePercent ? (
                 <span className="shrink-0 text-micro tabular-nums font-medium text-oxlyc-ink-60">
                   {Math.round(runtimeUpdate.percent)}%

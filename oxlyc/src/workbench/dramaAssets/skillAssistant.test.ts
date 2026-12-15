@@ -9,6 +9,14 @@ vi.mock('../generationCanvas/agent/nativeCanvasClient', () => ({ sendNativeCanva
 
 afterEach(() => vi.restoreAllMocks())
 
+it('carries the required master skill on a leased native single-asset writing turn', async () => {
+  vi.mocked(sendNativeCanvasMessage).mockResolvedValueOnce({ text: '成品' })
+  await requestSkillWorkDraft({ projectId: 'project', canvasId: 'canvas', threadId: 'drama-draft-item',
+    skillId: 'master', draftToken: 'lease', writingSkillName: '内置写词', preferences: normalizeCanvasAssistantPreferences({mode: 'native'}),
+    prompt: '为铜灯写词', signal: new AbortController().signal, onStatus: () => {} })
+  expect(sendNativeCanvasMessage).toHaveBeenLastCalledWith(expect.objectContaining({ skillIds: ['master'], draftToken: 'lease', message: '为铜灯写词' }))
+})
+
 it.each([
   ['native', 'MiniMax Code'],
   ['hermes', 'Hermes'],

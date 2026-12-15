@@ -18,6 +18,10 @@ try {
   await page.addInitScript(() => {
     const profiles = ['film-director', 'gaffer', 'cinematographer'].map((name, index) => ({ name, title: ['导演', '表演指导', '摄影指导'][index], display_name: ['导演', '表演指导', '摄影指导'][index], sessions: [], ui_meta: { 'hermes-bots': { title: ['导演', '表演指导', '摄影指导'][index], group: '测试剧组' } } }))
     const storage = { 'selected-roster-bot-v1': 'local::cinematographer', 'group-chats': {} }
+    if (location.search.includes('longTitle=1')) {
+      const bot = profiles[2]
+      bot.title = bot.display_name = bot.ui_meta['hermes-bots'].title = '剧集摄影与灯光连续性复核机器人 · 第一摄制组的分场跟拍与美术协调助理'
+    }
     // Match the current gateway room protocol. Real persistence/restart/disband
     // coverage lives in hermes-groups-desktop.e2e.mjs with model calls blocked.
     const room = { room_id: 'test-room', name: '测试剧组', members: profiles.map(({ name, title }) => ({ member_id: name, profile: name, handle: name, display_name: title })) }
@@ -84,7 +88,8 @@ try {
       if (payload.kind === 'rpc') {
         window.__botRpcCalls.push(payload)
         if (payload.method === 'groups.capabilities') result = { driver: true, persistent_process: true, seatable_profiles: profiles.map(bot => bot.name) }
-        if (payload.method === 'groups.list') result = { rooms: [room], next_offset: null }
+        // The roster lists rooms for the active gateway profile. Only the director owns this fixture.
+        if (payload.method === 'groups.list') result = { rooms: payload.profile === 'film-director' ? [room] : [], next_offset: null }
         if (payload.method === 'groups.state') result = { room, driver_status: { max_continues: 2 } }
         if (payload.method === 'groups.log') result = { events: roomEvents, has_more: false }
         if (payload.method === 'groups.continue') {
@@ -152,23 +157,24 @@ try {
     window.postMessage({ channel: 'oxlyc-hermes-capabilities', kind: 'refresh-bot-page', id }, '*')
   }))
   try {
+    const activeBotTitle = page.locator('[data-oxlyc-native-chat] [data-oxlyc-bot-title]')
     await page.getByText('导演', { exact: true }).first().waitFor({ timeout: 25000 })
     await page.locator('[data-oxlyc-native-chat]').waitFor()
-    assert.equal(await page.locator('[data-oxlyc-native-chat]').getByText('摄影指导', { exact: true }).count(), 1, 'restore the project selection and open chat without a click')
+    assert.equal(await activeBotTitle.innerText(), '摄影指导', 'restore the project selection and open chat without a click')
     await page.evaluate(() => { window.__botDelays['gaffer:session.resume'] = 1500 })
     await page.getByText('表演指导', { exact: true }).first().click()
     await page.locator('[data-oxlyc-chat-loading]').getByText(/表演指导/).waitFor({ timeout: 500 })
     assert.equal(await page.locator('[data-oxlyc-native-chat]').count(), 0, 'a cold switch hides the previous bot')
     await page.waitForFunction(() => window.__botRpcCalls.some(call => call.profile === 'gaffer' && call.method === 'session.resume'))
     await page.getByText('摄影指导', { exact: true }).first().click()
-    await page.locator('[data-oxlyc-native-chat]').getByText('摄影指导', { exact: true }).waitFor({ timeout: 500 })
+    await activeBotTitle.filter({ hasText: /^摄影指导$/ }).waitFor({ timeout: 500 })
     await page.waitForTimeout(1800)
-    assert.equal(await page.locator('[data-oxlyc-native-chat]').getByText('表演指导', { exact: true }).count(), 0, 'late resume cannot steal the latest selection')
+    assert.equal(await activeBotTitle.innerText(), '摄影指导', 'late resume cannot steal the latest selection')
     await page.evaluate(() => { window.__botFailures['film-director:session.list'] = 'isolated registry unavailable' })
     await page.getByText('导演', { exact: true }).first().click()
     await page.locator('[data-oxlyc-chat-loading][role="alert"]').getByText(/isolated registry unavailable/).waitFor()
     await page.locator('[data-oxlyc-chat-loading]').getByRole('button', { name: '重试', exact: true }).click()
-    await page.locator('[data-oxlyc-native-chat]').getByText('导演', { exact: true }).waitFor()
+    await activeBotTitle.filter({ hasText: /^导演$/ }).waitFor()
     await page.getByRole('button', { name: '关闭通知', exact: true }).click()
     await page.evaluate(() => { window.__botDelays = {} })
     await page.screenshot({ path: path.join(output, 'official-bots.png') })
@@ -180,11 +186,11 @@ try {
     await page.getByTestId('room-continued').waitFor()
     assert.equal(await page.getByTestId('room-continue').count(), 0, 'Acknowledged continuation retires the old pause control')
     assert.deepEqual(await page.evaluate(() => window.__botRpcCalls.filter(call => call.method === 'groups.continue').map(call => call.params)),
-      [{ profile: 'oxlyc', room_id: 'test-room', discussion_event_id: 'paused-discussion' }], 'Continue targets exactly one paused discussion')
+      [{ profile: 'film-director', room_id: 'test-room', discussion_event_id: 'paused-discussion' }], 'Continue targets exactly one paused discussion on its owning profile')
     await page.locator('textarea').first().fill('@everyone 请分别检查戏剧节奏、表演和摄影。')
     assert.equal((await refreshPage()).ok, true)
     assert.equal(await page.locator('textarea').first().inputValue(), '@everyone 请分别检查戏剧节奏、表演和摄影。', 'Refresh keeps the group draft')
-    await page.evaluate(() => { window.__botDelays['oxlyc:groups.send'] = 1500 })
+    await page.evaluate(() => { window.__botDelays['film-director:groups.send'] = 1500 })
     await page.locator('main').getByRole('button', { name: /^(发送|Send)$/, exact: true }).click()
     await page.waitForFunction(() => window.__botRpcCalls.some(call => call.method === 'groups.send'))
     assert.equal((await refreshPage()).ok, true)
@@ -256,7 +262,7 @@ try {
     await page.screenshot({ path: path.join(output, 'official-roster-mobile.png') })
     await page.setViewportSize({ width: 1280, height: 800 })
     await page.goto(`${server.resolvedUrls.local[0]}?embed=bots&fresh=1`)
-    await page.locator('[data-oxlyc-native-chat]').getByText('导演', { exact: true }).waitFor()
+    await activeBotTitle.filter({ hasText: /^导演$/ }).waitFor()
     assert.deepEqual(errors, [])
     await page.evaluate(() => window.__emitBotFailure('film-director'))
     await directChat.getByText('这一轮未能完成。部分操作可能已执行，重新发送前请先核对实际结果。', { exact: true }).waitFor()
@@ -272,6 +278,15 @@ try {
     assert.equal((await refreshPage()).ok, true, 'Refresh retries a failed initial prepare without reloading')
     await page.locator('[data-oxlyc-native-chat]').waitFor()
     console.log('PASS official Hermes roster, group, text history, streaming, role switching, clarify, approval and screenplay production entry')
+    await page.setViewportSize({ width: 819, height: 460 })
+    await page.goto(`${server.resolvedUrls.local[0]}?embed=bots&longTitle=1`)
+    await activeBotTitle.filter({ hasText: /美术协调助理$/ }).waitFor()
+    assert.match(await activeBotTitle.getAttribute('title'), /美术协调助理$/)
+    const settings = page.locator('[data-oxlyc-native-chat]').getByRole('button', { name: '机器人设置' })
+    assert.ok(await settings.evaluate(button => {
+      const rect = button.getBoundingClientRect()
+      return rect.right <= innerWidth && button.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2))
+    }), 'A long BOT title must leave the settings action visible and clickable')
   } catch (error) {
     if (await page.getByText('Details', { exact: true }).count()) await page.getByText('Details', { exact: true }).click()
     console.error('RPC TRACE', await page.evaluate(() => window.__botRpcCalls.map(call => ({ method: call.method, profile: call.profile, session: call.params.session_id }))))

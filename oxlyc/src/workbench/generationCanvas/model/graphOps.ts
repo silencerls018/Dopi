@@ -1,4 +1,6 @@
 import { restoreMagicReferenceNames, type LostReference } from './magicReferenceBindings'
+import { createEdgeId, nextEdgeOrderForTarget } from '../../../../electron/shared/canvasEdgeOrder'
+export { createEdgeId, nextEdgeOrderForTarget } from '../../../../electron/shared/canvasEdgeOrder'
 import type { GenerationCanvasEdge, GenerationCanvasEdgeMode, GenerationCanvasNode, GenerationCanvasSnapshot, GenerationNodeKind } from './generationCanvasTypes'
 import {
   getGenerationNodeDefaultSize,
@@ -15,15 +17,6 @@ export const EDGE_MODE_LABEL: Record<GenerationCanvasEdgeMode, string> = {
   character_ref: '角色',
   composition_ref: '构图',
 }
-
-export const EDGE_MODE_ORDER: GenerationCanvasEdgeMode[] = [
-  'reference',
-  'first_frame',
-  'last_frame',
-  'style_ref',
-  'character_ref',
-  'composition_ref',
-]
 
 export function createGenerationNode(input: {
   id: string
@@ -68,14 +61,6 @@ export function excludeTransferredNodes(snapshot: GenerationCanvasSnapshot, node
   }
 }
 
-export function patchNode(
-  nodes: GenerationCanvasNode[],
-  nodeId: string,
-  patch: Partial<GenerationCanvasNode>,
-): GenerationCanvasNode[] {
-  return nodes.map((node) => (node.id === nodeId ? { ...node, ...patch } : node))
-}
-
 export function removeNodes(
   nodes: GenerationCanvasNode[],
   edges: GenerationCanvasEdge[],
@@ -101,7 +86,9 @@ export function removeNodes(
     if (!url || !source || keptUrls.get(edge.target)?.has(url)) continue
     const lost = lostByTarget.get(edge.target) ?? new Map<string, LostReference>()
     const kind = source.result?.type
-    lost.set(url, { name: source.title, removedKind: kind === 'image' || kind === 'video' || kind === 'audio' ? kind : undefined })
+    lost.set(url, { name: source.title, removedNodeId: source.id,
+      mirrorOf: typeof source.meta?.classificationMirrorOf === 'string' ? source.meta.classificationMirrorOf : undefined,
+      removedKind: kind === 'image' || kind === 'video' || kind === 'audio' ? kind : undefined })
     lostByTarget.set(edge.target, lost)
   }
   return {
@@ -110,18 +97,15 @@ export function removeNodes(
   }
 }
 
-export function createEdgeId(source: string, target: string, order = 0): string {
-  // mode 不适合进 id：用户改边标签时 mode 会变，边身份应该稳定。
-  // 用 target 内单调 order 作序号，同两点的多语义边也能各自点中/删除。
-  // 端点先 encode，再用 `::` 分隔，避免 a-b→c 与 a→b-c 这类字符串拼接冲突。
-  return `edge-${encodeURIComponent(source)}::${encodeURIComponent(target)}::${order}`
-}
+/** Keep a replacement in its original reference slot, including unordered edges in older projects. */
+export type EdgePlacement = { index: number; order?: number }
 
 export function connectNodes(
   edges: GenerationCanvasEdge[],
   source: string,
   target: string,
   mode: GenerationCanvasEdgeMode = 'reference',
+  placement?: EdgePlacement,
 ): GenerationCanvasEdge[] {
   if (!source || !target || source === target) return edges
   // 去重按 (source,target,**mode**)：同两点连第二种语义的参考(如 Kling 首帧+尾帧、或一图既当
@@ -130,20 +114,12 @@ export function connectNodes(
   if (edges.some((edge) => edge.source === source && edge.target === target && edge.mode === mode)) return edges
   // order = 该 target 现有入边数：保住「放入顺序」= 数组参考 character1..N 的真相源（audit 2026-06-16 §1d）。
   // 全模式单调（不按 mode 分桶）→ 数组槽落槽用单调序、首尾帧用 mode 位置偏好，互不打架。
-  const order = nextEdgeOrderForTarget(edges, target)
-  return [...edges, { id: createEdgeId(source, target, order), source, target, mode, order }]
-}
-
-/** 落入某 target 的下一个 order 序号。删过中间边后也只向前走，不复用存量序号。 */
-export function nextEdgeOrderForTarget(edges: GenerationCanvasEdge[], target: string): number {
-  const targetEdges = edges.filter((edge) => edge.target === target)
-  if (!targetEdges.length) return 0
-  const maxExplicitOrder = targetEdges.reduce(
-    (max, edge) => typeof edge.order === 'number' && Number.isFinite(edge.order) ? Math.max(max, edge.order) : max,
-    -1,
-  )
-  // 无 order 的旧边也占一个序号；两者取大确保升级后不撞身份。
-  return Math.max(targetEdges.length, maxExplicitOrder + 1)
+  const order = placement ? placement.order : nextEdgeOrderForTarget(edges, target)
+  let idOrder = order ?? nextEdgeOrderForTarget(edges, target)
+  let id = createEdgeId(source, target, idOrder)
+  while (edges.some(edge => edge.id === id)) id = createEdgeId(source, target, ++idOrder)
+  const edge = { id, source, target, mode, order }
+  return placement ? [...edges.slice(0, placement.index), edge, ...edges.slice(placement.index)] : [...edges, edge]
 }
 
 /**

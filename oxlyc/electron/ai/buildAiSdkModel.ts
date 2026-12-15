@@ -45,7 +45,7 @@ function buildProfiledFetch(modelId: string): typeof fetch {
   const profile = getModelProfile(modelId);
   const debug = process.env.LAB_DEBUG_REQUESTS === "1";
 
-  return (async (url: any, init?: any) => {
+  return async (url, init) => {
     if (init?.body && typeof init.body === "string") {
       let body: Record<string, unknown> | undefined;
       try { body = JSON.parse(init.body) as Record<string, unknown>; } catch { /* non-JSON passthrough */ }
@@ -65,7 +65,7 @@ function buildProfiledFetch(modelId: string): typeof fetch {
     // 见 docs/workflow/2026-06-06-real-generation-e2e-loop.md「主进程埋点」）。成功不打，避免噪音。
     const urlStr = typeof url === "string" ? url : ((url as { url?: string })?.url || String(url));
     try {
-      const res = await fetch(url as any, init);
+      const res = await fetch(url, init);
       if (!res.ok) {
         let snippet = "";
         try { snippet = (await res.clone().text()).replace(/\s+/g, " ").slice(0, 300); } catch { /* body unreadable */ }
@@ -76,7 +76,7 @@ function buildProfiledFetch(modelId: string): typeof fetch {
       console.error(`[vendor-http] fetch threw ← ${urlStr} (model=${modelId}) :: ${fetchError instanceof Error ? fetchError.message : String(fetchError)}`);
       throw fetchError;
     }
-  }) as typeof fetch;
+  };
 }
 
 /**

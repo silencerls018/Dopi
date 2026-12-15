@@ -1,6 +1,6 @@
-import { getGenerationNodeFootprintSize } from '../model/generationNodeKinds'
+import { NODE_RENDER_SAFETY, packCanvasGrid } from '../../../../electron/shared/canvasInsertionGeometry'
 import type { GenerationCanvasNode } from '../model/generationCanvasTypes'
-import { tidyNodeGrid } from './tidyNodeGrid'
+import { canvasLayoutSize } from './canvasLayoutMetrics'
 
 export type SelectionTidyMode = 'time' | 'type'
 export type SquareBounds = { x: number; y: number; width: number; height: number }
@@ -12,6 +12,7 @@ export type SelectionSquareLayout = {
 export type SelectionTidyResult = {
   count: number
   skipped: number
+  protectedCount: number
   changed: boolean
   categoryId: string
   layout?: SelectionSquareLayout
@@ -44,11 +45,7 @@ function intersects(a: SquareBounds, b: SquareBounds): boolean {
   return a.x < b.x + b.width && a.x + a.width > b.x && a.y < b.y + b.height && a.y + a.height > b.y
 }
 
-function findSpace(bounds: SquareBounds, obstacles: readonly GenerationCanvasNode[]): SquareBounds {
-  const boxes = obstacles.map(node => {
-    const size = getGenerationNodeFootprintSize(node.kind, node.size, node)
-    return { ...node.position, ...size }
-  })
+function findSpace(bounds: SquareBounds, boxes: readonly SquareBounds[]): SquareBounds {
   const free = (candidate: SquareBounds) => boxes.every(box => !intersects(candidate, box))
   if (free(bounds)) return bounds
   // Search whole-block offsets; never push unrelated nodes out of the way.
@@ -66,6 +63,7 @@ function findSpace(bounds: SquareBounds, obstacles: readonly GenerationCanvasNod
 /** Square refers to the reserved grid including blank cells; material sizes stay intact. */
 export function selectionSquareLayout(
   nodes: readonly GenerationCanvasNode[], mode: SelectionTidyMode, obstacles: readonly GenerationCanvasNode[] = [],
+  sizes?: Readonly<Record<string, { width: number; height: number }>>, frames: readonly SquareBounds[] = [],
 ): SelectionSquareLayout | null {
   if (nodes.length < 2) return null
   const ordered = [...nodes].sort((a, b) => {
@@ -78,13 +76,21 @@ export function selectionSquareLayout(
     return (aTime === bTime ? 0 : aTime > bTime ? -1 : 1) || a.id.localeCompare(b.id)
   })
   const columns = Math.ceil(Math.sqrt(ordered.length))
-  const grid = tidyNodeGrid(ordered, Infinity, columns)
+  const footprint = (node: GenerationCanvasNode) => {
+    const size = sizes?.[node.id] ?? canvasLayoutSize(node)
+    return { width: Math.ceil(size.width) + NODE_RENDER_SAFETY, height: Math.ceil(size.height) + NODE_RENDER_SAFETY }
+  }
+  const grid = packCanvasGrid(ordered, Infinity, columns, footprint)
+  const boxes = obstacles.map(node => ({ ...node.position, ...footprint(node) }))
+  for (const frame of frames) {
+    boxes.push({ ...frame, width: frame.width + NODE_RENDER_SAFETY, height: frame.height + NODE_RENDER_SAFETY })
+  }
   // Keep a square reserved outline without stretching rows into square cells.
   const side = Math.ceil(Math.max(grid.width, grid.height))
   const bounds = findSpace({
     x: Math.round(Math.min(...nodes.map(node => node.position.x))),
     y: Math.round(Math.min(...nodes.map(node => node.position.y))), width: side, height: side,
-  }, obstacles)
+  }, boxes)
   return { bounds, columns, positions: new Map([...grid.positions].map(([id, position]) => [id, {
     x: Math.round(bounds.x + position.x),
     y: Math.round(bounds.y + position.y),

@@ -77,7 +77,46 @@ TERMINAL_EDITS = [
 ]
 
 
-def _prepare(source: Path) -> list[tuple[Path, bytes, bytes, dict]]:
+# The Windows editable installer has already fetched these wheels with the
+# upstream lock. Reuse them on the first real PM build, not at gateway boot.
+# Do not copy editable source builds or redirect per-project mutable state.
+WHEEL_RELEASES = {"2e0157dd930767521e3f9ed1a7f61a7b59a0576d", "750c82d8c6ea29fe0d431cd71d4baef86692eb64"}
+WHEEL_FILE = "pm/packages.py"
+WHEEL_HASH = "dba25eade78183841a07d70f1df3759fa75ec330afb2c4121046bbfc2d4aa524"
+WHEEL_BEFORE = b"        candidate = generation / \"venv\""
+WHEEL_AFTER = WHEEL_BEFORE + b"""
+        # DOPI's editable runtime has a build cache, separate from PM's writable cache.
+        if os.name == "nt" and project.parent.name == "hermes-agent-sources":
+            try:
+                cache = (project.parent.parent / "hermes-build-tools" / "uv-cache").resolve()
+                wheels = Path("wheels-v7/pypi")
+                dest = uv_cache_path()
+                marker = dest / ".dopi-wheels"
+                if (cache / wheels).is_dir() and _read_seed_marker(marker) != project.name:
+                    for pointer in (cache / wheels).glob("*/*"):
+                        relative = pointer.relative_to(cache)
+                        if (dest / relative).exists() or not pointer.is_file():
+                            continue
+                        try:
+                            bucket = _parse_archive_pointer(pointer, cache, cache)
+                        except _UnresolvedPointerError:
+                            continue
+                        if not bucket:
+                            continue
+                        archive = Path("archive-v0") / bucket
+                        _seed_tree(long_root(cache / archive), long_root(dest / archive), cache)
+                        (dest / relative.parent).mkdir(parents=True, exist_ok=True)
+                        for suffix in (".http", ".msgpack", ""):
+                            item = pointer.with_name(pointer.name + suffix)
+                            if item.is_file():
+                                _copy_seed_file(item, dest / item.relative_to(cache))
+                    _write_seed_marker(marker, project.name)
+            except (OSError, UnicodeError) as error:
+                LOG.warning("DOPI wheel cache unavailable, continuing with uv: %s", error)
+"""
+
+
+def _prepare(source: Path, release: str = RELEASE) -> list[tuple[Path, bytes, bytes, dict]]:
     """Validate every file before any write; unknown content never gets replaced."""
     digest = lambda value: hashlib.sha256(value).hexdigest()
     definitions = [
@@ -86,6 +125,8 @@ def _prepare(source: Path) -> list[tuple[Path, bytes, bytes, dict]]:
         (REGISTRY_FILE, REGISTRY_SHA256, "0.22.5-desktop-cold-models-dev-swr", [(REGISTRY_BEFORE, REGISTRY_AFTER)]),
         (TERMINAL_FILE, TERMINAL_SHA256, "0.22.5-managed-terminal-cli", TERMINAL_EDITS),
     ]
+    if release in WHEEL_RELEASES:
+        definitions = [(WHEEL_FILE, WHEEL_HASH, "windows-plugin-wheel-cache", [(WHEEL_BEFORE, WHEEL_AFTER)])]
     prepared = []
     for relative, expected, patch_id, edits in definitions:
         file = source / relative
@@ -113,9 +154,13 @@ def _prepare(source: Path) -> list[tuple[Path, bytes, bytes, dict]]:
 def apply_source_compatibility(source: Path, *, check_only: bool = False) -> list[dict]:
     stamp_file = source / "install-stamp.json"
     stamp = json.loads(stamp_file.read_text(encoding="utf-8-sig")) if stamp_file.is_file() else {}
-    if stamp.get("commit") != RELEASE:
+    release = stamp.get("commit")
+    if release != RELEASE and not (isinstance(release, str) and release in WHEEL_RELEASES
+                                   and stamp.get("source") == "oxlyc-release"
+                                   and source.parent.name == "hermes-agent-sources"
+                                   and source.name == release and (source / WHEEL_FILE).is_file()):
         return []
-    prepared = _prepare(source)
+    prepared = _prepare(source, release)
     if check_only:
         if any(contents != patched for _, contents, patched, _ in prepared):
             raise RuntimeError("Hermes compatibility repairs are missing; prepare the runtime before launch")
@@ -127,7 +172,7 @@ def apply_source_compatibility(source: Path, *, check_only: bool = False) -> lis
             temporary.replace(file)
     patches = [entry for _, _, _, entry in prepared]
     (source / ".oxlyc-compatibility.json").write_text(
-        json.dumps({"upstreamCommit": RELEASE, "patches": patches}, indent=2) + "\n", encoding="utf-8")
+        json.dumps({"upstreamCommit": release, "patches": patches}, indent=2) + "\n", encoding="utf-8")
     return patches
 
 

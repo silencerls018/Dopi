@@ -4,7 +4,7 @@ import { getDesktopBridge } from '../../desktop/bridge'
 
 /** A text-only connection has no local filesystem. The host services explicit file requests
  * against the same immutable package that a filesystem-enabled agent would open. */
-export async function useWritingSkillFiles(input: {
+export async function readWritingSkillFiles(input: {
   projectId: string; skill: BoundWritingSkill; task: string; signal: AbortSignal; draftToken?: string
   send: (message: string, attachments?: CanvasAssistantAttachment[]) => Promise<string>
   attachments?: CanvasAssistantAttachment[]

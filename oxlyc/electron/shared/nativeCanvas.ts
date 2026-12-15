@@ -3,17 +3,19 @@ import type { CanvasChatActivity } from './canvasChat'
 import type { CanvasAssistantAttachment } from './canvasAttachments'
 
 /** Renderer/main contract for the independent native canvas assistant. */
-export const NATIVE_CANVAS_AGENTS = ['codex', 'workbuddy', 'qoder', 'gemini', 'doubao', 'doubaocli', 'trae', 'minimax', 'traedesktop'] as const
+export const NATIVE_CANVAS_AGENTS = ['codex', 'workbuddy', 'qoder', 'gemini', 'doubao', 'doubaocli', 'trae', 'minimax', 'traedesktop', 'zcode'] as const
 export type NativeCanvasAgent = typeof NATIVE_CANVAS_AGENTS[number]
 export type CanvasAgentUsage = { agent: NativeCanvasAgent | 'hermes'; purpose: 'canvas' | 'drama' }
 export const NATIVE_CANVAS_AGENT_NAMES: Record<NativeCanvasAgent, string> = {
   codex: 'Codex', workbuddy: 'WorkBuddy', qoder: 'Qoder', gemini: 'Gemini', doubao: '豆包', doubaocli: '豆包官方 CLI',
-  trae: 'TRAE', minimax: 'MiniMax Code', traedesktop: 'TRAE CN',
+  trae: 'TRAE', minimax: 'MiniMax Code', traedesktop: 'TRAE CN', zcode: 'ZCode',
 }
 export const isNativeCanvasAgent = (value: unknown): value is NativeCanvasAgent =>
   typeof value === 'string' && (NATIVE_CANVAS_AGENTS as readonly string[]).includes(value)
 export type NativeCanvasSkill = {
   id: string; name: string; description: string; source: 'builtin' | 'user'; hasScripts: boolean
+  /** Optional user label for the picker. The package and execution name stays in name. */
+  displayName?: string
 }
 /** Accepted only for historical selections/queues; these are no longer manual menu entries. */
 export const LEGACY_NATIVE_CANVAS_SKILL_IDS = ['builtin:canvas-organize', 'builtin:text-writing'] as const
@@ -33,6 +35,10 @@ export type NativeCanvasModel = {
 }
 export type NativeCanvasModels = {
   installed: boolean; loggedIn: boolean; message: string
+  /** A successful CLI probe can return zero models without proving login state. */
+  emptyCatalog?: true
+  /** Opaque identity of the verified Doubao desktop account, used to route its canvas chats. */
+  accountKey?: string
   /** User-relevant differences between native clients, such as unavailable local scripts. */
   capabilityNote?: string
   models: NativeCanvasModel[]
@@ -48,16 +54,21 @@ export type NativeCanvasConnectionStatus = {
 export type NativeCanvasLoginResult = { ok: boolean; error?: string }
 export type NativeCanvasTextCompatibility = { enabled: boolean; warnings?: string[] }
 export type NativeCanvasRequest = {
+  clarification?: import('./canvasChat').CanvasClarificationStep[]
+  expectedDoubaoAccount?: string
   assetFeedback?: import('./canvasAssetFeedback').AssetFeedbackMode
+  assetFeedbackCardId?: string
   assetReference?: string
   agent?: NativeCanvasAgent
   draftToken?: string
+  canvasTurnToken?: string
   requestId: string; projectId: string; canvasId: string; threadId: string
   message: string; model: string; skillIds: string[]
   reasoningEffort?: string
   contextWindow?: number
   selectedNodeIds?: string[]
   attachments?: CanvasAssistantAttachment[]
+  priorDocuments?: CanvasAssistantAttachment[]
 }
 export type NativeCanvasResult = {
   text: string
@@ -69,29 +80,35 @@ export type NativeCanvasEvent =
   | { type: 'content-delta'; delta: string }
   | { type: 'canvas-activity'; activity: CanvasChatActivity }
   | { type: 'runtime-status'; label: string }
-  | { type: 'steer-availability'; available: boolean }
+  | { type: 'steer-availability'; available: boolean; mode?: 'interrupt' }
   | { type: 'skill-loaded'; skillId: string }
   | { type: 'approval'; approval: NativeCanvasApprovalRequest }
   | { type: 'result'; result: NativeCanvasResult }
   | { type: 'error'; message: string }
 export type NativeCanvasBridge = {
+  reserveTurn: (scope: CanvasTurnScope) => Promise<string>
   usage: () => Promise<CanvasAgentUsage[]>
   textCompatibility: () => Promise<NativeCanvasTextCompatibility>
   setTextCompatibility: (enabled: boolean) => Promise<NativeCanvasTextCompatibility>
   onTextCompatibilityChanged: (callback: (state: NativeCanvasTextCompatibility) => void) => () => void
   connectionStatus: (agent: NativeCanvasAgent, verify?: boolean) => Promise<NativeCanvasConnectionStatus>
+  openDoubaoAccountSwitcher: () => Promise<NativeCanvasLoginResult>
+  openZCodeWorkspace?: () => Promise<NativeCanvasLoginResult>
+  verifyDoubaoChatAccount?: (projectId: string, canvasId: string, threadId: string, accountKey: string) => Promise<boolean>
   clientSetup: () => Promise<CanvasSetupSnapshot>
   onClientSetupChanged: (callback: (state: CanvasSetupSnapshot) => void) => () => void
-  refreshClients: () => Promise<void>
+  refreshClients: (client?: CanvasSetupClient) => Promise<void>
   installClient: (agent: CanvasSetupClient, action: 'install' | 'update') => Promise<void>
   login: (agent: NativeCanvasAgent, region?: 'cn' | 'global') => Promise<NativeCanvasLoginResult>
   models: (agent?: NativeCanvasAgent, force?: boolean) => Promise<NativeCanvasModels>
   skills: () => Promise<NativeCanvasSkill[]>
   importSkill: (kind: 'file' | 'directory') => Promise<NativeCanvasSkill | null>
+  renameSkill: (id: string, displayName: string) => Promise<NativeCanvasSkill>
   deleteSkill: (id: string) => Promise<void>
   start: (input: NativeCanvasRequest) => Promise<{ sessionId: string }>
-  cancel: (sessionId: string) => Promise<void>
-  steer: (sessionId: string, messageId: string, text: string) => Promise<void>
+  cancel: (sessionId: string, waitForRelease?: boolean) => Promise<void>
+  steer: (sessionId: string, messageId: string, text: string, mode?: 'interrupt') => Promise<void>
   approve: (sessionId: string, approvalId: string, approved: boolean) => Promise<void>
   onEvent: (sessionId: string, callback: (event: NativeCanvasEvent) => void) => () => void
 }
+export type CanvasTurnScope = { projectId: string; canvasId: string; threadId: string; roleId: string }

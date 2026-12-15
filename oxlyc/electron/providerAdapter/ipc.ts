@@ -52,7 +52,7 @@ function adapterStartInput(payload: unknown): ProviderAdapterStartInput {
 export function registerProviderAdapterIpc(service: ProviderAdapterService = getProviderAdapterService()): void {
   ipcMain.handle("oxlyc:provider-adapter:start", async (_event, payload: unknown) => {
     try {
-      return { ok: true, run: service.start(adapterStartInput(payload)) };
+      return { ok: true, run: await service.start(adapterStartInput(payload)) };
     } catch (error) {
       return { ok: false, error: error instanceof Error ? error.message : String(error) };
     }

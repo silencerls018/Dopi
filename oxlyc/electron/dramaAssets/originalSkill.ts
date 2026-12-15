@@ -1,18 +1,21 @@
 import { app } from 'electron'
 import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, mkdtempSync, promises as fs, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, promises as fs, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { promisify } from 'node:util'
 import { unzipSync } from 'fflate'
+import { renameSyncWithRetry } from '../jsonFile'
 import { withLocationHeadings } from '../shared/drama/originalBreakdownUnits'
 import { getSelectedPortableRuntime, mapPythonInvocation, portableRuntimeRequired, waitForPortableRuntimeReady } from '../ai/hermes/portableRuntimeBinding'
 import { readSkillDirectory } from '../ai/nativeCanvas/skillPackage'
 
 const name = 'drama-master-table'
 const sha256 = '7fe74cb95dbe3161a46228f15c2231199052ec07289f6c34853edaa61d48f83e'
-const referenceFiles = ['references/01-workflow.md', 'references/02-data-schema.md', 'references/03-prompt-rules.md', 'references/04-editing-rules.md']
+const schemaPath = 'references/02-data-schema.md'
+export const originalExamplePath = 'assets/example/末班车.json'
+const referenceFiles = ['references/01-workflow.md', schemaPath, 'references/03-prompt-rules.md', 'references/04-editing-rules.md']
 const renderFiles = [
   'scripts/render_master_table.py', 'scripts/project_model.py', 'scripts/source_check.py',
   'scripts/build_episode_index.py', 'scripts/review_html.py', 'assets/reader.css', 'assets/reader.js',
@@ -56,7 +59,7 @@ export function bundledOriginalSkillPath(): string {
           writeFileSync(target, bytes, { flag: 'wx', mode: 0o600 })
         }
       }
-      try { renameSync(stage, directory) } catch (error) { if (!existsSync(directory)) throw error }
+      try { renameSyncWithRetry(stage, directory) } catch (error) { if (!existsSync(directory)) throw error }
     } finally { rmSync(stage, { recursive: true, force: true }) }
   }
   verify()
@@ -71,6 +74,23 @@ function originalEntries(files: string[]) {
     if (!bytes) throw new Error(`原版技能缺少文件 ${file}`)
     return { path: file, bytes: Buffer.from(bytes) }
   })
+}
+
+type Material = { path: string; text: string }
+let originalExample: { schema: string; text: string } | undefined
+
+/** Older task snapshots retained the schema but omitted its linked working example.
+ * Only supplement snapshots whose bound contract matches the verified archive. */
+export function withOriginalExampleMaterials(materials: Material[], skillVersion: string): Material[] {
+  if (skillVersion !== '1.7.1' || materials.some(item => item.path === originalExamplePath)) return materials
+  const schema = materials.find(item => item.path === schemaPath)
+  if (!schema) return materials
+  if (!originalExample) {
+    const [contract, example] = originalEntries([schemaPath, originalExamplePath])
+    originalExample = { schema: contract.bytes.toString('utf8'), text: example.bytes.toString('utf8') }
+  }
+  if (schema.text !== originalExample.schema) return materials
+  return [...materials, { path: originalExamplePath, text: originalExample.text }]
 }
 
 export async function getOriginalSkillInfo() {
@@ -120,15 +140,19 @@ async function findPython(): Promise<Python> {
 }
 
 export async function renderOriginalMasterTable(raw: unknown, script?: string): Promise<{ html: string; sourceChecked: boolean }> {
+  const { html, sourceChecked } = await renderVerifiedMasterTable(raw, script)
+  return { html, sourceChecked }
+}
+
+export async function renderVerifiedMasterTable(raw: unknown, script?: string) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('原版技能需要 project_data.json 工作稿对象。')
   if (script !== undefined && typeof script !== 'string') throw new Error('剧本原文必须是文本。')
   let data = JSON.stringify(raw)
   if (Buffer.byteLength(data) > 8 * mib || (script && Buffer.byteLength(script) > 8 * mib)) throw new Error('工作稿与原文每项最多 8 MB。')
   const sourceChecked = Boolean(script?.trim())
-  if (script && sourceChecked) {
-    const bound = withLocationHeadings(raw as Record<string, unknown>, script)
-    if (bound !== raw) data = JSON.stringify(bound)
-  }
+  const project = raw as Record<string, unknown>
+  const bound = script && sourceChecked ? withLocationHeadings(project, script) : project
+  if (bound !== project) data = JSON.stringify(bound)
   const [entries, python] = await Promise.all([originalEntries(renderFiles), findPython()])
   const directory = await fs.mkdtemp(path.join(tmpdir(), 'dopi-drama-table-'))
   try {
@@ -151,13 +175,13 @@ export async function renderOriginalMasterTable(raw: unknown, script?: string): 
         encoding: 'utf8', timeout: 60_000, maxBuffer: mib, killSignal: 'SIGKILL' })
     } catch (error) {
       const failure = error as { stderr?: string; stdout?: string; killed?: boolean; message?: string }
-      if (failure.killed) throw new Error('原版总表校验超时，请分集处理后重试。')
+      if (failure.killed) throw new Error('原版总表校验超时，请分集处理后重试。', { cause: error })
       const detail = (failure.stderr || failure.stdout || failure.message || '').trim().replaceAll(directory, '工作目录')
-      throw new Error('原版总表校验失败。' + detail.slice(0, 2400))
+      throw new Error('原版总表校验失败。' + detail.slice(0, 2400), { cause: error })
     }
     const report = path.join(directory, 'report.html')
     if ((await fs.stat(report)).size > 24 * mib) throw new Error('原版总表网页超过 24 MB，请分集处理。')
-    return { html: await fs.readFile(report, 'utf8'), sourceChecked }
+    return { raw: bound, html: await fs.readFile(report, 'utf8'), sourceChecked }
   } finally {
     await fs.rm(directory, { force: true, recursive: true, maxRetries: 3 })
   }

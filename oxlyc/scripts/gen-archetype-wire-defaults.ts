@@ -8,6 +8,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { MODEL_ARCHETYPES } from "../src/config/modelArchetypes/index.ts";
+import { promptedImageKinds } from "../electron/catalog/promptedImageKinds.ts";
 
 type WireDefaults = Record<string, Record<string, Record<string, Record<string, unknown>>>>;
 
@@ -83,12 +84,31 @@ export function renderIdentifiersFile(identifiers: Record<string, string[]>): st
   );
 }
 
+function renderVideoReferenceModes() {
+  const fallback:Record<string,string>={image_ref:'reference_image_urls',video_ref:'reference_video_urls',audio_ref:'reference_audio_urls',source_video:'source_video_url'}
+  const modes=MODEL_ARCHETYPES.filter(a=>a.kind==='video').flatMap(a=>{
+    const entries=a.modes.filter(m=>(m.intent==='character' || m.intent==='edit') && m.slots.some(s=>s.kind==='image_ref' && s.inputKey!=='mf_images')).map(m=>({
+      id:m.id,kind:m.transportTaskKind??a.transportTaskKind,label:a.mentionLabels?.image??'image',
+      slots:m.slots.map(s=>({kind:s.kind,key:s.inputKey??fallback[s.kind],max:s.max,min:s.min,...(s.roleName && {role:s.roleName})})),
+      ...(m.fixedParams && {fixed:m.fixedParams}),...(m.modelEnum && {model:m.modelEnum}),...(m.combineSlotsInto && {combine:m.combineSlotsInto.key}),
+    }))
+    return entries.length?[JSON.stringify(a.id)+':'+JSON.stringify(entries)]:[]
+  })
+  return BANNER+'export type VideoReferenceMode={id:string;kind:string;label:string;slots:{kind:string;key:string;min:number;max:number;role?:string}[];fixed?:Record<string,string>;model?:string;combine?:string}\n'+
+    'export const VIDEO_REFERENCE_MODES:Record<string,VideoReferenceMode[]>={\n'+modes.join(',\n')+'\n}\n'
+}
+
 const isMain = process.argv[1] === fileURLToPath(import.meta.url);
 if (isMain) {
   const dir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../electron/catalog");
   const outputs: Array<{ file: string; content: string }> = [
     { file: "archetypeWireDefaults.generated.ts", content: renderGeneratedFile(buildArchetypeWireDefaults()) },
     { file: "archetypeIdentifiers.generated.ts", content: renderIdentifiersFile(buildArchetypeIdentifierPatterns()) },
+    { file: "archetypeVideoReferences.generated.ts", content: renderVideoReferenceModes() },
+    { file: "archetypeImageTaskKinds.generated.ts", content: BANNER + "import type { ImageTaskKind } from './promptedImageKinds'\n" +
+      "export const ARCHETYPE_IMAGE_TASK_KINDS: Record<string, ImageTaskKind[]> = {\n" +
+      MODEL_ARCHETYPES.filter(arch => arch.kind === 'image').map(arch =>
+        "  " + JSON.stringify(arch.id) + ": " + JSON.stringify(promptedImageKinds(arch))).join(",\n") + "\n}\n" },
   ];
   if (process.argv.includes("--check")) {
     for (const { file, content } of outputs) {

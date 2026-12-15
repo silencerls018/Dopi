@@ -38,7 +38,7 @@ describe('asynchronous model settings IPC', () => {
     registerModelSettingsIpc(syncProfiles)
     const handler = mocks.handle.mock.calls.find(([channel]) => channel === 'oxlyc:model-catalog:vendor-api-key:upsert-async')![1]
     mocks.upsert.mockImplementationOnce(() => { throw new Error('read-only catalog') })
-    expect(() => handler({}, 'dreamina', {})).toThrow('read-only catalog')
+    await expect(handler({}, 'dreamina', {})).rejects.toThrow('read-only catalog')
     expect(syncProfiles).not.toHaveBeenCalled()
     mocks.upsert.mockReturnValueOnce({ ok: true })
     await handler({}, 'text-api', { apiKey: 'session', enabled: true })

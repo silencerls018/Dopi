@@ -36,9 +36,9 @@ describe("final prompt export", () => {
     const legacy={...value,schema:'final-video-prompts/v2',variants:{'15s':value.variants['30s']}}
     const one=parseFinalPromptResult(JSON.stringify(legacy),{OXLYC_CREW_ACCEPTANCE_ENABLED:'0'})!
     expect(finalPromptArtifacts(one).map(artifact=>artifact.key)).toEqual(['15s'])
-    legacy.variants['30s']=value.variants['30s']
-    const dual=parseFinalPromptResult(JSON.stringify(legacy),{OXLYC_CREW_ACCEPTANCE_ENABLED:'0'})!
-    expect(Object.keys((dual as any).variants)).toEqual(['15s','30s'])
+    const both={...legacy, variants:{...legacy.variants, '30s':value.variants['30s']}}
+    const dual=parseFinalPromptResult(JSON.stringify(both),{OXLYC_CREW_ACCEPTANCE_ENABLED:'0'})!
+    expect('variants' in dual && Object.keys(dual.variants)).toEqual(['15s','30s'])
     expect(finalPromptArtifacts(dual).map(artifact=>artifact.key)).toEqual(['30s'])
   })
   it("strictly parses final-prompt/v1 and preserves the Chinese prompt", () => {

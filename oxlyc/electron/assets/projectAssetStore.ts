@@ -11,6 +11,7 @@ import path from "node:path";
 import { hardenedFetch, type HardenedFetchResult } from "../hardenedFetch";
 import { downloadLibtvResultViaCli, isLibtvResultUrl } from "../catalog/libtvDownloadFallback";
 import { sniffMediaContentType } from "./sniffMediaContentType";
+import { fitSixhomeShot4kImage } from './sixhomeShot4kImage';
 import { isJsonRecord, nowIso, type JsonRecord } from "../jsonUtils";
 import { projectDirById, readProject, sanitizeName } from "../projects/repository";
 import { activeSceneFolderName, ensureSceneFolder, normalizeSceneFolderName } from "../workspace/sceneFolder";
@@ -148,6 +149,7 @@ export function moveAssetFile(projectId: string, sourcePath: string, fileName: s
 type RemoteAssetImportOptions = {
   /** 仅供 main 进程内部已配置的本地生成服务使用；renderer IPC 无法注入第二参数。 */
   trustedPrivateOrigin?: string;
+  shotBlocking4kDelivery?: boolean;
 };
 
 // 同一远端成品可能同时被「生成出口、本体检、启动补救」命中。共享在途下载，避免对 CDN 并发连击。
@@ -205,20 +207,25 @@ export async function importRemoteAsset(payload: unknown, options: RemoteAssetIm
   }
   if (url.startsWith("data:")) {
     const parsed = parseDataUrl(url);
-    const ext = extensionFromMime(parsed.contentType, "bin");
+    const fit = options.shotBlocking4kDelivery ? await fitSixhomeShot4kImage(parsed.bytes) : undefined;
+    const type = fit?.contentType ?? parsed.contentType;
+    const ext = extensionFromMime(type, "bin");
+    const name = preferredFileName || (nodeTitle ? generatedAssetFileName(nodeTitle, ext) : String(raw.fileName || `asset-${Date.now()}.${ext}`));
     return writeAsset(
       projectId,
-      parsed.bytes,
-      preferredFileName || (nodeTitle ? generatedAssetFileName(nodeTitle, ext) : String(raw.fileName || `asset-${Date.now()}.${ext}`)),
-      parsed.contentType,
-      { kind: raw.kind || "generated", originalUrl: null, ownerNodeId: raw.ownerNodeId || null, nodeTitle, sceneName: raw.sceneName || null },
+      fit?.bytes ?? parsed.bytes,
+      fit ? path.parse(name).name + '.' + ext : name,
+      type,
+      { kind: raw.kind || "generated", originalUrl: null, ownerNodeId: raw.ownerNodeId || null, nodeTitle, sceneName: raw.sceneName || null,
+        ...(fit && {shotBlocking4kDelivery:true, width:fit.width, height:fit.height}) },
     );
   }
   if (!/^https?:\/\//i.test(url)) throw new Error("Only http(s), data, and oxlyc-local assets are supported");
   // 同一个生成结果可能被主进程出口、renderer 兜底和用户重试同时命中。
   // 已经落过盘就复用原件；否则每个调用者都会在共享下载结束后各写一份 `-2/-3`。
   const destination = nodeTitle ? { sceneName: String(raw.sceneName || ""), nodeId: String(raw.ownerNodeId || ""), nodeTitle } : undefined;
-  const existingBeforeDownload = findProjectAssetPathByOriginalUrl(projectId, url, destination);
+  const fittedDelivery = options.shotBlocking4kDelivery === true;
+  const existingBeforeDownload = findProjectAssetPathByOriginalUrl(projectId, url, destination, fittedDelivery);
   if (existingBeforeDownload) return localAssetRecordFromAbsolutePath(projectId, existingBeforeDownload);
   const maxBytes = 200 * 1024 * 1024;
   let fetched: HardenedFetchResult;
@@ -255,16 +262,19 @@ export async function importRemoteAsset(payload: unknown, options: RemoteAssetIm
       `Unsupported content type: ${reportedContentType || "<empty>"} (expected media bytes or application/octet-stream)`,
     );
   }
-  const contentType = sniffedContentType || reportedContentType || "application/octet-stream";
+  const fit = fittedDelivery ? await fitSixhomeShot4kImage(bytes) : undefined;
+  const contentType = fit?.contentType || sniffedContentType || reportedContentType || "application/octet-stream";
   const ext = extensionFromMime(contentType, extensionFromUrl(url));
   const fileName = preferredFileName || (nodeTitle
     ? generatedAssetFileName(nodeTitle, ext)
     : String(raw.fileName || path.basename(new URL(url).pathname) || `asset-${Date.now()}.${ext}`));
   // 两个并发调用可以共用同一次下载；第一个写盘后，第二个在这里复查并复用，避免重复文件。
-  const existingAfterDownload = findProjectAssetPathByOriginalUrl(projectId, url, destination);
+  const existingAfterDownload = findProjectAssetPathByOriginalUrl(projectId, url, destination, fittedDelivery);
   if (existingAfterDownload) return localAssetRecordFromAbsolutePath(projectId, existingAfterDownload);
-  return writeAsset(projectId, bytes, fileName.includes(".") ? fileName : `${fileName}.${ext}`, contentType, {
+  const finalName = fit ? path.parse(fileName).name + '.' + ext : fileName.includes(".") ? fileName : `${fileName}.${ext}`;
+  return writeAsset(projectId, fit?.bytes ?? bytes, finalName, contentType, {
     kind: raw.kind || "generated",
+    ...(fit && {shotBlocking4kDelivery:true, width:fit.width, height:fit.height}),
     originalUrl: url,
     ownerNodeId: raw.ownerNodeId || null,
     ...(nodeTitle ? { nodeTitle } : {}),
@@ -296,7 +306,7 @@ function projectAssetRoots(projectId: string, projectDir: string): string[] {
  * 按生成商原链反查已经落到项目里的素材。
  * 用于胶片条/抽帧：时间轴的旧 clip 可能还保存远程 providerUrl，但本地原件其实已在。
  */
-export function findProjectAssetPathByOriginalUrl(projectId: string, originalUrl: string, destination?: { sceneName: string; nodeId: string; nodeTitle: string }): string | null {
+export function findProjectAssetPathByOriginalUrl(projectId: string, originalUrl: string, destination?: { sceneName: string; nodeId: string; nodeTitle: string }, fittedDelivery?: boolean): string | null {
   const wanted = originalUrl.trim();
   const projectDir = projectDirById(projectId);
   if (!wanted || !projectDir) return null;
@@ -305,6 +315,7 @@ export function findProjectAssetPathByOriginalUrl(projectId: string, originalUrl
       if (absolutePath.endsWith(".meta") || path.basename(absolutePath) === ".oxlyc-scene.json") continue;
       const meta = readAssetSidecarMeta(absolutePath);
       if (meta.originalUrl !== wanted) continue;
+      if (fittedDelivery !== undefined && (meta.shotBlocking4kDelivery === true) !== fittedDelivery) continue;
       if (destination && (meta.ownerNodeId !== destination.nodeId || meta.nodeTitle !== destination.nodeTitle || String(meta.sceneName || "") !== destination.sceneName)) continue;
       try {
         if (fs.statSync(absolutePath).isFile()) return absolutePath;

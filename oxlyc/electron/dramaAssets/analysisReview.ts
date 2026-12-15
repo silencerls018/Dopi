@@ -1,9 +1,10 @@
 import { readDramaDocument } from "./libraryStore";
-import { renderOriginalMasterTable } from "./originalSkill";
+import { renderVerifiedMasterTable } from "./originalSkill";
 import { detail, requireAnalysis } from "./projectAnalysis";
 import { readBoundAnalysisScript } from "./analysisSource";
 import { digest, saveAnalysisTask, withAnalysisLock } from "./analysisStore";
 import { assetNeedsWriting, importDramaMasterTable, type DramaLibrary } from "../shared/drama/model";
+import { updateLegacyPromptCopies } from "../shared/drama/legacyPromptCopies";
 import type { PromptProfile, RawProject } from "../shared/drama/originalBreakdownMerge";
 import { mergeScopedAnalysis } from "./scopedMerge";
 import { splitBreakdownUnits, type BreakdownUnit } from "../shared/drama/originalBreakdownUnits";
@@ -14,7 +15,7 @@ import type { AnalysisTask } from "./analysisStore";
 export { listAnalysisTasks as listProjectAnalyses } from "./analysisStore";
 
 function verifyTaskScript(root: string, task: AnalysisTask) {
-  const source = readBoundAnalysisScript(root, task.projectId, task.sourceRef);
+  const source = readBoundAnalysisScript(root, task.projectId, task.sourceRef, task.units);
   const signature = (unit: BreakdownUnit) =>
     JSON.stringify([unit.episode, unit.label, unit.text.trim()]);
   const expected = task.units.map(signature);
@@ -40,17 +41,30 @@ export function saveAnalysisPrompts(root: string, projectId: string, id: string,
     const task = requireAnalysis(root, projectId, id);
     if (task.revision !== revision || task.status !== "analysis" || !task.raw)
       throw new Error("分析草稿已变化，请重新打开");
-    for (const field of ["rows", "roles", "scene_index", "source_check"]) {
-      if (digest(raw[field] ?? null) !== digest(task.raw[field] ?? null))
-        throw new Error("写词时场次与摘句已改变，请重新读取分析草稿");
-    }
     const before = importDramaMasterTable(task.raw, undefined, true);
     const after = importDramaMasterTable(raw, undefined, true);
     if (digest(before.assets.map((a) => a.id)) !== digest(after.assets.map((a) => a.id)))
       throw new Error("写词时资产范围已改变");
+    const expected = structuredClone({ rows: task.raw.rows, scene_index: task.raw.scene_index, canon: task.raw.canon });
+    const previousPools = task.raw.assets as Record<string, string[][]>;
+    const nextPools = raw.assets as Record<string, string[][]>;
+    const changed = new Map<string, Map<string, string>>();
+    for (const [category, rows] of Object.entries(nextPools)) {
+      const old = new Map(previousPools[category]?.map(([name, , prompt]) => [name, prompt]));
+      changed.set(category, new Map(rows.filter(([name, , prompt]) => old.get(name) !== prompt)
+        .map(([name, , prompt]) => [name, prompt])));
+    }
+    updateLegacyPromptCopies(expected, (category, name) => changed.get(category)?.get(name));
+    for (const field of ["rows", "roles", "scene_index", "source_check"] as const) {
+      const submitted = digest(raw[field] ?? null);
+      if (submitted === digest(task.raw[field] ?? null)) continue;
+      if ((field === "rows" || field === "scene_index") && submitted === digest(expected[field] ?? null)) continue;
+      throw new Error("写词时场次与摘句已改变，请重新读取分析草稿");
+    }
     if (!after.assets.some(assetNeedsWriting)) {
-      const { html } = await renderOriginalMasterTable(raw, task.units.map((u) => u.text).join(""));
-      task.html = html;
+      const rendered = await renderVerifiedMasterTable(raw, task.units.map((u) => u.text).join(""));
+      raw = rendered.raw;
+      task.html = rendered.html;
       task.status = "ready";
       const meta = raw.meta as {
         prompt_profile?: PromptProfile;
@@ -84,6 +98,6 @@ export async function prepareAnalysisImport(root: string, projectId: string, id:
   if (!oldSource)
     throw new Error("已有资产缺少可合并的原始工作稿。请导入原工作稿或用全剧范围分析；本次分场总表仍可导出。");
   const { raw, script } = mergeScopedAnalysis(oldSource, task.raw, selected, sourceUnits, task.profile);
-  const rendered = await renderOriginalMasterTable(raw, script || undefined);
-  return { base, source: { ...result.source, raw, script, ...rendered } };
+  const rendered = await renderVerifiedMasterTable(raw, script || undefined);
+  return { base, source: { ...result.source, script, ...rendered } };
 }

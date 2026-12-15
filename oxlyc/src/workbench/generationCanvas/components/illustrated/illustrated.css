@@ -1,0 +1,39 @@
+.canvas-illustrated {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  overflow: hidden;
+  contain: strict;
+  pointer-events: none;
+  background: var(--oxlyc-media-ground);
+}
+
+.canvas-illustrated > :is(img, canvas) {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  pointer-events: none;
+}
+
+.canvas-illustrated[data-scene-status='ready'] > img { visibility: hidden; }
+.canvas-illustrated[data-illustrated-scene='daybreak'] > img { object-position: 50% 56%; }
+
+@media (max-aspect-ratio: 4/5) {
+  .canvas-illustrated[data-illustrated-scene='daybreak'] > img { object-position: 70% center; }
+}
+
+.canvas-illustrated__notice {
+  position: absolute;
+  top: 72px;
+  right: 24px;
+  z-index: 1;
+  max-width: min(280px, calc(100% - 48px));
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: var(--oxlyc-media-veil);
+  color: var(--oxlyc-media-ink);
+  font-size: 12px;
+  pointer-events: none;
+}

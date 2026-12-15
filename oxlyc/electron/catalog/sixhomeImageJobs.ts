@@ -12,22 +12,26 @@
 // 「超限/压不进去」这类必然失败的请求在**提交前**就被拦下（上传前压图 + 预检）。
 
 import { mkdtempSync, rmSync } from "node:fs";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import os from "node:os";
 import path from "node:path";
 import { materializeAssetToPath } from "./dreaminaInputFiles";
-import { buildMultipartBody, ensureSixhomeSession, sixhomeFetch } from "./sixhomeSession";
+import { resolveFfmpegPath } from "../export/ffmpegPath";
+import { ensureSixhomeSession, sixhomeFetch } from "./sixhomeSession";
+import { uploadSixhomeFile, type SixhomeUploadAttempt } from "./sixhomeUpload";
 import {
   SIXHOME_IMAGE_ENDPOINTS,
   SIXHOME_IMAGE_FILE_MAX_BYTES,
   SIXHOME_IMAGE_FORM_FIELDS,
-  SIXHOME_IMAGE_DEFAULT_MODEL_KEY,
+  SIXHOME_IMAGE_REFERENCE_MAX,
   buildSixhomeImageSubmitForm,
   claimFreshSixhomeImageTask,
   maxSixhomeImageTaskId,
   parseSixhomeImageTaskList,
-  parseSixhomeImageTaskUpload,
   readSixhomeImageWireParam,
-  sixhomeImageModelByKey,
+  sixhomeImageSubmissionModel,
+  type SixhomeImageModel,
   type SixhomeImageSubmitInput,
   type SixhomeImageTaskCard,
 } from "./sixhomeImageContract";
@@ -117,41 +121,43 @@ const prepareReferenceImage = (
   };
 };
 
+async function whiteBlockingReference(source: string, tmpDir: string): Promise<string> {
+  const binary = resolveFfmpegPath();
+  if (!binary) throw new Error("找不到 FFmpeg，无法为前镜站位底图合成白底。");
+  const output = path.join(mkdtempSync(path.join(tmpDir, "blocking-")), "white-base.png");
+  // Composite straight alpha in RGB space. Hidden RGB under transparent pixels must not reach the edit service.
+  const filter = "[0:v]split[foreground][background];[background]format=rgb24,lutrgb=r=255:g=255:b=255[white];" +
+    "[white][foreground]overlay=format=rgb:alpha=straight,format=rgb24[out]";
+  try {
+    await promisify(execFile)(binary, ["-nostdin", "-v", "error", "-protocol_whitelist", "file,pipe",
+      "-f", "image2", "-pattern_type", "none", "-i", source, "-filter_complex", filter,
+      "-map", "[out]", "-frames:v", "1", "-c:v", "png", output], { windowsHide: true, timeout: 60000 });
+    return output;
+  } catch {
+    throw new Error("无法解码并合成前镜站位图的白底，请检查参考图后重试。");
+  }
+}
+
 /** 把资产 URL 列表上传成 6home 的 fileId 列表（顺序即槽位顺序）。 */
 async function uploadReferenceImages(
   urls: string[],
   projectId: string,
   tmpDir: string,
+  whiteBase: boolean,
+  attempts: SixhomeUploadAttempt[],
 ): Promise<{ ids: number[]; files: Array<{ fileName: string; originalBytes: number; sentBytes: number; compressed: boolean; fileId: number }> }> {
   const ids: number[] = [];
   const files: Array<{ fileName: string; originalBytes: number; sentBytes: number; compressed: boolean; fileId: number }> = [];
-  for (const url of urls) {
+  for (const [index, url] of urls.entries()) {
     const { filePath, temp } = await materializeAssetToPath(url, projectId, tmpDir);
-    if (!filePath) continue;
+    if (!filePath) throw new Error("6home 无法读取参考图，请重新关联有效图片后再生成。");
     try {
       const size = sixhomeFileSize(filePath);
-      if (!size) continue;
+      if (!size) throw new Error("6home 参考图文件为空或不可读，请重新关联有效图片后再生成。");
       const fileName = path.basename(filePath) || "image.bin";
-      const prepared = prepareReferenceImage(filePath, size, fileName);
-      const { body, contentType } = buildMultipartBody({}, [
-        { field: "file", fileName: prepared.fileName, contentType: prepared.contentType, bytes: prepared.bytes },
-      ]);
-      const res = await sixhomeFetch(SIXHOME_IMAGE_ENDPOINTS.uploadImage, {
-        method: "POST",
-        headers: {
-          "Content-Type": contentType,
-          Referer: new URL(SIXHOME_IMAGE_ENDPOINTS.createPage, SIXHOME_BASE_URL).toString(),
-        },
-        body,
-      });
-      const text = res.bytes.toString("utf8");
-      let payload: unknown;
-      try {
-        payload = JSON.parse(text);
-      } catch {
-        throw new Error("6home 参考图上传返回了无法解析的内容，请稍后重试。");
-      }
-      const uploaded = parseSixhomeImageTaskUpload(payload);
+      const source = whiteBase ? await whiteBlockingReference(filePath, tmpDir) : filePath;
+      const prepared = prepareReferenceImage(source, whiteBase ? sixhomeFileSize(source) : size, fileName);
+      const uploaded = await uploadSixhomeFile("imageReference", index + 1, prepared, attempts);
       ids.push(uploaded.fileId);
       files.push({
         fileName: prepared.fileName,
@@ -178,14 +184,13 @@ async function uploadReferenceImages(
 function readParams(input: ProcessOperationInput): {
   prompt: string;
   params: JsonRecord;
-  modelKey: string;
+  model: SixhomeImageModel;
 } {
   const request = (input.context.request as JsonRecord | undefined) ?? {};
   const params = (request.params as JsonRecord | undefined) ?? {};
   const modelCtx = (input.context.model as JsonRecord | undefined) ?? {};
-  const modelKey =
-    String(params.model ?? modelCtx.modelKey ?? "").trim() || SIXHOME_IMAGE_DEFAULT_MODEL_KEY;
-  return { prompt: String(request.prompt ?? ""), params, modelKey };
+  const model = sixhomeImageSubmissionModel(modelCtx.modelKey, params.model);
+  return { prompt: String(request.prompt ?? ""), params, model };
 }
 
 /** 读生图的 wire 参数（wire 键优先，回落 canonical 键）。 */
@@ -222,12 +227,21 @@ export async function fetchSixhomeImageCreateFormFields(): Promise<{
  * 两级都落空 → 抛错，并把提交响应体 + 前后两次列表页快照写进诊断文件。
  */
 export async function submitSixhomeImageTask(input: ProcessOperationInput): Promise<string> {
+  const { prompt, params, model } = readParams(input);
+  const request = input.context.request as JsonRecord | undefined;
+  const edit = request?.kind === "image_edit";
+  const referenceUrls = params.reference_image_urls ?? (edit ? params.reference_images : undefined);
+  if (referenceUrls !== undefined && (!Array.isArray(referenceUrls) || referenceUrls.length > SIXHOME_IMAGE_REFERENCE_MAX ||
+      !referenceUrls.every(url => typeof url === "string" && url.trim())))
+    throw new Error("6home 每次最多接受 4 张有效参考图，请检查图片槽。");
+  const imageUrls = (referenceUrls ?? []) as string[];
+  if (edit && !imageUrls.length) throw new Error("6home 图生图缺少底图，尚未提交生成。");
   await ensureSixhomeSession();
-  const { prompt, params, modelKey } = readParams(input);
-  const model = sixhomeImageModelByKey(modelKey);
+  const uploadAttempts: SixhomeUploadAttempt[] = [];
   const diag: Record<string, unknown> = {
     mode: "http",
     kind: "image",
+    uploadAttempts,
     modelKey: model.modelKey,
     promptChars: prompt.length,
     promptHead: prompt.slice(0, 400),
@@ -239,10 +253,8 @@ export async function submitSixhomeImageTask(input: ProcessOperationInput): Prom
 
   const tmpDir = mkdtempSync(path.join(os.tmpdir(), "oxlyc-sixhome-img-"));
   try {
-    const imageUrls = Array.isArray(params.reference_image_urls)
-      ? (params.reference_image_urls as unknown[]).map(String)
-      : [];
-    const upload = await uploadReferenceImages(imageUrls, input.projectId, tmpDir);
+    const whiteBase = edit && imageUrls.length === 1 && (request?.extras as JsonRecord | undefined)?.shotBlockingWhiteBase === true;
+    const upload = await uploadReferenceImages(imageUrls, input.projectId, tmpDir, whiteBase, uploadAttempts);
     diag.referenceFileIds = upload.ids;
     diag.uploads = upload.files;
 
@@ -264,6 +276,10 @@ export async function submitSixhomeImageTask(input: ProcessOperationInput): Prom
     const form = pageForm.fields.length
       ? buildSixhomeSubmitFormFromPage(pageForm.fields, canonical)
       : canonical;
+    if (form[SIXHOME_IMAGE_FORM_FIELDS.modelKey] !== model.modelKey)
+      throw new Error(`6home 表单与所选生图模型「${model.modelKey}」不一致，请核对创建页后再提交。`);
+    if (imageUrls.length && form[SIXHOME_IMAGE_FORM_FIELDS.referenceImages] !== JSON.stringify(upload.ids))
+      throw new Error("6home 表单未保留已上传的参考图，尚未提交生成。");
     // 线上对**不支持细节等级**的模型会把那个下拉整个清空 → 提交时就不带这个字段。
     if (!model.detailLevels.length) delete form[SIXHOME_IMAGE_FORM_FIELDS.detailLevel];
     diag.form = { ...form, prompt: (form.prompt ?? "").slice(0, 400) };

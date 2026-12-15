@@ -1,11 +1,9 @@
 const fs = require('node:fs')
 const path = require('node:path')
-const { createHash, randomUUID } = require('node:crypto')
+const { randomUUID } = require('node:crypto')
 const { historyTrack } = require('./search-history')
+const { favoriteKey, portableTrack, normalizeLinkBundle, mergeFavoriteRecords } = require('./favorite-links')
 
-function favoriteKey(track) {
-  return createHash('sha256').update(`${track.provider}:${track.id || track.audioUrl || track.sourceUrl || track.filePath}`).digest('hex').slice(0, 24)
-}
 function createMusicFavorites(root) {
   const filename = path.join(root, 'music-favorites.json')
   function read() {
@@ -36,14 +34,47 @@ function createMusicFavorites(root) {
   return {
     list: read,
     get: id => read().items.find(item => item.id === id),
-    add(track, collectionId = 'default') {
+    exportLinks() {
+      const data = read(), items = []
+      for (const item of data.items) {
+        const track = portableTrack(item.track, { salvage: true })
+        if (track) items.push({ collectionId: item.collectionId, createdAt: item.createdAt, track })
+      }
+      return { bundle: normalizeLinkBundle({ ...data, items }), skipped: data.items.length - items.length }
+    },
+    importLinks(input) {
+      const incoming = normalizeLinkBundle(input)
+      const data = read()
+      const { collections, items, added, existing } = mergeFavoriteRecords(data, incoming)
+      if (collections.length || added) {
+        data.collections = data.collections.concat(collections)
+        data.items = items.map(item => ({ ...item, id: favoriteKey(item.track), status: 'linked' })).concat(data.items)
+        write(data)
+      }
+      return { added, existing }
+    },
+    add(track, collectionId = 'default', favoriteId) {
       const data = read(); collection(data, collectionId)
-      const id = favoriteKey(track)
+      const id = favoriteId || favoriteKey(track)
       let item = data.items.find(item => item.id === id)
-      if (item) item.collectionId = collectionId
-      else {
-        item = { id, collectionId, createdAt: new Date().toISOString(), status: 'pending', track: historyTrack(track) }
+      if (!item) {
+        if (favoriteId) throw new Error('这首音乐已不在收藏中。')
+        item = { id, createdAt: new Date().toISOString() }
         data.items.unshift(item)
+      }
+      item.collectionId = collectionId
+      // Keep previously downloaded favorites available offline.
+      if (item.status !== 'ready' || !item.track?.filePath || !fs.existsSync(item.track.filePath)) {
+        item.track = historyTrack(track)
+        if (!['local', 'generated'].includes(track.provider) && (track.audioUrl || track.sourceUrl)) {
+          item.status = 'linked'
+          delete item.track.filePath
+          delete item.track.bytes
+          delete item.track.audioEvidence
+          delete item.downloadRoot
+        } else if (track.filePath) item.status = 'ready'
+        else throw new Error('这首音乐没有可收藏的地址或本地文件。')
+        delete item.error
       }
       write(data); return item
     },

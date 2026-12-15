@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { IconLayoutGrid, IconSearch, IconUpload } from '@tabler/icons-react'
 import { OxlycLoadingMark } from '../../design'
 import { cn } from '../../utils/cn'
-import { AssetPreviewButton } from './AssetHoverPreview'
+import { AssetPreviewButton } from './AssetPreviewButton'
 import { AssetBrowserThumb } from './AssetBrowserThumb'
 import { useAssetPool } from './useAssetPool'
 import { useDramaVideoReferences, withDramaVideoReferences } from './useDramaVideoReferences'
@@ -30,6 +30,31 @@ type AssetPickerProps = {
 }
 
 const ACCEPT_ATTR: Record<AssetKind, string> = { image: 'image/*', video: 'video/*', audio: 'audio/*' }
+
+function CanvasAssetRow({ children }: { children: React.ReactNode }): JSX.Element {
+  const ref = React.useRef<HTMLDivElement>(null)
+  React.useEffect(() => {
+    const row = ref.current
+    if (!row) return
+    const onWheel = (event: WheelEvent) => {
+      if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.shiftKey) return
+      const { deltaX, deltaY } = event
+      if (!deltaY || Math.abs(deltaX) > Math.abs(deltaY)) return
+      // At either end, let the picker scroll vertically to the other sections.
+      const remaining = deltaY > 0 ? row.scrollWidth - row.clientWidth - row.scrollLeft : row.scrollLeft
+      if (remaining < 1) return
+      event.preventDefault()
+      event.stopPropagation()
+      const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? row.clientWidth : 1
+      row.scrollLeft += deltaY * unit
+    }
+    row.addEventListener('wheel', onWheel, { passive: false })
+    return () => row.removeEventListener('wheel', onWheel)
+  }, [])
+  return <div ref={ref} data-asset-picker-canvas-row className="flex gap-[6px] overflow-x-auto overflow-y-hidden pb-[2px]">
+    {children}
+  </div>
+}
 
 function PickerItem({ asset, onPick, dimmed }: { asset: AssetRef; onPick: (asset: AssetRef) => void; dimmed?: boolean }): JSX.Element {
   const { t } = useTranslation()
@@ -102,9 +127,9 @@ export default function AssetPicker({ projectId, videoReferences, accept, onPick
           <div className={cn('flex flex-col gap-[6px]')}>
             <span className={cn('text-oxlyc-ink-40 text-micro')}>{t('assetLibrary.picker.canvas')}</span>
             {/* 画布:单行横滚(样张 .pkRow),不换行——否则几十张图堆叠把 picker 撑到溢出视口 */}
-            <div className={cn('flex gap-[6px] overflow-x-auto overflow-y-hidden pb-[2px]')}>
+            <CanvasAssetRow>
               {canvasAssets.map((asset) => <div key={asset.id} className={cn('shrink-0')}><PickerItem asset={asset} onPick={onPick} dimmed={isDimmed(asset.kind)} /></div>)}
-            </div>
+            </CanvasAssetRow>
           </div>
         ) : null}
 

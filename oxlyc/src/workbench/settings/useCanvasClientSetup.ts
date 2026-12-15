@@ -1,14 +1,18 @@
 import React from 'react'
+import { useTranslation } from 'react-i18next'
 import type { NativeCanvasAgent } from '../../../electron/shared/nativeCanvas'
 import { getDesktopBridge } from '../../desktop/bridge'
 import { CANVAS_SETUP_CLIENTS, type CanvasSetupClient, type CanvasSetupSnapshot } from '../../../electron/shared/canvasClientSetup'
 
 const empty: CanvasSetupSnapshot = { revision: -1, clients: {} }
 type ActionError = { action: 'setup' | 'login'; message: string }
-export function useCanvasClientSetup(active: boolean, onChange: (client: CanvasSetupClient, verify: boolean) => void) {
+export function useCanvasClientSetup(active: boolean, onChange: (client: NativeCanvasAgent, verify: boolean) => void) {
+  const { t } = useTranslation()
   const api = getDesktopBridge()?.nativeCanvas
   const [snapshot, setSnapshot] = React.useState(empty)
   const [errors, setErrors] = React.useState<Partial<Record<NativeCanvasAgent | 'refresh', ActionError>>>({})
+  const [connectingDoubao, setConnectingDoubao] = React.useState(false)
+  const doubaoConnection = React.useRef<Promise<void> | null>(null)
   const last = React.useRef(empty)
   const changed = React.useRef(onChange)
   changed.current = onChange
@@ -39,14 +43,27 @@ export function useCanvasClientSetup(active: boolean, onChange: (client: CanvasS
       setErrors(previous => ({ ...previous, [key]: { action, message: reason instanceof Error ? reason.message : String(reason) } }))
     }
   }
-  return { clients: snapshot.clients, errors, available: !!api?.installClient,
-    checking: CANVAS_SETUP_CLIENTS.some(client => snapshot.clients[client]?.checking),
-    refresh: () => invoke('refresh', () => api?.refreshClients?.()),
-    run: (client: CanvasSetupClient, action: 'install' | 'update') => invoke(client, () => api?.installClient?.(client, action)),
-    login: (client: NativeCanvasAgent, region?: 'cn' | 'global') => invoke(client, async () => {
+  const login = (client: NativeCanvasAgent, region?: 'cn' | 'global') => {
+    const signIn = () => invoke(client, async () => {
       const result = await api?.login(client, region)
-      if (result && !result.ok) throw new Error(result.error || '登录未完成，请重试。')
-    }, 'login'),
+      if (result && !result.ok) throw new Error(result.error || (client === 'doubao'
+        ? t('settings.connections.canvasAgents.doubaoConnectFailed') : '登录未完成，请重试。'))
+      if (client === 'doubao' && result?.ok) changed.current(client, true)
+    }, 'login')
+    if (client !== 'doubao') return signIn()
+    if (doubaoConnection.current) return doubaoConnection.current
+    setConnectingDoubao(true)
+    doubaoConnection.current = signIn().finally(() => {
+      doubaoConnection.current = null
+      setConnectingDoubao(false)
+    })
+    return doubaoConnection.current
+  }
+  return { clients: snapshot.clients, errors, connectingDoubao, available: !!api?.installClient,
+    checking: CANVAS_SETUP_CLIENTS.some(client => snapshot.clients[client]?.checking),
+    refresh: (client?: CanvasSetupClient) => invoke(client ?? 'refresh', () => api?.refreshClients?.(client)),
+    run: (client: CanvasSetupClient, action: 'install' | 'update') => invoke(client, () => api?.installClient?.(client, action)),
+    login,
   }
 }
 export type CanvasClientSetup = ReturnType<typeof useCanvasClientSetup>

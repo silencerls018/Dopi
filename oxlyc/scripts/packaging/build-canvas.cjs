@@ -33,6 +33,8 @@ async function main() {
   run(path.join(root, 'scripts/build-tailwind.mjs'), ['--minify']);
   run(path.join(path.dirname(fromRoot.resolve('vite/package.json')), 'bin/vite.js'), ['build', '--mode', 'production', '--outDir', path.join(stage, 'dist')]);
   run(fromRoot.resolve('typescript/bin/tsc'), ['-p', 'electron/tsconfig.json', '--sourceMap', 'false', '--outDir', path.join(stage, 'dist-electron')]);
+  const { bundlePreload } = await import('../build-electron.mjs');
+  await bundlePreload(root, path.join(stage, 'dist-electron'));
   const esbuild = createRequire(fromRoot.resolve('vite/package.json'))('esbuild');
   for (const file of walk(path.join(stage, 'dist-electron'))) {
     if (file.endsWith('.js')) {
@@ -103,7 +105,7 @@ async function main() {
       asarUnpack: ['node_modules/@ffmpeg-installer/**', 'node_modules/@ffprobe-installer/**'],
       extraResources: [
         { from: path.join(root, 'resources/depth-video-tool/v1'), to: 'depth-video-tool/v1', filter: ['**/*'] },
-        { from: path.join(root, '.generated/hermes-desktop'), to: 'hermes-desktop', filter: ['index.html', 'oxlyc-boot-theme.js', 'apple-touch-icon.png', 'assets/**', 'emojibase/**', '!**/*.map'] },
+        { from: path.join(root, '.generated/hermes-desktop'), to: 'hermes-desktop', filter: ['index.html', 'oxlyc-build.json', 'oxlyc-boot-theme.js', 'apple-touch-icon.png', 'assets/**', 'emojibase/**', 'webapp/**', '!**/*.map'] },
       ],
       win: { icon: path.join(root, 'build/icon.ico'), target: [{ target: 'nsis', arch: ['x64'] }] },
       nsis: { oneClick: false, perMachine: false, allowToChangeInstallationDirectory: true,

@@ -30,6 +30,12 @@ function omniShot(): GenerationCanvasNode {
 }
 
 describe('planCanvasAssetReference', () => {
+  it('counts files already selected in the shot prompt when the picker opens', () => {
+    const source = character('hero')
+    const target = {...omniShot(), prompt:'[素材引用]\n@[asset:https%3A%2F%2Fexample.test%2Fshot.png]'}
+    expect(planCanvasAssetReference({sourceNodeId:source.id,targetNodeId:target.id,slotMetaKey:'referenceImageUrls',slotMax:1,nodes:[target,source],edges:[]}))
+      .toEqual({ok:false,reason:'slot_full'})
+  })
   it('角色画布图片 → 分镜视频，规划为真实有序角色参考边', () => {
     const source = character('hero')
     const target = omniShot()

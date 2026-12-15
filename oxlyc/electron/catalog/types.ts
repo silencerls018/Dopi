@@ -296,7 +296,7 @@ export type HttpOperation = {
   process?: {
     bin: string;
     args: string[];
-    parser: "dreamina-cli" | "codex-cli-image" | "libtv-cli" | "native-media" | "oiioii-cli" | "media-cli" | "creative-media" | "sixhome" | "sixhome-image";
+    parser: "dreamina-cli" | "codex-cli-image" | "libtv-cli" | "native-media" | "oiioii-cli" | "tapnow-mcp" | "media-cli" | "creative-media" | "sixhome" | "sixhome-image";
     appendDownloadDir?: boolean;
     /**
      * 特殊 arg 构建器（声明驱动分派）。缺省=用 `args` 模板渲染。"multiframe"=多帧按图数变形（2 图 shorthand /

@@ -4,14 +4,16 @@ import { describeWorkBuddyFailure } from '../workbuddyAgent/workerLaunch';
 import { stopNativeCanvasProcess } from './processStop';
 
 export type WorkBuddyFrame = { jsonrpc?: string; id?: string | number; method?: string; params?: Record<string, unknown>;
-  result?: Record<string, unknown>; error?: { message?: string } };
+  result?: Record<string, unknown>; error?: { message?: string; code?: number } };
 const MAX_FRAME = 8 * 1024 * 1024;
+const EXIT_DRAIN_MS = 2_000;
 
 /** Native ACP transport, separate from the Hermes decision-only ACP worker. */
 export class WorkBuddyCanvasRpc {
   readonly child: RpcChild;
   stopped: Promise<void> = Promise.resolve();
   private closed = false;
+  private exitDrain?: ReturnType<typeof setTimeout>;
   private sequence = 0;
   private buffer = '';
   private pending = new Map<number, { resolve(value: Record<string, unknown>): void; reject(error: Error): void }>();
@@ -22,9 +24,23 @@ export class WorkBuddyCanvasRpc {
     this.child.stdout.setEncoding('utf8');
     // CLI diagnostics can contain account data. Never send raw stderr to the UI.
     this.child.stderr.on('data', () => undefined);
-    this.child.stdin.on('error', error => this.fail(error));
+    this.child.stdin.on('error', error => { if (!this.exitDrain) this.fail(error); });
     this.child.on('error', error => this.fail(error));
-    this.child.on('close', () => { if (!this.closed) this.fail(new Error('原生进程提前退出，请检查 WorkBuddy 登录或更新 CLI')); });
+    const processExited = () => this.fail(new Error('本机进程已退出，未收到完整回复。'));
+    this.child.on('close', processExited);
+    this.child.once('exit', () => {
+      // stdout can deliver the final frame after exit. A descendant may also keep the
+      // pipes open after the ACP process is gone, so do not wait forever for close.
+      if (this.closed) this.releaseExitedPipes();
+      else this.exitDrain = setTimeout(processExited, EXIT_DRAIN_MS);
+    });
+    const outputEnded = () => {
+      if (this.exitDrain) processExited();
+      else this.fail(new Error('本机连接已断开，未收到完整回复。'));
+    };
+    this.child.stdout.once('end', outputEnded);
+    this.child.stdout.once('close', outputEnded);
+    this.child.stdout.on('error', error => this.fail(error));
     this.child.stdout.on('data', (chunk: string) => {
       this.buffer += chunk;
       let end: number;
@@ -37,7 +53,7 @@ export class WorkBuddyCanvasRpc {
         const waiting = !frame.method && typeof frame.id === 'number' ? this.pending.get(frame.id) : undefined;
         if (waiting) {
           this.pending.delete(frame.id as number);
-          if (frame.error) waiting.reject(new Error(describeWorkBuddyFailure(frame.error.message)));
+          if (frame.error) waiting.reject(Object.assign(new Error(describeWorkBuddyFailure(frame.error.message)), { code: frame.error.code }));
           else waiting.resolve(frame.result || {});
         } else this.onFrame?.(frame);
       }
@@ -56,21 +72,37 @@ export class WorkBuddyCanvasRpc {
       try { this.send({ id, method, params }); } catch (error) { this.fail(error); }
     });
   }
+  async supportsSteering(): Promise<boolean> {
+    // CodeBuddy does not advertise steer in initialize. With no session or content the
+    // extension rejects invalid params (-32602); older CLIs report method not found.
+    try { await this.request('session/steer', {}); }
+    catch (error) { return error instanceof Error && 'code' in error && error.code === -32602; }
+    return false;
+  }
   notify(method: string, params: Record<string, unknown>) { if (!this.closed) this.send({ method, params }); }
   respond(id: string | number, result: Record<string, unknown>) { if (!this.closed) this.send({ id, result }); }
   respondError(id: string | number, message: string) { if (!this.closed) this.send({ id, error: { message, ...{ code: -32601 } } }); }
   private fail(value: unknown) {
     if (this.closed) return;
     const error = new Error(describeWorkBuddyFailure(value));
-    this.onError?.(error);
     this.close(error);
+    this.onError?.(error);
+  }
+  private releaseExitedPipes() {
+    this.child.stdin.destroy();
+    this.child.stdout.destroy();
+    this.child.stderr.destroy();
   }
   close(error = new Error('WorkBuddy 请求已结束')) {
     if (this.closed) return;
     this.closed = true;
+    const exited = this.exitDrain !== undefined;
+    clearTimeout(this.exitDrain);
+    this.exitDrain = undefined;
     for (const request of this.pending.values()) request.reject(error);
     this.pending.clear();
     this.stopped = stopNativeCanvasProcess(this.child);
     void this.stopped.catch(() => undefined);
+    if (exited) this.releaseExitedPipes();
   }
 }

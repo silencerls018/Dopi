@@ -52,7 +52,7 @@ console.log(`AGNES verify · key ${mask(key)}\n`);
 }
 
 // ── 2) 图片 文生图（生产 body：size + extra_body.response_format）──
-let editInput = null;
+let editInput;
 {
   const body = { model: "agnes-image-2.1-flash", prompt: PROMPT, size: "1024x1024", extra_body: { response_format: "url" } };
   const r = await post("/v1/images/generations", body);

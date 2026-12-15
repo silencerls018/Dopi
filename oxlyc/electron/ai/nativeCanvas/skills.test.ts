@@ -3,7 +3,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { zipSync } from 'fflate'
-import { deleteNativeCanvasSkill, importNativeCanvasSkill, listNativeCanvasSkills, resolveNativeCanvasSkills } from './skills'
+import { deleteNativeCanvasSkill, importNativeCanvasSkill, listNativeCanvasSkills, renameNativeCanvasSkill, resolveNativeCanvasSkills } from './skills'
 import { NATIVE_SKILL_LIMITS } from './skillFiles'
 import { LEGACY_NATIVE_CANVAS_SKILL_IDS } from '../../shared/nativeCanvas'
 
@@ -26,6 +26,55 @@ function write(relative: string, content: string | Uint8Array): string {
 }
 
 describe('native canvas Skill library', () => {
+  it('stores display names per import and leaves original packages and runtime names unchanged', () => {
+    const source = write('source/SKILL.md', markdown)
+    const first = importNativeCanvasSkill(source).skill, second = importNativeCanvasSkill(source).skill
+    const resolved = resolveNativeCanvasSkills([first.id, second.id])
+    const name = '分镜 / 甲 🎬'
+    expect(renameNativeCanvasSkill(first.id, ' ' + name + ' ')).toEqual({ ...first, displayName: name })
+    expect(listNativeCanvasSkills()).toContainEqual(second)
+    expect(renameNativeCanvasSkill(second.id, name)).toEqual({ ...second, displayName: name })
+    expect(listNativeCanvasSkills()).toEqual(expect.arrayContaining([{ ...first, displayName: name }, { ...second, displayName: name }]))
+    expect(resolveNativeCanvasSkills([first.id, second.id])).toEqual(resolved)
+    for (const file of [source, ...resolved.map(item => item.path)]) expect(fs.readFileSync(file)).toEqual(markdown)
+    expect(renameNativeCanvasSkill(first.id, '')).toEqual(first)
+    expect(renameNativeCanvasSkill(second.id, second.name)).toEqual(second)
+    expect(listNativeCanvasSkills()).toEqual(expect.arrayContaining([first, second]))
+  })
+
+  it('rejects invalid display names and unsupported imports without losing a previous name', () => {
+    const { skill } = importNativeCanvasSkill(write('plain/SKILL.md', '# 原始名称\n普通内容'))
+    const [before] = resolveNativeCanvasSkills([skill.id])
+    const displayName = '哦'.repeat(120)
+    renameNativeCanvasSkill(skill.id, displayName)
+    for (const name of [displayName + '哦', '双\n行', '无\0效']) expect(() => renameNativeCanvasSkill(skill.id, name)).toThrow('显示名称')
+    for (const id of ['builtin:text-writing', 'user:../../outside', 'user:00000000-0000-0000-0000-000000000000']) {
+      expect(() => renameNativeCanvasSkill(id, '别名')).toThrow()
+    }
+    expect(listNativeCanvasSkills()).toEqual([{ ...skill, displayName }])
+    expect(resolveNativeCanvasSkills([skill.id])).toEqual([before])
+    deleteNativeCanvasSkill(skill.id)
+    expect(() => renameNativeCanvasSkill(skill.id, '别名')).toThrow('已不存在')
+    expect(listNativeCanvasSkills()).toEqual([])
+  })
+
+  it('falls back to the original name on unreadable metadata and refuses linked display names', () => {
+    const { skill } = importNativeCanvasSkill(write('plain/SKILL.md', markdown))
+    const file = path.join(fixture, 'settings/native-canvas-skills/user', skill.id.slice(5), 'display-name.json')
+    for (const invalid of ['{', '42', '"too long"' + ' '.repeat(1024)]) {
+      fs.writeFileSync(file, invalid)
+      expect(listNativeCanvasSkills()).toEqual([skill])
+    }
+    const restored = renameNativeCanvasSkill(skill.id, '展示名')
+    expect(listNativeCanvasSkills()).toEqual([restored])
+    renameNativeCanvasSkill(skill.id, '')
+    const outside = write('outside/name.json', '"外部文件"')
+    fs.symlinkSync(path.dirname(outside), file, process.platform === 'win32' ? 'junction' : 'dir')
+    expect(listNativeCanvasSkills()).toEqual([skill])
+    for (const value of ['新别名', '']) expect(() => renameNativeCanvasSkill(skill.id, value)).toThrow('显示名称文件无效')
+    expect(fs.readFileSync(outside, 'utf8')).toBe('"外部文件"')
+  })
+
   it('removes only the imported copy from discovery and preserves the source and other imports', () => {
     const source = write('source/SKILL.md', markdown)
     const first = importNativeCanvasSkill(source).skill, second = importNativeCanvasSkill(source).skill

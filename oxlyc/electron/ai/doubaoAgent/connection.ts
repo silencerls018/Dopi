@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process';
+import { DOUBAO_DESKTOP_CONNECT_LABEL } from '../../shared/canvasClientSetup';
 import { doubaoConnectionStatus, type DoubaoLocation } from './runtime';
 
 type ConnectionState = { available: boolean; identityMismatch?: boolean };
@@ -35,5 +36,5 @@ export async function ensureDoubaoConnection(location: DoubaoLocation, options: 
     if (await ready()) return;
     await wait();
   }
-  throw new Error('豆包本机连接不可用：启动后未检测到连接端口。若豆包已在后台运行，请从菜单或托盘完整退出后再点“启动豆包连接”；若刚启动，请等待聊天界面加载后重试。');
+  throw new Error(`豆包本机连接不可用：启动后未检测到连接端口。若豆包已在后台运行，请从菜单或托盘完整退出后再点“${DOUBAO_DESKTOP_CONNECT_LABEL}”；若刚启动，请等待聊天界面加载后重试。`);
 }

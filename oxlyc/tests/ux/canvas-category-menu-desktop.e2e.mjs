@@ -46,7 +46,7 @@ try {
   page = await app.firstWindow()
   page.setDefaultTimeout(20000)
   page.on('pageerror', error => errors.push(error.message))
-  await page.waitForLoadState('domcontentloaded')
+  await page.locator('.library-start-actions').waitFor()
   await page.evaluate(async () => {
     await window.oxlycDesktop.projects.create({ id: 'category-menu-check', name: '分组菜单验收', payload: {
       generationCanvas: { nodes: [], edges: [], groups: [], selectedNodeIds: [] },

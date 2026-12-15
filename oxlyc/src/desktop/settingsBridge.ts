@@ -1,3 +1,5 @@
+import type { CollaborationSettings, CollaborationSettingsPatch } from '../../electron/settings/collaborationSettings'
+
 export type DesktopProjectLocation = {
   path: string
   source: 'environment' | 'custom' | 'default'
@@ -29,8 +31,8 @@ export type DesktopSettingsBridge = {
     set: (payload: unknown) => Promise<import('../../electron/settings/notificationSettingsContract').NotificationSettings>
   }
   collaboration: {
-    get: () => Promise<import('../../electron/settings/collaborationSettings').CollaborationSettings>
-    set: (payload: unknown) => Promise<import('../../electron/settings/collaborationSettings').CollaborationSettings>
+    get: () => Promise<CollaborationSettings>
+    set: (payload: CollaborationSettingsPatch) => Promise<CollaborationSettings>
   }
   crewAcceptance: {
     get: () => Promise<import('../../electron/kanban/crewAcceptance').CrewAcceptanceState>

@@ -53,6 +53,7 @@ export function PromptLibraryContent({
 }: PromptLibraryContentProps): JSX.Element {
   const { t } = useTranslation()
   const [category, setCategory] = React.useState<PromptCategory>('all')
+  const categoryId = React.useId()
   const [query, setQuery] = React.useState('')
   const [selected, setSelected] = React.useState<Selected | null>(null)
   const [scrollEl, setScrollEl] = React.useState<HTMLDivElement | null>(null)
@@ -80,7 +81,8 @@ export function PromptLibraryContent({
   const width = contentWidth || (compact ? 416 : 920) // 测量前的合理回退（库侧栏 / 960 面板）
   const minCardWidth = compact ? COMPACT_CARD_WIDTH : MIN_CARD_WIDTH
   const minCols = compact ? 1 : 2
-  const maxCols = compact ? 2 : 5
+  // A dock can be widened to the full work area. Keep a readable cover size there too.
+  const maxCols = 6
   const cols = Math.max(minCols, Math.min(maxCols, Math.floor((width + GRID_GAP) / (minCardWidth + GRID_GAP))))
   React.useEffect(() => {
     if (!active || !onClose) return
@@ -144,14 +146,31 @@ export function PromptLibraryContent({
       role="tablist"
       aria-label={t('libraries.prompt.categoryAria')}
     >
-      {CATEGORY_OPTIONS.map((option) => {
+      {CATEGORY_OPTIONS.map((option, index) => {
         const activeOption = category === option.value
         return (
           <button
             key={option.value}
             type="button"
             role="tab"
+            id={`${categoryId}-${option.value}`}
+            aria-controls={`${categoryId}-results`}
             aria-selected={activeOption}
+            tabIndex={activeOption ? 0 : -1}
+            onKeyDown={event => {
+              const count = CATEGORY_OPTIONS.length
+              const target = {
+                ArrowLeft: (index + count - 1) % count,
+                ArrowRight: (index + 1) % count,
+                Home: 0,
+                End: count - 1,
+              }[event.key]
+              if (target === undefined) return
+              event.preventDefault()
+              event.stopPropagation()
+              setCategory(CATEGORY_OPTIONS[target].value)
+              event.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>('[role="tab"]')[target]?.focus()
+            }}
             className={cn(
               'text-caption cursor-pointer border-0 bg-transparent whitespace-nowrap',
               'transition-[background,color] duration-[var(--oxlyc-transition-fast)]',
@@ -215,7 +234,13 @@ export function PromptLibraryContent({
           </div>
 
           {/* 网格 / 状态 */}
-          <div ref={setScrollEl} className={cn('studio-grid prompt-library-grid flex-1 overflow-y-auto select-none', compact ? 'px-3 pb-3' : 'px-5 pb-5')}>
+          <div
+            ref={setScrollEl}
+            role="tabpanel"
+            id={`${categoryId}-results`}
+            aria-labelledby={`${categoryId}-${category}`}
+            className={cn('studio-grid prompt-library-grid flex-1 overflow-y-auto select-none', compact ? 'px-3 pb-3' : 'px-5 pb-5')}
+          >
             {showComposer ? (
               <UserPromptComposer
                 key={editing?.id ?? 'new'}

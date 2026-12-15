@@ -1,5 +1,5 @@
 // Kept byte-stable for the packaged desktop CSP hash.
-export const reportClient = String.raw`// The frame has an opaque origin. It can send only named navigation intents after an actual click.
+export const reportClient = `// The frame has an opaque origin. It can send only named navigation intents after an actual click.
 function viewerClient() {
     const channel = document.querySelector('meta[name=dopi-report-channel]').content;
     function send(action, value = '') { parent.postMessage({ channel, action, value }, '*'); }
@@ -16,10 +16,15 @@ function viewerClient() {
             send('close');
         }
     });
-    window.addEventListener('message', event => {
+    const updates = new MessageChannel();
+    updates.port1.onmessage = event => {
         const data = event.data;
-        if (event.source !== parent || data?.channel !== channel)
+        if (data?.channel !== channel)
             return;
+        if (data.type === 'theme' && (data.scheme === 'light' || data.scheme === 'dark')) {
+            document.documentElement.dataset.theme = data.scheme;
+            return;
+        }
         if (data.type === 'scene' && typeof data.id === 'string') {
             const jump = Array.from(document.querySelectorAll('.jump[data-mode="scene"]')).find(b => b.dataset.key === data.id);
             if (jump) {
@@ -30,7 +35,7 @@ function viewerClient() {
             if (!group)
                 return;
             document.querySelector('[data-view="scene"]')?.click();
-            const label = [group.eyebrow, group.title].filter(Boolean).join('　');
+            const label = [group.eyebrow, group.title].filter(Boolean).join('\u3000');
             Array.from(document.querySelectorAll('#directory .entry')).find(b => b.firstElementChild?.textContent === label)?.click();
         }
         if (data.type !== 'assets' || !Array.isArray(data.assets))
@@ -56,7 +61,7 @@ function viewerClient() {
                     prompt.textContent = item.editedPrompt;
             }
         }
-    });
-    send('ready');
+    };
+    parent.postMessage({ channel, action: 'ready' }, '*', [updates.port2]);
 }
 viewerClient()`

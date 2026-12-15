@@ -22,6 +22,8 @@ import { WindowControls } from "../ui/app-shell/WindowControls";
 import { WorkbenchTitlebarActions } from "../ui/app-shell/WorkbenchTitlebarActions";
 import { handleWindowTitlebarDoubleClick } from "../ui/app-shell/windowTitlebarDoubleClick";
 import { AgentWorkBanner } from "./kanban/AgentWorkBanner";
+import type { OfficialBotProps } from "./bots/OfficialHermesBotWorkspace";
+import { showInfoToast } from "../utils/showInfoToast";
 import type { LocalProjectSummary } from "./library/localProjectStore";
 import {
     CanvasFocusModeProvider,
@@ -41,7 +43,7 @@ const CreationWorkspace = CANVAS_EDITION ? () => null : lazyWithChunkBoundary(
     "创作区",
     () => import("./creation/CreationWorkspace"),
 );
-const BotWorkspace = CANVAS_EDITION ? (_props: { projectId?: string; projectName?: string }) => null : lazyWithChunkBoundary("BOT 模式", () => import("./bots/HermesBotWorkspace").then((module) => ({ default: module.HermesBotWorkspace })));
+const BotWorkspace = CANVAS_EDITION ? (_props: OfficialBotProps) => null : lazyWithChunkBoundary("BOT 模式", () => import("./bots/OfficialHermesBotWorkspace"));
 
 type WorkbenchShellProps = {
     generation: React.ReactNode;
@@ -78,6 +80,7 @@ const MODE_BY_STEP_PARAM: Record<string, WorkspaceMode> = {
 
 type WorkspaceSlotProps = {
     active: boolean;
+    keepLayout?: boolean;
     children: React.ReactNode;
     label: string;
 };
@@ -101,16 +104,23 @@ function WorkspaceLoading({ label }: { label: string }): JSX.Element {
 
 function WorkspaceSlot({
     active,
+    keepLayout = false,
     children,
     label,
 }: WorkspaceSlotProps): JSX.Element {
+    const setSlot = React.useCallback((element: HTMLDivElement | null) => {
+        if (element) element.inert = !active;
+    }, [active]);
     return (
         <div
+            ref={setSlot}
             className={cn(
                 "workbench-shell__workspace",
                 "w-full h-full min-w-0 min-h-0",
+                !active && keepLayout && "absolute inset-0 invisible pointer-events-none",
             )}
-            hidden={!active}>
+            aria-hidden={!active || undefined}
+            hidden={!active && !keepLayout}>
             <React.Suspense
                 fallback={active ? <WorkspaceLoading label={label} /> : null}>
                 {children}
@@ -180,9 +190,22 @@ export default function WorkbenchShell({
     const [botMode, setBotMode] = React.useState(false);
     const [mountedBotProject, setMountedBotProject] = React.useState<string | null>(null);
     React.useEffect(() => {
-        if (botMode && projectId) setMountedBotProject(projectId);
-        else if (mountedBotProject !== projectId) setMountedBotProject(null);
-    }, [botMode, projectId, mountedBotProject]);
+        if (CANVAS_EDITION || !projectId || projectReading) return;
+        if (botMode) {
+            setMountedBotProject(projectId);
+            return;
+        }
+        const hasVisitedBotWebapp = window.oxlycDesktop?.agentRuntime?.hasVisitedBotWebapp;
+        if (mountedBotProject === projectId || !hasVisitedBotWebapp) return;
+        // Returning BOT projects can authenticate their own hidden guest while the canvas is in use.
+        let cancelled = false;
+        const idle = window.requestIdleCallback(() => {
+            void hasVisitedBotWebapp(projectId).then(visited => {
+                if (!cancelled && visited) setMountedBotProject(projectId);
+            }).catch(() => {});
+        }, { timeout: 2000 });
+        return () => { cancelled = true; window.cancelIdleCallback(idle); };
+    }, [botMode, projectId, projectReading, mountedBotProject]);
     const creationBackgroundMode = useCreationBackgroundMode();
     const creationStarfieldActive = workspaceMode === "creation" && creationBackgroundMode === "starfield";
 
@@ -220,15 +243,17 @@ export default function WorkbenchShell({
     }, [setWorkspaceMode]);
 
     React.useEffect(() => {
+        // The official BOT page controls the live canvas camera, including when opened from creation.
+        const neededMode = botMode ? "generation" : workspaceMode;
         setMountedWorkspaceModes((current) =>
-            current.includes(workspaceMode)
+            current.includes(neededMode)
                 ? current
-                : [...current, workspaceMode],
+                : [...current, neededMode],
         );
-    }, [workspaceMode]);
+    }, [workspaceMode, botMode]);
 
     React.useEffect(() => {
-        if (workspaceMode !== "generation") {
+        if (workspaceMode !== "generation" || botMode) {
             const desktopWindow = window.oxlycDesktop?.window;
             if (isWindows && desktopWindow?.setFullscreen && canvasFocusModeRef.current) {
                 applyCanvasFocusMode(false);
@@ -260,14 +285,14 @@ export default function WorkbenchShell({
             applyCanvasFocusMode(next);
             void desktopWindow.setFullscreen(next)
                 .then(() => {
-                    if (!active) return;
+                    if (!active || canvasFocusModeRef.current !== next) return;
                     fullscreenTransitionRef.current = false;
                     // Electron can report the old native state during a window
                     // transition. The user's request, not media state, owns focus.
                     applyCanvasFocusMode(next);
                 })
                 .catch(() => {
-                    if (!active) return;
+                    if (!active || canvasFocusModeRef.current !== next) return;
                     fullscreenTransitionRef.current = false;
                     applyCanvasFocusMode(!next);
                 });
@@ -278,7 +303,7 @@ export default function WorkbenchShell({
             fullscreenTransitionRef.current = false;
             window.removeEventListener("keydown", handleKeyDown, true);
         };
-    }, [applyCanvasFocusMode, isWindows, workspaceMode]);
+    }, [applyCanvasFocusMode, isWindows, workspaceMode, botMode]);
 
     const handleWorkspaceModeChange = React.useCallback(
         (mode: WorkspaceMode) => {
@@ -295,15 +320,53 @@ export default function WorkbenchShell({
         setBotMode(active);
     }, []);
 
+    // Consume each click only after the current project's authenticated guest is ready.
+    // A later ordinary visit to BOT must leave the user's selected conversation alone.
+    const pendingSession = React.useRef<{ projectId: string; resetAt: number; profile: string; sessionId: string; opening?: boolean } | null>(null);
+    React.useLayoutEffect(() => {
+        if (!botMode || pendingSession.current?.projectId !== projectId || pendingSession.current?.resetAt !== resetAt) pendingSession.current = null;
+    }, [botMode, projectId, resetAt]);
+    const openBotSession = React.useCallback((profile: string, sessionId: string) => {
+        if (!projectId || projectReading || !profile || !sessionId) return;
+        pendingSession.current = { projectId, resetAt, profile, sessionId };
+        handleBotModeChange(true);
+    }, [projectId, projectReading, resetAt, handleBotModeChange]);
+    const focusPendingSession = React.useCallback(async (viewId: string) => {
+        const target = pendingSession.current;
+        if (!target || target.opening) return;
+        target.opening = true;
+        const focus = () => window.oxlycDesktop?.agentRuntime?.focusBotWebappSession?.(viewId, target.profile, target.sessionId).catch(() => false);
+        let opened = await focus();
+        // On a cold start the guest's first layout can be superseded by the
+        // authenticated document. Retry once, with the same project and view.
+        if (!opened && pendingSession.current === target) {
+            await new Promise(resolve => window.setTimeout(resolve, 600));
+            if (pendingSession.current !== target) return;
+            opened = await focus();
+        }
+        if (pendingSession.current !== target) return;
+        pendingSession.current = null;
+        if (!opened) {
+            handleBotModeChange(false);
+            showInfoToast(t('botMode.sessionUnavailable'));
+        }
+    }, [handleBotModeChange, t]);
+
     React.useEffect(() => {
         const reveal = (event: Event) => {
-            if ((event as CustomEvent).detail?.projectId !== projectId) return;
+            const request = (event as CustomEvent).detail;
+            if (request?.projectId !== projectId) return;
+            if (request.openAssistant && canvasFocusModeRef.current) {
+                applyCanvasFocusMode(false);
+                fullscreenTransitionRef.current = false;
+                if (isWindows) void window.oxlycDesktop?.window?.setFullscreen?.(false).catch(() => undefined);
+            }
             setBotMode(false);
             handleWorkspaceModeChange("generation");
         };
         window.addEventListener(DRAMA_REVEAL_CANVAS_EVENT, reveal);
         return () => window.removeEventListener(DRAMA_REVEAL_CANVAS_EVENT, reveal);
-    }, [projectId, handleWorkspaceModeChange]);
+    }, [projectId, handleWorkspaceModeChange, applyCanvasFocusMode, isWindows]);
 
     const handleRevealTaskNode = React.useCallback((nodeId: string) => {
         setBotMode(false);
@@ -361,7 +424,7 @@ export default function WorkbenchShell({
                         aria-hidden="true"
                     />
                     <div ref={actionsRef} className="h-full shrink-0">
-                        <WorkbenchTitlebarActions projectId={projectId} projectName={projectName} onRevealTaskNode={handleRevealTaskNode} />
+                        <WorkbenchTitlebarActions projectId={projectId} projectName={projectName} onRenameProject={onRenameProject} onRevealTaskNode={handleRevealTaskNode} />
                     </div>
                     <WindowControls className="relative z-[2]" />
                 </div>
@@ -380,7 +443,7 @@ export default function WorkbenchShell({
             /></div> : null}
 
             {/* 看板 Agent 工作状态横幅：谁在干活 / 谁干完了（Issue #73）。 */}
-            {!CANVAS_EDITION && !canvasFocusMode && !botMode ? <AgentWorkBanner /> : null}
+            {!CANVAS_EDITION && !canvasFocusMode && !botMode ? <AgentWorkBanner onOpenSession={projectReading ? undefined : openBotSession} /> : null}
 
             {/* 项目库在各工作区常驻；资源与分组面板沿用生成区原有行为。 */}
             {projectReading ? <span className="sr-only" role="status">{t('studio.canvasOpening.reading')}</span> : null}
@@ -394,6 +457,7 @@ export default function WorkbenchShell({
                 {!canvasFocusMode ? (
                     <ProjectExplorerSidebar
                         projectsOnly={workspaceMode !== "generation" || botMode}
+                        railOnly={botMode && !projectLibraryActive}
                         projectId={projectId ?? null}
                         categories={categories}
                         projects={projects}
@@ -418,10 +482,8 @@ export default function WorkbenchShell({
                         <div className="absolute inset-0 z-30"><WorkspaceLoading label={t('studio.canvasOpening.reading')} /></div>
                     ) : null}
                     {projectId && (botMode || mountedBotProject === projectId) ? (
-                        // Keep the current project's native stores/composer alive across
-                        // mode switches. A project switch still replaces the whole iframe.
                         <WorkspaceSlot active={botMode && !projectLibraryActive} label={t("botMode.button")}>
-                            <BotWorkspace key={`${projectId}:${resetAt}`} projectId={projectId} projectName={projectName} />
+                            <BotWorkspace key={`${projectId}:${resetAt}`} projectId={projectId} projectReady={!projectReading} active={botMode && !projectLibraryActive && !projectReading} onActive={focusPendingSession} />
                         </WorkspaceSlot>
                     ) : null}
                     {projectLibraryActive ? (
@@ -441,6 +503,7 @@ export default function WorkbenchShell({
                     {mountedWorkspaceModes.includes("generation") ? (
                         <WorkspaceSlot
                             active={!botMode && workspaceMode === "generation" && !projectLibraryActive}
+                            keepLayout={botMode}
                             label={t("workspace.generation")}>
                             <CanvasFocusModeProvider value={canvasFocusMode}>
                                 <GenerationWorkspace

@@ -8,6 +8,7 @@ import { spawn } from "node:child_process";
 import { statSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { isNetworkTimeout } from "./dreaminaCodec";
 
 /** Official Windows installer defaults to ~/bin and accepts either install-directory override. */
 export function dreaminaWindowsInstallDir(): string {
@@ -92,16 +93,12 @@ export function isDreaminaInstalled(): boolean {
 export type DreaminaRunResult = { code: number; stdout: string; stderr: string };
 type DreaminaRunOptions = { timeoutMs?: number; bin?: string; retries?: number; retryDelayMs?: number };
 
-function hasNetworkTimeoutSignal(text: string): boolean {
-  return /context deadline exceeded|etimedout|eai_again|econnreset|und_err_headers_timeout|und_err_connect_timeout|headers timeout|connect timeout|timeout exceeded|fetch failed|request timeout|network timeout|i\/o timeout|执行超时/i.test(String(text || ""));
-}
-
 function isRetryableNetworkError(error: unknown): boolean {
-  return error instanceof Error && hasNetworkTimeoutSignal(error.message);
+  return error instanceof Error && isNetworkTimeout(error.message);
 }
 
 function isNetworkTimeoutResult(result: DreaminaRunResult): boolean {
-  return hasNetworkTimeoutSignal(result.stderr);
+  return isNetworkTimeout(result.stderr);
 }
 
 function delay(ms: number): Promise<void> {

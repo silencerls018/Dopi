@@ -1,5 +1,5 @@
 // 6home 任务链路：**浏览器模式**——后台开一个隐藏窗口，驱动 6home 真实网页完成
-// 登录 / 填表 / 上传 / 点「提交构建」/ 读结果。
+// 填表 / 上传 / 点「提交构建」/ 读结果。
 //
 // 为什么留这一套：纯 HTTP 模式（sixhomeJobs.ts）走的是同源接口，快且省资源；但如果平台加了
 // 风控/验证码/改版，纯 HTTP 会直接失灵。这一套走真实浏览器，兼容性最高。**两套由用户在设置里选。**
@@ -16,13 +16,12 @@
 
 import path from "node:path";
 import { BrowserWindow } from "electron";
-import { SIXHOME_BASE_URL, SIXHOME_ENDPOINTS, SIXHOME_SESSION_PARTITION, readSixhomeWireParam, type SixhomeWireParam } from "./sixhomeContract";
-import { sixhomeLoggedIn, sixhomeSession } from "./sixhomeSession";
+import { SIXHOME_BASE_URL, SIXHOME_ENDPOINTS, SIXHOME_SESSION_PARTITION, readSixhomeVideoOptions, SIXHOME_DEFAULT_MODEL_KEY } from "./sixhomeContract";
 import { claimFreshSixhomeTask, maxSixhomeTaskId, parseSixhomeTaskList, pickFreshSixhomeTask } from "./sixhomeJobs";
 import { writeSixhomeDiagnostics } from "./sixhomeDiagnostics";
 import { normalizeSixhomeMentions } from "./sixhomeMentions";
 import { materializeAssetToPath } from "./dreaminaInputFiles";
-import { mkdtempSync, rmSync, readFileSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import os from "node:os";
 import type { ProcessOperationInput } from "./processOperation";
 import type { JsonRecord } from "../jsonUtils";
@@ -30,9 +29,9 @@ import type { JsonRecord } from "../jsonUtils";
 const createUrl = (): string => new URL(SIXHOME_ENDPOINTS.createPage, SIXHOME_BASE_URL).toString();
 const listUrl = (): string => new URL(SIXHOME_ENDPOINTS.taskList, SIXHOME_BASE_URL).toString();
 
-function createWindow(show: boolean): BrowserWindow {
+function createWindow(): BrowserWindow {
   return new BrowserWindow({
-    show,
+    show: false,
     width: 1280,
     height: 900,
     title: "6home",
@@ -57,21 +56,6 @@ async function waitFor<T>(probe: () => Promise<T | null | undefined | false>, ti
     if (value) return value as T;
     if (Date.now() > deadline) throw new Error("6home 页面未在预期时间内就绪，请稍后重试。");
     await sleep(500);
-  }
-}
-
-/**
- * 浏览器模式登录：开一个**可见**窗口让用户自己在 6home 官网登录（登录态落进共用分区，
- * 于是纯 HTTP 模式也能复用这份 cookie）。
- */
-export async function sixhomeBrowserLogin(): Promise<{ loggedIn: boolean }> {
-  const win = createWindow(true);
-  try {
-    await win.loadURL(new URL("/login", SIXHOME_BASE_URL).toString());
-    await waitFor(async () => (await sixhomeLoggedIn().catch(() => false)) || false, 10 * 60_000);
-    return { loggedIn: true };
-  } finally {
-    if (!win.isDestroyed()) win.close();
   }
 }
 
@@ -113,31 +97,14 @@ function readSubmitPlan(input: ProcessOperationInput): {
   const request = (input.context.request as JsonRecord | undefined) ?? {};
   const params = (request.params as JsonRecord | undefined) ?? {};
   const modelCtx = (input.context.model as JsonRecord | undefined) ?? {};
-  // 6home wire 参数（wire 键优先，回落 canonical 键——与纯 HTTP 链路共用同一张表）。
-  const str = (wire: SixhomeWireParam): string => {
-    const value = readSixhomeWireParam(params, wire);
-    return value === undefined || value === null ? "" : String(value).trim();
-  };
-  const bool = (wire: SixhomeWireParam, fallback: boolean): boolean => {
-    const value = readSixhomeWireParam(params, wire);
-    if (value === undefined || value === null || value === "") return fallback;
-    if (typeof value === "boolean") return value;
-    const text = String(value).toLowerCase();
-    return text === "true" || text === "1" || text === "on" || text === "yes";
-  };
   const list = (key: string): string[] => {
     const value = params[key];
     return Array.isArray(value) ? (value as unknown[]).map(String).filter(Boolean) : [];
   };
   return {
     prompt: String(request.prompt ?? ""),
-    modelKey: String(params.model ?? modelCtx.modelKey ?? "").trim() || "seedance-2.0-standard",
-    quality: str("quality"),
-    aspectRatio: str("aspectRatio"),
-    duration: Number.parseInt(str("duration"), 10) || 0,
-    generateAudio: bool("generateAudio", true),
-    multiCamera: bool("multiCamera", true),
-    renderCount: Number.parseInt(str("renderCount"), 10) || 1,
+    modelKey: String(params.model ?? modelCtx.modelKey ?? "").trim() || SIXHOME_DEFAULT_MODEL_KEY,
+    ...readSixhomeVideoOptions(params),
     imageUrls: list("reference_image_urls"),
     audioUrls: list("reference_audio_urls"),
   };
@@ -151,7 +118,7 @@ export async function submitSixhomeTaskInBrowser(input: ProcessOperationInput): 
   const plan = readSubmitPlan(input);
   const diag: Record<string, unknown> = { mode: "browser", modelKey: plan.modelKey };
   const tmpDir = mkdtempSync(path.join(os.tmpdir(), "oxlyc-sixhome-browser-"));
-  const win = createWindow(false);
+  const win = createWindow();
   try {
     await win.loadURL(createUrl());
     // 线上页面用 alert 报错（登录页就是 alert）。原生模态框会**卡住** executeJavaScript，
@@ -352,14 +319,4 @@ export async function startSixhomeBrowserOperation(input: ProcessOperationInput)
     },
     request: { transport: "sixhome-browser", task_id: taskId },
   };
-}
-
-/** 浏览器模式下也允许直接读会话（用户可能只在浏览器里登过）。 */
-export function sixhomeBrowserSession(): Electron.Session {
-  return sixhomeSession();
-}
-
-/** 读本地文件字节（供上传）。 */
-export function readLocalBytes(filePath: string): Buffer {
-  return readFileSync(filePath);
 }

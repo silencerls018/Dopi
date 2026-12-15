@@ -47,7 +47,7 @@ const server = http.createServer((req, res) => {
   req.on("data", (c) => bodyChunks.push(c));
   req.on("end", () => {
     const rawBody = Buffer.concat(bodyChunks).toString("utf8");
-    let body = {};
+    let body;
     try { body = rawBody ? JSON.parse(rawBody) : {}; } catch { body = {}; }
 
     // 资产

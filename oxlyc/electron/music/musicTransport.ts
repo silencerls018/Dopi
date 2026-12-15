@@ -5,10 +5,14 @@ import os from "node:os";
 import { createHash, randomUUID } from "node:crypto";
 import { getSettingsRoot } from "../settings/settingsRoot";
 import type { MusicImport, MusicSettingsUpdate } from "./musicContract";
-type MusicMessage = { action: "focus" | "shutdown" | "host-status" | "target" | "analysis-runtime" | "music-models-refresh" }
+type MusicEndpoint = 'host' | 'window' | 'player'
+export type PlayerCommand = { action: 'open' | 'file' | 'folder' | 'toggle' | 'pause' | 'stop'; path?: string; language?: 'zh' | 'en' }
+type MusicMessage = { action: "focus" | "refresh-credentials" | "shutdown" | "host-status" | "target" | "analysis-runtime" | "music-models-refresh" }
+  | { action: 'player'; command: PlayerCommand }
   | { action: 'analysis-hermes'; prompt: string }
   | { action: 'analysis-settings'; refreshSource?: string }
   | { action: 'analysis-save'; input: Partial<MusicSettingsUpdate> }
+  | { action: 'favorite-links-target-save'; remote: string; expectedRemote: string }
   | { action: "import"; item: MusicImport };
 
 function connectionInfo() {
@@ -25,12 +29,12 @@ function connectionInfo() {
     hash: createHash("sha256").update(path.resolve(root)).digest("hex").slice(0, 24),
   };
 }
-export function musicPipe(kind: "host" | "window"): string {
+export function musicPipe(kind: MusicEndpoint): string {
   const id = `oxlyc-music-${connectionInfo().hash}-${kind}`;
   return process.platform === "win32" ? `\\\\.\\pipe\\${id}` : path.join(os.tmpdir(), `${id}.sock`);
 }
 export function requestMusicPipe<T = unknown>(
-  kind: "host" | "window",
+  kind: MusicEndpoint,
   payload: MusicMessage,
   timeout = 15000,
   options?: { signal?: AbortSignal; onEvent?: (event: unknown) => void },
@@ -69,7 +73,7 @@ export function requestMusicPipe<T = unknown>(
   });
 }
 export async function serveMusicPipe(
-  kind: "host" | "window",
+  kind: MusicEndpoint,
   handler: (payload: MusicMessage, context: { signal: AbortSignal; emit: (event: unknown) => void }) => Promise<unknown>,
 ): Promise<net.Server> {
   const address = musicPipe(kind);

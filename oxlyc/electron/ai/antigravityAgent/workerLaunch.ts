@@ -14,13 +14,14 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:
 import os from 'node:os';
 import path from 'node:path';
 import type { Readable, Writable } from 'node:stream';
+import { stripVTControlCharacters } from 'node:util';
 import type { QoderAgentEntry } from '../qoderAgent/workerLaunch';
 import type { ChatToolCall, ToolSelection } from '../qoderAgent/toolBridge';
 import { antigravityToolPrompt, antigravityToolSchema } from './toolProtocol';
 import { NativeJsonWorker } from '../nativeJsonWorker';
 import { buildNativeAccountEnv } from '../nativeAccountNetwork';
 import type { NativeDecisionWorker } from '../nativeDecisionSessions';
-import { antigravityResponseDecoder, safeAntigravityError, type AntigravityStreamFrame } from './responseProtocol';
+import { antigravityNeedsLogin, antigravityResponseDecoder, safeAntigravityError, type AntigravityStreamFrame } from './responseProtocol';
 export { safeAntigravityError } from './responseProtocol';
 
 const DEFAULT_TIMEOUT_MS = 300_000;
@@ -42,7 +43,7 @@ export type AntigravityLaunch = typeof spawn;
 /** 去掉颜色与控制序列后按 `id<TAB>name` 收；表头与空行自动忽略。 */
 export function parseAntigravityModels(output: string): AntigravityModelOption[] {
   const seen = new Set<string>();
-  return output.replace(/\x1b\[[0-9;]*m/g, '').split(/\r?\n/).flatMap((line) => {
+  return stripVTControlCharacters(output).split(/\r?\n/).flatMap((line) => {
     const tab = line.indexOf('\t');
     if (tab < 1) return [];
     const id = line.slice(0, tab).trim();
@@ -94,6 +95,11 @@ export function buildAntigravityArgv(input: { model?: string; schemaFile?: strin
   return args;
 }
 
+/** Keep metadata probes read-only even when the official CLI checks for updates at startup. */
+export function antigravityProbeEnv(): NodeJS.ProcessEnv {
+  return { ...buildNativeAccountEnv('antigravity'), AGY_CLI_DISABLE_AUTO_UPDATE: 'true' };
+}
+
 /**
  * 登录探针兼模型清单：`agy models` 需要鉴权但不产生对话，未登录时非零退出。
  * 与 Qoder 的 --list-models 同一思路，不需要生成对话。
@@ -107,7 +113,7 @@ export function checkAntigravityLogin(entry: QoderAgentEntry | null = resolveAnt
   return new Promise((resolve) => {
     let child: ProbeChild;
     try {
-      child = launch(entry.hostExe, ['models'], { env: buildNativeAccountEnv('antigravity'), windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] }) as unknown as ProbeChild;
+      child = launch(entry.hostExe, ['models'], { env: antigravityProbeEnv(), windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] }) as unknown as ProbeChild;
     } catch (error) {
       resolve({ installed: true, loggedIn: false, checkState: 'error', message: safeAntigravityError(error).message, modelOptions: [] });
       return;
@@ -129,7 +135,7 @@ export function checkAntigravityLogin(entry: QoderAgentEntry | null = resolveAnt
       message: safeAntigravityError(error).message, modelOptions: [] }));
     child.on('close', (code) => {
       const modelOptions = parseAntigravityModels(out);
-      if (/not authenticated|authentication required|login required|not logged|unauthorized|\b401\b/i.test(out + errors)) {
+      if (antigravityNeedsLogin(out + errors)) {
         finish({ installed: true, loggedIn: false, checkState: 'needs-login',
           message: uiText('antigravityIsNotSignedInRunAgyIn'), modelOptions: [] });
         return;

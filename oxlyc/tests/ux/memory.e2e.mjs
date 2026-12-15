@@ -14,6 +14,7 @@ import path from "node:path";
 import { execFileSync, spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
+import { writePerfMedia } from "./fixtures/gen-perf-fixture.mjs";
 import { WebSocket } from "undici";
 
 const require = createRequire(import.meta.url);
@@ -269,6 +270,7 @@ function prepareFixtureEnvironment() {
   fs.mkdirSync(path.join(projectRoot, ".oxlyc"), { recursive: true });
   fs.mkdirSync(settingsDir, { recursive: true });
   const record = JSON.parse(fs.readFileSync(defaultFixturePath, "utf8"));
+  if (!process.env.OXLYC_MEMORY_FIXTURE_PATH) writePerfMedia(projectRoot);
   const now = Date.now();
   const materialized = {
     ...record,

@@ -1,4 +1,5 @@
-import { beforeEach, describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, onTestFinished } from 'vitest'
+import { getDesktopActiveProjectId, setDesktopActiveProjectId } from '../../../desktop/activeProject'
 import type { AssetRef } from '../../assets/assetTypes'
 import { dramaReferenceAssets } from '../../assets/useDramaVideoReferences'
 import { encodeMention } from '../../assets/promptMentions'
@@ -12,7 +13,13 @@ import { reconcileCanvasMagicReferences } from './automaticMagicReferences'
 import { buildProjectReferenceCandidates, findMagicReferenceIntents } from './magicReferenceLinks'
 import { sceneCharacterLooks } from '../../project/videoAssetCatalog'
 import { manualReferenceIntents } from './manualMagicReferences'
+import { manualLinkCandidate, offersReferenceChoice } from './manualReferenceReport'
+import { buildDramaCardReference } from '../../../../electron/shared/drama/cardReference'
 import { buildMentionCandidates } from './mentionCandidates'
+import { addDramaImageToCurrentCanvas } from '../../dramaAssets/dramaImageCanvas'
+import { importDramaMasterTable } from '../../dramaAssets/model'
+import type { LibraryDocument } from '../../dramaAssets/librarySession'
+import { dramaVideoAssetDirectory, type DramaVideoAsset } from '../../../../electron/shared/drama/videoAssetDirectory'
 
 const graph = useGenerationCanvasStore.getState
 const video: GenerationCanvasNode = { id: 'target', title: '镜头一', kind: 'video', position: { x: 0, y: 0 },
@@ -40,6 +47,289 @@ beforeEach(() => {
   reset([video])
 })
 
+it('links the version placed from the drama library and keeps a shot pinned to the approved portrait', () => {
+  const previous = getDesktopActiveProjectId()
+  setDesktopActiveProjectId('proj')
+  onTestFinished(() => setDesktopActiveProjectId(previous))
+  const name = 'PETER SHAW07'
+  const library = importDramaMasterTable({ meta: { title: '试镜' }, roles: [], rows: [], scene_index: [{ sc: '07', scname: '办公室' }],
+    assets: { 人物资产: [[name, '07', '商务西装']], 场景资产: [], 道具资产: [] } })
+  const character = library.assets.find(row => row.name === name)!
+  const image = (file: string) => {
+    const mediaKey = '.oxlyc/drama-media/' + file + '.png'
+    return { projectId: 'proj', mediaKey, name: file, url: 'oxlyc-local://asset/proj/' + mediaKey }
+  }
+  const approved = image('approved'), alternate = image('alternate')
+  const doc: LibraryDocument = { version: 1, library, layout: {}, generation: {
+    [character.id]: { status: 'ready', selected: approved, history: [alternate, approved] },
+  } }
+  const target = { ...video, prompt: '[素材引用]\n@' + name + '-1；' }
+  const pinned = { ...video, id: 'pinned', prompt: encodeMention(approved.url),
+    meta: { ...video.meta, referenceImageUrls: [approved.url] } }
+  reset([target, pinned])
+  useProjectCanvasStore.setState({ canvases: [{ ...entry, id: 'here', name: '1-7', snapshot: graph().readDocumentSnapshot() }] })
+  const added = addDramaImageToCurrentCanvas({ projectId: 'proj', canvasId: 'here', assetId: character.id, image: alternate }, doc)
+  expect(graph().edges).toEqual([])
+  setAutomatic(true)
+  reconcileCanvasMagicReferences(dramaReferenceAssets('proj', dramaVideoAssetDirectory(doc, 'proj')), true)
+  expect(graph().edges).toMatchObject([{ source: added.nodeId, target: target.id }])
+  expect(magicBindings(graph().nodes.find(node => node.id === target.id)!)).toMatchObject([{ url: alternate.url }])
+  expect(graph().nodes.find(node => node.id === pinned.id)).toMatchObject({ prompt: pinned.prompt, meta: { referenceImageUrls: [approved.url] } })
+})
+
+it('links a newly typed scene name to its approved file even when the canvas still contains the retired library copy', () => {
+  const name = '宴会厅洗手间', id = 'drama-scene-bathroom'
+  const file = (label: string) => 'oxlyc-local://asset/proj/.oxlyc/drama-media/' + label + '.png'
+  const old = { ...asset('old'), title: name, meta: { dramaAssetId: id, dramaDisplayName: name, dramaImageVersionId: id + ':image:old' },
+    result: { id: 'drama-video:' + id, type: 'image' as const, url: file('old'), createdAt: 0 } }
+  const prompt = '[参考图锚定]\n@' + name + '　场景总图。镜面朝向不变。\n[分镜要求]\n@' + name + '是作者的备注。'
+  const target = { ...video, prompt }
+  reset([target, old])
+  const url = file('approved')
+  const directory = dramaReferenceAssets('proj', [{ id, name, category: 'scene', aliases: [], canvasIds: [], sceneIds: [],
+    imageUrl: url, finalImageUrl: url, imageVersionId: id + ':image:approved' }])
+  setAutomatic(true)
+  reconcileCanvasMagicReferences(directory, true)
+  const saved = graph().nodes.find(row => row.id === target.id)!
+  expect(saved.prompt).toBe(prompt.replace('@' + name, encodeMention(url) + ' ' + name))
+  expect(saved.meta?.videoAssetBindings).toMatchObject([{ id, imageUrl: url, referencePolicy: 'follow' }])
+  expect(graph().nodes.find(row => row.id === graph().edges[0]?.source)?.result?.url).toBe(url)
+  expect(graph().nodes.find(row => row.id === old.id)?.result?.url).toBe(file('old'))
+})
+
+it('links a draft’s saved local image file only to the exact node chosen by the prompt resolver', () => {
+  const day = asset('location'), url = day.result!.url!
+  const prompt = '[素材引用]\n' + encodeMention(url) + ' 场馆医疗区 白天的走廊。'
+  const target = { ...video, prompt, meta: { ...video.meta, videoAssetBindings: [
+    { id: 'node:here:location', name: '场馆医疗区', tag: '场馆医疗区', canvasId: 'here', nodeId: day.id, imageUrl: url },
+  ] } }
+  const source = { ...day, title: '场馆医疗区' }
+  const duplicate = { ...source, id: 'duplicate' }
+  reset([target, duplicate, source])
+  run()
+  expect(graph().edges).toHaveLength(0)
+  setAutomatic(true); run(); run()
+  expect(graph().edges).toMatchObject([{ source: day.id, target: target.id }])
+  expect(graph().nodes[0].prompt).toBe(prompt)
+  reset([target, duplicate])
+  run()
+  expect(graph().edges).toHaveLength(0)
+  expect(graph().nodes[0].prompt).toBe(prompt)
+})
+
+it('repairs a double-encoded audio chip only after connecting the exact project file', () => {
+  const folder = 'oxlyc-local://asset/proj/assets/imported/2026-11-22/'
+  const file = 'DANIEL REED音色.mp3'
+  const url = folder + encodeURIComponent(file)
+  const old = folder + encodeURIComponent(encodeURIComponent(file))
+  const otherFolder = 'oxlyc-local://asset/proj/assets/imported/elsewhere/' + encodeURIComponent(file)
+  const target = { ...video, prompt: '[素材引用]\nDANIEL 声音：' + encodeMention(old) }
+  reset([target])
+  const candidates = buildProjectReferenceCandidates({ activeCanvasId: 'here', currentNodes: [target], targetNodeId: target.id, canvases: [],
+    projectAssets: [url, otherFolder].map((fileUrl, i) => ({ id: String(i), name: file, url: fileUrl, kind: 'audio' as const })) })
+  const [intent] = manualReferenceIntents(target, [target], [], candidates, undefined, 'proj')
+  expect(intent).toMatchObject({ url: old, canonicalUrl: url, candidates: [{ url }] })
+  expect(uniqueLocalReference(intent)?.url).toBe(url)
+  expect(applyMagicReferences(target.id, [intent]).connected).toBe(1)
+  expect(graph().nodes.find(n => n.id === target.id)?.prompt).toBe('[素材引用]\nDANIEL 声音：' + encodeMention(url))
+  expect(graph().edges.filter(edge => edge.target === target.id)).toHaveLength(1)
+  expect(manualReferenceIntents(target, [target], [], candidates, undefined, 'other-project')[0].candidates).toEqual([])
+  expect(manualReferenceIntents(target, [target], [], candidates.filter(c => c.url === otherFolder), undefined, 'proj')[0].candidates).toEqual([])
+  const literal = { ...candidates[0], title: 'literal-percent', url: old }
+  const [pinned] = manualReferenceIntents(target, [target], [], [...candidates, literal], undefined, 'proj')
+  expect(pinned.canonicalUrl).toBeUndefined()
+  expect(pinned.candidates).toEqual([literal])
+})
+
+it('links a generic blocking mention only to its own shot; manual search can still find drawings from this scene', () => {
+  const plain = asset('real-file')
+  const diagram = { ...asset('drawing'), kind: 'image' as const, title: '站位',
+    meta: { sceneDraftKey: 'shot-blocking:N01', blockingForVideoNodeId: 'N01' }, history: [asset('old-drawing').result!] }
+  const url = diagram.result!.url!, old = diagram.history[0].url!
+  const duplicate = { ...asset('copied-file'), title: '站位', result: { ...asset('copied-file').result!, url: old } }
+  const videos = ['N01','N02','N03'].map(id => ({ ...video, id, prompt: '[素材引用]\n@站位 作为两人的站位参考图。\n@阿青' }))
+  reset([...videos, diagram, duplicate, plain]); setAutomatic(true)
+  run()
+  expect(graph().edges.map(edge => [edge.source, edge.target])).toEqual([[diagram.id,'N01'],...videos.map(({ id }) => [plain.id, id])])
+  expect(graph().edges.find(e=>e.source===diagram.id)?.mode).toBe('character_ref')
+  const file = { name: '站位', id: 'library', url, kind: 'image' as const }
+  for (const target of videos) {
+    const opts = { activeCanvasId: 'here', currentNodes: graph().nodes, canvases: [], targetNodeId: target.id, projectAssets: [file] }
+    expect(buildProjectReferenceCandidates(opts).some(row => row.url === url)).toBe(true)
+    expect(buildMentionCandidates({target,nodes:graph().nodes,edges:graph().edges,libraryAssets:[file],query:'站位',
+      currentLabel:()=>'',insideAssetSection:true}).some(row=>row.url===url)).toBe(true)
+    expect(buildMentionCandidates({ target, nodes: graph().nodes, edges: graph().edges, libraryAssets: [file], query: '站位', currentLabel: () => '' })).toEqual([])
+  }
+  // The same drawing remains usable when making another image.
+  expect(buildMentionCandidates({ target: { ...video, kind: 'image' }, nodes: [diagram], edges: [], libraryAssets: [],
+    query: '站位', currentLabel: () => '' }).map(row => row.url)).toEqual([url])
+})
+
+it('retains previously saved ordinary edges and fixed file mentions alongside a different same-named image', () => {
+  const diagram = { ...asset('drawing'), kind: 'image' as const, title: '站位',
+    meta: { sceneDraftKey: 'shot-blocking:N01', blockingForVideoNodeId: 'N01' } }
+  const real = { ...asset('real-file'), title: '站位' }
+  const d = diagram.result!.url!, r = real.result!.url!
+  const bindings = [diagram,real].map(item => ({ name: '站位', url: item.result!.url!, canvasId: 'here', nodeId: item.id, ordinal: 0, addedName: true }))
+  const prompt = '[素材引用]\n' + encodeMention(d) + ' 站位 作为两人的站位参考图。\n' + encodeMention(r) + ' 站位 饰演画内道具。\n[剧本原文]\n@图2 是布景。'
+  const targets = ['N02','N03'].map(id => ({ ...video, id, prompt, references: [diagram.id,real.id],
+    meta: { ...video.meta, magicReferenceBindings: bindings, referenceImageUrls: [d,r] } }))
+  graph().restoreSnapshot({ nodes: [diagram,real,...targets], groups: [], edges: targets.flatMap(t => [diagram,real].map((source,i) =>
+    ({ id: t.id + source.id, source: source.id, target: t.id, mode: 'reference' as const, order: i }))) })
+  setAutomatic(false); reconcileCanvasMagicReferences([], false, false)
+  for (const node of graph().nodes.filter(item => item.kind === 'video')) {
+    expect(node.prompt).toBe(prompt)
+    expect(node.references).toEqual([diagram.id,real.id])
+    expect(node.meta?.referenceImageUrls).toEqual([d,r])
+    expect(magicBindings(node)).toEqual(bindings)
+    expect(graph().edges.filter(e => e.target === node.id).map(e => e.source)).toEqual([diagram.id,real.id])
+  }
+  const revision = graph().persistRevision
+  setAutomatic(true); run(); run()
+  expect(graph().persistRevision).toBe(revision)
+})
+
+it('manually reconnects a cut historical diagram @ to its real owner without switching to the newer result', () => {
+  const old=asset('old').result!
+  const drawing={...asset('drawing'),kind:'image' as const,title:'站位',meta:{sceneDraftKey:'shot-blocking:target',blockingForVideoNodeId:'target'},history:[old]}
+  const target={...video,prompt:'[素材引用]\n'+encodeMention(old.url!)+' 作为起点。',meta:{archetype:{id:'sixhome-video',modeId:'reference'}}}
+  reset([target,drawing])
+  for (const edge of graph().edges) graph().disconnectEdge(edge.id)
+  const intents=()=>manualReferenceIntents(graph().nodes[0],graph().nodes,graph().edges,buildProjectReferenceCandidates({
+    activeCanvasId:'here',currentNodes:graph().nodes,canvases:[],targetNodeId:target.id}))
+  expect(intents()[0].candidates.map(c=>c.url)).toEqual([old.url])
+  expect(applyMagicReferences(target.id,intents()).connected).toBe(1)
+  expect(applyMagicReferences(target.id,intents()).already).toBe(1)
+  expect(graph().edges).toMatchObject([{source:drawing.id,target:target.id,mode:'character_ref'}])
+  setAutomatic(true);run()
+  expect(graph().nodes[0].prompt).toBe(target.prompt)
+  expect(graph().nodes[0].prompt).not.toContain(encodeMention(drawing.result!.url!))
+})
+
+it('resolves only the exact published card in automatic and manual modes and keeps unrelated pinned files', () => {
+  const id = 'drama-character-A', alias = '阿青', card = { id, name: alias, category: 'character' as const, aliases: [], sceneIds: [], canvasIds: [], imageUrl: asset('actor').result!.url! }
+  const other = { ...card, id: 'drama-character-B', imageUrl: asset('other').result!.url! }
+  const files = dramaReferenceAssets('proj', [card, other])
+  const old = '@[asset:oxlyc-local://asset/proj/' + id + ']'
+  const target = { ...video, prompt: old }
+  const candidates = buildProjectReferenceCandidates({ currentNodes: [], activeCanvasId: 'here', canvases: [], targetNodeId: video.id,
+    projectAssets: files.map(f => ({ id: f.id, kind: f.kind, name: f.name, url: f.renderUrl, dramaAsset: f.dramaAsset })) })
+  const manual = manualReferenceIntents(target, [target], [], candidates, undefined, 'proj')
+  expect(manual[0].candidates.map(row => row.url)).toEqual([card.imageUrl])
+  expect(manualReferenceIntents(target, [target], [], candidates, undefined, 'another')[0].candidates).toEqual([])
+  reset([target]); setAutomatic(true)
+  reconcileCanvasMagicReferences(files, true)
+  expect(graph().nodes[0].prompt).toBe(encodeMention(card.imageUrl))
+  expect(graph().edges).toHaveLength(1)
+  reconcileCanvasMagicReferences(files, true)
+  expect(graph().edges).toHaveLength(1)
+
+  const mixed = { ...target, prompt: old + ' ' + encodeMention(asset('user-picked').result!.url!) }
+  reset([mixed]); reconcileCanvasMagicReferences(files, true)
+  expect(graph().nodes[0].prompt).toBe(mixed.prompt)
+  expect(graph().edges).toHaveLength(0)
+})
+
+it.each(['name', 'card'])('waits for a choice between a canvas image and a published alias on a new %s reference', form => {
+  const name = '恩芭'
+  const local = { ...asset('upload'), title: name, categoryId: 'shots' }
+  const card = { id: 'character-card', name: '恩芭1-1', category: 'character' as const, aliases: [name],
+    sceneIds: [], canvasIds: [], imageUrl: asset('approved').result!.url! }
+  const files = dramaReferenceAssets('proj', [card])
+  const mention = form === 'name' ? '@' + name : encodeMention(buildDramaCardReference('proj', card.id, name))
+  const target = { ...video, prompt: '[素材引用]\n' + mention + '，黑色长裙；' }
+  reset([target, local])
+  setAutomatic(true)
+  const reconcile = () => reconcileCanvasMagicReferences(files, true)
+  reconcile()
+  expect(graph().edges).toEqual([])
+  expect(graph().nodes[0].prompt).toBe(target.prompt)
+  const candidates = buildProjectReferenceCandidates({ projectId: 'proj', activeCanvasId: 'here', currentNodes: graph().nodes,
+    canvases: [], targetNodeId: target.id, projectAssets: files.map(file => ({
+      id: file.id, kind: file.kind, name: file.name, url: file.renderUrl, dramaAsset: file.dramaAsset,
+    })) })
+  const [intent] = manualReferenceIntents(target, graph().nodes, [], candidates, undefined, 'proj')
+  expect(offersReferenceChoice(intent)).toBe(true)
+  expect(manualLinkCandidate(intent)).toBeUndefined()
+  expect(new Set(intent.candidates.map(row => row.url))).toEqual(new Set([local.result!.url!, card.imageUrl]))
+  const chosen = intent.candidates.find(row => row.nodeId === local.id)!
+  expect(applyMagicReferences(target.id, [{ ...intent, candidates: [chosen] }]).connected).toBe(1)
+  reconcile()
+  expect(graph().edges).toMatchObject([{ source: local.id, target: target.id }])
+  expect(magicBindings(graph().nodes[0])).toMatchObject([{ url: chosen.url, nodeId: local.id }])
+})
+
+it('replaces the saved file for a plain role tag when a user chooses the canvas image', () => {
+  const name = '恩芭'
+  const local = { ...asset('upload'), categoryId: 'shots', title: name }
+  const card = { id: 'card', name: '恩芭1-1', aliases: [name], category: 'character' as const, imageUrl: asset('library').result!.url! }
+  const saved = { id: card.id, name: card.name, tag: name, imageUrl: card.imageUrl }
+  const other = { id: 'other', name: '众臣', tag: '众臣', imageUrl: asset('crowd').result!.url! }
+  const target = { ...video, prompt: '[素材引用]\n@' + name + '，黑色长裙；', meta: { ...video.meta, videoAssetBindings: [other, saved] } }
+  reset([target, local])
+  setAutomatic(true)
+  const files = dramaReferenceAssets('proj', [{ ...card, sceneIds: [], canvasIds: [] }])
+  reconcileCanvasMagicReferences(files, true)
+  expect(graph().edges).toEqual([])
+  expect(graph().nodes[0].prompt).toBe(target.prompt)
+  const rows = buildProjectReferenceCandidates({ activeCanvasId: 'here', currentNodes: graph().nodes, canvases: [], targetNodeId: target.id,
+    projectAssets: [{ id: card.id, kind: 'image', name: card.name, url: card.imageUrl, dramaAsset: card }] })
+  const [intent] = manualReferenceIntents(target, graph().nodes, [], rows, undefined, 'proj')
+  expect(offersReferenceChoice(intent)).toBe(true)
+  const chosen = intent.candidates.find(row => row.nodeId === local.id)!
+  expect(applyMagicReferences(target.id, [{ ...intent, candidates: [chosen] }]).connected).toBe(1)
+  expect(graph().nodes[0].meta?.videoAssetBindings).toEqual([other,
+    { id: 'node:here:upload', name, tag: name, imageUrl: chosen.url, nodeId: local.id, canvasId: 'here' }])
+})
+
+it('offers a same-name canvas image for an unpublished scene card, applying only the explicitly chosen replacement', () => {
+  const name = '场馆医疗区', cardId = 'drama-scene-' + encodeURIComponent(name + '（夜）')
+  const card = buildDramaCardReference('proj', cardId, name)
+  const target = { ...video, prompt: '[素材引用]\n' + encodeMention(card) + ' ' + name + ' 白天的康复中心走廊',
+    meta: { ...video.meta, videoAssetBindings: [{ id: cardId, name, tag: name }] } }
+  const local = { ...asset('scene'), kind: 'image' as const, title: name }
+  const otherShot = { ...target, id: 'another-shot' }
+  reset([target, local, otherShot]); setAutomatic(false); run()
+  expect(graph().edges).toHaveLength(0)
+  const nearby = { ...entry, snapshot: { ...entry.snapshot, nodes: [{ ...asset('away'), title: name }] } }
+  const candidates = buildProjectReferenceCandidates({ activeCanvasId: 'here', currentNodes: graph().nodes,
+    canvases: [nearby], targetNodeId: target.id })
+  const preview = (projectId: string) => manualReferenceIntents(target, graph().nodes, graph().edges, candidates, undefined, projectId)[0]
+  const choice = preview('proj')
+  expect(choice.localCardReplacement).toBe(true)
+  expect(manualLinkCandidate(choice)?.nodeId).toBe(local.id)
+  expect(offersReferenceChoice(choice)).toBe(false)
+  expect(choice.candidates.map(row => row.nodeId)).toEqual([local.id])
+  expect(preview('foreign-project').candidates).toEqual([])
+  expect(graph().nodes[0].prompt).toBe(target.prompt)
+  expect(applyMagicReferences(target.id, [choice]).connected).toBe(1)
+  expect(graph().nodes[0].prompt).toBe(target.prompt.replace(encodeMention(card), encodeMention(local.result!.url!)))
+  expect(graph().edges).toMatchObject([{ source: local.id, target: target.id }])
+  const expectedBinding = { id: 'node:here:' + local.id, name, tag: name, canvasId: 'here', nodeId: local.id,
+    imageUrl: local.result!.url, replacesCardId: cardId }
+  expect(graph().nodes[0].meta?.videoAssetBindings).toEqual([expectedBinding])
+  // Choosing a second local file keeps the original card association for the next Markdown refresh.
+  const second = { ...asset('second-scene'), title: name }
+  graph().restoreGraph([second], [])
+  const available = buildProjectReferenceCandidates({ activeCanvasId: 'here', currentNodes: graph().nodes, canvases: [], targetNodeId: target.id })
+  const [again] = manualReferenceIntents(graph().nodes[0], graph().nodes, graph().edges, available, undefined, 'proj')
+  expect(applyMagicReferences(target.id, [{ ...again, candidates: again.candidates.filter(row => row.nodeId === second.id) }]).connected).toBe(1)
+  expect(graph().nodes[0].meta?.videoAssetBindings).toEqual([{ ...expectedBinding,
+    id: 'node:here:' + second.id, nodeId: second.id, imageUrl: second.result!.url }])
+  expect(graph().edges).toMatchObject([{ source: second.id, target: target.id }])
+  expect(graph().nodes.find(n => n.id === otherShot.id)?.prompt).toBe(otherShot.prompt)
+  const fromMarkdown = { ...graph().nodes[0], prompt: target.prompt, meta: { ...graph().nodes[0].meta, magicReferenceBindings: [] } }
+  reset([fromMarkdown, local, second])
+  const [restored] = manualReferenceIntents(fromMarkdown, graph().nodes, [], available, undefined, 'proj')
+  expect(restored.pinnedFile).toBe(true)
+  expect(manualLinkCandidate(restored)?.nodeId).toBe(second.id)
+  setAutomatic(true); run()
+  expect(graph().edges).toMatchObject([{ source: second.id, target: target.id }])
+  reset([fromMarkdown, local]); run()
+  expect(graph().edges).toEqual([])
+  expect(graph().nodes[0].prompt).toBe(target.prompt)
+})
+
 describe('video reference selection across numbered canvases', () => {
   const names = ['ROBIN LANE / ALEX FINCH', 'ROBIN LANE', 'ALEX FINCH']
   const look = (id: string, name: string, sceneIds: string[]) => ({ id, name, category: 'character' as const,
@@ -51,17 +341,48 @@ describe('video reference selection across numbered canvases', () => {
   const files = dramaReferenceAssets('proj', looks)
   const projectAssets = files.map(f => ({ id: f.id, kind: f.kind, name: f.name, url: f.renderUrl, dramaAsset: f.dramaAsset }))
 
-  it.each(['1-3', '1-5', '1-10', '1-14'])('links the published training look on %s, ahead of a local node named for the character', scene => {
+  it('links a unique approved role across scenes while leaving multiple approved looks for manual selection', () => {
+    const role = 'Elena Ross'
+    const target = { ...video, prompt: '@' + role }
+    const dress = { ...look('dress', role, ['1-2']), roleNames: [role], aliases: [] }
+    const approved = { ...dress, finalImageUrl: dress.imageUrl }
+    const second = { ...approved, id: 'coat', name: '冬装', aliases: [role], imageUrl: 'oxlyc-local://asset/proj/coat.png',
+      finalImageUrl: 'oxlyc-local://asset/proj/coat.png', sceneIds: ['1-3'] }
+    const scope = (cards: DramaVideoAsset[]) => sceneCharacterLooks(cards, 'here', '1-1')
+    setAutomatic(true)
+    reset([target])
+    const both = [approved, second]
+    const library = dramaReferenceAssets('proj', both)
+    reconcileCanvasMagicReferences(library, true, true, scope(both))
+    expect(graph().edges).toHaveLength(0)
+    const candidates = buildProjectReferenceCandidates({ activeCanvasId: 'here', currentNodes: [target], targetNodeId: target.id,
+      canvases: [], projectAssets: library.map(f => ({ id: f.id, kind: f.kind, name: f.name, url: f.renderUrl, dramaAsset: f.dramaAsset })) })
+    const [choice] = manualReferenceIntents(target, [target], [], candidates, scope(both), 'proj')
+    expect(offersReferenceChoice(choice)).toBe(true)
+    expect(choice.candidates.map(row => row.url)).toEqual([approved.imageUrl, second.imageUrl])
+
+    const single = dramaReferenceAssets('proj', [approved])
+    const here = { ...dress, id: 'local-draft', sceneIds: ['1-1'], imageUrl: undefined }
+    reconcileCanvasMagicReferences(single, true, true, scope([approved, here]))
+    expect(graph().edges).toHaveLength(0)
+    expect(scope([here, approved]).get(role)).toEqual(new Set([here.id]))
+    expect(scope([dress]).get(role)?.size).toBe(0)
+    reconcileCanvasMagicReferences(single, true, true, scope([approved]))
+    expect(graph().edges).toHaveLength(1)
+    expect(magicBindings(graph().nodes[0]).map(row => row.url)).toEqual([approved.imageUrl])
+  })
+
+  it.each(['1-3', '1-5', '1-10', '1-14'])('uses the exact local title on %s and the scene look for the remaining alias', scene => {
     const scope = sceneCharacterLooks(looks, scene, scene)
     const target = { ...video, prompt: '@ROBIN LANE；@Alex Finch。' }
     const local = { ...asset('old'), title: 'ROBIN LANE', result: { ...asset('old').result!, url: jacket.imageUrl } }
     reset([target, local]); setAutomatic(true)
     const picker = buildMentionCandidates({ target, nodes: [local], edges: [], query: 'Robin Lane', libraryAssets: projectAssets,
       sceneLooks: scope, currentLabel: () => '' })
-    expect(picker.map(row => row.url)).toEqual([training.imageUrl])
+    expect(picker.map(row => row.url)).toEqual([jacket.imageUrl])
     reconcileCanvasMagicReferences(files, true, true, scope)
-    expect(magicBindings(graph().nodes[0]).map(row => row.url)).toEqual([training.imageUrl, training.imageUrl])
-    expect(graph().edges.map(row => graph().nodes.find(n => n.id === row.source)?.result?.url)).toEqual([training.imageUrl])
+    expect(magicBindings(graph().nodes[0]).map(row => row.url)).toEqual([jacket.imageUrl, training.imageUrl])
+    expect(graph().edges.map(row => graph().nodes.find(n => n.id === row.source)?.result?.url)).toEqual([jacket.imageUrl, training.imageUrl])
   })
 
   it('keeps a deleted scene-library reference off the canvas across reconciliation, redo and reload until manually linked', () => {
@@ -116,8 +437,9 @@ describe('video reference selection across numbered canvases', () => {
     expect(graph().nodes[0].prompt).toBe(bound.prompt)
     const candidates = buildProjectReferenceCandidates({ currentNodes: [bound], activeCanvasId: 'here', targetNodeId: bound.id, canvases: [], projectAssets })
     const [choice] = manualReferenceIntents(bound, [bound], [], candidates, scope)
-    expect(choice.candidates.map(row => row.url)).toEqual([training.imageUrl])
-    expect(applyMagicReferences(bound.id, [choice]).connected).toBe(1)
+    expect(choice.candidates.map(row => row.url)).toEqual([jacket.imageUrl, training.imageUrl])
+    expect(manualLinkCandidate(choice)?.url).toBe(jacket.imageUrl)
+    expect(applyMagicReferences(bound.id, [{ ...choice, candidates: choice.candidates.filter(row => row.url === training.imageUrl) }]).connected).toBe(1)
     expect(graph().nodes[0].prompt).toBe(encodeMention(training.imageUrl))
   })
 
@@ -155,32 +477,98 @@ describe('video reference selection across numbered canvases', () => {
     expect(graph().edges).toHaveLength(0)
   })
 
-  it('offers separate local and sibling assets, folds category mirrors, and leaves ambiguity for manual selection', () => {
+  it('offers only the two local assets, folds category mirrors, and leaves ambiguity for manual selection', () => {
     const local = asset('local'), mirror = { ...local, id: 'mirror', meta: { classificationMirrorOf: 'local' } }
     setAutomatic(true)
     reset([video, local, mirror, asset('second')])
     run()
     expect(graph().edges).toHaveLength(0)
     const intents = matches()
-    expect(intents[0].candidates.map(item => item.nodeId)).toEqual(['local', 'second', 'away'])
+    expect(intents[0].candidates.map(item => item.nodeId)).toEqual(['local', 'second'])
     applyMagicReferences('target', intents.map(intent => ({ ...intent, candidates: [intent.candidates[1]] })))
     expect(graph().edges.map(edge => edge.source)).toEqual(['second'])
     graph().deleteNode('second')
     run()
-    expect(graph().nodes[0].prompt).toBe(video.prompt)
-    expect(graph().edges).toHaveLength(0)
-    pick('local')
     expect(graph().edges.map(edge => edge.source)).toEqual(['local'])
+    expect(magicBindings(graph().nodes[0]).map(binding => binding.url)).toEqual([local.result!.url, local.result!.url])
   })
 
-  it('waits for the first external choice, keeps a reusable local copy across scene switches and restores @name on local deletion', () => {
+  it('waits for a new file instead of reconnecting a deleted source through its surviving category mirror', () => {
+    const old = asset('original')
+    const mirror = { ...old, id: 'cast-mirror', meta: { classificationMirrorOf: old.id } }
+    const replacement = { ...asset('replacement'), title: '备选' }
+    reset([video, old, mirror, replacement])
+    setAutomatic(true)
+    run()
+    expect(graph().edges.map(edge => edge.source)).toEqual([old.id])
+    graph().deleteNode(old.id)
+    run()
+    expect(graph().nodes.map(node => node.id)).toContain(mirror.id)
+    expect(graph().nodes[0].prompt).toBe(video.prompt)
+    expect(graph().edges).toEqual([])
+    graph().updateNode(replacement.id, { title: old.title }, { canvasTitleEdit: true })
+    run()
+    expect(graph().edges.map(edge => edge.source)).toEqual([replacement.id])
+    expect(magicBindings(graph().nodes[0]).map(binding => binding.url)).toEqual([replacement.result!.url, replacement.result!.url])
+  })
+
+  it.each([true, false])('waits for an exact local asset before it has media (sibling exists=%s)', sibling => {
+    const title = '全息沙盘'
+    const target = { ...video, prompt: '@' + title + '；' }
+    const draft = { ...asset('draft'), categoryId: 'props', title, result: undefined }
+    const canvases = sibling ? [{ ...entry, snapshot: { ...entry.snapshot, nodes: [{ ...remote, title }] } }] : []
+    useProjectCanvasStore.setState({ canvases })
+    reset([target, draft]); setAutomatic(true)
+    run()
+    const nodes = graph().nodes
+    const candidates = buildProjectReferenceCandidates({ activeCanvasId: 'here', currentNodes: nodes, targetNodeId: target.id, canvases })
+    const [choice] = manualReferenceIntents(target, nodes, graph().edges, candidates)
+    expect(choice).toMatchObject({ name: title, candidates: [], localMediaPending: true })
+    expect(graph().edges).toHaveLength(0)
+    graph().updateNode(draft.id, { result: asset('rendered').result })
+    run()
+    expect(graph().edges.map(edge => edge.source)).toEqual([draft.id])
+  })
+
+  it('holds automatic selection when one of two same-name local assets is still rendering', () => {
+    reset([video, asset('ready'), { ...asset('pending'), result: undefined }]); setAutomatic(true)
+    run()
+    expect(graph().edges).toHaveLength(0)
+    const nodes = graph().nodes
+    const candidates = buildProjectReferenceCandidates({ activeCanvasId: 'here', currentNodes: nodes, targetNodeId: video.id, canvases: [entry] })
+    const [choice] = manualReferenceIntents(video, nodes, [], candidates)
+    expect(choice.candidates.map(row => row.nodeId)).toEqual(['ready'])
+    expect(manualLinkCandidate(choice)).toBeUndefined()
+  })
+
+  it('uses the existing reference edge to resolve a newly typed name shared by two different files', () => {
+    const first = asset('first'), chosen = asset('chosen')
+    reset([video, first, chosen])
+    graph().connectNodes(chosen.id, video.id)
+    setAutomatic(true)
+    run()
+    expect(graph().edges.map(edge => edge.source)).toEqual([chosen.id])
+    expect(magicBindings(graph().nodes[0]).map(binding => binding.nodeId)).toEqual([chosen.id, chosen.id])
+  })
+
+  it('keeps a new text mention unresolved when both different files with the same name are already wired', () => {
+    const first = asset('first'), second = asset('second')
+    reset([video, first, second])
+    graph().connectNodes(first.id, video.id)
+    graph().connectNodes(second.id, video.id)
+    setAutomatic(true)
+    run()
+    expect(graph().nodes[0].prompt).toBe(video.prompt)
+    expect(graph().edges.map(edge => edge.source)).toEqual([first.id, second.id])
+  })
+
+  it('uses a unique sibling asset when no local name matches and reuses its copy across scene switches', () => {
     setAutomatic(true)
     reset([video])
-    run()
     const intents = matches()
     expect(intents[0].candidates.map(item => item.nodeId)).toEqual(['away'])
-    expect(intents.some(uniqueLocalReference)).toBe(false)
-    applyMagicReferences('target', intents)
+    expect(intents.every(intent => uniqueLocalReference(intent)?.nodeId === 'away')).toBe(true)
+    run()
     const copy = graph().nodes[1]
     expect(copy).toMatchObject({ categoryId: 'cast', title: remote.title, result: { url: remote.result!.url } })
     expect(graph().edges.map(edge => edge.source)).toEqual([copy.id])
@@ -222,17 +610,66 @@ describe('video reference selection across numbered canvases', () => {
     expect(graph().edges.map(edge => edge.target).sort()).toEqual(['locked', 'old-off', 'old-on', 'target'])
   })
 
-  it('keeps a restored @name available for an explicit replacement when the global switch is turned back on', () => {
+  it('connects the remaining local asset by name only when the global switch is turned back on', () => {
     reset([video, asset('first'), asset('second')])
     const choice = matches().map(intent => ({ ...intent, candidates: intent.candidates.filter(item => item.nodeId === 'second') }))
     applyMagicReferences('target', choice)
     graph().deleteNode('second')
-    setAutomatic(true)
     run()
     expect(graph().nodes[0].prompt).toBe(video.prompt)
     expect(graph().edges).toHaveLength(0)
-    pick('first')
+    setAutomatic(true)
+    run()
     expect(graph().edges.map(edge => edge.source)).toEqual(['first'])
+  })
+
+  it.each([true, false])('reuses the original prompt when the replacement takes the title (rename before delete=%s)', renameFirst => {
+    const prompt = renameFirst ? '特写 @哦。再看 @哦 哦 的表情。' : '[素材引用]\n特写 @哦。\n@哦 哦：回头。'
+    const target = { ...video, prompt }
+    const old = { ...asset('original'), title: '哦' }
+    const replacement = { ...asset('replacement'), title: '备选' }
+    reset([target, old, replacement])
+    setAutomatic(true)
+    run()
+    expect(graph().edges.map(edge => edge.source)).toEqual([old.id])
+    const originalPrompt = graph().nodes[0].prompt!
+    if (renameFirst) {
+      graph().updateNode(replacement.id, { title: '哦' }, { canvasTitleEdit: true })
+      run()
+      expect(graph().edges.map(edge => edge.source)).toEqual([old.id])
+    }
+    graph().deleteNode(old.id)
+    if (!renameFirst) {
+      run()
+      expect(graph().nodes[0].prompt).toBe(target.prompt)
+      expect(graph().edges).toEqual([])
+      graph().restoreSnapshot(JSON.parse(JSON.stringify(graph().readDocumentSnapshot())))
+      graph().updateNode(replacement.id, { title: '哦' }, { canvasTitleEdit: true })
+    }
+    run()
+    expect(graph().edges.map(edge => edge.source)).toEqual([replacement.id])
+    const chip = encodeMention(replacement.result!.url!)
+    const replacementPrompt = originalPrompt.replaceAll(encodeMention(old.result!.url!), chip)
+    expect(graph().nodes[0].prompt).toBe(replacementPrompt)
+    expect(magicBindings(graph().nodes[0]).map(binding => binding.nodeId)).toEqual([replacement.id, replacement.id])
+    if (!renameFirst) expect(graph().nodes[0].meta?.videoAssetBindings).toMatchObject([
+      { imageUrl: replacement.result!.url, nodeId: replacement.id, tag: '哦' },
+    ])
+    graph().undo()
+    run()
+    if (renameFirst) {
+      expect(graph().nodes.map(node => node.id)).toContain(old.id)
+      expect(graph().edges.map(edge => edge.source)).toEqual([old.id])
+      expect(graph().nodes[0].prompt).toBe(originalPrompt)
+    } else {
+      expect(graph().nodes.find(node => node.id === replacement.id)?.title).toBe('备选')
+      expect(graph().nodes[0].prompt).toBe(target.prompt)
+      expect(graph().edges).toEqual([])
+    }
+    graph().redo()
+    run()
+    expect(graph().edges.map(edge => edge.source)).toEqual([replacement.id])
+    expect(graph().nodes[0].prompt).toBe(replacementPrompt)
   })
 
   it('restores a deleted legacy file-only binding while disabled, after its own project finishes loading', () => {
@@ -251,6 +688,22 @@ describe('video reference selection across numbered canvases', () => {
     reconcileCanvasMagicReferences([file('other')], true)
     expect(graph().nodes[0].prompt).toBe('@阿青')
     expect(graph().nodes[0].meta?.referenceImageUrls).toEqual([])
+  })
+
+  it('repairs an old saved prompt whose deleted canvas source still has a pinned file in the asset list', () => {
+    const deleted = asset('deleted')
+    const replacement = asset('replacement')
+    const target = { ...video, prompt: '[素材引用]\n@阿青 阿青：抬头。', meta: { ...video.meta,
+      videoAssetBindings: [{ id: 'node:here:deleted', name: '阿青', tag: '阿青', imageUrl: deleted.result!.url, nodeId: deleted.id, canvasId: 'here' }],
+      magicReferencePendingChoices: [{ name: '阿青', mediaKind: 'image' }],
+    } }
+    reset([target, replacement])
+    setAutomatic(true)
+    run()
+    expect(graph().edges.map(edge => edge.source)).toEqual([replacement.id])
+    expect(graph().nodes[0].meta?.videoAssetBindings).toMatchObject([
+      { nodeId: replacement.id, imageUrl: replacement.result!.url },
+    ])
   })
 
   it('converts a saved external attachment only on selection and undoes the copy, edge and chip together', () => {
@@ -306,6 +759,7 @@ describe('video reference selection across numbered canvases', () => {
 
   it('connects newly written official names to the working library image while keeping an already connected URL', () => {
     setAutomatic(true)
+    useProjectCanvasStore.setState({ canvases: [] })
     const first = { id: 'hero', name: '阿青', aliases: [], category: 'character' as const, sceneIds: [], canvasIds: [],
       imageUrl: 'oxlyc-local://asset/proj/first.png' }
     reset([video])

@@ -140,7 +140,12 @@ class NativeHookIntegrationTests(unittest.TestCase):
     def test_native_final_completion_binds_return_turn_and_next_camera_dispatch(self):
         from agent.agent_runtime_helpers import note_turn_persisted
         from agent.turn_context import _bind_turn_identity, _collect_pre_llm_call_context
-        from tools.process_registry_notifications import format_process_notification
+        try:
+            from agent.completion_notices.rendering import format_process_notification
+        except ModuleNotFoundError as error:
+            if error.name not in ('agent.completion_notices', 'agent.completion_notices.rendering'):
+                raise
+            from tools.process_registry_notifications import format_process_notification
         director_source = {'revision': 1, 'payload': {'parentShotIds': ['shot-1']}}
         director_ref = self.save_work({'director': director_source})
         self.load_profile('film-director')
@@ -212,15 +217,16 @@ class NativeHookIntegrationTests(unittest.TestCase):
     def test_native_process_poll_adopts_complete_short_receipt_in_the_same_turn(self):
         self.exercise_native_process_completion('poll')
 
-    def test_project_creative_tools_keep_native_process_but_block_model_shell(self):
+    def test_native_tools_reach_hermes_policy_unchanged(self):
         from agent.tool_executor import _ToolCallRef, _pre_tool_block
         self.load_profile('film-director')
         agent, task_id, _ = self.begin_native_turn('film-director', 'creative-session', '')
-        for name in ('terminal', 'execute_code'):
-            blocked, _ = _pre_tool_block(agent, _ToolCallRef(name, {}, task_id, 'blocked-' + name, []))
-            self.assertIn('不执行终端或代码', str(blocked))
-        blocked, _ = _pre_tool_block(agent, _ToolCallRef('process_manage', {'action': 'wait'}, task_id, 'native-wait', []))
-        self.assertIsNone(blocked)
+        for name, args in (('terminal', {'command': 'pwd'}), ('execute_code', {'code': 'print(1)'}),
+                           ('process_manage', {'action': 'wait'}), ('delegate_task', {'goal': 'test'})):
+            with self.subTest(tool=name):
+                blocked, forwarded = _pre_tool_block(agent, _ToolCallRef(name, dict(args), task_id, 'native-' + name, []))
+                self.assertIsNone(blocked)
+                self.assertEqual(forwarded, args)
 
     def test_native_turn_iteration_and_actual_bot_envelope_preserve_reference(self):
         from agent.tool_executor import _ToolCallRef, _pre_tool_block, _resolve_sequential_dispatch

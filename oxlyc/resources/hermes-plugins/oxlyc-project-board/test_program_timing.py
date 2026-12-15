@@ -60,7 +60,9 @@ class ProgramTimingTest(unittest.TestCase):
             gate.mkdir()
             shutil.copy2(HERE / 'crew-gate.cjs', gate / 'crew-gate.cjs')
             (gate / 'crew-gate-runtime.json').write_text(json.dumps({'nodeExecutable': shutil.which('node')}), encoding='utf-8')
-            with patch.dict(os.environ, {'HERMES_HOME': str(home)}), patch.object(runner.final, '__file__', str(gate / 'crew_final.py')):
+            with (patch.dict(os.environ, {'HERMES_HOME': str(home)}),
+                  patch.object(runner.final, '__file__', str(gate / 'crew_final.py')),
+                  patch.object(runner.gate, '__file__', str(gate / 'crew_gate.py'))):
                 def run_once():
                     output = io.StringIO()
                     with redirect_stdout(output):

@@ -26,7 +26,7 @@ export function buildBatchModelAspectPatch(input: BuildNodeModelChangePatchInput
   const duration = requested === null ? null : markdownDurationSetting(controls, requested)
   const patch = buildAspectRatioNodePatch(
     input.node,
-    { ...meta, ...aspect, ...resolutionPatch, ...duration?.patch, aspect_ratio_user_set: true },
+    { ...meta, ...aspect, ...resolutionPatch, ...duration?.patch, aspect_ratio_user_set: true, pendingAspectRatio: undefined },
     parseAspectRatioValue(ratio),
     'bottom',
   )

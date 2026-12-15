@@ -1,5 +1,31 @@
+@import './connectionHighlight.css';
+@import './selectionFocus.css';
+
 /* Empty media uses the same surfaces and dot language as the Studio workspace. */
 .generation-canvas-empty-surface { background: var(--oxlyc-studio-surface); }
+
+/* Keep the empty-canvas action readable over WebGL scenes in either UI theme. */
+:is(.canvas-end-time, .canvas-foliage, .canvas-illustrated) ~ .generation-canvas-empty-state {
+  width: min(300px, calc(100% - 40px));
+  text-wrap: balance;
+}
+:is(.canvas-end-time, .canvas-foliage, .canvas-illustrated) ~ .generation-canvas-empty-state::before {
+  content: '';
+  position: absolute;
+  inset: -60% -40%;
+  z-index: -1;
+  pointer-events: none;
+  background: radial-gradient(ellipse closest-side, var(--oxlyc-media-veil), transparent);
+}
+:is(.canvas-end-time, .canvas-foliage, .canvas-illustrated) ~ .generation-canvas-empty-state > :is(strong, span) {
+  color: var(--oxlyc-media-ink);
+  text-shadow: 0 1px 4px var(--oxlyc-media-ground);
+}
+:is(.canvas-end-time, .canvas-foliage, .canvas-illustrated) ~ .generation-canvas-empty-state > span {
+  opacity: .83;
+  line-height: 1.65;
+}
+
 .generation-node-invitation {
   position: absolute;
   inset: 0;
@@ -123,9 +149,72 @@
   z-index: 0;
 }
 
-.generation-canvas-v2__starfield-toggle[data-active='true'] {
-  background: color-mix(in srgb, #2dd4bf 16%, var(--oxlyc-paper)) !important;
-  color: color-mix(in srgb, #2dd4bf 78%, var(--oxlyc-ink)) !important;
+/* Tool docks share one edge and elevation. Keep the nested settings, sticker
+   and batch menus independent of the square icon buttons on the dock. */
+.generation-canvas-v2__zoom-bar,
+.generation-canvas-v2__background-controls,
+[data-node-floating-toolbar] {
+  border-color: var(--oxlyc-surface-border);
+  box-shadow: var(--oxlyc-shadow-md);
+}
+
+.generation-canvas-v2__zoom-bar {
+  border-radius: calc(var(--oxlyc-radius-sm) + 5px);
+  flex-wrap: wrap;
+}
+
+.generation-canvas-v2__zoom-value {
+  min-width: 4.5ch;
+  margin-inline-end: 4px;
+  color: var(--oxlyc-ink-80);
+  font-size: 12px;
+  line-height: 16px;
+  font-variant-numeric: tabular-nums;
+  text-align: end;
+}
+
+.generation-canvas-v2__zoom-bar input[type='range'] {
+  height: 26px;
+  margin-inline: 4px;
+  accent-color: var(--oxlyc-accent);
+  cursor: pointer;
+}
+
+.generation-canvas-v2__zoom-bar .tc-workbench-button,
+.generation-canvas-v2__background-controls .generation-canvas-v2__starfield-toggle {
+  width: 32px;
+  padding: 0;
+  border-color: transparent;
+  border-radius: var(--oxlyc-radius-sm);
+  background: transparent;
+  color: var(--oxlyc-ink-80);
+}
+
+@media (hover: hover) {
+  .generation-canvas-v2__zoom-bar .tc-workbench-button:hover:where(:not(:disabled, [aria-disabled='true'])),
+  .generation-canvas-v2__background-controls .generation-canvas-v2__starfield-toggle:hover:where(:not([aria-disabled='true'])) {
+    background: var(--oxlyc-ink-05);
+    color: var(--oxlyc-ink);
+  }
+}
+
+.generation-canvas-v2__zoom-bar .tc-workbench-button:is([aria-pressed='true'], [aria-expanded='true']),
+.generation-canvas-v2__background-controls .generation-canvas-v2__starfield-toggle:is([data-active='true'], [aria-expanded='true']) {
+  color: var(--oxlyc-accent);
+  background: var(--oxlyc-accent-soft);
+  border-color: var(--oxlyc-focus-soft);
+}
+
+:is(.generation-canvas-v2__zoom-bar, .generation-canvas-v2__background-controls, [data-node-floating-toolbar])
+:is(button, input[type='range']):focus-visible {
+  outline: 2px solid var(--oxlyc-accent);
+  outline-offset: 1px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :is(.generation-canvas-v2__zoom-bar, .generation-canvas-v2__background-controls, [data-node-floating-toolbar]) button {
+    transition: none;
+  }
 }
 
 .generation-canvas-v2__stage[data-space-pan] {
@@ -295,17 +384,112 @@
   transition: opacity 180ms ease, filter 180ms ease;
 }
 
-/* 选中聚焦：只保留选中节点与其一跳关联节点，其余节点退到背景层。 */
-.generation-canvas-v2-node[data-selection-dimmed='true'] {
-  opacity: 0.24;
-  filter: saturate(0.55);
+/* Selection follows the caption, leaving media and custom tag colours intact. */
+.generation-canvas-v2-node[data-selected='true'] > [data-canvas-node-title]:not([data-visual-tag]) {
+  background-color: var(--oxlyc-accent-soft);
+  box-shadow: inset 0 0 0 1px var(--oxlyc-focus-soft), var(--oxlyc-shadow-sm);
+}
+.generation-canvas-v2-node[data-selected='true'] > [data-canvas-node-title]:not([data-visual-tag]) [data-node-title-icon] {
+  color: var(--oxlyc-accent);
+}
+[data-canvas-node-title]:focus-within {
+  outline: 2px solid var(--oxlyc-accent);
+  outline-offset: 1px;
+}
+
+.generation-canvas-v2-node[data-media-layer='true'] > .generation-canvas-v2-node__preview {
+  outline: 1px solid var(--oxlyc-surface-border);
+  outline-offset: -1px;
+}
+
+.generation-node-error {
+  background: color-mix(in srgb, var(--oxlyc-danger) 5%, var(--oxlyc-paper));
+  border: 1px solid color-mix(in srgb, var(--oxlyc-danger) 36%, var(--oxlyc-paper));
+}
+.generation-node-error__body {
+  overflow-wrap: anywhere;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+/* The pinned composer control stays above the alert. Keep a text gutter
+   even when long provider messages scroll through that corner. */
+[data-node-composer-pin] ~ .generation-node-error .generation-node-error__body {
+  padding-inline-end: 24px;
+}
+.generation-node-error__actions {
+  flex-wrap: wrap;
+  row-gap: 4px;
+  margin-top: 8px;
+}
+.generation-node-error__actions button {
+  min-height: 24px;
+  border-radius: var(--oxlyc-radius-sm);
+}
+.generation-node-error button:focus-visible {
+  outline: 2px solid var(--oxlyc-accent);
+  outline-offset: 1px;
+}
+
+/* Keep the old result's history and split controls below the reconnect panel.
+   Only the message scrolls. The connection row and retry bar share no pixels. */
+.generation-node-error[data-doubao-connection] {
+  container: doubao-connection / size;
+  z-index: 10;
+  padding: min(4%, 16px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.generation-node-error[data-doubao-connection='ready'] {
+  background: var(--oxlyc-paper);
+  border-color: var(--oxlyc-line);
+}
+.generation-node-error[data-doubao-connection] .generation-node-error__body {
+  position: relative;
+}
+.generation-node-error[data-doubao-connection] pre {
+  max-height: none;
+  overflow: visible;
+  margin: 6px 0 0;
+}
+.generation-node-error[data-doubao-connection]:not([data-doubao-connection='ready']) .generation-node-error__body {
+  flex: 0 1 auto;
+}
+.generation-node-error__connect {
+  flex: 1 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding-block: 5px;
+}
+.generation-node-error__connect button {
+  border: 1px solid var(--oxlyc-line);
+  border-radius: var(--oxlyc-radius-sm);
+  background: var(--oxlyc-paper);
+  color: var(--oxlyc-ink);
+  height: 32px;
+}
+.generation-node-error__connect button:hover {
+  border-color: var(--oxlyc-accent);
+}
+.generation-node-error[data-doubao-connection] .generation-node-error__actions {
+  flex-shrink: 0;
+  margin-top: 0;
+}
+@container doubao-connection (width < 300px) or (height < 135px) {
+  .generation-node-error__body > div { margin-bottom: 2px; }
+  .generation-node-error__body p { line-height: 1.35; }
+  .generation-node-error__connect { padding-block: 3px; }
+  .generation-node-error__connect button { height: 26px; }
+  .generation-node-error__actions { column-gap: 4px; }
+  .generation-node-error__actions button { font-size: 11px; padding-inline: 0; }
+  .generation-node-error__actions button:first-child { height: 24px; padding-inline: 5px; gap: 2px; }
 }
 
 /* 悬停取景框：四角各由一短横、一短竖组成，不占命中区，也不改变节点尺寸。 */
 .generation-canvas-v2-node::after {
   content: '';
   position: absolute;
-  inset: -8px;
+  inset: -10px;
   z-index: 30;
   border-radius: 5px;
   color: color-mix(in srgb, var(--oxlyc-ink) 68%, var(--oxlyc-accent));
@@ -320,17 +504,19 @@
     linear-gradient(currentColor, currentColor) right bottom / 2px 13px no-repeat;
   opacity: 0;
   pointer-events: none;
-  transition:
-    inset 220ms cubic-bezier(0.2, 0.72, 0.25, 1),
-    opacity 210ms ease;
-  transition-delay: 60ms;
+  transition: opacity var(--oxlyc-transition-fast);
 }
 
-.generation-canvas-v2-node:hover::after,
+@media (hover: hover) {
+  .generation-canvas-v2-node:hover::after { opacity: 0.9; }
+}
 .generation-canvas-v2-node:focus-within::after {
-  inset: -10px;
   opacity: 0.9;
-  transition-delay: 80ms;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .generation-canvas-v2-node,
+  .generation-canvas-v2-node::after { transition: none; }
 }
 
 /* 所有缩放级别都给选中节点及其一跳邻居加描边。屏幕粗细恒定，只旋转渐变角度，不做 scale/blur。 */
@@ -341,39 +527,6 @@
   z-index: 2;
   overflow: visible;
   pointer-events: none;
-}
-
-.generation-canvas-v2__connection-highlight {
-  position: absolute;
-  left: 0;
-  top: 0;
-  box-sizing: border-box;
-  padding: var(--generation-connection-highlight-width, 3px);
-  /* 外扩轮廓的半径 = 正文圆角 + 外扩距离，缩放时保持四角同心。 */
-  border-radius: calc(var(--oxlyc-radius) + var(--generation-connection-highlight-gap, 4.5px));
-  background: conic-gradient(
-    from var(--generation-connection-highlight-angle),
-    color-mix(in oklch, var(--generation-connection-highlight) 42%, transparent) 0deg,
-    color-mix(in oklch, var(--generation-connection-highlight) 42%, transparent) 265deg,
-    color-mix(in oklch, var(--generation-connection-highlight) 82%, white) 302deg,
-    white 315deg,
-    color-mix(in oklch, var(--generation-connection-highlight) 82%, white) 328deg,
-    color-mix(in oklch, var(--generation-connection-highlight) 42%, transparent) 360deg
-  );
-  -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
-  -webkit-mask-composite: xor;
-  mask-composite: exclude;
-  animation: generation-connection-highlight-orbit var(--generation-connection-highlight-duration, 17s) linear infinite;
-}
-
-@property --generation-connection-highlight-angle {
-  syntax: '<angle>';
-  initial-value: 0deg;
-  inherits: false;
-}
-
-@keyframes generation-connection-highlight-orbit {
-  to { --generation-connection-highlight-angle: 360deg; }
 }
 
 /* 一键整理：仅整理瞬间给节点开 transform 过渡，让它们滑入归位。

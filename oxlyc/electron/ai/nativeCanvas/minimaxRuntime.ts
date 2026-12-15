@@ -1,3 +1,4 @@
+import { canvasSelectionContext } from './taskGuidance';
 import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -9,18 +10,17 @@ import { buildNativeAccountEnv } from '../nativeAccountNetwork';
 import { replyWaitNotice } from './replyWaitNotice';
 import { needsFinalDramaReply } from '../../shared/dramaSkill';
 import { AcpReplyText } from './acpReplyText';
-import { watchBreakdownDelivery } from './breakdownDeliveryFile';
+import { miniMaxDraftInstructions, watchBreakdownDelivery, withMiniMaxDraftSubmission } from './breakdownDeliveryFile';
 import { createCanvasMcpClient } from './mcpClient';
 import type { NativeCanvasTurnInput } from './runtime';
 import { nativeCanvasSessionStore } from './sessionStore';
-import { prepareNativeCanvasSkills } from './skillWorkspace';
+import { nativePromptSkills, prepareNativeCanvasSkills } from './skillWorkspace';
 import { isBoundWritingSkillId } from '../../shared/boundWritingSkillId';
 import { createWorkBuddyMcpRelay } from './workbuddyMcpRelay';
-import { nativeCanvasTaskGuidance } from './taskGuidance';
 import { MiniMaxCanvasRpc, assertMiniMaxCapabilities, miniMaxAbortable, miniMaxConfig, miniMaxObject, miniMaxOptions,
   initializeMiniMax, authenticateMiniMax, resolveMiniMaxCanvasEntry, type MiniMaxFrame, type MiniMaxJson } from './minimaxAcp';
 import { miniMaxModelOptions } from './minimaxModelInventory';
-import { withNativeModelCatalog } from './modelCatalog';
+import { providerCanvasTools } from './providerCanvasTools';
 
 type Dependencies = { resolveEntry?: typeof resolveMiniMaxCanvasEntry; launch?: RpcLaunch;
   createMcpClient?: typeof createCanvasMcpClient; beginTurn?: typeof beginCanvasAssistantTurn; timeoutMs?: number };
@@ -60,14 +60,20 @@ export async function runMiniMaxCanvasTurn(input: NativeCanvasTurnInput, depende
   controller.signal.addEventListener('abort', stop, { once: true });
   try {
     const store = nativeCanvasSessionStore(identity), saved = store.read();
-    const skills = prepareNativeCanvasSkills(input.skills, store.workspace);
-    let skillsProvided = false;
-    const markSkills = () => {
-      if (skillsProvided) return; skillsProvided = true;
+    const skills = prepareNativeCanvasSkills(nativePromptSkills(input), store.workspace);
+    let promptAccepted = false;
+    const markPromptAccepted = () => {
+      if (promptAccepted) return;
+      promptAccepted = true;
+      input.onPromptSubmitted?.();
       for (const skill of skills) input.onEvent({ type: 'skill-loaded', skillId: skill.id });
     };
     status(saved ? '正在恢复 MiniMax Code 对话' : '正在连接本机 MiniMax Code');
-    const mcp = input.execution?.mcpClient || withNativeModelCatalog((dependencies.createMcpClient || createCanvasMcpClient)(identity, controller.signal));
+    const hostTools = providerCanvasTools(input, () => {
+      const client = (dependencies.createMcpClient || createCanvasMcpClient)(identity, controller.signal);
+      return input.scope ? client : withMiniMaxDraftSubmission(client, store.workspace);
+    });
+    const mcp = hostTools.client;
     const tools = await miniMaxAbortable(mcp.listTools(), controller.signal);
     const toolsHash = createHash('sha256').update(JSON.stringify([...tools].sort((a, b) => a.name.localeCompare(b.name)))).digest('hex');
     relay = await miniMaxAbortable(createWorkBuddyMcpRelay(mcp, tools, controller.signal, (name, started) => {
@@ -75,19 +81,20 @@ export async function runMiniMaxCanvasTurn(input: NativeCanvasTurnInput, depende
       if (started) { reply.startTool(); status(`MiniMax Code 正在使用画布工具：${name}`); }
     }), controller.signal);
     controller.signal.throwIfAborted();
-    const context = input.execution?.instructions ?? [
+    const context = input.execution?.instructions ?? hostTools.previewInstructions ?? [
       'You are the official MiniMax Code native agent in the Oxlyc canvas. Use the supplied oxlyc_canvas MCP tools for canvas operations.',
-      nativeCanvasTaskGuidance,
+      hostTools.instructions,
+      ...(!input.scope ? [miniMaxDraftInstructions] : []),
       'Paid media generation must use those tools and the current host task policy, including cost notices; never bypass them with native media, shell or external services.',
       'Use the isolated current working directory for file work and deliverables. Never edit application storage, project files or chat mappings with native file/command tools.',
-      `Current selected node IDs: ${JSON.stringify(input.selectedNodeIds || [])}. Read the current canvas before changing it.`,
+      canvasSelectionContext(input.selectedNodeIds),
     ].join('\n');
     const fileSkills = skills.filter(skill => !input.execution || !isBoundWritingSkillId(skill.id));
     const instructions = [context,
       ...(input.hostContext ? [input.hostContext] : []),
       `Current canvas-attached Skills: ${JSON.stringify(skills.map(skill => skill.name))}. Only this turn's canvas attachments apply; earlier canvas selections are not active. Your native CLI may separately expose its configured extensions.`,
       ...fileSkills.map(skill => `Read and apply this user-selected Skill for the current request: ${JSON.stringify(skill.path)}. Resolve its references/scripts/assets from its containing folder.`),
-      ...(input.scope === 'drama' ? ['可直接在最终回复中提交 JSON。若以文件交付，把本段完整 JSON 写入当前工作目录的 dopi-segment.json 即可。'] : []),
+      ...(input.scope === 'drama' ? ['单项资产写词请在最终回复中直接提交成品提示词。场次拆分可直接回复 JSON，或把本段完整 JSON 写入当前工作目录的 dopi-segment.json。'] : []),
     ].join('\n');
     // MCode reads this process-scoped file at startup. session/prompt is the visible user message.
     const filename = path.join(os.tmpdir(), `dopi-minimax-turn-${randomUUID()}.txt`);
@@ -129,17 +136,19 @@ export async function runMiniMaxCanvasTurn(input: NativeCanvasTurnInput, depende
       if (frame.method !== 'session/update' || !active || !miniMaxObject(params) || params.sessionId !== sessionId || !miniMaxObject(params.update)) return;
       const update = params.update;
       if (update.sessionUpdate === 'agent_message_chunk' && miniMaxObject(update.content) && update.content.type === 'text' && typeof update.content.text === 'string') {
-        markSkills(); const delta = update.content.text; reply.append(delta, update.messageId);
+        markPromptAccepted(); const delta = update.content.text; reply.append(delta, update.messageId);
         if (reply.receivedCharacters > 8 * 1024 * 1024) { controller.abort(new Error('MiniMax Code 回复过大')); return; }
         if (delta) { deadline?.progress(); input.onEvent({ type: 'content-delta', delta }); }
       } else if (update.sessionUpdate === 'agent_thought_chunk') {
-        markSkills(); deadline?.progress(); status('MiniMax Code 正在思考');
+        markPromptAccepted(); deadline?.progress(); status('MiniMax Code 正在思考');
       } else if (update.sessionUpdate === 'tool_call' || update.sessionUpdate === 'tool_call_update') {
         if (update.sessionUpdate === 'tool_call') reply.startTool();
-        markSkills(); deadline?.progress(); status(`MiniMax Code 正在执行：${String(update.title || '工具操作').slice(0, 120)}`);
+        markPromptAccepted(); deadline?.progress(); status(`MiniMax Code 正在执行：${String(update.title || '工具操作').slice(0, 120)}`);
       }
     };
-    const capabilities = assertMiniMaxCapabilities(await miniMaxAbortable(initializeMiniMax(connection), controller.signal), !!saved);
+    const initialized = await miniMaxAbortable(initializeMiniMax(connection), controller.signal);
+    const capabilities = assertMiniMaxCapabilities(initialized, !!saved);
+    const extensions = miniMaxObject(initialized._meta) ? initialized._meta['minimax-code/extensions'] : undefined;
     await miniMaxAbortable(authenticateMiniMax(connection), controller.signal);
     const canResume = miniMaxObject(capabilities.sessionCapabilities) && miniMaxObject(capabilities.sessionCapabilities.resume);
     let session = await miniMaxAbortable(connection.request(saved ? canResume ? 'session/resume' : 'session/load' : 'session/new', {
@@ -183,16 +192,28 @@ export async function runMiniMaxCanvasTurn(input: NativeCanvasTurnInput, depende
     controller.signal.throwIfAborted();
     store.write(sessionId, toolsHash);
     active = true; clearTimeout(setupTimer); restartDeadline(); status('MiniMax Code 正在准备回复');
-    const result = await miniMaxAbortable(connection.request('session/prompt', { sessionId, prompt }), controller.signal);
+    const promptResult = connection.request('session/prompt', { sessionId, prompt });
+    if (miniMaxObject(extensions) && Array.isArray(extensions.methods) && extensions.methods.includes('mcode/session/steer')) {
+      input.onSteerReady?.(async (messageId, text) => {
+        if (!active || controller.signal.aborted) throw new Error('MiniMax Code 本轮已结束');
+        const response = await connection.request('mcode/session/steer', { sessionId, text, clientRequestId: messageId });
+        if (response.mode !== 'steered' || typeof response.turnId !== 'string' || !response.turnId) {
+          throw new Error('MiniMax Code 未确认将补充加入本轮');
+        }
+      });
+    }
+    const result = await miniMaxAbortable(promptResult, controller.signal);
     controller.signal.throwIfAborted();
     if (result.stopReason === 'cancelled') throw new Error('已停止');
     if (result.stopReason && result.stopReason !== 'end_turn') throw new Error(`MiniMax Code 提前结束了本轮（${String(result.stopReason)}）`);
     const text = readDelivery ? readDelivery(reply.text) : reply.text;
     if (!text.trim()) throw new Error('MiniMax Code 未返回回复正文；原生会话已保留，请检查账号状态后重试');
-    markSkills(); active = false;
+    markPromptAccepted(); active = false;
     const usage = miniMaxUsage(result);
     return { text, ...(usage ? { usage } : {}) };
   } finally {
+    active = false;
+    input.onSteerReady?.(null);
     clearTimeout(setupTimer); deadline?.clear(); controller.abort(); release(); relay?.close();
     input.signal.removeEventListener('abort', abort); controller.signal.removeEventListener('abort', stop);
     rpc?.close(); if (rpc) await rpc.stopped;

@@ -1,4 +1,5 @@
 import React from 'react'
+import { create } from 'zustand'
 import type { CanvasChatReference } from '../../../../electron/shared/canvasChat'
 import { getDesktopActiveProjectId } from '../../../desktop/activeProject'
 import { toast } from '../../../ui/toast'
@@ -11,21 +12,27 @@ import { centerNodeOffset, clampNumber, getSelectedBounds } from './generationCa
 import { CANVAS_MIN_ZOOM } from './canvasDoubleClickViewport'
 
 type PendingFocus = { reference: CanvasChatReference; legacy: boolean }
+// Switching scenes remounts GenerationCanvas. Hand the click to the destination instance.
+const useFocusAfterSwitch = create<{ reference: CanvasChatReference | null }>(() => ({ reference: null }))
+export const requestCanvasChatFocusAfterSwitch = (reference: CanvasChatReference) => useFocusAfterSwitch.setState({ reference })
 const currentScope = (): CanvasChatScope => ({
   projectId: getDesktopActiveProjectId() || useProjectCanvasStore.getState().projectId,
   canvasId: useProjectCanvasStore.getState().activeCanvasId,
 })
-export function useCanvasChatFocus({ activeCategoryId, stageSizeRef, zoomRef, animateViewportTo, categoryViewports }: {
+export function useCanvasChatFocus({ activeCategoryId, stageSizeRef, zoomRef, animateViewportTo, categoryViewports, viewportReady = true }: {
   activeCategoryId: string | null
   stageSizeRef: React.MutableRefObject<{ width: number; height: number }>
   zoomRef: React.MutableRefObject<number>
   animateViewportTo: (zoom: number, offset: { x: number; y: number }, duration?: number) => void
   categoryViewports?: Readonly<Record<string, { zoom: number } | undefined>>
+  viewportReady?: boolean
 }): ReadonlySet<string> {
   const nodes = useGenerationCanvasStore(state => state.nodes)
   const groups = useGenerationCanvasStore(state => state.groups)
   const canvasId = useProjectCanvasStore(state => state.activeCanvasId)
   const projectId = useProjectCanvasStore(state => state.projectId)
+  const [mountedScope] = React.useState(currentScope)
+  const afterSwitch = useFocusAfterSwitch(state => state.reference)
   const [pending, setPending] = React.useState<PendingFocus | null>(null)
   const [flashing, setFlashing] = React.useState<ReadonlySet<string>>(() => new Set())
   const timer = React.useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -60,10 +67,19 @@ export function useCanvasChatFocus({ activeCategoryId, stageSizeRef, zoomRef, an
     }
   }, [])
   React.useEffect(() => {
+    if (!afterSwitch || useFocusAfterSwitch.getState().reference !== afterSwitch) return
+    const live = currentScope()
+    if (live.projectId === afterSwitch.projectId && live.canvasId === afterSwitch.canvasId) {
+      if (mountedScope.projectId !== live.projectId || mountedScope.canvasId !== live.canvasId) return
+      window.dispatchEvent(new CustomEvent(FOCUS_CANVAS_CHAT_REFERENCE_EVENT, { detail: afterSwitch }))
+    }
+    useFocusAfterSwitch.setState({ reference: null })
+  }, [afterSwitch, mountedScope, canvasId, projectId])
+  React.useEffect(() => {
     if (!pending) return
     const target = resolveCanvasChatReference(pending.reference, currentScope(), nodes, groups)
     if (target.unavailable) { setPending(null); return }
-    if (target.categoryId !== activeCategoryId) return
+    if (target.categoryId !== activeCategoryId || !viewportReady) return
     const stage = stageSizeRef.current
     if (!stage.width || !stage.height) { setPending(null); return }
     if (pending.legacy && target.node) {
@@ -82,6 +98,6 @@ export function useCanvasChatFocus({ activeCategoryId, stageSizeRef, zoomRef, an
     setFlashing(new Set(target.nodeIds))
     if (timer.current) clearTimeout(timer.current)
     timer.current = setTimeout(() => { setFlashing(new Set()); timer.current = null }, 1400)
-  }, [pending, activeCategoryId, nodes, groups, projectId, canvasId, stageSizeRef, zoomRef, animateViewportTo, categoryViewports])
+  }, [pending, activeCategoryId, nodes, groups, projectId, canvasId, stageSizeRef, zoomRef, animateViewportTo, categoryViewports, viewportReady])
   return flashing
 }

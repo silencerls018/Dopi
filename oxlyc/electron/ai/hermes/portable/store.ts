@@ -335,7 +335,8 @@ export class PortableRuntimeStore {
     const runtime = { root, slot, release: candidate.release };
     const receiptPath = this.child('transactions', slot + '.json'), key = this.transactionKey(slot);
     let selectionChanged = false, handoffStarted = false, receiptOwned = false, directoryOwned = false, archiveOwned = false;
-    let completed = false, directoryRemoved = false, operationFailure: unknown;
+    let completed = false, directoryRemoved = false;
+    const failures: unknown[] = [];
     liveTransactions.add(key);
     try {
       await assertSafeAncestors(receiptPath, false);
@@ -382,9 +383,8 @@ export class PortableRuntimeStore {
       this.options.commit?.(runtime, previous);
       this.emit({ phase: 'ready', releaseId: candidate.release.releaseId });
       completed = true;
-      return runtime;
     } catch (error) {
-      const failures: unknown[] = [error];
+      failures.push(error);
       if (selectionChanged || handoffStarted) {
         this.active = previous;
         if (selectionChanged) {
@@ -393,9 +393,9 @@ export class PortableRuntimeStore {
         try { await this.options.rollback(previous); } catch (restoreError) { failures.push(restoreError); }
       }
       // The random slot is owned by this operation. Never remove prior runtimes or user data.
-      const owned = this.child('versions', slot);
-      if (owned !== directory) throw new PortableRuntimeError('INVALID_RUNTIME_STORE_PATH');
       try {
+        const owned = this.child('versions', slot);
+        if (owned !== directory) throw new PortableRuntimeError('INVALID_RUNTIME_STORE_PATH');
         if (directoryOwned) {
           const selection = await this.cleanupSelection();
           if (!selection || selection.slot === slot || this.active?.slot === slot) throw new PortableRuntimeError('RUNTIME_TRANSACTION_SELECTION_PROTECTED', slot);
@@ -406,31 +406,32 @@ export class PortableRuntimeStore {
         }
         directoryRemoved = true;
       } catch (cleanupError) { failures.push(cleanupError); }
-      operationFailure = failures.length > 1 ? new AggregateError(failures, 'RUNTIME_RECOVERY_INCOMPLETE', { cause: error }) : error;
-      throw operationFailure;
-    } finally {
-      try {
-        if (archiveOwned) {
-          await assertSafeAncestors(archivePath, false);
-          const stat = await fs.lstat(archivePath).catch(error => { if (error.code !== 'ENOENT') throw error; });
-          if (stat && (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1 || stat.size > candidate.release.archive.size)) throw new PortableRuntimeError('UNSAFE_RUNTIME_TRANSACTION', archivePath);
-          if (stat) await fs.unlink(archivePath);
-        }
-        if (receiptOwned && (completed || directoryRemoved)) {
-          await assertSafeAncestors(archivePath, false);
-          const remainingArchive = await fs.lstat(archivePath).catch(error => { if (error.code !== 'ENOENT') throw error; });
-          if (remainingArchive) throw new PortableRuntimeError('RUNTIME_TRANSACTION_ARCHIVE_REMAINS', archivePath);
-          if (!completed) {
-            const remainingDirectory = await fs.lstat(directory).catch(error => { if (error.code !== 'ENOENT') throw error; });
-            if (remainingDirectory) throw new PortableRuntimeError('RUNTIME_TRANSACTION_DIRECTORY_REMAINS', directory);
-          }
-          if (!await this.readReceipt(slot, candidate.release)) throw new PortableRuntimeError('RUNTIME_RECOVERY_RECEIPT_CHANGED', receiptPath);
-          await fs.unlink(receiptPath);
-        }
-      } catch (error) {
-        throw new AggregateError(operationFailure ? [operationFailure, error] : [error], 'RUNTIME_RECOVERY_INCOMPLETE', { cause: operationFailure ?? error });
-      } finally { liveTransactions.delete(key); }
     }
+
+    // Keep the original failure alongside rollback and cleanup diagnostics.
+    try {
+      if (archiveOwned) {
+        await assertSafeAncestors(archivePath, false);
+        const stat = await fs.lstat(archivePath).catch(error => { if (error.code !== 'ENOENT') throw error; });
+        if (stat && (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1 || stat.size > candidate.release.archive.size)) throw new PortableRuntimeError('UNSAFE_RUNTIME_TRANSACTION', archivePath);
+        if (stat) await fs.unlink(archivePath);
+      }
+      if (receiptOwned && (completed || directoryRemoved)) {
+        await assertSafeAncestors(archivePath, false);
+        const remainingArchive = await fs.lstat(archivePath).catch(error => { if (error.code !== 'ENOENT') throw error; });
+        if (remainingArchive) throw new PortableRuntimeError('RUNTIME_TRANSACTION_ARCHIVE_REMAINS', archivePath);
+        if (!completed) {
+          const remainingDirectory = await fs.lstat(directory).catch(error => { if (error.code !== 'ENOENT') throw error; });
+          if (remainingDirectory) throw new PortableRuntimeError('RUNTIME_TRANSACTION_DIRECTORY_REMAINS', directory);
+        }
+        if (!await this.readReceipt(slot, candidate.release)) throw new PortableRuntimeError('RUNTIME_RECOVERY_RECEIPT_CHANGED', receiptPath);
+        await fs.unlink(receiptPath);
+      }
+    } catch (error) { failures.push(error); }
+    finally { liveTransactions.delete(key); }
+    if (!completed && failures.length === 1) throw failures[0];
+    if (failures.length) throw new AggregateError(failures, 'RUNTIME_RECOVERY_INCOMPLETE', { cause: failures[0] });
+    return runtime;
   }
   private reportFailure(error: unknown, failedPhase = this.status.phase, releaseId = this.status.releaseId): void {
     if (error instanceof PortableRuntimeError && error.code === 'RUNTIME_DOWNLOAD_REQUIRED') { this.emit({ phase: 'missing' }); return; }

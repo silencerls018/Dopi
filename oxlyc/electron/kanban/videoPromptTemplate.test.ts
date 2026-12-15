@@ -28,11 +28,11 @@ describe('authored video prompt template', () => {
   it.each([
     ['missing environment leaf', (prompt: string) => prompt.replace(/^- 空气与天气效果：.*\n/mu, '')],
     ['changed directory order', (prompt: string) => prompt.replace('剧情概述 / Scene Summary', '声音 / AUDIO')],
-    ['missing movement', (prompt: string) => prompt.replace(/^  - 镜头运动：.*\n/mu, '')],
+    ['missing movement', (prompt: string) => prompt.replace(/^ {2}- 镜头运动：.*\n/mu, '')],
     ['unknown time-line suffix', (prompt: string) => prompt.replace('0s–4s（4秒）', '0s–4s（4秒）固定机位。')],
     ['nonconsecutive shot', (prompt: string) => prompt.replace('镜头02 / Shot 02', '镜头03 / Shot 03')],
     ['extra start frame', (prompt: string) => prompt.replace('镜头02 / Shot 02', '镜头02 / Shot 02\n起幅参考：画面起幅首帧参考@首帧图片')],
-    ['missing light design', (prompt: string) => prompt.replace(/^  - 基础布光：.*\n/mu, '')],
+    ['missing light design', (prompt: string) => prompt.replace(/^ {2}- 基础布光：.*\n/mu, '')],
   ])('rejects %s as structural omissions rather than creative quality', (_, transform) => {
     const invalid = transform(videoTemplatePrompt())
     expect(parseSwsPromptLayout(invalid)).toBeNull()

@@ -2,10 +2,13 @@ import crypto from "node:crypto";
 import fs from 'node:fs';
 import path from "node:path";
 import { findNonHeaderSafeChar, isJsonRecord, nowIso, type JsonRecord } from "../jsonUtils";
+import { imageTaskKindsForModel, type ImageTaskKind } from "./imageTaskKinds";
+import { filterLibtvImageDirectory } from './libtvImageDirectory';
+import { isCatalogVendorConnected } from '../shared/catalogVendorConnection';
 import { sanitizeName } from "../projects/repository";
 import { writeJsonFileAtomic } from "../jsonFile";
 import { CATALOG_FILE, getSettingsRoot, readJson } from "../runtimePaths";
-import { type ApiKeyRecord, decryptApiKeyRecord, isSafeStorageAvailable, makeApiKeyRecordFromPlain } from "./secrets";
+import { type ApiKeyRecord, decryptApiKeyRecord, isSafeStorageAvailable, makeApiKeyRecordFromPlain, cacheApiKeyRecords } from "./secrets";
 import { humanizeModelKey } from "./modelLabel";
 import { applyBuiltinSeeds, applySixhomeSeeds } from "./seedBuiltins";
 import { migrateRelayImageEditProtocols } from "./relayImageEditMigration";
@@ -49,8 +52,7 @@ export function readCatalog(): CatalogState {
     return initial;
   }
 
-  // Migrate forward. v1 → v2: tag pre-existing keys as plaintext-encoded; M5.2
-  // will lazy-upgrade them to safeStorage on first read once that lands.
+  // The asynchronous keyring migration runs at startup before these synchronous readers.
   const migrated = migrateCatalogForward(parsed);
   // Pin the former effective default once, including the first text API on a fresh install.
   // Missing/disabled explicit choices are deliberately retained for an actionable error.
@@ -183,7 +185,7 @@ function migrateCatalogForward(state: CatalogState): CatalogState {
   }
 
   if (s.version === 1) {
-    // v1 → v2: tag every existing API key as plaintext so M5.2 knows what to upgrade.
+    // v1 → v2: tag remaining plaintext records for a later keyring upgrade.
     const apiKeysByVendor: Record<string, ApiKeyRecord> = {};
     for (const [k, rec] of Object.entries(s.apiKeysByVendor || {})) {
       apiKeysByVendor[k] = { ...rec, enc: rec.enc || "plain" };
@@ -265,26 +267,38 @@ function migrateCatalogForward(state: CatalogState): CatalogState {
     return s;
   }
 
-  // Lazy upgrade: any plaintext keys get re-encrypted on first read once safeStorage is up.
-  // This handles both legacy v1 keys post-migration and import-from-export scenarios.
-  if (isSafeStorageAvailable()) {
-    let dirty = false;
-    const upgraded: Record<string, ApiKeyRecord> = {};
-    for (const [k, rec] of Object.entries(s.apiKeysByVendor || {})) {
-      if (rec.enc !== "safeStorage" && rec.apiKey) {
-        upgraded[k] = makeApiKeyRecordFromPlain(rec.apiKey, rec.vendorKey, rec.enabled, rec.createdAt, rec.updatedAt);
-        dirty = true;
-      } else {
-        upgraded[k] = rec;
-      }
-    }
-    if (dirty) {
-      s = { ...s, apiKeysByVendor: upgraded };
-      writeCatalog(s);
-    }
-  }
-
   return s;
+}
+
+/** Call after app.ready, before the first synchronous catalog consumer. */
+export async function initializeCatalogKeys(upgradePlaintext = false): Promise<void> {
+  const initial = readJson<CatalogState | null>(catalogPath(), null);
+  const records = initial?.apiKeysByVendor || {};
+  await cacheApiKeyRecords("catalog", Object.values(records));
+  if (!upgradePlaintext || !initial || initial.version > CURRENT_CATALOG_VERSION) return;
+  const legacy = Object.entries(records).filter(([, r]) => r?.apiKey && !isSessionMarker(r.vendorKey, r.apiKey) && (!r.enc || r.enc === "plain"));
+  if (!legacy.length || !await isSafeStorageAvailable()) return;
+  try {
+    const updates = await Promise.all(legacy.map(async ([id, r]) => {
+      const value = await makeApiKeyRecordFromPlain(r.apiKey, r.vendorKey, r.enabled, r.createdAt, r.updatedAt);
+      return { id, original: r, value };
+    }));
+    // A second process may have changed settings while the OS keyring was busy.
+    const current = readJson<CatalogState | null>(catalogPath(), null);
+    if (!current || current.version > CURRENT_CATALOG_VERSION) return;
+    let changed = false;
+    for (const { id, original, value } of updates) {
+      const rec = current.apiKeysByVendor?.[id];
+      if (rec?.apiKey !== original.apiKey || rec.enc !== original.enc) continue;
+      const encrypted = value.apiKey;
+      Object.assign(value, rec, { apiKey: encrypted, enc: "safeStorage" });
+      current.apiKeysByVendor[id] = value;
+      changed = true;
+    }
+    if (changed) writeCatalog(current);
+  } catch {
+    console.warn("[catalog] 旧密钥暂未升级，已保留原配置。");
+  }
 }
 
 /**
@@ -307,6 +321,7 @@ function writeCatalog(state: CatalogState): CatalogState {
     );
   }
   writeJsonFileAtomic(catalogPath(), state);
+  void cacheApiKeyRecords("catalog", Object.values(state.apiKeysByVendor || {}));
   return state;
 }
 
@@ -352,8 +367,12 @@ export function listModelCatalogVendors(): Vendor[] {
   return readCatalog().vendors;
 }
 
-export function listModelCatalogModels(params?: unknown): Model[] {
-  return filterByParams(projectRunningHubModelAccess(readCatalog()), params);
+export function listModelCatalogModels(params?: unknown): Array<Model & {imageTaskKinds?:ImageTaskKind[]}> {
+  const state=readCatalog();
+  const models=filterByParams(projectRunningHubModelAccess(state), params);
+  if (!isJsonRecord(params) || params.includeImageTaskKinds!==true) return models;
+  const vendors=new Set(state.vendors.filter(isCatalogVendorConnected).map(v=>v.key));
+  return filterLibtvImageDirectory(models,state).map(model=>model.kind==='image' ? {...model,imageTaskKinds:vendors.has(model.vendorKey) ? imageTaskKindsForModel(model,state.mappings) : []} : model);
 }
 
 export function listModelCatalogMappings(params?: unknown): Mapping[] {
@@ -441,6 +460,10 @@ export function getModelCatalogHealth(): unknown {
   };
 }
 
+function catalogVendorKey(raw: JsonRecord): string {
+  return sanitizeName(raw.key, "").toLowerCase().replace(/\s+/g, "-");
+}
+
 /**
  * 纯函数:把一次 vendor upsert 应用到**内存中的** state(原地改 state.vendors),返回产出的 vendor。
  * 不读盘不写盘——读盘/写盘归调用方。事务化导入(importModelCatalogPackage)与单条公开 upsert
@@ -448,7 +471,7 @@ export function getModelCatalogHealth(): unknown {
  */
 function applyVendorUpsert(state: CatalogState, payload: unknown): Vendor {
   const raw = payload as JsonRecord;
-  const key = sanitizeName(raw.key, "").toLowerCase().replace(/\s+/g, "-");
+  const key = catalogVendorKey(raw);
   if (!key) throw new Error("vendor key is required");
   const existing = state.vendors.find((vendor) => vendor.key === key);
   const t = nowIso();
@@ -477,7 +500,11 @@ export function upsertModelCatalogVendor(payload: unknown): Vendor {
   return { ...vendor, hasApiKey: Boolean(state.apiKeysByVendor[vendor.key]?.apiKey) };
 }
 
+// A delayed keyring response must not undo a subsequent edit or disconnect.
+const pendingKeySaves = new Map<string, symbol>();
+
 export function deleteModelCatalogVendor(key: string): void {
+  pendingKeySaves.delete(key);
   const state = readCatalog();
   state.vendors = state.vendors.filter((vendor) => vendor.key !== key);
   state.models = state.models.filter((model) => model.vendorKey !== key);
@@ -486,8 +513,16 @@ export function deleteModelCatalogVendor(key: string): void {
   writeCatalog(state);
 }
 
-/** 纯函数:把一次 apiKey upsert 应用到内存 state(原地改 state.apiKeysByVendor)。见 applyVendorUpsert 同理。 */
-function applyApiKeyUpsert(state: CatalogState, vendorKey: string, payload: unknown): void {
+// These fixed, public flags indicate a signed-in browser partition. No user
+// token is present, and cookie-only login works without a desktop keyring.
+function isSessionMarker(vendorKey: string, value: string): boolean {
+  return (vendorKey === "sixhome" && value === "sixhome-session")
+    || (vendorKey === "dreamina" && value === "dreamina-session")
+    || (vendorKey === "libtv-live" && value === "libtv-session");
+}
+
+/** Finish OS encryption before starting a synchronous read/modify/write. */
+export async function prepareCatalogApiKey(vendorKey: string, payload: unknown): Promise<ApiKeyRecord> {
   const key = String(vendorKey || "").trim();
   const apiKey = String((payload as JsonRecord)?.apiKey || "").trim();
   if (!key) throw new Error("vendor key is required");
@@ -501,29 +536,39 @@ function applyApiKeyUpsert(state: CatalogState, vendorKey: string, payload: unkn
     );
   }
   const t = nowIso();
-  const existing = state.apiKeysByVendor[key];
-  state.apiKeysByVendor[key] = makeApiKeyRecordFromPlain(
-    apiKey,
-    key,
-    normalizeEnabled((payload as JsonRecord)?.enabled, true),
-    existing?.createdAt || t,
-    t,
-  );
+  const enabled = normalizeEnabled((payload as JsonRecord)?.enabled, true);
+  if (isSessionMarker(key, apiKey)) return { vendorKey: key, apiKey, enc: "plain", enabled, createdAt: t, updatedAt: t };
+  return makeApiKeyRecordFromPlain(apiKey, key, enabled, t, t);
 }
 
-export function upsertModelCatalogVendorApiKey(vendorKey: string, payload: unknown): unknown {
-  const state = readCatalog();
-  applyApiKeyUpsert(state, vendorKey, payload);
-  writeCatalog(state);
+function applyApiKeyUpsert(state: CatalogState, record: ApiKeyRecord): void {
+  const existing = state.apiKeysByVendor[record.vendorKey];
+  record.createdAt = existing?.createdAt || record.createdAt;
+  state.apiKeysByVendor[record.vendorKey] = record;
+}
+
+export async function upsertModelCatalogVendorApiKey(vendorKey: string, payload: unknown): Promise<unknown> {
   const key = String(vendorKey || "").trim();
-  const rec = state.apiKeysByVendor[key];
-  return { vendorKey: key, hasApiKey: true, enabled: rec.enabled, createdAt: rec.createdAt, updatedAt: rec.updatedAt };
+  const operation = Symbol();
+  pendingKeySaves.set(key, operation);
+  try {
+    const prepared = await prepareCatalogApiKey(key, payload);
+    if (pendingKeySaves.get(key) !== operation) throw new Error("密钥设置已更改，本次保存已取消。");
+    const state = readCatalog();
+    applyApiKeyUpsert(state, prepared);
+    writeCatalog(state);
+    const { enabled, createdAt, updatedAt } = prepared;
+    return { vendorKey: key, hasApiKey: true, enabled, createdAt, updatedAt };
+  } finally {
+    if (pendingKeySaves.get(key) === operation) pendingKeySaves.delete(key);
+  }
 }
 
 export function clearModelCatalogVendorApiKey(vendorKey: string): unknown {
   const state = readCatalog();
   const key = String(vendorKey || "").trim();
   const t = nowIso();
+  pendingKeySaves.delete(key);
   delete state.apiKeysByVendor[key];
   writeCatalog(state);
   return { vendorKey: key, hasApiKey: false, enabled: false, createdAt: t, updatedAt: t };
@@ -689,18 +734,26 @@ export function exportModelCatalogPackage(params?: unknown): unknown {
  * 的整体，单条 upsert 立即落盘才会产生中途半截态。把写盘收敛到唯一 choke point（事务边界），
  * 这类 bug 整类消失，而不是逐 upsert 补偿。`apply*` 纯函数与单条公开 upsert 共用（无第二份逻辑）。
  */
-export function importModelCatalogPackage(payload: unknown): unknown {
+export async function importModelCatalogPackage(payload: unknown): Promise<unknown> {
   const raw = payload as { vendors?: Array<{ vendor?: unknown; apiKey?: unknown; models?: unknown[]; mappings?: unknown[] }> };
-  const state = readCatalog();
+  let state: CatalogState;
   let vendors = 0;
   let models = 0;
   let mappings = 0;
   try {
-    for (const bundle of raw.vendors || []) {
+    const bundles = raw.vendors || [];
+    const keys = await Promise.all(bundles.map(bundle => {
+      const payload = bundle.apiKey as JsonRecord | undefined;
+      if (!payload?.apiKey) return null;
+      const key = catalogVendorKey(bundle.vendor as JsonRecord);
+      return prepareCatalogApiKey(key, payload);
+    }));
+    state = readCatalog();
+    for (const [i, bundle] of bundles.entries()) {
       const vendor = applyVendorUpsert(state, bundle.vendor);
       vendors += 1;
-      const apiKey = bundle.apiKey as JsonRecord | undefined;
-      if (apiKey?.apiKey) applyApiKeyUpsert(state, vendor.key, apiKey);
+      const prepared = keys[i];
+      if (prepared) applyApiKeyUpsert(state, prepared);
       for (const model of bundle.models || []) {
         applyModelUpsert(state, { ...(model as JsonRecord), vendorKey: (model as JsonRecord).vendorKey || vendor.key });
         models += 1;
@@ -721,7 +774,7 @@ export function importModelCatalogPackage(payload: unknown): unknown {
 
 export type CatalogMutation = {
   upsertVendor: (payload: unknown) => Vendor;
-  upsertApiKey: (vendorKey: string, payload: unknown) => void;
+  upsertApiKey: (record: ApiKeyRecord) => void;
   upsertModel: (payload: unknown) => Model;
   upsertMapping: (payload: unknown) => Mapping;
   deleteModelMappings: (vendorKey: string, modelKey: string) => void;
@@ -737,7 +790,7 @@ export function mutateCatalog<T>(fn: (tx: CatalogMutation) => T): T {
   const state = readCatalog();
   const tx: CatalogMutation = {
     upsertVendor: (payload) => applyVendorUpsert(state, payload),
-    upsertApiKey: (vendorKey, payload) => applyApiKeyUpsert(state, vendorKey, payload),
+    upsertApiKey: record => applyApiKeyUpsert(state, record),
     upsertModel: (payload) => applyModelUpsert(state, payload),
     upsertMapping: (payload) => applyMappingUpsert(state, payload),
     deleteModelMappings: (vendorKey, modelKey) => {

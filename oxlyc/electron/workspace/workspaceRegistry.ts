@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { writeJsonFileAtomic } from "../jsonFile";
 import {
   normalizeRecentWorkspaceEntry,
@@ -30,7 +31,9 @@ function writeRecentWorkspaces(settingsRoot: string, entries: RecentWorkspaceEnt
  * 后写覆盖先写 → 条目丢 → readProject 找不到 →「项目不存在」。多 agent 并发驱动 + app 同时跑必中。
  * 用原子 mkdir 做锁（跨进程有效），自旋退避；3s 上限 + 陈旧锁兜底，绝不死等（最坏退化回原无锁行为）。
  */
-function withRegistryLock<T>(settingsRoot: string, fn: () => T): T {
+class RegistryBusy extends Error {}
+
+function withRegistryLock<T>(settingsRoot: string, fn: () => T, wait = true): T {
   const lockDir = `${recentWorkspacesPath(settingsRoot)}.lock`;
   const spin = new Int32Array(new SharedArrayBuffer(4));
   const deadline = Date.now() + 3000;
@@ -41,6 +44,10 @@ function withRegistryLock<T>(settingsRoot: string, fn: () => T): T {
       locked = true;
       break;
     } catch (error) {
+      if (!wait) {
+        if ((error as NodeJS.ErrnoException).code === "EEXIST") throw new RegistryBusy();
+        throw error;
+      }
       if ((error as NodeJS.ErrnoException).code !== "EEXIST") break; // 锁机制异常→不阻塞，退化回无锁
       if (Date.now() > deadline) {
         // 陈旧锁兜底：持锁进程崩溃残留 → 超时夺锁，绝不永久死等。
@@ -142,6 +149,7 @@ export function rememberWorkspace(
   settingsRoot: string,
   record: WorkspaceProjectRecordV2,
   origin?: WorkspaceOrigin,
+  options: { folderConflict?: 'skip' | 'throw' } = {},
 ): RecentWorkspaceEntry[] {
   if (!record.lastKnownRootPath) {
     throw new Error("Workspace registry entry requires rootPath from the selected workspace");
@@ -152,8 +160,13 @@ export function rememberWorkspace(
     const currentEntries = readRecentWorkspaceEntries(settingsRoot);
     const existing = currentEntries.find((entry) => entry.id === record.id);
     // 已冻结的来源优先：保存/恢复/legacy 再发现都不能把外部项目改成 native。
-    const effectiveOrigin = storedOrigin(existing) ?? origin;
     const rootPath = path.resolve(record.lastKnownRootPath as string);
+    const relocated = options.folderConflict && existing && path.relative(existing.rootPath, rootPath) !== "";
+    if (relocated && fs.existsSync(existing.rootPath) && path.relative(fs.realpathSync(existing.rootPath), fs.realpathSync(rootPath))) {
+      if (options.folderConflict === 'skip') return currentEntries;
+      throw new Error(`A local project with this ID is already open at ${existing.rootPath}`);
+    }
+    const effectiveOrigin = relocated && !fs.existsSync(existing.rootPath) ? origin : storedOrigin(existing) ?? origin;
     const nextEntry = normalizeRecentWorkspaceEntry({
       id: record.id,
       name: record.name,
@@ -175,4 +188,39 @@ export function removeWorkspaceReference(settingsRoot: string, projectId: string
     writeRecentWorkspaces(settingsRoot, next);
     return next;
   });
+}
+
+/** The callback performs the directory switch while competing registry writers are excluded. */
+export async function relocateRecentWorkspace(
+  settingsRoot: string, projectId: string, previous: string, next: string, name: string,
+  move: () => void, undoMove: () => void,
+): Promise<void> {
+  const commit = () => {
+    const entries = readRecentWorkspaceEntries(settingsRoot);
+    const entry = entries.find(item => item.id === projectId);
+    if (!entry || path.resolve(entry.rootPath) !== previous) throw new Error('项目位置已变化，请重新打开项目');
+    if (entries.some(item => item.id !== projectId && !path.relative(item.rootPath, next))) {
+      throw new Error('目标文件夹已属于另一个项目');
+    }
+    move();
+    try {
+      entry.rootPath = next;
+      entry.name = name;
+      entry.missing = false;
+      writeRecentWorkspaces(settingsRoot, entries);
+    } catch (error) {
+      undoMove();
+      throw error;
+    }
+  };
+  // Contending headless clients must not stall the desktop's event loop.
+  const deadline = Date.now() + 3000;
+  for (;;) {
+    try { return withRegistryLock(settingsRoot, commit, false); }
+    catch (error) {
+      if (!(error instanceof RegistryBusy)) throw error;
+      if (Date.now() >= deadline) throw new Error('项目列表正在写入，请稍后重试', { cause: error });
+      await delay(15);
+    }
+  }
 }

@@ -1,8 +1,8 @@
 // 生成中遮罩的节点级接线（从 BaseGenerationNode 拆出，760>739 体积门倒逼 · R9）。
-// 职责：判「这是不是带 ws 实时进度的 ComfyUI 任务」→ 是则给 GeneratingOverlay 喂
-// 确定进度/人话/活预览/遮罩取消（P 轨 2026-08-01 拍板 A 位）；不是则渲染旧样默认遮罩（云任务零变化）。
+// 只有 ComfyUI 任务支持预览与取消。普通图片和视频生成可使用设置中的工作点阵。
 import React from 'react'
 import { GeneratingOverlay } from './render/CardCommon'
+import { getGenerationNodeExecutionKind } from '../model/generationNodeKinds'
 import { useComfyuiPreviewStore } from '../store/comfyuiPreviewStore'
 import { requestComfyuiCancel } from '../runner/comfyuiTaskControl'
 import type { GenerationCanvasNode } from '../model/generationCanvasTypes'
@@ -13,17 +13,23 @@ export function NodeGeneratingOverlay({ node }: { node: GenerationCanvasNode }):
     node.progress?.phase === 'comfyui-node' || node.progress?.phase === 'comfyui-queued'
       ? node.progress
       : null
-  const previewUrl = useComfyuiPreviewStore((state) => state.byNode[node.id])
+  const taskId = comfyLive?.taskId || node.runs?.[0]?.taskId
+  const previewUrl = useComfyuiPreviewStore((state) => taskId ? state.byTask[taskId] : undefined)
   const handleCancel = React.useCallback(() => requestComfyuiCancel(node), [node])
   if (downloading) return <GeneratingOverlay message={downloading.message} download />
-  if (!comfyLive) return <GeneratingOverlay waiting={node.status === 'queued'} message={node.progress?.message} />
+  const execution = getGenerationNodeExecutionKind(node.kind)
+  const phase = node.progress?.phase
+  const mediaWork = (execution === 'image' || execution === 'video') && phase !== 'clipboard-import'
+  // The local depth-video pipeline seeds a constant 5 at submission, not a measured percentage.
+  const measured = comfyLive || (mediaWork && phase !== 'depth-video')
   return (
     <GeneratingOverlay
-      waiting={comfyLive.phase === 'comfyui-queued'}
-      percent={comfyLive.percent}
-      message={comfyLive.message}
-      previewUrl={previewUrl}
-      onCancel={handleCancel}
+      mediaWork={mediaWork}
+      waiting={node.status === 'queued' || phase === 'queued' || phase === 'comfyui-queued'}
+      percent={measured ? node.progress?.percent : undefined}
+      message={node.progress?.message}
+      previewUrl={comfyLive ? previewUrl : undefined}
+      onCancel={comfyLive ? handleCancel : undefined}
     />
   )
 }

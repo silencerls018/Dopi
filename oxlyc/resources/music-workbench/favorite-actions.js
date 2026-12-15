@@ -2,12 +2,9 @@ const fs = require('node:fs/promises')
 const path = require('node:path')
 const { randomUUID } = require('node:crypto')
 const { pathToFileURL } = require('node:url')
-const { inspectAudio } = require('./audio-evidence')
 const { createLocalMusicResolver } = require('./music-local')
 
 function registerFavoriteActions({ ipcMain, dialog, shell, store, storage, sessions, fetchAudio, safeName, emit }) {
-  const pending = new Map()
-  const resolveLocalMusic = createLocalMusicResolver(store)
   let playingSession
   const relocations = new Map()
   function collectionFor(item) { return store.list().collections.find(group => group.id === item.collectionId) }
@@ -80,14 +77,15 @@ function registerFavoriteActions({ ipcMain, dialog, shell, store, storage, sessi
     const data = store.list()
     await Promise.all(data.items.map(async item => {
       if (item.status === 'ready' && !await existing(item.track.filePath)) {
-        item.status = 'missing'; item.error = item.track.audioUrl ? '本地文件已不在原位置，可重新下载。' : '原音频文件已不在保存位置，请恢复文件。'
+        item.status = 'missing'
+        item.error = item.track.audioUrl || item.track.sourceUrl ? '本地文件已不在原位置，可保存音乐地址。' : '原音频文件已不在保存位置，请恢复文件。'
       }
     }))
-    return { ok: true, ...data, downloading: [...pending.keys()] }
+    return { ok: true, ...data, downloading: [] }
   })
   handle('music:favorites-create', input => ({ ok: true, collection: store.createCollection(input?.name) }))
   handle('music:favorites-delete-collection', async input => {
-    const affected = store.list().items.filter(item => item.collectionId === input?.id).map(item => item.id)
+    const affected = store.list().items.filter(item => item.collectionId === input?.id && item.downloadRoot).map(item => item.id)
     const result = store.removeCollection(input?.id)
     const settled = await Promise.allSettled(affected.map(id => settleLocation(id)))
     if (settled.some(item => item.status === 'rejected')) result.warning = '分类已删除，部分音频文件仍在原文件夹，收藏仍可使用。'
@@ -100,37 +98,14 @@ function registerFavoriteActions({ ipcMain, dialog, shell, store, storage, sessi
   })
   handle('music:favorites-remove', input => { store.remove(input.id); emit(); return { ok: true } })
   handle('music:favorites-add', async input => {
-    const location = storage.capture()
-    const track = lookup(input), item = store.add(track, input.collectionId || 'default')
+    const track = lookup(input)
+    if ((!track.audioUrl && !track.sourceUrl || ['local', 'generated'].includes(track.provider)) && !await existing(track.filePath)) {
+      throw new Error('原音频文件已不在保存位置，请恢复文件后再试。')
+    }
+    const item = store.add(track, input.collectionId || 'default', input.favoriteId)
+    const saved = item.downloadRoot ? await settleLocation(item.id) : item
     emit()
-    if (item.status === 'ready' && await existing(item.track.filePath)) {
-      const saved = await settleLocation(item.id); emit(); return { ok: true, item: saved }
-    }
-    if (!pending.has(item.id)) {
-      const operation = (async () => {
-        try {
-          const extension = track.provider === 'local' ? path.extname(track.filePath) || '.mp3' : '.mp3'
-          const snapshot = await location
-          const destination = path.join(storage.favoriteDirectory(snapshot, collectionFor(store.get(item.id) || item)), `${safeName(track.title)}-${item.id.slice(0, 12)}${extension}`)
-          let downloaded = await saveFile(track, destination)
-          if (!downloaded.duration) {
-            const evidence = await inspectAudio(downloaded.filePath)
-            downloaded = { ...downloaded, audioEvidence: evidence, duration: evidence.status === 'measured' ? evidence.duration : 0 }
-          }
-          const saved = store.complete(item.id, downloaded, snapshot.root)
-          if (saved) return { ok: true, item: await settleLocation(item.id) }
-          return { ok: false, removed: true }
-        } catch (error) {
-          const message = ['AbortError', 'TimeoutError'].includes(error.name) || /operation was aborted/i.test(error.message)
-            ? '下载超时或中断，请点击「重新下载」。' : error.message
-          store.fail(item.id, message)
-          return { ok: false, recorded: true, error: `已加入收藏，但${message}` }
-        }
-      })().finally(() => { pending.delete(item.id); emit() })
-      pending.set(item.id, operation)
-      emit()
-    }
-    return pending.get(item.id)
+    return { ok: true, item: saved }
   })
   handle('music:track-save-as', async input => {
     const track = lookup(input)
@@ -149,11 +124,16 @@ function registerFavoriteActions({ ipcMain, dialog, shell, store, storage, sessi
     if (index < 0) throw new Error('这首音乐不在当前列表中。')
     const tracks = items.map(item => ({ ...item.track, favoriteId: item.id }))
     const downloads = new Map()
+    // The queue is already a snapshot of the favorites store. Avoid rereading
+    // the entire index for each track in a large collection.
+    const snapshot = new Map(items.map(item => [item.id, item]))
+    const resolveLocalMusic = createLocalMusicResolver(snapshot)
     await Promise.all(tracks.map(async (track, index) => {
+      if (!track.filePath) return
       const local = await resolveLocalMusic(track)
       if (local) downloads.set(index, local)
     }))
-    if (!downloads.has(index) && !tracks[index].audioUrl) throw new Error('原音频文件已不在保存位置，请恢复文件。')
+    if (!downloads.has(index) && !tracks[index].audioUrl) throw new Error(tracks[index].sourceUrl ? '请打开来源页试听。' : '原音频文件已不在保存位置，请恢复文件。')
     if (playingSession) sessions.delete(playingSession)
     const id = `favorites-${randomUUID()}`; playingSession = id
     sessions.set(id, { id, provider: 'all', tracks, downloads, pendingDownloads: new Map(), unavailable: new Map(), index, moving: false,
@@ -161,5 +141,6 @@ function registerFavoriteActions({ ipcMain, dialog, shell, store, storage, sessi
     const track = downloads.get(index) || { ...tracks[index], fileUrl: `music-preview://track/${id}/${index}`, preview: true }
     return { ok: true, sessionId: id, index, total: tracks.length, track, results: tracks.map((track, index) => ({ ...track, index })) }
   })
+  return { lookupTrack: lookup }
 }
 module.exports = { registerFavoriteActions }

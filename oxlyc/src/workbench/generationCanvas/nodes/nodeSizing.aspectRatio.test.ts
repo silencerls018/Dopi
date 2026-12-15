@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import type { GenerationCanvasNode } from '../model/generationCanvasTypes'
+import { getNodeSize, getGenerationNodeFootprintSize } from '../model/generationNodeKinds'
 import {
   anchorNodePosition,
   buildAspectRatioNodePatch,
   resolveAreaPreservingSize,
+  resolveNodeVisualSize,
 } from './nodeSizing'
 
 const bounds = {
@@ -76,12 +78,44 @@ describe('buildAspectRatioNodePatch', () => {
     expect(patch.meta).toEqual({ aspect_ratio: '21:9' })
     expect(patch.size).toBeDefined()
     expect(patch.position).toBeDefined()
-    expect((patch.position?.x ?? 0) + (patch.size?.width ?? 0) / 2).toBe(
-      node.position.x + (node.size?.width ?? 0) / 2,
-    )
-    expect((patch.position?.y ?? 0) + (patch.size?.height ?? 0)).toBe(
-      node.position.y + (node.size?.height ?? 0),
-    )
+    const before = resolveNodeVisualSize(node)
+    const after = resolveNodeVisualSize({ ...node, ...patch })
+    expect(after).toEqual(patch.size)
+    expect(patch.position!.x + after.width / 2).toBeCloseTo(node.position.x + before.width / 2)
+    expect(patch.position!.y + after.height).toBeCloseTo(node.position.y + before.height)
+  })
+
+  it('matches saved blank nodes, imports and completed media regardless of previous size', () => {
+    const expected = { width: 292.5, height: 520 }
+    const blank = imageNode({ size: { width: 240, height: 427 }, meta: { aspect_ratio: '9:16', previewHeight: 427 } })
+    const result = { id: 'portrait', type: 'image' as const, url: 'asset://portrait', createdAt: 1 }
+    for (const node of [
+      blank,
+      imageNode({ kind: 'video', meta: { ratio: '9:16' } }),
+      imageNode({ size: { width: 340, height: 280 }, meta: { image_size: 'portrait_16_9' } }),
+      imageNode({ result, meta: { imageWidth: 1080, imageHeight: 1920, aspect_ratio: '16:9' } }),
+      imageNode({ kind: 'asset', result: { ...result, width: 720, height: 1280 } }),
+      imageNode({ kind: 'video', result: { ...result, type: 'video' }, meta: { videoWidth: 900, videoHeight: 1600 } }),
+    ]) {
+      expect(resolveNodeVisualSize(node)).toEqual(expected)
+      expect(getNodeSize(node)).toEqual(expected)
+      expect(getGenerationNodeFootprintSize(node.kind, node.size, node).height).toBeGreaterThan(expected.height)
+    }
+  })
+
+  it('returns to the same portrait dimensions and anchor after changing ratios repeatedly', () => {
+    let node = imageNode({ meta: { aspect_ratio: '9:16' } })
+    const original = node
+    for (const ratio of ['9:21', '16:9', '1:1', '21:9', '9:16']) {
+      const [w, h] = ratio.split(':').map(Number)
+      const patch = buildAspectRatioNodePatch(node, { aspect_ratio: ratio }, w / h, 'bottom')
+      node = { ...node, ...patch }
+      expect(node.size!.width / node.size!.height).toBeCloseTo(w / h, 6)
+      expect(node.size).toEqual(resolveNodeVisualSize(node))
+    }
+    expect(node.size).toEqual({ width: 292.5, height: 520 })
+    expect(node.position.x).toBeCloseTo(original.position.x)
+    expect(node.position.y).toBeCloseTo(original.position.y)
   })
 
   it('keeps current geometry for auto and only updates meta', () => {

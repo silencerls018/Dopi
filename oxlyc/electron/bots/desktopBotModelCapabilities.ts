@@ -11,8 +11,8 @@ export const NATIVE_BOT_VENDOR_KEYS = ['qoder-agent', 'workbuddy-agent', 'codex-
 export const isNativeBotVendor = (key: string) => (NATIVE_BOT_VENDOR_KEYS as readonly string[]).includes(key);
 
 const LEVEL = /^[a-z][a-z0-9_-]{0,31}$/;
-function record(value: unknown): Record<string, any> {
-  return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, any> : {};
+function record(value: unknown): Record<string, unknown> {
+  return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {};
 }
 function efforts(value: unknown): string[] | undefined {
   if (!Array.isArray(value)) return undefined;
@@ -35,14 +35,15 @@ export function catalogModelCapabilities(meta: unknown): BotModelCapabilities {
 }
 
 export function gatewayModelCapabilities(options: unknown, vendorKey: string, vendorName: string, model: string, exactProvider?: string): BotModelCapabilities {
-  const providers = record(options).providers;
-  if (!Array.isArray(providers)) return {};
-  const identities = (row: any) => [row.slug, ...(Array.isArray(row.aliases) ? row.aliases : [])];
+  const rows = record(options).providers;
+  if (!Array.isArray(rows)) return {};
+  const providers = rows.map(record);
+  const identities = (row: Record<string, unknown>) => [row.slug, ...(Array.isArray(row.aliases) ? row.aliases : [])];
   const named = providers.filter(row => row.name === vendorName && !/^(?:custom:)?oxlyc-bot-/.test(String(row.slug)));
   const owner = (exactProvider ? providers.find(row => identities(row).some(value => value === exactProvider || value === exactProvider.replace(/^custom:/, ''))) : undefined)
     || providers.find(row => identities(row).some(value => value === vendorKey || value === `custom:${vendorKey}`))
     || (named.length === 1 ? named[0] : undefined);
-  const caps = record(record(owner).capabilities?.[model]);
+  const caps = record(record(owner?.capabilities)[model]);
   const levels = efforts(caps.efforts ?? caps.reasoning_efforts);
   return { ...(typeof caps.reasoning === 'boolean' ? { reasoning: caps.reasoning } : {}),
     ...(levels ? { efforts: levels } : {}),

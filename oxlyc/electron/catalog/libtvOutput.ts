@@ -129,7 +129,7 @@ export function normalizeLibtvOutput(stdout: string, stderr: string): LibtvNorma
 
   const lastError = [err.log, out.log].flatMap(log => log.split(/[\r\n]+/))
     .map(line => line.trim()).find(line => /(?:failed|error|timeout|unauthori[sz]ed|quota|timed out|失败|错误|未登录|超时|积分不足)/iu.test(line)
-      && !/^[{\["]/.test(line));
+      && !/^[{["]/.test(line));
   if (!out.values.length && !err.values.length && !stdout.includes('{')) collectUrls(stdout, urls);
   if (result.genStatus === 'failed') result.failReason = (statusReason || lastError || '').slice(0, 900);
   else if (urls.size) { result.genStatus = 'success'; result.remoteUrls = [...urls]; }

@@ -8,6 +8,7 @@ import { createProjectCanvas, renameProjectCanvas, switchProjectCanvas, useProje
 import { getDesktopBridge } from '../../../desktop/bridge'
 import './canvasSceneSwitcher.css'
 import { DramaAssetsEntry } from '../../dramaAssets/DramaAssetsEntry'
+import { SceneBlockingEntry } from '../../dramaAssets/SceneBlockingEntry'
 
 export function CanvasSceneSwitcher(): JSX.Element {
   const root = React.useRef<HTMLDivElement>(null)
@@ -136,6 +137,7 @@ export function CanvasSceneSwitcher(): JSX.Element {
         <span className="canvas-scene-switcher__create-label">{t('generationCommon.canvas.scene.create')}</span>
       </button>
       {projectId && <DramaAssetsEntry key={projectId} projectId={projectId} />}
+      {projectId && active && <SceneBlockingEntry key={projectId + ':' + active.id} projectId={projectId} canvasId={active.id} sceneName={sceneName} eventOnly />}
     </div>
   )
 }

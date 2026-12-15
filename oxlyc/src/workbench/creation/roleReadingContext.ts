@@ -6,24 +6,6 @@ export type CreationReadingContext = {
   updatedAt: number
 }
 
-function storageKey(projectId: string): string {
-  return `oxlyc.creation-reading-context.v1:${projectId || 'local'}`
-}
-
-export function saveCreationReadingContext(projectId: string, context: Omit<CreationReadingContext, 'updatedAt'>): void {
-  try { localStorage.setItem(storageKey(projectId), JSON.stringify({ ...context, updatedAt: Date.now() })) } catch { /* storage unavailable */ }
-}
-
-export function loadCreationReadingContext(projectId: string): CreationReadingContext | null {
-  try {
-    const value = JSON.parse(localStorage.getItem(storageKey(projectId)) || 'null') as Partial<CreationReadingContext> | null
-    if (!value || typeof value.fullScript !== 'string' || typeof value.currentText !== 'string' || typeof value.currentLabel !== 'string') return null
-    return { scriptTitle: typeof value.scriptTitle === 'string' ? value.scriptTitle : '', fullScript: value.fullScript, currentText: value.currentText, currentLabel: value.currentLabel, updatedAt: Number(value.updatedAt) || 0 }
-  } catch {
-    return null
-  }
-}
-
 export function roleReadingInstructions(roleId: string, userRequest: string, context: CreationReadingContext): string {
   const explicitlyRequestsFullScript = /完整剧本|全部剧本|通读|全文|全剧|整体剧本/.test(userRequest)
   const readsFullScript = roleId === 'director' || roleId === 'film-director' || roleId === 'screenwriter' || explicitlyRequestsFullScript

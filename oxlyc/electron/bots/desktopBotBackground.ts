@@ -5,15 +5,16 @@ import { projectDirById } from '../projects/repository';
 import { resolveManagedHermesLaunch } from '../ai/hermes/runtimeManager';
 import { runStatusProcess } from '../kanban/statusProcess';
 import { DESKTOP_BOT_SNAPSHOT } from './desktopBotSnapshot';
-import type { DesktopBotSessionWork } from './desktopBotWorkState';
+import type { DesktopBotSessionWork, DesktopBotWorkDetail } from './desktopBotWorkState';
 import type { AgentTokenUsage } from '../kanban/agentWorkStatus';
 import { summarizeDesktopBotUsage, type DesktopBotUsage } from './desktopBotUsage';
 
 export type BackgroundItem = { sender: string; senderSession: string; profile: string; sessionId: string;
-  deliveryId: string; processId: string; state: string; updatedAt: number };
-type Snapshot = { items: BackgroundItem[]; errors: string[]; usage?: Record<string, AgentTokenUsage> };
+  deliveryId: string; processId: string; state: string; updatedAt: number; work?: DesktopBotWorkDetail };
+type Chat = { profile: string; updatedAt: number; work: DesktopBotWorkDetail };
+type Snapshot = { items: BackgroundItem[]; chats?: Chat[]; errors: string[]; usage?: Record<string, AgentTokenUsage> };
 type DesktopBotStatus = { sessions: DesktopBotSessionWork[]; usage?: DesktopBotUsage };
-const cache = new Map<string, { at: number; resetAt: number; result: Snapshot }>();
+const cache = new Map<string, { at: number; projectId: string; resetAt: number; result: Snapshot }>();
 const pending = new Map<string, Promise<DesktopBotStatus>>();
 export async function clearProjectBackgroundBotWork(projectId: string): Promise<void> {
   await pending.get(projectId)?.catch(() => undefined);
@@ -31,9 +32,15 @@ export function projectBackgroundWork(snapshot: Snapshot, projectId: string, hom
     return { projectId, home, profile: item.profile, sessionId: `delivery:${item.deliveryId}`, busy: !terminal.has(state) && state !== 'unknown',
       phase: state === 'unknown' ? 'blocked' : state === 'error' ? 'error' : terminal.has(state) ? 'done' : state === 'tool' ? 'tool' : 'waiting',
       outcome: state === 'responded' ? 'responded' : state === 'error' ? 'error' : state === 'stopped' ? 'stopped' : 'none',
-      updatedAt: item.updatedAt, summary: `后台岗位${labels[state] || labels.unknown}；正式成果以交付回执为准`,
+      updatedAt: item.updatedAt, work: item.work && { ...item.work, state },
+      summary: state === 'unknown' ? '尚未找到可核实的派工回执' : item.work?.error || '',
       label: labels[state] || labels.unknown, background: true };
   });
+  for (const { profile, updatedAt, work } of snapshot.chats || []) {
+    rows.push({ projectId, home, profile, sessionId: `chat:${work.sessionId}`, busy: false, background: true,
+      phase: work.reply ? 'done' : 'idle', outcome: work.reply ? 'responded' : 'none',
+      updatedAt, work: { ...work, state: work.reply ? 'responded' : 'idle' }, summary: '' });
+  }
   const waiting = new Map<string, BackgroundItem[]>();
   for (const item of snapshot.items.filter(row => !terminal.has(row.state))) {
     const list = waiting.get(item.sender) || []; list.push(item); waiting.set(item.sender, list);
@@ -63,13 +70,14 @@ export function readDesktopBotStatus(projectId: string, resetAt = 0): Promise<De
     if (!fs.existsSync(path.join(home, 'profiles'))) return { sessions: [] };
     const project = (snapshot: Snapshot): DesktopBotStatus => ({ sessions: projectBackgroundWork(snapshot, projectId, home),
       usage: snapshot.usage ? summarizeDesktopBotUsage(snapshot.usage) : undefined });
-    const prior = cache.get(home);
-    if (prior && prior.resetAt === resetAt && Date.now() - prior.at < 8000) return project(prior.result);
+    const cached = cache.get(home);
+    const prior = cached?.projectId === projectId && cached.resetAt === resetAt ? cached : undefined;
+    if (prior && Date.now() - prior.at < 8000) return project(prior.result);
     let snapshot: Snapshot;
     try {
       const launch = resolveManagedHermesLaunch();
       if (!launch) throw new Error('Runtime unavailable');
-      const result = await runStatusProcess(launch.command, ['-c', DESKTOP_BOT_SNAPSHOT, home, String(resetAt)], {
+      const result = await runStatusProcess(launch.command, ['-c', DESKTOP_BOT_SNAPSHOT, home, String(resetAt), projectId], {
         cwd: launch.cwd, env: { ...process.env, PYTHONIOENCODING: 'utf-8' }, timeoutMs: 6000,
       });
       if (result.code !== 0) throw new Error('Snapshot unavailable');
@@ -81,7 +89,7 @@ export function readDesktopBotStatus(projectId: string, resetAt = 0): Promise<De
       snapshot = { items: (prior?.result.items || []).map(item => terminal.has(item.state) ? item : { ...item, state: 'unknown' }), errors: profiles,
         usage: Object.fromEntries(profiles.map(profile => [profile, { available: false, inputTokens: 0, outputTokens: 0, totalTokens: 0 }])) };
     }
-    cache.set(home, { at: Date.now(), resetAt, result: snapshot });
+    cache.set(home, { at: Date.now(), projectId, resetAt, result: snapshot });
     return project(snapshot);
   })();
   pending.set(projectId, work);

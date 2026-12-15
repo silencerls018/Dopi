@@ -1,0 +1,80 @@
+.pet-toss-surface {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  container-type: size;
+  overflow: hidden;
+  user-select: none;
+}
+.pet-toss-surface, .pet-toss-surface * { pointer-events: none; }
+
+[data-pet-toss] {
+  /* Reserve space for the rotated silhouette and the squash on contact.
+     The same clamped centre anchors the flight, toy and broken glass. */
+  --toy-size: 56cqmin;
+  --rim: calc(var(--toy-size) * .65);
+  --hit-x: clamp(var(--rim), var(--x), 100cqw - var(--rim));
+  --hit-y: clamp(var(--rim), var(--y), 100cqh - var(--rim));
+  --dx: calc(var(--from-x) - var(--hit-x));
+  --dy: calc(var(--from-y) - var(--hit-y));
+  --arc: clamp(0px, (var(--from-y) + var(--hit-y)) / 2 - 70px, 18cqmin);
+  --hit-time: .72s;
+  position: absolute;
+  left: var(--hit-x);
+  top: var(--hit-y);
+  width: var(--toy-size);
+  aspect-ratio: 1;
+  transform: translate(-50%, -50%);
+}
+.pet-toss__toy {
+  position: relative;
+  display: block;
+  width: 100%;
+  overflow: visible;
+  filter: drop-shadow(0 4px 2px #18152a54) drop-shadow(0 12px 16px #24163947);
+  transform: rotate(-10deg);
+  animation: pet-toss calc(2 * var(--hit-time)) linear both;
+}
+.pet-toss__glass, .pet-toss__pop {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+.pet-toss__glass {
+  animation: pet-glass-break .24s ease-out var(--hit-time) backwards;
+}
+.pet-toss__pop {
+  animation: pet-toss-pop .56s ease-out var(--hit-time) both;
+}
+[data-pet-stuck] .pet-toss__toy, [data-pet-stuck] .pet-toss__glass { animation: none; }
+
+/* Accelerate towards the viewer. A single contact frame starts the fracture,
+   the spray of slivers and the recoil. Only the toy rebounds. */
+@keyframes pet-toss {
+  0% { transform: translate(var(--dx), var(--dy)) rotate(-225deg) scale(.075); }
+  24% { transform: translate(calc(var(--dx) * .54), calc(var(--dy) * .54 - var(--arc))) rotate(-112deg) scale(.21); }
+  39% { transform: translate(calc(var(--dx) * .21), calc(var(--dy) * .21 - var(--arc) * .66)) rotate(-43deg) scale(.45); }
+  47% { transform: translate(calc(var(--dx) * .06), calc(var(--dy) * .06 - var(--arc) * .22)) rotate(-16deg) scale(.81); }
+  50% { transform: rotate(-8deg) scale(1.15, .93); animation-timing-function: ease-out; }
+  56% { transform: rotate(-12deg) scale(.94, 1.07); animation-timing-function: ease-in-out; }
+  64% { transform: rotate(-7deg) scale(1.04, .98); animation-timing-function: ease-in-out; }
+  76% { transform: rotate(-11deg) scale(.99, 1.01); animation-timing-function: ease-out; }
+  100% { transform: rotate(-10deg); }
+}
+@keyframes pet-glass-break {
+  from { clip-path: circle(0); }
+  to { clip-path: circle(235%); }
+}
+@keyframes pet-toss-pop {
+  0% { transform: scale(.54); opacity: 0; }
+  16% { transform: scale(.88); opacity: 1; }
+  45% { opacity: .92; }
+  100% { transform: translateY(5%) scale(1.32) rotate(7deg); opacity: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .pet-toss__toy { animation-duration: 1ms; }
+  .pet-toss__glass { animation: none; }
+  .pet-toss__pop { display: none; }
+}

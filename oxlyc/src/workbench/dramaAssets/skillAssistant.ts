@@ -12,6 +12,7 @@ export async function requestSkillWorkDraft(input: {
   canvasId: string
   skillId: string
   writingSkillName?: string
+  expectedDoubaoAccount?: string
   boundSkill?: import('../../../electron/shared/dramaSkill').BoundWritingSkill
   prompt: string
   attachments?: CanvasAssistantAttachment[]
@@ -39,7 +40,7 @@ export async function requestSkillWorkDraft(input: {
   }
   const hostReadsDraft = !!input.draftToken && !!input.boundSkill && choice.kind === 'hermes'
   const message = input.sceneReview || input.writingSkillName || hostReadsDraft ? input.prompt
-    : '请将本段完整工作稿 JSON 直接放在最终回复正文中。source_check 的每条 quote 都从本段原文逐字复制。全剧资产库会读取回复并校核、保存和渲染预览。\n' + input.prompt
+    : '需要本段目录中的材料时可返回 readBreakdownResource 请求。材料齐备后将完整工作稿 JSON 放在回复正文中，source_check 的 quote 从原文逐字复制。全剧资产库会校核并保存工作稿。\n' + input.prompt
   let stop: (() => void) | undefined
   const onCancelReady = (cancel: () => void) => {
     stop = cancel
@@ -58,8 +59,9 @@ export async function requestSkillWorkDraft(input: {
         message,
         agent,
         model,
-        skillIds: input.boundSkill
-          ? input.draftToken ? [skillId, input.boundSkill.id] : [input.boundSkill.id]
+        ...(agent === 'doubao' && input.expectedDoubaoAccount && { expectedDoubaoAccount: input.expectedDoubaoAccount }),
+        skillIds: input.draftToken ? [skillId, ...(input.boundSkill ? [input.boundSkill.id] : [])]
+          : input.boundSkill ? [input.boundSkill.id]
           : input.writingSkillName ? [] : [skillId],
         attachments: input.attachments,
         reasoningEffort: choice.reasoningEffort,
@@ -79,7 +81,7 @@ export async function requestSkillWorkDraft(input: {
       documentContext: 'explicit',
       skillKey: 'workbench.generation.canvas-planner',
       skillName: input.writingSkillName || '全场次总表',
-      canvasSkillId: input.boundSkill?.id ?? (input.writingSkillName ? undefined : skillId),
+      canvasSkillId: input.boundSkill?.id ?? (input.draftToken || !input.writingSkillName ? skillId : undefined),
       attachments: input.attachments,
       canvasTextApi: choice.model,
       draftToken: input.draftToken,

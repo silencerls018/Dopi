@@ -1,19 +1,29 @@
 import type { ModelOption } from '../../../config/models'
+import { isDoubaoMediaVendor } from '../../../desktop/nativeMediaBridgeTypes'
 import { findModelOptionByIdentifier } from '../adapters/modelOptionsAdapter'
 import type { GenerationCanvasEdge, GenerationCanvasNode } from '../model/generationCanvasTypes'
 import { isImageLikeGenerationNodeKind, isVideoLikeGenerationNodeKind } from '../model/generationNodeKinds'
 import { resolveModeForConnectedReferences } from '../agent/referenceEdgeCapability'
 import {
+  aspectControlChoice,
   buildModelControls,
   defaultPatchForControls,
+  initialPatchForControls,
+  isAspectControl,
+  modelAspectRatioPatch,
   nodeSelectedModelAddress,
   removePreviousControlParams,
   videoAspectDefaultPatch,
+  type DynamicModelControl,
 } from './controls/parameterControlModel'
 import { applyArchetypeModeSwitch, defaultArchetypeModeId } from './controls/archetypeMeta'
 import { resolveArchetypeForOption, resolveRenderedControls } from './nodeModelArchetype'
-import { collectInputAspectRatios, preferredVideoAspect } from './aspectRatio'
+import { ASPECT_RATIO_KEYS, collectInputAspectRatios, normalizeAspectRatioToWH, preferredVideoAspect } from './aspectRatio'
 import { applyCharacterTurnaroundDefaults } from '../fixation/characterTurnaroundSettings'
+import { crewVideoPromptDuration } from '../../../../electron/kanban/swsPromptLayout'
+import { markdownDurationSetting, videoSecondsValue } from './markdownVideoSettings'
+import { parameterGroup } from './groupedParameterModel'
+import { applyVideoDurationFromTitle } from './videoDurationFromTitle'
 
 export type BuildNodeModelChangePatchInput = {
   node: GenerationCanvasNode
@@ -22,6 +32,23 @@ export type BuildNodeModelChangePatchInput = {
   modelOptions: readonly ModelOption[]
   value: string
   vendor?: string
+}
+
+function userAspectRatio(meta: Record<string, unknown>, controls: readonly DynamicModelControl[]) {
+  if (meta.aspect_ratio_user_set !== true) {
+    // Older Codex nodes had an empty prompt preference by default and no explicit-choice flag.
+    return normalizeAspectRatioToWH(meta.pendingAspectRatio) ?? normalizeAspectRatioToWH(meta.codex_prompt_aspect_ratio)
+  }
+  for (const control of controls) {
+    const choice = aspectControlChoice(control, meta[control.key])
+    if (choice) return choice
+  }
+  // A disconnected provider's controls may no longer be available in the catalog.
+  for (const key of ASPECT_RATIO_KEYS) {
+    const choice = normalizeAspectRatioToWH(meta[key])
+    if (choice) return choice
+  }
+  return null
 }
 
 /** Single source of truth for both the per-node picker and bulk model changes. */
@@ -44,15 +71,28 @@ export function buildNodeModelChangePatch({
   const isImageLike = isImageLikeGenerationNodeKind(node.kind)
   const isVideoLike = isVideoLikeGenerationNodeKind(node.kind)
   const previousControls = resolveRenderedControls(currentOption, currentMeta, isImageLike, isVideoLike)
+  const preferred = (isImageLike || isVideoLike) && !currentMeta.pendingCharacterTurnaroundDefaults
+    ? userAspectRatio(currentMeta, previousControls) : null
+  const carried = removePreviousControlParams(currentMeta, previousControls)
+  if (preferred) {
+    delete carried.pendingAspectRatio
+    for (const key of ASPECT_RATIO_KEYS) {
+      if (normalizeAspectRatioToWH(carried[key]) || key === 'aspect_ratio') delete carried[key]
+    }
+  }
   const controls = buildModelControls(nextOption?.meta, isImageLike, isVideoLike)
-  const defaultPatch = defaultPatchForControls(controls)
+  // With a saved choice, only the final active mode should supply ratio values.
+  // Clearing aliases afterwards can also erase a separate size=2K resolution.
+  const initialControls = preferred ? controls.filter(control => !isAspectControl(control)) : controls
+  const defaultPatch = preferred && !currentAddress.modelKey
+    ? initialPatchForControls(initialControls, carried)
+    : defaultPatchForControls(initialControls)
   const nextArchetype = resolveArchetypeForOption(nextOption)
-  const aspectPatch = isVideoLike
-    ? videoAspectDefaultPatch(controls, preferredVideoAspect(collectInputAspectRatios(node.id, edges, nodes)))
-    : {}
+  const videoDefault = isVideoLike ? preferredVideoAspect(collectInputAspectRatios(node.id, edges, nodes)) : null
+  const aspectPatch = videoDefault && !preferred ? videoAspectDefaultPatch(controls, videoDefault) : {}
 
   let nextMeta: Record<string, unknown> = {
-    ...removePreviousControlParams(currentMeta, previousControls),
+    ...carried,
     modelKey: nextOption?.modelKey || nextOption?.value || value || null,
     modelAlias: nextOption?.modelAlias || nextOption?.value || value || null,
     modelVendor: nextOption?.vendor || null,
@@ -60,6 +100,7 @@ export function buildNodeModelChangePatch({
     modelLabel: nextOption?.label || value || null,
     libtvSchema: (nextOption?.meta as Record<string, unknown> | undefined)?.libtvSchema,
     oiioiiModel: (nextOption?.meta as Record<string, unknown> | undefined)?.oiioiiModel,
+    tapnowModel: (nextOption?.meta as Record<string, unknown> | undefined)?.tapnowModel,
     creativeModel: (nextOption?.meta as Record<string, unknown> | undefined)?.creativeModel,
     mediaCliModel: (nextOption?.meta as Record<string, unknown> | undefined)?.mediaCliModel,
     runninghubSchema: (nextOption?.meta as Record<string, unknown> | undefined)?.runninghubSchema,
@@ -75,7 +116,13 @@ export function buildNodeModelChangePatch({
   if (!nextArchetype) {
     delete nextMeta.archetype
   } else {
-    if (isVideoLike) nextMeta = applyArchetypeModeSwitch(nextMeta, nextArchetype, defaultArchetypeModeId(nextArchetype))
+    // A removed or locked source model may no longer expose its previous controls.
+    if (isDoubaoMediaVendor(nextOption?.vendor) && !controls.some(control => control.key === 'native_background')) {
+      delete nextMeta.native_background
+    }
+    if (isVideoLike || nextOption?.vendor === 'tapnow' || isDoubaoMediaVendor(nextOption?.vendor)) {
+      nextMeta = applyArchetypeModeSwitch(nextMeta, nextArchetype, defaultArchetypeModeId(nextArchetype))
+    }
     const promotedModeId = resolveModeForConnectedReferences(
       { ...node, meta: nextMeta },
       nodes as GenerationCanvasNode[],
@@ -84,5 +131,29 @@ export function buildNodeModelChangePatch({
     if (promotedModeId) nextMeta = applyArchetypeModeSwitch(nextMeta, nextArchetype, promotedModeId)
   }
 
-  return { meta: applyCharacterTurnaroundDefaults(nextMeta, nextOption) }
+  // The actual ratio control can change with references, mode or vendor. Resolve it last.
+  if (preferred) {
+    const rendered = resolveRenderedControls(nextOption, nextMeta, isImageLike, isVideoLike)
+    const patch = modelAspectRatioPatch(rendered, preferred)
+    if (Object.keys(patch).length) {
+      Object.assign(nextMeta, patch, { aspect_ratio_user_set: true })
+    } else {
+      delete nextMeta.aspect_ratio_user_set
+      if (preferred !== 'auto') nextMeta.pendingAspectRatio = preferred
+      const active = rendered.filter(isAspectControl)
+      Object.assign(nextMeta, defaultPatchForControls(active))
+      if (videoDefault) Object.assign(nextMeta, videoAspectDefaultPatch(active, videoDefault))
+    }
+  }
+
+  const scripted = isVideoLike ? crewVideoPromptDuration(currentMeta, node.prompt ?? '') : undefined
+  if (scripted !== undefined) {
+    const previousDuration = previousControls.find(control => parameterGroup(control) === 'duration')
+    const previousValue = previousDuration ? currentMeta[previousDuration.key] : undefined
+    const requested = videoSecondsValue(previousValue ?? currentMeta.duration) ?? scripted
+    const rendered = resolveRenderedControls(nextOption, nextMeta, false, true)
+    const duration = markdownDurationSetting(rendered, requested)
+    if (duration?.seconds === requested) Object.assign(nextMeta, duration.patch)
+  }
+  return { meta: applyCharacterTurnaroundDefaults(applyVideoDurationFromTitle(node, nextMeta, nextOption), nextOption) }
 }

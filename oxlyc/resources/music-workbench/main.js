@@ -15,6 +15,8 @@ const { createMusicPlans } = require('./music-plans')
 const { registerMusicPlanActions } = require('./music-plan-actions')
 const { createLocalMusicResolver } = require('./music-local')
 const { registerFavoriteActions } = require('./favorite-actions')
+const { createPlayerCommand } = require('./local-player/commands')
+const { registerFavoriteLinkSync } = require('./favorite-link-sync')
 const { createCreativeFavorites, registerCreativeFavoriteActions } = require('./creative-favorites')
 const { createMusicListening, registerListeningActions } = require('./music-listening')
 const { registerMusicPreview } = require('./music-preview')
@@ -89,8 +91,19 @@ const installPreview = registerMusicPreview(protocol, (id, index) => searchSessi
 function emitFavoritesChanged() {
   for (const window of BrowserWindow?.getAllWindows?.() || []) if (!window.webContents.isDestroyed()) window.webContents.send('music:favorites-changed')
 }
-registerFavoriteActions({ ipcMain, dialog, shell, store: favorites, storage: musicStorage, sessions: searchSessions, fetchAudio: fetchCandidateAudio, safeName: safeFileStem,
+const { lookupTrack } = registerFavoriteActions({ ipcMain, dialog, shell, store: favorites, storage: musicStorage, sessions: searchSessions, fetchAudio: fetchCandidateAudio, safeName: safeFileStem,
   emit: emitFavoritesChanged })
+const localPlayerCommand = createPlayerCommand({ dialog, lookupTrack, send: shared?.sendPlayerCommand })
+const workbenchUrl = pathToFileURL(path.join(__dirname, 'src', 'index.html')).href
+ipcMain.handle('music:local-player', (event, input) => {
+  const owner = BrowserWindow.fromWebContents(event.sender)
+  if (!owner || event.senderFrame !== event.sender.mainFrame || event.senderFrame?.url !== workbenchUrl) {
+    return { ok: false, code: 'failed' }
+  }
+  if (input?.action === 'shortcut') return require('./local-player/shortcut').createShortcut(app, shell, input.language)
+  return localPlayerCommand(owner, input)
+})
+registerFavoriteLinkSync({ ipcMain, shell, store: favorites, shared, emit: emitFavoritesChanged })
 registerCreativeFavoriteActions({ ipcMain, store: createCreativeFavorites(app.getPath('userData')), resolveWorkflow,
   persist: persistMusicPlan, emit: emitFavoritesChanged })
 const SEARCH_PROVIDERS = new Set(['all', ...SOURCES.map(source => source.id)])

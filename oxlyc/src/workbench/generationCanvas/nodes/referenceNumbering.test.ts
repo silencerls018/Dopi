@@ -3,13 +3,19 @@ import type { GenerationCanvasEdge, GenerationCanvasNode } from '../model/genera
 import {
   orderedReferenceImageUrls,
   referenceNumberingToMentions,
+  resolveReferencePanel,
   resolveReferenceNumbering,
   usesArchetypeMentionLabels,
 } from './referenceNumbering'
 import { currentMentionReferences } from './mentionCandidates'
+import { encodeMention } from '../../assets/promptMentions'
+import { shotDiagramMentionChoices, shotDiagramMentionForInsert } from './shotDiagramMentionChoices'
 import { resolveGenerationReferences } from '../runner/generationReferenceResolver'
 import { buildArchetypeInputParams, orderedSentImageReferenceUrls } from './controls/archetypeMeta'
 import { getArchetypeById } from '../../../config/modelArchetypes'
+import { removePanelReference } from './removePanelReference'
+import { materializeShotBlockingEdges } from '../../../../electron/shared/shotBlockingAssetEdges'
+import { syncShotBlockingMentions } from '../../../../electron/shared/shotBlockingMentions'
 
 /**
  * 参考编号的**单一真相源**回归（2026-11-01）。
@@ -40,6 +46,76 @@ function imageSource(id: string, url: string): GenerationCanvasNode {
 }
 
 describe('resolveReferenceNumbering — 6home 编号与措辞', () => {
+  it('uses the rail file identity to remove the seventh image or second audio without shifting other references', () => {
+    const pictures = Array.from({length: 6}, (_, i) => 'https://example.test/costume-' + i + '.png')
+    const voice = 'https://example.test/dialogue.mp3'
+    const image = {...imageSource('map', TAIL), meta: {sceneDraftKey:'shot-blocking:target', blockingForVideoNodeId:'target'}}
+    const shot = {...sixhomeNode({ referenceImageUrls: pictures, referenceAudioUrls: [AUDIO], shotBlockingReferenceMentions: true,
+      shotBlockingEndpoints: {startVideoId:'target', endVideoId:'target'} }), prompt: '[素材引用]\n' + encodeMention(voice) + '\n[剧本原文]\n继续拍摄。'}
+    const {nodes, edges} = materializeShotBlockingEdges(syncShotBlockingMentions([shot, image]), [] as GenerationCanvasEdge[])
+    const target = nodes[0]
+    const panel = resolveReferencePanel(target, nodes, edges)
+    expect(panel.slots.find(row => row.kind === 'image')?.urls).toEqual([...pictures, TAIL])
+    expect(panel.slots.find(row => row.kind === 'audio')?.urls).toEqual([AUDIO, voice])
+    const removed = removePanelReference(target, nodes, edges, 'referenceImageUrls', TAIL)
+    expect(removed.edgeIds).toEqual(edges.map(e => e.id))
+    const [saved] = syncShotBlockingMentions([{...target,...removed.patch}, image])
+    expect(saved.prompt).not.toContain(encodeMention(TAIL))
+    expect(saved.prompt).toContain('[剧本原文]\n继续拍摄。')
+    expect(saved.meta?.referenceImageUrls).toEqual(pictures)
+    const audio = removePanelReference(target, nodes, edges, 'referenceAudioUrls', voice)
+    expect(audio.edgeIds).toEqual([])
+    expect(audio.patch.prompt).not.toContain(encodeMention(voice))
+    expect(audio.patch.prompt).toContain(encodeMention(TAIL))
+  })
+
+  it('shows and removes the original pinned file while the connected node displays a newer version', () => {
+    const current = 'https://example.test/map-v2.png'
+    const previous = imageSource('map', TAIL)
+    const image = {...imageSource('map', current), history: [previous.result!],
+      meta:{blockingForVideoNodeId:'another', sceneDraftKey:'shot-blocking:another'} }
+    const target = {...sixhomeNode({}), prompt:'[素材引用]\n' + encodeMention(TAIL)}
+    const edge: GenerationCanvasEdge = {id:'historical',source:image.id,target:target.id,mode:'character_ref',viaPromptReference:true}
+    const nodes = [target,image]
+    expect(resolveReferencePanel(target,nodes,[edge]).slots.find(row=>row.kind==='image')?.urls).toEqual([TAIL])
+    expect(removePanelReference(target,nodes,[edge],'referenceImageUrls',TAIL)).toMatchObject({edgeIds:[edge.id],patch:{prompt:'[素材引用]'}})
+  })
+
+  it('numbers a completed legacy endpoint supplied by its ordinary prompt edge even before the video has a native chip',()=>{
+    const source={...imageSource('map',TAIL),meta:{sceneDraftKey:'shot-blocking:target',blockingForVideoNodeId:'target'}}
+    const target=sixhomeNode({referenceImageUrls:[U1],shotBlockingEndpoints:{startVideoId:'target',endVideoId:'target'}})
+    const edge:GenerationCanvasEdge={id:'endpoint',source:source.id,target:target.id,mode:'character_ref',viaPromptReference:true}
+    expect(currentMentionReferences(target,[target,source],[edge]).map(r=>[r.url,r.index])).toEqual([[U1,1],[TAIL,2]])
+  })
+
+  it('numbers uploaded inputs first, then actual reference-section files in prompt order by media kind', () => {
+    const diagram = {...imageSource('draw',TAIL),meta:{blockingForVideoNodeId:'target',sceneDraftKey:'shot-blocking:target'}}
+    const extra = 'https://example.test/outside.png'
+    const prompt='[素材引用]\n'+[TAIL,AUDIO,U2,TAIL].map(encodeMention).join(' ')+'\n[正文]\n'+encodeMention(extra)
+    const target={...sixhomeNode({referenceImageUrls:[U1]}),prompt}
+    const table=currentMentionReferences(target,[target,diagram],[])
+    expect(table.filter(item=>item.kind==='image').map(item=>[item.url,item.index])).toEqual([[U1,1],[TAIL,2],[U2,3]])
+    expect(table.filter(item=>item.kind==='audio')).toEqual([{url:AUDIO,kind:'audio',label:'音频',index:1}])
+  })
+
+  it('prioritizes this shot, pins files without an edge and deduplicates repeated explicit references', () => {
+    const d1='https://cdn/start.png', d2='https://cdn/other.png'
+    const prompt='[素材引用]\n起止 '+encodeMention(d1)+' 复用 '+encodeMention(d1)+'\n[正文]\n'
+    const target={...sixhomeNode({referenceImages:[U1],referenceImageUrls:[U2],referenceAudioUrls:[AUDIO]}),prompt}
+    const own={...imageSource('01站位',d1),meta:{sceneDraftKey:'shot-blocking:target',blockingForVideoNodeId:'target'}}
+    const other={...imageSource('02站位',d2),meta:{sceneDraftKey:'shot-blocking:next',blockingForVideoNodeId:'next'}}
+    const pending={...own,id:'pending',result:undefined}
+    const nodes=[target,pending,other,own]
+    expect(shotDiagramMentionChoices(target,[target,other,own,pending],'站位').map(x=>[x.url,x.label])).toEqual([
+      [d1,'本镜起止站位图 · 镜头 · 01站位'],[d2,'同场站位图 · 02站位']])
+    expect(shotDiagramMentionForInsert(target,nodes,[],d2)).toMatchObject({url:d2,index:4,label:'图'})
+    const noModel = {...target,meta:{}}
+    expect(shotDiagramMentionForInsert(noModel,[noModel,own,other],[],d2)).toMatchObject({url:d2,kind:'image'})
+    const textOnly = {...target,meta:{archetype:{id:'seedance-2',modeId:'text'}}}
+    expect(shotDiagramMentionForInsert(textOnly,[textOnly,own,other],[],d2)).toMatchObject({url:d2,kind:'image'})
+    expect(currentMentionReferences(target,nodes,[]).filter(x=>x.kind==='image').map(x=>[x.url,x.index])).toEqual([[U1,1],[U2,2],[d1,3]])
+  })
+
   it('两张图 + 一条音频：图1 / 图2 / 音频1（与提示词里的 @图1 / @音频1 同一套措辞）', () => {
     const target = sixhomeNode({ referenceImageUrls: [U1, U2], referenceAudioUrls: [AUDIO] })
     const entries = resolveReferenceNumbering(target, [target], [])

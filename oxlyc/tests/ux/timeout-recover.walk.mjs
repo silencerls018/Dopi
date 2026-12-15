@@ -4,7 +4,6 @@
 // 用法: node tests/ux/timeout-recover.walk.mjs
 import { _electron as electron } from 'playwright'
 import fs from 'node:fs'
-import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createRequire } from 'node:module'

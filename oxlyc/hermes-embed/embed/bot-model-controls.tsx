@@ -1,7 +1,7 @@
 import { REASONING_EFFORT_VALUES, DEFAULT_REASONING_EFFORT, type ModelOptionsResult } from '@hermes/shared'
 import { useStore } from '@nanostores/react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import { useMemo, useEffect, useRef, useState, type ReactNode } from 'react'
 import { ModelPickerDialog, surfaceModelSwitchConfirm } from './upstream-model-picker'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { Button } from '@/components/ui/button'
@@ -11,7 +11,7 @@ import { notify, notifyError } from '@/store/notifications'
 import { $desktopOnboarding, closeManualOnboarding } from '@/store/onboarding'
 import { $modelPickerOpen, setModelPickerOpen } from '@/store/session'
 import { requestParent } from './parent-bridge'
-import type { NativeChatSession, BotModelSyncStatus } from './native-chat'
+import type { NativeChatSession, BotModelSyncStatus } from './native-chat-session'
 
 type Capability = { reasoning?: boolean; efforts?: string[]; can_disable_reasoning?: boolean; reasoningMode?: 'model'; actualModel?: string }
 type Inventory = ModelOptionsResult & { currentEffort?: string; currentCatalogProvider?: string; nativeAccountWarnings?: string[] }
@@ -22,7 +22,7 @@ const EFFORT_NAMES: Record<string, string> = { none: '关闭', minimal: '最小'
 
 /** Official components own search, keyboard navigation, current markers and
  * confirmation UI. This adapter supplies Oxlyc's catalog and profile routing. */
-export function botModelRequest(chat: NativeChatSession) {
+function botModelRequest(chat: NativeChatSession) {
   return async <T,>(method: string, params: Record<string, unknown> = {}): Promise<T> => {
     if (method === 'model.options') return requestParent('bots', { ...params, kind: 'catalog-models', profile: chat.profile, model: chat.view.$model.get(), provider: chat.view.$provider.get() }) as Promise<T>
     if (method === 'config.set' && params.key === 'model') await chat.waitForModelReady()
@@ -30,7 +30,7 @@ export function botModelRequest(chat: NativeChatSession) {
   }
 }
 
-export function BotModelControls({ chat, children }: { chat: NativeChatSession; children: (controls: { menu: ReactNode; reasoningMenu: ReactNode; status: ReactNode }) => ReactNode }) {
+export function BotModelControls({ chat, children }: { chat: NativeChatSession; children: (controls: { menu: ReactNode; reasoningMenu: ReactNode; status: ReactNode; request: ReturnType<typeof botModelRequest> }) => ReactNode }) {
   const open = useStore($modelPickerOpen)
   const model = useStore(chat.view.$model)
   const provider = useStore(chat.view.$provider)
@@ -39,8 +39,8 @@ export function BotModelControls({ chat, children }: { chat: NativeChatSession; 
   const liveEffort = useStore(chat.view.$reasoningEffort)
   const sync = useStore(chat.$modelSync)
   const queryClient = useQueryClient()
-  const request = useCallback(botModelRequest(chat), [chat])
-  const key = modelOptionsQueryKey(chat.profile, runtime)
+  const request = useMemo(() => botModelRequest(chat), [chat])
+  const key = useMemo(() => modelOptionsQueryKey(chat.profile, runtime), [chat.profile, runtime])
   // Share the official picker's one-minute cache. A focus change must not force
   // another catalog probe; real settings changes below explicitly invalidate it.
   const inventory = useQuery({ queryKey: key, queryFn: () => request<Inventory>('model.options', { session_id: runtime }), staleTime: 60_000, retry: false })
@@ -71,7 +71,7 @@ export function BotModelControls({ chat, children }: { chat: NativeChatSession; 
     window.addEventListener('oxlyc-model-catalog-changed', refresh)
     window.addEventListener('message', parentRefresh)
     return () => { window.removeEventListener('oxlyc-model-catalog-changed', refresh); window.removeEventListener('message', parentRefresh) }
-  }, [queryClient, chat.profile, runtime])
+  }, [queryClient, key])
   useEffect(() => {
     if (pending && pending.runtime === runtime && model === pending.model && provider === pending.provider && busy && !wasBusy.current) { setPending(null); setMessage(`已切换到 ${model}`) }
     wasBusy.current = busy
@@ -79,7 +79,7 @@ export function BotModelControls({ chat, children }: { chat: NativeChatSession; 
 
   const options = inventory.data
   const currentProvider = provider || options?.provider || ''
-  const owner = options?.providers.find(row => row.models.includes(model) && (row.slug === currentProvider || row.aliases?.includes(currentProvider)))
+  const owner = options?.providers.find(row => row.models?.includes(model) && (row.slug === currentProvider || row.aliases?.includes(currentProvider)))
   const caps = owner?.capabilities?.[model] as Capability | undefined
   const effort = sync?.actual.reasoningEffort !== undefined ? (sync.actual.reasoningEffort === 'default' ? '' : sync.actual.reasoningEffort) : liveEffort || options?.currentEffort || ''
   const levels = caps?.efforts ?? REASONING_EFFORT_VALUES
@@ -203,7 +203,7 @@ export function BotModelControls({ chat, children }: { chat: NativeChatSession; 
   const describe = (target: { model: string; reasoningEffort?: string }) => target.model + (target.reasoningEffort !== undefined ? ` · ${target.reasoningEffort === 'default' ? '默认' : EFFORT_NAMES[target.reasoningEffort] || target.reasoningEffort}` : '')
   const statusText = sync?.error || (sync?.pending ? `当前：${describe(sync.actual)}；下一轮使用：${describe(sync.pending)}` : message)
   return <>
-    {children({ menu, reasoningMenu, status: statusText || inventory.error ? <span role="status" data-oxlyc-model-status className="min-w-0 truncate text-xs text-muted-foreground" title={statusText || '读取模型失败，请在机器人设置中刷新模型列表'}>{statusText || '读取模型失败，请在机器人设置中刷新模型列表'}</span> : null })}
+    {children({ menu, reasoningMenu, request, status: statusText || inventory.error ? <span role="status" data-oxlyc-model-status className="min-w-0 truncate text-xs text-muted-foreground" title={statusText || '读取模型失败，请在机器人设置中刷新模型列表'}>{statusText || '读取模型失败，请在机器人设置中刷新模型列表'}</span> : null })}
     <ModelPickerDialog allowCustomModels={false} contentClassName="[&_[role=option].bg-primary_mark]:text-primary-foreground" open={open} onOpenChange={next => { if (!operation.current) setModelPickerOpen(next) }}
       currentModel={model} currentProvider={provider} profile={chat.profile} sessionId={runtime} request={request}
       onSelect={selection => void changeModel(selection)} />

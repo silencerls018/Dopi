@@ -1,5 +1,5 @@
 import { rollbackNodeHistory } from '../model/graphOps'
-import type { GenerationNodeResult, GenerationNodeRunRecord } from '../model/generationCanvasTypes'
+import type { GenerationNodeRunRecord } from '../model/generationCanvasTypes'
 import { createRunId } from './canvasIds'
 import { bumpPersistRevision } from './canvasGuards'
 import { getRunDurationSeconds, mergeRunRecord } from './runRecordHelpers'
@@ -8,24 +8,28 @@ import type { CanvasRunActions, CanvasSliceCreator } from './canvasStoreTypes'
 import { completeNodeRun, detachBatchResults, updateRunProgress, updateRunStatus } from './nodeRunUpdates'
 import { record } from '../../../../electron/catalog/elevenLabsSchema'
 import { usesAutomaticImageBatchLayout } from '../model/imageBatchLayout'
+import { doubaoAspectRecovery } from './doubaoAspectRecovery'
+import { updateShotBlockingResultMentions, type ShotMentionUpdate } from './shotBlockingResultMentions'
 
 // S5-a3 run 域记账 = 终态收敛:setNodeProgress(每 1.5s 轮询 tick)不入日志(§4.3 瞬态),
 // 终态 action 发后态整节点(canvas.node.run-updated)——内部时间戳逻辑再复杂,后态都构造性精确;
 // 重放在终态收敛(重放到中途的日志不会出僵尸 running,这正是重启后想要的)。
 export const createCanvasRunActions: CanvasSliceCreator<CanvasRunActions> = (set, get) => {
-  const emitRunUpdated = (nodeId: string) => {
+  const emitRunUpdated = (nodeId: string, mentionUpdates: ShotMentionUpdate[] = []) => {
     const node = get().nodes.find((candidate) => candidate.id === nodeId)
-    if (node) emitCanvasGesture([{ type: 'canvas.node.run-updated', payload: { node } }], { source: 'runtime' })
+    if (node) emitCanvasGesture([{ type: 'canvas.node.run-updated', payload: { node } }, ...mentionUpdates], { source: 'runtime' })
   }
   return {
   setNodeStatus: (nodeId, status, error) => {
+    let mentions: ShotMentionUpdate[] = []
     set((state) => {
       const node = state.nodes.find((candidate) => candidate.id === nodeId)
       if (!node) return
       updateRunStatus(node, status, error)
+      if (node.kind === 'video') mentions = updateShotBlockingResultMentions(state.nodes, state.edges, [node])
       bumpPersistRevision(state)
     })
-    emitRunUpdated(nodeId)
+    emitRunUpdated(nodeId, mentions)
   },
   setNodeProgress: (nodeId, progress) => {
     set((state) => {
@@ -67,6 +71,7 @@ export const createCanvasRunActions: CanvasSliceCreator<CanvasRunActions> = (set
     return normalizedRun
   },
   trackNodeRun: (nodeId, runId, patch) => {
+    let mentions: ShotMentionUpdate[] = []
     set((state) => {
       const node = state.nodes.find((candidate) => candidate.id === nodeId)
       if (!node) return
@@ -80,20 +85,24 @@ export const createCanvasRunActions: CanvasSliceCreator<CanvasRunActions> = (set
       node.error = isLatestRun && nextRun.status === 'error' ? nextRun.error || 'Generation failed' : undefined
       node.progress = isLatestRun ? nextRun.progress : node.progress
       node.runs = nextRuns
+      if (isLatestRun && patch.status && node.kind === 'video') mentions = updateShotBlockingResultMentions(state.nodes, state.edges, [node])
       bumpPersistRevision(state)
     })
-    emitRunUpdated(nodeId)
+    emitRunUpdated(nodeId, mentions)
   },
   addNodeResult: (nodeId, result) => {
+    let mentions: ShotMentionUpdate[] = []
+    let restoringHistory = false
     set((state) => {
       const node = state.nodes.find((candidate) => candidate.id === nodeId)
       if (!node) return
-      completeNodeRun(node, result, state.nodes, state.edges)
+      restoringHistory = !!result.batchResults?.length && !!doubaoAspectRecovery(node)?.older
+      mentions = completeNodeRun(node, result, state.nodes, state.edges)
       bumpPersistRevision(state)
     })
-    emitRunUpdated(nodeId)
+    emitRunUpdated(nodeId, mentions)
     const completedNode = get().nodes.find((candidate) => candidate.id === nodeId)
-    if (completedNode && usesAutomaticImageBatchLayout(completedNode) && result.type === 'image' && result.batchResults?.length) {
+    if (!restoringHistory && completedNode && usesAutomaticImageBatchLayout(completedNode) && result.type === 'image' && result.batchResults?.length) {
       get().splitNodeImageResults(nodeId, {
         resultIds: detachBatchResults(result).batch.map((entry) => entry.id),
         select: false,
@@ -119,13 +128,16 @@ export const createCanvasRunActions: CanvasSliceCreator<CanvasRunActions> = (set
   },
   rollbackHistory: (nodeId, resultId) => {
     const before = get().nodes
+    let mentions: ShotMentionUpdate[] = []
     set((state) => {
       const nextNodes = rollbackNodeHistory(state.nodes, nodeId, resultId)
       if (nextNodes === state.nodes) return
       state.nodes = nextNodes
+      const restored = nextNodes.find(node => node.id === nodeId)
+      if (restored) mentions = updateShotBlockingResultMentions(state.nodes, state.edges, [restored])
       bumpPersistRevision(state)
     })
-    if (get().nodes !== before) emitRunUpdated(nodeId)
+    if (get().nodes !== before) emitRunUpdated(nodeId, mentions)
   },
   }
 }

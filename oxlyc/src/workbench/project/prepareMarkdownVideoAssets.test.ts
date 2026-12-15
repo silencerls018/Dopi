@@ -6,6 +6,10 @@ import { createDefaultWorkbenchProjectPayload } from './projectRecordSchema'
 import { hydrateProjectCanvases, releaseProjectCanvases, createProjectCanvas } from './projectCanvasStore'
 import { captureMarkdownSource, prepareMarkdownVideoAssets } from './prepareMarkdownVideoAssets'
 import type { DramaVideoAsset } from '../../../electron/shared/drama/videoAssetDirectory'
+import { buildDramaCardReference } from '../../../electron/shared/drama/cardReference'
+import { encodeMention } from '../assets/promptMentions'
+
+const waiting = (id: string, name: string) => '[素材引用]\n' + encodeMention(buildDramaCardReference('test', id, name))
 
 vi.mock('../../desktop/bridge', () => ({ getDesktopBridge: vi.fn() }))
 const directory = vi.fn<() => Promise<DramaVideoAsset[]>>()
@@ -38,13 +42,13 @@ it('uses enclosing episode and scene headings for each video, and refreshes thro
   const result = await create(md)
   expect(result.created).toBe(2)
   const videos = () => useGenerationCanvasStore.getState().nodes.filter(n => n.kind === 'video')
-  expect(videos().map(n => n.prompt)).toEqual(['[素材引用]\n@林夏·03', '[素材引用]\n@林夏·04'])
+  expect(videos().map(n => n.prompt)).toEqual(cards.map(card => waiting(card.id, card.name)))
   expect(videos().map(n => n.meta?.videoAssetBindings)).toMatchObject([[{ id: '03' }], [{ id: '04' }]])
   directory.mockResolvedValue([{ ...cards[0], name: '林夏（已改名）', aliases: [] }, cards[1]])
   const origin = captureMarkdownSource(md)
   const prepared = await prepareMarkdownVideoAssets(origin, origin.assertCurrent(), { refresh: true })
   syncLinkedMarkdownPromptTargets(useGenerationCanvasStore.getState(), md, prepared)
-  expect(videos()[0].prompt).toBe('[素材引用]\n@林夏（已改名）')
+  expect(videos()[0].prompt).toBe(waiting('03', '林夏（已改名）'))
   expect(videos()[0].meta?.markdownLastSyncedPrompt).toBe(videos()[0].prompt)
 })
 it('creates both drafts with pending references and binds the missing media on refresh', async () => {
@@ -62,7 +66,9 @@ it('creates both drafts with pending references and binds the missing media on r
   expect((await create(md)).created).toBe(2)
   const videos = () => useGenerationCanvasStore.getState().nodes.filter(n => n.kind === 'video')
   const prompts = lines.map(text => '[素材引用]\n' + text)
-  expect(videos().map(n => n.prompt)).toEqual(prompts)
+  const imageMention = (id: string) => encodeMention('oxlyc-local://asset/test/' + id + '.png')
+  const first = prompts[0].replace('@诗扬', imageMention(photo))
+  expect(videos().map(n => n.prompt)).toEqual([first, prompts[1]])
   expect(videos()[0].meta?.videoAssetBindings).toMatchObject([{ nodeId: photo, name: '诗扬' }])
   expect(videos()[1].meta?.videoAssetBindings ?? []).toEqual([])
 
@@ -72,7 +78,7 @@ it('creates both drafts with pending references and binds the missing media on r
   const origin = captureMarkdownSource(md)
   const prepared = await prepareMarkdownVideoAssets(origin, origin.assertCurrent(), { refresh: true })
   expect(syncLinkedMarkdownPromptTargets(useGenerationCanvasStore.getState(), md, prepared)).toBe(2)
-  expect(videos().map(n => n.prompt)).toEqual(prompts)
+  expect(videos().map(n => n.prompt)).toEqual([first, prompts[1].replace('@走廊', imageMention(location))])
   expect(videos().map(n => n.meta?.videoAssetBindings)).toMatchObject([
     [{ nodeId: photo }, { nodeId: voice }], [{ nodeId: narrator }, { nodeId: location }],
   ])
@@ -81,7 +87,7 @@ it('creates an ambiguous group without choosing an asset, alongside a group with
   directory.mockResolvedValue([...cards, { ...cards[1], id: 'other', name: '林夏（雨衣）' }])
   expect((await create(source())).created).toBe(2)
   const [unique, ambiguous] = useGenerationCanvasStore.getState().nodes.filter(n => n.kind === 'video')
-  expect(unique.prompt).toBe('[素材引用]\n@林夏·03')
+  expect(unique.prompt).toBe(waiting('03', '林夏·03'))
   expect(unique.meta?.videoAssetBindings).toMatchObject([{ id: '03' }])
   expect(ambiguous.prompt).toBe('[素材引用]\n@林夏')
   expect(ambiguous.meta?.videoAssetBindings ?? []).toEqual([])

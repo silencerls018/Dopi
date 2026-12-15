@@ -25,7 +25,7 @@ function parameterPresentation(controls: DynamicModelControl[], meta: Record<str
   const audio = controls.find(control => parameterGroup(control) === 'audio')
   const count = controls.find(control => parameterGroup(control) === 'count')
   return {
-    parts: controls.filter(control => ['ratio', 'resolution', 'duration'].includes(parameterGroup(control)))
+    parts: controls.filter(control => ['ratio', 'background', 'resolution', 'duration'].includes(parameterGroup(control)))
       .sort((a, b) => parameterGroupOrder.indexOf(parameterGroup(a)) - parameterGroupOrder.indexOf(parameterGroup(b)))
       .map(control => parameterLabel(control, meta)).filter(Boolean),
     audio: audio ? parameterEnabled(parameterValue(audio, meta)) : undefined,

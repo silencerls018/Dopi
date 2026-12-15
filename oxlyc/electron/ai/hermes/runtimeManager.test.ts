@@ -8,6 +8,7 @@ import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
 vi.mock('./existingGateway', () => ({ existingHermesGateway: vi.fn(() => undefined) }));
 import { existingHermesGateway } from './existingGateway';
+import { assertHermesMcpDependencies } from './runtimeDependencies';
 vi.mock('./runtimeDependencies', () => ({ assertHermesMcpDependencies: vi.fn(async () => undefined), assertHermesDesktopImports: vi.fn(async () => undefined), assertHermesGatewayConfiguration: vi.fn(async () => undefined) }));
 vi.mock('./runtimeNetwork', () => ({ prepareHermesNetworkEnvironment: vi.fn(async (_python, env) => ({ ...env, NO_PROXY: 'localhost,127.0.0.1,::1' })) }));
 import type { HermesClient } from "./client";
@@ -21,6 +22,11 @@ import {
   shouldShowHermesConsole,
   resolveManagedHermesWorkerExecutable,
 } from "./runtimeManager";
+
+// The canonical transport is private. Keep the test seam scoped to its RPC signature.
+const canonicalTransport = HermesRuntimeManager.prototype as unknown as {
+  requestCanonicalDesktopRpc: HermesRuntimeManager['requestProfileDesktopRpc'];
+};
 
 const readyProbe = {
   health: { status: "ok", platform: "hermes-agent", version: "test" },
@@ -62,7 +68,7 @@ it('does not fall back to replacing an existing gateway when authentication fail
 
 class FakeChild extends EventEmitter {
   pid = 42;
-  stderr = null;
+  stderr: PassThrough | null = null;
   killed = false;
 
   kill(): boolean {
@@ -71,7 +77,100 @@ class FakeChild extends EventEmitter {
   }
 }
 
+function createGatewayProfiles(root: string, count: number): void {
+  for (let i = 0; i < count; i++) {
+    const directory = path.join(root, 'profiles', `role-${i}`);
+    mkdirSync(directory, { recursive: true });
+    writeFileSync(path.join(directory, 'config.yaml'), 'mcp_servers: {}\n');
+  }
+}
+
+it('reads picker metadata without starting or waiting for a cold Hermes settings backend', async () => {
+  let cancel!: (reason: Error) => void;
+  const preparation = new Promise<void>((_resolve, reject) => { cancel = reject; });
+  const beforeStart = vi.fn(() => preparation);
+  const manager = new HermesRuntimeManager({ beforeStart });
+  expect(await manager.readConnectedModelOptions(8_000)).toBeUndefined();
+  expect(beforeStart).not.toHaveBeenCalled();
+  const startup = manager.requestProfileDesktopRpc('main', 'model.options', {}).catch(error => error);
+  try {
+    expect(beforeStart).toHaveBeenCalledOnce();
+    expect(manager.startedDesktopRoutes()).toContainEqual(expect.objectContaining({ profile: 'main' }));
+    expect(await manager.readConnectedModelOptions(8_000)).toBeUndefined();
+  } finally {
+    cancel(new Error('test complete'));
+    await startup;
+    manager.stop();
+  }
+});
+
 describe("resolveManagedHermesLaunch", () => {
+  it('reuses an MCP check once for the verified project runtime and rejects canceled or replaced preparations', async () => {
+    const root = mkdtempSync(path.join(os.tmpdir(), 'oxlyc-bot-preflight-'));
+    const env = { OXLYC_HERMES_PYTHON: path.join(root, 'python.exe'), OXLYC_HERMES_SOURCE_DIR: root, HERMES_HOME: root };
+    const manager = new HermesRuntimeManager({ env, exists: () => true });
+    const signal = new AbortController();
+    try {
+      const home = path.join(root, 'project');
+      const launch = resolveManagedHermesLaunch({ env, exists: () => true })!;
+      const child = manager['forHome'](home);
+      const check = await manager.preflightProjectWebapp(home, signal.signal);
+      expect(assertHermesMcpDependencies).toHaveBeenCalledWith(launch.command, expect.objectContaining({ HERMES_HOME: home }), signal.signal);
+      expect(check?.consume(Symbol(), launch)).toBe(false);
+      expect(check?.consume(child['runtimeGeneration'], { ...launch, command: 'different-runtime' })).toBe(false);
+      expect(check?.consume(child['runtimeGeneration'], launch)).toBe(true);
+      expect(check?.consume(child['runtimeGeneration'], launch)).toBe(false);
+      const aborted = await manager.preflightProjectWebapp(home, signal.signal);
+      signal.abort();
+      expect(aborted?.consume(child['runtimeGeneration'], launch)).toBe(false);
+      const previous = await manager.preflightProjectWebapp(home, new AbortController().signal);
+      await child.suspendForUpdate();
+      expect(previous?.consume(child['runtimeGeneration'], launch)).toBe(false);
+    } finally { manager.stop(); rmSync(root, { recursive: true, force: true }); }
+  });
+  it('waits for an admitted settings backend before checking its sessions', async () => {
+    let ready!: (value: Response) => void;
+    const health = new Promise<Response>(resolve => { ready = resolve; });
+    const fetch = vi.fn().mockReturnValueOnce(health).mockImplementation(async () => new Response('{}'));
+    vi.stubGlobal('fetch', fetch);
+    const child = Object.assign(new FakeChild(), { stopTree: vi.fn(async () => {}) });
+    const manager = new HermesRuntimeManager({
+      env: { OXLYC_HERMES_EXECUTABLE: path.resolve('test-hermes') }, exists: () => true,
+      allocatePort: async () => 49152, launchChild: () => child,
+    });
+    const idle = vi.spyOn(manager, 'requestProfileDesktopRpc').mockResolvedValue({ sessions: [] });
+    try {
+      const opening = manager.requestProfileDesktopApi('main', { path: '/api/status' }).catch(error => error);
+      await vi.waitFor(() => expect(fetch).toHaveBeenCalledOnce());
+      const updating = manager.prepareForUpdate();
+      await Promise.resolve();
+      expect(idle).not.toHaveBeenCalled();
+      expect(() => manager.assertPortableInvocationAllowed()).not.toThrow();
+      ready(new Response('{}'));
+      await Promise.all([opening, updating]);
+      expect(idle).toHaveBeenCalledExactlyOnceWith('main', 'session.active_list', {}, 60_000);
+      expect(child.stopTree).not.toHaveBeenCalled();
+    } finally { ready(new Response('{}')); await manager.suspendForUpdate(); vi.unstubAllGlobals(); }
+  });
+
+  it('can switch and shut down while a settings RPC awaits preparation of the runtime', async () => {
+    let ready!: () => void;
+    const preparation = new Promise<void>(resolve => { ready = resolve; });
+    const launchChild = vi.fn();
+    const manager = new HermesRuntimeManager({ beforeStart: () => preparation, launchChild });
+    try {
+      const waiting = manager.requestProfileDesktopRpc('main', 'model.options', {}).catch(error => error);
+      await manager.prepareForUpdate();
+      await manager.suspendForUpdate();
+      expect(await waiting).toHaveProperty('message', 'Hermes runtime is shutting down');
+      manager.cancelUpdatePreparation();
+      manager.resumeStartup();
+      ready();
+      await Promise.resolve();
+      expect(launchChild).not.toHaveBeenCalled();
+    } finally { ready(); manager.stop(); }
+  });
+
   it('launches native project homes separately and stops every owned backend for updates', async () => {
     const children: Array<FakeChild & { stopTree: ReturnType<typeof vi.fn> }> = [];
     const launches: NodeJS.ProcessEnv[] = [];
@@ -142,11 +241,11 @@ describe("resolveManagedHermesLaunch", () => {
     const start = vi.spyOn(HermesRuntimeManager.prototype, 'start').mockResolvedValue();
     const catalog = vi.spyOn(HermesRuntimeManager.prototype, 'requestProfileDesktopRpc')
       .mockImplementation(() => new Promise(resolve => { release = resolve; }));
-    const authority = vi.spyOn(HermesRuntimeManager.prototype as any, 'requestCanonicalDesktopRpc').mockResolvedValue({ control: {} });
+    const authority = vi.spyOn(canonicalTransport, 'requestCanonicalDesktopRpc').mockResolvedValue({ control: {} });
     try {
       const pending = manager.requestHomeDesktopRpc(root, 'film-director', 'model.options', { session_id: 'owned', profile: 'film-director', refresh: true }, 15000);
       await vi.waitFor(() => expect(catalog).toHaveBeenCalledWith('film-director', 'model.options', { profile: 'film-director', refresh: true }, 15000));
-      expect((catalog.mock.instances[0] as any).env.HERMES_HOME).toBe(root);
+      expect(catalog.mock.instances[0]).toHaveProperty('env.HERMES_HOME', root);
       await expect(manager.requestHomeDesktopRpc(root, 'film-director', 'session.control.read', { session_id: 'owned' })).resolves.toEqual({ control: {} });
       expect(authority).toHaveBeenCalledWith('film-director', 'session.control.read', { session_id: 'owned' }, undefined);
       release({ providers: [] }); await pending;
@@ -158,7 +257,7 @@ describe("resolveManagedHermesLaunch", () => {
     const start = vi.spyOn(HermesRuntimeManager.prototype, 'start').mockResolvedValue();
     const settings = vi.spyOn(HermesRuntimeManager.prototype, 'requestProfileDesktopRpc').mockResolvedValue({ ok: true });
     let release!: (value: unknown) => void;
-    const authority = vi.spyOn(HermesRuntimeManager.prototype as any, 'requestCanonicalDesktopRpc')
+    const authority = vi.spyOn(canonicalTransport, 'requestCanonicalDesktopRpc')
       .mockImplementation(() => new Promise(resolve => { release = resolve; }));
     try {
       const a = path.join(root, 'a'), b = path.join(root, 'b');
@@ -169,7 +268,7 @@ describe("resolveManagedHermesLaunch", () => {
           const params = { name: 'film-director', profile: 'film-director' };
           await expect(manager.requestHomeDesktopRpc(home, 'oxlyc', method, params)).resolves.toEqual({ ok: true });
           expect(settings).toHaveBeenLastCalledWith('oxlyc', method, params, 30_000);
-          expect((settings.mock.instances.at(-1) as any).env.HERMES_HOME).toBe(home);
+          expect(settings.mock.instances.at(-1)).toHaveProperty('env.HERMES_HOME', home);
         }
       }
       settings.mockRejectedValueOnce(new Error('write outcome unknown'));
@@ -213,10 +312,14 @@ describe("resolveManagedHermesLaunch", () => {
     }
   });
 
-  it('lets a cold multi-profile MCP startup finish after the former 25-second deadline', async () => {
+  it.each([
+    { roles: 7, discoveryMs: 66_000 },
+    { roles: 34, discoveryMs: 310_000 },
+  ])('lets $roles configured roles finish cold MCP discovery in $discoveryMs ms', async ({ roles, discoveryMs }) => {
     const root = mkdtempSync(path.join(os.tmpdir(), 'oxlyc-mcp-cold-start-'));
+    createGatewayProfiles(root, roles);
     vi.useFakeTimers();
-    const readyAt = Date.now() + 66_000;
+    const readyAt = Date.now() + discoveryMs;
     const child = Object.assign(new FakeChild(), { stopTree: vi.fn(async () => undefined) });
     const manager = new HermesRuntimeManager({
       env: { OXLYC_HERMES_EXECUTABLE: '/test/hermes', HERMES_HOME: root }, homeDir: root,
@@ -229,12 +332,17 @@ describe("resolveManagedHermesLaunch", () => {
     try {
       let completed = false;
       const startup = manager.start().then(() => { completed = true; });
-      await vi.advanceTimersByTimeAsync(30_000);
+      await vi.advanceTimersByTimeAsync(discoveryMs - 1_000);
       expect(completed).toBe(false);
       expect(child.stopTree).not.toHaveBeenCalled();
-      await vi.advanceTimersByTimeAsync(37_000);
-      await startup;
+      let switchPrepared = false;
+      const update = manager.prepareForUpdate().then(() => { switchPrepared = true; });
+      await vi.advanceTimersByTimeAsync(500);
+      expect(switchPrepared).toBe(false);
+      await vi.advanceTimersByTimeAsync(2_000);
+      await Promise.all([startup, update]);
       expect(completed).toBe(true);
+      expect(() => manager.assertPortableInvocationAllowed()).toThrow('正在切换版本');
       expect(child.stopTree).not.toHaveBeenCalled();
     } finally {
       await manager.suspendForUpdate(); vi.useRealTimers();
@@ -242,22 +350,27 @@ describe("resolveManagedHermesLaunch", () => {
     }
   });
 
-  it('aborts an in-flight readiness request at the overall deadline and stops its child', async () => {
+  it.each([
+    { roles: 0, timeout: 1_000, expectedMs: 1_000 },
+    { roles: 0, timeout: undefined, expectedMs: 120_000 },
+    { roles: 80, timeout: undefined, expectedMs: 900_000 },
+  ])('aborts stalled readiness at $expectedMs ms and stops its child', async ({ roles, timeout, expectedMs }) => {
     const root = mkdtempSync(path.join(os.tmpdir(), 'oxlyc-mcp-startup-bound-'));
+    createGatewayProfiles(root, roles);
     vi.useFakeTimers();
     const child = Object.assign(new FakeChild(), { stopTree: vi.fn(async () => undefined) });
     let signal: AbortSignal | undefined;
     const manager = new HermesRuntimeManager({
       env: { OXLYC_HERMES_EXECUTABLE: '/test/hermes', HERMES_HOME: root }, homeDir: root,
-      exists: () => true, allocatePort: async () => 49152, launchChild: () => child, startupTimeoutMs: 1_000,
+      exists: () => true, allocatePort: async () => 49152, launchChild: () => child, startupTimeoutMs: timeout,
       clientFactory: () => ({ probe: (value: AbortSignal) => new Promise((_resolve, reject) => {
         signal = value; value.addEventListener('abort', () => reject(new Error('cancelled')), { once: true });
       }) }) as unknown as HermesClient,
     });
     try {
       const failed = manager.start().catch(error => error);
-      await vi.advanceTimersByTimeAsync(1_001);
-      expect((await failed).message).toContain('did not become ready in time (1s)');
+      await vi.advanceTimersByTimeAsync(expectedMs + 1);
+      expect((await failed).message).toContain(`did not become ready in time (${expectedMs / 1000}s)`);
       expect(signal?.aborted).toBe(true);
       expect(child.stopTree).toHaveBeenCalledOnce();
     } finally {

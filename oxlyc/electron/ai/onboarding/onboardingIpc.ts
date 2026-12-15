@@ -169,7 +169,7 @@ export function registerOnboardingIpc(): void {
           clearTimeout(timer);
         }
       }));
-      const result = commitManualOpenAiCompatibleModels({
+      const result = await commitManualOpenAiCompatibleModels({
         vendorName: String(payload?.vendorName || ""),
         baseUrl,
         apiKey,

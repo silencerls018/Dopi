@@ -1,0 +1,62 @@
+[
+  {
+    "profile": "cinematographer",
+    "path": "skills/cinematography/references/prompt-template-body.md",
+    "previousSha256": [
+      "e60a1a2d2bd153206adca63b30eba1ea39c70a7c2f9c13716c8e38994ea3ad56",
+      "6741dee30dcc6c93c1295fd5ef926c74542ec37b40642646deccbb1623ae0762"
+    ]
+  },
+  {
+    "profile": "cinematographer",
+    "path": "skills/cinematography/references/prompt-template-responsibilities.md",
+    "previousSha256": [
+      "34bc10f83b3285de164dcb50bb952497411cd9dbf2f97274dd8fce62d0d557c5"
+    ]
+  },
+  {
+    "profile": "film-director",
+    "path": "skills/film-directing/references/prompt-template-body.md",
+    "previousSha256": [
+      "545174160b3fc0d0bfed4a0d43df5d9cf7d679f4bc1d3b7a765265d0cb2b5dba",
+      "986f70bed92e854c944d7cc45eecadd1bb87285f0696c1624b9e44dcadd471c2"
+    ]
+  },
+  {
+    "profile": "film-director",
+    "path": "skills/film-directing/references/prompt-template-responsibilities.md",
+    "previousSha256": [
+      "09c7103e6aed8ebc041280af58799144c71b158991442e7328a8e2349425382c"
+    ]
+  },
+  {
+    "profile": "gaffer",
+    "path": "skills/acting-direction/references/prompt-template-body.md",
+    "previousSha256": [
+      "545174160b3fc0d0bfed4a0d43df5d9cf7d679f4bc1d3b7a765265d0cb2b5dba",
+      "986f70bed92e854c944d7cc45eecadd1bb87285f0696c1624b9e44dcadd471c2"
+    ]
+  },
+  {
+    "profile": "gaffer",
+    "path": "skills/acting-direction/references/prompt-template-responsibilities.md",
+    "previousSha256": [
+      "09c7103e6aed8ebc041280af58799144c71b158991442e7328a8e2349425382c"
+    ]
+  },
+  {
+    "profile": "production-designer",
+    "path": "skills/production-design/references/prompt-template-body.md",
+    "previousSha256": [
+      "615c26ee8a3bcdee5e24f31547e4696c362654a957baf86c389ba999f636bd5b",
+      "0373b4258286bd6d814b9757fd3d7cf3f224bbb502033a788759b8faf1e9a9d4"
+    ]
+  },
+  {
+    "profile": "production-designer",
+    "path": "skills/production-design/references/prompt-template-responsibilities.md",
+    "previousSha256": [
+      "09c7103e6aed8ebc041280af58799144c71b158991442e7328a8e2349425382c"
+    ]
+  }
+]

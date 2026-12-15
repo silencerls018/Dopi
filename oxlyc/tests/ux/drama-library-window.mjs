@@ -4,6 +4,81 @@ import { dragAcrossText } from './drama-breakdown-progress.mjs'
 
 const size = locator => locator.evaluate(element => [element.offsetWidth, element.offsetHeight])
 
+export async function verifyLibraryCloseLifecycle(app, page, blockLibraryPopup) {
+  const entry = page.getByRole('button', { name: '全剧资产库', exact: true })
+  await page.evaluate(async () => {
+    await window.oxlycDesktop.projects.create({ id: 'library-close-target', name: '关闭窗口验收', payload: {} })
+    const open = window.open.bind(window)
+    window.open = (...args) => {
+      const child = open(...args)
+      if (args[1] !== 'oxlyc-drama-library' || !child) return child
+      // Preserve the real document and native window, but model Electron releasing
+      // the opener's IPC-backed close method before React unmounts the project.
+      return {
+        get document() { return child.document },
+        get closed() { return child.closed },
+        close() { throw new Error('IPC method called after context was released') },
+      }
+    }
+  })
+  const created = app.waitForEvent('window')
+  await entry.click()
+  const child = await created
+  await child.getByRole('dialog', { name: '全剧资产库' }).waitFor()
+  await Promise.all([
+    child.waitForEvent('close', { timeout: 15000 }),
+    page.evaluate(() => { location.hash = '/studio?projectId=library-close-target' }),
+  ])
+  await page.locator('.workbench-shell__body[aria-busy="false"]').waitFor()
+  await page.evaluate(() => window.oxlycDesktop.dramaAssets.closeLibraryWindow())
+
+  await page.evaluate(blockLibraryPopup)
+  await page.getByRole('button', { name: '画布', exact: true }).click()
+  await page.locator('.generation-canvas-v2__stage').hover()
+  await entry.click()
+  const embedded = page.getByRole('dialog', { name: '全剧资产库' })
+  await embedded.getByRole('button', { name: '关闭全剧资产库' }).click()
+  await embedded.waitFor({ state: 'detached' })
+  assert.ok(await entry.isVisible())
+}
+
+export async function verifyLibraryReturn(app, page, blockLibraryPopup, pageErrors) {
+  const entry = page.getByRole('button', { name: '全剧资产库', exact: true })
+  const back = library => library.getByRole('button', { name: '返回画布', exact: true })
+  const generation = page.locator('.workbench-shell[data-workspace-mode=generation] .generation-canvas-v2__stage')
+  const created = app.waitForEvent('window')
+  await entry.click()
+  const child = await created
+  child.on('pageerror', error => pageErrors.push(error.message))
+  const library = child.getByRole('dialog', { name: '全剧资产库' })
+  await library.getByRole('button', { name: '分析剧本', exact: true }).click()
+  const script = library.getByRole('textbox', { name: '剧本原文' })
+  const draft = '场一。雨夜，窗前。'
+  await script.fill(draft)
+  await page.getByRole('button', { name: '创作', exact: true }).click()
+  await page.locator('.workbench-shell[data-workspace-mode=creation]').waitFor()
+  const host = await app.browserWindow(page)
+  await host.evaluate(win => win.minimize())
+  await back(library).click()
+  await generation.waitFor()
+  await page.waitForFunction(() => document.hasFocus())
+  assert.equal(await host.evaluate(win => win.isMinimized()), false)
+  assert.equal(child.isClosed(), false)
+  await generation.hover()
+  await entry.click()
+  assert.equal(await script.inputValue(), draft)
+  await Promise.all([child.waitForEvent('close'), child.close()])
+
+  await page.evaluate(blockLibraryPopup)
+  await generation.hover()
+  await entry.click()
+  const embedded = page.getByRole('dialog', { name: '全剧资产库' })
+  await back(embedded).click()
+  await embedded.waitFor({ state: 'detached' })
+  await generation.hover()
+  assert.equal(await generation.isVisible(), true)
+}
+
 export async function verifyLibraryTopSelection(library) {
   const title = library.getByRole('heading', { name: '全剧资产库', exact: true })
   assert.equal(await dragAcrossText(title, library.locator('.drama-title-copy > span')), '', 'Dragging the library heading and project name must not select text')
@@ -18,8 +93,8 @@ export async function verifyLibraryTopSelection(library) {
 }
 
 export async function verifyLibraryWindow(page, library, reopen, evidenceDirectory) {
-  const board = library.locator('.drama-board')
-  const cards = board.locator('.drama-card[id]')
+  const list = library.getByRole('region', { name: '资产列表', exact: true })
+  const cards = list.locator('.drama-card[id]')
   const initial = await size(library)
   const viewport = await page.evaluate(() => [innerWidth, innerHeight])
   assert.ok(initial[0] < viewport[0] && initial[1] < viewport[1], 'First open leaves the workbench visible')
@@ -33,8 +108,8 @@ export async function verifyLibraryWindow(page, library, reopen, evidenceDirecto
   }
   await checkCategorySizes()
   for (const key of ['character', 'scene', 'prop']) {
-    const heading = board.locator(`.drama-category-heading[data-category="${key}"]`)
-    const count = await board.locator(`.drama-card[id][data-category="${key}"]`).count()
+    const heading = list.locator(`.drama-category-heading[data-category="${key}"]`)
+    const count = await list.locator(`.drama-card[id][data-category="${key}"]`).count()
     assert.ok(count > 0)
     assert.equal(Number(await heading.locator('.drama-category-count').textContent()), count)
   }
@@ -65,7 +140,7 @@ export async function verifyLibraryWindow(page, library, reopen, evidenceDirecto
   await library.getByRole('button', { name: '还原资产库窗口', exact: true }).click()
   assert.deepEqual(await size(library), resized)
   await reopen()
-  await board.waitFor()
+  await list.waitFor()
   assert.deepEqual(await size(library), resized)
 
   await library.locator('.drama-report-card strong').dblclick()
@@ -75,16 +150,13 @@ export async function verifyLibraryWindow(page, library, reopen, evidenceDirecto
   await library.getByRole('button', { name: '最大化资产库', exact: true }).waitFor()
   assert.deepEqual(await size(library), resized)
 
-  const arrange = library.locator('summary', { hasText: '整理布局' })
-  await arrange.click()
-  await library.getByRole('button', { name: '按名称', exact: true }).click()
-  await arrange.click()
-  assert.equal(await library.getByRole('button', { name: '按名称', exact: true }).getAttribute('aria-pressed'), 'true')
-  await arrange.click()
-  await library.getByRole('button', { name: '撤销排列', exact: true }).click()
-  await arrange.click()
-  assert.equal(await library.getByRole('button', { name: '按剧本顺序', exact: true }).getAttribute('aria-pressed'), 'true')
-  await arrange.click()
+  const sort = library.getByRole('combobox', { name: '资产排序' })
+  assert.deepEqual(await sort.locator('option').allTextContents(), ['按剧本顺序', '按名称', '按首次出场'])
+  await sort.selectOption('appearance')
+  await reopen()
+  await list.waitFor()
+  assert.equal(await sort.inputValue(), 'appearance')
+  await sort.selectOption('script')
 
   const corner = await grip.boundingBox()
   assert.ok(corner)
@@ -106,12 +178,18 @@ export async function verifyLibraryWindow(page, library, reopen, evidenceDirecto
   assert.equal(await cards.count(), 1)
   await search.fill('')
   await segments.getByRole('button', { name: /^全部\s*\d+/ }).click()
-  const firstTitle = await cards.first().locator('.drama-name').boundingBox()
-  const stage = await board.boundingBox()
-  assert.ok(stage && firstTitle && firstTitle.y >= stage.y && firstTitle.y + firstTitle.height <= stage.y + stage.height,
-    'The first asset name is readable at a compact window size')
+  const mainCamera = page.locator('.generation-canvas-v2__canvas')
+  const cameraBefore = await mainCamera.evaluate(el => getComputedStyle(el).transform)
+  assert.ok(await list.evaluate(el => el.scrollHeight > el.clientHeight && el.scrollWidth <= el.clientWidth + 1),
+    'The compact asset list scrolls vertically and fits its available width')
+  await list.hover()
+  await page.mouse.wheel(0, 320)
+  await page.waitForFunction(() => document.querySelector('.drama-asset-list')?.scrollTop > 0)
+  assert.equal(await mainCamera.evaluate(el => getComputedStyle(el).transform), cameraBefore)
+  await cards.last().locator('.drama-name').scrollIntoViewIfNeeded()
+  await cards.first().locator('.drama-name').scrollIntoViewIfNeeded()
   await page.screenshot({ path: path.join(evidenceDirectory, 'library-compact.png') })
   await grip.press('Enter')
   assert.deepEqual(await size(library), initial)
-  console.log('Verified window sizing, restore, full-screen report, category counts, filtering and layout undo.', screenshotPath)
+  console.log('Verified window sizing, restore, full-screen report, category counts, filtering, saved sort order and native list scrolling.', screenshotPath)
 }

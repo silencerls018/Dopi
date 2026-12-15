@@ -40,14 +40,15 @@ export function PromptSyncAccess({ remote, disabled, onBusy, onGit, onUpdated }:
     qrSession.current = id; pending.current = true; sequence.current++
     setWorking('qr'); setForm(false); setToken(''); setError(''); setMessage(''); onBusy(true)
     try {
-      const started = await promptSyncQr({ kind: 'start', remote, id })
+      let result = await promptSyncQr({ kind: 'start', remote, id })
       if (qrSession.current !== id) return
-      if (!started.url) throw new Error(t('libraries.prompt.sync.qrFailed'))
-      setQrUrl(started.url)
+      if (!result.url) throw new Error(t('libraries.prompt.sync.qrFailed'))
+      setQrUrl(result.url)
       while (qrSession.current === id) {
-        await new Promise(resolve => window.setTimeout(resolve, 1500))
+        const delay = Math.max(250, result.retryInMs ?? 1500)
+        await new Promise(resolve => window.setTimeout(resolve, delay))
         if (qrSession.current !== id) return
-        const result = await promptSyncQr({ kind: 'poll', remote, id })
+        result = await promptSyncQr({ kind: 'poll', remote, id })
         if (result.state === 'complete') {
           const next = await updatePromptSyncSetup({ kind: 'status', remote })
           if (qrSession.current === id) { setStatus(next); onGit(next.gitInstalled); onUpdated() }
@@ -87,9 +88,11 @@ export function PromptSyncAccess({ remote, disabled, onBusy, onGit, onUpdated }:
   }, [remote, onGit])
 
   React.useEffect(() => {
+    // Invalidate every outstanding request, including later focus refreshes.
+    const invalidate = () => { sequence.current += 1 }
     void readStatus()
     window.addEventListener('focus', readStatus)
-    return () => { sequence.current++; window.removeEventListener('focus', readStatus) }
+    return () => { invalidate(); window.removeEventListener('focus', readStatus) }
   }, [readStatus])
 
   async function act(action: PromptSyncSetupAction) {

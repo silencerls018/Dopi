@@ -1,4 +1,4 @@
-import { openCanvasConnection, refreshCanvasConnection, waitCanvasConnection } from './helpers/canvasConnection.mjs'
+import { refreshCanvasConnection, waitCanvasConnection } from './helpers/canvasConnection.mjs'
 import assert from 'node:assert/strict'
 import path from 'node:path'
 import { withProductionFixture } from './productionFixture.mjs'
@@ -47,7 +47,8 @@ await withProductionFixture('tests/ux/canvas-native-assistant.fixture.tsx', 'can
   await focus()
   await waitCanvasConnection(page, '正在更新模型列表…')
   assert.equal(await page.evaluate(() => nativeCanvasAudit.modelQueries.length), beforeFocus + 1)
-  assert.equal(await page.evaluate(() => nativeCanvasAudit.modelRefreshes.at(-1)), false)
+  // Expired reads must bypass both the host cache and the client's own cached list.
+  assert.equal(await page.evaluate(() => nativeCanvasAudit.modelRefreshes.at(-1)), true)
   assert.equal(await model.inputValue(), 'fixture-b')
   assert.equal(await model.isEnabled(), true)
   assert.equal(await input.isEnabled(), true)
@@ -68,9 +69,48 @@ await withProductionFixture('tests/ux/canvas-native-assistant.fixture.tsx', 'can
   await focus()
   assert.equal(await page.evaluate(() => nativeCanvasAudit.modelQueries.length), beforeFocus + 1)
 
+  // A completed IPC request can still report a failed model/list or a degraded CLI fallback.
+  const nextCodexResult = patch => page.evaluate(patch => {
+    const bridge = window.oxlycDesktop.nativeCanvas
+    const original = bridge.models
+    bridge.models = async (...args) => {
+      bridge.models = original
+      return { ...await original(...args), ...patch }
+    }
+  }, patch)
+  const retry = page.getByRole('button', { name: '重新读取模型', exact: true })
+  const warning = page.getByRole('alert').filter({ hasText: 'Codex 目录刷新超时' })
+  await input.fill('保留这条 Codex 草稿')
+  await nextCodexResult({ message: 'Codex 目录刷新超时', models: [] })
+  await refresh.click()
+  await warning.waitFor()
+  assert.match(await warning.innerText(), /仅显示上次读取的模型/)
+  assert.equal(await model.inputValue(), 'fixture-b')
+  assert.equal(await send.isDisabled(), true)
+  await nextCodexResult({ message: 'Codex 目录刷新超时，显示客户端返回的模型' })
+  await retry.click()
+  await page.getByText(/显示客户端返回的模型/).waitFor()
+  assert.equal(await model.inputValue(), 'fixture-b')
+  assert.equal(await send.isEnabled(), true)
+  await retry.click()
+  await waitCanvasConnection(page, '本机 Codex 已连接')
+  assert.equal(await retry.count(), 0)
+  assert.equal(await warning.count(), 0)
+  for (const patch of [{ accountKey: 'other', message: 'Codex 目录刷新超时' }, { loggedIn: false }, { installed: false, loggedIn: false }]) {
+    await nextCodexResult({ ...patch, models: [] })
+    await refresh.click()
+    await model.locator('option[value="fixture-b"]').waitFor({ state: 'detached' })
+    assert.equal(await send.isDisabled(), true)
+    assert.equal(await retry.count(), patch.message ? 1 : 0)
+    await refresh.click()
+    await waitCanvasConnection(page, '本机 Codex 已连接')
+    assert.equal(await model.inputValue(), 'fixture-b')
+    assert.equal(await input.inputValue(), '保留这条 Codex 草稿')
+  }
+
   // The common controls stay usable for every native route, including slow manual discovery.
   for (const [agent, name] of [['codex', 'Codex'], ['workbuddy', 'WorkBuddy'], ['gemini', 'Gemini'], ['qoder', 'Qoder'],
-    ['doubao', '豆包'], ['trae', 'TRAE'], ['minimax', 'MiniMax Code'], ['traedesktop', 'TRAE CN']]) {
+    ['doubao', '豆包'], ['doubaocli', '豆包官方 CLI'], ['trae', 'TRAE'], ['minimax', 'MiniMax Code'], ['traedesktop', 'TRAE CN'], ['zcode', 'ZCode']]) {
     await page.evaluate(id => { nativeCanvasAudit.rejectNextModels = id }, agent)
     if (agent !== 'codex') await selectAgent(name, false)
     else await refresh.click()
@@ -91,7 +131,7 @@ await withProductionFixture('tests/ux/canvas-native-assistant.fixture.tsx', 'can
     assert.equal(await input.isEnabled(), true, `${name}: input`)
     assert.equal(await model.isEnabled(), true, `${name}: picker`)
     assert.equal(await model.inputValue(), selected, `${name}: selection`)
-    assert.equal(await send.isEnabled(), true, `${name}: send`)
+    assert.equal(await send.isEnabled(), agent !== 'doubao', `${name}: send while refreshing`)
     await input.fill(`${name} 的检查中补充`)
     await focus()
     assert.equal(await page.evaluate(() => nativeCanvasAudit.modelQueries.length), before + 1)
@@ -153,5 +193,5 @@ await withProductionFixture('tests/ux/canvas-native-assistant.fixture.tsx', 'can
   await page.getByRole('button', { name: '移除 Skill 我的写作 Skill', exact: true }).waitFor()
   assert.equal(await send.isEnabled(), true)
   await page.screenshot({ path: path.join(output, 'native-refresh.png') })
-  console.log('PASS native refresh: all 8 agents, draft during discovery, throttled focus, background send, exact selections, failures, login expiry, Skill import race; Hermes isolated')
+  console.log('PASS native refresh: all 10 agents, draft during discovery, throttled focus, background send, exact selections, failures, login expiry, Skill import race; Hermes isolated')
 })

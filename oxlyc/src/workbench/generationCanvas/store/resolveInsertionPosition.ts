@@ -118,17 +118,15 @@ export function resolveGroupInsertionDelta(
     maxY = Math.max(maxY, box.position.y + size.height)
   }
   if (typeof options !== 'number' && options.viewport) {
-    // A sparse selection may have no card at its bounding-box origin. For oversized
-    // batches, anchor an actual member so at least one new card remains reachable.
-    if (maxX - minX > options.viewport.width || maxY - minY > options.viewport.height) {
-      const first = boxes[0]
-      const position = visibleInsertionPosition(first.position, sizeFor(first),
-        existing.map(node => ({ ...node.position, ...sizeFor(node) })), options.viewport)
-      return { x: position.x - first.position.x, y: position.y - first.position.y }
-    }
-    const position = visibleInsertionPosition({ x: minX, y: minY }, { width: maxX - minX, height: maxY - minY },
+    // Keep the entire group on each axis that fits. On an overflowing axis anchor
+    // a real member, even for sparse selections with no card at the top left.
+    const { viewport } = options
+    const first = boxes[0]
+    const x = maxX - minX > viewport.width ? first.position.x : minX
+    const y = maxY - minY > viewport.height ? first.position.y : minY
+    const position = visibleInsertionPosition({ x, y }, { width: maxX - x, height: maxY - y },
       existing.map(node => ({ ...node.position, ...sizeFor(node) })), options.viewport)
-    return { x: position.x - minX, y: position.y - minY }
+    return { x: position.x - x, y: position.y - y }
   }
   if (!groupCollides(0, 0)) return { x: 0, y: 0 }
   const stepX = Math.round(maxX - minX + GAP)

@@ -14,7 +14,6 @@ const source = process.argv[2];
 assert(source && path.isAbsolute(source), 'Pass an absolute source profile home (read only).');
 const root = process.cwd(), require = createRequire(import.meta.url);
 const { HermesRuntimeManager } = require(path.join(root, 'dist-electron/ai/hermes/runtimeManager.js'));
-const { ensureProjectBotMemory } = require(path.join(root, 'dist-electron/bots/projectBotMemory.js'));
 const runtime = selectedRuntime(path.dirname(root));
 const config = parse(fs.readFileSync(path.join(source, 'config.yaml'), 'utf8'));
 const providerId = config.model.provider.replace(/^custom:/, '');
@@ -38,7 +37,6 @@ for (const dir of [home, profileHome]) {
   fs.writeFileSync(path.join(dir, 'config.yaml'), stringify(nativeConfig));
   fs.writeFileSync(path.join(dir, '.env'), `${credential}\nAPI_SERVER_KEY=isolated-recall-live\n`);
   fs.writeFileSync(path.join(dir, 'SOUL.md'), 'You are running an isolated native Hermes recall acceptance. Follow the user requests using native tools. Never use outside files or services.');
-  ensureProjectBotMemory(dir);
 }
 const manager = new HermesRuntimeManager({ cwd: root, env: { ...process.env, HERMES_HOME: home,
   OXLYC_HERMES_PYTHON: runtime.python, OXLYC_HERMES_SOURCE_DIR: runtime.sourceRoot, OXLYC_HERMES_PROFILE: profile,

@@ -1,3 +1,4 @@
+import { c0Control } from '../shared/textCharacters'
 import { uiText } from '../i18n/uiText'
 import { app, dialog, net, shell, type OpenDialogOptions } from 'electron';
 import fs from 'node:fs/promises';
@@ -21,7 +22,7 @@ const LANGUAGES: Record<string, string> = {
 /** Local BOT files belong to the native shell, not an ambient profile gateway. */
 export function resolveBotFilePath(raw: unknown, projectRoot: string, cwd?: unknown): string {
   let value = String(raw || '').trim().replace(/^`|`$/g, '');
-  if (!value || /[\x00-\x1f]/.test(value)) throw new Error('文件路径无效');
+  if (!value || c0Control.test(value)) throw new Error('文件路径无效');
   if (/^file:/i.test(value)) value = fileURLToPath(value);
   // Hermes media links may decode file:///C:/... to /C:/... in the renderer.
   if (process.platform === 'win32' && /^\/[a-z]:[\\/]/i.test(value)) value = value.slice(1);

@@ -13,14 +13,17 @@ export const CanvasConnectionHighlights = React.memo(function CanvasConnectionHi
   nodes,
   highlightedNodeIds,
   zoom,
+  linkFocus = false,
 }: {
   nodes: GenerationCanvasNode[]
   highlightedNodeIds: Set<string>
   zoom: number
+  linkFocus?: boolean
 }): JSX.Element | null {
   const color = useConnectionHighlightColor()
   const speed = useConnectionHighlightSpeed()
-  if (!highlightedNodeIds.size || !connectionHighlightEnabled(color)) return null
+  const animated = connectionHighlightEnabled(color)
+  if (!highlightedNodeIds.size || (!animated && !linkFocus)) return null
   const inverseZoom = 1 / Math.max(zoom, 0.01)
   // 画布容器本身会缩放，因此用反向缩放把间距、线宽稳定在屏幕像素上。
   const screenGap = 4.5
@@ -28,8 +31,9 @@ export const CanvasConnectionHighlights = React.memo(function CanvasConnectionHi
   return (
     <div
       className="generation-canvas-v2__connection-highlights"
+      data-static={!animated || undefined}
       style={{
-        '--generation-connection-highlight': connectionHighlightColorValue(color),
+        '--generation-connection-highlight': connectionHighlightColorValue(color, linkFocus),
         '--generation-connection-highlight-width': `${2.5 * inverseZoom}px`,
         '--generation-connection-highlight-gap': `${gap}px`,
         '--generation-connection-highlight-duration': `${connectionHighlightDurationSeconds(speed)}s`,

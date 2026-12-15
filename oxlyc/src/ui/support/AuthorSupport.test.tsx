@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import i18n from '../../i18n'
 import { AuthorSupport } from './AuthorSupport'
-import { SUPPORT_URL } from './supportContact'
+import { AUTHOR_WECHAT } from './supportContact'
 import { RootErrorBoundary } from '../ErrorBoundary'
 import { AboutSection } from '../../workbench/settings/AboutSection'
 import { PortableRuntimeError } from '../../workbench/settings/PortableRuntimeError'
@@ -14,24 +14,27 @@ vi.mock('../app-shell/useUpdater', () => ({ useUpdater: () => ({ supported: fals
 afterEach(() => { void i18n.changeLanguage('zh-CN'); vi.unstubAllGlobals() })
 
 describe('author support in existing help and error panels', () => {
-  it('links to the public issue tracker in both languages', async () => {
+  it('renders a selectable contact and explicit copy action in both languages without copying on render', async () => {
+    const writeText = vi.fn()
+    vi.stubGlobal('navigator', { clipboard: { writeText } })
     for (const language of ['zh-CN', 'en']) {
       await i18n.changeLanguage(language)
       const html = renderToStaticMarkup(<AuthorSupport context="about" />)
-      expect(html).toContain(SUPPORT_URL)
-      expect(html).toContain(i18n.t('support.openIssues'))
+      expect(html).toContain(AUTHOR_WECHAT)
+      expect(html).toContain(i18n.t('support.copyWechat'))
       expect(html).not.toContain(i18n.t('support.errorHint'))
-      expect(html).toContain('target="_blank"')
+      expect(html).toContain('select-text')
     }
+    expect(writeText).not.toHaveBeenCalled()
   })
 
   it('keeps About contact separate from failures and places connection help inside its existing closed details', () => {
     const about = renderToStaticMarkup(<AboutSection onClose={vi.fn()} />)
-    expect(about).toContain(SUPPORT_URL)
+    expect(about).toContain(AUTHOR_WECHAT)
     expect(about).toContain('test')
     const connection = renderToStaticMarkup(<NativeCanvasConnectionHelp agent="traedesktop" />)
     expect(connection).toContain('请先在 TRAE CN 完成登录')
-    expect(connection).toContain(SUPPORT_URL)
+    expect(connection).toContain(AUTHOR_WECHAT)
     expect(connection).toMatch(/^<details[^>]*>/)
     expect(connection).not.toMatch(/^<details[^>]*\bopen=/)
   })
@@ -41,7 +44,7 @@ describe('author support in existing help and error panels', () => {
     const html = renderToStaticMarkup(<PortableRuntimeError details="Synthetic runtime failure: code 123" />)
     expect(html).toContain('Synthetic runtime failure: code 123')
     expect(html).toContain(i18n.t('portableRuntime.copyError'))
-    expect(html).toContain(SUPPORT_URL)
+    expect(html).toContain(AUTHOR_WECHAT)
   })
 
   it('leaves healthy content alone and retains reload and error details in the fatal fallback', () => {
@@ -52,6 +55,6 @@ describe('author support in existing help and error panels', () => {
     expect(html).toContain('Synthetic renderer failure')
     expect(html).toContain(i18n.t('errors.copyDetails'))
     expect(html).toContain(i18n.t('common.reload'))
-    expect(html).toContain(SUPPORT_URL)
+    expect(html).toContain(AUTHOR_WECHAT)
   })
 })

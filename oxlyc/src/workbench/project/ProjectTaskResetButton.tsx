@@ -11,10 +11,13 @@ import { useDirectorPromptArchiveStore } from '../creation/directorPromptArchive
 import { hasActiveProjectCreationTurn } from '../creation/creationTurnController'
 import { persistActiveWorkbenchProjectNow } from './workbenchProjectSession'
 import { beginProjectTaskReset, finishProjectTaskReset, useProjectTaskHistoryState } from './projectTaskHistoryState'
-import { clearProjectConversationHistory, prepareConversationsForTaskReset } from '../ai/conversationPersistence'
+import { clearProjectConversationHistory, persistActiveProjectConversations } from '../ai/conversationPersistence'
 import { ProjectSaveIndicator } from './ProjectSaveIndicator'
+import { ProjectNameField, type RenameProject } from './ProjectNameField'
 
-export function ProjectTaskResetButton({ projectId, projectName }: { projectId?: string | null; projectName?: string }): JSX.Element | null {
+export function ProjectTaskResetButton({ projectId, projectName, onRenameProject }: {
+  projectId?: string | null; projectName?: string; onRenameProject?: RenameProject
+}): JSX.Element | null {
   const { t } = useTranslation()
   const [confirming, setConfirming] = React.useState(false)
   const resetting = useProjectTaskHistoryState((state) => state.resettingProjectId === projectId)
@@ -38,7 +41,7 @@ export function ProjectTaskResetButton({ projectId, projectName }: { projectId?:
       if (!api) throw new Error(t('projectTaskReset.unavailable'))
       beginProjectTaskReset(projectId)
       begun = true
-      await prepareConversationsForTaskReset(projectId)
+      await persistActiveProjectConversations(projectId)
       const saved = await persistActiveWorkbenchProjectNow()
       if (saved?.id !== projectId) throw new Error(t('projectTaskReset.saveFailed'))
       const result = await api(projectId)
@@ -63,7 +66,7 @@ export function ProjectTaskResetButton({ projectId, projectName }: { projectId?:
     }
   }
   return <div className="mr-1 inline-flex min-w-0 items-center gap-2 border-r border-workbench-border pr-2">
-    <span className="max-w-[140px] truncate text-caption text-workbench-muted max-[900px]:hidden" title={projectName}>{projectName}</span>
+    {projectName && <ProjectNameField key={'title-' + projectId} projectId={projectId} name={projectName} onRename={onRenameProject} />}
     <ProjectSaveIndicator key={projectId} projectId={projectId} />
     <button type="button" disabled={confirming || anyResetting} onClick={() => { void reset() }}
       title={t(resetting ? 'projectTaskReset.working' : 'projectTaskReset.hint')} aria-label={t('projectTaskReset.button')} aria-busy={resetting}

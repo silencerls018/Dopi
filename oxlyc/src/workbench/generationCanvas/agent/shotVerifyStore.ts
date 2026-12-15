@@ -7,6 +7,7 @@
 //   预算耗尽(decideNext→exhausted)→ 卡片不再给「让 AI 修」、落「已尽力」态,绝不无限回灌。
 
 import { create } from 'zustand'
+import type { GenerationOrigin } from '../runner/generationOwner'
 import type { ReconcileDeviation } from './reconcile'
 import { createLoopBudget, startRound, canStartRound, type LoopBudgetState } from './storyboardLoopBudget'
 // 重依赖(画布 store / judge 接线)在 verifyShotsAndReport 内动态 import:
@@ -14,20 +15,12 @@ import { createLoopBudget, startRound, canStartRound, type LoopBudgetState } fro
 
 const ENABLED_KEY = 'oxlyc:shot-verify:enabled'
 
-/** verify 默认开;用户可在设置关(plan §4「默认开·可关」)。读 localStorage,缺省 true。 */
+/** 保留本机已有的镜头校验偏好，缺省开启。 */
 export function isShotVerifyEnabled(): boolean {
   try {
     return globalThis.localStorage?.getItem(ENABLED_KEY) !== '0'
   } catch {
     return true
-  }
-}
-
-export function setShotVerifyEnabled(enabled: boolean): void {
-  try {
-    globalThis.localStorage?.setItem(ENABLED_KEY, enabled ? '1' : '0')
-  } catch {
-    /* 无 localStorage(非浏览器环境)→ 忽略 */
   }
 }
 
@@ -87,30 +80,31 @@ export const useShotVerifyStore = create<ShotVerifyState>()((set, get) => ({
  * 生成完成后跑校验并写 store(fire-and-forget,不阻塞「生成完成」toast)。
  * verify 是增益:任何失败都静默吞(setDeviations([])),绝不把生成完成拖红。
  */
-export async function verifyShotsAndReport(shotNodeIds: readonly string[]): Promise<void> {
+export async function verifyShotsAndReport(shotNodeIds: readonly string[], origin: GenerationOrigin): Promise<void> {
   if (!isShotVerifyEnabled()) return
-  const store = useShotVerifyStore.getState()
+  const { isOriginActive, originDocument } = await import('../runner/generationOwner')
+  if (!isOriginActive(origin)) return
   // 不在此重置预算:预算只在「收敛(偏差清零)」时回满(见 setDeviations),
   // 这样「点修→重生→再校验」链路里预算只减不回弹,半自动封顶真实生效。
-  store.beginVerify()
   try {
-    const [{ gatherShotVerifyInputs }, { verifyGeneratedShots }, { makeShotVerifyDeps }, { useGenerationCanvasStore }] =
+    const [{ gatherShotVerifyInputs }, { verifyGeneratedShots }, { makeShotVerifyDeps }] =
       await Promise.all([
         import('./gatherShotVerifyInputs'),
         import('./shotVerifyRunner'),
         import('./shotVerifyJudge'),
-        import('../store/generationCanvasStore'),
       ])
-    const { nodes, edges } = useGenerationCanvasStore.getState()
+    if (!isOriginActive(origin)) return
+    useShotVerifyStore.getState().beginVerify()
+    const { nodes, edges } = originDocument(origin)!
     const inputs = gatherShotVerifyInputs(shotNodeIds, nodes, edges)
     if (inputs.length === 0) {
       useShotVerifyStore.getState().setDeviations([])
       return
     }
-    const deviations = await verifyGeneratedShots(inputs, makeShotVerifyDeps())
-    useShotVerifyStore.getState().setDeviations(deviations)
+    const deviations = await verifyGeneratedShots(inputs, makeShotVerifyDeps(origin.projectId))
+    if (isOriginActive(origin)) useShotVerifyStore.getState().setDeviations(deviations)
   } catch {
-    useShotVerifyStore.getState().setDeviations([])
+    if (isOriginActive(origin)) useShotVerifyStore.getState().setDeviations([])
   }
 }
 

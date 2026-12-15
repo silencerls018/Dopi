@@ -91,13 +91,13 @@ export function useCanvasShortcuts(opts: {
       pasteFallbackTimerRef.current = null
     }
     const shouldIgnoreCanvasShortcut = (target: EventTarget | null): boolean => {
-      if (stageRef.current?.querySelector('.canvas-end-time__camera-surface')) return true
+      if (document.querySelector('[data-screenshot-crop]') || stageRef.current?.querySelector('.canvas-end-time__camera-surface')) return true
       if (useCanvasOpeningStore.getState().reading || stageRef.current?.closest('[inert]')) return true
       // Derived canvases own their selection and viewport; never edit hidden main-canvas selections.
       if (stageRef.current?.closest('.generation-canvas-v2__main')?.querySelector('[data-canvas-orb-board]')) return true
       if (document.querySelector('[data-oxlyc-whiteboard-modal="true"]')) return true
       const editing = (element: EventTarget | null) => element instanceof Element &&
-        (element.closest('input, textarea, select, [role="textbox"], [contenteditable]:not([contenteditable="false"])') ||
+        (element.closest('input, textarea, select, [data-canvas-keyboard-lock], [role="textbox"], [contenteditable]:not([contenteditable="false"])') ||
           (element instanceof HTMLElement && element.isContentEditable))
       if (editing(target) || editing(document.activeElement)) return true
       if (!stageRef.current || stageRef.current.offsetParent === null) return true
@@ -209,7 +209,7 @@ export function useCanvasShortcuts(opts: {
       })
     }
     const offDesktopZoom = window.oxlycDesktop?.window?.onCanvasZoomShortcut?.((direction) => {
-      if (!stageRef.current || stageRef.current.offsetParent === null) return
+      if (!stageRef.current || stageRef.current.offsetParent === null || stageRef.current.closest('[inert]')) return
       if (stageRef.current.querySelector('.canvas-end-time__camera-surface')) return
       zoomByStep(direction)
     })

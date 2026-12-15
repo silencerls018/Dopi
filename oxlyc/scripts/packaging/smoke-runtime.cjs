@@ -87,7 +87,13 @@ app.whenReady().then(() => {
   }
   assert.ok(require(path.join(depthRoot, 'node_modules/onnxruntime-node')).InferenceSession);
   verifyHtml(path.join(archive, 'dist'));
-  verifyHtml(path.join(resources, 'hermes-desktop'));
+  const desktop = path.join(resources, 'hermes-desktop');
+  verifyHtml(desktop);
+  const hermesBuild = JSON.parse(fs.readFileSync(path.join(desktop, 'oxlyc-build.json'), 'utf8'));
+  if (Number(hermesBuild.version.split('.')[0]) >= 1) {
+    assert.ok(requireApp('./dist-electron/ai/hermes/webappAssets.js').hasOfficialWebapp(desktop), 'Missing official Hermes Webapp');
+    verifyHtml(path.join(desktop, 'webapp'));
+  }
   for (const resource of ['drama-bot', 'visual-director-bot']) verifyBot(resource);
   const outputFiles = files(path.join(archive, 'dist-electron')).map(file => path.relative(archive, file).replaceAll('\\', '/'));
   assert.ok(!outputFiles.some(file => /(?:\.map$|Fixtures\.js$|\/(?:testSupport|fixtures)\/|\.(?:test|spec)\.js$)/.test(file)));

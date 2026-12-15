@@ -4,6 +4,7 @@ import { getSchema } from '@tiptap/core'
 import { EditorState, TextSelection } from '@tiptap/pm/state'
 import StarterKit from '@tiptap/starter-kit'
 import { videoTemplateV2Prompt } from '../../../electron/kanban/videoPromptTemplateV2Fixtures'
+import { parseSwsPromptLayout } from '../../../electron/kanban/swsPromptLayout'
 import { archivedPromptTextToContent, archivedPromptContentToText } from '../creation/archivedPromptEditorContent'
 import { createVideoPromptHeadingHighlightPlugin, getVideoPromptHeadingTone, videoPromptHeadingHighlightPluginKey as key } from './videoPromptHeadingHighlight'
 import { collectVideoPromptSections, readVideoPromptHeading } from './videoPromptSections'
@@ -19,21 +20,57 @@ const makeState = (text = videoTemplateV2Prompt()) => EditorState.create({
 const fold = (state: EditorState, from: number) => state.apply(state.tr.setMeta(key, { toggle: from }))
 
 describe('video prompt heading highlighting', () => {
-  it('matches the managed template heading order and hierarchy, including every nested field', () => {
+  it('folds the managed BOT template into four roots and three distinct shot fields', () => {
     const template = readFileSync('resources/film-crew-profiles-v2/profiles/cinematographer/skills/cinematography/references/prompt-template-body.md', 'utf8')
-      .split('\n镜头02 / Shot 02')[0]
+    const example = template.slice(template.indexOf('\n开场接戏\n') + 1).trim()
+    expect(parseSwsPromptLayout(example)?.layoutVersion).toBe(5)
     const state = makeState(template), original = state.doc.toJSON()
     const sections = key.getState(state)!.sections
-    const entries = videoPromptSectionEntries(defaultVideoPromptSectionRules()).filter(entry => entry.rule.id !== 'prompt-section-first-frame')
+    const entries = videoPromptSectionEntries(defaultVideoPromptSectionRules('compact'))
+      .filter(({ rule }) => !['prompt-section-scene-cut', 'prompt-section-source-frame'].includes(rule.id))
     expect(sections.map(section => [section.ruleId, section.level])).toEqual(entries.map(entry => [entry.rule.id, entry.level]))
-    const layers = sections.find(section => section.ruleId === 'prompt-section-spatial-layers')!
-    const openingState = sections.find(section => section.ruleId === 'prompt-section-opening-state')!
-    expect(layers.end).toBe(openingState.from)
-    const folded = fold(state, layers.from)
-    expect(key.getState(folded)!.collapsed.has(layers.from)).toBe(true)
-    expect(folded.doc.toJSON()).toEqual(original)
+    expect(sections.filter(section => section.level === 0).map(section => section.label)).toEqual(['开场接戏', '素材与声音规则', '逐镜拍摄', '收尾接戏'])
+    const action = sections.find(section => section.label === '表演')!
+    const camera = sections.find(section => section.label === '画面')!
+    expect(action.end).toBe(camera.from)
+    expect(key.getState(state)!.collapsed.has(camera.from)).toBe(true)
+    expect(key.getState(state)!.collapsed.has(action.from)).toBe(false)
+    expect(key.getState(fold(state, camera.from))!.collapsed.has(camera.from)).toBe(false)
+    expect(state.doc.toJSON()).toEqual(original)
     expect(readVideoPromptHeading('- 首帧素材：已绑定')?.level).toBe(3)
     expect(readVideoPromptHeading('- 轴线基准 / 180-Degree Rule：沿街道')?.englishFrom).not.toBeNull()
+  })
+
+  it.each(['- 本段变化：无', '- 本段变化：\n林夏（实际位置：门内）\n  现场声：木门响。'])(
+    'keeps the closing changes under a single fold in the canvas', changes => {
+      const text = '开场接戏\n- 场景：门边。\n逐镜拍摄\n镜头01｜0–2秒\n- 表演：\n林夏收手。\n收尾接戏\n' + changes
+      const state = makeState(text)
+      const sections = key.getState(state)!.sections
+      const close = sections.at(-1)!
+      expect(close.label).toBe('收尾接戏')
+      expect(close.end).toBe(state.doc.content.size)
+      expect(sections.some(section => section.label === '本段变化')).toBe(false)
+      expect(key.getState(state)!.collapsed.has(close.from)).toBe(true)
+      const expanded = fold(state, close.from)
+      expect(key.getState(expanded)!.collapsed.has(close.from)).toBe(false)
+      expect(archivedPromptContentToText(expanded.doc.toJSON())).toBe(text)
+    },
+  )
+
+  it('recognizes an archived space check without offering it in the current settings tree', () => {
+    const archived = '- 空间衔接对照：'
+    const defaults = defaultVideoPromptSectionRules()
+    expect(defaults.some(rule => rule.title === '空间衔接对照')).toBe(false)
+    expect(readVideoPromptHeading(archived, defaults)).toMatchObject({ruleId: 'prompt-section-spatial-continuity', level:3})
+    const custom = createVideoPromptSectionRule('空间衔接对照', 'prompt-section-10')
+    expect(readVideoPromptHeading(archived, [...defaults, custom])?.ruleId).toBe(custom.id)
+  })
+
+  it('matches the new setup title and both saved headings to the same folding rule', () => {
+    for (const title of ['第一部分：本段设定', '第一部分：基础设定与本段起始状态', '第一部分：全场全局设定']) {
+      expect(readVideoPromptHeading(title)).toMatchObject({ ruleId:'prompt-section-0', level:0, label:title })
+    }
+    expect(readVideoPromptHeading('3. 本段起始状态 / Initial World State')).toMatchObject({ ruleId:'prompt-section-6', level:1 })
   })
 
   it('folds the reorganized opening as one frame without consuming action or rewriting text', () => {

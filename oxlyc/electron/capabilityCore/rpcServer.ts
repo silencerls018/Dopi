@@ -65,7 +65,7 @@ export function startRpcServer(options: RpcServerOptions): Promise<RpcServerHand
   // Phase 4 工具桥：Hermes 请求带 X-Hermes-oxlyc-Tools: 1 → 用 Hermes 专用网关
   // （免费画布操作 confirmPlan 直放行、付费生成走渲染层确认卡）。其它客户端照旧。
   const makeGateway = (projectId: string, oxlycTools: boolean): ProjectGateway => {
-    if (oxlycTools) return createHermesGateway(projectId, isProjectOpen(projectId))
+    if (oxlycTools) return createHermesGateway(projectId, () => isProjectOpen(projectId))
     if (!projectId || !isRendererAvailable()) return createDiskGateway(projectId)
     return isProjectOpen(projectId) ? createRendererGateway(projectId) : createHybridGateway(projectId)
   }
@@ -92,6 +92,7 @@ export function startRpcServer(options: RpcServerOptions): Promise<RpcServerHand
         // Hermes 工具桥调用：rpcServer 侧识别头，dispatch 用 Hermes 网关。
         const oxlycTools = req.headers['x-hermes-oxlyc-tools'] === '1'
         const result = await dispatch(method, params, {
+          isProjectOpen,
           runTask: options.runTask,
           fetchTaskResult: options.fetchTaskResult,
           makeGateway: (projectId: string) => makeGateway(projectId, oxlycTools),

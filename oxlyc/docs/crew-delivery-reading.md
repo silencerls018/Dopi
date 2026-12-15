@@ -1,6 +1,6 @@
-# Crew delivery reading
+# Historical crew delivery reading
 
-`oxlyc-project-board` provides `kanban_read_result` in the existing `kanban` toolset. It does not override `kanban_show`, modify Hermes source, change workflow dependencies, or write task results while reading.
+This page describes the retired `oxlyc-project-board` reader and its stored results. Current BOT crews read fixed work references through `oxlyc_crew_work`; the `oxlyc-project-scope` plugin carries those references between native Hermes turns. To check the installed Hermes runtime in temporary profiles, run `node scripts/check-crew-integration.mjs <managed-python> <managed-hermes-source>`.
 
 ## Protocol
 
@@ -18,11 +18,8 @@ The `file` toolset remains available to director workers as a fallback; `termina
 
 ## Verification
 
-- `python -m unittest discover -s resources/hermes-plugins/oxlyc-project-board -p test_binding.py`
-- `python resources/hermes-plugins/oxlyc-project-board/check_hermes_compat.py <managed-Hermes-source-directory>`
-- Role provisioning, role profile synchronization, crew rules, and crew contract Vitest suites.
-
-Tests cover Unicode, embedded quotes/newlines, multi-page reconstruction, catalog pagination, whole-result reads, version changes, cross-project rejection, safe legacy parsing, unchanged original database bytes, structured-submit normalization, and actual Hermes plugin registry dispatch. These checks make no model requests.
+- The project-scope check above exercises native Hermes dispatch, compression and project isolation in temporary profiles. The historical installed-runtime command forwards to this check.
+- `electron/kanban/finalStorageCompatibility.test.ts` checks saved project and desktop exports. The historical reader's own tests under `resources/hermes-plugins/oxlyc-project-board` describe its former protocol.
 
 ## Real-project regression
 

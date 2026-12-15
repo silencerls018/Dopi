@@ -1,6 +1,7 @@
 // 画布纯几何 / 视口辅助函数——从 GenerationCanvas.tsx 抽出（规则 9/12：给巨壳减重）。
 // 几何计算无副作用；节点占位经统一尺寸函数读取全局参数框常驻偏好，不访问 DOM。
 
+import { COLLAPSED_GROUP_HEIGHT, COLLAPSED_GROUP_WIDTH, GROUP_BOX_LABEL_HEIGHT, GROUP_BOX_PADDING } from '../../../../electron/shared/canvasWorkflowLayout'
 import type { GenerationCanvasNode, NodeGroup } from '../model/generationCanvasTypes'
 import { getNodeSize as getNominalNodeSize } from '../model/generationNodeKinds'
 import { resolveNodeFootprintSize } from '../nodes/nodeSizing'
@@ -18,10 +19,6 @@ const WHEEL_ZOOM_FACTOR = 1.24
 const WHEEL_ZOOM_DELTA = 120
 const WHEEL_LINE_HEIGHT = 16
 const WHEEL_PAGE_HEIGHT = 800
-const GROUP_BOX_PADDING = 24
-const GROUP_BOX_LABEL_HEIGHT = 40
-const COLLAPSED_GROUP_WIDTH = 220
-const COLLAPSED_GROUP_HEIGHT = 48
 
 export type WheelZoomEvent = Pick<WheelEvent, 'deltaMode' | 'deltaY'>
 

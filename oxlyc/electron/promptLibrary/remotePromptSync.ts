@@ -1,9 +1,7 @@
-import { execFile } from 'node:child_process'
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { promisify } from 'node:util'
 import { getSettingsRoot } from '../runtimePaths'
 import type { LibraryPrompt } from './promptLibraryTypes'
 import { readSharedPromptBundle, type SharedPromptBundle } from './sharedPromptBundle'
@@ -11,40 +9,16 @@ import { publishPromptEdit, type PublishedMediaCache } from './promptPublishMedi
 import { planPromptSync } from './promptSyncPlan'
 import { currentPromptSyncTarget, PROMPT_SYNC_BRANCH, type PromptSyncTarget } from './promptSyncTarget'
 import { syncSharedPrompts } from './userPromptStore'
-import { promptSyncGitEnv } from './promptSyncNetwork'
 import { inheritPromptSyncCredentials } from './promptSyncCredentials'
-import { formatPromptSyncGitError } from './promptSyncGitError'
-import { promptGitExecutable } from './promptSyncGitSetup'
-import { promptSyncAccountStatus, promptTransferConfig } from './promptSyncAccount'
+import { promptSyncAccountStatus } from './promptSyncAccount'
 import type { ReportPromptSyncProgress } from '../shared/promptSyncProgress'
+import { runSyncGit, safeRemoveCheckout, promptSyncCachePath } from './promptSyncGit'
 
-const execFileAsync = promisify(execFile)
 const bundleRelative = 'oxlyc/resources/prompt-library/prompts.json'
 const mediaRelative = 'oxlyc/resources/prompt-library/media'
 let pending: Promise<unknown> | null = null
 
 type RunGit = (root: string, ...args: string[]) => Promise<string>
-
-async function git(remote: string, root: string, ...args: string[]): Promise<string> {
-  const transfer = args[0] === 'fetch' || args[0] === 'push'
-  const timeout = transfer ? 20 * 60_000 : 300_000
-  const auth = transfer ? promptTransferConfig(remote) : { args: [], env: {} }
-  try {
-    const result = await execFileAsync(promptGitExecutable(), [...auth.args, '-C', root, ...args], {
-      encoding: 'utf8', windowsHide: true, timeout, maxBuffer: 4 * 1024 * 1024,
-      env: { ...promptSyncGitEnv(remote), ...auth.env },
-    })
-    return result.stdout.trim()
-  } catch (error) {
-    const problem = error as NodeJS.ErrnoException & { stderr?: string; killed?: boolean; signal?: string }
-    if (problem.code === 'ENOENT') throw new Error('未找到 Git，请点击「安装 Git」。', { cause: error })
-    if (problem.killed && problem.signal === 'SIGTERM') {
-      throw new Error(`Git ${args[0]} 超过 ${timeout / 60_000} 分钟，连接过慢或已中断；请稍后重试。`, { cause: error })
-    }
-    // eslint-disable-next-line preserve-caught-error -- Raw Git errors can contain credentials; keep only diagnostic metadata.
-    throw new Error(formatPromptSyncGitError(args[0], String(problem.stderr || problem.code || '')), { cause: { code: problem.code, signal: problem.signal } })
-  }
-}
 
 function readLocalLibrary(): { rows: LibraryPrompt[]; signature: string } {
   const file = path.join(getSettingsRoot(), 'prompt-library-user.json')
@@ -56,9 +30,8 @@ function readLocalLibrary(): { rows: LibraryPrompt[]; signature: string } {
 }
 
 async function checkoutBranch(target: PromptSyncTarget, runGit: RunGit): Promise<string> {
-  const cacheRoot = path.join(getSettingsRoot(), 'prompt-library-git-cache')
-  const key = crypto.createHash('sha256').update(target.remote).digest('hex').slice(0, 24)
-  const cache = path.join(cacheRoot, key)
+  const cache = promptSyncCachePath(target.remote)
+  const cacheRoot = path.dirname(cache)
   fs.mkdirSync(cacheRoot, { recursive: true })
   if (!fs.existsSync(cache)) await runGit(cacheRoot, 'init', '--bare', '-q', cache)
   const remotes = (await runGit(cache, 'remote')).split(/\r?\n/)
@@ -92,24 +65,8 @@ function readRemoteBundle(file: string): SharedPromptBundle {
     : bundle
 }
 
-async function safeRemoveCheckout(root: string): Promise<void> {
-  const parent = path.resolve(os.tmpdir())
-  if (path.dirname(path.resolve(root)) !== parent || !path.basename(root).startsWith('oxlyc-prompt-sync-')) return
-  const remove = () => fs.promises.rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
-  try { await remove() }
-  catch (error) {
-    // Windows can keep a recently used Git checkout locked after Git exits.
-    // Cleanup must never turn an already committed/pushed sync into a failure.
-    console.warn('[prompt-sync] 临时目录清理延后重试：', (error as NodeJS.ErrnoException).code ?? 'unknown')
-    const retry = setTimeout(() => {
-      void remove().catch(later => console.warn('[prompt-sync] 临时目录清理仍未完成：', (later as NodeJS.ErrnoException).code ?? 'unknown'))
-    }, 10_000)
-    retry.unref?.()
-  }
-}
-
 export async function syncOnce(target: PromptSyncTarget,
-  runGit: RunGit = (root, ...args) => git(target.remote, root, ...args), onProgress?: ReportPromptSyncProgress, readOnly = false) {
+  runGit: RunGit = (root, ...args) => runSyncGit(target.remote, root, ...args), onProgress?: ReportPromptSyncProgress, readOnly = false) {
   const report: ReportPromptSyncProgress = progress => { try { onProgress?.(progress) } catch { /* A closed view must not abort a sync. */ } }
   if (target.branch !== PROMPT_SYNC_BRANCH) throw new Error(`提示词只能同步到独立的 ${PROMPT_SYNC_BRANCH} 分支。`)
   report({ phase: 'fetching' })
@@ -165,10 +122,11 @@ export async function syncOnce(target: PromptSyncTarget,
 }
 
 /** A button click is the only entry point. No startup/background publishing. */
-export function syncRemotePrompts(onProgress?: ReportPromptSyncProgress): Promise<Awaited<ReturnType<typeof syncOnce>>> {
+export function syncRemotePrompts(onProgress?: ReportPromptSyncProgress, expectedRemote?: string): Promise<Awaited<ReturnType<typeof syncOnce>>> {
   if (pending) return Promise.reject(new Error('提示词同步正在进行，请稍候。'))
   const job = (async () => {
     const target = currentPromptSyncTarget()
+    if (expectedRemote !== undefined && expectedRemote !== target.remote) throw new Error('同步仓库已更改，请核对地址后重试。')
     const { readOnly } = promptSyncAccountStatus(target.remote)
     for (let attempt = 0; attempt < 3; attempt++) {
       try { return await syncOnce(target, undefined, onProgress, readOnly) }
@@ -183,5 +141,3 @@ export function syncRemotePrompts(onProgress?: ReportPromptSyncProgress): Promis
   void job.finally(() => { if (pending === job) pending = null }).catch(() => {})
   return job
 }
-
-export function promptSyncTargetForUi(): PromptSyncTarget { return currentPromptSyncTarget() }

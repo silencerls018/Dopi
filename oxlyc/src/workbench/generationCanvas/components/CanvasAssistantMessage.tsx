@@ -2,17 +2,32 @@ import React from 'react'
 import type { Components } from 'react-markdown'
 import { IconArrowUpRight, IconCheck, IconChevronRight, IconFileText, IconFolder, IconLoader2,
   IconMovie, IconMusic, IconPhoto, IconPlayerStopFilled, IconAlertCircle } from '@tabler/icons-react'
-import type { CanvasChatActivity, CanvasChatReference } from '../../../../electron/shared/canvasChat'
-import { DRAMA_ANALYSIS_TOOL, DRAMA_OPEN_EVENT, dramaLibraryLink, readDramaLibraryLink } from '../../../../electron/shared/dramaAnalysisTool'
-import { OxlycLoadingMark } from '../../../design'
+import type { CanvasChatActivity } from '../../../../electron/shared/canvasChat'
+import { CANVAS_CHAT_ATTACHMENT_TOOL } from '../../../../electron/shared/canvasAttachments'
+import { CANVAS_CREATIVE_SKILL_TOOL } from '../../../../electron/shared/canvasCreativeSkills'
+import { DRAMA_ANALYSIS_TOOL, DRAMA_OPEN_EVENT, dramaLibraryLink, dramaPromptPreviewLink, readDramaLibraryLink } from '../../../../electron/shared/dramaAnalysisTool'
+import { getDesktopActiveProjectId } from '../../../desktop/activeProject'
 import { AssetThumbnail } from '../../../media/AssetThumbnail'
+import { WorkActivityMark } from '../../../ui/animation/WorkActivityMark'
 import { AiReplyActionButton } from '../../ai/AiReplyActionButton'
 import { OxlycIdentityRow } from '../../ai/AssistantMessageView'
 import { AttachmentRail } from '../../ai/composer/AttachmentRail'
 import type { WorkbenchAiMessage } from '../../ai/workbenchAiTypes'
 import { OxlycMarkdown } from '../../common/OxlycMarkdown'
+import { MarkdownCodeBlock } from '../../common/MarkdownCodeBlock'
+import { assistantFileRemarkPlugin } from '../../common/assistantFilePaths'
+import { CanvasAssistantFile } from './CanvasAssistantFile'
+import { CanvasAssistantImage } from './CanvasAssistantImage'
+import { ShotBlockingPlanNotice } from './ShotBlockingPlanNotice'
+import { DramaAnalysisDelivery } from './DramaAnalysisDelivery'
+import { shotQuestionSpec } from '../agent/pendingShotModelQuestion'
+import { requestCanvasChatFocusAfterSwitch } from './useCanvasChatFocus'
+import { switchProjectCanvas, useProjectCanvasStore } from '../../project/projectCanvasStore'
 import { useGenerationCanvasStore } from '../store/generationCanvasStore'
-import { canvasReferenceAliases, canvasReferenceHref, canvasReferenceKey, canvasReferenceRemarkPlugin,
+import { canvasToolReply, incompleteCanvasReply } from '../agent/canvasToolReply'
+import { canvasPromptRemarkPlugin } from '../agent/canvasPromptBlocks'
+import { canvasWriterConflictMessage } from '../agent/canvasWriterConflictMessage'
+import { activateCanvasChatReference, canvasReferenceAliases, canvasReferenceHref, canvasReferenceKey, canvasReferenceRemarkPlugin,
   FOCUS_CANVAS_CHAT_REFERENCE_EVENT, createCanvasChatReferenceSelector, uniqueCanvasReferences,
   type ResolvedCanvasChatReference } from '../agent/canvasChatReferences'
 import '../styles/canvasAssistantMessage.css'
@@ -26,17 +41,40 @@ function referenceIcon(target: ResolvedCanvasChatReference, size = 15) {
   return <IconFileText size={size} />
 }
 
-function locate(reference: CanvasChatReference) {
-  window.dispatchEvent(new CustomEvent(FOCUS_CANVAS_CHAT_REFERENCE_EVENT, { detail: reference }))
+function locate(target: ResolvedCanvasChatReference) {
+  const project = useProjectCanvasStore.getState()
+  const activeProjectId = getDesktopActiveProjectId() || project.projectId
+  if (activeProjectId !== project.projectId) return
+  activateCanvasChatReference(target, project, switchProjectCanvas, (reference, switched) => {
+    if (switched) requestCanvasChatFocusAfterSwitch(reference)
+    else window.dispatchEvent(new CustomEvent(FOCUS_CANVAS_CHAT_REFERENCE_EVENT, { detail: reference }))
+  })
 }
 
 function ReferenceChip({ target, children }: { target: ResolvedCanvasChatReference; children?: React.ReactNode }): JSX.Element {
   return <button type="button" className="canvas-chat__reference" disabled={!!target.unavailable}
-    title={target.unavailable ? `${target.label} · ${target.unavailable}` : `在画布上定位：${target.label}`}
-    aria-label={target.unavailable ? `${target.label}，${target.unavailable}` : `定位 ${target.label}`}
-    data-reference-id={target.reference.id} data-reference-kind={target.reference.kind} onClick={() => locate(target.reference)}>
+    title={target.unavailable ? `${target.label} · ${target.unavailable}` : `在${target.destinationCanvasName || '当前画布'}定位：${target.label}`}
+    aria-label={target.unavailable ? `${target.label}，${target.unavailable}` : `定位 ${target.label}${target.destinationCanvasName ? `，${target.destinationCanvasName}` : ''}`}
+    data-reference-id={target.reference.id} data-reference-kind={target.reference.kind} onClick={() => locate(target)}>
     {referenceIcon(target)}<span>{children || target.label}</span>
   </button>
+}
+
+const resourceRead = (activity: CanvasChatActivity) =>
+  activity.toolName === CANVAS_CHAT_ATTACHMENT_TOOL || activity.toolName === CANVAS_CREATIVE_SKILL_TOOL
+
+// Group identical adjacent read failures for display only. Keep the full audit and counts.
+function activityRows(activities: CanvasChatActivity[]) {
+  const rows: { activity: CanvasChatActivity; count: number }[] = []
+  for (const activity of activities) {
+    const last = rows.at(-1)
+    if (last && resourceRead(activity) && activity.status === 'error' && last.activity.status === 'error'
+      && activity.message && activity.message === last.activity.message && activity.toolName === last.activity.toolName
+      && activity.label === last.activity.label && !activity.references?.length && !last.activity.references?.length) {
+      last.count++
+    } else rows.push({ activity, count: 1 })
+  }
+  return rows
 }
 
 function activityState(activity: CanvasChatActivity, pending: boolean) {
@@ -56,14 +94,14 @@ function ReferenceCard({ target }: { target: ResolvedCanvasChatReference }): JSX
   const mediaUrl = media?.url || media?.thumbnailUrl
   const liveStatus = target.node?.status === 'running' || target.node?.status === 'queued' ? '生成中 · 定位画布'
     : target.node?.status === 'error' ? '生成未完成 · 查看节点' : target.node?.status === 'recoverable' ? '待恢复 · 查看节点' : ''
-  const label = target.unavailable || liveStatus || (target.group ? `${target.nodeIds.length} 个节点 · 定位整组`
+  const label = target.unavailable || (target.destinationCanvasName && `前往 ${target.destinationCanvasName} · ${target.group ? '定位整组' : '定位节点'}`) || liveStatus || (target.group ? `${target.nodeIds.length} 个节点 · 定位整组`
     : result?.type === 'image' ? '图片 · 定位画布' : result?.type === 'video' ? '视频 · 定位画布'
       : result?.type === 'audio' ? '音频 · 定位画布' : '文件 · 定位画布')
   const previewText = target.node?.result?.text || (target.node?.kind === 'text' ? target.node.prompt : '')
   return <button type="button" className="canvas-chat__result" disabled={!!target.unavailable}
-    title={target.unavailable ? `${target.label} · ${target.unavailable}` : `定位当前${target.group ? '分组' : '节点'}：${target.label}`}
-    aria-label={`${target.unavailable ? '' : '定位 '}${target.label}${target.unavailable ? `，${target.unavailable}` : ''}`}
-    data-reference-id={target.reference.id} data-reference-kind={target.reference.kind} onClick={() => locate(target.reference)}>
+    title={target.unavailable ? `${target.label} · ${target.unavailable}` : `定位${target.destinationCanvasName || '当前画布'}的${target.group ? '分组' : '节点'}：${target.label}`}
+    aria-label={`${target.unavailable ? '' : '定位 '}${target.label}${target.unavailable || target.destinationCanvasName ? `，${target.unavailable || target.destinationCanvasName}` : ''}`}
+    data-reference-id={target.reference.id} data-reference-kind={target.reference.kind} onClick={() => locate(target)}>
     <span className="canvas-chat__result-preview" aria-hidden="true">
       {media && mediaUrl ? <AssetThumbnail url={mediaUrl} kind={media.url ? media.type as 'image' | 'video' : 'image'}
         fallbackUrl={media.thumbnailUrl} className="canvas-chat__thumbnail" failureLabel="预览不可用" pendingLabel="加载预览…" />
@@ -76,92 +114,167 @@ function ReferenceCard({ target }: { target: ResolvedCanvasChatReference }): JSX
   </button>
 }
 
-export const CanvasAssistantMessage = React.memo(function CanvasAssistantMessage({ message, projectId, canvasId, pendingLabel, onQuestionReply, onQuestionFreeText }: {
+const MemoizedReferenceCard = React.memo(ReferenceCard)
+
+const ActivitySteps = React.memo(function ActivitySteps({ activities, pending, byHref }: {
+  activities: CanvasChatActivity[]; pending: boolean; byHref: ReadonlyMap<string, ResolvedCanvasChatReference>
+}) {
+  return <ol>{activityRows(activities).map(({ activity, count }) => {
+    const state = activityState(activity, pending)
+    return <li key={activity.id} data-state={state.state}>
+      <state.Icon className={state.state === 'running' ? 'canvas-chat__spin' : undefined} size={14} aria-hidden="true" />
+      <div><div className="canvas-chat__activity-heading"><span>{activity.label}{count > 1 && ` × ${count}`}</span><small>{state.label}</small></div>
+        {activity.message ? <p>{activity.message}</p> : null}
+        {activity.references?.length ? <div className="canvas-chat__step-references">{activity.references.map(reference => {
+          const target = byHref.get(canvasReferenceHref(reference))
+          return target ? <ReferenceChip key={canvasReferenceKey(reference)} target={target} /> : null
+        })}</div> : null}
+      </div>
+    </li>
+  })}</ol>
+})
+
+function completedDramaReceipt(message?: string) {
+  const progress = /^已交稿 (\d+) \/ (\d+) 段(?:$| · )/u.exec(message ?? '')
+  return !!progress && Number(progress[2]) > 0 && progress[1] === progress[2]
+}
+
+export const CanvasAssistantMessage = React.memo(function CanvasAssistantMessage({ message, projectId, canvasId, pendingLabel, onQuestionReply, onQuestionFreeText, activeShotQuestionId, onRetry, attachmentReply, compact, questionLast }: {
   message: WorkbenchAiMessage; projectId: string; canvasId: string; pendingLabel?: string
-  onQuestionReply?: (questionId: string, optionId: string) => void
+  onQuestionReply?: (messageId: string, questionId: string, optionId: string) => void
   onQuestionFreeText?: () => void
+  activeShotQuestionId?: string
+  onRetry?: (messageId: string) => void
+  attachmentReply?: boolean
+  compact?: boolean
+  questionLast?: boolean
 }): JSX.Element {
   const pending = message.status === 'pending' || message.status === 'streaming'
+  const readAttachmentOnly = attachmentReply && !pending &&
+    (message.canvasActivity ?? []).every(resourceRead)
   const [allResults, setAllResults] = React.useState(false)
-  const activities = (message.canvasActivity || []).filter(activity => !activity.kind)
-  const taskId = activities.filter(activity => activity.toolName === DRAMA_ANALYSIS_TOOL && activity.status === 'done' && activity.dramaTaskId).at(-1)?.dramaTaskId
+  const activities = React.useMemo(() => (message.canvasActivity || []).filter(activity => !activity.kind), [message.canvasActivity])
+  const dramaReceipts = activities.filter(activity => activity.toolName === DRAMA_ANALYSIS_TOOL && activity.status === 'done' && activity.dramaTaskId)
+  const taskId = dramaReceipts.at(-1)?.dramaTaskId
+  const deliveries = new Map(dramaReceipts.filter(activity => completedDramaReceipt(activity.message))
+    .map(activity => [activity.dramaTaskId!, activity.message!]))
   const notices = (message.canvasActivity || []).filter(activity => activity.kind === 'notice')
   const questions = (message.canvasActivity || []).filter(activity => activity.kind === 'question' && activity.question)
   const references = React.useMemo(() => uniqueCanvasReferences([
-    ...(message.canvasReferences || []), ...(message.canvasActivity || []).flatMap(activity => activity.status === 'done' && activity.kind !== 'notice' ? activity.references || [] : []),
+    ...(message.canvasReferences || []), ...(message.canvasActivity || []).flatMap(activity => activity.status === 'done' && !activity.kind ? activity.references || [] : []),
   ]), [message.canvasReferences, message.canvasActivity])
-  const selectReferences = React.useMemo(() => createCanvasChatReferenceSelector(references, { projectId, canvasId }), [references, projectId, canvasId])
-  const resolved = useGenerationCanvasStore(selectReferences)
-  const byHref = React.useMemo(() => new Map(resolved.map(target => [canvasReferenceHref(target.reference), target])), [resolved])
-  const remarkPlugins = React.useMemo(() => resolved.length ? [canvasReferenceRemarkPlugin(canvasReferenceAliases(resolved))] : [], [resolved])
-  const components = React.useMemo<Components>(() => ({ a: ({ node: _node, children, href, ...props }) => {
-    const target = href ? byHref.get(href) : undefined
-    const drama = readDramaLibraryLink(href, projectId)
-    if (drama) return <button type="button" className="text-oxlyc-accent underline" onClick={() => window.dispatchEvent(new CustomEvent(DRAMA_OPEN_EVENT, { detail: drama }))}>{children}</button>
-    return target ? <ReferenceChip target={target}>{children}</ReferenceChip>
-      : <a {...props} href={href} className="text-oxlyc-accent underline underline-offset-2 [overflow-wrap:anywhere]" target="_blank" rel="noreferrer">{children}</a>
-  } }), [byHref, projectId])
-  const running = pending && activities.some(activity => activity.status === 'running')
+  const stepReferences = React.useMemo(() => uniqueCanvasReferences([
+    ...references, ...(message.canvasActivity || []).flatMap(activity => activity.status === 'error' ? activity.references || [] : []),
+  ]), [references, message.canvasActivity])
+  const hasOtherCanvas = stepReferences.some(ref => ref.projectId === projectId && ref.canvasId !== canvasId)
+  const canvases = useProjectCanvasStore(state => hasOtherCanvas && state.projectId === projectId ? state.canvases : undefined)
+  const selectReferences = React.useMemo(() => createCanvasChatReferenceSelector(stepReferences, { projectId, canvasId }, canvases),
+    [stepReferences, projectId, canvasId, canvases])
+  const steps = useGenerationCanvasStore(selectReferences)
+  const byHref = React.useMemo(() => new Map(steps.map(target => [canvasReferenceHref(target.reference), target])), [steps])
+  const resolved = React.useMemo(() => references.flatMap(reference => byHref.get(canvasReferenceHref(reference)) ?? []), [references, byHref])
+  const remarkPlugins = React.useMemo(() => resolved.length
+    ? [canvasPromptRemarkPlugin, assistantFileRemarkPlugin, canvasReferenceRemarkPlugin(canvasReferenceAliases(resolved))]
+    : [canvasPromptRemarkPlugin, assistantFileRemarkPlugin], [resolved])
+  const components = React.useMemo<Components>(() => ({
+    pre: ({ node, ...props }) => {
+      const code = node?.children[0]
+      const classes = code?.type === 'element' ? code.properties.className : undefined
+      return <MarkdownCodeBlock {...props} className="my-1" prompt={Array.isArray(classes) && classes.includes('language-prompt')} />
+    },
+    img: ({ node, src, alt, title }) => {
+      const path = node?.properties['data-assistant-image']
+      if (typeof path === 'string') return <CanvasAssistantImage key={JSON.stringify([projectId, path])}
+        projectId={projectId} path={path} alt={alt || ''} linked={node?.properties['data-assistant-linked'] === 'true'} />
+      if (typeof src === 'string' && /^https?:\/\//i.test(src)) return <img className="canvas-chat__inline-image"
+        src={src} alt={alt || '图片'} title={title} loading="lazy" decoding="async" />
+      return <span className="canvas-chat__image-fallback">{alt || '图片'} · 图片预览不可用</span>
+    },
+    a: ({ node, children, href, ...props }) => {
+      const filePath = node?.properties['data-assistant-path']
+      if (typeof filePath === 'string') return <CanvasAssistantFile projectId={projectId} path={filePath} />
+      const target = href ? byHref.get(href) : undefined
+      const drama = readDramaLibraryLink(href, projectId)
+      if (drama) return <button type="button" className="text-oxlyc-accent underline" onClick={() => window.dispatchEvent(new CustomEvent(DRAMA_OPEN_EVENT, { detail: drama }))}>{children}</button>
+      return target ? <ReferenceChip target={target}>{children}</ReferenceChip>
+        : <a {...props} href={href} className="text-oxlyc-accent underline underline-offset-2 [overflow-wrap:anywhere]" target="_blank" rel="noreferrer">{children}</a>
+    },
+  }), [byHref, projectId])
   const activeActivity = pending ? [...activities].reverse().find(activity => activity.status === 'running') : undefined
   const errors = activities.filter(activity => activity.status === 'error').length
   const shown = allResults ? resolved : resolved.slice(0, 6)
-  const hasContent = !!message.content.trim()
+  const writerConflict = message.status === 'error' ? canvasWriterConflictMessage(message.content) : undefined
+  const reply = React.useMemo(() => canvasToolReply(writerConflict ?? message.content, pending), [message.content, pending, writerConflict])
+  const hasContent = !!reply.text.trim()
+  const waitingForReply = pending && !hasContent && !activities.length && !questions.length
+  const incomplete = reply.unfinished && !pending && message.status !== 'cancelled'
+  const foldQuestionReply = questions.length === 1 && !!questions[0].question?.answer && !resolved.length && !taskId
+    && !incomplete && !errors && !message.truncated && message.status !== 'error' && message.status !== 'cancelled'
+  const replyBody = hasContent && <div className="canvas-chat__body"><OxlycMarkdown compact components={components} remarkPlugins={remarkPlugins}>{reply.text}</OxlycMarkdown></div>
   return <article className="canvas-chat__message" data-role="assistant" data-message-id={message.id}>
-    <OxlycIdentityRow />
-    {taskId && !message.content.includes(dramaLibraryLink(projectId, taskId)) &&
+    {!compact && <OxlycIdentityRow />}
+    {Array.from(deliveries, ([id, receipt]) => <DramaAnalysisDelivery key={id} projectId={projectId} taskId={id} receipt={receipt}/>)}
+    {activities.some(activity => activity.promptPreview) && !reply.text.includes(dramaPromptPreviewLink(projectId)) &&
+      <button type="button" className="canvas-chat__question-custom" onClick={() => window.dispatchEvent(new CustomEvent(DRAMA_OPEN_EVENT, { detail: { projectId, openRewrite: true } }))}>查看候选提示词</button>}
+    {taskId && !reply.text.includes(dramaLibraryLink(projectId, taskId)) &&
       <button type="button" className="canvas-chat__question-custom" onClick={() => window.dispatchEvent(new CustomEvent(DRAMA_OPEN_EVENT, { detail: { projectId, taskId } }))}>打开全剧资产库</button>}
     {message.attachments?.length ? <AttachmentRail attachments={message.attachments} readOnly /> : null}
-    {notices.map(notice => <div key={notice.id} className="canvas-chat__notice" role="note" aria-label={notice.label}>
+    {notices.map(notice => notice.shotBlockingPlan ? <ShotBlockingPlanNotice key={notice.id} plan={notice.shotBlockingPlan}/> : <div key={notice.id} className="canvas-chat__notice" role="note" aria-label={notice.label}>
       <strong>{notice.label}</strong><p>{notice.message}</p>
     </div>)}
+    {questionLast && !foldQuestionReply && replyBody}
     {questions.map(activity => {
       const question = activity.question!
-      const canAnswer = !!onQuestionReply && (!question.directionCanvasId || question.directionCanvasId === canvasId)
+      const origin = question.originCanvasId ?? question.directionCanvasId
+      const canAnswer = !!onQuestionReply && (!origin || origin === canvasId)
+      const selected = question.options.find(option => option.id === question.answer)
+      if (selected) return <section key={question.id} className="canvas-chat__answered" aria-label={question.prompt}>
+        <details>
+          <summary><IconCheck size={15} aria-hidden="true" /><span>已选择：{selected.label}</span><IconChevronRight size={13} aria-hidden="true" /></summary>
+          <div className="canvas-chat__answer-details">
+            <p>{question.prompt}</p>
+            {selected.value !== selected.label && <p>{selected.value}</p>}
+            {foldQuestionReply && replyBody}
+          </div>
+        </details>
+      </section>
+      if (shotQuestionSpec(question)) return question.id === activeShotQuestionId ? null : <p key={question.id}>{question.prompt}</p>
       return <section key={question.id} className="canvas-chat__question" aria-label={question.prompt}>
         <p>{question.prompt}</p>
         <div className="canvas-chat__question-options">{question.options.map(option => <button key={option.id} type="button"
-          disabled={!!question.answer || !canAnswer} aria-pressed={question.answer === option.id}
-          onClick={() => onQuestionReply?.(question.id, option.id)}>{option.label}</button>)}</div>
-        <small>{question.answer ? `已选择：${question.options.find(option => option.id === question.answer)?.label}` : '也可以在输入框中补充你的想法。'}</small>
-        {!question.answer && canAnswer && onQuestionFreeText ? <button type="button" className="canvas-chat__question-custom" onClick={onQuestionFreeText}>自己补充</button> : null}
+          disabled={!canAnswer}
+          onClick={() => onQuestionReply?.(message.id, question.id, option.id)}>{option.label}</button>)}</div>
+        {!compact && <small>也可以在输入框中补充你的想法。</small>}
+        {canAnswer && onQuestionFreeText ? <button type="button" className="canvas-chat__question-custom" onClick={onQuestionFreeText}>自己补充</button> : null}
       </section>
     })}
-    {activeActivity ? <div className="canvas-chat__waiting" role="status" aria-live="polite">
-      <OxlycLoadingMark size={14} /><span>{activeActivity.toolName === 'oxlyc_generate' ? '正在生成素材，结果会自动放到画布…' : `${activeActivity.label}中…`}</span>
+    {activeActivity || waitingForReply ? <div className="canvas-chat__waiting" role="status" aria-live="polite">
+      <span className="inline-flex shrink-0" aria-hidden="true"><WorkActivityMark size={18} fallbackSize={14} /></span>
+      <span>{!activeActivity ? pendingLabel || '正在处理…'
+        : activeActivity.toolName === 'oxlyc_generate' ? '正在生成素材，结果会自动放到画布…' : `${activeActivity.label}中…`}</span>
     </div> : null}
-    {activities.length ? <details className="canvas-chat__activity">
+    {activities.length && (!compact || errors || activities.some(step => step.status !== 'done') || (!hasContent && !questions.length && !resolved.length)) ? <details className="canvas-chat__activity">
       <summary><IconChevronRight className="canvas-chat__activity-chevron" size={14} aria-hidden="true" />
-        {running ? <IconLoader2 className="canvas-chat__spin" size={13} aria-hidden="true" /> : errors ? <IconAlertCircle size={13} aria-hidden="true" /> : null}
+        {!activeActivity && errors > 0 ? <IconAlertCircle size={13} aria-hidden="true" /> : null}
         <span>执行过程 <span className="canvas-chat__step-count">· {activities.length} 步</span></span>
-        <span className="canvas-chat__process-state" data-error={errors > 0}>{running ? '进行中' : errors ? `${errors} 步未完成` : '查看详情'}</span>
+        <span className="canvas-chat__process-state" data-error={errors > 0}>{activeActivity ? '进行中' : errors ? `${errors} 次失败` : '查看详情'}</span>
       </summary>
-      <ol>{activities.map(activity => {
-        const state = activityState(activity, pending)
-        return <li key={activity.id} data-state={state.state}>
-          <state.Icon className={state.state === 'running' ? 'canvas-chat__spin' : undefined} size={14} aria-hidden="true" />
-          <div><div className="canvas-chat__activity-heading"><span>{activity.label}</span><small>{state.label}</small></div>
-            {activity.message ? <p>{activity.message}</p> : null}
-            {activity.references?.length ? <div className="canvas-chat__step-references">{activity.references.map(reference => {
-              const target = byHref.get(canvasReferenceHref(reference))
-              return target ? <ReferenceChip key={canvasReferenceKey(reference)} target={target} /> : null
-            })}</div> : null}
-          </div>
-        </li>
-      })}</ol>
+      <ActivitySteps activities={activities} pending={pending} byHref={byHref} />
     </details> : null}
-    {hasContent ? <div className="canvas-chat__body"><OxlycMarkdown compact components={components} remarkPlugins={remarkPlugins}>{message.content}</OxlycMarkdown></div>
-      : pending && !activities.length ? <div className="canvas-chat__waiting" role="status"><OxlycLoadingMark size={14} /><span>{pendingLabel || '正在处理…'}</span></div> : null}
+    {!questionLast && !foldQuestionReply && replyBody}
+    {incomplete && <p>{incompleteCanvasReply}</p>}
     {resolved.length ? <section className="canvas-chat__results" aria-label="本轮画布结果">
       <div className="canvas-chat__results-heading"><span>画布结果 <span>· {resolved.length}</span></span></div>
-      <div className="canvas-chat__result-grid">{shown.map(target => <ReferenceCard key={canvasReferenceKey(target.reference)} target={target} />)}</div>
+      <div className="canvas-chat__result-grid">{shown.map(target => <MemoizedReferenceCard key={canvasReferenceKey(target.reference)} target={target} />)}</div>
       {resolved.length > 6 ? <button className="canvas-chat__show-more" type="button" aria-expanded={allResults} onClick={() => setAllResults(value => !value)}>
         {allResults ? '收起结果' : `查看其余 ${resolved.length - 6} 项`}</button> : null}
     </section> : null}
     <div className="canvas-chat__footer">
       {pending && hasContent ? <span className="canvas-chat__live" role="status">正在回复…</span> : null}
       {message.status === 'cancelled' ? <span className="canvas-chat__stopped"><IconPlayerStopFilled size={11} />已停止</span> : null}
-      {message.status === 'error' ? <span className="canvas-chat__error"><IconAlertCircle size={12} />本轮未完成</span> : null}
-      {!pending && hasContent ? <AiReplyActionButton content={message.content} /> : null}
+      {incomplete || message.status === 'error' ? <span className="canvas-chat__error"><IconAlertCircle size={12} />本轮未完成</span> : null}
+      {onRetry && (incomplete || message.status === 'error' || !!readAttachmentOnly) && <button type="button" className="canvas-chat__question-custom" onClick={() => onRetry(message.id)}>{writerConflict ? '在当前对话重试' : '重发原消息'}</button>}
+      {!compact && !pending && hasContent && !foldQuestionReply ? <AiReplyActionButton content={reply.text} /> : null}
     </div>
   </article>
 })

@@ -4,12 +4,10 @@
 //
 // 用法：node scripts/check-audit-cadence.mjs    （或 pnpm run check:audit）
 import { execSync } from "node:child_process";
-import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const AUDIT_DIR = path.join(ROOT, "docs/archive/audit");
 const THRESHOLD = 25; // 距上次审计 ≥ 25 个 main commit 就提醒
 
 function git(args) {
@@ -29,7 +27,7 @@ if (!lastAuditCommit) {
   process.exit(0);
 }
 
-let count = 0;
+let count;
 try {
   count = Number(git(`rev-list --count ${lastAuditCommit}..HEAD`)) || 0;
 } catch {

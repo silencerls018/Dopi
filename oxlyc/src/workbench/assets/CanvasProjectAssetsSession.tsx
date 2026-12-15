@@ -18,7 +18,7 @@ export function CanvasProjectAssetsSession(): null {
       clearTimeout(timer)
       timer = setTimeout(() => {
         const project = useProjectCanvasStore.getState()
-        if (project.projectId === projectId && project.activeCanvasId === canvasId && directoryChecked)
+        if (project.projectId === projectId && project.activeCanvasId === canvasId)
           reconcileCanvasMagicReferences(linkAssets, !loading && Boolean(checkedProjectIds?.includes(projectId)), directoryChecked, sceneLooks)
       }, 250)
     }

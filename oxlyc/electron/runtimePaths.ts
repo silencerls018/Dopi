@@ -24,6 +24,9 @@ export function getProjectLocationState(): ProjectLocationState {
   const customRoot = readProjectLocationSettings().projectsRoot;
   if (customRoot) return { path: customRoot, source: "custom" };
 
+  const portableDefault = process.env.OXLYC_DEFAULT_PROJECTS_DIR?.trim();
+  if (portableDefault) return { path: portableDefault, source: "default" };
+
   return { path: path.join(app.getPath("documents"), process.env.OXLYC_CANVAS_EDITION === '1' ? "oxlyc Canvas Projects" : "oxlyc Projects"), source: "default" };
 }
 

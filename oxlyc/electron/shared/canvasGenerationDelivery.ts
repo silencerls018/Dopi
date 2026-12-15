@@ -1,5 +1,10 @@
 import type { GenerationNodeResult } from './generationResult'
 import type { CanvasSnapshot } from '../capabilityCore/canvasGraph'
+import { assertShotBlockingDraft } from './shotBlockingDraft'
+import { syncShotBlockingMentions } from './shotBlockingMentions'
+import { isBoundShotBlockingImage } from './shotBlockingLinks'
+import { materializeShotBlockingEdges } from './shotBlockingAssetEdges'
+import { shotCueWriteBlockReason } from './shotCueWriteBlockReason'
 
 /** A completed provider task, independent of the agent that requested it. */
 export type CanvasGenerationDelivery = {
@@ -7,6 +12,7 @@ export type CanvasGenerationDelivery = {
   projectId: string
   canvasId: string
   nodeId: string
+  blockingForVideoNodeId?: string
   expectedResultId: string | null
   expectedRunId: string | null
   results: GenerationNodeResult[]
@@ -24,6 +30,7 @@ export function inspectGenerationDelivery(snapshot: CanvasSnapshot, delivery: Ca
   if ((snapshot.capabilityCanvasId || 'legacy') !== delivery.canvasId) throw new Error('目标画布已切换，生成结果已保存，返回原画布后可恢复交付')
   const node = snapshot.nodes.find(item => item.id === delivery.nodeId)
   if (!node) throw new Error('目标节点已删除，生成结果已保存，未重建或覆盖其他节点')
+  if (delivery.blockingForVideoNodeId) assertShotBlockingDraft(snapshot.nodes, delivery.nodeId, delivery.blockingForVideoNodeId)
   if (!delivery.results.length || new Set(delivery.results.map(result => result.id)).size !== delivery.results.length) throw new Error('无效的生成结果交付记录')
   const wanted = new Set(delivery.results.map(result => result.id))
   const found = new Set<string>()
@@ -47,7 +54,7 @@ export function inspectGenerationDelivery(snapshot: CanvasSnapshot, delivery: Ca
 /** Disk/custom gateways retain every result in history; the live store also applies its batch layout. */
 export function mergeGenerationDelivery(snapshot: CanvasSnapshot, delivery: CanvasGenerationDelivery): CanvasSnapshot {
   if (inspectGenerationDelivery(snapshot, delivery)) return snapshot
-  return { ...snapshot, nodes: snapshot.nodes.map(node => {
+  const nodes = snapshot.nodes.map(node => {
     if (node.id !== delivery.nodeId) return node
     const history: GenerationNodeResult[] = []
     const seen = new Set<string>()
@@ -57,7 +64,22 @@ export function mergeGenerationDelivery(snapshot: CanvasSnapshot, delivery: Canv
     }
     const runs = Array.isArray(node.runs) ? node.runs as Array<Record<string, unknown>> : []
     return { ...node, result: delivery.results[0], history, status: 'success', error: undefined, progress: undefined,
+      ...(delivery.results[0].type === 'image' && delivery.results[0].width && delivery.results[0].height ? {
+        meta: {...node.meta, imageWidth:delivery.results[0].width, imageHeight:delivery.results[0].height,
+          imageAspectRatio:delivery.results[0].width / delivery.results[0].height} } : {}),
       ...(runs[0]?.id === delivery.id ? { runs: [{ ...runs[0], status: 'success', resultId: delivery.results[0].id,
         taskId: delivery.results[0].taskId, error: undefined, progress: undefined, completedAt: Date.now(), updatedAt: Date.now() }, ...runs.slice(1)] } : {}) }
-  }) }
+  })
+  return syncShotBlockingAfterGeneration({ ...snapshot, nodes }, delivery.nodeId)
+}
+
+/** A delivered drawing can publish references. A finished video can accept its deferred references. */
+export function syncShotBlockingAfterGeneration(snapshot: CanvasSnapshot, nodeId: string): CanvasSnapshot {
+  const target = snapshot.nodes.find(node => node.id === nodeId)
+  if (!target) return snapshot
+  const deliveredDrawing = target.status === 'success' && !!target.result && isBoundShotBlockingImage(target)
+  const writableVideo = target.kind === 'video' && !shotCueWriteBlockReason(target) && snapshot.nodes.some(node =>
+    isBoundShotBlockingImage(node) && node.meta?.blockingForVideoNodeId === target.id && node.meta.shotBlockingDeferredVideoSync)
+  if (!deliveredDrawing && !writableVideo) return snapshot
+  return { ...snapshot, ...materializeShotBlockingEdges(syncShotBlockingMentions(snapshot.nodes), snapshot.edges) }
 }

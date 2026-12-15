@@ -212,11 +212,6 @@ export const KNOWN_VENDORS: readonly KnownVendor[] = [
 
 const KNOWN_VENDOR_BY_KEY = new Map<string, KnownVendor>(KNOWN_VENDORS.map((vendor) => [vendor.vendorKey, vendor]))
 
-export function getKnownVendor(vendorKey: string): KnownVendor | undefined {
-  const vendor = KNOWN_VENDOR_BY_KEY.get(vendorKey)
-  return vendor ? localizeKnownVendor(vendor) : undefined
-}
-
 function translateKnownVendor(key: string, field: string, fallback: string): string {
   const path = `onboardingProviders.knownVendors.${key}.${field}`
   return i18n.exists(path) ? i18n.t(path) : fallback

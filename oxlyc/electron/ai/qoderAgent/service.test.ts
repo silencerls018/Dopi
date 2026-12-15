@@ -12,6 +12,9 @@ vi.mock("electron", () => ({
 
 const state = vi.hoisted(() => ({
   calls: [] as Array<Record<string, unknown>>,
+  prepare: vi.fn(async (vendorKey: string, input: { apiKey: string; enabled: boolean }) => ({
+    vendorKey, apiKey: "prepared-" + input.apiKey, enabled: input.enabled,
+  })),
   profilesRoot: "",
   legacySyncs: 0,
   mainSyncs: 0,
@@ -20,16 +23,17 @@ const state = vi.hoisted(() => ({
 
 vi.mock("../../catalog/catalogStore", () => ({
   readCatalog: () => ({ vendors: [], models: [], apiKeysByVendor: {} }),
+  prepareCatalogApiKey: state.prepare,
   mutateCatalog: (
     fn: (tx: {
       upsertVendor: (v: Record<string, unknown>) => void;
-      upsertApiKey: (key: string, v: Record<string, unknown>) => void;
+      upsertApiKey: (v: Record<string, unknown>) => void;
       upsertModel: (m: Record<string, unknown>) => void;
     }) => void,
   ) => {
     fn({
       upsertVendor: (v) => state.calls.push({ kind: "vendor", ...v }),
-      upsertApiKey: (key, v) => state.calls.push({ kind: "apiKey", key, ...v }),
+      upsertApiKey: (v) => state.calls.push({ kind: "apiKey", ...v }),
       upsertModel: (m) => state.calls.push({ kind: "model", ...m }),
     });
   },
@@ -141,10 +145,40 @@ async function enable(): Promise<void> {
 }
 
 describe("Qoder 文本后端装配", () => {
+  it("密钥准备失败时关闭监听，不发布未加密的接入信息，之后可重试", async () => {
+    const onClose = vi.fn(async () => undefined);
+    state.prepare.mockRejectedValueOnce(new Error("keyring locked"));
+    const result = await startQoderAgentBackend({ port: 0, token: TOKEN, resolveEntry: () => ENTRY, onClose });
+    expect(result).toEqual({ ok: false, error: "keyring locked" });
+    expect(onClose).toHaveBeenCalledOnce();
+    expect(lastCall("apiKey")).toBeUndefined();
+    expect(lastCall("vendor")?.enabled).toBe(false);
+    expect(state.mainSyncs).toBe(0);
+    await enable();
+    expect(lastCall("apiKey")?.apiKey).toBe("prepared-" + TOKEN);
+  });
+
+  it("等待系统加密时关闭兼容模式，不再写入目录或发布监听", async () => {
+    const onClose = vi.fn(async () => undefined);
+    state.prepare.mockImplementationOnce(async (vendorKey, input) => {
+      writeNativeTextCompatibility(false);
+      return { vendorKey, apiKey: "prepared-" + input.apiKey, enabled: input.enabled };
+    });
+    try {
+      const result = await startQoderAgentBackend({ port: 0, token: TOKEN, resolveEntry: () => ENTRY, onClose });
+      expect(result.ok).toBe(false);
+      expect(onClose).toHaveBeenCalledOnce();
+      expect(state.calls).toEqual([]);
+      expect(state.mainSyncs).toBe(0);
+    } finally {
+      writeNativeTextCompatibility(true);
+    }
+  });
+
   it("开启后：catalog 写 bearer + 端点在用的那份 token（少了任一条就是 401）", async () => {
     await enable();
     expect(lastCall("vendor")).toMatchObject({ authType: "bearer", enabled: true, providerKind: "openai-compatible" });
-    expect(lastCall("apiKey")).toMatchObject({ key: "qoder-agent", apiKey: TOKEN, enabled: true });
+    expect(lastCall("apiKey")).toMatchObject({ vendorKey: "qoder-agent", apiKey: "prepared-" + TOKEN, enabled: true });
     expect(String(lastCall("vendor")?.baseUrlHint)).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/v1$/);
   });
 

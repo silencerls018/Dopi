@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { Performance, Shot, Unit } from './crewDeliveryContract'
 import { composePerformanceTimeline, validatePerformanceTimeline, type PerformanceTiming } from './crewPerformanceTimeline'
+import { checkPerformanceSegments } from './crewPerformanceSegments'
 
 const speech = '甲平缓地说：“我已经查过所有记录，从离开房间到再次回来，没有人碰过那份文件，所以能解释这件事的人只有你们两个。”'
 function fixture() {
@@ -27,6 +28,38 @@ const render = (f: ReturnType<typeof fixture>) => composePerformanceTimeline(f.g
 const messages = (f: ReturnType<typeof fixture>) => render(f).issues.map(issue => issue.message).join('\n')
 
 describe('authored performance timing across photographic cuts', () => {
+  it('rejects skipped, repeated and disconnected slices across independently generated units', () => {
+    const { shots, events } = fixture()
+    shots[1].eventIds = []
+    const event = events[0]
+    event.estSeconds = 12
+    const cut = event.text.indexOf('没有人')
+    const groups: Unit[] = shots.slice(0, 2).map((shot, index) => ({
+      id: 'G' + index, shotIds: [shot.id], performanceTimeline: [
+        { eventId: event.id, start: 0, end: 6, segmentText: index ? event.text.slice(cut) : event.text.slice(0, cut) },
+      ],
+    }))
+    const issues = () => checkPerformanceSegments(groups, shots, [event]).issues.map(issue => issue.message).join('\n')
+    expect(issues()).toBe('')
+    const first = groups[0].performanceTimeline![0], second = groups[1].performanceTimeline![0]
+    second.segmentText = event.text.slice(cut - 1)
+    expect(issues()).toContain('逐字等于')
+    second.segmentText = event.text.slice(cut + 1)
+    expect(issues()).toContain('逐字等于')
+    second.segmentText = event.text.slice(cut)
+    first.end = 5
+    expect(issues()).toContain('持续到本节点末尾')
+    first.end = 6
+    second.start = 1
+    expect(issues()).toContain('从节点起点开始')
+    second.start = 0
+    event.estSeconds = 13
+    expect(issues()).toContain('短于表演估时')
+    first.timingBasis = '按试读时长分为两个六秒片段'
+    expect(issues()).toBe('')
+    event.continuityGroup = '不能在此停机'
+    expect(issues()).toContain('不可中断')
+  })
   it('keeps 24-second speech once above four visual shots, with listeners reacting on the same clock', () => {
     const f = fixture(), before = structuredClone(f)
     const built = render(f)
@@ -53,6 +86,89 @@ describe('authored performance timing across photographic cuts', () => {
     expect(f.group.performanceTimeline![1].start).toBe(4)
     expect(f.shots[0].duration).toBe(6)
     expect(render(f).issues).toEqual([])
+  })
+
+  it('keeps unsliced prose once on its full clock and gives concrete local information at later cuts', () => {
+    const { group, shots, events } = fixture()
+    group.performanceTimeline!.reverse()
+    const built = composePerformanceTimeline(group, shots, events, true, undefined, true)
+    expect(built.issues).toEqual([])
+    expect(built.header).toBe('')
+    expect(built.performanceByShot.get('S0')).toContain('跨镜 0–24秒　' + events[0].text)
+    expect(built.performanceByShot.get('S1')).toBe('12秒切点　乙的反应')
+    expect(built.performanceByShot.get('S2')).toContain('13–16秒　（回应13秒处的对白）' + events[2].text)
+    const text = [...built.performanceByShot.values()].join('\n')
+    for (const event of events) expect(text.split(event.text)).toHaveLength(2)
+    expect(text).not.toMatch(/续表演|表演\d+|__speech/u)
+  })
+
+  it('plays simultaneous performances on their individual shot clocks without moving later action into an earlier shot', () => {
+    const { group, shots, events } = fixture()
+    const rows = group.performanceTimeline!
+    rows[0].shotSegments = ['甲平缓地说：“我已经查过所有记录，', '从离开房间到再次回来，', '没有人碰过那份文件，', '所以能解释这件事的人只有你们两个。”']
+    rows[1].shotSegments = ['乙听到消息时', '收紧手指，不开口。']
+    rows[0].performer = '甲'
+    rows[1].performer = '乙'
+    const render = () => composePerformanceTimeline(group, shots, events, true, undefined, true)
+    const built = render()
+    expect(built.issues).toEqual([])
+    expect(built.performanceByShot.get('S1')).toBe('6–12秒　甲：从离开房间到再次回来，\n6–10秒　乙：收紧手指，不开口。')
+    expect(built.performanceByShot.get('S0')).not.toMatch(/收紧手指|没有人碰过/u)
+    rows[2].trigger!.at = 4
+    expect(render().issues.some(issue => issue.path.endsWith('.trigger.at'))).toBe(true)
+    rows[2].trigger!.at = 13
+    rows[0].shotSegments.pop()
+    expect(render().issues.some(issue => issue.path.endsWith('.shotSegments'))).toBe(true)
+    rows[0].shotSegments.push('改写对白。')
+    expect(render().performanceByShot.size).toBe(0)
+  })
+
+  it('resolves a trigger crossing a shot boundary at the shot in which its cue finishes', () => {
+    const { group, shots, events } = fixture()
+    const rows = group.performanceTimeline!
+    rows[0].shotSegments = ['甲平缓地说：“我已经查过', '所有记录，从离开房间到再次回来，', '没有人碰过那份文件，', '所以能解释这件事的人只有你们两个。”']
+    const reaction = rows[1]
+    expect(composePerformanceTimeline(group, shots, events, true, undefined, true).issues.some(issue => issue.path.endsWith('.trigger.at'))).toBe(true)
+    reaction.start = 6
+    reaction.end = 12
+    reaction.trigger!.at = 6
+    expect(composePerformanceTimeline(group, shots, events, true, undefined, true).issues).toEqual([])
+  })
+
+  it('uses the actual cut state when an old camera summary anticipates a later action', () => {
+    const { group, shots, events } = fixture()
+    shots[1].summary = '乙已经松手，转过身去。'
+    shots[1].worldContinuity = { end: { characters: [{ name: '乙', actionPhase: '手指仍在收紧', gazeTarget: '甲' }], props: [] } } as Shot['worldContinuity']
+    const built = composePerformanceTimeline(group, shots, events, true, undefined, true)
+    expect(built.performanceByShot.get('S1')).toBe('12秒切点　乙：手指仍在收紧（视线：甲）')
+    expect(built.performanceByShot.get('S1')).not.toContain('已经松手')
+  })
+
+  it('rejects a running event spanning an explicit time jump even wholly inside one node', () => {
+    const { group, shots, events } = fixture()
+    shots[2].worldContinuity = { transition: { kind: 'timeJump', basis: '翌日清早' } } as Shot['worldContinuity']
+    const built = composePerformanceTimeline(group, shots, events, true, undefined, true)
+    expect(built.issues.some(issue => issue.message.includes('跳时'))).toBe(true)
+  })
+
+  it('rejects a number in place of an action but preserves a literal spoken line about that number', () => {
+    const { group, shots, events } = fixture()
+    events[2].text = '续表演2'
+    const render = () => composePerformanceTimeline(group, shots, events, true, undefined, true)
+    expect(render().issues.some(issue => issue.message.includes('只有表演编号'))).toBe(true)
+    events[2].text = '丙说：『续表演2』。'
+    expect(render().issues).toEqual([])
+    expect(render().performanceByShot.get('S2')).toContain(events[2].text)
+  })
+
+  it('offers only the final sentence of an event ending at this cut for state deduplication', () => {
+    const { group, shots, events } = fixture()
+    events[2].text = '丙收紧拳头。丙右手停稳。'
+    group.performanceTimeline![2].end = 18
+    const built = composePerformanceTimeline(group, shots, events, true, undefined, true)
+    expect([...built.finalActionsByShot!.get('S2')!]).toEqual(['丙右手停稳'])
+    group.performanceTimeline![2].end = 17
+    expect(composePerformanceTimeline(group, shots, events, true, undefined, true).finalActionsByShot!.get('S2')!.size).toBe(0)
   })
 
   it('renders a single-shot event locally without repeating its prose at group level', () => {
@@ -164,7 +280,7 @@ describe('authored performance timing across photographic cuts', () => {
   it.each([
     ['duplicate timeline event', (f: ReturnType<typeof fixture>) => f.group.performanceTimeline!.push({ ...f.group.performanceTimeline![0] }), '只声明一次'],
     ['missing timeline event', (f: ReturnType<typeof fixture>) => f.group.performanceTimeline!.splice(1, 1), '缺少时间线'],
-    ['unknown or foreign event', (f: ReturnType<typeof fixture>) => f.group.performanceTimeline!.push({ eventId: '__foreign', start: 0, end: 1 }), '不能跨组'],
+    ['unknown or foreign event', (f: ReturnType<typeof fixture>) => f.group.performanceTimeline!.push({ eventId: '__foreign', start: 0, end: 1 }), '已归属的事件'],
     ['outside group', (f: ReturnType<typeof fixture>) => { f.group.performanceTimeline![0].end = 25 }, '超出'],
     ['no overlap with owner shot', (f: ReturnType<typeof fixture>) => { f.group.performanceTimeline![1].start = 12; f.group.performanceTimeline![1].end = 18 }, '实际交集'],
     ['duplicate ownership', (f: ReturnType<typeof fixture>) => f.shots[3].eventIds.push('__speech'), '唯一归属'],

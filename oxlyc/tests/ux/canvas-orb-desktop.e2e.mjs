@@ -75,7 +75,8 @@ try {
   await nav.getByRole('button',{name:'新建分组',exact:true}).click()
   await page.locator('[data-confirm-dialog-input]').fill('临时分组')
   await page.locator('[data-confirm-dialog-confirm]').click()
-  await nav.getByRole('button',{name:'临时分组',exact:true}).waitFor()
+  // The open manager lists the same group. Verify the new navigation button itself.
+  await nav.locator('.canvas-category-items').getByRole('button',{name:'临时分组',exact:true}).waitFor()
   if (!(await manager.isVisible())) await nav.getByRole('button',{name:'管理分组',exact:true}).click()
   await manager.getByRole('button',{name:'删除分组「临时分组」',exact:true}).click()
   await page.locator('[data-confirm-dialog-confirm]').click()

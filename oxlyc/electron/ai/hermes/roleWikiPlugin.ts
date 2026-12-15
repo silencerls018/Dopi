@@ -3,6 +3,7 @@ import { app } from 'electron'
 import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
+import { CANVAS_TOOL_PROTOCOL_PLUGIN } from './canvasAssistantConfig'
 
 export const ROLE_WIKI_PLUGIN_ID = 'oxlyc-role-wiki'
 
@@ -40,6 +41,10 @@ export function ensureRoleWikiPlugin(profileHome: string, sourceDir = roleWikiPl
   return true
 }
 
+export function installCanvasToolProtocol(profileHome: string): boolean {
+  const source = path.join(path.dirname(roleWikiPluginSourceDir()), CANVAS_TOOL_PROTOCOL_PLUGIN)
+  return ensureRoleWikiPlugin(profileHome, source, CANVAS_TOOL_PROTOCOL_PLUGIN)
+}
 
 /** Fail loudly before mirroring broken plugin Python into Hermes profiles. */
 const pluginCompileCache = new Map<string, string>()

@@ -67,13 +67,6 @@ function mergeNodeImageHistory(
 export type ImageGridSize = 2 | 3
 export type ImageTransformOp = 'rotate-left' | 'rotate-right' | 'flip-h' | 'flip-v'
 
-export const IMAGE_TRANSFORM_LABEL: Record<ImageTransformOp, string> = {
-  'rotate-left': '向左旋转 90°',
-  'rotate-right': '向右旋转 90°',
-  'flip-h': '水平翻转',
-  'flip-v': '垂直翻转',
-}
-
 // 这几个布局上下界与壳里 resize 用的同名常量保持一致（壳负责 resize，这里负责编辑后主图尺寸）。
 const MIN_NODE_WIDTH = 240
 const MAX_NODE_WIDTH = 680

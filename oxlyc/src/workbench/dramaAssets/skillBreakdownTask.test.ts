@@ -122,10 +122,43 @@ describe('project background script breakdown', () => {
     desktop.listExecutionApis.mockResolvedValue([])
     const task = new SkillBreakdownTask(request.session.projectId)
     await task.start({ ...request, execution: { kind: 'api', id: 'old', label: '已删除连接' } })
-    expect(task.snapshot()).toMatchObject({ status: 'error', error: expect.stringContaining('不可用') })
+    expect(task.snapshot()).toMatchObject({ status: 'error', error: expect.stringContaining('不可用'),
+      saved: { draft: { script: request.script, completed: 0 } } })
     expect(catalog).not.toHaveBeenCalled()
     expect(desktop.runExecutionApi).not.toHaveBeenCalled()
     expect(requestSkillWorkDraft).not.toHaveBeenCalled()
+  })
+
+  it('reopens the saved third asset after a disconnected writer and leaves the first two and both scenes intact', async () => {
+    const request = input('per-asset-restore')
+    request.script += '\n\n' + second
+    const names = ['圆钟', '车票', '钥匙', '收据']
+    const first = JSON.parse(reply())
+    first.assets.道具资产 = names.map((name, index) => [name, '场次 01', index === 0 ? '保留本段已返回的圆钟成品' : ''])
+    first.scene_index[0].props = first.source_check['01'][0].props = names
+    const send = vi.mocked(requestSkillWorkDraft)
+    send.mockResolvedValueOnce(JSON.stringify(first)).mockResolvedValueOnce(reply('02', '钟停在十点。'))
+      .mockResolvedValueOnce('发黄的旧车票').mockRejectedValueOnce(new Error('连接中断'))
+    const job = new SkillBreakdownTask(request.session.projectId)
+    await job.start(request)
+    const { revision, saved } = job.snapshot()
+    expect(job.snapshot()).toMatchObject({ status: 'error', saved: { draft: {
+      completed: 2, assetWriting: { total: 4, completed: 2, currentName: '钥匙' },
+    } } })
+    expect(desktop.saveDraft.mock.calls.map(([, , run]) => run.draft.assetWriting?.completed)).toContain(1)
+    const table = (run: SavedRun) => (run.draft.raw!.assets as typeof first.assets).道具资产.map((row: string[]) => row[2])
+    expect(table(saved!)).toEqual(['保留本段已返回的圆钟成品', '发黄的旧车票', '', ''])
+    const thirdThread = send.mock.calls.at(-1)![0].threadId
+    send.mockClear().mockResolvedValueOnce('磨损的黄铜钥匙').mockResolvedValueOnce('褪色的收据')
+    const reopened = new SkillBreakdownTask(request.session.projectId)
+    await reopened.start({ ...request, revision, saved: structuredClone(saved) })
+    expect(reopened.snapshot()).toMatchObject({ status: 'preview', saved: { draft: { assetWriting: { total: 4, completed: 4 } } } })
+    expect(table(reopened.snapshot().saved!)).toEqual(['保留本段已返回的圆钟成品', '发黄的旧车票', '磨损的黄铜钥匙', '褪色的收据'])
+    expect(send).toHaveBeenCalledTimes(2)
+    const [third, fourth] = send.mock.calls.map(([call]) => call)
+    expect(third).toMatchObject({ threadId: thirdThread, prompt: expect.stringContaining('"name":"钥匙"'), writingSkillName: expect.any(String) })
+    expect(fourth.prompt).toContain('"name":"收据"')
+    expect(fourth.threadId).not.toBe(thirdThread)
   })
 
   it('keeps the job after the panel unsubscribes, isolates projects and rejects duplicate starts', async () => {
@@ -169,7 +202,7 @@ describe('project background script breakdown', () => {
       status: 'preview',
       preview: { source: { script, html: '<main>总表</main>' } },
       saved: { engine: 'assistant', draft: { completed: 1 } },
-      revision: 2,
+      revision: 3,
     })
     expect(desktop.endDraft).toHaveBeenCalledWith('detached-project', 'detached-project-lease')
     const preview = reopened.preview!
@@ -200,7 +233,7 @@ describe('project background script breakdown', () => {
     expect(requestSkillWorkDraft).toHaveBeenCalledTimes(1)
     expect(desktop.endDraft).toHaveBeenCalledTimes(1)
     await task.start({ ...request, canvasId: 'canvas-two', saved: checkpoint.saved, revision: checkpoint.revision })
-    expect(task.snapshot()).toMatchObject({ status: 'preview', revision: 3, saved: { draft: { completed: 2 } } })
+    expect(task.snapshot()).toMatchObject({ status: 'preview', revision: 4, saved: { draft: { completed: 2 } } })
     expect(desktop.beginDraft).toHaveBeenLastCalledWith('paused-project', 2)
     expect(requestSkillWorkDraft).toHaveBeenCalledTimes(2)
     expect(vi.mocked(requestSkillWorkDraft).mock.calls[1][0].prompt).toContain('钟停在十点。')

@@ -10,7 +10,7 @@ import type { CrewSources } from './crewPromptComposer'
 export type WorkSource = { path: string; startLine: number; endLine: number }
 export type CrewWork = {
   schema: 'crew-work/v1'; scope: CrewScope; source: WorkSource; sourceText: string
-  snapshotPath: string; sceneLabel: string; sources: CrewSources; handoffId?: string; createdAt: string; templateVersion?: 2; coverageVersion?: 1
+  snapshotPath: string; sceneLabel: string; sources: CrewSources; handoffId?: string; createdAt: string; templateVersion?: 2; coverageVersion?: 1; continuityVersion?: 1
 }
 export type WorkCaller = { projectId: string; role: CrewRole; sessionId: string; turnId: string }
 export const sha256 = (text: string | Buffer): string => createHash('sha256').update(text).digest('hex')

@@ -19,7 +19,7 @@ import { handleDesktopBotFile } from './desktopBotFiles';
 import { handleDesktopBotClipboard } from './desktopBotClipboard';
 import { backupDesktopBotGroup } from './desktopBotGroupBackup';
 import { DesktopBotProjectScope, sameBotProjectDirectory, type BotProjectScope } from './desktopBotProjectScope';
-import { ensureBotDramaServer, ensureProjectBotHome, projectBotHome, projectBotProfileHome } from './projectBotHome';
+import { ensureBotDramaServer, ensureProjectBotCanvasServer, ensureProjectBotHome, projectBotHome, projectBotProfileHome } from './projectBotHome';
 import { withBotAgentReplies } from './desktopBotReplies';
 import { archiveDirectorInput } from '../capabilityCore/crewHandoff';
 import { withCreationBotInput } from './creationBotInput';
@@ -28,19 +28,19 @@ import { projectTaskResetAt } from '../projects/projectTaskReset';
 import { hasBundledRoleDefaults, restoreBundledRoleDefaults } from '../roles/roleDefaults';
 import { providerActivities, sameProviderHome } from '../ai/providerActivity';
 import { ensureProviderActivityPlugin } from '../ai/hermes/providerActivityPlugin';
-import { ensureProjectBotMemory } from './projectBotMemory';
 import { capabilityRpcRequest, isCapabilityRpcMethod } from './capabilityRpc';
 import { assertDesktopBotRpcParams } from './desktopBotRpcParams';
+import { captureBotShotModelAnswer, forgetBotShotModelQuestion, trackBotShotModelQuestion } from './shotBlockingModelAnswers';
 
 const MANAGED = new Set(['oxlyc', 'film-director', 'gaffer', 'cinematographer', 'production-designer', 'screenwriter', 'oxlyc-bot-jubao', 'oxlyc-bot-jingzai']);
+const LOCAL_REQUEST_KINDS = new Set(['prepare', 'file', 'clipboard', 'work-state', 'storage', 'defaults-available', 'restore-defaults']);
 // The official Bots UI owns group negotiation and lifecycle. Forward its
 // explicit RPC surface through the same project-owned home as direct chats.
 // Screen capability/preview reads use the native platform verdict. Display
 // control and streaming need their own complete transport and remain gated.
 const RPC = /^(profiles\.(list|create|configure|describe|get_asset|set_asset|delete|sessions)|groups\.(capabilities|list|create|state|send|rename|context|log|disband|stop|continue|retry|discard|approve|attachment\.(upload|download))|session\.(create|resume|title|list|set_hidden|interrupt|delete|compact|cwd\.set|info|model|steer|redirect|control(?:\.read)?|usage|events\.since)|display\.(status|thumbnail)|subagent\.(list|tail)|process\.(list|kill)|prompt\.(submit|cancel|resolve_unknown|steer_queued|replace_queued)|approval\.(respond|pending|received)|message\.react|reload\.mcp|setup\.runtime_check|cli\.exec|request\.answer|clarify\.lock|skills\.manage|mcp\.catalog|model\.(options|set)|config\.(get|set)|commands\.catalog|complete\.(path|slash)|image\.(generate|attach_bytes|detach)|file\.attach|pet\.[a-z_]+|cron\.[a-z_]+)$/;
 
-function projectScope(projectId: unknown): BotProjectScope {
-  const id = String(projectId || '');
+function projectScope(id: string): BotProjectScope {
   const dir = projectDirById(id);
   if (!dir) throw new Error('请先打开一个已保存的项目');
   return { id, dir, storage: path.join(dir, '.oxlyc', 'hermes-bots.json') };
@@ -74,7 +74,7 @@ export function registerDesktopBotIpc(): void {
         // Let the official renderer paint before doing synchronous filesystem
         // preparation. Every backend request still awaits this same project gate.
         await new Promise<void>(resolve => setImmediate(resolve));
-        ensureAllRoleProfiles(scope.id);
+        await ensureAllRoleProfiles(scope.id);
         ensureFilmProjectAgentsFile(scope.dir);
         await ensureProjectBotHome(scope);
         initialized.add(key);
@@ -106,6 +106,11 @@ export function registerDesktopBotIpc(): void {
   });
   hermesRuntimeManager.onDesktopEvent((profile, event, home) => {
     if (home) event = botModelSync.event({ home, profile }, event);
+    if (home && event.type === 'server.request') event = { ...event, payload:trackBotShotModelQuestion(home,profile,event.payload) };
+    if (home && event.type === 'request.cancel' && event.payload && typeof event.payload === 'object') {
+      const cancel = event.payload as Record<string,unknown>;
+      forgetBotShotModelQuestion(home,profile,cancel.request_id ?? cancel.id);
+    }
     // Compression can rotate the durable session while the desktop runtime ID
     // stays stable. The native info event is authoritative for that transition.
     if (home && event.type === 'session.info' && event.payload && typeof event.payload === 'object') {
@@ -124,9 +129,17 @@ export function registerDesktopBotIpc(): void {
     }
   });
   ipcMain.handle('oxlyc:bots:desktop', async (event, payload: Record<string, unknown>) => {
-    const scope = projectScope(payload.projectId);
-    return withProjectOperation(scope.id, async () => {
+    const projectId = payload.projectId;
+    if (typeof projectId !== 'string' || !projectId) throw new Error('请先打开一个已保存的项目');
     const kind = String(payload.kind || '');
+    // Startup and runtime downloads do not use this project's folder. A refresh
+    // waiting here can use its new path if the user renames the project meanwhile.
+    if (!LOCAL_REQUEST_KINDS.has(kind)) {
+      await waitForDesktopStartup();
+      await waitForPortableRuntimeReady();
+    }
+    return withProjectOperation(projectId, async () => {
+    const scope = projectScope(projectId);
     const resetAt = projectTaskResetAt(scope.id);
     if (kind !== 'prepare' && Number(payload.resetAt || 0) !== resetAt) throw new Error('当前项目记录已清空，请重新打开 BOT 页面');
     if (kind === 'file') return handleDesktopBotFile(scope.dir, payload);
@@ -176,10 +189,6 @@ export function registerDesktopBotIpc(): void {
       if (!fs.existsSync(path.join(profileHome, 'config.yaml'))) throw new Error('BOT 已不存在，请刷新列表');
       return { ok: true, ...restoreBundledRoleDefaults(profile, { profileHome }) };
     }
-    // Local shell/storage operations above remain usable while the runtime downloads.
-    // Backend preparation must not read a managed Python before admission completes.
-    await waitForDesktopStartup();
-    await waitForPortableRuntimeReady();
     await initializeProject(scope, resetAt);
     scope.home = await ensureProjectBotHome(scope);
     ensureProviderActivityPlugin(projectBotProfileHome(scope, profile));
@@ -230,7 +239,7 @@ export function registerDesktopBotIpc(): void {
       subscriptions.set(event.sender.id, subscription);
       event.sender.once('destroyed', () => subscriptions.delete(event.sender.id));
     }
-    if (subscription.projectId !== scope.id) {
+    if (subscription.projectId !== scope.id || subscription.home !== scope.home) {
       subscription.projectId = scope.id;
       subscription.home = scope.home;
       subscription.profiles.clear();
@@ -261,6 +270,7 @@ export function registerDesktopBotIpc(): void {
         ensureBotDramaServer(scope, owner);
         await reconcileBotSession(route, scoped.session_id);
       }
+      const saveShotModelAnswer = captureBotShotModelAnswer(scope.home!,owner,method,scoped);
       if (method === 'prompt.submit') trackDesktopBotSession(scope.id, owner, String(params.session_id || ''), true, scope.home);
       if ((method === 'prompt.submit' || method === 'session.redirect') && typeof scoped.text === 'string') {
         if (payload.creationInput !== undefined) scoped.text = withCreationBotInput(scope.dir, String(scoped.session_id || ''), scoped.text, payload.creationInput);
@@ -276,13 +286,14 @@ export function registerDesktopBotIpc(): void {
       let result = capability
         ? await hermesRuntimeManager.requestHomeProfileDesktopRpc(scope.home!, profile, capability.method, capability.params, capability.timeoutMs)
         : await rpc(profile, method, scoped, Number(payload.timeoutMs) || undefined);
+      saveShotModelAnswer?.(result);
       if (method === 'session.interrupt' && result && typeof result === 'object' && 'status' in result && result.status === 'interrupted') {
         markDesktopBotSessionStopped(scope.id, owner, String(scoped.session_id || ''), scope.home);
       }
       if (method === 'profiles.create' && /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/.test(String(scoped.name || ''))) {
+        ensureProjectBotCanvasServer(scope, String(scoped.name));
         ensureBotDramaServer(scope, String(scoped.name));
         ensureProviderActivityPlugin(projectBotProfileHome(scope, String(scoped.name)));
-        ensureProjectBotMemory(projectBotProfileHome(scope, String(scoped.name)));
       }
       if (method === 'session.resume' && result && typeof result === 'object' && 'session_id' in result) {
         const snapshot = result as Record<string, unknown>;
@@ -299,10 +310,12 @@ export function registerDesktopBotIpc(): void {
           await rpc(profile, 'session.cwd.set', { session_id: result.session_id, cwd: scope.dir });
           info.cwd = scope.dir;
         }
+        if (Array.isArray(snapshot.open_requests)) snapshot.open_requests = snapshot.open_requests.map(request=>trackBotShotModelQuestion(scope.home!,owner,request));
       }
       if ((method === 'session.resume' || method === 'session.create') && result && typeof result === 'object') {
         const snapshot = result as { session_id?: string; stored_session_id?: string; running?: boolean; inflight?: boolean | { status?: string } | null };
-        const busy = Boolean(snapshot.running || (snapshot.inflight && (typeof snapshot.inflight !== 'object' || snapshot.inflight.status !== 'error')));
+        // Native resume snapshots can retain a turn for display after it settles.
+        const busy = snapshot.running ?? Boolean(snapshot.inflight && (typeof snapshot.inflight !== 'object' || snapshot.inflight.status !== 'error'));
         ownership.bind(owner, snapshot.session_id || '', scope);
         ownership.bind(owner, snapshot.stored_session_id || '', scope);
         if (typeof scoped.session_id === 'string') ownership.bind(owner, scoped.session_id, scope);

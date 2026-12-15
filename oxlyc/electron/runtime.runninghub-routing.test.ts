@@ -3,11 +3,11 @@ import os from 'node:os'
 import path from 'node:path'
 import { beforeEach, afterEach, describe, it, expect, vi } from 'vitest'
 let root = ''
-vi.mock('electron', () => ({ app: { getPath: () => root, getAppPath: () => process.cwd() }, safeStorage: { isEncryptionAvailable: () => false } }))
+vi.mock('electron', async () => ({ app: { getPath: () => root, getAppPath: () => process.cwd() }, safeStorage: (await import('./testSupport/testSafeStorage')).testSafeStorage }))
 vi.mock('./catalog/runninghubAccessCheck', () => ({ checkRunningHubStandardAccess: vi.fn(async () => ({ status: 'denied', apiType: 'NORMAL', checkedAt: '2026-10-24T00:00:00.000Z' })) }))
 import { youchuanV82 } from '../tests/fixtures/runninghubRoutingFixture'
 import { compileRunningHubEndpoint } from './catalog/runninghubSchema'
-import { mutateCatalog, readCatalog, listModelCatalogModels, getModelCatalogHealth, upsertModelCatalogVendorApiKey } from './catalog/catalogStore'
+import { prepareCatalogApiKey, mutateCatalog, readCatalog, listModelCatalogModels, getModelCatalogHealth, upsertModelCatalogVendorApiKey } from './catalog/catalogStore'
 import { projectSettingsSnapshot } from './catalog/settingsSnapshot'
 import { syncRunningHubModels } from './catalog/runninghubModelSync'
 import { rememberRunningHubAccessDenied } from './catalog/runninghubAccessStore'
@@ -25,16 +25,17 @@ beforeEach(() => {
 })
 afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); fs.rmSync(root, { recursive: true, force: true }) })
 
-function seed(legacy: boolean) {
+async function seed(legacy: boolean) {
   const endpoint = compileRunningHubEndpoint(youchuanV82)!
   if (legacy) {
     endpoint.mode = { ...endpoint.mode, id: 'edit', intent: 'character', transportTaskKind: 'image_edit' }
     endpoint.create.body = { ...endpoint.create.body as object, imageUrl: '{{request.extras.imageUrl}}', sref: '{{request.extras.sref}}' }
   }
   const schema = { version: 1, modelKey: youchuanV82.endpoint, endpoints: [endpoint] }
+  const prepared = await prepareCatalogApiKey('runninghub', { apiKey: 'fixture-not-real', enabled: true })
   mutateCatalog(tx => {
     tx.upsertVendor({ key: 'runninghub', name: 'RunningHub', enabled: true, authType: 'bearer', baseUrlHint: 'https://www.runninghub.cn/openapi/v2' })
-    tx.upsertApiKey('runninghub', { apiKey: 'fixture-not-real', enabled: true })
+    tx.upsertApiKey(prepared)
     tx.upsertModel({ vendorKey: 'runninghub', modelKey: schema.modelKey, kind: 'image', enabled: true, meta: { runninghubSchema: schema } })
     tx.upsertMapping({ vendorKey: 'runninghub', modelKey: schema.modelKey, taskKind: endpoint.mode.transportTaskKind,
       enabled: true, create: endpoint.create, query: RUNNINGHUB_QUERY_OP, statusMapping: RUNNINGHUB_STATUS_MAPPING })
@@ -44,7 +45,7 @@ function seed(legacy: boolean) {
 
 describe('RunningHub canvas selection through the real runtime transport', () => {
   it('remembers a 1014, hides standard models, blocks retry and confirms denial on refresh', async () => {
-    seed(false)
+    await seed(false)
     mutateCatalog(tx => {
       tx.upsertModel({ vendorKey: 'runninghub', modelKey: 'my-workflow', kind: 'image', enabled: true })
       tx.upsertMapping({ vendorKey: 'runninghub', modelKey: 'my-workflow', taskKind: 'text_to_image', enabled: true,
@@ -64,15 +65,15 @@ describe('RunningHub canvas selection through the real runtime transport', () =>
     await expect(runTask(payload)).rejects.toThrow('当前 Key 已被拒绝')
     expect(await syncRunningHubModels()).toMatchObject({ ok: false, message: expect.stringContaining('更换 Key') })
     expect(fetch).toHaveBeenCalledTimes(1)
-    upsertModelCatalogVendorApiKey('runninghub', { apiKey: 'fixture-not-real', enabled: true })
+    await upsertModelCatalogVendorApiKey('runninghub', { apiKey: 'fixture-not-real', enabled: true })
     expect(listModelCatalogModels({ enabled: true }).map(m => m.modelKey)).toEqual(['my-workflow'])
-    upsertModelCatalogVendorApiKey('runninghub', { apiKey: 'replacement-key', enabled: true })
+    await upsertModelCatalogVendorApiKey('runninghub', { apiKey: 'replacement-key', enabled: true })
     expect(listModelCatalogModels({ enabled: true })).toHaveLength(2)
     expect(projectSettingsSnapshot(readCatalog()).models.find(m => m.modelKey === youchuanV82.endpoint)?.meta).not.toHaveProperty('runninghubAccessDenied')
   }, 15000)
 
-  it('does not apply an old key response, a different destination, or an unrelated error to the current key', () => {
-    seed(false)
+  it('does not apply an old key response, a different destination, or an unrelated error to the current key', async () => {
+    await seed(false)
     const denied = new Error('标准模型API仅限企业级-共享API Key调用')
     const base = 'https://www.runninghub.cn/openapi/v2'
     expect(rememberRunningHubAccessDenied(denied, 'old-key', base)).toBe(false)
@@ -82,7 +83,7 @@ describe('RunningHub canvas selection through the real runtime transport', () =>
   })
 
   it.each([false, true])('routes a new/saved schema (legacy=%s) to the official endpoint, with optional references absent', async legacy => {
-    const state = seed(legacy), model = state.models[0]
+    const state = await seed(legacy), model = state.models[0]
     const node = { ...createGenerationNode({ id: 'rh-node', kind: 'image' }), prompt: 'A tree' }
     const options = toCatalogModelOptions([model])
     const patch = buildNodeModelChangePatch({ node, nodes: [node], edges: [], modelOptions: options, value: options[0].value, vendor: 'runninghub' })
@@ -102,7 +103,7 @@ describe('RunningHub canvas selection through the real runtime transport', () =>
   }, 15000)
 
   it('hydrates an old saved node before task selection, without mutating its prompt or model choices', async () => {
-    const state = seed(true)
+    const state = await seed(true)
     const old = { ...createGenerationNode({ id: 'old', kind: 'image' }), prompt: 'A tree', meta: { modelKey: youchuanV82.endpoint, modelVendor: 'runninghub', archetype: { id: `runninghub-schema:${youchuanV82.endpoint}`, modeId: 'edit' }, chaos: 42 } }
     const hydrated = await resolveExecutableNodeFromCatalog(old, {
       listCatalogModels: async () => state.models,
@@ -114,7 +115,7 @@ describe('RunningHub canvas selection through the real runtime transport', () =>
   })
 
   it('passes a connected reference through the schema projection into the native JSON body', async () => {
-    const state = seed(true), model = state.models[0]
+    const state = await seed(true), model = state.models[0]
     const node = { ...createGenerationNode({ id: 'reference', kind: 'image' }), prompt: 'A tree', meta: { modelKey: model.modelKey, modelVendor: 'runninghub', runninghubSchema: model.meta?.runninghubSchema } }
     const built = buildCatalogTaskRequest(node, { references: { referenceImages: ['https://example.invalid/input.png'] }, grantId: mintSpendGrant({ nodeIds: [node.id] }) })
     const fetch = vi.fn(async (_url: string, init: RequestInit) => {
@@ -128,7 +129,7 @@ describe('RunningHub canvas selection through the real runtime transport', () =>
   })
 
   it('rejects missing native mappings before any request instead of guessing /images/generations', async () => {
-    seed(false)
+    await seed(false)
     mutateCatalog(tx => tx.upsertModel({ vendorKey: 'runninghub', modelKey: 'unmapped-image', enabled: true, kind: 'image' }))
     const fetch = vi.fn(); vi.stubGlobal('fetch', fetch)
     const { runTask } = await import('./runtime')

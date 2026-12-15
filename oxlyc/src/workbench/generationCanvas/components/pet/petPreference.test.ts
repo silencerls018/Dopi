@@ -1,0 +1,33 @@
+import { afterEach, expect, it, vi } from 'vitest'
+import { readCanvasPetEnabled, setCanvasPetEnabled } from './petPreference'
+
+afterEach(() => vi.unstubAllGlobals())
+
+it('keeps the normal assistant until the user opts in, even with invalid preferences', () => {
+  expect(readCanvasPetEnabled()).toBe(false)
+  const key = 'oxlyc.canvas-pet.v1'
+  const values = new Map([['oxlyc.selection-focus.v1', 'wire']])
+  vi.stubGlobal('window', { localStorage: {
+    getItem: (name: string) => values.get(name) ?? null,
+    setItem: (name: string, value: string) => values.set(name, value),
+  } })
+  expect(readCanvasPetEnabled()).toBe(false)
+  values.set(key, 'invalid')
+  expect(readCanvasPetEnabled()).toBe(false)
+  setCanvasPetEnabled(true)
+  expect(values.get(key)).toBe('true')
+  expect(readCanvasPetEnabled()).toBe(true)
+  setCanvasPetEnabled(false)
+  expect(values.get(key)).toBe('false')
+  expect(readCanvasPetEnabled()).toBe(false)
+  expect(values.get('oxlyc.selection-focus.v1')).toBe('wire')
+})
+
+it('lets the user switch back immediately when storage refuses writes', () => {
+  const setItem = vi.fn().mockImplementationOnce(() => { throw new Error('Quota exceeded') })
+  vi.stubGlobal('window', { localStorage: { getItem: () => 'true', setItem } })
+  setCanvasPetEnabled(false)
+  expect(readCanvasPetEnabled()).toBe(false)
+  setCanvasPetEnabled(true)
+  expect(readCanvasPetEnabled()).toBe(true)
+})

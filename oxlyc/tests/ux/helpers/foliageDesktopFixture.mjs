@@ -16,8 +16,9 @@ export async function withFoliageDesktopFixture(entry, name, run) {
   const { build } = createRequire(require.resolve('vite/package.json'))('esbuild')
   await build({ entryPoints: [path.join(root, entry)], outfile: path.join(output, 'bundle.js'), bundle: true, format: 'esm', minify: true,
     define: { 'process.env.NODE_ENV': '"production"', 'import.meta.env': JSON.stringify({ MODE: 'production', PROD: true, DEV: false }) },
-    loader: { '.woff2': 'dataurl', '.woff': 'dataurl', '.png': 'dataurl', '.svg': 'dataurl', '.ico': 'dataurl' } })
+    loader: { '.woff2': 'dataurl', '.woff': 'dataurl', '.png': 'dataurl', '.webp': 'dataurl', '.svg': 'dataurl', '.ico': 'dataurl' } })
   const assets = new Map([
+    ...['neon-harbor', 'daybreak'].map(name => [`/canvas-scenes/${name}.webp`, [path.join(root, 'public/canvas-scenes', name + '.webp'), 'image/webp']]),
     ['/bundle.js', [path.join(output, 'bundle.js'), 'text/javascript']], ['/bundle.css', [path.join(output, 'bundle.css'), 'text/css']],
     ['/style.css', [path.join(root, 'public/tailwind.generated.css'), 'text/css']], ['/oxlyc-logo.svg', [path.join(root, 'public/oxlyc-logo.svg'), 'image/svg+xml']],
   ])

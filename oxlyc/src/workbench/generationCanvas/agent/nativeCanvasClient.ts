@@ -4,6 +4,7 @@ import type { NativeCanvasSteer } from '../../../../electron/shared/nativeCanvas
 import type { CanvasChatActivity } from '../../../../electron/shared/canvasChat'
 import type { CanvasAssistantAttachment } from '../../../../electron/shared/canvasAttachments'
 import { isDramaDraftSkillPair } from '../../../../electron/shared/dramaSkill'
+import { dramaContinuationReceiptIds } from '../../../../electron/shared/dramaContinuation'
 
 export type { NativeCanvasAgent, NativeCanvasSkill }
 export type NativeCanvasApproval = NativeCanvasApprovalRequest & { confirm: (approved: boolean) => Promise<void> }
@@ -13,27 +14,40 @@ function bridge() {
   return api
 }
 export const listNativeCanvasModels = (agent: NativeCanvasAgent = 'codex', force = false) => bridge().models(agent, force)
+export async function verifyDoubaoCanvasChatAccount(projectId: string, canvasId: string, threadId: string, accountKey: string) {
+  return bridge().verifyDoubaoChatAccount?.(projectId, canvasId, threadId, accountKey) ?? false
+}
 export const listNativeCanvasSkills = () => bridge().skills()
 export const importNativeCanvasSkill = (kind: 'file' | 'directory') => bridge().importSkill(kind)
 export const deleteNativeCanvasSkill = (id: string) => bridge().deleteSkill(id)
+export const renameNativeCanvasSkill = (id: string, displayName: string) => {
+  const api = bridge()
+  if (!api.renameSkill) throw new Error('重命名 Skill 需要新版桌面客户端，请更新并重启 DOPI')
+  return api.renameSkill(id, displayName)
+}
 
 /** Subscribe before start so immediate failures/first tokens cannot race the IPC reply. */
 export function sendNativeCanvasMessage(input: {
+  clarification?: import('../../../../electron/shared/canvasChat').CanvasClarificationStep[]
   assetFeedback?: import('../../../../electron/shared/canvasAssetFeedback').AssetFeedbackMode
+  assetFeedbackCardId?: string
   assetReference?: string
   projectId: string; canvasId: string; threadId: string; message: string; model: string; skillIds: string[]
   agent?: NativeCanvasAgent
   draftToken?: string
+  canvasTurnToken?: string
+  expectedDoubaoAccount?: string
   reasoningEffort?: string
   contextWindow?: number
   selectedNodeIds?: string[]
   attachments?: CanvasAssistantAttachment[]
+  priorDocuments?: CanvasAssistantAttachment[]
   onContent?: (delta: string, text: string) => void
   onStatus?: (label: string) => void
   onCanvasActivity?: (activity: CanvasChatActivity) => void
   onApproval?: (approval: NativeCanvasApproval) => void
-  onCancelReady?: (cancel: () => void) => void
-  onSteerReady?: (steer: NativeCanvasSteer | null) => void
+  onCancelReady?: (cancel: (waitForRelease?: boolean) => void | Promise<void>) => void
+  onSteerReady?: (steer: NativeCanvasSteer | null, mode?: 'interrupt') => void
   onAccepted?: () => void
   onStartRejected?: () => void
   onSkillLoaded?: (skillId: string) => void
@@ -45,7 +59,9 @@ export function sendNativeCanvasMessage(input: {
   const api = bridge()
   const requestId = crypto.randomUUID()
   return new Promise((resolve, reject) => {
-    let text = '', settled = false, cancelled = false, started = false
+    let text = '', settled = false, cancelled = false
+    // onCancelReady can immediately cancel before the start handshake exists.
+    let starting: ReturnType<typeof api.start> | null = null
     let unsubscribe = () => {}
     const finish = (result: NativeCanvasResult | Error) => {
       if (settled) return
@@ -55,19 +71,27 @@ export function sendNativeCanvasMessage(input: {
       if (result instanceof Error) reject(result)
       else resolve(result)
     }
-    const cancel = () => {
+    const cancel = (waitForRelease = false) => {
       if (settled) return
       cancelled = true
       // Settle locally even if the runtime is waiting for an IPC/native response.
       finish({ text })
-      if (started) void api.cancel(requestId).catch(() => {})
+      const stopped = starting?.then(() => waitForRelease ? api.cancel(requestId, true) : api.cancel(requestId), () => {})
+      if (waitForRelease) return stopped
+      void stopped?.catch(() => {})
     }
     unsubscribe = api.onEvent(requestId, event => {
       if (settled) return
       if (event.type === 'content-delta') { text += event.delta; input.onContent?.(event.delta, text) }
       else if (event.type === 'runtime-status') input.onStatus?.(event.label)
-      else if (event.type === 'steer-availability') input.onSteerReady?.(event.available && api.steer
-        ? async (id, message) => { if (settled || cancelled) throw new Error('本轮已结束'); await api.steer(requestId, id, message) } : null)
+      else if (event.type === 'steer-availability') {
+        if (event.available && api.steer) input.onSteerReady?.(async (id, message) => {
+          if (settled || cancelled) throw new Error('本轮已结束')
+          if (event.mode === 'interrupt') await api.steer(requestId, id, message, 'interrupt')
+          else await api.steer(requestId, id, message)
+        }, event.mode)
+        else input.onSteerReady?.(null)
+      }
       else if (event.type === 'canvas-activity') input.onCanvasActivity?.(event.activity)
       else if (event.type === 'skill-loaded') {
         if (skillIds.includes(event.skillId)) input.onSkillLoaded?.(event.skillId)
@@ -81,17 +105,22 @@ export function sendNativeCanvasMessage(input: {
     })
     input.onCancelReady?.(cancel)
     if (cancelled) return
-    void api.start({ requestId, projectId: input.projectId, canvasId: input.canvasId, threadId: input.threadId,
+    starting = api.start({ requestId, projectId: input.projectId, canvasId: input.canvasId, threadId: input.threadId,
+      ...(input.clarification?.length && { clarification: input.clarification }),
       ...(input.assetFeedback && { assetFeedback: input.assetFeedback }),
-      ...(input.assetFeedback && input.assetReference && { assetReference: input.assetReference }),
+      ...(input.assetFeedbackCardId && { assetFeedbackCardId: input.assetFeedbackCardId }),
+      ...(input.assetReference && (input.assetFeedback || dramaContinuationReceiptIds(input.message, input.assetReference).length)
+        && { assetReference: input.assetReference }),
       ...(input.draftToken && { draftToken: input.draftToken }),
+      ...(input.canvasTurnToken && { canvasTurnToken: input.canvasTurnToken }),
+      ...(input.expectedDoubaoAccount && { expectedDoubaoAccount: input.expectedDoubaoAccount }),
       agent: input.agent || 'codex', message: input.message, model: input.model,
       ...(input.reasoningEffort ? { reasoningEffort: input.reasoningEffort } : {}), skillIds, selectedNodeIds: input.selectedNodeIds,
       ...(input.contextWindow !== undefined ? { contextWindow: input.contextWindow } : {}),
-      ...(attachments?.length ? { attachments } : {}) }).then(() => {
-      started = true
+      ...(input.priorDocuments?.length ? { priorDocuments: input.priorDocuments } : {}),
+      ...(attachments?.length ? { attachments } : {}) })
+    void starting.then(() => {
       input.onAccepted?.()
-      if (cancelled) void api.cancel(requestId).catch(() => {})
     }, error => {
       if (!cancelled) input.onStartRejected?.()
       finish(error instanceof Error ? error : new Error(String(error)))

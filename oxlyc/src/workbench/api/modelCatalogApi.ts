@@ -1,5 +1,6 @@
 import { getDesktopBridge, type DesktopBridge } from '../../desktop/bridge'
 import type { BillingModelKind } from '../../api/desktopClient'
+import type { ShotModelIdentity, ShotModelPhase, ShotModelPreferences } from '../../../electron/shared/shotBlockingModelChoice'
 
 // 单一真相源：复用 desktopClient 的 BillingModelKind（含 'audio'），避免两份定义漂移。
 export type { BillingModelKind }
@@ -55,6 +56,7 @@ export type ModelCatalogVendorDto = {
 }
 
 export type ModelCatalogModelDto = {
+  imageTaskKinds?: Array<'text_to_image'|'image_edit'>
   modelKey: string
   vendorKey: string
   modelAlias?: string | null
@@ -85,6 +87,18 @@ function requireDesktopRuntime(feature: string): DesktopBridge {
   return desktop
 }
 
+export async function getShotBlockingModelPreferences(): Promise<ShotModelPreferences> {
+  const api = requireDesktopRuntime('model catalog').modelCatalog
+  if (!api.getShotBlockingModelPreferences) throw new Error('请更新桌面应用以读取站位图模型选择。')
+  return api.getShotBlockingModelPreferences()
+}
+
+export async function setShotBlockingModelPreference(phase:ShotModelPhase, choice:ShotModelIdentity|null): Promise<ShotModelPreferences> {
+  const api = requireDesktopRuntime('model catalog').modelCatalog
+  if (!api.setShotBlockingModelPreference) throw new Error('请更新桌面应用以保存站位图模型选择。')
+  return api.setShotBlockingModelPreference(phase, choice)
+}
+
 export async function listWorkbenchModelCatalogVendors(): Promise<ModelCatalogVendorDto[]> {
   const api = requireDesktopRuntime('model catalog').modelCatalog
   return (api.listVendorsAsync ? await api.listVendorsAsync() : api.listVendors()) as ModelCatalogVendorDto[]
@@ -96,21 +110,11 @@ export async function getWorkbenchModelCatalogHealth(): Promise<ModelCatalogHeal
 }
 
 export async function listWorkbenchModelCatalogModels(params?: {
+  includeImageTaskKinds?: boolean
   vendorKey?: string
   kind?: BillingModelKind
   enabled?: boolean
 }): Promise<ModelCatalogModelDto[]> {
   const api = requireDesktopRuntime('model catalog').modelCatalog
   return (api.listModelsAsync ? await api.listModelsAsync(params) : api.listModels(params)) as ModelCatalogModelDto[]
-}
-
-/** 启用/更新一个已存在的目录模型（恢复卡「一键启用被禁用的文本大脑」用）。 */
-export async function upsertWorkbenchModelCatalogModel(payload: {
-  vendorKey: string
-  modelKey: string
-  labelZh?: string
-  kind?: BillingModelKind
-  enabled?: boolean
-}): Promise<ModelCatalogModelDto> {
-  return requireDesktopRuntime('model catalog').modelCatalog.upsertModel(payload) as ModelCatalogModelDto
 }

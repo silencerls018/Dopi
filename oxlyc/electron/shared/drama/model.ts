@@ -4,7 +4,8 @@ import { ensureCharacterBases } from './characterBases'
 import { readPropProduction, type PropProduction } from './productionRules'
 import { wardrobeEditPrompt } from './wardrobeEdit'
 import { restoreSceneSupplements, type SceneSupplement } from './sceneSupplements'
-import { inspectDramaPromptText } from './promptLanguage'
+import { inspectDramaPromptText, type DramaPromptLanguage } from './promptLanguage'
+import { arrayField as list, objectField as object } from './draftFields'
 
 export type DramaAssetCategory = 'character' | 'scene' | 'prop'
 
@@ -26,6 +27,14 @@ export interface DramaDependency {
   editKind?: 'wardrobe'
 }
 
+export interface DramaStatePrompt {
+  label: string
+  prompt: string
+  negativePrompt?: string
+  editPrompt?: string
+  promptLanguage?: DramaPromptLanguage
+}
+
 export interface DramaAsset {
   id: string
   category: DramaAssetCategory
@@ -44,6 +53,7 @@ export interface DramaAsset {
   usages: DramaUsage[]
   dependencies: DramaDependency[]
   states: { label: string; scenes: string[] }[]
+  statePrompts?: DramaStatePrompt[]
   propProduction?: PropProduction
   archived: boolean
 }
@@ -84,29 +94,35 @@ function check(value: unknown, message: string): asserts value {
   if (!value) throw new Error(message)
 }
 
-function object(value: unknown, field: string): JsonObject {
-  check(value && typeof value === 'object' && !Array.isArray(value), field + ' 应为对象')
-  return value as JsonObject
-}
-
-function list(value: unknown, field: string): unknown[] {
-  check(Array.isArray(value), field + ' 应为数组')
-  return value
-}
-
 function text(value: unknown, field: string): string {
   check(typeof value === 'string' && value.trim(), field + ' 应为非空文本')
   return value
 }
 
 function words(value: unknown, field: string): string[] {
-  return list(value, field).map(v => text(v, field))
+  return list(value, field).map((v, index) => text(v, `${field}[${index}]`))
 }
 
 function optionalText(value: unknown, field: string): string {
   if (value == null) return ''
   check(typeof value === 'string', field + ' 应为文本')
   return value
+}
+
+export function readStatePrompts(value: unknown, name: string): DramaStatePrompt[] {
+  const labels = new Set<string>()
+  return list(value, name + '.state_prompts').map(entry => {
+    const item = object(entry, name + '.state_prompts')
+    const label = text(item.label, name + ' 状态名称').trim()
+    check(!labels.has(label), name + ' 的写词状态重名：' + label)
+    labels.add(label)
+    const language = item.promptLanguage
+    check(language === undefined || language === 'en' || language === 'zh', name + ' 的状态提示词语言无效')
+    return { label, prompt: text(item.prompt, name + ' 状态提示词'),
+      ...(item.negativePrompt !== undefined && { negativePrompt: text(item.negativePrompt, name + ' 状态负向词') }),
+      ...(item.editPrompt !== undefined && { editPrompt: text(item.editPrompt, name + ' 状态编辑词') }),
+      ...(language && { promptLanguage: language }) }
+  })
 }
 
 function assetKey(category: DramaAssetCategory, name: string) {
@@ -179,9 +195,10 @@ export function importDramaMasterTable(input: unknown, previous?: DramaLibrary |
   for (const kind of kinds) {
     const category = categories[kind]
     const versionMap = object(versions[category] ?? {}, 'asset_versions.' + category)
-    const rows = list(pools[category], category).map((item, i) => {
-      const row = list(item, category + ' 第 ' + (i + 1) + ' 行')
-      check(row.length === 3, category + ' 每行需要名称、出场范围和提示词')
+    const rows = list(pools[category], 'assets.' + category).map((item, i) => {
+      const path = `assets.${category}[${i}]`
+      const row = list(item, path)
+      check(row.length === 3, path + ' 每行需要名称、出场范围和提示词')
       const name = text(row[0], category + '名称')
       check(typeof row[1] === 'string', name + ' 出场范围应为文本')
       return { name, scope: row[1], prompt: analysisOnly && row[2] === '' ? '' : text(row[2], name + ' 提示词') }
@@ -213,6 +230,7 @@ export function importDramaMasterTable(input: unknown, previous?: DramaLibrary |
         typed.startsWith(kind + ':') && canonical === name && typed !== key ? [typed.slice(kind.length + 1)] : [])
       const asset: DramaAsset = {
         id, category: kind, canonicalName: name, scope, prompt, sourcePrompt: prompt, name, sourceName: name,
+        ...(spec.state_prompts !== undefined && { statePrompts: readStatePrompts(spec.state_prompts, name) }),
         ...(referenceAliases.length ? { referenceAliases } : {}),
         subject: family || parts.subject, subjectId: assetKey(kind, family || parts.subject),
         variant: optionalText(spec.variant, name + '.variant') || parts.variant, isLead: false,
@@ -246,9 +264,9 @@ export function importDramaMasterTable(input: unknown, previous?: DramaLibrary |
     return { sceneId: scene.id, sceneName: scene.name, fragment, roleKey: '', roleName: '', fit: '', state: '' }
   }
   const noProps = new Set(['无', '无（本场以对白为主）', meta.no_prop_label])
-  function recordItems(row: JsonObject, ref: DramaUsage, required = false) {
+  function recordItems(row: JsonObject, ref: DramaUsage, path: string, required = false) {
     for (const [kind, field] of [['scene', 'scenes'], ['prop', 'props']] as const) {
-      const names = words(required ? row[field] : row[field] ?? [], field)
+      const names = words(required ? row[field] : row[field] ?? [], path + '.' + field)
       for (const name of new Set(names)) {
         if (kind === 'prop' && noProps.has(name) && !byName.has(assetKey(kind, name)) && !aliases.has(assetKey(kind, name))) continue
         const asset = get(kind, name)
@@ -256,20 +274,23 @@ export function importDramaMasterTable(input: unknown, previous?: DramaLibrary |
       }
     }
   }
-  for (const entry of list(data.scene_index ?? [], 'scene_index')) {
-    const row = object(entry, 'scene_index')
-    const scene = makeScene(text(row.sc, 'sc'), text(row.scname, 'scname'), words(row.fragments ?? [], 'fragments'))
-    recordItems(row, usage(scene, ''))
-    for (const item of list(row.public_fragments ?? [], 'public_fragments')) {
-      const pub = object(item, 'public_fragments')
+  for (const [index, entry] of list(data.scene_index ?? [], 'scene_index').entries()) {
+    const path = `scene_index[${index}]`
+    const row = object(entry, path)
+    const scene = makeScene(text(row.sc, 'sc'), text(row.scname, 'scname'), words(row.fragments ?? [], path + '.fragments'))
+    recordItems(row, usage(scene, ''), path)
+    for (const [i, item] of list(row.public_fragments ?? [], path + '.public_fragments').entries()) {
+      const fragmentPath = `${path}.public_fragments[${i}]`
+      const pub = object(item, fragmentPath)
       const fragment = text(pub.fragment, 'fragment')
       check(scene.fragments.includes(fragment), scene.id + ' 未登记公共片段：' + fragment)
-      recordItems(pub, usage(scene, fragment))
+      recordItems(pub, usage(scene, fragment), fragmentPath)
     }
   }
   const indexed = sceneMap.size > 0
-  for (const entry of list(data.rows, 'rows')) {
-    const row = object(entry, 'rows')
+  for (const [index, entry] of list(data.rows, 'rows').entries()) {
+    const path = `rows[${index}]`
+    const row = object(entry, path)
     const roleKey = text(row.role_key, 'role_key')
     const role = roles.get(roleKey)
     check(role, '未登记角色：' + roleKey)
@@ -283,7 +304,7 @@ export function importDramaMasterTable(input: unknown, previous?: DramaLibrary |
     else if (fragment && !scene.fragments.includes(fragment)) scene.fragments.push(fragment)
     const ref = { ...usage(scene, fragment), roleKey, roleName: role.name, fit: text(row.fit, 'fit'), state: text(row.state, 'state') }
     get('character', text(row.asset, 'asset')).usages.push(ref)
-    recordItems(row, ref, true)
+    recordItems(row, ref, path, true)
   }
 
   const scenes = [...sceneMap.values()]
@@ -300,12 +321,15 @@ export function importDramaMasterTable(input: unknown, previous?: DramaLibrary |
   const evidenceByScene = { ...object(data.dopi_partial_source_check ?? {}, 'dopi_partial_source_check'), ...object(data.source_check ?? {}, 'source_check') }
   const characterRelations = readCharacterRelations(meta.character_relations, new Set(roles.keys()), new Set(sceneMap.keys()), evidenceByScene)
   for (const [sc, entries] of Object.entries(evidenceByScene)) {
-    evidence.set(sc, list(entries, 'source_check.' + sc).map(entry => {
-      const item = object(entry, 'source_check.' + sc)
-      const cast = Object.values(object(item.cast ?? {}, 'source_check.cast')).map(n => assetKey('character', text(n, 'source_check.cast')))
-      const names = [...cast, ...words(item.scenes ?? [], 'source_check.scenes').map(n => assetKey('scene', n)),
-        ...words(item.props ?? [], 'source_check.props').map(n => assetKey('prop', n))]
-      return { quote: text(item.quote, 'source_check.quote'), names, fragment: optionalText(item.fragment, 'source_check.fragment') }
+    const scenePath = `source_check[${JSON.stringify(sc)}]`
+    evidence.set(sc, list(entries, scenePath).map((entry, index) => {
+      const path = `${scenePath}[${index}]`
+      const item = object(entry, path)
+      const cast = Object.entries(object(item.cast ?? {}, path + '.cast')).map(([key, n]) =>
+        assetKey('character', text(n, `${path}.cast[${JSON.stringify(key)}]`)))
+      const names = [...cast, ...words(item.scenes ?? [], path + '.scenes').map(n => assetKey('scene', n)),
+        ...words(item.props ?? [], path + '.props').map(n => assetKey('prop', n))]
+      return { quote: text(item.quote, path + '.quote'), names, fragment: optionalText(item.fragment, path + '.fragment') }
     }))
   }
   for (const a of assets) {
@@ -409,7 +433,7 @@ export function importDramaMasterTable(input: unknown, previous?: DramaLibrary |
     const name = old.name === old.sourceName ? a.name : old.name
     const referenceAliases = [...new Set([...(a.referenceAliases ?? []), ...(old.referenceAliases ?? []), old.name, old.canonicalName, old.sourceName]
       .filter(alias => !!alias && alias !== name && alias !== a.canonicalName && alias !== a.sourceName))]
-    const result = { ...old, ...a, dependencies, name, ...(referenceAliases.length ? { referenceAliases } : {}),
+    const result = { ...old, ...a, dependencies, name, statePrompts: old.writingProfile ? old.statePrompts : a.statePrompts, ...(referenceAliases.length ? { referenceAliases } : {}),
       prompt: old.writingProfile || old.prompt !== old.sourcePrompt ? old.prompt : a.prompt }
     if (retainedOutfit) {
       result.prompt = result.sourcePrompt = retainedOutfit

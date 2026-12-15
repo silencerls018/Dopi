@@ -1,0 +1,80 @@
+.canvas-pet-layer[data-offered] { z-index: 33; }
+[data-pet-held], [data-pet-note] {
+  position: absolute;
+  pointer-events: none;
+  overflow: hidden;
+  border-radius: 1px;
+  clip-path: polygon(0 0, 100% 0, 100% 25%, 95% 34%, 96% 67%, 100% 74%, 100% 100%, 0 100%, 0 74%, 5% 67%, 5% 34%, 0 25%);
+}
+[data-pet-note] svg { display: block; }
+[data-pet-cart] {
+  position: absolute;
+  pointer-events: none;
+  width: 61%;
+  bottom: -2%;
+  left: 16%;
+  overflow: visible;
+}
+[data-offered] [data-canvas-pet]::before {
+  inset: -5px;
+  width: auto;
+  height: auto;
+  border-radius: 50%;
+  outline: 2px dashed #fff;
+  background: radial-gradient(ellipse,#fff9fcaf,#c9a9ff80);
+  box-shadow: 0 0 2px 3px #ae8bff, 0 0 36px 10px #c49efaaa;
+}
+.pet-incoming {
+  position: absolute;
+  bottom: calc(100% + 12px);
+  left: 50%;
+  translate: -50%;
+  pointer-events: none;
+  white-space: nowrap;
+  color: #55377a;
+  font-size: 12px;
+  font-weight: 600;
+  background: #fff9fe;
+  border: 1px solid #d7b6ff;
+  border-radius: 16px;
+  padding: 7px 12px;
+  box-shadow: 0 5px 15px #25103e28;
+}
+[data-pet-cheek="right"] .canvas-pet-sprite { scale: -1 1; }
+[data-canvas-pet][data-hide-edge="left"] { clip-path: inset(-10px -4px -10px -10px); --hide-x: 61px; }
+[data-canvas-pet][data-hide-edge="right"] { clip-path: inset(-10px -10px -10px -4px); --hide-x: -61px; }
+[data-canvas-pet][data-hide-edge="top"] { clip-path: inset(-10px -10px -12px); --hide-y: 80px; }
+[data-canvas-pet][data-hide-edge="bottom"] { clip-path: inset(-6px -10px -10px); --hide-y: -43px; }
+[data-hide-edge]::before { opacity: 0; }
+[data-hide-edge] .pet-character { translate: var(--hide-x, 0px) var(--hide-y, 0px); transition: translate .28s ease; }
+[data-hide-edge][data-pet-pose="peek"] .pet-character { translate: calc(var(--hide-x, 0px) * .58) calc(var(--hide-y, 0px) * .55); }
+@media (prefers-reduced-motion: no-preference) {
+  [data-pet-pose="wobble"] .pet-character { animation: pet-stagger .28s ease-in-out; }
+  [data-pet-pose="plop"] .pet-character { animation: pet-bump .44s ease-out; }
+  [data-pet-pose="proud"] .pet-character, [data-pet-pose="beam"] .pet-character { animation: pet-hop .57s ease; }
+  [data-pet-pose="ask"] .pet-character, [data-pet-pose="study"] .pet-character { animation: pet-breathe 2.6s ease-in-out infinite; }
+  [data-canvas-pet] .pet-character:has([data-pet-cart]) { animation: none; }
+  [data-pet-cart] { animation: pet-cart-park .62s cubic-bezier(.22,.88,.28,1) both; }
+  .pet-cart-wheel { transform-box: fill-box; transform-origin: center; animation: pet-cart-roll .62s cubic-bezier(.22,.88,.28,1); }
+  .pet-cart-load { animation: pet-cart-settle .42s .26s ease-out; }
+  .pet-cart-glint { animation: pet-cart-glow .46s .53s ease-in-out both; transform-box: fill-box; transform-origin: center; }
+  [data-pet-pose="pout"] .pet-character { animation: pet-nuzzle .78s ease-out; }
+  [data-pet-pose="giggle"] .pet-character { animation: pet-munch .29s ease-in-out 3; }
+  [data-pet-cheek] .pet-character { transform-origin: 28% 44%; }
+  [data-pet-cheek="right"] .pet-character { transform-origin: 72% 44%; }
+  [data-pet-cheek] [data-pose="squish"] { animation: pet-elastic-cheek 2.2s steps(1,end) infinite; }
+  [data-hide-edge][data-pet-pose="hide"] .pet-character { animation: pet-duck .28s ease-out; }
+}
+@keyframes pet-cart-park { from { opacity: 0; transform: translateX(17px); } 75% { transform: translateX(-1px); } }
+@keyframes pet-cart-roll { from { transform: rotate(205deg); } }
+@keyframes pet-cart-settle { 33% { transform: translateY(2px); } 70% { transform: translateY(-1px); } }
+@keyframes pet-cart-glow { from { transform: scale(0); } 50% { transform: scale(1.26); } }
+@keyframes pet-stagger { 30% { transform: rotate(-12deg); } 78% { transform: rotate(8deg); } }
+@keyframes pet-bump { 0% { transform: translateY(-14px); } 28% { transform: translateY(4px); } 64% { transform: translateY(-4px); } }
+@keyframes pet-duck { from { translate: 0 0; } }
+@keyframes pet-elastic-cheek {
+  0%, 90% { background-position: 98% 0; }
+  37% { background-position: 1.9% 98.6%; }
+  55% { background-position: 98% 98.6%; }
+  76% { background-position: 1.9% 0; }
+}

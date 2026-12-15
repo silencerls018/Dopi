@@ -4,11 +4,14 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const state = vi.hoisted(() => ({ writes: [] as Array<{ type: string; input: Record<string, unknown> }> }));
-vi.mock('../../catalog/catalogStore', () => ({ mutateCatalog: (fn: (tx: unknown) => void) => fn({
-  upsertVendor: (input: Record<string, unknown>) => state.writes.push({ type: 'vendor', input }),
-  upsertModel: (input: Record<string, unknown>) => state.writes.push({ type: 'model', input }),
-  upsertApiKey: (key: string, input: Record<string, unknown>) => state.writes.push({ type: 'key', input: { key, ...input } }),
-}) }));
+vi.mock('../../catalog/catalogStore', () => ({
+  prepareCatalogApiKey: async (vendorKey: string, input: { apiKey: string; enabled: boolean }) => ({ vendorKey, apiKey: 'prepared-' + input.apiKey, enabled: input.enabled }),
+  mutateCatalog: (fn: (tx: unknown) => void) => fn({
+    upsertVendor: (input: Record<string, unknown>) => state.writes.push({ type: 'vendor', input }),
+    upsertModel: (input: Record<string, unknown>) => state.writes.push({ type: 'model', input }),
+    upsertApiKey: (input: Record<string, unknown>) => state.writes.push({ type: 'key', input }),
+  }),
+}));
 vi.mock('../hermes/roleProfileSync', () => ({ syncGeneralApiRuntimeToMainProfile: () => undefined }));
 import { configureCodexAgent, getCodexAgentStatus, normalizeCodexSettings, readCodexAgentSettings, refreshCodexAgentModels, setCodexAgentEnabled } from './service';
 const checkLogin = async () => ({ ok: true as const });
@@ -27,6 +30,15 @@ afterEach(async () => {
   if (previous === undefined) delete process.env.OXLYC_SETTINGS_DIR; else process.env.OXLYC_SETTINGS_DIR = previous;
 });
 describe('Codex general text lifecycle', () => {
+  it('lists models from the executable whose login was verified even if discovery changes concurrently', async () => {
+    const resolveEntry = vi.fn().mockReturnValueOnce({ hostExe: root, installDir: root })
+      .mockReturnValue({ hostExe: 'different', installDir: '' });
+    const login = vi.fn(checkLogin), list = vi.fn(listModels);
+    const result = await refreshCodexAgentModels(true, { resolveEntry, checkLogin: login, listModels: list });
+    expect(result.status.resolvedPath).toBe(root);
+    expect(login).toHaveBeenCalledWith(root);
+    expect(list).toHaveBeenCalledWith(root);
+  });
   it('saves against the visible native inventory without repeating login or model reads', async () => {
     const login = vi.fn(checkLogin), list = vi.fn(listModels);
     const injected = { ...options(), checkLogin: login, listModels: list };
@@ -51,7 +63,7 @@ describe('Codex general text lifecycle', () => {
     expect((await configureCodexAgent({ model: 'selected', reasoningEffort: 'high' }, options())).ok).toBe(true);
     const run = vi.fn(async (_entry, _prompt, _system, onText, _signal, _timeout, _selection, model, _messages, effort) => { expect(model).toBe('selected'); expect(effort).toBe('high'); onText('native text'); });
     const result = await setCodexAgentEnabled(true, { ...options(), port: 0, runAgent: run });
-    expect(result.ok).toBe(true);
+    if (!result.ok) throw new Error(result.error);
     const token = readCodexAgentSettings().token;
     const baseUrl = result.status.baseUrl;
     expect((await fetch(baseUrl + '/models')).status).toBe(401);
@@ -61,6 +73,7 @@ describe('Codex general text lifecycle', () => {
     expect(await response.text()).toContain('native text'); expect(run).toHaveBeenCalledTimes(1);
     expect(Object.keys(readCodexAgentSettings()).sort()).toEqual(['enabled', 'model', 'reasoningEffort', 'token']);
     expect(state.writes.find(write => write.type === 'vendor')?.input).toMatchObject({ key: 'codex-agent', providerKind: 'openai-compatible', enabled: true });
+    expect(state.writes.find(write => write.type === 'key')?.input).toEqual({ vendorKey: 'codex-agent', apiKey: 'prepared-' + token, enabled: true });
     await setCodexAgentEnabled(false, options()); await expect(fetch(baseUrl + '/models')).rejects.toThrow();
     await setCodexAgentEnabled(true, { ...options(), port: 0, runAgent: run }); expect(readCodexAgentSettings().token).toBe(token);
   });

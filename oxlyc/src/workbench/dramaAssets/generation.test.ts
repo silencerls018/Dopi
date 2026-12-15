@@ -62,8 +62,8 @@ it('停止未开始资产，包括后续依赖批次，等待已经派发的任�
   const wait = gate()
   vi.mocked(generateDramaImage).mockImplementation(async req => { await wait.pending; return image(req.asset.id).url })
   const run = runDramaGenerationBatch(io)
-  await vi.waitFor(() => expect(generateDramaImage).toHaveBeenCalledTimes(3))
-  expect([...waitingDramaAssets('p').keys()]).toEqual(['d', 'e'])
+  await vi.waitFor(() => expect(generateDramaImage).toHaveBeenCalledTimes(1))
+  expect([...waitingDramaAssets('p').keys()]).toEqual(['b', 'c', 'd', 'e'])
   stopWaitingDramaAssets('p', ['a', 'd', 'e'])
   wait.release()
   const result = await run
@@ -89,6 +89,19 @@ beforeEach(() => {
 })
 
 describe('全剧资产生成', () => {
+  it('核对成品词后可直接提交空资产卡，其余缺词项继续显示原因', async () => {
+    const assets = ['已有成品词', '尚待写词'].map(id => ({ ...asset(id), prompt: '', sourcePrompt: '' }))
+    const io = session(assets)
+    const saved = { prompt: 'A person in a red coat.', profile: { mode: 'asset' as const, source: '已核对的提示词', fingerprint: '' as const } }
+    const approved = { ...io, reviewedWriting: new Map([[assets[0].id, saved]]) }
+    const plan = buildDramaGenerationPlan(assets, io.readRecords(), approved)
+    expect(plan.waves).toEqual([[assets[0].id]])
+    expect(plan.blocked).toEqual([{ id: assets[1].id, reason: '缺少图片提示词' }])
+    const summary = await runDramaGenerationBatch(approved)
+    expect(summary.completed).toEqual([assets[0].id])
+    expect(generateDramaImage).toHaveBeenCalledTimes(1)
+    expect(vi.mocked(generateDramaImage).mock.calls[0][0].writing?.prompt).toBe(saved.prompt)
+  })
   it('项目切换语言后仅新任务重新选词，恢复原运行保留当时的双语正文，分段不明时在授权前报错', async () => {
     const prompt = '中文：潮湿的车票。\nEnglish: A wet ticket.'
     const card = { ...asset('票'), prompt, sourcePrompt: prompt }
@@ -383,20 +396,15 @@ describe('全剧资产生成', () => {
       runWriting: { ...writing, skillNegativePrompt: writing.negativePrompt, negativePrompt: imageSettings.negative_prompt } })
   })
 
-  it('多份任务分别找回，保留已出图和真实失败，重开后的查询只认本份回执', async () => {
+  it('旧版并行批次含多份回执时分别找回，保留已出图和真实失败', async () => {
     const io = session([asset('道具')])
     const checkpoint = { taskId: 'cpu-2', vendor: 'v', modelKey: 'm', taskKind: 'text_to_image' as const }
-    vi.mocked(generateDramaImage).mockResolvedValueOnce('一').mockRejectedValueOnce(new RecoverableTimeoutError(checkpoint))
-      .mockResolvedValueOnce('三').mockRejectedValueOnce(new Error('配额不足'))
-    io.bindImage.mockImplementation(async (_project, url) => {
-      if (url === '三') throw new Error('磁盘繁忙')
-      return image(url)
-    })
-    const summary = await runDramaGenerationBatch({ ...io, imageSettings: { generationVariantCount: 4 } })
-    expect(summary).toMatchObject({ partial: ['道具'], completed: [], failed: [] })
     const records = io.readRecords()
-    expect(records['道具']).toMatchObject({ status: 'recoverable', history: [image('一')] })
-    records['道具'] = JSON.parse(JSON.stringify(records['道具']))
+    records['道具'] = { status: 'recoverable', history: [image('一')], candidateOnly: true,
+      query: checkpoint, runId: 'second', variantTotal: 4,
+      runWriting: { prompt: '道具', profile: { mode: 'asset', source: '资产提示词', fingerprint: '' } },
+      variantRuns: [{ runId: 'first', status: 'review' }, { runId: 'second', status: 'recoverable', query: checkpoint },
+        { runId: 'third', status: 'recoverable', pendingUrl: '三' }, { runId: 'fourth', status: 'failed', error: '配额不足' }] }
     io.bindImage.mockImplementation(async (_project, url) => image(url))
     vi.mocked(recoverDramaImage).mockResolvedValueOnce('二')
     await recoverDramaGeneration({ ...io, assetId: '道具' })
@@ -405,8 +413,8 @@ describe('全剧资产生成', () => {
     expect(records['道具'].selected).toBeUndefined()
     expect(records['道具'].variantRuns?.map(item => item.status)).toEqual(['review', 'review', 'review', 'failed'])
     await recoverDramaGeneration({ ...io, assetId: '道具' })
-    expect(generateDramaImage).toHaveBeenCalledTimes(4)
-    expect(mintSpendGrant).toHaveBeenCalledTimes(1)
+    expect(generateDramaImage).not.toHaveBeenCalled()
+    expect(mintSpendGrant).not.toHaveBeenCalled()
   })
 
   it('中断后只查询已经提交的份数，并标出原计划尚未提交的份数', async () => {
@@ -487,7 +495,7 @@ describe('全剧资产生成', () => {
     expect((await runDramaGenerationBatch({ ...io, pauseForLead: true })).completed).toEqual(['A夜'])
     expect(vi.mocked(generateDramaImage).mock.calls.at(-1)?.[0].references).toEqual([image('A').url])
     expect(await runDramaGenerationBatch({ ...io, pauseForLead: true })).toMatchObject({ completed: [] })
-    expect(mintSpendGrant).toHaveBeenCalledTimes(2)
+    expect(mintSpendGrant).toHaveBeenCalledTimes(4)
   })
 
   it('外图缺失时只拦相应资产，绑定后传真 URL；重做保留旧图并保存新候选', async () => {
@@ -502,16 +510,16 @@ describe('全剧资产生成', () => {
       history: [image('变体'), first], externalReferences: { 'outside.png': image('外图') } })
   })
 
-  it('跨批选未生成衍生资产会先跑来源；来源失败拦依赖并允许独立任务完成', async () => {
+  it('先生成来源，来源失败即暂停当前批次，重试后按依赖顺序继续', async () => {
     const io = session([asset('分身', '本体'), asset('本体'), asset('道具')])
     vi.mocked(generateDramaImage).mockImplementation(async ({ asset }) => {
       if (asset.id === '本体') throw new Error('失败')
       return image(asset.id).url
     })
     const summary = await runDramaGenerationBatch({ ...io, assetIds: ['分身', '道具'] })
-    expect(summary).toMatchObject({ failed: ['本体'], completed: ['道具'], blocked: [{ id: '分身', reason: '上游参考尚未就绪' }] })
+    expect(summary).toMatchObject({ failed: ['本体'], completed: [] })
     vi.mocked(generateDramaImage).mockImplementation(async ({ asset }) => image(asset.id).url)
-    expect((await runDramaGenerationBatch(io)).completed).toEqual(['本体', '分身'])
+    expect((await runDramaGenerationBatch(io)).completed).toEqual(['本体', '道具', '分身'])
   })
 
   it('下载失败及服务商超时只找回原图，不再付费生成', async () => {
@@ -593,7 +601,7 @@ describe('全剧资产生成', () => {
     expect(io.readRecords().A.history).toHaveLength(2)
   })
 
-  it('同批及跨批的独立资产均可在前一项完成前启动', async () => {
+  it('同一批一次只派发一个资产，用户单独确认的另一批可独立执行', async () => {
     const ids = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H']
     const io = session(ids.map(id => asset(id)))
     const hold = gate()
@@ -606,9 +614,9 @@ describe('全剧资产生成', () => {
     const jobs: ReturnType<typeof runDramaGenerationBatch>[] = []
     try {
       jobs.push(runDramaGenerationBatch({ ...io, assetIds: ids.slice(0, 4) }))
-      await vi.waitFor(() => expect(started).toHaveLength(4))
+      await vi.waitFor(() => expect(started).toEqual(['A']))
       jobs.push(runDramaGenerationBatch({ ...io, assetIds: ids.slice(4) }))
-      await vi.waitFor(() => expect([...started].sort()).toEqual(ids))
+      await vi.waitFor(() => expect(started).toEqual(['A', 'E']))
     } finally {
       hold.release()
       await Promise.allSettled(jobs)

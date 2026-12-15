@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import type { RpcLaunch } from '../codexAgent/rpcClient';
 import { buildNativeAccountEnv } from '../nativeAccountNetwork';
-import { AcpRpc, acpAbortable as traeAbortable, isAcpObject as traeObject, type AcpJson as TraeJson } from './acpRpc';
+import { AcpRpc, isAcpObject as traeObject, type AcpJson as TraeJson } from './acpRpc';
 
 export { isAcpObject as traeObject, type AcpJson as TraeJson, type AcpFrame as TraeFrame } from './acpRpc';
 export type TraeEntry = { hostExe: string };

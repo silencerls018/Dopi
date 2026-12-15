@@ -1,5 +1,5 @@
 import { IconBooks, IconCheck, IconClock, IconInfoCircle, IconLoader2 } from '@tabler/icons-react'
-import { breakdownStatus } from './BreakdownProgress'
+import { breakdownStatus, savedBreakdownProgress } from './breakdownStatus'
 import { useEffect, useState } from 'react'
 import { getDesktopBridge } from '../../desktop/bridge'
 import { DRAMA_OPEN_EVENT } from '../../../electron/shared/dramaAnalysisTool'
@@ -9,19 +9,19 @@ export function DramaAssetsEntry({ projectId }: { projectId: string }) {
   const open = (openSkill = false) => window.dispatchEvent(new CustomEvent(DRAMA_OPEN_EVENT, { detail: { projectId, openSkill } }))
   const job = useSkillBreakdownTask(getSkillBreakdownTask(projectId))
   const idle = job.status === 'idle' ? job : null
-  const [savedFor, setSavedFor] = useState<typeof idle>(null)
+  const [savedFor, setSavedFor] = useState<{ projectId: string; job: typeof job } | null>(null)
   useEffect(() => {
     if (!idle) return
     let live = true
     void getDesktopBridge()?.dramaAssets?.hasPendingDraft?.(projectId).then(pending => {
-      if (live) setSavedFor(pending ? idle : null)
+      if (live) setSavedFor(pending ? { projectId, job: idle } : null)
     }).catch(() => {})
     return () => { live = false }
   }, [projectId, idle])
   const draft = job.saved?.draft
   const taskText = {
-    idle: idle && savedFor === idle ? '查看暂存拆解' : '',
-    running: breakdownStatus(job) + (draft ? ` · ${draft.completed}/${draft.units.length} 段已保存` : ''),
+    idle: idle && savedFor?.projectId === projectId && savedFor.job === idle ? '查看暂存拆解' : '',
+    running: breakdownStatus(job) + (draft ? ' · ' + savedBreakdownProgress(draft) : ''),
     pausing: '正在暂停',
     paused: '拆解已暂停',
     error: breakdownStatus(job),

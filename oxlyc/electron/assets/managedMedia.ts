@@ -1,3 +1,4 @@
+import { invalidFilenameCharacters } from '../shared/textCharacters'
 import fs from 'node:fs'
 import path from 'node:path'
 import { createHash, randomUUID } from 'node:crypto'
@@ -10,7 +11,7 @@ export type MediaTag = keyof typeof tags
 export type MediaMeta = Record<string, unknown>
 
 export function fileStem(value: string, fallback = '未命名'): string {
-  const name = value.trim().replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').slice(0, 90).replace(/[. ]+$/g, '') || fallback
+  const name = value.trim().replace(invalidFilenameCharacters, '_').slice(0, 90).replace(/[. ]+$/g, '') || fallback
   return /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(name) ? '_' + name : name
 }
 
@@ -43,6 +44,25 @@ export function linkOrCopyMedia(source: string, destination: string) {
     if ((error as NodeJS.ErrnoException).code === 'EEXIST') throw error
     fs.copyFileSync(source, destination, fs.constants.COPYFILE_EXCL)
   }
+}
+
+// Reserve both names before using the OS rename. A plain title change on an
+// exFAT/network volume must not fall back to copying a multi-GB media file.
+function renameInPlace(source: string, destination: string, meta: MediaMeta) {
+  const sidecar = destination + '.meta'
+  fs.writeFileSync(sidecar, JSON.stringify(meta), { flag: 'wx' })
+  try {
+    fs.closeSync(fs.openSync(destination, 'wx'))
+    try { fs.renameSync(source, destination) }
+    catch (error) {
+      fs.rmSync(destination, { force: true })
+      throw error
+    }
+  } catch (error) {
+    fs.rmSync(sidecar, { force: true })
+    throw error
+  }
+  fs.rmSync(source + '.meta', { force: true })
 }
 
 export function availableMediaPath(root: string, folder: string, stem: string, ext: string, current?: string): string {
@@ -130,8 +150,14 @@ export function organizeMedia(root: string, relative: string, title: string | un
   if (destination !== source) {
     // Publish both possible locations before the atomic file move, so even an interrupted move resolves.
     writeJsonFileAtomic(source + '.meta', { ...meta, mediaKey: key })
-    indexMedia(root, key, destination, source)
-    if (sameDirectoryEntry(destination, source)) {
+    const caseOnly = sameDirectoryEntry(destination, source)
+    const inPlace = !caseOnly && path.dirname(destination) === path.dirname(source)
+    // Prefer the complete original until the OS atomically replaces our reserved destination.
+    if (inPlace) indexMedia(root, key, source, destination)
+    else indexMedia(root, key, destination, source)
+    if (inPlace) {
+      renameInPlace(source, destination, nextMeta)
+    } else if (caseOnly) {
       fs.renameSync(source, destination)
       fs.renameSync(source + '.meta', destination + '.meta')
       writeJsonFileAtomic(destination + '.meta', nextMeta)

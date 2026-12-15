@@ -9,7 +9,7 @@ export function asUrl(value: unknown): string {
   const trimmed = value.trim()
   // oxlyc-local:// 是项目内素材协议（抽帧 IPC 的返回值就是它）——必须放行，
   // 否则尾帧接力抽出的帧 URL 进解析即被丢弃。
-  return /^https?:\/\//i.test(trimmed) || trimmed.startsWith('/') || trimmed.startsWith('blob:') || trimmed.startsWith('oxlyc-local://') ? trimmed : ''
+  return /^(?:https?:\/\/|file:\/\/\/)/i.test(trimmed) || trimmed.startsWith('/') || trimmed.startsWith('blob:') || trimmed.startsWith('oxlyc-local://') ? trimmed : ''
 }
 
 /** 从一条 result 取可用 URL：**优先本地持久文件**（oxlyc-local://）——chip 预览永不腐烂；发送前由

@@ -30,17 +30,13 @@ import {
 let mockedUserDataRoot = "";
 const tempRoots: string[] = [];
 
-vi.mock("electron", () => ({
+vi.mock("electron", async () => ({
   app: {
     getPath: () => mockedUserDataRoot,
     getAppPath: () => process.cwd(),
   },
   // Force the plaintext key path so the round-trip works headless (no OS keychain).
-  safeStorage: {
-    isEncryptionAvailable: () => false,
-    encryptString: (s: string) => Buffer.from(s),
-    decryptString: (b: Buffer) => b.toString(),
-  },
+  safeStorage: (await import('./testSupport/testSafeStorage')).testSafeStorage,
 }));
 
 function makeTempDir(prefix: string): string {
@@ -83,13 +79,13 @@ describe("ensureBuiltinModelSeeds — 内置模型种子（启动时调一次）
 });
 
 describe("manual model entry — user journey", () => {
-  it("breaks the bootstrap deadlock: a fresh install with zero models can add its first text model and the doc-reader can then run", () => {
+  it("breaks the bootstrap deadlock: a fresh install with zero models can add its first text model and the doc-reader can then run", async () => {
     // Precondition: clean install — nothing the doc-reading agent could use.
     expect(resolveOnboardingAgentFromCatalog()).toBeNull();
     expect(listModelCatalogModels()).toHaveLength(0);
 
     // The user fills the manual form and hits 保存.
-    const result = commitManualOpenAiCompatibleModels({
+    const result = await commitManualOpenAiCompatibleModels({
       vendorName: "本地 Ollama",
       baseUrl: "http://localhost:11434/v1",
       apiKey: "ollama",
@@ -115,8 +111,8 @@ describe("manual model entry — user journey", () => {
     });
   });
 
-  it("adds multiple models under one vendor in a single save", () => {
-    const result = commitManualOpenAiCompatibleModels({
+  it("adds multiple models under one vendor in a single save", async () => {
+    const result = await commitManualOpenAiCompatibleModels({
       vendorName: "我的中转站",
       baseUrl: "https://api.relay.example.com/v1",
       apiKey: "sk-abc",
@@ -140,8 +136,8 @@ describe("manual model entry — user journey", () => {
     expect(gpt4o?.labelZh).toBe("Gpt 4o");
   });
 
-  it("records provenance as manual and writes NO http mapping (text runs via direct AI SDK path)", () => {
-    commitManualOpenAiCompatibleModels({
+  it("records provenance as manual and writes NO http mapping (text runs via direct AI SDK path)", async () => {
+    await commitManualOpenAiCompatibleModels({
       vendorName: "x",
       baseUrl: "https://api.x.test/v1",
       apiKey: "k",
@@ -151,8 +147,8 @@ describe("manual model entry — user journey", () => {
     expect(model.onboarding?.addedVia).toBe("manual");
   });
 
-  it("de-duplicates repeated model ids and rejects empty/invalid input", () => {
-    const result = commitManualOpenAiCompatibleModels({
+  it("de-duplicates repeated model ids and rejects empty/invalid input", async () => {
+    const result = await commitManualOpenAiCompatibleModels({
       vendorName: "y",
       baseUrl: "https://api.y.test/v1",
       apiKey: "k",
@@ -160,19 +156,19 @@ describe("manual model entry — user journey", () => {
     });
     expect(result.committed.map((c) => c.modelKey)).toEqual(["dup", "real"]);
 
-    expect(() =>
+    await expect(
       commitManualOpenAiCompatibleModels({ vendorName: "z", baseUrl: "ftp://nope", apiKey: "k", models: [{ id: "a" }] }),
-    ).toThrow(/http/);
-    expect(() =>
+    ).rejects.toThrow(/http/);
+    await expect(
       commitManualOpenAiCompatibleModels({ vendorName: "z", baseUrl: "https://ok.test/v1", apiKey: "", models: [{ id: "a" }] }),
-    ).toThrow(/API Key/);
-    expect(() =>
+    ).rejects.toThrow(/API Key/);
+    await expect(
       commitManualOpenAiCompatibleModels({ vendorName: "z", baseUrl: "https://ok.test/v1", apiKey: "k", models: [] }),
-    ).toThrow(/模型/);
+    ).rejects.toThrow(/模型/);
   });
 
-  it("supports Anthropic-native endpoints (blank BaseURL defaults to the official host)", () => {
-    const result = commitManualOpenAiCompatibleModels({
+  it("supports Anthropic-native endpoints (blank BaseURL defaults to the official host)", async () => {
+    const result = await commitManualOpenAiCompatibleModels({
       vendorName: "Claude 原生",
       baseUrl: "",
       apiKey: "sk-ant-xxx",
@@ -201,10 +197,10 @@ describe("manual model entry — user journey", () => {
     });
   });
 
-  it("supports OpenAI Responses relays (foxcode codex shape): persists openai-responses + bearer, survives round-trip", () => {
+  it("supports OpenAI Responses relays (foxcode codex shape): persists openai-responses + bearer, survives round-trip", async () => {
     // 这正是 2026-06-06 接不进来的那类供应商：wire_api=responses。改前 main.ts 的 2 值
     // clamp 会把它降级成 openai-compatible；改后全链路走 normalizeProviderKind，存活到底。
-    const result = commitManualOpenAiCompatibleModels({
+    const result = await commitManualOpenAiCompatibleModels({
       vendorName: "foxcode codex",
       baseUrl: "https://api.fox-code.com/v1",
       apiKey: "sk-fox-xxx",
@@ -233,8 +229,8 @@ describe("manual model entry — user journey", () => {
     });
   });
 
-  it("persists custom request headers on the vendor and surfaces them to the agent", () => {
-    commitManualOpenAiCompatibleModels({
+  it("persists custom request headers on the vendor and surfaces them to the agent", async () => {
+    await commitManualOpenAiCompatibleModels({
       vendorName: "中转站",
       baseUrl: "https://relay.example.com/v1",
       apiKey: "k",
@@ -257,14 +253,14 @@ describe("manual model entry — user journey", () => {
     });
   });
 
-  it("re-adding under the same endpoint reuses the vendor and appends models (upsert)", () => {
-    commitManualOpenAiCompatibleModels({
+  it("re-adding under the same endpoint reuses the vendor and appends models (upsert)", async () => {
+    await commitManualOpenAiCompatibleModels({
       vendorName: "same",
       baseUrl: "https://api.same.test/v1",
       apiKey: "k1",
       models: [{ id: "first" }],
     });
-    commitManualOpenAiCompatibleModels({
+    await commitManualOpenAiCompatibleModels({
       vendorName: "same",
       baseUrl: "https://api.same.test/v1",
       apiKey: "k2",
@@ -295,8 +291,8 @@ describe("normalizeProviderKind — 唯一归一化器（替代 main.ts 旧的 2
 });
 
 describe("manual entry — per-model kind（Issue #8 中转图片/视频接入）", () => {
-  it("图片模型：建 image 模型 + 比例/清晰度参数 + 参考图能力 + t2i 与 image_edit 两条 mapping", () => {
-    commitManualOpenAiCompatibleModels({
+  it("图片模型：建 image 模型 + 比例/清晰度参数 + 参考图能力 + t2i 与 image_edit 两条 mapping", async () => {
+    await commitManualOpenAiCompatibleModels({
       vendorName: "我的中转",
       baseUrl: "https://relay.example.com",
       apiKey: "sk-x",
@@ -318,8 +314,8 @@ describe("manual entry — per-model kind（Issue #8 中转图片/视频接入�
     expect(edit?.create.path).toBe("/v1/chat/completions");
   });
 
-  it("同一中转的 Nano Banana 与 Grok：image_edit mapping 按模型精确分流，不再共用错误端点", () => {
-    commitManualOpenAiCompatibleModels({
+  it("同一中转的 Nano Banana 与 Grok：image_edit mapping 按模型精确分流，不再共用错误端点", async () => {
+    await commitManualOpenAiCompatibleModels({
       vendorName: "混合图片中转",
       baseUrl: "https://mixed-relay.example.com",
       apiKey: "sk-x",
@@ -335,8 +331,8 @@ describe("manual entry — per-model kind（Issue #8 中转图片/视频接入�
     expect(edits.find((mapping) => mapping.modelKey === "grok-imagine-image-quality")?.create.path).toBe("/v1/images/edits");
   });
 
-  it("视频模型：建 video 模型 + /v1/video/generations 异步 create + 轮询 query", () => {
-    commitManualOpenAiCompatibleModels({
+  it("视频模型：建 video 模型 + /v1/video/generations 异步 create + 轮询 query", async () => {
+    await commitManualOpenAiCompatibleModels({
       vendorName: "我的中转",
       baseUrl: "https://relay.example.com",
       apiKey: "sk-x",
@@ -348,8 +344,8 @@ describe("manual entry — per-model kind（Issue #8 中转图片/视频接入�
     expect(mp?.query?.path).toBe("/v1/video/generations/{{providerMeta.task_id}}");
   });
 
-  it("视频模型同时建「图生视频」通道（缺它 → 连了首帧的节点被拒发「没有图生视频通道」）", () => {
-    commitManualOpenAiCompatibleModels({
+  it("视频模型同时建「图生视频」通道（缺它 → 连了首帧的节点被拒发「没有图生视频通道」）", async () => {
+    await commitManualOpenAiCompatibleModels({
       vendorName: "我的中转",
       baseUrl: "https://relay.example.com",
       apiKey: "sk-x",
@@ -376,8 +372,8 @@ describe("manual entry — per-model kind（Issue #8 中转图片/视频接入�
     expect(i2v?.query?.path).toBe("/v1/video/generations/{{providerMeta.task_id}}");
   });
 
-  it("混合一把加：图片+视频+文本各落对类型", () => {
-    const res = commitManualOpenAiCompatibleModels({
+  it("混合一把加：图片+视频+文本各落对类型", async () => {
+    const res = await commitManualOpenAiCompatibleModels({
       vendorName: "我的中转",
       baseUrl: "https://relay.example.com",
       apiKey: "sk-x",
@@ -390,8 +386,8 @@ describe("manual entry — per-model kind（Issue #8 中转图片/视频接入�
     expect(byKey["gpt-4o"]).toBe("text");
   });
 
-  it("缺省 kind 仍按 text（向后兼容旧调用）", () => {
-    commitManualOpenAiCompatibleModels({ vendorName: "本地", baseUrl: "http://localhost:11434/v1", apiKey: "x", models: [{ id: "llama3.1" }] });
+  it("缺省 kind 仍按 text（向后兼容旧调用）", async () => {
+    await commitManualOpenAiCompatibleModels({ vendorName: "本地", baseUrl: "http://localhost:11434/v1", apiKey: "x", models: [{ id: "llama3.1" }] });
     expect(listModelCatalogModels().find((m) => m.modelKey === "llama3.1")?.kind).toBe("text");
   });
 });

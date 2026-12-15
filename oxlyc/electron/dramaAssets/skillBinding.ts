@@ -44,7 +44,7 @@ function readWritingMaterials(files: NativeSkillFile[], project?: Project) {
         const image = saveDramaImage(project.root, project.projectId, relativePath, Buffer.from(bytes))
         attachments.push({ id: 'drama-reference-' + (attachments.length + 1), kind: 'image', url: image.url,
           fileName: relativePath, contentType: mime, sizeBytes: bytes.byteLength })
-      } catch (error) { throw new Error(relativePath + '：' + (error instanceof Error ? error.message : String(error))) }
+      } catch (error) { throw new Error(relativePath + '：' + (error instanceof Error ? error.message : String(error)), { cause: error }) }
       sections.push(relativePath + '（随本次写词提供的参考图 ' + attachments.length + '）')
     } else {
       try {
@@ -64,7 +64,7 @@ export function readWritingSkillPackage(id: string) {
 }
 
 export function readWritingSkillResource(id: string, requested: string, project: Project): WritingSkillResource {
-  if (typeof requested !== 'string' || !requested || requested.length > 240 || /[\\:\x00]/.test(requested) || path.posix.isAbsolute(requested)) {
+  if (typeof requested !== 'string' || !requested || requested.length > 240 || /[\\:]/.test(requested) || requested.includes('\0') || path.posix.isAbsolute(requested)) {
     throw new Error('请使用相对于 Skill 根目录的文件路径。')
   }
   const normalized = path.posix.normalize(requested).replace(/\/$/, '')

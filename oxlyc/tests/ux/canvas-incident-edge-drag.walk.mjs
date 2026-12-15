@@ -119,7 +119,6 @@ try {
 
   const source = win.locator('[data-node-id="source-node"]')
   const incident = win.locator('[data-edge-id="incident-edge"]')
-  const unrelated = win.locator('[data-edge-id="unrelated-edge"]')
   await source.waitFor({ state: 'visible', timeout: 5000 })
   await incident.waitFor({ state: 'attached', timeout: 5000 })
   const point = await draggablePoint(source)

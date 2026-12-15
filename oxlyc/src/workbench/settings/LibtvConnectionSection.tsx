@@ -1,5 +1,4 @@
 import { uiText } from '../../../electron/i18n/uiText'
-import React from 'react'
 import { useTranslation } from 'react-i18next'
 import { LibtvIcon } from '../../ui/onboarding/LibtvIcon'
 import { LibtvSettingsSection } from './LibtvSettingsSection'

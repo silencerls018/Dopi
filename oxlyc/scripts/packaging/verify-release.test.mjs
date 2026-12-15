@@ -1,6 +1,8 @@
 import fs from 'node:fs';
+import { createHash } from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
+import { finished } from 'node:stream/promises';
 import { createRequire } from 'node:module';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 
@@ -12,7 +14,7 @@ let root;
 beforeEach(() => { root = fs.mkdtempSync(path.join(os.tmpdir(), 'oxlyc-release-content-')); });
 afterEach(() => fs.rmSync(root, { recursive: true, force: true }));
 
-async function archive(files, { omitSeedFile } = {}) {
+async function archive(files, { omitSeedFile, entries } = {}) {
   const fixture = fs.mkdtempSync(path.join(root, 'archive-'));
   const input = path.join(fixture, 'input');
   const seed = 'resources/writing-skills/cinematic-director';
@@ -27,9 +29,11 @@ async function archive(files, { omitSeedFile } = {}) {
     fs.mkdirSync(path.dirname(destination), { recursive: true });
     fs.writeFileSync(destination, 'fixture');
   }
+  if (entries) fs.cpSync(entries, input, { recursive: true });
   require('./prompt-library-distribution.cjs').prepareReleasePromptLibrary(input);
   const output = path.join(fixture, 'app.asar');
-  await asar.createPackage(input, output);
+  // createPackage returns the output stream before the last file has necessarily flushed.
+  await finished(await asar.createPackage(input, output));
   return output;
 }
 
@@ -71,18 +75,39 @@ it('requires the complete editable writing Skill seed in the actual ASAR and exc
   expect(() => verifyReleaseArchive(extra, root)).toThrow('Unexpected release writing Skill file');
 });
 
-it('audits a source-free distribution stage against its explicit source checkout', async () => {
-  const output = await archive(['dist-electron/main.js']);
+it('audits a source-free distribution stage and verifies both packaged Windows entry points', async ({ onTestFinished }) => {
+  const node = require('../runtime/prepare-node-runtime.cjs');
+  const original = node.executableHash;
+  onTestFinished(() => { node.executableHash = original; });
+  node.executableHash = createHash('sha256').update('test-node').digest('hex');
+  const stage = path.join(root, 'stage');
+  const script = 'resources/hermes-native-bots/prepare_home.py';
+  fs.mkdirSync(path.dirname(path.join(stage, script)), { recursive: true });
+  fs.writeFileSync(path.join(stage, script), 'test-script');
+  const entries = require('./windows-runtime.cjs').stageWindowsRuntimeChecks(stage);
+  const output = await archive(['dist-electron/main.js'], { entries });
   const source = path.join(root, 'source');
   fs.mkdirSync(path.join(source, 'electron'), { recursive: true });
   fs.writeFileSync(path.join(source, 'electron/main.ts'), 'export {};');
   const appOutDir = path.join(root, 'packaged');
-  fs.mkdirSync(path.join(appOutDir, 'resources'), { recursive: true });
-  fs.copyFileSync(output, path.join(appOutDir, 'resources/app.asar'));
-  const context = { appOutDir, electronPlatformName: 'win32', arch: 1, packager: { projectDir: path.join(root, 'stage') } };
+  const resources = path.join(appOutDir, 'resources');
+  const binary = path.join(resources, 'node-runtime/node.exe');
+  const unpacked = path.join(resources, 'app.asar.unpacked', script);
+  fs.mkdirSync(path.dirname(binary), { recursive: true });
+  fs.mkdirSync(path.dirname(unpacked), { recursive: true });
+  fs.writeFileSync(binary, 'test-node');
+  fs.copyFileSync(path.join(stage, script), unpacked);
+  fs.copyFileSync(output, path.join(resources, 'app.asar'));
+  const context = { appOutDir, electronPlatformName: 'win32', arch: 1, packager: { projectDir: stage } };
   const { default: afterPack } = require('../after-pack-mac.cjs');
   await expect(afterPack(context)).rejects.toThrow('stale files');
   await expect(afterPack(context, { sourceRoot: path.join(source, 'nested', '..') })).resolves.toBeUndefined();
+  for (const file of [binary, unpacked]) {
+    const originalBytes = fs.readFileSync(file);
+    fs.writeFileSync(file, 'replaced');
+    await expect(afterPack(context, { sourceRoot: source })).rejects.toThrow('DOPI_RUNTIME_INTEGRITY_FAILED');
+    fs.writeFileSync(file, originalBytes);
+  }
 });
 
 it('keeps exclusions effective after electron-builder normalizes mixed string and file-set configuration', () => {
@@ -94,6 +119,7 @@ it('keeps exclusions effective after electron-builder normalizes mixed string an
   const filter = new FileMatcher(root, path.join(root, 'destination'), value => value, defaultSet.filter).createFilter();
   for (const [file, included] of [
     ['resources/prompt-library/prompts.json', false], ['resources/prompt-library/media/private.png', false],
+    ['resources/runtime-integrity.json', false],
     ['resources/prompt-library/sync-target.json', false], ['resources/film-crew-profiles-v2/profiles/director/SKILL.md', true],
     ['resources/writing-skills/cinematic-director/SKILL.md', true],
     ['resources/writing-skills/cinematic-director/modules/visual_hook.md', true],

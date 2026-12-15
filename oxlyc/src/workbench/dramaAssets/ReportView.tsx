@@ -70,10 +70,10 @@ export function ReportView({ doc, sceneId, sceneJump, onScene, onFilterScene, on
     const image = getReportImage(doc, a.id)
     const scenes = [...new Set(a.usages.map(u => u.sceneId))]
     return <article tabIndex={-1} data-asset-id={a.id} className="dr-report-card" key={a.id}>
-      {image && <DramaPreviewImage src={image} label={a.name}>
+      {image && <DramaPreviewImage src={image} label={a.name} assetId={a.id}>
         <img loading="lazy" src={image} alt={a.name} className="dr-report-photo" />
       </DramaPreviewImage>}
-      <div className="dr-report-card-title"><h4>{a.name}</h4><button type="button" onClick={() => onLocate(a.id)}>定位节点</button></div>
+      <div className="dr-report-card-title"><h4>{a.name}</h4><button type="button" onClick={() => onLocate(a.id)}>定位资产</button></div>
       {a.name !== a.canonicalName && <p className="dr-report-muted">{a.canonicalName}</p>}
       <div className="dr-report-chips">{scenes.length ? <>
         <span>使用场次</span>{scenes.map(id => <button type="button" key={id} onClick={() => toScene(id)}>{id}</button>)}
@@ -98,7 +98,9 @@ export function ReportView({ doc, sceneId, sceneJump, onScene, onFilterScene, on
       <div className="dr-report-chips">{r.assets.map(a => {
         if (!isProductionAsset(a)) return <span key={a.id}>{a.canonicalName}（{a.propProduction?.decision === 'integrated' ? '随场景／造型制作' : '待确认'}）</span>
         const img = getReportImage(doc, a.id)
-        return <button type="button" key={a.id} onClick={() => toAsset(a)}>{img && <img src={img} alt="" loading="lazy" />}{a.name}</button>
+        return <button type="button" key={a.id} onClick={() => toAsset(a)} data-drama-preview-src={img || undefined} data-drama-preview-label={a.name} data-drama-preview-asset={a.id}>
+          {img && <img src={img} alt="" loading="lazy" />}{a.name}
+        </button>
       })}</div>
     </article>
   }
@@ -115,7 +117,7 @@ export function ReportView({ doc, sceneId, sceneJump, onScene, onFilterScene, on
   }}>
     <header className="dr-report-head"><div><h2>{doc.library.title} · 全剧总表</h2>
       <p>{doc.library.scenes.length} 场 · {assets.length} 项资产 · 已选图 {selected}/{assets.length}</p></div>
-      <div className="dr-report-actions"><button type="button" onClick={onExport}>导出离线网页</button><button type="button" onClick={close}>返回画布</button></div>
+      <div className="dr-report-actions"><button type="button" onClick={onExport}>导出离线网页</button><button type="button" onClick={close}>返回资产库</button></div>
     </header>
     <nav className="dr-report-tabs" aria-label="查看方式">
       {([['assets', '资产清单'], ['people', '按人查看'], ['scenes', '按场查看']] as const).map(([mode, label]) =>

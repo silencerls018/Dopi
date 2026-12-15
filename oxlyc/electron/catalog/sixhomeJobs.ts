@@ -16,7 +16,8 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { materializeAssetToPath } from "./dreaminaInputFiles";
-import { buildMultipartBody, ensureSixhomeSession, sixhomeFetch } from "./sixhomeSession";
+import { ensureSixhomeSession, sixhomeFetch } from "./sixhomeSession";
+import { uploadSixhomeFile, type SixhomeUploadAttempt } from "./sixhomeUpload";
 import { writeSixhomeDiagnostics } from "./sixhomeDiagnostics";
 import {
   SIXHOME_ENDPOINTS,
@@ -30,14 +31,12 @@ import {
   extractSixhomeVisibleText,
   formatSixhomeFileSize,
   looksLikeLoggedOut,
-  parseSixhomeAudioUpload,
   parseSixhomeCreateForm,
-  parseSixhomeImageUpload,
-  readSixhomeWireParam,
+  readSixhomeVideoOptions,
+  SIXHOME_DEFAULT_MODEL_KEY,
   sixhomeAudioContentType,
   type SixhomeFormField,
   type SixhomeSubmitInput,
-  type SixhomeWireParam,
 } from "./sixhomeContract";
 import { prepareSixhomeImageFile, sixhomeFileSize } from "./sixhomeImagePrep";
 import { normalizeSixhomeMentions } from "./sixhomeMentions";
@@ -208,36 +207,6 @@ const SIXHOME_NEW_TASK_POLL_MS = 1_500;
 
 // ── 上传 ────────────────────────────────────────────────────────────────────
 
-async function uploadBytes(
-  endpoint: string,
-  field: string,
-  fileName: string,
-  contentType: string,
-  bytes: Buffer,
-): Promise<{ fileId: number; payload: unknown }> {
-  const { body, contentType: multipartType } = buildMultipartBody({}, [
-    { field, fileName, contentType, bytes },
-  ]);
-  const res = await sixhomeFetch(endpoint, {
-    method: "POST",
-    headers: {
-      "Content-Type": multipartType,
-      Referer: new URL(SIXHOME_ENDPOINTS.createPage, SIXHOME_BASE_URL).toString(),
-    },
-    body,
-  });
-  const text = res.bytes.toString("utf8");
-  let payload: unknown;
-  try {
-    payload = JSON.parse(text);
-  } catch {
-    throw new Error("6home 上传返回了无法解析的内容，请稍后重试。");
-  }
-  const fileId =
-    field === "imgfile" ? parseSixhomeImageUpload(payload).fileId : parseSixhomeAudioUpload(payload).fileId;
-  return { fileId, payload };
-}
-
 /**
  * 上传前的文件准备钩子：决定真正发出去的字节/文件名/类型。
  *
@@ -264,26 +233,22 @@ export type SixhomeUploadedFile = {
 /** 把资产 URL 列表上传成 6home 的 fileId 列表（顺序即槽位顺序）。 */
 async function uploadAssets(
   urls: string[],
-  endpoint: string,
-  field: string,
+  kind: "videoImage" | "videoAudio",
   projectId: string,
   tmpDir: string,
-  fallbackContentType: string,
-  prepare?: PrepareUploadFile,
+  prepare: PrepareUploadFile,
+  attempts: SixhomeUploadAttempt[],
 ): Promise<{ ids: number[]; files: SixhomeUploadedFile[] }> {
   const ids: number[] = [];
   const files: SixhomeUploadedFile[] = [];
-  for (const url of urls) {
+  for (const [index, url] of urls.entries()) {
     const { filePath, temp } = await materializeAssetToPath(url, projectId, tmpDir);
     if (!filePath) continue;
     try {
       const size = sixhomeFileSize(filePath);
       if (!size) continue;
-      const fileName = path.basename(filePath) || `${field}.bin`;
-      const prepared = prepare
-        ? prepare(filePath, size, fileName)
-        : { bytes: readFileSync(filePath), fileName, contentType: fallbackContentType };
-      const uploaded = await uploadBytes(endpoint, field, prepared.fileName, prepared.contentType, prepared.bytes);
+      const prepared = prepare(filePath, size, path.basename(filePath));
+      const uploaded = await uploadSixhomeFile(kind, index + 1, prepared, attempts);
       ids.push(uploaded.fileId);
       files.push({
         index: files.length,
@@ -358,24 +323,8 @@ function readParams(input: ProcessOperationInput): {
   const params = (request.params as JsonRecord | undefined) ?? {};
   const modelCtx = (input.context.model as JsonRecord | undefined) ?? {};
   const modelKey =
-    String(params.model ?? modelCtx.modelKey ?? "").trim() || "seedance-2.0-standard";
+    String(params.model ?? modelCtx.modelKey ?? "").trim() || SIXHOME_DEFAULT_MODEL_KEY;
   return { prompt: String(request.prompt ?? ""), params, modelKey };
-}
-
-/** 读 6home 的 wire 参数（wire 键优先，回落 canonical 键——见 SIXHOME_WIRE_PARAM_SOURCE）。 */
-function wireString(params: JsonRecord, wire: SixhomeWireParam): string {
-  const value = readSixhomeWireParam(params, wire);
-  if (value === undefined || value === null) return "";
-  return String(value).trim();
-}
-
-/** 读 6home 的 wire 开关（wire 键优先，回落 canonical 键）。 */
-function wireBool(params: JsonRecord, wire: SixhomeWireParam, fallback: boolean): boolean {
-  const value = readSixhomeWireParam(params, wire);
-  if (value === undefined || value === null || value === "") return fallback;
-  if (typeof value === "boolean") return value;
-  const text = String(value).toLowerCase();
-  return text === "true" || text === "1" || text === "on" || text === "yes";
 }
 
 /**
@@ -426,8 +375,10 @@ export async function fetchSixhomeCreateFormFields(): Promise<{
 export async function submitSixhomeTask(input: ProcessOperationInput): Promise<string> {
   await ensureSixhomeSession();
   const { prompt, params, modelKey } = readParams(input);
+  const uploadAttempts: SixhomeUploadAttempt[] = [];
   const diag: Record<string, unknown> = {
     mode: "http",
+    uploadAttempts,
     modelKey,
     promptChars: prompt.length,
     promptHead: prompt.slice(0, 400),
@@ -445,24 +396,8 @@ export async function submitSixhomeTask(input: ProcessOperationInput): Promise<s
     const audioUrls = Array.isArray(params.reference_audio_urls)
       ? (params.reference_audio_urls as unknown[]).map(String)
       : [];
-    const referenceUpload = await uploadAssets(
-      imageUrls,
-      SIXHOME_ENDPOINTS.uploadImage,
-      "imgfile",
-      input.projectId,
-      tmpDir,
-      "image/png",
-      prepareReferenceImage,
-    );
-    const audioUpload = await uploadAssets(
-      audioUrls,
-      SIXHOME_ENDPOINTS.uploadAudio,
-      "file",
-      input.projectId,
-      tmpDir,
-      "audio/mpeg",
-      prepareReferenceAudio,
-    );
+    const referenceUpload = await uploadAssets(imageUrls, "videoImage", input.projectId, tmpDir, prepareReferenceImage, uploadAttempts);
+    const audioUpload = await uploadAssets(audioUrls, "videoAudio", input.projectId, tmpDir, prepareReferenceAudio, uploadAttempts);
     diag.referenceFileIds = referenceUpload.ids;
     diag.audioFileIds = audioUpload.ids;
     // 上传现场：发出去多大、压没压、服务器回了什么（排查「图传上去了但任务失败」全靠它）。
@@ -472,15 +407,10 @@ export async function submitSixhomeTask(input: ProcessOperationInput): Promise<s
     }
     const submit: SixhomeSubmitInput = {
       modelKey,
-      quality: wireString(params, "quality"),
-      aspectRatio: wireString(params, "aspectRatio"),
-      duration: Number.parseInt(wireString(params, "duration"), 10) || 0,
+      ...readSixhomeVideoOptions(params),
       prompt,
       referenceFileIds: referenceUpload.ids,
       audioFileIds: audioUpload.ids,
-      generateAudio: wireBool(params, "generateAudio", true),
-      multiCamera: wireBool(params, "multiCamera", true),
-      renderCount: Number.parseInt(wireString(params, "renderCount"), 10) || 1,
     };
     // 提交前把 @ 引用补齐 + 规范化（官网前端会自动插 chip；DOPI 侧偶尔会漏，漏了上游直接拒）。
     const rawPrompt = submit.prompt;

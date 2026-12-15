@@ -13,6 +13,9 @@ import {
 } from './modelOptionResolvers'
 import { toCatalogModelOptions } from './modelOptionMappers'
 import { resolveCatalogKind } from './modelCatalogStatus'
+import { isCatalogVendorConnected } from '../../electron/shared/catalogVendorConnection'
+
+export { isCatalogVendorConnected }
 
 export const MODEL_REFRESH_EVENT = 'oxlyc-models-refresh'
 
@@ -37,22 +40,6 @@ let enabledVendorKeysPromise: Promise<Set<string>> | null = null
 let vendorNamesCache: Map<string, string> | null = null
 
 const HIDDEN_IMAGE_MODEL_ID_RE = /^(gemini-.*-image(?:-(?:landscape|portrait))?|imagen-.*-(?:landscape|portrait))$/i
-// 这几家虽声明 authType:none，但实际仍需要用户凭证：即梦是 CLI 登录态，火山语音是
-// APP_ID:ACCESS_KEY，6home 是 cookie 会话（未登录时模型不该出现）。它们必须像 bearer 渠道一样
-// 以 hasApiKey（即连接哨兵/凭证）为准。
-const AUTH_NONE_REQUIRES_CONNECTION = new Set(['dreamina', 'volcengine-speech', 'sixhome'])
-
-export function isCatalogVendorConnected(vendor: {
-  key?: string
-  enabled?: boolean
-  authType?: string
-  hasApiKey?: boolean
-}): boolean {
-  if (!vendor.enabled) return false
-  const key = String(vendor.key || '').trim().toLowerCase()
-  if (AUTH_NONE_REQUIRES_CONNECTION.has(key)) return Boolean(vendor.hasApiKey)
-  return vendor.authType === 'none' || Boolean(vendor.hasApiKey)
-}
 
 export function filterHiddenOptionsByKind(options: ModelOption[], kind?: NodeKind): ModelOption[] {
   if (kind !== 'image' && kind !== 'imageEdit') return options
@@ -100,6 +87,12 @@ export function notifyModelOptionsRefresh(detail?: RefreshDetail) {
   if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
     window.dispatchEvent(new CustomEvent<RefreshDetail>(MODEL_REFRESH_EVENT, { detail }))
   }
+}
+
+/** The desktop probe updates both the model picker and the account catalog. */
+export function notifyNativeMediaRefresh() {
+  notifyModelOptionsRefresh()
+  if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('oxlyc-model-catalog-changed'))
 }
 
 async function getEnabledVendorKeys(): Promise<Set<string>> {

@@ -78,6 +78,8 @@ it('accepts the shared native catalog only while both BOT dialogs retain a profi
     "import { SkillCatalog } from '../catalog/skill-catalog'\nconst skills = <SkillCatalog />");
   write(root, 'src/app/capabilities/catalog/skill-catalog.tsx', 'export function SkillCatalog() {}');
   expect(skillsHubEmbedPlan(root)).toEqual({ layout: 'native-catalog', edits: [] });
+  write(root, create, 'const view = <StagedCapabilities caps={caps} onToggle={toggleCap} />');
+  expect(skillsHubEmbedPlan(root)).toEqual({ layout: 'native-catalog', edits: [] });
   write(root, create, 'const view = <CapabilitiesView embedded />');
   expect(() => skillsHubEmbedPlan(root)).toThrow('BOT Skills Hub entry changed');
 });

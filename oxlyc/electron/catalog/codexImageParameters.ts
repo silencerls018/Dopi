@@ -10,7 +10,7 @@ export function codexImageCodeArguments(code: string): Record<string, unknown> |
   if (!match) return null;
   try {
     // Quote bare property names while leaving JSON string literals (including prompt text) untouched.
-    const json = match[2].replace(/("(?:\\.|[^"\\])*")|([A-Za-z_$][\w$]*)(?=\s*:)/g, (all, quoted, key) => quoted || JSON.stringify(key));
+    const json = match[2].replace(/("(?:\\.|[^"\\])*")|[A-Za-z_$][\w$]*(?=\s*:)/g, (token, quoted) => quoted || JSON.stringify(token));
     const args = JSON.parse(json);
     return args && typeof args === 'object' && !Array.isArray(args) ? args : null;
   } catch { return null; }

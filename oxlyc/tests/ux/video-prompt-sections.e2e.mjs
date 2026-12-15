@@ -107,11 +107,20 @@ try {
   await page.evaluate(() => { document.documentElement.dataset.mantineColorScheme = 'light' })
   const settings = page.getByTestId('section-settings')
   await settings.locator('summary').first().click()
-  assert.equal(await settings.locator('select').count(), 0)
+  // The sample document uses the legacy section tree. Fresh settings start on
+  // the current BOT format, which has its own independent color preferences.
+  const format = settings.getByRole('combobox', { name: '提示词格式' })
+  assert.equal(await format.inputValue(), 'compact')
+  await format.selectOption('legacy')
   assert.equal(await settings.getByText('旧版模板栏目', { exact: true }).count(), 0)
   assert.equal(await settings.locator('.prompt-sections__toolbar button').count(), 5)
-  await settings.getByRole('textbox', { name: '修改「焦段与焦点」', exact: true }).click()
+  await settings.getByRole('textbox', { name: '修改「运镜与焦点」', exact: true }).click()
   await settings.getByRole('button', { name: '改颜色', exact: true }).click()
+  const selectedSwatch = settings.locator('.prompt-sections__swatch[aria-pressed="true"]')
+  assert.equal(await selectedSwatch.evaluate(el => getComputedStyle(el).backgroundColor), 'rgb(101, 75, 177)')
+  await page.evaluate(() => { document.documentElement.dataset.mantineColorScheme = 'dark' })
+  assert.equal(await selectedSwatch.evaluate(el => getComputedStyle(el).backgroundColor), 'rgb(185, 167, 240)')
+  await page.evaluate(() => { document.documentElement.dataset.mantineColorScheme = 'light' })
   await settings.getByLabel('自选颜色', { exact: true }).fill('#123456')
   const labelColor = locator => locator.locator('.video-prompt-heading__label').first().evaluate(node => getComputedStyle(node).color)
   assert.equal(await labelColor(heading('lens').first()), 'rgb(18, 52, 86)')
@@ -120,14 +129,14 @@ try {
   await page.evaluate(() => { document.documentElement.dataset.mantineColorScheme = 'dark' })
   assert.equal(await labelColor(heading('lens').first()), 'rgb(118, 137, 157)')
   await page.evaluate(() => { document.documentElement.dataset.mantineColorScheme = 'light' })
-  const readRules = () => page.evaluate(() => JSON.parse(localStorage.getItem('oxlyc.video-prompt-sections.v2')))
+  const readRules = () => page.evaluate(() => JSON.parse(localStorage.getItem(window.videoPromptProbe.storageKey)))
   const addChild = async (parent, title) => {
     await settings.getByRole('button', { name: `为「${parent}」添加子栏目`, exact: true }).click()
     await settings.getByPlaceholder('输入栏目标题').fill(title)
     await settings.getByPlaceholder('输入栏目标题').press('Enter')
     await settings.getByRole('textbox', { name: `修改「${title}」`, exact: true }).waitFor()
   }
-  await addChild('焦段与焦点', '自定义细节')
+  await addChild('运镜与焦点', '自定义细节')
   let stored = await readRules()
   const customId = stored.find(rule => rule.title === '自定义细节').id
   assert.equal(stored.find(rule => rule.id === customId).parentId, 'prompt-section-8')
@@ -170,7 +179,7 @@ try {
   assert.equal((await readRules()).find(rule => rule.title === '新的大栏目').parentId, null)
   await addChild('新的大栏目', '根下子栏目')
   await addChild('根下子栏目', '根下子子栏目')
-  const defaultSwitch = settings.getByRole('switch', { name: '「焦段与焦点」默认展开', exact: true })
+  const defaultSwitch = settings.getByRole('switch', { name: '「运镜与焦点」默认展开', exact: true })
   const lensFoldStates = () => page.evaluate(() => {
     const probe = window.videoPromptProbe
     return [probe.editor, probe.archive].map(editor => {
@@ -179,7 +188,7 @@ try {
     })
   })
   assert.equal(await defaultSwitch.getAttribute('aria-checked'), 'true')
-  assert.equal(await defaultSwitch.evaluate(element => element.nextElementSibling.getAttribute('aria-label')), '为「焦段与焦点」添加子栏目')
+  assert.equal(await defaultSwitch.evaluate(element => element.nextElementSibling.getAttribute('aria-label')), '为「运镜与焦点」添加子栏目')
   await defaultSwitch.click()
   assert.equal(await defaultSwitch.innerText(), '默认收起')
   assert.deepEqual(await lensFoldStates(), [[true, true], [true, true]])
@@ -195,6 +204,7 @@ try {
   await page.waitForFunction(() => window.videoPromptProbe?.editor && window.videoPromptProbe?.archive)
   assert.equal(await labelColor(heading('lens').first()), 'rgb(18, 52, 86)')
   await settings.locator('summary').first().click()
+  await format.selectOption('legacy')
   assert.equal(await defaultSwitch.getAttribute('aria-checked'), 'false')
   assert.deepEqual(await lensFoldStates(), [[true, true], [true, true]])
   assert.equal(await editor.locator('[data-video-prompt-heading="lens"] button').first().getAttribute('aria-expanded'), 'false')

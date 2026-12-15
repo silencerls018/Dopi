@@ -60,9 +60,9 @@ export function MusicSettingsSection(): JSX.Element {
     {view ? <fieldset disabled={saving} className="grid gap-5 border-0 p-0">
       <section aria-labelledby="music-analysis-heading" className="grid gap-3 rounded-oxlyc border border-oxlyc-line p-4">
         <h3 id="music-analysis-heading" className="text-body font-medium">{uiText('musicAnalysisAndPrompts')}</h3>
-        <p className={helpClass}>Hermes 跟随主设置。原生工具复用画布接入，可在音乐工作台切换工具与模型。</p>
+        <p className={helpClass}>{uiText('musicToolSource')}</p>
         <p className={helpClass}>{view.analysisLabel || 'Hermes'}</p>
-        <button type="button" className={linkClass} onClick={() => { void getDesktopBridge()?.music?.open() }}>打开音乐工作台设置</button>
+        <button type="button" className={`justify-self-start py-1 ${linkClass}`} onClick={() => { void getDesktopBridge()?.music?.open() }}>{uiText('musicOpenSettings')}</button>
       </section>
       <section aria-labelledby="elevenlabs-heading" className="grid gap-3 rounded-oxlyc border border-oxlyc-line p-4">
         <h3 id="elevenlabs-heading" className="text-body font-medium">{uiText('elevenlabsAiMusicGeneration')}</h3>

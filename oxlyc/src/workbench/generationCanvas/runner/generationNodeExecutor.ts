@@ -9,9 +9,13 @@ import { applyRelayFirstFrame } from './relayFrameResolver'
 import { withConnectedTextPrompts } from './connectedTextPrompt'
 import { generateText } from './textActions'
 import { generateVideo } from './videoActions'
+import { isProductionShot, readShotDiagramUrls } from './sceneBlocking'
+import { captureGenerationOrigin } from './generationOwner'
 
 export type GenerationNodeExecutorContext = {
   preservePrompt?: boolean
+  blockingDiagramUrls?: readonly string[]
+  otherCanvases?: CatalogTaskActionOptions['otherCanvases']
   origin?: CatalogTaskActionOptions['origin']
   nodes?: GenerationCanvasNode[]
   edges?: GenerationCanvasEdge[]
@@ -38,10 +42,14 @@ export const generationNodeExecutor: GenerationNodeExecutor = async (node, conte
     ...(grantId ? { grantId } : {}),
     ...(context?.idempotencyKey ? { idempotencyKey: context.idempotencyKey } : {}),
   }
+  const origin = context?.origin ?? captureGenerationOrigin(node.title)
+  const diagrams = context?.blockingDiagramUrls ?? (isProductionShot(node) ? await readShotDiagramUrls(origin.projectId, context?.nodes ?? []) : [])
   if (executionKind === 'image') {
+    if (node.meta?.shotBlockingReuse && node.result?.type === 'image' && node.result.url) return node.result
     const references = resolveGenerationReferences(node, context)
     const promptNode = withConnectedTextPrompts(node, context)
-    return generateImage(promptNode, { references, ...gate, ...(context?.preservePrompt && { preservePrompt: true }), ...(onProgress ? { onProgress } : {}) })
+    return generateImage(promptNode, { references, ...gate, origin, blockingDiagramUrls: diagrams, blockingCanvasNodes: context?.nodes,
+      ...(context?.preservePrompt && { preservePrompt: true }), ...(onProgress ? { onProgress } : {}) })
   }
   if (executionKind === 'video') {
     const references = resolveGenerationReferences(node, context)
@@ -49,7 +57,9 @@ export const generationNodeExecutor: GenerationNodeExecutor = async (node, conte
     // 抽帧失败会抛错 → 节点标人话错误、不裸跑（不冒充不变量）。
     await applyRelayFirstFrame(references, context?.origin?.projectId)
     const promptNode = withConnectedTextPrompts(node, context)
-    return generateVideo(promptNode, { references, ...gate, ...(onProgress ? { onProgress } : {}) })
+    return generateVideo(promptNode, { references, ...gate, origin, blockingDiagramUrls: diagrams, blockingCanvasNodes: context?.nodes,
+      canvasEdges: context?.edges, otherCanvases: context?.otherCanvases,
+      ...(onProgress ? { onProgress } : {}) })
   }
   if (executionKind === 'text') {
     return generateText(node, onProgress ? { onProgress } : undefined)
@@ -64,5 +74,3 @@ export const generationNodeExecutor: GenerationNodeExecutor = async (node, conte
   }
   throw new Error(`${node.kind} generation is not implemented yet`)
 }
-
-export const placeholderGenerationNodeExecutor = generationNodeExecutor

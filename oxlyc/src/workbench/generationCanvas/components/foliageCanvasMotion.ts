@@ -43,15 +43,19 @@ export function attachFoliageCanvasMotion(stage: HTMLElement, scene: FoliageGlas
     const delta = Math.min((now - last) / 1000, 0.1); last = now
     const options = readOptions()
     const still = media.matches || options.strength === 0
-    const editing = held.size > 0 || now < wheelUntil || Boolean(stage.querySelector(':focus:is(input,textarea,select,[contenteditable="true"])'))
-      || Boolean(document.activeElement?.closest(EDITOR) && stage.contains(document.activeElement))
+    const focused = document.activeElement
+    const editing = held.size > 0 || now < wheelUntil
+      || Boolean(focused?.closest(EDITOR) && stage.contains(focused))
       || Boolean(useGenerationCanvasStore.getState().pendingConnectionSourceId)
       || stage.dataset.dragging === 'true' || stage.dataset.panning === 'true'
-    const covered = Boolean(document.querySelector('[data-canvas-orb-board], [role="dialog"][aria-modal="true"]'))
-    const frozen = editing || hoverBlocked || covered || !document.hasFocus()
+    const frozen = editing || hoverBlocked || !document.hasFocus()
+      || Boolean(document.querySelector('[data-canvas-orb-board], [role="dialog"][aria-modal="true"]'))
     const nextPaused = still || frozen
-    if (paused !== nextPaused) { paused = nextPaused; scene.setPaused(nextPaused) }
-    stage.dataset.foliagePaused = String(nextPaused)
+    if (paused !== nextPaused) {
+      paused = nextPaused
+      scene.setPaused(nextPaused)
+      stage.dataset.foliagePaused = String(nextPaused)
+    }
     if (frozen && !still) return
     const damping = 1 - Math.exp(-delta * 9)
     smooth.x += ((still ? 0 : point.x * options.strength) - smooth.x) * damping

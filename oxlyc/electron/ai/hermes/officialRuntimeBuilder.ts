@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { assertVerifiedRelease, type RuntimePaths } from './portable/manifest';
 import { assertSafeAncestors, verifyRuntimeInventory } from './portable/archive';
+import { runtimeCleanupError } from './portable/diagnostics';
 import type { InstalledRuntime } from './portable/store';
 import { assertOfficialHermesRelease, downloadOfficialHermesSource, type OfficialHermesRelease } from './officialRelease';
 import { stopOwnedHermesProcess } from './runtimeProcess';
@@ -241,9 +242,16 @@ export async function buildOfficialRuntime(options: OfficialBuildOptions): Promi
     } else if (toolchain.manager === 'npm') {
       await execute(binaries.node, [binaries.npm, 'ci', '--workspace', 'apps/desktop', '--ignore-scripts', '--no-audit', '--no-fund'], desktopRepo, env, signal, 20 * 60_000);
     } else throw Error('OFFICIAL_PACKAGE_MANAGER_UNSUPPORTED');
+    const hasWebapp = Number(release.version.split('.')[0]) >= 1;
+    if (hasWebapp) {
+      await execute(desktopNode, [toolchainHelper, 'webapp', desktopRepo], desktopRepo, desktopEnv, signal, 15 * 60_000);
+    }
     await execute(desktopNode, [desktopHelper, request], desktopRoot, desktopEnv, signal, 60_000);
     if (!workspace) await removeOwned(root, runtime.desktop);
     await execute(desktopNode, [toolchainHelper, 'vite', request], path.join(desktopRepo, 'apps/desktop'), desktopEnv, signal, 15 * 60_000);
+    if (hasWebapp) {
+      await fs.rename(path.join(desktopRepo, 'apps/desktop/dist-webapp'), path.join(desktopOutput, 'webapp'));
+    }
     if (workspace) {
       await removeOwned(root, runtime.desktop);
       await fs.cp(desktopOutput, within(root, runtime.desktop), { recursive: true, dereference: false, errorOnExist: true, force: false });
@@ -266,11 +274,11 @@ export async function buildOfficialRuntime(options: OfficialBuildOptions): Promi
     // Never remove a checkout while an unconfirmed child tree can still use it.
     if (workspace && !(error as { preserveCandidate?: boolean })?.preserveCandidate) {
       try { await workspace.dispose(); workspace = undefined; }
-      catch (cleanup) { throw Object.assign(new AggregateError([error, cleanup], 'OFFICIAL_BUILD_WORKSPACE_CLEANUP_FAILED'), { preserveCandidate: true }); }
+      catch (cleanup) { throw Object.assign(runtimeCleanupError('OFFICIAL_BUILD_WORKSPACE_CLEANUP_FAILED', error, cleanup), { preserveCandidate: true }); }
     }
     if (owned && !(error as { preserveCandidate?: boolean })?.preserveCandidate) {
       try { await assertSafeAncestors(root, false); await fs.rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); }
-      catch (cleanup) { throw new AggregateError([error, cleanup], 'OFFICIAL_BUILD_CLEANUP_FAILED', { cause: error }); }
+      catch (cleanup) { throw runtimeCleanupError('OFFICIAL_BUILD_CLEANUP_FAILED', error, cleanup); }
     }
     throw error;
   }

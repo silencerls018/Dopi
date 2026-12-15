@@ -38,7 +38,7 @@ export async function verifyDramaTurnaround(app, page, lib, alternativeImage, te
   assert.equal(await workingImage(), candidateUrl)
   await lib.getByRole('button', { name: '取消暂用', exact: true }).click()
   await lib.locator('.inspector-provisional').waitFor({ state: 'detached' })
-  assert.ok(!await workingImage())
+  assert.equal(await workingImage(), candidateUrl, 'A single candidate remains unambiguous for video references after clearing provisional use')
   await candidate.click()
   await page.waitForFunction(() => document.querySelector('.inspector-selected')?.naturalWidth > 0)
   assert.equal(await boardPreview.evaluate(img => img.parentElement.dataset.preview), 'selected')

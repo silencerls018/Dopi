@@ -94,8 +94,8 @@ export function readLegacyProjectSummary(rootPath: string): Omit<WorkspaceProjec
   }
 }
 
-export function migrateLegacyProjectFolder(rootPath: string): WorkspaceProjectRecordV2 | null {
-  if (isLegacyProjectSuppressed(rootPath)) {
+export function migrateLegacyProjectFolder(rootPath: string, explicitOpen = false): WorkspaceProjectRecordV2 | null {
+  if (!explicitOpen && isLegacyProjectSuppressed(rootPath)) {
     return null;
   }
   if (hasWorkspaceManifest(rootPath)) {

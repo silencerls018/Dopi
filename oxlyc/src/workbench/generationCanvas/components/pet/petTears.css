@@ -1,0 +1,47 @@
+[data-pet-tears] {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-pet-tears] { display: none; }
+}
+.pet-bonk { animation: pet-bonk .46s ease-out both; }
+.pet-dizzy-star { animation: pet-orbit 1.2s linear infinite; }
+.pet-spout { animation: pet-wail .38s ease-in-out infinite alternate; }
+.pet-splash { animation: pet-splash .49s ease-in infinite; }
+circle.pet-splash { animation-delay: -.22s; }
+.pet-teardrop { animation: pet-teardrop 1.28s ease-in infinite; }
+.pet-tear-glint { animation: pet-glint .89s ease-in-out infinite; }
+[data-pet-tears] g + g :is(.pet-splash, .pet-teardrop, .pet-tear-glint) { animation-delay: -.45s; }
+@keyframes pet-bonk {
+  from { opacity: 0; transform: scale(.5); }
+  33%, 62% { opacity: 1; transform: scale(1.1); }
+  to { opacity: 0; transform: scale(1.2); }
+}
+@keyframes pet-orbit {
+  from { transform: scaleY(.24) rotate(0deg) translateX(25px) rotate(0deg) scaleY(4.17); }
+  to { transform: scaleY(.24) rotate(360deg) translateX(25px) rotate(-360deg) scaleY(4.17); }
+}
+@keyframes pet-wail {
+  from { transform: scale(.84, .82) rotate(-5deg); }
+  to { transform: scale(1.04, 1.1) rotate(5deg); }
+}
+@keyframes pet-splash {
+  from { transform: translate(-22px, 2px) scale(.5); }
+  54% { opacity: 1; transform: translate(-30px, 13px) scale(.95); }
+  to { opacity: 0; transform: translate(-34px, 32px) scale(.5); }
+}
+@keyframes pet-teardrop {
+  from { transform: scale(.23); }
+  39% { transform: translateY(2px) scale(.68); }
+  68% { opacity: 1; transform: translateY(7px) scale(.93); }
+  91%, to { opacity: 0; transform: translateY(19px) scale(.44); }
+}
+@keyframes pet-glint {
+  0%, 100% { transform: scale(.52); }
+  50% { transform: scale(1.1); }
+}

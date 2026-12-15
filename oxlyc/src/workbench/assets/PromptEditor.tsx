@@ -1,6 +1,7 @@
 import React from 'react'
 import { createPortal } from 'react-dom'
-import { useEditor, EditorContent, type Editor, type JSONContent } from '@tiptap/react'
+import { useEditor, EditorContent, type Editor } from '@tiptap/react'
+import { closeHistory } from '@tiptap/pm/history'
 import { IconDeviceFloppy, IconCopy, IconPaperclip, IconListCheck, IconClipboard, IconMaximize } from '@tabler/icons-react'
 import { useTranslation } from 'react-i18next'
 import StarterKit from '@tiptap/starter-kit'
@@ -8,10 +9,11 @@ import Placeholder from '@tiptap/extension-placeholder'
 import { exitSuggestion } from '@tiptap/suggestion'
 import { cn } from '../../utils/cn'
 import { AssetMention } from './AssetMentionNode'
+import { DisconnectedMentions } from './disconnectedMentions'
 import { createAssetMentionSuggestion } from './AssetMentionSuggestion'
 import type { MentionSuggestionItem } from './AssetMentionSuggestionList'
-import { promptToContent } from './promptEditorContent'
-import { encodeMention, type PromptMentionReference } from './promptMentions'
+import { contentToPrompt, promptToContent } from './promptEditorContent'
+import type { PromptMentionReference } from './promptMentions'
 import {
   createVideoPromptHeadingHighlightPlugin,
   VideoPromptHeadingHighlight,
@@ -23,15 +25,6 @@ import { PromptTextColorHighlight } from '../common/promptTextColorHighlight'
 // 生成节点的描述框(规范 §4):Tiptap 编辑器替换原 textarea —— 句中可放 18px 缩略图 chip(@ 内联引用),
 // 内容与 node.prompt 字符串双向同步(持久化用 @[asset:url] 标记,见 promptMentions)。
 // 纯文字 prompt 完全等价于以前的 textarea 体验;只有插入 chip 时才出现内联图。
-
-// Tiptap doc → node.prompt 字符串(assetMention → @[asset:url] 标记;段落 → \n)。
-function contentToPrompt(editor: Editor): string {
-  const json = editor.getJSON()
-  const paragraphs = (json.content || []).map((para: JSONContent) =>
-    (para.content || []).map((n: JSONContent) => (n.type === 'assetMention' ? encodeMention(String(n.attrs?.url || '')) : (n.text || ''))).join(''),
-  )
-  return paragraphs.join('\n')
-}
 
 type PromptEditorProps = {
   value: string
@@ -48,7 +41,7 @@ type PromptEditorProps = {
    */
   mentionCandidates?: PromptMentionReference[]
   /** 打 @ 时按 query 给候选（当前参考 / 画布 / 素材库三组）。缺省 = 不开 @ 面板。 */
-  mentionSearch?: (query: string) => MentionSuggestionItem[]
+  mentionSearch?: (query: string, insideAssetSection?: boolean) => MentionSuggestionItem[]
   /** 选中候选：负责真的建立引用（建边/落上传槽），返回最终 chip 引用（编号 + 档案措辞）；返回 null = 没插成。 */
   onMentionSelect?: (item: MentionSuggestionItem) => PromptMentionReference | null
   /** S6-4 节点锁:false=只读(Tiptap 官方 editable/setEditable);缺省可编辑。 */
@@ -72,6 +65,7 @@ type TextMenuState = {
 
 export default function PromptEditor({ value, onChange, placeholder, className, style, onBlur, onReady, mentionCandidates, mentionSearch, onMentionSelect, editable, onBrowseAssets, onSaveSelectedText, suggestionEnabled = true, onExpand }: PromptEditorProps): JSX.Element {
   const { t } = useTranslation()
+  const disconnected = React.useContext(DisconnectedMentions)
   const [textMenu, setTextMenu] = React.useState<TextMenuState | null>(null)
   const onChangeRef = React.useRef(onChange)
   React.useEffect(() => { onChangeRef.current = onChange }, [onChange])
@@ -87,7 +81,7 @@ export default function PromptEditor({ value, onChange, placeholder, className, 
   React.useEffect(() => { suggestionEnabledRef.current = suggestionEnabled }, [suggestionEnabled])
   const suggestionExt = React.useMemo(
     () => createAssetMentionSuggestion({
-      getCandidates: (query) => searchRef.current?.(query) ?? [],
+      getCandidates: (query, insideAssetSection) => searchRef.current?.(query, insideAssetSection) ?? [],
       onSelect: (item) => selectRef.current?.(item) ?? null,
       isEnabled: () => suggestionEnabledRef.current,
     }),
@@ -112,7 +106,7 @@ export default function PromptEditor({ value, onChange, placeholder, className, 
       transformPastedText: normalizeVideoPromptLayout,
     },
     onUpdate: ({ editor: current }) => {
-      const next = contentToPrompt(current)
+      const next = contentToPrompt(current.getJSON())
       lastStringRef.current = next
       onChangeRef.current(next)
     },
@@ -166,14 +160,29 @@ export default function PromptEditor({ value, onChange, placeholder, className, 
       const url = String(docNode.attrs.url || '')
       const reference = references.find((candidate) => candidate.url === url)
       const nextIndex = reference?.index ?? null
-      const nextKind = reference?.kind ?? 'image'
+      const nextKind = reference?.kind ?? docNode.attrs.kind
       const nextLabel = reference?.label ?? null
       if (docNode.attrs.index === nextIndex && docNode.attrs.kind === nextKind && docNode.attrs.label === nextLabel) return
       transaction = transaction.setNodeMarkup(pos, undefined, { ...docNode.attrs, index: nextIndex, kind: nextKind, label: nextLabel })
       changed = true
     })
-    if (changed) editor.view.dispatch(transaction)
+    if (changed) editor.view.dispatch(transaction.setMeta('addToHistory', false).setMeta('preventUpdate', true))
   }, [editor, mentionCandidates])
+
+  const clearDisconnected = () => {
+    if (!editor || editor.isDestroyed || !editor.isEditable) return
+    // Delete only the indicated atoms in a single undoable edit. Keep the author's whitespace and selection.
+    const transaction = closeHistory(editor.state.tr)
+    editor.state.doc.descendants((node, pos) => {
+      if (node.type.name !== 'assetMention' || !disconnected.includes(node.attrs.url)) return
+      const start = transaction.mapping.map(pos)
+      transaction.delete(start, start + node.nodeSize)
+    })
+    if (!transaction.docChanged) return
+    editor.view.dispatch(transaction)
+    editor.view.dispatch(closeHistory(editor.state.tr))
+    editor.commands.focus()
+  }
 
   React.useEffect(() => {
     if (!textMenu) return undefined
@@ -305,6 +314,18 @@ export default function PromptEditor({ value, onChange, placeholder, className, 
 
   return (
     <>
+      {disconnected.length > 0 && (
+        <div className="sticky top-0 z-[1] mb-1 flex flex-wrap items-center justify-between gap-x-2 rounded-oxlyc-sm bg-oxlyc-paper px-1 py-0.5 text-caption text-oxlyc-ink-80">
+          <span role="status">{t('assetLibrary.disconnectedMentionSummary', { total: disconnected.length })}</span>
+          {editable !== false && (
+            <button type="button" data-clear-disconnected-mentions=""
+              className="shrink-0 cursor-pointer rounded-oxlyc-sm border-0 bg-transparent px-1 py-0.5 text-caption font-medium text-oxlyc-accent hover:bg-oxlyc-accent-soft"
+              onMouseDown={event => event.preventDefault()} onClick={clearDisconnected}>
+              {t('assetLibrary.clearDisconnectedMentions')}
+            </button>
+          )}
+        </div>
+      )}
       <EditorContent
         editor={editor}
         data-canvas-text-scroll="true"

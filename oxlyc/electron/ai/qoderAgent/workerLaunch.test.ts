@@ -7,6 +7,7 @@ import path from 'node:path';
 describe("Qoder 无头 agent 启动契约", () => {
   it('reads current account model names without a hardcoded catalog', () => {
     expect(parseQoderModels('MODEL\r\nAuto\r\nQwen3.8-Flash\r\nNew-Model\r\nAuto\r\n')).toEqual(['Auto', 'Qwen3.8-Flash', 'New-Model']);
+    expect(parseQoderModels('\x1b[1mMODEL\x1b[0m\n\x1b[32mAuto\x1b[0m')).toEqual(['Auto']);
     expect(parseQoderModels('Login failed')).toEqual([]);
   });
   it('resolves a nondefault installation, discovered executable and standalone CLI, without fallback from a bad manual path', () => {
@@ -24,6 +25,22 @@ describe("Qoder 无头 agent 启动契约", () => {
       expect(resolveQoderAgentEntry({}, root, cli, [])).toEqual({ hostExe: cli, installDir: root });
       fs.mkdirSync(path.join(root, '.qoder/bin/qodercli'), { recursive: true });
       expect(resolveQoderAgentEntry({}, root, '', [])).toBeNull();
+    } finally { fs.rmSync(root, { recursive: true, force: true }); }
+  });
+  it.each(['resources/app/product.json', 'resources/app.asar'])('skips a desktop install with %s and no worker, including registry and manual paths', marker => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'qoder-ide-'));
+    try {
+      const ide = path.join(root, 'Qoder');
+      const exe = path.join(ide, 'Qoder.exe');
+      const file = path.join(ide, marker);
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, '{}');
+      fs.writeFileSync(exe, '');
+      const cli = path.join(root, 'qoder.exe');
+      fs.writeFileSync(cli, '');
+      expect(resolveQoderAgentEntry({}, root, '', [ide, exe])).toBeNull();
+      expect(resolveQoderAgentEntry({}, root, exe, [cli])).toBeNull();
+      expect(resolveQoderAgentEntry({}, root, '', [ide, exe, cli])).toEqual({ hostExe: cli, installDir: root });
     } finally { fs.rmSync(root, { recursive: true, force: true }); }
   });
   it('detects CN installs from default directories and registry icons', () => {

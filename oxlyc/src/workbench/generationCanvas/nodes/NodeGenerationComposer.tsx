@@ -7,14 +7,15 @@ import { AnimatePresence, motion } from 'framer-motion'
 import { IconFileText, IconMaximize } from '../../../vendor/tablerIcons'
 import { AssetThumbnail } from '../../../media/AssetThumbnail'
 import { OxlycLoadingMark } from '../../../design'
-import { SemanticDotIcon } from '../../../ui/animation/SemanticDotIcon'
-import { GenerateActionIcon } from '../../../ui/animation/GenerateActionIcon'
+import { NodeGenerateButton } from './NodeGenerateButton'
+import { useGenerationCost } from './useGenerationCost'
 import { cn } from '../../../utils/cn'
 import { fetchUserPrompts, type PromptMediaType, type PromptReferenceImage } from '../../api/promptLibraryApi'
 import PromptEditor from '../../assets/PromptEditor'
 import { promptToContent } from '../../assets/promptEditorContent'
 import { useCurrentVideoReferenceAssets } from '../../assets/useDramaVideoReferences'
 import { useNodeMentionSource } from './useNodeMentionSource'
+import { NodeMentionScope } from './NodeMentionScope'
 import type { GenerationCanvasNode } from '../model/generationCanvasTypes'
 import { useGenerationCanvasStore } from '../store/generationCanvasStore'
 import { useGenerationModelOptions, findModelOptionByIdentifier } from '../adapters/modelOptionsAdapter'
@@ -24,7 +25,8 @@ import { collectUngeneratedReferenceAncestors } from '../runner/referenceAncesto
 import { buildDependencyWaves } from '../runner/dependencyWaves'
 import { useBatchPlanPreviewStore } from '../components/batchPlanPreview'
 import NodeParameterControls from './NodeParameterControls'
-import { GENERATE_BUTTON_CLASS } from './nodeComposerStyles'
+import { ShotBlockingUsageList } from './ShotBlockingUsageList'
+import { isBlockingDiagram } from '../../../../electron/shared/blockingLineArt'
 import type { InlineComposerIntent } from './NodeInlineComposer'
 import { useNodeAssetDrop } from './useNodeAssetDrop'
 import { persistActiveWorkbenchProjectNow } from '../../project/workbenchProjectSession'
@@ -293,6 +295,7 @@ export default function NodeGenerationComposer({ node, visualSize, inline = fals
   const quantityAddress = nodeSelectedModelAddress(node.meta || {})
   const quantityModel = findModelOptionByIdentifier(quantityModels, quantityAddress.modelKey, quantityAddress.vendorKey)
   const variantCount = effectiveGenerationVariantCount(inlineQuantity ?? parseGenerationVariantCount(String(node.meta?.generationVariantCount || 1)), quantityModel?.meta)
+  const cost = useGenerationCost(node, quantityAddress.vendorKey, variantCount, canGenerateNow && !hasPendingRefs)
   const setVariantCount = onInlineQuantityChange ?? ((quantity: GenerationVariantCount) => {
     const store = useGenerationCanvasStore.getState()
     const latest = store.nodes.find((candidate) => candidate.id === node.id)
@@ -306,7 +309,8 @@ export default function NodeGenerationComposer({ node, visualSize, inline = fals
   const promptPickerPopoverRef = React.useRef<HTMLDivElement | null>(null)
   // 拖文件到卡 → 加为参考（捷径 A）。仅当当前模式有数组参考槽时接管拖拽。
   const { acceptsDrop, isDragOver, isUploading, dropHandlers } = useNodeAssetDrop(node)
-  const { assets: projectAssets, linkAssets, sceneLooks, loading: projectAssetsLoading } = useCurrentVideoReferenceAssets(isVideoLikeGenerationNodeKind(node.kind))
+  const videoReferences = isVideoLikeGenerationNodeKind(node.kind)
+  const { assets: projectAssets, linkAssets, sceneLooks, loading: projectAssetsLoading } = useCurrentVideoReferenceAssets(videoReferences || isImageLikeGenerationNodeKind(node.kind))
   const mentionLibraryAssets = React.useMemo(
     () => projectAssets
       .filter((asset) => (asset.kind === 'image' || asset.kind === 'video' || asset.kind === 'audio') && asset.renderUrl)
@@ -314,7 +318,7 @@ export default function NodeGenerationComposer({ node, visualSize, inline = fals
     [projectAssets],
   )
   const { orderedMentionReferences: mentionCandidates, mentionSearch, onMentionSelect } =
-    useNodeMentionSource(node, mentionLibraryAssets, sceneLooks)
+    useNodeMentionSource(node, mentionLibraryAssets, videoReferences ? sceneLooks : undefined)
   const insertMention = React.useCallback((url: string) => {
     if (!promptEditor || promptEditor.isDestroyed) return
     const reference = mentionCandidates.find((candidate) => candidate.url === url)
@@ -462,14 +466,16 @@ export default function NodeGenerationComposer({ node, visualSize, inline = fals
         return
       }
       if (!canRunGenerationNode(latest, { nodes: state.nodes, edges: state.edges })) return
+      const priceTicket = cost.beforeGenerate()
+      if (priceTicket === null) return
       // ×N 变体连发（样张拍板 2026-07-29）：一次确认按 N 张报成本，串行连跑，出图堆进本节点历史。
       if (variantCount > 1) {
-        await confirmAndRunNodeVariants(node.id, variantCount)
+        await confirmAndRunNodeVariants(node.id, variantCount, { priceTicket })
         return
       }
       // 已有结果的「重新生成」原地回填：新图进当前节点堆叠并设为主图，不再复制新节点。
-      if (hasResult) await regenerateNodeInPlace(node.id)
-      else await confirmAndRunNode(node.id)
+      if (hasResult) await regenerateNodeInPlace(node.id, priceTicket)
+      else await confirmAndRunNode(node.id, { priceTicket })
     } finally { generateInFlight.current = false; setPreparingVoice(false) }
   }
 
@@ -515,9 +521,8 @@ export default function NodeGenerationComposer({ node, visualSize, inline = fals
     else button?.click()
   }, [intent, promptEditor, onIntentHandled, openExpandedPrompt, anchorRef, browseAssets])
 
-
   return (
-    <>
+    <NodeMentionScope node={node} references={mentionCandidates}>
       {/* 外层只做定位锚（不裁剪），宽度跟随内层卡（w-max 包住按内容长开的卡，便于 -translate-x-1/2 居中）。 */}
       <div
       ref={anchorRef}
@@ -556,6 +561,7 @@ export default function NodeGenerationComposer({ node, visualSize, inline = fals
         )}
         style={{ maxHeight: inline ? undefined : 400, cursor: 'default', touchAction: 'auto' }}
       >
+      {(node.kind === 'video' || (node.kind === 'image' && isBlockingDiagram(node.meta))) && <ShotBlockingUsageList node={node} />}
       {elevenPurpose ? <ElevenLabsAudioPanel key={`${node.id}:${node.meta?.modelKey}`} node={node} cloneRef={cloneRef} onCloneReady={setCloneReady} onCloneModeChange={setCloneActive} busy={preparingVoice} /> : null}
       {!inline && (hasReferenceControls || hasPromptPickerButton || showsPromptEditor) ? (
         <div className={cn(inline ? 'node-inline-composer__references' : 'flex w-0 min-w-full items-start gap-3')}>
@@ -692,9 +698,10 @@ export default function NodeGenerationComposer({ node, visualSize, inline = fals
           其余收进 InlineParameterBar 的「更多」弹层，方案 B），不会再横排超长/截断/换行（D2 根治）。 */}
       <div className={cn(inline ? 'node-inline-composer__action-row' : 'flex items-center gap-2 mt-auto pt-1 shrink-0 w-full', isAudioKind && 'eleven-audio-actions')}>
         {inline ? <>
-          {showsPromptEditor ? <div className={cn('node-inline-composer__tools', isVideoLikeGenerationNodeKind(node.kind) && 'node-inline-composer__tools--stacked')}>
+          {showsPromptEditor ? <div className={cn('node-inline-composer__tools', videoReferences && 'node-inline-composer__tools--stacked')}>
             <button type="button" data-inline-expand className="node-inline-composer__icon-button node-inline-composer__expand" aria-label={t('generationCommon.composer.expandPrompt')} title={t('generationCommon.composer.expandPrompt')} onClick={openExpandedPrompt}><IconMaximize size={18} /></button>
-            {isVideoLikeGenerationNodeKind(node.kind) ? <MagicReferenceButton node={node} assets={linkAssets} sceneLooks={sceneLooks} assetsLoading={projectAssetsLoading} compact /> : null}
+            {videoReferences ? <MagicReferenceButton node={node} assets={linkAssets} sceneLooks={sceneLooks} assetsLoading={projectAssetsLoading} compact
+              onChooseModel={() => anchorRef.current?.querySelector<HTMLButtonElement>('.node-inline-composer__model')?.click()} /> : null}
           </div> : null}
         </> : null}
         <div className={inline ? 'node-inline-composer__run-controls' : 'contents'}>
@@ -704,11 +711,16 @@ export default function NodeGenerationComposer({ node, visualSize, inline = fals
           composerAttachmentSide="bottom"
         /> : null}
         {(() => {
+          const videoArchetype = !canGenerateNow && nodeExecutionKind === 'video' ? archetypeForNode(node) : null
+          const videoMode = videoArchetype ? currentArchetypeMode(videoArchetype,node.meta ?? {}) : undefined
+          const videoSlots = videoMode?.slots
+          const videoHint = videoMode?.intent !== 'single' && videoMode?.intent !== 'firstlast' && videoSlots?.some(slot => slot.kind === 'image_ref')
+            ? t('generationCommon.composer.videoImageReferenceRequired')
+            : videoMode?.intent === 'single' || videoMode?.intent === 'firstlast' || videoSlots?.some(slot => slot.kind === 'first_frame') || (!videoSlots && !acceptsDrop)
+              ? t('generationCommon.composer.videoFirstFrameRequired') : t('generationCommon.composer.videoReferenceRequired')
           const disabledReason = !canGenerateNow && !isGenerating
             ? cloneRequired || cloneActive ? '请补齐声音样本和音色名称；如需声音验证，请先在官网完成。' : nodeExecutionKind === 'video'
-              ? acceptsDrop
-                ? t('generationCommon.composer.videoReferenceRequired')
-                : t('generationCommon.composer.videoFirstFrameRequired')
+              ? videoHint
               : nodeExecutionKind === 'image'
                 ? acceptsDrop
                   ? t('generationCommon.composer.imageReferenceRequired')
@@ -724,23 +736,11 @@ export default function NodeGenerationComposer({ node, visualSize, inline = fals
                   ? t('generationCommon.composer.regenerate')
                   : t('generationCommon.composer.generate'))
           return (
-            <span title={title} style={{ display: 'contents' }}>
-              {/* 原生 button：避开 WorkbenchButton(Mantine)对 radius/bg 的覆盖,确保样张 v4 的深色圆形主行动钮。
-                  ml-auto：把生成钮推到底栏最右 = 卡片右下角（卡宽恒定 → 屏幕位置锁死）。 */}
-              <button
-                type="button"
-                data-inline-generate
-                className={cn(GENERATE_BUTTON_CLASS, 'ml-auto', (nodeExecutionKind === 'image' || nodeExecutionKind === 'video') && 'generate-action-button')}
-                aria-label={elevenPurpose ? audioMode?.id === 'conversion' ? uiText('convertVoice') : elevenPurpose === 'stems' ? uiText('separateStems') : elevenPurpose === 'music' ? uiText('generateMusic') : uiText('generateSpeech') : hasResult ? t('generationCommon.composer.regenerate') : t('generationCommon.composer.generateAsset')}
-                disabled={!canGenerateNow}
-                onClick={handleGenerate}
-              >
-                {isGenerating || preparingVoice ? <SemanticDotIcon kind="loading" size={22} active />
-                  : nodeExecutionKind === 'image' || nodeExecutionKind === 'video'
-                    ? <GenerateActionIcon media={nodeExecutionKind} enabled={canGenerateNow} />
-                    : <SemanticDotIcon kind="rocket" size={22} active={canGenerateNow} />}
-              </button>
-            </span>
+            <NodeGenerateButton
+              cost={cost} kind={nodeExecutionKind} enabled={canGenerateNow} loading={isGenerating || preparingVoice}
+              title={title} disabledReason={disabledReason} onClick={handleGenerate}
+              label={elevenPurpose ? audioMode?.id === 'conversion' ? uiText('convertVoice') : elevenPurpose === 'stems' ? uiText('separateStems') : elevenPurpose === 'music' ? uiText('generateMusic') : uiText('generateSpeech') : hasResult ? t('generationCommon.composer.regenerate') : t('generationCommon.composer.generateAsset')}
+            />
           )
         })()}
       </div>
@@ -767,6 +767,7 @@ export default function NodeGenerationComposer({ node, visualSize, inline = fals
       </div>
       {expandedPromptHost ? (
         <ExpandedNodePromptEditor
+          nodeId={node.id}
           key={elevenPurpose || node.kind}
           host={expandedPromptHost}
           renderReferences={(onInsertMention, browseAllRequest) => <NodeParameterControls node={node} section="references" onInsertMention={onInsertMention} browseAllRequest={browseAllRequest} inline />}
@@ -783,6 +784,6 @@ export default function NodeGenerationComposer({ node, visualSize, inline = fals
           onClose={closeExpandedPrompt}
         />
       ) : null}
-    </>
+    </NodeMentionScope>
   )
 }

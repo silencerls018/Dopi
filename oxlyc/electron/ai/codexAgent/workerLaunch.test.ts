@@ -1,7 +1,7 @@
 import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
 import { describe, expect, it, vi } from 'vitest';
-import { codexImageInputs, listCodexModels, runCodexText } from './workerLaunch';
+import { codexImageInputs, listCodexModels, readCodexModelCatalog, runCodexText } from './workerLaunch';
 import { codexTextArgs, type RpcChild, type RpcLaunch } from './rpcClient';
 
 function fixture(onRequest: (request: Record<string, unknown>, send: (frame: unknown) => void) => void) {
@@ -23,6 +23,20 @@ function reply(request: Record<string, unknown>, send: (frame: unknown) => void)
   if (request.method === 'thread/start') send({ id: request.id, result: { thread: { id: 'thread-fixture' } } });
 }
 describe('Codex public protocol adapter', () => {
+  it('flags a bundled list after an online refresh failure without copying diagnostics', async () => {
+    const f = fixture((request, send) => {
+      reply(request, send);
+      if (request.method === 'model/list') {
+        f.child.stderr.write('ERROR failed to refresh ava');
+        f.child.stderr.write('ilable models: request timed out private-diagnostic\n');
+        send({ id: request.id, result: { data: [{ model: 'fallback' }] } });
+      }
+    });
+    const catalog = await readCodexModelCatalog('fixture', 1000, f.launch);
+    expect(catalog.models[0].id).toBe('fallback');
+    expect(catalog.warning).toContain('备用列表');
+    expect(catalog.warning).not.toContain('private-diagnostic');
+  });
   it('extends silent waiting on native reasoning progress without displaying reasoning', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
     const f = fixture((request, send) => { reply(request, send); if (request.method === 'turn/start') send({ id: request.id, result: {} }); });

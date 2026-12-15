@@ -58,8 +58,10 @@ export class DesktopBotProjectScope {
     if (!id) return;
     const known = this.sessions.get(this.key(profile, id));
     if (known) {
-      if (known.projectId !== scope.id || normalized(known.dir) !== normalized(scope.dir)) throw new Error('该 BOT 会话属于其他项目，请在原项目中打开');
-      return;
+      if (known.projectId !== scope.id) throw new Error('该 BOT 会话属于其他项目，请在原项目中打开');
+      if (normalized(known.dir) === normalized(scope.dir)) return;
+      // The folder moved. Revalidate against the session in the project's current home.
+      this.sessions.delete(this.key(profile, id));
     }
     let metadata: Row;
     try { metadata = await this.api(profile, { path: `/api/sessions/${encodeURIComponent(id)}?profile=${encodeURIComponent(profile)}` }, scope) as Row; }

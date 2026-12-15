@@ -34,7 +34,7 @@ export async function assetFeedbackSource(doc: LibraryDocument, projectId: strin
   const key = image?.mediaKey
   const meta = doc.skillSource?.raw.meta
   const projectStyle = meta && typeof meta === 'object' && 'style' in meta && typeof meta.style === 'string' ? meta.style : undefined
-  return { name: card.name, category: card.category, variant: asset.variant, assetPrompt: asset.prompt,
+  return { assetId: asset.id, name: card.name, category: card.category, variant: asset.variant, assetPrompt: asset.prompt,
     projectStyle,
     versionPrompt: key ? record?.writingByImage?.[key]?.prompt : undefined,
     editedVersionPrompt: key ? record?.editedPrompts?.[key]?.prompt : undefined,

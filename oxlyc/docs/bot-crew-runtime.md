@@ -42,10 +42,49 @@ fields must also update the assembler and its validation tests.
 
 ## Native UI and Routing
 
-BOT mode embeds the pinned Hermes Desktop Bots list and native group workspace.
-Private chats now render the pinned official ChatView, including transcript
-conversion, streaming parts and blocking input cards. Electron owns the real
-WebSocket; the adapter supplies the native gateway and composer scopes. Canonical
+Opening BOT mode loads the project's official Hermes Webapp in a dedicated
+Electron WebContentsView beside the DOPI mode switcher. Hermes serves the
+Webapp built from the same upstream revision as the running gateway.
+Its one-time launch ticket is redeemed inside the project view. Returning to
+the canvas keeps the page and its current conversation alive.
+
+Hermes 1.0.0 can retain an invisible modal after confirming a provider. The
+Webapp build applies a compatibility fix only when both upstream input hashes
+match. It uses the native immediate confirmation path, keeps the dialog visible
+while saving and ignores late completions from dismissed flows. The original
+files are restored after compilation. An Electron unresponsive event lasting
+five more seconds exposes reconnect in DOPI. Recovery restores the same view.
+Only an explicit reconnect replaces a stalled page, which can lose unsent
+drafts. Neither path resends chat messages.
+
+Hermes opens project windows through its own one-use window handshake. HTML
+previews use the native sandbox wrapper. Both close with the project view.
+Clipboard reads require a foreground action and one-time user consent.
+
+The native CLI and group execution policies determine BOT tools. DOPI adds
+its project services and preserves users' saved tool and memory choices.
+Previously managed role templates regain the native group toolset when the
+source and saved configuration still match the generated defaults. The
+project plugin routes project work, leaving terminal and code execution to
+Hermes and its own approval policy.
+
+Hermes manages plugin environments under each project's Hermes home. DOPI
+clears the inherited `HERMES_INSTALL_STATE_DIR` override for managed launches
+so the native package manager can publish and select a new environment.
+On the editable release, DOPI records the initial MCP and messaging extras
+only if the project has no existing feature selection. The Windows builds of
+Hermes 1.0.0 and 1.0.2 can reuse wheels from the local installer cache when
+building that environment. Missing wheels still use the normal uv resolver.
+The official plugin catalog, version checks and activation remain with Hermes.
+
+The project's Hermes profiles connect to DOPI at `/mcp/project-canvas` with
+a project-bound credential. The canvas remains mounted while BOT is open, so
+Hermes can change the graph, selection, categories, scenes and viewport. The
+canvas and the official chat use the same project save binding.
+
+The creation panel still uses the embedded Hermes Desktop ChatView, including
+transcript conversion, streaming parts and blocking input cards. Electron owns
+that panel's WebSocket and the adapter supplies its composer scopes. Canonical
 Bot Chats are project-scoped and new sessions use the project directory. Legacy
 sessions with no chosen workspace can be bound after checking persisted metadata;
 sessions owned by another directory are not moved.
@@ -80,24 +119,80 @@ permission to create duplicate sessions. Ambiguous mutations are not replayed.
 
 ## Formal Production
 
+In BOT conversations the roles coordinate through native Hermes
+`message_agent`. The creation area also supports the project board.
+Both use fixed work references for creative delivery. A director can start
+from an explicit canvas text node or a project-relative script. The app
+freezes the text before extracting the requested lines. Role views include
+the original creative fields once and link them with a compact index.
+
+For long photography drafts, use `oxlyc_crew_work` with `action=stage` and
+successive `part` numbers starting at 1. Send two to four shots per batch.
+Each accepted batch checks the accumulated shots and saves their draft under
+the exact project, caller and immutable work reference. Restaging a part
+replaces it only after validation. A failed edit leaves the valid draft in
+place. A new turn can use `read` and explicitly select a listed `resumeDraft`
+from the same work. Staging never publishes nodes or starts generation.
+
+After staging, `submit` takes `shotParts` and `groups` in the payload.
+Indices refer to the whole scene. Group times still start at zero. A batch
+boundary does not imply a new video node, a new axis or a pause in speech.
+Existing whole-draft submissions remain available.
+
+In a photography draft, `worldContinuity.endDelta` can replace the complete
+`end`. Changes merge into the inherited opening by exact name. New entities
+need full states and movement evidence. `spatialContinuity.sameAxis` keeps
+only the existing axis within the same context. Camera sides and image
+directions remain authored for the current shot. The program restores the
+complete snapshots before running the usual checks and composing prompts.
+
 The production control creates an idempotent task on the active project board:
 
 `director -> acting direction -> cinematography -> program assembly -> canvas`
 
-New `oxlyc_crew_work` productions bind `coverageVersion: 1` to the immutable
-work reference. Existing productions keep their saved contract, including when
-imported through the historical entry. A covered production cannot remove this
-marker through the lower-level delivery API.
+New `oxlyc_crew_work` productions bind `coverageVersion: 1` and
+`continuityVersion: 1` to the immutable work reference. Existing productions
+keep their saved contract when reopened or imported. The lower-level delivery
+API checks these markers on submission.
+
+Photography supplies one complete physical opening for the scene and an ending
+for each shot in `worldContinuity`. Every continuous cut inherits the preceding
+ending, including across generation nodes. An explicit story time jump or scene
+change starts a new sequence with a reason and a complete opening. People and
+props retain positions relative to fixed landmarks even offscreen. A change in
+their position requires an authored movement. Framing remains camera-specific.
+Each independently exported prompt contains its full opening, the per-shot
+performance and physical changes, and its full ending.
 
 Photography supplies a complete group-local `performanceTimeline` and per-shot
 `spatialContinuity`. A formal event keeps one owning `eventIds` reference while
 its time range may span visual cuts and overlap other events. Cross-shot prose
 appears once above the shots; each shot receives its intersecting interval.
+For a continuous performance split across generation nodes, each adjacent
+timeline row carries its own verbatim `segmentText`. The segments join to the
+exact original and meet at the node boundary in time. Only the first node owns
+the event. Each rendered prompt plays its own portion with its inherited state.
 Reaction triggers identify a same-group source event, an exact source excerpt
 and an authored time. These checks establish declared timing consistency, not
 measured word alignment. Shortening an acting estimate requires an explicit
-timing basis. Existing creative choices, including an uninterrupted long shot,
-remain available.
+timing basis.
+
+In multi-person scenes the director establishes who can perceive a cue.
+Acting supplies consequential reactions with the first set of formal events.
+Photography places voice and reaction on one clock, then chooses the cuts.
+An outgoing voice can continue over a reaction (L-cut) and the next voice
+can precede its picture (J-cut). Inner narration can carry a glance to its
+target. Other characters can react only to an observable stimulus.
+
+On submission under `continuityVersion: 1`, a character shot over four
+seconds with multiple people in either boundary snapshot needs a visual
+split or an internal `continuousTake`. Its `kind` is `action`, `reaction` or
+`user`. The `basis` describes the change that needs uninterrupted coverage
+or the user's explicit direction. The check validates the category and a
+nonblank explanation. It cannot judge the artistic merit of that explanation.
+The exception stays out of the generated prompt. Solo scenes and pure inserts
+retain their existing timing rules. Missing decisions go back to photography
+before publication. Reopening a saved canvas does not re-edit its shots.
 
 An explicitly authored `environmentOnly` shot may omit a character axis and new
 acting events; it may still carry offscreen speech. Groups with no formal events
@@ -136,8 +231,16 @@ policy. These main-process policy changes require a full application restart.
 
 - `pnpm run typecheck`
 - `pnpm run build:hermes-capabilities`
+- `node tests/ux/hermes-bot-webapp-recovery.e2e.mjs` exercises repeated
+  provider confirmation, draft recovery, a native pop-out, HTML preview
+  and reconnect with an isolated gateway and a local fixture model.
 - `pnpm run build:renderer`
 - `pnpm run build:electron`
+- `node tests/ux/hermes-bot-canvas.live.e2e.mjs` opens BOT mode in Electron and
+  sends a chat through the official Webapp using a local model fixture. The
+  test checks the MCP tool call and the resulting edit on the DOPI canvas.
+- `node tests/ux/hermes-public-canvas.e2e.mjs --project-bot` exercises the
+  project endpoint for graph edits, scene management and camera control.
 - `node tests/ux/hermes-bots-embed.e2e.mjs` tests the real native renderer with a
   mock transport: new sessions, all-member routing, persistence and mobile layout.
 - `node tests/ux/hermes-bots-live.e2e.mjs` tests an isolated Electron application

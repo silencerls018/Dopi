@@ -100,6 +100,23 @@ function unlabelledBlocks(masked: string) {
   return lines.some(zh) && lines.some(en) || shortParallelBlocks(lines)
 }
 
+// Imported writers sometimes deliver two complete descriptions separated only by a blank line.
+// Keep single sentences, bilingual signs, separate prompt fields and mixed instructions on the review path.
+function unlabelledParagraphPair(text: string): Extract<DramaPromptText, { kind: 'pair' }> | undefined {
+  const paragraphs = text.trim().split(/\r?\n(?:[ \t]*\r?\n)+/u)
+  if (paragraphs.length !== 2) return
+  const parts = paragraphs.map(raw => ({ raw: raw.trim(), body: maskLiterals(raw).trim() }))
+  const chinese = parts.find(({ body }) => (body.match(/\p{Script=Han}/gu)?.length ?? 0) >= 18 && hasProse(body, 'zh')
+    && (body.match(/[。！？]+/gu)?.length ?? 0) >= 2)
+  const english = parts.find(({ body }) => !/\p{Script=Han}/u.test(body) && (body.match(/\b[a-z]+\b/giu)?.length ?? 0) >= 14
+    && (body.match(/[.!?]+(?=\s|$)/gu)?.length ?? 0) >= 2)
+  if (!chinese || !english || visibleCopy.test(chinese.body) || parts.some(({ body }) => literalLead.test(body)
+    || body.split(/\r?\n/u).some(line => promptField.test(cleanLabel(line.split(/[：:]/u, 1)[0]))))) return
+  if (/^(?:add|avoid|use|make|keep|include|exclude|do not|without|note|instructions?|settings?|negative prompt)\b/iu.test(english.body)
+    || /^(?:补充|附注|另加|注意|避免|负向|反向)/u.test(chinese.body)) return
+  return { kind: 'pair', zh: chinese.raw, en: english.raw }
+}
+
 /** Raw prompt text is the only persisted source, including on older or hand-edited asset cards. */
 export function inspectDramaPromptText(text: string): DramaPromptText {
   const masked = maskLiterals(text)
@@ -140,6 +157,12 @@ export function inspectDramaPromptText(text: string): DramaPromptText {
   }
   const join = (lang: DramaPromptLanguage) => parts[lang].map(({body, field}) => compound ? field + ':\n' + body : body).join('\n\n')
   return { kind: 'pair', en: join('en'), zh: join('zh') }
+}
+
+/** Inspection can show parallel paragraphs. Only explicit version boundaries authorize sending one. */
+export function dramaPromptReadingVersions(versions: DramaPromptText): DramaPromptText {
+  if (versions.kind === 'pair' || !versions.text.includes('\n') || markers(maskLiterals(versions.text)).length) return versions
+  return unlabelledParagraphPair(versions.text) ?? versions
 }
 
 export function resolveDramaPromptText(text: string, language: DramaPromptLanguage): string {

@@ -42,17 +42,13 @@ export default function CreationOutline({ activeSceneId, activeShotIndex, active
   const setStoryboardEditorOpen = useWorkbenchStore((state) => state.setStoryboardEditorOpen)
   const text = React.useMemo(() => extractWorkbenchDocumentText(workbenchDocument), [workbenchDocument])
   const scenes = React.useMemo(() => parseScriptScenes(text), [text])
-  const [expanded, setExpanded] = React.useState<Set<string>>(() => new Set())
+  const [collapsed, setCollapsed] = React.useState<Set<string>>(() => new Set())
   const [importing, setImporting] = React.useState(false)
   const fullPromptArchive = latestDirectorPromptArchiveForScene(directorPromptArchive, FULL_DOCUMENT_SCENE_CODE)
 
-  React.useEffect(() => {
-    setExpanded((current) => {
-      const next = new Set(current)
-      for (const scene of scenes) next.add(scene.id)
-      return next
-    })
-  }, [scenes.map((scene) => scene.id).join('|')])
+  // Keep manual folds while editing the text of an existing scene.
+  const sceneIds = JSON.stringify(scenes.map(scene => scene.id))
+  React.useEffect(() => { setCollapsed(new Set()) }, [sceneIds])
 
   const importScript = async (): Promise<void> => {
     if (!window.oxlycDesktop?.script?.import || importing) return
@@ -141,13 +137,13 @@ export default function CreationOutline({ activeSceneId, activeShotIndex, active
             {scenes.map((scene) => {
               const sceneShots = shots.filter((shot) => shotBelongsToScene(shot, scene) || (scenes.length === 1 && !shot.sceneId))
               const promptArchive = latestDirectorPromptArchiveForScene(directorPromptArchive, scene.code)
-              const isOpen = expanded.has(scene.id)
+              const isOpen = !collapsed.has(scene.id)
               return (
                 <div key={scene.id} role="treeitem" aria-expanded={isOpen}>
                   <div className={cn('group flex items-center rounded-oxlyc-sm', activeSceneId === scene.id ? 'bg-oxlyc-accent-soft' : 'hover:bg-oxlyc-ink-10')}>
                     <button
                       type="button"
-                      onClick={() => setExpanded((current) => {
+                      onClick={() => setCollapsed((current) => {
                         const next = new Set(current)
                         if (next.has(scene.id)) next.delete(scene.id)
                         else next.add(scene.id)
@@ -222,7 +218,7 @@ export default function CreationOutline({ activeSceneId, activeShotIndex, active
       <div className="shrink-0 flex flex-col gap-1.5 px-2.5 py-2 border-t border-oxlyc-line">
         <button
           type="button"
-          className="creation-background-toggle inline-flex h-8 min-w-0 flex-1 items-center justify-center gap-1.5 rounded-oxlyc-sm border border-oxlyc-line bg-oxlyc-paper px-2 text-caption text-oxlyc-ink-60 transition-colors hover:bg-oxlyc-ink-10"
+          className="creation-background-toggle inline-flex min-h-8 min-w-0 shrink-0 items-center justify-center gap-1.5 rounded-oxlyc-sm border border-oxlyc-line bg-oxlyc-paper px-2 text-caption text-oxlyc-ink-60 transition-colors hover:bg-oxlyc-ink-10"
           data-active={starfieldEnabled ? 'true' : undefined}
           aria-pressed={starfieldEnabled}
           title={t('creationAi.workspace.backgroundToggleHint')}

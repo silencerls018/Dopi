@@ -74,6 +74,7 @@ export function withDramaVideoReferences(assets: AssetRef[], references: readonl
     if (asset.source !== 'canvas') return []
     const match = lookup({ title: asset.name, result: { url: asset.renderUrl }, meta: {
       dramaAssetId: asset.dramaSource?.id, dramaDisplayName: asset.dramaSource?.displayName,
+      canvasTitleOverride: asset.dramaSource?.canvasTitleOverride,
     } })
     if (!match) return [asset]
     if (match.name === match.card.name) localNames.add(match.card.id)

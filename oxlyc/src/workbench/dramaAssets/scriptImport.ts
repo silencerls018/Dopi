@@ -4,7 +4,7 @@ import prompts from './rules/03-prompt-rules.md?raw'
 import type { ModelOption } from '../../config/models'
 import { getDesktopBridge } from '../../desktop/bridge'
 import { catalogPrompt } from './originalBreakdown'
-import { useWritingSkillFiles } from './writingSkillReader'
+import { readWritingSkillFiles } from './writingSkillReader'
 import type { CanvasAssistantAttachment } from '../../../electron/shared/canvasAttachments'
 import { annotateModelProps, basicPortraitRule, characterIdentityRule, propBreakdownRule } from '../../../electron/shared/drama/productionRules'
 import { resolveWritingRules } from './promptRewrite'
@@ -27,7 +27,7 @@ export async function breakDownScript(text: string, model: ModelOption, projectI
   const send = (message: string, attachments?: CanvasAssistantAttachment[]) =>
     catalogPrompt(message, projectId, model, attachments, '剧本资产拆解', undefined, !!writing?.bound)
   const reply = writing?.bound
-    ? await useWritingSkillFiles({ projectId, skill: writing.bound, task, send, signal: new AbortController().signal })
+    ? await readWritingSkillFiles({ projectId, skill: writing.bound, task, send, signal: new AbortController().signal })
     : await send(task, writing?.attachments)
   const raw = reply
     .trim()
@@ -35,11 +35,11 @@ export async function breakDownScript(text: string, model: ModelOption, projectI
     .replace(/\s*`{3}$/, '')
   try {
     const parsed = JSON.parse(raw)
-    if (writing && parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-      parsed.meta = { ...parsed.meta, prompt_profile: writing.profile }
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return parsed
+    if (writing || parsed.assets) {
+      parsed.meta = { ...parsed.meta, prompt_profile: writing?.profile ?? { mode: 'builtin', source: 'prompt-skill', fingerprint: '', promptSkillId: '' } }
       delete parsed.meta.asset_prompt_profiles
     }
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return parsed
     const original = text.replace(/\s+/gu, ' ')
     // A model-provided excerpt may justify production only if it occurs in the uploaded script.
     for (const field of ['source_check', 'dopi_partial_source_check']) {

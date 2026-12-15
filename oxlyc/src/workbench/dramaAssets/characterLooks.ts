@@ -4,7 +4,10 @@ import type { DramaAsset } from './model'
 type SceneTag = { id: string; label: string }
 type EpisodeGroup = { episode: string | null; scenes: SceneTag[] }
 type Canvas = { id: string; name: string }
-export type CharacterGroup = { key: string; name: string; looks: { asset: DramaAsset; episodes: EpisodeGroup[] }[] }
+type CharacterSource = Pick<LibraryDocument, 'library' | 'sceneCanvases'> & {
+  skillSource?: Pick<NonNullable<LibraryDocument['skillSource']>, 'raw'>
+}
+export type CharacterGroup = { key: string; name: string; ambiguousRole?: true; looks: { asset: DramaAsset; episodes: EpisodeGroup[] }[] }
 const byNumber = new Intl.Collator('zh-CN', { numeric: true }).compare
 const object = (value: unknown): Record<string, unknown> =>
   value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {}
@@ -39,7 +42,7 @@ function qualified(value: unknown) {
   return pair ? { episode: ordinal(pair[1]), label: /^\d/.test(pair[2]) ? pair[2] : ordinal(pair[2]) } : undefined
 }
 
-function tagScenes(doc: LibraryDocument, canvases: readonly Canvas[]) {
+function tagScenes(doc: CharacterSource, canvases: readonly Canvas[]) {
   const raw = doc.skillSource?.raw
   const meta = object(raw?.meta)
   const undivided = /(?:无|没有|未设|不设)\s*(?:集数|分集)(?:划分)?|不分集|未分集|不划分集|no episode division|not divided into episodes/iu.test(string(meta.episode_label))
@@ -68,7 +71,7 @@ function tagScenes(doc: LibraryDocument, canvases: readonly Canvas[]) {
   }))
 }
 
-function indexCharacters(doc: LibraryDocument, canvases: readonly Canvas[]) {
+function indexCharacters(doc: CharacterSource, canvases: readonly Canvas[]) {
   const library = doc.library
   const characters = library.assets.filter(item => item.category === 'character')
   const raw = doc.skillSource?.raw
@@ -95,12 +98,14 @@ function indexCharacters(doc: LibraryDocument, canvases: readonly Canvas[]) {
   for (const rule of rules) if (assetsById.has(rule.sourceId) && assetsById.has(rule.targetId)) link('asset:' + rule.sourceId, 'asset:' + rule.targetId)
   const confirmedTargets = new Set(rules.filter(rule => rule.kind === 'merge').map(rule => rule.targetId))
   const owners = new Map<string, string>()
+  const ambiguous = new Set<string>()
   for (const item of characters) {
     const declared = item.subjectId?.startsWith('role:') ? item.subjectId.slice(5) : ''
     const rawUses = edited.has(item.id) ? [] : byAsset.get(item.canonicalName) ?? []
     const roles = new Set([declared, ...item.usages.map(use => use.roleKey), ...rawUses.map(use => use.role)].filter(Boolean))
     const owner = roles.size === 1 ? [...roles][0] : confirmedTargets.has(item.id) ? declared : ''
     if (owner) { owners.set(item.id, owner); link('asset:' + item.id, 'role:' + owner) }
+    else if (roles.size > 1) ambiguous.add(item.id)
     else if (!roles.size && item.subjectId) link('asset:' + item.id, 'family:' + item.subjectId)
   }
   const sceneTags = tagScenes(doc, canvases)
@@ -147,7 +152,7 @@ function indexCharacters(doc: LibraryDocument, canvases: readonly Canvas[]) {
       || representative.subject || representative.name
     // Use only asset/role evidence for identity. Equal display names can refer to different people.
     const key = owner ? 'role:' + owner : 'asset:' + representative.id
-    const group: CharacterGroup = { key, name, looks: [] }
+    const group: CharacterGroup = { key, name, looks: [], ...(!owner && members.some(member => ambiguous.has(member.id)) && { ambiguousRole: true }) }
     groups.push(group)
     for (const member of members) byAssetId.set(member.id, group)
   }
@@ -163,7 +168,7 @@ function indexCharacters(doc: LibraryDocument, canvases: readonly Canvas[]) {
   return { groups, byAssetId }
 }
 
-export function buildCharacterGroups(doc: LibraryDocument, canvases: readonly Canvas[]): CharacterGroup[] {
+export function buildCharacterGroups(doc: CharacterSource, canvases: readonly Canvas[]): CharacterGroup[] {
   return indexCharacters(doc, canvases).groups
 }
 

@@ -5,7 +5,9 @@ import { cn } from '../../../utils/cn'
 import type { GenerationCanvasNode } from '../model/generationCanvasTypes'
 import { getNodeSize } from './generationCanvasGeometry'
 import { CanvasNodeTitle } from '../nodes/CanvasNodeTitle'
-import { NodeVisualTagOutline, useNodeVisualTagMenu } from '../nodes/NodeVisualTagMenu'
+import { ShotBlockingButton } from '../nodes/ShotBlockingButton'
+import { useNodeVisualTagMenu } from '../nodes/NodeVisualTagMenu'
+import { NodeVisualTagOutline } from '../nodes/NodeVisualTagOutline'
 import { NODE_VISUAL_TAG_COLORS, readNodeVisualTag, resolveNodeLocalFile } from '../nodes/nodeVisualTag'
 import { DeferredNodeImage } from '../nodes/DeferredNodeMedia'
 import { PerformanceVideoCover } from '../../../media/PerformanceVideoCover'
@@ -24,6 +26,7 @@ function LightweightGenerationNodeImpl({
   selected,
   appear,
   dimmed,
+  secondHop,
   onSelect,
   onInteractionChange,
   readOnly = false,
@@ -32,6 +35,7 @@ function LightweightGenerationNodeImpl({
   selected: boolean
   appear: boolean
   dimmed: boolean
+  secondHop?: boolean
   onSelect: (nodeId: string, additive: boolean) => void
   onInteractionChange: (nodeId: string | null) => void
   readOnly?: boolean
@@ -87,12 +91,16 @@ function LightweightGenerationNodeImpl({
       data-render-mode="lightweight"
       data-selected={selected ? 'true' : undefined}
       data-selection-dimmed={dimmed ? 'true' : undefined}
+      data-selection-second-hop={secondHop || undefined}
+      data-status={status}
       data-appear={appear ? 'true' : undefined}
       style={{
         transform: `translate(${node.position.x}px, ${node.position.y}px)`,
         width: size.width,
         height: size.height,
-      }}
+        '--focus-preview-width': mediaKind ? `${visualSize.width}px` : undefined,
+        '--focus-preview-height': mediaKind ? `${visualSize.height}px` : undefined,
+      } as React.CSSProperties}
       onPointerDown={(event) => {
         if (event.button !== 0) return
         event.stopPropagation()
@@ -126,7 +134,9 @@ function LightweightGenerationNodeImpl({
       onPointerMove={drag.handlePointerMove}
       onContextMenu={visualTagMenu.onContextMenu}
     >
-      <CanvasNodeTitle nodeId={node.id} value={node.title || ''} editable={false} color={visualTagColor} mediaKind={mediaKind} />
+      <CanvasNodeTitle nodeId={node.id} value={node.title || ''} editable={!readOnly} color={visualTagColor} mediaKind={mediaKind} />
+      {!readOnly && node.kind === 'video' && !node.meta?.classificationMirrorOf && !node.meta?.projectReferenceProxy &&
+        <ShotBlockingButton nodeId={node.id} title={node.title} />}
       <NodeVisualTagOutline color={visualTagColor} />
       <NodeStickers node={node} readOnly={readOnly} />
       {visualTagMenu.menu}
@@ -134,6 +144,7 @@ function LightweightGenerationNodeImpl({
         className="generation-canvas-v2-node__preview relative overflow-hidden rounded-oxlyc border border-oxlyc-line bg-oxlyc-paper/90"
         style={{ width: visualSize.width, height: visualSize.height }}
         data-lightweight-media={mediaKind}
+        data-focus-body="preview"
       >
         {mediaKind === 'image' ? <DeferredNodeImage
           src={node.result!.url!} previewSrc={node.result?.thumbnailUrl}
@@ -141,8 +152,8 @@ function LightweightGenerationNodeImpl({
         /> : <PerformanceVideoCover url={node.result!.url!}
           duration={typeof node.meta?.videoDuration === 'number' ? node.meta.videoDuration : node.result?.durationSeconds}
           onDimensions={keepStoredDimensions} />}
-        <span className="pointer-events-none absolute bottom-2 left-2 max-w-[calc(100%-88px)] truncate rounded bg-oxlyc-paper/90 px-2 py-1 text-micro text-oxlyc-ink-60" data-lightweight-status={status}>{statusLabel}</span>
       </div> : <div
+        data-focus-body="summary"
         className={cn(
           'w-full h-full overflow-hidden rounded-oxlyc border border-oxlyc-line',
           'bg-oxlyc-paper/90 shadow-oxlyc-sm',
@@ -165,11 +176,10 @@ function LightweightGenerationNodeImpl({
           <div className="min-w-0 max-w-[50%] truncate text-body-sm font-medium text-oxlyc-ink" title={node.title || ''}>
             {node.title || t('generationCommon.lightweightNode.untitled')}
           </div>
-          <div className="min-w-0 truncate text-micro text-oxlyc-ink-50">
-            {statusLabel}
-          </div>
         </div>
       </div>}
+      <span className="pointer-events-none absolute left-2 max-w-[calc(100%-16px)] truncate rounded bg-oxlyc-paper/90 px-2 py-1 text-micro text-oxlyc-ink-60"
+        style={{ bottom: mediaKind ? size.height - visualSize.height + 8 : 8 }} data-lightweight-status={status}>{statusLabel}</span>
     </div>
   )
 }
@@ -183,6 +193,7 @@ export const LightweightGenerationNode = React.memo(
     prev.selected === next.selected &&
     prev.appear === next.appear &&
     prev.dimmed === next.dimmed &&
+    prev.secondHop === next.secondHop &&
     prev.readOnly === next.readOnly &&
     prev.onSelect === next.onSelect &&
     prev.onInteractionChange === next.onInteractionChange

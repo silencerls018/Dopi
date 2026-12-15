@@ -18,32 +18,76 @@ const ICON = { size: 16, stroke: 1.6 } as const
 const NODE_TITLE_STACK_PX = 6 + 24
 const TOOLBAR_TITLE_GAP_SCREEN_PX = 10
 
+function alignOpenToolbarMenu(toolbar: HTMLElement, toolbarLeft: number, left: number, right: number, stage?: DOMRect) {
+  const menu = toolbar.querySelector<HTMLElement>('.node-toolbar__menu')
+  const trigger = menu?.parentElement
+  if (!menu || !trigger) return
+  const centered = toolbarLeft + toolbar.clientLeft + trigger.offsetLeft + (trigger.offsetWidth - menu.offsetWidth) / 2
+  menu.style.marginLeft = Math.round(Math.max(left, Math.min(centered, right - menu.offsetWidth)) - centered) + 'px'
+  const anchor = trigger.getBoundingClientRect()
+  const below = Math.max(0, Math.min(stage?.bottom ?? innerHeight, innerHeight) - anchor.bottom - 20)
+  const above = Math.max(0, anchor.top - Math.max(stage?.top ?? 0, 0) - 20)
+  const flip = below < menu.scrollHeight + 2 && above > below
+  menu.style.top = flip ? 'auto' : 'calc(100% + 12px)'
+  menu.style.bottom = flip ? 'calc(100% + 12px)' : 'auto'
+  menu.style.maxHeight = (flip ? above : below) + 'px'
+}
+
 export function FloatingToolbarShell({ ariaLabel, children, visible = true, className }: { ariaLabel: string; children: React.ReactNode; visible?: boolean; className?: string }): JSX.Element {
   const performanceMode = useCanvasPerformanceStore((state) => state.enabled)
   const reducedMotion = useReducedMotion()
-  // Hidden toolbars retain their actions/state without measuring every camera
-  // frame. Subscribe again when selected so positioning stays exact on reveal.
-  const canvasZoom = useGenerationCanvasStore((state) => visible ? state.canvasZoom : 1)
+  // Keep compensating for canvas zoom until the exit fade unmounts the toolbar.
+  const canvasZoom = useGenerationCanvasStore((state) => state.canvasZoom)
   const canvasOffset = useGenerationCanvasStore((state) => visible ? state.canvasOffset : null)
   const ref = React.useRef<HTMLDivElement>(null)
-  const [shiftX, setShiftX] = React.useState(0)
-  React.useLayoutEffect(() => {
+  const safeCanvasZoom = Math.max(canvasZoom || 1, 0.01)
+  const align = React.useCallback(() => {
     if (!visible) return
     const toolbar = ref.current
-    if (!toolbar) return
-    const align = () => {
-      const node = toolbar.parentElement?.getBoundingClientRect()
-      if (!node) return
-      const width = toolbar.offsetWidth
-      const left = node.left + node.width / 2 - width / 2
-      const clamped = Math.max(8, Math.min(left, window.innerWidth - width - 8))
-      setShiftX(Math.round(clamped - left))
+    if (!toolbar?.parentElement) return
+    const stageElement = toolbar.closest<HTMLElement>('.generation-canvas-v2__stage')
+    // Drag previews update the parent's transform every frame. The toolbar is
+    // hidden then, so don't force layout just to discover we don't need it.
+    if (stageElement?.dataset.dragging === 'true') return
+    const node = toolbar.parentElement.getBoundingClientRect()
+    const stage = stageElement?.getBoundingClientRect()
+    const start = Math.max(0, stage?.left ?? 0) + 8
+    const end = Math.min(window.innerWidth, stage?.right ?? window.innerWidth) - 8
+    toolbar.style.setProperty('--node-toolbar-available-width', Math.max(0, end - start) + 'px')
+    const width = toolbar.offsetWidth
+    const left = node.left + node.width / 2 - width / 2
+    const clamped = Math.max(start, Math.min(left, end - width))
+    const top = node.top - NODE_TITLE_STACK_PX * safeCanvasZoom - TOOLBAR_TITLE_GAP_SCREEN_PX - toolbar.offsetHeight
+    let shiftY = 0
+    if (stage && node.bottom > stage.top && node.top < stage.bottom && node.right > stage.left && node.left < stage.right) {
+      let topLimit = stage.top + 8
+      for (const control of stageElement?.parentElement?.children ?? []) {
+        if (!control.matches('.canvas-scene-switcher, .canvas-category-navigation')) continue
+        const rect = control.getBoundingClientRect()
+        if (clamped < rect.right && clamped + width > rect.left) topLimit = Math.max(topLimit, rect.bottom + 6)
+      }
+      shiftY = Math.max(0, Math.min(topLimit, stage.bottom - toolbar.offsetHeight - 8) - top)
     }
-    align()
+    toolbar.style.setProperty('--node-toolbar-offset', Math.round(clamped - left) / safeCanvasZoom + 'px, ' + Math.round(shiftY) / safeCanvasZoom + 'px')
+    alignOpenToolbarMenu(toolbar, clamped, start, end, stage)
+  }, [visible, safeCanvasZoom])
+  React.useLayoutEffect(align, [align, canvasZoom, canvasOffset])
+  React.useLayoutEffect(() => {
+    const toolbar = ref.current
+    if (!visible || !toolbar) return
+    const observer = new ResizeObserver(align)
+    observer.observe(toolbar)
+    const mutations = new MutationObserver(align)
+    mutations.observe(toolbar, { childList: true, subtree: true })
+    if (toolbar.parentElement) mutations.observe(toolbar.parentElement, { attributes: true, attributeFilter: ['style'] })
+    const stage = toolbar.closest('.generation-canvas-v2__stage')
+    if (stage) {
+      observer.observe(stage)
+      mutations.observe(stage, { attributes: true, attributeFilter: ['data-dragging'] })
+    }
     window.addEventListener('resize', align)
-    return () => window.removeEventListener('resize', align)
-  }, [canvasZoom, canvasOffset, visible])
-  const safeCanvasZoom = Math.max(canvasZoom || 1, 0.01)
+    return () => { observer.disconnect(); mutations.disconnect(); window.removeEventListener('resize', align) }
+  }, [align, visible])
   const toolbarBottomOffset = NODE_TITLE_STACK_PX + TOOLBAR_TITLE_GAP_SCREEN_PX / safeCanvasZoom
   return (
     <motion.div
@@ -67,9 +111,9 @@ export function FloatingToolbarShell({ ariaLabel, children, visible = true, clas
       {...(!visible ? { inert: '' } as Record<string, string> : {})}
       style={{
         bottom: `calc(100% + ${toolbarBottomOffset}px)`,
-        transform: `translateX(${shiftX / safeCanvasZoom}px) translateX(-50%) scale(${1 / safeCanvasZoom})`,
+        transform: `translate(var(--node-toolbar-offset, 0px, 0px)) translateX(-50%) scale(${1 / safeCanvasZoom})`,
         width: 'max-content',
-        maxWidth: 'calc(100vw - 16px)',
+        maxWidth: 'var(--node-toolbar-available-width, calc(100vw - 16px))',
         transformOrigin: 'bottom center',
         pointerEvents: visible ? 'auto' : 'none',
       }}
@@ -185,9 +229,9 @@ export function ToolbarMenu({ icon, label, items, disabled, chevron }: { icon: R
       {open && !disabled ? (
         <div
           className={cn(
-            // 向下展开：工具栏浮在节点上方，向下就是节点本体（空间充足），避开「靠画布顶部时向上被视口裁掉」。
+            // Normally opens toward the node. The shell flips and scrolls it at the stage edges.
             'node-toolbar__menu absolute left-1/2 -translate-x-1/2 top-[calc(100%+6px)] z-[13]',
-            'inline-flex flex-col gap-0.5 min-w-max p-1',
+            'inline-flex flex-col gap-0.5 min-w-max overflow-y-auto overscroll-contain p-1',
             'border border-oxlyc-line rounded-oxlyc bg-oxlyc-paper shadow-oxlyc-md',
           )}
           role="menu"

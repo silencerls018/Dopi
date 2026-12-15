@@ -80,7 +80,7 @@ export const HANDBOOK_INTENT_ROUTES: HandbookIntentRoute[] = [
   },
 ]
 
-/** 卡住了看这里：四个常见问题。 */
+/** 卡住了看这里：四个真实坑（都在反馈雷达 / changelog 里真出现过）。 */
 export const HANDBOOK_GOTCHAS: HandbookGotcha[] = [
   {
     iconKey: 'plug-connected-x',

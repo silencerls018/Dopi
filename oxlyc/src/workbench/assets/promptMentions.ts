@@ -7,18 +7,17 @@
 // 最终投影(R6 单一真相源,最易漂移):每种媒体的有序数组既产出 prompt 文本
 // (chip→@imageN/@videoN/@audioN)，又是对应结构化参考数组的顺序。
 
-const MENTION_RE = /@\[asset:([^\]]+)\]/g
+import { decodePromptMentionUrl, parseDramaCardReference } from '../../../electron/shared/drama/cardReference'
+import { repeatedAssetCaption, videoAssetReferenceRange } from '../../../electron/shared/assetReferenceName'
 
-function safeDecode(enc: string): string {
-  try { return decodeURIComponent(enc) } catch { return enc }
-}
+const MENTION_RE = /@\[asset:([^\]]+)\]/g
 
 /** 把一个素材 url 编码成 prompt 里的内联标记。 */
 export function encodeMention(url: string): string {
   return `@[asset:${encodeURIComponent(url)}]`
 }
 
-export type PromptSegment = { type: 'text'; value: string } | { type: 'mention'; url: string }
+export type PromptSegment = { type: 'text'; value: string } | { type: 'mention'; url: string; cardName?: string; referenceCaption?: string }
 export type PromptMentionKind = 'image' | 'video' | 'audio'
 /**
  * @ 提及的**显示标签**（按媒体种类），如 `{ image: '图', audio: '音频' }`。
@@ -40,15 +39,25 @@ export type PromptMentionReference = {
 }
 
 /** 把含标记的 prompt 解析成「文字 / 引用」段(供 Tiptap 渲染成 文本 + chip)。 */
-export function parsePromptSegments(prompt: string): PromptSegment[] {
+export function parsePromptSegments(prompt: string, groupCardCaptions = false): PromptSegment[] {
   const segments: PromptSegment[] = []
+  const section = groupCardCaptions ? videoAssetReferenceRange(prompt) : undefined
   let lastIndex = 0
   const re = new RegExp(MENTION_RE.source, 'g')
   let match: RegExpExecArray | null
   while ((match = re.exec(prompt)) !== null) {
     if (match.index > lastIndex) segments.push({ type: 'text', value: prompt.slice(lastIndex, match.index) })
-    segments.push({ type: 'mention', url: safeDecode(match[1]) })
-    lastIndex = match.index + match[0].length
+    const url = decodePromptMentionUrl(match[1])
+    const card = groupCardCaptions && parseDramaCardReference(url)
+    let referenceCaption = ''
+    if (card) {
+      const inList = section ? match.index >= section.start && match.index < section.end
+        : /^[ \t]*(?:[-*][ \t]+)?$/.test(prompt.slice(prompt.lastIndexOf('\n', match.index - 1) + 1, match.index))
+      if (inList) referenceCaption = repeatedAssetCaption(prompt.slice(re.lastIndex), card.name)
+    }
+    segments.push({ type: 'mention', url, ...(card && { cardName: card.name }), ...(referenceCaption && { referenceCaption }) })
+    re.lastIndex += referenceCaption.length
+    lastIndex = re.lastIndex
   }
   if (lastIndex < prompt.length) segments.push({ type: 'text', value: prompt.slice(lastIndex) })
   return segments
@@ -89,15 +98,18 @@ function projectPromptMentions(
   references: readonly PromptMentionReference[] | readonly string[],
   preserveWhitespace = false,
   labels?: PromptMentionLabels,
+  displayCardNames = false,
 ): string {
   if (!prompt) return prompt
   const normalized = normalizeMentionReferences(references)
-  const replaced = prompt.replace(MENTION_RE, (_full, enc: string) => {
-    const reference = normalized.find((candidate) => candidate.url === safeDecode(enc))
+  const replaced = parsePromptSegments(prompt, displayCardNames).map(segment => {
+    if (segment.type === 'text') return segment.value
+    if (segment.cardName) return '@' + segment.cardName.replace(/^@/, '')
+    const reference = normalized.find((candidate) => candidate.url === segment.url)
     // 措辞优先级：档案 labels → 单条参考自带的档案措辞 → 通用 kind。前两者都缺省时
     // 沿用英文 kind（@imageN），其余档案行为一字不变。
     return reference ? `@${labels?.[reference.kind] ?? reference.label ?? reference.kind}${reference.index}` : ''
-  })
+  }).join('')
   return preserveWhitespace ? replaced : collapsePromptWhitespace(replaced)
 }
 
@@ -112,14 +124,14 @@ export function projectPromptForSend(
   return projectPromptMentions(prompt, mentionReferences(orderedImageUrls, orderedVideoUrls, orderedAudioUrls), false, labels)
 }
 
-/** 非编辑态 Prompt 预览：与最终发送口径相同，绝不显示内部 @[asset:URL] 标记。 */
+/** 纯文本预览显示资产卡名称，媒体引用按当前参考顺序编号。 */
 export function projectPromptForDisplay(
   prompt: string,
   references: readonly PromptMentionReference[] | readonly string[],
   preserveWhitespace = false,
   labels?: PromptMentionLabels,
 ): string {
-  return projectPromptMentions(prompt, references, preserveWhitespace, labels)
+  return projectPromptMentions(prompt, references, preserveWhitespace, labels, true)
 }
 
 // 删标记后清理多余空格/标点前空白(「 @image1  走」→「@image1 走」)。最终投影与
@@ -128,14 +140,15 @@ export function collapsePromptWhitespace(text: string): string {
   return text.replace(/[ \t]{2,}/g, ' ').replace(/\s+([，。、,.!?])/g, '$1').trim()
 }
 
-/**
- * 删 tile 时同步抹掉描述框里指向该 url 的所有 @ chip(对抗评审 must-fix:UX 清理孤儿 chip)。
- * 按持久化整串 `@[asset:encodeURIComponent(url)]` 精确匹配(含 %/中文/空格的 url 也对得上)、删**全部**重复、
- * 复用 collapsePromptWhitespace;url 不在 prompt 里 → 原样返回(no-op,避免无谓 setContent 抢光标)。
- */
+/** Strip only the requested tokens. Keep the source draft and formatting intact. */
+export function withoutMentionUrls(prompt: string, urls: ReadonlySet<string>): string {
+  return urls.size ? prompt.replace(MENTION_RE, (marker, payload: string) =>
+    urls.has(decodePromptMentionUrl(payload)) ? '' : marker) : prompt
+}
+
+/** Removing a tile also clears raw URLs from older drafts. */
 export function removeMention(prompt: string, url: string): string {
   if (!prompt) return prompt
-  const marker = encodeMention(url)
-  if (!prompt.includes(marker)) return prompt
-  return collapsePromptWhitespace(prompt.split(marker).join(''))
+  const next = withoutMentionUrls(prompt, new Set([url]))
+  return next === prompt ? prompt : collapsePromptWhitespace(next)
 }

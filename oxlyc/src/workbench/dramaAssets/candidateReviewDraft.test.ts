@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { candidateImage, commitCandidateChoices, setCandidateChoice } from './candidateReviewDraft'
+import { candidateImage, commitCandidateChoices, dramaCandidateRemovalIssue, removeDramaCandidate, setCandidateChoice } from './candidateReviewDraft'
+import { effectiveDramaImage } from '../../../electron/shared/drama/imageVersions'
 import type { LibraryDocument } from './librarySession'
 import { importDramaMasterTable } from './model'
 
@@ -15,6 +16,65 @@ function fixture(): LibraryDocument {
   ])) }
 }
 describe('candidate review drafts', () => {
+  it('removes a candidate and its own draft and version data from just the chosen asset', () => {
+    const a = image('a'), b = image('b')
+    const doc = fixture(), writing = { prompt: '底片', profile: { mode: 'builtin' as const, source: '', fingerprint: '' } }
+    doc.generation[first] = { ...doc.generation[first], selected: b, provisional: a, status: 'ready',
+      editedPrompts: { a: { prompt: '草稿' }, b: { prompt: '留下' } }, writingByImage: { a: writing, b: writing },
+      sourcesByImage: { a: [], b: [{ sourceId: null, sourceName: '参考', mediaKey: 'a', pinned: true }] },
+      externalReferences: { 测试: a } }
+    doc.candidateReviewChoices = { [first]: { key: 'a', previous: 'b' }, [second]: { key: 'a' } }
+    const saved = removeDramaCandidate(doc, 'p', first, a)
+    expect(saved.generation[first].history).toEqual([b])
+    expect(saved.generation[first].provisional).toBeUndefined()
+    expect(effectiveDramaImage(saved.generation[first])).toEqual(b)
+    expect(saved.generation[first]).toMatchObject({ status: 'ready', selected: b, externalReferences: { 测试: a },
+      editedPrompts: { b: { prompt: '留下' } }, sourcesByImage: { b: doc.generation[first].sourcesByImage!.b } })
+    for (const field of ['editedPrompts', 'writingByImage', 'sourcesByImage'] as const) {
+      expect(Object.keys(saved.generation[first][field]!)).toEqual(['b'])
+    }
+    expect(saved.candidateReviewChoices).toEqual({ [second]: { key: 'a' } })
+    expect(saved.generation[second]).toBe(doc.generation[second])
+    expect(doc.generation[first].history).toEqual([a, b])
+  })
+  it('leaves remaining candidates unapproved and resets an empty asset to idle', () => {
+    const doc = fixture(), [a, b] = doc.generation[first].history
+    doc.generation[first].provisional = a
+    doc.candidateReviewChoices = { [first]: { key: b.mediaKey } }
+    const after = removeDramaCandidate(doc, 'p', first, a)
+    expect(after.generation[first]).toMatchObject({ status: 'review', history: [b] })
+    expect(after.generation[first].selected).toBeUndefined()
+    expect(after.candidateReviewChoices).toBe(doc.candidateReviewChoices)
+    expect(removeDramaCandidate(after, 'p', first, b).generation[first]).toMatchObject({ status: 'idle', history: [] })
+  })
+  it('requires a different final image and retains a turnaround source until its sheets are removed', () => {
+    const doc = fixture(), record = doc.generation[first], [a, b] = record.history
+    record.selected = b; record.status = 'ready'; record.turnaroundSources = { b: 'a' }
+    expect(dramaCandidateRemovalIssue(record, b)).toContain('另一张定稿')
+    expect(() => removeDramaCandidate(doc, 'p', first, b)).toThrow('定稿')
+    expect(() => removeDramaCandidate(doc, 'p', first, a)).toThrow('底图')
+    record.selected = image('other')
+    const after = removeDramaCandidate(doc, 'p', first, b)
+    expect(after.generation[first].turnaroundSources).toEqual({})
+    expect(removeDramaCandidate(after, 'p', first, a).generation[first].selected).toEqual(record.selected)
+  })
+  it('ignores an archived sheet missing from every selection and removes only its dangling source relationship', () => {
+    const doc = fixture(), record = doc.generation[first], [a] = record.history
+    record.turnaroundSources = { removedSheet: 'a', otherRemovedSheet: 'otherBase' }
+    const saved = removeDramaCandidate(doc, 'p', first, a)
+    expect(saved.generation[first].turnaroundSources).toEqual({ otherRemovedSheet: 'otherBase' })
+  })
+  it('checks the current job, asset and project before changing a saved record', () => {
+    const doc = fixture(), a = image('a')
+    expect(() => removeDramaCandidate(doc, 'other', first, a)).toThrow('当前项目')
+    expect(() => removeDramaCandidate(doc, 'p', first, image('missing'))).toThrow('已移除')
+    for (const status of ['running', 'recoverable'] as const) {
+      doc.generation[first].status = status
+      expect(() => removeDramaCandidate(doc, 'p', first, a)).toThrow('生成任务')
+    }
+    doc.library = { ...doc.library, assets: doc.library.assets.map(asset => asset.id === first ? { ...asset, archived: true } : asset) }
+    expect(() => removeDramaCandidate(doc, 'p', first, a)).toThrow('归档')
+  })
   it('restores choices from the saved project document and commits only the visible scope', () => {
     const firstChoice = { key: 'a' }
     const a = setCandidateChoice(fixture(), 'p', first, undefined, firstChoice)
@@ -43,5 +103,15 @@ describe('candidate review drafts', () => {
     expect(() => setCandidateChoice(doc, 'another', first, undefined, { key: 'b' })).toThrow()
     doc.generation[first].status = 'running'
     expect(candidateImage(doc, 'p', first, { key: 'b' })).toBeUndefined()
+  })
+  it('lets a user clear the draft when a prop is no longer produced independently', () => {
+    const doc = fixture()
+    const prop = doc.library.assets.find(asset => asset.category === 'prop')!
+    const choice = { key: 'a' }
+    const draft = setCandidateChoice(doc, 'p', prop.id, undefined, choice)
+    draft.library = { ...doc.library, assets: doc.library.assets.map(asset => asset.id === prop.id
+      ? { ...asset, propProduction: { status: 'review', decision: 'integrated', reason: '随景制作' } } : asset) }
+    expect(() => commitCandidateChoices(draft, 'p', { [prop.id]: choice })).toThrow('定稿已变化')
+    expect(setCandidateChoice(draft, 'p', prop.id, choice).candidateReviewChoices).toEqual({})
   })
 })

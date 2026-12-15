@@ -1,13 +1,15 @@
 import React from 'react'
+import { registerSceneRename } from './capability/liveCanvasScenes'
 import { DramaConversationEntry } from './dramaAssets/DramaConversationEntry'
 import { CANVAS_EDITION } from '../canvasEdition'
 import { useTranslation } from 'react-i18next'
 import { useLocation, useNavigate } from 'react-router-dom'
-import { ConfirmDialogHost, confirmDialog, promptDialog } from '../design'
+import { ConfirmDialogHost, confirmDialog } from '../design'
 import GenerationCanvasEntry from './generationCanvas/loading/GenerationCanvasEntry'
 import { beginCanvasProjectOpening, useCanvasOpeningStore } from './generationCanvas/loading/canvasOpeningStore'
 import WorkbenchShell from './WorkbenchShell'
 import ProjectLibraryPage from './library/ProjectLibraryPage'
+import { NewProjectDialog } from './library/NewProjectDialog'
 import {
   deleteProjectCanvas,
   renameProjectCanvas,
@@ -16,6 +18,7 @@ import {
   useProjectCanvasStore,
 } from './project/projectCanvasStore'
 import { persistActiveWorkbenchProjectNow } from './project/workbenchProjectSession'
+import { beginProjectRename } from './project/projectRenameState'
 import type { ProjectGenerationCanvasEntry } from './project/projectRecordSchema'
 import { SettingsDialog, type SettingsTab } from './settings/SettingsDialog'
 import {
@@ -36,6 +39,7 @@ import {
   flushConversationsNow,
   initConversationPersistence,
   loadProjectConversations,
+  persistActiveProjectConversations,
 } from './ai/conversationPersistence'
 import { initReviewEventBridge } from './generationCanvas/reviewEventBridge'
 import { initComfyuiProgressBridge } from './generationCanvas/comfyuiProgressBridge'
@@ -43,11 +47,15 @@ import { initManagedMediaSync } from './generationCanvas/managedMediaSync'
 import { initResultUrlRelocalizeBridge } from './generationCanvas/resultUrlRelocalizeBridge'
 import { setCanvasEventProjectIdProvider } from './generationCanvas/events/canvasEventEmitter'
 import { registerCapabilityApplyHandler } from './capability/capabilityApplyHandler'
+import { useBlockingCanvasDelivery } from './dramaAssets/useBlockingCanvasDelivery'
+import { startShotReferenceSync } from './generationCanvas/shotReferenceSync'
+import { useFollowDramaCardReferences } from './generationCanvas/followDramaCardReferences'
 import { subscribeDesktopGenerationActivity } from './generationCanvas/store/liveNodeRuns'
 import { cn } from '../utils/cn'
 import { toast, useToastStore } from '../ui/toast'
 import { setDesktopActiveProjectId } from '../desktop/activeProject'
 import { beginCreationProjectSwitch } from './creation/creationBackgroundTurn'
+import { cancelRemovedProjectCanvasTurns } from './generationCanvas/agent/canvasAssistantTurn'
 import { getDesktopBridge } from '../desktop/bridge'
 import { useHasTextModel } from './library/useHasTextModel'
 import { buildStudioUrl } from '../utils/appRoutes'
@@ -67,6 +75,8 @@ type ProjectCreationSpec = {
   /** 落地视图：必填，每个入口显式声明，杜绝继承上一个项目残留 mode（审计 A11）。*/
   workspaceMode: WorkspaceMode
   name?: string
+  parentPath?: string
+  leaveLibrary?: () => void
   templateId?: string
   /** 播种身份（如 example:xxx）；带 seedKey 的项目永不被空壳 GC 回收。*/
   seedKey?: string
@@ -105,6 +115,7 @@ export default function OxlycStudioApp(): JSX.Element {
   const activeProjectCanvases = useProjectCanvasStore((state) => state.canvases)
   const generationAiCollapsed = useGenerationCanvasStore((state) => state.generationAiCollapsed)
   const [settingsOpened, setSettingsOpened] = React.useState(false)
+  const [newProjectSpec, setNewProjectSpec] = React.useState<ProjectCreationSpec | null>(null)
   const [settingsTab, setSettingsTab] = React.useState<SettingsTab>('file')
   const [handbookOpened, setHandbookOpened] = React.useState(false)
   const { hasTextModel, refresh: refreshModelStatus } = useHasTextModel()
@@ -122,13 +133,21 @@ export default function OxlycStudioApp(): JSX.Element {
   const pendingCloseRequestRef = React.useRef<string | null>(null)
   const saveFailureNoticeProjectRef = React.useRef<string | null>(null)
   const routeProjectId = React.useMemo(() => readProjectIdFromSearch(location.search), [location.search])
-  const activeProjectPersistenceKey = activeProject ? `${activeProject.id}\u0000${activeProject.name}` : ''
+  const activeProjectForPersistence = React.useRef(activeProject)
+  activeProjectForPersistence.current = activeProject
+  const persistenceProjectId = activeProject?.id
   React.useEffect(() => {
     saveFailureNoticeProjectRef.current = null
     return () => { if (activeProject?.id) useToastStore.getState().remove(`project-save-failed:${activeProject.id}`) }
   }, [activeProject?.id])
   useDirectorPromptCanvasDelivery(view === 'studio' ? activeProject?.id ?? '' : '')
+  useFollowDramaCardReferences(view === 'studio' ? activeProject?.id ?? '' : '')
   useProductionDesignCanvasDelivery(view === 'studio' ? activeProject?.id ?? '' : '')
+  useBlockingCanvasDelivery(view === 'studio' ? activeProject?.id ?? '' : '')
+  React.useEffect(() => {
+    const api = getDesktopBridge()?.sceneBlocking
+    if (view === 'studio' && activeProject?.id && api) return startShotReferenceSync(activeProject.id, api)
+  }, [view, activeProject?.id])
 
   React.useEffect(() => {
     const windowBridge = getDesktopBridge()?.window
@@ -312,9 +331,9 @@ export default function OxlycStudioApp(): JSX.Element {
           flushConversationsNow(prevProjectId)
           useWorkbenchStore.getState().swapCreationAiProject(prevProjectId, hydrated.id)
           swapGenerationAiProject(prevProjectId, hydrated.id)
-          void loadProjectConversations(hydrated.id)
         }
         activeProjectIdRef.current = hydrated.id
+        if (prevProjectId !== hydrated.id) void loadProjectConversations(hydrated.id)
         // 同步喂全局（不等 effect 滞后一拍）：切项目瞬间拖图上传时 resolveProjectId 取的就是新项目，
         // 不再误写进旧项目目录 / 编错 projectId 致渲染 404（C2 修，对齐 activeProjectIdRef 同步口径）。
         setDesktopActiveProjectId(hydrated.id)
@@ -422,6 +441,8 @@ export default function OxlycStudioApp(): JSX.Element {
     }
   }, [readRecordCanvases, refreshProjects, t])
 
+  React.useLayoutEffect(() => registerSceneRename(renameProjectScene), [renameProjectScene])
+
   const deleteProjectScene = React.useCallback(async (
     projectId: string,
     canvasId: string,
@@ -482,6 +503,18 @@ export default function OxlycStudioApp(): JSX.Element {
     })
   }, [hydrateProject, refreshProjects, t])
 
+  const beforeProjectExport = async (projectId: string) => {
+    if (activeProjectIdRef.current !== projectId) return
+    const saved = await persistActiveWorkbenchProjectNow()
+    if (saved?.id !== projectId) throw new Error(t('studio.projectSaveFailed'))
+    await persistActiveProjectConversations(projectId)
+  }
+
+  const openArchivedProject = (projectId: string) => {
+    refreshProjects()
+    openProject(projectId)
+  }
+
   const revealProjectFolder = React.useCallback((projectId: string) => {
     const bridge = getDesktopBridge()
     if (!bridge?.workspace?.revealProjectFolder) {
@@ -497,32 +530,27 @@ export default function OxlycStudioApp(): JSX.Element {
   // 创建并打开项目的单一编排点（收口创建入口的重复拼装，P1）：
   // 落地视图 → 建项目 → 刷新库 → hydrate，按 spec 统一走一遍。落地视图是 spec 必填字段，
   // 由调用方显式声明（审计 A11）；seedKey 决定是否参与空壳 GC（带 seedKey 永不回收）。
-  // 桌面手动创建项目时选择父目录，示例项目沿用默认位置。
+  // 创建成功后再退出项目库。取消或写入失败时保留当前视图。
   const createAndOpenProject = React.useCallback(
-    async (spec: ProjectCreationSpec): Promise<{ projectId: string; opened: boolean }> => {
-      const workspace = getDesktopBridge()?.workspace
-      let parentPath: string | undefined
-      let name = spec.name
-      if (workspace && !spec.seedKey) {
-        const parent = await workspace.selectFolder()
-        if (parent.canceled) return { projectId: '', opened: false }
-        parentPath = parent.rootPath
-        const answer = await promptDialog({ title: t('studio.projectFolderName'), message: parentPath, initialValue: name || '' })
-        if (!answer?.trim()) return { projectId: '', opened: false }
-        name = answer.trim()
-      }
+    (spec: ProjectCreationSpec) => {
+      const project = createLocalProject(spec.name, spec.templateId, { seedKey: spec.seedKey, parentPath: spec.parentPath })
+      setNewProjectSpec(null)
+      spec.leaveLibrary?.()
       useWorkbenchStore.getState().setWorkspaceMode(spec.workspaceMode)
-      const project = createLocalProject(name, spec.templateId, { seedKey: spec.seedKey, parentPath })
       refreshProjects()
-      const opened = await hydrateProject(project.id)
-      return { projectId: project.id, opened }
+      void hydrateProject(project.id).catch(() => toast(t('studio.projectNotFound'), 'error'))
     },
     [hydrateProject, refreshProjects, t],
   )
 
-  const newProject = React.useCallback(() => {
-    void createAndOpenProject({ workspaceMode: CANVAS_EDITION ? 'generation' : 'creation' })
-      .catch(() => toast(t('studio.newProjectFailed'), 'error'))
+  const newProject = React.useCallback((leaveLibrary?: () => void) => {
+    const spec: ProjectCreationSpec = { workspaceMode: CANVAS_EDITION ? 'generation' : 'creation', leaveLibrary }
+    if (getDesktopBridge()?.workspace) {
+      setNewProjectSpec(spec)
+      return
+    }
+    try { createAndOpenProject(spec) }
+    catch { toast(t('studio.newProjectFailed'), 'error') }
   }, [createAndOpenProject, t])
 
   // 接完模型（目录变更广播）→ 状态重查，让缺模型状态条/弱入口即时翻面
@@ -540,7 +568,11 @@ export default function OxlycStudioApp(): JSX.Element {
 
   // 画布缺模型提示、技能卡等旧入口仍派发这个事件；统一导向设置内的模型页。
   React.useEffect(() => {
-    const handleOpenModelSettings = () => openSettings('models')
+    const handleOpenModelSettings = (event: Event) => {
+      if (event instanceof CustomEvent && event.detail?.account === 'doubao') openSettings('doubao')
+      else if (event instanceof CustomEvent && event.detail?.account === 'tapnow') openSettings('tapnow')
+      else openSettings('models')
+    }
     window.addEventListener('oxlyc-open-model-catalog', handleOpenModelSettings)
     return () => window.removeEventListener('oxlyc-open-model-catalog', handleOpenModelSettings)
   }, [openSettings])
@@ -562,6 +594,7 @@ export default function OxlycStudioApp(): JSX.Element {
       if (!confirmed) return
       try {
         const deleteResult = await deleteLocalProject(project.id)
+        cancelRemovedProjectCanvasTurns(project.id)
         if (activeProjectIdRef.current === project.id) {
           activeProjectIdRef.current = null
           setDesktopActiveProjectId(null)
@@ -584,20 +617,21 @@ export default function OxlycStudioApp(): JSX.Element {
   )
 
   // 列表页「双击改名」：只改名不动内容；若改的正是当前打开的项目，同步顶栏显示名（activeProject）。
-  const renameLibraryProject = React.useCallback(
-    (projectId: string, name: string) => {
-      try {
-        const record = renameLocalProject(projectId, name)
-        if (record && activeProjectIdRef.current === projectId) {
-          setActiveProject((prev) => (prev && prev.id === projectId ? { ...prev, name: record.name } : prev))
-        }
-      } catch (error: unknown) {
-        console.error('project rename error', error)
-        toast(t('studio.renameFailed'), 'error')
-      }
-    },
-    [t],
-  )
+  const renameProject = React.useCallback(async (projectId: string, name: string) => {
+    const finish = beginProjectRename(projectId, name)
+    let failureMessage: string | undefined
+    try {
+      const result = await renameLocalProject(projectId, name)
+      if (!result) throw new Error(t('studio.projectNotFound'))
+      setActiveProject(current => current?.id === projectId && (current.revision ?? 0) <= (result.revision ?? 0)
+        ? { ...current, ...result } : current)
+    } catch (error) {
+      const message = error instanceof Error ? error.message.replace(/^Error invoking remote method '[^']+': (?:Error: )?/, '') : ''
+      failureMessage = message || t('studio.renameFailed')
+    } finally {
+      if (finish() && failureMessage) toast(failureMessage, 'error')
+    }
+  }, [t])
 
   React.useEffect(() => {
     if (initialHydrationAttemptedRef.current) return
@@ -653,7 +687,8 @@ export default function OxlycStudioApp(): JSX.Element {
   }, [hydrateProject, navigate, routeProjectId])
 
   React.useEffect(() => {
-    if (!activeProject?.id) return
+    const activeProject = activeProjectForPersistence.current
+    if (!activeProject || activeProject.id !== persistenceProjectId) return
     let disposed = false
     let unbind: (() => void) | undefined
     void ensureProjectPersistenceService().then(({ service }) => {
@@ -668,7 +703,8 @@ export default function OxlycStudioApp(): JSX.Element {
             useToastStore.getState().remove(`project-save-failed:${saved.id}`)
           }
           if (activeProjectIdRef.current === activeProject.id) {
-            setActiveProject(saved)
+            setActiveProject(current => current && (current.revision ?? 0) > (saved.revision ?? 0)
+              ? current : { ...saved, rootPath: saved.rootPath ?? current?.rootPath })
           } else {
             refreshProjects()
           }
@@ -697,7 +733,7 @@ export default function OxlycStudioApp(): JSX.Element {
       }
       unbind?.()
     }
-  }, [activeProject, activeProjectPersistenceKey, ensureProjectPersistenceService, refreshProjects, t])
+  }, [persistenceProjectId, ensureProjectPersistenceService, refreshProjects, t])
 
   useWorkspaceEvents(view === 'studio' ? activeProject?.id : null, (type) => {
     if (type === 'canvas.updated' || type === 'timeline.updated' || type === 'creation.updated') {
@@ -721,34 +757,6 @@ export default function OxlycStudioApp(): JSX.Element {
     refreshProjects()
   }, [navigate, refreshProjects])
 
-  const handleRenameProject = React.useCallback(
-    (newName: string) => {
-      if (!activeProject) return
-      const trimmed = newName.trim() || t('appBar.untitledProject')
-      if (trimmed === activeProject.name) return
-      const renamed: LocalProjectSummary = {
-        ...activeProject,
-        name: trimmed,
-      }
-      // Update React state so AppBar reflects the new name immediately
-      setActiveProject(renamed)
-      // Persist the new name with the current in-memory canvas/timeline/document
-      // state (NOT a re-read from disk — that would be stale). This updates the
-      // project file on disk AND publishes the new summary so the project library
-      // card refreshes via SWR.
-      void ensureProjectPersistenceService()
-        .then(async ({ service }) => {
-          const { readCurrentWorkbenchProjectPayload } = await import('./project/workbenchProjectSession')
-          return service.persistProject(renamed, readCurrentWorkbenchProjectPayload())
-        })
-        .catch((error: unknown) => {
-          console.error('project rename save error', error)
-          toast(t('studio.renameFailed'), 'error')
-        })
-    },
-    [activeProject, ensureProjectPersistenceService, t],
-  )
-
   // Show the shell during reading without changing the active project or its save binding.
   // Store hydration can finish before React commits setView('studio'). Keep the shell through that gap.
   const showWorkbench = view === 'studio' || projectReading || Boolean(openingProjectId && openingProjectId === hydratedProjectId)
@@ -758,9 +766,11 @@ export default function OxlycStudioApp(): JSX.Element {
           projects={projects}
           onOpenProject={openProject}
           onDeleteProject={deleteProject}
-          onRenameProject={renameLibraryProject}
+          onRenameProject={renameProject}
           onNewProject={() => void newProject()}
           onOpenFolder={() => void openWorkspaceFolder()}
+          onOpenArchive={openArchivedProject}
+          beforeExport={beforeProjectExport}
           onRevealProjectFolder={revealProjectFolder}
           onOpenModelCatalog={() => openSettings('models')}
           hasTextModel={hasTextModel}
@@ -785,7 +795,7 @@ export default function OxlycStudioApp(): JSX.Element {
           onBackToLibrary={backToLibrary}
           onOpenModelCatalog={() => openSettings('models')}
           onOpenSettings={() => openSettings('file')}
-          onRenameProject={handleRenameProject}
+          onRenameProject={activeProject ? name => renameProject(activeProject.id, name) : undefined}
           projects={projects}
           onOpenProject={(projectId) => { void hydrateProject(projectId) }}
           onOpenProjectCanvas={(projectId, canvasId) => { void openProjectCanvas(projectId, canvasId) }}
@@ -801,9 +811,11 @@ export default function OxlycStudioApp(): JSX.Element {
               onDeleteProjectCanvas={deleteProjectScene}
               onRevealProjectCanvasFolder={revealProjectSceneFolder}
               onDeleteProject={deleteProject}
-              onRenameProject={renameLibraryProject}
-              onNewProject={() => { leaveLibrary(); void newProject() }}
+              onRenameProject={renameProject}
+              onNewProject={() => newProject(leaveLibrary)}
               onOpenFolder={() => { leaveLibrary(); void openWorkspaceFolder() }}
+              onOpenArchive={id => { leaveLibrary(); openArchivedProject(id) }}
+              beforeExport={beforeProjectExport}
               onRevealProjectFolder={revealProjectFolder}
               onOpenModelCatalog={() => openSettings('models')}
               hasTextModel={hasTextModel}
@@ -828,6 +840,12 @@ export default function OxlycStudioApp(): JSX.Element {
   return (
     <>
       <React.Suspense fallback={null}>{viewContent}</React.Suspense>
+      {newProjectSpec && (
+        <NewProjectDialog
+          onCancel={() => setNewProjectSpec(null)}
+          onCreate={(name, parentPath) => createAndOpenProject({ ...newProjectSpec, name, parentPath })}
+        />
+      )}
       {activeProject && <DramaConversationEntry key={activeProject.id} projectId={activeProject.id} />}
     </>
   )

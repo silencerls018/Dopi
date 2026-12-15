@@ -8,11 +8,26 @@ it('checks the selected Python and its environment without installing or contact
   const env = { PYTHONPATH: 'D:\\中文 项目\\hermes' }
   await assertHermesMcpDependencies('D:\\中文 项目\\Scripts\\python.exe', env)
   expect(execute).toHaveBeenCalledWith('D:\\中文 项目\\Scripts\\python.exe', ['-c', MCP_DEPENDENCY_CHECK],
-    { env, windowsHide: true, timeout: 20000 }, expect.any(Function))
+    { env, windowsHide: true, timeout: 90_000 }, expect.any(Function))
 })
 it('fails explicitly if the SDK or HTTP transport cannot load', async () => {
-  execute.mockImplementation((_file, _args, _options, callback) => callback(new Error('missing mcp')))
-  await expect(assertHermesMcpDependencies('/opt/oxlyc/bin/python', {})).rejects.toThrow('MCP 画布依赖缺失')
+  const cause = new Error('missing mcp')
+  execute.mockImplementation((_file, _args, _options, callback) => callback(cause))
+  await expect(assertHermesMcpDependencies('/opt/oxlyc/bin/python', {})).rejects.toMatchObject({ cause, message: expect.stringContaining('MCP 画布依赖缺失') })
+})
+it('reports a cold-import timeout separately and retains the process failure for diagnostics', async () => {
+  const cause = Object.assign(new Error('execFile cancelled'), { killed: true, signal: 'SIGTERM', code: null })
+  execute.mockImplementation((_file, _args, _options, callback) => callback(cause))
+  await expect(assertHermesMcpDependencies('/managed/python', {})).rejects.toMatchObject({ cause, message: expect.stringContaining('90 秒内未完成') })
+})
+it('propagates an update cancellation during the import', async () => {
+  const controller = new AbortController()
+  const reason = new Error('update cancelled')
+  execute.mockImplementation((_file, _args, _options, callback) => {
+    controller.abort(reason)
+    callback(Object.assign(new Error('aborted'), { code: 'ABORT_ERR' }))
+  })
+  await expect(assertHermesMcpDependencies('/managed/python', {}, controller.signal)).rejects.toBe(reason)
 })
 it('checks the candidate backend in an isolated home before touching the old runtime', async () => {
   execute.mockImplementation((_file, _args, _options, callback) => callback(null, '', ''))

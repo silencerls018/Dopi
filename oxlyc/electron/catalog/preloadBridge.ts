@@ -1,4 +1,5 @@
 import type { IpcRenderer } from 'electron'
+import type { ShotModelIdentity, ShotModelPhase } from '../shared/shotBlockingModelChoice'
 
 type SyncInvoker = <T>(channel: string, ...args: unknown[]) => T
 
@@ -6,6 +7,8 @@ type SyncInvoker = <T>(channel: string, ...args: unknown[]) => T
 export function createModelCatalogBridge(ipcRenderer: IpcRenderer, invokeSync: SyncInvoker) {
   return {
     settingsSnapshot: () => ipcRenderer.invoke('oxlyc:model-catalog:settings-snapshot'),
+    getShotBlockingModelPreferences: () => ipcRenderer.invoke('oxlyc:model-catalog:shot-blocking-models:get'),
+    setShotBlockingModelPreference: (phase:ShotModelPhase, choice:ShotModelIdentity|null) => ipcRenderer.invoke('oxlyc:model-catalog:shot-blocking-models:set', phase, choice),
     refreshRunningHubModels: () => ipcRenderer.invoke('oxlyc:model-catalog:runninghub:refresh'),
     setModelsEnabledAsync: (changes: unknown) => ipcRenderer.invoke('oxlyc:model-catalog:models:set-enabled-async', changes),
     listVendorsAsync: () => ipcRenderer.invoke('oxlyc:model-catalog:vendors:list-async'),
@@ -21,7 +24,7 @@ export function createModelCatalogBridge(ipcRenderer: IpcRenderer, invokeSync: S
     upsertVendor: (payload: unknown) => invokeSync("oxlyc:model-catalog:vendor:upsert", payload),
     deleteVendor: (key: string) => invokeSync("oxlyc:model-catalog:vendor:delete", key),
     upsertVendorApiKey: (vendorKey: string, payload: unknown) =>
-      invokeSync("oxlyc:model-catalog:vendor-api-key:upsert", vendorKey, payload),
+      ipcRenderer.invoke("oxlyc:model-catalog:vendor-api-key:upsert-async", vendorKey, payload),
     clearVendorApiKey: (vendorKey: string) => invokeSync("oxlyc:model-catalog:vendor-api-key:clear", vendorKey),
     upsertModel: (payload: unknown) => invokeSync("oxlyc:model-catalog:model:upsert", payload),
     customCallContract: () => invokeSync("oxlyc:model-catalog:custom-call:contract"),
@@ -35,7 +38,7 @@ export function createModelCatalogBridge(ipcRenderer: IpcRenderer, invokeSync: S
     upsertMapping: (payload: unknown) => invokeSync("oxlyc:model-catalog:mapping:upsert", payload),
     deleteMapping: (id: string) => invokeSync("oxlyc:model-catalog:mapping:delete", id),
     exportPackage: (params?: unknown) => invokeSync("oxlyc:model-catalog:export", params),
-    importPackage: (payload: unknown) => invokeSync("oxlyc:model-catalog:import", payload),
+    importPackage: (payload: unknown) => ipcRenderer.invoke("oxlyc:model-catalog:import", payload),
     testMapping: (id: string, payload: unknown) => ipcRenderer.invoke("oxlyc:model-catalog:mapping:test", id, payload),
     fetchDocs: (payload: unknown) => ipcRenderer.invoke("oxlyc:model-catalog:docs:fetch", payload),
     probeComfyui: (baseUrl?: string) => ipcRenderer.invoke("oxlyc:model-catalog:comfyui:probe", baseUrl),

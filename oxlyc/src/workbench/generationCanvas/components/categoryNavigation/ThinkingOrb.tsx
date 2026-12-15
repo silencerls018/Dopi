@@ -11,13 +11,12 @@ export function ThinkingOrb({ styleIndex, active, selected }: { styleIndex: numb
     const element = canvas.current
     const context = element?.getContext('2d')
     if (!element || !context) return
-    const size = 38, dpr = Math.min(window.devicePixelRatio || 1, 2)
-    element.width = element.height = Math.round(size * dpr)
-    context.setTransform(dpr, 0, 0, dpr, 0, 0)
+    let size = 0
+    let color = ''
     const reduced = matchMedia('(prefers-reduced-motion: reduce)')
     let frame = 0, timer = 0, previous = 0, visible = true
     const draw = () => {
-      const color = getComputedStyle(element).color
+      if (!size) return
       const period = ORB_STYLES[styleIndex].period
       context.clearRect(0, 0, size, size)
       for (const dot of orbDots(styleIndex, (elapsed.current / period + .14) % 1, size, sizeDotScale(size))) {
@@ -45,13 +44,35 @@ export function ThinkingOrb({ styleIndex, active, selected }: { styleIndex: numb
     }
     const sync = () => {
       stop()
+      // Hover, selection and theme changes resync this effect. Read the color
+      // here and after the transition, not during every frame of a canvas edit.
+      color = getComputedStyle(element).color
       draw()
       if ((active || selected) && visible && !document.hidden && !reduced.matches) {
         // Let the opacity transition settle before starting its loop.
-        timer = window.setTimeout(() => { frame = requestAnimationFrame(loop) }, 400)
+        timer = window.setTimeout(() => {
+          color = getComputedStyle(element).color
+          frame = requestAnimationFrame(loop)
+        }, 400)
       }
     }
-    sync()
+    const resize = () => {
+      // Paint at the toolbar's actual size so compact orbs keep distinct points.
+      const width = element.clientWidth
+      if (!width) return
+      const pixels = Math.round(width * Math.min(window.devicePixelRatio || 1, 2))
+      if (width === size && element.width === pixels) return
+      size = width
+      if (element.width !== pixels || element.height !== pixels) {
+        element.width = element.height = pixels
+      }
+      context.setTransform(pixels / size, 0, 0, pixels / size, 0, 0)
+      sync()
+    }
+    // Parent theme providers finish applying the root colors after this effect mounts.
+    const initialPaint = requestAnimationFrame(resize)
+    const resizeObserver = new ResizeObserver(resize)
+    resizeObserver.observe(element)
     const observer = new IntersectionObserver(([entry]) => {
       if (visible === entry.isIntersecting) return
       visible = entry.isIntersecting
@@ -62,7 +83,9 @@ export function ThinkingOrb({ styleIndex, active, selected }: { styleIndex: numb
     reduced.addEventListener('change', sync)
     return () => {
       stop()
+      cancelAnimationFrame(initialPaint)
       observer.disconnect()
+      resizeObserver.disconnect()
       document.removeEventListener('visibilitychange', sync)
       reduced.removeEventListener('change', sync)
     }

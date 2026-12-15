@@ -19,7 +19,7 @@ const check = (name, ok, detail) => {
 // ── 被验证的真实实现（从 electron 源码直接 import；纯函数无 electron 依赖）──
 const { parseObjectInfoIndex, fetchComfyuiCheckpoints, fetchComfyuiObjectInfoIndex } =
   await import('../electron/comfyuiObjectInfo.ts')
-const { reconcileComfyWorkflow, parseComfyApiWorkflow } = await import('../electron/catalog/comfyuiWorkflowImport.ts')
+const { reconcileComfyWorkflow } = await import('../electron/catalog/comfyuiWorkflowImport.ts')
 const { pickUpstreamMessage } = await import('../electron/jsonUtils.ts')
 const { comfyuiHistoryTransform } = await import('../electron/catalog/comfyuiLocal.ts')
 const { parsePreviewFrame, computeOverallPercent } = await import('../electron/comfyuiProgressSocket.ts')
@@ -81,15 +81,13 @@ const RUN_GRAPH = {
 }
 const clientId = 'oxlyc-verify'
 const events = []
-let binaryFrames = 0
 const ws = new WebSocket(`${BASE.replace(/^http/, 'ws')}/ws?clientId=${clientId}`)
 ws.binaryType = 'arraybuffer'
 ws.addEventListener('message', (e) => {
   if (typeof e.data === 'string') {
     try { events.push(JSON.parse(e.data)) } catch { /* noop */ }
   } else if (e.data instanceof ArrayBuffer) {
-    binaryFrames += 1
-    if (parsePreviewFrame(Buffer.from(e.data))) binaryFrames += 0 // 形状可解即可
+    parsePreviewFrame(Buffer.from(e.data))
   }
 })
 await new Promise((r) => { ws.addEventListener('open', r); setTimeout(r, 3000) })

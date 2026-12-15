@@ -5,7 +5,7 @@ import { createSocksDispatcher, parseSocksProxyUrl } from '../socksDispatcher'
 import { nativeAccountProxyUrl } from './nativeAccountNetwork'
 import type { NativeNetworkProvider } from './nativeAccountNetworkTypes'
 
-type VersionedClient = Exclude<CanvasSetupClient, 'gemini'>
+type VersionedClient = Exclude<CanvasSetupClient, 'gemini' | 'zcode'>
 const releaseUrls: Record<VersionedClient, string> = {
   doubaocli: 'https://registry.npmjs.org/@bytedance%2fdoubao-cli/latest',
   codex: 'https://releases.openai.com/codex/channels/latest',

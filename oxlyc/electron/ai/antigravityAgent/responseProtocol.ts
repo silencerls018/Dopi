@@ -18,6 +18,10 @@ function redact(message: string): string {
     .slice(0, 1000);
 }
 
+export function antigravityNeedsLogin(message: string): boolean {
+  return /not authenticated|authentication required|login required|not logged|not signed in|please (?:sign in|log in)\b|unauthorized|\b401\b/i.test(message);
+}
+
 export function safeAntigravityError(value: unknown): AntigravityResponseError {
   if (value instanceof AntigravityResponseError) return value;
   const raw = String(value instanceof Error ? value.message
@@ -28,7 +32,7 @@ export function safeAntigravityError(value: unknown): AntigravityResponseError {
   if (/permission.*(?:denied|check failed)|user denied|not allowed/i.test(raw)) {
     return new AntigravityResponseError('原生操作未获授权；本轮已停止，已执行操作以 Hermes 回执为准。', 'permission_denied', 422);
   }
-  if (/not authenticated|authentication required|login required|not logged|unauthorized|\b401\b/i.test(raw)) {
+  if (antigravityNeedsLogin(raw)) {
     return new AntigravityResponseError(raw, 'authentication_error', 401);
   }
   if (/quota exceeded|rate.?limit|resource.exhausted|\b429\b/i.test(raw)) {

@@ -1,0 +1,41 @@
+.generation-canvas-v2__connection-highlight {
+  position: absolute;
+  left: 0;
+  top: 0;
+  box-sizing: border-box;
+  padding: var(--generation-connection-highlight-width, 3px);
+  /* 外扩轮廓的半径 = 正文圆角 + 外扩距离，缩放时保持四角同心。 */
+  border-radius: calc(var(--oxlyc-radius) + var(--generation-connection-highlight-gap, 4.5px));
+  background: conic-gradient(
+    from var(--generation-connection-highlight-angle),
+    color-mix(in oklch, var(--generation-connection-highlight) 42%, transparent) 0deg,
+    color-mix(in oklch, var(--generation-connection-highlight) 42%, transparent) 265deg,
+    color-mix(in oklch, var(--generation-connection-highlight) 82%, white) 302deg,
+    white 315deg,
+    color-mix(in oklch, var(--generation-connection-highlight) 82%, white) 328deg,
+    color-mix(in oklch, var(--generation-connection-highlight) 42%, transparent) 360deg
+  );
+  -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  animation: generation-connection-highlight-orbit var(--generation-connection-highlight-duration, 17s) linear infinite;
+}
+
+.generation-canvas-v2__connection-highlights[data-static] .generation-canvas-v2__connection-highlight {
+  background: var(--generation-connection-highlight);
+  animation: none;
+}
+
+@property --generation-connection-highlight-angle {
+  syntax: '<angle>';
+  initial-value: 0deg;
+  inherits: false;
+}
+
+@keyframes generation-connection-highlight-orbit {
+  to { --generation-connection-highlight-angle: 360deg; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .generation-canvas-v2__connection-highlight { animation: none; }
+}

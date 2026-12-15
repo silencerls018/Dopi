@@ -5,7 +5,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { startRpcServer, type RpcServerHandle } from './rpcServer'
 import { ensureToken } from './security'
-import { readProject, saveProject } from '../projects/repository'
+import { projectDirById, readProject, saveProject } from '../projects/repository'
+import { beginCanvasAssistantTurn, scopedCanvasParams } from './canvasAssistantScope'
+import { handleCapabilityApply } from '../../src/workbench/capability/capabilityApplyHandler'
 
 const tempRoots: string[] = []
 let mockedDocumentsRoot = ''
@@ -20,6 +22,8 @@ let planReply = true
 let rendererOps: string[] = []
 // 捕获最后一次 runTask 请求,断言 grantId 是否随请求下传(=付费确认是否真路由+铸令牌)。
 let lastRunTaskReq: { extras?: Record<string, unknown> } | null = null
+let beforeTaskCompletes: (() => void) | undefined
+let afterBackgroundPlan: (() => void) | undefined
 
 vi.mock('electron', () => ({
   app: {
@@ -32,7 +36,7 @@ vi.mock('electron', () => ({
 // hybrid 网关读写应走盘,绝不该把 canvas.* 转给渲染层。用一个内存快照区分：
 // Hermes 网关测试的 canvas.read-doc / canvas.apply 有真实 store 语义（落进画布），
 // hybrid 命中 canvas.* 即失败（见 hybrid 测试注释）。
-let rendererCanvasSnapshot: { nodes: unknown[]; edges: unknown[] } | null = null
+let rendererCanvasSnapshot: { nodes: unknown[]; edges: unknown[]; capabilityCanvasId?: string } | null = null
 vi.mock('./rendererBridge', async (importOriginal) => ({
   ...await importOriginal<typeof import('./rendererBridge')>(),
   isRendererAvailable: () => rendererUp,
@@ -40,6 +44,11 @@ vi.mock('./rendererBridge', async (importOriginal) => ({
     rendererOps.push(op)
     if (op === 'spend.confirm') return spendReply
     if (op === 'plan.confirm') return { confirmed: planReply }
+    if (op === 'canvas.plan-background-scene') {
+      const plan = await handleCapabilityApply(op, payload)
+      afterBackgroundPlan?.()
+      return plan
+    }
     if (op === 'canvas.read-doc') {
       if (!rendererCanvasSnapshot) return { nodes: [], edges: [] }
       return rendererCanvasSnapshot
@@ -79,10 +88,13 @@ beforeEach(async () => {
   rendererOps = []
   rendererCanvasSnapshot = null
   lastRunTaskReq = null
+  beforeTaskCompletes = undefined
+  afterBackgroundPlan = undefined
   token = ensureToken()
   server = await startRpcServer({
     runTask: async (req) => {
       lastRunTaskReq = req.request as { extras?: Record<string, unknown> }
+      beforeTaskCompletes?.()
       return { id: 't', status: 'succeeded', assets: [{ type: 'image', url: 'oxlyc-local://x' }] }
     },
     isProjectOpen: (id) => Boolean(openProjectId) && id === openProjectId,
@@ -108,6 +120,39 @@ describe('capabilityCore/rpcServer', () => {
     const res = await rpc('ping')
     expect(res.status).toBe(200)
     expect(res.body.ok).toBe(true)
+  })
+
+  it('stages and reuses a real PNG by authenticated RPC on a background canvas without any generation', async () => {
+    const projectId=((await rpc('project.create',{name:'逐镜复用隔离测试'})).body.result as {id:string}).id
+    const root=projectDirById(projectId)!
+    const folder=path.join(root,'scene','images')
+    fs.mkdirSync(folder,{recursive:true})
+    fs.writeFileSync(path.join(root,'scene','.oxlyc-scene.json'),'{}')
+    const file=path.join(folder,'source.png')
+    fs.writeFileSync(file,Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+rQh8AAAAASUVORK5CYII=','base64'))
+    const url='oxlyc-local://asset/'+projectId+'/scene/images/source.png'
+    const v=(id:string,shotIndex:number)=>({id,kind:'video',prompt:'正文',title:id,position:{x:0,y:0},shotIndex})
+    const scene={nodes:[v('N05',1),v('N06',2),{id:'source',kind:'image',title:'站位',position:{x:0,y:0},status:'success',prompt:'镜头源',
+      result:{id:'paid',type:'image',model:'fixture',url,taskId:'paid-original'},meta:{blockingForVideoNodeId:'N06',sceneDraftKey:'shot-blocking:N06'}}],edges:[]}
+    const front={nodes:[v('N05',1)],edges:[]}
+    const record=readProject(projectId)!
+    saveProject(projectId,{...record,payload:{activeGenerationCanvasId:'front',generationCanvas:front,generationCanvases:[
+      {id:'front',name:'前台同名',snapshot:front},{id:'scene',name:'后台真实目标',snapshot:scene}]}})
+    const base={projectId,targetCanvasId:'scene'},cue={actors:[]}
+    const stage={...base,drafts:[{videoId:'N05',cue,prompt:'空场'}]}
+    expect((await rpc('canvas.stageShotBlocking',stage,'')).status).toBe(401)
+    expect((await rpc('canvas.stageShotBlocking',{...stage,expectedCanvasId:'front'})).body.ok).toBe(false)
+    const made=await rpc('canvas.stageShotBlocking',stage)
+    expect(made.body.result).toMatchObject({targetCanvasId:'scene',changed:true})
+    const reuse={...base,videoId:'N05',sourceVideoId:'N06',cue}
+    expect((await rpc('canvas.reuseShotBlocking',reuse)).body.result).toMatchObject({changed:true,drafts:[{sourceImageNodeId:'source',sourceResultId:'paid'}]})
+    expect((await rpc('canvas.reuseShotBlocking',reuse)).body.result).toMatchObject({changed:false})
+    const payload=readProject(projectId)!.payload as {generationCanvas:unknown;generationCanvases:{snapshot:{nodes:unknown[]}}[]}
+    expect(payload.generationCanvas).toEqual(front)
+    expect(payload.generationCanvases[1].snapshot.nodes.at(-1)).toMatchObject({status:'success',result:{id:'paid',url,taskId:'paid-original'}})
+    fs.unlinkSync(file)
+    expect((await rpc('canvas.reuseShotBlocking',reuse)).body.ok).toBe(false)
+    expect(lastRunTaskReq).toBeNull()
   })
 
   it('全链路：建项目 → 加节点 → 读画布', async () => {
@@ -179,6 +224,66 @@ describe('capabilityCore/rpcServer', () => {
   })
 
   describe('Phase 4 工具桥：Hermes 画布操作（X-Hermes-oxlyc-Tools: 1）', () => {
+    it('lists, transfers and creates scenes for the original project after switching to another project with matching IDs', async () => {
+      const projectId = ((await rpc('project.create', { name: '原画布任务' })).body.result as {id: string}).id
+      const other = ((await rpc('project.create', { name: '当前画布' })).body.result as {id: string}).id
+      const initial = (label: string) => ({ nodes: [{ id: 'shot', kind: 'video', title: label, prompt: label, position: { x: 0, y: 0 } }], edges: [], groups: [] })
+      for (const [id, name] of [[projectId, '原故事'], [other, '另一部电影']]) {
+        const record = readProject(id)!, snapshot = initial(name)
+        saveProject(id, { ...record, payload: { generationCanvas: snapshot, activeGenerationCanvasId: 'same',
+          generationCanvases: [{ id: 'same', name: '1-1', snapshot }] } })
+      }
+      openProjectId = other
+      rendererUp = true
+      rendererCanvasSnapshot = initial('另一个项目正在编辑的版本')
+      const scope = { projectId, canvasId: 'same' }, close = beginCanvasAssistantTurn(scope)
+      const call = (method: string, args: Record<string, unknown>) => rpc(method, scopedCanvasParams(scope, method, args), token, { 'x-hermes-oxlyc-tools': '1' })
+      try {
+        expect((await call('canvas.scene', { request: { action: 'list', scene: '1-1' } })).body.result).toMatchObject({ entries: [{ title: '原故事' }] })
+        const placed = await call('canvas.scene', { request: { action: 'place', scene: '1-2', nodeIds: ['shot'] } })
+        expect(placed.body.result).toMatchObject({ created: true, placed: ['shot'] })
+        expect((await call('canvas.scene', { request: { action: 'list', scene: '1-2' } })).body.result).toMatchObject({ entries: [{ title: '原故事' }] })
+        expect((await call('canvas.scene', { request: { action: 'list', scene: 'same' } })).body.result).toMatchObject({ entries: [] })
+        expect(readProject(projectId)!.payload).toMatchObject({ activeGenerationCanvasId: 'same', generationCanvas: { nodes: [] } })
+        const added = await call('canvas.addNodes', { nodes: [{ kind: 'image', title: '原项目手机', prompt: '背面' }] })
+        const [id] = (added.body.result as {ids: string[]}).ids
+        expect((await call('canvas.read', { nodeId: id })).body.result).toMatchObject({ targetCanvasId: 'same' })
+        expect((await call('canvas.setPrompt', { nodeId: id, prompt: '正面' })).body.ok).toBe(true)
+        expect((await call('canvas.videoAssetCatalog', { scene: 'same' })).body.result).toMatchObject({ assets: [{ name: '原项目手机', nodeId: id }] })
+        afterBackgroundPlan = () => {
+          const record = readProject(projectId)!
+          const payload = record.payload as {generationCanvases: { id: string; name: string }[]}
+          saveProject(projectId, { ...record, payload: { ...payload, generationCanvases: payload.generationCanvases.map(entry =>
+            entry.id === 'same' ? { ...entry, name: '人工改名' } : entry) } })
+        }
+        expect((await call('canvas.scene', { request: { action: 'place', scene: '1-3', drafts: [{ key: 'a', title: '新镜', prompt: '慢推' }] } })).body.error).toContain('已变化')
+        afterBackgroundPlan = close
+        expect((await call('canvas.scene', { request: { action: 'place', scene: '1-3', drafts: [{ key: 'a', title: '新镜', prompt: '慢推' }] } })).body.error).toContain('停止或过期')
+        expect((readProject(projectId)!.payload as {generationCanvases: unknown[]}).generationCanvases).toHaveLength(2)
+        expect(readProject(other)!.payload).toMatchObject({ generationCanvas: initial('另一部电影') })
+        expect(rendererCanvasSnapshot).toEqual(initial('另一个项目正在编辑的版本'))
+      } finally { close() }
+    })
+
+    it('delivers an in-flight generation to disk after its original project leaves the foreground', async () => {
+      const projectId = ((await rpc('project.create', { name: '运行中切换' })).body.result as {id: string}).id
+      rendererUp = true
+      openProjectId = projectId
+      const node = { id: 'shared-id', title: '原镜头', kind: 'image', prompt: '生成原镜头', position: { x: 0, y: 0 } }
+      rendererCanvasSnapshot = { nodes: [node], edges: [], capabilityCanvasId: 'legacy' }
+      const newVisible = { nodes: [{ ...node, title: '切换后的镜头' }], edges: [] }
+      beforeTaskCompletes = () => {
+        const record = readProject(projectId)!
+        saveProject(projectId, { ...record, payload: { generationCanvas: rendererCanvasSnapshot } })
+        openProjectId = 'new-project'
+        rendererCanvasSnapshot = newVisible
+      }
+      const result = await rpc('generate', { projectId, nodeId: node.id, vendor: 'fixture', modelKey: 'fixture', intent: 'image' },
+        token, { 'x-hermes-oxlyc-tools': '1' })
+      expect(result.body.result).toMatchObject({ status: 'succeeded', nodeId: node.id })
+      expect(readProject(projectId)!.payload).toMatchObject({ generationCanvas: { nodes: [{ title: node.title, result: { type: 'image' } }] } })
+      expect(rendererCanvasSnapshot).toEqual(newVisible)
+    })
     it('Hermes 自动铺节点（≥2 个）不弹方案卡——免费可撤直放行，落进画布', async () => {
       rendererUp = true
       const created = await rpc('project.create', { name: 'Hermes 铺节点项目' })

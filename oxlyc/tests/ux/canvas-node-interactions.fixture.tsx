@@ -10,6 +10,7 @@ import '../../src/workbench/generationCanvas/styles/cosmicGroups.css'
 import GenerationCanvas from '../../src/workbench/generationCanvas/components/GenerationCanvas'
 import { useGenerationCanvasStore as canvas } from '../../src/workbench/generationCanvas/store/generationCanvasStore'
 import { useWorkbenchStore as workbench } from '../../src/workbench/workbenchStore'
+import { setCanvasPerformanceMode } from '../../src/media/canvasPerformanceStore'
 import { useProjectCanvasStore } from '../../src/workbench/project/projectCanvasStore'
 import type { DesktopBridge } from '../../src/desktop/bridge'
 import type { GenerationCanvasNode } from '../../src/workbench/generationCanvas/model/generationCanvasTypes'
@@ -34,7 +35,7 @@ function load() {
   canvas.getState().selectNode('node-0')
 }
 load()
-Object.assign(window, { interactionTest: { canvas, workbench, load, audit } })
+Object.assign(window, { interactionTest: { canvas, workbench, load, audit, setCanvasPerformanceMode } })
 createRoot(document.getElementById('root')!).render(<MantineProvider forceColorScheme="dark">
   <div className="workbench-shell" style={{ position: 'fixed', inset: 0, display: 'block' }}><GenerationCanvas /></div>
 </MantineProvider>)

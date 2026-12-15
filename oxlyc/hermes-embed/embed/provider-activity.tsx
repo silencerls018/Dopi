@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useStore } from '@nanostores/react'
-import type { NativeChatSession } from './native-chat'
+import type { NativeChatSession } from './native-chat-session'
 
 const seconds = (ms: number) => `${Math.floor(Math.max(0, ms) / 1000)} 秒`
 const labels = {

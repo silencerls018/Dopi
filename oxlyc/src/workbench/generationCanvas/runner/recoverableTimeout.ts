@@ -10,6 +10,7 @@ export function recoverableProviderReason(message?: string): string | undefined 
 
 /** 续查所需的最小上下文（全可由节点 derive，taskId 已落盘）。 */
 export type RecoverableTimeoutDetail = {
+  shotBlocking4kDelivery?: true
   taskId: string
   vendor: string
   taskKind: TaskKind

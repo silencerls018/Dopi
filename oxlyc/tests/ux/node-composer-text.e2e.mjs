@@ -111,12 +111,22 @@ await withProductionFixture('tests/ux/inline-node-composer.fixture.tsx', 'node-c
     assert.equal(floating.visibleLines, 8)
     await node.locator('[data-node-composer-pin]').click()
   }
-  await page.evaluate(() => {
+  const referenceUrls = []
+  for (const [width, height] of [[1024, 384], [512, 1024], [1024, 1024]]) {
+    const url = `/image/ref-${width}x${height}.svg`
+    referenceUrls.push(url)
+    await page.route('**' + url, route => route.fulfill({
+      contentType: 'image/svg+xml',
+      body: `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}"><rect width="100%" height="100%" fill="teal"/></svg>`,
+    }))
+  }
+  await page.evaluate(referenceImageUrls => {
     window.inlineTest.zoom(1)
     const store = window.inlineTest.canvas.getState(), node = store.nodes.find(n => n.id === 'node-0')
-    store.updateNode(node.id, { prompt: '镜头1 / Shot 1\n细雨落在屋檐。\n\n动作与表演：\n角色看向 @[asset:%2Fimage%2Fref-1.png]\n',
-      meta: { ...node.meta, referenceImageUrls: ['/image/ref-1.png'], referenceVideoUrls: [], referenceAudioUrls: [] } })
-  })
+    const mentions = referenceImageUrls.map(url => `@[asset:${encodeURIComponent(url)}]`).join(' ')
+    store.updateNode(node.id, { prompt: `镜头1 / Shot 1\n细雨落在屋檐。\n\n动作与表演：\n角色看向 ${mentions}\n`,
+      meta: { ...node.meta, referenceImageUrls, referenceVideoUrls: [], referenceAudioUrls: [] } })
+  }, referenceUrls)
   const formatting = async selector => node.locator(selector).evaluate(element => ({
     paragraphs: [...element.querySelectorAll('p')].map(p => {
       const s = getComputedStyle(p)
@@ -126,17 +136,36 @@ await withProductionFixture('tests/ux/inline-node-composer.fixture.tsx', 'node-c
     colored: [...element.querySelectorAll('[data-prompt-color-rule]')].map(el => ({ text: el.textContent, color: getComputedStyle(el).color })),
     mentions: [...element.querySelectorAll('[data-asset-mention]')].map(el => ({ text: el.textContent, height: el.getBoundingClientRect().height, width: el.getBoundingClientRect().width })),
   }))
-  await editor.locator('[data-asset-mention]').waitFor()
+  const checkMentionPreviews = async prompt => {
+    const mentions = prompt.locator('[data-asset-mention]')
+    const thumbSize = (await mentions.first().locator('img').boundingBox()).width
+    for (const [index, url] of referenceUrls.entries()) {
+      const mention = mentions.nth(index)
+      const thumb = await mention.locator('img').boundingBox()
+      assert.deepEqual([thumb.width, thumb.height], [thumbSize, thumbSize], 'All inline thumbnails stay the same square size')
+      await mention.hover()
+      const fits = await page.locator(`[data-asset-hover-preview="image"] img[src="${url}"]`).evaluate(async image => {
+        await image.decode()
+        const frame = image.closest('[data-asset-hover-preview]').getBoundingClientRect()
+        const box = image.getBoundingClientRect()
+        return box.width > 0 && box.height > 0 && getComputedStyle(image).objectFit === 'contain'
+          && box.left >= frame.left && box.right <= frame.right && box.top >= frame.top && box.bottom <= frame.bottom
+      })
+      assert.ok(fits, `The whole reference must fit inside the hover preview for ${url}`)
+    }
+  }
+  await editor.locator('[data-asset-mention]').first().waitFor()
   const activeFormat = await formatting('.ProseMirror')
   assert.ok(activeFormat.headings.length >= 1)
   assert.equal(activeFormat.colored[0].color, 'rgb(36, 91, 120)')
   assert.equal(activeFormat.mentions[0].text, '图片1')
+  await checkMentionPreviews(editor)
   await page.evaluate(() => window.inlineTest.canvas.getState().selectNode(''))
   const idleFormat = await formatting('.prompt-document-preview')
   assert.deepEqual(idleFormat, activeFormat)
   await node.locator('.node-inline-composer__card').screenshot({ path: path.join(output, 'shared-inactive.png') })
-  await node.locator('.prompt-document-preview [data-asset-mention]').hover()
-  await page.waitForFunction(() => [...document.querySelectorAll('body > div')].some(el => getComputedStyle(el).zIndex === '10000'))
+  await checkMentionPreviews(node.locator('.prompt-document-preview'))
+  assert.equal(await page.locator('body > [data-asset-hover-preview]').evaluate(el => getComputedStyle(el).zIndex), '10000')
   assert.equal(await page.locator('.ProseMirror').count(), 0)
-  console.log('PASS: eight visible lines at 50/100/180%, pinned prompt/model scale together, floating prompt/model stay ordinary size, shared idle formatting and hover without editor instances')
+  console.log('PASS: eight visible lines at 50/100/180%, pinned prompt/model scale together, ordinary floating size, shared formatting, uniform thumbnails and uncropped wide, tall and square hover previews in both prompt modes')
 })

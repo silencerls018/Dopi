@@ -1,15 +1,22 @@
 import { uiText } from '../i18n/uiText'
-import { app, BrowserWindow, ipcMain, Menu, protocol } from "electron";
+import { app, BrowserWindow, ipcMain, Menu, protocol, type WebContents } from "electron";
 import path from "node:path";
 import fs from "node:fs";
 import { writeJsonFileAtomic } from "../jsonFile";
-import { musicCredentials, musicSettingsView } from "./musicSettings";
+import { initializeMusicKeys, musicCredentials, musicSettingsView, readMusicCatalog } from "./musicSettings";
+import { cacheApiKeyRecords } from "../catalog/secrets";
 import { syncMusicCryptoState } from "./musicCrypto";
 import { createMusicImportQueue } from "./musicImportQueue";
 import { requestMusicPipe, serveMusicPipe } from "./musicTransport";
+import { sendPlayerCommand } from './localPlayer'
 import type { MusicImport, MusicTarget } from "./musicContract";
 import type { MusicAnalysisRuntime } from './musicAnalysisModels';
 import { runMusicNativeAnalysis } from './musicNativeExecution';
+import { currentPromptSyncTarget } from '../promptLibrary/promptSyncTarget';
+import { updatePromptSyncSetup } from '../promptLibrary/promptSyncSetup';
+import { promptSyncQr } from '../promptLibrary/promptSyncQr';
+import type { PromptQrAction, PromptSyncSetupAction } from '../shared/promptSyncSetup';
+import { MUSIC_FAVORITES_BRANCH, uploadMusicFavoriteLinks } from '../promptLibrary/remoteMusicFavorites';
 
 const hostUserData = process.env.OXLYC_ELECTRON_USER_DATA_DIR?.trim() || app.getPath("userData");
 const root = process.env.OXLYC_SETTINGS_DIR?.trim() || hostUserData;
@@ -44,6 +51,41 @@ if (!app.requestSingleInstanceLock()) {
     console.error('DOPI_MUSIC_STARTUP_FAILED');
     app.exit(1);
   });
+}
+
+function checkFavoriteLinksRemote(remote: string): void {
+  if (currentPromptSyncTarget().remote !== remote) throw new Error('同步仓库已更改，请重新读取仓库后再试。');
+}
+
+async function favoriteLinksSetup(action: PromptSyncSetupAction) {
+  checkFavoriteLinksRemote(action.remote);
+  const status = await updatePromptSyncSetup(action);
+  checkFavoriteLinksRemote(action.remote);
+  return status;
+}
+
+async function favoriteLinksQr(sender: WebContents, action: PromptQrAction) {
+  if (action.kind === 'cancel') return promptSyncQr(sender, action);
+  try {
+    checkFavoriteLinksRemote(action.remote);
+    const result = await promptSyncQr(sender, action);
+    checkFavoriteLinksRemote(action.remote);
+    if (!result.ok) throw new Error(result.error);
+    if (!result.url) return result;
+    const { musicSyncQrImage } = await import('./musicSyncQrImage');
+    return { ...result, image: musicSyncQrImage(result.url) };
+  } catch (error) {
+    // Release the pending device session if the address changed or QR rendering failed.
+    await promptSyncQr(sender, { ...action, kind: 'cancel' }).catch(() => {});
+    throw error;
+  }
+}
+
+async function refreshCompanionKeys(): Promise<void> {
+  await Promise.all([
+    initializeMusicKeys(),
+    cacheApiKeyRecords('catalog', Object.values(readMusicCatalog()?.apiKeysByVendor || {})),
+  ]);
 }
 
 async function startCompanion(): Promise<void> {
@@ -112,35 +154,46 @@ async function startCompanion(): Promise<void> {
     },
     captureTarget: queue.captureTarget,
     importMusic: queue.enqueue,
+    sendPlayerCommand,
+    favoriteLinksTarget: () => ({ remote: currentPromptSyncTarget().remote, branch: MUSIC_FAVORITES_BRANCH }),
+    favoriteLinksSetup,
+    favoriteLinksQr,
+    saveFavoriteLinksTarget: async ({ remote, expectedRemote }: { remote: string; expectedRemote: string }) => ({
+      remote: await requestMusicPipe<string>('host', { action: 'favorite-links-target-save', remote, expectedRemote }),
+      branch: MUSIC_FAVORITES_BRANCH,
+    }),
+    uploadFavoriteLinks: uploadMusicFavoriteLinks,
   };
+  await app.whenReady();
+  await refreshCompanionKeys();
   // eslint-disable-next-line @typescript-eslint/no-require-imports -- Bundled CommonJS application entry.
   require(path.join(__dirname, "../../resources/music-workbench/main.js"));
-  void app.whenReady().then(async () => {
-    await serveMusicPipe("window", async (payload) => {
-      if (payload?.action === 'shutdown') {
-        setTimeout(() => app.quit(), 50).unref();
-        return { pid: process.pid, closing: true };
-      }
-      if (payload?.action === "focus") focusMusicWindow();
-      return { pid: process.pid };
-    });
-    setInterval(() => {
-      void queue.flush();
-    }, 5000).unref();
-    // The companion remains a separate taskbar window, but cannot outlive the
-    // host. Also covers host crashes and shutdown races.
-    let checking = false, missed = 0;
-    const watch = setInterval(async () => {
-      if (checking) return;
-      checking = true;
-      try {
-        const status = await requestMusicPipe<{ active: boolean }>('host', { action: 'host-status' }, 1500);
-        missed = 0;
-        if (!status.active) { app.quit(); }
-      } catch { if (++missed >= 3) { app.quit(); } }
-      finally { checking = false; }
-    }, 2000);
-    watch.unref();
-    app.once('before-quit', () => clearInterval(watch));
+  await serveMusicPipe("window", async (payload) => {
+    if (payload?.action === 'shutdown') {
+      setTimeout(() => app.quit(), 50).unref();
+      return { pid: process.pid, closing: true };
+    }
+    // Focus also covers settings changed while the companion was starting.
+    if (payload?.action === 'refresh-credentials' || payload?.action === "focus") await refreshCompanionKeys();
+    if (payload?.action === "focus") focusMusicWindow();
+    return { pid: process.pid };
   });
+  setInterval(() => {
+    void queue.flush();
+  }, 5000).unref();
+  // The companion remains a separate taskbar window, but cannot outlive the
+  // host. Also covers host crashes and shutdown races.
+  let checking = false, missed = 0;
+  const watch = setInterval(async () => {
+    if (checking) return;
+    checking = true;
+    try {
+      const status = await requestMusicPipe<{ active: boolean }>('host', { action: 'host-status' }, 1500);
+      missed = 0;
+      if (!status.active) { app.quit(); }
+    } catch { if (++missed >= 3) { app.quit(); } }
+    finally { checking = false; }
+  }, 2000);
+  watch.unref();
+  app.once('before-quit', () => clearInterval(watch));
 }

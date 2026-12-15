@@ -39,6 +39,10 @@ export async function openWorkspaceProjectFromPicker(options: OpenWorkspaceProje
 
   const selection = await bridge.workspace.selectFolder()
   if (selection.canceled) return null
+  if ('rejected' in selection) {
+    showMessage(selection.reason, 'error')
+    return null
+  }
 
   const rootPath = selection.rootPath
   const openPayload = (initialize: boolean) => (name ? { rootPath, initialize, name } : { rootPath, initialize })
@@ -60,6 +64,7 @@ export async function openWorkspaceProjectFromPicker(options: OpenWorkspaceProje
     }
   }
 
+  if (opened === null) return null
   const projectId = projectIdFromResult(opened)
   if (!projectId) {
     showMessage('打开的文件夹没有返回有效项目 ID', 'error')

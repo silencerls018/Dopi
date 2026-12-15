@@ -125,7 +125,6 @@ try {
     const comp = document.querySelector(".generation-canvas-v2-node__composer");
     const card = document.querySelector(".generation-canvas-v2-node__composer-card");
     const cs = (el) => el ? getComputedStyle(el) : null;
-    const rectH = (el) => el ? Math.round(el.getBoundingClientRect().height) : -1;
     const seg = comp.querySelector('[role="group"][aria-label="生成方式"]');
     const segBtn = seg?.querySelector("button");
     const segLabel = comp.querySelector("span"); // 生成方式 label = 第一个 span
@@ -238,7 +237,6 @@ try {
   await win.locator('.generation-canvas-v2-node__composer button[aria-label="加参考"]').first().click();
   await win.waitForTimeout(500);
   const p = await win.evaluate(() => {
-    const comp = document.querySelector(".generation-canvas-v2-node__composer");
     const picker = document.querySelector('[data-testid="asset-picker"]'); // 渲染在 body(逃出 composer 裁剪)
     const cs = (el) => el ? getComputedStyle(el) : null;
     const search = picker?.querySelector('input[aria-label="搜索素材名"]')?.closest("label") || picker?.querySelector('input[aria-label="搜索素材名"]')?.parentElement;

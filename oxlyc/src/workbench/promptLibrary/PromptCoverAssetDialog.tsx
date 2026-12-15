@@ -103,8 +103,6 @@ export function PromptCoverAssetDialog({
                   <AssetGridCell
                     key={asset.id}
                     asset={asset}
-                    selectable
-                    draggable={false}
                     onSelect={(selected) => { onPick(selected); onClose() }}
                   />
                 ))}

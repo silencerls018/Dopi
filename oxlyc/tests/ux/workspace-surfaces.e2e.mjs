@@ -46,6 +46,27 @@ await withProductionFixture('tests/ux/workspace-surfaces.fixture.tsx', 'workspac
         await cards.first().waitFor()
         const overflow = await page.locator('.oxlyc-library-page__main, .prompt-library-grid, [data-asset-browser-scroll], [data-asset-browser-dialog] header').evaluateAll(elements => elements.filter(el => el.scrollWidth > el.clientWidth + 2).map(el => ({ name: el.className, client: el.clientWidth, scroll: el.scrollWidth })))
         assert.deepEqual(overflow, [], `${theme}/${view}/${width} has no horizontal content overflow`)
+        if (view === 'prompt') {
+          const tabs = page.getByRole('tab')
+          await tabs.first().focus()
+          await page.keyboard.press('ArrowLeft')
+          assert.equal(await tabs.last().getAttribute('aria-selected'), 'true')
+          assert.ok(await tabs.last().evaluate(tab => tab.matches(':focus-visible')))
+          await page.keyboard.press('Home')
+          assert.equal(await tabs.first().getAttribute('aria-selected'), 'true')
+          await page.keyboard.press('Tab')
+          assert.ok(await search.evaluate(input => document.activeElement === input))
+          const firstRow = await cards.evaluateAll(items => items.filter(item => item.offsetTop === items[0].offsetTop).length)
+          if (width === 1280) assert.ok(firstRow >= 4, 'Wide prompt library uses the available space')
+        }
+        if (view === 'project') {
+          const rows = await page.locator('.library-start-card').evaluateAll(buttons =>
+            new Set(buttons.map(button => Math.round(button.getBoundingClientRect().top))).size)
+          assert.equal(rows, width === 1280 ? 1 : 3, 'Project actions adapt to the window width')
+          await cards.first().focus()
+          await page.keyboard.press('Enter')
+          assert.equal(await page.evaluate(() => surfaceAudit.opened), 'project-0')
+        }
         await search.fill('镜中的另一面')
         await page.waitForFunction(selector => document.querySelectorAll(selector).length === 1, view === 'project' ? '.library-project-card' : view === 'prompt' ? '.prompt-library-card' : '[data-asset-browser-preview]')
         await search.fill('不存在的筛选结果')

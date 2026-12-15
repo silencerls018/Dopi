@@ -1,9 +1,8 @@
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
-import { capabilitiesEntry, modelPickerEntry, modelPickerEmbedSource, canonicalGroupEmbedPlan, desktopAssetsExist, publishHermesDesktop, selectedHermesDesktopSource, candidateHermesDesktopSource, embeddedDesktopBootPlan, desktopSourceParser } from './hermes-desktop-build.mjs';
+import { profileEditorEmbedSource, capabilitiesEntry, modelPickerEntry, modelPickerEmbedSource, canonicalGroupEmbedPlan, desktopAssetsExist, buildHermesDesktopOutput, selectedHermesDesktopSource, candidateHermesDesktopSource, embeddedDesktopBootPlan, desktopSourceParser } from './hermes-desktop-build.mjs';
 import { selectedRuntime } from './hermes-runtime-setup.mjs';
 import { hermesDesktopBuildTools } from './hermes-build-npm.mjs';
 import { desktopDependencyPath } from './hermes-desktop-toolchain.mjs';
@@ -21,6 +20,10 @@ const outputRoot = selection.outputRoot || resolve(appRoot, '.generated/hermes-d
 const distIndex = resolve(outputRoot, 'index.html');
 const buildStamp = resolve(outputRoot, 'oxlyc-build.json');
 const dependencyReady = resolve(hermesRoot, 'node_modules/.oxlyc-renderer-dependencies-ready');
+
+function reportStep(step) {
+  if (selection.outputRoot) console.log('[dopi:hermes] ' + step);
+}
 
 function run(command, args, options = {}) {
   const result = spawnSync(command, args, { cwd: appRoot, stdio: 'inherit', ...options });
@@ -59,6 +62,7 @@ function writeIfChanged(target, content) {
 // cache. Missing legacy files are expected only when the native catalog exists.
 const skillsPlan = skillsHubEmbedPlan(desktopRoot);
 console.log('Official Hermes Skills layout: ' + skillsPlan.layout);
+reportStep('dependencies');
 
 // Structural compatibility checks use the compiler pinned by this candidate.
 // Dependency preparation only touches the isolated renderer cache.
@@ -72,6 +76,21 @@ if (buildTools.manager === 'pnpm') {
   run(buildTools.command, [...buildTools.argsPrefix, 'ci', '--workspace', 'apps/desktop', '--ignore-scripts'], { cwd: hermesRoot, env: buildTools.env, windowsHide: true });
   writeFileSync(dependencyReady, manifest.sha + '\n');
 }
+// Build the native BOT Webapp before installing overlays for separate Dopi pages.
+// Use a clean output location: the official builder retains chunks from the previous generation.
+const hasWebapp = Number(manifest.version.split('.')[0]) >= 1;
+const webappDist = resolve(hermesRoot, '.build/official-webapp');
+if (hasWebapp) {
+  reportStep('webapp');
+  const cleanSource = resolve(appRoot, '../.runtime/hermes-agent-sources', manifest.sha);
+  if (existsSync(resolve(desktopRoot, 'src/embed/parent-bridge.ts')) && !existsSync(resolve(cleanSource, 'apps/desktop/package.json'))) {
+    run(selection.python || selectedRuntime(resolve(appRoot, '..')).python,
+      [resolve(scriptDir, 'fetch-hermes-source.py'), manifest.sha, cleanSource, '--update']);
+  }
+  run(buildTools.command, [resolve(scriptDir, 'hermes-desktop-toolchain.mjs'), 'webapp', hermesRoot, cleanSource, webappDist],
+    { cwd: hermesRoot, env: buildTools.env, windowsHide: true });
+}
+reportStep('management');
 const viteEntry = resolve(desktopDependencyPath(hermesRoot, 'vite'), 'bin/vite.js');
 const sourceParser = desktopSourceParser(hermesRoot);
 
@@ -91,18 +110,13 @@ const pickerPath = resolve(desktopRoot, 'src/components/model-picker.tsx');
 writeIfChanged(pickerPath, modelPickerEmbedSource(readFileSync(pickerPath, 'utf8')));
 writeIfChanged(resolve(desktopRoot, 'src/embed/capabilities-entry.ts'), entry);
 writeIfChanged(resolve(desktopRoot, 'src/embed/upstream-model-picker.ts'), pickerEntry);
-for (const relative of ['bootstrap.ts', 'embed/parent-bridge.ts', 'embed/kanban-root.tsx', 'embed/bots-root.tsx', 'embed/bot-capability-gateway.ts', 'embed/bot-session-open.ts', 'embed/native-chat.tsx', 'embed/provider-activity.tsx', 'embed/provider-activity-types.d.ts', 'embed/chat-snapshot.ts', 'embed/agent-reply.tsx', 'embed/agent-reply-context.ts', 'embed/bot-model-controls.tsx', 'embed/bot-model-setup-notice.ts', 'embed/bot-defaults.tsx', 'embed/group-actions.tsx', 'embed/turn-failure-notice.ts', 'embed/skill-hub-frame.tsx', 'embed/file-preview.tsx']) {
+for (const relative of ['bootstrap.ts', 'embed/parent-bridge.ts', 'embed/kanban-root.tsx', 'embed/bots-root.tsx', 'embed/bot-capability-gateway.ts', 'embed/bot-session-open.ts', 'embed/bots-view.tsx', 'embed/native-chat.tsx', 'embed/native-chat-session.ts', 'embed/provider-activity.tsx', 'embed/provider-activity-types.d.ts', 'embed/chat-snapshot.ts', 'embed/agent-reply.tsx', 'embed/agent-reply-context.ts', 'embed/bot-model-controls.tsx', 'embed/bot-model-setup-notice.ts', 'embed/bot-defaults.tsx', 'embed/group-actions.tsx', 'embed/turn-failure-notice.ts', 'embed/skill-hub-frame.tsx', 'embed/file-preview.tsx']) {
   writeIfChanged(resolve(desktopRoot, 'src', relative), readFileSync(resolve(overlayRoot, relative), 'utf8'));
 }
 for (const edit of groupPlan.edits) writeIfChanged(edit.path, edit.source);
 writeIfChanged(resolve(desktopRoot, 'src/embed/group-layout.css'), readFileSync(resolve(overlayRoot, 'embed/group-layout.css'), 'utf8'));
 const profileEditorPath = resolve(desktopRoot, 'src/plugins/hermes-bots/edit-profile-dialog.tsx');
-let profileEditor = readFileSync(profileEditorPath, 'utf8');
-if (!profileEditor.includes("from '@/embed/bot-defaults'")) {
-  if (profileEditor.split('<DialogFooter>').length !== 2) throw new Error('Pinned Hermes profile editor changed; review the bundled defaults adapter.');
-  profileEditor = "import { BundledBotDefaults } from '@/embed/bot-defaults'\n" + profileEditor.replace('<DialogFooter>', '<DialogFooter>\n          <BundledBotDefaults profile={bot.name} disabled={busy} onBusy={setBusy} onRestored={onClose} />');
-  writeIfChanged(profileEditorPath, profileEditor);
-}
+writeIfChanged(profileEditorPath, profileEditorEmbedSource(readFileSync(profileEditorPath, 'utf8')));
 const threadEntry = resolve(desktopRoot, 'src/components/assistant-ui/thread/index.tsx');
 const nativeSystemImport = "import { SystemMessage } from '@/components/assistant-ui/thread/system-message'";
 const embeddedSystemImport = "import { EmbeddedSystemMessage as SystemMessage } from '@/embed/agent-reply'";
@@ -145,21 +159,27 @@ const buildInputs = [
 let stamp;
 try { stamp = JSON.parse(readFileSync(buildStamp, 'utf8')); } catch { /* Rebuild outputs without provenance. */ }
 if (process.env.OXLYC_FORCE_HERMES_DESKTOP_BUILD !== '1' && stamp?.sha === manifest.sha
+  && (!hasWebapp || (desktopAssetsExist(resolve(outputRoot, 'webapp'))
+    && existsSync(resolve(outputRoot, 'webapp/hermes-build.json'))
+    && readFileSync(resolve(outputRoot, 'webapp/hermes-build.json'), 'utf8') === readFileSync(resolve(webappDist, 'hermes-build.json'), 'utf8')))
   && stamp?.entry === entry && stamp?.skillsLayout === skillsPlan.layout && desktopAssetsExist(outputRoot)
   && statSync(distIndex).mtimeMs >= Math.max(...buildInputs.map(latestMtime))) {
   const now = new Date();
   utimesSync(distIndex, now, now);
+  if (hasWebapp) utimesSync(resolve(outputRoot, 'webapp/index.html'), now, now);
   console.log('Pinned Hermes Desktop ' + manifest.sha.slice(0, 12) + ' is current; skipping rebuild.');
   process.exit(0);
 }
 
-const stagingRoot = resolve(dirname(outputRoot), '.hermes-desktop-build-' + randomUUID());
-mkdirSync(stagingRoot, { recursive: true });
-try {
-  run(buildTools.command, [viteEntry, 'build', '--outDir', stagingRoot, '--emptyOutDir'], { cwd: desktopRoot, env: buildTools.env });
-  writeFileSync(resolve(stagingRoot, 'LICENSE-Hermes.txt'), readFileSync(resolve(hermesRoot, 'LICENSE'), 'utf8'));
-  writeFileSync(resolve(stagingRoot, 'oxlyc-build.json'), JSON.stringify({ ...manifest, entry, skillsLayout: skillsPlan.layout }, null, 2) + '\n');
-  publishHermesDesktop(outputRoot, stagingRoot);
-} finally {
-  rmSync(stagingRoot, { recursive: true, force: true });
-}
+buildHermesDesktopOutput(outputRoot, { candidate: Boolean(selection.outputRoot) }, directory => {
+  run(buildTools.command, [viteEntry, 'build', '--outDir', directory, '--emptyOutDir'], { cwd: desktopRoot, env: buildTools.env });
+  if (hasWebapp) {
+    cpSync(webappDist, resolve(directory, 'webapp'), { recursive: true });
+    // On Windows the copied index can retain its upstream build timestamp.
+    // The launcher uses its publication time as a build-freshness sentinel.
+    const now = new Date();
+    utimesSync(resolve(directory, 'webapp/index.html'), now, now);
+  }
+  writeFileSync(resolve(directory, 'LICENSE-Hermes.txt'), readFileSync(resolve(hermesRoot, 'LICENSE'), 'utf8'));
+  writeFileSync(resolve(directory, 'oxlyc-build.json'), JSON.stringify({ ...manifest, entry, skillsLayout: skillsPlan.layout }, null, 2) + '\n');
+});

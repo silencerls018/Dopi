@@ -1,45 +1,10 @@
 import React from 'react'
 import { createProjectCanvas, switchProjectCanvas, useProjectCanvasStore } from '../project/projectCanvasStore'
 import { persistActiveWorkbenchProjectNow } from '../project/workbenchProjectSession'
-import { IconFocusCentered } from '@tabler/icons-react'
+import { IconArrowUpRight, IconChevronDown, IconFocusCentered } from '@tabler/icons-react'
 import type { LibraryDocument, LibrarySession } from './librarySession'
 
-type Entry = { id: string; name: string }
-const sceneNumber = (name: string) =>
-  /^\d+(?:-\d+)*$/.test(name)
-    ? name
-        .split('-')
-        .map((n) => n.replace(/^0+(?=\d)/, ''))
-        .join('-')
-    : name
-
-export function linkKnownCanvases(
-  scenes: readonly { id: string }[],
-  entries: readonly Entry[],
-  prior: Record<string, string> = {},
-) {
-  const valid = new Set(entries.map((e) => e.id))
-  const links: Record<string, string> = Object.create(null)
-  for (const { id } of scenes) {
-    if (Object.prototype.hasOwnProperty.call(prior, id) && (!prior[id] || valid.has(prior[id]))) links[id] = prior[id]
-  }
-  const assigned = new Set(Object.values(links))
-  for (const scene of scenes) {
-    if (Object.prototype.hasOwnProperty.call(links, scene.id)) continue
-    const key = sceneNumber(scene.id)
-    const exact = entries.filter((c) => c.name === scene.id)
-    const candidates = exact.length
-      ? exact
-      : scenes.filter((s) => sceneNumber(s.id) === key).length === 1
-        ? entries.filter((c) => sceneNumber(c.name) === key)
-        : []
-    if (candidates.length === 1 && !assigned.has(candidates[0].id)) {
-      links[scene.id] = candidates[0].id
-      assigned.add(candidates[0].id)
-    }
-  }
-  return links
-}
+import { conflictingVideoScene, linkKnownCanvases, uniqueVideoScene } from '../../../electron/shared/drama/sceneCanvasLinks'
 
 export function SceneCanvasLink({
   doc,
@@ -67,8 +32,8 @@ export function SceneCanvasLink({
   if (projectId !== session.projectId) return null
   const links = linkKnownCanvases(doc.library.scenes, entries, doc.sceneCanvases)
   const linkedScene = Object.keys(links).find((id) => links[id] === active)
-  if (!scene) return linkedScene ? <button className="drama-current-canvas" title="查看当前画布用到的素材" onClick={() => onScene(linkedScene)}>
-    <IconFocusCentered size={16} aria-hidden="true" /><span>查看当前画布用到的素材</span>
+  if (!scene) return linkedScene ? <button className="drama-current-canvas" title={'只看当前画布关联的第 ' + linkedScene + ' 场素材'} onClick={() => onScene(linkedScene)}>
+    <IconFocusCentered size={16} aria-hidden="true" /><span>只看当前场次</span>
   </button> : null
   const target = links[scene]
   async function assign(canvas: string, create = false) {
@@ -97,7 +62,11 @@ export function SceneCanvasLink({
         if (canvas && !state.canvases.some(c => c.id === canvas)) throw new Error('画布已移除，请重新选择。')
         if (canvas && Object.entries(latest).some(([s, id]) => s !== scene && id === canvas))
           throw new Error('该子项目已关联其他场次。')
-        return { ...current, sceneCanvases: { ...latest, [scene]: canvas } }
+        const entry = state.canvases.find(c => c.id === canvas)
+        const shotScene = uniqueVideoScene(entry?.snapshot?.nodes)
+        if (entry && conflictingVideoScene(scene, shotScene))
+          throw new Error('画布 ' + entry.name + ' 的镜头属于第 ' + shotScene + ' 场，请为第 ' + scene + ' 场选择对应画布。')
+        return { ...current, sceneCanvases: { ...current.sceneCanvases, [scene]: canvas } }
       })
       pendingCanvas.current = undefined
     } catch (e) {
@@ -107,8 +76,7 @@ export function SceneCanvasLink({
       setSaving(false)
     }
   }
-  return (
-    <>
+  const picker = (
       <select
         aria-label="关联场次子项目"
         value={target || ''}
@@ -126,16 +94,18 @@ export function SceneCanvasLink({
           </option>
         ))}
       </select>
-      {!target && allowCreate && <button disabled={saving} onClick={() => void assign('', true)}>新建本场画布</button>}
-      {target && (
-        <button
-          onClick={() => {
-            if (switchProjectCanvas(target)) close()
-          }}
-        >
-          进入场次画布
-        </button>
-      )}
-    </>
   )
+  const name = entries.find(c => c.id === target)?.name
+  return <>
+    {!target && allowCreate && <button type="button" className="primary" disabled={saving} onClick={() => void assign('', true)}>新建本场画布</button>}
+    {(!target || !allowCreate) && picker}
+    {target && <button type="button" aria-label="进入场次画布" title={name ? '进入画布 · ' + name : '进入场次画布'}
+      onClick={() => { if (switchProjectCanvas(target)) close() }}>
+      {allowCreate ? <><IconArrowUpRight size={16} aria-hidden="true" />进入画布<span>{name}</span></> : '进入场次画布'}
+    </button>}
+    {target && allowCreate && <label className="scene-canvas-change" title="更换关联的画布">
+      <IconChevronDown size={16} aria-hidden="true" />
+      {picker}
+    </label>}
+  </>
 }

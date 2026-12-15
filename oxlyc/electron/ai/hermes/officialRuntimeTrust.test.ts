@@ -15,17 +15,20 @@ const runtime = { python: 'python/python.exe', bootstrap: 'bootstrap.py', worker
 const identity = { version: '0.22.6', sha: 'a'.repeat(40), tagName: 'v0.22.6' };
 function protectedStorage() {
   const key = randomBytes(32);
+  function seal(value: string) {
+    const iv = randomBytes(12), cipher = createCipheriv('aes-256-gcm', key, iv);
+    const payload = Buffer.concat([cipher.update(value, 'utf8'), cipher.final()]);
+    return Buffer.concat([iv, cipher.getAuthTag(), payload]);
+  }
   return {
-    isEncryptionAvailable: () => true,
-    encryptString(value: string) {
-      const iv = randomBytes(12), cipher = createCipheriv('aes-256-gcm', key, iv);
-      const payload = Buffer.concat([cipher.update(value, 'utf8'), cipher.final()]);
-      return Buffer.concat([iv, cipher.getAuthTag(), payload]);
-    },
-    decryptString(value: Buffer) {
+    legacyKey: () => seal('dopi-hermes-official-key/v1:' + randomBytes(32).toString('base64')),
+    isAsyncEncryptionAvailable: async () => true,
+    encryptStringAsync: async (value: string) => seal(value),
+    async decryptStringAsync(value: Buffer) {
       const decipher = createDecipheriv('aes-256-gcm', key, value.subarray(0, 12));
       decipher.setAuthTag(value.subarray(12, 28));
-      return Buffer.concat([decipher.update(value.subarray(28)), decipher.final()]).toString('utf8');
+      const result = Buffer.concat([decipher.update(value.subarray(28)), decipher.final()]).toString('utf8');
+      return { result, shouldReEncrypt: false };
     },
   };
 }
@@ -40,6 +43,19 @@ async function fixture() {
   return { directory, versionDirectory, payload, storage, trust, receipt: path.join(versionDirectory, 'receipt.json') };
 }
 describe('locally built official runtime admission', () => {
+  it('requires the complete upstream Webapp before selecting an updated official v1 runtime', async () => {
+    const f = await fixture(), v1 = { ...identity, version: '1.0.0', tagName: 'v1.0.0' };
+    const root = path.join(f.payload, runtime.desktop, 'webapp');
+    await fs.mkdir(path.join(root, 'assets'), { recursive: true });
+    await fs.writeFile(path.join(root, 'index.html'), '<script src="./assets/entry.js"></script>');
+    await fs.writeFile(path.join(root, 'hermes-build.json'), JSON.stringify({ schema: 1, product: 'webapp', outputHash: 'b'.repeat(64) }));
+    await expect(f.trust.create(f.versionDirectory, v1, runtime)).rejects.toThrow('MISSING_OFFICIAL_WEBAPP');
+    await fs.writeFile(path.join(root, 'assets', 'entry.js'), 'export {}');
+    const installed = await f.trust.create(f.versionDirectory, v1, runtime);
+    expect((await f.trust.load(f.versionDirectory)).release.hermes.version).toBe('1.0.0');
+    selectPortableRuntime(installed);
+    expect(getSelectedPortableRuntime()?.desktop).toBe(path.join(f.payload, runtime.desktop));
+  });
   it('binds a branded release to its verified root and slot at the process boundary', async () => {
     const f = await fixture(), installed = await f.trust.create(f.versionDirectory, identity, runtime);
     expect(() => selectPortableRuntime({ ...installed, root: path.join(f.directory, 'other') })).toThrow('目录与本机校验记录不一致');
@@ -106,11 +122,39 @@ describe('locally built official runtime admission', () => {
     await expect(f.trust.load(f.versionDirectory)).rejects.toMatchObject({ code: 'ENOENT' });
     await expect(fs.stat(path.join(f.directory, 'local-build-key.bin'))).rejects.toMatchObject({ code: 'ENOENT' });
   });
-  it('fails closed on unavailable encryption and plaintext fallback', async () => {
+  it('keeps an existing v1 key and its receipt across a storage interruption and retry', async () => {
+    const f = await fixture(), file = path.join(f.directory, 'local-build-key.bin');
+    const original = f.storage.legacyKey();
+    await fs.writeFile(file, original);
+    const storage = {
+      ...f.storage,
+      encryptStringAsync: async () => { throw Error('unexpected replacement'); },
+      decryptStringAsync: async (bytes: Buffer) => ({ ...await f.storage.decryptStringAsync(bytes), shouldReEncrypt: true }),
+    };
+    const trust = new OfficialRuntimeTrust(f.directory, { storage: async () => storage });
+    const installed = await trust.create(f.versionDirectory, identity, runtime);
+    const receipt = await fs.readFile(f.receipt);
+    for (const error of [Error('safeStorage.decryptStringAsync is temporarily unavailable.'), { isTemporarilyUnavailable: true }]) {
+      const locked = new OfficialRuntimeTrust(f.directory, { storage: async () => ({
+        ...storage, decryptStringAsync: async () => { throw error; },
+      }) });
+      await expect(locked.load(f.versionDirectory)).rejects.toThrow('OFFICIAL_SECURE_STORAGE_UNAVAILABLE');
+    }
+    expect(await trust.load(f.versionDirectory)).toEqual(installed);
+    expect(await fs.readFile(file)).toEqual(original);
+    expect(await fs.readFile(f.receipt)).toEqual(receipt);
+  });
+  it('fails closed on unavailable encryption, initialization failure and plaintext fallback', async () => {
     const f = await fixture();
-    for (const storage of [{ ...f.storage, isEncryptionAvailable: () => false }, { ...f.storage, getSelectedStorageBackend: () => 'basic_text' }]) {
+    for (const storage of [
+      { ...f.storage, isAsyncEncryptionAvailable: async () => false },
+      { ...f.storage, isAsyncEncryptionAvailable: async () => { throw Error('keyring unavailable'); } },
+      { ...f.storage, getSelectedStorageBackend: () => 'basic_text' as const },
+      { ...f.storage, encryptStringAsync: async () => { throw Error('keyring unavailable'); } },
+    ]) {
       await expect(new OfficialRuntimeTrust(f.directory, { storage: async () => storage }).create(f.versionDirectory, identity, runtime)).rejects.toThrow('OFFICIAL_SECURE_STORAGE_UNAVAILABLE');
     }
+    await expect(fs.stat(path.join(f.directory, 'local-build-key.bin'))).rejects.toMatchObject({ code: 'ENOENT' });
     await expect(fs.stat(f.receipt)).rejects.toMatchObject({ code: 'ENOENT' });
   });
   it('rejects corrupted key bytes', async () => {

@@ -2,12 +2,10 @@
 // 症状（用户截图）：图片节点选中后浮出的 composer，超长 prompt 整片下溢、盖住底栏（选择模型/优化/生成钮）。
 // 根因：overflow-auto 曾挂在「无高度约束的内层静态块」上 → 该块按内容长到全高、overflow-auto 永不触发。
 // 修：overflow-auto 挂到 flex-1 有界伸缩区（被卡片 maxHeight 卡住 → 有界 → 真滚动），底栏 shrink-0 恒贴底。
-// DEV 模式（真 import /src 造节点 + 注入长 prompt）。用法: node tests/ux/composer-long-prompt.walk.mjs
+// 构建后执行 node tests/ux/composer-long-prompt.walk.mjs
 import { _electron as electron } from 'playwright'
-import { spawn } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
-import http from 'node:http'
 import { createRequire } from 'node:module'
 
 const require = createRequire(import.meta.url)
@@ -21,18 +19,6 @@ for (const d of [userData, projectsDir]) { fs.rmSync(d, { recursive: true, force
 
 const results = []
 function check(name, ok, detail) { results.push({ name, ok }); console.log(`  ${ok ? '✓' : '✗'} ${name}${detail ? ` — ${detail}` : ''}`) }
-
-function waitForUrl(url, timeoutMs) {
-  const deadline = Date.now() + timeoutMs
-  return new Promise((resolve, reject) => {
-    const tick = () => {
-      const req = http.get(url, (res) => { res.destroy(); resolve(true) })
-      req.on('error', () => { if (Date.now() > deadline) reject(new Error('vite 未就绪')); else setTimeout(tick, 400) })
-      req.setTimeout(1500, () => { req.destroy() })
-    }
-    tick()
-  })
-}
 
 // 用户截图里那条角色身份板长 prompt，并显著加长（~1800 字），保证在任意卡宽（含 880px 上限）都溢出，
 // 从而真正复现「文字太长」条件 → 能验证滚动是否生效、底栏是否被盖。

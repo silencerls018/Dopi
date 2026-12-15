@@ -14,6 +14,7 @@ const tempRoots: string[] = [];
 const previousProjectsRoot = process.env.OXLYC_PROJECTS_DIR;
 const previousSettingsRoot = process.env.OXLYC_SETTINGS_DIR;
 afterEach(() => {
+  vi.unstubAllEnvs();
   for (const root of tempRoots.splice(0)) fs.rmSync(root, { recursive: true, force: true });
   if (previousProjectsRoot === undefined) delete process.env.OXLYC_PROJECTS_DIR;
   else process.env.OXLYC_PROJECTS_DIR = previousProjectsRoot;
@@ -58,6 +59,8 @@ describe("getProjectsRoot", () => {
     process.env.OXLYC_SETTINGS_DIR = settingsRoot;
     const customRoot = path.join(settingsRoot, "custom-projects");
     const environmentRoot = path.join(settingsRoot, "environment-projects");
+    const portableRoot = path.join(settingsRoot, "portable-projects");
+    vi.stubEnv("OXLYC_DEFAULT_PROJECTS_DIR", portableRoot);
     writeProjectsRoot(customRoot);
 
     process.env.OXLYC_PROJECTS_DIR = environmentRoot;
@@ -69,6 +72,8 @@ describe("getProjectsRoot", () => {
     expect(getProjectsRoot()).toBe(customRoot);
 
     writeProjectsRoot(null);
+    expect(getProjectLocationState()).toEqual({ path: portableRoot, source: "default" });
+    vi.stubEnv("OXLYC_DEFAULT_PROJECTS_DIR", "");
     const defaultRoot = path.join(os.tmpdir(), "oxlyc Projects");
     expect(getProjectLocationState()).toEqual({ path: defaultRoot, source: "default" });
     expect(getProjectsRoot()).toBe(defaultRoot);

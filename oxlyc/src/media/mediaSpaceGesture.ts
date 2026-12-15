@@ -1,6 +1,7 @@
 import { canvasDragExceededThreshold } from '../workbench/generationCanvas/components/canvasPointerGestureModel'
 
 export const MEDIA_SPACE_TAP_MS = 250
+export const MEDIA_SPACE_START_EVENT = 'oxlyc:media-space-start'
 type Preview = (hovered: Element) => (() => void) | null
 type Pan = { start: () => void; end: () => void }
 type Point = { clientX: number; clientY: number }
@@ -22,7 +23,20 @@ function createGestures(document: Document) {
   const editable = (target: EventTarget | null) => target instanceof window.HTMLElement &&
     (target.isContentEditable || Boolean(target.closest('input, textarea, select, .ProseMirror')))
   const modified = (event: KeyboardEvent) => event.isComposing || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey
-  const hoveredElement = () => Array.from(document.querySelectorAll(':hover')).at(-1)
+  function hoveredElement() {
+    // In the separate asset window Chromium can retain :hover on the previously focused tile.
+    if (pointer && document.querySelector('dialog.drama-workspace[open]')) {
+      return document.elementFromPoint(pointer.clientX, pointer.clientY)
+    }
+    return Array.from(document.querySelectorAll(':hover')).at(-1)
+  }
+  // The asset picker focuses its search field on open. Keep typing in the field
+  // until the pointer is actually over a previewable asset in that workspace.
+  function editingOwnsSpace(event: KeyboardEvent, hovered: Element | null | undefined) {
+    if (!editable(event.target)) return false
+    const workspace = (event.target as HTMLElement).closest('.drama-workspace')
+    return !workspace || !hovered?.closest('[data-drama-preview-src]') || !workspace.contains(hovered)
+  }
   function spaceTarget(event: KeyboardEvent) {
     const hovered = hoveredElement()
     const focus = event.target instanceof window.HTMLElement ? event.target : null
@@ -30,7 +44,7 @@ function createGestures(document: Document) {
     // Hovering another card or a control still targets the item under the pointer.
     if (focus?.matches('[data-drama-preview-src], .drama-art, .drama-name') &&
       focus.closest('[data-drama-preview-src]') && !focus.closest('[inert]') &&
-      !hovered?.closest('[data-board-node], [data-drama-preview-src]') &&
+      !hovered?.closest('.drama-card, .wardrobe-look, [data-drama-preview-src]') &&
       (focus.matches(':focus-visible') || !hovered?.closest('button, a, input, textarea, select'))) return focus
     return hovered
   }
@@ -50,9 +64,12 @@ function createGestures(document: Document) {
       return
     }
     if (press) { press.cancelled ||= event.repeat; consume(event); return }
-    if (event.repeat || event.defaultPrevented || modified(event) || editable(event.target) || blocked()) return
+    if (event.repeat || event.defaultPrevented || modified(event) || blocked()) return
+    // Keep keyboard activation on an opted-in floating control, even when
+    // the pointer rests on a canvas node behind it.
+    if (event.target instanceof window.HTMLElement && event.target.closest('[data-canvas-keyboard-lock]')) return
     const hovered = spaceTarget(event)
-    if (!hovered || hovered.closest('[inert]')) return
+    if (!hovered || hovered.closest('[inert]') || editingOwnsSpace(event, hovered)) return
     let preview: Press['preview']
     let pan: Pan | undefined
     for (let element: Element | null = hovered; element; element = element.parentElement) {
@@ -65,14 +82,17 @@ function createGestures(document: Document) {
       if (lock && element.contains(lock) && !lock.matches('.audio-waveform-track')) return
       // A node owns Space even when a previously clicked control retains focus.
       // Toolbar controls retain their native keyboard activation.
-      if (!hovered.closest('[data-node-id], [data-orb-node], [data-board-node]') &&
+      if (!hovered.closest('[data-node-id], [data-orb-node]') &&
         hovered.closest('button, a[href], [role="button"], [data-board-controls]')) return
       pan = candidate
       break
     }
-    if (!preview && !pan) return
+    if (!preview && (!pan || editable(event.target))) return
     press = { started: performance.now(), origin: pointer, cancelled: pointerButtons !== 0, preview, pan }
     consume(event)
+    // Space owns both key events. Let idle observers see the press without
+    // forwarding the shortcut to other keyboard handlers.
+    window.dispatchEvent(new window.Event(MEDIA_SPACE_START_EVENT))
     pan?.start()
   }
 
@@ -82,10 +102,10 @@ function createGestures(document: Document) {
     consume(event)
     finish()
     if (completed.cancelled || performance.now() - completed.started > MEDIA_SPACE_TAP_MS ||
-      modified(event) || editable(event.target) || blocked()) return
+      modified(event) || blocked()) return
     const { preview } = completed
     const hovered = spaceTarget(event)
-    if (preview && hovered && preview.element.isConnected && preview.element.contains(hovered) &&
+    if (preview && hovered && !editingOwnsSpace(event, hovered) && preview.element.isConnected && preview.element.contains(hovered) &&
       preview.element.contains(preview.hovered) && previews.get(preview.element) === preview.resolve) preview.activate()
   }
 
@@ -100,6 +120,11 @@ function createGestures(document: Document) {
     pointerMove(event)
     if (press) press.cancelled = true
   }
+  function pointerOut(event: PointerEvent): void {
+    if (event.relatedTarget || !document.querySelector('dialog.drama-workspace[open]')) return
+    pointer = null
+    if (press) press.cancelled = true
+  }
   function reset(): void { finish(); pointer = null; pointerButtons = 0 }
   function visibility(): void { if (document.hidden) reset() }
 
@@ -111,6 +136,7 @@ function createGestures(document: Document) {
       window.addEventListener('keydown', keyDown, true)
       window.addEventListener('keyup', keyUp, true)
       window.addEventListener('pointermove', pointerMove, true)
+      window.addEventListener('pointerout', pointerOut, true)
       window.addEventListener('pointerdown', pointerButton, true)
       window.addEventListener('pointerup', pointerButton, true)
       window.addEventListener('pointercancel', reset, true)
@@ -120,6 +146,7 @@ function createGestures(document: Document) {
       window.removeEventListener('keydown', keyDown, true)
       window.removeEventListener('keyup', keyUp, true)
       window.removeEventListener('pointermove', pointerMove, true)
+      window.removeEventListener('pointerout', pointerOut, true)
       window.removeEventListener('pointerdown', pointerButton, true)
       window.removeEventListener('pointerup', pointerButton, true)
       window.removeEventListener('pointercancel', reset, true)

@@ -4,14 +4,27 @@ vi.mock('./nativeCliRelease', async importOriginal => ({
   ...await importOriginal<typeof import('./nativeCliRelease')>(), readOfficialCliFile: vi.fn(),
 }));
 import { execFileSync } from 'node:child_process';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { createHash } from 'node:crypto';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { readOfficialCliFile } from './nativeCliRelease';
-import { ensureNativeCli, installOfficialNativeCli, nativeInstallerEnvironment, OFFICIAL_CLI_INSTALLERS } from './nativeCliInstall';
+import { ensureNativeCli, installOfficialNativeCli, nativeInstallerEnvironment, OFFICIAL_CLI_INSTALLERS, readNativeCliVersion } from './nativeCliInstall';
 
 const entry = { hostExe: 'fixture.exe', installDir: 'fixture' };
 describe('on-demand official CLI installation', () => {
+  it('opts out of AGY self-updates only in the version probe process', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'dopi-version-'));
+    const script = join(root, 'check.cjs');
+    const before = process.env.AGY_CLI_DISABLE_AUTO_UPDATE;
+    try {
+      writeFileSync(script, "if (process.env.AGY_CLI_DISABLE_AUTO_UPDATE !== 'true' || process.argv[2] !== '--version') process.exit(1); console.log('agy 1.2.3')");
+      expect(await readNativeCliVersion({ hostExe: process.execPath, runtimeScript: script }, 'antigravity')).toBe('1.2.3');
+      expect(process.env.AGY_CLI_DISABLE_AUTO_UPDATE).toBe(before);
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
   it.skipIf(process.platform !== 'win32').each(['trae', 'antigravity', 'qoder'] as const)(
     'reports bytes while %s is downloading and preserves the verified file', async provider => {
       const content = Buffer.alloc(512 * 1024, 42);

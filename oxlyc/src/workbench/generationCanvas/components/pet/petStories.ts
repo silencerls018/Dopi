@@ -1,0 +1,147 @@
+import type { PetPose } from './PetSprite'
+import type { PetAccent } from './PetAccents'
+import type { PetLine } from './petWords'
+
+export type Beat = {
+  pose: PetPose
+  ms: number
+  effect?: 'hearts' | 'stars' | 'petals'
+  accent?: PetAccent
+  line?: PetLine
+}
+
+function beat(pose: PetPose, ms: number, extras?: Omit<Beat, 'pose' | 'ms'>): Beat {
+  return { pose, ms, ...extras }
+}
+
+const turning = (pose: PetPose, ms: number) => beat(pose, ms, { accent: 'music' })
+const flight = (pose: PetPose, ms: number) => beat(pose, ms, { accent: 'butterfly' })
+
+// Each beat uses the pet controller's single interruptible timer. Adjacent
+// beats sharing an accent retain the same animated object across poses.
+export const stories = {
+  tickle: [
+    beat('nose', 375), beat('inhale', 310), beat('sneeze', 410),
+    beat('blink', 180), beat('giggle', 1050, { effect: 'stars' }),
+  ],
+  butterfly: [
+    flight('reach', 1050), flight('blink', 135), flight('nose', 1105),
+    flight('inhale', 365), flight('sneeze', 415), flight('blink', 430),
+    beat('tease', 1960, { line: 'sneeze' }),
+  ],
+  berry: [
+    beat('berry', 820), beat('bite', 465), beat('chew', 510), beat('bite', 330),
+    beat('chew', 1380, { line: 'jam' }), beat('heart', 1210, { effect: 'hearts' }),
+  ],
+  full: [
+    beat('chew', 650), beat('hug', 2280, { line: 'full', effect: 'hearts' }),
+  ],
+  water: [
+    beat('can', 700), beat('pour', 2400, { accent: 'sprinkle' }),
+    beat('flower', 650), beat('bouquet', 980, { effect: 'petals' }),
+    beat('crown', 2080, { line: 'crown', effect: 'stars' }),
+  ],
+  dance: [
+    turning('land', 310), turning('twirl', 440), turning('spinRight', 175),
+    turning('spinBack', 168), turning('spinLeft', 168), turning('twirl', 215),
+    turning('spinRight', 125), turning('spinBack', 125), turning('spinLeft', 125),
+    turning('twirl', 530), turning('land', 240), turning('stretch', 839),
+    beat('tease', 1850, { line: 'spin' }),
+  ],
+  photo: [
+    beat('camera', 770), beat('snap', 725, { accent: 'flash' }),
+    beat('print', 1050), beat('photoShow', 2130, { line: 'picture', effect: 'stars' }),
+  ],
+  sketch: [
+    beat('imagine', 870), beat('draw', 930), beat('imagine', 410),
+    beat('draw', 960), beat('sketchShow', 2350, { line: 'artist', effect: 'stars' }),
+  ],
+  peek: [
+    beat('hide', 690), beat('peek', 380), beat('hide', 520),
+    beat('peek', 650), beat('wave', 1680, { line: 'hidden', effect: 'petals' }),
+  ],
+  window: [
+    beat('reach', 640), beat('hide', 520), beat('peek', 1050),
+    beat('giggle', 1520, { line: 'outside', effect: 'hearts' }),
+  ],
+  sky: [
+    beat('think', 570), beat('land', 290), beat('stretch', 790, { effect: 'stars' }),
+    beat('cheer', 1470, { line: 'ceiling' }),
+  ],
+  ledge: [
+    beat('nose', 780), beat('land', 940), beat('flail', 510),
+    beat('pout', 1480, { line: 'below' }),
+  ],
+  bonk: [
+    beat('land', 730), beat('inhale', 380), beat('flail', 1860, { line: 'ouch' }),
+    beat('pout', 2010), beat('nuzzle', 1130),
+  ],
+  tumble: [
+    beat('land', 650), beat('blink', 320), beat('pout', 2270, { line: 'wall' }),
+    beat('nuzzle', 1020), beat('tease', 830),
+  ],
+  comfort: [
+    beat('nuzzle', 860, { effect: 'hearts' }), beat('hug', 1530, { line: 'better' }),
+    beat('giggle', 910, { effect: 'hearts' }),
+  ],
+  pat: [beat('nuzzle', 990, { effect: 'hearts' }), beat('heart', 1720, { line: 'patter' })],
+  gift: [
+    beat('nuzzle', 540, { effect: 'hearts' }), beat('hide', 550), beat('gift', 2000, { line: 'present' }),
+    beat('hug', 1840, { accent: 'confetti' }), beat('heart', 960),
+  ],
+  bedtime: [
+    beat('yawn', 740), beat('hug', 1420, { line: 'snooze' }),
+    beat('bunnyNap', 4060, { accent: 'dream' }),
+  ],
+  wake: [beat('yawn', 560), beat('stretch', 1530, { effect: 'stars', line: 'rise' }), beat('blink', 145)],
+  night: [beat('hug', 1650, { line: 'night' }), beat('bunnyNap', 4150, { accent: 'dream' }), beat('yawn', 750)],
+  doze: [beat('yawn', 740), beat('hug', 1110), beat('bunnyNap', 5300, { accent: 'dream' }), beat('stretch', 1260)],
+  dizzy: [beat('nose', 410), beat('land', 580), beat('think', 1800, { effect: 'stars', line: 'dizzy' })],
+  hello: [beat('blink', 150), beat('wave', 1260, { line: 'come' }), beat('wink', 780)],
+  wrapped: [beat('clap', 640), beat('cheer', 2010, { line: 'encore', accent: 'confetti' })],
+  reply: [beat('reach', 530), beat('wave', 1910, { line: 'reply', effect: 'stars' })],
+  waiting: [beat('imagine', 1020), beat('draw', 1100), beat('think', 820)],
+  curious: [beat('blink', 110), beat('reach', 970), beat('wink', 700)],
+  blink: [beat('blink', 126), beat('idle', 178), beat('blink', 110)],
+  shy: [beat('hide', 600), beat('peek', 1160), beat('nuzzle', 1080)],
+  rub: [beat('pout', 1290, { line: 'rub' }), beat('giggle', 1480, { effect: 'hearts' })],
+}
+export type PetStory = keyof typeof stories
+
+// Keep short memories only while this workspace is open. No account, canvas
+// data or network access is involved in playing or getting a surprise.
+export type PlayMemory = { pats?: number; lastPat?: number; berries?: number; lastBerry?: number; lastPlay?: PetStory }
+
+export function playTogether(action: 'pat' | 'berry', memory: PlayMemory, now: number): PetStory {
+  if (action === 'pat') {
+    memory.pats = now - (memory.lastPat ?? 0) < 45000 ? (memory.pats ?? 0) + 1 : 1
+    memory.lastPat = now
+    if (memory.pats >= 3) { memory.pats = 0; return 'gift' }
+    return 'pat'
+  }
+  // Snacks are separated by walks and other vignettes. Remember a snack
+  // for ten minutes, but let her recover quickly once she's had enough.
+  const appetite = (memory.berries ?? 0) >= 3 ? 45000 : 600000
+  memory.berries = now - (memory.lastBerry ?? 0) < appetite ? (memory.berries ?? 0) + 1 : 1
+  memory.lastBerry = now
+  return memory.berries >= 3 ? 'full' : 'berry'
+}
+
+export function idleStory(atHome: boolean, hour: number, last: PetStory | undefined, chance: number): PetStory {
+  const choices: PetStory[] = atHome
+    ? ['water', 'butterfly', 'photo', 'sketch', 'peek', 'dance']
+    : ['sketch', 'photo', 'butterfly', 'peek', 'dance', 'curious']
+  choices.push('berry')
+  if (hour >= 22 || hour < 6) choices.push('night', 'doze')
+  else if (hour < 10) choices.push('wake')
+  else if (hour >= 12 && hour < 15) choices.push('doze')
+  const next = choices.filter(item => item !== last)
+  return next[Math.floor(chance * next.length)]
+}
+
+export function stillBeat(story: PetStory) {
+  // One readable key pose for explicit requests with reduced motion.
+  const beats = stories[story]
+  const highlight = beats.find(item => item.line) ?? beats.reduce((a, b) => b.ms >= a.ms ? b : a)
+  return beat(highlight.pose, 2200, { line: highlight.line })
+}

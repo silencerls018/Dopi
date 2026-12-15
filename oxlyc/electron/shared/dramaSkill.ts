@@ -52,6 +52,8 @@ export type DramaWritingSkillInventory = {
   hiddenInstalledIds?: string[]
   projectDefault?: string
   hasWritingSelection?: boolean
+  inheritedFromImport?: boolean
+  unavailable?: boolean
 }
 
 export type DramaSkillSource = {

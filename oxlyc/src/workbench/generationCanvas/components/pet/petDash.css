@@ -1,0 +1,59 @@
+.pet-trail {
+  position: absolute;
+  pointer-events: none;
+  height: 34px;
+  width: 94px;
+  top: 33px;
+  right: 50%;
+  transform-origin: right center;
+}
+.pet-trail i {
+  position: absolute;
+  height: 3px;
+  right: 30px;
+  width: 54px;
+  top: 33%;
+  border-radius: 80%;
+  background: linear-gradient(90deg, transparent, #d8baffbf, #fff9ec);
+  box-shadow: 2px 0 5px #dbbadf66;
+  transform-origin: right;
+}
+.pet-trail i:nth-child(2) { top: 68%; right: 22px; width: 69px; animation-delay: -.11s; }
+.pet-trail i:nth-child(3) { top: 95%; right: 27px; width: 34px; animation-delay: -.21s; }
+.pet-trail i:nth-child(4) {
+  top: 5%; right: 50px; width: 11px; height: 11px;
+  background: #ffea9d;
+  clip-path: polygon(50% 0,64% 36%,100% 50%,64% 64%,50% 100%,36% 64%,0 50%,36% 36%);
+  animation-delay: -.16s;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .pet-trail { animation: pet-launch-trail .28s ease-out both; }
+  .pet-trail i { animation: pet-speed-line .34s ease-out infinite; }
+  :is([data-pet-story="bonk"], [data-pet-story="tumble"])[data-pet-pose="land"] .pet-character {
+    animation: pet-stumble .61s ease-out;
+  }
+  [data-pet-story="bonk"][data-pet-pose="flail"] .pet-character { animation: pet-sob .31s ease-in-out 6; }
+  :is([data-pet-story="bonk"], [data-pet-story="tumble"])[data-pet-pose="pout"] .pet-character {
+    animation: pet-sniffle 1.02s ease-in-out 2;
+  }
+}
+@media (prefers-reduced-motion: reduce) { .pet-trail { display: none; } }
+@keyframes pet-launch-trail { from { opacity: 0; transform: scaleX(.1); } }
+@keyframes pet-speed-line {
+  0% { transform: translateX(10px) scaleX(.22); opacity: 0; }
+  36% { opacity: .98; }
+  100% { transform: translateX(-27px) scaleX(.96); opacity: 0; }
+}
+@keyframes pet-stumble {
+  0% { transform: translate(var(--bump-x), var(--bump-y)) rotate(8deg); }
+  32% { transform: translate(calc(var(--bump-x) * -.6), -9px) rotate(-7deg); }
+  65% { transform: translateY(2px) rotate(3deg); }
+}
+@keyframes pet-sob {
+  28% { transform: translateY(-4px) rotate(-4deg); }
+  73% { transform: translateY(1px) rotate(3deg); }
+}
+@keyframes pet-sniffle {
+  18%, 44% { transform: translateY(-1.8px) rotate(-2deg); }
+  34% { transform: translateY(1px) rotate(2deg); }
+}

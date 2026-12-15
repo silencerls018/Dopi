@@ -6,6 +6,10 @@ import { isCardRenderKind, resolveNodeRenderKind } from "./resolveRenderKind";
 import { getGenerationNodeDefaultSize } from '../model/generationNodeKinds';
 import { AUDIO_NODE_SIZE } from '../../../media/audioLayout';
 import { inlineComposerFootprintHeight } from './inlineComposerLayout';
+import {
+    automaticMediaSize, defaultMediaSize, isGridSplitImage, readFiniteNumber, usesDefaultMediaSize,
+    MIN_NODE_WIDTH, MAX_NODE_WIDTH, MIN_NODE_HEIGHT, MAX_NODE_HEIGHT,
+} from './mediaPreviewSize';
 
 export const STATUS_LABEL: Record<string, string> = {
     queued: "排队中",
@@ -25,10 +29,7 @@ export const RESIZE_DIRECTIONS: ResizeDirection[] = [
     "se",
     "sw",
 ];
-export const MIN_NODE_WIDTH = 240;
-export const MAX_NODE_WIDTH = 680;
-export const MIN_NODE_HEIGHT = 120;
-export const MAX_NODE_HEIGHT = 520;
+export { MIN_NODE_WIDTH, MAX_NODE_WIDTH, MIN_NODE_HEIGHT, MAX_NODE_HEIGHT };
 // 文本节点（C5）自由缩放边界——文档卡片要更宽更高才好写。
 export const TEXT_MIN_WIDTH = 280;
 export const TEXT_MAX_WIDTH = 680;
@@ -114,15 +115,7 @@ export function anchorNodePosition(
     };
 }
 
-export function readFiniteNumber(value: unknown): number | null {
-    const parsed =
-        typeof value === "number"
-            ? value
-            : typeof value === "string"
-              ? Number(value)
-              : NaN;
-    return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
-}
+export { readFiniteNumber };
 
 export function nodeWidthForAspectRatio(aspectRatio: number): number {
     if (aspectRatio >= 1.75) return 420;
@@ -144,6 +137,10 @@ export function mediaNodeSize(
     )
         return null;
     const aspectRatio = width / height;
+    if (fitAspectRatio && !preferredWidth) {
+        const size = defaultMediaSize(aspectRatio);
+        return { ...size, previewHeight: size.height };
+    }
     let nodeWidth = clampNumber(
         preferredWidth || nodeWidthForAspectRatio(aspectRatio),
         MIN_NODE_WIDTH,
@@ -170,10 +167,6 @@ export type MediaMetaPatch = {
   meta: Record<string, unknown>;
 };
 
-function isGridSplitImage(meta?: GenerationCanvasNode['meta']): boolean {
-    return typeof meta?.source === 'string' && meta.source.startsWith('image-grid-split-');
-}
-
 /**
  * 媒体（图片/视频）loadedmetadata 回填的纯计算：据真实 W/H（视频再带真实时长）算出
  * 节点尺寸 + meta 补丁；无变化返回 null（调用方不发空 update）。从 BaseGenerationNode 抽出
@@ -181,6 +174,7 @@ function isGridSplitImage(meta?: GenerationCanvasNode['meta']): boolean {
  */
 export function computeMediaMetaPatch(params: {
   resultType: string | undefined;
+  presentation?: Pick<GenerationCanvasNode, 'kind' | 'renderKind' | 'categoryId'>;
   meta: Record<string, unknown>;
   currentSize: { width?: number; height?: number } | undefined;
   width: number;
@@ -190,10 +184,16 @@ export function computeMediaMetaPatch(params: {
   const { resultType, meta, currentSize, width, height, durationSeconds } = params;
   const isVideo = resultType === "video";
   const fitImage = resultType === 'image' && !isGridSplitImage(meta);
-  const nextSize = mediaNodeSize(width, height, currentSize?.width, fitImage);
+  const automatic = (isVideo || fitImage) && usesDefaultMediaSize({
+    kind: params.presentation?.kind ?? (isVideo ? 'video' : 'image'),
+    categoryId: params.presentation?.categoryId,
+    renderKind: params.presentation?.renderKind,
+    meta,
+  });
+  const nextSize = mediaNodeSize(width, height, automatic ? undefined : currentSize?.width, automatic || fitImage);
   if (!nextSize) return null;
-  const previousWidth = readFiniteNumber(meta.imageWidth ?? meta.videoWidth);
-  const previousHeight = readFiniteNumber(meta.imageHeight ?? meta.videoHeight);
+  const previousWidth = readFiniteNumber(isVideo ? meta.videoWidth : meta.imageWidth);
+  const previousHeight = readFiniteNumber(isVideo ? meta.videoHeight : meta.imageHeight);
   const previousDuration = readFiniteNumber(meta.videoDuration);
   const userResized = meta.userResized === true;
   const nextDuration =
@@ -215,14 +215,15 @@ export function computeMediaMetaPatch(params: {
     previousWidth === width &&
     previousHeight === height &&
     (nextDuration === null || previousDuration === nextDuration) &&
-    !shouldPatchSize
+    // Opening a saved canvas should not rewrite old automatic dimensions.
+    (automatic || !shouldPatchSize)
   )
     return null;
   return {
     ...(shouldPatchSize ? { size: { width: nextSize.width, height: nextSize.height } } : {}),
     meta: {
       ...meta, ...mediaPatch,
-      previewHeight: fitImage && userResized
+      previewHeight: (fitImage || isVideo) && userResized
         ? readFiniteNumber(meta.previewHeight) ?? currentSize?.height ?? nextSize.previewHeight
         : nextSize.previewHeight,
     },
@@ -308,12 +309,14 @@ export function resolvePreviewHeight(opts: {
 /** Layout/culling includes pinned editors only; media and edge anchors retain their size. */
 export function resolveNodeFootprintSize(node: Parameters<typeof resolveNodeVisualSize>[0]): { width: number; height: number } {
     const media = resolveNodeVisualSize(node);
-    return { width: media.width, height: media.height + inlineComposerFootprintHeight(node) };
+    return { width: media.width, height: media.height + inlineComposerFootprintHeight(node, media) };
 }
 
 export function resolveNodeVisualSize(
     node: Pick<GenerationCanvasNode, "kind" | "size" | "renderKind" | "categoryId" | "meta" | "result">,
 ): { width: number; height: number } {
+    const automatic = automaticMediaSize(node);
+    if (automatic) return automatic;
     const size = node.size || getGenerationNodeDefaultSize(node.kind);
     const renderKind = resolveNodeRenderKind(node);
     const isCardKind = isCardRenderKind(renderKind);
@@ -375,15 +378,13 @@ export function buildAspectRatioNodePatch(
     targetRatio: number | null,
     side: ComposerAttachmentSide,
 ): Partial<GenerationCanvasNode> {
-    if (!targetRatio || node.result?.url) return { meta: nextMeta };
+    if (!targetRatio || !Number.isFinite(targetRatio) || targetRatio < 0 || node.result?.url) return { meta: nextMeta };
     const current = resolveNodeVisualSize(node);
-    const size = resolveAreaPreservingSize(
-        current,
-        targetRatio,
-        getNodeSizeBounds(node.kind),
-    );
+    const size = usesDefaultMediaSize(node)
+        ? defaultMediaSize(targetRatio)
+        : resolveAreaPreservingSize(current, targetRatio, getNodeSizeBounds(node.kind));
     return {
-        meta: nextMeta,
+        meta: node.meta?.userResized === true ? { ...nextMeta, previewHeight: size.height } : nextMeta,
         size,
         position: anchorNodePosition(node.position, current, size, side),
     };

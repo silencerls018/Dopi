@@ -25,6 +25,19 @@ function makeTempDir(name = "oxlyc-workspace-ipc-test-"): string {
 }
 
 describe("workspace folder IPC helpers", () => {
+  it("starts a one-project picker at the saved location and keeps the selected parent separate from a workspace", async () => {
+    const home = makeTempDir();
+    const parent = path.join(home, "Documents");
+    const projectParentDefault = path.join(home, "My Projects");
+    const dialog = { showOpenDialog: vi.fn(async () => ({ canceled: false, filePaths: [parent] })) };
+    await expect(selectWorkspaceFolder(dialog, { homedir: home, projectParentDefault }))
+      .resolves.toEqual({ canceled: false, rootPath: parent });
+    expect(dialog.showOpenDialog).toHaveBeenCalledWith(expect.objectContaining({ defaultPath: projectParentDefault }));
+    await expect(selectWorkspaceFolder(dialog, { homedir: home })).resolves.toMatchObject({ rejected: true });
+    expect(fs.existsSync(projectParentDefault)).toBe(false);
+    expect(fs.existsSync(workspaceProjectFile(parent))).toBe(false);
+  });
+
   it("returns canceled=true when user cancels folder selection", async () => {
     const dialog: WorkspaceFolderDialog = {
       showOpenDialog: vi.fn(async () => ({ canceled: true, filePaths: [] })),

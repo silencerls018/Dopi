@@ -5,9 +5,14 @@ import { currentArchetypeMode } from '../nodes/controls/archetypeMeta'
 import { asUrl, findNodeResultUrl, resolveReferenceUrl } from './referenceUrl'
 import { isElevenLabsVoiceSampleEdge } from '../model/elevenLabsVoiceSamples'
 import { orderedReferenceImageUrls } from '../nodes/referenceNumbering'
+import { promptMediaEdgeInputs } from '../../../../electron/shared/promptMediaEdges'
 
 export type ResolvedGenerationReferences = {
   referenceImages: string[]
+  /** Current drawings chosen by ordinary manual edges, independently of the prompt's pinned files. */
+  connectedDiagramUrls?: string[]
+  pendingShotEndpoint?: boolean
+  pendingMediaReference?: boolean
   /**
    * **面板顺序**的图片 url（image_ref 槽的位置序，含边与上传）。只在档案声明了
    * lastFrameToImageRef（6home）时给出——那时「边在前 + 上传在后」的合并顺序会与面板反序
@@ -66,6 +71,7 @@ export function resolveGenerationReferences(
 ): ResolvedGenerationReferences {
   const nodes = context.nodes || [node]
   const edges = context.edges || []
+  const linked = promptMediaEdgeInputs(node, nodes, edges)
   const { nodesById, assetKindByUrl, firstNodeByResultUrl } = getGenerationReferenceNodeIndex(nodes)
   const referenceImages: string[] = []
   const styleReferenceImages: string[] = []
@@ -75,14 +81,19 @@ export function resolveGenerationReferences(
   let lastFrameFromEdge = ''
   let relayFromVideoUrl = ''
   let stagingComposition = false
+  let pendingMediaReference = false
 
   // **按 order 升序**遍历 → referenceImages（喂 buildArchetypeInputParams 的数组槽）顺序稳定，
   // 与显示侧 resolveReferenceSlots 同一口径，保住 character1..N（audit 2026-06-16 §1d「数组参考收口到有序边」）。
   for (const edge of getOrderedGenerationInputEdges(edges, node.id)) {
+    if (linked.pinnedEdgeIds.has(edge.id)) continue
     const sampleSource = nodesById.get(edge.source)
     if (sampleSource && isElevenLabsVoiceSampleEdge(sampleSource, node, edge.mode)) continue
     const sourceUrl = findNodeResultUrl(nodesById, edge.source)
-    if (!sourceUrl) continue
+    if (!sourceUrl) {
+      if (node.kind === 'video' && sampleSource && referenceAssetKindForNode(sampleSource)) pendingMediaReference = true
+      continue
+    }
     if (edge.mode === 'first_frame') {
       // 源是视频 → 尾帧接力：标记待抽帧，绝不把视频 URL/封面当首帧塞进去
       // （封死「用封面冒充尾帧」的静默回退，评审必改①）。源是 image → 现行为不变。
@@ -109,7 +120,7 @@ export function resolveGenerationReferences(
       continue
     }
     if (edge.mode === 'character_ref') {
-      pushUnique(characterReferenceImages, sourceUrl)
+      if (!linked.diagramEdgeIds.has(edge.id)) pushUnique(characterReferenceImages, sourceUrl)
       pushUnique(referenceImages, sourceUrl)
       continue
     }
@@ -135,8 +146,9 @@ export function resolveGenerationReferences(
   }
 
   ;(node.references || []).forEach((reference) => {
-    const directUrl = asUrl(reference)
-    pushUnique(referenceImages, directUrl || findNodeResultUrl(nodesById, reference))
+    const url = asUrl(reference) || findNodeResultUrl(nodesById, reference)
+    if (node.kind === 'video' && !url) pendingMediaReference = true
+    pushUnique(referenceImages, url)
   })
   const meta = node.meta || {}
   ;[meta.referenceImages, meta.upstreamResultUrls].forEach((value) => {
@@ -180,7 +192,7 @@ export function resolveGenerationReferences(
     resolveReferenceUrl(nodesById, meta.firstFrameRef) ||
     resolveReferenceUrl(nodesById, meta.firstFrameReference) ||
     // relay 时首帧要等抽帧填，绝不 fallback 到通用参考图（否则又冒充）。只从**图片**参考兜底（视频已分流）。
-    (relayFromVideoUrl ? undefined : imageReferenceImages[0]) ||
+    (relayFromVideoUrl || linked.diagramEdgeIds.size ? undefined : imageReferenceImages[0]) ||
     undefined
   const lastFrameUrl =
     lastFrameFromEdge ||
@@ -192,6 +204,9 @@ export function resolveGenerationReferences(
 
   return {
     referenceImages: imageReferenceImages,
+    ...(linked.connectedDiagramUrls.length ? {connectedDiagramUrls:linked.connectedDiagramUrls} : {}),
+    ...(linked.pendingEndpoint ? {pendingShotEndpoint:true} : {}),
+    ...(pendingMediaReference ? { pendingMediaReference: true } : {}),
     ...(orderedReferenceImages ? { orderedReferenceImages } : {}),
     referenceImageAssets,
     referenceVideos,

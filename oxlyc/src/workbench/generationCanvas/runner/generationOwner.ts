@@ -7,6 +7,7 @@ import type { GenerationCanvasNode, GenerationCanvasSnapshot, GenerationNodeResu
 import { useGenerationCanvasStore } from '../store/generationCanvasStore'
 import { completeNodeRun, updateRunProgress, updateRunStatus } from '../store/nodeRunUpdates'
 import type { NodeProgressInput } from '../store/runRecordHelpers'
+import { updateShotBlockingResultMentions } from '../store/shotBlockingResultMentions'
 
 export function captureGenerationOrigin(nodeTitle: string) {
   const state = useProjectCanvasStore.getState()
@@ -37,6 +38,18 @@ export function originDocument(origin: GenerationOrigin): Pick<GenerationCanvasS
   return storedProjectCanvas(origin)?.snapshot
 }
 
+export function originSiblingCanvases(origin: GenerationOrigin) {
+  if (!origin.projectId || !origin.canvasId) return []
+  const state = useProjectCanvasStore.getState()
+  const sameProject = state.projectId === origin.projectId
+  const entries = sameProject ? state.canvases : readLocalProject(origin.projectId)?.payload.generationCanvases
+  const live = useGenerationCanvasStore.getState()
+  return (entries ?? []).filter(entry => entry.id !== origin.canvasId).map(entry => ({
+    id: entry.id,
+    nodes: sameProject && live.isReady && entry.id === state.activeCanvasId ? live.nodes : entry.snapshot.nodes,
+  }))
+}
+
 export function editInactiveCanvas(origin: GenerationOrigin, change: (snapshot: GenerationCanvasSnapshot) => void): void {
   if (isOriginActive(origin)) return
   const state = useProjectCanvasStore.getState()
@@ -57,7 +70,7 @@ export function editInactiveCanvas(origin: GenerationOrigin, change: (snapshot: 
   saveLocalProject(project.id, { ...payload,
     ...(selected ? { generationCanvas: snapshot } : {}),
     generationCanvases: payload.generationCanvases?.map(item => item === entry ? { ...item, snapshot, updatedAt: Date.now() } : item),
-  }, project.name)
+  })
 }
 
 /** Route each write to the original run, using the latest document even after a scene switch. */
@@ -78,7 +91,10 @@ export function generationRunTarget(origin: GenerationOrigin, nodeId: string, ru
     },
     status(status: GenerationNodeStatus, error?: string) {
       if (active()) useGenerationCanvasStore.getState().setNodeStatus(nodeId, status, error)
-      else updateStored(node => updateRunStatus(node, status, error))
+      else updateStored((node, draft) => {
+        updateRunStatus(node, status, error)
+        if (node.kind === 'video') updateShotBlockingResultMentions(draft.nodes, draft.edges, [node])
+      })
     },
     complete(result: GenerationNodeResult) {
       if (active()) useGenerationCanvasStore.getState().addNodeResult(nodeId, result)
@@ -89,7 +105,11 @@ export function generationRunTarget(origin: GenerationOrigin, nodeId: string, ru
       if (active()) {
         const store = useGenerationCanvasStore.getState()
         if (store.nodes.find(node => node.id === nodeId)?.result?.id === expectedId) store.updateNode(nodeId, patch)
-      } else updateStored(node => { if (node.result?.id === expectedId) Object.assign(node, patch) })
+      } else updateStored((node, draft) => {
+        if (node.result?.id !== expectedId) return
+        Object.assign(node, patch)
+        updateShotBlockingResultMentions(draft.nodes, draft.edges, [node])
+      })
     },
   }
 }

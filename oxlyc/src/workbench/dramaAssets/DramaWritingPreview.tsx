@@ -15,7 +15,7 @@ export type DramaWritingPreviewItem = {
   submission?: DramaSubmissionPreview
 }
 
-function PromptText({ label, text, onChange }: { label: string; text: string; onChange?: (value: string) => void }) {
+export function PromptText({ label, text, onChange }: { label: string; text: string; onChange?: (value: string) => void }) {
   const fieldId = useId()
   const field = useRef<HTMLTextAreaElement>(null)
   const [status, setStatus] = useState('')
@@ -39,11 +39,12 @@ function PromptText({ label, text, onChange }: { label: string; text: string; on
   </div>
 }
 
-export function DramaWritingPreview({ items, title = '提示词预览', promptLabel = '成品提示词', renderReference, onEdit, disabled }: {
+export function DramaWritingPreview({ items, title = '提示词预览', promptLabel = '成品提示词', renderReference, referencesAfterPrompt, onEdit, disabled }: {
   items: readonly DramaWritingPreviewItem[]
   title?: string
   promptLabel?: string
   renderReference?: (assetId: string) => ReactNode
+  referencesAfterPrompt?: boolean
   onEdit?: (id: string, change?: Partial<ImagePromptText>) => void
   disabled?: boolean
 }) {
@@ -60,7 +61,7 @@ export function DramaWritingPreview({ items, title = '提示词预览', promptLa
         {items.map(asset => <option key={asset.id} value={asset.id}>{asset.name}</option>)}
       </select>
     </label> : <strong className="drama-writing-asset-name">{item.name}</strong>}
-    {renderReference?.(item.id)}
+    {!referencesAfterPrompt && renderReference?.(item.id)}
     <div className="drama-writing-origin">
       {item.source && <small>写词来源 · {item.source}</small>}
       {sent && <strong>{item.locked ? '原任务已发送' : '本次发送'} · {sent.promptLanguage === 'zh' ? '中文' : sent.promptLanguage === 'en' ? '英文' : '原文'}</strong>}
@@ -74,5 +75,6 @@ export function DramaWritingPreview({ items, title = '提示词预览', promptLa
     {item.submission?.issue && <p role="alert">{item.submission.issue}</p>}
     {sent && sent.prompt !== item.prompt && <PromptText label="本次发送的成品提示词" text={sent.prompt} />}
     {sent?.negativePrompt && sent.negativePrompt !== item.negativePrompt && <PromptText label="本次发送的负向提示词" text={sent.negativePrompt} />}
+    {referencesAfterPrompt && renderReference?.(item.id)}
   </section>
 }

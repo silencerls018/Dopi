@@ -6,6 +6,7 @@ import { useTranslation } from 'react-i18next'
 import { cn } from '../../../utils/cn'
 import { CanvasNavigationTooltipButton } from './CanvasNavigationTooltipButton'
 import { CanvasFoliageControls } from './CanvasFoliageControls'
+import { CanvasShortcutHelp } from './CanvasShortcutHelp'
 import {
   CANVAS_BACKGROUND_COLORS,
   CANVAS_BACKGROUND_COLOR_VALUES,
@@ -73,8 +74,6 @@ export function CanvasAppearanceControl({
         <Popover.Dropdown
           style={{ padding: 0, border: 0, background: 'transparent' }}>
         <section
-          role="dialog"
-          aria-label={t('generationCommon.canvasAppearance.title')}
           className={cn(
             'w-[400px] max-w-[calc(100vw-32px)]',
             'max-h-[min(620px,calc(100vh-88px))] overflow-y-auto rounded-oxlyc border border-workbench-border',
@@ -95,6 +94,7 @@ export function CanvasAppearanceControl({
               <IconX size={17} aria-hidden="true" />
             </button>
           </header>
+          <CanvasShortcutHelp />
 
           <fieldset className="mb-4 rounded-oxlyc border border-workbench-border bg-oxlyc-bg p-3">
             <legend className="px-1 text-body-sm font-medium text-oxlyc-ink-60">
@@ -107,7 +107,7 @@ export function CanvasAppearanceControl({
                   key={style} type="button" role="radio" aria-checked={selected}
                   disabled={performanceMode}
                   className={cn(
-                    'min-h-10 rounded-oxlyc-sm border px-2 py-2 text-body-sm text-oxlyc-ink disabled:cursor-not-allowed disabled:opacity-50',
+                    'min-h-10 min-w-0 text-balance break-words rounded-oxlyc-sm border px-2 py-2 text-body-sm text-oxlyc-ink disabled:cursor-not-allowed disabled:opacity-50',
                     selected ? 'border-oxlyc-ink bg-oxlyc-ink-05' : 'border-workbench-border hover:border-oxlyc-ink-40',
                   )}
                   onClick={() => onChange(style === 'off'

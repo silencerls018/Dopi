@@ -6,6 +6,8 @@ import { Transform, type TransformCallback, type Readable, type Writable } from 
 import { pipeline } from 'node:stream/promises';
 import { createGunzip } from 'node:zlib';
 import { Header, Parser, Pax, type ReadEntry } from 'tar';
+import { hasOfficialWebapp } from '../webappAssets';
+import { runtimeCleanupError } from './diagnostics';
 import { assertVerifiedRelease, fail, limitsFor, PortableRuntimeError, releaseDirectories, safeRelativePath,
   type PortableLimits, type VerifiedRelease } from './manifest';
 
@@ -133,7 +135,6 @@ function validatePax(raw: string): void {
 async function hashFile(file: string, expectedSize: number, expectedHash: string, signal?: AbortSignal): Promise<void> {
   signal?.throwIfAborted();
   const handle = await fs.open(file, constants.O_RDONLY | (constants.O_NOFOLLOW || 0));
-  let failed = false, failure: unknown;
   try {
     signal?.throwIfAborted();
     const info = await handle.stat();
@@ -155,14 +156,12 @@ async function hashFile(file: string, expectedSize: number, expectedHash: string
     if (position !== expectedSize) fail('PAYLOAD_FILE_SIZE_MISMATCH', file);
     signal?.throwIfAborted();
     if (hash.digest('hex') !== expectedHash) fail('PAYLOAD_FILE_HASH_MISMATCH', file);
-  } catch (error) { failed = true; failure = error; throw error; }
-  finally {
+  } catch (failure) {
     try { await handle.close(); }
-    catch (error) {
-      if (failed) throw new AggregateError([failure, error], 'RUNTIME_FILE_CHECK_CLOSE_FAILED', { cause: failure });
-      throw error;
-    }
+    catch (error) { throw runtimeCleanupError('RUNTIME_FILE_CHECK_CLOSE_FAILED', failure, error); }
+    throw failure;
   }
+  await handle.close();
 }
 export async function verifyRuntimeInventory(root: string, release: VerifiedRelease, signal?: AbortSignal): Promise<void> {
   signal?.throwIfAborted();
@@ -203,6 +202,7 @@ export async function verifyRuntimeInventory(root: string, release: VerifiedRele
   signal?.throwIfAborted();
   const stamp = JSON.parse(await fs.readFile(path.join(root, release.runtime.desktop, 'oxlyc-build.json'), 'utf8'));
   if (stamp.version !== release.hermes.version || stamp.sha !== release.hermes.sha) fail('DESKTOP_VERSION_MISMATCH');
+  if (Number(stamp.version.split('.')[0]) >= 1 && !hasOfficialWebapp(path.join(root, release.runtime.desktop))) fail('MISSING_OFFICIAL_WEBAPP');
   signal?.throwIfAborted();
 }
 

@@ -3,6 +3,7 @@ import type { NativeCanvasBridge, NativeCanvasEvent } from '../../shared/nativeC
 
 export function createNativeCanvasBridge(ipc: Pick<IpcRenderer, 'invoke' | 'on' | 'removeListener'>): NativeCanvasBridge {
   return {
+    reserveTurn: scope => ipc.invoke('oxlyc:native-canvas:reserve-turn', scope),
     usage: () => ipc.invoke('oxlyc:native-canvas:usage'),
     textCompatibility: () => ipc.invoke('oxlyc:native-canvas:text-compatibility'),
     setTextCompatibility: enabled => ipc.invoke('oxlyc:native-canvas:set-text-compatibility', enabled),
@@ -12,8 +13,13 @@ export function createNativeCanvasBridge(ipc: Pick<IpcRenderer, 'invoke' | 'on' 
       return () => { ipc.removeListener('oxlyc:native-canvas:text-compatibility-changed', listener) }
     },
     connectionStatus: (agent, verify = false) => ipc.invoke('oxlyc:native-canvas:connection-status', agent, verify),
+    openDoubaoAccountSwitcher: () => ipc.invoke('oxlyc:native-canvas:open-doubao-account-switcher'),
+    openZCodeWorkspace: () => ipc.invoke('oxlyc:native-canvas:open-zcode-workspace'),
+    verifyDoubaoChatAccount: (projectId, canvasId, threadId, accountKey) =>
+      ipc.invoke('oxlyc:native-canvas:verify-doubao-chat-account', projectId, canvasId, threadId, accountKey),
     clientSetup: () => ipc.invoke('oxlyc:native-canvas:client-setup'),
-    refreshClients: () => ipc.invoke('oxlyc:native-canvas:refresh-clients'),
+    refreshClients: client => client === undefined ? ipc.invoke('oxlyc:native-canvas:refresh-clients')
+      : ipc.invoke('oxlyc:native-canvas:refresh-clients', client),
     installClient: (agent, action) => ipc.invoke('oxlyc:native-canvas:install-client', agent, action),
     onClientSetupChanged: callback => {
       const listener = (_event: unknown, state: Parameters<typeof callback>[0]) => callback(state)
@@ -24,10 +30,11 @@ export function createNativeCanvasBridge(ipc: Pick<IpcRenderer, 'invoke' | 'on' 
     models: (agent, force = false) => ipc.invoke('oxlyc:native-canvas:models', agent, force),
     skills: () => ipc.invoke('oxlyc:native-canvas:skills'),
     importSkill: kind => ipc.invoke('oxlyc:native-canvas:import-skill', kind),
+    renameSkill: (id, displayName) => ipc.invoke('oxlyc:native-canvas:rename-skill', id, displayName),
     deleteSkill: id => ipc.invoke('oxlyc:native-canvas:delete-skill', id),
     start: input => ipc.invoke('oxlyc:native-canvas:start', input),
-    cancel: sessionId => ipc.invoke('oxlyc:native-canvas:cancel', { sessionId }),
-    steer: (sessionId, messageId, text) => ipc.invoke('oxlyc:native-canvas:steer', { sessionId, messageId, text }),
+    cancel: (sessionId, waitForRelease) => ipc.invoke('oxlyc:native-canvas:cancel', { sessionId, ...(waitForRelease && { waitForRelease }) }),
+    steer: (sessionId, messageId, text, mode) => ipc.invoke('oxlyc:native-canvas:steer', { sessionId, messageId, text, ...(mode && { mode }) }),
     approve: (sessionId, approvalId, approved) => ipc.invoke('oxlyc:native-canvas:approve', { sessionId, approvalId, approved }),
     onEvent: (sessionId, callback) => {
       const listener = (_event: unknown, payload: { sessionId: string; event: NativeCanvasEvent }) => {

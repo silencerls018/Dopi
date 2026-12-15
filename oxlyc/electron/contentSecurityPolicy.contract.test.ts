@@ -6,7 +6,7 @@ describe('desktop content security policy contract', () => {
     const workbench = 'file:///app/dist/index.html'
     const policy = contentSecurityPolicyForUrl(workbench + '?projectId=one', false, '', workbench)!
     expect(policy).toContain("'sha256-a6ncylFRQzp7B1BhjbadNXhTqdTEhU0/JMW6tKnK+jA='")
-    expect(policy).toContain("'sha256-Awd74v3uHN+g+QJH3j0wLCY7Z4GwBjsbGa1AR3hjYIY='")
+    expect(policy).toContain("'sha256-2bOFh1Yj/YAXZ5k3kflywqLXlTW741Pv/U0Q9n4lgko='")
     expect(policy.split('; ').find(p => p.startsWith('script-src'))).not.toContain("'unsafe-inline'")
     for (const other of ['file:///user/dist/index.html', 'oxlyc-local://hermes/index.html']) {
       expect(contentSecurityPolicyForUrl(other, false, '', workbench)).not.toContain("'sha256-")

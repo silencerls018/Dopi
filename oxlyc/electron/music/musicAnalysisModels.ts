@@ -51,7 +51,7 @@ export async function saveMusicAnalysisSelection(input: Partial<MusicSettingsUpd
   }
   if (input.musicModel !== undefined) next.musicModel = input.musicModel;
   // Legacy API settings and encrypted keys are retained; this selector cannot rewrite them.
-  saveMusicSettings(next);
+  await saveMusicSettings(next);
   return musicAnalysisSettingsView();
 }
 

@@ -3,10 +3,8 @@ import path from 'node:path';
 import type { AgentWorkStatus, AgentTaskDetail } from './agentWorkStatus';
 import { formatCrewCreationRatio, readCrewCreationRatio, type CrewToolRatio } from './crewCreationRatio';
 
-export type CrewDeliveryDiagnostic = {
-  stage: string; summary: string; stopped: boolean; draftSaved: boolean; updatedAt: number;
-  creationRatio?: CrewToolRatio | null;
-};
+import type { CrewDeliveryDiagnostic } from '../shared/agentWork';
+export type { CrewDeliveryDiagnostic } from '../shared/agentWork';
 
 const safeSummary = (value: string) => value.replace(/Bearer\s+[^\s"']+/gi, 'Bearer ***')
   .replace(/(api[_ -]?key\s*[:=]\s*)[^\s,;"']+/gi, '$1***').slice(0, 5000);

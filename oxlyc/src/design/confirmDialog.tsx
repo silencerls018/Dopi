@@ -88,6 +88,11 @@ export function ConfirmDialogHost(): JSX.Element {
               </p>
             ) : null}
         </div>
+        {active?.items?.length ? (
+          <ul className="oxlyc-confirm__items" aria-label={active.title}>
+            {active.items.map((item, index) => <li key={index}>{item}</li>)}
+          </ul>
+        ) : null}
         {active?.kind === 'prompt' ? (
           <input
             autoFocus

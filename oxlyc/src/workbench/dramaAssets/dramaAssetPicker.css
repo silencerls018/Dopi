@@ -18,6 +18,7 @@
   justify-content: space-between;
   gap: 12px;
   padding: 16px 20px 12px;
+  background: var(--drama-frost);
 }
 .drama-gallery-heading > div { min-width: 0; }
 .drama-gallery-heading-actions { flex: none; display: flex; align-items: center; gap: 6px; }
@@ -27,7 +28,15 @@
   background: var(--oxlyc-accent-soft);
 }
 .drama-asset-gallery .drama-gallery-heading h2 { font-size: 20px; line-height: 1.35; }
-.drama-asset-gallery .drama-gallery-heading p { margin-top: 2px; font-size: 13px; color: var(--oxlyc-ink-60); }
+.drama-asset-gallery .drama-gallery-heading p {
+  margin-top: 3px;
+  font-size: 13px;
+  line-height: 1.45;
+  max-height: 3em;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  color: var(--oxlyc-ink-60);
+}
 .drama-asset-gallery .drama-gallery-heading button { display: inline-flex; align-items: center; flex: none; gap: 5px; }
 .drama-gallery-tools {
   display: flex;
@@ -35,11 +44,13 @@
   flex-wrap: wrap;
   gap: 8px 12px;
   padding: 4px 20px 12px;
-  border-bottom: 1px solid var(--oxlyc-line);
+  border-bottom: 1px solid var(--drama-keyline);
+  background: var(--drama-frost);
 }
 .drama-gallery-sources {
   display: inline-flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 2px;
   padding: 2px;
   border-radius: 8px;
@@ -56,9 +67,11 @@
   background: transparent;
   white-space: nowrap;
 }
+.drama-workspace .drama-gallery-sources button[aria-pressed='false']:hover { background: var(--oxlyc-ink-05); }
 .drama-workspace .drama-gallery-sources button[aria-pressed='true'] {
-  border-color: color-mix(in srgb, var(--oxlyc-accent) 34%, transparent);
-  background: var(--oxlyc-accent-soft);
+  border-color: var(--oxlyc-line);
+  background: var(--oxlyc-paper);
+  box-shadow: var(--oxlyc-shadow-sm);
   color: var(--oxlyc-accent);
   font-weight: 650;
 }
@@ -72,6 +85,7 @@
   border: 1px solid var(--oxlyc-line);
   border-radius: 7px;
   padding-inline: 10px;
+  background: var(--oxlyc-paper);
 }
 .drama-gallery-search { margin-inline-start: auto; flex: 1 1 140px; max-width: 330px; min-width: 0; color: var(--oxlyc-ink-60); }
 .drama-gallery-search svg { flex: none; }
@@ -86,7 +100,7 @@
   color: var(--oxlyc-ink);
 }
 .drama-gallery-upload { position: relative; cursor: pointer; font-size: 13px; white-space: nowrap; }
-.drama-gallery-upload:hover { background: var(--oxlyc-ink-05); }
+.drama-workspace .drama-asset-gallery .drama-gallery-upload:hover { background: var(--oxlyc-accent-soft); }
 .drama-gallery-search:focus-within, .drama-gallery-upload:focus-within { outline: 2px solid var(--oxlyc-accent); outline-offset: 1px; }
 .drama-workspace .drama-gallery-upload input[type='file'] {
   position: absolute;
@@ -103,6 +117,7 @@
   overflow: auto;
   overscroll-behavior: contain;
   scrollbar-gutter: stable;
+  scroll-padding-block: 12px;
   padding: 15px 16px 18px 20px;
   background-color: var(--oxlyc-bg);
   background-image: var(--drama-dot-grid);
@@ -120,18 +135,23 @@
   display: block;
   width: 100%;
   padding: 0;
-  border: 1px solid var(--oxlyc-surface-border);
-  border-radius: 10px;
+  border: 1px solid var(--oxlyc-line);
+  border-radius: var(--oxlyc-radius);
   overflow: hidden;
-  background: var(--drama-frost, var(--oxlyc-paper));
+  background: var(--oxlyc-paper);
+  box-shadow: var(--oxlyc-shadow-sm);
   text-align: start;
 }
-.drama-workspace .drama-gallery-tile > [data-asset-picker-item]:is(:hover,:focus-visible),
+.drama-workspace .drama-gallery-tile > [data-asset-picker-item]:is(:enabled:hover,:focus-visible),
 .drama-workspace .drama-gallery-tile[data-picked] > [data-asset-picker-item] { border-color: var(--oxlyc-accent); }
-.drama-workspace .drama-gallery-tile[data-picked] > [data-asset-picker-item] { opacity: 1; box-shadow: 0 0 0 1px var(--oxlyc-accent); }
+.drama-workspace .drama-gallery-tile[data-picked] > [data-asset-picker-item] {
+  opacity: 1;
+  background: var(--oxlyc-accent-soft);
+  box-shadow: 0 0 0 1px var(--oxlyc-accent);
+}
 .drama-gallery-art { display: block; width: 100%; aspect-ratio: 4 / 3; overflow: hidden; background: var(--oxlyc-bg); }
 .drama-gallery-art img { width: 100%; height: 100%; object-fit: contain; }
-.drama-gallery-caption { display: grid; gap: 2px; padding: 8px 10px; }
+.drama-gallery-caption { display: grid; gap: 3px; padding: 9px 11px; border-top: 1px solid var(--oxlyc-line-soft); }
 .drama-gallery-caption strong { font-size: 14px; line-height: 1.4; overflow-wrap: anywhere; }
 .drama-gallery-caption small { color: var(--oxlyc-ink-60); font-size: 12px; overflow-wrap: anywhere; }
 .drama-gallery-used {
@@ -142,11 +162,13 @@
   align-items: center;
   gap: 3px;
   padding: 3px 6px;
-  background: var(--oxlyc-bg);
-  box-shadow: 0 0 0 1px color-mix(in srgb, var(--oxlyc-accent) 45%, transparent);
+  background: var(--oxlyc-paper);
+  box-shadow: var(--oxlyc-shadow-sm);
   border-radius: 5px;
   color: var(--oxlyc-accent);
   font-size: 12px;
+  font-weight: 600;
+  pointer-events: none;
 }
 .drama-gallery-empty { display: grid; justify-items: center; align-content: center; gap: 8px; height: 100%; color: var(--oxlyc-ink-60); }
 .drama-asset-gallery .drama-gallery-error { padding: 6px 20px; color: var(--oxlyc-danger); }

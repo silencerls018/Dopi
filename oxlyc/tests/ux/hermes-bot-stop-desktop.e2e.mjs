@@ -164,7 +164,6 @@ try {
   await frame.locator('[data-oxlyc-native-chat]').waitFor({ timeout: 90000 })
   await frame.locator('[data-roster-key="local::banner-test"]').waitFor()
   const composer = frame.locator('[data-oxlyc-native-chat] [contenteditable="true"]').first()
-  const strip = page.locator('.agent-banner__strip')
   const refresh = page.getByRole('button', { name: '刷新 BOT 页面', exact: true })
   await refresh.waitFor()
   assert.equal(await page.getByRole('button', { name: '重新连接', exact: true }).count(), 0)

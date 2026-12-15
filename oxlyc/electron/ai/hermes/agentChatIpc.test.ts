@@ -7,12 +7,17 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { HermesRunEvent } from "./types";
 import { ProfileSyncError } from './profileSyncError';
 import { observeCanvasAssistantCall, scopedCanvasParams, resolveCanvasAssistantAttachment } from '../../capabilityCore/canvasAssistantScope';
+import { readCanvasChatAttachment } from '../../capabilityCore/canvasAttachmentReader';
+import { priorCanvasDocuments } from '../../shared/canvasAttachments';
+import { canvasAssistantReplyGuidance } from '../../shared/canvasOperatingGuidance';
 import { loadCanvasCreativeSkill } from '../../capabilityCore/canvasCreativeSkills';
 import { snapshotWritingSkill } from '../nativeCanvas/boundWritingSkills';
 import { describeNativeSkill } from '../nativeCanvas/skillPackage';
+import { installNativeCanvasSkillPackage } from '../nativeCanvas/skills';
 import { beginDramaDraft, endDramaDraft } from '../../dramaAssets/draftLease';
 import { readWritingSkillResource } from '../../dramaAssets/skillBinding';
-import { useWritingSkillFiles } from '../../../src/workbench/dramaAssets/writingSkillReader';
+import { readWritingSkillFiles } from '../../../src/workbench/dramaAssets/writingSkillReader';
+import { reserveCanvasTurn } from '../canvasTurnReservation';
 
 type IpcHandler = (...args: unknown[]) => unknown;
 type SentPayload = { sessionId: string; event: { type: string } & Record<string, unknown> };
@@ -115,7 +120,7 @@ function fakeClient(
 }
 
 const ipcEvent = {
-  sender: Object.assign(new EventEmitter(), { id: 7 }),
+  sender: Object.assign(new EventEmitter(), { id: 7, getURL: () => 'file:///app/index.html#/studio?projectId=p1' }),
 };
 
 describe("registerHermesAgentChatIpc", () => {
@@ -494,7 +499,7 @@ describe("registerHermesAgentChatIpc", () => {
   });
 
   it("injects project-scoped role knowledge independently of the optional global Wiki", async () => {
-    expect(readRoleWorkspaceSettings("p1", "cinematographer").wikiReadEnabled).toBe(false);
+    expect((await readRoleWorkspaceSettings("p1", "cinematographer")).wikiReadEnabled).toBe(false);
     const client = fakeClient();
     registerHermesAgentChatIpc({ createClient: () => client as never });
     await handlers.get("oxlyc:agents:chatV2:start")?.(ipcEvent, {
@@ -507,6 +512,7 @@ describe("registerHermesAgentChatIpc", () => {
     await vi.waitFor(() => expect(sent.some((item) => item.payload.event.type === "done")).toBe(true));
     const started = client.startRun.mock.calls[0]?.[0] as { instructions?: string };
     expect(started.instructions).toContain("你是摄影指导");
+    expect(started.instructions).not.toContain(canvasAssistantReplyGuidance);
     expect(started.instructions).toContain("项目记忆：\n- 共享项目事实");
     expect(started.instructions).toContain('<hermes-role-wiki-policy enabled="false">');
     expect(started.instructions).toContain("当前角色专属知识：\n- 角色专属规则");
@@ -542,12 +548,36 @@ describe("registerHermesAgentChatIpc", () => {
     if (roleId === 'canvas-assistant') {
       expect(sent.some(item => item.payload.event.type === 'tool-call')).toBe(false);
       expect(client.startRun.mock.calls[0]?.[0]).toMatchObject({ instructions: expect.stringContaining('不重复要求用户点击审批') });
+      expect(client.startRun).toHaveBeenCalledWith(expect.objectContaining({
+        instructions: expect.stringMatching(/上次是否受理不明时先核对原任务[\s\S]*本次工具调用提示「画布助手当前没有执行中的请求」或会话已过期，结束本轮/),
+      }), expect.any(AbortSignal));
     }
   });
 
-  it("forwards mid-run guidance only to the active Hermes run", async () => {
+  it("acknowledges a scope handover only after the stopped Hermes run has finished", async () => {
+    const client = fakeClient()
+    let release!: () => void
+    client.streamRun.mockImplementation(async () => {
+      await new Promise<void>(resolve => { release = resolve })
+      return { object: "hermes.run", runId: "run_abc", status: "cancelled", output: "" }
+    })
+    registerHermesAgentChatIpc({ createClient: () => client as never })
+    const { sessionId } = await handlers.get("oxlyc:agents:chatV2:start")!(ipcEvent, { prompt: "核对资产", sessionKey: "handover" }) as { sessionId: string }
+    await vi.waitFor(() => expect(client.streamRun).toHaveBeenCalled())
+    const receipt = Promise.resolve(handlers.get("oxlyc:agents:chatV2:cancel")!(ipcEvent, { sessionId, waitForRelease: true }))
+    const acknowledged = vi.fn()
+    void receipt.then(acknowledged)
+    await Promise.resolve()
+    expect(acknowledged).not.toHaveBeenCalled()
+    release()
+    await expect(receipt).resolves.toEqual({ ok: true })
+  })
+
+  it("holds early guidance for the owning window until Hermes assigns its run ID", async () => {
     let finishRun: (() => void) | undefined;
     const client = fakeClient();
+    let resolveStart!: (value: { runId: string; status: string }) => void;
+    client.startRun.mockImplementationOnce(() => new Promise(resolve => { resolveStart = resolve; }));
     client.streamRun.mockImplementation(async () => {
       await new Promise<void>((resolve) => { finishRun = resolve; });
       return { object: "hermes.run", runId: "run_abc", status: "completed", output: "完成" };
@@ -561,12 +591,32 @@ describe("registerHermesAgentChatIpc", () => {
       sessionId: started.sessionId, input: "其他窗口的补充",
     })).resolves.toEqual({ ok: false, error: "当前窗口不能补充此会话" });
     expect(client.steerRun).not.toHaveBeenCalled();
-    await expect(handlers.get("oxlyc:agents:chatV2:steer")?.(ipcEvent, {
+    const receipt = handlers.get("oxlyc:agents:chatV2:steer")?.(ipcEvent, {
       sessionId: started.sessionId,
       input: "保留最后一句台词",
-    })).resolves.toEqual({ ok: true });
+    });
+    expect(client.steerRun).not.toHaveBeenCalled();
+    resolveStart({ runId: "run_abc", status: "started" });
+    await expect(receipt).resolves.toEqual({ ok: true });
     expect(client.steerRun).toHaveBeenCalledWith("run_abc", "保留最后一句台词", expect.any(AbortSignal));
     finishRun?.();
+  });
+
+  it.each(['cancel', 'startup failure'])('settles pending guidance on %s before a run exists', async how => {
+    let rejectClient!: (error: Error) => void;
+    registerHermesAgentChatIpc({ createClient: () => new Promise((_resolve, reject) => { rejectClient = reject; }) });
+    const started = await handlers.get("oxlyc:agents:chatV2:start")?.(ipcEvent, {
+      prompt: "执行任务", sessionKey: "session-before-run",
+    }) as { sessionId: string };
+    const receipt = handlers.get("oxlyc:agents:chatV2:steer")?.(ipcEvent, { sessionId: started.sessionId, input: "保留台词" });
+    await vi.waitFor(() => expect(rejectClient).toBeTypeOf('function'));
+    if (how === 'cancel') {
+      await handlers.get("oxlyc:agents:chatV2:cancel")?.(ipcEvent, { sessionId: started.sessionId });
+      await expect(receipt).resolves.toMatchObject({ ok: false });
+    }
+    rejectClient(new Error("测试启动失败"));
+    await expect(receipt).resolves.toMatchObject({ ok: false });
+    await vi.waitFor(() => expect(sent.some(item => item.payload.sessionId === started.sessionId && item.payload.event.type === 'done')).toBe(true));
   });
 
   it("runs standalone BOT turns without Board, A2A, or a crew profile", async () => {
@@ -642,31 +692,66 @@ describe("registerHermesAgentChatIpc", () => {
     );
   });
 
-  it('keeps attachment handles, the snapshot and the model catalog in the current Hermes instructions', async () => {
-    const client = fakeClient(), scope = { projectId: 'p1', canvasId: 'board-files', attachmentReader: 'hermes' as const }
+  it('keeps the attachment handle and actual document in user input and the canvas snapshot in instructions', async () => {
+    vi.stubEnv('OXLYC_PROJECTS_DIR', path.join(settingsRoot, 'projects'))
+    vi.stubEnv('OXLYC_SETTINGS_DIR', path.join(settingsRoot, 'settings'))
+    const { createDefaultProject, projectDirById } = await import('../../projects/repository')
+    createDefaultProject({ id:'p1', name:'剧本', version:2, payload:{} })
+    const imported = path.join(projectDirById('p1')!, 'assets', 'imported')
+    fs.mkdirSync(imported,{ recursive:true })
+    const opening = '第一场。林岚走进门。'.repeat(1000)
+    const story = opening + '\nN06 球员走出通道。'
+    fs.writeFileSync(path.join(imported,'story.md'), story)
+    const client = fakeClient(), scope = { projectId: 'p1', canvasId: 'board-files', threadId: 'files', attachmentReader: 'hermes' as const }
     let attachmentId = ''
+    let nextOffset = 0
     client.startRun.mockImplementation(async request => {
-      const { input, instructions } = request as { input: string; instructions: string }
-      expect(input).toBe('阅读剧本')
+      const { input, instructions } = request as { input: {role:string;content:{text:string}[]}[]; instructions: string }
+      expect(input[0].role).toBe('user')
+      expect(input[0].content[0].text).toBe('阅读剧本')
+      const preview = JSON.parse(input[0].content[2].text)
+      expect(preview).toMatchObject({ text: story.slice(0, 8000), complete:false })
+      nextOffset = preview.nextOffset
+      expect(instructions).not.toContain('林岚走进门')
+      expect(instructions).not.toContain('剧本.md')
       expect(instructions).toContain('oxlyc_read_chat_attachment')
       expect(instructions).toContain('本轮节点和模型目录')
-      attachmentId = JSON.parse(instructions.split('\n').find(line => line.startsWith('[{"attachmentId"'))!)[0].attachmentId
+      attachmentId = preview.attachmentId
       expect(resolveCanvasAssistantAttachment(scopedCanvasParams(scope, 'canvas.attachment', { attachmentId })).attachment.fileName).toBe('剧本.md')
       return { runId: 'run_abc', status: 'started' }
     })
     registerHermesAgentChatIpc({ createClient: () => client as never, createBotClient: () => client as never, ensureCanvasProfile: () => 'canvas-test' })
-    await handlers.get('oxlyc:agents:chatV2:start')?.(ipcEvent, { prompt: '阅读剧本', canvasTurnContext: '本轮节点和模型目录', projectId: 'p1', roleId: 'canvas-assistant', canvasId: 'board-files',
-      sessionKey: 'oxlyc:workbench:p1:generation:canvas-assistant:files', attachments: [{ id: 'uploaded', kind: 'file', fileName: '剧本.md', contentType: 'text/markdown', url: 'oxlyc-local://asset/p1/assets/imported/story.md' }] })
+    const chat = { canvasTurnContext: '本轮节点和模型目录', projectId: 'p1', roleId: 'canvas-assistant', canvasId: 'board-files',
+      sessionKey: 'oxlyc:workbench:p1:generation:canvas-assistant:files' }
+    const attachments = [{ id: 'uploaded', kind: 'file' as const, fileName: '剧本.md', contentType: 'text/markdown', url: 'oxlyc-local://asset/p1/assets/imported/story.md' }]
+    const start = handlers.get('oxlyc:agents:chatV2:start')!
+    await start(ipcEvent, { ...chat, prompt: '阅读剧本', attachments })
     await vi.waitFor(() => expect(sent.some(item => item.payload.event.type === 'done')).toBe(true))
     expect(client.startRun).toHaveBeenCalledOnce()
     expect(attachmentId).toMatch(/^hermes-/)
     expect(sent.some(item => item.payload.event.type === 'error')).toBe(false)
     expect(() => scopedCanvasParams(scope, 'canvas.attachment', { attachmentId })).toThrow('没有执行')
+    sent.length = 0
+    client.startRun.mockImplementationOnce(async request => {
+      const { input } = request as { input: { content: { text: string }[] }[] }
+      expect(input[0].content).toHaveLength(2)
+      const manifest = input[0].content[1].text
+      const [doc] = JSON.parse(manifest.split('\n').at(-1)!)
+      expect(doc.fileName).toBe('剧本.md')
+      expect(doc.attachmentId).not.toBe(attachmentId)
+      const result = await readCanvasChatAttachment(scopedCanvasParams(scope, 'canvas.attachment', { attachmentId: doc.attachmentId, offset: nextOffset }))
+      expect(result.content[0].type === 'text' && JSON.parse(result.content[0].text)).toMatchObject({ text: story.slice(nextOffset), complete: true })
+      return { runId: 'run_abc', status: 'started' }
+    })
+    await start(ipcEvent, { ...chat, prompt: '继续', priorDocuments: priorCanvasDocuments([{ role: 'user', attachments }], [], 'p1', 'board-files') })
+    await vi.waitFor(() => expect(sent.some(item => item.payload.event.type === 'done')).toBe(true))
+    expect(client.startRun).toHaveBeenCalledTimes(2)
+    expect(sent.filter(item => item.payload.event.type === 'error')).toEqual([])
   })
 
   it.each(['finish', 'project change', 'reload'] as const)('keeps the original Hermes canvas lease until %s', async end => {
     const client = fakeClient()
-    const scope = { projectId: 'p1', canvasId: 'board-one' }
+    const scope = { projectId: 'p1', canvasId: 'board-one', threadId: 'original-thread' }
     let finish!: () => void
     client.streamRun.mockImplementation(async (_runId, emit) => {
       await new Promise<void>(resolve => { finish = resolve })
@@ -689,20 +774,95 @@ describe("registerHermesAgentChatIpc", () => {
     if (end !== 'finish') {
       ipcEvent.sender.emit('did-start-navigation', { isMainFrame: true, isSameDocument: end === 'project change',
         url: end === 'project change' ? 'file:///app/index.html#/studio?projectId=other' : url })
-      expect(() => scopedCanvasParams(scope, 'canvas.read', {})).toThrow('没有执行')
+      if (end === 'reload') expect(() => scopedCanvasParams(scope, 'canvas.read', {})).toThrow('没有执行')
+      else expect(scopedCanvasParams(scope, 'canvas.read', {})).toMatchObject({ expectedCanvasId: 'board-one' })
     }
     finish()
     await vi.waitFor(() => expect(ipcEvent.sender.listenerCount('did-start-navigation')).toBe(0))
-    expect(sent.some(item => item.payload.event.type === 'result')).toBe(end === 'finish')
-    expect(sent.some(item => item.payload.event.type === 'content-delta')).toBe(end === 'finish')
+    expect(sent.some(item => item.payload.event.type === 'result')).toBe(end !== 'reload')
+    expect(sent.some(item => item.payload.event.type === 'content-delta')).toBe(end !== 'reload')
     expect(ipcEvent.sender.listenerCount('destroyed')).toBe(0)
+  })
+
+  it('cancels one overlapping canvas chat while the other continues to receive its own tool results', async () => {
+    const scope = { projectId: 'p1', canvasId: 'board-overlap' }
+    const clients = new Map<string, ReturnType<typeof fakeClient>>()
+    const finish = new Map<string, () => void>()
+    registerHermesAgentChatIpc({
+      ensureCanvasProfile: owner => owner.threadId!,
+      createBotClient: profile => {
+        const client = fakeClient()
+        client.streamRun.mockImplementation(async () => {
+          await new Promise<void>(resolve => finish.set(profile, resolve))
+          return { object: 'hermes.run', runId: 'run_abc', status: 'completed', output: profile,
+            usage: { input_tokens: 0, output_tokens: 0, total_tokens: 0 } }
+        })
+        clients.set(profile, client)
+        return client as never
+      },
+    })
+    const start = handlers.get('oxlyc:agents:chatV2:start')!
+    const [a, b] = await Promise.all(['alpha', 'beta'].map(threadId => start(ipcEvent, {
+      ...scope, prompt: '检查画布', roleId: 'canvas-assistant',
+      sessionKey: `oxlyc:workbench:p1:generation:canvas-assistant:${threadId}`,
+    }))) as { sessionId: string }[]
+    try {
+      await vi.waitFor(() => expect(finish.size).toBe(2))
+      expect(await handlers.get('oxlyc:agents:chatV2:cancel')!({ sender: { id: -1 } }, { sessionId: a.sessionId })).toMatchObject({ ok: false })
+      await handlers.get('oxlyc:agents:chatV2:cancel')!(ipcEvent, { sessionId: a.sessionId })
+      expect(clients.get('alpha')!.stopRun).toHaveBeenCalledOnce()
+      expect(clients.get('beta')!.stopRun).not.toHaveBeenCalled()
+      expect(() => scopedCanvasParams({ ...scope, threadId: 'alpha' }, 'canvas.read', {})).toThrow()
+      const owner = { ...scope, threadId: 'beta' }
+      await observeCanvasAssistantCall(owner, 'canvas.read', scopedCanvasParams(owner, 'canvas.read', {}), async () => ({}))
+      const receipts = sent.filter(row => row.payload.event.type === 'canvas-activity')
+      expect(receipts.length).toBeGreaterThan(0)
+      expect(receipts.every(row => row.payload.sessionId === b.sessionId)).toBe(true)
+    } finally { for (const resolve of finish.values()) resolve() }
+    await vi.waitFor(() => expect(sent.filter(row => row.payload.event.type === 'done')).toHaveLength(2))
+    expect(sent.find(row => row.payload.sessionId === b.sessionId && row.payload.event.type === 'result')?.payload.event.result).toMatchObject({ text: 'beta' })
+  })
+
+  it('starts a reserved Hermes turn after a project switch and routes two identical thread names independently', async () => {
+    let projectId = 'p1'
+    const owner = { sender: Object.assign(new EventEmitter(), { id: 7, getURL: () => 'file:///app/#/studio?projectId=' + projectId }) }
+    const shared = { canvasId: 'board', roleId: 'canvas-assistant', threadId: '镜头:01' }
+    const canvasTurnToken = reserveCanvasTurn(owner as never, { ...shared, projectId })
+    const clients = new Map<string, ReturnType<typeof fakeClient>>()
+    const finish = new Map<string, () => void>()
+    registerHermesAgentChatIpc({ ensureCanvasProfile: scope => scope.projectId, createBotClient: id => {
+      const client = fakeClient()
+      client.streamRun.mockImplementation(async () => {
+        await new Promise<void>(resolve => finish.set(id, resolve))
+        return { object: 'hermes.run', runId: 'run_abc', status: 'completed', output: id,
+          usage: { input_tokens: 0, output_tokens: 0, total_tokens: 0 } }
+      })
+      clients.set(id, client)
+      return client as never
+    } })
+    const start = handlers.get('oxlyc:agents:chatV2:start')!
+    const request = (id: string) => ({ ...shared, projectId: id, prompt: '继续', sessionKey:
+      'oxlyc:workbench:' + id + ':generation:canvas-assistant:' + encodeURIComponent(shared.threadId).replace(/%/g, '_') })
+    projectId = 'p2'
+    owner.sender.emit('did-start-navigation', { isMainFrame: true, isSameDocument: true, url: owner.sender.getURL() })
+    await expect(start(owner, request('p1'))).rejects.toThrow('当前窗口')
+    const a = await start(owner, { ...request('p1'), canvasTurnToken }) as { sessionId: string }
+    const b = await start(owner, request('p2')) as { sessionId: string }
+    try {
+      await vi.waitFor(() => expect(finish.size).toBe(2))
+      await handlers.get('oxlyc:agents:chatV2:cancel')!(owner, { sessionId: b.sessionId })
+      expect(clients.get('p2')!.stopRun).toHaveBeenCalledOnce()
+      expect(clients.get('p1')!.stopRun).not.toHaveBeenCalled()
+    } finally { for (const resolve of finish.values()) resolve() }
+    await vi.waitFor(() => expect(sent.find(item => item.payload.sessionId === a.sessionId && item.payload.event.type === 'result')?.payload.event.result).toMatchObject({ text: 'p1' }))
   })
 
   it('uses an independent native canvas profile and durable per-thread sessions without crew context', async () => {
     const client = fakeClient(), ensureRoleProfile = vi.fn(), ensureProjectAgents = vi.fn()
     const scope = { projectId: 'p1', canvasId: 'board-one' }
-    client.startRun.mockImplementation(async () => {
-      await observeCanvasAssistantCall(scope, 'canvas.setPrompt', scopedCanvasParams(scope, 'canvas.setPrompt', { nodeId: 'actual-node', title: '新名称' }),
+    client.startRun.mockImplementation(async request => {
+      const chat = { ...scope, threadId: (request as { sessionKey: string }).sessionKey.split(':')[5] }
+      await observeCanvasAssistantCall(chat, 'canvas.setPrompt', scopedCanvasParams(chat, 'canvas.setPrompt', { nodeId: 'actual-node', title: '新名称' }),
         async () => ({ changed: true }))
       return { runId: 'run_abc', status: 'started' }
     })
@@ -721,7 +881,7 @@ describe("registerHermesAgentChatIpc", () => {
       expect(activities).toEqual([expect.objectContaining({ status: 'running' }), expect.objectContaining({ status: 'done',
         references: [{ ...scope, kind: 'node', id: 'actual-node', label: '新名称' }] })])
     }
-    expect(ensureCanvasProfile).toHaveBeenCalledWith({ projectId: 'p1', canvasId: 'board-one' }, expect.any(Object))
+    for (const threadId of ['first', 'second']) expect(ensureCanvasProfile).toHaveBeenCalledWith({ ...scope, threadId }, expect.any(Object), 'directory')
     expect(createBotClient).toHaveBeenCalledWith('canvas-test')
     expect(ensureRoleProfile).not.toHaveBeenCalled(); expect(ensureProjectAgents).not.toHaveBeenCalled()
     const runs = client.startRun.mock.calls.map(call => call[0] as Record<string, unknown>)
@@ -731,15 +891,68 @@ describe("registerHermesAgentChatIpc", () => {
     expect(String(runs[0].instructions)).not.toContain('角色专属规则')
     expect(String(runs[0].instructions)).not.toContain('共享项目事实')
     for (const run of runs) {
-      expect(String(run.instructions)).toContain('oxlyc_load_canvas_skill')
-      expect(String(run.instructions)).toContain('character-reference')
-      expect(String(run.instructions)).toContain('帮我拆资产')
-      expect(String(run.instructions)).toContain('oxlyc_drama_analysis')
-      expect(String(run.instructions)).toContain('storyboard-keyframes')
+      expect(String(run.instructions)).not.toContain('独占一个闭合的')
+      expect(String(run.instructions)).toContain('oxlyc_canvas_directory')
+      expect(String(run.instructions)).toContain('oxlyc_canvas_run')
+      expect(String(run.instructions)).toContain('不输出 XML、DSML')
       expect(String(run.instructions)).toContain('问答模式禁止工具时不加载')
+      expect(String(run.instructions)).not.toContain('一组一条 kind=video 草稿')
       expect(String(run.instructions)).not.toContain('## 确定参考依据')
     }
     expect(runs[0].workingDirectory).not.toBe('C:\\Films\\Project A')
+  })
+
+  it('sends a single asset preview with inline writing rules and no canvas tools or manuals', async () => {
+    const client = fakeClient(), ensureCanvasProfile = vi.fn(() => 'canvas-test')
+    registerHermesAgentChatIpc({ createClient: () => client as never, createBotClient: () => client as never, ensureCanvasProfile })
+    const threadId = 'drama-draft-11111111-1111-4111-8111-111111111111'
+    const prompt = '本次写词规则：参考已经选定的夜景，交付一项提示词。'
+    await handlers.get('oxlyc:agents:chatV2:start')?.(ipcEvent, { projectId: 'p1', canvasId: 'assets', prompt,
+      roleId: 'canvas-assistant', sessionKey: 'oxlyc:workbench:p1:generation:canvas-assistant:' + threadId })
+    await vi.waitFor(() => expect(client.startRun).toHaveBeenCalled())
+    expect(ensureCanvasProfile).toHaveBeenCalledWith({ projectId: 'p1', canvasId: 'assets', threadId }, expect.any(Object), 'preview')
+    const [run] = client.startRun.mock.calls[0] as unknown as [{ input: string; instructions: string; toolMode: string }]
+    expect(run).toMatchObject({ input: prompt, toolMode: 'disabled' })
+    for (const name of ['oxlyc_scene_canvas', 'oxlyc_generate', 'oxlyc_canvas_directory', 'oxlyc_load_canvas_skill']) {
+      expect(run.instructions).not.toContain(name)
+    }
+  })
+
+  it('delivers only the current installed Skill entry and scoped index on the user side of the canvas run', async () => {
+    vi.stubEnv('OXLYC_SETTINGS_DIR', settingsRoot)
+    const make = (name: string) => installNativeCanvasSkillPackage(describeNativeSkill([
+      { relativePath: 'SKILL.md', bytes: Buffer.from('# ' + name + '\nRead references/colors.md') },
+      { relativePath: 'references/colors.md', bytes: Buffer.from('Private palette ' + name) },
+    ], name)).skill
+    const first = make('old-package'), current = make('chosen-package')
+    const client = fakeClient()
+    registerHermesAgentChatIpc({ createClient: () => client as never, createBotClient: () => client as never, ensureCanvasProfile: () => 'canvas-test' })
+    const start = handlers.get('oxlyc:agents:chatV2:start')!
+    const chat = { projectId: 'p1', roleId: 'canvas-assistant', canvasId: 'skills', prompt: '使用这个 Skill',
+      sessionKey: 'oxlyc:workbench:p1:generation:canvas-assistant:skills' }
+    const send = async (choice: Record<string, unknown>) => {
+      sent.length = 0
+      await start(ipcEvent, { ...chat, canvasToolMode: 'agent', ...choice })
+      await vi.waitFor(() => expect(sent.some(item => item.payload.event.type === 'done')).toBe(true))
+      expect(sent.filter(item => item.payload.event.type === 'error')).toEqual([])
+      return client.startRun.mock.calls.at(-1)![0] as { instructions: string; input: { content: { text: string }[] }[] }
+    }
+    await send({ canvasSkillId: first.id })
+    const request = await send({ canvasSkillId: current.id })
+    expect(request.instructions).toContain(current.id)
+    expect(request.instructions).toContain('本轮没有可读取的聊天附件')
+    expect(request.instructions).not.toContain('Read references/colors.md')
+    expect(request.input[0].content[0].text).toBe(chat.prompt)
+    const page = JSON.parse(request.input[0].content[1].text.split('\n').at(-1)!)
+    expect(page).toMatchObject({ name: current.id, resource: 'SKILL.md', complete: true, content: expect.stringContaining('chosen-package'),
+      files: expect.arrayContaining(['SKILL.md', 'references/colors.md']) })
+    expect(JSON.stringify(request)).not.toContain(first.id)
+    expect(JSON.stringify(request)).not.toContain('Private palette')
+    expect(JSON.stringify(request.input)).not.toContain('attachmentId')
+    expect(sent.some(item => item.payload.event.type === 'canvas-activity' &&
+      (item.payload.event.activity as {status: string}).status === 'done')).toBe(true)
+    expect((await send({})).input).toBe(chat.prompt)
+    expect((await send({ mode: 'chat', canvasSkillId: current.id })).input).toBe(chat.prompt)
   })
 
   it.each(['complete', 'partial', 'skipped'])('writing Skill loads its own entry and referenced file on demand (activation=%s)', async activation => {
@@ -752,7 +965,7 @@ describe("registerHermesAgentChatIpc", () => {
       { relativePath: 'references/palette.md', bytes: Buffer.from(details) },
       { relativePath: 'references/unrelated.md', bytes: Buffer.from(other) },
     ], 'ink-print'))
-    const scope = { projectId: 'p1', canvasId: 'ink' }
+    const scope = { projectId: 'p1', canvasId: 'ink', threadId: 'ink' }
     const client = fakeClient()
     client.startRun.mockImplementation(async () => {
       if (activation !== 'skipped') {
@@ -774,9 +987,11 @@ describe("registerHermesAgentChatIpc", () => {
       sessionKey: 'oxlyc:workbench:p1:generation:canvas-assistant:ink',
     })
     await vi.waitFor(() => expect(sent.some(item => item.payload.event.type === 'done')).toBe(true))
-    const instructions = JSON.stringify(client.startRun.mock.calls[0])
-    expect(instructions).toContain(skill.id)
-    for (const body of [source, details, other]) expect(instructions).not.toContain(body)
+    const [request] = client.startRun.mock.calls[0] as unknown as [{ instructions: string }]
+    expect(request.instructions.split(canvasAssistantReplyGuidance)).toHaveLength(2)
+    expect(request.instructions).toContain(skill.id)
+    expect(request.instructions).not.toContain('oxlyc_scene_canvas')
+    for (const body of [source, details, other]) expect(JSON.stringify(request)).not.toContain(body)
     expect(sent.some(item => item.payload.event.type === 'result')).toBe(activation === 'complete')
     if (activation !== 'complete') expect(sent).toContainEqual(expect.objectContaining({ payload: expect.objectContaining({
       event: expect.objectContaining({ type: 'error', message: expect.stringContaining('SKILL.md') }),
@@ -810,12 +1025,12 @@ describe("registerHermesAgentChatIpc", () => {
       })
       const createBotClient = vi.fn(() => client as never)
       registerHermesAgentChatIpc({ createClient: () => client as never, createBotClient, resolveProjectRoot: () => settingsRoot })
-      const result = await useWritingSkillFiles({ projectId, skill, task: 'Split the segment and write the scene.', signal: new AbortController().signal,
+      const result = await readWritingSkillFiles({ projectId, skill, task: 'Split the segment and write the scene.', signal: new AbortController().signal,
         send: async prompt => {
-          const { sessionId } = await handlers.get('oxlyc:agents:chatV2:start')?.({ sender }, {
+          const { sessionId } = await handlers.get('oxlyc:agents:chatV2:start')!({ sender }, {
             prompt, projectId, roleId: 'canvas-assistant', canvasSkillId: skill.id, canvasId: 'canvas',
             sessionKey: 'oxlyc:workbench:p1:generation:canvas-assistant:drama-draft-11111111-1111-4111-8111-111111111111', draftToken: token,
-          })
+          }) as { sessionId: string }
           const events = () => sent.filter(item => item.payload.sessionId === sessionId).map(item => item.payload.event)
           await vi.waitFor(() => expect(events().some(event => event.type === 'done')).toBe(true))
           const response = events().find(event => event.type === 'result')?.result as { text: string } | undefined
@@ -841,17 +1056,20 @@ describe("registerHermesAgentChatIpc", () => {
     }
   })
 
-  it('applies the exact canvas model and reasoning to the Hermes request and profile', async () => {
+  it.each(['agent', 'refine', 'chat'] as const)('sends the canvas reply guidance and selected model in %s mode', async mode => {
     const client = fakeClient(), ensureCanvasProfile = vi.fn(() => 'canvas-test')
     const runtime = { apiKey: 'test-only-key', baseUrl: 'https://selected.example/v1', model: 'selected-model', provider: 'custom', apiType: 'openai-responses' }
     canvasApi.resolve.mockResolvedValueOnce({ runtime, reasoningEffort: 'high' })
     registerHermesAgentChatIpc({ createClient: () => client as never, createBotClient: () => client as never, ensureCanvasProfile })
     const selection = { vendorKey: 'selected-api', modelKey: 'selected-model', reasoningEffort: 'high' }
     await handlers.get('oxlyc:agents:chatV2:start')?.(ipcEvent, { prompt: '写提示词', projectId: 'p1', roleId: 'canvas-assistant', canvasId: 'board-one',
+      ...(mode === 'chat' ? { mode: 'chat' } : { canvasToolMode: mode }),
       canvasTextApi: selection, sessionKey: 'oxlyc:workbench:p1:generation:canvas-assistant:first' })
     await vi.waitFor(() => expect(sent.some(item => item.payload.event.type === 'done')).toBe(true))
     expect(canvasApi.resolve).toHaveBeenCalledWith(selection)
-    expect(ensureCanvasProfile).toHaveBeenCalledWith({ projectId: 'p1', canvasId: 'board-one' }, runtime)
+    const [{ instructions }] = client.startRun.mock.calls[0] as unknown as [{ instructions: string }]
+    expect(instructions.split(canvasAssistantReplyGuidance)).toHaveLength(2)
+    expect(ensureCanvasProfile).toHaveBeenCalledWith({ projectId: 'p1', canvasId: 'board-one', threadId: 'first' }, runtime, 'directory')
     expect(client.startRun).toHaveBeenCalledWith(expect.objectContaining({ model: 'selected-model', reasoningEffort: 'high', provider: 'custom', apiType: 'openai-responses' }), expect.any(AbortSignal))
   })
 });

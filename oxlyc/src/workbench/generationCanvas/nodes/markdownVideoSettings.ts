@@ -45,13 +45,17 @@ export function titleDurationSeconds(title = '') {
   return Number.isFinite(seconds) && seconds > 0 ? seconds : null
 }
 
-function secondsValue(value: unknown) {
+export function videoSecondsValue(value: unknown) {
   const match = String(value).trim().match(/^(\d+(?:\.\d+)?)\s*(?:s|secs?|seconds?|秒钟?)?$/i)
   return match && Number(match[1]) > 0 ? Number(match[1]) : null
 }
 
-export function markdownDurationSetting(controls: DynamicModelControl[], seconds: number) {
-  const raw = controls.find((item) => matchesGroup(item, 'duration'))
+export function videoDurationControl(controls: readonly DynamicModelControl[]) {
+  return controls.find((item) => matchesGroup(item, 'duration'))
+}
+
+export function markdownDurationSetting(controls: readonly DynamicModelControl[], seconds: number) {
+  const raw = videoDurationControl(controls)
   if (!raw) return null
   const control = isParameterControl(raw) ? enforceVideoDurationControl(raw) : raw
   if (isParameterControl(control) && control.type === 'number') {
@@ -66,7 +70,7 @@ export function markdownDurationSetting(controls: DynamicModelControl[], seconds
   for (const option of control.options) {
     const value = typeof option === 'string' ? option : option.value
     const label = typeof option === 'string' ? option : option.label
-    const candidate = secondsValue(value) ?? secondsValue(label)
+    const candidate = videoSecondsValue(value) ?? videoSecondsValue(label)
     if (candidate === null) continue
     if (!closest || Math.abs(candidate - seconds) < Math.abs(closest.seconds - seconds)) {
       closest = { seconds: candidate, patch: choicePatch(control, value) }

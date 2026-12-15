@@ -18,7 +18,9 @@ const delay = Number(params.get('delay') || 80)
 const fixture = { syncCalls: [] as string[], asyncCalls: [] as string[], writes: [] as string[], runtimeProbes: 0, maxFrameGap: 0, frameTimes: [] as number[], failCatalog: params.has('error'), blocked: params.has('pending'), release: null as null | (() => void) }
 const canvasFixture = { calls: [] as Array<{ action: string; agent?: string; verify?: boolean }>, signedIn: new Set<NativeCanvasAgent>(['workbuddy', 'traedesktop']),
   installed: new Set<NativeCanvasAgent>(['workbuddy', 'qoder', 'gemini', 'doubao', 'trae', 'traedesktop']),
-  advanceInstall: null as null | (() => void), loginRegion: '',
+  advanceInstall: null as null | (() => void), failNextInstall: false, loginRegion: '',
+  holdVersion: false, failNextVersion: false, releaseVersion: null as null | (() => void),
+  updated: new Set<NativeCanvasAgent>(),
   reportLoginFailure: (client: CanvasSetupClient) => publishSetup(client, { loginError: '网页登录未完成' }),
   holdAgent: null as NativeCanvasAgent | null, release: null as null | (() => void), legacyProbes: 0,
   holdCompatibility: false, releaseCompatibility: null as null | (() => void), refreshCompatibility: () => refreshNativeTextCompatibility(true),
@@ -58,10 +60,17 @@ const choices = [{ vendorKey: 'studio', modelKey: 'model-100', label: '我的平
 let selected = choices[0]
 if (params.has('retired')) { selected = { vendorKey: 'qoder-agent', modelKey: 'qoder-agent', label: 'Qoder 旧文本转接', available: true }; choices.push(selected) }
 let notificationSettings = { ...DEFAULT_NOTIFICATION_SETTINGS }
+const collaborationSettings = { a2aEnabled: false, sessionSearchEnabled: params.has('legacySearch') }
+const screenshot = { enabled: false, registered: false, accelerator: 'Alt+Shift+Q', screenAccess: 'granted' }
 const selection = () => ({ choices, selected: { vendorKey: selected.vendorKey, modelKey: selected.modelKey }, effective: { vendorKey: selected.vendorKey, modelKey: selected.modelKey } })
 const syncWrite = (key: string) => { fixture.writes.push(key); blocking('credential-write'); return {} }
 window.oxlycDesktop = {
   platform: 'win32',
+  screenshot: {
+    get: async () => ({ ...screenshot }),
+    set: async (patch: { enabled: boolean; accelerator: string }) =>
+      ({ ...Object.assign(screenshot, patch, { registered: patch.enabled }) }),
+  },
   assets: { getAutoSavePrefs: async () => ({ enabled: true, dir: 'D:/创作素材' }), setAutoSavePrefs: async (value: unknown) => value, pickSaveDir: async () => ({ dir: 'D:/新目录' }) },
   modelCatalog: {
     listModels: () => { blocking('models'); return models }, listVendors: () => { blocking('vendors'); return vendors },
@@ -92,18 +101,38 @@ window.oxlycDesktop = {
     onTextCompatibilityChanged: (callback: (state: NativeCanvasTextCompatibility) => void) => { compatibilityListeners.add(callback); return () => compatibilityListeners.delete(callback) },
     clientSetup: async () => setupSnapshot,
     onClientSetupChanged: (callback: (value: CanvasSetupSnapshot) => void) => { setupListeners.add(callback); return () => setupListeners.delete(callback) },
-    refreshClients: async () => {
-      publishSetup('workbuddy', { installed: true, version: '1.0.0', latestVersion: '1.1.0', updateAvailable: true })
+    refreshClients: async (client?: CanvasSetupClient) => {
+      if (!client) return publishSetup('workbuddy', { installed: true, version: '1.0.0', latestVersion: '1.1.0', updateAvailable: true })
+      canvasFixture.calls.push({ action: 'version', agent: client })
+      publishSetup(client, { checking: true, error: undefined, latestVersion: undefined, updateAvailable: false })
+      if (canvasFixture.holdVersion) await new Promise<void>(resolve => { canvasFixture.releaseVersion = () => { canvasFixture.holdVersion = false; resolve() } })
+      const updateAvailable = ['codex', 'gemini', 'zcode'].includes(client) && !canvasFixture.updated.has(client)
+      const version = updateAvailable ? '1.0.0' : '1.1.0'
+      if (canvasFixture.failNextVersion) {
+        canvasFixture.failNextVersion = false
+        return publishSetup(client, { checking: false, version, error: '版本查询超时' })
+      }
+      publishSetup(client, { installed: true, checking: false, version, latestVersion: '1.1.0', updateAvailable })
     },
     installClient: async (client: CanvasSetupClient, action: 'install' | 'update') => {
       canvasFixture.calls.push({ action, agent: client })
-      publishSetup(client, { progress: { phase: 'waiting' } })
+      publishSetup(client, { progress: { phase: 'waiting' }, error: undefined })
       await waitForInstallStep()
       publishSetup(client, { progress: { phase: 'downloading', bytes: 50, total: 100 } })
       await waitForInstallStep()
+      if (canvasFixture.failNextInstall) {
+        canvasFixture.failNextInstall = false
+        publishSetup(client, { progress: undefined, error: '下载超时，请检查网络。' })
+        return
+      }
+      if (client === 'zcode') {
+        publishSetup(client, { progress: { phase: 'verifying' } })
+        await waitForInstallStep()
+      }
       publishSetup(client, { progress: { phase: 'installing' } })
       await waitForInstallStep()
       canvasFixture.installed.add(client)
+      if (action === 'update') canvasFixture.updated.add(client)
       publishSetup(client, { installed: true, version: '1.1.0', updateAvailable: false, progress: undefined,
         changed: { revision: setupSnapshot.revision + 1, action } })
     },
@@ -111,16 +140,17 @@ window.oxlycDesktop = {
       canvasFixture.calls.push({ action: 'status', agent, verify })
       if (verify && canvasFixture.holdAgent === agent) await new Promise<void>(resolve => { canvasFixture.release = resolve })
       const installed = canvasFixture.installed.has(agent)
-      if (!installed || !verify) return { installed, authState: 'unknown', message: '', ...(installed ? { resolvedPath: `C:/Fixtures/${agent}/client.exe` } : {}) }
+      const resolvedPath = `C:/Fixtures/${agent}/${canvasFixture.updated.has(agent) ? 'updated/' : ''}client.exe`
+      if (!installed || !verify) return { installed, authState: 'unknown', message: '', ...(installed ? { resolvedPath } : {}) }
       if (agent === 'gemini') return { installed, authState: 'error', message: '连接验证失败（隔离测试）' }
       if (agent === 'trae') return { installed, authState: 'verified', modelCount: 0, message: '已登录，但模型列表暂不可用（隔离测试）' }
-      return { installed, resolvedPath: `C:/Fixtures/${agent}/client.exe`, authState: canvasFixture.signedIn.has(agent) ? 'verified' : 'required', modelCount: canvasFixture.signedIn.has(agent) ? 3 : 0, message: '' }
+      return { installed, resolvedPath, authState: canvasFixture.signedIn.has(agent) ? 'verified' : 'required', modelCount: canvasFixture.signedIn.has(agent) ? 3 : 0, message: '' }
     },
     login: async (agent: NativeCanvasAgent, region?: string) => {
       canvasFixture.calls.push({ action: 'login', agent })
       canvasFixture.signedIn.add(agent)
       canvasFixture.loginRegion = region || ''
-      if (isCanvasSetupClient(agent)) publishSetup(agent, { loginError: undefined, changed: { revision: setupSnapshot.revision + 1, action: 'login' } })
+      if (isCanvasSetupClient(agent) && agent !== 'zcode') publishSetup(agent, { loginError: undefined, changed: { revision: setupSnapshot.revision + 1, action: 'login' } })
       return { ok: true }
     },
     models: async () => { throw new Error('Settings must not discover canvas models automatically') },
@@ -131,7 +161,11 @@ window.oxlycDesktop = {
   libtv: { status: async () => ({ installed: true, loggedIn: true }) },
   agentRuntime: { probe: async () => { fixture.runtimeProbes++; await new Promise(resolve => setTimeout(resolve, delay * 10)); return { status: 'ready', version: '1.0', issues: [], features: { sessionContinuity: true, runSteer: true, toolProgressEvents: true, browserControl: true } } }, onUpdateEvent: () => () => {}, checkUpdate: async () => ({ available: false, currentVersion: '1.0', latestVersion: '1.0', currentSha: '', latestSha: '', source: 'git' }) },
   qoderAgent: { status: async () => { canvasFixture.legacyProbes++; return { installed: true, loggedIn: false, enabled: false, running: false, models: ['Auto'], model: 'Auto' } }, setEnabled: async () => ({ ok: true }), configure: async () => ({ ok: true }), login: async () => ({ ok: true }) },
-  settings: { collaboration: { get: async () => ({ a2aEnabled: false, sessionSearchEnabled: false }), set: async (value: unknown) => value }, notifications: { get: async () => notificationSettings, set: async (value: typeof notificationSettings) => (notificationSettings = value) }, projectLocation: { get: async () => ({ ok: true, location: { path: 'D:/我的项目', source: 'default' } }) } },
+  settings: { collaboration: {
+    get: async () => ({ ...collaborationSettings }),
+    set: async (patch: import('../../electron/settings/collaborationSettings').CollaborationSettingsPatch) =>
+      ({ ...Object.assign(collaborationSettings, patch) }),
+  }, notifications: { get: async () => notificationSettings, set: async (value: typeof notificationSettings) => (notificationSettings = value) }, projectLocation: { get: async () => ({ ok: true, location: { path: 'D:/我的项目', source: 'default' } }) } },
 } as unknown as DesktopBridge
 if (params.has('libtv')) installLibtvSettingsStub(window.oxlycDesktop!, params.has('disconnected'))
 if (params.has('showcase')) {

@@ -1,13 +1,13 @@
 import { getDesktopBridge } from '../../desktop/bridge'
 import type { LibraryDocument } from './librarySession'
 import { importDramaMasterTable } from './model'
-import { catalogPrompt, createBreakdownDraft, runOriginalBreakdown, type BreakdownDraft } from './originalBreakdown'
+import { breakdownNeedsModel, catalogPrompt, createBreakdownDraft, runOriginalBreakdown, type BreakdownDraft } from './originalBreakdown'
 import type { BreakdownPhase, SavedRun, SkillBreakdownInput, SkillPreview } from './skillBreakdownTask'
 import { savePromptFile } from './promptFile'
 import { requestSkillWorkDraft } from './skillAssistant'
 import { listNativeCanvasModels } from '../generationCanvas/agent/nativeCanvasClient'
 import { resolveDramaPromptSelection } from './promptSkillSelection'
-import { useWritingSkillFiles } from './writingSkillReader'
+import { readWritingSkillFiles } from './writingSkillReader'
 import type { CanvasAssistantAttachment } from '../../../electron/shared/canvasAttachments'
 import { isDramaDraftThread } from '../../../electron/shared/dramaSkill'
 import { canvasExecutionChoice } from './dramaExecutionSelection'
@@ -48,8 +48,68 @@ export async function runSkillBreakdown(
   const canvasId = saved?.canvasId ?? input.canvasId
   const projectId = input.session.projectId
   let revision = input.revision
-  const needsModel = !saved || saved.draft.completed < saved.draft.units.length
+  const needsModel = !saved || breakdownNeedsModel(saved.draft)
   let directApiId: string | undefined
+  const base = await baseDigest(document)
+  if (saved && saved.base !== base) throw new Error('暂存期间项目已导入另一份总表。请另起拆解，以当前工作稿为准。')
+  const promptSkillId = input.promptSkillId || ''
+  const snapshot = saved?.writingSnapshot
+  const restored = snapshot?.bound ?? (needsModel && snapshot && !snapshot.fromPackage && promptSkillId && !rules.trim()
+    ? await bridge.bindWritingSkill(projectId, promptSkillId, snapshot.fingerprint, token) : undefined)
+  const info = await bridge.skillInfo(projectId, skillId, !snapshot && !rules.trim() && !promptSkillId)
+  const selection = snapshot && saved ? {
+    bound: restored,
+    materials: { ...info, promptAttachments: restored ? undefined : snapshot.attachments,
+      ...(snapshot.fromPackage ? { packagePrompt: saved.draft.promptRules, packageFingerprint: snapshot.fingerprint } :
+        { selectedPromptSkill: { name: snapshot.source, fingerprint: restored?.fingerprint ?? snapshot.fingerprint, promptSkillId: saved.promptSkillId || undefined } }) },
+    promptRules: restored ? '' : saved.draft.promptRules, promptSource: snapshot.source, promptSkillId: promptSkillId || undefined,
+  } : await resolveDramaPromptSelection(info, rules, promptSkillId, projectId, token)
+  const previous = supplement ? document?.skillSource : undefined
+  const { promptRules } = selection
+  const continuity = saved?.continuity ?? (previous ? continuityNotes(document) : '')
+  const materials = { ...selection.materials, continuity }
+  if (needsModel && execution?.kind === 'native' && (execution.agent === 'doubao' || execution.agent === 'doubaocli') && materials.promptAttachments?.length) {
+    const name = execution.agent === 'doubao' ? '豆包桌面' : '豆包官方 CLI'
+    throw new Error(name + '支持文字拆解。本次写词规则含参考图，请选择支持读图的智能体或 API。')
+  }
+  const restoredDraft =
+    (saved && restored && !snapshot?.bound ? { ...saved.draft, promptRules: '', promptSkillFingerprint: restored.fingerprint } : saved?.draft) ??
+    createBreakdownDraft({
+      workflow: 'per-asset', script,
+      materials,
+      promptRules,
+      previousRaw: previous?.raw,
+      previousScript: previous?.script,
+    })
+  const draft = !restoredDraft.workflow && restoredDraft.completed < restoredDraft.units.length && !restoredDraft.rejectedReply
+    ? { ...restoredDraft, workflow: 'per-asset' as const } : restoredDraft
+  const fingerprint = materials.selectedPromptSkill?.fingerprint ||
+    (!rules.trim() && materials.packagePrompt ? materials.packageFingerprint : undefined)
+  const writingSnapshot = fingerprint ? { source: selection.promptSource, fingerprint,
+    fromPackage: !materials.selectedPromptSkill, bound: selection.bound, attachments: materials.promptAttachments } : undefined
+  let assistant = execution?.kind === 'api' ? undefined : execution
+  const sameSettings = saved?.engine === engine && saved.canvasId === canvasId && JSON.stringify(saved.execution) === JSON.stringify(execution)
+  const prior = saved?.execution
+  const sameAssistant = assistant?.kind === 'native' && prior?.kind === 'native'
+    ? assistant.agent === prior.agent && assistant.model === prior.model
+    : assistant?.kind === 'hermes' && prior?.kind === 'hermes' &&
+      assistant.model?.vendorKey === prior.model?.vendorKey && assistant.model?.modelKey === prior.model?.modelKey
+  function chatForUnit(checkpoint: BreakdownDraft, previous?: SavedRun['segmentChat']): SavedRun['segmentChat'] {
+    if (!assistant || !breakdownNeedsModel(checkpoint)) return undefined
+    const step = checkpoint.completed + (checkpoint.assetWriting?.completed ?? 0)
+    if (previous?.unit === step && isDramaDraftThread(previous.threadId)) return previous
+    return { unit: step, threadId: 'drama-draft-' + crypto.randomUUID() }
+  }
+  let segmentChat = chatForUnit(draft, sameAssistant ? saved?.segmentChat : undefined)
+  const persist = async (checkpoint: BreakdownDraft) => {
+    segmentChat = chatForUnit(checkpoint, segmentChat)
+    const next: SavedRun = { draft: checkpoint, base, rules, skillId, promptSkillId, writingSnapshot, supplement, continuity, engine, canvasId, execution, segmentChat }
+    revision = await bridge.saveDraft(projectId, revision, next)
+    events.onCheckpoint(next, revision)
+  }
+  if (!sameSettings || draft !== saved?.draft || segmentChat !== saved?.segmentChat) await persist(draft)
+  signal.throwIfAborted()
+  const unresolved = execution
   if (needsModel && execution?.kind === 'api') {
     const id = execution.id
     const choice = (await bridge.listExecutionApis(projectId, token)).find(item => item.id === id)
@@ -68,71 +128,24 @@ export async function runSkillBreakdown(
     if (!status?.effective) throw new Error('请在模型设置中选择可供 Hermes 使用的文本模型。')
     execution = { ...execution, model: status.effective }
   }
-  const base = await baseDigest(document)
-  if (saved && saved.base !== base) throw new Error('暂存期间项目已导入另一份总表。请另起拆解，以当前工作稿为准。')
-  const promptSkillId = input.promptSkillId || ''
-  const snapshot = saved?.writingSnapshot
-  const restored = snapshot?.bound ?? (needsModel && snapshot && !snapshot.fromPackage && promptSkillId && !rules.trim()
-    ? await bridge.bindWritingSkill(projectId, promptSkillId, snapshot.fingerprint, token) : undefined)
-  const info = await bridge.skillInfo(projectId, skillId, !snapshot && !rules.trim() && !promptSkillId)
-  const selection = snapshot && saved ? {
-    bound: restored,
-    materials: { ...info, promptAttachments: restored ? undefined : snapshot.attachments,
-      ...(snapshot.fromPackage ? { packagePrompt: saved.draft.promptRules, packageFingerprint: snapshot.fingerprint } :
-        { selectedPromptSkill: { name: snapshot.source, fingerprint: restored?.fingerprint ?? snapshot.fingerprint } }) },
-    promptRules: restored ? '' : saved.draft.promptRules, promptSource: snapshot.source, promptSkillId: promptSkillId || undefined,
-  } : await resolveDramaPromptSelection(info, rules, promptSkillId, projectId, token)
-  const previous = supplement ? document?.skillSource : undefined
-  const { promptRules } = selection
-  const continuity = saved?.continuity ?? (previous ? continuityNotes(document) : '')
-  const materials = { ...selection.materials, continuity }
-  if (needsModel && execution?.kind === 'native' && (execution.agent === 'doubao' || execution.agent === 'doubaocli') && materials.promptAttachments?.length) {
-    const name = execution.agent === 'doubao' ? '豆包桌面' : '豆包官方 CLI'
-    throw new Error(name + '支持文字拆解。本次写词规则含参考图，请选择支持读图的智能体或 API。')
+  if (unresolved !== execution) {
+    assistant = execution?.kind === 'api' ? undefined : execution
+    await persist(draft)
   }
-  const draft =
-    (saved && restored && !snapshot?.bound ? { ...saved.draft, promptRules: '', promptSkillFingerprint: restored.fingerprint } : saved?.draft) ??
-    createBreakdownDraft({
-      script,
-      materials,
-      promptRules,
-      previousRaw: previous?.raw,
-      previousScript: previous?.script,
-    })
-  const fingerprint = materials.selectedPromptSkill?.fingerprint ||
-    (!rules.trim() && materials.packagePrompt ? materials.packageFingerprint : undefined)
-  const writingSnapshot = fingerprint ? { source: selection.promptSource, fingerprint,
-    fromPackage: !materials.selectedPromptSkill, bound: selection.bound, attachments: materials.promptAttachments } : undefined
-  const assistant = execution?.kind === 'api' ? undefined : execution
-  const sameSettings = saved?.engine === engine && saved.canvasId === canvasId && JSON.stringify(saved.execution) === JSON.stringify(execution)
-  const prior = saved?.execution
-  const sameAssistant = assistant?.kind === 'native' && prior?.kind === 'native'
-    ? assistant.agent === prior.agent && assistant.model === prior.model
-    : assistant?.kind === 'hermes' && prior?.kind === 'hermes' &&
-      assistant.model?.vendorKey === prior.model?.vendorKey && assistant.model?.modelKey === prior.model?.modelKey
-  function chatForUnit(checkpoint: BreakdownDraft, previous?: SavedRun['segmentChat']): SavedRun['segmentChat'] {
-    if (!assistant || checkpoint.completed >= checkpoint.units.length) return undefined
-    if (previous?.unit === checkpoint.completed && isDramaDraftThread(previous.threadId)) return previous
-    return { unit: checkpoint.completed, threadId: 'drama-draft-' + crypto.randomUUID() }
-  }
-  let segmentChat = chatForUnit(draft, sameAssistant ? saved?.segmentChat : undefined)
-  const persist = async (checkpoint: BreakdownDraft) => {
-    segmentChat = chatForUnit(checkpoint, segmentChat)
-    const next: SavedRun = { draft: checkpoint, base, rules, skillId, promptSkillId, writingSnapshot, supplement, continuity, engine, canvasId, execution, segmentChat }
-    revision = await bridge.saveDraft(projectId, revision, next)
-    events.onCheckpoint(next, revision)
-  }
-  if (!sameSettings || segmentChat !== saved?.segmentChat) await persist(draft)
   signal.throwIfAborted()
   let preview: SkillPreview | undefined
   const bound = selection.bound
-  const callModel = async (message: string, images?: CanvasAssistantAttachment[]) => {
+  const inventoryOnly = draft.workflow === 'per-asset'
+  const callModel = async (message: string, images?: CanvasAssistantAttachment[], writingAsset = false) => {
     signal.throwIfAborted()
     events.onProgress('等待本次请求返回正文', 'waiting')
     const onReplyProgress = (count: number) => events.onProgress('已收到模型返回的正文', 'receiving', count)
     const reply = directApiId ? await bridge.runExecutionApi(projectId, token, directApiId, message, images)
       : assistant ? await requestSkillWorkDraft({ projectId, canvasId, skillId, draftToken: token, threadId: segmentChat!.threadId, execution: assistant, prompt: message,
-        boundSkill: bound, attachments: images, preferences, signal, onStatus: text => events.onProgress(text, 'waiting'), onReplyProgress })
+        // Native draft tools register the package handle without injecting its body.
+        // Keep that schema stable for a cold resume of an existing native segment.
+        boundSkill: assistant.kind === 'native' || writingAsset || !inventoryOnly ? bound : undefined,
+        writingSkillName: writingAsset ? selection.promptSource || '资产提示词' : undefined, attachments: images, preferences, signal, onStatus: text => events.onProgress(text, 'waiting'), onReplyProgress })
       : await catalogPrompt(message, projectId, model, images, undefined, signal, !!bound, onReplyProgress)
     events.onProgress('正在读取模型回复', 'checking', reply.length)
     return reply
@@ -148,9 +161,13 @@ export async function runSkillBreakdown(
     nativeThreadId: assistant?.kind === 'native' ? () => segmentChat?.threadId : undefined,
     regenerateRejected: input.regenerateRejected,
     onReviewReply: (count, fromDraft) => events.onProgress(fromDraft ? '正在校核已保留的工作稿' : '正在核对本段资产与剧本引文', 'checking', count),
-    generatePrompt: prompt => bound && readViaHost
-      ? useWritingSkillFiles({ projectId, skill: bound, task: prompt, signal, send: callModel, draftToken: token })
-      : callModel(prompt, materials.promptAttachments),
+    generateAssetPrompt: prompt => bound && readViaHost
+      ? readWritingSkillFiles({ projectId, skill: bound, task: prompt, signal, draftToken: token,
+        send: (message, images) => callModel(message, images, true) })
+      : callModel(prompt, materials.promptAttachments, true),
+    generatePrompt: prompt => bound && readViaHost && !inventoryOnly
+      ? readWritingSkillFiles({ projectId, skill: bound, task: prompt, signal, send: callModel, draftToken: token })
+      : callModel(prompt, inventoryOnly && readViaHost ? undefined : materials.promptAttachments),
     onCheckpoint: async (next) => {
       events.onProgress(next.lastError ? '正在保存校核反馈' : '正在写入项目工作稿', 'saving')
       await persist(next)

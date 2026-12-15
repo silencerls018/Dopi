@@ -73,7 +73,7 @@ async function runDepthWorker(input: OnnxDepthInput, jobDir: string): Promise<vo
   const requestPath = path.join(jobDir, "depth-request.json");
   fs.writeFileSync(requestPath, JSON.stringify(input), "utf8");
   const workerPath = path.join(__dirname, "depthVideoWorker.js");
-  await runDepthWorkerProcess(workerPath, requestPath);
+  await runDepthWorkerProcess(workerPath, requestPath, input.settings.inputSize);
 }
 
 const enqueueDepthJob = createDepthJobQueue();

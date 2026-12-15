@@ -1,5 +1,6 @@
 import { HermesClientError, type HermesRunEvent, type HermesRunRequest, type HermesRunStart, type HermesRunStatus, type HermesRunToolMode, type HermesUserContent } from "./types";
 import { desktopT } from "../../i18n";
+import { canvasCatalogGuard } from './canvasCatalogGuard';
 
 export type HermesRuntimeClient = {
   startRun: (request: HermesRunRequest, signal?: AbortSignal) => Promise<HermesRunStart>;
@@ -17,6 +18,7 @@ export type HermesAgentTurnInput = {
   prompt: string;
   attachmentContent?: HermesUserContent[];
   instructions?: string;
+  canvasCatalogCheck?: { profileHome: string; server: string; tool: string };
   sessionId: string;
   sessionKey: string;
   model?: string;
@@ -83,6 +85,10 @@ export async function runHermesAgentTurn(
   let runId = "";
   let approvalBlocked = false;
   let stopRequested = false;
+  let toolStarted = false;
+  let contentForwarded = false;
+  const check = input.canvasCatalogCheck;
+  const guard = check && canvasCatalogGuard(check.profileHome, check.server, check.tool);
 
   const stop = (): void => {
     if (!runId || stopRequested) return;
@@ -97,7 +103,7 @@ export async function runHermesAgentTurn(
       input: input.attachmentContent?.length
         ? [{ role: 'user', content: [{ type: 'text', text: input.prompt }, ...input.attachmentContent] }]
         : input.prompt,
-      instructions: input.instructions,
+      instructions: guard ? [input.instructions, guard.instruction].filter(Boolean).join('\n\n') : input.instructions,
       sessionId: input.sessionId,
       sessionKey: input.sessionKey,
       model: input.model,
@@ -121,18 +127,25 @@ export async function runHermesAgentTurn(
     const status = await client.streamRun(runId, async (event) => {
       switch (event.type) {
         case "content":
+          // A local preflight response may arrive as several SSE chunks. It is
+          // diagnostic only, and should not become part of a recovered answer.
+          if (!contentForwarded && guard?.hasLocalFailure()) return;
+          contentForwarded = true;
           hooks.emit({ type: "content-delta", delta: event.delta });
           return;
         case "reasoning":
           hooks.emit({ type: "runtime-status", status: "reasoning", label: desktopT("agent.hermesReasoning") });
           return;
         case "tool-started":
+          toolStarted = true;
           hooks.emit({ type: "runtime-status", status: "tool-running", label: event.tool || desktopT("agent.hermesTool") });
           return;
         case "tool-completed":
+          toolStarted = true;
           hooks.emit({ type: "runtime-status", status: event.error ? "tool-error" : "tool-completed", label: event.tool || desktopT("agent.hermesTool") });
           return;
         case "approval-request":
+          toolStarted = true;
           if (hooks.onApproval && client.respondRunApproval && typeof event.request.request_id === 'string') {
             const approved = await hooks.onApproval(event.request);
             await client.respondRunApproval(runId, event.request.request_id, approved ? 'once' : 'deny', hooks.abortSignal);
@@ -165,6 +178,7 @@ export async function runHermesAgentTurn(
       throw new HermesClientError("invalid-response", `Hermes run ended with unexpected status: ${status.status}`);
     }
 
+    guard?.verify(status.output || "", toolStarted || contentForwarded);
     return {
       id: runId,
       text: status.output || "",
@@ -175,6 +189,7 @@ export async function runHermesAgentTurn(
     if (hooks.abortSignal?.aborted && !isAbortError(error)) throw new DOMException("Aborted", "AbortError");
     throw error;
   } finally {
+    guard?.dispose();
     hooks.abortSignal?.removeEventListener("abort", onAbort);
   }
 }

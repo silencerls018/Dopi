@@ -2,6 +2,9 @@
 const ambientCanvas = document.getElementById('ambientMatrix')
 const ambientContext = ambientCanvas.getContext('2d')
 const motionPreference = window.matchMedia('(prefers-reduced-motion: reduce)')
+const ambientStyle = getComputedStyle(ambientCanvas)
+const ambientWave = ambientStyle.getPropertyValue('--label-wave')
+const ambientDot = ambientStyle.getPropertyValue('--label-dot')
 let ambientFrame = 0
 let ambientVisible = true
 let ambientLastPaint = -Infinity
@@ -14,7 +17,7 @@ function paintAmbient(time) {
     for (let y = 0; y < 25; y++) {
       if ((x - 12) ** 2 + (y - 12) ** 2 > 144) continue
       const lit = Math.abs(y - 12) < level
-      ambientContext.fillStyle = lit ? '#e5e7d5' : '#43473a'
+      ambientContext.fillStyle = lit ? ambientWave : ambientDot
       ambientContext.beginPath()
       ambientContext.arc(36 + x * 12, 36 + y * 12, lit ? 3.1 : 2, 0, Math.PI * 2)
       ambientContext.fill()

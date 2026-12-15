@@ -21,6 +21,16 @@ function desktopBridge(overrides: Partial<DesktopBridge['workspace']>): DesktopB
 }
 
 describe('openWorkspaceFromLibrary', () => {
+  it('shows the picker rejection without opening or initializing the protected folder', async () => {
+    const bridge = desktopBridge({
+      selectFolder: vi.fn(async () => ({ canceled: false as const, rootPath: '/home', rejected: true, reason: 'protected' })),
+    })
+    const showMessage = vi.fn()
+    await openWorkspaceFromLibrary({ bridge, hydrateProject: vi.fn(), confirmInitialize: vi.fn(), refreshProjects: vi.fn(), showMessage })
+    expect(showMessage).toHaveBeenCalledWith('protected', 'error')
+    expect(bridge.workspace.openFolder).not.toHaveBeenCalled()
+  })
+
   it('does nothing when folder selection is canceled', async () => {
     const bridge = desktopBridge({ selectFolder: vi.fn(async () => ({ canceled: true })) })
     const hydrateProject = vi.fn()
@@ -44,6 +54,18 @@ describe('openWorkspaceFromLibrary', () => {
     expect(bridge.workspace.openFolder).toHaveBeenCalledWith({ rootPath: '/tmp/existing', initialize: false })
     expect(refreshProjects).toHaveBeenCalled()
     expect(hydrateProject).toHaveBeenCalledWith('existing-id')
+  })
+
+  it('keeps the library open when opening a duplicate project is canceled', async () => {
+    const bridge = desktopBridge({
+      selectFolder: vi.fn(async () => ({ canceled: false, rootPath: '/tmp/copy' })),
+      openFolder: vi.fn(async () => null),
+    })
+    const hydrateProject = vi.fn()
+    const showMessage = vi.fn()
+    await openWorkspaceFromLibrary({ bridge, hydrateProject, confirmInitialize: vi.fn(), refreshProjects: vi.fn(), showMessage })
+    expect(hydrateProject).not.toHaveBeenCalled()
+    expect(showMessage).not.toHaveBeenCalled()
   })
 
   it('initializes selected folder when user confirms', async () => {

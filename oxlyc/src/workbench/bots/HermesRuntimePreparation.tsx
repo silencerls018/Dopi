@@ -1,4 +1,3 @@
-import React from 'react'
 import { useTranslation } from 'react-i18next'
 import { DesignProgress, WorkbenchButton } from '../../design'
 import { PortableRuntimeError } from '../settings/PortableRuntimeError'

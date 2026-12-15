@@ -1,0 +1,44 @@
+.shot-blocking-usage {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+  padding-bottom: 7px;
+  border-bottom: 1px solid var(--oxlyc-line);
+  font-size: 12px;
+  line-height: 1.4;
+}
+.shot-blocking-usage__heading { flex: none; color: var(--oxlyc-ink-70); font-weight: 600; }
+.shot-blocking-usage__body { min-width: 0; }
+.shot-blocking-usage__note { margin: 2px 0 0; color: var(--oxlyc-ink-70); overflow-wrap: anywhere; }
+.shot-blocking-usage__empty, .shot-blocking-usage__status { color: var(--oxlyc-ink-60); }
+.shot-blocking-usage__items {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  min-width: 0;
+  max-height: 82px;
+  overflow-y: auto;
+  margin: 0;
+  padding: 2px;
+  list-style: none;
+}
+.shot-blocking-usage__items li { max-width: 100%; }
+.shot-blocking-usage__link {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 24px;
+  max-width: 100%;
+  padding: 1px 6px;
+  border: 1px solid var(--oxlyc-line);
+  border-radius: var(--oxlyc-radius-sm);
+  color: var(--oxlyc-ink);
+  background: var(--oxlyc-paper);
+  cursor: pointer;
+  font: inherit;
+}
+.shot-blocking-usage__name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.shot-blocking-usage__role, .shot-blocking-usage__status, .shot-blocking-usage__link svg { flex: none; }
+.shot-blocking-usage__link:hover { border-color: var(--oxlyc-accent); }
+.shot-blocking-usage__link:focus-visible { outline: 2px solid var(--oxlyc-accent); outline-offset: 1px; }

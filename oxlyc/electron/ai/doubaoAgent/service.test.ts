@@ -8,6 +8,15 @@ import { resolveCatalogTextApi, resolveGeneralApiRuntimeWithCatalog } from '../.
 import { readBotSelection, syncSavedBotModel, writeBotSelection } from '../../bots/botModelConfig';
 import { configureDoubaoAgent, getDoubaoAgentStatus, readDoubaoSettings, refreshDoubaoAgentModels, setDoubaoAgentEnabled, type DoubaoOptions } from './service';
 import type { DoubaoInventory } from './runtime';
+vi.mock('electron', async original => ({
+  ...await original<typeof import('electron')>(),
+  safeStorage: {
+    isAsyncEncryptionAvailable: async () => true,
+    getSelectedStorageBackend: () => 'gnome_libsecret',
+    encryptStringAsync: async (value: string) => Buffer.from('fixture:' + value),
+    decryptStringAsync: async (bytes: Buffer) => ({ result: bytes.toString().slice('fixture:'.length), shouldReEncrypt: false }),
+  },
+}));
 let root: string;
 const fixture: DoubaoInventory = {account:'fixture-account',version:'2.32.6',models:[
   {id:'快速',name:'快速',nativeId:'0',isDefault:true,protocol:{key:'0',ndt:0,provider:''}},
@@ -21,11 +30,11 @@ function snapshot() {
     const file=path.join(row.parentPath,row.name);return [path.relative(base,file),fs.readFileSync(file).toString('base64')];
   }));
 }
-beforeEach(()=>{
+beforeEach(async ()=>{
   root=fs.mkdtempSync(path.join(os.tmpdir(),'oxlyc-doubao-isolation-')); seen=[];
   vi.stubEnv('OXLYC_SETTINGS_DIR',path.join(root,'settings')); writeNativeTextCompatibility(true);
   upsertModelCatalogVendor({key:'existing-provider',name:'Existing',enabled:true,authType:'bearer',baseUrlHint:'https://existing.example/v1'});
-  upsertModelCatalogVendorApiKey('existing-provider',{apiKey:'existing-test-key',enabled:true});
+  await upsertModelCatalogVendorApiKey('existing-provider',{apiKey:'existing-test-key',enabled:true});
   upsertModelCatalogModel({vendorKey:'existing-provider',modelKey:'existing-model',kind:'text',enabled:true});
   setDefaultTextApi({vendorKey:'existing-provider',modelKey:'existing-model'});
   for(const bot of ['director','custom-bot']) {
@@ -139,7 +148,7 @@ it('refreshes expired model metadata on a request after a compatible desktop upd
   vi.spyOn(Date,'now').mockReturnValue(Date.now()+31000);
   const updated={...fixture,version:'99.0.1',models:fixture.models.map(model=>({...model,protocol:{...model.protocol,extraParams:{memory_profile:'new-profile'}}}))};
   options.probe=async()=>updated;
-  const run=vi.fn(async()=>({text:'updated'}));options.run=run;
+  const run=vi.fn<NonNullable<DoubaoOptions['run']>>(async()=>({text:'updated'}));options.run=run;
   expect((await request('快速','after update')).response.status).toBe(200);
   expect(run.mock.calls[0]?.[1]).toBe(updated);
 });

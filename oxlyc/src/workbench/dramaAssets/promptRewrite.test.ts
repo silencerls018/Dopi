@@ -8,7 +8,7 @@ import type { PromptProfile } from './originalBreakdownMerge'
 
 const zip = unzipSync(fs.readFileSync('resources/drama-master-table/drama-master-table.zip'))
 const example = (name: string) => JSON.parse(Buffer.from(zip['drama-master-table/assets/example/' + name]).toString('utf8'))
-const profile: PromptProfile = { mode: 'external', source: '写实美术', fingerprint: 'a'.repeat(64) }
+const profile: PromptProfile = { mode: 'external', source: '写实美术', fingerprint: 'a'.repeat(64), promptSkillId: 'local:writer' }
 
 describe('资产写词的逐项采纳', () => {
   it('普通文案与图片模型自己的 JSON 都可以直接作为成品', () => {
@@ -57,6 +57,40 @@ describe('资产写词的逐项采纳', () => {
       '## FINAL PROMPT\n```text\nA red ticket.']) {
       expect(() => parseSingleAssetWriting(reply, asset, true)).toThrow()
     }
+  })
+  it('按实际 MiniMax 成品的状态标题拆开正负向，第一状态作默认并剔除尾注', () => {
+    const source = importDramaMasterTable(example('末班车.json')).assets.find(asset => asset.category === 'prop' && !asset.dependencies.length)!
+    const asset = { ...source, states: [{ label: '折叠', scenes: ['01'] }, { label: '展平', scenes: ['01'] }] }
+    const prompts = [
+      { label: '折叠', prompt: 'A folded notice with creased paper.', negativePrompt: 'unfolded sheet, digital signage' },
+      { label: '展平', prompt: 'The notice lies flat with clearly legible print.', negativePrompt: 'folds, unreadable print' },
+    ]
+    const separator = '========================='
+    const blocks = prompts.flatMap(({ label, prompt, negativePrompt }, index) => [
+      `**状态${index === 0 ? '一' : '二'}：${label}（01）**`, '', separator, 'FINAL PROMPT', separator, '', prompt,
+      '', separator, 'NEGATIVE PROMPT', separator, '', negativePrompt, '', '---', '',
+    ])
+    const reply = ['成品如下。', '', '---', '', ...blocks, '交付说明：', '第二份适用于字样可读的镜头。'].join('\n')
+    const { prompt, negativePrompt } = prompts[0]
+    expect(parseSingleAssetWriting(reply, asset)).toEqual({ asset, prompt, negativePrompt, statePrompts: prompts })
+    expect(parseSingleAssetWriting(reply, asset, true)).toEqual({ asset, prompt, negativePrompt, statePrompts: prompts })
+  })
+  it('各状态内独立保留双语与编辑词，拒绝不完整或没有状态归属的多份成品', () => {
+    const asset = importDramaMasterTable(example('末班车.json')).assets.find(item => item.dependencies.length)!
+    const reply = [
+      '## 状态一：淋湿', 'FINAL PROMPT (English)', 'The wet fabric is darker.', '最终提示词（中文）', '湿布颜色变深。',
+      '参考图编辑指令：保留原身份和服装，把布料淋湿。',
+      '## 状态二：风干', 'FINAL PROMPT (English)', 'The dry cloth has a matte finish.', '最终提示词（中文）', '干布表面哑光。',
+      '参考图编辑指令：保留原身份和服装，让布料风干。',
+    ].join('\n')
+    const result = parseSingleAssetWriting(reply, asset, true, 'zh')
+    expect(result.statePrompts).toEqual([
+      { label: '淋湿', prompt: '湿布颜色变深。', editPrompt: '保留原身份和服装，把布料淋湿。', promptLanguage: 'zh' },
+      { label: '风干', prompt: '干布表面哑光。', editPrompt: '保留原身份和服装，让布料风干。', promptLanguage: 'zh' },
+    ])
+    expect(() => parseSingleAssetWriting('FINAL PROMPT\nA\n' + reply, asset)).toThrow('未标明状态')
+    expect(() => parseSingleAssetWriting(reply + '\n状态三：翻面\nNEGATIVE PROMPT\nB', asset)).toThrow('翻面')
+    expect(() => parseSingleAssetWriting(reply.replace('状态二：风干', '状态二：淋湿'), asset)).toThrow('重复的状态')
   })
   it('从写词会议与交付说明之间提取唯一的 JSON 成品，保留原词和格式', () => {
     const [asset] = importDramaMasterTable(example('末班车.json')).assets

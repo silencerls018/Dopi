@@ -1,177 +1,104 @@
-// 重项目性能基准，生成相同规模的合成画布和时间轴。
-// 用法：node tests/ux/fixtures/gen-perf-fixture.mjs [projectsDir]
-// 快照可单独用于内存测试，不需要访问用户项目或外部媒体。
 import fs from "node:fs";
-import { execFileSync } from "node:child_process";
-import ffmpeg from "@ffmpeg-installer/ffmpeg";
 import os from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { createRequire } from "node:module";
+import { execFileSync } from "node:child_process";
 
-const __dir = path.dirname(fileURLToPath(import.meta.url));
-const COPIES = 2; // 复制份数
-const EXTRA_CROSS_EDGES = 40; // 跨副本连边，造密集「毛线球」压边层
-const TIMELINE_CLIPS = 20;
+const fixturesDir = path.dirname(fileURLToPath(import.meta.url));
+const projectId = "project-perf-fixture-0001";
+const baseUrl = `oxlyc-local://asset/${projectId}/assets/imported`;
 
-function createSeed() {
-  const sample = execFileSync(ffmpeg.path, [
-    "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc2=size=32x32:rate=4",
-    "-t", "1", "-an", "-c:v", "libvpx", "-fflags", "+bitexact", "-flags:v", "+bitexact",
-    "-f", "webm", "pipe:1",
-  ]);
-  const clipUrl = "data:video/webm;base64," + sample.toString("base64");
-  const thumbnailUrl = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
-  const kinds = [...Array(35).fill("video"), ...Array(4).fill("character"), ...Array(4).fill("scene"), ...Array(4).fill("image"), "asset"];
-  const nodes = kinds.map((kind, i) => {
-    const id = `perf-node-${i + 1}`;
-    return {
-      id, kind, title: `性能样例 ${i + 1}`, prompt: `测试镜头 ${i + 1}，移动几何图形。`,
-      position: gridPos(i), size: { width: 340, height: 270 }, references: [], history: [],
-      categoryId: "shots", renderKind: "shot-frame", status: "done", shotIndex: i + 1,
-      meta: kind === "video" ? { modelKey: "seedance-2", modelVendor: "apimart", modelLabel: "Seedance 2", archetype: { id: "seedance-2", modeId: "t2v" }, duration: 5 } : {},
-      result: { id: `sample-${i + 1}`, type: kind === "video" ? "video" : "image", url: kind === "video" ? clipUrl : thumbnailUrl, thumbnailUrl },
-    };
-  });
-  const edges = Array.from({ length: 58 }, (_, i) => ({
-    id: `perf-link-${i}`, source: nodes[i % nodes.length].id, target: nodes[(i + 1 + Math.floor(i / nodes.length)) % nodes.length].id,
-    mode: "style_ref", order: i,
-  }));
-  return { payload: { generationCanvas: { nodes, edges, groups: [], selectedNodeIds: [] }, workbenchDocument: null, storyboardPlan: null, storyboardPlanCommitted: false } };
-}
-// 网格布局：把节点按列摆开，避免全堆叠（真实画布也是铺开的）。
-function gridPos(i, cols = 8, gapX = 380, gapY = 360) {
-  return { x: 80 + (i % cols) * gapX, y: 80 + Math.floor(i / cols) * gapY };
-}
-
-function amplify(seed) {
-  const gc = seed.payload?.generationCanvas ?? { nodes: [], edges: [], selectedNodeIds: [], groups: [] };
-  const seedNodes = gc.nodes ?? [];
-  const seedEdges = gc.edges ?? [];
-
-  const nodes = [];
-  const edges = [];
-  const idMaps = []; // 每份副本的 旧id→新id 映射
-
-  for (let c = 0; c < COPIES; c += 1) {
-    const map = new Map();
-    for (const n of seedNodes) {
-      const newId = c === 0 ? n.id : `${n.id}__c${c}`;
-      map.set(n.id, newId);
-    }
-    idMaps.push(map);
-    seedNodes.forEach((n) => {
-      const newId = map.get(n.id);
-      const globalIdx = nodes.length;
-      nodes.push({
-        ...n,
-        id: newId,
-        position: gridPos(globalIdx), // 重新网格布局，铺满画布
-      });
-    });
-    for (const e of seedEdges) {
-      const src = map.get(e.source);
-      const tgt = map.get(e.target);
-      if (!src || !tgt) continue;
-      edges.push({ ...e, id: `${e.id}__c${c}`, source: src, target: tgt });
-    }
+function makeNode(kind, index) {
+  const id = `fixture-${kind}-${index}`;
+  const isVideo = kind === "video";
+  const slot = index % 35;
+  const complete = isVideo ? slot < 17 : (index - 70) % 2 === 0 || kind === "asset";
+  // Pairs of completed nodes share a source, as in the original benchmark.
+  const assetIndex = isVideo ? slot : Math.floor((index - 70) / 4);
+  const type = isVideo ? "video" : "image";
+  const result = complete ? {
+    id: `result-${index}`, type, createdAt: 1,
+    url: isVideo ? `${baseUrl}/clip-${assetIndex}.mp4` : `${baseUrl}/still-${assetIndex}.png`,
+    ...(!isVideo && assetIndex < 6 ? { thumbnailUrl: `${baseUrl}/still-${assetIndex}.png` } : {}),
+  } : undefined;
+  const history = result ? [result] : [];
+  if (isVideo && slot < 4) {
+    history.unshift({ ...result, id: `previous-${index}`, url: `${baseUrl}/clip-${17 + slot}.mp4` });
   }
-
-  // 跨副本连边：让连接更密（压边层 bezier 重算）。源/目标随 index 派生，确定性、可复现。
-  for (let k = 0; k < EXTRA_CROSS_EDGES && nodes.length > 2; k += 1) {
-    const a = (k * 7) % nodes.length;
-    const b = (a + 1 + (k % (nodes.length - 1))) % nodes.length;
-    if (a === b) continue;
-    edges.push({
-      id: `edge-cross-${k}`,
-      source: nodes[a].id,
-      target: nodes[b].id,
-      mode: "style_ref",
-      order: 0,
-    });
-  }
-
-  // 时间轴：找视频节点填满 videoTrack（播放压 TimelinePreview 每帧重渲）。
-  const videoNodes = nodes.filter((n) => n.kind === "video" || n.renderKind === "shot-frame");
-  const clips = [];
-  const fps = seed.payload?.timeline?.fps ?? 30;
-  const per = 150; // 每片 5s
-  for (let i = 0; i < TIMELINE_CLIPS; i += 1) {
-    const src = videoNodes[i % Math.max(1, videoNodes.length)] ?? nodes[i % nodes.length];
-    const start = i * per;
-    const res = src?.result ?? src?.history?.[0];
-    clips.push({
-      id: `clip-perf-${i}`,
-      type: "video",
-      sourceNodeId: src?.id ?? nodes[0]?.id,
-      label: `镜头 ${i + 1}`,
-      startFrame: start,
-      endFrame: start + per,
-      frameCount: per,
-      offsetStartFrame: 0,
-      offsetEndFrame: 0,
-      url: res?.url,
-      thumbnailUrl: res?.thumbnailUrl ?? res?.url,
-    });
-  }
-
-  const timeline = {
-    ...(seed.payload?.timeline ?? { version: 1, fps, scale: 1 }),
-    playheadFrame: 0,
-    tracks: [
-      { id: "imageTrack", type: "image", label: "图片轨", clips: [] },
-      { id: "videoTrack", type: "video", label: "视频轨", clips },
-    ],
-  };
-
+  const meta = isVideo
+    ? { size: "16:9", resolution: "720p", duration: 5 + index % 3, ...(complete ? { videoWidth: 1280, videoHeight: 720 } : {}) }
+    : { resolution: "1k", ...(complete ? { imageWidth: assetIndex === 6 ? 3024 : 1254, imageHeight: assetIndex === 6 ? 5116 : 1254 } : {}) };
   return {
-    ...seed.payload,
-    generationCanvas: { ...gc, nodes, edges, selectedNodeIds: [] },
-    timeline,
+    id, kind, title: `测试节点 ${index + 1}`, categoryId: "shots", shotIndex: index + 1,
+    renderKind: "shot-frame", position: { x: 80 + (index % 8) * 380, y: 80 + Math.floor(index / 8) * 360 },
+    size: { width: 320, height: 240 }, prompt: `测试镜头 ${index + 1}`,
+    references: [], history, meta, result, status: result ? "success" : "idle",
   };
 }
 
-function main() {
-  const seed = createSeed();
-  const payload = amplify(seed);
-  const now = 1;
-  const id = "project-perf-fixture-0001";
-  const record = {
-    id,
-    name: "ZZ 性能基准 fixture",
-    version: 2,
-    createdAt: now,
-    updatedAt: now,
-    savedAt: now,
-    revision: 1,
-    lastKnownRootPath: "",
-    payload,
+function makeSnapshot() {
+  const kinds = [["video", 70], ["character", 8], ["scene", 8], ["image", 8], ["asset", 2]];
+  const nodes = kinds.flatMap(([kind, count]) => Array(count).fill(kind)).map(makeNode);
+  const edge = (index, source, target) => ({
+    id: `edge-${index}`, source: nodes[source].id, target: nodes[target].id, mode: "style_ref", order: 0,
+  });
+  const edges = [
+    ...nodes.slice(1).map((_, index) => edge(index, index, index + 1)),
+    ...nodes.slice(0, 61).map((_, index) => edge(95 + index, index, index + 8)),
+  ];
+  const timelineNodes = [
+    ...nodes.slice(0, 14),
+    ...[70, 74, 78, 82, 86, 90].map(index => nodes[index]),
+  ];
+  const clips = timelineNodes.map((node, index) => ({
+    id: `clip-${index}`, type: "video", sourceNodeId: node.id, label: `镜头 ${index + 1}`,
+    startFrame: index * 150, endFrame: (index + 1) * 150, frameCount: 150,
+    offsetStartFrame: 0, offsetEndFrame: 0, url: node.result.url, thumbnailUrl: node.result.url,
+  }));
+  return {
+    id: projectId, name: "ZZ 性能基准 fixture", version: 2, revision: 1,
+    createdAt: 1, updatedAt: 1, savedAt: 1, lastKnownRootPath: "",
+    payload: {
+      workbenchDocument: null,
+      storyboardPlan: null, storyboardPlanCommitted: false,
+      generationCanvas: { nodes, edges, selectedNodeIds: [], groups: [] },
+      timeline: { version: 1, fps: 30, scale: 1, playheadFrame: 0, tracks: [
+        { id: "imageTrack", type: "image", label: "图片轨", clips: [] },
+        { id: "videoTrack", type: "video", label: "视频轨", clips },
+      ] },
+    },
   };
-
-  const nodeCount = payload.generationCanvas.nodes.length;
-  const edgeCount = payload.generationCanvas.edges.length;
-  const clipCount = payload.timeline.tracks.find((t) => t.id === "videoTrack")?.clips.length ?? 0;
-
-  // 1) 快照存进 fixtures（单一真相源）
-  const snapshotPath = path.join(__dir, "perf-heavy.project.json");
-  fs.writeFileSync(snapshotPath, JSON.stringify(record, null, 1));
-
-  // 2) 物化到目标 projects 目录
-  const projectsDir = process.argv[2] || path.join(os.homedir(), "Documents", "oxlyc Projects");
-  const dirName = `ZZ-perf-fixture-${id}`;
-  const rootPath = path.join(projectsDir, dirName);
-  const oxlycDir = path.join(rootPath, ".oxlyc");
-  fs.mkdirSync(oxlycDir, { recursive: true });
-  fs.mkdirSync(path.join(rootPath, "assets", "generated"), { recursive: true });
-  fs.mkdirSync(path.join(rootPath, "assets", "imported"), { recursive: true });
-  fs.mkdirSync(path.join(rootPath, "exports"), { recursive: true });
-  const materialized = { ...record, lastKnownRootPath: path.resolve(rootPath) };
-  fs.writeFileSync(path.join(oxlycDir, "project.json"), JSON.stringify(materialized, null, 1));
-
-  console.log(`✅ fixture 生成完毕`);
-  console.log(`   节点 ${nodeCount} · 边 ${edgeCount} · 时间轴 clip ${clipCount}`);
-  console.log(`   快照:  ${snapshotPath}`);
-  console.log(`   物化:  ${path.join(oxlycDir, "project.json")}`);
-  console.log(`   名称:  「${record.name}」(库里搜 ZZ 即可，手测完可删整个 ${dirName} 目录)`);
 }
 
-main();
+export function writePerfMedia(projectRoot) {
+  const assets = path.join(projectRoot, "assets", "imported");
+  fs.mkdirSync(assets, { recursive: true });
+  const ffmpeg = createRequire(import.meta.url)("@ffmpeg-installer/ffmpeg").path;
+  function render(input, filters, file) {
+    execFileSync(ffmpeg, ["-v", "error", "-y", ...input, ...filters, "-threads", "2", path.join(assets, file)], { windowsHide: true });
+  }
+  for (let i = 0; i < 7; i++) {
+    const size = i === 6 ? "3024:5116" : "1254:1254";
+    render(["-i", path.join(fixturesDir, i % 2 ? "reference-a.png" : "reference-b.png")],
+      ["-vf", `scale=${size},hue=h=${i * 35}`, "-frames:v", "1"], `still-${i}.png`);
+  }
+  for (let i = 0; i < 21; i++) {
+    render(["-f", "lavfi", "-i", "testsrc2=s=1280x720:r=30"],
+      ["-vf", `hue=h=${i * 17}`, "-t", String(5 + i % 3), "-c:v", "libx264", "-preset", "ultrafast", "-crf", "32", "-pix_fmt", "yuv420p"],
+      `clip-${i}.mp4`);
+  }
+}
+
+// Usage: node tests/ux/fixtures/gen-perf-fixture.mjs [projects directory]
+if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url) {
+  const record = makeSnapshot();
+  const projects = process.argv[2] || path.join(os.homedir(), "Documents", "oxlyc Projects");
+  const root = path.resolve(projects, `ZZ-perf-fixture-${projectId}`);
+  writePerfMedia(root);
+  const snapshot = path.join(fixturesDir, "perf-heavy.project.json");
+  fs.writeFileSync(snapshot, JSON.stringify(record, null, 1) + "\n");
+  fs.mkdirSync(path.join(root, ".oxlyc"), { recursive: true });
+  fs.writeFileSync(path.join(root, ".oxlyc", "project.json"), JSON.stringify({ ...record, lastKnownRootPath: root }));
+  console.log(`已生成合成性能样本：${root}`);
+}

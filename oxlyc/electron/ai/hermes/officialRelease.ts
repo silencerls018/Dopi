@@ -29,7 +29,6 @@ async function consumeOfficial<T>(url: string, origins: ReadonlySet<string>, max
   const resetIdle = () => { clearTimeout(idle); idle = setTimeout(() => controller.abort(Error('OFFICIAL_DOWNLOAD_IDLE_TIMEOUT')), 60_000); idle.unref(); };
   const cancel = () => controller.abort(signal?.reason);
   signal?.addEventListener('abort', cancel, { once: true }); if (signal?.aborted) cancel();
-  let body: ReadableStream<Uint8Array> | null = null;
   try {
     let current = trustedUrl(url, origins); resetIdle();
     for (let hop = 0; hop <= 5; hop++) {
@@ -50,8 +49,7 @@ async function consumeOfficial<T>(url: string, origins: ReadonlySet<string>, max
       if (response.headers.get('content-encoding') && response.headers.get('content-encoding') !== 'identity') {
         await response.body?.cancel(); throw Error('UNEXPECTED_OFFICIAL_CONTENT_ENCODING');
       }
-      body = response.body;
-      const reader = body?.getReader(); let total = 0;
+      const reader = response.body?.getReader(); let total = 0;
       const chunks = (async function* () {
         try {
           if (!reader) throw Error('EMPTY_OFFICIAL_DOWNLOAD');

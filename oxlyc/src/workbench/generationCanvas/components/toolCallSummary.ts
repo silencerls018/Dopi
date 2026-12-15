@@ -65,7 +65,7 @@ export function summarizeToolCall(toolName: string, args: unknown): string {
   }
   if (toolName === 'tidy_canvas') {
     const cat = typeof record.categoryId === 'string' && record.categoryId ? categoryLabelOf(record.categoryId) : '当前画布'
-    return `整理${cat}（按镜序归位 · ⌘Z 可撤销）`
+    return `按${record.mode === 'type' ? '类型' : '制作流程'}整理${cat}`
   }
   if (toolName === 'create_staging_reference') {
     if (typeof record.customBlocking === 'string' && record.customBlocking.trim() && (!Array.isArray(record.characters) || record.characters.length === 0)) return '写入构图提示词'

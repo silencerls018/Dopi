@@ -26,8 +26,12 @@ describe("film project AGENTS.md", () => {
     expect(ensureFilmProjectAgentsFile(root)).toBe("created");
     expect(fs.readFileSync(path.join(root, "AGENTS.md"), "utf8")).toBe(filmProjectAgentsContent(root));
     expect(FILM_PROJECT_AGENTS_CONTENT).toContain('# 电影项目剧组总章程');
-    expect(FILM_PROJECT_AGENTS_CONTENT).toContain('剧情是最高约束');
-    expect(FILM_PROJECT_AGENTS_CONTENT).toContain('Hermes 原生');
+    expect(FILM_PROJECT_AGENTS_CONTENT).toContain('分镜与相邻生成节点的表演和全场状态接戏优先级最高');
+    expect(FILM_PROJECT_AGENTS_CONTENT).toContain('Hermes 原生工具配置和审批规则');
+    expect(FILM_PROJECT_AGENTS_CONTENT).toContain('process wait/poll');
+    expect(FILM_PROJECT_AGENTS_CONTENT).toContain('source={nodeId,targetCanvasId,version}');
+    expect(FILM_PROJECT_AGENTS_CONTENT).toContain('只填项目内相对路径');
+    expect(FILM_PROJECT_AGENTS_CONTENT).not.toContain('不执行终端或代码');
     expect(FILM_PROJECT_AGENTS_CONTENT).not.toContain('程序从同版本导演');
   });
 

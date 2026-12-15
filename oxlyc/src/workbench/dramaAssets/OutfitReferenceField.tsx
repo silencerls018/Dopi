@@ -16,6 +16,7 @@ type Props = {
   note: string
   onNoteChange: (text: string) => void
   editingPrompt: boolean
+  showNote?: boolean
   onRestore?: () => void
   hasPrototype: boolean
   disabled: boolean
@@ -26,13 +27,13 @@ type Picker = { mode: 'button'; query: string } | { mode: 'mention'; start: numb
 type Choice = { url: string; name: string; thumbnail?: string; location: string; image?: DramaImageRef }
 
 export function OutfitPhoto({ url, name }: { url: string; name: string }) {
-  return <DramaPreviewImage src={url} label={name + ' · 服装参考图'}>
+  return <DramaPreviewImage src={url} label={name + ' · 服装参考图'} sourceName={name}>
     <img src={url} alt={'当前服装参考图 · ' + name} />
   </DramaPreviewImage>
 }
 
 export function OutfitReferenceField({ projectId, doc, characterName, value, onChange, note, onNoteChange,
-  editingPrompt, onRestore, hasPrototype, disabled, onBusyChange }: Props) {
+  editingPrompt, showNote = true, onRestore, hasPrototype, disabled, onBusyChange }: Props) {
   const [picker, setPicker] = useState<Picker>()
   const [index, setIndex] = useState(0)
   const [error, setError] = useState('')
@@ -142,7 +143,7 @@ export function OutfitReferenceField({ projectId, doc, characterName, value, onC
     </div>
     {error && <p role="alert">{error}</p>}
     {value && !hasPrototype && <small>请再选择角色原型图，以保留角色形象。</small>}
-    {(hasPrototype || value) && <div className="batch-reference-outfit">
+    {showNote && (hasPrototype || value) && <div className="batch-reference-outfit">
       <div className="batch-reference-field-heading">
         <label htmlFor={id + '-text'}>{fieldName} <small>{editingPrompt ? '仅用于本次生成' : '选填'}</small></label>
         {onRestore && <button type="button" className="batch-reference-reset" disabled={disabled}
@@ -173,6 +174,7 @@ export function OutfitReferenceField({ projectId, doc, characterName, value, onC
         value={query} disabled={disabled} onKeyDown={onKey} onChange={e => { setPicker({ mode: 'button', query: e.target.value }); setIndex(0) }} />}
       <div className="batch-reference-grid" role="listbox" aria-label="选择服装参考图" id={id}>
         {choices.map((item, i) => <button id={id + '-' + i} key={item.url} type="button" role="option" aria-selected={i === active}
+          data-drama-preview-src={item.url} data-drama-preview-label={item.name}
           aria-label={item.name} disabled={disabled} onClick={() => choose(item)} onMouseDown={e => e.preventDefault()}>
           <img src={item.thumbnail || item.url} alt="" loading="lazy" /><span>{item.name}</span><small>{item.location}</small>
         </button>)}

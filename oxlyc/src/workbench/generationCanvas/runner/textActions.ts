@@ -1,3 +1,4 @@
+import { invalidFilenameCharacters } from '../../../../electron/shared/textCharacters'
 import type { GenerationCanvasNode, GenerationNodeResult, TiptapDocJson } from '../model/generationCanvasTypes'
 import { useGenerationCanvasStore } from '../store/generationCanvasStore'
 import { markdownToTiptapContent } from '../../creation/markdownToTiptap'
@@ -78,7 +79,7 @@ async function persistGeneratedMarkdown(
   const markdown = mode === 'append' && previousText
     ? `${previousText}\n\n${generatedText}`
     : generatedText
-  const safeTitle = (node.title || 'text').replace(/[<>:"/\\|?*\u0000-\u001f]/g, '_').trim() || 'text'
+  const safeTitle = (node.title || 'text').replace(invalidFilenameCharacters, '_').trim() || 'text'
   try {
     const encoded = new TextEncoder().encode(markdown)
     await importFile({

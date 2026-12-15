@@ -7,7 +7,12 @@ import { canvasScopeToken, CANVAS_ASSISTANT_MCP_PATH, type CanvasAssistantScope 
 import type { RoleApiRuntime } from '../../roles/roleProfileStore'
 import { hermesProfileHome, ensureProfileDirs } from './hermesHome'
 import { ensureRoleProfileApiKey, syncApiRuntimeToProfile } from './roleProfileSync'
-import { canvasAssistantConfig } from './canvasAssistantConfig'
+import { canvasAssistantConfig, canvasProfileName, type HermesCanvasTools } from './canvasAssistantConfig'
+import { installCanvasToolProtocol } from './roleWikiPlugin'
+import { canvasSubprojectScope } from '../../shared/canvasOperatingGuidance'
+
+const legacyCanvasSoul = '# 画布助手\n\n你是独立的 Hermes 画布助手，只操作绑定的项目画布。根据用户明确的要求编辑，先读取再修改，修改后核对结果。普通讨论不需要修改画布。不要处理剧组任务或访问其他项目。\n'
+const canvasSoul = `# 画布助手\n\n你是独立的 Hermes 画布助手。${canvasSubprojectScope} 根据用户明确的要求编辑，先读取再修改，修改后核对结果。普通提问直接回答。\n`
 
 function atomicWrite(file: string, text: string): void {
   const temporary = `${file}.${crypto.randomUUID()}.tmp`
@@ -15,23 +20,40 @@ function atomicWrite(file: string, text: string): void {
   fs.renameSync(temporary, file)
 }
 
+export function canvasMcpServerName(profile: string, mode: HermesCanvasTools = 'directory'): string {
+  const version = { directory: 11, writingSkill: 12, preview: 13, attachments: 14 }[mode]
+  return `canvas_${profile.slice(7)}_v${version}`
+}
+
 /** A separate native Hermes profile; never provision or rewrite a crew role. */
-export function ensureCanvasAssistantProfile(scope: CanvasAssistantScope, runtime: RoleApiRuntime): string {
-  const profile = `canvas-${crypto.createHash('sha256').update(JSON.stringify(scope)).digest('hex').slice(0, 20)}`
+export function ensureCanvasAssistantProfile(
+  scope: Pick<CanvasAssistantScope, 'projectId' | 'canvasId'> & { threadId: string },
+  runtime: RoleApiRuntime,
+  mode: HermesCanvasTools = 'directory',
+): string {
+  if (!scope.threadId?.trim()) throw new Error('无法绑定画布助手对话，请重新打开当前对话。')
+  const profile = canvasProfileName(scope)
   const home = hermesProfileHome(profile)
-  const port = readMcpPort()
-  if (!port) throw new Error('画布工具服务尚未启动')
+  const port = mode === 'preview' ? undefined : readMcpPort()
+  if (mode !== 'preview' && !port) throw new Error('画布工具服务尚未启动')
   ensureProfileDirs(home)
   const configPath = path.join(home, 'config.yaml')
   const config = fs.existsSync(configPath) ? parse(fs.readFileSync(configPath, 'utf8')) || {} : {}
-  // Hermes caches connected MCP servers by name. Upgrade the capability without
-  // reusing a pre-attachment connection, changing the profile, or losing chats.
-  const server = `canvas_${profile.slice(7)}_v5`
+  // Hermes caches tool schemas by server name. Refresh the connection while retaining the chat profile.
+  const server = canvasMcpServerName(profile, mode)
   // This app-owned profile has no shell, file, crew, memory, skill or other MCP tools.
-  const next = stringify(canvasAssistantConfig(config, server, `http://127.0.0.1:${port}${CANVAS_ASSISTANT_MCP_PATH}`, canvasScopeToken({ ...scope, attachmentReader: 'hermes' })))
+  const protocolInstalled = !!port && installCanvasToolProtocol(home)
+  const token = port ? canvasScopeToken({ ...scope, attachmentReader: 'hermes', ...(mode === 'directory' && { toolDirectory: true }) }) : ''
+  const url = port ? `http://127.0.0.1:${port}${CANVAS_ASSISTANT_MCP_PATH}` : ''
+  const next = stringify(canvasAssistantConfig(config, server, url, token, protocolInstalled, mode))
   if (!fs.existsSync(configPath) || fs.readFileSync(configPath, 'utf8') !== next) atomicWrite(configPath, next)
-  const soul = '# 画布助手\n\n你是独立的 Hermes 画布助手，只操作绑定的项目画布。根据用户明确的要求编辑，先读取再修改，修改后核对结果。普通讨论不需要修改画布。不要处理剧组任务或访问其他项目。\n'
-  if (!fs.existsSync(path.join(home, 'SOUL.md'))) atomicWrite(path.join(home, 'SOUL.md'), soul)
+  const soulPath = path.join(home, 'SOUL.md')
+  const existingSoul = fs.existsSync(soulPath) ? fs.readFileSync(soulPath, 'utf8') : undefined
+  if (existingSoul === undefined) {
+    const previousSoul = path.join(hermesProfileHome(canvasProfileName({ projectId: scope.projectId, canvasId: scope.canvasId })), 'SOUL.md')
+    const inherited = fs.existsSync(previousSoul) ? fs.readFileSync(previousSoul, 'utf8') : undefined
+    atomicWrite(soulPath, inherited !== undefined && inherited.replace(/\r\n/g, '\n') !== legacyCanvasSoul ? inherited : canvasSoul)
+  } else if (existingSoul.replace(/\r\n/g, '\n') === legacyCanvasSoul) atomicWrite(soulPath, canvasSoul)
   ensureRoleProfileApiKey(profile)
   // Canvas turns explicitly select the API runtime. A global/saved BOT choice
   // must not short-circuit its credential sync (nor create a BOT selection here).

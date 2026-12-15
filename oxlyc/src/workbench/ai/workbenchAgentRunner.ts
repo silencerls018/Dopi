@@ -73,6 +73,7 @@ export type RunWorkbenchAgentInput = {
   /** T2 token 优化:会话内稳定的静态段(身份/规则/模型清单/记忆),走 system 槽吃 vendor 前缀缓存。 */
   systemPrompt?: string
   canvasTurnContext?: string
+  canvasToolMode?: 'agent' | 'refine'
   crewInput?: { label: string; text: string; scope: 'page' | 'script' }
   /** explicit=调用方已按角色/当前页面提供剧本范围，公共层不得再次注入全文。 */
   documentContext?: 'full' | 'explicit'
@@ -87,12 +88,15 @@ export type RunWorkbenchAgentInput = {
   canvasTextApi?: import('../../../electron/catalog/textApiSelectionContract').TextApiDefault
   canvasSkillId?: string
   assetFeedback?: import('../../../electron/shared/canvasAssetFeedback').AssetFeedbackMode
+  assetFeedbackCardId?: string
   draftToken?: string
+  canvasTurnToken?: string
   roleId?: AssistantRoleId
   projectId?: string
   mode?: 'auto'
   /** 待发附件（图片走原生多模态；文件 S4 抽文本）。 */
   attachments?: AgentAttachmentPayload[]
+  priorDocuments?: AgentAttachmentPayload[]
   onContent?: (delta: string, text: string) => void
   onCanvasActivity?: (activity: CanvasChatActivity) => void
   onStatus?: (label: string) => void
@@ -102,7 +106,7 @@ export type RunWorkbenchAgentInput = {
    */
   onToolCall?: (event: ToolCallEvent) => void
   /** Called once the backend session exists, exposing a cancel handle (user "Stop"). */
-  onCancelReady?: (cancel: () => void) => void
+  onCancelReady?: (cancel: (waitForRelease?: boolean) => void | Promise<void>) => void
   onAccepted?: () => void
   onSteerReady?: (steer: ((messageId: string, text: string) => Promise<void>) | null) => void
 }
@@ -125,15 +129,18 @@ export async function runWorkbenchAgent(input: RunWorkbenchAgentInput): Promise<
   const request = {
     prompt: input.prompt,
     ...(input.canvasTurnContext && { canvasTurnContext: input.canvasTurnContext }),
+    ...(input.canvasToolMode && { canvasToolMode: input.canvasToolMode }),
     systemPrompt,
     crewInput: input.crewInput,
     displayPrompt: input.displayPrompt,
     sessionKey: input.sessionKey,
     ...(input.draftToken && { draftToken: input.draftToken }),
+    ...(input.canvasTurnToken && { canvasTurnToken: input.canvasTurnToken }),
     canvasId: input.canvasId,
     canvasTextApi: input.canvasTextApi,
     canvasSkillId: input.canvasSkillId,
     assetFeedback: input.assetFeedback,
+    assetFeedbackCardId: input.assetFeedbackCardId,
     projectId,
     roleId: role.id,
     agentVendorKey: sharedApi?.vendorKey || '',
@@ -144,6 +151,7 @@ export async function runWorkbenchAgent(input: RunWorkbenchAgentInput): Promise<
     skillName: input.skillName,
     mode: input.mode || ('auto' as const),
     ...(input.attachments?.length ? { attachments: input.attachments } : {}),
+    ...(input.priorDocuments?.length ? { priorDocuments: input.priorDocuments } : {}),
   }
 
   let activeSession: AgentChatV2Session | null = null
@@ -156,9 +164,7 @@ export async function runWorkbenchAgent(input: RunWorkbenchAgentInput): Promise<
         const receipt = await session.steer(text)
         if (!receipt.ok) throw new Error(receipt.error || 'Hermes 未确认补充消息')
       })
-      input.onCancelReady?.(() => {
-        void session.cancel()
-      })
+      input.onCancelReady?.(session.cancel)
     },
     onEvent: (event: { event: string; data: Record<string, unknown> | Record<string, never> }) => {
       if (event.event === 'canvas-activity') { input.onCanvasActivity?.(event.data.activity as CanvasChatActivity); return }

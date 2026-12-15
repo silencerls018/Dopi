@@ -1,0 +1,35 @@
+.canvas-pet-sprite {
+  display: inline-block;
+  flex: none;
+  vertical-align: bottom;
+  pointer-events: none;
+  user-select: none;
+  background-repeat: no-repeat;
+}
+.canvas-pet-sprite > [data-pet-rig] {
+  display: none;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+.canvas-pet-sprite[data-pose="walk"] { position: relative; }
+.canvas-pet-sprite > canvas.pet-walk { position: absolute; left: 0; bottom: 0; height: 109.091%; }
+@media (prefers-reduced-motion: no-preference) {
+  .canvas-pet-sprite > [data-pet-rig="ready"] { display: block; }
+  /* Keep the original cell painted until the enhanced frame has actually landed. */
+  .canvas-pet-sprite:has(> [data-pet-rig="ready"]) {
+    background-image: none !important;
+    animation: none !important;
+  }
+  [data-canvas-pet]:is([data-carrying], [data-pet-pose="idle"], [data-pet-pose="wave"])
+    .pet-character:has([data-pet-rig="ready"]) {
+    animation: none;
+    rotate: none;
+    transition: none;
+    transform-origin: center;
+  }
+  [data-work-action="oops"] .pet-character { animation: pet-stagger .34s ease-out; }
+  [data-work-action="show"] .pet-character { animation: pet-work-display .48s ease-out; }
+  [data-work-action="spark"] .pet-character { animation: pet-hop .46s ease-out; }
+}
+@keyframes pet-work-display { 0% { transform: rotate(-5deg); } 47% { transform: translateY(-3px) rotate(3deg); } }

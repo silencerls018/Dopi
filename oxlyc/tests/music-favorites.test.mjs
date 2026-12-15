@@ -1,4 +1,3 @@
-/* global Response, Buffer */
 import { describe, it, expect, vi } from 'vitest'
 import fs from 'node:fs'
 import os from 'node:os'
@@ -28,34 +27,31 @@ describe('favorites and independent save-as copies', () => {
     const category = h.store.createCollection('战斗类')
     const other = h.store.createCollection('其他配乐')
     const { item } = await h.invoke('favorites-add', { sessionId: 'search', index: 0, collectionId: category.id })
-    const bytes = fs.readFileSync(item.track.filePath)
     const unrelated = h.store.add({ ...item.track, id: 'other-track' }, other.id)
     expect(await h.invoke('favorites-delete-collection', { id: category.id })).toMatchObject({ ok: true, moved: 1 })
     const reopened = createMusicFavorites(h.root).list()
     expect(reopened.collections.some(group => group.id === category.id)).toBe(false)
     const moved = reopened.items.find(track => track.id === item.id)
-    expect(moved).toEqual({ ...item, collectionId: 'default', track: { ...item.track, filePath: path.join(h.storage.directory('favorites'), path.basename(item.track.filePath)) } })
-    expect(fs.readFileSync(moved.track.filePath)).toEqual(bytes)
+    expect(moved).toEqual({ ...item, collectionId: 'default' })
     expect(reopened.items.find(track => track.id === unrelated.id).collectionId).toBe(other.id)
-    expect(fs.readFileSync(item.track.filePath)).toEqual(bytes)
+    expect(h.fetchAudio).not.toHaveBeenCalled()
     const snapshot = fs.readFileSync(path.join(h.root, 'music-favorites.json'), 'utf8')
     for (const id of ['all', 'default', 'generated', 'missing-category']) expect(await h.invoke('favorites-delete-collection', { id })).toMatchObject({ ok: false })
     expect(fs.readFileSync(path.join(h.root, 'music-favorites.json'), 'utf8')).toBe(snapshot)
     const empty = h.store.createCollection('空分类')
     expect(await h.invoke('favorites-delete-collection', { id: empty.id })).toMatchObject({ ok: true, moved: 0 })
   }))
-  it('keeps late download completion in default favorites after its category is removed', () => withLibrary(async h => {
-    const category = h.store.createCollection('下载中')
-    let release
-    h.fetchAudio.mockImplementationOnce(() => new Promise(resolve => { release = () => resolve(new Response(Buffer.alloc(2048, 7))) }))
-    const downloading = h.invoke('favorites-add', { sessionId: 'search', index: 0, collectionId: category.id })
-    await vi.waitFor(() => expect(release).toBeTypeOf('function'))
-    expect(await h.invoke('favorites-delete-collection', { id: category.id })).toMatchObject({ ok: true, moved: 1 })
-    release()
-    const result = await downloading
-    expect(result).toMatchObject({ ok: true, item: { collectionId: 'default', status: 'ready' } })
-    expect(fs.existsSync(result.item.track.filePath)).toBe(true)
-    expect(createMusicFavorites(h.root).list().collections.some(group => group.id === category.id)).toBe(false)
+  it('streams a network favorite and references a local original without making copies', () => withLibrary(async h => {
+    const original = path.join(h.root, 'local.wav')
+    fs.writeFileSync(original, Buffer.alloc(2048))
+    h.sessions.get('search').tracks.push({ provider: 'local', title: 'Local', filePath: original })
+    const local = await h.invoke('favorites-add', { sessionId: 'search', index: 1 })
+    expect(local.item).toMatchObject({ status: 'ready', track: { filePath: original } })
+    const { item } = await h.invoke('favorites-add', { sessionId: 'search', index: 0 })
+    expect(item.status).toBe('linked')
+    expect((await h.invoke('favorites-play', { id: item.id })).track).toMatchObject({ preview: true, fileUrl: expect.stringMatching(/^music-preview:/) })
+    expect(h.fetchAudio).not.toHaveBeenCalled()
+    expect(fs.existsSync(h.storage.directory('favorites')) && fs.readdirSync(h.storage.directory('favorites')).length > 0).toBe(false)
   }))
   it('preserves the category and membership if the atomic metadata replacement fails', () => withLibrary(async h => {
     const category = h.store.createCollection('保留分类')
@@ -71,7 +67,9 @@ describe('favorites and independent save-as copies', () => {
     expect(await h.invoke('track-local-file', { sessionId: 'search', index: 0 })).toMatchObject({ ok: true, available: false })
     expect(await h.invoke('track-reveal', { sessionId: 'search', index: 0 })).toMatchObject({ ok: false })
     expect(h.fetchAudio).not.toHaveBeenCalled()
-    const { item } = await h.invoke('favorites-add', { sessionId: 'search', index: 0 })
+    const track = { ...h.sessions.get('search').tracks[0], filePath: path.join(h.root, 'legacy.mp3') }
+    fs.writeFileSync(track.filePath, Buffer.alloc(2048))
+    const item = h.store.complete(h.store.add(track).id, track)
     expect(await h.invoke('track-local-file', { favoriteId: item.id })).toMatchObject({ available: true })
     expect(await h.invoke('track-reveal', { favoriteId: item.id })).toMatchObject({ ok: true })
     expect(h.shell.showItemInFolder).toHaveBeenCalledExactlyOnceWith(item.track.filePath)
@@ -79,7 +77,7 @@ describe('favorites and independent save-as copies', () => {
     expect(await h.invoke('track-local-file', { favoriteId: item.id })).toMatchObject({ available: false })
     expect(await h.invoke('track-reveal', { favoriteId: item.id })).toMatchObject({ ok: false, error: expect.stringContaining('不在原位置') })
     expect(h.shell.showItemInFolder).toHaveBeenCalledTimes(1)
-    expect(h.fetchAudio).toHaveBeenCalledTimes(1)
+    expect(h.fetchAudio).not.toHaveBeenCalled()
   }))
   it('reveals cached search and generated files by their stored references, preserving spaces and Unicode paths', () => withLibrary(async h => {
     const cachedPath = path.join(h.root, '已下载 音乐.wav')
@@ -95,47 +93,36 @@ describe('favorites and independent save-as copies', () => {
     expect(await h.invoke('track-reveal', { sessionId: 'missing', index: 0 })).toMatchObject({ ok: false })
     expect(h.fetchAudio).not.toHaveBeenCalled()
   }))
-  it('records before downloading, deduplicates concurrent saves, persists categories, and preserves the original on save-as/cancel', () => withLibrary(async h => {
-    let release
-    h.fetchAudio.mockImplementationOnce(() => new Promise(resolve => { release = () => resolve(new Response(Buffer.alloc(2048, 9))) }))
+  it('deduplicates concurrent additions, persists categories, and downloads only on explicit save-as', () => withLibrary(async h => {
     const first = h.invoke('favorites-add', { sessionId: 'search', index: 0 })
-    await vi.waitFor(() => expect(release).toBeTypeOf('function'))
-    expect(h.store.list().items).toMatchObject([{ status: 'pending', collectionId: 'default' }])
     const battle = h.store.createCollection('战斗类')
     const duplicate = h.invoke('favorites-add', { sessionId: 'search', index: 0, collectionId: battle.id })
-    release()
     const result = await first; await duplicate
     expect(result.ok).toBe(true)
-    expect(h.fetchAudio).toHaveBeenCalledOnce()
+    expect(h.fetchAudio).not.toHaveBeenCalled()
     const reopened = createMusicFavorites(h.root)
     expect(reopened.list().items).toHaveLength(1)
     const item = reopened.get(result.item.id)
     expect(item.collectionId).toBe(battle.id)
-    expect(path.dirname(item.track.filePath)).toBe(path.join(h.storage.directory('favorites'), '战斗类'))
-    const original = fs.readFileSync(item.track.filePath)
+    expect(item.track.filePath).toBeUndefined()
     const destination = path.join(h.root, 'second copy.mp3')
     h.dialog.showSaveDialog.mockResolvedValue({ canceled: false, filePath: destination })
     expect(await h.invoke('track-save-as', { favoriteId: item.id })).toMatchObject({ ok: true, filePath: destination })
-    expect(fs.readFileSync(destination)).toEqual(original)
-    expect(fs.readFileSync(item.track.filePath)).toEqual(original)
+    expect(fs.readFileSync(destination)).toEqual(Buffer.alloc(2048, 3))
+    expect(h.store.get(item.id)).toEqual(item)
     h.dialog.showSaveDialog.mockResolvedValue({ canceled: true })
     expect(await h.invoke('track-save-as', { favoriteId: item.id })).toMatchObject({ canceled: true })
     expect(h.fetchAudio).toHaveBeenCalledOnce()
-    h.dialog.showSaveDialog.mockResolvedValue({ canceled: false, filePath: item.track.filePath })
+    h.store.complete(item.id, { ...item.track, filePath: destination })
+    h.dialog.showSaveDialog.mockResolvedValue({ canceled: false, filePath: destination })
     expect(await h.invoke('track-save-as', { favoriteId: item.id })).toMatchObject({ ok: false, error: expect.stringContaining('原音乐文件会保留') })
   }))
-  it('retains failed downloads for retry, and a late completion cannot resurrect a removed favorite', () => withLibrary(async h => {
-    h.fetchAudio.mockResolvedValueOnce(new Response('unavailable', { status: 503 }))
-    expect(await h.invoke('favorites-add', { sessionId: 'search', index: 0 })).toMatchObject({ ok: false, recorded: true })
-    const item = h.store.list().items[0]
-    expect(item.status).toBe('failed')
-    expect(fs.readdirSync(h.storage.directory('favorites'))).toEqual([])
-    let release
-    h.fetchAudio.mockImplementationOnce(() => new Promise(resolve => { release = () => resolve(new Response(Buffer.alloc(2048))) }))
-    const retry = h.invoke('favorites-add', { favoriteId: item.id })
-    await vi.waitFor(() => expect(release).toBeTypeOf('function'))
+  it('repairs a failed legacy favorite by keeping its address even when offline', () => withLibrary(async h => {
+    const item = h.store.add(h.sessions.get('search').tracks[0])
+    h.store.fail(item.id, 'timeout')
+    expect(await h.invoke('favorites-add', { favoriteId: item.id })).toMatchObject({ ok: true, item: { id: item.id, status: 'linked' } })
+    expect(h.fetchAudio).not.toHaveBeenCalled()
     await h.invoke('favorites-remove', { id: item.id })
-    release(); expect(await retry).toMatchObject({ removed: true })
     expect(createMusicFavorites(h.root).list().items).toEqual([])
   }))
   it('keeps generated audio in its original folder and plays it without a network request', () => withLibrary(async h => {
@@ -156,5 +143,62 @@ describe('favorites and independent save-as copies', () => {
     expect(await h.invoke('favorites-add', { sessionId: 'search', index: 0 })).toMatchObject({ ok: false })
     expect(fs.readFileSync(file, 'utf8')).toBe('{broken')
     expect(h.fetchAudio).not.toHaveBeenCalled()
+  }))
+
+  it('round-trips only portable links, preserves categories and merges with existing offline favorites', () => withLibrary(async h => {
+    const track = h.sessions.get('search').tracks[0], group = h.store.createCollection('旅途')
+    const original = path.join(h.root, 'private.mp3')
+    fs.writeFileSync(original, Buffer.alloc(2048))
+    const archived = { ...track, filePath: original, bytes: 2048, audioEvidence: { path: original } }
+    h.store.complete(h.store.add(archived, group.id).id, archived, h.root)
+    h.store.add({ id: 'private', provider: 'generated', title: '本地音频', filePath: original }, 'generated')
+    h.store.add({ provider: 'mixkit', title: '来源页', sourceUrl: 'https://mixkit.co/free-stock-music/track/' }, group.id)
+    const { bundle, skipped } = h.store.exportLinks()
+    expect(skipped).toBe(1)
+    expect(bundle.items).toHaveLength(2)
+    expect(JSON.stringify(bundle)).not.toMatch(/filePath|bytes|audioEvidence|downloadRoot|private|本地音频/)
+    const restored = createMusicFavorites(path.join(h.root, 'other-device')), sameName = restored.createCollection('旅途')
+    expect(restored.importLinks(bundle)).toEqual({ added: 2, existing: 0 })
+    expect(restored.list().items.every(item => item.status === 'linked' && item.collectionId === sameName.id)).toBe(true)
+    expect(restored.importLinks(bundle)).toEqual({ added: 0, existing: 2 })
+    const previous = h.store.list()
+    expect(h.store.importLinks(restored.exportLinks().bundle)).toEqual({ added: 0, existing: 2 })
+    expect(h.store.list()).toEqual(previous)
+    expect(h.fetchAudio).not.toHaveBeenCalled()
+  }))
+
+  it('rejects invalid addresses before changing any local record and ignores injected local file fields', () => withLibrary(async h => {
+    const track = h.sessions.get('search').tracks[0]
+    h.store.add(track)
+    const { bundle } = h.store.exportLinks(), original = h.store.list()
+    for (const fields of [
+      { audioUrl: 'file:///secret.wav' }, { sourceUrl: 'javascript:alert(1)' }, { id: 'C:\\cache\\audio.mp3' },
+      { audioUrl: 'https://user:password@www.chosic.com/file.mp3' }, { audioUrl: 'https://localhost/audio.mp3' },
+      { id: 'data:audio/mpeg;base64,YQ==' },
+    ]) {
+      const input = { ...bundle, items: [...bundle.items, { ...bundle.items[0], track: { ...track, ...fields } }] }
+      expect(() => h.store.importLinks(input)).toThrow()
+      expect(h.store.list()).toEqual(original)
+    }
+    const other = createMusicFavorites(path.join(h.root, 'other'))
+    const row = bundle.items[0]
+    other.importLinks({ ...bundle, items: [{ ...row, status: 'ready', track: { ...row.track, filePath: 'private.wav', bytes: 2048 } }] })
+    expect(other.list().items[0]).toMatchObject({ status: 'linked', track })
+    expect(other.list().items[0].track.filePath).toBeUndefined()
+  }))
+  it('retains the public source page for each track when preview addresses contain credentials', () => withLibrary(async h => {
+    const sourceUrl = 'https://mixkit.co/free-stock-music/discover/piano/'
+    for (const n of [1, 2]) {
+      const audioUrl = `https://assets.mixkit.co/audio/${n}.mp3?X-Amz-Signature=secret`
+      h.store.add({ provider: 'mixkit', title: 'Piano', id: audioUrl, audioUrl, sourceUrl })
+    }
+    const { bundle, skipped } = h.store.exportLinks()
+    expect(skipped).toBe(0)
+    expect(JSON.stringify(bundle)).not.toMatch(/audioUrl|Signature|secret/)
+    expect(bundle.items.every(item => item.track.sourceUrl === sourceUrl)).toBe(true)
+    expect(new Set(bundle.items.map(item => item.track.id)).size).toBe(2)
+    const other = createMusicFavorites(path.join(h.root, 'other'))
+    expect(other.importLinks(bundle)).toEqual({ added: 2, existing: 0 })
+    expect(h.store.importLinks(other.exportLinks().bundle)).toEqual({ added: 0, existing: 2 })
   }))
 })

@@ -1,5 +1,4 @@
 .canvas-sticker-art { display: block; width: 100%; height: 100%; pointer-events: none; }
-.canvas-sticker-art svg { display: block; width: 100%; height: 100%; overflow: visible; }
 .canvas-sticker-control { position: relative; display: inline-flex; }
 .canvas-sticker-toggle[data-active="true"] {
   background: var(--oxlyc-accent-soft); color: var(--oxlyc-accent);
@@ -16,30 +15,59 @@
 }
 .canvas-sticker-picker {
   position: absolute; z-index: 40; bottom: calc(100% + 12px); right: 0;
-  width: 292px; max-width: calc(100vw - 48px); padding: 14px;
-  border: 1px solid var(--workbench-border); border-radius: 16px;
+  width: 316px; max-width: calc(100vw - 48px); padding: 12px;
+  max-height: calc(100vh - 104px); overflow-y: auto; overscroll-behavior: contain;
+  border: 1px solid var(--workbench-border); border-radius: 18px;
   background: var(--oxlyc-paper); color: var(--oxlyc-ink);
-  box-shadow: 0 12px 36px #0003; cursor: default;
+  box-shadow: var(--oxlyc-shadow-lg), 0 4px 12px #0001; cursor: default;
 }
-.canvas-sticker-picker__heading { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; font-size: 13px; }
-.canvas-sticker-picker__heading button { display: grid; place-items: center; width: 24px; height: 24px; border-radius: 6px; color: var(--workbench-muted); }
-.canvas-sticker-picker__grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
-.canvas-sticker-picker__grid button { display: grid; justify-items: center; gap: 4px; border-radius: 10px; padding: 8px 3px 6px; font-size: 10px; color: var(--workbench-muted); transition: background .15s; }
-.canvas-sticker-picker__grid .canvas-sticker-art { width: 38px; height: 38px; filter: drop-shadow(0 2px 1px #0003); transform: rotate(-7deg); transition: transform .15s; }
-.canvas-sticker-picker__grid button:hover, .canvas-sticker-picker__heading button:hover { background: var(--workbench-hover); }
-.canvas-sticker-picker__grid button:hover .canvas-sticker-art { transform: rotate(4deg) scale(1.12); }
-.canvas-sticker-picker button:focus-visible { outline: 2px solid var(--oxlyc-accent); outline-offset: 2px; }
-.canvas-sticker-picker p { margin: 12px 0 0; border-top: 1px solid var(--workbench-border); padding-top: 10px; font-size: 11px; line-height: 1.6; color: var(--workbench-muted); }
+.canvas-sticker-picker__heading {
+  display: flex; align-items: center; justify-content: space-between;
+  margin: 0 0 6px 6px; font-size: 14px;
+}
+.canvas-sticker-picker__heading button {
+  display: grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; color: var(--workbench-muted);
+}
+.canvas-sticker-picker__heading button:hover { background: var(--workbench-hover); color: var(--oxlyc-ink); }
+.canvas-sticker-picker__grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px 4px; }
+.canvas-sticker-picker__grid button {
+  display: grid; justify-items: center; gap: 5px; padding: 8px 1px 7px;
+  border-radius: 13px; color: var(--oxlyc-ink-80); font-size: 11.5px; line-height: 16px;
+  transition: background-color var(--oxlyc-transition-fast), color var(--oxlyc-transition-fast);
+}
+.canvas-sticker-picker__grid .canvas-sticker-art {
+  width: 40px; height: 40px; filter: drop-shadow(0 2px 2px #0002);
+  transition: transform var(--oxlyc-transition-fast);
+}
+:root[data-mantine-color-scheme="light"] .canvas-sticker-control .canvas-sticker-art {
+  filter: brightness(.73) saturate(1.25);
+}
+.canvas-sticker-picker__grid button:is(:hover, :focus-visible) {
+  background: var(--oxlyc-accent-soft); color: var(--oxlyc-ink);
+}
+.canvas-sticker-picker button:focus-visible { outline: 2px solid var(--oxlyc-accent); outline-offset: 1px; }
+@media (prefers-reduced-motion: no-preference) {
+  .canvas-sticker-picker__grid button:hover .canvas-sticker-art { transform: translateY(-2px) scale(1.08); }
+  .canvas-sticker-picker__grid button:active .canvas-sticker-art { transform: scale(.96); }
+}
+.canvas-sticker-picker__footer {
+  display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 4px;
+  margin: 9px 5px 0; padding-top: 11px; border-top: 1px solid var(--workbench-border);
+  font-size: 11px; line-height: 17px; color: var(--workbench-muted);
+}
+.canvas-sticker-picker__footer span { display: inline-flex; align-items: center; gap: 5px; }
 .canvas-sticker-mode-hint { position: absolute; bottom: calc(100% + 12px); right: 0; display: flex; gap: 7px; align-items: center; padding: 7px 10px; border-radius: 8px; border: 1px solid var(--workbench-border); background: var(--oxlyc-paper); box-shadow: 0 4px 14px #0002; color: var(--oxlyc-ink); white-space: nowrap; font-size: 11px; pointer-events: none; }
 .canvas-sticker-mode-hint > span { width: 6px; height: 6px; border-radius: 50%; background: var(--oxlyc-accent); }
 .canvas-sticker-mode-hint kbd { font-family: inherit; color: var(--workbench-muted); border: 1px solid var(--workbench-border); border-radius: 4px; padding: 0 3px; }
-/* Tool cursor outranks the canvas theme's !important button/text/grab/resize rules,
-   irrespective of which lazy-loaded stylesheet is inserted last. */
-.generation-canvas-v2 .generation-canvas-v2__stage[data-sticker-mode="true"],
-.generation-canvas-v2 .generation-canvas-v2__stage[data-sticker-mode="true"] * { cursor: var(--canvas-sticker-cursor) !important; }
+/* Layered !important wins over unlayered canvas cursors (including editable
+   titles with role="button") in either lazy stylesheet load order. */
+@layer canvas-sticker-tool {
+  .generation-canvas-v2__stage[data-sticker-mode="true"],
+  .generation-canvas-v2__stage[data-sticker-mode="true"] * { cursor: var(--canvas-sticker-cursor) !important; }
+}
 .canvas-node-stickers { position: absolute; inset: 0; z-index: 18; pointer-events: none; }
 .canvas-node-sticker { position: absolute; width: 52px; height: 52px; transform: translate(-50%, -50%); pointer-events: auto; }
-.canvas-node-sticker__stamp { display: block; width: 100%; height: 100%; padding: 0; border: 0; background: transparent; transform: rotate(var(--sticker-angle, -8deg)); filter: drop-shadow(0 3px 2px #0005); cursor: grab; touch-action: none; transition: filter .15s; }
+.canvas-node-sticker__stamp { display: block; width: 100%; height: 100%; padding: 0; border: 0; background: transparent; transform: rotate(var(--sticker-angle, -8deg)); filter: drop-shadow(0 2px 3px #0005); cursor: grab; touch-action: none; transition: filter .15s; }
 .canvas-node-sticker[data-sticker-fresh="true"] .canvas-sticker-art { animation: canvas-sticker-press 440ms ease-out both; }
 @keyframes canvas-sticker-press {
   0% { opacity: .35; transform: translateY(-7px) scale(1.25); }

@@ -18,3 +18,17 @@ export const CREW_FRAME_SHOT_FIELDS = [
   '动作与表演 / Action & Performance', '镜头类型', '摄影机运动与变焦', '焦点调度', '结束构图与状态',
   '拟音 / 声画关系', '基础布光', '光影变化',
 ] as const
+
+export const CREW_WORLD_START = '本段起始状态 / Initial World State'
+export const CREW_WORLD_SETUP = '第一部分：本段设定'
+export const CREW_WORLD_END = '第三部分：本段结束状态'
+export const CREW_WORLD_PARTS = [CREW_WORLD_SETUP, CREW_FRAME_PARTS[1], CREW_WORLD_END] as const
+export const CREW_WORLD_FIELDS = ['场景', '固定空间参照', '人物站位与状态', '道具位置与状态', '光照', '环境', '现场声', '对白进度'] as const
+export const CREW_WORLD_GLOBAL_HEADINGS = [
+  CREW_FRAME_GLOBAL_HEADINGS[0], CREW_FRAME_GLOBAL_HEADINGS[1], CREW_WORLD_START, CREW_FRAME_GLOBAL_HEADINGS[4],
+] as const
+export const CREW_WORLD_SHOT_FIELDS = CREW_FRAME_SHOT_FIELDS.flatMap(field =>
+  field === '起始状态' ? [] : field === '结束构图与状态' ? ['结束构图', '状态变化'] : [field])
+
+export const CREW_COMPACT_PARTS = ['开场接戏', '素材与声音规则', '逐镜拍摄', '收尾接戏'] as const
+export const CREW_COMPACT_SHOT_GROUPS = ['表演', '画面', '声光'] as const

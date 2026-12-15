@@ -26,7 +26,7 @@ export function LibraryBackupMenu({ session, doc, notify }: Props) {
     finally { locked.current = false; setBusy(false) }
   }
   return <button type="button" disabled={busy} onClick={() => void backup()}
-    title={doc ? '备份资产、布局、定稿及候选图片' : '将 .dopi-assets.zip 恢复到当前项目的空资产库'}>
+    title={doc ? '备份资产库，压缩包中的图片按资产和版本命名' : '将 .dopi-assets.zip 恢复到当前项目的空资产库'}>
     {busy ? '正在处理备份…' : doc ? '备份资产库' : '从备份恢复'}
   </button>
 }

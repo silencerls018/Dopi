@@ -6,9 +6,9 @@ export async function verifyDramaImagePreview({ page, lib, trigger, hoverPositio
   const state = () => page.evaluate(async id => {
     const { revision } = await window.oxlycDesktop.dramaAssets.read(id)
     const main = document.querySelector('.generation-canvas-v2__canvas')
-    const board = document.querySelector('.drama-board')
-    return { revision, main: getComputedStyle(main).transform, board: getComputedStyle(board.querySelector('.drama-plane')).transform,
-      scrollX: board.scrollLeft, scrollY: board.scrollTop }
+    const list = document.querySelector('.drama-asset-list')
+    return { revision, main: getComputedStyle(main).transform,
+      scrollX: list.scrollLeft, scrollY: list.scrollTop }
   }, projectId)
 
   await trigger.hover(hoverPosition && { position: hoverPosition })
@@ -41,5 +41,5 @@ export async function verifyDramaImagePreview({ page, lib, trigger, hoverPositio
   await page.keyboard.press(closeKey)
   await viewer.waitFor({ state: 'detached' })
   assert.ok(await lib.isVisible())
-  assert.deepEqual(await state(), before, 'preview preserves both canvases and leaves the saved library untouched')
+  assert.deepEqual(await state(), before, 'preview preserves the canvas camera, asset list scroll and saved library')
 }

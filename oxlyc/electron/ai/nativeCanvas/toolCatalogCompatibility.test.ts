@@ -3,9 +3,17 @@ import { describe, expect, it } from 'vitest';
 import { CREATIVE_SKILL_LOADER_TOOL, isCreativeSkillCatalogUpgrade, nativeCanvasToolCatalogUpgrade, nativeCanvasToolsHash } from './toolCatalogCompatibility';
 import { LEGACY_FIVE_CREATIVE_SKILL_TOOL } from './legacyFiveCreativeSkillTool';
 import { CANVAS_CHAT_ATTACHMENT_TOOL } from '../../shared/canvasAttachments';
+import { canvasGenerationTargetDescription, generatedAssetReferenceSchema } from '../../shared/canvasAssistant';
+import { DELETE_SUBPROJECTS_TOOL } from '../../shared/deleteSubprojectsTool';
 import { DRAMA_ANALYSIS_TOOL } from '../../shared/dramaAnalysisTool';
-import { SCENE_CANVAS_TOOL } from '../../shared/sceneCanvasTool';
+import { ASSET_PROMPT_REWRITE_TOOL } from '../../shared/assetPromptRewriteTool';
+import { ORGANIZE_CANVAS_TOOL, organizeCanvasTool } from '../../shared/organizeCanvasTool';
+import { FIND_CANVAS_NODES_TOOL } from '../../shared/findCanvasNodesTool';
+import { SCENE_CANVAS_TOOL, sceneCanvasTool, sceneDescriptionBeforeShotPreparation } from '../../shared/sceneCanvasTool';
+import { legacySceneCanvasTool, sceneDescriptionBeforeShotBlocking, sceneDescriptionBeforeSubprojects } from './legacySceneCanvasTool';
+import { SCENE_BLOCKING_TOOL } from '../../shared/sceneBlockingTool';
 import { VIDEO_ASSET_CATALOG_TOOL } from '../../shared/videoAssetCatalogTool';
+import { shotModelAskDescription, shotModelPickerSchema } from '../../shared/shotModelPicker';
 
 const original = [{ name: 'oxlyc_read_canvas', description: 'Read', inputSchema: { type: 'object' } }];
 const loader = { name: CREATIVE_SKILL_LOADER_TOOL, inputSchema: { type: 'object' } };
@@ -14,6 +22,132 @@ const attachment = { name: CANVAS_CHAT_ATTACHMENT_TOOL, description: 'Read attac
   annotations: { readOnlyHint: true } };
 
 describe('creative Skill catalog migration', () => {
+  it.each(['canonical','json'] as const)('keeps the old flat question catalog and relays the trusted picker (%s)', format => {
+    const fields = {question:{type:'string'},options:{type:'array',maxItems:6}};
+    const prior = {name:'oxlyc_ask_user',description:'需要用户选择时，在聊天中显示 2–6 个可点击选项，也允许自由输入。首次选择站位模型时，即使只有一个可用模型，也要提供该模型和稍后选择。显示后等待用户回答。',
+      inputSchema:{type:'object',properties:fields,required:['question','options']}};
+    const latest = {...prior,description:shotModelAskDescription,inputSchema:{...prior.inputSchema,
+      properties:{question:fields.question,shotModelPicker:shotModelPickerSchema,options:fields.options},required:['question']}};
+    expect(nativeCanvasToolCatalogUpgrade([latest],nativeCanvasToolsHash([prior], format), format)).toEqual({relayTools:[latest]});
+    expect(nativeCanvasToolCatalogUpgrade([latest],nativeCanvasToolsHash([{...prior,description:'other'}],format),format)).toBeNull();
+  });
+  it.each(['canonical', 'json'] as const)('retains existing chats when generation gains prompt references (%s)', format => {
+    const prior = { name: 'oxlyc_generate', inputSchema: { properties: { intent: { type: 'string' } } } };
+    const updated = { ...prior, inputSchema: { properties: { ...prior.inputSchema.properties, assetReference: generatedAssetReferenceSchema } } };
+    expect(nativeCanvasToolCatalogUpgrade([updated], nativeCanvasToolsHash([prior], format), format)).toEqual({ relayTools: [updated] });
+  });
+  it.each([['canonical','01d0771fed356e9aea23d07a6c94333c66448b4bdb8f7e85a6432bd0aa28791b'],
+    ['json','fa647d437c5bbd87b87b735c7710c351e26dc463cdb7b3e22067a58f0b3af48f']] as const)(
+    'upgrades the exact pre-planning scene tool when the assistant resumes (%s)', (format, savedHash) => {
+      const { projectId: _projectId, ...properties } = sceneCanvasTool.inputSchema.properties;
+      const scene={name:SCENE_CANVAS_TOOL,description:sceneCanvasTool.description,inputSchema:{...sceneCanvasTool.inputSchema,properties}};
+      expect(nativeCanvasToolCatalogUpgrade([scene],savedHash,format)).toEqual({relayTools:[scene]});
+      expect(nativeCanvasToolCatalogUpgrade([{...scene,inputSchema:{...scene.inputSchema,required:['other']}}],savedHash,format)).toBeNull();
+    });
+  it.each([['canonical','a062ecf4d2a13b282e1795e597b61567639bc2738c0a8ecb19de932125df07b6'],
+    ['json','e6b1d7886564805f134b36634ce3a3955d6167b03ff800be425cee2f861eb9ed']] as const)(
+    'relays the scoped scene tool for its exact saved pre-vendor fingerprint (%s)', (format, savedHash) => {
+      const { projectId: _projectId, ...properties } = sceneCanvasTool.inputSchema.properties;
+      const scene={name:SCENE_CANVAS_TOOL,description:sceneCanvasTool.description,inputSchema:{...sceneCanvasTool.inputSchema,properties}};
+      expect(nativeCanvasToolCatalogUpgrade([scene],savedHash,format)).toEqual({relayTools:[scene]});
+      expect(nativeCanvasToolCatalogUpgrade([{...scene,description:'other'}],savedHash,format)).toBeNull();
+    });
+  it.each(['canonical', 'json'] as const)('resumes existing chats after clarifying the bound generation target (%s)', format => {
+    const generate = (description: string) => ({ name: 'oxlyc_generate', inputSchema: { properties: { targetCanvasId: { type: 'string', description } } } });
+    const current = generate(canvasGenerationTargetDescription);
+    const previous = generate('逐镜站位图片草稿所在的本项目画布 ID，须一并传入该图 nodeId 和绑定的视频 blockingForVideoNodeId。');
+    expect(nativeCanvasToolCatalogUpgrade([current], nativeCanvasToolsHash([previous], format), format)).toEqual({ relayTools: [current] });
+    expect(nativeCanvasToolCatalogUpgrade([current], nativeCanvasToolsHash([generate('unrelated')], format), format)).toBeNull();
+  });
+  it.each(['canonical', 'json'] as const)('retains the saved per-shot chat when adding source-image edits (%s)', format => {
+    const { projectId: _projectId, ...properties } = sceneCanvasTool.inputSchema.properties;
+    const scene = { name: SCENE_CANVAS_TOOL, description: sceneCanvasTool.description, inputSchema: { ...sceneCanvasTool.inputSchema, properties } };
+    const drafts = properties.drafts;
+    const addedFields = new Set(['vendor', 'baseBlockingFromVideoNodeId', 'reuseBlockingFromVideoNodeId',
+      'replaceBlockingResult', 'blockingCueOnly', 'shotBlockingEndpoints', 'newBlockingSpace']);
+    const oldFields = Object.fromEntries(Object.entries(drafts.items.properties).filter(([key]) => !addedFields.has(key)));
+    const previous = { ...scene, description:sceneDescriptionBeforeShotPreparation, inputSchema: { ...scene.inputSchema, properties: { ...properties,
+      drafts: { ...drafts, items: { ...drafts.items, properties: oldFields } },
+    } } };
+    const newCatalog = [loader, scene];
+    expect(nativeCanvasToolCatalogUpgrade(newCatalog, nativeCanvasToolsHash([loader, previous], format), format))
+      .toEqual({ relayTools: [scene] });
+    expect(nativeCanvasToolCatalogUpgrade(newCatalog, nativeCanvasToolsHash([loader, { ...previous, description: 'unrelated' }], format), format))
+      .toBeNull();
+  });
+  it.each(['canonical', 'json'] as const)('relays placement and generation for a saved pre-blocking conversation (%s)', format => {
+    const { projectId: _projectId, afterScene: _afterScene, offset, drafts, ...stable } = sceneCanvasTool.inputSchema.properties;
+    const { description: _, ...simpleOffset } = offset;
+    const oldDraftFields = Object.fromEntries(Object.entries(drafts.items.properties)
+      .filter(([key]) => !['newBlockingSpace','vendor', 'blockingForVideoNodeId', 'shotBlockingCue', 'baseBlockingFromVideoNodeId',
+        'reuseBlockingFromVideoNodeId', 'replaceBlockingResult', 'blockingCueOnly', 'shotBlockingEndpoints'].includes(key)));
+    const oldDrafts = { ...drafts, items: { ...drafts.items, properties: oldDraftFields } };
+    const { nodeIds, ...first } = stable;
+    const oldScene = { name: SCENE_CANVAS_TOOL, description: sceneDescriptionBeforeShotBlocking, inputSchema: {
+      ...sceneCanvasTool.inputSchema, properties: { ...first, offset: simpleOffset, nodeIds, drafts: oldDrafts },
+    } };
+    const { projectId: __, ...currentProps } = sceneCanvasTool.inputSchema.properties;
+    const scene = { ...oldScene, description: sceneCanvasTool.description, inputSchema: { ...oldScene.inputSchema, properties: currentProps } };
+    const generate = { name: 'oxlyc_generate', inputSchema: { properties: { nodeId: { type: 'string' } } } };
+    const routed = { ...generate, inputSchema: { properties: { ...generate.inputSchema.properties,
+      targetCanvasId: { type: 'string' }, blockingForVideoNodeId: { type: 'string' }, params: { type: 'object' } } } };
+    const newTools = [loader, scene, routed];
+    expect(nativeCanvasToolCatalogUpgrade(newTools, nativeCanvasToolsHash([loader, oldScene, generate], format), format))
+      .toEqual({ relayTools: [scene, routed] });
+    expect(nativeCanvasToolCatalogUpgrade(newTools, nativeCanvasToolsHash([loader, oldScene, { ...generate, description: 'unknown' }], format), format))
+      .toBeNull();
+  });
+  it.each(['canonical', 'json'] as const)('upgrades a saved chat with scoped deletion tools (%s)', format => {
+    const oldDelete = { name: 'oxlyc_delete_nodes', inputSchema: { properties: { nodeIds: { type: 'array' } } } };
+    const newDelete = { ...oldDelete, inputSchema: { properties: { ...oldDelete.inputSchema.properties, targetCanvasId: { type: 'string' } } } };
+    const batch = { name: DELETE_SUBPROJECTS_TOOL, inputSchema: { properties: { canvasIds: { type: 'array' } } } };
+    expect(nativeCanvasToolCatalogUpgrade([...original, loader, newDelete, batch], nativeCanvasToolsHash([...original, loader, oldDelete], format), format))
+      .toEqual({ relayTools: [newDelete, batch] });
+  });
+  it.each(['canonical', 'json'] as const)('gives saved chats the project canvas selector without dropping other schema checks (%s)', format => {
+    const version = { type: 'string' }, targetCanvasId = { type: 'string' };
+    const read = { name: 'oxlyc_read_canvas', inputSchema: { properties: { nodeId: { type: 'string' }, version } } };
+    const write = { name: 'oxlyc_set_node_prompt', inputSchema: { properties: { nodeId: { type: 'string' }, prompt: { type: 'string' } } } };
+    const updatedRead = { ...read, inputSchema: { properties: { ...read.inputSchema.properties, targetCanvasId } } };
+    const updatedWrite = { ...write, inputSchema: { properties: { ...write.inputSchema.properties, targetCanvasId, version } } };
+    const current = [loader, attachment, updatedRead, updatedWrite];
+    expect(nativeCanvasToolCatalogUpgrade(current, nativeCanvasToolsHash([loader, attachment, read, write], format), format))
+      .toEqual({ relayTools: [updatedRead, updatedWrite] });
+    expect(nativeCanvasToolCatalogUpgrade(current, nativeCanvasToolsHash([loader, read, write], format), format))
+      .toEqual({ relayTools: [updatedRead, updatedWrite, attachment] });
+    expect(nativeCanvasToolCatalogUpgrade(current, nativeCanvasToolsHash([loader, { ...read, description: 'other' }, write], format), format)).toBeNull();
+  });
+  it.each(['canonical', 'json'] as const)('resumes a flat catalog whose organization tool predated workflow mode (%s)', format => {
+    const name = ORGANIZE_CANVAS_TOOL;
+    const old = { name, description: '将本轮绑定的整张画布按已有节点分类排版。一轮完成，回执包含实际移动数、锁定数和各分类数量。只需空参数。局部整理或指定节点顺序使用 oxlyc_edit_canvas。',
+      inputSchema: { type: 'object', properties: {}, additionalProperties: false } };
+    const latest = { name, description: organizeCanvasTool.description,
+      inputSchema: { ...organizeCanvasTool.inputSchema, properties: { mode: organizeCanvasTool.inputSchema.properties.mode } } };
+    const current = [...original, latest];
+    const saved = nativeCanvasToolsHash([...original, old], format);
+    expect(nativeCanvasToolCatalogUpgrade(current, saved, format)).toEqual({ relayTools: [latest] });
+    const changed = { ...latest, inputSchema: { ...latest.inputSchema, additionalProperties: true } };
+    expect(nativeCanvasToolCatalogUpgrade([...original, changed], saved, format)).toBeNull();
+    expect(nativeCanvasToolCatalogUpgrade(current, nativeCanvasToolsHash([...original, { ...old, description: 'other' }], format), format)).toBeNull();
+  });
+  it.each(['canonical', 'json'] as const)('relays whole-canvas organization to existing flat-catalog sessions (%s)', format => {
+    const previous = [...original, loader, attachment, { name: ASSET_PROMPT_REWRITE_TOOL, inputSchema: {} }];
+    const organize = { name: ORGANIZE_CANVAS_TOOL, inputSchema: {} };
+    const find = { name: FIND_CANVAS_NODES_TOOL, inputSchema: {} };
+    expect(nativeCanvasToolCatalogUpgrade([...previous, organize], nativeCanvasToolsHash(previous, format), format)).toEqual({ relayTools: [organize] });
+    expect(nativeCanvasToolCatalogUpgrade([...previous, organize, find], nativeCanvasToolsHash(previous, format), format)).toEqual({ relayTools: [organize, find] });
+    const all = [...previous, organize, find];
+    expect(nativeCanvasToolCatalogUpgrade(all, nativeCanvasToolsHash([...previous, find], format), format)).toEqual({ relayTools: [organize] });
+    expect(nativeCanvasToolCatalogUpgrade(all, nativeCanvasToolsHash(original, format), format)).toEqual({
+      relayTools: [loader, attachment, previous[previous.length - 1], organize, find],
+    });
+    expect(nativeCanvasToolCatalogUpgrade(all, nativeCanvasToolsHash([{ ...original[0], description: 'Unrecorded' }], format), format)).toBeNull();
+  });
+  it.each(['canonical', 'json'] as const)('adds asset rewriting when resuming a conversation with the earlier full catalog (%s)', format => {
+    const previous = [...original, loader, attachment, { name: DRAMA_ANALYSIS_TOOL, inputSchema: {} }, { name: VIDEO_ASSET_CATALOG_TOOL, inputSchema: {} }];
+    const rewrite = { name: ASSET_PROMPT_REWRITE_TOOL, inputSchema: {} };
+    expect(nativeCanvasToolCatalogUpgrade([...previous, rewrite], nativeCanvasToolsHash(previous, format), format)).toEqual({ relayTools: [rewrite] });
+  });
   it.each(['canonical', 'json'] as const)('exposes the new asset catalog in an existing scene-enabled conversation (%s)', format => {
     const previous = [...original, loader, attachment, { name: DRAMA_ANALYSIS_TOOL, inputSchema: {} }, { name: SCENE_CANVAS_TOOL, inputSchema: {} }];
     const directory = { name: VIDEO_ASSET_CATALOG_TOOL, inputSchema: {} };
@@ -23,6 +157,23 @@ describe('creative Skill catalog migration', () => {
     const previous = [...original, loader, attachment, { name: DRAMA_ANALYSIS_TOOL, inputSchema: {} }];
     const scene = { name: SCENE_CANVAS_TOOL, inputSchema: {} };
     expect(nativeCanvasToolCatalogUpgrade([...previous, scene], nativeCanvasToolsHash(previous, format), format)).toEqual({ relayTools: [scene] });
+  });
+  it.each(['canonical','json'] as const)('upgrades persisted video-only placement and adds the shared blocking tool (%s)',format => {
+    const previous = [...original,loader,legacySceneCanvasTool];
+    const scene = {...legacySceneCanvasTool,description:'scene placement with blocking images'};
+    const blocking = {name:SCENE_BLOCKING_TOOL,inputSchema:{}};
+    expect(nativeCanvasToolCatalogUpgrade([...original,loader,scene,blocking],nativeCanvasToolsHash(previous,format),format))
+      .toEqual({relayTools:[scene,blocking]});
+  });
+  it.each(['canonical', 'json'] as const)('keeps existing scene-capable conversations after documenting episode subprojects (%s)', format => {
+    const { projectId: _, ...properties } = sceneCanvasTool.inputSchema.properties;
+    const scene = { name: SCENE_CANVAS_TOOL, description: sceneCanvasTool.description, inputSchema: { ...sceneCanvasTool.inputSchema, properties } };
+    const current = [...original, loader, scene];
+    const old = { ...scene, description: sceneDescriptionBeforeSubprojects };
+    expect(nativeCanvasToolCatalogUpgrade(current, nativeCanvasToolsHash([...original, loader, old], format), format))
+      .toEqual({ relayTools: [scene] });
+    const changed = { ...old, inputSchema: { ...old.inputSchema, required: ['path'] } };
+    expect(nativeCanvasToolCatalogUpgrade(current, nativeCanvasToolsHash([...original, loader, changed], format), format)).toBeNull();
   });
   it.each(['canonical', 'json'] as const)('can resume the exact catalog predating project analysis with %s hashing', format => {
     const previous = [...original, loader, attachment];

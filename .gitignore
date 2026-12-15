@@ -1,7 +1,12 @@
 # pnpm content-addressable store (build artifact, large)
 .pnpm-store/
 node_modules/
-oxlyc/resources/prompt-library/sync-target.json
+/oxlyc/resources/prompt-library/*
+!/oxlyc/resources/prompt-library/prompts.json
+/oxlyc Projects/
+/oxlyc/oxlyc Projects/
+/oxlyc Canvas Projects/
+/oxlyc/oxlyc Canvas Projects/
 
 # 本地运行时目录：Hermes venv / hermes-home / 用户启动设置等
 # 不入库、更新时不覆盖，保证用户自定义设置跨更新保留

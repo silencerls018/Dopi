@@ -7,7 +7,7 @@ vi.mock('../settings/nativeTextCompatibility', () => ({ assertNativeTextCompatib
 const execute = vi.hoisted(() => vi.fn());
 vi.mock('node:child_process', () => ({ execFile: execute }));
 vi.mock('../catalog/codexCli', () => ({
-  resolveCodexBin: () => 'codex.exe', buildCodexSpawnEnv: () => ({}),
+  discoverCodexBin: async () => 'codex.exe', buildCodexSpawnEnv: () => ({}),
   buildCodexSpawnInvocation: (command: string, args: string[]) => ({ command, args }),
 }));
 vi.mock('../ai/hermes/runtimeManager', () => ({ resolveManagedHermesLaunch: () => ({ command: 'python.exe', args: [], pythonPathEntry: '/managed/hermes' }) }));

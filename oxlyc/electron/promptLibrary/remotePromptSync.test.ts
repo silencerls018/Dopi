@@ -5,7 +5,7 @@ import path from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 vi.mock('electron', () => ({ app: { getAppPath: () => process.cwd(), isPackaged: false } }))
-import { syncOnce } from './remotePromptSync'
+import { syncOnce, syncRemotePrompts } from './remotePromptSync'
 import { resetUserPromptCache, updateUserPrompt } from './userPromptStore'
 import { defaultPromptSyncTarget, validatePromptSyncRemote } from './promptSyncTarget'
 
@@ -55,6 +55,12 @@ it('requires a credential-free HTTPS repository address', () => {
   for (const url of ['http://cnb.cool/team/repo.git', 'https://user:secret@cnb.cool/team/repo.git', 'https://cnb.cool/team/repo.git?token=secret']) {
     expect(() => validatePromptSyncRemote(url)).toThrow()
   }
+})
+
+it('rejects a stale target before contacting Git', async () => {
+  const progress = vi.fn()
+  await expect(syncRemotePrompts(progress, 'https://example.com/stale.git')).rejects.toThrow('同步仓库已更改')
+  expect(progress).not.toHaveBeenCalled()
 })
 
 it('caches the prompt branch and clones locally without a promisor checkout', async () => {

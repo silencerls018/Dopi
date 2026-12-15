@@ -5,14 +5,19 @@ import { canvasScopeToken, canvasTurnScopeToken, beginCanvasAssistantTurn } from
 import { CANVAS_CREATIVE_SKILLS, CANVAS_CREATIVE_SKILL_TOOL } from '../shared/canvasCreativeSkills'
 import { CANVAS_CHAT_ATTACHMENT_TOOL } from '../shared/canvasAttachments'
 import { createCanvasMcpClient } from '../ai/nativeCanvas/mcpClient'
-import { botDramaToken, DRAMA_BOT_MCP_PATH } from './dramaProjectBridge'
-import { DRAMA_ANALYSIS_TOOL } from '../shared/dramaAnalysisTool'
+import type { CanvasChatActivity } from '../shared/canvasChat'
+import { CANVAS_INTENT_TOOL, type CanvasEffect } from '../shared/canvasRequestIntent'
+import { botCanvasToken, botDramaToken, CANVAS_BOT_MCP_PATH, DRAMA_BOT_MCP_PATH } from './dramaProjectBridge'
+import { DRAMA_ANALYSIS_TOOL, dramaPromptPreviewLink, readDramaLibraryLink } from '../shared/dramaAnalysisTool'
+import { ASSET_PROMPT_REWRITE_TOOL, WRITING_SELECTION_PATH } from '../shared/assetPromptRewriteTool'
+import { SCENE_BLOCKING_TOOL } from '../shared/sceneBlockingTool'
+import { BOT_SHOT_TOOL } from '../bots/shotBlockingTool'
 import { NATIVE_CANVAS_AGENTS } from '../shared/nativeCanvas'
 import { readMcpPort } from './lockfile'
 import crypto from 'node:crypto'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
-import { oxlycMcpServerName } from './hermesMcpRegistration'
+import { hermesProfileHome, registerOxlycMcpInHermes } from './hermesMcpRegistration'
 import { prepareHermesNetworkEnvironment } from '../ai/hermes/runtimeNetwork'
 
 // Phase 4 工具桥 · MCP over HTTP：Hermes 经 127.0.0.1/mcp 连 oxlyc 画布工具。
@@ -45,6 +50,338 @@ import { zipSync } from 'fflate'
 
 let server: McpHttpServerHandle | null = null
 
+async function canvasToolCall(token: string, name: string, args: Record<string, unknown>, directory = false) {
+  const params = { name, arguments: args }
+  const response = await fetch(`http://127.0.0.1:${server!.port}/mcp/canvas`, { method: 'POST',
+    headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json' },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call',
+      params: directory ? { name: 'oxlyc_canvas_run', arguments: params } : params }) })
+  return (await response.json()).result as { isError?: boolean; content: { text: string }[] }
+}
+
+async function reviewRequest(token: string, userQuote: string, target: string, effects: CanvasEffect[], directory = false, nodeIds?: string[]) {
+  const result = await canvasToolCall(token, CANVAS_INTENT_TOOL, { userQuote, target, effects, nodeIds }, directory)
+  expect(canvasReply(result).status).toBe('ready')
+}
+
+function canvasReply(result: Awaited<ReturnType<typeof canvasToolCall>>) {
+  expect(result.isError, result.content[0].text).not.toBe(true)
+  return JSON.parse(result.content[0].text)
+}
+
+it('asks before choosing a tied target or expanding a layout into deletion or generation at the real tool endpoint', async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'canvas-intent-'))
+  vi.stubEnv('OXLYC_PROJECTS_DIR', path.join(tmp, 'projects'))
+  vi.stubEnv('OXLYC_SETTINGS_DIR', path.join(tmp, 'settings'))
+  vi.stubEnv('OXLYC_CAPABILITY_DIR', path.join(tmp, 'caps'))
+  const runtime = await import('../runtime')
+  const vendor = vi.spyOn(runtime, 'runTask').mockRejectedValue(new Error('Unexpected generation'))
+  let release: (() => void) | undefined
+  try {
+    const { createNamedProject } = await import('./core')
+    const project = createNamedProject('澄清测试')
+    ensureToken()
+    server = await startMcpHttpServer()
+    const scope = { projectId: project.id, canvasId: 'legacy', threadId: 'layout-test', agent: 'hermes' }
+    const token = canvasScopeToken({ ...scope, attachmentReader: 'hermes', toolDirectory: true })
+    const events: CanvasChatActivity[] = []
+    const begin = (message: string) => {
+      release?.()
+      release = beginCanvasAssistantTurn({ ...scope, message }, event => events.push(event))
+    }
+    const call = (name: string, args: Record<string, unknown>) => canvasToolCall(token, name, args, true)
+    const read = async () => JSON.parse((await call('oxlyc_read_canvas', {})).content[0].text).nodes as Array<{ id: string; position: { x: number; y: number } }>
+    const move = (nodeId: string) => call('oxlyc_edit_canvas', { operations: [{ type: 'update', nodeId, position: { x: 321, y: 432 } }] })
+    begin('创建两个片头节点')
+    await reviewRequest(token, '创建两个片头节点', '新节点', ['create'], true)
+    const created = await call('oxlyc_add_nodes', { nodes: [{ kind: 'image', title: '片头' }, { kind: 'video', title: '片头' }] })
+    expect(created.isError, created.content[0].text).not.toBe(true)
+    const [first, second] = JSON.parse(created.content[0].text).ids as string[]
+    const before = await read()
+    begin('把片头移到右边')
+    expect((await call('oxlyc_find_canvas_nodes', { query: '片头' })).isError).not.toBe(true)
+    await reviewRequest(token, '把片头移到右边', '片头', ['layout'], true, [first])
+    expect(canvasReply(await move(first))).toMatchObject({ status: 'awaiting_user', performed: false })
+    const question = events.filter(event => event.question).at(-1)?.question
+    expect(question?.options.map(option => option.label)).toEqual([expect.stringContaining('图片'), expect.stringContaining('视频')])
+    expect(question?.originCanvasId).toBe('legacy')
+    const render = () => call('oxlyc_generate', { vendor: 'fixture', modelKey: 'fixture', intent: 'image', prompt: '片头' })
+    const remove = () => call('oxlyc_delete_nodes', { nodeIds: [first] })
+    for (const result of await Promise.all([render(), remove(), move(second)]))
+      expect(canvasReply(result)).toMatchObject({ status: 'awaiting_user', performed: false })
+    expect(await read()).toEqual(before)
+    const answer = question!.options[1].value
+    begin(answer)
+    // Even if the provider omits the ID on resumption, the clicked target binds the write.
+    await reviewRequest(token, answer, '片头', ['layout'], true)
+    expect((await move(second)).isError).not.toBe(true)
+    const after = await read()
+    expect(after.find(node => node.id === first)).toEqual(before.find(node => node.id === first))
+    expect(after.find(node => node.id === second)?.position).toEqual({ x: 321, y: 432 })
+    expect(events.filter(event => event.question)).toHaveLength(1)
+    expect(canvasReply(await remove())).toMatchObject({ status: 'awaiting_user', performed: false })
+    expect(events.filter(event => event.question).at(-1)?.question?.options.map(option => option.label)).toEqual(['继续整理布局', '另外删除'])
+    expect(canvasReply(await render())).toMatchObject({ status: 'awaiting_user', performed: false })
+    expect(await read()).toEqual(after)
+    expect(vendor).not.toHaveBeenCalled()
+  } finally {
+    release?.(); vendor.mockRestore(); await server?.close(); server = null
+    vi.unstubAllEnvs(); fs.rmSync(tmp, { recursive: true, force: true })
+  }
+})
+
+it('keeps a Hermes whole-canvas workflow in the reviewed project, including empty nodes and repeat requests', async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'canvas-workflow-'))
+  vi.stubEnv('OXLYC_PROJECTS_DIR', path.join(tmp, 'projects'))
+  vi.stubEnv('OXLYC_SETTINGS_DIR', path.join(tmp, 'settings'))
+  vi.stubEnv('OXLYC_CAPABILITY_DIR', path.join(tmp, 'caps'))
+  let release: (() => void) | undefined
+  try {
+    const { createNamedProject } = await import('./core')
+    const project = createNamedProject('流程整理')
+    ensureToken()
+    server = await startMcpHttpServer()
+    const scope = { projectId: project.id, canvasId: 'legacy', threadId: 'workflow-layout', agent: 'hermes' }
+    const token = canvasScopeToken({ ...scope, attachmentReader: 'hermes', toolDirectory: true })
+    const events: CanvasChatActivity[] = []
+    const begin = async (message: string, effects: CanvasEffect[]) => {
+      release?.()
+      release = beginCanvasAssistantTurn({ ...scope, message }, event => events.push(event))
+      await reviewRequest(token, message, '当前整张画布', effects, true)
+    }
+    const call = async (name: string, args: Record<string, unknown> = {}) => canvasReply(await canvasToolCall(token, name, args, true))
+    await begin('建立图片节点并连线', ['create', 'connect'])
+    const { ids: [result, source] } = await call('oxlyc_add_nodes', {
+      nodes: [{ kind: 'image', title: '结果', x: 0, y: 0 }, { kind: 'image', title: '来源', x: 2500, y: 0 }],
+    })
+    await call('oxlyc_connect_nodes', { connections: [{ source, target: result }] })
+    await begin('整理画布', ['layout'])
+    const first = await call('oxlyc_organize_canvas')
+    expect(first.results[0]).toMatchObject({ mode: 'flow', overlapCount: 0 })
+    expect(first.results[0].movedCount).toBeGreaterThan(0)
+    const { nodes } = await call('oxlyc_read_canvas')
+    expect(nodes).toHaveLength(2)
+    expect(nodes.map((n: { id: string }) => n.id)).toEqual([result, source])
+    expect(nodes[1].position.x).toBeLessThan(nodes[0].position.x)
+    expect((await call('oxlyc_organize_canvas')).results[0].movedCount).toBe(0)
+    expect(events.filter(event => event.status === 'error' || event.question)).toHaveLength(0)
+  } finally {
+    release?.(); await server?.close(); server = null
+    vi.unstubAllEnvs(); fs.rmSync(tmp, { recursive: true, force: true })
+  }
+})
+
+it('creates a new picture beside an existing shot and resumes a confirmed creation without asking again', async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'canvas-resume-create-'))
+  vi.stubEnv('OXLYC_PROJECTS_DIR', path.join(tmp, 'projects'))
+  vi.stubEnv('OXLYC_SETTINGS_DIR', path.join(tmp, 'settings'))
+  vi.stubEnv('OXLYC_CAPABILITY_DIR', path.join(tmp, 'caps'))
+  let release: (() => void) | undefined
+  try {
+    const { createNamedProject } = await import('./core')
+    const project = createNamedProject('站位图确认回归')
+    ensureToken()
+    server = await startMcpHttpServer()
+    const scope = { projectId: project.id, canvasId: 'legacy', threadId: 'create-blocking', agent: 'hermes' }
+    const token = canvasScopeToken({ ...scope, attachmentReader: 'hermes', toolDirectory: true })
+    const events: CanvasChatActivity[] = []
+    const begin = (message: string) => {
+      release?.()
+      release = beginCanvasAssistantTurn({ ...scope, message }, event => events.push(event))
+    }
+    const call = (name: string, args: Record<string, unknown>) => canvasToolCall(token, name, args, true)
+    const target = '镜中被掀开的幕帘'
+    const other = '下一镜'
+    begin('创建两个视频镜头')
+    await reviewRequest(token, '创建两个视频镜头', '新镜头', ['create'], true)
+    const setup = await call('oxlyc_add_nodes', { nodes: [{ kind: 'video', title: target }, { kind: 'video', title: other }] })
+    expect(setup.isError, setup.content[0].text).not.toBe(true)
+    const [anchor, unrelated] = JSON.parse(setup.content[0].text).ids as string[]
+    const request = '在「镜中被掀开的幕帘」旁新建站位图图片节点'
+    const addPicture = (title: string) => call('oxlyc_create_image_node', { title, prompt: '绘制人物站位。' })
+
+    // The selected video is the location of a new node. It does not have to appear in a create call.
+    begin(request)
+    await reviewRequest(token, request, target, ['create'], true, [anchor])
+    const created = await addPicture('首张站位草稿')
+    expect(created.isError, created.content[0].text).not.toBe(true)
+    expect(events.filter(event => event.question)).toHaveLength(0)
+
+    // If the caller goes outside the reviewed scope, continuing the original task restores the same review.
+    begin(request)
+    await reviewRequest(token, request, target, ['create'], true, [anchor])
+    const duplicateOther = () => call('oxlyc_edit_canvas', { operations: [{ type: 'duplicate', nodeIds: [unrelated] }] })
+    expect(canvasReply(await duplicateOther())).toMatchObject({ status: 'awaiting_user', performed: false })
+    const question = events.find(event => event.question)!.question!
+    expect(question.options[0].label).toBe('继续新建内容')
+    begin('关于“' + question.prompt + '”：' + question.options[0].value)
+    // The assistant can keep its original quote and omit IDs on the resumed review.
+    await reviewRequest(token, request, target, ['create'], true)
+    const wrong = await duplicateOther()
+    expect(canvasReply(wrong)).toMatchObject({ status: 'blocked', performed: false, reason: 'target_out_of_scope',
+      reviewed: { nodeIds: [anchor] } })
+    const resumed = await addPicture('确认后的站位草稿')
+    expect(resumed.isError, resumed.content[0].text).not.toBe(true)
+    expect(events.filter(event => event.question)).toHaveLength(1)
+    const canvas = JSON.parse((await call('oxlyc_read_canvas', {})).content[0].text)
+    expect(canvas.nodes.map((node: {title: string}) => node.title)).toEqual([target, other, '首张站位草稿', '确认后的站位草稿'])
+  } finally {
+    release?.(); await server?.close(); server = null
+    vi.unstubAllEnvs(); fs.rmSync(tmp, { recursive: true, force: true })
+  }
+})
+
+it('resumes a confirmed A/B plan correction after repeated denials without marking the Hermes tool server unhealthy', async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'canvas-resume-scene-plan-'))
+  vi.stubEnv('OXLYC_PROJECTS_DIR', path.join(tmp, 'projects'))
+  vi.stubEnv('OXLYC_SETTINGS_DIR', path.join(tmp, 'settings'))
+  vi.stubEnv('OXLYC_CAPABILITY_DIR', path.join(tmp, 'caps'))
+  let release: (() => void) | undefined
+  try {
+    const { createNamedProject } = await import('./core')
+    const { projectDirById } = await import('../projects/repository')
+    const { inspectSceneBlocking, saveSceneBlocking } = await import('../sceneBlocking/store')
+    const { id: projectId } = createNamedProject('帘内外站位回归')
+    const root = projectDirById(projectId)!
+    const file = path.join(root, '.oxlyc/project.json')
+    const project = JSON.parse(fs.readFileSync(file, 'utf8'))
+    const canvasId = 'room-canvas'
+    const sceneId = '01'
+    const sceneDraft = (slot: 'A' | 'B') => ({ id: 'draft-' + slot, kind: 'image', title: '站位 ' + slot,
+      position: { x: 0, y: 0 }, prompt: '旧站位图', meta: { sceneBlockingSceneId: sceneId, sceneBlockingSlot: slot } })
+    const script = ['SC01 宴会厅洗手间 夜 内', 'Julian 站在幕帘外。', 'SC02 宴会大厅 夜 内', '宾客交谈。']
+    project.payload.workbenchDocument = { contentJson: { type: 'doc', content: script.map(text =>
+      ({ type: 'paragraph', content: [{ type: 'text', text }] })) } }
+    project.payload.generationCanvases = [{ id: canvasId, name: sceneId, snapshot: {
+      nodes: [sceneDraft('A'), sceneDraft('B'), { id: 'shot-1', kind: 'video', title: '01-1 幕帘', prompt: '他停在幕帘前。', position: { x: 0, y: 0 } }],
+      edges: [], groups: [],
+    } }]
+    project.payload.activeGenerationCanvasId = canvasId
+    project.payload.generationCanvas = project.payload.generationCanvases[0].snapshot
+    fs.writeFileSync(file, JSON.stringify(project))
+    const frame = (prompt: string) => ({ prompt, description: prompt, actors: [], anchors: [] })
+    const initial = saveSceneBlocking(root, { projectId, sceneId, expectedRevision: 0,
+      patch: { canvasId, A: frame('旧起始站位'), B: frame('旧调度后站位'), movement: '他靠近幕帘。' } })
+
+    ensureToken()
+    server = await startMcpHttpServer()
+    const scope = { projectId, canvasId, threadId: 'confirmed-scene-plan', agent: 'hermes' }
+    const token = canvasScopeToken({ ...scope, attachmentReader: 'hermes', toolDirectory: true })
+    const events: CanvasChatActivity[] = []
+    const begin = (message: string) => {
+      release?.()
+      release = beginCanvasAssistantTurn({ ...scope, message }, event => events.push(event))
+    }
+    const call = async (name: string, args: Record<string, unknown>) => canvasReply(await canvasToolCall(token, name, args, true))
+    const request = '保存本场站位计划，让 Julian 在幕帘外，更新起始和调度后两张站位草稿。'
+    const ids = ['draft-A', 'draft-B']
+    begin(request)
+    expect(await call(CANVAS_INTENT_TOOL, { userQuote: request, target: '本场计划和两张站位草稿', effects: ['edit'], nodeIds: ids }))
+      .toMatchObject({ status: 'ready', nodeIds: ids })
+    expect(await call('oxlyc_delete_nodes', { nodeIds: ['shot-1'] })).toMatchObject({ status: 'awaiting_user', performed: false })
+    const question = events.find(event => event.question)!.question!
+    begin('关于“' + question.prompt + '”：' + question.options.find(option => option.id === 'original')!.value)
+
+    const approved = { target: '本场计划和两张站位草稿', effects: ['edit'], nodeIds: ids }
+    expect(await call('oxlyc_delete_nodes', { nodeIds: ['shot-1'] }))
+      .toMatchObject({ status: 'blocked', performed: false, reason: 'review_required', reviewed: approved })
+    const plan = await call(SCENE_BLOCKING_TOOL, { action: 'read', sceneId })
+    const update = { action: 'save', sceneId, expectedRevision: plan.revision, sourceRevision: plan.sourceRevision,
+      patch: { A: frame('Julian 在帘外的起始站位'), B: frame('Julian 在帘外的调度后站位'), movement: '他停在幕帘外。' } }
+    expect(await call(CANVAS_INTENT_TOOL, { ...approved, userQuote: '缩写过的按钮文案', nodeIds: [...ids, 'shot-1'] }))
+      .toMatchObject({ status: 'blocked', performed: false, reason: 'target_out_of_scope', reviewed: approved })
+    expect(await call(SCENE_BLOCKING_TOOL, { ...update, patch: { ...update.patch, bindings: { 'shot-1': 'B' } } }))
+      .toMatchObject({ status: 'blocked', performed: false, reason: 'target_out_of_scope', reviewed: approved })
+    expect(await call(SCENE_BLOCKING_TOOL, { ...update, expectedRevision: 0 }))
+      .toMatchObject({ status: 'blocked', performed: false, reason: 'revision_changed' })
+    expect(inspectSceneBlocking(root, { projectId, sceneId }).record).toEqual(initial.record)
+
+    expect(await call(CANVAS_INTENT_TOOL, { ...approved, userQuote: '缩写过的按钮文案' }))
+      .toMatchObject({ status: 'ready', ...approved })
+    const saved = await call(SCENE_BLOCKING_TOOL, update)
+    expect(saved.record).toMatchObject({ ...update.patch, revision: initial.record!.revision + 1, bindings: {} })
+    expect(saved.drafts).toEqual([{ nodeId: ids[0], slot: 'A' }, { nodeId: ids[1], slot: 'B' }])
+    expect(events.filter(event => event.question)).toHaveLength(1)
+    expect(events).toContainEqual(expect.objectContaining({ status: 'error', message: expect.stringContaining('节点范围') }))
+  } finally {
+    release?.()
+    await server?.close()
+    server = null
+    vi.unstubAllEnvs()
+    fs.rmSync(tmp, { recursive: true, force: true })
+  }
+})
+
+it('asks which writer to use for an attached Word script and resumes its breakdown with the selected package on the next turn', async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'canvas-drama-writer-'))
+  vi.stubEnv('OXLYC_PROJECTS_DIR', path.join(tmp, 'projects'))
+  vi.stubEnv('OXLYC_SETTINGS_DIR', path.join(tmp, 'settings'))
+  vi.stubEnv('OXLYC_CAPABILITY_DIR', path.join(tmp, 'caps'))
+  let release: (() => void) | undefined
+  try {
+    const { createNamedProject } = await import('./core')
+    const { projectDirById } = await import('../projects/repository')
+    const { setWritingDirectory } = await import('../dramaAssets/writingDirectory')
+    const project = createNamedProject('雨夜候车室')
+    const root = projectDirById(project.id)!
+    const media = path.join(root, 'assets', 'imported')
+    fs.mkdirSync(media, { recursive: true })
+    const bytes = zipSync({
+      '[Content_Types].xml': Buffer.from('<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>'),
+      '_rels/.rels': Buffer.from('<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="r1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>'),
+      'word/document.xml': Buffer.from('<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>SC01 候车室 夜 内</w:t></w:r></w:p><w:p><w:r><w:t>雨打在站牌上。</w:t></w:r></w:p></w:body></w:document>'),
+    })
+    fs.writeFileSync(path.join(media, '01.docx'), bytes)
+    const document = { id: 'attachment-1', fileName: '01.docx', kind: 'file' as const, sizeBytes: bytes.length,
+      contentType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      url: 'oxlyc-local://asset/' + project.id + '/assets/imported/01.docx' }
+    const writers = path.join(tmp, 'writers')
+    fs.mkdirSync(writers)
+    setWritingDirectory(writers)
+    for (const name of ['ink', 'film']) {
+      fs.writeFileSync(path.join(writers, name + '.md'), '---\nname: ' + name + '\ndescription: Test writer\n---\nRules for ' + name)
+    }
+    ensureToken()
+    server = await startMcpHttpServer()
+    const url = 'http://127.0.0.1:' + server.port + '/mcp/canvas'
+    const scope = { projectId: project.id, canvasId: 'main', threadId: 'breakdown', agent: 'hermes' }
+    const activity: CanvasChatActivity[] = []
+    const token = canvasScopeToken({ ...scope, attachmentReader: 'hermes', toolDirectory: true })
+    const run = async (args: Record<string, unknown>) => {
+      const reply = await fetch(url, { method: 'POST', headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json' },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'oxlyc_canvas_run',
+          arguments: { name: DRAMA_ANALYSIS_TOOL, arguments: args } } }) })
+      const { result } = await reply.json()
+      expect(result.isError, result.content[0].text).not.toBe(true)
+      return JSON.parse(result.content[0].text)
+    }
+    release = beginCanvasAssistantTurn({ ...scope, message: '先拆资产', attachments: [document] }, entry => activity.push(entry))
+    await reviewRequest(token, '先拆资产', '附件剧本', ['edit'], true)
+    const pending = await run({ action: 'start' })
+    expect(pending.taskId).toBeUndefined()
+    expect(pending.libraryLink).toBeUndefined()
+    const question = activity.find(entry => entry.kind === 'question')?.question
+    expect(question?.prompt).toContain('全剧资产')
+    expect(question?.options.some(option => option.label.includes('ink'))).toBe(true)
+    const film = pending.choices.find((writer: {name: string}) => writer.name === 'film')
+    const answer = question!.options.find(option => option.value.includes(film.id))!
+    expect(answer.label).toContain('film')
+    expect(fs.existsSync(path.join(root, '.oxlyc/drama-analysis'))).toBe(false)
+    release()
+    release = beginCanvasAssistantTurn({ ...scope, message: answer.value, priorDocuments: [{ ...document, id: 'previous-1' }] }, entry => activity.push(entry))
+    await reviewRequest(token, answer.value, '附件剧本', ['edit'], true)
+    const job = await run({ action: 'start', mode: 'full', promptSkill: film.id, attachmentId: 'previous-1' })
+    expect(job.nextUnit.text).toContain('雨打在站牌上')
+    expect(job.libraryLink).toContain('?task=' + job.taskId)
+    expect(await run({ action: 'material', taskId: job.taskId, path: 'writing/SKILL.md' })).toMatchObject({
+      text: expect.stringContaining('Rules for film'),
+    })
+  } finally {
+    release?.(); await server?.close(); server = null
+    vi.unstubAllEnvs(); fs.rmSync(tmp, { recursive: true, force: true })
+  }
+})
+
 it('shares one project analysis between a native turn and the project BOT through their actual HTTP scopes', async () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'drama-project-mcp-'))
   vi.stubEnv('OXLYC_PROJECTS_DIR', path.join(tmp, 'projects'))
@@ -66,8 +403,10 @@ it('shares one project analysis between a native turn and the project BOT throug
       fetch('http://127.0.0.1:' + port + route, { method: 'POST', headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json' },
         body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }) })
     const scope = { projectId: project.id, canvasId: 'first', agent: 'minimax' }
-    release = beginCanvasAssistantTurn(scope)
+    const instruction = '保存剧本及站位并放置站位图，再拆解资产。'
+    release = beginCanvasAssistantTurn({ ...scope, message: instruction })
     const native = canvasTurnScopeToken(scope), bot = botDramaToken(project.id, token)
+    await reviewRequest(native, instruction, '剧本与站位图', ['edit', 'create'])
     const call = async (route: string, token: string, args: Record<string, unknown>) =>
       (await (await request(route, token, 'tools/call', { name: DRAMA_ANALYSIS_TOOL, arguments: args })).json()).result
     const decode = (reply: { isError?: boolean; content: { text: string }[] }) => {
@@ -76,7 +415,86 @@ it('shares one project analysis between a native turn and the project BOT throug
     }
     expect((await request(DRAMA_BOT_MCP_PATH, token, 'tools/list', {})).status).toBe(401)
     expect((await request('/mcp', bot, 'tools/list', {})).status).toBe(401)
-    expect((await (await request(DRAMA_BOT_MCP_PATH, bot, 'tools/list', {})).json()).result.tools.map((t: { name: string }) => t.name)).toEqual([DRAMA_ANALYSIS_TOOL])
+    const canvasBot = botCanvasToken(project.id, token)
+    expect((await request(CANVAS_BOT_MCP_PATH, bot, 'tools/list', {})).status).toBe(401)
+    expect((await request('/mcp', canvasBot, 'tools/list', {})).status).toBe(401)
+    const projectTools = (await (await request(CANVAS_BOT_MCP_PATH, canvasBot, 'tools/list', {})).json()).result.tools
+    expect(projectTools.map((tool: {name: string}) => tool.name)).toContain('oxlyc_manage_canvas_scenes')
+    expect(projectTools.find((tool: {name: string}) => tool.name === 'oxlyc_read_canvas').inputSchema.required).not.toContain('projectId')
+    const scopedCall = async (name: string, args: Record<string, unknown> = {}) =>
+      (await (await request(CANVAS_BOT_MCP_PATH, canvasBot, 'tools/call', { name, arguments: args })).json()).result
+    createNamedProject('另一个项目')
+    expect(decode(await scopedCall('oxlyc_list_projects')).projects.map((p: {id: string}) => p.id)).toEqual([project.id])
+    expect((await scopedCall('oxlyc_read_canvas')).isError).not.toBe(true)
+    expect((await scopedCall('oxlyc_read_canvas', { projectId: 'other' })).isError).toBe(true)
+    expect((await (await request(DRAMA_BOT_MCP_PATH, bot, 'tools/list', {})).json()).result.tools.map((t: { name: string }) => t.name).sort())
+      .toEqual([DRAMA_ANALYSIS_TOOL, ASSET_PROMPT_REWRITE_TOOL, SCENE_BLOCKING_TOOL, BOT_SHOT_TOOL].sort())
+    const crossProject = { name: ASSET_PROMPT_REWRITE_TOOL, arguments: { action: 'read', projectId: 'other' } }
+    const publishedTools = async (route: string, credentials: string) =>
+      (await (await request(route, credentials, 'tools/list', {})).json()).result.tools
+    const actions = (tools: { name: string; inputSchema: { properties: { action: { enum: string[] } } } }[]) =>
+      tools.find(t => t.name === ASSET_PROMPT_REWRITE_TOOL)?.inputSchema.properties.action.enum
+    expect(actions(await publishedTools(DRAMA_BOT_MCP_PATH, bot))).toEqual(['read', 'material', 'submit', 'read_card'])
+    expect(actions(await publishedTools('/mcp/canvas', native))).toContain('update_card')
+    const direct = { name: ASSET_PROMPT_REWRITE_TOOL, arguments: { action: 'update_card', assetId: 'card', version: 'v', edits: { zh: '成品' } } }
+    const botWrite = (await (await request(DRAMA_BOT_MCP_PATH, bot, 'tools/call', direct)).json()).result
+    expect(botWrite.isError).toBe(true)
+    expect(botWrite.content[0].text).toContain('候选')
+    for (const [route, credentials] of [[DRAMA_BOT_MCP_PATH, bot], ['/mcp/canvas', native]]) {
+      expect((await (await request(route, credentials, 'tools/call', crossProject)).json()).result.isError).toBe(true)
+    }
+    expect((await (await request('/mcp', token, 'tools/call', crossProject)).json()).error).toBeTruthy()
+    const shot = async (route:string, credentials:string, args:Record<string,unknown>) =>
+      (await (await request(route,credentials,'tools/call',{name:BOT_SHOT_TOOL,arguments:args})).json()).result
+    expect(decode(await shot(DRAMA_BOT_MCP_PATH,bot,{action:'scenes'})).entries.length).toBeGreaterThan(0)
+    expect((await shot(DRAMA_BOT_MCP_PATH,bot,{action:'scenes',projectId:'other'})).isError).toBe(true)
+    expect((await shot(DRAMA_BOT_MCP_PATH,bot,{action:'generate',targetCanvasId:'first',videoId:'v',imageNodeId:'i',intent:'video'})).isError).toBe(true)
+    expect((await request('/mcp',token,'tools/list',{})).status).toBe(200)
+    for (const [route,credentials] of [['/mcp',token],['/mcp/canvas',native]]) {
+      const tools=(await (await request(route,credentials,'tools/list',{})).json()).result.tools
+      expect(tools.some((t:{name:string}) => t.name === BOT_SHOT_TOOL)).toBe(false)
+    }
+    const blocking = async (route: string, token: string, args: Record<string, unknown>) =>
+      (await (await request(route, token, 'tools/call', { name: SCENE_BLOCKING_TOOL, arguments: args })).json()).result
+    expect((await blocking(DRAMA_BOT_MCP_PATH, bot, { action:'list',projectId:'other' })).isError).toBe(true)
+    const inventory = decode(await blocking(DRAMA_BOT_MCP_PATH, bot, { action:'list' }))
+    expect(inventory.scenes.map((s:{sceneId:string}) => s.sceneId)).toEqual(['01'])
+    const reading = decode(await blocking('/mcp/canvas',native,{action:'read',sceneId:'01'}))
+    expect(reading.sourceText).toContain('钟声响起')
+    expect(reading.skill).toContain('45°')
+    const plan = { action:'save',sceneId:'01',expectedRevision:0,sourceRevision:reading.sourceRevision,
+      patch:{movement:'',A:{prompt:'灰色候车室，45°俯拍',description:'空场',actors:[],anchors:[{label:'圆钟',x:50,y:20}]}} }
+    const saved = decode(await blocking(DRAMA_BOT_MCP_PATH,bot,plan))
+    const retried = decode(await blocking('/mcp/canvas',native,plan))
+    expect(retried.record.revision).toBe(saved.record.revision)
+    expect(decode(await blocking('/mcp/canvas',native,{action:'read',sceneId:'01',shotKey:'scene-default'}))).toMatchObject({ readyA: false, shotDirection: expect.stringContaining('空场') })
+    const uploaded = {action:'register',title:'聊天中的新剧本',script:'第1集\nSC07 车站\n他在站台等候。\n第2集\nSC07 客厅\n她打开了门。'}
+    const registered = decode(await blocking(DRAMA_BOT_MCP_PATH,bot,uploaded))
+    expect(decode(await blocking('/mcp/canvas',native,uploaded))).toEqual(registered)
+    const linked = decode(await blocking('/mcp/canvas',native,{action:'list',sourceKey:registered.sourceKey}))
+    expect(linked.scenes.map((s:{sceneId:string}) => s.sceneId)).toEqual(['1-07','2-07'])
+    const original = decode(await blocking('/mcp/canvas',native,{action:'read',sceneId:'2-07',sourceKey:registered.sourceKey}))
+    const saveChat = {...plan,sceneId:'2-07',sourceKey:registered.sourceKey,sourceRevision:original.sourceRevision}
+    decode(await blocking('/mcp/canvas',native,saveChat))
+    const changed = {...uploaded,script:uploaded.script.replace('打开了门','关上了门')}
+    expect((await blocking(DRAMA_BOT_MCP_PATH,bot,changed)).isError).toBe(true)
+    decode(await blocking(DRAMA_BOT_MCP_PATH,bot,{...changed,expectedSourceRevision:registered.revision}))
+    const resumedChat = decode(await blocking(DRAMA_BOT_MCP_PATH,bot,{action:'read',sceneId:'2-07'}))
+    expect(resumedChat.sourceText).toContain('关上了门')
+    expect(resumedChat.sourceIssue).toContain('修改')
+    expect((await blocking('/mcp/canvas',native,saveChat)).isError).toBe(true)
+    const other = decode(await blocking('/mcp/canvas',native,{...uploaded,title:'另一份同场号的剧本'}))
+    const otherSource = {sourceKey:other.sourceKey,sceneId:'2-07'}
+    const conflictList = decode(await blocking(DRAMA_BOT_MCP_PATH,bot,{action:'list',sourceKey:other.sourceKey}))
+    const conflicting = conflictList.scenes.find((s:{sceneId:string}) => s.sceneId==='2-07')
+    expect(conflicting).toMatchObject({status:'source_conflict',readyA:false,readyB:false})
+    expect(conflicting).not.toHaveProperty('revision')
+    for (const args of [{action:'read'}, {action:'read',shotKey:'shot-1'}, saveChat, {action:'place',expectedRevision:1}]) {
+      const rejected = await blocking('/mcp/canvas',native,{...args,...otherSource})
+      expect(rejected.isError).toBe(true)
+      expect(rejected.content[0].text).toContain('另一份剧本')
+    }
+    expect(decode(await blocking(DRAMA_BOT_MCP_PATH,bot,{action:'read',sceneId:'2-07',sourceKey:registered.sourceKey})).record.source.sourceKey).toBe(registered.sourceKey)
     expect((await call(DRAMA_BOT_MCP_PATH, bot, { action: 'status', projectId: 'other' })).isError).toBe(true)
     const job = decode(await call('/mcp/canvas', native, { action: 'start', mode: 'analysis' }))
     expect(job).toMatchObject({ status: 'collecting', total: 1, completed: 0 })
@@ -90,6 +508,30 @@ it('shares one project analysis between a native turn and the project BOT throug
     expect(receipt).toMatchObject({ status: 'analysis', completed: 1, openAction: { projectId: project.id, taskId: job.taskId } })
     expect(receipt.libraryLink).toContain('?task=' + job.taskId)
     expect(decode(await call('/mcp/canvas', native, { action: 'status', taskId: job.taskId }))).toEqual(receipt)
+    const { importDramaMasterTable } = await import('../shared/drama/model')
+    const { writeDramaDocument, readDramaDocument } = await import('../dramaAssets/libraryStore')
+    const oldPrompt = '旧铜钟，侧面刻有细纹。'.repeat(300)
+    const library = importDramaMasterTable({ ...payload, assets: { ...payload.assets, 道具资产: [['圆钟', '场次 01', oldPrompt]] } })
+    expect(writeDramaDocument(root, project.id, 0, { library }).ok).toBe(true)
+    const rewrite = async (route: string, credentials: string, args: Record<string, unknown>) =>
+      decode((await (await request(route, credentials, 'tools/call', { name: ASSET_PROMPT_REWRITE_TOOL, arguments: args })).json()).result)
+    const selectionInfo = await rewrite('/mcp/canvas', native, { action: 'material', path: WRITING_SELECTION_PATH })
+    expect(selectionInfo).toMatchObject({ name: expect.any(String), ruleSource: expect.any(String) })
+    expect(selectionInfo.assets).toBeUndefined()
+    expect(selectionInfo.text).toBeUndefined()
+    const card = library.assets.find(asset => asset.category === 'prop')!
+    const selection = { assetIds: [card.id], promptSkill: '' }
+    const read = await rewrite('/mcp/canvas', native, { ...selection, action: 'read' })
+    expect(read.assets).toMatchObject([{ id: card.id, hasCandidate: false }])
+    const input = await rewrite(DRAMA_BOT_MCP_PATH, bot, { action: 'material', path: read.assets[0].contextMaterial.path })
+    expect(JSON.parse(input.text)).toMatchObject({ id: card.id, currentPrompt: oldPrompt })
+    const submitted = await rewrite(DRAMA_BOT_MCP_PATH, bot, { ...selection, action: 'submit', version: read.version, changes: [{ id: card.id, prompt: '铜壳圆钟，白色表盘' }] })
+    expect(submitted.libraryLink).toContain(dramaPromptPreviewLink(project.id))
+    expect(readDramaLibraryLink(dramaPromptPreviewLink(project.id), project.id)).toEqual({ projectId: project.id, openRewrite: true })
+    expect(readDramaLibraryLink(dramaPromptPreviewLink(project.id), 'another')).toBeNull()
+    const reread = await rewrite('/mcp/canvas', native, { ...selection, action: 'read' })
+    expect(reread.assets).toMatchObject([{ id: card.id, hasCandidate: true }])
+    expect(readDramaDocument(root, project.id).revision).toBe(1)
     release()
     doc.payload.workbenchDocument = {}
     doc.payload.generationCanvases = [{ id: 'script-canvas', name: '1-2', snapshot: { nodes: [
@@ -105,17 +547,22 @@ it('shares one project analysis between a native turn and the project BOT throug
     expect(fromNode.nextUnit.text).toContain('经理走来')
     for (const agent of ['hermes', ...NATIVE_CANVAS_AGENTS]) {
       const turn = { projectId: project.id, canvasId: 'script-canvas', agent }
-      release = beginCanvasAssistantTurn(turn)
+      release = beginCanvasAssistantTurn({ ...turn, message: '拆解分场剧本' })
       const token = agent === 'hermes' ? canvasScopeToken({ ...turn, attachmentReader: 'hermes' }) : canvasTurnScopeToken(turn)
+      await reviewRequest(token, '拆解分场剧本', '分场剧本', ['edit'])
       const advertised = (await (await request('/mcp/canvas', token, 'tools/list', {})).json()).result.tools
       expect(advertised.some((tool: { name: string }) => tool.name === DRAMA_ANALYSIS_TOOL), agent).toBe(true)
+      expect(advertised.some((tool: { name: string }) => tool.name === ASSET_PROMPT_REWRITE_TOOL), agent).toBe(true)
       expect(decode(await call('/mcp/canvas', token, selected)).taskId, agent).toBe(fromNode.taskId)
       release()
     }
-    release = beginCanvasAssistantTurn({ ...scope, threadId: 'drama-draft-' + crypto.randomUUID() })
-    const draft = canvasTurnScopeToken(scope)
+    const draftScope = { ...scope, threadId: 'drama-draft-' + crypto.randomUUID() }
+    release = beginCanvasAssistantTurn(draftScope)
+    const draft = canvasTurnScopeToken(draftScope)
     const draftTools = (await (await request('/mcp/canvas', draft, 'tools/list', {})).json()).result.tools
     expect(draftTools.some((tool: { name: string }) => tool.name === DRAMA_ANALYSIS_TOOL)).toBe(false)
+    expect(draftTools.some((tool: { name: string }) => tool.name === ASSET_PROMPT_REWRITE_TOOL)).toBe(false)
+    expect(draftTools.some((tool: { name: string }) => tool.name === SCENE_BLOCKING_TOOL)).toBe(false)
     expect((await (await request('/mcp/canvas', draft, 'tools/call', { name: DRAMA_ANALYSIS_TOOL, arguments: { action: 'start' } })).json()).error).toBeTruthy()
   } finally {
     release?.(); await server?.close(); server = null
@@ -138,8 +585,9 @@ it('installs uploaded Skill packages over the real HTTP tool route for Hermes an
     ensureToken(); server = await startMcpHttpServer()
     for (const agent of ['hermes', 'codex', 'workbuddy']) {
       const scope = { projectId: project.id, canvasId: agent, agent }
-      release = beginCanvasAssistantTurn({ ...scope, attachments: [{ id: 'upload', kind: 'file', fileName: 'writing.zip', contentType: 'application/zip', url: `oxlyc-local://asset/${project.id}/assets/imported/writing.zip` }] })
+      release = beginCanvasAssistantTurn({ ...scope, message: '安装这个写词 Skill', attachments: [{ id: 'upload', kind: 'file', fileName: 'writing.zip', contentType: 'application/zip', url: `oxlyc-local://asset/${project.id}/assets/imported/writing.zip` }] })
       const token = agent === 'hermes' ? canvasScopeToken({ ...scope, attachmentReader: 'hermes' }) : canvasTurnScopeToken(scope)
+      await reviewRequest(token, '安装这个写词 Skill', 'writing.zip', ['install'])
       const call = (attachmentId: string) => fetch(`http://127.0.0.1:${server!.port}/mcp/canvas`, { method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
         body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'oxlyc_install_canvas_skill', arguments: { attachmentId } } }) }).then(response => response.json())
       const reply = await call('upload')
@@ -153,6 +601,32 @@ it('installs uploaded Skill packages over the real HTTP tool route for Hermes an
       expect(expired.error || expired.result?.isError).toBeTruthy()
     }
     expect(skills.listNativeCanvasSkills()).toHaveLength(3)
+    // Same package names, distinct installed Skills. Only the current selection is valid.
+    const [old, selected] = skills.listNativeCanvasSkills()
+    const scope = { projectId: project.id, canvasId: 'hermes', agent: 'hermes', threadId: 'switch' }
+    const token = canvasScopeToken({ ...scope, attachmentReader: 'hermes', toolDirectory: true })
+    const events: CanvasChatActivity[] = []
+    release = beginCanvasAssistantTurn({ ...scope, skillId: selected.id }, event => events.push(event))
+    const run = (name: string, args: Record<string, unknown>) => canvasToolCall(token, name, args, true).then(canvasReply)
+    const blocked = await Promise.all(Array.from({ length: 5 }, (_, i) =>
+      run(CANVAS_CHAT_ATTACHMENT_TOOL, { attachmentId: 'hermes-old', archiveEntry: `old/references/${i}.md` })))
+    const selectedSkill = { name: CANVAS_CREATIVE_SKILL_TOOL, arguments: { name: selected.id } }
+    for (const receipt of blocked) {
+      expect(receipt).toMatchObject({ status: 'blocked', performed: false, reason: 'attachment_unavailable', selectedSkill })
+      expect(receipt).not.toHaveProperty('content')
+    }
+    expect(await run(CANVAS_CREATIVE_SKILL_TOOL, { name: old.id })).toMatchObject({
+      status: 'blocked', performed: false, reason: 'skill_not_selected', selectedSkill,
+    })
+    expect(await run(CANVAS_CREATIVE_SKILL_TOOL, { name: selected.id, resource: 'old/references/example.md' })).toMatchObject({
+      status: 'blocked', performed: false, reason: 'skill_resource_unavailable', selectedSkill,
+    })
+    expect(JSON.stringify(events)).not.toContain(selected.id)
+    expect(events.filter(event => event.status === 'error')).toHaveLength(7)
+    expect(await run(selectedSkill.name, selectedSkill.arguments)).toMatchObject({
+      name: selected.id, files: expect.arrayContaining(['references/example.md']),
+    })
+    expect(await run(selectedSkill.name, { name: selected.id, resource: 'references/example.md' })).toMatchObject({ content: 'Example' })
   } finally {
     release?.(); await server?.close(); server = null
     if (previousProjects === undefined) delete process.env.OXLYC_PROJECTS_DIR; else process.env.OXLYC_PROJECTS_DIR = previousProjects
@@ -170,9 +644,9 @@ it('reads attached project assets through native and explicit Hermes scopes, exc
     const project = core.createNamedProject('Attachment HTTP fixture'), publicToken = ensureToken()
     const root = repository.projectDirById(project.id)!, directory = path.join(root, 'assets', 'imported')
     fs.mkdirSync(directory, { recursive: true }); fs.writeFileSync(path.join(directory, 'script.sql'), 'select \'原始对白\';')
-    const scope = { projectId: project.id, canvasId: 'attachment-canvas', agent: 'codex' }
+    const scope = { projectId: project.id, canvasId: 'attachment-canvas', threadId: 'native-chat', agent: 'codex' }
     release = beginCanvasAssistantTurn({ ...scope, attachments: [{ id: 'script', kind: 'file', fileName: 'script.sql', contentType: 'application/octet-stream', url: `oxlyc-local://asset/${project.id}/assets/imported/script.sql` }] })
-    const token = canvasTurnScopeToken(scope), hermes = { projectId: project.id, canvasId: 'hermes' }
+    const token = canvasTurnScopeToken(scope), hermes = { projectId: project.id, canvasId: scope.canvasId, threadId: 'hermes-chat' }
     releaseHermes = beginCanvasAssistantTurn(hermes)
     const hermesToken = canvasTurnScopeToken(hermes)
     server = await startMcpHttpServer()
@@ -216,7 +690,11 @@ it('reads attached project assets through native and explicit Hermes scopes, exc
     expect(JSON.parse(hermesRead.result.content[0].text).text).toBe('select \'原始对白\';')
     releaseHermes()
     releaseHermes = beginCanvasAssistantTurn({ ...hermes, agent: 'hermes', attachments: prepareHermesCanvasAttachments(attached, project.id, hermes.canvasId) })
-    expect((await call('tools/call', { name: CANVAS_CHAT_ATTACHMENT_TOOL, arguments: { attachmentId: attached[0].id } }, scopedHermesToken)).result.isError).toBe(true)
+    const refused = canvasReply((await call('tools/call', { name: CANVAS_CHAT_ATTACHMENT_TOOL, arguments: { attachmentId: attached[0].id } }, scopedHermesToken)).result)
+    expect(refused).toMatchObject({ status: 'blocked', performed: false, reason: 'attachment_unavailable' })
+    expect(refused).not.toHaveProperty('selectedSkill')
+    expect(JSON.stringify(refused)).not.toContain(attached[0].id)
+    expect(JSON.stringify(refused)).not.toContain('原始对白')
   } finally {
     release?.(); releaseHermes?.(); await server?.close(); server = null
     vi.mocked(readMcpPort).mockReturnValue(null)
@@ -239,8 +717,9 @@ it('serves discovery and reads while a generation is waiting, without crossing r
   try {
     const project = core.createNamedProject('Concurrent MCP fixture'), token = ensureToken()
     const scope = { projectId: project.id, canvasId: 'legacy' }
-    release = beginCanvasAssistantTurn(scope)
+    release = beginCanvasAssistantTurn({ ...scope, message: '生成一张测试图片' })
     server = await startMcpHttpServer()
+    await reviewRequest(canvasTurnScopeToken(scope), '生成一张测试图片', '新图片', ['generate'])
     generation = fetch(`http://127.0.0.1:${server.port}/mcp/canvas`, { method: 'POST', headers: { authorization: `Bearer ${canvasTurnScopeToken(scope)}`, 'content-type': 'application/json' },
       body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'oxlyc_generate', arguments: { projectId: project.id, vendor: 'fixture', modelKey: 'fixture', intent: 'image', prompt: 'fixture' } } }) })
       .then(async response => ({ status: response.status, body: await response.json() }))
@@ -334,7 +813,66 @@ describe('capabilityCore/mcpHttpServer', () => {
       expect(stopped.body.result.isError).toBe(true)
     } finally { release(); await server.close(); server = null }
   })
-  it.skipIf(!process.env.OXLYC_TEST_MCP_PYTHON)('real native Hermes BOT profiles discover and read their signed project analysis', async () => {
+  it('runs the Hermes directory over the scoped protocol and preserves its tool results and lease errors', async () => {
+    ensureToken()
+    const scope = { projectId: 'directory-project', canvasId: 'board', threadId: 'chat' }
+    const token = canvasScopeToken({ ...scope, attachmentReader: 'hermes', toolDirectory: true })
+    const release = beginCanvasAssistantTurn({ ...scope, agent: 'hermes' })
+    server = await startMcpHttpServer()
+    const request = async (method: string, params: Record<string, unknown>) => {
+      const res = await fetch(`http://127.0.0.1:${server!.port}/mcp/canvas`, {
+        method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
+      })
+      return (await res.json()).result
+    }
+    try {
+      expect((await request('tools/list', {})).tools.map((tool: { name: string }) => tool.name)).toEqual(['oxlyc_canvas_directory', 'oxlyc_canvas_run'])
+      const discovery = await request('tools/call', { name: 'oxlyc_canvas_directory', arguments: { tool: CANVAS_CREATIVE_SKILL_TOOL } })
+      expect(JSON.parse(discovery.content[0].text).tools[0].inputSchema).toBeDefined()
+      const read = () => request('tools/call', { name: 'oxlyc_canvas_run', arguments: { name: CANVAS_CREATIVE_SKILL_TOOL, arguments: { name: CANVAS_CREATIVE_SKILLS[0].name } } })
+      expect((await read()).isError).not.toBe(true)
+      release()
+      expect((await read()).isError).toBe(true)
+    } finally { release(); await server.close(); server = null }
+  })
+  it.skipIf(!process.env.OXLYC_TEST_MCP_PYTHON)('real Hermes exposes the two directory tools and reads the selected Skill after five stale archive requests', async () => {
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'oxlyc-hermes-directory-'))
+    const scope = { projectId: 'directory-project', canvasId: 'board', threadId: 'sdk-chat' }
+    vi.stubEnv('OXLYC_CAPABILITY_DIR', path.join(home, 'caps'))
+    vi.stubEnv('OXLYC_SETTINGS_DIR', path.join(home, 'settings'))
+    let release: (() => void) | undefined
+    try {
+      const { installNativeCanvasSkillPackage } = await import('../ai/nativeCanvas/skills')
+      const { describeNativeSkill } = await import('../ai/nativeCanvas/skillPackage')
+      const { skill } = installNativeCanvasSkillPackage(describeNativeSkill([
+        { relativePath: 'SKILL.md', bytes: Buffer.from('# Current\nRead references/example.md') },
+        { relativePath: 'references/example.md', bytes: Buffer.from('Current reference') },
+      ], 'current'))
+      ensureToken()
+      const token = canvasScopeToken({ ...scope, attachmentReader: 'hermes', toolDirectory: true })
+      release = beginCanvasAssistantTurn({ ...scope, agent: 'hermes', skillId: skill.id })
+      server = await startMcpHttpServer()
+      const name = 'canvas_0123456789abcdef0000_v11'
+      fs.writeFileSync(path.join(home, 'config.yaml'), JSON.stringify({
+        platform_toolsets: { api_server: [name] }, tools: { tool_search: { enabled: 'off' } },
+        mcp_servers: { [name]: { url: `http://127.0.0.1:${server.port}/mcp/canvas`, headers: { Authorization: `Bearer ${token}` }, enabled: true } },
+      }))
+      const python = process.env.OXLYC_TEST_MCP_PYTHON!
+      const result = await promisify(execFile)(python, [path.resolve('scripts/check-hermes-mcp-multiplex.py'), home], {
+        windowsHide: true, timeout: 45000,
+        env: { ...await prepareHermesNetworkEnvironment(python, process.env), HERMES_HOME: home,
+          PYTHONIOENCODING: 'utf-8', TEST_MCP_DIRECTORY: '1', TEST_MCP_SKILL: CANVAS_CREATIVE_SKILLS[0].name, TEST_SELECTED_SKILL: skill.id },
+      })
+      expect(result.stdout).toContain('Hermes directory and scoped execution')
+    } finally {
+      release?.()
+      await server?.close(); server = null
+      vi.unstubAllEnvs()
+      fs.rmSync(home, { recursive: true, force: true })
+    }
+  }, 50000)
+  it.skipIf(!process.env.OXLYC_TEST_MCP_PYTHON)('real native Hermes BOT profiles run signed project analysis with isolated project routing', async () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'oxlyc-drama-hermes-'))
     vi.stubEnv('OXLYC_PROJECTS_DIR', path.join(tmp, 'projects'))
     vi.stubEnv('OXLYC_SETTINGS_DIR', path.join(tmp, 'settings'))
@@ -342,7 +880,9 @@ describe('capabilityCore/mcpHttpServer', () => {
     try {
       const { createNamedProject } = await import('./core')
       const { projectDirById } = await import('../projects/repository')
-      const { ensureBotDramaServer, projectBotProfileHome } = await import('../bots/projectBotHome')
+      const { ensureBotDramaServer, projectBotHome, projectBotProfileHome } = await import('../bots/projectBotHome')
+      const { ensureProjectScopePlugin } = await import('../ai/hermes/projectScopePlugin')
+      const { projectBoardId } = await import('../kanban/projectBoard')
       const project = createNamedProject('BOT 原生发现'), dir = projectDirById(project.id)!
       const file = path.join(dir, '.oxlyc', 'project.json'), document = JSON.parse(fs.readFileSync(file, 'utf8'))
       document.payload.workbenchDocument = { contentJson: { type: 'doc', content: ['SC01 内 夜', '红伞撑开。', 'SC02 外 日', '旧伞收起。']
@@ -350,19 +890,24 @@ describe('capabilityCore/mcpHttpServer', () => {
       fs.writeFileSync(file, JSON.stringify(document))
       const scope = { id: project.id, dir, storage: dir }
       server = await startMcpHttpServer()
-      const homes = ['production-designer', 'film-director', 'custom-profile'].map(profile => {
+      const homes = ['production-designer', 'film-director', 'custom-profile', 'storyboard-artist'].map(profile => {
         const home = projectBotProfileHome(scope, profile)
         fs.mkdirSync(home, { recursive: true })
-        fs.writeFileSync(path.join(home, 'config.yaml'), 'model: test\n')
+        fs.writeFileSync(path.join(home, 'config.yaml'), 'model: test\nplugins:\n  isolation: host\n')
         ensureBotDramaServer(scope, profile, server!.port, ensureToken())
+        ensureProjectScopePlugin(home)
         return home
       })
+      fs.writeFileSync(path.join(projectBotHome(scope), 'oxlyc-project.json'), JSON.stringify({
+        projectId: project.id, directory: dir, boardId: projectBoardId(project.id),
+      }))
       const python = process.env.OXLYC_TEST_MCP_PYTHON!
       const { stdout } = await promisify(execFile)(python, [path.resolve('scripts/check-hermes-mcp-multiplex.py'), ...homes], {
         windowsHide: true, timeout: 60_000, env: { ...await prepareHermesNetworkEnvironment(python, process.env),
           HERMES_HOME: tmp, PYTHONIOENCODING: 'utf-8', TEST_MCP_DRAMA: '1' },
       })
       expect(stdout).toContain('PASS: production-designer scoped breakdown with original Skill')
+      expect(stdout).toContain('PASS: storyboard-artist project blocking')
       expect(stdout.match(/PASS: .* native BOT project analysis/g)).toHaveLength(homes.length)
     } finally {
       await server?.close(); server = null
@@ -377,26 +922,22 @@ describe('capabilityCore/mcpHttpServer', () => {
     try {
       const networkEnv = await prepareHermesNetworkEnvironment(process.env.OXLYC_TEST_MCP_PYTHON!, process.env)
       const profiles = ['cinematographer', 'film-director', 'production-designer', 'storyboard-artist', 'gaffer', 'screenwriter', 'oxlyc']
-      const makeHomes = (legacy: boolean) => profiles.map((profile) => {
-        const home = path.join(tmp, `${legacy ? 'legacy-' : ''}${profile}`)
-        fs.mkdirSync(home)
-        const name = legacy ? 'oxlyc' : oxlycMcpServerName(profile)
+      const homes = profiles.map(profile => {
+        const home = hermesProfileHome(profile, tmp)
+        fs.mkdirSync(home, { recursive: true })
         fs.writeFileSync(path.join(home, 'config.yaml'), JSON.stringify({
-          platform_toolsets: { api_server: [name] },
-          mcp_servers: { [name]: {
-            url: `http://127.0.0.1:${server!.port}/mcp`,
-            headers: { Authorization: `Bearer ${ensureToken()}` },
-            enabled: true, connect_timeout: 8, timeout: 10,
-          } },
+          // The official Webapp uses CLI tools for oxlyc. The other profiles use api_server.
+          // Keep their explicit CLI opt-out. Registration must never override no_mcp.
+          platform_toolsets: { cli: profile === 'oxlyc' ? ['oxlyc'] : ['no_mcp'], api_server: ['oxlyc'] }, mcp_servers: {},
         }))
+        expect(registerOxlycMcpInHermes({
+          url: `http://127.0.0.1:${server!.port}/mcp`, token: ensureToken(), profile, homeDir: tmp, officialWebapp: true,
+        })?.installed).toBe(true)
         return home
       })
-      const check = (homes: string[], edit = false) => promisify(execFile)(process.env.OXLYC_TEST_MCP_PYTHON!, [
+      const result = await promisify(execFile)(process.env.OXLYC_TEST_MCP_PYTHON!, [
         path.resolve('scripts/check-hermes-mcp-multiplex.py'), ...homes,
-      ], { windowsHide: true, timeout: 45000, env: { ...networkEnv, HERMES_HOME: tmp, PYTHONIOENCODING: 'utf-8', TEST_MCP_EDIT: edit ? '1' : '' } })
-      // Reproduce the original failure before proving the isolated registration fixes it.
-      await expect(check(makeHomes(true))).rejects.toThrow('legacy-film-director: missing oxlyc_read_canvas')
-      const result = await check(makeHomes(false), true)
+      ], { windowsHide: true, timeout: 180000, env: { ...networkEnv, HERMES_HOME: tmp, PYTHONIOENCODING: 'utf-8', TEST_MCP_EDIT: '1' } })
       expect(result.stdout.match(/PASS: .* real Hermes canvas catalog/g)).toHaveLength(profiles.length)
       expect(result.stdout.match(/PASS: .* real Hermes canvas edit/g)).toHaveLength(profiles.length)
     } finally {
@@ -406,7 +947,7 @@ describe('capabilityCore/mcpHttpServer', () => {
       else process.env.OXLYC_PROJECTS_DIR = previousProjectsDir
       fs.rmSync(tmp, { recursive: true, force: true })
     }
-  }, 50000)
+  }, 190000)
   it.skipIf(!process.env.OXLYC_TEST_MCP_PYTHON)('real MCP SDK initializes and discovers canvas edit tools', async () => {
     const token = ensureToken()
     server = await startMcpHttpServer()
@@ -459,6 +1000,8 @@ describe('capabilityCore/mcpHttpServer', () => {
       const names = ((tools.body.result as { tools?: Array<{ name: string }> }).tools || []).map((t) => t.name)
       expect(names).toContain('oxlyc_create_image_node')
       expect(names).toContain('oxlyc_create_video_node')
+      expect(names).toContain('oxlyc_find_canvas_nodes')
+      expect(names).toContain('oxlyc_organize_canvas')
       expect(names).toContain('oxlyc_add_nodes')
       expect(names).toContain('oxlyc_generate')
     } finally {
@@ -507,7 +1050,7 @@ describe('capabilityCore/mcpHttpServer', () => {
       const readParsed = JSON.parse(readContent[0]?.text || '{}') as { nodes?: unknown[] }
       expect(readParsed.nodes).toHaveLength(1)
       expect(readParsed).not.toHaveProperty('promptsLoaded')
-      const scope = { projectId, canvasId: 'legacy' }, activity = vi.fn(), release = beginCanvasAssistantTurn(scope, activity)
+      const scope = { projectId, canvasId: 'legacy' }, activity = vi.fn(), release = beginCanvasAssistantTurn({ ...scope, message: '新建物料清单文本节点' }, activity)
       try {
         const response = await fetch(`http://127.0.0.1:${server.port}/mcp/canvas`, { method: 'POST',
           headers: { 'content-type': 'application/json', authorization: `Bearer ${canvasScopeToken(scope)}` },
@@ -517,14 +1060,16 @@ describe('capabilityCore/mcpHttpServer', () => {
         expect(activity.mock.calls.map(([event]) => event.status)).toEqual(['running', 'done'])
         expect(activity.mock.calls[1][0].references).toBeUndefined()
         activity.mockClear()
+        await reviewRequest(canvasScopeToken(scope), '新建物料清单文本节点', '物料清单', ['create'])
         const createdResponse = await fetch(`http://127.0.0.1:${server.port}/mcp/canvas`, { method: 'POST',
           headers: { 'content-type': 'application/json', authorization: `Bearer ${canvasScopeToken(scope)}` },
           body: JSON.stringify({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'oxlyc_add_nodes', arguments: { nodes: [{ kind: 'text', title: '物料清单.md', prompt: '仅创建文本，不调用模型' }] } } }) })
         const createdBody = await createdResponse.json() as { result: { content: { text: string }[] } }
         const receipt = JSON.parse(createdBody.result.content[0].text) as { ids: string[] }
         expect(receipt.ids).toHaveLength(1)
-        expect(activity.mock.calls.map(([event]) => event.status)).toEqual(['running', 'done'])
-        expect(activity.mock.calls[1][0].references).toEqual([{ ...scope, id: receipt.ids[0], kind: 'node', label: '物料清单.md' }])
+        const nodeActivity = activity.mock.calls.map(([event]) => event).filter(event => event.toolName === 'oxlyc_add_nodes')
+        expect(nodeActivity.map(event => event.status)).toEqual(['running', 'done'])
+        expect(nodeActivity[1].references).toEqual([{ ...scope, id: receipt.ids[0], kind: 'node', label: '物料清单.md' }])
       } finally { release() }
     } finally {
       if (server) await server.close()

@@ -11,7 +11,7 @@ import type { ProjectAnalysisSummary } from "../shared/drama/projectAnalysis";
 import type { BreakdownUnit } from "../shared/drama/originalBreakdownUnits";
 import type { RawProject, PromptProfile } from "../shared/drama/originalBreakdownMerge";
 import type { CanvasAssistantAttachment } from "../shared/canvasAttachments";
-import type { CanvasScriptRef } from "./analysisSource";
+import type { AttachmentScriptRef, CanvasScriptRef } from "./analysisSource";
 
 export type AnalysisTask = ProjectAnalysisSummary & {
   version: 1;
@@ -20,6 +20,7 @@ export type AnalysisTask = ProjectAnalysisSummary & {
   skillVersion: string;
   skillSha: string;
   promptSkillId?: string;
+  writingDeferred?: boolean;
   bound?: import("../shared/dramaSkill").BoundWritingSkill;
   profile: PromptProfile;
   rules: string;
@@ -27,11 +28,15 @@ export type AnalysisTask = ProjectAnalysisSummary & {
   attachments: CanvasAssistantAttachment[];
   units: BreakdownUnit[];
   isWhole: boolean;
-  sourceRef?: CanvasScriptRef;
+  sourceRef?: CanvasScriptRef | AttachmentScriptRef;
   existingRaw?: RawProject;
   confirmedAssets?: Array<{ name: string; prompt?: string; reference?: string }>;
   projectDirectory?: ReturnType<typeof import("../shared/drama/originalBreakdownMerge").priorDirectory>;
   receipts: Record<string, string>;
+  submissions?: Record<string, RawProject>;
+  failedUnit?: { unitId: string; payload: RawProject; error: string };
+  lastUnitRepair?: { unitId: string; digest: string };
+  failedFinal?: { payload: RawProject; error: string };
   raw: RawProject | null;
   html?: string;
 };
@@ -61,24 +66,49 @@ export function readAnalysisTask(root: string, projectId: string, id: unknown): 
   }
   return task;
 }
+function displayLabel(value: string) {
+  return value.length > 160 ? value.slice(0, 160) + "…" : value;
+}
 export function summary(t: AnalysisTask): ProjectAnalysisSummary {
   const { taskId, status, mode, scope, scriptTitle, promptSource, total, completed, revision, updatedAt, error } = t;
   return {
     taskId,
     status,
     mode,
-    scope,
+    scope: displayLabel(scope),
     scriptTitle,
     promptSource,
     total,
     completed,
     revision,
     updatedAt,
+    ...(status === "collecting" && (t.failedFinal
+      ? { finalReviewError: t.failedFinal.error }
+      : t.units[completed] && { nextUnitLabel: displayLabel(t.units[completed].label) })),
     ...(error && { error }),
     ...(t.promptFile && { promptFile: t.promptFile }),
   };
 }
-const cache = new Map<string, { stamp: string; summary: ProjectAnalysisSummary }>();
+// A single script can be submitted as one unit and retried as several. Task IDs
+// intentionally preserve that distinction. Only group unambiguous full retries
+// for display, without persisting a link or changing either submission.
+function fullAttemptKey(task: AnalysisTask) {
+  const { sourceRef, profile, skillSha, scope, units } = task;
+  if (task.mode !== "full" || !task.isWhole || !sourceRef || !scope || !skillSha || !profile || task.writingDeferred ||
+      (profile.mode === "external" && !profile.fingerprint) ||
+      units.some(unit => typeof unit.text !== "string" || !unit.text.trim())) return;
+  const source = "attachmentUrl" in sourceRef
+    ? ["attachment", sourceRef.attachmentUrl, sourceRef.textSha256]
+    : ["canvas", sourceRef.sourceCanvasId, sourceRef.sourceNodeId];
+  if (!source.every(Boolean) || !units.length) return;
+  const text = createHash("sha256");
+  for (const unit of units) text.update(unit.text.replace(/\s+/gu, ""));
+  return digest([source, scope, task.skillId, skillSha, task.promptSkillId, profile.promptSkillId,
+    profile.mode, profile.source, profile.fingerprint, task.rules, text.digest("hex")]);
+}
+
+type ListEntry = { stamp: string; summary: ProjectAnalysisSummary; attemptKey?: string };
+const cache = new Map<string, ListEntry>();
 export function saveAnalysisTask(root: string, task: AnalysisTask) {
   const file = taskFile(root, task.taskId);
   if (task.raw && (task.status === "analysis" || task.status === "ready")) {
@@ -105,22 +135,34 @@ export function listAnalysisTasks(root: string, projectId: string) {
       const stat = fs.statSync(file);
       const stamp = projectId + ":" + stat.mtimeMs + ":" + stat.size;
       const old = cache.get(file);
-      if (old?.stamp === stamp) return old.summary;
-      const item = summary(readAnalysisTask(root, projectId, name.slice(0, -5))!);
+      if (old?.stamp === stamp) return old;
+      const task = readAnalysisTask(root, projectId, name.slice(0, -5))!;
+      const item = { stamp, summary: summary(task), attemptKey: fullAttemptKey(task) };
       if (cache.size > 512) cache.clear();
-      cache.set(file, { stamp, summary: item });
+      cache.set(file, item);
       return item;
     })
-    .sort((a, b) => b.updatedAt - a.updatedAt);
-  if (!tasks.length) return tasks;
+    .sort((a, b) => b.summary.updatedAt - a.summary.updatedAt);
+  if (!tasks.length) return [];
   const applied = readDramaDocument(root, projectId).document?.appliedAnalysisTasks;
-  return tasks.map((task) =>
-    Array.isArray(applied) && applied.includes(task.taskId) ? { ...task, status: "published" as const } : task,
-  );
+  const imported = new Set(Array.isArray(applied) ? applied : []);
+  const published = new Map<string, ProjectAnalysisSummary>();
+  return tasks.map(({ summary: task, attemptKey }) => {
+    if (imported.has(task.taskId)) {
+      if (attemptKey && task.status === "ready" && task.completed === task.total && !published.has(attemptKey))
+        published.set(attemptKey, task);
+      return { ...task, status: "published" as const };
+    }
+    const newer = attemptKey && published.get(attemptKey);
+    if (newer && task.status === "collecting" && newer.updatedAt > task.updatedAt)
+      return { ...task, supersededByTaskId: newer.taskId };
+    return task;
+  });
 }
 
 // MCP sessions and renderer IPC share this main process. Serialize read/merge/render/save per project.
 const running = new Map<string, Promise<unknown>>();
+export function hasActiveAnalysisWrite(root: string): boolean { return running.has(root); }
 export async function withAnalysisLock<T>(root: string, action: () => Promise<T>): Promise<T> {
   const work = (running.get(root) || Promise.resolve()).catch(() => {}).then(action);
   running.set(root, work);

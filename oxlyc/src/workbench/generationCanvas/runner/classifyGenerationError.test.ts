@@ -18,10 +18,38 @@ describe('classifyGenerationError — 已知分类', () => {
     expect(report.hint).toContain('重新生成可能再次消耗额度');
     expect(report.providerMessage).toContain('1264x848');
   });
+  it.each([
+    '6home 无法读取参考图，请重新关联有效图片后再生成。',
+    '6home 参考图文件为空或不可读，请重新关联有效图片后再生成。',
+    "Error invoking remote method 'oxlyc:tasks:run': Error: 6home 图生图缺少底图，尚未提交生成。",
+    '图生图缺少参考图：这次请求里没有任何图片可以发给模型。',
+    '站位图缺少底图，请在参考图槽中选择图片。',
+    '指定前镜的已交付站位图已经变化或不可用，请重新确认底图。',
+    '采用的站位图来源不存在，请重新选择底图。',
+    '无法解码并合成前镜站位图的白底，请检查参考图后重试。',
+  ])('directs a missing or unreadable image back to its reference slot (%s)', message => {
+    const report=classifyGenerationError(message)
+    expect(report.kind).toBe('reference-image-unavailable')
+    expect(report.providerMessage).toBeUndefined()
+    expect(report.raw).toContain(message)
+    expect(report.hint).toContain('参考图槽重新选择')
+    expect(report.hint).not.toMatch(/额度|余额|充值/)
+  })
+  it('keeps the provider billing diagnosis on an actual rejection and avoids guessing it for unknown failures', () => {
+    expect(classifyGenerationError('6home 参考图上传失败（HTTP 402），尚未提交生成。').kind).toBe('balance')
+    expect(classifyGenerationError('服务暂时未返回其他错误信息').hint).not.toMatch(/余额|额度|充值/)
+  })
   it('API Key 无效', () => {
     const r = classifyGenerationError('Error: 401 Unauthorized — invalid api key')
     expect(r.reason).toBe('API Key 无效')
     expect(r.hint).toMatch(/API Key/)
+  })
+
+  it.each([200, 401])('routes a rejected 6home upload to account sign-in (HTTP %i)', status => {
+    const report = classifyGenerationError(`Error invoking remote method 'oxlyc:tasks:run': Error: 6home 第 2 张参考图上传失败（HTTP ${status}）。请重新登录 6home 后再试。`)
+    expect(report.reason).toBe('6home 需要重新登录')
+    expect(report.primary).toBe('open-model-access')
+    expect(report.providerMessage).toContain('第 2 张参考图')
   })
 
   it('配额或限流', () => {

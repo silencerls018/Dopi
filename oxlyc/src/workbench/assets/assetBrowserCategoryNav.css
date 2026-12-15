@@ -1,7 +1,18 @@
+.asset-browser-panel { container: asset-browser / inline-size; }
+
+@container asset-browser (min-width: 680px) {
+  .asset-browser-panel > .studio-toolbar {
+    justify-content: space-between;
+    column-gap: 24px;
+  }
+  .asset-browser-panel > .studio-toolbar > .studio-search { flex: 1; max-width: 380px; }
+  .asset-browser-panel > .studio-toolbar > :last-child { width: auto; gap: 14px; }
+}
+
 .asset-browser-category-nav {
   min-width: 0;
-  border-bottom: 1px dashed var(--oxlyc-surface-border);
-  background: var(--oxlyc-bg);
+  border-bottom: 1px solid var(--oxlyc-line);
+  background: var(--oxlyc-paper);
   padding-bottom: 8px;
 }
 
@@ -31,7 +42,7 @@
   appearance: none;
   border: 0;
   border-radius: var(--oxlyc-radius-sm);
-  background: transparent;
+  background: var(--oxlyc-ink-05);
   padding: 0 26px 0 34px;
   color: inherit;
   font: inherit;

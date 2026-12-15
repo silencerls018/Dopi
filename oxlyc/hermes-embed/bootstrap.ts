@@ -1,5 +1,16 @@
 async function boot(): Promise<void> {
   const params = new URLSearchParams(window.location.search)
+  // These panes mount the classic components without the Portal shell's stage,
+  // composer and toast anchors. Use Hermes' per-load override before loading these panes.
+  if (['bots', 'kanban'].includes(params.get('embed') || '')) {
+    if (params.get('shell') !== 'classic') {
+      const url = new URL(window.location.href)
+      url.searchParams.set('shell', 'classic')
+      window.history.replaceState(window.history.state, '', url.href)
+    }
+    // The embedded window has no native title bar. Classic toast positioning reads this inset.
+    document.documentElement.style.setProperty('--titlebar-band-height', '0px')
+  }
   if (params.get('embed') === 'bots') {
     const { installEmbeddedParentBridge } = await import('./embed/parent-bridge')
     installEmbeddedParentBridge()

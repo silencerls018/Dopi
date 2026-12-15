@@ -1,5 +1,6 @@
 import type { Node as ProseMirrorNode } from '@tiptap/pm/model'
-import { readVideoPromptSectionRules, videoPromptSectionEntries, videoPromptSectionTitles, type VideoPromptSectionRule } from './videoPromptSectionPreference'
+import { CREW_COMPACT_PARTS } from '../../../electron/shared/crewPromptPresentation'
+import { readVideoPromptSectionRules, rulesForVideoPromptMatching, videoPromptSectionEntries, videoPromptSectionTitles, type VideoPromptSectionRule } from './videoPromptSectionPreference'
 export type { VideoPromptHeadingTone } from './videoPromptSectionPreference'
 
 type Heading = Pick<VideoPromptSectionRule, 'tone' | 'color' | 'darkColor' | 'defaultCollapsed'> & {
@@ -16,7 +17,7 @@ const compiled = new WeakMap<readonly VideoPromptSectionRule[], Array<{ rule: Vi
 function matchers(rules: readonly VideoPromptSectionRule[]) {
   const cached = compiled.get(rules)
   if (cached) return cached
-  const result = videoPromptSectionEntries(rules).filter(({ rule }) => rule.title.trim()).flatMap(({ rule, level }) => videoPromptSectionTitles(rule).map(titleText => {
+  const result = videoPromptSectionEntries(rulesForVideoPromptMatching(rules)).filter(({ rule }) => rule.title.trim()).flatMap(({ rule, level }) => videoPromptSectionTitles(rule).map(titleText => {
     // Only {n} is special. User titles are literal text, never executable regular expressions.
     const title = titleText.trim().split(/(\{n\}|\s*\/\s*|\s+|[：:])/u).map(part => {
       if (part === '{n}') return '\\s*\\d+'
@@ -27,7 +28,8 @@ function matchers(rules: readonly VideoPromptSectionRule[]) {
     }).join('')
     const bilingual = titleText.includes('/') ? '' : '(?:\\s*/\\s*[a-z0-9][^：:\\n]*?)?'
     // Shot numbering is a document convention. It never appears as a matching-pattern option in Settings.
-    const shot = rule.tone === 'shot' && !rule.title.includes('{n}') ? `${title}\\s*\\d+\\s*/\\s*Shot\\s*\\d+|` : ''
+    const shot = rule.id === 'prompt-section-timed-shot' ? `${title}\\d+｜\\d+–\\d+秒|`
+      : rule.tone === 'shot' && !rule.title.includes('{n}') ? `${title}\\s*\\d+\\s*/\\s*Shot\\s*\\d+|` : ''
     return { rule, level, pattern: new RegExp(`^(${shot}${title}${bilingual})(?:\\*\\*)?\\s*(?:[：:]\\s*(.*))?$`, 'iu') }
   }))
   compiled.set(rules, result)
@@ -35,7 +37,9 @@ function matchers(rules: readonly VideoPromptSectionRule[]) {
 }
 
 /** Match a complete configured title at the start of a block; never alter its source text. */
-export function readVideoPromptHeading(text: string, rules = readVideoPromptSectionRules(), ancestors: readonly string[] = []): Heading | null {
+export function readVideoPromptHeading(text: string, rules?: VideoPromptSectionRule[], ancestors: readonly string[] = []): Heading | null {
+  if (!rules) return readVideoPromptHeading(text, readVideoPromptSectionRules(), ancestors)
+    ?? readVideoPromptHeading(text, readVideoPromptSectionRules('compact'), ancestors)
   const prefix = text.match(/^\s*(?:#{1,6}\s+)?(?:[-*+]\s+)?(?:\*\*)?/u)?.[0] ?? ''
   const labelFrom = prefix.length
   const rest = text.slice(labelFrom)
@@ -65,18 +69,30 @@ export function readVideoPromptHeading(text: string, rules = readVideoPromptSect
 
 export type VideoPromptSection = Heading & { from: number; headingEnd: number; contentEnd: number; end: number }
 
-export function collectVideoPromptSections(doc: ProseMirrorNode, rules = readVideoPromptSectionRules()): VideoPromptSection[] {
+export function collectVideoPromptSections(doc: ProseMirrorNode, rules?: VideoPromptSectionRule[]): VideoPromptSection[] {
   const sections: VideoPromptSection[] = []
+  const legacy = readVideoPromptSectionRules()
+  const compact = readVideoPromptSectionRules('compact')
+  const compactTitles = new Set<string>([...CREW_COMPACT_PARTS, ...compact.filter(rule => rule.parentId === null).map(rule => rule.title)])
+  let currentRules = rules ?? legacy
   const boundaries: number[] = []
   const active: VideoPromptSection[] = []
   doc.descendants((node, position) => {
     if (node.type.name === 'horizontalRule' || node.type.name === 'codeBlock') {
       boundaries.push(position)
       active.length = 0
+      currentRules = rules ?? legacy
       return false
     }
     if (!node.isTextblock) return
-    const heading = readVideoPromptHeading(node.textContent, rules, active.map(section => section.ruleId))
+    // An inline file chip occupies one document position and can be the entire heading body.
+    const text = node.textBetween(0, node.content.size, '', '\uFFFC')
+    const title = text.trim()
+    if (!rules) {
+      if (compactTitles.has(title)) currentRules = compact
+      else if (/^第一部分[：:]/u.test(title)) currentRules = legacy
+    }
+    const heading = readVideoPromptHeading(text, currentRules, active.map(section => section.ruleId))
     if (heading) {
       const section = { ...heading, from: position, headingEnd: position + node.nodeSize,
         contentEnd: position + 1 + node.content.size, end: doc.content.size }

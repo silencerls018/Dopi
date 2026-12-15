@@ -2,9 +2,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { beforeEach, afterEach, describe, it, expect, vi } from 'vitest'
-vi.mock('electron', () => ({ app: { getPath: () => process.env.OXLYC_SETTINGS_DIR }, safeStorage: {
-  isEncryptionAvailable: () => true, encryptString: (s: string) => Buffer.from(s), decryptString: (b: Buffer) => b.toString(),
-} }))
+vi.mock('electron', async () => ({ app: { getPath: () => process.env.OXLYC_SETTINGS_DIR }, safeStorage: (await import('../testSupport/testSafeStorage')).testSafeStorage }))
 vi.mock('../hardenedFetch', () => ({ hardenedFetch: vi.fn() }))
 vi.mock('./runninghubAccessCheck', () => ({ checkRunningHubStandardAccess: vi.fn(async () => ({ status: 'allowed', apiType: 'SHARED', checkedAt: '2026-10-24T00:00:00.000Z' })) }))
 import { hardenedFetch } from '../hardenedFetch'
@@ -32,7 +30,7 @@ const edit = { ...text, endpoint: 'rhart-image-v1/edit', params: [...text.params
 const fresh = { ...text, endpoint: 'future-image/text-to-image', name_cn: 'Future image' }
 const rows = [edit, text, fresh, { ...text, output_type: 'audio', endpoint: 'voice/speech' }]
 let root: string
-beforeEach(() => {
+beforeEach(async () => {
   root = fs.mkdtempSync(path.join(os.tmpdir(), 'rh-sync-test-'))
   vi.stubEnv('OXLYC_SETTINGS_DIR', root)
   vi.mocked(hardenedFetch).mockReset().mockResolvedValue({ bytes: Buffer.from(JSON.stringify(rows)) } as never)
@@ -41,7 +39,7 @@ beforeEach(() => {
     tx.upsertModel({ vendorKey: 'runninghub', modelKey: 'rhart-image-v1', kind: 'image', enabled: false, labelZh: '我的旧模型' })
     for (const mapping of RUNNINGHUB_IMAGE_CURATED_MAPPINGS.filter(m => m.modelKey === 'rhart-image-v1')) tx.upsertMapping({ ...mapping, enabled: false })
   })
-  upsertModelCatalogVendorApiKey('runninghub', { apiKey: 'fixture-secret', enabled: true })
+  await upsertModelCatalogVendorApiKey('runninghub', { apiKey: 'fixture-secret', enabled: true })
 })
 afterEach(() => { vi.unstubAllEnvs(); fs.rmSync(root, { recursive: true, force: true }) })
 
@@ -120,7 +118,7 @@ describe('RunningHub official catalog refresh', () => {
     expect((await syncRunningHubModels()).ok).toBe(false)
     expect(readCatalog()).toEqual(before)
     vi.mocked(hardenedFetch).mockImplementationOnce(async () => {
-      upsertModelCatalogVendorApiKey('runninghub', { apiKey: 'replacement', enabled: true })
+      await upsertModelCatalogVendorApiKey('runninghub', { apiKey: 'replacement', enabled: true })
       return { bytes: Buffer.from(JSON.stringify(rows)) } as never
     })
     expect(await syncRunningHubModels()).toMatchObject({ ok: false, message: expect.stringContaining('配置已更改') })

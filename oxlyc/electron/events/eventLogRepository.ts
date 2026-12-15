@@ -30,6 +30,10 @@ type LogState = {
 };
 
 const states = new Map<string, LogState>();
+export function relocateProjectEventLog(projectId: string, root: string): void {
+  const state = states.get(projectId);
+  if (state) state.dir = path.join(root, ".oxlyc", "events");
+}
 let secretsProvider: () => readonly string[] = () => [];
 let projectDirResolver: (projectId: string) => string | null = (projectId) =>
   resolveWorkspaceProjectDir(projectId, getWorkspaceRepositoryDeps());

@@ -4,6 +4,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { getSettingsRoot } from "../settings/settingsRoot";
+import { savePromptSyncRemote } from '../promptLibrary/promptSyncTarget';
 import { importSavedMusicApi, saveMusicAndSyncCatalog } from './musicCatalogBridge';
 import { refreshElevenLabsModels, createElevenLabsVoice } from '../catalog/elevenLabsRemote';
 import { getElevenLabsVoiceLibrary, deleteElevenLabsVoice } from '../catalog/elevenLabsVoiceManagement';
@@ -158,14 +159,14 @@ async function importMusic(item: MusicImport) {
   return { imported: true, canvasName: captured.canvasName };
 }
 
-export function registerMusicIpc(): void {
+export async function registerMusicIpc(): Promise<void> {
   app.on('before-quit', event => {
     if (shuttingDown) return;
     shuttingDown = true;
     event.preventDefault();
     void stopMusicWindow().finally(() => app.quit());
   });
-  try { importSavedMusicApi(); } catch (error) { console.error('[music] catalog import failed', error instanceof Error ? error.message : 'unknown error'); }
+  try { await importSavedMusicApi(); } catch (error) { console.error('[music] catalog import failed', error instanceof Error ? error.message : 'unknown error'); }
   app.on("browser-window-focus", (_event, window) => {
     lastFocusedSender = window.webContents.id;
   });
@@ -193,6 +194,12 @@ export function registerMusicIpc(): void {
     }
     if (payload?.action === 'analysis-settings') return musicAnalysisSettingsView(payload.refreshSource);
     if (payload?.action === 'analysis-save') return saveMusicAnalysisSelection(payload.input);
+    if (payload?.action === 'favorite-links-target-save') {
+      if (typeof payload.expectedRemote !== 'string') {
+        throw new Error('同步仓库已更改，请重新读取仓库后再试。');
+      }
+      return savePromptSyncRemote(payload.remote, payload.expectedRemote).remote;
+    }
     if (payload?.action === 'analysis-runtime') return musicAnalysisCredentials();
     if (payload?.action === 'analysis-hermes') {
       const { runMusicHermesAnalysis } = await import('./musicHermesExecution');

@@ -127,11 +127,10 @@ console.log(`  → DOM 含「加载失败」占位 = ${hasFailedPlaceholder}`)
 
 // 选中 omni 视频节点（按坐标点几处覆盖标题区），等 composer 出现
 const vp = win.viewportSize() || { width: 1200, height: 800 }
-let composerOpen = false
 for (const [fx, fy, name] of [[0.46, 0.30, 'a'], [0.52, 0.30, 'b'], [0.49, 0.34, 'c'], [0.55, 0.40, 'd']]) {
   await win.mouse.click(Math.round(vp.width * fx), Math.round(vp.height * fy)).catch(() => {})
   await win.waitForTimeout(700)
-  composerOpen = await win.evaluate(() => document.body.innerText.includes('全能参考') || document.body.innerText.includes('生成方式'))
+  const composerOpen = await win.evaluate(() => document.body.innerText.includes('全能参考') || document.body.innerText.includes('生成方式'))
   console.log(`  click ${name} → composer(含「全能参考/生成方式」)=${composerOpen}`)
   if (composerOpen) break
 }

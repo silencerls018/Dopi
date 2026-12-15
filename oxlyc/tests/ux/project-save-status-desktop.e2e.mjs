@@ -19,8 +19,15 @@ fs.writeFileSync(entry, [
   "app.commandLine.appendSwitch('disable-background-timer-throttling');app.commandLine.appendSwitch('disable-renderer-backgrounding');",
   "BrowserWindow.prototype.show=function(){};BrowserWindow.prototype.focus=function(){};app.on('browser-window-created',(_e,win)=>win.hide());",
   'globalThis.saveGate={fail:false,delay:0,attempts:0};',
+  'globalThis.renameCalls=0;',
+  `const {withProjectOperation}=require(${JSON.stringify(path.join(root, 'dist-electron/projects/projectResetGuard.js'))});`,
+  'globalThis.startBackgroundRead=()=>{globalThis.readDone=withProjectOperation("save-status-check",()=>new Promise(resolve=>{globalThis.finishBackgroundRead=resolve}));};',
+  `const activity=require(${JSON.stringify(path.join(root, 'dist-electron/ai/nativeCanvas/activity.js'))});`,
+  'const actualHasWork=activity.hasNativeCanvasWork;activity.hasNativeCanvasWork=(id)=>{const busy=actualHasWork(id);if(busy&&id==="save-status-check")globalThis.sawBusy?.();return busy;};',
+  'globalThis.startCanvasWork=()=>{globalThis.busyObserved=new Promise(resolve=>{globalThis.sawBusy=resolve});globalThis.finishCanvasWork=activity.registerNativeCanvasWork("test-run","save-status-check",()=>{throw Error("active work was interrupted")});};',
   'const handle=ipcMain.handle.bind(ipcMain);ipcMain.handle=(channel,listener)=>handle(channel,async(...args)=>{',
   "if(channel==='oxlyc:projects:save-async'){const gate=globalThis.saveGate;gate.attempts++;if(gate.delay)await new Promise(r=>setTimeout(r,gate.delay));if(gate.fail)throw new Error('验收模拟：磁盘空间不足');}",
+  "if(channel==='oxlyc:projects:rename')globalThis.renameCalls++;",
   "if(channel==='oxlyc:dreamina:status'||channel==='oxlyc:libtv:status')return{installed:false,loggedIn:false};",
   "if(channel==='oxlyc:bots:desktop'&&args[1]?.kind!=='work-state'){const q=args[1];if(q.kind==='prepare')return{profile:'oxlyc',storage:{'group-chats':{}}};if(q.method==='profiles.list')return{profiles:[],bot_mode_protocol:true};if(q.method==='profiles.sessions'||q.method==='session.list')return{sessions:[]};return{};}",
   `return listener(...args);});require(${JSON.stringify(path.join(root, 'dist-electron/main.js'))});`,
@@ -123,6 +130,86 @@ try {
   checks.push('clicking Retry saves the latest edit to disk; compact normal state retains a keyboard-accessible timestamp')
   await page.setViewportSize(bounds || { width: 1440, height: 900 })
   await capture('saved-light')
+  const oldRoot = path.dirname(path.dirname(manifest))
+  const firstName = '雨夜剧场 第二季 初稿'
+  const fullName = '雨夜剧场 第二季'
+  const newRoot = path.join(path.dirname(oldRoot), fullName)
+  const sample = 'assets/imported/fixture.png'
+  const source = fs.readFileSync(path.join(root, 'tests/ux/fixtures/reference-a.png'))
+  fs.writeFileSync(path.join(oldRoot, sample), source)
+  const idleBot = path.join(oldRoot, '.oxlyc/hermes-bots-native/profiles/gaffer/runtime')
+  fs.mkdirSync(idleBot, { recursive: true })
+  fs.writeFileSync(path.join(idleBot, 'active_sessions.json'), '\uFEFF[]', 'utf8')
+  const projectTitle = bar.getByRole('button', { name: /重命名/ })
+  const editProject = () => projectTitle.click()
+  const titleInput = bar.getByRole('textbox')
+  await editProject()
+  await titleInput.fill('撤销改名')
+  await titleInput.press('Escape')
+  assert.equal(await app.evaluate(() => globalThis.renameCalls), 0)
+  await editProject()
+  await titleInput.fill(firstName)
+  await titleInput.dispatchEvent('keydown', { key: 'Enter', isComposing: true })
+  assert.equal(await titleInput.inputValue(), firstName)
+  assert.equal(await app.evaluate(() => globalThis.renameCalls), 0)
+  await app.evaluate(() => {
+    // Passive BOT routing holds this same project guard while reading its work state.
+    globalThis.startBackgroundRead()
+    globalThis.saveGate.delay = 0
+  })
+  await titleInput.press('Enter')
+  const pendingNode = '改名等待期间编辑的镜头'
+  try {
+    assert.equal(await projectTitle.innerText(), firstName)
+    await editProject()
+    assert.equal(await titleInput.inputValue(), firstName)
+    await titleInput.fill(fullName)
+    await titleInput.press('Enter')
+    assert.equal(await projectTitle.innerText(), fullName)
+    await rename('雨夜剧场 · 失败后待重试', pendingNode)
+    await state('pending')
+    await state('saved')
+    assert.equal(readTitle(), pendingNode)
+    assert.ok(fs.existsSync(oldRoot))
+    assert.equal(fs.existsSync(newRoot), false)
+    assert.equal(fs.existsSync(path.join(path.dirname(oldRoot), firstName)), false)
+    assert.equal(await projectTitle.innerText(), fullName)
+    assert.equal(await page.getByText(/项目文件夹正在执行任务|后台会话仍在使用项目文件夹/).count(), 0)
+  } finally {
+    await app.evaluate(async () => { globalThis.finishBackgroundRead(); await globalThis.readDone })
+  }
+  await projectTitle.and(bar.locator('[aria-busy="false"]')).filter({ hasText: fullName }).waitFor()
+  await state('saved')
+  assert.equal(fs.existsSync(oldRoot), false)
+  manifest = path.join(newRoot, '.oxlyc', 'project.json')
+  assert.equal(readTitle(), pendingNode)
+  const media = await page.evaluate(async () => Array.from(new Uint8Array(await (await fetch(
+    'oxlyc-local://asset/save-status-check/assets/imported/fixture.png'
+  )).arrayBuffer())))
+  assert.deepEqual(Buffer.from(media), source)
+  await page.reload()
+  await bar.getByRole('button', { name: /重命名.*雨夜剧场 第二季/ }).waitFor()
+  assert.equal(readTitle(), pendingNode)
+  checks.push('during a real pending project operation, two consecutive title edits stay responsive and node changes reach disk; the latest title moves the folder automatically, preserves media and survives reload')
+  const finalName = '雨夜剧场 定稿'
+  await app.evaluate(() => globalThis.startCanvasWork())
+  try {
+    await editProject()
+    await titleInput.fill(finalName)
+    await titleInput.press('Enter')
+    await app.evaluate(() => Promise.race([globalThis.busyObserved, new Promise((_, reject) =>
+      setTimeout(() => reject(Error('rename did not observe the registered canvas job')), 5000))]))
+    await projectTitle.and(bar.locator('[aria-busy="true"]')).filter({ hasText: finalName }).waitFor()
+    assert.ok(fs.existsSync(manifest))
+    assert.equal(await page.getByText(/项目文件夹正在执行任务|后台会话仍在使用项目文件夹/).count(), 0)
+  } finally { await app.evaluate(() => globalThis.finishCanvasWork()) }
+  await projectTitle.and(bar.locator('[aria-busy="false"]')).filter({ hasText: finalName }).waitFor()
+  assert.equal(fs.existsSync(newRoot), false)
+  const finalRoot = path.join(path.dirname(oldRoot), finalName)
+  manifest = path.join(finalRoot, '.oxlyc', 'project.json')
+  assert.equal(readTitle(), pendingNode)
+  assert.deepEqual(fs.readFileSync(path.join(finalRoot, sample)), source)
+  checks.push('an active canvas job finishes normally; the displayed name and actual folder converge without retyping')
   assert.deepEqual(errors, [])
   fs.writeFileSync(path.join(output, 'results.json'), JSON.stringify({ passed: true, temp, manifest, checks, errors }, null, 2))
   console.log(JSON.stringify({ passed: true, output, checks, errors }))

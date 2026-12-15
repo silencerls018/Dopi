@@ -1,0 +1,51 @@
+[
+  {
+    "profile": "cinematographer",
+    "path": "skills/cinematography/SKILL.md",
+    "previousSha256": [
+      "c23e703a67e21a0aec559383d3bd7bc0edd2c128ab0f21c267d84b1750187d4b"
+    ]
+  },
+  {
+    "profile": "cinematographer",
+    "path": "skills/cinematography/references/camera-style.md",
+    "previousSha256": [
+      "e0d49b553b7832c6bfd41867dce490babee0ddc1a006454b548e6ff8af9e8312"
+    ]
+  },
+  {
+    "profile": "cinematographer",
+    "path": "skills/cinematography/references/performance-coverage.md",
+    "previousSha256": [
+      "0fbac0b5a44e5ff933ea66d99ba71bb0551b1a88294335c696d1efbfce4cc636"
+    ]
+  },
+  {
+    "profile": "gaffer",
+    "path": "skills/acting-direction/SKILL.md",
+    "previousSha256": [
+      "448949d6f2897dc737e4a5ea3e0a7e81bd783298a7ec920dce7db58041d1a5dc"
+    ]
+  },
+  {
+    "profile": "film-director",
+    "path": "skills/film-directing/SKILL.md",
+    "previousSha256": [
+      "bc4547389b6872fdb0e86fb94d6ad1eff3cd16475df91b42032b2e9e4bf5c354"
+    ]
+  },
+  {
+    "profile": "gaffer",
+    "path": "skills/acting-direction/references/performance-timing.md",
+    "previousSha256": [
+      "1d7a0756a325cc1260f6fa197e7f3db30e2c9b5189e39ac29487ac0236470b43"
+    ]
+  },
+  {
+    "profile": "cinematographer",
+    "path": "skills/cinematography/references/grouping-and-validation.md",
+    "previousSha256": [
+      "c444406e69050a4ae1a52face5702e119fc417e0b7e1a9af1131b280ec45125c"
+    ]
+  }
+]

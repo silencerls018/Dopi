@@ -12,6 +12,16 @@ let downloaded = false
 let started = 0
 let calls = 0
 let online = true
+const recovery = new URLSearchParams(location.search).get('recovery')
+const runTrace = {
+  reachable: recovery !== 'exhausted' && recovery !== 'leave',
+  submissions: [] as string[],
+  polls: [] as string[],
+  pendingAtPoll: [] as unknown[],
+  controls: [] as string[],
+  imports: [] as string[],
+}
+Object.defineProperty(window, 'fixtureRunTrace', { value: runTrace })
 const metadata = new Map()
 const preview = `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="120" height="160"><rect width="120" height="160" fill="#819d82"/><circle cx="60" cy="52" r="28" fill="#d9e6c7"/><path d="M20 160L55 82L104 160" fill="#244333"/></svg>')}`
 window.oxlycDesktop = { simpai: {
@@ -34,14 +44,42 @@ window.oxlycDesktop = { simpai: {
   },
   modelDownloads: async () => { started = Date.now(); calls++; return { ok: true, queued_count: 1 } },
   dryRun: async () => ({ ok: true }),
-  run: async (payload) => { window.fixtureLastRun = payload; return { ok: true } },
-  poll: async () => ({ state: 'finished', percent: 100, assets: [{ output_path: 'fixture.png' }] }),
-  control: async () => ({ ok: true }),
-  importOutput: async () => ({ id: 'fixture-output', data: { url: preview } }),
+  run: async (payload) => {
+    window.fixtureLastRun = payload
+    runTrace.submissions.push(String(payload.run_id))
+    if (recovery === 'lost-ack') throw new Error('Error invoking remote method oxlyc:simpai:run: [CTHINK_UNREACHABLE] timed out')
+    return { ok: true }
+  },
+  poll: async ({ run_id }) => {
+    runTrace.polls.push(run_id)
+    runTrace.pendingAtPoll.push(useGenerationCanvasStore.getState().nodes.find(item => item.id === node.id)?.meta?.cthinkRun)
+    if (!runTrace.reachable || (recovery === 'disconnect' && runTrace.polls.length === 1)) {
+      throw new Error('Error invoking remote method oxlyc:simpai:poll: [CTHINK_UNREACHABLE] timed out')
+    }
+    if (recovery === 'failed') return { run_id, state: 'failed', message: '模拟任务失败' }
+    return { run_id, state: 'finished', percent: 100, assets: [{ output_path: 'fixture.png' }] }
+  },
+  control: async ({ run_id }) => { runTrace.controls.push(run_id); return { ok: true } },
+  importOutput: async ({ path }) => {
+    runTrace.imports.push(path)
+    return { id: 'fixture-output', data: { url: preview } }
+  },
 } } as typeof window.oxlycDesktop
-useProjectCanvasStore.setState({ projectId: 'cthink-window-test' })
+const projectId = 'cthink-window-test'
+useProjectCanvasStore.setState({ projectId })
 const node = useGenerationCanvasStore.getState().addNode({ kind: 'cthink', title: 'C-Think AI', position: { x: 0, y: 0 } })
-Object.defineProperty(window, 'fixtureDebug', { get: () => useGenerationCanvasStore.getState().nodes.map(({ id, status, error, progress }) => ({ id, status, error, progress })) })
+if (recovery === 'saved') {
+  const cthinkRun = {
+    runId: `oxlyc-${node.id}-123`, projectId, presetName: preset.name,
+    modelLabel: preset.display_name, engineType: preset.engine_type,
+  }
+  useGenerationCanvasStore.getState().updateNode(node.id, { meta: { ...node.meta, cthinkRun } })
+}
+Object.defineProperty(window, 'fixtureDebug', {
+  get: () => useGenerationCanvasStore.getState().nodes.map(({ id, status, error, progress, meta, result }) => ({
+    id, status, error, progress, pending: meta?.cthinkRun, parentId: meta?.cthinkParentId, taskId: result?.taskId,
+  })),
+})
 function Fixture() {
   const [count, setCount] = React.useState(0)
   const [visible, setVisible] = React.useState(true)

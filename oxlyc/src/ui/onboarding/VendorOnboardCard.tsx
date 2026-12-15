@@ -109,7 +109,7 @@ export function VendorOnboardCard({
     setBusy(true)
     setError('')
     try {
-      bridge.modelCatalog.upsertVendorApiKey(directory.vendorKey, { apiKey, enabled: true })
+      await bridge.modelCatalog.upsertVendorApiKey(directory.vendorKey, { apiKey, enabled: true })
       setDrafts({})
       setEditing(false)
       setConnectionState(directory.connectionTest === 'models' ? 'testing' : 'idle')

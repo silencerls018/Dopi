@@ -7,6 +7,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import type { RpcLaunch } from '../codexAgent/rpcClient'
 import { AcpRpc, type AcpFrame } from './acpRpc'
 import { runDoubaoCliCanvasTurn } from './doubaoCliRuntime'
+import { runInterruptibleTurn } from './interruptibleTurn'
 import { createDoubaoCliCanvasModelInventory } from './doubaoCliModelInventory'
 import { nativeCanvasSessionStore } from './sessionStore'
 import type { NativeCanvasTurnInput } from './runtime'
@@ -30,7 +31,7 @@ function setup() {
   return { input, callTool, beginTurn }
 }
 
-function transport(replies: string[], loaded = 'native-1', onPrompt?: (send: (frame: AcpFrame) => unknown) => void) {
+function transport(replies: string[], loaded = 'native-1', onPrompt?: (send: (frame: AcpFrame) => unknown, request: AcpFrame) => unknown) {
   const child = Object.assign(new EventEmitter(), { stdin: new PassThrough(), stdout: new PassThrough(),
     stderr: new PassThrough(), kill: vi.fn(), exitCode: null, signalCode: null })
   const write = (frame: AcpFrame) => child.stdout.write(JSON.stringify(frame) + '\n')
@@ -43,7 +44,7 @@ function transport(replies: string[], loaded = 'native-1', onPrompt?: (send: (fr
       : frame.method === 'session/load' ? { sessionId: loaded } : frame.method === 'session/new' ? { sessionId: 'native-1' } : { stopReason: 'end_turn' }
     queueMicrotask(() => {
       if (frame.method === 'session/prompt') {
-        onPrompt?.(write)
+        if (onPrompt?.(write, frame) === 'handled') return
         write({ method: 'session/update', params: { sessionId: 'stale', update: { sessionUpdate: 'agent_message_chunk',
           content: { type: 'text', text: 'another conversation' } } } })
         write({ id: 'permission', method: 'session/request_permission', params: { sessionId: 'native-1' } })
@@ -56,6 +57,19 @@ function transport(replies: string[], loaded = 'native-1', onPrompt?: (send: (fr
   const launch = vi.fn(() => child)
   return { frames, launch, deps: { locate: () => 'official-cli', launch: launch as unknown as RpcLaunch } }
 }
+
+it('answers a plain canvas question without loading the backing catalog', async () => {
+  const { input } = setup()
+  delete input.execution
+  input.message = '把这句话写短一点'
+  const cli = transport([JSON.stringify({ content: '简写', tool_calls: [] })])
+  const createMcp = vi.fn(() => { throw new Error('Unexpected canvas discovery') })
+  await expect(runDoubaoCliCanvasTurn(input, { ...cli.deps, createMcp })).resolves.toEqual({ text: '简写' })
+  const prompt = JSON.stringify(cli.frames.find(frame => frame.method === 'session/prompt')?.params)
+  expect(prompt).toContain('oxlyc_canvas_directory')
+  expect(prompt).toContain('oxlyc_canvas_run')
+  expect(createMcp).not.toHaveBeenCalled()
+})
 
 it('sends real scoped receipts to the same session and loads only that ID on the next turn', async () => {
   const { input, callTool } = setup()
@@ -95,6 +109,61 @@ it('stops the exact active ACP session and never executes late tool proposals af
   const cli = transport([JSON.stringify({ content: '', tool_calls: [{ name: 'read', arguments: {} }] })], 'native-1', () => controller.abort())
   await expect(runDoubaoCliCanvasTurn(input, cli.deps)).rejects.toThrow('已停止')
   expect(cli.frames).toContainEqual(expect.objectContaining({ method: 'session/cancel', params: { sessionId: 'native-1' } }))
+  expect(callTool).not.toHaveBeenCalled()
+})
+
+it.each(['acknowledged', 'rejected', 'empty'])('checks the receipt for a replacement prompt in the same ACP session (%s)', async outcome => {
+  const { input, callTool } = setup()
+  const mcp = input.execution!.mcpClient
+  delete input.execution
+  const feedback = '请显示原图', ready = vi.fn<NonNullable<NativeCanvasTurnInput['onSteerReady']>>()
+  let sent!: Promise<void>, respond!: () => void
+  const delivered = vi.fn()
+  const first = transport([JSON.stringify({ content: '', tool_calls: [{ name: 'read', arguments: {} }] })], 'native-1', send => {
+    send({ method: 'session/update', params: { sessionId: 'native-1', update: { sessionUpdate: 'user_message_chunk',
+      content: { type: 'text', text: input.message } } } })
+    const action = ready.mock.calls.find(([, mode]) => mode === 'interrupt')?.[0]
+    if (!action) throw new Error('The active CLI prompt did not advertise stop-and-send')
+    sent = action('row', feedback).then(delivered)
+  })
+  const next = transport([], 'native-1', (send, request) => {
+    send({ method: 'session/update', params: { sessionId: 'other', update: { sessionUpdate: 'agent_thought_chunk',
+      content: { type: 'text', text: 'unrelated activity' } } } })
+    respond = () => {
+      if (outcome === 'rejected') return send({ id: request.id, error: { code: -32000, message: 'provider rejected prompt' } })
+      if (outcome === 'acknowledged') send({ method: 'session/update', params: { sessionId: 'native-1', update: {
+        sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: JSON.stringify({ content: '这是原图', tool_calls: [] }) } } } })
+      send({ id: request.id, result: { stopReason: 'end_turn' } })
+    }
+    return 'handled'
+  })
+  const launches = [first, next]
+  const result = runInterruptibleTurn(turn => {
+    const cli = launches.shift()
+    if (!cli) throw new Error('Unexpected additional launch')
+    return runDoubaoCliCanvasTurn(turn, { ...cli.deps, createMcp: () => mcp })
+  }, { ...input, onSteerReady: ready })
+  await vi.waitFor(() => expect(respond).toBeTypeOf('function'))
+  expect(delivered).not.toHaveBeenCalled()
+  if (outcome === 'acknowledged') {
+    respond()
+    await sent
+    expect(delivered).toHaveBeenCalledOnce()
+    await expect(result).resolves.toEqual({ text: '这是原图' })
+  } else {
+    const error = outcome === 'rejected' ? /provider rejected prompt/ : /空回复|未返回有效的画布工具 JSON/
+    const rejected = Promise.all([expect(result).rejects.toThrow(error), expect(sent).rejects.toThrow(error)])
+    respond()
+    await rejected
+    expect(delivered).not.toHaveBeenCalled()
+  }
+  expect(first.frames.filter(f => f.method === 'session/cancel').map(f => f.params?.sessionId)).toEqual(['native-1'])
+  expect(next.frames.filter(f => f.method === 'session/load' || f.method === 'session/new').map(f => [f.method, f.params?.sessionId])).toEqual([['session/load', 'native-1']])
+  const prompts = next.frames.filter(f => f.method === 'session/prompt')
+  expect(prompts).toHaveLength(1)
+  expect(prompts[0].params?.sessionId).toBe('native-1')
+  expect(JSON.stringify(prompts[0].params?.prompt)).toContain(feedback)
+  expect(nativeCanvasSessionStore(input).read()?.nativeThreadId).toBe('native-1')
   expect(callTool).not.toHaveBeenCalled()
 })
 

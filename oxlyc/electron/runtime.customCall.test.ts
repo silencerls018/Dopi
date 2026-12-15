@@ -12,16 +12,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 let mockedUserDataRoot = "";
 const tempRoots: string[] = [];
 
-vi.mock("electron", () => ({
+vi.mock("electron", async () => ({
   app: {
     getPath: () => mockedUserDataRoot,
     getAppPath: () => process.cwd(),
   },
-  safeStorage: {
-    isEncryptionAvailable: () => false,
-    encryptString: (s: string) => Buffer.from(s),
-    decryptString: (b: Buffer) => b.toString(),
-  },
+  safeStorage: (await import('./testSupport/testSafeStorage')).testSafeStorage,
 }));
 
 import {
@@ -39,9 +35,9 @@ function makeTempDir(prefix: string): string {
   return dir;
 }
 
-function seedScriptedModel(script: string, kind: "image" | "video" = "image") {
+async function seedScriptedModel(script: string, kind: "image" | "video" = "image") {
   upsertModelCatalogVendor({ key: "custom-cc", name: "CC", baseUrlHint: "https://cc.example/v1", authType: "bearer", enabled: true });
-  upsertModelCatalogVendorApiKey("custom-cc", { apiKey: "sk-cc-1", enabled: true });
+  await upsertModelCatalogVendorApiKey("custom-cc", { apiKey: "sk-cc-1", enabled: true });
   upsertModelCatalogModel({ vendorKey: "custom-cc", modelKey: "cc-model", kind, enabled: true, customCall: { script } });
 }
 
@@ -54,7 +50,7 @@ describe("runTask × customCall", () => {
   });
 
   it("带脚本的模型走脚本路：零网络成功、产物归一、prompt/params 注入", async () => {
-    seedScriptedModel(
+    await seedScriptedModel(
       `if (prompt !== 'hello') throw new Error('prompt not injected: ' + prompt)
 if (params.n !== 1) throw new Error('params not injected')
 return 'data:image/png;base64,eA=='`,
@@ -74,7 +70,7 @@ return 'data:image/png;base64,eA=='`,
   });
 
   it("付费闸同点位：无效 grant 拒发（脚本一行都不执行）", async () => {
-    seedScriptedModel(`throw new Error('script must not run')`);
+    await seedScriptedModel(`throw new Error('script must not run')`);
     await expect(
       runTask({
         vendor: "custom-cc",
@@ -84,7 +80,7 @@ return 'data:image/png;base64,eA=='`,
   });
 
   it("改图缺参考仍被 L3 护栏拦（不因脚本存在而放行空参考付费）", async () => {
-    seedScriptedModel(`return 'data:image/png;base64,eA=='`);
+    await seedScriptedModel(`return 'data:image/png;base64,eA=='`);
     const grantId = mintSpendGrant({ nodeIds: ["n1"] });
     await expect(
       runTask({
@@ -95,7 +91,7 @@ return 'data:image/png;base64,eA=='`,
   });
 
   it("脚本接管后不再用遗留 mapping body 误判参考图发不出去", async () => {
-    seedScriptedModel(`if (!params.referenceImages?.[0]) throw new Error('reference missing')
+    await seedScriptedModel(`if (!params.referenceImages?.[0]) throw new Error('reference missing')
 return 'data:image/png;base64,eA=='`);
     // 模型从声明式 mapping 切到自定义脚本后，旧 mapping 仍可能留在目录里。它的 body 不携带图片，
     // 但脚本会自己读取 params.referenceImages；护栏必须检查实际派发路径，而不是已失效的旧 body。

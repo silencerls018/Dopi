@@ -21,6 +21,7 @@ import {
 import { positionInsertionBatch } from './positionInsertionBatch'
 import { getInsertionViewport } from './insertionViewport'
 import { normalizeStoreSnapshot } from './canvasSnapshotNormalizer'
+import { reuseCanvasRecords } from './canvasGraphIdentity'
 import { createDefaultGenerationCanvasSnapshot } from './generationCanvasDefaults'
 import { isShotNumberedNode, nextShotIndex } from '../model/shotNumbering'
 import { emitCanvasGesture } from '../events/canvasEventEmitter'
@@ -255,14 +256,21 @@ export const useGenerationCanvasStore = create<GenerationCanvasState>()(subscrib
     // This is a live mutation, not an app restart. Converging running nodes here hid agent
     // generations and resurrected unrelated old recoverable runs on every MCP write.
     const normalized = normalizeStoreSnapshot(snapshot, { preserveInFlight: true })
-    pushUndoSnapshot(get()) // 入历史:外部改动可被用户 Ctrl+Z 撤销
+    const previous = get()
+    const nodes = reuseCanvasRecords(previous.nodes, normalized.nodes)
+    const edges = reuseCanvasRecords(previous.edges, normalized.edges)
+    const groups = reuseCanvasRecords(previous.groups, normalized.groups)
+    pushUndoSnapshot(previous) // 入历史:外部改动可被用户 Ctrl+Z 撤销
     set((state) => {
-      state.nodes = normalized.nodes
-      state.edges = normalized.edges
-      state.groups = normalized.groups
+      state.nodes = nodes
+      state.edges = edges
+      state.groups = groups
       // 选区是会话态:clamp 到仍存在的节点(外部可能删了选中的)。
-      const surviving = new Set(normalized.nodes.map((node) => node.id))
-      state.selectedNodeIds = state.selectedNodeIds.filter((id) => surviving.has(id))
+      if (previous.selectedNodeIds.length) {
+        const surviving = new Set(nodes.map((node) => node.id))
+        const selection = previous.selectedNodeIds.filter(id => surviving.has(id))
+        if (selection.length !== previous.selectedNodeIds.length) state.selectedNodeIds = selection
+      }
       state.pendingConnectionSourceId = ''
       state.pendingConnectionSourceSide = 'right'
       bumpPersistRevision(state) // 触发 700ms 防抖落盘
@@ -270,7 +278,7 @@ export const useGenerationCanvasStore = create<GenerationCanvasState>()(subscrib
     })
     // 影子记账:与 undo/redo 同口径,发 snapshot.restored 全量后态(replay≡snapshot 恒真)。
     emitCanvasGesture([
-      { type: 'canvas.snapshot.restored', payload: { snapshot: { nodes: normalized.nodes, edges: normalized.edges, groups: normalized.groups } } },
+      { type: 'canvas.snapshot.restored', payload: { snapshot: { nodes, edges, groups } } },
     ])
   },
   ...createCanvasNodeActions(set, get, store),

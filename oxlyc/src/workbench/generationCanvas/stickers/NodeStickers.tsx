@@ -83,7 +83,7 @@ function Sticker({ nodeId, sticker, readOnly }: { nodeId: string; sticker: NodeS
         moveNodeSticker(nodeId, sticker.id, { x: drag.nextX, y: drag.nextY })
         if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId)
       }} onPointerCancel={resetPreview} onLostPointerCapture={() => { if (dragRef.current) resetPreview() }}>
-      <StickerArt kind={sticker.kind} />
+      <StickerArt kind={sticker.kind} surface="stamp" />
     </button>
     {fresh ? <span className="canvas-node-sticker__burst" aria-hidden="true"><i /><i /><i /><i /></span> : null}
     {!readOnly ? <button type="button" className="canvas-node-sticker__delete" aria-label={t('canvasStickers.remove')}

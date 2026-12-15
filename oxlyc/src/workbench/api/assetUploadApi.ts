@@ -40,31 +40,6 @@ function resolveProjectId(meta?: UploadWorkbenchAssetMeta): string {
   return projectId
 }
 
-export function buildWorkbenchAssetImportRequestKey(
-  file: File,
-  name?: string,
-  meta?: UploadWorkbenchAssetMeta,
-): string {
-  const fileName = typeof file.name === 'string' ? file.name.trim() : ''
-  const fileSize = typeof file.size === 'number' && Number.isFinite(file.size) ? String(file.size) : ''
-  const lastModified =
-    typeof file.lastModified === 'number' && Number.isFinite(file.lastModified)
-      ? String(file.lastModified)
-      : ''
-  const fileType = typeof file.type === 'string' ? file.type.trim().toLowerCase() : ''
-  const uploadName = typeof name === 'string' ? name.trim() : ''
-  const projectId = typeof meta?.projectId === 'string' ? meta.projectId.trim() : ''
-  const ownerNodeId = typeof meta?.ownerNodeId === 'string' ? meta.ownerNodeId.trim() : ''
-  return [fileName, fileSize, lastModified, fileType, uploadName, projectId, ownerNodeId].join('|')
-}
-
-export async function listWorkbenchLocalAssets(): Promise<{ items: WorkbenchAssetDto[]; cursor: string | null }> {
-  const projectId = getDesktopActiveProjectId()
-  if (!projectId) return { items: [], cursor: null }
-  const desktop = requireDesktopRuntime('local asset list')
-  return desktop.assets.list({ projectId, limit: 200 }) as Promise<{ items: WorkbenchAssetDto[]; cursor: string | null }>
-}
-
 export async function importWorkbenchLocalAssetFile(
   file: File,
   name?: string,

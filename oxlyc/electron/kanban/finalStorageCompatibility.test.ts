@@ -10,16 +10,16 @@ import { finalPromptArtifacts } from './promptExport';
 const python = process.env.OXLYC_CREW_TEST_PYTHON;
 const source = process.env.OXLYC_CREW_TEST_SOURCE;
 describe.skipIf(!python || !source)('native final storage and historical delivery format', () => {
-  it('saves through real tools, preserves exact delivery text and verifies idempotent fixture writes', async () => {
+  it('reads saved v1, v2 and v3 results through native Hermes and preserves project and desktop text', async () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'oxlyc-final-storage-'));
     try {
       fs.writeFileSync(path.join(root, 'fixture.json'), JSON.stringify(graph()));
-      const processResult = spawnSync(python!, ['-X', 'utf8', path.resolve('resources/hermes-plugins/oxlyc-project-board/check_final_storage_compat.py'),
-        source!, root, process.execPath], { encoding: 'utf8', timeout: 45000, windowsHide: true });
+      const processResult = spawnSync(python!, ['-B', '-X', 'utf8', path.resolve('resources/hermes-plugins/oxlyc-project-board/check_final_storage_compat.py'),
+        source!, root], { encoding: 'utf8', timeout: 45000, windowsHide: true });
       expect(processResult.status, processResult.stdout + '\n' + processResult.stderr).toBe(0);
       const cases = JSON.parse(fs.readFileSync(path.join(root, 'completed.json'), 'utf8'));
-      // The Python stage ran the SWS case through the enabled native gate.
-      // This format fixture supplies only a final task row, not a CLI graph.
+      expect(cases.map((item: { expected: { schema: string } }) => item.expected.schema))
+        .toEqual(['final-prompt/v1', 'final-video-prompts/v2', 'final-video-prompts/v3']);
       fs.writeFileSync(path.join(root, 'crew-acceptance.json'), '{"enabled":false}');
       vi.stubEnv('HERMES_HOME', root);
       for (const item of cases) {

@@ -3,6 +3,7 @@ import { getGenerationNodeDefaultSize } from '../generationCanvas/model/generati
 import { useGenerationCanvasStore } from '../generationCanvas/store/generationCanvasStore'
 import { useWorkbenchStore } from '../workbenchStore'
 import type { AssetRef } from './assetTypes'
+import type { DramaVideoAsset } from '../../../electron/shared/drama/videoAssetDirectory'
 
 type CanvasViewport = {
   width: number
@@ -37,7 +38,14 @@ function visibleCanvasViewport(): CanvasViewport {
   }
 }
 
-export function addAssetToCurrentCanvas(asset: AssetRef): string {
+export function focusAssetCanvasNode(nodeId: string): void {
+  useGenerationCanvasStore.getState().selectNode(nodeId)
+  if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('oxlyc-focus-generation-node', { detail: { nodeId } }))
+}
+
+type ProjectImageVersion = Pick<DramaVideoAsset, 'id' | 'name' | 'category' | 'aliases'> & { imageVersionId: string }
+
+export function addAssetToCurrentCanvas(asset: AssetRef, projectImageVersion?: ProjectImageVersion): string {
   const store = useGenerationCanvasStore.getState()
   const kind = asset.kind === 'audio' ? 'audio' : 'asset'
   const originMeta = asset.origin.source === 'project'
@@ -45,7 +53,7 @@ export function addAssetToCurrentCanvas(asset: AssetRef): string {
     : { source: 'asset-library', fileName: asset.name, referencedNodeId: asset.origin.nodeId }
   const node = store.addNode({
     kind,
-    title: asset.name.replace(/\.[^.]+$/, '') || asset.name,
+    title: projectImageVersion?.name ?? (asset.name.replace(/\.[^.]+$/, '') || asset.name),
     prompt: '',
     position: resolveAssetCanvasCenterPosition(kind, visibleCanvasViewport()),
     categoryId: useWorkbenchStore.getState().activeCategoryId,
@@ -54,6 +62,9 @@ export function addAssetToCurrentCanvas(asset: AssetRef): string {
       ...originMeta,
       ...(asset.semanticTag ? { visualTag: asset.semanticTag } : {}),
       ...(asset.audioTag ? { audioTag: asset.audioTag } : {}),
+      ...(projectImageVersion && { assetId: projectImageVersion.id, dramaAssetId: projectImageVersion.id,
+        dramaImageVersionId: projectImageVersion.imageVersionId, dramaDisplayName: projectImageVersion.name,
+        assetType: projectImageVersion.category, referenceTag: '@' + projectImageVersion.name, referenceAliases: projectImageVersion.aliases }),
     },
   })
   const createdAt = Date.now()
@@ -63,10 +74,9 @@ export function addAssetToCurrentCanvas(asset: AssetRef): string {
     url: asset.renderUrl,
     createdAt,
   }
-  attachDroppedMedia(node, result, originMeta)
-  // 聚焦最终避让后的节点位置，让落在视口外的新素材也能被立即看见。
-  if (typeof window !== 'undefined') {
-    window.dispatchEvent(new CustomEvent('oxlyc-focus-generation-node', { detail: { nodeId: node.id } }))
-  }
+  // Library versions already point at project media. Importing them again would replace the stable file URL asynchronously.
+  if (projectImageVersion) store.updateNode(node.id, { result, history: [result], status: 'success' }, { undo: false })
+  else attachDroppedMedia(node, result, originMeta)
+  focusAssetCanvasNode(node.id)
   return node.id
 }

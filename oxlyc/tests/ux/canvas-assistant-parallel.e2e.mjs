@@ -1,0 +1,81 @@
+import assert from 'node:assert/strict'
+import { withProductionFixture } from './productionFixture.mjs'
+
+await withProductionFixture('tests/ux/canvas-native-assistant.fixture.tsx', 'canvas-assistant-parallel', async (page, { base }) => {
+  await page.goto(base + '?receipts')
+  const button = name => page.getByRole('button', { name, exact: true })
+  const input = page.getByRole('textbox', { name: '画布助手输入' })
+  const messages = page.locator('.canvas-assistant__messages')
+  const message = text => messages.getByText(text, { exact: true })
+  const send = async text => {
+    await input.fill(text)
+    await button('发送').click()
+    await button('停止回复').waitFor()
+  }
+  const switchThread = async title => {
+    await button('会话历史').click()
+    await page.getByRole('dialog', { name: '会话历史' }).getByRole('button', { name: title, exact: true }).click()
+  }
+  const switchNative = async name => {
+    if (await button('Hermes 模式').getAttribute('aria-pressed') === 'true') await button('选择本机智能体').click()
+    await button('选择本机智能体').click()
+    await page.getByRole('dialog', { name: '选择本机智能体' }).getByRole('button', { name, exact: true }).click()
+  }
+
+  await message('Hermes 保存的原对话').waitFor()
+  await send('整理第一场对白')
+  await button('新对话').click()
+  await send('整理第二场对白')
+  await page.waitForFunction(() => nativeCanvasAudit.hermesRequests.length === 2)
+  const hermesKeys = await page.evaluate(() => nativeCanvasAudit.hermesRequests.map(request => request.sessionKey))
+  assert.ok(hermesKeys.every(Boolean))
+  assert.notEqual(hermesKeys[0], hermesKeys[1])
+
+  await switchNative('Codex')
+  await send('检查第一组节点')
+  await button('新对话').click()
+  await send('检查第二组节点')
+  await switchNative('WorkBuddy')
+  await send('检查参考图')
+  await page.waitForFunction(() => nativeCanvasAudit.requests.length === 3)
+  const [first, second, third] = await page.evaluate(() => nativeCanvasAudit.requests)
+  assert.deepEqual([first.agent, second.agent, third.agent], ['codex', 'codex', 'workbuddy'])
+  assert.notEqual(first.threadId, second.threadId)
+  assert.deepEqual(await page.evaluate(() => nativeCanvasAudit.cancelled), [])
+
+  await page.evaluate(id => nativeCanvasFixture.emit({ type: 'content-delta', delta: '第一组检查中' }, id), first.requestId)
+  await page.evaluate(() => nativeCanvasFixture.finishHermes('第二场对白完成', 'hermes-2'))
+  assert.equal(await message('第一组检查中').count(), 0)
+  assert.equal(await message('第二场对白完成').count(), 0)
+  await switchNative('Codex')
+  await message('检查第二组节点').waitFor()
+  await switchThread('检查第一组节点')
+  await message('第一组检查中').waitFor()
+  await button('停止回复').click()
+  await page.waitForFunction(() => nativeCanvasAudit.cancelled.length === 1)
+  assert.deepEqual(await page.evaluate(() => nativeCanvasAudit.cancelled), [first.requestId])
+
+  await switchThread('检查第二组节点')
+  await button('停止回复').waitFor()
+  await page.evaluate(id => nativeCanvasFixture.emit({ type: 'result', result: { text: '第二组完成' } }, id), second.requestId)
+  await message('第二组完成').waitFor()
+  assert.equal(await message('第一组检查中').count(), 0)
+  await switchNative('WorkBuddy')
+  await button('停止回复').waitFor()
+  await page.evaluate(id => nativeCanvasFixture.emit({ type: 'result', result: { text: '参考图完成' } }, id), third.requestId)
+  await message('参考图完成').waitFor()
+
+  await button('Hermes 模式').click()
+  await message('第二场对白完成').waitFor()
+  await switchThread('Hermes 原会话')
+  await button('停止回复').waitFor()
+  assert.equal(await message('第二场对白完成').count(), 0)
+  await page.evaluate(() => nativeCanvasFixture.finishHermes('第一场对白完成', 'hermes-1'))
+  await message('第一场对白完成').waitFor()
+  await send('继续整理第一场')
+  await page.waitForFunction(() => nativeCanvasAudit.hermesRequests.length === 3)
+  assert.equal(await page.evaluate(() => nativeCanvasAudit.hermesRequests[2].sessionKey), hermesKeys[0])
+  await page.evaluate(() => nativeCanvasFixture.finishHermes('第一场已续写'))
+  await message('第一场已续写').waitFor()
+  console.log('PASS concurrent canvas chats: new chats, agent switching, background results, isolated stop, and resuming original sessions')
+})

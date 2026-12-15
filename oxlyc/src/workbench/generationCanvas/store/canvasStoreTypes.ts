@@ -10,13 +10,14 @@ import type {
   GenerationNodeStatus,
   NodeGroup,
 } from '../model/generationCanvasTypes'
-import type { TidyLayoutMode } from './tidyCanvasLayout'
+import type { TidyLayoutMode, TidyLayoutSummary } from './tidyCanvasLayout'
 import type { SelectionTidyMode, SelectionTidyResult } from './selectionSquareLayout'
 import type { WorkbenchAiMessage } from '../../ai/workbenchAiTypes'
 import type { EdgeCapabilityResult } from '../agent/referenceEdgeCapability'
 import type { CanvasMutationOptions } from './canvasGuards'
 import type { NodeProgressInput, NodeRunRecordInput, NodeRunRecordPatch } from './runRecordHelpers'
 import type { CanvasChatAttachment } from '../model/canvasChatAttachment'
+import type { EdgePlacement } from '../model/graphOps'
 
 export type ConnectionAnchorSide = 'left' | 'right'
 
@@ -47,9 +48,9 @@ export type CreateNodeInput = {
 export type CanvasNodeActions = {
   addNode: (input: CreateNodeInput) => GenerationCanvasNode
   commitPersistedChange: () => void
-  updateNode: (nodeId: string, patch: Partial<GenerationCanvasNode>, options?: CanvasMutationOptions) => void
+  updateNode: (nodeId: string, patch: Partial<GenerationCanvasNode>, options?: CanvasMutationOptions & { canvasTitleEdit?: boolean }) => void
   /** Apply many user edits with one undo barrier and one persist revision. */
-  updateNodes: (updates: readonly { nodeId: string; patch: Partial<GenerationCanvasNode> }[]) => void
+  updateNodes: (updates: readonly { nodeId: string; patch: Partial<GenerationCanvasNode> }[], options?: { undo?: boolean }) => void
   /** 给图片加内容标签，并在对应分类画布建立/更新一个共用同一素材文件的引用副本。 */
   applyVisualTagWithCategoryMirrors: (
     nodeIds: readonly string[],
@@ -61,8 +62,9 @@ export type CanvasNodeActions = {
   setNodeLocked: (nodeId: string, locked: boolean) => void
   moveNode: (nodeId: string, position: { x: number; y: number }, options?: CanvasMutationOptions) => void
   moveSelectedNodes: (delta: { x: number; y: number }, options?: CanvasMutationOptions) => void
-  /** 一键整理：按媒体类型网格或引用流程重排某分类节点。可撤销。 */
-  tidyCategory: (categoryId: string, targetAspect: number, mode?: TidyLayoutMode) => void
+  /** 整理当前分类，默认按制作流程，也可按媒体类型排列。 */
+  tidyCategory: (categoryId: string, targetAspect: number, mode?: TidyLayoutMode) => TidyLayoutSummary
+  applyLayoutPositions: (positions: ReadonlyMap<string, { x: number; y: number }>) => void
   tidySelectedNodes: (nodeIds: readonly string[], mode: SelectionTidyMode) => SelectionTidyResult
   deleteSelectedNodes: () => void
   selectNode: (nodeId: string, additive?: boolean) => void
@@ -89,7 +91,7 @@ export type CanvasGraphActions = {
   cancelConnection: () => void
   // 返回连边能力校验结果:ok=已连;否则带 reason(手动连线总闸,UI 据此提示)。
   connectToNode: (targetNodeId: string) => EdgeCapabilityResult
-  connectNodes: (sourceNodeId: string, targetNodeId: string, mode?: GenerationCanvasEdge['mode']) => void
+  connectNodes: (sourceNodeId: string, targetNodeId: string, mode?: GenerationCanvasEdge['mode'], placement?: EdgePlacement) => void
   /**
    * 把待连的线落到**一个组**上：给组内每个成员各连一根真边，并记下组入参
    * （以后新进组的成员自动补一根）。图结构不变——组只是输入手势的语法糖，见 model/groupInputLinks.ts。

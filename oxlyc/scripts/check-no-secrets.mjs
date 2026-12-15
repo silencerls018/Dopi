@@ -21,6 +21,8 @@ import fs from 'node:fs'
 
 // ── 路径黑名单：这些文件本身绝不该进 git ──
 const FORBIDDEN_PATHS = [
+  { re: /^(?:oxlyc\/)?(?:\.runtime|oxlyc (?:Canvas )?Projects)\//i, why: '本机运行数据或用户项目' },
+  { re: /^(?:oxlyc\/)?resources\/prompt-library\/(?!prompts\.json$)/i, why: '本机提示词资源' },
   { re: /docs\/feedback\/.*-raw\.json$/, why: '微信/评论原始抓取数据' },
   { re: /docs\/feedback\/.*-digest\.md$/, why: '分诊日报（含用户原话/昵称）' },
   { re: /docs\/feedback\/sources\.json$/, why: '私有渠道配置（群名等）' },
@@ -56,22 +58,14 @@ const SECRET_PATTERNS = [
 const isAllowed = (f) => ALLOWLIST.some((re) => re.test(f))
 
 function listStaged() {
-  try {
-    return execFileSync('git', ['diff', '--cached', '--name-only', '--diff-filter=AM', '-z'], {
-      encoding: 'utf8',
-    })
-      .split('\0')
-      .filter(Boolean)
-  } catch {
-    return []
-  }
+  return execFileSync('git', ['diff', '--cached', '--no-renames', '--name-only', '--diff-filter=AMT', '-z'], {
+    encoding: 'utf8', maxBuffer: 32 * 1024 * 1024,
+  }).split('\0').filter(Boolean)
 }
 function listAllTracked() {
-  try {
-    return execFileSync('git', ['ls-files', '-z'], { encoding: 'utf8' }).split('\0').filter(Boolean)
-  } catch {
-    return []
-  }
+  return execFileSync('git', ['ls-files', '-z'], {
+    encoding: 'utf8', maxBuffer: 32 * 1024 * 1024,
+  }).split('\0').filter(f => f && fs.existsSync(f))
 }
 /** 读内容：staged 模式读 index 里的版本（git show :path），否则读工作区。跳过二进制。 */
 function readContent(f, staged) {
@@ -95,15 +89,20 @@ function readContent(f, staged) {
 function scan(files, staged) {
   const hits = []
   for (const f of files) {
-    if (isAllowed(f)) continue
     for (const { re, why } of FORBIDDEN_PATHS) {
       if (re.test(f)) hits.push({ f, kind: '禁止路径', detail: why })
     }
+    if (isAllowed(f)) continue
     const content = readContent(f, staged)
+    if (/^(?:oxlyc\/)?resources\/prompt-library\/prompts\.json$/i.test(f)) {
+      let seed
+      try { seed = JSON.parse(content) } catch { /* report only the rule, never the input */ }
+      if (seed?.schema !== 'oxlyc-prompt-bundle/v2' || !Array.isArray(seed.prompts) || seed.prompts.length || Object.keys(seed).length !== 2)
+        hits.push({ f, kind: '提示词清单', detail: '公开源码只允许空提示词清单' })
+    }
     if (!content) continue
     for (const { name, re } of SECRET_PATTERNS) {
-      const m = content.match(re)
-      if (m) hits.push({ f, kind: '内容命中', detail: `${name}（如 "${m[0].slice(0, 20)}…"）` })
+      if (re.test(content)) hits.push({ f, kind: '内容命中', detail: name })
     }
   }
   return hits

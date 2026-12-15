@@ -53,11 +53,6 @@ async function dismiss() {
     await getWin().waitForTimeout(250)
   }
 }
-async function clickText(sel, text, ms = 1400) {
-  const el = getWin().locator(sel, { hasText: text }).first()
-  if (await el.count()) { await el.click({ timeout: 4000 }).catch(() => {}); await getWin().waitForTimeout(ms); return true }
-  return false
-}
 
 try {
   await win.waitForLoadState('domcontentloaded')

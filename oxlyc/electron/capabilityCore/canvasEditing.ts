@@ -1,6 +1,10 @@
 import { randomUUID } from 'node:crypto'
 import { setNodePrompt, type CanvasSnapshot, type CanvasNode } from './canvasGraph'
 import type { ProjectGateway } from './gateway'
+import { rejectShotOriginParams } from '../shared/shotBlockingOrigin'
+import { organizeByCategory } from './organizeCanvasLayout'
+import { getCanvasLayoutProtection } from '../shared/canvasWorkflowLayout'
+import { CanvasOperationRejected } from '../shared/canvasOperationRejected'
 
 type Row = Record<string, unknown>
 function row(value: unknown): Row {
@@ -29,8 +33,25 @@ export function editCanvas(snapshot: CanvasSnapshot, operations: unknown): { sna
   if (!Array.isArray(operations) || !operations.length || operations.length > 100) throw new Error('操作数必须为 1–100')
   let next = structuredClone(snapshot)
   const results: Row[] = []
+  let changed = false
+  let protectedBefore: ReadonlySet<string> | undefined
+  let protectedNow: ReadonlySet<string> | undefined
+  let membershipChanged = false
   for (const value of operations) {
     const op = row(value)
+    if (op.type === 'group' || op.type === 'ungroup') {
+      membershipChanged = true
+      protectedNow = undefined
+    }
+    if (op.type === 'organize_by_category') {
+      if (operations.length !== 1 || Object.keys(op).some(key => key !== 'type' && key !== 'mode'))
+        throw new Error('整张画布整理须单独提交，局部排版请使用 layout。')
+      const summary = organizeByCategory(next, op.mode)
+      if (summary.movedCount) changed = true
+      results.push(summary)
+      continue
+    }
+    changed = true
     if (op.type === 'update') {
       let node = nodesFor(next, [op.nodeId])[0]
       if (op.prompt !== undefined) {
@@ -53,7 +74,14 @@ export function editCanvas(snapshot: CanvasSnapshot, operations: unknown): { sna
         node.references = [...op.references] as string[]
       }
       if (op.modelKey !== undefined) { if (typeof op.modelKey !== 'string') throw new Error('模型标识无效'); node.meta = { ...node.meta, modelKey: op.modelKey } }
-      if (op.params !== undefined) node.meta = { ...node.meta, ...row(op.params) }
+      if (op.params !== undefined) {
+        rejectShotOriginParams(op.params)
+        const params = row(op.params)
+        if ((node.meta?.shotBlockingFirstInScene || node.meta?.shotBlockingNewSpace) &&
+          ['sceneDraftKey','blockingForVideoNodeId'].some(key => key in params && params[key] !== node.meta?.[key]))
+          throw new Error('首图记录属于原镜头。请为目标镜头放置逐镜草稿。')
+        node.meta = { ...node.meta, ...params }
+      }
       results.push({ nodeId: node.id })
     } else if (op.type === 'duplicate') {
       const sources = nodesFor(next, op.nodeIds, false), mapping = new Map<string, string>()
@@ -61,7 +89,12 @@ export function editCanvas(snapshot: CanvasSnapshot, operations: unknown): { sna
       const dx = number(offset.x), dy = number(offset.y)
       for (const node of sources) {
         const id = `node-${randomUUID()}`; mapping.set(node.id, id)
-        next.nodes.push({ ...structuredClone(node), id, groupId: undefined, locked: false,
+        const copy = structuredClone(node)
+        if (copy.meta) {
+          delete copy.meta.shotBlockingFirstInScene
+          delete copy.meta.shotBlockingNewSpace
+        }
+        next.nodes.push({ ...copy, id, groupId: undefined, locked: false,
           status: node.status === 'running' || node.status === 'queued' ? 'idle' : node.status,
           position: { x: node.position.x + dx, y: node.position.y + dy } })
       }
@@ -108,7 +141,17 @@ export function editCanvas(snapshot: CanvasSnapshot, operations: unknown): { sna
       next.groups = next.groups?.filter(item => item.id !== group.id).map(item => item.parentGroupId === group.id ? { ...item, parentGroupId: undefined } : item)
       results.push({ removedGroupId: group.id })
     } else if (op.type === 'layout') {
-      const members = nodesFor(next, op.nodeIds)
+      const members = nodesFor(next, op.nodeIds, false)
+      // A hand-specified grid is atomic: silently dropping a cell would change the
+      // ordering of the remaining cells. Check both sides of any regrouping in this batch.
+      protectedBefore ??= getCanvasLayoutProtection(snapshot)
+      if (membershipChanged) protectedNow ??= getCanvasLayoutProtection(next)
+      const blocked = members.find(node => protectedBefore?.has(node.id) || protectedNow?.has(node.id))
+      if (blocked) {
+        const name = blocked.title?.trim().slice(0, 48) || '未命名节点'
+        const reason = blocked.locked ? '已锁定' : '暂不能移动，节点或所在分组已锁定或有未完成任务'
+        throw new CanvasOperationRejected(`「${name}」${reason}。本批未执行，请只排列其余可移动节点。`, 'layout_protected')
+      }
       const gap = op.gap === undefined ? 40 : number(op.gap)
       const columns = op.columns === undefined ? members.length : number(op.columns)
       if (!Number.isInteger(columns) || columns < 1 || gap < 0) throw new Error('列数或间距无效')
@@ -128,12 +171,15 @@ export function editCanvas(snapshot: CanvasSnapshot, operations: unknown): { sna
       results.push({ arrangedNodeIds: members.map(node => node.id) })
     } else throw new Error(`不支持的画布操作: ${String(op.type)}`)
   }
-  return { snapshot: next, results }
+  // Renderer measurements and live task IDs must never become part of a saved graph.
+  delete next.capabilityLayout
+  return { snapshot: changed ? next : snapshot, results }
 }
 
 export async function editProjectCanvas(gateway: ProjectGateway, operations: unknown): Promise<{ results: Row[] }> {
-  const before = await gateway.readDoc()
+  const layout = Array.isArray(operations) && operations.some(op => op?.type === 'organize_by_category' || op?.type === 'layout')
+  const before = layout ? await gateway.readDoc(undefined, { forLayout: true }) : await gateway.readDoc()
   const result = editCanvas(before, operations)
-  await gateway.apply(result.snapshot, before)
+  if (result.snapshot !== before) await gateway.apply(result.snapshot, before)
   return { results: result.results }
 }

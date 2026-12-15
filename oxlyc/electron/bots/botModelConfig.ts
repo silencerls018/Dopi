@@ -111,7 +111,7 @@ export function persistBotReasoning(home: string, model: string, effort: string)
 }
 
 /** A local pick remains authoritative until the NEXT explicit global action. */
-export function syncSavedBotModel(home: string, options: { allowUnavailable?: boolean } = {}): boolean {
+export function syncSavedBotModel(home: string, options: { allowUnavailable?: boolean; officialWebapp?: boolean } = {}): boolean {
   try {
     const catalog = readCatalog();
     let saved = readBotSelection(home);
@@ -130,8 +130,22 @@ export function syncSavedBotModel(home: string, options: { allowUnavailable?: bo
       atomicModelWrite(path.join(home, BOT_SELECTION_FILE), JSON.stringify({ ...saved, ...target }) + '\n');
       return true;
     }
-    assertTextVendorCompatibility(saved.vendorKey, isNativeTextBridgeEnabled());
     const { doc } = modelDocument(home);
+    // The official Webapp writes the profile directly. A newer explicit global revision above still wins.
+    if (options.officialWebapp && saved.version === 1 && saved.provider && saved.model) {
+      const provider = doc.getIn(['model', 'provider']), model = doc.getIn(['model', 'default']);
+      if (typeof provider === 'string' && provider && typeof model === 'string' && model &&
+          (provider !== saved.provider || model !== saved.model)) {
+        // Older builds refreshed catalog aliases in config without updating the saved name.
+        const catalogTarget = provider === saved.provider && saved.vendorKey && saved.modelKey
+          ? resolveCatalogTextApi(catalog, { vendorKey: saved.vendorKey, modelKey: saved.modelKey }) : null;
+        if (catalogTarget?.model !== model) {
+          writeBotSelection(home, { version: 2, source: 'hermes', provider, model });
+          return true;
+        }
+      }
+    }
+    assertTextVendorCompatibility(saved.vendorKey, isNativeTextBridgeEnabled());
     assertActiveBotModel({ model: saved.model || doc.getIn(['model', 'default']), provider: saved.provider || doc.getIn(['model', 'provider']) }, doc);
     // Hermes owns defaults saved through one of its native providers. Leave its
     // current on-disk configuration authoritative through later Oxlyc bootstrap.
@@ -145,6 +159,9 @@ export function syncSavedBotModel(home: string, options: { allowUnavailable?: bo
     }
     const target = stageBotProvider(home, saved.vendorKey, runtime);
     persistBotModel(home, runtime, target);
+    if (saved.provider !== target.provider || saved.model !== target.model) {
+      atomicModelWrite(path.join(home, BOT_SELECTION_FILE), JSON.stringify({ ...saved, ...target }) + '\n');
+    }
     return true;
   } catch (error) {
     // Bootstrap may show the existing history and settings, but must not rewrite

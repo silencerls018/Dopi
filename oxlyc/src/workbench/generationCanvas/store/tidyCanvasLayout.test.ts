@@ -62,7 +62,7 @@ describe('tidyCanvasLayout', () => {
     expect(slp.x).toBeGreaterThan(s1p.x)
   })
 
-  it('目标宽高比越宽 → 折越少行（宽块、不高瘦）', () => {
+  it('按类型整理时目标宽高比越宽 → 折越少行', () => {
     const nodes: TidyNode[] = [0, 1, 2, 3, 4, 5, 6, 7].map((i) => ({
       id: `s${i}`,
       kind: 'image' as const,
@@ -70,8 +70,8 @@ describe('tidyCanvasLayout', () => {
       position: { x: i * 10, y: i * 10 },
       shotIndex: i,
     }))
-    const wide = tidyCanvasLayout(nodes, [], 4) // 宽屏目标
-    const tall = tidyCanvasLayout(nodes, [], 0.8) // 竖向目标
+    const wide = tidyCanvasLayout(nodes, [], 4, 'type') // 宽屏目标
+    const tall = tidyCanvasLayout(nodes, [], 0.8, 'type') // 竖向目标
     const rowsWide = new Set([...wide.values()].map((p) => p.y)).size
     const rowsTall = new Set([...tall.values()].map((p) => p.y)).size
     expect(rowsWide).toBeLessThan(rowsTall)
@@ -141,7 +141,7 @@ describe('tidyCanvasLayout', () => {
   it('按类型整理：图片语义子组相邻，大类依次为图片→视频→音频→文本', () => {
     const nodes: TidyNode[] = [
       { id: 'text', kind: 'text', position: { x: 0, y: 0 } },
-      { id: 'video', kind: 'video', position: { x: 0, y: 0 }, result: { type: 'video', createdAt: 20 } },
+      { id: 'video', kind: 'video', position: { x: 0, y: 0 }, result: { id: 'video', type: 'video', createdAt: 20 } },
       { id: 'prop', kind: 'asset', position: { x: 0, y: 0 }, meta: { visualTag: 'prop' } },
       { id: 'character', kind: 'image', position: { x: 0, y: 0 }, meta: { visualTag: 'character' } },
       { id: 'scene', kind: 'scene', position: { x: 0, y: 0 } },
@@ -157,9 +157,9 @@ describe('tidyCanvasLayout', () => {
 
   it('按类型整理：视频按生成时间从早到晚，变体紧跟原节点', () => {
     const nodes: TidyNode[] = [
-      { id: 'late', kind: 'video', position: { x: 0, y: 0 }, result: { type: 'video', createdAt: 30 } },
-      { id: 'early', kind: 'video', position: { x: 0, y: 0 }, result: { type: 'video', createdAt: 10 } },
-      { id: 'variant', kind: 'video', position: { x: 0, y: 0 }, regeneratedFrom: 'early', result: { type: 'video', createdAt: 20 } },
+      { id: 'late', kind: 'video', position: { x: 0, y: 0 }, result: { id: 'v3', type: 'video', createdAt: 30 } },
+      { id: 'early', kind: 'video', position: { x: 0, y: 0 }, result: { id: 'v1', type: 'video', createdAt: 10 } },
+      { id: 'variant', kind: 'video', position: { x: 0, y: 0 }, regeneratedFrom: 'early', result: { id: 'v2', type: 'video', createdAt: 20 } },
     ]
     const pos = tidyCanvasLayout(nodes, [], 4, 'type')
     expect(pos.get('early')!.x).toBeLessThan(pos.get('variant')!.x)

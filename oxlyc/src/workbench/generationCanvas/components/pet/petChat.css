@@ -1,0 +1,81 @@
+.canvas-pet-portrait {
+  display: flex;
+  flex: none;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  overflow: hidden;
+  border-radius: 50%;
+  background: var(--oxlyc-accent-soft);
+  pointer-events: none;
+}
+.canvas-pet-portrait > * { flex: none; margin-top: -2px; }
+.canvas-assistant__messages .canvas-pet-greeting {
+  align-self: center;
+  width: min(100%, 22rem);
+  margin-block: auto;
+  text-align: center;
+}
+.canvas-pet-greeting__garden {
+  position: relative;
+  display: grid;
+  width: 100%;
+  justify-items: center;
+  grid-template-columns: minmax(0, 1fr);
+  background: radial-gradient(ellipse closest-side, var(--oxlyc-accent-soft), transparent);
+  pointer-events: none;
+}
+.canvas-pet-greeting__garden::before {
+  content: '';
+  position: absolute;
+  inset: auto 0 -13px;
+  margin-inline: auto;
+  width: 152px;
+  height: 50px;
+  background: url('../../../../assets/canvas-pet/garden.webp') center / contain no-repeat;
+}
+.canvas-pet-greeting__garden > * { position: relative; }
+.canvas-pet-greeting h3 { margin: 19px 0 4px; text-wrap: balance; }
+.canvas-pet-greeting p { margin: 0 0 15px; font-size: 12px; }
+.canvas-pet-greeting .canvas-assistant__suggestions button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 38px;
+  border-radius: 12px;
+}
+.canvas-pet-greeting button svg { flex: none; }
+.canvas-pet-greeting button svg:first-child { color: var(--oxlyc-studio-accent); }
+.canvas-pet-greeting button svg:last-child { margin-inline-start: auto; color: var(--workbench-muted); }
+.canvas-pet-greeting button:is(:hover, :focus-visible):enabled {
+  color: var(--workbench-ink);
+  background: var(--oxlyc-accent-soft);
+  border-color: color-mix(in srgb, var(--oxlyc-studio-accent) 40%, transparent);
+}
+
+/* Keep a single illustration visible, including in the compact bottom dock. */
+:is([data-assistant-dock="left"], [data-assistant-dock="right"], [data-assistant-dock="floating"], [data-assistant-dock="top"])
+  .canvas-assistant:has(.canvas-pet-greeting) .canvas-pet-portrait { display: none; }
+[data-assistant-dock="bottom"] .canvas-assistant__messages .canvas-pet-greeting { width: 100%; }
+[data-assistant-dock="bottom"] .canvas-pet-greeting .canvas-assistant__suggestions { justify-content: center; }
+[data-assistant-dock="bottom"] .canvas-pet-greeting .canvas-assistant__suggestions button {
+  min-height: 28px;
+  gap: 6px;
+}
+[data-assistant-dock="bottom"] .canvas-pet-greeting button svg:last-child { display: none; }
+@container assistant-panel (max-width: 376px) {
+  .canvas-assistant__identity:has(.canvas-pet-portrait) .canvas-assistant__current-agent { display: none; }
+}
+@container assistant-panel (max-height: 620px) {
+  .canvas-assistant__messages .canvas-pet-greeting { padding-block: 0; }
+  .canvas-pet-greeting__garden { height: 74px; }
+  .canvas-pet-greeting__garden::before { width: 110px; height: 36px; bottom: -7px; }
+  .canvas-pet-greeting__garden .canvas-pet-sprite { transform: scale(.72); transform-origin: top; }
+  .canvas-pet-greeting h3 { margin: 6px 0 3px; font-size: 16px; }
+  .canvas-pet-greeting p { margin-bottom: 6px; }
+  .canvas-pet-greeting .canvas-assistant__suggestions button { min-height: 30px; margin-top: 4px; padding-block: 5px; }
+}
+@container assistant-panel (max-height: 520px) {
+  .canvas-pet-greeting__garden { display: none; }
+  .canvas-assistant:has(.canvas-pet-greeting) .canvas-assistant__identity .canvas-pet-portrait { display: flex; }
+}

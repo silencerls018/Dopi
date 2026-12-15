@@ -1,10 +1,12 @@
 import type { PortableRuntimeSource, PortableRuntimeStatus } from './shared/portableRuntime';
+import type { ScreenshotTarget, ScreenshotPreview, ScreenshotCommit } from './shared/canvasScreenshot';
 import { contextBridge, ipcRenderer } from "electron";
 import { createModelCatalogBridge } from './catalog/preloadBridge';
 import { createWorkflowBridge } from './comfyui/workflowPreload';
 import { createNativeCanvasBridge } from './ai/nativeCanvas/preload';
 import type { LibtvCanvasMutation } from './catalog/libtvCanvasContract';
 import { GENERATION_ACTIVITY_CHANNEL, type GenerationCanvasScope } from './shared/canvasGenerationDelivery';
+import { DRAMA_OPEN_EVENT, type DramaLibraryRequest } from './shared/dramaAnalysisTool';
 
 type SyncResult<T> = { ok: true; value: T } | { ok: false; error: string };
 
@@ -16,8 +18,45 @@ function invokeSync<T>(channel: string, ...args: unknown[]): T {
   return result.value;
 }
 
+ipcRenderer.on(DRAMA_OPEN_EVENT, (_event, request: DramaLibraryRequest & { projectId: string }) => {
+  contextBridge.executeInMainWorld({
+    func: (name: string, detail: DramaLibraryRequest & { projectId: string }) => window.dispatchEvent(new CustomEvent(name, { detail })),
+    args: [DRAMA_OPEN_EVENT, request],
+  });
+});
+
 contextBridge.exposeInMainWorld("oxlycDesktop", {
   nativeCanvas: createNativeCanvasBridge(ipcRenderer),
+  blockingBatch: {
+    preview: (q: {projectId: string}) => ipcRenderer.invoke('oxlyc:blocking-batch:preview', q),
+    start: (q: import('./shared/blockingBatch').BlockingBatchRequest) => ipcRenderer.invoke('oxlyc:blocking-batch:start', q),
+  },
+  blockingGeneration: {
+    previewLocalDraft: (q: { projectId: string; sceneId: string }) => ipcRenderer.invoke('oxlyc:blocking-generation:preview-local', q),
+    prepare: (q: { projectId: string; sceneId: string; canvasId?: string }) => ipcRenderer.invoke('oxlyc:blocking-generation:prepare', q),
+    start: (q: import('./shared/blockingGeneration').BlockingGenerationRequest) => ipcRenderer.invoke('oxlyc:blocking-generation:start', q),
+    recover: (q: { projectId: string; sceneId: string }) => ipcRenderer.invoke('oxlyc:blocking-generation:recover', q),
+    list: (q: { projectId: string }) => ipcRenderer.invoke('oxlyc:blocking-generation:list', q),
+    onChanged: (callback: (job: import('./shared/blockingGeneration').BlockingGenerationJob) => void) => {
+      const listener = (_event: Electron.IpcRendererEvent, job: import('./shared/blockingGeneration').BlockingGenerationJob) => callback(job)
+      ipcRenderer.on('oxlyc:blocking-generation:changed', listener)
+      return () => { ipcRenderer.off('oxlyc:blocking-generation:changed', listener) }
+    },
+  },
+  sceneBlocking: {
+    diagramUrls: (q: { projectId: string }) => ipcRenderer.invoke('oxlyc:scene-blocking:diagram-urls', q),
+    list: (q: { projectId: string }) => ipcRenderer.invoke('oxlyc:scene-blocking:list', q),
+    inspect: (q: import('./shared/sceneBlocking').SceneBlockingLookup) => ipcRenderer.invoke('oxlyc:scene-blocking:inspect', q),
+    inspectForShot: (q: import('./shared/sceneBlocking').SceneBlockingLookup) => ipcRenderer.invoke('oxlyc:scene-blocking:inspect-shot', q),
+    inspectForEditor: (q: import('./shared/sceneBlocking').SceneBlockingLookup) => ipcRenderer.invoke('oxlyc:scene-blocking:inspect-editor', q),
+    save: (q: import('./shared/sceneBlocking').SceneBlockingSave) => ipcRenderer.invoke('oxlyc:scene-blocking:save', q),
+    adoptImage: (q: import('./shared/sceneBlocking').SceneBlockingAdopt) => ipcRenderer.invoke('oxlyc:scene-blocking:adopt', q),
+    onChanged: (callback: (value: import('./shared/sceneBlocking').SceneBlockingChange) => void) => {
+      const listener = (_event: Electron.IpcRendererEvent, value: import('./shared/sceneBlocking').SceneBlockingChange) => callback(value)
+      ipcRenderer.on('oxlyc:scene-blocking:changed', listener)
+      return () => { ipcRenderer.off('oxlyc:scene-blocking:changed', listener) }
+    },
+  },
   comfyuiWorkflow: createWorkflowBridge(ipcRenderer),
   music: {
     open: () => ipcRenderer.invoke('oxlyc:music:open'),
@@ -127,10 +166,13 @@ contextBridge.exposeInMainWorld("oxlycDesktop", {
     test: () => ipcRenderer.invoke("oxlyc:proxy:test"),
   },
   workspace: {
-    selectFolder: () => ipcRenderer.invoke("oxlyc:workspace:select-folder"),
+    exportArchive: (projectId: string) => ipcRenderer.invoke("oxlyc:workspace:export-archive", projectId),
+    openArchive: () => ipcRenderer.invoke("oxlyc:workspace:open-archive"),
+    selectFolder: (purpose?: 'project-parent') => ipcRenderer.invoke("oxlyc:workspace:select-folder", purpose),
     openFolder: (payload: unknown) => ipcRenderer.invoke("oxlyc:workspace:open-folder", payload),
     listFiles: (payload: unknown) => ipcRenderer.invoke("oxlyc:workspace:list-files", payload),
     revealFile: (payload: unknown) => ipcRenderer.invoke("oxlyc:workspace:reveal-file", payload),
+    assistantFile: (payload: unknown) => ipcRenderer.invoke("oxlyc:workspace:assistant-file", payload),
     deleteFiles: (payload: unknown) => ipcRenderer.invoke("oxlyc:workspace:delete-files", payload),
     revealProjectFolder: (payload: unknown) => ipcRenderer.invoke("oxlyc:workspace:reveal-project-folder", payload),
     ensureSceneFolder: (payload: unknown) => ipcRenderer.invoke("oxlyc:workspace:scene-folder-ensure", payload),
@@ -148,6 +190,7 @@ contextBridge.exposeInMainWorld("oxlycDesktop", {
     show: (payload: unknown) => ipcRenderer.invoke("oxlyc:notifications:show", payload),
   },
   projects: {
+    rename: (projectId: string, name: string) => ipcRenderer.invoke('oxlyc:projects:rename', projectId, name),
     resetTaskHistory: (projectId: string) => ipcRenderer.invoke('oxlyc:projects:reset-task-history', projectId),
     list: () => invokeSync("oxlyc:projects:list"),
     listAsync: () => ipcRenderer.invoke("oxlyc:projects:list-async"),
@@ -174,6 +217,7 @@ contextBridge.exposeInMainWorld("oxlycDesktop", {
   },
   dramaAssets: {
     focusWindow: (target: "canvas" | "library") => ipcRenderer.send("oxlyc:drama-assets:focus-window", target),
+    closeLibraryWindow: () => ipcRenderer.send("oxlyc:drama-assets:close-library-window"),
     onLibraryWindowChanged: (listener: () => void) => {
       const notify = () => listener()
       ipcRenderer.on('oxlyc:drama-assets:window-changed', notify)
@@ -213,6 +257,8 @@ contextBridge.exposeInMainWorld("oxlycDesktop", {
       ipcRenderer.invoke('oxlyc:drama-assets:save-prompt-file', projectId, title, markdown, draftToken),
     renderSkill: (projectId: string, raw: unknown, script?: string) => ipcRenderer.invoke('oxlyc:drama-assets:render-skill', projectId, raw, script),
     readDraft: (projectId: string) => ipcRenderer.invoke('oxlyc:drama-assets:read-draft', projectId),
+    readWritingPreview: (id: string, scope: string) => ipcRenderer.invoke('oxlyc:drama-assets:read-writing-preview', id, scope),
+    saveWritingPreview: (id: string, scope: string, revision: number, value: unknown) => ipcRenderer.invoke('oxlyc:drama-assets:save-writing-preview', id, scope, revision, value),
     hasPendingDraft: (projectId: string) => ipcRenderer.invoke('oxlyc:drama-assets:has-pending-draft', projectId),
     saveDraft: (projectId: string, revision: number, value: unknown) => ipcRenderer.invoke('oxlyc:drama-assets:save-draft', projectId, revision, value),
     backup: (projectId: string, restore: boolean) => ipcRenderer.invoke('oxlyc:drama-assets:backup', projectId, restore),
@@ -221,6 +267,8 @@ contextBridge.exposeInMainWorld("oxlycDesktop", {
       ipcRenderer.invoke('oxlyc:drama-assets:write', projectId, expectedRevision, data, finishDraftRevision, analysis),
     image: (projectId: string, name: string, input: string | ArrayBuffer) =>
       ipcRenderer.invoke('oxlyc:drama-assets:image', projectId, name, input),
+    prepareNamedImage: (projectId: string, mediaKey: string, name: string) =>
+      ipcRenderer.invoke('oxlyc:drama-assets:prepare-named-image', projectId, mediaKey, name),
     export: (projectId: string, name: string, contents: string) =>
       ipcRenderer.invoke('oxlyc:drama-assets:export', projectId, name, contents),
   },
@@ -328,12 +376,13 @@ contextBridge.exposeInMainWorld("oxlycDesktop", {
     get: () => ipcRenderer.invoke("oxlyc:screenshot:get") as Promise<unknown>,
     set: (payload: unknown) => ipcRenderer.invoke("oxlyc:screenshot:set", payload) as Promise<unknown>,
     openPermissionSettings: () => ipcRenderer.invoke("oxlyc:screenshot:open-permission-settings") as Promise<unknown>,
-    setProjectId: (projectId: string) =>
-      ipcRenderer.invoke("oxlyc:screenshot:set-project", projectId) as Promise<unknown>,
+    setTarget: (target: ScreenshotTarget | null) => ipcRenderer.invoke("oxlyc:screenshot:set-target", target),
+    commit: (request: ScreenshotCommit) => ipcRenderer.invoke("oxlyc:screenshot:commit", request),
+    discard: (id: string) => ipcRenderer.invoke("oxlyc:screenshot:discard", id),
     // 走查专用：对应的 handler 只在主进程 OXLYC_E2E=1 时注册，生产环境这里会直接 reject（门禁在主进程侧）。
     e2eCapture: () => ipcRenderer.invoke("oxlyc:screenshot:e2e-capture") as Promise<unknown>,
-    onCaptured: (cb: (payload: { url: string; width: number; height: number }) => void) => {
-      const listener = (_: unknown, value: { url: string; width: number; height: number }) => cb(value);
+    onCaptured: (cb: (payload: ScreenshotPreview) => void) => {
+      const listener = (_: unknown, value: ScreenshotPreview) => cb(value);
       ipcRenderer.on("oxlyc:screenshot:captured", listener);
       return () => ipcRenderer.removeListener("oxlyc:screenshot:captured", listener);
     },
@@ -358,6 +407,13 @@ contextBridge.exposeInMainWorld("oxlycDesktop", {
     loginPoll: (deviceCode: string) => ipcRenderer.invoke("oxlyc:dreamina:login-poll", deviceCode),
     logout: () => ipcRenderer.invoke("oxlyc:dreamina:logout"),
     install: () => ipcRenderer.invoke("oxlyc:dreamina:install"),
+  },
+  tapnow: {
+    status: () => ipcRenderer.invoke('oxlyc:tapnow:status'),
+    login: (site: 'media' | 'ai') => ipcRenderer.invoke('oxlyc:tapnow:login', site),
+    refresh: () => ipcRenderer.invoke('oxlyc:tapnow:refresh'),
+    cancel: () => ipcRenderer.invoke('oxlyc:tapnow:cancel'),
+    disconnect: () => ipcRenderer.invoke('oxlyc:tapnow:disconnect'),
   },
   libtvMcp: {
     status: () => ipcRenderer.invoke('oxlyc:libtv-mcp:status'),
@@ -447,6 +503,7 @@ contextBridge.exposeInMainWorld("oxlycDesktop", {
   nativeMedia: {
     status: (provider: string, force?: boolean) => ipcRenderer.invoke('oxlyc:native-media:status', provider, force),
     setEnabled: (provider: string, kind: string, enabled: boolean) => ipcRenderer.invoke('oxlyc:native-media:enable', provider, kind, enabled),
+    doubaoProjectChat: (enabled?: boolean) => ipcRenderer.invoke('oxlyc:native-media:doubao-project-chat', enabled),
   },
   codexAgent: {
     status: (force?: boolean) => ipcRenderer.invoke('oxlyc:codex-agent:status', force),
@@ -484,9 +541,9 @@ contextBridge.exposeInMainWorld("oxlycDesktop", {
       finally { ipcRenderer.removeListener(channel, listener); }
     },
     result: (payload: unknown) => ipcRenderer.invoke("oxlyc:tasks:result", payload),
+    previewCost: (payload: unknown) => ipcRenderer.invoke("oxlyc:tasks:preview-cost", payload),
     // 付费守卫：真人确认后铸一次性令牌（绑 nodeIds），返回不透明 grantId 随生成请求下传。
-    grantSpend: (payload: unknown) =>
-      ipcRenderer.invoke("oxlyc:tasks:grant-spend", payload) as Promise<{ grantId: string }>,
+    grantSpend: (payload: unknown) => ipcRenderer.invoke("oxlyc:tasks:grant-spend", payload) as Promise<{ grantId: string }>,
     // 文本任务流式（逐 token）：start 返回 streamId，onTextEvent 收 delta/done/error。
     runTextStream: (payload: unknown) =>
       ipcRenderer.invoke("oxlyc:tasks:text:stream", payload) as Promise<{ streamId: string }>,
@@ -739,7 +796,7 @@ contextBridge.exposeInMainWorld("oxlycDesktop", {
     syncTarget: () => ipcRenderer.invoke('oxlyc:prompt-library:sync-target'),
     syncSetup: (action: import('./shared/promptSyncSetup').PromptSyncSetupAction) => ipcRenderer.invoke('oxlyc:prompt-library:sync-setup', action),
     syncQr: (action: import('./shared/promptSyncSetup').PromptQrAction) => ipcRenderer.invoke('oxlyc:prompt-library:sync-qr', action),
-    setSyncTarget: (remote: string) => ipcRenderer.invoke('oxlyc:prompt-library:sync-target-set', remote),
+    setSyncTarget: (remote: string, expectedRemote?: string) => ipcRenderer.invoke('oxlyc:prompt-library:sync-target-set', remote, expectedRemote),
     textBrain: () =>
       ipcRenderer.invoke("oxlyc:prompt-library:text-brain") as Promise<{
         ok: boolean;
@@ -803,7 +860,7 @@ contextBridge.exposeInMainWorld("oxlycDesktop", {
       ipcRenderer.invoke("oxlyc:agents:chatV2:start", payload) as Promise<{ sessionId: string }>,
     confirmTool: (sessionId: string, toolCallId: string, decision: unknown) =>
       ipcRenderer.invoke("oxlyc:agents:chatV2:confirmTool", { sessionId, toolCallId, decision }),
-    cancelChatV2: (sessionId: string) => ipcRenderer.invoke("oxlyc:agents:chatV2:cancel", { sessionId }),
+    cancelChatV2: (sessionId: string, waitForRelease?: boolean) => ipcRenderer.invoke("oxlyc:agents:chatV2:cancel", { sessionId, ...(waitForRelease && { waitForRelease }) }),
     steerChatV2: (sessionId: string, input: string) =>
       ipcRenderer.invoke("oxlyc:agents:chatV2:steer", { sessionId, input }),
     clearChatV2Session: (sessionKey: string) => ipcRenderer.invoke("oxlyc:agents:chatV2:clearSession", { sessionKey }),
@@ -830,6 +887,24 @@ contextBridge.exposeInMainWorld("oxlycDesktop", {
     answer: (payload: unknown) => ipcRenderer.invoke('oxlyc:crew-files:answer', payload),
   },
   agentRuntime: {
+    hasVisitedBotWebapp: (projectId: string) => ipcRenderer.invoke('oxlyc:bots:webapp:visited', projectId),
+    openBotWebapp: (projectId: string, viewId: string, bounds: Electron.Rectangle | null) =>
+      ipcRenderer.invoke('oxlyc:bots:webapp:open', projectId, viewId, bounds),
+    focusBotWebappSession: (viewId: string, profile: string, sessionId: string) =>
+      ipcRenderer.invoke('oxlyc:bots:webapp:focus-session', viewId, profile, sessionId),
+    setBotWebappBounds: (viewId: string, bounds: Electron.Rectangle | null) => ipcRenderer.send('oxlyc:bots:webapp:bounds', viewId, bounds),
+    closeBotWebapp: (viewId: string) => ipcRenderer.send('oxlyc:bots:webapp:close', viewId),
+    onBotWebappProgress: (callback: (progress: { viewId: string; stage: 'gateway' | 'page' | 'stalled' | 'responsive' }) => void) => {
+      const listener = (_event: unknown, progress: Parameters<typeof callback>[0]) => callback(progress);
+      ipcRenderer.on('oxlyc:bots:webapp:progress', listener);
+      return () => ipcRenderer.removeListener('oxlyc:bots:webapp:progress', listener);
+    },
+    onBotWebappFailure: (callback: (failure: { viewId: string; message: string }) => void) => {
+      const listener = (_event: unknown, failure: { viewId: string; message: string }) => callback(failure);
+      ipcRenderer.on('oxlyc:bots:webapp:failed', listener);
+      return () => ipcRenderer.removeListener('oxlyc:bots:webapp:failed', listener);
+    },
+    openWebapp: (projectId: string) => ipcRenderer.invoke('oxlyc:hermes:webapp:open', projectId),
     portable: {
       status: () => ipcRenderer.invoke('oxlyc:hermes:portable:status'),
       setSource: (source: PortableRuntimeSource) => ipcRenderer.invoke('oxlyc:hermes:portable:source', source),
@@ -915,6 +990,10 @@ contextBridge.exposeInMainWorld("oxlycDesktop", {
       return () => { acceptInitial = false; ipcRenderer.removeListener(GENERATION_ACTIVITY_CHANNEL, changed); };
     },
     retryGeneration: (input: { projectId: string; canvasId: string; deliveryId: string }) => ipcRenderer.invoke('oxlyc:capability:retry-generation', input),
+    resolvePendingShotBlocking: (projectId: string, canvasId: string, imageId: string) =>
+      ipcRenderer.invoke('oxlyc:capability:resolve-pending-shot-blocking', projectId, canvasId, imageId),
+    validateAdoptedShotBase: (projectId: string, canvasId: string, videoId: string, imageId: string, deliveryId: string) =>
+      ipcRenderer.invoke('oxlyc:capability:validate-adopted-shot-base', projectId, canvasId, videoId, imageId, deliveryId),
     setActiveProject: (projectId: string) => ipcRenderer.send("oxlyc:capability:active-project", projectId),
     // 「接入 AI 编程助手」卡：读状态/配置 + 一键写入/撤销 ~/.claude.json。
     mcpInfo: () => invokeSync("oxlyc:capability:mcp-info"),

@@ -1,4 +1,5 @@
 import type { ModelOption } from './models'
+import { isNativeMediaVendor } from '../desktop/nativeMediaBridgeTypes'
 import i18n from '../i18n'
 
 function normalizeModelId(value: string): string {
@@ -68,6 +69,8 @@ export function findModelOptionByIdentifier(
   if (requestedVendor) {
     const vendorMatch = matches.find((option) => trimVendorIdentifier(option.vendor) === requestedVendor)
     if (vendorMatch) return vendorMatch
+    // Keep an explicit account selection even if an API exposes the same identifier.
+    if (isNativeMediaVendor(requestedVendor)) return null
   }
   return matches[0]
 }

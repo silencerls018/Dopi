@@ -35,7 +35,7 @@ export async function applyRelayFirstFrame(references: ResolvedGenerationReferen
     const result = await extractFrame({ videoUrl: relayVideoUrl, which: 'last', projectId })
     url = result?.url || ''
   } catch (error) {
-    throw new Error(`视频接力抽帧失败：${error instanceof Error ? error.message : String(error)}`)
+    throw new Error(`视频接力抽帧失败：${error instanceof Error ? error.message : String(error)}`, { cause: error })
   }
   // ③ 拿不到 → 抛错，不冒充。
   if (!url) throw new Error('视频接力失败：未能从源视频取到尾帧')

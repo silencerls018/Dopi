@@ -157,3 +157,7 @@ export function latestDirectorPromptArchiveForScene(
     .filter((entry) => normalized(entry.sceneCode) === code)
     .sort((a, b) => b.completedAt - a.completedAt)[0] ?? null
 }
+
+export function archivedPromptSelectionKey(selection: ArchivedPromptSelection): string {
+  return `${selection.entryId}:${selection.variant}:${selection.unit.unitId}`
+}

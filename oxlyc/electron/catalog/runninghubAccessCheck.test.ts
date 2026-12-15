@@ -2,14 +2,12 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { beforeEach, afterEach, describe, it, expect, vi } from 'vitest'
-vi.mock('electron', () => ({ app: { getPath: () => process.env.OXLYC_SETTINGS_DIR }, safeStorage: {
-  isEncryptionAvailable: () => true, encryptString: (s: string) => Buffer.from(s), decryptString: (b: Buffer) => b.toString(),
-} }))
+vi.mock('electron', async () => ({ app: { getPath: () => process.env.OXLYC_SETTINGS_DIR }, safeStorage: (await import('../testSupport/testSafeStorage')).testSafeStorage }))
 vi.mock('../hardenedFetch', () => ({ hardenedFetch: vi.fn() }))
 import { hardenedFetch } from '../hardenedFetch'
 import { RUNNINGHUB_ACCOUNT_STATUS_URL } from './runninghubAccessCheck'
 import { syncRunningHubModels, RUNNINGHUB_REGISTRY_URL } from './runninghubModelSync'
-import { mutateCatalog, readCatalog, listModelCatalogModels, upsertModelCatalogVendorApiKey } from './catalogStore'
+import { prepareCatalogApiKey, mutateCatalog, readCatalog, listModelCatalogModels, upsertModelCatalogVendorApiKey } from './catalogStore'
 import { runningHubAccessDenied } from './runninghubAccess'
 import { findExecutableModel } from './executableModel'
 import { youchuanV82 } from '../../tests/fixtures/runninghubRoutingFixture'
@@ -17,7 +15,7 @@ import { compileRunningHubEndpoint } from './runninghubSchema'
 
 let root: string, apiType: unknown, accountCode: unknown
 const reply = (value: unknown, status = 200) => ({ status, bytes: Buffer.from(JSON.stringify(value)) }) as Awaited<ReturnType<typeof hardenedFetch>>
-beforeEach(() => {
+beforeEach(async () => {
   root = fs.mkdtempSync(path.join(os.tmpdir(), 'rh-permissions-')); vi.stubEnv('OXLYC_SETTINGS_DIR', root)
   apiType = 'SHARED'; accountCode = 0
   vi.mocked(hardenedFetch).mockReset().mockImplementation(async url => {
@@ -25,9 +23,10 @@ beforeEach(() => {
     if (url === RUNNINGHUB_REGISTRY_URL) return reply([youchuanV82])
     throw new Error('Unexpected network destination')
   })
+  const prepared = await prepareCatalogApiKey('runninghub', { apiKey: 'fixture-permission-secret', enabled: true })
   mutateCatalog(tx => {
     tx.upsertVendor({ key: 'runninghub', name: 'RunningHub', enabled: true, authType: 'bearer', baseUrlHint: 'https://www.runninghub.cn/openapi/v2' })
-    tx.upsertApiKey('runninghub', { apiKey: 'fixture-permission-secret', enabled: true })
+    tx.upsertApiKey(prepared)
     tx.upsertModel({ vendorKey: 'runninghub', modelKey: youchuanV82.endpoint, kind: 'image', enabled: true,
       meta: { runninghubSchema: { version: 1, modelKey: youchuanV82.endpoint, endpoints: [compileRunningHubEndpoint(youchuanV82)] } } })
     tx.upsertModel({ vendorKey: 'runninghub', modelKey: 'my-workflow', kind: 'image', enabled: true, customCall: { script: 'return {}' } })
@@ -62,7 +61,7 @@ describe('RunningHub refresh checks permissions before reading the public direct
     expect(model.meta).toMatchObject({ runninghubAccessStatus: 'allowed' })
     // A projected model echoed by the renderer must not verify the next credential.
     mutateCatalog(tx => tx.upsertModel(model))
-    upsertModelCatalogVendorApiKey('runninghub', { apiKey: 'different-key', enabled: true })
+    await upsertModelCatalogVendorApiKey('runninghub', { apiKey: 'different-key', enabled: true })
     expect(listModelCatalogModels()[0].meta).not.toHaveProperty('runninghubAccessStatus')
   })
 
@@ -87,7 +86,7 @@ describe('RunningHub refresh checks permissions before reading the public direct
 
   it('ignores a permission response if the key changed while checking it', async () => {
     vi.mocked(hardenedFetch).mockImplementationOnce(async () => {
-      upsertModelCatalogVendorApiKey('runninghub', { apiKey: 'replacement', enabled: true })
+      await upsertModelCatalogVendorApiKey('runninghub', { apiKey: 'replacement', enabled: true })
       return reply({ code: 0, data: { apiType: 'NORMAL' } })
     })
     expect(await syncRunningHubModels()).toMatchObject({ ok: false, message: expect.stringContaining('配置已更改') })

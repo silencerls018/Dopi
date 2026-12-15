@@ -21,6 +21,11 @@ const legacySnapshot = {
 }
 
 describe('generationCanvasSchema Phase E.2 groups', () => {
+  it('keeps the distinction between an @ reference edge and a manual reference edge on reload', () => {
+    const edge={id:'auto',source:'image',target:'video',mode:'character_ref',viaPromptReference:true}
+    const manual={id:'manual',source:'other-image',target:'video',mode:'reference'}
+    expect(generationCanvasSnapshotSchema.parse({...legacySnapshot,edges:[edge,manual]}).edges).toEqual([edge,manual])
+  })
   it('defaults missing groups to an empty array for legacy snapshots', () => {
     expect(generationCanvasSnapshotSchema.parse(legacySnapshot).groups).toEqual([])
     expect(normalizeGenerationCanvasSnapshot(legacySnapshot).groups).toEqual([])
@@ -45,7 +50,9 @@ describe('generationCanvasSchema Phase E.2 groups', () => {
       categoryId: 'cast',
       nodeIds: ['node-1', 'node-2'],
     })
-    expect(() => nodeGroupSchema.parse({ ...parsed, categoryId: 'legacy' })).toThrow()
+    for (const categoryId of ['', '   ', null, 42, undefined]) {
+      expect(() => nodeGroupSchema.parse({ ...parsed, categoryId })).toThrow()
+    }
   })
 
   it('preserves optional group input/output declarations while old groups remain valid', () => {
@@ -81,7 +88,20 @@ describe('generationCanvasSchema Phase E.2 groups', () => {
 
     expect(parsed.groupId).toBe('group-1')
     expect(parsed.derivedFrom).toBe('node-1')
-    expect(() => generationCanvasNodeSchema.parse({ ...parsed, categoryId: 'legacy' })).toThrow()
+    for (const categoryId of ['', '   ', null, 42]) {
+      expect(() => generationCanvasNodeSchema.parse({ ...parsed, categoryId })).toThrow()
+    }
+  })
+
+  it.each(['cat-6', 'my-custom'])('retains custom category %s on nodes and groups when reloading', (categoryId) => {
+    const snapshot = generationCanvasSnapshotSchema.parse({
+      ...legacySnapshot,
+      nodes: [{ ...legacySnapshot.nodes[0], categoryId, groupId: 'group-1' }],
+      groups: [{ id: 'group-1', name: '自定义组', categoryId, nodeIds: ['node-1'], createdAt: 100, updatedAt: 200 }],
+    })
+    const restored = normalizeGenerationCanvasSnapshot(snapshot)
+    expect(restored.nodes[0]?.categoryId).toBe(categoryId)
+    expect(restored.groups?.[0]?.categoryId).toBe(categoryId)
   })
 
   it('preserves Tiptap contentJson and accepts legacy nodes without it (C5)', () => {

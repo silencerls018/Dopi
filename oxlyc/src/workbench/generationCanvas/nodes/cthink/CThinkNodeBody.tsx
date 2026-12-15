@@ -25,12 +25,13 @@ import type { SimpaiLaunchStatus, SimpaiPreset, SimpaiSchemaParam } from '../../
 import { useProjectCanvasStore } from '../../../project/projectCanvasStore'
 import type { GenerationCanvasNode, GenerationNodeResult } from '../../model/generationCanvasTypes'
 import { useGenerationCanvasStore } from '../../store/generationCanvasStore'
-import { positionInsertionBatch } from '../../store/positionInsertionBatch'
-import { persistActiveWorkbenchProjectNow } from '../../../project/workbenchProjectSession'
 import { cn } from '../../../../utils/cn'
 import type { AssetRef } from '../../../assets/assetTypes'
 import { AssetBrowserDialog } from '../../../assets/AssetBrowserDialog'
 import { useCThinkWindow } from './useCThinkWindow'
+import { CThinkTaskError } from './CThinkTaskError'
+import { readCThinkRun } from './cthinkRun'
+import { useCThinkTask } from './useCThinkTask'
 import { CThinkLoraPanel } from './CThinkLoraPanel'
 import { CThinkImagePreview } from './CThinkImagePreview'
 import { CThinkResolutionControl } from './CThinkResolutionControl'
@@ -41,7 +42,6 @@ import { cthinkText } from './cthinkText'
 import { publishCThinkRunning } from './cthinkPresence'
 import {
   buildSimpaiModelProbe,
-  buildSimpaiRunPayload,
   defaultSimpaiParams,
   isScenePreset,
   type CThinkUploadAsset,
@@ -50,14 +50,10 @@ import { bilingualChoice, bilingualLabel, presetGroup, SIMPAI_GROUPS, type Simpa
 import {
   initiallyVisibleSlotCount,
   mediaSlotsForPreset,
-  outputPaths,
-  resultKindFromPath,
-  resultNodePosition,
   type CThinkMediaKind,
   type CThinkMediaSlot,
 } from './cthinkStudioModel'
 
-type AssetDto = { id?: string; name?: string; data?: { url?: string } }
 const GROUP_STYLES: Record<SimpaiGroupKey, { shell: string; icon: string; dot: string }> = {
   image: { shell: 'border-oxlyc-media-accent/15 bg-oxlyc-media-accent/[.025]', icon: 'text-oxlyc-media-accent', dot: 'bg-oxlyc-media-accent' },
   video: { shell: 'border-oxlyc-media-video/15 bg-oxlyc-media-video/[.025]', icon: 'text-oxlyc-media-video', dot: 'bg-oxlyc-media-video' },
@@ -342,12 +338,10 @@ function ResultPreview({
 }
 
 function CThinkStudio({ node, onClose, host }: { node: GenerationCanvasNode; onClose: () => void; host: HTMLElement }) {
-  useTranslation()
+  const { t } = useTranslation()
   const bridge = getDesktopBridge()?.simpai
   const projectId = useProjectCanvasStore((state) => state.projectId)
   const updateNode = useGenerationCanvasStore((state) => state.updateNode)
-  const addNodeResult = useGenerationCanvasStore((state) => state.addNodeResult)
-  const addNode = useGenerationCanvasStore((state) => state.addNode)
   const saved = (node.meta?.cthink || {}) as Record<string, unknown>
   const [presets, setPresets] = React.useState<SimpaiPreset[]>([])
   const [translations, setTranslations] = React.useState<Record<string, string>>({})
@@ -388,17 +382,23 @@ function CThinkStudio({ node, onClose, host }: { node: GenerationCanvasNode; onC
   const [status, setStatus] = React.useState<'connecting' | 'ready' | 'running' | 'error'>('connecting')
   const [message, setRawMessage] = React.useState('正在连接本地 C-Think AI…')
   const setMessage = React.useCallback((value: string) => setRawMessage(cthinkText(value)), [])
-  const [percent, setPercent] = React.useState(0)
-  const [runId, setRunId] = React.useState('')
-  const active = React.useRef(true)
-  const activeRun = React.useRef('')
-  React.useEffect(() => {
-    active.current = true
-    return () => {
-      active.current = false
-      if (activeRun.current) void bridge?.control({ run_id: activeRun.current, action: 'stop' }).catch(() => undefined)
-    }
-  }, [bridge])
+  const [confirmLeave, setConfirmLeave] = React.useState(false)
+  const taskRevision = React.useRef(0)
+  const task = useCThinkTask({
+    bridge, projectId, node, setMessage,
+    setStatus: (next) => {
+      taskRevision.current++
+      setStatus(next)
+    },
+    onResults: (incoming) => {
+      setResults((current) => [...incoming, ...current.filter(item => item.taskId !== incoming[0]?.taskId)])
+      setActiveResultId(incoming[0]?.id || '')
+    },
+  })
+  const { percent, busy, pending } = task
+  const footerMessage = pending && !busy && confirmLeave
+    ? t('generationCommon.cthinkPoll.leaveWarning')
+    : pending && !busy && status !== 'error' ? t('generationCommon.cthinkPoll.paused') : message
   const selected = presets.find((item) => item.name === presetName) || null
   const activeResult = results.find((result) => result.id === activeResultId) || results[0] || null
 
@@ -410,10 +410,17 @@ function CThinkStudio({ node, onClose, host }: { node: GenerationCanvasNode; onC
     }
     setStatus('connecting')
     setMessage('正在发现 C-Think AI 服务…')
-    const response = await bridge.presets()
+    // A saved task can be checked even if the preset catalog is still loading.
+    // Do not overwrite a more recent task message with a late catalog response.
+    const revision = taskRevision.current
+    const response = await bridge.presets().catch((error: unknown): Awaited<ReturnType<typeof bridge.presets>> => ({
+      ok: false, presets: [], error: error instanceof Error ? error.message : String(error),
+    }))
     if (!response.ok) {
-      setStatus('error')
-      setMessage(response.error || 'C-Think AI 连接失败')
+      if (revision === taskRevision.current) {
+        setStatus('error')
+        setMessage(response.error || 'C-Think AI 连接失败')
+      }
       return
     }
     const rows = response.presets.filter((item) => item.name)
@@ -438,14 +445,16 @@ function CThinkStudio({ node, onClose, host }: { node: GenerationCanvasNode; onC
         audio: initiallyVisibleSlotCount(first, 'audio'),
       })
     }
-    setStatus('ready')
     try {
       const url = new URL(response.baseUrl || 'http://127.0.0.1:8191')
       setConnectedAddress(`${url.hostname}:${url.port || '8191'}`)
     } catch {
       setConnectedAddress('127.0.0.1:8191')
     }
-    setMessage('准备就绪')
+    if (revision === taskRevision.current) {
+      setStatus('ready')
+      setMessage('准备就绪')
+    }
   }, [bridge, presetName, setMessage])
 
   React.useEffect(() => {
@@ -471,7 +480,7 @@ function CThinkStudio({ node, onClose, host }: { node: GenerationCanvasNode; onC
   React.useEffect(() => {
     updateNode(node.id, {
       meta: {
-        ...(node.meta || {}),
+        ...useGenerationCanvasStore.getState().nodes.find(item => item.id === node.id)?.meta,
         cthink: { presetName, theme, params, modelOverrides, resolutionOverrides, generationOverrides },
       },
     })
@@ -514,167 +523,10 @@ function CThinkStudio({ node, onClose, host }: { node: GenerationCanvasNode; onC
       setMessage(`这个工具至少需要 ${missing[1]} 个${missing[0]}素材`)
       return
     }
-    const id = `oxlyc-${node.id}-${Date.now()}`
-    activeRun.current = id
-    setRunId(id)
-    setStatus('running')
-    setPercent(1)
-    setMessage('任务已提交…')
-    updateNode(node.id, {
-      status: 'running',
-      error: undefined,
-      progress: { phase: 'simpai', message: uiText('cThinkAiIsGenerating'), percent: 1, updatedAt: Date.now() },
+    await task.run({
+      preset: selected, theme, params, modelOverrides, generationOverrides, uploads,
+      resolutionOverrides: selectedAspect ? { ...resolutionOverrides, aspect_ratio: selectedAspect } : resolutionOverrides,
     })
-    const payload = buildSimpaiRunPayload({
-      nodeId: node.id,
-      projectId,
-      runId: id,
-      preset: selected,
-      theme,
-      params,
-      modelOverrides,
-      resolutionOverrides: selectedAspect
-        ? { ...resolutionOverrides, aspect_ratio: selectedAspect }
-        : resolutionOverrides,
-      generationOverrides,
-      uploads,
-    })
-    try {
-      const presetNode = payload.preset_node as Record<string, unknown>
-      const modelStatus = await bridge.modelStatus({
-        project_id: String(payload.project_id),
-        preset_node: presetNode,
-        user_context: {},
-      })
-      if (!active.current) return
-      if (modelStatus.ready === false) {
-        const missingModels = Array.isArray(modelStatus.missing_models)
-          ? (modelStatus.missing_models as Array<Record<string, unknown>>)
-          : []
-        const names = missingModels
-          .slice(0, 3)
-          .map((item) => String(item.path_file || ''))
-          .filter(Boolean)
-          .join('、')
-        throw new Error(
-          `模型不完整：缺少 ${Number(modelStatus.missing_count || missingModels.length)} 个模型${names ? `（${names}）` : ''}`,
-        )
-      }
-      setMessage('正在按 C-Think AI 原生规则预检…')
-      const dryRun = await bridge.dryRun(payload)
-      if (!active.current) return
-      if (dryRun.ok !== true) {
-        const errors = Array.isArray(dryRun.errors) ? (dryRun.errors as Array<Record<string, unknown>>) : []
-        const detail = errors
-          .map((item) => String(item.error || ''))
-          .filter(Boolean)
-          .join('；')
-        throw new Error(`C-Think AI 预检失败${detail ? `：${detail}` : ''}`)
-      }
-      await bridge.run(payload)
-      if (!active.current) {
-        await bridge.control({ run_id: id, action: 'stop' })
-        return
-      }
-      while (true) {
-        await new Promise((resolve) => window.setTimeout(resolve, 1200))
-        if (!active.current) return
-        const record = await bridge.poll({ run_id: id })
-        if (!active.current) return
-        const nextPercent = Math.max(0, Math.min(100, Number(record.percent || 0)))
-        const nextMessage = cthinkText(record.message || 'C-Think AI 正在生成…')
-        setPercent(nextPercent)
-        setMessage(nextMessage)
-        updateNode(node.id, {
-          progress: { phase: 'simpai', message: nextMessage, percent: nextPercent, updatedAt: Date.now() },
-        })
-        const state = String(record.state || '')
-        if (state === 'failed' || state === 'canceled' || state === 'skipped')
-          throw new Error(nextMessage || `C-Think AI ${state}`)
-        if (state !== 'finished') continue
-        const filePaths = outputPaths(record)
-        if (!filePaths.length) throw new Error('C-Think AI 已完成，但没有返回输出文件')
-        const importedResults: GenerationNodeResult[] = []
-        for (let index = 0; index < filePaths.length; index += 1) {
-          const filePath = filePaths[index]
-          const imported = (await bridge.importOutput({ projectId, path: filePath, kind: 'generated' })) as AssetDto
-          if (!active.current) return
-          const url = String(imported?.data?.url || '')
-          if (!url) throw new Error(`C-Think AI 第 ${index + 1} 个输出导入项目失败`)
-          const type = resultKindFromPath(filePath, String(selected.engine_type || 'image'))
-          importedResults.push({
-            id: `simpai-${Date.now()}-${index}`,
-            type,
-            url,
-            assetId: imported.id,
-            model: cthinkText(selected.display_name || selected.name),
-            taskId: id,
-            taskKind: type,
-            createdAt: Date.now() + index,
-            provenance: {
-              provider: 'simpai-local',
-              modelKey: selected.name,
-              prompt: String(params.prompt || params.scene_additional_prompt || ''),
-              params: {
-                ...params,
-                resolution: { ...resolutionOverrides, aspect_ratio: selectedAspect },
-                generation: generationOverrides,
-              },
-              timestamp: Date.now(),
-            },
-          })
-        }
-        const [primary, ...batchResults] = importedResults
-        addNodeResult(node.id, { ...primary, batchResults })
-        const existingIndices = useGenerationCanvasStore
-          .getState()
-          .nodes.filter((candidate) => candidate.meta?.cthinkParentId === node.id)
-          .map((candidate) => Number(candidate.meta?.cthinkResultIndex))
-          .filter(Number.isFinite)
-        const existingCount = existingIndices.length ? Math.max(...existingIndices) + 1 : 0
-        const positioned = positionInsertionBatch(importedResults.map((_, index) => ({
-          kind: 'asset' as const, position: resultNodePosition(node, existingCount + index),
-          size: { width: 300, height: 220 }, categoryId: node.categoryId,
-        })), useGenerationCanvasStore.getState().nodes)
-        importedResults.forEach((result, index) => {
-          const created = addNode({
-            kind: 'asset',
-            title: `${cthinkText(selected.display_name || selected.name)} ${existingCount + index + 1}`,
-            position: positioned[index].position,
-            size: { width: 300, height: 220 },
-            categoryId: node.categoryId,
-            exactPosition: true,
-            select: false,
-            meta: { cthinkParentId: node.id, cthinkResultIndex: existingCount + index },
-          })
-          addNodeResult(created.id, result)
-        })
-        setResults((current) => [...importedResults, ...current])
-        setActiveResultId(importedResults[0]?.id || '')
-        updateNode(node.id, {
-          status: 'success',
-          progress: { phase: 'simpai', message: uiText('generationComplete'), percent: 100, updatedAt: Date.now() },
-        })
-        setStatus('ready')
-        setPercent(100)
-        setMessage(`生成完成：${importedResults.length} 个结果已显示并落到画布`)
-        await persistActiveWorkbenchProjectNow()
-        return
-      }
-    } catch (error) {
-      if (!active.current) return
-      const reason = cthinkText(error instanceof Error ? error.message : error)
-      setStatus('error')
-      setMessage(reason)
-      updateNode(node.id, { status: 'error', error: reason, progress: undefined })
-    } finally {
-      activeRun.current = ''
-      setRunId('')
-    }
-  }
-
-  const stop = async () => {
-    if (bridge && runId) await bridge.control({ run_id: runId, action: 'stop' }).catch(() => undefined)
   }
   const paramsList: SimpaiSchemaParam[] = selected
     ? [
@@ -862,7 +714,7 @@ function CThinkStudio({ node, onClose, host }: { node: GenerationCanvasNode; onC
               <IconAdjustmentsHorizontal size={16} /> {uiText('advancedOptions')}</button>
           </div>
           <div className="flex items-center gap-3 text-xs text-white/55">
-            <button className="rounded-lg p-2 hover:bg-white/10" onClick={() => void load()}>
+            <button className="rounded-lg p-2 hover:bg-white/10 disabled:opacity-40" disabled={busy || status === 'connecting'} onClick={() => void load()}>
               <IconRefresh size={17} />
             </button>
             <button className="rounded-lg p-2 hover:bg-white/10" onClick={onClose}>
@@ -1380,13 +1232,13 @@ function CThinkStudio({ node, onClose, host }: { node: GenerationCanvasNode; onC
         <footer className="flex h-20 shrink-0 items-center justify-between border-t border-oxlyc-media-success/10 bg-oxlyc-media-ground/95 px-6">
           <div className="min-w-0 flex-1 pr-6">
             <div className="mb-2 flex justify-between text-xs text-white/45">
-              <span>{message}</span>
+              <span role="status" className="line-clamp-2" title={footerMessage}>{footerMessage}</span>
               <span>{Math.round(percent)}%</span>
             </div>
             <div
               className="cthink-progress-track"
               role="progressbar"
-              aria-label={message}
+              aria-label={footerMessage}
               aria-valuemin={0}
               aria-valuemax={100}
               aria-valuenow={Math.round(percent)}
@@ -1398,13 +1250,33 @@ function CThinkStudio({ node, onClose, host }: { node: GenerationCanvasNode; onC
               />
             </div>
           </div>
-          {status === 'running' ? (
+          {busy ? (
             <button
               className="flex h-11 items-center gap-2 rounded-md border border-oxlyc-media-danger/30 px-5 text-oxlyc-media-danger hover:bg-oxlyc-media-danger/10"
-              onClick={() => void stop()}
+              disabled={task.stopping || percent >= 100}
+              onClick={task.stop}
             >
               <IconPlayerStop size={18} />
               {uiText('stop')}</button>
+          ) : pending ? (
+            <div className="flex shrink-0 items-center gap-3">
+              <button className="h-11 rounded-md px-3 text-sm text-white/60 hover:bg-white/5 hover:text-white"
+                onClick={() => setConfirmLeave(value => !value)}>
+                {t(confirmLeave ? 'generationCommon.cthinkPoll.back' : 'generationCommon.cthinkPoll.leave')}
+              </button>
+              {confirmLeave ? (
+                <button className="h-11 rounded-md border border-oxlyc-media-danger/30 px-5 text-oxlyc-media-danger hover:bg-oxlyc-media-danger/10"
+                  onClick={() => { task.leave(); setConfirmLeave(false) }}>
+                  {t('generationCommon.cthinkPoll.confirmLeave')}
+                </button>
+              ) : (
+                <button data-cthink-resume disabled={!bridge}
+                  className="cthink-generate-matrix flex h-11 items-center gap-2 rounded-md border px-6 font-medium disabled:opacity-40"
+                  onClick={() => void task.run()}>
+                  <IconRefresh size={18} />{t('generationCommon.cthinkPoll.resume')}
+                </button>
+              )}
+            </div>
           ) : (
             <button
               disabled={!selected || status === 'connecting'}
@@ -1436,9 +1308,13 @@ export function CThinkStudioSession({
 }
 
 export default function CThinkNodeBody({ node }: { node: GenerationCanvasNode }) {
-  useTranslation()
+  const { t } = useTranslation()
   const bridge = getDesktopBridge()?.simpai
   const studioWindow = useCThinkWindow(node.id)
+  const projectId = useProjectCanvasStore(state => state.projectId)
+  const run = readCThinkRun(node, projectId)
+  const taskNotice = node.status === 'error' || node.status === 'recoverable' || ((node.status ?? 'idle') === 'idle' && !!run)
+  const [showServicePanel, setShowServicePanel] = React.useState(false)
   const [installDirInput, setInstallDirInput] = React.useState('')
   const [installLocationError, setInstallLocationError] = React.useState('')
   const [pickingInstallLocation, setPickingInstallLocation] = React.useState(false)
@@ -1462,12 +1338,13 @@ export default function CThinkNodeBody({ node }: { node: GenerationCanvasNode })
 
   React.useEffect(() => {
     let disposed = false
+    setShowServicePanel(false)
     if (!bridge) {
       setService({
         state: 'error',
         percent: 0,
         message: uiText('couldNotDetectCThinkAi'),
-        error: '当前桌面版本没有 C-Think AI 启动接口，请重新构建并重启 Dopi。',
+        error: t('generationCommon.cthinkNotice.noBridge'),
       })
       return () => {
         disposed = true
@@ -1512,13 +1389,13 @@ export default function CThinkNodeBody({ node }: { node: GenerationCanvasNode })
     return () => {
       disposed = true
     }
-  }, [bridge, setService])
+  }, [bridge, setService, taskNotice, t])
 
   React.useEffect(() => {
     if (
       !bridge ||
       (service.state !== 'starting' && service.state !== 'stopping') ||
-      service.message === '正在检测 C-Think AI…'
+      service.message === uiText('detectingCThinkAi')
     )
       return
     const timer = window.setInterval(() => {
@@ -1613,7 +1490,31 @@ export default function CThinkNodeBody({ node }: { node: GenerationCanvasNode })
   }
 
   const serviceReady = service.state === 'running'
-  const isChecking = service.state === 'starting' && service.message === '正在检测 C-Think AI…'
+  const isChecking = service.state === 'starting' && service.message === uiText('detectingCThinkAi')
+  const openStudio = () => studioWindow.open((host, onClose) => (
+    <CThinkStudioSession nodeId={node.id} host={host} onClose={onClose} />
+  ))
+  if (taskNotice && !showServicePanel) {
+    const changing = service.state === 'starting' || service.state === 'stopping'
+    const message = studioWindow.error || installLocationError || service.error || (
+      serviceReady ? undefined : changing ? service.message
+        : t(service.needsInstallDir ? 'generationCommon.cthinkNotice.needsDirectory' : 'generationCommon.cthinkNotice.offline')
+    )
+    return <CThinkTaskError
+      key={run?.runId ?? node.error}
+      error={node.error}
+      runId={run?.runId}
+      onOpen={openStudio}
+      serviceAction={serviceReady ? 'service' : service.needsInstallDir ? 'directory' : 'start'}
+      serviceBusy={!bridge || pickingInstallLocation || changing}
+      serviceMessage={message}
+      onService={() => {
+        if (serviceReady) setShowServicePanel(true)
+        else if (service.needsInstallDir) void pickInstallLocation()
+        else void startSimpai()
+      }}
+    />
+  }
   const entryLabel = serviceReady
     ? '打开 C-Think AI'
     : service.state === 'starting'
@@ -1639,10 +1540,7 @@ export default function CThinkNodeBody({ node }: { node: GenerationCanvasNode })
           onPointerDown={(event) => event.stopPropagation()}
           onClick={(event) => {
             event.stopPropagation()
-            if (serviceReady)
-              studioWindow.open((host, onClose) => (
-                <CThinkStudioSession nodeId={node.id} host={host} onClose={onClose} />
-              ))
+            if (serviceReady) openStudio()
             else if (service.needsInstallDir) void pickInstallLocation()
             else void startSimpai()
           }}
@@ -1750,6 +1648,12 @@ export default function CThinkNodeBody({ node }: { node: GenerationCanvasNode })
           </div>
         ) : null}
       </div>
+      {taskNotice && <button
+        type="button"
+        className="absolute left-3 top-3 rounded-lg bg-black/40 px-3 py-1.5 text-xs text-white hover:bg-black/60"
+        onPointerDown={event => event.stopPropagation()}
+        onClick={event => { event.stopPropagation(); setShowServicePanel(false) }}
+      >{t('generationCommon.cthinkNotice.back')}</button>}
       {serviceReady ? (
         <button
           type="button"

@@ -13,7 +13,7 @@ import {
   type VideoModelControlBinding,
 } from '../../../../config/modelCatalogMeta'
 import { normalizeOrientation, type Orientation } from '../../../../utils/orientation'
-import { normalizeAspectRatioToWH } from '../aspectRatio'
+import { ASPECT_RATIO_KEYS, normalizeAspectRatioToWH } from '../aspectRatio'
 import { resultUrl } from '../../runner/referenceUrl'
 import { applyImageControlPreferences } from './imageControlPreferences'
 import type { GenerationCanvasEdge, GenerationCanvasEdgeMode, GenerationCanvasNode } from '../../model/generationCanvasTypes'
@@ -170,7 +170,7 @@ export function getSlotThumbUrl(meta: Record<string, unknown>, paramKey: string,
   return resultPreviewUrl(nodes.find((n) => n.id === nodeRef))
 }
 
-const ASPECT_RATIO_ALIASES = ['aspect_ratio', 'aspectRatio', 'aspect', 'size', 'imageSize', 'videoSize', 'ratio', 'video_size', 'image_size']
+const ASPECT_RATIO_ALIASES = ['aspect_ratio', 'aspectRatio', 'aspect', 'size', 'imageSize', 'videoSize', 'ratio', 'video_size', 'image_size', 'native_aspect_ratio']
 const DURATION_ALIASES = ['durationSeconds', 'videoDuration', 'duration', 'video_duration', 'length', 'clip_length']
 const RESOLUTION_ALIASES = ['resolution', 'videoResolution', 'video_resolution', 'output_resolution', 'outputResolution']
 const FORMAT_ALIASES = ['output_format', 'outputFormat', 'format', 'image_format']
@@ -261,10 +261,6 @@ export function assetUrl(asset: WorkbenchAssetDto): string {
   return typeof data.thumbnailUrl === 'string' ? data.thumbnailUrl.trim() : ''
 }
 
-export function optionKey(option: SelectOption): string {
-  return typeof option === 'string' ? option || 'auto' : String(option.value)
-}
-
 export function optionValue(option: SelectOption): string {
   return typeof option === 'string' ? option : String(option.value)
 }
@@ -321,12 +317,19 @@ function controlEquivalentKeys(key: string): string[] {
   return [key, ...(PARAMETER_CONTROL_BINDING_KEYS[key] || [])]
 }
 
+// A model may expose both ratio=9:16 and size=2K. Only deduplicate controls
+// that actually describe the same parameter, regardless of declaration order.
+function controlDisplayKeys(control: AspectControl): string[] {
+  if (!ASPECT_RATIO_ALIASES.includes(control.key)) return controlEquivalentKeys(control.key)
+  return isAspectControl(control) ? [control.key, 'aspect_ratio'] : [control.key]
+}
+
 function controlStoredKeys(control: DynamicModelControl): string[] {
   if (isParameterControl(control)) return controlEquivalentKeys(control.key)
-  if (control.binding === 'aspectRatio') return ['aspect_ratio', 'aspectRatio', 'aspect', 'size', 'imageSize']
-  if (control.binding === 'imageSize') return ['imageSize', 'size']
+  if (control.binding === 'aspectRatio') return [control.key, 'aspect_ratio', 'aspectRatio', 'aspect', 'size', 'imageSize']
+  if (control.binding === 'imageSize') return [control.key, 'imageSize', 'size']
   if (control.binding === 'durationSeconds') return ['durationSeconds', 'videoDuration']
-  if (control.binding === 'size') return ['aspect_ratio', 'aspectRatio', 'videoSize', 'size', 'aspect']
+  if (control.binding === 'size') return [control.key, 'aspect_ratio', 'aspectRatio', 'videoSize', 'size', 'aspect']
   if (control.binding === 'resolution') return ['resolution', 'videoResolution']
   return [control.key]
 }
@@ -481,7 +484,7 @@ function isEmptyInputControl(control: ModelParameterControl): boolean {
 function dedupeParamControls(controls: ModelParameterControl[]): ModelParameterControl[] {
   const usedKeys = new Set<string>()
   return controls.filter((control) => {
-    const keys = controlEquivalentKeys(control.key)
+    const keys = controlDisplayKeys(control)
     if (hasControlForAnyKey(usedKeys, keys)) return false
     keys.forEach((k) => usedKeys.add(k))
     return true
@@ -504,7 +507,7 @@ export function buildDynamicControls(input: {
     ...control,
     binding: 'parameter',
   }))
-  const usedKeys = new Set(controls.flatMap((control) => controlEquivalentKeys(control.key)))
+  const usedKeys = new Set(controls.flatMap(controlDisplayKeys))
   const catalogControls = input.isImageLike
     ? [
         ...explicitImageCatalogControls(input.imageCatalogConfig),
@@ -518,7 +521,7 @@ export function buildDynamicControls(input: {
       : []
 
   catalogControls.forEach((control) => {
-    const keys = controlEquivalentKeys(control.key)
+    const keys = controlDisplayKeys(control)
     if (hasControlForAnyKey(usedKeys, keys)) return
     controls.push(control)
     keys.forEach((key) => usedKeys.add(key))
@@ -596,7 +599,12 @@ export function initialPatchForControls(
   meta: Record<string, unknown>,
 ): Record<string, unknown> {
   return Object.fromEntries(Object.entries(defaultPatchForControls(controls)).map(([key, fallback]) => {
-    const storedKey = controlEquivalentKeys(key).find((candidate) => meta[candidate] !== undefined)
+    const control = controls.find(item => item.key === key)
+    const storedKey = controlEquivalentKeys(key).find(candidate => {
+      if (meta[candidate] === undefined) return false
+      if (!control || candidate === key || !ASPECT_RATIO_ALIASES.includes(key)) return true
+      return isAspectControl(control) && !!aspectControlChoice(control, meta[candidate])
+    })
     return [key, storedKey === undefined ? fallback : meta[storedKey]]
   }))
 }
@@ -610,7 +618,49 @@ export function videoAspectDefaultPatch(
   controls: readonly DynamicModelControl[],
   preferred: '16:9' | '9:16',
 ): Record<string, unknown> {
+  // Preserve the native client's automatic ratio until the user selects a preset.
+  if (controls.some(control => control.key === 'native_aspect_ratio')) return {}
   return modelAspectRatioPatch(controls, preferred)
+}
+
+type AspectControl = DynamicModelControl | ModelParameterControl
+
+function aspectOption(value: unknown, label?: string): string | null {
+  const ratio = normalizeAspectRatioToWH(value) ?? normalizeAspectRatioToWH(label)
+  return typeof ratio === 'string' ? ratio.replace(/\s/g, '').replace('：', ':') : null
+}
+
+export function isAspectControl(control: AspectControl): boolean {
+  const bound = 'binding' in control && (control.binding === 'aspectRatio' || control.binding === 'size')
+  if (!bound && !ASPECT_RATIO_KEYS.some(key => key === control.key)) return false
+  // Some providers also use size/image_size for resolution tiers, e.g. "auto", "2K".
+  return !/size/i.test(control.key) || control.options.some(option =>
+    typeof option === 'string' ? aspectOption(option) : aspectOption(option.value, option.label))
+}
+
+function aspectChoice(key: string, value: unknown, label?: string): string | null {
+  const ratio = aspectOption(value, label)
+  if (ratio) return ratio
+  if (/^(auto|adaptive)$/i.test(String(value)) || (key === 'codex_prompt_aspect_ratio' && value === '')) return 'auto'
+  return null
+}
+
+/** Prefer the declared ratio, including a 9:16 label on a provider-specific value. */
+export function aspectControlChoice(control: AspectControl, value: unknown): string | null {
+  if (!isAspectControl(control) || value == null) return null
+  const option = control.options.find(item => (typeof item === 'string' ? item : String(item.value)) === String(value))
+  return aspectChoice(control.key, value, typeof option === 'string' ? option : option?.label)
+}
+
+/** Keep the provider's actual key/value intact. The canvas mirror is for shape and cross-model selection. */
+export function manualAspectPatch(control: AspectControl, value: unknown): Record<string, unknown> | null {
+  const choice = aspectControlChoice(control, value)
+  if (!choice) return null
+  return {
+    aspect_ratio: control.key === 'aspect_ratio' ? value : choice === 'auto' ? null : choice,
+    aspect_ratio_user_set: true,
+    pendingAspectRatio: undefined,
+  }
 }
 
 /** 按模型真实控件及选项编码写入比例；不支持时返回空，不伪造仅影响外观的参数。 */
@@ -618,24 +668,19 @@ export function modelAspectRatioPatch(
   controls: readonly DynamicModelControl[],
   preferred: string,
 ): Record<string, unknown> {
+  const target = aspectOption(preferred) ?? preferred
   for (const control of controls) {
-    if (isParameterControl(control)) {
-      if (!ASPECT_RATIO_ALIASES.includes(control.key)) continue
-      const matched = control.options.find(
-        (o) => normalizeAspectRatioToWH(controlValueToString(o.value)) === preferred || normalizeAspectRatioToWH(o.label) === preferred,
-      )
-      if (!matched) return {}
-      // 与 handleParameterControlChange 同语义：写控件 key + 规范化 W:H 进 aspect_ratio（最高优先级读取键）。
-      return { [control.key]: matched.value, aspect_ratio: preferred }
-    }
-    if (control.binding !== 'size' && control.binding !== 'aspectRatio') continue
-    const matched = control.options.find((o) => {
-      const value = normalizeAspectRatioToWH(optionValue(o))
-      const label = typeof o === 'string' ? value : normalizeAspectRatioToWH(o.label)
-      return value === preferred || label === preferred
-    })
-    if (!matched) return {}
-    return defaultPatchForCatalogControl({ ...control, defaultValue: optionValue(matched) })
+    if (!isAspectControl(control)) continue
+    const matched = control.options.find(option => (typeof option === 'string'
+      ? aspectChoice(control.key, option)
+      : aspectChoice(control.key, option.value, option.label)) === target)
+    if (matched === undefined) continue
+    const value = typeof matched === 'string' ? matched : matched.value
+    const patch = isParameterControl(control)
+      ? { [control.key]: value }
+      : defaultPatchForCatalogControl({ ...control, defaultValue: value })
+    if (control.key !== 'aspect_ratio') patch.aspect_ratio = target === 'auto' ? null : target
+    return patch
   }
   return {}
 }

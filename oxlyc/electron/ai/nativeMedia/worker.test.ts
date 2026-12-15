@@ -9,7 +9,7 @@ import { buildNativeMediaArgs } from './launch';
 
 function peer(onPrompt: (emit: (value: unknown) => void, requestId: number) => void) {
   const child = Object.assign(new EventEmitter(), { stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough(), kill: vi.fn() });
-  const sent: Record<string, any>[] = [];
+  const sent: { id?: number; method?: string; result?: { outcome?: { outcome: string; optionId?: string } } }[] = [];
   const emit = (value: unknown) => child.stdout.write(JSON.stringify(value) + '\n');
   child.stdin.on('data', chunk => {
     const frame = JSON.parse(String(chunk)); sent.push(frame);
@@ -68,7 +68,7 @@ describe('native media protocol', () => {
     });
     const result = await runNativeMedia(input(), () => server.child);
     expect(result.toolNames).toEqual(['ImageGen']);
-    expect(server.sent.find(f => f.id === 99)?.result.outcome).toEqual({ outcome: 'selected', optionId: 'once' });
+    expect(server.sent.find(f => f.id === 99)?.result?.outcome).toEqual({ outcome: 'selected', optionId: 'once' });
   });
   it('does not treat tool discovery or assistant claims as media generation', async () => {
     const server = peer((emit, id) => {

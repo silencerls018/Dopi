@@ -1,4 +1,4 @@
-import { isProductionAsset } from '../../../electron/shared/drama/productionRules'
+import { includedProps, isProductionAsset } from '../../../electron/shared/drama/productionRules'
 import React from 'react'
 import { createPortal } from 'react-dom'
 import { IconAdjustmentsHorizontal, IconBox, IconBuildingSkyscraper, IconPhoto, IconStack2, IconUser } from '@tabler/icons-react'
@@ -6,17 +6,21 @@ import { getDesktopBridge } from '../../desktop/bridge'
 import { useCanvasAssistantPreferences } from '../generationCanvas/agent/canvasAssistantPreferences'
 import InlineParameterBar from '../generationCanvas/nodes/InlineParameterBar'
 import { useProjectCanvasStore } from '../project/projectCanvasStore'
-import { activeDramaGenerationAssets, buildDramaGenerationPlan, cleanDramaErrorText, dramaGenerationErrorText, dramaReferenceCount, runDramaGenerationBatch, type DramaReferenceOverrides } from './generation'
+import { activeDramaGenerationAssets, buildDramaGenerationPlan, cleanDramaErrorText, dramaGenerationErrorText, dramaReferenceCount, type DramaReferenceOverrides } from './generation'
+import { runPersistentDramaBatch, savedDramaBatchAssetIds } from './generationBatchPersistence'
 import { directDramaImageWriting, rawDirectDramaImageWriting, planDramaPromptWriting } from './generationReferences'
 import { BatchAssetReferences, BatchReferenceSummary } from './BatchAssetReferences'
 import { buildCharacterGroups, type CharacterGroup } from './characterLooks'
-import { ProjectGenerationScope, groupProjectGenerationScope } from './ProjectGenerationScope'
-import type { DramaAsset } from './model'
+import { ProjectGenerationScope } from './ProjectGenerationScope'
+import { groupProjectGenerationScope } from './generationScopeGroups'
+import { assetNeedsWriting, type DramaAsset } from './model'
 import { bindDramaImage, type DramaImageRef } from './persistence'
 import { useActiveDramaGenerationAssets, type LibraryDocument, type LibrarySession } from './librarySession'
 import { followProject, PromptSkillPicker } from './PromptSkillPicker'
-import { applyDramaNegativePrompt, prepareDramaImageWriting, resolveDramaImageWriting, type DramaImageWriting, type ImagePromptText, type VersionPrompt } from './generationWriting'
+import { applyDramaNegativePrompt, dramaWritingSource, prepareDramaImageWriting, resolveDramaImageWriting, storeDramaSkillPrompt, type DramaImageWriting, type ImagePromptText, type StoredImagePrompt } from './generationWriting'
 import { DramaWritingPreview } from './DramaWritingPreview'
+import { SavedGenerationPrompts } from './SavedGenerationPrompts'
+import { activeSavedGenerationPromptWriting, reusableSavedSkillWriting, type SavedGenerationPromptDrafts, type SavedGenerationPromptSource } from './savedGenerationPromptDraft'
 import { DramaExecutionPicker } from './DramaExecutionPicker'
 import { canvasExecutionChoice, dramaExecutionLabel, type DramaExecutionSelection } from './dramaExecutionSelection'
 import { comfyWorkflowTakesPrompt } from '../generationCanvas/runner/promptRequirement'
@@ -27,12 +31,13 @@ import { isFinalDramaTurnaround } from '../../../electron/shared/drama/imageVers
 import './generationPanel.css'
 
 const existing = { value: 'asset:existing-prompts', label: '直接使用资产卡现有提示词' }
+const noSavedPromptDrafts: SavedGenerationPromptDrafts = {}
 const categoryIcons = { character: IconUser, scene: IconBuildingSkyscraper, prop: IconBox }
 function BatchAssetThumb({ asset, doc }: { asset: DramaAsset; doc: LibraryDocument }) {
   const record = doc.generation[asset.id]
   const image = record?.selected || record?.provisional
   const Icon = categoryIcons[asset.category]
-  return <span className="drama-batch-thumb" aria-hidden="true">
+  return <span className="drama-batch-thumb" aria-hidden="true" data-drama-preview-src={image?.url} data-drama-preview-label={asset.name} data-drama-preview-asset={asset.id}>
     {image?.url ? <img loading="lazy" alt="" src={image.url} title={record?.selected ? '定稿图' : '暂选图'} /> : <Icon size={16} />}
   </span>
 }
@@ -62,7 +67,7 @@ export function GenerationPanel({
   characterGroups: CharacterGroup[]
   turnaround?: TurnaroundDraft
   onTurnaroundChange: (draft: TurnaroundDraft) => void
-  versionPrompt?: VersionPrompt
+  versionPrompt?: StoredImagePrompt
   close: () => void
   started: (assetNames: string) => void
   notify: (message: string) => void
@@ -77,6 +82,7 @@ export function GenerationPanel({
   const [showSettings, setShowSettings] = React.useState(!!restored && !restored.overview)
   const overview = projectMissing && !showSettings
   const review = restored ? preview.review : undefined
+  const inlineReview = !!review && !review.projectPlan
   const writingInProgress = !!restored && preview.status === 'running'
   const [ids, setIds] = React.useState(restored?.ids ?? initialIds)
   const [pause, setPause] = React.useState(restored?.pause ?? projectMissing)
@@ -86,6 +92,7 @@ export function GenerationPanel({
   const [outfitNotes, setOutfitNotes] = React.useState<Record<string, string>>(restored?.outfitNotes ?? {})
   const [assetPromptDrafts, setAssetPromptDrafts] = React.useState<Record<string, string>>(restored?.assetPromptDrafts ?? {})
   const [directDrafts, setDirectDrafts] = React.useState<NonNullable<typeof restored>['directDrafts']>(restored?.directDrafts)
+  const [savedPromptDrafts, setSavedPromptDrafts] = React.useState(restored?.savedPromptDrafts ?? noSavedPromptDrafts)
   const [versionDraft, setVersionDraft] = React.useState<ImagePromptText | undefined>(restored?.versionDraft)
   const changeAssetPrompt = (id: string, value?: string) => setAssetPromptDrafts(old => {
     const next = { ...old }
@@ -100,16 +107,18 @@ export function GenerationPanel({
   const [submitting, setSubmitting] = React.useState(false)
   const sending = submitting || writingInProgress
   const [selection, setSelection] = React.useState(restored?.selection ?? (versionPrompt ? existing.value : followProject))
+  const [skillChosen, setSkillChosen] = React.useState(restored?.skillChosen ?? false)
   const [writer, setWriter] = React.useState<DramaExecutionSelection | undefined>(restored?.writer)
   const [writerAvailable, setWriterAvailable] = React.useState(false)
   const [projectDefault, setProjectDefault] = React.useState<string | undefined>(restored?.projectDefault)
   const [overviewSelection, setOverviewSelection] = React.useState<boolean>()
+  const [overviewSkillMissing, setOverviewSkillMissing] = React.useState(false)
   const [importing, setImporting] = React.useState(false)
   const [skillUnavailable, setSkillUnavailable] = React.useState(false)
   const progress = writingInProgress ? preview.progress : ''
   const [submitError, setError] = React.useState('')
   React.useEffect(() => {
-    if (!overview || selection !== followProject || review) return
+    if (!overview || selection !== followProject || review || writingInProgress) return
     let live = true
     setOverviewSelection(undefined)
     const api = getDesktopBridge()?.dramaAssets
@@ -117,11 +126,16 @@ export function GenerationPanel({
     void api.listWritingSkills(session.projectId).then(inventory => {
       if (live) {
         setProjectDefault(inventory.projectDefault || '')
-        setOverviewSelection(!!inventory.hasWritingSelection)
+        setOverviewSkillMissing(!!inventory.unavailable)
+        const useCards = !inventory.hasWritingSelection || (inventory.inheritedFromImport &&
+          !doc.library.assets.some(asset => initialIds.includes(asset.id) && assetNeedsWriting(asset)))
+        const useWriter = skillChosen || (restored ? restored.writesPrompts : !useCards)
+        setOverviewSelection(useWriter)
+        if (!useWriter && !restored) setSelection(existing.value)
       }
     }).catch(e => { if (live) setError(cleanDramaErrorText(String(e))) })
     return () => { live = false }
-  }, [overview, review, selection, session.projectId])
+  }, [overview, review, restored, selection, session.projectId, skillChosen, writingInProgress, doc.library.assets, initialIds])
   const previewError = restored && preview.status === 'failed'
     ? (/\bprofile_mismatch\b/i.test(preview.error) ? '写词助手的项目配置尚未就绪，请稍后重试。' : cleanDramaErrorText(preview.error)) : ''
   const error = submitError || (previewError && '预览未完成，图片任务尚未提交。' + previewError)
@@ -133,6 +147,8 @@ export function GenerationPanel({
   const assets = doc.library.assets
   const byId = new Map(assets.map(a => [a.id, a]))
   const followingProject = selection === followProject
+  const savedSource: SavedGenerationPromptSource = selection === existing.value
+    ? { kind: 'asset' } : { kind: 'skill', id: followingProject ? projectDefault : selection }
   const useProjectWriting = !overview || (review ? restored?.writesPrompts : overviewSelection)
   const canWriteMissing = !turnaround && !versionPrompt && selection !== existing.value &&
     (!followingProject || projectDefault !== undefined && useProjectWriting === true)
@@ -147,6 +163,16 @@ export function GenerationPanel({
     Object.entries(batch.outfitReferences ?? {}).filter(([id]) => !versionPrompt && !turnaround && batch.ids.includes(id)),
   ), [batch.outfitReferences, batch.ids, versionPrompt, turnaround])
   const hasOutfitImage = Object.keys(batchOutfits).length > 0
+  const savedEdits = new Map<string, DramaImageWriting>()
+  if (!turnaround && !versionPrompt && Object.keys(savedPromptDrafts).length) {
+    for (const id of batch.ids) {
+      const asset = byId.get(id)
+      const record = doc.generation[id]
+      if (!asset || record?.runId && (record.status === 'running' || record.status === 'recoverable')) continue
+      const writing = activeSavedGenerationPromptWriting(doc, asset, savedSource, savedPromptDrafts)
+      if (writing) savedEdits.set(id, writing)
+    }
+  }
   const activeDrafts: Record<string, string> = {}
   const effectiveOutfitNotes = { ...outfitNotes }
   if (editingAssetText) {
@@ -165,9 +191,10 @@ export function GenerationPanel({
     return new Set(assets.filter(a => a.category === 'character' && sources.has(a.id)).map(a => a.id))
   }, [assets, projectMissing])
   const scope = { projectId: session.projectId, assetIds: batch.ids, regenerateIds: batch.force ? batch.ids : undefined, retryOnly, pauseForLead: batch.pause, writeMissingPrompts: batch.writesPrompts,
+    reviewedWriting: review?.writing,
     versionPromptAssetId: versionPrompt?.assetId, turnaround: turnaroundRequest, referenceOverrides: batchReferences, outfitReferences: batchOutfits,
-    outfitNotes: effectiveOutfitNotes, assetPromptDrafts: activeDrafts, reviewReferenceIds }
-  const plan = buildDramaGenerationPlan(assets, doc.generation, scope, active)
+    outfitNotes: effectiveOutfitNotes, assetPromptDrafts: { ...activeDrafts, ...Object.fromEntries(Array.from(savedEdits, ([id, writing]) => [id, writing.prompt])) }, reviewReferenceIds }
+  const plan = buildDramaGenerationPlan(assets, doc.generation, { ...scope, savedBatchAssetIds: savedDramaBatchAssetIds(doc, retryOnly) }, active)
   const requestIds = plan.waves.flat()
   const planned = requestIds.map(id => byId.get(id)!)
   const { notes, skillAssets } = planDramaPromptWriting(planned, batch.ids, doc.generation, batchReferences,
@@ -182,15 +209,29 @@ export function GenerationPanel({
     return record?.runId && (record.status === 'running' || record.status === 'recoverable')
   })
   const showAssetSubmit = editingAssetText && !projectMissing && !canSubmitOutfit && !hasPendingRun
-  const canSubmitDirect = canSubmitOutfit || (showAssetSubmit && exactSelection)
-  const needsProjectDefault = !turnaround && !versionPrompt && followingProject && skillAssets.length > 0
+  const emptySavedEdit = batch.ids.find(id => savedEdits.get(id)?.prompt.trim() === '')
+  const needsProjectDefault = canWriteMissing && followingProject && skillAssets.length > 0
   const loadingDefault = !turnaround && !versionPrompt && followingProject && (projectDefault === undefined || overview && overviewSelection === undefined)
-  const writesPrompts = canWriteMissing && skillAssets.length > 0
+  const chosenSkill = canWriteMissing && savedSource.kind === 'skill' ? savedSource.id : undefined
+  const savedSkillPrompts = new Map<string, DramaImageWriting>()
+  if (chosenSkill !== undefined) {
+    for (const asset of skillAssets) {
+      // A new wardrobe or reference request needs its own instructions. Explicit
+      // adoptions above still take precedence over any automatic reuse.
+      if (savedEdits.has(asset.id) || notes[asset.id] !== undefined || batchOutfits[asset.id] || batchReferences[asset.id]) continue
+      const saved = reusableSavedSkillWriting(doc, asset, chosenSkill, !overview && batch.ids.includes(asset.id))
+      if (saved && saved.promptSkillId === undefined && (asset.dependencies.length || includedProps(asset.id, assets).length)) continue
+      if (saved) savedSkillPrompts.set(asset.id, saved)
+    }
+  }
+  const unwrittenAssets = skillAssets.filter(asset => !savedSkillPrompts.has(asset.id) && !savedEdits.has(asset.id))
+  const writesPrompts = canWriteMissing && unwrittenAssets.length > 0
+  const missingWritingSkill = overview && followingProject ? overviewSkillMissing : skillUnavailable
   const referenceCounts = turnaround ? [1] : requestIds.map(id => dramaReferenceCount(byId.get(id)!, doc.generation, batchReferences, batchOutfits))
   const hasLeadToReview = requestIds.some(id => (reviewReferenceIds?.has(id) || byId.get(id)?.isLead && !byId.get(id)?.dependencies.some(link => link.sourceId))
     && !doc.generation[id]?.selected)
   const { model, imageSettings, imagesPerAsset, barProps, mixedModes, unsupportedTurnaround, unsupportedReferences } = useDramaImageParameters(referenceCounts, !!turnaround,
-    writesPrompts || !!versionPrompt || !!turnaround?.fromVersion, restored?.imageMeta)
+    (canWriteMissing && skillAssets.length > 0) || !!versionPrompt || !!turnaround?.fromVersion, restored?.imageMeta)
   const modelKey = model?.modelKey || model?.value
   const modelVendor = model?.vendor
   const addNegative = (text: DramaImageWriting) => typeof imageSettings.negative_prompt === 'string'
@@ -201,7 +242,9 @@ export function GenerationPanel({
     const exactNote = verbatim && !clothing && !editingAssetText
     const draft = exactNote ? outfitNotes[id] : activeDrafts[id]
     const raw = rawDirectDramaImageWriting(asset, notes[id], clothing, assets, draft)
-    const source = JSON.stringify([language, raw.prompt, imageSettings.negative_prompt, clothing?.image.mediaKey])
+    const stateNegative = asset.statePrompts?.[0]?.negativePrompt
+    const source = JSON.stringify([language, raw.prompt, imageSettings.negative_prompt, clothing?.image.mediaKey,
+      ...(stateNegative ? [stateNegative] : [])])
     const edited = directDrafts?.[id]
     return { draft, raw, source, edit: edited?.source === source ? edited.text : undefined }
   }
@@ -210,11 +253,36 @@ export function GenerationPanel({
     if (edit) return resolveDramaImageWriting({ ...edit, profile: { mode: 'asset', source: '本次手动编辑', fingerprint: '' } }, language)
     return addNegative(directDramaImageWriting(asset, notes[asset.id], batchOutfits[asset.id], assets, draft, language))
   }
+  const skillPromptRows = [...savedSkillPrompts].map(([id, saved]) => {
+    const draftKey = JSON.stringify(['skill', chosenSkill, id])
+    const sourceKey = JSON.stringify([saved.prompt, saved.negativePrompt])
+    const draft = directDrafts?.[draftKey]
+    const edit = draft?.source === sourceKey ? draft.text : undefined
+    const writing: DramaImageWriting = edit ? { ...saved, ...edit,
+      promptLanguage: edit.prompt === saved.prompt ? saved.promptLanguage : undefined,
+      profile: { mode: 'asset', source: '本次手动编辑', fingerprint: '' },
+      editedFrom: saved.profile.mode === 'asset' ? saved.editedFrom : saved.profile } : saved
+    return { id, name: byId.get(id)!.name, prompt: writing.prompt, negativePrompt: writing.negativePrompt,
+      source: dramaWritingSource(saved), sourceKey, draftKey, modified: !!edit,
+      submission: inspectDramaSubmission(() => {
+        const resolved = resolveDramaImageWriting(writing, language)
+        return edit ? resolved : addNegative(resolved)
+      }) }
+  })
+  const reviewedSkillPrompts = new Map(skillPromptRows.map(row => [row.id, row.submission]))
+  const invalidSkillPrompt = skillPromptRows.find(row => row.submission.issue || !row.submission.writing?.prompt.trim())
+  const canSubmitSaved = exactSelection && !hasPendingRun && requestIds.every(id => savedEdits.has(id) || reviewedSkillPrompts.has(id))
+  const canSubmitDirect = canSubmitSaved || canSubmitOutfit || (showAssetSubmit && exactSelection)
+  const savedSubmission = (id: string) => savedEdits.get(id) ?? reviewedSkillPrompts.get(id)?.writing
+  const editableSkillRows = skillPromptRows.filter(row => !overview && (row.modified || skillChosen && savedSkillPrompts.get(row.id)?.promptSkillId !== undefined))
+  const statePrompt = versionPrompt && 'stateLabel' in versionPrompt ? versionPrompt : undefined
+  const storedText = versionDraft ?? versionPrompt
   const specialSource: DramaImageWriting | undefined = turnaround
     ? { prompt: turnaround.prompt, negativePrompt: turnaround.negativePrompt,
         profile: { mode: 'asset', source: turnaround.fromVersion ? '图片版本提示词' : '图片节点 · 人物三视图', fingerprint: '' } }
-    : versionPrompt && { prompt: (versionDraft ?? versionPrompt).prompt, negativePrompt: (versionDraft ?? versionPrompt).negativePrompt,
-        profile: { mode: 'asset', source: '图片版本提示词', fingerprint: '' } }
+    : storedText && { prompt: storedText.prompt, negativePrompt: storedText.negativePrompt,
+        ...(statePrompt?.prompt === storedText.prompt && { promptLanguage: statePrompt.promptLanguage }),
+        profile: { mode: 'asset', source: statePrompt ? '资产状态提示词' : '图片版本提示词', fingerprint: '' } }
   const specialPreview = specialSource && inspectDramaSubmission(() => addNegative(resolveDramaImageWriting(specialSource, language)))
   const reviewedTexts = new Map(Array.from(review?.writing ?? [], ([id, draft]) => {
     const record = review?.document.generation[id]
@@ -227,11 +295,11 @@ export function GenerationPanel({
     const failed = previews.snapshot()
     if (turnaround || failed.status !== 'failed') return
     const source = failed.context
-    if (ids !== source.ids || selection !== source.selection || pause !== source.pause || referenceOverrides !== source.referenceOverrides || outfitNotes !== source.outfitNotes || assetPromptDrafts !== source.assetPromptDrafts || outfitReferences !== source.outfitReferences || versionDraft !== source.versionDraft || directDrafts !== source.directDrafts ||
+    if (ids !== source.ids || selection !== source.selection || skillChosen !== !!source.skillChosen || pause !== source.pause || referenceOverrides !== source.referenceOverrides || outfitNotes !== source.outfitNotes || assetPromptDrafts !== source.assetPromptDrafts || outfitReferences !== source.outfitReferences || versionDraft !== source.versionDraft || directDrafts !== source.directDrafts || (source.savedPromptDrafts ?? noSavedPromptDrafts) !== savedPromptDrafts ||
         (writer && writer !== source.writer) || (modelKey && (modelKey !== source.target.modelKey || modelVendor !== source.target.vendor))) {
       previews.clear()
     }
-  }, [previews, ids, selection, pause, writer, modelKey, modelVendor, turnaround, referenceOverrides, outfitReferences, outfitNotes, assetPromptDrafts, versionDraft, directDrafts])
+  }, [previews, ids, selection, skillChosen, pause, writer, modelKey, modelVendor, turnaround, referenceOverrides, outfitReferences, outfitNotes, assetPromptDrafts, versionDraft, directDrafts, savedPromptDrafts])
   const character = turnaround ? byId.get(turnaround.assetId) : undefined
   const before = turnaround ? doc.generation[turnaround.assetId] : undefined
   const hasOfficialSheet = isFinalDramaTurnaround(before)
@@ -255,7 +323,7 @@ export function GenerationPanel({
     const target = review?.target ?? (model && { modelKey: model.modelKey || model.value, vendor: model.vendor, label: model.label, parameters: imageSettings })
     if (pending.current || sending || !target) return
     setError('')
-    if (emptyPromptId || invalidReview || specialPreview?.issue || needsPortraitApproval) return
+    if (emptyPromptId || invalidReview || (!review && (emptySavedEdit || invalidSkillPrompt)) || specialPreview?.issue || needsPortraitApproval) return
     if (direct && (!canSubmitDirect || review)) return
     if ((direct || overview) && comfyWorkflowTakesPrompt(model?.meta) === false) {
       setError('这个工作流不接收提示词，请选择支持提示词的图片模型。')
@@ -263,6 +331,11 @@ export function GenerationPanel({
     }
     const finishWriting = (writing: Map<string, DramaImageWriting>) => {
       for (const asset of planned) {
+        const saved = savedSubmission(asset.id)
+        if (saved) {
+          writing.set(asset.id, saved)
+          continue
+        }
         const record = doc.generation[asset.id]
         const replay = record?.status === 'running' && !!record.runId
         const stored = writing.get(asset.id)
@@ -279,7 +352,7 @@ export function GenerationPanel({
         ...(projectMissing && { projectPlan: plan, imagesPerAsset: resume ? undefined : imagesPerAsset }) }
     }
     if (!turnaround && !review && !direct) {
-      previews.start({ initialIds, ids, force, retryOnly, projectMissing, overview, pause, writesPrompts, selection, writer: writingExecution, projectDefault, target, imageMeta: barProps.meta, versionPrompt, versionDraft, imagePromptLanguage: language, referenceOverrides, outfitReferences, outfitNotes, assetPromptDrafts, directDrafts }, async (signal, onStatus) => {
+      previews.start({ initialIds, ids, force, retryOnly, projectMissing, overview, pause, writesPrompts, selection, skillChosen, writer: writingExecution, projectDefault, target, imageMeta: barProps.meta, versionPrompt, versionDraft, imagePromptLanguage: language, referenceOverrides, outfitReferences, outfitNotes, assetPromptDrafts, directDrafts, savedPromptDrafts }, async (signal, onStatus) => {
         let skillId = selection
         if (needsProjectDefault) {
           const api = getDesktopBridge()?.dramaAssets
@@ -297,13 +370,18 @@ export function GenerationPanel({
         if (versionPrompt && specialSource) writing.set(versionPrompt.assetId, specialSource)
         if (writesPrompts) {
           const prepared = await prepareDramaImageWriting({
-            assets: skillAssets, projectId: session.projectId, canvasId, preferences, doc, referenceOverrides: batchReferences, outfitReferences: batchOutfits, outfitNotes: notes,
+            assets: unwrittenAssets, projectId: session.projectId, canvasId, preferences, doc, referenceOverrides: batchReferences, outfitReferences: batchOutfits, outfitNotes: notes,
             promptSkillId: skillId, writingExecution, imageTarget: { ...target,
               parameters: Object.fromEntries(Object.entries(target.parameters).filter(([key, value]) =>
                 key !== 'negative_prompt' && value !== '' && value != null)) },
             signal, onStatus,
+            savePrompt: (id, writing) => session.update(current => {
+              signal.throwIfAborted()
+              if (!current || !current.library.assets.some(asset => asset.id === id && !asset.archived)) throw new Error('资产已移除，请重新选择。')
+              return storeDramaSkillPrompt(current, id, writing)
+            }),
           })
-          for (const asset of skillAssets) {
+          for (const asset of unwrittenAssets) {
             const text = prepared.get(asset.id)
             if (!text?.prompt.trim()) throw new Error('缺少该资产的写词结果：' + asset.name)
             writing.set(asset.id, text)
@@ -325,14 +403,15 @@ export function GenerationPanel({
         previews.invalidateLanguage(current.imagePromptLanguage ?? 'en')
         throw new Error('项目生图语言已更改，请按当前设置重新核对提示词。')
       }
-      const currentPlan = buildDramaGenerationPlan(current.library.assets, current.generation, scope, activeDramaGenerationAssets(session.projectId))
+      const currentPlan = buildDramaGenerationPlan(current.library.assets, current.generation,
+        { ...scope, savedBatchAssetIds: savedDramaBatchAssetIds(current, retryOnly) }, activeDramaGenerationAssets(session.projectId))
       const submittingIds = currentPlan.waves.flat()
       if (!submittingIds.length) throw new Error(currentPlan.blocked[0]?.reason || '当前范围没有可生成的资产。')
       const submission = turnaround && specialPreview?.writing ? {
         document: doc, target, writer: '', writing: new Map([[turnaround.assetId, specialPreview.writing]]),
       } : direct ? {
         document: doc, target, writer: '', referenceOverrides: batchReferences, outfitReferences: batchOutfits,
-        writing: new Map(planned.map(asset => [asset.id, directText(asset, true)])),
+        writing: new Map(planned.map(asset => [asset.id, savedSubmission(asset.id) ?? directText(asset, true)])),
       } : review && { ...review, writing: new Map(Array.from(reviewedTexts, ([id, item]) => {
         if (!item.writing) throw new Error(item.issue)
         return [id, item.writing]
@@ -345,7 +424,7 @@ export function GenerationPanel({
       }
       const name = current.library.assets.find(asset => asset.id === submittingIds[0])!.name
       assetNames = submittingIds.length === 1 ? '「' + name + '」' : '「' + name + '」等 ' + submittingIds.length + ' 项'
-      const summary = await runDramaGenerationBatch({
+      const summary = await runPersistentDramaBatch(session, {
         assets: current.library.assets,
         ...scope,
         imagePromptLanguage: language,
@@ -363,13 +442,13 @@ export function GenerationPanel({
           if (submission && !turnaround) previews.clear()
           started(assetNames)
         },
-      })
+      }, review && !turnaround ? previews.checkpointId() : undefined)
       const records = session.records()
       const awaitingChoice = summary.completed.filter(id => !records[id]?.selected).length
       const failed = summary.failed.filter(id => records[id]?.status !== 'recoverable')
       const recoverable = [...summary.failed, ...summary.partial].filter(id => records[id]?.status === 'recoverable')
       const issueId = summary.failed[0] || summary.partial[0]
-      const reason = recoverable.length ? '可在资产详情中找回原任务结果。'
+      const reason = recoverable.length ? '进度已保存，点「继续本批出图」可先找回原任务结果。'
         : submittingIds.length === 1 && issueId ? dramaGenerationErrorText(records[issueId]) : ''
       if (turnaround && summary.completed.includes(turnaround.assetId)) {
         const updated = session.records()[turnaround.assetId]
@@ -402,8 +481,7 @@ export function GenerationPanel({
       setSubmitting(false)
     }
   }
-  if (review) {
-    const writingPreview = <DramaWritingPreview onEdit={previews.editWriting} disabled={sending}
+  const writingPreview = review && <DramaWritingPreview onEdit={previews.editWriting} disabled={sending} referencesAfterPrompt={inlineReview}
         renderReference={id => <BatchReferenceSummary doc={review.document} assetIds={[id]} overrides={review.referenceOverrides} outfitReferences={review.outfitReferences} />}
         items={Array.from(review.writing, ([id, text]) => {
           const original = preview.status === 'ready' ? preview.originals.get(id) : undefined
@@ -411,8 +489,18 @@ export function GenerationPanel({
           return { id, name: byId.get(id)?.name ?? id, prompt: text.prompt, negativePrompt: text.negativePrompt,
             source: (original ?? text).profile.source, submission: reviewedTexts.get(id), modified: !!original && original !== text, locked: record?.status === 'running' && !!record.runId }
         })} />
-    const reviewTitle = projectMissing && overview ? '核对生成清单' : '确认生图提示词'
-    return <section className="drama-sheet drama-batch-sheet is-review" aria-label={reviewTitle}>
+  const reviewTitle = projectMissing && overview ? '核对生成清单' : '确认生图提示词'
+  const reviewFooter = review && <footer className="drama-batch-footer">
+    {error && <p role="alert">{error}</p>}
+    {emptyPromptId && <p role="status">请填写「{byId.get(emptyPromptId)?.name ?? emptyPromptId}」的成品提示词。</p>}
+    {invalidReview && <p role="alert">请核对「{byId.get(invalidReview[0])?.name}」的提示词。{invalidReview[1].issue}</p>}
+    {!error && !requestIds.length && <p role="status">{plan.blocked[0]?.reason || '当前范围没有可生成的资产。'}</p>}
+    <button type="button" onClick={close}>关闭</button>
+    <button disabled={sending} onClick={() => { previews.clear(); setError('') }}>{editedIds.length ? '放弃修改并返回' : '返回调整'}</button>
+    <button className="primary" disabled={sending || !requestIds.length || !!emptyPromptId || !!invalidReview || needsPortraitApproval} onClick={() => void start()}>确认生成 {review.projectPlan ? review.writing.size : requestIds.length} 项</button>
+  </footer>
+  if (review && !inlineReview) {
+    return <section className="drama-sheet drama-batch-sheet is-review" aria-label={reviewTitle} onBlurCapture={previews.flushEdits}>
       <header><h2>{reviewTitle}</h2></header>
       <div className="drama-batch-body">
       <p>图片模型 · {review.target.label}{review.writer && <><br />所选写词模型 · {review.writer}</>}</p>
@@ -427,19 +515,12 @@ export function GenerationPanel({
       </label>}
       {!!unlinkedLooks.length && <small>需要沿用同一张脸时，返回调整，在角色原型设置中选择底图。</small>}
       </div>
-      <footer className="drama-batch-footer">
-        {error && <p role="alert">{error}</p>}
-        {emptyPromptId && <p role="status">请填写「{byId.get(emptyPromptId)?.name ?? emptyPromptId}」的成品提示词。</p>}
-        {invalidReview && <p role="alert">请核对「{byId.get(invalidReview[0])?.name}」的提示词。{invalidReview[1].issue}</p>}
-        {!error && !requestIds.length && <p role="status">{plan.blocked[0]?.reason || '当前范围没有可生成的资产。'}</p>}
-        <button type="button" onClick={close}>关闭</button>
-        <button disabled={sending} onClick={() => { previews.clear(); setError('') }}>{editedIds.length ? '放弃修改并返回' : '返回调整'}</button>
-        <button className="primary" disabled={sending || !requestIds.length || !!emptyPromptId || !!invalidReview || needsPortraitApproval} onClick={() => void start()}>确认生成 {review.projectPlan ? review.writing.size : requestIds.length} 项</button>
-      </footer>
+      {reviewFooter}
     </section>
   }
   const selectedIds = ids.filter(id => byId.has(id))
   const inlinePrompts = editingAssetText || canSubmitOutfit ? selectedIds.flatMap(id => {
+    if (savedEdits.has(id)) return []
     const asset = byId.get(id)!
     const record = doc.generation[id]
     if (record?.runId && (record.status === 'running' || record.status === 'recoverable')) return []
@@ -465,13 +546,21 @@ export function GenerationPanel({
     </div>
   ))
   return (
-    <section className={'drama-sheet drama-batch-sheet' + (turnaround ? ' is-turnaround' : overview ? ' is-overview' : '')} aria-label={turnaround ? '生成角色三视图' : '批量出图计划'} ref={sheetRef}>
+    <section className={'drama-sheet drama-batch-sheet' + (inlineReview ? ' is-review is-inline-review' : turnaround ? ' is-turnaround' : overview ? ' is-overview' : '')}
+      aria-label={inlineReview ? reviewTitle : turnaround ? '生成角色三视图' : '批量出图计划'} ref={sheetRef} onBlurCapture={inlineReview ? previews.flushEdits : undefined}>
       <header>
         <h2><IconPhoto size={22} aria-hidden="true" /><span>{projectMissing ? '生成全剧缺失素材' : turnaround ? '生成角色三视图' : assetTitle}</span></h2>
       </header>
       <div className="drama-batch-body">
       <div className="drama-batch-columns">
       <div className="drama-batch-plan">
+      {inlineReview ? <>
+        <h3 className="drama-batch-section-title"><IconStack2 size={18} />本次资产</h3>
+        {selectedIds.length === 1 && <ul className="drama-batch-other-assets">
+          <li><BatchAssetThumb asset={byId.get(selectedIds[0])!} doc={doc} /><span>{firstName}</span></li>
+        </ul>}
+        <div className="drama-batch-inline-writing">{writingPreview}</div>
+      </> : <>
       {turnaround ? <p className="drama-turnaround-note">{hasOfficialSheet
         ? '新三视图会加入候选，可在角色详情中更换正式资产。'
         : '首次生成单张三视图会自动用作正式资产。生成多张时，可在角色详情中选用。'}</p> : <>
@@ -509,6 +598,9 @@ export function GenerationPanel({
         ))}
         </div>}
       </details>}
+      {!overview && !turnaround && !versionPrompt && <SavedGenerationPrompts
+          assets={selectedIds.map(id => byId.get(id)!)} doc={doc}
+          source={savedSource} drafts={savedPromptDrafts} submissions={reviewedSkillPrompts} onDraftsChange={setSavedPromptDrafts} disabled={sending} />}
       {!overview && ids.some(id => byId.get(id)?.category === 'character') && <BatchAssetReferences
         projectId={session.projectId} doc={doc} assetIds={ids} overrides={referenceOverrides} outfitReferences={outfitReferences} disabled={sending}
         onOutfitReferenceChange={(id, image) => setOutfitReferences(old => {
@@ -519,6 +611,7 @@ export function GenerationPanel({
         })}
         onImportingChange={setImportingReference} outfitNotes={effectiveOutfitNotes} allowOutfitNotes={!versionPrompt}
         assetPromptDrafts={editingAssetText ? assetPromptDrafts : undefined} onAssetPromptChange={changeAssetPrompt}
+        savedPromptEditIds={Array.from(savedEdits.keys())}
         onOutfitNoteChange={(id, value) => setOutfitNotes(old => ({ ...old, [id]: value }))}
         onChange={(id, value) => setReferenceOverrides(old => {
           const next = { ...old }
@@ -532,6 +625,24 @@ export function GenerationPanel({
           return asset && asset.category !== 'character' && <li key={id}><BatchAssetThumb asset={asset} doc={doc} /><span><small>{asset.category === 'scene' ? '场景' : '道具'}</small>{asset.name}</span></li>
         })}
       </ul>}
+      {!turnaround && versionPrompt && <div className="drama-batch-inline-writing">
+        <DramaWritingPreview title={statePrompt ? '本次使用的资产状态提示词' : '本次使用的图片版本提示词'} items={[{ id: versionPrompt.assetId,
+          name: [byId.get(versionPrompt.assetId)?.name, statePrompt?.stateLabel].filter(Boolean).join(' · '),
+          prompt: specialSource!.prompt, negativePrompt: specialSource!.negativePrompt,
+          source: specialSource!.profile.source, submission: specialPreview, modified: !!versionDraft }]}
+          disabled={sending} onEdit={(_, change) => setVersionDraft(change ? { ...(versionDraft ?? versionPrompt), ...change } : undefined)} />
+      </div>}
+      {!!editableSkillRows.length && <div className="drama-batch-inline-writing">
+        <DramaWritingPreview title="本次生图提示词" items={editableSkillRows} disabled={sending} onEdit={(id, change) => {
+          const row = skillPromptRows.find(item => item.id === id)!
+          setDirectDrafts(old => {
+            const next = { ...old }
+            if (change) next[row.draftKey] = { source: row.sourceKey, text: { prompt: row.prompt, negativePrompt: row.negativePrompt, ...change } }
+            else delete next[row.draftKey]
+            return next
+          })
+        }} />
+      </div>}
       {!!inlinePrompts.length && <DramaWritingPreview title="本次生图提示词" items={inlinePrompts} disabled={sending}
         onEdit={(id, change) => {
           const item = inlinePrompts.find(row => row.id === id)!
@@ -561,17 +672,25 @@ export function GenerationPanel({
       {overview && plan.blocked.some(item => item.reason === '缺少图片提示词') && <p>可在「更多设置」中为缺少提示词的素材选择写词模型。</p>}
       {!requestIds.length && !turnaround && <p>{!ids.length && initialIds.length > 0
         ? '请先勾选要生成的资产。' : '当前范围没有可提交的缺失项。'}</p>}
+      </>}
       </div>
       <div className="drama-batch-settings">
       {!turnaround && !overview && <h3 className="drama-batch-section-title"><IconAdjustmentsHorizontal size={18} />生成设置</h3>}
-      {canSubmitOutfit ? <small role="status">{hasOutfitImage
+      {canSubmitSaved ? null : canSubmitOutfit ? <small role="status">{hasOutfitImage
         ? '点「直接换装」会把角色原型图和服装参考图交给图片模型，跳过写词和预览。'
         : '按原文直接生成会把本次填写的文字发给图片模型。'}</small> : !hasOutfitImage && Object.keys(notes).length > 0 && <small role="status">{!canWriteMissing
         ? '本次换装直接使用原型图和服装要求。如需扩写，请选择具体的写词 Skill。'
         : '本次换装将使用所选写词模型。如需直接换装，请选择「直接用资产词」。'}</small>}
-      {overview ? null : turnaround ? <>
+      {overview ? <label>本批提示词来源
+        <select value={followingProject && overviewSelection === false ? existing.value : selection} disabled={sending}
+          onChange={event => { setSelection(event.target.value); setSkillChosen(true) }}>
+          <option value={existing.value}>直接使用资产卡现有提示词</option>
+          <option value={followProject}>按项目写词设置生成提示词</option>
+          {!followingProject && selection !== existing.value && <option value={selection}>使用本批选定的写词 Skill</option>}
+        </select>
+      </label> : turnaround ? <>
         <div className="drama-turnaround-source">
-          <DramaPreviewImage src={turnaround.source.url} label={(character?.name ?? '') + ' · 定稿底图'}>
+          <DramaPreviewImage src={turnaround.source.url} label={(character?.name ?? '') + ' · 定稿底图'} assetId={turnaround.assetId} sourceName={character?.name}>
             <img src={turnaround.source.url} alt="本次生成使用的定稿底图" />
           </DramaPreviewImage>
           <div><strong>{character?.name}</strong><small>定稿底图 · 本次生成参考</small></div>
@@ -581,13 +700,14 @@ export function GenerationPanel({
           prompt: turnaround.prompt, negativePrompt: turnaround.negativePrompt, source: specialSource!.profile.source, submission: specialPreview }]}
           disabled={sending} onEdit={(_, change) => { if (change) onTurnaroundChange({ ...turnaround, ...change }) }} />
         </details>
-      </> : versionPrompt ? <DramaWritingPreview title="本次使用的图片版本提示词" items={[{ id: versionPrompt.assetId,
-        name: byId.get(versionPrompt.assetId)?.name ?? '', prompt: specialSource!.prompt, negativePrompt: specialSource!.negativePrompt,
-        source: '图片版本提示词', submission: specialPreview, modified: !!versionDraft }]}
-        disabled={sending} onEdit={(_, change) => setVersionDraft(change ? { ...(versionDraft ?? versionPrompt), ...change } : undefined)} /> : <PromptSkillPicker projectId={session.projectId} value={selection} onChange={setSelection}
+      </> : versionPrompt ? null : <PromptSkillPicker projectId={session.projectId} value={selection} onChange={id => {
+        if (inlineReview) previews.clear()
+        setSelection(id)
+        setSkillChosen(true)
+      }}
         inlineCards label="本批生图写词 Skill" projectDefault={projectDefault} onInventoryDefault={setProjectDefault}
-        existingPromptOption={existing} disabled={sending} onImportingChange={setImporting} onSelectionUnavailable={setSkillUnavailable} />}
-      <fieldset className="drama-image-parameters" disabled={sending}>
+        existingPromptOption={existing} disabled={sending || (inlineReview && !!editedIds.length)} onImportingChange={setImporting} onSelectionUnavailable={setSkillUnavailable} />}
+      <fieldset className="drama-image-parameters" disabled={sending || inlineReview}>
         <legend>图片模型与出图参数</legend>
         {barProps.modelOptions.length ? <div className="node-inline-composer__parameters">
           <InlineParameterBar {...barProps} portalTarget={parameterHost} />
@@ -598,34 +718,40 @@ export function GenerationPanel({
         {mixedModes && <small>本批包含有参考图和无参考图的资产，每项按自己的参考图匹配出图模式。</small>}
         {unsupportedTurnaround && <small role="status">请选择同时支持定稿图和提示词的图片模型。</small>}
       </fieldset>
-      {overview && <small>{loadingDefault ? '正在读取项目写词设置…' : writesPrompts ? '按所选 Skill 写词后核对生成清单。' : '使用资产已有提示词。下一步核对角色、造型和出图数量。'}</small>}
+      {overview && <small>{loadingDefault ? '正在读取项目写词设置…' : writesPrompts && missingWritingSkill
+        ? '项目写词 Skill 不可用。可直接使用资产卡现有提示词，或在「更多设置」中更换 Skill。'
+        : writesPrompts ? '按所选 Skill 写词后核对生成清单。' : '使用资产已有提示词。下一步核对角色、造型和出图数量。'}</small>}
       {workspaceDialog && createPortal(<div className="drama-parameter-popovers" ref={setParameterHost} />, workspaceDialog)}
       </div>
-      {writesPrompts && <div className="drama-batch-writer">
+      {writesPrompts && !inlineReview && <div className="drama-batch-writer">
         <DramaExecutionPicker inlineModels purpose="写词" projectId={session.projectId} preferences={preferences}
           value={writingExecution} onChange={setWriter}
           disabled={sending} onAvailabilityChange={setWriterAvailable} />
       </div>}
       </div>
       </div>
-      <footer className="drama-batch-footer">
+      {inlineReview ? reviewFooter : <footer className="drama-batch-footer">
       {progress && <small role="status">{progress} 关闭后会在后台继续。</small>}
-      {!progress && !turnaround && !overview && !error && <small>{writesPrompts && !writerAvailable && !canSubmitOutfit ? '请在「写词模型」中查看可用状态或更换模型。' : '本次计划生成 ' + requestIds.length + ' 项'}</small>}
+      {!progress && !turnaround && !overview && !error && <small>{writesPrompts && !writerAvailable && !canSubmitOutfit
+        ? '请在「写词模型」中查看可用状态或更换模型。'
+        : '本次计划生成 ' + requestIds.length + ' 项' + (writesPrompts ? '，预览时需为 ' + unwrittenAssets.length + ' 项写词' : canSubmitSaved ? '，沿用当前提示词' : '')}</small>}
       {projectMissing && <button type="button" className="drama-batch-options" disabled={sending || importing || importingReference}
         onClick={() => { if (preview.status === 'failed') previews.clear(); setError(''); setShowSettings(overview) }}>
         {overview ? '更多设置' : '返回批量概览'}
       </button>}
       {error && <p role="alert">{error}</p>}
+      {emptySavedEdit && <p role="alert">请填写「{byId.get(emptySavedEdit)?.name}」本次使用的正向提示词。</p>}
+      {invalidSkillPrompt && <p role="alert">「{invalidSkillPrompt.name}」{invalidSkillPrompt.submission.issue || '请填写正向提示词。'}</p>}
       {invalidDirect && inlinePrompts.length > 1 && <p role="alert">请核对「{invalidDirect.name}」的本次生图提示词。</p>}
       {writingInProgress && <button type="button" onClick={previews.cancel}>取消写词</button>}
       {!turnaround && preview.status === 'failed' && <button type="button" onClick={previews.clear}>放弃预览</button>}
       <button type="button" onClick={close}>{turnaround ? '返回角色详情' : '关闭'}</button>
-      <button className={!writesPrompts && (canSubmitOutfit || showAssetSubmit) ? undefined : 'primary'} onClick={() => void start()} disabled={sending || importing || importingReference || !!specialPreview?.issue || (writesPrompts && (!writerAvailable || skillUnavailable)) || loadingDefault || !model || !requestIds.length}>
+      <button className={!writesPrompts && (canSubmitSaved || canSubmitOutfit || showAssetSubmit) ? undefined : 'primary'} onClick={() => void start()} disabled={sending || importing || importingReference || !!emptySavedEdit || !!invalidSkillPrompt || !!specialPreview?.issue || (writesPrompts && (!writerAvailable || missingWritingSkill)) || loadingDefault || !model || !requestIds.length}>
         {overview ? '核对生成清单' : turnaround ? '确认生成三视图' : previewError && writesPrompts ? '重试写词' : '预览提示词'}
       </button>
-      {!retryOnly && (canSubmitOutfit || showAssetSubmit) && <button type="button" className={writesPrompts ? undefined : 'primary'} onClick={() => void start(true)}
-        disabled={loadingDefault || !canSubmitDirect || !!invalidDirect || sending || importing || importingReference || !model}>{canSubmitOutfit ? hasOutfitImage ? '直接换装' : '按原文直接生成' : '用当前提示词生成图片'}</button>}
-      </footer>
+      {!retryOnly && (canSubmitSaved || canSubmitOutfit || showAssetSubmit) && <button type="button" className={writesPrompts ? undefined : 'primary'} onClick={() => void start(true)}
+        disabled={loadingDefault || !canSubmitDirect || !!emptySavedEdit || !!invalidSkillPrompt || !!invalidDirect || sending || importing || importingReference || !model}>{canSubmitOutfit && !canSubmitSaved ? hasOutfitImage ? '直接换装' : '按原文直接生成' : '用当前提示词生成图片'}</button>}
+      </footer>}
     </section>
   )
 }

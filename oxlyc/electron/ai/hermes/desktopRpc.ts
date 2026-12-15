@@ -15,6 +15,10 @@ export class DesktopRpc {
   constructor(private readonly url: string, private readonly onEvent: (event: DesktopGatewayEvent) => void,
     private readonly beforeRequest?: (method: string) => void) {}
 
+  isConnected(): boolean {
+    return !this.stopped && !this.opening && this.socket?.readyState === WebSocket.OPEN;
+  }
+
   private open(): Promise<void> {
     if (this.stopped) return Promise.reject(new Error('Hermes Desktop socket stopped'));
     if (this.opening) return this.opening;

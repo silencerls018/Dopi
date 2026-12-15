@@ -6,19 +6,6 @@ import { useProjectCanvasStore } from '../project/projectCanvasStore'
 import { audioDisplayName, type AssetRef } from './assetTypes'
 import { saveAudioClassifications } from './audioClassifications'
 
-export function selectedAudioAssets(assets: readonly AssetRef[], ids: Iterable<string>, contextId: string): AssetRef[] {
-  const selected = Array.from(ids)
-  if (selected.length < 2 || !selected.includes(contextId)) return []
-  const byId = new Map(assets.map(asset => [asset.id, asset]))
-  const clips: AssetRef[] = []
-  for (const id of selected) {
-    const clip = byId.get(id)
-    if (clip?.kind !== 'audio' || !clip.renderUrl) return []
-    clips.push(clip)
-  }
-  return clips
-}
-
 const pending = new Set<string>()
 export function JoinAudioMenuItem({ clips, projectId, onClose, onSaved }: {
   clips: AssetRef[]; projectId: string | null; onClose: () => void; onSaved?: () => void

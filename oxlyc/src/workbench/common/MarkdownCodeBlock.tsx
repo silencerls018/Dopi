@@ -5,8 +5,9 @@ import { WorkbenchButton } from '../../design/workbenchActions'
 import { copyTextToClipboard } from '../../utils/copyTextToClipboard'
 
 /** The toolbar stays outside pre: selecting or copying code never includes its label. */
-export function MarkdownCodeBlock({ className = '', ...props }: ComponentPropsWithoutRef<'pre'>): JSX.Element {
+export function MarkdownCodeBlock({ className = '', prompt = false, ...props }: ComponentPropsWithoutRef<'pre'> & { prompt?: boolean }): JSX.Element {
   const { t } = useTranslation()
+  const copyLabel = t(prompt ? 'generationCommon.provenance.copyPrompt' : 'creationAi.textCopy.block')
   const pre = useRef<HTMLPreElement>(null)
   const [status, setStatus] = useState<'idle' | 'copied' | 'failed'>('idle')
   useEffect(() => {
@@ -19,7 +20,9 @@ export function MarkdownCodeBlock({ className = '', ...props }: ComponentPropsWi
     // Read at click time so streamed replies copy their latest text, with whitespace intact.
     const text = pre.current?.textContent
     if (text == null) return
-    try { setStatus(await copyTextToClipboard(text) ? 'copied' : 'failed') }
+    // Markdown adds one final newline to code nodes. Keep only the authored prompt.
+    const content = prompt ? text.replace(/\r?\n$/, '') : text
+    try { setStatus(await copyTextToClipboard(content) ? 'copied' : 'failed') }
     catch { setStatus('failed') }
   }
 
@@ -28,9 +31,9 @@ export function MarkdownCodeBlock({ className = '', ...props }: ComponentPropsWi
     {status === 'failed' ? <div role="alert" className="px-3 text-caption text-oxlyc-danger">{t('creationAi.textCopy.failed')}</div> : null}
     <div className="flex select-none items-center justify-end px-2 pb-1">
       <WorkbenchButton className="h-7 border-0 bg-transparent px-2 text-caption text-oxlyc-ink-60 hover:bg-oxlyc-ink-05"
-        aria-label={t('creationAi.textCopy.block')} onClick={() => { void copy() }}>
+        aria-label={copyLabel} onClick={() => { void copy() }}>
         {status === 'copied' ? <IconCheck size={14} aria-hidden="true" /> : <IconClipboard size={14} aria-hidden="true" />}
-        <span aria-live="polite">{t(status === 'copied' ? 'creationAi.textCopy.copied' : 'creationAi.textCopy.copy')}</span>
+        <span aria-live="polite">{status === 'copied' ? t('creationAi.textCopy.copied') : prompt ? copyLabel : t('creationAi.textCopy.copy')}</span>
       </WorkbenchButton>
     </div>
   </div>

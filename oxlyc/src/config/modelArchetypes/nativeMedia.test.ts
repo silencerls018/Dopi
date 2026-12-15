@@ -30,6 +30,6 @@ it('builds future native models from advertised modes without hardcoded model na
   expect(archetype?.modes[0].transportTaskKind).toBe('image_to_video');
 });
 it('hides unavailable native providers and never substitutes a paid API for a disabled account', () => {
-  expect(vendorIsUsable({ key: 'workbuddy-native-image', enabled: true, authType: 'none', meta: { nativeMedia: { available: false } } } as any)).toBe(false);
-  expect(resolveUsableModelForNode({ vendor: 'workbuddy-native-image', modelKey: 'same-model', usable: new Set(['api']), models: [{ vendorKey: 'api', modelKey: 'same-model', enabled: true } as any] })).toBeNull();
+  expect(vendorIsUsable({ key: 'workbuddy-native-image', name: 'WorkBuddy', enabled: true, authType: 'none', meta: { nativeMedia: { available: false } }, createdAt: '', updatedAt: '' })).toBe(false);
+  expect(resolveUsableModelForNode({ vendor: 'workbuddy-native-image', modelKey: 'same-model', usable: new Set(['api']), models: [{ vendorKey: 'api', modelKey: 'same-model', kind: 'image', labelZh: 'API', enabled: true, createdAt: '', updatedAt: '' }] })).toBeNull();
 });

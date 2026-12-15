@@ -53,7 +53,7 @@ export type OxlycSelectProps = {
   portalTarget?: HTMLElement | null
   searchable?: boolean
   triggerRef?: Ref<HTMLButtonElement>
-  footerAction?: { label: string; onSelect: () => void }
+  footerActions?: readonly { label: string; onSelect: () => void }[]
   onFavoriteToggle?: (value: string) => void
   favoriteActionLabel?: (option: OxlycSelectOption) => string
 }
@@ -87,7 +87,7 @@ export function OxlycSelect({
   portalTarget,
   searchable = false,
   triggerRef,
-  footerAction,
+  footerActions,
   onFavoriteToggle,
   favoriteActionLabel,
 }: OxlycSelectProps): JSX.Element {
@@ -245,11 +245,11 @@ export function OxlycSelect({
             )
           })}
         </Combobox.Options>
-        {dropdownOpened && footerAction ? <Combobox.Footer>
-          <button type="button" className="flex w-full items-center justify-between rounded-oxlyc-sm px-2 py-2 text-caption text-oxlyc-ink-60 hover:bg-oxlyc-ink-05"
-            onClick={() => { combobox.closeDropdown(); footerAction.onSelect() }}>
-            {footerAction.label}<IconChevronDown size={12} style={{ transform: 'rotate(90deg)' }} aria-hidden />
-          </button>
+        {dropdownOpened && footerActions?.length ? <Combobox.Footer>
+          {footerActions.map(action => <button key={action.label} type="button" className="flex w-full items-center justify-between rounded-oxlyc-sm px-2 py-2 text-caption text-oxlyc-ink-60 hover:bg-oxlyc-ink-05"
+            onClick={() => { combobox.closeDropdown(); action.onSelect() }}>
+            {action.label}<IconChevronDown size={12} style={{ transform: 'rotate(-90deg)' }} aria-hidden />
+          </button>)}
         </Combobox.Footer> : null}
       </Combobox.Dropdown>
     </Combobox>

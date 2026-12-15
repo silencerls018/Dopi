@@ -13,8 +13,9 @@ beforeEach(() => {
 })
 it('resolves the exact per-canvas model and effort without changing the global default', async () => {
   expect(await resolveCanvasTextApi({ vendorKey: 'api', modelKey: 'b', reasoningEffort: 'high' })).toEqual({ runtime: { provider: 'api', model: 'b' }, reasoningEffort: 'high' })
-  expect(mocks.reasoning).toHaveBeenCalledWith(expect.objectContaining({ modelKey: 'b' }))
+  expect(mocks.reasoning).toHaveBeenCalledWith(expect.objectContaining({ modelKey: 'b' }), 'start-if-needed')
   expect((await canvasTextApiSelection()).effective?.modelKey).toBe('a')
+  expect(mocks.reasoning).toHaveBeenLastCalledWith(expect.objectContaining({ modelKey: 'a' }), 'connected-only')
   expect((await canvasTextApiSelection()).reasoning?.selected).toBe('low')
 })
 it('rejects stale model and effort selections instead of falling back', async () => {

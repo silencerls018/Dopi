@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { getActiveThreadId, getActiveThread, syncActiveMessages } from './conversationThreads'
-import { initConversationPersistence, loadProjectConversations, prepareConversationsForTaskReset, updateRoleConversationMessages } from './conversationPersistence'
+import { flushConversationsNow, flushPendingConversationWrite, initConversationPersistence, loadProjectConversations, persistActiveProjectConversations, updateRoleConversationMessages } from './conversationPersistence'
+import { startCanvasAssistantTurn } from '../generationCanvas/agent/canvasAssistantTurn'
+import { createCanvasReplyPublisher } from '../generationCanvas/agent/canvasReplyPublisher'
 import { useWorkbenchStore } from '../workbenchStore'
 import { useGenerationCanvasStore } from '../generationCanvas/store/generationCanvasStore'
 
@@ -11,6 +13,65 @@ let dispose: (() => void) | undefined
 afterEach(() => { dispose?.(); dispose = undefined; vi.useRealTimers(); vi.clearAllMocks() })
 
 describe('background creation conversation persistence', () => {
+  it.each(['reload', 'export'])('includes buffered canvas text on %s without a delayed second write', async action => {
+    vi.useFakeTimers()
+    const projectId = 'streaming-' + action, roleId = 'canvas-assistant'
+    dispose = initConversationPersistence(() => projectId)
+    await loadProjectConversations(projectId)
+    const threadId = getActiveThreadId(projectId, 'generation', Date.now(), roleId)
+    let content = '开头'
+    const publisher = createCanvasReplyPublisher(() => updateRoleConversationMessages('generation', roleId, threadId,
+      () => [{ id: 'partial', role: 'assistant', content, status: 'pending' }], projectId))
+    const turn = { projectId, canvasId: 'one', roleId, threadId, scope: 'test', cancel: vi.fn(),
+      prepareFollowup: () => () => {}, flushReply: publisher.flush }
+    const otherFlush = vi.fn()
+    const finish = startCanvasAssistantTurn(turn, '')
+    const finishOther = startCanvasAssistantTurn({ ...turn, projectId: 'another', flushReply: otherFlush }, '')
+    try {
+      publisher.schedule()
+      content += '和末尾'
+      publisher.schedule()
+      expect(useGenerationCanvasStore.getState().generationAiMessages[0].content).toBe('开头')
+      if (action === 'reload') flushConversationsNow(projectId)
+      else await persistActiveProjectConversations(projectId)
+      expect(otherFlush).not.toHaveBeenCalled()
+      expect(api.write).toHaveBeenCalledWith(projectId, expect.objectContaining({
+        roles: expect.objectContaining({ [roleId]: expect.objectContaining({
+          generation: expect.objectContaining({ threads: expect.arrayContaining([expect.objectContaining({
+            messages: [{ id: 'partial', role: 'assistant', content: '开头和末尾' }],
+          })]) }),
+        }) }),
+      }))
+      await vi.advanceTimersByTimeAsync(1100)
+      expect(api.write).toHaveBeenCalledTimes(1)
+    } finally {
+      publisher.dispose()
+      if (finish) finish()
+      if (finishOther) finishOther()
+    }
+  })
+
+  it('writes a finished canvas reply immediately to its owning project without a second delayed save', async () => {
+    vi.useFakeTimers()
+    const project = 'canvas-reply-before-reload'
+    const role = 'canvas-assistant'
+    await loadProjectConversations(project)
+    syncActiveMessages(project, 'generation', [{ id: 'reply', role: 'assistant', content: '', status: 'pending' }], Date.now(), role)
+    const thread = getActiveThreadId(project, 'generation', Date.now(), role)
+    updateRoleConversationMessages('generation', role, thread, messages =>
+      messages.map(message => ({ ...message, content: '已更新', status: 'done' })), project)
+    expect(api.write).not.toHaveBeenCalled()
+    flushPendingConversationWrite(project)
+    expect(api.write).toHaveBeenCalledWith(project, expect.objectContaining({
+      roles: expect.objectContaining({ [role]: expect.objectContaining({
+        generation: expect.objectContaining({ threads: expect.arrayContaining([expect.objectContaining({
+          messages: [{ id: 'reply', role: 'assistant', content: '已更新' }],
+        })]) }),
+      }) }),
+    }))
+    await vi.advanceTimersByTimeAsync(1100)
+    expect(api.write).toHaveBeenCalledTimes(1)
+  })
   it('backs up live ordinary conversations without replacing them with an older disk snapshot', async () => {
     dispose = initConversationPersistence(() => 'reset-live')
     await loadProjectConversations('reset-live')
@@ -19,7 +80,7 @@ describe('background creation conversation persistence', () => {
     useWorkbenchStore.getState().setCreationAiMessages(creation)
     useGenerationCanvasStore.getState().setGenerationAiMessages(generation)
     api.read.mockClear()
-    await prepareConversationsForTaskReset('reset-live')
+    await persistActiveProjectConversations('reset-live')
     expect(api.read).not.toHaveBeenCalled()
     expect(useWorkbenchStore.getState().creationAiMessages).toEqual(creation)
     expect(useGenerationCanvasStore.getState().generationAiMessages).toEqual(generation)

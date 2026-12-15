@@ -88,6 +88,102 @@
   --workbench-veil-chip: rgba(255, 255, 255, 0.12);
 }
 
+/* The transport strip is a fixed dark surface like the media player. Scope
+   colors to the controls so popovers and error messages keep their own theme. */
+.studio-rail {
+  background: var(--oxlyc-media-surface);
+  border-color: var(--oxlyc-media-ground);
+  --rail-active: color-mix(in srgb, var(--oxlyc-accent) 46%, var(--oxlyc-media-ink));
+  --rail-rule: color-mix(in srgb, var(--oxlyc-media-ink) 18%, transparent);
+}
+
+.studio-rail .studio-rail__button {
+  position: relative;
+  color: color-mix(in srgb, var(--oxlyc-media-ink) 82%, var(--oxlyc-media-surface));
+  border-radius: var(--oxlyc-radius);
+  transition: background-color var(--oxlyc-transition-fast), color var(--oxlyc-transition-fast);
+}
+.studio-rail .studio-rail__button:hover {
+  color: var(--oxlyc-media-ink);
+  background: color-mix(in srgb, var(--oxlyc-media-ink) 12%, var(--oxlyc-media-surface));
+}
+.studio-rail .studio-rail__button[aria-pressed='true'] {
+  background: var(--rail-active);
+  color: var(--oxlyc-media-ground);
+  box-shadow: var(--oxlyc-shadow-sm);
+}
+.studio-rail .studio-rail__button[aria-pressed='true'] > span { font-weight: 600; }
+.studio-rail .studio-rail__button[aria-pressed='true']::before {
+  content: '';
+  position: absolute;
+  inset-inline-start: -4px;
+  top: 30%;
+  bottom: 30%;
+  width: 3px;
+  border-radius: 2px;
+  background: var(--rail-active);
+  pointer-events: none;
+}
+.studio-rail .studio-rail__button:focus-visible {
+  outline: 2px solid var(--oxlyc-media-ink);
+  outline-offset: 2px;
+}
+.studio-rail nav > [aria-hidden='true'] {
+  background-color: var(--rail-rule);
+}
+
+.workbench-windowbar, .oxlyc-appbar {
+  background: var(--oxlyc-bg);
+  box-shadow: inset 0 -1px var(--oxlyc-line);
+}
+.workbench-windowbar__brand {
+  border-inline-end: 1px solid var(--oxlyc-surface-border);
+}
+.workbench-music-button {
+  padding-inline: 7px;
+  transition: background-color var(--oxlyc-transition-fast), color var(--oxlyc-transition-fast);
+}
+.workbench-music-button > svg { color: var(--oxlyc-accent); }
+.workbench-music-button:is(:hover, :focus-visible) {
+  background: var(--oxlyc-accent-soft);
+  color: var(--oxlyc-ink);
+}
+.workbench-windowbar button:focus-visible {
+  outline-offset: -2px;
+}
+.workbench-editor-toolbar {
+  overflow-x: auto;
+  overscroll-behavior-inline: contain;
+  scrollbar-width: thin;
+}
+.workbench-editor-toolbar > button {
+  flex-shrink: 0;
+}
+.workbench-editor-toolbar__button[data-active='true'] {
+  color: var(--workbench-accent);
+  background-color: var(--workbench-accent-soft);
+  border-color: color-mix(in srgb, var(--workbench-accent) 38%, transparent);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .studio-rail .studio-rail__button, .workbench-music-button, .workbench-editor-toolbar__button {
+    transition: none;
+  }
+}
+
+.workbench-creation[data-creation-background='plain'] .workbench-editor {
+  border-radius: var(--oxlyc-radius-lg);
+  box-shadow: var(--oxlyc-shadow-sm);
+}
+.workbench-creation[data-creation-background='plain'] .workbench-editor-toolbar {
+  background-color: var(--workbench-surface);
+  border-color: var(--oxlyc-line);
+}
+.workbench-editor .workbench-editor__content {
+  /* Keep the full sheet clickable while limiting line length on wide monitors. */
+  padding-inline: max(clamp(16px, 4%, 42px), calc((100% - 80ch) / 2));
+}
+
 /* ── TipTap / ProseMirror editor content typography ── */
 .workbench-editor__content {
   min-height: 100%;

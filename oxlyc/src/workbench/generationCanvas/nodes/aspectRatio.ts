@@ -9,7 +9,10 @@
 import type { GenerationCanvasEdge, GenerationCanvasNode } from "../model/generationCanvasTypes";
 
 // 比例参数可能用到的 meta key，按常见度排序。
-export const ASPECT_RATIO_KEYS = ["aspect_ratio", "size", "ratio", "image_size"] as const;
+export const ASPECT_RATIO_KEYS = [
+  "aspect_ratio", "native_aspect_ratio", "codex_prompt_aspect_ratio", "size", "ratio", "image_size",
+  "aspectRatio", "aspect", "imageSize", "videoSize", "video_size",
+] as const;
 
 /**
  * Named bucket → W:H 标准字符串映射。
@@ -68,7 +71,7 @@ export function normalizeAspectRatioToWH(value: unknown): string | null {
  * 从节点 meta 读出当前选定的画面比例（数值）。读不到（未选模型 / 该模型无比例参数）返回 null。
  * 按 ASPECT_RATIO_KEYS 顺序找第一个能解析成 W:H 的值——非比例的 size 值（如 "2K"）会被自动跳过。
  */
-export function readNodeAspectRatio(node: GenerationCanvasNode): number | null {
+export function readNodeAspectRatio(node: Pick<GenerationCanvasNode, "meta">): number | null {
   const meta = node.meta;
   if (!meta || typeof meta !== "object") return null;
   const bag = meta as Record<string, unknown>;

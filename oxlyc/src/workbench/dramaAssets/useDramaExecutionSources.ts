@@ -11,12 +11,12 @@ const messageOf = (error: unknown) => error instanceof Error ? error.message : S
 
 export function useDramaExecutionSources(projectId: string, refreshKey: number) {
   const doc = useDramaDocument()
-  const host = doc.defaultView!
   const [apis, setApis] = useState<Sources | null>(null)
   const [installations, setInstallations] = useState<Partial<Record<NativeCanvasAgent, NativeCanvasConnectionStatus>>>({})
   const [activity, setActivity] = useState<{ projectId: string; rows: Usage[]; error: string } | null>(null)
 
   useEffect(() => {
+    const host = doc.defaultView
     const api = getDesktopBridge()?.dramaAssets
     let mounted = true
     let revision = 0
@@ -32,13 +32,13 @@ export function useDramaExecutionSources(projectId: string, refreshKey: number) 
     }
     void read()
     window.addEventListener('oxlyc-model-catalog-changed', read)
-    host.addEventListener('focus', read)
+    host?.addEventListener('focus', read)
     return () => {
       mounted = false
       window.removeEventListener('oxlyc-model-catalog-changed', read)
-      host.removeEventListener('focus', read)
+      host?.removeEventListener('focus', read)
     }
-  }, [projectId, refreshKey, host])
+  }, [projectId, refreshKey, doc])
 
   useEffect(() => {
     const api = getDesktopBridge()?.nativeCanvas
@@ -56,6 +56,7 @@ export function useDramaExecutionSources(projectId: string, refreshKey: number) 
   }, [refreshKey])
 
   useEffect(() => {
+    const host = doc.defaultView
     const api = getDesktopBridge()?.nativeCanvas
     let mounted = true
     let reading = false
@@ -71,9 +72,12 @@ export function useDramaExecutionSources(projectId: string, refreshKey: number) 
       } finally { reading = false }
     }
     void read()
-    const timer = host.setInterval(() => { if (!doc.hidden) void read() }, 2000)
-    return () => { mounted = false; host.clearInterval(timer) }
-  }, [projectId, refreshKey, doc, host])
+    const timer = host?.setInterval(() => { if (!doc.hidden) void read() }, 2000)
+    return () => {
+      mounted = false
+      if (timer !== undefined) host?.clearInterval(timer)
+    }
+  }, [projectId, refreshKey, doc])
 
   return {
     apis: apis?.projectId === projectId ? apis : null,

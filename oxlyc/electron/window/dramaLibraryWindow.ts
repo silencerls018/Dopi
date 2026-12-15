@@ -21,6 +21,9 @@ export function createDramaWindowController(main: BrowserWindow) {
   })
   sender.on('render-process-gone', closeLibrary)
   main.once('closed', closeLibrary)
+  sender.ipc.on('oxlyc:drama-assets:close-library-window', event => {
+    if (event.senderFrame === sender.mainFrame) closeLibrary()
+  })
   sender.ipc.on('oxlyc:drama-assets:focus-window', (event, target) => {
     if (event.senderFrame !== sender.mainFrame) return
     const win = target === 'canvas' ? main : target === 'library' ? children.get(sender) : undefined

@@ -29,6 +29,7 @@ import {
   parseSixhomeCreateForm,
   parseSixhomeImageUpload,
   parseSixhomeLogin,
+  readSixhomeVideoOptions,
   readSixhomeWireParam,
   resolveSixhomeToggles,
   sixhomeModelByKey,
@@ -317,6 +318,18 @@ describe("参数翻译层（铁律：档案声明的每个参数都被 6home 消
     // 空串算「没有值」，回落 canonical。
     expect(readSixhomeWireParam({ quality: "", resolution: "480p" }, "quality")).toBe("480p");
     expect(readSixhomeWireParam({}, "duration")).toBeUndefined();
+  });
+
+  it("normalizes the same video options for HTTP and browser submission", () => {
+    expect(readSixhomeVideoOptions({})).toEqual({
+      quality: "", aspectRatio: "", duration: 0, generateAudio: true, multiCamera: true, renderCount: 1,
+    });
+    expect(readSixhomeVideoOptions({
+      quality: " 1080p ", resolution: "720p", aspect_ratio: "16:9", duration: "8",
+      generateAudio: false, generate_audio: true, multi_camera: "off", count: "2",
+    })).toEqual({
+      quality: "1080p", aspectRatio: "16:9", duration: 8, generateAudio: false, multiCamera: false, renderCount: 2,
+    });
   });
 });
 

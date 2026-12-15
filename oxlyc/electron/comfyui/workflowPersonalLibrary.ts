@@ -1,3 +1,4 @@
+import { c0Control } from '../shared/textCharacters'
 import { uiText } from '../i18n/uiText'
 import fs from 'node:fs';
 import path from 'node:path';
@@ -13,7 +14,7 @@ export class PersonalWorkflowLibrary {
     return { directory: fs.realpathSync(this.directory), label: uiText('myWorkflows'), personal: true };
   }
   private file(name: string): string {
-    if (typeof name !== 'string' || !name || name !== path.basename(name) || /[\\/:\x00-\x1f]/.test(name) || !/\.json$/i.test(name)) throw new Error('无效的个人工作流名称');
+    if (typeof name !== 'string' || !name || name !== path.basename(name) || /[\\/:]/.test(name) || c0Control.test(name) || !/\.json$/i.test(name)) throw new Error('无效的个人工作流名称');
     const file = path.join(this.directory, name);
     if (fs.existsSync(file) && fs.lstatSync(file).isSymbolicLink()) throw new Error('工作流不能是符号链接');
     return file;

@@ -15,7 +15,7 @@ export function codexTextArgs(): string[] {
 
 export function safeCodexError(value: unknown): Error {
   const raw = String(value instanceof Error ? value.message : value || 'Codex 未返回有效结果');
-  const message = raw.replace(/Bearer\s+\S+/gi, 'Bearer [redacted]')
+  const message = raw.replace(/^(?:Codex[：:]\s*)+/i, '').replace(/Bearer\s+\S+/gi, 'Bearer [redacted]')
     .replace(/(["']?(?:access_token|refresh_token|accessToken|refreshToken|token|apiKey)["']?\s*[:=]\s*)["']?[^\s,"'}]+["']?/gi, '$1[redacted]');
   return new Error(`Codex：${message.slice(0, 1000)}`);
 }

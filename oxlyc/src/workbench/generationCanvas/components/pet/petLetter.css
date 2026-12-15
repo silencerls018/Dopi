@@ -1,0 +1,237 @@
+[data-pet-note="print"] { display: grid; align-items: center; background: #fff9ee; }
+[data-pet-bloom] {
+  position: absolute;
+  left: 5px;
+  bottom: 18px;
+  pointer-events: none;
+  filter: drop-shadow(0 1px 1px #52132a55);
+  transform-origin: 50% 100%;
+}
+.canvas-pet-layer [data-pet-mail] {
+  position: absolute;
+  left: 45px;
+  top: -33px;
+  width: 34px;
+  height: 33px;
+  transform: var(--pet-garden-at);
+  border-radius: 42%;
+  filter: drop-shadow(0 1px 2px #41224c59);
+}
+/* The letter rests on the bed, leaving the blank canvas above it free.
+   When Bunny occupies this spot, make room just over the ears. */
+[data-pet-garden]:has([data-pet-bunny]) + [data-pet-mail] { top: -78px; }
+[data-pet-garden][hidden] + [data-pet-mail] { display: none; }
+.workbench-generation__canvas:has(> [data-pet-reply]) :is([data-pet-mail], .pet-mail-shortcut) { display: none; }
+.pet-actions .pet-mail-shortcut { margin-left: auto; margin-right: 5px; }
+.pet-actions .pet-mail-shortcut svg { width: 23px; }
+[data-pet-mail]:hover svg, [data-pet-mail]:focus-visible svg { rotate: -12deg; scale: 1.12; }
+[data-pet-garden][data-pet-news] + [data-pet-mail]::before {
+  content: "";
+  position: absolute;
+  width: 8px;
+  height: 8px;
+  border: 1.5px solid #fffbef;
+  border-radius: 50%;
+  background: #ff7891;
+  left: 2px;
+  top: 5px;
+  z-index: 1;
+}
+
+[data-pet-paper] {
+  position: absolute;
+  width: min(288px, 100% - 12px);
+  max-height: max(130px, 100% - 136px);
+  pointer-events: auto;
+  color: #543b51;
+  background: #fff9f4;
+  border: 1px solid #ecd4dc;
+  border-radius: 21px;
+  box-shadow: 0 10px 30px #26112430, 0 2px 5px #320b361a, inset 0 0 0 2px #fff;
+}
+[data-pet-paper][data-side]::before {
+  content: "";
+  position: absolute;
+  left: calc(var(--tip) - 7px);
+  height: 14px;
+  width: 14px;
+  background: #fff9f4;
+  border-radius: 3px;
+  transform: rotate(45deg);
+}
+[data-pet-paper][data-side="above"]::before { bottom: -6px; }
+[data-pet-paper][data-side="below"]::before { top: -6px; }
+[data-pet-letter] {
+  position: relative;
+  padding: 11px 13px 14px;
+  max-height: inherit;
+  overflow: auto;
+  outline: none;
+  box-sizing: border-box;
+  font-size: 12px;
+  border-radius: inherit;
+  scrollbar-width: thin;
+  overscroll-behavior: contain;
+  background: radial-gradient(ellipse at top left, #ffe1e663, transparent 65%);
+}
+[data-pet-letter] button, .pet-paper__head, .pet-paper__head strong, .pet-paper__bottom, .pet-paper__pages {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+[data-pet-letter] button {
+  justify-content: center;
+  min-height: 26px;
+  padding: 2px 6px;
+  border-radius: 12px;
+  font-size: 12px;
+  font-weight: 550;
+  color: #865472;
+}
+[data-pet-letter] button:not([aria-disabled="true"]):hover { color: #802f58; background: #fce6ec; }
+[data-pet-letter] button:focus-visible { outline-color: #8c5788; }
+[data-pet-letter] button[aria-disabled="true"] { opacity: .36; cursor: default; }
+.pet-paper__head strong { color: #99546b; font-weight: 650; margin-right: auto; gap: 7px; }
+.pet-paper__head strong svg { max-width: 21px; height: 22px; }
+[data-pet-letter] .pet-paper__close { width: 26px; padding: 0; color: #876774; }
+[data-pet-letter] p {
+  margin: 7px 4px 12px;
+  font-size: 13.5px;
+  font-weight: 530;
+  line-height: 1.65;
+  text-wrap: pretty;
+  overflow-wrap: anywhere;
+}
+[data-pet-letter] small { display: block; font-size: 11px; margin: 6px 3px 0; color: #90536a; }
+.pet-paper__answers { display: grid; gap: 6px; }
+.pet-paper__answers :is([data-pet-answer], [data-pet-talk]) {
+  min-height: 36px;
+  color: #64405c;
+  font-size: 13px;
+  text-align: left;
+  justify-content: space-between;
+  padding: 6px 11px;
+  background: #ffffffda;
+  border: 1px solid #efd7dd;
+  box-shadow: 0 2px 3px #4b153308;
+  line-height: 1.45;
+}
+.pet-paper__answers :is([data-pet-answer], [data-pet-talk]):hover { border-color: #e9a5bd; }
+.pet-paper__answers [data-pet-answer] span { font-size: 11px; color: #94647b; white-space: nowrap; }
+.pet-paper__answers svg { flex-shrink: 0; color: #b17d91; }
+.pet-paper__photo {
+  position: relative;
+  background: #fff9ee;
+  border: 5px solid #fff;
+  border-radius: 6px;
+  margin: 11px 7px 13px;
+  box-shadow: 0 2px 6px #6627381c, 0 0 0 1px #73385410;
+  transform: rotate(-1.5deg);
+}
+.pet-paper__photo::before {
+  content: "";
+  position: absolute;
+  top: -10px;
+  left: calc(50% - 27px);
+  height: 13px;
+  width: 54px;
+  background: repeating-linear-gradient(-45deg, #e7b3caac 0 4px, #f3c7da85 4px 8px);
+  transform: rotate(5deg);
+}
+.pet-paper__progress {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  aspect-ratio: 2;
+  gap: 6px;
+  color: #a05c72;
+  text-align: center;
+}
+.pet-paper__sticker {
+  position: absolute;
+  right: 1px;
+  bottom: -6px;
+  rotate: 12deg;
+  color: #f7788c;
+  filter: drop-shadow(0 2px 1px #97305240);
+}
+.pet-paper__sticker svg { width: 30px; height: 30px; stroke: white; }
+.pet-paper__bottom { justify-content: space-between; gap: 2px; flex-wrap: wrap; }
+.pet-paper__pages { color: #856373; font-size: 11px; gap: 2px; font-variant-numeric: tabular-nums; }
+.pet-paper__pages button { padding: 2px; min-width: 24px; }
+[data-pet-letter] [data-pet-stamp] { background: #ffebef; color: #a84367; min-height: 30px; padding: 3px 10px; }
+[data-pet-letter] [data-pet-more] { padding: 3px; gap: 1px; }
+.pet-diary {
+  padding: 0 11px;
+  margin: 12px 0 0;
+  border: 1px solid #e8d8e5;
+  background: linear-gradient(118deg, #fff0ec 0%, #f3edff 100%);
+  border-radius: 15px;
+  color: #765675;
+  line-height: 1.5;
+  font-size: 11.5px;
+  text-wrap: pretty;
+}
+.pet-diary summary, .pet-diary__title, .pet-diary strong, .pet-diary__petals, .pet-diary__petals span {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+.pet-diary summary { min-height: 34px; cursor: pointer; list-style: none; }
+.pet-diary summary::-webkit-details-marker { display: none; }
+.pet-diary summary span { margin-right: auto; color: #954f6d; font-weight: 600; }
+.pet-diary summary:focus-visible { outline: 2px solid #944865; outline-offset: 2px; }
+.pet-diary[open] summary svg:last-child { transform: rotate(180deg); }
+.pet-diary__entry { padding: 8px 0 11px; border-top: 1px dashed #dfc8dd; }
+.pet-diary__title { justify-content: space-between; }
+.pet-diary strong { color: #964f70; font-weight: 650; font-size: 12.5px; }
+.pet-diary__petals { margin-top: 9px; flex-wrap: wrap; }
+.pet-diary__petals span {
+  justify-content: center;
+  flex: 1 0 44%;
+  color: #a73b65;
+  background: #fffbfa;
+  padding: 4px 2px;
+  border-radius: 9px;
+}
+.pet-diary__petals svg { width: 13px; height: 13px; color: #f17d98; }
+.pet-paper__head [data-pet-display] { letter-spacing: 0; gap: 3px; }
+.pet-paper__head [data-pet-display][aria-pressed="true"] { color: #3b7564; background: #e5f3e9; }
+.pet-paper__kept { font-size: 11.5px; color: #78536c; margin: -4px 4px 10px; line-height: 1.6; }
+.pet-paper__recall { display: flex; align-items: center; margin: 12px 4px; gap: 12px; color: #91576d; }
+.pet-paper__recall span { width: 84px; transform: rotate(-4deg); background: #fff9ed; border: 3px solid white; border-radius: 5px; box-shadow: 0 2px 6px #6627381c; }
+.pet-diary__hint { margin-top: 7px; color: #664967; }
+.pet-diary__next { margin-top: 6px; color: #775e8f; }
+.pet-diary__hint + .pet-diary__next { border-top: 1px dashed #dfc8dd; padding-top: 6px; margin-top: 8px; }
+.pet-garden-lights {
+  position: absolute;
+  width: 158px;
+  height: 90px;
+  bottom: 0;
+  left: 0;
+  pointer-events: none;
+  overflow: visible;
+}
+[data-pet-garden]:not([data-bond="2"], [data-bond="3"]) .pet-garden-lights,
+[data-pet-garden]:not([data-bond="3"]) .pet-garden-lights g { display: none; }
+.pet-garden-lights g { filter: drop-shadow(0 0 4px #ffbe67b5); }
+[data-prop-tucked] [data-pet-memory-prop] { left: -3px; bottom: 23px; scale: .75; }
+[data-prop-tucked]:has([data-pet-memory-prop]) :is(.pet-garden-lights g, [data-pet-bloom]) { display: none; }
+.pet-garden-lights circle { filter: drop-shadow(0 0 3px #ffee73) drop-shadow(0 0 1px #ffd842); }
+@keyframes pet-firefly { 0%, 100% { opacity: .4; } 45% { transform: translate(6px,-9px); opacity: 1; } 78% { transform: translate(-3px,-5px); } }
+@media (prefers-reduced-motion: no-preference) {
+  .pet-garden-lights circle { animation: pet-firefly 5.8s ease-in-out infinite; }
+  [data-pet-bloom] { animation: pet-bloom .6s ease-out; }
+  [data-pet-garden]:hover [data-pet-bloom] { animation: pet-nod .7s ease-in-out; }
+  [data-pet-mail] svg { transition: scale .18s, rotate .18s; }
+  [data-pet-garden][data-pet-news] + [data-pet-mail] svg { animation: pet-news .6s ease 2; }
+  [data-pet-letter] .pet-paper__sticker { animation: pet-stamp .34s ease-out; }
+  [data-pet-letter] [data-pet-drawing] { animation: pet-unfold .32s ease-out; }
+  .pet-paper__progress svg { animation: pet-pencil .28s ease-in-out 4; }
+}
+@keyframes pet-bloom { from { scale: .1; } 56% { scale: 1.12; } 83% { scale: .93; } }
+@keyframes pet-nod { 25%, 70% { rotate: -12deg; } 50% { rotate: 10deg; } }
+@keyframes pet-news { 40% { transform: translateY(-5px) rotate(-9deg); } 70% { transform: rotate(7deg); } }
+@keyframes pet-stamp { from { scale: 1.7; opacity: 0; } 65% { scale: .8; } }
+@keyframes pet-unfold { from { opacity: .2; transform: translateY(5px); } }
+@keyframes pet-pencil { 50% { transform: translate(4px,-3px) rotate(12deg); } }

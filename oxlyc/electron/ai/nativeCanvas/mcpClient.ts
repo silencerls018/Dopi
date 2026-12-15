@@ -1,12 +1,14 @@
 import { canvasTurnScopeToken, CANVAS_ASSISTANT_MCP_PATH, type CanvasAssistantScope } from '../../capabilityCore/canvasAssistantScope';
 import { readMcpPort } from '../../capabilityCore/lockfile';
 import { DRAMA_ANALYSIS_TOOL } from '../../shared/dramaAnalysisTool';
+import { DELETE_SUBPROJECTS_TOOL } from '../../shared/deleteSubprojectsTool';
 
 export type CanvasMcpTool = { name: string; description?: string; inputSchema: Record<string, unknown> };
 export type CanvasMcpResult = { content?: Array<{ type: string; text?: string; data?: string; mimeType?: string }>; isError?: boolean };
 export type CanvasMcpClient = { listTools(): Promise<CanvasMcpTool[]>; callTool(name: string, args: unknown): Promise<CanvasMcpResult> };
 
-function requestTimeoutMs(toolName?: string): number {
+export function canvasMcpTimeoutMs(toolName?: string): number {
+  if (toolName === DELETE_SUBPROJECTS_TOOL) return 210_000;
   if (toolName === DRAMA_ANALYSIS_TOOL) return 120_000;
   if (toolName !== 'oxlyc_generate') return 30_000;
   // generateOnProject waits for confirmation, vendor submission and polling in
@@ -27,7 +29,7 @@ export function createCanvasMcpClient(scope: CanvasAssistantScope, signal: Abort
     const controller = new AbortController();
     const abort = () => controller.abort(signal.reason);
     let timedOut = false;
-    const timer = setTimeout(() => { timedOut = true; controller.abort(); }, requestTimeoutMs(toolName));
+    const timer = setTimeout(() => { timedOut = true; controller.abort(); }, canvasMcpTimeoutMs(toolName));
     signal.addEventListener('abort', abort, { once: true });
     try {
       const response = await fetch(`http://127.0.0.1:${port}${CANVAS_ASSISTANT_MCP_PATH}`, {

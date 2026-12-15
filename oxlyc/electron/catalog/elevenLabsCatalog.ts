@@ -1,5 +1,6 @@
-import { mutateCatalog, readCatalog, clearModelCatalogVendorApiKey, type CatalogMutation } from './catalogStore';
-import { decryptApiKeyRecord, type ApiKeyRecord } from './secrets';
+import { mutateCatalog, prepareCatalogApiKey, readCatalog, clearModelCatalogVendorApiKey, type CatalogMutation } from './catalogStore';
+import { decryptApiKeyRecord, decryptApiKeyRecordAsync, type ApiKeyRecord } from './secrets';
+import { findNonHeaderSafeChar } from '../jsonUtils';
 import { BUILTIN_MUSIC_MODELS, ELEVEN_STEMS_MODEL, ELEVENLABS_ORIGIN, ELEVENLABS_VENDOR, elevenLabsOperation, elevenLabsModelLabel, record, type ElevenModel } from './elevenLabsSchema';
 import type { CatalogState } from './types';
 
@@ -18,12 +19,27 @@ export function upsertElevenModels(tx: CatalogMutation, state: CatalogState, mod
 }
 
 /** Main process only. Music owns this import; never read catalog credentials back into music settings. */
-export function syncMusicCredentialToCatalog(credential?: ApiKeyRecord, explicit = false, previous?: ApiKeyRecord): void {
-  const state = readCatalog(), vendor = state.vendors.find(v => v.key === ELEVENLABS_VENDOR);
-  const meta = record(vendor?.meta), saved = state.apiKeysByVendor[ELEVENLABS_VENDOR];
+export async function syncMusicCredentialToCatalog(credential?: ApiKeyRecord, explicit = false, previous?: ApiKeyRecord): Promise<void> {
+  // On removal, the previous ciphertext may have just left the music key cache.
+  const previousKey = explicit && !credential && previous ? await decryptApiKeyRecordAsync(previous) : '';
   const key = credential?.enabled !== false ? decryptApiKeyRecord(credential) : '';
-  const firstImport = Boolean(key && !saved && !meta.musicCredentialImported);
-  const importKey = Boolean(key && (explicit || firstImport));
+  if (explicit && credential?.apiKey && !key) throw new Error('无法读取音乐密钥，原模型密钥已保留。');
+  let state = readCatalog();
+  const shouldImport = () => Boolean(key && (explicit || (!state.apiKeysByVendor[ELEVENLABS_VENDOR]
+    && !record(state.vendors.find(v => v.key === ELEVENLABS_VENDOR)?.meta).musicCredentialImported)));
+  let prepared: ApiKeyRecord | undefined;
+  if (credential && shouldImport()) {
+    if (findNonHeaderSafeChar(key)) throw new Error('ElevenLabs API Key 含非法字符，请重新保存。');
+    if (credential.enc === 'safeStorage') prepared = { ...credential, vendorKey: ELEVENLABS_VENDOR, enabled: true };
+    else {
+      prepared = await prepareCatalogApiKey(ELEVENLABS_VENDOR, { apiKey: key, enabled: true });
+      // Recheck after the OS round trip so a concurrent disconnect wins.
+      state = readCatalog();
+    }
+  }
+  const vendor = state.vendors.find(v => v.key === ELEVENLABS_VENDOR);
+  const meta = record(vendor?.meta), saved = state.apiKeysByVendor[ELEVENLABS_VENDOR];
+  const importKey = prepared && shouldImport() ? prepared : undefined;
   // Do not revive a deliberately disconnected catalog on every startup.
   const missingModels = BUILTIN_MUSIC_MODELS.filter(id => !state.models.some(m => m.vendorKey === ELEVENLABS_VENDOR && m.modelKey === id));
   const upgradeAdapter = meta.elevenLabsAdapterVersion !== 3;
@@ -36,7 +52,7 @@ export function syncMusicCredentialToCatalog(credential?: ApiKeyRecord, explicit
       baseUrlHint: importKey || !vendor ? ELEVENLABS_ORIGIN : vendor.baseUrlHint,
       authType: 'x-api-key', authHeader: 'xi-api-key',
       meta: { ...meta, elevenLabsAdapterVersion: 3, ...(importKey ? { musicCredentialImported: true, extraHeaders: {} } : {}) } });
-    if (importKey) tx.upsertApiKey(ELEVENLABS_VENDOR, { apiKey: key, enabled: true });
+    if (importKey) tx.upsertApiKey(importKey);
     upsertElevenModels(tx, state, missingModels.map(id => ({ id, name: id, capability: 'music' })));
     if (upgradeAdapter) upsertElevenModels(tx, state, [ELEVEN_STEMS_MODEL]);
     if (upgradeAdapter) upsertElevenModels(tx, state, state.models.filter(m => m.vendorKey === ELEVENLABS_VENDOR).flatMap(m => {
@@ -44,7 +60,7 @@ export function syncMusicCredentialToCatalog(credential?: ApiKeyRecord, explicit
       return spec.id === m.modelKey && ['music', 'speech', 'conversion', 'stems'].includes(String(spec.capability)) ? [spec as ElevenModel] : [];
     }));
   });
-  if (explicit && !key && previous && decryptApiKeyRecord(saved) === decryptApiKeyRecord(previous))
+  if (previousKey && previousKey === decryptApiKeyRecord(saved))
     clearModelCatalogVendorApiKey(ELEVENLABS_VENDOR);
 }
 

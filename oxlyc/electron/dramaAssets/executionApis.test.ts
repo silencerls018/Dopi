@@ -42,8 +42,8 @@ beforeEach(() => {
 })
 afterEach(() => fs.rmSync(root, { recursive: true, force: true }))
 
-it('lists distinct same-name models, incomplete connections and project-only API sources without exposed secrets', () => {
-  const rows = listDramaExecutionApis('P', root)
+it('lists distinct same-name models, incomplete connections and project-only API sources without exposed secrets', async () => {
+  const rows = await listDramaExecutionApis('P', root)
   expect(rows).toContainEqual(expect.objectContaining({ id: catalogDramaApiId('a','shared'), available:true }))
   expect(rows.some(row => row.id === catalogDramaApiId('b','shared'))).toBe(false)
   expect(rows).toContainEqual(expect.objectContaining({ id: catalogDramaApiId('c',''), available:false, reason:'待选择文本模型' }))
@@ -53,7 +53,7 @@ it('lists distinct same-name models, incomplete connections and project-only API
 })
 
 it('calls the selected private connection without tools and rejects a changed endpoint without fallback', async () => {
-  const role = listDramaExecutionApis('P', root).find(row => row.source === 'role')!
+  const role = (await listDramaExecutionApis('P', root)).find(row => row.source === 'role')!
   const signal = new AbortController().signal
   await expect(runPrivateDramaApi('P', root, role.id, 'prompt', undefined, signal)).resolves.toBe('draft')
   expect(state.model).toHaveBeenCalledWith({ modelId:'shared', apiKey:'role-secret', baseURL:'https://role.example/v1', kind:'openai-compatible' })
@@ -61,6 +61,14 @@ it('calls the selected private connection without tools and rejects a changed en
   state.role.customApiBaseUrl = 'https://changed.example/v1'
   await expect(runPrivateDramaApi('P', root, role.id, 'prompt', undefined, signal)).rejects.toThrow(/连接或模型已变更/)
   expect(state.generate).toHaveBeenCalledTimes(1)
+})
+
+it('keeps the HTTP status without exposing private SDK request details in the cause', async () => {
+  const role = (await listDramaExecutionApis('P', root)).find(row => row.source === 'role')!
+  state.generate.mockRejectedValueOnce({ statusCode: 401, requestBody: 'private prompt', apiKey: 'role-secret' })
+  const failed = runPrivateDramaApi('P', root, role.id, 'prompt', undefined, new AbortController().signal)
+  await expect(failed).rejects.toThrow(/拒绝认证/)
+  await expect(failed).rejects.toHaveProperty('cause', { statusCode: 401 })
 })
 
 it('isolates explicit BOT providers and excludes cloud slots without their own bound credentials', async () => {
@@ -73,21 +81,21 @@ it('isolates explicit BOT providers and excludes cloud slots without their own b
   } }))
   fs.writeFileSync(path.join(folder,'.oxlyc-bot-model-selection.json'), JSON.stringify({ source:'hermes', provider:'custom:gateway', model:'private-model' }))
   fs.writeFileSync(path.join(folder,'.env'),'OFFICIAL_API_KEY=another-secret\nOFFICIAL_BASE_URL=https://official.example/v1')
-  const rows = listDramaExecutionApis('P', root).filter(row => row.source === 'bot')
+  const rows = (await listDramaExecutionApis('P', root)).filter(row => row.source === 'bot')
   expect(rows).toHaveLength(1)
   expect(JSON.stringify(rows)).not.toMatch(/secret|https?:\/\//)
   await expect(runPrivateDramaApi('P', root, rows[0].id, 'prompt', undefined, new AbortController().signal)).resolves.toBe('draft')
   expect(state.model).toHaveBeenCalledWith(expect.objectContaining({ apiKey:'bot-secret', modelId:'shared' }))
 })
 
-it('hides blank role and music API slots, including roles which only have a custom mode', () => {
+it('hides blank role and music API slots, including roles which only have a custom mode', async () => {
   const role = { ...state.role }, music = { ...state.music }
   try {
     Object.assign(state.role, { customApiBaseUrl:' ', customApiKey:'', customApiModel:'' })
     Object.assign(state.music, { analysisBaseUrl:'', analysisModel:'' })
-    expect(listDramaExecutionApis('P', root).every(row => row.source === 'catalog')).toBe(true)
+    expect((await listDramaExecutionApis('P', root)).every(row => row.source === 'catalog')).toBe(true)
     state.role.customApiModel = 'my-model'
-    expect(listDramaExecutionApis('P', root).some(row => row.source === 'role')).toBe(false)
+    expect((await listDramaExecutionApis('P', root)).some(row => row.source === 'role')).toBe(false)
   } finally {
     Object.assign(state.role, role)
     Object.assign(state.music, music)
@@ -114,7 +122,7 @@ it('posts the prompt to the selected local API with that connection’s credenti
     state.role.customApiBaseUrl = host + '/role/v1'
     state.music.analysisBaseUrl = host + '/music/v1'
     state.music.analysisModel = 'shared'
-    const choices = listDramaExecutionApis('P', root)
+    const choices = await listDramaExecutionApis('P', root)
     for (const source of ['role', 'music']) {
       state.model.mockImplementationOnce(buildAiSdkModel)
       state.generate.mockImplementationOnce(generateText)

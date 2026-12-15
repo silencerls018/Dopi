@@ -47,9 +47,12 @@ function icns(images) {
   return Buffer.concat([header, ...chunks])
 }
 
-try {
+async function generate() {
   const page = await browser.newPage({ deviceScaleFactor: 1 })
-  for (const name of ['resources/music-workbench/src/music-icon', 'resources/window-icons/cthink', 'resources/window-icons/comfyui', 'resources/window-icons/drama-library']) {
+  const player = 'resources/music-workbench/local-player/player-icon'
+  const playerOnly = process.argv.includes('--local-player')
+  const tools = [player, 'resources/music-workbench/src/music-icon', 'resources/window-icons/cthink', 'resources/window-icons/comfyui', 'resources/window-icons/drama-library']
+  for (const name of playerOnly ? [player] : tools) {
     const toolSource = await fs.readFile(path.join(root, `${name}.svg`), 'utf8')
     const toolImages = []
     for (const size of sizes.filter(size => size <= 256)) {
@@ -60,6 +63,7 @@ try {
     await fs.writeFile(path.join(root, `${name}.ico`), ico(toolImages))
     await fs.writeFile(path.join(root, `${name}.png`), toolImages.at(-1)[1])
   }
+  if (playerOnly) return
   const images = new Map()
   for (const size of sizes) {
     await page.setViewportSize({ width: size, height: size })
@@ -89,6 +93,10 @@ try {
     <div class="panel"><div class="label">桌面快捷方式</div><div class="desktop">${[48,64].map(size => `<div><img width="${size}" height="${size}" src="${uri(size)}">Dopi</div>`).join('')}</div></div></div></div>`)
   await page.screenshot({ path: path.join(previewDir, 'icon-preview.png') })
   console.log(`Generated PNG, ICO (${sizes.filter(size => size <= 256).join(', ')} px), ICNS and preview.`)
+}
+
+try {
+  await generate()
 } finally {
   await browser.close()
 }

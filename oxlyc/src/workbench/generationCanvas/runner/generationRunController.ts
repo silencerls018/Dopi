@@ -1,5 +1,7 @@
 import { createRunId } from '../store/canvasIds'
-import { captureGenerationOrigin, generationRunTarget, isOriginActive, originDocument, editInactiveCanvas, type GenerationOrigin } from './generationOwner'
+import { snapshotShotBlockingCue } from '../../../../electron/shared/shotBlockingResultCue'
+import { hasBoundVideoAssetMentions, hasVideoCardMentions, videoPromptReferenceMedia } from '../../../../electron/shared/drama/videoCardSubmission'
+import { captureGenerationOrigin, generationRunTarget, isOriginActive, originDocument, originSiblingCanvases, editInactiveCanvas, type GenerationOrigin } from './generationOwner'
 import { liveNodeRuns } from '../store/liveNodeRuns'
 import { uiText } from '../../../../electron/i18n/uiText'
 import type { GenerationCanvasEdge, GenerationCanvasNode, GenerationNodeResult } from '../model/generationCanvasTypes'
@@ -14,7 +16,6 @@ import { mintSpendGrant } from '../../api/taskApi'
 import { generationNodeExecutor, type GenerationNodeExecutor } from './generationNodeExecutor'
 import { narrateProgress } from '../../observability/narrate'
 import { ComfyuiTaskCancelledError, clearComfyuiCancel, isComfyuiCancelRequested, isComfyuiTaskCancelledError } from './comfyuiTaskControl'
-import { useComfyuiPreviewStore } from '../store/comfyuiPreviewStore'
 import { isRecoverableTimeoutError } from './recoverableTimeout'
 import { recordModelFailure, recordModelSuccess } from './modelHealthMemory'
 import {
@@ -26,7 +27,8 @@ import {
 // 错误分类(classifyGenerationError)已抽到 observability/classifyError(人话叶子层,生成域+对话域共用);
 // 这里 re-export 保持 NodeErrorReport / classifyGenerationError.test 等既有 import 不破。
 export { classifyGenerationError, type GenerationErrorReport } from '../../observability/classifyError'
-import type { DependencyWavePlan } from './dependencyWaves'
+import { buildDependencyWaves, type DependencyWavePlan } from './dependencyWaves'
+import { runBatchShot } from './pendingShotBatch'
 import { resolveGenerationReferences } from './generationReferenceResolver'
 import { archetypeForNode, referenceAssetKindForNode, resolveModeForConnectedReferences } from '../agent/referenceEdgeCapability'
 import {
@@ -38,6 +40,10 @@ import { resolveTaskArchetype } from './catalogTaskResolve'
 import i18n from '../../../i18n'
 import { useProjectCanvasStore } from '../../project/projectCanvasStore'
 import { isDepthVideoNode, readDepthVideoSettings } from '../nodes/depthVideoNode'
+import { isProductionShot, prepareCanvasShot } from './sceneBlocking'
+import { ShotReferenceError } from './catalogTaskFailure'
+import { blockingNodeImageNotice, captureBlockingImage, deliverBlockingImage } from '../../../../electron/shared/blockingImageDelivery'
+import { shotBlockingDraftKey } from '../../../../electron/shared/shotBlockingDraft'
 
 export type RunGenerationNodeOptions = {
   executor?: GenerationNodeExecutor
@@ -92,10 +98,11 @@ async function runDepthVideoNode(nodeId: string): Promise<GenerationNodeResult> 
     await persistActiveWorkbenchProjectNow()
     return result
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error)
+    const raw = error instanceof Error ? error.message : String(error)
+    const message = raw.replace(/^Error invoking remote method 'oxlyc:video:generate-depth':\s*(?:Error:\s*)?/u, '')
     target.status('error', message)
     await persistActiveWorkbenchProjectNow()
-    throw error
+    throw new Error(message, { cause: error })
   } finally {
     liveNodeRuns.delete(run.id)
   }
@@ -193,6 +200,15 @@ export async function runGenerationNode(
   if (!initialState) throw new Error('原画布已移除')
   const initialNode = initialState.nodes.find((node) => node.id === id)
   if (!initialNode) throw new Error('node not found')
+  const shotVideo = initialNode.meta?.blockingForVideoNodeId
+  const deliveryId = initialNode.meta?.capabilityGenerationId
+  if (initialNode.kind === 'image' && typeof shotVideo === 'string' && initialNode.meta?.sceneDraftKey === shotBlockingDraftKey(shotVideo)
+    && typeof deliveryId === 'string' && ['queued', 'running', 'recoverable'].includes(initialNode.status ?? '')
+    && initialNode.runs?.some(run => run.id === deliveryId && ['queued', 'running', 'recoverable'].includes(run.status))) {
+    const message = '本镜已有已提交或待交付的站位图任务，请先找回原任务。'
+    toast(message, 'warning')
+    throw new Error(message)
+  }
   if (needsElevenLabsClone(initialNode, initialState.nodes, initialState.edges)) throw new Error('请先创建连线样本的克隆音色，或在声音节点中选择“改用已有音色”。')
   if (getGenerationNodeExecutionKind(initialNode.kind) === 'video') {
     const archetype = archetypeForNode(initialNode)
@@ -216,10 +232,12 @@ export async function runGenerationNode(
   // markRunning 只把 queued 翻成 running（幂等），所以两条路都能安全调。
   const ownsBatch = !options.batchId
   const batchId = options.batchId ?? beginSingletonBatch(id, scope)
-  useGenerationQueueStore.getState().markRunning(batchId, id)
 
   const now = Date.now()
-  const run = { id: createRunId(id), status: 'queued' as const, startedAt: now, updatedAt: now }
+  const shotBlockingCue = snapshotShotBlockingCue(initialNode)
+  const run = { id: createRunId(id), status: 'queued' as const, startedAt: now, updatedAt: now,
+    ...(shotBlockingCue && { shotBlockingCue }) }
+  useGenerationQueueStore.getState().markRunning(batchId, id, run.id)
   const origin = { ...scope, nodeTitle: initialNode.title }
   if (isOriginActive(origin)) useGenerationCanvasStore.getState().appendNodeRun(id, run)
   else editInactiveCanvas(origin, draft => {
@@ -235,15 +253,43 @@ export async function runGenerationNode(
     percent: 0,
   })
 
+  let executionStarted = false
   try {
     const executor = options.executor ?? generationNodeExecutor
+    const blockingBridge = getDesktopBridge()?.sceneBlocking
+    const imageDraft = blockingBridge && initialNode.kind === 'image'
+      ? await captureBlockingImage(initialNode.meta, initialNode.prompt || '', origin.projectId, origin.canvasId, blockingBridge.inspect,
+        getDesktopBridge()?.blockingGeneration?.previewLocalDraft) : undefined
+    const imagePlan = imageDraft?.plan
+    if (imageDraft) {
+      const current = originDocument(origin)?.nodes.find(node => node.id === id)
+      if (!current || current.locked || current.runs?.[0]?.id !== run.id || current.prompt !== initialNode.prompt ||
+        current.meta?.sceneBlockingSceneId !== initialNode.meta?.sceneBlockingSceneId ||
+        current.meta?.sceneBlockingSlot !== initialNode.meta?.sceneBlockingSlot) {
+        throw new Error('站位图片节点已更新，请核对节点后再生成。')
+      }
+      if (imagePlan && (current.prompt !== imagePlan.prompt || current.meta?.sceneBlockingPlanPrompt !== imagePlan.prompt)) {
+        const patch = { prompt: imagePlan.prompt, meta: { ...current.meta, sceneBlockingPlanPrompt: imagePlan.prompt } }
+        if (isOriginActive(origin)) useGenerationCanvasStore.getState().updateNode(id, patch, { undo: false })
+        else editInactiveCanvas(origin, draft => {
+          const node = draft.nodes.find(item => item.id === id)
+          if (node?.runs?.[0]?.id === run.id) Object.assign(node, patch)
+        })
+      }
+    }
+    const requestNode = imageDraft ? { ...initialNode, prompt: imageDraft.prompt } : initialNode
+    const otherCanvases = getGenerationNodeExecutionKind(initialNode.kind) === 'video' ? originSiblingCanvases(origin) : undefined
+    const shot = isProductionShot(initialNode) ? await prepareCanvasShot(initialNode, origin, initialState.nodes, initialState.edges) : { node: requestNode, blockingDiagramUrls: undefined }
     const maxAttempts = normalizeRetryAttempts(options.retry?.maxAttempts)
     const baseDelayMs = normalizeBaseDelayMs(options.retry?.baseDelayMs)
     let result: GenerationNodeResult | null = null
     for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
       try {
-        result = await executor(initialNode, {
+        executionStarted = true
+        result = await executor(shot.node, {
           origin,
+          blockingDiagramUrls: shot.blockingDiagramUrls,
+          ...(otherCanvases && { otherCanvases }),
           nodes: initialState.nodes,
           edges: initialState.edges,
           ...(options.grantId ? { grantId: options.grantId } : {}),
@@ -273,6 +319,15 @@ export async function runGenerationNode(
     }
     if (!result) throw new Error('生成失败')
     target.complete(result)
+    if (imageDraft && blockingBridge && result.type === 'image' && result.url) {
+      const completed = originDocument(origin)?.nodes.find(node => node.id === id)
+      if (completed?.runs?.[0]?.id === run.id && completed.result?.id === result.id) {
+        if (imagePlan) {
+          try { await deliverBlockingImage(imagePlan, result.url, blockingBridge) }
+          catch (error) { toast('站位图已生成并保存在节点。' + (error instanceof Error ? error.message : '请在本场站位中选择采用。'), 'warning') }
+        } else toast(blockingNodeImageNotice, 'success')
+      }
+    }
     // 自动另存（集中设置页开启时）：新生成的图/视频静默复制一份到用户目录。fire-and-forget——不 await
     // （不拖慢生成收尾）、失败不冒泡（best-effort 全在主进程侧，关着/没设目录/失败都静默）。只对新生成，
     // 找回(recoverTaskActions)不触发、避免重复另存。
@@ -290,7 +345,7 @@ export async function runGenerationNode(
     // P 轨遮罩取消：用户主动停的，不进红色错误桶也不算模型失败——回 idle 静静结束。
     // 两条路都要兜：① 轮询 tick 主动抛 ComfyuiTaskCancelledError；② 竞态——点取消瞬间轮询恰好
     // 把 /history 的 interrupted 终态拉回来当失败抛（走查实锤），靠 cancelRequested 登记识别。
-    if (isComfyuiTaskCancelledError(error) || isComfyuiCancelRequested(id)) {
+    if (isComfyuiTaskCancelledError(error) || isComfyuiCancelRequested(run.id)) {
       target.status('idle')
       // 用户主动停的：不进刹车计数（模型没挂，是人喊停的）。
       useGenerationQueueStore.getState().markSettled(batchId, id, 'cancelled', { countsTowardBrake: false })
@@ -308,20 +363,19 @@ export async function runGenerationNode(
       })
       throw error
     }
-    recordModelFailure(initialNode.meta?.modelKey)
+    const modelFailure = executionStarted && !(error instanceof ShotReferenceError)
+    if (modelFailure) recordModelFailure(initialNode.meta?.modelKey)
     // Store the RAW message; the UI (NodeErrorReport) runs classifyGenerationError
     // to show a human reason + hint + the raw detail. Keeping node.error a plain
     // string avoids a persisted-shape migration for existing project files.
     const rawMessage = error instanceof Error && error.message ? error.message : '生成失败'
     target.status('error', rawMessage)
     // 真执行失败 → 计入刹车（连续 3 个即暂停队列，防上游整体挂掉时把剩下的额度一路烧完）。
-    useGenerationQueueStore.getState().markSettled(batchId, id, 'error', { error: rawMessage })
+    useGenerationQueueStore.getState().markSettled(batchId, id, 'error', { error: rawMessage, countsTowardBrake: modelFailure })
     throw error
   } finally {
     liveNodeRuns.delete(run.id)
-    // 取消登记与活预览帧都是会话瞬态：任务收尾（成/败/取消）一律清，防泄漏到下一次生成。
-    clearComfyuiCancel(id)
-    useComfyuiPreviewStore.getState().clearPreview(id)
+    clearComfyuiCancel(run.id)
     // 单发路径的批次由本函数自建，也由本函数收尾（批量路径归 runGenerationNodesByPlan 收）。
     if (ownsBatch) useGenerationQueueStore.getState().finishBatch(batchId)
   }
@@ -338,6 +392,7 @@ export type RunGenerationNodesBatchOptions = RunGenerationNodeOptions & {
 }
 
 export type RunGenerationNodesBatchResult = {
+  batchId?: string
   totalCount: number
   successes: Array<{ nodeId: string; result: GenerationNodeResult }>
   failures: Array<{ nodeId: string; error: Error }>
@@ -379,17 +434,25 @@ export async function runGenerationNodesBatch(
       // 闸二：这一个被单独取消了 → 直接跳过。**零 vendor 调用零扣费**，这就是「取消不产生费用」的兑现处。
       if (isEntryCancelled(options.batchId, nodeId)) continue
       try {
-        const result = await runGenerationNode(nodeId, {
-          origin,
-          executor: options.executor,
-          retry: options.retry,
-          ...(options.grantId ? { grantId: options.grantId } : {}),
-          ...(options.batchId ? { batchId: options.batchId } : {}),
+        const result = await runBatchShot(origin,nodeId,() => {
+          if (isEntryCancelled(options.batchId,nodeId)) throw new Error('本节点已取消。')
+          return runGenerationNode(nodeId, {
+            origin,
+            executor: options.executor,
+            retry: options.retry,
+            ...(options.grantId ? { grantId: options.grantId } : {}),
+            ...(options.batchId ? { batchId: options.batchId } : {}),
+          })
         })
+        if (options.batchId && useGenerationQueueStore.getState().entries.some(entry => entry.batchId === options.batchId && entry.nodeId === nodeId && entry.state === 'queued'))
+          useGenerationQueueStore.getState().markSettled(options.batchId,nodeId,'success')
         successes.push({ nodeId, result })
         options.onNodeResult?.({ ok: true, nodeId, result })
       } catch (error: unknown) {
+        if (isEntryCancelled(options.batchId,nodeId)) continue
         const normalizedError = error instanceof Error ? error : new Error(String(error))
+        if (options.batchId && useGenerationQueueStore.getState().entries.some(entry => entry.batchId === options.batchId && entry.nodeId === nodeId && entry.state === 'queued'))
+          useGenerationQueueStore.getState().markSettled(options.batchId,nodeId,'error',{error:normalizedError.message,countsTowardBrake:false})
         failures.push({ nodeId, error: normalizedError })
         options.onNodeResult?.({ ok: false, nodeId, error: normalizedError })
       }
@@ -464,29 +527,40 @@ export async function runGenerationNodesByPlan(
   }
   // 收尾：批次落终态（面板据此归入「已完成」+ 触发失焦提醒），并修剪历史条目保持内存有界。
   useGenerationQueueStore.getState().finishBatch(batchId)
-  return { totalCount: plan.waves.flat().length + plan.blocked.length, successes, failures }
+  return { batchId, totalCount: plan.waves.flat().length + plan.blocked.length, successes, failures }
 }
 
 /**
  * 单节点生成/重试/生成变体的轻确认 + 铸令牌 + 跑（付费守卫，务实纵深 A1）。
  * rerun=true 是「基于此生成变体」：先复制出新节点再绑令牌跑；普通重新生成走 regenerateNodeInPlace。
  */
-export async function confirmAndRunNode(nodeId: string, opts: { rerun?: boolean } = {}): Promise<void> {
-  const requestedNode = useGenerationCanvasStore.getState().nodes.find((node) => node.id === nodeId)
+export async function confirmAndRunNode(nodeId: string, opts: { rerun?: boolean; origin?: GenerationOrigin; expectedRunId?: string; priceTicket?: string } = {}): Promise<void> {
+  const origin = opts.origin ?? captureGenerationOrigin('')
+  const state = originDocument(origin)
+  const requestedNode = state?.nodes.find(node => node.id === nodeId)
+  if (!state || !requestedNode || (opts.expectedRunId && requestedNode.runs?.[0]?.id !== opts.expectedRunId)) return
+  if (!opts.rerun && requestedNode?.meta?.shotBlockingPending) {
+    const { confirmAndRunPlan } = await import('../components/batchPlanPreview')
+    return confirmAndRunPlan(buildDependencyWaves([nodeId], state), {
+      origin, ...(opts.expectedRunId && { expectedRuns: new Map([[nodeId, opts.expectedRunId]]) }),
+    })
+  }
   if (isDepthVideoNode(requestedNode)) {
-    try { await runDepthVideoNode(nodeId) } catch { /* 错误已落节点 */ }
+    if (isOriginActive(origin)) {
+      try { await runDepthVideoNode(nodeId) } catch { /* 错误已落节点 */ }
+    }
     return
   }
-  const origin = captureGenerationOrigin(requestedNode?.title || '')
   let runId = nodeId
   if (opts.rerun) {
+    if (!isOriginActive(origin)) return
     const dup = useGenerationCanvasStore.getState().duplicateNodeForRegeneration(nodeId)
     if (!dup) return
     runId = dup.id
   }
   let grantId: string
   try {
-    grantId = await mintSpendGrant([runId])
+    grantId = opts.priceTicket ? await mintSpendGrant([runId], 1, opts.priceTicket) : await mintSpendGrant([runId])
   } catch (error) {
     toast(
       error instanceof Error && error.message
@@ -497,7 +571,8 @@ export async function confirmAndRunNode(nodeId: string, opts: { rerun?: boolean 
     return
   }
   try {
-    if (isOriginActive(origin)) await runGenerationNode(runId, { grantId })
+    if (opts.expectedRunId && originDocument(origin)?.nodes.find(node => node.id === nodeId)?.runs?.[0]?.id !== opts.expectedRunId) return
+    await runGenerationNode(runId, { grantId, origin })
   } catch {
     // 失败已记在节点上（卡片渲染人话错误），这里不再弹。
   }
@@ -512,17 +587,17 @@ export async function confirmAndRunNode(nodeId: string, opts: { rerun?: boolean 
 export async function confirmAndRunNodeVariants(
   nodeId: string,
   count: number,
-  options: RunGenerationNodeOptions = {},
+  options: RunGenerationNodeOptions & { priceTicket?: string } = {},
 ): Promise<void> {
   const id = String(nodeId || '').trim()
   if (!id) return
   const total = Math.max(1, Math.min(8, Math.floor(count)))
-  const origin = captureGenerationOrigin('')
+  const origin = options.origin ?? captureGenerationOrigin('')
   for (let index = 0; index < total; index += 1) {
-    if (!isOriginActive(origin)) return
+    if (!originDocument(origin)?.nodes.some(node => node.id === id)) return
     let grantId: string
     try {
-      grantId = await mintSpendGrant([id])
+      grantId = options.priceTicket ? await mintSpendGrant([id], 1, options.priceTicket) : await mintSpendGrant([id])
     } catch (error) {
       toast(
         error instanceof Error && error.message
@@ -533,8 +608,7 @@ export async function confirmAndRunNodeVariants(
       return
     }
     try {
-      if (!isOriginActive(origin)) return
-      const result = await runGenerationNode(id, { ...options, grantId })
+      const result = await runGenerationNode(id, { ...options, grantId, origin })
       if (isOriginActive(origin)) useWorkbenchStore.getState().reconcileTimelineForUpdatedNodes(id, result)
     } catch {
       return // 失败已落节点卡片（人话错误）；停发剩余变体
@@ -560,7 +634,7 @@ export async function rerunGenerationNodeAsNewNode(
  * 与「基于此生成变体」(confirmAndRunNode{rerun} / rerunGenerationNodeAsNewNode = duplicate) 分流，
  * 别共用一个口子（一个改这一镜、一个长出新镜）。
  */
-export async function regenerateNodeInPlace(nodeId: string): Promise<void> {
+export async function regenerateNodeInPlace(nodeId: string, priceTicket?: string): Promise<void> {
   const id = String(nodeId || '').trim()
   if (!id) return
   const requestedNode = useGenerationCanvasStore.getState().nodes.find((node) => node.id === id)
@@ -571,7 +645,7 @@ export async function regenerateNodeInPlace(nodeId: string): Promise<void> {
   const origin = captureGenerationOrigin(requestedNode?.title || '')
   let grantId: string
   try {
-    grantId = await mintSpendGrant([id])
+    grantId = priceTicket ? await mintSpendGrant([id], 1, priceTicket) : await mintSpendGrant([id])
   } catch (error) {
     toast(
       error instanceof Error && error.message
@@ -582,8 +656,7 @@ export async function regenerateNodeInPlace(nodeId: string): Promise<void> {
     return
   }
   try {
-    if (!isOriginActive(origin)) return
-    const result = await runGenerationNode(id, { grantId })
+    const result = await runGenerationNode(id, { grantId, origin })
     if (isOriginActive(origin)) useWorkbenchStore.getState().reconcileTimelineForUpdatedNodes(id, result)
   } catch {
     // 失败已记在节点卡片（人话错误），不再弹。
@@ -631,6 +704,9 @@ export function canRunGenerationNode(
   if (executionKind !== 'video') return false
   if (!('id' in node) || !node.id) return false
   const meta = node.meta || {}
+  // The video request resolves saved project-card inputs before submission, including prompts with no graph edges.
+  if (node.prompt?.includes('@[asset:') && (meta.verifyVideoCardMentions === true || hasVideoCardMentions(node.prompt))) return true
+  if (hasBoundVideoAssetMentions(node.prompt ?? '', meta.videoAssetBindings)) return true
   const archetype = resolveTaskArchetype(meta)
   // 当前模式无参考槽 = 纯文生视频（t2v）→ 只要 prompt 即可生成，同 text/image 节点（prompt 缺失下游兜底）。
   // 不能因「video 一律要首帧」把 t2v 的生成按钮锁死——栽过：RunningHub Seedance 默认 text 模式（slots:[]）
@@ -638,12 +714,15 @@ export function canRunGenerationNode(
   // 只是用户多从图片边起步才没暴露。根因 = 此判定原本不分模式，一律要参考。
   const mode = archetype ? currentArchetypeMode(archetype, meta) : null
   if (mode && (mode.slots || []).every(slot => slot.min === 0)) return true
+  if (mode?.slots.some(slot => slot.kind === 'image_ref') &&
+      videoPromptReferenceMedia(node.prompt ?? '').some(row => row.kind === 'image')) return true
   // 有参考槽的模式（i2v/首尾帧/全能参考 omni）→ 需至少一个参考。omni 靠参考数组（referenceImageUrls 等），
   // 单看 resolveGenerationReferences 看不到 → 补一条档案数组判断（否则已放参考的 omni 被误判不可生成）。
   const references = resolveGenerationReferences(node, context)
   return Boolean(
     references.firstFrameUrl ||
     references.lastFrameUrl ||
+    references.connectedDiagramUrls?.length ||
     references.referenceImages.length > 0 ||
     (mode?.slots.some(slot => slot.kind === 'source_video') && (references.referenceVideos.length > 0 || meta.sourceVideoUrl)) ||
     (archetype && hasArchetypeArrayReferences(meta, archetype)),

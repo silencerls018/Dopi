@@ -17,6 +17,20 @@ describe('computeMediaMetaPatch 媒体回填', () => {
     expect(patch?.meta.previewHeight).toBe(280)
   })
 
+  it('uses the same portrait frame for video while preserving real video metadata and manual edits', () => {
+    const input = {
+      resultType: 'video', meta: {}, currentSize: { width: 420, height: 340 },
+      width: 720, height: 1280, durationSeconds: 7.25,
+    }
+    const patch = computeMediaMetaPatch(input)!
+    expect(patch.size).toEqual({ width: 292.5, height: 520 })
+    expect(patch.meta).toMatchObject({ videoWidth: 720, videoHeight: 1280, videoDuration: 7.25, previewHeight: 520 })
+    expect(computeMediaMetaPatch({ ...input, meta: patch.meta })).toBeNull()
+    const manual = computeMediaMetaPatch({ ...input, meta: { userResized: true, previewHeight: 322 } })
+    expect(manual?.size).toBeUndefined()
+    expect(manual?.meta.previewHeight).toBe(322)
+  })
+
   it('keeps the existing size boundaries when split tile metadata arrives', () => {
     const patch = computeMediaMetaPatch({
       resultType: 'image', meta: { source: 'image-grid-split-2x2' },

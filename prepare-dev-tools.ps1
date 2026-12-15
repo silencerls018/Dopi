@@ -1,4 +1,32 @@
 ﻿# Internal helper for the single Windows launcher. No machine-wide PATH changes.
+function Initialize-DopiPortablePaths {
+  param([string]$RuntimeRoot)
+  # Process-scoped settings are inherited by Electron, pnpm and Python.
+  $paths = @{
+    TEMP = 'tmp'; TMP = 'tmp'; TMPDIR = 'tmp'
+    npm_config_cache = 'cache\npm'; npm_config_store_dir = 'cache\pnpm-store'
+    npm_config_devdir = 'cache\node-gyp'
+    npm_config_cache_dir = 'cache\pnpm'; npm_config_state_dir = 'pnpm-state'
+    PNPM_CONFIG_STORE_DIR = 'cache\pnpm-store'; PNPM_CONFIG_CACHE_DIR = 'cache\pnpm'
+    PNPM_CONFIG_STATE_DIR = 'pnpm-state'
+    PNPM_HOME = 'pnpm-home'; COREPACK_HOME = 'cache\corepack'
+    PIP_CACHE_DIR = 'cache\pip'; UV_CACHE_DIR = 'cache\uv'
+    UV_PYTHON_INSTALL_DIR = 'uv-python'; UV_PYTHON_BIN_DIR = 'uv-bin'
+    ELECTRON_CACHE = 'cache\electron'; ELECTRON_BUILDER_CACHE = 'cache\electron-builder'
+    XDG_CACHE_HOME = 'cache'; XDG_STATE_HOME = 'state'; XDG_DATA_HOME = 'data'
+    OXLYC_ELECTRON_USER_DATA_DIR = 'electron-user-data'
+    OXLYC_DEFAULT_PROJECTS_DIR = 'projects'
+    OXLYC_CAPABILITY_DIR = 'capability-core'
+    HERMES_HOME = 'hermes-home'
+    HERMES_GATEWAY_LOCK_DIR = 'hermes-home\cache\gateway-locks'
+  }
+  foreach ($name in $paths.Keys) {
+    if ($name.StartsWith('OXLYC_') -and [Environment]::GetEnvironmentVariable($name, 'Process')) { continue }
+    [Environment]::SetEnvironmentVariable($name, (Join-Path $RuntimeRoot $paths[$name]), 'Process')
+  }
+  [IO.Directory]::CreateDirectory($env:TEMP) | Out-Null
+}
+
 function Initialize-DopiLocalDependencies {
   param([string]$Root)
   $depot = if ($env:OXLYC_DEPENDENCY_DIR) { $env:OXLYC_DEPENDENCY_DIR } else { Join-Path $Root 'dependencies' }

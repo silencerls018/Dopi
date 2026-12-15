@@ -2,12 +2,14 @@ import fs from 'node:fs'
 import path from 'node:path'
 import crypto from 'node:crypto'
 import { bundledDramaSkillId } from '../../shared/dramaSkill'
+import { readJsonFile, renameSyncWithRetry, writeJsonFileAtomic } from '../../jsonFile'
+import type { NativeCanvasSkill } from '../../shared/nativeCanvas'
 import { bundledOriginalSkillPath } from '../../dramaAssets/originalSkill'
 import { getSettingsRoot } from '../../settings/settingsRoot'
 import { describeNativeSkill, loadNativeSkillPackage, readSkillDirectory, type NativeSkillPackage } from './skillPackage'
 import { isBoundWritingSkillId, resolveBoundWritingSkill } from './boundWritingSkills'
 
-export type NativeCanvasSkillSummary = { id: string; name: string; description: string; source: 'builtin' | 'user'; hasScripts: boolean }
+export type NativeCanvasSkillSummary = NativeCanvasSkill
 // Retained only for already-authored messages/queues. General task guidance now
 // supplies these basic instructions; they are no longer manual menu choices.
 const LEGACY_BUILTINS = {
@@ -90,7 +92,7 @@ function compatibilityEntry(entry: string, pkg: NativeSkillPackage): string {
     fs.mkdirSync(temporary)
     try {
       writePackageFiles(temporary, pkg, true)
-      fs.renameSync(temporary, destination)
+      renameSyncWithRetry(temporary, destination)
     } catch (error) {
       if (path.dirname(temporary) === root && path.basename(temporary) === temporaryName) fs.rmSync(temporary, { recursive: true, force: true })
       throw error
@@ -116,6 +118,47 @@ function readUserPackage(entry: string) {
   return describeNativeSkill(readSkillDirectory(path.join(entry, 'package')), fallbackName)
 }
 
+// Labels belong to a particular import, outside both the original package and its runtime copy.
+const DISPLAY_NAME_FILE = 'display-name.json'
+
+function cleanDisplayName(value: unknown): string {
+  if (typeof value !== 'string' || /[\p{Cc}\u2028\u2029]/u.test(value)) throw new Error('Skill 显示名称只能用单行文字')
+  const name = value.trim()
+  if (name.length > 120) throw new Error('Skill 显示名称不能超过 120 个字符')
+  return name
+}
+
+function displayNameFile(file: string) {
+  const stat = fs.lstatSync(file, { throwIfNoEntry: false })
+  if (stat && (!stat.isFile() || stat.isSymbolicLink() || stat.nlink > 1)) throw new Error('Skill 显示名称文件无效')
+  return stat
+}
+
+function readDisplayName(entry: string): string {
+  const file = path.join(entry, DISPLAY_NAME_FILE)
+  try {
+    const stat = displayNameFile(file)
+    return stat && stat.size <= 1024 ? cleanDisplayName(readJsonFile(file)) : ''
+  } catch {
+    // A corrupt label must never hide an otherwise usable Skill.
+    return ''
+  }
+}
+
+export function renameNativeCanvasSkill(id: string, displayName: string): NativeCanvasSkillSummary {
+  const name = cleanDisplayName(displayName)
+  const { entry, pkg } = readInstalledNativeSkillPackage(id)
+  const skill = summary(id, pkg, 'user')
+  const file = path.join(entry, DISPLAY_NAME_FILE)
+  const current = displayNameFile(file)
+  if (!name || name === skill.name) {
+    if (current) fs.unlinkSync(file)
+    return skill
+  }
+  writeJsonFileAtomic(file, name)
+  return { ...skill, displayName: name }
+}
+
 export function listNativeCanvasSkills(): NativeCanvasSkillSummary[] {
   const roots = library(), result: NativeCanvasSkillSummary[] = []
   for (const entry of fs.readdirSync(roots.user)) {
@@ -124,7 +167,10 @@ export function listNativeCanvasSkills(): NativeCanvasSkillSummary[] {
       const folder = path.join(roots.user, entry)
       const stat = fs.lstatSync(folder)
       if (!stat.isDirectory() || stat.isSymbolicLink()) continue
-      result.push(summary(`user:${entry}`, readUserPackage(folder), 'user'))
+      const skill = summary(`user:${entry}`, readUserPackage(folder), 'user')
+      const displayName = readDisplayName(folder)
+      if (displayName && displayName !== skill.name) skill.displayName = displayName
+      result.push(skill)
     } catch { /* A damaged user import must not hide the rest of the library. Resolve still reports it. */ }
   }
   return result
@@ -146,7 +192,7 @@ export function installNativeCanvasSkillPackage(pkg: NativeSkillPackage): { skil
       fs.writeFileSync(path.join(staging, 'import-name.txt'), pkg.name, { flag: 'wx', mode: 0o600 })
       compatibilityEntry(staging, pkg)
     }
-    fs.renameSync(staging, destination)
+    renameSyncWithRetry(staging, destination)
     return { skill: summary(`user:${key}`, pkg, 'user') }
   } catch (error) {
     // Only this freshly created, direct child may be removed; never remove a source Skill.

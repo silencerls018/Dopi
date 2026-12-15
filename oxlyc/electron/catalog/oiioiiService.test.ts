@@ -8,7 +8,7 @@ vi.mock('./oiioiiProcess', () => ({
   assertOiioiiIdentity: (scope: string) => { if (!scope || scope !== mocks.scope) throw new Error('账号已变更'); return { scope, apiKey: 'test', baseUrl: 'https://api.oiioii.ai' } },
   runOiioiiCli: mocks.cli, resolveOiioiiInstallation: () => null, safeOiioiiError: String,
 }))
-vi.mock('./catalogStore', () => ({ readCatalog: () => ({ models: mocks.rows }), clearModelCatalogVendorApiKey: mocks.clear,
+vi.mock('./catalogStore', () => ({ prepareCatalogApiKey: async (vendorKey: string, payload: object) => ({ vendorKey, ...payload }), readCatalog: () => ({ models: mocks.rows }), clearModelCatalogVendorApiKey: mocks.clear,
   mutateCatalog: (fn: (tx: unknown) => unknown) => fn({ upsertModel: mocks.upsert, upsertApiKey: mocks.key, upsertVendor: vi.fn(), upsertMapping: vi.fn() }) }))
 import { oiioiiCanvases, selectOiioiiCanvas, syncOiioiiModels } from './oiioiiService'
 const row = { id: 10, key: 'image', name: 'Image', domain: 'image', generation_input_contract: { media: {}, prompt_only_supported: true } }
@@ -28,7 +28,7 @@ describe('OiiOii account/catalog/canvas boundary', () => {
     expect(await syncOiioiiModels()).toEqual({ updated: 1, restricted: 1, skipped: 0 })
     expect(mocks.upsert).toHaveBeenCalledWith(expect.objectContaining({ modelKey: 'oiioii-10', enabled: false }))
     expect(mocks.upsert).toHaveBeenCalledWith(expect.objectContaining({ modelKey: 'oiioii-11', enabled: false }))
-    expect(mocks.key).toHaveBeenCalledWith('oiioii', { apiKey: 'oiioii-session:account-a', enabled: true })
+    expect(mocks.key).toHaveBeenCalledWith({ vendorKey: 'oiioii', apiKey: 'oiioii-session:account-a', enabled: true })
     expect(mocks.cli.mock.calls.every(([args]) => ['inspect', 'points'].includes(args[0]))).toBe(true)
   })
   it('does not publish an old account response after credential switching', async () => {

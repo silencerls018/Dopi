@@ -29,7 +29,7 @@ describe('original skill report', () => {
     expect(sha(reader)).toBe(sha(strFromU8(zip['drama-master-table/assets/reader.js'])))
     expect(sha(css)).toBe(sha(strFromU8(zip['drama-master-table/assets/reader.css'])))
     expect(sha(reader)).toBe('a6ncylFRQzp7B1BhjbadNXhTqdTEhU0/JMW6tKnK+jA=')
-    expect(sha(reportClient)).toBe('Awd74v3uHN+g+QJH3j0wLCY7Z4GwBjsbGa1AR3hjYIY=')
+    expect(sha(reportClient)).toBe('2bOFh1Yj/YAXZ5k3kflywqLXlTW741Pv/U0Q9n4lgko=')
   })
   it('uses original category and canonical name to find a renamed card or its surviving merge target', () => {
     const doc = fixture(),

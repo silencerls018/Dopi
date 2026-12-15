@@ -12,18 +12,33 @@ describe('Doubao native canvas model inventory', () => {
     const connection = createDoubaoCanvasConnection(dependencies)
     const read = createDoubaoCanvasModelInventory({ ...dependencies, connection })
     const [first] = await Promise.all([read(false), read(false), connection()])
+    expect(first.accountKey).toBe(inventory.account)
     expect(first.models).toEqual([{ id: '快速', name: '快速', isDefault: true }])
     expect(first).toHaveProperty('capabilityNote', expect.stringContaining('不支持直接读图、本机终端'))
     expect(probe).toHaveBeenCalledOnce()
     await read(false); expect(check).toHaveBeenCalledOnce()
-    await read(true); expect(probe).toHaveBeenCalledTimes(2)
+    probe.mockResolvedValueOnce({ ...inventory, account: 'b'.repeat(64) })
+    expect((await read(true)).accountKey).toBe('b'.repeat(64)); expect(probe).toHaveBeenCalledTimes(2)
     now += 300_001; await connection(); expect(probe).toHaveBeenCalledTimes(3)
   })
   it('reports a closed client honestly and never probes or launches it', async () => {
     const probe = vi.fn(async () => inventory)
     const read = createDoubaoCanvasModelInventory({ resolve: () => location, check: async () => ({ available: false }), probe })
-    expect(await read(false)).toMatchObject({ installed: true, loggedIn: false, models: [], message: expect.stringContaining('启动豆包连接') })
+    expect(await read(false)).toMatchObject({ installed: true, loggedIn: false, models: [], message: expect.stringContaining('打开豆包并连接') })
     expect(probe).not.toHaveBeenCalled()
+  })
+  it('verifies the new account after an older background probe finishes', async () => {
+    let finish!: (value: typeof inventory) => void
+    const next = { ...inventory, account: 'b'.repeat(64) }
+    const probe = vi.fn(async () => next).mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+    const read = createDoubaoCanvasModelInventory({ resolve: () => location, check: async () => ({ available: true }), probe })
+    const background = read(false)
+    await vi.waitFor(() => expect(probe).toHaveBeenCalledOnce())
+    const userChecks = [read(true), read(true)]
+    finish(inventory)
+    expect((await background).accountKey).toBe(inventory.account)
+    for (const result of await Promise.all(userChecks)) expect(result.accountKey).toBe(next.account)
+    expect(probe).toHaveBeenCalledTimes(2)
   })
   it('invalidates cache on failed force refresh and on a changed executable', async () => {
     let executablePath = 'first.exe'

@@ -38,7 +38,7 @@ export function GpuAccelerationSection(): JSX.Element {
     }
   }
 
-  return <section className="mb-5 border-b border-oxlyc-line pb-4">
+  return <section>
     <div className="mb-1.5 flex items-center justify-between gap-3">
       <span className="text-body-sm text-oxlyc-ink">{t('settings.general.gpuAcceleration')}</span>
       <DesignSwitch

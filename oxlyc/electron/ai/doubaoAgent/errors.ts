@@ -12,7 +12,7 @@ export function doubaoHttpError(error: Error) {
   // requiring user/adapter correction, as the other structured adapters do.
   if (error instanceof DoubaoDecisionError || error instanceof DoubaoInputError) return {status:422,code:error.code,message};
   if (/请先.*登录|登录账号已变化/.test(message)) return {status:401,code:'account_changed',message};
-  if (/豆包兼容检测失败|豆包模型.*(?:不兼容|尚未加载|不完整|重复)|豆包账号模型配置|豆包模型选择器尚未加载/.test(message)) return {status:422,code:'configuration_error',message};
+  if (/豆包兼容检测失败|豆包聊天页尚未就绪|豆包模型.*(?:不兼容|尚未加载|不完整|重复)|豆包账号模型配置|豆包模型选择器尚未加载/.test(message)) return {status:422,code:'configuration_error',message};
   if (/当前客户端已不提供选定模型|豆包.*(?:模型|安装路径|本机连接|调试端点|账号状态).*(?:不可用|失效|未就绪|不匹配|没有提供)|豆包没有提供选定模型|尚未通过兼容验证|豆包接入组件缺失|runtime parameters are not ready|Runtime identity does not match/i.test(message)) {
     return {status:422,code:'configuration_error',message};
   }

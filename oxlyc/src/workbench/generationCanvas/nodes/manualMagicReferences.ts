@@ -1,13 +1,27 @@
 import type { GenerationCanvasEdge, GenerationCanvasNode } from '../model/generationCanvasTypes'
+import { isVideoLikeGenerationNodeKind } from '../model/generationNodeKinds'
 import { magicBindings } from '../model/magicReferenceBindings'
-import { choicesForReferenceUrl, findMagicReferenceIntents, type ProjectReferenceCandidate } from './magicReferenceLinks'
+import { choicesForReferenceUrl, findMagicReferenceIntents, pendingCanvasReferenceNames, type ProjectReferenceCandidate } from './magicReferenceLinks'
 import { currentMentionReferences } from './mentionCandidates'
 import type { SceneCharacterLooks } from '../../project/videoAssetCatalog'
-import { referenceFileChoices } from './referenceFileChoices'
+import { canvasLibraryImageChoices, currentCanvasImageChoices, isBlockingReference, isPinnedCardVersion, referenceFileChoices } from './referenceFileChoices'
+import { shotDiagramSources } from './shotDiagramSources'
+import { explicitShotDiagramReferenceUrls, shotBlockingMentionRows } from '../../../../electron/shared/shotBlockingMentions'
+import { parseDramaCardReference } from '../../../../electron/shared/drama/cardReference'
 
 /** A button click can correct a typed mention, a saved chip, or an edge the user drew by hand. */
-export function manualReferenceIntents(target: GenerationCanvasNode, nodes: GenerationCanvasNode[], edges: GenerationCanvasEdge[], candidates: ProjectReferenceCandidate[], sceneLooks?: SceneCharacterLooks) {
+export function manualReferenceIntents(target: GenerationCanvasNode, nodes: GenerationCanvasNode[], edges: GenerationCanvasEdge[], candidates: ProjectReferenceCandidate[], sceneLooks?: SceneCharacterLooks, projectId?: string) {
   const bindings = magicBindings(target)
+  const diagramUrls = target.kind==='video' ? shotDiagramSources('',nodes).urls : undefined
+  if (diagramUrls?.size) {
+    const missing = new Set(explicitShotDiagramReferenceUrls(target.prompt ?? '',[...diagramUrls])
+      .filter(url=>!candidates.some(candidate=>candidate.url===url)))
+    // Search historical files only for explicit mentions. An unqualified name still offers current results.
+    if (missing.size) candidates = [...candidates,...candidates.flatMap(candidate=>
+      !candidate.currentCanvas || !diagramUrls.has(candidate.url) ? [] : (candidate.node.history || []).flatMap(result=>
+        result.type==='image' && result.url && missing.has(result.url)
+          ? [{...candidate,url:result.url,key:candidate.key+':'+result.id,node:{...candidate.node,result}}] : []))]
+  }
   const inputs = new Set(edges.filter(edge => edge.target === target.id).map(edge => edge.source))
   const connected = new Map<string, ProjectReferenceCandidate>()
   for (const { url } of currentMentionReferences(target, nodes, edges)) {
@@ -19,9 +33,57 @@ export function manualReferenceIntents(target: GenerationCanvasNode, nodes: Gene
     if (source) connected.set(url, source)
   }
   const sources = [...connected.values()]
-  const names = [...bindings, ...sources.map(row => ({ canvasId: row.canvasId, nodeId: row.nodeId, url: row.url, name: row.title }))]
-  const intents = findMagicReferenceIntents(target.prompt || '', candidates, names, target.meta?.videoAssetBindings, sceneLooks)
+  // Shot drafts also store the role tag next to the physical file, even before a wire exists.
+  const videoBindings = target.meta?.videoAssetBindings
+  const savedNames = Array.isArray(videoBindings) ? videoBindings.flatMap(row =>
+    typeof row?.imageUrl === 'string' && typeof row?.tag === 'string' && row.tag ?
+      [{ url: row.imageUrl, name: row.tag, canvasId: row.canvasId ?? '', nodeId: row.nodeId ?? '' }] : []) : []
+  const names = [...bindings, ...savedNames, ...sources.map(row => ({ canvasId: row.canvasId, nodeId: row.nodeId, url: row.url, name: row.title }))]
+  const pendingNames = pendingCanvasReferenceNames(nodes)
+  const intents = findMagicReferenceIntents(target.prompt || '', candidates, names, videoBindings, sceneLooks, projectId, target.kind,
+    { names: pendingNames, targetId: target.id })
   const chips = new Set(intents.flatMap(intent => intent.url ? [intent.url] : []))
+  const imageSources = candidates.filter(row => !diagramUrls?.has(row.url))
+  const competing = new Set<string>()
+  function offerLibraryAndCanvas(intent: (typeof intents)[number]) {
+    if (!isVideoLikeGenerationNodeKind(target.kind) || intent.url && diagramUrls?.has(intent.url)) return
+    const choices = canvasLibraryImageChoices(intent, imageSources, sceneLooks, videoBindings, projectId)
+    if (!choices) return
+    if (!intent.structured && intent.pinnedFile) {
+      const previous = referenceFileChoices(intent)
+      if (previous.length === 1 && !chips.has(previous[0].url)) intent.url = previous[0].url
+    }
+    intent.candidates = choices.map(choice => {
+      const wired = connected.get(choice.url)
+      return wired?.currentCanvas && inputs.has(wired.nodeId) ? wired : choice
+    })
+    if (intent.legacyCard) intent.localCardReplacement = true
+    competing.add(intent.key)
+    return true
+  }
+  for (const intent of intents) {
+    if (offerLibraryAndCanvas(intent)) continue
+    const card = intent.legacyCard && parseDramaCardReference(intent.url || '')
+    if (card && !intent.pinnedFile && isVideoLikeGenerationNodeKind(target.kind) && card.projectId === projectId
+      && !isPinnedCardVersion(card.assetId, candidates) && !isBlockingReference(card.name) && !/^分镜(?:图)?$/u.test(card.name)) {
+      const local = currentCanvasImageChoices(card.name, imageSources)
+      if (local.length) {
+        intent.candidates = local
+        intent.localCardReplacement = true
+      } else if (pendingNames.get(card.name.normalize('NFKC').trim().toLowerCase())?.some(row => row.kind === 'image' && row.id !== target.id)) {
+        intent.candidates = []
+        intent.localMediaPending = true
+      }
+    } else if (intent.structured && intent.url && diagramUrls?.has(intent.url)) {
+      // A saved result stays pinned even if the same drawing node now has a different main image.
+      intent.candidates = intent.candidates.filter(row => row.url === intent.url)
+    } else if (!intent.structured && isBlockingReference(intent.name) && intent.candidates.some(row => diagramUrls?.has(row.url))) {
+      const own = new Set(shotBlockingMentionRows(target,nodes).map(row=>row.url))
+      const related = intent.candidates.filter(row=>own.has(row.url))
+      if (related.length) intent.candidates=related
+      else intent.sceneLook='choose'
+    }
+  }
   const represented = new Set(chips)
   for (const intent of intents) {
     if (!intent.structured) {
@@ -35,16 +97,30 @@ export function manualReferenceIntents(target: GenerationCanvasNode, nodes: Gene
   }
   for (const [url, row] of connected) {
     if (represented.has(url)) continue
-    intents.push({ ...choicesForReferenceUrl(url, candidates, names), key: 'edge:' + url, url, structured: true,
-      occurrences: [], connectedKey: row.key })
+    const intent = { ...choicesForReferenceUrl(url, candidates, names), key: 'edge:' + url, url, structured: true,
+      occurrences: [], connectedKey: row.key }
+    offerLibraryAndCanvas(intent)
+    intents.push(intent)
   }
   // Existing chips stay pinned. On a manual smart-link click, offer the current scene's working image.
   for (const intent of intents) {
-    if (!intent.structured || !intent.url) continue
+    if (competing.has(intent.key) || !intent.structured || !intent.url || intent.legacyCard || isBlockingReference(intent.name) || diagramUrls?.has(intent.url)) continue
+    const pinned = intent.candidates.filter(row => row.url === intent.url)
+    if (!pinned.some(row => row.assetKind === 'image')) continue
+    if (Array.isArray(videoBindings) && videoBindings.some(row => row?.imageUrl === intent.url &&
+      typeof row.id === 'string' && isPinnedCardVersion(row.id, candidates))) {
+      intent.candidates = pinned
+      continue
+    }
+    const local = currentCanvasImageChoices(intent.name, imageSources, intent.connectedKey)
+    if (local.length) {
+      intent.candidates = [...pinned, ...local]
+      continue
+    }
     const ids = sceneLooks?.get(intent.name)
-    if (!ids?.size || !intent.candidates.some(row => row.url === intent.url && row.assetKind === 'image')) continue
+    if (!ids?.size) continue
     const looks = candidates.filter(row => row.assetKind === 'image' && ids.has(String(row.node.meta?.dramaAssetId || row.node.meta?.assetId)))
-    if (looks.length && !looks.some(row => row.url === intent.url)) intent.candidates = looks
+    if (looks.length) intent.candidates = [...pinned, ...looks]
   }
   return intents.map(intent => ({ ...intent, candidates: referenceFileChoices(intent) }))
 }

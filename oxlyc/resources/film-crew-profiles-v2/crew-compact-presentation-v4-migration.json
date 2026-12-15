@@ -1,0 +1,121 @@
+[
+  {
+    "profile": "film-director",
+    "path": "skills/film-directing/SKILL.md",
+    "previousSha256": [
+      "6c2ee965c6ace192acf5dfae4a9d58dbda74c0e3b51859b5ff578b3dba17cbbb"
+    ]
+  },
+  {
+    "profile": "film-director",
+    "path": "skills/film-directing/references/prompt-template-body.md",
+    "previousSha256": [
+      "bd2908a23503efbd5092e29874684fa3425f07d0a20a96fea858e88a1c9aae1c"
+    ]
+  },
+  {
+    "profile": "film-director",
+    "path": "skills/film-directing/references/prompt-template-responsibilities.md",
+    "previousSha256": [
+      "e39c3dba947dace8384cffc27f40ea0608f9d0c0ba88bc785631714cead67510"
+    ]
+  },
+  {
+    "profile": "film-director",
+    "path": "skills/film-directing/references/prompt-template-decisions.md",
+    "previousSha256": [
+      "4d70c8822a4f40b64b44b8bd32743209fb63c0bc1b11e462c4f817e7f68521a0"
+    ]
+  },
+  {
+    "profile": "gaffer",
+    "path": "skills/acting-direction/SKILL.md",
+    "previousSha256": [
+      "db3eb76f460752b5e7a8aff98ceb112694f2aa8848fae04c27872ef0e4c41961"
+    ]
+  },
+  {
+    "profile": "gaffer",
+    "path": "skills/acting-direction/references/prompt-template-body.md",
+    "previousSha256": [
+      "bd2908a23503efbd5092e29874684fa3425f07d0a20a96fea858e88a1c9aae1c"
+    ]
+  },
+  {
+    "profile": "gaffer",
+    "path": "skills/acting-direction/references/prompt-template-responsibilities.md",
+    "previousSha256": [
+      "e39c3dba947dace8384cffc27f40ea0608f9d0c0ba88bc785631714cead67510"
+    ]
+  },
+  {
+    "profile": "gaffer",
+    "path": "skills/acting-direction/references/prompt-template-decisions.md",
+    "previousSha256": [
+      "4d70c8822a4f40b64b44b8bd32743209fb63c0bc1b11e462c4f817e7f68521a0"
+    ]
+  },
+  {
+    "profile": "cinematographer",
+    "path": "skills/cinematography/SKILL.md",
+    "previousSha256": [
+      "edbdd70281b14e71802dc7a797d2ab1eb633a367634e378af288f7afe86626f3"
+    ]
+  },
+  {
+    "profile": "cinematographer",
+    "path": "skills/cinematography/references/shot-design-policy.md",
+    "previousSha256": [
+      "497e46181b07b4c45b8184ecba95534e5b333f4ab7d6a5c8bfa2a9fa7a38d0a8"
+    ]
+  },
+  {
+    "profile": "cinematographer",
+    "path": "skills/cinematography/references/prompt-template-body.md",
+    "previousSha256": [
+      "ff5d90c02fc55f6306ba1fb751c1a46ba5a100200d8f39a5a4c86c819ea0d6c7"
+    ]
+  },
+  {
+    "profile": "cinematographer",
+    "path": "skills/cinematography/references/prompt-template-responsibilities.md",
+    "previousSha256": [
+      "66b4d789fd9babc0054452877fb09582cc88834398a5bb051e84ccbb401d597b"
+    ]
+  },
+  {
+    "profile": "cinematographer",
+    "path": "skills/cinematography/references/prompt-template-decisions.md",
+    "previousSha256": [
+      "4d70c8822a4f40b64b44b8bd32743209fb63c0bc1b11e462c4f817e7f68521a0"
+    ]
+  },
+  {
+    "profile": "production-designer",
+    "path": "skills/production-design/SKILL.md",
+    "previousSha256": [
+      "ec7caa3317bf9d9ffc0433c9ccad25f7ad8d7aab5287c2f160936ab5f2ba656c"
+    ]
+  },
+  {
+    "profile": "production-designer",
+    "path": "skills/production-design/references/prompt-template-body.md",
+    "previousSha256": [
+      "a1b6af89c8a4e1b9f32b066c7aa57b76899ac8a6c6b0d1e8fd55e4e139c3c9e8"
+    ]
+  },
+  {
+    "profile": "production-designer",
+    "path": "skills/production-design/references/prompt-template-responsibilities.md",
+    "previousSha256": [
+      "e39c3dba947dace8384cffc27f40ea0608f9d0c0ba88bc785631714cead67510"
+    ]
+  },
+  {
+    "profile": "production-designer",
+    "path": "skills/production-design/references/prompt-template-decisions.md",
+    "previousSha256": [
+      "4d70c8822a4f40b64b44b8bd32743209fb63c0bc1b11e462c4f817e7f68521a0"
+    ]
+  }
+]

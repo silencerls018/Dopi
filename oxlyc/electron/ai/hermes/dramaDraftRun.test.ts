@@ -5,6 +5,7 @@ import { expect, it, vi } from 'vitest'
 import { parse } from 'yaml'
 import type { HermesClient } from './client'
 import { HermesClientError } from './types'
+import { withBreakdownResources } from '../../../src/workbench/dramaAssets/breakdownResourceReader'
 import { runHermesDramaDraft } from './dramaDraftRun'
 
 const mocks = vi.hoisted(() => ({
@@ -43,5 +44,39 @@ it('resumes a segment on its own Hermes session and isolates the next segment', 
     controller.abort()
     await expect(runHermesDramaDraft(request)).rejects.toThrow()
     expect(startRun).toHaveBeenCalledTimes(3)
+  } finally { fs.rmSync(root, { recursive: true, force: true }) }
+})
+
+it('returns a reference request as text and completes the same segment when Hermes history is unavailable', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'drama-hermes-reference-'))
+  try {
+    mocks.home.mockReturnValue(root)
+    const file = 'references/02-data-schema.md', reference = 'schema-confirmed-726'
+    const action = JSON.stringify({ readBreakdownResource: file })
+    const final = JSON.stringify({ assets: [reference] })
+    const requests: Array<{ sessionId: string; input: string; instructions: string; conversationHistory: unknown[] }> = []
+    const client = {
+      startRun: vi.fn(async (request: (typeof requests)[number]) => { requests.push(request); return { runId: 'run' } }),
+      requestDesktopApi: vi.fn(async () => { throw new HermesClientError('http', 'session_not_found', 404) }),
+      streamRun: vi.fn(async () => ({ status: 'completed', output: requests.length === 1 ? action : final })),
+      stopRun: vi.fn(),
+    }
+    const task = '整理本场南站的人物清单'
+    const intermediate: string[] = []
+    const result = await withBreakdownResources({ task, resources: { [file]: reference }, hasHistory: false, send: async prompt => {
+      const reply = await runHermesDramaDraft({ projectId: 'p1', root, threadId: 'drama-draft-first',
+        runtime: { provider: 'custom', model: 'fixture', apiKey: 'test', baseUrl: 'https://example.invalid/v1' },
+        prompt, signal: new AbortController().signal, attachments: [], emit: vi.fn(), createClient: () => client as unknown as HermesClient })
+      intermediate.push(reply.text)
+      return reply.text
+    } })
+    expect(intermediate).toEqual([action, final])
+    expect(result).toBe(final)
+    expect(requests[0].instructions).toContain('readBreakdownResource')
+    expect(requests[0].input).not.toContain(reference)
+    expect(requests[1].input).toContain(task)
+    expect(requests[1].input).toContain(reference)
+    expect(requests[1].sessionId).toBe(requests[0].sessionId)
+    expect(requests[1].conversationHistory).toEqual([])
   } finally { fs.rmSync(root, { recursive: true, force: true }) }
 })

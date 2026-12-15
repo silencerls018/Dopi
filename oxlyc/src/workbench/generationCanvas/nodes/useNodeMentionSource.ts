@@ -12,9 +12,12 @@
 import React from 'react'
 import { useTranslation } from 'react-i18next'
 import { useGenerationCanvasStore } from '../store/generationCanvasStore'
+import { useProjectCanvasStore } from '../../project/projectCanvasStore'
+import { selectedSharedDiagramSource, shotDiagramMentionForInsert } from './shotDiagramMentionChoices'
 import { showInfoToast } from '../../../utils/showInfoToast'
 import { resolveReferenceSlots } from '../runner/referenceSlots'
 import { referenceSlotStorage } from './controls/archetypeMeta'
+import { mentionKindForSlot } from './referenceNumbering'
 import { validateReferenceEdge } from '../agent/referenceEdgeCapability'
 import { buildMentionCandidates, currentMentionReferences, planMentionInsert, type MentionLibraryAsset } from './mentionCandidates'
 import type { MentionSuggestionItem } from '../../assets/AssetMentionSuggestionList'
@@ -25,7 +28,7 @@ import type { SceneCharacterLooks } from '../../project/videoAssetCatalog'
 export function useNodeMentionSource(node: GenerationCanvasNode, libraryAssets: readonly MentionLibraryAsset[], sceneLooks?: SceneCharacterLooks): {
   /** 有序参考 url（chip 编号真相源，喂 PromptEditor 的 mentionCandidates）。 */
   orderedMentionReferences: PromptMentionReference[]
-  mentionSearch: (query: string) => MentionSuggestionItem[]
+  mentionSearch: (query: string, insideAssetSection?: boolean) => MentionSuggestionItem[]
   /** 选中候选 → 真正的 chip 引用（编号 + 档案措辞）；建引用失败返回 null = 不插 chip。 */
   onMentionSelect: (item: MentionSuggestionItem) => PromptMentionReference | null
 } {
@@ -38,14 +41,18 @@ export function useNodeMentionSource(node: GenerationCanvasNode, libraryAssets: 
     [node, nodes, edges],
   )
 
-  const mentionSearch = React.useCallback((query: string): MentionSuggestionItem[] => {
+  const mentionSearch = React.useCallback((query: string, insideAssetSection = false): MentionSuggestionItem[] => {
     const state = useGenerationCanvasStore.getState()
     const target = state.nodes.find((candidate) => candidate.id === node.id) ?? node
+    const project = useProjectCanvasStore.getState()
     return buildMentionCandidates({
       target,
       nodes: state.nodes,
       edges: state.edges,
       libraryAssets,
+      activeCanvasId: project.activeCanvasId,
+      canvases: project.canvases,
+      insideAssetSection,
       sceneLooks,
       query,
       // 措辞跟档案走（6home：图1 / 音频1，和真正发出去的 @图1 一致）；档案没声明就沿用
@@ -67,6 +74,18 @@ export function useNodeMentionSource(node: GenerationCanvasNode, libraryAssets: 
   }, [libraryAssets, node, sceneLooks, t])
 
   const onMentionSelect = React.useCallback((item: MentionSuggestionItem): PromptMentionReference | null => {
+    if (item.key.startsWith('shot-diagram:')) {
+      const state = useGenerationCanvasStore.getState()
+      const target = state.nodes.find(candidate => candidate.id === node.id)
+      const reference = target && shotDiagramMentionForInsert(target,state.nodes,state.edges,item.url)
+      if (!reference) showInfoToast('这张站位图已变更，请重新选择完成的图片。')
+      if (target && reference) {
+        const selected=selectedSharedDiagramSource(target,state.nodes,state.edges,item.key,item.url)
+        if (selected && validateReferenceEdge(selected,target,'character_ref').ok)
+          state.connectNodes(selected.id,target.id,'character_ref')
+      }
+      return reference ?? null
+    }
     const plan = planMentionInsert({
       key: item.key,
       url: item.url,
@@ -103,19 +122,21 @@ export function useNodeMentionSource(node: GenerationCanvasNode, libraryAssets: 
       }
       store.connectNodes(plan.sourceNodeId, node.id)
     } else {
-      // 素材库素材 → 落进同媒体类型的数组参考槽（与拖文件进卡同一条存储路径）。
-      const slot = resolveReferenceSlots(target, store.nodes, store.edges).find((candidate) => candidate.accept.includes(plan.assetKind))
-      if (!slot) { showInfoToast(t('connection.unsupported')); return null }
-      if (slot.fills.length >= slot.max) {
-        showInfoToast(t('connection.slotsFull', { max: slot.max }))
+      // Library files fill a matching upload slot; frame slots store a single image URL.
+      const slots = resolveReferenceSlots(target, store.nodes, store.edges).filter(candidate =>
+        candidate.accept.includes(plan.assetKind) && mentionKindForSlot(candidate.slotKind) === plan.assetKind)
+      if (!slots.length) { showInfoToast(t('connection.unsupported')); return null }
+      const slot = slots.find(candidate => candidate.fills.length < candidate.max)
+      if (!slot) {
+        showInfoToast(t('connection.slotsFull', { max: slots.reduce((sum, item) => sum + item.max, 0) }))
         return null
       }
       const storage = referenceSlotStorage({ kind: slot.slotKind })
       if (!storage) return null
       const meta = (target.meta || {}) as Record<string, unknown>
       const existing = Array.isArray(meta[storage.metaKey]) ? (meta[storage.metaKey] as string[]) : []
-      if (!existing.includes(plan.url)) {
-        store.updateNode(node.id, { meta: { ...meta, [storage.metaKey]: [...existing, plan.url] } })
+      if (!storage.isArray || !existing.includes(plan.url)) {
+        store.updateNode(node.id, { meta: { ...meta, [storage.metaKey]: storage.isArray ? [...existing, plan.url] : plan.url } })
       }
     }
 

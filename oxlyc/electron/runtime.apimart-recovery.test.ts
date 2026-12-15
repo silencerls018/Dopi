@@ -5,14 +5,14 @@ import { beforeEach, afterEach, describe, it, expect, vi } from 'vitest';
 import { apimartAdapter } from './providerAdapter/apimartAdapter';
 
 let root = '';
-vi.mock('electron', () => ({ app: { getPath: () => root, getAppPath: () => process.cwd() }, safeStorage: { isEncryptionAvailable: () => false } }));
+vi.mock('electron', async () => ({ app: { getPath: () => root, getAppPath: () => process.cwd() }, safeStorage: (await import('./testSupport/testSafeStorage')).testSafeStorage }));
 beforeEach(() => { root = fs.mkdtempSync(path.join(os.tmpdir(), 'oxlyc-async-recovery-')); vi.resetModules(); });
 afterEach(() => { vi.unstubAllGlobals(); fs.rmSync(root, { recursive: true, force: true }); });
 
 async function seed(modelKey = 'midjourney', withMapping = true) {
   const store = await import('./catalog/catalogStore');
   const vendor = store.upsertModelCatalogVendor({ key: 'api-test', name: 'Test', baseUrlHint: 'https://api.apimart.ai', authType: 'bearer', enabled: true });
-  store.upsertModelCatalogVendorApiKey('api-test', { apiKey: 'test-not-a-real-key' });
+  await store.upsertModelCatalogVendorApiKey('api-test', { apiKey: 'test-not-a-real-key' });
   const model = store.upsertModelCatalogModel({ vendorKey: 'api-test', modelKey, kind: 'image', enabled: true, meta: { adapter: { state: withMapping ? 'configured' : 'failed' } } });
   if (withMapping) for (const mode of apimartAdapter(vendor, [model])!.models[0].modes) store.upsertModelCatalogMapping({ vendorKey: 'api-test', modelKey, ...mode, enabled: true, name: 'Test' });
 }

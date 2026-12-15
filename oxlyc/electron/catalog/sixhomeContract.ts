@@ -11,7 +11,6 @@
 // 所以本通道**不开任何浏览器窗口**：Electron 持久 session 分区管 cookie（落盘），掉线后用 /loginact 自动续登。
 // 字段名抄自线上 #addform 的 name 属性——不是猜的，改动必须先复核线上表单。
 
-export const SIXHOME_VENDOR_KEY = "sixhome";
 export const SIXHOME_BASE_URL = "https://createus.6home.cn";
 /** 持久分区：cookie 落盘，掉线后若仍在有效期内无需重新登录。 */
 export const SIXHOME_SESSION_PARTITION = "persist:sixhome";
@@ -70,6 +69,28 @@ export function readSixhomeWireParam(params: Record<string, unknown>, wire: Sixh
   const value = params[wire];
   if (value !== undefined && value !== null && value !== "") return value;
   return params[SIXHOME_WIRE_PARAM_SOURCE[wire]];
+}
+
+export function readSixhomeVideoOptions(params: Record<string, unknown>) {
+  const str = (wire: SixhomeWireParam): string => {
+    const value = readSixhomeWireParam(params, wire);
+    return value === undefined || value === null ? "" : String(value).trim();
+  };
+  const bool = (wire: SixhomeWireParam, fallback: boolean): boolean => {
+    const value = readSixhomeWireParam(params, wire);
+    if (value === undefined || value === null || value === "") return fallback;
+    if (typeof value === "boolean") return value;
+    const text = String(value).toLowerCase();
+    return text === "true" || text === "1" || text === "on" || text === "yes";
+  };
+  return {
+    quality: str("quality"),
+    aspectRatio: str("aspectRatio"),
+    duration: Number.parseInt(str("duration"), 10) || 0,
+    generateAudio: bool("generateAudio", true),
+    multiCamera: bool("multiCamera", true),
+    renderCount: Number.parseInt(str("renderCount"), 10) || 1,
+  };
 }
 
 /**
@@ -715,7 +736,14 @@ export function extractSixhomeVisibleText(html: string): string {
  */
 export function looksLikeLoggedOut(status: number, finalUrl: string, bodyText: string): boolean {
   if (status === 401 || status === 403) return true;
-  if (/\/login\b/i.test(finalUrl)) return true;
   if (status >= 300 && status < 400) return true;
-  return /name="username"[\s\S]{0,400}name="password"/i.test(bodyText);
+  return isSixhomeLoginPage(finalUrl, bodyText);
+}
+
+export function isSixhomeLoginPage(finalUrl: string, bodyText: string): boolean {
+  if (/\/login\b/i.test(finalUrl.split(/[?#]/, 1)[0])) return true;
+  if (!/\bpassword\b/i.test(bodyText)) return false;
+  const inputs = bodyText.match(/<input\b[^>]*>/gi) ?? [];
+  const names = inputs.map(tag => attrOf(tag, "name").toLowerCase());
+  return names.includes("username") && names.includes("password");
 }

@@ -2,12 +2,19 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { app } from 'electron';
+import type { DoubaoMediaInput } from './media';
+import type { DoubaoMediaTurn } from './projectChat';
+import type { DoubaoMediaOptions } from '../nativeMedia/doubaoModels';
+export type { DoubaoMediaOptions } from '../nativeMedia/doubaoModels';
 export type DoubaoModel = { id: string; name: string; nativeId: string; isDefault?: boolean; protocol: { key: string; ndt: number; provider: string; extraParams?: Record<string, unknown> } };
 export type DoubaoInventory = { account: string; version: string; models: DoubaoModel[] };
 export type DoubaoLocation = { executablePath: string; dataDir: string };
 export type DoubaoReceipt = { conversationId?: string; runId?: string; localMessageId?: string; phase?: 'submitting' };
 type RawInventory = Omit<DoubaoInventory, 'models'> & { models: Array<Omit<DoubaoModel, 'nativeId'>> };
 type Bridge = {
+  probeMedia: (location: DoubaoLocation) => Promise<{ account: string; version: string; options: DoubaoMediaOptions }>;
+  runMedia: (options: DoubaoLocation & Omit<DoubaoMediaInput, 'signal' | 'onSubmitted'>, signal: AbortSignal,
+    onSubmitted?: (conversationId: string) => void) => Promise<{ url: string; fallbackUrl?: string; conversationId: string; actualModel?: string; turn?: DoubaoMediaTurn }>;
   connectionStatus: (location: DoubaoLocation) => Promise<{ available: boolean; identityMismatch?: boolean }>;
   probe: (location: DoubaoLocation) => Promise<RawInventory>;
   run: (options: DoubaoLocation & { account: string; model: DoubaoModel['protocol']; prompt: string; timeoutMs: number }, signal: AbortSignal, onReceipt?: (receipt: DoubaoReceipt) => void) => Promise<{ text: string }>;
@@ -36,6 +43,14 @@ export async function probeDoubao(location: DoubaoLocation): Promise<DoubaoInven
 }
 export async function doubaoConnectionStatus(location: DoubaoLocation) {
   return (await bridge()).connectionStatus(location);
+}
+export async function probeDoubaoMedia(location: DoubaoLocation) {
+  return (await bridge()).probeMedia(location);
+}
+export async function submitDoubaoMedia({ signal, onSubmitted, ...input }: DoubaoMediaInput) {
+  const location = resolveDoubaoLocation();
+  if (!location) throw new Error('请先安装豆包桌面客户端');
+  return (await bridge()).runMedia({ ...location, ...input }, signal, onSubmitted);
 }
 export async function runDoubao(location: DoubaoLocation, inventory: DoubaoInventory, model: string, prompt: string, signal: AbortSignal, timeoutMs: number, onReceipt?: (receipt: DoubaoReceipt) => void) {
   const selected = inventory.models.find(row => row.id === model);

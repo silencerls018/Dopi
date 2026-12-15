@@ -26,7 +26,7 @@ const MODES: readonly DesktopProxyMode[] = ['system', 'custom', 'off']
  * 却按直连在跑——这时说「直连」是误导，必须说「检测到 SOCKS · 未生效」（同 describeNetworkError 的取舍）。
  * 纯函数，直测。
  */
-export function proxyPillTone(status: DesktopProxyStatus): { key: string; ok: boolean } {
+function proxyPillTone(status: DesktopProxyStatus): { key: string; ok: boolean } {
   if (status.unsupported) return { key: 'pillUnsupported', ok: false }
   if (status.mode === 'off' || !status.activeUrl) return { key: 'pillDirect', ok: false }
   return { key: status.mode === 'custom' ? 'pillCustom' : 'pillSystem', ok: true }

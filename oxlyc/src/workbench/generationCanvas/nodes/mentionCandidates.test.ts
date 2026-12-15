@@ -120,6 +120,61 @@ describe('buildMentionCandidates — 完整素材', () => {
   })
 })
 
+describe('current canvas name priority', () => {
+  const target = { ...videoNode('target', '镜头', 'out.mp4'), meta: { archetype: { id: 'seedance-2', modeId: 'omni' } } } as GenerationCanvasNode
+  const canvas = (id: string, nodes: GenerationCanvasNode[]) => ({ id, name: id, createdAt: 1, updatedAt: 1,
+    snapshot: { nodes, edges: [], groups: [] } })
+  const localUrl = 'https://x/local.png', remoteUrl = 'https://x/other.png'
+  const wardrobe = { id: 'wardrobe', name: '礼服造型', aliases: ['ROBIN'], imageUrl: remoteUrl, category: 'character' as const, sceneIds: [], canvasIds: [] }
+  const library = { id: 'global', name: wardrobe.name, kind: 'image' as const, url: remoteUrl, dramaAsset: wardrobe }
+  const sceneLooks = new Map([['Robin', new Set([wardrobe.id])]])
+  const local = imageNode('local', 'ＲＯＢＩＮ', localUrl)
+  const other = imageNode('different', 'Robin', 'https://x/elsewhere.png')
+  const edges = [{ id: 'previous', source: 'proxy', target: target.id, mode: 'character_ref' }] as GenerationCanvasEdge[]
+  const proxy = { ...imageNode('proxy', 'Robin', remoteUrl), meta: { projectReferenceProxy: true } }
+
+  it.each(['character', 'scene', 'prop'] as const)('prefers the exact local %s across semantic sections, connected sources and role aliases', semanticTag => {
+    const candidates = build({ target, nodes: [target, proxy, { ...local, meta: { visualTag: semanticTag } }], edges,
+      libraryAssets: [library], canvases: [canvas('elsewhere', [other])], activeCanvasId: 'here', sceneLooks, query: 'robin' })
+    expect(candidates.map(c => [c.sourceNodeId, c.semanticTag, c.url])).toEqual([['local', semanticTag, localUrl]])
+    expect(planMentionInsert(candidates[0])).toEqual({ kind: 'connect', sourceNodeId: 'local', url: localUrl, assetKind: 'image' })
+  })
+
+  it('reuses an already connected local file by title with its real reference number', () => {
+    const result = build({ target, nodes: [target, local], edges: [{ ...edges[0], source: local.id }],
+      libraryAssets: [library], sceneLooks, query: 'robin' })
+    expect(result).toHaveLength(1)
+    expect(planMentionInsert(result[0])).toEqual({ kind: 'insert', index: 1, url: localUrl, assetKind: 'image' })
+  })
+
+  it('keeps an unavailable local prop from silently resolving to a remote image and preserves audio and video choices', () => {
+    const pending = imageNode('pending', '手机')
+    const audio = audioNode('sound', '手机', 'https://x/local.wav'), video = videoNode('clip', '手机', 'https://x/local.mp4')
+    const remote = [imageNode('remote-image', '手机', remoteUrl), audioNode('remote-audio', '手机', 'other.wav'), videoNode('remote-video', '手机', 'other.mp4')]
+    const params = { target, nodes: [target, pending, audio, video], activeCanvasId: 'here', canvases: [canvas('away', remote)],
+      libraryAssets: [{ id: 'file', name: '手机.png', url: 'library.png', kind: 'image' as const }] }
+    for (const query of ['手机', '手', '']) {
+      const found = build({ ...params, query })
+      expect(found.map(c => c.url).sort()).toEqual([audio.result!.url!, video.result!.url!].sort())
+    }
+    const noLocal = build({ ...params, nodes: [target, audio], query: '手机' })
+    expect(noLocal.map(c => c.url)).toEqual([audio.result!.url, remoteUrl, 'other.mp4', 'library.png'])
+  })
+
+  it('offers each local variant and uses a different canvas as an attach-by-URL fallback only when the live name is absent', () => {
+    const stale = { ...other, title: 'Robin', result: { ...other.result!, url: 'https://x/stale.png' } }
+    const params = { target, query: 'robin', activeCanvasId: 'here',
+      canvases: [canvas('here', [stale]), canvas('away', [other])] }
+    const variant = imageNode('second', 'Robin', 'https://x/variant.png')
+    const choices = build({ ...params, nodes: [target, local, variant] })
+    expect(choices.map(c => c.sourceNodeId)).toEqual(['second', 'local'])
+    const fallback = build({ ...params, nodes: [target] })
+    expect(fallback).toHaveLength(1)
+    expect(planMentionInsert(fallback[0])).toEqual({ kind: 'attach', url: other.result!.url, assetKind: 'image' })
+    expect(build({ target, nodes: [target], sceneLooks, libraryAssets: [library], query: 'robin' }).map(c => c.url)).toEqual([remoteUrl])
+  })
+})
+
 describe('planMentionInsert — 选中后该干什么', () => {
   it('已是参考 → 直接插 chip，编号 = 下标+1', () => {
     expect(planMentionInsert({ key: 'k', url: 'u', label: '图片2', group: 'current', assetKind: 'image', referenceIndex: 1 }))

@@ -3,6 +3,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { parse } from 'yaml'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+vi.mock('electron', async () => ({ safeStorage: (await import('../testSupport/testSafeStorage')).testSafeStorage }))
 import { withLibtvMcpRegistration, syncLibtvMcpProfiles, libtvMcpServerName } from './libtvMcpProfiles'
 import { setLibtvMcpEnabled, saveLibtvMcpCredentials } from './libtvMcpStore'
 import { ensureToken } from '../capabilityCore/security'
@@ -40,9 +41,9 @@ describe('LibTV Agent registration', () => {
     expect(() => withLibtvMcpRegistration('broken: [', url, 'local-fixture', true)).toThrow()
     expect(() => withLibtvMcpRegistration(original, 'https://evil.example/mcp', 'secret', true)).toThrow()
   })
-  it('syncs existing managed profiles and future registrations, leaving unrelated profiles alone', () => {
+  it('syncs existing managed profiles and future registrations, leaving unrelated profiles alone', async () => {
     ensureToken(); writeMcpPort(49152); setLibtvMcpEnabled(true)
-    saveLibtvMcpCredentials({ redirectUrl: 'http://127.0.0.1:1234/callback', tokens: { access_token: 'fixture', token_type: 'Bearer' } })
+    await saveLibtvMcpCredentials({ redirectUrl: 'http://127.0.0.1:1234/callback', tokens: { access_token: 'fixture', token_type: 'Bearer' } })
     const profile = path.join(directory, 'hermes', 'profiles', 'director', 'config.yaml')
     const bot = path.join(directory, 'hermes', 'profiles', 'private-bot', 'config.yaml')
     for (const file of [profile, bot]) fs.mkdirSync(path.dirname(file), { recursive: true })
@@ -60,15 +61,15 @@ describe('LibTV Agent registration', () => {
     expect(syncLibtvMcpProfiles()).toBe(2)
     expect(parse(fs.readFileSync(profile, 'utf8')).mcp_servers[libtvMcpServerName('director')].enabled).toBe(false)
   })
-  it('does not make an enabled but tokenless OAuth registration block native startup; reauthorization restores it', () => {
+  it('does not make an enabled but tokenless OAuth registration block native startup; reauthorization restores it', async () => {
     ensureToken(); writeMcpPort(49152); setLibtvMcpEnabled(true)
     const file = path.join(directory, 'hermes/profiles/director/config.yaml')
     fs.mkdirSync(path.dirname(file), { recursive: true })
     fs.writeFileSync(file, withLibtvMcpRegistration(original, url, 'local-fixture', true, 'director'))
-    saveLibtvMcpCredentials({ redirectUrl: 'http://127.0.0.1:1234/callback', client: { client_id: 'fixture' } })
+    await saveLibtvMcpCredentials({ redirectUrl: 'http://127.0.0.1:1234/callback', client: { client_id: 'fixture' } })
     syncLibtvMcpProfiles()
     expect(parse(fs.readFileSync(file, 'utf8')).mcp_servers[libtvMcpServerName('director')].enabled).toBe(false)
-    saveLibtvMcpCredentials({ redirectUrl: 'http://127.0.0.1:1234/callback', tokens: { access_token: 'fixture', token_type: 'Bearer' } })
+    await saveLibtvMcpCredentials({ redirectUrl: 'http://127.0.0.1:1234/callback', tokens: { access_token: 'fixture', token_type: 'Bearer' } })
     syncLibtvMcpProfiles()
     const restored = parse(fs.readFileSync(file, 'utf8'))
     expect(restored.mcp_servers[libtvMcpServerName('director')]).toMatchObject({ enabled: true, lazy: true })

@@ -31,6 +31,7 @@ export function legacyWorkChoices(root: string, projectId: string): LegacyChoice
         source: { path: sourceOrigin?.path ?? source.path, startLine, endLine: startLine + saved.sceneText.split(/\r?\n/).length - 1 },
         sourceText: saved.sceneText, snapshotPath, sceneLabel: state.scope.sceneId, sources: saved.sources,
         handoffId: state.handoffId, createdAt: state.updatedAt,
+        ...(saved.sources.director?.payload.continuityVersion === 1 ? { continuityVersion: 1 as const } : {}),
         ...(saved.sources.director?.payload.coverageVersion === 1 ? { coverageVersion: 1 as const } : {}) }
       return [{ scene: work.sceneLabel, workRef: saveWork(root, work), source: work.source, roles: Object.keys(work.sources), status: state.status, createdAt: work.createdAt }]
     } catch {

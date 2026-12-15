@@ -11,8 +11,9 @@ const NETWORK: Partial<Record<NativeCanvasAgent, NativeNetworkProvider>> = {
 }
 
 /** Connection actions live in the header, outside the message composer. */
-export function CanvasConnectionSettings({ agent, name, status, loading, refreshing, checkingClients, onRefresh }: {
+export function CanvasConnectionSettings({ agent, name, status, capabilityNote, loading, refreshing, checkingClients, onRefresh }: {
   agent: NativeCanvasAgent; name: string; status: string; loading: boolean; refreshing: boolean; checkingClients: boolean; onRefresh: () => void
+  capabilityNote?: string
 }): JSX.Element {
   const [open, setOpen] = React.useState(false)
   const ref = React.useRef<HTMLDivElement>(null)
@@ -34,6 +35,7 @@ export function CanvasConnectionSettings({ agent, name, status, loading, refresh
       <div className="canvas-assistant__skill-heading"><strong>{name} · 连接设置</strong><WorkbenchIconButton label="关闭连接设置" icon={<IconX size={14} />} onClick={() => setOpen(false)} /></div>
       <div className="canvas-assistant__connection-status"><span role="status">{loading ? '正在检测…' : checkingClients ? '正在后台刷新…' : refreshing ? '正在更新模型列表…' : status}</span>
         <WorkbenchIconButton label="刷新本机智能体" disabled={loading || refreshing || checkingClients} icon={<IconRefresh size={14} />} onClick={onRefresh} /></div>
+      {capabilityNote && <p>{capabilityNote}</p>}
       {provider ? <NativeAccountNetworkSwitch key={agent} provider={provider} name={name} /> : null}
       <AuthorSupport context="about" />
     </div> : null}

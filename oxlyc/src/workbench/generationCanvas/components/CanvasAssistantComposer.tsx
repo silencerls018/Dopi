@@ -2,25 +2,40 @@ import { IconPlayerStopFilled, IconPlus, IconSend2 } from '@tabler/icons-react'
 import { WorkbenchIconButton } from '../../../design'
 import { AutoGrowTextarea } from '../../ai/composer/AutoGrowTextarea'
 import { handleAiComposerKeyDown } from '../../ai/aiComposerKeyboard'
-import { useId, type ReactNode, type Ref } from 'react'
+import { useId, useSyncExternalStore, type ComponentProps, type ReactNode, type Ref } from 'react'
 import { AttachmentRail } from '../../ai/composer/AttachmentRail'
 import type { useNativeCanvasAttachments } from './useNativeCanvasAttachments'
 import { FOCUS_CANVAS_CHAT_REFERENCE_EVENT } from '../agent/canvasChatReferences'
 import '../styles/canvasAssistantAttachments.css'
+import { ShotBlockingModelPicker } from './ShotBlockingModelPicker'
+import { isShotBlockingDraftRequest } from './shotBlockingDraft'
 
-export type CanvasAssistantMode = 'agent' | 'chat' | 'refine'
+// Keep controlled input updates local, including IME composition and external draft restores.
+export function CanvasDraftComposer({ subscribe, getDraft, ...props }: Omit<ComponentProps<typeof CanvasAssistantComposer>, 'draft'> & {
+  subscribe: (notify: () => void) => () => void
+  getDraft: () => string
+}) {
+  const draft = useSyncExternalStore(subscribe, getDraft)
+  return <CanvasAssistantComposer {...props} draft={draft} />
+}
 
-export function CanvasAssistantComposer({ draft, busy, paused, inputDisabled = paused, onDraftChange, onSubmit, onStop, controls, hint, placeholder, formRef, attachmentInput, attachmentScope }: {
+export function CanvasAssistantComposer({ draft, busy, paused, inputDisabled = paused, onDraftChange, onSubmit, onStop, controls, hint, placeholder, formRef, attachmentInput, attachmentScope, draftScope, leading }: {
   draft: string; busy: boolean; paused?: boolean; inputDisabled?: boolean
   onDraftChange: (value: string) => void; onSubmit: () => void; onStop: () => void
   controls?: ReactNode; hint?: string; placeholder?: string
   formRef?: Ref<HTMLFormElement>
   attachmentInput?: ReturnType<typeof useNativeCanvasAttachments>
   attachmentScope?: { projectId: string; canvasId: string }
+  draftScope?: string
+  leading?: ReactNode
 }): JSX.Element {
   const hintId = useId()
   const hasDraft = !!draft.trim() || !!attachmentInput?.availableCount
   const showStop = busy && !hasDraft
+  const textarea = <AutoGrowTextarea aria-label="画布助手输入" aria-describedby={hintId} placeholder={placeholder || '告诉我想怎样调整画布…'} value={draft} disabled={inputDisabled}
+    onPaste={attachmentInput?.handlePaste}
+    onChange={event => onDraftChange(event.target.value)}
+    onKeyDown={event => handleAiComposerKeyDown(event, () => event.currentTarget.form?.requestSubmit())} />
   const help = hint || (paused ? '项目正在切换或重置' : '修改可通过画布撤销')
   return <form ref={formRef} className="canvas-assistant__composer" onSubmit={event => { event.preventDefault(); if (!paused && !attachmentInput?.blocked) onSubmit() }}
     data-canvas-chat-drop={attachmentScope ? 'assistant' : undefined} data-project-id={attachmentScope?.projectId} data-canvas-id={attachmentScope?.canvasId}
@@ -37,10 +52,8 @@ export function CanvasAssistantComposer({ draft, busy, paused, inputDisabled = p
         {attachmentInput.blocked ? <div className="canvas-assistant__attachment-hint">附件正在准备或导入失败；完成或移除后即可发送。</div> : null}
         {attachmentInput.error ? <div className="canvas-assistant__native-error" role="alert">{attachmentInput.error}<button type="button" aria-label="关闭附件提示" onClick={attachmentInput.clearError}>×</button></div> : null}
       </> : null}
-      <AutoGrowTextarea aria-label="画布助手输入" aria-describedby={hintId} placeholder={placeholder || '告诉我想怎样调整画布…'} value={draft} disabled={inputDisabled}
-        onPaste={attachmentInput?.handlePaste}
-        onChange={event => onDraftChange(event.target.value)}
-        onKeyDown={event => handleAiComposerKeyDown(event, () => event.currentTarget.form?.requestSubmit())} />
+      {leading ? <div className="pet-dialog__line">{leading}{textarea}</div> : textarea}
+      {isShotBlockingDraftRequest(draft) && <ShotBlockingModelPicker key={draftScope} draft={draft} disabled={inputDisabled} onChange={onDraftChange}/>}
       <div className="canvas-assistant__composer-footer">
         <div className="canvas-assistant__composer-controls">{controls || <div className="canvas-assistant__hermes-controls">
           {attachmentInput ? <WorkbenchIconButton type="button" label="添加附件" title="添加文件，包括图片、文档和压缩包" disabled={inputDisabled}

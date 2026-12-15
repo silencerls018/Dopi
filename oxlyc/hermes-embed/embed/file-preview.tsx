@@ -17,8 +17,10 @@ function FileContent({ target, reload }: { target: PreviewTarget; reload: number
     setSource(false)
     const file = target.path || target.source
     const read = target.previewKind === 'image'
-      ? window.hermesDesktop.readFileDataUrl(file).then(dataUrl => ({ dataUrl }))
-      : window.hermesDesktop.readFileText(file).then(text => ({ text }))
+      ? window.hermesDesktop.readFileDataUrl(file).then(dataUrl =>
+          typeof dataUrl === 'string' ? { dataUrl } : { error: dataUrl.message || dataUrl.error })
+      : window.hermesDesktop.readFileText(file).then(text =>
+          'error' in text ? { error: text.message || text.error } : { text })
     void read.then(value => { if (active) setState(value) }).catch(error => {
       if (active) setState({ error: error instanceof Error ? error.message : String(error) })
     })

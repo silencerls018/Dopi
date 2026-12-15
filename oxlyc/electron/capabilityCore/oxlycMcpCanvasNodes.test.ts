@@ -10,6 +10,7 @@ type RpcMessage = { jsonrpc?: string; id?: unknown; method?: string; params?: Re
 
 class CanvasNodeHarness {
   readonly invoke = vi.fn(async (method: string, params: Record<string, unknown>) => {
+    if (method === 'canvas.scene') return { placed: ['diagram'] }
     if (method === 'canvas.addNodes') {
       const nodes = Array.isArray(params.nodes) ? params.nodes : []
       return { ids: nodes.map(() => `node-${Math.random().toString(36).slice(2)}`), cancelled: false }
@@ -24,8 +25,9 @@ class CanvasNodeHarness {
   private queue: RpcMessage[] = []
   private waiters: Array<(msg: RpcMessage) => void> = []
 
-  constructor() {
+  constructor(canvasTaskAuthorization = false) {
     const transport: McpTransport = {
+      canvasTaskAuthorization,
       send: (message) => {
         const msg = message as RpcMessage
         const waiter = this.waiters.shift()
@@ -60,6 +62,45 @@ async function listTools(h: CanvasNodeHarness): Promise<Array<{ name: string; de
   const res = await h.call(2, 'tools/list')
   return (res.result as { tools: Array<{ name: string; description?: string; inputSchema?: { required?: string[] } }> }).tools
 }
+
+it('exposes prompt references to canvas assistants and forwards the chosen prompt nodes to generation', async () => {
+  const h = new CanvasNodeHarness(true)
+  const tools = await listTools(h)
+  expect(tools.find(tool => tool.name === 'oxlyc_generate')?.inputSchema).toMatchObject({
+    properties: { assetReference: { required: ['name', 'description', 'nodeIds'] } },
+  })
+  h.invoke.mockResolvedValueOnce({ placed: ['asset'] })
+  const assetReference = { name: '怀表', description: '银壳，表盖磨损', nodeIds: ['shot'] }
+  const args = { projectId: 'project', intent: 'image', prompt: '怀表特写', modelKey: 'image', vendor: 'fixture', assetReference }
+  await h.call(3, 'tools/call', { name: 'oxlyc_generate', arguments: args })
+  expect(h.invoke).toHaveBeenCalledWith('generate', expect.objectContaining(args))
+})
+
+it('advertises and passes typed shot positions through the Hermes MCP draft tool and rejects unbound or media-tag cues', async () => {
+  expect((await listTools(new CanvasNodeHarness())).some(tool => tool.name === 'oxlyc_scene_canvas')).toBe(false)
+  const h = new CanvasNodeHarness(true)
+  const tools = await listTools(h)
+  expect(tools.find(tool => tool.name === 'oxlyc_scene_canvas')?.inputSchema).toMatchObject({
+    properties:{drafts:{items:{properties:{shotBlockingCue:{properties:{actors:{minItems:0,items:{required:['name','color','position']}}}}}}}}})
+  const cue = {actors:[{name:'NOAH',color:'红色',position:'场地左侧',facing:'球门'}],appliesTo:'碰手套结束'}
+  const draft = {kind:'image',key:'N01',title:'站位',prompt:'门前线稿',blockingForVideoNodeId:'video',shotBlockingCue:cue}
+  const params = {projectId:'test',action:'place',scene:'fixture',drafts:[draft]}
+  const call = (id:number, data:unknown) => h.call(id,'tools/call',{name:'oxlyc_scene_canvas',arguments:data})
+  expect((await call(3,params)).result).not.toHaveProperty('isError',true)
+  expect(h.invoke).toHaveBeenCalledWith('canvas.scene',{projectId:'test',request:{action:'place',scene:'fixture',drafts:[draft]}})
+  const empty = {...draft,shotBlockingCue:{actors:[],appliesTo:'空冰场'}}
+  expect((await call(4,{...params,drafts:[empty]})).result).not.toHaveProperty('isError',true)
+  expect(h.invoke).toHaveBeenLastCalledWith('canvas.scene',{projectId:'test',request:{action:'place',scene:'fixture',drafts:[empty]}})
+  for (const invalid of [{...draft,blockingForVideoNodeId:undefined},
+    {...draft,shotBlockingCue:{actors:[{name:'NOAH',color:'红色',position:'@[asset:diagram]'}]}}]) {
+    expect((await call(5,{...params,drafts:[invalid]})).result).toMatchObject({isError:true})
+  }
+  for (const [expected,actor] of [['姓名重复',{name:' no Ah ',color:'蓝'}],['线色重复',{name:'ADRIAN',color:' 红 '}]] as const) {
+    const invalid = {...draft,shotBlockingCue:{actors:[...cue.actors,{...actor,position:'右侧'}]}}
+    expect((await call(6,{...params,drafts:[invalid]})).result).toMatchObject({isError:true,content:[{text:expect.stringContaining(expected)}]})
+  }
+  expect(h.invoke).toHaveBeenCalledTimes(2)
+})
 
 describe('oxlyc-mcp · Phase 4 画布草稿节点工具', () => {
   it('tools/list 暴露 oxlyc_create_image_node / oxlyc_create_video_node，且必需 prompt', async () => {

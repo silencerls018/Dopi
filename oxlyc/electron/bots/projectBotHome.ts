@@ -1,8 +1,10 @@
 import { waitForDesktopStartup } from '../desktopStartupReadiness';
 import { waitForPortableRuntimeReady } from '../ai/hermes/portableRuntimeBinding';
 import { app } from 'electron';
+import { preferredHermesLocale } from './botWebappLocale';
 import fs from 'node:fs';
 import { migrateCrewWorkflowSafety } from '../roles/crewWorkflowSafetyMigration';
+import { migrateShotContinuityDefaults } from '../roles/creativeOnlyWorkflowMigration';
 import { retireLegacyArtReferences } from '../roles/retiredArtReferences';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
@@ -17,16 +19,19 @@ import { ensureRoleWikiPlugin } from '../ai/hermes/roleWikiPlugin';
 import { listProjectRoleProfiles } from '../roles/roleProfileStore';
 import { profileNameForRole } from '../ai/hermes/roleProfileSync';
 import { projectBoardId } from '../kanban/projectBoard';
+import { relocateProjectBoardDirectory } from '../ai/hermes/projectBoardBinding';
 import { botChatTitle } from './desktopBotRoster';
 import type { BotProjectScope } from './desktopBotProjectScope';
 import { BLENDER_BOT_PROFILE } from './blenderBot';
 import { migrateBotPersona } from './botPersonaMigration';
 import { mergeProjectBotEnv, projectBotEnvBaseline } from './projectBotEnv';
 import { syncSavedBotModel } from './botModelConfig';
-import { ensureProjectBotMemory } from './projectBotMemory';
 import { botDramaToken, DRAMA_BOT_MCP_PATH } from '../capabilityCore/dramaProjectBridge';
 import { readMcpPort } from '../capabilityCore/lockfile';
 import { readToken } from '../capabilityCore/security';
+import { bindProjectBotCanvas } from './projectBotCanvas';
+import { inheritGroupTools, managedGroupTemplate } from './projectBotGroupTools';
+import { configuredHermesProfiles } from '../capabilityCore/hermesMcpRegistration';
 
 const PROFILE_TITLES: Record<string, string> = {
   oxlyc: 'Dopi', 'film-director': '导演', gaffer: '表演指导', cinematographer: '摄影指导',
@@ -37,6 +42,23 @@ const AVATARS = ['avatar.png', 'avatar.jpg', 'avatar.webp'];
 const hash = (value: string) => createHash('sha256').update(value).digest('hex');
 const pending = new Map<string, Promise<void>>();
 const prepared = new Map<string, string>();
+const canvasRegistrations = new Map<string, string>();
+const SESSION_WORKSPACE_VERSION = 1;
+type ProjectBotBinding = {
+  projectId: string;
+  directory: string;
+  boardId: string;
+  sessionWorkspaceVersion?: number;
+  sessionWorkspaceMoves?: string[];
+};
+
+function readProjectBotBinding(file: string): ProjectBotBinding | undefined {
+  try { return JSON.parse(fs.readFileSync(file, 'utf8')) as ProjectBotBinding; }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+  }
+}
+
 export function invalidateProjectBotHome(home: string): void { prepared.delete(home); }
 export const projectBotHome = (scope: Pick<BotProjectScope, 'dir'>) => path.join(scope.dir, '.oxlyc', 'hermes-bots-native');
 export const projectBotProfileHome = (scope: Pick<BotProjectScope, 'dir'>, profile: string) => profile === 'default' ? projectBotHome(scope) : path.join(projectBotHome(scope), 'profiles', profile);
@@ -77,7 +99,7 @@ export function mergeBotDefaults(previous: unknown, local: unknown, next: unknow
   return result;
 }
 
-export function seedProjectBotProfile(source: string, home: string, title = PROFILE_TITLES[path.basename(source)] || path.basename(source)): void {
+export function seedProjectBotProfile(source: string, home: string, title = PROFILE_TITLES[path.basename(source)] || path.basename(source), bindCanvas?: (doc: Document) => void, initialLocale?: string): void {
   migrateBotPersona(path.basename(source), home);
   if (!fs.existsSync(path.join(source, 'config.yaml'))) throw new Error('岗位配置不存在');
   const stampFile = path.join(home, '.oxlyc-profile-source.json');
@@ -91,7 +113,17 @@ export function seedProjectBotProfile(source: string, home: string, title = PROF
     if (name.endsWith('.yaml')) {
       const incoming = parseDocument(original);
       if (incoming.errors.length) throw new Error('岗位配置无法解析');
+      const managedGroup = name === 'config.yaml' && managedGroupTemplate(source, incoming);
       if (name === 'config.yaml') {
+        // Each project gateway allocates its own Webapp listener on first start.
+        incoming.delete('webapp');
+        // The browser Webapp reads display.language itself. Supply a launch default
+        // through the existing three-way merge, never by wrapping its runtime API.
+        if (initialLocale && !incoming.hasIn(['display', 'language']) &&
+            (!incoming.has('display') || isMap(incoming.get('display')))) {
+          incoming.setIn(['display', 'language'], initialLocale);
+        }
+        bindCanvas?.(incoming);
         const external = incoming.getIn(['skills', 'external_dirs']);
         const dirs = isSeq(external) ? external.toJSON() as string[] : [];
         incoming.setIn(['skills', 'external_dirs'], [...new Set([path.join(source, 'skills'), ...dirs])]);
@@ -115,7 +147,9 @@ export function seedProjectBotProfile(source: string, home: string, title = PROF
       // Supply that exact baseline once; renamed titles and other user edits win.
       const legacyMetadata = name === 'profile.yaml' && !Object.hasOwn(before, name);
       const previous = legacyMetadata ? { ui_meta: { 'hermes-bots': { title: path.basename(source) } } } : before[name];
-      const merged = local ? mergeBotDefaults(previous, local.toJSON(), next) : next;
+      const current = local?.toJSON();
+      if (managedGroup) inheritGroupTools(next, previous, current);
+      const merged = local ? mergeBotDefaults(previous, current, next) : next;
       if (name === 'config.yaml') {
         const model = (merged as Record<string, unknown>).model;
         inheritsRuntime = JSON.stringify(model) === JSON.stringify(next.model);
@@ -155,8 +189,8 @@ export function seedProjectBotProfile(source: string, home: string, title = PROF
   ensureProviderActivityPlugin(home);
   // Skills are shared through external_dirs; apply only native per-profile policy here.
   migrateCrewWorkflowSafety(undefined, path.basename(home), home);
+  migrateShotContinuityDefaults(path.join(app.getAppPath(), 'resources', 'film-crew-profiles-v2', 'profiles'), path.basename(home), home);
   retireLegacyArtReferences(path.basename(source), home);
-  ensureProjectBotMemory(home);
   const wikiPlugin = path.join(app.getAppPath(), 'resources', 'hermes-plugins', 'oxlyc-role-wiki');
   if (fs.existsSync(path.join(source, 'plugins', 'oxlyc-role-wiki'))) {
     ensureRoleWikiPlugin(home, wikiPlugin);
@@ -165,6 +199,20 @@ export function seedProjectBotProfile(source: string, home: string, title = PROF
       write(path.join(home, '.oxlyc-shared-wiki.json'), JSON.stringify({ root }));
     }
   }
+}
+
+export function ensureProjectBotCanvasServer(scope: BotProjectScope, profile: string, port = readMcpPort(), secret = readToken()): void {
+  const file = path.join(projectBotProfileHome(scope, profile), 'config.yaml');
+  if (!port || !secret || !fs.existsSync(file)) return;
+  const fingerprint = (config: string) => hash(JSON.stringify([scope.id, profile, port, secret, config]));
+  const original = fs.readFileSync(file, 'utf8');
+  const signature = fingerprint(original);
+  if (canvasRegistrations.get(file) === signature) return;
+  const doc = parseDocument(original);
+  if (!bindProjectBotCanvas(doc, scope.id, profile, port, secret)) { canvasRegistrations.set(file, signature); return; }
+  const updated = doc.toString({ lineWidth: 0 });
+  write(file, updated);
+  canvasRegistrations.set(file, fingerprint(updated));
 }
 
 /** Hermes multiplexes named MCP servers; derive a distinct name for every project profile. */
@@ -177,7 +225,8 @@ export function ensureBotDramaServer(scope: BotProjectScope, profile: string, po
   const configured = doc.get('mcp_servers', true);
   if (configured && !isMap(configured) && doc.get('mcp_servers') !== null) return;
   if (configured && doc.get('mcp_servers') === null) doc.set('mcp_servers', {});
-  const name = 'drama_' + hash(JSON.stringify([scope.id, profile])).slice(0, 14);
+  // Hermes caches tool schemas by server name. Rekey its scoped registration when the shot tool changes.
+  const name = 'drama_' + hash(JSON.stringify([scope.id, profile, 'shot-blocking-v4'])).slice(0, 14);
   const url = 'http://127.0.0.1:' + port + DRAMA_BOT_MCP_PATH;
   const authorization = 'Bearer ' + botDramaToken(scope.id, secret);
   const key = ['mcp_servers', name];
@@ -204,7 +253,14 @@ export function ensureBotDramaServer(scope: BotProjectScope, profile: string, po
   if (doc.getIn([...key, 'url']) !== url || doc.getIn([...key, 'headers', 'Authorization']) !== authorization) {
     doc.setIn([...key, 'url'], url);
     doc.setIn([...key, 'headers', 'Authorization'], authorization);
-    doc.setIn([...key, 'timeout'], 120);
+    changed = true;
+  }
+  if (doc.getIn([...key, 'protocol']) !== 'legacy') {
+    doc.setIn([...key, 'protocol'], 'legacy'); // DOPI's HTTP MCP endpoint negotiates with initialize.
+    changed = true;
+  }
+  if (doc.getIn([...key, 'timeout']) == null || doc.getIn([...key, 'timeout']) === 120) {
+    doc.setIn([...key, 'timeout'], 360);
     changed = true;
   }
   // Hermes auto-discovers MCP servers when using default toolsets. Extend just
@@ -224,35 +280,47 @@ export function ensureBotDramaServer(scope: BotProjectScope, profile: string, po
   if (changed) write(file, doc.toString({ lineWidth: 0 }));
 }
 
-async function prepare(scope: BotProjectScope): Promise<void> {
+async function prepare(scope: BotProjectScope, active: string, profiles: string[], titles: Record<string, string>): Promise<void> {
   const root = projectBotHome(scope);
   fs.mkdirSync(root, { recursive: true });
   const scopeFile = path.join(root, 'oxlyc-project.json');
-  const binding = { projectId: scope.id, directory: scope.dir, boardId: projectBoardId(scope.id) };
-  if (fs.existsSync(scopeFile)) {
-    const current = JSON.parse(fs.readFileSync(scopeFile, 'utf8')) as typeof binding;
-    if (current.projectId !== scope.id || path.resolve(current.directory) !== path.resolve(scope.dir)) throw new Error('BOT 数据目录已属于其他项目');
+  const binding = { projectId: scope.id, directory: scope.dir, boardId: projectBoardId(scope.id), sessionWorkspaceVersion: SESSION_WORKSPACE_VERSION };
+  let previousDirectories: string[] = [];
+  let repairProjectSessions = false;
+  const current = readProjectBotBinding(scopeFile);
+  if (current !== undefined) {
+    if (current.projectId !== scope.id || current.boardId !== binding.boardId || typeof current.directory !== 'string') throw new Error('BOT 数据目录已属于其他项目');
+    previousDirectories = [...new Set([...(current.sessionWorkspaceMoves ?? []), current.directory])].filter(directory => directory !== scope.dir);
+    // Each profile commits separately. Retain the possible source directories
+    // if preparation is interrupted and the project is renamed again.
+    if (previousDirectories.length) write(scopeFile, JSON.stringify({ ...current, sessionWorkspaceMoves: [...previousDirectories, scope.dir] }));
+    repairProjectSessions = current.sessionWorkspaceVersion !== binding.sessionWorkspaceVersion;
   }
-  write(scopeFile, JSON.stringify(binding));
-  const profiles = projectBotProfiles(scope), titles = profileTitles(scope);
   // A private default profile is part of Hermes' normal install layout.
-  seedProjectBotProfile(hermesProfileHome(hermesActiveProfile()), root);
+  const port = readMcpPort(), secret = readToken();
+  const canvasBinding = (profile: string) => port && secret
+    ? (doc: Document) => bindProjectBotCanvas(doc, scope.id, profile, port, secret) : undefined;
+  // Hermes reads the active chat owner's language when the user switches agents.
+  const locale = preferredHermesLocale([...app.getPreferredSystemLanguages(), app.getLocale()]);
+  // Only distinguish the root when its template also has a separate roster entry.
+  // Explicit template names and project renames still win in seedProjectBotProfile.
+  const rootTitle = active === 'oxlyc' && profiles.includes(active) ? 'Hermes（默认）' : undefined;
+  seedProjectBotProfile(hermesProfileHome(active), root, rootTitle, canvasBinding('default'), locale);
   ensureBotDramaServer(scope, 'default');
-  for (const profile of profiles) seedProjectBotProfile(hermesProfileHome(profile), projectBotProfileHome(scope, profile), titles[profile]);
-  // Native user-created BOTs are not in the managed role roster. Enable native
-  // recall and telemetry before background DMs can start their model requests.
+  for (const profile of profiles) seedProjectBotProfile(hermesProfileHome(profile), projectBotProfileHome(scope, profile), titles[profile], canvasBinding(profile), locale);
+  // Also bind native user-created BOTs outside the managed roster. Hermes owns
+  // memory and session_search, including defaults, explicit lists and opt-outs.
   const namedProfiles = path.join(root, 'profiles');
   if (fs.existsSync(namedProfiles)) for (const entry of fs.readdirSync(namedProfiles, { withFileTypes: true })) {
     if (entry.isDirectory() && /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/.test(entry.name)) {
       const home = path.join(namedProfiles, entry.name);
       ensureBotDramaServer(scope, entry.name);
       ensureProviderActivityPlugin(home);
-      ensureProjectBotMemory(home);
     }
   }
   // A newer global selection also overrides project-local defaults. No session files are touched.
-  syncSavedBotModel(root, { allowUnavailable: true });
-  for (const profile of profiles) syncSavedBotModel(projectBotProfileHome(scope, profile), { allowUnavailable: true });
+  syncSavedBotModel(root, { allowUnavailable: true, officialWebapp: true });
+  for (const profile of profiles) syncSavedBotModel(projectBotProfileHome(scope, profile), { allowUnavailable: true, officialWebapp: true });
   const launch = resolveManagedHermesLaunch();
   if (!launch || launch.args[0] !== '-m') throw new Error('Hermes 原生项目 BOT 需要受管理的 Python 运行时');
   // External Python cannot read Electron's virtual ASAR filesystem.
@@ -262,32 +330,44 @@ async function prepare(scope: BotProjectScope): Promise<void> {
   const { stdout } = await execHermesPython(launch.command, [script], {
     cwd: launch.cwd, windowsHide: true, timeout: 120_000, maxBuffer: 1024 * 1024,
     env: { ...process.env, HERMES_HOME: root, PYTHONPATH: [launch.pythonPathEntry, process.env.PYTHONPATH].filter(Boolean).join(path.delimiter),
-      OXLYC_BOT_PREPARE: JSON.stringify({ root, directory: scope.dir, title: botChatTitle(scope.id),
-        profiles: [{ name: 'default', source: hermesProfileHome(hermesActiveProfile()) }, ...profiles.map(name => ({ name, source: hermesProfileHome(name) }))] }) },
+      OXLYC_BOT_PREPARE: JSON.stringify({ root, directory: scope.dir, previousDirectories, repairProjectSessions, title: botChatTitle(scope.id),
+        profiles: [{ name: 'default', source: hermesProfileHome(active) }, ...profiles.map(name => ({ name, source: hermesProfileHome(name) }))] }) },
   });
   const result = JSON.parse(stdout) as { ok?: boolean };
   if (!result.ok) throw new Error('原生 BOT 会话迁移未完成，原聊天已保留');
+  for (const previous of previousDirectories) relocateProjectBoardDirectory(scope.id, previous, scope.dir, root);
+  write(scopeFile, JSON.stringify(binding));
 }
 
 export async function ensureProjectBotHome(scope: BotProjectScope): Promise<string> {
   await waitForDesktopStartup();
   await waitForPortableRuntimeReady();
   const home = projectBotHome(scope);
-  const titles = profileTitles(scope);
-  const sources = [...new Set([...projectBotProfiles(scope), hermesActiveProfile()])];
+  const readyHome = () => {
+    const port = readMcpPort(), secret = readToken();
+    if (port && secret) for (const profile of configuredHermesProfiles(home)) ensureProjectBotCanvasServer(scope, profile.name, port, secret);
+    return home;
+  };
+  const active = hermesActiveProfile(), profiles = projectBotProfiles(scope), titles = profileTitles(scope);
+  const sources = [...new Set([...profiles, active])];
   const runtime = resolveManagedHermesLaunch();
-  const signature = JSON.stringify([titles, runtime?.command, runtime?.pythonPathEntry, readMcpPort(), hash(readToken() || '')]) + sources.flatMap(profile => ['config.yaml', 'profile.yaml', '.env', 'SOUL.md', '.oxlyc-bot-model-selection.json', ...AVATARS.map(name => `assets/${name}`)].map(name => {
+  const signature = JSON.stringify([active, profiles, titles, runtime?.command, runtime?.pythonPathEntry, readMcpPort(), hash(readToken() || '')]) + sources.flatMap(profile => ['config.yaml', 'profile.yaml', '.env', 'SOUL.md', '.oxlyc-bot-model-selection.json', ...AVATARS.map(name => `assets/${name}`)].map(name => {
     const file = path.join(hermesProfileHome(profile), name);
     if (!fs.existsSync(file)) return `${profile}/${name}:missing`;
     const stat = fs.statSync(file);
     return `${profile}/${name}:${stat.mtimeMs}:${stat.size}`;
   })).join('|');
-  if (prepared.get(home) === signature && fs.existsSync(path.join(home, 'oxlyc-project.json'))) return home;
+  if (prepared.get(home) === signature) {
+    // A project may return to a directory it used before this app session.
+    const current = readProjectBotBinding(path.join(home, 'oxlyc-project.json'));
+    if (current?.directory === scope.dir && current.projectId === scope.id && current.boardId === projectBoardId(scope.id)
+        && current.sessionWorkspaceVersion === SESSION_WORKSPACE_VERSION && !current.sessionWorkspaceMoves?.length) return readyHome();
+  }
   let job = pending.get(home);
   if (!job) {
-    job = prepare(scope).then(() => { prepared.set(home, signature); }).finally(() => pending.delete(home));
+    job = prepare(scope, active, profiles, titles).then(() => { prepared.set(home, signature); }).finally(() => pending.delete(home));
     pending.set(home, job);
   }
   await job;
-  return home;
+  return readyHome();
 }

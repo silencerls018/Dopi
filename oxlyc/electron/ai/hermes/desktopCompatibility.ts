@@ -12,17 +12,19 @@ function namedList(value: unknown): boolean {
  * Do not call model providers, install skills or handshake third-party MCPs. */
 export async function verifyHermesDesktopCompatibility(request: Request): Promise<void> {
   const checks = [
-    { path: '/api/skills', valid: namedList },
-    { path: '/api/tools/toolsets', valid: namedList },
+    { path: '/api/skills', valid: namedList, timeoutMs: 15_000 },
+    // The first read discovers tools for this profile before it returns the list.
+    { path: '/api/tools/toolsets', valid: namedList, timeoutMs: 60_000 },
     {
       path: '/api/mcp/servers',
+      timeoutMs: 15_000,
       valid: (value: unknown) => value !== null && typeof value === 'object'
         && 'servers' in value && namedList(value.servers),
     },
   ]
   // Await every request before rollback can stop this backend.
   const results = await Promise.allSettled(checks.map(async (check) => {
-    const value = await request({ path: check.path, method: 'GET', timeoutMs: 15_000 })
+    const value = await request({ path: check.path, method: 'GET', timeoutMs: check.timeoutMs })
     if (!check.valid(value)) throw new Error(`${check.path} 返回格式不兼容`)
   }))
   const failures = results.flatMap((result, index) => result.status === 'rejected'

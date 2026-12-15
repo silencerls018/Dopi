@@ -1,0 +1,76 @@
+/* Apply focus to the body only. Titles, stickers, errors, progress and
+   connection handles live outside it and must remain legible and clickable. */
+.generation-canvas-v2__stage[data-selection-focus='dots'] {
+  --focus-mask: radial-gradient(circle, black 43%, transparent 54%);
+}
+.generation-canvas-v2__stage[data-selection-focus='mono'] {
+  --focus-filter: grayscale(1) brightness(.77);
+}
+.generation-canvas-v2__stage[data-selection-focus='blur'] {
+  --focus-filter: blur(3.5px) saturate(.83) brightness(.78);
+  --focus-clip: inset(0 round var(--oxlyc-radius));
+}
+.generation-canvas-v2__stage[data-selection-focus='depth'] {
+  --focus-opacity: .23;
+}
+[data-selection-focus='depth'] .generation-canvas-v2-node[data-selection-second-hop] {
+  --focus-opacity: .58;
+}
+.generation-canvas-v2__stage[data-selection-focus='current'] {
+  --focus-filter: saturate(.55);
+  --focus-opacity: .24;
+}
+.generation-canvas-v2__stage[data-selection-focus='wire'] {
+  --focus-opacity: 0;
+}
+
+.generation-canvas-v2-node[data-selection-dimmed='true'] > [data-focus-body] {
+  filter: var(--focus-filter, none);
+  opacity: var(--focus-opacity, 1);
+  clip-path: var(--focus-clip, none);
+  mask-image: var(--focus-mask, none);
+  mask-size: var(--selection-dot-size, auto) var(--selection-dot-size, auto);
+}
+/* Idle pinned prompts keep their footprint. Never mask editable controls. */
+.generation-canvas-v2__stage:not([data-selection-focus='link']) .generation-canvas-v2-node[data-selection-dimmed='true'] > .node-inline-composer .node-inline-composer__idle {
+  opacity: var(--focus-prompt-opacity, var(--focus-opacity, .48));
+}
+[data-selection-focus='wire'] .generation-canvas-v2-node[data-selection-dimmed='true']::before {
+  content: '';
+  pointer-events: none;
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: var(--focus-preview-width, 100%);
+  height: var(--focus-preview-height, 100%);
+  box-sizing: border-box;
+  border: 1.5px dashed var(--oxlyc-ink-40);
+  border-radius: var(--oxlyc-radius);
+  --frame-dot: radial-gradient(circle, var(--oxlyc-ink-40) 2px, transparent 2.5px);
+  background: var(--frame-dot) calc(50% - 9px) center / 8px 8px no-repeat,
+    var(--frame-dot) center / 8px 8px no-repeat,
+    var(--frame-dot) calc(50% + 9px) center / 8px 8px no-repeat, var(--oxlyc-paper);
+  opacity: var(--focus-frame-opacity, .6);
+}
+
+/* Hover is local CSS, not graph state. Drag-to-connect explicitly owns which
+   targets are valid, and panning should not light up every node along the way. */
+@media (any-hover: hover) {
+  .generation-canvas-v2__stage:not([data-connecting],[data-dragging],[data-panning],[data-viewport-moving='true'])
+    .generation-canvas-v2-node[data-selection-dimmed='true']:hover {
+    --focus-mask: none;
+    --focus-clip: none;
+    --focus-filter: none;
+    --focus-opacity: 1;
+    --focus-prompt-opacity: 1;
+    --focus-frame-opacity: 0;
+  }
+}
+.generation-canvas-v2-node[data-selection-dimmed='true']:has(:focus-visible) {
+  --focus-mask: none;
+  --focus-clip: none;
+  --focus-filter: none;
+  --focus-opacity: 1;
+  --focus-prompt-opacity: 1;
+  --focus-frame-opacity: 0;
+}

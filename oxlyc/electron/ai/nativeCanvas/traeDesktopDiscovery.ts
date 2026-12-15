@@ -4,8 +4,10 @@ import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { TRAE_CN_DESKTOP_RELEASE } from '../../shared/canvasClientSetup';
 
-export type TraeDesktopEntry = {
+type TraeDesktopInstallation = {
   exePath: string; resourcesPath: string; appRoot: string; version: string;
+};
+export type TraeDesktopEntry = TraeDesktopInstallation & {
   chatModulePath: string; wsModulePath: string;
 };
 export class TraeDesktopDiscoveryError extends Error {
@@ -37,7 +39,7 @@ function executableAt(candidate: string): string | null {
     : directory || !path.extname(value) ? path.join(value, executableName) : path.join(path.dirname(value), executableName);
   try { return isFile(possible) ? fs.realpathSync(possible) : null; } catch { return null; }
 }
-function inspect(candidate: string): TraeDesktopEntry | null {
+function inspect(candidate: string): TraeDesktopInstallation | null {
   const exePath = executableAt(candidate);
   if (!exePath || path.basename(exePath).toLowerCase() !== executableName.toLowerCase()) return null;
   const resourcesPath = path.join(path.dirname(exePath), 'resources'), appRoot = path.join(resourcesPath, 'app');
@@ -45,6 +47,12 @@ function inspect(candidate: string): TraeDesktopEntry | null {
   // package.version and product.version are the VS Code base version, NOT the TRAE app version.
   if (pkg?.name !== 'Trae CN' || product?.applicationName !== 'trae-cn' || product.dataFolderName !== '.trae-cn') return null;
   const version = typeof product.appVersion === 'string' ? product.appVersion : '';
+  return { exePath, resourcesPath, appRoot, version };
+}
+
+function requireBridgeEntry(installation: TraeDesktopInstallation | null): TraeDesktopEntry | null {
+  if (!installation) return null;
+  const { appRoot, version } = installation;
   if (version !== SUPPORTED_VERSION) throw new TraeDesktopDiscoveryError(
     `检测到 TRAE CN ${version || '未知版本'}；当前仅验证过 ${SUPPORTED_VERSION}，暂不能使用此版本的桌面画布连接。`, 'unsupported-version', true, version || undefined);
   const chatModulePath = path.join(appRoot, 'node_modules', '@byted-icube', 'ai-modules-chat', 'dist', 'index.mjs');
@@ -53,7 +61,7 @@ function inspect(candidate: string): TraeDesktopEntry | null {
   if (!isFile(chatModulePath) || ws?.name !== 'ws' || !isFile(path.join(wsModulePath, 'index.js'))) {
     throw new TraeDesktopDiscoveryError('TRAE CN 安装缺少已验证的聊天或 WebSocket 模块，请修复官方客户端安装。', 'incomplete-installation', true, version);
   }
-  return { exePath, resourcesPath, appRoot, version, chatModulePath, wsModulePath };
+  return { ...installation, chatModulePath, wsModulePath };
 }
 function standardCandidates(env: NodeJS.ProcessEnv, home: string): string[] {
   return [path.join(env.LOCALAPPDATA || path.join(home, 'AppData', 'Local'), 'Programs', 'Trae CN', executableName),
@@ -62,7 +70,7 @@ function standardCandidates(env: NodeJS.ProcessEnv, home: string): string[] {
 }
 
 /** Pure filesystem discovery: reads program metadata only, never imports modules or opens user/auth data. */
-export function resolveTraeDesktopEntry(options: TraeDesktopDiscoveryOptions = {}): TraeDesktopEntry | null {
+function resolveTraeDesktopInstallation(options: TraeDesktopDiscoveryOptions): TraeDesktopInstallation | null {
   if ((options.platform || process.platform) !== 'win32') return null;
   const env = options.env || process.env, home = options.home || os.homedir();
   if (env.OXLYC_TRAE_DESKTOP_PATH?.trim()) {
@@ -75,6 +83,10 @@ export function resolveTraeDesktopEntry(options: TraeDesktopDiscoveryOptions = {
     const entry = inspect(candidate); if (entry) return entry;
   }
   return null;
+}
+
+export function resolveTraeDesktopEntry(options: TraeDesktopDiscoveryOptions = {}): TraeDesktopEntry | null {
+  return requireBridgeEntry(resolveTraeDesktopInstallation(options));
 }
 
 // Same bounded, hidden PowerShell metadata approach as qoderAgent/installationDiscovery.
@@ -109,11 +121,15 @@ function queryWindowsPaths(force: boolean): Promise<string[]> {
 }
 
 /** Includes running installations and uninstall registry paths, so custom drives need no drive-letter guesses. */
-export async function discoverTraeDesktopEntry(options: TraeDesktopDiscoveryOptions = {}): Promise<TraeDesktopEntry | null> {
+export async function discoverTraeDesktopInstallation(options: TraeDesktopDiscoveryOptions = {}): Promise<TraeDesktopInstallation | null> {
   if ((options.platform || process.platform) !== 'win32') return null;
-  if ((options.env || process.env).OXLYC_TRAE_DESKTOP_PATH?.trim()) return resolveTraeDesktopEntry(options);
+  if ((options.env || process.env).OXLYC_TRAE_DESKTOP_PATH?.trim()) return resolveTraeDesktopInstallation(options);
   let discovered: string[] = [];
   try { discovered = await (options.queryWindowsPaths || (() => queryWindowsPaths(!!options.force)))(); }
   catch { /* Discovery failure does not hide a valid standard installation. */ }
-  return resolveTraeDesktopEntry({ ...options, candidates: [...(options.candidates || []), ...discovered] });
+  return resolveTraeDesktopInstallation({ ...options, candidates: [...(options.candidates || []), ...discovered] });
+}
+
+export async function discoverTraeDesktopEntry(options: TraeDesktopDiscoveryOptions = {}): Promise<TraeDesktopEntry | null> {
+  return requireBridgeEntry(await discoverTraeDesktopInstallation(options));
 }

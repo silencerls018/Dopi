@@ -26,6 +26,7 @@ type CanvasEdgeLayerProps = {
   visibleNodeIds: Set<string> | null
   /** 大图/远缩放时只画线条，延后标签、命中热区、端点等重 UI。 */
   lightweight?: boolean
+  linkFocus?: boolean
   /** 当前选中的节点：点亮其关联边。 */
   selectedNodeIds: Set<string>
   activeEdge: ActiveEdge | null
@@ -49,6 +50,7 @@ function CanvasEdgeLayer({
   zoom,
   visibleNodeIds,
   lightweight = false,
+  linkFocus = false,
   selectedNodeIds,
   activeEdge,
   readOnly,
@@ -61,7 +63,8 @@ function CanvasEdgeLayer({
 }: CanvasEdgeLayerProps): JSX.Element {
   const { t } = useTranslation()
   const connectionHighlightColor = useConnectionHighlightColor()
-  const highlightEnabled = connectionHighlightEnabled(connectionHighlightColor)
+  const highlightEnabled = linkFocus || connectionHighlightEnabled(connectionHighlightColor)
+  const highlight = connectionHighlightColorValue(connectionHighlightColor, linkFocus)
   const activeEdgeId = activeEdge?.id ?? null
   const tagScale = 1 / (zoom || 1)
   const [rasterReady, setRasterReady] = React.useState(false)
@@ -106,13 +109,13 @@ function CanvasEdgeLayer({
   const paintEdges = React.useMemo(() => edgeGeoms.filter(({ edge }) => !visibleNodeIds || visibleNodeIds.has(edge.source) || visibleNodeIds.has(edge.target)).map(({ edge, path, endX, endY }) => ({ id: edge.id, path, endX, endY, active: activeEdgeId === edge.id, incident: selectedNodeIds.has(edge.source) || selectedNodeIds.has(edge.target), dot: !lightweight || activeEdgeId === edge.id || selectedNodeIds.has(edge.source) || selectedNodeIds.has(edge.target) })), [edgeGeoms, visibleNodeIds, activeEdgeId, selectedNodeIds, lightweight])
   return (
     <>
-      <CanvasEdgeRaster edges={paintEdges} highlight={connectionHighlightColorValue(connectionHighlightColor)} strong={highlightEnabled} onReady={setRasterReady} />
+      <CanvasEdgeRaster edges={paintEdges} highlight={highlight} strong={highlightEnabled} onReady={setRasterReady} />
       <svg
         className="generation-canvas-v2__edges"
         data-raster-ready={rasterReady ? 'true' : undefined}
         style={
           {
-            '--generation-connection-highlight': connectionHighlightColorValue(connectionHighlightColor),
+            '--generation-connection-highlight': highlight,
             '--generation-edge-width': highlightEnabled ? '2px' : '1px',
             '--generation-active-edge-width': highlightEnabled ? '3px' : '1.5px',
           } as React.CSSProperties

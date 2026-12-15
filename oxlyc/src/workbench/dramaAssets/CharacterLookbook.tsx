@@ -46,7 +46,7 @@ export function CharacterLookbook({ group, doc, asset, onLook, onScene }: Props)
         const selected = look.id === asset.id
         return <li key={look.id} className="drama-look" data-current={selected || undefined}>
           <button type="button" className="drama-look-select" aria-pressed={selected} aria-label={'查看造型 · ' + title}
-            data-drama-preview-src={image?.url} data-drama-preview-label={image ? look.name + ' · ' + status : undefined}
+            data-drama-preview-src={image?.url} data-drama-preview-label={image ? look.name + ' · ' + status : undefined} data-drama-preview-asset={look.id}
             onClick={() => onLook(look.id)}>
             <span className="drama-look-thumb">{image
               ? <img src={image.url} alt="" draggable={false} />

@@ -138,7 +138,7 @@ export function assessWorkspaceFolderSafety(rootPath: string, options: SafetyOpt
 type WorkspaceFolderDialogProperty = "openDirectory" | "createDirectory";
 
 export type WorkspaceFolderDialog = {
-  showOpenDialog: (options: { properties: WorkspaceFolderDialogProperty[]; title?: string; buttonLabel?: string }) => Promise<{
+  showOpenDialog: (options: { properties: WorkspaceFolderDialogProperty[]; title?: string; buttonLabel?: string; defaultPath?: string }) => Promise<{
     canceled: boolean;
     filePaths: string[];
   }>;
@@ -154,6 +154,8 @@ export type WorkspaceOpenFolderPayload = {
 
 export type WorkspaceOpenFolderDeps = {
   createProject: WorkspaceProjectCreator;
+  findProjectFolder?: (selected: string) => string | null;
+  openProjectFolder?: (rootPath: string) => unknown;
   selectedRootPaths?: ReadonlySet<string>;
   // 第二参 isEmpty=false 表示目标目录已有非 oxlyc 内容，UI 应让用户二次确认再初始化。
   confirmInitialize?: (rootPath: string, info: { isEmpty: boolean }) => Promise<boolean> | boolean;
@@ -162,17 +164,21 @@ export type WorkspaceOpenFolderDeps = {
 
 export async function selectWorkspaceFolder(
   dialog: WorkspaceFolderDialog,
-  options: { homedir?: string } = {},
+  options: { homedir?: string; projectParentDefault?: string } = {},
 ): Promise<WorkspaceFolderSelection> {
+  const parent = options.projectParentDefault;
   const result = await dialog.showOpenDialog({
-    title: desktopT("workspace.selectTitle"),
-    buttonLabel: desktopT("workspace.openButton"),
+    title: desktopT(parent ? "workspace.selectParentTitle" : "workspace.selectTitle"),
+    buttonLabel: desktopT(parent ? "workspace.selectParentButton" : "workspace.openButton"),
+    ...(parent ? { defaultPath: parent } : {}),
     properties: ["openDirectory", "createDirectory"],
   });
   if (result.canceled || !result.filePaths[0]) {
     return { canceled: true };
   }
   const rootPath = path.resolve(result.filePaths[0]);
+  // A parent receives a new child folder. It isn't itself initialized as a workspace.
+  if (parent) return { canceled: false, rootPath };
   // 选中即校验：命中危险目录直接回 rejected + 原因，让上层弹错而不是默默往里写。
   const safety = assessWorkspaceFolderSafety(rootPath, { homedir: options.homedir });
   if (!safety.ok) {
@@ -197,7 +203,9 @@ export async function openWorkspaceFolder(payload: WorkspaceOpenFolderPayload, d
     throw new Error(safety.reason);
   }
 
-  const hasManifest = hasWorkspaceManifest(rootPath);
+  const projectFolder = deps.findProjectFolder ? deps.findProjectFolder(rootPath) : hasWorkspaceManifest(rootPath) ? rootPath : null;
+  if (projectFolder && deps.openProjectFolder) return deps.openProjectFolder(projectFolder);
+  const hasManifest = Boolean(projectFolder);
   if (!hasManifest && !payload.initialize) {
     throw new Error("Workspace folder is not initialized");
   }

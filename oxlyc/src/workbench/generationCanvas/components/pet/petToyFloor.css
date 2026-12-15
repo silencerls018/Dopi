@@ -1,0 +1,78 @@
+.pet-toy-floor, .pet-toy-hands {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.pet-toy-floor {
+  overflow: hidden;
+  contain: layout paint;
+}
+.pet-toy-floor [data-toy-item] {
+  position: absolute;
+  width: 36px;
+  height: 36px;
+  top: -18px;
+  left: -18px;
+  pointer-events: none;
+}
+.pet-toy-floor [data-toy-state="resting"][data-chosen]::before {
+  content: "";
+  position: absolute;
+  inset: -5px;
+  border-radius: 50%;
+  background: #ffebbc40;
+  border: 1.5px solid #fff4d9;
+  box-shadow: 0 0 8px 1px #fdc9789e, inset 0 0 6px #fff5c5ab;
+}
+[data-left] .pet-toy-hands { transform: scaleX(-1); }
+.pet-toy-hands i {
+  position: absolute;
+  left: 50%;
+  top: 57%;
+  width: 26px;
+  height: 26px;
+  transform: translate(-50%, -50%);
+}
+[data-pet-pose="toyWindup"] .pet-toy-hands i { left: 26%; top: 48%; }
+[data-pet-pose="toyToe"] .pet-toy-hands i { left: 81%; top: 78%; width: 32px; height: 32px; }
+[data-pet-pose="toyHug"] .pet-toy-hands i { top: 60%; width: 30px; height: 30px; }
+[data-pet-pose="walk"] .pet-toy-hands i { left: 66%; top: 59%; }
+[data-pet-pose="toyMiss"] .pet-character { translate: 0 16px; }
+[data-pet-pose="toyDive"] .pet-character { translate: 0 6px; }
+[data-pet-pose="toyPick"] .pet-character { translate: 0 5px; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .pet-toy-floor [data-chosen]::before { animation: pet-toy-picked .66s ease-in-out infinite alternate; }
+  [data-pet-pose="toyChest"] .pet-character { animation: pet-toy-squat .46s ease-out; }
+  [data-pet-pose="toyOpen"] .pet-character { animation: pet-toy-pop .49s ease-out; }
+  [data-pet-pose="toyDig"] .pet-character { animation: pet-toy-rummage .22s ease-in-out 3; }
+  [data-pet-pose="toyCup"] .pet-character { animation: pet-toy-pop .31s ease-out; }
+  :is([data-pet-pose="toyWindup"], [data-pet-pose="toyToe"]) .pet-character { animation: pet-toy-squat .36s ease-in; }
+  :is([data-pet-pose="toyKick"], [data-pet-pose="toyThrow"]) .pet-character { animation: pet-toy-pop .34s ease-out; }
+  [data-pet-pose="toyDive"] .pet-character { animation: pet-toy-leap .27s ease-in-out; }
+  [data-pet-pose="toyMiss"] .pet-character { animation: pet-toy-squat .38s ease-out; }
+  [data-pet-pose="toyPick"] .pet-character { animation: pet-toy-squat .42s ease-in-out; }
+  [data-pet-pose="toyHug"] .pet-character { animation: pet-nuzzle .79s ease-out; }
+  [data-pet-pose="toyLaugh"] .pet-character { animation: pet-munch .32s ease-in-out 3; }
+  [data-pet-pose="toyClose"] .pet-character { animation: pet-toy-squat .46s ease-out; }
+  [data-pet-pose="toyInnocent"] .pet-character { animation: pet-breathe 2.15s ease-in-out infinite; }
+}
+@keyframes pet-toy-picked { to { scale: 1.1; opacity: .76; } }
+@keyframes pet-toy-pop {
+  0% { scale: 1.06 .91; }
+  45% { scale: .97 1.04; translate: 0 -4px; }
+  82% { scale: 1.02 .98; }
+}
+@keyframes pet-toy-rummage {
+  25% { rotate: -3deg; scale: 1.02 .96; }
+  75% { rotate: 3deg; }
+}
+@keyframes pet-toy-squat {
+  40% { scale: 1.09 .87; }
+  74% { scale: .97 1.04; }
+}
+@keyframes pet-toy-leap {
+  0% { scale: 1.07 .92; }
+  42% { translate: 0 -12px; }
+  100% { translate: 0 12px; }
+}

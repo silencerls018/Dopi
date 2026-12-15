@@ -45,7 +45,7 @@ function printDiff(label, d, newSummary) {
   return regressed;
 }
 
-let regressed = 0;
+let regressed;
 if (positional.length === 1) {
   // 单参数:对入库基线比
   const newScores = loadScores(positional[0]);

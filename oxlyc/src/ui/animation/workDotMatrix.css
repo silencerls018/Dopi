@@ -1,4 +1,15 @@
 .work-dot-matrix, .semantic-dot-icon { display: block; flex-shrink: 0; pointer-events: auto; }
+/* Shared by the picker and the crew banner. The neutral and custom patterns
+   keep their surrounding text color. */
+.work-dot-matrix[data-pattern='wave'] { --dots-start: light-dark(#137eba, #78e5fe); --dots-end: light-dark(#593fc9, #a99cff); }
+.work-dot-matrix[data-pattern='ripple'] { --dots-start: light-dark(#067a75, #9bf6bc); --dots-end: light-dark(#1168b1, #53c2fc); }
+.work-dot-matrix[data-pattern='orbit'] { --dots-start: light-dark(#5943cb, #aaa6ff); --dots-end: light-dark(#ae3da0, #fb9ad7); }
+.work-dot-matrix[data-pattern='heart'] { --dots-start: light-dark(#c74175, #ffb3ce); --dots-end: light-dark(#c52e33, #ff6b70); }
+.work-dot-matrix[data-pattern='nova'] { --dots-start: light-dark(#a56a07, #fff4a9); --dots-end: light-dark(#ce471c, #ff9468); }
+.work-dot-matrix[data-pattern='rain'] { --dots-start: light-dark(#1361c6, #95acff); --dots-end: light-dark(#028393, #6ae8f9); }
+.work-dot-matrix[data-pattern='equalizer'] { --dots-start: light-dark(#138346, #ccfa8d); --dots-end: light-dark(#04777e, #59dfcf); }
+.work-dot-matrix[data-pattern='spiral'] { --dots-start: light-dark(#a34593, #fda4cf); --dots-end: light-dark(#6740c8, #b89afa); }
+.work-dot-matrix[data-pattern='sparkle'] { --dots-start: light-dark(#a85c0a, #ffe393); --dots-end: light-dark(#bc316d, #ff87a5); }
 .semantic-dot-icon[data-badge='true'] { color: var(--oxlyc-ink); }
 .semantic-dot-icon__pixel { animation-timing-function: steps(1, end); }
 .oxlyc-loading-mark__emoji-dot {

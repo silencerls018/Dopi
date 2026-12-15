@@ -56,7 +56,7 @@ export function ImportPanel({ projectId, previous, imagePromptLanguage, apply, a
       setPreview({ ...preview, library, raw: { ...preview.raw, dopi_asset_supplements: library.supplements } })
     }} />
   return (
-    <section className="drama-sheet" aria-label="导入已有工作稿">
+    <section className="drama-sheet drama-review-form" aria-label="导入已有工作稿">
       <header><h2>导入已有工作稿</h2><button disabled={working} onClick={close}>关闭</button></header>
       {!preview ? <label className="drama-file">
         选择 JSON 工作稿或 HTML 参考网页

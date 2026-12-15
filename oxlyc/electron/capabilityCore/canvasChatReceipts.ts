@@ -2,7 +2,13 @@ import { sanitizeCanvasChatQuestion, sanitizeCanvasChatReferences, type CanvasCh
 import { CANVAS_CREATIVE_SKILLS, CANVAS_CREATIVE_SKILL_TOOL } from '../shared/canvasCreativeSkills'
 import { CANVAS_CHAT_ATTACHMENT_TOOL } from '../shared/canvasAttachments'
 import { DRAMA_ANALYSIS_METHOD, DRAMA_ANALYSIS_TOOL, isDramaTaskId } from '../shared/dramaAnalysisTool'
+import { analysisDeliveryStatus } from '../shared/drama/projectAnalysis'
+import { ASSET_PROMPT_REWRITE_METHOD, ASSET_PROMPT_REWRITE_TOOL } from '../shared/assetPromptRewriteTool'
+import { canvasLayoutReport, ORGANIZE_CANVAS_TOOL } from '../shared/organizeCanvasTool'
+import { FIND_CANVAS_NODES_TOOL } from '../shared/findCanvasNodesTool'
 import { VIDEO_ASSET_CATALOG_METHOD, VIDEO_ASSET_CATALOG_TOOL } from '../shared/videoAssetCatalogTool'
+import { CANVAS_INTENT_METHOD, CANVAS_INTENT_TOOL } from '../shared/canvasRequestIntent'
+import { isCanvasAttachmentResult } from './canvasAttachmentResult'
 
 type Scope = { projectId: string; canvasId: string }
 type Row = Record<string, unknown>
@@ -10,12 +16,31 @@ const row = (value: unknown): Row => value && typeof value === 'object' && !Arra
 const rows = (value: unknown): Row[] => Array.isArray(value) ? value.map(row) : []
 const values = (value: unknown): unknown[] => Array.isArray(value) ? value : []
 
+export function canvasWritingOptions(choices: Row[], breakdown: boolean, savedId?: unknown) {
+  const names = new Set(), duplicates = new Set()
+  for (const choice of choices) {
+    if (names.has(choice.name)) duplicates.add(choice.name)
+    names.add(choice.name)
+  }
+  const options = choices.map((choice, index) => {
+    const label = duplicates.has(choice.name) ? (index + 1) + '. ' + choice.name + ' · ' + (choice.fileName || choice.source || choice.id) : String(choice.name)
+    return { id: 'writer-' + index, label: label + (typeof savedId === 'string' && choice.id === savedId ? '（项目已选）' : ''),
+      value: '本次全剧资产写词使用 promptSkill=' + JSON.stringify(choice.id) + '（' + choice.name + '）。' }
+  })
+  if (breakdown) options.push({ id: 'analysis', label: '只拆清单，稍后写词', value: '这次只拆资产清单，稍后写提示词。' })
+  return options
+}
+
 const names: Record<string, [string, string]> = {
+  [CANVAS_INTENT_METHOD]: [CANVAS_INTENT_TOOL, '核对操作范围'],
+  'scene.blocking': ['oxlyc_scene_blocking', '逐场人物站位'],
   [DRAMA_ANALYSIS_METHOD]: [DRAMA_ANALYSIS_TOOL, '全剧资产分析'],
+  [ASSET_PROMPT_REWRITE_METHOD]: [ASSET_PROMPT_REWRITE_TOOL, '改写已有资产提示词'],
   'models.list': ['oxlyc_list_models', '查询可用模型'],
   'canvas.read': ['oxlyc_read_canvas', '读取画布'],
   [VIDEO_ASSET_CATALOG_METHOD]: [VIDEO_ASSET_CATALOG_TOOL, '核对视频引用的项目资产'],
-  'canvas.scene': ['oxlyc_scene_canvas', '整理场次画布'],
+  'canvas.scene': ['oxlyc_scene_canvas', '管理子项目画布'],
+  'canvas.deleteSubprojects': ['oxlyc_delete_subprojects', '批量删除子项目'],
   'canvas.skill': [CANVAS_CREATIVE_SKILL_TOOL, '读取专业技能'],
   'canvas.attachment': [CANVAS_CHAT_ATTACHMENT_TOOL, '读取聊天附件'],
   'canvas.installSkill': ['oxlyc_install_canvas_skill', '安装 Skill'],
@@ -32,11 +57,46 @@ const names: Record<string, [string, string]> = {
 
 export function canvasChatOperation(method: string, params: Row): Pick<CanvasChatActivity, 'toolName' | 'label'> {
   const [toolName, fallback] = names[method] || [method, '操作画布']
+  const action = row(params.request).action
+  if (method === 'scene.blocking') {
+    if (action === 'list') return { toolName, label: '查询站位场次' }
+    if (action === 'read') return { toolName, label: '读取场次站位' }
+    if (action === 'save') return { toolName, label: '保存场次站位' }
+    if (action === 'place') return { toolName, label: '放置场次站位图节点' }
+  }
+  if (method === 'canvas.scene') {
+    if (action === 'list') return { toolName, label: '查询子项目画布' }
+    if (action === 'place' && rows(row(params.request).drafts).some(draft => draft.blockingForVideoNodeId)) return { toolName, label: '放置逐镜站位图节点' }
+    if (action === 'place') return { toolName, label: '放置子项目画布节点' }
+  }
+  if (method === 'canvas.read' && params.titleSearch) return { toolName: FIND_CANVAS_NODES_TOOL, label: '按名称查找画布节点' }
+  if (method === DRAMA_ANALYSIS_METHOD) {
+    if (params.action === 'start') return { toolName, label: '启动剧本资产拆解' }
+    if (params.action === 'status') return { toolName, label: '查询拆解进度' }
+    if (params.action === 'next') return { toolName, label: '读取待拆分段' }
+    if (params.action === 'material') {
+      const repair = typeof params.path === 'string' && /^repair\/unit-\d+\/(draft\.json|source\.txt)$/u.exec(params.path)
+      if (repair) return { toolName, label: repair[1] === 'draft.json' ? '读取已保存的分段稿' : '核对分段剧本原文' }
+      return { toolName, label: '读取拆解规则与资料' }
+    }
+    if (params.action === 'submit') return { toolName, label: Object.hasOwn(row(params.payload), 'repairRevision')
+      ? '提交分段修订稿' : '提交分段工作稿' }
+  }
+  if (method === ASSET_PROMPT_REWRITE_METHOD) {
+    if (params.action === 'read_card') return { toolName, label: '核对指定资产卡的当前提示词' }
+    if (params.action === 'update_card') return { toolName, label: '修改指定资产卡的提示词' }
+    if (params.action === 'read') return { toolName, label: '读取待写词的资产' }
+    if (params.action === 'material') return { toolName, label: '读取资产写词规则' }
+    if (params.action === 'submit') return { toolName, label: '保存提示词候选' }
+  }
   if (method === 'canvas.skill') {
     const skill = CANVAS_CREATIVE_SKILLS.find(entry => entry.name === params.name)
     return { toolName, label: skill ? `${fallback}：${skill.title}` : fallback }
   }
   const operations = rows(params.operations), kinds = new Set(operations.map(op => op.type))
+  if (method === 'canvas.edit' && operations.length === 1 && operations[0].type === 'organize_by_category') {
+    return { toolName: ORGANIZE_CANVAS_TOOL, label: operations[0].mode === 'flow' ? '按制作流程整理画布' : '按类型整理画布' }
+  }
   const label = method === 'canvas.edit' && kinds.size === 1
     ? ({ group: '整理画布分组', rename_group: '重命名分组', ungroup: '解除分组', layout: '排列画布节点', duplicate: '复制画布节点', update: '更新画布节点', disconnect: '断开节点连线' } as Record<string, string>)[String(operations[0].type)] || fallback
     : method === 'canvas.control'
@@ -45,11 +105,61 @@ export function canvasChatOperation(method: string, params: Row): Pick<CanvasCha
   return { toolName, label }
 }
 
+// The local reader embeds the failure in its first metadata block. Never display that block or file contents.
+function attachmentReceiptError(result: Row): unknown {
+  if (!isCanvasAttachmentResult(result)) return result.error
+  const header = result.content[0]
+  if (header?.type !== 'text') return
+  try { return row(JSON.parse(header.text)).error } catch { return undefined }
+}
+
+function attachmentFailureMessage(reason: unknown): string {
+  const { code } = row(reason)
+  const message = reason instanceof Error ? reason.message : typeof reason === 'string' ? reason : ''
+  if (code === 'ENOENT' || code === 'ENOTDIR') return '找不到附件文件，请重新附加。'
+  if (code === 'EACCES' || code === 'EPERM') return '无法访问附件，请检查文件权限后重新附加。'
+  if (message.startsWith('不支持旧版 .doc')) return '不支持旧版 DOC 文件，请另存为 DOCX 或 PDF 后重新附加。'
+  if (message.startsWith('无法提取文本')) return '无法提取文字。请检查文档是否加密或损坏，或转换为 DOCX 或文本版 PDF。'
+  if (message.includes('只支持文本，不能把图片') || message.includes('不支持传递图片或视频帧')) return '当前连接只支持文本，请切换到支持图片的连接后重试。'
+  if (message.startsWith('图片格式无法解码')) return '无法读取图片，请转为 PNG、JPEG 或 WebP 后重新附加。'
+  if (message === '文件未识别为可读取的视频' || message.startsWith('视频抽帧失败')) return '无法读取视频画面，请检查视频格式和文件是否完整。'
+  if (message.startsWith('压缩包中没有这个文件')) return '压缩包内找不到目标文件，请从压缩包的文件列表中重新选择。'
+  if (message.startsWith('压缩包已加密')) return '压缩包已加密，请解压后重新附加文件。'
+  if (message.includes('超过') && /读取上限|大小上限|限制/u.test(message)) return '附件超出读取上限，请缩小或拆分文件后重新附加。'
+  if (message.startsWith('附件读取超时')) return '附件读取超时，请减少读取范围或拆分文件后重试。'
+  return '附件读取失败，请检查文件后重新附加。'
+}
+
+export function canvasFailureMessage(method: string, reason: unknown) {
+  if (method === 'canvas.attachment') return attachmentFailureMessage(reason)
+  if (method === 'generate' && typeof reason === 'string' && reason.trim()) return reason.slice(0, 1000)
+  if (method === 'scene.blocking' && typeof reason === 'string'
+    && reason.startsWith('无法在本场唯一定位镜头「') && reason.endsWith('请使用 shot-number:镜号。')) {
+    return '镜头标识与本场记录不符，请重新读取本场镜头列表后保存。'
+  }
+  if (method === DRAMA_ANALYSIS_METHOD && typeof reason === 'string') {
+    // Only the host's complete recovery suffix confirms persistence. A quote can itself contain “工作稿已保存”.
+    const saved = / (本段工作稿已保存|已保留上次的分段工作稿)。 用同一 taskId、unitId 提交 payload:\{repairRevision:\d+,fields:\{出错的顶层字段:完整新值\}\}。需要草稿和原文时读取 status\.recovery。$/u.exec(reason)
+    if (saved) {
+      const progress = saved[1] === '本段工作稿已保存' ? '本段工作稿已保存' : '已保留上次的分段工作稿'
+      if (reason.startsWith('本段原文中找不到第 ')) return progress + '，请从本段原文复制对应摘句后修订。'
+      if (/^(?:本段 (?:rows|roles|scene_index|source_check)|assets\.(?:人物资产|场景资产|道具资产)(?:\[\d+\])?|source_check\["[\dA-Za-z－-]+"\]\[\d+\]\.(?:props|scenes)) 应为数组/u.test(reason)) {
+        return progress + '，需修订字段的数组格式。'
+      }
+      return progress + '，分段校验未通过，需修订。'
+    }
+    if (reason === '修订版本已变化，请读取同一任务的 status.recovery') return '修订版本已更新，请读取当前进度后再提交。'
+    if (reason === '当前任务或分段没有这份材料，请从 next 的 materialPaths 选择。') return '没有这份拆解资料，请从当前分段的资料清单选择。'
+    const scene = /第 ([0-9]+(?:[-－][0-9]+)?[A-Za-z]?) 场原文标题找不到/u.exec(reason)
+    if (scene) return `第 ${scene[1]} 场的标题与剧本原文不一致，本次交稿未通过校验。`
+    if (reason.includes('原版总表校验失败')) return '总表校验未通过，请核对本轮回复中的具体原因。'
+  }
+  return '操作未完成，请查看回复或画布中的说明'
+}
+
 /** Known application receipts only. Model prose, raw paths and read-only inventories never become outputs. */
-export function canvasChatReceipt(scope: Scope, method: string, params: Row, value: unknown): Pick<CanvasChatActivity, 'status' | 'references' | 'message' | 'kind' | 'question' | 'dramaTaskId'> {
+export function canvasChatReceipt(scope: Scope, method: string, params: Row, value: unknown): Pick<CanvasChatActivity, 'status' | 'references' | 'message' | 'kind' | 'question' | 'dramaTaskId' | 'promptPreview' | 'cardPromptSaved' | 'targetCanvasId' | 'blockingForVideoNodeId'> {
   const result = row(value)
-  if (method === 'canvas.scene' && typeof result.scene === 'string' && Array.isArray(result.placed))
-    return { status: 'done', message: '场次 ' + result.scene + ' · 已就位 ' + result.placed.length + ' 个节点' }
   if (method === 'canvas.installSkill') return result.ok === true && typeof row(result.skill).name === 'string'
     ? { status: 'done', message: `已安装 Skill：${String(row(result.skill).name)}；可在 Skill 菜单选择。` }
     : { status: 'error', message: 'Skill 未安装成功，请查看具体原因。' }
@@ -59,20 +169,76 @@ export function canvasChatReceipt(scope: Scope, method: string, params: Row, val
   }
   if (method === 'generate' && result.status === 'delivery_pending') return { status: 'error', message: String(result.error || '素材已生成，画布交付待恢复；请勿重新生成') }
   if (result.cancelled === true || result.status === 'cancelled' || result.status === 'canceled') return { status: 'cancelled', message: '操作已取消' }
+  if (method === 'canvas.scene' && result.status === 'blocked') {
+    const references = sanitizeCanvasChatReferences([{ kind: 'node', id: result.nodeId, canvasId: result.canvasId, projectId: scope.projectId }])
+    let message = '本次写入受阻，请核对目标节点状态。'
+    if (result.reason === 'node_locked') message = '目标节点已锁定，本批未写入。可以继续处理其他镜头。'
+    if (result.reason === 'generation_pending') message = '目标节点有未完成的生成任务，本批未写入。请先核对该任务的状态。'
+    return { status: 'error', message, ...(references.length && { references }) }
+  }
   if (result.isError === true || result.ok === false || result.status === 'failed' || result.status === 'error') return { status: 'error',
-    message: method === 'generate' && typeof result.error === 'string' && result.error.trim() ? result.error.slice(0, 1000) : '操作未完成，请查看回复或画布中的说明' }
+    message: canvasFailureMessage(method, method === 'canvas.attachment' ? attachmentReceiptError(result) : result.error) }
+  if ((method === DRAMA_ANALYSIS_METHOD || method === ASSET_PROMPT_REWRITE_METHOD) && result.status === 'writing_skill_required') {
+    if (result.alreadyAsked === true) return { status: 'done', message: '等待选择全剧资产写词规则' }
+    const question = sanitizeCanvasChatQuestion(result.question)
+    if (question) return { status: 'done', kind: 'question', question }
+    const choices = rows(result.choices)
+    const options = canvasWritingOptions(choices, false, result.hasWritingSelection === true ? result.projectDefault : undefined)
+      .map(option => option.label).join('、')
+    const alternative = method === DRAMA_ANALYSIS_METHOD ? '，也可以回复「只拆清单」' : ''
+    const message = '全剧资产使用哪套写词规则？' + options + '。请回复名称' + alternative + '。'
+    return { status: 'done', kind: 'notice', message: message.length <= 500 ? message :
+      '本次全剧资产有 ' + choices.length + ' 个写词选项。请从聊天中的列表回复名称' + alternative + '。' }
+  }
   if (method === 'generate' && result.status !== 'succeeded') return { status: 'error', message: '尚未取得已完成的生成结果，请先在画布确认任务状态，避免重复生成' }
+  if (method === 'canvas.scene' && Array.isArray(result.placed) && result.placed.length && rows(result.deferredVideoSync).length) {
+    const deferred = rows(result.deferredVideoSync)
+    const references = sanitizeCanvasChatReferences(result.placed.map(id => ({ kind: 'node', id, canvasId: result.canvasId, projectId: scope.projectId })))
+    return { status: 'done', message: `站位图节点已就位，${deferred.length} 个视频节点的站位信息待同步。`, ...(references.length && { references }) }
+  }
+  if (method === 'canvas.scene' && typeof result.scene === 'string' && Array.isArray(result.placed)) {
+    const target = `${result.created ? '已创建' : '已复用'}子项目「${result.scene}」`
+    return { status: 'done', message: result.placed.length ? `${target}，已就位 ${result.placed.length} 个节点` : target }
+  }
+  if (method === 'canvas.deleteSubprojects' && Array.isArray(result.deleted))
+    return { status: 'done', message: `已删除 ${result.deleted.length} 个子项目，共 ${result.nodeCount} 个节点` }
+  if (method === 'canvas.deleteNodes' && Array.isArray(result.deleted))
+    return result.deleted.length ? { status: 'done', message: `已删除 ${result.deleted.length} 个节点` } : { status: 'error', message: '未删除任何节点，请核对目标场次。' }
+  if (method === ASSET_PROMPT_REWRITE_METHOD && result.status === 'version_conflict')
+    return { status: 'error', message: '当前资产、写词规则或版本已变化，本次未写入。请重新读取同一资产。' }
+  if (method === ASSET_PROMPT_REWRITE_METHOD && result.status === 'asset_selection_required')
+    return { status: 'done', message: rows(result.choices).length ? '多张资产卡符合名称，等待确认目标。' : '没有找到符合条件的资产卡。' }
+  if (method === ASSET_PROMPT_REWRITE_METHOD && params.action === 'update_card') {
+    if (result.status !== 'card_updated' || result.assetId !== params.assetId || typeof result.name !== 'string')
+      return { status: 'error', message: '未取得指定资产卡的保存回执。' }
+    return result.changed === true
+      ? { status: 'done', cardPromptSaved: true, message: '已保存「' + result.name + '」的资产卡提示词。' }
+      : { status: 'done', message: '「' + result.name + '」的资产卡提示词已与提交内容一致。' }
+  }
+  if (method === ASSET_PROMPT_REWRITE_METHOD && params.action === 'submit' && typeof result.candidateCount === 'number') {
+    return { status: 'done', promptPreview: true, message: `已暂存 ${result.candidateCount} 项候选提示词` }
+  }
+  if (method === 'canvas.read' && params.titleSearch) {
+    return typeof result.total === 'number' && Array.isArray(result.nodes)
+      ? { status: 'done', message: `找到 ${result.total} 个匹配节点` } : { status: 'error', message: '未收到节点查找结果' }
+  }
+  if (method === 'canvas.edit' && rows(params.operations)[0]?.type === 'organize_by_category') {
+    const message = canvasLayoutReport(rows(result.results)[0])
+    return message ? { status: 'done', message } : { status: 'error', message: '未收到排版结果，请核对当前画布。' }
+  }
   if (method === DRAMA_ANALYSIS_METHOD) {
     const target = row(result.openAction)
     if (target.type === 'openDramaAssets' && target.projectId === scope.projectId && isDramaTaskId(target.taskId)) {
-      const message = typeof result.completed === 'number' && typeof result.total === 'number'
+      const progress = typeof result.completed === 'number' && typeof result.total === 'number'
         ? `已交稿 ${result.completed} / ${result.total} 段` : undefined
+      const message = [progress, analysisDeliveryStatus(result.status)].filter(Boolean).join(' · ') || undefined
       return { status: 'done', dramaTaskId: target.taskId, message }
     }
   }
   const references: CanvasChatReference[] = []
-  const add = (kind: 'node' | 'group', id: unknown, label?: unknown) => {
-    if (typeof id === 'string') references.push({ ...scope, kind, id, ...(typeof label === 'string' && label ? { label } : {}) })
+  const targetCanvasId = method === 'generate' && typeof result.targetCanvasId === 'string' ? result.targetCanvasId : undefined
+  const add = (kind: 'node' | 'group', id: unknown, label?: unknown, canvasId = scope.canvasId) => {
+    if (typeof id === 'string') references.push({ projectId: scope.projectId, canvasId, kind, id, ...(typeof label === 'string' && label ? { label } : {}) })
   }
   if (method === 'canvas.addNodes') {
     const specs = rows(params.nodes), ids = values(result.ids)
@@ -83,7 +249,10 @@ export function canvasChatReceipt(scope: Scope, method: string, params: Row, val
       for (const id of values(group.nodeIds)) add('node', id)
     }
   } else if (method === 'canvas.setPrompt' && result.changed === true) {
-    add('node', params.nodeId, params.title)
+    if (typeof result.targetCanvasId === 'string' && typeof params.nodeId === 'string')
+      references.push({ ...scope, canvasId: result.targetCanvasId, kind: 'node', id: params.nodeId,
+        ...(typeof params.title === 'string' && { label: params.title }) })
+    else add('node', params.nodeId, params.title)
   } else if (method === 'canvas.edit') {
     const operations = rows(params.operations), receipts = rows(result.results)
     receipts.forEach((receipt, index) => {
@@ -93,9 +262,14 @@ export function canvasChatReceipt(scope: Scope, method: string, params: Row, val
       for (const id of Object.values(row(receipt.copies))) add('node', id)
       for (const id of values(receipt.arrangedNodeIds)) add('node', id)
     })
-  } else if (method === 'generate') {
-    for (const id of Array.isArray(result.nodeIds) && result.nodeIds.length ? result.nodeIds : [result.nodeId]) add('node', id, params.title)
+  } else if (method === 'generate' && (result.targetCanvasId === undefined || targetCanvasId !== undefined)) {
+    for (const id of Array.isArray(result.nodeIds) && result.nodeIds.length ? result.nodeIds : [result.nodeId]) {
+      add('node', id, params.title, targetCanvasId)
+    }
   }
   const clean = sanitizeCanvasChatReferences(references)
-  return { status: 'done', ...(clean.length ? { references: clean } : {}), ...(result.changed === false ? { message: '未产生修改' } : {}) }
+  return { status: 'done', ...(clean.length ? { references: clean } : {}), ...(result.changed === false ? { message: '未产生修改' } : {}),
+    ...(targetCanvasId && clean.length > 0 && { targetCanvasId }),
+    ...(targetCanvasId && typeof result.blockingForVideoNodeId === 'string'
+      && { blockingForVideoNodeId: result.blockingForVideoNodeId }) }
 }

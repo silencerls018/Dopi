@@ -25,6 +25,8 @@ export type TaskAssetDto = {
   assetRefId?: string | null
   assetName?: string | null
   durationSeconds?: number
+  width?: number
+  height?: number
   /** 原始 CDN URL（https://...）。供后续生成直接用，任何 vendor 都能接受，无需上传或转 base64。 */
   providerUrl?: string | null
 }
@@ -74,6 +76,7 @@ export type TaskRequestDto = {
 }
 
 export type FetchWorkbenchTaskResultRequestDto = {
+  shotBlocking4kDelivery?: true
   taskId: string
   vendor?: string
   taskKind?: TaskKind
@@ -98,10 +101,11 @@ function requireDesktopRuntime(feature: string): DesktopBridge {
 }
 
 /** 付费守卫：真人确认后铸一次性令牌（绑 nodeIds），返回 grantId。仅由确认事件链调用。 */
-export async function mintSpendGrant(nodeIds: string[], maxAttemptsPerNode?: number): Promise<string> {
+export async function mintSpendGrant(nodeIds: string[], maxAttemptsPerNode?: number, priceTicket?: string): Promise<string> {
   const desktop = requireDesktopRuntime('spend authorization')
   const { grantId } = await desktop.tasks.grantSpend({
     nodeIds,
+    ...(priceTicket ? { priceTicket } : {}),
     ...(maxAttemptsPerNode ? { maxAttemptsPerNode } : {}),
   })
   return grantId

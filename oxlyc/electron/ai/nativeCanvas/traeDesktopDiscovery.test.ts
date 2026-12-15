@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { discoverTraeDesktopEntry, resolveTraeDesktopEntry, TraeDesktopDiscoveryError } from './traeDesktopDiscovery';
+import { discoverTraeDesktopEntry, discoverTraeDesktopInstallation, resolveTraeDesktopEntry, TraeDesktopDiscoveryError } from './traeDesktopDiscovery';
 
 const roots: string[] = [];
 const temporary = () => { const root = fs.mkdtempSync(path.join(os.tmpdir(), 'oxlyc-trae-discovery-')); roots.push(root); return root; };
@@ -39,6 +39,13 @@ describe('TRAE CN personal desktop discovery', () => {
       expect(resolveTraeDesktopEntry({ ...options(root), candidates: [candidate] })).toEqual(entry);
     }
   });
+  it.each(['3.4.28', '4.0.0'])('locates the official %s GUI independently of bridge compatibility', async version => {
+    const root = temporary(), entry = installation(path.join(root, 'custom volume', 'TRAE CN'), version);
+    fs.rmSync(entry.chatModulePath);
+    const lookup = { ...options(root), queryWindowsPaths: async () => [entry.exePath] };
+    expect(await discoverTraeDesktopInstallation(lookup)).toMatchObject({ exePath: entry.exePath, version });
+    await expect(discoverTraeDesktopEntry(lookup)).rejects.toMatchObject({ code: 'unsupported-version', version });
+  });
   it('honors an explicit executable override without running process/registry discovery or silently falling back', async () => {
     const root = temporary(), entry = installation(path.join(root, 'selected')), other = installation(path.join(root, 'other'));
     const queryWindowsPaths = vi.fn(async () => [other.exePath]);
@@ -47,13 +54,16 @@ describe('TRAE CN personal desktop discovery', () => {
     expect(() => resolveTraeDesktopEntry({ ...options(root), env: { OXLYC_TRAE_DESKTOP_PATH: path.join(root, 'missing', 'Trae CN.exe') }, candidates: [other.exePath] }))
       .toThrow('不会改用其他客户端');
   });
-  it('rejects global TRAE, enterprise CLI and renamed unrelated installations', () => {
+  it('rejects global TRAE, enterprise CLI and renamed unrelated installations', async () => {
     const root = temporary(), foreign = installation(path.join(root, 'foreign'), '3.4.18', 'trae');
     expect(resolveTraeDesktopEntry({ ...options(root), candidates: [foreign.exePath] })).toBeNull();
+    const lookup = { ...options(root), queryWindowsPaths: async () => [foreign.exePath] };
+    expect(await discoverTraeDesktopInstallation(lookup)).toBeNull();
     fs.writeFileSync(path.join(root, 'traex.exe'), 'CLI fixture');
     expect(resolveTraeDesktopEntry({ ...options(root), candidates: [path.join(root, 'traex.exe')] })).toBeNull();
     fs.writeFileSync(path.join(foreign.appRoot, 'product.json'), JSON.stringify({ applicationName: 'trae-cn', appVersion: '3.4.18' }));
     expect(resolveTraeDesktopEntry({ ...options(root), candidates: [foreign.exePath] })).toBeNull();
+    expect(await discoverTraeDesktopInstallation(lookup)).toBeNull();
   });
   it('reports an installed but unverified version, never downgrading to a stale supported installation', () => {
     const root = temporary(), newer = installation(path.join(root, 'current'), '3.4.19'), old = installation(path.join(root, 'old'));

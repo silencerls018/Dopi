@@ -1,6 +1,6 @@
 import { ipcMain } from 'electron';
 import { startCodexSignIn } from '../../roles/codexLogin';
-import { configureCodexAgent, getCodexAgentStatus, refreshCodexAgentModels, resolveCodexAgentEntry, setCodexAgentEnabled } from './service';
+import { configureCodexAgent, getCodexAgentStatus, refreshCodexAgentModels, discoverCodexAgentEntry, setCodexAgentEnabled } from './service';
 
 export function registerCodexAgentIpc() {
   ipcMain.handle('oxlyc:codex-agent:status', (_event, force: unknown) => getCodexAgentStatus({}, force === true));
@@ -15,7 +15,7 @@ export function registerCodexAgentIpc() {
       ...(typeof patch.reasoningEffort === 'string' ? { reasoningEffort: patch.reasoningEffort } : {}) }), status: await getCodexAgentStatus({}, false, true) };
   });
   ipcMain.handle('oxlyc:codex-agent:login', async () => {
-    try { if (!resolveCodexAgentEntry()) return { ok: false, error: '未检测到 Codex CLI，请先安装并登录后刷新检测。' }; return { ...await startCodexSignIn(), status: await getCodexAgentStatus({}, true) }; }
+    try { if (!await discoverCodexAgentEntry()) return { ok: false, error: '未检测到 Codex CLI，请先安装并登录后刷新检测。' }; return { ...await startCodexSignIn(), status: await getCodexAgentStatus({}, true) }; }
     catch (error) { return { ok: false, error: error instanceof Error ? error.message : String(error) }; }
   });
 }

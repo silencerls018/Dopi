@@ -21,7 +21,7 @@ export async function withProductionFixture(entry, artifactName, run, options = 
       build: { outDir: staticRoot, emptyOutDir: true, target: 'es2022', minify: 'esbuild',
         lib: { entry: path.join(root, entry), formats: ['es'], fileName: () => 'bundle.js', cssFileName: 'bundle' } } })
   } else await build({ entryPoints: [path.join(root, entry)], outfile: path.join(output, 'bundle.js'), bundle: true, format: 'esm', minify: true,
-    define: { 'process.env.NODE_ENV': '"production"', 'import.meta.env': JSON.stringify({ MODE: 'production', PROD: true, DEV: false }) }, loader: { '.woff2': 'dataurl', '.woff': 'dataurl', '.png': 'dataurl', '.svg': 'dataurl', '.ico': 'dataurl' } })
+    define: { 'process.env.NODE_ENV': '"production"', 'import.meta.env': JSON.stringify({ MODE: 'production', PROD: true, DEV: false }) }, loader: { '.woff2': 'dataurl', '.woff': 'dataurl', '.png': 'dataurl', '.webp': 'dataurl', '.svg': 'dataurl', '.ico': 'dataurl' } })
   const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aX1cAAAAASUVORK5CYII=', 'base64')
   const server = http.createServer((req, res) => {
     if (req.url === '/oxlyc-logo.svg') { res.writeHead(200, { 'content-type': 'image/svg+xml' }); res.end(fs.readFileSync(path.join(root, 'public/oxlyc-logo.svg'))); return }
@@ -31,10 +31,11 @@ export async function withProductionFixture(entry, artifactName, run, options = 
         res.writeHead(200, { 'content-type': asset.endsWith('.svg') ? 'image/svg+xml' : 'image/png' }); res.end(fs.readFileSync(asset)); return
       }
     }
-    if (req.url.startsWith('/vendors/') || req.url.startsWith('/brand/')) {
+    if (req.url.startsWith('/canvas-scenes/') || req.url.startsWith('/vendors/') || req.url.startsWith('/brand/')) {
       const asset = path.resolve(root, 'public', '.' + req.url.split('?')[0])
       if (asset.startsWith(path.join(root, 'public') + path.sep) && fs.existsSync(asset)) {
-        res.writeHead(200, { 'content-type': asset.endsWith('.svg') ? 'image/svg+xml' : 'image/png' }); res.end(fs.readFileSync(asset)); return
+        const mime = asset.endsWith('.svg') ? 'image/svg+xml' : asset.endsWith('.webp') ? 'image/webp' : 'image/png'
+        res.writeHead(200, { 'content-type': mime }); res.end(fs.readFileSync(asset)); return
       }
     }
     if (req.url.startsWith('/image/') || req.url.startsWith('/thumbnail/')) { res.writeHead(200, { 'content-type': 'image/png' }); res.end(png); return }

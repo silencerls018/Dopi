@@ -5,11 +5,11 @@ dialog.drama-workspace {
   box-sizing: border-box;
   overflow: hidden;
   border: 1px solid var(--oxlyc-surface-border);
-  border-radius: 15px;
+  border-radius: var(--oxlyc-radius-lg);
   box-shadow: var(--drama-shadow);
 }
 dialog.drama-workspace::backdrop {
-  background: rgb(5 8 7 / 52%);
+  background: var(--oxlyc-scrim);
 }
 .drama-workspace > .drama-top { flex: none; }
 .drama-window-content {
@@ -33,6 +33,12 @@ dialog.drama-workspace[data-window-expanded] {
   touch-action: none;
 }
 .drama-top nav { cursor: auto; }
+@media (min-width: 761px) and (max-width: 900px) {
+  .drama-top { gap: 8px; padding-inline: 16px; }
+  .drama-top nav { gap: 4px; }
+  .drama-top .drama-title-block { flex-basis: 155px; }
+  .drama-top nav > button:not(:first-child, .drama-workspace-close, .drama-window-maximize) svg { display: none; }
+}
 .drama-workspace .drama-top .drama-window-maximize {
   width: 32px;
   padding: 0;
@@ -54,8 +60,18 @@ dialog.drama-workspace[data-window-expanded] {
 }
 .drama-workspace[data-compact-window] .drama-title-block {
   gap: 8px;
+  max-width: none;
+  padding-block: 0;
   padding-inline-end: 66px;
 }
+.drama-workspace[data-compact-window] .drama-view-switch {
+  display: flex;
+  order: 1;
+  justify-content: center;
+  margin-block-end: -6px;
+}
+.drama-workspace[data-compact-window] .drama-view-switch[hidden] { display: none; }
+.drama-workspace[data-compact-window] .drama-views { position: relative; }
 .drama-workspace[data-compact-window] .drama-library-symbol {
   width: 30px;
   height: 30px;
@@ -82,6 +98,15 @@ dialog.drama-workspace[data-window-expanded] {
   font-size: 12px;
 }
 .drama-workspace[data-compact-window] .drama-top .drama-management { margin-inline-start: auto; }
+.drama-workspace[data-compact-window] .drama-quick-writing { position: static; }
+.drama-workspace[data-compact-window] .drama-quick-writing > .drama-project-skill {
+  inset-inline-end: auto;
+  inset-inline-start: 12px;
+  width: min(320px, calc(100% - 24px));
+}
+.drama-workspace[data-compact-window] .drama-top nav > button:not(:first-child, .drama-workspace-close, .drama-window-maximize) svg {
+  display: none;
+}
 .drama-workspace[data-compact-window] .drama-top nav > :is(.drama-window-maximize, .drama-workspace-close) {
   position: absolute;
   top: 8px;
@@ -92,6 +117,8 @@ dialog.drama-workspace[data-window-expanded] {
 }
 .drama-workspace[data-compact-window] .drama-top nav > .drama-window-maximize { inset-inline-end: 43px; }
 @media (max-width: 440px) {
+  .drama-workspace[data-compact-window] .drama-top nav > button:first-child svg,
+  .drama-workspace[data-compact-window] .drama-view-switch svg { display: none; }
   .drama-workspace[data-compact-window] .drama-quick-writing > summary span { display: none; }
   .drama-workspace[data-compact-window] .drama-top .drama-quick-writing > summary { width: 29px; padding: 0; }
   .drama-workspace[data-compact-window] .drama-top nav > button,
@@ -128,12 +155,18 @@ dialog.drama-workspace[data-window-expanded] {
   background: transparent;
   outline-offset: -3px;
 }
-.drama-workspace:not([data-window-expanded]) .drama-view-controls { right: 24px; }
 .drama-workspace .drama-shade { grid-template: minmax(0, 1fr) / minmax(0, 1fr); }
 
 @media (max-height: 480px), (max-width: 520px) {
+  .drama-workspace[data-compact-window] .drama-top { gap: 3px; padding-block: 5px; }
+  .drama-workspace[data-compact-window] .drama-category-filters button { min-height: 44px; padding-block: 3px; }
+  .drama-workspace[data-compact-window] .drama-filters { padding-block: 4px; }
+  .drama-workspace[data-compact-window] .drama-view-switch button { font-size: 12px; padding-inline: 5px; }
+  .drama-workspace[data-compact-window] .drama-quick-writing > summary span { display: none; }
+  .drama-workspace[data-compact-window] .drama-management-actions,
+  .drama-workspace[data-compact-window] .drama-quick-writing > .drama-project-skill { max-height: 52vh; }
   .drama-window-content:not(:has(.drama-shade, .drama-original, .drama-report-layer:not([hidden]))) {
     overflow-y: auto;
   }
-  .drama-window-content > :is(.drama-board, .dr-character-graph) { min-height: min(190px, 42vh); }
+  .drama-window-content > :is(.drama-asset-list, .dr-character-graph) { min-height: min(190px, 42vh); }
 }

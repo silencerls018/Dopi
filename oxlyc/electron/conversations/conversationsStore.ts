@@ -1,8 +1,9 @@
 import { isCanvasAssistantRole } from '../shared/canvasAssistant'
-import { sanitizeCanvasQueue, type CanvasQueuedMessage } from '../shared/canvasAssistantQueue'
+import { canvasRetrySelection, sanitizeCanvasQueue, type BlockingShotTarget, type CanvasQueuedMessage } from '../shared/canvasAssistantQueue'
 import type { NativeCanvasMessageSkill } from '../shared/nativeCanvas'
-import { sanitizeCanvasChatActivities, sanitizeCanvasChatReferences, type CanvasChatActivity, type CanvasChatReference } from '../shared/canvasChat'
+import { sanitizeCanvasChatActivities, sanitizeCanvasChatReferences, sanitizeCanvasChoiceReply, type CanvasChatActivity, type CanvasChatReference, type CanvasChoiceReply } from '../shared/canvasChat'
 import { sanitizePersistedCanvasAttachments, type PersistedCanvasAttachment } from '../shared/canvasAttachments'
+import { isDoubaoAccountKey, isDoubaoCanvasRole, retainDoubaoAccountThreads } from '../shared/doubaoConversation'
 // conversations.json 的纯数据层(净化 + v1→v2 迁移)。无 electron 依赖,可单测。
 // IPC 注册在 conversationsIpc.ts(fs/ipcMain 那层)。
 export type PersistedMessage = {
@@ -11,6 +12,9 @@ export type PersistedMessage = {
   directorHandoffError?: string
   truncated?: boolean
   nativeSkill?: NativeCanvasMessageSkill
+  canvasChoice?: CanvasChoiceReply
+  blockingShotTarget?: BlockingShotTarget
+  retrySelectedNodeIds?: string[]
   attachments?: PersistedCanvasAttachment[]
   canvasActivity?: CanvasChatActivity[]
   canvasReferences?: CanvasChatReference[]
@@ -23,6 +27,7 @@ export type PersistedThread = {
   updatedAt: number
   messages: PersistedMessage[]
   canvasQueue?: CanvasQueuedMessage[]
+  doubaoAccountKey?: string
 }
 export type PersistedArea = { activeId: string | null; threads: PersistedThread[] }
 export type PersistedRoleConversations = { creation: PersistedArea; generation: PersistedArea }
@@ -43,7 +48,7 @@ export function sanitizeCommittedProposal(value: unknown): unknown {
   return typeof proposalId === 'string' && proposalId ? value : null
 }
 
-export function sanitizeMessages(value: unknown): PersistedMessage[] {
+export function sanitizeMessages(value: unknown, hasCanvasQueue = false): PersistedMessage[] {
   if (!Array.isArray(value)) return []
   const out: PersistedMessage[] = []
   for (const item of value.slice(-MAX_MESSAGES)) {
@@ -60,9 +65,10 @@ export function sanitizeMessages(value: unknown): PersistedMessage[] {
       && typeof skill.name === 'string' && skill.name.trim().length > 0 && skill.name.length <= 200 && !skill.name.includes('\0')
       ? { id: skill.id, name: skill.name, ...(skill.status === 'provided' ? { status: 'provided' } : {}) } : undefined
     const canvasActivity = rec.role === 'assistant' ? sanitizeCanvasChatActivities(rec.canvasActivity) : []
+    const canvasChoice = rec.role === 'user' ? sanitizeCanvasChoiceReply(rec.canvasChoice) : undefined
     const attachments = rec.role === 'user' ? sanitizePersistedCanvasAttachments(rec.attachments) : []
     const canvasReferences = rec.role === 'assistant' ? sanitizeCanvasChatReferences(rec.canvasReferences) : []
-    const canvasStatus = (canvasActivity.length || canvasReferences.length)
+    const canvasStatus = rec.role === 'assistant' && (hasCanvasQueue || rec.status === 'error' || canvasActivity.length || canvasReferences.length)
       && ['pending', 'streaming', 'done', 'error', 'cancelled'].includes(String(rec.status)) ? rec.status as PersistedMessage['status'] : undefined
     out.push({
       id: rec.id,
@@ -73,6 +79,8 @@ export function sanitizeMessages(value: unknown): PersistedMessage[] {
       ...(typeof rec.directorHandoffError === 'string' ? { directorHandoffError: rec.directorHandoffError.slice(0, 2000) } : {}),
       ...(rec.truncated === true ? { truncated: true } : {}),
       ...(nativeSkill ? { nativeSkill } : {}),
+      ...(canvasChoice ? { canvasChoice } : {}),
+      ...canvasRetrySelection({ role: rec.role, status: canvasStatus, retrySelectedNodeIds: rec.retrySelectedNodeIds, blockingShotTarget: rec.blockingShotTarget }),
       ...(attachments.length ? { attachments } : {}),
       ...(canvasActivity.length ? { canvasActivity } : {}),
       ...(canvasReferences.length ? { canvasReferences } : {}),
@@ -82,35 +90,38 @@ export function sanitizeMessages(value: unknown): PersistedMessage[] {
   return out
 }
 
-function sanitizeThread(value: unknown): PersistedThread | null {
+function sanitizeThread(value: unknown, doubao: boolean): PersistedThread | null {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null
   const rec = value as Record<string, unknown>
   if (typeof rec.id !== 'string' || !rec.id) return null
   const createdAt = Number.isFinite(rec.createdAt) ? (rec.createdAt as number) : 0
   const updatedAt = Number.isFinite(rec.updatedAt) ? (rec.updatedAt as number) : createdAt
+  const canvasQueue = Array.isArray(rec.canvasQueue) ? sanitizeCanvasQueue(rec.canvasQueue) : undefined
   return {
     id: rec.id,
     title: typeof rec.title === 'string' ? rec.title : '',
     createdAt,
     updatedAt,
-    messages: sanitizeMessages(rec.messages),
-    ...(Array.isArray(rec.canvasQueue) ? { canvasQueue: sanitizeCanvasQueue(rec.canvasQueue) } : {}),
+    messages: sanitizeMessages(rec.messages, !!canvasQueue?.length),
+    ...(canvasQueue ? { canvasQueue } : {}),
+    ...(doubao && isDoubaoAccountKey(rec.doubaoAccountKey) ? { doubaoAccountKey: rec.doubaoAccountKey } : {}),
   }
 }
 
 /** 线程列表:净化 + 按 updatedAt 倒序裁到 MAX_THREADS(留最新);activeId 须指向留下的线程。 */
-export function sanitizeArea(value: unknown): PersistedArea {
+export function sanitizeArea(value: unknown, doubao = false): PersistedArea {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return { activeId: null, threads: [] }
   const rec = value as Record<string, unknown>
   const threads: PersistedThread[] = []
   if (Array.isArray(rec.threads)) {
     for (const item of rec.threads) {
-      const thread = sanitizeThread(item)
+      const thread = sanitizeThread(item, doubao)
       if (thread) threads.push(thread)
     }
   }
   threads.sort((a, b) => b.updatedAt - a.updatedAt)
-  const kept = threads.slice(0, MAX_THREADS)
+  const kept = doubao ? retainDoubaoAccountThreads(threads, MAX_THREADS, thread => thread.id === rec.activeId || !!thread.canvasQueue?.length
+    || thread.messages.some(message => message.status === 'pending' || message.status === 'streaming')) : threads.slice(0, MAX_THREADS)
   const activeId = typeof rec.activeId === 'string' && kept.some((t) => t.id === rec.activeId) ? rec.activeId : null
   return { activeId, threads: kept }
 }
@@ -142,7 +153,7 @@ function sanitizeRoles(value: unknown): Record<string, PersistedRoleConversation
     const record = rawRole && typeof rawRole === 'object' && !Array.isArray(rawRole)
       ? rawRole as Record<string, unknown>
       : {}
-    roles[roleId] = { creation: sanitizeArea(record.creation), generation: sanitizeArea(record.generation) }
+    roles[roleId] = { creation: sanitizeArea(record.creation), generation: sanitizeArea(record.generation, isDoubaoCanvasRole(roleId)) }
   }
   return roles
 }

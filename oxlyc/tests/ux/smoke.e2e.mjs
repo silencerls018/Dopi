@@ -1,5 +1,5 @@
 // Playwright _electron 冒烟 e2e（规则 13/14）—— 可断言、可重复、零额度。
-// 启动构建产物 → 断言主链路的关键 UI 真实渲染（项目库 → 开项目 → 画布工具栏/导出入口）。
+// 启动构建产物，验证项目库、创建项目、画布菜单和提示词编辑交互。
 // 任一断言失败即抛错、非零退出（CI-ready）。不触发真实 AI 生成/导出（不花额度）。
 //
 // 用法：pnpm run build && pnpm run test:e2e
@@ -48,7 +48,6 @@ const app = await electron.launch({
   env: {
     ...process.env,
     OXLYC_E2E: '1',
-    OXLYC_E2E_SMOKE: '1',
     OXLYC_E2E_ALLOW_MULTI_INSTANCE: '1',
     OXLYC_ELECTRON_USER_DATA_DIR: userDataDir,
     OXLYC_SETTINGS_DIR: userDataDir,
@@ -59,10 +58,10 @@ const app = await electron.launch({
 try {
   const win = await app.firstWindow()
   await win.waitForLoadState('domcontentloaded')
-  await win.waitForTimeout(1500)
+  await win.waitForFunction(() => Boolean(window.oxlycDesktop?.modelCatalog))
 
   // 1) 主进程启动 + 渲染层加载（runtime.ts 拆分后的回归底线）
-  assert((await win.title()).toLowerCase().includes('oxlyc'), '窗口标题含 oxlyc')
+  assert((await win.title()).includes('Dopi'), '窗口标题含 Dopi')
 
   // 1b) 内置模型 seed 在启动时生效（ensureBuiltinModelSeeds）——Seedance 开箱在目录里、带 archetypeId。
   const seed = await win.evaluate(() => {
@@ -86,22 +85,16 @@ try {
   const primaryCard = win.locator('[data-variant="primary"]', { hasText: '新建空白项目' })
   assert((await primaryCard.count()) > 0, '项目库主入口动作卡片「新建空白项目」可见')
 
-  // 3) 开项目 → 工作台画布（开项目 → readProject/资产 → 画布挂载）
-  // 首次空库会自动打开风格引导；「跳过」本身会创建并打开空白项目。
-  // 非首次启动则优先打开已有项目卡（不污染库），仍为空时走主入口。
-  const firstRunSkip = win.getByRole('button', { name: '跳过', exact: true }).first()
-  if ((await firstRunSkip.count()) > 0 && (await firstRunSkip.isVisible())) {
-    await firstRunSkip.click()
-  } else {
-    const projectCard = win.locator('[data-project-card]').first()
-    if ((await projectCard.count()) > 0) {
-      await projectCard.click()
-    } else {
-      await win.getByText('新建空白项目', { exact: false }).first().click()
-    }
-  }
-  await win.waitForTimeout(2500)
-  // 「导出」在控件层级梳理（U 系列）里拆成诚实的「去出片」跳转钮（预览页隐藏，真导出=预览页「导出 MP4」）
+  // A default create never opens a native picker.
+  await app.evaluate(({ dialog }) => {
+    dialog.showOpenDialog = async () => { throw new Error('Unexpected folder picker') }
+  })
+  await primaryCard.click()
+  const folderName = win.getByRole('dialog', { name: '新建空白项目' }).getByRole('textbox')
+  await folderName.fill('Dopi 冒烟测试')
+  await folderName.press('Enter')
+  await win.waitForURL((url) => url.hash.includes('projectId='))
+  await win.locator('.workbench-shell__body[aria-busy="false"]').waitFor()
   for (const name of ['画布', 'BOT 模式', '创作', '设置']) {
     assert(await win.getByRole('button', { name, exact: false }).first().isVisible(), `工作台工具栏「${name}」可见`)
   }
@@ -110,8 +103,8 @@ try {
   // 4) 生成画布 composer：超长提示词必须在编辑区内部滚动、底栏生成钮永远可点
   //（回归 2026-07-15：滚动容器无高度上限 → 长 prompt 溢出盖住底栏，提交钮点不到）。
   await win.getByRole('button', { name: '画布', exact: true }).first().click()
-  await win.waitForTimeout(800)
-  // 左栏素材入口已替换为后来加入的「浏览全部素材」，不再渲染旧素材库内容。
+  await win.locator('.generation-canvas-v2[data-viewport-ready="true"]').waitFor()
+  await win.locator('.canvas-loading-overlay').waitFor({ state: 'hidden' })
   const assetRailButton = win.getByRole('button', { name: '素材库' }).first()
   await assetRailButton.click()
   const fullAssetBrowser = win.getByRole('region', { name: '浏览全部素材' })
@@ -126,6 +119,7 @@ try {
   await win.mouse.click(imageMenuPoint.x, imageMenuPoint.y, { button: 'right' })
   const addImageNode = win.locator('button[aria-label="添加图片节点"]').first()
   await addImageNode.waitFor({ timeout: 5000 })
+  assert(await win.locator('[data-node-kind="scene3d"]').count() === 0, '菜单不提供已下线的 3D 场景节点')
   await addImageNode.click()
   const composer = win.locator('.generation-canvas-v2-node__composer-card').first()
   await composer.waitFor({ timeout: 5000 })
@@ -212,54 +206,6 @@ try {
   const transformAfterCanvasWheel = await win.locator('.generation-canvas-v2__canvas').getAttribute('style')
   assert(!afterOutsideClick.textSurfaceFocused, '文本框外不保留文本焦点')
   assert(transformAfterCanvasWheel !== afterOutsideClick.canvasTransform, '鼠标移出文本框后滚轮恢复平移画布')
-
-  // 5) 3D 导演台：右栏「整运镜→轨迹」点「新建」→ 轨迹属性面板必须即时激活
-  //（回归 2026-08-04：createdId 从 setState updater 里往外带，依赖 React eager-eval 才同步执行；
-  // 「新建」handler 先 setTimelineOpen(true) 把 fiber 弄脏 → updater 推迟 → active 从未设置 →
-  // 面板永远停在「请选择一条轨迹」，用户被迫再去时间轴点一次「轨迹1」行）。
-  const sceneMenuPoint = await findCanvasBlankPoint(win)
-  if (!sceneMenuPoint) throw new Error('SMOKE FAIL: 找不到创建 3D 节点的画布空白点')
-  await win.mouse.click(sceneMenuPoint.x, sceneMenuPoint.y, { button: 'right' })
-  const addScene3DNode = win.locator('button[aria-label="添加3D 场景节点"]').first()
-  await addScene3DNode.waitFor({ timeout: 5000 })
-  await addScene3DNode.click()
-  await win.waitForTimeout(1200)
-  // 新节点落点不定（画布已被上一段平移过），Playwright actionability 可能够不着 → DOM click 兜底
-  await win
-    .locator('[aria-label="打开 3D 编辑器"]')
-    .first()
-    .click({ timeout: 3000 })
-    .catch(() => win.evaluate(() => document.querySelector('[aria-label="打开 3D 编辑器"]')?.click()))
-  await win.waitForTimeout(3000)
-  const coachSkip = win.locator('[data-coach-skip="true"]').first()
-  if (await coachSkip.count()) {
-    await coachSkip.click({ timeout: 1500 }).catch(() =>
-      win.evaluate(() => {
-        const button = document.querySelector('[data-coach-skip="true"]')
-        if (button instanceof HTMLElement) button.click()
-      }),
-    )
-    await coachSkip.waitFor({ state: 'detached', timeout: 3000 }).catch(() => {})
-  }
-  await win.getByRole('button', { name: '轨迹', exact: true }).first().click()
-  await win.waitForTimeout(400)
-  await win.getByRole('button', { name: '新建', exact: true }).first().click()
-  await win.waitForTimeout(800)
-  const trajectoryPanel = await win.evaluate(() => {
-    const buttons = Array.from(document.querySelectorAll('button'))
-    return {
-      // setTimelineOpen 是普通布尔 setter 永远成功 → 修复前时间轴已有「轨迹1」行而面板未激活，
-      // 两个断言拆开才能把「建成了但没激活」与「压根没建成」分开。
-      rowExists: buttons.some((b) => /^轨迹\d/.test((b.textContent || '').trim())),
-      appendPointVisible: buttons.some((b) => (b.textContent || '').includes('追加点')),
-      stillPlaceholder: Boolean(document.body.textContent?.includes('请选择一条轨迹')),
-    }
-  })
-  assert(trajectoryPanel.rowExists, '3D 轨迹「新建」后时间轴出现「轨迹1」行（轨迹已创建）')
-  assert(
-    trajectoryPanel.appendPointVisible && !trajectoryPanel.stillPlaceholder,
-    '3D 轨迹「新建」后属性面板即时激活（「追加点」可见、无「请选择一条轨迹」占位，无需再点时间轴行）',
-  )
 
   console.log(`\nSMOKE PASS: ${passed} assertions`)
   await finishAndExit(0)

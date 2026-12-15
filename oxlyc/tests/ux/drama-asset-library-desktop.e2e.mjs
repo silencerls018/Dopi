@@ -6,24 +6,31 @@ import { createRequire } from 'node:module'
 import { fileURLToPath } from 'node:url'
 import { _electron as electron } from 'playwright'
 import { unzipSync, zipSync } from 'fflate'
-import { scenePayload, verifyConversationHandoff } from './drama-analysis-handoff.mjs'
-import { verifyCharacterWardrobe, verifyFilteredAssetDrag } from './drama-asset-board.mjs'
-import { verifyLibraryTopSelection, verifyLibraryWindow } from './drama-library-window.mjs'
+import { scenePayload, verifyAnalysisResume, verifyConversationHandoff } from './drama-analysis-handoff.mjs'
+import { verifyCharacterWardrobe, verifyFilteredAssetList } from './drama-asset-board.mjs'
+import { verifyLibraryCloseLifecycle, verifyLibraryReturn, verifyLibraryTopSelection, verifyLibraryWindow } from './drama-library-window.mjs'
 import { verifyAssetGallery } from './drama-inspector-gallery.mjs'
+import { seedLegacyDramaOriginals, verifyNamedDramaOriginals } from './drama-named-originals.mjs'
 import { imageParameterModels, verifyLibraryImageParameters } from './drama-generation-parameters.mjs'
 import { verifyDramaTurnaround } from './drama-turnaround.mjs'
 import { verifyBatchReferences } from './drama-batch-references.mjs'
 import { seedOutfitCanvas, verifyOutfitReferences } from './drama-outfit-references.mjs'
+import { seedPromptReferences, verifyPromptReferences } from './drama-prompt-reference-previews.mjs'
 import { verifyWritingCards } from './drama-writing-cards.mjs'
 import { fixtureWritingPreview, verifyWritingConfirmation } from './drama-prompt-confirmation.mjs'
 import { installCloseFixture, verifyGenerationClose } from './drama-generation-close.mjs'
+import { installResumeFixture, verifyGenerationResume } from './drama-generation-resume.mjs'
 import { verifyScriptImport } from './drama-script-import.mjs'
-import { localBreakdownStream, verifyBreakdownProgress } from './drama-breakdown-progress.mjs'
+import { localBreakdownStream, verifyBreakdownAssetResume, verifyBreakdownProgress } from './drama-breakdown-progress.mjs'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
 const temp = mkdtempSync(path.join(os.tmpdir(), 'dopi-drama-ui-'))
 const userData = path.join(temp, 'user')
 const entry = path.join(temp, 'main.cjs')
+const checkAssetResume = process.argv.includes('--breakdown-asset-resume')
+const checkVideoCardSwitch = process.argv.includes('--video-card-switch')
+const checkSceneAnchor = process.argv.includes('--video-scene-anchor')
+const offlineVideo = checkVideoCardSwitch || checkSceneAnchor
 const originalZip = unzipSync(readFileSync(path.join(root, 'resources/drama-master-table/drama-master-table.zip')))
 const readExample = extension => Buffer.from(originalZip['drama-master-table/assets/example/末班车.' + extension])
 const exampleJson = path.join(temp, '末班车.json')
@@ -114,12 +121,16 @@ writeFileSync(
   entry,
   [
     "const {app,BrowserWindow,ipcMain,dialog,shell}=require('electron')",
+    // A fresh Windows profile can lose its encryption key on forced exit. The mock local API only uses 'test-only'.
+    checkAssetResume ? "require('electron').safeStorage.isEncryptionAvailable = () => false" : '',
     process.argv.includes('--generation-close') ? '(' + installCloseFixture.toString() + ')(ipcMain)' : '',
+    process.argv.includes('--generation-resume') ? '(' + installResumeFixture.toString() + ')(ipcMain)' : '',
     "shell.openPath=async location=>{globalThis.dramaOpenedDirectory=location;return ''}",
+    "shell.showItemInFolder=location=>{globalThis.dramaRevealedImage=location}",
     'app.setAppPath(' + JSON.stringify(root) + ')',
     "app.on('browser-window-created',(_e,w)=>w.setOpacity(0))",
-    'dialog.showSaveDialog=async()=>({canceled:false,filePath:' + JSON.stringify(path.join(temp, 'report.html')) + '})',
-    'dialog.showOpenDialog=async(...args)=>{if(!args.at(-1).properties.includes("openDirectory")) throw Error("Unexpected file dialog");return {canceled:false,filePaths:[globalThis.dramaFixtureDirectory || ' + JSON.stringify(writingSkill) + ']}}',
+    'dialog.showSaveDialog=async()=>({canceled:false,filePath:globalThis.dramaBackupFixture || ' + JSON.stringify(path.join(temp, 'report.html')) + '})',
+    'dialog.showOpenDialog=async(...args)=>{if(!args.at(-1).properties.includes("openDirectory")) {if(globalThis.dramaBackupFixture)return {canceled:false,filePaths:[globalThis.dramaBackupFixture]};throw Error("Unexpected file dialog")}return {canceled:false,filePaths:[globalThis.dramaFixtureDirectory || ' + JSON.stringify(writingSkill) + ']}}',
     "const h=ipcMain.handle.bind(ipcMain);ipcMain.handle=(c,f)=>h(c,async(...a)=>{if(c==='oxlyc:dreamina:status'||c==='oxlyc:libtv:status')return{installed:false,loggedIn:false};if(c==='oxlyc:bots:desktop'&&a[1]?.kind!=='work-state'){const q=a[1];if(q.kind==='prepare')return{profile:'oxlyc',storage:{'group-chats':{}}};if(q.method==='profiles.list')return{profiles:[],bot_mode_protocol:true};if(q.method==='profiles.sessions'||q.method==='session.list')return{sessions:[]};return{}}return f(...a)})",
     `const scenePayload = ${scenePayload.toString()}`,
     `const nativeFixture = ${fixtureNativeDraft.toString()}`,
@@ -128,10 +139,31 @@ writeFileSync(
        nativeFixture(input, ${JSON.stringify(exampleJson)}, ${JSON.stringify(receipts)}, ${JSON.stringify([entryRule,nestedRule])}))`,
     `globalThis.seedProjectDramaTask = (id, args) => require(${JSON.stringify(path.join(root, 'dist-electron/dramaAssets/projectAnalysis.js'))}).runProjectDramaAnalysis(
         require(${JSON.stringify(path.join(root, 'dist-electron/projects/repository.js'))}).projectDirById(id), id, args)`,
+    `globalThis.rewriteExistingAssets = (id, args) => require(${JSON.stringify(path.join(root, 'dist-electron/dramaAssets/assetPromptRewrite.js'))}).runAssetPromptRewrite(
+        require(${JSON.stringify(path.join(root, 'dist-electron/projects/repository.js'))}).projectDirById(id), id, args)`,
     'globalThis.heldDramaReplies=new Map()',
     'globalThis.dramaCanvasUsage=[];globalThis.dramaApiCalls=[]',
     `const handle = ipcMain.handle.bind(ipcMain)
      ipcMain.handle = (channel, handler) => {
+       if (${offlineVideo} && channel === 'oxlyc:tasks:run') return handle(channel, (_event, payload) => {
+         (globalThis.videoCardRuns ??= []).push(payload)
+         return { id:'video-card-input-audit', status:'failed', assets:[], error:'Offline fixture captured the video input' }
+       })
+       if (${process.argv.includes('--analysis-resume')} && ['oxlyc:native-canvas:start', 'oxlyc:tasks:run', 'oxlyc:tasks:grant-spend'].includes(channel)) {
+         return handle(channel, () => { (globalThis.unexpectedResumeCalls ??= []).push(channel); throw Error('Resuming should open an unsent draft') })
+       }
+       if (${process.argv.includes('--saved-card-prompts')} && channel === 'oxlyc:native-canvas:start') {
+         return handle(channel, () => { globalThis.dramaPromptFixture.writes.push(channel); throw Error('Unexpected writing turn for an edited saved prompt') })
+       }
+       if (${process.argv.includes('--scene-generation-entry')} && channel === 'oxlyc:tasks:run') {
+         return handle(channel, () => { globalThis.rejectedSceneGenerationCalls = (globalThis.rejectedSceneGenerationCalls || 0) + 1; throw Error('Unexpected model submission from generation entry test') })
+       }
+       if (${process.argv.includes('--prompt-reference-previews')} && ['oxlyc:preview:lookup', 'oxlyc:preview:generate'].includes(channel)) {
+         return handle(channel, (event, payload) => {
+           (globalThis.dramaPreviewRequests ??= []).push(...[payload].flat())
+           return handler(event, payload)
+         })
+       }
        if (${process.argv.includes('--minimax-writing-live')} && (channel === 'oxlyc:native-canvas:models' || channel === 'oxlyc:native-canvas:connection-status')) {
          return handle(channel, (event, agent, ...rest) => agent === 'minimax' ? handler(event, agent, ...rest)
            : {installed:false,loggedIn:false,models:[],authState:'unknown',message:''})
@@ -148,6 +180,9 @@ writeFileSync(
          installed:true,authState:'verified',message:''
        }))
        if (channel === 'oxlyc:tasks:run') return handle(channel, (event, payload, progressId) => {
+         if (${process.argv.includes('--saved-card-prompts')} && payload.request.kind === 'chat') {
+           globalThis.dramaPromptFixture.writes.push('chat'); throw Error('Unexpected writing request for an edited saved prompt')
+         }
          if (!payload.vendor.startsWith('drama-fixture-') || process.env.OXLYC_E2E_BREAKDOWN_STREAM === '1') return handler(event, payload, progressId)
          globalThis.dramaTurnaroundFixture?.requestKinds?.push(payload.request.kind)
          const previewResponse = writingPreviewFixture(payload)
@@ -176,7 +211,7 @@ writeFileSync(
     'require(' + JSON.stringify(path.join(root, 'dist-electron/main.js')) + ')',
   ].join(';\n'),
 )
-const progressProvider = process.argv.includes('--breakdown-progress') ? await localBreakdownStream() : null
+const progressProvider = checkAssetResume || process.argv.includes('--breakdown-progress') ? await localBreakdownStream() : null
 const env = {
   ...process.env,
   OXLYC_E2E: '1',
@@ -200,9 +235,12 @@ const testVendors = ['A','B'].map(letter => ({
   baseUrlHint:progressProvider?.baseUrl || 'http://127.0.0.1:9/v1', createdAt:stamp, updatedAt:stamp,
 }))
 mkdirSync(userData, {recursive:true})
+if (offlineVideo) testVendors.push({ ...testVendors[0], key:'sixhome', name:'6home' })
 writeFileSync(path.join(userData,'model-catalog.json'), JSON.stringify({ version:CURRENT_CATALOG_VERSION,
   vendors:testVendors, models:[...testVendors.map(v=>({vendorKey:v.key,modelKey:'shared-test-model',labelZh:'双来源模型',
-    kind:'text',enabled:true,createdAt:stamp,updatedAt:stamp})), ...imageParameterModels(testVendors[0].key, stamp)], mappings:[],
+    kind:'text',enabled:true,createdAt:stamp,updatedAt:stamp})), ...imageParameterModels(testVendors[0].key, stamp),
+    ...(offlineVideo ? [{vendorKey:'sixhome',modelKey:'seedance-2.5',kind:'video',labelZh:'Seedance 2.5',enabled:true,
+      meta:{archetypeId:'sixhome-video'},createdAt:stamp,updatedAt:stamp}] : [])], mappings:[],
   apiKeysByVendor:Object.fromEntries(testVendors.map(v=>[v.key,{vendorKey:v.key,apiKey:'test-only',enc:'plain',enabled:true,createdAt:stamp,updatedAt:stamp}])),
 }))
 const launchApp = () => electron.launch({ executablePath: require('electron'), args: [entry], cwd: root, env })
@@ -260,9 +298,18 @@ async function runChecks() {
     location.hash = '/studio'
   })
   if (process.argv.includes('--outfit-references')) await seedOutfitCanvas(page)
+  const canvasImage = process.argv.includes('--place-candidate') &&
+    await (await import('./drama-place-candidate.mjs')).seedCanvasImage(page)
+  const videoCard = checkVideoCardSwitch && await (await import('./drama-video-card-switch.mjs')).seedVideoCardSwitch(page)
+  const sceneAnchor = checkSceneAnchor && await (await import('./drama-video-scene-anchor.mjs')).seedSceneAnchor(page)
+  const promptReferences = process.argv.includes('--prompt-reference-previews') && await seedPromptReferences(page)
   if (process.argv.includes('--scene-production')) {
     const { seedSceneVideo } = await import('./drama-scene-production.mjs')
     await seedSceneVideo(page, temp)
+  }
+  if (process.argv.includes('--scene-shot-references')) {
+    const { seedShotReferences } = await import('./drama-scene-production.mjs')
+    await seedShotReferences(page, sample)
   }
   await page.reload()
   await page.locator('[data-project-card] .library-project-cover').first().click()
@@ -270,6 +317,62 @@ async function runChecks() {
   await page.getByRole('button', { name: '画布', exact: true }).click()
   await page.locator('.generation-canvas-v2__stage').hover()
   const lib = page.locator('dialog.drama-workspace')
+  if (process.argv.includes('--scene-shot-references')) {
+    const { verifyShotReferences } = await import('./drama-scene-production.mjs')
+    await verifyShotReferences(app, page, temp)
+    assert.deepEqual(pageErrors, [])
+    return
+  }
+  if (sceneAnchor) {
+    await (await import('./drama-video-scene-anchor.mjs')).verifySceneAnchor(app, page, sceneAnchor, pageErrors)
+    assert.deepEqual(pageErrors, [])
+    return
+  }
+  if (videoCard) {
+    await (await import('./drama-video-card-switch.mjs')).verifyVideoCardSwitch(app, page, videoCard, pageErrors)
+    assert.deepEqual(pageErrors, [])
+    return
+  }
+  if (process.argv.includes('--library-sections-layout')) {
+    const { verifyLibrarySectionsLayout } = await import('./drama-library-sections-layout.mjs')
+    await verifyLibrarySectionsLayout(app, page, exampleJson, pageErrors)
+    assert.deepEqual(pageErrors, [])
+    return
+  }
+  if (process.argv.includes('--analysis-resume')) {
+    await verifyAnalysisResume(app, page, pageErrors)
+    assert.deepEqual(pageErrors, [])
+    return
+  }
+  if (['--analysis-escape', '--empty-library-home', '--analysis-preview-layout'].some(flag => process.argv.includes(flag))) {
+    await verifyConversationHandoff(app, page, withRelationship, readExample('txt').toString('utf8'),
+      { nativeEscape: process.argv.includes('--analysis-escape'), unpublishedHome: process.argv.includes('--empty-library-home'),
+        previewLayout: process.argv.includes('--analysis-preview-layout') })
+    assert.deepEqual(pageErrors, [])
+    return
+  }
+  if (process.argv.includes('--scene-generation-entry')) {
+    const { verifySceneGenerationEntry } = await import('./drama-scene-generation-entry.mjs')
+    await verifySceneGenerationEntry({ app, page, pageErrors, temp })
+    return
+  }
+  if (process.argv.includes('--project-generation-entry')) {
+    const { verifyProjectGenerationEntry } = await import('./drama-project-generation-entry.mjs')
+    const { importDramaMasterTable } = require(path.join(root, 'dist-electron/shared/drama/model.js'))
+    await verifyProjectGenerationEntry(app, page, importDramaMasterTable(sample), sample, pageErrors)
+    return
+  }
+  if (canvasImage) {
+    const { verifyCanvasImagePlacement } = await import('./drama-place-candidate.mjs')
+    await verifyCanvasImagePlacement({ app, page, fixture: canvasImage, native: process.argv.includes('--native-window'), pageErrors })
+    assert.deepEqual(pageErrors, [])
+    return
+  }
+  if (promptReferences) {
+    await verifyPromptReferences({ app, page, temp, ...promptReferences })
+    assert.deepEqual(pageErrors, [])
+    return
+  }
   if (process.argv.includes('--scene-variants')) {
     const { verifySceneVariants } = await import('./drama-scene-variants.mjs')
     await verifySceneVariants({ app, page, temp, pageErrors })
@@ -304,7 +407,22 @@ async function runChecks() {
     return
   }
   if (progressProvider) {
-    await verifyBreakdownProgress({ app, page, temp, provider: progressProvider, sample: withRelationship })
+    if (checkAssetResume) {
+      await verifyBreakdownAssetResume({ app, page, provider: progressProvider, inventory: scenePayload(withRelationship, '01'),
+        script: readExample('txt').toString('utf8').split(/^SC02/m)[0].trim(), restart: async () => {
+          const pid = await app.evaluate(() => process.pid)
+          const exited = app.waitForEvent('close')
+          assert.ok(process.kill(pid, 'SIGKILL'), 'Terminate only the isolated Electron main while its third stream is open')
+          await exited
+          app = await launchApp()
+          page = await app.firstWindow()
+          page.setDefaultTimeout(25000)
+          page.on('pageerror', e => pageErrors.push(e.message))
+          await page.waitForLoadState('domcontentloaded')
+          await page.evaluate(() => { location.hash = '/studio?projectId=drama-ui-test' })
+          return { app, page }
+        } })
+    } else await verifyBreakdownProgress({ app, page, temp, defaultDirectory, provider: progressProvider, sample: withRelationship })
     assert.deepEqual(pageErrors, [])
     return
   }
@@ -319,6 +437,11 @@ async function runChecks() {
     const child = await opened
     const recovery = child.getByRole('alert')
     await recovery.getByText('全剧资产库未能打开').waitFor()
+    const recoveryLayout = await recovery.evaluate(element => {
+      for (const link of document.querySelectorAll('link[rel="stylesheet"]')) link.disabled = true
+      return getComputedStyle(element).display
+    })
+    assert.equal(recoveryLayout, 'grid', 'Recovery must be styled when the copied stylesheets are unavailable')
     assert.ok(await recovery.getByRole('button', {name:'重新加载工作台'}).isVisible())
     await Promise.all([child.waitForEvent('close'), recovery.getByRole('button', {name:'关闭', exact:true}).click()])
     await entry.waitFor()
@@ -378,6 +501,12 @@ async function runChecks() {
     await reader.locator('#directory .entry').first().waitFor()
     await reader.locator('button[data-view=scene]').click()
     await reader.locator('#directory .entry').filter({ hasText: '赶车' }).click()
+    await reader.locator('article.record[data-scene="02"] [data-dopi-action=generate]').first().click()
+    const scenePlan = native.getByRole('region', { name: '批量出图计划' })
+    await scenePlan.getByRole('button', { name: '关闭', exact: true }).focus()
+    await child.keyboard.press('Escape')
+    await scenePlan.waitFor({ state: 'detached' })
+    assert.match(await reader.locator('#selected-title').innerText(), /赶车/)
     await reader.locator('article.record[data-scene="02"] [data-dopi-action=filter]').first().click()
     await native.getByRole('combobox', { name: '筛选场次' }).waitFor()
     assert.equal(await native.getByRole('combobox', { name: '筛选场次' }).inputValue(), '02')
@@ -396,13 +525,19 @@ async function runChecks() {
     assert.equal(await native.getByRole('button', { name: '关闭全剧资产库' }).count(), 0)
     const libraryWindow = await app.browserWindow(child)
     await Promise.all([child.waitForEvent('close'), libraryWindow.evaluate(win => win.close())])
+    const projectRoot = await page.evaluate(async () => (await window.oxlycDesktop.projects.read('drama-ui-test')).lastKnownRootPath)
+    const legacy = seedLegacyDramaOriginals(projectRoot, readFileSync(path.join(root, 'resources/window-icons/cthink.png')))
     const reopened = await open()
-    await reopened.locator('.drama-card[id] .drama-name').first().click()
+    const reopenedLibrary = reopened.locator('dialog.drama-workspace')
+    await reopenedLibrary.locator('.drama-card[data-category="character"] .drama-name').first().click()
     const details = reopened.locator('.drama-inspector')
     await details.getByRole('button', { name: '添加候选图', exact: true }).click()
-    await details.locator('input[type=file]').setInputFiles(path.join(root, 'resources/window-icons/drama-library.png'))
+    const imageFile = path.join(root, 'resources/window-icons/drama-library.png')
+    await details.locator('input[type=file]').setInputFiles(imageFile)
     const picture = details.locator('.drama-preview-picture').first()
-    await picture.click()
+    await details.getByRole('button', { name: '添加候选图', exact: true }).focus()
+    await picture.hover()
+    assert.equal(await picture.evaluate(element => element.contains(element.ownerDocument.activeElement)), false)
     const viewer = reopened.locator('.image-preview-dialog[open]')
     assert.equal(await viewer.count(), 0)
     await reopened.keyboard.press('Space')
@@ -411,9 +546,23 @@ async function runChecks() {
     assert.equal(await page.locator('.image-preview-dialog').count(), 0)
     await reopened.keyboard.press('Space')
     await viewer.waitFor({ state: 'detached' })
+    await verifyNamedDramaOriginals({ app, page, library: reopenedLibrary, details, picture, imageFile,
+      alternate: path.join(root, 'resources/window-icons/comfyui.png'), backupFile: path.join(temp, '角色图片.dopi-assets.zip'), legacy })
     await Promise.all([reopened.waitForEvent('close'), page.reload()])
     assert.ok(!page.isClosed())
     console.log('Verified independent library window, taskbar restore, script editing, image preview and scene navigation.')
+    assert.deepEqual(pageErrors, [])
+    return
+  }
+  if (process.argv.includes('--character-graph')) {
+    const { verifyCharacterGraph } = await import('./drama-character-graph.mjs')
+    await verifyCharacterGraph(app, page, exampleJson, readExample('txt').toString('utf8'))
+    assert.deepEqual(pageErrors, [])
+    return
+  }
+  if (process.argv.includes('--asset-dialog-layout')) {
+    const { verifyAssetDialogLayout } = await import('./drama-asset-dialog-layout.mjs')
+    await verifyAssetDialogLayout(app, page, exampleJson)
     assert.deepEqual(pageErrors, [])
     return
   }
@@ -431,6 +580,16 @@ async function runChecks() {
     const open = window.open.bind(window)
     window.open = (url, name, features) => name === 'oxlyc-drama-library' ? null : open(url, name, features)
   }
+  if (process.argv.includes('--library-close-lifecycle')) {
+    await verifyLibraryCloseLifecycle(app, page, blockLibraryPopup)
+    assert.deepEqual(pageErrors, [])
+    return
+  }
+  if (process.argv.includes('--return-to-canvas')) {
+    await verifyLibraryReturn(app, page, blockLibraryPopup, pageErrors)
+    assert.deepEqual(pageErrors, [])
+    return
+  }
   if (process.argv.includes('--scene-production')) {
     const native = process.argv.includes('--native-window')
     if (!native) { await page.addInitScript(blockLibraryPopup); await page.evaluate(blockLibraryPopup) }
@@ -441,6 +600,26 @@ async function runChecks() {
   }
   await page.addInitScript(blockLibraryPopup)
   await page.evaluate(blockLibraryPopup)
+  if (process.argv.includes('--analysis-handoff')) {
+    await verifyConversationHandoff(app, page, withRelationship, readExample('txt').toString('utf8'))
+    assert.deepEqual(pageErrors, [])
+    return
+  }
+  if (process.argv.includes('--generation-resume')) {
+    await verifyGenerationResume({ app, page, lib, restart: async () => {
+      await app.close()
+      app = await launchApp()
+      page = await app.firstWindow()
+      page.on('pageerror', error => pageErrors.push(error.message))
+      await page.waitForLoadState('domcontentloaded')
+      await page.addInitScript(blockLibraryPopup)
+      await page.evaluate(blockLibraryPopup)
+      await page.evaluate(() => { location.hash = '/studio?projectId=drama-ui-test' })
+      return { app, page }
+    } })
+    assert.deepEqual(pageErrors, [])
+    return
+  }
   if (process.argv.includes('--window-selection')) {
     await page.getByRole('button', { name: '全剧资产库', exact: true }).click()
     await lib.getByRole('button', { name: '导入已有工作稿', exact: true }).click()
@@ -453,15 +632,22 @@ async function runChecks() {
     console.log('Verified maximized library heading and search selection.')
     return
   }
-  if (process.argv.includes('--prompt-language')) {
-    const { verifyPromptLanguage } = await import('./drama-prompt-language.mjs')
-    await verifyPromptLanguage({ app, page, lib })
+  if (process.argv.includes('--prompt-language') || process.argv.includes('--saved-card-prompts')) {
+    const { verifyPromptLanguage, verifySavedCardPrompts } = await import('./drama-prompt-language.mjs')
+    if (process.argv.includes('--saved-card-prompts')) await verifySavedCardPrompts({ app, page, lib, defaultDirectory, directSend: process.argv.includes('--direct-send'), unedited: process.argv.includes('--unedited') })
+    else await verifyPromptLanguage({ app, page, lib })
     assert.deepEqual(pageErrors, [])
     return
   }
   if (process.argv.includes('--candidate-review')) {
     const { verifyCandidateReview } = await import('./drama-candidate-review.mjs')
     await verifyCandidateReview({ page, lib, exampleJson })
+    assert.deepEqual(pageErrors, [])
+    return
+  }
+  if (process.argv.includes('--candidate-removal')) {
+    const { verifyCandidateRemoval } = await import('./drama-candidate-removal.mjs')
+    await verifyCandidateRemoval({ page, lib, exampleJson })
     assert.deepEqual(pageErrors, [])
     return
   }
@@ -597,8 +783,8 @@ async function runChecks() {
     ['01','02','03','04'].map(sc => ({sc, vendor:'drama-fixture-b'})))
   await lib.getByRole('region',{name:'用全场次总表拆剧本'}).getByRole('button',{name:'关闭',exact:true}).click()
   console.log('Verified all nine assistant cards and full analysis with a selected same-name catalog API.')
-  const reportCard = lib.getByRole('article', { name: '全剧总表节点' })
-  const restoreReportCard = lib.getByRole('button', { name: '恢复总表节点', exact: true })
+  const reportCard = lib.getByRole('article', { name: '全剧总表' })
+  const restoreReportCard = lib.locator('.drama-management').getByRole('button', { name: '恢复总表卡片', exact: true })
   const reopenLibrary = async () => {
     await lib.getByRole('button', { name: '关闭全剧资产库', exact: true }).click()
     await lib.waitFor({ state: 'detached' })
@@ -628,32 +814,23 @@ async function runChecks() {
   await htmlReader.getByRole('heading', { name: '独立总表验收' }).waitFor()
   await closeHtml.click()
   await reportCard.getByText('0 场 · 已选图 0 / 0', { exact: true }).waitFor()
-  const grip = await reportCard.getByRole('button', { name: '拖动节点' }).boundingBox()
-  assert.ok(grip)
-  const cardPosition = () => reportCard.evaluate(card => [card.offsetLeft, card.offsetTop])
-  const [reportX, reportY] = await cardPosition()
-  const savedReportPosition = [reportX + 48, reportY + 36]
-  const gripX = grip.x + grip.width / 2
-  const gripY = grip.y + grip.height / 2
-  await page.mouse.move(gripX, gripY)
-  await page.mouse.down()
-  await page.mouse.move(gripX + 48, gripY + 36, { steps: 4 })
-  await page.mouse.up()
-  assert.deepEqual(await cardPosition(), savedReportPosition)
-  await reportCard.getByRole('button', { name: '删除总表节点' }).click()
+  await reportCard.getByRole('button', { name: '隐藏总表卡片' }).click()
+  await lib.locator('.drama-management summary').click()
   await restoreReportCard.waitFor()
   assert.equal(await reportCard.count(), 0)
+  await lib.locator('.drama-management summary').click()
   await reopenLibrary()
+  await lib.locator('.drama-management summary').click()
   await restoreReportCard.waitFor()
-  assert.equal(await lib.locator('.drama-board article').count(), 0)
+  assert.equal(await lib.getByRole('region', { name: '资产列表', exact: true }).getByRole('article').count(), 0)
   await lib.getByRole('button', { name: '查看总表', exact: true }).click()
   await htmlReader.getByRole('heading', { name: '独立总表验收' }).waitFor()
   await closeHtml.click()
+  await lib.locator('.drama-management summary').click()
   await restoreReportCard.click()
   await reportCard.waitFor()
-  assert.deepEqual(await cardPosition(), savedReportPosition)
   await upload()
-  assert.equal(await lib.locator('.drama-board article').count(), 4)
+  assert.equal(await lib.getByRole('region', { name: '资产列表', exact: true }).getByRole('article').count(), 4)
   await lib.locator('.drama-report-card strong').dblclick()
   const report = lib.locator('.drama-report-layer')
   await report.getByRole('button', { name: '按场查看', exact: true }).click()
@@ -692,7 +869,6 @@ async function runChecks() {
   assert.deepEqual(await assetSnapshot(), confirmedAssets)
   await restoreReportCard.click()
   await reportCard.waitFor()
-  assert.deepEqual(await cardPosition(), savedReportPosition)
   await lib.getByRole('button', { name: '查看 林岚（已确认）', exact: true }).waitFor()
   await lib.getByRole('button', { name: '生成全剧缺失素材', exact: true }).click()
   await lib.getByRole('button', { name: '更多设置', exact: true }).click()
@@ -706,7 +882,7 @@ async function runChecks() {
   await searchBoard.fill('无此资产及场次')
   await lib.getByRole('button', { name: '清除筛选', exact: true }).click()
   assert.equal(await searchBoard.inputValue(), '')
-  await lib.getByRole('button', { name: '查看总表', exact: true }).click()
+  await libraryAction('查看总表')
   await report.getByRole('button', { name: '资产清单', exact: true }).click()
   await report.locator('.dr-report-card .drama-preview-picture').first().click()
   const reportImage = page.locator('.image-preview-dialog[role="dialog"]')
@@ -736,7 +912,8 @@ async function runChecks() {
   await page.getByRole('button', { name: '全剧资产库', exact: true }).click()
   await lib.getByRole('button', { name: '查看 林岚（已确认）', exact: true }).waitFor()
   {
-    for (const [file, count, scenes] of [['末班车.json', 9, 4], ['project_data.json', 60, 20]]) {
+    const legacyFile = process.env.DOPI_DRAMA_EXAMPLES ? 'project_data.json' : 'legacy-synthetic.json'
+    for (const [file, count, scenes] of [['末班车.json', 9, 4], [legacyFile, 60, 20]]) {
       await libraryAction('导入已有工作稿')
       const sampleFile = process.env.DOPI_DRAMA_EXAMPLES ? path.join(process.env.DOPI_DRAMA_EXAMPLES, file)
         : { name: file, mimeType: 'application/json', buffer: Buffer.from(originalZip['drama-master-table/assets/example/' + file]) }
@@ -790,7 +967,7 @@ async function runChecks() {
   const openOriginal = async () => {
     await lib.locator('.drama-report-card strong').dblclick()
     const frame = page.frameLocator('iframe[title="原版全剧总表阅读器"]')
-    await frame.locator('button[data-view=scene]').waitFor()
+    await frame.locator('#directory .entry').first().waitFor()
     return frame
   }
   await importOriginal(true)
@@ -801,10 +978,10 @@ async function runChecks() {
   assert.equal(new Set(nodeIds).size, 9)
   assert.equal(await lib.getByRole('combobox', { name: '筛选场次' }).locator('option').count(), 5)
   await verifyCharacterWardrobe(lib)
-  await verifyFilteredAssetDrag({ page, lib, projectId: 'drama-original-test', query: '林岚', reopenLibrary })
+  await verifyFilteredAssetList(lib)
   await lib.getByRole('button', { name: '人物关系', exact: true }).click()
   const graph = lib.getByRole('region', { name: '人物关系', exact: true })
-  await graph.getByRole('button', { name: /林岚与周叔，交票/ }).click()
+  await graph.getByRole('button', { name: '周叔 → 林岚，交票' }).click()
   await graph.getByText('平静地把一张缺角的红车票递给她', { exact: true }).waitFor()
   await graph.getByRole('button', { name: '同场出现', exact: true }).click()
   await graph.getByRole('combobox', { name: '关系图场次' }).selectOption('02')
@@ -819,7 +996,7 @@ async function runChecks() {
   await lib.getByRole('button', { name: originalLookName, exact: true }).click()
   assert.equal(await inspectorName.inputValue(), '林岚02')
   await lib.getByRole('button', { name: '关闭资产详情' }).click()
-  await lib.getByRole('button', { name: '资产节点', exact: true }).click()
+  await lib.getByRole('button', { name: '资产列表', exact: true }).click()
 
   const reader = await openOriginal()
   await reader.locator('button[data-view=scene]').click()
@@ -951,7 +1128,9 @@ async function runChecks() {
   await form.getByText('剧本已保存，第 1 段尚未完成', { exact: true }).waitFor()
   await app.evaluate(()=>{globalThis.dramaCanvasUsage=[]})
   await page.reload()
-  await page.getByRole('button', { name: '查看暂存拆解', exact: true }).click()
+  await page.getByRole('button', { name: '查看暂存拆解', exact: true }).waitFor()
+  await page.getByRole('button', { name: '全剧资产库', exact: true }).click()
+  await lib.getByRole('button', { name: '继续上次分析', exact: true }).click()
   await form.getByText('剧本已保存，第 1 段尚未完成', { exact: true }).waitFor()
   await assertSimpleForm()
   assert.equal(await form.getByRole('textbox').count(), 0)
@@ -1001,6 +1180,7 @@ async function runChecks() {
   await lib.getByText('模拟助手正在思考 · SC02', { exact: true }).waitFor()
   assert.deepEqual(sceneRequests().map(call => call.sc), ['01', '01', '02', '02'])
   await lib.getByRole('button', { name: '暂停拆解', exact: true }).click()
+  await sourcePicker.getByRole('button', { name: '更换拆解方式', exact: true }).click()
   await sourcePicker.getByRole('button', {name:/MiniMax Code/}).click()
   await lib.getByRole('button', { name: '继续第 2 段', exact: true }).click()
   await lib.getByText('模拟助手正在思考 · SC03', { exact: true }).waitFor()
@@ -1090,7 +1270,8 @@ async function runChecks() {
   // The user can save a common project setting after a one-off selection, then rewrite a single card.
   await libraryAction('项目写词设置')
   const settings = lib.getByRole('region', { name: '项目写词设置', exact: true })
-  await settings.getByRole('radio', {name:'cinematic-director', exact:true, checked:true}).waitFor()
+  await settings.getByRole('radio', { name: writingSkillName, exact: true, checked: true }).waitFor()
+  assert.equal(await projectWritingDefault(), writingSkillId, 'The imported draft supplies the writing default until an explicit project preference is saved')
   await settings.getByRole('radio', {name:writingSkillName, exact:true}).check()
   await settings.getByRole('button', { name: '保存项目默认' }).click()
   await settings.waitFor({ state: 'hidden' })
@@ -1107,11 +1288,20 @@ async function runChecks() {
   await writing.getByRole('checkbox', { name: '缺角红车票', exact: true }).check()
   await writing.getByRole('button', { name: '为所选资产写词（1）' }).click()
   await writing.getByText('红色票纸，缺角有细小绒边。', { exact: true }).waitFor()
+  const adoption = writing.getByRole('checkbox', { name: '采纳 缺角红车票' })
+  await adoption.uncheck()
+  await writing.getByRole('button', { name: '关闭' }).click()
+  const beforeAdoption = await page.evaluate(async () => (await window.oxlycDesktop.dramaAssets.read('drama-original-test')).document.library)
+  assert.notEqual(beforeAdoption.assets.find(a => a.canonicalName === '缺角红车票').prompt, '红色票纸，缺角有细小绒边。')
+  await lib.getByRole('button', { name: '批量写提示词', exact: true }).click()
+  await writing.getByText(/已恢复上次选区/).waitFor()
+  assert.equal(await adoption.isChecked(), false)
+  await adoption.check()
   await writing.getByRole('button', { name: '采纳选中项（1）' }).click()
   await writing.waitFor({ state: 'hidden' })
   const rewritten = await page.evaluate(async () => (await window.oxlycDesktop.dramaAssets.read('drama-original-test')).document)
   const bound = await page.evaluate(async id => window.oxlycDesktop.dramaAssets.bindWritingSkill('drama-original-test', id), writingSkillId)
-  const appliedWritingProfile = { mode: 'external', source: bound.name, fingerprint: bound.fingerprint }
+  const appliedWritingProfile = { mode: 'external', source: bound.name, fingerprint: bound.fingerprint, promptSkillId: writingSkillId }
   assert.equal(bound.name, writingSkillName)
   assert.deepEqual(rewritten.skillSource.raw.meta.asset_prompt_profiles['道具资产']['缺角红车票'], appliedWritingProfile)
   assert.equal(rewritten.library.assets.find(a => a.canonicalName === '缺角红车票').prompt, '红色票纸，缺角有细小绒边。')

@@ -1,9 +1,12 @@
 import { startEnabledNativeTextBridges, stopNativeTextBridges } from './ai/nativeTextBridgeLifecycle';
+import { registerBotWebappPane } from './bots/botWebappPane';
 import { app, BrowserWindow, dialog, ipcMain, powerMonitor, protocol, screen, session, shell } from "electron";
 import path from "node:path";
 import fs from "node:fs/promises";
+import { setTimeout as delay } from "node:timers/promises";
 import { createActiveProjectInitialization } from "./activeProjectInitialization";
 import { createDesktopServiceStartup } from './desktopServiceStartup';
+import { listenForProjectArchives } from './window/projectArchiveLaunch';
 import { setDesktopStartupReadiness } from './desktopStartupReadiness';
 import { contentSecurityPolicyForUrl } from "./contentSecurityPolicy";
 import {
@@ -12,6 +15,7 @@ import {
   diagnoseProject,
   listProjects,
   projectDirById,
+  resolveProjectRelativePath,
   readProject,
   recoverProject,
   saveProject,
@@ -20,7 +24,11 @@ import { deleteProjectWithCleanup } from "./projects/projectDeletion";
 import { resetProjectTaskHistory } from './projects/projectTaskReset';
 import { invalidateAgentWorkStatusCache } from './kanban/agentWorkStatusIpc';
 import { registerAssetsIpc } from "./assets/assetsIpc";
+import { registerProjectRenameIpc } from "./projects/projectRenameIpc";
 import { registerDramaLibraryIpc } from "./dramaAssets/libraryIpc";
+import { registerSceneBlockingIpc } from "./sceneBlocking/ipc";
+import { registerBlockingBatchIpc } from "./sceneBlocking/batch";
+import { registerBlockingGenerationIpc } from "./sceneBlocking/generationIpc";
 import { getWritingDirectory } from "./dramaAssets/writingDirectory";
 import {
   clearModelCatalogVendorApiKey,
@@ -29,6 +37,7 @@ import {
   deleteModelCatalogModels,
   deleteModelCatalogVendor,
   ensureBuiltinModelSeeds,
+  initializeCatalogKeys,
   exportModelCatalogPackage,
   getModelCatalogHealth,
   importModelCatalogPackage,
@@ -38,15 +47,19 @@ import {
   upsertModelCatalogMapping,
   upsertModelCatalogModel,
   upsertModelCatalogVendor,
-  upsertModelCatalogVendorApiKey,
 } from "./catalog/catalogStore";
 import { runTaskWithIdempotency } from "./submissionLedger";
 import { runTaskIpcGuard } from "./tasks/taskIpcGuard";
-import { mintSpendGrant } from "./spendGrant";
+import { grantTaskSpend } from "./grantTaskSpend";
 import { registerNotificationIpc } from "./notificationIpc";
 import { openWorkspaceFolder, selectWorkspaceFolder } from "./workspace/workspaceIpc";
+import { getProjectsRoot } from "./runtimePaths";
+import { openProjectFolderPath, registerProjectArchiveIpc } from "./workspace/projectArchiveIpc";
+import { findExtractedProjectFolder } from "./workspace/projectTransfer";
 import { listWorkspaceFiles, resolveWorkspaceFilePath } from "./workspace/workspaceFileIndex";
 import { registerWorkspaceFileDeleteIpc } from "./workspace/workspaceFileDelete";
+import { handleAssistantFile } from './workspace/assistantFile';
+import { projectIdFromUrl } from './ai/canvasProjectWindow';
 import { activateSceneFolder, deleteSceneFolder, ensureSceneFolder, renameSceneFolder } from "./workspace/sceneFolder";
 import { logCrash } from "./crashLog";
 import { installMainProcessLifecycle } from "./mainProcessLifecycle";
@@ -54,6 +67,7 @@ import { registerHermesAgentChatIpc } from "./ai/hermes/agentChatIpc";
 import { registerLibtvMcpIpc } from './catalog/libtvMcpIpc';
 import { registerLibtvCanvasIpc } from './catalog/libtvCanvasIpc';
 import { registerOiioiiIpc } from './catalog/oiioiiIpc';
+import { registerTapnowIpc } from './catalog/tapnowIpc';
 import { registerMediaCliIpc } from './catalog/mediaCliIpc';
 import { registerCreativeMediaIpc } from './catalog/creativeMediaIpc';
 import { registerLibtvVideoIpc } from './catalog/libtvVideoIpc';
@@ -112,6 +126,8 @@ import {
   recreateMainWindowFromSender,
 } from "./window/mainWindowLifecycle";
 import { registerScreenshotIpc } from "./screenshot/screenshotIpc";
+import { registerVideoAudioSplitIpc } from './video/videoAudioSplitIpc';
+import { registerAudioTrimIpc } from './audio/audioTrimIpc';
 import { desktopT, registerI18nIpc, setDesktopLocale } from "./i18n";
 import { registerSettingsIpc } from "./settings/registerSettingsIpc";
 import { registerModelSettingsIpc } from './catalog/settingsIpc';
@@ -130,6 +146,8 @@ import { listSkillsForRenderer } from "./skills/skillIpc";
 import { deleteUserSkill, exportSkillPackageByName, importSkillPackageToUserDir } from "./skills/skillPackage";
 import { registerBotIpc } from "./bots/botIpc";
 import { ensureBotProfile } from "./bots/botProfileStore";
+import { initializeMusicKeys } from "./music/musicSettings";
+import { initializeLibtvMcpKeys } from "./catalog/libtvMcpStore";
 import { registerMusicIpc } from "./music/musicHost";
 installMainProcessLifecycle(app);
 const configuredUserDataDir = String(process.env.OXLYC_ELECTRON_USER_DATA_DIR || "").trim();
@@ -189,6 +207,7 @@ if (process.platform === "win32") {
 const isMcpStdio = process.env.OXLYC_MCP_STDIO === "1";
 const allowE2eMultiInstance = process.env.OXLYC_E2E_ALLOW_MULTI_INSTANCE === "1";
 const hasSingleInstanceLock = isMcpStdio ? false : allowE2eMultiInstance ? true : app.requestSingleInstanceLock();
+const releaseArchiveOpens = hasSingleInstanceLock ? listenForProjectArchives() : undefined;
 if (!isMcpStdio && !allowE2eMultiInstance) {
   if (!hasSingleInstanceLock) {
     app.quit();
@@ -241,6 +260,9 @@ let runtimeModulePromise: Promise<typeof import("./runtime")> | null = null;
 let capabilityCoreModule: typeof import("./capabilityCore/appIntegration") | null = null;
 let capabilityCoreModulePromise: Promise<typeof import("./capabilityCore/appIntegration")> | null = null;
 let activeCapabilityProjectId = "";
+let closeBotWebappPanes: (() => void) | undefined;
+let openingProjectBot: Promise<void> | undefined;
+const startupAbort = new AbortController();
 let lastCapabilityProjectId = "";
 let capabilityPortCache: number | null = null;
 
@@ -258,14 +280,14 @@ async function loadCapabilityCoreModule(): Promise<typeof import("./capabilityCo
   return capabilityCoreModulePromise;
 }
 
-const initializeActiveProjectRoles = createActiveProjectInitialization((projectId) => {
+const initializeActiveProjectRoles = createActiveProjectInitialization(async (projectId) => {
   if (!portableHermesPrepared()) return false;
   let succeeded = true;
   // 项目打开/切换时全量同步：补齐每个角色 Profile 的推理提供方，清掉残留 A2A，
   // 供给 Film Crew Kanban。幂等且失败静默：任何一步失败都不阻断项目打开。
   if (projectId) {
     try {
-      ensureAllRoleProfiles(projectId);
+      await ensureAllRoleProfiles(projectId);
     } catch {
       succeeded = false;
       // 角色 Profile 同步失败不阻断项目打开；后续仍可触发。
@@ -279,7 +301,7 @@ const initializeActiveProjectRoles = createActiveProjectInitialization((projectI
       // 工具包供给失败不阻断项目打开。
     }
     try {
-      configureA2aForRoleProfiles(projectId);
+      await configureA2aForRoleProfiles(projectId);
     } catch {
       succeeded = false;
       // A2A 残留清理失败不阻断项目打开。
@@ -297,7 +319,7 @@ function setActiveCapabilityProject(projectId: string): void {
   // but do not mistake the same ID for another project-open event.
   // Explicit API/collaboration settings refreshes bypass this gate.
   void desktopServices.ensureReady().then(() => {
-    initializeActiveProjectRoles(activeCapabilityProjectId);
+    return initializeActiveProjectRoles(activeCapabilityProjectId);
   }).catch(() => undefined);
 }
 
@@ -327,34 +349,55 @@ function stopDesktopCapabilityCore(): void {
   capabilityPortCache = null;
 }
 
+function onceRuntimePrepared(task: () => unknown) {
+  let complete = false;
+  return () => {
+    if (complete || !portableHermesPrepared()) return;
+    task();
+    complete = true;
+  };
+}
+const provisionStartupCrew = onceRuntimePrepared(() => provisionFilmCrewProfiles());
+const syncStartupModel = onceRuntimePrepared(() => syncGeneralApiRuntimeToMainProfile());
+
+function notifyStartupServicesReady(): void {
+  for (const window of BrowserWindow.getAllWindows()) {
+    if (!window.isDestroyed() && !window.webContents.isDestroyed()) window.webContents.send('oxlyc:startup:services-ready');
+  }
+}
+
 const desktopServices = createDesktopServiceStartup({
   stages: [
-    [{ name: 'crew-profiles', start: () => { if (portableHermesPrepared()) provisionFilmCrewProfiles(); } }],
+    [{ name: 'crew-profiles', start: provisionStartupCrew }],
     [{ name: 'native-text-compatibility', start: async () => {
       const warnings = await startEnabledNativeTextBridges();
       if (warnings.length) console.warn('[oxlyc:compatibility]', warnings.join('；'));
     }, stop: () => { void stopNativeTextBridges().catch(error => console.warn('[oxlyc:compatibility] 关闭失败', error)); } }],
-    [{ name: 'model-profile', start: () => { if (portableHermesPrepared()) syncGeneralApiRuntimeToMainProfile(); } }],
+    [{ name: 'model-profile', start: syncStartupModel }],
     [{ name: 'capability-core', start: () => capabilityCoreDisabled ? undefined : startDesktopCapabilityCore(), stop: stopDesktopCapabilityCore }],
   ],
   onError: (name, error) => console.error(`[oxlyc:startup] ${name} 后台初始化失败（画布可继续使用）:`, error),
   onTiming: process.env.OXLYC_STARTUP_DIAGNOSTICS === '1'
     ? (name, elapsed) => console.log(`[oxlyc:startup] ${name}: ${Math.round(elapsed)} ms`) : undefined,
   onReady: () => {
-    initializeActiveProjectRoles(activeCapabilityProjectId);
-    for (const window of BrowserWindow.getAllWindows()) {
-      if (!window.isDestroyed() && !window.webContents.isDestroyed()) window.webContents.send('oxlyc:startup:services-ready');
-    }
+    void initializeActiveProjectRoles(activeCapabilityProjectId);
+    notifyStartupServicesReady();
     // MCP registration and explicitly enabled compatibility endpoints precede Hermes consumers.
     // Native accounts and canvas services never wait for an optional download.
     // Even if a user starts downloading during boot, this work is detached.
-    void warmExistingPortableHermes().then(() => {
+    void warmExistingPortableHermes().then(async () => {
       if (!portableHermesPrepared()) return;
-      provisionFilmCrewProfiles();
-      syncGeneralApiRuntimeToMainProfile();
-      initializeActiveProjectRoles(activeCapabilityProjectId);
+      provisionStartupCrew();
+      syncStartupModel();
+      await initializeActiveProjectRoles(activeCapabilityProjectId);
+      // Interactive consumers can always start the main gateway on demand. Give a
+      // project being opened at launch first use of the Python runtime and disk.
+      const options = { signal: startupAbort.signal, ref: false };
+      await delay(5000, undefined, options);
+      if (openingProjectBot) await Promise.race([openingProjectBot, delay(60_000, undefined, options)]);
+      startupAbort.signal.throwIfAborted();
       return hermesRuntimeManager.start();
-    }).catch(error => console.error('[oxlyc:startup] Agent:', error));
+    }).catch(error => { if (!startupAbort.signal.aborted) console.error('[oxlyc:startup] Agent:', error); });
   },
 });
 setDesktopStartupReadiness(desktopServices.ensureReady);
@@ -400,7 +443,7 @@ function registerSyncIpc<TArgs extends unknown[], TResult>(
   });
 }
 /** 前端更新通用模型配置后，立即刷新当前项目所有角色 Profile 的 API runtime。 */
-function syncActiveRoleApiProfiles(): void {
+async function syncActiveRoleApiProfiles(): Promise<void> {
   if (!portableHermesPrepared()) return;
   const projectId = activeCapabilityProjectId || lastCapabilityProjectId;
   // The main profile is also an LLM consumer (gateway wake, decision/judge
@@ -411,7 +454,7 @@ function syncActiveRoleApiProfiles(): void {
     return;
   }
   try {
-    ensureAllRoleProfiles(projectId);
+    await ensureAllRoleProfiles(projectId);
   } catch {
     // 配置保存成功优先；项目切换时还会再次补同步。
   }
@@ -431,9 +474,14 @@ function scheduleHermesApiRuntimeReload(): void {
   }, 300);
 }
 
-function registerIpc(): void {
+async function registerIpc(): Promise<void> {
   registerDramaLibraryIpc();
+  registerSceneBlockingIpc();
+  registerBlockingBatchIpc();
+  registerBlockingGenerationIpc();
   const selectedWorkspaceRoots = new Set<string>();
+  // A parent selected for a new child must never authorize opening the parent as a workspace.
+  let selectedProjectParent: string | undefined;
   registerI18nIpc();
   // 渲染层崩溃（RootErrorBoundary）也落到同一崩溃日志（P0-8）。
   ipcMain.on("oxlyc:log:renderer-crash", (_event, message: unknown) => logCrash("renderer", String(message)));
@@ -475,12 +523,15 @@ function registerIpc(): void {
       throw new Error("Use oxlyc:workspace:open-folder to create or open folder-backed projects");
     }
     const parent = (record as { parentPath?: unknown } | null)?.parentPath;
-    if (parent !== undefined && (typeof parent !== 'string' || !selectedWorkspaceRoots.delete(parent))) {
+    if (parent !== undefined && (typeof parent !== 'string' || (parent !== getProjectsRoot() && parent !== selectedProjectParent))) {
       throw new Error('请先在目录选择器中选择项目位置');
     }
-    return createProject(record);
+    const project = createProject(record);
+    if (parent !== undefined) selectedProjectParent = undefined;
+    return project;
   });
   registerSyncIpc("oxlyc:projects:read", readProject);
+  registerProjectRenameIpc();
   ipcMain.handle("oxlyc:projects:read-async", (_event, projectId: unknown) => readProject(String(projectId || "")));
   ipcMain.handle("oxlyc:projects:diagnose", (_event, projectId: unknown) => diagnoseProject(String(projectId || "")));
   ipcMain.handle("oxlyc:projects:recover", (_event, projectId: unknown) => recoverProject(String(projectId || "")));
@@ -514,11 +565,6 @@ function registerIpc(): void {
     syncActiveRoleApiProfiles();
     return result;
   });
-  registerSyncIpc("oxlyc:model-catalog:vendor-api-key:upsert", (vendorKey: unknown, payload: unknown) => {
-    const result = upsertModelCatalogVendorApiKey(String(vendorKey || ""), payload);
-    syncActiveRoleApiProfiles();
-    return result;
-  });
   registerSyncIpc("oxlyc:model-catalog:vendor-api-key:clear", (vendorKey: unknown) => {
     const result = clearModelCatalogVendorApiKey(String(vendorKey || ""));
     syncActiveRoleApiProfiles();
@@ -542,15 +588,15 @@ function registerIpc(): void {
   registerSyncIpc("oxlyc:model-catalog:mapping:upsert", upsertModelCatalogMapping);
   registerSyncIpc("oxlyc:model-catalog:mapping:delete", deleteModelCatalogMapping);
   registerSyncIpc("oxlyc:model-catalog:export", exportModelCatalogPackage);
-  registerSyncIpc("oxlyc:model-catalog:import", (payload: unknown) => {
-    const result = importModelCatalogPackage(payload);
-    syncActiveRoleApiProfiles();
+  ipcMain.handle("oxlyc:model-catalog:import", async (_event, payload: unknown) => {
+    const result = await importModelCatalogPackage(payload);
+    await syncActiveRoleApiProfiles();
     return result;
   });
   // ComfyUI 域 IPC（探测/导入/缺件对账）全住 electron/comfyuiIpc.ts（main.ts 800 行门腾空间）。
   registerComfyuiIpc(registerSyncIpc);
   registerSimpaiIpc();
-  registerMusicIpc();
+  await registerMusicIpc();
   // 自定义调用域（契约/AI 指令/试跑）住 electron/catalog/customCallIpc.ts（同上，腾 800 行门）。
   registerCustomCallIpc(registerSyncIpc);
   // 系统通知（任务跑完且窗口失焦时）住 electron/notificationIpc.ts，同样为 800 行门腾空间。
@@ -592,6 +638,7 @@ function registerIpc(): void {
   registerLibtvMcpIpc();
   registerLibtvCanvasIpc();
   registerOiioiiIpc();
+  registerTapnowIpc();
   registerMediaCliIpc();
   registerCreativeMediaIpc();
   registerLibtvVideoIpc();
@@ -643,14 +690,23 @@ function registerIpc(): void {
     const { sixhomeSetConnectionModeRequest } = await import("./catalog/sixhomeLoginIpc");
     return sixhomeSetConnectionModeRequest(mode);
   });
-  ipcMain.handle("oxlyc:workspace:select-folder", async () => {
-    const selection = await selectWorkspaceFolder({ showOpenDialog: (options) => dialog.showOpenDialog(options) });
-    if (!selection.canceled) selectedWorkspaceRoots.add(selection.rootPath);
+  registerProjectArchiveIpc();
+  ipcMain.handle("oxlyc:workspace:select-folder", async (_event, purpose?: unknown) => {
+    const selection = await selectWorkspaceFolder(
+      { showOpenDialog: (options) => dialog.showOpenDialog(options) },
+      purpose === 'project-parent' ? { projectParentDefault: getProjectsRoot() } : {},
+    );
+    if (!selection.canceled && !('rejected' in selection)) {
+      if (purpose === 'project-parent') selectedProjectParent = selection.rootPath;
+      else selectedWorkspaceRoots.add(selection.rootPath);
+    }
     return selection;
   });
   ipcMain.handle("oxlyc:workspace:open-folder", (_event, payload) =>
     openWorkspaceFolder(payload, {
       createProject,
+      findProjectFolder: findExtractedProjectFolder,
+      openProjectFolder: openProjectFolderPath,
       selectedRootPaths: selectedWorkspaceRoots,
       confirmInitialize: async (rootPath) => {
         const result = await dialog.showMessageBox({
@@ -691,6 +747,12 @@ function registerIpc(): void {
     return { ok: true };
   });
   registerWorkspaceFileDeleteIpc({ readProject });
+  ipcMain.handle('oxlyc:workspace:assistant-file', (event, payload) => {
+    if (payload?.action === 'preview' && (event.senderFrame?.parent || projectIdFromUrl(event.sender.getURL()) !== payload.projectId)) {
+      throw new Error('请在图片所属的项目中预览。');
+    }
+    return handleAssistantFile(payload, projectDirById, shell, resolveProjectRelativePath);
+  });
   ipcMain.handle("oxlyc:workspace:reveal-project-folder", (_event, payload) => {
     const projectId = String((payload as { projectId?: unknown } | null)?.projectId || "").trim();
     if (!projectId) throw new Error("projectId is required");
@@ -739,17 +801,14 @@ function registerIpc(): void {
   registerSettingsIpc({
     onCollaborationChanged: () => {
       if (!activeCapabilityProjectId || !portableHermesPrepared()) return;
-      ensureAllRoleProfiles(activeCapabilityProjectId);
-      void hermesRuntimeManager.restart().catch(() => undefined);
+      void ensureAllRoleProfiles(activeCapabilityProjectId).then(() => hermesRuntimeManager.restart()).catch(() => undefined);
     },
   });
   ipcMain.handle("oxlyc:video:extract-frame", async (_event, payload) => {
     const { extractVideoFrameToAsset } = await import("./video/extractVideoFrame");
     return extractVideoFrameToAsset(payload);
   });
-  const { registerVideoAudioSplitIpc } = require('./video/videoAudioSplitIpc') as typeof import('./video/videoAudioSplitIpc');
   registerVideoAudioSplitIpc();
-  const { registerAudioTrimIpc } = require('./audio/audioTrimIpc') as typeof import('./audio/audioTrimIpc');
   registerAudioTrimIpc();
   ipcMain.handle("oxlyc:video:extract-filmstrip", async (_event, payload) => {
     const { extractVideoFilmstripToAsset } = await import("./video/extractVideoFrame");
@@ -777,13 +836,12 @@ function registerIpc(): void {
     const { framesToVideoAsset } = await import("./video/framesToVideo");
     return framesToVideoAsset(payload);
   });
-  // 付费守卫铸令牌：仅由渲染层「真人确认」事件链调用（务实纵深：铸造面小而审计过 + 主进程硬闸兜底）。
-  ipcMain.handle("oxlyc:tasks:grant-spend", (_event, payload) => {
-    const raw = (payload || {}) as { nodeIds?: unknown; maxAttemptsPerNode?: unknown };
-    const nodeIds = Array.isArray(raw.nodeIds) ? raw.nodeIds.map((id) => String(id)) : [];
-    const maxAttemptsPerNode = typeof raw.maxAttemptsPerNode === "number" ? raw.maxAttemptsPerNode : undefined;
-    return { grantId: mintSpendGrant({ nodeIds, ...(maxAttemptsPerNode ? { maxAttemptsPerNode } : {}) }) };
+  // 估价不产生生成授权。
+  ipcMain.handle("oxlyc:tasks:preview-cost", async (_event, payload) => {
+    const { previewGenerationCost } = await import("./catalog/generationCost");
+    return previewGenerationCost(payload);
   });
+  ipcMain.handle("oxlyc:tasks:grant-spend", (_event, payload) => grantTaskSpend(payload));
   // 提交幂等包在 IPC 边界：渲染层每次提交（含控制器重试）都经此，同 idempotencyKey 的提交内核 at-most-once
   // （堵「提交瞬间丢回执 → 重试 → 二次下单」；query 类 oxlyc:tasks:result 不包，查结果本就免费）。
   ipcMain.handle("oxlyc:tasks:run", (event, payload, progressId?: string) =>
@@ -809,6 +867,20 @@ function registerIpc(): void {
   registerSyncIpc("oxlyc:capability:mcp-info", () => readMcpInfo(getActiveCapabilityPort()));
   ipcMain.handle("oxlyc:capability:mcp-info-async", () => readMcpInfo(getActiveCapabilityPort()));
   ipcMain.handle(GENERATION_ACTIVITY_CHANNEL, readGenerationActivity);
+  ipcMain.handle('oxlyc:capability:resolve-pending-shot-blocking', async (_event, projectId:string, canvasId:string, imageId:string) => {
+    if (!projectId || projectId !== activeCapabilityProjectId || ![canvasId,imageId].every(id => typeof id === 'string' && id.trim() && id.length <= 200))
+      throw new Error('找不到当前项目中的站位图。');
+    const { createRendererGateway } = await import('./capabilityCore/gateway');
+    const { resolvePendingShotBlocking } = await import('./capabilityCore/resolvePendingShotBlocking');
+    await resolvePendingShotBlocking(createRendererGateway(projectId),projectId,canvasId,imageId);
+  });
+  ipcMain.handle('oxlyc:capability:validate-adopted-shot-base', async (_event, projectId: string, canvasId: string,
+    videoId: string, imageId: string, deliveryId: string) => {
+    if (![projectId, canvasId, videoId, imageId, deliveryId].every(id => typeof id === 'string' && id.trim() && id.length <= 200))
+      throw new Error('缺少核对已采用站位底图所需的项目、画布或交付记录。');
+    const { validateAdoptedShotBase } = await import('./capabilityCore/adoptShotDelivery');
+    return validateAdoptedShotBase(projectId, canvasId, videoId, imageId, deliveryId);
+  });
   ipcMain.handle('oxlyc:capability:retry-generation', async (_event, input: { projectId: string; canvasId: string; deliveryId: string }) => {
     const { readGenerationDelivery, deliverSavedGeneration } = await import('./capabilityCore/generationDeliveries');
     const { createRendererGateway } = await import('./capabilityCore/gateway');
@@ -830,18 +902,51 @@ function registerIpc(): void {
     // 角色 SOUL/skills/memory 在同步器里落到对应 Profile。
     createRoleClient: (roleId) => hermesRuntimeManager.createClientForRole(roleId),
     createBotClient: (profile) => hermesRuntimeManager.createClientForProfile(profile),
+    reloadCanvasTools: (profile) => hermesRuntimeManager.reloadCanvasTools(profile),
     ensureBotProfile,
-    ensureRoleProfile: (projectId, roleId, runtime) => {
+    ensureRoleProfile: async (projectId, roleId, runtime) => {
       const role = listProjectRoleProfiles(projectId).find((item) => item.id === roleId);
       if (!role) return false;
-      const profile = ensureRoleProfileSync(projectId, role, { throwOnError: true });
+      const profile = await ensureRoleProfileSync(projectId, role, { throwOnError: true });
       if (!profile) return false;
       if (runtime) syncApiRuntimeToProfile(runtime, profile.home);
-      if (roleId === 'director') syncCrewApiRuntimes(projectId);
+      if (roleId === 'director') await syncCrewApiRuntimes(projectId);
       return true;
     },
   });
-  registerHermesRuntimeIpc({ probe: () => hermesRuntimeManager.probe() }, {
+  const projectBotTicket = async (projectId: string, signal: AbortSignal, connecting: () => void) => {
+    await desktopServices.ensureReady();
+    signal.throwIfAborted();
+    if (projectId !== activeCapabilityProjectId || !capabilityCoreModule?.getMcpHttpPort())
+      throw new Error('请在项目画布服务就绪后重新打开 BOT 模式。');
+    const { prepareBotWebapp } = await import('./bots/prepareBotWebapp');
+    await initializeActiveProjectRoles(projectId);
+    const { home, profile, preflight } = await prepareBotWebapp(projectId, signal);
+    signal.throwIfAborted();
+    connecting();
+    return hermesRuntimeManager.projectWebappTicket(home, profile, signal, preflight);
+  };
+  closeBotWebappPanes = registerBotWebappPane((projectId, signal, connecting) => {
+    const ticket = projectBotTicket(projectId, signal, connecting);
+    const settled = ticket.then(() => {}, () => {});
+    openingProjectBot = settled;
+    void settled.then(() => { if (openingProjectBot === settled) openingProjectBot = undefined; });
+    return ticket;
+  });
+  registerHermesRuntimeIpc({
+    probe: () => hermesRuntimeManager.probe(),
+    openWebapp: async projectId => {
+      await desktopServices.ensureReady();
+      if (projectId !== activeCapabilityProjectId) throw new Error('当前项目已切换，请从目标画布重新打开 Hermes。');
+      const port = capabilityCoreModule?.getMcpHttpPort();
+      if (!port) throw new Error('DOPI 画布 MCP 服务尚未就绪，请稍后重试。');
+      const { ensureToken } = await import('./capabilityCore/security');
+      const { registerOxlycMcpInHermes } = await import('./capabilityCore/hermesMcpRegistration');
+      if (!registerOxlycMcpInHermes({ url: `http://127.0.0.1:${port}/mcp`, token: ensureToken(), officialWebapp: true }))
+        throw new Error('无法把画布 MCP 服务注册到 Hermes 当前配置。');
+      await hermesRuntimeManager.openOfficialWebapp();
+    },
+  }, {
     enabled: portableHermesEnabled, status: portableHermesStatus, setSource: setPortableHermesSource, prepare: preparePortableHermesRuntime,
     checkUpdate: checkPortableHermesUpdate, installUpdate: installPortableHermesUpdate,
   });
@@ -856,7 +961,7 @@ function registerIpc(): void {
   registerNativeCanvasIpc();
   registerAntigravityAgentIpc();
   registerDoubaoAgentIpc();
-  registerNativeMediaIpc();
+  registerNativeMediaIpc(notifyStartupServicesReady);
   registerBotIpc();
   registerAgentWorkStatusIpc();
   registerCrewFileChoiceIpc(ipcMain, projectDirById);
@@ -916,13 +1021,12 @@ if (hasSingleInstanceLock)
   app
     .whenReady()
     .then(async () => {
-      initializePortableHermesRuntime(() => {
+      await Promise.all([initializeCatalogKeys(true), initializeMusicKeys(), initializeLibtvMcpKeys()]);
+      initializePortableHermesRuntime(async () => {
         provisionFilmCrewProfiles();
         syncGeneralApiRuntimeToMainProfile();
-        initializeActiveProjectRoles(activeCapabilityProjectId);
-        for (const window of BrowserWindow.getAllWindows()) {
-          if (!window.isDestroyed() && !window.webContents.isDestroyed()) window.webContents.send('oxlyc:startup:services-ready');
-        }
+        await initializeActiveProjectRoles(activeCapabilityProjectId);
+        notifyStartupServicesReady();
       });
       setDesktopLocale(app.getLocale());
       // Prepare the editable starter on first desktop launch, including before any project exists.
@@ -952,6 +1056,11 @@ if (hasSingleInstanceLock)
       };
       screen.on("display-metrics-changed", kickRendererViewport);
       powerMonitor.on("resume", kickRendererViewport);
+      // A locked OS keyring at startup can become available later.
+      powerMonitor.on("unlock-screen", () => {
+        void Promise.all([initializeCatalogKeys(true), initializeMusicKeys(), initializeLibtvMcpKeys()])
+          .catch(() => console.warn("[oxlyc:desktop] 暂时无法重新加载系统凭据。"));
+      });
       // 写入内置模型种子（Seedance 等主流模型档案）；幂等、存在即跳过，不覆盖用户已有记录。
       // sync 且渲染层一进库就读 catalog → 须在 createWindow 前完成。
       try {
@@ -961,8 +1070,9 @@ if (hasSingleInstanceLock)
       }
       // Resolve the global route before any account probe/native process starts.
       await applyProxyAtBoot().catch(error => console.error('[oxlyc:desktop] proxy boot failed:', error));
-      registerIpc();
+      await registerIpc();
       const mainWindow = await createWindow();
+      releaseArchiveOpens?.();
       // Let Chromium present the shell before account probes/profile I/O. Hidden
       // windows may not run rAF, so the bounded fallback also permits background use.
       await Promise.race([
@@ -1006,6 +1116,8 @@ app.on("window-all-closed", () => {
 
 // 退出时停止当前桌面服务和所属后台任务。
 app.on("before-quit", () => {
+  startupAbort.abort();
+  closeBotWebappPanes?.();
   stopNativeCanvasWork();
   closePortableHermesRuntime();
   desktopServices.stop();

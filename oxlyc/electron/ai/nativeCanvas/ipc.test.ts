@@ -6,10 +6,14 @@ import type { WebContents } from 'electron'
 import { beginDramaDraft, endDramaDraft } from '../../dramaAssets/draftLease'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { NATIVE_CANVAS_AGENTS, type NativeCanvasEvent } from '../../shared/nativeCanvas'
+import { canvasNativeAssistantRoleId } from '../../shared/canvasAssistant'
 import type { NativeCanvasTurnInput } from './runtime'
 import { hasNativeCanvasWork, stopNativeCanvasWork } from './activity'
 import { parseNativeCanvasRequest, registerNativeCanvasIpc } from './ipc'
-import { deleteNativeCanvasSkill } from './skills'
+import { createNativeCanvasBridge } from './preload'
+import { nativeCanvasSessionStore } from './sessionStore'
+import { deleteNativeCanvasSkill, renameNativeCanvasSkill } from './skills'
+import { dramaContinuationReceiptPrefix } from '../../shared/dramaContinuation'
 
 type Handler = (...args: unknown[]) => unknown
 const fixtures = vi.hoisted(() => ({ handlers: new Map<string, Handler>(), status: vi.fn(), models: vi.fn(), workbuddyStatus: vi.fn() }))
@@ -20,7 +24,9 @@ vi.mock('../workbuddyAgent/service', () => ({ getWorkBuddyAgentStatus: fixtures.
 vi.mock('../../projects/repository', () => ({ projectDirById: vi.fn() }))
 vi.mock('./runtime', () => ({ runNativeCanvasTurn: vi.fn() }))
 vi.mock('./workbuddyRuntime', () => ({ runWorkBuddyCanvasTurn: vi.fn() }))
-vi.mock('./skills', () => ({ deleteNativeCanvasSkill: vi.fn(), importNativeCanvasSkill: vi.fn(), listNativeCanvasSkills: vi.fn(), resolveNativeCanvasSkills: vi.fn() }))
+vi.mock('./zcodeInstaller', () => ({ installZCodeDesktop: vi.fn() }))
+vi.mock('./zcodeWorkspace', () => ({ openZCodeWorkspace: vi.fn(async () => ({ ok: true })) }))
+vi.mock('./skills', () => ({ deleteNativeCanvasSkill: vi.fn(), importNativeCanvasSkill: vi.fn(), listNativeCanvasSkills: vi.fn(), renameNativeCanvasSkill: vi.fn(), resolveNativeCanvasSkills: vi.fn() }))
 const payload = { requestId: 'native-test', projectId: 'p', canvasId: 'c', threadId: 't', message: '原样用户消息', model: 'available', skillIds: ['builtin:canvas-organize'] }
 const status = { installed: true, loggedIn: true, message: '', models: [{ id: 'available', name: '可用模型' }] }
 function sender(id = 1, url = 'file:///app/index.html#/studio?projectId=p') {
@@ -37,7 +43,193 @@ beforeEach(() => { fixtures.handlers.clear(); fixtures.status.mockReset(); fixtu
 afterEach(async () => { vi.useRealTimers(); stopNativeCanvasWork(); await vi.waitFor(() => expect(hasNativeCanvasWork('p')).toBe(false)) })
 
 describe('native canvas IPC ownership and lifecycle', () => {
-  it.each(['qoder', 'minimax', 'doubao', 'traedesktop'] as const)('requires %s to read the selected writing entry and opens relative files on demand', async agent => {
+  it('only opens the host-defined ZCode workspace after a top-level action', async () => {
+    const { openZCodeWorkspace } = await import('./zcodeWorkspace')
+    registerNativeCanvasIpc()
+    const channel = 'oxlyc:native-canvas:open-zcode-workspace'
+    const handler = fixtures.handlers.get(channel)!
+    const owner = sender()
+    await expect(handler({ sender: owner, senderFrame: { parent: {} } })).resolves.toMatchObject({ ok: false })
+    expect(openZCodeWorkspace).not.toHaveBeenCalled()
+    const dispatch = vi.fn(async (name: string, ...args: unknown[]) => fixtures.handlers.get(name)!({ sender: owner }, ...args))
+    const bridge = createNativeCanvasBridge({ invoke: dispatch, on: vi.fn(), removeListener: vi.fn() })
+    await expect(bridge.openZCodeWorkspace!()).resolves.toEqual({ ok: true })
+    expect(dispatch).toHaveBeenCalledExactlyOnceWith(channel)
+    expect(openZCodeWorkspace).toHaveBeenCalledExactlyOnceWith()
+  })
+  it('keeps only task receipts on ordinary continuation turns when passing the asset reference to native runtimes', () => {
+    const task = 'a'.repeat(64), assetReference = dramaContinuationReceiptPrefix + JSON.stringify([task])
+    expect(parseNativeCanvasRequest({ ...payload, message: '继续', assetReference }).assetReference).toBe(assetReference)
+    for (const value of ['unrelated', assetReference + ' and more', dramaContinuationReceiptPrefix + '["not a task"]'])
+      expect(parseNativeCanvasRequest({ ...payload, message: '继续', assetReference: value }).assetReference).toBeUndefined()
+    expect(parseNativeCanvasRequest({ ...payload, assetReference }).assetReference).toBeUndefined()
+  })
+  it('opens the Doubao account handoff from the top-level renderer without passing a destination', async () => {
+    const openDoubaoAccountSwitcher = vi.fn(async () => ({ ok: true }))
+    registerNativeCanvasIpc({ connections: { status: vi.fn(), login: vi.fn(), openDoubaoAccountSwitcher } })
+    const channel = 'oxlyc:native-canvas:open-doubao-account-switcher'
+    const dispatch = vi.fn(async (name: string, ...args: unknown[]) => fixtures.handlers.get(name)!({ sender: sender() }, ...args))
+    const bridge = createNativeCanvasBridge({ invoke: dispatch, on: vi.fn(), removeListener: vi.fn() })
+    await expect(bridge.openDoubaoAccountSwitcher()).resolves.toEqual({ ok: true })
+    expect(dispatch).toHaveBeenCalledExactlyOnceWith(channel)
+    expect(openDoubaoAccountSwitcher).toHaveBeenCalledExactlyOnceWith()
+    expect(fixtures.handlers.get(channel)!({ sender: sender(), senderFrame: { parent: {} } })).toMatchObject({ ok: false })
+    expect(openDoubaoAccountSwitcher).toHaveBeenCalledOnce()
+  })
+
+  it('verifies one existing Doubao canvas receipt read-only without consulting the provider', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dopi-doubao-chat-account-'))
+    const projectRoot = vi.fn(() => root), models = vi.fn()
+    const key = 'c'.repeat(64), owner = sender()
+    const channel = 'oxlyc:native-canvas:verify-doubao-chat-account'
+    registerNativeCanvasIpc({ projectRoot, models })
+    const verify = (projectId: unknown = 'p', canvasId: unknown = 'c', threadId: unknown = 't', account: unknown = key) =>
+      invoke('verify-doubao-chat-account', owner, projectId, canvasId, threadId, account)
+    try {
+      expect(verify('other')).toBe(false)
+      expect(verify('p', 'c', 't', 'c'.repeat(63))).toBe(false)
+      expect(verify('p', '\0', 't')).toBe(false)
+      expect(verify('p', 'c', {})).toBe(false)
+      expect(verify('p', 'c', 'x'.repeat(201))).toBe(false)
+      expect(fixtures.handlers.get(channel)!({ sender: owner, senderFrame: { parent: {} } }, 'p', 'c', 't', key)).toBe(false)
+      expect(projectRoot).not.toHaveBeenCalled()
+      expect(verify()).toBe(false)
+      expect(fs.readdirSync(root)).toEqual([])
+
+      const data = { projectRoot: root, projectId: 'p', canvasId: 'c', threadId: 't', agent: 'doubao' as const }
+      const store = nativeCanvasSessionStore(data)
+      expect(verify()).toBe(false)
+      store.write('old-unbound-session', 'tools')
+      expect(verify()).toBe(false)
+      store.write(`doubao:${key}:1234567890`, 'tools')
+      fs.rmdirSync(store.workspace)
+      const sessionFile = path.join(path.dirname(store.workspace), 'session.json')
+      const original = fs.readFileSync(sessionFile)
+      const dispatch = vi.fn(async (name: string, ...args: unknown[]) => fixtures.handlers.get(name)!({ sender: owner }, ...args))
+      const bridge = createNativeCanvasBridge({ invoke: dispatch, on: vi.fn(), removeListener: vi.fn() })
+      await expect(bridge.verifyDoubaoChatAccount!('p', 'c', 't', key)).resolves.toBe(true)
+      expect(dispatch).toHaveBeenCalledExactlyOnceWith(channel, 'p', 'c', 't', key)
+      expect(verify('p', 'other-canvas')).toBe(false)
+      expect(verify('p', 'c', 'other-thread')).toBe(false)
+      expect(verify('p', 'c', 't', 'b'.repeat(64))).toBe(false)
+      expect(fs.existsSync(store.workspace)).toBe(false)
+      expect(fs.readFileSync(sessionFile)).toEqual(original)
+      expect(models).not.toHaveBeenCalled()
+
+      fs.writeFileSync(sessionFile, JSON.stringify({ ...JSON.parse(original.toString('utf8')), projectId: 'foreign' }))
+      expect(verify()).toBe(false)
+      fs.writeFileSync(sessionFile, '{invalid')
+      expect(verify()).toBe(false)
+    } finally {
+      if (path.dirname(path.resolve(root)) === path.resolve(os.tmpdir()) && path.basename(root).startsWith('dopi-doubao-chat-account-')) {
+        fs.rmSync(root, { recursive: true, force: true })
+      }
+    }
+  })
+
+  it('looks up the current project through the existing registry without migrating its manifest', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dopi-doubao-chat-account-'))
+    const settings = path.join(root, 'settings'), projectRoot = path.join(root, 'project')
+    const defaultRoot = path.join(root, 'missing-default-projects')
+    vi.stubEnv('OXLYC_SETTINGS_DIR', settings)
+    vi.stubEnv('OXLYC_PROJECTS_DIR', defaultRoot)
+    const owner = sender(), key = 'c'.repeat(64)
+    const verify = () => invoke('verify-doubao-chat-account', owner, 'p', 'c', 't', key)
+    registerNativeCanvasIpc()
+    try {
+      expect(verify()).toBe(false)
+      expect(fs.readdirSync(root)).toEqual([])
+      fs.mkdirSync(settings)
+      fs.mkdirSync(projectRoot)
+      fs.writeFileSync(path.join(settings, 'recent-workspaces.json'), JSON.stringify([{ id: 'p', name: 'Project', rootPath: projectRoot, lastOpenedAt: 0 }]))
+      fs.writeFileSync(path.join(projectRoot, 'project.json'), JSON.stringify({ id: 'p', name: 'Legacy project' }))
+      const store = nativeCanvasSessionStore({ projectRoot, projectId: 'p', canvasId: 'c', threadId: 't', agent: 'doubao' })
+      store.write(`doubao:${key}:1234567890`, 'tools')
+      expect(verify()).toBe(true)
+      expect(fs.readdirSync(path.join(projectRoot, '.oxlyc'))).toEqual(['native-canvas'])
+      expect(fs.existsSync(defaultRoot)).toBe(false)
+    } finally {
+      vi.unstubAllEnvs()
+      if (path.dirname(path.resolve(root)) === path.resolve(os.tmpdir()) && path.basename(root).startsWith('dopi-doubao-chat-account-')) {
+        fs.rmSync(root, { recursive: true, force: true })
+      }
+    }
+  })
+
+  it('expires unused start reservations and revokes them on document replacement', () => {
+    vi.useFakeTimers()
+    const owner = sender()
+    registerNativeCanvasIpc()
+    const scope = { ...payload, roleId: canvasNativeAssistantRoleId(payload.canvasId) }
+    expect(() => invoke('reserve-turn', owner, { ...scope, projectId: 'other' })).toThrow('当前项目')
+    const expired = invoke('reserve-turn', owner, scope)
+    vi.advanceTimersByTime(10 * 60_000)
+    expect(owner.listenerCount('did-start-navigation')).toBe(0)
+    expect(() => invoke('start', owner, { ...payload, canvasTurnToken: expired })).toThrow('启动凭据')
+    const tokens = Array.from({ length: 128 }, () => invoke('reserve-turn', owner, scope))
+    expect(() => invoke('reserve-turn', owner, scope)).toThrow('等待启动')
+    expect(owner.listenerCount('did-start-navigation')).toBe(1)
+    owner.emit('did-start-navigation', { isMainFrame: true, isSameDocument: false, url: owner.getURL() })
+    expect(owner.listenerCount('did-start-navigation')).toBe(0)
+    expect(() => invoke('start', owner, { ...payload, canvasTurnToken: tokens[0] })).toThrow('启动凭据')
+  })
+  it.each(NATIVE_CANVAS_AGENTS)('starts the prepared %s turn on A after switching to B and stops only B', async agent => {
+    const owner = sender()
+    const inputs = new Map<string, NativeCanvasTurnInput>()
+    const run = async (input: NativeCanvasTurnInput) => {
+      inputs.set(input.projectId, input)
+      await new Promise<void>(resolve => input.signal.addEventListener('abort', () => resolve(), { once: true }))
+      return { text: '' }
+    }
+    registerNativeCanvasIpc({ runtimes: { [agent]: run }, projectRoot: id => 'C:/' + id, models: async () => status, resolveSkills: () => [] })
+    const canvasTurnToken = invoke('reserve-turn', owner, { ...payload, roleId: canvasNativeAssistantRoleId(payload.canvasId, agent) })
+    owner.getURL = () => 'file:///app/index.html#/studio?projectId=q'
+    owner.emit('did-start-navigation', { isSameDocument: true, isMainFrame: true, url: owner.getURL() })
+    expect(() => invoke('start', owner, { ...payload, agent })).toThrow('当前窗口')
+    expect(() => invoke('start', sender(2), { ...payload, agent, canvasTurnToken })).toThrow('启动凭据')
+    expect(() => invoke('start', owner, { ...payload, agent, canvasTurnToken, threadId: 'wrong' })).toThrow('启动凭据')
+    invoke('start', owner, { ...payload, agent, canvasTurnToken })
+    expect(() => invoke('start', owner, { ...payload, agent, canvasTurnToken })).toThrow('启动凭据')
+    invoke('start', owner, { ...payload, agent, projectId: 'q', requestId: 'run-on-q' })
+    await vi.waitFor(() => expect(inputs.size).toBe(2))
+    invoke('cancel', owner, { sessionId: 'run-on-q' })
+    await vi.waitFor(() => expect(hasNativeCanvasWork('q')).toBe(false))
+    expect(inputs.get('p')!.signal.aborted).toBe(false)
+    inputs.get('p')!.onEvent({ type: 'content-delta', delta: 'A' })
+    expect(owner.send).toHaveBeenLastCalledWith('oxlyc:native-canvas:event', { sessionId: payload.requestId, event: { type: 'content-delta', delta: 'A' } })
+    invoke('cancel', owner, { sessionId: payload.requestId })
+  })
+  it('carries the selected desktop Doubao account into the turn and rejects invalid or misplaced bindings', async () => {
+    const run = vi.fn(async () => ({ text: 'ok' })), account = 'a'.repeat(64)
+    registerNativeCanvasIpc({ runtimes: { doubao: run }, projectRoot: () => 'C:/project', resolveSkills: () => [], models: async () => status })
+    expect(() => parseNativeCanvasRequest({ ...payload, agent: 'doubao', expectedDoubaoAccount: 'other' })).toThrow('账号标识')
+    expect(() => parseNativeCanvasRequest({ ...payload, agent: 'codex', expectedDoubaoAccount: account })).toThrow('账号标识')
+    invoke('start', sender(), { ...payload, agent: 'doubao', expectedDoubaoAccount: account })
+    await vi.waitFor(() => expect(run).toHaveBeenCalledWith(expect.objectContaining({ expectedDoubaoAccount: account })))
+  })
+  it.each(['codex', 'workbuddy'] as const)('runs a second %s chat in the same window and stops each conversation independently', async secondAgent => {
+    const owner = sender(), inputs = new Map<string, NativeCanvasTurnInput>()
+    const run = async (input: NativeCanvasTurnInput) => {
+      inputs.set(input.threadId, input)
+      await new Promise<void>(resolve => input.signal.addEventListener('abort', () => resolve(), { once: true }))
+      return { text: '' }
+    }
+    registerNativeCanvasIpc({ runtimes: { codex: run, workbuddy: run }, projectRoot: () => 'C:/project',
+      models: async () => status, resolveSkills: () => [] })
+    invoke('start', owner, payload)
+    invoke('start', owner, { ...payload, agent: secondAgent, threadId: 'another-chat', requestId: 'second-request' })
+    expect(() => invoke('start', owner, { ...payload, requestId: 'duplicate-turn' })).toThrow('上一条消息')
+    await vi.waitFor(() => expect(inputs.size).toBe(2))
+    invoke('cancel', owner, { sessionId: payload.requestId })
+    await vi.waitFor(() => expect(invoke('usage', owner, {})).toEqual([{ agent: secondAgent, purpose: 'canvas' }]))
+    const second = inputs.get('another-chat')!
+    expect(second.signal.aborted).toBe(false)
+    second.onEvent({ type: 'runtime-status', label: 'second chat running' })
+    expect(owner.send).toHaveBeenLastCalledWith('oxlyc:native-canvas:event', { sessionId: 'second-request', event: { type: 'runtime-status', label: 'second chat running' } })
+    invoke('cancel', owner, { sessionId: 'second-request' })
+    await vi.waitFor(() => expect(hasNativeCanvasWork('p')).toBe(false))
+  })
+  it.each(['qoder', 'minimax', 'doubao', 'traedesktop', 'zcode'] as const)('requires %s to read the selected writing entry and opens relative files on demand', async agent => {
     const owner = sender(), root = fs.mkdtempSync(path.join(os.tmpdir(), 'dopi-writing-scope-'))
     const id = 'writing-bound:' + 'f'.repeat(64), body = '只按 references/look.md 写词'
     const request = { ...payload, agent, threadId: 'drama-draft-' + crypto.randomUUID(), skillIds: [id] }
@@ -126,7 +318,7 @@ describe('native canvas IPC ownership and lifecycle', () => {
       invoke('cancel', another, { sessionId: payload.requestId })
     }
   })
-  it.each(['codex', 'workbuddy', 'qoder', 'gemini', 'doubao', 'trae', 'minimax', 'traedesktop'] as const)(
+  it.each(['codex', 'workbuddy', 'qoder', 'gemini', 'doubao', 'trae', 'minimax', 'traedesktop', 'zcode'] as const)(
     'runs a %s project-owned draft alongside the canvas and cancels only its own session', async agent => {
       const owner = sender(), other = sender(2)
       const calls: NativeCanvasTurnInput[] = []
@@ -184,6 +376,30 @@ describe('native canvas IPC ownership and lifecycle', () => {
     for (const contextWindow of [-1, 0, 1.5, '1000000', NaN, Infinity]) expect(() => parseNativeCanvasRequest({ ...payload, agent: 'workbuddy', contextWindow })).toThrow('无效');
     expect(() => parseNativeCanvasRequest({ ...payload, agent: 'codex', contextWindow: 1_000_000 })).toThrow('尚未开放');
   })
+  it('routes the ZCode install button to a single desktop installer job visible to another window', async () => {
+    const { installZCodeDesktop } = await import('./zcodeInstaller')
+    const installation = await import('./zcodeInstallation')
+    const discover = vi.spyOn(installation, 'discoverZCodeInstallation').mockResolvedValueOnce(null)
+      .mockResolvedValue({ desktopPath: 'C:/fixture/ZCode.exe', command: 'node', args: [], env: {} })
+    vi.stubEnv('OXLYC_ZCODE_DESKTOP_PATH', '')
+    try {
+      registerNativeCanvasIpc()
+      const owner = sender(1), viewer = sender(2)
+      const snapshot = () => invoke('client-setup', viewer, undefined)
+      vi.mocked(installZCodeDesktop).mockImplementationOnce(async report => {
+        report({ phase: 'verifying' })
+        expect(snapshot()).toMatchObject({ clients: { zcode: { progress: { phase: 'verifying' }, installed: false } } })
+      })
+      const job = invoke('install-client', owner, 'zcode', 'install')
+      expect(invoke('install-client', viewer, 'zcode', 'install')).toBe(job)
+      await job
+      expect(installZCodeDesktop).toHaveBeenCalledExactlyOnceWith(expect.any(Function))
+      expect(snapshot()).toMatchObject({ clients: { zcode: { installed: true, changed: { action: 'install' } } } })
+    } finally {
+      discover.mockRestore()
+      vi.unstubAllEnvs()
+    }
+  })
   it('keeps setup inspection separate from explicit verification and validates the client identity', async () => {
     const connections = { status: vi.fn(async () => ({ installed: false, authState: 'unknown' as const, message: '' })),
       login: vi.fn(async () => ({ ok: true })) }
@@ -201,29 +417,68 @@ describe('native canvas IPC ownership and lifecycle', () => {
     expect(connections.login).toHaveBeenCalledTimes(1)
     expect(() => invoke('install-client', sender(), 'custom-url', 'install')).toThrow('无效')
     expect(() => invoke('install-client', sender(), 'minimax', 'run-command')).toThrow('无效')
+    expect(() => invoke('install-client', sender(), 'zcode', 'update')).toThrow('无效')
+    expect(() => invoke('install-client', sender(), 'traedesktop', 'update')).toThrow('无效')
+    expect(() => invoke('refresh-clients', sender(), 'custom-command')).toThrow('无效')
+    expect(() => fixtures.handlers.get('oxlyc:native-canvas:refresh-clients')!(
+      { sender: sender(), senderFrame: { parent: {} } }, 'codex')).toThrow('无效')
+    expect(() => fixtures.handlers.get('oxlyc:native-canvas:install-client')!(
+      { sender: sender(), senderFrame: { parent: {} } }, 'zcode', 'install')).toThrow('无效')
     expect(() => invoke('login', sender(), 'minimax', '--extra')).toThrow('登录地区')
     await invoke('login', sender(), 'minimax', 'global')
     expect(connections.login).toHaveBeenLastCalledWith('minimax', 'global')
   })
-  it.each(NATIVE_CANVAS_AGENTS)('carries current-project attachments into the %s turn using its instruction channel', async agent => {
+  it.each(NATIVE_CANVAS_AGENTS)('carries current-project attachments into the %s turn', async agent => {
     const owner = sender(), run = vi.fn(async (..._args: unknown[]) => ({ text: 'ok' }))
     const attachment = { id: 'sql-1', fileName: 'schema.sql', contentType: 'application/sql', kind: 'file',
       url: 'oxlyc-local://asset/p/assets/upload/schema.sql', source: { projectId: 'p', canvasId: 'c', nodeId: 'node' } }
     registerNativeCanvasIpc({ runtimes: { [agent]: run }, models: async () => status, projectRoot: () => 'C:/project', resolveSkills: () => [] })
-    invoke('start', owner, { ...payload, agent, attachments: [attachment], assetFeedback: 'inspect', assetReference: '本版原始人物用词' })
+    const document = { ...attachment, id: 'old', fileName: '提纲.md', contentType: 'text/markdown' }
+    invoke('start', owner, { ...payload, agent, attachments: [attachment], priorDocuments: [document], assetFeedback: 'inspect', assetReference: '本版原始人物用词' })
     await vi.waitFor(() => expect(run).toHaveBeenCalledOnce())
     const turn = run.mock.calls[0][0] as NativeCanvasTurnInput
     expect(turn.attachments).toEqual([attachment])
-    const manifest = turn.hostContext
-    expect(manifest).toContain('attachmentId')
-    expect(manifest).toContain('oxlyc_read_chat_attachment')
-    expect(manifest).toContain('本版原始人物用词')
+    expect(turn.priorDocuments?.[0].id).toMatch(/^document-/)
+    expect(turn.hostContext).toContain('本版原始人物用词')
+    if (agent === 'codex') {
+      expect(turn.hostContext).not.toContain(attachment.id)
+      expect(turn.hostContext).not.toContain(turn.priorDocuments![0].id)
+    } else {
+      expect(turn.hostContext).toContain(attachment.id)
+      expect(turn.hostContext).toContain(turn.priorDocuments![0].id)
+      expect(turn.hostContext).toContain('提纲.md')
+      expect(turn.hostContext).toContain('oxlyc_read_chat_attachment')
+    }
     expect(turn.message).toBe(payload.message)
     for (const invalid of [{ ...attachment, url: 'oxlyc-local://asset/other/assets/file.sql' },
       { ...attachment, source: { ...attachment.source, canvasId: 'other' } }, { ...attachment, url: 'file:///C:/private' }]) {
       expect(() => parseNativeCanvasRequest({ ...payload, attachments: [invalid] })).toThrow()
     }
   })
+  it('pins a verified executable to its turn and ignores a supplied executable path', async () => {
+    const run = vi.fn(async (_turn: NativeCanvasTurnInput) => ({ text: 'ok' }))
+    fixtures.models.mockResolvedValue({ ok: true, status: { ...status, resolvedPath: 'verified.exe', modelOptions: status.models } })
+    registerNativeCanvasIpc({ run, projectRoot: () => 'C:/project', resolveSkills: () => [] })
+    invoke('start', sender(), { ...payload, codexExecutable: 'untrusted.exe' })
+    await vi.waitFor(() => expect(run).toHaveBeenCalledOnce())
+    expect(run.mock.calls[0][0].codexExecutable).toBe('verified.exe')
+  })
+  it('roundtrips imported Skill labels through the desktop bridge and rejects invalid calls', async () => {
+    registerNativeCanvasIpc()
+    const owner = sender(), id = 'user:00000000-0000-0000-0000-000000000001'
+    const channel = 'oxlyc:native-canvas:rename-skill'
+    const dispatch = vi.fn(async (name: string, ...args: unknown[]) => fixtures.handlers.get(name)!({ sender: owner }, ...args))
+    const bridge = createNativeCanvasBridge({ invoke: dispatch, on: vi.fn(), removeListener: vi.fn() })
+    const expected = { id, name: 'original', displayName: '我的分镜', description: '', hasScripts: true, source: 'user' as const }
+    vi.mocked(renameNativeCanvasSkill).mockReturnValueOnce(expected)
+    expect(await bridge.renameSkill(id, '我的分镜')).toEqual(expected)
+    expect(dispatch).toHaveBeenCalledWith(channel, id, '我的分镜')
+    expect(() => invoke('rename-skill', owner, id, {})).toThrow('显示名称')
+    expect(() => invoke('rename-skill', owner, {}, 'test')).toThrow('标识')
+    expect(() => fixtures.handlers.get(channel)!({ sender: owner, senderFrame: { parent: {} } }, id, 'test')).toThrow('主窗口')
+    expect(renameNativeCanvasSkill).toHaveBeenCalledOnce()
+  })
+
   it('exposes imported Skill deletion without changing chat messages', () => {
     registerNativeCanvasIpc()
     invoke('delete-skill', sender(), 'user:00000000-0000-0000-0000-000000000001')
@@ -239,6 +494,7 @@ describe('native canvas IPC ownership and lifecycle', () => {
     await vi.waitFor(() => expect(events(owner)).toContainEqual({ type: 'steer-availability', available: true }));
     const message = { sessionId: payload.requestId, messageId: 'message-2', text: '保留原台词' };
     expect(() => invoke('steer', sender(2), message)).toThrow('其他窗口');
+    expect(() => invoke('steer', owner, { ...message, mode: 'interrupt' })).toThrow('补充方式已变化');
     await Promise.all([invoke('steer', owner, message), invoke('steer', owner, message)]);
     expect(steer).toHaveBeenCalledExactlyOnceWith('message-2', '保留原台词');
     expect(run).toHaveBeenCalledOnce();
@@ -298,7 +554,7 @@ describe('native canvas IPC ownership and lifecycle', () => {
     expect(() => parseNativeCanvasRequest({ ...payload, agent: 'unknown' })).toThrow('尚未接入')
     expect(() => invoke('models', owner, 'unknown')).toThrow('尚未接入')
   })
-  it.each(['qoder', 'gemini', 'doubao', 'trae', 'minimax', 'traedesktop'] as const)('routes %s only to its own model inventory and runtime with turn-scoped Skill', async agent => {
+  it.each(['qoder', 'gemini', 'doubao', 'trae', 'minimax', 'traedesktop', 'zcode'] as const)('routes %s only to its own model inventory and runtime with turn-scoped Skill', async agent => {
     const owner = sender(), codex = vi.fn(), workbuddy = vi.fn(), run = vi.fn(async () => ({ text: `${agent} result` }))
     const models = vi.fn(async () => status)
     const skills = [{ id: 'user:sample', name: 'my-skill', path: 'C:/isolated/SKILL.md' }]
@@ -333,7 +589,7 @@ describe('native canvas IPC ownership and lifecycle', () => {
     expect(owner.listenerCount('destroyed')).toBe(0)
     expect(owner.listenerCount('did-start-navigation')).toBe(0)
   })
-  it('reuses the visible account/model snapshot, periodically checks login, and honors refreshed models', async () => {
+  it('reuses the account snapshot, refreshes the model list on expiry, and honors manual refreshes', async () => {
     vi.useFakeTimers({ toFake: ['Date'] })
     const owner = sender(), run = vi.fn(async () => ({ text: '完成' }))
     let inventory = { ...status, modelOptions: status.models }
@@ -351,8 +607,8 @@ describe('native canvas IPC ownership and lifecycle', () => {
     vi.setSystemTime(Date.now() + 5 * 60_000 + 1)
     invoke('start', owner, { ...payload, requestId: 'after-expiry' })
     await vi.waitFor(() => expect(hasNativeCanvasWork('p')).toBe(false))
-    expect(fixtures.status).toHaveBeenLastCalledWith({}, false, false)
-    expect(fixtures.models).toHaveBeenCalledTimes(1)
+    expect(fixtures.status).toHaveBeenCalledTimes(2)
+    expect(fixtures.models.mock.calls).toEqual([[true], [false]])
     expect(run).toHaveBeenCalledTimes(3)
     inventory = { ...inventory, models: [], modelOptions: [{ id: 'replacement', name: 'Replacement' }] }
     await invoke('models', owner, undefined, true)
@@ -394,6 +650,26 @@ describe('native canvas IPC ownership and lifecycle', () => {
     expect(run.mock.calls[0][0]).toMatchObject({ requestId: 'new-after-cancel' })
     expect(events(owner).some(event => event.type === 'error')).toBe(false)
   })
+  it('acknowledges a requested scope handover only after the previous runtime releases the conversation', async () => {
+    let finish!: () => void
+    const run = vi.fn(async () => {
+      await new Promise<void>(resolve => { finish = resolve })
+      return { text: '' }
+    })
+    const owner = sender()
+    registerNativeCanvasIpc({ run, models: async () => status, projectRoot: () => 'C:/project', resolveSkills: () => [] })
+    invoke('start', owner, payload)
+    await vi.waitFor(() => expect(run).toHaveBeenCalledOnce())
+    const receipt = Promise.resolve(invoke('cancel', owner, { sessionId: payload.requestId, waitForRelease: true }))
+    const acknowledged = vi.fn()
+    void receipt.then(acknowledged)
+    await Promise.resolve()
+    expect(acknowledged).not.toHaveBeenCalled()
+    expect(hasNativeCanvasWork('p')).toBe(true)
+    finish()
+    await receipt
+    expect(hasNativeCanvasWork('p')).toBe(false)
+  })
   it('bounds a stalled preflight and releases its session without starting a late turn', async () => {
     vi.useFakeTimers()
     const owner = sender(), run = vi.fn()
@@ -417,7 +693,7 @@ describe('native canvas IPC ownership and lifecycle', () => {
     await vi.waitFor(() => expect(events(owner)).toContainEqual(expect.objectContaining({ type: 'error', message: expect.stringContaining('模型不可用') })))
     expect(run).not.toHaveBeenCalled()
   })
-  it.each(['codex', 'workbuddy', 'qoder', 'gemini', 'doubao', 'trae', 'minimax', 'traedesktop'] as const)('automatically authorizes active %s canvas work without an approval card', async agent => {
+  it.each(['codex', 'workbuddy', 'qoder', 'gemini', 'doubao', 'trae', 'minimax', 'traedesktop', 'zcode'] as const)('automatically authorizes active %s canvas work without an approval card', async agent => {
     const owner = sender(), decisions: boolean[] = []
     const run = vi.fn(async input => {
       decisions.push(await input.onApproval({ id: 'native-command', kind: 'command', description: '执行任务脚本' }))
@@ -454,7 +730,7 @@ describe('native canvas IPC ownership and lifecycle', () => {
     await vi.waitFor(() => expect(decision).toHaveBeenCalledWith(false))
     expect(events(owner).some(event => event.type === 'approval')).toBe(false)
   })
-  it.each(['another project', 'reload', 'destroyed', 'renderer crash'] as const)(
+  it.each(['reload', 'destroyed', 'renderer crash'] as const)(
     'keeps draft work through canvas and preview navigation, then discards late output after %s',
     async end => {
       const owner = sender()
@@ -469,11 +745,10 @@ describe('native canvas IPC ownership and lifecycle', () => {
       invoke('start', owner, { ...payload, threadId: 'drama-draft-00000000-0000-0000-0000-000000000001' })
       await vi.waitFor(() => expect(signal).toBeDefined())
       owner.emit('did-start-navigation', { isMainFrame: true, isSameDocument: true, url: owner.getURL() + '&canvasId=second' })
+      owner.emit('did-start-navigation', { isMainFrame: true, isSameDocument: true, url: 'file:///app/index.html#/studio?projectId=q' })
       owner.emit('did-start-navigation', { isMainFrame: false, isSameDocument: false, url: 'about:srcdoc' })
       expect(signal!.aborted).toBe(false)
-      if (end === 'another project') {
-        owner.emit('did-start-navigation', { isMainFrame: true, isSameDocument: true, url: 'file:///app/index.html#/studio?projectId=q' })
-      } else if (end === 'reload') {
+      if (end === 'reload') {
         owner.emit('did-start-navigation', { isMainFrame: true, isSameDocument: false, url: owner.getURL() })
       } else {
         owner.emit(end === 'destroyed' ? 'destroyed' : 'render-process-gone')
@@ -482,7 +757,6 @@ describe('native canvas IPC ownership and lifecycle', () => {
       await vi.waitFor(() => expect(hasNativeCanvasWork('p')).toBe(false))
       expect(events(owner)).not.toContainEqual({ type: 'runtime-status', label: '上一项目的进度' })
       expect(events(owner).some(event => event.type === 'result')).toBe(false)
-      if (end === 'another project') expect(events(owner).at(-1)).toMatchObject({ type: 'error', message: expect.stringContaining('原项目') })
       expect(owner.listenerCount('did-start-navigation')).toBe(0)
       expect(owner.listenerCount('render-process-gone')).toBe(0)
       expect(owner.listenerCount('destroyed')).toBe(0)
@@ -525,11 +799,11 @@ describe('native canvas IPC ownership and lifecycle', () => {
     if (end !== 'finish') {
       owner.emit('did-start-navigation', { isMainFrame: true, isSameDocument: end === 'project change',
         url: end === 'project change' ? 'file:///app/index.html#/studio?projectId=q' : owner.getURL() })
-      expect(input.signal.aborted).toBe(true)
+      expect(input.signal.aborted).toBe(end === 'reload')
     }
     finish()
     await vi.waitFor(() => expect(hasNativeCanvasWork('p')).toBe(false))
-    expect(events(owner).filter(event => event.type === 'result')).toEqual(end === 'finish' ? [{ type: 'result', result: { text: '原画布回执' } }] : [])
+    expect(events(owner).filter(event => event.type === 'result')).toEqual(end !== 'reload' ? [{ type: 'result', result: { text: '原画布回执' } }] : [])
     expect(owner.listenerCount('did-start-navigation')).toBe(0)
   })
 })

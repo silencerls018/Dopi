@@ -1,6 +1,5 @@
 import { getDesktopBridge } from '../../desktop/bridge'
 import { parseOxlycLocalAssetUrl } from '../../media/oxlycLocalAssetUrl'
-import { publishAssetName } from '../generationCanvas/managedMediaSync'
 import type { GenerationCanvasNode } from '../generationCanvas/model/generationCanvasTypes'
 import { useGenerationCanvasStore } from '../generationCanvas/store/generationCanvasStore'
 import { useProjectCanvasStore } from '../project/projectCanvasStore'
@@ -15,8 +14,7 @@ export async function renameManagedAudioAsset(projectId: string, canvasId: strin
     return
   }
   const updated = await organize({ ...target, title: name })
-  if (updated) publishAssetName(projectId, asset.renderUrl, updated.title)
-  renameAudioAsset(projectId, canvasId, asset, updated?.title || name)
+  renameAudioAsset(projectId, canvasId, asset, asset.origin.source === 'canvas' ? name : updated?.title || name)
 }
 
 export function renameAudioAsset(projectId: string, canvasId: string, asset: AssetRef, value: string): void {

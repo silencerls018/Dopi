@@ -344,6 +344,9 @@ describe('filmCrewProvision 工具包供给（完全照搬，不改内容）', (
       const config = parse(fs.readFileSync(path.join(hermesProfileHome(profile, homeDir), 'config.yaml'), 'utf8'))
       expect(config.skills.auto_load).toEqual([skill])
       expect(config.skills.always_load).toBeUndefined()
+      expect(config.agent?.disabled_toolsets).toBeUndefined()
+      expect(config.auxiliary?.background_review?.enabled).toBeUndefined()
+      expect(config.skills.write_approval).toBeUndefined()
     }
     // 工具包声明的常驻 skill 名可被解析出来。
     expect(readToolkitAlwaysLoad(path.join(TOOLKIT_SOURCE, 'film-director'))).toContain('film-directing')
@@ -359,7 +362,7 @@ describe('filmCrewProvision 工具包供给（完全照搬，不改内容）', (
     const before = 'model:\n  default: user-model\nskills:\n  always_load: [film-directing, private-skill]\n  external_dirs: [/user/skills]\n'
     fs.writeFileSync(path.join(home, 'config.yaml'), before)
     provisionFilmCrewProfiles(options())
-    expect(parse(fs.readFileSync(path.join(home, 'config.yaml'), 'utf8')).skills).toEqual({ auto_load: ['film-directing', 'private-skill'], external_dirs: ['/user/skills'], write_approval: true })
+    expect(parse(fs.readFileSync(path.join(home, 'config.yaml'), 'utf8')).skills).toEqual({ auto_load: ['film-directing', 'private-skill'], external_dirs: ['/user/skills'] })
     expect(parse(fs.readFileSync(path.join(home, 'retired-workflow', 'config.before-native-skill-loading.yaml'), 'utf8'))).toMatchObject(parse(before))
     expect(fs.readFileSync(path.join(home, 'SOUL.md'), 'utf8')).toBe('# User persona\n')
     expect(fs.readFileSync(path.join(home, 'skills', 'film-directing', 'SKILL.md'), 'utf8')).toBe('# User directing knowledge\n')

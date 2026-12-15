@@ -4,20 +4,20 @@
 import { create } from 'zustand'
 
 type ComfyuiPreviewState = {
-  byNode: Record<string, string>
-  setPreview: (nodeId: string, dataUrl: string) => void
-  clearPreview: (nodeId: string) => void
+  byTask: Record<string, string>
+  setPreview: (taskId: string, dataUrl: string) => void
+  clearPreview: (taskId: string) => void
 }
 
 export const useComfyuiPreviewStore = create<ComfyuiPreviewState>((set) => ({
-  byNode: {},
-  setPreview: (nodeId, dataUrl) =>
-    set((state) => ({ byNode: { ...state.byNode, [nodeId]: dataUrl } })),
-  clearPreview: (nodeId) =>
+  byTask: {},
+  setPreview: (taskId, dataUrl) =>
+    set((state) => ({ byTask: { ...state.byTask, [taskId]: dataUrl } })),
+  clearPreview: (taskId) =>
     set((state) => {
-      if (!(nodeId in state.byNode)) return state
-      const next = { ...state.byNode }
-      delete next[nodeId]
-      return { byNode: next }
+      if (!(taskId in state.byTask)) return state
+      const next = { ...state.byTask }
+      delete next[taskId]
+      return { byTask: next }
     }),
 }))

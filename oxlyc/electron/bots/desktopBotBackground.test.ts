@@ -86,4 +86,123 @@ it('shows waiting director and unopened peer without inventing completion or a u
   expect(mergeDesktopBotBannerStatus([], 'a', uncertain).find(row => row.assignee === 'gaffer')).toMatchObject({ status: 'blocked', botLabel: '状态待核实' });
   const oldForeground = { ...done[0], background: false, updatedAt: 1, label: undefined };
   expect(mergeDesktopBotBannerStatus([], 'a', [oldForeground, ...done]).find(row => row.assignee === 'gaffer')?.botLabel).toBe('已回复');
+  expect(done[0].summary).toBe('');
+});
+
+// A private native project with a Desktop main chat, a local DM, and delivery records.
+const workFixture = String.raw`
+import sqlite3, sys, json
+from pathlib import Path
+base = Path(sys.argv[1])
+base.mkdir(parents=True)
+(base/'oxlyc-project.json').write_text(json.dumps(dict(projectId='p', directory=str(base.parent.parent))))
+for role in ['film-director', 'gaffer', 'cinematographer']:
+    home = base/'profiles'/role
+    home.mkdir(parents=True)
+    db = sqlite3.connect(home/'state.db')
+    db.executescript("""
+    CREATE TABLE sessions(id TEXT, parent_session_id TEXT, source TEXT, created_source TEXT, chat_type TEXT,
+        cwd TEXT, profile_name TEXT, hidden INTEGER, archived INTEGER, started_at REAL);
+    CREATE TABLE messages(id INTEGER PRIMARY KEY, session_id TEXT, role TEXT, content TEXT, timestamp REAL,
+        tool_name TEXT, tool_calls TEXT, tool_call_id TEXT, display_kind TEXT, finish_reason TEXT,
+        active INTEGER, compacted INTEGER, _compressed_summary INTEGER, reasoning TEXT);
+    """)
+    local = role == 'cinematographer'
+    db.execute("INSERT INTO sessions VALUES(?,?,?,'desktop',?,?,?,0,0,1)",
+        (role, None, 'local' if local else 'desktop', 'dm' if local else None,
+         str(Path.home() if local else base.parent.parent), role))
+    def msg(who, text, sid=role, tool=None, calls=None, call_id=None, kind=None, finish=None, active=1, compacted=0, summary=0):
+        at = db.execute('select count(*) from messages').fetchone()[0] + 10
+        db.execute("INSERT INTO messages VALUES(NULL,?,?,?,?,?,?,?,?,?,?,?,?,'PRIVATE reasoning')",
+            (sid, who, text, at, tool, calls, call_id, kind, finish, active, compacted, summary))
+    if local:
+        msg('user', '第 7 镜？\n\n--- Attached Context ---\nPRIVATE context')
+        msg('assistant', 'PRIVATE intermediate', calls='[]', finish='tool_calls')
+        msg('tool', 'PRIVATE result', tool='canvas')
+        msg('assistant', '<think>PRIVATE thought</think>采用 35mm。', finish='stop')
+        msg('user', 'PRIVATE notification', kind='process_complete')
+        msg('assistant', 'PRIVATE auto-response', finish='stop')
+        for flags in [dict(active=0), dict(compacted=1), dict(summary=1)]:
+            msg('user', 'PRIVATE invisible', **flags)
+        msg('user', 'Message from 🤖 Director (@film-director): PRIVATE bot')
+        for sid, parent, cwd, profile, hidden, archived in [
+            ('child', role, base.parent.parent, role, 0, 0), ('foreign', None, base, role, 0, 0),
+            ('other', None, base.parent.parent, 'gaffer', 0, 0), ('hidden', None, base.parent.parent, role, 1, 0),
+            ('archived', None, base.parent.parent, role, 0, 1)]:
+            db.execute("INSERT INTO sessions VALUES(?,?,'desktop','desktop',NULL,?,?,?,?,1)",
+                (sid, parent, str(cwd), profile, hidden, archived))
+            msg('user', 'PRIVATE other', sid=sid)
+    elif role == 'film-director':
+        msg('user', '请派工')
+        for n in range(4):
+            call_id = 'call' + str(n)
+            did = 'abcd'[n] * 64
+            ack = dict(to='@gaffer', status='queued', delivery_id=did, process_id='proc_'+str(n))
+            if n == 2: del ack['process_id']
+            if n == 3: ack = dict(status='queued', process_id='proc_3', fan_out=[ack])
+            if n != 2:
+                fn = dict(name='message_agent', arguments=json.dumps(dict(target='@gaffer', message='安排走位' + '。'*200)))
+                msg('assistant', 'PRIVATE intermediate', calls=json.dumps([dict(id=call_id, function=fn)]), finish='tool_calls')
+            msg('tool', json.dumps(ack), tool='message_agent', call_id=call_id)
+            if n == 2: continue
+            name = ['dm_delivery.py --run-delivery', 'bot_mode_dm.py --run-delivery', '', 'dm_delivery.py --fan-out'][n]
+            text = [json.dumps(dict(status='queued', delivery_id=did)), '缺少参考图 token=PRIVATE', '',
+                    json.dumps(dict(replies=[dict(to='@gaffer', delivery_id='f'*64, status='settled', reply='PRIVATE other'),
+                                              dict(to='@gaffer', delivery_id=did, status='settled', reply='补拍反打。')]))][n]
+            msg('user', f'[IMPORTANT: Background process proc_{n} completed (exit code {0 if not n else 1}).\nCommand: python {name}\nOutput:\n{text}]',
+                kind='process_complete')
+    else:
+        folder = home/'runtime/bot_live_delivery'
+        folder.mkdir(parents=True)
+        ticket = dict(author=dict(id='bot:film-director'), profile_home=str(home), delivery_id='c'*64, status='settled',
+            session_id=role, message='Message from 🤖 Director (@film-director): 看布景', reply='已看'+'。'*400, completed_at=35*10**9)
+        (folder/('c'*64+'.json')).write_text(json.dumps(ticket))
+        ticket.update(author=dict(id='bot:other'), delivery_id='a'*64, reply='PRIVATE other delivery')
+        (folder/('a'*64+'.json')).write_text(json.dumps(ticket))
+    db.commit()
+    db.close()
+`;
+
+function publicWork(projectId = 'p', resetAt = 0) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bot-work-'));
+  try {
+    const home = path.join(dir, '.oxlyc', 'hermes-bots-native');
+    const result = spawnSync(python, ['-c', workFixture + '\n' + DESKTOP_BOT_SNAPSHOT, home, String(resetAt), projectId],
+      { encoding: 'utf8', windowsHide: true, timeout: 15_000 });
+    expect(result.status, result.stderr).toBe(0);
+    const snapshot = JSON.parse(result.stdout);
+    expect(snapshot.errors).toEqual([]);
+    expect(result.stdout).not.toContain('PRIVATE');
+    return projectBackgroundWork(snapshot, projectId, home);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+}
+
+it.skipIf(!fs.existsSync(python))('pairs the latest visible direct turn and only its public final answer', () => {
+  const rows = publicWork().filter(row => row.work?.source === 'chat');
+  expect(rows).toHaveLength(2);
+  expect(rows.find(row => row.profile === 'cinematographer')).toMatchObject({
+    busy: false, background: true, phase: 'done', outcome: 'responded', updatedAt: 13000,
+    work: { sessionId: 'cinematographer', request: '第 7 镜？', startedAt: 10000, reply: '采用 35mm。' },
+  });
+  expect(rows.find(row => row.profile === 'film-director')).toMatchObject({
+    busy: false, phase: 'idle', outcome: 'none', work: { request: '请派工' },
+  });
+});
+
+it.skipIf(!fs.existsSync(python))('quotes dispatch arguments, bound delivery tickets and per-recipient outcomes without CLI logs', () => {
+  const items = publicWork().filter(row => row.work?.source === 'dispatch');
+  expect(items).toHaveLength(4);
+  const row = (id: string) => items.find(entry => entry.sessionId === 'delivery:' + id.repeat(64));
+  expect(row('a')).toMatchObject({ busy: true, work: { state: 'queued', requestTruncated: true,
+    sender: 'film-director', senderSessionId: 'film-director', request: '安排走位' + '。'.repeat(175) + '…' } });
+  expect(row('a')?.work?.reply).toBeUndefined();
+  expect(row('b')).toMatchObject({ outcome: 'error', work: { error: '缺少参考图 [redacted]' } });
+  expect(row('c')).toMatchObject({ outcome: 'responded', updatedAt: 35000,
+    work: { request: '看布景', sessionId: 'gaffer', replyTruncated: true, reply: '已看' + '。'.repeat(317) + '…' } });
+  expect(row('d')).toMatchObject({ outcome: 'responded', work: { reply: '补拍反打。' } });
+});
+
+it.skipIf(!fs.existsSync(python))('does not disclose excerpts from another project or records preceding a reset', () => {
+  expect(publicWork('different').some(row => row.work)).toBe(false);
+  expect(publicWork('p', 50000)).toEqual([]);
 });

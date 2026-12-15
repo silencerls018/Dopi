@@ -1,5 +1,7 @@
 /** Model catalog metadata and configuration IPC. Credentials are written, never read. */
 export type ModelCatalogBridge = {
+    getShotBlockingModelPreferences?: () => Promise<import('../../electron/shared/shotBlockingModelChoice').ShotModelPreferences>
+    setShotBlockingModelPreference?: (phase:import('../../electron/shared/shotBlockingModelChoice').ShotModelPhase, choice:import('../../electron/shared/shotBlockingModelChoice').ShotModelIdentity|null) => Promise<import('../../electron/shared/shotBlockingModelChoice').ShotModelPreferences>
     setModelsEnabledAsync?: (changes: import('../../electron/catalog/modelEnabledChanges').ModelEnabledChange[]) => Promise<import('../../electron/catalog/modelEnabledChanges').ModelEnabledChange[]>
     refreshRunningHubModels?: () => Promise<import('../../electron/catalog/runninghubSchema').RunningHubSyncResult>
     settingsSnapshot?: () => Promise<{ vendors: unknown[]; models: unknown[]; mappings: unknown[] }>
@@ -15,7 +17,7 @@ export type ModelCatalogBridge = {
     health: () => unknown
     upsertVendor: (payload: unknown) => unknown
     deleteVendor: (key: string) => void
-    upsertVendorApiKey: (vendorKey: string, payload: unknown) => unknown
+    upsertVendorApiKey: (vendorKey: string, payload: unknown) => Promise<unknown>
     clearVendorApiKey: (vendorKey: string) => unknown
     upsertModel: (payload: unknown) => unknown
     /** 自定义调用（2026-08-04）：契约（编辑器变量表/模板）。旧 preload 可能没有 → 可选。 */
@@ -52,7 +54,7 @@ export type ModelCatalogBridge = {
     upsertMapping: (payload: unknown) => unknown
     deleteMapping: (id: string) => void
     exportPackage: (params?: unknown) => unknown
-    importPackage: (payload: unknown) => unknown
+    importPackage: (payload: unknown) => Promise<unknown>
     testMapping: (id: string, payload: unknown) => Promise<unknown>
     fetchDocs: (payload: unknown) => Promise<unknown>
     probeComfyui: (

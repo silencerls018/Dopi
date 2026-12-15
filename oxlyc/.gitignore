@@ -33,6 +33,7 @@ artifacts/
 orchestration/
 
 # OS / editor
+/Microsoft/Windows/PowerShell/ModuleAnalysisCache
 .DS_Store
 *.log
 *.out

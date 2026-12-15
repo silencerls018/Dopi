@@ -1,4 +1,176 @@
 import assert from 'node:assert/strict'
+import { mkdirSync, writeFileSync } from 'node:fs'
+import path from 'node:path'
+
+export async function verifySavedCardPrompts({ app, page, lib, defaultDirectory, directSend = false, unedited = false }) {
+  const project = 'drama-ui-test'
+  const zh = '门厅的窗户半开，夕阳从玻璃上掠过。林岚站在长椅旁，把旧围巾绕在肩上。镜头从侧面拍摄，窗框的阴影落在外套上。'
+  const en = 'The hall windows stand half open in the evening light. Lin Lan stands beside the bench with an old scarf around her shoulders. Seen from the side, the window frame casts a shadow across her coat.'
+  const prompt = unedited ? '中文：' + zh + '\n负向提示词：水印\nEnglish: ' + en + '\nNegative prompt: lettering' : zh + '\n\n' + en
+  const unusedSkill = 'chalk-study', cachedSkill = 'costume-film'
+  const cachedZh = '胶片灯光下的灰色围巾，衣料纹理清晰。'
+  const cachedEn = 'A grey scarf lit by film lights, with distinct cloth texture.'
+  const cachedNegative = '过曝、噪点'
+  for (const name of [unusedSkill, cachedSkill]) {
+    const directory = path.join(defaultDirectory, name)
+    mkdirSync(directory)
+    writeFileSync(path.join(directory, 'SKILL.md'), ['---', 'name: ' + name, 'description: 生成窗口验收', '---', '按服装材质写词。'].join('\n'))
+  }
+  const raw = { meta: { title: '门厅', prompt_profile: { mode: 'external', source: 'cinematic-director', fingerprint: 'fixture-profile' } },
+    roles: [{ key: 'lin', name: '林岚', type: '主角' }], scene_index: [{ sc: '01', scname: '门厅' }],
+    rows: [{ role_key: 'lin', sc: '01', scname: '门厅', fit: '外套', state: '无', asset: '林岚', scenes: [], props: [] }],
+    assets: { 人物资产: [['林岚', '01', prompt]], 场景资产: [], 道具资产: [] } }
+  const button = name => lib.getByRole('button', { name, exact: true })
+  const url = await page.evaluate(async id => {
+    const canvas = document.createElement('canvas')
+    canvas.width = canvas.height = 8
+    return (await window.oxlycDesktop.dramaAssets.image(id, '门厅成片.png', canvas.toDataURL())).url
+  }, project)
+  await app.evaluate((_, url) => { globalThis.dramaPromptFixture = { url, images: [], writes: [] } }, url)
+  // Start from a published analysis. Plain JSON imports do not carry the bound Skill source.
+  const { importDramaMasterTable } = await import('../../dist-electron/shared/drama/model.js')
+  const library = importDramaMasterTable(raw)
+  const seeded = await page.evaluate(async ({ project, raw, library, cachedSkill, cachedZh, cachedEn, cachedNegative, unedited }) => {
+    const api = window.oxlycDesktop.dramaAssets
+    const inventory = await api.listWritingSkills(project)
+    const folder = inventory.entries.find(x => x.name === 'cinematic-director' && x.sourceType === 'folder')
+    const cached = inventory.entries.find(x => x.name === cachedSkill)
+    await api.setWritingDefault(project, folder.id)
+    const source = { raw, promptSource: folder.name, promptSkillId: folder.id, skillId: 'builtin:drama-master-table-1.7.1',
+      version: '1.7.1', sha256: '', sourceChecked: true, script: '', html: '' }
+    const current = await api.read(project)
+    const assetId = library.assets.find(a => a.name === '林岚').id
+    const writing = { prompt: '中文：' + cachedZh + '\nEnglish: ' + cachedEn, negativePrompt: cachedNegative,
+      promptSkillId: cached.id, profile: { mode: 'external', source: cached.name, fingerprint: 'costume-profile' } }
+    const written = await api.write(project, current.revision, { version: 1, generation: {}, layout: {}, library, skillSource: source, imagePromptLanguage: unedited ? 'en' : 'zh',
+      preparedImageWritingBySkill: { [assetId]: { [cached.id]: writing } } })
+    return { ok: written.ok, projectDefault: folder.id, assetId, cachedId: cached.id, writing }
+  }, { project, raw, library, cachedSkill, cachedZh, cachedEn, cachedNegative, unedited })
+  assert.equal(seeded.ok, true)
+  await page.getByRole('button', { name: '全剧资产库', exact: true }).click()
+  await button('查看 林岚').click()
+  await button('生成图片').click()
+  const plan = lib.getByRole('region', { name: '批量出图计划', exact: true })
+  await plan.locator('.writing-skill-row[data-selected=true]').getByText('cinematic-director', { exact: true }).waitFor()
+  const saved = plan.getByRole('region', { name: '已保存的提示词', exact: true })
+  const body = saved.getByRole('textbox', { name: '已保存的正向提示词', exact: true })
+  const negative = saved.getByRole('textbox', { name: '已保存的负向提示词', exact: true })
+  const radio = name => plan.getByRole('radio', { name, exact: true })
+  await saved.getByText(/资产卡原文.*cinematic-director/).waitFor()
+  assert.equal(await body.inputValue(), unedited ? en : zh)
+  await saved.getByRole('button', { name: '英文原文', exact: true }).click()
+  assert.equal(await body.inputValue(), en)
+  // The project writer is inherited on entry. Editing must work without reselecting its card.
+  await plan.locator('.node-inline-composer__model').click()
+  await lib.locator('.drama-parameter-popovers').getByRole('option', { name: /参数验收单图/ }).click()
+  const preview = plan.getByRole('button', { name: '预览提示词', exact: true })
+  const generateDirectly = plan.getByRole('button', { name: '用当前提示词生成图片', exact: true })
+  assert.ok(await generateDirectly.isEnabled())
+  assert.equal(await plan.getByRole('region', { name: '选择本次写词方式' }).count(), 0)
+  if (unedited) {
+    await saved.getByText('本次发送 · 英文', { exact: true }).waitFor()
+    assert.equal(await negative.inputValue(), 'lettering')
+    if (directSend) await generateDirectly.click()
+    else {
+      await preview.click()
+      const review = lib.getByRole('region', { name: '确认生图提示词', exact: true })
+      await review.waitFor()
+      assert.equal(await review.getByRole('textbox', { name: '成品提示词', exact: true }).inputValue(), en)
+      assert.equal(await review.getByRole('textbox', { name: '负向提示词', exact: true }).inputValue(), 'lettering')
+      assert.deepEqual(await app.evaluate(() => [globalThis.dramaPromptFixture.writes, globalThis.dramaPromptFixture.images]), [[], []])
+      await review.getByRole('button', { name: '确认生成 1 项', exact: true }).click()
+    }
+    await page.waitForFunction(() => document.querySelector('.drama-notice')?.textContent?.includes('本批已出图 1 项'))
+    const actual = await app.evaluate(() => globalThis.dramaPromptFixture)
+    assert.deepEqual(actual.writes, [])
+    assert.deepEqual(actual.images.map(image => image.prompt), [en + '\n\nNegative prompt: lettering'])
+    const { document } = await page.evaluate(project => window.oxlycDesktop.dramaAssets.read(project), project)
+    assert.equal(document.library.assets.find(asset => asset.id === seeded.assetId).sourcePrompt, prompt)
+    assert.deepEqual(document.preparedImageWritingBySkill[seeded.assetId], { [seeded.cachedId]: seeded.writing })
+    console.log('Verified original English card and negative text delivered once, no writer, via ' + (directSend ? 'direct generation.' : 'preview.'))
+    return
+  }
+  const restore = saved.getByRole('button', { name: '恢复原文', exact: true })
+  const edited = 'Use a close-up of the scarf with late afternoon light on its worn fabric.'
+  const editedNegative = 'No blown highlights or lettering.'
+  assert.equal(await body.isEditable(), true)
+  assert.equal(await negative.isEditable(), true)
+  await body.fill(edited)
+  await negative.fill(editedNegative)
+  assert.ok(await preview.isEnabled())
+  assert.ok(await generateDirectly.isEnabled())
+  await body.fill('')
+  assert.equal(await body.inputValue(), '')
+  assert.ok(await preview.isDisabled())
+  if (await generateDirectly.isVisible()) assert.ok(await generateDirectly.isDisabled())
+  await restore.click()
+  assert.equal(await body.inputValue(), en)
+  assert.ok(await generateDirectly.isEnabled())
+  assert.equal(await negative.inputValue(), '')
+  await body.fill(edited)
+  await negative.fill(editedNegative)
+  await saved.getByRole('button', { name: '中文原文', exact: true }).click()
+  assert.equal(await body.inputValue(), zh)
+  assert.equal(await negative.inputValue(), '')
+  const checkEmpty = async () => {
+    await radio(unusedSkill).check()
+    await body.waitFor({ state: 'detached' })
+    assert.ok(await saved.isVisible())
+    assert.equal(await saved.getByRole('textbox').count(), 0)
+    assert.equal(await generateDirectly.count(), 0)
+    assert.equal(await plan.getByRole('button', { name: /^复制/ }).count(), 0)
+    assert.equal(await saved.getByRole('group', { name: '查看提示词语言版本' }).count(), 0)
+  }
+  await checkEmpty()
+  await radio(cachedSkill).check()
+  await body.waitFor()
+  assert.ok(await generateDirectly.isEnabled())
+  assert.equal(await body.inputValue(), cachedZh)
+  assert.equal(await negative.inputValue(), cachedNegative)
+  await saved.getByRole('button', { name: '英文原文', exact: true }).click()
+  assert.equal(await body.inputValue(), cachedEn)
+  assert.equal(await negative.inputValue(), cachedNegative)
+  await checkEmpty()
+  await radio('直接使用资产卡现有提示词').check()
+  await body.waitFor()
+  await saved.getByRole('button', { name: '中文原文', exact: true }).click()
+  assert.equal(await body.inputValue(), zh)
+  await radio('跟随项目').check()
+  await plan.locator('.writing-skill-row[data-selected=true]').getByText('cinematic-director', { exact: true }).waitFor()
+  await saved.getByRole('button', { name: '英文原文', exact: true }).click()
+  assert.equal(await body.inputValue(), edited)
+  assert.equal(await negative.inputValue(), editedNegative)
+  assert.deepEqual(await app.evaluate(() => [globalThis.dramaPromptFixture.writes, globalThis.dramaPromptFixture.images]), [[], []])
+  assert.equal(await page.evaluate(project => window.oxlycDesktop.dramaAssets.getWritingDefault(project), project), seeded.projectDefault)
+  if (directSend) {
+    assert.ok(await generateDirectly.isEnabled())
+    await generateDirectly.click()
+  } else {
+    await preview.click()
+    const review = lib.getByRole('region', { name: '确认生图提示词', exact: true })
+    await review.getByRole('button', { name: '确认生成 1 项', exact: true }).waitFor()
+    assert.equal(await review.getByRole('textbox', { name: '成品提示词', exact: true }).inputValue(), edited)
+    assert.equal(await review.getByRole('textbox', { name: '负向提示词', exact: true }).inputValue(), editedNegative)
+    assert.deepEqual(await app.evaluate(() => [globalThis.dramaPromptFixture.writes, globalThis.dramaPromptFixture.images]), [[], []])
+    await review.getByRole('button', { name: '确认生成 1 项', exact: true }).click()
+  }
+  await page.waitForFunction(() => document.querySelector('.drama-notice')?.textContent?.includes('本批已出图 1 项'))
+  const submitted = await app.evaluate(() => globalThis.dramaPromptFixture)
+  assert.deepEqual(submitted.writes, [])
+  assert.deepEqual(submitted.images.map(image => image.prompt), [edited + '\n\nNegative prompt: ' + editedNegative])
+  const doc = await page.evaluate(async project => (await window.oxlycDesktop.dramaAssets.read(project)).document, project)
+  const original = doc.library.assets.find(asset => asset.id === seeded.assetId)
+  assert.equal(doc.imagePromptLanguage, 'zh')
+  assert.equal(original.prompt, prompt)
+  assert.equal(original.sourcePrompt, prompt)
+  assert.deepEqual(doc.preparedImageWritingBySkill[seeded.assetId], { [seeded.cachedId]: seeded.writing })
+  const receipts = Object.values(doc.generation[seeded.assetId].writingByImage)
+  assert.equal(receipts.length, 1)
+  assert.equal(receipts[0].prompt, edited)
+  assert.equal(receipts[0].negativePrompt, editedNegative)
+  console.log('Verified inherited bilingual prompt edits, empty/restore controls, and exact delivery without a writing request via ' +
+    (directSend ? 'direct generation.' : 'confirmed preview.'))
+}
 
 // Keep actual project persistence and renderer-to-main submission. Only the image provider is stubbed.
 export async function verifyPromptLanguage({ app, page, lib }) {

@@ -12,6 +12,9 @@ exports.default = async function afterPack(context, { sourceRoot = context.packa
   console.log(`[afterPack] kept ${pruned.target}; removed ${pruned.removed.length} foreign media runtimes`);
   verifyReleaseArchive(path.join(resourcesPath, 'app.asar'), path.resolve(sourceRoot));
   require('./packaging/release-privacy.cjs').assertReleasePrivacy(resourcesPath);
+  if (context.electronPlatformName === 'win32') {
+    require('./packaging/windows-runtime.cjs').verifyWindowsRuntimeChecks(context.packager.projectDir, resourcesPath);
+  }
 
   if (context.electronPlatformName !== "darwin") return;
 

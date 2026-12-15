@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { canvasNativeAssistantRoleId } from '../shared/canvasAssistant'
+import { CANVAS_ASSISTANT_ID, canvasNativeAssistantRoleId } from '../shared/canvasAssistant'
 import { NATIVE_CANVAS_AGENTS } from '../shared/nativeCanvas'
 import { registerConversationsIpc } from './conversationsIpc'
 import { sanitizeMessages, type PersistedConversations } from './conversationsStore'
@@ -23,6 +23,24 @@ afterEach(() => { fs.rmSync(mock.root, { recursive: true, force: true }) })
 const area = (content: string) => ({ activeId: 't', threads: [{ id: 't', title: '', createdAt: 1, updatedAt: 2, messages: [{ id: 'm', role: 'user', content }] }] })
 const read = () => mock.handlers.get('oxlyc:conversations:read')!({}, { projectId: 'p' }) as Promise<{ ok: boolean; conversations: PersistedConversations }>
 const write = (roles: unknown) => mock.handlers.get('oxlyc:conversations:write')!({}, { projectId: 'p', roles, preserveLegacyCanvas: true })
+
+it('round-trips ordinary generated destinations and earlier references-only messages for native and Hermes turns', async () => {
+  const reference = { projectId: 'p', canvasId: 'child-destination', kind: 'node', id: 'image-a' }
+  const activity = { id: 'call', toolName: 'oxlyc_generate', label: '生成素材', status: 'done', targetCanvasId: reference.canvasId, references: [reference] }
+  const old = { id: 'old', role: 'assistant', content: '已生成', canvasReferences: [reference] }
+  const current = { ...old, id: 'new', canvasActivity: [activity] }
+  const turn = { creation: area(''), generation: { activeId: 't', threads: [{ ...area('').threads[0], messages: [old, current] }] } }
+  const roles = [CANVAS_ASSISTANT_ID, canvasNativeAssistantRoleId('origin')]
+  await write(Object.fromEntries(roles.map(role => [role, turn])))
+  const saved = (await read()).conversations.roles
+  for (const name of roles) {
+    const [legacyMessage, message] = saved[name].generation.threads[0].messages
+    expect(legacyMessage.canvasReferences).toEqual([reference])
+    expect(legacyMessage.canvasActivity).toBeUndefined()
+    expect(message.canvasActivity).toEqual([activity])
+    expect(message.canvasReferences).toEqual([reference])
+  }
+})
 
 it('round-trips real output identities and sanitized activities without persisting raw tool data', async () => {
   const role = canvasNativeAssistantRoleId('canvas-one')

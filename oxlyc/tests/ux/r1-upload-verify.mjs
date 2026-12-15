@@ -36,7 +36,7 @@ try {
   await new Promise((r) => setTimeout(r, 1500));
 
   const result = await app.evaluate(async ({ safeStorage }, args) => {
-    let key = "";
+    let key;
     try {
       key = args.enc === "safeStorage" ? safeStorage.decryptString(Buffer.from(args.cipher, "base64")) : args.cipher;
     } catch (e) { return { ok: false, stage: "decrypt", error: String(e) }; }

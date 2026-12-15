@@ -14,6 +14,19 @@ function videoNode(modeId: string, meta: Record<string, unknown> = {}): Generati
 }
 
 describe('canRunGenerationNode — 视频节点参考判定', () => {
+  it('counts physical image chips in the reference section for a required ordinary image slot', () => {
+    const node = {...videoNode('reference'), meta:{modelKey:'seedance-2.5',modelVendor:'sixhome',archetype:{id:'sixhome-video',modeId:'reference'}}}
+    const canRun = (prompt:string) => canRunGenerationNode({...node,prompt},{nodes:[node],edges:[]})
+    expect(canRun('[素材引用]\n@[asset:file:///C:/fixture/reference.png]')).toBe(true)
+    expect(canRun('[素材引用]\n@[asset:oxlyc-local://asset/p/voice.wav]')).toBe(false)
+    expect(canRun('前文 @[asset:https://example.test/unused.png]\n[素材引用]\n空')).toBe(false)
+  })
+  it('offers preflight for saved card-based references on an otherwise empty video node', () => {
+    const unprofiled = { ...videoNode('first'), meta: {}, prompt: '@[asset:oxlyc-local://asset/p/drama-scene-set]' }
+    expect(canRunGenerationNode(unprofiled, { nodes: [unprofiled], edges: [] })).toBe(true)
+    const pinned = { ...unprofiled, prompt: '@[asset:oxlyc-local://asset/p/images/existing.png]', meta: { verifyVideoCardMentions: true } }
+    expect(canRunGenerationNode(pinned, { nodes: [pinned], edges: [] })).toBe(true)
+  })
   it('全能参考的参考槽均可选 → 空参考仍可生成', () => {
     expect(canRunGenerationNode(videoNode('omni'), { nodes: [], edges: [] })).toBe(true)
   })

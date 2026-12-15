@@ -7,6 +7,7 @@ from pathlib import Path
 import subprocess
 
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 
@@ -18,7 +19,18 @@ SPEC.loader.exec_module(plugin)
 class ProjectScopeTests(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
-        self.addCleanup(temporary.cleanup)
+        def clean_fixture():
+            # A native reader may finish removing its SQLite sidecar while
+            # Windows is removing this test's own temporary profile.
+            for attempt in range(6):
+                try:
+                    temporary.cleanup()
+                    return
+                except OSError as error:
+                    if getattr(error, 'winerror', None) not in (32, 145) or attempt == 5:
+                        raise
+                    time.sleep(0.05 * (attempt + 1))
+        self.addCleanup(clean_fixture)
         tmp_path = Path(temporary.name)
         environment = patch.dict(os.environ)
         environment.start()
@@ -40,6 +52,20 @@ class ProjectScopeTests(unittest.TestCase):
             target.write_text(json.dumps(row), encoding='utf-8')
             return row
         self.workspace = root, home, bind
+
+    def test_crew_roles_keep_native_platform_defaults_and_explicit_user_opt_outs(self):
+        from hermes_cli.config import yaml
+        from hermes_cli.tools_config import _get_platform_tools
+        profiles = Path(__file__).resolve().parents[2] / 'film-crew-profiles-v2/profiles'
+        # Hermes' interactive session policy resolves the CLI toolsets. Check
+        # the installed release's own baseline so newly added tools count too.
+        native = _get_platform_tools({}, 'cli')
+        for role in ('film-director', 'gaffer', 'cinematographer', 'production-designer'):
+            with self.subTest(role=role):
+                config = yaml.safe_load((profiles / role / 'config.yaml').read_text(encoding='utf-8'))
+                self.assertLessEqual(native, _get_platform_tools(config, 'cli'))
+                config.setdefault('agent', {})['disabled_toolsets'] = 'code_execution'
+                self.assertNotIn('code_execution', _get_platform_tools(config, 'cli'))
 
 
     def test_native_boards_keep_default_and_other_project_tasks_separate(self):
@@ -396,7 +422,7 @@ class ProjectScopeTests(unittest.TestCase):
             db.create_session('bot-session', source='desktop', cwd=binding['directory'])
             db.end_session('bot-session', 'compression')
             db.create_session('compressed-1', source='desktop', parent_session_id='bot-session', cwd=binding['directory'])
-            assert db.get_compression_tip('bot-session') == 'compressed-1'
+            assert db.get_session('compressed-1')['parent_session_id'] == 'bot-session'
             assert self.work_call('submit', session='compressed-1')['args']['workRef'] == first
             plugin._write_work_binding(binding, 'director', 'compressed-1', 'turn-a', workRef=second)
             db.end_session('compressed-1', 'compression')

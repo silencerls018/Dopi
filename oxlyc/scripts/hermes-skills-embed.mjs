@@ -13,10 +13,13 @@ export function skillsHubEmbedPlan(desktopRoot) {
     // 0.23.3 embeds the same scoped capabilities view in both BOT dialogs.
     const config = 'src/plugins/hermes-bots/profile-config.tsx';
     const create = 'src/plugins/hermes-bots/create-dialog.tsx';
-    if (!exists(config) || !exists(create)
+    const dialog = exists(create) ? read(create) : '';
+    // 1.0 stages choices locally until the new profile is created.
+    const staged = /<StagedCapabilities\b[^>]*\bcaps=\{caps\}[^>]*\bonToggle=\{toggleCap\}/.test(dialog);
+    if (!exists(config)
       || !read(config).includes('sdk.CapabilitiesView')
       || !/<CapabilitiesView\s+embedded\s+fixedProfile=\{backendProfile\}/.test(read(config))
-      || !/<CapabilitiesView\s+embedded\s+fixedProfile=\{draft\}/.test(read(create))) {
+      || !(staged || /<CapabilitiesView\s+embedded\s+fixedProfile=\{draft\}/.test(dialog))) {
       throw new Error('Hermes BOT Skills Hub entry changed; update the Dopi embed adapter.');
     }
   }

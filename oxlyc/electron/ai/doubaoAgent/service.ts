@@ -5,7 +5,7 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { readJsonFile, writeJsonFileAtomic } from '../../jsonFile';
 import { getSettingsRoot } from '../../settings/settingsRoot';
-import { mutateCatalog, readCatalog } from '../../catalog/catalogStore';
+import { mutateCatalog, prepareCatalogApiKey, readCatalog } from '../../catalog/catalogStore';
 import { DOUBAO_AGENT_FIXED_PORT, DOUBAO_AGENT_VENDOR_KEY, DOUBAO_AGENT_VENDOR_SEED } from '../../catalog/doubaoAgentVendor';
 import { startQoderAgentServer, newQoderAgentToken, isQoderAgentToken, type QoderAgentServerHandle, type QoderAgentServerOptions } from '../qoderAgent/chatServer';
 import { nativeDecisionPrompt } from '../nativeDecisionSessions';
@@ -58,12 +58,14 @@ export async function getDoubaoAgentStatus(options: DoubaoOptions = {}, force = 
     model: settings.model || found?.models.find(row => row.isDefault)?.id || found?.models[0]?.id || '',
     models: found?.models.map(row => row.id) || [], modelOptions: found?.models.map(({ id, name, isDefault }) => ({ id, name, isDefault })) || [], version: found?.version };
 }
-function applyCatalog(enabled: boolean, found?: DoubaoInventory, opened?: QoderAgentServerHandle) {
+async function applyCatalog(enabled: boolean, found?: DoubaoInventory, opened?: QoderAgentServerHandle) {
+  const preparedKey = opened ? await prepareCatalogApiKey(DOUBAO_AGENT_VENDOR_KEY, { apiKey: opened.token, enabled: true }) : null;
+  if (enabled && !isNativeTextBridgeEnabled()) throw new Error(nativeTextCompatibilityMessage());
   const previous = readCatalog().models.filter(row => row.vendorKey === DOUBAO_AGENT_VENDOR_KEY);
   mutateCatalog(tx => {
     tx.upsertVendor({ key: DOUBAO_AGENT_VENDOR_KEY, name: DOUBAO_AGENT_VENDOR_SEED.name, enabled, authType: 'bearer', authHeader: null,
       providerKind: 'openai-compatible', baseUrlHint: opened?.baseUrl || DOUBAO_AGENT_VENDOR_SEED.baseUrl });
-    if (opened) tx.upsertApiKey(DOUBAO_AGENT_VENDOR_KEY, { apiKey: opened.token, enabled: true });
+    if (preparedKey) tx.upsertApiKey(preparedKey);
     tx.upsertModel({ vendorKey: DOUBAO_AGENT_VENDOR_KEY, modelKey: DOUBAO_AGENT_VENDOR_KEY, labelZh: '豆包文本（账号默认）', kind: 'text', enabled, meta: { requiresExplicitSelection: true } });
     for (const row of previous.filter(row => row.modelKey !== DOUBAO_AGENT_VENDOR_KEY)) {
       tx.upsertModel({ ...row, enabled: enabled && !!found?.models.some(model => `doubao-model-${model.nativeId}` === row.modelKey) });
@@ -125,7 +127,7 @@ async function start(options: DoubaoOptions = {}) {
   });
   if (!isNativeTextBridgeEnabled()) { if (opened.ok) await opened.handle.close(); return { ok: false as const, error: nativeTextCompatibilityMessage() }; }
   if (!opened.ok) return opened;
-  try { applyCatalog(true, found, opened.handle); write({ ...settings, token: opened.handle.token, model, enabled: true }); handle = opened.handle; }
+  try { await applyCatalog(true, found, opened.handle); write({ ...settings, token: opened.handle.token, model, enabled: true }); handle = opened.handle; }
   catch (error) { await opened.handle.close(); throw error; }
   // Account registration never writes a profile, global selection, or chat database.
   return { ok: true as const };
@@ -136,7 +138,7 @@ export function setDoubaoAgentEnabled(enabled: boolean, options: DoubaoOptions =
     try {
       if (!enabled) {
         const opened = handle; handle = undefined;
-        write({ ...readDoubaoSettings(), enabled: false }); applyCatalog(false); await opened?.close();
+        write({ ...readDoubaoSettings(), enabled: false }); await applyCatalog(false); await opened?.close();
       } else {
         const result = await start(options);
         if (!result.ok) return { ...result, status: await getDoubaoAgentStatus(options, false, true) };
@@ -151,7 +153,7 @@ export function refreshDoubaoAgentModels(force = false, options: DoubaoOptions =
       const found = await inventory(options, force);
       // Native canvas also refreshes this inventory. Only an already-running
       // compatibility transport may update its catalog; refresh never starts it.
-      if (isNativeTextBridgeEnabled() && handle) applyCatalog(true, found, handle);
+      if (isNativeTextBridgeEnabled() && handle) await applyCatalog(true, found, handle);
       return { ok: true, status: await getDoubaoAgentStatus(options, false, true) };
     } catch (error) { return { ok: false, error: error instanceof Error ? error.message : String(error), status: await getDoubaoAgentStatus(options, false, true) }; }
   });
@@ -177,8 +179,8 @@ export async function openDoubaoConnection() {
 export async function startDoubaoAgentBackendAtBoot() {
   return serialize(async () => {
     if (!isNativeTextBridgeEnabled() || !readDoubaoSettings().enabled) return;
-    try { const result = await start(); if (!result.ok) { if (isNativeTextBridgeEnabled()) applyCatalog(false); return result.error; } }
-    catch (error) { if (isNativeTextBridgeEnabled()) applyCatalog(false); return error instanceof Error ? error.message : String(error); }
+    try { const result = await start(); if (!result.ok) { if (isNativeTextBridgeEnabled()) await applyCatalog(false); return result.error; } }
+    catch (error) { if (isNativeTextBridgeEnabled()) await applyCatalog(false); return error instanceof Error ? error.message : String(error); }
   });
 }
 export function stopDoubaoAgentBackendOnQuit() { const opened = handle; handle = undefined; if (opened) void opened.close().catch(() => undefined); }

@@ -557,7 +557,15 @@
     },
     {
       "path": "skills/short-drama-video-prompts/SKILL.md",
-      "sha256": "5dcc2f35fac260916d5dd8d94fdc0211868fb86525bb6b6e4c97d1d1c46180b1"
+      "previousSha256": [
+        "5dcc2f35fac260916d5dd8d94fdc0211868fb86525bb6b6e4c97d1d1c46180b1",
+        "4f368e9113313b80df1ffd38ac56b12c558f6621f773438b2c2b1c28a890255b",
+        "a7bd327aaa01f67f9b5fda374030fe963e5c0c9962c7489df6ea948b6b328e09",
+        "2bc324b4a6a6ba1b89691bc5cd2868a55fa1c45723ed48196ef513dc2a33ea18",
+        "ac14c641a0e17e491e07fa6fe21dfca8a16a24805c5282b705b486149c626ce7",
+        "9015168dbc60f7eafab87d0dd3b15901ea375c0e639dfee9ac0de499c3764e15"
+      ],
+      "sha256": "0bdbc60e169a9e1820aed3b67dace92398d6a4d69173cf40caf683ea3e0b5918"
     },
     {
       "path": "skills/short-drama-video-prompts/agents/openai.yaml",
@@ -756,7 +764,8 @@
     },
     {
       "path": "skills/short-drama/assets/dashboard/app.js",
-      "sha256": "d2e254c1bb861797180c181faf17e3f3b416dcfca4f96cd3316be69fe64a1149"
+      "sha256": "6ac1a539260370666c8742dfd2f66bab539198b08ba60ef4340d097143c5e042",
+      "upstreamSha256": "d2e254c1bb861797180c181faf17e3f3b416dcfca4f96cd3316be69fe64a1149"
     },
     {
       "path": "skills/short-drama/assets/dashboard/index.html",

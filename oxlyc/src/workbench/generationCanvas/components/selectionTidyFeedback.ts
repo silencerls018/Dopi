@@ -21,12 +21,26 @@ export function clearSelectionTidyFeedback(): void {
 /** Toolbar and right-click both execute this live, single-undo action. */
 export function runSelectionTidy(nodeIds: readonly string[], mode: SelectionTidyMode): void {
   clearSelectionTidyFeedback()
-  const result = useGenerationCanvasStore.getState().tidySelectedNodes(nodeIds, mode)
-  if (!result.layout) {
-    toast(i18n.t('generationCommon.selectionTidy.needTwo'), 'info')
+  let result: SelectionTidyResult
+  try {
+    result = useGenerationCanvasStore.getState().tidySelectedNodes(nodeIds, mode)
+  } catch (error) {
+    toast(error instanceof Error ? error.message : String(error), 'error')
     return
   }
-  if (result.skipped) toast(i18n.t('generationCommon.selectionTidy.skipped', { count: result.skipped }), 'info')
+  const kept = result.protectedCount
+    ? i18n.t('generationCommon.selectionTidy.protected', { count: result.protectedCount }) : ''
+  if (!result.layout) {
+    toast([kept, i18n.t('generationCommon.selectionTidy.needTwo')].filter(Boolean).join(' · '), 'info')
+    return
+  }
+  const skipped = result.protectedCount === result.skipped ? kept
+    : i18n.t('generationCommon.selectionTidy.skipped', { count: result.skipped })
+  if (!result.changed) {
+    toast([i18n.t('generationCommon.canvas.tidyUnchanged'), skipped].filter(Boolean).join(' · '), 'info')
+    return
+  }
+  if (skipped) toast(skipped, 'info')
   useSelectionTidyFeedback.setState({ result, animating: result.changed })
   animationTimer = setTimeout(() => useSelectionTidyFeedback.setState({ animating: false }), 600)
   previewTimer = setTimeout(clearSelectionTidyFeedback, 2400)

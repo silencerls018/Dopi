@@ -232,7 +232,7 @@ export async function saveLocalProjectAsync(
       payload: normalizePayload(state),
     }
     assertWorkbenchProjectMediaUrlsPersistable(record)
-    const saved = await desktop.projects.saveAsync!(id, record) as WorkbenchProjectRecordV1
+    const saved = await desktop.projects.saveAsync!(id, { ...record, preserveProjectName: !name }) as WorkbenchProjectRecordV1
     return superseded() ?? saved
   })()
   pendingAsyncSaves.set(id, job)
@@ -286,7 +286,7 @@ export function saveLocalProject(
   }
   assertWorkbenchProjectMediaUrlsPersistable(record)
   if (desktop) {
-    const saved = desktop.projects.save(id, record) as WorkbenchProjectRecordV1
+    const saved = desktop.projects.save(id, { ...record, preserveProjectName: !name }) as WorkbenchProjectRecordV1
     fence.record = saved
     return saved
   }
@@ -374,8 +374,8 @@ export async function saveLocalProjectRecordAsync(record: WorkbenchProjectRecord
   const desktop = getDesktopBridge()
   if (desktop) {
     const saved = desktop.projects.saveAsync
-      ? await desktop.projects.saveAsync(id, next)
-      : await Promise.resolve(desktop.projects.save(id, next))
+      ? await desktop.projects.saveAsync(id, { ...next, preserveProjectName: true })
+      : await Promise.resolve(desktop.projects.save(id, { ...next, preserveProjectName: true }))
     return normalizeRecord(normalizeSummary(saved) || next, saved)
   }
   const existingRecord = readJson(projectRecordKey(id))

@@ -96,7 +96,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   const input = option('--from')
   if (!input) throw new Error('Usage: node scripts/export-shared-prompts.mjs --from <prompt-library-user.json> [--media-map <local-map.json>]')
   const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
-  const output = path.join(root, 'resources/prompt-library/prompts.json')
+  const output = path.join(root, '.runtime/prompt-library/prompts.json')
   const mapping = option('--media-map')
   const stats = exportSharedPrompts({ input, output, mediaMap: mapping ? JSON.parse(fs.readFileSync(mapping, 'utf8')) : {} })
   console.log(JSON.stringify(stats))

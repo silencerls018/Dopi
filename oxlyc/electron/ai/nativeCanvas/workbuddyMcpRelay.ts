@@ -1,5 +1,6 @@
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import http from 'node:http';
+import { listenCanvasRelay } from './listenCanvasRelay';
 import type { CanvasMcpClient, CanvasMcpTool } from './mcpClient';
 
 /** Per-turn MCP transport. Its credential stays out of prompts; the host removes its temporary CLI config on exit. */
@@ -38,10 +39,13 @@ export async function createWorkBuddyMcpRelay(client: CanvasMcpClient, tools: Ca
         case 'tools/call': {
           const name = frame.params?.name;
           if (!name || !known.has(name)) throw new Error('Unknown scoped canvas tool');
-          onTool(name, true);
-          try { result = await client.callTool(name, frame.params?.arguments); }
+          const args = frame.params?.arguments;
+          const nested = name === 'oxlyc_canvas_run' && args && typeof args === 'object' && 'name' in args ? args.name : undefined;
+          const activityName = typeof nested === 'string' && /^oxlyc_[a-z0-9_]{1,80}$/.test(nested) ? nested : name;
+          onTool(activityName, true);
+          try { result = await client.callTool(name, args); }
           catch (error) { result = { isError: true, content: [{ type: 'text', text: error instanceof Error ? error.message : '画布工具调用失败' }] }; }
-          finally { onTool(name, false); }
+          finally { onTool(activityName, false); }
           break;
         }
         default: reply({ jsonrpc: '2.0', id, error: { code: -32601, message: 'Method not available' } }); return;
@@ -53,24 +57,13 @@ export async function createWorkBuddyMcpRelay(client: CanvasMcpClient, tools: Ca
   const close = () => {
     closed = true;
     server.closeAllConnections();
-    // A cancellation may precede the async listen callback. Call close again from that callback;
-    // a rejected consumer must never leave a late-listening relay alive.
     if (server.listening) server.close();
     signal.removeEventListener('abort', close);
   };
   signal.addEventListener('abort', close, { once: true });
   try {
-    await new Promise<void>((resolve, reject) => {
-      const cleanup = () => { server.off('error', fail); signal.removeEventListener('abort', abort); };
-      const fail = (error: Error) => { cleanup(); reject(error); };
-      const abort = () => { cleanup(); reject(new Error('已停止')); };
-      signal.addEventListener('abort', abort, { once: true });
-      server.once('error', fail);
-      server.listen(0, '127.0.0.1', () => { cleanup(); if (closed || signal.aborted) { close(); reject(new Error('已停止')); } else resolve(); });
-    });
+    const port = await listenCanvasRelay(server, signal);
     signal.throwIfAborted();
-    const address = server.address();
-    if (!address || typeof address === 'string') throw new Error('无法启动画布工具连接');
-    return { server: { type: 'http', name: 'oxlyc_canvas', url: `http://127.0.0.1:${address.port}/mcp`, headers: [{ name: 'Authorization', value: `Bearer ${token}` }] }, listed, close };
+    return { server: { type: 'http', name: 'oxlyc_canvas', url: `http://127.0.0.1:${port}/mcp`, headers: [{ name: 'Authorization', value: `Bearer ${token}` }] }, listed, close };
   } catch (error) { close(); throw error; }
 }

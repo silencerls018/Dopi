@@ -8,7 +8,9 @@ import {
 import type { GenerationCanvasNode } from './generationCanvasTypes'
 import i18n from '../../../i18n'
 import { inlineComposerFootprintHeight } from '../nodes/inlineComposerLayout'
+import { automaticMediaSize, type MediaGeometryNode } from '../nodes/mediaPreviewSize'
 import { AUDIO_NODE_SIZE } from '../../../media/audioLayout'
+import { NODE_RENDER_SAFETY } from '../../../../electron/shared/canvasInsertionGeometry'
 
 export { GENERATION_NODE_KINDS }
 export type { GenerationNodeExecutionKind, GenerationNodeKind }
@@ -47,14 +49,13 @@ export function getGenerationNodeDefaultSize(kind: GenerationNodeKind): { width:
 // 极端兜底：理论不可达（registry 必含每个 kind 的 defaultSize），仅防 kind 串入非法值。
 const FOOTPRINT_FALLBACK_SIZE = { width: 340, height: 280 }
 
-// 节点尺寸的**单一真相源**（跨 store / components / fixation 共用，避免第二份真相源）：
-// 音频统一横条（兼容旧圆形存档）；其它节点显式 node.size 优先，否则回退到 registry 的 per-kind defaultSize。所有几何子系统
+// 音频统一横条，普通媒体优先使用与预览相同的画幅几何；手调及专用节点保留已存尺寸。所有几何子系统
 // （虚拟化 / fitView / 连线命中 / 框选 / 自适应散落 / minimap / 边 / 分组框 / 碰撞避让）
 // 都经此函数取尺寸，不再各自内联 ||300/220 或裸 320×360——那些常量与真实渲染宽不一致，
 // 让同一无 size 节点在不同子系统被算成不同大小（框选命中框比真实窄 → 选不中可见卡）。
-export function getNodeSize(node: Pick<GenerationCanvasNode, 'kind' | 'size'> & { result?: Pick<NonNullable<GenerationCanvasNode['result']>, 'type'> }): { width: number; height: number } {
+export function getNodeSize(node: MediaGeometryNode & Pick<GenerationCanvasNode, 'size'>): { width: number; height: number } {
   if (node.kind === 'audio' || (node.kind === 'asset' && node.result?.type === 'audio')) return { ...AUDIO_NODE_SIZE }
-  return node.size ?? DEFAULT_NODE_SIZE[node.kind] ?? FOOTPRINT_FALLBACK_SIZE
+  return automaticMediaSize(node) ?? node.size ?? DEFAULT_NODE_SIZE[node.kind] ?? FOOTPRINT_FALLBACK_SIZE
 }
 
 // 名义尺寸（registry.defaultSize）与真实渲染尺寸有差：footer/动态内容让实际比名义高一截
@@ -63,20 +64,17 @@ export function getNodeSize(node: Pick<GenerationCanvasNode, 'kind' | 'size'> & 
 // 单插避让（store/resolveInsertionPosition）与批量布局（agent/trajectoryLayout）共用同一常量，
 // 不许各搞一套余量（那就是第二份真相源，正是「有的路径会重叠」这类 bug 的来源）。
 // 基础尺寸同样走 getNodeSize（共用单一真相源，不再各自 size ?? DEFAULT[kind]）。
-export const NODE_RENDER_SAFETY = 64
+export { NODE_RENDER_SAFETY }
 
 export function getGenerationNodeFootprintSize(
   kind: GenerationNodeKind,
   size?: { width: number; height: number },
-  presentation?: Pick<GenerationCanvasNode, 'meta' | 'prompt' | 'categoryId' | 'renderKind'> & { result?: Pick<NonNullable<GenerationCanvasNode['result']>, 'type'> },
+  presentation?: Omit<MediaGeometryNode, 'kind'> & Pick<GenerationCanvasNode, 'prompt'>,
 ): { width: number; height: number } {
   const base = getNodeSize({ kind, size, ...presentation })
-  const editorHeight = inlineComposerFootprintHeight({ kind, size: base, ...presentation })
-  return { width: base.width + NODE_RENDER_SAFETY, height: base.height + editorHeight + NODE_RENDER_SAFETY }
-}
-
-export function getGenerationNodeLabel(kind: GenerationNodeKind): string {
-  return i18n.t(`runtime.nodeRegistry.${kind}.menu` as 'runtime.nodeRegistry.text.menu')
+  const editorHeight = inlineComposerFootprintHeight({ kind, ...presentation, size: base })
+  // Placement snaps to canvas pixels. Round the occupied box outwards, never the preview itself.
+  return { width: Math.ceil(base.width) + NODE_RENDER_SAFETY, height: Math.ceil(base.height + editorHeight) + NODE_RENDER_SAFETY }
 }
 
 export function getGenerationNodeDefaultTitle(kind: GenerationNodeKind): string {
@@ -86,10 +84,6 @@ export function getGenerationNodeDefaultTitle(kind: GenerationNodeKind): string 
 export function getGenerationNodePromptPlaceholder(kind: GenerationNodeKind): string {
   const key = `runtime.nodeRegistry.${kind}.placeholder` as 'runtime.nodeRegistry.text.placeholder'
   return i18n.exists(key) ? i18n.t(key) : i18n.t('runtime.nodeRegistry.fallbackPlaceholder')
-}
-
-export function getAgentCreatableGenerationNodeKinds(): GenerationNodeKind[] {
-  return GENERATION_NODE_KINDS.filter((kind) => GENERATION_NODE_DEFINITIONS[kind].agentCreatable === true)
 }
 
 export function getGenerationNodeCatalogKind(kind: GenerationNodeKind): GenerationNodeDefinition['catalogKind'] {

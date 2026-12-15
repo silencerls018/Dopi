@@ -1,6 +1,7 @@
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
+import { renameSyncWithRetry } from '../../jsonFile'
 import { getSettingsRoot } from '../../settings/settingsRoot'
 import { isBoundWritingSkillId } from '../../shared/boundWritingSkillId'
 import { describeNativeSkill, NATIVE_SKILL_LIMITS, readSkillDirectory, writeSkillDirectory, type NativeSkillPackage } from './skillPackage'
@@ -70,7 +71,7 @@ export function snapshotWritingSkill(pkg: NativeSkillPackage) {
     fs.writeFileSync(path.join(stage, 'metadata.json'), JSON.stringify({
       name: pkg.name, executable: pkg.files.filter(file => file.executable).map(file => file.relativePath),
     }), { flag: 'wx', mode: 0o600 })
-    try { fs.renameSync(stage, target) }
+    try { renameSyncWithRetry(stage, target) }
     catch (error) {
       if (!fs.existsSync(target)) throw error
       return describeBoundWritingSkill(binding.id)

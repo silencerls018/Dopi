@@ -1,0 +1,182 @@
+/* The sprite is rendered inside the real draggable character. Controls live
+   above the stage so a shake of the books never moves a click target. */
+[data-canvas-pet]:has(> .pet-offer-art):not([data-carrying]) > .pet-character { visibility: hidden; }
+[data-carrying] > .pet-offer-art { visibility: hidden; }
+.pet-offer-art {
+  background-position: 100% 100%;
+  filter: drop-shadow(0 2px 3px #27102e44);
+}
+.pet-offer-art[data-layout="right"] { scale: -1 1; }
+.pet-offer-art[data-layout="pair"] { background-position: 100% 0; }
+.pet-offer-art[data-layout="three"] { background-position: 0 100%; }
+.pet-choice {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  z-index: 32;
+  max-height: var(--choice-height);
+  font-size: 13px;
+  color: #463451;
+  line-height: 1.45;
+  pointer-events: none;
+  isolation: isolate;
+}
+.pet-choice button {
+  appearance: none;
+  box-sizing: border-box;
+  font: inherit;
+  color: inherit;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  pointer-events: auto;
+}
+.pet-choice__bubble {
+  display: flex;
+  flex: none;
+  align-items: center;
+  width: fit-content;
+  max-width: 100%;
+  box-sizing: border-box;
+  padding: 6px 7px 6px 15px;
+  background: linear-gradient(115deg, #fffbff, #f3ecff);
+  box-shadow: 0 4px 16px #23133632, inset 0 0 0 1px #fff;
+  border: 1px solid #d7c5ee;
+  border-radius: 20px;
+  pointer-events: auto;
+}
+.pet-choice__bubble strong {
+  margin-right: 6px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+  max-height: min(98px, calc(var(--choice-height) * .32));
+  overflow: auto;
+  scrollbar-width: thin;
+  overscroll-behavior: contain;
+}
+.pet-choice__bubble button {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  color: #71558c;
+  flex: none;
+}
+.pet-choice__bubble button:hover { background: #e7d9ff; }
+.pet-choice__tickets {
+  display: flex;
+  position: relative;
+  flex-direction: column;
+  width: 100%;
+  gap: 5px;
+}
+.pet-choice .pet-choice__ticket {
+  --paper: #e2d6ff;
+  position: relative;
+  flex: none;
+  border-radius: 15px;
+  border: 1px solid white;
+  background: linear-gradient(160deg, color-mix(in srgb, white 52%, var(--paper)), var(--paper)) white;
+  box-shadow: 0 2px 0 color-mix(in srgb, var(--paper) 78%, #7c508a), 0 4px 11px #27152b36;
+  min-height: 34px;
+  padding: 7px 13px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+  transition: box-shadow .12s ease;
+}
+.pet-choice__ticket:nth-child(2) { --paper: #ffdae4; }
+.pet-choice__ticket:nth-child(3) { --paper: #ffe4b7; }
+.pet-choice__ticket:nth-child(4) { --paper: #c2f0e4; }
+.pet-choice__ticket:nth-child(5) { --paper: #cde6ff; }
+.pet-choice__ticket:nth-child(6) { --paper: #ffd3c9; }
+.pet-choice__ticket:hover {
+  background: white;
+  box-shadow: 0 0 0 2px var(--paper), 0 0 16px var(--paper);
+}
+.pet-choice button:focus-visible { outline: 2px solid #8962de; outline-offset: -3px; }
+.pet-choice:is([data-layout="pair"], [data-layout="three"]) .pet-choice__tickets { height: 98px; }
+.pet-choice[data-layout="three"] .pet-choice__tickets { height: 141px; }
+.pet-choice:is([data-layout="pair"], [data-layout="three"]) .pet-choice__ticket {
+  position: absolute;
+  min-width: 100px;
+  width: max-content;
+  max-width: 138px;
+  bottom: 54px;
+  padding: 8px 16px;
+  text-align: center;
+}
+.pet-choice:is([data-layout="pair"], [data-layout="three"]) .pet-choice__ticket::before {
+  content: "";
+  position: absolute;
+  pointer-events: none;
+  inset: 3px;
+  border-radius: inherit;
+  border: 1px dashed #87559235;
+}
+.pet-choice:is([data-layout="pair"], [data-layout="three"]) .pet-choice__ticket::after {
+  content: "";
+  position: absolute;
+  top: -5px;
+  left: -2px;
+  width: 14px;
+  height: 14px;
+  background: #ffdf83;
+  clip-path: polygon(50% 0, 65% 35%, 100% 50%, 65% 65%, 50% 100%, 35% 65%, 0 50%, 35% 35%);
+}
+.pet-choice:is([data-layout="pair"], [data-layout="three"]) .pet-choice__ticket:first-child { right: calc(50% + 26px); border-bottom-right-radius: 6px; }
+.pet-choice:is([data-layout="pair"], [data-layout="three"]) .pet-choice__ticket:nth-child(2) { left: calc(50% + 26px); border-bottom-left-radius: 6px; }
+.pet-choice:is([data-layout="pair"], [data-layout="three"]) .pet-choice__ticket:nth-child(2)::after { left: auto; right: -2px; }
+.pet-choice[data-layout="three"] .pet-choice__ticket:nth-child(3) { bottom: 98px; max-width: 236px; align-self: center; }
+.pet-choice[data-layout="three"] .pet-choice__ticket:nth-child(3)::after { background: #e3c2ff; }
+.pet-choice:is([data-layout="left"], [data-layout="right"]) .pet-choice__tickets {
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  overscroll-behavior: contain;
+  pointer-events: auto;
+  padding: 2px 4px 5px;
+  box-sizing: border-box;
+}
+.pet-choice:is([data-layout="left"], [data-layout="right"]) .pet-choice__ticket {
+  text-align: left;
+  padding: 6px 14px 6px 23px;
+  border-radius: 10px;
+}
+.pet-choice:is([data-layout="left"], [data-layout="right"]) .pet-choice__ticket::before {
+  content: "";
+  position: absolute;
+  inset: 5px auto 5px 11px;
+  border-left: 2px solid #ffffffbd;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .pet-offer-art { animation: pet-balance 3s ease-in-out infinite; }
+  .pet-offer-art:is([data-layout="left"], [data-layout="right"]) {
+    animation: pet-books-step 1.26s steps(1,end) both, pet-books-wobble 1.26s ease-out both, pet-balance 3s ease-in-out 1.26s infinite;
+  }
+  .pet-choice__bubble { animation: pet-choice-reveal .2s ease-out both; }
+  .pet-choice__ticket { animation: pet-choice-reveal .23s ease-out both; }
+  .pet-choice__ticket:nth-child(2) { animation-delay: .045s; }
+  .pet-choice__ticket:nth-child(3) { animation-delay: .09s; }
+}
+@keyframes pet-choice-reveal {
+  0% { opacity: 0; visibility: hidden; }
+  100% { opacity: 1; visibility: visible; }
+}
+@keyframes pet-balance { 50% { translate: 0 -1px; } }
+@keyframes pet-books-step {
+  0%, 47% { background-position: 50% 100%; }
+  29%, 76% { background-position: 100% 100%; }
+}
+@keyframes pet-books-wobble {
+  0% { transform: translateX(9px) rotate(9deg); }
+  16% { transform: translate(-5px, -5px) rotate(-11deg); }
+  32% { transform: translate(2px, 1px) rotate(6deg); }
+  55% { transform: translate(-2px, -4px) rotate(-7deg); }
+  77% { transform: rotate(3deg); }
+  100% { transform: none; }
+}

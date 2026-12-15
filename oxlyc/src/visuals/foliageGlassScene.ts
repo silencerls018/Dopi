@@ -9,8 +9,7 @@ export type FoliageGlassScene = {
 };
 type Callbacks = { onStatus?: (status: 'ready' | 'fallback') => void };
 
-/** Reused from the author-contact scene: the same leaf geometry, veins, lighting and glass shader.
- * The canvas adapter adds viewport coupling and a bounded full-screen render budget. */
+/** Instanced foliage behind a depth-aware pane. Only the leaves and camera move each frame. */
 export function createFoliageGlassScene(host: HTMLElement, callbacks: Callbacks = {}): FoliageGlassScene {
   const resources: { dispose: () => void }[] = [];
   const cleanups: (() => void)[] = [];
@@ -72,50 +71,68 @@ export function createFoliageGlassScene(host: HTMLElement, callbacks: Callbacks 
   const camera = new THREE.PerspectiveCamera(36, 1, 0.1, 40);
   camera.position.set(0, 0, 8.8);
 
+  // Bake the distant canopy and out-of-focus sunspots once, behind the moving branches.
   const backgroundCanvas = document.createElement('canvas');
-  backgroundCanvas.width = 768;
-  backgroundCanvas.height = 640;
-  const backgroundContext = backgroundCanvas.getContext('2d');
-  if (!backgroundContext) throw new Error('Canvas 2D is unavailable');
-  const base = backgroundContext.createLinearGradient(0, 0, 768, 120);
-  base.addColorStop(0, '#d9dbc1');
-  base.addColorStop(0.30, '#95a47c');
-  base.addColorStop(0.64, '#355d34');
-  base.addColorStop(1, '#11291d');
-  backgroundContext.fillStyle = base;
-  backgroundContext.fillRect(0, 0, 768, 640);
-  const daylight = backgroundContext.createRadialGradient(160, 0, 10, 160, 0, 620);
-  daylight.addColorStop(0, '#fffff1dd');
-  daylight.addColorStop(0.50, '#dbe6ba40');
-  daylight.addColorStop(1, '#dbe6ba00');
-  backgroundContext.fillStyle = daylight;
-  backgroundContext.fillRect(0, 0, 768, 640);
-  const shade = backgroundContext.createLinearGradient(0, 80, 250, 640);
-  shade.addColorStop(0, '#07180e00');
-  shade.addColorStop(1, '#07180e70');
-  backgroundContext.fillStyle = shade;
-  backgroundContext.fillRect(0, 0, 768, 640);
+  backgroundCanvas.width = 1024;
+  backgroundCanvas.height = 768;
+  const sky = backgroundCanvas.getContext('2d');
+  if (!sky) throw new Error('Canvas 2D is unavailable');
+  const base = sky.createLinearGradient(180, 0, 740, 768);
+  base.addColorStop(0, '#679278');
+  base.addColorStop(.38, '#23594b');
+  base.addColorStop(.72, '#103f3b');
+  base.addColorStop(1, '#062329');
+  sky.fillStyle = base;
+  sky.fillRect(0, 0, 1024, 768);
+
+  const daylight = sky.createRadialGradient(148, 50, 4, 148, 50, 440);
+  daylight.addColorStop(0, '#fff4c6ed');
+  daylight.addColorStop(.38, '#d1ed9d85');
+  daylight.addColorStop(1, '#afd79800');
+  sky.fillStyle = daylight;
+  sky.fillRect(0, 0, 1024, 768);
+  for (let i = 0; i < 155; i++) {
+    const x = random() * 1024;
+    const y = random() * 768;
+    const radius = 3 + Math.pow(random(), 2) * 54;
+    const light = Math.exp(-Math.hypot(x - 148, y - 50) / 350);
+    const disc = sky.createRadialGradient(x, y, 0, x, y, radius);
+    disc.addColorStop(0, '#fff4bf');
+    disc.addColorStop(.62, '#dcffc9ba');
+    disc.addColorStop(1, '#efffda00');
+    sky.fillStyle = disc;
+    sky.globalAlpha = (.11 + .58 * random()) * light;
+    sky.fillRect(x - radius, y - radius, radius * 2, radius * 2);
+  }
   const background = track(new THREE.CanvasTexture(backgroundCanvas));
   background.colorSpace = THREE.SRGBColorSpace;
+  background.repeat.set(.94, .94);
   scene.background = background;
 
-  scene.add(new THREE.HemisphereLight('#f6ffe8', '#21371b', 1.7));
-  const sun = new THREE.DirectionalLight('#fffbd8', 2.1);
-  sun.position.set(-4, 5, 5);
+  const haze = new THREE.Fog('#427364', 9, 15);
+  scene.fog = haze;
+  scene.add(new THREE.HemisphereLight('#e6fce0', '#568b84', 1.3));
+  const sun = new THREE.DirectionalLight('#ffefb2', 3.15);
+  sun.position.set(-5, 6, 3);
   scene.add(sun);
-  const fill = new THREE.DirectionalLight('#b8d6a1', 0.9);
-  fill.position.set(4, -1, -1);
+  const fill = new THREE.DirectionalLight('#8adcc8', .92);
+  fill.position.set(3, -2, 2);
   scene.add(fill);
 
-  // A gently cupped, round-pointed leaf, with UVs running from stem to tip.
-  const segmentsAcross = 10, segmentsAlong = 18;
+  // Asymmetric blades fold along their midrib and curl away at the tip.
+  const segmentsAcross = 12, segmentsAlong = 22;
   const leafPositions = [], leafUVs = [], indices = [];
   for (let j = 0; j <= segmentsAlong; j++) {
     const v = j / segmentsAlong;
-    const profile = Math.pow(Math.max(0.0001, Math.sin(Math.PI * v)), 0.72);
+    const arch = Math.sin(Math.PI * v);
+    const profile = Math.pow(arch, .88) * (.33 - .1 * v);
     for (let i = 0; i <= segmentsAcross; i++) {
       const u = i / segmentsAcross, cross = u * 2 - 1;
-      leafPositions.push(cross * profile * 0.41, v, (0.08 - cross * cross * 0.13) * Math.sin(Math.PI * v));
+      const x = cross * profile + .055 * v * v;
+      const fold = (.062 - .084 * Math.abs(cross) - .029 * cross * cross) * arch;
+      const twist = cross * (.09 * v - .032) * arch;
+      const curl = .105 * Math.sin(v * 3.9) - .055 * v * v;
+      leafPositions.push(x, v, fold + twist + curl);
       leafUVs.push(u, v);
     }
   }
@@ -130,37 +147,60 @@ export function createFoliageGlassScene(host: HTMLElement, callbacks: Callbacks 
   leafGeometry.computeVertexNormals();
 
   const leafCanvas = document.createElement('canvas');
-  leafCanvas.width = 192; leafCanvas.height = 256;
+  leafCanvas.width = 256;
+  leafCanvas.height = 512;
   const lc = leafCanvas.getContext('2d');
   if (!lc) throw new Error('Canvas 2D is unavailable');
-  const leafGradient = lc.createLinearGradient(15, 150, 190, 20);
-  leafGradient.addColorStop(0, '#31562d');
-  leafGradient.addColorStop(0.40, '#639344');
-  leafGradient.addColorStop(0.52, '#8bb05d');
-  leafGradient.addColorStop(0.62, '#63904c');
-  leafGradient.addColorStop(1, '#99bb67');
-  lc.fillStyle = leafGradient; lc.fillRect(0, 0, 192, 256);
-  const speckle = lc.getImageData(0, 0, 192, 256);
+  const blade = lc.createLinearGradient(0, 0, 256, 0);
+  blade.addColorStop(0, '#d3df88');
+  blade.addColorStop(.04, '#579568');
+  blade.addColorStop(.38, '#63a86a');
+  blade.addColorStop(.497, '#307651');
+  blade.addColorStop(.51, '#256153');
+  blade.addColorStop(.76, '#328567');
+  blade.addColorStop(.97, '#316b5c');
+  blade.addColorStop(1, '#97c47d');
+  lc.fillStyle = blade;
+  lc.fillRect(0, 0, 256, 512);
+  const stemShade = lc.createLinearGradient(0, 0, 0, 512);
+  stemShade.addColorStop(0, '#d6e88573');
+  stemShade.addColorStop(.4, '#73964400');
+  stemShade.addColorStop(1, '#032e2ac9');
+  lc.fillStyle = stemShade;
+  lc.fillRect(0, 0, 256, 512);
+  const speckle = lc.getImageData(0, 0, 256, 512);
   for (let p = 0; p < speckle.data.length; p += 4) {
-    const grain = (random() - 0.5) * 10;
-    speckle.data[p] += grain; speckle.data[p + 1] += grain; speckle.data[p + 2] += grain * 0.6;
+    const grain = (random() - .5) * 17;
+    speckle.data[p] += grain;
+    speckle.data[p + 1] += grain;
+    speckle.data[p + 2] += grain * .6;
   }
   lc.putImageData(speckle, 0, 0);
-  lc.strokeStyle = '#e1edb448'; lc.lineWidth = 1.3;
-  lc.beginPath(); lc.moveTo(96, 256); lc.bezierCurveTo(93, 170, 98, 80, 96, 0); lc.stroke();
-  lc.lineWidth = 0.65; lc.strokeStyle = '#d9e6aa3c';
-  for (let v = 35; v < 245; v += 25) {
-    for (const side of [-1, 1]) {
-      lc.beginPath(); lc.moveTo(96, v + 15);
-      lc.quadraticCurveTo(96 + side * 20, v + 3, 96 + side * 84, v - 35);
+  for (const side of [-1, 1]) {
+    for (let i = 0; i < 45; i++) {
+      const y = 36 + i * 10.6 + random() * 5;
+      const reach = Math.min(104, y * .8) * (.86 + .28 * random());
+      lc.strokeStyle = i % 3 === 0 ? '#d5ef9a70' : '#cbf6ad29';
+      lc.lineWidth = i % 3 === 0 ? 1.65 : .75;
+      lc.beginPath();
+      lc.moveTo(128, y);
+      lc.bezierCurveTo(128 + side * 47, y - reach * .54, 128 + side * 99, y - reach * .48, 128 + side * 124, y - reach);
       lc.stroke();
     }
   }
+  lc.fillStyle = '#d7e88eae';
+  lc.beginPath();
+  lc.moveTo(124, 512);
+  lc.lineTo(128, 0);
+  lc.lineTo(132, 512);
+  lc.fill();
   const leafTexture = track(new THREE.CanvasTexture(leafCanvas));
   leafTexture.colorSpace = THREE.SRGBColorSpace;
   leafTexture.anisotropy = Math.min(4, renderer.capabilities.getMaxAnisotropy());
-  const leafMaterial = track(new THREE.MeshStandardMaterial({ map: leafTexture, roughness: 0.76, metalness: 0, side: THREE.DoubleSide }));
-  const stemMaterial = track(new THREE.MeshStandardMaterial({ color: '#71834e', roughness: 0.88 }));
+  const leafMaterial = track(new THREE.MeshStandardMaterial({
+    map: leafTexture, roughness: .58, side: THREE.DoubleSide,
+  }));
+  const stemMaterial = track(new THREE.MeshStandardMaterial({ color: '#658359', roughness: .84 }));
 
   const botanicals = new THREE.Group();
   scene.add(botanicals);
@@ -168,28 +208,39 @@ export function createFoliageGlassScene(host: HTMLElement, callbacks: Callbacks 
 
   const point = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
   const branchDefinitions = [
-    { points: [point(-4.1, -3.2, -1.6), point(-3.3, -1.1, -1.4), point(-3.5, 1.0, -1.2), point(-2.2, 3.5, -1.8)], leaves: 23, scale: 0.58 },
-    { points: [point(3.8, -3.2, 0.0), point(2.8, -1.1, 0.3), point(3.4, 1.1, 0.1), point(2.6, 3.4, 0.6)], leaves: 27, scale: 0.58 },
-    { points: [point(1.8, -3.5, 1.2), point(1.1, -1.8, 1.3), point(1.9, -0.4, 0.9), point(3.0, 1.9, 0.9)], leaves: 21, scale: 0.53 },
-    { points: [point(-2.4, -3.3, 0.6), point(-1.0, -2.3, 0.4), point(-0.8, -0.8, 0.1), point(0.2, 0.8, -0.2)], leaves: 20, scale: 0.56 },
-    { points: [point(0.3, 3.8, -2.7), point(1.8, 2.0, -2.2), point(1.5, 0.8, -2.4), point(0.6, -1.4, -2.3)], leaves: 23, scale: 0.59 },
-    { points: [point(-4.9, -0.6, -2.2), point(-3.3, 0.4, -2.0), point(-1.6, 0.7, -2.1), point(-0.7, 2.1, -2.4)], leaves: 20, scale: 0.51 },
-    { points: [point(4.7, 3.8, -0.6), point(4.0, 1.9, -0.2), point(4.6, -0.2, -0.4), point(3.9, -2.8, -0.2)], leaves: 22, scale: 0.60 },
-    { points: [point(-0.5, -3.9, -1.0), point(0.6, -2.7, -0.8), point(2.2, -2.3, -1.0), point(2.9, -0.9, -0.8)], leaves: 15, scale: 0.62 }
+    // Silhouettes beyond the focal plane.
+    { points: [point(-6, -3.5, -3.5), point(-4.2, -.6, -3.3), point(-3.8, 1.5, -3), point(-2.1, 3.6, -3.3)], leaves: 18, scale: 1.34 },
+    { points: [point(4.8, 4.4, -3.8), point(2.8, 2.5, -3.6), point(1.6, 1.1, -3.2), point(1.2, -.2, -3.3)], leaves: 15, scale: 1.02 },
+    { points: [point(5.9, -3.8, -2.5), point(4.3, -1.5, -2.4), point(3.9, .2, -2.6), point(2.4, 1.8, -2.5)], leaves: 14, scale: 1.28 },
+    { points: [point(-3.4, -4, -2.3), point(-1.3, -2.6, -2.5), point(.6, -2, -2.6), point(2.5, -1.8, -2.4)], leaves: 14, scale: 1.03 },
+    // Curves enter from the frame edges, leaving a quieter opening for editing.
+    { points: [point(-5.5, 2.6, .1), point(-3.7, 2.1, .2), point(-2.5, 1.2, 0), point(-1.2, .96, -.3)], leaves: 12, scale: .81 },
+    { points: [point(-4.2, -3.7, .1), point(-2.4, -2.1, .2), point(-2.25, -.7, .35), point(-1.54, .29, .18)], leaves: 12, scale: 1.06 },
+    { points: [point(5.3, -3.6, .1), point(3.2, -2.2, -.2), point(2.4, -.8, .09), point(2.7, 1.15, .38)], leaves: 14, scale: 1.35 },
+    { points: [point(4.8, 3.4, .45), point(3.6, 2.03, .07), point(1.94, 1.63, .12), point(.86, 1.12, .28)], leaves: 12, scale: .82 },
+    { points: [point(.3, -3.8, .2), point(.64, -2.5, .13), point(1.5, -1.56, .11), point(1.56, -.65, .03)], leaves: 9, scale: .82 },
+    // Near leaves fall softly out of focus.
+    { points: [point(-4.7, -3.4, 2.4), point(-3.2, -1.51, 2.2), point(-3.13, -.3, 2.3), point(-2.62, .62, 2.1)], leaves: 9, scale: 1.48 },
+    { points: [point(4.2, 2.9, 2.1), point(3.55, 1.43, 2), point(3.17, -.6, 2.3), point(2.38, -1.46, 2.2)], leaves: 10, scale: 1.31 },
   ];
-  for (let b = 0; b < branchDefinitions.length; b++) {
-    const definition = branchDefinitions[b];
+  for (const definition of branchDefinitions) {
     const curve = new THREE.CatmullRomCurve3(definition.points);
-    const stemGeometry = track(new THREE.TubeGeometry(curve, 48, 0.012, 5, false));
-
+    const stemGeometry = track(new THREE.TubeGeometry(curve, 40, .011 * definition.scale, 5, false));
     botanicals.add(new THREE.Mesh(stemGeometry, stemMaterial));
     for (let i = 0; i < definition.leaves; i++) {
-      const t = 0.035 + i / definition.leaves * 0.94;
-      const position = curve.getPoint(t), tangent = curve.getTangent(t);
+      const t = (i + .4 + random() * .28) / definition.leaves;
+      const position = curve.getPointAt(t), tangent = curve.getTangentAt(t);
       const side = i % 2 ? -1 : 1;
-      const angle = -Math.atan2(tangent.x, tangent.y) + side * (0.72 + random() * 0.49);
-      const size = definition.scale * (0.64 + random() * 0.68) * (1 - 0.22 * t);
-      leafRecords.push({ position, angle, size, turn: (random() - 0.5) * 0.85, tilt: (random() - 0.5) * 0.55, phase: random() * Math.PI * 2, color: new THREE.Color().setHSL(0.25 + random() * 0.06, 0.15 + random() * 0.19, 0.59 + random() * 0.24) });
+      const angle = -Math.atan2(tangent.x, tangent.y) + side * (.68 + random() * .8 - t * .22);
+      const size = definition.scale * (.76 + random() * .54) * (1 - .35 * t);
+      const shade = position.z > 1 ? .28 : .48;
+      const color = new THREE.Color().setHSL(.18 + random() * .22, .21 + random() * .24, shade + random() * .32);
+      leafRecords.push({
+        position, angle, size, color,
+        turn: (random() - .5) * 1.67,
+        tilt: (random() - .5) * .93,
+        phase: random() * Math.PI * 2,
+      });
     }
   }
   const leaves = track(new THREE.InstancedMesh(leafGeometry, leafMaterial, leafRecords.length));
@@ -200,8 +251,10 @@ export function createFoliageGlassScene(host: HTMLElement, callbacks: Callbacks 
   function placeLeaves(time: number) {
     leafRecords.forEach((leaf, i) => {
       dummy.position.copy(leaf.position);
-      dummy.rotation.set(leaf.tilt + Math.sin(time * 0.43 + leaf.phase) * 0.025, leaf.turn, leaf.angle + Math.sin(time * 0.35 + leaf.phase) * 0.012);
-      dummy.scale.set(leaf.size * (0.96 + Math.sin(leaf.phase) * 0.12), leaf.size, leaf.size);
+      const breeze = Math.sin(time * .58 + leaf.position.x * .95 + leaf.position.y * .48);
+      const flutter = Math.sin(time * .84 + leaf.phase);
+      dummy.rotation.set(leaf.tilt + .027 * flutter, leaf.turn + .046 * breeze, leaf.angle + .021 * breeze + .009 * flutter);
+      dummy.scale.set(leaf.size * (.9 + Math.sin(leaf.phase) * .21), leaf.size, leaf.size);
       dummy.updateMatrix(); leaves.setMatrixAt(i, dummy.matrix);
       if (time === 0) leaves.setColorAt(i, leaf.color);
     });
@@ -210,59 +263,109 @@ export function createFoliageGlassScene(host: HTMLElement, callbacks: Callbacks 
   }
   placeLeaves(0);
 
+  // A sparse layer of sunlit motes shares the camera and is occluded by the foliage.
+  const moteCount = 150;
+  const motePositions = new Float32Array(moteCount * 3);
+  for (let i = 0; i < moteCount; i++) {
+    motePositions.set([random() * 10 - 5, random() * 7 - 3.5, random() * 3.6 - 1.8], i * 3);
+  }
+  const moteGeometry = track(new THREE.BufferGeometry());
+  moteGeometry.setAttribute('position', new THREE.BufferAttribute(motePositions, 3));
+  const moteMaterial = track(new THREE.ShaderMaterial({
+    uniforms: { uTime: { value: 0 }, uScale: { value: 1 } },
+    transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+    vertexShader: `
+      uniform float uTime, uScale;
+      varying float vLight;
+      void main() {
+        float phase = position.x * 17. + position.z * 7.;
+        vec3 p = position;
+        p.xy += vec2(sin(uTime * .23 + phase), cos(uTime * .19 + position.y)) * .13;
+        vec4 view = modelViewMatrix * vec4(p, 1.);
+        gl_Position = projectionMatrix * view;
+        gl_PointSize = clamp((5. + 2.6 * sin(phase)) * uScale * 9. / -view.z, 1., 12.);
+        float shade = smoothstep(-3., 5., -position.x + position.y);
+        vLight = (.15 + .85 * shade) * (.11 + .07 * sin(uTime * .49 + phase));
+      }
+    `,
+    fragmentShader: `
+      varying float vLight;
+      void main() {
+        vec2 p = gl_PointCoord - .5;
+        float profile = exp(-dot(p, p) * 23.);
+        gl_FragColor = vec4(1., .91, .55, profile * vLight);
+      }
+    `
+  }));
+  botanicals.add(new THREE.Points(moteGeometry, moteMaterial));
+
   const target = track(new THREE.WebGLRenderTarget(1, 1, { depthBuffer: true, samples: 2 }));
+  target.depthTexture = new THREE.DepthTexture(1, 1);
   const postScene = new THREE.Scene();
   const postCamera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
   const uniforms = {
     uScene: { value: target.texture },
-    uSize: { value: new THREE.Vector2(670, 470) },
-    uMouse: { value: new THREE.Vector2(0, 0) },
-    uGrain: { value: 0.42 }
+    uDepth: { value: target.depthTexture },
+    uClip: { value: new THREE.Vector2(camera.near, camera.far) },
+    uFocusDistance: { value: camera.position.z },
+    uSize: { value: new THREE.Vector2() },
+    uMouse: { value: new THREE.Vector2() }
   };
   const glassMaterial = track(new THREE.ShaderMaterial({
     uniforms, depthTest: false, depthWrite: false, toneMapped: false,
     vertexShader: 'varying vec2 vUv; void main(){ vUv=uv; gl_Position=vec4(position.xy,0.,1.); }',
     fragmentShader: `
-      precision highp float;
       varying vec2 vUv;
-      uniform sampler2D uScene;
-      uniform vec2 uSize,uMouse;
-      uniform float uGrain;
-      float hash(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453123);}
-      float noise(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(hash(i),hash(i+vec2(1.,0.)),f.x),mix(hash(i+vec2(0.,1.)),hash(i+1.),f.x),f.y);}
-      void main(){
-        vec2 uv=vUv;
-        vec2 glassPixel=uv*uSize;
-        float pebble=noise(glassPixel*.43);
-        float secondary=noise(glassPixel*.34+17.);
-        float milk=(1.-smoothstep(.06,.78,uv.x))*.55+.30;
-        float frost=uGrain*(.62+milk*.7);
-        vec2 displacement=(vec2(pebble,secondary)-.5)*.0035*frost;
-        displacement+=vec2(sin(uv.y*13.+uMouse.x*.25),cos(uv.x*12.+uMouse.y*.3))*.0008;
-        vec3 color=vec3(0.);
-        vec2 radius=(vec2(.55)+1.75*frost)/uSize;
-        for(int i=0;i<9;i++){
-          float angle=float(i)*2.399963;
-          vec2 offset=vec2(cos(angle),sin(angle))*radius*sqrt(float(i)/8.);
-          color+=texture2D(uScene,uv+displacement+offset).rgb/9.;
+      uniform sampler2D uScene, uDepth;
+      uniform vec2 uSize, uMouse, uClip;
+      uniform float uFocusDistance;
+      float defocus(vec2 uv) {
+        float depth = texture2D(uDepth, uv).r;
+        float distanceZ = (uClip.x * uClip.y) / (uClip.y - depth * (uClip.y - uClip.x));
+        return smoothstep(.4, 3.4, abs(distanceZ - uFocusDistance));
+      }
+      float grain(vec2 p) {
+        return fract(52.982 * fract(dot(p, vec2(.06711056, .00583715))));
+      }
+      void main() {
+        vec2 pixel = vUv * uSize;
+        vec2 frost = vec2(grain(pixel), grain(pixel.yx + 17.)) - .5;
+
+        // Clear in the middle, fluted towards the sides. Refraction stays in CSS pixels.
+        float edge = smoothstep(.21, .5, abs(vUv.x - .5));
+        float ridge = (pixel.x + uMouse.x * 2. + sin(vUv.y * 4.) * .32) * .29;
+        float bend = sin(ridge) * 3.4 * edge;
+        vec2 uv = vUv + (vec2(bend, 0.) + frost * (.16 + edge * .37)) / uSize;
+        float blur = defocus(uv);
+        vec2 radius = (.82 + 4.5 * blur + 1.2 * edge) / uSize;
+        vec3 color = texture2D(uScene, uv).rgb;
+        float weight = 1.;
+        for (int i = 1; i < 9; i++) {
+          float angle = float(i) * 2.399963;
+          vec2 offset = vec2(cos(angle), sin(angle)) * sqrt(float(i) / 8.);
+          vec2 sampleUv = uv + offset * radius;
+          // Reject sharp leaves from the distant blur to keep a clean silhouette.
+          float coverage = 1. - smoothstep(.1, .6, blur - defocus(sampleUv));
+          color += texture2D(uScene, sampleUv).rgb * coverage;
+          weight += coverage;
         }
-        // Fine square embossing, anchored on the front surface of the glass.
-        vec2 gridSpace=(glassPixel+uMouse*1.8)/10.;
-        vec2 gridCell=abs(fract(gridSpace)-.5);
-        float grid=smoothstep(.445,.497,max(gridCell.x,gridCell.y));
-        float reverseGrid=smoothstep(.455,.50,max(abs(fract(gridSpace+vec2(.08))-.5).x,abs(fract(gridSpace+vec2(.08))-.5).y));
-        color+=vec3(.20,.23,.17)*grid*.12;
-        color-=vec3(.12,.15,.09)*reverseGrid*.07;
-        // Broad warm reflected daylight moves across the pane with the view.
-        vec2 lamp=vec2(.20+uMouse.x*.35,.94+uMouse.y*.11);
-        vec2 lightDelta=(uv-lamp)/vec2(.39,.53);
-        float reflection=exp(-dot(lightDelta,lightDelta)*1.4);
-        float ridge=smoothstep(.35,.78,pebble)*(.55+secondary*.45);
-        color+=vec3(.68,.67,.52)*reflection*(.17+ridge*.10)*(.5+uGrain*.6);
-        color=mix(color,vec3(.68,.72,.56),milk*uGrain*.07);
-        color+=(hash(floor(glassPixel))-.5)*.013*uGrain;
-        gl_FragColor=vec4(max(color,vec3(0.)),1.);
+        color /= weight;
+
+        // Light scattered through the pane, strongest beneath the upper-left canopy.
+        vec2 lamp = vec2(.15, .95) + uMouse * vec2(.034, .024);
+        vec2 delta = (vUv - lamp) * vec2(1.32, 1.);
+        float light = exp(-dot(delta, delta) * 4.5);
+        float shaft = delta.x + .63 * delta.y;
+        float rays = .5 + .25 * sin(shaft * 31.) + .25 * sin(shaft * 58. + .7);
+        color += vec3(1., .92, .56) * light * (.016 + .095 * rays * rays);
+        color += vec3(1., .82, .48) * exp(-dot(delta, delta) * 24.) * .088;
+        float glint = pow(.5 + .5 * cos(ridge), 18.);
+        color += vec3(.77, 1., .88) * glint * edge * (.005 + .026 * light);
+        color *= 1. - .36 * smoothstep(.25, .76, length(vUv - .5));
+        color *= .76 + .24 * vUv.y;
+        gl_FragColor = vec4(max(color, vec3(0.)), 1.);
         #include <colorspace_fragment>
+        gl_FragColor.rgb += frost.x * .016;
       }
     `
   }));
@@ -276,13 +379,18 @@ export function createFoliageGlassScene(host: HTMLElement, callbacks: Callbacks 
     const x = pointer.x + viewAngle.x * 2.2, y = pointer.y + viewAngle.y * 2.2;
     const panX = Math.tanh(viewport.offset.x / Math.max(width, 1)) * 0.85;
     const panY = Math.tanh(viewport.offset.y / Math.max(height, 1)) * 0.65;
-    camera.position.set(x * 0.72 - panX, -y * 0.42 + panY,
-      (width < 440 ? 11 : 8.8) / THREE.MathUtils.clamp(Math.pow(viewport.zoom, 0.22), 0.68, 1.65));
-    camera.lookAt(x * 0.12 - panX, -y * 0.08 + panY, -0.75);
+    const distance = (width < 440 ? 11 : 8.8) / THREE.MathUtils.clamp(Math.pow(viewport.zoom, .22), .68, 1.65);
+    camera.position.set(x * .72 - panX, -y * .42 + panY, distance);
+    camera.lookAt(x * .12 - panX, -y * .08 + panY, -.75);
+    haze.near = distance + .3;
+    haze.far = distance + 6;
+    background.offset.set(.03 - x * .004 + panX * .012, .03 + y * .004 - panY * .012);
+    uniforms.uFocusDistance.value = distance;
     uniforms.uMouse.value.set(x, -y);
   }
   function draw() {
     if (disposed || !width || !height) return;
+    moteMaterial.uniforms.uTime.value = time;
     engine.setRenderTarget(target);
     engine.render(scene, camera);
     engine.setRenderTarget(null);
@@ -295,11 +403,12 @@ export function createFoliageGlassScene(host: HTMLElement, callbacks: Callbacks 
     engine.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5, Math.sqrt(1_600_000 / (width * height))));
     engine.setSize(width, height, false);
     const dpr = engine.getPixelRatio();
+    moteMaterial.uniforms.uScale.value = dpr;
     target.setSize(Math.round(width * dpr), Math.round(height * dpr));
     uniforms.uSize.value.set(width, height);
     camera.aspect = width / height;
     camera.updateProjectionMatrix();
-    botanicals.scale.x = width < 440 ? 0.57 : 1;
+    botanicals.scale.x = THREE.MathUtils.clamp(camera.aspect / 1.55, .46, 1.5);
     updateCamera();
     draw();
   }

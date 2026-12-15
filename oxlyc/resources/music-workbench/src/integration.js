@@ -4,8 +4,8 @@ function renderStorage(storage) {
   label.textContent = storage.root
   label.title = storage.root
   const mode = storage.mode === 'custom'
-    ? '使用自定义目录；恢复系统默认后，新文件保存到系统“音乐”文件夹。'
-    : '使用系统“音乐”文件夹 · AI生成、收藏音乐分别保存；自建收藏分类使用同名子文件夹。'
+    ? '生成的音乐保存到自定义目录。网络音乐收藏只保存地址。'
+    : '生成的音乐保存到系统“音乐”文件夹。网络音乐收藏只保存地址。'
   const migration = storage.migration?.running ? ' 正在复制已有收藏，原文件保留。'
     : storage.migration?.failed ? ' 部分旧音频未能复制，原文件和收藏路径已保留；重新打开工作台会重试。' : ''
   document.getElementById('storageMode').textContent = mode + migration
@@ -29,7 +29,7 @@ document.getElementById('chooseStorage').addEventListener('click', async () => {
     const result = await window.musicApp.chooseStorage()
     if (result.ok) {
       renderStorage(result.storage)
-      setStatus('保存位置已更新。后续下载和生成使用新目录；原文件不移动，画布中的项目副本不受影响。', 'success')
+      setStatus('保存位置已更新。下次生成的音乐将保存到新目录。', 'success')
     } else if (!result.canceled) setStatus(result.error || '更改保存位置失败。', 'error')
   } catch { setStatus('更改保存位置失败，请重试。', 'error') }
   finally { button.disabled = false }

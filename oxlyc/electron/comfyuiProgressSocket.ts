@@ -336,14 +336,3 @@ export async function interruptComfyuiTask(promptId: unknown): Promise<{ ok: boo
   const [a, b] = await Promise.all([post("/interrupt", { prompt_id: id }), post("/queue", { delete: [id] })]);
   return { ok: Boolean(a || b) };
 }
-
-/** 测试钩子。 */
-export function _resetComfyuiProgressForTest(): void {
-  registry.clear();
-  for (const [base] of socketsByBase) closeSocketIfIdle(base);
-  socketsByBase.clear();
-  currentPromptByBase.clear();
-}
-export function _registrySizeForTest(): number {
-  return registry.size;
-}

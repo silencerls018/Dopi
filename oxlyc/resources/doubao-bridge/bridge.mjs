@@ -7,6 +7,7 @@ import { accountModelsFromClient } from './models.mjs';
 import { waitTurn, stopTurn, readTurn } from './upstream/turns.mjs';
 import { hasNativeActions } from './native-actions.mjs';
 import { readCanvasDispatchReply } from './canvas-reconcile.mjs';
+import { generateMedia, readMediaOptions } from './media.mjs';
 
 const endpoint = 'http://127.0.0.1:9225';
 const fingerprint = value => createHash('sha256').update(String(value)).digest('hex');
@@ -37,6 +38,46 @@ async function assertAccount(client, expected) {
 }
 export async function connectionStatus(options) {
   return withApp(context(options), () => cdpStatus(endpoint, 1500));
+}
+
+// Media does not require the chat model menu or an existing user conversation.
+async function withMediaClient(options, signal, work) {
+  return withApp(context(options), async () => {
+    signal?.throwIfAborted();
+    const client = await connect();
+    const abort = () => close(client);
+    const timer = setTimeout(abort, 18000);
+    signal?.addEventListener('abort', abort, { once: true });
+    try {
+      signal?.throwIfAborted();
+      const account = await identity(client);
+      const { version } = await inspectCompatibility(client, signal);
+      const check = async () => {
+        signal?.throwIfAborted();
+        await assertAccount(client, account);
+      };
+      await check();
+      clearTimeout(timer);
+      return await work(client, { account, version }, check);
+    } finally {
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', abort);
+      close(client);
+    }
+  });
+}
+export function probeMedia(options) {
+  return withMediaClient(options, undefined, async (client, status, check) => {
+    const options = await readMediaOptions(client);
+    await check();
+    return { ...status, options };
+  });
+}
+export function runMedia(options, signal, onSubmitted) {
+  return withMediaClient(options, signal, (client, status, check) => {
+    if (status.account !== options.expectedAccount) throw new Error('豆包账号已切换，任务未提交。请确认账号后再生成。');
+    return generateMedia(client, options, signal, check, onSubmitted);
+  });
 }
 export async function probe(options) {
   return withApp(context(options),async()=>{
@@ -132,7 +173,8 @@ async function runConversation(options, signal, onReceipt, conversationId, track
     try {
       await assertAccount(client,options.account);
       signal.throwIfAborted();
-      await inspectCompatibility(client);
+      await inspectCompatibility(client, signal);
+      await assertAccount(client,options.account);
       signal.throwIfAborted();
       if(!options.model?.key||!Number.isFinite(options.model.ndt)) throw new Error('豆包模型参数不可用，请刷新模型列表。');
       if(conversationId) await switchConversationModel(client,conversationId,options.model.key);

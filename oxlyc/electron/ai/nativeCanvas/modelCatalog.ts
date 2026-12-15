@@ -49,7 +49,7 @@ function pageResult(result: CanvasMcpResult, query: CatalogQuery): CanvasMcpResu
   if (block.type !== 'text' || typeof block.text !== 'string') return result;
   let parsed: unknown;
   try { parsed = JSON.parse(block.text); } catch { return result; }
-  if (!record(parsed) || Object.keys(parsed).length !== 1 || !Array.isArray(parsed.models)
+  if (!record(parsed) || Object.keys(parsed).some(key=>key!=='models' && key!=='shotBlockingModelPreferences') || !Array.isArray(parsed.models)
     || !parsed.models.every(model => record(model) && MODEL_FIELDS.every(field => typeof model[field] === 'string'))) return result;
   const models = (parsed.models as Model[]).filter(model =>
     (!query.kind || model.kind.toLowerCase() === query.kind)
@@ -57,7 +57,7 @@ function pageResult(result: CanvasMcpResult, query: CatalogQuery): CanvasMcpResu
     && (!query.query || ['kind', 'vendor', 'modelKey', 'label'].some(field => (model[field] as string).toLowerCase().includes(query.query))));
   const page = models.slice(query.offset, query.offset + query.limit);
   const nextOffset = query.offset + page.length < models.length ? query.offset + page.length : null;
-  return { ...result, content: [{ ...block, text: JSON.stringify({ models: page, total: models.length, offset: query.offset, nextOffset }) }] };
+  return { ...result, content: [{ ...block, text: JSON.stringify({ ...parsed,models: page, total: models.length, offset: query.offset, nextOffset }) }] };
 }
 
 /** Opt-in native view: the underlying client still authorizes every request against its turn scope.

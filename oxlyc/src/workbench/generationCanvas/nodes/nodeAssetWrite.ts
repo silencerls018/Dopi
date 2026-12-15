@@ -2,8 +2,9 @@
 // 不另开第 N 条写路径）。读 store 最新 meta（连续多次写时不丢前一次）→ appendArchetypeArrayValue
 // 单源去重/上限 → updateNode 单帧持久化。toast 由调用方按返回状态决定（UI 关注点不进这里）。
 import { useGenerationCanvasStore } from '../store/generationCanvasStore'
-import { appendArchetypeArrayValue } from './controls/archetypeMeta'
+import { appendArchetypeArrayValue, type ArchetypeArraySlot } from './controls/archetypeMeta'
 import { type AssetDropKind, findArraySlotForKind, resolveNodeArraySlots } from '../model/nodeAssetDrop'
+import { referencePanelSlot, resolveReferencePanel } from './referenceNumbering'
 
 export type AddAssetOutcome =
   | { status: 'added' | 'duplicate' | 'empty' | 'no-slot' }
@@ -16,13 +17,19 @@ export type AddAssetOutcome =
  * - `full`：到上限，调用方 toast。
  * - `added`：已写入。
  */
-export function addAssetUrlToNode(nodeId: string, kind: AssetDropKind, url: string): AddAssetOutcome {
+export function addAssetUrlToNode(nodeId: string, destination: AssetDropKind | ArchetypeArraySlot, url: string): AddAssetOutcome {
   const state = useGenerationCanvasStore.getState()
   const node = state.nodes.find((n) => n.id === nodeId)
   if (!node) return { status: 'no-slot' }
   const meta = node.meta || {}
-  const slot = findArraySlotForKind(resolveNodeArraySlots(meta), kind)
+  const slot = typeof destination === 'string' ? findArraySlotForKind(resolveNodeArraySlots(meta), destination) : destination
   if (!slot) return { status: 'no-slot' }
+  if (!url.trim()) return { status: 'empty' }
+  // 面板上传、素材库和拖放共用最新的连线、待生成占位及各槽剩余额度。
+  const row = referencePanelSlot(resolveReferencePanel(node, state.nodes, state.edges), slot.metaKey)
+  if (row?.urls.includes(url.trim())) return { status: 'duplicate' }
+  const max = Math.min(slot.max, row?.slot.max ?? slot.max)
+  if (row && row.urls.length + row.pending >= max) return { status: 'full', max, label: slot.label }
   const result = appendArchetypeArrayValue(meta, slot, url)
   if (result.status === 'full') return { status: 'full', max: slot.max, label: slot.label }
   if (result.status !== 'added') return { status: result.status }

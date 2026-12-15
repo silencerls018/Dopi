@@ -1,5 +1,6 @@
-import { isCanvasSetupClient } from '../../shared/canvasClientSetup'
+import { isCanvasSetupClient, supportsZCodeInstall } from '../../shared/canvasClientSetup'
 import { resolveCanvasSetupEntry } from './clientSetup'
+import { codexClientForCatalog } from './modelInventory'
 import type { NativeCanvasAgent, NativeCanvasConnectionStatus, NativeCanvasLoginResult, NativeCanvasModels } from '../../shared/nativeCanvas'
 import { NATIVE_CANVAS_AGENT_NAMES } from '../../shared/nativeCanvas'
 import { safeCodexError } from '../codexAgent/rpcClient'
@@ -17,13 +18,17 @@ type Dependencies = {
 /** Read program paths only. Opening settings must not spawn clients, install, or probe accounts. */
 export async function locateNativeCanvasClient(agent: NativeCanvasAgent): Promise<Location | null> {
   if (isCanvasSetupClient(agent)) {
-    const entry = await resolveCanvasSetupEntry(agent)
+    const entry = await resolveCanvasSetupEntry(agent, true)
     return entry ? { path: entry.runtimeScript || entry.hostExe } : null
   }
   let resolved: string | undefined
   switch (agent) {
     case 'doubao': resolved = (await import('../doubaoAgent/runtime')).resolveDoubaoLocation()?.executablePath; break
-    case 'traedesktop': resolved = (await import('./traeDesktopDiscovery')).resolveTraeDesktopEntry()?.exePath; break
+    case 'traedesktop': {
+      const { discoverTraeDesktopInstallation } = await import('./traeDesktopDiscovery')
+      resolved = (await discoverTraeDesktopInstallation())?.exePath
+      break
+    }
   }
   return resolved ? { path: resolved } : null
 }
@@ -60,6 +65,7 @@ async function signIn(agent: NativeCanvasAgent, region?: 'cn' | 'global'): Promi
       }
       return openNativeCliTerminal(entry.hostExe, 'doubaocli', 'doubao', 'login')
     }
+    case 'zcode':
     case 'traedesktop': {
       const entry = await locateNativeCanvasClient(agent)
       if (!entry) return { ok: false, error: '请先安装官方桌面客户端。' }
@@ -72,18 +78,34 @@ async function signIn(agent: NativeCanvasAgent, region?: 'cn' | 'global'): Promi
 export function createNativeCanvasConnections(deps: Dependencies) {
   const locate = deps.locate || locateNativeCanvasClient
   return {
+    async openDoubaoAccountSwitcher(): Promise<NativeCanvasLoginResult> {
+      try {
+        const entry = await locate('doubao')
+        if (!entry) return { ok: false, error: '未检测到 Windows 豆包客户端。' }
+        // The desktop app owns its account UI. Opening it neither changes the account nor starts a connection probe.
+        const error = await (await import('electron')).shell.openPath(entry.path)
+        return error ? { ok: false, error: connectionMessage(error) } : { ok: true }
+      } catch (error) { return { ok: false, error: connectionMessage(error) } }
+    },
     async status(agent: NativeCanvasAgent, verify = false): Promise<NativeCanvasConnectionStatus> {
       let installed = false
       try {
         const entry = await locate(agent)
         installed = !!entry
-        const resolvedPath = entry?.path
-        if (!verify) return { installed, authState: 'unknown', ...(resolvedPath ? { resolvedPath } : {}),
-          message: installed ? '已检测到本机客户端，尚未验证登录和连接。' : isCanvasSetupClient(agent) ? '可点击安装，在后台下载官方客户端。' : '未检测到可用入口，请先按官方说明安装；安装后重新检测。' }
+        let resolvedPath = entry?.path
+        if (!verify) {
+          const canInstall = isCanvasSetupClient(agent) && (agent !== 'zcode' || supportsZCodeInstall(process.platform, process.arch))
+          return { installed, authState: 'unknown', ...(resolvedPath ? { resolvedPath } : {}),
+            message: installed ? '已检测到本机客户端，尚未验证登录和连接。' : canInstall ? '可点击安装，在后台下载官方客户端。' : '未检测到可用入口，请先按官方说明安装；安装后重新检测。' }
+        }
         // A deliberate verification may also discover a nonstandard desktop install.
         const result = await deps.models(true, agent)
         installed = result.installed
+        if (agent === 'codex') resolvedPath = codexClientForCatalog(result) || resolvedPath
         const message = result.message || ''
+        if (installed && result.emptyCatalog && !result.models.length) {
+          return { installed, authState: 'unknown', modelCount: 0, message, ...(resolvedPath && { resolvedPath }) }
+        }
         const needsLogin = /未登录|尚未登录|请先.*登录|需要.*登录|not.?logged|unauthenticated|authentication required/i.test(message)
         return { installed, authState: result.loggedIn ? 'verified' : installed ? needsLogin ? 'required' : 'error' : 'unknown',
           ...(resolvedPath ? { resolvedPath } : {}), modelCount: result.models.length,

@@ -1,4 +1,3 @@
-/* global AbortController, AbortSignal, queueMicrotask */
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { EventEmitter } from 'node:events'
 import { createRequire } from 'node:module'

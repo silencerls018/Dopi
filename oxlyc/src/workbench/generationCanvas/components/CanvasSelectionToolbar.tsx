@@ -94,17 +94,23 @@ export function CanvasSelectionToolbar({
   React.useLayoutEffect(() => {
     const el = element.current
     if (!el) return
-    let size = { width: el.offsetWidth, height: el.offsetHeight }
+    const navigation = el.closest('.generation-canvas-v2__main')?.querySelector<HTMLElement>('.canvas-category-navigation')
+    const measure = () => ({
+      width: el.offsetWidth, height: el.offsetHeight,
+      navigationBottom: navigation ? navigation.offsetTop + navigation.offsetHeight - (el.parentElement?.offsetTop ?? 0) : 0,
+    })
+    let size = measure()
     const place = () => {
-      const position = selectionToolbarPosition(anchor, viewport.read(), stageSize, size)
+      const position = selectionToolbarPosition(anchor, viewport.read(), stageSize, size, size.navigationBottom)
       el.style.transform = `translate(${position.x}px, ${position.y}px)`
     }
     // Read layout only on resize, never in the camera's per-frame subscription.
     const observer = new ResizeObserver(() => {
-      size = { width: el.offsetWidth, height: el.offsetHeight }
+      size = measure()
       place()
     })
     observer.observe(el)
+    if (navigation) observer.observe(navigation)
     const unsubscribe = viewport.subscribe(place)
     place()
     return () => { observer.disconnect(); unsubscribe() }

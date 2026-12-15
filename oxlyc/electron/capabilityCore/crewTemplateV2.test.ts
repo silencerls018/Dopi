@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest'
-import { CREW_SOUND_POLICY, CREW_SOUND_POLICY_FIELD } from '../shared/crewSoundPolicy'
+import { CREW_EDITABLE_SOUND_POLICY, CREW_SOUND_POLICY, CREW_SOUND_POLICY_FIELD } from '../shared/crewSoundPolicy'
 import { CREW_INITIAL_STATE_SCOPE } from '../shared/crewPromptPresentation'
 import { parseSwsPromptLayout } from '../kanban/swsPromptLayout'
 import { validateSubmission, type Shot } from './crewDeliveryContract'
-import { composeCrewPrompts, type AssetView, type CrewSources } from './crewPromptComposer'
+import { composeCrewPrompts, referenceLineV2, type AssetView, type CrewSources } from './crewPromptComposer'
 import { resolveCrewUnitContext } from './crewUnitContext'
 import { numberCreativePayload } from './crewWorkPayload'
 
@@ -25,6 +25,96 @@ function sources(): CrewSources {
 const issues = (all: CrewSources) => { const result = composeCrewPrompts(all, assets); return [...result.issues, ...result.units.flatMap(unit => unit.issues)] }
 
 describe('targeted crew template v2', () => {
+  it('exports each continuous node from its physical boundaries, independently of camera changes and old staging', () => {
+    const all = sources()
+    for (const role of ['director', 'acting', 'cinematography'] as const) all[role]!.payload.continuityVersion = 1
+    const dp = all.cinematography!.payload
+    const first = {
+      scene: '档案室', anchors: [{name: '木桌', location: '窗旁固定的桌子'}],
+      characters: [{name: '周宁', appearance: '灰色外套', anchor: '木桌', position: '木桌靠门的一端', posture: '坐姿',
+        bodyFacing: '面向窗', faceFacing: '面向窗', gazeTarget: '窗', expression: '皱眉', actionPhase: '手指尚未碰到封面', contact: '背靠椅背'}],
+      props: [{name: '蓝色文件夹', anchor: '木桌', position: '桌面中央', state: '摊开'}],
+      lighting: '窗光', environment: '百叶窗合拢', sound: '风扇低鸣', dialoguePhase: '开口前',
+    }
+    const middle = structuredClone(first)
+    middle.props[0].state = '合拢，封面向上'
+    const last = structuredClone(middle)
+    last.characters[0].gazeTarget = '门把手'
+    const ends = [first, middle, middle, last]
+    dp.shots!.forEach((shot, i) => {
+      delete shot.opening
+      shot.worldContinuity = { ...(i ? {} : {initial: first}), end: ends[i] }
+    })
+    dp.shots![2].framing = '反打特写，桌面落在画右'
+    const {units, issues} = composeCrewPrompts(all, assets)
+    expect([...issues, ...units.flatMap(unit => unit.issues)]).toEqual([])
+    expect(units.map(unit => unit.continuity)).toEqual([{}, {previousUnitId: 'G1'}])
+    const [previous, next] = units.map(unit => unit.prompt)
+    const savedHeading = '第一部分：基础设定与本段起始状态'
+    expect(next.split('\n')[0]).toBe('开场接戏')
+    const parser = parseSwsPromptLayout(next)!
+    expect(parser.layoutVersion).toBe(5)
+    expect(next).not.toMatch(/分镜顺场|本段起始状态|状态变化：|第一部分|Shot 01/)
+    expect(next.split(CREW_EDITABLE_SOUND_POLICY)).toHaveLength(2)
+    expect(parseSwsPromptLayout(next.replace('逐镜拍摄', savedHeading + '\n\n逐镜拍摄'))).toBeNull()
+    expect(parseSwsPromptLayout(next.replace('开场接戏', savedHeading))).toBeNull()
+    const twoPart = composeCrewPrompts(sources(), assets).units[0].prompt
+    expect(twoPart.split('\n')[0]).toBe(savedHeading)
+    expect(parseSwsPromptLayout(twoPart)?.layoutVersion).toBe(2)
+    expect(parseSwsPromptLayout(twoPart.replace(savedHeading, '开场接戏'))).toBeNull()
+    const opening = parser.sections[0].body
+    expect(previous.split('收尾接戏')[1].trim()).toBe('- 本段变化：\n蓝色文件夹（状态：合拢，封面向上）')
+    expect(opening).toContain('木桌靠门的一端')
+    expect(opening).toContain('合拢，封面向上')
+    expect(opening).not.toContain('反打')
+    expect(next).not.toMatch(/旧版脏数据|父镜初始调度依据|上一镜/)
+    expect(parser.timing[0].body).toContain('反打特写')
+    expect(parser.timing[0].body).not.toContain('木桌靠门的一端')
+    expect(parser.timing[1].body).not.toContain('视线：门把手')
+    expect(parser.sections.at(-1)?.body).toContain('视线：门把手')
+    expect(parseSwsPromptLayout(next.replace('收尾接戏',''))).toBeNull()
+    // An intermediate cut carries changed facts, including those outside the new frame.
+    dp.shots![2].worldContinuity!.end = last
+    const changed = parseSwsPromptLayout(composeCrewPrompts(all, assets).units[1].prompt)!
+    expect(changed.timing[0].body).toContain('接戏：周宁（视线：门把手）')
+    expect(changed.timing[0].body).not.toContain('实际位置：木桌靠门的一端')
+    dp.shots![2].worldContinuity!.end = middle
+    dp.groups![1].initialState = '旧版脏数据'
+    const dirty = composeCrewPrompts(all, assets).units[1]
+    expect(dirty.issues.some(issue => issue.path.endsWith('.initialState'))).toBe(true)
+    expect(dirty.prompt).toBe(next)
+    delete dp.groups![1].initialState
+    const reset = dp.shots![2].worldContinuity!
+    reset.initial = middle
+    reset.transition = {kind:'timeJump',basis:'次日复返'}
+    expect(composeCrewPrompts(all, assets).units[1].continuity).toEqual({})
+    dp.shots![3].worldContinuity!.initial = first
+    dp.shots![3].worldContinuity!.transition = {kind:'timeJump',basis:'次周复返'}
+    const afterJump = parseSwsPromptLayout(composeCrewPrompts(all, assets).units[1].prompt)!
+    expect(afterJump.timing[1].body).toContain('- 转场：时间跳转，次周复返')
+    expect(afterJump.timing[1].body).toContain('实际位置：木桌靠门的一端')
+    expect(afterJump.sections.at(-1)?.body).toContain('合拢，封面向上')
+    dp.shots![3].worldContinuity!.end = first
+    expect(parseSwsPromptLayout(composeCrewPrompts(all, assets).units[1].prompt)?.sections.at(-1)?.body).toBe('- 本段变化：无')
+    const ref = { name: '周宁', category: 'character' as const, description: '灰色外套。' }
+    all.director!.payload.contexts![0].references.push(ref)
+    let withCard = composeCrewPrompts(all, assets).units[1].prompt
+    expect(withCard.split('灰色外套')).toHaveLength(2)
+    expect(withCard).toContain('- @周宁：灰色外套。')
+    const changedCoat = structuredClone(first)
+    changedCoat.characters[0].appearance = '脱去灰外套，露出红毛衣'
+    dp.shots![3].worldContinuity!.end = changedCoat
+    withCard = composeCrewPrompts(all, assets).units[1].prompt
+    expect(withCard.split('收尾接戏')[1]).toContain('外观：脱去灰外套，露出红毛衣')
+    ref.description = '深蓝工作服'
+    expect(composeCrewPrompts(all, assets).units[1].prompt.split('素材与声音规则')[0]).toContain('外观：灰色外套')
+  })
+  it('prints a single readable name and preserves the asset link and other mentions', () => {
+    const ref = { name: '盒(A+B)', assetId: 'box', category: 'prop' as const, description: '@盒(A+B) 盒(A+B)：盒(A+B)：由@周宁拿着' }
+    const art = [{ id: 'box', name: ref.name, category: ref.category, variant: '', view: '正面', prompt: '木盒正面', description: '盒(A+B)：木纹' }]
+    expect(referenceLineV2(ref, [], art, true)).toBe('- @盒(A+B)：木纹；由@周宁拿着')
+    expect(referenceLineV2(ref, [{ id: 'box', title: '资产', url: 'file:///a b.png' }], art, true)).toBe('- @[asset:file%3A%2F%2F%2Fa%20b.png] 盒(A+B)：木纹；由@周宁拿着')
+  })
   it('keeps offscreen starting states per group without rewriting close-up openings or creative fields', () => {
     const all = sources()
     const shots = all.cinematography!.payload.shots!
@@ -296,6 +386,8 @@ describe('targeted crew template v2', () => {
     expect(issues(all).some(issue => issue.path === 'art.assets.room-art.description')).toBe(true)
     all.director!.payload.contexts![0].references = [{ category: 'scene', description: '档案室', mode: 'first_frame' }, { category: 'character', description: '林舟', mode: 'first_frame' }]
     expect(issues(all).some(issue => issue.path === 'units.G1.references')).toBe(true)
+    for (const ref of all.director!.payload.contexts![0].references) ref.mode = 'last_frame'
+    expect(issues(all).some(issue => issue.path === 'units.G1.references' && issue.message.includes('尾帧'))).toBe(true)
   })
   it.each(['title', 'focus', 'cameraPosition', 'opening', 'summary'] as const)('requires v2 photography %s but keeps legacy field compatibility', key => {
     const all = sources(), dp = all.cinematography!

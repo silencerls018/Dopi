@@ -22,7 +22,7 @@ describe('Hermes request-local MCP facade', () => {
       function: { name: 'kanban_create', arguments: '{"title":"same"}' } }));
     const invoke = () => fetch(config.url, { method: 'POST', headers: config.headers,
       body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'kanban_create', arguments: { title: 'same' } } }) })
-      .then(response => response.json()) as Promise<any>;
+      .then(response => response.json()) as Promise<{ result: { content: { text: string }[] } }>;
     try {
       expect(bridge.plan(calls)).toHaveLength(2);
       bridge.deliver('first', 'receipt A'); bridge.deliver('second', 'receipt B');
@@ -54,18 +54,18 @@ describe('Hermes request-local MCP facade', () => {
     try {
       const denied = await fetch(config.url, { method: 'POST', headers: other.config.mcpServers.hermes.headers });
       expect(denied.status).toBe(401);
-      const init = await (await post('initialize')).json() as any;
+      const init = await (await post('initialize')).json() as { result: { capabilities: unknown } };
       expect(init.result.capabilities).toEqual({ tools: {} });
-      const listed = await (await post('tools/list')).json() as any;
+      const listed = await (await post('tools/list')).json() as { result: { tools: unknown[] } };
       expect(listed.result.tools[0]).toMatchObject({ name: 'kanban_create', inputSchema: tools[0].function.parameters });
-      const bad = await (await post('tools/call', { name: 'terminal', arguments: {} })).json() as any;
+      const bad = await (await post('tools/call', { name: 'terminal', arguments: {} })).json() as { error: { code: number } };
       expect(bad.error.code).toBe(-32602);
       expect(calls).toHaveLength(0);
       const pending = post('tools/call', { name: 'kanban_create', arguments: { title: '真实任务参数' } }).catch(() => null);
       await captured;
       expect(calls).toHaveLength(1);
       expect(calls[0].function).toEqual({ name: 'kanban_create', arguments: '{"title":"真实任务参数"}' });
-      const duplicate = await (await post('tools/call', { name: 'kanban_create', arguments: {} })).json() as any;
+      const duplicate = await (await post('tools/call', { name: 'kanban_create', arguments: {} })).json() as { error?: unknown };
       expect(duplicate.error).toBeDefined();
       expect(calls).toHaveLength(1);
       await bridge.close();

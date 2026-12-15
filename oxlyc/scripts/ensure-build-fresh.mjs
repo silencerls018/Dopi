@@ -21,6 +21,8 @@ export const DEFAULT_BUILD_INPUTS = Object.freeze([
   "scripts/build-hermes-capabilities.mjs",
   "scripts/build-hermes-gateway.mjs",
   "scripts/hermes-desktop-build.mjs",
+  "scripts/hermes-desktop-toolchain.mjs",
+  "scripts/hermes-skills-embed.mjs",
   "scripts/hermes-build-npm.mjs",
   "scripts/hermes-deployment.mjs",
   "scripts/fetch-hermes-source.py",
@@ -34,6 +36,7 @@ export const DEFAULT_BUILD_OUTPUTS = Object.freeze([
   "dist-electron/main.js",
   "dist-electron/ai/hermes/officialGateway.cjs",
   ".generated/hermes-desktop/index.html",
+  ".generated/hermes-desktop/webapp/index.html",
 ]);
 
 // build:renderer writes this file before Vite runs. It is a derived artifact, not a source input;

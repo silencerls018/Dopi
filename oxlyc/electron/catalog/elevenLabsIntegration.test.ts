@@ -2,11 +2,12 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { beforeEach, afterEach, describe, it, expect, vi } from 'vitest';
-vi.mock('electron', () => ({ app: { getPath: () => process.env.OXLYC_SETTINGS_DIR, getAppPath: () => process.cwd() }, safeStorage: {
-  isEncryptionAvailable: () => true, encryptString: (s: string) => Buffer.from([...s].reverse().join('')), decryptString: (b: Buffer) => [...b.toString()].reverse().join(''),
-} }));
-import { readCatalog, mutateCatalog, clearModelCatalogVendorApiKey, upsertModelCatalogVendor } from './catalogStore';
-import { decryptApiKeyRecord } from './secrets';
+vi.mock('electron', async () => ({ app: { getPath: () => process.env.OXLYC_SETTINGS_DIR, getAppPath: () => process.cwd() },
+  safeStorage: (await import('../testSupport/testSafeStorage')).testSafeStorage,
+}));
+import { readCatalog, mutateCatalog, clearModelCatalogVendorApiKey, upsertModelCatalogVendor, upsertModelCatalogVendorApiKey } from './catalogStore';
+import { cacheApiKeyRecords, decryptApiKeyRecord } from './secrets';
+import { serveMusicPipe } from '../music/musicTransport';
 import { readMusicSettings, readMusicCatalogCredential, saveMusicSettings } from '../music/musicSettings';
 import { importSavedMusicApi, saveMusicAndSyncCatalog, musicCatalogSettingsView } from '../music/musicCatalogBridge';
 import { refreshElevenLabsModels, createElevenLabsVoice } from './elevenLabsRemote';
@@ -29,18 +30,52 @@ const readOnlyFetch = () => vi.fn(async (url: string, init?: RequestInit) => {
 });
 
 describe('ElevenLabs music-to-catalog integration', () => {
-  it('imports an existing music key once, encrypts catalog storage and respects later disconnects', () => {
-    saveMusicSettings({ ...readMusicSettings(), elevenLabsApiKey: 'music-key' });
-    importSavedMusicApi(); importSavedMusicApi();
+  it('imports an existing music key once, encrypts catalog storage and respects later disconnects', async () => {
+    await saveMusicSettings({ ...readMusicSettings(), elevenLabsApiKey: 'music-key' });
+    await importSavedMusicApi(); await importSavedMusicApi();
     let state = readCatalog();
     expect(state.models.filter(m => m.vendorKey === 'elevenlabs')).toHaveLength(4);
     expect(decryptApiKeyRecord(state.apiKeysByVendor.elevenlabs)).toBe('music-key');
     expect(fs.readFileSync(path.join(root, 'model-catalog.json'), 'utf8')).not.toContain('music-key');
     expect(JSON.stringify(musicCatalogSettingsView())).not.toContain('music-key');
-    clearModelCatalogVendorApiKey('elevenlabs'); importSavedMusicApi();
+    clearModelCatalogVendorApiKey('elevenlabs'); await importSavedMusicApi();
     state = readCatalog();
     expect(state.apiKeysByVendor.elevenlabs).toBeUndefined();
     expect(readMusicCatalogCredential()).toBeDefined();
+  });
+  it('keeps the catalog key if an existing encrypted record cannot be read', async () => {
+    await saveMusicSettings({ ...readMusicSettings(), elevenLabsApiKey: 'existing-encrypted-key' });
+    await importSavedMusicApi();
+    const saved = readCatalog().apiKeysByVendor.elevenlabs, previous = readMusicCatalogCredential()!;
+    expect(saved).toMatchObject({ enc: 'safeStorage', apiKey: previous.apiKey, vendorKey: 'elevenlabs' });
+    await Promise.all([cacheApiKeyRecords('music', []), cacheApiKeyRecords('catalog', [])]);
+    await expect(syncMusicCredentialToCatalog(previous, true, previous)).rejects.toThrow('原模型密钥已保留');
+    expect(readCatalog().apiKeysByVendor.elevenlabs).toEqual(saved);
+  });
+  it('preserves an independently changed catalog credential when the music key is removed', async () => {
+    await saveMusicSettings({ ...readMusicSettings(), elevenLabsApiKey: 'music-owned' });
+    await importSavedMusicApi();
+    await upsertModelCatalogVendorApiKey('elevenlabs', { apiKey: 'independent', enabled: true });
+    await saveMusicAndSyncCatalog({ ...readMusicSettings(), elevenLabsApiKey: '' });
+    expect(readMusicCatalogCredential()).toBeUndefined();
+    expect(decryptApiKeyRecord(readCatalog().apiKeysByVendor.elevenlabs)).toBe('independent');
+  });
+  it('imports a legacy plaintext music key into the catalog only in encrypted form', async () => {
+    const legacy = { vendorKey: 'elevenlabs-music', apiKey: 'legacy-credential', enc: 'plain' as const, enabled: true, createdAt: '', updatedAt: '' };
+    await syncMusicCredentialToCatalog(legacy);
+    const saved = readCatalog().apiKeysByVendor.elevenlabs;
+    expect(saved.enc).toBe('safeStorage');
+    expect(decryptApiKeyRecord(saved)).toBe(legacy.apiKey);
+    expect(fs.readFileSync(path.join(root, 'model-catalog.json'), 'utf8')).not.toContain(legacy.apiKey);
+  });
+  it('notifies an open workbench on save and clear without sending credentials over its pipe', async () => {
+    const messages: unknown[] = [];
+    const server = await serveMusicPipe('window', async payload => { messages.push(payload); return {}; });
+    try {
+      await saveMusicAndSyncCatalog({ ...readMusicSettings(), freesoundApiKey: 'sound-secret' });
+      await saveMusicAndSyncCatalog({ ...readMusicSettings(), freesoundApiKey: '' });
+      expect(messages).toEqual([{ action: 'refresh-credentials' }, { action: 'refresh-credentials' }]);
+    } finally { await new Promise<void>(resolve => server.close(() => resolve())); }
   });
   it('rotates and clears only the music-owned credential; never imports an analysis key', async () => {
     vi.stubGlobal('fetch', readOnlyFetch());
@@ -51,7 +86,7 @@ describe('ElevenLabs music-to-catalog integration', () => {
     expect(readCatalog().apiKeysByVendor['music-analysis']).toBeUndefined();
   });
   it('fetches future versions and paginated cloned voices, preserving disabled entries and default selection', async () => {
-    saveMusicSettings({ ...readMusicSettings(), elevenLabsApiKey: 'music-key' }); importSavedMusicApi();
+    await saveMusicSettings({ ...readMusicSettings(), elevenLabsApiKey: 'music-key' }); await importSavedMusicApi();
     mutateCatalog(tx => tx.upsertModel({ vendorKey: 'elevenlabs', modelKey: 'music_v2', enabled: false, labelZh: 'My music' }));
     const fetch = readOnlyFetch(); vi.stubGlobal('fetch', fetch);
     const before = readCatalog().defaultTextModel;
@@ -80,15 +115,15 @@ describe('ElevenLabs music-to-catalog integration', () => {
     expect(built.query).toEqual({ output_format: 'auto' });
   });
   it('keeps the previous catalog on network failure and rejects credential forwarding to an edited URL', async () => {
-    saveMusicSettings({ ...readMusicSettings(), elevenLabsApiKey: 'music-key' }); importSavedMusicApi();
+    await saveMusicSettings({ ...readMusicSettings(), elevenLabsApiKey: 'music-key' }); await importSavedMusicApi();
     const before = readCatalog(); vi.stubGlobal('fetch', vi.fn(async () => { throw new Error('offline'); }));
     expect((await refreshElevenLabsModels()).ok).toBe(false);
     expect(readCatalog()).toEqual(before);
     upsertModelCatalogVendor({ key: 'elevenlabs', baseUrlHint: 'https://unrelated.example' });
-    expect(() => syncMusicCredentialToCatalog(readMusicCatalogCredential(), true)).toThrow('官方地址');
+    await expect(syncMusicCredentialToCatalog(readMusicCatalogCredential(), true)).rejects.toThrow('官方地址');
   });
   it('upgrades saved audio mappings on startup without replacing credentials or user choices', async () => {
-    saveMusicSettings({ ...readMusicSettings(), elevenLabsApiKey: 'music-key' }); importSavedMusicApi();
+    await saveMusicSettings({ ...readMusicSettings(), elevenLabsApiKey: 'music-key' }); await importSavedMusicApi();
     vi.stubGlobal('fetch', readOnlyFetch());
     await refreshElevenLabsModels();
     mutateCatalog(tx => {
@@ -98,7 +133,7 @@ describe('ElevenLabs music-to-catalog integration', () => {
       tx.upsertMapping({ ...mapping, create: { method: 'POST', path: '/v1/text-to-speech/{{request.params.voice_id}}', body: { text: '{{request.prompt}}' } } });
     });
     const before = readCatalog();
-    importSavedMusicApi();
+    await importSavedMusicApi();
     const after = readCatalog();
     expect(after.apiKeysByVendor).toEqual(before.apiKeysByVendor);
     expect(after.defaultTextModel).toEqual(before.defaultTextModel);
@@ -107,11 +142,11 @@ describe('ElevenLabs music-to-catalog integration', () => {
       query: { output_format: '{{request.params.output_format}}' },
       body: { voice_settings: { stability: '{{request.params.stability}}', similarity_boost: '{{request.params.similarity_boost}}' } },
     });
-    importSavedMusicApi();
+    await importSavedMusicApi();
     expect(readCatalog()).toEqual(after);
   });
   it('creates a clone once and reports verification even if follow-up refresh fails', async () => {
-    saveMusicSettings({ ...readMusicSettings(), elevenLabsApiKey: 'music-key' }); importSavedMusicApi();
+    await saveMusicSettings({ ...readMusicSettings(), elevenLabsApiKey: 'music-key' }); await importSavedMusicApi();
     const posts: RequestInit[] = [];
     vi.stubGlobal('fetch', vi.fn(async (url: string, init: RequestInit) => {
       if (init.method !== 'POST') throw new Error('offline');
@@ -133,7 +168,7 @@ describe('ElevenLabs music-to-catalog integration', () => {
     expect(musicModelsFromOpenApi({ arbitrary: ['music_v99'] })).toEqual([]);
   });
   it('stops before uploading any sample when the account has no voice slots', async () => {
-    saveMusicSettings({ ...readMusicSettings(), elevenLabsApiKey: 'music-key' }); importSavedMusicApi();
+    await saveMusicSettings({ ...readMusicSettings(), elevenLabsApiKey: 'music-key' }); await importSavedMusicApi();
     const fetch = vi.fn(async (url: string, init: RequestInit) => {
       expect(init.method).not.toBe('POST');
       expect(url).toBe('https://api.elevenlabs.io/v1/user/subscription');
@@ -144,7 +179,7 @@ describe('ElevenLabs music-to-catalog integration', () => {
     expect(fetch).toHaveBeenCalledTimes(1);
   });
   it('allows restricted subscription reads and exposes the POST error without retrying', async () => {
-    saveMusicSettings({ ...readMusicSettings(), elevenLabsApiKey: 'music-key' }); importSavedMusicApi();
+    await saveMusicSettings({ ...readMusicSettings(), elevenLabsApiKey: 'music-key' }); await importSavedMusicApi();
     const fetch = vi.fn(async (_url: string, init: RequestInit) => init.method !== 'POST'
       ? Response.json({ detail: { code: 'insufficient_permissions' } }, { status: 403 })
       : Response.json({ detail: { status: 'invalid_audio', message: 'Cannot decode sample.wav' } }, { status: 400 }));
@@ -155,7 +190,7 @@ describe('ElevenLabs music-to-catalog integration', () => {
     expect(fetch).toHaveBeenCalledTimes(2);
   });
   it('lists previews and authoritative slots without exposing subscription billing fields', async () => {
-    saveMusicSettings({ ...readMusicSettings(), elevenLabsApiKey: 'music-key' }); importSavedMusicApi();
+    await saveMusicSettings({ ...readMusicSettings(), elevenLabsApiKey: 'music-key' }); await importSavedMusicApi();
     vi.stubGlobal('fetch', vi.fn(async (url: string) => url.endsWith('/subscription')
       ? Response.json({ voice_slots_used: 10, voice_limit: 10, open_invoices: [{ private: true }] })
       : Response.json({ voices: [{ voice_id: 'clone', name: 'Clone', category: 'cloned', preview_url: 'https://storage.googleapis.com/voice.mp3' }, { voice_id: 'bad', name: 'Bad', category: 'cloned', preview_url: 'javascript:alert(1)' }], has_more: false })));
@@ -165,7 +200,7 @@ describe('ElevenLabs music-to-catalog integration', () => {
     expect(JSON.stringify(result)).not.toContain('open_invoices');
   });
   it('requires explicit confirmation and rejects renamed or preset voices before DELETE', async () => {
-    saveMusicSettings({ ...readMusicSettings(), elevenLabsApiKey: 'music-key' }); importSavedMusicApi();
+    await saveMusicSettings({ ...readMusicSettings(), elevenLabsApiKey: 'music-key' }); await importSavedMusicApi();
     const fetch = vi.fn(async () => Response.json({ voice_id: 'clone', name: 'Changed', category: 'premade' })); vi.stubGlobal('fetch', fetch);
     await expect(deleteElevenLabsVoice({ voiceId: 'clone', name: 'Clone' } as never)).rejects.toThrow('确认删除');
     expect(fetch).not.toHaveBeenCalled();
@@ -174,7 +209,7 @@ describe('ElevenLabs music-to-catalog integration', () => {
     expect(fetch.mock.calls).toHaveLength(2);
   });
   it('removes a voice once, prevents stale refresh resurrection, and blocks old generation selections', async () => {
-    saveMusicSettings({ ...readMusicSettings(), elevenLabsApiKey: 'music-key' }); importSavedMusicApi();
+    await saveMusicSettings({ ...readMusicSettings(), elevenLabsApiKey: 'music-key' }); await importSavedMusicApi();
     vi.stubGlobal('fetch', readOnlyFetch()); await refreshElevenLabsModels();
     let release!: () => void;
     const pending = new Promise<void>(resolve => { release = resolve });
@@ -199,7 +234,7 @@ describe('ElevenLabs music-to-catalog integration', () => {
       request: { kind: 'text_to_audio', prompt: 'hello', extras: { voice_id: 'clone' } } as never })).toThrow('音色已删除');
   });
   it('preserves the catalog on DELETE rejection and never automatically retries', async () => {
-    saveMusicSettings({ ...readMusicSettings(), elevenLabsApiKey: 'music-key' }); importSavedMusicApi();
+    await saveMusicSettings({ ...readMusicSettings(), elevenLabsApiKey: 'music-key' }); await importSavedMusicApi();
     const before = readCatalog();
     const fetch = vi.fn(async (_url: string, init: RequestInit) => init.method === 'DELETE' ? Response.json({ detail: { code: 'insufficient_permissions' } }, { status: 403 }) : Response.json({ voice_id: 'clone', name: 'Clone', category: 'cloned' }));
     vi.stubGlobal('fetch', fetch);

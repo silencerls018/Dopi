@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 128 128">
+  <defs>
+    <linearGradient id="rim" x2=".35" y2="1">
+      <stop stop-color="#f2f7fd"/>
+      <stop offset=".33" stop-color="#8c9eaf"/>
+      <stop offset=".65" stop-color="#465568"/>
+      <stop offset="1" stop-color="#9caaba"/>
+    </linearGradient>
+    <radialGradient id="vinyl">
+      <stop stop-color="#090f18"/>
+      <stop offset=".54" stop-color="#111a27"/>
+      <stop offset=".89" stop-color="#223042"/>
+      <stop offset="1" stop-color="#0d1421"/>
+    </radialGradient>
+    <linearGradient id="shine" x1=".05" y1=".91" x2=".92" y2=".08">
+      <stop stop-color="#a8becf" stop-opacity="0"/>
+      <stop offset=".5" stop-color="#c4d8ee" stop-opacity=".44"/>
+      <stop offset="1" stop-color="#a8becf" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="label" x1=".23" x2=".73" y2="1">
+      <stop stop-color="#efffa6"/>
+      <stop offset=".55" stop-color="#c2ee67"/>
+      <stop offset="1" stop-color="#7dc94b"/>
+    </linearGradient>
+    <path id="glint" d="M64 64 7 50A59 59 0 0 1 47 7Z" fill="url(#shine)"/>
+  </defs>
+  <style>
+    @media (max-width: 40px) {
+      .grooves { display:none }
+      .center { transform-origin:64px 64px; transform:scale(1.14) }
+    }
+  </style>
+  <circle cx="64" cy="64" r="62" fill="url(#rim)" stroke="#232f3c" stroke-width="1.5"/>
+  <circle cx="64" cy="64" r="59" fill="url(#vinyl)"/>
+  <use href="#glint"/>
+  <use href="#glint" transform="rotate(180 64 64)" opacity=".72"/>
+  <g class="grooves" fill="none" stroke="#bdcfe0" stroke-width=".65" opacity=".26">
+    <circle cx="64" cy="64" r="56"/>
+    <circle cx="64" cy="64" r="53"/>
+    <circle cx="64" cy="64" r="50"/>
+    <circle cx="64" cy="64" r="46"/>
+    <circle cx="64" cy="64" r="43"/>
+    <circle cx="64" cy="64" r="40"/>
+    <circle cx="64" cy="64" r="37"/>
+  </g>
+  <g class="center">
+    <circle cx="64" cy="64" r="33" fill="url(#label)" stroke="#0e1723" stroke-width="2"/>
+    <circle cx="64" cy="64" r="31" fill="none" stroke="#f5ffd3" stroke-opacity=".56"/>
+    <path d="M54 49Q54 45 58 47L82 61Q87 64 82 67L58 81Q54 83 54 79Z" fill="#162232"/>
+  </g>
+</svg>

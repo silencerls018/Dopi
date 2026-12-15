@@ -19,6 +19,8 @@ import type {
 } from '../project/projectRecordSchema'
 import { deriveProjectCoverFromRaw } from '../project/projectCoverDerive'
 import { refreshAllProjectAssets } from '../assets/useAllProjectAssets'
+import { getDesktopBridge } from '../../desktop/bridge'
+import i18n from '../../i18n'
 
 const LOCAL_PROJECTS_SWR_KEY = 'oxlyc:local-projects:v1'
 
@@ -57,8 +59,9 @@ function publishLocalProjectRecord(record: LocalProjectRecord): void {
       const items = current
       const index = items.findIndex((project) => project.id === summary.id)
       if (index < 0) return sortProjectSummaries([summary, ...items])
+      if ((items[index].revision ?? 0) > (summary.revision ?? 0)) return current
       const next = [...items]
-      next[index] = summary
+      next[index] = { ...summary, rootPath: summary.rootPath ?? items[index].rootPath, source: summary.source ?? items[index].source }
       return sortProjectSummaries(next)
     },
     // If the list has not loaded yet, let the asynchronous fetch fill in other projects.
@@ -133,11 +136,20 @@ export function saveLocalProject(
   return record
 }
 
-/** 列表页「双击改名」：只改名（不动内容），存回后刷新列表卡片。空名/未变=no-op。 */
-export function renameLocalProject(projectId: string, name: string): LocalProjectRecord | null {
-  const record = renameProjectRecord(projectId, name)
-  if (record) publishLocalProjectRecord(record)
-  return record
+export async function renameLocalProject(projectId: string, name: string) {
+  const bridge = getDesktopBridge()
+  if (!bridge) {
+    const record = renameProjectRecord(projectId, name)
+    if (record) publishLocalProjectRecord(record)
+    return record
+  }
+  if (!bridge.projects.rename) throw new Error(i18n.t('studio.renameFolderUnavailable'))
+  const { id, name: savedName, rootPath, revision, updatedAt, savedAt } = await bridge.projects.rename(projectId, name)
+  const patch = { id, name: savedName, rootPath, revision, updatedAt, savedAt }
+  await mutate<LocalProjectSummary[]>(LOCAL_PROJECTS_SWR_KEY, current => current && sortProjectSummaries(
+    current.map(project => project.id === id && (project.revision ?? 0) <= revision ? { ...project, ...patch } : project),
+  ), { revalidate: data => data === undefined }).catch(() => { /* A failed list refresh does not undo the disk rename. */ })
+  return patch
 }
 
 export async function deleteLocalProject(projectId: string): Promise<{ preservedPath?: string }> {

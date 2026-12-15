@@ -1,38 +1,33 @@
 import type { CanvasNodeActions, CanvasSliceCreator } from './canvasStoreTypes'
+import { getCanvasLayoutProtection } from '../../../../electron/shared/canvasWorkflowLayout'
+import { getCanvasGroupBoxes } from '../components/generationCanvasGeometry'
+import { getGroupDescendantNodeIds } from '../model/groupHierarchy'
+import { canvasLayoutMetrics } from './canvasLayoutMetrics'
 import { selectionMediaType, selectionSquareLayout } from './selectionSquareLayout'
-import { pushUndoSnapshot, getHistoryFlags } from '../events/canvasUndoJournal'
-import { bumpPersistRevision } from './canvasGuards'
-import { emitCanvasGesture } from '../events/canvasEventEmitter'
 
-export const createSelectionTidyActions: CanvasSliceCreator<Pick<CanvasNodeActions, 'tidySelectedNodes'>> = (set, get) => ({
+export const createSelectionTidyActions: CanvasSliceCreator<Pick<CanvasNodeActions, 'tidySelectedNodes'>> = (_set, get) => ({
   tidySelectedNodes: (nodeIds, mode) => {
     const state = get()
     const requested = new Set(nodeIds)
     const categoryId = state.nodes.find(node => requested.has(node.id))?.categoryId || 'shots'
-    const nodes = state.nodes.filter(node => requested.has(node.id) && (node.categoryId || 'shots') === categoryId && !node.locked && selectionMediaType(node))
+    const categoryNodes = state.nodes.filter(node => (node.categoryId || 'shots') === categoryId)
+    const groups = state.groups.filter(group => group.categoryId === categoryId)
+    const capabilityLayout = canvasLayoutMetrics(categoryNodes)
+    const protectedIds = getCanvasLayoutProtection({ nodes: categoryNodes, edges: state.edges, groups, capabilityLayout })
+    const nodes = categoryNodes.filter(node => requested.has(node.id) && !protectedIds.has(node.id) && selectionMediaType(node))
     const ids = new Set(nodes.map(node => node.id))
     const skipped = requested.size - nodes.length
-    const obstacles = state.nodes.filter(node => !ids.has(node.id) && (node.categoryId || 'shots') === categoryId)
-    const layout = selectionSquareLayout(nodes, mode, obstacles)
-    if (!layout) return { count: nodes.length, skipped, changed: false, categoryId }
-    const changed = nodes.filter(node => {
-      const next = layout.positions.get(node.id)!
-      return node.position.x !== next.x || node.position.y !== next.y
-    })
-    if (!changed.length) return { count: nodes.length, skipped, changed: false, categoryId, layout }
-    pushUndoSnapshot(state)
-    set(draft => {
-      for (const node of draft.nodes) {
-        const position = layout.positions.get(node.id)
-        if (position) node.position = { ...position }
-      }
-      bumpPersistRevision(draft)
-      Object.assign(draft, getHistoryFlags())
-    })
-    emitCanvasGesture(changed.map(node => ({
-      type: 'canvas.node.moved' as const,
-      payload: { nodeId: node.id, position: layout.positions.get(node.id)! },
-    })))
-    return { count: nodes.length, skipped, changed: true, categoryId, layout }
+    const protectedCount = [...requested].filter(id => protectedIds.has(id)).length
+    const result = { count: nodes.length, skipped, protectedCount, changed: false, categoryId }
+    if (nodes.length < 2) return result
+    const obstacles = categoryNodes.filter(node => !ids.has(node.id))
+    // Do not pack selected nodes into the empty space inside an unrelated group.
+    const frames = getCanvasGroupBoxes(groups, obstacles)
+      .filter(box => !getGroupDescendantNodeIds(box.group.id, groups).some(id => ids.has(id)))
+      .map(({ left: x, top: y, width, height }) => ({ x, y, width, height }))
+    const layout = selectionSquareLayout(nodes, mode, obstacles, capabilityLayout.sizes, frames)
+    if (!layout) return result
+    state.applyLayoutPositions(layout.positions)
+    return { ...result, changed: get().persistRevision !== state.persistRevision, layout }
   },
 })

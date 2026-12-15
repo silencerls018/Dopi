@@ -1,7 +1,7 @@
 import { readCatalog } from '../../catalog/catalogStore'
 import { resolveCatalogTextApi, textApiSelection } from '../../catalog/generalApiRuntime'
 import type { TextApiDefault, TextApiSelection } from '../../catalog/textApiSelectionContract'
-import { globalReasoningChoices } from '../../bots/globalBotReasoning'
+import { globalReasoningChoices, type ReasoningLookup } from '../../bots/globalBotReasoning'
 
 function readChoice(value: unknown): TextApiDefault | undefined {
   if (value === undefined || value === null) return undefined
@@ -13,20 +13,20 @@ function readChoice(value: unknown): TextApiDefault | undefined {
 }
 
 /** Read-only canvas choices. Never changes the shared default or any BOT. */
-export async function canvasTextApiSelection(value?: unknown): Promise<TextApiSelection> {
+export async function canvasTextApiSelection(value?: unknown, lookup: ReasoningLookup = 'connected-only'): Promise<TextApiSelection> {
   const preferred = readChoice(value), catalog = readCatalog(), selection = textApiSelection(catalog)
   const effective = preferred ? selection.choices.find(row => row.available && row.vendorKey === preferred.vendorKey && row.modelKey === preferred.modelKey) : selection.effective
   const selected = preferred || selection.selected
   if (!effective) return { ...selection, selected, effective: null }
   const sameDefault = effective.vendorKey === selection.effective?.vendorKey && effective.modelKey === selection.effective?.modelKey
-  const reasoning = await globalReasoningChoices(effective)
+  const reasoning = await globalReasoningChoices(effective, lookup)
   return { ...selection, selected, effective: { vendorKey: effective.vendorKey, modelKey: effective.modelKey }, reasoning: { ...reasoning,
     selected: reasoning.managedByAccount ? reasoning.accountReasoningEffort || 'default'
       : preferred?.reasoningEffort || (sameDefault && reasoning.options.includes(catalog.defaultTextReasoningEffort || '') ? catalog.defaultTextReasoningEffort : undefined) || 'default' } }
 }
 
 export async function resolveCanvasTextApi(value: unknown) {
-  const choice = await canvasTextApiSelection(value)
+  const choice = await canvasTextApiSelection(value, 'start-if-needed')
   if (!choice.effective) throw new Error('所选画布对话模型不可用，请重新选择；未自动换用其他模型。')
   const effort = choice.reasoning?.selected || 'default'
   if (!choice.reasoning?.managedByAccount && !choice.reasoning?.options.includes(effort)) throw new Error('所选画布模型不支持此推理强度，请重新选择。')

@@ -37,7 +37,7 @@ const workbenchBasePlugin = plugin(({ addBase, addUtilities }) => {
       '--oxlyc-ink': 'oklch(0.22 0.01 80)',
       '--oxlyc-ink-80': 'oklch(0.32 0.01 80)',
       '--oxlyc-ink-60': 'oklch(0.50 0.01 80)',
-      '--oxlyc-ink-40': 'oklch(0.68 0.01 80)',
+      '--oxlyc-ink-40': 'oklch(0.545 0.012 80)',
       '--oxlyc-ink-30': 'oklch(0.78 0.01 80)',
       '--oxlyc-ink-20': 'oklch(0.88 0.005 80)',
       '--oxlyc-ink-10': 'oklch(0.94 0.003 80)',
@@ -46,10 +46,10 @@ const workbenchBasePlugin = plugin(({ addBase, addUtilities }) => {
       '--oxlyc-line-soft': 'oklch(0.95 0.003 80)',
       '--oxlyc-accent': 'var(--oxlyc-studio-accent)',
       '--oxlyc-studio-accent': 'oklch(0.53 0.17 280)',
-      '--oxlyc-studio-bg': 'oklch(0.985 0.003 90)',
+      '--oxlyc-studio-bg': 'oklch(0.966 0.009 83)',
       '--oxlyc-studio-surface': 'oklch(1 0 0)',
       '--oxlyc-surface-border': 'color-mix(in srgb, var(--oxlyc-ink) 16%, transparent)',
-      '--oxlyc-grid-image': 'radial-gradient(circle, color-mix(in srgb, var(--oxlyc-ink) 10%, transparent) 0.8px, transparent 1px)',
+      '--oxlyc-grid-image': 'radial-gradient(circle, color-mix(in srgb, var(--oxlyc-ink) 6%, transparent) 0.8px, transparent 1px)',
       '--oxlyc-grid-size': '12px 12px',
       '--oxlyc-focus-soft': 'color-mix(in srgb, var(--oxlyc-accent) 18%, transparent)',
       '--oxlyc-media-ground': 'oklch(0.13 0.007 270)',
@@ -67,15 +67,15 @@ const workbenchBasePlugin = plugin(({ addBase, addUtilities }) => {
       // 就当真拿它插值 —— accent(h250) 被拽向 paper 的色相：浅色落 h≈347（粉）、暗色落 h≈124（橄榄绿），
       // 全 App 80+ 个选中态/chip 跟着跑色（Chromium 126 实测）。in srgb 无色相分量，结果 h≈248 稳住蓝。
       // 同类雷（有色相的色 × 钉了色相的中性色，用 in oklch 混）已由 check:tokens 门岗设闸拦住。
-      '--oxlyc-accent-soft': 'color-mix(in srgb, var(--oxlyc-accent) 12%, var(--oxlyc-paper))',
+      '--oxlyc-accent-soft': 'color-mix(in srgb, var(--oxlyc-accent) 9%, var(--oxlyc-paper))',
       // 根层语义红。--workbench-danger 只活在 .workbench-shell 作用域，Portal 到 body 的浮层够不到它、
       // 会静默退回继承色（任务中心走查实锤读到 rgb(201,201,201)）——根层浮层的错误色一律用这个。
       '--oxlyc-danger': 'oklch(0.55 0.20 27)',
       '--oxlyc-warning': 'oklch(0.62 0.14 75)',
       '--oxlyc-favorite': 'oklch(0.80 0.16 85)',
-      // 全局焦点环色（accent 42%）。所有交互控件 :focus-visible 统一用它，覆盖 macOS 系统强调色的
+      // 全局焦点环色（独立实色描边）。所有交互控件 :focus-visible 统一用它，覆盖 macOS 系统强调色的
       // outline:auto（用户设了橙/黄就冒橙环）。全局 :root → portal 到 body 的面板也生效。
-      '--oxlyc-focus': 'color-mix(in srgb, var(--oxlyc-accent) 42%, transparent)',
+      '--oxlyc-focus': 'var(--oxlyc-accent)',
       '--oxlyc-track-text': 'var(--oxlyc-accent)',
       '--oxlyc-track-image': 'oklch(0.7 0.13 200)',
       '--oxlyc-track-video': 'oklch(0.65 0.13 150)',
@@ -100,9 +100,9 @@ const workbenchBasePlugin = plugin(({ addBase, addUtilities }) => {
       '--oxlyc-radius': '10px',
       '--oxlyc-radius-lg': '16px',
       '--oxlyc-transition-fast': '140ms cubic-bezier(.2, .7, .3, 1)',
-      '--oxlyc-font-sans': 'Inter, -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", system-ui, sans-serif',
-      '--oxlyc-font-display': 'Fraunces, Inter, serif',
-      '--oxlyc-font-mono': 'ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace',
+      '--oxlyc-font-sans': '"Inter Variable", Inter, -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans CJK SC", system-ui, sans-serif',
+      '--oxlyc-font-display': '"Fraunces Variable", Fraunces, "Songti SC", "Noto Serif CJK SC", SimSun, serif',
+      '--oxlyc-font-mono': 'ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", "PingFang SC", "Microsoft YaHei UI", "Noto Sans CJK SC", monospace',
       'color-scheme': 'light',
       '--tc-radius-sharp': '0px',
       '--tc-radius-field': '6px',
@@ -186,23 +186,22 @@ const workbenchBasePlugin = plugin(({ addBase, addUtilities }) => {
       '--oxlyc-ink-60': 'oklch(0.70 0.006 85)',
       // 中低档比浅色对应位整体抬一档：暗底下次级文字/占位/边框/斜纹对比不足（用户反馈+设计审），
       // 只抬 40 及以下（60 以上主文字已够，避免矫枉过正）。
-      '--oxlyc-ink-40': 'oklch(0.62 0.006 85)',
+      '--oxlyc-ink-40': 'oklch(0.675 0.009 85)',
       '--oxlyc-ink-30': 'oklch(0.50 0.006 85)',
-      '--oxlyc-ink-20': 'oklch(0.42 0.006 85)',
-      '--oxlyc-ink-10': 'oklch(0.34 0.006 85)',
-      '--oxlyc-ink-05': 'oklch(0.30 0.006 85)',
-      '--oxlyc-line': 'oklch(0.36 0.007 80)',
-      '--oxlyc-line-soft': 'oklch(0.31 0.007 80)',
+      '--oxlyc-ink-20': 'oklch(0.42 0.008 277)',
+      '--oxlyc-ink-10': 'oklch(0.34 0.008 277)',
+      '--oxlyc-ink-05': 'oklch(0.30 0.008 277)',
+      '--oxlyc-line': 'oklch(0.36 0.009 277)',
+      '--oxlyc-line-soft': 'oklch(0.31 0.008 277)',
       '--oxlyc-accent': 'var(--oxlyc-studio-accent)',
       '--oxlyc-studio-accent': 'oklch(0.74 0.135 280)',
-      '--oxlyc-studio-bg': 'oklch(0.17 0.004 270)',
-      '--oxlyc-studio-surface': 'oklch(0.215 0.005 270)',
-      // 暗底下 soft 混合比要更高，否则选中高亮(侧栏行/节点选中/上手步骤)几乎看不出（浅色 12% 够、暗色压没）。
+      '--oxlyc-studio-bg': 'oklch(0.192 0.007 277)',
+      '--oxlyc-studio-surface': 'oklch(0.245 0.009 277)',
+      // 暗底下用双倍混合比，兼顾选中底色与强调文字的对比度。
       // in srgb 的原因见浅色块同名 token 处（暗色 paper h=80，走 oklch 会把选中态混成橄榄绿）。
-      '--oxlyc-accent-soft': 'color-mix(in srgb, var(--oxlyc-accent) 26%, var(--oxlyc-paper))',
+      '--oxlyc-accent-soft': 'color-mix(in srgb, var(--oxlyc-accent) 18%, var(--oxlyc-paper))',
       '--oxlyc-danger': 'oklch(0.72 0.16 25)',
       '--oxlyc-warning': 'oklch(0.78 0.13 75)',
-      '--oxlyc-focus': 'color-mix(in srgb, var(--oxlyc-accent) 50%, transparent)',
       // 时间轴三轨：暗底提亮以保持可辨（fork 未覆盖，本次补）。
       '--oxlyc-track-text': 'oklch(0.75 0.15 305)',
       '--oxlyc-track-image': 'oklch(0.72 0.13 200)',

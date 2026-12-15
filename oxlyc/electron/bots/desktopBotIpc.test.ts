@@ -2,6 +2,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { shotBlockingChoicesForModel } from '../shared/shotBlockingModelChoice';
+import * as shotCatalog from '../capabilityCore/availableModels';
+import * as shotSettings from '../settings/shotBlockingModelPreferences';
 const readiness = vi.hoisted(() => ({ desktop: vi.fn(async () => {}), portable: vi.fn(async () => {}) }));
 vi.mock('../desktopStartupReadiness', () => ({ waitForDesktopStartup: readiness.desktop }));
 vi.mock('../ai/hermes/portableRuntimeBinding', () => ({ waitForPortableRuntimeReady: readiness.portable }));
@@ -20,6 +23,7 @@ const { restoreDefaults, modelRequest, handlers, roots, requestRpc, requestHomeR
 vi.mock('../roles/roleDefaults', () => ({ hasBundledRoleDefaults: (profile: string) => profile === 'oxlyc-bot-jingzai', restoreBundledRoleDefaults: restoreDefaults }));
 vi.mock('./desktopBotProjectScope', async importOriginal => ({ ...(await importOriginal<typeof import('./desktopBotProjectScope')>()), ensureDesktopProjectScopePlugin: vi.fn() }));
 vi.mock('./projectBotHome', () => ({
+  ensureProjectBotCanvasServer: vi.fn(),
   ensureBotDramaServer: vi.fn(),
   projectBotHome: (scope: { dir: string }) => path.join(scope.dir, 'native'),
   projectBotProfileHome: (scope: { dir: string }, profile: string) => path.join(scope.dir, 'native', 'profiles', profile),
@@ -38,12 +42,13 @@ vi.mock('../ai/hermes/hermesHome', () => ({
 vi.mock('../kanban/projectBoard', async importOriginal => ({ ...(await importOriginal<typeof import('../kanban/projectBoard')>()), projectBoardContext: () => ({ boardId: 'board', projectName: 'Test' }) }));
 vi.mock('./hermesProfileBridge', () => ({ callHermesProfile: bridge }));
 import { registerDesktopBotIpc } from './desktopBotIpc';
+import { hasPendingProjectOperations } from '../projects/projectResetGuard';
 import { ensureProjectBotHome } from './projectBotHome';
 import { ensureAllRoleProfiles } from '../ai/hermes/roleProfileSync';
 vi.mock('../ai/hermes/providerActivityPlugin', () => ({ ensureProviderActivityPlugin: vi.fn() }));
 import { ensureProviderActivityPlugin } from '../ai/hermes/providerActivityPlugin';
 import { providerActivities } from '../ai/providerActivity';
-import { listDesktopBotSessionWork, resetDesktopBotWorkStateForTests, trackDesktopBotSession } from './desktopBotWorkState';
+import { hasProjectDesktopBotWork, listDesktopBotSessionWork, resetDesktopBotWorkStateForTests, trackDesktopBotSession } from './desktopBotWorkState';
 let root: string;
 const invoke = (kind: string, request: Record<string, unknown> = {}) => handlers.get('oxlyc:bots:desktop')!({ sender: { id: 1, once: vi.fn(), isDestroyed: () => false, send } }, { projectId: 'a', kind, ...request });
 beforeEach(() => {
@@ -126,9 +131,15 @@ it('never admits a backend request after failed preparation and permits a later 
   await expect(invoke('rpc', { method: 'profiles.list' })).resolves.toEqual({});
   expect(ensureAllRoleProfiles).toHaveBeenCalledTimes(2);
 });
+it('resuming an explicitly idle session with a retained turn does not register a new task', async () => {
+  requestRpc.mockResolvedValue({ session_id: 'runtime', running: false, inflight: { assistant: 'last reply' }, info: { cwd: roots.get('a') } });
+  await invoke('rpc', { profile: 'gaffer', method: 'session.resume', params: { session_id: 'runtime' } });
+  expect(hasProjectDesktopBotWork('a')).toBe(false);
+});
 it('prepares activity transport for native user-created profiles before they send model requests', async () => {
   await invoke('rpc', { profile: 'film-director', method: 'profiles.create', params: { name: 'user-bot' } });
   expect(ensureProviderActivityPlugin).toHaveBeenCalledWith(path.join(roots.get('a')!, 'native/profiles/user-bot'));
+  expect((await import('./projectBotHome')).ensureProjectBotCanvasServer).toHaveBeenCalledWith(expect.objectContaining({ id: 'a' }), 'user-bot');
   expect((await import('./projectBotHome')).ensureBotDramaServer).toHaveBeenCalledWith(expect.objectContaining({ id: 'a' }), 'user-bot');
 });
 it('routes provider activity by exact project/profile/session and restores it in a busy snapshot', async () => {
@@ -513,10 +524,13 @@ it('keeps local shell responsive but waits for desktop and portable admission be
   await vi.waitFor(() => expect(readiness.portable).toHaveBeenCalledOnce());
   expect(ensureProjectBotHome).not.toHaveBeenCalled();
   expect(requestHomeRpc).not.toHaveBeenCalled();
+  expect(hasPendingProjectOperations('a')).toBe(false);
+  roots.set('a', path.join(root, 'renamed-while-downloading'));
   readyPortable();
   await expect(list).resolves.toEqual({});
   expect(ensureAllRoleProfiles).toHaveBeenCalledOnce();
   expect(requestHomeRpc).toHaveBeenCalledOnce();
+  expect(requestHomeRpc.mock.lastCall![0]).toBe(path.join(roots.get('a')!, 'native'));
 });
 
 it('does not prepare profiles after a failed download and accepts the next explicit retry', async () => {
@@ -528,3 +542,63 @@ it('does not prepare profiles after a failed download and accepts the next expli
   await expect(invoke('rpc', { method: 'profiles.list' })).resolves.toEqual({});
   expect(requestHomeRpc).toHaveBeenCalledOnce();
 });
+
+it('records only the human shot-model choice from the owning BOT card, including a resumed native request', async () => {
+  const profile = 'production-designer', home = path.join(roots.get('a')!, 'native')
+  const row = {vendor:'demo',vendorName:'我的服务',modelKey:'art',label:'画师',kind:'image' as const,
+    imageTaskKinds:['text_to_image','image_edit'] as ('text_to_image'|'image_edit')[]}
+  const values = shotBlockingChoicesForModel(row)
+  const catalog=vi.spyOn(shotCatalog,'listAvailableModels').mockReturnValue([{...row,shotBlockingChoices:values}])
+  const validate=vi.spyOn(shotSettings,'assertShotBlockingModelAvailable').mockReturnValue(row)
+  const save=vi.spyOn(shotSettings,'setShotBlockingModelPreference').mockReturnValue({selected:{},unavailable:{}})
+  try {
+    await invoke('rpc',{profile,method:'profiles.list'})
+    const card = {id:'actual-card',method:'clarify',params:{questions:[
+      {qid:'first',choices:[values.initial+' (Recommended)','稍后选择']},
+      {qid:'edit',choices:[values.edit,'稍后选择']},
+      {qid:'unrelated',choices:['横屏 (Recommended)','竖屏']}]}}
+    state.emit(profile,{type:'server.request',session_id:'s',payload:card},home)
+    expect(send.mock.lastCall?.[1].event.payload.params.questions.map((q:{choices:string[]})=>q.choices[0]))
+      .toEqual([values.initial,values.edit,'横屏 (Recommended)'])
+    expect(save).not.toHaveBeenCalled()
+    const params={request_id:card.id,question_id:'first',answer:values.initial}
+    requestRpc.mockResolvedValue({status:'ok'})
+    await invoke('rpc',{profile,projectId:'b',method:'clarify.lock',params})
+    await invoke('rpc',{profile:'gaffer',method:'clarify.lock',params})
+    expect(save).not.toHaveBeenCalled()
+    await invoke('rpc',{profile,method:'clarify.lock',params})
+    expect(save).toHaveBeenCalledExactlyOnceWith('initial',{vendor:'demo',modelKey:'art'})
+    requestRpc.mockResolvedValue({ok:true}) // canonicalGateway's direct request.respond acknowledgment
+    await invoke('rpc',{profile,method:'request.answer',params:{id:card.id,result:{answers:{edit:values.edit},outcome:'submitted'}}})
+    expect(save).toHaveBeenLastCalledWith('edit',{vendor:'demo',modelKey:'art'})
+    const resumed={...card,id:'restored'}
+    requestRpc.mockResolvedValue({session_id:'s',info:{cwd:roots.get('a')},open_requests:[resumed]})
+    const snapshot=await invoke('rpc',{profile,method:'session.resume',params:{session_id:'s'}})
+    expect(snapshot.open_requests[0].params.questions[0].choices[0]).toBe(values.initial)
+    requestRpc.mockResolvedValue({status:'expired'})
+    await invoke('rpc',{profile,method:'clarify.lock',params:{...params,request_id:'restored'}})
+    requestRpc.mockResolvedValue({status:'ok'})
+    await invoke('rpc',{profile,method:'clarify.lock',params:{...params,request_id:'restored',question_id:'edit',answer:values.edit}})
+    expect(save).toHaveBeenCalledTimes(2)
+    state.emit(profile,{type:'server.request',session_id:'s',payload:card},home)
+    state.emit(profile,{type:'request.cancel',session_id:'s',payload:{request_id:card.id}},home)
+    await invoke('rpc',{profile,method:'clarify.lock',params})
+    expect(save).toHaveBeenCalledTimes(2)
+    const input={profile,method:'prompt.submit',params:{session_id:'s',text:'把垫图换成画师'}}
+    requestRpc.mockResolvedValue({status:'busy'})
+    await invoke('rpc',input)
+    expect(save).toHaveBeenCalledTimes(2)
+    requestRpc.mockResolvedValue({status:'streaming'})
+    await invoke('rpc',input)
+    expect(save).toHaveBeenCalledTimes(3)
+    expect(save).toHaveBeenLastCalledWith('edit',{vendor:'demo',modelKey:'art'})
+    const group={profile,method:'groups.send',params:{room_id:'cast',payload:{text:'首图用画师'}}}
+    requestRpc.mockResolvedValue({accepted:true,event:{room_id:'other',kind:'message.user'}})
+    await invoke('rpc',group)
+    expect(save).toHaveBeenCalledTimes(3)
+    requestRpc.mockResolvedValue({accepted:true,event:{room_id:'cast',kind:'message.user'}})
+    await invoke('rpc',group)
+    expect(save).toHaveBeenCalledTimes(4)
+    expect(save).toHaveBeenLastCalledWith('initial',{vendor:'demo',modelKey:'art'})
+  } finally { save.mockRestore(); validate.mockRestore(); catalog.mockRestore() }
+})

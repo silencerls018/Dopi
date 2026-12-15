@@ -1,32 +1,48 @@
-// Hermes MCP 注册（Phase 4 oxlyc 工具桥）。
-//
-// 把 oxlyc 的 MCP HTTP server 注册进 Hermes 的 profile config.yaml。
-// 各角色使用稳定且独立的 server key，避免 multiplex 按名称缓存时只给首个角色挂载。
-// Hermes 用 `--profile oxlyc` 拉起时 HERMES_HOME = <root>/profiles/oxlyc/，
-// config.yaml 就在该目录。这里做「合并而非覆盖」：保留 Hermes 已有的其它 mcp_servers。
-//
-// 不引 YAML 依赖（P1 极简）：用安全的行级合并——只维护我们自己的 `oxlyc:` 条目，
-// 其余内容原样保留。config.yaml 是 Hermes 自己写的 YAML，行级插入到 mcp_servers 块内
-// 最稳妥（Hermes 的 mcp_config.py 对 config 的读写也是完整 dict 替换，我们对整块做
-// 语义化 upsert，不手拼 YAML 结构）。
 import fs from 'node:fs'
 import path from 'node:path'
 import { createHash } from 'node:crypto'
+import { isMap, isScalar, isSeq, parseDocument, Scalar, type Document } from 'yaml'
 import { renameSyncWithRetry } from '../jsonFile'
 import { hermesConfigPath as resolveConfigPath, hermesProfileHome as resolveProfileHome, hermesActiveProfile } from '../ai/hermes/hermesHome'
 import { withLibtvMcpRegistration } from '../catalog/libtvMcpProfiles'
 import { libtvMcpConfigured } from '../catalog/libtvMcpStore'
+import { canvasProfileName, CANVAS_TOOL_PROTOCOL_PLUGIN } from '../ai/hermes/canvasAssistantConfig'
+import { ensureProfilePluginEnabled } from '../ai/hermes/roleProfileConfig'
+import { installCanvasToolProtocol } from '../ai/hermes/roleWikiPlugin'
+import { CANVAS_ASSISTANT_MCP_PATH, verifyCanvasScopeToken } from './canvasAssistantScope'
+import { readMcpPort } from './lockfile'
 
 const SERVER_NAME = 'oxlyc'
 const SAFE_PROFILE_RE = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/
+
+function refreshCanvasBridge(text: string, doc: Document, profile: string, server: string): string {
+  const port = readMcpPort()
+  if (!port) return text
+  const base = ['mcp_servers', server]
+  const url = doc.getIn([...base, 'url'])
+  const liveUrl = `http://127.0.0.1:${port}${CANVAS_ASSISTANT_MCP_PATH}`
+  if (typeof url !== 'string' || !/^http:\/\/127\.0\.0\.1:\d+\/mcp\/canvas$/.test(url)) return text
+  const auth = doc.getIn([...base, 'headers', 'Authorization'])
+  const scope = typeof auth === 'string' && auth.startsWith('Bearer ') ? verifyCanvasScopeToken(auth.slice(7)) : null
+  if (!scope || scope.turnLease) return text
+  if (profile !== canvasProfileName(scope)) return text
+  const searchMode = ['tools', 'tool_search', 'enabled']
+  const tools = doc.get('tools', true)
+  const search = doc.getIn(['tools', 'tool_search'], true)
+  const updateSearch = (tools === undefined || isMap(tools)) && (search === undefined || isMap(search))
+    && doc.getIn(searchMode) !== 'off'
+  if (url === liveUrl && !updateSearch) return text
+  if (url !== liveUrl) doc.setIn([...base, 'url'], liveUrl)
+  if (updateSearch) doc.setIn(searchMode, 'off')
+  return doc.toString()
+}
 
 /** Hermes caches MCP connections by server name across multiplexed profiles. */
 export function oxlycMcpServerName(profile: string): string {
   return profile === 'oxlyc' ? SERVER_NAME : `oxlyc_${createHash('sha256').update(profile).digest('hex').slice(0, 16)}`
 }
 
-/** Run before spawning the gateway, including before any project has been opened. */
-export function prepareHermesMcpProfiles(root: string): void {
+export function configuredHermesProfiles(root: string) {
   const profiles = [{ name: 'default', home: root }]
   const directory = path.join(root, 'profiles')
   if (fs.existsSync(directory)) {
@@ -36,26 +52,40 @@ export function prepareHermesMcpProfiles(root: string): void {
       }
     }
   }
+  return profiles.filter(profile => fs.existsSync(path.join(profile.home, 'config.yaml')))
+}
+
+/** Prepare existing registrations before spawn and count configured profiles for the cold-start budget. */
+export function prepareHermesMcpProfiles(root: string): number {
+  const profiles = configuredHermesProfiles(root)
   for (const profile of profiles) {
     const configPath = path.join(profile.home, 'config.yaml')
-    if (!fs.existsSync(configPath)) continue
     const text = fs.readFileSync(configPath, 'utf8')
+    // Multiplex discovers existing canvas profiles at startup and caches even an empty plugin list.
+    // Upgrade the app-owned profile before that discovery, including when it is opened much later.
+    const doc = parseDocument(text)
+    const servers = doc.get('mcp_servers', true)
+    if (doc.errors.length || !isMap(servers)) continue
+    const canvasServerPattern = /^canvas-[a-f0-9]{20}$/.test(profile.name)
+      ? new RegExp(`^canvas_${profile.name.slice(7)}(?:_v[0-9]+)?$`) : null
+    const server = servers.items.map(pair => isScalar(pair.key) ? String(pair.key.value) : '')
+      .find(key => canvasServerPattern?.test(key))
+    if (server) {
+      const current = refreshCanvasBridge(text, doc, profile.name, server)
+      const next = installCanvasToolProtocol(profile.home) ? ensureProfilePluginEnabled(current, CANVAS_TOOL_PROTOCOL_PLUGIN) : current
+      if (next !== text) atomicWrite(configPath, next)
+      continue
+    }
     const name = oxlycMcpServerName(profile.name)
-    let hasBridge = false
-    const migrated = text.replace(/^mcp_servers:[ \t]*\r?\n((?:[ \t]+[^\n]*(?:\n|$)|[ \t]*\r?\n)*)/m, (block) => {
-      const legacy = /^ {2}oxlyc:[ \t]*\r?\n((?: {3,}[^\n]*(?:\n|$)|[ \t]*\r?\n)*)/m
-      const scoped = new RegExp(`^ {2}${name}:`, 'm').test(block)
-      hasBridge = scoped || legacy.test(block)
-      if (name === SERVER_NAME) return block
-      return block.replace(legacy, (_entry: string, body: string) => scoped ? '' : `  ${name}:\n${body}`)
-    })
-    if (!hasBridge) continue // Never add a bridge to unrelated user/BOT profiles.
-    const next = migratePlatformMcpName(migrated, name)
-    if (next !== text) atomicWrite(configPath, next)
+    if (!servers.has(name) && !servers.has(SERVER_NAME)) continue
+    if (!migrateBridgeName(doc, name)) continue
+    const next = doc.toString({ lineWidth: 0 })
+    atomicWrite(configPath, next)
     if (fs.readFileSync(configPath, 'utf8') !== next) {
       throw new Error(`Hermes MCP configuration verification failed for profile ${profile.name}`)
     }
   }
+  return profiles.length
 }
 
 export type OxlycMcpRegistration = {
@@ -79,13 +109,7 @@ export function hermesConfigPath(profile = 'oxlyc', homeDir?: string): string {
   return path.join(hermesProfileHome(profile, homeDir), 'config.yaml')
 }
 
-/**
- * 把 oxlyc MCP server 注册进 Hermes config.yaml。
- * 用行级文本合并：只替换我们自己的 `  oxlyc:` 条目（YAML 二级 key），其它内容原样保留。
- * 采用「按行扫描 + 找到 mcp_servers 块后插入」的策略，避免引入 YAML 依赖且不破坏其它条目。
- *
- * 返回注册结果；任何异常返回 null（调用方只记日志，不阻断 app）。
- */
+/** Register the authenticated local server in Hermes' profile, including flow-style and JSON configs. */
 export function registerOxlycMcpInHermes(input: {
   /** Hermes MCP HTTP server 的完整 URL，如 http://127.0.0.1:49152/mcp */
   url: string
@@ -93,6 +117,8 @@ export function registerOxlycMcpInHermes(input: {
   token: string
   /** Hermes profile 名（默认 oxlyc）。 */
   profile?: string
+  /** Connect the DOPI-managed main profile's Webapp (CLI) toolset as well. */
+  officialWebapp?: boolean
   /** 覆盖 homeDir（测试注入）。 */
   homeDir?: string
 }): { configPath: string; installed: boolean } | null {
@@ -107,26 +133,27 @@ export function registerOxlycMcpInHermes(input: {
 
   try {
     fs.mkdirSync(path.dirname(configPath), { recursive: true })
-    let text = ''
-    try {
-      text = fs.readFileSync(configPath, 'utf8')
-    } catch {
-      text = ''
+    const text = fs.existsSync(configPath) ? fs.readFileSync(configPath, 'utf8') : ''
+    const doc = parseDocument(text)
+    if (doc.errors.length || (doc.contents !== null && !isMap(doc.contents))) return null
+    const servers = doc.get('mcp_servers')
+    if (servers !== undefined && servers !== null && !isMap(servers)) return null
+    if (!isMap(servers)) doc.set('mcp_servers', doc.createNode({}))
+    let changed = migrateBridgeName(doc, serverName)
+    const base = ['mcp_servers', serverName]
+    const fields: [string[], string | number | boolean][] = [
+      [['url'], safeUrl], [['headers', 'Authorization'], `Bearer ${safeToken}`], [['enabled'], true], [['timeout'], 600],
+    ]
+    for (const [keys, value] of fields) {
+      const field = [...base, ...keys]
+      if (doc.getIn(field) === value) continue
+      const node = new Scalar(value)
+      if (typeof value === 'string') node.type = Scalar.QUOTE_DOUBLE
+      doc.setIn(field, node)
+      changed = true
     }
-
-    // 我们的条目（YAML 二级，缩进两空格；与 Hermes mcp_config 风格一致）。
-    const entry = [
-      `  ${serverName}:`,
-      '    url: "' + safeUrl + '"',
-      '    headers:',
-      '      Authorization: "Bearer ' + safeToken + '"',
-      '    enabled: true',
-      '    timeout: 600',
-    ].join('\n')
-
-    // Remove our legacy shared name, leaving other MCP servers untouched.
-    const migrated = serverName === SERVER_NAME ? text : upsertMcpServerEntry(text, SERVER_NAME, '')
-    const local = migratePlatformMcpName(upsertMcpServerEntry(migrated, serverName, entry), serverName)
+    if (input.officialWebapp && enableWebappCanvasTools(doc, serverName)) changed = true
+    const local = changed ? doc.toString({ lineWidth: 0 }) : text
     const next = withLibtvMcpRegistration(local, safeUrl.replace(/\/mcp$/, '/libtv-mcp'), safeToken, libtvMcpConfigured(), profile)
     atomicWrite(configPath, next)
     return { configPath, installed: true }
@@ -135,76 +162,52 @@ export function registerOxlycMcpInHermes(input: {
   }
 }
 
-function migratePlatformMcpName(text: string, serverName: string): string {
-  // Only rename existing opt-ins; do not enable MCP on a platform that disabled it.
-  return text.replace(/^(?:platform_toolsets|toolsets|[ \t]+disabled_toolsets):[ \t]*\r?\n(?:(?:[ \t].*|)[\r\n]+)*/gm, (block) =>
-    block.replace(/^(\s*-\s*)(?:oxlyc|mcp-oxlyc)(\s*)$/gm, `$1${serverName}$2`))
+export function enableWebappCanvasTools(doc: Document, name: string): boolean {
+  const field = ['platform_toolsets', 'cli']
+  const saved = doc.getIn(field, true)
+  // Legacy hermes config set sometimes stored a list as a quoted string.
+  const legacyList = isScalar(saved) && typeof saved.value === 'string' && saved.value.trim().startsWith('[')
+    ? parseDocument(saved.value) : undefined
+  const cli = legacyList && !legacyList.errors.length ? legacyList.contents : saved
+  if (!isSeq(cli)) return false // The default CLI toolset already includes enabled servers.
+  const entries = cli.items.map(item => isScalar(item) ? item.value : undefined)
+  const servers = doc.get('mcp_servers', true)
+  const isServer = (entry: unknown) => typeof entry === 'string' && isMap(servers)
+    && (servers.has(entry) || (entry.startsWith('mcp-') && servers.has(entry.slice(4))))
+  // Native empty/no_mcp lists opt out. On a nonempty list without an
+  // explicit server, adding the first server would hide every other MCP.
+  if (entries.includes('no_mcp') || !entries.some(isServer) ||
+      entries.includes(name) || entries.includes('mcp-' + name)) return false
+  cli.add(new Scalar(name))
+  if (cli !== saved) doc.setIn(field, cli)
+  return true
 }
 
-/**
- * 行级 upsert `mcp_servers` 下的二级 key 条目。
- * - 若文件已有 `mcp_servers:` 块 → 在块内删除同名 key 的旧条目，再插入新条目。
- * - 若没有 `mcp_servers:` → 在文件末尾追加空行 + `mcp_servers:` + 条目。
- */
-function upsertMcpServerEntry(text: string, key: string, entry: string): string {
-  const lines = text.split('\n')
-  let mcpServersIndex = -1
-  for (let i = 0; i < lines.length; i += 1) {
-    if (/^mcp_servers:\s*$/.test(lines[i])) {
-      mcpServersIndex = i
-      break
+function migrateBridgeName(doc: Document, name: string): boolean {
+  let changed = false
+  const servers = doc.get('mcp_servers', true)
+  if (name !== SERVER_NAME && isMap(servers)) {
+    const legacy = servers.items.find(pair => isScalar(pair.key) && pair.key.value === SERVER_NAME)
+    if (legacy && isScalar(legacy.key)) {
+      if (servers.has(name)) servers.delete(SERVER_NAME)
+      else legacy.key.value = name
+      changed = true
     }
   }
-
-  if (mcpServersIndex < 0) {
-    const base = text.replace(/\s*$/, '')
-    return (base ? base + '\n' : '') + 'mcp_servers:\n' + entry + '\n'
-  }
-
-  // 找到 mcp_servers 块结束（下一个非缩进 key 或 EOF）。
-  let blockEnd = lines.length
-  for (let i = mcpServersIndex + 1; i < lines.length; i += 1) {
-    if (/^\S/.test(lines[i]) && lines[i].trim()) {
-      blockEnd = i
-      break
-    }
-  }
-
-  const block = lines.slice(mcpServersIndex + 1, blockEnd)
-  // 删掉同 key 旧条目：匹配以 `  <key>:` 开头的一整段（到下一个同缩进 key 或块结束）。
-  const keyPattern = new RegExp(`^\\s{2}${escapeRegExp(key)}:\\s*$`)
-  const filtered: string[] = []
-  let skipping = false
-  for (const line of block) {
-    if (skipping) {
-      if (!line.trim()) continue
-      // 跳过缩进更深的行（属于旧条目子项）；遇到同级 key 或非缩进行则结束跳过。
-      if (/^\S/.test(line) || /^\s{0,1}\S/.test(line)) {
-        skipping = false
-      } else if (/^\s{3,}\S/.test(line)) {
-        continue
-      } else if (/^\s{2}\S/.test(line)) {
-        skipping = false
-      } else {
-        skipping = false
+  // Migrate existing opt-ins/opt-outs even when the official settings UI saved inline lists.
+  const platforms = doc.get('platform_toolsets', true)
+  const lists = [doc.get('toolsets', true), doc.getIn(['agent', 'disabled_toolsets'], true),
+    ...(isMap(platforms) ? platforms.items.map(pair => pair.value) : [])]
+  for (const list of lists) {
+    if (!isSeq(list)) continue
+    for (const item of list.items) {
+      if (isScalar(item) && item.value !== name && (item.value === SERVER_NAME || item.value === 'mcp-oxlyc')) {
+        item.value = name
+        changed = true
       }
-      if (skipping) continue
     }
-    if (keyPattern.test(line)) {
-      skipping = true
-      continue
-    }
-    filtered.push(line)
   }
-  while (filtered.length && !filtered[filtered.length - 1].trim()) filtered.pop()
-
-  const newBlock = [...filtered, entry]
-  const out = [...lines.slice(0, mcpServersIndex + 1), ...newBlock, ...lines.slice(blockEnd)]
-  return out.join('\n').replace(/\n{3,}/g, '\n\n') + '\n'
-}
-
-function escapeRegExp(value: string): string {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  return changed
 }
 
 function atomicWrite(target: string, content: string): string | null {
@@ -227,10 +230,8 @@ export function readOxlycMcpInstalled(profile = 'oxlyc', homeDir?: string): Oxly
   const configPath = hermesConfigPath(profile, homeDir)
   try {
     const text = fs.readFileSync(configPath, 'utf8')
-    return {
-      configPath,
-      installed: /^mcp_servers:\s*$/m.test(text) && new RegExp(`^\\s{2}${escapeRegExp(oxlycMcpServerName(profile))}:\\s*$`, 'm').test(text),
-    }
+    const doc = parseDocument(text)
+    return { configPath, installed: !doc.errors.length && doc.hasIn(['mcp_servers', oxlycMcpServerName(profile)]) }
   } catch {
     return { configPath, installed: false }
   }

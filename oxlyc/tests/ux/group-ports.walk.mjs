@@ -29,15 +29,6 @@ async function snap(win, name, clip) {
   await win.screenshot({ path: path.join(shotsDir, `${String(n).padStart(2, '0')}-${name}.png`), ...(clip ? { clip } : {}) })
   console.log(`  · shot ${String(n).padStart(2, '0')}-${name}`)
 }
-async function snapNear(win, name, locator, pad = 30) {
-  const box = await locator.boundingBox().catch(() => null)
-  if (!box) { console.error(`  ⚠️ ${name} 没盒子`); return null }
-  await snap(win, name, {
-    x: Math.max(0, box.x - pad), y: Math.max(0, box.y - pad),
-    width: Math.min(1200, box.width + pad * 2), height: Math.min(800, box.height + pad * 2),
-  })
-  return box
-}
 
 const app = await electron.launch({
   executablePath: require('electron'),

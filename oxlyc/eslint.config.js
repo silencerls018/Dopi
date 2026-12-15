@@ -36,8 +36,6 @@ export default tseslint.config(
       'tests/ux/**',
       'tests/transport-spike/**',
       'evals/**',
-      // 3D 预设动作校准台：仅 dev 工具（vite 不打包，独立 Three.js 渲染页），非产品源码，不纳入 lint/token 门禁。
-      'src/devlab/**',
       // 技能(Claude Skill)安装产物:脚本是独立运行体(require/window/node 全局),非本项目源码,不纳入 lint。
       '.agents/**',
       '.claude/**',
@@ -93,7 +91,7 @@ export default tseslint.config(
     },
   },
   {
-    files: ['resources/**/*.mjs', 'prototypes/**/*.mjs'],
+    files: ['resources/**/*.mjs', 'prototypes/**/*.mjs', 'tests/**/*.mjs'],
     languageOptions: {
       globals: { ...globals.node, fetch: 'readonly', Response: 'readonly', AbortSignal: 'readonly' },
     },
@@ -104,18 +102,18 @@ export default tseslint.config(
     languageOptions: { globals: { ...globals.browser, module: 'readonly' } },
   },
   {
-    files: ['resources/native/**/*.cjs'],
+    files: ['resources/native/**/*.cjs', 'tests/**/*.cjs'],
     languageOptions: { sourceType: 'commonjs', globals: globals.node },
     rules: { '@typescript-eslint/no-require-imports': 'off' },
   },
   {
-    files: ['resources/music-workbench/*.js'],
+    files: ['resources/music-workbench/*.js', 'resources/music-workbench/local-player/*.js'],
     languageOptions: { sourceType: 'commonjs', globals: globals.node },
     // These are bundled CommonJS entry points, executed directly by Electron.
     rules: { '@typescript-eslint/no-require-imports': 'off' },
   },
   {
-    files: ['resources/music-workbench/src/*.js'],
+    files: ['resources/music-workbench/src/*.js', 'resources/music-workbench/local-player/ui/*.js'],
     languageOptions: { sourceType: 'script', globals: globals.browser },
   },
 )

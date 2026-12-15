@@ -1,4 +1,3 @@
-import React from 'react'
 import type { NativeCanvasAgent } from '../agent/nativeCanvasClient'
 import { NativeAccountNetworkSwitch } from '../../settings/NativeAccountNetworkSwitch'
 import { AuthorSupport } from '../../../ui/support/AuthorSupport'

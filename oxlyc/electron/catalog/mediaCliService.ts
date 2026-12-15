@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { createHash, randomUUID } from 'node:crypto'
 import { writeJsonFileAtomic } from '../jsonFile'
-import { clearModelCatalogVendorApiKey, mutateCatalog, readCatalog } from './catalogStore'
+import { clearModelCatalogVendorApiKey, mutateCatalog, prepareCatalogApiKey, readCatalog } from './catalogStore'
 import { mediaCliMappings, mediaCliVendor } from './mediaCliCatalog'
 import { cliRecord as rec, mediaCliModelKey, type MediaCliProvider, type MediaCliStatus, type MediaCliCanvas, type MediaCliSelection, type MediaCliState, type MediaCliModel, type MediaCliSync } from './mediaCliContract'
 import { MEDIA_CLI_VERSIONS, mediaCliInstallation, mediaCliRoot, runMediaCli, safeMediaCliError } from './mediaCliProcess'
@@ -226,6 +226,7 @@ async function sync(p: MediaCliProvider): Promise<MediaCliSync> {
   const scope = await requireMediaCliIdentity(p)
   markModelSyncAttempt(mediaCliRoot(p), scope)
   const { models, skipped } = await fetchMediaCliModels(p)
+  const prepared = await prepareCatalogApiKey(p, { apiKey: `media-cli-session:${scope}`, enabled: true })
   await requireMediaCliIdentity(p, scope)
   const existing = readCatalog().models.filter(m => m.vendorKey === p), seen = new Set<string>()
   mutateCatalog(tx => {
@@ -238,7 +239,7 @@ async function sync(p: MediaCliProvider): Promise<MediaCliSync> {
         meta: { ...meta, mediaCliModel: model, mediaCliScope: scope, mediaCliAvailable: true, mediaCliUserEnabled: preferred, mediaCliVersion: MEDIA_CLI_VERSIONS[p] } })
     }
     for (const previous of existing) if (!seen.has(previous.modelKey)) tx.upsertModel({ ...previous, enabled: false, meta: { ...rec(previous.meta), mediaCliAvailable: false, mediaCliUserEnabled: rec(previous.meta).mediaCliAvailable === false ? rec(previous.meta).mediaCliUserEnabled : previous.enabled } })
-    tx.upsertApiKey(p, { apiKey: `media-cli-session:${scope}`, enabled: true })
+    tx.upsertApiKey(prepared)
   })
   return { updated: seen.size, skipped }
 }

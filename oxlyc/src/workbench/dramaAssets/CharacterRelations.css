@@ -12,9 +12,11 @@
 .dr-character-graph {
   container-type: inline-size;
   overflow: auto;
+  overscroll-behavior: contain;
+  min-width: 0;
   min-height: 0;
   flex: 1;
-  padding: 14px clamp(12px, 2vw, 28px) 24px;
+  padding: 14px var(--drama-gutter) 24px;
 }
 .dr-graph-controls, .dr-graph-items {
   display: flex;
@@ -22,48 +24,90 @@
   align-items: center;
   gap: 8px;
 }
-.dr-graph-controls select { max-width: 100%; }
+.dr-graph-controls select { min-width: 0; max-width: min(100%, 26em); text-overflow: ellipsis; }
 .dr-graph-body {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(200px, 25%);
   gap: 18px;
   align-items: start;
 }
-.dr-graph-summary { margin: 10px 0; font-size: 13px; color: var(--oxlyc-ink-60); }
+.dr-graph-summary { margin: 8px 0 10px; font-size: 13px; line-height: 20px; font-variant-numeric: tabular-nums; color: var(--oxlyc-ink-60); }
 .dr-graph-viewport {
   position: relative;
   border: 1px solid var(--oxlyc-line);
-  border-radius: 8px;
+  border-radius: var(--oxlyc-radius);
   background-color: var(--oxlyc-bg);
   background-image: var(--drama-dot-grid);
   background-size: 24px 24px;
 }
-.dr-graph-scroll { overflow: auto; max-height: 72vh; }
-.dr-graph-scroll svg { height: auto; display: block; }
-.dr-graph-zoom { position: absolute; right: 7px; bottom: 7px; display: flex; gap: 3px; z-index: 1; }
-.dr-graph-zoom button { padding: 5px; display: grid; place-items: center; }
+.dr-graph-scroll { overflow: auto; max-height: 72vh; border-radius: inherit; }
+.dr-graph-scroll > svg { height: auto; display: block; }
+.dr-graph-zoom {
+  position: absolute;
+  right: 12px;
+  bottom: 12px;
+  z-index: 1;
+  display: flex;
+  padding: 3px;
+  background: var(--oxlyc-paper);
+  border: 1px solid var(--oxlyc-line);
+  border-radius: var(--oxlyc-radius);
+  box-shadow: var(--oxlyc-shadow-md);
+}
+.drama-workspace .dr-graph-zoom button {
+  display: grid;
+  place-items: center;
+  padding: 0;
+  width: 28px;
+  height: 28px;
+  border: 0;
+  background: transparent;
+}
+.drama-workspace .dr-graph-zoom button:enabled:hover { background: var(--oxlyc-accent-soft); color: var(--oxlyc-accent); }
+.drama-workspace .dr-graph-zoom button:focus-visible { outline-offset: -2px; }
 .dr-graph-node { cursor: grab; touch-action: none; }
 .dr-graph-node:active { cursor: grabbing; }
-.dr-graph-node rect { fill: var(--oxlyc-paper); stroke: var(--oxlyc-ink-40); stroke-width: 1.5; }
-.dr-graph-node:hover rect { stroke: var(--oxlyc-media-success); }
+.dr-graph-card { fill: var(--oxlyc-paper); stroke: var(--oxlyc-ink-40); stroke-width: 1.5; }
+.dr-graph-node:hover .dr-graph-card { stroke: var(--oxlyc-accent); }
 .dr-graph-node text { user-select: none; font: 600 13px var(--oxlyc-font-sans), sans-serif; fill: var(--oxlyc-ink); pointer-events: none; }
-.dr-graph-node.selected rect { fill: color-mix(in srgb, var(--oxlyc-media-success) 16%, var(--oxlyc-paper)); stroke: var(--oxlyc-media-success); stroke-width: 2; }
-.dr-graph-node.selected text { fill: var(--oxlyc-media-success); }
-.dr-graph-node:focus-visible rect { stroke: var(--oxlyc-accent); stroke-width: 3; }
+.dr-graph-thumbnail { fill: var(--oxlyc-ink-05); stroke: var(--oxlyc-line); }
+.dr-graph-empty-photo { color: var(--oxlyc-ink-40); pointer-events: none; }
+.dr-graph-node .dr-graph-status { font-size: 11px; font-weight: 450; fill: var(--oxlyc-ink-60); }
+.dr-graph-node.selected .dr-graph-card { fill: var(--oxlyc-accent-soft); stroke: var(--oxlyc-accent); stroke-width: 2; }
+.dr-graph-node.selected .dr-graph-status { fill: var(--oxlyc-ink-80); }
+.dr-graph-node:focus-visible .dr-graph-card { stroke: var(--oxlyc-accent); stroke-width: 3; }
 .dr-graph-edge { cursor: pointer; }
 .dr-character-graph .dr-graph-node:focus, .dr-character-graph .dr-graph-edge:focus { outline: none; }
-.dr-graph-hit { stroke: transparent; stroke-width: 15; }
-.dr-graph-line { stroke: color-mix(in srgb, var(--oxlyc-media-accent) 55%, var(--oxlyc-paper)); pointer-events: none; }
+.dr-graph-hit { fill: none; stroke: transparent; stroke-width: 15; pointer-events: stroke; }
+.dr-graph-line { fill: none; stroke: color-mix(in srgb, var(--oxlyc-media-accent) 78%, var(--oxlyc-paper)); pointer-events: none; }
 .dr-graph-edge:is(:hover, .selected, :focus-visible) .dr-graph-line { stroke: var(--oxlyc-media-accent); stroke-width: 3; }
 .dr-graph-edge text { fill: var(--oxlyc-ink); font-size: 12px; paint-order: stroke; stroke: var(--oxlyc-bg); stroke-width: 4px; }
 .dr-graph-edge:is(:hover, .selected, :focus-visible) text { fill: var(--oxlyc-media-accent); }
-.dr-graph-body aside { min-width: 0; overflow-wrap: anywhere; padding: 16px; margin-top: 38px; border: 1px solid var(--oxlyc-line); border-radius: 8px; background: var(--drama-panel, var(--oxlyc-paper)); }
+.dr-graph-edge:not(:hover, :focus-visible) .dr-graph-label-on-focus { display: none; }
+.dr-graph-body aside {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  padding: 16px;
+  margin-top: 38px;
+  border: 1px solid var(--oxlyc-line);
+  border-radius: var(--oxlyc-radius);
+  background: var(--drama-panel, var(--oxlyc-paper));
+  box-shadow: var(--oxlyc-shadow-sm);
+}
 .dr-graph-body aside h3 { margin: 0; font-size: 18px; }
 .dr-graph-body aside p { color: var(--oxlyc-ink-60); font-size: 13px; margin: 4px 0 0; }
-.dr-graph-body aside section { margin-top: 16px; }
-.dr-graph-body aside h4 { margin: 6px 0; font-size: 13px; }
-.dr-graph-items button { font-size: 12px; padding: 4px 7px; }
-.dr-graph-body blockquote { white-space: pre-line; padding: 0 0 0 10px; margin: 8px 0; border-left: 2px solid var(--oxlyc-line); }
+.dr-graph-body aside section { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--oxlyc-line-soft); }
+.dr-graph-body aside h4 { margin: 0 0 7px; font-size: 13px; }
+.drama-workspace .dr-graph-items button { max-width: 100%; white-space: normal; overflow-wrap: anywhere; font-size: 12px; padding: 4px 7px; min-height: 28px; }
+.dr-graph-body blockquote {
+  white-space: pre-line;
+  padding-inline-start: 10px;
+  margin: 8px 0;
+  border-inline-start: 2px solid var(--oxlyc-accent);
+  color: var(--oxlyc-ink-80);
+  font-size: 13px;
+  line-height: 1.65;
+}
 @media (max-width: 760px) {
   .dr-graph-body { grid-template-columns: minmax(0, 1fr); gap: 10px; }
   .dr-graph-body aside { margin-top: 0; }

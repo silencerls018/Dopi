@@ -1,0 +1,37 @@
+.pet-plaything {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  filter: drop-shadow(0 1px 1px rgb(52 26 62 / 22%));
+}
+.pet-plaything, .pet-plaything * { pointer-events: none; }
+
+@media (prefers-reduced-motion: no-preference) {
+  :is([data-toy-state="flying"], [data-toy-state="rolling"]) .pet-plaything__wheel {
+    transform-box: fill-box;
+    transform-origin: center;
+    animation: pet-toy-wheel .57s linear infinite;
+  }
+  :is([data-toy-state="flying"], [data-toy-state="rolling"]) .pet-plaything__key {
+    transform-box: fill-box;
+    transform-origin: center;
+    animation: pet-toy-key .65s ease-in-out infinite alternate;
+  }
+  :is([data-toy-state="flying"], [data-toy-state="rolling"]) .pet-plaything__ear {
+    transform-box: fill-box;
+    transform-origin: 65% 86%;
+    animation: pet-toy-ear .31s ease-in-out infinite alternate;
+  }
+  :is([data-toy-state="flying"], [data-toy-state="rolling"]) .pet-plaything__ear--far {
+    transform-origin: 22% 82%;
+    animation-delay: -.16s;
+  }
+  :is([data-toy-state="flying"], [data-toy-state="rolling"]) .pet-plaything__stripe {
+    animation: pet-toy-stripe .28s linear infinite;
+  }
+}
+@keyframes pet-toy-wheel { to { transform: rotate(360deg); } }
+@keyframes pet-toy-key { to { transform: scaleX(-1); } }
+@keyframes pet-toy-ear { from { transform: rotate(-7deg); } to { transform: rotate(9deg); } }
+@keyframes pet-toy-stripe { to { stroke-dashoffset: -19; } }

@@ -1,4 +1,3 @@
-/* global Response, Request */
 import { describe, it, expect, vi } from 'vitest'
 import { createRequire } from 'node:module'
 const { prepareMusicPreview, registerMusicPreview } = createRequire(import.meta.url)('../resources/music-workbench/music-preview')

@@ -7,6 +7,11 @@ import { describeBoundWritingSkill, isBoundWritingSkillId, readBoundWritingSkill
 
 export type ResolvedNativeCanvasSkill = { id: string; name: string; path: string }
 export type PreparedNativeCanvasSkill = ResolvedNativeCanvasSkill & { content: string }
+
+/** Scoped breakdowns read the authoritative package with oxlyc_read_draft_skill. */
+export function nativePromptSkills(input: { execution?: unknown; scope?: string; skills: ResolvedNativeCanvasSkill[] }) {
+  return input.execution && input.scope === 'drama' ? [] : input.skills
+}
 const MANAGED_NAME = /^oxlyc-native-[0-9a-f]{24}$/
 const MANIFEST = 'oxlyc-native-skills.json'
 

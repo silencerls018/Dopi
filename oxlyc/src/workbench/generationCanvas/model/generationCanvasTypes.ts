@@ -68,6 +68,7 @@ export type GenerationNodeRunRecord = {
   assetRefId?: string
   progress?: GenerationNodeProgress
   resultId?: string
+  shotBlockingCue?: GenerationNodeResult['shotBlockingCue']
   error?: string
   raw?: unknown
   startedAt: number
@@ -190,6 +191,8 @@ export type GenerationCanvasEdge = {
    * 手动连的边恒无此字段。不参与任何读边/落槽逻辑。
    */
   viaGroupId?: string
+  /** This edge locates the source of a file selected in the target's @ references. */
+  viaPromptReference?: boolean
 }
 
 export type GenerationCanvasEdgeMode =

@@ -1,9 +1,12 @@
+import { canvasDirectoryTools } from './canvasDirectory'
+import { canvasRun } from './fixtures/canvasDirectoryCall'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import crypto from 'node:crypto'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { runDoubaoCanvasTurn } from './doubaoRuntime'
+import { runInterruptibleTurn } from './interruptibleTurn'
 import { nativeCanvasSessionStore } from './sessionStore'
 import { beginCanvasAssistantTurn, scopedCanvasParams } from '../../capabilityCore/canvasAssistantScope'
 import type { NativeCanvasTurnInput } from './runtime'
@@ -36,11 +39,29 @@ function fixture(responses: string[], id = '123456789012345') {
   const callTool = vi.fn(async () => ({ content: [{ type: 'text', text: 'REAL_HOST_RESULT' }] }))
   return { run, callTool, dependencies: { connection, run, createMcpClient: () => ({ listTools: async () => tools, callTool }) } }
 }
-afterEach(() => {
-  for (const root of directories.splice(0)) if (path.dirname(path.resolve(root)) === path.resolve(os.tmpdir()) && path.basename(root).startsWith('oxlyc-doubao-native-test-')) fs.rmSync(root, { recursive: true, force: true })
+afterEach(async () => {
+  for (const root of directories.splice(0)) {
+    if (path.dirname(path.resolve(root)) === path.resolve(os.tmpdir()) && path.basename(root).startsWith('oxlyc-doubao-native-test-')) {
+      await fs.promises.rm(root, { recursive: true, force: true, maxRetries: 4, retryDelay: 100 })
+    }
+  }
 })
 
 describe('Doubao isolated canvas desktop loop', () => {
+  it('keeps individual prompt fences inside the chat content of a valid tool response', async () => {
+    const reply = ['人物特写', '```prompt', '逆光特写 --ar 16:9', '```', '全景', '```prompt', '薄雾中的山谷', '```'].join('\n')
+    const f = fixture([json(reply)])
+    await expect(runDoubaoCanvasTurn({ ...input(), message: '写两个绘图提示词' }, f.dependencies)).resolves.toEqual({ text: reply })
+    expect(f.run.mock.calls[0][3]).toContain('```prompt')
+    expect(f.callTool).not.toHaveBeenCalled()
+  })
+
+  it('checks the chosen account even before the first message of a new chat', async () => {
+    const data = input(), f = fixture([json('完成')])
+    await expect(runDoubaoCanvasTurn({ ...data, expectedDoubaoAccount: 'b'.repeat(64) }, f.dependencies)).rejects.toThrow('账号与这条消息不一致')
+    expect(f.run).not.toHaveBeenCalled()
+    await expect(runDoubaoCanvasTurn({ ...data, expectedDoubaoAccount: account }, f.dependencies)).resolves.toMatchObject({ text: '完成' })
+  })
   it('returns the terminal work draft after a Skill read in a script breakdown', async () => {
     const data = input()
     bindFixtureBreakdownTurn(data)
@@ -91,25 +112,23 @@ describe('Doubao isolated canvas desktop loop', () => {
     } finally { vi.useRealTimers() }
   })
   it.each(['absent', 'five-name-enum', 'stable-loader'] as const)('keeps the account-bound chat while adding attachment reads to %s after an acknowledged run', async legacy => {
-    const data = input(), first = fixture([])
+    const data = input()
     const loader = { name: CREATIVE_SKILL_LOADER_TOOL, inputSchema: { type: 'object' } }
-    await runDoubaoCanvasTurn(data, { ...first.dependencies, createMcpClient: () => ({
-      listTools: async () => [...tools, ...(legacy === 'five-name-enum' ? [LEGACY_FIVE_CREATIVE_SKILL_TOOL] : legacy === 'stable-loader' ? [loader] : [])], callTool: first.callTool,
-    }) })
+    nativeCanvasSessionStore(data).write(`doubao:${account}:123456789012345`, nativeCanvasToolsHash([...tools, ...(legacy === 'five-name-enum' ? [LEGACY_FIVE_CREATIVE_SKILL_TOOL] : legacy === 'stable-loader' ? [loader] : [])], 'json'))
     const original = nativeCanvasSessionStore(data).read()!
     const added = [...tools, loader, { name: CANVAS_CHAT_ATTACHMENT_TOOL, inputSchema: { type: 'object' } }]
     for (let turn = 0; turn < 2; turn++) {
-      const next = fixture([json('', [{ name: CREATIVE_SKILL_LOADER_TOOL, arguments: { name: 'quick-video-prompts' } },
-        { name: CANVAS_CHAT_ATTACHMENT_TOOL, arguments: { attachmentId: 'attached-1' } }]), json('完成')])
+      const next = fixture([json('', [canvasRun(CREATIVE_SKILL_LOADER_TOOL, { name: 'quick-video-prompts' }),
+        canvasRun(CANVAS_CHAT_ATTACHMENT_TOOL, { attachmentId: 'attached-1' })]), json('完成')])
       await runDoubaoCanvasTurn(data, { ...next.dependencies, createMcpClient: () => ({ listTools: async () => added, callTool: next.callTool }) })
       expect(next.run.mock.calls[0][6]).toBe('123456789012345')
-      expect(next.run.mock.calls[0][3]).toContain(CREATIVE_SKILL_LOADER_TOOL)
+      expect(next.run.mock.calls[0][3]).toContain('oxlyc_canvas_directory')
       expect(next.callTool).toHaveBeenCalledTimes(2)
       expect(next.callTool).toHaveBeenCalledWith(CREATIVE_SKILL_LOADER_TOOL, { name: 'quick-video-prompts' })
       expect(next.callTool).toHaveBeenCalledWith(CANVAS_CHAT_ATTACHMENT_TOOL, { attachmentId: 'attached-1' })
       expect(next.run.mock.calls[0][3]).not.toContain('REAL_HOST_RESULT')
       expect(next.run.mock.calls[1][3]).toContain('REAL_HOST_RESULT')
-      expect(nativeCanvasSessionStore(data).read()).toMatchObject({ nativeThreadId: original.nativeThreadId, toolsHash: nativeCanvasToolsHash(added, 'json') })
+      expect(nativeCanvasSessionStore(data).read()).toMatchObject({ nativeThreadId: original.nativeThreadId, toolsHash: nativeCanvasToolsHash(canvasDirectoryTools, 'json') })
     }
   })
 
@@ -117,6 +136,7 @@ describe('Doubao isolated canvas desktop loop', () => {
     const data = input(), first = fixture([])
     const before = [...tools, { name: CREATIVE_SKILL_LOADER_TOOL, inputSchema: { type: 'object' } }]
     await runDoubaoCanvasTurn(data, { ...first.dependencies, createMcpClient: () => ({ listTools: async () => before, callTool: first.callTool }) })
+    nativeCanvasSessionStore(data).write(nativeCanvasSessionStore(data).read()!.nativeThreadId, nativeCanvasToolsHash(before, 'json'))
     const original = nativeCanvasSessionStore(data).read(), next = fixture([])
     next.run.mockRejectedValueOnce(new Error('preflight failed'))
     await expect(runDoubaoCanvasTurn(data, { ...next.dependencies, createMcpClient: () => ({ listTools: async () => [...before,
@@ -132,6 +152,7 @@ describe('Doubao isolated canvas desktop loop', () => {
       expect(blocked.run).not.toHaveBeenCalled(); return
     }
     const first = fixture([]); await runDoubaoCanvasTurn(data, first.dependencies)
+    nativeCanvasSessionStore(data).write(nativeCanvasSessionStore(data).read()!.nativeThreadId, nativeCanvasToolsHash(tools, 'json'))
     const original = nativeCanvasSessionStore(data).read(), next = fixture([])
     const mcp = { listTools: async () => [...tools.map((tool, index) => index === 0 && variation === 'other-change'
       ? { ...tool, description: 'changed' } : tool), { name: CREATIVE_SKILL_LOADER_TOOL, inputSchema: {} }], callTool: next.callTool }
@@ -142,7 +163,7 @@ describe('Doubao isolated canvas desktop loop', () => {
 
   it.each(['connection', 'tools'])('stops promptly while %s is pending and ignores its late result', async phase => {
     const data = input(), controller = new AbortController(); data.signal = controller.signal
-    const f = fixture([])
+    const f = fixture([json('', [canvasRun('oxlyc_read_canvas')])])
     let finish!: () => void, entered!: () => void
     const started = new Promise<void>(resolve => { entered = resolve })
     const delayed = new Promise<void>(resolve => { finish = resolve })
@@ -153,11 +174,12 @@ describe('Doubao isolated canvas desktop loop', () => {
     await expect(result).rejects.toThrow('已停止')
     const release = beginCanvasAssistantTurn(data); release()
     finish(); await Promise.resolve()
-    expect(f.run).not.toHaveBeenCalled()
+    expect(f.run).toHaveBeenCalledTimes(phase === 'connection' ? 0 : 1)
+    expect(f.callTool).not.toHaveBeenCalled()
   })
 
   it('uses one persistent account-bound chat for real host tool receipts; resumes with the newly chosen model', async () => {
-    const data = input(), f = fixture([json('先读取', [{ name: 'oxlyc_read_canvas', arguments: {} }]), json('已完成')])
+    const data = input(), f = fixture([json('先读取', [canvasRun('oxlyc_read_canvas')]), json('已完成')])
     expect(await runDoubaoCanvasTurn(data, f.dependencies)).toEqual({ text: '先读取\n\n已完成' })
     expect(f.run.mock.calls[0][6]).toBeUndefined()
     expect(f.run.mock.calls[1][6]).toBe('123456789012345')
@@ -187,12 +209,15 @@ describe('Doubao isolated canvas desktop loop', () => {
   })
 
   it('rejects a foreign-scope batch before executing any member and never exposes a shell tool', async () => {
-    const f = fixture([json('', [{ name: 'oxlyc_read_canvas', arguments: {} }, { name: 'oxlyc_set_node_prompt', arguments: { projectId: 'other' } }])])
+    const f = fixture([json('', [canvasRun('oxlyc_read_canvas'), canvasRun('oxlyc_set_node_prompt', { projectId: 'other' })])])
     await expect(runDoubaoCanvasTurn(input(), f.dependencies)).rejects.toThrow('其他项目')
     expect(f.callTool).not.toHaveBeenCalled()
     const unsupported = fixture([json('', [{ name: 'exec_command', arguments: { cmd: 'anything' } }])])
     await expect(runDoubaoCanvasTurn(input(), unsupported.dependencies)).rejects.toThrow('未提供的工具')
     expect(unsupported.callTool).not.toHaveBeenCalled()
+    const nested = fixture([json('', [canvasRun('oxlyc_read_canvas'), canvasRun('exec_command')])])
+    await expect(runDoubaoCanvasTurn(input(), nested.dependencies)).rejects.toThrow('未提供的工具')
+    expect(nested.callTool).not.toHaveBeenCalled()
   })
 
   it('releases the lease immediately on stop and does not execute late tool proposals', async () => {
@@ -208,7 +233,7 @@ describe('Doubao isolated canvas desktop loop', () => {
     await started; controller.abort()
     expect(() => scopedCanvasParams(data, 'canvas.read', {})).toThrow('没有执行中的请求')
     const releaseNew = beginCanvasAssistantTurn(data)
-    returnReply({ text: json('', [{ name: 'oxlyc_set_node_prompt', arguments: {} }]), conversationId: '123456789012345', runId: '1' })
+    returnReply({ text: json('', [canvasRun('oxlyc_set_node_prompt')]), conversationId: '123456789012345', runId: '1' })
     await expect(pending).rejects.toThrow()
     expect(f.callTool).not.toHaveBeenCalled()
     expect(() => scopedCanvasParams(data, 'canvas.read', {})).not.toThrow()
@@ -226,6 +251,54 @@ describe('Doubao isolated canvas desktop loop', () => {
     await expect(runDoubaoCanvasTurn(second, stopped.dependencies)).rejects.toThrow('stopped')
     await expect(runDoubaoCanvasTurn(second, stopped.dependencies)).resolves.toMatchObject({ text: '完成' })
     expect(stopped.run.mock.calls[1][6]).toBe('123456789012345')
+  })
+
+  it.each([true, false])('only delivers a queued supplement after the old desktop run confirms its stop (confirmed=%s)', async confirmed => {
+    const data = input(), f = fixture([])
+    const conversationId = '123456789012345', followup = '请显示原图'
+    const ready = vi.fn<NonNullable<NativeCanvasTurnInput['onSteerReady']>>()
+    const stopped = vi.fn(), delivered = vi.fn()
+    let finishStop!: (reason: Error) => void
+    let acknowledge!: () => void, finishReply!: () => void
+    f.run.mockImplementationOnce(async (_location, _inventory, _model, _prompt, signal, _timeout, _id, receipt) => {
+      return new Promise<never>((_resolve, reject) => {
+        finishStop = reject
+        signal.addEventListener('abort', stopped, { once: true })
+        receipt?.({ conversationId, runId: '1' })
+      })
+    }).mockImplementationOnce(async (_location, _inventory, _model, _prompt, _signal, _timeout, _id, receipt) => {
+      const reply = { conversationId, runId: '2', text: json('这是原图') }
+      return new Promise(resolve => {
+        acknowledge = () => receipt?.(reply)
+        finishReply = () => resolve(reply)
+      })
+    })
+    const result = runInterruptibleTurn(turn => runDoubaoCanvasTurn(turn, f.dependencies), { ...data, onSteerReady: ready })
+    await vi.waitFor(() => expect(ready).toHaveBeenCalledWith(expect.any(Function), 'interrupt'))
+    const sent = ready.mock.calls[0][0]!('queued-1', followup).then(delivered)
+    expect(stopped).toHaveBeenCalledOnce()
+    expect(f.run).toHaveBeenCalledOnce()
+    expect(nativeCanvasSessionStore(data).read()?.nativeThreadId).toBe('doubao:' + account + ':' + conversationId)
+    if (!confirmed) {
+      const failures = Promise.all([expect(result).rejects.toThrow('执行结果尚未确认'), expect(sent).rejects.toThrow('执行结果尚未确认')])
+      finishStop(new Error('Desktop disconnected before confirming cancellation'))
+      await failures
+      await expect(runDoubaoCanvasTurn(data, f.dependencies)).rejects.toThrow('尚未确认结束')
+      expect(delivered).not.toHaveBeenCalled()
+      expect(f.run).toHaveBeenCalledOnce()
+      return
+    }
+    finishStop(Object.assign(new Error('stopped'), { doubaoStopped: true }))
+    await vi.waitFor(() => expect(f.run).toHaveBeenCalledTimes(2))
+    expect(f.run.mock.calls[1][6]).toBe(conversationId)
+    expect(f.run.mock.calls[1][3]).toContain(followup)
+    expect(delivered).not.toHaveBeenCalled()
+    acknowledge()
+    await sent
+    expect(delivered).toHaveBeenCalledOnce()
+    finishReply()
+    await expect(result).resolves.toEqual({ text: '这是原图' })
+    expect(f.run).toHaveBeenCalledTimes(2)
   })
 
   it('blocks silent resend when dispatch succeeds but ACK IDs are lost, while preflight failure remains retryable', async () => {
@@ -274,7 +347,7 @@ describe('Doubao isolated canvas desktop loop', () => {
   })
 
   it('rejects unsupported effort/multiple skills before any connection and bounds tool loops', async () => {
-    const f = fixture([json('', [{ name: 'oxlyc_read_canvas', arguments: {} }])])
+    const f = fixture([json('', [canvasRun('oxlyc_read_canvas')])])
     await expect(runDoubaoCanvasTurn({ ...input(), reasoningEffort: 'high' }, f.dependencies)).rejects.toThrow('思考强度')
     await expect(runDoubaoCanvasTurn({ ...input(), skills: [{ id: 'a', name: 'a', path: 'a' }, { id: 'b', name: 'b', path: 'b' }] }, f.dependencies)).rejects.toThrow('一个 Skill')
     expect(f.run).not.toHaveBeenCalled()

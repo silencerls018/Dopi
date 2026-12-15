@@ -21,11 +21,6 @@ export function rememberWorkBuddyInstallation(settingsRoot: string, entry: WorkB
   try { writeJsonFileAtomic(path.join(settingsRoot, 'workbuddy-installation.json'), { executablePath }); }
   catch { /* Discovery remains usable with read-only settings. */ }
 }
-export function normalizeWorkBuddyCandidates(values: unknown[]): string[] {
-  return [...new Set(values.filter((value): value is string => typeof value === 'string' && !!value.trim())
-    .map(value => value.trim().replace(/,\s*-?\d+$/, '').replace(/^"|"$/g, ''))
-    .filter(value => path.isAbsolute(value)))];
-}
 export function isLegacyWorkBuddySelection(file: string): boolean {
   return /^WorkBuddy\.exe$/i.test(path.basename(file)) || /[\\/]@tencent-ai[\\/]agent-sdk[\\/]cli[\\/]/i.test(file);
 }

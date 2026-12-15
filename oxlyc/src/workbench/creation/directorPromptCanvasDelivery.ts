@@ -6,11 +6,12 @@ import { parseSwsPromptLayout } from '../../../electron/kanban/swsPromptLayout'
 import { finalPromptArtifactFileName, videoPromptVariantMarkdown } from '../../../electron/kanban/promptMarkdown'
 import { linkedMarkdownNodePatch } from '../generationCanvas/model/linkedMarkdownPrompts'
 import {
-  findMagicReferenceIntents,
-  magicReferenceReplacement,
-  replaceMagicReferenceOccurrences,
-  type ProjectReferenceCandidate,
+  buildProjectReferenceCandidates, findMagicReferenceIntents, magicReferenceReplacement, pendingCanvasReferenceNames,
+  replaceMagicReferenceOccurrences, type MagicReferenceOccurrence,
 } from '../generationCanvas/nodes/magicReferenceLinks'
+import { uniqueLocalReference } from '../generationCanvas/nodes/applyMagicReferences'
+import { referenceAssetNode } from '../generationCanvas/nodes/magicReferenceConnection'
+import { useProjectCanvasStore } from '../project/projectCanvasStore'
 import { isJsonRecord, parseEmbeddedJson } from './embeddedJson'
 import { parseFinalVideoPromptPackage, type VideoPromptUnit } from '../../../electron/kanban/videoPromptPackage'
 import type { GenerationPlan } from '../../../electron/kanban/videoUnitPlanning'
@@ -136,6 +137,10 @@ export function reconcileDirectorPromptReferences(identity?: { deliveryKey: stri
   const sceneMatch = textNode?.title?.match(/(?:第\s*)?(\d+[-_]\d+)/)
   const sceneLabel = sceneMatch ? sceneMatch[1] : '1-1'
   const targets = store.nodes.filter((node) => node.kind === 'video' && Array.isArray(node.meta?.directorReferenceTags))
+  const project = useProjectCanvasStore.getState()
+  let voices: ReturnType<typeof buildProjectReferenceCandidates> | undefined
+  let pending: ReturnType<typeof pendingCanvasReferenceNames> | undefined
+  const importedVoices = new Map<string, string>()
   for (let index = 0; index < targets.length; index++) {
     let target = targets[index]
     if (identity?.rootTaskId && String(target.meta?.directorPromptUnitKey ?? '').startsWith(`${identity.deliveryKey}:`)
@@ -201,38 +206,29 @@ export function reconcileDirectorPromptReferences(identity?: { deliveryKey: stri
     }
     const latest = useGenerationCanvasStore.getState()
     const currentTarget = latest.nodes.find((node) => node.id === target.id)
-    if (!currentTarget?.prompt) continue
-    const byUrl = new Map<string, ProjectReferenceCandidate>()
-    for (const source of latest.nodes) {
-      const url = source.result?.type === 'audio' ? source.result.url?.trim() || '' : ''
-      const title = source.title.trim()
-      if (!url || !title || byUrl.has(url)) continue
-      byUrl.set(url, {
-        key: `current:${source.id}:${url}`,
-        canvasId: 'current',
-        canvasName: '当前画布',
-        nodeId: source.id,
-        title,
-        url,
-        assetKind: 'audio',
-        currentCanvas: true,
-        node: source,
-      })
-    }
-    const replacements: Array<{ occurrence: { start: number; end: number; text: string }; marker: string }> = []
-    for (const intent of findMagicReferenceIntents(currentTarget.prompt, [...byUrl.values()])) {
-      if (!intent.key.startsWith('voice:') || intent.candidates.length !== 1) continue
-      const candidate = intent.candidates[0]
-      if (connectMissing(candidate.nodeId, currentTarget.id, 'reference')) connected += 1
-      for (const occurrence of intent.occurrences) {
-        replacements.push({ occurrence, marker: magicReferenceReplacement(intent, candidate) })
+    if (!currentTarget?.prompt?.includes('@') || !/音色|参考音|配音/u.test(currentTarget.prompt)) continue
+    voices ??= buildProjectReferenceCandidates({ projectId: project.projectId, activeCanvasId: project.activeCanvasId, canvases: project.canvases,
+      currentNodes: latest.nodes, targetNodeId: '' }).filter(candidate => candidate.assetKind === 'audio')
+    pending ??= pendingCanvasReferenceNames(latest.nodes)
+    const intents = findMagicReferenceIntents(currentTarget.prompt, voices, [], currentTarget.meta?.videoAssetBindings,
+      undefined, project.projectId, currentTarget.kind, { names: pending, targetId: currentTarget.id })
+    const replacements: Array<{ occurrence: MagicReferenceOccurrence; marker: string }> = []
+    for (const intent of intents) {
+      const voice = intent.key.startsWith('voice:') && uniqueLocalReference(intent)
+      if (!voice) continue
+      let sourceId = voice.currentCanvas ? voice.nodeId : importedVoices.get(voice.key)
+      if (!sourceId) {
+        const audio = referenceAssetNode(voice, currentTarget, useGenerationCanvasStore.getState().nodes)
+        latest.restoreGraph([audio], [])
+        importedVoices.set(voice.key, audio.id)
+        sourceId = audio.id
       }
+      if (connectMissing(sourceId, currentTarget.id, 'reference')) connected++
+      for (const occurrence of intent.occurrences) replacements.push({ occurrence, marker: magicReferenceReplacement(intent, voice) })
     }
-    if (replacements.length) {
-      useGenerationCanvasStore.getState().updateNode(currentTarget.id, {
-        prompt: replaceMagicReferenceOccurrences(currentTarget.prompt, replacements),
-      })
-    }
+    if (replacements.length) latest.updateNode(currentTarget.id, {
+      prompt: replaceMagicReferenceOccurrences(currentTarget.prompt, replacements),
+    })
   }
   return connected
 }

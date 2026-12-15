@@ -16,9 +16,17 @@ const strippedHeading = (line: string) => line.trim().replace(/^#{1,6}\s*|\*{2}|
 export function withLocationHeadings(raw: Record<string, unknown>, script: string) {
   if (!Array.isArray(raw.scene_index)) return raw
   const headings = new Map<number, string[]>()
-  for (const line of script.split(/\r\n|[\r\n]/u)) {
-    const title = line.trim()
+  const inlineActions = new Map<string, string | null>()
+  const lines = script.split(/\r\n|[\r\n]/u).map(line => line.trim())
+  for (const title of lines) {
     const match = locationHeading.exec(strippedHeading(title))
+    const action = title.indexOf('△')
+    const heading = action < 0 ? title : title.slice(0, action).trimEnd()
+    const stripped = strippedHeading(heading)
+    if (match || sceneHeading.test(stripped) || compactSceneHeading.test(stripped)) {
+      // A standalone title or a repeated prefix must keep the checker's exact-line rules.
+      inlineActions.set(heading, action < 0 || inlineActions.has(heading) ? null : title)
+    }
     if (match) {
       const number = Number(match[1])
       const lines = headings.get(number)
@@ -26,14 +34,19 @@ export function withLocationHeadings(raw: Record<string, unknown>, script: strin
       else headings.set(number, [title])
     }
   }
-  if (!headings.size) return raw
   const counts = new Map<number, number>()
   const explicit = new Map<string, number>()
   const packed = new Set<string>()
   for (const scene of raw.scene_index) {
     if (typeof scene?.source_heading === 'string') {
       const title = scene.source_heading.trim()
-      explicit.set(title, (explicit.get(title) ?? 0) + 1)
+      const episode = episodeHeading.exec(title)
+      const candidate = episode && inlineActions.get(title.slice(episode[0].length).trimStart())
+      if (candidate && !lines.includes(title)) {
+        throw new Error('第 ' + scene.sc + ' 场原文标题找不到：' + title + '。请按原文整行填写 source_heading：' + candidate)
+      }
+      const bound = inlineActions.get(title) ?? title
+      explicit.set(bound, (explicit.get(bound) ?? 0) + 1)
     } else if (/^\d+$/u.test(scene?.sc)) {
       counts.set(Number(scene.sc), (counts.get(Number(scene.sc)) ?? 0) + 1)
     } else if (typeof scene?.sc === 'string') {
@@ -59,8 +72,10 @@ export function withLocationHeadings(raw: Record<string, unknown>, script: strin
   }
   let changed = false
   const scenes = raw.scene_index.map(scene => {
-    if (!scene || scene.source_heading != null || !/^\d+$/u.test(scene.sc)) return scene
-    const title = bindings.get(Number(scene.sc))
+    if (!scene) return scene
+    let title
+    if (typeof scene.source_heading === 'string') title = inlineActions.get(scene.source_heading.trim())
+    else if (scene.source_heading == null && /^\d+$/u.test(scene.sc)) title = bindings.get(Number(scene.sc))
     if (!title) return scene
     changed = true
     return { ...scene, source_heading: title }

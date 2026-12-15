@@ -7,13 +7,8 @@ import { useTranslation } from 'react-i18next'
 import { Portal } from '@mantine/core'
 import { DotMatrixIcon } from '../../ui/app-shell/DotMatrixIcon'
 import './taskCenterPanel.css'
-import { useGenerationCanvasStore } from '../generationCanvas/store/generationCanvasStore'
 import { useGenerationQueueStore } from '../generationCanvas/runner/generationQueueStore'
-import { requestComfyuiCancel } from '../generationCanvas/runner/comfyuiTaskControl'
-// 重试复用既有链路（单发 confirmAndRunNode / 批量 confirmAndRunPlan），不另起一套付费路径。
-import { confirmAndRunNode } from '../generationCanvas/runner/generationRunController'
-import { confirmAndRunPlan } from '../generationCanvas/components/batchPlanPreview'
-import { buildDependencyWaves } from '../generationCanvas/runner/dependencyWaves'
+import { interruptTask, retryFailedTasks, retryTask, revealTaskNode } from './taskCenterActions'
 import { buildTaskCenterView, formatElapsed, type TaskCenterRow } from './taskCenterEntries'
 
 const PANEL_WIDTH = 380
@@ -24,17 +19,17 @@ const TICK_MS = 1000
 
 type Props = {
   opened: boolean
+  findNode: Parameters<typeof buildTaskCenterView>[0]['findNode']
   onClose: () => void
   /** 点某一行 → 切到生成区并选中该节点。 */
   onRevealNode?: (nodeId: string) => void
 }
 
-export function TaskCenterPanel({ opened, onClose, onRevealNode }: Props): JSX.Element | null {
+export function TaskCenterPanel({ opened, findNode, onClose, onRevealNode }: Props): JSX.Element | null {
   const { t } = useTranslation()
   const panelRef = React.useRef<HTMLDivElement>(null)
   const entries = useGenerationQueueStore((state) => state.entries)
   const batches = useGenerationQueueStore((state) => state.batches)
-  const nodes = useGenerationCanvasStore((state) => state.nodes)
   const [now, setNow] = React.useState(() => Date.now())
 
   React.useEffect(() => {
@@ -70,8 +65,8 @@ export function TaskCenterPanel({ opened, onClose, onRevealNode }: Props): JSX.E
   }, [opened, onClose])
 
   const view = React.useMemo(
-    () => buildTaskCenterView({ entries, batches, nodes, fallbackTitle: t('taskCenter.untitledShot'), now }),
-    [entries, batches, nodes, t, now],
+    () => buildTaskCenterView({ entries, batches, findNode, fallbackTitle: t('taskCenter.untitledShot'), now }),
+    [entries, batches, findNode, t, now],
   )
 
   if (!opened) return null
@@ -82,25 +77,13 @@ export function TaskCenterPanel({ opened, onClose, onRevealNode }: Props): JSX.E
   const done = rows.filter((row) => row.group === 'done')
 
   const cancelQueued = (row: TaskCenterRow) => useGenerationQueueStore.getState().cancelEntry(row.batchId, row.nodeId)
-  const interruptRunning = (row: TaskCenterRow) => {
-    const node = nodes.find((candidate) => candidate.id === row.nodeId)
-    if (node) requestComfyuiCancel(node)
-  }
   const cancelAllQueued = () => {
     const batchIds = new Set(queued.map((row) => row.batchId))
     batchIds.forEach((batchId) => useGenerationQueueStore.getState().cancelBatchRemaining(batchId))
   }
   // 失败重试：只对失败的重建依赖波次 → 走既有轻确认铸新令牌（不绕付费闸），成功的不重付。
-  const failedRows = done.filter((row) => row.outcome === 'error' && !row.recoverable)
-  const retryAllFailed = () => {
-    const state = useGenerationCanvasStore.getState()
-    void confirmAndRunPlan(
-      buildDependencyWaves(
-        failedRows.map((row) => row.nodeId),
-        { nodes: state.nodes, edges: state.edges },
-      ),
-    )
-  }
+  const failedRows = done.filter((row) => row.canRetry)
+  const retryAllFailed = () => void retryFailedTasks(failedRows.map(row => row.id))
 
   return (
     <Portal>
@@ -137,6 +120,7 @@ export function TaskCenterPanel({ opened, onClose, onRevealNode }: Props): JSX.E
 
         <TaskCenterSummaryBar
           summary={summary}
+          retryCount={failedRows.length}
           onRetryAllFailed={failedRows.length > 0 ? retryAllFailed : undefined}
           onCancelAll={cancelAllQueued}
           onResume={() => summary.pausedBatchId && useGenerationQueueStore.getState().resumeBatch(summary.pausedBatchId)}
@@ -150,7 +134,7 @@ export function TaskCenterPanel({ opened, onClose, onRevealNode }: Props): JSX.E
             <SectionHeader icon={<DotMatrixIcon name="generation" size={16} className="animate-pulse motion-reduce:animate-none" />} label={t('taskCenter.sections.running', { count: running.length })} />
           ) : null}
           {running.map((row) => (
-            <TaskRow key={row.id} row={row} onReveal={onRevealNode} onCancel={() => interruptRunning(row)} />
+            <TaskRow key={row.id} row={row} onReveal={() => revealTaskNode(row.id, onRevealNode)} onCancel={() => interruptTask(row.id)} />
           ))}
 
           {queued.length > 0 ? (
@@ -161,7 +145,7 @@ export function TaskCenterPanel({ opened, onClose, onRevealNode }: Props): JSX.E
             />
           ) : null}
           {queued.map((row) => (
-            <TaskRow key={row.id} row={row} onReveal={onRevealNode} onCancel={() => cancelQueued(row)} />
+            <TaskRow key={row.id} row={row} onReveal={() => revealTaskNode(row.id, onRevealNode)} onCancel={() => cancelQueued(row)} />
           ))}
 
           {done.length > 0 ? (
@@ -171,9 +155,9 @@ export function TaskCenterPanel({ opened, onClose, onRevealNode }: Props): JSX.E
             <TaskRow
               key={row.id}
               row={row}
-              onReveal={onRevealNode}
-              {...(row.outcome === 'error' && !row.recoverable
-                ? { onRetry: () => void confirmAndRunNode(row.nodeId) }
+              onReveal={() => revealTaskNode(row.id, onRevealNode)}
+              {...(row.canRetry
+                ? { onRetry: () => void retryTask(row.id) }
                 : {})}
             />
           ))}
@@ -211,12 +195,14 @@ function SectionHeader({ icon, label, note }: { icon: React.ReactNode; label: st
 
 function TaskCenterSummaryBar({
   summary,
+  retryCount,
   onCancelAll,
   onRetryAllFailed,
   onResume,
   onCancelPaused,
 }: {
   summary: ReturnType<typeof buildTaskCenterView>['summary']
+  retryCount: number
   onCancelAll: () => void
   onRetryAllFailed?: () => void
   onResume: () => void
@@ -251,7 +237,7 @@ function TaskCenterSummaryBar({
       {summary.cancellable > 0 ? (
         <SummaryAction label={t('taskCenter.cancelQueued', { count: summary.cancellable })} onClick={onCancelAll} />
       ) : summary.running === 0 && summary.failed > 0 && onRetryAllFailed ? (
-        <SummaryAction label={t('taskCenter.retryFailed', { count: summary.failed })} onClick={onRetryAllFailed} />
+        <SummaryAction label={t('taskCenter.retryFailed', { count: retryCount })} onClick={onRetryAllFailed} />
       ) : null}
     </div>
   )

@@ -1,4 +1,5 @@
 import React from 'react'
+import { VIDEO_PROMPT_SECTION_COLORS, videoPromptSectionDarkColor } from './videoPromptSectionPreference'
 
 export type PromptTextColorSurface = 'generation' | 'creation'
 export type PromptTextColorScope = 'both' | PromptTextColorSurface
@@ -21,12 +22,22 @@ export type PromptTextColorRule = {
   priority: number
 }
 
-export const PROMPT_TEXT_COLOR_PRESETS = [
+export const PROMPT_TEXT_COLOR_PRESETS = VIDEO_PROMPT_SECTION_COLORS
+const legacyPresets = [
   '#245B78', '#315F48', '#5B4A78', '#704158',
   '#78512B', '#2E6268', '#654B35', '#3F5578',
   '#6A3F3F', '#486239', '#59466B', '#35606F',
   '#725A32', '#3D5E57', '#62475A', '#4E536E',
 ] as const
+
+// Keep persisted and exported rules as HEX. Only built-in swatches switch
+// shades with the UI. User-defined colors retain their exact value.
+const themedColors = new Map([...PROMPT_TEXT_COLOR_PRESETS, ...legacyPresets].map(color => [
+  color.toLowerCase(), `light-dark(${color}, ${videoPromptSectionDarkColor(color)})`,
+]))
+export function promptTextDisplayColor(color: string): string {
+  return themedColors.get(color.toLowerCase()) ?? color
+}
 
 const STORAGE_KEY = 'oxlyc.prompt-text-color-rules.v1'
 const listeners = new Set<() => void>()
@@ -49,7 +60,7 @@ function normalizeRule(value: unknown, index: number): PromptTextColorRule | nul
   const end = String(source.end || '').slice(0, MAX_LITERAL_LENGTH)
   const text = String(source.text || '').slice(0, MAX_LITERAL_LENGTH)
   const pattern = String(source.pattern || '').slice(0, MAX_PATTERN_LENGTH)
-  const color = HEX_COLOR.test(String(source.color || '')) ? String(source.color) : PROMPT_TEXT_COLOR_PRESETS[0]
+  const color = HEX_COLOR.test(String(source.color || '')) ? String(source.color) : legacyPresets[0]
   const id = String(source.id || '').trim() || `rule-${index + 1}`
   const kind: PromptTextColorRuleKind = source.kind === 'keyword' || source.kind === 'regexp' ? source.kind : 'range'
   const scope: PromptTextColorScope = source.scope === 'generation' || source.scope === 'creation' ? source.scope : 'both'

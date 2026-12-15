@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { capabilitiesEntry, modelPickerEntry, canonicalGroupActionsSource, canonicalGroupEmbedPlan, publishHermesDesktop, selectedHermesDesktopSource, candidateHermesDesktopSource, embeddedDesktopBootPlan } from './hermes-desktop-build.mjs';
+import { capabilitiesEntry, modelPickerEntry, modelPickerEmbedSource, canonicalGroupActionsSource, canonicalGroupEmbedPlan, buildHermesDesktopOutput, publishHermesDesktop, selectedHermesDesktopSource, candidateHermesDesktopSource, embeddedDesktopBootPlan } from './hermes-desktop-build.mjs';
 
 it('keeps official preference hydration ahead of embedded store imports', () => {
   const entry = "import { showBootFailure } from './lib/boot-failure'\nimport { bootRenderer } from './lib/ui-preferences/boot'\nvoid bootRenderer(() => import('./main')).catch(showBootFailure)";
@@ -150,6 +150,51 @@ describe('native group roster ownership', () => {
   });
 });
 
+describe('Hermes model picker catalog restriction', () => {
+  const picker = input => `type ModelPickerDialogProps = {
+  contentClassName?: string
+}
+export function ModelPickerDialog({
+  contentClassName
+}: ModelPickerDialogProps) {
+${input === 'rows' ? '  const rows = usePickerUsage(modelOptions.data?.providers, { open })' : ''}
+  const providers = withCustomModels(${input} ?? [], customModels)
+  return <>
+            <ModelResults
+              offerCustom={slugEntry}
+            />
+          <Button className="mr-auto" onClick={enterSlug} variant="ghost">
+            {copy.addCustomModelAction}
+          </Button>
+  </>
+}
+function ModelResults({
+  offerCustom,
+  search
+}: {
+  offerCustom: boolean
+  search: string
+}) {
+  const customSlug = offerCustom || !hasMatches ? customModelCandidate(search, configured) : null
+}`;
+
+  it.each(['modelOptions.data?.providers', 'rows'])('preserves %s with and without custom models, including retries', input => {
+    const source = picker(input);
+    const result = modelPickerEmbedSource(source.replaceAll('\n', '\r\n'));
+    expect(result).toContain(`const providers = allowCustomModels\n    ? withCustomModels(${input} ?? [], customModels)\n    : ${input} ?? []`);
+    if (input === 'rows') expect(result).toContain('const rows = usePickerUsage(modelOptions.data?.providers, { open })');
+    expect(result).toContain('allowCustomModels = true');
+    expect(result).toContain('allowCustomModels && <Button');
+    expect(result).toContain('const customSlug = allowCustomModels &&');
+    expect(modelPickerEmbedSource(result)).toBe(result);
+  });
+
+  it('refuses unknown or ambiguous provider inputs before publication', () => {
+    expect(() => modelPickerEmbedSource(picker('future.rows'))).toThrow('custom model picker changed');
+    expect(() => modelPickerEmbedSource(picker('rows') + picker('modelOptions.data?.providers'))).toThrow('custom model picker changed');
+  });
+});
+
 describe('Hermes renderer release isolation', () => {
   it('builds a checked candidate independently of the active pin and refuses output outside its staging folder', () => {
     const root = fixture(), appRoot = path.join(root, 'oxlyc');
@@ -229,6 +274,28 @@ describe('Hermes renderer release isolation', () => {
     expect(fs.readFileSync(path.join(output, 'assets/working.js'), 'utf8')).toBe('export {};');
   });
 
+  it('builds the candidate directly in its private transaction without moving the Vite output directory', () => {
+    const root = fixture(), output = path.join(root, 'hermes-desktop');
+    const candidate = path.join(root, '.hermes-update-test', 'hermes-desktop');
+    renderer(output, 'old');
+    buildHermesDesktopOutput(candidate, { candidate: true }, directory => {
+      expect(directory).toBe(candidate);
+      renderer(directory, 'new');
+    });
+    expect(fs.readFileSync(path.join(candidate, 'index.html'), 'utf8')).toContain('assets/new.js');
+    expect(fs.readFileSync(path.join(output, 'index.html'), 'utf8')).toContain('assets/old.js');
+  });
+
+  it.each([true, false])('rejects incomplete output while retaining the active renderer (candidate=%s)', candidate => {
+    const root = fixture(), active = path.join(root, 'hermes-desktop');
+    const output = candidate ? path.join(root, '.hermes-update-test', 'hermes-desktop') : active;
+    renderer(active, 'old');
+    expect(() => buildHermesDesktopOutput(output, { candidate }, directory => {
+      write(directory, 'index.html', '<script src="./assets/missing.js"></script>');
+    })).toThrow('incomplete');
+    expect(fs.readFileSync(path.join(active, 'index.html'), 'utf8')).toContain('assets/old.js');
+  });
+
   it('publishes a complete renderer and removes obsolete assets', () => {
     const root = fixture();
     const output = path.join(root, 'hermes-desktop');
@@ -250,6 +317,32 @@ describe('Hermes renderer release isolation', () => {
     expect(fs.existsSync(path.join(output, 'assets/old.js'))).toBe(true);
     expect(fs.existsSync(path.join(output, 'assets/new.js'))).toBe(true);
     expect(fs.readFileSync(path.join(output, 'index.html'), 'utf8')).toContain('assets/new.js');
+  });
+
+  it.skipIf(process.platform !== 'win32').each([true, false])('publishes a completed copy when Windows holds the Vite output (previous=%s)', previous => {
+    const root = fixture(), output = path.join(root, 'hermes-desktop'), staging = path.join(root, '.hermes-desktop-build-test');
+    if (previous) renderer(output, 'old');
+    renderer(staging, 'new');
+    publishHermesDesktop(output, staging, (from, to) => {
+      if (from === staging) throw Object.assign(new Error('Vite directory held'), { code: 'EPERM' });
+      fs.renameSync(from, to);
+    });
+    expect(fs.readFileSync(path.join(output, 'index.html'), 'utf8')).toContain('assets/new.js');
+    expect(fs.existsSync(path.join(output, 'assets/new.js'))).toBe(true);
+  });
+
+  it.skipIf(process.platform !== 'win32').each([true, false])('retains the previous state when both directory swaps fail (previous=%s)', previous => {
+    const root = fixture(), output = path.join(root, 'hermes-desktop'), staging = path.join(root, '.hermes-desktop-build-test');
+    if (previous) renderer(output, 'old');
+    renderer(staging, 'new');
+    expect(() => publishHermesDesktop(output, staging, (from, to) => {
+      if (path.basename(from).startsWith('.hermes-desktop-build-')) throw Object.assign(new Error('sharing violation'), { code: 'EPERM' });
+      fs.renameSync(from, to);
+    })).toThrow('sharing violation');
+    if (previous) expect(fs.readFileSync(path.join(output, 'index.html'), 'utf8')).toContain('assets/old.js');
+    else expect(fs.existsSync(output)).toBe(false);
+    expect(fs.existsSync(path.join(output, 'assets/new.js'))).toBe(false);
+    expect(fs.readdirSync(root).sort()).toEqual(previous ? [path.basename(staging), 'hermes-desktop'] : [path.basename(staging)]);
   });
 });
 

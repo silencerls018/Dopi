@@ -48,27 +48,21 @@ const VISIBLE_OBJECT_PROPERTIES = new Set([
 const EXCLUDED_PREFIXES = [
   'src/config/modelArchetypes/', // translated by translateModelDisplayText at the renderer boundary
   'src/i18n/', // translation resources themselves
-  'src/devlab/',
   'electron/capabilityCore/', // MCP/RPC schemas and agent-facing protocol text
 ]
 const EXCLUDED_FILES = new Set([
   'src/config/knownVendors.ts', // getLocalizedKnownVendors translates every displayed field
-  'src/config/models.ts', // curated model labels use the model display-text boundary
   'src/ui/onboarding/providerPresets.ts', // legacy endpoint metadata; not rendered
   'src/workbench/creation/creationAiModes.ts', // UI uses creationAi.mode keys; source labels feed AI prompts
   'src/workbench/generationCanvas/agent/applyCanvasToolCall.ts', // agent tool protocol/result prose
   'src/workbench/generationCanvas/agent/generationCanvasTools.ts', // agent tool result prose
-  'src/workbench/generationCanvas/agent/runStoryboardPlanner.ts', // agent-only instruction
   'src/workbench/generationCanvas/nodes/controls/parameterControlModel.ts', // translated in nodeModelArchetype/archetypeMeta
   'src/workbench/library/projectTemplates.ts', // getProjectTemplate selects localized template data
-  'src/workbench/library/tryNowExamples.ts', // dormant authored examples, not rendered
-  'src/workbench/onboarding/demoProject.ts', // explicitly contains parallel zh-CN/en authored demo data
   'src/workbench/onboarding/handbookContent.ts', // handbookContentForLocale selects parallel localized content
   'src/workbench/timeline/timelineTypes.ts', // persisted stable labels; TimelineTrack displays by type key
   'electron/catalog/comfyuiLocal.ts', // translated by renderer model display-text boundary
   'electron/catalog/newapiTransport.ts', // translated by renderer model display-text boundary
   'electron/ai/canvasTools.ts', // tool schemas and multilingual examples are agent-facing protocol text
-  'electron/promptLibrary/promptSources.ts', // external curated source names
 ])
 
 function isProductSource(fileName) {

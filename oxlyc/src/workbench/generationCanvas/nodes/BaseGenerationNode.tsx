@@ -20,10 +20,9 @@ import { useNodeImageEditing } from './useNodeImageEditing'
 import { useNodeDragResize } from './useNodeDragResize'
 import { useNodeConnectionDrag } from './useNodeConnectionDrag'
 import { DeferredInteractionPanel } from './DeferredInteractionPanel'
-import { useHasFrameSourceEdge, useShotIndex, useMountedCards } from '../hooks/useNodeRelationships'
+import { useShotIndex, useMountedCards } from '../hooks/useNodeRelationships'
 import { lazyWithChunkBoundary } from '../../../ui/chunkBoundary'
 import {
-  PendingGenerationPlaceholder,
   RemoveBackgroundPendingOverlay,
   RemoveBackgroundPendingPlaceholder,
   Scene3DPreviewLoading,
@@ -36,22 +35,27 @@ import { DeferredNodeImage } from './DeferredNodeMedia'
 import { NodeVideoPlaybackGuard } from './NodeVideoPlaybackGuard'
 import { useNodePanoramaHandlers } from './useNodePanoramaHandlers'
 import type { GenerationCanvasNode } from '../model/generationCanvasTypes'
+import type { GenerationNodeRenderProps } from './registry'
 import { useGenerationCanvasStore } from '../store/generationCanvasStore'
 import { NodeGeneratingOverlay } from './NodeGeneratingOverlay'
+import { NodeGenerationPlaceholder } from './NodeGenerationPlaceholder'
 import { NodeQueuedBadge } from './NodeQueuedBadge'
 import { selectIsNodeQueued, useGenerationQueueStore } from '../runner/generationQueueStore'
-import { canRunGenerationNode, confirmAndRunNode } from '../runner/generationRunController'
+import { useProjectCanvasStore } from '../../project/projectCanvasStore'
+import { confirmAndRunNode } from '../runner/generationRunController'
 import { retryLocalAssetImport } from '../adapters/assetImportAdapter'
 import { NodeErrorReport } from './NodeErrorReport'
+import { readCThinkRun } from './cthink/cthinkRun'
 import { NodeRecoverableReport } from './NodeRecoverableReport'
+import { WorkspaceNodeBody } from './WorkspaceNodeBody'
 import { NodeAssetDownloadReport } from './NodeAssetDownloadReport'
 import { retryRemoteResultLocalization } from '../runner/resultAssetLocalization'
 import { dismissRecoverableNode, recoverNodeResult } from '../runner/recoverTaskActions'
-import { selectedVendor } from '../runner/catalogTaskResolve'
 import { WorkbenchButton } from '../../../design'
 import { completeNodeConnection } from './completeNodeConnection'
-import { getGenerationNodeExecutionKind, isImageLikeGenerationNodeKind, usesMagneticConnectionHandles } from '../model/generationNodeKinds'
+import { isImageLikeGenerationNodeKind, usesMagneticConnectionHandles } from '../model/generationNodeKinds'
 import { applyFixationMakeup, applySceneTurnaround } from '../fixation/buildFixationNode'
+import { CrewContinuityBadge } from './CrewContinuityBadge'
 import { TechnicalReviewBadge } from './TechnicalReviewBadge'
 import { useResultDownload } from './useResultDownload'
 import {
@@ -63,44 +67,46 @@ import {
   resolveNodeVisualSize,
 } from './nodeSizing'
 import { CanvasNodeTitle } from './CanvasNodeTitle'
+import { ShotBlockingButton } from './ShotBlockingButton'
 import NodeInlineComposer from './NodeInlineComposer'
 import { NodeComposerPin } from './NodeComposerPin'
 import { useCanvasComposerPreference } from '../store/canvasComposerPreference'
 import { usesInlineNodeComposer } from './inlineComposerLayout'
-import { useNodeDisplayPrompt } from './useNodeDisplayPrompt'
 import { useNodeMediaPreview } from './useNodeMediaPreview'
-import { NodeVisualTagOutline, useNodeVisualTagMenu } from './NodeVisualTagMenu'
+import { useNodeVisualTagMenu } from './NodeVisualTagMenu'
+import { NodeVisualTagOutline } from './NodeVisualTagOutline'
 import { NODE_VISUAL_TAG_COLORS, readNodeVisualTag, resolveNodeLocalFile } from './nodeVisualTag'
 import { isDepthVideoNode } from './depthVideoNode'
 import { DepthVideoParameterPanel } from './DepthVideoParameterPanel'
 
-export type BaseGenerationNodeProps = {
-  node: GenerationCanvasNode
-  selected: boolean
-  dimmed?: boolean
-  readOnly?: boolean
-  focusFlash?: boolean
-  appear?: boolean
-}
+export type BaseGenerationNodeProps = GenerationNodeRenderProps<GenerationCanvasNode>
 const Scene3DNode = lazyWithChunkBoundary('3D 场景接口', () => import('../integrations/scene3d/Scene3DNode'))
 const Model3DViewer = lazyWithChunkBoundary('3D 模型预览', () => import('./model3d/Model3DViewer')) // 生成出的 .glb 卡内可旋转预览（R3F）
 const TextDocumentNode = lazyWithChunkBoundary('文本节点编辑器', () => import('./render/TextDocumentNode'))
 const PanoramaViewer = lazyWithChunkBoundary('全景预览', () => import('./PanoramaViewer'))
 const NodeGenerationComposer = lazyWithChunkBoundary('节点生成面板', () => import('./NodeGenerationComposer'))
-import { WorkspaceNodeBody } from './WorkspaceNodeBody'
-
 function NodeBodyLoading(): JSX.Element {
   return <div className="h-full w-full rounded-oxlyc bg-oxlyc-paper shadow-oxlyc-md ring-1 ring-inset ring-oxlyc-line" />
 }
 
+// Only the article's two CSS attributes depend on other nodes' selection.
+// Keep the media, prompt and editor subtree stable when a neighbor gains focus.
+type NodeFocus = Pick<BaseGenerationNodeProps, 'dimmed' | 'secondHop'>
+const NodeFocusContext = React.createContext<NodeFocus>({})
+const NodeFrame = React.forwardRef<HTMLElement, React.ComponentPropsWithoutRef<'article'>>(function NodeFrame(props, ref) {
+  const { dimmed, secondHop } = React.useContext(NodeFocusContext)
+  return <article {...props} ref={ref}
+    data-selection-dimmed={dimmed ? 'true' : undefined}
+    data-selection-second-hop={secondHop || undefined} />
+})
+
 function BaseGenerationNodeImpl({
   node,
   selected,
-  dimmed = false,
   readOnly = false,
   focusFlash = false,
   appear = false,
-}: BaseGenerationNodeProps): JSX.Element {
+}: Omit<BaseGenerationNodeProps, keyof NodeFocus>): JSX.Element {
   const { t } = useTranslation()
   const selectNode = useGenerationCanvasStore((state) => state.selectNode)
   const captureHistory = useGenerationCanvasStore((state) => state.captureHistory)
@@ -145,6 +151,7 @@ function BaseGenerationNodeImpl({
   const updateMediaDimensions = (width: number, height: number, durationSeconds?: number) => {
     const patch = computeMediaMetaPatch({
       resultType: node.result?.type,
+      presentation: node,
       meta: node.meta || {},
       currentSize: node.size,
       width,
@@ -201,15 +208,10 @@ function BaseGenerationNodeImpl({
     commitPersistedChange,
   })
   const isGenerating = status === 'queued' || status === 'running'
-  const isQueued = useGenerationQueueStore((state) => selectIsNodeQueued(state, node.id))
-  const canGenerate =
-    useGenerationCanvasStore((state) =>
-      canRunGenerationNode(node, {
-        nodes: state.nodes,
-        edges: state.edges,
-      }),
-    ) && !isGenerating
-  const showStatusBadge = status === 'queued' || status === 'running'
+  const projectId = useProjectCanvasStore(state => state.projectId)
+  const cthinkNotice = node.kind === 'cthink' && (status === 'error' || status === 'recoverable' || (status === 'idle' && !!readCThinkRun(node, projectId)))
+  const canvasId = useProjectCanvasStore(state => state.activeCanvasId)
+  const isQueued = useGenerationQueueStore(state => selectIsNodeQueued(state, node.id, { projectId, canvasId }))
 
   const sourceNodeLabel =
     sourceNodeTitle || (node.derivedFrom && !sourceNodeExists ? '源节点已不在当前项目' : node.derivedFrom || '')
@@ -220,14 +222,10 @@ function BaseGenerationNodeImpl({
       : sourceNodeExists
         ? `独立副本（来自 ${sourceNodeLabel}）`
         : '独立副本（源节点已不存在）'
-  const nodeExecutionKind = getGenerationNodeExecutionKind(node.kind)
   // L3：待生成卡给镜头序号，让未选中的占位卡也能一眼分清哪个镜头（非 shots 返回 null）。
   const shotIndex = useShotIndex(node.id, node.categoryId)
   // 切片2：镜头「挂了哪些设定卡」——不选中也能一眼看出挂了林夏/咖啡馆（可审计，免数连线）。
   const mountedCards = useMountedCards(node.id)
-  const displayPrompt = useNodeDisplayPrompt(node)
-  const hasFrameSourceEdge = useHasFrameSourceEdge(node.id, nodeExecutionKind === 'video') // A15：已连上游边时占位不再喊「拖图」
-  const needsFirstFrame = nodeExecutionKind === 'video' && !canGenerate && !isGenerating
   const { handlePanoramaFileChange, handlePanoramaScreenshot } = useNodePanoramaHandlers(node, visualSize)
 
   const imageEditing = useNodeImageEditing(node, visualSize)
@@ -241,7 +239,7 @@ function BaseGenerationNodeImpl({
   const useMagneticConnectionHandles = usesMagneticConnectionHandles(node.kind)
 
   return (
-    <article
+    <NodeFrame
       ref={inlineComposer ? undefined : mediaPreviewHoverRef}
       className={cn(
         'generation-canvas-v2-node',
@@ -256,7 +254,6 @@ function BaseGenerationNodeImpl({
       data-kind={node.kind}
       data-media-layer={node.result?.type === 'image' || node.result?.type === 'video' || node.result?.type === 'audio' ? 'true' : undefined}
       data-selected={selected ? 'true' : 'false'}
-      data-selection-dimmed={dimmed ? 'true' : undefined}
       data-focus-flash={focusFlash ? 'true' : 'false'}
       data-appear={appear ? 'true' : undefined}
       data-status={status}
@@ -273,7 +270,9 @@ function BaseGenerationNodeImpl({
       onContextMenu={visualTagMenu.onContextMenu}
     >
       <CanvasNodeTitle nodeId={node.id} value={node.title || ''} editable={!readOnly} color={visualTagColor} mediaKind={inlineComposer ? node.kind === 'video' ? 'video' : 'image' : undefined} />
-      {selected && !readOnly && node.kind !== 'comfyui' ? <NodeComposerPin pinned={composerPinned} /> : null}
+      {!readOnly && node.kind === 'video' && !node.meta?.classificationMirrorOf && !node.meta?.projectReferenceProxy &&
+        <ShotBlockingButton nodeId={node.id} title={node.title} />}
+      {selected && !readOnly && !isWorkspace ? <NodeComposerPin pinned={composerPinned} /> : null}
       <NodeVisualTagOutline color={visualTagColor} />
       <NodeStickers node={node} readOnly={readOnly} />
       {visualTagMenu.menu}
@@ -417,12 +416,13 @@ function BaseGenerationNodeImpl({
           'pointer-events-auto cursor-grab',
         )}
       >
-        {showStatusBadge ? (
+        {isGenerating ? (
           <span
             className={cn(
               'text-micro font-medium tracking-[0.06em] uppercase',
               'py-[3px] px-2 rounded-oxlyc-sm backdrop-blur-[8px]',
               'bg-oxlyc-paper/[0.82] text-oxlyc-ink-60',
+              node.progress?.message && !isRemoveBackgroundPending && 'sr-only',
               'data-[status=success]:text-workbench-success-ink data-[status=success]:bg-workbench-success-soft',
               'data-[status=error]:text-workbench-danger data-[status=error]:bg-workbench-danger-soft',
             )}
@@ -431,6 +431,7 @@ function BaseGenerationNodeImpl({
             {(isGenerating && node.progress?.message) || STATUS_LABEL[status] || status}
           </span>
         ) : null}
+        {node.kind === 'video' && Boolean(node.meta?.crewContinuity || node.meta?.crewSuperseded) && <CrewContinuityBadge node={node} />}
         <TechnicalReviewBadge meta={node.meta} />
         {/* E.2C-25 副本角标：跨分类独立副本永久显示（derivedFrom 仅承载此语义；同分类重生成在 regeneratedFrom）。 */}
         {node.derivedFrom ? (
@@ -459,7 +460,7 @@ function BaseGenerationNodeImpl({
       <ProvenancePanel node={node} open={provenanceOpen} onClose={() => setProvenanceOpen(false)} />
 
       {/* 失败态：错误卡铺满节点正文（absolute inset-0 z-[5]），盖占位底纹但不挡 composer/resize/handles。 */}
-      {status === 'error' && node.error ? (
+      {status === 'error' && node.error && !cthinkNotice ? (
         <NodeErrorReport
           message={node.error} meta={node.meta}
           onRetry={
@@ -474,16 +475,10 @@ function BaseGenerationNodeImpl({
         />
       ) : null}
 
-      {/* 可找回态：异步任务超时但上游可能已出片——中性面板 + 一键重新拉取（query 不扣费），不进红色错误桶。 */}
-      {status === 'recoverable' ? (
-        <NodeRecoverableReport
-          // 只在 6home 显示真实失败原因（如「会话已失效，请重新登录」）——其余供应商沿用原来的通用文案，
-          // 不因这次 6home 接入而多出一行内部 taskId 之类的噪音。
-          reason={selectedVendor(node) === 'sixhome' ? node.error : undefined}
+      {status === 'recoverable' && !cthinkNotice ? (
+        <NodeRecoverableReport node={node}
           onRecover={() => recoverNodeResult(node.id)}
-          onDismiss={() => {
-            dismissRecoverableNode(node.id)
-          }}
+          onDismiss={() => dismissRecoverableNode(node.id)}
         />
       ) : null}
 
@@ -498,7 +493,7 @@ function BaseGenerationNodeImpl({
 
       {/* C5: 文本节点。外层不裁剪让浮动格式条浮到节点上方（圆角/阴影/裁剪在 TextDocumentNode 内层 body）。 */}
       {isTextKind ? (
-        <div className="w-full h-full">
+        <div className="w-full h-full" data-focus-body="text">
           <React.Suspense fallback={<NodeBodyLoading />}>
             <TextDocumentNode node={node} />
           </React.Suspense>
@@ -506,6 +501,7 @@ function BaseGenerationNodeImpl({
       ) : null}
 
       <div
+        data-focus-body={isCardKind || isTextKind || cthinkNotice ? undefined : 'preview'}
         className={cn(
           'generation-canvas-v2-node__preview',
           inlineComposer && composerPinned && 'node-inline-composer__media',
@@ -593,15 +589,8 @@ function BaseGenerationNodeImpl({
           )
         ) : isRemoveBackgroundPending ? (
           <RemoveBackgroundPendingPlaceholder title={node.title} progress={node.progress?.percent} />
-        ) : (
-          <PendingGenerationPlaceholder
-            nodeId={node.id}
-            inline={inlineComposer}
-            selected={selected}
-            needsFirstFrame={needsFirstFrame}
-            waitingUpstream={hasFrameSourceEdge}
-            prompt={displayPrompt}
-          />
+        ) : isGenerating ? null : (
+          <NodeGenerationPlaceholder node={node} inline={inlineComposer} selected={selected} />
         )}
         <ShotPreviewOverlays node={node} selected={selected} readOnly={readOnly} shotIndex={shotIndex} hasResult={hasResult} isGenerating={isGenerating} />
         {imageEditing.editGrid !== null &&
@@ -650,7 +639,7 @@ function BaseGenerationNodeImpl({
 
       {/* 完整编辑器仅单选时挂载；常驻区域在未选中时用轻量内容。多选不挂完整编辑器——否则每个选中节点都弹自己的
           大 composer 层叠糊成一片(用户反馈 bug，根因收口此唯一挂载入口)。批量生成走选中浮条。 */}
-      {inlineComposer ? <NodeInlineComposer node={node} selected={selected && !isMultiSelectActive && !imageStackOpen} pinned={composerPinned} visualSize={visualSize} displayPrompt={displayPrompt} /> : null}
+      {inlineComposer ? <NodeInlineComposer node={node} selected={selected && !isMultiSelectActive && !imageStackOpen} pinned={composerPinned} visualSize={visualSize} /> : null}
       {!inlineComposer && selected &&
       !isMultiSelectActive &&
       !readOnly &&
@@ -706,16 +695,22 @@ function BaseGenerationNodeImpl({
             </WorkbenchButton>
           ))
         : null}
-    </article>
+    </NodeFrame>
   )
 }
 
+const NodeContent = React.memo(BaseGenerationNodeImpl)
 const BaseGenerationNode = React.memo(
-  BaseGenerationNodeImpl,
+  function BaseGenerationNode({ dimmed, secondHop, ...content }: BaseGenerationNodeProps) {
+    return <NodeFocusContext.Provider value={{ dimmed, secondHop }}>
+      <NodeContent {...content} />
+    </NodeFocusContext.Provider>
+  },
   (prev, next) =>
     prev.node === next.node &&
     prev.selected === next.selected &&
     prev.dimmed === next.dimmed &&
+    prev.secondHop === next.secondHop &&
     prev.readOnly === next.readOnly &&
     prev.focusFlash === next.focusFlash &&
     prev.appear === next.appear,

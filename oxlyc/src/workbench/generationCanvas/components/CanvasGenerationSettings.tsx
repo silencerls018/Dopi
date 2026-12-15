@@ -22,7 +22,8 @@ import {
 } from '../nodes/controls/parameterControlModel'
 import { GENERATION_VARIANT_COUNTS, parseGenerationVariantCount } from '../nodes/generationVariantCount'
 import { enforceVideoDurationControl } from '../nodes/controls/videoDurationPolicy'
-import { extractGenerationSettings, generationControlPatch, generationQuantityPolicy, hasOmniLikeMode } from './generationSettingsModel'
+import { markdownDurationSetting, videoDurationControl } from '../nodes/markdownVideoSettings'
+import { applyCanvasVideoSettings, extractGenerationSettings, generationControlPatch, generationQuantityPolicy, hasOmniLikeMode } from './generationSettingsModel'
 import { CanvasNavigationTooltipButton } from './CanvasNavigationTooltipButton'
 
 type Kind = 'image' | 'video'
@@ -58,6 +59,9 @@ function SettingsFields({ kind, meta, onChange }: { kind: Kind; meta: Record<str
     .map(control => kind === 'video' && isParameterControl(control) ? enforceVideoDurationControl(control) : control)
   const quantity = generationQuantityPolicy(controls)
   const visibleControls = controls.filter(control => !(quantity.usesVariantCount && control === quantity.control))
+  const durationControl = kind === 'video' ? videoDurationControl(visibleControls) : undefined
+  const canReadTitle = durationControl && markdownDurationSetting([durationControl], 10) !== null
+  const autoDuration = meta.videoDurationFromTitle !== false
   const modes = archetype ? archetypeModeChoices(archetype) : []
   const variants = archetype ? archetypeVariantChoices(archetype) : []
   if (!options.length) return <p className="py-8 text-center text-caption text-oxlyc-ink-60">{t('canvasDefaults.noModels')}</p>
@@ -89,9 +93,17 @@ function SettingsFields({ kind, meta, onChange }: { kind: Kind; meta: Record<str
         const parameter = isParameterControl(control)
         const value = parameter ? controlInitialValue(control, meta) : catalogControlInitialValue(control, meta)
         const setValue = (next: string) => onChange({ ...meta, ...generationControlPatch(control, next) })
-        return <label key={control.key} className="grid content-start gap-1.5 text-caption text-oxlyc-ink-60">
-          {control === quantity.control ? t('canvasDefaults.count') : control.label}
-          {parameter && control.type === 'boolean' ? <select aria-label={control.label} value={value} onChange={event => setValue(event.target.value)} className="h-8 rounded-oxlyc-sm border border-oxlyc-line bg-oxlyc-paper px-2 text-oxlyc-ink">
+        const canAuto = canReadTitle && control === durationControl
+        return <div key={control.key} className="grid content-start gap-1.5 text-caption text-oxlyc-ink-60">
+          <div className="flex items-center justify-between gap-2">
+            <span>{control === quantity.control ? t('canvasDefaults.count') : control.label}</span>
+            {canAuto ? <button type="button" aria-pressed={autoDuration} title={t('canvasDefaults.untimedDuration')}
+              className={cn('rounded-oxlyc-sm border border-oxlyc-line px-2 py-0.5 text-caption', autoDuration ? 'bg-oxlyc-accent-soft text-oxlyc-accent' : 'hover:bg-oxlyc-ink-05')}
+              onClick={() => onChange({ ...meta, videoDurationFromTitle: !autoDuration })}>{t('canvasDefaults.autoDuration')}</button> : null}
+          </div>
+          {canAuto && autoDuration ? <p title={t('canvasDefaults.untimedDuration')} className="flex min-h-8 items-center rounded-oxlyc-sm border border-oxlyc-line px-2">
+            {t('canvasDefaults.durationFromTitle')}
+          </p> : parameter && control.type === 'boolean' ? <select aria-label={control.label} value={value} onChange={event => setValue(event.target.value)} className="h-8 rounded-oxlyc-sm border border-oxlyc-line bg-oxlyc-paper px-2 text-oxlyc-ink">
             <option value="true">{t('canvasDefaults.on')}</option><option value="false">{t('canvasDefaults.off')}</option>
           </select> : parameter && (control.type === 'number' || control.type === 'text') ? <input aria-label={control.label} type={control.type === 'number' ? 'number' : 'text'} min={control.min} max={control.max} step={control.step || 1} value={value}
             placeholder={control.placeholder} list={control.options.length ? `${parameterListId}-${control.key}` : undefined}
@@ -105,7 +117,7 @@ function SettingsFields({ kind, meta, onChange }: { kind: Kind; meta: Record<str
           {parameter && control.type === 'text' && control.options.length ? <datalist id={`${parameterListId}-${control.key}`}>
             {control.options.map(option => <option key={String(option.value)} value={String(option.value)}>{option.label}</option>)}
           </datalist> : null}
-        </label>
+        </div>
       })}
     </div>
   </div>
@@ -129,10 +141,15 @@ function SettingsDialog({ onClose }: { onClose: () => void }): JSX.Element {
   const save = (apply: boolean) => {
     if (!selected) return
     const store = useGenerationCanvasStore.getState()
-    store.setGenerationDefaults(drafts)
-    if (apply) store.updateNodes(eligible.map(node => ({ nodeId: node.id, patch: {
-      meta: { ...buildNodeModelChangePatch({ node, nodes, edges: store.edges, modelOptions: options, value: selected.value, vendor: selected.vendor }).meta, ...meta },
-    } })))
+    const video = drafts.video
+    store.setGenerationDefaults(video ? { ...drafts, video: { ...video, videoDurationFromTitle: video.videoDurationFromTitle !== false } } : drafts)
+    if (apply) store.updateNodes(eligible.map(node => {
+      const target = kind === 'video' ? { ...node, meta: { ...node.meta, videoDurationFromTitle: false } } : node
+      const model = buildNodeModelChangePatch({ node: target, nodes, edges: store.edges, modelOptions: options, value: selected.value, vendor: selected.vendor })
+      const settings = { ...model.meta, ...meta, pendingAspectRatio: meta.pendingAspectRatio,
+        ...(kind === 'video' && { videoDurationFromTitle: meta.videoDurationFromTitle !== false }) }
+      return { nodeId: node.id, patch: { meta: kind === 'video' ? applyCanvasVideoSettings(node, settings, selected, options) : settings } }
+    }))
     onClose()
   }
   return createPortal(<div className="fixed inset-0 z-[100] grid place-items-center bg-black/35 p-5" data-canvas-wheel-lock="true"

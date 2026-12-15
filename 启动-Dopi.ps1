@@ -35,6 +35,10 @@ if (Test-Path $userSettings) {
   . $userSettings
 }
 
+$toolsHelper = Join-Path $root 'prepare-dev-tools.ps1'
+. $toolsHelper
+Initialize-DopiPortablePaths -RuntimeRoot $runtimeRoot
+
 if ($args -contains '--show-console') {
   $env:OXLYC_HERMES_SHOW_CONSOLE = '1'
 }
@@ -48,22 +52,13 @@ if (Test-Path -LiteralPath $devkitInstaller) {
   . $devkitInstaller
   Initialize-DopiDevkit -Root $root -Diagnose:($args -contains '--diagnose')
 }
-$toolsHelper = Join-Path $root 'prepare-dev-tools.ps1'
-if (Test-Path -LiteralPath $toolsHelper) {
-  . $toolsHelper
-  Initialize-DopiLocalDependencies -Root $root
-}
+Initialize-DopiLocalDependencies -Root $root
 try {
   $nodeRuntime = Resolve-OxlycNodeExecutable -RuntimeRoot $runtimeRoot
 } catch {
   if (($args -contains '--diagnose') -or -not (Test-Path -LiteralPath $toolsHelper)) { throw }
   if (-not (Install-DopiLocalNode -RuntimeRoot $runtimeRoot)) {
-    Request-DopiDownload '缺少兼容的 Node.js，本地也未找到可用的 node-v*-win-x64.zip。将通过 winget 安装 Node.js LTS。'
-    if (-not (Get-Command winget.exe -ErrorAction SilentlyContinue)) {
-      throw '本机没有 winget。请将完整的 Node.js Windows x64 ZIP 放到 dependencies 后重试。'
-    }
-    & winget.exe install --id OpenJS.NodeJS.LTS --exact --accept-source-agreements --accept-package-agreements --silent
-    if ($LASTEXITCODE -ne 0) { throw 'Node.js 安装失败，请使用本地 ZIP 包重试。' }
+    throw '请将兼容的 Node.js Windows x64 ZIP 放到项目的 dependencies 目录，再双击启动。'
   }
   $nodeRuntime = Resolve-OxlycNodeExecutable -RuntimeRoot $runtimeRoot
 }

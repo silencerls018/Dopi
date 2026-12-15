@@ -2,12 +2,13 @@ import React from 'react'
 
 export const CONNECTION_HIGHLIGHT_COLORS = [
   { id: 'default', value: 'var(--oxlyc-ink-30)' },
-  { id: 'moonstone', value: 'oklch(0.79 0.075 225)' },
-  { id: 'sageMist', value: 'oklch(0.78 0.075 155)' },
-  { id: 'champagne', value: 'oklch(0.83 0.085 82)' },
-  { id: 'smokyAmethyst', value: 'oklch(0.76 0.085 305)' },
-  { id: 'roseQuartz', value: 'oklch(0.79 0.075 18)' },
-  { id: 'auroraTeal', value: 'oklch(0.77 0.08 185)' },
+  { id: 'moonstone', value: 'light-dark(#2481bc, #7acbff)' },
+  { id: 'iris', value: 'light-dark(#5664ce, #99a3ff)' },
+  { id: 'smokyAmethyst', value: 'light-dark(#9652ba, #d1a1fa)' },
+  { id: 'roseQuartz', value: 'light-dark(#c95178, #ff99b2)' },
+  { id: 'champagne', value: 'light-dark(#b57320, #ffc978)' },
+  { id: 'sageMist', value: 'light-dark(#408655, #95d8a2)' },
+  { id: 'auroraTeal', value: 'light-dark(#178980, #61dfca)' },
 ] as const
 
 export type ConnectionHighlightColor = (typeof CONNECTION_HIGHLIGHT_COLORS)[number]['id']
@@ -82,8 +83,10 @@ export function connectionHighlightDurationSeconds(speed: number): number {
   return 25 - Math.min(10, Math.max(1, Math.round(speed))) * 2
 }
 
-export function connectionHighlightColorValue(color: ConnectionHighlightColor): string {
-  return CONNECTION_HIGHLIGHT_COLORS.find((option) => option.id === color)?.value
+export function connectionHighlightColorValue(color: ConnectionHighlightColor, linkFocus = false): string {
+  // Link-only focus needs visible contrast even if animated outlines are off.
+  const effective = linkFocus && color === 'default' ? 'auroraTeal' : color
+  return CONNECTION_HIGHLIGHT_COLORS.find((option) => option.id === effective)?.value
     ?? CONNECTION_HIGHLIGHT_COLORS[0].value
 }
 

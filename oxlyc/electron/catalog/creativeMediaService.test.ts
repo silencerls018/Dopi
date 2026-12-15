@@ -7,8 +7,8 @@ const mocks = vi.hoisted(() => ({ root: '', scope: 'flova-a', run: vi.fn(), mode
 vi.mock('./flovaCli', async original => ({ ...await original<typeof import('./flovaCli')>(), creativeRoot: (p: string) => path.join(mocks.root, p), flovaInstallation: () => ({ version: '0.0.15', binary: 'fixture' }), flovaCredentialScope: () => mocks.scope, runFlova: mocks.run }))
 vi.mock('./mediaCliService', () => ({ validProject: (id: string) => { if (!id) throw new Error('project required'); return id } }))
 vi.mock('./secrets', () => ({ decryptApiKeyRecord: (key?: { apiKey: string }) => key?.apiKey || '' }))
-vi.mock('./catalogStore', () => ({ readCatalog: () => ({ models: mocks.models, apiKeysByVendor: mocks.keys }), clearModelCatalogVendorApiKey: (p: string) => { delete mocks.keys[p] },
-  mutateCatalog: (fn: (tx: unknown) => void) => fn({ upsertVendor: vi.fn(), upsertModel: mocks.upsert, upsertMapping: mocks.mapping, upsertApiKey: (p: string, key: { apiKey: string; enabled: boolean }) => { mocks.keys[p] = key } }) }))
+vi.mock('./catalogStore', () => ({ prepareCatalogApiKey: async (vendorKey: string, payload: object) => ({ vendorKey, ...payload }), readCatalog: () => ({ models: mocks.models, apiKeysByVendor: mocks.keys }), clearModelCatalogVendorApiKey: (p: string) => { delete mocks.keys[p] },
+  mutateCatalog: (fn: (tx: unknown) => void) => fn({ upsertVendor: vi.fn(), upsertModel: mocks.upsert, upsertMapping: mocks.mapping, upsertApiKey: (key: { vendorKey: string; apiKey: string; enabled: boolean }) => { mocks.keys[key.vendorKey] = key } }) }))
 import { creativeProjects, creativeStatus, saveCreativeKey, selectCreativeProject, syncCreativeModels, boundCreativeProject, disconnectCreative, createCreativeProject, loginFlova } from './creativeMediaService'
 
 beforeEach(() => {

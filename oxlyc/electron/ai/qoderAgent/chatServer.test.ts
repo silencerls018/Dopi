@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { HERMES_PLACEHOLDER_API_KEY, startQoderAgentServer, type QoderAgentServerOptions } from "./chatServer";
 import { providerActivities, PROVIDER_ROUTE_HEADER } from '../providerActivity';
+import type { ChatMessage } from './continuousSession';
 import path from 'node:path';
 
 const ENTRY = { hostExe: "/x/Qoder.exe", runtimeScript: "/x/runtime.mjs", installDir: "/x" };
@@ -208,11 +209,12 @@ describe("Qoder 回环 OpenAI 兼容端点", () => {
     const post = (body: object) => fetch(`${handle.baseUrl}/chat/completions`, { method: 'POST',
       headers: { authorization: `Bearer ${handle.token}`, 'content-type': 'application/json' }, body: JSON.stringify(body) });
     try {
-      const messages: any[] = [{ role: 'user', content: '创建任务' }];
-      const first = await (await post({ messages, tools: [{ type: 'function', function: { name: 'kanban_create' } }], tool_choice: 'required' })).json() as any;
+      type Completion = { choices: { message: ChatMessage; finish_reason: string }[] };
+      const messages: ChatMessage[] = [{ role: 'user', content: '创建任务' }];
+      const first = await (await post({ messages, tools: [{ type: 'function', function: { name: 'kanban_create' } }], tool_choice: 'required' })).json() as Completion;
       expect(first.choices[0]).toMatchObject({ finish_reason: 'tool_calls', message: { tool_calls: [call] } });
       messages.push(first.choices[0].message, { role: 'tool', tool_call_id: call.id, content: '{"id":"t_real"}' });
-      const second = await (await post({ messages, tool_choice: 'none' })).json() as any;
+      const second = await (await post({ messages, tool_choice: 'none' })).json() as Completion;
       expect(second.choices[0]).toMatchObject({ finish_reason: 'stop', message: { content: '任务已创建 t_real' } });
     } finally { await handle.close(); }
   });
@@ -420,7 +422,7 @@ describe("Qoder 回环 OpenAI 兼容端点", () => {
 
   it("空 messages 不发 agent（避免白起一个进程）", async () => {
     const runAgent = vi.fn(async () => {});
-    const handle = await withServer({ runAgent: async (...args) => runAgent(...args) });
+    const handle = await withServer({ runAgent });
     try {
       const res = await fetch(`${handle.baseUrl}/chat/completions`, {
         method: "POST",

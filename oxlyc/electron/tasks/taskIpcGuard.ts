@@ -16,7 +16,7 @@ export async function runTaskIpcGuard<T>(payload: unknown, thunk: () => Promise<
         assetCount: 0,
         error: error.structured,
       });
-      throw new Error(encodeVendorErrorMessage(error));
+      throw new Error(encodeVendorErrorMessage(error), { cause: error });
     }
     throw error;
   }

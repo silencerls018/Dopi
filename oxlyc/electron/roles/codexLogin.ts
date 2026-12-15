@@ -1,6 +1,6 @@
 import { mapPythonInvocation } from '../ai/hermes/portableRuntimeBinding';
 import { execFile } from 'node:child_process';
-import { buildCodexSpawnEnv, buildCodexSpawnInvocation, resolveCodexBin } from '../catalog/codexCli';
+import { buildCodexSpawnEnv, buildCodexSpawnInvocation, discoverCodexBin } from '../catalog/codexCli';
 import path from 'node:path';
 import { resolveManagedHermesLaunch } from '../ai/hermes/runtimeManager';
 import { hermesRoot } from '../ai/hermes/hermesHome';
@@ -15,16 +15,17 @@ let signInInFlight: Promise<CodexLoginStatus> | null = null;
 export function startCodexSignIn(): Promise<CodexLoginStatus> {
   if (signInInFlight) return signInInFlight;
   signInInFlight = (async () => {
-    const current = await checkCodexLogin();
+    const bin = await discoverCodexBin();
+    const current = await checkCodexLogin(bin);
     if (current.ok) return current;
-    const invocation = buildCodexSpawnInvocation(resolveCodexBin(), ['login']);
+    const invocation = buildCodexSpawnInvocation(bin, ['login']);
     const finished = await new Promise<boolean>(resolve => {
       execFile(invocation.command, invocation.args, {
         windowsHide: true, timeout: 180_000, maxBuffer: 64 * 1024, env: buildCodexSpawnEnv(),
       }, error => resolve(!error));
     });
     if (!finished) return { ok: false, error: 'Codex 登录未完成或已超时。请确认已安装 Codex，在桌面版中完成 ChatGPT 登录后重新检测。' };
-    return checkCodexLogin();
+    return checkCodexLogin(bin);
   })().finally(() => { signInInFlight = null; });
   return signInInFlight;
 }
@@ -71,8 +72,8 @@ export async function connectCodexLogin(): Promise<void> {
 }
 
 /** Read the CLI's public login status. Never read or return credentials. */
-export function checkCodexLogin(): Promise<{ ok: boolean; accountType?: 'chatgpt' | 'api-key'; error?: string }> {
-  const invocation = buildCodexSpawnInvocation(resolveCodexBin(), ['login', 'status']);
+export async function checkCodexLogin(bin?: string): Promise<{ ok: boolean; accountType?: 'chatgpt' | 'api-key'; error?: string }> {
+  const invocation = buildCodexSpawnInvocation(bin ?? await discoverCodexBin(), ['login', 'status']);
   return new Promise(resolve => {
     execFile(invocation.command, invocation.args, {
       windowsHide: true, timeout: 15_000, maxBuffer: 64 * 1024, env: buildCodexSpawnEnv(),

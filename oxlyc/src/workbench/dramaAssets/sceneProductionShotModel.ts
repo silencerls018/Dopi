@@ -3,12 +3,15 @@ import { dramaVideoAssetDirectory, type DramaVideoAsset } from '../../../electro
 import { isVideoLikeGenerationNodeKind } from '../generationCanvas/model/generationNodeKinds'
 import type { GenerationCanvasNode, GenerationCanvasEdge } from '../generationCanvas/model/generationCanvasTypes'
 import { isShotNumberedNode } from '../generationCanvas/model/shotNumbering'
+import { archetypeForNode } from '../generationCanvas/agent/referenceEdgeCapability'
+import { currentArchetypeMode } from '../generationCanvas/nodes/controls/archetypeMeta'
 import { buildProjectReferenceCandidates, findMagicReferenceIntents, type MagicReferenceIntent } from '../generationCanvas/nodes/magicReferenceLinks'
 import { manualReferenceIntents } from '../generationCanvas/nodes/manualMagicReferences'
 import { resolveReferenceSlots } from '../generationCanvas/runner/referenceSlots'
 import type { ProjectGenerationCanvasEntry } from '../project/projectRecordSchema'
 import { sceneCharacterLooks } from '../project/videoAssetCatalog'
 import type { LibraryDocument } from './librarySession'
+export { sceneFinalReferenceChoices, type SceneFinalReferenceChoice } from './sceneFinalReferenceChoices'
 
 export function orderedSceneProductionNodes(nodes: readonly GenerationCanvasNode[]) {
   return nodes.filter(node => !node.meta?.projectReferenceProxy && !node.meta?.classificationMirrorOf
@@ -16,6 +19,35 @@ export function orderedSceneProductionNodes(nodes: readonly GenerationCanvasNode
       ((node.categoryId ?? 'shots') === 'shots' && isVideoLikeGenerationNodeKind(node.kind))))
     .sort((a, b) => (a.shotIndex ?? Infinity) - (b.shotIndex ?? Infinity) ||
       a.position.y - b.position.y || a.position.x - b.position.x || a.id.localeCompare(b.id))
+}
+
+/** Only delivery metadata is authoritative. A free-text title or a canvas position is not a segment id. */
+export function crewSceneUnitNumber(node: GenerationCanvasNode): number | undefined {
+  const meta = node.meta
+  if (!isVideoLikeGenerationNodeKind(node.kind) || meta?.crewSuperseded || typeof meta?.crewItemId !== 'string' ||
+    !(typeof meta.crewRunId === 'string' && meta.crewRunId || typeof meta.crewKey === 'string' && meta.crewKey)) return
+  const match = /^unit:unit-(\d+)$/.exec(meta.crewItemId)
+  const value = Number(match?.[1])
+  return value > 0 && Number.isSafeInteger(value) ? value : undefined
+}
+
+/** Display-only order. Review and export still use orderedSceneProductionNodes and their own take order. */
+export function sceneProductionLists(nodes: readonly GenerationCanvasNode[]) {
+  const groups = new Map<string, { node: GenerationCanvasNode; number: number }[]>()
+  const images: GenerationCanvasNode[] = [], otherVideos: GenerationCanvasNode[] = []
+  for (const node of orderedSceneProductionNodes(nodes)) {
+    const number = crewSceneUnitNumber(node)
+    if (number !== undefined) {
+      const key = JSON.stringify([node.meta?.crewRunId, node.meta?.crewKey, node.meta?.crewSceneId])
+      const group = groups.get(key) ?? []
+      group.push({ node, number })
+      groups.set(key, group)
+    } else if (isVideoLikeGenerationNodeKind(node.kind) || node.result?.type === 'video' || node.history?.some(result => result.type === 'video')) {
+      otherVideos.push(node)
+    } else images.push(node)
+  }
+  const videos = [...groups.values()].flatMap(group => group.sort((a, b) => a.number - b.number).map(item => item.node))
+  return { videos: videos.concat(otherVideos), images }
 }
 
 export function sceneShotOutput(node: GenerationCanvasNode) {
@@ -55,15 +87,15 @@ export function makeShotDirectory(doc: LibraryDocument, projectId: string) {
   const projectAssets = cards.flatMap(card => card.imageUrl ? [{
     id: card.id, name: card.name, kind: 'image' as const, url: card.imageUrl, semanticTag: card.category, dramaAsset: card,
   }] : [])
-  return { cards, projectAssets }
+  return { cards, projectAssets, projectId }
 }
 
 export function sceneShotReferences(node: GenerationCanvasNode, nodes: GenerationCanvasNode[], edges: GenerationCanvasEdge[],
   canvas: ProjectGenerationCanvasEntry, canvases: ProjectGenerationCanvasEntry[], sceneId: string, directory: ReturnType<typeof makeShotDirectory>) {
-  const candidates = buildProjectReferenceCandidates({ activeCanvasId: canvas.id, targetNodeId: node.id, currentNodes: nodes,
+  const candidates = buildProjectReferenceCandidates({ projectId: directory.projectId, activeCanvasId: canvas.id, targetNodeId: node.id, currentNodes: nodes,
     canvases, projectAssets: directory.projectAssets, projectAssetsLabel: '全剧资产' })
   const looks = sceneCharacterLooks(directory.cards, canvas.id, sceneId)
-  const intents = addMissingMentions(node.prompt || '', manualReferenceIntents(node, nodes, edges, candidates, looks), directory.cards)
+  const intents = addMissingMentions(node.prompt || '', manualReferenceIntents(node, nodes, edges, candidates, looks, directory.projectId), directory.cards)
   const slots = resolveReferenceSlots(node, nodes, edges)
   const incoming = edges.filter(edge => edge.target === node.id)
   const sources = new Map(nodes.map(n => [n.id, n]))
@@ -77,7 +109,14 @@ export function sceneShotReferences(node: GenerationCanvasNode, nodes: Generatio
       refs.push({ slot: '画布连线', source, url: source.result?.url || null, status: 'edge' })
     }
   }
+  const archetype = archetypeForNode(node)
+  const mode = archetype && currentArchetypeMode(archetype, node.meta ?? {})
+  // First/last frame inputs require an explicit frame choice, even when stored in image_ref.
+  const imageSlot = slots.find(slot => slot.slotKind === 'image_ref')
+  const imageReferenceCapacity = imageSlot && mode && mode.intent !== 'firstlast' && mode.intent !== 'single'
+    ? imageSlot.max - imageSlot.fills.length : 0
   return { candidates, intents, refs, requiredSlots: slots.filter(s => s.fills.length < s.min),
+    supportsImageReferences: slots.some(slot => slot.accept.includes('image')), imageReferenceCapacity,
     connected: new Set(refs.filter(r => r.status === 'resolved').map(r => r.url)) }
 }
 

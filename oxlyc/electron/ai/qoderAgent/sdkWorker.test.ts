@@ -82,9 +82,15 @@ describe('official Qoder SDK transport', () => {
   it.each(['abort', 'inactivity'])('closes an idle SDK query on %s with the right reason', async reason => {
     const abort = new AbortController();
     const close = vi.fn(async () => {});
-    const create: QoderQueryFactory = ({ options }) => Object.assign((async function* () {
-      await new Promise(resolve => options!.abortController!.signal.addEventListener('abort', resolve, { once: true }));
-    })(), { close }) as never;
+    const create: QoderQueryFactory = ({ options }) => ({
+      close,
+      [Symbol.asyncIterator]() { return this; },
+      async next() {
+        const signal = options!.abortController!.signal;
+        if (!signal.aborted) await new Promise(resolve => signal.addEventListener('abort', resolve, { once: true }));
+        return { done: true, value: undefined };
+      },
+    }) as unknown as ReturnType<QoderQueryFactory>;
     const running = runQoderAgentText(entry, { prompt: 'task', signal: abort.signal, timeoutMs: 20 }, () => {}, create);
     const rejected = expect(running).rejects.toThrow(reason === 'abort' ? '已取消' : '连续没有有效进展');
     if (reason === 'abort') abort.abort();

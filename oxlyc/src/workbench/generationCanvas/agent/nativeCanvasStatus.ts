@@ -10,6 +10,7 @@ const canvasToolLabels: Record<string, string> = {
   oxlyc_connect_nodes: '正在连接画布节点',
   oxlyc_set_node_prompt: '正在修改节点提示词',
   oxlyc_delete_nodes: '正在删除画布节点',
+  oxlyc_delete_subprojects: '正在核对子项目删除清单',
   oxlyc_edit_canvas: '正在修改当前画布',
   oxlyc_canvas_control: '正在调整当前画布',
   oxlyc_generate: '正在处理媒体生成任务',
@@ -17,6 +18,6 @@ const canvasToolLabels: Record<string, string> = {
 
 /** Render runtime activity, never reasoning text or implementation tool names. */
 export function nativeCanvasStatusLabel(label: string): string {
-  const tool = /^(?:正在操作画布|(?:WorkBuddy|Qoder|Gemini|豆包(?:官方 CLI)?|TRAE(?: CN)?|MiniMax Code) 正在使用画布工具)[：:]\s*(\w+)\s*$/.exec(label)?.[1]
+  const tool = /^(?:正在操作画布|(?:WorkBuddy|Qoder|Gemini|豆包(?:官方 CLI)?|TRAE(?: CN)?|MiniMax Code|ZCode) 正在使用画布工具)[：:]\s*(\w+)\s*$/.exec(label)?.[1]
   return tool ? canvasToolLabels[tool] || '正在操作当前画布' : label
 }

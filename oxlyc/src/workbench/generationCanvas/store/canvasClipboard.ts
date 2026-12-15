@@ -21,10 +21,6 @@ export type ClipboardPastePayload = {
 
 let clipboard: GenerationCanvasClipboard | null = null
 
-export function hasClipboardContent(): boolean {
-  return clipboard !== null
-}
-
 export function setClipboard(payload: GenerationCanvasClipboard | null): void {
   clipboard = payload
 }

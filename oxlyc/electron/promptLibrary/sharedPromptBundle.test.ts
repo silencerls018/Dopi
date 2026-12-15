@@ -5,9 +5,9 @@ import crypto from 'node:crypto'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 let root = ''
-vi.mock('electron', () => ({ app: { getPath: () => root, getAppPath: () => process.cwd() } }))
+const appState = vi.hoisted(() => ({ isPackaged: false }))
+vi.mock('electron', () => ({ app: { getPath: () => root, getAppPath: () => root, get isPackaged() { return appState.isPackaged } } }))
 import { promptFingerprint, readSharedPromptBundle, type SharedPrompt, type SharedPromptMedia } from './sharedPromptBundle'
-import { sharedMediaFiles } from './sharedPromptMedia'
 import { promptCoverPath, promptCoverRoot } from './promptCoverStorage'
 import { addUserPrompt, listUserPrompts, resetUserPromptCache, syncSharedPrompts, updateUserPrompt } from './userPromptStore'
 
@@ -29,6 +29,7 @@ function media(content: string, extension = 'mp4'): SharedPromptMedia {
 }
 
 beforeEach(() => {
+  appState.isPackaged = false
   root = fs.mkdtempSync(path.join(os.tmpdir(), 'oxlyc-prompt-sync-'))
   vi.stubEnv('OXLYC_SETTINGS_DIR', root)
   bundleFile = path.join(root, 'bundle.json')
@@ -131,17 +132,19 @@ describe('explicit shared prompt sync', () => {
     expect(listUserPrompts()).toEqual([local])
   })
 
-  it('ships portable media with verified bytes and no machine-specific URLs or settings', async () => {
-    const bundle = readSharedPromptBundle()
-    expect(bundle.prompts.length).toBeGreaterThan(0)
-    expect(bundle.schema).toBe('oxlyc-prompt-bundle/v2')
-    for (const item of bundle.prompts) expect(Object.keys(item).sort()).toEqual(['cover', 'id', 'prompt', 'promptType', 'referenceImages', 'tags', 'title'])
-    for (const asset of sharedMediaFiles(bundle)) {
-      const bytes = fs.readFileSync(path.join(process.cwd(), 'resources/prompt-library', asset.file))
-      expect(bytes.length).toBe(asset.bytes)
-      expect(crypto.createHash('sha256').update(bytes).digest('hex')).toBe(asset.sha256)
-    }
-    expect(JSON.stringify(bundle)).not.toMatch(/oxlyc-local:|file:\/\/|[A-Z]:\\\\/)
+  it('uses the empty source seed on a fresh checkout and the private bundle only in development', () => {
+    const publicDir = path.join(root, 'resources', 'prompt-library')
+    fs.mkdirSync(publicDir, { recursive: true })
+    fs.copyFileSync(path.resolve('resources/prompt-library/prompts.json'), path.join(publicDir, 'prompts.json'))
+    expect(readSharedPromptBundle()).toEqual({ schema: 'oxlyc-prompt-bundle/v2', prompts: [] })
+
+    const privateDir = path.join(root, '.runtime', 'prompt-library')
+    fs.mkdirSync(privateDir, { recursive: true })
+    fs.copyFileSync(bundleFile, path.join(privateDir, 'prompts.json'))
+    expect(readSharedPromptBundle().prompts).toEqual([first, second])
+
+    appState.isPackaged = true
+    expect(readSharedPromptBundle().prompts).toEqual([])
   })
 
   it('copies image/video covers and reference images once into portable user storage', async () => {

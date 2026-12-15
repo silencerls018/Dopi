@@ -130,7 +130,9 @@ export async function createWindow(
       preload: path.join(electronBundleDir, "preload.js"),
       contextIsolation: true,
       nodeIntegration: false,
-      sandbox: false,
+      // Electron 45 requires matching sandbox settings for the about:blank
+      // asset library and C-Think portals to keep their opener relationship.
+      sandbox: true,
     },
   });
   if (process.platform === "win32") {

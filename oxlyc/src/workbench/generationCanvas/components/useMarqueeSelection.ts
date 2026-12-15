@@ -1,6 +1,4 @@
-// 框选 marquee：**Shift + 左键拖**才进（裸左键是平移，2026-08-08 用户拍板）。
-// 既然入口只有 Shift，框选就恒「追加」——Shift 在本产品里到处都是「多选修饰键」
-// （Shift+点节点=加选），同一个键不该在这里换成另一种意思。要只框这一批：先点空白清空。
+// 空白左键拖动框选，按住 Shift 时追加到现有选区。
 // 是否该进框选由 useCanvasPointerInteractions 一处仲裁（canvasPointerGestureModel），这里只管拉框本身。
 import React from 'react'
 import { canvasDragExceededThreshold } from './canvasPointerGestureModel'
@@ -16,7 +14,7 @@ type UseMarqueeSelectionArgs = {
   zoomRef: React.MutableRefObject<number>
   activeCategoryId: string
   selectNodesInRect: (rect: { x1: number; y1: number; x2: number; y2: number }, categoryId?: string, additive?: boolean) => void
-  clearSelection: () => void
+  onBlankClick: () => void
 }
 
 export type MarqueeSelection = {
@@ -34,7 +32,7 @@ export function useMarqueeSelection({
   zoomRef,
   activeCategoryId,
   selectNodesInRect,
-  clearSelection,
+  onBlankClick,
 }: UseMarqueeSelectionArgs): MarqueeSelection {
   const startRef = React.useRef<{ clientX: number; clientY: number; moved: boolean; additive: boolean } | null>(null)
   const [marqueeRect, setMarqueeRect] = React.useState<MarqueeRect | null>(null)
@@ -101,7 +99,7 @@ export function useMarqueeSelection({
     }
     // Shift+点空白（没拉出框）：Shift 是「加选」，加了个空集合 = 保持现有选区不动。
     if (!start.moved) {
-      if (!start.additive) clearSelection()
+      if (!start.additive) onBlankClick()
       return
     }
     if (!stage) return
@@ -114,7 +112,7 @@ export function useMarqueeSelection({
     const a = toCanvas(start.clientX, start.clientY)
     const b = toCanvas(event.clientX, event.clientY)
     selectNodesInRect({ x1: a.x, y1: a.y, x2: b.x, y2: b.y }, activeCategoryId, start.additive)
-  }, [activeCategoryId, clearSelection, offsetRef, selectNodesInRect, stageRef, zoomRef])
+  }, [activeCategoryId, onBlankClick, offsetRef, selectNodesInRect, stageRef, zoomRef])
 
   const handlePointerCancel = React.useCallback((event: React.PointerEvent<HTMLDivElement>) => {
     cancelMarquee()

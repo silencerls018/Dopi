@@ -10,11 +10,12 @@ import { useOxlycRichTextEditor } from '../../src/workbench/common/useOxlycRichT
 import { archivedPromptTextToContent, archivedPromptContentToText } from '../../src/workbench/creation/archivedPromptEditorContent'
 import { videoTemplateV2Prompt } from '../../electron/kanban/videoPromptTemplateV2Fixtures'
 import { videoPromptHeadingHighlightPluginKey } from '../../src/workbench/common/videoPromptHeadingHighlight'
+import { VIDEO_PROMPT_SECTION_STORAGE_KEY } from '../../src/workbench/common/videoPromptSectionPreference'
 import { VideoPromptSectionsSection } from '../../src/workbench/settings/VideoPromptSectionsSection'
 
 const source = videoTemplateV2Prompt().replace('@林夏', encodeMention('data:image/svg+xml,%3Csvg xmlns="http://www.w3.org/2000/svg"/%3E'))
 const probe = { source, value: source, updates: 0, editor: null as Editor | null, archive: null as Editor | null,
-  key: videoPromptHeadingHighlightPluginKey, locale: (value: string) => i18n.changeLanguage(value) }
+  key: videoPromptHeadingHighlightPluginKey, storageKey: VIDEO_PROMPT_SECTION_STORAGE_KEY, locale: (value: string) => i18n.changeLanguage(value) }
 Object.assign(window, { videoPromptProbe: probe })
 void i18n.changeLanguage('zh-CN')
 function Fixture() {

@@ -1,3 +1,5 @@
+import { mapLibtvParamsToSchema } from '../../../../electron/catalog/libtvCli'
+import { buildAutomaticComposerModelPatch } from '../nodes/composerModelSelection'
 import { describe, expect, it, vi } from 'vitest'
 import {
   buildCatalogTaskRequest,
@@ -11,12 +13,38 @@ import {
   waitForCatalogTaskResult,
 } from './catalogTaskActions'
 import { resolveGenerationReferences } from './generationReferenceResolver'
+import { canRunGenerationNode } from './generationRunController'
 import { MODEL_ARCHETYPES } from '../../../config/modelArchetypes'
 import type { GenerationCanvasNode } from '../model/generationCanvasTypes'
 import type { TaskRequestDto, TaskResultDto } from '../../api/taskApi'
 import type { ModelCatalogModelDto, ModelCatalogVendorDto } from '../../api/modelCatalogApi'
 import { encodeMention } from '../../assets/promptMentions'
 import { CatalogTaskFailure } from './catalogTaskFailure'
+import { blockingDiagramUrls } from '../../../../electron/shared/blockingVideoReferences'
+import { blockingEditLineArtPrompt } from '../../../../electron/shared/blockingLineArt'
+import * as desktop from '../../../desktop/bridge'
+import {formatShotBlockingCue} from '../../../../electron/shared/shotBlockingDraft'
+import { buildDramaCardReference } from '../../../../electron/shared/drama/cardReference'
+import { useProjectCanvasStore } from '../../project/projectCanvasStore'
+
+it('submits start and end blocking as text without adding diagram files or mutating the editable video prompt',async()=>{
+  const cue={actors:[{name:'林',color:'橙色',position:'入口左侧',facing:'门外'}]}
+  const oldLine=formatShotBlockingCue(cue), prompt='人物穿过门厅。\n[素材引用]\n'+oldLine
+  const video:GenerationCanvasNode={id:'v',kind:'video',title:'N01',position:{x:0,y:0},prompt,
+    meta:{modelKey:'vid',vendor:'asyncv',shotBlockingCueLine:oldLine}}
+  const diagram:GenerationCanvasNode={id:'map',kind:'image',title:'站位',position:{x:0,y:0},
+    meta:{sceneDraftKey:'shot-blocking:v',blockingForVideoNodeId:'v',shotBlockingCue:cue},
+    result:{type:'image',id:'map-file',url:'https://example.invalid/diagram.png',createdAt:12}}
+  const runTask=vi.fn(async(_vendor:string,req:TaskRequestDto):Promise<TaskResultDto>=>({id:'r1',kind:req.kind,status:'succeeded',
+    assets:[{type:'video',url:'https://example.invalid/out.mp4'}],raw:{}}))
+  await runCatalogGenerationTask(video,{blockingCanvasNodes:[video,diagram],runTask})
+  const request=runTask.mock.calls[0][1]
+  expect(request.prompt).toContain('起止站位（同图）：林（线色：橙色）位于入口左侧，面向门外。')
+  expect(request.prompt).not.toContain(oldLine)
+  expect(JSON.stringify(request.extras)).not.toContain('diagram.png')
+  expect(request.kind).toBe('text_to_video')
+  expect(video.prompt).toBe(prompt)
+})
 
 function textNode(): GenerationCanvasNode {
   return { id: 'n1', kind: 'text', title: '', position: { x: 0, y: 0 }, meta: { modelKey: 'gpt-x' } }
@@ -32,6 +60,150 @@ describe('optional seed on the canvas request', () => {
   })
   it.each([0, 42, 4294967295])('retains an explicitly chosen seed %s', seed => {
     expect(buildCatalogTaskRequest({ ...imageNode(), prompt: 'fixture', meta: { modelKey: 'midjourney', vendor: 'apimart', seed } }).request.seed).toBe(seed)
+  })
+})
+
+describe('shot blocking image edits', () => {
+  const url = 'oxlyc-local://asset/project/final/N09.png'
+  const source: GenerationCanvasNode = {
+    ...imageNode(), id: 'source', status: 'success', meta: { blockingForVideoNodeId: 'v9', sceneDraftKey: 'shot-blocking:v9' },
+    result: { type: 'image', url, id: 'result9', createdAt: 1 },
+  }
+  const node: GenerationCanvasNode = {
+    ...imageNode(), id: 'target', references: [url], prompt: '把柜台旁的人移到门口。', meta: {
+      blockingForVideoNodeId: 'v8', sceneDraftKey: 'shot-blocking:v8', blockingBaseImageNodeId: 'source', blockingBaseResultId: 'result9',
+      modelKey: 'gpt-image-2.5-sunburst', modelVendor: 'sixhome', archetypeId: 'sixhome-image', archetype: {modeId:'t2i'},
+    },
+  }
+  const videos: GenerationCanvasNode[] = ['v8','v9'].map(id => ({...imageNode(), id, kind:'video'}))
+  const options = {blockingCanvasNodes: [node, ...videos, source], blockingDiagramUrls: [url]}
+  it('selects image_edit and sends only the selected previous shot and short spatial change', () => {
+    const { request } = buildCatalogTaskRequest(node, options)
+    expect(request).toMatchObject({kind:'image_edit', prompt:blockingEditLineArtPrompt(node.prompt!), extras:{shotBlockingWhiteBase:true,
+      referenceImageUrls:[url], referenceImages:[url], archetypeInput:{reference_image_urls:[url]},
+    }})
+  })
+  it('keeps ordinary edits on their original transparency and prompt even with a stale node flag', () => {
+    const plain = {...node,meta:{modelVendor:'sixhome',modelKey:'gpt-image-2.5-sunburst',referenceImageUrls:[url],
+      archetype:{id:'sixhome-image',modeId:'i2i'},shotBlockingWhiteBase:true}}
+    const {request} = buildCatalogTaskRequest(plain)
+    expect(request.prompt).toBe(node.prompt)
+    expect(request.extras?.shotBlockingWhiteBase).toBeUndefined()
+  })
+  it('keeps the selected file when the source gains a different current image or is removed', () => {
+    const other = {...source.result!,id:'new-version',url:'oxlyc-local://asset/project/final/new.png'}
+    const previous = {...source,status:'running' as const,result:other,history:[source.result!]}
+    for (const items of [[node,...videos,previous], [node,...videos]]) {
+      const {request}=buildCatalogTaskRequest(node,{blockingCanvasNodes:items})
+      expect(request).toMatchObject({kind:'image_edit',extras:{referenceImageUrls:[url]}})
+    }
+  })
+  it('uses the manually chosen Gemini reference outside the original shot binding', () => {
+    const manual='oxlyc-local://asset/project/alternate.png'
+    const target={...node,references:[manual],meta:{...node.meta,modelKey:'gemini-3.0',blockingBaseImageNodeId:undefined}}
+    expect(buildCatalogTaskRequest(target,{...options}).request).toMatchObject({
+      kind:'image_edit',extras:{modelKey:'gemini-3.0',referenceImageUrls:[manual]},
+    })
+    expect(buildCatalogTaskRequest(node,{...options,references:{orderedReferenceImages:[manual,url]}}).request.extras?.referenceImageUrls).toEqual([manual,url])
+  })
+  it('rejects self and cyclic source relationships before a paid task', () => {
+    expect(()=>buildCatalogTaskRequest({...node,meta:{...node.meta,blockingBaseImageNodeId:node.id}},options)).toThrow('同场')
+    expect(()=>buildCatalogTaskRequest(node,{...options,blockingCanvasNodes:[node,...videos,
+      {...source,meta:{...source.meta,blockingBaseImageNodeId:node.id}}]})).toThrow('循环')
+  })
+  it('checks the adopted delivery with the host before using the pinned historical image in a manual paid edit', async () => {
+    const adoptedId = 'shot-' + 'a'.repeat(64)
+    const historical = {...source.result!, id:adoptedId+'-1', taskId:'2168', model:'gpt-image-2.5-sunburst'}
+    const target = {...node, meta:{...node.meta, blockingBaseResultId:historical.id, blockingBaseAdoptedDeliveryId:adoptedId}}
+    const manual = {...historical, id:'newer-manual-result', taskId:'other', model:'gemini-3.0', url:'oxlyc-local://asset/project/manual.png'}
+    const previous = {...source, result:manual, history:[manual,historical]}
+    const runTask = vi.fn(async (_vendor: string, request: TaskRequestDto): Promise<TaskResultDto> => ({
+      id:'fixture',kind:request.kind,status:'succeeded',assets:[{type:'image',url:'oxlyc-local://asset/project/edited.png'}],raw:{},
+    }))
+    const inputs = {...options,blockingCanvasNodes:[target,...videos,previous],
+      origin:{projectId:'project',canvasId:'02A',sceneName:'02A',nodeTitle:target.title},runTask,
+      listCatalogModels:async ():Promise<ModelCatalogModelDto[]> => [{ vendorKey:'sixhome', modelKey:'gpt-image-2.5-sunburst',
+        kind:'image', labelZh:'Sunburst', enabled:true, imageTaskKinds:['image_edit'], createdAt:'', updatedAt:'' }]}
+    const getBridge = vi.spyOn(desktop,'getDesktopBridge').mockReturnValue(null)
+    try {
+      expect(()=>buildCatalogTaskRequest(target,inputs)).toThrow()
+      await expect(runCatalogGenerationTask(target,inputs)).rejects.toThrow('核对')
+      const validate = vi.fn().mockRejectedValueOnce(new Error('交付记录未采用')).mockResolvedValueOnce(manual).mockResolvedValue(historical)
+      getBridge.mockReturnValue({capability:{validateAdoptedShotBase:validate}} as unknown as ReturnType<typeof desktop.getDesktopBridge>)
+      await expect(runCatalogGenerationTask(target,inputs)).rejects.toThrow('交付记录未采用')
+      await expect(runCatalogGenerationTask(target,inputs)).rejects.toThrow()
+      expect(runTask).not.toHaveBeenCalled()
+      await runCatalogGenerationTask(target,inputs)
+      expect(validate).toHaveBeenLastCalledWith('project','02A','v9',previous.id,adoptedId)
+      expect(runTask).toHaveBeenCalledExactlyOnceWith('sixhome',expect.objectContaining({kind:'image_edit',extras:expect.objectContaining({
+        referenceImages:[historical.url],referenceImageUrls:[historical.url],
+      })}))
+      expect(previous.result.url).toBe(manual.url)
+    } finally { getBridge.mockRestore() }
+  })
+})
+
+describe('saved video prompts containing asset-card links', () => {
+  const root = 'oxlyc-local://asset/project/'
+  const name = '雨中展馆'
+  const sceneId = 'drama-scene-' + encodeURIComponent(name), charId = 'drama-character-' + encodeURIComponent('演员')
+  const card = (id: string, name: string, imageUrl?: string) =>
+    ({ id, name, imageUrl, category: 'scene' as const, sceneIds: [], canvasIds: [], aliases: [] })
+  const pinned = root + '媒体/old%20version.png'
+  const scene = root + 'working/scene.png', actor = root + 'working/actor.png'
+  const prompt = '@[asset:' + root + sceneId + '] @[asset:' + pinned + '] ' + encodeMention(root + charId) + ' ' + encodeMention(root + sceneId)
+  const options = { videoCards: [card(sceneId, name, scene), card(charId, '演员', actor)],
+    origin: { projectId: 'project', canvasId: '', sceneName: '', nodeTitle: '' } }
+  it('keeps a pinned file between two card identities in its original order, without incoming image edges', () => {
+    const shot = { ...sixhomeVideoNode(), prompt }
+    const { request } = buildCatalogTaskRequest(shot, { ...options, references: { referenceVideos: ['https://example.org/unrelated.mp4'] } })
+    expect(request.prompt).toBe('@图1 @图2 @图3 @图1')
+    expect(request.extras?.referenceImages).toEqual([scene, pinned, actor])
+    expect(Object.values(request.extras!.archetypeInput as object)).toContainEqual([scene, pinned, actor])
+    expect(shot.prompt).toBe(prompt)
+  })
+  it('resolves placeholder uploads without duplicating them and keeps the slot order', () => {
+    const shot = sixhomeVideoNode()
+    shot.meta = { ...shot.meta, referenceImageUrls: [pinned, root + sceneId] }
+    const { request } = buildCatalogTaskRequest({ ...shot, prompt }, options)
+    expect(request.prompt).toBe('@图2 @图1 @图3 @图2')
+    expect(request.extras?.referenceImages).toEqual([pinned, scene, actor])
+  })
+  it('submits the approved look in the saved slot when an old shot contains its former physical file', () => {
+    const old = root + '.oxlyc/drama-media/old.png', final = root + '.oxlyc/drama-media/approved.png'
+    const cue = '[素材引用]\n' + encodeMention(pinned) + ' 群演；\n' + encodeMention(old) + ' Valeria；'
+    const shot = sixhomeVideoNode()
+    const id = 'drama-character-valeria', name = 'Valeria Vance'
+    const request = buildCatalogTaskRequest({ ...shot, prompt: cue, meta: { ...shot.meta,
+      videoAssetBindings: [{ id, name, tag: 'Valeria' }], referenceImageUrls: [pinned, old],
+    } }, { origin: options.origin, references: { orderedReferenceImages: [pinned, old] },
+      videoCards: [{ ...card(id, name, final), category: 'character', finalImageUrl: final }] }).request
+    expect(request.prompt).toBe('[素材引用]\n@图1 群演；\n@图2 Valeria；')
+    expect(request.extras?.referenceImages).toEqual([pinned, final])
+    expect(Object.values(request.extras!.archetypeInput as object)).toContainEqual([pinned, final])
+  })
+  it('does not replace an empty pinned card with an unrelated namesake, and guards project and model slots', () => {
+    const shot = { ...sixhomeVideoNode(), prompt }
+    const request = buildCatalogTaskRequest(shot, { ...options, videoCards: [card(sceneId, name), card('other', name, scene)] }).request
+    expect(request.prompt).toBe('雨中展馆 @图1 演员 雨中展馆')
+    expect(request.extras?.referenceImages).toEqual([pinned])
+    expect(() => buildCatalogTaskRequest(shot, { ...options, origin: { ...options.origin, projectId: 'elsewhere' } })).toThrow('不属于当前项目')
+    expect(() => buildCatalogTaskRequest({ ...seedanceVideoNode('first', {}), prompt }, options)).toThrow('参考槽')
+  })
+  it('sends unavailable legacy cards as readable text without reserving any image slot for them', () => {
+    const pending = root + sceneId
+    const shot = sixhomeVideoNode()
+    const { request } = buildCatalogTaskRequest({ ...shot, prompt, meta: { ...shot.meta,
+      referenceImageUrls: [pending, pinned], reference_images: [pending, pinned], image_url: pending, firstFrameUrl: pending, first_frame_url: pending,
+      styleReferenceImages: [pending], videoAssetBindings: [{ id: sceneId, imageUrl: pending }],
+    } }, { ...options, videoCards: [], references: { orderedReferenceImages: [pending, pinned],
+      referenceImageAssets: [{ assetId: sceneId, url: pending }], firstFrameUrl: pending } })
+    expect(request.prompt).toBe('雨中展馆 @图1 演员 雨中展馆')
+    expect(request.extras?.referenceImages).toEqual([pinned])
+    expect(request.extras?.reference_images).toEqual([pinned])
+    expect(request.extras?.image_url).toBeUndefined()
+    expect(request.extras?.firstFrameUrl).toBeUndefined()
+    expect(JSON.stringify(request)).not.toContain(pending)
   })
 })
 
@@ -89,6 +261,74 @@ function seedanceVideoNode(modeId: string, extraMeta: Record<string, unknown>): 
     },
   }
 }
+
+describe('BOT model duration from the canvas through the provider request', () => {
+  const schema = { modelKey: 'pixverse-v5.5', modelName: 'Pixverse V5.5', modality: 'video', baseType: 57, properties: {
+    duration: { displayName: '生成时长', component: 'singleButton', enum: [5, 8, 10].map(value => ({ value, displayName: value + 's' })), default: 5, originalField: 'duration' },
+  }, config: { settings: { text2video: ['duration'] }, generateTypes: { text: 39, image: 40 } } }
+  const option = { value: 'pixverse-v5.5', modelKey: 'pixverse-v5.5', label: 'Pixverse V5.5', vendor: 'libtv-live', meta: { libtvSchema: schema } }
+  const prompt = '开场接戏\n- 场景：门边。\n素材与声音规则\n逐镜拍摄\n镜头01｜0–3秒\n- 表演：\n她低头。\n镜头02｜3–8秒\n- 表演：\n抬手。\n收尾接戏\n- 本段变化：无'
+  const node: GenerationCanvasNode = { id: 'unit', kind: 'video', title: '退信', position: { x: 0, y: 0 }, prompt,
+    meta: { duration: 8, crewKey: 'scope', crewItemId: 'unit:G1', crewSourcePrompt: prompt } }
+  const selected = () => ({ ...node, ...buildAutomaticComposerModelPatch(node, option, [option], [node], []) })
+  it('chooses the authored eight seconds on the first automatic Pixverse selection and sends that exact setting', () => {
+    const video = selected()
+    expect(Number(video.meta.duration)).toBe(8)
+    const { request } = buildCatalogTaskRequest(video)
+    expect(Number(request.extras?.duration)).toBe(8)
+    expect(mapLibtvParamsToSchema({ duration: Number(request.extras?.duration) }, schema, 'video', 'text2video').settings?.duration).toBe(8)
+    expect(request.prompt).toContain('镜头02｜3–8秒')
+    expect(request.extras).not.toHaveProperty('crewSourcePrompt')
+    expect(Object.keys(request.extras ?? {}).some(key => key.startsWith('crew'))).toBe(false)
+    expect(node.meta).not.toHaveProperty('modelKey')
+  })
+  it('requires each declared bound picture in the current model slots and checks the exact first-frame file', () => {
+    const url = 'https://example.test/room.png'
+    const reference = '- @[asset:' + encodeURIComponent(url) + '] 门边：夜间的门口。'
+    const target = { ...seedanceVideoNode('omni', { ...node.meta, duration: 8 }), prompt: prompt.replace('素材与声音规则',
+      '素材与声音规则\n' + reference + '\n- 声音规则：保留现场声。') }
+    expect(() => buildCatalogTaskRequest(target)).toThrow(/门边.*参考槽/u)
+    const expected = buildCatalogTaskRequest(target, { references: { referenceImages: [url] } }).request
+    expect(expected.extras?.archetypeInput).toMatchObject({ reference_image_urls: [url] })
+    expect(expected.prompt).toContain('@image1')
+    const first = { ...target, prompt: target.prompt.replace('镜头01｜0–3秒', '镜头01｜0–3秒\n- 首帧素材：门边（已绑定）') }
+    expect(() => buildCatalogTaskRequest(first, { references: { referenceImages: [url] } })).toThrow(/门边.*首帧槽/u)
+    const withFrame = { ...first, meta: { ...first.meta, archetype: { id: 'seedance-2', modeId: 'first' } } }
+    expect(() => buildCatalogTaskRequest(withFrame, { references: { firstFrameUrl: 'https://example.test/other.png' } })).toThrow(/首帧/u)
+    expect(buildCatalogTaskRequest(withFrame, { references: { firstFrameUrl: url } }).request.extras?.firstFrameUrl).toBe(url)
+  })
+  it.each(['3–8秒', '3–7秒', '4–8秒'])('keeps a selected 5s even when the last shot reads %s', timing => {
+    const video = selected()
+    const manual = { ...video, prompt: prompt.replace('3–8秒', timing), meta: { ...video.meta, duration: 5 } }
+    const { request } = buildCatalogTaskRequest(manual)
+    expect(request.prompt).toBe(manual.prompt)
+    expect(request.extras?.duration).toBe(5)
+    expect(mapLibtvParamsToSchema({ duration: request.extras?.duration }, schema, 'video', 'text2video').settings?.duration).toBe(5)
+  })
+
+  it.each([4, 20, 25])('submits the chosen %is for a 21s storyboard without changing the shot clock', async duration => {
+    const storyboard = prompt.replace('3–8秒', '3–21秒')
+    const video = { ...node, title: '退信（21秒）', prompt: storyboard, meta: {
+      ...node.meta, crewSourcePrompt: storyboard, crewAuthoredDuration: 21, videoDurationFromTitle: false,
+      modelKey: 'bytedance/seedance-2-5', modelVendor: 'kie', archetype: { id: 'seedance-2.5', modeId: 't2v' }, duration,
+    } }
+    const runTask = vi.fn(async (_vendor: string, request: TaskRequestDto): Promise<TaskResultDto> => ({
+      id: 'video', kind: request.kind, status: 'succeeded', assets: [{ type: 'video', url: 'https://example.invalid/out.mp4' }], raw: {},
+    }))
+    await runCatalogGenerationTask(video, { runTask })
+    expect(runTask).toHaveBeenCalledTimes(1)
+    expect(runTask.mock.calls[0][1]).toMatchObject({ prompt: storyboard, extras: { duration } })
+    expect(video.meta.duration).toBe(duration)
+    expect(video.prompt).toBe(storyboard)
+  })
+
+  it('honors the duration range of the selected video variant', () => {
+    const video = { ...node, meta: { ...node.meta, modelKey: 'viduq3', modelVendor: 'apimart',
+      archetype: { id: 'vidu-q3', modeId: 'ref', variantId: 'mix' }, duration: 1 } }
+    const { request } = buildCatalogTaskRequest(video, { references: { referenceImages: ['https://example.test/frame.png'] } })
+    expect(request.extras?.duration).toBe(1)
+  })
+})
 
 // 回归锁（分镜参考链路确诊 2026-06-14）：角色卡(已生成 url) --character_ref 边--> Seedance omni 镜头，
 // 经 resolveGenerationReferences → buildCatalogTaskRequest，角色图必须以**参考图数组**送达
@@ -163,7 +403,303 @@ function sixhomeVideoNode(): GenerationCanvasNode {
   }
 }
 
+describe('direct video submission with a saved logical card', () => {
+  const origin = { projectId: 'project', canvasId: '12A', sceneName: '12A', nodeTitle: 'N33' }
+  const name = '场馆医疗区', id = 'scene-20-medical'
+  const scene = 'oxlyc-local://asset/project/12A/medical.png'
+  const library = 'oxlyc-local://asset/project/library/medical.png'
+  const actor = 'oxlyc-local://asset/project/library/actor.png'
+  const voice = 'oxlyc-local://asset/project/library/voice.mp3'
+  const card = { id, name, imageUrl: library, imageVersionId: 'version-23', category: 'scene' as const, aliases: [], sceneIds: ['20'], canvasIds: [] }
+  const mention = (assetId = id, project = 'project') => encodeMention(buildDramaCardReference(project, assetId, name))
+  const shot = { ...sixhomeVideoNode(), prompt: `[素材引用]\n${encodeMention(actor)}\n${mention()}\n${encodeMention(voice)}\n[正文]\n医疗区内。` }
+  const local: GenerationCanvasNode = { ...imageNode(), title: name, result: { id: 'result', type: 'image', url: scene, createdAt: 1 } }
+
+  it('uses the captured source canvas even after switching, retaining real actor/audio slots and the authored card', () => {
+    const previous = useProjectCanvasStore.getState()
+    useProjectCanvasStore.setState({ projectId: origin.projectId, activeCanvasId: '14A', canvases: [
+      { id: '12A', name: '12A', createdAt: 0, updatedAt: 0, snapshot: { nodes: [shot, local], edges: [], groups: [] } },
+    ] })
+    try {
+      const request = buildCatalogTaskRequest(shot, { origin, videoCards: [card] }).request
+      expect(request.extras?.referenceImages).toEqual([actor, scene])
+      expect(request.extras?.archetypeInput).toMatchObject({ reference_image_urls: [actor, scene] })
+      expect(request.prompt).toContain('@图1\n@图2\n@音频1')
+      expect(shot.prompt).toContain(mention())
+    } finally { useProjectCanvasStore.setState(previous) }
+  })
+
+  it('stops on ambiguous local images; a pending node reserves the name and an available local file wins', async () => {
+    const other = { ...local, id: 'other', result: { ...local.result!, url: scene.replace('medical.png', 'alternative.png') } }
+    const pending = { ...local, id: 'pending', result: undefined }
+    const runTask = vi.fn()
+    await expect(runCatalogGenerationTask(shot, { origin, videoCards: [card], blockingCanvasNodes: [local, other], runTask })).rejects.toThrow('多张名为「场馆医疗区」')
+    expect(runTask).not.toHaveBeenCalled()
+    const waiting = buildCatalogTaskRequest(shot, { origin, videoCards: [card], blockingCanvasNodes: [pending] }).request
+    expect(waiting.prompt).toContain('@图1\n场馆医疗区\n@音频1')
+    expect(waiting.extras?.referenceImages).toEqual([actor])
+    const duplicate = { ...local, id: 'duplicate' }
+    expect(buildCatalogTaskRequest(shot, { origin, videoCards: [card], blockingCanvasNodes: [local, pending, duplicate] })
+      .request.extras?.referenceImages).toEqual([actor, scene])
+    const pinned = { ...shot, meta: { ...shot.meta, videoAssetBindings: [
+      { id: 'node:12A:other', replacesCardId: id, imageUrl: other.result.url, nodeId: other.id, canvasId: '12A' },
+    ] } }
+    expect(buildCatalogTaskRequest(pinned, { origin, videoCards: [card], blockingCanvasNodes: [local, other] })
+      .request.extras?.referenceImages).toEqual([actor, other.result.url])
+  })
+
+  it('reads sibling files from the captured project on direct submission', () => {
+    const previous = useProjectCanvasStore.getState()
+    const canvas = (id: string, nodes: GenerationCanvasNode[]) => ({ id, name: id, createdAt: 0, updatedAt: 0, snapshot: { nodes, edges: [], groups: [] } })
+    useProjectCanvasStore.setState({ projectId: origin.projectId, activeCanvasId: 'different',
+      canvases: [canvas(origin.canvasId, [shot]), canvas('other', [local])] })
+    try {
+      const request = buildCatalogTaskRequest(shot, { origin, videoCards: [] }).request
+      expect(request.extras?.referenceImages).toEqual([actor, scene])
+      expect(request.prompt).toContain('@图1\n@图2\n@音频1')
+      useProjectCanvasStore.setState({ projectId: 'foreign' })
+      expect(buildCatalogTaskRequest(shot, { origin, videoCards: [] }).request.extras?.referenceImages).toEqual([actor])
+    } finally { useProjectCanvasStore.setState(previous) }
+  })
+
+  it('materializes only the saved plain tag when its bound local node gains an image', () => {
+    const userText = '[素材引用]\n@场馆医疗区；@未绑定文字。\n[正文]\n@场馆医疗区'
+    const optional = seedanceVideoNode('omni', {})
+    const waiting = { ...optional, prompt: userText, meta: { ...optional.meta, videoAssetBindings: [
+      { id: 'node:12A:' + local.id, canvasId: '12A', nodeId: local.id, tag: name, name },
+    ] } }
+    const options = { origin, videoCards: [card], otherCanvases: [{ id: 'other', nodes: [local] }] }
+    const pending = buildCatalogTaskRequest(waiting, { ...options, blockingCanvasNodes: [{ ...local, result: undefined }] }).request
+    expect(pending.prompt).toContain('场馆医疗区；@未绑定文字。')
+    expect(pending.extras?.referenceImages ?? []).toEqual([])
+    const ready = buildCatalogTaskRequest(waiting, { ...options, blockingCanvasNodes: [local] }).request
+    expect(ready.prompt).toBe('[素材引用]\n@image1；@未绑定文字。\n[正文]\n@场馆医疗区')
+    expect(ready.extras?.referenceImages).toEqual([scene])
+    expect(waiting.prompt).toBe(userText)
+  })
+
+  it('slots a saved extensionless voice by the bound node type', () => {
+    const url = 'https://example.test/media/123'
+    const sound: GenerationCanvasNode = { ...local, id: 'voice', title: '提示音', kind: 'audio',
+      result: { type: 'audio', url, id: 'audio', createdAt: 1 } }
+    const optional = seedanceVideoNode('omni', {})
+    const target = { ...optional, prompt: '[素材引用]\n参考音：@提示音。', meta: { ...optional.meta,
+      videoAssetBindings: [{ id: 'node:12A:voice', canvasId: '12A', nodeId: 'voice', name: '提示音', tag: '提示音' }] } }
+    expect(buildCatalogTaskRequest(target, { origin, blockingCanvasNodes: [sound] }).request)
+      .toMatchObject({ prompt: '[素材引用]\n参考音：@audio1。', extras: { referenceAudioUrls: [url] } })
+  })
+
+  it('blocks a required frame stripped of its logical placeholder and retains a supplied frame', async () => {
+    const pending = buildDramaCardReference(origin.projectId, id, name)
+    const video = { ...seedanceVideoNode('first', { firstFrameUrl: pending }), prompt: mention() }
+    const runTask = vi.fn()
+    await expect(runCatalogGenerationTask(video, { origin, videoCards: [], runTask })).rejects.toThrow(/首帧.*至少需要/)
+    expect(runTask).not.toHaveBeenCalled()
+    expect(buildCatalogTaskRequest(video, { origin, videoCards: [], references: { firstFrameUrl: actor } }).request)
+      .toMatchObject({ prompt: name, extras: { firstFrameUrl: actor } })
+  })
+
+  it('keeps explicit versions, rejects foreign cards and excludes other projects and blocking diagrams', () => {
+    const options = { origin, videoCards: [card], blockingCanvasNodes: [local] }
+    expect(buildCatalogTaskRequest({ ...shot, prompt: mention(card.imageVersionId) }, options).request.extras?.referenceImages).toEqual([library])
+    expect(() => buildCatalogTaskRequest({ ...shot, prompt: mention(id, 'other-project') }, options)).toThrow('不属于当前项目')
+    const foreignFile = { ...local, result: { ...local.result!, url: 'oxlyc-local://asset/another/medical.png' } }
+    const otherDiagram = { ...local, meta: { sceneDraftKey: 'shot-blocking:other-shot', blockingForVideoNodeId: 'other-shot' } }
+    expect(buildCatalogTaskRequest(shot, { ...options, blockingCanvasNodes: [foreignFile, otherDiagram] }).request.extras?.referenceImages).toEqual([actor, library])
+  })
+})
+
 describe('@ 提及标签按档案投影（6home 用 @图N，其余档案沿用 @imageN）', () => {
+  it('sends opted-in endpoint files for a legacy text-only prompt, preserving a superseded start version', () => {
+    const picture=(name:string)=>({id:name,type:'image' as const,url:'https://fixtures.example/'+name+'.png'})
+    const video0={...sixhomeVideoNode(),id:'previous'},video={...sixhomeVideoNode(),prompt:'原有镜头正文。'}
+    video.meta={...video.meta,shotBlockingReferenceMentions:true,shotBlockingEndpoints:{startVideoId:video0.id,endVideoId:video.id}}
+    const start={...imageNode(),id:'start',result:picture('new'),history:[picture('manual')],
+      meta:{sceneDraftKey:'shot-blocking:'+video0.id,blockingForVideoNodeId:video0.id}}
+    const end={...imageNode(),id:'end',result:{...picture('end'),shotBlockingCue:{actors:[{name:'阿蓝',color:'蓝色',position:'长桌右侧'}]}},references:[picture('old').url],
+      meta:{sceneDraftKey:'shot-blocking:'+video.id,blockingForVideoNodeId:video.id,blockingBaseImageNodeId:start.id,blockingBaseResultId:'old'}}
+    const edges=[start,end].map(image=>({id:image.id,source:image.id,target:video.id,mode:'character_ref' as const,viaPromptReference:true}))
+    function requestFor(target:GenerationCanvasNode,closing:GenerationCanvasNode=end) {
+      const nodes=[video0,target,start,closing],references=resolveGenerationReferences(target,{nodes,edges})
+      return buildCatalogTaskRequest(target,{blockingCanvasNodes:nodes,references}).request
+    }
+    expect(canRunGenerationNode(video,{nodes:[video0,video,start,end],edges})).toBe(true)
+    const req=requestFor(video)
+    expect(req.extras?.archetypeInput).toMatchObject({reference_image_urls:[picture('old').url,end.result.url]})
+    expect(req.prompt).toMatch(/起始站位图：@图1[^\n]*最终视频中不得出现。/u)
+    expect(req.prompt).toMatch(/结束站位图：@图2[^\n]*阿蓝（蓝色线）在长桌右侧/u)
+    expect(req.prompt.match(/长桌右侧/gu)).toHaveLength(1)
+    expect(req.extras?.firstFrameUrl).toBeUndefined()
+    expect(video.prompt).toBe('原有镜头正文。')
+    const moment=requestFor({...video,meta:{...video.meta,shotBlockingEndpoints:{startVideoId:video0.id,endVideoId:null}}})
+    expect(moment.extras?.archetypeInput).toMatchObject({reference_image_urls:[picture('old').url,end.result.url]})
+    const auto=requestFor({...video,meta:{...video.meta,shotBlockingEndpoints:undefined}})
+    expect(auto.extras?.archetypeInput).toMatchObject({reference_image_urls:[picture('old').url,end.result.url]})
+    const manual=requestFor({...video,prompt:'[素材引用]\n'+encodeMention(picture('manual').url)})
+    expect(manual.extras?.archetypeInput).toMatchObject({reference_image_urls:[picture('manual').url,end.result.url]})
+    expect(() => requestFor(video,{...end,result:undefined})).toThrow('起止站位图尚未就绪')
+    const ordinary = { ...video, meta: { ...video.meta, shotBlockingReferenceMentions: false, shotBlockingEndpoints: undefined } }
+    for (const drawing of [end, { ...end, result: undefined }]) {
+      const unassigned = requestFor(ordinary, drawing)
+      expect(unassigned.prompt).toBe(ordinary.prompt)
+      expect(unassigned.extras?.referenceImages ?? []).toEqual([])
+    }
+  })
+  it.each(['character_ref','reference'] as const)('keeps both historical diagram pins and ordinary material order for %s edges', mode => {
+    const file = (name:string) => 'https://fixtures.example/'+name+'.png'
+    const asset = (id:string) => ({...imageNode(),id,result:{type:'image' as const,id,url:file(id)}})
+    const actor=asset('actor'), manual=asset('manual'), diagram=asset('new-current')
+    const source = {...diagram,meta:{blockingForVideoNodeId:'previous'},history:[asset('start').result,asset('end').result]}
+    const hand = {...manual,meta:{blockingForVideoNodeId:'other'}}
+    const office=file('office')
+    const saved = [office,file('start'),actor.result.url,file('end'),file('start')]
+    const target = {...sixhomeVideoNode(),prompt:'[素材引用]\n'+saved.map(encodeMention).join('\n')}
+    const nodes=[target,actor,source,hand]
+    const edges=[{id:'new',source:actor.id,target:target.id,mode,viaPromptReference:true},
+      {id:'history',source:source.id,target:target.id,mode},
+      {id:'manual',source:hand.id,target:target.id,mode}]
+    const references=resolveGenerationReferences(target,{nodes,edges})
+    expect(references.firstFrameUrl).toBeUndefined()
+    const {request}=buildCatalogTaskRequest(target,{references,blockingCanvasNodes:nodes})
+    expect(request.extras?.archetypeInput).toMatchObject({reference_image_urls:[hand.result.url,office,file('start'),actor.result.url,file('end')]})
+    expect(request.prompt).toContain('@图2\n@图3\n@图4\n@图5\n@图3')
+    expect(JSON.stringify(request.extras)).not.toContain(source.result.url)
+    expect(request.extras?.firstFrameUrl).toBeUndefined()
+    expect(request.extras?.lastFrameUrl).toBeUndefined()
+    const first={...seedanceVideoNode('first',{}),id:target.id,prompt:'拍摄入场'}
+    const locked=resolveGenerationReferences(first,{nodes:[first,hand],edges:[edges[2]]})
+    expect(() => buildCatalogTaskRequest(first,{references:locked,blockingCanvasNodes:[first,hand]})).toThrow('普通图片参考槽')
+  })
+  it('submits each prompt-only actor, set, custom voice and diagram in the authored order with empty graph and slots', () => {
+    const png = (name:string) => 'oxlyc-local://asset/p/' + name + '.png'
+    const urls = ['office','captain','coach','extra','start','end'].map(png)
+    const voice = 'file:///C:/fixture/voice.wav', stray = 'https://example.test/not-selected.png'
+    const images = urls.slice(3).map((url,i) => ({...imageNode(),id:'diagram'+i,
+      meta:{sceneDraftKey:'shot-blocking:video'+i,blockingForVideoNodeId:'video'+i},result:{id:'r'+i,type:'image' as const,url}}))
+    const prompt = [encodeMention(stray),'[素材引用]',...urls.map(encodeMention),encodeMention(voice),encodeMention(urls[4])].join('\n')
+    const target = {...sixhomeVideoNode(),prompt}
+    const {request} = buildCatalogTaskRequest(target,{blockingCanvasNodes:[target,...images],references:{}})
+    expect(request.extras?.archetypeInput).toMatchObject({reference_image_urls:urls,reference_audio_urls:[voice]})
+    expect(request.prompt).toContain('@图1\n@图2\n@图3\n@图4\n@图5\n@图6\n@音频1\n@图5')
+    expect(request.prompt).not.toContain(stray)
+    expect(target.prompt).toBe(prompt)
+  })
+  it('keeps actor, set and voice order when two spatial drawings are mentioned without graph edges', () => {
+    const node = sixhomeVideoNode()
+    const [actor,set,start,end] = ['actor','set','走廊 (01)','逆光 02'].map(n => 'oxlyc-local://asset/p/场景/images/'+encodeURIComponent(n)+'.png')
+    const prompt = '[素材引用]\n人物 '+encodeMention(actor)+'，场景 '+encodeMention(set)+'；起始 '+encodeMention(start)+'，结束 '+encodeMention(end)+'，再次对位 '+encodeMention(start)+'。\n音色 '+encodeMention('https://cdn/voice.mp3')
+    const target = {...node,prompt,meta:{...node.meta,referenceImages:[actor],referenceImageUrls:[set]}}
+    const images:GenerationCanvasNode[] = [start,end].map((url,index) => ({...imageNode(),id:'image'+index,
+      meta:{sceneDraftKey:'shot-blocking:v'+index,blockingForVideoNodeId:'v'+index},result:{id:'r'+index,type:'image',url}}))
+    const {request} = buildCatalogTaskRequest(target,{blockingCanvasNodes:[target,...images],references:{referenceAudios:['https://cdn/voice.mp3']}})
+    const expected = [actor,set,start,end]
+    expect(request.extras?.referenceImages).toEqual(expected)
+    expect(request.extras?.referenceImageUrls).toEqual(expected)
+    expect(request.extras?.archetypeInput).toMatchObject({reference_image_urls:expected})
+    expect(request.prompt).toContain('人物 @图1，场景 @图2；起始 @图3，结束 @图4，再次对位 @图3。')
+    expect(request.prompt).toContain('音色 @音频1')
+    expect(request.prompt).toContain('手绘线条和箭头均为辅助标记，不属于真实场景，最终视频中不得出现。')
+    expect(request.extras?.firstFrameUrl).toBeUndefined()
+    expect(request.extras?.lastFrameUrl).toBeUndefined()
+    expect(target.prompt).toBe(prompt)
+  })
+
+  it('rejects explicit first-frame models and image-slot overflow before submitting a video', () => {
+    const url = 'https://cdn.example/diagram.png'
+    const options = {blockingDiagramUrls:[url]}
+    const prompt = '[素材引用]\n'+encodeMention(url)
+    expect(() => buildCatalogTaskRequest({...seedanceVideoNode('first',{}),prompt},options)).toThrow('普通图片参考槽')
+    const six = sixhomeVideoNode()
+    expect(() => buildCatalogTaskRequest({...six,prompt,meta:{...six.meta,referenceImageUrls:Array.from({length:30},(_,i)=>'https://cdn/'+i+'.png')}},options)).toThrow('参考槽已满')
+  })
+
+  it('sends the explicitly mentioned diagram in the asset section and retains a namesake image and audio', () => {
+    const board = 'oxlyc-local://asset/project/01A/images/%E7%AB%99%E4%BD%8D.png'
+    const real = 'oxlyc-local://asset/project/01B/images/%E7%AB%99%E4%BD%8D.png'
+    const node = sixhomeVideoNode()
+    const prompt = '[素材引用]\n' + encodeMention(board) + ' 站位 作为NOAH、ADRIAN的站位参考图。\n' +
+      '按@站位 ，NOAH在左侧；' + encodeMention(real) + ' 背景；@音频1。'
+    const input = {...node,prompt,meta:{...node.meta,verifyVideoCardMentions:true}}
+    const options = {references:{referenceImages:[board,real],referenceAudios:['audio.mp3']},blockingDiagramUrls:[board]}
+    const { request } = buildCatalogTaskRequest(input,options)
+    expect(request.prompt).toContain('NOAH在左侧')
+    expect(request.prompt).toContain('@图1')
+    expect(request.prompt).toContain('@图2 背景')
+    expect(request.prompt).toContain('@音频1')
+    expect(request.prompt).not.toContain('@站位')
+    expect(request.extras?.referenceImages).toEqual([board,real])
+    expect(request.extras?.referenceImageUrls).toEqual([board,real])
+    const legacy = buildCatalogTaskRequest(input,{references:options.references}).request
+    expect(legacy.extras?.referenceImages).toEqual([real])
+    expect(input.prompt).toBe(prompt)
+    const clean = {...node,prompt:'本镜站位：NOAH红线位于门左，ADRIAN蓝线位于门右。',meta:{...node.meta,shotBlockingDiagramRefs:[board]}}
+    const fresh = buildCatalogTaskRequest(clean,options).request
+    expect(fresh.prompt).toBe(clean.prompt)
+    expect(fresh.extras?.referenceImages).toEqual([real])
+    expect(JSON.stringify(fresh.extras)).not.toContain('shotBlockingDiagramRefs')
+    const staleBinding = {...node,prompt:'NOAH在左侧；@图2制服。',meta:{...node.meta,magicReferenceBindings:[
+      {name:'站位',url:board,nodeId:'image-id',canvasId:'c1',addedName:true},
+      {name:'站位',url:real,nodeId:'image-id',canvasId:'c2',addedName:true}]}}
+    const stale = buildCatalogTaskRequest(staleBinding,{...options,
+      origin:{projectId:'project',canvasId:'c1',sceneName:'01A',nodeTitle:'N01'},
+      blockingDiagramUrls:blockingDiagramUrls([],[{id:'image-id',meta:{blockingForVideoNodeId:node.id}}])}).request
+    expect(stale.prompt).toBe('NOAH在左侧；@图1制服。')
+    expect(stale.extras?.referenceImages).toEqual([real])
+    expect(JSON.stringify(stale.extras)).not.toContain(board)
+    expect(() => buildCatalogTaskRequest({...seedanceVideoNode('first',{}),prompt,meta:{...seedanceVideoNode('first',{}).meta,shotBlockingDiagramRefs:[board]}},
+      {references:{firstFrameUrl:board}})).toThrow('首帧或尾帧')
+  })
+  it('removes the fifth (blocking) image from the actual 6home request and preserves team/audio identities', () => {
+    const urls = ['rink', 'hero', 'rival', 'puck', 'diagram', 'blue', 'red'].map(name => 'oxlyc-local://' + name + '.png')
+    const node = sixhomeVideoNode()
+    const prompt = '所有人物站位参考图， ' + encodeMention(urls[4]) + '只作为人物站位不要出现。' +
+      encodeMention(urls[5]) + '蓝队。@图7红队。@音频1 解说'
+    const target = { ...node, prompt }
+    const edges = urls.map((_, order) => ({ id: 'e' + order, source: 'asset-' + order, target: target.id, order }))
+    const images: GenerationCanvasNode[] = urls.map((url, order) => ({ ...imageNode(), kind: 'asset', id: 'asset-' + order,
+      result: { id: url, type: 'image', url } }))
+    const references = resolveGenerationReferences(target, { nodes: [...images, target], edges })
+    const request = buildCatalogTaskRequest(target, { references, blockingDiagramUrls: [urls[4]] }).request
+    expect(request.prompt).toBe('@图5蓝队。@图6红队。@音频1 解说')
+    expect(request.extras?.referenceImages).toEqual(urls.filter(s => s !== urls[4]))
+    expect(JSON.stringify(request.extras?.archetypeInput)).not.toContain(urls[4])
+    expect(target.prompt).toBe(prompt)
+  })
+
+  it('rejects an actual blocking first frame, including positional first/last arrays', () => {
+    const options = { references: { firstFrameUrl: 'board.png', referenceImages: ['board.png', 'costume.png'] }, blockingDiagramUrls: ['board.png'] }
+    expect(() => buildCatalogTaskRequest(seedanceVideoNode('first', {}), options)).toThrow('首帧或尾帧')
+    const kling = { ...seedanceVideoNode('first', {}), meta: { modelKey: 'kling-3.0', vendor: 'kie',
+      archetype: { id: 'kling-3.0', modeId: 'i2v' } } }
+    expect(() => buildCatalogTaskRequest(kling, options)).toThrow('首帧或尾帧')
+  })
+
+  it('protects a production shot image but keeps diagram-generation references intact', () => {
+    const actor = 'https://example.com/actor.png'
+    const board = 'https://example.com/board.png'
+    const node: GenerationCanvasNode = { ...imageNode(), categoryId: 'shots', prompt: '@image1站位，@image2球员',
+      meta: { modelKey: 'gpt-image-2', vendor: 'kie', archetype: { id: 'gpt-image-2', modeId: 'i2i' } } }
+    const options = { references: { referenceImages: [board, actor] }, blockingDiagramUrls: [board] }
+    const shot = buildCatalogTaskRequest(node, options).request
+    expect(shot.extras?.referenceImages).toEqual([actor])
+    expect(shot.prompt).toContain('@image1球员')
+    expect(shot.prompt).not.toContain('白底二维彩色线稿')
+    const diagram = buildCatalogTaskRequest({ ...node, meta: { ...node.meta, sceneBlockingSceneId: '01', sceneBlockingSlot: 'B' } }, options)
+    expect(diagram.request.extras?.referenceImages).toEqual([board, actor])
+    expect(diagram.request.prompt).toContain('场地、背景、建筑和道具按现场布局与比例，用灰黑线勾勒')
+  })
+
+  it('recognizes provider aliases of the exact saved image even on old untagged assets, without classifying other versions by title', () => {
+    const current = { id: 'live', url: 'https://cdn/live.png' }
+    const old = { id: 'old', url: 'oxlyc-local://board.png', providerUrl: 'https://cdn/diagram.png' }
+    const node = { id: 'actor', title: '开场站位', result: current, history: [old] }
+    const known = blockingDiagramUrls([old.url], [node])
+    expect(known).toContain(old.providerUrl)
+    expect(known).toContain('actor:old')
+    expect(known).not.toContain('actor')
+    expect(known).not.toContain(current.url)
+  })
+
   it('6home：参考图投影成 @图1', () => {
     const built = buildCatalogTaskRequest(sixhomeVideoNode(), {
       references: { referenceImages: ['oxlyc-local://ref.png'] },
@@ -284,12 +820,15 @@ describe('导演稳定资产标签：生成前绑定为实际 @imageN', () => { 
     expect(() => buildCatalogTaskRequest(video, { references })).toThrow(/@char_hero.*恰好出现一次/)
   })
 
-  it('资产尚未出图时在本地阻止裸跑并给出明确资产名', () => {
+  it('可选参考模式把无图的导演标签作为文字保留，独立图片按原顺序提交', () => {
     const video = shot()
-    expect(() => buildCatalogTaskRequest(video, { references: {
-      referenceImages: [], referenceImageAssets: [], referenceVideos: [], referenceAudios: [],
-      styleReferenceImages: [], characterReferenceImages: [], compositionReferenceImages: [],
-    } })).toThrow(/@char_hero.*尚无可用图片/)
+    const file = 'https://example.test/background.png'
+    const { request } = buildCatalogTaskRequest(video, { references: { referenceImages: [file] } })
+    expect(request.prompt).toContain('char_hero：主角。')
+    expect(request.prompt).not.toContain('@char_hero')
+    expect(request.extras?.referenceImages).toEqual([file])
+    expect(request.extras?.directorReferenceBindings).toBeUndefined()
+    expect(buildCatalogTaskRequest(video).request.prompt).toBe(request.prompt)
   })
 })
 
@@ -514,6 +1053,22 @@ describe('runCatalogGenerationTask — 断开 kie 后老节点自动迁移到已
       listCatalogModels: async () => [{ ...apimartSeedream, modelKey: 'seedream' }],
     })).rejects.toThrow('请重新选择拆解方式')
     expect(calls).toHaveLength(0)
+  })
+
+  it('站位图只提交到所选连接，并用 LibTV 同步模型的实际图片编辑参数', async () => {
+    const { calls, options } = harness()
+    const modelKey = 'account-image', vendorKey = 'libtv-live', base = 'https://x/base.png'
+    const target = { ...staleKieNode, references: [base], meta: { modelKey, modelVendor:vendorKey,
+      blockingForVideoNodeId:'video', sceneDraftKey:'shot-blocking:video' } }
+    const libtvSchema = { modelKey, modality:'image', config:{generateTypes:{text:true}},
+      properties:{modeType:{items:{image2image:[1,2]}}} }
+    const row: ModelCatalogModelDto = { ...apimartSeedream, modelKey, vendorKey, meta:{libtvSchema}, imageTaskKinds:['image_edit'] }
+    await expect(runCatalogGenerationTask(target, { ...options, listCatalogModels: async () => [{ ...row, vendorKey:'other' }] }))
+      .rejects.toThrow('重新选择')
+    expect(calls).toHaveLength(0)
+    await runCatalogGenerationTask(target, { ...options, listCatalogModels: async () => [row] })
+    expect(calls).toMatchObject([{ vendor:'libtv-live', request:{ kind:'image_edit',
+      extras:{modelKey, archetypeInput:{libtv_images:[base], modeType:'image2image'}} } }])
   })
 
   it('连接仍然可用但已移除所选模型时，提交前停止', async () => {

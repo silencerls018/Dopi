@@ -1,4 +1,3 @@
-/* global AbortController, AbortSignal, setTimeout, clearTimeout, Buffer, URL, URLSearchParams, structuredClone */
 import { describe, expect, it, vi } from 'vitest'
 import fs from 'node:fs'
 import path from 'node:path'

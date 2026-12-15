@@ -3,11 +3,15 @@ import { createEdgeId, createGenerationNode, nextEdgeOrderForTarget, removeNodes
 import { resolveGroupInsertionDelta, resolveInsertionPosition } from './resolveInsertionPosition'
 import { getInsertionViewport } from './insertionViewport'
 import { positionInsertionBatch } from './positionInsertionBatch'
-import { tidyCanvasLayout } from './tidyCanvasLayout'
+import { planTidyCategory } from './tidyCanvasLayout'
+import { requestTidyViewportCheck } from '../../capability/liveCanvasView'
+import { useProjectCanvasStore } from '../../project/projectCanvasStore'
+import { createNodeEditActions } from './canvasNodeEditActions'
 import { createSelectionTidyActions } from './selectionTidyActions'
 import { getDefaultCategoryForNodeKind, type GenerationCanvasNode } from '../model/generationCanvasTypes'
 import { getGenerationNodeFootprintSize, isImageLikeGenerationNodeKind } from '../model/generationNodeKinds'
 import { getNodeSize } from '../components/generationCanvasGeometry'
+import { automaticMediaSize } from '../nodes/mediaPreviewSize'
 import { withCategoryDefaultVisualTag } from '../model/nodeClassification'
 import { isShotNumberedNode, nextShotIndex } from '../model/shotNumbering'
 import { CLIPBOARD_OFFSET, createClipboardNodeId, createNodeId } from './canvasIds'
@@ -19,6 +23,9 @@ import type { CanvasNodeActions, CanvasSliceCreator } from './canvasStoreTypes'
 import i18n from '../../../i18n'
 import { listNodeMediaResults } from '../model/nodeResultLifecycle'
 import { detachedNodeRunState } from './detachedNodeRunState'
+import { changedShotPromptReferences, updateShotBlockingAssetEdges } from './shotBlockingEdgeUpdates'
+import { updateShotBlockingResultMentions, type ShotMentionUpdate } from './shotBlockingResultMentions'
+import { inheritVideoDurationFromTitle } from '../nodes/videoDurationFromTitle'
 
 // 删节点 → 时间轴对账(数据一致性):clip 创建时把节点产物 url 快照冻结、无 node→clip 同步,
 // 删了节点时间轴仍引用悬空/过期素材(导出会渲染已删节点的旧帧)。删完节点单向通知 workbenchStore
@@ -29,21 +36,8 @@ function reconcileTimelineForDeletedNodes(nodeIds: readonly string[]): void {
   useWorkbenchStore.getState().reconcileTimelineForDeletedNodes(nodeIds)
 }
 
-// 编辑突发(burst)粒度的撤销点:提示词/参数是逐键连续写入,原先完全不打 barrier →
-// Cmd+Z 一撤直接跳回上一个结构操作,把整段输入连带丢掉(「回退不到我之前的地方」,
-// 2026-06-12 用户复现)。同一节点的连续编辑算一步;换节点或停顿 >3s 开新一步。
-const EDIT_BURST_WINDOW_MS = 3000
-let lastEditBurst = { nodeId: '', at: 0 }
-
-function pushEditBurstBarrier(nodeId: string, state: unknown): void {
-  const now = Date.now()
-  if (lastEditBurst.nodeId !== nodeId || now - lastEditBurst.at > EDIT_BURST_WINDOW_MS) {
-    pushUndoSnapshot(state)
-  }
-  lastEditBurst = { nodeId, at: now }
-}
-
 export const createCanvasNodeActions: CanvasSliceCreator<CanvasNodeActions> = (set, get, api) => ({
+  ...createNodeEditActions(set, get, api),
   ...createSelectionTidyActions(set, get, api),
   addNode: (input) => {
     const currentState = get()
@@ -51,12 +45,16 @@ export const createCanvasNodeActions: CanvasSliceCreator<CanvasNodeActions> = (s
     // 这是「无分类节点」的总闸——漏传 categoryId 的创建入口曾在下次打开项目时
     // 触发 legacy 迁移 toast 甚至删节点（审计 A4 的入口集）。
     const categoryId = isCategoryId(input.categoryId) ? input.categoryId : getDefaultCategoryForNodeKind(input.kind)
+    const executionDefaults = input.kind === 'video' ? currentState.generationDefaults.video : isImageLikeGenerationNodeKind(input.kind) ? currentState.generationDefaults.image : undefined
+    const hasExplicitModel = input.meta?.modelKey || input.meta?.videoModel || input.meta?.imageModel
+    const nodeMeta = hasExplicitModel ? input.meta : { ...executionDefaults, ...input.meta }
+    const size = automaticMediaSize({ kind: input.kind, categoryId, meta: nodeMeta }) ?? input.size
     // 优先留在当前视野；批量入口先整体定位，再用 exactPosition 保持组内布局。
     const siblings = currentState.nodes.filter((node) => (node.categoryId || 'shots') === (categoryId || 'shots'))
     const position = input.exactPosition && input.position
       ? input.position
       : resolveInsertionPosition(input.kind, input.position ?? { x: 120, y: 360 }, siblings,
-          { viewport: getInsertionViewport(categoryId), node: { ...input, categoryId } })
+          { viewport: getInsertionViewport(categoryId), node: { ...input, categoryId, meta: nodeMeta, size } })
     const baseNode = createGenerationNode({
       id: createNodeId(input.kind),
       kind: input.kind,
@@ -67,24 +65,24 @@ export const createCanvasNodeActions: CanvasSliceCreator<CanvasNodeActions> = (s
     })
     // 镜头编号是出生即分配的存储身份（max+1），之后移动/加无关节点不再改号（审计 A2）。
     // asset 节点在结果落下前无法区分图片/视频，等 updateNode 拿到真实 result.type 再判。
-    const executionDefaults = input.kind === 'video' ? currentState.generationDefaults.video : isImageLikeGenerationNodeKind(input.kind) ? currentState.generationDefaults.image : undefined
-    const hasExplicitModel = input.meta?.modelKey || input.meta?.videoModel || input.meta?.imageModel
-    const nodeMeta = hasExplicitModel ? input.meta : { ...executionDefaults, ...input.meta }
     const initialMeta = input.kind !== 'asset' && isImageLikeGenerationNodeKind(input.kind)
       ? withCategoryDefaultVisualTag(nodeMeta, categoryId)
-      : nodeMeta ? { ...nodeMeta } : undefined
+      : inheritVideoDurationFromTitle(baseNode, { ...nodeMeta }, executionDefaults, input.meta)
     const nextNode = {
       ...baseNode,
       meta: { createdAt: Date.now(), ...baseNode.meta, ...initialMeta },
-      ...(input.size ? { size: { ...input.size } } : {}),
+      ...(size ? { size: { ...size } } : {}),
       categoryId,
       ...(isShotNumberedNode({ kind: input.kind, categoryId, meta: initialMeta })
         ? { shotIndex: nextShotIndex(currentState.nodes) }
         : {}),
     }
+    let promptEdges:ReturnType<typeof updateShotBlockingAssetEdges>=[]
     pushUndoSnapshot(currentState)
     set((state) => {
       state.nodes = upsertNode(state.nodes, nextNode)
+      if (nextNode.kind==='video' && nextNode.prompt?.includes('@[asset:'))
+        promptEdges=updateShotBlockingAssetEdges(state.nodes,state.edges,new Set([nextNode.id]))
       state.selectedNodeIds = input.select === false ? state.selectedNodeIds : [nextNode.id]
       state.pendingConnectionSourceId = ''
       state.pendingConnectionSourceSide = 'right'
@@ -92,7 +90,7 @@ export const createCanvasNodeActions: CanvasSliceCreator<CanvasNodeActions> = (s
       Object.assign(state, getHistoryFlags())
     })
     // S5-a 影子日志:nextNode 是 immer 外构造的 plain 对象,emit 内部再深拷贝一层
-    emitCanvasGesture([{ type: 'canvas.node.added', payload: { node: nextNode } }])
+    emitCanvasGesture([{ type: 'canvas.node.added', payload: { node: nextNode } }, ...promptEdges])
     return nextNode
   },
   commitPersistedChange: () => {
@@ -100,44 +98,29 @@ export const createCanvasNodeActions: CanvasSliceCreator<CanvasNodeActions> = (s
       bumpPersistRevision(state)
     })
   },
-  updateNode: (nodeId, patch, options) => {
-    const pre = get()
-    const existing = pre.nodes.find((candidate) => candidate.id === nodeId)
-    if (!existing) return
-    const normalizedPatch = patch.result?.type === 'image'
-      ? { ...patch, meta: withCategoryDefaultVisualTag(patch.meta ?? existing.meta, existing.categoryId) }
-      : patch
-    // 用户态内容编辑(prompt/meta/标题)按 burst 打撤销点;其余 patch(状态机等)不打。
-    if (options?.undo !== false && ('prompt' in normalizedPatch || 'meta' in normalizedPatch || 'title' in normalizedPatch)) pushEditBurstBarrier(nodeId, get())
-    set((state) => {
-      const node = state.nodes.find((candidate) => candidate.id === nodeId)
-      if (!node) return
-      Object.assign(node, normalizedPatch)
-      if (normalizedPatch.meta) reconcileAutomaticImageModes(state.nodes, state.edges)
-      if (shouldPersistCanvasMutation(options)) bumpPersistRevision(state)
-    })
-    const nodes = get().nodes
-    const committedPatch = normalizedPatch.meta
-      ? { ...normalizedPatch, meta: nodes.find(node => node.id === nodeId)!.meta }
-      : normalizedPatch
-    emitCanvasGesture([
-      { type: 'canvas.node.updated', payload: { nodeId, patch: committedPatch } },
-      ...(normalizedPatch.meta ? automaticImageModeChangeEvents(pre.nodes, nodes) : []),
-    ])
-  },
-  updateNodes: (updates) => {
+  updateNodes: (updates, options) => {
     const currentState = get()
+    let promptEdges:ReturnType<typeof updateShotBlockingAssetEdges>=[]
+    let mentions: ShotMentionUpdate[] = []
     const existingIds = new Set(currentState.nodes.map((node) => node.id))
     const applicable = updates.filter((update) => existingIds.has(update.nodeId))
     if (applicable.length === 0) return
-    pushUndoSnapshot(currentState)
+    if (options?.undo !== false) pushUndoSnapshot(currentState)
     set((state) => {
       const patches = new Map(applicable.map((update) => [update.nodeId, update.patch]))
+      const changedResults: GenerationCanvasNode[] = []
+      const changedPrompts=new Set<string>()
       for (const node of state.nodes) {
         const patch = patches.get(node.id)
-        if (patch) Object.assign(node, patch)
+        if (patch) {
+          if (changedShotPromptReferences(node,patch)) changedPrompts.add(node.id)
+          Object.assign(node, patch)
+          if ('result' in patch || (node.kind === 'video' && ('locked' in patch || 'status' in patch))) changedResults.push(node)
+        }
       }
       reconcileAutomaticImageModes(state.nodes, state.edges)
+      promptEdges=updateShotBlockingAssetEdges(state.nodes,state.edges,changedPrompts)
+      mentions = updateShotBlockingResultMentions(state.nodes, state.edges, changedResults)
       bumpPersistRevision(state)
       Object.assign(state, getHistoryFlags())
     })
@@ -149,6 +132,8 @@ export const createCanvasNodeActions: CanvasSliceCreator<CanvasNodeActions> = (s
         payload: { nodeId, patch: patch.meta ? { ...patch, meta: byId.get(nodeId)!.meta } : patch },
       })),
       ...automaticImageModeChangeEvents(currentState.nodes, nodes),
+      ...promptEdges,
+      ...mentions,
     ])
   },
   applyVisualTagWithCategoryMirrors: (nodeIds, tag, targetCategoryId) => {
@@ -252,29 +237,20 @@ export const createCanvasNodeActions: CanvasSliceCreator<CanvasNodeActions> = (s
     ])
     return [...mirrorUpdates.map((update) => update.nodeId), ...createdMirrors.map((node) => node.id)]
   },
-  updateNodePrompt: (nodeId, prompt) => {
-    if (!get().nodes.some((candidate) => candidate.id === nodeId)) return
-    pushEditBurstBarrier(nodeId, get())
-    set((state) => {
-      const node = state.nodes.find((candidate) => candidate.id === nodeId)
-      if (!node) return
-      node.prompt = prompt
-      bumpPersistRevision(state)
-    })
-    emitCanvasGesture([{ type: 'canvas.node.prompt-changed', payload: { nodeId, prompt } }])
-  },
   setNodeLocked: (nodeId, locked) => {
     const existing = get().nodes.find((candidate) => candidate.id === nodeId)
     if (!existing || Boolean(existing.locked) === locked) return
+    let mentions: ShotMentionUpdate[] = []
     set((state) => {
       const node = state.nodes.find((candidate) => candidate.id === nodeId)
       if (!node) return
       node.locked = locked
+      if (!locked && node.kind === 'video') mentions = updateShotBlockingResultMentions(state.nodes, state.edges, [node])
       bumpPersistRevision(state)
     })
     // 专用事件(非 node.updated):锁是审计要点(谁锁的/何时锁的),日志里必须一眼可查。
     // title 随事件携带:S9 记忆提炼器增量扫描拿不到旧事件里的标题,事件自含可读。
-    emitCanvasGesture([{ type: locked ? 'canvas.node.locked' : 'canvas.node.unlocked', payload: { nodeId, title: existing.title } }])
+    emitCanvasGesture([{ type: locked ? 'canvas.node.locked' : 'canvas.node.unlocked', payload: { nodeId, title: existing.title } }, ...mentions])
   },
   moveNode: (nodeId, position, options) => {
     // 守卫上移到 set 外(影子日志要与真实变更同真值;语义与原内嵌守卫等价)
@@ -318,31 +294,32 @@ export const createCanvasNodeActions: CanvasSliceCreator<CanvasNodeActions> = (s
   },
   tidyCategory: (categoryId, targetAspect, mode = 'flow') => {
     const state0 = get()
-    const catNodes = state0.nodes.filter((node) => (node.categoryId || 'shots') === categoryId)
-    if (!catNodes.length) return
-    const idSet = new Set(catNodes.map((node) => node.id))
-    const catEdges = state0.edges.filter((edge) => idSet.has(edge.source) && idSet.has(edge.target))
-    const positions = tidyCanvasLayout(catNodes, catEdges, targetAspect, mode)
-    // 全部位置已是目标态 → 不打撤销点、不持久（避免空操作污染撤销栈 / 触发存盘）。
-    const changed = catNodes.some((node) => {
+    const { positions, summary } = planTidyCategory(state0, { categoryId, targetAspect, mode })
+    if (!summary.movedCount) return summary
+    state0.applyLayoutPositions(positions)
+    const { projectId, activeCanvasId } = useProjectCanvasStore.getState()
+    requestTidyViewportCheck(projectId, activeCanvasId, categoryId)
+    return summary
+  },
+  applyLayoutPositions: (positions) => {
+    const state0 = get()
+    const changed = state0.nodes.flatMap((node, index) => {
       const next = positions.get(node.id)
+      if (next && (!Number.isFinite(next.x) || !Number.isFinite(next.y))) throw new Error('节点坐标无效，未调整画布。')
       return next && (next.x !== node.position.x || next.y !== node.position.y)
+        ? [{ index, nodeId: node.id, position: next }] : []
     })
-    if (!changed) return
+    if (!changed.length) return
     pushUndoSnapshot(state0)
     set((state) => {
-      for (const node of state.nodes) {
-        const next = positions.get(node.id)
-        if (next) node.position = { x: next.x, y: next.y }
-      }
+      for (const { index, position } of changed) state.nodes[index].position = { ...position }
       bumpPersistRevision(state)
+      Object.assign(state, getHistoryFlags())
     })
-    emitCanvasGesture(
-      catNodes
-        .map((node) => positions.get(node.id) && { node, pos: positions.get(node.id)! })
-        .filter((entry): entry is { node: GenerationCanvasNode; pos: { x: number; y: number } } => Boolean(entry))
-        .map((entry) => ({ type: 'canvas.node.moved' as const, payload: { nodeId: entry.node.id, position: entry.pos } })),
-    )
+    emitCanvasGesture(changed.map(({ nodeId, position }) => ({
+      type: 'canvas.node.moved' as const,
+      payload: { nodeId, position },
+    })))
   },
   deleteSelectedNodes: () => {
     const currentState = get()

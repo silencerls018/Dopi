@@ -1,0 +1,16 @@
+[
+  {
+    "profile": "film-director",
+    "path": "skills/film-directing/SKILL.md",
+    "previousSha256": [
+      "fec9bd647d1868d2ec2ecb12c1223f6451ea5e8730edea7c1fdc48a6b8d3d8fb"
+    ]
+  },
+  {
+    "profile": "cinematographer",
+    "path": "skills/cinematography/SKILL.md",
+    "previousSha256": [
+      "75c588d122ffaff9dac881bf04ec9e68482a84d1396872eb13d969930377141e"
+    ]
+  }
+]

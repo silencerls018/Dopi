@@ -10,7 +10,7 @@ import { readQoderAgentSettings } from '../qoderAgent/service';
 import { buildNativeAccountEnv } from '../nativeAccountNetwork';
 import type { NativeParameterValues } from './parameters';
 
-export type MediaLaunchInput = { provider: NativeMediaProvider; kind: NativeMediaKind; workDir: string; model: string; references: string[]; parameters?: NativeParameterValues };
+export type MediaLaunchInput = { provider: Exclude<NativeMediaProvider, 'doubao'>; kind: NativeMediaKind; workDir: string; model: string; references: string[]; parameters?: NativeParameterValues };
 export function mediaTools(input: Pick<MediaLaunchInput, 'provider' | 'kind' | 'references'>): string[] {
   if (input.provider === 'workbuddy') return input.kind === 'video' ? ['ToolSearch', 'DeferExecuteTool', 'VideoGen', 'TaskOutput'] : ['ToolSearch', 'DeferExecuteTool', 'ImageGen'];
   return input.kind === 'video' ? ['VideoGen', 'VideoGenRetrieve'] : ['ImageGen'];
@@ -30,7 +30,7 @@ export function launchNativeMedia(input: MediaLaunchInput) {
   const entry = mediaEntry(input.provider);
   if (!entry) throw new Error('没有找到已配置的原生客户端，请刷新账号检测。');
   let env = { ...process.env };
-  let args = buildNativeMediaArgs(input);
+  const args = buildNativeMediaArgs(input);
   if (entry.runtimeScript) args.unshift(entry.runtimeScript);
   if (input.provider === 'qoder') {
     args.push('--model', readQoderAgentSettings().model);

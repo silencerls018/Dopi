@@ -11,6 +11,7 @@ import type { DoubaoAgentBridge } from './doubaoAgentBridgeTypes'
 import type { CrewRevisionBridge } from './crewRevisionBridgeTypes'
 import type { CrewFileChoiceBridge } from './crewFileChoiceBridgeTypes'
 import type { WorkspaceFileListResult } from '../../electron/workspace/workspaceFileIndex'
+import type { AssistantFileRequest, AssistantFileResult } from '../../electron/shared/assistantFiles'
 import type { DesktopMediaBridge } from './bridgeMedia'
 import type { McpInfo, McpVerifyResult } from './mcpBridgeTypes'
 import type { DesktopSettingsBridge } from './settingsBridge'
@@ -30,6 +31,9 @@ import type {
 } from './bridgeSharedTypes'
 export type DesktopBridge = DesktopMediaBridge & {
   nativeCanvas?: import('../../electron/shared/nativeCanvas').NativeCanvasBridge
+  blockingBatch?: import('../../electron/shared/blockingBatch').BlockingBatchBridge
+  blockingGeneration?: import('../../electron/shared/blockingGeneration').BlockingGenerationBridge
+  sceneBlocking?: import('../../electron/shared/sceneBlocking').SceneBlockingBridge
   comfyuiWorkflow?: import('../../electron/comfyui/workflowContract').WorkflowBridge
   music?: {
     open: () => Promise<void>
@@ -77,10 +81,13 @@ export type DesktopBridge = DesktopMediaBridge & {
     mark: (label: string, payload?: Record<string, unknown>) => void
   }
   workspace: {
-    selectFolder: () => Promise<{ canceled: true } | { canceled: false; rootPath: string }>
+    selectFolder: (purpose?: 'project-parent') => Promise<import('../../electron/workspace/workspaceIpc').WorkspaceFolderSelection>
+    openArchive?: () => Promise<{ id: string } | null>
+    exportArchive?: (projectId: string) => Promise<string | null>
     openFolder: (payload: { rootPath: string; initialize?: boolean; name?: string }) => Promise<unknown>
     listFiles: (payload: { projectId: string; limit?: number }) => Promise<WorkspaceFileListResult>
     revealFile: (payload: { projectId: string; relativePath: string }) => Promise<{ ok: boolean }>
+    assistantFile?: (payload: AssistantFileRequest) => Promise<AssistantFileResult>
     deleteFiles?: (payload: {
       projectId: string
       relativePaths: string[]
@@ -119,6 +126,10 @@ export type DesktopBridge = DesktopMediaBridge & {
     show: (payload: { title: string; body?: string; silent?: boolean }) => Promise<{ ok: boolean; reason?: string }>
   }
   projects: {
+    rename?: (projectId: string, name: string) => Promise<{
+      id: string; name: string; rootPath: string; previousRootPath: string
+      revision: number; updatedAt: number; savedAt: number
+    }>
     resetTaskHistory?: (projectId: string) => Promise<{ projectId: string; deletedTasks: number; backupPath: string; resetAt: number }>
     list: () => unknown[]
     listAsync?: () => Promise<unknown[]>
@@ -146,6 +157,7 @@ export type DesktopBridge = DesktopMediaBridge & {
   }
   dramaAssets?: {
     focusWindow?: (target: "canvas" | "library") => void
+    closeLibraryWindow?: () => void
     onLibraryWindowChanged?: (listener: () => void) => () => void
     writeWithApi: (projectId: string, requestId: string, apiId: string, prompt: string,
       attachments?: import('../../electron/shared/canvasAttachments').CanvasAssistantAttachment[]) => Promise<string>
@@ -175,6 +187,8 @@ export type DesktopBridge = DesktopMediaBridge & {
     savePromptFile: (projectId: string, title: string, markdown: string, draftToken?: string) => Promise<import('../../electron/shared/drama/promptMarkdown').DramaPromptFile>
     renderSkill: (projectId: string, raw: unknown, script?: string) => Promise<{ html: string; sourceChecked: boolean }>
     readDraft: (projectId: string) => Promise<import('../../electron/shared/dramaSkill').DramaDraftSnapshot>
+    readWritingPreview: (id: string, scope: string) => Promise<import('../../electron/shared/dramaSkill').DramaDraftSnapshot>
+    saveWritingPreview: (id: string, scope: string, revision: number, value: unknown) => Promise<number>
     hasPendingDraft: (projectId: string) => Promise<boolean>
     saveDraft: (projectId: string, revision: number, value: unknown) => Promise<number>
     backup: (projectId: string, restore: boolean) => Promise<{ canceled: boolean; path?: string }>
@@ -182,6 +196,7 @@ export type DesktopBridge = DesktopMediaBridge & {
     write: (projectId: string, expectedRevision: number, data: unknown, finishDraftRevision?: number, analysis?: import('../../electron/shared/drama/projectAnalysis').AnalysisImportGuard) => Promise<{ ok: boolean; revision: number }>
     image: (projectId: string, name: string, input: string | ArrayBuffer) =>
       Promise<{ url: string; name: string; projectId: string; mediaKey: string }>
+    prepareNamedImage: (projectId: string, mediaKey: string, name: string) => Promise<string>
     export: (projectId: string, name: string, contents: string) => Promise<{ canceled: boolean; path?: string }>
   }
   assets: {
@@ -280,7 +295,8 @@ export type DesktopBridge = DesktopMediaBridge & {
   tasks: {
     run: (payload: unknown, onTextProgress?: (count: number) => void) => Promise<unknown>
     result: (payload: unknown) => Promise<unknown>
-    grantSpend: (payload: { nodeIds: string[]; maxAttemptsPerNode?: number }) => Promise<{ grantId: string }>
+    previewCost?: (payload: import('../../electron/shared/generationCost').GenerationCostRequest) => Promise<import('../../electron/shared/generationCost').GenerationCost>
+    grantSpend: (payload: { nodeIds: string[]; maxAttemptsPerNode?: number; priceTicket?: string }) => Promise<{ grantId: string }>
     runTextStream: (payload: unknown) => Promise<{ streamId: string }>
     cancelTextStream: (streamId: string) => Promise<unknown>
     onTextEvent: (streamId: string, callback: (event: unknown) => void) => () => void
@@ -304,7 +320,7 @@ export type DesktopBridge = DesktopMediaBridge & {
       toolCallId: string,
       decision: { ok: true; result?: unknown } | { ok: false; message?: string },
     ) => Promise<{ ok: boolean; error?: string }>
-    cancelChatV2: (sessionId: string) => Promise<{ ok: boolean; error?: string }>
+    cancelChatV2: (sessionId: string, waitForRelease?: boolean) => Promise<{ ok: boolean; error?: string }>
     steerChatV2?: (sessionId: string, input: string) => Promise<{ ok: boolean; error?: string }>
     clearChatV2Session: (sessionKey: string) => Promise<{ ok: boolean; error?: string }>
     /** 会话历史:从线程气泡重建模型工作缓存(翻回旧对话接着聊)。 */
@@ -319,6 +335,14 @@ export type DesktopBridge = DesktopMediaBridge & {
   crewRevision?: CrewRevisionBridge
   crewFileChoice?: CrewFileChoiceBridge
   agentRuntime?: {
+    hasVisitedBotWebapp?: (projectId: string) => Promise<boolean>
+    openBotWebapp?: (projectId: string, viewId: string, bounds: { x: number; y: number; width: number; height: number } | null) => Promise<void>
+    focusBotWebappSession?: (viewId: string, profile: string, sessionId: string) => Promise<boolean>
+    setBotWebappBounds?: (viewId: string, bounds: { x: number; y: number; width: number; height: number } | null) => void
+    closeBotWebapp?: (viewId: string) => void
+    onBotWebappProgress?: (callback: (progress: { viewId: string; stage: 'gateway' | 'page' | 'stalled' | 'responsive' }) => void) => () => void
+    onBotWebappFailure?: (callback: (failure: { viewId: string; message: string }) => void) => () => void
+    openWebapp?: (projectId: string) => Promise<void>
     portable?: PortableRuntimeBridge
     probe: () => Promise<{
       status: 'ready' | 'unconfigured' | 'unavailable' | 'incompatible'
@@ -474,56 +498,7 @@ export type DesktopBridge = DesktopMediaBridge & {
     desktopApi?: (request: Record<string, unknown>) => Promise<unknown>
     agentStatus: (projectId?: string) => Promise<{
       ok: boolean
-      agents: Array<{
-        assignee: string
-        displayName: string
-        status: 'working' | 'blocked' | 'done' | 'idle'
-        workSource?: 'bot'
-        botLabel?: string
-        botCanStop?: boolean
-        connectivity?: 'online' | 'offline'
-        activity?: 'idle' | 'a2a' | 'kanban'
-        outcome?: 'none' | 'responded' | 'done' | 'error' | 'stopped'
-        projectScope?: 'current' | 'other'
-        activeProjectId?: string
-        activeProjectName?: string
-        boardId?: string
-        usage?: { inputTokens: number; outputTokens: number; totalTokens: number; deltaTokens?: number }
-        runningTask?: string
-        lastDoneTask?: string
-        counts: { running: number; blocked: number; pending: number; done: number }
-        tasks: Array<{
-          id: string
-          title: string
-          body?: string | null
-          status: string
-          createdBy?: string | null
-          result?: string | null
-          sessionId?: string | null
-          startedAt?: number | null
-          completedAt?: number | null
-          createdAt?: number | null
-          updatedAt?: number | null
-          currentRunId?: number | null
-          projectId?: string
-          projectName?: string
-          boardId?: string
-          usage?: { inputTokens: number; outputTokens: number; totalTokens: number; deltaTokens?: number }
-        }>
-        diagnostic?: {
-          phase: 'running' | 'thinking' | 'tool' | 'waiting' | 'blocked' | 'error' | 'done' | 'idle'
-          latestActivity?: string
-          latestActivityAt?: number
-          lastError?: string
-          lastErrorAt?: number
-          events?: Array<{
-            id: string
-            at: number
-            kind: 'activity' | 'thinking' | 'tool' | 'error' | 'reply'
-            summary: string
-          }>
-        }
-      }>
+      agents: import('../../electron/shared/agentWork').AgentWorkStatus[]
       a2aEvents?: Array<{
         id: string
         taskId: string
@@ -605,7 +580,7 @@ export type DesktopBridge = DesktopMediaBridge & {
     syncTarget?: () => Promise<{ ok: boolean; target?: { remote: string; branch: string }; error?: string }>
     syncSetup?: (action: import('../../electron/shared/promptSyncSetup').PromptSyncSetupAction) => Promise<import('../../electron/shared/promptSyncSetup').PromptSyncSetupResult>
     syncQr?: (action: import('../../electron/shared/promptSyncSetup').PromptQrAction) => Promise<import('../../electron/shared/promptSyncSetup').PromptQrResult>
-    setSyncTarget?: (remote: string) => Promise<{ ok: boolean; target?: { remote: string; branch: string }; error?: string }>
+    setSyncTarget?: (remote: string, expectedRemote?: string) => Promise<{ ok: boolean; target?: { remote: string; branch: string }; error?: string }>
     uploadCover: (input: { fileName: string; bytes: ArrayBuffer; promptType: 'image' | 'video' }) => Promise<{ url: string; type: 'image' | 'video' }>
     textBrain: () => Promise<{ ok: boolean; brain: { vendor: string; modelKey: string } | null }>
     /** 我的库(用户级·跨项目):手写攒的提示词 CRUD,返回全量供渲染层本地过滤。 */
@@ -695,6 +670,7 @@ export type DesktopBridge = DesktopMediaBridge & {
   }
   /** 独立的 LibTV Agent MCP 授权，与画布 CLI 可同时启用。 */
   libtvMcp?: import('./libtvMcpBridgeTypes').LibtvMcpBridge
+  tapnow?: import('./tapnowBridgeTypes').TapnowBridge
   oiioii?: import('../../electron/catalog/oiioiiContract').OiioiiBridge
   mediaCli?: import('../../electron/catalog/mediaCliContract').MediaCliBridge
   creativeMedia?: import('../../electron/catalog/creativeMediaContract').CreativeMediaBridge
@@ -746,8 +722,11 @@ export type DesktopBridge = DesktopMediaBridge & {
   doubaoAgent?: DoubaoAgentBridge
   /** 能力核：上报当前打开项目，供外部调用的 A/B 守卫（可选——老 preload 无此口）。 */
   capability?: {
+    resolvePendingShotBlocking?: (projectId: string, canvasId: string, imageId: string) => Promise<void>
     onGenerationActivity?: (listener: (running: import('../../electron/shared/canvasGenerationDelivery').GenerationCanvasScope[]) => void) => () => void
     retryGeneration?: (input: { projectId: string; canvasId: string; deliveryId: string }) => Promise<{ status: string; error?: string }>
+    validateAdoptedShotBase?: (projectId: string, canvasId: string, videoId: string, imageId: string, deliveryId: string) =>
+      Promise<import('../../electron/shared/generationResult').GenerationNodeResult>
     setActiveProject: (projectId: string) => void
     /** 「接入 AI 编程助手」卡：读接入状态 + 各客户端配置片段（类型见 mcpBridgeTypes）。 */
     mcpInfo: () => McpInfo

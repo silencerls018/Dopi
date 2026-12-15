@@ -5,7 +5,7 @@
   pointer-events: none;
   overflow: hidden;
   contain: strict;
-  background: radial-gradient(ellipse at 60% 50%, #241c22, #080a10 65%);
+  background: radial-gradient(ellipse at 67% 53%, #34232a, #101526 42%, #070a11 80%);
 }
 
 .canvas-end-time > canvas {
@@ -16,6 +16,15 @@
 }
 
 .canvas-end-time[data-end-time-status='unavailable'] > canvas { visibility: hidden; }
+
+.canvas-end-time ~ .generation-canvas-empty-state {
+  left: 32%;
+  top: 47%;
+}
+.canvas-end-time:has(> canvas[data-stacked]) ~ .generation-canvas-empty-state {
+  left: 50%;
+  top: 29%;
+}
 
 .canvas-end-time__unavailable {
   position: absolute;

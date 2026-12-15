@@ -36,7 +36,10 @@ const noop = () => {}
 window.oxlycDesktop = {
   modelCatalog: { listVendors: async () => [{ key: 'fixture', name: 'Fixture', enabled: true, authType: 'none' }], listModels: async ({kind}: {kind: string}) => models.filter(model => model.kind === kind), health: async () => ({ ok: true, issues: [], byKind: [], counts: {} }) },
   projects: { list: async () => [] }, assets: { list: async () => ({ items: [] }) },
-  previewCache: { lookup: async (jobs: unknown[]) => jobs.map(() => ({ url: '/thumbnail/result.png' })) },
+  previewCache: {
+    lookup: async (jobs: unknown[]) => jobs.map(() => ({ url: '/thumbnail/result.png' })),
+    info: async () => ({ retainOnDisable: true }),
+  },
 } as unknown as DesktopBridge
 await i18n.changeLanguage('zh-CN')
 await Promise.all([preloadModelOptions('image'), preloadModelOptions('video'), getCatalogHealth()])

@@ -3,11 +3,12 @@
 // messages 仍由面板经 store 写入(流式),接线层(conversationPersistence)把 store 变化
 // 同步进活动线程;运行中的占位消息保留在内存，序列化时才过滤，保证首个 token 能按 id 写回。
 import type { WorkbenchAiMessage } from './workbenchAiTypes'
-import { sanitizeCanvasQueue, type CanvasQueuedMessage } from '../../../electron/shared/canvasAssistantQueue'
+import { canvasRetrySelection, sanitizeCanvasQueue, type CanvasQueuedMessage } from '../../../electron/shared/canvasAssistantQueue'
 import type { PersistedConversationArea, PersistedThread } from '../../desktop/bridge'
 import { DEFAULT_ASSISTANT_ROLE_ID, type AssistantRoleId } from './assistantRoles'
-import { sanitizeCanvasChatActivities, sanitizeCanvasChatReferences } from '../../../electron/shared/canvasChat'
+import { sanitizeCanvasChatActivities, sanitizeCanvasChatReferences, sanitizeCanvasChoiceReply } from '../../../electron/shared/canvasChat'
 import { sanitizePersistedCanvasAttachments } from '../../../electron/shared/canvasAttachments'
+import { isDoubaoAccountKey, isDoubaoCanvasRole, retainDoubaoAccountThreads } from '../../../electron/shared/doubaoConversation'
 
 export type ConvArea = 'creation' | 'generation'
 
@@ -18,6 +19,7 @@ export type ConversationThread = {
   updatedAt: number
   messages: WorkbenchAiMessage[]
   canvasQueue?: CanvasQueuedMessage[]
+  doubaoAccountKey?: string
 }
 
 type AreaModel = {
@@ -30,14 +32,18 @@ const MAX_THREADS = 30
 
 // per-project 模型。Map 按 projectId 寻址,切项目无需 swap(各项目一条记录)。
 const projects = new Map<string, ProjectModel>()
+const freshThreads = new WeakSet<ConversationThread>()
 
 function newId(): string {
   // crypto.randomUUID 在 renderer 可用;不依赖 Date.now 以便测试可注入。
   return `thread-${crypto.randomUUID()}`
 }
 
-function freshThread(now: number): ConversationThread {
-  return { id: newId(), title: '', createdAt: now, updatedAt: now, messages: [] }
+function freshThread(now: number, doubaoAccountKey?: string): ConversationThread {
+  const thread: ConversationThread = { id: newId(), title: '', createdAt: now, updatedAt: now, messages: [],
+    ...(doubaoAccountKey ? { doubaoAccountKey } : {}) }
+  freshThreads.add(thread)
+  return thread
 }
 
 function emptyArea(now: number): AreaModel {
@@ -89,10 +95,20 @@ export function getActive(area: AreaModel): ConversationThread {
 }
 
 /** 裁到 MAX_THREADS:保留活动线程 + 其余按 updatedAt 倒序留最新。 */
-function pruneThreads(area: AreaModel): void {
+function pruneThreads(area: AreaModel, doubao = false): void {
   if (area.threads.size <= MAX_THREADS) return
   const sorted = [...area.threads.values()].sort((a, b) => b.updatedAt - a.updatedAt)
+  const mustKeep = (thread: ConversationThread) => thread.id === area.activeId || !!thread.canvasQueue?.length
+    || thread.messages.some(message => message.status === 'pending' || message.status === 'streaming')
+  if (doubao) {
+    area.threads = new Map(retainDoubaoAccountThreads(sorted, MAX_THREADS, mustKeep).map(thread => [thread.id, thread]))
+    return
+  }
   const kept = new Set<string>([area.activeId])
+  // A background reply can wait for its first token while the user opens other chats.
+  for (const thread of sorted) {
+    if (mustKeep(thread)) kept.add(thread.id)
+  }
   for (const thread of sorted) {
     if (kept.size >= MAX_THREADS) break
     kept.add(thread.id)
@@ -150,16 +166,59 @@ export function updateThreadMessages(
 }
 
 /** 「新对话」:活动线程留在列表(归档),建一条空线程设为活动。返回新活动线程(空 messages)。 */
-export function startNewThread(projectId: string, area: ConvArea, now: number, roleId: AssistantRoleId = DEFAULT_ASSISTANT_ROLE_ID): ConversationThread {
+export function startNewThread(projectId: string, area: ConvArea, now: number, roleId: AssistantRoleId = DEFAULT_ASSISTANT_ROLE_ID,
+  accountKey?: string): ConversationThread {
   const model = ensureArea(projectId, area, now, roleId)
   const current = getActive(model)
+  const doubao = area === 'generation' && isDoubaoCanvasRole(roleId)
+  const requestedOwner = isDoubaoAccountKey(accountKey) ? accountKey : undefined
+  const owner = doubao ? requestedOwner ?? current.doubaoAccountKey : undefined
   // 当前活动为空(没聊过)→ 复用它,不堆叠空线程。
-  if (current.messages.length === 0 && !current.canvasQueue?.length) return current
-  const next = freshThread(now)
+  if (!current.messages.length && !current.canvasQueue?.length && (!doubao || current.doubaoAccountKey === owner)) return current
+  if (owner && isUnboundPlaceholder(current)) {
+    current.doubaoAccountKey = owner
+    return current
+  }
+  return addThread(model, now, doubao, owner)
+}
+
+function isUnboundPlaceholder(thread: ConversationThread): boolean {
+  return freshThreads.has(thread) && !thread.doubaoAccountKey && !thread.title && !thread.messages.length && !thread.canvasQueue?.length
+}
+
+function addThread(model: AreaModel, now: number, doubao: boolean, accountKey?: string): ConversationThread {
+  const next = freshThread(now, accountKey)
   model.threads.set(next.id, next)
   model.activeId = next.id
-  pruneThreads(model)
+  pruneThreads(model, doubao)
   return next
+}
+
+export function alignDoubaoAccountThread(projectId: string, roleId: AssistantRoleId, accountKey: string, now: number): ConversationThread | null {
+  if (!isDoubaoCanvasRole(roleId) || !isDoubaoAccountKey(accountKey)) return null
+  const model = ensureArea(projectId, 'generation', now, roleId)
+  const current = getActive(model)
+  if (current.doubaoAccountKey === accountKey) return null
+  const target = [...model.threads.values()].reverse().filter(thread => thread.doubaoAccountKey === accountKey)
+    .sort((a, b) => b.updatedAt - a.updatedAt || b.createdAt - a.createdAt)[0]
+  if (target) {
+    model.activeId = target.id
+    return target
+  }
+  if (isUnboundPlaceholder(current)) {
+    current.doubaoAccountKey = accountKey
+    return current
+  }
+  return addThread(model, now, true, accountKey)
+}
+
+/** The caller supplies the identity confirmed by the native runtime for this specific thread. */
+export function bindDoubaoAccountThread(projectId: string, roleId: AssistantRoleId, threadId: string, accountKey: string, now: number): boolean {
+  if (!isDoubaoCanvasRole(roleId) || !isDoubaoAccountKey(accountKey)) return false
+  const thread = ensureArea(projectId, 'generation', now, roleId).threads.get(threadId)
+  if (!thread || thread.doubaoAccountKey) return false
+  thread.doubaoAccountKey = accountKey
+  return true
 }
 
 /** 切到某线程:设为活动,返回其 messages 供接线层投影进 store。未知 id → 返回 null。 */
@@ -174,16 +233,19 @@ export function activateThread(projectId: string, area: ConvArea, threadId: stri
 /** 删除线程(含活动线程)。删除活动线程后,把活动指向剩余线程中最新一个;无剩余则新建空线程。返回是否删除。 */
 export function removeThread(projectId: string, area: ConvArea, threadId: string, now: number, roleId: AssistantRoleId = DEFAULT_ASSISTANT_ROLE_ID): boolean {
   const model = ensureArea(projectId, area, now, roleId)
-  if (!model.threads.has(threadId)) return false
+  const deleted = model.threads.get(threadId)
+  if (!deleted) return false
   const wasActive = threadId === model.activeId
   model.threads.delete(threadId)
   if (wasActive) {
     // 删除活动线程后,活动落到剩余线程中最新一个;没有则新建一条空线程当活动。
-    const remaining = [...model.threads.values()].sort((a, b) => b.updatedAt - a.updatedAt)[0]
+    const doubao = area === 'generation' && isDoubaoCanvasRole(roleId)
+    const remaining = [...model.threads.values()].filter(thread => !doubao || thread.doubaoAccountKey === deleted.doubaoAccountKey)
+      .sort((a, b) => b.updatedAt - a.updatedAt)[0]
     if (remaining) {
       model.activeId = remaining.id
     } else {
-      const blank = freshThread(now)
+      const blank = freshThread(now, doubao ? deleted.doubaoAccountKey : undefined)
       model.threads.set(blank.id, blank)
       model.activeId = blank.id
     }
@@ -193,11 +255,6 @@ export function removeThread(projectId: string, area: ConvArea, threadId: string
 
 export function getActiveThread(projectId: string, area: ConvArea, now: number, roleId: AssistantRoleId = DEFAULT_ASSISTANT_ROLE_ID): ConversationThread {
   return getActive(ensureArea(projectId, area, now, roleId))
-}
-
-export function setThreadTitle(projectId: string, area: ConvArea, threadId: string, title: string, now: number, roleId: AssistantRoleId = DEFAULT_ASSISTANT_ROLE_ID): void {
-  const thread = ensureArea(projectId, area, now, roleId).threads.get(threadId)
-  if (thread) thread.title = title.slice(0, 24)
 }
 
 export function getActiveThreadId(projectId: string, area: ConvArea, now: number, roleId: AssistantRoleId = DEFAULT_ASSISTANT_ROLE_ID): string {
@@ -218,6 +275,7 @@ export function serializeArea(projectId: string, area: ConvArea, now: number, ro
     title: thread.title,
     createdAt: thread.createdAt,
     updatedAt: thread.updatedAt,
+    ...(thread.doubaoAccountKey ? { doubaoAccountKey: thread.doubaoAccountKey } : {}),
     ...(thread.canvasQueue?.length ? { canvasQueue: sanitizeCanvasQueue(thread.canvasQueue) } : {}),
     messages: dropTransientBlank(thread.messages).map((m) => ({
       id: m.id,
@@ -227,10 +285,12 @@ export function serializeArea(projectId: string, area: ConvArea, now: number, ro
       ...(m.directorHandoffError ? { directorHandoffError: m.directorHandoffError } : {}),
       ...(m.truncated ? { truncated: true } : {}),
       ...(m.role === 'user' && m.nativeSkill ? { nativeSkill: m.nativeSkill } : {}),
+      ...(m.role === 'user' && m.canvasChoice ? { canvasChoice: sanitizeCanvasChoiceReply(m.canvasChoice) } : {}),
+      ...canvasRetrySelection(m),
       ...(m.role === 'user' && m.attachments?.length ? { attachments: sanitizePersistedCanvasAttachments(m.attachments) } : {}),
       ...(m.role === 'assistant' && m.canvasActivity?.length ? { canvasActivity: sanitizeCanvasChatActivities(m.canvasActivity) } : {}),
       ...(m.role === 'assistant' && m.canvasReferences?.length ? { canvasReferences: sanitizeCanvasChatReferences(m.canvasReferences) } : {}),
-      ...(m.role === 'assistant' && (m.canvasActivity?.length || m.canvasReferences?.length) && m.status ? { status: m.status } : {}),
+      ...(m.role === 'assistant' && m.status && (thread.canvasQueue?.length || m.status === 'error' || m.canvasActivity?.length || m.canvasReferences?.length) ? { status: m.status } : {}),
       ...(Number.isFinite(m.createdAt) ? { createdAt: m.createdAt } : {}),
     })),
   }))
@@ -246,6 +306,7 @@ export function hydrateArea(
   roleId: AssistantRoleId = DEFAULT_ASSISTANT_ROLE_ID,
 ): WorkbenchAiMessage[] {
   const model = ensureProject(projectId, now, roleId)
+  const doubao = area === 'generation' && isDoubaoCanvasRole(roleId)
   const threads = new Map<string, ConversationThread>()
   for (const t of persisted?.threads ?? []) {
     if (!t || typeof t.id !== 'string' || !t.id) continue
@@ -254,7 +315,8 @@ export function hydrateArea(
       title: typeof t.title === 'string' ? t.title : '',
       createdAt: Number.isFinite(t.createdAt) ? t.createdAt : now,
       updatedAt: Number.isFinite(t.updatedAt) ? t.updatedAt : now,
-      ...(t.canvasQueue?.length ? { canvasQueue: sanitizeCanvasQueue(t.canvasQueue, true) } : {}),
+      ...(doubao && isDoubaoAccountKey(t.doubaoAccountKey) ? { doubaoAccountKey: t.doubaoAccountKey } : {}),
+      ...(t.canvasQueue?.length ? { canvasQueue: sanitizeCanvasQueue(t.canvasQueue, true, t.messages) } : {}),
       messages: (t.messages ?? []).map((m) => ({
         id: m.id,
         role: m.role as WorkbenchAiMessage['role'],
@@ -263,11 +325,13 @@ export function hydrateArea(
         ...(m.directorHandoffError ? { directorHandoffError: m.directorHandoffError } : {}),
         ...(m.truncated ? { truncated: true } : {}),
         ...(m.role === 'user' && m.nativeSkill ? { nativeSkill: m.nativeSkill } : {}),
+        ...(m.role === 'user' && m.canvasChoice ? { canvasChoice: sanitizeCanvasChoiceReply(m.canvasChoice) } : {}),
+        ...canvasRetrySelection(m),
         ...(m.role === 'user' && m.attachments?.length ? { attachments: sanitizePersistedCanvasAttachments(m.attachments) } : {}),
         ...(m.role === 'assistant' && m.canvasActivity?.length ? { canvasActivity: sanitizeCanvasChatActivities(m.canvasActivity).map(activity => activity.status === 'running'
           ? { ...activity, status: 'cancelled' as const, message: '上次执行已中断，完成状态请以画布为准' } : activity) } : {}),
         ...(m.role === 'assistant' && m.canvasReferences?.length ? { canvasReferences: sanitizeCanvasChatReferences(m.canvasReferences) } : {}),
-        ...(m.role === 'assistant' && (m.canvasActivity?.length || m.canvasReferences?.length) && m.status
+        ...(m.role === 'assistant' && m.status && (t.canvasQueue?.length || m.status === 'error' || m.canvasActivity?.length || m.canvasReferences?.length)
           ? { status: m.status === 'pending' || m.status === 'streaming' ? 'cancelled' as const : m.status } : {}),
         ...(Number.isFinite(m.createdAt) ? { createdAt: m.createdAt } : {}),
       })),

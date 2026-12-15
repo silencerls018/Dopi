@@ -73,9 +73,18 @@ export function useNextMessageSkill(scopeKey: string) {
   return { selection, skillId: selection.scope === scope ? selection.skillId : '', selectSkill, consumeSelection }
 }
 
+// Other surfaces (including the sketchbook) must see the same agent even
+// when local storage is full or disabled for this window.
+const unsaved = new Map<string, CanvasAssistantPreferences>()
 function readPreferences(key: string): CanvasAssistantPreferences {
+  const pending = unsaved.get(key)
+  if (pending) return pending
   try { return normalizeCanvasAssistantPreferences(JSON.parse(localStorage.getItem(key) || 'null')) }
   catch { return normalizeCanvasAssistantPreferences(null) }
+}
+
+export function readCanvasAssistantPreferences(projectId: string, canvasId: string) {
+  return readPreferences(canvasAssistantPreferenceKey(projectId, canvasId))
 }
 
 /** Provider and model preferences belong to this canvas, never to the global account. */
@@ -87,7 +96,12 @@ export function useCanvasAssistantPreferences(projectId: string, canvasId: strin
   const update = React.useCallback((patch: Partial<CanvasAssistantPreferences>) => {
     setState(current => {
       const next = normalizeCanvasAssistantPreferences({ ...(current.key === key ? current.value : readPreferences(key)), ...patch })
-      try { if (projectId && canvasId) localStorage.setItem(key, JSON.stringify(next)) } catch { /* Keep usable in memory when storage is unavailable. */ }
+      if (projectId && canvasId) {
+        try {
+          localStorage.setItem(key, JSON.stringify(next))
+          unsaved.delete(key)
+        } catch { unsaved.set(key, next) }
+      }
       return { key, value: next }
     })
   }, [key, projectId, canvasId])

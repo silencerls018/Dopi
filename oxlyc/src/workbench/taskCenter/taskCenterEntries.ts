@@ -28,6 +28,7 @@ export type TaskCenterRow = {
   outcome?: 'success' | 'error' | 'cancelled'
   /** 「可找回」不是普通失败（上游可能仍在跑），文案与动作都不同。 */
   recoverable: boolean
+  canRetry: boolean
   waveIndex: number
   percent?: number
   phaseText?: string
@@ -79,15 +80,15 @@ function outcomeFor(state: GenerationQueueEntry['state']): TaskCenterRow['outcom
 export function buildTaskCenterView(input: {
   entries: readonly GenerationQueueEntry[]
   batches: Readonly<Record<string, GenerationQueueBatch>>
-  nodes: readonly GenerationCanvasNode[]
+  findNode: (entry: GenerationQueueEntry) => GenerationCanvasNode | undefined
   fallbackTitle: string
   now: number
 }): TaskCenterView {
-  const { entries, batches, nodes, fallbackTitle, now } = input
-  const nodeById = new Map(nodes.map((node) => [node.id, node]))
+  const { entries, batches, findNode, fallbackTitle, now } = input
 
   const rows: TaskCenterRow[] = entries.map((entry) => {
-    const node = nodeById.get(entry.nodeId)
+    const candidate = findNode(entry)
+    const node = entry.state === 'queued' || (entry.runId && candidate?.runs?.[0]?.id === entry.runId) ? candidate : undefined
     const nodeStatus: GenerationNodeStatus | undefined = node?.status
     const group: TaskCenterGroup = entry.state === 'running' ? 'running' : entry.state === 'queued' ? 'queued' : 'done'
     // 「可找回」在队列里记为 error（调度确实结束了），但对用户不是同一件事 —— 上游可能仍在跑/已出片，
@@ -101,6 +102,7 @@ export function buildTaskCenterView(input: {
       group,
       outcome: outcomeFor(entry.state),
       recoverable,
+      canRetry: entry.state === 'error' && nodeStatus === 'error',
       waveIndex: entry.waveIndex,
       ...(typeof node?.progress?.percent === 'number' && group === 'running' ? { percent: node.progress.percent } : {}),
       ...(group === 'running' && node?.progress?.message ? { phaseText: node.progress.message } : {}),

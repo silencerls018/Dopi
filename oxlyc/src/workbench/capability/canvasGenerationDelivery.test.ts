@@ -24,6 +24,16 @@ const deliver = (delivery = batch) => handleCapabilityApply('canvas.generation-r
 beforeEach(() => { scope.project = 'project'; scope.canvas = 'canvas'; scope.ready = true; load() })
 
 describe('shared live canvas result delivery', () => {
+  it('revalidates the actual video binding at the last renderer write', async () => {
+    const video = { ...target(), kind: 'video' as const, id: 'video' }
+    const output = { ...target(), meta: { capabilityGenerationId: batch.id, sceneDraftKey: 'shot-blocking:video', blockingForVideoNodeId: 'other' } }
+    canvas.setState({ nodes: [video,output] })
+    const incoming = { ...batch, blockingForVideoNodeId: video.id, results: batch.results.slice(0,1) }
+    await expect(deliver(incoming)).rejects.toThrow('明确绑定')
+    expect(canvas.getState().nodes[1].result).toBeUndefined()
+    canvas.setState({nodes: [video,{ ...output, meta: { ...output.meta, blockingForVideoNodeId: video.id } }]})
+    await expect(deliver(incoming)).resolves.toMatchObject({ nodeIds: ['output'] })
+  })
   it('preserves live queued/running progress on MCP updates, while disk restore still converges interrupted work', async () => {
     for (const status of ['queued', 'running'] as const) {
       const node = { ...target(), status, progress: { phase: 'generating', message: '正在生成 · fixture', updatedAt: 10 },

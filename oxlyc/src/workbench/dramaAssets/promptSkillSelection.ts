@@ -24,7 +24,7 @@ export async function resolveDramaPromptSelection(
   if (!bridge?.bindWritingSkill) throw new Error('请重新启动桌面端以读取所选提示词 Skill。')
   const selected = await bridge.bindWritingSkill(projectId, promptSkillId, undefined, draftToken)
   return {
-    materials: { ...info, packagePrompt: undefined, selectedPromptSkill: { name: selected.name, fingerprint: selected.fingerprint }, promptAttachments: undefined },
+    materials: { ...info, packagePrompt: undefined, selectedPromptSkill: { name: selected.name, fingerprint: selected.fingerprint, promptSkillId }, promptAttachments: undefined },
     promptRules: '',
     promptSource: selected.name,
     bound: selected,

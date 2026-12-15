@@ -214,7 +214,7 @@ export function originalReportDocument(params: {
       if (!scenes.has(id)) continue
       const row = document.createElement('div')
       row.className = 'dopi-report-scene'
-      row.append(action('制作本场', 'produce', id), action('补漏', 'supplement', id), action('在画布筛选本场', 'filter', id), action('生成本场缺失资产', 'generate', id))
+      row.append(action('制作本场', 'produce', id), action('补漏', 'supplement', id), action('筛选本场资产', 'filter', id), action('生成本场缺失资产', 'generate', id))
       record.append(row)
     }
   for (const required of [

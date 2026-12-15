@@ -6,6 +6,14 @@ import { projectDirById } from '../projects/repository'
 import type { PreviewCacheSettings } from './previewCacheContract'
 
 const served = new Map<string, string>()
+export function relocateProjectPreviews(previousRoot: string, root: string): void {
+  for (const [token, file] of served) {
+    const relative = path.relative(previousRoot, file)
+    if (relative && relative !== '..' && !relative.startsWith('..' + path.sep) && !path.isAbsolute(relative)) {
+      served.set(token, path.join(root, relative))
+    }
+  }
+}
 export function readPreviewSettings(): PreviewCacheSettings {
   let value: Partial<PreviewCacheSettings> | null = null
   try { value = readJsonFile(path.join(getSettingsRoot(), 'preview-cache.json')) as Partial<PreviewCacheSettings> | null } catch { /* First launch or invalid settings: use defaults. */ }

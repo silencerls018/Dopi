@@ -9,7 +9,7 @@
   82%, 100% { transform: translate3d(760%, 0, 0) skewX(-18deg); opacity: 0; }
 }
 
-:is(.cthink-generate-matrix, dialog.drama-workspace button.primary) {
+.cthink-generate-matrix {
   position: relative;
   overflow: hidden;
   isolation: isolate;

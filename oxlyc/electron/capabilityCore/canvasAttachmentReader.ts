@@ -1,6 +1,7 @@
 import fs from 'node:fs/promises'
 import path from 'node:path'
-import { CANVAS_ATTACHMENT_FILE_MAX_BYTES, CANVAS_ATTACHMENT_VIDEO_MAX_BYTES, type CanvasAssistantAttachment } from '../shared/canvasAttachments'
+import { resolveMediaPath } from '../assets/managedMedia'
+import { CANVAS_ATTACHMENT_FILE_MAX_BYTES, CANVAS_ATTACHMENT_VIDEO_MAX_BYTES, isCanvasDocument, type CanvasAssistantAttachment } from '../shared/canvasAttachments'
 import { extractTextFromBytes } from '../files/extractText'
 import { assertCanvasAssistantTurn, resolveCanvasAssistantAttachment } from './canvasAssistantScope'
 import { canvasAttachmentResult, type CanvasAttachmentResult, type CanvasAttachmentContent } from './canvasAttachmentResult'
@@ -15,11 +16,17 @@ const within = (root: string, file: string) => {
 export async function resolveAttachmentAsset(url: string, projectId: string, projectRoot: string): Promise<string> {
   const match = /^oxlyc-local:\/\/asset\/([^/]+)\/(.+)$/.exec(url)
   if (!match || decodeURIComponent(match[1]) !== projectId) throw new Error('附件不属于当前项目')
-  const parts = match[2].split('/').map(decodeURIComponent)
-  if (parts.some(part => !part || part === '.' || part === '..' || /[\\/\0:]/.test(part))) throw new Error('附件路径无效')
+  const urlParts = match[2].split('/').map(decodeURIComponent)
+  if (urlParts.some(part => !part || part === '.' || part === '..' || /[\\/\0:]/.test(part))) throw new Error('附件路径无效')
   const root = await fs.realpath(projectRoot)
+  const key = urlParts.join('/')
+  const target = resolveMediaPath(root, key)
+  const parts = path.relative(root, target).split(path.sep)
   let assetRoot: string
-  if (parts[0] === 'assets' && ['imported', 'generated'].includes(parts[1]) && parts.length >= 3) {
+  // The media index verifies the sidecar's key before returning a relocated file.
+  if ((parts[0] === '素材' || parts[0] === '成果') && target !== path.join(root, ...urlParts)) {
+    assetRoot = path.join(root, parts[0])
+  } else if (parts[0] === 'assets' && ['imported', 'generated'].includes(parts[1]) && parts.length >= 3) {
     assetRoot = path.join(root, 'assets', parts[1])
   } else if (parts.length >= 3 && !parts[0].startsWith('.') && !['assets', 'exports'].includes(parts[0])
     && ['images', 'videos', 'audio', 'text', 'models', 'files'].includes(parts[1])) {
@@ -28,7 +35,7 @@ export async function resolveAttachmentAsset(url: string, projectId: string, pro
     assetRoot = path.join(root, parts[0], parts[1])
   } else throw new Error('只能读取项目素材目录中的附件')
   if (await fs.realpath(assetRoot) !== assetRoot) throw new Error('附件素材目录不能通过链接重定向')
-  const file = await fs.realpath(path.join(root, ...parts))
+  const file = await fs.realpath(target)
   if (!within(assetRoot, file) || !(await fs.stat(file)).isFile()) throw new Error('附件路径超出当前项目素材目录')
   return file
 }
@@ -38,6 +45,24 @@ export async function resolveCanvasAttachmentFile(attachment: CanvasAssistantAtt
   const projectRoot = projectDirById(projectId)
   if (!projectRoot) throw new Error('附件所属项目不存在')
   return resolveAttachmentAsset(attachment.url, projectId, projectRoot)
+}
+
+/** Bind the complete validated document, without paginating or sending its text through the model. */
+export async function readCanvasAnalysisAttachment(params: Record<string, unknown>, resolve = resolveCanvasAttachmentFile) {
+  const { attachment, signal } = resolveCanvasAssistantAttachment(params, 'read')
+  if (!isCanvasDocument(attachment)) throw new Error('请从当前画布对话中选择一份剧本文档。')
+  const assertActive = () => { assertCanvasAssistantTurn(params); signal.throwIfAborted() }
+  const file = await resolve(attachment, String(params.projectId))
+  assertActive()
+  const stat = await fs.stat(file)
+  if (!stat.isFile() || stat.size > CANVAS_ATTACHMENT_FILE_MAX_BYTES) throw new Error('剧本附件超过 30 MiB 读取上限或文件无效。')
+  const bytes = await fs.readFile(file, { signal })
+  if (bytes.length > CANVAS_ATTACHMENT_FILE_MAX_BYTES) throw new Error('剧本附件超过 30 MiB 读取上限。')
+  const { extractScriptDocumentText } = await import('../files/scriptDocumentText')
+  assertActive()
+  const script = await extractScriptDocumentText(bytes, attachment.fileName)
+  assertActive()
+  return { attachmentId: attachment.id, attachmentUrl: attachment.url, title: attachment.fileName, script, assertActive }
 }
 
 export type AttachmentReaderDependencies = {
@@ -53,7 +78,7 @@ const imageFile = (item: CanvasAssistantAttachment) => item.kind === 'image' || 
 const VIDEO_SCOPE = '仅读取视频元数据和明确请求时间点的单帧；没有读取音轨、没有转录、没有看完整段视频。'
 
 export async function readCanvasChatAttachment(params: Record<string, unknown>, overrides: Partial<AttachmentReaderDependencies> = {}): Promise<CanvasAttachmentResult> {
-  const { attachment, signal: leaseSignal, agent } = resolveCanvasAssistantAttachment(params)
+  const { attachment, signal: leaseSignal, agent } = resolveCanvasAssistantAttachment(params, 'read')
   const textOnly = agent === 'doubao' || agent === 'doubaocli'
   const connectionName = agent === 'doubaocli' ? '豆包官方 CLI' : '豆包桌面连接'
   const offset = params.offset ?? 0, limit = params.limit ?? 8000, time = params.timeSeconds

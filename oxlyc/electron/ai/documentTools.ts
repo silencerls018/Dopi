@@ -92,5 +92,3 @@ export const documentTools = {
     }),
   }),
 } as const;
-
-export type DocumentTools = typeof documentTools;

@@ -83,6 +83,7 @@ export function narrateProgress(phase: GenerationProgressPhase, ctx: ProgressNar
 
 export type GenerationErrorKind =
   | 'auth'
+  | 'sixhome-session'
   | 'balance'
   | 'quota'
   | 'poll-timeout'
@@ -98,6 +99,7 @@ export type GenerationErrorKind =
   | 'content-policy'
   | 'input-image-blocked'
   | 'asset-upload-failed'
+  | 'reference-image-unavailable'
   | 'server'
   | 'input'
   | 'output-truncated'
@@ -106,6 +108,7 @@ export type GenerationErrorKind =
 
 const ERROR_KEY_BY_KIND: Record<GenerationErrorKind, string> = {
   auth: 'auth',
+  'sixhome-session': 'sixhomeSession',
   balance: 'balance',
   quota: 'quota',
   'poll-timeout': 'pollTimeout',
@@ -121,6 +124,7 @@ const ERROR_KEY_BY_KIND: Record<GenerationErrorKind, string> = {
   'content-policy': 'contentPolicy',
   'input-image-blocked': 'inputImageBlocked',
   'asset-upload-failed': 'assetUploadFailed',
+  'reference-image-unavailable': 'referenceImageUnavailable',
   server: 'server',
   input: 'input',
   'output-truncated': 'outputTruncated',
@@ -160,6 +164,7 @@ const ACTION_BY_KIND: Record<GenerationErrorKind, GenerationErrorAction> = {
   'input-image-blocked': 'switch-model',
   // 去模型接入：密钥/开通/分组/档位/配置——都在那一页能解。
   auth: 'open-model-access',
+  'sixhome-session': 'open-model-access',
   balance: 'open-model-access',
   'model-config': 'open-model-access',
   'endpoint-config': 'open-model-access',
@@ -171,6 +176,7 @@ const ACTION_BY_KIND: Record<GenerationErrorKind, GenerationErrorAction> = {
   // 免费匿名图床挂掉通常是偶发（下一分钟可能就好了），所以主动作仍是重试；
   // 「一劳永逸」那条（接一个自带上传通道的服务商）写在 hint 里，不占按钮。
   'asset-upload-failed': 'retry',
+  'reference-image-unavailable': 'retry',
   quota: 'retry',
   'poll-timeout': 'retry',
   network: 'retry',

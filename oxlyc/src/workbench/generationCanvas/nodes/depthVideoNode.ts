@@ -30,10 +30,6 @@ export const DEPTH_VIDEO_DEFAULTS: DepthVideoSettings = {
   colorMap: 'grayscale',
 }
 
-export const DEPTH_VIDEO_MODELS = [
-  { id: 'vda-small', label: 'Video Depth Anything Small', parameters: '28.4M', download: 'FP16 模型约 61 MB', license: 'Apache-2.0' },
-] as const
-
 export function isDepthVideoNode(node: Pick<GenerationCanvasNode, 'kind' | 'meta'> | null | undefined): boolean {
   return node?.kind === 'video' && node.meta?.localProcessor === DEPTH_VIDEO_PROCESSOR
 }

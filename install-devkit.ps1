@@ -104,6 +104,12 @@ function Initialize-DopiDevkit {
   $kit = Join-Path $Root ('.runtime\devkit-' + $release.sha256.Substring(0, 16))
   $receipt = Join-Path $kit 'installed.json'
   $kitReady = (Test-Path -LiteralPath $receipt) -and ([IO.File]::ReadAllText($receipt).Trim() -ieq $release.sha256)
+  $repairScript = Join-Path $Root 'oxlyc\scripts\repair-portable-dependencies.py'
+  $kitPython = Join-Path $kit 'python\python.exe'
+  if ($kitReady -and (Test-Path -LiteralPath $kitPython) -and (Test-Path -LiteralPath (Join-Path $kit 'manifest.json'))) {
+    & $kitPython -I -S -B -X utf8 $repairScript $Root $kit
+    if ($LASTEXITCODE -ne 0) { throw 'Could not repair portable dependency paths. See the error above.' }
+  }
   foreach ($required in @('manifest.json','python\python.exe','pm-tools\node-26.12.1-win32-x64\node.exe','pnpm\bin\pnpm.cjs','app-modules\electron\dist\electron.exe','desktop\apps\desktop\package.json')) {
     if (-not (Test-Path -LiteralPath (Join-Path $kit $required) -PathType Leaf)) { $kitReady = $false }
   }
@@ -148,6 +154,8 @@ function Initialize-DopiDevkit {
       New-Item -ItemType Junction -Path $linkPath -Target $target | Out-Null
     }
     [IO.File]::WriteAllText($receipt, $release.sha256)
+    & $kitPython -I -S -B -X utf8 $repairScript $Root $kit
+    if ($LASTEXITCODE -ne 0) { throw 'Could not initialize portable dependency paths.' }
   }
   if ([IO.File]::ReadAllText($receipt).Trim() -ine $release.sha256) { throw 'Installed devkit receipt mismatch' }
   $env:OXLYC_DEVKIT_ROOT = $kit
@@ -170,11 +178,21 @@ function Initialize-DopiDevkit {
     @('.runtime\hermes-build-tools\node_modules', 'build-npm'),
     @('.runtime\hermes-build-tools\pm\12.15.0\tools', 'pm-tools')
   )) {
-    if ($mapping[0] -eq 'oxlyc\node_modules' -and -not $appModulesMatch) { continue }
     $destination = Join-Path $Root $mapping[0]
-    if (-not (Test-Path -LiteralPath $destination)) {
+    $target = Join-Path $kit $mapping[1]
+    $entry = Get-Item -LiteralPath $destination -Force -ErrorAction SilentlyContinue
+    if ($entry -and $entry.LinkType -eq 'Junction' -and $entry.Target[0] -ine $target) {
+      # Repair only a link created by this mapping, including a dangling link.
+      $kitSuffix = '\.runtime\' + (Split-Path $kit -Leaf) + '\' + $mapping[1]
+      if ($entry.Target[0].EndsWith($kitSuffix, [StringComparison]::OrdinalIgnoreCase)) {
+        [IO.Directory]::Delete($destination)
+        $entry = $null
+      }
+    }
+    if ($mapping[0] -eq 'oxlyc\node_modules' -and -not $appModulesMatch) { continue }
+    if (-not $entry) {
       New-Item -ItemType Directory -Force -Path (Split-Path $destination) | Out-Null
-      New-Item -ItemType Junction -Path $destination -Target (Join-Path $kit $mapping[1]) | Out-Null
+      New-Item -ItemType Junction -Path $destination -Target $target | Out-Null
     }
   }
   if (-not $appModulesMatch) { return }

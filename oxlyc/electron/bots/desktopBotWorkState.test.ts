@@ -1,10 +1,33 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import os from 'node:os';
 import { beforeEach, expect, it, vi } from 'vitest';
-import { getDesktopBotWorkRevision, hasProjectDesktopBotWork, listDesktopBotSessionWork, markDesktopBotSessionStopped, observeDesktopBotEvent,
+import { getDesktopBotWorkRevision, hasNativeProjectBotWork, hasProjectDesktopBotWork, listDesktopBotSessionWork, markDesktopBotSessionStopped, observeDesktopBotEvent,
   registerDesktopBotHome, resetDesktopBotWorkStateForTests, stopDesktopBotWork, trackDesktopBotSession } from './desktopBotWorkState';
 import { mergeDesktopBotBannerStatus } from './desktopBotBannerStatus';
 import type { AgentWorkStatus } from '../kanban/agentWorkStatus';
 
 beforeEach(resetDesktopBotWorkStateForTests);
+
+it('recognizes idle and live legacy Hermes lease and process records', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bot-activity-'));
+  const profile = path.join(dir, '.oxlyc/hermes-bots-native/profiles/gaffer');
+  const leases = path.join(profile, 'runtime/active_sessions.json');
+  const checkpoint = path.join(profile, 'processes.json');
+  fs.mkdirSync(path.dirname(leases), { recursive: true });
+  try {
+    fs.writeFileSync(leases, '\uFEFF[]');
+    expect(hasNativeProjectBotWork(dir, true)).toBe(false);
+    fs.writeFileSync(leases, JSON.stringify([{ pid: process.pid }]));
+    expect(hasNativeProjectBotWork(dir, true)).toBe(true);
+    fs.writeFileSync(leases, '\uFEFF{"entries":[]}');
+    fs.writeFileSync(checkpoint, '\uFEFF' + JSON.stringify([{ pid: process.pid }]));
+    expect(hasNativeProjectBotWork(dir, true)).toBe(true);
+    const kill = vi.spyOn(process, 'kill').mockImplementation(() => { throw Object.assign(new Error('already exited'), { code: 'ESRCH' }); });
+    try { expect(hasNativeProjectBotWork(dir, true)).toBe(false); }
+    finally { kill.mockRestore(); }
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
 const homeA = 'C:/isolated/a/native', homeB = 'C:/isolated/b/native';
 const event = (type: string, payload: Record<string, unknown> = {}, home = homeA) => observeDesktopBotEvent('film-director', { type, session_id: 'same-id', payload }, home);
 const banner = (project = 'a', base: AgentWorkStatus[] = []) => mergeDesktopBotBannerStatus(base, project);

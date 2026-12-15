@@ -78,7 +78,7 @@ export async function listApiProjects(client, timeoutMs = 10_000) {
   const projects = new Map();
   const cursors = new Set();
   let cursor;
-  do {
+  for (;;) {
     const body = await client.imRequest('project/list', 4605, 'list_projects_uplink_body', {
       limit: 100,
       include_invisible_projects: false,
@@ -109,6 +109,6 @@ export async function listApiProjects(client, timeoutMs = 10_000) {
     }
     cursor = page.next_cursor;
     cursors.add(cursor);
-  } while (true);
+  }
   return [...projects.values()];
 }

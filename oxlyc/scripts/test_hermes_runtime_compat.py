@@ -97,6 +97,33 @@ class RuntimeCompatibilityTest(unittest.TestCase):
         self.assertEqual(compatibility.apply_source_compatibility(self.root), [])
         self.assertEqual(self.file.read_bytes(), self.original)
 
+    def test_wheel_seed_only_applies_to_known_managed_sources(self):
+        for release in compatibility.WHEEL_RELEASES:
+            with self.subTest(release=release):
+                source = self.root / 'hermes-agent-sources' / release
+                packages = source / compatibility.WHEEL_FILE
+                packages.parent.mkdir(parents=True)
+                original = b'def apply():\n    if True:\n' + compatibility.WHEEL_BEFORE + b'\n'
+                packages.write_bytes(original)
+                stamp = source / 'install-stamp.json'
+                stamp.write_text(json.dumps({'commit': release, 'source': 'external'}))
+                self.assertEqual(compatibility.apply_source_compatibility(source), [])
+                stamp.write_text(json.dumps({'commit': release, 'source': 'oxlyc-release'}))
+                with patch.object(compatibility, 'WHEEL_HASH', hashlib.sha256(original).hexdigest()):
+                    with self.assertRaisesRegex(RuntimeError, 'repairs are missing'):
+                        compatibility.apply_source_compatibility(source, check_only=True)
+                    self.assertEqual(packages.read_bytes(), original)
+                    first = compatibility.apply_source_compatibility(source)
+                    compile(packages.read_bytes(), str(packages), 'exec')
+                    self.assertEqual(first[0]['id'], 'windows-plugin-wheel-cache')
+                    self.assertEqual(compatibility.apply_source_compatibility(source), first)
+                    self.assertEqual(compatibility.apply_source_compatibility(source, check_only=True), first)
+                    modified = packages.read_bytes() + b'# changed upstream\n'
+                    packages.write_bytes(modified)
+                    with self.assertRaisesRegex(RuntimeError, 'hash mismatch'):
+                        compatibility.apply_source_compatibility(source)
+                    self.assertEqual(packages.read_bytes(), modified)
+
 
 if __name__ == '__main__':
     unittest.main()

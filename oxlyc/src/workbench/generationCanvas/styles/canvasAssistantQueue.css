@@ -7,6 +7,7 @@
 .canvas-assistant__queue button { display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; width: 24px; height: 24px; border: 0; border-radius: 4px; background: transparent; color: var(--workbench-muted); padding: 0; cursor: pointer; }
 .canvas-assistant__queue button:not(:disabled):hover { color: var(--workbench-ink); background: var(--oxlyc-accent-soft); }
 .canvas-assistant__queue button:disabled { opacity: .45; cursor: default; }
+.canvas-assistant__queue button.canvas-assistant__queue-interrupt { width: auto; padding: 0 5px; font-size: 11px; white-space: nowrap; color: var(--workbench-ink); }
 .canvas-assistant__queue-text { grid-column: 2; grid-row: 1; min-width: 0; margin: 0; font-size: 11px; line-height: 1.5; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
 .canvas-assistant__queue-editor { grid-column: 1 / -1; }
 .canvas-assistant__queue-editor textarea { width: 100%; box-sizing: border-box; min-height: 64px; max-height: 140px; resize: vertical; margin: 6px 0; padding: 6px; border: 1px solid var(--workbench-border); border-radius: 5px; background: var(--workbench-bg); color: var(--workbench-ink); font: inherit; font-size: 12px; }

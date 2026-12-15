@@ -1,6 +1,6 @@
 import { uiText } from '../../../../../electron/i18n/uiText'
 import { useTranslation } from 'react-i18next'
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { IconPlayerPlay, IconSchema, IconSettings, IconUpload, IconDownload, IconRefresh, IconExternalLink, IconSquare, IconFolderOpen } from '@tabler/icons-react'
 import { getDesktopBridge } from '../../../../desktop/bridge'
 import type { WorkflowScope, WorkflowSnapshot } from '../../../../../electron/comfyui/workflowContract'
@@ -43,8 +43,9 @@ export default function ComfyuiNodeBody({ node, selected, readOnly }: { node: Ge
       state.updateNode(current.id, { meta: { ...current.meta, comfyuiDraftRef: scope } })
     applyWorkflowResults(scope, value)
   }, [scope])
+  const hasDocument = Boolean(document)
   useEffect(() => {
-    if (!selected || readOnly || !bridge || !document) return
+    if (!selected || readOnly || !bridge || !hasDocument) return
     // Include fresh nodes; resolve the remembered service without a disk scan or backend restart.
     const timer = setTimeout(() => {
       const stage = host.current?.closest('.generation-canvas-v2__stage')
@@ -52,7 +53,7 @@ export default function ComfyuiNodeBody({ node, selected, readOnly }: { node: Ge
       void bridge.warm(scope).catch(() => {})
     }, 100)
     return () => clearTimeout(timer)
-  }, [selected, readOnly, bridge, scope, Boolean(document)])
+  }, [selected, readOnly, bridge, scope, hasDocument])
   useEffect(() => {
     let alive = true
     if (!bridge || !projectId) return

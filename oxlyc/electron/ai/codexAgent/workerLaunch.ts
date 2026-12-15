@@ -17,7 +17,22 @@ export function codexImageInputs(messages: Array<{ role: string; content: unknow
   }) : []);
 }
 export async function listCodexModels(bin: string, timeoutMs = 30_000, launch?: RpcLaunch): Promise<CodexModelOption[]> {
+  return (await readCodexModelCatalog(bin, timeoutMs, launch)).models;
+}
+
+export async function readCodexModelCatalog(bin: string, timeoutMs = 30_000, launch?: RpcLaunch) {
   const rpc = new CodexRpc(bin, undefined, launch);
+  // The CLI can answer model/list successfully from a bundled catalog after a
+  // failed refresh. Keep only a boolean, never relay raw account diagnostics.
+  const marker = 'failed to refresh available models';
+  let degraded = false, prefix = 0;
+  rpc.child.stderr.on('data', (chunk: Buffer) => {
+    if (degraded) return;
+    const text = marker.slice(0, prefix) + chunk.toString('utf8').toLowerCase();
+    degraded = text.includes(marker);
+    prefix = Math.min(marker.length - 1, text.length);
+    while (prefix && !text.endsWith(marker.slice(0, prefix))) prefix--;
+  });
   const timer = setTimeout(() => rpc.close(), timeoutMs);
   try {
     await rpc.initialize();
@@ -40,7 +55,7 @@ export async function listCodexModels(bin: string, timeoutMs = 30_000, launch?: 
       cursor = result.nextCursor;
     } while (cursor);
     if (!models.length) throw new Error('未获取到模型列表，请更新 Codex 后重试。');
-    return models;
+    return { models, warning: degraded ? 'Codex 在线刷新模型失败，当前显示客户端返回的备用列表，可能不完整。请检查网络后重新读取。' : '' };
   } finally { clearTimeout(timer); rpc.close(); }
 }
 

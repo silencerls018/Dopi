@@ -22,6 +22,7 @@ import {
   pickFreshSixhomeImageTask,
   readSixhomeImageWireParam,
   sixhomeImageModelByKey,
+  sixhomeImageSubmissionModel,
   type SixhomeImageSubmitInput,
 } from "./sixhomeImageContract";
 import {
@@ -71,6 +72,14 @@ const CARD_HTML = `
 </div>`;
 
 describe("buildSixhomeImageSubmitForm：字段名与线上 #ciForm 完全一致", () => {
+  it("所选模型行优先于共享档案默认值，未知行不能静默换成其他付费模型", () => {
+    for (const key of ["gpt-image-2.5-sunburst", "gpt-image-2.5-flare", "gemini-3.1-flash"]) {
+      const model = sixhomeImageSubmissionModel(key, SIXHOME_IMAGE_DEFAULT_MODEL_KEY);
+      expect(buildSixhomeImageSubmitForm({ ...baseInput(), modelKey: model.modelKey }).modelKey).toBe(key);
+    }
+    expect(sixhomeImageSubmissionModel(undefined, "qwen-image").modelKey).toBe("qwen-image");
+    expect(() => sixhomeImageSubmissionModel("missing-model", "gpt-image-2.5-flare")).toThrow("missing-model");
+  });
   it("基本字段一次不少（含张数与参考图的 JSON 口径）", () => {
     const form = buildSixhomeImageSubmitForm(baseInput());
     expect(form[SIXHOME_IMAGE_FORM_FIELDS.prompt]).toBe("灰蓝色，缺少一只龙角，腹部经过缝补的旧小龙布偶。真实摄影");

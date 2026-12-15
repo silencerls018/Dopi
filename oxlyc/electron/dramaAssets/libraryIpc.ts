@@ -11,6 +11,7 @@ import { FetchIdleTimeout, hardenedFetch } from '../hardenedFetch'
 import { projectDirById } from '../projects/repository'
 import { assertInsideWorkspace, resolveWorkspaceRelativePath } from '../workspace/workspacePaths'
 import { maxDramaImageBytes, readDramaDocument, saveDramaImage, writeDramaDocument } from './libraryStore'
+import { prepareNamedDramaImage } from './namedImage'
 import { readDramaVideoAssets } from './videoAssetDirectory'
 import { archiveByteLimit, buildDramaBackup, restoreDramaBackup } from './libraryBackup'
 import { readWritingSkillResource, resolveDramaPromptSkill, resolveDramaSkill } from './skillBinding'
@@ -20,7 +21,7 @@ import { getWritingDirectory, importDirectoryWritingSkill, isDirectoryWritingSki
 import { WritingDirectoryWatch } from './writingDirectoryWatch'
 import { saveDramaPromptFile } from './promptFile'
 import { renderOriginalMasterTable } from './originalSkill'
-import { publishSkillDraft, readPendingSkillDraft, saveSkillDraft } from './draftStore'
+import { publishSkillDraft, readPendingSkillDraft, readSkillDraft, saveSkillDraft } from './draftStore'
 import { activeDramaDraftOwner, beginDramaDraft, endDramaDraft, requireActiveDramaDraft, reserveDramaDraftSegment } from './draftLease'
 import { detail, requireAnalysis } from './projectAnalysis'
 import { assertAnalysisImport, listProjectAnalyses, prepareAnalysisImport, saveAnalysisPrompts } from './analysisReview'
@@ -214,6 +215,10 @@ export function registerDramaLibraryIpc(): void {
   })
   ipcMain.handle('oxlyc:drama-assets:read-draft', (_event, projectId: string) => readPendingSkillDraft(projectRoot(projectId), projectId))
   ipcMain.handle('oxlyc:drama-assets:has-pending-draft', (_event, projectId: string) => !!readPendingSkillDraft(projectRoot(projectId), projectId).value)
+  ipcMain.handle('oxlyc:drama-assets:read-writing-preview', (event, id: string, scope: string) =>
+    readSkillDraft(checkExecutionProject(event, id), id, String(scope)))
+  ipcMain.handle('oxlyc:drama-assets:save-writing-preview', (event, id: string, scope: string, revision: number, value: unknown) =>
+    saveSkillDraft(checkExecutionProject(event, id), id, revision, value, String(scope)))
   ipcMain.handle('oxlyc:drama-assets:save-draft', (event, projectId: string, revision: number, value: unknown) => {
     const owner = activeDramaDraftOwner(projectId)
     if (owner !== undefined && owner !== event.sender.id) throw new Error('另一窗口正在拆解该项目的剧本。')
@@ -254,6 +259,8 @@ export function registerDramaLibraryIpc(): void {
     if (root !== projectRoot(projectId)) throw new Error('项目位置已变更，请重新绑定图片')
     return saveDramaImage(root, projectId, String(name || '资产图'), bytes)
   })
+  ipcMain.handle('oxlyc:drama-assets:prepare-named-image', (_event, projectId: string, mediaKey: string, name: string) =>
+    prepareNamedDramaImage(projectRoot(projectId), mediaKey, name))
   ipcMain.handle('oxlyc:drama-assets:export', async (_event, projectId: string, suggestedName: string, contents: string) => {
     const root = projectRoot(projectId)
     const name = path.basename(suggestedName)

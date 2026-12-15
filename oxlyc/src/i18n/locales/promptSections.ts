@@ -1,4 +1,5 @@
 export const zhPromptSections = {
+  format: '提示词格式', compact: '当前 BOT 格式', legacy: '旧版提示词格式',
   title: '视频提示词栏目与折叠', add: '添加栏目', remove: '删除', color: '改颜色', restore: '恢复', undo: '撤销',
   addRoot: '添加大栏目', addChild: '为「{{title}}」添加子栏目', addUnder: '在「{{title}}」下添加子栏目',
   placeholder: '输入栏目标题', confirmAdd: '添加', cancel: '取消', rename: '修改「{{title}}」',
@@ -12,6 +13,7 @@ export const zhPromptSections = {
   titleRequired: '请输入标题', duplicate: '这个栏目下已有相同的标题，请换个名字。',
 }
 export const enPromptSections = {
+  format: 'Prompt format', compact: 'Current BOT format', legacy: 'Legacy prompt format',
   title: 'Video prompt sections & folding', add: 'Add section', remove: 'Delete', color: 'Color', restore: 'Restore', undo: 'Undo',
   addRoot: 'Add main section', addChild: 'Add subsection to “{{title}}”', addUnder: 'Add a subsection under “{{title}}”',
   placeholder: 'Enter section title', confirmAdd: 'Add', cancel: 'Cancel', rename: 'Rename “{{title}}”',

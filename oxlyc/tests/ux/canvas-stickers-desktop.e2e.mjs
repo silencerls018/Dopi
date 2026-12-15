@@ -30,7 +30,8 @@ async function start() {
   app = await electron.launch({ executablePath: require('electron'), args: [entry], cwd: root, env })
   page = await app.firstWindow(); page.setDefaultTimeout(20000)
   page.on('pageerror', error => errors.push(error.message))
-  await page.waitForLoadState('domcontentloaded')
+  // firstWindow() can still point at the initial empty document on restart.
+  await page.waitForURL(url => url.hash.startsWith('#/studio'), { waitUntil: 'load' })
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1440, 1000))
 }
 const node = id => page.locator(`.generation-canvas-v2-node[data-node-id="${id}"]`)
@@ -88,6 +89,7 @@ try {
   assert.ok(toggleBox.x > settingsBox.x && Math.abs(toggleBox.y - settingsBox.y) < 5, 'Sticker button follows settings')
   await toggle().click()
   assert.equal(await page.locator('[data-sticker-choice]').count(), 12)
+  await page.locator('[data-sticker-choice] img').evaluateAll(images => Promise.all(images.map(image => image.decode())))
   await page.screenshot({ path: path.join(output, 'picker-dark.png') })
   await page.locator('[data-sticker-choice="star"]').click()
   assert.equal(await toggle().getAttribute('aria-pressed'), 'true')

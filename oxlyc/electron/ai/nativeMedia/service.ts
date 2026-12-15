@@ -4,6 +4,16 @@ import { nativeMediaMappings, nativeMediaName, defaultMediaModes, NATIVE_MEDIA_P
 import { nativeMediaVendorKey, type NativeMediaKind, type NativeMediaProvider, type NativeMediaStatus, type NativeMediaModel } from './contract';
 import { mediaEntry, mediaLogin, nativeVersion, nativeMediaModels, versionSupportsMedia } from './inventory';
 import { nativeAccountNetworkKey } from '../nativeAccountNetwork';
+import { doubaoProjectChat } from '../doubaoAgent/projectChat';
+
+// Pin queued work to the account that supplied its menu. Keep the fingerprint
+// private to the main process, outside the catalog and the IPC response.
+const verifiedAccounts = new WeakMap<NativeMediaStatus, string>();
+export function doubaoMediaAccount(status: NativeMediaStatus): string {
+  const account = verifiedAccounts.get(status);
+  if (!account) throw new Error('请重新验证豆包桌面端连接。');
+  return account;
+}
 
 const pending = new Map<NativeMediaProvider, { network: string; operation: Promise<NativeMediaStatus> }>();
 const cache = new Map<NativeMediaProvider, { network: string; at: number; value: NativeMediaStatus }>();
@@ -42,32 +52,43 @@ export function reconcileNativeModels(provider: NativeMediaProvider, kind: Nativ
 }
 export async function getNativeMediaStatus(provider: NativeMediaProvider, force = false): Promise<NativeMediaStatus> {
   if (!NATIVE_MEDIA_PROVIDERS.includes(provider)) throw new Error('未知账号平台');
-  const network = nativeAccountNetworkKey(provider);
-  const cached = cache.get(provider);
+  // Doubao owns its connection and may switch accounts while the app is open.
+  // Share an in-flight probe, but never reuse an earlier session for a new request.
+  const network = provider === 'doubao' ? 'desktop' : nativeAccountNetworkKey(provider);
+  const cached = provider === 'doubao' ? undefined : cache.get(provider);
   if (!force && cached?.network === network && Date.now() - cached.at < 30000) return withEnabled(cached.value);
   const waiting = pending.get(provider);
   if (waiting?.network === network) return waiting.operation;
   const operation = (async () => {
     const login = await mediaLogin(provider, force);
     const entry = mediaEntry(provider);
-    const version = entry ? await nativeVersion(entry, provider) : '';
+    const version = provider === 'doubao' ? login.desktopVersion || '' : entry ? await nativeVersion(entry, provider) : '';
     const capabilities = await Promise.all((['image', 'video'] as const).map(async kind => {
       const supported = defaultMediaModes(provider, kind).length > 0;
       const compatible = versionSupportsMedia(provider, kind, version);
       let discoveryError = '';
-      const models = provider === 'workbuddy' && !login.loggedIn ? [] : await nativeMediaModels(provider, kind, entry)
+      const requiresLogin = provider === 'workbuddy' || provider === 'doubao';
+      const models = requiresLogin && !login.loggedIn ? [] : await nativeMediaModels(provider, kind, entry, login.doubaoOptions)
         .catch(() => { discoveryError = '官方模型目录读取失败，请刷新检测后重试。'; return []; });
-      const accountModels = provider !== 'workbuddy' || models.length > 0;
+      const accountModels = !requiresLogin || models.length > 0;
       const available = supported && compatible && login.loggedIn && accountModels;
       const reason = !supported ? '尚未确认该平台提供可接入的原生视频工具'
         : !login.installed ? '请先安装客户端' : !login.loggedIn ? login.message || '请先完成账号登录'
           : !compatible ? '当前客户端版本未通过媒体能力检测，请更新后刷新'
-            : !accountModels ? discoveryError || '官方 CLI 媒体入口尚未就绪，请刷新检测。'
+            : !accountModels ? discoveryError || (provider === 'doubao'
+              ? `当前豆包账号或客户端版本没有可用的${kind === 'image' ? '图片' : '视频'}生成选项。` : '官方 CLI 媒体入口尚未就绪，请刷新检测。')
               : provider === 'workbuddy' ? '使用官方 CLI 默认媒体模型；公开接口未提供具体型号列表，当前账号的实际生成结果尚未验证。' : '';
       if (supported) reconcileNativeModels(provider, kind, models, available);
-      return { kind, vendorKey: nativeMediaVendorKey(provider, kind), supported, available, enabled: false, reason, models };
+      const menu = provider === 'doubao' && login.loggedIn ? login.doubaoOptions?.[kind] : undefined;
+      const lockedModels = Array.isArray(menu) ? [...new Set(menu.filter(item => item?.locked && item.name?.trim())
+        .map(item => item.name))] : [];
+      return { kind, vendorKey: nativeMediaVendorKey(provider, kind), supported, available, enabled: false, reason, models,
+        ...(lockedModels.length ? { lockedModels } : {}) };
     }));
-    const value = withEnabled({ provider, version, capabilities }); cache.set(provider, { network, at: Date.now(), value }); return value;
+    const value = withEnabled({ provider, version, capabilities });
+    if (provider === 'doubao' && login.doubaoAccount) verifiedAccounts.set(value, login.doubaoAccount);
+    if (provider !== 'doubao') cache.set(provider, { network, at: Date.now(), value });
+    return value;
   })();
   pending.set(provider, { network, operation });
   try { return await operation; } finally { if (pending.get(provider)?.operation === operation) pending.delete(provider); }
@@ -84,11 +105,23 @@ export async function setNativeMediaEnabled(provider: NativeMediaProvider, kind:
   if (capability.supported) mutateCatalog(tx => tx.upsertVendor({ key: capability.vendorKey, enabled }));
   return withEnabled(status);
 }
-export function registerNativeMediaIpc() {
+export function registerNativeMediaIpc(onCatalogRefreshed: () => void) {
+  ipcMain.handle('oxlyc:native-media:doubao-project-chat', (_event, enabled?: boolean) => doubaoProjectChat(enabled));
   ipcMain.handle('oxlyc:native-media:status', (_event, provider: NativeMediaProvider, force?: boolean) => getNativeMediaStatus(provider, force));
   ipcMain.handle('oxlyc:native-media:enable', (_event, provider: NativeMediaProvider, kind: NativeMediaKind, enabled: boolean) => setNativeMediaEnabled(provider, kind, enabled));
-  const vendors = readCatalog().vendors;
+  const { vendors, mappings } = readCatalog();
+  // A saved video node can run before the first asynchronous account probe
+  // completes on upgrade. Install only the missing native route. No feature
+  // is enabled here, and the job still checks the current account and model.
+  const videoKey = nativeMediaVendorKey('doubao', 'video');
+  if (vendors.some(row => row.key === videoKey && row.enabled) &&
+      !mappings.some(row => row.vendorKey === videoKey && row.taskKind === 'image_to_video')) {
+    const route = nativeMediaMappings('doubao', 'video').find(row => row.taskKind === 'image_to_video');
+    if (route) mutateCatalog(tx => tx.upsertMapping({ ...route, vendorKey: videoKey, enabled: true }));
+  }
   for (const provider of NATIVE_MEDIA_PROVIDERS) if ((['image', 'video'] as const).some(kind => vendors.some(v => v.key === nativeMediaVendorKey(provider, kind) && v.enabled))) {
-    void getNativeMediaStatus(provider).catch(() => undefined);
+    // A slow desktop probe can finish after the canvas cached the previous session.
+    // Refresh each account as it settles without waiting for unrelated clients.
+    void getNativeMediaStatus(provider).then(onCatalogRefreshed).catch(() => undefined);
   }
 }

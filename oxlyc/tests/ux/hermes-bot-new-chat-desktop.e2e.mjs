@@ -96,7 +96,7 @@ try {
       project.rootPath = repository.projectDirById(project.id);
       const home = path.join(project.rootPath, '.oxlyc/hermes-bots-native/profiles', profile);
       fs.mkdirSync(home, { recursive: true });
-      fs.writeFileSync(path.join(home, 'config.yaml'), `_config_version: 51\nmodel:\n  default: native-recall-fixture\n  provider: custom\n  base_url: http://127.0.0.1:${port}/v1\n  api_key: isolated-fixture\n  context_length: 128000\nplatform_toolsets:\n  cli: [file]\nonboarding:\n  run: false\nsessions:\n  auto_prune: false\nmemory:\n  memory_enabled: false\n  user_profile_enabled: false\nmcp_servers: {}\n`);
+      fs.writeFileSync(path.join(home, 'config.yaml'), `_config_version: 51\nmodel:\n  default: native-recall-fixture\n  provider: custom\n  base_url: http://127.0.0.1:${port}/v1\n  api_key: isolated-fixture\n  context_length: 128000\nplatform_toolsets:\n  cli: [file, memory, session_search]\nonboarding:\n  run: false\nsessions:\n  auto_prune: false\nmcp_servers: {}\n`);
       fs.writeFileSync(path.join(home, 'profile.yaml'), 'display_name: 记忆验收机器人\n');
       fs.writeFileSync(path.join(home, 'SOUL.md'), 'Isolated native recall acceptance. Use only native memory and session_search when requested.');
       fs.writeFileSync(path.join(project.rootPath, '.oxlyc/hermes-bots.json'), JSON.stringify({ 'selected-roster-bot-v1': `local::${profile}`, 'group-chats': {} }));

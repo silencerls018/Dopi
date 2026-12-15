@@ -4,7 +4,6 @@
  * 4 张卡片（角色/场景/道具/声音）共享：
  * - 主题化占位背景
  * - 关联计数 dot
- * - 变体 chip
  * - 数据缺失时隐藏对应行（spec §3.4 Level 0）
  */
 import React from 'react'
@@ -13,8 +12,7 @@ import { IconPlayerStop } from '@tabler/icons-react'
 import { cn } from '../../../../utils/cn'
 import { OxlycLoadingMark } from '../../../../design'
 import { SemanticDotIcon } from '../../../../ui/animation/SemanticDotIcon'
-import { GenerationNodeInvitation } from './GenerationNodeInvitation'
-import i18n from '../../../../i18n'
+import { WorkActivityMark } from '../../../../ui/animation/WorkActivityMark'
 
 export const EMPTY_BG_CLASS = 'generation-canvas-empty-surface'
 
@@ -102,57 +100,22 @@ export function UsageDot({ count }: { count: number }): JSX.Element | null {
   )
 }
 
-export function VariantChip({ count }: { count: number }): JSX.Element | null {
-  const { t } = useTranslation()
-  if (count <= 0) return null
-  return (
-    <span
-      className={cn(
-        'inline-flex items-center rounded-full',
-        'bg-oxlyc-ink-05 text-oxlyc-ink-60',
-        'text-micro px-2 py-[1px] tabular-nums',
-      )}
-    >
-      {t('generationCommon.card.variants', { count })}
-    </span>
-  )
-}
-
-export function PlaceholderCenter({ label }: { label: string }): JSX.Element {
-  const { t } = useTranslation()
-  return (
-    <div className={cn('flex flex-col items-center justify-center w-full h-full gap-1 pointer-events-none')}>
-      <span className="text-body-sm font-medium text-oxlyc-ink-60 tabular-nums">{label}</span>
-      <span className="text-micro text-oxlyc-ink-40">{t('generationCommon.card.pending')}</span>
-    </div>
-  )
-}
-
 /**
  * L3: 生成节点的"待生成"占位卡。未选中时不再只显斜纹 + "等待生成"，而是给
  * 标题 + 提示词首行预览，让用户一眼分清节点（J3 走查）。
- * - selected：参数面板会盖上来，这里不渲染
  * - needsFirstFrame：video 节点缺首帧 → 提示拖图进来
  */
 export function PendingGenerationPlaceholder({
-  nodeId,
-  selected,
   needsFirstFrame,
   waitingUpstream = false,
   prompt,
-  inline = false,
 }: {
-  nodeId: string
-  selected: boolean
   needsFirstFrame: boolean
   /** 审计 A15：已连首帧/参考边、只是上游还没生成出画面——提示等待而非再喊拖图。 */
   waitingUpstream?: boolean
   prompt?: string
-  inline?: boolean
-}): JSX.Element | null {
+}): JSX.Element {
   const { t } = useTranslation()
-  if (inline && !waitingUpstream) return <GenerationNodeInvitation nodeId={nodeId} />
-  if (selected && !inline) return null
   if (needsFirstFrame) {
     return (
       <div className="flex w-full h-full items-center justify-center pointer-events-none px-4 text-center">
@@ -295,6 +258,7 @@ export function RemoveBackgroundPendingOverlay({
  * header 的状态文字徽标（z-[2]，仍显「生成中」），pointer-events-none 不挡交互。
  */
 export function GeneratingOverlay({
+  mediaWork = false,
   percent,
   message,
   previewUrl,
@@ -302,7 +266,9 @@ export function GeneratingOverlay({
   download,
   waiting = false,
 }: {
-  /** 0-100 真实进度（P 轨 ws 逐节点）。缺省 = 品牌转圈（No fake progress）。 */
+  /** Only image and video generation use the selected pattern while progress is unknown. */
+  mediaWork?: boolean
+  /** 0-100 真实进度，含 0。 */
   percent?: number
   /** 人话进度（narrate 产出，如「KSampler · 第 3/17 个节点」）。 */
   message?: string
@@ -340,6 +306,8 @@ export function GeneratingOverlay({
           <OxlycLoadingMark kind="coffee" size={32} label={t('taskCenter.nodeQueued')} />
         ) : determinate ? (
           <RemoveBackgroundProgressMark progress={percent} />
+        ) : mediaWork ? (
+          <WorkActivityMark size={36} fallbackSize={32} label={t('generationCommon.card.generating')} />
         ) : (
           <OxlycLoadingMark size={32} label={t('generationCommon.card.generating')} />
         )}
@@ -417,15 +385,6 @@ export function UploadFallback({
       <input className="hidden" type="file" accept={accept} onChange={handleChange} />
     </label>
   )
-}
-
-/**
- * 取节点的"placeholder 标签"
- * shots → "分镜 NN"（由 BaseGenerationNode 接管，不走这里）
- * 其它 → 分类名 / fallback title
- */
-export function placeholderLabel(categoryName: string | undefined, title: string | undefined): string {
-  return categoryName || title || i18n.t('generationCommon.card.node')
 }
 
 /** 3D 预览懒加载期间的占位（React.Suspense fallback）。 */

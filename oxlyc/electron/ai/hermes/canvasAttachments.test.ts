@@ -1,12 +1,14 @@
 import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
+import { strToU8, zipSync } from 'fflate'
 import { expect, it, vi } from 'vitest'
 import { hermesCanvasAttachmentContent, prepareHermesCanvasAttachments } from './canvasAttachments'
 import { beginCanvasAssistantTurn, canvasAssistantHasAttachmentTools, resolveCanvasAssistantAttachment, scopedCanvasParams } from '../../capabilityCore/canvasAssistantScope'
 import { HermesClient } from './client'
 import { runHermesAgentTurn } from './agentRuntime'
 import type { AttachmentReaderDependencies } from '../../capabilityCore/canvasAttachmentReader'
+import { readCanvasChatAttachment } from '../../capabilityCore/canvasAttachmentReader'
 
 vi.mock('./projectBoardBinding', () => ({ persistProjectBoardBinding: vi.fn() }))
 
@@ -40,10 +42,10 @@ it('rejects foreign assets and node sources without widening the profile capabil
   } finally { release() }
 })
 
-async function mediaFixture(fileName = 'reference.png') {
+async function mediaFixture(fileName = 'reference.png', bytes = Buffer.from('image bytes')) {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'hermes-preview-'))
   const file = path.join(root, fileName)
-  await fs.writeFile(file, 'image bytes')
+  await fs.writeFile(file, bytes)
   const attachments = prepareHermesCanvasAttachments([{ ...input[0], fileName, contentType: 'application/octet-stream' }], scope.projectId, scope.canvasId)
   const release = beginCanvasAssistantTurn({ ...scope, agent: 'hermes', attachments })
   const preview = Buffer.from('trusted JPEG preview')
@@ -65,6 +67,7 @@ it('delivers leased image bytes as native multimodal user input, retaining the s
     const body = JSON.parse(String(fetchImpl.mock.calls[0][1]?.body))
     expect(body).toMatchObject({ model: 'selected-model', session_id: 'canvas-thread', input: [{ role: 'user', content: [
       { type: 'text', text: '描述这张图片' }, { type: 'text', text: expect.stringContaining(f.attachments[0].id) },
+      { type: 'text', text: expect.stringContaining('"kind":"image"') },
       { type: 'image_url', image_url: { url: `data:image/jpeg;base64,${f.preview.toString('base64')}` } },
     ] }] })
     expect(body.instructions).toBeUndefined()
@@ -72,13 +75,35 @@ it('delivers leased image bytes as native multimodal user input, retaining the s
   } finally { await f.cleanup() }
 })
 
-it('provides only an explicitly labelled initial video frame and leaves documents to the reader tool', async () => {
+it('provides only an explicitly labelled initial video frame', async () => {
   const f = await mediaFixture('clip.mp4')
   try {
-    const content = await hermesCanvasAttachmentContent([...f.attachments, ...input], scope, f.deps)
-    expect(content).toHaveLength(2)
-    expect(JSON.parse((content[0] as { text: string }).text)).toMatchObject({ kind: 'video_frame', sampledAtSeconds: 0, scope: expect.stringContaining('没有读取音轨') })
+    const content = await hermesCanvasAttachmentContent(f.attachments, scope, f.deps)
+    expect(content).toHaveLength(3)
+    expect(JSON.parse((content[1] as { text: string }).text)).toMatchObject({ kind: 'video_frame', sampledAtSeconds: 0, scope: expect.stringContaining('没有读取音轨') })
     expect(f.deps.frame).toHaveBeenCalledWith(expect.any(String), 0, expect.any(AbortSignal))
+  } finally { await f.cleanup() }
+})
+
+it('sends a bounded first DOCX page and continues from its exact leased offset', async () => {
+  const story = '门卫：请开门。\n'.repeat(1500) + '剧情结尾。'
+  const bytes = Buffer.from(zipSync({
+    '[Content_Types].xml': strToU8('<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>'),
+    '_rels/.rels': strToU8('<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="r1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>'),
+    'word/document.xml': strToU8('<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>' + story + '</w:t></w:r></w:p></w:body></w:document>'),
+  }))
+  const f = await mediaFixture('新剧本.docx', bytes)
+  try {
+    const content = await hermesCanvasAttachmentContent(f.attachments, scope, f.deps)
+    expect(content).toHaveLength(2)
+    const first = JSON.parse((content[1] as {text:string}).text)
+    expect(first).toMatchObject({ kind:'document', offset:0, complete:false, nextOffset:8000, attachmentId:f.attachments[0].id, text:story.slice(0,8000) })
+    const second = await readCanvasChatAttachment(scopedCanvasParams(scope, 'canvas.attachment', {
+      attachmentId:first.attachmentId,offset:first.nextOffset,
+    }), f.deps)
+    const last = JSON.parse((second.content[0] as {text:string}).text)
+    expect(last.complete).toBe(true)
+    expect((first.text + last.text).trim()).toBe(story)
   } finally { await f.cleanup() }
 })
 

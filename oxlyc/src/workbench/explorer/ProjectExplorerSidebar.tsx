@@ -31,6 +31,7 @@ const AssetBrowserPanel = lazyWithChunkBoundary('i18n:sidebar.assetLibrary', () 
 
 type Props = {
   projectsOnly?: boolean
+  railOnly?: boolean
   categories?: ProjectCategory[]
   projectId?: string | null
   projects?: LocalProjectSummary[]
@@ -53,7 +54,7 @@ const PROJECT_LIBRARY_SIDEBAR_EXPANDED_WIDTH = 500
 const PROJECT_SIDEBAR_RAIL_WIDTH = 60
 
 const RAIL_BUTTON_CLASS = cn(
-  'grid size-8 place-items-center rounded-oxlyc-sm border-0 bg-transparent',
+  'studio-rail__button grid size-8 place-items-center rounded-oxlyc-sm border-0 bg-transparent',
   'cursor-pointer text-oxlyc-ink-40 transition-[background,color] duration-[var(--oxlyc-transition-fast)]',
   'hover:bg-oxlyc-ink-05 hover:text-oxlyc-ink',
   'disabled:cursor-not-allowed disabled:opacity-50',
@@ -61,7 +62,7 @@ const RAIL_BUTTON_CLASS = cn(
 
 // 方案A（2026-07-12 拍板）：rail 图标下带微字，治「一列孤图标认不出」；tooltip 保留全名。
 const RAIL_ITEM_BUTTON_CLASS = cn(
-  'flex w-11 flex-col items-center gap-0.5 rounded-oxlyc-sm border-0 bg-transparent py-1.5',
+  'studio-rail__button flex w-11 flex-col items-center gap-0.5 rounded-oxlyc-sm border-0 bg-transparent py-1.5',
   'cursor-pointer text-oxlyc-ink-40 transition-[background,color] duration-[var(--oxlyc-transition-fast)]',
   'hover:bg-oxlyc-ink-05 hover:text-oxlyc-ink',
   'disabled:cursor-not-allowed disabled:opacity-50',
@@ -158,6 +159,7 @@ function ProjectQuickTree({
 
 export default function ProjectExplorerSidebar({
   projectsOnly = false,
+  railOnly = false,
   projectId = null,
   projects = [],
   libraryActive = false,
@@ -182,7 +184,7 @@ export default function ProjectExplorerSidebar({
   const pointerInsideRef = React.useRef(false)
   const composingRef = React.useRef(false)
   const hoverCloseTimerRef = React.useRef<number | null>(null)
-  const panelVisible = !collapsed || hoverExpanded
+  const panelVisible = !railOnly && (!collapsed || hoverExpanded)
 
   const cancelHoverClose = React.useCallback(() => {
     if (hoverCloseTimerRef.current !== null) window.clearTimeout(hoverCloseTimerRef.current)
@@ -377,7 +379,7 @@ export default function ProjectExplorerSidebar({
     >
       <TooltipProvider delayDuration={180} skipDelayDuration={80}>
         <div
-          className="oxlyc-ui-chrome flex shrink-0 flex-col items-center border-r border-oxlyc-line-soft bg-oxlyc-paper px-2 py-3"
+          className="studio-rail oxlyc-ui-chrome flex shrink-0 flex-col items-center border-r border-oxlyc-line-soft bg-oxlyc-paper px-2 py-3"
           style={{ width: PROJECT_SIDEBAR_RAIL_WIDTH }}
         >
           <nav className="flex flex-1 flex-col items-center gap-2.5 pt-1" aria-label={t('sidebar.navigation')}>

@@ -11,7 +11,7 @@ import {
 import {
   type ArchetypeArraySlot,
   archetypeModeArraySlots,
-  currentArchetypeMode,
+  referenceInputMode,
   resolveArchetypeForModel,
 } from '../nodes/controls/archetypeMeta'
 
@@ -67,7 +67,7 @@ export function resolveNodeArraySlots(meta: Record<string, unknown> | undefined)
     meta: m,
   })
   if (!archetype) return []
-  return archetypeModeArraySlots(currentArchetypeMode(archetype, m))
+  return archetypeModeArraySlots(referenceInputMode(archetype, m))
 }
 
 /** 在数组槽列表里挑出 accept 匹配 kind 的那个（每模式每类型至多一个；无则 null）。 */

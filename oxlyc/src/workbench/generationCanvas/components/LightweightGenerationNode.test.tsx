@@ -10,7 +10,8 @@ import { LightweightGenerationNode } from './LightweightGenerationNode'
 vi.mock('react-i18next', async (importOriginal) => ({ ...await importOriginal<typeof import('react-i18next')>(), useTranslation: () => ({ t: (key: string) => key }) }))
 vi.mock('../stickers/NodeStickers', () => ({ NodeStickers: () => null }))
 vi.mock('../nodes/CanvasNodeTitle', () => ({ CanvasNodeTitle: ({ value }: { value: string }) => <span>{value}</span> }))
-vi.mock('../nodes/NodeVisualTagMenu', () => ({ NodeVisualTagOutline: () => null, useNodeVisualTagMenu: () => ({ onContextMenu: () => {}, menu: null }) }))
+vi.mock('../nodes/NodeVisualTagOutline', () => ({ NodeVisualTagOutline: () => null }))
+vi.mock('../nodes/NodeVisualTagMenu', () => ({ useNodeVisualTagMenu: () => ({ onContextMenu: () => {}, menu: null }) }))
 vi.mock('../nodes/useNodeDragResize', () => ({ useNodeDragResize: () => ({ handlePointerDown: () => {}, handlePointerMove: () => {}, handlePointerUp: () => {} }) }))
 vi.mock('../store/generationCanvasStore', () => ({ useGenerationCanvasStore: { getState: () => ({ selectedNodeIds: [] }) } }))
 vi.mock('../nodes/DeferredNodeMedia', () => ({ DeferredNodeImage: ({ src, previewSrc, displayWidth, className }: { src: string; previewSrc?: string; displayWidth: number; className: string }) =>

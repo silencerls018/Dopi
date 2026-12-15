@@ -75,7 +75,9 @@ export async function startCapabilityCore(runTask: RunTaskFn, fetchTaskResult: F
       // 注册失败只记日志：Hermes 下次 /mcp 重连或手动重启可自愈，不阻断 app。
       try {
         const { registerOxlycMcpInHermes } = await import('./hermesMcpRegistration')
-        const registration = registerOxlycMcpInHermes({ url: `http://127.0.0.1:${mcpHandle.port}/mcp`, token })
+        const registration = registerOxlycMcpInHermes({
+          url: `http://127.0.0.1:${mcpHandle.port}/mcp`, token, officialWebapp: true,
+        })
         if (registration) console.log(`[oxlyc:capability-core] 已注册 Hermes MCP server -> ${registration.configPath}`)
         else console.warn('[oxlyc:capability-core] Hermes MCP 注册失败（不影响 app）')
         // Refresh existing roles too, before gateway discovery snapshots their MCP settings.

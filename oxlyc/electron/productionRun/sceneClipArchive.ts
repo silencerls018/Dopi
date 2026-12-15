@@ -1,3 +1,4 @@
+import { invalidFilenameCharacters } from '../shared/textCharacters'
 import { createReadStream } from 'node:fs'
 import { open, rename, rm } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
@@ -13,7 +14,7 @@ type Canvas = { id: string; name: string; snapshot: { nodes: SavedNode[] } }
 export type SceneClip = { title: string; nodeId: string; shotIndex?: number; shotIds: string[]; result: VideoResult }
 export type SceneArchive = { projectId: string; canvasId: string; name: string; clips: SceneClip[] }
 const MAX_ZIP_BYTES = 0xffffffff - 1024 * 1024
-const safeName = (value: string) => value.replace(/[<>:"/\\|?*\u0000-\u001f]/g, '_').trim().slice(0, 64).replace(/[. ]+$/, '') || '镜头'
+const safeName = (value: string) => value.replace(invalidFilenameCharacters, '_').trim().slice(0, 64).replace(/[. ]+$/, '') || '镜头'
 
 export function resolveSceneArchive(payload: unknown, request: SceneVideoExportRequest): SceneArchive {
   const saved = payload as { generationCanvases?: Canvas[]; generationCanvas?: Canvas['snapshot']; activeGenerationCanvasId?: string } | null

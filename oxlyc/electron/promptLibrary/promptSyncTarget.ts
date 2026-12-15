@@ -48,9 +48,14 @@ export function currentPromptSyncTarget(): PromptSyncTarget {
   } catch { return defaults }
 }
 
-export function savePromptSyncRemote(remote: string): PromptSyncTarget {
+export function savePromptSyncRemote(remote: string, expectedRemote?: string): PromptSyncTarget {
   const defaults = defaultPromptSyncTarget()
   const normalized = resolvePromptSyncRemote(remote)
+  if (expectedRemote !== undefined) {
+    const current = currentPromptSyncTarget()
+    if (current.remote === normalized) return current
+    if (current.remote !== expectedRemote) throw new Error('同步仓库已更改，请核对地址后重试。')
+  }
   const file = path.join(getSettingsRoot(), SETTINGS_FILE)
   writeJsonFileAtomic(file, { remote: normalized })
   return { ...defaults, remote: normalized }

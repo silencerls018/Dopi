@@ -43,6 +43,7 @@ export function ImportIdentityChoices({
   return (
     <details>
       <summary>对照原文，确认跨场资产身份{rules.length > 0 && '（' + rules.length + ' 对）'}</summary>
+      <p>如果两张卡可能是同一外观，可对照它们的出场原文，选择合并或分别制作。</p>
       <label>
         待核对资产
         <select

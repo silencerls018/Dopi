@@ -122,4 +122,33 @@ describe('bundled skill provisioning', () => {
     expect(fs.readFileSync(path.join(home, 'skills/example/SKILL.md'), 'utf8')).toBe('# Skill\n');
     expect(fs.statSync(path.join(home, 'skills/example/examples/image.png')).size).toBe(1024 * 1024);
   });
+
+  it('verifies the real drama bundle, upgrades its untouched legacy video guide and preserves local edits', () => {
+    const drama = path.resolve('resources/drama-bot');
+    const guide = 'skills/short-drama-video-prompts/SKILL.md';
+    const install = () => provisionBundledSkills(drama, home, 'drama-skills', '剧宝');
+    install();
+    const target = path.join(home, guide);
+    const bundled = fs.readFileSync(target, 'utf8').replace(/\r\n/g, '\n');
+    expect(bundled).toContain('第三种位置可直接用本镜的首尾文字');
+    expect(bundled).toContain('站位图是可选参考');
+    expect(bundled).toContain('普通 `@` 图片参考标明起始站位图和结束站位图');
+    expect(bundled).toContain('用户明确要求设计整场站位且尚无视频节点时');
+    const previous = bundled.replace('用户明确要求设计整场站位且尚无视频节点时', '需要推定站位但尚无视频节点时')
+      .replace('用户要求设计本镜站位或已选用站位参考时，按场次与真实镜头节点 ID 核对该镜的首尾站位。', '按场次与真实镜头节点 ID 核对本镜的首帧、尾帧站位。');
+    const textOnly = previous.replace(/本镜启用站位图引用且已交付图片时[^\n]*$/mu,
+      '`@图N` 只指向本次提交的定妆、场景等实际画面。');
+    const last = previous.replace(/需要推定站位但尚无视频节点时[^\n]*\n\n/u, '').replace(/按场次与真实镜头节点 ID 核对[^\n]*/u,
+      '把本镜采用的站位阶段写成人物相对地标的空间描述。模型提示词中的 `@图N` 只指向随该次请求实际发送的定妆、场景等图像素材。');
+    const prior = last.replace(/站位图是可选参考。[^\n]*\n\n/u, '');
+    const old = prior.replace(/写每条视频词前对照本段原文[^\n]*\n\n把本镜采用的站位阶段[^\n]*\n\n/u, '');
+    for (const version of [old, prior, last, textOnly, previous]) {
+      fs.writeFileSync(target, version.replace(/\n/g,'\r\n'));
+      install();
+      expect(fs.readFileSync(target, 'utf8').replace(/\r\n/g,'\n')).toBe(bundled);
+    }
+    fs.writeFileSync(target, prior + '\n我在本镜采用自己的写词方法。\n');
+    install();
+    expect(fs.readFileSync(target, 'utf8')).toContain('我在本镜采用自己的写词方法。');
+  });
 });

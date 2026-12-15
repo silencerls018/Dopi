@@ -4,6 +4,7 @@
 // 平移是每分钟都在做的高频动作、框选是低频批量动作。高频动作必须占默认手势，
 // 低频动作退到修饰键后（Shift）——这是 ComfyUI / Figma / Miro 的最大公约数。
 export const CANVAS_DRAG_THRESHOLD = 4
+export const CANVAS_BLANK_CLICK_EVENT = 'oxlyc-canvas-blank-click'
 
 // 「画布空白」的反向定义：命中这些元素就不是空白，指针归它们自己（节点、工具条、边命中区、菜单、表单控件）。
 // 收在模型层是为了让「谁算空白」只有一处定义——平移与框选共用同一张表，语义不会漂移。

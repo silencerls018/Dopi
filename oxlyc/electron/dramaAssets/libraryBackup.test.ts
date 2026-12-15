@@ -6,6 +6,9 @@ import { afterEach, beforeEach, expect, it } from 'vitest'
 import { buildDramaBackup, restoreDramaBackup } from './libraryBackup'
 import { readDramaDocument, saveDramaImage, writeDramaDocument } from './libraryStore'
 import { dramaTurnaroundBase, effectiveDramaImage, type DramaImageVersions } from '../shared/drama/imageVersions'
+import { removeDramaCandidate } from '../../src/workbench/dramaAssets/candidateReviewDraft'
+import type { LibraryDocument } from '../../src/workbench/dramaAssets/librarySession'
+import { readDramaVideoAssets } from './videoAssetDirectory'
 
 let root: string, source: string, target: string
 beforeEach(() => {
@@ -21,28 +24,58 @@ function fixture() {
   const image = saveDramaImage(source, 'old-project', '定稿', png)
   const other = saveDramaImage(source, 'old-project', '参考', Buffer.concat([png, Buffer.from('candidate')]))
   const asset = { id: 'a1', canonicalName: 'A', name: '主角', category: 'character', prompt: '手改', sourcePrompt: '原提示',
-    sourceName: '原名', subject: 'A', subjectId: 'role:A', variant: '', scope: 'E1', isLead: true, archived: false,
-    states: [], dependencies: [{ sourceName: '外部图', sourceId: null, editPrompt: '换衣', editKind: 'wardrobe' }], usages: [] }
+    sourceName: '原名', referenceAliases: ['青年时期的主角'], subject: 'A', subjectId: 'role:A', variant: '', scope: 'E1', isLead: true, archived: false,
+    states: [], dependencies: [{ sourceName: '外部图', sourceId: null, editPrompt: '换衣', editKind: 'wardrobe' }], usages: [],
+    writingProfile: { mode: 'external', source: '服装规则', fingerprint: 'abc', promptSkillId: 'local:look' } }
+  const skillWriting = { prompt: '已保存的服装词', negativePrompt: '围巾', profile: asset.writingProfile, promptSkillId: 'local:look' }
+  const builtinWriting = { prompt: '已保存的内置服装词', profile: { mode: 'builtin', source: '内置规则', fingerprint: 'def', promptSkillId: '' }, promptSkillId: '' }
   const doc = { version: 1, library: { version: 1, title: '剧名', scenes: [], assets: [asset], todos: ['确认道具'], identityRules: [] },
+    preparedImageWriting: { a1: skillWriting }, preparedImageWritingBySkill: { a1: { 'local:look': skillWriting, '': builtinWriting } },
     generation: { a1: { status: 'running', selected: image, provisional: other, history: [image, other], externalReferences: { '外部图': other },
       editedPrompts: { [image.mediaKey]: { prompt: '下次穿白色外套', negativePrompt: '围巾' } },
       writingByImage: { [image.mediaKey]: { prompt: '这张图生成时的服装', negativePrompt: '本次覆盖', skillNegativePrompt: '原词',
-        profile: { mode: 'external', source: '写词规则', fingerprint: 'abc' } } },
+        profile: { mode: 'asset', source: '本次手动编辑', fingerprint: '' }, editedFrom: asset.writingProfile, verbatimPromptFields: true } },
       query: { taskId: 'private-vendor-task' }, pendingUrl: 'private-vendor-result', error: 'private-vendor-error' } },
     imagePromptLanguage: 'zh', reportNodeRemoved: true, layout: { a1: { x: 17, y: -3 }, 'report:master': { x: 87, y: 56 } } }
   writeDramaDocument(source, 'old-project', 0, doc)
   return { image, other, doc, archive: buildDramaBackup(source, 'old-project') }
 }
 
+it('keeps a removed candidate out of the reopened library and video directory while retaining shared original bytes', () => {
+  const { image, other } = fixture()
+  const loaded = readDramaDocument(source, 'old-project')
+  const doc = loaded.document as LibraryDocument
+  doc.generation.a1.status = 'ready'
+  const bytes = fs.readFileSync(path.join(source, other.mediaKey))
+  const change = removeDramaCandidate(doc, 'old-project', 'a1', other)
+  expect(writeDramaDocument(source, 'old-project', loaded.revision, change)).toMatchObject({ ok: true })
+  const reopened = readDramaDocument(source, 'old-project').document as LibraryDocument
+  expect(reopened.generation.a1.history).toEqual([image])
+  expect(reopened.generation.a1.provisional).toBeUndefined()
+  expect(readDramaVideoAssets(source, 'old-project').map(row => row.imageUrl)).toEqual([image.url])
+  expect(fs.readFileSync(path.join(source, other.mediaKey))).toEqual(bytes)
+  restoreDramaBackup(target, 'new-project', buildDramaBackup(source, 'old-project'))
+  const restored = readDramaDocument(target, 'new-project').document as LibraryDocument
+  expect(restored.generation.a1.history.map(item => item.mediaKey)).toEqual([image.mediaKey])
+  expect(restored.generation.a1.externalReferences?.['外部图']).toMatchObject({ projectId: 'new-project', mediaKey: other.mediaKey })
+  expect(fs.readFileSync(path.join(target, other.mediaKey))).toEqual(bytes)
+})
+
 it('restores the document, history and external references into another project without old job state', () => {
   const { image, other, doc, archive } = fixture()
   const entries = unzipSync(archive)
   expect(Object.keys(entries)).toHaveLength(3)
+  expect(Object.keys(entries).sort()).toEqual(['manifest.json', 'media/主角-1.png', 'media/主角.png'])
+  expect(JSON.parse(strFromU8(entries['manifest.json']))).toMatchObject({ version: 2,
+    mediaFiles: { [image.mediaKey]: '主角-1.png', [other.mediaKey]: '主角.png' } })
   expect(strFromU8(entries['manifest.json'])).not.toMatch(/old-project|private-vendor/)
   expect(restoreDramaBackup(target, 'new-project', archive)).toBe(1)
   const restored = readDramaDocument(target, 'new-project').document!
   expect(restored.library).toEqual(doc.library)
+  expect(readDramaVideoAssets(target, 'new-project').find(asset => asset.id === 'a1')?.aliases).toContain('青年时期的主角')
   expect(restored.layout).toEqual(doc.layout)
+  expect(restored.preparedImageWriting).toEqual(doc.preparedImageWriting)
+  expect(restored.preparedImageWritingBySkill).toEqual(doc.preparedImageWritingBySkill)
   expect(restored.reportNodeRemoved).toBe(true)
   expect(restored.imagePromptLanguage).toBe('zh')
   expect(restored.generation).toMatchObject({ a1: { selected: { projectId: 'new-project', url: image.url.replace('old-project', 'new-project') },
@@ -54,14 +87,16 @@ it('restores the document, history and external references into another project 
   expect(() => restoreDramaBackup(target, 'new-project', archive)).toThrow(/空资产库/)
 })
 
-it('preserves confirmed supplements and their script across a project backup', () => {
+it('preserves confirmed supplements, relationship directions and their script across a project backup', () => {
   const { doc } = fixture()
   const scene = { id: '01', name: '登车', fragments: [] }
   const usage = { sceneId: scene.id, sceneName: scene.name, fragment: '', roleKey: 'A', roleName: '主角', fit: '', state: '' }
   const asset = { ...doc.library.assets[0], usages: [usage] }
   const supplements = [{ assetId: asset.id, sceneId: scene.id, name: asset.canonicalName, category: asset.category, quote: '车门打开。' }]
-  const importedScript = 'SC01 登车\n车门打开。'
-  const library = { ...doc.library, scenes: [scene], assets: [asset], supplements }
+  const cast = [{ key: 'A', name: '主角', type: '主角' }, { key: 'B', name: '周叔', type: '配角' }]
+  const characterRelations = [{ from: 'B', to: 'A', label: '递票', direction: 'directed', sceneId: scene.id, quote: '周叔递来车票。' }]
+  const importedScript = 'SC01 登车\n车门打开。周叔递来车票。'
+  const library = { ...doc.library, scenes: [scene], assets: [asset], supplements, cast, characterRelations }
   writeDramaDocument(source, 'old-project', 1, { ...doc, importedScript, library })
   restoreDramaBackup(target, 'new-project', buildDramaBackup(source, 'old-project'))
   expect(readDramaDocument(target, 'new-project').document).toMatchObject({ importedScript, library })
@@ -85,7 +120,10 @@ it.each([undefined, 'outfit'])('restores an uploaded one-run reference (role %s)
   const { doc, image, other } = fixture()
   const sourcesByImage = { [image.mediaKey]: [{ sourceId: null, sourceName: '本地参考', mediaKey: other.mediaKey, pinned: true, ...(role && { role }) }] }
   writeDramaDocument(source, 'old-project', 1, { ...doc, generation: { a1: { selected: image, history: [image], sourcesByImage } } })
-  restoreDramaBackup(target, 'new-project', buildDramaBackup(source, 'old-project'))
+  const archive = buildDramaBackup(source, 'old-project')
+  const files = unzipSync(archive)
+  expect(Object.keys(files)).toContain('media/主角 · ' + (role ? '服装参考图' : '参考图') + ' · 本地参考.png')
+  restoreDramaBackup(target, 'new-project', archive)
   expect(readDramaDocument(target, 'new-project').document?.generation).toMatchObject({ a1: { sourcesByImage, history: [{ mediaKey: image.mediaKey }] } })
   expect(fs.readFileSync(path.join(target, other.mediaKey))).toEqual(fs.readFileSync(path.join(source, other.mediaKey)))
 })
@@ -95,7 +133,9 @@ it('restores the approved sheet and original source in the new project even if o
   writeDramaDocument(source, 'old-project', 1, { ...doc, generation: { a1: {
     selected: sheet, history: [sheet], turnaroundSources: { [sheet.mediaKey]: sourceImage.mediaKey },
   } } })
-  restoreDramaBackup(target, 'new-project', buildDramaBackup(source, 'old-project'))
+  const archive = buildDramaBackup(source, 'old-project')
+  expect(Object.keys(unzipSync(archive))).toContain('media/主角 · 三视图底图.png')
+  restoreDramaBackup(target, 'new-project', archive)
   const restored = readDramaDocument(target, 'new-project').document!.generation as Record<string, DramaImageVersions>
   expect(effectiveDramaImage(restored.a1)).toMatchObject({ projectId: 'new-project', mediaKey: sheet.mediaKey })
   expect(dramaTurnaroundBase(restored.a1)).toMatchObject({ projectId: 'new-project', mediaKey: sourceImage.mediaKey })
@@ -105,13 +145,71 @@ it('restores the approved sheet and original source in the new project even if o
 it('rejects a foreign path, altered image bytes or a compressed replacement without creating target data', () => {
   const { image, archive } = fixture()
   const entries = unzipSync(archive)
-  const filename = 'media/' + path.basename(image.mediaKey)
+  const filename = 'media/' + JSON.parse(strFromU8(entries['manifest.json'])).mediaFiles[image.mediaKey]
   for (const damaged of [
     zipSync({ ...entries, '../other.txt': strToU8('x') }, { level: 0 }),
     zipSync({ ...entries, [filename]: strToU8('broken') }, { level: 0 }),
     zipSync(entries, { level: 8 }),
   ]) {
     expect(() => restoreDramaBackup(target, 'P', damaged)).toThrow()
+    expect(fs.readdirSync(target)).toEqual([])
+  }
+})
+
+it('restores a version 1 archive with hashed media entries and no filename index', () => {
+  const { image, other, archive } = fixture()
+  const current = unzipSync(archive)
+  const manifest = JSON.parse(strFromU8(current['manifest.json']))
+  const legacy = Object.fromEntries([image, other].map(ref =>
+    ['media/' + path.basename(ref.mediaKey), current['media/' + manifest.mediaFiles[ref.mediaKey]]]))
+  legacy['manifest.json'] = strToU8(JSON.stringify({ format: manifest.format, version: 1, document: manifest.document }))
+  expect(restoreDramaBackup(target, 'new-project', zipSync(legacy, { level: 0 }))).toBe(1)
+  expect(fs.readFileSync(path.join(target, image.mediaKey))).toEqual(fs.readFileSync(path.join(source, image.mediaKey)))
+})
+
+it('deduplicates shared bytes and preserves independently named owners and portable colliding names', () => {
+  const { image, other, doc } = fixture()
+  const prototype = doc.library.assets[0]
+  const assets = ['a', 'b', 'c', 'd'].map((id, i) => ({ ...prototype, id, name: ['A/甲', 'B乙', 'A:甲', 'CON'][i] }))
+  const aux = saveDramaImage(source, 'old-project', '第三张', Buffer.concat([fs.readFileSync(path.join(source, image.mediaKey)), Buffer.from('3')]))
+  const generation = Object.fromEntries([image, image, other, aux].map((img, i) => [assets[i].id, { selected: img, history: [img] }]))
+  writeDramaDocument(source, 'old-project', 1, { ...doc, library: { ...doc.library, assets }, generation })
+  const archive = buildDramaBackup(source, 'old-project')
+  const entries = unzipSync(archive)
+  const { mediaFiles } = JSON.parse(strFromU8(entries['manifest.json']))
+  expect(Object.keys(entries)).toHaveLength(4)
+  expect(mediaFiles[image.mediaKey]).toBe('A 甲.png')
+  expect(mediaFiles[other.mediaKey]).toMatch(/^A 甲 - [a-f0-9]{8}\.png$/)
+  expect(mediaFiles[aux.mediaKey]).toBe('_CON.png')
+  restoreDramaBackup(target, 'restored', archive)
+  const restored = readDramaDocument(target, 'restored').document as LibraryDocument
+  expect(restored.library.assets.map(a => a.name)).toEqual(['A/甲', 'B乙', 'A:甲', 'CON'])
+  expect(restored.generation.a.selected?.mediaKey).toBe(restored.generation.b.selected?.mediaKey)
+  expect(restored.generation.c.selected?.mediaKey).toBe(other.mediaKey)
+})
+
+it('rejects unsafe or ambiguous filename maps before writing any restored project data', () => {
+  const { image, other, archive } = fixture()
+  const entries = unzipSync(archive)
+  const manifest = JSON.parse(strFromU8(entries['manifest.json']))
+  const valid = manifest.mediaFiles
+  for (const mapping of [
+    undefined, [], {}, { ...valid, unrelated: 'x.png' },
+    { ...valid, [image.mediaKey]: '../原图.png' }, { ...valid, [image.mediaKey]: 'CON.png' },
+    { ...valid, [image.mediaKey]: valid[other.mediaKey] },
+    { ...valid, [image.mediaKey]: valid[other.mediaKey], [other.mediaKey]: valid[image.mediaKey] },
+    { ...valid, [image.mediaKey]: '错误扩展名.jpg' },
+  ]) {
+    const broken = { ...entries, 'manifest.json': strToU8(JSON.stringify({ ...manifest, mediaFiles: mapping })) }
+    expect(() => restoreDramaBackup(target, 'restored', zipSync(broken, { level: 0 }))).toThrow()
+    expect(fs.readdirSync(target)).toEqual([])
+  }
+  const { ['media/' + valid[image.mediaKey]]: imageBytes, ...rest } = entries
+  for (const unsafe of ['../escape.png', '深层/图.png', '深层\\图.png', 'NUL.png', '替换格式.jpg']) {
+    const mapping = { ...valid, [image.mediaKey]: unsafe }
+    const broken = { ...rest, ['media/' + unsafe]: imageBytes,
+      'manifest.json': strToU8(JSON.stringify({ ...manifest, mediaFiles: mapping })) }
+    expect(() => restoreDramaBackup(target, 'restored', zipSync(broken, { level: 0 }))).toThrow()
     expect(fs.readdirSync(target)).toEqual([])
   }
 })

@@ -1,7 +1,6 @@
 import { create } from 'zustand'
 import type { CanvasQueuedMessage } from '../../../../electron/shared/canvasAssistantQueue'
 import type { NativeCanvasSteer } from '../../../../electron/shared/nativeCanvas'
-import { subscribeDesktopActiveProjectIdChange } from '../../../desktop/activeProject'
 import { useProjectTaskHistoryState } from '../../project/projectTaskHistoryState'
 import { useProjectCanvasStore } from '../../project/projectCanvasStore'
 
@@ -11,24 +10,36 @@ export type CanvasAssistantTurn = {
   roleId: string
   threadId: string
   scope: string
+  assetFeedback?: import('../../../../electron/shared/canvasAssetFeedback').AssetFeedbackMode
+  assetCard?: { id: string; directory: readonly Pick<import('../../dramaAssets/model').DramaAsset,
+    'id' | 'name' | 'canonicalName' | 'sourceName' | 'referenceAliases' | 'archived'>[] }
+  assetFeedbackNodeId?: string
+  stopForScopeChange?: () => Promise<void>
   model?: string
   reasoningEffort?: string
   contextWindow?: number
   hermesModel?: CanvasQueuedMessage['hermesModel']
+  flushReply?: () => void
   cancel: (reason?: string) => void
   prepareFollowup: (row: CanvasQueuedMessage) => () => void
 }
 
-type TurnState = { turn: CanvasAssistantTurn | null; status: string; steer: NativeCanvasSteer | null }
-const idle: TurnState = { turn: null, status: '', steer: null }
-// The desktop window has one assistant connection. A scene switch changes its view, not its owner.
-export const useCanvasAssistantTurn = create<TurnState>(() => idle)
+type ConnectionDetails = { status: string; steer: NativeCanvasSteer | null; steerMode?: 'interrupt' }
+type CanvasAssistantConnection = ConnectionDetails & { turn: CanvasAssistantTurn }
+type TurnState = { connections: ReadonlyMap<string, CanvasAssistantConnection> }
+const idle = { turn: null, status: '', steer: null, steerMode: undefined } as const
+export const useCanvasAssistantTurn = create<TurnState>(() => ({ connections: new Map() }))
+
+// Hermes shares a thread across scenes. Two canvases viewing that thread share its turn.
+const conversationKey = (projectId: string, roleId: string, threadId: string) => JSON.stringify([projectId, roleId, threadId])
+
+export function getCanvasAssistantConnection(projectId: string, roleId: string, threadId: string, state = useCanvasAssistantTurn.getState()) {
+  return state.connections.get(conversationKey(projectId, roleId, threadId)) ?? idle
+}
 
 export function startCanvasAssistantTurn(turn: CanvasAssistantTurn, status: string) {
-  if (useCanvasAssistantTurn.getState().turn) return false
-  const stopWatchingProject = subscribeDesktopActiveProjectIdChange(id => {
-    if (id !== turn.projectId) turn.cancel()
-  })
+  const key = conversationKey(turn.projectId, turn.roleId, turn.threadId)
+  if (useCanvasAssistantTurn.getState().connections.has(key)) return false
   const stopWatchingReset = useProjectTaskHistoryState.subscribe(state => {
     if (state.resettingProjectId === turn.projectId) turn.cancel()
   })
@@ -38,15 +49,30 @@ export function startCanvasAssistantTurn(turn: CanvasAssistantTurn, status: stri
       turn.cancel('发起这次请求的场次已删除，助手已停止后续操作。')
     }
   })
-  useCanvasAssistantTurn.setState({ turn, status, steer: null })
+  useCanvasAssistantTurn.setState(state => ({ connections: new Map(state.connections).set(key, { turn, status, steer: null }) }))
   return () => {
-    stopWatchingProject()
     stopWatchingReset()
     stopWatchingCanvas()
-    if (useCanvasAssistantTurn.getState().turn === turn) useCanvasAssistantTurn.setState(idle)
+    useCanvasAssistantTurn.setState(state => {
+      if (state.connections.get(key)?.turn !== turn) return state
+      const connections = new Map(state.connections)
+      connections.delete(key)
+      return { connections }
+    })
   }
 }
 
-export function updateCanvasAssistantTurn(turn: CanvasAssistantTurn, change: Partial<Pick<TurnState, 'status' | 'steer'>>) {
-  if (useCanvasAssistantTurn.getState().turn === turn) useCanvasAssistantTurn.setState(change)
+export function cancelRemovedProjectCanvasTurns(projectId: string) {
+  for (const { turn } of useCanvasAssistantTurn.getState().connections.values()) {
+    if (turn.projectId === projectId) turn.cancel('发起这次请求的项目已移除。')
+  }
+}
+
+export function updateCanvasAssistantTurn(turn: CanvasAssistantTurn, change: Partial<ConnectionDetails>) {
+  const key = conversationKey(turn.projectId, turn.roleId, turn.threadId)
+  useCanvasAssistantTurn.setState(state => {
+    const current = state.connections.get(key)
+    if (current?.turn !== turn) return state
+    return { connections: new Map(state.connections).set(key, { ...current, ...change }) }
+  })
 }

@@ -22,6 +22,10 @@ import type { PromptMentionKind, PromptMentionReference } from '../../assets/pro
 import type { AssetRef } from '../../assets/assetTypes'
 import { createDramaVideoLookup } from '../../../../electron/shared/drama/videoReferenceLookup'
 import type { SceneCharacterLooks } from '../../project/videoAssetCatalog'
+import type { ProjectGenerationCanvasEntry } from '../../project/projectRecordSchema'
+import { shotDiagramSources } from './shotDiagramSources'
+import { shotDiagramMentionChoices } from './shotDiagramMentionChoices'
+import { referenceFileKey } from '../../../../electron/shared/drama/canvasCardImage'
 
 export type MentionLibraryAsset = { id: string; name: string; url: string; kind: PromptMentionKind; semanticTag?: AssetSemanticTag; thumbUrl?: string; dramaAsset?: AssetRef['dramaAsset'] }
 
@@ -53,11 +57,11 @@ export type MentionInsertPlan =
   /** 素材库图 → 落进上传参考槽，再插 chip。 */
   | { kind: 'attach'; url: string; assetKind: PromptMentionKind }
 
-function matches(label: string, query: string): boolean {
-  const q = query.trim().toLowerCase()
-  if (!q) return true
-  return label.toLowerCase().includes(q)
-}
+const normalized = (name: string) => name.normalize('NFKC').trim().toLowerCase()
+const matches = (label: string, query: string) => normalized(label).includes(query)
+const nameStem = (name: string) => normalized(name)
+  .replace(/\.(?:png|jpe?g|webp|gif|bmp|avif|tiff?|mp4|webm|mov|mkv|wav|wave|mp3|flac|aac|ogg|oga|opus|m4a|aiff?)$/u, '')
+const nameKey = (kind: PromptMentionKind, name: string) => kind + '\u0000' + nameStem(name)
 
 /**
  * 当前节点参考槽里已填好的参考（有 URL 的那些）——**编号单一真相源**
@@ -77,6 +81,10 @@ export function buildMentionCandidates(params: {
   nodes: readonly GenerationCanvasNode[]
   edges: readonly GenerationCanvasEdge[]
   libraryAssets: readonly MentionLibraryAsset[]
+  activeCanvasId?: string
+  canvases?: readonly ProjectGenerationCanvasEntry[]
+  diagramUrls?: ReadonlySet<string>
+  insideAssetSection?: boolean
   sceneLooks?: SceneCharacterLooks
   query: string
   /**
@@ -86,60 +94,81 @@ export function buildMentionCandidates(params: {
   currentLabel: (reference: PromptMentionReference) => string
 }): MentionCandidate[] {
   const { target, nodes, edges, libraryAssets, query, currentLabel } = params
-  const current = currentMentionReferences(target, nodes, edges)
-  const seen = new Set(current.map((reference) => reference.url))
-  const out: MentionCandidate[] = []
+  const diagrams = target.kind === 'video' ? params.diagramUrls ?? shotDiagramSources(params.activeCanvasId ?? '', nodes, params.canvases).urls : undefined
+  const current = currentMentionReferences(target, nodes, edges).filter(ref => !diagrams?.has(ref.url))
+  const seen = new Set(current.map(reference => referenceFileKey(reference.kind, reference.url)))
+  const diagramChoices = params.insideAssetSection ? shotDiagramMentionChoices(target,nodes,query) : []
+  for (const item of diagramChoices) seen.add(referenceFileKey(item.assetKind, item.url))
   const versions = libraryAssets.flatMap(asset => asset.dramaAsset || [])
-  const roleQuery = query.trim().normalize('NFKC').toLowerCase()
-  const allowed = roleQuery && params.sceneLooks ? [...params.sceneLooks].find(([name]) => name.normalize('NFKC').toLowerCase() === roleQuery)?.[1] : undefined
+  const term = normalized(query)
+  const allowed = term && params.sceneLooks ? [...params.sceneLooks].find(([name]) => normalized(name) === term)?.[1] : undefined
   const lookup = createDramaVideoLookup(versions)
   const named = new Set<string>()
-  const connected = new Set(seen)
-
-  current.forEach((reference) => {
-    const label = currentLabel(reference)
-    const version = query.trim() && versions.find(row => row.imageUrl === reference.url && (!allowed || allowed.has(row.id)) && [row.name, ...row.aliases].some(name => matches(name, query)))
-    if (matches(label, query) || version) out.push({
-      key: `current:${reference.url}`, url: reference.url, label: version ? label + ' · ' + version.name : label, group: 'current', assetKind: reference.kind,
-      referenceIndex: reference.index - 1,
-      ...(reference.label ? { referenceLabel: reference.label } : {}),
-    })
-  })
+  const connected = new Set(current.map(ref => referenceFileKey(ref.kind, ref.url)))
+  const connectedNames = new Map<string, string>()
+  const out: MentionCandidate[] = []
 
   const newestFirst = nodes.map((node, index) => ({ node, index })).sort((a, b) => {
+    const byMirror = Number(!!a.node.meta?.classificationMirrorOf) - Number(!!b.node.meta?.classificationMirrorOf)
+    if (byMirror) return byMirror
     const aTime = a.node.createdAt ?? Number(a.node.id.match(/\d{12,}/)?.[0] || 0)
     const bTime = b.node.createdAt ?? Number(b.node.id.match(/\d{12,}/)?.[0] || 0)
     return bTime - aTime || b.index - a.index
   })
-  for (const { node } of newestFirst) {
-    if (node.id === target.id) continue
-    const url = node.result?.url
-    if (!url || connected.has(url)) continue
-    const assetKind = referenceAssetKindForNode(node)
-    if (assetKind !== 'image' && assetKind !== 'video' && assetKind !== 'audio') continue
-    const version = assetKind === 'image' ? lookup(node) : undefined
-    if (allowed && assetKind === 'image' && !allowed.has(version?.card.id ?? '')) continue
-    if (version ? named.has(version.card.id) : seen.has(url)) continue
-    const label = version?.name || (node.title || '').trim() || url.split('/').pop() || node.id
-    if (!matches(label, query) && !version?.aliases.some(alias => matches(alias, query))) continue
-    if (version && version.name === version.card.name) named.add(version.card.id)
-    seen.add(url)
-    out.push({ key: `canvas:${node.id}`, url, label, group: 'canvas', assetKind, sourceNodeId: node.id, ...(node.result?.thumbnailUrl ? { thumbUrl: node.result.thumbnailUrl } : {}), ...(assetKind === 'image' && ['character', 'scene', 'prop'].includes(String(node.meta?.visualTag)) ? { semanticTag: node.meta?.visualTag as AssetSemanticTag } : {}) })
+  function nodeAsset(node: GenerationCanvasNode): MentionLibraryAsset[] {
+    const url = node.result?.url ?? ''
+    const kind = referenceAssetKindForNode(node)
+    if (node.meta?.projectReferenceProxy || diagrams?.has(url) || (kind !== 'image' && kind !== 'audio' && kind !== 'video')) return []
+    const version = kind === 'image' ? lookup(node) : undefined
+    const name = version?.name || node.title?.trim() || url.split('/').pop() || node.id
+    const tag = node.meta?.visualTag
+    return [{ id: node.id, name, url, kind, thumbUrl: node.result?.thumbnailUrl,
+      ...(version && { dramaAsset: { ...version.card, aliases: version.aliases } }),
+      ...(kind === 'image' && (tag === 'character' || tag === 'scene' || tag === 'prop') && { semanticTag: tag }) }]
   }
+  const local = newestFirst.filter(({ node }) => node.id !== target.id).flatMap(({ node }) => nodeAsset(node))
+  // Pending local nodes reserve their names even though a mention needs a real URL.
+  const localNames = new Set(local.map(asset => nameKey(asset.kind, asset.name)))
+  const exactName = (label: string) => !!term && (normalized(label) === term || nameStem(label) === term)
+  const exactLocal = new Set(local.filter(asset => exactName(asset.name)).map(asset => asset.kind))
+  const allowedLook = (asset: MentionLibraryAsset) => !allowed || asset.kind !== 'image' || allowed.has(asset.dramaAsset?.id ?? '')
 
-  for (const asset of libraryAssets) {
-    if (allowed && asset.kind === 'image' && !allowed.has(asset.dramaAsset?.id ?? '')) continue
-    if (!asset.url || connected.has(asset.url) || (asset.dramaAsset ? named.has(asset.dramaAsset.id) : seen.has(asset.url))) continue
-    const label = (asset.name || '').trim() || asset.url.split('/').pop() || asset.id
-    if (!matches(label, query) && !asset.dramaAsset?.aliases.some(alias => matches(alias, query))) continue
-    if (asset.dramaAsset) named.add(asset.dramaAsset.id)
-    seen.add(asset.url)
-    out.push({ key: `library:${asset.id}`, url: asset.url, label, group: 'library', assetKind: asset.kind, thumbUrl: asset.thumbUrl, ...(asset.semanticTag ? { semanticTag: asset.semanticTag } : {}) })
+  function add(asset: MentionLibraryAsset, group: 'canvas' | 'library') {
+    const { url, dramaAsset: card, kind } = asset
+    if (!url || diagrams?.has(url)) return
+    const label = asset.name.trim() || url.split('/').pop() || asset.id
+    if (exactLocal.has(kind)) {
+      if (group !== 'canvas' || !exactName(label)) return
+    } else if (!allowedLook(asset) || (group === 'library' && localNames.has(nameKey(kind, label)))) return
+    if (!matches(label, term) && !card?.aliases.some(alias => matches(alias, term))) return
+    const file = referenceFileKey(kind, url)
+    if (connected.has(file)) {
+      if (term && !connectedNames.has(file)) connectedNames.set(file, label)
+      return
+    }
+    if (group === 'library' && card ? named.has(card.id) : seen.has(file)) return
+    if (card && (group === 'library' || label === card.name)) named.add(card.id)
+    seen.add(file)
+    out.push({ key: group + ':' + asset.id, url, label, group, assetKind: kind,
+      ...(group === 'canvas' && { sourceNodeId: asset.id }),
+      ...(asset.thumbUrl && { thumbUrl: asset.thumbUrl }), ...(asset.semanticTag && { semanticTag: asset.semanticTag }) })
   }
+  local.forEach(asset => add(asset, 'canvas'))
+  for (const canvas of params.canvases ?? []) {
+    if (canvas.id === params.activeCanvasId) continue
+    for (const node of canvas.snapshot.nodes) for (const asset of nodeAsset(node)) {
+      add({ ...asset, id: JSON.stringify([canvas.id, asset.id]) }, 'library')
+    }
+  }
+  libraryAssets.forEach(asset => add(asset, 'library'))
 
-  // 候选必须完整：节点的引用上限只约束“最终能添加几个”，不能让用户在这里找不到项目素材。
-  // 大列表由候选面板滚动 + 搜索承载，绝不按前 N 项静默截断。
-  return out
+  const currentChoices = current.flatMap((reference): MentionCandidate[] => {
+    const label = currentLabel(reference), name = connectedNames.get(referenceFileKey(reference.kind, reference.url))
+    if (!name && (exactLocal.has(reference.kind) || !matches(label, term))) return []
+    return [{ key: `current:${reference.url}`, url: reference.url, label: name ? label + ' · ' + name : label, group: 'current', assetKind: reference.kind,
+      referenceIndex: reference.index - 1, ...(reference.label ? { referenceLabel: reference.label } : {}) }]
+  })
+  return [...diagramChoices, ...currentChoices, ...out]
 }
 
 export function planMentionInsert(candidate: MentionCandidate): MentionInsertPlan {

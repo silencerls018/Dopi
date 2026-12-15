@@ -1,9 +1,5 @@
-// API key 加密 —— 从 runtime.ts 拆出（见
-// docs/archive/plan/2026-06-04-runtime-split-execution.md 第 4 步）。
-//
-// safeStorage 走 OS 钥匙串（macOS Keychain / Windows DPAPI / Linux libsecret）。
-// 不可用时（如无 keyring 的 rootless Linux）回退明文，并给记录打 enc 标记，
-// 供下次读取时懒升级（见 runtime.ts readCatalog）。
+// Credentials remain in Electron's native format. Legacy plaintext is read only
+// for compatibility and migrated when the OS keyring becomes available.
 import { safeStorage } from "electron";
 
 export type ApiKeyRecord = {
@@ -17,41 +13,71 @@ export type ApiKeyRecord = {
   updatedAt: string;
 };
 
-let __safeStorageAvailableCached: boolean | null = null;
-
-export function isSafeStorageAvailable(): boolean {
-  if (__safeStorageAvailableCached !== null) return __safeStorageAvailableCached;
+export async function isSafeStorageAvailable(): Promise<boolean> {
   try {
-    __safeStorageAvailableCached = safeStorage.isEncryptionAvailable();
+    return await safeStorage.isAsyncEncryptionAvailable()
+      && (process.platform !== "linux" || safeStorage.getSelectedStorageBackend() !== "basic_text");
   } catch {
-    __safeStorageAvailableCached = false;
+    // An unavailable or locked keyring may recover later in the same session.
+    return false;
   }
-  if (!__safeStorageAvailableCached) {
-    console.warn("[catalog] safeStorage unavailable; API keys will be stored as plaintext");
-  }
-  return __safeStorageAvailableCached;
 }
 
-/** Build a fresh ApiKeyRecord from plaintext, encrypting if safeStorage is available. */
-export function makeApiKeyRecordFromPlain(plain: string, vendorKey: string, enabled: boolean, createdAt: string, updatedAt: string): ApiKeyRecord {
-  if (isSafeStorageAvailable()) {
-    const encrypted = safeStorage.encryptString(plain).toString("base64");
-    return { vendorKey, apiKey: encrypted, enc: "safeStorage", enabled, createdAt, updatedAt };
+// Sync catalog readers (including event redaction) need the current keys. Keep
+// only active ciphertexts, never key by vendor alone. A failed/aborted write
+// must not displace the previous key or retain its replacement.
+const prepared = new WeakMap<ApiKeyRecord, string>();
+type Scope = "catalog" | "music" | "libtv";
+const active = new Map<Scope, Map<string, string>>();
+
+export async function makeApiKeyRecordFromPlain(plain: string, vendorKey: string, enabled: boolean, createdAt: string, updatedAt: string): Promise<ApiKeyRecord> {
+  if (!await isSafeStorageAvailable()) {
+    throw new Error("系统安全存储暂不可用，请解锁系统钥匙串后重试。密钥未保存。");
   }
-  return { vendorKey, apiKey: plain, enc: "plain", enabled, createdAt, updatedAt };
+  const encrypted = await safeStorage.encryptStringAsync(plain);
+  const record: ApiKeyRecord = { vendorKey, apiKey: encrypted.toString("base64"), enc: "safeStorage", enabled, createdAt, updatedAt };
+  prepared.set(record, plain);
+  return record;
 }
 
-/** Decode an ApiKeyRecord to plaintext. Returns "" if a safeStorage-encoded value can't be decrypted. */
 export function decryptApiKeyRecord(rec: ApiKeyRecord | undefined): string {
-  if (!rec || !rec.apiKey) return "";
-  if (rec.enc === "safeStorage") {
-    try {
-      return safeStorage.decryptString(Buffer.from(rec.apiKey, "base64"));
-    } catch (e) {
-      console.error(`[catalog] failed to decrypt API key for vendor ${rec.vendorKey}: ${e instanceof Error ? e.message : e}`);
-      return "";
-    }
+  if (!rec?.apiKey) return "";
+  if (rec.enc !== "safeStorage") return rec.apiKey;
+  const fresh = prepared.get(rec);
+  if (fresh !== undefined) return fresh;
+  for (const keys of active.values()) {
+    const value = keys.get(rec.apiKey);
+    if (value !== undefined) return value;
   }
-  // enc === "plain" or absent (legacy v1)
-  return rec.apiKey;
+  return "";
+}
+
+export async function decryptApiKeyRecordAsync(rec: ApiKeyRecord | undefined): Promise<string> {
+  const cached = decryptApiKeyRecord(rec);
+  if (cached || !rec?.apiKey || rec.enc !== "safeStorage") return cached;
+  try {
+    const { result } = await safeStorage.decryptStringAsync(Buffer.from(rec.apiKey, "base64"));
+    return result;
+  } catch {
+    console.error("[catalog] 无法解密已保存的凭据，已保留原记录。");
+    return "";
+  }
+}
+
+// Publish only after an atomic write, or from a fresh disk snapshot.
+// A newer snapshot takes precedence over a still-pending OS decryption.
+export async function cacheApiKeyRecords(scope: Scope, records: (ApiKeyRecord | undefined)[]): Promise<void> {
+  const next = new Map<string, string>();
+  const missing: ApiKeyRecord[] = [];
+  for (const record of records) {
+    if (!record?.apiKey || record.enc !== "safeStorage") continue;
+    const value = decryptApiKeyRecord(record);
+    if (value) next.set(record.apiKey, value);
+    else missing.push(record);
+  }
+  active.set(scope, next);
+  await Promise.all(missing.map(async record => {
+    const value = await decryptApiKeyRecordAsync(record);
+    if (value && active.get(scope) === next) next.set(record.apiKey, value);
+  }));
 }

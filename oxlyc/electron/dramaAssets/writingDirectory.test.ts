@@ -83,10 +83,13 @@ it('uses the Skill saved with an imported breakdown until the project explicitly
   fs.writeFileSync(path.join(root, 'ksrmj.md'), '---\nname: ksrmj\ndescription: Write a film still.\n---\n规则')
   const skill = listDirectoryWritingSkills().find(s => s.name === 'ksrmj')!
   expect(writeDramaDocument(sandbox, 'P', 0, { skillSource: { promptSkillId: skill.id, promptSource: 'ksrmj' } }).ok).toBe(true)
-  expect(projectWritingInventory(sandbox, 'P')).toMatchObject({ projectDefault: skill.id, hasWritingSelection: true })
+  expect(projectWritingInventory(sandbox, 'P')).toMatchObject({ projectDefault: skill.id, hasWritingSelection: true, inheritedFromImport: true })
   expect(effectiveProjectPromptSkill(sandbox, 'P')).toBe(skill.id)
+  fs.renameSync(path.join(root, 'ksrmj.md'), path.join(root, 'renamed.md'))
+  expect(projectWritingInventory(sandbox, 'P')).toMatchObject({ projectDefault: skill.id, inheritedFromImport: true, unavailable: true })
   setProjectPromptSkill(sandbox, 'P', '')
   expect(projectWritingInventory(sandbox, 'P')).toMatchObject({ projectDefault: '', hasWritingSelection: true })
+  expect(projectWritingInventory(sandbox, 'P').inheritedFromImport).toBeUndefined()
 })
 
 it('can retry failed first-run provisioning and keeps competing first runs from reinstalling a deleted seed', () => {

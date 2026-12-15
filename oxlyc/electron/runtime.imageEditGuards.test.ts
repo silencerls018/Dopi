@@ -16,16 +16,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 let mockedUserDataRoot = "";
 const tempRoots: string[] = [];
 
-vi.mock("electron", () => ({
+vi.mock("electron", async () => ({
   app: {
     getPath: () => mockedUserDataRoot,
     getAppPath: () => process.cwd(),
   },
-  safeStorage: {
-    isEncryptionAvailable: () => false,
-    encryptString: (s: string) => Buffer.from(s),
-    decryptString: (b: Buffer) => b.toString(),
-  },
+  safeStorage: (await import('./testSupport/testSafeStorage')).testSafeStorage,
 }));
 
 function makeTempDir(prefix: string): string {
@@ -62,7 +58,7 @@ async function seedRelayImageVendor(withEditMapping: boolean): Promise<void> {
     authType: "bearer",
     baseUrlHint: "https://relay.example.com",
   });
-  store.upsertModelCatalogVendorApiKey("relay", { apiKey: "sk-relay" });
+  await store.upsertModelCatalogVendorApiKey("relay", { apiKey: "sk-relay" });
   store.upsertModelCatalogModel({ vendorKey: "relay", modelKey: "some-image-model", kind: "image", enabled: true });
   if (withEditMapping) {
     const { NEWAPI_IMAGE_EDIT_OP } = await import("./catalog/newapiTransport");
@@ -104,7 +100,7 @@ describe("runTask L3 护栏 — 图生图/图生视频绝不静默退化", () =>
   it("闸①：image_to_video 无首帧/参考 → 拒发（fallback 的 t2v body 会丢首帧，同类病同闸）", async () => {
     const store = await import("./catalog/catalogStore");
     store.upsertModelCatalogVendor({ key: "relay", name: "中转站", enabled: true, authType: "bearer", baseUrlHint: "https://relay.example.com" });
-    store.upsertModelCatalogVendorApiKey("relay", { apiKey: "sk-relay" });
+    await store.upsertModelCatalogVendorApiKey("relay", { apiKey: "sk-relay" });
     store.upsertModelCatalogModel({ vendorKey: "relay", modelKey: "some-video-model", kind: "video", enabled: true });
     const fetchFn = stubFetch(() => new Response("{}", { status: 200 }));
     const { runTask } = await import("./runtime");
@@ -146,7 +142,7 @@ describe("runTask L3 护栏 — 图生图/图生视频绝不静默退化", () =>
     const store = await import("./catalog/catalogStore");
     const { NEWAPI_IMAGE_EDIT_OP, XAI_JSON_IMAGE_EDIT_OP } = await import("./catalog/newapiTransport");
     store.upsertModelCatalogVendor({ key: "relay", name: "中转站", enabled: true, authType: "bearer", baseUrlHint: "https://relay.example.com" });
-    store.upsertModelCatalogVendorApiKey("relay", { apiKey: "sk-relay" });
+    await store.upsertModelCatalogVendorApiKey("relay", { apiKey: "sk-relay" });
     store.upsertModelCatalogModel({ vendorKey: "relay", modelKey: "grok-imagine-image-quality", kind: "image", enabled: true });
     store.upsertModelCatalogMapping({ vendorKey: "relay", taskKind: "image_edit", name: "通用 chat 改图", create: NEWAPI_IMAGE_EDIT_OP });
     store.upsertModelCatalogMapping({ vendorKey: "relay", taskKind: "image_edit", modelKey: "grok-imagine-image-quality", name: "Grok JSON 改图", create: XAI_JSON_IMAGE_EDIT_OP });

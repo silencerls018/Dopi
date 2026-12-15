@@ -104,7 +104,7 @@ export type StartLibtvInput = {
 };
 
 type LibtvModelSchema = {
-  properties?: Record<string, { originalField?: unknown; enum?: unknown; default?: unknown } | LibtvParamValue[]>;
+  properties?: Record<string, { originalField?: unknown; enum?: unknown; default?: unknown; maxLength?: number } | LibtvParamValue[]>;
   config?: {
     settings?: unknown;
     advancedSettings?: unknown;
@@ -283,13 +283,13 @@ type LibtvUpstreamNodes = {
  * oxlyc 编辑器用 @imageN/@videoN/@audioN 表示有序素材；LibTV CLI 的正式引用必须是
  * 已连线上游的 {{Node <nodeKey>}}。只在 LibTV 传输边界转换，画布持久化格式保持不变。
  */
-export function projectLibtvPromptReferences(prompt: string, upstream: LibtvUpstreamNodes): string {
+export function projectLibtvPromptReferences(prompt: string, upstream: LibtvUpstreamNodes, schema?: LibtvModelSchema): string {
   const byKind = {
     image: upstream.images,
     video: upstream.videos,
     audio: upstream.audios,
   } as const;
-  return prompt.replace(/@(image|video|audio)(\d+)\b/gi, (token, rawKind: string, rawIndex: string) => {
+  const projected = prompt.replace(/@(image|video|audio)(\d+)\b/gi, (token, rawKind: string, rawIndex: string) => {
     const kind = rawKind.toLowerCase() as keyof typeof byKind;
     const index = Number(rawIndex) - 1;
     const nodeKey = byKind[kind][index];
@@ -298,6 +298,13 @@ export function projectLibtvPromptReferences(prompt: string, upstream: LibtvUpst
     }
     return `{{Node ${nodeKey}}}`;
   });
+  const promptField = schema?.properties?.prompt;
+  const limit = promptField && !Array.isArray(promptField) ? promptField.maxLength : undefined;
+  if (typeof limit === "number" && Number.isSafeInteger(limit) && limit > 0) {
+    const length = [...projected].length;
+    if (length > limit) throw new Error(`LibTV 当前模型的提示词上限为 ${limit} 个字符，实际提交文本为 ${length} 个字符。请调整提示词或选择支持较长输入的模型。`);
+  }
+  return projected;
 }
 
 function modelSchemaFromOutput(stdout: string, stderr: string): LibtvModelSchema {
@@ -322,7 +329,8 @@ export async function startLibtvOperation(input: StartLibtvInput): Promise<{ res
   const modeType = explicitModeType || (input.nodeType === "video" ? "text2video" : "text2image");
   const scalar: Record<string, LibtvParamValue> = {};
   for (const [key, value] of Object.entries(raw)) if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") scalar[key] = value;
-  const params = mapLibtvParamsToSchema(scalar, modelSchemaFromOutput(schemaResult.stdout, schemaResult.stderr), input.nodeType, modeType);
+  const schema = modelSchemaFromOutput(schemaResult.stdout, schemaResult.stderr);
+  const params = mapLibtvParamsToSchema(scalar, schema, input.nodeType, modeType);
   if (explicitModeType) params.modeType = modeType;
   const tempRoot = mkdtempSync(path.join(os.tmpdir(), "oxlyc-libtv-input-"));
   try {
@@ -332,7 +340,7 @@ export async function startLibtvOperation(input: StartLibtvInput): Promise<{ res
       audios: await prepareUpstreamNodes(raw.libtv_audios, "audio", canvasUuid, bin, tempRoot),
     };
     const upstreamNodes = [...upstreamByKind.images, ...upstreamByKind.videos, ...upstreamByKind.audios];
-    const prompt = projectLibtvPromptReferences(input.prompt, upstreamByKind);
+    const prompt = projectLibtvPromptReferences(input.prompt, upstreamByKind, schema);
   // 节点名用时间戳，避免同一画布上重名冲突（libtv 显示名需唯一）。
   lastNodeTimestamp = Math.max(Date.now(), lastNodeTimestamp + 1);
   const nodeName = `oxlyc-${lastNodeTimestamp}`;

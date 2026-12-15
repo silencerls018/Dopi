@@ -7,6 +7,7 @@ import { showUndoToast } from '../../utils/showUndoToast'
 import { useWorkbenchStore } from '../workbenchStore'
 import { confirmDialog, promptDialog } from '../../design'
 import { useGenerationCanvasStore } from '../generationCanvas/store/generationCanvasStore'
+import { renameCanvasNode } from '../generationCanvas/nodes/renameCanvasNode'
 import { useCommittedProposal } from '../generationCanvas/agent/proposalUndo'
 import CategoryItem from './CategoryItem'
 import GroupItem from './GroupItem'
@@ -48,7 +49,6 @@ export default function CategoryTree({ categories, createCategoryNonce = 0, port
   const groups = useGenerationCanvasStore((s) => s.groups)
   const selectedNodeIds = useGenerationCanvasStore((s) => s.selectedNodeIds)
   const selectNode = useGenerationCanvasStore((s) => s.selectNode)
-  const updateNode = useGenerationCanvasStore((s) => s.updateNode)
   const duplicateNodeForRegeneration = useGenerationCanvasStore((s) => s.duplicateNodeForRegeneration)
   const copyNodeToCategory = useGenerationCanvasStore((s) => s.copyNodeToCategory)
   const deleteNode = useGenerationCanvasStore((s) => s.deleteNode)
@@ -298,10 +298,14 @@ export default function CategoryTree({ categories, createCategoryNonce = 0, port
   const handleRenameNode = React.useCallback(async (nodeId: string) => {
     const node = nodeById.get(nodeId)
     if (!node) return
+    const { projectId, activeCanvasId } = useProjectCanvasStore.getState()
     closeMenu()
     const title = await promptDialog({ title: t('libraries.sidebar.nodeName'), initialValue: node.title || node.id })
-    if (title !== null && title.trim()) updateNode(nodeId, { title: title.trim() })
-  }, [closeMenu, nodeById, updateNode, t])
+    const current = useProjectCanvasStore.getState()
+    if (title?.trim() && title !== (node.title || node.id) && current.projectId === projectId && current.activeCanvasId === activeCanvasId) {
+      renameCanvasNode(nodeId, title.trim())
+    }
+  }, [closeMenu, nodeById, t])
 
   const handleRegenerateDerivedNode = React.useCallback((nodeId: string) => {
     duplicateNodeForRegeneration(nodeId)

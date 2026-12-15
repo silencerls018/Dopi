@@ -2,7 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { resolveFfmpegPath } from "./ffmpegPath";
+import { executablePathForRuntime, resolveFfmpegPath } from "./ffmpegPath";
 
 const tempRoots: string[] = [];
 
@@ -17,6 +17,15 @@ function makeTempDir(): string {
   tempRoots.push(dir);
   return dir;
 }
+
+it("maps packaged media tools to the unpacked archive exactly once", () => {
+  for (const tool of ["ffmpeg", "ffprobe"]) {
+    const bundled = path.join("resources", "app.asar", "bin", tool);
+    const unpacked = path.join("resources", "app.asar.unpacked", "bin", tool);
+    expect(executablePathForRuntime(bundled)).toBe(unpacked);
+    expect(executablePathForRuntime(unpacked)).toBe(unpacked);
+  }
+});
 
 describe("resolveFfmpegPath", () => {
   it("prefers the bundled ffmpeg binary so users do not need to install ffmpeg", () => {

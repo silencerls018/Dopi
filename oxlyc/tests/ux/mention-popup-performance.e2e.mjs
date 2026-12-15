@@ -73,18 +73,44 @@ await withProductionFixture('tests/ux/mention-popup-performance.fixture.tsx', 'm
   await page.setViewportSize({ width: 1100, height: 800 })
   await open('?visual=1')
   await page.evaluate(() => { document.documentElement.dataset.mantineColorScheme = 'dark'; document.body.style.background = '#211f1c' })
-  const rowLayout = await page.locator('[data-mention-item]').first().evaluate((row) => {
-    const image = row.querySelector('img'), label = row.querySelector('span.min-w-0')
-    return { rowHeight: row.getBoundingClientRect().height, imageWidth: image.getBoundingClientRect().width, imageHeight: image.getBoundingClientRect().height, fit: getComputedStyle(image).objectFit, title: row.title, labelHeight: label.getBoundingClientRect().height }
-  })
-  assert.equal(rowLayout.rowHeight, 64)
-  assert.equal(rowLayout.imageWidth, 48)
-  assert.equal(rowLayout.imageHeight, 48)
-  assert.equal(rowLayout.fit, 'contain')
-  assert.ok(rowLayout.labelHeight > 17 && rowLayout.labelHeight <= 34)
-  assert.match(rowLayout.title, /898094980/)
   await assertBounded()
   await page.locator('[data-mention-item] img').evaluateAll((images) => Promise.all(images.map((image) => image.decode())))
+  const cards = page.locator('[data-mention-group=canvas]')
+  const [first, second, third, next] = await Promise.all([0, 1, 2, 3].map(i => cards.nth(i).boundingBox()))
+  const scrollBox = await page.locator('[data-mention-scroll]').boundingBox()
+  assert.equal(first.y, second.y)
+  assert.equal(second.y, third.y)
+  assert(first.x + first.width <= second.x && second.x + second.width <= third.x)
+  assert(first.x >= scrollBox.x && third.x + third.width <= scrollBox.x + scrollBox.width)
+  assert.equal(first.x, next.x)
+  assert(first.y + Math.max(first.height, second.height, third.height) <= next.y)
+
+  const currentCard = page.locator('[data-mention-item=item-0]')
+  const title = await currentCard.getAttribute('title')
+  assert.match(title, /898094980.*角色参考\.png$/)
+  assert.equal(await currentCard.getAttribute('aria-label'), title)
+  const name = currentCard.getByText(title, { exact: true })
+  const label = await name.evaluate(element => ({
+    lines: element.clientHeight / parseFloat(getComputedStyle(element).lineHeight),
+    truncated: element.scrollWidth > element.clientWidth || element.scrollHeight > element.clientHeight,
+    overflow: getComputedStyle(element).overflow,
+  }))
+  assert.equal(label.lines, 2)
+  assert(label.truncated && label.overflow === 'hidden')
+
+  // Portrait and landscape thumbnails must both fit above the caption, inside their cards.
+  for (const card of [currentCard, cards.first()]) {
+    const thumb = card.locator('img')
+    const imageBox = await thumb.boundingBox()
+    const cardBox = await card.boundingBox()
+    const nameBox = await card.getByText(await card.getAttribute('title'), { exact: true }).boundingBox()
+    assert.equal(await thumb.evaluate(image => getComputedStyle(image).objectFit), 'contain')
+    assert.equal(imageBox.height, 56)
+    assert(imageBox.width >= imageBox.height)
+    assert(imageBox.x >= cardBox.x && imageBox.x + imageBox.width <= cardBox.x + cardBox.width)
+    assert(imageBox.y >= cardBox.y && imageBox.y + imageBox.height <= nameBox.y)
+    assert(nameBox.y + nameBox.height <= cardBox.y + cardBox.height)
+  }
   await page.screenshot({ path: path.join(output, 'larger-thumbnails.png') })
-  console.log('PASS: bounded DOM, all 3000 candidates accessible, keyboard wrap/scroll, search from bottom, groups/tabs, empty/escape, 96px profile requests, original reference identity, inline chip thumbnails, small viewport')
+  console.log('PASS: bounded DOM, all 3000 candidates accessible, keyboard wrap/scroll, search from bottom, groups/tabs, empty/escape, 96px profile requests, original reference identity, inline chip thumbnails, small viewport, three-column cards, full thumbnails and truncated filenames')
 })

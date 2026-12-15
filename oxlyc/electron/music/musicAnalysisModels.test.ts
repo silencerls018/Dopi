@@ -9,7 +9,7 @@ vi.mock('../catalog/generalApiRuntime', async importOriginal => ({
 vi.mock('../ai/nativeCanvas/modelInventory', () => ({ createNativeCanvasModelInventory: () => mocks.inventory }));
 vi.mock('../roles/roleProfileStore', () => ({ resolveGeneralApiRuntime: mocks.main }));
 vi.mock('../settings/settingsRoot', () => ({ getSettingsRoot: () => process.env.MUSIC_MODELS_TEST_ROOT }));
-vi.mock('electron', () => ({ safeStorage: { isEncryptionAvailable: () => true, encryptString: (s: string) => Buffer.from(s), decryptString: (b: Buffer) => b.toString() } }));
+vi.mock('electron', async () => ({ safeStorage: (await import('../testSupport/testSafeStorage')).testSafeStorage }));
 vi.mock('./musicCatalogBridge', async () => ({ musicCatalogSettingsView: (await import('./musicSettings')).musicSettingsView }));
 import { musicAnalysisCredentials, musicAnalysisSettingsView, saveMusicAnalysisSelection } from './musicAnalysisModels';
 import { musicCredentials, readMusicSettings, saveMusicSettings } from './musicSettings';
@@ -59,7 +59,7 @@ describe('music execution through shared native runtimes or Hermes', () => {
   });
   it('migrates explicit old native selection without modifying old saved credentials', async () => {
     expect(musicExecutionSelection({ analysisApiMode: 'catalog', analysisSource: { vendorKey: 'antigravity-agent', modelKey: 'antigravity-agent', nativeModel: 'gemini' } })).toEqual({ mode: 'native', agent: 'gemini', model: 'gemini' });
-    saveMusicSettings({ ...readMusicSettings(), analysisBaseUrl: 'https://saved.invalid/v1', analysisModel: 'old', analysisApiKey: 'keep-private', elevenLabsApiKey: 'eleven-private' });
+    await saveMusicSettings({ ...readMusicSettings(), analysisBaseUrl: 'https://saved.invalid/v1', analysisModel: 'old', analysisApiKey: 'keep-private', elevenLabsApiKey: 'eleven-private' });
     const before = JSON.parse(fs.readFileSync(path.join(root, 'music-settings.json'), 'utf8'));
     await saveMusicAnalysisSelection({ analysisExecution: { mode: 'native', agent: 'codex' } });
     const after = JSON.parse(fs.readFileSync(path.join(root, 'music-settings.json'), 'utf8'));

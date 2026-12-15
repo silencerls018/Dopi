@@ -25,6 +25,7 @@ import {
   migrateLegacyRoleTextApi,
   listProjectRoleProfiles,
   readProjectStyleSelection,
+  readRoleApiSettings,
   resolveRoleApiRuntime,
   readRoleWorkspaceSettings,
   saveCustomRole,
@@ -44,7 +45,7 @@ function jsonFromModel(text: string): Record<string, unknown> {
 }
 
 async function generateJson(prompt: string, sessionKey: string): Promise<Record<string, unknown>> {
-  const apiRuntime = resolveRoleApiRuntime("", "");
+  const apiRuntime = await resolveRoleApiRuntime("", "");
   if (!apiRuntime) throw new Error("通用 API 尚未配置");
   const instructions = "你是影视制作资料研究与角色设计助手。只输出合法 JSON，不输出 Markdown，不调用工具。不得虚构具体履历事实；不确定时用风格分析措辞。";
   let result;
@@ -166,13 +167,13 @@ export function registerRoleProfileIpc(): void {
     });
     // 新角色同步为独立 Hermes Profile（SOUL/skills/memory/.env）。
     try {
-      ensureRoleProfile(projectId, role);
+      await ensureRoleProfile(projectId, role);
     } catch {
       // Profile 同步失败不阻断角色创建（Hermes 侧仍可降级）。
     }
     // 新角色也注册为 A2A served agent（幂等）。
     try {
-      configureA2aForRoleProfiles(projectId);
+      await configureA2aForRoleProfiles(projectId);
     } catch {
       // A2A 配置失败不阻断角色创建。
     }
@@ -191,13 +192,13 @@ export function registerRoleProfileIpc(): void {
     }
     return { ok: true, roles: listProjectRoleProfiles(projectId) };
   });
-  ipcMain.handle("oxlyc:role-profiles:get-settings", (_event, payload: { projectId?: unknown; roleId?: unknown }) => {
+  ipcMain.handle("oxlyc:role-profiles:get-settings", async (_event, payload: { projectId?: unknown; roleId?: unknown }) => {
     const projectId = String(payload?.projectId || "").trim();
     const roleId = String(payload?.roleId || "").trim();
     if (!projectId || !roleId) throw new Error("Project and role are required");
-    return { ok: true, settings: readRoleWorkspaceSettings(projectId, roleId), defaultsAvailable: hasBundledRoleDefaults(roleId) };
+    return { ok: true, settings: await readRoleWorkspaceSettings(projectId, roleId), defaultsAvailable: hasBundledRoleDefaults(roleId) };
   });
-  ipcMain.handle('oxlyc:role-profiles:restore-defaults', (_event, payload: { projectId?: unknown; roleId?: unknown }) => {
+  ipcMain.handle('oxlyc:role-profiles:restore-defaults', async (_event, payload: { projectId?: unknown; roleId?: unknown }) => {
     const projectId = String(payload?.projectId || '').trim();
     const roleId = String(payload?.roleId || '').trim();
     if (!projectId || !roleId || !listProjectRoleProfiles(projectId).some(role => role.id === roleId)) throw new Error('Project and role are required');
@@ -207,9 +208,9 @@ export function registerRoleProfileIpc(): void {
     let projectBackupPath: string | undefined;
     if (profileHome && fs.existsSync(path.join(profileHome, 'config.yaml'))) {
       try { projectBackupPath = restoreBundledRoleDefaults(roleId, { profileHome }).backupPath; }
-      catch (error) { throw new Error(`公共岗位默认已恢复，备份位于 ${restored.backupPath}；当前项目 BOT 岗位恢复未完成：${error instanceof Error ? error.message : String(error)}`); }
+      catch (error) { throw new Error(`公共岗位默认已恢复，备份位于 ${restored.backupPath}；当前项目 BOT 岗位恢复未完成：${error instanceof Error ? error.message : String(error)}`, { cause: error }); }
     }
-    return { ok: true, ...restored, ...(projectBackupPath ? { projectBackupPath } : {}), settings: readRoleWorkspaceSettings(projectId, roleId) };
+    return { ok: true, ...restored, ...(projectBackupPath ? { projectBackupPath } : {}), settings: await readRoleWorkspaceSettings(projectId, roleId) };
   });
   ipcMain.handle("oxlyc:role-profiles:save-settings", async (_event, payload: {
     projectId?: unknown;
@@ -228,39 +229,42 @@ export function registerRoleProfileIpc(): void {
       ...(typeof raw.catalogVendorKey === 'string' ? { catalogVendorKey: raw.catalogVendorKey } : {}),
       ...(typeof raw.catalogModelKey === 'string' ? { catalogModelKey: raw.catalogModelKey } : {}),
       ...(typeof raw.customApiBaseUrl === "string" ? { customApiBaseUrl: raw.customApiBaseUrl } : {}),
-      ...(typeof raw.customApiKey === "string" ? { customApiKey: raw.customApiKey } : {}),
+      ...(typeof raw.customApiKey === "string" && (raw.customApiKey || raw.customApiKeyUnavailable !== true)
+        ? { customApiKey: raw.customApiKey } : {}),
       ...(typeof raw.customApiModel === "string" ? { customApiModel: raw.customApiModel } : {}),
       ...(['anthropic', 'openai-compatible', 'openai-responses', 'codex-login'].includes(String(raw.customApiType)) ? { customApiType: raw.customApiType as RoleApiType } : {}),
     };
-    const previous = readRoleWorkspaceSettings(projectId, roleId);
-    const requested = { ...previous, ...patch };
-    if (requested.apiMode === 'custom' && requested.customApiType === 'codex-login') {
+    if ((!patch.apiMode || patch.apiMode === 'custom') && (!patch.customApiType || patch.customApiType === 'codex-login')) {
+      const previous = await readRoleApiSettings(projectId, roleId, true);
+      const requested = { ...previous, ...patch };
       // Persona edits must preserve a dormant historical account choice. Only an
       // explicit API change requires the compatibility mode to be enabled.
       const changed = (['apiMode', 'customApiType', 'customApiModel', 'customApiKey', 'customApiBaseUrl'] as const)
         .some(key => requested[key] !== previous[key]);
-      if (changed) assertNativeTextCompatibility();
-      if (isNativeTextBridgeEnabled()) await connectCodexLogin();
+      if (requested.apiMode === 'custom' && requested.customApiType === 'codex-login') {
+        if (changed) assertNativeTextCompatibility();
+        if (isNativeTextBridgeEnabled()) await connectCodexLogin();
+      }
     }
-    const saved = saveRoleWorkspaceSettings(projectId, roleId, patch);
+    const saved = await saveRoleWorkspaceSettings(projectId, roleId, patch);
     // 方案 A：编辑保存后立即把角色 skill / SOUL 同步进 Hermes Profile（幂等），
     // 让 profile 持有最新的 skill 本体，前端保存即生效（无需等下次列表刷新）。
     let syncWarning: string | undefined;
     try {
       const role = listProjectRoleProfiles(projectId).find((item) => item.id === saved.roleId);
-      if (role) ensureRoleProfile(projectId, role, { throwOnError: true });
+      if (role) await ensureRoleProfile(projectId, role, { throwOnError: true });
     } catch (error) {
       syncWarning = error instanceof ProfileSyncError ? error.message : new ProfileSyncError(saved.roleId, '角色配置同步', error).message;
     }
     return { ok: true, settings: saved, ...(syncWarning ? { syncWarning } : {}) };
   });
-  ipcMain.handle("oxlyc:role-profiles:list", (_event, payload: { projectId?: unknown }) => {
+  ipcMain.handle("oxlyc:role-profiles:list", async (_event, payload: { projectId?: unknown }) => {
     const projectId = String(payload?.projectId || "").trim();
     const roles = listProjectRoleProfiles(projectId);
     // 打开角色列表时把全部角色同步为 Hermes Profile（幂等，失败静默）。
     if (projectId) {
       try {
-        for (const role of roles) ensureRoleProfile(projectId, role);
+        for (const role of roles) await ensureRoleProfile(projectId, role);
       } catch {
         // 同步失败不阻断列表返回。
       }
@@ -272,7 +276,7 @@ export function registerRoleProfileIpc(): void {
       }
       // 首次供给后按用户开关应用协作配置。
       try {
-        configureA2aForRoleProfiles(projectId);
+        await configureA2aForRoleProfiles(projectId);
       } catch {
         // 协作配置失败不阻断列表返回。
       }

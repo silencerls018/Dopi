@@ -24,7 +24,7 @@ vi.mock('./workbuddyAgent/service', () => ({
   getWorkBuddyAgentStatus: async () => ({}), refreshWorkBuddyAgentStatus: async () => ({}), configureWorkBuddyAgent: vi.fn(), setWorkBuddyAgentEnabled: vi.fn(),
 }));
 vi.mock('./codexAgent/service', () => ({
-  resolveCodexAgentEntry: () => fixture.entry, prepareCodexCli: fixture.install,
+  discoverCodexAgentEntry: async () => fixture.entry, prepareCodexCli: fixture.install,
   getCodexAgentStatus: async () => ({}), refreshCodexAgentModels: vi.fn(), configureCodexAgent: vi.fn(), setCodexAgentEnabled: vi.fn(),
 }));
 import { registerQoderAgentIpc } from './qoderAgent/ipc';

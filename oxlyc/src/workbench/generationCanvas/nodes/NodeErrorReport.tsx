@@ -1,12 +1,14 @@
 import React from 'react'
 import { useTranslation } from 'react-i18next'
-import { IconAlertTriangle, IconChevronDown, IconChevronRight, IconRefresh, IconReplace, IconSettings } from '@tabler/icons-react'
-import { cn } from '../../../utils/cn'
+import { IconAlertTriangle, IconChevronDown, IconChevronRight, IconCircleCheck, IconRefresh, IconReplace, IconSettings } from '@tabler/icons-react'
+import doubaoLogo from '../../../assets/vendor-logos/doubao.png'
 import { WorkbenchButton } from '../../../design'
 import { isKnownVendor } from '../../../config/knownVendors'
 import { setPendingCustomCallIntent } from '../../../ui/onboarding/customCallIntent'
 import { isComfyuiVendorKey } from '../runner/comfyuiTaskControl'
 import { nodeSelectedModelAddress } from './controls/parameterControlModel'
+import { canReconnectDoubao, reconnectDoubaoMedia } from './doubaoReconnect'
+import { doubaoRuntimeWaitState } from '../../observability/classifyError'
 import { classifyGenerationError } from '../runner/generationRunController'
 import { narrateErrorActionLabel, type GenerationErrorAction } from '../../observability/narrate'
 
@@ -41,14 +43,54 @@ export function NodeErrorReport({
 }): JSX.Element {
   const { t } = useTranslation()
   const report = React.useMemo(() => classifyGenerationError(message), [message])
+  const [showRaw, setShowRaw] = React.useState(false)
+  const [copied, setCopied] = React.useState(false)
+  const rootRef = React.useRef<HTMLDivElement>(null)
+  const bodyRef = React.useRef<HTMLDivElement>(null)
+  const address = React.useMemo(() => nodeSelectedModelAddress(meta), [meta])
+  const doubao = canReconnectDoubao(report.raw, address)
+  const [connection, setConnection] = React.useState<{ state: 'pending' | 'ready' | 'failed'; error?: string }>()
+  React.useEffect(() => { setConnection(undefined) }, [message, address.modelKey, address.vendorKey])
+  const connecting = doubao && connection?.state === 'pending'
+  const connected = doubao && connection?.state === 'ready'
+  const waiting = doubao && !connected && !connecting && doubaoRuntimeWaitState(connection?.error || report.raw)
+  const reason = !doubao ? report.reason
+    : connected ? t('generationCommon.error.doubaoConnected')
+    : waiting ? t('generationCommon.error.doubaoChatPending')
+    : t('generationCommon.error.doubaoOffline')
+  const hint = !doubao ? report.hint
+    : connecting ? t('generationCommon.error.doubaoLoadingHint')
+    : waiting ? t('generationCommon.error.doubaoChatHint')
+    : connection?.error || t(connected ? 'generationCommon.error.doubaoReady' : 'generationCommon.error.doubaoReconnectHint')
+  const diagnostic = doubao && connection?.error && connection.error !== report.raw
+    ? connection.error + '\n\n' + report.raw : report.raw
+  React.useLayoutEffect(() => {
+    const body = bodyRef.current
+    if (doubao && body) body.scrollTop = body.querySelector('pre')?.offsetTop ?? 0
+  }, [doubao, showRaw])
+
+  async function handleReconnect(event: React.MouseEvent) {
+    event.stopPropagation()
+    if (!doubao || connecting) return
+    const attempt = { state: 'pending' } as const
+    setShowRaw(false)
+    setConnection(attempt)
+    try {
+      await reconnectDoubaoMedia(address)
+      setConnection(current => current === attempt ? { state: 'ready' } : current)
+    } catch (error) {
+      const message = error instanceof Error ? error.message : t('generationCommon.error.doubaoFailed')
+      setConnection(current => current === attempt ? { state: 'failed', error: message } : current)
+    }
+  }
   // 自定义调用入口目标：节点当前模型属于「自定义/中转家」才给（内置家各有专属通道，不添噪音）。
   const customCallTarget = React.useMemo(() => {
-    const { modelKey, vendorKey } = nodeSelectedModelAddress(meta)
+    const { modelKey, vendorKey } = address
     if (!modelKey || !vendorKey || !CUSTOM_CALL_HINT_KINDS.has(report.kind)) return null
     if (isKnownVendor(vendorKey)) return null
     if (vendorKey === 'dreamina' || vendorKey === 'codex-local' || isComfyuiVendorKey(vendorKey)) return null
     return { vendorKey, modelKey, label: modelKey }
-  }, [meta, report.kind])
+  }, [address, report.kind])
 
   const handleOpenCustomCall = React.useCallback(
     (event: React.MouseEvent) => {
@@ -59,10 +101,6 @@ export function NodeErrorReport({
     },
     [customCallTarget],
   )
-  const [showRaw, setShowRaw] = React.useState(false)
-  const [copied, setCopied] = React.useState(false)
-  const rootRef = React.useRef<HTMLDivElement>(null)
-
   const handleRetry = React.useCallback(
     (event: React.MouseEvent) => {
       event.stopPropagation()
@@ -87,7 +125,7 @@ export function NodeErrorReport({
     [t],
   )
 
-  /** 「去模型接入」复用已有全局事件（AssistantErrorCard 同一条，不造第二套入口）。 */
+  /** 「去模型接入」复用已有全局事件。 */
   const handleOpenModelAccess = React.useCallback((event: React.MouseEvent) => {
     event.stopPropagation()
     window.dispatchEvent(new CustomEvent('oxlyc-open-model-catalog'))
@@ -98,50 +136,56 @@ export function NodeErrorReport({
     'switch-model': handleSwitchModel,
     'open-model-access': handleOpenModelAccess,
   }
-  const primaryAction = actionHandlers[report.primary] ? report.primary : 'open-model-access'
-  const secondaryAction = report.secondary !== primaryAction && actionHandlers[report.secondary] ? report.secondary : null
+  const primaryAction = doubao && onRetry ? 'retry' : actionHandlers[report.primary] ? report.primary : 'open-model-access'
+  const secondaryAction = doubao && onRetry ? 'switch-model' : report.secondary !== primaryAction && actionHandlers[report.secondary] ? report.secondary : null
 
   const handleCopy = React.useCallback(
     async (event: React.MouseEvent) => {
       event.stopPropagation()
       try {
-        await navigator.clipboard.writeText(report.raw)
+        await navigator.clipboard.writeText(diagnostic)
         setCopied(true)
         window.setTimeout(() => setCopied(false), 1200)
       } catch {
         /* read-only env */
       }
     },
-    [report.raw],
+    [diagnostic],
   )
+
+  const details = showRaw ? (
+    <pre
+      className="mb-2 max-h-[88px] select-text overflow-auto whitespace-pre-wrap break-all rounded-oxlyc-sm bg-oxlyc-ink-05 p-2 font-oxlyc-mono text-micro text-oxlyc-ink-60"
+      onPointerDown={(event) => event.stopPropagation()}
+    >
+      {diagnostic}
+    </pre>
+  ) : null
 
   return (
     <div
       ref={rootRef}
-      role="alert"
-      aria-label={t('generationCommon.error.failedAria', { reason: report.reason })}
-      className={cn(
-        'absolute inset-0 z-[5] flex flex-col rounded-oxlyc p-4',
-        // 不透明浅红底：盖住下面的棋盘格占位，缩放时也一眼看出是失败态。
-        'bg-[color-mix(in_oklch,var(--workbench-danger)_5%,var(--oxlyc-paper))]',
-        'border border-[color-mix(in_oklch,var(--workbench-danger)_24%,transparent)]',
-      )}
+      role={connected ? 'status' : 'alert'}
+      aria-label={connected ? reason : t('generationCommon.error.failedAria', { reason })}
+      data-doubao-connection={doubao ? (connection?.state ?? 'offline') : undefined}
+      className="generation-node-error absolute inset-0 z-[5] flex flex-col rounded-oxlyc p-4"
       // 不拦 pointerdown：错误卡 inset-0 盖住整个节点正文，若 stopPropagation 会让节点**拖不动也选不中**
       // （用户真机反馈）。放行 → 节点可拖可选、参数框正常弹；复制错误详情走卡里的「复制详情」按钮（不靠划选）。
     >
-      <div className="flex items-start gap-2">
-        <IconAlertTriangle size={16} stroke={1.6} className="mt-[1px] shrink-0 text-workbench-danger" />
-        <span className="select-text cursor-text text-body font-bold leading-snug text-oxlyc-ink">{report.reason}</span>
-      </div>
       {/* 正文区独立滚动 —— 这一层是结构保证，不是样式偏好：错误卡铺满节点正文，而节点可以很小，
           hint + 上游原话却可以很长。不给正文独立滚动，长文案会把整排动作按钮顶出卡外，用户连
           「换个模型」都点不到（2026-07-31 走查几何断言抓到：436×245 的节点上按钮底边越界）。
           内容短时它照旧撑满剩余高度，按钮仍贴底，视觉与旧版一致。
           onWheel 停冒泡：画布用 bubble 阶段的 wheel 缩放，不停的话在卡里滚 = 缩放画布。 */}
-      <div className="mt-2 min-h-0 flex-1 overflow-y-auto" onWheel={(event) => event.stopPropagation()}>
-        {report.hint || customCallTarget ? (
+      <div ref={bodyRef} className="generation-node-error__body min-h-0 flex-1 overflow-y-auto" onWheel={(event) => event.stopPropagation()}>
+        <div className="mb-2 flex items-start gap-2">
+          {connected ? <IconCircleCheck size={16} stroke={1.8} className="mt-[1px] shrink-0 text-oxlyc-accent" />
+            : <IconAlertTriangle size={16} stroke={1.8} className="mt-[1px] shrink-0 text-oxlyc-danger" />}
+          <span className="select-text cursor-text text-body font-semibold leading-snug text-oxlyc-ink">{reason}</span>
+        </div>
+        {hint || customCallTarget ? (
           <p className="select-text cursor-text text-caption leading-relaxed text-oxlyc-ink-60">
-            {report.hint}
+            {hint}
             {customCallTarget ? (
               <button
                 type="button"
@@ -158,34 +202,39 @@ export function NodeErrorReport({
             break-words 不能省：上游原话常是一整串没有空格的 JSON/URL（如方舟的
             `{"code":"InputImageSensitiveContentDetected.PrivacyInformation",…}`），窄节点上会横向
             溢出被切掉右半截（同一次走查截图抓到）。 */}
-        {report.providerMessage ? (
+        {!doubao && report.providerMessage ? (
           <p className="mt-2 select-text cursor-text break-words rounded-oxlyc-sm bg-oxlyc-ink-05 p-2 text-caption leading-relaxed text-oxlyc-ink-60">
             <span className="text-oxlyc-ink-40">{t('generationCommon.error.providerMessage')}</span>
             {report.providerMessage}
           </p>
         ) : null}
+        {doubao && details}
       </div>
 
-      {showRaw ? (
-        <pre
-          className="mb-2 max-h-[88px] select-text overflow-auto whitespace-pre-wrap break-all rounded-oxlyc-sm bg-oxlyc-ink-05 p-2 font-oxlyc-mono text-micro text-oxlyc-ink-60"
-          onPointerDown={(event) => event.stopPropagation()}
-        >
-          {report.raw}
-        </pre>
+      {!doubao && details}
+      {doubao && !connected ? (
+        <div className="generation-node-error__connect">
+          <WorkbenchButton size="sm" data-doubao-reconnect="" loading={connecting}
+            onPointerDown={event => event.stopPropagation()} onClick={handleReconnect}>
+            {!connecting && <img src={doubaoLogo} alt="" className="h-5 w-5 rounded-full" />}
+            {connecting ? t('generationCommon.error.doubaoConnecting')
+              : waiting ? t('generationCommon.error.doubaoVerify') : t('generationCommon.error.doubaoRestart')}
+          </WorkbenchButton>
+        </div>
       ) : null}
 
       {/* 主动作按类型走（narrate 的 ACTION_BY_KIND）：确定性失败给「换个模型/去模型接入」，
           偶发失败才给「重试」。以前一律红「重试」，和「重试还会是同样结果」的文案自相矛盾。 */}
-      <div className="flex items-center gap-2">
+      <div className="generation-node-error__actions flex items-center gap-2">
         {(() => {
           const PrimaryIcon = ACTION_ICON[primaryAction]
           return (
             <WorkbenchButton
               size="sm"
+              disabled={connecting}
               onClick={actionHandlers[primaryAction]}
               aria-label={narrateErrorActionLabel(primaryAction, 'primary')}
-              className="bg-workbench-danger text-oxlyc-paper border-0 hover:bg-workbench-danger-soft"
+              className="bg-oxlyc-ink text-oxlyc-paper border-0 hover:bg-oxlyc-ink-80"
             >
               <PrimaryIcon size={13} stroke={1.6} />
               {narrateErrorActionLabel(primaryAction, 'primary')}

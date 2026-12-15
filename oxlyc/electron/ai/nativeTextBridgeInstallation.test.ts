@@ -14,7 +14,7 @@ vi.mock('./workbuddyAgent/installationDiscovery', async original => ({
   resolveWorkBuddyEntry: () => null, discoverWorkBuddyPaths: async () => [], discoveredWorkBuddyPaths: () => [],
   readWorkBuddyInstallationHint: () => null, rememberWorkBuddyInstallation: vi.fn(),
 }));
-vi.mock('../catalog/codexCli', async original => ({ ...await original<typeof import('../catalog/codexCli')>(), resolveCodexBin: () => path.join(fixture.root, 'missing-codex.exe') }));
+vi.mock('../catalog/codexCli', async original => ({ ...await original<typeof import('../catalog/codexCli')>(), discoverCodexBin: async () => path.join(fixture.root, 'missing-codex.exe') }));
 vi.mock('./antigravityAgent/workerLaunch', async original => ({ ...await original<typeof import('./antigravityAgent/workerLaunch')>(), resolveAntigravityAgentEntry: () => null }));
 import { writeNativeTextCompatibility } from '../settings/nativeTextCompatibility';
 import { startQoderAgentBackendAtBoot } from './qoderAgent/service';

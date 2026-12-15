@@ -1,0 +1,82 @@
+import { ZodError } from 'zod'
+import { CanvasOperationRejected, CanvasResourceRejected, readCanvasOperationRejection } from '../shared/canvasOperationRejected'
+import { CANVAS_CREATIVE_SKILL_TOOL } from '../shared/canvasCreativeSkills'
+import { CANVAS_CHAT_ATTACHMENT_TOOL } from '../shared/canvasAttachments'
+import { assetPromptRewriteTool } from '../shared/assetPromptRewriteTool'
+import { DRAMA_ANALYSIS_TOOL } from '../shared/dramaAnalysisTool'
+import { botShotTool } from '../bots/shotBlockingTool'
+import type { readCanvas } from './canvasGraph'
+import { canvasReadView } from './canvasReadView'
+import { isCanvasAttachmentResult } from './canvasAttachmentResult'
+import { OXLYC_LIVE_DRAFT_UI_URI, buildOxlycDraftFromGenerate } from './mcpAppWidget'
+import type { McpTransport } from './mcpProtocol'
+
+// 哪些工具挂活 widget（tool.name → ui:// 资源）。目前 oxlyc_generate（活生成面板）。
+export const TOOL_UI_RESOURCE: Record<string, string> = {
+  oxlyc_generate: OXLYC_LIVE_DRAFT_UI_URI,
+}
+
+export function canvasRejectionReceipt(error: unknown) {
+  let refusal = readCanvasOperationRejection(error)
+  if (error instanceof ZodError) {
+    const fields = [...new Set(error.issues.map(issue => issue.path.join('.')).filter(Boolean))].slice(0, 8)
+    refusal = new CanvasOperationRejected('参数与工具声明不符。请按工具目录核对字段后再调用。' +
+      (fields.length ? ' 请检查 ' + fields.join('、') + '。' : ''), 'invalid_arguments')
+  }
+  if (!refusal) return
+  const { reason, reviewed, message } = refusal
+  // A stale reference is a recoverable refusal within a live turn. Never retry
+  // or substitute the resource here. Only suggest the selection from that lease.
+  if (refusal instanceof CanvasResourceRejected) {
+    const selected = refusal.selectedSkillId
+    return { status: 'blocked', performed: false, reason, message,
+      instruction: '停止重试该参数。附件只用本轮清单中的 attachmentId。' + (selected
+        ? '本轮所选 Skill 的正文和文件清单见当前消息或下列读取操作。包内文件用同一 name 和 files 中的 resource 读取。'
+        : '本轮未选择用户 Skill。如缺少必要的文件，请用户重新附加。'),
+      ...(selected && { selectedSkill: { name: CANVAS_CREATIVE_SKILL_TOOL, arguments: { name: selected } } }) }
+  }
+  return { status: reason === 'awaiting_user' ? 'awaiting_user' : 'blocked', performed: false, reason, message,
+    ...(reviewed && { reviewed: { target: reviewed.target, effects: reviewed.effects, nodeIds: reviewed.nodeIds } }) }
+}
+
+// tool result 载荷：文本兜底（宿主无 UI 时也看得到，且 content[].text 不变=终端体验零回归）+ 挂 widget 的
+// 工具额外带 structuredContent.oxlycDraft（宿主注入 iframe/window.openai 渲活生成面板）+ _meta.ui.resourceUri
+// （标准）与 openai/outputTemplate（ChatGPT 别名）。always 附——宿主不支持则忽略这些附加字段（spec 设计），
+// 跨 Claude/ChatGPT/参考宿主通用（P4）；不 gate on 客户端声明，否则 ChatGPT 不声明该扩展就拿不到 widget。
+export async function buildToolResultPayload(transport: McpTransport, toolName: string, args: Record<string, unknown>, result: unknown): Promise<Record<string, unknown>> {
+  if (toolName === assetPromptRewriteTool.name && args.action === 'material' && result && typeof result === 'object' && 'data' in result) {
+    const image = result as { data?: string; mimeType?: string }
+    if (typeof image.data !== 'string' || !image.mimeType?.startsWith('image/')) throw new Error('写词 Skill 参考图无效')
+    return { content: [{ type: 'image', data: image.data, mimeType: image.mimeType }] }
+  }
+  if (toolName === DRAMA_ANALYSIS_TOOL && args.action === 'reference') {
+    const image = result as { data?: string; mimeType?: string } | null
+    if (!image || typeof image.data !== 'string' || !image.mimeType?.startsWith('image/')) throw new Error('无法读取此任务绑定的参考图')
+    return { content: [{ type: 'image', data: image.data, mimeType: image.mimeType }] }
+  }
+  if (toolName === CANVAS_CHAT_ATTACHMENT_TOOL) {
+    if (!transport.canvasAttachments || !isCanvasAttachmentResult(result)) throw new Error('附件读取结果不是可信本地服务返回的内容')
+    return { content: result.content, ...(result.isError ? { isError: true } : {}) }
+  }
+  if (toolName === 'oxlyc_read_canvas') {
+    return { content: [{ type: 'text', text: JSON.stringify(canvasReadView(result as ReturnType<typeof readCanvas>, args, { nativeOverview: transport.nativeCanvasOverview })) }] }
+  }
+  const preview = ((toolName==='oxlyc_generate' && args.intent==='image' && args.blockingForVideoNodeId) ||
+    (toolName===botShotTool.name && args.action==='generate')) ? await transport.shotPreview?.(args,result) : undefined
+  const payload: Record<string, unknown> = { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }, ...(preview ? [preview] : [])] }
+  const uiUri = TOOL_UI_RESOURCE[toolName]
+  if (toolName === 'oxlyc_generate' && uiUri) {
+    payload.structuredContent = {
+      oxlycDraft: buildOxlycDraftFromGenerate({
+        intent: typeof args.intent === 'string' ? args.intent : undefined,
+        prompt: typeof args.prompt === 'string' ? args.prompt : undefined,
+        projectId: typeof args.projectId === 'string' ? args.projectId : undefined,
+        vendor: typeof args.vendor === 'string' ? args.vendor : undefined,
+        modelKey: typeof args.modelKey === 'string' ? args.modelKey : undefined,
+        result,
+      }),
+    }
+    payload._meta = { ui: { resourceUri: uiUri }, 'openai/outputTemplate': uiUri }
+  }
+  return payload
+}

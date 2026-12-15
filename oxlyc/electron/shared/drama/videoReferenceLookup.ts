@@ -34,7 +34,7 @@ export function createDramaVideoLookup<T extends Version>(cards: readonly T[]) {
       .flatMap(row => [row.name, ...row.aliases]))
     for (const alias of card.reservedBaseAliases || []) otherNames.add(alias)
     const oldDefault = !prior && !!id && id !== card.id && !!title && otherNames.has(title)
-    const name = title && title !== prior && !oldDefault ? title : card.name
+    const name = title && (meta.canvasTitleOverride === true || title !== prior && !oldDefault) ? title : card.name
     const oldAliases = [prior, typeof meta.referenceTag === 'string' ? meta.referenceTag.replace(/^@/, '') : '',
       ...(Array.isArray(meta.referenceAliases) ? meta.referenceAliases : [])]
       .filter((s): s is string => typeof s === 'string' && !!s && !otherNames.has(s))

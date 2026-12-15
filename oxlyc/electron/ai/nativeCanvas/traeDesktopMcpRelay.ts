@@ -1,5 +1,6 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import http from 'node:http';
+import { listenCanvasRelay } from './listenCanvasRelay';
 import type { CanvasMcpClient, CanvasMcpResult, CanvasMcpTool } from './mcpClient';
 
 const MAX_BODY_BYTES = 4 * 1024 * 1024;
@@ -155,20 +156,8 @@ export async function createTraeDesktopMcpRelay(
   };
   signal.addEventListener('abort', close, { once: true });
   try {
-    await new Promise<void>((resolve, reject) => {
-      const cleanup = () => { server.off('error', fail); signal.removeEventListener('abort', abort); };
-      const fail = (error: Error) => { cleanup(); reject(error); };
-      const abort = () => { cleanup(); reject(new Error('已停止')); };
-      signal.addEventListener('abort', abort, { once: true });
-      server.once('error', fail);
-      server.listen(0, '127.0.0.1', () => {
-        cleanup();
-        if (closed || signal.aborted) { close(); reject(new Error('已停止')); } else resolve();
-      });
-    });
+    const port = await listenCanvasRelay(server, signal);
     signal.throwIfAborted();
-    const address = server.address();
-    if (!address || typeof address === 'string') throw new Error('无法启动 TRAE 画布工具连接');
-    return { url: `http://127.0.0.1:${address.port}/mcp`, headers: { Authorization: authorization }, close };
+    return { url: `http://127.0.0.1:${port}/mcp`, headers: { Authorization: authorization }, close };
   } catch (error) { close(); throw error; }
 }

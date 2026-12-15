@@ -9,16 +9,19 @@ import { WorkbenchButton } from '../../../design'
 import { useGenerationCanvasStore } from '../store/generationCanvasStore'
 import { waveIndexByNode } from '../runner/dependencyWaves'
 import { useBatchPlanPreviewStore } from './batchPlanPreview'
+import { useProjectCanvasStore } from '../../project/projectCanvasStore'
 
 export function BatchPlanOverlay() {
   const { t } = useTranslation()
   const plan = useBatchPlanPreviewStore((state) => state.plan)
+  const origin = useBatchPlanPreviewStore((state) => state.origin)
+  const visible = useProjectCanvasStore(state => state.projectId === origin?.projectId && state.activeCanvasId === origin?.canvasId)
   const cancel = useBatchPlanPreviewStore((state) => state.cancel)
   const confirm = useBatchPlanPreviewStore((state) => state.confirm)
   const nodes = useGenerationCanvasStore((state) => state.nodes)
   const zoom = useGenerationCanvasStore((state) => state.canvasZoom)
   const offset = useGenerationCanvasStore((state) => state.canvasOffset)
-  if (!plan) return null
+  if (!plan || !visible) return null
 
   const waveByNode = waveIndexByNode(plan)
   const blockedById = new Map(plan.blocked.map((item) => [item.nodeId, item]))

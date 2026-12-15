@@ -4,6 +4,9 @@ import { IconClockSearch, IconRefresh } from '@tabler/icons-react'
 import { cn } from '../../../utils/cn'
 import { WorkbenchButton } from '../../../design'
 import { recoverableProviderReason } from '../runner/recoverableTimeout'
+import { selectedVendor } from '../runner/catalogTaskResolve'
+import type { GenerationCanvasNode } from '../model/generationCanvasTypes'
+import { doubaoAspectRecovery } from '../store/doubaoAspectRecovery'
 
 /**
  * 可找回态（recoverable）—— 节点正文内联面板。
@@ -16,16 +19,21 @@ import { recoverableProviderReason } from '../runner/recoverableTimeout'
 export function NodeRecoverableReport({
   onRecover,
   onDismiss,
-  reason,
+  node,
 }: {
   onRecover?: () => Promise<void>
   onDismiss?: () => void
-  /** 查询失败的真实原因（如「6home 会话已失效，请重新登录」）——不给用户看等于让他对着原因干等。 */
-  reason?: string
+  node: GenerationCanvasNode
 }): JSX.Element {
   const { t } = useTranslation()
   const [pending, setPending] = React.useState(false)
-  const description = recoverableProviderReason(reason) || t('generationCommon.recoverable.description')
+  const original = doubaoAspectRecovery(node)
+  const reason = selectedVendor(node) === 'sixhome' ? recoverableProviderReason(node.error) : undefined
+  const title = original ? t('generationCommon.recoverable.originalTitle') : t('generationCommon.recoverable.title')
+  const description = original
+    ? t('generationCommon.recoverable.originalDescription', { size: original.current.size.replace('x', '×'), ratio: original.current.ratio })
+    : reason || t('generationCommon.recoverable.description')
+  const action = original ? t('generationCommon.recoverable.originalAction') : t('generationCommon.recoverable.recover')
 
   const handleRecover = React.useCallback(
     async (event: React.MouseEvent) => {
@@ -52,9 +60,10 @@ export function NodeRecoverableReport({
   return (
     <div
       role="status"
-      aria-label={t('generationCommon.recoverable.aria')}
+      aria-label={original ? title : t('generationCommon.recoverable.aria')}
       className={cn(
-        'absolute inset-0 z-[5] flex min-w-0 flex-col gap-1 overflow-hidden rounded-oxlyc px-3 py-1.5',
+        // 旧结果的历史和拆开按钮在 z-[8]，取回操作必须盖住它们。
+        'absolute inset-0 z-10 flex min-w-0 flex-col gap-1 overflow-hidden rounded-oxlyc px-3 py-1.5',
         // 不透明纸底盖住棋盘格占位；细描边用中性 line（非 danger）——一眼是「等待中/可找回」不是「失败」。
         'bg-oxlyc-paper border border-oxlyc-line',
       )}
@@ -62,12 +71,13 @@ export function NodeRecoverableReport({
       <div className="flex shrink-0 items-center gap-2 pr-7">
         <IconClockSearch size={16} stroke={1.6} className="mt-[1px] shrink-0 text-oxlyc-ink-60" />
         <span className="select-text cursor-text text-body font-bold leading-snug text-oxlyc-ink">
-          {t('generationCommon.recoverable.title')}
+          {title}
         </span>
       </div>
       <p className="min-h-0 flex-1 select-text cursor-text overflow-y-auto overscroll-contain [overflow-wrap:anywhere] text-caption leading-snug text-oxlyc-ink-60"
         onWheel={event => { if (event.currentTarget.scrollHeight > event.currentTarget.clientHeight) event.stopPropagation() }}>
         {description}
+        {original?.older && t('generationCommon.recoverable.originalHistory')}
       </p>
 
       <div className="flex shrink-0 flex-wrap items-center justify-between gap-x-2 gap-y-1" onPointerDown={event => event.stopPropagation()}>
@@ -79,11 +89,11 @@ export function NodeRecoverableReport({
             className="bg-oxlyc-ink text-oxlyc-paper border-0 hover:bg-oxlyc-accent disabled:opacity-50"
           >
             {!pending && <IconRefresh size={13} stroke={1.6} />}
-            {pending ? t('generationCommon.recoverable.recovering') : t('generationCommon.recoverable.recover')}
+            {pending ? t('generationCommon.recoverable.recovering') : action}
           </WorkbenchButton>
         ) : null}
         {onDismiss ? (
-          <button type="button" onClick={handleDismiss} className="whitespace-nowrap text-caption text-oxlyc-ink-60 hover:text-oxlyc-ink">
+          <button type="button" disabled={pending} onClick={handleDismiss} className="whitespace-nowrap text-caption text-oxlyc-ink-60 hover:text-oxlyc-ink">
             {t('generationCommon.recoverable.dismiss')}
           </button>
         ) : null}

@@ -59,7 +59,7 @@ export function resolveWorkspaceFilePath(rootPath: string, relativePath: string)
   let absolutePath: string;
   try { absolutePath = resolveMediaPath(root, raw); }
   catch (error) {
-    if (error instanceof Error && error.message.includes('inside the selected workspace')) throw new Error('relativePath escapes workspace');
+    if (error instanceof Error && error.message.includes('inside the selected workspace')) throw new Error('relativePath escapes workspace', { cause: error });
     throw error;
   }
   if (!absolutePath.startsWith(`${root}${path.sep}`) && absolutePath !== root) {

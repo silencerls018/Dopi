@@ -4,7 +4,7 @@
   --oxlyc-ink: oklch(0.22 0.01 80);
   --oxlyc-ink-80: oklch(0.32 0.01 80);
   --oxlyc-ink-60: oklch(0.50 0.01 80);
-  --oxlyc-ink-40: oklch(0.68 0.01 80);
+  --oxlyc-ink-40: oklch(0.545 0.012 80);
   --oxlyc-ink-30: oklch(0.78 0.01 80);
   --oxlyc-ink-20: oklch(0.88 0.005 80);
   --oxlyc-ink-10: oklch(0.94 0.003 80);
@@ -13,11 +13,12 @@
   --oxlyc-line-soft: oklch(0.95 0.003 80);
   --oxlyc-accent: var(--oxlyc-studio-accent);
   --oxlyc-studio-accent: oklch(0.53 0.17 280);
-  --oxlyc-studio-bg: oklch(0.985 0.003 90);
+  --oxlyc-studio-bg: oklch(0.966 0.009 83);
   --oxlyc-studio-surface: oklch(1 0 0);
   --oxlyc-surface-border: color-mix(in srgb, var(--oxlyc-ink) 16%, transparent);
-  --oxlyc-grid-image: radial-gradient(circle, color-mix(in srgb, var(--oxlyc-ink) 10%, transparent) 0.8px, transparent 1px);
+  --oxlyc-grid-image: radial-gradient(circle, color-mix(in srgb, var(--oxlyc-ink) 6%, transparent) 0.8px, transparent 1px);
   --oxlyc-grid-size: 12px 12px;
+  --oxlyc-focus: var(--oxlyc-accent);
   --oxlyc-focus-soft: color-mix(in srgb, var(--oxlyc-accent) 18%, transparent);
   --oxlyc-media-ground: oklch(0.13 0.007 270);
   --oxlyc-media-success: oklch(0.80 0.13 155);
@@ -31,7 +32,7 @@
   --oxlyc-media-ink: oklch(0.96 0.003 270);
   /* ⚠️ 必须 in srgb，别改回 in oklch —— oklch 会对色相走最短弧插值，把 accent(h250) 拽向 paper 被钉死的
      色相（浅 h=0 → 粉 h≈347 / 暗 h=80 → 橄榄绿 h≈124）。完整原委见 tailwind.config.ts 同名 token（运行时真源）。 */
-  --oxlyc-accent-soft: color-mix(in srgb, var(--oxlyc-accent) 12%, var(--oxlyc-paper));
+  --oxlyc-accent-soft: color-mix(in srgb, var(--oxlyc-accent) 9%, var(--oxlyc-paper));
   /* 根层语义红。--workbench-danger 只活在 .workbench-shell 作用域里，Portal 到 body 的浮层（任务中心等）
      够不到它、会静默退回继承色（走查实锤读到 rgb(201,201,201)）——根层浮层一律用这个。 */
   --oxlyc-danger: oklch(0.55 0.20 27);
@@ -62,9 +63,9 @@
   --oxlyc-radius: 10px;
   --oxlyc-radius-lg: 16px;
   --oxlyc-transition-fast: 140ms cubic-bezier(.2, .7, .3, 1);
-  --oxlyc-font-sans: "Inter Variable", Inter, -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", system-ui, sans-serif;
-  --oxlyc-font-display: "Fraunces Variable", Fraunces, "Inter Variable", Inter, serif;
-  --oxlyc-font-mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
+  --oxlyc-font-sans: "Inter Variable", Inter, -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans CJK SC", system-ui, sans-serif;
+  --oxlyc-font-display: "Fraunces Variable", Fraunces, "Songti SC", "Noto Serif CJK SC", SimSun, serif;
+  --oxlyc-font-mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", "PingFang SC", "Microsoft YaHei UI", "Noto Sans CJK SC", monospace;
 }
 
 /* 深色主题（统一 studio 中性底色）。⚠️ 运行时真源是 tailwind.config.ts 的 addBase（编译进 tailwind.generated.css）；
@@ -77,19 +78,19 @@
   --oxlyc-ink: oklch(0.93 0.006 85);
   --oxlyc-ink-80: oklch(0.84 0.006 85);
   --oxlyc-ink-60: oklch(0.70 0.006 85);
-  --oxlyc-ink-40: oklch(0.62 0.006 85);
+  --oxlyc-ink-40: oklch(0.675 0.009 85);
   --oxlyc-ink-30: oklch(0.50 0.006 85);
-  --oxlyc-ink-20: oklch(0.42 0.006 85);
-  --oxlyc-ink-10: oklch(0.34 0.006 85);
-  --oxlyc-ink-05: oklch(0.30 0.006 85);
-  --oxlyc-line: oklch(0.36 0.007 80);
-  --oxlyc-line-soft: oklch(0.31 0.007 80);
+  --oxlyc-ink-20: oklch(0.42 0.008 277);
+  --oxlyc-ink-10: oklch(0.34 0.008 277);
+  --oxlyc-ink-05: oklch(0.30 0.008 277);
+  --oxlyc-line: oklch(0.36 0.009 277);
+  --oxlyc-line-soft: oklch(0.31 0.008 277);
   --oxlyc-accent: var(--oxlyc-studio-accent);
   --oxlyc-studio-accent: oklch(0.74 0.135 280);
-  --oxlyc-studio-bg: oklch(0.17 0.004 270);
-  --oxlyc-studio-surface: oklch(0.215 0.005 270);
+  --oxlyc-studio-bg: oklch(0.192 0.007 277);
+  --oxlyc-studio-surface: oklch(0.245 0.009 277);
   /* in srgb 同上：暗色 paper h=80，走 oklch 会把选中态混成橄榄绿。 */
-  --oxlyc-accent-soft: color-mix(in srgb, var(--oxlyc-accent) 26%, var(--oxlyc-paper));
+  --oxlyc-accent-soft: color-mix(in srgb, var(--oxlyc-accent) 18%, var(--oxlyc-paper));
   --oxlyc-danger: oklch(0.72 0.16 25);
   --oxlyc-warning: oklch(0.78 0.13 75);
   --oxlyc-track-text: oklch(0.75 0.15 305);

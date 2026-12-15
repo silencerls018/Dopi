@@ -29,7 +29,7 @@ export function NodeCardBody({
   mediaProps?: Pick<React.HTMLAttributes<HTMLDivElement>, 'onDoubleClick'>
 }): JSX.Element {
   return (
-    <div ref={mediaRef} {...mediaProps}
+    <div ref={mediaRef} {...mediaProps} data-focus-body="card"
       className={renderKind === 'audio-strip' ? 'w-full h-full overflow-visible' : 'w-full h-full rounded-oxlyc shadow-oxlyc-md overflow-hidden ring-1 ring-inset ring-oxlyc-line'}>
       {renderKind === 'character-card' && <CharacterCardNode node={node} onNaturalSize={onNaturalSize} />}
       {renderKind === 'scene-card' && <SceneCardNode node={node} onNaturalSize={onNaturalSize} />}

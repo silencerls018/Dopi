@@ -11,6 +11,7 @@ import json
 import os
 import re
 import uuid
+from contextlib import closing, contextmanager
 from pathlib import Path
 
 from hermes_constants import get_hermes_home
@@ -23,6 +24,28 @@ def _root():
 
 def _normalized(directory):
     return os.path.normcase(os.path.abspath(directory))
+
+
+@contextmanager
+def _session_reader(database):
+    """Read the profile's own session headers and Hermes' canonical compression tip."""
+    try:
+        import persistence_assembly
+    except ModuleNotFoundError as error:
+        if error.name != 'persistence_assembly':
+            raise
+        persistence_assembly = None
+    if persistence_assembly is not None and hasattr(persistence_assembly, 'open_persistence_reader'):
+        with persistence_assembly.open_persistence_reader(database) as store:
+            def session_row(session_id):
+                session = store.sessions.get(session_id)
+                return session.as_session_row() if session is not None else None
+            yield session_row, store.lineage.tip
+    else:
+        # Older supported Hermes builds expose the same reads on SessionDB.
+        from hermes_state import SessionDB
+        with closing(SessionDB(db_path=database, read_only=True)) as db:
+            yield db.get_session, db.get_compression_tip
 
 
 def _validate(binding):
@@ -58,12 +81,8 @@ def _scope(session_id):
     home = get_hermes_home().resolve()
     database = home / 'state.db'
     if session_id and database.is_file():
-        from hermes_state import SessionDB
-        db = SessionDB(db_path=database, read_only=True)
-        try:
-            row = db.get_session(session_id)
-        finally:
-            db.close()
+        with _session_reader(database) as (get_session, _):
+            row = get_session(session_id)
         directory = (row or {}).get('cwd')
         if directory:
             key = hashlib.sha256(_normalized(directory).encode()).hexdigest()
@@ -159,20 +178,18 @@ def _compression_work_ref(binding, role, session_id, turn_id):
     database = get_hermes_home().resolve() / 'state.db'
     if not database.is_file():
         return None
-    from hermes_state import SessionDB
-    db = SessionDB(db_path=database, read_only=True)
-    try:
-        current = db.get_session(session_id)
+    with _session_reader(database) as (get_session, compression_tip):
+        current = get_session(session_id)
         visited = {session_id}
         while current and len(visited) <= 128:
             parent_id = current.get('parent_session_id')
             if not parent_id or parent_id in visited:
                 return None
             visited.add(parent_id)
-            parent = db.get_session(parent_id)
+            parent = get_session(parent_id)
             # Fork/reset/delegate children are excluded by the official chain
             # resolver. A sibling or an old tip cannot inherit the binding.
-            if not parent or parent.get('end_reason') != 'compression' or db.get_compression_tip(parent_id) != session_id:
+            if not parent or parent.get('end_reason') != 'compression' or compression_tip(parent_id) != session_id:
                 return None
             file = _work_binding_file(binding, role, parent_id, turn_id)
             if file.is_file():
@@ -184,9 +201,6 @@ def _compression_work_ref(binding, role, session_id, turn_id):
                 return reference
             current = parent
         return None
-    finally:
-        db.close()
-
 
 def _bound_work_ref(binding, role, session_id, turn_id):
     if not (role and session_id and turn_id):
@@ -287,25 +301,20 @@ def _is_compression_successor(origin, current):
     database = get_hermes_home().resolve() / 'state.db'
     if not database.is_file():
         return False
-    from hermes_state import SessionDB
-    db = SessionDB(db_path=database, read_only=True)
-    try:
-        row, visited = db.get_session(current), {current}
+    with _session_reader(database) as (get_session, compression_tip):
+        row, visited = get_session(current), {current}
         while row and len(visited) <= 128:
             parent_id = row.get('parent_session_id')
             if not parent_id or parent_id in visited:
                 return False
             visited.add(parent_id)
-            parent = db.get_session(parent_id)
-            if not parent or parent.get('end_reason') != 'compression' or db.get_compression_tip(parent_id) != current:
+            parent = get_session(parent_id)
+            if not parent or parent.get('end_reason') != 'compression' or compression_tip(parent_id) != current:
                 return False
             if parent_id == origin:
                 return True
             row = parent
         return False
-    finally:
-        db.close()
-
 
 def _work_covers(candidate, prior):
     if any(candidate.get(key) != prior.get(key) for key in ('scope', 'source', 'sourceText', 'snapshotPath')):
@@ -449,31 +458,31 @@ def _route_work_message(binding, args, session_id, turn_id):
 
 def route_project_tool(tool_name, args, session_id='', **kwargs):
     native_board = tool_name.startswith('kanban_')
-    canvas = tool_name.startswith('mcp_') and '_oxlyc_' in tool_name
-    creative_execution = tool_name in {'terminal', 'execute_code'} and _work_role()
-    if not (native_board or canvas or tool_name == 'message_agent' or creative_execution):
+    project_mcp = tool_name.startswith('mcp_') and '_oxlyc_' in tool_name
+    # Leave native tools, including shell/code and process controls, entirely
+    # to the profile's Hermes toolsets, approvals and execution policy.
+    if not (native_board or project_mcp or tool_name == 'message_agent'):
         return None
     try:
         binding = _scope(session_id)
         if not binding:
             return None
-        if creative_execution:
-            # Preserve native process_manage: message_agent may require its
-            # poll fallback. Only model-authored shell/code calls are blocked;
-            # Hermes' internal DM runner and notification lifecycle are untouched.
-            return {'action': 'block', 'message': '本项目剧组岗位负责创作与交付，不执行终端或代码。读取/保存创作使用文件工具与 crew_work；协作按 message_agent 的原生回执处理。等待上游时结束本轮，不用脚本、sleep 或目录轮询；工程故障保留成果并向用户报告。'}
         if tool_name == 'message_agent':
             if (_root() / 'oxlyc-project.json').is_file():
                 return _route_work_message(binding, args, session_id, kwargs.get('turn_id', ''))
             # Native Bot Chat DMs are install-global, not project-addressed.
             # Never silently send a project message to that unrelated channel.
             return {'action': 'block', 'message': '此原生 BOT 私聊通道属于全局 Bot Chat；当前项目请使用项目群聊或本项目原生 Kanban 任务及评论通信。'}
-        if canvas:
+        if project_mcp:
             supplied = args.get('projectId')
             if supplied and supplied != binding['projectId']:
-                raise ValueError('画布请求属于其他项目')
-            # Listing projects is discovery, not a current-canvas operation.
+                raise ValueError('请求属于其他项目')
+            # Project discovery takes no project argument.
             if tool_name.endswith('_list_projects'):
+                return None
+            # ensureBotDramaServer registers drama_<hash> with credentials for one project.
+            # The endpoint resolves that scope while this hook may run in a separate process.
+            if re.match(r'^mcp__drama_[0-9a-f]{14}__oxlyc_', tool_name):
                 return None
             if tool_name.endswith('_oxlyc_crew_work'):
                 return _route_crew_work(binding, args, session_id, kwargs.get('turn_id', ''))

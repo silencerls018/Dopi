@@ -1,10 +1,11 @@
 import type { DynamicModelControl } from './controls/parameterControlModel'
 import { catalogControlInitialValue, controlInitialValue, isParameterControl } from './controls/parameterControlModel'
 
-export type ParameterGroup = 'ratio' | 'resolution' | 'duration' | 'audio' | 'count' | 'advanced'
+export type ParameterGroup = 'ratio' | 'background' | 'resolution' | 'duration' | 'audio' | 'count' | 'advanced'
 export function parameterGroup(control: Pick<DynamicModelControl, 'key'>): ParameterGroup {
   const key = control.key.replace(/^(?:native_|codex_prompt_)/, '').replace(/[-_]/g, '').toLowerCase()
   if (control.key === 'native_size') return 'resolution'
+  if (control.key === 'native_background') return 'background'
   if (/^(aspectratio|aspect|ratio.*|size|imagesize|videosize)$/.test(key)) return 'ratio'
   if (/^(resolution|videoresolution|outputresolution|quality)$/.test(key)) return 'resolution'
   if (/^(duration.*|seconds|videoduration|length|cliplength)$/.test(key)) return 'duration'
@@ -12,7 +13,7 @@ export function parameterGroup(control: Pick<DynamicModelControl, 'key'>): Param
   if (/^(count|n|numoutputs|numimages|batchsize|numberofimages)$/.test(key)) return 'count'
   return 'advanced'
 }
-export const parameterGroupOrder: ParameterGroup[] = ['ratio', 'resolution', 'duration', 'audio', 'count', 'advanced']
+export const parameterGroupOrder: ParameterGroup[] = ['ratio', 'background', 'resolution', 'duration', 'audio', 'count', 'advanced']
 export function parameterValue(control: DynamicModelControl, meta: Record<string, unknown>): string {
   return isParameterControl(control) ? controlInitialValue(control, meta) : catalogControlInitialValue(control, meta)
 }

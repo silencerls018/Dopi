@@ -2,6 +2,7 @@ import type { CrewPayload, CrewRole } from './crewDeliveryContract'
 import type { CrewSources } from './crewPromptComposer'
 import { digest } from './crewDeliveryStore'
 import { directorReferences } from './crewReferenceNames'
+import { expandCameraDraft } from './crewCameraDraft'
 
 type DraftRow = Record<string, unknown>
 const rows = (value: unknown): DraftRow[] => Array.isArray(value) ? value.filter((row): row is DraftRow => !!row && typeof row === 'object' && !Array.isArray(row)) : []
@@ -45,6 +46,7 @@ export function numberCreativePayload(draft: Record<string, unknown>, role: Crew
       if (shot.parentShotId === undefined && parents.size === 1 && !parents.has(undefined)) shot.parentShotId = [...parents][0]
       if (shot.parentShotId === undefined && Array.isArray(shot.eventIds) && shot.eventIds.length === 0 && sources.director?.payload.parentShotIds?.length === 1) shot.parentShotId = sources.director.payload.parentShotIds[0]
     }
+    if (sources.director?.payload.continuityVersion === 1) expandCameraDraft(shots, sources.director.payload)
     for (const group of groups) {
       if (group.shotIds === undefined && Array.isArray(group.shotIndexes)) {
         group.shotIds = group.shotIndexes.map((index: unknown) => Number.isSafeInteger(index) && Number(index) > 0 ? shots[Number(index) - 1]?.id : undefined)

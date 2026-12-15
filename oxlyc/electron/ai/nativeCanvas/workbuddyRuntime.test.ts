@@ -8,11 +8,19 @@ import type { RpcChild, RpcLaunch } from '../codexAgent/rpcClient';
 import type { NativeCanvasTurnInput } from './runtime';
 import { runWorkBuddyCanvasTurn, nativeCanvasWorkBuddyArgs } from './workbuddyRuntime';
 import { countWritingCharacters } from './workbuddyWritingTools';
+import { canvasDirectoryTools } from './canvasDirectory';
+import { dramaAnalysisTool } from '../../shared/dramaAnalysisTool';
+import { dramaContinuationReceiptPrefix } from '../../shared/dramaContinuation';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import type { WorkBuddyFrame } from './workbuddyRpc';
 import { nativeCanvasSessionStore } from './sessionStore';
+import { canvasAssistantReplyGuidance } from '../../shared/canvasOperatingGuidance';
 import { assertCanvasAssistantTurn, beginCanvasAssistantTurn, scopedCanvasParams } from '../../capabilityCore/canvasAssistantScope';
 import { stopNativeCanvasProcess } from './processStop';
 import { bindFixtureBreakdownTurn, bindFixtureWritingTurn, entryMarker } from './fixtures/boundWriting';
+import { loadCanvasCreativeSkill } from '../../capabilityCore/canvasCreativeSkills';
+import * as skillRegistry from './skills';
 
 vi.mock('../workbuddyAgent/service', () => ({ resolveConfiguredWorkBuddyEntry: () => null }));
 vi.mock('./processStop', async importOriginal => {
@@ -74,12 +82,108 @@ function deps(f: ReturnType<typeof fixture>, overrides = {}) {
   return { resolveEntry: () => ({ hostExe: 'fixture', installDir: 'fixture' }), launch: f.launch, timeoutMs: 2000,
     createMcpClient: () => ({ listTools: async () => tools, callTool: vi.fn(async () => ({ content: [{ type: 'text', text: '真实工具结果' }] })) }), ...overrides };
 }
+
+async function steeringFixture(supported = true) {
+  const ready = vi.fn<NonNullable<NativeCanvasTurnInput['onSteerReady']>>();
+  const f = fixture(() => undefined, (frame, send) => {
+    if (frame.method === 'session/steer' && !frame.params?.sessionId) {
+      const error = supported ? { code: -32602, message: 'Steer operation requires "sessionId"' }
+        : { code: -32601, message: 'Method not found' };
+      send({ id: frame.id, error });
+    }
+  });
+  const result = runWorkBuddyCanvasTurn({ ...input(), onSteerReady: ready }, deps(f));
+  await vi.waitFor(() => expect(f.requests.some(r => r.method === 'session/prompt')).toBe(true));
+  const prompt = f.requests.find(r => r.method === 'session/prompt')!;
+  const sessionId = String(prompt.params!.sessionId);
+  const steerRequest = async (messageId: string) => {
+    const find = () => f.requests.find(r => r.method === 'session/steer' && r.params?.clientUserMessageId === messageId);
+    await vi.waitFor(() => expect(find()).toBeDefined());
+    return find()!;
+  };
+  const receipt = (id: string, extraMeta = {}, session = sessionId) => {
+    f.send({ method: 'session/update', params: { sessionId: session, update: { sessionUpdate: 'user_message_chunk',
+      messageId: id, content: { type: 'text', text: '保留原台词' }, _meta: { 'codebuddy.ai/messageId': id,
+        'codebuddy.ai/messageRequestId': id, 'codebuddy.ai/conversationRequestId': 'owner-1', ...extraMeta } } } });
+  };
+  return { f, ready, result, sessionId, steerRequest, receipt, finish: () => complete(prompt, f.send) };
+}
 afterEach(() => {
   vi.unstubAllEnvs();
-  for (const root of directories.splice(0)) if (path.dirname(path.resolve(root)) === path.resolve(os.tmpdir()) && path.basename(root).startsWith('oxlyc-wb-native-test-')) fs.rmSync(root, { recursive: true, force: true });
+  for (const root of directories.splice(0)) if (path.dirname(path.resolve(root)) === path.resolve(os.tmpdir()) && path.basename(root).startsWith('oxlyc-wb-native-test-')) {
+    fs.rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+  }
 });
 
 describe('native WorkBuddy canvas ACP', () => {
+  it('sends a greeting without fetching any canvas operation or guide body', async () => {
+    const data = { ...input(), message: '你好', selectedNodeIds: [] };
+    const createMcpClient = vi.fn(() => { throw new Error('No canvas tool server'); });
+    const f = fixture((frame, send) => { send(update('你好！')); complete(frame, send); });
+    await expect(runWorkBuddyCanvasTurn(data, deps(f, { createMcpClient }))).resolves.toMatchObject({ text: '你好！' });
+    expect(f.requests.find(frame => frame.method === 'session/prompt')?.params?.prompt).toEqual([{ type: 'text', text: '你好' }]);
+    const instructions = f.args[f.args.indexOf('--append-system-prompt') + 1];
+    expect(instructions).toContain('oxlyc_canvas_directory');
+    expect(instructions).not.toContain('oxlyc_scene_canvas');
+    expect(createMcpClient).not.toHaveBeenCalled();
+  });
+  it('acknowledges a steer only when the active session consumes the matching user message', async () => {
+    const { f, ready, result, sessionId, steerRequest, receipt, finish } = await steeringFixture();
+    const steer = ready.mock.calls.find(([handler]) => handler)![0]!;
+    const delivered = vi.fn();
+    const first = steer('queued-1', '保留原台词').then(delivered);
+    const request = await steerRequest('queued-1');
+    expect(request.params).toMatchObject({ sessionId, clientUserMessageId: 'queued-1',
+      contentBlocks: [{ type: 'text', text: '保留原台词' }] });
+    f.send({ id: request.id, result: { steered: true, ownerRequestId: 'owner-1' } });
+    receipt('another-message');
+    receipt('queued-1', {}, 'other-session');
+    receipt('queued-1', { 'codebuddy.ai/historyReplay': true });
+    await new Promise(resolve => setImmediate(resolve));
+    expect(delivered).not.toHaveBeenCalled();
+    receipt('queued-1');
+    await first;
+
+    const second = steer('queued-2', '保留原台词');
+    const next = await steerRequest('queued-2');
+    expect(next.params?.expectedRequestId).toBe('owner-1');
+    receipt('queued-2');
+    f.send({ id: next.id, result: { steered: true, ownerRequestId: 'owner-1' } });
+    await second;
+    expect(f.requests.filter(r => r.method === 'session/prompt')).toHaveLength(1);
+    expect(f.requests.some(r => r.method === 'session/cancel')).toBe(false);
+    finish();
+    await result;
+    expect(ready).toHaveBeenLastCalledWith(null);
+    await expect(steer('later', '过期补充')).rejects.toThrow();
+  });
+  it('rejects an idle steer and a buffered message left unconsumed at turn end', async () => {
+    const { f, ready, result, steerRequest, finish } = await steeringFixture();
+    const steer = ready.mock.calls.find(([handler]) => handler)![0]!;
+    const idle = expect(steer('idle', '保留原台词')).rejects.toThrow();
+    f.send({ id: (await steerRequest('idle')).id, result: { steered: false, reason: 'idle' } });
+    await idle;
+    const missing = expect(steer('unconsumed', '保留原台词')).rejects.toThrow();
+    f.send({ id: (await steerRequest('unconsumed')).id, result: { steered: true, ownerRequestId: 'owner-1' } });
+    finish();
+    await Promise.all([result, missing]);
+    expect(ready).toHaveBeenLastCalledWith(null);
+  });
+  it('keeps normal chat available on an older CLI without session/steer', async () => {
+    const { ready, result, finish } = await steeringFixture(false);
+    finish();
+    await result;
+    expect(ready.mock.calls.some(([handler]) => typeof handler === 'function')).toBe(false);
+  });
+  it('accepts the acknowledgment from older steer implementations without injection receipts', async () => {
+    const { f, ready, result, steerRequest, finish } = await steeringFixture();
+    const steer = ready.mock.calls.find(([handler]) => handler)![0]!;
+    const pending = steer('queued', '保留原台词');
+    f.send({ id: (await steerRequest('queued')).id, result: { steered: true } });
+    await pending;
+    finish();
+    await result;
+  });
   it.each(['preview', 'breakdown', 'chat'])('delivers the appropriate post-tool text in %s', async mode => {
     const data = input();
     if (mode === 'preview') data.threadId = 'drama-draft-' + crypto.randomUUID();
@@ -93,9 +197,11 @@ describe('native WorkBuddy canvas ACP', () => {
       send(update('雪后的小巷\n')); send(update('浅蓝色的天空。')); complete(frame, send);
     });
     await expect(runWorkBuddyCanvasTurn(data, deps(f))).resolves.toEqual({ text: mode === 'chat' ? intro + answer : answer });
-    const expected = mode === 'breakdown' ? ['oxlyc_read_draft_skill'] : tools.map(tool => tool.name);
+    const expected = mode === 'breakdown' ? ['oxlyc_read_draft_skill']
+      : (mode === 'chat' ? canvasDirectoryTools : []).map(tool => tool.name);
     expect(f.mcpConfig.includeTools).toEqual(mode === 'preview' ? [...expected, countWritingCharacters] : expected);
     const prompt = f.requests.find(frame => frame.method === 'session/prompt')!.params!.prompt;
+    if (mode === 'breakdown') expect(JSON.stringify(prompt)).not.toContain('Generate a scene table.');
     if (mode === 'chat') expect(JSON.stringify(prompt)).toContain('Current UI selection');
     else {
       const guidance = mode === 'breakdown' ? data.execution!.instructions : '完整成品直接作为本轮最终回复';
@@ -117,22 +223,27 @@ describe('native WorkBuddy canvas ACP', () => {
       complete(frame, send);
     });
     await expect(runWorkBuddyCanvasTurn(data, deps(f, { createMcpClient: () => mcp }))).resolves.toEqual({ text: 'A portrait\nin soft light.' });
-    expect(f.mcpConfig.includeTools).toEqual([...tools.map(tool => tool.name), attachment.name, countWritingCharacters]);
+    expect(f.mcpConfig.includeTools).toEqual([attachment.name, countWritingCharacters]);
     expect(f.args[f.args.indexOf('--tools') + 1]).toBe('Read,Write,Edit,Bash,Glob,Grep');
     expect(f.args[f.args.indexOf('--permission-mode') + 1]).toBe('default');
     const prompt = f.requests.find(frame => frame.method === 'session/prompt')!.params!.prompt;
     expect(JSON.stringify(prompt)).toContain(entryMarker);
     expect(JSON.stringify(prompt)).toContain('actual-writer');
   });
-  it('counts complete prompt versions locally over MCP and returns the final preview after tool use', async () => {
-    const data = input(); data.threadId = 'drama-draft-' + crypto.randomUUID();
-    bindFixtureWritingTurn(data); delete data.execution;
+  it.each(['chat', 'preview'])('counts complete prompt versions in %s with one local batch', async mode => {
+    const data = input();
+    data.message = '请把提示词压缩到 1024 个字符。';
+    if (mode === 'preview') {
+      data.threadId = 'drama-draft-' + crypto.randomUUID();
+      bindFixtureWritingTurn(data); delete data.execution;
+    }
     const final = '雪🌨\n\nSnow --v 8.2';
     const measured = vi.fn(), downstream = vi.fn();
     const f = fixture((frame, send) => {
-      send(update('我先核对两版的字符数。'));
       const count = (args: unknown) => fetch(f.mcpConfig.url, { method: 'POST', headers: f.mcpConfig.headers,
-        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: countWritingCharacters, arguments: args } }) })
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: mode === 'preview'
+          ? { name: countWritingCharacters, arguments: args }
+          : { name: 'oxlyc_canvas_run', arguments: { name: countWritingCharacters, arguments: args } } }) })
         .then(response => response.json());
       void Promise.all([count({ texts: ['雪🌨\n', 'Snow --v 8.2', ''] }), count({ texts: [42] })])
         .then(([valid, invalid]) => { measured(JSON.parse(valid.result.content[0].text), invalid.result.isError); send(update(final)); complete(frame, send); })
@@ -143,7 +254,8 @@ describe('native WorkBuddy canvas ACP', () => {
     expect(measured).toHaveBeenCalledWith({ counts: [3, 12, 0] }, true);
     expect(downstream).not.toHaveBeenCalled();
     expect(data.onApproval).not.toHaveBeenCalled();
-    expect(data.onEvent).toHaveBeenCalledWith({ type: 'runtime-status', label: 'WorkBuddy 正在核对提示词字符数' });
+    expect(f.args[f.args.indexOf('--append-system-prompt') + 1]).toContain(countWritingCharacters);
+    if (mode === 'preview') expect(data.onEvent).toHaveBeenCalledWith({ type: 'runtime-status', label: 'WorkBuddy 正在核对提示词字符数' });
   });
 
   it.each([true, false])('distinguishes an interrupted preview from manual cancellation (permission denied=%s)', async denied => {
@@ -182,6 +294,7 @@ describe('native WorkBuddy canvas ACP', () => {
     data.reasoningEffort = 'high'; data.model = 'another-model'; const second = fixture(complete);
     await runWorkBuddyCanvasTurn(data, deps(second));
     for (const [f, value] of [[first, 'low'], [second, 'high']] as const) {
+      expect(f.args[f.args.indexOf('--append-system-prompt') + 1]).toContain(canvasAssistantReplyGuidance);
       expect(f.requests.find(r => r.method === 'session/set_config_option' && r.params?.configId === 'thought_level')?.params?.value).toBe(value);
       expect(f.requests.findIndex(r => r.params?.configId === 'thought_level')).toBeLessThan(f.requests.findIndex(r => r.method === 'session/prompt'));
     }
@@ -195,13 +308,79 @@ describe('native WorkBuddy canvas ACP', () => {
     expect(f.requests.some(r => r.method === 'session/prompt')).toBe(false);
     expect(nativeCanvasSessionStore(data).read()).toBeNull();
   });
+  it('registers a task-bound direct repair operation and keeps old tool calls usable over the actual MCP endpoint', async () => {
+    const data = input(), tool = dramaAnalysisTool.name;
+    const taskId = 'a'.repeat(64);
+    data.message = '继续《样片》的全剧资产分析，范围为「第一集」（taskId：' + taskId + '）。\n请先查看最新进度。';
+    const callTool = vi.fn(async () => ({ content: [{ type: 'text', text: '分段修订已收到' }] }));
+    let prompt: WorkBuddyFrame | undefined;
+    const f = fixture(frame => { prompt = frame; });
+    const turn = runWorkBuddyCanvasTurn(data, deps(f, { createMcpClient: () => ({ listTools: async () => [dramaAnalysisTool], callTool }) }));
+    const client = new Client({ name: 'offline-workbuddy-repair', version: '1' });
+    try {
+      await vi.waitFor(() => expect(prompt).toBeDefined());
+      await client.connect(new StreamableHTTPClientTransport(new URL(f.mcpConfig.url), { requestInit: { headers: f.mcpConfig.headers } }));
+      const catalog = await client.listTools();
+      expect(catalog.tools.map(entry => entry.name)).toEqual([...canvasDirectoryTools.map(entry => entry.name), tool]);
+      expect(catalog.tools.find(entry => entry.name === tool)?.inputSchema.properties).toMatchObject({
+        taskId: { enum: [taskId] }, payload: { type: 'object' },
+      });
+      expect(f.args[f.args.indexOf('--append-system-prompt') + 1]).toContain('优先直接调用 ' + tool);
+      expect(catalog.tools.find(entry => entry.name === 'oxlyc_canvas_run')?.inputSchema.properties).toMatchObject({
+        arguments: { anyOf: [{ type: 'object', additionalProperties: true }, { type: 'string' }] },
+      });
+      const values = { action: 'submit', taskId: 'a'.repeat(64), unitId: 'unit-1', payload: { repairRevision: 5,
+        draft: { rows: [{ action: '她说：“保留原句。”' }], source_check: { '01': [{ quote: '第一行\n第二行', roles: ['林岚'] }] } } } };
+      const run = (args: unknown) => client.callTool({ name: 'oxlyc_canvas_run', arguments: { name: tool, arguments: args } });
+      const json = JSON.stringify(values);
+      const malformed = await run(json.slice(0, -1));
+      expect(malformed).toMatchObject({ isError: true, content: [{ text: expect.stringContaining('检查末尾的 }') }] });
+      expect(callTool).not.toHaveBeenCalled();
+      const activities = () => vi.mocked(data.onEvent).mock.calls.map(([event]) => event).filter(event => event.type === 'canvas-activity');
+      expect(activities()).toMatchObject([{ activity: { toolName: tool, status: 'error', message: expect.stringContaining('未提交') } }]);
+      expect(JSON.stringify(activities())).not.toContain('保留原句');
+      for (const args of [json, values]) expect(await run(args)).toMatchObject({ content: [{ text: '分段修订已收到' }] });
+      const repair = { action: 'submit', unitId: values.unitId, payload: { repairRevision: 5,
+        fields: { source_check: values.payload.draft.source_check } } };
+      expect(await client.callTool({ name: tool, arguments: repair })).toMatchObject({ content: [{ text: '分段修订已收到' }] });
+      expect(callTool.mock.calls).toEqual([[tool, values], [tool, values], [tool, { ...repair, taskId }]]);
+      expect(activities()).toHaveLength(1);
+      expect(await client.callTool({ name: tool, arguments: { ...repair, taskId: 'b'.repeat(64) } })).toMatchObject({ isError: true });
+      expect(callTool).toHaveBeenCalledTimes(3);
+    } finally {
+      await client.close();
+      if (prompt) complete(prompt, f.send);
+      await turn;
+    }
+  });
+
+  it('registers a verified pending receipt on resume and drops the direct operation on the next unrelated turn', async () => {
+    const data = input(), taskId = 'b'.repeat(64);
+    const createMcpClient = vi.fn(() => ({ listTools: async () => [dramaAnalysisTool], callTool: vi.fn() }));
+    const run = async (message: string, assetReference?: string) => {
+      const f = fixture((frame, send) => { send(update('收到')); complete(frame, send); });
+      await runWorkBuddyCanvasTurn({ ...data, message, assetReference }, deps(f, { createMcpClient }));
+      return f;
+    };
+    const initial = await run('这个编号的含义是什么？' + taskId);
+    expect(initial.mcpConfig.includeTools).toEqual(canvasDirectoryTools.map(tool => tool.name));
+    const receipt = dramaContinuationReceiptPrefix + JSON.stringify([taskId]);
+    const next = await run('继续', receipt);
+    expect(next.requests.some(frame => frame.method === 'session/load')).toBe(true);
+    expect(next.mcpConfig.includeTools).toContain(dramaAnalysisTool.name);
+    const unrelated = await run('给我讲个故事', receipt);
+    expect(unrelated.mcpConfig.includeTools).toEqual(initial.mcpConfig.includeTools);
+    expect(createMcpClient).toHaveBeenCalledTimes(1);
+  });
+
   it('executes read/edit/read through HTTP MCP and returns actual receipts before the final streamed reply', async () => {
     const data = input(), received: string[] = [], mcp = { listTools: async () => tools,
       callTool: vi.fn(async (name: string) => { received.push(name); return { content: [{ type: 'text', text: `receipt:${name}` }] }; }) };
     const f = fixture((frame, send) => { void (async () => {
       const server = f.mcpConfig, headers = server.headers;
       for (const name of ['oxlyc_read_canvas', 'oxlyc_edit_canvas', 'oxlyc_read_canvas']) {
-        const response = await fetch(server.url, { method: 'POST', headers, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: { nodeIds: ['node-1'] } } }) });
+        const response = await fetch(server.url, { method: 'POST', headers, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call',
+          params: { name: 'oxlyc_canvas_run', arguments: { name, arguments: { nodeIds: ['node-1'] } } } }) });
         expect(await response.json()).toMatchObject({ result: { content: [{ text: `receipt:${name}` }] } });
       }
       send(update('完成整理')); complete(frame, send);
@@ -213,11 +392,57 @@ describe('native WorkBuddy canvas ACP', () => {
     expect(prompt[1].resource?.text).toContain('["node-1"]');
     expect(JSON.stringify(prompt)).not.toContain('Bearer');
     expect(f.mcpConfig.defer_loading).toBe(false);
-    expect(f.mcpConfig.includeTools).toEqual(['oxlyc_read_canvas', 'oxlyc_edit_canvas']);
+    expect(f.mcpConfig.includeTools).toEqual(['oxlyc_canvas_directory', 'oxlyc_canvas_run']);
     expect(f.requests.some(r => r.method === 'session/set_model' && r.params?.modelId === 'chosen-model')).toBe(true);
     expect(nativeCanvasSessionStore(data).read()).toMatchObject({ nativeThreadId: 'native:workbuddy-1', agent: 'workbuddy' });
     expect(f.child.kill).toHaveBeenCalled();
     const release = beginCanvasAssistantTurn(data); release();
+  });
+
+  it('reads a long manual Skill through the directory relay on resume without embedding it in the ACP prompt', async () => {
+    const data = input();
+    await runWorkBuddyCanvasTurn(data, deps(fixture(complete)));
+    const source = path.join(data.projectRoot, 'skill');
+    fs.mkdirSync(source);
+    const skill = { id: 'user:12345678-1234-1234-1234-123456789abc', name: 'manual', path: path.join(source, 'SKILL.md') };
+    const body = '---\nname: manual\ndescription: test\n---\n' + '设定'.repeat(10000) + 'ONLY_ON_FINAL_PAGE';
+    fs.writeFileSync(skill.path, body);
+    data.skills = [skill];
+    const registry = vi.spyOn(skillRegistry, 'resolveNativeCanvasSkills').mockReturnValue([skill]);
+    const tool = 'oxlyc_load_canvas_skill';
+    const mcp = { listTools: async () => [{ name: tool, inputSchema: { type: 'object' } }],
+      callTool: async (name: string, args: Record<string, unknown>) => {
+        expect(name).toBe(tool);
+        const result = await loadCanvasCreativeSkill(scopedCanvasParams(data, 'canvas.skill', args));
+        return { content: [{ type: 'text', text: JSON.stringify(result) }] };
+      } };
+    let promptId: string | number | undefined;
+    const f = fixture(frame => { promptId = frame.id; });
+    const turn = runWorkBuddyCanvasTurn(data, deps(f, { createMcpClient: () => mcp }));
+    try {
+      await vi.waitFor(() => expect(promptId).toBeDefined());
+      const prompt = JSON.stringify(f.requests.find(r => r.method === 'session/prompt')!.params?.prompt);
+      expect(prompt).toContain('nextOffset');
+      expect(prompt).not.toContain('ONLY_ON_FINAL_PAGE');
+      const page = async (offset: number) => {
+        const response = await fetch(f.mcpConfig.url, { method: 'POST', headers: f.mcpConfig.headers, body: JSON.stringify({
+          jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'oxlyc_canvas_run', arguments: { name: tool, arguments: { name: skill.id, offset } } },
+        }) });
+        return JSON.parse((await response.json()).result.content[0].text);
+      };
+      const first = await page(0);
+      expect(first.complete).toBe(false);
+      expect(data.onEvent).not.toHaveBeenCalledWith({ type: 'skill-loaded', skillId: skill.id });
+      const last = await page(first.nextOffset);
+      expect(first.content + last.content).toBe(body);
+      expect(last.complete).toBe(true);
+      expect(data.onEvent).toHaveBeenCalledWith({ type: 'skill-loaded', skillId: skill.id });
+    } finally {
+      f.send(update('done'));
+      complete({ id: promptId }, f.send);
+      await turn;
+      registry.mockRestore();
+    }
   });
 
   it('loads the same native session, filters replay text, and applies only this turn selected Skill body and resource paths', async () => {
@@ -244,6 +469,34 @@ describe('native WorkBuddy canvas ACP', () => {
     expect(vi.mocked(data.onEvent).mock.calls.flatMap(([event]) => event.type === 'skill-loaded' ? [event.skillId] : [])).toEqual(['fixture-skill']);
   });
 
+  it('can invoke whole-canvas organization through the ACP directory when resuming an existing conversation', async () => {
+    const data = input();
+    await runWorkBuddyCanvasTurn({ ...data, message: '你好' }, deps(fixture(complete)));
+    const receipt = { results: [{ movedCount: 21, lockedCount: 2, categoryCounts: { assets: 23 } }] };
+    const quote = '把整张画布按类型整理好';
+    const intent = { userQuote: quote, target: '当前整张画布', effects: ['layout'] };
+    const mcp = { listTools: async () => [...tools, { name: 'oxlyc_organize_canvas', inputSchema: { type: 'object' } },
+      { name: 'oxlyc_resolve_canvas_request', inputSchema: { type: 'object' } }],
+      callTool: vi.fn(async (name: string) => ({ content: [{ type: 'text', text: JSON.stringify(name === 'oxlyc_organize_canvas' ? receipt : { status: 'ready' }) }] })) };
+    const f = fixture((frame, send) => {
+      const call = async (id: number, name: string, args: object) => {
+        const response = await fetch(f.mcpConfig.url, { method: 'POST', headers: f.mcpConfig.headers, body: JSON.stringify({
+          jsonrpc: '2.0', id, method: 'tools/call', params: { name: 'oxlyc_canvas_run', arguments: { name, arguments: args } },
+        }) });
+        return JSON.parse((await response.json()).result.content[0].text);
+      };
+      void call(1, 'oxlyc_resolve_canvas_request', intent).then(async review => {
+        expect(review.status).toBe('ready');
+        expect(await call(2, 'oxlyc_organize_canvas', { mode: 'type' })).toEqual(receipt);
+        send(update('已移动 21 个节点，2 个节点已锁定。')); complete(frame, send);
+      }).catch(error => send({ id: frame.id, error: { message: String(error) } }));
+    });
+    await runWorkBuddyCanvasTurn({ ...data, message: quote, selectedNodeIds: [] }, deps(f, { createMcpClient: () => mcp }));
+    expect(f.requests.some(frame => frame.method === 'session/load')).toBe(true);
+    expect(f.args[f.args.indexOf('--append-system-prompt') + 1]).toContain('oxlyc_organize_canvas');
+    expect(mcp.callTool.mock.calls).toEqual([['oxlyc_resolve_canvas_request', intent], ['oxlyc_organize_canvas', { mode: 'type' }]]);
+  });
+
   it('serves the compact searchable model catalog through the actual ACP MCP relay', async () => {
     const data = input(), models = Array.from({ length: 226 }, (_, index) => ({ vendor: 'v', vendorName: 'Vendor',
       modelKey: `model-${index}`, kind: 'image', label: `Model ${index}` }));
@@ -257,11 +510,13 @@ describe('native WorkBuddy canvas ACP', () => {
         return (await response.json()).result;
       };
       const catalog = await call('tools/list');
-      expect(catalog.tools[0].inputSchema.properties.query).toBeDefined();
-      const first = await call('tools/call', { name: 'oxlyc_list_models', arguments: {} });
+      expect(catalog.tools.map((tool: { name: string }) => tool.name)).toEqual(['oxlyc_canvas_directory', 'oxlyc_canvas_run']);
+      const entry = await call('tools/call', { name: 'oxlyc_canvas_directory', arguments: { tool: 'oxlyc_list_models' } });
+      expect(JSON.parse(entry.content[0].text).tools[0].inputSchema.properties.query).toBeDefined();
+      const first = await call('tools/call', { name: 'oxlyc_canvas_run', arguments: { name: 'oxlyc_list_models', arguments: {} } });
       expect(JSON.parse(first.content[0].text)).toMatchObject({ total: 226, nextOffset: 20 });
       expect(JSON.parse(first.content[0].text).models).toHaveLength(20);
-      const last = await call('tools/call', { name: 'oxlyc_list_models', arguments: { query: 'model-225' } });
+      const last = await call('tools/call', { name: 'oxlyc_canvas_run', arguments: { name: 'oxlyc_list_models', arguments: { query: 'model-225' } } });
       expect(JSON.parse(last.content[0].text)).toMatchObject({ models: [models[225]], total: 1, nextOffset: null });
       complete(frame, send);
     })(); });
@@ -338,6 +593,75 @@ describe('native WorkBuddy canvas ACP', () => {
     const args = nativeCanvasWorkBuddyArgs({ hostExe: 'fixture', installDir: 'fixture' });
     expect(args).toContain('--strict-mcp-config'); expect(args).toContain('default');
     expect(args).not.toContain('--no-session-persistence'); expect(args).not.toContain('bypassPermissions');
+  });
+
+  it('keeps a healthy breakdown running while the model is silent and accepts its eventual reply', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+    try {
+      const data = input();
+      bindFixtureBreakdownTurn(data);
+      let started!: () => void;
+      const prompting = new Promise<void>(resolve => { started = resolve; });
+      const f = fixture(started);
+      const pending = runWorkBuddyCanvasTurn(data, deps(f, { timeoutMs: undefined }));
+      await prompting;
+      await vi.advanceTimersByTimeAsync(30 * 60_000);
+      expect(data.onEvent).toHaveBeenCalledWith({ type: 'runtime-status', label: expect.stringContaining('仍在等待 WorkBuddy') });
+      expect(f.child.kill).not.toHaveBeenCalled();
+      expect(f.requests.some(frame => frame.method === 'session/cancel')).toBe(false);
+      f.send(update('第 4 段已完成。'));
+      complete(f.requests.find(frame => frame.method === 'session/prompt')!, f.send);
+      await expect(pending).resolves.toEqual({ text: '第 4 段已完成。' });
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('settles an exited breakdown worker even if inherited pipes never close', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+    try {
+      const data = input();
+      bindFixtureBreakdownTurn(data);
+      let started!: () => void;
+      const prompting = new Promise<void>(resolve => { started = resolve; });
+      const f = fixture(started);
+      const pending = runWorkBuddyCanvasTurn(data, deps(f));
+      const rejection = expect(pending).rejects.toThrow('本机进程已退出，未收到完整回复。');
+      await prompting;
+      Object.assign(f.child, { exitCode: 1 });
+      f.child.emit('exit', 1, null);
+      await vi.advanceTimersByTimeAsync(1_999);
+      expect(f.child.stdout.destroyed).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      await rejection;
+      expect(f.child.stdin.destroyed).toBe(true);
+      expect(f.child.stdout.destroyed).toBe(true);
+      expect(f.child.stderr.destroyed).toBe(true);
+      expect(nativeCanvasSessionStore(data).read()?.nativeThreadId).toBe('native:workbuddy-1');
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('uses a final frame drained after process exit even when close occurs before its promise resolves', async () => {
+    const data = input();
+    bindFixtureBreakdownTurn(data);
+    const f = fixture((frame, send) => {
+      Object.assign(f.child, { exitCode: 0 });
+      f.child.emit('exit', 0, null);
+      f.child.stdin.emit('error', new Error('EPIPE'));
+      send(update('最后一段已完成。'));
+      complete(frame, send);
+      f.child.emit('close', 0, null);
+    });
+    await expect(runWorkBuddyCanvasTurn(data, deps(f))).resolves.toEqual({ text: '最后一段已完成。' });
+  });
+
+  it('reports an unusable transport when stdout closes while the worker is still alive', async () => {
+    const data = input();
+    const f = fixture(() => { f.child.stdout.destroy(); });
+    await expect(runWorkBuddyCanvasTurn(data, deps(f))).rejects.toThrow('本机连接已断开，未收到完整回复。');
+    expect(f.child.kill).toHaveBeenCalledOnce();
+    Object.assign(f.child, { exitCode: 0 });
+    f.child.emit('exit', 0, null);
+    expect(f.child.stdin.destroyed).toBe(true);
+    expect(f.child.stderr.destroyed).toBe(true);
   });
 
   it('never resolves a rejected load as a new thread or overwrites its mapping', async () => {

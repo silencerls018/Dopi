@@ -223,34 +223,28 @@ export function ensureProfilePluginEnabled(text: string, pluginId: string): stri
   })
 }
 
-/** API Server 会话补齐 Hermes 原生 memory 工具；保留平台已有的其它 toolset。 */
+/** 补齐受管角色的 API 工具。未指定列表时保留 Hermes 的完整默认工具集。 */
 export function ensureApiServerMemoryToolset(text: string): string {
   return mutateConfig(text, 'ensureApiServerMemoryToolset', (doc, state) => {
-    const existing = doc.getIn(['platform_toolsets', 'api_server'])
-    if (existing === undefined) {
-      doc.setIn(['platform_toolsets', 'api_server'], ['memory'])
-      state.changed = true
-      return
-    }
-    const items = stringSeqItems(existing)
-    if (!items) return
-    if (items.includes('memory')) return
+    const items = stringSeqItems(doc.getIn(['platform_toolsets', 'api_server']))
+    if (!items?.length || items.includes('memory')) return
+    const memory = doc.get('memory', true)
+    if (memory && (!isMap(memory) || (memory.has('memory_enabled') && memory.get('memory_enabled') !== true))) return
+    const disabled = doc.getIn(['agent', 'disabled_toolsets'])
+    // Hermes also accepts a scalar encoding of this list. Leave it to the
+    // native resolver rather than trying to reinterpret an opt-out here.
+    if (disabled !== undefined && stringSeqItems(disabled)?.includes('memory') !== false) return
     doc.setIn(['platform_toolsets', 'api_server'], [...items, 'memory'])
     state.changed = true
   })
 }
 
-/** 开启 Hermes 内置 MEMORY.md + USER.md；保留容量和审批等用户配置。 */
+/** 仅为没有记忆配置的模板写入兼容默认值。已配置的开关和缺省字段由 Hermes 处理。 */
 export function ensurePersistentMemoryEnabled(text: string): string {
   return mutateConfig(text, 'ensurePersistentMemoryEnabled', (doc, state) => {
-    if (doc.getIn(['memory', 'memory_enabled']) !== true) {
-      doc.setIn(['memory', 'memory_enabled'], true)
-      state.changed = true
-    }
-    if (doc.getIn(['memory', 'user_profile_enabled']) !== true) {
-      doc.setIn(['memory', 'user_profile_enabled'], true)
-      state.changed = true
-    }
+    if (doc.has('memory')) return
+    doc.set('memory', { memory_enabled: true, user_profile_enabled: true })
+    state.changed = true
   })
 }
 

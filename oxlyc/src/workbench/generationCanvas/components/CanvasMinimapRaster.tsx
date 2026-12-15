@@ -21,6 +21,7 @@ export const CanvasMinimapRaster = React.memo(function CanvasMinimapRaster({
 }: Props): JSX.Element {
   const canvasRef = React.useRef<HTMLCanvasElement>(null)
   const paletteRef = React.useRef<HTMLSpanElement>(null)
+  const colors = React.useRef<string[]>()
   React.useLayoutEffect(() => {
     const canvas = canvasRef.current
     const palette = paletteRef.current
@@ -28,11 +29,14 @@ export const CanvasMinimapRaster = React.memo(function CanvasMinimapRaster({
     const context = canvas.getContext('2d')
     if (!context) { onUnavailable(); return }
     const draw = () => {
+      const [normal, selected, outline] = colors.current ??= Array.from(palette.children, element => getComputedStyle(element).backgroundColor)
       const ratio = window.devicePixelRatio || 1
-      canvas.width = Math.max(1, Math.round(width * ratio))
-      canvas.height = Math.max(1, Math.round(height * ratio))
+      const pixelWidth = Math.max(1, Math.round(width * ratio))
+      const pixelHeight = Math.max(1, Math.round(height * ratio))
+      if (canvas.width !== pixelWidth) canvas.width = pixelWidth
+      if (canvas.height !== pixelHeight) canvas.height = pixelHeight
       context.setTransform(ratio, 0, 0, ratio, 0, 0)
-      const [normal, selected, outline] = Array.from(palette.children, (element) => getComputedStyle(element).backgroundColor)
+      context.clearRect(0, 0, pixelWidth / ratio, pixelHeight / ratio)
       context.strokeStyle = outline
       context.lineWidth = 1
       for (const rect of rectangles) {
@@ -48,7 +52,7 @@ export const CanvasMinimapRaster = React.memo(function CanvasMinimapRaster({
     draw()
     // Theme changes and moving a window between different DPI displays don't
     // necessarily change graph/viewport props, but must refresh the bitmap.
-    const observer = new MutationObserver(draw)
+    const observer = new MutationObserver(() => { colors.current = undefined; draw() })
     observer.observe(document.documentElement, {
       attributes: true, attributeFilter: ['class', 'style', 'data-theme', 'data-mantine-color-scheme'],
     })

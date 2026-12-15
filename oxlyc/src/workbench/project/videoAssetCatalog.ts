@@ -7,8 +7,14 @@ import { useProjectCanvasStore } from './projectCanvasStore'
 export type VideoCatalogAsset = Omit<DramaVideoAsset, 'category'> & {
   category: DramaVideoAsset['category'] | 'audio' | 'image'
   nodeId?: string
+  libraryCard?: true
   /** Original library usages, independent of where a copy of the image was placed. */
   roleCard?: DramaVideoAsset
+}
+
+/** Library canvasIds describe scene usage. Only materialized nodes have an owning canvas. */
+export function isCanvasVideoAsset(asset: VideoCatalogAsset, canvasId: string): boolean {
+  return !!asset.nodeId && asset.canvasIds[0] === canvasId
 }
 
 type SceneNodes = { id: string; name: string; nodes: readonly GenerationCanvasNode[] }
@@ -21,10 +27,12 @@ export function videoSceneNumber(text: string): string | undefined {
   const name = normalized(text)
   const qualified = /^第\s*(\d+)\s*集\s*第?\s*(\d+)\s*场/.exec(name)
   const number = qualified ? qualified[1] + '-' + qualified[2] :
-    /^(?:sc(?:ene)?|场次)\s*(\d+(?:-\d+)?)(?=$|[\s·|:、，])/.exec(name)?.[1] ??
-    /^第\s*(\d+(?:-\d+)?)\s*场/.exec(name)?.[1] ??
+    /^(?:sc(?:ene)?|场次)\s*(\d+(?:-\d+)?[a-z]?)(?=$|[\s·|:、，])/.exec(name)?.[1] ??
+    /^第\s*(\d+(?:-\d+)?[a-z]?)\s*场/.exec(name)?.[1] ??
     /^(\d+-\d+)(?=$|\s*[·|:])/.exec(name)?.[1] ??
-    /^(\d+)$/.exec(name)?.[1]
+    /^(\d+)$/.exec(name)?.[1] ??
+    // A suffix identifies a split scene such as "12A 康复中心". A bare "24s" denotes a duration.
+    /^(?!\d+s\b)(\d+[a-z])(?=$|[\s·|:、，])/.exec(name)?.[1]
   return number?.replace(/\b0+(?=\d)/g, '')
 }
 
@@ -51,7 +59,7 @@ export function videoSceneMatchRank(scene: string, assetSceneIds: readonly strin
 
 export type SceneCharacterLooks = ReadonlyMap<string, ReadonlySet<string>>
 
-/** Include unpublished looks. A missing training image must never promote a flashback image. */
+/** Even an unfinished scene look takes precedence over approved looks from other scenes. */
 export function sceneCharacterLooks(cards: readonly DramaVideoAsset[], canvasId: string, canvasName: string): SceneCharacterLooks {
   const choices = new Map<string, Set<string>>()
   if (!videoSceneNumber(canvasName) && !cards.some(card => card.canvasIds.includes(canvasId) || card.sceneIds.includes(canvasName))) return choices
@@ -60,11 +68,12 @@ export function sceneCharacterLooks(cards: readonly DramaVideoAsset[], canvasId:
     if (card.category !== 'character' || card.sourceAssetId || !card.sceneIds.length) continue
     const unmapped = card.sceneIds.filter(id => !card.sceneCanvases?.[id])
     const rank = card.canvasIds.includes(canvasId) ? 4 : videoSceneMatchRank(canvasName, unmapped)
+    const approved = !!card.finalImageUrl && card.finalImageUrl === card.imageUrl
     for (const name of card.roleNames ?? []) {
       const best = ranks.get(name) ?? -1
       if (rank < best) continue
       if (rank > best) { ranks.set(name, rank); choices.set(name, new Set()) }
-      if (rank) choices.get(name)!.add(card.id)
+      if (rank > 0 || approved) choices.get(name)!.add(card.id)
     }
   }
   return choices
@@ -79,7 +88,7 @@ function categoryOf(node: GenerationCanvasNode): VideoCatalogAsset['category'] |
   if (node.kind === 'character' || node.categoryId === 'cast') return 'character'
   if (node.kind === 'scene' || node.kind === 'panorama' || node.kind === 'scene3d' || node.kind === 'model3d' || node.categoryId === 'scene') return 'scene'
   if (node.categoryId === 'prop') return 'prop'
-  if (node.kind === 'asset' || node.result?.type === 'image' || node.meta?.assetId || node.meta?.dramaAssetId) return 'image'
+  if (node.kind === 'image' || node.kind === 'asset' || node.result?.type === 'image' || node.meta?.assetId || node.meta?.dramaAssetId) return 'image'
 }
 
 /** A renamed node covers its own scene. A published card keeps its name in scenes without a node. */
@@ -109,9 +118,9 @@ export function mergeVideoAssetCatalog(cards: readonly DramaVideoAsset[], canvas
     for (const node of canvas.nodes) {
       const meta = node.meta ?? {}
       if (meta.projectReferenceProxy === true || originalIds.has(clean(meta.classificationMirrorOf))) continue
-      const matched = resolveVersion(node)
-      const name = matched?.name || node.title.trim()
       const category = categoryOf(node)
+      const matched = category && category !== 'audio' ? resolveVersion(node) : undefined
+      const name = matched?.name || node.title.trim()
       if (!name || !category) continue
       const stableId = clean(meta.dramaAssetId) || clean(meta.assetId)
       const card = matched?.card
@@ -126,7 +135,7 @@ export function mergeVideoAssetCatalog(cards: readonly DramaVideoAsset[], canvas
       const aliases = matched?.aliases ?? unique([clean(meta.dramaDisplayName),
         clean(meta.referenceTag).replace(/^@/, ''), ...(Array.isArray(meta.referenceAliases) ? meta.referenceAliases.map(clean) : [])])
         .filter(alias => alias !== name)
-      const row: VideoCatalogAsset = { id, name, aliases, category: card?.category ?? category,
+      const row: VideoCatalogAsset = { id, name, aliases, category: card?.category ?? category, ...(card && { libraryCard: true }),
         ...(card && roleCards.has(card.id) && { roleCard: roleCards.get(card.id) }),
         sceneIds: unique(sceneIds), canvasIds: [canvas.id], nodeId: node.id,
         ...(card?.imageVersionId ? { imageVersionId: card.imageVersionId } : {}),
@@ -152,35 +161,36 @@ export function mergeVideoAssetCatalog(cards: readonly DramaVideoAsset[], canvas
       // A library-board source can serve many scenes, while the binding still points at its actual canvas and node.
       for (const row of sharedNodes) row.sceneIds = unique([...row.sceneIds, ...sceneIds])
     } else if (!matches.length || scopes.length || canvasIds.length) {
-      rows.push({ ...card, ...(roleCards.has(card.id) && { roleCard: roleCards.get(card.id) }), sceneIds, canvasIds, sceneCanvases:
+      rows.push({ ...card, libraryCard: true, ...(roleCards.has(card.id) && { roleCard: roleCards.get(card.id) }), sceneIds, canvasIds, sceneCanvases:
         card.sceneCanvases && Object.fromEntries(Object.entries(card.sceneCanvases).filter(([scene]) => scopes.includes(scene))) })
     }
   }
   return rows
 }
 
-export function projectVideoAssetCatalog(projectId: string, expectedCanvasId: string, assets: readonly DramaVideoAsset[]) {
+export function projectVideoAssetCatalog(projectId: string, expectedCanvasId: string, assets: readonly DramaVideoAsset[], proposedNodes?: SceneNodes['nodes']) {
   const state = useProjectCanvasStore.getState()
   const live = useGenerationCanvasStore.getState()
   if (!projectId || projectId !== state.projectId || !live.isReady || !state.canvases.some(canvas => canvas.id === expectedCanvasId))
     throw new Error('项目或绑定画布已切换，请在目标项目重新读取资产目录。')
   return mergeVideoAssetCatalog(assets, state.canvases.map(canvas => ({
-    id: canvas.id, name: canvas.name, nodes: canvas.id === state.activeCanvasId ? live.nodes : canvas.snapshot.nodes,
+    id: canvas.id, name: canvas.name, nodes: canvas.id === expectedCanvasId && proposedNodes ? proposedNodes :
+      canvas.id === state.activeCanvasId ? live.nodes : canvas.snapshot.nodes,
   })))
 }
 
-export function readCanvasVideoAssetCatalog(data: Record<string, unknown>) {
+export function readCanvasVideoAssetCatalog(data: Record<string, unknown>, background?: readonly SceneNodes[]) {
   const library = Array.isArray(data.assets) ? data.assets as DramaVideoAsset[] : []
-  const catalog = projectVideoAssetCatalog(clean(data.projectId), clean(data.expectedCanvasId), library)
+  const catalog = background ? mergeVideoAssetCatalog(library, background) : projectVideoAssetCatalog(clean(data.projectId), clean(data.expectedCanvasId), library)
   const scene = clean(data.scene)
-  const target = useProjectCanvasStore.getState().canvases.find(canvas => canvas.id === scene)
+  const target = (background ?? useProjectCanvasStore.getState().canvases).find(canvas => canvas.id === scene)
   const rows = scene ? catalog.map(row => {
-    const rank = target && row.canvasIds.includes(target.id) ? 3 : videoSceneMatchRank(target?.name ?? scene, row.sceneIds)
+    const rank = target && isCanvasVideoAsset(row, target.id) ? 4 : target && row.canvasIds.includes(target.id) ? 3 : videoSceneMatchRank(target?.name ?? scene, row.sceneIds)
     return { row, rank: rank || (!row.sceneIds.length && !row.canvasIds.length ? 1 : 0) }
   }).filter(item => item.rank).sort((a, b) => b.rank - a.rank).map(item => item.row) : catalog
   const offset = typeof data.offset === 'number' ? data.offset : 0
   const limit = typeof data.limit === 'number' ? data.limit : 100
-  const assets = rows.slice(offset, offset + limit).map(({ id, name, aliases, category, sceneIds, canvasIds, nodeId }) =>
-    ({ id, name, aliases, category, sceneIds, canvasIds, ...(nodeId ? { nodeId } : {}) }))
+  const assets = rows.slice(offset, offset + limit).map(({ id, name, aliases, category, sceneIds, canvasIds, nodeId, imageUrl }) =>
+    ({ id, name, aliases, category, sceneIds, canvasIds, hasReferenceMedia: !!imageUrl, ...(nodeId ? { nodeId } : {}) }))
   return { assets, nextOffset: offset + assets.length < rows.length ? offset + assets.length : null }
 }

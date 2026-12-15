@@ -1,4 +1,5 @@
 import React from 'react'
+import { useOxlycColorScheme } from '../../theme/colorScheme'
 import type { LibraryDocument } from './librarySession'
 import { exportDramaLibrary } from './persistence'
 import { originalAssetStates, originalReportDocument } from './OriginalReportDocument'
@@ -21,11 +22,15 @@ type Props = {
 export function OriginalReport(props: Props) {
   const { doc, html, projectId, sceneId, sceneJump } = props
   const frame = React.useRef<HTMLIFrameElement>(null)
-  const live = React.useRef(props)
-  live.current = props
+  const { colorScheme } = useOxlycColorScheme()
+  const live = React.useRef({ ...props, colorScheme })
+  live.current = { ...props, colorScheme }
   const [exporting, setExporting] = React.useState(false)
-  const ready = React.useRef(false)
-  const channel = React.useMemo(() => crypto.randomUUID(), [projectId, html])
+  // In a popup this React portal runs in the opener. Reply on the reader's own port
+  // so that the sandbox needn't accept window messages from the opener.
+  const updates = React.useRef<MessagePort | null>(null)
+  const report = React.useMemo(() => ({ projectId, html, channel: crypto.randomUUID() }), [projectId, html])
+  const { channel } = report
   const identifiers = JSON.stringify([
     doc.library.assets.map((a) => [a.id, a.category, a.archived, a.canonicalName, a.sourceName, a.propProduction]),
     doc.library.identityRules, doc.library.supplements,
@@ -33,22 +38,21 @@ export function OriginalReport(props: Props) {
   ])
   const source = React.useMemo(() => {
     try {
-      return { html: originalReportDocument({ html, doc: live.current.doc, projectId, channel }) }
+      return { html: originalReportDocument({ ...report, doc: live.current.doc }) }
     } catch (e) {
       return { error: e instanceof Error ? e.message : String(e) }
     }
     // Rebuild the original numbering map only for structural edits. Updates to images and status preserve the reading position.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [html, projectId, channel, identifiers])
+  }, [report, identifiers])
   const post = React.useCallback(
     (message: Record<string, unknown>) => {
-      frame.current?.contentWindow?.postMessage({ channel, ...message }, '*')
+      updates.current?.postMessage({ channel, ...message })
     },
     [channel],
   )
 
   React.useEffect(() => {
-    ready.current = false
     const receive = (event: MessageEvent) => {
       if (
         !frame.current ||
@@ -59,8 +63,10 @@ export function OriginalReport(props: Props) {
         return
       const p = live.current
       const { action, value } = event.data
-      if (action === 'ready') {
-        ready.current = true
+      if (action === 'ready' && event.ports[0]) {
+        updates.current?.close()
+        updates.current = event.ports[0]
+        post({ type: 'theme', scheme: p.colorScheme })
         post({ type: 'assets', assets: originalAssetStates(p.doc, p.projectId) })
         if (p.sceneId) post({ type: 'scene', id: p.sceneId })
         return
@@ -80,13 +86,20 @@ export function OriginalReport(props: Props) {
     }
     const host = frame.current?.ownerDocument.defaultView
     host?.addEventListener('message', receive)
-    return () => host?.removeEventListener('message', receive)
+    return () => {
+      host?.removeEventListener('message', receive)
+      updates.current?.close()
+      updates.current = null
+    }
   }, [channel, post, source])
   React.useEffect(() => {
-    if (ready.current) post({ type: 'assets', assets: originalAssetStates(doc, projectId) })
+    post({ type: 'theme', scheme: colorScheme })
+  }, [colorScheme, post])
+  React.useEffect(() => {
+    if (updates.current) post({ type: 'assets', assets: originalAssetStates(doc, projectId) })
   }, [doc, projectId, post])
   React.useEffect(() => {
-    if (ready.current && sceneId) post({ type: 'scene', id: sceneId })
+    if (sceneId) post({ type: 'scene', id: sceneId })
   }, [sceneId, sceneJump, post])
   const save = async () => {
     setExporting(true)

@@ -236,7 +236,7 @@ try {
       path.join(homes[0], 'profiles/oxlyc/state.db'), id, privateText,
     ], { windowsHide: true, env: { ...process.env, HERMES_HOME: homes[0], PYTHONPATH: process.env.OXLYC_HERMES_SOURCE_DIR } })
     const resumed = await rpc(homes[0], 'session.resume', { session_id: id })
-    let crossProjectHistoryIsolated = false
+    let crossProjectHistoryIsolated
     try {
       const other = await rpc(homes[1], 'session.resume', { session_id: id })
       crossProjectHistoryIsolated = !JSON.stringify(other.messages).includes(privateText)

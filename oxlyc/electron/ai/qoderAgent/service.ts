@@ -8,7 +8,7 @@ import path from "node:path";
 
 import { readJsonFile, writeJsonFileAtomic } from "../../jsonFile";
 import { getSettingsRoot } from "../../settings/settingsRoot";
-import { mutateCatalog, readCatalog } from "../../catalog/catalogStore";
+import { mutateCatalog, prepareCatalogApiKey, readCatalog } from "../../catalog/catalogStore";
 import { syncGeneralApiRuntimeToMainProfile } from "../hermes/roleProfileSync";
 import { QODER_AGENT_MODEL_KEY, resolveQoderAgentEntry, checkQoderAgentLogin, type QoderAgentEntry, type QoderAgentLoginState } from "./workerLaunch";
 import { QODER_AGENT_VENDOR_KEY, isQoderAgentToken, newQoderAgentToken, startQoderAgentServer, type QoderAgentServerHandle, type QoderAgentServerOptions } from "./chatServer";
@@ -101,11 +101,13 @@ export async function configureQoderAgent(input: { executablePath?: string; mode
 export const QODER_AGENT_VENDOR_NAME = "Qoder（本机登录额度）";
 
 /** 把接入三件套写进 catalog（一次事务）。baseUrl/token 为空 = 只置灰，供关闭路径复用。 */
-function applyQoderAgentCatalog(input: { enabled: boolean; baseUrl?: string; token?: string }): void {
+async function applyQoderAgentCatalog(input: { enabled: boolean; baseUrl?: string; token?: string }): Promise<void> {
+  const preparedKey = input.baseUrl && input.token
+    ? await prepareCatalogApiKey(QODER_AGENT_VENDOR_KEY, { apiKey: input.token, enabled: true })
+    : null;
+  if (input.enabled && !isNativeTextBridgeEnabled()) throw new Error(nativeTextCompatibilityMessage());
   mutateCatalog((tx) => {
-    if (input.baseUrl && input.token) {
-      tx.upsertApiKey(QODER_AGENT_VENDOR_KEY, { apiKey: input.token, enabled: true });
-    }
+    if (preparedKey) tx.upsertApiKey(preparedKey);
     tx.upsertVendor({
       key: QODER_AGENT_VENDOR_KEY,
       name: QODER_AGENT_VENDOR_NAME,
@@ -169,20 +171,20 @@ export async function startQoderAgentBackend(
     getReasoningEffort: options.getReasoningEffort || (() => readQoderAgentSettings().reasoningEffort) });
   if (!isNativeTextBridgeEnabled()) { if (started.ok) await started.handle.close(); return { ok: false, error: nativeTextCompatibilityMessage() }; }
   if (!started.ok) {
-    applyQoderAgentCatalog({ enabled: false });
+    await applyQoderAgentCatalog({ enabled: false });
     options.resyncProfiles?.();
     return { ok: false, error: started.error };
   }
-  handle = started.handle;
+  const opened = started.handle;
   try {
-    applyQoderAgentCatalog({ enabled: true, baseUrl: handle.baseUrl, token: handle.token });
+    await applyQoderAgentCatalog({ enabled: true, baseUrl: opened.baseUrl, token: opened.token });
+    handle = opened;
     (options.resyncProfiles || syncGeneralApiRuntimeToMainProfile)();
     return { ok: true };
   } catch (error) {
-    const opened = handle;
     handle = undefined;
     await opened.close().catch(() => undefined);
-    applyQoderAgentCatalog({ enabled: false });
+    if (isNativeTextBridgeEnabled()) await applyQoderAgentCatalog({ enabled: false });
     return { ok: false, error: error instanceof Error ? error.message : String(error) };
   }
 }
@@ -193,7 +195,7 @@ export async function stopQoderAgentBackend(
 ): Promise<void> {
   const opening = handle;
   handle = undefined;
-  if (isNativeTextBridgeEnabled()) applyQoderAgentCatalog({ enabled: false });
+  if (isNativeTextBridgeEnabled()) await applyQoderAgentCatalog({ enabled: false });
   if (opening) await opening.close().catch(() => undefined);
   if (isNativeTextBridgeEnabled()) (options.resyncProfiles || syncGeneralApiRuntimeToMainProfile)();
 }

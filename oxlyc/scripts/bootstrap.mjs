@@ -96,6 +96,7 @@ function saveMarker(markerPath, fingerprint) {
 
 function ensureUv() {
   if (has('uv')) return true
+  if (isWin && process.env.UV_PYTHON_INSTALL_DIR && process.env.OXLYC_DEPENDENCY_DIR) return false
   // 尝试自动安装 uv（依赖各自平台的包管理器）
   try {
     if (isWin && has('winget')) {
@@ -262,10 +263,9 @@ async function main() {
     OXLYC_HERMES_PROFILE: 'oxlyc',
     HERMES_HOME: hermesHome,
   }
-  const electron = resolveElectronExecutable(appRoot)
   delete env.ELECTRON_RUN_AS_NODE
-  const dev = process.argv.includes('--dev')
-  const child = spawn(dev ? process.execPath : electron, dev ? ['scripts/dev-electron.mjs'] : ['.'], { cwd: appRoot, stdio: 'inherit', env })
+  const launcher = process.argv.includes('--dev') ? 'scripts/dev-electron.mjs' : 'scripts/start-electron.mjs'
+  const child = spawn(process.execPath, [launcher], { cwd: appRoot, stdio: 'inherit', env })
   child.on('exit', (code, signal) => process.exit(code ?? (signal ? 1 : 0)))
 }
 

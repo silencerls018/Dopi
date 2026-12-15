@@ -17,7 +17,7 @@ export function CanvasEmptyState({ activeCategoryId, onCreate }: CanvasEmptyStat
   return (
     <div
       className={cn(
-        'absolute top-[44%] left-1/2 grid gap-3 place-items-center',
+        'generation-canvas-empty-state absolute top-[44%] left-1/2 grid gap-3 place-items-center',
         'text-workbench-muted text-body-sm text-center',
         '-translate-x-1/2 -translate-y-1/2',
       )}

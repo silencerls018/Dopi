@@ -55,6 +55,13 @@ describe('剧本拆解入口', () => {
     expect(node.prompt).toContain(rules)
     expect(node.prompt).not.toContain(builtinPrompts)
     expect(options.references.referenceImages).toEqual(['oxlyc-local://asset/P1/look.png'])
-    expect(raw).toMatchObject({ meta: { title: '试镜', prompt_profile: { mode: 'external', source: '杂志人物', fingerprint } } })
+    expect(raw).toMatchObject({ meta: { title: '试镜', prompt_profile: { mode: 'external', source: '杂志人物', fingerprint, promptSkillId: 'user:portrait' } } })
+  })
+  it('records the built-in writer actually used, overriding any source IDs supplied in the reply', async () => {
+    const invented = { mode: 'external', source: '别的写法', fingerprint: 'f'.repeat(64), promptSkillId: 'user:other' }
+    submit.mockResolvedValueOnce({ text: JSON.stringify({ assets: { 人物资产: [['林岚', '01', '半身肖像。']] },
+      meta: { prompt_profile: invented, asset_prompt_profiles: { 人物资产: { 林岚: invented } } } }) })
+    const raw = await breakDownScript('01 林岚试镜。', model, 'P1')
+    expect(raw.meta).toEqual({ prompt_profile: { mode: 'builtin', source: 'prompt-skill', fingerprint: '', promptSkillId: '' } })
   })
 })

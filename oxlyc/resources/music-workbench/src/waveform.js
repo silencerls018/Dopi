@@ -5,6 +5,14 @@
   const status = document.getElementById('musicWaveformStatus'), time = document.getElementById('musicWaveformTime')
   const dock = document.getElementById('playbackDock'), paint = canvas.getContext('2d')
   const players = [document.getElementById('candidatePlayer'), document.getElementById('player')]
+  // Read the palette only on theme changes, outside the playback animation loop.
+  const palette = getComputedStyle(root)
+  let played, unplayed
+  function updatePalette() {
+    played = palette.getPropertyValue('--accent')
+    unplayed = palette.getPropertyValue('--wave-rest')
+    draw()
+  }
   const cache = new Map()
   let media, url = '', envelope, controller, frame = 0, revision = 0, decodeQueue = Promise.resolve()
   const clock = seconds => `${Math.floor((seconds || 0) / 60)}:${Math.floor((seconds || 0) % 60).toString().padStart(2, '0')}`
@@ -21,8 +29,8 @@
     time.textContent = `${clock(now)} / ${clock(total)}`
     const bars = Math.max(1, Math.floor(box.width / 4)), available = box.height - 6
     if (!envelope) {
-      paint.fillStyle = '#758388'; paint.fillRect(0, box.height / 2 - 1, box.width, 2)
-      paint.fillStyle = '#9cc5ba'; paint.fillRect(0, box.height / 2 - 1, box.width * progress, 2)
+      paint.fillStyle = unplayed; paint.fillRect(0, box.height / 2 - 1, box.width, 2)
+      paint.fillStyle = played; paint.fillRect(0, box.height / 2 - 1, box.width * progress, 2)
       return
     }
     for (let i = 0; i < bars; i++) {
@@ -30,11 +38,14 @@
       let value = 0
       if (envelope) for (let j = start; j < end; j++) value = Math.max(value, envelope.peaks[j] || 0)
       const h = Math.max(1, value * available)
-      paint.fillStyle = x <= progress * box.width ? '#9cc5ba' : '#758388'
+      paint.fillStyle = x <= progress * box.width ? played : unplayed
       paint.fillRect(x, (box.height - h) / 2, 2, h)
     }
-    if (total) { paint.fillStyle = '#9cc5ba'; paint.fillRect(progress * Math.max(0, box.width - 1), 1, 1, box.height - 2) }
+    if (total) { paint.fillStyle = played; paint.fillRect(progress * Math.max(0, box.width - 1), 1, 1, box.height - 2) }
   }
+  updatePalette()
+  new MutationObserver(updatePalette).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] })
+
   function animate() {
     cancelAnimationFrame(frame); frame = 0; draw()
     if (media && !media.paused && !media.ended && !document.hidden && !dock.classList.contains('hidden')) frame = requestAnimationFrame(animate)

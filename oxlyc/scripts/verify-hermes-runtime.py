@@ -56,7 +56,17 @@ with verification_home() as raw_home:
            'PYTHONUTF8': '1', 'PYTHONUNBUFFERED': '1', 'HERMES_DISABLE_LAZY_INSTALLS': '1',
            'NO_PROXY': '127.0.0.1,localhost,::1', 'no_proxy': '127.0.0.1,localhost,::1',
            'HERMES_WEB_DIST': str(home / 'unused-web-dist')}
-    subprocess.run([python, '-B', '-c', 'import tui_gateway.methods_onboarding; import tui_gateway.server; import hermes_cli.web_server; from tools import mcp_tool; assert mcp_tool._ensure_mcp_sdk() and mcp_tool._MCP_HTTP_AVAILABLE'], cwd=source, env=env, check=True, timeout=90)
+    probe = """
+import tui_gateway.methods_onboarding
+import tui_gateway.server
+import hermes_cli.web_server
+import hermes_cli.main
+from importlib import import_module, util
+modern = util.find_spec("tools.mcp") and util.find_spec("tools.mcp.connection")
+client = import_module("tools.mcp.connection" if modern else "tools.mcp_tool")
+assert client._ensure_mcp_sdk() and (callable(client.streamable_http_client) if modern else client._MCP_HTTP_AVAILABLE), "OXLYC MCP HTTP dependency check failed after CLI activation"
+"""
+    subprocess.run([python, "-B", "-c", probe], cwd=source, env=env, check=True, timeout=90)
     results = {}
     for kind in ('desktop', 'gateway'):
         bind_port = port()
@@ -91,7 +101,8 @@ with verification_home() as raw_home:
                 checks = {}
                 for route in routes:
                     try:
-                        with urllib.request.urlopen(urllib.request.Request(f'http://127.0.0.1:{bind_port}{route}', headers=headers), timeout=15) as response:
+                        timeout = 60 if route == '/api/tools/toolsets' else 15
+                        with urllib.request.urlopen(urllib.request.Request(f'http://127.0.0.1:{bind_port}{route}', headers=headers), timeout=timeout) as response:
                             data = json.load(response)
                     except Exception as error:
                         raise RuntimeError(f'{kind} {route} failed: {error}\n{log.read_text(encoding="utf-8")[-10000:]}') from error

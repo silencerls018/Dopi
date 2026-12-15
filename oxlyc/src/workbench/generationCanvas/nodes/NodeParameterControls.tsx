@@ -31,6 +31,7 @@ import {
   getSlotNodeRef,
   getSlotThumbUrl,
   imageCatalogReferenceSlot,
+  manualAspectPatch,
   nodeSelectedModelAddress,
   parseControlInput,
   readMeta,
@@ -39,7 +40,6 @@ import {
 } from './controls/parameterControlModel'
 import {
   type ArchetypeArraySlot,
-  appendArchetypeArrayValue,
   applyArchetypeModeSwitch,
   applyArchetypeVariantSwitch,
   archetypeModeArraySlots,
@@ -51,9 +51,13 @@ import {
   currentArchetypeMode,
   currentArchetypeVariant,
   readArchetypeArray,
+  referenceInputMode,
   referenceSlotStorage,
 } from './controls/archetypeMeta'
-import { resolveReferenceSlots, decideArrayReferenceRemoval } from '../runner/referenceSlots'
+import { referencePanelSlot, resolveReferencePanel } from './referenceNumbering'
+import { addAssetUrlToNode } from './nodeAssetWrite'
+import { removePanelReference } from './removePanelReference'
+import { getActiveCanvasGestureContext, withCanvasGestureContext } from '../events/canvasGestureContext'
 import { useChannelCreateBody } from './controls/useChannelCreateBody'
 import { translateModelDisplayText } from '../../../i18n/modelDisplayText'
 import { specializeArchetypeForVariant } from '../../../config/modelArchetypes'
@@ -61,7 +65,6 @@ import ModeBar from './controls/ModeBar'
 import AssetReference, { type AssetSlot } from '../../assets/AssetReference'
 import type { AssetRef } from '../../assets/assetTypes'
 import { moveArrayItem } from '../../assets/assetTypes'
-import { removeMention } from '../../assets/promptMentions'
 import { showInfoToast } from '../../../utils/showInfoToast'
 import InlineParameterBar from './InlineParameterBar'
 import { parameterGroup } from './groupedParameterModel'
@@ -87,9 +90,6 @@ import { inlineReferencePresentation } from './inlineReferencePresentation'
 import { AssetThumbnail } from '../../../media/AssetThumbnail'
 import { useModelFavorites } from '../../common/modelFavorites'
 import { buildAutomaticComposerModelPatch, needsAutomaticComposerModel, resolveComposerModelOption } from './composerModelSelection'
-
-// 模块级常量：比例参数的 key 白名单（与 aspectRatio.ts 的 ASPECT_RATIO_KEYS 保持一致）。
-const ASPECT_RATIO_KEY_SET = new Set<string>(ASPECT_RATIO_KEYS)
 
 type NodeParameterControlsProps = {
   node: GenerationCanvasNode
@@ -155,9 +155,12 @@ export default function NodeParameterControls({
   // （最新接入那家），下方 vendor 同步 effect 会跟着把 meta.vendor 改写过去——用户锁定被静默翻家。
   const { modelKey: selectedModelValue } = nodeSelectedModelAddress(meta)
   const selectedModelOption = resolveComposerModelOption(node, modelOptions, favorites)
-  const displayNode = selectedModelOption && needsAutomaticComposerModel(meta)
+  const modelNode = React.useMemo(() => selectedModelOption && needsAutomaticComposerModel(meta)
     ? { ...node, ...buildAutomaticComposerModelPatch(node, selectedModelOption, modelOptions, nodes, edges) }
-    : node
+    : node, [node, selectedModelOption, modelOptions, meta, nodes, edges])
+  const panel = React.useMemo(() => section === 'references' || section === 'all'
+    ? resolveReferencePanel(modelNode, nodes, edges) : undefined, [section, modelNode, nodes, edges])
+  const displayNode = panel?.target ?? modelNode
   const displayMeta = displayNode.meta || meta
   // 认得的模型 → 内置档案（供应商无关）；驱动模式分段切换 + 当前模式的槽/参数。认不出 → null（走 flat）。
   // 目录暂未加载或渠道不可用不代表参考边消失；与未选中态/生成解析器使用同一份已存档案。
@@ -167,7 +170,8 @@ export default function NodeParameterControls({
   const variantChoices = archetype ? archetypeVariantChoices(archetype) : []
   const activeVariantId = archetype ? currentArchetypeVariant(archetype, displayMeta)?.id || '' : ''
   const effectiveArchetype = archetype ? specializeArchetypeForVariant(archetype, activeVariantId) : null
-  const archMode = effectiveArchetype ? currentArchetypeMode(effectiveArchetype, displayMeta) : null
+  const activeMode = effectiveArchetype ? currentArchetypeMode(effectiveArchetype, displayMeta) : null
+  const archMode = effectiveArchetype && panel ? referenceInputMode(effectiveArchetype, displayMeta) : activeMode
   React.useEffect(() => { setOpenSlotKey('') }, [archMode?.id])
   const imageCatalogConfig = archetype ? null : buildEffectiveImageCatalogConfig(selectedModelOption?.meta)
   const renderedControls = resolveRenderedControls(selectedModelOption, displayMeta, isImageLike, isVideoLike)
@@ -219,14 +223,18 @@ export default function NodeParameterControls({
   const handleModelChange = (value: string, vendor?: string) => {
     const state = useGenerationCanvasStore.getState()
     const latestNode = state.nodes.find((candidate) => candidate.id === node.id) || node
-    updateNode(node.id, buildNodeModelChangePatch({
+    const patch = buildNodeModelChangePatch({
       node: latestNode,
       nodes: state.nodes,
       edges: state.edges,
       modelOptions,
       value,
       vendor,
-    }))
+    })
+    updateNode(node.id, patch)
+    if (patch.meta.pendingAspectRatio) {
+      showInfoToast(t('generationCommon.parameters.unsupportedAspect', { ratio: patch.meta.pendingAspectRatio }))
+    }
   }
 
   useNodeModelAutoSelect({
@@ -277,30 +285,24 @@ export default function NodeParameterControls({
   const handleParameterControlChange = (control: ModelParameterControl, value: string) => {
     const parsed = parseControlInput(control, value)
     const patch: Record<string, unknown> = { [control.key]: parsed }
+    if (isVideoLike && parameterGroup(control) === 'duration') patch.videoDurationFromTitle = false
     if (control.key === 'voice_id') patch.elevenLabsVoiceMode = 'existing'
-    // 跨键同步：凡写任意比例 key（aspect_ratio / size / ratio / image_size），
-    // 同时把规范化后的 W:H 写进 aspect_ratio（最高优先级读取键）。
-    // 防止旧模式遗留的 stale aspect_ratio 遮蔽当前模式的比例选择（如 t2i→改图后 image_size 被旧值盖住）。
-    if (ASPECT_RATIO_KEY_SET.has(control.key)) {
-      const wh = normalizeAspectRatioToWH(parsed)
-      patch.aspect_ratio = wh ?? (control.key === 'aspect_ratio' ? parsed : null)
-      // 用户显式选过比例 → 打标记，连边联动不再自动改（用户选择优先于产品默认）。
-      patch.aspect_ratio_user_set = true
-      updateAspectRatioMeta(patch, parseAspectRatioValue(parsed))
+    const aspect = manualAspectPatch(control, parsed)
+    if (aspect) {
+      updateAspectRatioMeta({ ...patch, ...aspect }, parseAspectRatioValue(aspect.aspect_ratio))
       return
     }
     updateMeta(patch)
   }
 
   const handleCatalogControlChange = (control: DynamicCatalogControl, value: string) => {
-    const isAspect =
-      control.binding === 'size' || control.binding === 'aspectRatio' || ASPECT_RATIO_KEY_SET.has(control.key)
+    const aspect = manualAspectPatch(control, value)
     const patch = {
       ...defaultPatchForCatalogControl({ ...control, defaultValue: value }),
-      ...(isAspect ? { aspect_ratio_user_set: true } : {}),
+      ...(isVideoLike && parameterGroup(control) === 'duration' ? { videoDurationFromTitle: false } : {}),
     }
-    if (isAspect) {
-      updateAspectRatioMeta(patch, parseAspectRatioValue(value))
+    if (aspect) {
+      updateAspectRatioMeta({ ...patch, ...aspect }, parseAspectRatioValue(aspect.aspect_ratio))
       return
     }
     updateMeta(patch)
@@ -323,62 +325,9 @@ export default function NodeParameterControls({
   // ── C3 数组参考槽（全能参考，meta-only）：append / remove / 上传，写 node.meta[metaKey] 数组 ──
   const setArrayValue = (metaKey: string, next: string[]) => updateMeta({ [metaKey]: next })
   const handleArrayAdd = (slot: ArchetypeArraySlot, url: string) => {
-    // 容量先按**已占用位置**判（含连线 + pending 边，单源 resolveReferenceSlots），不能只看 meta 数组长度——
-    // 否则被边占满的槽仍允许写入 meta、却落不进槽（显示/发送都没它）=「参考图上不去」。
-    const current = useGenerationCanvasStore.getState()
-    const currentNode = current.nodes.find(item => item.id === node.id) || node
-    const occupied = resolveReferenceSlots(currentNode, current.nodes, current.edges).find(
-      (rs) => referenceSlotStorage({ kind: rs.slotKind })?.metaKey === slot.metaKey,
-    )?.fills.length
-    if (occupied != null && occupied >= slot.max) {
-      showInfoToast(t('generationCommon.parameters.referenceFull', { max: slot.max }))
-      return
-    }
-    // 单源去重/上限：与拖入/连线共用 appendArchetypeArrayValue（规则 1：不另开写路径）。
-    // 读最新 meta 计算追加（避免基于渲染快照算出过期数组 → 覆盖刚连边写入的项）。
-    const result = appendArchetypeArrayValue(getLatestMeta(), slot, url)
-    if (result.status === 'full') {
-      showInfoToast(t('generationCommon.parameters.maximum', { max: slot.max, label: slot.label }))
-      return
-    } // 到上限:明确告知(对抗评审:别静默丢)
-    if (result.status !== 'added') return // empty / duplicate：静默
-    setArrayValue(slot.metaKey, result.next)
-    setOpenSlotKey('')
-  }
-  const handleArrayRemove = (metaKey: string, index: number) => {
-    // 「×」按这一项的来源分流（单一真相源 decideArrayReferenceRemoval）：
-    // 来自连边 → 断边（之前只删 meta 不断边，边来源的图重渲染又被解析回来 = 「叉不掉」根因）；
-    // 来自上传 → 按 url 删 meta（显示 index 是「边+上传」合并列表的下标，不能直接拿去 filter meta 数组）。
-    const decision = decideArrayReferenceRemoval(node, nodes, edges, metaKey, index)
-    // image 数组(= character 参考)删除时，同步抹掉描述框里指向它的 @ chip（保 undo 原子性 + 一次持久化）。
-    const promptAfterRemovingMention = (url: string | null) =>
-      metaKey === 'referenceImageUrls' && url ? removeMention(node.prompt || '', url) : null
-
-    if (decision.kind === 'disconnect-edge') {
-      storeDisconnectEdge(decision.edgeId)
-      // B5：同一 url 既来自边、又残留在 meta 上传里（去重后只显示边那份）→ 仅断边会让它以 upload 形态
-      // 重现（「叉一次还在」）。断边时一并清掉 meta 里的同 url 上传（与断边/删 chip 合成一次持久化，保 undo 原子）。
-      const latestMeta = getLatestMeta()
-      const metaArr = readArchetypeArray(latestMeta, metaKey)
-      const cleanedMeta = decision.url ? metaArr.filter((u) => u !== decision.url) : metaArr
-      const nextPrompt = promptAfterRemovingMention(decision.url)
-      const patch: { meta?: Record<string, unknown>; prompt?: string } = {}
-      if (cleanedMeta.length !== metaArr.length) patch.meta = { ...latestMeta, [metaKey]: cleanedMeta }
-      if (nextPrompt != null && nextPrompt !== (node.prompt || '')) patch.prompt = nextPrompt
-      if (Object.keys(patch).length > 0) updateNode(node.id, patch)
-      return
-    }
-    if (decision.kind === 'noop') return
-
-    // remove-upload：按 url 从 meta 数组删（不是显示 index）。
-    const latestMeta = getLatestMeta()
-    const next = readArchetypeArray(latestMeta, metaKey).filter((u) => u !== decision.url)
-    const nextPrompt = promptAfterRemovingMention(decision.url)
-    if (nextPrompt != null && nextPrompt !== (node.prompt || '')) {
-      updateNode(node.id, { meta: { ...latestMeta, [metaKey]: next }, prompt: nextPrompt })
-      return
-    }
-    setArrayValue(metaKey, next)
+    const result = addAssetUrlToNode(node.id, slot, url)
+    if (result.status === 'full') showInfoToast(t('generationCommon.parameters.referenceFull', { max: result.max }))
+    if (result.status === 'added') setOpenSlotKey('')
   }
   const handleArrayUpload = async (slot: ArchetypeArraySlot, file: File | null | undefined) => {
     if (!file) return
@@ -530,7 +479,7 @@ export default function NodeParameterControls({
         ]
       : modelImageUrlSlots
   const modeChoices = archetype ? archetypeModeChoices(archetype) : []
-  const showModeBar = modeChoices.length > 1
+  const showModeBar = modeChoices.length > 1 && !archetype?.automaticReferenceModeId
   const showVariantBar = variantChoices.length > 1
   // 当前模式的数组参考槽（全能参考，meta-only）+ 源视频单槽（HappyHorse 视频编辑）。
   const arraySlots: ArchetypeArraySlot[] = archMode ? archetypeModeArraySlots(archMode) : []
@@ -561,7 +510,7 @@ export default function NodeParameterControls({
         form: 'array',
         persistAsEdge: false,
         numbered: s.numbered,
-        max: s.max,
+        max: Math.min(s.max, referencePanelSlot(panel, s.metaKey)?.slot.max ?? s.max),
         caption: s.caption,
         // 分组/编号空位/限制说明：档案声明（6home 那类「参考图片 / 自定义音频」编号槽网格）。
         ...(s.group ? { group: s.group } : {}),
@@ -592,24 +541,17 @@ export default function NodeParameterControls({
         ? { ...slot, max: 1, caption: t('generationCommon.parameters.channelSingleReferenceOnly') }
         : slot,
     )
-  // 档案节点：槽值统一由 resolveReferenceSlots（边 + 上传单一真相源）派生——这样连线参考在槽里
-  // 真的看得见（根治「显示读 meta、生成读边」分裂导致的「连线没用」）。按存储键回填到 assetValuesByKey。
-  // pending（连了边但源未生成/待抽帧）本片先不显示空位（占位态留 S4b）；非档案模型仍走旧启发式路径。
+  // 缩略图与提示词编号共用一份展示顺序，包含实际连线、上传、固定文件和逐镜站位参考。
   const resolvedFillUrlsByMetaKey = new Map<string, string[]>()
   // 槽位**已占用位置数**（含「连了边但源未生成」的 pending fill，它占位但 url 为空）。容量判断（能否再加/连）
   // 必须用它，而非「有 url 的显示图数」或「meta 数组长度」——否则被 pending 边占满的槽仍显示「+」、上传/连线
   // 写得进去却落不下（resolveReferenceSlots 没空位放）→「参考图上不去 / 连线连不上」（2026-06-25 真机存档定位）。
   const arrayOccupiedByKey = new Map<string, number>()
-  if (archMode) {
-    for (const rs of resolveReferenceSlots(displayNode, nodes, edges)) {
-      const storage = referenceSlotStorage({ kind: rs.slotKind })
-      if (storage) {
-        resolvedFillUrlsByMetaKey.set(
-          storage.metaKey,
-          rs.fills.map((f) => f.url).filter((u): u is string => Boolean(u)),
-        )
-        arrayOccupiedByKey.set(storage.metaKey, rs.fills.length)
-      }
+  for (const {slot,urls,pending} of panel?.slots ?? []) {
+    const storage = referenceSlotStorage({ kind: slot.slotKind })
+    if (storage) {
+      resolvedFillUrlsByMetaKey.set(storage.metaKey, urls)
+      arrayOccupiedByKey.set(storage.metaKey, urls.length + pending)
     }
   }
   const assetValuesByKey: Record<string, string | string[]> = {}
@@ -695,13 +637,28 @@ export default function NodeParameterControls({
   // projectPromptForSend 按新数组位置自动重算(单源,无需手动改 prompt/chip)。
   const handleReorder = (slot: AssetSlot, from: number, to: number) => {
     if (slot.form !== 'array') return
+    const shown = assetValuesByKey[slot.key]
+    if (!Array.isArray(shown)) return
     const arr = readArchetypeArray(getLatestMeta(), slot.key)
-    if (from === to || from < 0 || to < 0 || from >= arr.length || to >= arr.length) return
-    setArrayValue(slot.key, moveArrayItem(arr, from, to))
+    const a = arr.indexOf(shown[from]), b = arr.indexOf(shown[to])
+    if (a < 0 || b < 0 || a === b) return
+    setArrayValue(slot.key, moveArrayItem(arr, a, b))
   }
   const handleAssetRemove = (slot: AssetSlot, index: number) => {
     if (slot.form === 'array') {
-      handleArrayRemove(slot.key, index)
+      const shown = assetValuesByKey[slot.key]
+      if (!Array.isArray(shown) || !shown[index]) return
+      const current = useGenerationCanvasStore.getState()
+      const target = current.nodes.find(item => item.id === node.id)
+      if (!target) return
+      const { edgeIds, patch } = removePanelReference(target, current.nodes, current.edges, slot.key, shown[index])
+      if (!edgeIds.length && !Object.keys(patch).length) return
+      current.captureHistory()
+      const gesture = getActiveCanvasGestureContext() ?? { source: 'user' as const, txnId: crypto.randomUUID() }
+      withCanvasGestureContext({ ...gesture, suppressUndoBarriers: true }, () => {
+        for (const id of edgeIds) storeDisconnectEdge(id)
+        if (Object.keys(patch).length) updateNode(target.id, patch)
+      })
       return
     }
     if (slot.persistAsEdge) {
@@ -717,6 +674,7 @@ export default function NodeParameterControls({
     return (
       <InlineParameterBar
         inline={inline}
+        mediaNode={isImageLike || isVideoLike}
         alwaysShowAdvanced={inline && isImageLike}
         quantity={quantity} onQuantityChange={onQuantityChange} quantityDisabled={quantityDisabled}
         modelOptions={modelOptions}
@@ -733,9 +691,9 @@ export default function NodeParameterControls({
         variantChoices={showVariantBar ? variantChoices : []}
         activeVariantId={activeVariantId}
         onVariantSelect={handleVariantSwitch}
-        automaticMode={inline && isImageLike}
+        automaticMode={inline && (isImageLike || Boolean(archetype?.automaticReferenceModeId))}
         modeChoices={modeChoices}
-        activeModeId={archMode?.id || ''}
+        activeModeId={activeMode?.id || ''}
         onModeSelect={handleModeSwitch}
       />
     )
@@ -770,7 +728,7 @@ export default function NodeParameterControls({
   return (
     <div className={rootClassName} aria-label={t('generationCommon.parameters.referencesAria')}>
       {showReferences && showModeBar && !inline ? (
-        <ModeBar choices={modeChoices} activeId={archMode?.id || ''} onSelect={handleModeSwitch} />
+        <ModeBar choices={modeChoices} activeId={activeMode?.id || ''} onSelect={handleModeSwitch} />
       ) : null}
       {showReferences && storedReferences.length > 0 ? <div className="node-inline-composer__reference-strip">
         {storedReferences.map((reference, index) => <button type="button" key={`${reference.url}-${index}`}
@@ -785,7 +743,7 @@ export default function NodeParameterControls({
 
       {showReferences && !(inline && isImageLike && archMode?.intent === 'text') && (inline || assetSlots.length > 0 || browseAllRequest > 0) ? (
         <AssetReference
-          videoReferences={isVideoLike}
+          videoReferences={isVideoLike || isImageLike}
           compact={inline}
           slots={assetSlots}
           valuesByKey={assetValuesByKey}

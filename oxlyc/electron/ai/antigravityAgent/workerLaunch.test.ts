@@ -2,29 +2,28 @@ import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
 import fs from 'node:fs';
 import path from 'node:path';
-import { describe, expect, it } from 'vitest';
-import type { ChildProcessByStdio } from 'node:child_process';
+import { describe, expect, it, vi } from 'vitest';
 import type { ToolSelection } from '../qoderAgent/toolBridge';
 import { buildAntigravityArgv, checkAntigravityLogin, parseAntigravityModels,
   runAntigravityText, safeAntigravityError } from './workerLaunch';
 import { antigravityToolSchema } from './toolProtocol';
 
-type Fake = { frames: unknown[]; stdinText: string; args: string[]; child: ChildProcessByStdio<never, never, never> };
+type Fake = ReturnType<typeof fixture>;
 
 /** 伪造 agy 子进程：收到 stdin 后按顺序吐帧，然后关窗。autoClose=false 模拟卡死不返回。 */
-function fixture(frames: unknown[], exitCode: number | null = 0, autoClose = true): Fake {
+function fixture(frames: unknown[], exitCode: number | null = 0, autoClose = true) {
   const child = Object.assign(new EventEmitter(), {
     stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough(),
     exitCode: null as number | null, signalCode: null as string | null,
     kill: () => { child.exitCode = exitCode; child.emit('close', exitCode); return true; },
-  }) as unknown as ChildProcessByStdio<never, never, never>;
-  const fake: Fake = { frames, stdinText: '', args: [], child };
-  (child.stdin as unknown as PassThrough).on('data', chunk => {
+  });
+  const fake = { stdinText: '', args: [] as string[], child };
+  child.stdin.on('data', chunk => {
     fake.stdinText += chunk.toString();
     if (!autoClose) return;
     if (!(chunk.toString() || '').includes('\n')) return;
     queueMicrotask(() => {
-      for (const frame of frames) (child.stdout as unknown as PassThrough).write(`${JSON.stringify(frame)}\n`);
+      for (const frame of frames) child.stdout.write(`${JSON.stringify(frame)}\n`);
       child.exitCode = exitCode;
       child.emit('close', exitCode);
     });
@@ -39,7 +38,7 @@ const result = (over: Record<string, unknown> = {}) => ({ event: 'result', resul
 describe('Antigravity 模型清单解析', () => {
   it('按 id<TAB>名称 收表，去重并忽略进度与错误行', () => {
     const parsed = parseAntigravityModels([
-      'gemini-3.1-pro-high\tGemini 3.1 Pro (High)',
+      '\x1b[32mgemini-3.1-pro-high\x1b[0m\tGemini 3.1 Pro (High)',
       'claude-opus-4-6-thinking\tClaude Opus 4.6 (Thinking)',
       'gemini-3.1-pro-high\t重复项',
       'Fetching available models...',
@@ -201,19 +200,25 @@ describe('Antigravity 登录探针', () => {
   const tick = () => new Promise<void>(resolve => { setImmediate(resolve); });
   it('拿到模型表即视为已登录，且不发起任何生成', async () => {
     const fake = fixture([], 0);
-    const pending = checkAntigravityLogin({ hostExe: 'agy', installDir: '/' }, 2000, (() => fake.child) as never);
+    const launch = vi.fn(() => fake.child);
+    const inherited = process.env.AGY_CLI_DISABLE_AUTO_UPDATE;
+    const pending = checkAntigravityLogin({ hostExe: 'agy', installDir: '/' }, 2000, launch as never);
+    expect(launch).toHaveBeenCalledWith('agy', ['models'], expect.objectContaining({
+      env: expect.objectContaining({ AGY_CLI_DISABLE_AUTO_UPDATE: 'true' }),
+    }));
+    expect(process.env.AGY_CLI_DISABLE_AUTO_UPDATE).toBe(inherited);
     await tick();
-    (fake.child.stdout as unknown as PassThrough).write('gemini-3.1-pro-high\tGemini 3.1 Pro (High)\n');
+    fake.child.stdout.write('gemini-3.1-pro-high\tGemini 3.1 Pro (High)\n');
     await tick();
     fake.child.emit('close', 0);
     expect(await pending).toMatchObject({ installed: true, loggedIn: true, checkState: 'ready',
       modelOptions: [{ id: 'gemini-3.1-pro-high', name: 'Gemini 3.1 Pro (High)' }] });
   });
-  it('未登录报 needs-login，而不是笼统的检测失败', async () => {
+  it.each(['authentication required', 'Please sign in to continue', 'Not signed in'])('识别客户端登录提示 %s', async message => {
     const fake = fixture([], 1);
     const pending = checkAntigravityLogin({ hostExe: 'agy', installDir: '/' }, 2000, (() => fake.child) as never);
     await tick();
-    (fake.child.stderr as unknown as PassThrough).write('Error: authentication required\n');
+    fake.child.stderr.write('Error: ' + message + '\n');
     await tick();
     fake.child.emit('close', 1);
     expect(await pending).toMatchObject({ loggedIn: false, checkState: 'needs-login' });

@@ -1,12 +1,15 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
+import type { DesktopBotWorkDetail } from '../shared/agentWork';
+export type { DesktopBotWorkDetail } from '../shared/agentWork';
+
 // Native Desktop RPC turns outlive prompt.submit. Keep their ownership until a terminal event/snapshot.
 export type DesktopBotSessionWork = {
   projectId: string; profile: string; sessionId: string; home?: string; busy: boolean;
   phase: 'idle' | 'running' | 'thinking' | 'tool' | 'waiting' | 'blocked' | 'done' | 'error';
   outcome: 'none' | 'responded' | 'error' | 'stopped'; updatedAt: number; summary: string;
-  background?: boolean; label?: string;
+  background?: boolean; label?: string; work?: DesktopBotWorkDetail;
 };
 const sessions = new Map<string, DesktopBotSessionWork>();
 const sessionRevisions = new Map<string, number>();
@@ -130,9 +133,11 @@ export function hasNativeProjectBotWork(directory: string, includeLeases = false
     const leases = path.join(profile, 'runtime', 'active_sessions.json');
     if (includeLeases && fs.existsSync(leases)) {
       try {
-        const data = JSON.parse(fs.readFileSync(leases, 'utf8')) as { entries?: Array<{ pid?: number }> };
-        if (!Array.isArray(data.entries)) return true;
-        for (const row of data.entries) if (Number.isSafeInteger(row.pid) && row.pid! > 0) {
+        // Hermes reads both the original list and the current { entries } format using utf-8-sig.
+        const data = JSON.parse(fs.readFileSync(leases, 'utf8').replace(/^\uFEFF/, ''));
+        const entries = Array.isArray(data) ? data : data?.entries;
+        if (!Array.isArray(entries)) return true;
+        for (const row of entries) if (Number.isSafeInteger(row.pid) && row.pid > 0) {
           try { process.kill(row.pid!, 0); return true; }
           catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ESRCH') return true; }
         }
@@ -141,11 +146,12 @@ export function hasNativeProjectBotWork(directory: string, includeLeases = false
     const checkpoint = path.join(profile, 'processes.json');
     if (!fs.existsSync(checkpoint)) continue;
     try {
-      const rows = JSON.parse(fs.readFileSync(checkpoint, 'utf8')) as Array<{ pid?: number; pid_scope?: string }>;
+      const rows = JSON.parse(fs.readFileSync(checkpoint, 'utf8').replace(/^\uFEFF/, '')) as Array<{ pid?: number; pid_scope?: string }>;
       if (!Array.isArray(rows)) return true;
       if (rows.some(row => {
         if (!Number.isSafeInteger(row.pid) || row.pid! <= 0) return false;
-        if (row.pid_scope !== 'host') return true;
+        // Older checkpoints omit pid_scope. Hermes recovers them as host PIDs.
+        if (row.pid_scope !== undefined && row.pid_scope !== 'host') return true;
         try { process.kill(row.pid!, 0); return true; }
         catch (error) { return (error as NodeJS.ErrnoException).code !== 'ESRCH'; }
       })) return true;

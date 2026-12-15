@@ -1,4 +1,3 @@
-import React from 'react'
 import logo from '../../assets/account-login/libtv.png'
 
 // Official LibTV app icon: https://www.liblib.tv/pwa/libtv/apple-touch-icon-180.png

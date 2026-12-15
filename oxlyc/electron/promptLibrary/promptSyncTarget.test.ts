@@ -60,6 +60,13 @@ it('preserves a custom bundled repository', () => {
   expect(defaultPromptSyncTarget()).toEqual({ remote: custom, branch: 'prompt-library' })
 })
 
+it('protects the new shared address against an edit based on an older value', () => {
+  const changed = 'https://example.com/music.git'
+  savePromptSyncRemote(changed)
+  expect(() => savePromptSyncRemote('https://example.com/draft.git', cnbRemote)).toThrow('同步仓库已更改')
+  expect(currentPromptSyncTarget().remote).toBe(changed)
+})
+
 it('persists CNB when saving the old default and rejects embedded credentials', () => {
   expect(savePromptSyncRemote(oldRemote)).toEqual({ remote: cnbRemote, branch: 'prompt-library' })
   expect(JSON.parse(fs.readFileSync(path.join(settings, 'prompt-sync-target.json'), 'utf8'))).toEqual({ remote: cnbRemote })

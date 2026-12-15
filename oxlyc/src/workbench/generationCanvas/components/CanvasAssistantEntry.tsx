@@ -6,8 +6,19 @@ import { cn } from '../../../utils/cn'
 import { useGenerationCanvasStore } from '../store/generationCanvasStore'
 import { getDesktopActiveProjectId, subscribeDesktopActiveProjectIdChange } from '../../../desktop/activeProject'
 import { useProjectTaskHistoryState } from '../../project/projectTaskHistoryState'
+import { useCanvasPetEnabled } from './pet/petPreference'
+import { CANVAS_BLANK_CLICK_EVENT } from './canvasPointerGestureModel'
+import type { PetMemory } from './pet/petLife'
+import type { PetMood } from './pet/petChat'
+import type { PetWorkCue, PetWorkPhase } from './pet/petWork'
+import { useProjectCanvasStore } from '../../project/projectCanvasStore'
+import { canvasNativeAssistantRoleId } from '../../../../electron/shared/canvasAssistant'
+import { isProjectConversationReady, subscribeConversations } from '../../ai/conversationPersistence'
+import { getActiveThread } from '../../ai/conversationThreads'
+import { readCanvasAssistantPreferences } from '../agent/canvasAssistantPreferences'
 
 const CanvasAssistantPanel = React.lazy(() => import('./CanvasAssistantPanel'))
+const CanvasPet = React.lazy(() => import('./pet/CanvasPet'))
 
 type CanvasAssistantEntryProps = {
   defaultCollapsed?: boolean
@@ -47,10 +58,50 @@ export default function CanvasAssistantEntry({
   const resetAt = useProjectTaskHistoryState(state => state.cutoffs[projectId] ?? 0)
   const collapsed = useGenerationCanvasStore((state) => state.generationAiCollapsed)
   const messagesLength = useGenerationCanvasStore((state) => state.generationAiMessages.length)
-  const draft = useGenerationCanvasStore((state) => state.generationAiDraft)
+  const hasDraft = useGenerationCanvasStore((state) => !!state.generationAiDraft.trim())
   const setCollapsed = useGenerationCanvasStore((state) => state.setGenerationAiCollapsed)
+  const petEnabled = useCanvasPetEnabled()
+  const petFocus = React.useRef(false)
+  const memory = React.useRef<PetMemory>({})
+  const canvasId = useProjectCanvasStore(state => state.activeCanvasId) || ''
+  const scope = JSON.stringify([projectId, canvasId, resetAt])
+  const [meeting, setMeeting] = React.useState<{
+    actor: HTMLButtonElement; scope: string; nodeId?: string; releasedSelection?: readonly string[]
+  }>()
+  const [mood, react] = React.useState<PetMood>('listening')
+  const [actor, setActor] = React.useState<HTMLButtonElement | null>(null)
+  const [job, setJob] = React.useState<{ phase: PetWorkPhase; cue?: PetWorkCue }>({ phase: 'idle' })
+  const onWork = React.useCallback((phase: PetWorkPhase, cue?: PetWorkCue) => {
+    setJob(previous => previous.phase === phase && previous.cue === cue ? previous : { phase, cue })
+  }, [])
+  const dismiss = React.useCallback(() => { petFocus.current = false; setMeeting(undefined) }, [])
+  const restore = React.useCallback((nodeId: string) => {
+    setMeeting(current => current && !current.nodeId ? { ...current, nodeId } : current)
+  }, [])
+  const release = React.useCallback(() => {
+    const selection = useGenerationCanvasStore.getState().selectedNodeIds
+    setMeeting(current => current && {
+      ...current, nodeId: undefined,
+      releasedSelection: selection.length === 1 && selection[0] === current.nodeId ? selection : undefined,
+    })
+  }, [])
+  React.useLayoutEffect(() => {
+    if (meeting && (!petEnabled || scope !== meeting.scope)) dismiss()
+  }, [dismiss, meeting, petEnabled, scope])
+  React.useLayoutEffect(() => {
+    if (!collapsed || !meeting) return
+    const host = meeting.actor.closest('.workbench-generation__canvas')
+    host?.addEventListener(CANVAS_BLANK_CLICK_EVENT, dismiss)
+    return () => host?.removeEventListener(CANVAS_BLANK_CLICK_EVENT, dismiss)
+  }, [collapsed, dismiss, meeting])
+  const previous = React.useRef(petEnabled)
+  React.useEffect(() => {
+    if (petEnabled && !previous.current) setCollapsed(true)
+    if (!petEnabled) memory.current = {}
+    previous.current = petEnabled
+  }, [petEnabled, setCollapsed])
   const [shouldLoadPanel, setShouldLoadPanel] = React.useState(
-    () => !defaultCollapsed || !collapsed || messagesLength > 0 || draft.trim().length > 0,
+    () => !defaultCollapsed || !collapsed || messagesLength > 0 || hasDraft,
   )
 
   React.useEffect(() => {
@@ -59,23 +110,63 @@ export default function CanvasAssistantEntry({
   }, [collapsed, onCollapsedChange, shouldLoadPanel])
 
   React.useEffect(() => {
-    if (!collapsed || messagesLength > 0 || draft.trim().length > 0) {
+    if (!collapsed || messagesLength > 0 || hasDraft) {
       setShouldLoadPanel(true)
     }
-  }, [collapsed, draft, messagesLength])
+  }, [collapsed, hasDraft, messagesLength])
+
+  // On a cold start the store initially projects Hermes. The selected native
+  // thread may be the only one with a question. Check hydrated history before
+  // loading a panel that can start a desktop client or refresh the catalog.
+  React.useEffect(() => {
+    if (!petEnabled || shouldLoadPanel || !projectId || !canvasId) return
+    const { mode, agent } = readCanvasAssistantPreferences(projectId, canvasId)
+    if (mode !== 'native') return
+    const role = canvasNativeAssistantRoleId(canvasId, agent)
+    const check = () => {
+      if (!isProjectConversationReady(projectId)) return
+      const { messages } = getActiveThread(projectId, 'generation', Date.now(), role)
+      for (let i = messages.length - 1; i >= 0 && messages[i].role !== 'user'; i--) {
+        const row = messages[i]
+        if (row.role === 'assistant' && row.status !== 'error' && row.status !== 'cancelled' &&
+          row.canvasActivity?.some(a => a.kind === 'question' && a.status === 'done' && a.question && !a.question.answer)) {
+          setShouldLoadPanel(true)
+          return
+        }
+      }
+    }
+    check()
+    return subscribeConversations(check)
+  }, [petEnabled, shouldLoadPanel, projectId, canvasId])
 
   const openPanel = React.useCallback(() => {
     setShouldLoadPanel(true)
     setCollapsed(false)
   }, [setCollapsed])
 
-  if (!shouldLoadPanel) {
-    return <CanvasAssistantLauncher onOpen={openPanel} />
-  }
+  const openFromPet = React.useCallback((actor: HTMLButtonElement, nodeId?: string) => {
+    petFocus.current = true
+    setShouldLoadPanel(true)
+    setMeeting({ actor, scope, nodeId })
+  }, [scope])
+  const chat = petEnabled && meeting?.scope === scope ? {
+    actor: meeting.actor, react, close: dismiss, release, restore, releasedSelection: meeting.releasedSelection,
+    reference: meeting.nodeId ? { projectId, canvasId, nodeId: meeting.nodeId } : undefined,
+  } : undefined
 
-  return (
-    <React.Suspense fallback={<CanvasAssistantLauncher onOpen={openPanel} />}>
-      <CanvasAssistantPanel key={`${projectId}:${resetAt}`} onCollapsedChange={onCollapsedChange} />
-    </React.Suspense>
-  )
+  const launcher = <CanvasAssistantLauncher onOpen={openPanel} />
+  const roaming = petEnabled && collapsed
+  // Keep the panel mounted for in-flight turns, draft state and queue draining.
+  return <>
+    {roaming && <React.Suspense fallback={launcher}>
+      <CanvasPet key={scope} onOpen={openFromPet} onActor={setActor} phase={job.phase} cue={job.cue} chatting={!!chat} mood={mood} held={chat?.reference?.nodeId}
+        onClose={dismiss} memory={memory.current} fallback={launcher} />
+    </React.Suspense>}
+    {shouldLoadPanel ? (
+      <React.Suspense fallback={roaming ? null : launcher}>
+        <CanvasAssistantPanel key={`${projectId}:${resetAt}`} petChat={chat} petFocus={petFocus} onCollapsedChange={onCollapsedChange}
+          petActor={roaming ? actor : null} onPetOpen={openFromPet} onPetWork={onWork} />
+      </React.Suspense>
+    ) : !roaming && launcher}
+  </>
 }

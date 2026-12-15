@@ -1,5 +1,14 @@
 import assert from 'node:assert/strict'
 
+const analysisTrigger = library => library.getByRole('button', { name: '分析任务', exact: true })
+async function openAnalysisTasks(library) {
+  const trigger = analysisTrigger(library)
+  await trigger.click()
+  const tasks = library.getByRole('navigation', { name: '对话分析任务' })
+  await tasks.waitFor()
+  return tasks
+}
+
 /** Send only one original sample scene and the assets actually listed for it. */
 export function scenePayload(raw, sc) {
   const response = { ...raw, meta: { ...raw.meta, character_relations: raw.meta.character_relations.filter(r => r.sceneId === sc) },
@@ -23,7 +32,191 @@ export function scenePayload(raw, sc) {
   return response
 }
 
-export async function verifyConversationHandoff(app, page, sample, script) {
+/** Exercise both meanings of 4/5 through the native library and the main canvas composer. */
+export async function verifyAnalysisResume(app, page, pageErrors) {
+  const projectId = 'drama-resume-test'
+  const scenes = ['售票厅', '闸机口', '候车室', '站台', '末班车厢'].map((place, index) => {
+    const sc = String(index + 1).padStart(2, '0')
+    return { sc, place, heading: 'SC' + sc + ' ' + place, quote: '灯光照亮了' + place + '。' }
+  })
+  await page.evaluate(async ({ projectId, scenes }) => {
+    const content = scenes.flatMap(({ heading, quote }) => [heading, quote]).map(text => ({ type: 'paragraph', content: [{ type: 'text', text }] }))
+    await window.oxlycDesktop.projects.create({ id: projectId, name: '续接分场验收', payload: {
+      generationCanvas: { nodes: [], edges: [], groups: [], selectedNodeIds: [] },
+      workbenchDocument: { version: 1, title: '夜班列车', updatedAt: Date.now(), contentJson: { type: 'doc', content } },
+    } })
+    location.hash = '/studio'
+  }, { projectId, scenes })
+  await page.reload()
+  await page.locator('[data-project-card]').filter({ hasText: '续接分场验收' }).locator('.library-project-cover').click()
+  await page.locator('.workbench-shell__body[aria-busy="false"]').waitFor()
+  await page.getByRole('button', { name: '画布', exact: true }).click()
+  const send = args => app.evaluate((_electron, { projectId, args }) => globalThis.seedProjectDramaTask(projectId, args), { projectId, args })
+  const start = await send({ action: 'start', mode: 'full', rules: '简短描述原文地点中的灯光。' })
+  const taskId = start.taskId
+  assert.match(taskId, /^[a-f0-9]{64}$/u)
+  const submitScene = async index => {
+    const { sc, heading, place, quote } = scenes[index]
+    const { nextUnit } = await send({ action: 'next', taskId })
+    assert.equal(nextUnit.heading, heading)
+    await send({ action: 'submit', taskId, unitId: nextUnit.unitId, payload: {
+      meta: { title: '夜班列车' }, roles: [], rows: [],
+      assets: { 人物资产: [], 道具资产: [], 场景资产: [[place, '场次 ' + sc, place + '的夜景。']] },
+      scene_index: [{ sc, scname: place, scenes: [place], source_heading: index === 0 ? 'SC01 错误的原文标题' : heading }],
+      source_check: { [sc]: [{ quote, scenes: [place] }] },
+    } })
+  }
+  for (let index = 0; index < 4; index++) await submitScene(index)
+  const assertCollecting = async () => {
+    const { tasks } = await send({ action: 'status' })
+    assert.deepEqual(tasks.map(t => [t.taskId, t.status, t.completed, t.total]), [[taskId, 'collecting', 4, 5]])
+  }
+  const openLibrary = async () => {
+    await page.locator('.generation-canvas-v2__stage').hover()
+    await page.getByRole('button', { name: '全剧资产库', exact: true }).click()
+    const child = app.windows().find(window => window !== page && !window.isClosed()) ?? await app.waitForEvent('window')
+    child.on('pageerror', e => pageErrors.push(e.message))
+    return child.getByRole('dialog', { name: '全剧资产库' })
+  }
+  const resume = scope => scope.getByRole('button', { name: '在画布助手继续', exact: true })
+  const draft = page.getByRole('textbox', { name: '画布助手输入', exact: true })
+  const verifyDraft = async expected => {
+    await draft.waitFor()
+    await page.waitForFunction(taskId => document.querySelector('textarea[aria-label="画布助手输入"]')?.value.includes(taskId), taskId)
+    const text = await draft.inputValue()
+    assert.match(text, expected)
+    assert.equal(await page.locator('.canvas-chat__message[data-role="user"]').count(), 0)
+    assert.equal(await page.getByRole('region', { name: '排队消息' }).count(), 0)
+    assert.deepEqual(await app.evaluate(() => globalThis.unexpectedResumeCalls ?? []), [])
+    await assertCollecting()
+    return text
+  }
+  await assertCollecting()
+  let library = await openLibrary()
+  let tasks = await openAnalysisTasks(library)
+  await tasks.getByText(/待继续/u).first().waitFor()
+  assert.match(await tasks.innerText(), /4\s*\/\s*5/u)
+  await resume(tasks).click()
+  await verifyDraft(/SC05\s+末班车厢/u)
+  await draft.fill('')
+
+  // The fifth submission triggers a real final check. Only the first scene has a bad heading.
+  await assert.rejects(submitScene(4), /原文标题找不到/u)
+  assert.ok((await send({ action: 'status', taskId })).recovery.units.some(unit => unit.matchesScene === '01'))
+  library = await openLibrary()
+  tasks = await openAnalysisTasks(library)
+  await tasks.getByText(/待修正/u).first().waitFor()
+  await resume(tasks).waitFor()
+  await tasks.getByRole('button', { name: /4\s*\/\s*5/u }).click()
+  const detail = library.getByRole('region', { name: '对话分析结果' })
+  await resume(detail).waitFor()
+  assert.match(await detail.innerText(), /修正|校验|校核/u)
+  assert.equal(await detail.getByRole('button', { name: '预览入库' }).count(), 0)
+  await resume(detail).click()
+  const repairDraft = await verifyDraft(/修正|校验|校核/u)
+  assert.match(repairDraft, /第\s*01\s*场原文标题找不到/u)
+  assert.doesNotMatch(repairDraft, /SC05\s+末班车厢/u)
+  assert.ok(!(await page.evaluate(async id => (await window.oxlycDesktop.dramaAssets.read(id)).document, projectId))?.appliedAnalysisTasks?.includes(taskId))
+  console.log('Verified a single interrupted task resumes as an unsent canvas draft, and a rejected fifth submission opens repair for the same task.')
+}
+
+async function verifyUnpublishedLibraryHome(app, page, projectId, payload, previewLayout) {
+  const childErrors = []
+  await page.getByRole('button', { name: '画布', exact: true }).click()
+  await page.locator('.generation-canvas-v2__stage').hover()
+  const open = async () => {
+    const created = app.waitForEvent('window')
+    await page.getByRole('button', { name: '全剧资产库', exact: true }).click()
+    const child = await created
+    child.on('pageerror', error => childErrors.push(error.message))
+    return child
+  }
+  const home = async child => {
+    const library = child.getByRole('dialog', { name: '全剧资产库' })
+    await library.getByRole('region', { name: '资产列表' }).waitFor({ timeout: 8000 })
+    const categories = library.getByRole('group', { name: '资产分类' })
+    for (const name of [/^全部\s*0/, /^角色\s*0/, /^场景\s*0/, /^道具\s*0/]) {
+      await categories.getByRole('button', { name }).waitFor()
+    }
+    await categories.getByRole('button', { name: /^道具/ }).click()
+    assert.equal(await categories.getByRole('button', { name: /^道具/ }).getAttribute('aria-pressed'), 'true')
+    await categories.getByRole('button', { name: /^全部/ }).click()
+    await library.getByRole('searchbox', { name: '搜索资产' }).fill('候车室')
+    assert.equal(await library.locator('.drama-card[id]').count(), 0)
+    await library.getByRole('searchbox', { name: '搜索资产' }).fill('')
+    return library
+  }
+  const read = () => page.evaluate(id => window.oxlycDesktop.dramaAssets.read(id), projectId)
+  const send = args => app.evaluate((_electron, { projectId, args }) => globalThis.seedProjectDramaTask(projectId, args), { projectId, args })
+  const initial = await read()
+  assert.equal(initial.document, null)
+  let child = await open()
+  const empty = await home(child)
+  const views = empty.getByRole('navigation', { name: '资产库视图' })
+  for (const name of ['按场制作', '人物关系', '资产列表']) {
+    await views.getByRole('button', { name, exact: true }).click()
+    assert.equal(await views.getByRole('button', { name, exact: true }).getAttribute('aria-pressed'), 'true')
+  }
+  await child.close()
+  const started = await send({ action: 'start', mode: 'full', scenes: ['01'] })
+  child = await open()
+  let library = await home(child)
+  const tasks = () => library.getByRole('navigation', { name: '对话分析任务' })
+  const result = () => library.getByRole('region', { name: '对话分析结果' })
+  await analysisTrigger(library).getByText('待继续').waitFor()
+  assert.equal(await tasks().count(), 0)
+  await openAnalysisTasks(library)
+  await tasks().getByRole('button', { name: /待继续/ }).click()
+  await result().getByRole('button', { name: '在画布助手继续' }).waitFor()
+  assert.equal(await result().getByRole('button', { name: '预览入库' }).count(), 0)
+  await result().getByRole('button', { name: '返回资产库' }).click()
+  await home(child)
+  await child.close()
+  if (previewLayout) payload.meta.todos = [...payload.meta.todos, '请按场次逐行核对人物造型与资产名称，并记录道具在下一场的位置。'.repeat(8)]
+  const receipt = await send({ action: 'submit', taskId: started.taskId, unitId: started.nextUnit.unitId, payload })
+  assert.equal(receipt.status, 'ready')
+  const waiting = await send({ action: 'start', mode: 'full', scenes: ['02'] })
+  const analysis = await send({ action: 'start', mode: 'analysis', scenes: ['01'] })
+  const draft = structuredClone(payload)
+  Object.values(draft.assets).forEach(rows => rows.forEach(row => { row[2] = '' }))
+  assert.equal((await send({ action: 'submit', taskId: analysis.taskId, unitId: analysis.nextUnit.unitId, payload: draft })).status, 'analysis')
+  child = await open()
+  library = await home(child)
+  await analysisTrigger(library).getByText('3 待处理').waitFor()
+  await openAnalysisTasks(library)
+  assert.match(await tasks().getByRole('group').first().innerText(), /待入库/u)
+  await tasks().getByRole('button', { name: /分析草稿/ }).click()
+  await result().getByRole('button', { name: '补写缺失提示词' }).waitFor()
+  await result().getByRole('button', { name: '返回资产库' }).click()
+  await openAnalysisTasks(library)
+  await tasks().getByRole('button', { name: /待继续/ }).waitFor()
+  await tasks().getByRole('button', { name: /待入库.*审核工作稿/ }).click()
+  await result().getByRole('button', { name: '预览入库', exact: true }).click()
+  await result().getByRole('button', { name: '铺入资产库', exact: true }).waitFor()
+  if (previewLayout) {
+    const { verifyAnalysisImportLayout } = await import('./drama-analysis-import-layout.mjs')
+    await verifyAnalysisImportLayout(app, child, result())
+  }
+  assert.deepEqual(await read(), initial, 'Previewing a ready result must keep the formal library unchanged')
+  await result().getByRole('button', { name: '返回资产库' }).click()
+  await home(child)
+  await openAnalysisTasks(library)
+  await tasks().getByRole('button', { name: /待入库/ }).waitFor()
+  await child.close()
+  child = await open()
+  library = await home(child)
+  await openAnalysisTasks(library)
+  await tasks().getByRole('button', { name: /待入库/ }).waitFor()
+  assert.deepEqual(await read(), initial)
+  assert.equal((await send({ action: 'status', taskId: started.taskId })).status, 'ready')
+  assert.equal((await send({ action: 'status', taskId: waiting.taskId })).status, 'collecting')
+  assert.equal((await send({ action: 'status', taskId: analysis.taskId })).status, 'analysis')
+  await child.close()
+  assert.deepEqual(childErrors, [])
+  console.log('Verified the native library home with no assets, a collecting task and a ready task. Preview, return and reopen kept the library and task unchanged.')
+}
+
+export async function verifyConversationHandoff(app, page, sample, script, { nativeEscape = false, unpublishedHome = false, previewLayout = false } = {}) {
   const projectId = 'drama-dialogue-delivery'
   await page.evaluate(async ({ projectId, script }) => {
     const content = script.split(/\r?\n/).filter(Boolean).map(line => ({ type: 'paragraph', content: [{ type: 'text', text: line }] }))
@@ -37,11 +230,13 @@ export async function verifyConversationHandoff(app, page, sample, script) {
   await page.locator('[data-project-card]').filter({ hasText: '对话交稿验收' }).locator('.library-project-cover').click()
   await page.locator('.workbench-shell__body[aria-busy="false"]').waitFor()
   const payload = scenePayload(sample, '01')
+  if (unpublishedHome || previewLayout) return await verifyUnpublishedLibraryHome(app, page, projectId, payload, previewLayout)
   const tasks = await app.evaluate(async (_electron, { projectId, payload }) => {
     const tasks = {}
     for (const mode of ['analysis', 'full']) {
       const send = args => globalThis.seedProjectDramaTask(projectId, args)
-      const start = await send({ action: 'start', mode, scenes: ['01'] })
+      const start = await send({ action: 'start', mode, scenes: ['01'], ...(mode === 'full' && { promptSkill: '' }) })
+      if (!start.nextUnit) throw new Error('Expected the first handoff scene, received ' + start.status)
       const delta = structuredClone(payload)
       if (mode === 'analysis') Object.values(delta.assets).forEach(rows => rows.forEach(row => { row[2] = '' }))
       const receipt = await send({ action: 'submit', taskId: start.taskId, unitId: start.nextUnit.unitId, payload: delta })
@@ -50,6 +245,45 @@ export async function verifyConversationHandoff(app, page, sample, script) {
     return tasks
   }, { projectId, payload })
   const openTask = action => page.evaluate(action => window.dispatchEvent(new CustomEvent('oxlyc:open-drama-assets', { detail: action })), action)
+  if (nativeEscape) {
+    const opened = app.waitForEvent('window')
+    await openTask(tasks.full)
+    const child = await opened
+    const library = child.getByRole('dialog', { name: '全剧资产库' })
+    const result = library.getByRole('region', { name: '对话分析结果' })
+    const trigger = analysisTrigger(library)
+    for (let attempt = 0; attempt < 2; attempt++) {
+      if (attempt > 0) await openTask(tasks.full)
+      await result.getByRole('button', { name: '预览入库' }).waitFor()
+      await child.keyboard.press('Escape')
+      await result.waitFor({ state: 'detached' })
+      await trigger.waitFor({ timeout: 5000 })
+    }
+    const tasksNav = await openAnalysisTasks(library)
+    await child.keyboard.press('Escape')
+    await tasksNav.waitFor({ state: 'hidden' })
+    await trigger.and(child.locator(':focus')).waitFor()
+    await trigger.press('Enter')
+    await tasksNav.getByRole('button', { name: /待入库/ }).click({ timeout: 5000 })
+    await result.getByRole('button', { name: '预览入库' }).click()
+    await result.getByRole('button', { name: '铺入资产库' }).click()
+    await openAnalysisTasks(library)
+    const entry = tasksNav.getByRole('button', { name: /已入库/ })
+    await entry.click()
+    for (let attempt = 0; attempt < 2; attempt++) {
+      await result.getByRole('button', { name: '返回资产库' }).waitFor()
+      await child.keyboard.press('Escape')
+      await result.waitFor({ state: 'detached' })
+      await library.locator('.drama-asset-list').waitFor({ timeout: 5000 })
+      await trigger.and(child.locator(':focus')).waitFor()
+      if (attempt === 0) {
+        await trigger.press('Enter')
+        await entry.press('Enter')
+      }
+    }
+    console.log('Verified Escape returns from a published analysis to the native library and restores keyboard access.')
+    return
+  }
   const lib = page.getByRole('dialog', { name: '全剧资产库' })
   const panel = lib.getByRole('region', { name: '对话分析结果' })
   const closeLibrary = async () => {
@@ -59,7 +293,7 @@ export async function verifyConversationHandoff(app, page, sample, script) {
   }
   await openTask(tasks.analysis)
   await panel.getByRole('button', { name: '人物关系图' }).click()
-  await panel.getByRole('button', { name: '林岚与周叔，交票' }).click()
+  await panel.getByRole('button', { name: '周叔 → 林岚，交票' }).click()
   await panel.getByText('平静地把一张缺角的红车票递给她', { exact: true }).waitFor()
   assert.equal(await panel.getByRole('button', { name: '打开全屏总表' }).count(), 0)
   await panel.getByRole('button', { name: '补写缺失提示词' }).click()

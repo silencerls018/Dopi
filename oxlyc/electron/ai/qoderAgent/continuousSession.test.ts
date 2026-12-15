@@ -1,19 +1,22 @@
 import { describe, expect, it, vi } from 'vitest';
 import { QoderContinuousSessions, type ChatMessage } from './continuousSession';
 import type { QoderAgentLaunchInput, QoderAgentFrame } from './workerLaunch';
-import { toolAlias } from './toolBridge';
+import { toolAlias, type ChatToolCall, type startToolBridge } from './toolBridge';
+
+type BridgeConfig = Awaited<ReturnType<typeof startToolBridge>>['config'];
+type Receipt = { result: { content: { text: string }[] } };
 
 const entry = { hostExe: '/qoder', installDir: '/' };
 const tools = [{ type: 'function' as const, function: { name: 'save_plan' } }];
 const selection = { required: false, tools };
 const initial: ChatMessage[] = [{ role: 'system', content: 'director' }, { role: 'user', content: 'write plan' }];
-const append = (messages: ChatMessage[], calls: any[], content: string, text = '') => [...messages,
+const append = (messages: ChatMessage[], calls: ChatToolCall[], content: string, text = ''): ChatMessage[] => [...messages,
   { role: 'assistant', content: text || null, tool_calls: calls },
   ...calls.map(call => ({ role: 'tool', tool_call_id: call.id, content }))];
 async function call(input: QoderAgentLaunchInput, name = 'save_plan', args = {}) {
-  const config = (input.mcpConfig as any).mcpServers.hermes;
+  const config = (input.mcpConfig as BridgeConfig).mcpServers.hermes;
   return (await fetch(config.url, { method: 'POST', headers: config.headers,
-    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }) })).json() as any;
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }) })).json() as Promise<Receipt>;
 }
 const untilAbort = (input: QoderAgentLaunchInput) => new Promise<void>(resolve => {
   if (input.signal?.aborted) resolve(); else input.signal?.addEventListener('abort', () => resolve(), { once: true });
@@ -46,12 +49,12 @@ describe('continuous Qoder tools through Hermes', () => {
     const run = (m: ChatMessage[]) => pool.run(entry, 'prompt', 'director', () => {}, new AbortController().signal, 1000, selection, 'Auto', m);
     try {
       const calls = (await run(initial))!;
-      const messages = append(initial, structuredClone(calls), 'receipt');
-      const assistant = messages[2];
-      if (field === 'arguments') assistant.tool_calls[0].function.arguments = '{"value":"1"}';
-      if (field === 'tool') assistant.tool_calls[0].function.name = 'different_tool';
-      if (field === 'content') assistant.content = 'different meaning';
-      if (field === 'id') assistant.tool_calls[0].id = 'changed_id';
+      const edited = structuredClone(calls);
+      const messages = append(initial, edited, 'receipt');
+      if (field === 'arguments') edited[0].function.arguments = '{"value":"1"}';
+      if (field === 'tool') edited[0].function.name = 'different_tool';
+      if (field === 'content') messages[2].content = 'different meaning';
+      if (field === 'id') edited[0].id = 'changed_id';
       await run(messages);
       expect(worker).toHaveBeenCalledTimes(2);
     } finally { await pool.close(); }
@@ -167,7 +170,7 @@ describe('continuous Qoder tools through Hermes', () => {
     expect(stopped).toBe(true); await rejected;
   });
   it('reuses one worker and delivers only real external results over several turns', async () => {
-    const received: Array<{ result: { content: Array<{ text: string }> } }> = [];
+    const received: Receipt[] = [];
     const worker = vi.fn(async (_entry, input: QoderAgentLaunchInput, frame: (f: QoderAgentFrame) => void) => {
       frame({ type: 'text', text: 'saving' });
       received.push(await call(input));

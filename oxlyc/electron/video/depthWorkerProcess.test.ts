@@ -28,4 +28,11 @@ describe('depth utility process transport', () => {
     await expect(result).rejects.toThrow('native failure')
     await result.catch(error => expect(error.message.length).toBeLessThan(33000))
   })
+  it('translates a DirectML device hang into an actionable error', async () => {
+    const child = fixture()
+    const result = runDepthWorkerProcess('/worker.js','/job.json',518)
+    child.stderr.end('\x1b[31mDmlFusedNode_0_0 ExecuteCommandList HRESULT=0x887A0006\x1b[0m')
+    child.emit('exit',1)
+    await expect(result).rejects.toThrow(/^显卡在生成深度视频时中断（0x887A0006）。可将推理尺寸调到 392 后重试。$/u)
+  })
 })

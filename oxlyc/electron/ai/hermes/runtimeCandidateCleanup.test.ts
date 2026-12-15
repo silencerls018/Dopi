@@ -16,8 +16,44 @@ afterEach(() => {
 })
 
 describe('candidate validation cleanup', () => {
+  it.each([
+    { method: 'groups.capabilities', code: 5124, failures: 1, calls: 2, succeeds: true },
+    { method: 'groups.list', code: 5124, failures: 1, calls: 2, succeeds: true },
+    { method: 'groups.capabilities', code: 5124, failures: 4, calls: 3, succeeds: false },
+    { method: 'groups.list', code: 4000, failures: 1, calls: 1, succeeds: false },
+    { method: 'config.get', code: 5124, failures: 1, calls: 1, succeeds: false },
+  ])('limits retries for $method after code $code ($failures refusals)', async ({ method, code, failures, calls, succeeds }) => {
+    const manager = candidateForGroupChecks()
+    const refusal = Object.assign(new Error('gateway unavailable'), { code })
+    let attempts = 0
+    vi.spyOn(HermesRuntimeManager.prototype, 'requestProfileDesktopRpc').mockImplementation(async (_profile, requested) => {
+      if (requested === method && ++attempts <= failures) throw refusal
+      return {}
+    })
+    const result = manager.verifyUpdateCandidate('/candidate')
+    if (succeeds) await expect(result).resolves.toBeUndefined()
+    else await expect(result).rejects.toBe(refusal)
+    expect(attempts).toBe(calls)
+  })
+
+  it('cancels the retry delay before sending another group read', async () => {
+    const controller = new AbortController()
+    const manager = candidateForGroupChecks(controller.signal)
+    let attempts = 0
+    vi.spyOn(HermesRuntimeManager.prototype, 'requestProfileDesktopRpc').mockImplementation(async (_profile, method) => {
+      if (method === 'groups.capabilities') {
+        attempts++
+        setTimeout(() => controller.abort(), 10)
+        throw Object.assign(new Error('not ready'), { code: 5124 })
+      }
+      return {}
+    })
+    await expect(manager.verifyUpdateCandidate('/candidate')).rejects.toMatchObject({ name: 'AbortError' })
+    expect(attempts).toBe(1)
+  })
   it('retains the candidate profile and marks its program slot when process termination fails', async () => {
-    vi.spyOn(HermesRuntimeManager.prototype, 'verifyUpdateCompatibility').mockRejectedValue(new Error('candidate management API failed'))
+    const validation = new Error('candidate management API failed')
+    vi.spyOn(HermesRuntimeManager.prototype, 'verifyUpdateCompatibility').mockRejectedValue(validation)
     const failure = new Error('owned process termination failed')
     let retainedHome = ''
     vi.spyOn(HermesRuntimeManager.prototype, 'suspendForUpdate').mockImplementation(async function (this: HermesRuntimeManager) {
@@ -28,6 +64,7 @@ describe('candidate validation cleanup', () => {
     try {
       await expect(manager.verifyUpdateCandidate('/candidate')).rejects.toMatchObject({
         message: 'HERMES_CANDIDATE_PROCESS_CLEANUP_FAILED', preserveCandidate: true, cause: failure,
+        errors: [validation, failure],
       })
       expect(rm).not.toHaveBeenCalled()
       expect(existsSync(retainedHome)).toBe(true)
@@ -59,3 +96,14 @@ describe('candidate validation cleanup', () => {
     })
   }
 })
+
+function candidateForGroupChecks(signal?: AbortSignal) {
+  vi.mocked(rm).mockResolvedValue(undefined)
+  vi.spyOn(HermesRuntimeManager.prototype, 'verifyUpdateCompatibility').mockResolvedValue()
+  vi.spyOn(HermesRuntimeManager.prototype, 'createClientForRole').mockResolvedValue({
+    probe: async () => ({ compatibility: { compatible: true } }),
+  } as never)
+  return new HermesRuntimeManager({ env: {
+    OXLYC_HERMES_PYTHON: path.resolve('python.exe'), OXLYC_HERMES_SOURCE_DIR: path.resolve('candidate'),
+  }, exists: () => true, signal })
+}

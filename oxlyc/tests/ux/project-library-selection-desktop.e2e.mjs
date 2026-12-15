@@ -1,11 +1,15 @@
 // Real desktop project-library navigation and drag selection, isolated registry, no model calls.
 import { _electron as electron } from 'playwright'
+import { expect } from 'playwright/test'
+import { createServer } from 'node:http'
+import { once } from 'node:events'
 import { createRequire } from 'node:module'
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import assert from 'node:assert/strict'
+import { botWebappView } from './helpers/hermesBotWebapp.mjs'
 
 process.env.PW_TEST_SCREENSHOT_NO_FONTS_READY = '1'
 const require = createRequire(import.meta.url)
@@ -15,16 +19,36 @@ const userData = path.join(temp, 'user-data')
 const output = path.join(root, '.artifacts/project-library-selection-20261007')
 mkdirSync(output, { recursive: true })
 const entry = path.join(temp, 'main.cjs')
+// Only replace the Hermes launch-ticket provider. Production IPC owns the real
+// WebContentsView, its visibility, project binding, and disposal.
+const bot = createServer((request, response) => {
+  const url = new URL(request.url, 'http://localhost')
+  if (url.pathname === '/webapp/launch') {
+    // Match the real ticket page: commit the expected query after the local launch step.
+    response.writeHead(200, { 'content-type': 'text/html' }).end(
+      '<!doctype html><script>location.replace("/" + new URLSearchParams(location.hash.slice(1)).get("query"))</script>')
+  } else if (url.pathname === '/') {
+    response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' })
+    response.end('<!doctype html><meta charset="utf-8"><label>BOT 草稿<textarea></textarea></label>')
+  } else response.writeHead(404).end()
+})
+bot.listen(0, '127.0.0.1')
+await once(bot, 'listening')
+const botOrigin = 'http://127.0.0.1:' + bot.address().port
 writeFileSync(entry, [
   "const {app,BrowserWindow,dialog,ipcMain}=require('electron');",
-  'dialog.showOpenDialog=async()=>({canceled:false,filePaths:[' + JSON.stringify(temp) + ']});',
+  "dialog.showOpenDialog=async()=>{throw new Error('Unexpected folder picker')};",
   'app.setAppPath(' + JSON.stringify(root) + ');',
   "app.commandLine.appendSwitch('disable-background-timer-throttling');app.commandLine.appendSwitch('disable-renderer-backgrounding');",
   "BrowserWindow.prototype.show=function(){};app.on('browser-window-created',(_event,win)=>win.hide());",
   'const handle=ipcMain.handle.bind(ipcMain);ipcMain.handle=(channel,listener)=>handle(channel,async(...args)=>{',
+  "if(channel==='oxlyc:hermes:renderer-url')return 'oxlyc-local://hermes/index.html';",
   "if(channel==='oxlyc:dreamina:status'||channel==='oxlyc:libtv:status')return{installed:false,loggedIn:false};",
-  "if(channel==='oxlyc:bots:desktop'&&args[1]?.kind!=='work-state'){const q=args[1];if(q.kind==='prepare')return{profile:'oxlyc',storage:{'group-chats':{}}};if(q.method==='profiles.list')return{profiles:[],bot_mode_protocol:true};if(q.method==='profiles.sessions'||q.method==='session.list')return{sessions:[]};return{};}",
-  'return listener(...args);});require(' + JSON.stringify(path.join(root, 'dist-electron/main.js')) + ');',
+  'return listener(...args);});',
+  'const pane = require(' + JSON.stringify(path.join(root, 'dist-electron/bots/botWebappPane.js')) + ');',
+  'const register = pane.registerBotWebappPane;',
+  'pane.registerBotWebappPane = () => register(async id => new URL(' + JSON.stringify(botOrigin + '/webapp/launch#query=') + ' + encodeURIComponent("?project=" + id)));',
+  'require(' + JSON.stringify(path.join(root, 'dist-electron/main.js')) + ');',
 ].join('\n'))
 const env = { ...process.env, OXLYC_E2E: '1', OXLYC_E2E_ALLOW_MULTI_INSTANCE: '1', OXLYC_DISABLE_CAPABILITY_CORE: '1',
   OXLYC_ELECTRON_USER_DATA_DIR: userData, OXLYC_SETTINGS_DIR: userData, OXLYC_PROJECTS_DIR: path.join(temp, 'projects'),
@@ -32,14 +56,14 @@ const env = { ...process.env, OXLYC_E2E: '1', OXLYC_E2E_ALLOW_MULTI_INSTANCE: '1
 delete env.ELECTRON_RUN_AS_NODE
 delete env.VITE_DEV_SERVER_URL
 delete env.OXLYC_DESKTOP_DEV
-const app = await electron.launch({ executablePath: require('electron'), args: [entry], cwd: root, env })
-let page
+let app, page
 const errors = []
 try {
+  app = await electron.launch({ executablePath: require('electron'), args: [entry], cwd: root, env })
   page = await app.firstWindow()
   page.setDefaultTimeout(15000)
   page.on('pageerror', error => errors.push(error.message))
-  await page.waitForLoadState('domcontentloaded')
+  await page.waitForURL(url => url.protocol === 'file:' && url.pathname.endsWith('/index.html'), { waitUntil: 'domcontentloaded' })
   await page.evaluate(async () => {
     const doc = { type: 'doc', content: [{ type: 'paragraph' }] }
     for (const id of ['selection-a', 'selection-b']) await window.oxlycDesktop.projects.create({ id, name: '选字验收 ' + id.slice(-1).toUpperCase(), payload: {
@@ -100,21 +124,50 @@ try {
     await modeButton.click()
     await library.waitFor({ state: 'detached' })
     assert.equal(await modeButton.getAttribute('aria-pressed'), 'true', `${mode} is active`)
-    let embedded
+    if (mode === '创作') {
+      const device = await page.context().newCDPSession(page)
+      try {
+        // The supported 1100 × 720 window at 150% puts the AI panel below the editor.
+        await device.send('Emulation.setDeviceMetricsOverride', { width: 733, height: 480, deviceScaleFactor: 1.5, mobile: false })
+        const workspace = page.locator('.workbench-creation')
+        const rolePicker = workspace.getByRole('button', { name: '切换创作角色', exact: true })
+        await workspace.evaluate(el => { el.scrollTop = el.scrollHeight })
+        await rolePicker.click({ trial: true, timeout: 3000 })
+        assert.ok(await workspace.evaluate(el => el.scrollTop > 0 && getComputedStyle(el).overflowY === 'auto'))
+        assert.ok((await workspace.locator('.creation-background-toggle').boundingBox()).height >= 32)
+      } finally {
+        await device.send('Emulation.clearDeviceMetricsOverride')
+        await device.detach()
+      }
+    }
+    let botPage, viewId
     if (mode === 'BOT 模式') {
-      const iframe = await page.locator('iframe[title="Hermes 官方 Bots 与群聊"]').elementHandle()
-      embedded = await iframe.contentFrame()
-      await embedded.waitForLoadState('load')
-      await embedded.evaluate(() => { window.__libraryNavigationIdentity = 'preserved' })
+      await page.locator('[data-hermes-bot-webapp="selection-a"]').waitFor()
+      await expect.poll(() => botWebappView(app)).toMatchObject({ visible: true, origin: botOrigin })
+      viewId = (await botWebappView(app)).id
+      botPage = app.context().pages().find(p => p.url() === botOrigin + '/?project=selection-a')
+      assert.ok(botPage, 'project A owns the loaded native BOT page')
+      await botPage.getByRole('textbox', { name: 'BOT 草稿' }).fill('未发送的导航草稿')
     }
     for (const pinned of [false, true]) {
+      // BOT keeps its content unobstructed with an icon-only rail. Pin the
+      // shared sidebar on the project homepage where that control is exposed.
+      if (botPage) {
+        await libraryButton.click()
+        await library.waitFor({ state: 'visible' })
+      }
       await libraryButton.hover()
       if ((await sidebar.getAttribute('data-collapsed') === 'false') !== pinned) {
         await sidebar.getByRole('button', { name: '收起侧栏', exact: true }).click()
       }
       assert.equal(await sidebar.getAttribute('data-collapsed'), String(!pinned))
+      if (botPage) {
+        await modeButton.click()
+        await expect.poll(() => botWebappView(app)).toMatchObject({ id: viewId, visible: true })
+      }
       await libraryButton.click()
       await library.waitFor({ state: 'visible' })
+      if (botPage) await expect.poll(() => botWebappView(app)).toMatchObject({ id: viewId, visible: false })
       assert.equal(await library.locator('[data-project-card]').count(), 2, `${mode} opens the project homepage`)
       assert.equal(await page.locator('.workbench-shell__workspace:visible').count(), 0, 'workspaces are hidden while the homepage is visible')
       assert.notEqual(await modeButton.getAttribute('aria-pressed'), 'true', 'homepage does not highlight a hidden mode')
@@ -123,10 +176,14 @@ try {
       await modeButton.click()
       await library.waitFor({ state: 'detached' })
       assert.equal(await modeButton.getAttribute('aria-pressed'), 'true', 'selecting the same mode returns from the homepage')
-      if (embedded) {
-        assert.equal(embedded.isDetached(), false, 'BOT iframe stays mounted through homepage navigation')
-        assert.equal(await embedded.evaluate(() => window.__libraryNavigationIdentity), 'preserved', 'BOT iframe is not reloaded')
-        await page.locator('iframe[title="Hermes 官方 Bots 与群聊"]').waitFor({ state: 'visible' })
+      if (botPage) {
+        await expect.poll(() => botWebappView(app)).toMatchObject({ id: viewId, visible: true })
+        const draft = botPage.getByRole('textbox', { name: 'BOT 草稿' })
+        assert.equal(await draft.inputValue(), '未发送的导航草稿')
+        await draft.press('End')
+        await draft.press('!')
+        assert.equal(await draft.inputValue(), '未发送的导航草稿!')
+        await draft.press('Backspace')
       }
     }
     await libraryButton.click()
@@ -140,23 +197,25 @@ try {
   await library.locator('div[role="button"]').filter({ hasText: '1-1' }).click()
   await library.waitFor({ state: 'detached' })
   assert.equal(await sidebar.getByRole('button', { name: '画布', exact: true }).getAttribute('aria-pressed'), 'true', 'opening a scene from the BOT homepage enters generation')
-  assert.equal(await page.locator('iframe[title="Hermes 官方 Bots 与群聊"]').count(), 0)
+  await expect.poll(() => botWebappView(app)).toBeNull()
   await sidebar.getByRole('button', { name: '素材库', exact: true }).click()
   assert.equal(await library.count(), 0, 'asset library retains its separate existing behavior')
   await sidebar.getByRole('button', { name: 'BOT 模式', exact: true }).click()
   await libraryButton.click()
   await library.getByRole('button', { name: /新建空白项目/ }).click()
-  await page.getByRole('button', { name: '跳过', exact: true }).click()
-  const folderName = page.getByRole('dialog', { name: '项目文件夹名称' }).getByRole('textbox')
+  const folderName = page.getByRole('dialog', { name: '新建空白项目' }).getByRole('textbox')
   await folderName.fill('导航验收')
   await folderName.press('Enter')
-  await page.getByRole('button', { name: '跳过', exact: true }).waitFor({ state: 'detached' })
+  await folderName.waitFor({ state: 'detached' })
+  await page.waitForURL(url => url.hash.includes('projectId=') && !url.hash.includes('selection-'))
   await page.locator('.workbench-shell__body[aria-busy="false"]').waitFor()
   assert.equal(await sidebar.getByRole('button', { name: '创作', exact: true }).getAttribute('aria-pressed'), 'true', 'creating a project from the BOT homepage enters creation')
-  assert.equal(await page.locator('iframe[title="Hermes 官方 Bots 与群聊"]').count(), 0)
+  await expect.poll(() => botWebappView(app)).toBeNull()
   assert.deepEqual(errors, [])
-  writeFileSync(path.join(output, 'results.json'), JSON.stringify({ passed: true, navigationModes, collapsedAndPinned: true, botIframePreserved: true, openSceneAndCreateProject: true, errors, temp }, null, 2))
+  writeFileSync(path.join(output, 'results.json'), JSON.stringify({ passed: true, navigationModes, collapsedAndPinned: true, botWebContentsViewPreserved: true, openSceneAndCreateProject: true, errors, temp }, null, 2))
 } catch (error) {
   await page?.screenshot({ path: path.join(output, 'failure.png'), timeout: 10000 }).catch(() => {})
   throw error
-} finally { await app.close() }
+} finally {
+  try { await app?.close() } finally { bot.closeAllConnections(); bot.close() }
+}

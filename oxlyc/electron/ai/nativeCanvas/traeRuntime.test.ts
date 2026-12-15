@@ -1,3 +1,4 @@
+import { canvasRun } from './fixtures/canvasDirectoryCall';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -14,10 +15,14 @@ import { assertCanvasAssistantTurn } from '../../capabilityCore/canvasAssistantS
 
 const roots: string[] = [];
 const temporary = () => { const root = fs.mkdtempSync(path.join(os.tmpdir(), 'oxlyc-trae-unit-')); roots.push(root); return root; };
-afterEach(() => { for (const root of roots.splice(0)) fs.rmSync(root, { recursive: true, force: true }); });
+afterEach(async () => {
+  for (const root of roots.splice(0)) {
+    await fs.promises.rm(root, { recursive: true, force: true, maxRetries: 4, retryDelay: 100 });
+  }
+});
 const tools = [{ name: 'oxlyc_read_canvas', inputSchema: { type: 'object' } }, { name: 'oxlyc_edit_canvas', inputSchema: { type: 'object' } }];
 type Send = (frame: TraeFrame) => void;
-function fixture(prompt: (frame: TraeFrame, send: Send) => void, options: { sessionId?: string; rejectEffort?: boolean; deferDiscovery?: boolean; reply?: (frame: TraeFrame, send: Send) => void } = {}) {
+function fixture(prompt: (frame: TraeFrame, send: Send) => void, options: { sessionId?: string; steering?: boolean; rejectEffort?: boolean; deferDiscovery?: boolean; reply?: (frame: TraeFrame, send: Send) => void } = {}) {
   const child = Object.assign(new EventEmitter(), { stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough(),
     exitCode: null, signalCode: null, kill: vi.fn(() => { child.emit('close', 0); return true; }) }) as unknown as RpcChild;
   const requests: TraeFrame[] = [], send: Send = frame => { child.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...frame }) + '\n'); };
@@ -32,7 +37,8 @@ function fixture(prompt: (frame: TraeFrame, send: Send) => void, options: { sess
     while ((end = buffer.indexOf('\n')) >= 0) {
       const frame = JSON.parse(buffer.slice(0, end)) as TraeFrame; buffer = buffer.slice(end + 1); requests.push(frame);
       queueMicrotask(() => { void (async () => {
-        if (frame.method === 'initialize') send({ id: frame.id, result: { protocolVersion: 1, agentCapabilities: {
+        if (frame.method === 'initialize') send({ id: frame.id, result: { protocolVersion: 1,
+          ...(options.steering ? { _meta: { steering: { supported: true } } } : {}), agentCapabilities: {
           loadSession: true, promptCapabilities: { embeddedContext: true }, mcpCapabilities: { http: true } } } });
         else if (frame.method === 'session/new' || frame.method === 'session/load') {
           const server = (frame.params?.mcpServers as Array<{ url: string; headers: Array<{ name: string; value: string }> }>)[0];
@@ -70,6 +76,39 @@ const deps = (fake: ReturnType<typeof fixture>, overrides = {}) => ({ resolveEnt
   timeoutMs: 2000, createMcpClient: () => ({ listTools: async () => tools, callTool: vi.fn(async () => ({ content: [{ type: 'text', text: 'actual receipt' }] })) }), ...overrides });
 
 describe('Trae via official TRAE ACP canvas', () => {
+  it('sends a supplement to the active native prompt and checks the injection outcome', async () => {
+    let original: TraeFrame;
+    let outcome = 'injected';
+    const ready = vi.fn<NonNullable<NativeCanvasTurnInput['onSteerReady']>>();
+    const fake = fixture(frame => { original = frame; }, { steering: true, reply: (frame, send) => {
+      if (frame.method === '_session/steering') send({ id: frame.id, result: { outcome } });
+    } });
+    const run = runTraeCanvasTurn({ ...input(), onSteerReady: ready }, deps(fake));
+    await vi.waitFor(() => expect(ready).toHaveBeenCalledWith(expect.any(Function)));
+    const steer = ready.mock.calls[0][0]!;
+    await steer('one', '保留原台词');
+    expect(fake.requests.find(frame => frame.method === '_session/steering')?.params).toEqual({
+      sessionId: 'trae:native', prompt: [{ type: 'text', text: '保留原台词' }], _meta: { steering: { idleBehavior: 'promptRequired' } },
+    });
+    outcome = 'promptRequired';
+    await expect(steer('two', '第二条')).rejects.toThrow('未确认');
+    done(original!, fake.send);
+    await run;
+    expect(ready).toHaveBeenLastCalledWith(null);
+    expect(fake.requests.filter(frame => frame.method === 'session/prompt')).toHaveLength(1);
+  });
+  it('enables continuation on the first response from a CLI without steering', async () => {
+    let original: TraeFrame;
+    const submitted = vi.fn(), ready = vi.fn();
+    const fake = fixture(frame => { original = frame; });
+    const run = runTraeCanvasTurn({ ...input(), onPromptSubmitted: submitted, onSteerReady: ready }, deps(fake));
+    await vi.waitFor(() => expect(original).toBeDefined());
+    expect(submitted).not.toHaveBeenCalled();
+    done(original!, fake.send);
+    await run;
+    expect(submitted).toHaveBeenCalledOnce();
+    expect(ready).not.toHaveBeenCalledWith(expect.any(Function));
+  });
   it.each(['preview', 'breakdown'])('rejects %s ending at a tool call without a later answer', async mode => {
     const data = { ...input(), threadId: 'drama-draft-aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa' };
     if (mode === 'breakdown') bindFixtureBreakdownTurn(data);
@@ -89,7 +128,7 @@ describe('Trae via official TRAE ACP canvas', () => {
     const fake = fixture((frame, send) => { void (async () => {
       const server = fake.server;
       const result = await fetch(server.url, { method: 'POST', headers: Object.fromEntries(server.headers.map(header => [header.name, header.value])),
-        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'oxlyc_list_models', arguments: { kind: 'image', limit: 1 } } }) }).then(response => response.json());
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: canvasRun('oxlyc_list_models', { kind: 'image', limit: 1 }) }) }).then(response => response.json());
       expect(JSON.parse(result.result.content[0].text)).toMatchObject({ total: 1, offset: 0, nextOffset: null, models: [{ modelKey: 'fixture-image' }] });
       done(frame, send);
     })(); });
@@ -103,9 +142,9 @@ describe('Trae via official TRAE ACP canvas', () => {
     const fake = fixture((frame, send) => { void (async () => {
       const server = fake.server, headers = Object.fromEntries(server.headers.map(header => [header.name, header.value]));
       const listed = await fetch(server.url, { method: 'POST', headers, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }) }).then(response => response.json());
-      expect(listed.result.tools).toHaveLength(2);
+      expect(listed.result.tools.map((tool: { name: string }) => tool.name)).toEqual(['oxlyc_canvas_directory', 'oxlyc_canvas_run']);
       const result = await fetch(server.url, { method: 'POST', headers, body: JSON.stringify({ jsonrpc: '2.0', id: 2,
-        method: 'tools/call', params: { name: 'oxlyc_read_canvas', arguments: {} } }) }).then(response => response.json());
+        method: 'tools/call', params: canvasRun('oxlyc_read_canvas') }) }).then(response => response.json());
       expect(result.result.content[0].text).toBe('actual read'); done(frame, send);
     })(); }, { deferDiscovery: true });
     expect((await runTraeCanvasTurn(input(), deps(fake, { createMcpClient: () => ({ listTools: async () => tools, callTool }) }))).text).toBe('完成');
@@ -117,7 +156,7 @@ describe('Trae via official TRAE ACP canvas', () => {
       const server = fake.server, headers = Object.fromEntries(server.headers.map(header => [header.name, header.value]));
       for (const name of ['oxlyc_read_canvas', 'oxlyc_edit_canvas', 'oxlyc_read_canvas']) {
         const result = await fetch(server.url, { method: 'POST', headers,
-          body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: {} } }) }).then(response => response.json());
+          body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: canvasRun(name) }) }).then(response => response.json());
         expect(result).toMatchObject({ result: { content: [{ text: name }] } });
       }
       done(frame, send);

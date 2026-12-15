@@ -56,17 +56,3 @@ export function getRoleAssistantModelPref(roleId: string): AssistantModelPref {
 export function resolveAssistantModelPref(roleId: string): AssistantModelPref {
   return getRoleAssistantModelPref(roleId) || getAssistantModelPref()
 }
-
-export function setRoleAssistantModelPref(roleId: string, pref: AssistantModelPref): void {
-  if (!roleId) return
-  try {
-    const next = readRolePrefs()
-    if (pref?.modelKey) next[roleId] = pref
-    else delete next[roleId]
-    if (Object.keys(next).length) localStorage.setItem(ROLE_KEY, JSON.stringify(next))
-    else localStorage.removeItem(ROLE_KEY)
-    window.dispatchEvent(new CustomEvent('oxlyc:assistant-model-changed', { detail: { roleId } }))
-  } catch {
-    /* localStorage unavailable: keep the shared API fallback */
-  }
-}

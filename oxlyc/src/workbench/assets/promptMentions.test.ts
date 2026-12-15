@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest'
+import { buildDramaCardReference } from '../../../electron/shared/drama/cardReference'
 import { encodeMention, parsePromptSegments, hasMentions, projectPromptForDisplay, projectPromptForSend, removeMention } from './promptMentions'
 
 const A = 'oxlyc-local://asset/p/a.png'
@@ -7,6 +8,14 @@ const B = 'https://pub/b.png'
 describe('encode / parse round-trip', () => {
   it('encodes a url into a safe inline marker', () => {
     expect(encodeMention(A)).toBe(`@[asset:${encodeURIComponent(A)}]`)
+  })
+
+  it('preserves encoded file names when reading and removing a legacy raw URL', () => {
+    const url = 'oxlyc-local://asset/p/assets/' + encodeURIComponent('场景 1.png')
+    const legacy = '@[asset:' + url + ']'
+    expect(parsePromptSegments(legacy)).toEqual([{ type: 'mention', url }])
+    expect(projectPromptForSend(legacy, [url])).toBe('@image1')
+    expect(removeMention(legacy + ' ' + encodeMention(url), url)).toBe('')
   })
 
   it('parses text + mention segments in order', () => {
@@ -31,6 +40,20 @@ describe('projectPromptForSend (R6 单源)', () => {
     const prompt = `  ${encodeMention(A)}  文本\n\n`
     expect(projectPromptForDisplay(prompt, [A], true)).toBe('  @image1  文本\n\n')
     expect(projectPromptForSend(prompt, [A])).toBe('@image1 文本')
+  })
+
+  it('shows a pending card once in plain-text previews, alongside numbered media and authored text', () => {
+    const marker = encodeMention(buildDramaCardReference('p', 'prop-1', '手机'))
+    const prompt = ['[素材引用]', marker + ' 手机 手机；', encodeMention(A) + ' 饰演主角。', '', '[剧本原文]', '手机 手机；'].join('\n')
+    expect(projectPromptForDisplay(prompt, [A], true, { image: '图' })).toBe(
+      '[素材引用]\n@手机；\n@图1 饰演主角。\n\n[剧本原文]\n手机 手机；')
+    expect(projectPromptForDisplay(marker + ' 手机；', [])).toBe('@手机；')
+  })
+
+  it('keeps display-only card labels out of model projection', () => {
+    const marker = encodeMention(buildDramaCardReference('p', 'prop-1', '手机'))
+    const prompt = marker + ' 手机；' + encodeMention(A)
+    expect(projectPromptForSend(prompt, [A], [], [], { image: '图' })).toBe('手机；@图1')
   })
   it('no-op on plain text (向后兼容)', () => {
     expect(projectPromptForSend('阳光下的猫', [A, B])).toBe('阳光下的猫')

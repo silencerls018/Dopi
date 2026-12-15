@@ -763,7 +763,7 @@ function renderMarkdown(content) {
 function parseJsonLines(content) {
   return content.split("\n").map((line, index) => ({ line: index + 1, text: line.trim() })).filter((row) => row.text).map((row) => {
     try { return JSON.parse(row.text); }
-    catch (error) { throw new Error(`第 ${row.line} 项内容无法读取：${error.message}`); }
+    catch (error) { throw new Error(`第 ${row.line} 项内容无法读取：${error.message}`, { cause: error }); }
   });
 }
 

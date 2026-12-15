@@ -9,37 +9,44 @@
   background-color: var(--prompt-surface);
 }
 
-.prompt-library-surface { background-color: var(--oxlyc-studio-bg); }
+.prompt-library-surface { background-color: var(--oxlyc-studio-bg); container: prompts / inline-size; }
 .prompt-library-accent { color: var(--prompt-accent); }
-.prompt-library-toolbar { border-bottom: 1px dashed var(--prompt-border); }
+.prompt-library-toolbar { background: var(--prompt-surface); border-bottom: 1px solid var(--oxlyc-line); }
 .prompt-library-grid {
   padding-top: 12px;
 }
 
 .prompt-library-tabs {
   gap: 4px;
-  border: 1px solid var(--prompt-border);
+  border: 1px solid transparent;
   border-radius: var(--oxlyc-radius);
-  background: var(--prompt-surface);
+  background: var(--oxlyc-ink-10);
 }
 .prompt-library-tabs [role='tab'] {
-  min-height: 28px;
+  min-height: 30px;
   border-radius: var(--oxlyc-radius-sm);
 }
+.prompt-library-tabs [aria-selected='false'] { color: var(--oxlyc-ink-80); }
 .prompt-library-tabs [aria-selected='true'] {
   color: var(--prompt-accent);
-  background: color-mix(in srgb, var(--prompt-accent) 12%, var(--prompt-surface));
-  box-shadow: none;
+  background: var(--prompt-surface);
+  box-shadow: var(--oxlyc-shadow-sm);
 }
 .prompt-library-tabs [role='tab']:not(:disabled):hover { color: var(--prompt-accent); }
+
+@container prompts (min-width: 600px) {
+  .prompt-library-toolbar { flex-direction: row; align-items: center; justify-content: space-between; }
+  .prompt-library-tabs { width: auto; min-width: 240px; }
+  .prompt-library-search { width: min(50%, 360px); flex: 0 1 360px; }
+}
 
 .prompt-library-card[data-has-cover='false'] .prompt-library-card__title {
   border-top: 1px dotted var(--prompt-border);
   padding-top: 8px;
 }
 .prompt-library-new {
-  background: color-mix(in srgb, var(--prompt-surface) 85%, transparent);
-  border-color: var(--prompt-border);
+  background: var(--prompt-surface);
+  border-color: var(--oxlyc-ink-40);
 }
 .prompt-library-new .dot-matrix-icon { color: var(--prompt-accent); }
 .prompt-library-new:hover {

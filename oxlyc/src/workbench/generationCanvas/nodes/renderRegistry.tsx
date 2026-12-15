@@ -14,6 +14,7 @@ import {
   IconWriting,
   IconSparkles,
   IconSchema,
+  type TablerIcon,
 } from '@tabler/icons-react'
 import {
   GENERATION_NODE_PLUGIN_BY_KIND,
@@ -21,21 +22,11 @@ import {
   type GenerationNodeComponent,
   type GenerationNodeIconKey,
   type GenerationNodeKind,
-  type GenerationNodePlugin,
 } from './registry'
-import i18n from '../../../i18n'
 
 export type { GenerationNodeRenderProps, GenerationNodeComponent } from './registry'
 
-export type GenerationNodeIcon = React.ComponentType<any>
-
-export type GenerationNodeRenderPlugin = Omit<GenerationNodePlugin, 'component' | 'icon'> & {
-  icon: GenerationNodeIcon
-  component: React.LazyExoticComponent<GenerationNodeComponent>
-  promptPlaceholder?: string
-}
-
-const NODE_ICONS: Record<GenerationNodeIconKey, GenerationNodeIcon> = {
+const NODE_ICONS: Record<GenerationNodeIconKey, TablerIcon> = {
   text: IconWriting,
   character: IconUser,
   scene: IconLayoutGrid,
@@ -55,35 +46,16 @@ const NODE_ICONS: Record<GenerationNodeIconKey, GenerationNodeIcon> = {
 
 const lazyComponents = new Map<GenerationNodeKind, React.LazyExoticComponent<GenerationNodeComponent>>()
 
-function getLazyGenerationNodeComponent(
-  plugin: GenerationNodePlugin,
-): React.LazyExoticComponent<GenerationNodeComponent> {
-  const cached = lazyComponents.get(plugin.kind)
+export function getGenerationNodeComponent(kind: GenerationNodeKind): React.LazyExoticComponent<GenerationNodeComponent> {
+  const cached = lazyComponents.get(kind)
   if (cached) return cached
-  const component = React.lazy(plugin.component)
-  lazyComponents.set(plugin.kind, component)
+  const component = React.lazy(GENERATION_NODE_PLUGIN_BY_KIND[kind].component)
+  lazyComponents.set(kind, component)
   return component
 }
 
-export function getGenerationNodePlugin(kind: GenerationNodeKind): GenerationNodeRenderPlugin {
-  const plugin = GENERATION_NODE_PLUGIN_BY_KIND[kind]
-  return {
-    ...plugin,
-    label: i18n.t(`runtime.nodeRegistry.${kind}.menu` as 'runtime.nodeRegistry.text.menu') as GenerationNodePlugin['label'],
-    menuLabel: i18n.t(`runtime.nodeRegistry.${kind}.menu` as 'runtime.nodeRegistry.text.menu') as GenerationNodePlugin['menuLabel'],
-    defaultTitle: i18n.t(`runtime.nodeRegistry.${kind}.title` as 'runtime.nodeRegistry.text.title') as GenerationNodePlugin['defaultTitle'],
-    promptPlaceholder: i18n.t(`runtime.nodeRegistry.${kind}.placeholder` as 'runtime.nodeRegistry.text.placeholder'),
-    icon: NODE_ICONS[plugin.icon],
-    component: getLazyGenerationNodeComponent(plugin),
-  }
-}
-
-export function getGenerationNodeComponent(kind: GenerationNodeKind): GenerationNodeRenderPlugin['component'] {
-  return getGenerationNodePlugin(kind).component
-}
-
-export function getQuickAddGenerationNodePlugins(): GenerationNodeRenderPlugin[] {
-  return GENERATION_NODE_PLUGINS.filter((plugin): boolean => (plugin as { quickAdd?: boolean }).quickAdd !== false).map(
-    (plugin) => getGenerationNodePlugin(plugin.kind),
-  )
+export function getQuickAddGenerationNodePlugins(): Array<{ kind: GenerationNodeKind; icon: TablerIcon }> {
+  return GENERATION_NODE_PLUGINS
+    .filter((plugin) => plugin.quickAdd !== false)
+    .map(({ kind, icon }) => ({ kind, icon: NODE_ICONS[icon] }))
 }

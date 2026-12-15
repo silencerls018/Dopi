@@ -6,6 +6,25 @@ import { pathToFileURL } from 'node:url';
 
 const readJson = file => JSON.parse(readFileSync(file, 'utf8'));
 
+// Verify the native renderer against Hermes' own source and output receipt. This
+// cache is separate from the Desktop workspace adapted for Dopi's management UI.
+export async function buildNativeWebapp(source, official, out) {
+  if (source === official && existsSync(resolve(source, 'apps/desktop/src/embed/parent-bridge.ts'))) {
+    throw Error('HERMES_WEBAPP_CLEAN_SOURCE_REQUIRED');
+  }
+  const upstream = name => import(pathToFileURL(resolve(official, name)));
+  const { productCurrent, sourceHash } = await upstream('scripts/build/freshness.mjs');
+  const product = { source: official, product: 'webapp', out };
+  if (productCurrent(product)) return;
+  if (official !== source && sourceHash(source, 'webapp') !== sourceHash(official, 'webapp')) {
+    const { mirrorWebappInputs } = await upstream('apps/desktop/scripts/build-webapp.mjs');
+    mirrorWebappInputs(official, source);
+  }
+  const { buildWebapp } = await upstream('scripts/build/webapp.mjs');
+  await buildWebapp({ source, workspace: source, out });
+  if (!productCurrent(product)) throw Error('HERMES_WEBAPP_OFFICIAL_INPUT_MISMATCH');
+}
+
 // Only the two upstream install contracts are supported. The PM pin is the
 // authority for newer releases, which deliberately omit packageManager.
 export function readDesktopToolchain(source) {
@@ -74,6 +93,12 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
   const [mode, requestFile] = process.argv.slice(2);
   if (mode === 'prepare-deps') {
     await prepareDesktopDependencies(resolve(requestFile));
+  } else if (mode === 'webapp') {
+    const source = resolve(requestFile);
+    const official = process.argv[4] && existsSync(resolve(process.argv[4], 'apps/desktop/package.json'))
+      ? resolve(process.argv[4]) : source;
+    const out = resolve(process.argv[5] || resolve(source, 'apps/desktop/dist-webapp'));
+    await buildNativeWebapp(source, official, out);
   } else {
   const request = readJson(requestFile);
   const source = resolve(request.root, request.repo);

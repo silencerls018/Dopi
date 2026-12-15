@@ -3,6 +3,7 @@
 // 纯函数:同一份计划既给确认 UI 画,也给调度器跑——显示的 ≡ 执行的(可断言)。
 import type { GenerationCanvasEdge, GenerationCanvasNode } from '../model/generationCanvasTypes'
 import { isTextPromptEdge } from '../agent/referenceEdgeCapability'
+import { shotBlockingPendingOf } from '../../../../electron/shared/shotBlockingDraft'
 
 export type DependencyWavePlan = {
   /** 执行波次:waves[0] 全部并行,waves[n] 等 waves[n-1] 完成。 */
@@ -37,11 +38,40 @@ export function buildDependencyWaves(
   const blocked: DependencyWavePlan['blocked'] = []
   const blockedIds = new Set<string>()
   const edgesUsed: GenerationCanvasEdge[] = []
+  const pendingEdges: GenerationCanvasEdge[] = []
+  const pendingWork = [...selection]
+  for (let index=0; index<pendingWork.length; index++) {
+    const target = nodesById.get(pendingWork[index])
+    if (!target || target.meta?.shotBlockingPending === undefined) continue
+    if (target.result?.type === 'image' && target.result.url) continue
+    try {
+      const pending = shotBlockingPendingOf(target.meta)
+      const video = target.meta.blockingForVideoNodeId
+      if (!pending || target.kind !== 'image' || typeof video !== 'string' || target.meta.sceneDraftKey !== 'shot-blocking:'+video ||
+          nodesById.get(video)?.kind !== 'video' || nodesById.get(pending.sourceVideoId)?.kind !== 'video')
+        throw new Error('本站位图或前镜视频不属于此场次。')
+      const candidates = context.nodes.filter(n => n.kind === 'image' && n.meta?.blockingForVideoNodeId === pending.sourceVideoId &&
+        n.meta.sceneDraftKey === 'shot-blocking:'+pending.sourceVideoId)
+      if (candidates.length !== 1) throw new Error('找不到唯一的前镜站位图，请核对本场图稿。')
+      const source = candidates[0]
+      if (source.result?.type === 'image' && source.result.url) {
+        selection.delete(source.id)
+        continue
+      }
+      if (source.locked || ['queued','running','recoverable'].includes(source.status ?? ''))
+        throw new Error('前镜站位图已锁定或已有在途任务，请等待原任务成图。')
+      pendingEdges.push({id:'shot-blocking-dependency:'+target.id,source:source.id,target:target.id})
+      if (!selection.has(source.id)) { selection.add(source.id); pendingWork.push(source.id) }
+    } catch (error) {
+      blockedIds.add(target.id)
+      blocked.push({nodeId:target.id,reason:'missing-upstream',detail:error instanceof Error ? error.message : '请核对前镜站位图。'})
+    }
+  }
 
   // 选中集内的依赖邻接:target ← sources(只算 selection 内部的 source)
   const internalDeps = new Map<string, Set<string>>()
   for (const id of selection) internalDeps.set(id, new Set())
-  for (const edge of context.edges) {
+  for (const edge of [...context.edges,...pendingEdges]) {
     if (!selection.has(edge.target)) continue
     const sourceNode = nodesById.get(edge.source)
     const targetNode = nodesById.get(edge.target)

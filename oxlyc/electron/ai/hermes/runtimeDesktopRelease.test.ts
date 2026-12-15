@@ -28,6 +28,25 @@ async function fixture() {
 afterEach(async () => { vi.restoreAllMocks(); for (const root of roots.splice(0)) await fs.rm(root, { recursive: true, force: true }) })
 
 describe('Hermes UI publication and rollback', () => {
+  it('requires the separate v1 Webapp and swaps its complete build on publish and rollback', async () => {
+    const f = await fixture(), v1 = { version: '1.0.0', sha: 'c'.repeat(40) }
+    await renderer(f.candidate, v1, 'new')
+    await expect(prepareHermesDesktopPublication(f.candidate, v1, f.python, f.appRoot)).rejects.toThrow('官方 Webapp')
+    for (const [desktop, chunk] of [[f.output, 'old'], [f.candidate, 'new']]) {
+      const webapp = path.join(desktop, 'webapp')
+      await write(path.join(webapp, 'index.html'), `<script src="./assets/${chunk}.js"></script>`)
+      await write(path.join(webapp, 'hermes-build.json'), JSON.stringify({ schema: 1, product: 'webapp', outputHash: 'a'.repeat(64) }))
+      await write(path.join(webapp, 'assets', chunk + '.js'), 'export {}')
+    }
+    const tx = await prepareHermesDesktopPublication(f.candidate, v1, f.python, f.appRoot)
+    const assets = path.join(f.output, 'webapp', 'assets')
+    await tx.commit()
+    expect(await fs.readdir(assets)).toEqual(['new.js'])
+    expect(await hermesDesktopUpdateState(v1, f.appRoot)).toMatchObject({ required: false })
+    await tx.rollback()
+    expect(await fs.readdir(assets)).toEqual(['old.js'])
+    await tx.dispose()
+  })
   it('prepares without modifying active files, publishes both selections, and retains open-page chunks', async () => {
     const f = await fixture(), before = await fs.readFile(f.deployment, 'utf8')
     const tx = await prepareHermesDesktopPublication(f.candidate, next, f.python, f.appRoot)

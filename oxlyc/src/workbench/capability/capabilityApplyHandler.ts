@@ -1,7 +1,11 @@
 import { useGenerationCanvasStore } from '../generationCanvas/store/generationCanvasStore'
+import { canvasLayoutMetrics } from '../generationCanvas/store/canvasLayoutMetrics'
+import { uniqueNodeCanvas } from '../../../electron/shared/canvasNodeLocation'
+import { compactCardCanvasNode } from '../../../electron/shared/drama/canvasCardImage'
 import { getActiveWorkbenchProjectId, isWorkbenchProjectPersistenceReady, persistActiveWorkbenchProjectNow } from '../project/workbenchProjectSession'
 import { sceneCanvasRequest } from '../../../electron/shared/sceneCanvasTool'
 import { applyAssistantSceneRequest } from '../project/assistantSceneCanvas'
+import { applyAssistantSceneDeletion, confirmAssistantSceneDeletion } from '../project/assistantSceneDeletion'
 import { flushProjectCanvasEvents } from '../generationCanvas/events/canvasEventEmitter'
 import { getDesktopBridge } from '../../desktop/bridge'
 import i18n from '../../i18n'
@@ -11,15 +15,41 @@ import { confirmDialog } from '../../design/confirmDialogStore'
 import { inspectGenerationDelivery, mergeGenerationDelivery, type CanvasGenerationDelivery } from '../../../electron/shared/canvasGenerationDelivery'
 import type { CanvasSnapshot } from '../../../electron/capabilityCore/canvasGraph'
 import { normalizeStoreSnapshot } from '../generationCanvas/store/canvasSnapshotNormalizer'
+import { sameCanvasValue } from '../generationCanvas/store/canvasGraphIdentity'
 import type { GenerationCanvasSnapshot } from '../generationCanvas/model/generationCanvasTypes'
 import { hasVideoAssetSection, prepareVideoAssetPrompts } from '../project/videoAssetPrompts'
-import { projectVideoAssetCatalog, readCanvasVideoAssetCatalog } from '../project/videoAssetCatalog'
+import { mergeVideoAssetCatalog, projectVideoAssetCatalog, readCanvasVideoAssetCatalog } from '../project/videoAssetCatalog'
+import type { ProjectGenerationCanvasEntry } from '../project/projectRecordSchema'
+import type { DramaVideoAsset } from '../../../electron/shared/drama/videoAssetDirectory'
+import { controlCanvasCamera, requestTidyViewportCheck } from './liveCanvasView'
+import { manageLiveCanvasScenes } from './liveCanvasScenes'
+import { useWorkbenchStore } from '../workbenchStore'
 
 // 能力核 A 模式实时桥 · 渲染层处理器。
 // 主进程把外部 MCP 的画布读写和生成协议请求转发到这里，处理后回结果。
 // 单一真相源：画布读写复用 store 现成动作（readDocumentSnapshot / applyExternalGraph）。
 
 let sceneSave: Promise<void> = Promise.resolve()
+
+// The usual case is an unchanged IPC clone. Avoid allocating two strings containing
+// every prompt and media history. Keep the wire comparison for legacy snapshots
+// that omit undefined fields or use a different in-memory representation.
+function matchesExpectedGraph(current: unknown, expected: unknown): boolean {
+  return sameCanvasValue(current, expected) || JSON.stringify(current) === JSON.stringify(expected)
+}
+
+/** Pure layout must not re-hydrate live runs, normalize old group data or
+ * rematerialize links. Mixed custom edits still use the regular graph bridge. */
+function positionsOnly(before: GenerationCanvasSnapshot, next: GenerationCanvasSnapshot) {
+  if (!Array.isArray(next.nodes) || before.nodes.length !== next.nodes.length ||
+      !matchesExpectedGraph(before.groups ?? [], next.groups ?? []) ||
+      !matchesExpectedGraph(before.edges, next.edges)) return false
+  return next.nodes.every((node, i) => {
+    const prior = before.nodes[i]
+    return node.id === prior.id && Number.isFinite(node.position?.x) && Number.isFinite(node.position?.y) &&
+      matchesExpectedGraph(prior, { ...node, position: prior.position })
+  })
+}
 
 function saveSceneChanges(projectId: string) {
   const saving = sceneSave.then(async () => {
@@ -35,6 +65,25 @@ function saveSceneChanges(projectId: string) {
 export async function handleCapabilityApply(op: string, payload: unknown): Promise<unknown> {
   const data = (payload && typeof payload === 'object' ? payload : {}) as Record<string, unknown>
   const projectId = typeof data.projectId === 'string' ? data.projectId : ''
+  // Compute against the supplied project documents. The main process owns the guarded disk commit.
+  if (op === 'canvas.plan-background-scene') {
+    const canvases = data.canvases as ProjectGenerationCanvasEntry[]
+    if (!Array.isArray(canvases) || !canvases.some(canvas => canvas.id === data.expectedCanvasId)) throw new Error('原画布已关闭或删除。')
+    const sceneNodes = canvases.map(canvas => ({ id: canvas.id, name: canvas.name, nodes: canvas.snapshot.nodes }))
+    if (data.method === 'canvas.videoAssetCatalog') return { result: readCanvasVideoAssetCatalog(data, sceneNodes) }
+    if (data.method !== 'canvas.scene') throw new Error('未知的后台画布工具。')
+    const request = sceneCanvasRequest.parse(data.request)
+    const library = Array.isArray(data.assets) ? data.assets as DramaVideoAsset[] : []
+    const usesAssets = request.action === 'place' && (request.nodeIds?.length || request.drafts?.some(draft => hasVideoAssetSection(draft.prompt)))
+    const assets = usesAssets ? mergeVideoAssetCatalog(library, sceneNodes) : []
+    const changed: ProjectGenerationCanvasEntry[] = []
+    const previous = new Set(canvases)
+    const result = applyAssistantSceneRequest(projectId, data.expectedCanvasId, request, assets, undefined,
+      data.openingModel as { vendor: string; modelKey: string } | undefined, {
+        canvases, update: next => changed.push(...next.filter(entry => !previous.has(entry))),
+      })
+    return { result, changed }
+  }
   // Resolve against this project's current names before the normal graph compare-and-swap.
   // Hold neither a stale scene entry nor a write permission across the directory read.
   const proposal = data.snapshot as GenerationCanvasSnapshot | undefined
@@ -47,7 +96,8 @@ export async function handleCapabilityApply(op: string, payload: unknown): Promi
     const prior = new Map(original?.nodes?.map(n => [n.id, n]))
     const edits = videoPrompts.filter(n => n.prompt !== prior.get(n.id)?.prompt || n.meta?.capabilityGenerationId !== prior.get(n.id)?.meta?.capabilityGenerationId)
     if (edits.length && projectId && state.projectId === projectId) {
-      const resolved = await prepareVideoAssetPrompts(projectId, id, edits.map(n => ({ prompt: n.prompt!, scene: n.title, bindings: prior.get(n.id)?.meta?.videoAssetBindings })))
+      const resolved = await prepareVideoAssetPrompts(projectId, id,
+        edits.map(n => ({ prompt: n.prompt!, scene: n.title, bindings: n.meta?.videoAssetBindings ?? prior.get(n.id)?.meta?.videoAssetBindings })), 'strict', proposal.nodes)
       const patches = new Map(edits.map((n, i) => [n.id, resolved[i]]))
       data.snapshot = { ...proposal, nodes: proposal.nodes.map(n => {
         const patch = patches.get(n.id)
@@ -59,6 +109,11 @@ export async function handleCapabilityApply(op: string, payload: unknown): Promi
   }
   const activeId = getActiveWorkbenchProjectId()
   const project = useProjectCanvasStore.getState()
+  // During project switches the native active ID can arrive before the canvas store and save binding.
+  if ((data.requireActiveProject === true || op === 'canvas.control') &&
+      (!projectId || activeId !== projectId || project.projectId !== projectId || !project.activeCanvasId || !isWorkbenchProjectPersistenceReady(projectId))) {
+    throw new Error('请等待目标项目画布加载，再重试操作。')
+  }
   const targetId = typeof data.targetCanvasId === 'string' ? data.targetCanvasId : undefined
   const target = targetId ? project.canvases.find(entry => entry.id === targetId) : undefined
   if (targetId && (!target || activeId !== projectId || project.projectId !== projectId || !isWorkbenchProjectPersistenceReady(projectId)))
@@ -66,9 +121,9 @@ export async function handleCapabilityApply(op: string, payload: unknown): Promi
   const background = target && target.id !== project.activeCanvasId ? target : undefined
   const readGraph = () => background?.snapshot ?? useGenerationCanvasStore.getState().readDocumentSnapshot()
   const graphId = targetId ?? project.activeCanvasId
-  const saveBackgroundGraph = async (input: unknown) => {
+  const saveBackgroundGraph = async (input: unknown, layoutOnly = false) => {
     if (!background) throw new Error('未找到后台画布')
-    const normalized = normalizeStoreSnapshot(input, { preserveInFlight: true })
+    const normalized = layoutOnly ? input as GenerationCanvasSnapshot : normalizeStoreSnapshot(input, { preserveInFlight: true })
     const snapshot: GenerationCanvasSnapshot = { ...background.snapshot, nodes: normalized.nodes, edges: normalized.edges, groups: normalized.groups }
     useProjectCanvasStore.setState({ canvases: project.canvases.map(entry => entry === background ? { ...entry, snapshot, updatedAt: Date.now() } : entry) })
     useGenerationCanvasStore.getState().commitPersistedChange()
@@ -87,6 +142,25 @@ export async function handleCapabilityApply(op: string, payload: unknown): Promi
   }
 
   switch (op) {
+    case 'canvas.manageScenes':
+      return manageLiveCanvasScenes(projectId, data.request, saveSceneChanges)
+    case 'canvas.reference-canvases':
+      if (!target || !projectId) throw new Error('请先选择目标画布。')
+      return project.canvases.filter(canvas => canvas.id !== target.id).map(canvas => ({ id: canvas.id,
+        nodes: (canvas.id === project.activeCanvasId ? useGenerationCanvasStore.getState().nodes : canvas.snapshot.nodes).map(compactCardCanvasNode) }))
+    case 'canvas.confirm-delete-subprojects':
+    case 'canvas.deleteSubprojects': {
+      if (activeId !== projectId || !isWorkbenchProjectPersistenceReady(projectId)) throw new Error('请等待目标项目加载完成。')
+      if (op === 'canvas.confirm-delete-subprojects') return confirmAssistantSceneDeletion(projectId, data.expectedCanvasId, data.canvasIds)
+      return applyAssistantSceneDeletion(projectId, data.expectedCanvasId, data.canvasIds, data.approval, saveSceneChanges)
+    }
+    case 'canvas.locate-node': {
+      if (!projectId || activeId !== projectId || project.projectId !== projectId || !isWorkbenchProjectPersistenceReady(projectId))
+        throw new Error('请等待目标项目加载完成，再定位节点。')
+      if (typeof data.nodeId !== 'string' || !data.nodeId.trim()) throw new Error('请提供有效节点 ID')
+      return uniqueNodeCanvas(data.nodeId, project.canvases.map(canvas => ({ id: canvas.id, name: canvas.name,
+        nodes: canvas.id === project.activeCanvasId ? useGenerationCanvasStore.getState().nodes : canvas.snapshot.nodes })))
+    }
     case 'canvas.videoAssetCatalog':
       if (!activeId || activeId !== projectId) throw new Error('项目已切换，请重新读取资产目录。')
       return readCanvasVideoAssetCatalog(data)
@@ -94,11 +168,19 @@ export async function handleCapabilityApply(op: string, payload: unknown): Promi
       if (!activeId || activeId !== projectId || !isWorkbenchProjectPersistenceReady(projectId))
         throw new Error('请等待当前项目加载完成。')
       const request = sceneCanvasRequest.parse(data.request)
+      const sourceCanvasId = data.expectedCanvasId ?? (data.blockingPlacement === true ? project.activeCanvasId : undefined)
       const writes = request.action === 'place' && (request.nodeIds?.length || request.drafts?.some(d => hasVideoAssetSection(d.prompt)))
       const library = writes ? await getDesktopBridge()?.dramaAssets?.videoAssetDirectory?.(projectId) : undefined
-      const assets = writes ? projectVideoAssetCatalog(projectId, String(data.expectedCanvasId), library ?? []) : []
-      const result = applyAssistantSceneRequest(projectId, data.expectedCanvasId, request, assets)
-      if (request.action === 'place') await saveSceneChanges(projectId)
+      const assets = writes ? projectVideoAssetCatalog(projectId, String(sourceCanvasId), library ?? []) : []
+      const chosen=data.openingModel as {vendor?:unknown;modelKey?:unknown}|undefined
+      const result = applyAssistantSceneRequest(projectId, sourceCanvasId, request, assets,undefined,
+        typeof chosen?.vendor==='string' && typeof chosen.modelKey==='string' ? {vendor:chosen.vendor,modelKey:chosen.modelKey} : undefined)
+      if ('created' in result && typeof result.scene === 'string') {
+        // Provision the same media folder as manual creation, including on a retry after a partial save.
+        // The destination can be a background canvas; activating its folder would redirect foreground output.
+        await Promise.all([saveSceneChanges(projectId),
+          getDesktopBridge()?.workspace?.ensureSceneFolder?.({ projectId, name: result.scene })])
+      }
       return result
     }
     case 'canvas.generation-pending':
@@ -145,8 +227,23 @@ export async function handleCapabilityApply(op: string, payload: unknown): Promi
     case 'canvas.control': {
       if (!activeId || projectId !== activeId) throw new Error('项目已切换')
       if (data.expectedCanvasId && data.expectedCanvasId !== project.activeCanvasId)
-        throw new Error('选择、撤销和重做需要在发起请求的画布上操作，请切回原场次。')
+        throw new Error('此操作需要在发起请求的画布上执行，请切回原场次。')
       const store = useGenerationCanvasStore.getState()
+      if (data.action === 'list_categories' || data.action === 'switch_category') {
+        const workbench = useWorkbenchStore.getState()
+        const categories = workbench.categories.filter(category => !category.isHidden).map(({ id, name }) => ({ id, name }))
+        if (data.action === 'switch_category') {
+          const target = categories.find(category => category.id === data.categoryId)
+          if (!target) throw new Error('未找到可见分类，请先读取分类列表。')
+          workbench.setActiveCategoryId(target.id)
+        }
+        return { ok: true, canvasId: project.activeCanvasId, activeCategoryId: useWorkbenchStore.getState().activeCategoryId, categories }
+      }
+      if (data.action === 'get_view' || data.action === 'set_view' || data.action === 'fit_view') {
+        const view = controlCanvasCamera(projectId, project.activeCanvasId, data)
+        return { ok: true, canvasId: project.activeCanvasId, view, selectedNodeIds: store.selectedNodeIds,
+          canUndo: store.canUndo, canRedo: store.canRedo }
+      }
       if (data.action === 'undo') { if (!store.canUndo) throw new Error('没有可撤销的画布操作'); store.undo() }
       else if (data.action === 'redo') { if (!store.canRedo) throw new Error('没有可重做的画布操作'); store.redo() }
       else if (data.action === 'select') {
@@ -155,17 +252,36 @@ export async function handleCapabilityApply(op: string, payload: unknown): Promi
       } else throw new Error('未知画布控制操作')
       return { ok: true, selectedNodeIds: useGenerationCanvasStore.getState().selectedNodeIds }
     }
-    case 'canvas.read-doc':
-      return { ...readGraph(), capabilityCanvasId: graphId,
-        ...(target ? { capabilitySceneName: target.name } : {}),
+    case 'canvas.read-doc': {
+      const name = (target ?? project.canvases?.find(entry => entry.id === graphId))?.name
+      const graph = readGraph()
+      return { ...graph, capabilityCanvasId: graphId,
+        ...(data.forLayout === true && { capabilityLayout: canvasLayoutMetrics(graph.nodes, graphId) }),
+        ...(!background && project.projectId === projectId && { capabilityCategoryId: useWorkbenchStore.getState().activeCategoryId }),
+        ...(name && { capabilitySceneName: name }),
         ...(data.requireReady === true ? { capabilityProjectId: projectId } : {}) }
+    }
     case 'canvas.apply':
       if (data.expected) {
         const current = readGraph()
+        const metrics = (data.expected as CanvasSnapshot).capabilityLayout
+        if (metrics && !matchesExpectedGraph(metrics, canvasLayoutMetrics(current.nodes, graphId))) {
+          throw new Error('排版期间任务或节点尺寸发生了变化，已保留原位置，请重新整理。')
+        }
         const expected = data.expected as Record<string, unknown>
         if (expected.capabilityCanvasId !== graphId
-          || ['nodes', 'edges', 'groups', 'selectedNodeIds'].some(k => JSON.stringify(current[k as keyof typeof current] ?? []) !== JSON.stringify(expected[k] ?? []))) {
+          || ['nodes', 'edges', 'groups', 'selectedNodeIds'].some(k => !matchesExpectedGraph(current[k as keyof typeof current] ?? [], expected[k] ?? []))) {
+          if (metrics) throw new Error('整理期间画布已有变化，已保留最新内容，请重新整理。')
           throw new Error('画布已变化，组装结果已保存，请重试交付')
+        }
+        if (metrics && proposal && positionsOnly(current, proposal)) {
+          if (background) await saveBackgroundGraph(proposal, true)
+          else {
+            const store = useGenerationCanvasStore.getState()
+            store.applyLayoutPositions(new Map(proposal.nodes.map(node => [node.id, node.position])))
+            if (graphId) requestTidyViewportCheck(projectId, graphId)
+          }
+          return { ok: true }
         }
       }
       if (background) await saveBackgroundGraph(data.snapshot)

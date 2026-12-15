@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { LibraryDocument } from './librarySession'
 import type { DramaAsset, DramaUsage } from './model'
 import { buildCharacterGroups, buildCharacterLooks } from './characterLooks'
-import { groupProjectGenerationScope } from './ProjectGenerationScope'
+import { groupProjectGenerationScope } from './generationScopeGroups'
 
 function look(id: string, role: string, scenes: string[], extra: Partial<DramaAsset> = {}): DramaAsset {
   return { id, category: 'character', canonicalName: id, name: id, sourceName: id, prompt: '', sourcePrompt: '', subject: '林岚',

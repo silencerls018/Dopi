@@ -1,0 +1,108 @@
+[data-canvas-pet][data-pet-visiting]::before { opacity: 0; }
+.pet-lookout, .pet-lookout * { position: absolute; display: block; pointer-events: none; }
+.pet-lookout {
+  inset: 0;
+  --retreat: 65px 0;
+  --tuck: 15px 0;
+  filter: drop-shadow(0 1px 1px #29113364) drop-shadow(0 3px 5px #2515362e);
+}
+[data-pet-edge="right"] .pet-lookout { transform: scaleX(-1); }
+.pet-lookout__mask { inset: -4px -8px -4px 0; overflow: hidden; }
+/* These are close-up illustrations. Match the standing head size while
+   keeping the drawn grip at x=102 (side) or y=110 (top) in the 98px hit box. */
+.pet-lookout__girl {
+  left: 34.5px;
+  top: 15px;
+  width: 76px;
+  height: 76px;
+  background-size: 300%;
+  background-repeat: no-repeat;
+  clip-path: polygon(0 0, 89% 0, 89% 45%, 100% 45%, 100% 99%, 0 99%);
+}
+[data-pet-edge="top"] .pet-lookout { --retreat: 0 57px; --tuck: 0 12px; }
+[data-pet-edge="top"] .pet-lookout__mask { inset: 0 0 -16px; }
+[data-pet-edge="top"] .pet-lookout__girl {
+  left: 11px; top: 54px;
+  clip-path: polygon(0 0,100% 0,100% 73.3%,82% 73.3%,82% 78%,68% 78%,68% 73.3%,48% 73.3%,48% 78%,34% 78%,34% 73.3%,0 73.3%);
+}
+[data-pet-edge]:not([data-pet-edge="top"]) .pet-lookout:is([data-face="yes"],[data-face="wink"]) .pet-lookout__girl {
+  left: 40.5px;
+  clip-path: polygon(0 0, 81% 0, 81% 55%, 100% 55%, 100% 100%, 0 100%);
+}
+.pet-lookout__thumb {
+  inset: 0;
+  background: inherit;
+  clip-path: polygon(30% 51%, 39% 50%, 44% 60%, 53% 64%, 60% 77%, 58% 89%, 48% 96%, 29% 95%, 20% 85%, 22% 70%, 30% 64%);
+  transform-origin: 40% 87%;
+  transform: scale(1.21);
+}
+.pet-lookout__ta-da { width: 24px; left: 27px; top: 51px; }
+.pet-lookout__mark {
+  font: 900 21px/1.1 system-ui;
+  color: #ffdb75;
+  -webkit-text-stroke: .7px #7b4453;
+  left: 30px;
+  top: 12px;
+  rotate: -16deg;
+  text-shadow: 0 2px 0 #fff8;
+}
+[data-pet-edge="right"] .pet-lookout__mark { transform: scaleX(-1); }
+[data-pet-edge="top"] .pet-lookout__mark { top: 43px; left: 10px; }
+@media (prefers-reduced-motion: no-preference) {
+  .pet-lookout__girl {
+    animation: pet-lean-out .51s cubic-bezier(.2,.74,.22,1) backwards;
+    transition: translate .23s cubic-bezier(.2,.68,.28,1);
+  }
+  .pet-lookout[data-duck] .pet-lookout__girl { translate: var(--retreat); }
+  .pet-lookout__thumb { animation: pet-big-thumb .65s ease-out both; }
+  .pet-lookout__ta-da, .pet-lookout__mark { animation: pet-exclaim .56s ease-out both; }
+}
+@keyframes pet-lean-out {
+  from { transform: translateX(0); translate: var(--retreat); }
+  43% { translate: var(--tuck); }
+  to { translate: 0 0; }
+}
+@keyframes pet-big-thumb { 0% { transform: scale(1); } 38% { transform: scale(1.43); } 72% { transform: scale(1.15); } }
+@keyframes pet-exclaim { from { opacity: 0; scale: .3; } 45% { opacity: 1; scale: 1.17; } }
+
+/* The 512px cells share a lip at (392,230). Put that point at the
+   near edge of the node (102px,52px), outside the button's hit area. */
+.pet-gnaw-girl {
+  left: 18px;
+  top: 3px;
+  width: 110px;
+  height: 110px;
+  background-size: 300% 200%;
+  background-repeat: no-repeat;
+  transform-origin: 79% 49%;
+  translate: -5px var(--step);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .pet-gnaw-girl { transition: translate .17s ease-in-out, rotate .18s ease-out; }
+  [data-gnaw="climb"] .pet-gnaw-girl { animation: pet-clamber .73s both; }
+  [data-gnaw="inhale"] .pet-gnaw-girl { translate: -9px var(--step); rotate: -7deg; }
+  [data-gnaw="open"] .pet-gnaw-girl { translate: -6px var(--step); rotate: -5deg; }
+  [data-gnaw="open"][data-face="stars"] .pet-gnaw-girl { rotate: -11deg; }
+  [data-gnaw="chomp"] .pet-gnaw-girl {
+    translate: 3px var(--step);
+    rotate: 3deg;
+    transition-duration: .1s;
+    animation: pet-chomp .32s ease-out;
+  }
+  [data-gnaw="taste"] .pet-gnaw-girl { animation: pet-full-cheeks .48s ease-in-out 2; }
+  [data-gnaw="taste"][data-face="worried"] .pet-gnaw-girl { animation: pet-bitter .75s ease-in-out; }
+  [data-gnaw="release"] .pet-gnaw-girl { animation: pet-hop-off .35s ease-in both; }
+}
+@keyframes pet-clamber {
+  0% { transform: translate(-18px, 9px) rotate(-18deg); }
+  44% { transform: translate(3px, -6px) rotate(8deg); }
+  72% { transform: translateY(2px) rotate(-3deg); }
+}
+@keyframes pet-chomp { 34% { transform: rotate(6deg); } 72% { transform: rotate(-2deg); } }
+@keyframes pet-full-cheeks { 50% { transform: rotate(-7deg) translateY(-2px); } }
+@keyframes pet-hop-off { 45% { transform: translate(-6px, -7px); } to { transform: translate(-21px, 1px) rotate(-16deg); } }
+@keyframes pet-bitter {
+  20%, 44% { transform: rotate(-4deg); }
+  32%, 56% { transform: rotate(2deg); }
+  80% { transform: translateY(3px) rotate(-5deg); }
+}

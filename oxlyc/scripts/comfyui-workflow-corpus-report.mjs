@@ -167,7 +167,6 @@ for (const c of faithful) {
 }
 
 const analyzed = rows.filter((r) => !r.parseError)
-const parseFailed = rows.filter((r) => r.parseError)
 const promptOk = analyzed.filter((r) => r.hasPrompt).length
 const outputOk = analyzed.filter((r) => r.hasOutput).length
 

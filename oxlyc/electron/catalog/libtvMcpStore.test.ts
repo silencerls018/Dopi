@@ -2,6 +2,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+vi.mock('electron', async () => ({ safeStorage: (await import('../testSupport/testSafeStorage')).testSafeStorage }))
 import { clearLibtvMcpCredentials, libtvMcpEnabled, readLibtvMcpCredentials, saveLibtvMcpCredentials, setLibtvMcpEnabled } from './libtvMcpStore'
 
 let directory: string
@@ -12,14 +13,14 @@ beforeEach(() => {
 afterEach(() => { vi.unstubAllEnvs(); fs.rmSync(directory, { recursive: true, force: true }) })
 
 describe('independent LibTV MCP credentials', () => {
-  it('pauses without losing authorization and disconnects without touching CLI credentials', () => {
+  it('pauses without losing authorization and disconnects without touching CLI credentials', async () => {
     const cliFile = path.join(directory, '.libtv', 'credentials.json')
     fs.mkdirSync(path.dirname(cliFile))
     fs.writeFileSync(cliFile, 'cli-fixture')
     expect(libtvMcpEnabled()).toBe(false)
     expect(readLibtvMcpCredentials()).toBeUndefined()
     const credentials = { redirectUrl: 'http://127.0.0.1:1234/callback', tokens: { access_token: 'fixture-token', token_type: 'Bearer' } }
-    saveLibtvMcpCredentials(credentials)
+    await saveLibtvMcpCredentials(credentials)
     setLibtvMcpEnabled(true)
     expect(libtvMcpEnabled()).toBe(true)
     expect(readLibtvMcpCredentials()).toEqual(credentials)

@@ -1,3 +1,4 @@
+import type { WorkbenchAssetDto } from '../../api/assetUploadApi'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { clearPendingRetryImports, filterImportableMediaFiles, importLocalMediaFilesToGenerationCanvas } from './assetImportAdapter'
 import { useGenerationCanvasStore, __resetGenerationCanvasHistoryForTests } from '../store/generationCanvasStore'
@@ -75,15 +76,15 @@ describe('importLocalMediaFilesToGenerationCanvas', () => {
   })
 
   it('does not persist a data URL before the local asset import finishes', async () => {
-    let resolveUpload: ((asset: any) => void) | null = null
-    const uploadFile = vi.fn(() => new Promise<any>((resolve) => {
+    let resolveUpload!: (asset: WorkbenchAssetDto) => void
+    const uploadFile = vi.fn(() => new Promise<WorkbenchAssetDto>((resolve) => {
       resolveUpload = resolve
     }))
     const promise = importLocalMediaFilesToGenerationCanvas([makeImageFile()], {
       basePosition: { x: 10, y: 20 },
       createObjectUrl: () => 'blob:preview',
       revokeObjectUrl: vi.fn(),
-      readImageDimensions: async () => ({ width: 100, height: 100 }),
+      readImageDimensions: async () => ({ width: 1080, height: 1920 }),
       uploadFile,
       recoverFile: async () => null,
     })
@@ -94,11 +95,12 @@ describe('importLocalMediaFilesToGenerationCanvas', () => {
     })
 
     const uploadingNode = useGenerationCanvasStore.getState().nodes[0]
+    expect(uploadingNode.size).toEqual({ width: 292.5, height: 520 })
     expect(uploadingNode.result?.url).toBeUndefined()
     expect(uploadingNode.history).toEqual([])
     expect(uploadingNode.meta?.uploadStatus).toBe('uploading')
 
-    resolveUpload?.({
+    resolveUpload({
       id: 'asset-1',
       name: 'image',
       userId: 'local',
@@ -109,6 +111,8 @@ describe('importLocalMediaFilesToGenerationCanvas', () => {
     await promise
 
     const uploadedNode = useGenerationCanvasStore.getState().nodes[0]
+    expect(uploadedNode.size).toEqual(uploadingNode.size)
+    expect(uploadedNode.meta).toMatchObject({ imageWidth: 1080, imageHeight: 1920, previewHeight: 520 })
     expect(uploadedNode.result?.url).toBe('oxlyc-local://asset/project-1/image.png')
     expect(uploadedNode.result?.url?.startsWith('data:')).toBe(false)
   })

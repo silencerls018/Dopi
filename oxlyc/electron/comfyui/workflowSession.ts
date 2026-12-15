@@ -1,3 +1,4 @@
+import { c0Control } from '../shared/textCharacters';
 import type { WorkflowEditorSession, WorkflowGraph, WorkflowTab } from './workflowContract';
 import { validateWorkflowGraph } from './workflowStore';
 
@@ -8,7 +9,7 @@ export function validateWorkflowSession(value: unknown): WorkflowEditorSession {
   const paths = new Set<string>();
   for (const tab of session.tabs) {
     if (!tab || typeof tab.path !== 'string' || !tab.path.startsWith('workflows/') || tab.path.length > 4096
-      || tab.path.split('/').some(part => !part || part === '..' || part === '.') || /[\\\x00-\x1f]/.test(tab.path)
+      || tab.path.split('/').some(part => !part || part === '..' || part === '.') || tab.path.includes('\\') || c0Control.test(tab.path)
       || paths.has(tab.path) || typeof tab.title !== 'string' || tab.title.length > 4096
       || typeof tab.temporary !== 'boolean' || typeof tab.modified !== 'boolean')
       throw new Error('工作流标签记录无效，原记录已保留');

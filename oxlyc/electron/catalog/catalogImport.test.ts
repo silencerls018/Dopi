@@ -16,16 +16,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 let mockedUserDataRoot = "";
 const tempRoots: string[] = [];
 
-vi.mock("electron", () => ({
+vi.mock("electron", async () => ({
   app: {
     getPath: () => mockedUserDataRoot,
     getAppPath: () => process.cwd(),
   },
-  safeStorage: {
-    isEncryptionAvailable: () => false,
-    encryptString: (s: string) => Buffer.from(s),
-    decryptString: (b: Buffer) => b.toString(),
-  },
+  safeStorage: (await import('../testSupport/testSafeStorage')).testSafeStorage,
 }));
 
 function makeTempDir(prefix: string): string {
@@ -65,11 +61,74 @@ afterEach(() => {
   }
 });
 
+describe("catalog credential migration", () => {
+  const legacy = { vendorKey: "acme", apiKey: "original-credential", enabled: true, createdAt: "c", updatedAt: "u" };
+  const fixture = { version: 1, vendors: [], models: [], mappings: [], apiKeysByVendor: { acme: legacy } };
+  const disk = () => fs.readFileSync(path.join(mockedUserDataRoot, "model-catalog.json"), "utf8");
+
+  it("upgrades plaintext, preserves metadata, and reads after a cold start", async () => {
+    writeRawCatalog(fixture);
+    const store = await import("./catalogStore");
+    await store.initializeCatalogKeys(true);
+    expect(disk()).not.toContain(legacy.apiKey);
+    vi.resetModules();
+    const cold = await import("./catalogStore");
+    const { decryptApiKeyRecord } = await import("./secrets");
+    await cold.initializeCatalogKeys(true);
+    const record = cold.readCatalog().apiKeysByVendor.acme;
+    expect(record).toMatchObject({ enc: "safeStorage", enabled: true, createdAt: "c", updatedAt: "u" });
+    expect(decryptApiKeyRecord(record)).toBe(legacy.apiKey);
+  });
+
+  it("never rewrites a future catalog or a record edited during OS encryption", async () => {
+    const { initializeCatalogKeys } = await import("./catalogStore");
+    const { safeStorage } = await import("electron");
+    writeRawCatalog({ ...fixture, version: 999 });
+    const original = disk();
+    await initializeCatalogKeys(true);
+    expect(disk()).toBe(original);
+    writeRawCatalog(fixture);
+    const replacement = { ...fixture, apiKeysByVendor: { acme: { ...legacy, apiKey: "replacement" } } };
+    const encrypt = vi.spyOn(safeStorage, "encryptStringAsync").mockImplementationOnce(async value => {
+      writeRawCatalog(replacement);
+      return Buffer.from(value);
+    });
+    await initializeCatalogKeys(true);
+    expect(JSON.parse(disk())).toEqual(replacement);
+    encrypt.mockRestore();
+  });
+
+  it("protects existing credentials on failure, and never restores a key after disconnect", async () => {
+    emptyCatalog();
+    const { upsertModelCatalogVendorApiKey: save, clearModelCatalogVendorApiKey: clear } = await import("./catalogStore");
+    const { safeStorage } = await import("electron");
+    await save("acme", { apiKey: "first" });
+    const original = disk();
+    const encrypt = vi.spyOn(safeStorage, "encryptStringAsync").mockRejectedValueOnce(new Error("locked"));
+    await expect(save("acme", { apiKey: "second" })).rejects.toThrow("locked");
+    expect(disk()).toBe(original);
+    const pending = save("acme", { apiKey: "third" });
+    clear("acme");
+    await expect(pending).rejects.toThrow("已取消");
+    expect(JSON.parse(disk()).apiKeysByVendor.acme).toBeUndefined();
+    encrypt.mockRestore();
+  });
+
+  it("allows only known public session flags without a keyring", async () => {
+    const { prepareCatalogApiKey } = await import("./catalogStore");
+    const { safeStorage } = await import("electron");
+    const available = vi.spyOn(safeStorage, "isAsyncEncryptionAvailable").mockResolvedValue(false);
+    await expect(prepareCatalogApiKey("sixhome", { apiKey: "sixhome-session" })).resolves.toMatchObject({ enc: "plain" });
+    await expect(prepareCatalogApiKey("sixhome", { apiKey: "sixhome-session-private" })).rejects.toThrow("未保存");
+    available.mockRestore();
+  });
+});
+
 describe("importModelCatalogPackage — 事务边界（全成功才写，任一失败整体不写）", () => {
   it("全部合法 → 一次性落盘，imported 计数正确，errors 为空", async () => {
     emptyCatalog();
     const { importModelCatalogPackage, listModelCatalogVendors, listModelCatalogModels } = await import("./catalogStore");
-    const res = importModelCatalogPackage({
+    const res = await importModelCatalogPackage({
       vendors: [
         vendorBundle(),
         vendorBundle({
@@ -89,7 +148,7 @@ describe("importModelCatalogPackage — 事务边界（全成功才写，任一�
   it("第二个 bundle 的 model 非法（缺 modelKey）→ 整体不写，第一个合法 vendor 也不该留半成品", async () => {
     emptyCatalog();
     const { importModelCatalogPackage, listModelCatalogVendors, listModelCatalogModels } = await import("./catalogStore");
-    const res = importModelCatalogPackage({
+    const res = await importModelCatalogPackage({
       vendors: [
         vendorBundle(), // 合法
         vendorBundle({
@@ -112,7 +171,7 @@ describe("importModelCatalogPackage — 事务边界（全成功才写，任一�
   it("第一个 bundle 的 vendor 非法（缺 key）→ 后续合法 bundle 也整体不写", async () => {
     emptyCatalog();
     const { importModelCatalogPackage, listModelCatalogVendors } = await import("./catalogStore");
-    const res = importModelCatalogPackage({
+    const res = await importModelCatalogPackage({
       vendors: [
         vendorBundle({ vendor: { name: "NoKey", enabled: true } }), // 缺 key → 抛
         vendorBundle(), // 合法的 acme
@@ -134,7 +193,7 @@ describe("importModelCatalogPackage — 事务边界（全成功才写，任一�
       apiKeysByVendor: {},
     });
     const { importModelCatalogPackage, listModelCatalogVendors } = await import("./catalogStore");
-    importModelCatalogPackage({
+    await importModelCatalogPackage({
       vendors: [vendorBundle({ vendor: { name: "NoKey", enabled: true } })], // 非法 → 整体失败
     });
     // 已有 vendor 仍在，没被半截事务搞坏。
@@ -144,7 +203,7 @@ describe("importModelCatalogPackage — 事务边界（全成功才写，任一�
   it("空导入（vendors 为空）→ imported 全 0，errors 空，磁盘不被破坏", async () => {
     emptyCatalog();
     const { importModelCatalogPackage } = await import("./catalogStore");
-    const res = importModelCatalogPackage({ vendors: [] }) as {
+    const res = await importModelCatalogPackage({ vendors: [] }) as {
       imported: { vendors: number; models: number; mappings: number };
       errors: string[];
     };

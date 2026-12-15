@@ -1,4 +1,4 @@
-import { currentApp, resolveApp, isAppTarget, activeProfile } from './app.mjs';
+import { currentApp, resolveApp, isAppTarget } from './app.mjs';
 
 export function cdpEndpoint(env) {
   return env ? resolveApp(undefined, env).endpoint : currentApp().endpoint;

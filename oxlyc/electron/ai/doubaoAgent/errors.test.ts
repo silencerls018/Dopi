@@ -5,6 +5,7 @@ it.each([
   ['豆包本机连接不可用。请完整退出豆包，再点“启动豆包连接”。',422,'configuration_error'],
   ['豆包 3.0 尚未通过兼容验证',422,'configuration_error'],
   ['豆包兼容检测失败（99.0.1）：缺少消息传输能力 fetch。',422,'configuration_error'],
+  ['豆包聊天页尚未就绪。请在豆包打开聊天页后再验证，无需发送消息。',422,'configuration_error'],
   ['豆包模型路由配置格式不兼容，请更新接入组件。',422,'configuration_error'],
   ['豆包账号模型配置尚未加载，请等待客户端打开聊天界面后刷新。',422,'configuration_error'],
   ['豆包登录账号已变化，请刷新检测后重试；未复用原会话。',401,'account_changed'],

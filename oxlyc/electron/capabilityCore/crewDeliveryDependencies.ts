@@ -12,7 +12,7 @@ export type CrewDependencies = {
 
 /** Explanatory notes and source locators do not themselves replace authored scene facts. */
 export function directorCreativeHash(payload: CrewPayload): string {
-  return digest({ parentShotIds: payload.parentShotIds, contexts: payload.contexts, shotBriefs: payload.shotBriefs, units: payload.units, ...(payload.templateVersion ? { templateVersion: payload.templateVersion } : {}), ...(payload.coverageVersion ? { coverageVersion: payload.coverageVersion } : {}) })
+  return digest({ parentShotIds: payload.parentShotIds, contexts: payload.contexts, shotBriefs: payload.shotBriefs, units: payload.units, ...(payload.templateVersion ? { templateVersion: payload.templateVersion } : {}), ...(payload.coverageVersion ? { coverageVersion: payload.coverageVersion } : {}), ...(payload.continuityVersion ? { continuityVersion: payload.continuityVersion } : {}) })
 }
 const actingCreativeHash = (payload: CrewPayload) => digest(payload.events)
 export function authoredPayloadHash(payload: CrewPayload): string {

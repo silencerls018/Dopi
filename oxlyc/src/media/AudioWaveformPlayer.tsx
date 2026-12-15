@@ -4,9 +4,9 @@ import { IconPlayerPlayFilled, IconPlayerPause, IconVolume, IconVolumeOff, IconM
 import type WaveSurfer from 'wavesurfer.js'
 import { AUDIO_WAVEFORM_POINT_LIMIT, cachedAudioWaveform, cacheAudioWaveform } from './audioWaveformCache'
 import { queueAudioWaveform } from './audioWaveformQueue'
+import { attachWaveformAudio, pauseOtherWaveformPlayers } from './audioWaveformSession'
 import './audioWaveformPlayer.css'
 
-const players = new Set<HTMLAudioElement>()
 type Props = {
   url: string; title: string; autoPlay?: boolean; duration?: number; showTitle?: boolean
   canvasDrag?: boolean
@@ -28,12 +28,7 @@ function AudioWaveformSession({ url, title, autoPlay = false, duration: knownDur
   const [playing, setPlaying] = React.useState(false), [muted, setMuted] = React.useState(false)
   const [duration, setDuration] = React.useState(() => knownDuration || cachedAudioWaveform(url)?.duration || 0), [currentTime, setCurrentTime] = React.useState(0)
   const [playError, setPlayError] = React.useState(false), [metadataReady, setMetadataReady] = React.useState(false)
-  React.useEffect(() => {
-    const media = audio.current!
-    if (media.getAttribute('src') !== url) media.src = url
-    players.add(media)
-    return () => { players.delete(media); media.pause(); media.removeAttribute('src'); media.load() }
-  }, [url, audio])
+  React.useEffect(() => attachWaveformAudio(audio.current!, url), [url, audio])
   React.useEffect(() => {
     const observer = new IntersectionObserver(entries => {
       if (entries.some(entry => entry.isIntersecting)) { setRequested(true); observer.disconnect() }
@@ -149,7 +144,7 @@ function AudioWaveformSession({ url, title, autoPlay = false, duration: knownDur
     <audio ref={audio} src={url} autoPlay={autoPlay} preload={mediaProps?.preload || 'none'} aria-label={uiText('audio2', { value1: title })}
       onLoadedMetadata={event => { const seconds = event.currentTarget.duration; if (Number.isFinite(seconds)) setDuration(seconds); setMetadataReady(true); mediaProps?.onLoadedMetadata?.(event) }}
       onTimeUpdate={event => { setCurrentTime(event.currentTarget.currentTime); mediaProps?.onTimeUpdate?.(event) }}
-      onPlay={event => { for (const player of players) if (player !== event.currentTarget) player.pause(); setPlaying(true); setRequested(true); setPlayError(false) }}
+      onPlay={event => { pauseOtherWaveformPlayers(event.currentTarget); setPlaying(true); setRequested(true); setPlayError(false) }}
       onPause={() => setPlaying(false)} onEnded={() => setPlaying(false)} onVolumeChange={event => setMuted(event.currentTarget.muted)}
       onError={event => { setPlayError(true); mediaProps?.onError?.(event) }} />
     {(playError || status === 'loading' || status === 'error' || status === 'long') && <span className="audio-waveform-notice" role="status">

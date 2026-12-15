@@ -16,7 +16,7 @@ export function readProfiles(dataDir = getDataDir()) {
   try {
     state = JSON.parse(fs.readFileSync(localStatePath, 'utf8'));
   } catch (error) {
-    throw new Error(`cannot read Doubao profile metadata at ${localStatePath}: ${error.message}`);
+    throw new Error(`cannot read Doubao profile metadata at ${localStatePath}: ${error.message}`, { cause: error });
   }
 
   const infoCache = state.profile?.info_cache || {};
@@ -70,7 +70,10 @@ function readUnsignedLeb128(buffer, offset) {
 
 function cleanTitle(value) {
   const title = value.replaceAll('\u0000', '').trim();
-  if (!title || title.length > 240 || /[\u0001-\u0008\u000b\u000c\u000e-\u001f]/u.test(title)) return null;
+  if (!title || title.length > 240) return null;
+  for (const char of title) {
+    if (char.charCodeAt(0) < 32 && !'\t\n\r'.includes(char)) return null;
+  }
   return title;
 }
 
@@ -135,7 +138,7 @@ function cacheFiles(profilePath) {
   try {
     entries = fs.readdirSync(directory, { withFileTypes: true });
   } catch (error) {
-    throw new Error(`cannot read Doubao session cache at ${directory}: ${error.message}`);
+    throw new Error(`cannot read Doubao session cache at ${directory}: ${error.message}`, { cause: error });
   }
 
   return entries

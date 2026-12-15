@@ -1,6 +1,6 @@
 .character-wardrobe {
-  --wardrobe-accent: var(--oxlyc-media-success);
-  --wardrobe-tint: color-mix(in srgb, var(--wardrobe-accent) 11%, var(--oxlyc-paper));
+  --wardrobe-accent: var(--oxlyc-accent);
+  --wardrobe-tint: var(--oxlyc-accent-soft);
   flex: 1 1 0;
   min-width: 0;
   min-height: 0;
@@ -25,10 +25,11 @@
 }
 .wardrobe-index-heading { justify-content: space-between; padding: 4px 11px 13px; }
 .wardrobe-index-heading h2 { margin: 0; font-size: 14px; font-weight: 650; }
-.wardrobe-index-heading > span { color: var(--oxlyc-ink-60); font-size: 11px; }
+.wardrobe-index-heading > span { color: var(--oxlyc-ink-60); font-size: 12px; }
 .wardrobe-index-list { display: flex; min-height: 0; flex-direction: column; gap: 2px; overflow-y: auto; overscroll-behavior: contain; padding: 3px; }
 .drama-workspace .wardrobe-index-list button {
   display: flex;
+  flex-shrink: 0;
   justify-content: space-between;
   align-items: center;
   width: 100%;
@@ -36,10 +37,10 @@
   gap: 5px;
   padding: 7px 8px;
   border: 1px solid transparent;
-  border-radius: 7px;
+  border-radius: var(--oxlyc-radius-sm);
   background: transparent;
   text-align: left;
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 550;
   line-height: 1.4;
   overflow-wrap: anywhere;
@@ -48,31 +49,36 @@
 .drama-workspace .wardrobe-index-list button:hover { background: var(--oxlyc-ink-05); }
 .drama-workspace .wardrobe-index-list button[aria-current='true'] {
   background: var(--wardrobe-tint);
-  border-color: color-mix(in srgb, var(--wardrobe-accent) 28%, transparent);
+  box-shadow: inset 3px 0 var(--wardrobe-accent);
+  font-weight: 650;
   color: var(--wardrobe-accent);
 }
+.drama-workspace :is(.wardrobe-index-list, .wardrobe-zoom, .wardrobe-appearances) button:focus-visible { outline-offset: -2px; }
+.drama-workspace .wardrobe-scroll:focus-visible { outline-offset: -2px; }
 .wardrobe-index-list [aria-current='true'] small { color: inherit; font-weight: 700; }
 .wardrobe-index-footer { margin-top: auto; padding: 12px 8px 2px; }
 .wardrobe-zoom {
   display: inline-flex;
+  flex-shrink: 0;
   align-items: center;
-  padding: 2px;
+  padding: 3px;
   border: 1px solid var(--oxlyc-line);
-  border-radius: 7px;
+  border-radius: var(--oxlyc-radius);
+  box-shadow: var(--oxlyc-shadow-sm);
   background: var(--oxlyc-paper);
 }
 .drama-workspace .wardrobe-zoom button {
   display: grid;
   place-items: center;
-  min-width: 27px;
-  height: 25px;
+  min-width: 28px;
+  height: 28px;
   padding: 0 5px;
   border: 0;
   background: transparent;
-  font-size: 11px;
+  font-size: 12px;
   font-variant-numeric: tabular-nums;
 }
-.drama-workspace .wardrobe-zoom button:hover { background: var(--oxlyc-ink-05); }
+.drama-workspace .wardrobe-zoom button:enabled:hover { background: var(--wardrobe-tint); color: var(--wardrobe-accent); }
 .wardrobe-mobile-bar { display: none; }
 .wardrobe-scroll {
   flex: 1;
@@ -106,7 +112,7 @@
   gap: 4px 10px;
   margin: 0 0 10px;
   padding: 0 0 8px;
-  border-bottom: 1px solid color-mix(in srgb, var(--wardrobe-accent) 28%, var(--oxlyc-paper));
+  border-bottom: 1px solid var(--oxlyc-line);
 }
 .wardrobe-heading h2 {
   margin: 0;
@@ -117,7 +123,7 @@
   letter-spacing: -.02em;
   overflow-wrap: anywhere;
 }
-.wardrobe-heading > span { flex: none; padding: 1px 7px; border-radius: 4px; color: var(--wardrobe-accent); background: var(--wardrobe-tint); font-size: 12px; font-weight: 600; }
+.wardrobe-heading > span { color: var(--oxlyc-ink-60); font-size: 12px; font-variant-numeric: tabular-nums; }
 .wardrobe-looks {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 166px), 1fr));
@@ -128,13 +134,17 @@
   min-width: 0;
   display: flex;
   flex-direction: column;
-  border: 1px solid var(--oxlyc-surface-border);
-  border-radius: 10px;
-  background: var(--drama-frost, var(--oxlyc-paper));
-  box-shadow: inset 0 1px rgb(255 255 255 / 5%), 0 3px 10px rgb(0 0 0 / 20%);
+  border: 1px solid var(--oxlyc-line);
+  border-radius: var(--oxlyc-radius);
+  background: var(--oxlyc-paper);
+  box-shadow: var(--oxlyc-shadow-sm);
 }
-.wardrobe-look:is(:hover, :focus-within), .wardrobe-look[data-selected] {
+@media (prefers-reduced-motion: no-preference) {
+  .wardrobe-look { transition: border-color var(--oxlyc-transition-fast), box-shadow var(--oxlyc-transition-fast); }
+}
+.wardrobe-look:is(:hover, :focus-within) {
   border-color: color-mix(in srgb, var(--wardrobe-accent) 55%, var(--oxlyc-paper));
+  box-shadow: var(--oxlyc-shadow-md);
 }
 .wardrobe-look[data-selected] {
   border-color: var(--wardrobe-accent);
@@ -177,17 +187,21 @@
 .wardrobe-group:not(:has(.wardrobe-art img)) .wardrobe-art { width: 32px; height: 32px; border-radius: 7px; }
 .wardrobe-group:not(:has(.wardrobe-art img)) .wardrobe-art svg { width: 19px; height: 19px; }
 .wardrobe-group:not(:has(.wardrobe-art img)) .wardrobe-look-open strong { padding: 3px 0 0; }
-.wardrobe-status { display: inline-flex; gap: 5px; align-items: center; margin: 5px 10px 9px; color: var(--oxlyc-ink-60); font-size: 11px; }
+.wardrobe-status { display: inline-flex; gap: 5px; align-items: center; margin: 5px 10px 9px; color: var(--oxlyc-ink-60); font-size: 12px; }
 .wardrobe-appearances { margin: auto 10px 0; padding: 7px 0; border-top: 1px solid var(--oxlyc-line-soft); }
 .wardrobe-appearances > div { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 3px; }
 .wardrobe-appearances > div + div { margin-top: 3px; }
-.wardrobe-appearances small { margin-right: 3px; font-size: 11px; }
+.wardrobe-appearances small { margin-right: 3px; font-size: 12px; color: var(--oxlyc-ink-60); font-variant-numeric: tabular-nums; }
 .drama-workspace .wardrobe-appearances button {
+  min-width: 25px;
+  min-height: 25px;
+  max-width: 100%;
+  overflow-wrap: anywhere;
   padding: 1px 4px;
   border: 0;
   background: var(--oxlyc-ink-05);
-  border-radius: 3px;
-  font-size: 11px;
+  border-radius: 4px;
+  font-size: 12px;
   line-height: 1.6;
   font-variant-numeric: tabular-nums;
 }
@@ -212,7 +226,7 @@
 }
 .wardrobe-status-row { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; }
 .drama-workspace .wardrobe-status-row .wardrobe-versions {
-  margin: 0 8px 6px; padding: 2px 4px; min-height: 0; border: 0; background: transparent;
-  font-size: 11px; color: var(--wardrobe-accent); cursor: pointer;
+  margin: 0 6px 6px; padding: 2px 4px; min-height: 25px; border: 0; background: transparent;
+  font-size: 12px; color: var(--wardrobe-accent); cursor: pointer;
 }
 .wardrobe-versions:hover { text-decoration: underline; }

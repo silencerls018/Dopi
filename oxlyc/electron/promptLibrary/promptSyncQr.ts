@@ -1,97 +1,174 @@
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
-import { Client } from '@modelcontextprotocol/sdk/client/index.js'
-import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
-import type { WebContents } from 'electron'
-import { nodeRuntimeEnvironment, resolveNodeRuntime } from '../runtime/nodeRuntime'
+import { setTimeout as sleep } from 'node:timers/promises'
+import { net, type WebContents } from 'electron'
 import type { PromptQrAction, PromptQrResult } from '../shared/promptSyncSetup'
 import { loginPromptSync } from './promptSyncAccount'
 import { validatePromptSyncRemote } from './promptSyncTarget'
 
-function deviceSession(sender: WebContents, remote: string, id: string) {
-  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'dopi-cnb-qr-'))
-  const client = new Client({ name: 'Dopi', version: '1' })
-  const abort = new AbortController()
-  let checking = false
-  const discard = () => { void close().catch(() => {}) }
-  const timer = setTimeout(discard, 4 * 60_000)
-  timer.unref()
-  sender.once('destroyed', discard)
-  sender.once('did-navigate', discard)
-  const owner = sender.id
+const CNB_ORIGIN = 'https://cnb.cool'
+const VERIFY_PATH = '/oauth2/device/verify'
+// Keep the public OAuth client used by the CNB CLI. The device flow needs no client secret.
+const CLIENT_ID = 'cnb_cli'
+const DEFAULT_POLL_INTERVAL = 5_000
+const EXPIRED = 'CNB 授权二维码已过期，请重新扫码。'
 
-  async function close() {
+class TemporaryCnbError extends Error {
+  constructor(message: string, readonly retryAfterMs = 0) { super(message) }
+}
+
+function secondsToMs(value: unknown): number {
+  return typeof value === 'number' && Number.isSafeInteger(value * 1000) && value > 0 ? value * 1000 : 0
+}
+
+function retryAfterMs(header: string | null): number {
+  if (!header) return 0
+  if (/^\d+$/.test(header)) return secondsToMs(Number(header))
+  return Math.max(0, (Date.parse(header) || 0) - Date.now())
+}
+
+async function requestCnb(path: '/oauth2/device/auth' | '/oauth2/token', fields: Record<string, string>, signal: AbortSignal) {
+  const timeout = AbortSignal.timeout(10_000)
+  const requestSignal = AbortSignal.any([signal, timeout])
+  let response: Response
+  try {
+    response = await net.fetch(CNB_ORIGIN + path, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ client_id: CLIENT_ID, ...fields }).toString(),
+      credentials: 'omit',
+      redirect: 'error',
+      signal: requestSignal,
+    })
+  } catch {
+    signal.throwIfAborted()
+    throw new TemporaryCnbError(timeout.aborted
+      ? '连接 CNB 授权服务超时。请检查网络或通过「登录仓库」使用访问令牌。'
+      : '无法连接 CNB 授权服务。请检查网络或代理设置，也可通过「登录仓库」使用访问令牌。')
+  }
+  if (response.status === 429 || response.status >= 500) {
+    void response.body?.cancel().catch(() => {})
+    const retry = retryAfterMs(response.headers.get('retry-after'))
+    if (response.status === 429) {
+      throw new TemporaryCnbError('CNB 授权请求过于频繁，请稍后再扫码。', Math.max(DEFAULT_POLL_INTERVAL, retry))
+    }
+    throw new TemporaryCnbError(`CNB 授权服务暂时不可用（HTTP ${response.status}）。可稍后扫码或通过「登录仓库」使用访问令牌。`, retry)
+  }
+  const data: unknown = await response.json().catch(() => undefined)
+  signal.throwIfAborted()
+  if (timeout.aborted) throw new TemporaryCnbError('CNB 授权服务响应超时，请检查网络后重试。')
+  if (!data || typeof data !== 'object' || Array.isArray(data)) {
+    throw new Error(`CNB 授权服务返回了无法识别的响应（HTTP ${response.status}）。可通过「登录仓库」使用访问令牌。`)
+  }
+  return { ok: response.ok, status: response.status, data: data as Record<string, unknown> }
+}
+
+function verificationLink(data: Record<string, unknown>): string | undefined {
+  const complete = data.verification_uri_complete
+  const value = complete ?? data.verification_uri
+  if (typeof value !== 'string') return
+  try {
+    const url = new URL(value)
+    if (url.origin !== CNB_ORIGIN || url.pathname !== VERIFY_PATH || url.username || url.password || url.hash) return
+    if (!complete && typeof data.user_code === 'string' && data.user_code) url.searchParams.set('user_code', data.user_code)
+    if (url.searchParams.get('user_code')) return url.href
+  } catch { return undefined }
+}
+
+function deviceSession(sender: WebContents, remote: string, id: string) {
+  const abort = new AbortController()
+  const owner = sender.id
+  let timer: NodeJS.Timeout | undefined
+  let deviceCode = ''
+  let expiresAt = 0
+  let interval = DEFAULT_POLL_INTERVAL
+  let nextPollAt = 0
+  let failures = 0
+  let checking = false
+  const nextPollDelay = () => Math.max(0, Math.min(nextPollAt, expiresAt) - Date.now())
+
+  function close() {
     if (abort.signal.aborted) return
     abort.abort()
-    if (sessions.get(owner)?.id === id) sessions.delete(owner)
+    deviceCode = ''
     clearTimeout(timer)
-    sender.removeListener('destroyed', discard)
-    sender.removeListener('did-navigate', discard)
-    try { await client.close() } finally {
-      await fs.promises.rm(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 150 })
-    }
+    if (sessions.get(owner)?.id === id) sessions.delete(owner)
+    sender.removeListener('destroyed', close)
+    sender.removeListener('did-navigate', close)
   }
+  sender.once('destroyed', close)
+  sender.once('did-navigate', close)
 
   async function start() {
-    // Plain Node cannot open a module inside app.asar. The official CLI is a standalone JS bundle.
-    const entry = path.join(home, 'cnb.cjs')
-    fs.copyFileSync(require.resolve('@cnbcool/cnb-cli/dist/index.js'), entry)
-    // The CLI owns this temporary home only. Its ambient CNB_TOKEN or other agents' credentials must not enter this login.
-    const env = nodeRuntimeEnvironment({ HOME: home, USERPROFILE: home })
-    await client.connect(new StdioClientTransport({ command: resolveNodeRuntime(), args: [entry, 'mcp', '--host', 'cnb.cool'],
-      env: env as Record<string, string>, cwd: home, stderr: 'ignore' }))
+    const link = await requestCnb('/oauth2/device/auth', {}, abort.signal).catch(async error => {
+      if (!(error instanceof TemporaryCnbError) || error.retryAfterMs > 1000) throw error
+      await sleep(Math.max(500, error.retryAfterMs), undefined, { signal: abort.signal })
+      return requestCnb('/oauth2/device/auth', {}, abort.signal)
+    })
     abort.signal.throwIfAborted()
-    const result = await client.callTool({ name: 'cnb_login', arguments: {} }, undefined, { signal: abort.signal, timeout: 30_000 })
-    if (result.isError) throw new Error('未能从 CNB 获取授权二维码，请稍后重试。')
-    const url = verificationLink(result.content)
-    if (!url) throw new Error('CNB 未返回有效的设备授权链接。')
+    if (!link.ok) throw new Error(`CNB 未能发起设备授权（HTTP ${link.status}）。可通过「登录仓库」使用访问令牌。`)
+    const url = verificationLink(link.data)
+    const ttl = secondsToMs(link.data.expires_in)
+    const code = link.data.device_code
+    if (!url || typeof code !== 'string' || !code || !ttl || ttl > 2_147_483_647) {
+      throw new Error('CNB 未返回有效的设备授权链接。可通过「登录仓库」使用访问令牌。')
+    }
+    const now = Date.now()
+    deviceCode = code
+    expiresAt = now + ttl
+    interval = secondsToMs(link.data.interval) || DEFAULT_POLL_INTERVAL
+    nextPollAt = now + interval
+    timer = setTimeout(close, ttl)
+    timer.unref()
     return url
   }
 
   async function poll(): Promise<boolean> {
-    if (checking) return false
+    const now = Date.now()
+    if (expiresAt && now >= expiresAt) throw new Error(EXPIRED)
+    if (!deviceCode || checking || now < nextPollAt) return false
     checking = true
+    nextPollAt = now + interval
     try {
-      const result = await client.callTool({ name: 'cnb_status', arguments: {} }, undefined, { signal: abort.signal, timeout: 10_000 })
-      if (result.isError || Array.isArray(result.content) && result.content.some(item => item.type === 'text' && /上次登录失败|登录已过期/.test(item.text))) {
-        throw new Error('此次 CNB 授权已结束，请重新扫码。')
-      }
-      const file = path.join(home, '.cnb', 'token')
-      if (!fs.existsSync(file)) return false
-      // Read only the isolated session that this explicit scan created; the renderer receives no tokens.
-      const account = JSON.parse(fs.readFileSync(file, 'utf8')).auths?.['cnb.cool']
-      if (typeof account?.access_token !== 'string' || !account.access_token) throw new Error('扫码授权未取得仓库凭据，请重试。')
+      const result = await requestCnb('/oauth2/token', {
+        grant_type: 'urn:ietf:params:oauth:grant-type:device_code',
+        device_code: deviceCode,
+      }, abort.signal)
       abort.signal.throwIfAborted()
-      await loginPromptSync(remote, 'cnb', account.access_token, abort.signal,
-        Number.isFinite(account.expires_at) ? account.expires_at * 1000 : undefined)
+      failures = 0
+      if (!result.ok) {
+        const reason = result.data.error
+        if (reason === 'access_denied') throw new Error('已拒绝 CNB 授权。如需登录，请重新扫码。')
+        if (reason === 'expired_token') throw new Error(EXPIRED)
+        if (reason === 'slow_down') interval += 5000
+        else if (reason !== 'authorization_pending') {
+          throw new Error(`CNB 未能完成设备授权（HTTP ${result.status}）。请重新扫码或通过「登录仓库」使用访问令牌。`)
+        }
+        nextPollAt = Date.now() + interval
+        return false
+      }
+      const token = result.data.access_token
+      const ttl = secondsToMs(result.data.expires_in)
+      if (typeof token !== 'string' || !token || !ttl) throw new Error('CNB 未返回有效的仓库凭据，请重新扫码。')
+      clearTimeout(timer)
+      await loginPromptSync(remote, 'cnb', token, abort.signal, Date.now() + ttl)
       return true
+    } catch (error) {
+      if (!(error instanceof TemporaryCnbError) || ++failures >= 3) throw error
+      nextPollAt = Date.now() + Math.max(interval, error.retryAfterMs, Math.min(interval * 2 ** failures, 30_000))
+      return false
     } finally { checking = false }
   }
-  return { id, remote, start, poll, close }
-}
-
-export function verificationLink(content: unknown): string | undefined {
-  if (!Array.isArray(content)) return
-  for (const item of content) {
-    if (item?.type !== 'text' || typeof item.text !== 'string') continue
-    for (const line of item.text.split(/\r?\n/)) {
-      if (!line.trim().startsWith('https://cnb.cool/oauth2/device/verify?')) continue
-      const url = new URL(line.trim())
-      if (url.searchParams.get('user_code')) return url.href
-    }
-  }
+  return { id, remote, start, poll, close, nextPollDelay }
 }
 
 const sessions = new Map<number, ReturnType<typeof deviceSession>>()
 
 export async function promptSyncQr(sender: WebContents, action: PromptQrAction): Promise<PromptQrResult> {
   const remote = validatePromptSyncRemote(action.remote)
-  if (new URL(remote).origin !== 'https://cnb.cool') throw new Error('扫码登录仅支持 CNB 公有云仓库。')
+  if (new URL(remote).origin !== CNB_ORIGIN) throw new Error('扫码登录仅支持 CNB 公有云仓库。')
   if (!/^[a-z0-9-]{36}$/i.test(action.id)) throw new Error('无效的登录会话。')
   let session = sessions.get(sender.id)
   if (action.kind === 'cancel') {
-    if (session?.id === action.id && session.remote === remote) await session.close()
+    if (session?.id === action.id && session.remote === remote) session.close()
     return { ok: true, state: 'cancelled' }
   }
   if (action.kind === 'start') {
@@ -101,13 +178,16 @@ export async function promptSyncQr(sender: WebContents, action: PromptQrAction):
   }
   if (!session || session.id !== action.id || session.remote !== remote) throw new Error('二维码已失效，请重新扫码。')
   try {
-    if (action.kind === 'start') return { ok: true, state: 'waiting', url: await session.start() }
+    if (action.kind === 'start') {
+      const url = await session.start()
+      return { ok: true, state: 'waiting', url, retryInMs: session.nextPollDelay() }
+    }
     if (action.kind !== 'poll') throw new Error('无效的登录操作。')
-    if (!await session.poll()) return { ok: true, state: 'waiting' }
-    await session.close()
+    if (!await session.poll()) return { ok: true, state: 'waiting', retryInMs: session.nextPollDelay() }
+    session.close()
     return { ok: true, state: 'complete' }
   } catch (error) {
-    await session.close()
+    session.close()
     throw error
   }
 }

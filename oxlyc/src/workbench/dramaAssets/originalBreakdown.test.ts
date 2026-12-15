@@ -7,6 +7,7 @@ import { createBreakdownDraft, replaceBreakdownRaw, retryLastBreakdownUnit, runO
   type BreakdownDraft, type OriginalSkillMaterials } from './originalBreakdown'
 import { splitBreakdownUnits, withLocationHeadings } from './originalBreakdownUnits'
 import { resolveDramaPromptSelection } from './promptSkillSelection'
+import { applyPromptChangesToRaw } from './promptRewrite'
 
 const materials: OriginalSkillMaterials = {
   name: 'drama-master-table', version: '1.7.0', sha256: 'example-skill-hash', instructions: '原版技能正文',
@@ -28,14 +29,80 @@ const second = () => part('02', '钟停在十点。')
 const checkpoint = () => vi.fn(async (_draft: BreakdownDraft) => {})
 
 describe('原技能分段拆解', () => {
+  it('补齐超长单场的最后一页后，才按原场号保存带页尾摘句的工作稿', async () => {
+    const opening = '候车室的灯亮了。'
+    const evidence = '末班车开走后，墙上的圆钟停在零点。'
+    const scene = 'SC37 候车室 夜 内\n' + opening + '\n' + '旅客静静地等待。'.repeat(1100) + '\n' + evidence
+    const draft = createBreakdownDraft({ script: scene, materials })
+    expect(draft.units.map(unit => unit.text)).toEqual([scene])
+    const saved = checkpoint()
+    const early = part('37', opening, ['圆钟', '场次 37', '候车室的旧圆钟'])
+    const final = part('37', evidence, ['圆钟', '场次 37', '指针停在零点的圆钟'])
+    const generate = vi.fn(async (message: string) => {
+      expect(saved).not.toHaveBeenCalled()
+      if (!message.includes(evidence)) {
+        expect(message).toContain('SC37 候车室 夜 内')
+        return JSON.stringify(early)
+      }
+      const page = JSON.parse(message.split('\n').find(line => line.startsWith('{"path":"source/current.txt"'))!)
+      expect(page).toMatchObject({ offset: 8000, complete: true, text: scene.slice(8000) })
+      return JSON.stringify(final)
+    })
+
+    const result = await runOriginalBreakdown({ draft, materials, generatePrompt: generate, onCheckpoint: saved })
+    expect(generate).toHaveBeenCalledTimes(2)
+    expect(saved).toHaveBeenCalledTimes(1)
+    expect(saved).toHaveBeenCalledWith(result)
+    expect(result.completed).toBe(1)
+    expect(result.raw?.scene_index).toMatchObject([{ sc: '37' }])
+    expect(result.raw?.source_check).toMatchObject({ '37': [{ quote: evidence }] })
+  })
+
+  it('恢复最后一项已返回的分状态写词，各状态单独保存，前面的交付保持原文', async () => {
+    const draft = createBreakdownDraft({ script: firstText, materials, promptRules, workflow: 'per-asset' })
+    const raw = part('01', '钟声响起。', ['圆钟', '场次 01', '已确认的圆钟提示词'])
+    raw.assets.道具资产.push(['招聘广告', '场次 01', ''])
+    const key = JSON.stringify(['道具资产', '招聘广告'])
+    const reply = '**状态一：折叠**\nFINAL PROMPT\nfolded paper\nNEGATIVE PROMPT\nflat paper\n\n**状态二：展开**\nFINAL PROMPT\nunfolded sheet\nNEGATIVE PROMPT\ncreased edges'
+    const resumed = { ...draft, completed: draft.units.length, raw, assetWriting: { completed: 1, total: 2 }, suggestedPrompts: { [key]: reply } }
+    const generate = vi.fn(async () => { throw new Error('unexpected model request') })
+    const finished = await runOriginalBreakdown({ draft: resumed, materials, generatePrompt: generate, onCheckpoint: checkpoint() })
+    expect(generate).not.toHaveBeenCalled()
+    expect(finished.assetWriting?.completed).toBe(2)
+    expect(finished.suggestedPrompts).toBeUndefined()
+    const [clock, ad] = importDramaMasterTable(finished.raw).assets
+    expect(clock.prompt).toBe(raw.assets.道具资产[0][2])
+    expect(ad.prompt).toBe('folded paper\n\nNegative prompt: flat paper')
+    expect(ad.statePrompts).toEqual([{ label: '折叠', prompt: 'folded paper', negativePrompt: 'flat paper' },
+      { label: '展开', prompt: 'unfolded sheet', negativePrompt: 'creased edges' }])
+    const single = applyPromptChangesToRaw(finished.raw!, [{ asset: ad, prompt: 'new single prompt' }],
+      { mode: 'builtin', source: 'test', fingerprint: 'test' })
+    expect(importDramaMasterTable(single).assets[1].statePrompts).toBeUndefined()
+  })
+
+  it('保存未通过格式校验的单项回复，重试时带上实际反馈', async () => {
+    const draft = createBreakdownDraft({ script: firstText, materials, promptRules, workflow: 'per-asset' })
+    const raw = part('01', '钟声响起。', ['圆钟', '场次 01', ''])
+    let saved: BreakdownDraft = { ...draft, completed: draft.units.length, raw, assetWriting: { completed: 0, total: 1 } }
+    const onCheckpoint = (next: BreakdownDraft) => { saved = next }
+    const invalid = 'FINAL PROMPT\nfirst clock\nFINAL PROMPT\nother clock'
+    await expect(runOriginalBreakdown({ draft: saved, materials, generatePrompt: async () => invalid, onCheckpoint })).rejects.toThrow('第 1/1 项')
+    expect(Object.values(saved.suggestedPrompts!)).toEqual([invalid])
+    const generate = vi.fn(async (_prompt: string) => 'FINAL PROMPT\nclock face')
+    const result = await runOriginalBreakdown({ draft: saved, materials, generatePrompt: generate, onCheckpoint })
+    expect(generate.mock.calls[0][0]).toContain('上次交付的格式需要修正')
+    expect(result.lastError).toBeUndefined()
+    expect(result.suggestedPrompts).toBeUndefined()
+  })
+
   it('rechecks a completed legacy segment against numbered location headings without rewriting the assets', async () => {
     const original = unzipSync(readFileSync('resources/drama-master-table/drama-master-table.zip'))
     const read = (ext: string) => Buffer.from(original['drama-master-table/assets/example/末班车.' + ext]).toString('utf8')
     const raw = JSON.parse(read('json'))
-    const useLocationHeading = (text: string) => text.replace(/^SC(\d+)\s+/gmu, '$1　外景　')
-    const source = useLocationHeading(read('txt'))
+    const replaceSceneHeading = (text: string) => text.replace(/^SC(\d+)\s+/gmu, '$1　外景　')
+    const source = replaceSceneHeading(read('txt'))
     for (const quotes of Object.values(raw.source_check) as {quote:string}[][]) {
-      for (const entry of quotes) entry.quote = useLocationHeading(entry.quote)
+      for (const entry of quotes) entry.quote = replaceSceneHeading(entry.quote)
     }
     const draft = createBreakdownDraft({script:source, materials})
     expect(draft.units).toHaveLength(4)
@@ -110,13 +177,15 @@ describe('原技能分段拆解', () => {
     expect(fallback.promptRules).toBe(bound.packagePrompt)
   })
   it('requires the same writing package to resume even if only an example image changed', async () => {
-    const selected = { ...materials, selectedPromptSkill: { name: '剧照写词', fingerprint: 'b'.repeat(64) } }
+    const selected = { ...materials, selectedPromptSkill: { name: '剧照写词', fingerprint: 'b'.repeat(64), promptSkillId: 'user:cinema' } }
     const draft = createBreakdownDraft({ script: firstText, materials: selected, promptRules })
     const changed = { ...selected, selectedPromptSkill: { ...selected.selectedPromptSkill, fingerprint: 'a'.repeat(64) } }
     const generate = vi.fn(async () => JSON.stringify(first()))
     await expect(runOriginalBreakdown({ draft, materials: changed, generatePrompt: generate, onCheckpoint: checkpoint() }))
       .rejects.toThrow('不一致')
     expect(generate).not.toHaveBeenCalled()
+    const complete = await runOriginalBreakdown({ draft, materials: selected, generatePrompt: generate, onCheckpoint: checkpoint() })
+    expect(complete.raw?.meta).toMatchObject({ prompt_profile: { mode: 'external', source: '剧照写词', promptSkillId: 'user:cinema' } })
   })
   it('attributes package rules to the source package and provides the approved continuity notes to the assistant', async () => {
     const bound = { ...materials, packagePrompt: '使用冷蓝色调', packageFingerprint: 'e'.repeat(64),
@@ -124,14 +193,16 @@ describe('原技能分段拆解', () => {
       references: [...materials.references, { path: 'references/03-prompt-rules.md', text: '仅在未指定外部规则时采用的默认文风' }] }
     const draft = createBreakdownDraft({ script: firstText, materials: bound, promptRules: bound.packagePrompt })
     const generate = vi.fn(async (_prompt: string) => JSON.stringify(first()))
+      .mockResolvedValueOnce('{"readBreakdownResource":"project/continuity.txt"}')
     const result = await runOriginalBreakdown({ draft, materials: bound, generatePrompt: generate, onCheckpoint: checkpoint() })
-    expect(generate.mock.calls[0][0]).toContain(bound.continuity)
+    expect(generate.mock.calls[0][0]).not.toContain(bound.continuity)
+    expect(generate.mock.calls[1][0]).toContain(bound.continuity)
     expect(generate.mock.calls[0][0]).not.toContain('仅在未指定外部规则时采用的默认文风')
     expect(result.raw?.meta).toMatchObject({ prompt_profile: { mode: 'external', source: 'prompt-skill', fingerprint: bound.packageFingerprint } })
     const override = createBreakdownDraft({ script: firstText, materials: bound, promptRules })
     const requested = await runOriginalBreakdown({ draft: override, materials: bound, generatePrompt: generate, onCheckpoint: checkpoint() })
     expect(requested.raw?.meta).toMatchObject({ prompt_profile: { mode: 'external', source: '本次写词规则', fingerprint: expect.not.stringMatching(/^e+$/) } })
-    expect(generate.mock.calls[1][0]).not.toContain(bound.packagePrompt)
+    expect(generate.mock.calls[2][0]).not.toContain(bound.packagePrompt)
   })
   it('extends the original synthetic 20-scene legacy work draft without duplicating a reused prop or losing prompts', async () => {
     const zip = unzipSync(readFileSync('resources/drama-master-table/drama-master-table.zip'))
@@ -164,18 +235,22 @@ describe('原技能分段拆解', () => {
     const draft = createBreakdownDraft({ script, materials, promptRules })
     let saved = draft
     const store = async (d: BreakdownDraft) => { saved = structuredClone(d) }
-    const generate = vi.fn().mockResolvedValueOnce(JSON.stringify(first())).mockRejectedValueOnce(new Error('断网'))
+    const generate = vi.fn().mockResolvedValueOnce('{"readBreakdownResource":"references/04-editing-rules.md"}')
+      .mockResolvedValueOnce(JSON.stringify(first())).mockRejectedValueOnce(new Error('断网'))
     await expect(runOriginalBreakdown({ draft, materials, generatePrompt: generate, onCheckpoint: store })).rejects.toThrow('断网')
-    expect(generate.mock.calls[0][0]).toEqual(expect.stringContaining('原版连戏判断规则'))
+    expect(generate.mock.calls[0][0]).not.toContain('原版连戏判断规则')
+    expect(generate.mock.calls[1][0]).toContain('原版连戏判断规则')
     expect(generate.mock.calls[0][0]).toEqual(expect.stringContaining(promptRules))
     expect(generate.mock.calls[0][0]).not.toContain('钟停在十点。')
     expect(saved.completed).toBe(1)
     expect(saved.lastError).toBe('断网')
-    const resumed = vi.fn(async () => JSON.stringify(second()))
+    const resumed = vi.fn(async (_prompt: string) => JSON.stringify(second()))
+      .mockResolvedValueOnce('{"readBreakdownResource":"project/assets-prop.json"}')
     const validate = vi.fn()
     const final = await runOriginalBreakdown({ draft: saved, materials, generatePrompt: resumed, onCheckpoint: store, validate })
-    expect(resumed).toHaveBeenCalledTimes(1)
-    expect(resumed.mock.calls[0]).toEqual([expect.stringContaining('圆钟')])
+    expect(resumed).toHaveBeenCalledTimes(2)
+    expect(resumed.mock.calls[0][0]).not.toContain('纸上的水彩圆钟')
+    expect(resumed.mock.calls[1][0]).toContain('圆钟')
     expect(final.completed).toBe(2)
     expect(final.raw?.assets).toMatchObject({ 道具资产: [['圆钟', '场次 01；场次 02', '纸上的水彩圆钟']] })
     expect(final.raw?.meta).toMatchObject({ prompt_profile: { mode: 'external', fingerprint: expect.stringMatching(/^[a-f\d]{64}$/u) } })

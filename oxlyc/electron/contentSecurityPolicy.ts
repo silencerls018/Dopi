@@ -13,7 +13,7 @@ export function contentSecurityPolicyForUrl(url: string, dev = false, rendererUr
   // The sandboxed master-table reader inherits the packaged workbench's CSP.
   // Only these two versioned, application-owned scripts may execute inline.
   const readerScripts = parsed.protocol === 'file:' && parsed.href.split(/[?#]/, 1)[0] === workbenchUrl
-    ? " 'sha256-a6ncylFRQzp7B1BhjbadNXhTqdTEhU0/JMW6tKnK+jA=' 'sha256-Awd74v3uHN+g+QJH3j0wLCY7Z4GwBjsbGa1AR3hjYIY='" : '';
+    ? " 'sha256-a6ncylFRQzp7B1BhjbadNXhTqdTEhU0/JMW6tKnK+jA=' 'sha256-2bOFh1Yj/YAXZ5k3kflywqLXlTW741Pv/U0Q9n4lgko='" : '';
   return [
     "default-src 'self' oxlyc-local:",
     "img-src 'self' oxlyc-local: https: data: blob:",

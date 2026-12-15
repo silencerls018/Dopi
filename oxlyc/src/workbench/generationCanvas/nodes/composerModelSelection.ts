@@ -33,10 +33,5 @@ export function buildAutomaticComposerModelPatch(node: GenerationCanvasNode, opt
   }
   // Drop the obsolete placeholder archetype before resolving the new model's reference mode.
   const target = hasLegacyTurnaroundDefault(node.meta || {}) ? { ...node, meta: { ...node.meta, archetype: undefined } } : node
-  const patch = buildNodeModelChangePatch({ node: target, nodes, edges, modelOptions: options, value: option.value, vendor: option.vendor })
-  if (meta.pendingCharacterTurnaroundDefaults !== true && node.meta?.aspect_ratio_user_set === true) {
-    patch.meta.aspect_ratio = node.meta.aspect_ratio
-    patch.meta.aspect_ratio_user_set = true
-  }
-  return patch
+  return buildNodeModelChangePatch({ node: target, nodes, edges, modelOptions: options, value: option.value, vendor: option.vendor })
 }

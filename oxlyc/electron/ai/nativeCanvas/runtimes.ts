@@ -12,4 +12,5 @@ export const nativeRuntimes: Record<NativeCanvasAgent, typeof runNativeCanvasTur
   trae: input => import('./traeRuntime').then(runtime => runtime.runTraeCanvasTurn(input)),
   minimax: input => import('./minimaxRuntime').then(runtime => runtime.runMiniMaxCanvasTurn(input)),
   traedesktop: input => import('./traeDesktopRuntime').then(runtime => runtime.runTraeDesktopCanvasTurn(input)),
+  zcode: input => import('./zcodeRuntime').then(runtime => runtime.runZCodeCanvasTurn(input)),
 };

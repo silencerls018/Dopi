@@ -6,6 +6,7 @@ import { useGenerationCanvasStore } from '../store/generationCanvasStore'
 import type { ProjectReferenceCandidate } from './magicReferenceLinks'
 import { buildProjectReferenceCandidates, findMagicReferenceIntents } from './magicReferenceLinks'
 import { connectMagicReferenceCandidate, disconnectMagicReferenceUrl } from './magicReferenceConnection'
+import { applyMagicReferences } from './applyMagicReferences'
 import { currentMentionReferences } from './mentionCandidates'
 import { resolveGenerationReferences } from '../runner/generationReferenceResolver'
 import { buildCatalogTaskRequest } from '../runner/catalogTaskActions'
@@ -14,6 +15,7 @@ import { resolveReferenceSlots } from '../runner/referenceSlots'
 import { importDramaMasterTable } from '../../dramaAssets/model'
 import { setProvisionalDramaImage, type DramaGenerationRecord } from '../../dramaAssets/generation'
 import { dramaVideoAssetDirectory } from '../../../../electron/shared/drama/videoAssetDirectory'
+import { useProjectCanvasStore } from '../../project/projectCanvasStore'
 
 const IMAGE_URL = 'oxlyc-local://project/assets/images/hero.png'
 
@@ -62,6 +64,69 @@ beforeEach(() => {
     selectedNodeIds: [],
     groups: [],
   })
+})
+
+it('keeps candidate files and a previously opened picker within their owning project', () => {
+  const project = useProjectCanvasStore.getState()
+  const own = 'oxlyc-local://asset/one/roles/actor.png'
+  const foreign = 'oxlyc-local://asset/two/roles/actor.png'
+  const make = (id: string, url: string) => ({ ...imageNode(id), result: { ...imageNode(id).result!, url } })
+  const currentNodes = [make('current-foreign', foreign)]
+  const sibling = { id: 'sibling', name: '1-17', createdAt: 0, updatedAt: 0, snapshot: {
+    nodes: [make('actor', own), make('unrelated', foreign), make('cdn', 'https://cdn.example/actor.png')], edges: [], groups: [] } }
+  const rows = buildProjectReferenceCandidates({ projectId: 'one', activeCanvasId: 'here', currentNodes, canvases: [sibling],
+    targetNodeId: 'video-target', projectAssets: [{ id: 'foreign-file', name: '库文件', kind: 'image', url: foreign }] })
+  expect(rows.map(row => row.nodeId)).toEqual(['actor', 'cdn'])
+  try {
+    useProjectCanvasStore.setState({ projectId: 'two', activeCanvasId: 'here', canvases: [sibling] })
+    for (const row of rows) expect(connectMagicReferenceCandidate('video-target', row).status).toBe('unavailable')
+    expect(useGenerationCanvasStore.getState().nodes.map(node => node.id)).toEqual(['video-target'])
+    expect(useGenerationCanvasStore.getState().edges).toEqual([])
+  } finally { useProjectCanvasStore.setState(project) }
+})
+
+it('repairs a linked file’s stale source without rewriting another named binding to that file', () => {
+  const url = 'https://cdn.example/black-gold.png'
+  const actor = { ...imageNode('existing-actor'), title: 'ADRIAN CROSS17', result: { ...imageNode('existing-actor').result!, url } }
+  const ref = candidate(actor, true)
+  const other = { id: 'another-card', name: '造型备份', tag: '造型备份', imageUrl: url, nodeId: 'other', canvasId: 'other-canvas' }
+  const target = targetNode()
+  target.prompt = '[素材引用]\n' + encodeMention(url)
+  target.meta = { ...target.meta, videoAssetBindings: [
+    { id: 'outdated', name: 'ADRIAN CROSS17', tag: 'ADRIAN CROSS', nodeId: 'deleted', canvasId: ref.canvasId, imageUrl: url }, other,
+  ] }
+  const store = useGenerationCanvasStore.getState()
+  store.restoreSnapshot({ nodes: [target, actor], edges: [], groups: [] })
+  const [intent] = findMagicReferenceIntents(target.prompt, [ref])
+  expect(applyMagicReferences(target.id, [intent]).connected).toBe(1)
+  expect(useGenerationCanvasStore.getState().nodes[0].meta?.videoAssetBindings).toEqual([
+    { id: 'node:' + ref.canvasId + ':' + actor.id, name: actor.title, tag: 'ADRIAN CROSS', canvasId: ref.canvasId, nodeId: actor.id, imageUrl: url }, other,
+  ])
+  const revision = useGenerationCanvasStore.getState().persistRevision
+  expect(applyMagicReferences(target.id, [intent]).already).toBe(1)
+  expect(useGenerationCanvasStore.getState().persistRevision).toBe(revision)
+})
+
+it.each([true, false])('keeps the selected image in its original LibTV input slot (saved edge order: %s)', hasOrder => {
+  const shot = targetNode()
+  shot.prompt = '人物转身。'
+  shot.meta = { ...shot.meta, modelVendor: 'libtv', modelKey: 'libtv-seedance-25' }
+  const files = ['published', 'guard', 'crowd', 'upload'].map(id => ({
+    ...imageNode(id), result: { id, type: 'image' as const, url: 'https://example.com/' + id + '.png', createdAt: 1 },
+  }))
+  const edges = (['first_frame', 'last_frame', 'reference'] as const).map((mode, index) => ({
+    id: 'wire-' + index, source: files[index].id, target: shot.id, mode, ...(hasOrder && { order: index }),
+  }))
+  useGenerationCanvasStore.getState().restoreSnapshot({ nodes: [shot, ...files], edges, groups: [] })
+  const result = connectMagicReferenceCandidate(shot.id, candidate(files[3], true), files[0].result.url)
+  expect(result.status).toBe('connected')
+  const state = useGenerationCanvasStore.getState()
+  expect(state.edges.map(edge => edge.source)).toEqual(['upload', 'guard', 'crowd'])
+  expect(state.edges[0].mode).toBe('first_frame')
+  expect(state.edges[0].order).toBe(edges[0].order)
+  expect(state.edges.slice(1)).toEqual(edges.slice(1))
+  const { request } = buildCatalogTaskRequest(shot, { references: resolveGenerationReferences(shot, state) })
+  expect(request.extras?.archetypeInput).toMatchObject({ libtv_images: [files[3], files[1], files[2]].map(file => file.result.url) })
 })
 
 describe('audio smart references without storyboard proxy nodes', () => {
@@ -142,6 +207,57 @@ describe('audio smart references without storyboard proxy nodes', () => {
 })
 
 describe('connectMagicReferenceCandidate', () => {
+  it('reports an unavailable source or target before planning a connection', () => {
+    const source = imageNode('missing-image')
+    const ref = candidate(source, true)
+    expect(connectMagicReferenceCandidate('video-target', ref).status).toBe('unavailable')
+    expect(connectMagicReferenceCandidate('missing-target', { ...ref, currentCanvas: false }).status).toBe('unavailable')
+    const changed = { ...source, result: { ...source.result!, url: 'https://example.com/new-picture.png' } }
+    const store = useGenerationCanvasStore.getState()
+    store.restoreGraph([changed], [])
+    expect(connectMagicReferenceCandidate('video-target', ref).status).toBe('unavailable')
+    store.updateNode('video-target', { locked: true })
+    expect(connectMagicReferenceCandidate('video-target', candidate(changed, true)).status).toBe('unavailable')
+    expect(useGenerationCanvasStore.getState().edges).toEqual([])
+  })
+
+  it('preserves Seedance 2.5 legacy frame links and appends image and sound references to their own slots', () => {
+    const video = { ...targetNode(), meta: { modelVendor: 'sixhome', modelKey: 'seedance-2.5', archetype: { id: 'sixhome-video', modeId: 'reference' } } }
+    const pictures = ['actor', 'opponent', 'location', 'diagram'].map(id => ({
+      ...imageNode(id), result: { ...imageNode(id).result!, url: 'https://example.com/' + id + '.png' },
+    }))
+    const sound: GenerationCanvasNode = { ...imageNode('voice'), kind: 'audio',
+      result: { id: 'voice-result', type: 'audio', url: 'https://example.com/voice.wav', createdAt: 1 } }
+    const nodes = [video, ...pictures, sound]
+    const legacy = (['first_frame', 'last_frame'] as const).map((mode, order) => ({
+      id: 'legacy-' + order, source: pictures[order].id, target: video.id, mode, order,
+    }))
+    useGenerationCanvasStore.getState().restoreSnapshot({ nodes, edges: legacy, groups: [] })
+    for (const old of pictures.slice(0, 2)) expect(connectMagicReferenceCandidate(video.id, candidate(old, true)).status).toBe('already')
+    for (const extra of [...pictures.slice(2), sound]) expect(connectMagicReferenceCandidate(video.id, candidate(extra, true)).status).toBe('connected')
+    const graph = useGenerationCanvasStore.getState()
+    expect(graph.edges.slice(0, 2)).toEqual(legacy)
+    expect(graph.edges.slice(2).map(edge => edge.mode)).toEqual(['reference', 'reference', 'reference'])
+    const slots = resolveReferenceSlots(video, graph.nodes, graph.edges)
+    expect(slots.find(slot => slot.slotKind === 'image_ref')?.fills.map(fill => fill.url)).toEqual(pictures.map(node => node.result.url))
+    expect(slots.find(slot => slot.slotKind === 'audio_ref')?.fills.map(fill => fill.url)).toEqual([sound.result!.url])
+  })
+
+  it('reports a conflict when connecting would silently drop a file selected in the shot prompt', () => {
+    const video = targetNode()
+    const store = useGenerationCanvasStore.getState()
+    const max = resolveReferenceSlots(video, [video], []).find(slot => slot.slotKind === 'image_ref')!.max
+    const pinned = Array.from({ length: max }, (_, n) => 'https://example.com/picture-' + n + '.png')
+    video.prompt = '[素材引用]\n' + pinned.map(encodeMention).join('\n')
+    store.restoreSnapshot({ nodes: [video], edges: [], groups: [] })
+    expect(currentMentionReferences(video, [video], []).map(ref => ref.url)).toEqual(pinned)
+    expect(connectMagicReferenceCandidate(video.id, candidate(imageNode('extra'), false)).status).toBe('conflict')
+    const graph = useGenerationCanvasStore.getState()
+    expect(graph.edges).toEqual([])
+    expect(graph.nodes).toHaveLength(1)
+    expect(connectMagicReferenceCandidate(video.id, candidate(imageNode('extra'), false), pinned[0]).status).toBe('connected')
+  })
+
   it('pins each shot to the working image attached under the official asset name and sends that exact reference URL', () => {
     const library = importDramaMasterTable({ meta: { title: '训练场' }, roles: [], rows: [], scene_index: [],
       assets: { 人物资产: [['林岚', '', '训练服']], 场景资产: [], 道具资产: [] } })

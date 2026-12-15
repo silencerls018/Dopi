@@ -104,6 +104,20 @@ function extractReadableErrorLine(raw: string): string {
  */
 const IPC_WRAPPER_PREFIX = /^Error invoking remote method '[^']*':\s*(?:Error:\s*)?/
 
+// Older builds exposed the renderer exception, including a JavaScript stack.
+export function doubaoRuntimeWaitState(raw: string) {
+  if (raw.includes('豆包聊天页尚未就绪')) return 'timed-out'
+  if (/Doubao runtime parameters are not ready\b/i.test(raw)) return 'loading'
+}
+
+/** Only local discovery failures, including old errors persisted on canvas nodes.
+ * An already submitted job, a quota problem or a rejected prompt needs a different action. */
+export function isDoubaoDesktopConnectionError(raw: string) {
+  if (/请勿重复提交|已提交|taskId=media-|身份不匹配/.test(raw)) return false
+  if (doubaoRuntimeWaitState(raw)) return true
+  return /豆包(?:本机|本地)连接不可用|请重新验证豆包桌面端连接|请重新连接豆包桌面客户端|请先在豆包客户端登录|请登录豆包桌面客户端后重新验证连接|请验证豆包连接并重新选择模型|无法读取豆包生成选项，请重新验证桌面端连接|no Doubao chat page found/i.test(raw)
+}
+
 function truncateLine(value: string): string {
   const clean = value.replace(/\s+/g, ' ').trim()
   return clean.length > 100 ? `${clean.slice(0, 99)}…` : clean
@@ -300,6 +314,11 @@ function detectAssetUploadFailed(raw: string): boolean {
   return raw.includes('所有免配置上传 host 都失败')
 }
 
+/** Local source/slot errors are distinct from a provider rejecting an uploaded image. */
+function localImageUnavailable(message: string): boolean {
+  return /6home (?:无法读取参考图|参考图文件为空或不可读|图生图缺少底图)|(?:图生图|图生视频)缺少参考图：这次请求里没有任何图片|站位图缺少底图，请在参考图槽中选择图片|采用的站位图来源不存在，请重新选择底图|指定前镜的已交付站位图已经变化或不可用|无法解码并合成前镜站位图的白底/.test(message)
+}
+
 /**
  * 「模型在服务商上游根本不存在」——确定性失败，重试必再撞同一堵墙，所以不能落进 unknown
  * 拿到「稍等重试」那句误导（同 output-truncated 的理由）。
@@ -353,6 +372,10 @@ export function classifyGenerationError(message: string): GenerationErrorReport 
       .trim() || i18n.t('generationCommon.observability.error.unknown.reason')
   if (/原生输出为.*与所选|原生工具未按所选参数执行|原生参数.{0,12}回执|原生图片透明通道与所选|无法确认.{0,12}设置生效/.test(cleanRaw))
     return reportFor('native-parameters', cleanRaw, cleanRaw)
+  if (localImageUnavailable(cleanRaw))
+    return reportFor('reference-image-unavailable', cleanRaw, '')
+  if (cleanRaw.includes('请重新登录 6home'))
+    return reportFor('sixhome-session', cleanRaw, undefined)
   // 本地工具包下载不涉及模型供应商；兼容旧版本保存的下载错误。
   if (cleanRaw.includes('深度视频工具包下载失败') || /下载服务器返回 HTTP \d{3}/.test(cleanRaw)) {
     const missing = /HTTP\s+404\b/.test(cleanRaw)

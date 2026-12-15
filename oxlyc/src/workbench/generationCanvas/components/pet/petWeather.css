@@ -1,0 +1,116 @@
+.pet-weather {
+  pointer-events: none;
+  position: absolute;
+  z-index: 1;
+  inset: 0;
+}
+.pet-weather > * { position: absolute; pointer-events: none; }
+.pet-weather svg { display: block; left: 0; width: 100%; height: auto; }
+[data-pet-scene="neonHarbor"] { --pet-key: #59e2ff7a; --pet-fill: #ff84d99c; }
+[data-pet-scene="foliage"] { --pet-key: #bafa9466; --pet-fill: #ffe9a345; }
+[data-pet-scene="daybreak"] { --pet-key: #fff1ca94; --pet-fill: #ffacc870; }
+[data-pet-scene="endTime"] { --pet-key: #ffdfa47d; --pet-fill: #ecad6c69; }
+[data-pet-scene]:is([data-pet-pose="idle"], [data-pet-pose="walk"]) .pet-character {
+  filter: drop-shadow(-1px 0 1px var(--pet-key, #c6ddff6b)) drop-shadow(1px 1px 2px var(--pet-fill, #987bff73))
+          drop-shadow(0 2px 4px #28193343);
+}
+.pet-rain-canopy {
+  top: -12.245%;
+  transform-origin: 60% 100%;
+  animation: pet-parasol-open .34s ease-out both;
+}
+.pet-rain-grip { top: 0; }
+[data-pet-pose="walk"] .pet-weather { translate: 0 var(--pet-walk-rise, 0px); }
+[data-pet-pose="walk"] .pet-rain-grip { translate: 6% -4%; }
+[data-left] .pet-weather { scale: -1 1; }
+.pet-rain-drip {
+  left: 7%;
+  top: 22%;
+  width: 2px;
+  height: 75%;
+}
+.pet-rain-drip + .pet-rain-drip { left: 91%; top: 15%; height: 82%; --drip-delay: -1.36s; }
+.pet-rain-drip::before, .pet-rain-drip::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  animation: pet-droplet 2.65s var(--drip-delay, 0s) ease-in infinite;
+}
+.pet-rain-drip::before { background: #e5ffff; transform-origin: 50% 0; }
+.pet-rain-drip::after {
+  inset: auto auto 0 -9px;
+  width: 18px; height: 5px;
+  border: 1px solid #b1f3ff;
+  animation-name: pet-ripple;
+  animation-timing-function: ease-out;
+}
+@keyframes pet-parasol-open {
+  from { transform: translateY(8px) scale(.62); opacity: 0; }
+  70% { transform: translateY(-1px) scale(1.035); }
+}
+@keyframes pet-droplet {
+  0% { transform: translateY(0) scaleY(.01); opacity: 0; }
+  10% { transform: translateY(0) scaleY(.055); opacity: .9; }
+  26% { transform: translateY(93%) scaleY(.07); opacity: 1; }
+  27%, 100% { transform: translateY(95%) scaleY(.01); opacity: 0; }
+}
+@keyframes pet-ripple {
+  0%, 25% { opacity: 0; transform: scale(.12); }
+  27% { opacity: .93; }
+  48%, 100% { opacity: 0; transform: scale(1.1); }
+}
+
+.pet-weather-guest { opacity: 0; }
+[data-visitor="firefly"] .pet-weather-guest {
+  left: 47%; top: 44%;
+  height: 3px; width: 3px;
+  border-radius: 50%;
+  background: #ffffd2;
+  box-shadow: 0 0 0 1px #caae5c99, 0 0 5px 2px #faff7b, 0 0 10px 4px #edff377a;
+  animation: pet-firefly-visit 1.2s ease-in-out both;
+}
+[data-visitor="firefly"] .pet-weather-guest::before {
+  content: "";
+  position: absolute;
+  width: 3px; height: 4px;
+  top: -3px; left: -1px;
+  background: #ffffffd6;
+  border-radius: 30% 90%;
+  box-shadow: 3px 0 #ffffffd6;
+}
+[data-visitor="petal"] .pet-weather-guest {
+  left: 59%; top: 12%;
+  width: 9px; height: 7px;
+  background: radial-gradient(ellipse at 0 95%, #f17696, #ffbbcf 55%, #fff2eb);
+  box-shadow: 0 1px 1px #69366350;
+  border: .65px solid #fff0f7;
+  border-radius: 86% 43% 82% 17%;
+  animation: pet-petal-visit 1.2s ease-in-out both;
+}
+[data-visitor] .pet-weather-guest::after {
+  content: "";
+  position: absolute;
+  top: -7px; right: -6px;
+  width: 7px; height: 8px;
+  background: #fffde5;
+  clip-path: polygon(50% 0, 65% 39%, 100% 50%, 65% 61%, 50% 100%, 35% 61%, 0 50%, 35% 39%);
+  animation: pet-guest-glint .54s .39s ease-out both;
+}
+@keyframes pet-guest-glint {
+  0%, 100% { opacity: 0; scale: .25; }
+  45% { opacity: 1; scale: 1; }
+}
+@keyframes pet-firefly-visit {
+  0% { transform: translate(-46px, 17px); opacity: 0; }
+  16% { transform: translate(-29px, 5px); opacity: 1; }
+  34%, 76% { transform: translate(0); opacity: 1; }
+  88% { transform: translate(24px, 7px); opacity: 1; }
+  100% { transform: translate(41px, -18px); opacity: 0; }
+}
+@keyframes pet-petal-visit {
+  0% { transform: translate(-36px,-22px) rotate(125deg); opacity: 0; }
+  16% { transform: translate(-13px,-15px) rotate(210deg); opacity: 1; }
+  34%, 76% { transform: rotate(357deg); opacity: 1; }
+  100% { transform: translate(33px, 27px) rotate(550deg); opacity: 0; }
+}

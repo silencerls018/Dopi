@@ -38,7 +38,7 @@ test('verified selection preserves user state and normalizes helper flags into a
   const context = getSelectedPortableRuntime()!;
   const invocation = mapPythonInvocation(context.python, ['-B', '-X', 'utf8', '-c', 'print(42)', 'arg'],
     { HERMES_HOME: 'profile', HOME: 'home', API_KEY: 'selected-model', PYTHONHOME: 'foreign', PYTHONPATH: 'foreign',
-      HERMES_INSTALL_ROOT: 'foreign', HERMES_WEB_DIST: 'foreign' });
+      HERMES_INSTALL_ROOT: 'foreign', HERMES_WEB_DIST: 'foreign', HERMES_INSTALL_STATE_DIR: path.resolve('old-launcher') });
   assert.deepEqual(invocation.args, ['-I', '-B', '-u', '-X', 'utf8', context.bootstrap, '-c', 'print(42)', 'arg']);
   assert.equal(invocation.env.HERMES_HOME, 'profile');
   assert.equal(invocation.env.HOME, 'home');
@@ -46,6 +46,7 @@ test('verified selection preserves user state and normalizes helper flags into a
   assert.equal(invocation.env.PYTHONPATH, undefined);
   assert.equal(invocation.env.PYTHONHOME, undefined);
   assert.equal(invocation.env.HERMES_INSTALL_ROOT, undefined);
+  assert.equal(invocation.env.HERMES_INSTALL_STATE_DIR, undefined);
   assert.equal(invocation.env.HERMES_WEB_DIST, context.desktop);
   assert.equal(invocation.env.HERMES_BIN, context.worker);
 });
@@ -81,6 +82,18 @@ test('direct helpers respect the update gate and candidate paths alone cannot by
   candidate.release();
   await assert.rejects(runPortableRuntimeCandidate(candidate.context, async () => undefined), /签名准入/);
   assert.throws(() => mapPythonInvocation(selected.python, ['-c', 'pass']), /update gate/);
+});
+
+test('the managed interpreter uses native plugin state for every home, leaving the parent environment intact', () => {
+  const python = path.resolve('venv', 'Scripts', 'python.exe');
+  const env = { OXLYC_HERMES_PYTHON: python, HERMES_HOME: path.resolve('project'), HERMES_INSTALL_STATE_DIR: path.resolve('old'),
+    Hermes_Install_State_Dir: path.resolve('inherited') };
+  for (const args of [['-m', 'hermes_cli.main', 'gateway', 'run'], ['-c', 'import hermes_cli.main']]) {
+    const child = mapPythonInvocation(python, args, env);
+    assert.deepEqual(child.env, { OXLYC_HERMES_PYTHON: python, HERMES_HOME: env.HERMES_HOME });
+  }
+  assert.equal(env.HERMES_INSTALL_STATE_DIR, path.resolve('old'));
+  assert.equal(mapPythonInvocation('other-python', ['-c', 'pass'], env).env, env);
 });
 
 test('legacy developer Python invocations preserve their original flags and environment', () => {

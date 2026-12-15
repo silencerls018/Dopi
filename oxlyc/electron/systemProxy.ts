@@ -198,14 +198,17 @@ export function parseResolveProxyString(result: string): ProxyResolution {
  *  - system → 原有链路：env 优先（用户显式设置），否则问系统。
  * prefs 由调用方读盘后注入；不传 = 跟随系统（= 本设置上线前的行为）。
  */
-export async function resolveProxy(session: Session, prefs: ProxyPrefs = FOLLOW_SYSTEM): Promise<ProxyResolution> {
+export async function resolveProxy(
+  session: Session,
+  prefs: ProxyPrefs = FOLLOW_SYSTEM,
+  targetUrl = "https://api.openai.com",
+): Promise<ProxyResolution> {
   if (prefs.mode === "off") return { kind: "none" };
   if (prefs.mode === "custom") return classifyProxyString(prefs.customUrl, "custom");
   const fromEnv = parseEnvProxy(process.env);
   if (fromEnv.kind !== "none") return fromEnv;
   try {
-    // 用一个代表性 https 目标探测（PAC 可能按目标返回不同代理；Phase 1 取通用值）。
-    const raw = await session.resolveProxy("https://api.openai.com");
+    const raw = await session.resolveProxy(targetUrl);
     return parseResolveProxyString(raw);
   } catch (error) {
     console.error(`${LOG} session.resolveProxy 失败:`, error);

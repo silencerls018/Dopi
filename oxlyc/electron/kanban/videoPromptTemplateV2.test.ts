@@ -6,7 +6,8 @@ import { videoTemplateAssets, videoTemplatePackage, videoTemplatePrompt } from '
 import { videoTemplateV2Prompt } from './videoPromptTemplateV2Fixtures'
 import { composeCrewPrompts, type CrewSources } from '../capabilityCore/crewPromptComposer'
 import { validateSubmission } from '../capabilityCore/crewDeliveryContract'
-import { CREW_SOUND_POLICY, CREW_SOUND_POLICY_FIELD } from '../shared/crewSoundPolicy'
+import { CREW_COMPACT_PARTS, CREW_WORLD_FIELDS, CREW_WORLD_START, CREW_WORLD_END } from '../shared/crewPromptPresentation'
+import { CREW_EDITABLE_SOUND_POLICY, CREW_SOUND_POLICY, CREW_SOUND_POLICY_FIELD } from '../shared/crewSoundPolicy'
 
 const validate = (prompt: string) => validateVideoPromptUnit({
   prompt, durationSeconds: 10, shotIds: ['CUT-01', 'CUT-02'], referenceAssets: videoTemplateAssets,
@@ -53,8 +54,67 @@ describe('video template presentation compatibility', () => {
       expect(layout.timing[0].body.includes('首帧素材：院门（已绑定）')).toBe(Boolean(url))
       expect(layout.timing[1].body).not.toContain('首帧素材')
       expect((prompt.match(/@\[asset:/gu) ?? []).length).toBe(url ? 1 : 0)
+      // Both historical opening headings identify the same three-part world layout.
+      const state = CREW_WORLD_FIELDS.map(field => '- ' + field + '：门口。').join('\n')
+      for (const archivedHeading of ['第一部分：本段设定', '第一部分：基础设定与本段起始状态']) {
+        const archived = [archivedHeading, prompt.slice(layout.sections[0].start, layout.sections[2].start).trim(),
+          '3. ' + CREW_WORLD_START, state, '4. ' + layout.sound.heading.replace(/^5\. /u, ''), layout.sound.body,
+          '第二部分：逐镜描述', ...layout.timing.map(shot => shot.heading + '\n' + shot.body
+            .replace(/^ {2}- 起始状态：.*\n/mu, '').replace('结束构图与状态：', '结束构图：').replace('\n- 声音细节', '\n  - 状态变化：保持站位。\n- 声音细节')),
+          CREW_WORLD_END, state].join('\n\n')
+        expect(parseSwsPromptLayout(archived)?.layoutVersion).toBe(3)
+      }
       expect(sources).toEqual(original)
     }
+  })
+
+  it('validates the compact timed shot fields and keeps references in their own block', () => {
+    const state = CREW_WORLD_FIELDS.map(field => '- ' + field + '：门边。').join('\n')
+    const refs = '- @雨夜街道：石板路。\n路灯下的门口站着@林夏。\n- @[asset:https%3A%2F%2Fexample.test%2Flin] 林夏：深色雨衣。'
+    const body = '- 表演：\n林夏抬眼。\n- 画面：\n眼平中景。\n- 声光：\n路灯亮着，窗外有雨声。'
+    const prompt = [CREW_COMPACT_PARTS[0], state, CREW_COMPACT_PARTS[1], refs, '- 声音规则：' + CREW_SOUND_POLICY,
+      CREW_COMPACT_PARTS[2], '镜头01｜0–4秒\n- 首帧素材：门边（已绑定）\n' + body, '镜头02｜4–10秒\n' + body,
+      CREW_COMPACT_PARTS[3], state].join('\n\n')
+    const layout = parseSwsPromptLayout(prompt)!
+    expect(layout.layoutVersion).toBe(4)
+    expect(layout.timing.map(shot => shot.heading)).toEqual(['镜头01｜0–4秒', '镜头02｜4–10秒'])
+    expect(layout.references.body).toBe(refs)
+    expect(swsSoundValid(layout)).toBe(true)
+    expect(validate(prompt)).toEqual([])
+    for (const change of [
+      prompt.replace('4–10秒', '5–10秒'), prompt.replace('镜头02', '镜头03'), prompt.replace('- 声光：', '- 画面：'),
+      prompt.replace('- 画面：\n眼平中景。', '- 画面：'), prompt.replace(CREW_SOUND_POLICY, '保持。'),
+      prompt.replace('镜头02｜4–10秒', '镜头02｜4–10秒\n- 首帧素材：门边（已绑定）'),
+      prompt.replace('镜头02｜4–10秒', '镜头02｜4–10秒\n- 转场：进入另一间房间。'),
+      prompt.replace('- 固定空间参照：门边。', '- 固定空间参照：'),
+    ]) expect(parseSwsPromptLayout(change)).toBeNull()
+    const transition = prompt.replace('镜头02｜4–10秒', '镜头02｜4–10秒\n- 转场：进入另一间房间。\n' + state)
+    expect(parseSwsPromptLayout(transition)?.layoutVersion).toBe(4)
+    const beforeClosing = prompt.slice(0, prompt.lastIndexOf('收尾接戏') + '收尾接戏'.length)
+      .replace(CREW_SOUND_POLICY, CREW_EDITABLE_SOUND_POLICY) + '\n\n'
+    const changed = '- 本段变化：\n林夏（实际位置：木门内侧，动作进度：右手搭在门框上）\n  对白进度：话音刚落。'
+    for (const closing of [changed, '- 本段变化：无']) {
+      const current = beforeClosing + closing
+      const parsed = parseSwsPromptLayout(current)!
+      expect(parsed.layoutVersion).toBe(5)
+      expect(parsed.sections.at(-1)?.body).toBe(closing)
+      expect(swsSoundValid(parsed)).toBe(true)
+      expect(validate(current)).toEqual([])
+      const saved = parseFinalVideoPromptPackage(JSON.stringify(videoTemplatePackage(current)), [], 'compatible', videoTemplateAssets)!
+      expect(saved.variants['30s'][0].prompt).toBe(current)
+      expect(finalPromptArtifacts(saved)[0].content).toContain(current)
+      expect(parseSwsPromptLayout(current.replace(CREW_EDITABLE_SOUND_POLICY, CREW_SOUND_POLICY))).toBeNull()
+      expect(validate(current.replace('4–10秒', '4–11秒')).map(item => item.code)).toContain('video_unit_timing_not_local')
+    }
+    expect(parseSwsPromptLayout(prompt.replace(CREW_SOUND_POLICY, CREW_EDITABLE_SOUND_POLICY))).toBeNull()
+    const current = beforeClosing + changed
+    expect(parseSwsPromptLayout(current.replace('镜头02｜4–10秒', '镜头02｜4–10秒\n- 转场：数小时后到达门边。\n' + state))?.layoutVersion).toBe(5)
+    for (const malformed of ['', '- 本段变化：', '- 本段变化：无\n现场声：雨声。', changed + '\n- 本段变化：无', state + '\n' + changed]) {
+      expect(parseSwsPromptLayout(beforeClosing + malformed)).toBeNull()
+    }
+    expect(parseSwsPromptLayout(current.replace('- 表演：\n林夏抬眼。', '- 表演：\n林夏抬眼。\n- 本段变化：无'))).toBeNull()
+    expect(parseSwsPromptLayout(current.replace('- 声光：', '- 表演：'))).toBeNull()
+    expect(validate(prompt.replace('4–10秒', '4–11秒')).map(item => item.code)).toContain('video_unit_timing_not_local')
   })
 
   it('reads both layouts without changing saved prose or requiring a new production', () => {
@@ -67,7 +127,7 @@ describe('video template presentation compatibility', () => {
       const saved = JSON.stringify(videoTemplatePackage(prompt))
       const parsed = parseFinalVideoPromptPackage(saved, [], 'compatible', videoTemplateAssets)!
       expect(parsed.variants['30s'][0].prompt).toBe(prompt)
-      expect(parseFinalPromptResult(saved)?.variants).toEqual(parsed.variants)
+      expect(parseFinalPromptResult(saved)).toHaveProperty('variants', parsed.variants)
       expect(finalPromptArtifacts(parsed)[0].content).toContain(prompt)
     }
   })
@@ -120,11 +180,11 @@ describe('video template presentation compatibility', () => {
   })
 
   it.each([
-    ['missing focus', (prompt: string) => prompt.replace(/^  - 焦点调度：.*\n/mu, '')],
+    ['missing focus', (prompt: string) => prompt.replace(/^ {2}- 焦点调度：.*\n/mu, '')],
     ['empty group positions', (prompt: string) => prompt.replace(/^- 人物站位与空间关系 \/ Positions & Spatial Relationships：.*$/mu, '- 人物站位与空间关系 / Positions & Spatial Relationships：')],
-    ['missing shot sound', (prompt: string) => prompt.replace(/^  - 拟音\/声画关系：.*\n/mu, '')],
+    ['missing shot sound', (prompt: string) => prompt.replace(/^ {2}- 拟音\/声画关系：.*\n/mu, '')],
     ['late hard first frame', (prompt: string) => prompt.replace('镜头02 / Shot 02：观察巷口\n- 4s–10s（6秒）', '镜头02 / Shot 02：观察巷口\n- 4s–10s（6秒）\n  - 首帧绑定：画面起幅首帧参考@首帧图片')],
-    ['missing textual opening', (prompt: string) => prompt.replace(/  - 起幅参考：林夏[^\n]*\n/u, '')],
+    ['missing textual opening', (prompt: string) => prompt.replace(/ {2}- 起幅参考：林夏[^\n]*\n/u, '')],
     ['nonconsecutive shot', (prompt: string) => prompt.replace('镜头02 / Shot 02：', '镜头03 / Shot 03：')],
     ['missing score choice', (prompt: string) => prompt.replace(/^- 配乐 \/ Score：.*\n/mu, '')],
   ])('reports structural %s without creating a replacement', (_, change) => {

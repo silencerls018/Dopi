@@ -1,0 +1,366 @@
+import { randomUUID } from 'node:crypto';
+import vm from 'node:vm';
+import { expect, test, vi } from 'vitest';
+import { resolveApp, withApp } from '../resources/doubao-bridge/upstream/app.mjs';
+import { generateMedia, mediaOptions, mediaRequest, mediaResult, readMediaOptions } from '../resources/doubao-bridge/media.mjs';
+
+const image = { kind: 'image', model: 'seedream-5.5', parameters: { aspect_ratio: '9:21', background: 'transparent' }, prompt: '纸船 "$&" $$' };
+const video = { kind: 'video', model: 'seedance-2.0-fast', parameters: { aspect_ratio: 'auto', duration: 15 }, prompt: '纸船轻轻漂过' };
+const receipt = { conversationId: '582401', runId: '3571', localMessageId: 'local' };
+const template = value => ({ template: JSON.stringify(value) });
+const select = (key, values) => template({ key, option_list: values.map(option_key => ({ option_key })) });
+function config(kind, upgrade = false) {
+  const pic = kind === 'image';
+  const id = pic ? 'Seedream 5.5' : 'seedance_v2.0';
+  const selectors = pic ? [select('image_creation_ratio', ['auto', '9:21', '9:16', '16:9', '1:1']), select('transparent_mode', ['disable', 'enable'])]
+    : [select('video-ratio', ['auto', '16:9']), template({ key: 'video-duration', lower_bound: 4, upper_bound: 15, step_length: 1,
+      tag_starting_duration: 16, subscribe_config: { need_upgrade: true } })];
+  const model = { id: 10, display_text: pic ? id : 'Seedance 2.0 Fast', option_key: id, subscribe_config: { need_upgrade: upgrade } };
+  const alternate = pic ? { id: 11, display_text: 'Seedream 4.5', option_key: 'legacy-image' }
+    : { id: 11, display_text: 'Seedance 2.0 Mini', option_key: 'seedance_v2.0_mini' };
+  return { instruction_type: pic ? 4 : 18, instruction_item_list: [template({ selector_list: [
+    template({ key: pic ? 'model' : 'video-model', id: 30, option_list: [model, alternate] }),
+    template({ collaborated_dropdown_box_id: '30', configs: { 10: { id, selectors },
+      11: { id: alternate.option_key, selectors: pic ? [selectors[0]] : selectors } } }),
+  ] })] };
+}
+function renderer({ drop = false, failUpload = 0, dropAttachments = false, billed = '', rawUrl, prior, ack = receipt, videoMenu } = {}) {
+  const requests = [];
+  const uploads = [];
+  class UploaderService {
+    async upload(file, callbacks) {
+      uploads.push(file.name);
+      if (uploads.length === failUpload) return callbacks.error();
+      callbacks.complete({ uploadResult: file.type.startsWith('image/')
+        ? { Uri: 'image/' + file.name, ImageWidth: 42, ImageHeight: 30 }
+        : { Vid: 'clip_' + uploads.length, VideoMeta: { Duration: 4 } } });
+      return file.name;
+    }
+  }
+  const req = () => ({ UploaderService });
+  req.m = { image: () => 'UploaderService addImageFile( uploader_service_upload' };
+  const response = data => globalThis.Response.json({ data });
+  const context = vm.createContext({
+    performance: { getEntriesByType: () => [{ name: 'https://www.doubao.com/im/conversation/batch_get?aid=582478&device_id=test' }] },
+    window: { neotix: { runtimeStorage: { get: async () => 'test' } },
+      'chunk_@flow-web/desktop': { push: ([,, resolve]) => resolve(req) } },
+    localStorage: { getItem: () => 'fixture' }, File: globalThis.File, atob: globalThis.atob,
+    crypto: { randomUUID }, URL: globalThis.URL, URLSearchParams: globalThis.URLSearchParams,
+    AbortController, AbortSignal: globalThis.AbortSignal, TextDecoder: globalThis.TextDecoder,
+    setTimeout: globalThis.setTimeout, clearTimeout: globalThis.clearTimeout,
+    fetch: async (url, options) => {
+      const path = new globalThis.URL(url).pathname, body = JSON.parse(options.body);
+      if (path.endsWith('/brief_list')) return response({ entry_list: [{ instruction_type: 4, item_id: 'i' }, { instruction_type: 18, item_id: 'v' }] });
+      if (path.endsWith('/get_item_conf')) return response({ item_list: { i: { instruction_conf: config('image') }, v: { instruction_conf: videoMenu ?? config('video') } } });
+      if (path.endsWith('/get_play_info') && body.vid === 'clip') return response({ play_infos: [{ main: 'https://media.byteimg.com/clip' }] });
+      if (path !== '/chat/completion') throw new Error('unexpected request');
+      requests.push(body);
+      if (drop) throw new Error('lost ack');
+      return new globalThis.Response('event: SSE_ACK\ndata: ' + JSON.stringify({
+        ack_client_meta: { conversation_id: ack.conversationId }, query_list: [{ question_id: ack.runId }],
+      }) + '\n\n');
+    },
+  });
+  return {
+    requests, uploads, evaluate: expression => vm.runInContext(expression, context), close: () => {},
+    imRequest: async () => {
+      const body = requests[0];
+      if (!body) {
+        if (prior === 'offline') throw new Error('disconnected');
+        return { batch_get_conv_info_downlink_body: { conversation_info_list: prior ? [prior] : [] } };
+      }
+      const root = { user_type: 1, message_id: receipt.runId, local_message_id: body.messages[0].local_message_id,
+        content_block: dropAttachments ? [] : body.messages[0].content_block,
+        ext: { chat_ability: JSON.stringify(body.chat_ability) } };
+      const generated = body.chat_ability.ability_type === 3
+        ? { type: 1, image: { status: 2, image_ori: { url: 'https://media.byteimg.com/original' }, image_ori_raw: { url: rawUrl } } }
+        : { type: 2, video: { status: 3, vid: 'clip' } };
+      const reply = { message_id: '3572', user_type: 2, bot_reply_message_id: receipt.runId,
+        ext: { is_finish: '1', commerce_model_data_v1: JSON.stringify({ model_names: billed ? [billed] : [] }) },
+        content_block: [{ content: body.chat_ability.ability_type === 3
+          ? { rich_media_layout_block: { media: [{ type: 6, creation: generated }] } }
+          : { creation_block: { creations: [generated] } } }] };
+      return { batch_get_conv_info_downlink_body: { conversation_info_list: [{ conversation_id: receipt.conversationId,
+        messages: [...(prior?.messages || []), root, reply] }] } };
+    },
+  };
+}
+const desktop = work => withApp(resolveApp('doubao', {}), work);
+
+test.each([image, video])('sends a single, isolated $kind skill request and returns only its original', async input => {
+  const client = renderer(), accepted = vi.fn();
+  expect((await desktop(() => readMediaOptions(client))).video[0].durations).toHaveLength(12);
+  expect(client.requests).toHaveLength(0);
+  const result = await desktop(() => generateMedia(client, input, new AbortController().signal, async () => {}, accepted));
+  expect(client.requests).toHaveLength(1);
+  expect(accepted).toHaveBeenCalledExactlyOnceWith(receipt.conversationId);
+  const body = client.requests[0], pic = input.kind === 'image';
+  expect(body.client_meta.conversation_id).toBe('');
+  expect(body.option).toMatchObject({ need_create_conversation: true, agent_mode: 2, action_bar_skill_id: pic ? 3 : 17 });
+  expect(body.ext).not.toHaveProperty('chat_ability');
+  const params = JSON.parse(body.chat_ability.ability_param);
+  expect(params).toMatchObject(pic ? { ability_type: 1, ability_param: { model: 'Seedream 5.5', transparent: 'true', ratio: '9:21' } }
+    : { model: 'seedance_v2.0', duration: 15, ratio: 'auto' });
+  expect(body.messages[0].content_block[0].content.text_block.text).toContain(input.prompt);
+  expect(result.url).toBe('https://media.byteimg.com/' + (pic ? 'original' : 'clip'));
+});
+
+test('rejects inaccessible models, invalid options, cancellation and account changes before dispatch', async () => {
+  const client = renderer(), controller = new AbortController();
+  const choices = mediaOptions([config('image', true)], 'image');
+  expect(choices.map(m => [m.id, m.locked])).toEqual([['seedream-5.5', true], ['seedream-4.5', false]]);
+  expect(() => mediaRequest(image, choices)).toThrow('所选模型');
+  const options = mediaOptions([config('video')], 'video');
+  expect(() => mediaRequest({ ...video, parameters: { duration: 16 } }, options)).toThrow('时长');
+  expect(() => mediaRequest({ ...video, parameters: { aspect_ratio: '5:3' } }, options)).toThrow('比例');
+  await expect(desktop(() => generateMedia(client, image, controller.signal, async () => { throw new Error('账号变化'); }))).rejects.toThrow('账号变化');
+  await expect(desktop(() => generateMedia(client, image, controller.signal, async () => controller.abort()))).rejects.toThrow();
+  expect(client.requests).toHaveLength(0);
+});
+const edit = { ...image, model: 'seedream-4.5', parameters: { aspect_ratio: 'auto' },
+  referenceImages: [{ mimeType: 'image/png', base64: 'AQID' }, { mimeType: 'image/jpeg', base64: 'BAUG' }] };
+const runEdit = client => desktop(() => generateMedia(client, edit, new AbortController().signal, async () => {}));
+
+function videoMenuWithInputs(name, extra, rules = []) {
+  const entry = config('video');
+  const controls = JSON.parse(entry.instruction_item_list[0].template).selector_list.map(row => JSON.parse(row.template));
+  const options = controls[0].option_list;
+  const option = options.find(item => item.display_text === name) ?? options[0];
+  Object.assign(option, { display_text: name, extra });
+  controls[1].configs[option.id].selectors.push(template({ model_input_rule: rules }));
+  return { ...entry, instruction_item_list: [template({ selector_list: controls.map(template) })] };
+}
+
+test('excludes ambiguous native options that share the same canvas identifier', () => {
+  const entry = config('video');
+  const controls = JSON.parse(entry.instruction_item_list[0].template).selector_list;
+  const menu = JSON.parse(controls[0].template);
+  menu.option_list[0].display_text = menu.option_list[1].display_text;
+  controls[0] = template(menu);
+  entry.instruction_item_list = [template({ selector_list: controls })];
+  expect(mediaOptions([entry], 'video')).toEqual([]);
+});
+
+test('parses current and legacy input rules without inferring other attachments from a model name', () => {
+  const model = (name, ...args) => mediaOptions([videoMenuWithInputs(name, ...args)], 'video').find(row => row.name === name);
+  const extra = { ref_media_info: JSON.stringify({ max_ref_image_count: 10, max_ref_video_count: 1, max_ref_video_duration: 15 }) };
+  expect(model('Seedance 2.0 Fast', extra)).toMatchObject({ maxReferences: 10, maxVideoReferences: 1, maxVideoSeconds: 15 });
+  expect(model('Seedance 2.0 Mini', { i2v_can_choose_ratio: '1' })).toMatchObject({ model: 'seedance_v2.0_mini', maxReferences: 1 });
+  expect(model('Seedance 2.5', {})).not.toHaveProperty('maxReferences');
+  const rules = ['image', 'video', 'audio'].map(type => ({ type, max_count: 50 }));
+  expect(model('Seedance 2.5', extra, rules)).toMatchObject({ maxReferences: 30, maxVideoReferences: 10, maxAudioReferences: 10 });
+  expect(model('Seedance 2.5 Flash', extra, rules)).toMatchObject({ maxReferences: 10, maxVideoReferences: 5, maxAudioReferences: 5 });
+  expect(model('Seedance 2.5', extra, [{ type: 'image', max_count: 2 }])).not.toHaveProperty('maxVideoReferences');
+});
+
+test('sends ordered Seedance references once and refuses incomplete or over-limit mixed inputs', async () => {
+  const videoMenu = videoMenuWithInputs('Seedance 2.5', {}, [
+    { type: 'image', max_count: 30 }, { type: 'video', max_count: 10 }, { type: 'audio', max_count: 10 },
+    { type: 'mixed', sub_type: ['video', 'audio'], max_total_duration: 8 },
+  ]);
+  const input = { ...video, model: 'seedance-2.5', referenceImages: edit.referenceImages,
+    referenceVideos: [{ readBase64: async () => 'AQID', mimeType: 'video/mp4', durationSeconds: 4 }],
+    referenceAudios: [{ readBase64: async () => 'BAUG', mimeType: 'audio/mpeg', durationSeconds: 4 }] };
+  const run = (client, data = input) => desktop(() => generateMedia(client, data, new AbortController().signal, async () => {}));
+  const client = renderer({ videoMenu });
+  await expect(run(client)).resolves.toMatchObject({ url: 'https://media.byteimg.com/clip' });
+  expect(client.requests).toHaveLength(1);
+  const sent = client.requests[0].messages[0].content_block[0].content.attachment_block.attachments;
+  expect(sent.map(file => file.image?.uri || file.media?.vid)).toEqual(['image/reference-1.png', 'image/reference-2.jpg', 'clip_3', 'clip_4']);
+  expect(sent.slice(2).map(file => file.media.media_type)).toEqual([2, 1]);
+  const overflow = renderer({ videoMenu });
+  await expect(run(overflow, { ...input, referenceAudios: [...input.referenceAudios, ...input.referenceAudios] })).rejects.toThrow('合计');
+  expect(overflow.uploads).toHaveLength(0);
+  expect(overflow.requests).toHaveLength(0);
+  const partial = renderer({ videoMenu, failUpload: 4 });
+  await expect(run(partial)).rejects.toThrow('上传失败');
+  expect(partial.requests).toHaveLength(0);
+  const missing = renderer({ videoMenu, dropAttachments: true });
+  await expect(run(missing)).rejects.toThrow('参考素材');
+  expect(missing.requests).toHaveLength(1);
+});
+
+const anchor = { conversationId: receipt.conversationId, runId: '3000', localMessageId: 'old' };
+const prior = { conversation_id: anchor.conversationId, status: 1, messages: [
+  { user_type: 1, message_id: anchor.runId, local_message_id: anchor.localMessageId, ext: { chat_ability: '{"ability_type":3}' } },
+  { user_type: 2, message_id: '3001', bot_reply_message_id: anchor.runId, ext: { is_finish: '1' },
+    content_block: [{ content: { creation_block: { creations: [{ type: 1,
+      image: { status: 2, image_ori_raw: { url: 'https://media.byteimg.com/old' } } }] } } }] },
+] };
+const continuation = (client, input = image) => desktop(() => generateMedia(client,
+  { ...input, previousTurn: anchor }, new AbortController().signal, async () => {}));
+
+test.each([
+  [image, 'A vertical semi-real Japanese CG film still, set at 9:16 AM.'],
+  [edit, 'A vertical 9:16 semi-real Japanese CG film still, set at 9:16 AM.'],
+])('applies horizontal framing consistently in a shared $model turn without changing the node prompt', async (input, prompt) => {
+  const client = renderer({ prior });
+  const node = { ...input, prompt, parameters: { ...input.parameters, aspect_ratio: '16:9' } };
+  await continuation(client, node);
+  expect(client.requests).toHaveLength(1);
+  const [body] = client.requests;
+  const params = JSON.parse(body.chat_ability.ability_param).ability_param;
+  const submitted = params.input_box_content.user_input_content;
+  expect(params.ratio).toBe('16:9');
+  expect(submitted).toContain('A horizontal semi-real Japanese CG film still, set at 9:16 AM.');
+  expect(submitted).toMatch(/16:9.*横版.*宽大于高/);
+  expect(body.messages[0].content_block.at(-1).content.text_block.text).toBe('生成图片：' + submitted);
+  expect(client.uploads).toHaveLength(input.referenceImages?.length || 0);
+  expect(node.prompt).toBe(prompt);
+});
+
+test.each([
+  ['9:16', '横屏 16:9 构图，海面上飘着小船。', '竖版构图，海面上飘着小船。', '高大于宽'],
+  ['16:9', '9:16竖版海报，山与海', '横版海报，山与海', '宽大于高'],
+  ['16:9', '画幅比例：9：16，竖线图案', '画幅比例：16:9，竖线图案', '宽大于高'],
+  ['1:1', 'A horizontal image of a vertical garden', 'A square image of a vertical garden', '宽高相等'],
+  ['16:9', 'A vertical line in a film still', 'A vertical line in a film still', '宽大于高'],
+  ['16:9', 'A vertical garden with a clock at 9:16, “竖屏 9:16” --ar 9:16', 'A vertical garden with a clock at 9:16, “竖屏 9:16” --ar 16:9', '宽大于高'],
+])('only changes explicit framing, preserving the scene for %s (%s)', (ratio, prompt, expected, shape) => {
+  const input = { ...image, prompt, parameters: { ...image.parameters, aspect_ratio: ratio } };
+  const request = mediaRequest(input, mediaOptions([config('image')], 'image'));
+  expect(request.message.split('\n')[0]).toBe('生成图片：' + expected);
+  expect(request.message).toContain(ratio);
+  expect(request.message).toContain(shape);
+});
+
+test.each([[image, 'auto'], [edit, 'auto'], [video, '16:9']])('leaves $0.model on $1 unchanged for automatic framing and video', (input, aspect_ratio) => {
+  const prompt = 'A vertical 9:16 film still with a horizontal line.';
+  const output = mediaRequest({ ...input, prompt, parameters: { ...input.parameters, aspect_ratio } }, mediaOptions([config(input.kind)], input.kind));
+  const params = JSON.parse(output.mediaAbility.ability_param);
+  const pic = input.kind === 'image';
+  expect(output.message).toBe((pic ? '生成图片：' : '生成视频：') + prompt);
+  expect((pic ? params.ability_param : params).input_box_content.user_input_content).toBe(prompt);
+});
+
+test.each([image, edit, video])('continues only the project chat for $model and ignores the previous image', async input => {
+  const client = renderer({ prior });
+  const result = await continuation(client, input);
+  expect(client.requests).toHaveLength(1);
+  const [body] = client.requests;
+  expect(body.client_meta.conversation_id).toBe(anchor.conversationId);
+  expect(body.option.need_create_conversation).toBe(false);
+  expect(body.option).not.toHaveProperty('conversation_init_option');
+  expect(body.option.general_task_param.need_modify_conversation).toBe(false);
+  expect(body.option.action_bar_skill_id).toBe(input.kind === 'image' ? 3 : 17);
+  expect(body.chat_ability).toEqual(mediaRequest(input, mediaOptions([config(input.kind)], input.kind)).mediaAbility);
+  expect(client.uploads).toHaveLength(input.referenceImages?.length || 0);
+  expect(result.turn).toEqual({ conversationId: receipt.conversationId, runId: receipt.runId,
+    localMessageId: body.messages[0].local_message_id });
+  expect(result.url).toBe('https://media.byteimg.com/' + (input.kind === 'image' ? 'original' : 'clip'));
+});
+
+test('leaves deleted, archived and manually continued chats alone before the single submission', async () => {
+  for (const previous of [undefined, { ...prior, status: 8 },
+    { ...prior, messages: [...prior.messages, { user_type: 1, message_id: '3010' }] },
+    { ...prior, messages: [{ ...prior.messages[0], local_message_id: 'foreign' }] }]) {
+    const client = renderer({ prior: previous });
+    await continuation(client);
+    expect(client.requests).toHaveLength(1);
+    expect(client.requests[0].option.need_create_conversation).toBe(true);
+  }
+});
+
+test('stops on a failed lookup or a wrong acknowledgement without retrying in a fresh chat', async () => {
+  const offline = renderer({ prior: 'offline' });
+  await expect(continuation(offline, edit)).rejects.toThrow('未提交');
+  expect(offline.uploads).toHaveLength(0);
+  expect(offline.requests).toHaveLength(0);
+  for (const ack of [{ ...receipt, conversationId: '789' }, anchor]) {
+    const client = renderer({ prior, ack });
+    await expect(continuation(client)).rejects.toThrow('尚未确认');
+    expect(client.requests).toHaveLength(1);
+  }
+});
+
+test.each([image, edit])('prefers the supplied source over the display copy for $model', async input => {
+  const rawUrl = 'https://media.byteimg.com/source?signature=test';
+  const client = renderer({ rawUrl });
+  const result = await desktop(() => generateMedia(client, input, new AbortController().signal, async () => {}));
+  expect(result).toMatchObject({ url: rawUrl, fallbackUrl: 'https://media.byteimg.com/original' });
+  expect(client.requests).toHaveLength(1);
+});
+
+test('never pairs a source with a different creation or accepts a partial source', () => {
+  const request = mediaRequest(image, mediaOptions([config('image')], 'image'));
+  const creations = [
+    { type: 1, image: { status: 1, image_ori_raw: { url: 'https://media.byteimg.com/partial' } } },
+    { type: 1, image: { status: 2, image_ori_raw: { url: 'https://media.byteimg.com/source' } } },
+    { type: 1, image: { status: 2, image_ori: { url: 'https://media.byteimg.com/another' } } },
+  ];
+  const snapshot = { result: receipt, root: { message_id: receipt.runId, ext: { chat_ability: JSON.stringify(request.mediaAbility) } },
+    messages: [{ user_type: 2, bot_reply_message_id: receipt.runId, content_block: [{ content: { creation_block: { creations } } }] }] };
+  expect(mediaResult(snapshot, receipt, 'image', request)).toEqual({ url: 'https://media.byteimg.com/source' });
+});
+
+test('prefers a completed matching image from this turn with its own fallback and still returns an unmatched original', () => {
+  const makeRequest = aspect_ratio => mediaRequest({ ...image, parameters: { ...image.parameters, aspect_ratio } },
+    mediaOptions([config('image')], 'image'));
+  const creation = (name, width, height, status = 2) => ({ type: 1, image: { status, image_ori_raw: { url: name, width, height },
+    image_ori: { url: name + '-display', width, height } } });
+  const creations = [creation('pending', 1920, 1080, 1), creation('portrait', 1152, 2047), creation('wide', 2047, 1152)];
+  const result = ratio => {
+    const request = makeRequest(ratio);
+    const snapshot = { result: receipt, root: { message_id: receipt.runId, ext: { chat_ability: JSON.stringify(request.mediaAbility) } },
+      messages: [{ user_type: 2, bot_reply_message_id: receipt.runId, content_block: [{ content: { creation_block: { creations } } }] }] };
+    return mediaResult(snapshot, receipt, 'image', request);
+  };
+  expect(result('16:9')).toEqual({ url: 'wide', fallbackUrl: 'wide-display' });
+  expect(result('auto')).toEqual({ url: 'portrait', fallbackUrl: 'portrait-display' });
+  expect(result('1:1')).toEqual({ url: 'portrait', fallbackUrl: 'portrait-display' });
+  creations.pop();
+  expect(result('16:9')).toEqual({ url: 'portrait', fallbackUrl: 'portrait-display' });
+});
+
+test('routes the chosen version, attaches only the submitted images in order, and omits unsupported background', async () => {
+  const client = renderer();
+  await runEdit(client);
+  expect(client.requests).toHaveLength(1);
+  const [body] = client.requests;
+  const params = JSON.parse(body.chat_ability.ability_param).ability_param;
+  expect(params.model).toBe('legacy-image');
+  expect(params).not.toHaveProperty('transparent');
+  const [files, text] = body.messages[0].content_block;
+  expect(files.block_type).toBe(10052);
+  expect(files.content.attachment_block.attachments.map(file => file.image.uri)).toEqual(['image/reference-1.png', 'image/reference-2.jpg']);
+  expect(text.content.text_block.text).toContain(edit.prompt);
+  expect(JSON.stringify(body)).not.toContain('AQID');
+  const mini = mediaRequest({ ...video, model: 'seedance-2.0-mini' }, mediaOptions([config('video')], 'video'));
+  expect(JSON.parse(mini.mediaAbility.ability_param).model).toBe('seedance_v2.0_mini');
+});
+test('never submits a partial upload and never accepts a text-only result for an edit', async () => {
+  const failed = renderer({ failUpload: 2 });
+  await expect(runEdit(failed)).rejects.toThrow('上传失败');
+  expect(failed.requests).toHaveLength(0);
+  const missing = renderer({ dropAttachments: true });
+  await expect(runEdit(missing)).rejects.toThrow('参考图');
+  expect(missing.requests).toHaveLength(1);
+});
+test('keeps the actual billed model for a verified edit without rewriting the requested version or retrying', async () => {
+  const client = renderer({ billed: 'Seedream 5.5' });
+  expect(await runEdit(client)).toMatchObject({ actualModel: 'Seedream 5.5', url: 'https://media.byteimg.com/original' });
+  expect(client.requests).toHaveLength(1);
+  expect(JSON.parse(client.requests[0].chat_ability.ability_param).ability_param.model).toBe('legacy-image');
+  await expect(runEdit(renderer({ billed: 'Seedream 5.5', dropAttachments: true }))).rejects.toThrow('参考图');
+  await expect(runEdit(renderer({ billed: 'unrelated' }))).rejects.toThrow('模型');
+  await expect(desktop(() => generateMedia(renderer({ billed: 'Seedream 4.5' }), image, new AbortController().signal, async () => {})))
+    .rejects.toThrow('模型');
+});
+test('never retries an uncertain submission', async () => {
+  const client = renderer({ drop: true });
+  await expect(desktop(() => generateMedia(client, image, new AbortController().signal, async () => {}))).rejects.toThrow('尚未确认');
+  expect(client.requests).toHaveLength(1);
+});
+test('ignores links in text, partial images, video covers and replies to other questions', () => {
+  const request = mediaRequest(image, mediaOptions([config('image')], 'image'));
+  const reply = (id, content) => ({ user_type: 2, bot_reply_message_id: id, content_block: [{ content }] });
+  const block = status => ({ creation_block: { creations: [{ type: 1, image: { status, image_ori: { url: 'wrong' } } }] } });
+  const snapshot = { result: receipt, root: { message_id: receipt.runId, ext: { chat_ability: JSON.stringify(request.mediaAbility) } }, messages: [
+    reply('different', block(2)), reply(receipt.runId, block(1)), reply(receipt.runId, { text_block: { text: 'https://media.byteimg.com/wrong' } }),
+    reply(receipt.runId, { creation_block: { creations: [{ type: 2, video: { cover: 'wrong' } }] } }),
+  ] };
+  expect(mediaResult(snapshot, receipt, 'image', request)).toBeNull();
+  expect(() => mediaResult(snapshot, { ...receipt, runId: 'other' }, 'image', request)).toThrow('不一致');
+  snapshot.root.ext = { chat_ability: JSON.stringify({ ability_type: 17, ability_param: '{}' }) };
+  expect(() => mediaResult(snapshot, receipt, 'image', request)).toThrow('模型或参数');
+});

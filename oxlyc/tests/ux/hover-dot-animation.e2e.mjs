@@ -10,9 +10,9 @@ import { fileURLToPath } from 'node:url'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
 const output = await fs.mkdtemp(path.join(os.tmpdir(), 'oxlyc-hover-dots-'))
-const server = await createServer({ root, configFile: false, appType: 'custom', plugins: [react()],
+const server = await createServer({ root, cacheDir: path.join(output, 'vite'), configFile: false, appType: 'custom', plugins: [react()],
   optimizeDeps: { entries: [], include: ['react', 'react-dom/client', 'react-dom', 'react-i18next', 'i18next', '@mantine/core', '@mantine/modals', '@tabler/icons-react', 'clsx', 'tailwind-merge', 'zustand', 'zustand/middleware', 'zustand/middleware/immer', 'immer'] },
-  server: { host: '127.0.0.1', port: 0 },
+  server: { host: '127.0.0.1', port: 0, hmr: false, watch: null },
 })
 server.middlewares.use('/__hover-dots', async (_req, res) => {
   res.setHeader('Content-Type', 'text/html; charset=utf-8')

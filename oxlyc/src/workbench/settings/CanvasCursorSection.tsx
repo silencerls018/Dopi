@@ -1,18 +1,17 @@
 import React from 'react'
-import { IconCheck, IconChevronRight, IconTrash, IconUpload } from '@tabler/icons-react'
+import { IconCheck, IconTrash, IconUpload } from '@tabler/icons-react'
 import { useTranslation } from 'react-i18next'
 import { cn } from '../../utils/cn'
 import {
   CANVAS_CURSOR_PRESETS,
-  FEATURED_CANVAS_CURSOR_PRESETS,
-  readCustomCanvasCursor,
   removeCustomCanvasCursor,
+  resolveCanvasCursorCss,
   setCanvasCursorPreference,
   setCustomCanvasCursor,
   useCanvasCursorPreference,
-  useHiddenCanvasCursorIds,
+  useCustomCanvasCursor,
 } from '../generationCanvas/components/canvasCursorPreference'
-import { CanvasCursorBrowserDialog } from './CanvasCursorBrowserDialog'
+import { CanvasCursorCard } from './CanvasCursorCard'
 
 const MAX_SOURCE_BYTES = 5 * 1024 * 1024
 const NORMALIZED_SIZE = 64
@@ -58,14 +57,9 @@ async function normalizeCursorFile(file: File): Promise<string> {
 export function CanvasCursorSection(): JSX.Element {
   const { t } = useTranslation()
   const selected = useCanvasCursorPreference()
-  const customCursor = readCustomCanvasCursor()
-  const hiddenCursorIds = useHiddenCanvasCursorIds()
+  const customCursor = useCustomCanvasCursor()
   const inputRef = React.useRef<HTMLInputElement>(null)
   const [error, setError] = React.useState('')
-  const [browserOpened, setBrowserOpened] = React.useState(false)
-  const visibleFeatured = FEATURED_CANVAS_CURSOR_PRESETS.filter(
-    (option) => option.id === 'system' || !hiddenCursorIds.includes(option.id),
-  )
 
   const upload = async (file: File) => {
     setError('')
@@ -77,81 +71,56 @@ export function CanvasCursorSection(): JSX.Element {
   }
 
   return (
-    <div className="mt-5 border-t border-oxlyc-line pt-4">
-      <div className="mb-1.5 text-body-sm text-oxlyc-ink">{t('settings.general.canvasCursor')}</div>
-      <div className="mb-3 text-caption leading-relaxed text-oxlyc-ink-40">
+    <div data-canvas-cursor-settings className="mt-5 border-t border-oxlyc-line pt-4">
+      <h3 className="mb-1.5 text-body-sm font-medium text-oxlyc-ink">{t('settings.general.canvasCursor')}</h3>
+      <div className="mb-3 text-caption leading-relaxed text-oxlyc-ink-60">
         {t('settings.general.canvasCursorHint')}
       </div>
-      <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-        {visibleFeatured.map((option) => {
-          const active = selected === option.id
-          return (
-            <button
-              key={option.id}
-              type="button"
-              aria-pressed={active}
-              onClick={() => setCanvasCursorPreference(option.id)}
-              className={cn(
-                'relative flex min-h-[76px] flex-col items-center justify-center gap-1.5 rounded-oxlyc-sm border px-2 py-2 cursor-pointer transition-colors',
-                active
-                  ? 'border-oxlyc-accent bg-oxlyc-accent-soft text-oxlyc-ink'
-                  : 'border-oxlyc-line bg-oxlyc-paper text-oxlyc-ink-60 hover:bg-oxlyc-ink-05',
-              )}
-            >
-              <img src={option.preview} className="size-9 object-contain" alt="" aria-hidden="true" />
-              <span className="text-caption">{t(`settings.general.canvasCursorPresets.${option.id}`)}</span>
-              {active ? <IconCheck className="absolute right-2 top-2" size={13} stroke={1.8} aria-hidden="true" /> : null}
-            </button>
-          )
-        })}
-        {customCursor ? (
-          <button
-            type="button"
-            aria-pressed={selected === 'custom'}
-            onClick={() => setCanvasCursorPreference('custom')}
-            className={cn(
-              'relative flex min-h-[76px] flex-col items-center justify-center gap-1.5 rounded-oxlyc-sm border px-2 py-2 cursor-pointer transition-colors',
-              selected === 'custom'
-                ? 'border-oxlyc-accent bg-oxlyc-accent-soft text-oxlyc-ink'
-                : 'border-oxlyc-line bg-oxlyc-paper text-oxlyc-ink-60 hover:bg-oxlyc-ink-05',
-            )}
-          >
-            <img src={customCursor} className="size-9 object-contain" alt="" aria-hidden="true" />
-            <span className="text-caption">{t('settings.general.canvasCursorCustom')}</span>
-            {selected === 'custom' ? <IconCheck className="absolute right-2 top-2" size={13} stroke={1.8} aria-hidden="true" /> : null}
-          </button>
-        ) : null}
+      <div className="grid grid-cols-2 gap-2 min-[680px]:grid-cols-3 min-[820px]:grid-cols-4 min-[1040px]:grid-cols-6">
+        {CANVAS_CURSOR_PRESETS.map((option) => (
+          <CanvasCursorCard key={option.id} option={option} active={selected === option.id} />
+        ))}
       </div>
-      <button
-        type="button"
-        onClick={() => setBrowserOpened(true)}
-        className="mt-3 flex h-10 w-full cursor-pointer items-center justify-between rounded-oxlyc-sm border border-oxlyc-line bg-oxlyc-paper px-3 text-caption text-oxlyc-ink-70 hover:bg-oxlyc-ink-05"
-      >
-        <span>{t('settings.general.canvasCursorBrowse')}</span>
-        <span className="inline-flex items-center gap-1 text-oxlyc-ink-40">
-          {t('settings.general.canvasCursorBrowseCount', { count: CANVAS_CURSOR_PRESETS.length })}
-          <IconChevronRight size={15} stroke={1.7} aria-hidden="true" />
-        </span>
-      </button>
-      <div className="mt-3 flex flex-wrap items-center gap-2">
+      <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-2">
         <button
           type="button"
           onClick={() => inputRef.current?.click()}
-          className="inline-flex h-8 items-center gap-1.5 rounded-oxlyc-sm border border-oxlyc-line bg-oxlyc-paper px-3 text-caption text-oxlyc-ink-70 cursor-pointer hover:bg-oxlyc-ink-05"
+          className="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-oxlyc-sm border border-oxlyc-line bg-oxlyc-paper px-3 text-caption text-oxlyc-ink-80 hover:bg-oxlyc-ink-05"
         >
           <IconUpload size={14} stroke={1.7} aria-hidden="true" />
           {t('settings.general.canvasCursorUpload')}
         </button>
+        {customCursor && (
+          <button
+            type="button"
+            aria-pressed={selected === 'custom'}
+            onClick={() => setCanvasCursorPreference('custom')}
+            style={{ cursor: resolveCanvasCursorCss('custom', customCursor) }}
+            className={cn(
+              'inline-flex h-8 items-center gap-1.5 rounded-oxlyc-sm border px-2 text-caption',
+              selected === 'custom'
+                ? 'border-oxlyc-accent bg-oxlyc-accent/10 text-oxlyc-accent'
+                : 'border-oxlyc-line text-oxlyc-ink-80 hover:bg-oxlyc-ink-05',
+            )}
+          >
+            <img src={customCursor} className="size-6 object-contain" alt="" />
+            {t('settings.general.canvasCursorCustom')}
+            {selected === 'custom' && <IconCheck size={14} aria-hidden="true" />}
+          </button>
+        )}
         {customCursor ? (
           <button
             type="button"
             onClick={removeCustomCanvasCursor}
-            className="inline-flex h-8 items-center gap-1.5 rounded-oxlyc-sm border-0 bg-transparent px-2 text-caption text-workbench-danger cursor-pointer hover:bg-workbench-danger-soft"
+            className="inline-flex h-8 items-center gap-1.5 rounded-oxlyc-sm border-0 bg-transparent px-2 text-caption text-oxlyc-danger cursor-pointer hover:bg-oxlyc-danger/10"
           >
             <IconTrash size={14} stroke={1.7} aria-hidden="true" />
             {t('settings.general.canvasCursorRemove')}
           </button>
         ) : null}
+        <span className="text-caption leading-relaxed text-oxlyc-ink-40">
+          {t('settings.general.canvasCursorUploadHint')}
+        </span>
         <input
           ref={inputRef}
           type="file"
@@ -164,11 +133,7 @@ export function CanvasCursorSection(): JSX.Element {
           }}
         />
       </div>
-      <div className="mt-2 text-micro leading-relaxed text-oxlyc-ink-40">
-        {t('settings.general.canvasCursorUploadHint')}
-      </div>
-      {error ? <div className="mt-1.5 text-caption text-workbench-danger">{error}</div> : null}
-      <CanvasCursorBrowserDialog opened={browserOpened} onClose={() => setBrowserOpened(false)} />
+      {error ? <div className="mt-1.5 text-caption text-oxlyc-danger">{error}</div> : null}
     </div>
   )
 }

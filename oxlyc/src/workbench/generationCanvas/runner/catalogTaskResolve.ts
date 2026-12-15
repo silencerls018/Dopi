@@ -21,8 +21,15 @@ import type { ResolvedGenerationReferences } from './generationReferenceResolver
 import { resolveArchetypeForModel } from '../../../config/modelArchetypes'
 import { currentArchetypeMode } from '../nodes/controls/archetypeMeta'
 import { loadUsableVendorKeys, remapArchetypeMode, resolveUsableModelForNode } from './usableVendorModel'
+import { isBoundShotBlockingImage } from '../../../../electron/shared/shotBlockingLinks'
+import { isDoubaoMediaVendor } from '../../../desktop/nativeMediaBridgeTypes'
 
 export type CatalogTaskActionOptions = {
+  blockingCanvasNodes?: readonly GenerationCanvasNode[]
+  canvasEdges?: import('../../../../electron/shared/drama/canvasCardImage').CanvasCardScope['edges']
+  otherCanvases?: import('../../../../electron/shared/drama/canvasCardImage').CanvasCardScope['otherCanvases']
+  videoCards?: readonly import('../../../../electron/shared/drama/videoAssetDirectory').DramaVideoAsset[]
+  blockingDiagramUrls?: readonly string[]
   /** The asset library has already prepared the model-facing text and shown it to the user. */
   preservePrompt?: boolean
   origin?: import('./generationOwner').GenerationOrigin
@@ -34,9 +41,10 @@ export type CatalogTaskActionOptions = {
   /** 提交幂等键（= node run.id）：随 request.extras 下到主进程，让同一次意图提交 at-most-once（不二次下单）。 */
   idempotencyKey?: string
   runTask?: (vendor: string, request: TaskRequestDto) => Promise<TaskResultDto>
-  listCatalogModels?: (params: { kind: BillingModelKind; enabled: true }) => Promise<ModelCatalogModelDto[]>
+  listCatalogModels?: (params: { kind: BillingModelKind; enabled: true; vendorKey?: string; includeImageTaskKinds?: boolean }) => Promise<ModelCatalogModelDto[]>
   listCatalogVendors?: () => Promise<ModelCatalogVendorDto[]>
   fetchTaskResult?: (payload: {
+    shotBlocking4kDelivery?: true
     taskId: string
     projectId?: string
     sceneName?: string
@@ -127,22 +135,46 @@ export async function resolveExecutableNodeFromCatalog(
 ): Promise<GenerationCanvasNode> {
   const vendor = selectedVendor(node)
   const modelKey = selectedModelKey(node)
-  if (options.requireSelectedVendor) {
+  const nativeDoubao = isDoubaoMediaVendor(vendor)
+  if (isBoundShotBlockingImage(node)) {
+    const rows = await (options.listCatalogModels || listWorkbenchModelCatalogModels)({
+      kind: 'image', vendorKey: vendor, enabled: true, includeImageTaskKinds: true,
+    })
+    const row = rows.find(model => model.vendorKey === vendor && model.modelKey === modelKey && model.enabled)
+    const hasBase = node.meta?.blockingBaseImageNodeId || node.references?.length || readStringArray(node.meta?.referenceImageUrls).length ||
+      options.references?.referenceImages?.length || options.references?.orderedReferenceImages?.length
+    if (!row?.imageTaskKinds?.includes(hasBase ? 'image_edit' : 'text_to_image'))
+      throw new Error('本镜所选生图模型已断开或不支持这一步，请重新选择。')
+    // Assistant-created drafts may only store the model identity. Hydrate its current
+    // provider profile so the same mode and input slots are used when running from the node.
+    const meta = row.meta as Record<string, unknown> | undefined
+    const schemaKey = nativeDoubao ? 'nativeMedia' : { 'libtv-live': 'libtvSchema', oiioii: 'oiioiiModel', tapnow: 'tapnowModel', xiaoyunque: 'mediaCliModel',
+      nadou: 'mediaCliModel', flova: 'creativeModel', skywork: 'creativeModel', runninghub: 'runninghubSchema' }[vendor]
+    return schemaKey ? { ...node, meta: { ...node.meta, [schemaKey]: meta?.[schemaKey] } } : node
+  }
+  if (options.requireSelectedVendor || nativeDoubao) {
     const [usable, models] = await Promise.all([
       loadUsableVendorKeys(options.listCatalogVendors || listWorkbenchModelCatalogVendors),
       (options.listCatalogModels || listWorkbenchModelCatalogModels)({ kind: catalogKindForNode(node), enabled: true }),
     ])
-    if (!usable.has(vendor) || !models.some(model => model.vendorKey === vendor && model.modelKey === modelKey && model.enabled)) {
+    const selected = models.find(model => model.vendorKey === vendor && model.modelKey === modelKey && model.enabled)
+    if (!usable.has(vendor) || !selected) {
+      if (nativeDoubao) throw new Error('当前豆包账号未启用此模型，请验证豆包连接并重新选择模型。')
       throw new Error('所选连接或模型已不可用，请重新选择拆解方式。')
     }
+    // Headless and bulk tasks may skip the composer's catalog refresh. Use the
+    // exact account model and its current controls even for old canvas nodes.
+    if (nativeDoubao) return { ...node, meta: { ...node.meta, modelKey, modelVendor: vendor,
+      nativeMedia: (selected.meta as Record<string, unknown> | undefined)?.nativeMedia } }
   }
 
   // Persisted nodes from older builds only have the dynamic archetype ID. Resolve
   // its schema before choosing a task kind, even when the pinned vendor is connected.
-  if (['runninghub', 'oiioii', 'xiaoyunque', 'nadou', 'flova', 'seko', 'skywork'].includes(vendor) && modelKey) {
+  if (['runninghub', 'oiioii', 'tapnow', 'xiaoyunque', 'nadou', 'flova', 'seko', 'skywork'].includes(vendor) && modelKey) {
     const models = await (options.listCatalogModels || listWorkbenchModelCatalogModels)({ kind: catalogKindForNode(node), enabled: true })
     const model = models.find(model => model.vendorKey === vendor && model.modelKey === modelKey)
-    const schemaKey = ['flova', 'seko', 'skywork'].includes(vendor) ? 'creativeModel' : ['xiaoyunque', 'nadou'].includes(vendor) ? 'mediaCliModel' : vendor === 'oiioii' ? 'oiioiiModel' : 'runninghubSchema'
+    const schemaKey = vendor === 'tapnow' ? 'tapnowModel'
+      : ['flova', 'seko', 'skywork'].includes(vendor) ? 'creativeModel' : ['xiaoyunque', 'nadou'].includes(vendor) ? 'mediaCliModel' : vendor === 'oiioii' ? 'oiioiiModel' : 'runninghubSchema'
     const schema = (model?.meta as Record<string, unknown> | undefined)?.[schemaKey]
     if (schema) node = { ...node, meta: { ...node.meta, [schemaKey]: schema } }
   }
@@ -174,7 +206,7 @@ export async function resolveExecutableNodeFromCatalog(
     models = await listCatalogModels({ kind: catalogKindForNode(node), enabled: true })
   } catch (error: unknown) {
     const message = error instanceof Error && error.message ? error.message : String(error)
-    throw new Error(`模型目录解析失败：${message}`)
+    throw new Error(`模型目录解析失败：${message}`, { cause: error })
   }
 
   const meta = node.meta || {}
@@ -207,6 +239,7 @@ export async function resolveExecutableNodeFromCatalog(
       modelLabel: asTrimmedString(match.labelZh) || modelKey,
       runninghubSchema: (match.meta as Record<string, unknown> | undefined)?.runninghubSchema,
       oiioiiModel: (match.meta as Record<string, unknown> | undefined)?.oiioiiModel,
+      tapnowModel: (match.meta as Record<string, unknown> | undefined)?.tapnowModel,
       creativeModel: (match.meta as Record<string, unknown> | undefined)?.creativeModel,
       mediaCliModel: (match.meta as Record<string, unknown> | undefined)?.mediaCliModel,
       ...(remappedArchetype ? { archetype: remappedArchetype } : {}),

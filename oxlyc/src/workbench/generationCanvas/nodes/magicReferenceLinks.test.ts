@@ -37,10 +37,13 @@ describe('magicReferenceLinks', () => {
     const first = { ...node('one', '林岚', 'local://one'), meta: { dramaAssetId: 'raincoat' } }
     const second = { ...node('two', '林岚', 'local://two'), meta: { assetId: 'uniform' } }
     const rows = buildProjectReferenceCandidates({ activeCanvasId: '1-3', currentNodes: [first, second], canvases: [], targetNodeId: 'shot' })
-    const binding = [{ id: 'raincoat', name: '林岚', tag: '林岚（雨衣）' }]
+    const binding = [{ id: 'raincoat', name: '林岚', tag: '林岚（雨衣）', nodeId: 'one', canvasId: '1-3' }]
     const prompt = '@林岚 推门'
     expect(findMagicReferenceIntents(prompt, rows, [], binding)[0].candidates.map(c => c.nodeId)).toEqual(['one'])
     expect(findMagicReferenceIntents(prompt, rows.slice(1), [], binding)[0].candidates).toEqual([])
+    const logical = [{ id: 'raincoat', name: '林岚', tag: '林岚（雨衣）' }]
+    expect(findMagicReferenceIntents(prompt, rows, [], logical)[0].candidates.map(c => c.nodeId)).toEqual(['one', 'two'])
+    expect(findMagicReferenceIntents(prompt, rows.slice(1), [], logical)[0].candidates.map(c => c.nodeId)).toEqual(['two'])
     const plain = buildProjectReferenceCandidates({ activeCanvasId: 'scene-a', currentNodes: [node('n', '小黄', 'local://a')], canvases: [], targetNodeId: 'shot' })
     expect(findMagicReferenceIntents('@旧名字 进门', plain, [], [{ id: 'node:scene-a:n', name: '旧名字' }])[0].candidates.map(c => c.nodeId)).toEqual(['n'])
   })
@@ -68,14 +71,50 @@ describe('magicReferenceLinks', () => {
     })
     expect(findMagicReferenceIntents('@青龙 青龙：深色衣袍。', candidates)).toEqual([])
   })
-  it('matches a full spaced name without binding its shorter prefix when the full asset is missing', () => {
+  it.each(['：Dark coat.', '；', ', ', '\n', ''])('matches a full spaced name followed by %j without binding its shorter prefix', ending => {
     const candidates = buildProjectReferenceCandidates({
       activeCanvasId: 'one', canvases: [], targetNodeId: 'video',
       currentNodes: [node('short', 'John', 'local://john.png'), node('full', 'John Smith', 'local://smith.png')],
     })
-    const prompt = '@John Smith John Smith：Dark coat.'
+    const prompt = '@John Smith John Smith' + ending
     expect(findMagicReferenceIntents(prompt, candidates).map(intent => intent.name)).toEqual(['John Smith'])
     expect(findMagicReferenceIntents(prompt, candidates.slice(0, 1))).toEqual([])
+  })
+
+  it('keeps only one asset name and preserves the literal description when a generated reference becomes a file', () => {
+    const candidates = buildProjectReferenceCandidates({ activeCanvasId: 'one', canvases: [], targetNodeId: 'shot',
+      currentNodes: [node('first', 'Alex', 'alex.png'), node('full', 'Alex Finch', 'finch.png')] })
+    const prompt = '【素材引用】\n@Alex Finch <外套上绣着 @Alex>；'
+    const [intent] = findMagicReferenceIntents(prompt, candidates)
+    expect(intent.name).toBe('Alex Finch')
+    expect(replaceMagicReferenceOccurrences(prompt, [{ occurrence: intent.occurrences[0], marker: magicReferenceReplacement(intent, intent.candidates[0]) }]))
+      .toBe('【素材引用】\n@[asset:finch.png] <外套上绣着 @Alex>；')
+    expect(findMagicReferenceIntents(prompt, candidates.filter(candidate => candidate.title === 'Alex'))).toEqual([])
+  })
+
+  it('reuses existing captions for props, sets and cast while preserving ordinary prose', () => {
+    const rows = buildProjectReferenceCandidates({
+      activeCanvasId: 'one', canvases: [], targetNodeId: 'shot',
+      currentNodes: [node('prop', '信封', 'prop.png'), node('set', '站台（雨）', 'set.png'), node('cast', '林岚', 'cast.png'),
+        node('voice', '林岚音色', 'voice.mp3', 'audio')],
+    })
+    const prompt = '[素材引用]\n@信封 信封；@站台（雨） 站台（雨），\n@林岚 林岚参考音@林岚音色。\n@信封 信封上有邮戳'
+    const intents = findMagicReferenceIntents(prompt, rows)
+    const rewritten = replaceMagicReferenceOccurrences(prompt, intents.flatMap(intent => intent.occurrences.map(occurrence => ({
+      occurrence, marker: magicReferenceReplacement(intent, intent.candidates[0]),
+    }))))
+    expect(rewritten).toBe('[素材引用]\n@[asset:prop.png] 信封；@[asset:set.png] 站台（雨），\n@[asset:cast.png] 林岚参考音@[asset:voice.mp3]。\n@[asset:prop.png] 信封 信封上有邮戳')
+  })
+
+  it('retains the spelling of a repeated cast caption when a scene look is matched case-insensitively', () => {
+    const rows = buildProjectReferenceCandidates({
+      activeCanvasId: 'one', canvases: [], targetNodeId: 'shot',
+      currentNodes: [{ ...node('cast', 'Avery Kim', 'look.png'), meta: { dramaAssetId: 'costume' } }],
+    })
+    const prompt = '[素材引用]\n@avery kim avery kim；'
+    const [intent] = findMagicReferenceIntents(prompt, rows, [], [], new Map([['Avery Kim', new Set(['costume'])]]))
+    expect(replaceMagicReferenceOccurrences(prompt, [{ occurrence: intent.occurrences[0], marker: magicReferenceReplacement(intent, intent.candidates[0]) }]))
+      .toBe('[素材引用]\n@[asset:look.png] avery kim；')
   })
   it('indexes live current-canvas nodes and nodes from every other project canvas', () => {
     const target = node('target', '视频', 'local://out.mp4', 'video')

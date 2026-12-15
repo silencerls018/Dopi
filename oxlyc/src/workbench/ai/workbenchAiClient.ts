@@ -16,6 +16,7 @@ export type WorkbenchAiRequest = {
   botId?: string
   systemPrompt?: string
   canvasTurnContext?: string
+  canvasToolMode?: 'agent' | 'refine'
   crewInput?: { label: string; text: string; scope: 'page' | 'script' }
   flowId?: string
   projectName?: string
@@ -28,9 +29,12 @@ export type WorkbenchAiRequest = {
   canvasTextApi?: import('../../../electron/catalog/textApiSelectionContract').TextApiDefault
   canvasSkillId?: string
   assetFeedback?: import('../../../electron/shared/canvasAssetFeedback').AssetFeedbackMode
+  assetFeedbackCardId?: string
   draftToken?: string
+  canvasTurnToken?: string
   /** 待发附件（图片走原生多模态；文件 S4 抽文本）。 */
   attachments?: AgentAttachmentPayload[]
+  priorDocuments?: AgentAttachmentPayload[]
 }
 
 export type WorkbenchAiStreamHandlers = {
@@ -51,6 +55,7 @@ function buildWorkbenchAiPayload(input: WorkbenchAiRequest) {
     ...(input.botId ? { botId: input.botId } : {}),
     ...(input.systemPrompt ? { systemPrompt: input.systemPrompt } : {}),
     ...(input.canvasTurnContext ? { canvasTurnContext: input.canvasTurnContext } : {}),
+    ...(input.canvasToolMode && { canvasToolMode: input.canvasToolMode }),
     ...(input.crewInput ? { crewInput: input.crewInput } : {}),
     ...(input.flowId ? { canvasFlowId: input.flowId } : {}),
     chatContext: {
@@ -66,8 +71,11 @@ function buildWorkbenchAiPayload(input: WorkbenchAiRequest) {
     ...(input.canvasTextApi ? { canvasTextApi: input.canvasTextApi } : {}),
     ...(input.canvasSkillId ? { canvasSkillId: input.canvasSkillId } : {}),
     ...(input.assetFeedback && { assetFeedback: input.assetFeedback }),
+    ...(input.assetFeedbackCardId && { assetFeedbackCardId: input.assetFeedbackCardId }),
     ...(input.draftToken ? { draftToken: input.draftToken } : {}),
+    ...(input.canvasTurnToken ? { canvasTurnToken: input.canvasTurnToken } : {}),
     ...(input.attachments?.length ? { attachments: input.attachments } : {}),
+    ...(input.priorDocuments?.length ? { priorDocuments: input.priorDocuments } : {}),
   }
 }
 

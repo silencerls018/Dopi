@@ -37,9 +37,9 @@ export async function sixhomeConnectionStatus(): Promise<{
 }
 
 /** 写/清「已连接」哨兵，让 6home 的模型在下拉里出现/消失。 */
-function setSentinel(connected: boolean): void {
+async function setSentinel(connected: boolean): Promise<void> {
   if (connected) {
-    upsertModelCatalogVendorApiKey(SIXHOME_VENDOR_SEED.key, { apiKey: SENTINEL_KEY, enabled: true });
+    await upsertModelCatalogVendorApiKey(SIXHOME_VENDOR_SEED.key, { apiKey: SENTINEL_KEY, enabled: true });
   } else {
     clearModelCatalogVendorApiKey(SIXHOME_VENDOR_SEED.key);
   }
@@ -58,7 +58,7 @@ export async function sixhomeLoginRequest(input: {
   const remember = input.remember !== false;
   await sixhomeLogin(String(input.username || ""), String(input.password || ""), remember);
   const status = await sixhomeConnectionStatus();
-  if (status.loggedIn) setSentinel(true);
+  if (status.loggedIn) await setSentinel(true);
   return { ok: status.loggedIn, ...status };
 }
 
@@ -70,7 +70,7 @@ export async function sixhomeLoginRequest(input: {
  */
 export async function sixhomeLogoutRequest(): Promise<{ ok: boolean; loggedIn: boolean }> {
   await sixhomeLogout();
-  setSentinel(false);
+  await setSentinel(false);
   // 回一份最新状态（登出后再探一次活），渲染层可直接用，不必再拉一次。
   const status = await sixhomeConnectionStatus();
   return { ok: true, loggedIn: status.loggedIn };

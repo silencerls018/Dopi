@@ -46,7 +46,7 @@ try {
   await page.locator('#favoriteSort').selectOption('name-asc')
   assert.deepEqual(await page.locator('#favoriteList .result-track-info strong').allTextContents(), ['A Music 2', 'B Music 10', 'C Music 1'])
   const retry = page.locator(`#favoriteList [data-favorite-id="${items[0].id}"] .row-retry-download`)
-  assert.equal(await retry.innerText(), '↓ 重新下载')
+  assert.equal(await retry.innerText(), '重新检查文件')
   const created = store.get(items[0].id).createdAt
   await retry.click()
   await page.waitForFunction(id => favoriteData.items.find(item => item.id === id)?.status === 'ready', items[0].id)
@@ -80,6 +80,34 @@ try {
   assert.equal(await page.locator('#candidatePlayer').evaluate(player => player.controls), false)
   const dockHeight = (await page.locator('#playbackDock').boundingBox()).height
   assert.ok(dockHeight < 110, `Desktop player is compact: ${dockHeight}`)
+
+  const searchError = [
+    'Pixabay: Pixabay 页面无法连接，请检查网络后重试。',
+    'Incompetech: The operation was aborted',
+    'Chosic: Chosic 搜索或网站验证超时，请检查网络并重新搜索。',
+    'Freesound: 请在主软件「设置 → 音乐」打开 Freesound 官网，申请免费的 API Key 并粘贴到设置中。',
+  ].join('；')
+  const status = page.locator('#status')
+  const initialStatus = await status.evaluate(element => ({ text: element.textContent, tone: element.classList[1] }))
+  const initialSize = await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].getSize())
+  await page.evaluate(message => setStatus(message, 'error'), searchError)
+  for (const width of [1280, 960, 480]) {
+    const viewportWidth = await app.evaluate(({ BrowserWindow }, width) => {
+      const window = BrowserWindow.getAllWindows()[0]
+      window.setSize(width, 800)
+      return window.getContentSize()[0]
+    }, width)
+    await page.waitForFunction(width => innerWidth === width, viewportWidth)
+    for (const selector of ['.topbar', '#storageMenuButton', '#favoritesPage', '#favoriteList .row-save-as', '#playbackDock', '#musicVolumeButton', '.statusbar']) {
+      const box = await page.locator(selector).first().boundingBox()
+      assert.ok(box && box.x >= 0 && box.x + box.width <= viewportWidth + 1, `Long status pushes ${selector} outside ${viewportWidth}px: ${JSON.stringify(box)}`)
+    }
+    assert.ok(await status.evaluate(element => element.scrollWidth > element.clientWidth), 'Long status should be truncated inside the footer')
+    assert.equal(await status.getAttribute('title'), searchError, 'Show the full failure detail on hover')
+  }
+  await app.evaluate(({ BrowserWindow }, size) => BrowserWindow.getAllWindows()[0].setSize(...size), initialSize)
+  await page.evaluate(({ text, tone }) => setStatus(text, tone), initialStatus)
+
   await page.locator('#musicVolumeButton').click()
   await page.locator('#musicVolume').fill('0.35')
   assert.equal(await page.locator('#candidatePlayer').evaluate(player => player.volume), .35)

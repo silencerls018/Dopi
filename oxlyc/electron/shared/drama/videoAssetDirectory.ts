@@ -16,6 +16,8 @@ export type DramaVideoAsset = {
   canvasIds: string[]
   sceneCanvases?: Record<string, string>
   imageUrl?: string
+  /** Approved file for existing references that follow this card. Candidate rows have no final. */
+  finalImageUrl?: string
 }
 
 type AssetDocument = {
@@ -33,6 +35,10 @@ function record(value: unknown): Record<string, unknown> {
 export function dramaReferenceAliases(asset: DramaAsset, extra: readonly string[] = []): string[] {
   return [...new Set([asset.canonicalName, asset.sourceName, asset.subject,
     ...(asset.referenceAliases ?? []), ...extra].filter((name) => !!name && name !== asset.name))]
+}
+
+export function dramaImageVersionId(assetId: string, image: { mediaKey?: string; url: string }): string {
+  return assetId + ':image:' + encodeURIComponent(image.mediaKey || image.url)
 }
 
 /** Keep equal aliases on all matching cards. The caller can disambiguate by shot/scene or stable ID. */
@@ -58,24 +64,27 @@ export function dramaVideoAssetDirectory(doc: AssetDocument, projectId: string):
     const generation = doc.generation?.[asset.id]
     const versions = namedDramaImages(asset.name, generation, reservedNames)
       .filter(row => row.image.projectId === projectId && !!row.image.url)
-    const working = versions.find(row => row.current)
-    const versionId = (image: { mediaKey?: string; url: string }) =>
-      asset.id + ':image:' + encodeURIComponent(image.mediaKey || image.url)
+    // A card with just one candidate is already unambiguous for @ references.
+    // Keep approval in the library independent of the reference directory.
+    const onlyCandidate = !generation?.selected && !generation?.provisional && versions.length === 1 ? versions[0] : undefined
+    const reference = versions.find(row => row.current) ?? onlyCandidate
     const sceneIds = [...new Set(asset.usages.map(use => use.sceneId))]
     const sceneCanvases = Object.fromEntries(sceneIds.flatMap(id => doc.sceneCanvases?.[id] ? [[id, doc.sceneCanvases[id]]] : []))
     const roleNames = asset.category === 'character' ? [...new Set([asset.subject, ...asset.usages.map(use => use.roleName)]
-      .filter(Boolean).flatMap(name => [name, ...name.split(/\s+[\/／]\s+/u)]))] : []
+      .filter(Boolean).flatMap(name => [name, ...name.split(/\s+[/／]\s+/u)]))] : []
     const base: DramaVideoAsset = { id: asset.id, name: asset.name, category: asset.category,
-      aliases: ownAliases(asset, [...(inherited.get(asset.id) ?? []), ...roleNames]),
+      aliases: ownAliases(asset, [...(inherited.get(asset.id) ?? []), ...roleNames, ...(onlyCandidate ? [onlyCandidate.name] : [])]),
       ...(roleNames.length ? { roleNames } : {}),
       sceneIds, canvasIds: [...new Set(Object.values(sceneCanvases))],
       ...(Object.keys(sceneCanvases).length ? { sceneCanvases } : {}),
-      ...(working ? { imageUrl: working.image.url } : {}),
-      ...(working && (generation?.history?.length || isFinalDramaTurnaround(generation)) ? { imageVersionId: versionId(working.image) } : {}) }
-    const alternatives = versions.filter(row => !row.current).map(({ name, image }): DramaVideoAsset => ({
-      ...base, id: versionId(image), imageVersionId: versionId(image), sourceAssetId: asset.id,
-      name, aliases: [], imageUrl: image.url,
-    }))
+      ...(reference ? { imageUrl: reference.image.url } : {}),
+      ...(reference && (generation?.history?.length || isFinalDramaTurnaround(generation)) ? { imageVersionId: dramaImageVersionId(asset.id, reference.image) } : {}) }
+    const alternatives = versions.filter(row => row !== reference).map(({ name, image }): DramaVideoAsset => {
+      const id = dramaImageVersionId(asset.id, image)
+      return { ...base, id, imageVersionId: id, sourceAssetId: asset.id, name, aliases: [], imageUrl: image.url }
+    })
+    const selected = generation?.selected
+    if (selected?.projectId === projectId && selected.url) base.finalImageUrl = selected.url
     return [base, ...alternatives]
   })
 }

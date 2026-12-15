@@ -2,6 +2,9 @@ import http from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createCanvasMcpClient, type CanvasMcpResult } from './mcpClient'
+import { withCanvasDirectory } from './canvasDirectory'
+import * as modelCatalog from '../../capabilityCore/availableModels'
+import { shotBlockingChoicesForModel } from '../../shared/shotBlockingModelChoice'
 import { createMcpProtocol } from '../../capabilityCore/mcpProtocol'
 import { dispatch } from '../../capabilityCore/dispatcher'
 import { addNodes, connectNodes, emptyCanvasSnapshot, type CanvasSnapshot } from '../../capabilityCore/canvasGraph'
@@ -28,6 +31,7 @@ let controller: AbortController
 let client: ReturnType<typeof createCanvasMcpClient>
 let token: string
 let readBarrier: (() => Promise<void>) | undefined
+let measurements: CanvasSnapshot['capabilityLayout']
 const applied = vi.fn<(next: CanvasSnapshot, expected?: CanvasSnapshot) => Promise<void>>()
 const runTask = vi.fn(async () => { throw new Error('This integration must not generate media or call a model') })
 const calls: Array<{ method: string; params: Record<string, unknown> }> = []
@@ -48,7 +52,7 @@ async function rawRequest(method: string, params: unknown = {}, bearer = token) 
 }
 
 beforeEach(async () => {
-  calls.length = 0; activities.length = 0; readBarrier = undefined; applied.mockReset(); runTask.mockClear()
+  calls.length = 0; activities.length = 0; readBarrier = undefined; measurements = undefined; applied.mockReset(); runTask.mockClear()
   const built = addNodes(emptyCanvasSnapshot(), [
     { kind: 'text', title: '待修改文本', prompt: '甲说：保留这句台词。\n' + '完整原文不能被概览截断。'.repeat(12) },
     { kind: 'video', title: '保持不动', prompt: '乙说：不要修改我。' },
@@ -56,13 +60,17 @@ beforeEach(async () => {
   nodeIds = built.ids
   snapshot = { ...connectNodes(built.snapshot, [{ source: nodeIds[0], target: nodeIds[1] }]).snapshot, capabilityCanvasId: scope.canvasId }
   applied.mockImplementation(async (next, expected) => {
-    expect(expected).toEqual(snapshot)
+    expect(expected).toEqual(measurements ? { ...snapshot, capabilityLayout: measurements } : snapshot)
     snapshot = structuredClone(next)
   })
   const gateway: ProjectGateway = {
-    readDoc: async () => {
+    readDoc: async (target, options) => {
       const wait = readBarrier; readBarrier = undefined
       if (wait) await wait()
+      if (options?.forLayout && measurements) {
+        expect(target).toBe(scope.canvasId)
+        return structuredClone({ ...snapshot, capabilityLayout: measurements })
+      }
       return structuredClone(snapshot)
     }, apply: applied,
     confirmSpend: async () => { throw new Error('Paid work is not part of this integration') }, confirmPlan: async () => true,
@@ -82,7 +90,7 @@ beforeEach(async () => {
       for await (const chunk of request) chunks.push(Buffer.from(chunk))
       // Production tool catalog, scope injection, dispatcher, graph editing and lock guard are all real.
       const protocol = createMcpProtocol({
-        send: frame => response.end(JSON.stringify(frame)), isAppOpen: () => true, allowedMethods: CANVAS_ASSISTANT_METHODS,
+        send: frame => response.end(JSON.stringify(frame)), isAppOpen: () => true, allowedMethods: CANVAS_ASSISTANT_METHODS, canvasTaskAuthorization: true,
         invoke: async (method, args) => {
           const params = scopedCanvasParams(signedScope, method, args)
           calls.push({ method, params })
@@ -109,6 +117,28 @@ afterEach(async () => {
 })
 
 describe('native canvas production MCP bridge over local HTTP', () => {
+  it('opens the full edit picker using only the scoped catalog and the requested providers', async () => {
+    const models = Array.from({length:9},(_,index) => {
+      const vendor = index === 0 ? 'libtv-live' : 'studio'
+      const model = { vendor, vendorName: vendor === 'studio' ? 'Studio' : 'LibTV', modelKey: 'm'+index, label: '图'+index, kind: 'image' as const,
+        imageTaskKinds: index === 1 ? ['text_to_image' as const] : ['image_edit' as const] }
+      return {...model,shotBlockingChoices:shotBlockingChoicesForModel(model)}
+    })
+    const list = vi.spyOn(modelCatalog,'listAvailableModels').mockReturnValue(models)
+    try {
+      const tool = (await client.listTools()).find(row => row.name === 'oxlyc_ask_user')!
+      expect(tool.inputSchema.properties).toHaveProperty('shotModelPicker')
+      const directory = withCanvasDirectory(client)
+      const result = await directory.callTool('oxlyc_canvas_run',{name:'oxlyc_ask_user',arguments:{
+        question:'垫图改图，直接列出所有',shotModelPicker:{phase:'edit',excludeVendors:['libtv-live']},
+      }})
+      expect(textResult(result)).toMatchObject({status:'awaiting_user',question:{
+        shotModelPicker:{phase:'edit',excludeVendors:['libtv-live']},shotModelCanvasId:scope.canvasId,
+        options:[...models.slice(2).map(m=>({value:m.shotBlockingChoices.edit})),{id:'later'}],
+      }})
+      expect(activities.at(-1)?.question?.options).toHaveLength(8)
+    } finally {list.mockRestore()}
+  })
   it('adapts the actual catalog and performs read/edit/read with host scope injection and an undo baseline', async () => {
     const tools = await client.listTools()
     expect(tools.map(tool => tool.name)).toEqual(expect.arrayContaining(['oxlyc_read_canvas', 'oxlyc_set_node_prompt', 'oxlyc_edit_canvas']))
@@ -142,6 +172,58 @@ describe('native canvas production MCP bridge over local HTTP', () => {
     expect(activities.filter(activity => activity.status === 'done' && activity.references?.length).flatMap(activity => activity.references))
       .toEqual([{ ...scope, kind: 'node', id: nodeIds[0] }, { ...scope, kind: 'node', id: nodeIds[0] }])
     expect(activities.filter(activity => activity.toolName === 'oxlyc_read_canvas').every(activity => !activity.references)).toBe(true)
+  })
+
+  it('locates duplicate named nodes in the bound snapshot without reading prompts or changing the canvas', async () => {
+    const client = createCanvasMcpClient(scope, controller.signal)
+    snapshot.nodes[0].title = '车站全景'
+    snapshot.nodes[1].title = '车站'
+    snapshot.nodes.push({ ...snapshot.nodes[0], id: 'station', title: '车站', position: { x: 35, y: 80 } })
+    const tool = 'oxlyc_find_canvas_nodes'
+    const first = textResult(await client.callTool(tool, { query: '车站', limit: 1 }))
+    expect(first).toMatchObject({ targetCanvasId: scope.canvasId, total: 3, exactCount: 2, nextOffset: 1, nodes: [{ id: nodeIds[1], title: '车站' }] })
+    const rest = textResult(await client.callTool(tool, { query: '车站', offset: 1 }))
+    expect(rest).toMatchObject({ total: 3, nextOffset: null, nodes: [{ id: 'station' }, { id: nodeIds[0] }] })
+    expect(JSON.stringify(rest)).not.toContain('prompt')
+    expect(textResult(await client.callTool(tool, { query: '不存在的标题' }))).toMatchObject({ total: 0, nodes: [] })
+    expect(activities.at(-1)).toMatchObject({ toolName: tool, status: 'done', message: '找到 0 个匹配节点' })
+    expect(activities.at(-1)?.references).toBeUndefined()
+    expect(applied).not.toHaveBeenCalled()
+  })
+
+  it('organizes a live snapshot through one authenticated request and reports the actual counts', async () => {
+    const client = createCanvasMcpClient(scope, controller.signal)
+    snapshot.nodes[0].categoryId = 'cast'
+    snapshot.nodes[1].categoryId = 'cast'
+    snapshot.nodes[1].position = { x: 2467, y: 1699 }
+    measurements = { sizes: { [nodeIds[0]]: { width: 1350, height: 380 } }, busyNodeIds: [] }
+    const old = structuredClone(snapshot)
+    const result = textResult(await client.callTool('oxlyc_organize_canvas', {}))
+    const movedCount = snapshot.nodes.filter((node, index) => node.position.x !== old.nodes[index].position.x || node.position.y !== old.nodes[index].position.y).length
+    expect(movedCount).toBeGreaterThan(0)
+    expect(result).toMatchObject({ results: [{ mode: 'flow', categoryCounts: { cast: 2 }, lockedCount: 0, movedCount, overlapCount: 0 }] })
+    expect(snapshot.nodes[0].position.x + 1350).toBeLessThan(snapshot.nodes[1].position.x)
+    expect(snapshot).not.toHaveProperty('capabilityLayout')
+    expect(calls.map(call => call.method)).toEqual(['canvas.edit'])
+    expect(applied).toHaveBeenCalledOnce()
+    expect(activities.at(-1)).toMatchObject({ toolName: 'oxlyc_organize_canvas', status: 'done', message: `已移动 ${movedCount} 个节点。` })
+  })
+
+  it('edits a node found by title without overwriting a newer manual prompt', async () => {
+    const found = textResult(await client.callTool('oxlyc_find_canvas_nodes', { query: '待修改文本' }))
+    expect(found.total).toBe(1)
+    const [{ id: nodeId }] = found.nodes as Array<{ id: string }>
+    const read = async () => textResult(await client.callTool('oxlyc_read_canvas', { nodeId }))
+    const write = (version: unknown, prompt: string) => client.callTool('oxlyc_set_node_prompt', { nodeId, version, prompt })
+    const original = await read()
+    snapshot.nodes[0].prompt = '用户刚把场景改成了夜景'
+    expect((await write(original.version, '旧稿的修改')).isError).toBe(true)
+    expect(applied).not.toHaveBeenCalled()
+    const latest = await read()
+    expect(latest.prompt).toBe('用户刚把场景改成了夜景')
+    expect((await write(latest.version, '夜景，窗外有雨')).isError).not.toBe(true)
+    expect((await read()).prompt).toBe('夜景，窗外有雨')
+    expect(applied).toHaveBeenCalledOnce()
   })
 
   it('enforces locked nodes, rejects client and server scope escalation, and catches a switched canvas', async () => {

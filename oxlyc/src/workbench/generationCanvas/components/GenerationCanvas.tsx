@@ -22,7 +22,7 @@ import { useWorkbenchStore } from '../../workbenchStore'
 import { GroupFrameList } from './GroupFrame'
 import { getGroupDescendantNodeIds } from '../model/groupHierarchy'
 import '../styles/cosmicGroups.css'
-import { useAutoFitOnLoad } from './useAutoFitOnLoad'
+import { anyNodeVisibleInViewport, useAutoFitOnLoad } from './useAutoFitOnLoad'
 import { useCanvasShortcuts } from './useCanvasShortcuts'
 import { useCanvasPointerInteractions } from './useCanvasPointerInteractions'
 import { useCanvasContextNodeMenu } from './useCanvasContextNodeMenu'
@@ -60,13 +60,14 @@ import { useCanvasFocusMode } from './canvasFocusMode'
 import { usePromptGroupShortcut } from './usePromptGroupShortcut'
 import { CanvasSceneSwitcher } from './CanvasSceneSwitcher'
 import { useCanvasEdgeVisibility } from './useCanvasEdgeVisibility'
+import { useSelectionFocusMode } from './selectionFocusPreference'
 import { CanvasConnectionHighlights } from './CanvasConnectionHighlights'
 import { CanvasMultiSelectionBounds } from './CanvasMultiSelectionBounds'
 import { isCanvasPointerLockedTarget } from './canvasPointerGestureModel'
 import { CANVAS_MIN_ZOOM, CANVAS_RESET_ZOOM } from './canvasDoubleClickViewport'
 import { CanvasEdgeAutoPanContext, useCanvasEdgeAutoPanController } from './CanvasEdgeAutoPan'
 import { CANVAS_BACKGROUND_COLOR_VALUES, useCanvasAppearancePreference } from './canvasAppearancePreference'
-import { resolveCanvasCursorSet, useCanvasCursorPreference } from './canvasCursorPreference'
+import { resolveCanvasCursorSet, useCanvasCursorPreference, useCustomCanvasCursor } from './canvasCursorPreference'
 import { queueCanvasNodeForChat } from './canvasChatConnectionTarget'
 import { availableConnectionCreateKinds } from './connectionCreateMenuKinds'
 import { useCanvasConnectionCancellation } from './useCanvasConnectionCancellation'
@@ -83,6 +84,8 @@ import { DragDiagnosticPanel } from './DragDiagnosticPanel'
 import { CanvasCategoryNavigation } from './categoryNavigation/CanvasCategoryNavigation'
 import { useComfyuiNodeLifecycle } from '../nodes/comfyui/useComfyuiNodeLifecycle'
 import { useCanvasChatFocus } from './useCanvasChatFocus'
+import { registerCanvasCamera } from '../../capability/liveCanvasView'
+import { useProjectCanvasStore } from '../../project/projectCanvasStore'
 
 const BatchPlanOverlay = lazyWithChunkBoundary('批量生成面板', () =>
   import('./BatchPlanOverlay').then((module) => ({ default: module.BatchPlanOverlay })),
@@ -119,7 +122,8 @@ export default function GenerationCanvas({ readOnly = false }: GenerationCanvasP
   const [endTimeViewControl, setEndTimeViewControl] = React.useState<EndTimeViewControl | null>(null)
   const starfieldActive = !DRAG_ISOLATION_TRIAL && isStarfieldActive(canvasAppearance, performanceMode)
   const canvasCursor = useCanvasCursorPreference()
-  const canvasCursorSet = React.useMemo(() => resolveCanvasCursorSet(canvasCursor), [canvasCursor])
+  const customCursor = useCustomCanvasCursor(canvasCursor === 'custom')
+  const canvasCursorSet = React.useMemo(() => resolveCanvasCursorSet(canvasCursor, customCursor), [canvasCursor, customCursor])
   const canvasFocusMode = useCanvasFocusMode()
   const composerPinned = useCanvasComposerPreference(state => state.pinned)
   const isReady = useGenerationCanvasStore((state) => state.isReady)
@@ -172,7 +176,7 @@ export default function GenerationCanvas({ readOnly = false }: GenerationCanvasP
   const nodeById = React.useMemo(() => new Map(nodes.map((node) => [node.id, node])), [nodes])
   const groupBoxes = React.useMemo(() => getCanvasGroupBoxes(groups, nodes), [groups, nodes])
   const collapsedNodeIds = React.useMemo(() => getCollapsedGroupNodeIds(groups), [groups])
-  const visibleSelectedNodeIds = React.useMemo(() => selectedNodeIds.filter((nodeId) => !collapsedNodeIds.has(nodeId)), [collapsedNodeIds, selectedNodeIds])
+  const visibleSelectedNodeIds = React.useMemo(() => selectedNodeIds.filter((nodeId) => visibleNodeIds.has(nodeId) && !collapsedNodeIds.has(nodeId)), [visibleNodeIds, collapsedNodeIds, selectedNodeIds])
   const selectedBounds = React.useMemo(() => getSelectedBounds(nodes, visibleSelectedNodeIds), [nodes, visibleSelectedNodeIds])
   const selectionCoveredGroups = React.useMemo(() => new Set(groups.filter(group => {
     if (group.collapsed) return false
@@ -213,7 +217,8 @@ export default function GenerationCanvas({ readOnly = false }: GenerationCanvasP
     if (!visibleEdgeNodeIds) return edges
     return edges.filter((edge) => visibleEdgeNodeIds.has(edge.source) || visibleEdgeNodeIds.has(edge.target))
   }, [edges, visibleEdgeNodeIds])
-  const edgeVisibility = useCanvasEdgeVisibility({ zoom, edges, edgesForRender, selectedNodeIds: visibleSelectedNodeIds })
+  const selectionFocus = useSelectionFocusMode()
+  const edgeVisibility = useCanvasEdgeVisibility({ zoom, edges, edgesForRender, selectedNodeIds: visibleSelectedNodeIds, showFocusDepth: selectionFocus === 'depth' })
   // 不能在 JSX 里直接 filter：GenerationCanvas 因任一节点进度更新而重渲时会制造新数组，
   // 击穿 CanvasEdgeLayer 的 React.memo，并让全部贝塞尔几何重新计算。
   const displayedEdgesForRender = React.useMemo(
@@ -290,7 +295,6 @@ export default function GenerationCanvas({ readOnly = false }: GenerationCanvasP
     selectNodesInRect,
   })
   const { setViewportTransform, animateViewportTo, zoomAtStagePoint } = pointer
-  const focusFlashNodeIds = useCanvasChatFocus({ activeCategoryId, stageSizeRef, zoomRef, animateViewportTo, categoryViewports })
   useSelectionTidyViewport({ categoryId: activeCategoryId, stageRef, zoomRef, offsetRef, animateViewportTo })
   const { handleGroupFramePointerDown, handleSelectionBoundsPointerDown } = useCanvasSelectionDrag({
     readOnly,
@@ -431,7 +435,7 @@ export default function GenerationCanvas({ readOnly = false }: GenerationCanvasP
     [offsetRef, zoomRef, stageRef],
   )
 
-  const { screenshotOverlay } = useCanvasScreenshotCapture({ readOnly, getInsertPosition: getToolbarInsertionPosition, categoryId: activeCategoryId })
+  const { screenshotOverlay } = useCanvasScreenshotCapture({ readOnly: readOnly || !isReady, stageRef, getInsertPosition: getToolbarInsertionPosition, categoryId: activeCategoryId })
 
   const getPastePosition = React.useCallback(
     () => lastPastePositionRef.current ?? getToolbarInsertionPosition(),
@@ -604,6 +608,21 @@ export default function GenerationCanvas({ readOnly = false }: GenerationCanvasP
   // 项目/分类首次加载时自动适应视图（含「历史视口框不住任何节点」的自愈式适应，
   // 防止图都在视口外、用户误以为「图消失」）。逻辑抽到 useAutoFitOnLoad（防巨壳）。
   const viewportReady = useAutoFitOnLoad({ nodes, selectedNodeIds, activeCategoryId, categoryViewports, fitView, stageRef, stageSize, zoomRef, offsetRef })
+  const projectId = useProjectCanvasStore(state => state.projectId)
+  const canvasId = useProjectCanvasStore(state => state.activeCanvasId)
+  React.useLayoutEffect(() => {
+    if (readOnly || !viewportReady || !canvasId || !projectId) return
+    return registerCanvasCamera({
+      canvasId, projectId, set: setViewportTransform, fit: fitView,
+      hasVisibleContent: ({ zoom: z, offset: p, width, height }) =>
+        anyNodeVisibleInViewport(nodes.filter(n => !collapsedNodeIds.has(n.id)), z, p, width, height) ||
+        groupBoxes.some(box => box.group.collapsed && box.left * z + p.x < width && box.top * z + p.y < height &&
+          (box.left + box.width) * z + p.x > 0 && (box.top + box.height) * z + p.y > 0),
+      read: () => ({ ...liveViewport.read(), categoryId: activeCategoryId,
+        width: stageRef.current?.clientWidth ?? 0, height: stageRef.current?.clientHeight ?? 0 }),
+    })
+  }, [activeCategoryId, canvasId, collapsedNodeIds, fitView, groupBoxes, liveViewport, nodes, projectId, readOnly, setViewportTransform, stageRef, viewportReady])
+  const focusFlashNodeIds = useCanvasChatFocus({ activeCategoryId, stageSizeRef, zoomRef, animateViewportTo, categoryViewports, viewportReady })
 
   // 一次性「请适应视图」信号（落画布等批量加节点场景，见 store.requestCanvasFit）。
   // useAutoFitOnLoad 只在首次加载/切分类触发，加新节点不重跑——这里补「显式动作后揭示新内容」。
@@ -621,6 +640,7 @@ export default function GenerationCanvas({ readOnly = false }: GenerationCanvasP
 
   const zoomPercent = Math.round(zoom * 100)
   const selectedCount = visibleSelectedNodeIds.length
+  const linkFocus = selectedCount > 0 && selectionFocus === 'link'
   const selectionToolbarAnchor = React.useMemo(() => {
     if (!selectedBounds) return null
     const related = groupBoxes.filter(box => !box.group.collapsed && getGroupDescendantNodeIds(box.group.id, groups).some(id => selectedSet.has(id)))
@@ -633,15 +653,6 @@ export default function GenerationCanvas({ readOnly = false }: GenerationCanvasP
 
   const lightweightNodeMode = performanceMode && shouldUseLightweightNodeRendering(nodes.length, zoom)
   const [lightweightInteractionNodeId, setLightweightInteractionNodeId] = React.useState<string | null>(null)
-  const handleSelectLightweightNode = React.useCallback(
-    (nodeId: string, additive: boolean) => {
-      selectNode(nodeId, additive)
-    },
-    [selectNode],
-  )
-
-  // E.2C-13: 删除 viewType 分支。5 个分类全部走同一画布底座。
-  // 节点渲染样式差异由 NodeRenderKind 分发（E.2C-14/15+ 实现）。
 
   return (
     <section
@@ -654,6 +665,7 @@ export default function GenerationCanvas({ readOnly = false }: GenerationCanvasP
       data-viewport-ready={viewportReady ? 'true' : undefined}
       data-node-render-count={displayedNodesForRender.length}
       data-starfield={starfieldActive ? 'true' : undefined}
+      data-canvas-scene={starfieldActive ? canvasAppearance.starfieldStyle : undefined}
       data-oxlyc-generation-canvas-import-target={!readOnly ? 'true' : undefined}
     >
       {DRAG_ISOLATION_TRIAL && <DragDiagnosticPanel />}
@@ -668,9 +680,12 @@ export default function GenerationCanvas({ readOnly = false }: GenerationCanvasP
           data-canvas-background-color={canvasAppearance.color}
           data-starfield={starfieldActive ? 'true' : undefined}
           data-canvas-cursor={canvasCursor}
+          data-selection-focus={selectionFocus}
+          data-connecting={pendingConnectionSourceId ? 'true' : undefined}
           style={
             {
               '--generation-canvas-background-color': CANVAS_BACKGROUND_COLOR_VALUES[canvasAppearance.color],
+              '--selection-dot-size': selectionFocus === 'dots' ? `${4 / Math.max(.25, zoom)}px` : undefined,
               '--generation-canvas-cursor': canvasCursorSet.default,
               '--generation-canvas-cursor-pointer': canvasCursorSet.pointer,
               '--generation-canvas-cursor-text': canvasCursorSet.text,
@@ -713,7 +728,7 @@ export default function GenerationCanvas({ readOnly = false }: GenerationCanvasP
           }}
           onDrop={handleStageDrop}
         >
-          {starfieldActive ? <CanvasStarfieldBackground mode={canvasAppearance.starfieldStyle} zoom={zoom} offset={offset} liveViewport={liveViewport} allowEndTime onEndTimeViewControlChange={setEndTimeViewControl} /> : null}
+          {starfieldActive ? <CanvasStarfieldBackground mode={canvasAppearance.starfieldStyle} zoom={zoom} offset={offset} liveViewport={liveViewport} allowWebGL onEndTimeViewControlChange={setEndTimeViewControl} /> : null}
           <div
             ref={canvasLayerRef}
             // Keep the infinite root unpromoted; only bounded media cards receive pan hints.
@@ -737,6 +752,7 @@ export default function GenerationCanvas({ readOnly = false }: GenerationCanvasP
               zoom={zoom}
               visibleNodeIds={visibleEdgeNodeIds}
               lightweight={lightweightNodeMode}
+              linkFocus={linkFocus}
               selectedNodeIds={selectedSet}
               activeEdge={activeEdge}
               readOnly={readOnly}
@@ -767,8 +783,9 @@ export default function GenerationCanvas({ readOnly = false }: GenerationCanvasP
                         selected={selected}
                         appear={appearNodeIds.has(node.id)}
                         dimmed={dimmed}
+                        secondHop={edgeVisibility.secondHopNodeIds.has(node.id)}
                         readOnly={readOnly}
-                        onSelect={handleSelectLightweightNode}
+                        onSelect={selectNode}
                         onInteractionChange={setLightweightInteractionNodeId}
                       />
                     )
@@ -780,6 +797,7 @@ export default function GenerationCanvas({ readOnly = false }: GenerationCanvasP
                       node={node}
                       selected={selected}
                       dimmed={dimmed}
+                      secondHop={edgeVisibility.secondHopNodeIds.has(node.id)}
                       readOnly={readOnly}
                       focusFlash={focusFlash}
                       appear={appearNodeIds.has(node.id)}
@@ -789,7 +807,7 @@ export default function GenerationCanvas({ readOnly = false }: GenerationCanvasP
                 </React.Suspense>
               </div>
             </CanvasEdgeAutoPanContext.Provider>
-            {!DRAG_ISOLATION_TRIAL && <CanvasConnectionHighlights nodes={displayedNodesForRender} highlightedNodeIds={edgeVisibility.highlightedNodeIds} zoom={zoom} />}
+            {!DRAG_ISOLATION_TRIAL && <CanvasConnectionHighlights nodes={displayedNodesForRender} highlightedNodeIds={edgeVisibility.highlightedNodeIds} zoom={zoom} linkFocus={linkFocus} />}
             {screenshotOverlay}
 
           </div>
@@ -800,7 +818,7 @@ export default function GenerationCanvas({ readOnly = false }: GenerationCanvasP
                 anchor={selectionToolbarAnchor!}
                 viewport={liveViewport}
                 stageSize={stageSize}
-                eligibleCount={production.eligibleIds.length}
+                eligibleCount={production.eligibleCount}
                 executionGroups={production.executionGroups}
                 contactSheetCount={contactSheetCount}
                 onGenerate={production.generate}

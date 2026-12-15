@@ -4,8 +4,9 @@ import {
   validateReferenceEdge,
   type EdgeSkipReason,
 } from '../agent/referenceEdgeCapability'
-import { referenceSlotStorage } from './controls/archetypeMeta'
-import { resolveReferenceSlots } from '../runner/referenceSlots'
+import { referencePanelSlot, resolveReferencePanel } from './referenceNumbering'
+import { resultUrl } from '../runner/referenceUrl'
+import { isBlockingDiagram } from '../../../../electron/shared/blockingLineArt'
 
 export type CanvasAssetReferencePlan =
   | {
@@ -35,24 +36,27 @@ export function planCanvasAssetReference(params: {
   const target = nodes.find((candidate) => candidate.id === targetNodeId)
   if (!source || !target) return { ok: false, reason: 'dangling' }
 
-  const slot = resolveReferenceSlots(target, nodes as GenerationCanvasNode[], edges as GenerationCanvasEdge[]).find(
-    (candidate) => referenceSlotStorage({ kind: candidate.slotKind })?.metaKey === slotMetaKey,
-  )
-  if (!slot) return { ok: false, reason: 'slot_missing' }
+  const panel = resolveReferencePanel(target, nodes, edges)
+  const row = referencePanelSlot(panel, slotMetaKey)
+  if (!row) return { ok: false, reason: 'slot_missing' }
+  const {slot,urls,pending} = row
+  if (target.kind==='video' && isBlockingDiagram(source.meta) && slot.slotKind!=='image_ref')
+    return {ok:false,reason:'unsupported_reference'}
 
   const existingEdge = edges.find((edge) => edge.source === sourceNodeId && edge.target === targetNodeId)
   const alreadyInSlot = slot.fills.some(
     (fill) => fill.origin.type === 'edge' && fill.origin.sourceNodeId === sourceNodeId,
   )
   const effectiveMax = Math.max(0, Math.min(slot.max, slotMax))
-  if (!alreadyInSlot && slot.fills.length >= effectiveMax) return { ok: false, reason: 'slot_full' }
+  if (!alreadyInSlot && !urls.includes(resultUrl(source.result)) && urls.length + pending >= effectiveMax)
+    return { ok: false, reason: 'slot_full' }
 
   const mode = selectConnectionEdgeMode(
     source,
-    target,
+    panel.target,
     edges.filter((edge) => edge.target === targetNodeId),
   )
-  const verdict = validateReferenceEdge(source, target, mode)
+  const verdict = validateReferenceEdge(source, panel.target, mode)
   if (!verdict.ok) return verdict
 
   return {

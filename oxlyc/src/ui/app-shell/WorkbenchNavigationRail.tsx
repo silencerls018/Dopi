@@ -18,7 +18,7 @@ export type WorkbenchNavigationProps = {
 }
 
 const RAIL_BUTTON_CLASS = cn(
-  'relative flex w-12 flex-col items-center justify-center gap-1 rounded-oxlyc-sm border-0 bg-transparent py-1.5',
+  'studio-rail__button relative flex w-12 flex-col items-center justify-center gap-1 rounded-oxlyc-sm border-0 bg-transparent py-1.5',
   'cursor-pointer font-inherit text-oxlyc-ink-40 transition-[background,color] duration-[var(--oxlyc-transition-fast)]',
   'hover:bg-oxlyc-ink-05 hover:text-oxlyc-ink',
 )
@@ -117,7 +117,7 @@ export function WorkbenchNavigationRail(props: WorkbenchNavigationProps): JSX.El
   return (
     <TooltipProvider delayDuration={180} skipDelayDuration={80}>
       <aside
-        className="relative z-[50] flex h-full w-[60px] shrink-0 flex-col items-center border-r border-oxlyc-line bg-oxlyc-paper px-2 py-3 text-oxlyc-ink"
+        className="studio-rail relative z-[50] flex h-full w-[60px] shrink-0 flex-col items-center border-r border-oxlyc-line bg-oxlyc-paper px-2 py-3 text-oxlyc-ink"
         aria-label={t('workspace.switchLabel')}
       >
         <WorkbenchNavigationItems {...props} />

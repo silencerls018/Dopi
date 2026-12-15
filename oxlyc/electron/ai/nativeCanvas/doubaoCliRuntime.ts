@@ -5,16 +5,15 @@ import type { RpcLaunch } from '../codexAgent/rpcClient'
 import { findDoubaoCli } from '../doubaoCli/service'
 import { buildNativeAccountEnv } from '../nativeAccountNetwork'
 import { AcpRpc, acpAbortable, isAcpObject } from './acpRpc'
-import { doubaoCanvasOutputContract, doubaoCanvasToolReceipt, parseDoubaoCanvasDecision } from './doubaoProtocol'
+import { doubaoBreakdownOutputContract, doubaoCanvasOutputContract, doubaoCanvasToolReceipt, parseDoubaoCanvasDecision, validateDoubaoCanvasCalls } from './doubaoProtocol'
 import { doubaoSkillResourceTool, readDoubaoSkillResource } from './doubaoSkillResources'
 import { createCanvasMcpClient } from './mcpClient'
-import { withNativeModelCatalog } from './modelCatalog'
+import { providerCanvasTools } from './providerCanvasTools'
 import { replyWaitNotice } from './replyWaitNotice'
 import type { NativeCanvasTurnInput } from './runtime'
 import { nativeCanvasSessionStore } from './sessionStore'
-import { prepareNativeCanvasSkills } from './skillWorkspace'
-import { nativeCanvasTaskGuidance } from './taskGuidance'
-import { isCreativeSkillCatalogUpgrade, nativeCanvasToolsHash } from './toolCatalogCompatibility'
+import { nativePromptSkills, prepareNativeCanvasSkills } from './skillWorkspace'
+import { nativeCanvasToolsHash } from './toolCatalogCompatibility'
 
 type Dependencies = { locate?: typeof findDoubaoCli; launch?: RpcLaunch; createMcp?: typeof createCanvasMcpClient }
 
@@ -41,6 +40,7 @@ export async function runDoubaoCliCanvasTurn(input: NativeCanvasTurnInput, deps:
   const release = input.execution?.beginTurn() ?? beginCanvasAssistantTurn(identity, activity => input.onEvent({ type: 'canvas-activity', activity }))
   const controller = new AbortController()
   let rpc: AcpRpc | undefined, sessionId = '', collecting = false, chunks = ''
+  let promptAccepted = false
   let notice: ReturnType<typeof replyWaitNotice> | undefined
   const status = (label: string) => input.onEvent({ type: 'runtime-status', label })
   const stop = () => {
@@ -54,13 +54,15 @@ export async function runDoubaoCliCanvasTurn(input: NativeCanvasTurnInput, deps:
   const setupTimer = setTimeout(() => controller.abort(new Error('豆包 CLI 连接超时，请检查登录状态。')), 60_000)
   try {
     const skills = prepareNativeCanvasSkills(input.execution ? [] : input.skills, store.workspace)
-    const mcp = input.execution?.mcpClient || withNativeModelCatalog((deps.createMcp || createCanvasMcpClient)(identity, controller.signal))
+    const hostTools = providerCanvasTools(input, () => (deps.createMcp || createCanvasMcpClient)(identity, controller.signal))
+    const mcp = hostTools.client
     const canvasTools = isDramaAssetWritingTurn(input) && !input.execution ? [] : await acpAbortable(mcp.listTools(), controller.signal)
     const toolsHash = nativeCanvasToolsHash(canvasTools, 'json')
-    if (saved && toolsHash !== saved.toolsHash && (input.execution || input.scope || !isCreativeSkillCatalogUpgrade(canvasTools, saved.toolsHash, 'json'))) {
+    if (saved && toolsHash !== saved.toolsHash && !await acpAbortable(hostTools.acceptsLegacyHash(saved.toolsHash, 'json'), controller.signal)) {
       throw new Error('画布工具已更新，请新建豆包 CLI 对话。原有记录已保留。')
     }
     const tools = skills.length ? [...canvasTools, doubaoSkillResourceTool] : canvasTools
+    const pagedSkill = await hostTools.pagedSkillInstruction(skills)
     const args = ['acp', 'serve', '--permission-mode', 'plan']
     if (input.model) args.push('--model', input.model)
     if (input.reasoningEffort) args.push('--effort', input.reasoningEffort)
@@ -78,6 +80,10 @@ export async function runDoubaoCliCanvasTurn(input: NativeCanvasTurnInput, deps:
       if (!collecting || frame.method !== 'session/update' || frame.params?.sessionId !== sessionId) return
       const update = frame.params.update
       if (!isAcpObject(update)) return
+      if (!promptAccepted && ['user_message_chunk', 'agent_message_chunk', 'agent_thought_chunk'].includes(String(update.sessionUpdate))) {
+        promptAccepted = true
+        input.onPromptSubmitted?.()
+      }
       if ((update.sessionUpdate === 'tool_call' || update.sessionUpdate === 'tool_call_update')
         && (update.status === 'in_progress' || update.status === 'completed')) {
         controller.abort(new Error('豆包 CLI 报告了自身工具执行，本轮已停止。请通过画布工具重试。'))
@@ -109,15 +115,15 @@ export async function runDoubaoCliCanvasTurn(input: NativeCanvasTurnInput, deps:
     }
     store.write(sessionId, toolsHash)
     clearTimeout(setupTimer)
-    const rules = input.execution?.instructions || nativeCanvasTaskGuidance
-    const output = tools.length ? doubaoCanvasOutputContract : '直接提供本次任务要求的完整正文。'
+    const rules = input.execution?.instructions || hostTools.instructions
+    const output = tools.length ? (input.scope === 'drama' ? doubaoBreakdownOutputContract : doubaoCanvasOutputContract) : '直接提供本次任务要求的完整正文。'
     let prompt = [rules, '通过宿主提供的画布工具完成操作。请勿使用豆包内置工具、终端和文件操作。',
       '本轮选择的节点：' + JSON.stringify(input.selectedNodeIds || []),
       '本轮选择的 Skill：' + JSON.stringify(input.skills.map(({ id, name }) => ({ id, name }))),
-      ...skills.map(skill => skill.content), input.hostContext,
+      ...(pagedSkill ? [pagedSkill] : skills.map(skill => skill.content)), input.hostContext,
       '本轮宿主工具：' + JSON.stringify(tools), output, '用户消息：\n' + input.message].filter(Boolean).join('\n\n')
     let text = ''
-    for (let round = 0; round < 24; round++) {
+    for (let round = 0; round < 24 + hostTools.entryPageCount; round++) {
       controller.signal.throwIfAborted()
       chunks = ''
       collecting = true
@@ -128,12 +134,9 @@ export async function runDoubaoCliCanvasTurn(input: NativeCanvasTurnInput, deps:
       notice.clear()
       controller.signal.throwIfAborted()
       if (result.stopReason !== 'end_turn') throw new Error(result.stopReason === 'cancelled' ? '已停止' : '豆包 CLI 本轮提前结束')
-      const decision = parseDoubaoCanvasDecision(chunks, tools)
-      if (!round) for (const skill of input.skills) input.onEvent({ type: 'skill-loaded', skillId: skill.id })
-      for (const call of decision.calls) {
-        if (call.arguments.projectId !== undefined && call.arguments.projectId !== input.projectId) throw new Error('不能操作其他项目')
-        if (call.arguments.canvasId !== undefined && call.arguments.canvasId !== input.canvasId) throw new Error('不能操作其他画布')
-      }
+      const decision = parseDoubaoCanvasDecision(chunks, tools, input.scope === 'drama')
+      if (!round && !pagedSkill) for (const skill of nativePromptSkills(input)) input.onEvent({ type: 'skill-loaded', skillId: skill.id })
+      await acpAbortable(validateDoubaoCanvasCalls(decision.calls, input, hostTools.scoped), controller.signal)
       if (decision.content) {
         const delta = (text ? '\n\n' : '') + decision.content
         text += delta

@@ -1,8 +1,8 @@
 {
   "name": "oxlyc",
   "private": true,
-  "version": "0.19.16",
-  "description": "Open-source AI video workbench. Bring any model or your local ComfyUI, and let Claude Code or Cursor direct it over MCP. Local-first: projects, prompts, and keys stay on your machine.",
+  "version": "0.19.19",
+  "description": "Dopi is an AI filmmaking workspace for storyboards, images, video and audio. Combine models from different platforms on one canvas and edit the results on a timeline.",
   "author": "Dopi",
   "license": "AGPL-3.0-only",
   "packageManager": "pnpm@10.8.1",
@@ -50,7 +50,6 @@
     "lint:fix": "eslint . --fix",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
-    "lab:onboard": "tsx scripts/lab-onboard.ts",
     "eval:ops": "node ./scripts/eval-ops-report.mjs",
     "eval:run": "node ./scripts/eval-run.mjs",
     "eval:score": "node ./scripts/eval-score.mjs",
@@ -77,13 +76,13 @@
     "@ai-sdk/anthropic": "^1.2.12",
     "@ai-sdk/openai": "^1",
     "@ai-sdk/openai-compatible": "^0.2.16",
-    "@cnbcool/cnb-cli": "1.24.13",
     "@ffmpeg-installer/ffmpeg": "^1.1.0",
     "@ffprobe-installer/ffprobe": "^2.1.2",
     "@modelcontextprotocol/sdk": "1.30.0",
     "@qoder-ai/qoder-agent-sdk": "1.0.53",
     "@tencent-ai/agent-sdk": "0.3.286",
     "@xmldom/xmldom": "0.9.12",
+    "@zip.js/zip.js": "2.25.1",
     "ai": "^4.3.19",
     "electron-updater": "^6.8.9",
     "fflate": "0.8.3",
@@ -130,7 +129,7 @@
     "@vitest/coverage-v8": "^4.1.8",
     "autoprefixer": "^10.5.0",
     "clsx": "^2.1.1",
-    "electron": "43.7.7",
+    "electron": "45.7.0",
     "electron-builder": "26.15.3",
     "electron-builder-squirrel-windows": "26.15.3",
     "eslint": "^10.4.1",
@@ -196,6 +195,9 @@
           "oxlyc-boot-theme.js",
           "apple-touch-icon.png",
           "LICENSE-Hermes.txt",
+          "licenses/**",
+          "notification-worker.js",
+          "oxlyc-build.json",
           "assets/**",
           "ds-assets/**",
           "hermes-frames/**",
@@ -205,6 +207,7 @@
           "nous-girl.png",
           "nous-girl-dark.png",
           "emojibase/**",
+          "webapp/**",
           "!**/*.map"
         ]
       },
@@ -253,6 +256,7 @@
       "!dist-electron/**/*Fixtures.js",
       "!dist-electron/**/fixtures/**",
       "!dist-electron/testSupport/**",
+      "!resources/runtime-integrity.json",
       "!resources/prompt-library{,/**}",
       {
         "from": "resources/visual-director-bot/skills/ai-visual-director",
@@ -300,6 +304,19 @@
       "identity": null
     },
     "win": {
+      "files": [
+        {
+          "from": ".generated/release-defaults/runtime-entries",
+          "to": ".",
+          "filter": [
+            "runtime-integrity.cjs",
+            "resources/runtime-integrity.json"
+          ]
+        }
+      ],
+      "asarUnpack": [
+        "resources/hermes-native-bots/prepare_home.py"
+      ],
       "extraResources": [
         {
           "from": "resources/depth-video-tool/v1",

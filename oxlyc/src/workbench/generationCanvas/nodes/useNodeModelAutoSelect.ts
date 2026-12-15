@@ -19,6 +19,7 @@ import { showInfoToast } from '../../../utils/showInfoToast'
 import { chooseDefaultModelOption, normalizeVariantForCatalog, resolveArchetypeForOption } from './nodeModelArchetype'
 import { sixhomeLegacyModelPatch } from '../../../config/modelArchetypes/sixhome'
 import { buildAutomaticComposerModelPatch, hasLegacyTurnaroundDefault, needsAutomaticComposerModel } from './composerModelSelection'
+import { applyVideoDurationFromTitle } from './videoDurationFromTitle'
 
 type UseNodeModelAutoSelectArgs = {
   node: GenerationCanvasNode
@@ -50,7 +51,8 @@ export function useNodeModelAutoSelect({
   React.useLayoutEffect(() => {
     if (!isGenerationNode) return
     if (!needsAutomaticComposerModel(meta)) return
-    if (hasLegacyTurnaroundDefault(meta) || meta.pendingCharacterTurnaroundDefaults === true) {
+    if (hasLegacyTurnaroundDefault(meta) || meta.pendingCharacterTurnaroundDefaults === true
+      || meta.aspect_ratio_user_set === true || meta.pendingAspectRatio) {
       const state = useGenerationCanvasStore.getState()
       const latest = state.nodes.find(candidate => candidate.id === node.id)
       if (latest && selectedModelOption && needsAutomaticComposerModel(latest.meta || {})) {
@@ -62,7 +64,7 @@ export function useNodeModelAutoSelect({
     if (!firstOption?.value) return
     const defaultPatch = initialPatchForControls(buildModelControls(firstOption.meta, isImageLike, isVideoLike), node.meta || {})
     updateNode(node.id, {
-      meta: {
+      meta: applyVideoDurationFromTitle({ kind: node.kind, title: node.title }, {
         ...(node.meta || {}),
         modelKey: firstOption.modelKey || firstOption.value,
         modelAlias: firstOption.modelAlias || firstOption.value,
@@ -71,6 +73,7 @@ export function useNodeModelAutoSelect({
         modelLabel: firstOption.label,
         libtvSchema: (firstOption.meta as Record<string, unknown> | undefined)?.libtvSchema,
         oiioiiModel: (firstOption.meta as Record<string, unknown> | undefined)?.oiioiiModel,
+        tapnowModel: (firstOption.meta as Record<string, unknown> | undefined)?.tapnowModel,
         creativeModel: (firstOption.meta as Record<string, unknown> | undefined)?.creativeModel,
         mediaCliModel: (firstOption.meta as Record<string, unknown> | undefined)?.mediaCliModel,
         runninghubSchema: (firstOption.meta as Record<string, unknown> | undefined)?.runninghubSchema,
@@ -80,9 +83,9 @@ export function useNodeModelAutoSelect({
         ...(isVideoLike
           ? { videoModel: firstOption.value, videoModelVendor: firstOption.vendor || null }
           : { imageModel: firstOption.value, imageModelVendor: firstOption.vendor || null }),
-      },
+      }, firstOption),
     })
-  }, [favorites, isGenerationNode, isImageLike, isVideoLike, meta, modelOptions, node.id, node.meta, selectedModelOption, updateNode])
+  }, [favorites, isGenerationNode, isImageLike, isVideoLike, meta, modelOptions, node.id, node.kind, node.meta, node.title, selectedModelOption, updateNode])
 
   React.useEffect(() => {
     if (!isGenerationNode || !selectedModelOption) return
@@ -103,6 +106,7 @@ export function useNodeModelAutoSelect({
         modelLabel: selectedModelOption.label,
         libtvSchema: (selectedModelOption.meta as Record<string, unknown> | undefined)?.libtvSchema,
         oiioiiModel: (selectedModelOption.meta as Record<string, unknown> | undefined)?.oiioiiModel,
+        tapnowModel: (selectedModelOption.meta as Record<string, unknown> | undefined)?.tapnowModel,
         creativeModel: (selectedModelOption.meta as Record<string, unknown> | undefined)?.creativeModel,
         mediaCliModel: (selectedModelOption.meta as Record<string, unknown> | undefined)?.mediaCliModel,
         runninghubSchema: (selectedModelOption.meta as Record<string, unknown> | undefined)?.runninghubSchema,
@@ -195,6 +199,7 @@ export function useNodeModelAutoSelect({
         modelLabel: target.label,
         libtvSchema: (target.meta as Record<string, unknown> | undefined)?.libtvSchema,
         oiioiiModel: (target.meta as Record<string, unknown> | undefined)?.oiioiiModel,
+        tapnowModel: (target.meta as Record<string, unknown> | undefined)?.tapnowModel,
         creativeModel: (target.meta as Record<string, unknown> | undefined)?.creativeModel,
         mediaCliModel: (target.meta as Record<string, unknown> | undefined)?.mediaCliModel,
         runninghubSchema: (target.meta as Record<string, unknown> | undefined)?.runninghubSchema,
@@ -238,15 +243,16 @@ export function useNodeModelAutoSelect({
     // 默认选择/渠道迁移可能已换模型；等新快照再用对应的 schema/档案，不能把旧模型写回去。
     if (currentAddress.modelKey !== renderedAddress.modelKey || currentAddress.vendorKey !== renderedAddress.vendorKey) return
     const nativeMedia = isNativeMediaVendor(selectedModelOption?.vendor)
-    const schemaKey = ['flova', 'seko', 'skywork'].includes(selectedModelOption?.vendor || '') ? 'creativeModel' : ['xiaoyunque', 'nadou'].includes(selectedModelOption?.vendor || '') ? 'mediaCliModel' : selectedModelOption?.vendor === 'oiioii' ? 'oiioiiModel' : selectedModelOption?.vendor === 'runninghub' ? 'runninghubSchema' : nativeMedia ? 'nativeMedia' : selectedModelOption?.vendor === 'elevenlabs' ? 'elevenLabs' : 'libtvSchema'
+    const schemaKey = selectedModelOption?.vendor === 'tapnow' ? 'tapnowModel'
+      : ['flova', 'seko', 'skywork'].includes(selectedModelOption?.vendor || '') ? 'creativeModel' : ['xiaoyunque', 'nadou'].includes(selectedModelOption?.vendor || '') ? 'mediaCliModel' : selectedModelOption?.vendor === 'oiioii' ? 'oiioiiModel' : selectedModelOption?.vendor === 'runninghub' ? 'runninghubSchema' : nativeMedia ? 'nativeMedia' : selectedModelOption?.vendor === 'elevenlabs' ? 'elevenLabs' : 'libtvSchema'
     const schema = (selectedModelOption?.meta as Record<string, unknown> | undefined)?.[schemaKey]
-    const schemaChanged = (nativeMedia || ['libtv-live', 'elevenlabs', 'runninghub', 'oiioii', 'xiaoyunque', 'nadou', 'flova', 'seko', 'skywork'].includes(selectedModelOption?.vendor || '')) && Boolean(schema)
+    const schemaChanged = (nativeMedia || ['libtv-live', 'elevenlabs', 'runninghub', 'oiioii', 'tapnow', 'xiaoyunque', 'nadou', 'flova', 'seko', 'skywork'].includes(selectedModelOption?.vendor || '')) && Boolean(schema)
       && schema !== latestMeta[schemaKey]
       && JSON.stringify(schema) !== JSON.stringify(latestMeta[schemaKey])
     const syncedMeta = schemaChanged ? { ...latestMeta, [schemaKey]: schema } : latestMeta
     const patch = archetype ? ensureArchetypeNodeMeta(syncedMeta, archetype) : null
     if (!patch || !archetype) {
-      if (schemaChanged) updateNode(node.id, { meta: syncedMeta })
+      if (schemaChanged) updateNode(node.id, { meta: applyVideoDurationFromTitle(latestNode, syncedMeta, selectedModelOption) })
       return
     }
     const preferredModeId = readMeta(syncedMeta, 'preferredArchetypeModeId')
@@ -258,8 +264,7 @@ export function useNodeModelAutoSelect({
       ? applyArchetypeModeSwitch(patch, archetype, preferredMode.id)
       : patch
     const promotedModeId = resolveModeForConnectedReferences({ ...latestNode, meta: initializedMeta }, state.nodes, state.edges)
-    updateNode(node.id, {
-      meta: promotedModeId ? applyArchetypeModeSwitch(initializedMeta, archetype, promotedModeId) : initializedMeta,
-    })
+    const modelMeta = promotedModeId ? applyArchetypeModeSwitch(initializedMeta, archetype, promotedModeId) : initializedMeta
+    updateNode(node.id, { meta: applyVideoDurationFromTitle(latestNode, modelMeta, selectedModelOption) })
   }, [isGenerationNode, archetype, selectedModelOption, node.id, node.meta, updateNode])
 }

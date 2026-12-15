@@ -1,5 +1,5 @@
 /**
- * 全局截图选区的纯几何 + 裁切。
+ * 将预览图上的选区转换为主进程原图上的像素范围。
  *
  * 选区一律用**归一化坐标**（0-1）而不是像素：抓到的图是物理像素（Retina 上是逻辑尺寸的 2 倍），
  * 而用户是在一张被 object-contain 缩放过的预览上拖的。存归一化值，两边就都不用关心缩放倍数了。
@@ -36,34 +36,4 @@ export function selectionToPixelRect(
   const sw = Math.max(1, Math.min(imageWidth - sx, Math.round(selection.width * imageWidth)))
   const sh = Math.max(1, Math.min(imageHeight - sy, Math.round(selection.height * imageHeight)))
   return { sx, sy, sw, sh }
-}
-
-function loadImage(url: string): Promise<HTMLImageElement> {
-  return new Promise((resolve, reject) => {
-    const image = new Image()
-    image.onload = () => resolve(image)
-    image.onerror = () => reject(new Error('Unable to load screenshot.'))
-    if (!url.startsWith('data:') && !url.startsWith('blob:')) image.crossOrigin = 'anonymous'
-    image.src = url
-  })
-}
-
-export async function cropScreenshotRegion(
-  url: string,
-  selection: SelectionRect,
-): Promise<{ dataUrl: string; width: number; height: number } | null> {
-  if (typeof document === 'undefined') return null
-  const image = await loadImage(url).catch(() => null)
-  if (!image) return null
-  const imageWidth = image.naturalWidth || image.width
-  const imageHeight = image.naturalHeight || image.height
-  if (!imageWidth || !imageHeight) return null
-  const { sx, sy, sw, sh } = selectionToPixelRect(selection, imageWidth, imageHeight)
-  const canvas = document.createElement('canvas')
-  canvas.width = sw
-  canvas.height = sh
-  const context = canvas.getContext('2d')
-  if (!context) return null
-  context.drawImage(image, sx, sy, sw, sh, 0, 0, sw, sh)
-  return { dataUrl: canvas.toDataURL('image/png'), width: sw, height: sh }
 }

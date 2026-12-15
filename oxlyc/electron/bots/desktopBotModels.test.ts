@@ -3,8 +3,14 @@ import os from 'node:os';
 import path from 'node:path';
 import { parse } from 'yaml';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+type CatalogFixture = {
+  vendors: { key: string; name: string }[];
+  models: { kind: 'text' | 'image'; enabled: boolean; vendorKey: string; modelKey: string; modelAlias?: string; meta?: Record<string, unknown> }[];
+  defaultTextModel?: { vendorKey: string; modelKey: string };
+};
 const { state, catalog, resolveRuntime, sync, roles, saveRole, nativeCapabilities, restoreWorkBuddy } = vi.hoisted(() => ({
-  state: { root: '', compatibility: false }, catalog: { current: {} as any }, resolveRuntime: vi.fn(), sync: vi.fn(), roles: vi.fn((): any[] => []), saveRole: vi.fn(),
+  state: { root: '', compatibility: false }, catalog: { current: { vendors: [], models: [] } as CatalogFixture },
+  resolveRuntime: vi.fn(), sync: vi.fn(), roles: vi.fn((): { id: string }[] => []), saveRole: vi.fn(),
   nativeCapabilities: vi.fn(), restoreWorkBuddy: vi.fn(),
 }));
 vi.mock('../settings/nativeTextCompatibility', () => ({ isNativeTextBridgeEnabled: () => state.compatibility }));
@@ -23,7 +29,7 @@ import { LEGACY_NATIVE_TEXT_VENDORS } from '../shared/legacyNativeTextBridge';
 let root: string;
 const profile = 'film-director';
 const config = () => path.join(root, profile, 'config.yaml');
-const rpc = vi.fn(async (): Promise<any> => ({ providers: [], model: 'same', provider: 'custom:original' }));
+const rpc = vi.fn<Parameters<typeof botModelOptions>[2]>();
 beforeEach(() => {
   state.compatibility = false;
   root = fs.mkdtempSync(path.join(os.tmpdir(), 'oxlyc-bot-models-')); state.root = root;
@@ -40,6 +46,17 @@ beforeEach(() => {
   nativeCapabilities.mockReset(); nativeCapabilities.mockResolvedValue(null); restoreWorkBuddy.mockReset(); restoreWorkBuddy.mockResolvedValue(undefined);
 });
 afterEach(() => fs.rmSync(root, { recursive: true, force: true }));
+
+it('keeps the picker usage read scoped to the selected BOT without rebuilding the catalog', async () => {
+  const usage = { providers: [{ slug: 'example', usage: { unavailable: true } }] };
+  rpc.mockResolvedValueOnce(usage);
+  const result = await handleBotModelRequest(profile, { kind: 'catalog-models', picker_usage: true,
+    profile: 'other', session_id: 'unrelated', refresh: true }, rpc);
+  expect(rpc).toHaveBeenCalledExactlyOnceWith(profile, 'model.options',
+    { profile, explicit_only: true, picker_usage: true }, 30_000);
+  expect(result).toEqual(usage);
+  expect(resolveRuntime).not.toHaveBeenCalled();
+});
 
 it('stages a dedicated endpoint and credential without replacing defaults, generic auth, comments, or approval settings', async () => {
   const result = await handleBotModelRequest(profile, { kind: 'prepare-catalog-model', vendorKey: 'a', modelKey: 'same' }, rpc);
@@ -94,6 +111,17 @@ it('persists defaults only on the explicit action and updates the role selection
   expect(parse(fs.readFileSync(config(), 'utf8')).model).toMatchObject({ default: 'same', provider: `custom:${catalogProviderName('b')}` });
   expect(catalog.current.defaultTextModel).toEqual({ vendorKey: 'a', modelKey: 'internal-a' });
 });
+it('keeps a newer model and provider saved directly by the official BOT Webapp', async () => {
+  await handleBotModelRequest(profile, { kind: 'save-bot-model-default', vendorKey: 'b', modelKey: 'same' }, rpc);
+  const home = path.dirname(config());
+  const local = parse(fs.readFileSync(config(), 'utf8'));
+  local.model = { default: 'native-choice', provider: 'native-provider' };
+  fs.writeFileSync(config(), JSON.stringify(local));
+  expect(syncSavedBotModel(home, { officialWebapp: true })).toBe(true);
+  expect(parse(fs.readFileSync(config(), 'utf8')).model).toEqual(local.model);
+  expect(desiredBotModel(home)).toMatchObject({ model: 'native-choice', provider: 'native-provider' });
+});
+
 it('does not persist reasoning when the live gateway rejects it', async () => {
   const old = fs.readFileSync(config());
   rpc.mockImplementation(async (_profile?: unknown, method?: unknown) => { if (method === 'config.set') throw new Error('unsupported by current runtime'); return { providers: [] }; });

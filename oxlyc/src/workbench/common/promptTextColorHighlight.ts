@@ -6,6 +6,7 @@ import { Decoration, DecorationSet } from '@tiptap/pm/view'
 import { SearchQuery } from 'prosemirror-search'
 import { promptInlineDecoration } from './promptDisplayDecoration'
 import {
+  promptTextDisplayColor,
   readPromptTextColorRules,
   ruleAppliesToSurface,
   subscribePromptTextColorRules,
@@ -218,7 +219,7 @@ function buildBlockDecorations(
   })
   candidates.push(...collectSearchCandidates(state, position + 1, position + node.content.size + 1, rules, surface))
   return resolveCandidateRanges(candidates).map((range) => promptInlineDecoration(range.from, range.to, {
-    style: `color: ${range.color}`,
+    style: `color: ${promptTextDisplayColor(range.color)}`,
     'data-prompt-color-rule': range.ruleId,
   }))
 }

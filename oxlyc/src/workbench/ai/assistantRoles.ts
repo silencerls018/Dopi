@@ -73,21 +73,10 @@ export const BUILTIN_ASSISTANT_ROLES: readonly AssistantRoleDefinition[] = [
   },
 ] as const
 
-/** 五个默认岗位 id（导演/编剧/摄影/灯光/美术），核心班底不可删除。 */
-export const BUILTIN_ASSISTANT_ROLE_IDS: readonly string[] = BUILTIN_ASSISTANT_ROLES.map((role) => role.id)
-
 let customAssistantRoles: AssistantRoleDefinition[] = []
 
 export function setCustomAssistantRoles(roles: AssistantRoleDefinition[]): void {
   customAssistantRoles = roles.filter((role) => !BUILTIN_ASSISTANT_ROLES.some((item) => item.id === role.id))
-}
-
-/**
- * 兼容旧数据：5 个默认岗位永不可删，历史遗留的“已删除内置岗位”标记一律忽略，
- * 确保导演/编剧/摄影/灯光/美术始终出现在角色列表里。
- */
-export function setDisabledBuiltinRoles(_roleIds: Iterable<string>): void {
-  // no-op：默认岗位不可删除，旧标记不再生效。
 }
 
 export function listAssistantRoles(): readonly AssistantRoleDefinition[] {
