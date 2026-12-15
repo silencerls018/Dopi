@@ -21,7 +21,7 @@ Dopi 是一款 AI 影视创作桌面软件。把同一张图连到两个视频�
 
 ## 快速开始
 
-**[下载 Windows x64 安装包](https://github.com/silencerls018/Dopi/releases/latest/download/Dopi-win-x64.exe)**　·　[版本说明与 SHA-256 校验](https://github.com/silencerls018/Dopi/releases/latest)　·　[0.19.19 源码 ZIP](https://github.com/silencerls018/Dopi/archive/refs/tags/v0.19.19.zip)
+**[下载 Windows x64 安装包](https://github.com/silencerls018/Dopi/releases/latest/download/Dopi-win-x64.exe)**　·　[版本说明与 SHA-256 校验](https://github.com/silencerls018/Dopi/releases/latest)
 
 1. **安装 Dopi**　当前安装包未做代码签名。请先核对发布页的 SHA-256，再运行 `Dopi-win-x64.exe`。升级前请保存项目并退出旧版。
 2. **导入一张图**　新建项目，选择保存位置，把图片拖进画布。从节点边缘拉出连线，接到支持图片参考的视频节点。

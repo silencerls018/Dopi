@@ -14,7 +14,7 @@ Connect the same still to two video nodes. Each can use a different model and ca
 
 ## Quick start
 
-**[Download for Windows x64](https://github.com/silencerls018/Dopi/releases/latest/download/Dopi-win-x64.exe)** · [Release notes and checksums](https://github.com/silencerls018/Dopi/releases/latest) · [Source for 0.19.19](https://github.com/silencerls018/Dopi/archive/refs/tags/v0.19.19.zip)
+**[Download for Windows x64](https://github.com/silencerls018/Dopi/releases/latest/download/Dopi-win-x64.exe)** · [Release notes and checksums](https://github.com/silencerls018/Dopi/releases/latest)
 
 1. The installer is unsigned. Check its SHA-256 against the release page, save any open projects and close the previous version before running `Dopi-win-x64.exe`.
 2. Start a project and drag a still onto the canvas. Connect it to a video node that accepts an image reference.
