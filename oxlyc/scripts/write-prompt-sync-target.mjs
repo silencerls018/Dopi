@@ -14,4 +14,3 @@ if (url.protocol !== 'https:' || url.username || url.password || url.search || u
 }
 const output = path.join(appRoot, 'resources/prompt-library/sync-target.json')
 fs.writeFileSync(output, JSON.stringify({ remote: url.href, branch }, null, 2) + '\n')
-console.log(`Prompt sync target: ${url.origin}${url.pathname} (${branch})`)

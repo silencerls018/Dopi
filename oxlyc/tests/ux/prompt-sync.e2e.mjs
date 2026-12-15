@@ -103,5 +103,4 @@ await withProductionFixture('tests/ux/prompt-sync.fixture.tsx', 'prompt-sync', a
   await fs.mkdir('.artifacts/prompt-sync', { recursive: true })
   await page.screenshot({ path: '.artifacts/prompt-sync/manual-sync.png' })
   assert.deepEqual(errors, [])
-  console.log('PASS: six-click unlock, no automatic sync, progress stages, responsive controls, busy guard, list refresh, error preservation, English and narrow layout')
 })
