@@ -1,5 +1,5 @@
-import { explicitShotDiagramReferenceUrls, selectedShotBlockingLink, shotBlockingMentionRows } from './shotBlockingMentions'
-import { hasAssignedShotBlockingReferences, isBoundShotBlockingImage, shotBlockingLinksForCanvas } from './shotBlockingLinks'
+import { explicitShotDiagramReferenceUrls, rowsForLink, selectedShotBlockingLink } from './shotBlockingMentions'
+import { hasAssignedShotBlockingReferences, isBoundShotBlockingImage, shotBlockingLinksForCanvas, type ShotBlockingLink } from './shotBlockingLinks'
 import { isVideoReferenceImageUrl } from './drama/videoCardSubmission'
 
 type MediaNode = { id:string; kind:string; prompt?:string; meta?:Record<string,unknown>; result?:unknown; history?:unknown }
@@ -12,21 +12,44 @@ function mediaUrls(result: unknown): string[] {
     typeof url === 'string' && /^(?:https?:\/\/|file:\/\/\/|oxlyc-local:\/\/asset\/)/i.test(url))
 }
 
+/** A single canvas pass may check hundreds of connected videos against these same sources. */
+export function createPromptMediaIndex(nodes: readonly MediaNode[]) {
+  const byId = new Map(nodes.map(node => [node.id,node]))
+  let links: Map<string, ShotBlockingLink> | undefined
+  const owned = new Map<string, MediaNode>()
+  function assigned(video: MediaNode) {
+    if (!links) {
+      links = new Map()
+      for (const link of shotBlockingLinksForCanvas(nodes)) {
+        if (!links.has(link.videoId)) links.set(link.videoId, link)
+      }
+      for (const node of nodes) {
+        const id = node.meta?.blockingForVideoNodeId
+        if (typeof id === 'string' && !owned.has(id) && isBoundShotBlockingImage(node)) owned.set(id, node)
+      }
+    }
+    const link = links.get(video.id)
+    const own = owned.get(video.id)
+    return link && { link: selectedShotBlockingLink(video,link,byId,own), own }
+  }
+  return { byId, assigned }
+}
+
 /** An @ chip selects a file. Its graph edge must not replace it with the source's newer result. */
-export function promptMediaEdgeInputs(target: MediaNode | undefined, nodes: readonly MediaNode[], edges: readonly MediaEdge[]) {
+export function promptMediaEdgeInputs(target: MediaNode | undefined, nodes: readonly MediaNode[], edges: readonly MediaEdge[], index?: ReturnType<typeof createPromptMediaIndex>) {
   const pinnedEdgeIds = new Set<string>()
   const diagramEdgeIds = new Set<string>()
   const connected = new Set<string>()
   let pendingEndpoint = false
   if (target?.kind === 'video') {
     const incoming = edges.filter(edge => edge.target === target.id && (!edge.mode || edge.mode === 'reference' || edge.mode === 'character_ref'))
-    const sources = incoming.length ? new Map(nodes.map(node => [node.id,node])) : undefined
+    if (incoming.length) index ??= createPromptMediaIndex(nodes)
+    const sources = index?.byId
     const assigned = hasAssignedShotBlockingReferences(target) && incoming.some(edge => edge.viaPromptReference) ?
-      shotBlockingLinksForCanvas(nodes).find(item => item.videoId === target.id) : undefined
-    const link = assigned && sources ? selectedShotBlockingLink(target,assigned,sources,
-      nodes.find(n=>isBoundShotBlockingImage(n) && n.meta?.blockingForVideoNodeId===target.id)) : undefined
+      index?.assigned(target) : undefined
+    const link = assigned?.link
     const planned = [link?.startImageId,link?.endImageId,link?.momentImageId]
-    const rows = link ? shotBlockingMentionRows(target,nodes,link) : []
+    const rows = link && sources ? rowsForLink(link,sources,assigned?.own) : []
     for (const edge of incoming.sort((a,b) => (a.order ?? Infinity) - (b.order ?? Infinity))) {
       const source = sources?.get(edge.source)
       if (!source) continue

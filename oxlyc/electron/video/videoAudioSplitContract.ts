@@ -40,7 +40,9 @@ export type VideoAudioSplitJob = VideoAudioSplitInput & {
 }
 
 export type VideoAudioSplitKey = { requestId: string; projectId: string }
+export type VideoAudioSplitChange = Pick<VideoAudioSplitInput, 'projectId' | 'canvasId'>
 export type VideoAudioSplitBridge = {
+  onChanged?: (callback: (change: VideoAudioSplitChange) => void) => () => void
   start: (input: VideoAudioSplitInput) => Promise<VideoAudioSplitJob>
   chooseTrack: (input: VideoAudioSplitKey & { audioTrackIndex: number }) => Promise<VideoAudioSplitJob>
   list: (input: { projectId: string; canvasId: string }) => Promise<VideoAudioSplitJob[]>

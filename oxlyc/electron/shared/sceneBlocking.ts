@@ -49,6 +49,16 @@ export type SceneBlockingSnapshot = {
   canvasId?: string; canvasUnlinked?: boolean
   sourceIssue?: string; currentSourceRevision?: string; colors?: Record<string, string>
 }
+export const SHOT_REFERENCE_BATCH_SIZE = 24
+export type ShotReferenceBatch = {
+  projectId: string
+  canvases: { canvasId: string; knownVersion?: string }[]
+}
+/** Only omit the snapshot when its complete projection matches the caller's copy. */
+export type ShotReferenceResult = { canvasId: string } & (
+  | { version: string; snapshot?: SceneBlockingSnapshot }
+  | { error: string }
+)
 export type BlockingFramePatch = Partial<Omit<BlockingFrame, 'image'>>
 export type SceneBlockingPatch = {
   canvasId?: string
@@ -81,6 +91,8 @@ export type SceneBlockingBridge = {
   list(request: { projectId: string }): Promise<SceneBlockingSnapshot[]>
   inspect(request: SceneBlockingLookup): Promise<SceneBlockingSnapshot>
   inspectForShot?(request: SceneBlockingLookup): Promise<SceneBlockingSnapshot>
+  /** null means there is no board in this project, even beyond this batch. */
+  inspectForShots?(request: ShotReferenceBatch): Promise<ShotReferenceResult[] | null>
   inspectForEditor?(request: SceneBlockingLookup): Promise<SceneBlockingSnapshot>
   save(request: SceneBlockingSave): Promise<SceneBlockingSnapshot>
   adoptImage(request: SceneBlockingAdopt): Promise<SceneBlockingSnapshot>

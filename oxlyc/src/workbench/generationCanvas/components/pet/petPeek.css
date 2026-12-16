@@ -65,41 +65,111 @@
 @keyframes pet-big-thumb { 0% { transform: scale(1); } 38% { transform: scale(1.43); } 72% { transform: scale(1.15); } }
 @keyframes pet-exclaim { from { opacity: 0; scale: .3; } 45% { opacity: 1; scale: 1.17; } }
 
-/* The 512px cells share a lip at (392,230). Put that point at the
-   near edge of the node (102px,52px), outside the button's hit area. */
+/* Keep all motion inside the illustration. Only trackGrip moves the hit
+   target, so the lip pivot follows the same card edge through a drag. */
 .pet-gnaw-girl {
   left: 18px;
-  top: 3px;
+  top: calc(3px + var(--jaw));
   width: 110px;
   height: 110px;
   background-size: 300% 200%;
   background-repeat: no-repeat;
-  transform-origin: 79% 49%;
+  transform-origin: 84px calc(49px - var(--jaw));
   translate: -5px var(--step);
 }
 @media (prefers-reduced-motion: no-preference) {
-  .pet-gnaw-girl { transition: translate .17s ease-in-out, rotate .18s ease-out; }
-  [data-gnaw="climb"] .pet-gnaw-girl { animation: pet-clamber .73s both; }
-  [data-gnaw="inhale"] .pet-gnaw-girl { translate: -9px var(--step); rotate: -7deg; }
-  [data-gnaw="open"] .pet-gnaw-girl { translate: -6px var(--step); rotate: -5deg; }
-  [data-gnaw="open"][data-face="stars"] .pet-gnaw-girl { rotate: -11deg; }
-  [data-gnaw="chomp"] .pet-gnaw-girl {
-    translate: 3px var(--step);
-    rotate: 3deg;
-    transition-duration: .1s;
-    animation: pet-chomp .32s ease-out;
+  .pet-gnaw-girl {
+    --reach: 6px;
+    --lean: -5deg;
+    transition: translate .21s ease-out;
+    animation-duration: var(--beat);
+    animation-fill-mode: both;
+    animation-timing-function: ease-in-out;
   }
-  [data-gnaw="taste"] .pet-gnaw-girl { animation: pet-full-cheeks .48s ease-in-out 2; }
-  [data-gnaw="taste"][data-face="worried"] .pet-gnaw-girl { animation: pet-bitter .75s ease-in-out; }
-  [data-gnaw="release"] .pet-gnaw-girl { animation: pet-hop-off .35s ease-in both; }
+  [data-pet-snack="sneak"] .pet-gnaw-girl { --reach: 4px; --lean: -3deg; }
+  [data-pet-snack="crunch"] .pet-gnaw-girl { --reach: 8px; --lean: -7deg; }
+  [data-pet-snack="gulp"] .pet-gnaw-girl { --reach: 11px; --lean: -10deg; }
+  [data-gnaw="climb"] .pet-gnaw-girl { animation-name: pet-clamber; }
+  [data-gnaw="inhale"] .pet-gnaw-girl { animation-name: pet-bite-inhale; }
+  [data-gnaw="open"] .pet-gnaw-girl {
+    translate: 0 var(--step);
+    animation-name: pet-bite-reach;
+  }
+  [data-gnaw="chomp"] .pet-gnaw-girl {
+    translate: 0 var(--step);
+    animation-name: pet-chomp;
+    animation-timing-function: ease-out;
+  }
+  [data-gnaw="watch"] .pet-gnaw-girl { animation-name: pet-peek-around; }
+  [data-gnaw="tug"] .pet-gnaw-girl { animation-name: pet-bite-pull; translate: 0 var(--step); }
+  [data-gnaw="chew"] .pet-gnaw-girl { animation-name: pet-full-cheeks; }
+  [data-gnaw="nuzzle"] .pet-gnaw-girl { animation-name: pet-rub-cheek; }
+  [data-gnaw="swallow"] .pet-gnaw-girl { animation-name: pet-bite-swallow; }
+  [data-gnaw="taste"] .pet-gnaw-girl { animation-name: pet-full-cheeks; }
+  [data-gnaw="taste"][data-face="worried"] .pet-gnaw-girl { animation-name: pet-bitter; }
+  [data-gnaw="release"] .pet-gnaw-girl { animation-name: pet-hop-off; }
+
+  /* The jaw pulses independently of her hands and fringe. Reuse the
+     currently drawn cheek with a feathered edge and the same lip pivot. */
+  :is([data-gnaw="chomp"], [data-gnaw="chew"]) .pet-gnaw-girl::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: inherit;
+    transform-origin: inherit;
+    mask-image: radial-gradient(ellipse 22px 12px at 80px calc(49px - var(--jaw)), black 62%, transparent);
+    animation: pet-bite-cheeks var(--beat) ease-in-out;
+  }
+  [data-gnaw="chew"] .pet-gnaw-girl::after { animation-duration: calc(var(--beat) * .5); animation-iteration-count: 2; }
 }
 @keyframes pet-clamber {
   0% { transform: translate(-18px, 9px) rotate(-18deg); }
   44% { transform: translate(3px, -6px) rotate(8deg); }
   72% { transform: translateY(2px) rotate(-3deg); }
 }
-@keyframes pet-chomp { 34% { transform: rotate(6deg); } 72% { transform: rotate(-2deg); } }
-@keyframes pet-full-cheeks { 50% { transform: rotate(-7deg) translateY(-2px); } }
+@keyframes pet-bite-inhale {
+  70%, 100% { transform: translateX(calc(-1 * var(--reach))) rotate(var(--lean)); }
+}
+@keyframes pet-bite-reach {
+  0% { transform: translateX(calc(-1 * var(--reach))) rotate(var(--lean)); }
+  48% { transform: translateX(calc(-.65 * var(--reach))) rotate(var(--lean)); }
+  92%, 100% { transform: translateX(2px); }
+}
+@keyframes pet-chomp {
+  0% { transform: translateX(2px); }
+  14% { transform: translateX(3px) rotate(3deg); }
+  53% { transform: translateX(calc(-.52 * var(--reach))) rotate(calc(-.72 * var(--lean))); }
+  100% { transform: translateX(-2px); }
+}
+@keyframes pet-bite-cheeks {
+  22% { transform: scale(1.06, .92); }
+  52% { transform: scale(.98, 1.12) translateY(.7px); }
+  74% { transform: scale(1.02, .98); }
+}
+@keyframes pet-peek-around {
+  42%, 61% { transform: translate(-11px, -2px) rotate(-8deg); }
+  82% { transform: translate(-4px, 0) rotate(1deg); }
+}
+@keyframes pet-bite-pull {
+  27% { transform: translateX(1px) rotate(-2deg); }
+  63% { transform: translateX(-4px) rotate(7deg); }
+  79% { transform: translateX(-13px) rotate(-4deg); }
+  100% { transform: translateX(-7px); }
+}
+@keyframes pet-full-cheeks {
+  22% { transform: translate(-4px, 1px) rotate(3deg); }
+  46% { transform: translate(-7px, -2px) rotate(-3deg); }
+  74% { transform: translate(-5px, 1px) rotate(2deg); }
+}
+@keyframes pet-rub-cheek {
+  32% { transform: translate(1px, 2px) rotate(6deg); }
+  70% { transform: translate(1px, -2px) rotate(-4deg); }
+}
+@keyframes pet-bite-swallow {
+  36% { transform: translate(-8px, -4px) rotate(-8deg); }
+  67% { transform: translate(-6px, 2px) rotate(2deg); }
+  85% { transform: translate(-5px, -1px) rotate(-2deg); }
+}
 @keyframes pet-hop-off { 45% { transform: translate(-6px, -7px); } to { transform: translate(-21px, 1px) rotate(-16deg); } }
 @keyframes pet-bitter {
   20%, 44% { transform: rotate(-4deg); }

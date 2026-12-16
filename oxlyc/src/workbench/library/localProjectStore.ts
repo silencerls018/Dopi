@@ -20,6 +20,7 @@ import type {
 import { deriveProjectCoverFromRaw } from '../project/projectCoverDerive'
 import { refreshAllProjectAssets } from '../assets/useAllProjectAssets'
 import { getDesktopBridge } from '../../desktop/bridge'
+import { scheduleAfterWindowReturn } from '../common/scheduleAfterWindowReturn'
 import i18n from '../../i18n'
 
 const LOCAL_PROJECTS_SWR_KEY = 'oxlyc:local-projects:v1'
@@ -85,7 +86,7 @@ export function listLocalProjects(): LocalProjectSummary[] {
   return listProjectRecords()
 }
 
-export function useLocalProjects(): {
+export function useLocalProjects(deferFocusRefresh = false): {
   projects: LocalProjectSummary[]
   refreshProjects: () => void
 } {
@@ -96,13 +97,40 @@ export function useLocalProjects(): {
       revalidateOnMount: true,
       revalidateIfStale: false,
       // 从 Claude Code/外部 MCP 切回 oxlyc 聚焦时重读列表——外部新建的项目立刻出现（治「看不到新建项目」）。
-      revalidateOnFocus: true,
+      revalidateOnFocus: !deferFocusRefresh,
       revalidateOnReconnect: false,
     },
   )
   const refreshProjects = React.useCallback(() => {
     void mutateProjects().catch(() => { /* SWR retains the previous list on failure. */ })
   }, [mutateProjects])
+  React.useEffect(() => {
+    if (!deferFocusRefresh) return
+    // The studio needs the list for its project switcher, but other projects'
+    // summaries can wait for this canvas and its own assets to start rendering.
+    let cancel: (() => void) | undefined
+    let timer: ReturnType<typeof setTimeout> | undefined
+    let lastRefresh = -Infinity
+    const clear = () => { cancel?.(); clearTimeout(timer) }
+    const onReturn = () => {
+      clear()
+      if (document.hidden) return
+      cancel = scheduleAfterWindowReturn(() => {
+        // Match SWR's default focus throttle, retaining the latest external edit.
+        timer = setTimeout(() => {
+          lastRefresh = performance.now()
+          refreshProjects()
+        }, Math.max(250, 5000 - (performance.now() - lastRefresh)))
+      })
+    }
+    window.addEventListener('focus', onReturn)
+    document.addEventListener('visibilitychange', onReturn)
+    return () => {
+      clear()
+      window.removeEventListener('focus', onReturn)
+      document.removeEventListener('visibilitychange', onReturn)
+    }
+  }, [deferFocusRefresh, refreshProjects])
   return {
     projects: data ?? [],
     refreshProjects,

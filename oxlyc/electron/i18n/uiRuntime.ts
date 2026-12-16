@@ -44,6 +44,7 @@ export const uiRuntime = {
   "turnStoriesIntoCharacterDesignsScenesStoryboardsAnd": {"zh":"把故事变成角色设定、场景、分镜与视频提示词，兼顾画面风格和跨镜一致性。","en":"Turn stories into character designs, scenes, storyboards, and video prompts with consistent visual style across shots."},
   "preferredAspectRatio": {"zh":"期望比例","en":"Preferred aspect ratio"},
   "preferredResolution": {"zh":"期望分辨率","en":"Preferred resolution"},
+  "preferredVideoResolution": {"zh":"期望分辨率（仅写入提示词）","en":"Preferred resolution (prompt only)"},
   "refreshedModelsAndVoices": {"zh":"已刷新 {{value1}} 个模型、{{value2}} 个音色。{{value3}}{{value4}}","en":"Refreshed {{value1}} models and {{value2}} voices. {{value3}}{{value4}}"},
   "couldNotRefreshElevenlabs": {"zh":"ElevenLabs 刷新失败。","en":"Could not refresh ElevenLabs."},
   "voiceCreated": {"zh":"音色「{{value1}}」已创建（{{value2}}）。{{value3}}{{value4}}","en":"Voice “{{value1}}” created ({{value2}}). {{value3}}{{value4}}"},

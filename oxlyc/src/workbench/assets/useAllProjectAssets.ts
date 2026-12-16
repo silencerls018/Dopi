@@ -4,6 +4,7 @@ import { getDesktopActiveProjectId, subscribeDesktopActiveProjectIdChange } from
 import { buildWorkspaceFileUrl } from '../explorer/workspaceFileDrag'
 import React from 'react'
 import { useProjectCanvasStore } from '../project/projectCanvasStore'
+import { scheduleAfterWindowReturn } from '../common/scheduleAfterWindowReturn'
 import { audioDisplayName, type AssetKind, type AssetRef } from './assetTypes'
 
 type AllProjectAssetsSnapshot = {
@@ -116,6 +117,7 @@ export function subscribeAllProjectAssets(key: AssetSubscriptionKey, { next }: S
   let checkStaleProjects = false
   const dirtyProjects = new Set<string>()
   const checkedAt = new Map<string, number>()
+  let cancelFocus: (() => void) | undefined
   let timer: ReturnType<typeof setTimeout> | undefined
   let frame: number | undefined
   const clearFrame = () => {
@@ -127,7 +129,6 @@ export function subscribeAllProjectAssets(key: AssetSubscriptionKey, { next }: S
     running = true
     const version = revision
     const current = () => !disposed && version === revision
-    next(null, (state) => ({ assets: state?.assets ?? [], loading: true }))
     try {
       const projectIds = new Set(scope ? [scope] : parseProjectIds(
         desktop.projects.listAsync ? await desktop.projects.listAsync() : desktop.projects.list(),
@@ -169,13 +170,17 @@ export function subscribeAllProjectAssets(key: AssetSubscriptionKey, { next }: S
               if (ref && !loaded.has(ref.renderUrl)) loaded.set(ref.renderUrl, ref)
             }
             cursor = page.cursor
-            if (frame === undefined) frame = window.requestAnimationFrame(() => publish(true))
+            // First load streams early pages. A recheck keeps the complete old list
+            // until the replacement is ready, avoiding repeated full-list sorts.
+            if (cursor && !checkedAt.has(projectId) && frame === undefined) {
+              frame = window.requestAnimationFrame(() => publish(true))
+            }
           } while (cursor)
           completed.add(projectId)
           checkedAt.set(projectId, Date.now())
           dirtyProjects.delete(projectId)
           // Commit completed projects before a later refresh can cancel the frame.
-          publish(true)
+          if (dirtyProjects.size) publish(true)
         } catch { /* A failed project must not erase its last successful snapshot. */ }
         if (!current()) return
       }
@@ -203,11 +208,15 @@ export function subscribeAllProjectAssets(key: AssetSubscriptionKey, { next }: S
     if (projectId) dirtyProjects.add(projectId)
     enqueue()
   }
-  const refreshOnFocus = () => {
+  const revalidate = () => {
     // Recheck the current project for external edits. Background projects are
     // revalidated on focus after 30s, rather than rescanned on every window hop.
     checkStaleProjects = true
     refreshProject(scope ?? getDesktopActiveProjectId())
+  }
+  const refreshOnFocus = () => {
+    cancelFocus?.()
+    cancelFocus = scheduleAfterWindowReturn(revalidate)
   }
   const refreshRequested = (event: Event) => {
     const projectId = event instanceof CustomEvent ? event.detail?.projectId : undefined
@@ -221,6 +230,7 @@ export function subscribeAllProjectAssets(key: AssetSubscriptionKey, { next }: S
   enqueue()
   return () => {
     disposed = true
+    cancelFocus?.()
     clearFrame()
     if (timer) clearTimeout(timer)
     unsubscribeAssets?.()

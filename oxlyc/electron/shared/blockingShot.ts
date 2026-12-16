@@ -5,7 +5,7 @@ import { videoAssetReferenceRange, videoAssetSectionHeader } from './assetRefere
 import { isBoundShotBlockingImage } from './shotBlockingLinks'
 import { isOrdinaryImageEdge, shotDiagramSources, type ShotDiagramEdge, type ShotDiagramNode } from './shotBlockingAssetEdges'
 import { explicitShotDiagramReferences, shotDiagramMarkerInstruction } from './shotBlockingMentions'
-import { promptMediaEdgeInputs } from './promptMediaEdges'
+import { createPromptMediaIndex, promptMediaEdgeInputs } from './promptMediaEdges'
 import { blockingNodeActionText, readBlockingNodeExcerpt } from './blockingNodeExcerpt'
 import { blockingExcerptPositions } from './blockingExcerptPositions'
 import { blockingTimedEnding } from './blockingTimedEnding'
@@ -14,38 +14,99 @@ import type { BlockingEndChoice, BlockingFrame, BlockingPhase, BlockingShotEndpo
 
 export const sceneBlockingCueKey = 'scene-default'
 
-/** Prefer an addressed node. A number or title can stand in only when unique among the scene's shots. */
-export function blockingShotKeys(node: ShotNode, sceneNodes: readonly ShotNode[], sceneId?: string): string[] {
-  if (!sameScene(node, sceneId) || node.meta?.projectReferenceProxy || node.meta?.classificationMirrorOf) return []
+const shotAlias = {
+  number: numberedShot,
+  title: (shot: ShotNode) => shot.title?.trim(),
+  draft: (shot: ShotNode) => shot.meta?.sceneDraftKey,
+}
+
+/** Only compare shots sharing an alias. Keep each alias type separate and exclude
+ * the whole take family, including older cyclic or partially linked drafts. */
+function createShotKeyLookup(sceneNodes: readonly ShotNode[], sceneId?: string, single = false) {
   const byId = new Map(sceneNodes.map(n => [n.id, n]))
+  const same = new Map<ShotNode, boolean>()
+  function matches(shot: ShotNode) {
+    if (single) return sameScene(shot, sceneId)
+    const cached = same.get(shot)
+    if (cached !== undefined) return cached
+    const value = sameScene(shot, sceneId)
+    same.set(shot, value)
+    return value
+  }
+  const families = new Map<ShotNode, { family: ShotNode[]; ids: Set<string> }>()
   const chain = (shot: ShotNode) => {
+    const cached = families.get(shot)
+    if (cached) return cached
     const family = [shot]
     const seen = new Set([shot.id])
     let current = shot
     for (;;) {
       const id = current.regeneratedFrom || current.derivedFrom || current.meta?.sceneBlockingShotKey
       const parent = typeof id === 'string' ? byId.get(id) : undefined
-      if (!parent || seen.has(parent.id) || (parent.kind && shot.kind && parent.kind !== shot.kind) || !sameScene(parent, sceneId)) break
+      if (!parent || seen.has(parent.id) || (parent.kind && shot.kind && parent.kind !== shot.kind) || !matches(parent)) break
       family.push(parent); seen.add(parent.id); current = parent
     }
-    return family
+    const result = { family, ids: seen }
+    if (!single) families.set(shot, result)
+    return result
   }
-  const family = chain(node)
-  const ancestor = family[family.length - 1].id
-  const peers = sceneNodes.filter(n => (!n.kind || !node.kind || n.kind === node.kind) && !n.meta?.projectReferenceProxy &&
-    !n.meta?.classificationMirrorOf && sameScene(n, sceneId) && !chain(n).some(parent => parent.id === ancestor))
-  const keys: string[] = family.map(n => n.id)
-  for (const shot of family) {
-    const draft = shot.meta?.sceneDraftKey
-    if (typeof draft === 'string' && draft && !peers.some(n => n.meta?.sceneDraftKey === draft)) keys.push(draft)
-    const link = shot.meta?.sceneBlockingShotKey
-    if (typeof link === 'string' && link && (!byId.has(link) || family.some(n => n.id === link))) keys.push(link)
+  const numbers = new Map<ShotNode, string>()
+  const aliases = new Map<string, ShotNode[]>()
+  function claim(field: keyof typeof shotAlias, value: unknown, shot: ShotNode) {
+    if (!value || typeof value !== 'string') return
+    const key = field + value
+    const list = aliases.get(key)
+    if (list) list.push(shot)
+    else aliases.set(key, [shot])
+  }
+  const eligible = (n: ShotNode) => !n.meta?.projectReferenceProxy && !n.meta?.classificationMirrorOf && matches(n)
+  if (!single) for (const shot of sceneNodes) {
+    if (!eligible(shot)) continue
     const number = numberedShot(shot)
-    if (number && !peers.some(n => numberedShot(n) === number)) keys.push(number)
-    const title = shot.title?.trim()
-    if (title && title !== sceneBlockingCueKey && !parseBlockingShotNumberKey(title) && !peers.some(n => n.title?.trim() === title)) keys.push(title)
+    numbers.set(shot, number)
+    claim('number', number, shot)
+    claim('title', shotAlias.title(shot), shot)
+    claim('draft', shotAlias.draft(shot), shot)
   }
-  return [...new Set(keys)]
+  // A long chain of retries can all claim the same title and number. Check the
+  // competing claims once for that family, not once for each of its ancestors.
+  const owners = new Map<ShotNode[], { ancestor: string; kind?: string }>()
+  return (node: ShotNode): string[] => {
+    if (!eligible(node)) return []
+    const { family, ids } = chain(node)
+    const ancestor = family[family.length - 1].id
+    const sameKind = (other: ShotNode) => !other.kind || !node.kind || other.kind === node.kind
+    // Isolated submissions and legacy callers only need one shot. Don't build
+    // alias indexes for the entire canvas each time they ask for a single key.
+    const peers = single ? sceneNodes.filter(other => sameKind(other) && eligible(other) && !chain(other).ids.has(ancestor)) : undefined
+    const unique = (field: keyof typeof shotAlias, value: string) => {
+      if (peers) return !peers.some(other => shotAlias[field](other) === value)
+      const others = aliases.get(field + value)
+      if (!others) return true
+      const owner = owners.get(others)
+      if (owner && owner.ancestor === ancestor && owner.kind === node.kind) return true
+      if (others.some(other => sameKind(other) && !chain(other).ids.has(ancestor))) return false
+      if (others.length > 1) owners.set(others, { ancestor, kind: node.kind })
+      return true
+    }
+    const keys = new Set(ids)
+    for (const shot of family) {
+      const draft = shot.meta?.sceneDraftKey
+      if (typeof draft === 'string' && draft && unique('draft', draft)) keys.add(draft)
+      const link = shot.meta?.sceneBlockingShotKey
+      if (typeof link === 'string' && link && (!byId.has(link) || ids.has(link))) keys.add(link)
+      const number = numbers.get(shot) ?? numberedShot(shot)
+      if (number && unique('number', number)) keys.add(number)
+      const title = shot.title?.trim()
+      if (title && title !== sceneBlockingCueKey && !parseBlockingShotNumberKey(title) && unique('title', title)) keys.add(title)
+    }
+    return [...keys]
+  }
+}
+
+/** Prefer an addressed node. A number or title can stand in only when unique among the scene's shots. */
+export function blockingShotKeys(node: ShotNode, sceneNodes: readonly ShotNode[], sceneId?: string): string[] {
+  return createShotKeyLookup(sceneNodes, sceneId, true)(node)
 }
 
 const statedLocation = /^(?:(?:仍然|依旧|还|正|仍|则|也|都)\s*)?(?:位于|身处|(?:站|坐|蹲|跪|躺|趴|倚|靠|立|停|留|贴|守)(?:在|于)|在(?!看|望|注视|说|听|找|做)(?=.*(?:[侧边旁端内外前后上下间区处]|中央|门口|入口|出口))|(?:(?:is|stands?|sits?|lies|kneels?|rests?)\s+)?(?:at|on|in|near|beside|behind|by|inside|outside|opposite)\b)/u
@@ -154,7 +215,7 @@ function nodeScript(node: PromptNode) {
 }
 
 /** A shared full-scene excerpt cannot place one cut. Its own timed storyboard can still specify that cut. */
-function nodePositions(node: PromptNode, peers: readonly PromptNode[], sceneId?: string | null) {
+function nodePositions(node: PromptNode, matchingScripts: (signature: string) => readonly PromptNode[], sceneId?: string | null) {
   if (node.kind && node.kind !== 'video') return
   const script = nodeScript(node)
   const headings = script.text.split(/\r?\n/u).map(line => videoScene({ kind: 'video',
@@ -163,25 +224,60 @@ function nodePositions(node: PromptNode, peers: readonly PromptNode[], sceneId?:
   const expected = sceneId && /^(?:SC(?:ENE)?[ .:_-]*)?\d+(?:[-－]\d+)*$/iu.test(sceneId) ? sceneId : namedScene ?? headings[0]
   if (headings.some(id => !compatibleScenes(expected, id))) return
   const takeIds = [node.id, node.regeneratedFrom, node.meta?.sceneBlockingShotKey].filter((v): v is string => typeof v === 'string' && !!v)
-  const duplicated = !!script.text && peers.some(other => other !== node && (!node.id || other.id !== node.id) &&
-    (!other.kind || other.kind === 'video') && !other.meta?.projectReferenceProxy && !other.meta?.classificationMirrorOf &&
-    ![other.id, other.regeneratedFrom, other.meta?.sceneBlockingShotKey].some(id => typeof id === 'string' && takeIds.includes(id)) &&
-    sameScene(other, sceneId || undefined) && nodeScript(other).signature === script.signature)
+  const duplicated = !!script.text && matchingScripts(script.signature).some(other => other !== node && (!node.id || other.id !== node.id) &&
+    ![other.id, other.regeneratedFrom, other.meta?.sceneBlockingShotKey].some(id => typeof id === 'string' && takeIds.includes(id)))
   const spatial = script.text && !duplicated ? blockingExcerptPositions(script.text) : undefined
   const timed = blockingTimedEnding(blockingNodeActionText(node.prompt || ''), node.title)
   if (timed) return { start: spatial?.start, end: timed, endSource: 'timing' as const }
   return spatial ? { ...spatial, endSource: 'script' as const } : undefined
 }
 
+/** A pass owns one immutable set of peers. Parse excerpts and build continuity
+ * order only if a binding actually requests a script or the previous cut. */
+function createShotContext(peers: readonly PromptNode[], sceneId: string | null) {
+  let scripts: Map<string, PromptNode[]> | undefined
+  const matchingScripts = (signature: string) => {
+    if (!scripts) {
+      scripts = new Map()
+      for (const other of peers) {
+        if ((other.kind && other.kind !== 'video') || other.meta?.projectReferenceProxy ||
+            other.meta?.classificationMirrorOf || !sameScene(other, sceneId || undefined)) continue
+        const key = nodeScript(other).signature
+        const list = scripts.get(key)
+        if (list) list.push(other)
+        else scripts.set(key, [other])
+      }
+    }
+    return scripts.get(signature) ?? []
+  }
+  type NamedShot = ShotNode & PromptNode
+  let shots: NamedShot[] | undefined
+  const namedShots = () => shots ??= peers.filter((shot): shot is NamedShot => !!shot.id)
+  let keys: ReturnType<typeof createShotKeyLookup> | undefined
+  let order: Map<string, NamedShot | undefined> | undefined
+  return {
+    positions: (node: PromptNode) => nodePositions(node, matchingScripts, sceneId),
+    keys(shot: ShotNode) {
+      keys ??= createShotKeyLookup(namedShots(), sceneId ?? undefined)
+      return keys(shot)
+    },
+    previous: (id: string) => {
+      order ??= new Map(blockingShotSequence(namedShots(), sceneId).map(row => [row.shot.id, row.previous]))
+      return order.get(id)
+    },
+  }
+}
+type ShotContext = ReturnType<typeof createShotContext>
+
 type BaseShotUsage = {
   cue: string; source: 'shot' | 'script' | 'timing' | 'scene' | 'none'; phase?: BlockingPhase
   start?: string; end?: string; endSource?: 'script' | 'timing'; endPending?: boolean
 }
 
-function baseShotUsage(snapshot: SceneBlockingSnapshot, keys: readonly (string | undefined)[], node: PromptNode | undefined, peers: readonly PromptNode[], mode: 'suggestions' | 'assigned' = 'suggestions'): BaseShotUsage {
+function baseShotUsage(snapshot: SceneBlockingSnapshot, keys: readonly (string | undefined)[], node: PromptNode | undefined, context: ShotContext, mode: 'suggestions' | 'assigned' = 'suggestions'): BaseShotUsage {
   const none: BaseShotUsage = { source: 'none', cue: '' }
   const record = snapshot.record
-  const local = () => node && nodePositions(node, peers, snapshot.sceneId)
+  const local = () => node && context.positions(node)
   function fromPhase(phase: BlockingPhase, source: 'shot' | 'scene'): BaseShotUsage {
     const layout = phaseLayout(snapshot, phase)
     if (!layout) return { ...none, phase }
@@ -264,12 +360,16 @@ function endpointChoices(snapshot: SceneBlockingSnapshot, keys: readonly (string
 }
 
 export function resolveBlockingShotUsage(snapshot: SceneBlockingSnapshot, keys: readonly (string | undefined)[], node?: PromptNode, peers: readonly PromptNode[] = [], mode: 'suggestions' | 'assigned' = 'suggestions'): BlockingShotUsage {
+  return shotUsage(snapshot, keys, node, createShotContext(peers, snapshot.sceneId), mode)
+}
+
+function shotUsage(snapshot: SceneBlockingSnapshot, keys: readonly (string | undefined)[], node: PromptNode | undefined, context: ShotContext, mode: 'suggestions' | 'assigned'): BlockingShotUsage {
   const record = snapshot.record
   if (!keys.some(Boolean) || snapshot.sourceIssue || snapshot.canvasUnlinked || (record && record.sceneId !== snapshot.sceneId) ||
     (node && (node.meta?.projectReferenceProxy || node.meta?.classificationMirrorOf || !sameScene(node, snapshot.sceneId || undefined)))) {
     return { cue: '', source: 'none', endpoints: { start: noEndpoint, end: noEndpoint } }
   }
-  const base = baseShotUsage(snapshot, keys, node, peers, mode)
+  const base = baseShotUsage(snapshot, keys, node, context, mode)
   const choices = endpointChoices(snapshot, keys)
   if (!choices.start && !choices.end) return { ...base, endpoints: { start: baseEndpoint(base, 'start'), end: baseEndpoint(base, 'end') } }
 
@@ -280,7 +380,7 @@ export function resolveBlockingShotUsage(snapshot: SceneBlockingSnapshot, keys: 
       return { source: 'board', slot: choice, text, ...(!text && { unavailable: true, reason: 'no-position' as const }) }
     }
     if (choice === 'script') {
-      const pos = shot && nodePositions(shot, peers, snapshot.sceneId)
+      const pos = shot && context.positions(shot)
       const text = pos?.[side] ?? ''
       return { source: side === 'end' && pos ? pos.endSource : 'script', text, ...(!text && { unavailable: true, reason: 'no-position' as const }) }
     }
@@ -288,18 +388,16 @@ export function resolveBlockingShotUsage(snapshot: SceneBlockingSnapshot, keys: 
   }
 
   function previousEnd(fromShotId: string): BlockingEndpointUsage {
-    const shots = peers.filter((other): other is ShotNode & PromptNode => !!other.id)
-    const sequence = new Map(blockingShotSequence(shots, snapshot.sceneId).map(row => [row.shot.id, row.previous]))
     let current = node?.id
     let requested = fromShotId
     const seen = new Set<string>()
     // A held position can pass through any number of cuts. Follow only the explicitly requested, still-adjacent IDs.
     while (current && !seen.has(current)) {
       seen.add(current)
-      const previous = sequence.get(current)
+      const previous = context.previous(current)
       if (!previous || previous.id !== requested) break
       let keysForPrevious: string[] | undefined
-      const previousKeys = () => keysForPrevious ??= blockingShotKeys(previous, shots, snapshot.sceneId ?? undefined)
+      const previousKeys = () => keysForPrevious ??= context.keys(previous)
       const own = record?.shotEndpoints?.[previous.id]
       const pair = own?.end && (own.end !== 'start' || own.start) ? own : endpointChoices(snapshot, previousKeys())
       if (pair.end === 'start' && typeof pair.start === 'object') {
@@ -308,7 +406,7 @@ export function resolveBlockingShotUsage(snapshot: SceneBlockingSnapshot, keys: 
         continue
       }
       const side = pair.end === 'start' ? 'start' : 'end'
-      const position = direct(pair[side], side, previous, () => baseShotUsage(snapshot, previousKeys(), previous, peers))
+      const position = direct(pair[side], side, previous, () => baseShotUsage(snapshot, previousKeys(), previous, context))
       return { ...position, source: 'previous', fromShotId, ...(!position.text && !position.omitted && { unavailable: true, reason: 'no-position' as const }) }
     }
     return { source: 'previous', fromShotId, text: '', unavailable: true, reason: 'not-adjacent' }
@@ -333,22 +431,55 @@ export function canvasShotUsage(node: ShotDiagramNode, nodes: readonly ShotDiagr
   return resolveBlockingShotUsage(snapshot, keys, node, nodes, isBoundShotBlockingImage(node) ? 'suggestions' : 'assigned')
 }
 
+/** Reuse only within this snapshot. The next pass must see edits, retries and removals. */
+export function createCanvasShotLookup(nodes: readonly ShotDiagramNode[], edges: readonly ShotDiagramEdge[], snapshot: SceneBlockingSnapshot) {
+  const context = createShotContext(nodes, snapshot.sceneId)
+  let hasReadyDiagram: ReturnType<typeof createDiagramLookup> | undefined
+  return {
+    usage(node: ShotDiagramNode) {
+      const keys = snapshot.record ? context.keys(node) : [node.id]
+      return shotUsage(snapshot, keys, node, context, isBoundShotBlockingImage(node) ? 'suggestions' : 'assigned')
+    },
+    hasReadyDiagram(node: ShotDiagramNode) {
+      hasReadyDiagram ??= createDiagramLookup(nodes, edges)
+      return hasReadyDiagram(node)
+    },
+  }
+}
+
 const referenceLabel = '本镜站位（自动同步）：'
 const standaloneReferenceLabel = '本镜站位（场次引用）：'
 const managedLine = /\r?\n[ \t]*本镜站位（(?:自动同步|场次引用)）：[^\r\n]*/gu
 
 /** Use the per-shot drawing when this video's prompt pins its file or an incoming edge supplies it. */
 export function hasReadyShotDiagramReference(video: ShotDiagramNode, nodes: readonly ShotDiagramNode[], edges: readonly ShotDiagramEdge[]) {
-  if (video.kind !== 'video') return false
+  return video.kind === 'video' && createDiagramLookup(nodes, edges)(video)
+}
+
+function createDiagramLookup(nodes: readonly ShotDiagramNode[], edges: readonly ShotDiagramEdge[]) {
   const drawings = nodes.filter(isBoundShotBlockingImage)
-  if (!drawings.length) return false
-  if (video.prompt?.includes('@[asset:')) {
-    const {sourcesByUrl} = shotDiagramSources(drawings)
-    if (explicitShotDiagramReferences(video.prompt, new Set(sourcesByUrl.keys())).length) return true
-  }
+  if (!drawings.length) return () => false
   const sources = new Set(drawings.map(image => image.id))
-  const connected = edges.filter(edge => edge.target === video.id && isOrdinaryImageEdge(edge) && sources.has(edge.source))
-  return connected.length > 0 && promptMediaEdgeInputs(video, nodes, connected).connectedDiagramUrls.length > 0
+  const incoming = new Map<string, ShotDiagramEdge[]>()
+  for (const edge of edges) {
+    if (!isOrdinaryImageEdge(edge) || !sources.has(edge.source)) continue
+    const list = incoming.get(edge.target)
+    if (list) list.push(edge)
+    else incoming.set(edge.target, [edge])
+  }
+  let urls: Set<string> | undefined
+  let media: ReturnType<typeof createPromptMediaIndex> | undefined
+  return (video: ShotDiagramNode) => {
+    if (video.kind !== 'video') return false
+    if (video.prompt?.includes('@[asset:')) {
+      urls ??= new Set(shotDiagramSources(drawings).sourcesByUrl.keys())
+      if (explicitShotDiagramReferences(video.prompt, urls).length) return true
+    }
+    const connected = incoming.get(video.id)
+    if (!connected) return false
+    media ??= createPromptMediaIndex(nodes)
+    return promptMediaEdgeInputs(video, nodes, connected, media).connectedDiagramUrls.length > 0
+  }
 }
 
 /** The video editor and the submitted prompt must show the same instructions. */

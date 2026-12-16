@@ -5,6 +5,7 @@ import { planVisit, type NodeVisit } from './petVisits'
 import type { Beat } from './petStories'
 import { snacks, type Snack } from './petGnaw'
 import { GRIP_MOUTH } from './petGrip'
+import { biteMark } from './petBiteMark'
 
 const tossProps = ['brick', 'bomb', 'hammer', 'duck', 'bunny'] as const
 export type TossProp = typeof tossProps[number]
@@ -59,19 +60,7 @@ function bite(scene: NodeVisit, snack: Snack, count: number, rise: number) {
   const x = side === 1 ? 0 : card.offsetWidth
   const points = ['-200% -200%', '300% -200%', '300% 300%', '-200% 300%']
   const cut = [`${x - side * 150}px ${y - 2.5 * radius}px`]
-  if (snack === 'heart') {
-    // The notch opens onto the card edge, so there is no loose island.
-    for (const [dx, dy] of [[0, -.56], [.08, -.8], [.26, -.96], [.53, -1], [.8, -.91], [1, -.68],
-      [1.2, -.91], [1.47, -1], [1.74, -.96], [1.92, -.8], [2, -.56], [1.96, -.27],
-      [1.8, 0], [1, .85], [.2, 0], [0, -.27]]) {
-      cut.push(`${x + side * dx * radius}px ${y + dy * radius}px`)
-    }
-  } else {
-    for (let i = 0; i <= 30; i++) {
-      const depth = radius * (1.52 - .52 * Math.cos(i * Math.PI / 5) - Math.abs(i - 15) / 15)
-      cut.push(`${x + side * depth}px ${y + (i - 15) * radius / 6}px`)
-    }
-  }
+  for (const [dx, dy] of biteMark(snack, count, radius)) cut.push(`${x + side * dx}px ${y + dy}px`)
   cut.push(`${x - side * 150}px ${y + 2.5 * radius}px`)
   points.splice(side === 1 ? 4 : 2, 0, ...(side === 1 ? cut.reverse() : cut))
   const mask = { clipPath: `polygon(${points.join(',')})` }
@@ -100,9 +89,12 @@ export function trickRotation() {
   }
 }
 
-export function canvasBusy(host: HTMLElement) {
-  return !!(host.closest('[data-media-preview-open="true"]') || document.querySelector('[aria-modal="true"], [data-canvas-orb-board]') ||
-    host.querySelector('[data-status="running"], [data-status="queued"], [data-tidying="true"]') ||
+export function canvasCovered(host: HTMLElement) {
+  return !!(host.closest('[data-media-preview-open="true"]') || document.querySelector('[aria-modal="true"], [data-canvas-orb-board]'))
+}
+
+function canvasBusy(host: HTMLElement) {
+  return !!(canvasCovered(host) || host.querySelector('[data-status="running"], [data-status="queued"], [data-tidying="true"]') ||
     [...host.querySelectorAll('video, audio')].some(el => el instanceof HTMLMediaElement && !el.paused && !el.loop))
 }
 
@@ -112,6 +104,8 @@ export function petMischief(host: HTMLElement, signal: AbortSignal, interrupt: (
   let active: Trick | undefined
   let grip: NodeVisit | undefined
   let editing = false
+  let quickBite = false
+  let gripArea: { left: number; top: number; scale: number } | undefined
   // The pet can go back to roaming while her toy stays on the glass.
   let toyVisible = false
   const rotation = trickRotation()
@@ -126,12 +120,14 @@ export function petMischief(host: HTMLElement, signal: AbortSignal, interrupt: (
     if (!active) return
     active = undefined
     grip = undefined
+    gripArea = undefined
     restore()
-    eligibleAt = Date.now() + idleMs
+    if (!quickBite) eligibleAt = Date.now() + idleMs
+    quickBite = false
   }
   const resetIdle = () => {
     eligibleAt = Date.now() + idleMs
-    if (active) interrupt()
+    if (active && !quickBite) interrupt()
   }
   const dismissToy = () => {
     if (!toyVisible) return
@@ -140,8 +136,12 @@ export function petMischief(host: HTMLElement, signal: AbortSignal, interrupt: (
   }
   const activity = (event: Event) => {
     dismissToy()
-    if (grip && (event.type === 'pointerdown' || event.type === 'click') &&
-        (event as MouseEvent).button === 0 && event.target instanceof Node && grip.card.contains(event.target)) {
+    const key = (event.type === 'keydown' || event.type === 'keyup') && (event as KeyboardEvent).key !== 'Escape'
+    const press = (event.type === 'pointerdown' || event.type === 'click') && (event as MouseEvent).button === 0
+    const pet = grip && event.target instanceof Element && event.target.closest('[data-pet-layer]')
+    if (grip && (quickBite || ((key || press) && !pet))) {
+      eligibleAt = Date.now() + idleMs
+      if (quickBite && (pet || ((key || press) && event.target instanceof Node && !grip.card.contains(event.target)))) return
       editing = true
       restore()
       return
@@ -155,8 +155,18 @@ export function petMischief(host: HTMLElement, signal: AbortSignal, interrupt: (
   }
   document.addEventListener('pointermove', event => {
     if (grip) {
+      eligibleAt = Date.now() + idleMs
       // Put the whole hit area back before the press. The teeth and crumbs
       // live outside the card and can keep moving throughout the drag.
+      if (gripArea && quickBite && !event.buttons) {
+        const x = (event.clientX - gripArea.left) / gripArea.scale
+        const y = (event.clientY - gripArea.top) / gripArea.scale
+        const r = grip.rect
+        if (x < r.left - 30 || x > r.right + 30 || y < r.top - 30 || y > r.bottom + 30) {
+          editing = false
+          return
+        }
+      }
       if (!editing) { editing = true; restore() }
       return
     }
@@ -179,7 +189,7 @@ export function petMischief(host: HTMLElement, signal: AbortSignal, interrupt: (
       return
     }
     const candidates = field.nodes.filter(n => n.element && n.element.dataset.renderMode !== 'lightweight' && n.element.dataset.status !== 'error' &&
-      n.right - n.left >= 80 && n.bottom - n.top >= 106)
+      n.right - n.left >= 50 && n.bottom - n.top >= 36)
     const nearby = (r: Garden['nodes'][number]) => Math.hypot(Math.max(0, r.left - feet.x, feet.x - r.right),
       Math.max(0, r.top - feet.y, feet.y - r.bottom))
     let scene: NodeVisit | undefined
@@ -204,23 +214,26 @@ export function petMischief(host: HTMLElement, signal: AbortSignal, interrupt: (
     }
     return { scene, trick, beats: trick === 'nibble' ? [] : tricks[trick], impact }
   }
-  function latch(scene: NodeVisit) {
+  function latch(scene: NodeVisit, quick = false) {
     const snack = snacks[taste]
+    quickBite = quick
     active = 'nibble'
     grip = scene
+    const rect = host.getBoundingClientRect()
+    gripArea = { left: rect.left, top: rect.top, scale: host.clientWidth ? rect.width / host.clientWidth : 1 }
     editing = scene.card.matches(':hover, :focus-within, [data-selected="true"]')
     let hits = 0
     return { snack, chomp(rise: number) {
       if (++hits === 1) {
-        rotation.commit('nibble')
+        if (!quick) rotation.commit('nibble')
         taste = (taste + 1) % snacks.length
       }
-      if (!editing) {
+      if (!editing && !scene.card.matches(':hover, :focus-within, [data-selected="true"]')) {
         restore()
         effects = [bite(scene, snack, hits, rise)]
       }
     } }
   }
   return { plan, clear, latch, get active() { return !!active }, get gripping() { return !!grip },
-    get canSnack() { return !toyVisible && !active } }
+    get canSnack() { return !active } }
 }

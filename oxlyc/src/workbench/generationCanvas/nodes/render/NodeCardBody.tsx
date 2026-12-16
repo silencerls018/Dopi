@@ -1,5 +1,6 @@
 import React from 'react'
 import type { GenerationCanvasNode } from '../../model/generationCanvasTypes'
+import type { ImageMeasurements } from '../nodeMediaMeasurements'
 import CharacterCardNode from './CharacterCardNode'
 import SceneCardNode from './SceneCardNode'
 import PropCardNode from './PropCardNode'
@@ -17,23 +18,23 @@ export function NodeCardBody({
   renderKind,
   node,
   readOnly,
-  onNaturalSize,
+  measurements,
   mediaRef,
   mediaProps,
 }: {
   renderKind: string | undefined
   node: GenerationCanvasNode
   readOnly: boolean
-  onNaturalSize?: (width: number, height: number) => void
+  measurements?: ImageMeasurements
   mediaRef?: React.RefCallback<HTMLElement>
   mediaProps?: Pick<React.HTMLAttributes<HTMLDivElement>, 'onDoubleClick'>
 }): JSX.Element {
   return (
     <div ref={mediaRef} {...mediaProps} data-focus-body="card"
       className={renderKind === 'audio-strip' ? 'w-full h-full overflow-visible' : 'w-full h-full rounded-oxlyc shadow-oxlyc-md overflow-hidden ring-1 ring-inset ring-oxlyc-line'}>
-      {renderKind === 'character-card' && <CharacterCardNode node={node} onNaturalSize={onNaturalSize} />}
-      {renderKind === 'scene-card' && <SceneCardNode node={node} onNaturalSize={onNaturalSize} />}
-      {renderKind === 'prop-card' && <PropCardNode node={node} onNaturalSize={onNaturalSize} />}
+      {renderKind === 'character-card' && <CharacterCardNode node={node} {...measurements} />}
+      {renderKind === 'scene-card' && <SceneCardNode node={node} {...measurements} />}
+      {renderKind === 'prop-card' && <PropCardNode node={node} {...measurements} />}
       {renderKind === 'audio-strip' && <AudioStripNode node={node} />}
       {renderKind === 'whiteboard-card' && (
         <React.Suspense fallback={<div className='h-full w-full bg-oxlyc-paper' />}>

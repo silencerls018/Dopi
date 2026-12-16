@@ -5,6 +5,7 @@ import { IconMessageCircle, IconSparkles, IconX } from '@tabler/icons-react'
 import gardenImage from '../../../../assets/canvas-pet/garden.webp'
 import { useCanvasPerformanceStore } from '../../../../media/canvasPerformanceStore'
 import { PetSprite } from './PetSprite'
+import { PetPastime } from './PetPastime'
 import { PetToyFloor, PetToyHands } from './PetToyFloor'
 import type { ToyFloor } from './petToyPlay'
 import { PetWeather } from './PetWeather'
@@ -80,7 +81,7 @@ export default function CanvasPet({ onOpen, onActor, phase, cue, onClose, chatti
   const mailTitle = en ? 'Garden mail and sketchbook' : '花圃来信和画册'
   const carrying = frame.line === 'carry' || frame.line === 'pinched'
   const pose = carrying ? frame.pose : expression ?? (art.preparing ? 'draw' : frame.pose)
-  const playing = canRead && !lightweight && !expression && !frame.menu
+  const playing = canRead && !expression && !frame.menu
   const inHands = frame.plaything ?? (pose === 'walk' ? floor?.carried : undefined)
   const line = !expression && frame.line && copy[frame.line]
   const visit = expression || carrying ? undefined : frame.visit
@@ -198,16 +199,17 @@ export default function CanvasPet({ onOpen, onActor, phase, cue, onClose, chatti
       <button ref={actor} type="button" data-canvas-pet="" data-pet-pose={pose} data-pet-work={phase} data-pet-cue={cue}
         data-pet-outfit={drawing?.outfit} data-work-action={drawing?.action}
         style={{ width: PET_SIZE, height: PET_SIZE, left: -PET_SIZE / 2, top: -PET_SIZE }}
-        data-pet-story={frame.story} data-pet-rim={frame.rim} data-pet-knock={frame.knock}
+        data-pet-story={frame.story} data-pet-game={frame.pastime} data-pet-rim={frame.rim} data-pet-knock={frame.knock}
         data-pet-trick={frame.trick} data-pet-contact={frame.contact} data-pet-snack={frame.snack}
         data-pet-visiting={visit?.id} data-pet-edge={visit?.edge}
-        data-pet-grip={visit?.phase ? visit.id : undefined} data-handoff-disabled={visit?.phase ? 'true' : undefined}
+        data-pet-grip={visit?.phase ? visit.id : undefined}
         data-chatting={chatting || undefined} data-hide-edge={frame.edge} data-pet-running={frame.running || undefined}
         data-carrying={carrying ? 'true' : undefined} data-left={frame.left || undefined}
         aria-label={copy.open} aria-description={copy.hint} aria-expanded={!!frame.menu || chatting}
         onClick={event => {
           if (chatting) { host.querySelector<HTMLTextAreaElement>('[data-pet-chat] textarea')?.focus(); return }
-          if (event.detail === 0 || event.detail === 2 || onDuty || host.querySelector('[data-pet-reply]') || (event.nativeEvent as PointerEvent).pointerType === 'touch') {
+          if (event.detail === 0 || event.detail === 2 || onDuty || (!event.currentTarget.dataset.petSession &&
+              host.querySelector('[data-pet-reply]')) || (event.nativeEvent as PointerEvent).pointerType === 'touch') {
             onOpen(event.currentTarget, visit?.id)
           }
         }} draggable={false}>
@@ -223,10 +225,12 @@ export default function CanvasPet({ onOpen, onActor, phase, cue, onClose, chatti
             work={drawing} rig={lightweight ? undefined : rig.current} />}
           {drawing && !lightweight && <PetWorkAccent action={drawing.action} outfit={drawing.outfit} />}
           {playing && inHands && <PetToyHands item={inHands} />}
+          {playing && frame.pastime && <PetPastime kind={frame.pastime} pose={pose} />}
           {tears && <PetTears kind={tears} />}
           {(held || frame.work) && !carrying && !drawing && <HeldPicture id={held} pose={pose} work={frame.work} practice={practice} />}
           {paper && !held && <HeldPicture pose={pose}><PetKeepsakeArt {...paper} /></HeldPicture>}
         </span>}
+        <span className="pet-pat-heart" aria-hidden="true">♥</span>
         {offering && <span className="pet-incoming">{copy.catchMe}</span>}
         {onDuty && !chatting && !offering && !carrying && !speech && !frame.menu && !visit &&
           <span className="pet-duty" aria-hidden="true">

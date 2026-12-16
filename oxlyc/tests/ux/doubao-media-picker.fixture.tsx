@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client'
 import { MantineProvider } from '@mantine/core'
 import '@mantine/core/styles.css'
 import i18n from '../../src/i18n'
+import { narrateDoubaoProgress } from '../../src/workbench/observability/narrate'
 import '../../src/theme/oxlyc-tokens.css'
 import '../../src/workbench/generationCanvas/styles/generationCanvas.css'
 import type { DesktopBridge } from '../../src/desktop/bridge'
@@ -24,14 +25,22 @@ const menu = {
   })),
   video: ['Fast', 'Mini'].map(version => ({
     id: 'seedance-2.0-' + version.toLowerCase(), name: 'Seedance 2.0 ' + version, model: version,
-    ratios: ['auto', '16:9'], durations: [4, 5, 15],
+    ratios: ['auto', '3:4', '4:3', '9:16', '16:9', '1:1', '21:9'], durations: Array.from({ length: 12 }, (_, i) => i + 4),
+    ...(version === 'Fast' ? { maxReferences: 10, maxVideoReferences: 1, maxVideoSeconds: 15 } : {}),
   })),
 }
 const capabilities = () => (['image', 'video'] as const).map(kind => ({
   kind, vendorKey: nativeMediaVendorKey('doubao', kind), supported: true, available: true,
   enabled: enabled[kind], models: doubaoMediaModels(kind, menu), reason: '',
 }))
-const status = async () => ({ provider: 'doubao', version: '2.39.20', capabilities: capabilities() })
+const originalVideos = menu.video
+let pendingVideos: typeof menu.video | undefined
+const status = async () => {
+  const catalogChanged = !!pendingVideos
+  if (pendingVideos) menu.video = pendingVideos
+  pendingVideos = undefined
+  return { provider: 'doubao', version: '2.39.20', capabilities: capabilities(), catalogChanged }
+}
 window.oxlycDesktop = {
   nativeMedia: {
     status,
@@ -75,7 +84,20 @@ canvas.getState().restoreSnapshot({
 })
 Object.assign(window, { doubaoPicker: {
   snapshot: () => canvas.getState().nodes[0],
+  observe: (stage: string) => {
+    canvas.setState(state => ({ nodes: state.nodes.map(node => node.id !== target.id ? node : {
+      ...node, status: stage === 'paused' ? 'recoverable' as const : 'running' as const,
+      error: stage === 'paused' ? '豆包已受理，暂时无法确认进度。请检查豆包连接和登录账号，再重新拉取原任务。' : undefined,
+      progress: { phase: 'generating', message: narrateDoubaoProgress(stage, 68000), updatedAt: Date.now() },
+    }) }))
+  },
   edges: () => canvas.getState().edges,
+  // Only a fresh desktop probe applies these changes to the catalog.
+  changeVideos: (restore: boolean) => {
+    pendingVideos = restore ? originalVideos : [
+      originalVideos[0], { ...originalVideos[0], id: 'seedance-2.7', name: 'Seedance 2.7', model: 'new-option' },
+    ]
+  },
 } })
 export function App() {
   const node = canvas(state => state.nodes[0])

@@ -16,7 +16,7 @@ import type {
   GenerationNodeResult,
 } from '../model/generationCanvasTypes'
 import type { ResolvedGenerationReferences } from './generationReferenceResolver'
-import { narrateProgress, type GenerationProgressPhase, type ProgressNarrationContext } from '../../observability/narrate'
+import { narrateDoubaoProgress, narrateProgress, type GenerationProgressPhase, type ProgressNarrationContext } from '../../observability/narrate'
 import { specializeArchetypeForVariant } from '../../../config/modelArchetypes'
 import { buildArchetypeInputParams, currentArchetypeMode, currentArchetypeVariant, orderedSentVideoReferenceUrls, orderedSentImageReferenceUrls, orderedSentAudioReferenceUrls, orderedSentMediaReferenceUrls } from '../nodes/controls/archetypeMeta'
 import { clampVideoDuration } from '../nodes/controls/videoDurationPolicy'
@@ -616,6 +616,7 @@ export async function waitForCatalogTaskResult(
    */
   let lastPollError = ''
   const carriesPollFailureReason = vendor === 'sixhome'
+  const doubao = isDoubaoMediaVendor(vendor)
   // 连续被限流的次数 → 指数退避的指数。查成功或换成别的失败原因即复位。
   let rateLimitStreak = 0
   const nodeId = asTrimmedString(request.extras?.nodeId)
@@ -630,9 +631,13 @@ export async function waitForCatalogTaskResult(
     }
     // S2:每个轮询 tick 回报进度(人话 + 已等秒数),不再静默吞掉 status。软超时后切「仍在生成·已超常规时长」。
     const overSoft = elapsedMs > softTimeoutMs
+    const detail = doubao ? current.raw as { doubaoProgress?: unknown; fail_reason?: string } | null : null
+    if (detail?.doubaoProgress === 'paused') throw recoverableTimeout(detail.fail_reason)
+    const phase = doubao && current.status === 'queued' ? 'queued' : overSoft ? 'still-generating' : 'generating'
     options.onProgress?.({
-      phase: overSoft ? 'still-generating' : 'generating',
-      message: narrateProgress(overSoft ? 'still-generating' : 'generating', { elapsedMs }),
+      phase,
+      message: narrateDoubaoProgress(doubao && pollFailureStreakStartedAt != null ? 'checking' : detail?.doubaoProgress, elapsedMs)
+        ?? narrateProgress(phase, { elapsedMs }),
       taskId: initialResult.id,
     })
     await delay(nextPollDelayMs(pollIntervalMs, rateLimitStreak, options.pollRandom))
@@ -666,7 +671,7 @@ export async function waitForCatalogTaskResult(
       // 仍在 grace 内：回报「仍在生成」(对用户=后台还在等)，继续下一轮免费查询。
       options.onProgress?.({
         phase: 'still-generating',
-        message: narrateProgress('still-generating', { elapsedMs: now - startedAt }),
+        message: (doubao && narrateDoubaoProgress('checking', now - startedAt)) || narrateProgress('still-generating', { elapsedMs: now - startedAt }),
         taskId: initialResult.id,
       })
     }

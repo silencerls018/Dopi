@@ -14,6 +14,7 @@ import {
   deleteProject,
   diagnoseProject,
   listProjects,
+  listProjectsAsync,
   projectDirById,
   resolveProjectRelativePath,
   readProject,
@@ -517,7 +518,7 @@ async function registerIpc(): Promise<void> {
     invalidateAgentWorkStatusCache();
     return result;
   });
-  ipcMain.handle("oxlyc:projects:list-async", () => listProjects());
+  ipcMain.handle("oxlyc:projects:list-async", () => listProjectsAsync());
   registerSyncIpc("oxlyc:projects:create", (record: unknown) => {
     if (record && typeof record === "object" && typeof (record as { rootPath?: unknown }).rootPath === "string") {
       throw new Error("Use oxlyc:workspace:open-folder to create or open folder-backed projects");

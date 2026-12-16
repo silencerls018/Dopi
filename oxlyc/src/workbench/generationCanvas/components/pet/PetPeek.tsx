@@ -28,9 +28,12 @@ function sprite(face: Face, top: boolean): React.CSSProperties {
 
 // Full-body portraits share the same grip across both 3×2 sheets.
 function gnawCell({ phase, face, rise }: VisitFrame): [string, number] {
-  if (phase === 'inhale') return [gnaw, 1]
+  if (phase === 'inhale' || (phase === 'open' && face === 'peek')) return [gnaw, 1]
   if (phase === 'open') return [chomp, face === 'stars' ? 2 : face === 'laugh' ? 1 : 0]
+  if (phase === 'tug' || phase === 'swallow' || (phase === 'chomp' && face === 'wink')) return [gnaw, 2]
   if (phase === 'chomp') return [chomp, face === 'puff' ? 4 : 3]
+  if (phase === 'chew') return [gnaw, 3]
+  if (phase === 'nuzzle') return [gnaw, 5]
   if (phase === 'taste') {
     if (face === 'worried') return rise ? [chomp, 5] : [gnaw, 4]
     if (face === 'laugh' || face === 'smug' || face === 'stars') return [gnaw, 5]
@@ -46,11 +49,17 @@ export function PetPeek({ frame }: { frame: VisitFrame }) {
   const celebration = !top && face === 'yes'
   if (frame.phase) {
     const [atlas, cell] = gnawCell(frame)
-    return <span className="pet-lookout" data-gnaw={frame.phase} data-face={face} aria-hidden="true">
+    // The wide poses close about 18 source pixels higher. Keep the lip
+    // on the tooth mark instead of jumping up when the jaw shuts.
+    const jaw = atlas === chomp && (cell === 3 || cell === 4) ? 4 : 0
+    return <span className="pet-lookout" data-gnaw={frame.phase} data-face={face}
+      data-slow-bite={frame.phase === 'chomp' && frame.ms >= 470 || undefined} aria-hidden="true">
       <span className="pet-gnaw-girl" style={{
         backgroundImage: `url("${atlas}")`,
         backgroundPosition: `${cell % 3 * 50}% ${cell < 3 ? 0 : 100}%`,
         '--step': -(frame.rise ?? 0) + 'px',
+        '--beat': frame.ms + 'ms',
+        '--jaw': jaw + 'px',
       } as React.CSSProperties} />
     </span>
   }

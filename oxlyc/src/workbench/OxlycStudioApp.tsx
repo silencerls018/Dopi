@@ -110,7 +110,7 @@ export default function OxlycStudioApp(): JSX.Element {
   const projectReading = useCanvasOpeningStore(state => state.reading)
   const openingProjectId = useCanvasOpeningStore(state => state.projectId)
   const hydratedProjectId = useProjectCanvasStore(state => state.projectId)
-  const { projects, refreshProjects } = useLocalProjects()
+  const { projects, refreshProjects } = useLocalProjects(view === 'studio')
   const [activeProject, setActiveProject] = React.useState<LocalProjectSummary | null>(null)
   const activeProjectCanvases = useProjectCanvasStore((state) => state.canvases)
   const generationAiCollapsed = useGenerationCanvasStore((state) => state.generationAiCollapsed)

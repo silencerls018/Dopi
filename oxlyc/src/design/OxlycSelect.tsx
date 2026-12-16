@@ -53,6 +53,8 @@ export type OxlycSelectProps = {
   portalTarget?: HTMLElement | null
   searchable?: boolean
   triggerRef?: Ref<HTMLButtonElement>
+  /** Optional live data subscription, released on closing the menu or unmounting. */
+  onMenuOpen?: () => void | (() => void)
   footerActions?: readonly { label: string; onSelect: () => void }[]
   onFavoriteToggle?: (value: string) => void
   favoriteActionLabel?: (option: OxlycSelectOption) => string
@@ -87,6 +89,7 @@ export function OxlycSelect({
   portalTarget,
   searchable = false,
   triggerRef,
+  onMenuOpen,
   footerActions,
   onFavoriteToggle,
   favoriteActionLabel,
@@ -95,6 +98,9 @@ export function OxlycSelect({
   const [search, setSearch] = useState('')
   const combobox = useCombobox({ onDropdownClose: () => { combobox.resetSelectedOption(); setSearch('') } })
   const { dropdownOpened, selectActiveOption } = combobox
+  useEffect(() => {
+    if (dropdownOpened) return onMenuOpen?.()
+  }, [dropdownOpened, onMenuOpen])
   // Options mount on demand; keyboard navigation can only resolve the active row
   // after that commit. Mantine's deferred index update then sees the selected row.
   useEffect(() => {

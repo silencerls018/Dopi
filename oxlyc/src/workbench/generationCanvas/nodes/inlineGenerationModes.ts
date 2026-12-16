@@ -34,13 +34,13 @@ function doubaoAspectMismatch(params?: Record<string, unknown>) {
 
 /** The current selection applies to the next run. Keep model and aspect
  * notices tied to the displayed result when the user changes the controls. */
-export function doubaoImageNotices(node: Pick<GenerationCanvasNode, 'kind' | 'meta' | 'result'>) {
+export function doubaoMediaNotices(node: Pick<GenerationCanvasNode, 'kind' | 'meta' | 'result'>) {
   const key = String(node.meta?.modelKey || '')
   const billingWarning = key.startsWith('doubao-native-image/seedream-') && key !== 'doubao-native-image/seedream-5.5'
     && inlineGenerationModes(node)?.activeId === 'image_edit'
   const receipt = node.result?.provenance
   const requested = receipt?.params?.requestedModelKey
-  const actualModel = receipt?.provider === 'doubao-native-image' && receipt.modelKey
+  const actualModel = (receipt?.provider === 'doubao-native-image' || receipt?.provider === 'doubao-native-video') && receipt.modelKey
     && typeof requested === 'string' && requested.trim() && requested !== receipt.modelKey
     ? receipt.modelVersion?.trim() : undefined
   const aspectMismatch = receipt?.provider === 'doubao-native-image' ? doubaoAspectMismatch(receipt.params) : undefined

@@ -24,6 +24,9 @@ await withProductionFixture('tests/ux/canvas-pet.fixture.tsx', 'canvas-pet-dialo
   const snapshot = () => page.evaluate(() => window.petTest.snapshot())
   await page.locator('[data-viewport-ready="true"]').waitFor()
   await pet.waitFor()
+  // Image headers populate the fixture asynchronously. Compare the same
+  // settled document on both sides of the panel drag.
+  await page.waitForFunction(() => window.petTest.snapshot().nodes.every(n => n.meta.imageWidth && n.meta.imageHeight))
   const size = await spriteSize()
   await pet.dblclick()
   await input.waitFor()

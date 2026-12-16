@@ -82,10 +82,11 @@ function CanvasEdgeLayer({
           // 起笔/落点会偏到节点框外（character-card 名义 300 实渲 200 → 连线飘在右侧 100px 外的根因）。
           const sourceSize = resolveNodeVisualSize(source)
           const targetSize = resolveNodeVisualSize(target)
-          const { path, startX, startY, endX, endY } = resolveCanvasEdgePreviewGeometry(
+          const curve = resolveCanvasEdgePreviewGeometry(
             { ...source.position, ...sourceSize },
             { ...target.position, ...targetSize },
           )
+          const { path, startX, startY, endX, endY } = curve
           const mode = edge.mode || 'reference'
           const midX = (startX + endX) / 2
           const midY = (startY + endY) / 2
@@ -95,6 +96,7 @@ function CanvasEdgeLayer({
             target,
             sourceSize,
             targetSize,
+            curve,
             endX,
             endY,
             midX,
@@ -106,10 +108,16 @@ function CanvasEdgeLayer({
         .filter((geom): geom is NonNullable<typeof geom> => geom !== null),
     [edges, nodeById],
   )
-  const paintEdges = React.useMemo(() => edgeGeoms.filter(({ edge }) => !visibleNodeIds || visibleNodeIds.has(edge.source) || visibleNodeIds.has(edge.target)).map(({ edge, path, endX, endY }) => ({ id: edge.id, path, endX, endY, active: activeEdgeId === edge.id, incident: selectedNodeIds.has(edge.source) || selectedNodeIds.has(edge.target), dot: !lightweight || activeEdgeId === edge.id || selectedNodeIds.has(edge.source) || selectedNodeIds.has(edge.target) })), [edgeGeoms, visibleNodeIds, activeEdgeId, selectedNodeIds, lightweight])
+  const paintEdges = React.useMemo(() => edgeGeoms
+    .filter(({ edge }) => !visibleNodeIds || visibleNodeIds.has(edge.source) || visibleNodeIds.has(edge.target))
+    .map(({ edge, curve }) => {
+      const active = activeEdgeId === edge.id
+      const incident = selectedNodeIds.has(edge.source) || selectedNodeIds.has(edge.target)
+      return { id: edge.id, curve, active, incident, dot: !lightweight || active || incident }
+    }), [edgeGeoms, visibleNodeIds, activeEdgeId, selectedNodeIds, lightweight])
   return (
     <>
-      <CanvasEdgeRaster edges={paintEdges} highlight={highlight} strong={highlightEnabled} onReady={setRasterReady} />
+      {!!paintEdges.length && <CanvasEdgeRaster edges={paintEdges} highlight={highlight} strong={highlightEnabled} onReady={setRasterReady} />}
       <svg
         className="generation-canvas-v2__edges"
         data-raster-ready={rasterReady ? 'true' : undefined}

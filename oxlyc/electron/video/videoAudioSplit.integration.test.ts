@@ -10,7 +10,7 @@ import * as assetStore from '../assets/projectAssetStore'
 import * as projects from '../projects/repository'
 import { absolutePathFromLocalAssetUrl } from '../assets/localAssetFile'
 import { probeMediaMetadata } from '../export/mediaProbe'
-import { acknowledgeVideoAudioSplit, cancelVideoAudioSplit, chooseVideoAudioSplitTrack, listVideoAudioSplits, startVideoAudioSplit } from './videoAudioSplit'
+import { acknowledgeVideoAudioSplit, cancelVideoAudioSplit, chooseVideoAudioSplitTrack, listVideoAudioSplits, startVideoAudioSplit, videoAudioSplitEvents } from './videoAudioSplit'
 import { runFfmpegProcess } from './runFfmpegProcess'
 import type { VideoAudioSplitJob } from './videoAudioSplitContract'
 
@@ -61,19 +61,27 @@ afterAll(() => {
 
 describe('real local video/audio separation', () => {
   it('copies H.264/AAC packets without changing the original and persists recoverable paired assets', async () => {
+    const changed = vi.fn()
+    videoAudioSplitEvents.once('changed', changed)
     const original = fileHash(files.normal)
     const initial = start(files.normal)
+    const scope = { projectId, canvasId: initial.canvasId }
+    expect(changed).toHaveBeenCalledWith(scope)
+    videoAudioSplitEvents.once('changed', changed)
     const duplicate = startVideoAudioSplit({ ...initial, requestId: crypto.randomUUID() })
     expect(duplicate.requestId).toBe(initial.requestId)
     const job = await settled(initial)
     expect(job.state, job.error).toBe('success')
+    expect(changed).toHaveBeenNthCalledWith(2, scope)
     expect(await probeMediaMetadata(local(job, 'video'))).toMatchObject({ kind: 'video', hasAudio: false, width: 192, height: 108 })
     expect(await probeMediaMetadata(local(job, 'audio'))).toMatchObject({ kind: 'audio', hasAudio: true })
     expect(hash(local(job, 'video'), '0:v')).toBe(hash(files.normal, '0:v'))
     expect(hash(local(job, 'audio'), '0:a')).toBe(hash(files.normal, '0:a'))
     expect(fileHash(files.normal)).toBe(original)
     expect(listVideoAudioSplits({ ...job, canvasId: 'other' })).toEqual([])
+    videoAudioSplitEvents.once('changed', changed)
     acknowledgeVideoAudioSplit(job)
+    expect(changed).toHaveBeenNthCalledWith(3, scope)
     expect(listVideoAudioSplits(job)).toEqual([])
     expect(fs.existsSync(local(job, 'video'))).toBe(true)
   })

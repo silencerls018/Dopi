@@ -16,14 +16,15 @@ export function createPetHandoff(origin: HTMLElement, nodeId: string) {
   const actor = host?.querySelector<HTMLButtonElement>(':scope > [data-pet-layer] > [data-canvas-pet]')
   if (!actor) return
   const available = () => actor.isConnected && !actor.disabled &&
-    !actor.matches('[aria-disabled="true"], [data-handoff-disabled="true"], [data-carrying]') &&
+    actor.dataset.petGrip !== nodeId && !actor.matches('[aria-disabled="true"], [data-carrying]') &&
     !actor.closest('[hidden], [data-pet-layer][data-playing="true"]')
   const visible = () => actor.checkVisibility({ visibilityProperty: true, opacityProperty: true })
   if (!available() || !visible()) return
 
-  // She stays still during a drag. Avoid a layout read on every mouse move;
-  // recheck the actual rectangle on release in case the window resized.
-  const area = actor.getBoundingClientRect()
+  // A toy chase may still be moving as a handoff starts. Static poses use
+  // the original hit box. Always confirm the current position on release.
+  let area = actor.getBoundingClientRect()
+  let moving = false
   if (!area.width || !area.height) return
   let inside = false
   const notify = (phase: PetHandoffDetail['phase']) => actor.dispatchEvent(
@@ -35,6 +36,9 @@ export function createPetHandoff(origin: HTMLElement, nodeId: string) {
   }
   return {
     move(pointer: Point) {
+      const traveling = actor.dataset.petPose === 'walk' || !!actor.dataset.petGrip
+      if (moving || traveling) area = actor.getBoundingClientRect()
+      moving = traveling
       const over = hits(area, pointer) && available()
       if (over !== inside) notify(over ? 'enter' : 'leave')
       inside = over

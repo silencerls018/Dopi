@@ -1,5 +1,6 @@
 import '../styles/canvasSelectionGroups.css'
 import React from 'react'
+import { watchMediaModelCatalog } from '../../../config/nativeMediaRefresh'
 import { useVideoAudioSplitDelivery } from '../nodes/useVideoAudioSplit'
 import { useCanvasStickerTool } from '../stickers/useCanvasStickerTool'
 import { trackCanvasInteractions } from './canvasInteractionQuiet'
@@ -44,7 +45,7 @@ import {
 } from './generationCanvasGeometry'
 import { useCanvasViewport } from './useCanvasViewport'
 import CanvasEdgeLayer, { type ActiveEdge } from './CanvasEdgeLayer'
-import { shouldRenderFullNodeContent, shouldUseLightweightNodeRendering } from './canvasNodeLevelOfDetail'
+import { isDenseCanvasOverview, shouldRenderFullNodeContent, shouldUseLightweightNodeRendering } from './canvasNodeLevelOfDetail'
 import { LightweightGenerationNode } from './LightweightGenerationNode'
 import { lazyWithChunkBoundary } from '../../../ui/chunkBoundary'
 import { useCanvasSelectionDrag } from './useCanvasSelectionDrag'
@@ -127,6 +128,7 @@ export default function GenerationCanvas({ readOnly = false }: GenerationCanvasP
   const canvasFocusMode = useCanvasFocusMode()
   const composerPinned = useCanvasComposerPreference(state => state.pinned)
   const isReady = useGenerationCanvasStore((state) => state.isReady)
+  React.useEffect(() => isReady && !readOnly ? watchMediaModelCatalog() : undefined, [isReady, readOnly])
   const allNodes = useGenerationCanvasStore((state) => state.nodes)
   const allEdges = useGenerationCanvasStore((state) => state.edges)
   const allGroups = useGenerationCanvasStore((state) => state.groups)
@@ -272,9 +274,9 @@ export default function GenerationCanvas({ readOnly = false }: GenerationCanvasP
   }, [markReady])
 
   React.useEffect(() => {
-    if (!activeEdgeId || edges.some((edge) => edge.id === activeEdgeId)) return
+    if (!activeEdgeId || (!edgeVisibility.manuallyHidden && edges.some((edge) => edge.id === activeEdgeId))) return
     setActiveEdge(null)
-  }, [activeEdgeId, edges])
+  }, [activeEdgeId, edges, edgeVisibility.manuallyHidden])
 
   // allNodes 的最新值给 drag-connection 等效应读（offset/zoom/stageSize 的 ref 由 useCanvasViewport 提供）。
   const allNodesRef = React.useRef(allNodes)
@@ -680,6 +682,7 @@ export default function GenerationCanvas({ readOnly = false }: GenerationCanvasP
           data-canvas-background-color={canvasAppearance.color}
           data-starfield={starfieldActive ? 'true' : undefined}
           data-canvas-cursor={canvasCursor}
+          data-dense-overview={isDenseCanvasOverview(displayedNodesForRender.length, zoom) || undefined}
           data-selection-focus={selectionFocus}
           data-connecting={pendingConnectionSourceId ? 'true' : undefined}
           style={
@@ -746,7 +749,7 @@ export default function GenerationCanvas({ readOnly = false }: GenerationCanvasP
               pendingConnection={!readOnly && Boolean(pendingConnectionSourceId)} pendingConnectionSide={pendingConnectionSourceSide}
               onConnectToGroup={handleConnectToGroup}
             />
-            {!DRAG_ISOLATION_TRIAL && <CanvasEdgeLayer
+            {!DRAG_ISOLATION_TRIAL && !edgeVisibility.manuallyHidden && <CanvasEdgeLayer
               edges={displayedEdgesForRender}
               nodeById={nodeById}
               zoom={zoom}

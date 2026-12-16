@@ -129,3 +129,21 @@ describe('recovering saved Doubao images rejected for their aspect ratio', () =>
     expect(fetchResult).not.toHaveBeenCalled()
   })
 })
+
+it('requests observation of the original Doubao video when the user checks a paused result', async () => {
+  vi.clearAllMocks()
+  const vendor = 'doubao-native-video'
+  const query = { vendor, modelKey: vendor + '/seedance-2.0-fast', taskId: latest.taskId!, taskKind: 'image_to_video' as const }
+  const pending = { ...node, id: 'clip', kind: 'video' as const, status: 'recoverable' as const, result: undefined, history: [],
+    error: '暂时无法确认进度', runs: [{ ...latest, query, status: 'recoverable' as const, error: '暂时无法确认进度' }] }
+  graph().restoreSnapshot(hydrateProjectCanvases('project', {
+    ...createDefaultWorkbenchProjectPayload(), generationCanvas: { nodes: [pending], edges: [], groups: [] },
+  }))
+  fetchResult.mockResolvedValueOnce({ vendor, result: { id: query.taskId, status: 'running', kind: query.taskKind,
+    raw: { doubaoProgress: 'paused', fail_reason: '请连接原账号' }, assets: [] } })
+  await recoverNodeResult('clip')
+  expect(fetchResult).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ ...query, resumeDoubao: true }))
+  expect(graph().nodes[0]).toMatchObject({ status: 'recoverable', error: '请连接原账号' })
+  expect(runWorkbenchTaskByVendor).not.toHaveBeenCalled()
+  expect(mintSpendGrant).not.toHaveBeenCalled()
+})

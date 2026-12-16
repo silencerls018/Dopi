@@ -1,4 +1,5 @@
 import type { PetPose } from './PetSprite'
+import type { Pastime } from './petPastimes'
 import type { PetRigInput } from './petMotion'
 import type { PetLine } from './petWords'
 import type { PetText } from './petLetters'
@@ -19,6 +20,7 @@ export type PetAction = 'home' | 'pat' | 'nap' | 'off'
 export type PetMemory = PlayMemory & { feet?: PetPoint; napUntil?: number; greeted?: boolean; lastAside?: number; bunny?: boolean; flower?: Choice }
 export type PetFrame = {
   pose: PetPose
+  pastime?: Pastime
   work?: PetWorkPhase
   look?: WorkLook
   knock?: 'left' | 'right'

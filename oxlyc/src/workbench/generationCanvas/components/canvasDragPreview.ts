@@ -48,6 +48,7 @@ export function resolveCanvasEdgePreviewGeometry(source: CanvasNodeBounds, targe
   startY: number
   endX: number
   endY: number
+  bend: number
 } {
   const targetIsLeft = target.x + target.width / 2 < source.x + source.width / 2
   const startX = targetIsLeft ? source.x : source.x + source.width
@@ -55,9 +56,10 @@ export function resolveCanvasEdgePreviewGeometry(source: CanvasNodeBounds, targe
   const endX = targetIsLeft ? target.x + target.width : target.x
   const endY = target.y + target.height / 2
   const control = Math.max(64, Math.min(140, Math.abs(endX - startX) * 0.45))
-  const direction = targetIsLeft ? -1 : 1
+  const bend = targetIsLeft ? -control : control
   return {
-    path: `M ${startX} ${startY} C ${startX + control * direction} ${startY}, ${endX - control * direction} ${endY}, ${endX} ${endY}`,
+    path: `M ${startX} ${startY} C ${startX + bend} ${startY}, ${endX - bend} ${endY}, ${endX} ${endY}`,
+    bend,
     startX,
     startY,
     endX,

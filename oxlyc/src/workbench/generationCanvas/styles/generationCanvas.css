@@ -58,6 +58,31 @@
 }
 .generation-node-invitation__mark { margin-bottom: 4px; color: var(--oxlyc-studio-accent); }
 
+/* At overview scale a blurred shadow per handle and a masked dot pattern per
+   placeholder can take longer to repaint than the actual media. Keep the
+   editor, videos, labels and hit targets mounted when the window is hidden. */
+.generation-canvas-v2__stage[data-dense-overview] .generation-canvas-v2-node:not([data-selected='true'], [data-focus-flash='true'], :focus-within, :hover) {
+  & > [data-canvas-node-title],
+  & > [data-shot-blocking-entry],
+  & .generation-canvas-v2-node__handle-dot,
+  & > .generation-canvas-v2-node__preview {
+    box-shadow: none;
+  }
+  & > .generation-canvas-v2-node__preview {
+    outline: 1px solid var(--oxlyc-surface-border);
+    outline-offset: -1px;
+  }
+  & .generation-node-invitation {
+    background: none;
+  }
+  & .generation-node-invitation::before {
+    content: none;
+  }
+  & .generation-node-invitation__mark {
+    display: none;
+  }
+}
+
 /* Camera coordinates are consumed only by the stage background. Letting these
    per-frame values inherit invalidates every node's styles during pan/zoom. */
 @property --generation-canvas-background-position-x {
@@ -324,6 +349,19 @@
   outline: 2px solid var(--oxlyc-accent);
   outline-offset: 2px;
 }
+
+.generation-canvas-v2__edge-flow {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  width: 100%;
+  height: 100%;
+  transform-origin: top left;
+  pointer-events: none;
+}
+
+:root[data-canvas-performance='true'] .generation-canvas-v2__edge-flow,
+.generation-canvas-v2__stage[data-dragging='true'] .generation-canvas-v2__edge-flow { visibility: hidden; }
 
 .generation-canvas-v2__edges {
   z-index: 2;
@@ -668,7 +706,7 @@
   vector-effect: non-scaling-stroke;
   pointer-events: none;
   /* E5 降噪：边默认淡到近背景，多锚点不再「毛线球」；hover 边 / 选中节点的关联边 / 选中边 才点亮。 */
-  stroke-opacity: 0.18;
+  stroke-opacity: 0.34;
   transition: stroke-opacity 140ms ease;
 }
 
@@ -677,7 +715,7 @@
   fill: var(--generation-connection-highlight, var(--oxlyc-accent));
   vector-effect: non-scaling-stroke;
   pointer-events: none;
-  opacity: 0.18;
+  opacity: 0.34;
   transition: opacity 140ms ease;
 }
 

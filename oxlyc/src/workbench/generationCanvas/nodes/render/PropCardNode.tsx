@@ -9,14 +9,14 @@ import { readPropMeta } from '../../model/nodeMetaFields'
 import { EMPTY_BG_CLASS, UploadFallback } from './CardCommon'
 import { useNodeImageUpload } from '../../adapters/useNodeImageUpload'
 import { DeferredNodeImage } from '../DeferredNodeMedia'
+import type { ImageMeasurements } from '../nodeMediaMeasurements'
 import { resolveNodeVisualSize } from '../nodeSizing'
 
 type Props = {
   node: GenerationCanvasNode
-  onNaturalSize?: (width: number, height: number) => void
-}
+} & ImageMeasurements
 
-function PropCardNodeImpl({ node, onNaturalSize }: Props): JSX.Element {
+function PropCardNodeImpl({ node, onNaturalSize, onPreviewAspectRatio }: Props): JSX.Element {
   const { t } = useTranslation()
   const meta = readPropMeta(node)
   const hasImage = Boolean(node.result?.url)
@@ -32,6 +32,7 @@ function PropCardNodeImpl({ node, onNaturalSize }: Props): JSX.Element {
             previewSrc={node.result?.thumbnailUrl}
             displayWidth={displayWidth}
             onNaturalSize={onNaturalSize}
+            onPreviewAspectRatio={onPreviewAspectRatio}
             alt={node.title || ''}
             className="w-full h-full object-contain object-center select-none pointer-events-none"
           />

@@ -1,12 +1,14 @@
 import fs from 'node:fs'
+import { createHash } from 'node:crypto'
+import { z } from 'zod'
 import { blockingLineArtPrompt } from '../shared/blockingLineArt'
-import { isLocalBlockingTemplate, mayHaveMissedLocalMovement } from '../shared/sceneBlocking'
+import { isLocalBlockingTemplate, mayHaveMissedLocalMovement, SHOT_REFERENCE_BATCH_SIZE } from '../shared/sceneBlocking'
 import { hasPendingBlockingSubmission } from './generationQueue'
-import type { SceneBlockingLookup, SceneBlockingPatch, SceneBlockingRecord, SceneBlockingSnapshot } from '../shared/sceneBlocking'
+import type { SceneBlockingLookup, SceneBlockingPatch, SceneBlockingRecord, SceneBlockingSnapshot, ShotReferenceBatch, ShotReferenceResult } from '../shared/sceneBlocking'
 import { linkKnownCanvases, type SceneCanvasEntry } from '../shared/drama/sceneCanvasLinks'
 import { readDramaDocument } from '../dramaAssets/libraryStore'
 import { resolveWorkspaceRelativePath } from '../workspace/workspacePaths'
-import { inspectSceneBlocking, listSceneBlocking, saveSceneBlocking } from './store'
+import { createShotBatchInspector, inspectSceneBlocking, listSceneBlocking, saveSceneBlocking } from './store'
 import { blockingSceneCast, blockingSceneContentKey, blockingScriptCatalog } from './scriptCatalog'
 import { draftBlockingFrames, legacyLocalOpening } from './prepareDraft'
 import { listChatScripts } from './chatScripts'
@@ -107,16 +109,48 @@ function pendingLocalDraft(root: string, projectId: string, state: SceneBlocking
   if (patch.A || patch.B) return { patch, preview }
 }
 
-/** Recover only verifiable old machine-written staging for a shot; the accepted frame stays intact. */
 export function inspectSceneForShot(root: string, query: SceneBlockingLookup): SceneBlockingSnapshot {
-  const state = inspectSceneBlocking(root, query)
+  return projectShotSnapshot(root, query.projectId, inspectSceneBlocking(root, query))
+}
+
+const shotBatch = z.object({
+  projectId: z.string().min(1).max(350),
+  canvases: z.array(z.object({ canvasId: z.string(), knownVersion: z.string().max(64).optional() }).strict())
+    .min(1).max(SHOT_REFERENCE_BATCH_SIZE),
+}).strict()
+
+/** Compare after projection: a changed script or missing image may not bump a board revision. */
+export async function inspectScenesForShots(root: string, input: ShotReferenceBatch): Promise<ShotReferenceResult[] | null> {
+  const { projectId, canvases } = shotBatch.parse(input)
+  const inspect = createShotBatchInspector(root, projectId)
+  if (!inspect) return null
+  const results: ShotReferenceResult[] = []
+  let started = performance.now()
+  for (const { canvasId, knownVersion } of canvases) {
+    if (performance.now() - started >= 8) {
+      await new Promise<void>(resolve => setImmediate(resolve))
+      started = performance.now()
+    }
+    try {
+      const snapshot = projectShotSnapshot(root, projectId, inspect(canvasId))
+      const version = createHash('sha256').update(JSON.stringify(snapshot)).digest('hex')
+      results.push(version === knownVersion ? { canvasId, version } : { canvasId, version, snapshot })
+    } catch (error) {
+      results.push({ canvasId, error: error instanceof Error ? error.message : String(error) })
+    }
+  }
+  return results
+}
+
+/** Recover only verifiable old machine-written staging for a shot; the accepted frame stays intact. */
+function projectShotSnapshot(root: string, projectId: string, state: SceneBlockingSnapshot): SceneBlockingSnapshot {
   const { record, sceneId } = state
   if (!record || !sceneId || state.sourceIssue || (!state.readyA && !mayHaveMissedLocalMovement(record))) return state
   const legacy = (slot: 'A' | 'B') => record[slot].promptOrigin === 'local' && !!record[slot].description.trim() &&
     record[slot].prompt.includes('以带朝向的人形色块和姓名标注人物')
   if (!legacy('A') && !legacy('B')) return state
   let preview: BlockingDraftPreview
-  try { preview = previewLocalBlockingDraft(root, query.projectId, sceneId, state) }
+  try { preview = previewLocalBlockingDraft(root, projectId, sceneId, state) }
   catch { return state } // Missing or ambiguous script; the accepted description is still available.
   const frames: Pick<SceneBlockingRecord, 'A' | 'B'> = { A: record.A, B: record.B }
   for (const slot of ['A', 'B'] as const) {

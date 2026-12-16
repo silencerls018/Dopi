@@ -75,6 +75,18 @@ export function narrateProgress(phase: GenerationProgressPhase, ctx: ProgressNar
   return NARRATE_PROGRESS[phase](ctx)
 }
 
+export function narrateDoubaoProgress(state: unknown, elapsedMs: number) {
+  const seconds = Math.round(elapsedMs / 1000)
+  switch (state) {
+    case 'confirmation': return i18n.t('generationCommon.observability.progress.doubaoConfirmation')
+    case 'attention': return i18n.t('generationCommon.observability.progress.doubaoAttention')
+    case 'checking': return i18n.t('generationCommon.observability.progress.doubaoChecking')
+    case 'retrieving': return i18n.t('generationCommon.observability.progress.doubaoRetrieving')
+    case 'accepted': return i18n.t('generationCommon.observability.progress.doubaoAccepted', { seconds })
+    default: return undefined
+  }
+}
+
 // ---------------------------------------------------------------------------
 // 生成错误词表(S4-2:classifyGenerationError 的唯一文案来源)。
 // structured 路径(VendorRequestError.category 查表)与 legacy 正则路径都只产 kind,

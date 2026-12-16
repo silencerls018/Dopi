@@ -76,6 +76,7 @@ export type TaskRequestDto = {
 }
 
 export type FetchWorkbenchTaskResultRequestDto = {
+  resumeDoubao?: boolean
   shotBlocking4kDelivery?: true
   taskId: string
   vendor?: string

@@ -2,6 +2,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import crypto from 'node:crypto'
+import { EventEmitter } from 'node:events'
 import { getSettingsRoot } from '../settings/settingsRoot'
 import { writeJsonFileAtomic } from '../jsonFile'
 import { projectDirById, readProject } from '../projects/repository'
@@ -24,7 +25,11 @@ function jobFile(key: VideoAudioSplitKey): string {
   if (!/^[a-f0-9-]{36}$/i.test(key.requestId)) throw new Error('无效的视频分离任务编号。')
   return path.join(directory(key.projectId), `${key.requestId}.json`)
 }
-const save = (job: VideoAudioSplitJob) => writeJsonFileAtomic(jobFile(job), job)
+export const videoAudioSplitEvents = new EventEmitter()
+function save(job: VideoAudioSplitJob) {
+  writeJsonFileAtomic(jobFile(job), job)
+  videoAudioSplitEvents.emit('changed', { projectId: job.projectId, canvasId: job.canvasId })
+}
 function read(key: VideoAudioSplitKey): VideoAudioSplitJob {
   const job = JSON.parse(fs.readFileSync(jobFile(key), 'utf8')) as VideoAudioSplitJob
   if (job.projectId !== key.projectId || job.requestId !== key.requestId) throw new Error('视频分离任务归属不匹配。')

@@ -124,6 +124,30 @@ describe('buildAspectRatioNodePatch', () => {
     expect(patch).toEqual({ meta: { aspect_ratio: 'auto' } })
   })
 
+  it.each(['image', 'asset', 'keyframe', 'video'] as const)('fits %s to each current result on a previously resized node', kind => {
+    const type = kind === 'video' ? 'video' : 'image'
+    const size = { width: 340, height: 280 }
+    const meta = { userResized: true, previewHeight: 280, imageWidth: 512, imageHeight: 512, videoAspectRatio: 1, aspect_ratio: '9:16' }
+    for (const [width, height] of [[1600, 900], [9, 16], [2047, 1152], [30, 1], [1, 6]]) {
+      const result = { id: 'new', type, url: 'asset://new', createdAt: 1, width, height } as const
+      const node = imageNode({ kind, meta, size, result })
+      const fitted = resolveNodeVisualSize(node)
+      expect(getNodeSize(node)).toEqual(fitted)
+      expect(fitted.width / fitted.height).toBeCloseTo(width / height, 6)
+      expect(fitted.width).toBeLessThanOrEqual(bounds.maxWidth)
+      expect(fitted.height).toBeLessThanOrEqual(bounds.maxHeight)
+      if (width === 1600) expect(fitted).toEqual({ width: 340, height: 191.25 })
+    }
+  })
+
+  it('uses the current card result even when an earlier image still owns the cached dimensions', () => {
+    for (const categoryId of ['cast', 'scene', 'prop']) {
+      const actual = resolveNodeVisualSize(imageNode({ categoryId, meta: { imageWidth: 600, imageHeight: 800 },
+        result: { id: 'wide', type: 'image', url: 'asset://wide', createdAt: 2, width: 1920, height: 1080 } }))
+      expect(actual.width / actual.height).toBeCloseTo(16 / 9, 6)
+    }
+  })
+
   it('does not reshape an existing result while preparing the next generation', () => {
     const patch = buildAspectRatioNodePatch(
       imageNode({

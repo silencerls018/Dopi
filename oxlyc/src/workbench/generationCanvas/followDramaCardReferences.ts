@@ -1,4 +1,4 @@
-import { useEffect } from 'react'
+import { useEffect, useMemo } from 'react'
 import { syncDramaCardReferences } from '../../../electron/shared/drama/followCardReferences'
 import type { DramaVideoAsset } from '../../../electron/shared/drama/videoAssetDirectory'
 import { useDramaVideoReferences } from '../assets/useDramaVideoReferences'
@@ -36,6 +36,10 @@ export function synchronizeProjectCardReferences(
     changed = true
     return { ...canvas, updatedAt: Date.now(), snapshot: after }
   })
+  if (checked?.size) {
+    const live = new Set(canvases.map(canvas => canvas.id))
+    for (const id of checked.keys()) if (!live.has(id)) checked.delete(id)
+  }
   if (changed) {
     useProjectCanvasStore.setState({ canvases })
     editor.commitPersistedChange()
@@ -44,9 +48,13 @@ export function synchronizeProjectCardReferences(
 
 export function useFollowDramaCardReferences(projectId: string) {
   const { cards, checked } = useDramaVideoReferences(projectId)
+  // Keep the last verification across a background loading → ready transition.
+  const synchronize = useMemo(() => {
+    const verified = new Map<string, Pick<GenerationCanvasSnapshot, 'nodes' | 'edges'>>()
+    return () => synchronizeProjectCardReferences(projectId, cards, verified)
+  }, [projectId, cards])
   useEffect(() => {
     if (!projectId || !checked || !cards.length) return
-    const verified = new Map<string, Pick<GenerationCanvasSnapshot, 'nodes' | 'edges'>>()
     let timer: ReturnType<typeof setTimeout> | undefined
     const schedule = () => {
       if (timer !== undefined) return
@@ -56,7 +64,7 @@ export function useFollowDramaCardReferences(projectId: string) {
           schedule()
           return
         }
-        synchronizeProjectCardReferences(projectId, cards, verified)
+        synchronize()
       }, 150)
     }
     schedule()
@@ -69,5 +77,5 @@ export function useFollowDramaCardReferences(projectId: string) {
       offProject()
       offGraph()
     }
-  }, [projectId, cards, checked])
+  }, [projectId, cards, checked, synchronize])
 }

@@ -7,7 +7,7 @@ import { getGenerationNodeDefaultSize } from '../model/generationNodeKinds';
 import { AUDIO_NODE_SIZE } from '../../../media/audioLayout';
 import { inlineComposerFootprintHeight } from './inlineComposerLayout';
 import {
-    automaticMediaSize, defaultMediaSize, isGridSplitImage, readFiniteNumber, usesDefaultMediaSize,
+    automaticMediaSize, defaultMediaSize, isGridSplitImage, mediaResultRatio, readFiniteNumber, usesDefaultMediaSize,
     MIN_NODE_WIDTH, MAX_NODE_WIDTH, MIN_NODE_HEIGHT, MAX_NODE_HEIGHT,
 } from './mediaPreviewSize';
 
@@ -137,24 +137,16 @@ export function mediaNodeSize(
     )
         return null;
     const aspectRatio = width / height;
-    if (fitAspectRatio && !preferredWidth) {
-        const size = defaultMediaSize(aspectRatio);
+    if (fitAspectRatio) {
+        const size = defaultMediaSize(aspectRatio, preferredWidth || undefined);
         return { ...size, previewHeight: size.height };
     }
-    let nodeWidth = clampNumber(
+    const nodeWidth = clampNumber(
         preferredWidth || nodeWidthForAspectRatio(aspectRatio),
         MIN_NODE_WIDTH,
         MAX_NODE_WIDTH,
     );
-    if (fitAspectRatio) {
-        // Apply both height limits to the width, scaling both axes together.
-        // For extreme ratios the maximum extent takes priority over the minimum.
-        nodeWidth = Math.min(MAX_NODE_WIDTH, MAX_NODE_HEIGHT * aspectRatio,
-            Math.max(nodeWidth, MIN_NODE_HEIGHT * aspectRatio));
-    }
-    const previewHeight = fitAspectRatio
-        ? nodeWidth / aspectRatio
-        : clampNumber(Math.round(nodeWidth / aspectRatio), MIN_NODE_HEIGHT, MAX_NODE_HEIGHT);
+    const previewHeight = clampNumber(Math.round(nodeWidth / aspectRatio), MIN_NODE_HEIGHT, MAX_NODE_HEIGHT);
     return {
         width: nodeWidth,
         height: previewHeight,
@@ -324,11 +316,7 @@ export function resolveNodeVisualSize(
     const { width: cardFixedWidth, height: cardFixedHeight } = cardFixedSize(renderKind, isCardKind);
     const hasResult = Boolean(node.result?.url);
     if (['scene-card', 'character-card', 'prop-card'].includes(renderKind || '')) {
-        const imageWidth = readFiniteNumber(node.meta?.imageWidth);
-        const imageHeight = readFiniteNumber(node.meta?.imageHeight);
-        const ratio = hasResult && imageWidth && imageHeight
-            ? imageWidth / imageHeight
-            : readNodeAspectRatio(node as GenerationCanvasNode);
+        const ratio = (hasResult && mediaResultRatio(node)) || readNodeAspectRatio(node);
         if (ratio) {
             // Scale both axes together; the image, anchors and split layout share this geometry.
             const width = node.meta?.userResized === true ? size.width : (cardFixedWidth ?? size.width);

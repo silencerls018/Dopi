@@ -8,6 +8,7 @@ import {
   readConnectionHighlightSpeed,
   setConnectionHighlightColor,
   setConnectionHighlightSpeed,
+  readFlowColor, readFlowStyle, setFlowColor, setFlowStyle,
 } from './connectionHighlightPreference'
 
 describe('connection highlight preference', () => {
@@ -48,6 +49,28 @@ describe('connection highlight preference', () => {
     expect(readConnectionHighlightColor()).toBe('default')
     expect(connectionHighlightEnabled('default')).toBe(false)
     expect(connectionHighlightEnabled('moonstone')).toBe(true)
+  })
+
+  it('starts with white trails independently of old outline and speed choices', () => {
+    setConnectionHighlightColor('champagne')
+    setConnectionHighlightSpeed(7)
+    expect(readFlowStyle()).toBe('stream')
+    expect(readFlowColor()).toBe('white')
+    setFlowColor('match')
+    setFlowStyle('pulse')
+    expect(readFlowStyle()).toBe('pulse')
+    setFlowStyle('off')
+    expect(readFlowStyle()).toBe('off')
+    expect(readFlowColor()).toBe('match')
+    expect(readConnectionHighlightColor()).toBe('champagne')
+    expect(readConnectionHighlightSpeed()).toBe(7)
+  })
+
+  it('recovers from invalid animation preferences without changing the graph', () => {
+    storage.setItem('oxlyc.connection-flow-style.v1', 'invalid')
+    storage.setItem('oxlyc.connection-flow-color.v1', 'invalid')
+    expect(readFlowStyle()).toBe('stream')
+    expect(readFlowColor()).toBe('white')
   })
 
   it('resolves every preset to a CSS color', () => {

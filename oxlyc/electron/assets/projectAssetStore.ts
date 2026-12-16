@@ -15,6 +15,8 @@ import { fitSixhomeShot4kImage } from './sixhomeShot4kImage';
 import { isJsonRecord, nowIso, type JsonRecord } from "../jsonUtils";
 import { projectDirById, readProject, sanitizeName } from "../projects/repository";
 import { activeSceneFolderName, ensureSceneFolder, normalizeSceneFolderName } from "../workspace/sceneFolder";
+import { workspaceProjectFile } from "../workspace/workspacePaths";
+import { fileStamp } from "../workspace/fileStamp";
 import { ensureDir } from "../runtimePaths";
 import { broadcastAssetsUpdated } from "./assetEvents";
 import { collectFilesRecursively, parseDataUrl } from "./assetBytes";
@@ -282,11 +284,32 @@ export async function importRemoteAsset(payload: unknown, options: RemoteAssetIm
   });
 }
 
-function projectAssetRoots(projectId: string, projectDir: string): string[] {
+function sceneFolders(payload: unknown): string[] {
+  const canvases = (payload as { generationCanvases?: Array<{ name?: unknown }> } | undefined)?.generationCanvases
+  return Array.isArray(canvases) ? canvases.map(canvas => normalizeSceneFolderName(canvas.name)) : []
+}
+
+// Remember only the active manifest's folder names. Always discover files and
+// scene markers afresh, even if a user copied them in without opening DOPI.
+let recentScenes: { projectId: string; projectDir: string; stamp: string; names: string[] } | undefined
+function assetListingScope(projectId: string, projectDir: string) {
+  const coverPrefix = localAssetUrl(projectId, 'assets/imported/')
+  const covers = listUserPrompts().filter(prompt => prompt.mediaUrl?.startsWith(coverPrefix) &&
+    !prompt.referenceImages?.some(image => image.url === prompt.mediaUrl))
+  const stamp = fileStamp(workspaceProjectFile(projectDir))
+  if (!covers.length && stamp && recentScenes?.stamp === stamp &&
+      recentScenes.projectId === projectId && recentScenes.projectDir === projectDir) {
+    return { roots: projectAssetRoots(projectDir, recentScenes.names), hiddenPromptCovers: new Set<string>() }
+  }
+  const project = readProject(projectId)
+  const names = sceneFolders(project?.payload)
+  if (stamp && project) recentScenes = { projectId, projectDir, stamp, names }
+  return { roots: projectAssetRoots(projectDir, names), hiddenPromptCovers: legacyPromptCoverUrls(covers, project?.payload) }
+}
+
+function projectAssetRoots(projectDir: string, names: readonly string[]): string[] {
   const roots = ['assets', '素材', '成果'].map(folder => path.join(projectDir, folder)).filter(dir => fs.existsSync(dir) && !fs.lstatSync(dir).isSymbolicLink())
-  const record = readProject(projectId) as { payload?: { generationCanvases?: Array<{ name?: unknown }> } } | null
-  for (const canvas of record?.payload?.generationCanvases || []) {
-    const name = normalizeSceneFolderName(canvas.name)
+  for (const name of names) {
     const sceneDir = path.join(projectDir, name)
     if (fs.existsSync(sceneDir)) roots.push(sceneDir)
   }
@@ -310,7 +333,7 @@ export function findProjectAssetPathByOriginalUrl(projectId: string, originalUrl
   const wanted = originalUrl.trim();
   const projectDir = projectDirById(projectId);
   if (!wanted || !projectDir) return null;
-  for (const root of projectAssetRoots(projectId, projectDir)) {
+  for (const root of projectAssetRoots(projectDir, sceneFolders(readProject(projectId)?.payload))) {
     for (const absolutePath of collectFilesRecursively(root)) {
       if (absolutePath.endsWith(".meta") || path.basename(absolutePath) === ".oxlyc-scene.json") continue;
       const meta = readAssetSidecarMeta(absolutePath);
@@ -365,9 +388,9 @@ export async function listProjectAssetsAsync(payload: unknown): Promise<{ items:
   const offset = Math.max(0, Number.parseInt(String(raw?.cursor || '0'), 10) || 0);
   const kindFilter = typeof raw?.kind === 'string' ? raw.kind.trim() : '';
   const records = await projectAssetListingCache.read(projectId, projectDir, offset > 0, async () => {
-    const hiddenPromptCovers = legacyPromptCoverUrls(listUserPrompts(), readProject(projectId)?.payload);
+    const { roots, hiddenPromptCovers } = assetListingScope(projectId, projectDir);
     const records: LocalAssetRecord[] = [];
-    for await (const { absolutePath, stat, meta: sidecarMeta } of scanAssetFiles(projectAssetRoots(projectId, projectDir))) {
+    for await (const { absolutePath, stat, meta: sidecarMeta } of scanAssetFiles(roots)) {
       const relativePath = path.relative(projectDir, absolutePath).replace(/\\/g, '/');
       if (hiddenPromptCovers.has(localAssetUrl(projectId, relativePath))) continue;
       const contentType = contentTypeFromPath(absolutePath);
@@ -405,8 +428,8 @@ export function listProjectAssets(payload: unknown): { items: LocalAssetRecord[]
   const limit = Math.max(1, Math.min(500, requestedLimit));
   const offset = Math.max(0, Number.parseInt(String(raw?.cursor || "0"), 10) || 0);
   const kindFilter = typeof raw?.kind === "string" && raw.kind.trim() ? raw.kind.trim() : "";
-  const hiddenPromptCovers = legacyPromptCoverUrls(listUserPrompts(), readProject(projectId)?.payload);
-  const records = projectAssetRoots(projectId, projectDir).flatMap((root) => collectFilesRecursively(root))
+  const { roots, hiddenPromptCovers } = assetListingScope(projectId, projectDir);
+  const records = roots.flatMap((root) => collectFilesRecursively(root))
     .flatMap((absolutePath): LocalAssetRecord[] => {
       try {
         if (absolutePath.endsWith(".meta") || path.basename(absolutePath) === '.oxlyc-scene.json') return [];

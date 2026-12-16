@@ -2,6 +2,7 @@ import React from 'react'
 import { getDesktopBridge } from '../../desktop/bridge'
 import { parseOxlycLocalAssetUrl } from '../../media/oxlycLocalAssetUrl'
 import { createAsyncResourceCache } from '../common/asyncResourceCache'
+import { scheduleAfterWindowReturn } from '../common/scheduleAfterWindowReturn'
 import { getLibrarySession } from '../dramaAssets/librarySession'
 import { useProjectCanvasStore } from '../project/projectCanvasStore'
 import { useCurrentProjectAssets } from './useAllProjectAssets'
@@ -13,7 +14,34 @@ import { sceneCharacterLooks } from '../project/videoAssetCatalog'
 const empty: AssetRef[] = []
 const emptyCards: DramaVideoAsset[] = []
 const cache = createAsyncResourceCache<{ assets: AssetRef[]; cards: DramaVideoAsset[] } | null>(null)
-const watchers = new Map<string, { count: number; stop: () => void }>()
+type DirectoryWatcher = { count: number; stop: () => void; onFirstBoard?: () => void }
+const watchers = new Map<string, DirectoryWatcher>()
+
+// Only join an existing directory refresh. Its focus handler defers the read
+// until after paint, so the order of the two focus listeners doesn't matter.
+export function checkForFirstBoardOnReturn(projectId: string, onFound: () => void): boolean {
+  const entry = watchers.get(projectId)
+  if (!entry || !getDesktopBridge()?.dramaAssets?.videoReferenceState) return false
+  entry.onFirstBoard = onFound
+  return true
+}
+
+async function readDirectory(projectId: string, entry: DirectoryWatcher) {
+  const api = getDesktopBridge()?.dramaAssets
+  const onFound = entry.onFirstBoard
+  if (!onFound) return await api?.videoAssetDirectory?.(projectId) ?? []
+  entry.onFirstBoard = undefined
+  let mayHaveBoard = true
+  try {
+    const state = await api?.videoReferenceState?.(projectId)
+    if (!state) return await api?.videoAssetDirectory?.(projectId) ?? []
+    mayHaveBoard = state.mayHaveShotBoard
+    return state.cards
+  } finally {
+    // Directory failures must not prevent the independent board sync.
+    if (mayHaveBoard && watchers.get(projectId) === entry) onFound()
+  }
+}
 
 export function dramaReferenceAssets(projectId: string, rows: readonly DramaVideoAsset[]): AssetRef[] {
   const baseById = new Map(rows.filter(row => !row.sourceAssetId && !row.imageUrl).map(row => [row.id, row]))
@@ -28,23 +56,36 @@ export function dramaReferenceAssets(projectId: string, rows: readonly DramaVide
   })
 }
 
-function watch(projectId: string, notify: () => void) {
+export function watchVideoReferenceDirectory(projectId: string, notify: () => void) {
   if (!projectId) return () => {}
   const detach = cache.subscribe(projectId, notify)
   let entry = watchers.get(projectId)
   if (!entry) {
     const load = async () => {
-      const cards = await getDesktopBridge()?.dramaAssets?.videoAssetDirectory?.(projectId) ?? []
+      const cards = await readDirectory(projectId, watcher)
+      // IPC returns new objects even when every published version is unchanged.
+      const previous = cache.read(projectId).data
+      if (previous && previous.cards.length === cards.length &&
+        cards.every((card, i) => card.id === previous.cards[i].id && JSON.stringify(card) === JSON.stringify(previous.cards[i]))) {
+        return previous
+      }
       return { assets: dramaReferenceAssets(projectId, cards), cards }
     }
     let timer: ReturnType<typeof setTimeout>
+    let cancelFocus: (() => void) | undefined
     const refresh = () => {
+      cancelFocus?.()
       clearTimeout(timer)
       timer = setTimeout(() => { void cache.load(projectId, load, true) }, 75)
     }
+    const onFocus = () => {
+      cancelFocus?.()
+      cancelFocus = scheduleAfterWindowReturn(refresh)
+    }
     const unwatch = getLibrarySession(projectId).subscribe(refresh)
-    window.addEventListener('focus', refresh)
-    entry = { count: 0, stop: () => { clearTimeout(timer); unwatch(); window.removeEventListener('focus', refresh) } }
+    window.addEventListener('focus', onFocus)
+    const watcher: DirectoryWatcher = { count: 0, stop: () => { cancelFocus?.(); clearTimeout(timer); unwatch(); window.removeEventListener('focus', onFocus) } }
+    entry = watcher
     watchers.set(projectId, entry)
     void cache.load(projectId, load, true)
   }
@@ -57,7 +98,7 @@ function watch(projectId: string, notify: () => void) {
 
 export function useDramaVideoReferences(projectId?: string | null) {
   const key = projectId || ''
-  const subscribe = React.useCallback((cb: () => void) => watch(key, cb), [key])
+  const subscribe = React.useCallback((cb: () => void) => watchVideoReferenceDirectory(key, cb), [key])
   const state = React.useSyncExternalStore(subscribe, () => cache.read(key))
   return { assets: state.data?.assets ?? empty, cards: state.data?.cards ?? emptyCards, loading: !!key && (state.loading || (!state.data && !state.error)),
     checked: !key || (!!state.data && !state.error && !state.loading) }

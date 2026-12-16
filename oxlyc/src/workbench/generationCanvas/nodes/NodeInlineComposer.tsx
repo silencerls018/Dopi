@@ -15,7 +15,7 @@ import { NodePromptReferenceRail, ReferenceDockToggle } from './NodePromptRefere
 import { DeferredInteractionPanel } from './DeferredInteractionPanel'
 import { parseGenerationVariantCount, type GenerationVariantCount } from './generationVariantCount'
 import { SmartReferenceTrigger } from './SmartReferenceTrigger'
-import { doubaoImageNotices, inlineGenerationModes } from './inlineGenerationModes'
+import { doubaoMediaNotices, inlineGenerationModes } from './inlineGenerationModes'
 import { useComposerViewportPlacement } from './useComposerViewportPlacement'
 import { inlineParameterPresentation } from './inlineParameterPresentation'
 import ParameterSummaryContent from './ParameterSummaryContent'
@@ -28,9 +28,9 @@ import { translateDoubaoPickerLabel } from '../../../i18n/modelDisplayText'
 import { useModelFavorites } from '../../common/modelFavorites'
 import { buildAutomaticComposerModelPatch, needsAutomaticComposerModel, resolveComposerModelOption } from './composerModelSelection'
 import NodeParameterControls from './NodeParameterControls'
+import { COMPACT_DETAILS_ZOOM } from '../components/canvasNodeLevelOfDetail'
 
 const Editor = lazyWithChunkBoundary('节点生成面板', () => import('./NodeGenerationComposer'))
-const COMPACT_DETAILS_ZOOM = 0.4
 const EMPTY_REFERENCES: ReturnType<typeof inlineReferencePresentation> = []
 export type InlineComposerIntent = 'prompt' | 'context' | 'expand' | 'references' | 'model' | 'mode' | 'parameters' | 'advanced' | 'quantity' | 'generate' | 'smart' | 'ratio' | 'resolution' | 'duration'
 
@@ -103,7 +103,7 @@ export default function NodeInlineComposer({ node, selected, pinned, visualSize 
   if (!pinned && !selected) return null
   if (compact) return <div className="node-inline-composer" data-inline-composer="true" data-composer-pinned="true"
     data-composer-detail="compact" aria-hidden="true" style={{ height: inlineComposerHeight(node, visualSize), pointerEvents: 'none' }} />
-  const { billingWarning, actualModel, aspectMismatch } = doubaoImageNotices(node)
+  const { billingWarning, actualModel, aspectMismatch } = doubaoMediaNotices(node)
   const staticBody = (() => {
     const label = modelOption ? dedupeModelOptions([modelOption])[0]?.label || modelOption.label : t('generationCommon.parameters.selectModel')
     const modelLabel = translateDoubaoPickerLabel(label)
@@ -179,7 +179,9 @@ export default function NodeInlineComposer({ node, selected, pinned, visualSize 
         <IconAlertCircle aria-hidden size={16} className="shrink-0 text-oxlyc-warning" />
         {t('generationCommon.parameters.doubaoEditBilling')}
       </span> : null}
-      {actualModel ? <span className="font-medium">{t('generationCommon.parameters.doubaoActualModel', { model: actualModel })}</span> : null}
+      {actualModel ? <span className="font-medium">{node.result?.provenance?.provider === 'doubao-native-video'
+        ? t('generationCommon.parameters.doubaoVideoReport', { requested: node.result.provenance.params?.requestedModelName, model: actualModel })
+        : t('generationCommon.parameters.doubaoActualModel', { model: actualModel })}</span> : null}
       {aspectMismatch ? <span className="flex items-start gap-1">
         <IconAlertCircle aria-hidden size={16} className="shrink-0 text-oxlyc-warning" />
         {t('generationCommon.parameters.doubaoAspectMismatch', aspectMismatch)}

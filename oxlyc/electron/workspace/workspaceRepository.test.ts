@@ -8,6 +8,7 @@ import {
   gcEmptyDraftWorkspaceProjects,
   diagnoseWorkspaceProject,
   listWorkspaceProjects,
+  listWorkspaceProjectsAsync,
   readWorkspaceProject,
   recoverWorkspaceProject,
   removeWorkspaceProjectReference,
@@ -47,6 +48,35 @@ function deps(): WorkspaceRepositoryDeps {
 }
 
 describe("workspace repository", () => {
+  it("yields during a long list and preserves synchronous project summaries and ordering", async () => {
+    vi.useRealTimers();
+    const settings = deps();
+    for (const name of ["A", "B", "C"]) {
+      createWorkspaceProject({ rootPath: makeTempDir(), record: { name } }, settings);
+    }
+    const expected = listWorkspaceProjects(settings);
+    let time = 0;
+    vi.spyOn(performance, "now").mockImplementation(() => time += 5);
+    let yielded = false;
+    setImmediate(() => { yielded = true });
+    const summaries = await listWorkspaceProjectsAsync(settings);
+    expect(yielded).toBe(true);
+    expect(summaries).toEqual(expected);
+  });
+
+  it("does not touch unrelated project drives when looking up a single workspace", () => {
+    const settings = deps();
+    const otherRoot = makeTempDir();
+    createWorkspaceProject({ rootPath: otherRoot, record: { name: "Other" } }, settings);
+    const root = makeTempDir();
+    const { id } = createWorkspaceProject({ rootPath: root, record: { name: "Current" } }, settings);
+    const exists = vi.spyOn(fs, "existsSync");
+    expect(resolveWorkspaceProjectDir(id, settings)).toBe(root);
+    expect(readWorkspaceProject(id, settings)?.id).toBe(id);
+    expect(diagnoseWorkspaceProject(id, settings).status).toBe("ok");
+    expect(exists).not.toHaveBeenCalledWith(otherRoot);
+  });
+
   it("keeps projects under a previous default root native after the default location changes", () => {
     const settingsRoot = makeTempDir("oxlyc-workspace-repository-settings-");
     const oldDefaultRoot = makeTempDir("oxlyc-workspace-old-default-");

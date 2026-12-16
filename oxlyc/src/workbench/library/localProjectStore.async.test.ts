@@ -2,10 +2,10 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { WorkbenchProjectSummary } from '../project/projectRecordSchema'
 
 const mocks = vi.hoisted(() => ({
-  swr: vi.fn(), mutate: vi.fn(), refresh: vi.fn(),
+  swr: vi.fn(), mutate: vi.fn(), refresh: vi.fn(), effect: vi.fn(),
   list: vi.fn(), listAsync: vi.fn(), save: vi.fn(), rename: vi.fn(),
 }))
-vi.mock('react', () => ({ default: { useCallback: (fn: unknown) => fn } }))
+vi.mock('react', () => ({ default: { useCallback: (fn: unknown) => fn, useEffect: mocks.effect } }))
 vi.mock('swr', () => ({ default: mocks.swr, mutate: mocks.mutate }))
 vi.mock('../../desktop/bridge', () => ({ getDesktopBridge: () => ({ projects: { rename: mocks.rename } }) }))
 vi.mock('../project/projectRepository', () => ({
@@ -30,6 +30,35 @@ beforeEach(() => {
 })
 
 describe('project list renderer IO contract', () => {
+  it('delays switcher refreshes in the studio, coalesces focus events and stops on exit', () => {
+    vi.useFakeTimers()
+    const host = new EventTarget()
+    vi.stubGlobal('window', host)
+    vi.stubGlobal('document', Object.assign(new EventTarget(), { hidden: false }))
+    try {
+      const { refreshProjects } = renderProjectsForTest(true)
+      const dispose = mocks.effect.mock.lastCall![0]()
+      expect(mocks.swr.mock.lastCall![2].revalidateOnFocus).toBe(false)
+      document.dispatchEvent(new Event('visibilitychange'))
+      host.dispatchEvent(new Event('focus'))
+      vi.advanceTimersByTime(200)
+      expect(mocks.refresh).not.toHaveBeenCalled()
+      vi.advanceTimersByTime(100)
+      expect(mocks.refresh).toHaveBeenCalledOnce()
+      refreshProjects()
+      expect(mocks.refresh).toHaveBeenCalledTimes(2)
+      host.dispatchEvent(new Event('focus'))
+      vi.advanceTimersByTime(500)
+      expect(mocks.refresh).toHaveBeenCalledTimes(2)
+      dispose()
+      vi.runAllTimers()
+      expect(mocks.refresh).toHaveBeenCalledTimes(2)
+    } finally {
+      vi.unstubAllGlobals()
+      vi.useRealTimers()
+    }
+  })
+
   it('publishes rename metadata and ignores a late autosave receipt with the old title', async () => {
     const original = { id: 'p1', name: 'Old', updatedAt: 100, createdAt: 10, revision: 5, thumbnail: 'cover' }
     mocks.rename.mockResolvedValue({ id: 'p1', name: 'New', rootPath: '/projects/New', revision: 6, updatedAt: 110, savedAt: 110 })

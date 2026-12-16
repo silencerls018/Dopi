@@ -1,8 +1,9 @@
 import type { NativeMediaKind, NativeMediaModel, NativeMediaParameter, NativeReferenceLimits } from './contract'
+import { sourceText } from '../../i18n/uiText'
 
 type DoubaoModel = { id: string; name: string; ratios: string[] }
 type DoubaoImage = DoubaoModel & { backgrounds: string[] }
-type DoubaoVideo = DoubaoModel & { durations: number[] } & NativeReferenceLimits
+type DoubaoVideo = DoubaoModel & { durations: number[]; resolutions?: string[] } & NativeReferenceLimits
 type MenuItem = { model: string; locked?: boolean }
 
 export type DoubaoMediaOptions = {
@@ -16,7 +17,7 @@ export const doubaoRatios = {
 }
 
 function videoDurations(id: string) {
-  const max = /^seedance-2\.5(?:-|$)/.test(id) ? 30 : 15
+  const max = /^seedance-2\.0(?:-|$)/.test(id) ? 15 : 30
   return Array.from({ length: max - 3 }, (_, index) => index + 4)
 }
 
@@ -117,6 +118,15 @@ function projectModel(kind: NativeMediaKind, row: DoubaoImage | DoubaoVideo): Na
     controls.push({ key: 'native_duration', nativeKey: 'duration', type: 'select', label: '时长',
       defaultValue: durations.includes(15) ? 15 : durations[0],
       options: durations.map(value => ({ value, label: `${value}s` })) })
+    // A missing selector allows a prompt preference only. An explicitly locked
+    // selector must never be turned into a list of selectable paid options.
+    const resolutions = row.resolutions ?? ['480p', '720p', '1080p']
+    if (resolutions.length) controls.push({
+      key: 'native_resolution', nativeKey: row.resolutions ? 'resolution' : 'preferred_resolution',
+      label: row.resolutions ? sourceText('markdownVideoResolution') : sourceText('preferredVideoResolution'),
+      type: 'select', defaultValue: '',
+      options: [{ value: '', label: sourceText('nativeDefault') }, ...resolutions.map(value => ({ value, label: value }))],
+    })
     const limits = doubaoVideoLimits(row)
     if (limits.maxReferences || limits.maxVideoReferences || limits.maxAudioReferences) {
       return { id, name, modes: ['text_to_video', 'image_to_video'], ...limits,

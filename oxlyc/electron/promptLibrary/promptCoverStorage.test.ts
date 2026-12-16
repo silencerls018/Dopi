@@ -32,4 +32,17 @@ describe('private prompt cover storage', () => {
     expect(legacyPromptCoverUrls([{ mediaUrl: url, referenceImages: [{ url }] }], {}).size).toBe(0);
     expect(legacyPromptCoverUrls([{ mediaUrl: url.replace('imported', 'generated') }], {}).size).toBe(0);
   });
+  it('only serializes the project for eligible legacy covers, once per listing', () => {
+    const toJSON = vi.fn(() => ({}));
+    const url = 'oxlyc-local://asset/p/assets/imported/day/cover.mp4';
+    legacyPromptCoverUrls([], { toJSON });
+    legacyPromptCoverUrls([
+      { mediaUrl: 'oxlyc-local://prompt-cover/private.png' },
+      { mediaUrl: url, referenceImages: [{ url }] },
+      { mediaUrl: url.replace('imported', 'generated') },
+    ], { toJSON });
+    expect(toJSON).not.toHaveBeenCalled();
+    legacyPromptCoverUrls([{ mediaUrl: url }, { mediaUrl: url + '.png' }], { toJSON });
+    expect(toJSON).toHaveBeenCalledTimes(1);
+  });
 });

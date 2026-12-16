@@ -14,8 +14,7 @@ import { PerformanceVideoCover } from '../../../media/PerformanceVideoCover'
 import { getNodeSizeBounds, resolveNodeVisualSize } from '../nodes/nodeSizing'
 import { useNodeDragResize } from '../nodes/useNodeDragResize'
 import { useGenerationCanvasStore } from '../store/generationCanvasStore'
-
-const keepStoredDimensions = () => {}
+import { nodeMediaMeasurements } from '../nodes/nodeMediaMeasurements'
 
 /**
  * Overview cards share the existing image/cover cache, without generation
@@ -43,6 +42,7 @@ function LightweightGenerationNodeImpl({
   const { t } = useTranslation()
   const size = getNodeSize(node)
   const visualSize = resolveNodeVisualSize(node)
+  const measurements = nodeMediaMeasurements(node, readOnly)
   const mediaKind = node.result?.url && (node.result.type === 'image' || node.result.type === 'video') ? node.result.type : undefined
   const status = node.status || 'idle'
   const visualTag = readNodeVisualTag(node)
@@ -148,10 +148,11 @@ function LightweightGenerationNodeImpl({
       >
         {mediaKind === 'image' ? <DeferredNodeImage
           src={node.result!.url!} previewSrc={node.result?.thumbnailUrl}
+          {...measurements}
           displayWidth={visualSize.width} alt="" className="h-full w-full object-contain pointer-events-none select-none"
         /> : <PerformanceVideoCover url={node.result!.url!}
           duration={typeof node.meta?.videoDuration === 'number' ? node.meta.videoDuration : node.result?.durationSeconds}
-          onDimensions={keepStoredDimensions} />}
+          onDimensions={measurements.onNaturalSize} />}
       </div> : <div
         data-focus-body="summary"
         className={cn(

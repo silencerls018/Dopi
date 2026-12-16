@@ -38,7 +38,7 @@ await withProductionFixture('tests/ux/canvas-pet.fixture.tsx', 'canvas-pet-dash'
     await page.locator('[data-pet-pose="idle"]').waitFor()
     // Drive a repeatable stride into a real padded card or the right rim.
     await page.evaluate(r => { Math.random = () => r }, roll)
-    await page.clock.fastForward(14100)
+    await page.clock.fastForward(4400)
     await page.locator('.pet-trail').waitFor()
     assert.ok(await pet.evaluate(el => getComputedStyle(el).pointerEvents !== 'none'))
     await page.waitForTimeout(260)

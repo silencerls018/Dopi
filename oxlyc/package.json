@@ -1,7 +1,7 @@
 {
   "name": "oxlyc",
   "private": true,
-  "version": "0.19.19",
+  "version": "0.19.21",
   "description": "Dopi is an AI filmmaking workspace for storyboards, images, video and audio. Combine models from different platforms on one canvas and edit the results on a timeline.",
   "author": "Dopi",
   "license": "AGPL-3.0-only",

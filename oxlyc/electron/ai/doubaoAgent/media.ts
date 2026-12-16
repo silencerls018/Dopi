@@ -1,8 +1,8 @@
 import { hardenedFetch } from '../../hardenedFetch';
 import { sniffMediaContentType } from '../../assets/sniffMediaContentType';
-import type { NativeMediaKind } from '../nativeMedia/contract';
+import type { DoubaoMediaProgress, NativeMediaKind } from '../nativeMedia/contract';
 import type { NativeParameterValues } from '../nativeMedia/parameters';
-import { submitDoubaoMedia } from './runtime';
+import { resumeDoubaoMedia, submitDoubaoMedia } from './runtime';
 import { inDoubaoProjectChat, type DoubaoMediaTurn } from './projectChat';
 
 type ReferenceBytes = { base64: string; readBase64?: never } | { base64?: never; readBase64: () => Promise<string> };
@@ -14,6 +14,8 @@ export type DoubaoReferenceInputs = {
   referenceAudios?: DoubaoReferenceClip[];
 };
 
+type MediaProof = { modelName: string; controls: NativeParameterValues; attachmentDigest: string };
+export type DoubaoMediaReceipt = { expectedAccount: string; turn: DoubaoMediaTurn; proof: MediaProof };
 export type DoubaoMediaInput = {
   expectedAccount: string;
   previousTurn?: DoubaoMediaTurn;
@@ -22,7 +24,8 @@ export type DoubaoMediaInput = {
   model: string;
   parameters: NativeParameterValues;
   signal: AbortSignal;
-  onSubmitted?: (conversationId: string) => void;
+  onSubmitted?: (conversationId: string, turn?: DoubaoMediaTurn, proof?: MediaProof) => void;
+  onProgress?: (state: DoubaoMediaProgress) => void;
 } & DoubaoReferenceInputs;
 
 function mediaExtension(bytes: Buffer, kind: NativeMediaKind) {
@@ -54,10 +57,25 @@ async function downloadMedia(url: string, kind: NativeMediaKind) {
 
 export async function runDoubaoMedia({ projectId, ...input }: Omit<DoubaoMediaInput, 'previousTurn'> & { projectId: string }) {
   input.signal.throwIfAborted();
-  const { url, fallbackUrl, conversationId, actualModel } = await inDoubaoProjectChat(
+  const result = await inDoubaoProjectChat(
     { projectId, expectedAccount: input.expectedAccount, signal: input.signal },
-    previousTurn => submitDoubaoMedia({ ...input, previousTurn }),
+    (previousTurn, remember) => submitDoubaoMedia({ ...input, previousTurn,
+      onSubmitted: (conversationId, turn, proof) => {
+        if (turn?.conversationId === conversationId) remember?.(turn);
+        input.onSubmitted?.(conversationId, turn, proof);
+      },
+    }),
   );
+  return downloadResult(input, result);
+}
+
+export async function retrieveDoubaoMedia(input: Pick<DoubaoMediaInput, 'kind' | 'signal' | 'onProgress'>, receipt: DoubaoMediaReceipt) {
+  const result = await resumeDoubaoMedia({ ...receipt, kind: input.kind, onProgress: input.onProgress }, input.signal);
+  return downloadResult(input, result);
+}
+
+async function downloadResult(input: Pick<DoubaoMediaInput, 'kind' | 'signal'>,
+  { url, fallbackUrl, conversationId, actualModel }: Awaited<ReturnType<typeof submitDoubaoMedia>>) {
   // A second download is allowed only for the same creation, never a new generation.
   const urls = input.kind === 'image' && fallbackUrl && fallbackUrl !== url ? [url, fallbackUrl] : [url];
   for (const candidate of urls) {
@@ -66,5 +84,6 @@ export async function runDoubaoMedia({ projectId, ...input }: Omit<DoubaoMediaIn
     input.signal.throwIfAborted();
     if (media) return { ...media, conversationId, actualModel };
   }
-  throw new Error('豆包已生成，但未能下载有效的原始文件。请在豆包查看本次会话，避免重复消耗额度。');
+  throw Object.assign(new Error('豆包已生成，但未能下载有效的原始文件。请重新拉取原任务，避免重复消耗额度。'),
+    { code: 'DOUBAO_MEDIA_PENDING' });
 }

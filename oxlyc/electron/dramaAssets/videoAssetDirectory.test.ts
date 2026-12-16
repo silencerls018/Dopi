@@ -1,7 +1,7 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { afterEach, beforeEach, expect, it } from 'vitest'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { importDramaMasterTable } from '../shared/drama/model'
 import { addIdentityRule } from '../shared/drama/identity'
 import { writeDramaDocument } from './libraryStore'
@@ -12,7 +12,38 @@ import { buildDramaCardReference } from '../shared/drama/cardReference'
 
 let root: string
 beforeEach(() => { root = fs.mkdtempSync(path.join(os.tmpdir(), 'dopi-video-directory-')) })
-afterEach(() => { fs.rmSync(root, { recursive: true, force: true }) })
+afterEach(() => { vi.restoreAllMocks(); fs.rmSync(root, { recursive: true, force: true }) })
+
+it('reuses unchanged published cards without retaining caller edits, and rechecks both files after external changes', () => {
+  const library = importDramaMasterTable({ roles: [], rows: [], scene_index: [],
+    assets: { 人物资产: [], 场景资产: [], 道具资产: [['灯', '', '台灯']] } })
+  writeDramaDocument(root, 'p', 0, { library })
+  const read = vi.spyOn(fs, 'readFileSync')
+  const initial = readDramaVideoAssets(root, 'p')
+  initial[0].aliases.push('只在本次查询里')
+  expect(readDramaVideoAssets(root, 'p')[0].aliases).not.toContain('只在本次查询里')
+  expect(read).toHaveBeenCalledTimes(1)
+  const file = path.join(root, '.oxlyc/drama-assets.json')
+  const backup = path.join(root, '.oxlyc/drama-assets.backup.json')
+  function replace(target: string, name: string) {
+    library.assets[0].name = name
+    fs.writeFileSync(target, JSON.stringify({ version: 1, projectId: 'p', revision: 1, document: { library } }))
+  }
+  replace(file, '外部修改的台灯')
+  expect(readDramaVideoAssets(root, 'p')[0].name).toBe('外部修改的台灯')
+  replace(backup, '备份')
+  read.mockImplementationOnce(() => { throw new Error('temporarily locked') })
+  expect(readDramaVideoAssets(root, 'p')[0].name).toBe('备份')
+  expect(readDramaVideoAssets(root, 'p')[0].name).toBe('外部修改的台灯')
+  fs.writeFileSync(file, 'damaged')
+  expect(readDramaVideoAssets(root, 'p')[0].name).toBe('备份')
+  replace(backup, '更新后的备份')
+  expect(readDramaVideoAssets(root, 'p')[0].name).toBe('更新后的备份')
+  fs.unlinkSync(backup)
+  expect(() => readDramaVideoAssets(root, 'p')).toThrow()
+  fs.unlinkSync(file)
+  expect(readDramaVideoAssets(root, 'p')).toEqual([])
+})
 
 it('publishes exact current card names, stable versions, source aliases and scene memberships before or after image generation', () => {
   const raw = {

@@ -84,6 +84,16 @@
   pointer-events: none;
 }
 .canvas-pet-layer [data-carrying] { cursor: grabbing; }
+.pet-pat-heart {
+  position: absolute;
+  top: 8%;
+  right: 5%;
+  color: #ff8db2;
+  opacity: 0;
+  font-size: 21px;
+  text-shadow: 0 0 3px white;
+  pointer-events: none;
+}
 [data-carrying]::before { opacity: .15; transform: translateY(12px) scale(.58); }
 .pet-character, .pet-aside, .pet-snooze, [data-pet-effect] { position: absolute; pointer-events: none; }
 .pet-character {

@@ -84,6 +84,36 @@ it('never repeats failed work and skips an aborted waiting turn without losing t
   expect(cancelled).not.toHaveBeenCalled();
 });
 
+it('remembers only accepted identifiers on failure and respects the project, account and switch on restart', async () => {
+  const accepted = completed('100', '15').turn;
+  await expect(inDoubaoProjectChat(scope(), async (_, remember) => {
+    remember?.({ ...accepted, prompt: 'private-prompt' } as DoubaoMediaTurn);
+    throw new Error('failed after acceptance');
+  })).rejects.toThrow('failed after acceptance');
+  const dir = path.join(root, 'doubao-media', 'conversations');
+  const record = JSON.parse(fs.readFileSync(path.join(dir, fs.readdirSync(dir)[0]), 'utf8'));
+  expect(record.turn).toEqual(accepted);
+  vi.resetModules();
+  const restarted = await import('./projectChat');
+  for (const target of [scope('project-b'), scope('project-a', 'b'.repeat(64))]) {
+    await restarted.inDoubaoProjectChat(target, async previous => {
+      expect(previous).toBeUndefined();
+      return completed('200');
+    });
+  }
+  restarted.doubaoProjectChat(false);
+  await restarted.inDoubaoProjectChat(scope(), async (previous, remember) => {
+    expect(previous).toBeUndefined();
+    expect(remember).toBeUndefined();
+    return completed('300');
+  });
+  restarted.doubaoProjectChat(true);
+  await restarted.inDoubaoProjectChat(scope(), async previous => {
+    expect(previous).toEqual(accepted);
+    return completed('100', '16');
+  });
+});
+
 it('supports independent turns without rebinding the project chat', async () => {
   await inDoubaoProjectChat(scope(), async () => completed('100'));
   expect(doubaoProjectChat(false)).toBe(false);

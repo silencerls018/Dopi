@@ -49,6 +49,25 @@ it('persists independent desktop switches and keeps the current account out of t
   expect(JSON.stringify(catalog)).not.toContain(session.account)
 })
 
+it('keeps the last catalog on a failed menu read and reconciles confirmed changes without repeated writes', async () => {
+  await setNativeMediaEnabled('doubao', 'video', true)
+  const before = readCatalog()
+  expect((await getNativeMediaStatus('doubao')).catalogChanged).toBe(false)
+  desktop.probeDoubaoMedia.mockRejectedValueOnce(Object.assign(new Error('菜单读取失败'), { code: 'DOUBAO_MENU_UNAVAILABLE' }))
+  expect(await getNativeMediaStatus('doubao')).toMatchObject({ menuUnavailable: true, catalogChanged: false })
+  expect(readCatalog()).toEqual(before)
+  const added = { ...seedance, id: 'seedance-2.7', name: 'Seedance 2.7', model: 'new-option', durations: [4, 20] }
+  for (const video of [[added], [], [seedance, added]]) {
+    desktop.probeDoubaoMedia.mockResolvedValue({ ...session, options: { image: [seedream], video } })
+    const next = await getNativeMediaStatus('doubao')
+    expect(next.catalogChanged).toBe(true)
+    expect(next.capabilities[1].models.map(m => m.id)).toEqual(video.map(m => m.id))
+    expect(next.capabilities[1].enabled).toBe(true)
+    expect(next.capabilities[0].enabled).toBe(false)
+    expect((await getNativeMediaStatus('doubao')).catalogChanged).toBe(false)
+  }
+})
+
 it('checks the live login, hides disconnected models, preserves preferences, and permits switching off offline', async () => {
   await setNativeMediaEnabled('doubao', 'image', true)
   desktop.probeDoubaoMedia.mockRejectedValue(new Error('豆包已退出'))
@@ -88,7 +107,7 @@ it('limits canvas controls to the live account menu and selects valid fallback d
   const imageControls = image.models[0].parameters!.text_to_image!
   const videoControls = video.models[0].parameters!.text_to_video!
   expect(imageControls.map(control => control.options.map(option => option.value))).toEqual([['9:16', '16:9'], ['transparent']])
-  expect(videoControls.map(control => control.options.map(option => option.value))).toEqual([['3:4'], [6, 8]])
+  expect(videoControls.map(control => control.options.map(option => option.value))).toEqual([['3:4'], [6, 8], ['', '480p', '720p', '1080p']])
   expect(nativeParameterValues(imageControls)).toEqual({ aspect_ratio: '9:16', background: 'transparent' })
   expect(nativeParameterValues(videoControls)).toEqual({ aspect_ratio: '3:4', duration: 6 })
   expect(() => nativeParameterValues(imageControls, { native_background: 'keep' })).toThrow('背景')

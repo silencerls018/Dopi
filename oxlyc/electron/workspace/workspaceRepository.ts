@@ -66,7 +66,7 @@ export function diagnoseWorkspaceProject(
   deps: WorkspaceRepositoryDeps,
 ): WorkspaceProjectDiagnostic {
   const id = String(projectId || "").trim();
-  const entry = findRecentEntry(id, deps);
+  const entry = findRecentWorkspace(deps.settingsRoot, id);
   if (!entry) return { projectId: id, status: "not-registered", recoverable: false, backupAvailable: false };
   const rootPath = entry.rootPath;
   if (entry.missing || !fs.existsSync(rootPath)) {
@@ -183,10 +183,6 @@ function hasLegacyProjectFile(rootPath: string): boolean {
   }
 }
 
-function findRecentEntry(projectId: string, deps: WorkspaceRepositoryDeps) {
-  return listRecentWorkspaces(deps.settingsRoot).find((entry) => entry.id === projectId) ?? null;
-}
-
 function readManifestOrMigrateLegacy(rootPath: string): WorkspaceProjectRecordV2 | null {
   const manifest = readWorkspaceManifest(rootPath);
   if (manifest) return manifest;
@@ -223,69 +219,55 @@ export function createWorkspaceProject(
   return record;
 }
 
-export function listWorkspaceProjects(deps: WorkspaceRepositoryDeps): WorkspaceProjectSummary[] {
-  backfillWorkspaceOrigins(deps.settingsRoot, deps.defaultProjectsRoot);
-  return listRecentWorkspaces(deps.settingsRoot).map((entry) => {
-    const source = persistedProjectSource(entry);
-    if (entry.missing) {
-      return withoutPayload(
-        normalizeWorkspaceProjectRecord({
-          id: entry.id,
-          name: entry.name,
-          version: 2,
-          createdAt: entry.lastOpenedAt,
-          updatedAt: entry.lastOpenedAt,
-          savedAt: entry.lastOpenedAt,
-          revision: 0,
-          lastKnownRootPath: entry.rootPath,
-        }),
-        entry.rootPath,
-        true,
-        source,
-      );
-    }
-    const manifest = readWorkspaceManifestSummary(entry.rootPath);
-    if (!manifest || manifest.id !== entry.id) {
-      if (hasLegacyProjectFile(entry.rootPath)) {
-        return withoutPayload(
-          normalizeWorkspaceProjectRecord({
-            id: entry.id,
-            name: entry.name,
-            version: 2,
-            createdAt: entry.lastOpenedAt,
-            updatedAt: entry.lastOpenedAt,
-            savedAt: entry.lastOpenedAt,
-            revision: 0,
-            lastKnownRootPath: entry.rootPath,
-          }),
-          entry.rootPath,
-          false,
-          source,
-        );
-      }
-      return withoutPayload(
-        normalizeWorkspaceProjectRecord({
-          id: entry.id,
-          name: entry.name,
-          version: 2,
-          createdAt: entry.lastOpenedAt,
-          updatedAt: entry.lastOpenedAt,
-          savedAt: entry.lastOpenedAt,
-          revision: 0,
-          lastKnownRootPath: entry.rootPath,
-        }),
-        entry.rootPath,
-        false,
-        source,
-      );
-    }
+function projectSummary(entry: RecentWorkspaceEntry): WorkspaceProjectSummary {
+  const source = persistedProjectSource(entry);
+  const manifest = entry.missing ? null : readWorkspaceManifestSummary(entry.rootPath);
+  if (manifest?.id === entry.id) {
     ensureFilmProjectAgentsFile(entry.rootPath);
     return withoutPayload({ ...manifest, lastKnownRootPath: entry.rootPath }, entry.rootPath, false, source);
-  });
+  }
+  return withoutPayload(
+    normalizeWorkspaceProjectRecord({
+      id: entry.id,
+      name: entry.name,
+      version: 2,
+      createdAt: entry.lastOpenedAt,
+      updatedAt: entry.lastOpenedAt,
+      savedAt: entry.lastOpenedAt,
+      revision: 0,
+      lastKnownRootPath: entry.rootPath,
+    }),
+    entry.rootPath,
+    !!entry.missing,
+    source,
+  );
+}
+
+function projectEntries(deps: WorkspaceRepositoryDeps) {
+  backfillWorkspaceOrigins(deps.settingsRoot, deps.defaultProjectsRoot);
+  return listRecentWorkspaces(deps.settingsRoot);
+}
+
+export function listWorkspaceProjects(deps: WorkspaceRepositoryDeps): WorkspaceProjectSummary[] {
+  return projectEntries(deps).map(projectSummary);
+}
+
+/** Yield between summaries so window actions can run during a large library refresh. */
+export async function listWorkspaceProjectsAsync(deps: WorkspaceRepositoryDeps): Promise<WorkspaceProjectSummary[]> {
+  let started = performance.now();
+  const summaries: WorkspaceProjectSummary[] = [];
+  for (const entry of projectEntries(deps)) {
+    if (performance.now() - started >= 8) {
+      await new Promise<void>(resolve => setImmediate(resolve));
+      started = performance.now();
+    }
+    summaries.push(projectSummary(entry));
+  }
+  return summaries;
 }
 
 export function readWorkspaceProject(projectId: string, deps: WorkspaceRepositoryDeps): WorkspaceProjectRecordV2 | null {
-  const entry = findRecentEntry(projectId, deps);
+  const entry = findRecentWorkspace(deps.settingsRoot, projectId);
   if (!entry || entry.missing) {
     return null;
   }
@@ -302,7 +284,7 @@ export function saveWorkspaceProject(
   record: unknown,
   deps: WorkspaceRepositoryDeps,
 ): WorkspaceProjectRecordV2 {
-  const entry = findRecentEntry(projectId, deps);
+  const entry = findRecentWorkspace(deps.settingsRoot, projectId);
   if (!entry || entry.missing) {
     throw new Error(`Workspace project not found: ${projectId}`);
   }
@@ -420,7 +402,7 @@ export function gcEmptyDraftWorkspaceProjects(
 }
 
 export function resolveWorkspaceProjectDir(projectId: string, deps: WorkspaceRepositoryDeps): string | null {
-  const entry = findRecentEntry(projectId, deps);
+  const entry = findRecentWorkspace(deps.settingsRoot, projectId);
   if (!entry || entry.missing || !fs.existsSync(entry.rootPath)) {
     return null;
   }

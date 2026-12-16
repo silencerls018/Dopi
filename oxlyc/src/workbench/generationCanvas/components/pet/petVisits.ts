@@ -33,6 +33,24 @@ export function dropTarget(host: HTMLElement, event: PointerEvent) {
   return card && host.contains(card) ? card.dataset.nodeId : undefined
 }
 
+export function freeToNibble(card: HTMLElement) {
+  return !card.matches(':hover, :focus-within, [data-selected="true"], [data-status="error"], [data-status="running"], [data-status="queued"], [data-status="recoverable"]')
+}
+
+// Prefer a different card but allow returning to the only reachable one.
+// Scan the nearest free sides first and bound pathfinding on large boards.
+export function planNibble(field: Garden, feet: PetPoint, lastCard: string) {
+  const candidates = field.nodes.filter(n => n.element?.dataset.nodeId && n.right - n.left >= 50 &&
+    n.bottom - n.top >= 36 && freeToNibble(n.element))
+  const cost = (r: Garden['nodes'][number]) => (r.element?.dataset.nodeId === lastCard ? 360 : 0) +
+    Math.hypot(Math.max(0, r.left - feet.x, feet.x - r.right), Math.max(0, r.top - feet.y, feet.y - PET_SIZE - r.bottom))
+  for (const rect of candidates.sort((a, b) => cost(a) - cost(b)).slice(0, 5)) {
+    const scene = planVisit(field, feet, 'wander', rect.element!.dataset.nodeId, undefined, true)
+    // A leisurely outing should not spend the last minute threading a maze.
+    if (scene && scene.path.length <= 6) return scene
+  }
+}
+
 export function planVisit(field: Garden, feet: PetPoint, occasion: Occasion, targetId?: string, skipId?: string, sideOnly = false): NodeVisit | undefined {
   const candidates = field.nodes.filter(({ element }) => {
     if (!element) return false

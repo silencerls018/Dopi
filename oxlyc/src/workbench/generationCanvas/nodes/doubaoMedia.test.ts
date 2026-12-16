@@ -23,7 +23,7 @@ import { buildNodeModelChangePatch } from './buildNodeModelChangePatch'
 import { resolveComposerModelOption } from './composerModelSelection'
 import { modelAspectRatioPatch } from './controls/parameterControlModel'
 import { inlineParameterPresentation } from './inlineParameterPresentation'
-import { doubaoImageNotices } from './inlineGenerationModes'
+import { doubaoMediaNotices } from './inlineGenerationModes'
 import { chooseDefaultModelOption, resolveRenderedControls } from './nodeModelArchetype'
 import { resolveReferencePanel } from './referenceNumbering'
 import { planCanvasAssetReference } from './planCanvasAssetReference'
@@ -88,7 +88,7 @@ describe('Doubao desktop canvas generation', () => {
     expect(canRunGenerationNode(node)).toBe(true)
     expect(canRunGenerationNode({ ...node, meta: { modelVendor: option.vendor, modelKey: option.value } })).toBe(true)
     expect(inlineParameterPresentation(node).parts).toEqual(['自动', '15s'])
-    expect(controls.map(c => c.key)).toEqual(['native_aspect_ratio', 'native_duration'])
+    expect(controls.map(c => c.key)).toEqual(['native_aspect_ratio', 'native_duration', 'native_resolution'])
     expect(controls[0].options.map(o => typeof o === 'string' ? o : o.value))
       .toEqual(['auto', '3:4', '4:3', '9:16', '16:9', '1:1', '21:9'])
     const durations = [4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
@@ -103,6 +103,30 @@ describe('Doubao desktop canvas generation', () => {
     }
   })
 
+  it('uses the existing resolution group for preferences and native choices in both video modes', () => {
+    for (const resolutions of [undefined, ['720p', '1080p'], []]) {
+      const { node, model, controls } = setup('video', { image: [], video: [
+        { id: 'seedance-2.5', name: 'Seedance 2.5', model: 'test', ratios: ['auto'], durations: [5], resolutions, maxReferences: 1 },
+      ] })
+      const resolution = controls.find(control => control.key === 'native_resolution')
+      if (resolutions?.length === 0) {
+        expect(resolution).toBeUndefined()
+        continue
+      }
+      expect(resolution!.options.map(o => typeof o === 'string' ? o : o.value)).toEqual(['', ...(resolutions ?? ['480p', '720p', '1080p'])])
+      const meta = { ...node.meta, ...generationControlPatch(resolution!, '720p') }
+      expect(inlineParameterPresentation({ ...node, meta }).parts).toEqual(['自动', '720p', '5s'])
+      for (const images of [[], [upload]]) {
+        const { request } = buildCatalogTaskRequest({ ...node, meta }, { references: { referenceImages: images } })
+        const mode = images.length ? 'image_to_video' : 'text_to_video'
+        expect(request.kind).toBe(mode)
+        expect(nativeParameterValues(model.parameters![mode]!, taskTemplateParams(request))).toEqual({
+          duration: 5, aspect_ratio: 'auto', [resolutions ? 'resolution' : 'preferred_resolution']: '720p',
+        })
+      }
+    }
+  })
+
   it('offers a first image slot, promotes uploads to editing and goes back to text on removal', () => {
     const { node, model } = setup('image')
     expect(resolveReferencePanel(node, [node], []).slots[0]?.slot).toMatchObject({ slotKind: 'image_ref', max: model.maxReferences })
@@ -112,7 +136,7 @@ describe('Doubao desktop canvas generation', () => {
     node.meta.referenceImageUrls = [upload]
     reconcileAutomaticImageModes([node], [])
     expect(node.meta.archetype).toMatchObject({ modeId: 'image_edit' })
-    expect(doubaoImageNotices(node).billingWarning).toBe(false)
+    expect(doubaoMediaNotices(node).billingWarning).toBe(false)
     expect(canRunGenerationNode(node)).toBe(true)
     const { request } = buildCatalogTaskRequest(node)
     expect(request.kind).toBe('image_edit')
@@ -161,14 +185,14 @@ describe('Doubao desktop canvas generation', () => {
     const name = 'Seedream ' + version
     const id = name.toLowerCase().replace(/\s+/g, '-')
     const other = setup('image', { image: [{ id, name, model: name, ratios: ['auto', '16:9'], backgrounds: [] }], video: [] })
-    expect(doubaoImageNotices(other.node).billingWarning).toBe(false)
+    expect(doubaoMediaNotices(other.node).billingWarning).toBe(false)
     for (const choices of [[option, other.option], [other.option]]) {
       const patch = buildNodeModelChangePatch({ node, nodes: [source, node], edges: [edge], modelOptions: choices,
         value: other.option.value, vendor: other.option.vendor })
       expect(patch.meta.modelKey).toBe('doubao-native-image/' + id)
       expect(patch.meta.native_background).toBeUndefined()
       expect(patch.meta.archetype).toMatchObject({ modeId: 'image_edit' })
-      expect(doubaoImageNotices({ ...node, ...patch }).billingWarning).toBe(true)
+      expect(doubaoMediaNotices({ ...node, ...patch }).billingWarning).toBe(true)
       const { request } = buildCatalogTaskRequest({ ...node, ...patch }, { references: { referenceImages: [source.result.url] } })
       expect(request.kind).toBe('image_edit')
       expect(taskTemplateParams(request)).toMatchObject({ reference_images: [source.result.url], native_aspect_ratio: 'auto' })
@@ -183,10 +207,21 @@ describe('Doubao desktop canvas generation', () => {
     const provenance = { timestamp: 1, provider: 'doubao-native-image', modelKey: option.value, modelVersion: 'Seedream 5.5',
       params: { requestedModelKey: 'doubao-native-image/seedream-4.5' } }
     const result = { id: 'result', type: 'image' as const, createdAt: 1, provenance }
-    expect(doubaoImageNotices({ ...node, result })).toEqual({ billingWarning: false, actualModel: 'Seedream 5.5' })
+    expect(doubaoMediaNotices({ ...node, result })).toEqual({ billingWarning: false, actualModel: 'Seedream 5.5' })
     for (const change of [{ provider: 'other' }, { params: undefined }, { params: { requestedModelKey: option.value } }, { modelVersion: undefined }]) {
-      expect(doubaoImageNotices({ ...node, result: { ...result, provenance: { ...provenance, ...change } } }).actualModel).toBeUndefined()
+      expect(doubaoMediaNotices({ ...node, result: { ...result, provenance: { ...provenance, ...change } } }).actualModel).toBeUndefined()
     }
+  })
+
+  it('only shows a video substitution notice when the two model keys differ', () => {
+    const { node } = setup('video')
+    const provider = 'doubao-native-video'
+    const requestedModelKey = provider + '/seedance-2.0-fast'
+    const provenance = { timestamp: 1, provider, modelKey: provider + '/seedance-2.0', modelVersion: 'Seedance 2.0',
+      params: { requestedModelKey, requestedModelName: 'Seedance 2.0 Fast' } }
+    const result = { id: 'result', type: 'video' as const, createdAt: 1, provenance }
+    expect(doubaoMediaNotices({ ...node, result }).actualModel).toBe('Seedance 2.0')
+    expect(doubaoMediaNotices({ ...node, result: { ...result, provenance: { ...provenance, modelKey: requestedModelKey } } }).actualModel).toBeUndefined()
   })
 
   it('shows the returned orientation beside the billed model without changing the next selection', () => {
@@ -196,14 +231,14 @@ describe('Doubao desktop canvas generation', () => {
     const params = { ...dimensions, requestedModelKey: 'doubao-native-image/seedream-4.5' }
     const provenance = { timestamp: 1, provider: 'doubao-native-image', modelKey: option.value, modelVersion: 'Seedream 5.5', params }
     const result = { id: 'result', type: 'image' as const, createdAt: 1, provenance }
-    expect(doubaoImageNotices({ ...node, result })).toEqual({
+    expect(doubaoMediaNotices({ ...node, result })).toEqual({
       billingWarning: false, actualModel: 'Seedream 5.5', aspectMismatch: dimensions,
     })
     expect(node.meta.native_aspect_ratio).toBe('4:3')
     for (const change of [{ provider: 'other' }, { params: undefined }, { params: { ...params, requestedAspectRatio: 'auto' } },
       { params: { ...params, actualAspectRatio: '16:9' } }, { params: { ...params, actualHeight: undefined } },
       { params: { ...params, actualWidth: -1 } }, { params: { ...params, actualAspectRatio: 'unknown' } }]) {
-      expect(doubaoImageNotices({ ...node, result: { ...result, provenance: { ...provenance, ...change } } }).aspectMismatch).toBeUndefined()
+      expect(doubaoMediaNotices({ ...node, result: { ...result, provenance: { ...provenance, ...change } } }).aspectMismatch).toBeUndefined()
     }
   })
 

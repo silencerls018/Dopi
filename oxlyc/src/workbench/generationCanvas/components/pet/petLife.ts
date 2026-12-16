@@ -2,6 +2,8 @@ import type { PetPose } from './PetSprite'
 import type { PetLine } from './petWords'
 import type { PetAction, PetElements, PetFrame, Lift } from './petFrames'
 import { petCardPlay } from './petCardPlay'
+import { createLeisure } from './petLeisure'
+import { canvasCovered } from './petMischief'
 import { letterAfter, type Drawing } from './petPost'
 import { petGarden } from './petGarden'
 import { peekGame } from './petPeekGame'
@@ -13,12 +15,11 @@ import { startTravel } from './petGait'
 import { createWorkMoves, knockPath, workDestination } from './petWorkMoves'
 import { assistantThinking, watchPetScene, type PetSceneState } from './petWatch'
 import { createPetGestures } from './petGestures'
-import { canvasRim, findPetHideout, type PetHideout } from './petHideout'
-import { exploreRim, roamTarget } from './petRoam'
+import { canvasRim, type PetHideout } from './petHideout'
 import { petRoute } from './petVisitPath'
-import { dashImpact, dashToCard } from './petDash'
+import { dashImpact } from './petDash'
 import { dropTarget, visitValid } from './petVisits'
-import { idleStory, playTogether, stillBeat, stories, type PetStory } from './petStories'
+import { playTogether, stillBeat, stories, type PetStory } from './petStories'
 
 export type { PetFrame, PetMemory, PetAction } from './petFrames'
 
@@ -35,7 +36,7 @@ export function startPetLife({ host, layer, garden, actor, memory, show, onToy, 
   let feet = memory.feet ?? field.home ?? { x: field.width - 100, y: field.height - 95 }
   let walk: Animation | undefined
   let directedWalk = false
-  let lift: Lift | undefined
+  let lift: Lift | undefined, press: Lift | undefined
   let timer = 0
   let paused = false
   let menu = false
@@ -64,7 +65,7 @@ export function startPetLife({ host, layer, garden, actor, memory, show, onToy, 
     // A reply can remain visible until dismissed. Celebrate it only once.
     if (phase !== 'idle' && (workRound === 0 || (phase !== 'done' && phase !== 'error'))) return phase
     if (assistantThinking()) return 'thinking'
-    if (chatting || (phase !== 'idle' && host.querySelector('[data-pet-reply]'))) return 'idle'
+    if (chatting) return 'idle'
   }
   let bumpAfter = 0
   let cardDashAfter = Date.now() + 60000
@@ -73,7 +74,6 @@ export function startPetLife({ host, layer, garden, actor, memory, show, onToy, 
   let lastShow = Date.now()
   let shyAfter = 0
   let rimAfter = 0
-  let exploreAfter = Date.now() + 65000
   const lastRim = new Map<PetHideout['edge'], number>()
   const gestures = createPetGestures()
   const napping = () => (memory.napUntil ?? 0) > Date.now()
@@ -84,9 +84,15 @@ export function startPetLife({ host, layer, garden, actor, memory, show, onToy, 
   const bed = petGarden({
     garden, layer, memory, show, onDecorate, delayed, idle, signal: abort.signal, still: () => motion.matches,
     get field() { return field }, get feet() { return feet },
-    busy: () => !!(outsidePress || typing() || currentWork() || document.hidden),
+    busy: () => !!(currentWork() || document.hidden),
   })
   const { post } = bed
+  const leisure = createLeisure({
+    actor, memory, show, delayed, idle, busy: () => !!currentWork() || document.hidden,
+    get field() { return field }, get feet() { return feet },
+    walk: stroll, explore: path => followPath(path, 'visit', () => { if (!playAtRim()) idle() }),
+    story: name => perform(name, true), hide: spot => stroll(spot.anchor, 'walk', spot),
+  })
   const pose = (value: PetPose, line?: PetLine, effect?: PetFrame['effect'], left = false) => {
     const bubble = line && !paused ? bubbleOffset(field, feet) : undefined
     show({ pose: value, line, effect, left, bubble })
@@ -173,7 +179,8 @@ export function startPetLife({ host, layer, garden, actor, memory, show, onToy, 
       perform('wake')
     } else if (activity) {
       workCycle(activity)
-    } else if (hoverUntil > Date.now()) {
+    } else if (!motion.matches && leisure.rest(next)) return
+    else if (hoverUntil > Date.now()) {
       pose('wink')
       // A stationary pointer can be left over her for hours. Always wake
       // up after the hover grace period, even during the shy cooldown.
@@ -187,7 +194,7 @@ export function startPetLife({ host, layer, garden, actor, memory, show, onToy, 
       } else delayed(idle, Math.max(1, remaining))
     } else {
       pose('idle')
-      if (!motion.matches) delayed(next, random(1200, 2500))
+      if (!motion.matches) delayed(next, step ? random(480, 950) : random(1200, 1600))
     }
   }
   function perform(name: PetStory, spontaneous = false, edge?: PetHideout['edge']) {
@@ -197,15 +204,14 @@ export function startPetLife({ host, layer, garden, actor, memory, show, onToy, 
     hiding = edge
     lastShow = Date.now()
     memory.lastPlay = name
-    // An unprompted performance is usually silent. Typing, assistant work
-    // or a fresh pointer press has priority over a spontaneous sequence.
+    // Most performances are silent while the user edits the canvas.
     const silent = spontaneous && lastShow - (memory.lastAside ?? 0) < 70000
     const game = name === 'peek' && edge ? peekGame() : undefined
     const beats = motion.matches ? [stillBeat(name)] : stories[name]
     const play = (index: number) => {
       if (!performing || paused || menu || lift) return
       const beat = beats[index]
-      if (!beat || (spontaneous && (outsidePress || typing() || assistantThinking()))) { idle(); return }
+      if (!beat || (spontaneous && currentWork())) { idle(); return }
       if (name === 'gift' && (motion.matches || beat.pose === 'hug')) memory.bunny = true
       const reaction = game?.(feet, pointer, index === beats.length - 1)
       const line = silent && !reaction ? undefined : name === 'pat' && memory.pats === 2 && beat.line ? 'oneMore' : beat.line
@@ -219,7 +225,8 @@ export function startPetLife({ host, layer, garden, actor, memory, show, onToy, 
         accent: beat.accent, effect: reaction?.effect ?? beat.effect,
         rim: name !== 'peek' ? edge : undefined, left: name === 'window' && edge === 'right',
         edge: name === 'peek' && index < beats.length - 1 ? hiding : undefined })
-      delayed(() => play(index + 1), beat.ms)
+      const slow = spontaneous && leisure.active && beat.ms > 200
+      delayed(() => play(index + 1), slow ? beat.ms * random(1.45, 1.95) : beat.ms)
     }
     play(0)
   }
@@ -256,12 +263,13 @@ export function startPetLife({ host, layer, garden, actor, memory, show, onToy, 
     const length = distance(start, target)
     const journey = purpose === 'visit'
     const sprint = purpose === 'run'
-    const hurry = sprint || directedWalk || (journey && cards.current?.occasion !== 'wander')
+    const hurry = sprint || directedWalk || (journey && !leisure.active && cards.current?.occasion !== 'wander')
     const impact = sprint && Date.now() >= bumpAfter ? dashImpact(field, start, target) : undefined
     const heading = Math.atan2(target.y - start.y, target.x - start.x)
     const time = legMs ?? (purpose === 'work' ? Math.max(520, length * 16)
       : purpose === 'relocate' ? Math.min(1150, 140 + length * 1.85)
-      : hurry ? Math.min(2800, Math.max(300, length * 4.4)) : Math.max(480, length * (journey ? 12 : 15)))
+      : journey && leisure.active ? Math.min(4400, Math.max(650, length * 9.5))
+      : hurry ? Math.min(2800, Math.max(300, length * 4.4)) : Math.max(480, length * (journey ? 12 : 10)))
     const working = purpose === 'choice' || (purpose === 'work' && currentWork() !== 'idle')
     show({ pose: 'walk', left: target.x < start.x, running: hurry, heading: hurry && length > 70 ? heading : undefined,
       look: working ? wardrobe.dress('walk') : undefined })
@@ -330,64 +338,23 @@ export function startPetLife({ host, layer, garden, actor, memory, show, onToy, 
   }
   function next() {
     if (paused || menu || lift || motion.matches) return
-    if (currentWork() || Date.now() < hoverUntil || napping() || typing() || outsidePress || Date.now() < quietUntil) {
+    if (currentWork() || (!leisure.active && Date.now() < hoverUntil) || napping() || outsidePress || Date.now() < quietUntil || canvasCovered(host)) {
       idle()
       return
     }
     if (refresh('ready')) return
+    if (leisure.continuing) { performing = true; leisure.play(cards); return }
+    // Only between interests can a garden gift, a prank or a new game win.
     if (bed.wantsToPlay()) { performing = true; lastShow = Date.now(); bed.play(true); return }
     if (cards.playTrick()) return
-    step++
-    const roll = Math.random()
-    const near = !!field.home && distance(feet, field.home) < 58
-    if (step > 1 && Date.now() - lastShow > 13700) {
-      if (Date.now() - cards.lastWander > 24000 && Date.now() - (memory.lastAside ?? 0) > 25000 &&
-        (roll < .54 || Date.now() - cards.lastWander > 62000) && cards.visiting('wander')) return
-      const hideout = memory.lastPlay !== 'peek' && roll < .32 ? findPetHideout(field, feet, Math.random()) : undefined
-      if (hideout) { stroll(hideout.anchor, 'walk', hideout); return }
-      const story = idleStory(near, new Date().getHours(), memory.lastPlay, Math.random())
-      perform(story === 'berry' ? playTogether('berry', memory, Date.now()) : story, true)
-      return
-    }
-    // Approach only once in a while, and leave room for the pointer.
-    const peek = pointer && Date.now() - (memory.lastAside ?? 0) > 80000 && step > 3 && roll < .28
-    if (peek) {
-      memory.lastAside = Date.now()
-      pose('tease', field.nodeCount > 12 ? 'crowded' : 'tease')
-      delayed(idle, 3400)
-      return
-    }
-    if (step === 1 || step % 3 === 0 || roll < .72) {
-      if (Date.now() >= Math.max(exploreAfter, rimAfter)) {
-        exploreAfter = Date.now() + random(75000, 105000)
-        const path = exploreRim(field, feet, lastRim, Date.now())
-        if (path) {
-          followPath(path, 'visit', () => { if (!playAtRim()) idle() })
-          return
-        }
-      }
-      if (field.nodeCount && Date.now() >= Math.max(cardDashAfter, bumpAfter) && Math.random() < .13) {
-        const dash = dashToCard(field, feet)
-        if (dash) { stroll(dash, 'run'); return }
-      }
-      const to = roamTarget(field, feet, step, roll, pointer)
-      if (to) {
-        const run = (step > 1 || !near) && distance(feet, to) >= 140 && Math.random() < .45
-        stroll(to, run ? 'run' : 'walk')
-        return
-      }
-    }
-    // Reusing the walk roll here would make every choice below .72
-    // unreachable on open boards, including a simple blink.
-    const rest = Math.random()
-    if (near && rest < .32 && memory.lastPlay !== 'butterfly' && Date.now() - lastShow > 8000) { perform('butterfly', true) }
-    else if (rest < .48) { pose('blink'); delayed(idle, 145) }
-    else if (rest < .71) { pose('think'); delayed(idle, 2300) }
-    else if (rest < .9) { pose('wave'); delayed(idle, 1350) }
-    else { perform('blink', true) }
+    if (leisure.between(++step, pointer, rimAfter, Math.max(cardDashAfter, bumpAfter), lastRim)) return
+    performing = true
+    leisure.play(cards)
   }
 
   function refresh(state: PetSceneState) {
+    if (state === 'hidden') leisure.pause()
+    else if (state === 'ready') leisure.resume()
     if (lift) return false
     if (cards.gripping && state !== 'hidden') {
       layer.inert = state === 'moving'
@@ -395,6 +362,17 @@ export function startPetLife({ host, layer, garden, actor, memory, show, onToy, 
       if (state === 'ready') field = measureGarden(host)
       return true
     }
+    if (cards.playing && state === 'ready') {
+      field = measureGarden(host)
+      bed.position()
+      if (cards.toysFit(field)) { layer.inert = false; return true }
+    }
+    const onSpot = performing && !workPose && !hiding && !cards.current && !menu && !cards.active
+    if (state === 'moving' && (onSpot || cards.playing)) {
+      layer.inert = true
+      return true
+    }
+    if (state === 'ready' && !paused) layer.inert = false
     if (cards.active) { stop(); idle() }
     // A slow press selects the card and opens its editor before the first
     // drag frame. Do not run away from the handoff while the pointer is down.
@@ -415,7 +393,7 @@ export function startPetLife({ host, layer, garden, actor, memory, show, onToy, 
       if (standing) pose(napping() ? 'sleep' : 'idle')
       return true
     }
-    const onBed = !walk && !chatting && phase !== 'waiting' && field.home && distance(feet, field.home) < 1
+    const onBed = !leisure.active && !walk && !chatting && phase !== 'waiting' && field.home && distance(feet, field.home) < 1
     field = measureGarden(host)
     const { home, bounds, blocks } = field
     bed.position()
@@ -472,7 +450,7 @@ export function startPetLife({ host, layer, garden, actor, memory, show, onToy, 
     field = measureGarden(host)
     const target = petLanding(field.bounds, field.blocks, point)
     if (!target) { refresh('ready'); return }
-    quietUntil = Date.now() + 13000
+    quietUntil = Date.now() + 3800
     if (!motion.matches && distance(feet, target) > 1) {
       stroll(target, 'relocate', undefined, () => settle(target, cancelled, dizzy, pinched, inspect))
       return
@@ -493,6 +471,11 @@ export function startPetLife({ host, layer, garden, actor, memory, show, onToy, 
   }
 
   function release(event?: PointerEvent, cancelled = true) {
+    if (press && (!event || press.id === event.pointerId)) {
+      press = undefined
+      if (walk?.playState === 'paused') walk.play()
+      return
+    }
     if (!lift || (event && lift.id !== event.pointerId)) return
     const old = lift
     lift = undefined
@@ -514,7 +497,9 @@ export function startPetLife({ host, layer, garden, actor, memory, show, onToy, 
     if (e.button !== 0 || !e.isPrimary || paused) return
     e.stopPropagation()
     if (actor.matches('[data-pet-story="bonk"], [data-pet-story="tumble"]')) comfortUntil = Date.now() + 900
-    if (cards.current && performing) window.clearTimeout(timer)
+    const keepPlaying = leisure.active && !menu && !workPose
+    if (keepPlaying) walk?.pause()
+    else if (cards.current && performing) window.clearTimeout(timer)
     else stop()
     menu = false
     moved = false
@@ -522,9 +507,16 @@ export function startPetLife({ host, layer, garden, actor, memory, show, onToy, 
     const x = (e.clientX - rect.left) / rect.width - .5, y = (e.clientY - rect.top) / rect.height
     const cheek = y > .28 && y < .54 && Math.abs(x) > .085 && Math.abs(x) < .31 ? Math.sign(x) : 0
     lift = { id: e.pointerId, start: { x: e.clientX, y: e.clientY }, feet, moved: false, travel: 0, lastX: e.clientX, cheek }
+    if (keepPlaying) { press = lift; lift = undefined }
     actor.setPointerCapture(e.pointerId)
   }, events)
   actor.addEventListener('pointermove', e => {
+    if (press?.id === e.pointerId && Math.hypot(e.clientX - press.start.x, e.clientY - press.start.y) >= 5 * field.scale) {
+      leisure.end()
+      stop()
+      lift = { ...press, feet }
+      press = undefined
+    }
     if (!lift || lift.id !== e.pointerId) return
     e.stopPropagation()
     const dx = (e.clientX - lift.start.x) / field.scale, dy = (e.clientY - lift.start.y) / field.scale
@@ -556,13 +548,16 @@ export function startPetLife({ host, layer, garden, actor, memory, show, onToy, 
   actor.addEventListener('lostpointercapture', e => release(e), events)
   actor.addEventListener('click', e => {
     if (e.detail && moved) { e.preventDefault(); e.stopPropagation() }
-    else if (e.detail === 1 && (e as PointerEvent).pointerType !== 'touch' && !chatting && !cards.current) {
+    else if (leisure.active && e.detail === 1) {
+      actor.querySelector('.pet-pat-heart')?.animate([{ opacity: 0, translate: '0 4px' }, { opacity: 1, offset: .28 },
+        { opacity: 0, translate: '0 -23px' }], { duration: 1000 })
+    } else if (e.detail === 1 && (e as PointerEvent).pointerType !== 'touch' && !chatting && !cards.current) {
       pendingPat = window.setTimeout(() => action('pat'), 260)
     }
     moved = false
   }, events)
   actor.addEventListener('pointerenter', e => {
-    if (e.pointerType !== 'mouse' || lift || paused || menu || cards.gripping) return
+    if (e.pointerType !== 'mouse' || lift || paused || menu || cards.gripping || leisure.active) return
     hoverUntil = Date.now() + 6000
     if (cards.current && performing && !cards.current.noticed && !motion.matches && Date.now() - lastShow > 900) {
       cards.spotted(false)
@@ -595,6 +590,7 @@ export function startPetLife({ host, layer, garden, actor, memory, show, onToy, 
     if (paused || lift) return
     stop()
     menu = false
+    if (name === 'nap' || name === 'home') leisure.end()
     if (name === 'nap') {
       if (napping()) post.notice('dream')
       memory.napUntil = napping() ? 0 : Date.now() + 600000
@@ -613,7 +609,7 @@ export function startPetLife({ host, layer, garden, actor, memory, show, onToy, 
     } else if (name === 'home') {
       if (!field.home) { idle(); return }
       post.notice('garden')
-      quietUntil = Date.now() + 12000
+      quietUntil = Date.now() + 4200
       const home = field.home
       const welcome = () => { performing = true; bed.play(false) }
       if (motion.matches || distance(feet, home) <= 1) {
@@ -643,6 +639,7 @@ export function startPetLife({ host, layer, garden, actor, memory, show, onToy, 
     e.preventDefault()
     e.stopPropagation()
     if (e.key === 'Home') { action('home'); return }
+    leisure.end()
     stop()
     memory.napUntil = 0
     settle({ x: feet.x + dx * 44, y: feet.y + dy * 44 }, true)
@@ -662,8 +659,7 @@ export function startPetLife({ host, layer, garden, actor, memory, show, onToy, 
     if (e.target instanceof Element && e.target.closest(petPanels)) return
     closeMenu()
     outsidePress = true
-    quietUntil = Date.now() + 2500
-    if ((walk || performing) && !workTarget && !workPose && !cards.gripping) { stop(); idle() }
+    if (cards.current && !cards.gripping && !leisure.active) { stop(); idle() }
   }, { ...events, capture: true })
   const up = () => {
     outsidePress = false
@@ -684,6 +680,7 @@ export function startPetLife({ host, layer, garden, actor, memory, show, onToy, 
   host.addEventListener('pointermove', rememberPointer, { ...events, capture: true })
   host.addEventListener('pointerdown', rememberPointer, { ...events, capture: true })
   host.addEventListener('pointermove', e => {
+    if (leisure.active) return
     if (e.pointerType === 'mouse' && e.target instanceof Node && actor.contains(e.target)) hoverUntil = Date.now() + 6000
     if (e.buttons || e.pointerType !== 'mouse' || lift || menu || paused || napping() || walk || chatting || phase === 'waiting' || outsidePress || cards.gripping) {
       gestures.reset()
@@ -714,7 +711,7 @@ export function startPetLife({ host, layer, garden, actor, memory, show, onToy, 
   host.addEventListener('playing', e => {
     if (!(e.target instanceof HTMLMediaElement) || e.target.autoplay || e.target.loop || e.target.muted ||
         paused || lift || menu || currentWork() || napping() || typing() || outsidePress || motion.matches ||
-        cards.current || Date.now() - lastScreening < 45000 || Date.now() - lastResult < 7500) return
+        leisure.active || cards.current || Date.now() - lastScreening < 45000 || Date.now() - lastResult < 7500) return
     const card = e.target.closest<HTMLElement>('.generation-canvas-v2-node[data-node-id]')
     if (!card?.dataset.nodeId) return
     stop()
@@ -724,6 +721,7 @@ export function startPetLife({ host, layer, garden, actor, memory, show, onToy, 
   }, { ...events, capture: true })
   const unwatch = watchPetScene(host, refresh, () => cards.gripping, (event, nodeId) => {
     if (napping()) return
+    if (leisure.active) { if (event === 'done') post.notice('studio'); return }
     if (chatting || phase === 'waiting') return false
     if (paused || lift || menu || typing() || outsidePress || cards.gripping) return false
     // A pending result can wait for a user-directed visit or the tail of the
@@ -742,9 +740,9 @@ export function startPetLife({ host, layer, garden, actor, memory, show, onToy, 
   })
   return {
     action, closeMenu, openLetter, respond: post.act,
-    handed: () => post.notice('studio'),
+    handed: () => { leisure.end(); stop(); post.notice('studio') },
     tickle() {
-      if (paused || walk || menu || lift || performing || chatting || motion.matches || napping() ||
+      if (paused || walk || menu || lift || performing || leisure.active || chatting || motion.matches || napping() ||
           outsidePress || currentWork() || typing() || Date.now() < quietUntil || Date.now() < hoverUntil ||
           actor.dataset.petPose !== 'idle' || !document.hasFocus()) return
       if (Math.random() < .4) perform('tickle', true)
@@ -777,6 +775,7 @@ export function startPetLife({ host, layer, garden, actor, memory, show, onToy, 
     converse(active: boolean) {
       if (active === chatting) return
       chatting = active
+      if (active) leisure.end()
       if (post.active && active) { closeMenu(); return }
       if (menu || lift) return
       const waking = napping()

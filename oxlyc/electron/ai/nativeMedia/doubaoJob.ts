@@ -1,8 +1,8 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import type { DoubaoReferenceInputs } from '../doubaoAgent/media';
+import type { DoubaoMediaInput, DoubaoMediaReceipt } from '../doubaoAgent/media';
 import { probeMediaMetadata } from '../../export/mediaProbe';
-import { nativeMediaVendorKey, type NativeMediaKind } from './contract';
+import { nativeMediaVendorKey } from './contract';
 import { matchesNativeAspect, validateNativeImageDimensions, verifyNativeJobImage } from './imageOutput';
 import { doubaoRatios } from './doubaoModels';
 import type { NativeParameterValues } from './parameters';
@@ -28,14 +28,14 @@ export async function inspectDoubaoImage(file: string, parameters: NativeParamet
 }
 
 export async function runDoubaoMediaJob(input: {
-  projectId: string; expectedAccount: string;
-  kind: NativeMediaKind; workDir: string; model: string; parameters: NativeParameterValues; prompt: string; signal: AbortSignal;
-  onSubmitted: (conversationId: string) => void; onVerified: (conversationId: string, actualModel?: string) => void;
-} & DoubaoReferenceInputs): Promise<MediaWorkerResult> {
-  const { runDoubaoMedia } = await import('../doubaoAgent/media');
-  const { kind, workDir, model, parameters, prompt, signal, onSubmitted, referenceImages, referenceVideos, referenceAudios } = input;
-  const { bytes, extension, conversationId, actualModel } = await runDoubaoMedia({ kind, model, parameters, prompt, signal, onSubmitted,
-    referenceImages, referenceVideos, referenceAudios, projectId: input.projectId, expectedAccount: input.expectedAccount });
+  workDir: string; onVerified: (conversationId: string, actualModel?: string) => void;
+} & (Omit<DoubaoMediaInput, 'previousTurn'> & { projectId: string }
+  | Pick<DoubaoMediaInput, 'kind' | 'signal' | 'parameters' | 'onProgress'> & { resume: DoubaoMediaReceipt })): Promise<MediaWorkerResult> {
+  const { runDoubaoMedia, retrieveDoubaoMedia } = await import('../doubaoAgent/media');
+  const { kind, workDir, parameters, onVerified, ...operation } = input;
+  const { bytes, extension, conversationId, actualModel } = 'resume' in operation
+    ? await retrieveDoubaoMedia({ kind, signal: operation.signal, onProgress: operation.onProgress }, operation.resume)
+    : await runDoubaoMedia({ ...operation, kind, parameters });
   // Only a complete file may enter the native job's recoverable output directory.
   const name = 'doubao' + extension;
   const staged = path.join(workDir, name);
@@ -49,7 +49,7 @@ export async function runDoubaoMediaJob(input: {
     validateNativeImageDimensions(video.width, video.height, parameters);
   }
   // The bridge returns only after verifying the selected controls and matching the result to this conversation.
-  input.onVerified(conversationId, actualModel);
+  onVerified(conversationId, actualModel);
   await fs.rename(staged, path.join(workDir, 'output', name));
   return { sessionId: conversationId, toolNames: [nativeMediaVendorKey('doubao', kind)], toolOutput: '', text: '' };
 }

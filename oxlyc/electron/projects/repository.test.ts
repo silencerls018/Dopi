@@ -11,6 +11,7 @@ import {
   createProject,
   legacyProjectDirById,
   listProjects,
+  listProjectsAsync,
   normalizeProjectRecord,
   resetEmptyDraftGcGuard,
   sanitizeName,
@@ -132,6 +133,20 @@ describe("listProjects 启动一次 GC（空白草稿回收）", () => {
   it("非草稿项目不被回收", () => {
     const keep = createProject({ name: "正常项目" });
     expect(listProjects().some((p) => p.id === keep.id)).toBe(true);
+  });
+
+  it("异步列举期间重新出现的项目仍保留在项目库", async () => {
+    const current = createProject({ name: "恢复中的项目" });
+    const folder = findRecentWorkspace(settingsRoot, current.id)!.rootPath;
+    expect(path.dirname(folder)).toBe(projectsRoot);
+    const moved = path.join(projectsRoot, "moved");
+    const original = listProjects();
+    fs.renameSync(folder, moved);
+    const pending = listProjectsAsync();
+    fs.renameSync(moved, folder);
+    await pending;
+    expect(findRecentWorkspace(settingsRoot, current.id)?.missing).toBe(false);
+    expect(await listProjectsAsync()).toEqual(original);
   });
 
   it("在创建入口冻结默认项目与打开文件夹的来源", () => {

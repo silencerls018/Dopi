@@ -84,7 +84,7 @@ function fileRow(image:MentionNode,result:{id:string;url:string},role:Role,title
     ...(cue && {description:scope+describeShotBlockingImage(cue,role==='both' && !own?'start':role,edited)})}
 }
 
-function rowsForLink(link:ShotBlockingLink, byId:Map<string,MentionNode>, ownImage?:MentionNode) {
+export function rowsForLink(link:ShotBlockingLink, byId:Map<string,MentionNode>, ownImage?:MentionNode) {
   const rows:ShotBlockingMentionRow[]=[]
   function add(role:Role,id?:string,title?:string) {
     const image=id ? byId.get(id) : undefined

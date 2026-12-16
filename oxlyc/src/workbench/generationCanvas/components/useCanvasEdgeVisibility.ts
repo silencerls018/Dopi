@@ -40,5 +40,5 @@ export function useCanvasEdgeVisibility({
   const toggleEdges = React.useCallback(() => {
     setPreference(nextCanvasEdgeVisibilityPreference(displayMode))
   }, [displayMode])
-  return { displayedEdges, highlightedNodeIds, secondHopNodeIds, allEdgesVisible: displayMode === 'all', toggleEdges }
+  return { displayedEdges, highlightedNodeIds, secondHopNodeIds, manuallyHidden: preference === 'hidden', allEdgesVisible: displayMode === 'all', toggleEdges }
 }

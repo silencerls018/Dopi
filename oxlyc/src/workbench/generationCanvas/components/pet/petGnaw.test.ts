@@ -24,6 +24,35 @@ describe('gnawing a card', () => {
     }
   })
 
+  it.each(snacks)('takes a leisurely %s snack, saving the single aside until the end', snack => {
+    const beats = gnawBeats(snack, undefined, true)
+    expect(beats.filter(b => b.phase === 'chomp').length).toBeGreaterThanOrEqual(3)
+    expect(beats.filter(b => b.line).map(b => b.phase)).toEqual(['taste'])
+    expect(beats.at(-3)?.phase).toBe('swallow')
+    expect(beats.at(-1)?.phase).toBe('release')
+    const duration = beats.reduce((ms, beat) => ms + beat.ms, 0)
+    expect(duration).toBeGreaterThan(10000)
+    expect(duration).toBeLessThan(15000)
+    for (const [i, bite] of beats.entries()) {
+      expect(bite.rise).toBeGreaterThanOrEqual(0)
+      expect(bite.rise).toBeLessThanOrEqual(12)
+      if (bite.phase !== 'chomp') continue
+      expect(beats[i - 1]).toMatchObject({ phase: 'open', rise: bite.rise })
+      expect(beats[i - 1].ms).toBeGreaterThanOrEqual(420)
+      expect(bite.ms).toBeGreaterThanOrEqual(480)
+      expect(beats[i + 1].rise).toBe(bite.rise)
+      expect(beats[i + 1].ms).toBeGreaterThanOrEqual(760)
+    }
+  })
+
+  it('acts out four different snacks without relying on captions', () => {
+    const [sneak, crunch, gulp, heart] = snacks.map(snack => gnawBeats(snack, undefined, true))
+    expect(sneak.filter(b => b.phase === 'watch')).toHaveLength(2)
+    expect(crunch.filter(b => b.phase === 'chomp').map(b => b.rise)).toEqual([0, 4, 8, 12])
+    expect(gulp.filter(b => b.phase === 'open').every(b => b.ms >= 700)).toBe(true)
+    expect(heart.filter(b => b.phase === 'nuzzle')).toHaveLength(2)
+  })
+
   it('uses separate first lines for a new picture and a video, then tells the taste story', () => {
     for (const kind of ['image', 'video'] as const) {
       const beats = gnawBeats('sneak', kind)

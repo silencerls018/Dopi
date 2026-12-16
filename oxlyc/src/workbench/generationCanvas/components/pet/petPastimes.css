@@ -1,0 +1,201 @@
+/* Props share the character's 98px box. The editor receives all input. */
+svg[data-pet-pastime] {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  pointer-events: none;
+}
+svg[data-pet-pastime] * { pointer-events: none; }
+[data-left] svg[data-pet-pastime] { transform: scaleX(-1); }
+@media (prefers-reduced-motion: reduce) {
+  svg[data-pet-pastime] { display: none; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .pet-soap { animation: pet-soap-rise 2.2s .12s ease-in-out both; }
+  .pet-soap--tiny { animation-name: pet-soap-drift; animation-delay: .45s; }
+  .pet-soap--late { animation-delay: .83s; }
+  .pet-soap--nose { animation: pet-soap-nose 2.5s ease-in-out both; }
+  .pet-soap--palm { animation: pet-soap-palm 2s ease-in-out both; }
+  .pet-soap--sky { animation: pet-soap-sky 3s ease-in-out both; }
+  .pet-block-stack { animation: pet-block-stack 1.1s ease-out both; }
+  .pet-tower-wobble { transform-origin: 19px 94px; animation: pet-tower-wobble 2.05s ease-in; }
+  .pet-block-fall { animation: pet-block-fall .96s ease-in both; --fall-x: 0px; --fall-y: 0px; }
+  [data-pet-pastime="tower"] g:nth-child(2) > .pet-block-fall { --fall-x: 26px; --fall-y: 17px; }
+  [data-pet-pastime="tower"] g:nth-child(3) > .pet-block-fall { --fall-x: 54px; --fall-y: 34px; }
+  .pet-playing-note { animation: pet-playing-note 1.85s ease-out infinite both; }
+  .pet-drum-hit { transform-origin: 49px 86px; animation: pet-drum-hit .48s linear infinite; }
+  [data-pet-game="drum"][data-pet-pose="reachOut"] .canvas-pet-sprite { animation: pet-drum-bob .96s ease-out infinite; }
+  .pet-mallet { animation: pet-mallet-strike .96s ease-in-out infinite; }
+  .pet-drum-sounds { animation: pet-drum-sounds .96s ease-out infinite; }
+  .pet-hat-ears { animation: pet-hat-ears 2.5s ease-in-out infinite alternate; }
+  .pet-hat-bunny { animation: pet-hat-bunny 1.1s ease-out both; }
+  .pet-magic-poof { transform-origin: 49px 57px; animation: pet-magic-poof .72s ease-out both; }
+  .pet-pinwheel { animation: pet-paper-whirl 1.46s linear infinite; }
+  .pet-pinwheel-drop { animation: pet-pinwheel-drop 1.05s ease-in both; }
+  .pet-pond-ripples { transform-origin: 49px 89px; animation: pet-pond-ripples 1.9s ease-out infinite; }
+  .pet-fish-circle { transform-origin: 61px 61px; animation: pet-fish-circle 4.5s ease-in-out infinite; }
+  .pet-fish-scoop { animation: pet-fish-scoop 2.7s ease-in-out both; }
+  .pet-fish-swim { animation: pet-fish-swim 2.7s ease-in-out both; }
+  .pet-fish-lift { animation: pet-fish-lift 1.15s ease-out both; }
+  .pet-fish-return { transform-origin: 61px 61px; animation: pet-fish-return 4.3s ease-in-out both; }
+  .pet-hoop-spin { transform-origin: 49px 63px; animation: pet-hoop-spin 1.32s linear infinite; }
+  [data-pet-game="hoop"]:is([data-pet-pose="toyToe"], [data-pet-pose="reachOut"]) .canvas-pet-sprite {
+    animation: pet-hoop-sway 1.32s ease-in-out infinite;
+    transform-origin: 50% 92%;
+  }
+  .pet-hoop-spin .pet-hoop-bands { animation: pet-hoop-bands 1.32s linear infinite; }
+  .pet-hoop-fell { animation: pet-hoop-fell .96s ease-in both; }
+  .pet-kite-fly { transform-origin: 75px 22px; animation: pet-kite-fly 3.8s ease-in-out infinite; }
+  .pet-kite-launch { transform-origin: 75px 22px; animation: pet-kite-launch 1.05s ease-out both; }
+  .pet-kite-fall { transform-origin: 75px 22px; animation: pet-kite-fall 1.2s ease-in both; }
+  .pet-kite-tail { transform-origin: 75px 36px; animation: pet-kite-tail 1.6s ease-in-out infinite alternate; }
+  .pet-plant-grow { transform-origin: 79px 80px; animation: pet-plant-grow 1.85s ease-out both; }
+  .pet-plant-rain { animation: pet-plant-rain .8s ease-in infinite; }
+  .pet-paper-launch { animation: pet-paper-launch 1.16s ease-in-out both; }
+  .pet-paper-storm { transform-origin: 49px 59px; animation: pet-paper-storm 2.1s ease-in-out both; }
+  .pet-paper-sail { transform-origin: 49px 59px; animation: pet-paper-sail 7s ease-in-out infinite; }
+}
+
+@keyframes pet-soap-rise {
+  0% { transform: translate(53px, 45px) scale(0); }
+  36% { transform: translate(24px, 37px) scale(.86); }
+  84% { transform: translate(12px, 21px); }
+  95% { opacity: 1; transform: translate(14px, 16px) scale(1.15); }
+  100% { opacity: 0; transform: translate(14px, 15px) scale(1.6); }
+}
+@keyframes pet-soap-drift {
+  0% { transform: translate(53px, 45px) scale(0); }
+  42% { transform: translate(73px, 41px) scale(.49); }
+  88% { transform: translate(87px, 21px) scale(.69); opacity: 1; }
+  100% { transform: translate(82px, 13px) scale(.91); opacity: 0; }
+}
+@keyframes pet-soap-nose {
+  0% { transform: translate(14px, 37px) scale(.84); }
+  26% { transform: translate(20px, 46px) scale(.88); }
+  44% { transform: translate(23px, 28px); }
+  65%, 92% { transform: translate(49px, 45px) scale(.63); }
+  97% { opacity: 1; transform: translate(49px, 45px); }
+  100% { opacity: 0; transform: translate(49px, 42px) scale(1.5); }
+}
+@keyframes pet-block-stack {
+  0% { translate: 26px -17px; scale: .63; rotate: 16deg; }
+  62% { translate: 1px 0; scale: 1.08 .91; }
+  81% { translate: 0 -3px; }
+}
+@keyframes pet-tower-wobble { 31% { rotate: -4deg; } 64% { rotate: 5deg; } 86% { rotate: -1deg; } }
+@keyframes pet-block-fall {
+  27% { translate: calc(var(--fall-x) * .28) -3px; }
+  74% { translate: calc(var(--fall-x) * .83) var(--fall-y); rotate: 83deg; }
+  85% { translate: calc(var(--fall-x) * .93) calc(var(--fall-y) - 3px); }
+  100% { translate: var(--fall-x) var(--fall-y); rotate: 90deg; }
+}
+@keyframes pet-drum-hit { 50% { scale: 1.025 .9; } }
+@keyframes pet-drum-bob { 50% { translate: 0 2px; } }
+@keyframes pet-mallet-strike { 0%, 100% { rotate: -16deg; } 51% { rotate: 98deg; } }
+@keyframes pet-drum-sounds { 40%, 90% { opacity: .12; } }
+@keyframes pet-hat-ears {
+  0%, 65% { translate: 0 24px; }
+  25%, 90%, 100% { translate: 0 15px; }
+}
+@keyframes pet-hat-bunny {
+  0% { translate: 0 15px; }
+  48% { translate: 0 -3px; }
+  76% { translate: 0 4px; }
+}
+@keyframes pet-magic-poof { from { scale: .56; } to { opacity: 0; scale: 1.44; } }
+@keyframes pet-paper-whirl { to { rotate: 360deg; } }
+@keyframes pet-pinwheel-drop {
+  70% { translate: 0 47px; }
+  81% { translate: 0 38px; }
+  100% { translate: 0 47px; }
+}
+@keyframes pet-pond-ripples { from { scale: .73; } to { scale: 1.04; opacity: 0; } }
+@keyframes pet-fish-scoop {
+  0%, 28% { translate: 3px -5px; }
+  56% { translate: 12px 26px; }
+  77% { translate: -26px 26px; }
+  100% { translate: 0 26px; }
+}
+@keyframes pet-fish-swim {
+  0% { translate: 0 27px; }
+  55% { translate: 9px 25px; }
+  76% { translate: -19px 28px; }
+  100% { translate: 0 26px; }
+}
+@keyframes pet-fish-lift { from { translate: 0 26px; } 72% { translate: -2px -3px; } }
+@keyframes pet-fish-return {
+  0% { translate: 0; }
+  12% { translate: 13px -10px; rotate: -22deg; }
+  29% { translate: 15px 27px; rotate: 68deg; scale: 1 1; }
+  36% { translate: 15px 27px; scale: -1 1; }
+  90% { translate: -34px 29px; scale: -1 1; }
+  100% { translate: -32px 28px; scale: -1 1; }
+}
+@keyframes pet-hoop-spin {
+  0%, 100% { translate: -7px 0; rotate: 4deg; }
+  25% { translate: 0 2px; rotate: -4deg; }
+  50% { translate: 7px 0; rotate: -7deg; }
+  75% { translate: 0 -2px; rotate: 4deg; }
+}
+@keyframes pet-hoop-bands { to { stroke-dashoffset: -90; } }
+@keyframes pet-hoop-sway { 0%, 100% { rotate: 4deg; } 50% { rotate: -4deg; } }
+@keyframes pet-hoop-fell { 71%, 100% { translate: 0 27px; } 86% { translate: 0 21px; } }
+@keyframes pet-soap-palm {
+  0% { transform: translate(10px, 16px) scale(.55); }
+  55%, 85% { transform: translate(23px, 39px) scale(.84); }
+  100% { transform: translate(22px, 37px) scale(1.35); opacity: 0; }
+}
+@keyframes pet-soap-sky {
+  0% { transform: translate(88px, 46px) scale(.68); }
+  53% { transform: translate(87px, 21px); }
+  100% { transform: translate(72px, 8px) scale(1.14); opacity: 0; }
+}
+@keyframes pet-playing-note {
+  from { opacity: 0; }
+  30% { opacity: .95; }
+  to { opacity: 0; translate: 2px -35px; rotate: 23deg; }
+}
+@keyframes pet-fish-circle {
+  0%, 100% { transform: translate(0, 27px); }
+  21% { transform: translate(12px, 25px); }
+  26% { transform: translate(12px, 28px) scaleX(-1); }
+  66% { transform: translate(-34px, 28px) scaleX(-1); }
+  71% { transform: translate(-34px, 26px); }
+}
+@keyframes pet-kite-fly {
+  22% { rotate: -14deg; translate: -4px 5px; }
+  69% { rotate: 12deg; translate: 3px -3px; }
+}
+@keyframes pet-kite-launch {
+  0% { translate: 2px 22px; rotate: 19deg; }
+  70% { translate: -4px -4px; rotate: -6deg; }
+}
+@keyframes pet-kite-fall {
+  50% { translate: 1px 30px; rotate: -23deg; }
+  86% { translate: -29px 85px; rotate: 8deg; }
+  100% { translate: -44px 89px; }
+}
+@keyframes pet-kite-tail { from { rotate: -14deg; } to { rotate: 18deg; } }
+@keyframes pet-plant-grow {
+  0% { scale: .8 .72; }
+  58% { scale: 1.04 1.12; rotate: 4deg; }
+  79% { rotate: -4deg; }
+}
+@keyframes pet-plant-rain { from { translate: 0 -3px; } to { translate: 1px 8px; opacity: 0; } }
+@keyframes pet-paper-launch { from { translate: 0 7px; } to { translate: 0 27px; } }
+@keyframes pet-paper-storm {
+  0%, 100% { translate: 0 27px; }
+  32% { translate: -19px 15px; rotate: 24deg; }
+  53% { translate: -14px 27px; rotate: -18deg; }
+  79% { translate: -6px 21px; rotate: 7deg; }
+}
+@keyframes pet-paper-sail {
+  0%, 100% { translate: 0 27px; }
+  24% { translate: 23px 26px; rotate: -6deg; }
+  42% { translate: 7px 28px; rotate: 5deg; }
+  71% { translate: -23px 26px; rotate: -5deg; }
+  92% { translate: -8px 28px; rotate: 3deg; }
+}

@@ -6,7 +6,7 @@ import { petMischief } from './petMischief'
 import { petToyPlay } from './petToyPlay'
 import { gnawBeats, tugLines, type FreshSnack } from './petGnaw'
 import { trackGrip } from './petGrip'
-import { critique, followCard, freshSnack, planVisit, visitValid, type NodeVisit } from './petVisits'
+import { critique, followCard, freeToNibble, freshSnack, planNibble, planVisit, visitValid, type NodeVisit } from './petVisits'
 import { spottedBeats, type Aside, type Occasion } from './petCritic'
 
 export type PlayStage = Pick<PetElements, 'host' | 'layer' | 'memory' | 'show' | 'onToy' | 'onFloor'> & {
@@ -40,17 +40,17 @@ export function petCardPlay(stage: PlayStage) {
   let lastWander = Date.now()
   const encounters = new Map<string, number>()
   let tugUntil = 0
-  let nextWanderSnack = 0
   const freshTurns = { image: 0, video: 0 }
 
-  function gnaw(scene: NodeVisit, kind?: FreshSnack) {
+  function gnaw(scene: NodeVisit, kind?: FreshSnack, quick = false) {
     scene.release?.()
     visit = scene
     stage.acting()
     lastCard = scene.id
-    const { snack, chomp } = mischief.latch(scene)
+    const { snack, chomp } = mischief.latch(scene, quick)
     tugUntil = 0
-    const beats = gnawBeats(snack, kind)
+    const beats = gnawBeats(snack, kind, quick)
+    const allowCaption = !quick || Date.now() - (memory.lastAside ?? 0) > 55000
     const finish = () => {
       lastWander = Date.now()
       stage.visited(lastWander)
@@ -69,7 +69,7 @@ export function petCardPlay(stage: PlayStage) {
       }
       const crumbs = beat.phase === 'chomp'
       if (crumbs) chomp(beat.rise)
-      const line = beat.line && Date.now() < tugUntil ? tugLines[snack] : beat.line
+      const line = Date.now() < tugUntil ? tugLines[snack] : allowCaption ? beat.line : undefined
       const bubble = line && visitBubble(stage.field, stage.feet)
       if (bubble) memory.lastAside = Date.now()
       show({
@@ -110,14 +110,6 @@ export function petCardPlay(stage: PlayStage) {
     lastCard = scene.id
     lastWander = Date.now()
     stage.visited(lastWander)
-    if (scene.occasion === 'wander' && scene.edge !== 'top' && Date.now() >= nextWanderSnack &&
-        mischief.canSnack && !motion.matches && scene.card.matches('[data-status="success"]') &&
-        !host.querySelector('[data-status="running"], [data-status="queued"], [data-tidying="true"]') &&
-        Math.random() < .4) {
-      nextWanderSnack = Date.now() + 150000
-      gnaw(scene)
-      return
-    }
     followCard(scene, place)
     const key = scene.card.dataset.kind ?? 'image'
     const turn = encounters.get(key) ?? 0
@@ -146,9 +138,23 @@ export function petCardPlay(stage: PlayStage) {
     return true
   }
 
+  // The small bite is part of ordinary play. The long, disruptive tricks
+  // retain their separate quiet period and never run over an active edit.
+  function snack() {
+    if (!mischief.canSnack || host.querySelector('[data-tidying="true"]')) return false
+    const scene = planNibble(stage.field, stage.feet, lastCard)
+    if (!scene) return false
+    visit = scene
+    approach(scene, () => {
+      if (!visitValid(scene, stage.field) || !freeToNibble(scene.card) || stage.working()) { idle(); return }
+      gnaw(scene, undefined, true)
+    })
+    return true
+  }
+
   function playTrick() {
-    const plan = mischief.plan(stage.field, stage.feet)
-    if (!plan) return mischief.canSnack && toys.start()
+    const plan = typing() ? undefined : mischief.plan(stage.field, stage.feet)
+    if (!plan) return false
     const { scene, trick, beats, impact } = plan
     const contact = scene?.edge === 'left' ? 'right' : scene ? 'left' : undefined
     let hit = false
@@ -181,9 +187,10 @@ export function petCardPlay(stage: PlayStage) {
 
 
   return {
-    visiting, playTrick,
+    visiting, playTrick, snack, playToy: toys.start,
     get current() { return visit },
-    get lastWander() { return lastWander },
+    get playing() { return toys.active },
+    toysFit: toys.fits,
     get gripping() { return mischief.gripping },
     get active() { return mischief.active || toys.active },
     tug() { if (!tugUntil) tugUntil = Date.now() + 2400 },

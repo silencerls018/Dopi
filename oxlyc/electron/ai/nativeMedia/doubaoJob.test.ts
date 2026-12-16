@@ -8,7 +8,7 @@ import { setNativeMediaEnabled } from './service';
 import { runTask, fetchTaskResult, taskCache, createProject, findTaskMapping, upsertModelCatalogMapping, writeAsset } from '../../runtime';
 import { mintSpendGrant } from '../../spendGrant';
 import { absolutePathFromLocalAssetUrl } from '../../assets/localAssetFile';
-import { submitDoubaoMedia } from '../doubaoAgent/runtime';
+import { resumeDoubaoMedia, submitDoubaoMedia } from '../doubaoAgent/runtime';
 import { runNativeMedia } from './worker';
 import { probeMediaMetadata } from '../../export/mediaProbe';
 import { hardenedFetch } from '../../hardenedFetch';
@@ -39,10 +39,13 @@ vi.mock('../doubaoAgent/runtime', () => ({
     video: [
       { id: 'seedance-2.0-fast', name: 'Seedance 2.0 Fast', model: 'video-key', ratios: ['auto', '9:16'], durations: [4, 15],
         maxReferences: 10, maxVideoReferences: 1, maxVideoSeconds: 15 },
+      { id: 'seedance-2.0-mini', name: 'Seedance 2.0 Mini', model: 'mini-key', ratios: ['auto', '9:16'], durations: [4, 15],
+        maxReferences: 1 },
       { id: 'seedance-2.5', name: 'Seedance 2.5', model: 'new-video-key', ratios: ['auto', '9:16'], durations: [4, 30],
         maxReferences: 30, maxVideoReferences: 10, maxAudioReferences: 10, maxMediaSeconds: 16, maxMediaReferences: 10 },
     ],
   } }),
+  resumeDoubaoMedia: vi.fn(),
   submitDoubaoMedia: vi.fn(async (input: DoubaoMediaInput) => {
     input.onSubmitted?.('492');
     return { conversationId: '492', url: `https://media.byteimg.com/${input.kind}?token=test` };
@@ -184,6 +187,62 @@ it('binds a verified image to the same project video but never forwards the proj
   expect(second).not.toHaveProperty('conversationId');
 });
 
+it('keeps a lost observation recoverable and only resumes the original paid task on request', async () => {
+  await setNativeMediaEnabled('doubao', 'video', true);
+  const turn = { conversationId: '492', runId: '119', localMessageId: 'video-119' };
+  const proof = { modelName: 'Seedance 2.0 Fast', controls: { model: 'native_fast', ratio: 'auto', duration: 4 }, attachmentDigest: 'a'.repeat(64) };
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  vi.mocked(submitDoubaoMedia).mockImplementationOnce(async input => {
+    input.onSubmitted?.(turn.conversationId, turn, proof);
+    input.onProgress?.('confirmation');
+    await gate;
+    throw Object.assign(new Error('查询中断，可重新拉取原任务'), { code: 'DOUBAO_MEDIA_PENDING' });
+  });
+  const { vendor, request } = payload('video', { native_duration: 4 });
+  const task = await runTask({ vendor, request });
+  const query = { ...request.extras, vendor, taskId: task.id, taskKind: request.kind };
+  const poll = async () => (await fetchTaskResult(query)).result;
+  try {
+    await vi.waitFor(async () => expect(await poll()).toMatchObject({ status: 'running', raw: { doubaoProgress: 'confirmation' } }));
+  } finally { release(); }
+  await vi.waitFor(async () => expect(await poll()).toMatchObject({ status: 'running',
+    raw: { doubaoProgress: 'paused', fail_reason: '查询中断，可重新拉取原任务' } }));
+  expect(JSON.stringify((await poll()).raw)).not.toContain('video-119');
+  expect(resumeDoubaoMedia).not.toHaveBeenCalled();
+  taskCache.delete(task.id);
+  vi.mocked(resumeDoubaoMedia).mockResolvedValueOnce({ conversationId: '492', url: 'https://media.byteimg.com/video' });
+  await Promise.all([1, 2].map(() => fetchTaskResult({ ...query, resumeDoubao: true })));
+  expect((await finishedJob(task.id)).status).toBe('success');
+  expect(await poll()).toMatchObject({ status: 'succeeded', assets: [{ type: 'video' }] });
+  expect(resumeDoubaoMedia).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ turn, proof, expectedAccount: 'a'.repeat(64) }), expect.anything());
+  expect(submitDoubaoMedia).toHaveBeenCalledTimes(1);
+});
+
+it('continues the accepted video turn after rendering fails, across video and image nodes', async () => {
+  await setNativeMediaEnabled('doubao', 'video', true);
+  await setNativeMediaEnabled('doubao', 'image', true);
+  const failed = { conversationId: '492', runId: '115', localMessageId: 'video-115' };
+  const finished = { ...failed, runId: '116', localMessageId: 'video-116' };
+  const submit = vi.mocked(submitDoubaoMedia);
+  submit.mockImplementationOnce(async input => {
+    input.onSubmitted?.(failed.conversationId, failed);
+    throw new Error('需要确认');
+  });
+  const first = await runTask(payload('video', { native_duration: 4, native_resolution: '720p' }));
+  expect(await finishedJob(first.id)).toMatchObject({ status: 'fail', sessionId: '492' });
+  expect(submit).toHaveBeenCalledTimes(1);
+  expect(submit.mock.calls[0][0].parameters).toMatchObject({ preferred_resolution: '720p' });
+  submit.mockResolvedValueOnce({ conversationId: '492', url: 'https://media.byteimg.com/video', turn: finished });
+  const second = await runTask(payload('video', { native_duration: 4, modelKey: 'doubao-native-video/seedance-2.0-mini' }));
+  expect((await finishedJob(second.id)).status).toBe('success');
+  expect(submit.mock.calls[1][0].previousTurn).toEqual(failed);
+  const third = await runTask(payload('image'));
+  expect((await finishedJob(third.id)).status).toBe('success');
+  expect(submit.mock.calls[2][0].previousTurn).toEqual(finished);
+  expect(submit).toHaveBeenCalledTimes(3);
+});
+
 it('refuses an unapproved request, unsupported reference media and stale parameters before submitting', async () => {
   await setNativeMediaEnabled('doubao', 'image', true);
   await expect(runTask(payload('image', { grantId: '' }))).rejects.toThrow('授权令牌');
@@ -297,6 +356,43 @@ it('rejects invalid and unsupported video inputs before any upload or model call
   expect(submitDoubaoMedia).not.toHaveBeenCalled();
   expect(hardenedFetch).not.toHaveBeenCalled();
   expect(fetch).not.toHaveBeenCalled();
+});
+
+it.each(['Fast', 'Mini'])('pins the %s desktop option and restores only confirmed video model reports', async version => {
+  await setNativeMediaEnabled('doubao', 'video', true);
+  const name = 'Seedance 2.0 ' + version;
+  const model = 'seedance-2.0-' + version.toLowerCase();
+  const modelKey = 'doubao-native-video/' + model;
+  const key = version === 'Fast' ? 'video-key' : 'mini-key';
+  if (version === 'Mini') vi.mocked(submitDoubaoMedia).mockResolvedValueOnce({
+    conversationId: '492', url: 'https://media.byteimg.com/video', actualModel: name,
+  });
+  const task = payload('video', { modelKey, native_duration: 4 });
+  const submitted = await runTask(task);
+  const job = await finishedJob(submitted.id);
+  expect(job).toMatchObject({ status: 'success', model, requestedModelName: name });
+  expect(JSON.stringify(job)).not.toContain(key);
+  expect(submitDoubaoMedia).toHaveBeenCalledWith(expect.objectContaining({ model }));
+  taskCache.delete(submitted.id);
+  const { result } = await fetchTaskResult({ ...task.request.extras, vendor: task.vendor, taskId: submitted.id, taskKind: task.request.kind });
+  expect(result.provenance).toMatchObject({ modelKey, params: { requestedModelName: name } });
+  expect(result.provenance?.modelVersion).toBe(version === 'Mini' ? name : undefined);
+  expect(submitDoubaoMedia).toHaveBeenCalledTimes(1);
+});
+
+it('keeps a verified video with a different platform report without resubmitting or rewriting its recipe', async () => {
+  await setNativeMediaEnabled('doubao', 'video', true);
+  vi.mocked(submitDoubaoMedia).mockResolvedValueOnce({
+    conversationId: '492', url: 'https://media.byteimg.com/video', actualModel: 'Seedance 2.0',
+  });
+  const modelKey = 'doubao-native-video/seedance-2.0-fast';
+  const task = payload('video', { modelKey, native_duration: 4 });
+  const submitted = await runTask(task);
+  expect(await finishedJob(submitted.id)).toMatchObject({ status: 'success', model: 'seedance-2.0-fast' });
+  const { result } = await fetchTaskResult({ ...task.request.extras, vendor: task.vendor, taskId: submitted.id, taskKind: task.request.kind });
+  expect(result.provenance).toMatchObject({ modelKey: 'doubao-native-video/seedance-2.0', modelVersion: 'Seedance 2.0',
+    params: { requestedModelKey: modelKey, requestedModelName: 'Seedance 2.0 Fast' } });
+  expect(submitDoubaoMedia).toHaveBeenCalledTimes(1);
 });
 
 it('imports a verified rerouted edit under the billed model while retaining the requested version', async () => {

@@ -166,6 +166,10 @@ export type DesktopBridge = DesktopMediaBridge & {
     runExecutionApi: (projectId: string, draftToken: string, apiId: string, prompt: string,
       attachments?: import('../../electron/shared/canvasAttachments').CanvasAssistantAttachment[]) => Promise<string>
     videoAssetDirectory?: (projectId: string) => Promise<import('../../electron/shared/drama/videoAssetDirectory').DramaVideoAsset[]>
+    videoReferenceState?: (projectId: string) => Promise<{
+      cards: import('../../electron/shared/drama/videoAssetDirectory').DramaVideoAsset[]
+      mayHaveShotBoard: boolean
+    }>
     analyses: (id: string) => Promise<import('../../electron/shared/drama/projectAnalysis').ProjectAnalysisSummary[]>
     analysis: (id: string, task: string) => Promise<import('../../electron/shared/drama/projectAnalysis').AnalysisDetail>
     analysisPrompts: (id: string, task: string, revision: number, raw: Record<string,unknown>) => Promise<import('../../electron/shared/drama/projectAnalysis').AnalysisDetail>

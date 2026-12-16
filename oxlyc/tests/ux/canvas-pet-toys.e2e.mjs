@@ -10,7 +10,7 @@ await withProductionFixture('tests/ux/canvas-pet.fixture.tsx', 'canvas-pet-toys'
   await page.emulateMedia({ reducedMotion: 'no-preference' })
   await page.addInitScript(() => {
     localStorage.setItem('oxlyc.canvas-pet.v1', 'true')
-    Math.random = () => .405
+    Math.random = () => .55
   })
   await page.route('**/image/*.png', route => route.fulfill({
     path: path.resolve('resources/onboarding-demo', route.request().url().endsWith('/0.png') ? 'shot-2.jpg' : 'shot-3.jpg'),
@@ -28,56 +28,57 @@ await withProductionFixture('tests/ux/canvas-pet.fixture.tsx', 'canvas-pet-toys'
     await pose('idle').waitFor()
     await page.waitForTimeout(300)
     const before = await snapshot()
-    await page.clock.fastForward(36000)
+    await page.clock.fastForward(2000)
     await pose('toyChest').waitFor()
     return before
   }
 
   const before = await start()
-  await pose('toyInnocent').waitFor()
-  const pieces = await toys.evaluateAll(els => els.map(el => {
+  const actor = page.locator('[data-canvas-pet]')
+  const toy = await actor.getAttribute('data-pet-session')
+  assert.equal(toy, 'plane')
+  await page.locator('[data-toy-state="resting"]').waitFor({ timeout: 16000 })
+  assert.equal(await toys.count(), 1)
+  const item = await toys.evaluate(el => {
     const b = el.getBoundingClientRect()
     return { name: el.dataset.toyItem, x: b.x + b.width / 2, y: b.y + b.height / 2,
-      resting: el.dataset.toyState === 'resting',
       safe: [el, ...el.querySelectorAll('*')].every(e => getComputedStyle(e).pointerEvents === 'none') &&
         !el.getAnimations({ subtree: true }).length &&
         [...document.querySelectorAll('.generation-canvas-v2-node[data-node-id]')].every(node => {
           const r = node.getBoundingClientRect()
           return r.left >= b.right || r.right <= b.left || r.top >= b.bottom || r.bottom <= b.top
         }) }
-  }))
-  assert.equal(new Set(pieces.map(p => p.name)).size, 4)
-  assert.ok(pieces.every(p => p.safe && p.resting))
-  const item = pieces.at(-1)
+  })
+  assert.equal(item.name, toy)
+  assert.ok(item.safe)
   await page.mouse.move(item.x, item.y)
-  await page.locator('[data-toy-item="' + item.name + '"][data-chosen]').waitFor()
+  await page.locator('[data-toy-item][data-chosen]').waitFor()
   await page.screenshot({ path: path.join(output, 'play.png') })
-  await pose('toyMiss').waitFor()
+  await actor.click()
+  await page.waitForTimeout(400)
+  assert.equal(await toys.count(), 1, 'A petting click must leave her toy on the floor')
+  await pose('toyMiss').waitFor({ timeout: 16000 })
   const miss = await pose('toyMiss').boundingBox()
   assert.ok(item.x < miss.x || item.x > miss.x + miss.width)
-  await pose('toyHug').locator('[data-plaything="' + item.name + '"]').waitFor()
-  assert.equal(await toys.count(), 3)
-  await pose('walk').locator('[data-plaything="' + item.name + '"]').waitFor()
-  await pose('toyHug').locator('.pet-aside').waitFor()
-  await page.locator('[data-toy-state="returning"]').first().waitFor()
-  await pose('toyClose').waitFor()
+  await pose('toyHug').locator('[data-plaything="plane"]').waitFor()
   assert.equal(await toys.count(), 0)
-  await pose('idle').waitFor()
+  await pose('walk').locator('[data-plaything="plane"]').waitFor()
+  await pose('toyHug').waitFor()
+  await page.locator('[data-toy-item="plane"]').waitFor({ timeout: 18000 })
+  assert.equal(await actor.getAttribute('data-pet-session'), toy)
+  await page.locator('[data-toy-state="returning"]').waitFor({ timeout: 15000 })
   assert.deepEqual(await snapshot(), before)
-  assert.deepEqual(await page.evaluate(() => [window.petTest.requests.length, window.petTest.generated]), [0, 0])
-
-  await start()
-  await toys.first().waitFor()
-  await page.keyboard.press('Escape')
-  await toys.first().waitFor({ state: 'detached' })
-  await page.waitForTimeout(1600)
+  await actor.dblclick()
+  await page.locator('[data-pet-chat] textarea').waitFor()
   assert.equal(await toys.count(), 0)
+  assert.equal(await actor.getAttribute('data-pet-session'), null)
+  assert.deepEqual(await page.evaluate(() => [window.petTest.requests.length, window.petTest.generated]), [0, 0])
   await start()
-  await toys.first().waitFor()
+  await toys.first().waitFor({ timeout: 15000 })
   await page.emulateMedia({ reducedMotion: 'reduce' })
   await toys.first().waitFor({ state: 'detached' })
   await page.clock.fastForward(42000)
   assert.equal(await toys.count(), 0)
   assert.equal(await pose('idle').count(), 1)
-  console.log('PASS four clear landings, pointer choice, missed pounce, carry, tidy, interrupted play and reduced motion')
+  console.log('PASS one favourite toy, landing, pointer choice, single click, missed pounce, second throw, chat and reduced motion')
 })

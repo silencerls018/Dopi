@@ -8,6 +8,7 @@ export type NativeMediaParameter = {
   defaultValue?: string | number | boolean; min?: number; max?: number; step?: number; placeholder?: string;
 }
 export type NativeMediaParameters = Partial<Record<NativeMediaMode, NativeMediaParameter[]>>
+export type DoubaoMediaProgress = 'accepted' | 'generating' | 'confirmation' | 'attention' | 'checking' | 'retrieving' | 'paused'
 /** Limits reported by the signed-in account. Media totals count video and audio together. */
 export type NativeReferenceLimits = {
   maxReferences?: number; maxVideoReferences?: number; maxAudioReferences?: number
@@ -22,6 +23,7 @@ export type NativeMediaCapability = {
 }
 export type NativeMediaStatus = {
   provider: NativeMediaProvider; version: string; capabilities: NativeMediaCapability[]
+  catalogChanged?: boolean; menuUnavailable?: boolean
 }
 export type NativeMediaBridge = {
   status: (provider: NativeMediaProvider, force?: boolean) => Promise<NativeMediaStatus>

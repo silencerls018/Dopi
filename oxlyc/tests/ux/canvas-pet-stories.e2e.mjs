@@ -12,7 +12,7 @@ await withProductionFixture('tests/ux/canvas-pet.fixture.tsx', 'canvas-pet-stori
     contentType: 'image/jpeg',
   }))
   await page.emulateMedia({ reducedMotion: 'no-preference' })
-  await page.addInitScript(() => localStorage.setItem('oxlyc.canvas-pet.v1', 'true'))
+  await page.addInitScript(() => { localStorage.setItem('oxlyc.canvas-pet.v1', 'true'); Math.random = () => .82 })
   const pet = page.locator('[data-canvas-pet]')
   const action = name => page.locator(`[data-pet-action="${name}"]`)
   const play = async name => {
@@ -50,7 +50,7 @@ await withProductionFixture('tests/ux/canvas-pet.fixture.tsx', 'canvas-pet-stori
     return pet.evaluate(el => {
       const trace = []
       new MutationObserver(() => {
-        trace.push({ story: el.dataset.petStory, pose: el.dataset.petPose })
+        trace.push({ story: el.dataset.petStory, pose: el.dataset.petPose, game: el.dataset.petGame })
       }).observe(el, { attributes: true, attributeFilter: ['data-pet-story', 'data-pet-pose'] })
       window.petFrames = trace
       return window.petTest.snapshot()
@@ -88,16 +88,11 @@ await withProductionFixture('tests/ux/canvas-pet.fixture.tsx', 'canvas-pet-stori
   await page.mouse.move(20, 140)
   await pose('idle')
 
-  // Select the autonomous story branch. On a slow run the first walk can
-  // also unlock a card visit, which has a separate interrupt test.
-  await page.clock.fastForward(16000)
+  // Catch a prop game after the first walk, and interrupt it by lifting.
+  await page.clock.fastForward(1900)
   await pose('walk')
-  await pose('idle')
-  await page.evaluate(() => { window.originalRandom = Math.random; Math.random = () => .71 })
-  await page.clock.fastForward(5000)
-  await page.locator('[data-canvas-pet][data-pet-story]').waitFor()
-  await page.evaluate(() => { Math.random = window.originalRandom })
-  const spontaneous = await pet.getAttribute('data-pet-story')
+  await page.locator('[data-canvas-pet][data-pet-game] svg[data-pet-pastime]').waitFor({ timeout: 17000 })
+  const spontaneous = await pet.getAttribute('data-pet-game')
   assert.ok(spontaneous)
   const start = await pet.boundingBox()
   await page.mouse.move(start.x + start.width * .3, start.y + start.height * .4)
@@ -110,7 +105,7 @@ await withProductionFixture('tests/ux/canvas-pet.fixture.tsx', 'canvas-pet-stori
   await capture('rub', 'pout')
   assert.equal(await pet.getAttribute('data-pet-cheek'), null)
   await checkSequence('rub', ['pout', 'giggle'])
-  assert.equal(await page.evaluate(name => window.petFrames.some(f => f.story === name), spontaneous), false)
+  assert.equal(await page.evaluate(name => window.petFrames.some(f => f.game === name), spontaneous), false)
   await checkScene(initial)
 
   await play('home')

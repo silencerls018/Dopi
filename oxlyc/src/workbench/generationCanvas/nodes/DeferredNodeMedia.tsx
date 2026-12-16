@@ -6,6 +6,7 @@ import { useDeferredNodeMediaSrc } from './deferredNodeMediaQueue'
 import { useCanvasMediaZoom } from './canvasMediaZoom'
 import { canUseResponsiveImagePreview } from './responsiveNodeImage'
 import { CanvasBitmapImage } from './CanvasBitmapImage'
+import type { ImageMeasurements } from './nodeMediaMeasurements'
 import { canvasImageBitmapCache } from './canvasImageBitmapCache'
 import { canvasVideoPosterKey, rememberCanvasVideoPoster, CANVAS_VIDEO_POSTER_WIDTH } from './canvasVideoPoster'
 
@@ -27,8 +28,7 @@ export type DeferredNodeImageProps = Omit<OxlycImageProps, 'src'> & {
   displayWidth?: number
   priority?: boolean
   placeholderClassName?: string
-  onNaturalSize?: (width: number, height: number) => void
-}
+} & ImageMeasurements
 
 export function DeferredNodeImage({
   src,
@@ -40,6 +40,7 @@ export function DeferredNodeImage({
   onLoad,
   onError,
   onNaturalSize,
+  onPreviewAspectRatio,
   ...props
 }: DeferredNodeImageProps): JSX.Element {
   const performanceMode = useCanvasPerformanceStore((state) => state.enabled)
@@ -69,6 +70,14 @@ export function DeferredNodeImage({
     : undefined
   const media = useDeferredNodeMediaSrc({ src: resolvedSrc, kind: 'image', priority, preloadNearby: Boolean(resolvedSrc) && resolvedSrc !== src, retainPrevious: true, cachedSrc })
   const showingFullResolution = media.deferredSrc === src
+  function reportSize(width: number, height: number) {
+    // retainPrevious may still be painting the last result during a source change.
+    if (showingFullResolution) return onNaturalSize?.(width, height)
+    if (!media.deferredSrc || media.deferredSrc !== resolvedSrc) return
+    const cached = performanceMode ? performancePreview?.result : undefined
+    if (cached?.width && cached.height) return onNaturalSize?.(cached.width, cached.height)
+    if (onPreviewAspectRatio?.(width / height) === false && !cached) setFailedPreviewSrc(normalizedPreviewSrc)
+  }
   const hideUntilReady = media.loading && !media.hasLoadedMedia
   return (
     <>
@@ -83,7 +92,7 @@ export function DeferredNodeImage({
           crossOrigin={props.crossOrigin}
           priority={priority}
           onReady={media.markLoaded}
-          onNaturalSize={showingFullResolution ? onNaturalSize : undefined}
+          onNaturalSize={reportSize}
           onFallback={() => setNativeOnlySrc(media.deferredSrc || '')}
         />
       ) : media.deferredSrc ? (
@@ -93,9 +102,8 @@ export function DeferredNodeImage({
           className={cn(className, hideUntilReady && 'opacity-0')}
           onLoad={(event) => {
             media.markLoaded()
-            // 缩略图的 naturalWidth/Height 不能写回节点元数据；只信任原图尺寸。
             if (showingFullResolution) onLoad?.(event)
-            if (showingFullResolution) onNaturalSize?.(event.currentTarget.naturalWidth, event.currentTarget.naturalHeight)
+            reportSize(event.currentTarget.naturalWidth, event.currentTarget.naturalHeight)
           }}
           onError={(event) => {
             media.markFailed()

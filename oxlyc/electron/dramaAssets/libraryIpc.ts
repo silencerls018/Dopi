@@ -13,6 +13,7 @@ import { assertInsideWorkspace, resolveWorkspaceRelativePath } from '../workspac
 import { maxDramaImageBytes, readDramaDocument, saveDramaImage, writeDramaDocument } from './libraryStore'
 import { prepareNamedDramaImage } from './namedImage'
 import { readDramaVideoAssets } from './videoAssetDirectory'
+import { mayHaveShotBoard } from '../sceneBlocking/store'
 import { archiveByteLimit, buildDramaBackup, restoreDramaBackup } from './libraryBackup'
 import { readWritingSkillResource, resolveDramaPromptSkill, resolveDramaSkill } from './skillBinding'
 import { bindWritingSkillPackage } from './writingSkillBinding'
@@ -139,7 +140,11 @@ export function registerDramaLibraryIpc(): void {
     finally { release() }
   })
   ipcMain.handle('oxlyc:drama-assets:analyses', (_e, id: string) => listProjectAnalyses(projectRoot(id), id))
-  ipcMain.handle('oxlyc:drama-assets:video-directory', (_event, id: string) => readDramaVideoAssets(projectRoot(id), id))
+  ipcMain.handle('oxlyc:drama-assets:video-directory', (_event, id: string, checkForBoard?: boolean) => {
+    const root = projectRoot(id)
+    const cards = readDramaVideoAssets(root, id)
+    return checkForBoard === true ? { cards, mayHaveShotBoard: mayHaveShotBoard(root) } : cards
+  })
   ipcMain.handle('oxlyc:drama-assets:analysis', (_e, id: string, task: string) => detail(requireAnalysis(projectRoot(id), id, task)))
   ipcMain.handle('oxlyc:drama-assets:analysis-prompts', (_e, id: string, task: string, revision: number, raw: Record<string, unknown>) =>
     saveAnalysisPrompts(projectRoot(id), id, task, revision, raw))

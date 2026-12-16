@@ -4,13 +4,13 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-const state = vi.hoisted(() => ({ root: '', otherRoot: '' }));
+const state = vi.hoisted(() => ({ root: '', otherRoot: '', readProject: vi.fn(), prompts: [] as { mediaUrl: string }[] }));
 vi.mock('../projects/repository', () => ({
   projectDirById: (id: string) => id === 'p' ? state.root : id === 'q' ? state.otherRoot || null : null,
-  readProject: () => null,
+  readProject: state.readProject,
   sanitizeName: (name: string) => name,
 }));
-vi.mock('../promptLibrary/userPromptStore', () => ({ listUserPrompts: () => [] }));
+vi.mock('../promptLibrary/userPromptStore', () => ({ listUserPrompts: () => state.prompts }));
 import { listProjectAssets, listProjectAssetsAsync } from './projectAssetStore';
 import { scanAssetFiles } from './asyncAssetScan';
 import { projectAssetListingCache } from './projectAssetListingCache';
@@ -23,6 +23,8 @@ afterEach(() => {
   if (state.otherRoot) fs.rmSync(state.otherRoot, { recursive: true, force: true });
   state.root = '';
   state.otherRoot = '';
+  state.readProject.mockReset();
+  state.prompts = [];
 });
 function fixture() {
   state.root = fs.mkdtempSync(path.join(os.tmpdir(), 'oxlyc-async-scan-'));
@@ -37,6 +39,49 @@ function fixture() {
   return dir;
 }
 describe('async UI asset listing', () => {
+  it('reuses scene names only for the same manifest and still notices external file and scene edits', async () => {
+    state.root = fs.mkdtempSync(path.join(os.tmpdir(), 'dopi-scene-list-'));
+    fs.mkdirSync(path.join(state.root, '.oxlyc'));
+    const manifest = path.join(state.root, '.oxlyc/project.json');
+    const save = (name: string) => fs.writeFileSync(manifest, JSON.stringify({ payload: { generationCanvases: [{ name }] } }));
+    state.readProject.mockImplementation(() => JSON.parse(fs.readFileSync(manifest, 'utf8')));
+    state.prompts = [{ mediaUrl: 'oxlyc-local://asset/another/assets/imported/cover.png' }];
+    for (const scene of ['门口', '房间']) {
+      fs.mkdirSync(path.join(state.root, scene));
+      fs.writeFileSync(path.join(state.root, scene, 'A.png'), 'one');
+    }
+    save('门口');
+    const list = async () => (await listProjectAssetsAsync({ projectId: 'p' })).items.map(item => item.data.relativePath);
+    expect(await list()).toEqual(['门口/A.png']);
+    expect(state.readProject).toHaveBeenCalledTimes(1);
+    fs.renameSync(path.join(state.root, '门口/A.png'), path.join(state.root, '门口/B.png'));
+    expect(await list()).toEqual(['门口/B.png']);
+    expect(state.readProject).toHaveBeenCalledTimes(1);
+    save('房间');
+    const future = new Date(Date.now() + 2000);
+    fs.utimesSync(manifest, future, future);
+    expect(await list()).toEqual(['房间/A.png']);
+    expect(state.readProject).toHaveBeenCalledTimes(2);
+  });
+
+  it('shares one read between scene discovery and prompt cover filtering in both listing paths', async () => {
+    state.root = fs.mkdtempSync(path.join(os.tmpdir(), 'dopi-project-covers-'));
+    fs.mkdirSync(path.join(state.root, 'assets/imported'), { recursive: true });
+    fs.mkdirSync(path.join(state.root, 'legacy-scene'));
+    fs.writeFileSync(path.join(state.root, 'assets/imported/cover.png'), 'cover');
+    fs.writeFileSync(path.join(state.root, 'legacy-scene/shot.png'), 'shot');
+    const url = 'oxlyc-local://asset/p/assets/imported/cover.png';
+    state.prompts = [{ mediaUrl: url }];
+    const payload = { generationCanvases: [{ name: 'legacy-scene' }] };
+    state.readProject.mockReturnValue({ payload });
+    const request = { projectId: 'p' };
+    expect((await listProjectAssetsAsync(request)).items.map(item => item.name)).toEqual(['shot.png']);
+    expect(state.readProject).toHaveBeenCalledTimes(1);
+    state.readProject.mockReturnValue({ payload: { ...payload, result: { url } } });
+    expect(listProjectAssets(request).items.map(item => item.name).sort()).toEqual(['cover.png', 'shot.png']);
+    expect(state.readProject).toHaveBeenCalledTimes(2);
+  });
+
   it('includes the files in distant scenes and their categories, isolating identical filenames in another project', async () => {
     state.root = fs.mkdtempSync(path.join(os.tmpdir(), 'project-a-'));
     state.otherRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'project-b-'));

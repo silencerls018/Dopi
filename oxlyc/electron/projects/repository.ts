@@ -30,6 +30,8 @@ import {
   diagnoseWorkspaceProject,
   gcEmptyDraftWorkspaceProjects,
   listWorkspaceProjects,
+  listWorkspaceProjectsAsync,
+  type WorkspaceProjectSummary,
   readWorkspaceProject,
   recoverWorkspaceProject,
   resolveWorkspaceProjectDir,
@@ -131,6 +133,16 @@ export function resetEmptyDraftGcGuard(): void {
 }
 
 export function listProjects(): Array<Omit<ProjectRecord, "payload">> {
+  const deps = prepareProjectList();
+  return finishProjectList(deps, listWorkspaceProjects(deps));
+}
+
+export async function listProjectsAsync(): Promise<Array<Omit<ProjectRecord, "payload">>> {
+  const deps = prepareProjectList();
+  return finishProjectList(deps, await listWorkspaceProjectsAsync(deps));
+}
+
+function prepareProjectList() {
   const deps = getWorkspaceRepositoryDeps();
   // 存量 registry 没有来源字段：按当前（切换前）默认根冻结一次，此后不随设置变化重算。
   backfillWorkspaceOrigins(deps.settingsRoot, deps.defaultProjectsRoot);
@@ -151,7 +163,10 @@ export function listProjects(): Array<Omit<ProjectRecord, "payload">> {
       gcEmptyDraftWorkspaceProjects(deps);
     }
   }
-  const projects = listWorkspaceProjects(deps);
+  return deps;
+}
+
+function finishProjectList(deps: ReturnType<typeof getWorkspaceRepositoryDeps>, projects: WorkspaceProjectSummary[]) {
   // 自愈对齐磁盘 ↔ registry:native 项目(oxlyc 自管目录,~/Documents/oxlyc Projects 内)
   // 若文件夹已不存在 = 真删(本地盘不会临时消失),从 registry 摘除引用,不再当幽灵卡片展示。
   // 防雪崩:仅当默认根本身仍存在时才清;根整体不可访问(被移走/同步中)则全部保留,等其回归。
@@ -161,7 +176,9 @@ export function listProjects(): Array<Omit<ProjectRecord, "payload">> {
     const nativeRootExists = Boolean(
       entry?.source === "native" && entry.nativeRootPath && fs.existsSync(entry.nativeRootPath),
     );
-    if (project.missing && project.source === "native" && nativeRootExists) {
+    // A missing folder may have reappeared or been relinked while the async list yielded.
+    if (project.missing && project.source === "native" && nativeRootExists &&
+        entry?.missing && entry.rootPath === project.rootPath) {
       removeWorkspaceReference(deps.settingsRoot, project.id);
       return false;
     }

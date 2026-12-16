@@ -57,15 +57,21 @@ const documentSchema = z.object({ version: z.literal(1), projectId: id, colors: 
 const name = '.oxlyc/scene-blocking.json'
 export const sceneBlockingEvents = new EventEmitter()
 
-type BlockingProject = { records: SceneBlockingRecord[]; colors: Record<string, string>; diagramMediaKeys: string[] }
-let recentProject: { file: string; projectId: string; signature: string; directory: SceneDirectory; value: BlockingProject } | undefined
-function readBlockingProject(root: string, projectId: string) {
+type BlockingProject = { records: SceneBlockingRecord[]; colors: Record<string, string>; diagramMediaKeys: string[]; directory: SceneDirectory }
+let recentProject: { file: string; projectId: string; signature: string; value: BlockingProject } | undefined
+function blockingFileStatus(root: string) {
   const file = resolveWorkspaceRelativePath(root, name)
-  const stat = fs.statSync(file, { throwIfNoEntry: false })
+  return { file, stat: fs.statSync(file, { throwIfNoEntry: false }) }
+}
+// A hint for video directory refreshes. Never infer deletion from a failed stat.
+export function mayHaveShotBoard(root: string): boolean {
+  try { return !!blockingFileStatus(root).stat } catch { return true }
+}
+function readBlockingProject(root: string, projectId: string, { file, stat } = blockingFileStatus(root)) {
   const signature = fileSignature(stat)
   const directory = sceneDirectory(root, projectId)
   if (recentProject?.file === file && recentProject.projectId === projectId && recentProject.signature === signature
-      && recentProject.directory === directory) return recentProject.value
+      && recentProject.value.directory === directory) return recentProject.value
   const doc = stat ? documentSchema.parse(JSON.parse(fs.readFileSync(file, 'utf8'))) : null
   if (doc && doc.projectId !== projectId) throw new Error('站位资料属于另一个项目。')
   const records = doc?.records ?? []
@@ -93,8 +99,8 @@ function readBlockingProject(root: string, projectId: string) {
       }
     }
   }
-  const value = { records, colors: resolveBlockingColors(assigned, directory.roleIds), diagramMediaKeys: [...diagramMediaKeys] }
-  recentProject = { file, projectId, signature, directory, value }
+  const value = { records, colors: resolveBlockingColors(assigned, directory.roleIds), diagramMediaKeys: [...diagramMediaKeys], directory }
+  recentProject = { file, projectId, signature, value }
   return value
 }
 
@@ -275,8 +281,7 @@ export function projectBlockingImageUrls(root: string, projectId: string): strin
 
 export function listSceneBlocking(root: string, projectId: string): SceneBlockingSnapshot[] {
   id.parse(projectId)
-  const { records, colors } = readBlockingProject(root, projectId)
-  const directory = sceneDirectory(root, projectId)
+  const { records, colors, directory } = readBlockingProject(root, projectId)
   const { sceneIds } = directory
   const links = sceneLinks(records, directory)
   const ids = new Set([...sceneIds, ...links.keys(), ...records.map(row => row.sceneId)])
@@ -287,11 +292,26 @@ export function listSceneBlocking(root: string, projectId: string): SceneBlockin
 export function inspectSceneBlocking(root: string, request: SceneBlockingLookup): SceneBlockingSnapshot {
   const query = lookupSchema.parse(request)
   if (!query.sceneId && !query.canvasId) throw new Error('请选择场次或画布。')
-  const { records, colors } = readBlockingProject(root, query.projectId)
-  const directory = sceneDirectory(root, query.projectId)
+  const { records, colors, directory } = readBlockingProject(root, query.projectId)
   const links = sceneLinks(records, directory)
   const scene = resolveScene(links, directory, query)
   return snapshot(root, query.projectId, scene, colors, records.find(row => row.sceneId === scene), scene ? links.get(scene) : undefined)
+}
+
+/** Background sync has nothing to project in a project without a saved board.
+ * Explicit editor lookups still resolve scene links before the first save. */
+export function createShotBatchInspector(root: string, projectId: string) {
+  id.parse(projectId)
+  const status = blockingFileStatus(root)
+  if (!status.stat) return null
+  const { records, colors, directory } = readBlockingProject(root, projectId, status)
+  if (!records.length) return null
+  const links = sceneLinks(records, directory)
+  const byId = new Map(records.map(row => [row.sceneId, row]))
+  return (canvasId: string) => {
+    const scene = resolveScene(links, directory, { projectId, canvasId: id.parse(canvasId) })
+    return snapshot(root, projectId, scene, colors, scene ? byId.get(scene) : undefined, scene ? links.get(scene) : undefined)
+  }
 }
 
 function applyFrame(previous: BlockingFrame, patch?: BlockingFramePatch, invalidateImage = false): BlockingFrame {
@@ -332,7 +352,7 @@ function commitSceneBlocking(root: string, request: SceneBlockingSave, localized
   const records = [...project.records]
   const index = records.findIndex(row => row.sceneId === sceneId)
   const previous = records[index] || { sceneId, revision: 0, movement: '', A: emptyBlockingFrame(), B: emptyBlockingFrame(), bindings: {} }
-  const directory = sceneDirectory(root, projectId)
+  const { directory } = project
   const links = sceneLinks(records, directory)
   const linkedCanvas = patch.canvasId ?? links.get(sceneId)
   const canvasId = linkedCanvas || undefined

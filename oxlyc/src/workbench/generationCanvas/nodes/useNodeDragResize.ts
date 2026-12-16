@@ -13,6 +13,8 @@ import { useGenerationCanvasStore } from '../store/generationCanvasStore'
 import { emitCanvasGesture } from '../events/canvasEventEmitter'
 import { setCanvasDragging } from '../components/canvasDraggingFlag'
 import { createPetHandoff } from '../components/pet/petHandoff'
+import { defaultMediaSize, mediaResultRatio } from './mediaPreviewSize'
+import { readNodeAspectRatio } from './aspectRatio'
 import { useCanvasEdgeAutoPan } from '../components/CanvasEdgeAutoPan'
 import {
   applyCanvasEdgeDragPreview,
@@ -26,10 +28,6 @@ import {
 } from '../components/canvasDragPreview'
 import {
   clampNumber,
-  MAX_NODE_HEIGHT,
-  MAX_NODE_WIDTH,
-  MIN_NODE_HEIGHT,
-  MIN_NODE_WIDTH,
   type NodeSizeBounds,
   type ResizeDirection,
 } from './nodeSizing'
@@ -173,7 +171,10 @@ export function useNodeDragResize({
     const patch = pendingResizePatchRef.current
     pendingResizePatchRef.current = null
     if (!patch || !resizeStartRef.current) return
-    updateNode(node.id, patch, { persist: false })
+    // A decode may finish between the pointer event and this animation frame.
+    const current = useGenerationCanvasStore.getState().nodes.find(item => item.id === node.id)
+    if (!current) return
+    updateNode(node.id, { ...patch, meta: { ...current.meta, ...patch.meta } }, { persist: false })
   }, [node.id, updateNode])
 
   const scheduleResize = React.useCallback((patch: Partial<GenerationCanvasNode>) => {
@@ -273,43 +274,26 @@ export function useNodeDragResize({
       const pullsEast = resizeStart.direction.includes('e')
       const pullsNorth = resizeStart.direction.includes('n')
       const pullsSouth = resizeStart.direction.includes('s')
-      // Compute the stored media aspect ratio (image or video)
-      const mediaAspect =
-        typeof node.meta?.imageAspectRatio === 'number' && node.meta.imageAspectRatio > 0
-          ? node.meta.imageAspectRatio
-          : typeof node.meta?.videoAspectRatio === 'number' && node.meta.videoAspectRatio > 0
-            ? node.meta.videoAspectRatio
-            : null
+      // Keep the selected frame until the actual image or video is available.
+      const isMedia = node.result?.type === 'image' || node.result?.type === 'video' ||
+        ['image', 'video', 'keyframe', 'character', 'scene'].includes(node.kind)
+      const mediaAspect = isMedia
+        ? (node.result?.url ? mediaResultRatio(node) : readNodeAspectRatio(node)) ?? resizeStart.width / resizeStart.height
+        : null
       let nextWidth: number
       let nextHeight: number
       if (mediaAspect) {
-        // 等比缩放：任意把手（含四角/上下边）都锁图片比例，拉完不留空框。
-        // 水平把手（含四角）以宽为主导，纯上下把手以高为主导；触界时按比例回算另一维。
-        if (pullsEast || pullsWest) {
-          nextWidth = clampNumber(
-            pullsWest ? resizeStart.width - deltaX : resizeStart.width + deltaX,
-            MIN_NODE_WIDTH,
-            MAX_NODE_WIDTH,
-          )
-          nextHeight = Math.round(nextWidth / mediaAspect)
-          if (nextHeight < MIN_NODE_HEIGHT || nextHeight > MAX_NODE_HEIGHT) {
-            nextHeight = clampNumber(nextHeight, MIN_NODE_HEIGHT, MAX_NODE_HEIGHT)
-            nextWidth = clampNumber(Math.round(nextHeight * mediaAspect), MIN_NODE_WIDTH, MAX_NODE_WIDTH)
-          }
-        } else {
-          nextHeight = clampNumber(
-            pullsNorth ? resizeStart.height - deltaY : resizeStart.height + deltaY,
-            MIN_NODE_HEIGHT,
-            MAX_NODE_HEIGHT,
-          )
-          nextWidth = Math.round(nextHeight * mediaAspect)
-          if (nextWidth < MIN_NODE_WIDTH || nextWidth > MAX_NODE_WIDTH) {
-            nextWidth = clampNumber(nextWidth, MIN_NODE_WIDTH, MAX_NODE_WIDTH)
-            nextHeight = clampNumber(Math.round(nextWidth / mediaAspect), MIN_NODE_HEIGHT, MAX_NODE_HEIGHT)
-          }
-        }
+        const dx = pullsWest ? -deltaX : deltaX
+        const dy = pullsNorth ? -deltaY : deltaY
+        // Project a corner drag onto the diagonal so either axis can scale it.
+        const width = (pullsEast || pullsWest) && (pullsNorth || pullsSouth)
+          ? resizeStart.width + (dx * mediaAspect + dy) * mediaAspect / (mediaAspect ** 2 + 1)
+          : pullsEast || pullsWest ? resizeStart.width + dx : (resizeStart.height + dy) * mediaAspect
+        const fitted = defaultMediaSize(mediaAspect, width)
+        nextWidth = fitted.width
+        nextHeight = fitted.height
       } else {
-        // 无媒体比例（未生成 / text 节点）：自由拉伸，按 kind 的 bounds clamp。
+        // Text and other editors retain independent width and height.
         nextWidth = pullsWest
           ? clampNumber(resizeStart.width - deltaX, sizeBounds.minWidth, sizeBounds.maxWidth)
           : pullsEast
@@ -331,7 +315,6 @@ export function useNodeDragResize({
             height: nextHeight,
           },
           meta: {
-            ...(node.meta || {}),
             userResized: true,
             previewHeight: nextHeight,
           },

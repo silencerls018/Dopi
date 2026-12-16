@@ -3,8 +3,9 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { writeDramaDocument } from '../dramaAssets/libraryStore'
-import { inspectSceneBlocking, saveSceneBlocking } from './store'
-import { inspectEditorScene, listPreparationSceneIds, prepareCanvasSceneBlocking, prepareSceneBlocking, previewLocalBlockingDraft } from './prepare'
+import { inspectSceneBlocking, mayHaveShotBoard, saveSceneBlocking } from './store'
+import { inspectEditorScene, inspectScenesForShots, listPreparationSceneIds, prepareCanvasSceneBlocking, prepareSceneBlocking, previewLocalBlockingDraft } from './prepare'
+import { SHOT_REFERENCE_BATCH_SIZE } from '../shared/sceneBlocking'
 import { draftBlockingFrames, sceneBlockingPromptCast } from './prepareDraft'
 import { blockingLineArtPrompt, blockingLineArtStyle } from '../shared/blockingLineArt'
 import { blockingIdentityContext } from './draftCast'
@@ -37,6 +38,67 @@ const twoScenes = [
   '丹尼尔站在门口。维克托站在长椅旁。丹尼尔走到维克托面前。两人相对。',
   'SCENE 02 · 走廊', '丹尼尔站在门口。', '维克托：“我会走到台前。”', '镜头移到窗边。', '丹尼尔没有走到窗边。',
 ].join('\n')
+
+it('only checks for the board file on unused projects and notices external creation and removal', async () => {
+  const request = { projectId: project, canvases: [{ canvasId: 'ice' }, { canvasId: 'yard' }] }
+  const read = vi.spyOn(fs, 'readFileSync')
+  const stat = vi.spyOn(fs, 'statSync')
+  try {
+    expect(await inspectScenesForShots(root, request)).toBeNull()
+    expect(read).not.toHaveBeenCalled()
+    expect(stat.mock.calls.map(([file]) => path.basename(String(file)))).toEqual(['scene-blocking.json'])
+  } finally { read.mockRestore(); stat.mockRestore() }
+  expect(mayHaveShotBoard(root)).toBe(false)
+  saveSceneBlocking(root, { projectId: project, sceneId: '01', expectedRevision: 0, patch: { canvasId: 'ice' } })
+  expect(mayHaveShotBoard(root)).toBe(true)
+  expect((await inspectScenesForShots(root, request))?.[0]).toMatchObject({ snapshot: { sceneId: '01', record: { revision: 1 } } })
+  fs.unlinkSync(path.join(root, '.oxlyc/scene-blocking.json'))
+  expect(mayHaveShotBoard(root)).toBe(false)
+  expect(await inspectScenesForShots(root, request)).toBeNull()
+})
+
+it('checks one project directory per batch and isolates invalid canvas lookups', async () => {
+  saveSceneBlocking(root, { projectId: project, sceneId: '01', expectedRevision: 0, patch: { canvasId: 'ice' } })
+  const canvases = Array.from({ length: SHOT_REFERENCE_BATCH_SIZE }, (_, index) => ({ canvasId: index ? 'canvas-' + index : 'constructor' }))
+  const stat = vi.spyOn(fs, 'statSync')
+  try {
+    const rows = await inspectScenesForShots(root, { projectId: project, canvases })
+    expect(rows).toHaveLength(canvases.length)
+    expect(rows?.[0]).toHaveProperty('error')
+    expect(rows?.[1]).toMatchObject({ canvasId: 'canvas-1', snapshot: { sceneId: null, record: null } })
+    expect(stat.mock.calls.filter(([file]) => String(file).endsWith('scene-blocking.json'))).toHaveLength(1)
+    expect(stat.mock.calls.filter(([file]) => String(file).endsWith('project.json'))).toHaveLength(1)
+  } finally { stat.mockRestore() }
+  await expect(inspectScenesForShots(root, { projectId: project, canvases: [...canvases, { canvasId: 'other' }] })).rejects.toThrow()
+})
+
+it('reuses unchanged shots but detects external media, scripts and canvas remaps without a new board revision', async () => {
+  const { blockingScriptCatalog } = await import('./scriptCatalog')
+  const document = { importedScript: twoScenes, library: { scenes: [] }, sceneCanvases: { '01': 'ice' } }
+  writeDramaDocument(root, project, 0, document)
+  const catalog = blockingScriptCatalog(root, project, {})
+  if (catalog.status !== 'ready') throw Error('Missing fixture script')
+  const initial = saveSceneBlocking(root, { projectId: project, sceneId: '01', expectedRevision: 0,
+    patch: { source: { revision: catalog.scenes[0].sourceRevision } },
+    images: { A: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+j8l8AAAAASUVORK5CYII=' } })
+  const check = async (knownVersion?: string) => {
+    const row = (await inspectScenesForShots(root, { projectId: project, canvases: [{ canvasId: 'ice', knownVersion }] }))?.[0]
+    if (!row) throw Error('Missing fixture board')
+    if ('error' in row) throw Error(row.error)
+    return row
+  }
+  const first = await check()
+  expect(first.snapshot).toMatchObject({ readyA: true, record: { revision: 1 } })
+  expect(await check(first.version)).toEqual({ canvasId: 'ice', version: first.version })
+  fs.unlinkSync(path.join(root, initial.record!.A.image!.mediaKey))
+  const missing = await check(first.version)
+  expect(missing.snapshot).toMatchObject({ readyA: false, record: { revision: 1 } })
+  writeDramaDocument(root, project, 1, { ...document, importedScript: twoScenes.replace('站在门口', '坐在长椅上') })
+  const edited = await check(missing.version)
+  expect(edited.snapshot?.sourceIssue).toContain('剧本已修改')
+  writeDramaDocument(root, project, 2, { ...document, sceneCanvases: { '01': 'other' } })
+  expect((await check(edited.version)).snapshot).toMatchObject({ sceneId: null, record: null })
+})
 
 it('returns existing and new pen names for shots even without a registered scene or script', async () => {
   const { runBlockingTool } = await import('./toolService')
@@ -372,6 +434,8 @@ it('restores an old local spatial cue for renderer and MCP shot reads without re
     const corrected = 'LIN FOX倒在地上。 ADA跪在他身边。'
     const projected = inspectSceneForShot(root, { projectId: project, canvasId: 'ice' })
     expect(projected.record?.A).toEqual({ ...original.record!.A, description: corrected })
+    expect((await inspectScenesForShots(root, { projectId: project, canvases: [{ canvasId: 'ice' }] }))?.[0])
+      .toMatchObject({ canvasId: 'ice', snapshot: projected })
     expect(projectShotCue(project, 'ice', ['s1'])).toContain(corrected)
     const read = () => runBlockingTool(root, project, { request: { action: 'read', sceneId: '01', shotKey: 'scene-default' } })
     expect(await read()).toMatchObject({ shotDirection: expect.stringContaining(corrected) })

@@ -76,7 +76,7 @@ function rebuildCachedTaskFromPayload(taskId: string, raw: JsonRecord): CachedTa
 }
 
 /** 跑一次续查（缓存命中 / 无状态重建 共用单一真相）：有 query op 走 query；无则尝试 raw 里已带的资产。 */
-async function executeTaskQuery(taskId: string, cached: CachedTask): Promise<{ vendor: string; result: TaskResult }> {
+async function executeTaskQuery(taskId: string, cached: CachedTask, resumeDoubao = false): Promise<{ vendor: string; result: TaskResult }> {
   const queryOperation = cached.mapping?.query;
   if (cached.mapping && queryOperation && cached.model) {
     const continuationError = taskContinuationError(cached.mapping, { ...cached.providerMeta, task_id: cached.providerMeta?.task_id || taskId, query_id: cached.providerMeta?.query_id || taskId });
@@ -93,6 +93,7 @@ async function executeTaskQuery(taskId: string, cached: CachedTask): Promise<{ v
         ...(cached.providerMeta || {}),
         query_id: cached.providerMeta?.query_id || taskId,
         task_id: cached.providerMeta?.task_id || taskId,
+        ...(isDoubaoMediaVendor(cached.vendor) && { resumeDoubao }),
       },
     });
     // Retain the response before downloading. A download retry only repeats this
@@ -114,6 +115,21 @@ async function executeTaskQuery(taskId: string, cached: CachedTask): Promise<{ v
     const framing = vendor.key === 'doubao-native-image' && isJsonRecord(executed.response)
       ? executed.response.aspectMismatch : undefined;
     const provenance = normalized.result.provenance;
+    let reroutedVideo = false;
+    if (vendor.key === 'doubao-native-video' && provenance && isJsonRecord(executed.response)) {
+      const requested = executed.response.requestedModelName;
+      const validName = (name: unknown): name is string => typeof name === 'string' && /^Seedance[ -][a-z0-9. -]{1,72}$/i.test(name);
+      if (validName(requested)) {
+        // Restore the original job's identity even if the picker has since changed.
+        const keyFor = (name: string) => vendor.key + '/' + name.toLowerCase().replace(/\s+/g, '-');
+        const requestedModelKey = keyFor(requested);
+        const modelKey = validName(actual) ? keyFor(actual) : requestedModelKey;
+        reroutedVideo = modelKey !== requestedModelKey;
+        normalized.result.provenance = { ...provenance, modelKey,
+          ...(validName(actual) ? { modelVersion: actual } : {}),
+          params: { ...provenance.params, modelKey, requestedModelKey, requestedModelName: requested } };
+      }
+    }
     if (vendor.key === 'doubao-native-image' && cached.request.kind === 'image_edit' && provenance &&
         typeof actual === 'string' && /^Seedream \d+(?:\.\d+)?(?: [A-Za-z0-9]+){0,3}$/.test(actual)) {
       const modelKey = vendor.key + '/' + actual.toLowerCase().replaceAll(' ', '-');
@@ -139,7 +155,7 @@ async function executeTaskQuery(taskId: string, cached: CachedTask): Promise<{ v
       traceVendorCompleted(cached.projectId, { runId: taskId, nodeId: cached.nodeId, status: normalized.result.status, assetCount: normalized.result.assets.length });
       // A portrait returned for a landscape request must not satisfy the next
       // landscape generation from the recipe cache.
-      if (!framing) rememberTaskResult(cached.projectId || "", cached.fingerprint, normalized.result);
+      if (!framing && !reroutedVideo) rememberTaskResult(cached.projectId || "", cached.fingerprint, normalized.result);
       taskCache.delete(taskId);
     } else {
       admitTask(taskId, {
@@ -186,15 +202,16 @@ export async function fetchTaskResult(payload: unknown): Promise<{ vendor: strin
   const raw = payload as JsonRecord;
   const taskId = trim(raw.taskId);
   const cached = taskCache.get(taskId);
-  if (cached) return executeTaskQuery(taskId, withProjectIdSecondChance(cached, trim(raw.projectId)));
+  const resumeDoubao = raw.resumeDoubao === true;
+  if (cached) return executeTaskQuery(taskId, withProjectIdSecondChance(cached, trim(raw.projectId)), resumeDoubao);
 
   // 缓存 miss：先试无状态重建（重启/驱逐后仍能续查的治本点）。重建得了就走同一段 query。
   const rebuilt = rebuildCachedTaskFromPayload(taskId, raw);
   if (rebuilt) {
     // Canvas polling has a bounded free-query retry policy and a recoverable state.
-    if (raw.nodeId) return executeTaskQuery(taskId, rebuilt);
+    if (raw.nodeId) return executeTaskQuery(taskId, rebuilt, resumeDoubao);
     try {
-      return await executeTaskQuery(taskId, rebuilt);
+      return await executeTaskQuery(taskId, rebuilt, resumeDoubao);
     } catch (error) {
       return { vendor: rebuilt.vendor, result: {
         id: taskId, kind: rebuilt.request.kind, status: 'failed', assets: [],

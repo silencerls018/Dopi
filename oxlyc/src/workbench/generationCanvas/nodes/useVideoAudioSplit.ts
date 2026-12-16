@@ -1,6 +1,6 @@
 import { useEffect } from 'react'
 import { create } from 'zustand'
-import type { VideoAudioSplitJob } from '../../../../electron/video/videoAudioSplitContract'
+import type { VideoAudioSplitBridge, VideoAudioSplitJob } from '../../../../electron/video/videoAudioSplitContract'
 import { getDesktopBridge } from '../../../desktop/bridge'
 import { toast } from '../../../ui/toast'
 import i18n from '../../../i18n'
@@ -50,45 +50,68 @@ export function useVideoAudioSplitDelivery(enabled = true): void {
   useEffect(() => {
     const api = getDesktopBridge()?.video?.splitAudio
     if (!enabled || !api || !projectId || !canvasId) return
-    let stopped = false
-    let timer: ReturnType<typeof setTimeout>
-    const current = () => !stopped && getActiveWorkbenchProjectId() === projectId && getActiveProjectCanvasIdentity()?.id === canvasId
-    const poll = async () => {
-      try {
-        const jobs = await api.list({ projectId, canvasId })
-        if (!current()) return
-        useVideoAudioSplitStore.setState({ jobs })
-        for (const job of jobs) {
-          if (!current() || !isWorkbenchProjectPersistenceReady(projectId)) break
-          if (job.state === 'success') {
-            const result = delivered.has(job.requestId) ? 'existing' : addVideoAudioSplitResult(job)
-            if (result === 'deferred') continue
-            delivered.add(job.requestId)
-            if (result === 'source_missing') {
-              if (!reported.has(job.requestId)) { reported.add(job.requestId); toast(i18n.t('generationCommon.videoSplit.sourceMissing'), 'info') }
-              await api.acknowledge(job)
-            } else {
-              if (result === 'added') toast(i18n.t('generationCommon.videoSplit.done'), 'success')
-              const saved = await persistActiveWorkbenchProjectNow()
-              if (saved?.id === projectId) await api.acknowledge(job)
-            }
-          } else if (job.state === 'failed' || job.state === 'cancelled') {
-            if (job.state === 'failed' && !reported.has(job.requestId)) {
-              reported.add(job.requestId)
-              toast(job.errorCode === 'no_audio' ? i18n.t('generationCommon.videoSplit.noAudio') : job.error || i18n.t('generationCommon.videoSplit.failed'), 'error')
-            }
-            await api.acknowledge(job)
-          }
-        }
-      } catch (error) {
-        // Keep the durable receipt pending; a failed save/list must never cause another split.
-        if (current() && !reported.has(`poll:${projectId}:${canvasId}`)) {
-          reported.add(`poll:${projectId}:${canvasId}`)
-          console.warn('[video-audio-split]', error)
-        }
-      } finally { if (!stopped) timer = setTimeout(() => void poll(), 1000) }
-    }
-    void poll()
-    return () => { stopped = true; clearTimeout(timer) }
+    return startVideoAudioSplitDelivery(projectId, canvasId, api)
   }, [enabled, projectId, canvasId])
+}
+
+export function startVideoAudioSplitDelivery(projectId: string, canvasId: string, api: VideoAudioSplitBridge) {
+  let stopped = false
+  let timer: ReturnType<typeof setTimeout> | undefined
+  let reading = false, queued = false
+  const current = () => !stopped && getActiveWorkbenchProjectId() === projectId && getActiveProjectCanvasIdentity()?.id === canvasId
+  const poll = async () => {
+    if (stopped) return
+    if (reading) { queued = true; return }
+    reading = true
+    let retry = true
+    try {
+      const jobs = await api.list({ projectId, canvasId })
+      if (!current() || queued) return
+      // A receipt is authoritative on open. After that, only pending work
+      // needs a timer. Older bridges lack notifications and keep polling.
+      retry = !api.onChanged || jobs.some(job => job.state !== 'choosing')
+      if (jobs.length || useVideoAudioSplitStore.getState().jobs.length) useVideoAudioSplitStore.setState({ jobs })
+      for (const job of jobs) {
+        if (!current() || !isWorkbenchProjectPersistenceReady(projectId)) break
+        if (job.state === 'success') {
+          const result = delivered.has(job.requestId) ? 'existing' : addVideoAudioSplitResult(job)
+          if (result === 'deferred') continue
+          delivered.add(job.requestId)
+          if (result === 'source_missing') {
+            if (!reported.has(job.requestId)) { reported.add(job.requestId); toast(i18n.t('generationCommon.videoSplit.sourceMissing'), 'info') }
+            await api.acknowledge(job)
+          } else {
+            if (result === 'added') toast(i18n.t('generationCommon.videoSplit.done'), 'success')
+            const saved = await persistActiveWorkbenchProjectNow()
+            if (saved?.id === projectId) await api.acknowledge(job)
+          }
+        } else if (job.state === 'failed' || job.state === 'cancelled') {
+          if (job.state === 'failed' && !reported.has(job.requestId)) {
+            reported.add(job.requestId)
+            toast(job.errorCode === 'no_audio' ? i18n.t('generationCommon.videoSplit.noAudio') : job.error || i18n.t('generationCommon.videoSplit.failed'), 'error')
+          }
+          await api.acknowledge(job)
+        }
+      }
+    } catch (error) {
+      // Keep the durable receipt pending; a failed save/list must never cause another split.
+      if (current() && !reported.has(`poll:${projectId}:${canvasId}`)) {
+        reported.add(`poll:${projectId}:${canvasId}`)
+        console.warn('[video-audio-split]', error)
+      }
+    } finally {
+      reading = false
+      if (!stopped && (queued || retry)) timer = setTimeout(poll, queued ? 0 : 1000)
+      queued = false
+    }
+  }
+  // Subscribe before reading to cover changes during project restoration.
+  const unwatch = api.onChanged?.(change => {
+    if (stopped || change.projectId !== projectId || change.canvasId !== canvasId) return
+    clearTimeout(timer)
+    if (reading) queued = true
+    else timer = setTimeout(poll, 0)
+  })
+  void poll()
+  return () => { stopped = true; clearTimeout(timer); unwatch?.() }
 }

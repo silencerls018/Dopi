@@ -69,6 +69,19 @@ describe('pet visits', () => {
     expect(head.x + bubble.x + bubble.width!).toBeLessThan(570)
   })
 
+  it.each([.2, .35, .5, 1])('keeps the mouth and its climb on a card at %sx zoom', scale => {
+    const node = { left: 280, right: 280 + 280 * scale, top: 320, bottom: 320 + 210 * scale }
+    const field = layout(node, [
+      { ...node, top: node.top - 28 * scale, bottom: node.top },
+      { ...node, top: node.bottom, bottom: node.bottom + 256 * scale },
+    ])
+    const trip = findVisitPath(field, { x: 120, y: 380 }, field.nodes[0], true)!
+    expect(trip.edge).toBe('left')
+    const mouth = trip.anchor.y - 46
+    expect(mouth - 12).toBeGreaterThanOrEqual(node.top + 12)
+    expect(mouth).toBeLessThanOrEqual(node.bottom - 12)
+  })
+
   it('can rest both hands on a 20% zoom thumbnail', () => {
     const field = layout({ left: 280, right: 336, top: 320, bottom: 362 })
     const visit = findVisitPath(field, { x: 335, y: 215 }, field.nodes[0])

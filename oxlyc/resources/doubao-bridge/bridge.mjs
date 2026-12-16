@@ -7,7 +7,7 @@ import { accountModelsFromClient } from './models.mjs';
 import { waitTurn, stopTurn, readTurn } from './upstream/turns.mjs';
 import { hasNativeActions } from './native-actions.mjs';
 import { readCanvasDispatchReply } from './canvas-reconcile.mjs';
-import { generateMedia, readMediaOptions } from './media.mjs';
+import { collectMedia, generateMedia, readMediaOptions } from './media.mjs';
 
 const endpoint = 'http://127.0.0.1:9225';
 const fingerprint = value => createHash('sha256').update(String(value)).digest('hex');
@@ -78,6 +78,26 @@ export function runMedia(options, signal, onSubmitted) {
     if (status.account !== options.expectedAccount) throw new Error('豆包账号已切换，任务未提交。请确认账号后再生成。');
     return generateMedia(client, options, signal, check, onSubmitted);
   });
+}
+// Read-only recovery. No model lookup, attachment upload or chat dispatch.
+export async function resumeMedia(options, signal) {
+  const { expectedAccount, turn, proof, kind, onProgress } = options;
+  if (!/^\d{1,40}$/.test(turn?.conversationId) || !/^\d{1,40}$/.test(turn.runId) ||
+      !/^[\w-]{1,128}$/.test(turn.localMessageId || '') || !/^[a-f0-9]{64}$/.test(proof?.attachmentDigest) ||
+      !proof.controls?.model || !proof.controls.ratio || !proof.modelName ||
+      (kind === 'video' && !proof.controls.duration)) throw new Error('豆包原任务回执不完整，无法安全找回。');
+  let connected = false;
+  try {
+    return await withMediaClient(options, signal, (client, status, check) => {
+      if (status.account !== expectedAccount) throw new Error('account mismatch');
+      connected = true;
+      return collectMedia(client, turn, kind, proof, signal, check, onProgress);
+    });
+  } catch (error) {
+    signal.throwIfAborted();
+    if (connected) throw error;
+    throw Object.assign(new Error('请连接提交原任务时的豆包账号，再重新拉取结果。'), { code: 'DOUBAO_MEDIA_PENDING' });
+  }
 }
 export async function probe(options) {
   return withApp(context(options),async()=>{

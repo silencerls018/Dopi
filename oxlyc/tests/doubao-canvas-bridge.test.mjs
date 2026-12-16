@@ -9,7 +9,7 @@ vi.mock('../resources/doubao-bridge/upstream/cdp.mjs', () => ({
 vi.mock('../resources/doubao-bridge/compatibility.mjs', () => ({ inspectCompatibility: async () => ({ version: 'fixture' }) }));
 vi.mock('../resources/doubao-bridge/upstream/protocol.mjs', () => ({ sendChatCompletion: fixture.send, switchConversationModel: fixture.switchModel }));
 vi.mock('../resources/doubao-bridge/upstream/turns.mjs', () => ({ waitTurn: fixture.wait, stopTurn: fixture.stop, readTurn: fixture.read, messageBlocks: message => message.content_block || [], messageText: message => message.text || '' }));
-import { run, runCanvas, runMedia } from '../resources/doubao-bridge/bridge.mjs';
+import { resumeMedia, run, runCanvas, runMedia } from '../resources/doubao-bridge/bridge.mjs';
 const receipt = { conversationId: '123456789012345', runId: '987654321012345' };
 const localMessageId = '2e6472c7-7e2a-4153-abab-1c8b4b492c21';
 const options = () => ({ executablePath: 'Doubao.exe', dataDir: 'fixture', account: crypto.createHash('sha256').update('fixture-account').digest('hex'),
@@ -22,6 +22,27 @@ beforeEach(() => {
   fixture.stop.mockResolvedValue({ stopped: true }); fixture.read.mockResolvedValue({ messages: [], nodes: [] });
 });
 describe('Doubao canvas-specific bridge and unchanged BOT entry', () => {
+  it('recovers only the original media turn under its submitting account, without dispatching', async () => {
+    const turn = { ...receipt, localMessageId };
+    const controls = { model: 'native_key', ratio: 'auto' };
+    const input = { ...options(), expectedAccount: options().account, turn, kind: 'image',
+      proof: { controls, modelName: 'Seedream 5.5', attachmentDigest: crypto.createHash('sha256').update('[]').digest('hex') } };
+    const resume = () => resumeMedia(input, new AbortController().signal);
+    fixture.account = 'other';
+    await expect(resume()).rejects.toMatchObject({ code: 'DOUBAO_MEDIA_PENDING' });
+    expect(fixture.read).not.toHaveBeenCalled();
+    fixture.account = 'fixture-account';
+    const ability = { ability_type: 3, ability_param: JSON.stringify({ ability_param: controls }) };
+    const source = { status: 2, image_ori: { url: 'https://media.byteimg.com/image' } };
+    fixture.read.mockResolvedValue({ root: { message_id: turn.runId, local_message_id: localMessageId, ext: { chat_ability: ability } },
+      result: { ...turn, status: 'completed' }, messages: [{ user_type: 2, bot_reply_message_id: turn.runId,
+        content_block: [{ content: { creation_block: { creations: [{ type: 1, image: source }] } } }] }] });
+    await expect(resume()).resolves.toMatchObject({ url: source.image_ori.url });
+    expect(fixture.read.mock.calls[0].slice(1)).toEqual([turn.conversationId, expect.objectContaining({ runId: turn.runId })]);
+    input.proof.attachmentDigest = 'c'.repeat(64);
+    await expect(resume()).rejects.toThrow('参考图');
+    expect(fixture.send).not.toHaveBeenCalled();
+  });
   it('reconnects to observe the same accepted run after a status read times out', async () => {
     const cause=Object.assign(new Error('status read timed out'),{code:'timeout'});
     fixture.wait.mockRejectedValueOnce(new Error('Could not confirm task state',{cause}));

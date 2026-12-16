@@ -43,6 +43,7 @@ describe('idle trick scheduling', () => {
       toys.add(toy.item)
       idle.clear()
       expect(idle.active).toBe(false)
+      expect(idle.canSnack).toBe(true)
       win.dispatchEvent(new Event('blur'))
       doc.dispatchEvent(new Event('visibilitychange'))
       win.dispatchEvent(new Event('focus'))

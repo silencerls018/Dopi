@@ -33,6 +33,7 @@ export default function ProvenancePanel({ node, open, onClose }: Props): JSX.Ele
   const { t, i18n } = useTranslation()
   if (!open) return null
   const provenance = node.result?.provenance
+  const requestedModel = provenance?.params?.requestedModelName
   return (
     <div
       className="fixed inset-0 z-[210] grid place-items-center bg-black/30 p-4"
@@ -77,7 +78,13 @@ export default function ProvenancePanel({ node, open, onClose }: Props): JSX.Ele
         ) : (
           <div className="space-y-3 text-caption">
             <ProvenanceRow label={t('generationCommon.provenance.provider')} value={cthinkText(provenance.provider || '—')} />
-            <ProvenanceRow label={t('generationCommon.provenance.model')} value={provenance.modelKey || '—'} />
+            {typeof requestedModel === 'string' && requestedModel ? (
+              <>
+                <ProvenanceRow label={t('generationCommon.provenance.requestedModel')} value={requestedModel} />
+                <ProvenanceRow label={t('generationCommon.provenance.reportedModel')}
+                  value={provenance.modelVersion || t('generationCommon.provenance.modelNotReported')} />
+              </>
+            ) : <ProvenanceRow label={t('generationCommon.provenance.model')} value={provenance.modelKey || '—'} />}
             <ProvenanceRow
               label={t('generationCommon.provenance.time')}
               value={new Date(provenance.timestamp).toLocaleString(i18n.resolvedLanguage || i18n.language)}

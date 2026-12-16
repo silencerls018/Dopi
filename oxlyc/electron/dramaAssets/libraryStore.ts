@@ -9,6 +9,10 @@ import { isDramaImageKey } from '../shared/drama/managedImageKey'
 
 const documentPath = '.oxlyc/drama-assets.json'
 const backupPath = '.oxlyc/drama-assets.backup.json'
+export function dramaDocumentFiles(root: string) {
+  return [resolveWorkspaceRelativePath(root, documentPath), resolveWorkspaceRelativePath(root, backupPath)] as const
+}
+
 export const maxDramaImageBytes = 64 * 1024 * 1024
 const imageExtensions: Record<string, string> = {
   'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp', 'image/gif': 'gif',
@@ -32,9 +36,8 @@ function loadExisting(file: string, projectId: string): DramaDocumentSnapshot {
   return { revision: Number(saved.revision), document: saved.document }
 }
 
-export function readDramaDocument(root: string, projectId: string, options: { readOnly?: boolean } = {}): DramaDocumentSnapshot {
-  const file = resolveWorkspaceRelativePath(root, documentPath)
-  const backup = resolveWorkspaceRelativePath(root, backupPath)
+export function readDramaDocument(root: string, projectId: string, options: { readOnly?: boolean; onBackup?: () => void } = {}): DramaDocumentSnapshot {
+  const [file, backup] = dramaDocumentFiles(root)
   if (!fs.existsSync(file) && !fs.existsSync(backup)) return { revision: 0, document: null }
   try {
     return loadExisting(file, projectId)
@@ -42,6 +45,7 @@ export function readDramaDocument(root: string, projectId: string, options: { re
     // Never initialize over an unreadable document. Recover only a verified, same-project backup.
     if (!fs.existsSync(backup)) throw error
     const recovered = loadExisting(backup, projectId)
+    options.onBackup?.()
     if (options.readOnly) return recovered
     if (fs.existsSync(file)) {
       fs.copyFileSync(file, resolveWorkspaceRelativePath(root, '.oxlyc/drama-assets.corrupt-' + randomUUID() + '.json'))

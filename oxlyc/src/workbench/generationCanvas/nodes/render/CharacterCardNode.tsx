@@ -9,14 +9,14 @@ import { readCharacterMeta } from '../../model/nodeMetaFields'
 import { EMPTY_BG_CLASS, UploadFallback } from './CardCommon'
 import { useNodeImageUpload } from '../../adapters/useNodeImageUpload'
 import { DeferredNodeImage } from '../DeferredNodeMedia'
+import type { ImageMeasurements } from '../nodeMediaMeasurements'
 import { resolveNodeVisualSize } from '../nodeSizing'
 
 type Props = {
   node: GenerationCanvasNode
-  onNaturalSize?: (width: number, height: number) => void
-}
+} & ImageMeasurements
 
-function CharacterCardNodeImpl({ node, onNaturalSize }: Props): JSX.Element {
+function CharacterCardNodeImpl({ node, onNaturalSize, onPreviewAspectRatio }: Props): JSX.Element {
   const { t } = useTranslation()
   const meta = readCharacterMeta(node)
   const handleUpload = useNodeImageUpload(node.id, 'character-card-upload')
@@ -32,6 +32,7 @@ function CharacterCardNodeImpl({ node, onNaturalSize }: Props): JSX.Element {
             previewSrc={node.result?.thumbnailUrl}
             displayWidth={displayWidth}
             onNaturalSize={onNaturalSize}
+            onPreviewAspectRatio={onPreviewAspectRatio}
             alt={node.title || ''}
             className="w-full h-full object-contain object-center select-none pointer-events-none"
           />

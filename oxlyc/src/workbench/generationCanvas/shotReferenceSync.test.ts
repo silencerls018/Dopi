@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { emptyBlockingFrame, type SceneBlockingBridge, type SceneBlockingSnapshot } from '../../../electron/shared/sceneBlocking'
+import { emptyBlockingFrame, SHOT_REFERENCE_BATCH_SIZE, type SceneBlockingBridge, type SceneBlockingSnapshot, type ShotReferenceResult } from '../../../electron/shared/sceneBlocking'
+import * as shotLogic from '../../../electron/shared/blockingShot'
 import { createDefaultWorkbenchProjectPayload } from '../project/projectRecordSchema'
 import { hydrateProjectCanvases, useProjectCanvasStore } from '../project/projectCanvasStore'
 import { useGenerationCanvasStore } from './store/generationCanvasStore'
@@ -9,6 +10,7 @@ import { prepareCanvasShot } from './runner/sceneBlocking'
 import { startShotReferenceSync } from './shotReferenceSync'
 import { useShotBlockingBadges } from './nodes/shotBlockingBadgeStore'
 import { getDesktopBridge } from '../../desktop/bridge'
+import { watchVideoReferenceDirectory } from '../assets/useDramaVideoReferences'
 
 vi.mock('../../desktop/bridge', () => ({ getDesktopBridge: vi.fn() }))
 const prompt = '[素材引用]\n@图1 球员。\n\n[镜头运动]\n平移。'
@@ -18,9 +20,9 @@ let stop: (() => void) | undefined
 const scene = (id: string, position: string): SceneBlockingSnapshot => ({ sceneId: id, readyA: false, readyB: false,
   record: { sceneId: id, revision: 1, movement: '', bindings: { 'scene-default': 'A' }, A: { ...emptyBlockingFrame(), description: position }, B: emptyBlockingFrame() } })
 const settle = () => vi.advanceTimersByTimeAsync(180)
-function fixture(inspect: SceneBlockingBridge['inspect']) {
+function fixture(inspect: SceneBlockingBridge['inspect'], inspectForShots?: SceneBlockingBridge['inspectForShots']) {
   let notify: Parameters<SceneBlockingBridge['onChanged']>[0] = () => {}
-  const api = { inspect, onChanged: (cb: typeof notify) => { notify = cb; return () => {} } } as SceneBlockingBridge
+  const api = { inspect, inspectForShots, onChanged: (cb: typeof notify) => { notify = cb; return () => {} } } as SceneBlockingBridge
   vi.mocked(getDesktopBridge).mockReturnValue({ sceneBlocking: api } as unknown as ReturnType<typeof getDesktopBridge>)
   stop = startShotReferenceSync('project', api, () => true)
   return () => notify({ projectId: 'project', sceneId: '01', revision: 2 })
@@ -33,7 +35,163 @@ beforeEach(() => {
     snapshot: { ...payload.generationCanvas, nodes: [video] } }))
   canvas().restoreSnapshot(hydrateProjectCanvases('project', payload))
 })
-afterEach(() => { stop?.(); stop = undefined; vi.useRealTimers(); vi.clearAllMocks() })
+afterEach(() => { stop?.(); stop = undefined; vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks(); vi.clearAllMocks() })
+
+describe('window return and batched shot checks', () => {
+  it.each(['external file', 'directory unavailable', 'editor save'])('skips dedicated focus queries until the first board (%s)', async source => {
+    const host = new EventTarget()
+    vi.stubGlobal('window', host)
+    let saved = false
+    const batch = vi.fn<NonNullable<SceneBlockingBridge['inspectForShots']>>(async ({ canvases }) => saved
+      ? canvases.map(({ canvasId }) => ({ canvasId, version: 'v1', snapshot: scene('01', '新增站位') })) : null)
+    const notify = fixture(vi.fn(), batch)
+    const directory = vi.fn(async () => [])
+    const combined = vi.fn(async () => {
+      if (saved && source === 'directory unavailable') throw new Error('unavailable')
+      return { cards: [], mayHaveShotBoard: saved }
+    })
+    vi.mocked(getDesktopBridge).mockReturnValue({ ...getDesktopBridge(),
+      dramaAssets: { videoAssetDirectory: directory, videoReferenceState: combined },
+    } as unknown as ReturnType<typeof getDesktopBridge>)
+    const unwatch = watchVideoReferenceDirectory('project', () => {})
+    try {
+      await settle()
+      expect(batch).toHaveBeenCalledOnce()
+      host.dispatchEvent(new Event('focus'))
+      host.dispatchEvent(new Event('focus'))
+      await settle()
+      expect(directory).toHaveBeenCalledOnce()
+      expect(combined).toHaveBeenCalledOnce()
+      expect(batch).toHaveBeenCalledOnce()
+      saved = true
+      if (source === 'editor save') notify()
+      else host.dispatchEvent(new Event('focus'))
+      await settle()
+      expect(batch).toHaveBeenCalledTimes(2)
+      expect(canvas().nodes[0].prompt).toContain('新增站位')
+    } finally { unwatch() }
+  })
+
+  it('checks unused projects once regardless of canvas count, and handles added or deleted boards', async () => {
+    const index = vi.spyOn(shotLogic, 'createCanvasShotLookup')
+    const host = new EventTarget()
+    vi.stubGlobal('window', host)
+    const [active, background] = useProjectCanvasStore.getState().canvases
+    useProjectCanvasStore.setState({ canvases: [
+      active, ...Array.from({ length: SHOT_REFERENCE_BATCH_SIZE * 2 }, (_, index) => ({ ...background, id: 'bg-' + index })),
+    ] })
+    const proxy = canvas().addNode({ kind: 'video', meta: { projectReferenceProxy: true } })
+    const single = vi.fn()
+    let saved = false
+    const batch = vi.fn<NonNullable<SceneBlockingBridge['inspectForShots']>>(async ({ canvases }) => saved
+      ? canvases.map(({ canvasId }) => ({ canvasId, version: 'v1', snapshot: scene('01', '在窗边') })) : null)
+    const notify = fixture(single, batch)
+    await settle()
+    expect(single).not.toHaveBeenCalled()
+    expect(batch).toHaveBeenCalledTimes(1)
+    const badges = () => useShotBlockingBadges.getState().canvases.get('a')
+    expect(badges()?.get('v')).toBeUndefined()
+    expect(badges()?.get(proxy.id)).toBeNull()
+    canvas().updateNodePrompt('v', '新的手写描述')
+    await settle()
+    expect(batch).toHaveBeenCalledTimes(1)
+    host.dispatchEvent(new Event('focus'))
+    await settle()
+    expect(batch).toHaveBeenCalledTimes(2)
+    expect(index).not.toHaveBeenCalled()
+    saved = true
+    host.dispatchEvent(new Event('focus'))
+    await settle()
+    expect(canvas().nodes[0].prompt).toContain('在窗边')
+    expect(badges()?.get('v')?.detail).toContain('在窗边')
+    saved = false
+    notify()
+    await settle()
+    expect(canvas().nodes[0].prompt).toBe('新的手写描述')
+    expect(badges()?.get('v')).toBeUndefined()
+    expect(badges()?.get(proxy.id)).toBeNull()
+  })
+
+  it('checks the current canvas first, caps batches and never inspects image-only canvases', async () => {
+    const [active, background] = useProjectCanvasStore.getState().canvases
+    useProjectCanvasStore.setState({ canvases: [
+      { ...background, id: 'empty', snapshot: { ...background.snapshot, nodes: [] } },
+      ...Array.from({ length: SHOT_REFERENCE_BATCH_SIZE + 2 }, (_, index) => ({ ...background, id: 'bg-' + index })),
+      active,
+    ] })
+    const single = vi.fn()
+    const calls: string[][] = []
+    fixture(single, async ({ canvases }) => {
+      calls.push(canvases.map(c => c.canvasId))
+      return canvases.map(({ canvasId }) => ({ canvasId, version: 'v1', snapshot: { sceneId: null, record: null, readyA: false, readyB: false } }))
+    })
+    await settle()
+    expect(single).not.toHaveBeenCalled()
+    expect(calls.map(ids => ids.length)).toEqual([SHOT_REFERENCE_BATCH_SIZE, 3])
+    expect(calls[0][0]).toBe('a')
+    expect(calls.flat()).not.toContain('empty')
+    expect(useShotBlockingBadges.getState().canvases.size).toBe(SHOT_REFERENCE_BATCH_SIZE + 3)
+  })
+
+  it('coalesces refocus, keeps verified results and reapplies the cached scene to new edits', async () => {
+    const index = vi.spyOn(shotLogic, 'createCanvasShotLookup')
+    const host = new EventTarget()
+    vi.stubGlobal('window', host)
+    const batch = vi.fn<NonNullable<SceneBlockingBridge['inspectForShots']>>(async ({ canvases }) =>
+      canvases.map(({ canvasId, knownVersion }) => ({ canvasId, version: 'v1',
+        ...(!knownVersion && { snapshot: scene('01', '甲在窗边') }) })))
+    fixture(vi.fn(), batch)
+    await settle()
+    expect(index).toHaveBeenCalled()
+    index.mockClear()
+    const revision = canvas().persistRevision
+    host.dispatchEvent(new Event('focus'))
+    host.dispatchEvent(new Event('focus'))
+    expect(batch).toHaveBeenCalledTimes(1)
+    await settle()
+    expect(batch).toHaveBeenCalledTimes(2)
+    expect(batch.mock.calls[1][0].canvases).toEqual([{ canvasId: 'a', knownVersion: 'v1' }, { canvasId: 'b', knownVersion: 'v1' }])
+    expect(canvas().persistRevision).toBe(revision)
+    expect(index).not.toHaveBeenCalled()
+    canvas().updateNodePrompt('v', '用户修改')
+    await settle()
+    expect(index).toHaveBeenCalled()
+    expect(canvas().nodes[0].prompt).toContain('用户修改')
+    expect(canvas().nodes[0].prompt).toContain('甲在窗边')
+    expect(batch).toHaveBeenCalledTimes(2)
+    host.dispatchEvent(new Event('focus'))
+    stop?.()
+    stop = undefined
+    await settle()
+    expect(batch).toHaveBeenCalledTimes(2)
+  })
+
+  it('ignores a stale return after remapping and does not write into an active prompt editor', async () => {
+    const host = new EventTarget()
+    vi.stubGlobal('window', host)
+    let finish!: (rows: ShotReferenceResult[]) => void
+    let editing = false
+    vi.stubGlobal('document', { activeElement: { closest: () => editing ? { closest: () => true } : null } })
+    let count = 0
+    const notify = fixture(vi.fn(), async ({ canvases }) => {
+      if (++count === 1) return new Promise(resolve => { finish = resolve })
+      return canvases.map(({ canvasId }) => ({ canvasId, version: 'new', snapshot: scene('07', '新站位') }))
+    })
+    await settle()
+    editing = true
+    notify()
+    await settle()
+    finish([{ canvasId: 'a', version: 'old', snapshot: scene('01', '旧站位') }])
+    await settle()
+    expect(canvas().nodes[0].prompt).toBe(prompt)
+    expect(useProjectCanvasStore.getState().canvases[1].snapshot.nodes[0].prompt).toContain('新站位')
+    editing = false
+    host.dispatchEvent(new Event('focusout'))
+    await settle()
+    expect(canvas().nodes[0].prompt).toContain('新站位')
+    expect(canvas().nodes[0].prompt).not.toContain('旧站位')
+  })
+})
 
 describe('visible video shot references', () => {
   it('refreshes an old duplicated scene cue in both the editor and the outgoing video prompt', async () => {

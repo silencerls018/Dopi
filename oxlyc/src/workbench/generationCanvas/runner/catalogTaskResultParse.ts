@@ -1,4 +1,5 @@
 import i18n from '../../../i18n'
+import { isDoubaoMediaVendor } from '../../../desktop/nativeMediaBridgeTypes'
 import {
   type TaskKind,
   type TaskResultDto,
@@ -128,7 +129,7 @@ export function normalizeCatalogTaskResult(
     thumbnailUrl: candidate.thumbnailUrl || undefined,
     ...(candidate.providerUrl ? { providerUrl: candidate.providerUrl } : {}),
     ...(type === 'image' && candidate.width && candidate.height ? {width:candidate.width, height:candidate.height} : {}),
-    model: provenance?.provider === 'doubao-native-image' && provenance.modelKey ? provenance.modelKey : selectedModelKey(node) || undefined,
+    model: isDoubaoMediaVendor(provenance?.provider) && provenance?.modelKey ? provenance.modelKey : selectedModelKey(node) || undefined,
     durationSeconds: type === 'video' || type === 'audio' ? readDurationSeconds(candidate) : undefined,
     taskId: result.id,
     taskKind: type,

@@ -1,6 +1,7 @@
 import { setTimeout as sleep } from 'node:timers/promises';
+import { createHash } from 'node:crypto';
 import { AUTOMATIC_MODEL_PROTOCOL, evaluateWithWatchdog, runtimeParameters, sendChatCompletion } from './upstream/protocol.mjs';
-import { messageBlocks, readTurn } from './upstream/turns.mjs';
+import { messageBlocks, messageText, readTurn } from './upstream/turns.mjs';
 import { uploadReferenceMedia, attachmentKey } from './mediaAttachments.mjs';
 import { checkVideoReferences, videoReferenceLimits } from './videoReferences.mjs';
 
@@ -27,10 +28,15 @@ async function desktopInfo(query, vid) {
   const route = 'alice/slot/action_bar_v3/';
   const request = { language_code: 'zh', bot_id: '7338286299411103781', page_scene: 'web_conversation', instruction_code_version: {} };
   const menu = await post(route + 'brief_list', request);
-  const item_ids = menu?.entry_list?.filter(item => [4, 18].includes(item.instruction_type)).map(item => item.item_id);
-  if (!item_ids?.length) return [];
+  if (!Array.isArray(menu?.entry_list)) throw new Error('豆包菜单读取不完整。');
+  const entries = menu.entry_list.filter(item => [4, 18].includes(item.instruction_type));
+  const item_ids = entries.map(item => item.item_id);
+  if (!item_ids.length) return [];
   const detail = await post(route + 'get_item_conf', { ...request, item_ids });
-  return Object.values(detail?.item_list || {}).map(item => item.instruction_conf);
+  const items = Object.values(detail?.item_list || {}).map(item => item.instruction_conf);
+  if (entries.some(entry => !items.some(row => row?.instruction_type === entry.instruction_type &&
+      Array.isArray(row.instruction_item_list)))) throw new Error('豆包未返回完整的模型菜单。');
+  return items;
 }
 
 async function mediaInfo(client, vid) {
@@ -46,11 +52,17 @@ export function mediaOptions(raw, kind) {
   const controls = (entry?.instruction_item_list || []).flatMap(row => parse(row.template)?.selector_list || [])
     .map(item => parse(item.template)).filter(Boolean);
   const menu = controls.find(row => row.key === (kind === 'image' ? 'model' : 'video-model'));
-  if (menu?.id == null || !Array.isArray(menu.option_list)) return [];
+  if (!entry) return [];
+  if (menu?.id == null || !Array.isArray(menu.option_list)) throw new Error('豆包没有返回完整的型号选项。');
   const configs = controls.find(row => String(row.collaborated_dropdown_box_id) === String(menu.id))?.configs;
+  if (menu.option_list.length && !configs) throw new Error('豆包没有返回型号参数。');
   const rows = [];
   for (const item of menu.option_list) {
-    if (!item || item.disabled || typeof item.display_text !== 'string' || !item.option_key) continue;
+    if (!item || item.disabled || typeof item.display_text !== 'string' ||
+        typeof item.option_key !== 'string' || !item.option_key.trim()) continue;
+    // Never assume a suffix from a display label. An upgrade-only option can
+    // share the same family name, so include it in the uniqueness check.
+    if (menu.option_list.some(other => other !== item && other?.option_key === item.option_key)) continue;
     const name = item.display_text.trim();
     const id = name.toLowerCase().replace(/\s+/g, '-');
     if (!id.startsWith(spec.family) || !/^[a-z0-9.-]{1,80}$/.test(id)) continue;
@@ -70,15 +82,24 @@ export function mediaOptions(raw, kind) {
     const durations = Array.from({ length: 27 }, (_, i) => i + 4).filter(n => n >= duration.lower_bound &&
       n <= duration.upper_bound && (n - duration.lower_bound) % duration.step_length === 0 &&
       !(duration.subscribe_config?.need_upgrade && n >= duration.tag_starting_duration));
-    if (durations.length) rows.push({ ...row, durations, ...videoReferenceLimits(id, item, options) });
+    const resolution = options.find(option => option.key === 'video-resolution');
+    const resolutions = resolution && available(resolution)
+      ? [...new Set(values('video-resolution').filter(value => typeof value === 'string' && /^(?:\d{3,4}p|[1-8]k)$/i.test(value)))]
+      : [];
+    if (durations.length) rows.push({ ...row, durations, ...(resolution ? { resolutions } : {}), ...videoReferenceLimits(id, item, options) });
   }
   // Never route two distinct native options through the same canvas identifier.
   return rows.filter(row => rows.filter(other => other.id === row.id).length === 1);
 }
 export async function readMediaOptions(client) {
-  const raw = await mediaInfo(client).catch(() => null);
-  if (!Array.isArray(raw)) throw new Error('无法读取豆包生成选项，请重新验证桌面端连接。');
-  return { image: mediaOptions(raw, 'image'), video: mediaOptions(raw, 'video') };
+  try {
+    const raw = await mediaInfo(client);
+    if (!Array.isArray(raw)) throw new Error('豆包菜单读取不完整。');
+    return { image: mediaOptions(raw, 'image'), video: mediaOptions(raw, 'video') };
+  } catch (cause) {
+    throw Object.assign(new Error('暂时无法读取豆包生成选项，请稍后刷新。', { cause }),
+      { code: 'DOUBAO_MENU_UNAVAILABLE' });
+  }
 }
 
 // The desktop can follow a textual framing instruction over its own ratio field.
@@ -102,6 +123,35 @@ function framedImagePrompt(prompt, ratio) {
     '）。如描述、参考图或历史对话中的画幅与此不同，请以本次设置为准。';
 }
 
+// The canvas has already ordered and filtered attachments. Expand only tokens
+// that have a matching file in this turn, never a reference from chat history.
+function videoPrompt(input, name, ratio, resolution) {
+  const { prompt, parameters, referenceImages = [], referenceVideos = [], referenceAudios = [] } = input;
+  const media = {
+    image: [referenceImages.length, '张参考图'],
+    video: [referenceVideos.length, '段参考视频'],
+    audio: [referenceAudios.length, '段参考音频'],
+  };
+  const text = prompt.replace(/(?<![\w.@])@(image|video|audio)([1-9]\d*)(?![\w])/gi, (token, kind, number, offset) => {
+    const [count, unit] = media[kind.toLowerCase()];
+    const n = Number(number);
+    if (n > count) return token;
+    const digits = '零一二三四五六七八九';
+    const tens = n < 10 ? '' : (n < 20 ? '' : digits[Math.floor(n / 10)]) + '十';
+    const ordinal = tens + (n % 10 ? digits[n % 10] : '');
+    const action = unit === '张参考图' && /^[ \t]*(?:正在|在)/.test(prompt.slice(offset + token.length));
+    return '第' + ordinal + unit + (action ? '中的主体' : '');
+  });
+  const framing = ratio === 'auto' ? '自动选择画幅' : '画幅比例为 ' + ratio;
+  const quality = resolution ? '，分辨率为 ' + resolution
+    : parameters.preferred_resolution ? '，期望分辨率为 ' + parameters.preferred_resolution : '';
+  const uploads = [referenceImages.length && referenceImages.length + ' 张图片',
+    referenceVideos.length && referenceVideos.length + ' 段视频',
+    referenceAudios.length && referenceAudios.length + ' 段音频'].filter(Boolean);
+  const scope = uploads.length ? '请仅参考本次上传的 ' + uploads.join('、') + '。' : '仅按本条描述生成，不使用历史素材。';
+  return `请使用 ${name} 生成 ${parameters.duration} 秒的视频，${framing}${quality}。${scope}\n${text}`;
+}
+
 export function mediaRequest(input, choices) {
   const { kind, model, parameters, prompt, referenceImages, referenceVideos, referenceAudios } = input;
   const spec = skills[kind];
@@ -115,9 +165,7 @@ export function mediaRequest(input, choices) {
   const ratio = parameters.aspect_ratio || 'auto';
   if (!selected.ratios.includes(ratio))
     throw new Error('豆包当前不支持所选比例，请重新选择。');
-  const content = kind === 'image' ? framedImagePrompt(prompt, ratio) : prompt;
-  const params = { model: selected.model, ratio,
-    input_box_content: { user_input_content: content, reply_message_format: spec.prefix + '%s' } };
+  const params = { model: selected.model, ratio };
   if (kind === 'image') {
     if (selected.backgrounds.length) {
       if (!['keep', 'transparent'].includes(parameters.background) ||
@@ -131,7 +179,17 @@ export function mediaRequest(input, choices) {
     if (!selected.durations.includes(parameters.duration))
       throw new Error('豆包当前不支持所选视频时长，请重新选择。');
     params.duration = parameters.duration;
+    if (parameters.resolution != null) {
+      if (!selected.resolutions?.includes(parameters.resolution))
+        throw new Error('豆包当前不支持所选视频分辨率，请重新选择。');
+      params.resolution = parameters.resolution;
+    }
+    if (parameters.preferred_resolution != null &&
+        (selected.resolutions != null || !['480p', '720p', '1080p'].includes(parameters.preferred_resolution)))
+      throw new Error('豆包的分辨率选项已变化，请重新选择。');
   }
+  const content = kind === 'image' ? framedImagePrompt(prompt, ratio) : videoPrompt(input, selected.name, ratio, params.resolution);
+  params.input_box_content = { user_input_content: content, reply_message_format: spec.prefix + '%s' };
   // Image generation uses a nested operation (1 = generate). Video accepts
   // the model and clip parameters directly in the skill's ability_param.
   const ability = { ability_type: spec.skill, ability_param: JSON.stringify(kind === 'image'
@@ -143,41 +201,85 @@ function parse(value) {
   try { return typeof value === 'string' ? JSON.parse(value) : value; } catch { return null; }
 }
 
-export function mediaResult(snapshot, receipt, kind, request) {
+const controlKeys = ['model', 'ratio', 'duration', 'resolution', 'transparent'];
+const digest = keys => createHash('sha256').update(JSON.stringify(keys)).digest('hex');
+
+// Resume only the accepted request, even after a restart or a project chat
+// change. Never persist the chat text, attachment URIs or download links.
+function verificationFor(request, kind) {
+  const params = parse(request.mediaAbility.ability_param);
+  const controls = kind === 'image' ? params.ability_param : params;
+  return {
+    modelName: request.modelName,
+    controls: Object.fromEntries(controlKeys.filter(key => controls[key] != null).map(key => [key, controls[key]])),
+    attachmentDigest: digest(request.attachmentKeys || []),
+  };
+}
+
+// Do not put private reply text, arbitrary server details or links into the
+// node or job log. Plain text can prompt a check but never ends observation.
+function replyHint(reply) {
+  const detail = parse(reply?.ext?.error_details);
+  const text = [detail?.message, detail?.error_msg, reply && messageText(reply)].filter(v => typeof v === 'string').join(' ');
+  if (/(?:额度|次数|积分|点数|余额)(?:已|暂时|已经|可用|剩余|今日|使用|均|全部|都|消耗|[：: ]){0,5}(?:不足|用完|用尽|耗尽|达[到至]?上限)|(?:quota|credit)[_ ](?:insufficient|exhausted|exceeded)/i.test(text))
+    return 'quota';
+  if (/未通过(?:内容|安全)?审核|审核不通过|不符合(?:内容|平台|社区)(?:安全)?(?:规范|要求|规定)|违反社区规范/.test(text))
+    return 'review';
+  if (/请(?:先|点击|前往豆包)?确认|需要(?:你|您)?确认|(?:暂时)?无法(?:为你|为您)?生成/.test(text)) return 'attention';
+}
+
+function failureMessage(reply) {
+  const reason = replyHint(reply);
+  if (reason === 'quota') return '豆包生成失败，回复提示可用额度不足。请在豆包中查看额度。';
+  if (reason === 'review') return '豆包生成失败，回复提示内容未通过审核。请在豆包中查看具体要求。';
+  return '豆包已报告生成失败，请在豆包中查看本次任务。';
+}
+
+export function mediaResult(snapshot, receipt, kind, request, onProgress) {
   const { root, messages, result } = snapshot;
   if (result.conversationId !== receipt.conversationId || String(root.message_id) !== receipt.runId ||
       (root.local_message_id && root.local_message_id !== receipt.localMessageId))
     throw new Error('豆包会话与本次提交不一致，已停止读取。');
+  const proof = request.mediaAbility ? verificationFor(request, kind) : request;
   const stored = parse(root.ext?.chat_ability);
-  let requestedRatio;
+  const wanted = proof.controls;
+  const requestedRatio = wanted.ratio;
   if (stored) {
-    const expected = request.mediaAbility;
-    const params = parse(stored.ability_param), sent = parse(expected.ability_param);
+    const params = parse(stored.ability_param);
     const actual = kind === 'image' ? params?.ability_param : params;
-    const wanted = kind === 'image' ? sent.ability_param : sent;
-    requestedRatio = wanted.ratio;
-    if (stored.ability_type !== expected.ability_type || ['model', 'ratio', 'duration', 'transparent']
+    if (stored.ability_type !== skills[kind].skill || controlKeys
       .some(key => wanted[key] != null && actual?.[key] !== wanted[key]))
       throw new Error('豆包会话中的模型或参数与本次选择不一致，请检查原任务。');
   }
-  if (['failed', 'cancelled', 'waiting_input'].includes(result.status))
-    throw new Error('豆包生成失败、已停止或需要确认，请在豆包中检查本次任务。');
-
   // Never pick a markdown URL, search result, quoted attachment or cover.
   const replies = messages.filter(m => m.user_type === 2 && !m.status
     && String(m.bot_reply_message_id || m.ext?.chat_id) === receipt.runId);
+  if (result.status === 'cancelled') throw new Error('豆包已停止本次生成。');
+  if (result.status === 'failed') throw new Error(failureMessage(replies.at(-1)));
+  const hasAttachments = proof.attachmentDigest !== digest([]);
   let actualModel;
+  const videoReports = new Map();
   const creations = replies.flatMap(m => {
     const entries = messageBlocks(m).flatMap(({ content }) => [
       ...(content?.creation_block?.creations || []),
       ...(content?.rich_media_layout_block?.media || []).map(row => row.creation).filter(Boolean),
     ]);
     const names = parse(m.ext?.commerce_model_data_v1)?.model_names;
-    if (entries.length && Array.isArray(names) && names.length && !names.includes(request.modelName)) {
+    if (!entries.length || !Array.isArray(names) || !names.length) return entries;
+    if (kind === 'video') {
+      const videos = entries.filter(entry => entry.type === 2 && entry.video);
+      if (!videos.length) return entries;
+      const models = [...new Set(names)];
+      // Keep a paid clip even if the service routed this exact request to
+      // another Seedance version. Never attribute a sibling reply's receipt.
+      if (models.length !== 1 || typeof models[0] !== 'string' || !/^Seedance[ -][a-z0-9. -]{1,72}$/i.test(models[0]))
+        throw new Error('无法确认豆包回报的视频型号，请查看豆包原任务，避免重复消耗额度。');
+      for (const entry of videos) videoReports.set(entry.video, models[0]);
+    } else if (!names.includes(request.modelName)) {
       // Desktop image edits can be routed to a different Seedream version.
       // Retain the paid result only for this exact reference-bound request,
       // and report the billed model separately from the user's selection.
-      if (kind !== 'image' || !request.attachmentKeys?.length || names.length !== 1 ||
+      if (kind !== 'image' || !hasAttachments || names.length !== 1 ||
           !/^Seedream \d+(?:\.\d+)?(?: [A-Za-z0-9]+){0,3}$/.test(names[0]) ||
           (actualModel && actualModel !== names[0]))
         throw new Error('豆包实际生成模型与所选模型不一致，请在客户端检查本次任务。');
@@ -186,10 +288,13 @@ export function mediaResult(snapshot, receipt, kind, request) {
     return entries;
   });
   const items = creations.filter(item => item.type === (kind === 'image' ? 1 : 2)).map(item => item[kind]).filter(Boolean);
-  if (items.length && !stored) throw new Error('豆包未返回可核对的生成参数，请查看本次会话。');
-  if (items.length && request.attachmentKeys?.length) {
+  // A placeholder can precede the original question's full metadata. Require
+  // the proof before accepting any file, not before displaying progress.
+  const ready = items.some(item => kind === 'image' ? item.status === 2 : item.status === 3 && item.vid);
+  if (ready && !stored) throw lookupPending('豆包暂未返回可核对的生成参数，请重新拉取原任务。');
+  if (ready && hasAttachments) {
     const received = messageBlocks(root).flatMap(block => block.content?.attachment_block?.attachments || []);
-    if (received.length !== request.attachmentKeys.length || received.some((file, i) => attachmentKey(file) !== request.attachmentKeys[i]))
+    if (digest(received.map(attachmentKey)) !== proof.attachmentDigest)
       throw new Error('豆包会话中的' + (kind === 'image' ? '参考图' : '参考素材') + '与本次提交不一致，请在客户端查看原任务，避免重复提交。');
   }
   if (kind === 'image') {
@@ -213,15 +318,25 @@ export function mediaResult(snapshot, receipt, kind, request) {
     if (first) return first;
   } else {
     const video = items.find(item => item.status === 3 && item.vid);
-    if (video) return { vid: video.vid };
+    if (video) return { vid: video.vid, ...(videoReports.has(video) ? { actualModel: videoReports.get(video) } : {}) };
   }
   if (items.length && items.every(item => item.status === 4 || (kind === 'image' && item.status === 3)))
-    throw new Error('豆包未能生成媒体，请在客户端查看原因。');
+    throw new Error(failureMessage(replies.at(-1)));
+
+  // is_finish belongs to the chat reply. The creation card can arrive minutes
+  // later. Do not infer a failed or completed generation from text alone.
+  const active = items.some(item => item.status === 1 || (kind === 'video' && item.status === 2)) ||
+    replies.some(m => messageBlocks(m).some(b => b.content?.creation_loading_block) ||
+      (parse(m.ext?.async_job)?.status === 1 && parse(m.ext?.ai_creation_tool_list)?.some?.(tool => tool?.file_type === kind)));
+  if (result.status === 'waiting_input') onProgress?.('confirmation');
+  else if (active) onProgress?.('generating');
+  else if (result.status === 'completed' && replyHint(replies.at(-1))) onProgress?.('attention');
+  else onProgress?.('accepted');
   return null;
 }
 
-// The host supplies only a previously verified media turn for this project
-// and account. Never borrow whichever conversation happens to be open.
+// Recheck the accepted turn for this project and account. A failed request
+// can lack skill metadata, but still have the exact local message ID.
 async function projectConversation(client, previous) {
   if (!previous) return null;
   const { conversationId, runId, localMessageId } = previous;
@@ -236,8 +351,8 @@ async function projectConversation(client, previous) {
     throw new Error('无法核对豆包项目对话，未提交生成。请检查桌面端连接。', { cause: error });
   }
   const { root, conversation } = snapshot;
-  if ((conversation.status != null && conversation.status !== 1) || root.status || !root.ext?.chat_ability ||
-      (root.local_message_id && root.local_message_id !== localMessageId)) return null;
+  if ((conversation.status != null && conversation.status !== 1) || root.status ||
+      (root.local_message_id ? root.local_message_id !== localMessageId : !root.ext?.chat_ability)) return null;
   // If the user has continued this chat by hand, leave that history alone.
   const index = m => BigInt(m.index_in_conv || m.message_id || 0);
   const newer = conversation.messages.some(m => m.user_type === 1 && !m.status && index(m) > index(root));
@@ -272,46 +387,58 @@ export async function generateMedia(client, options, signal, check, onSubmitted)
     signal.throwIfAborted();
     throw new Error('豆包提交结果尚未确认，请在豆包检查是否已生成，避免重复消耗额度。');
   }
-  onSubmitted?.(receipt.conversationId);
-  const result = await collectMedia(client, receipt, kind, request, signal, check);
-  return { ...result, turn: { conversationId: receipt.conversationId, runId: receipt.runId, localMessageId: receipt.localMessageId } };
+  // The next turn must follow this accepted question even when rendering
+  // fails or asks for confirmation. The project stores just the identifiers,
+  // while the pending job also keeps the proof needed for read-only recovery.
+  const turn = { conversationId: receipt.conversationId, runId: receipt.runId, localMessageId: receipt.localMessageId };
+  const proof = verificationFor(request, kind);
+  onSubmitted?.(turn.conversationId, turn, proof);
+  const result = await collectMedia(client, turn, kind, proof, signal, check, options.onProgress);
+  return { ...result, turn };
 }
 
-export async function collectMedia(client, receipt, kind, request, signal, check) {
+function lookupPending(message, cause) {
+  return Object.assign(new Error(message, { cause }), { code: 'DOUBAO_MEDIA_PENDING' });
+}
+
+export async function collectMedia(client, receipt, kind, request, signal, check, onProgress) {
   // A chat reply can precede the completed creation, especially for video.
   // Observe only the accepted question, with no second dispatch on any error.
   const deadline = Date.now() + (kind === 'image' ? 10 : 60) * 60_000;
-  let emptySince = 0, readFailures = 0;
+  let readFailures = 0, urlFailures = 0;
   while (Date.now() < deadline) {
-    await check();
+    signal.throwIfAborted();
     let snapshot;
     try {
+      await check();
       snapshot = await readTurn(client, receipt.conversationId, { runId: receipt.runId, deadline });
+      await check();
       readFailures = 0;
     } catch (error) {
       signal.throwIfAborted();
+      snapshot = null;
+      onProgress?.('checking');
       // A new conversation may take a few reads to appear in the client's history.
-      if (++readFailures > 3) throw new Error('豆包已受理，但未能读取任务进度。请在豆包检查本次会话，避免重复提交。', { cause: error });
+      if (++readFailures > 5) throw lookupPending('豆包已受理，暂时无法确认进度。请检查豆包连接和登录账号，再重新拉取原任务。', error);
     }
     if (snapshot) {
-      await check();
-      const result = mediaResult(snapshot, receipt, kind, request);
+      const result = mediaResult(snapshot, receipt, kind, request, onProgress);
       if (result) {
-        const url = result.url || await mediaInfo(client, result.vid).catch(() => null);
-        await check();
-        if (!url) throw new Error('豆包视频已生成，但无法读取播放地址。请在豆包查看，避免重复提交。');
-        return { url, conversationId: receipt.conversationId, ...(result.fallbackUrl ? { fallbackUrl: result.fallbackUrl } : {}),
+        onProgress?.('retrieving');
+        let url;
+        try {
+          url = result.url || await mediaInfo(client, result.vid);
+          await check();
+        } catch {
+          signal.throwIfAborted();
+          url = null;
+        }
+        if (url) return { url, conversationId: receipt.conversationId, ...(result.fallbackUrl ? { fallbackUrl: result.fallbackUrl } : {}),
           ...(result.actualModel ? { actualModel: result.actualModel } : {}) };
+        if (++urlFailures > 3) throw lookupPending('豆包已生成，暂时无法读取文件地址。请重新拉取原任务。');
       }
-      if (snapshot.result.status === 'completed' && !snapshot.messages.some(m =>
-        parse(m.ext?.ai_creation_tool_list)?.some?.(item => item.file_type === kind) ||
-        messageBlocks(m).some(b => b.content?.creation_block || b.content?.creation_loading_block ||
-          b.content?.rich_media_layout_block?.media?.some(row => row.creation)))) {
-        emptySince ||= Date.now();
-        if (Date.now() - emptySince > 30000) throw new Error('豆包已回复但未返回生成文件，请检查豆包中的额度或确认提示。');
-      } else emptySince = 0;
     }
     await sleep(kind === 'image' ? 2500 : 6000, undefined, { signal });
   }
-  throw new Error('豆包生成等待超时，请到客户端查看本次会话，避免重复消耗额度。');
+  throw lookupPending('等待豆包结果超时，尚未确认生成结果。请检查豆包原对话或重新拉取，避免重复提交。');
 }

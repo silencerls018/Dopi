@@ -2,6 +2,13 @@ import type { GenerationCanvasNode } from '../model/generationCanvasTypes'
 
 export const LIGHTWEIGHT_NODE_RENDER_THRESHOLD = 80
 export const LIGHTWEIGHT_NODE_ZOOM_THRESHOLD = 0.55
+export const COMPACT_DETAILS_ZOOM = 0.4
+
+// Keep the full node mounted. This tier only simplifies raster effects when
+// many cards actually share the viewport, including the first frame on return.
+export function isDenseCanvasOverview(renderedCount: number, zoom: number): boolean {
+  return renderedCount > LIGHTWEIGHT_NODE_RENDER_THRESHOLD && zoom < COMPACT_DETAILS_ZOOM
+}
 
 export function shouldUseLightweightNodeRendering(nodeCount: number, zoom: number): boolean {
   return nodeCount > LIGHTWEIGHT_NODE_RENDER_THRESHOLD && zoom < LIGHTWEIGHT_NODE_ZOOM_THRESHOLD

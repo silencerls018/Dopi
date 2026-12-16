@@ -1,9 +1,11 @@
 import React from 'react'
 import { createPortal } from 'react-dom'
 import { useTranslation } from 'react-i18next'
-import { translateModelDisplayText } from '../../../i18n/modelDisplayText'
-import { isDoubaoMediaVendor } from '../../../desktop/nativeMediaBridgeTypes'
+import { translateDoubaoPickerLabel, translateModelDisplayText } from '../../../i18n/modelDisplayText'
+import { isDoubaoMediaVendor, isNativeMediaVendor } from '../../../desktop/nativeMediaBridgeTypes'
+import { nodeSelectedModelAddress } from './controls/parameterControlModel'
 import { getDesktopBridge } from '../../../desktop/bridge'
+import { watchMediaModelPicker } from '../../../config/nativeMediaRefresh'
 import { IconAspectRatio, IconChevronDown, IconCheck, IconAdjustmentsHorizontal } from '@tabler/icons-react'
 import { cn } from '../../../utils/cn'
 import { DesignSwitch, OxlycSegmented, OxlycSelect, type OxlycSegmentedOption } from '../../../design'
@@ -42,7 +44,7 @@ type InlineParameterBarProps = {
   onQuantityChange?: (value: GenerationVariantCount) => void
   quantityDisabled?: boolean
   modelOptions: readonly ModelOption[]
-  modelCatalogStatus: { message: string }
+  modelCatalogStatus: { message: string; status?: string }
   renderedControls: DynamicModelControl[]
   selectedModelOption: ModelOption | null
   archetype: ReturnType<typeof resolveArchetypeForOption> // kept for prop compat, no longer used in render
@@ -468,6 +470,10 @@ export default function InlineParameterBar({
     label: t('generationCommon.parameters.configure'),
     onSelect: () => window.dispatchEvent(new CustomEvent('oxlyc-open-model-catalog')),
   })
+  const savedModel = nodeSelectedModelAddress(meta)
+  const missingNativeModel = mediaNode && !selectedModelOption && savedModel.modelKey &&
+    isNativeMediaVendor(savedModel.vendorKey) && modelCatalogStatus.status !== 'loading' &&
+    typeof meta.modelLabel === 'string' && meta.modelLabel ? translateDoubaoPickerLabel(meta.modelLabel) : ''
   if (inline && mediaNode && getDesktopBridge()?.nativeMedia && !modelOptions.some(option => isDoubaoMediaVendor(option.vendor))) {
     modelActions.push({
       label: t('generationCommon.parameters.connectDoubao'),
@@ -480,9 +486,11 @@ export default function InlineParameterBar({
       <OxlycSelect
         portalTarget={portalTarget}
         triggerRef={modelTriggerRef}
-        title={selectedModelOption?.label || modelCatalogStatus.message}
+        onMenuOpen={mediaNode ? watchMediaModelPicker : undefined}
+        title={selectedModelOption?.label || missingNativeModel || modelCatalogStatus.message}
         ariaLabel={t('generationCommon.parameters.model')}
-        placeholder={t('generationCommon.parameters.selectModel')}
+        placeholder={missingNativeModel || t('generationCommon.parameters.selectModel')}
+        triggerBadge={missingNativeModel ? { text: t('generationCommon.parameters.modelUnavailable'), tone: 'muted' } : undefined}
         triggerMaxWidth={inline ? undefined : 150}
         className={inline ? 'node-inline-composer__model' : undefined}
         searchable={inline}

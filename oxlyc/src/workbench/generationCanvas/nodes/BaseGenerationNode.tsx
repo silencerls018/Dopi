@@ -63,9 +63,9 @@ import {
   RESIZE_DIRECTIONS,
   getNodeSizeBounds,
   FOCUS_GENERATION_NODE_EVENT,
-  computeMediaMetaPatch,
   resolveNodeVisualSize,
 } from './nodeSizing'
+import { nodeMediaMeasurements } from './nodeMediaMeasurements'
 import { CanvasNodeTitle } from './CanvasNodeTitle'
 import { ShotBlockingButton } from './ShotBlockingButton'
 import NodeInlineComposer from './NodeInlineComposer'
@@ -148,18 +148,7 @@ function BaseGenerationNodeImpl({
 
   const handleConnectionDragStart = useNodeConnectionDrag(node.id)
 
-  const updateMediaDimensions = (width: number, height: number, durationSeconds?: number) => {
-    const patch = computeMediaMetaPatch({
-      resultType: node.result?.type,
-      presentation: node,
-      meta: node.meta || {},
-      currentSize: node.size,
-      width,
-      height,
-      durationSeconds,
-    })
-    if (patch) updateNode(node.id, patch, { undo: false })
-  }
+  const measurements = nodeMediaMeasurements(node, readOnly)
 
   const handleFocusSourceNode = React.useCallback(
     (event: React.MouseEvent<HTMLButtonElement>) => {
@@ -487,7 +476,7 @@ function BaseGenerationNodeImpl({
       ) : null}
 
       {/* [DESIGN-CARDS-07] 卡片分发抽到 NodeCardBody（R9 治巨壳）：非 shots 分类共用外壳只换 body。 */}
-      {isCardKind ? <NodeCardBody renderKind={renderKind} node={node} readOnly={readOnly} onNaturalSize={updateMediaDimensions}
+      {isCardKind ? <NodeCardBody renderKind={renderKind} node={node} readOnly={readOnly} measurements={measurements}
         mediaRef={inlineComposer ? mediaPreviewHoverRef : undefined}
         mediaProps={renderKind === 'whiteboard-card' ? undefined : mediaPreviewDoubleClick} /> : null}
 
@@ -548,7 +537,7 @@ function BaseGenerationNodeImpl({
               <Model3DViewer url={node.result.url} />
             </React.Suspense>
           ) : node.result.type === 'video' && performanceMode ? (
-            <PerformanceVideoCover url={node.result.url} duration={typeof node.meta?.videoDuration === 'number' ? node.meta.videoDuration : undefined} onDimensions={updateMediaDimensions} />
+            <PerformanceVideoCover url={node.result.url} duration={typeof node.meta?.videoDuration === 'number' ? node.meta.videoDuration : undefined} onDimensions={measurements.onNaturalSize} />
           ) : node.result.type === 'video' ? (
             // 播放守卫：decode 失败自动转码自愈一次（HEVC 存量/供应商 HEVC 产物），修不了给人话原因。
             <NodeVideoPlaybackGuard
@@ -564,7 +553,7 @@ function BaseGenerationNodeImpl({
               preload="metadata"
               draggable={false}
               onLoadedMetadata={(event) => {
-                updateMediaDimensions(
+                measurements.onNaturalSize(
                   event.currentTarget.videoWidth,
                   event.currentTarget.videoHeight,
                   event.currentTarget.duration,
@@ -584,7 +573,7 @@ function BaseGenerationNodeImpl({
               displayWidth={visualSize.width}
               priority={mediaPreviewPriority}
               alt=""
-              onNaturalSize={updateMediaDimensions}
+              {...measurements}
             />
           )
         ) : isRemoveBackgroundPending ? (

@@ -1,5 +1,6 @@
 import { petWalkTarget, type PetPoint, type PetRect } from './petPaths'
 import { bubbleOffset, distance, PET_SIZE, type Garden } from './petStage'
+import { GRIP_MOUTH } from './petGrip'
 
 export type PetVisitPath = {
   edge: 'left' | 'right' | 'top'
@@ -12,15 +13,20 @@ export type PetVisitPath = {
 // A toolbar or a neighbouring card can cover just the fingers.
 const GRIP = 8
 
-function docks(field: Garden, node: PetRect, padded: PetRect, edge: PetVisitPath['edge']): PetPoint[] {
+function docks(field: Garden, node: PetRect, padded: PetRect, edge: PetVisitPath['edge'], biting: boolean): PetPoint[] {
   const { bounds, raw, blocks } = field
   const top = edge === 'top'
   const fixed = padded[edge]
   // On a zoomed-out board, both hands (under half a sprite wide) still
   // fit the top of a small card. The head only occupies empty space above.
   const inset = Math.min(PET_SIZE / 2 + 4, (node.right - node.left) / 2)
-  const lo = top ? Math.max(bounds.left, node.left + inset) : Math.max(bounds.top, node.top + PET_SIZE + 4)
-  const hi = top ? Math.min(bounds.right, node.right - inset) : Math.min(bounds.bottom, node.bottom - 4)
+  // Her body stays in the clear aisle. On a thumbnail only her mouth
+  // needs to fit the edge, including a 12px climb between bites.
+  const small = biting && node.bottom - node.top < PET_SIZE + 8
+  const lo = top ? Math.max(bounds.left, node.left + inset)
+    : Math.max(bounds.top, node.top + (small ? GRIP_MOUTH + 24 : PET_SIZE + 4))
+  const hi = top ? Math.min(bounds.right, node.right - inset)
+    : Math.min(bounds.bottom, node.bottom + (small ? GRIP_MOUTH - 12 : -4))
   if (lo > hi || (top ? fixed < bounds.top || fixed > bounds.bottom : fixed < bounds.left || fixed > bounds.right)) return []
 
   // Project blockers onto the edge. Keep exact boundaries legal, as in petLanding.
@@ -31,7 +37,12 @@ function docks(field: Garden, node: PetRect, padded: PetRect, edge: PetVisitPath
     if (top) {
       if (r.top < node.top + GRIP && b.bottom > fixed) spans.push([b.left, b.right])
     } else if (edge === 'left' ? r.left < node.left + GRIP && b.right > fixed : r.right > node.right - GRIP && b.left < fixed) {
-      spans.push([b.top, b.bottom])
+      // A title or a pinned prompt can end flush with the thumbnail. If
+      // only the fingertips reach that strip, project the moving mouth
+      // instead of the whole body. Anything in the aisle still blocks it.
+      if (biting && (fixed <= b.left || fixed >= b.right)) {
+        spans.push([r.top + GRIP_MOUTH - 12, r.bottom + GRIP_MOUTH + 24])
+      } else spans.push([b.top, b.bottom])
     }
   }
   const middle = (lo + hi) / 2
@@ -150,26 +161,26 @@ export function findVisitPath(field: Garden, feet: PetPoint, node: PetRect, side
   const detours: Pick<PetVisitPath, 'anchor' | 'edge'>[] = []
   let score = Infinity
   for (const edge of ['left', 'right', 'top'] as const) {
-    if (sideOnly && edge === 'top') continue
-    if (fresh && edge === 'top') {
+    if ((fresh || sideOnly) && edge === 'top') {
       if (best) return best
-      // From a previous bite the pet may need to round several cards and
-      // their toolbars. Only spend the extra path search on a new result.
+      // From a previous bite she may need to round several cards and
+      // their toolbars. Only try the two side anchors after direct routes.
       for (const option of detours.sort((a, b) => distance(feet, a.anchor) - distance(feet, b.anchor))) {
         const path = petRoute(field, feet, option.anchor)
         if (!path) continue
         const travel = path.reduce((total, p, i) => total + distance(path[i - 1] ?? feet, p), 0)
         return { ...option, path, travel }
       }
+      if (sideOnly) return
     }
-    const options = docks(field, node, padded, edge)
+    const options = docks(field, node, padded, edge, sideOnly)
     for (const anchor of options) {
       const speech = bubbleOffset(field, anchor)
       if (anchor !== options[0] && !speech) continue
       const penalty = (edge === 'top' ? PET_SIZE : 0) + (speech ? 0 : PET_SIZE * 2)
       if (distance(feet, anchor) + penalty >= score) continue
       const result = route(field, feet, anchor)
-      if (!result && fresh && edge !== 'top' && anchor === options[0]) detours.push({ edge, anchor })
+      if (!result && (fresh || sideOnly) && edge !== 'top' && anchor === options[0]) detours.push({ edge, anchor })
       if (!result || result.travel + penalty >= score) continue
       score = result.travel + penalty
       best = { edge, anchor, ...result }

@@ -15,6 +15,7 @@ import { useProjectCanvasStore } from '../../project/projectCanvasStore'
 import { isTaskQueryFailure } from '../../../../electron/shared/canvasImageReceipt'
 import { useToastStore } from '../../../ui/toast'
 import { doubaoAspectRecovery } from '../store/doubaoAspectRecovery'
+import { isDoubaoMediaVendor } from '../../../desktop/nativeMediaBridgeTypes'
 
 /** 从一个 recoverable 节点重建续查所需的 {taskId, vendor, taskKind, modelKey}（全在节点上，taskId 已落盘）。 */
 function buildRecoverPayload(nodeId: string): { taskId: string; vendor: string; taskKind: ReturnType<typeof resolveTaskKind>; prompt: string; modelKey: string; shotBlocking4kDelivery?:true } | null {
@@ -110,7 +111,8 @@ export async function recoverNodeResult(nodeId: string): Promise<void> {
     target.progress({ runId, phase: 'still-generating', message: i18n.t('generationCommon.recoverable.retrievingResult'), taskId: payload.taskId })
     let current: TaskResultDto
     try {
-      const { result } = await fetchWorkbenchTaskResultByVendor({ ...payload, projectId: origin.projectId, sceneName: origin.sceneName, nodeTitle: node.title, nodeId: id })
+      const { result } = await fetchWorkbenchTaskResultByVendor({ ...payload, projectId: origin.projectId, sceneName: origin.sceneName,
+        nodeTitle: node.title, nodeId: id, ...(isDoubaoMediaVendor(payload.vendor) && { resumeDoubao: true }) })
       current = await waitForCatalogTaskResult(payload.vendor, {
         kind: payload.taskKind, prompt: payload.prompt, extras: { nodeId: id, modelKey: payload.modelKey,
           ...(payload.shotBlocking4kDelivery && {shotBlocking4kDelivery:true}) },

@@ -1,4 +1,5 @@
 import { ipcMain } from 'electron';
+import { isDeepStrictEqual } from 'node:util';
 import { readCatalog, mutateCatalog } from '../../catalog/catalogStore';
 import { nativeMediaMappings, nativeMediaName, defaultMediaModes, NATIVE_MEDIA_PROVIDERS } from '../../catalog/nativeMediaCatalog';
 import { nativeMediaVendorKey, type NativeMediaKind, type NativeMediaProvider, type NativeMediaStatus, type NativeMediaModel } from './contract';
@@ -21,8 +22,22 @@ const object = (v: unknown): Record<string, unknown> => v && typeof v === 'objec
 export function reconcileNativeModels(provider: NativeMediaProvider, kind: NativeMediaKind, models: NativeMediaModel[], available: boolean) {
   const vendorKey = nativeMediaVendorKey(provider, kind);
   const previous = readCatalog();
+  const vendor = previous.vendors.find(v => v.key === vendorKey);
+  const native = object(object(vendor?.meta).nativeMedia);
+  const definitions = nativeMediaMappings(provider, kind);
+  // Compare the normalized menu, including controls and limits. No timestamp
+  // changes or disk writes on a background probe with an unchanged menu.
+  if (provider === 'doubao' && native.available === available &&
+      definitions.every(def => previous.mappings.some(row => row.vendorKey === vendorKey &&
+        row.id === def.id && row.enabled && row.taskKind === def.taskKind && isDeepStrictEqual(row.statusMapping, def.statusMapping) &&
+        isDeepStrictEqual(row.create, def.create) && isDeepStrictEqual(row.query, def.query)))) {
+    const active = previous.models.filter(row => row.vendorKey === vendorKey &&
+      (row.enabled || object(object(row.meta).nativeMedia).available !== false));
+    if (active.length === models.length && models.every(model => active.some(row =>
+      row.kind === kind && row.modelKey === vendorKey + '/' + model.id && row.labelZh === nativeMediaName(provider) + ' · ' + model.name &&
+      isDeepStrictEqual(object(row.meta).nativeMedia, { ...model, provider, kind, model: model.id, available: true })))) return false;
+  }
   mutateCatalog(tx => {
-    const vendor = previous.vendors.find(v => v.key === vendorKey);
     tx.upsertVendor({ key: vendorKey, name: `${nativeMediaName(provider)} ${kind === 'image' ? '图片' : '视频'}（账号）`,
       enabled: vendor?.enabled ?? false, authType: 'none', baseUrlHint: `local://${provider}/${kind}`,
       meta: { ...object(vendor?.meta), nativeMedia: { provider, kind, available } } });
@@ -33,7 +48,7 @@ export function reconcileNativeModels(provider: NativeMediaProvider, kind: Nativ
         meta: { ...object(old.meta), nativeMedia: { ...model, provider, kind, model: model.id, available } } });
       return;
     }
-    for (const definition of nativeMediaMappings(provider, kind)) tx.upsertMapping({ ...definition, vendorKey, enabled: true });
+    for (const definition of definitions) tx.upsertMapping({ ...definition, vendorKey, enabled: true });
     const ids = new Set(models.map(m => `${vendorKey}/${m.id}`));
     for (const old of previous.models.filter(m => m.vendorKey === vendorKey && !ids.has(m.modelKey))) {
       const meta = object(old.meta), native = object(meta.nativeMedia);
@@ -49,6 +64,7 @@ export function reconcileNativeModels(provider: NativeMediaProvider, kind: Nativ
         meta: { ...meta, nativeMedia: { ...model, provider, kind, model: model.id, available: true } } });
     }
   });
+  return true;
 }
 export async function getNativeMediaStatus(provider: NativeMediaProvider, force = false): Promise<NativeMediaStatus> {
   if (!NATIVE_MEDIA_PROVIDERS.includes(provider)) throw new Error('未知账号平台');
@@ -63,6 +79,7 @@ export async function getNativeMediaStatus(provider: NativeMediaProvider, force 
     const login = await mediaLogin(provider, force);
     const entry = mediaEntry(provider);
     const version = provider === 'doubao' ? login.desktopVersion || '' : entry ? await nativeVersion(entry, provider) : '';
+    let catalogChanged = false;
     const capabilities = await Promise.all((['image', 'video'] as const).map(async kind => {
       const supported = defaultMediaModes(provider, kind).length > 0;
       const compatible = versionSupportsMedia(provider, kind, version);
@@ -78,14 +95,17 @@ export async function getNativeMediaStatus(provider: NativeMediaProvider, force 
             : !accountModels ? discoveryError || (provider === 'doubao'
               ? `当前豆包账号或客户端版本没有可用的${kind === 'image' ? '图片' : '视频'}生成选项。` : '官方 CLI 媒体入口尚未就绪，请刷新检测。')
               : provider === 'workbuddy' ? '使用官方 CLI 默认媒体模型；公开接口未提供具体型号列表，当前账号的实际生成结果尚未验证。' : '';
-      if (supported) reconcileNativeModels(provider, kind, models, available);
+      if (supported && (provider !== 'doubao' || (!login.menuUnavailable && !discoveryError)) &&
+          reconcileNativeModels(provider, kind, models, available))
+        catalogChanged = true;
       const menu = provider === 'doubao' && login.loggedIn ? login.doubaoOptions?.[kind] : undefined;
       const lockedModels = Array.isArray(menu) ? [...new Set(menu.filter(item => item?.locked && item.name?.trim())
         .map(item => item.name))] : [];
       return { kind, vendorKey: nativeMediaVendorKey(provider, kind), supported, available, enabled: false, reason, models,
         ...(lockedModels.length ? { lockedModels } : {}) };
     }));
-    const value = withEnabled({ provider, version, capabilities });
+    const value = withEnabled({ provider, version, capabilities,
+      ...(provider === 'doubao' ? { catalogChanged, menuUnavailable: !!login.menuUnavailable } : {}) });
     if (provider === 'doubao' && login.doubaoAccount) verifiedAccounts.set(value, login.doubaoAccount);
     if (provider !== 'doubao') cache.set(provider, { network, at: Date.now(), value });
     return value;

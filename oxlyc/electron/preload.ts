@@ -48,6 +48,7 @@ contextBridge.exposeInMainWorld("oxlycDesktop", {
     list: (q: { projectId: string }) => ipcRenderer.invoke('oxlyc:scene-blocking:list', q),
     inspect: (q: import('./shared/sceneBlocking').SceneBlockingLookup) => ipcRenderer.invoke('oxlyc:scene-blocking:inspect', q),
     inspectForShot: (q: import('./shared/sceneBlocking').SceneBlockingLookup) => ipcRenderer.invoke('oxlyc:scene-blocking:inspect-shot', q),
+    inspectForShots: (q: import('./shared/sceneBlocking').ShotReferenceBatch) => ipcRenderer.invoke('oxlyc:scene-blocking:inspect-shots', q),
     inspectForEditor: (q: import('./shared/sceneBlocking').SceneBlockingLookup) => ipcRenderer.invoke('oxlyc:scene-blocking:inspect-editor', q),
     save: (q: import('./shared/sceneBlocking').SceneBlockingSave) => ipcRenderer.invoke('oxlyc:scene-blocking:save', q),
     adoptImage: (q: import('./shared/sceneBlocking').SceneBlockingAdopt) => ipcRenderer.invoke('oxlyc:scene-blocking:adopt', q),
@@ -231,6 +232,7 @@ contextBridge.exposeInMainWorld("oxlycDesktop", {
     runExecutionApi: (projectId: string, draftToken: string, apiId: string, prompt: string, attachments?: import('./shared/canvasAttachments').CanvasAssistantAttachment[]) =>
       ipcRenderer.invoke('oxlyc:drama-assets:run-api', projectId, draftToken, apiId, prompt, attachments),
     videoAssetDirectory: (projectId: string) => ipcRenderer.invoke('oxlyc:drama-assets:video-directory', projectId),
+    videoReferenceState: (projectId: string) => ipcRenderer.invoke('oxlyc:drama-assets:video-directory', projectId, true),
     analyses: (id: string) => ipcRenderer.invoke('oxlyc:drama-assets:analyses', id),
     analysis: (id: string, task: string) => ipcRenderer.invoke('oxlyc:drama-assets:analysis', id, task),
     analysisPrompts: (id: string, task: string, revision: number, raw: Record<string,unknown>) => ipcRenderer.invoke('oxlyc:drama-assets:analysis-prompts', id, task, revision, raw),
@@ -334,6 +336,11 @@ contextBridge.exposeInMainWorld("oxlycDesktop", {
   },
   video: {
     splitAudio: {
+      onChanged: (callback: (change: import('./video/videoAudioSplitContract').VideoAudioSplitChange) => void) => {
+        const listener = (_event: Electron.IpcRendererEvent, change: import('./video/videoAudioSplitContract').VideoAudioSplitChange) => callback(change)
+        ipcRenderer.on('oxlyc:video:split:changed', listener)
+        return () => { ipcRenderer.off('oxlyc:video:split:changed', listener) }
+      },
       start: (input: unknown) => ipcRenderer.invoke('oxlyc:video:split:start', input),
       chooseTrack: (input: unknown) => ipcRenderer.invoke('oxlyc:video:split:choose', input),
       list: (input: unknown) => ipcRenderer.invoke('oxlyc:video:split:list', input),

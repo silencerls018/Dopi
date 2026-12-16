@@ -1,11 +1,15 @@
 import { useState, type CSSProperties } from 'react'
 import { IconTypography, IconPlayerPlayFilled } from '@tabler/icons-react'
 import { useTranslation } from 'react-i18next'
-import { useCanvasPerformanceStore } from '../../media/canvasPerformanceStore'
+import { ConnectionFlowCanvas } from '../generationCanvas/components/ConnectionFlowCanvas'
+import { useFlowPaused } from '../generationCanvas/components/useFlowPaused'
 import { AppearanceSpeed } from './AppearanceSpeed'
 import { AppearanceLandscape } from './AppearanceLandscape'
 import {
   CONNECTION_HIGHLIGHT_COLORS,
+  FLOW_STYLES, FLOW_COLORS,
+  useFlowColor, setFlowColor, useFlowStyle, setFlowStyle,
+  type FlowStyle, type FlowColor,
   connectionHighlightColorValue,
   connectionHighlightDurationSeconds,
   connectionHighlightEnabled,
@@ -17,12 +21,18 @@ import {
 } from '../generationCanvas/components/connectionHighlightPreference'
 import '../generationCanvas/styles/connectionHighlight.css'
 
-function ConnectionPreview({ color, speed }: { color: ConnectionHighlightColor; speed: number }): JSX.Element {
-  const performance = useCanvasPerformanceStore(state => state.enabled)
+const previewEdges = [38, 119].map((startY, i) => ({
+  id: 'preview-' + i, active: false, incident: false,
+  curve: { startX: 84, startY, endX: 198, endY: 80, bend: 54 },
+}))
+
+function ConnectionPreview({ color, speed, style, tint, paused }: {
+  color: ConnectionHighlightColor; speed: number; style: FlowStyle; tint: FlowColor; paused: boolean
+}): JSX.Element {
   const enabled = connectionHighlightEnabled(color)
   const ring = enabled && <span className="generation-canvas-v2__connection-highlight" />
   return (
-    <div className="appearance-links__preview" aria-hidden="true" data-still={performance}
+    <div className="appearance-links__preview" aria-hidden="true" data-still={paused}
       style={{
         '--generation-connection-highlight': connectionHighlightColorValue(color),
         '--generation-connection-highlight-duration': `${connectionHighlightDurationSeconds(speed)}s`,
@@ -30,11 +40,15 @@ function ConnectionPreview({ color, speed }: { color: ConnectionHighlightColor; 
       } as CSSProperties}>
       <div className="appearance-links__scene">
         <svg className="absolute inset-0 size-full" viewBox="0 0 300 160" fill="none">
-          <path d="M104 38C150 38 122 80 168 80M104 119C150 119 122 80 168 80" stroke="currentColor" strokeWidth={enabled ? 2 : 1} />
+          {previewEdges.map(({ id, curve: c }) => <path key={id}
+            d={`M${c.startX} ${c.startY}C${c.startX + c.bend} ${c.startY} ${c.endX - c.bend} ${c.endY} ${c.endX} ${c.endY}`}
+            stroke="currentColor" strokeOpacity={0.58} strokeWidth={enabled ? 2 : 1.5} />)}
           <g fill="currentColor">
-            <circle cx="104" cy="38" r="3" /><circle cx="104" cy="119" r="3" /><circle cx="168" cy="80" r="3" />
+            <circle cx="84" cy="38" r="3" /><circle cx="84" cy="119" r="3" /><circle cx="198" cy="80" r="3" />
           </g>
         </svg>
+        {!paused && <ConnectionFlowCanvas preview edges={previewEdges} highlight={connectionHighlightColorValue(color)}
+          style={style} color={tint} speed={speed} />}
         <div className="appearance-links__node appearance-links__text">
           {ring}
           <IconTypography size={18} stroke={1.8} />
@@ -63,28 +77,60 @@ export function ConnectionHighlightSection(): JSX.Element {
   const selected = useConnectionHighlightColor()
   const speed = useConnectionHighlightSpeed()
   const [preview, setPreview] = useState<ConnectionHighlightColor | null>(null)
-  const enabled = connectionHighlightEnabled(selected)
+  const style = useFlowStyle()
+  const tint = useFlowColor()
+  const paused = useFlowPaused()
+  const displayed = preview ?? selected
+  const active = style !== 'off'
+  const colorName = (id: ConnectionHighlightColor) => t(`settings.general.connectionHighlightColors.${id}`)
   return (
     <section data-connection-highlight-settings className="appearance-links mt-5 border-t border-oxlyc-line pt-4" aria-label={t('settings.general.connectionHighlight')}>
       <h3 className="mb-1.5 text-body-sm font-medium text-oxlyc-ink">{t('settings.general.connectionHighlight')}</h3>
-      <p className="mb-3 text-caption leading-relaxed text-oxlyc-ink-60">{t('settings.general.connectionHighlightHint')}</p>
+      <p className="mb-3 text-caption leading-relaxed text-oxlyc-ink-60">
+        {t(paused ? 'settings.general.flowPaused' : 'settings.general.connectionHighlightHint')}
+      </p>
       <div className="appearance-links__layout">
-        <ConnectionPreview color={preview ?? selected} speed={speed} />
-        <div className="flex min-w-0 flex-col justify-center gap-3">
-          <div className="appearance-links__colors">
-            {CONNECTION_HIGHLIGHT_COLORS.map(({ id, value }) => (
-              <button key={id} type="button" data-highlight-color={id} aria-pressed={selected === id}
-                onPointerEnter={() => setPreview(id)} onPointerLeave={() => setPreview(null)}
-                onFocus={event => { if (event.currentTarget.matches(':focus-visible')) setPreview(id) }} onBlur={() => setPreview(null)}
-                onClick={() => setConnectionHighlightColor(id)}
-                className="flex min-w-0 flex-col items-center gap-2 rounded-oxlyc-sm px-1 py-1.5 text-caption text-oxlyc-ink-60 hover:bg-oxlyc-ink-05 hover:text-oxlyc-ink">
-                <span className="appearance-links__swatch" aria-hidden="true" style={{ color: value }} />
-                {t(`settings.general.connectionHighlightColors.${id}`)}
-              </button>
-            ))}
+        <ConnectionPreview color={displayed} speed={speed} style={style} tint={tint} paused={paused} />
+        <div className="appearance-links__options text-caption text-oxlyc-ink-60">
+          <div className="appearance-links__setting">
+            <span>{t('settings.general.flowStyle')}</span>
+            <div role="group" aria-label={t('settings.general.flowStyle')} className="appearance-links__segments">
+              {FLOW_STYLES.map(id => <button key={id} type="button" aria-pressed={style === id}
+                data-flow-style={id} onClick={() => setFlowStyle(id)}>
+                {t(`settings.general.flowStyles.${id}`)}
+              </button>)}
+            </div>
+          </div>
+          <div className="appearance-links__setting">
+            <span>{t('settings.general.flowColor')}</span>
+            <div role="group" aria-label={t('settings.general.flowColor')} className="appearance-links__segments">
+              {FLOW_COLORS.map(id => <button key={id} type="button" aria-pressed={tint === id} disabled={!active}
+                data-flow-color={id} onClick={() => setFlowColor(id)}>
+                <span className="appearance-links__sample" aria-hidden="true"
+                  style={{ color: id === 'white' ? '#fff' : connectionHighlightColorValue(displayed) }} />
+                {t(`settings.general.flowColors.${id}`)}
+              </button>)}
+            </div>
           </div>
           <AppearanceSpeed label={t('settings.general.connectionHighlightSpeed')} min={1} max={10} step={1} value={speed}
-            disabled={!enabled} display={enabled ? `${speed} / 10` : '—'} onChange={setConnectionHighlightSpeed} />
+            disabled={!active && !connectionHighlightEnabled(selected)} display={`${speed} / 10`} onChange={setConnectionHighlightSpeed} />
+          <div>
+            <div className="appearance-links__label">
+              <span>{t('settings.general.linkPalette')}</span>
+              <span className="text-oxlyc-ink">{colorName(displayed)}</span>
+            </div>
+            <div className="appearance-links__colors" role="group" aria-label={t('settings.general.linkPalette')}>
+              {CONNECTION_HIGHLIGHT_COLORS.map(({ id, value }) => (
+                <button key={id} type="button" data-highlight-color={id} aria-pressed={selected === id}
+                  aria-label={colorName(id)} title={colorName(id)}
+                  onPointerEnter={() => setPreview(id)} onPointerLeave={() => setPreview(null)}
+                  onFocus={event => { if (event.currentTarget.matches(':focus-visible')) setPreview(id) }} onBlur={() => setPreview(null)}
+                  onClick={() => setConnectionHighlightColor(id)}>
+                  <span className="appearance-links__swatch" aria-hidden="true" style={{ color: value }} />
+                </button>
+              ))}
+            </div>
+          </div>
         </div>
       </div>
     </section>

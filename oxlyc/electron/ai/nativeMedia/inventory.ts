@@ -20,6 +20,7 @@ export function mediaEntry(provider: NativeMediaProvider): QoderAgentEntry | nul
 }
 export async function mediaLogin(provider: NativeMediaProvider, force = false): Promise<{
   installed: boolean; loggedIn: boolean; message: string; desktopVersion?: string; doubaoOptions?: DoubaoMediaOptions; doubaoAccount?: string;
+  menuUnavailable?: boolean;
 }> {
   if (provider === 'doubao') {
     const location = resolveDoubaoLocation();
@@ -29,7 +30,8 @@ export async function mediaLogin(provider: NativeMediaProvider, force = false): 
       if (!/^[a-f0-9]{64}$/.test(account)) throw new Error('请登录豆包桌面客户端后重新验证连接');
       return { installed: true, loggedIn: true, message: '', desktopVersion: version, doubaoOptions: options, doubaoAccount: account };
     } catch (error) {
-      return { installed: true, loggedIn: false, message: error instanceof Error ? error.message : '请重新连接豆包桌面客户端' };
+      return { installed: true, loggedIn: false, message: error instanceof Error ? error.message : '请重新连接豆包桌面客户端',
+        menuUnavailable: (error as { code?: string } | null)?.code === 'DOUBAO_MENU_UNAVAILABLE' };
     }
   }
   return provider === 'qoder' ? getQoderAgentStatus(undefined, force) : provider === 'workbuddy' ? getWorkBuddyAgentStatus(force)

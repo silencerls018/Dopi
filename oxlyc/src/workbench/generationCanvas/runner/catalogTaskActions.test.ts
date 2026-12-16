@@ -1470,6 +1470,22 @@ describe('resolvePollBudget / isSlowLaneBackend — 轮询超时按后端时延�
   })
 })
 
+it('shows Doubao confirmation and delayed progress and offers original-task recovery on a paused lookup', async () => {
+  const running: TaskResultDto = { id: 'media-test', kind: 'image_to_video', status: 'running', assets: [], raw: { doubaoProgress: 'accepted' } }
+  const query = vi.fn()
+  for (const state of ['confirmation', 'generating', 'checking', 'retrieving', 'paused']) {
+    query.mockResolvedValueOnce({ result: { ...running, raw: { doubaoProgress: state, fail_reason: '请重新拉取' } } })
+  }
+  const messages: string[] = []
+  await expect(waitForCatalogTaskResult('doubao-native-video', { kind: running.kind, prompt: 'test' }, running, {
+    fetchTaskResult: query, pollIntervalMs: 1, onProgress: progress => messages.push(progress.message || ''),
+  })).rejects.toMatchObject({ recoverable: true, reason: '请重新拉取', detail: { taskId: running.id } })
+  expect(messages).toEqual([expect.stringContaining('豆包已受理'), expect.stringContaining('请在豆包中确认'),
+    expect.stringContaining('正在生成'), expect.stringContaining('重新查询'), expect.stringContaining('正在获取文件')])
+  expect(query).toHaveBeenCalledTimes(5)
+  expect(query.mock.calls.every(([payload]) => payload.taskId === running.id && !payload.resumeDoubao)).toBe(true)
+})
+
 it('continues querying the same image after thirty minutes of processing', async () => {
   vi.useFakeTimers()
   try {

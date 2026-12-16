@@ -38,7 +38,7 @@ function previousTurn(file: string, key: string): DoubaoMediaTurn | undefined {
 // The desktop main process is single-instance. Hold one queue per account and
 // project until the matching result arrives. Blob downloads can run in parallel.
 export async function inDoubaoProjectChat<T extends { conversationId: string; turn?: DoubaoMediaTurn }>(
-  scope: Scope, send: (previous?: DoubaoMediaTurn) => Promise<T>,
+  scope: Scope, send: (previous?: DoubaoMediaTurn, remember?: (turn: DoubaoMediaTurn) => void) => Promise<T>,
 ): Promise<T> {
   const { projectId, expectedAccount, signal } = scope;
   signal.throwIfAborted();
@@ -49,18 +49,22 @@ export async function inDoubaoProjectChat<T extends { conversationId: string; tu
   const previous = tails.get(file) ?? Promise.resolve();
   const operation = previous.then(async () => {
     signal.throwIfAborted();
-    const result = await send(previousTurn(file, key));
-    // Only a verified turn can become the next anchor. Never persist prompts,
-    // account IDs, file URLs, attachment metadata or the full completion receipt.
-    if (validTurn(result.turn) && result.turn.conversationId === result.conversationId) {
-      const { conversationId, runId, localMessageId } = result.turn;
+    let saved = false;
+    // Acknowledgement and a completed download are separate events. Bind the
+    // accepted turn first, and verify it against the chat before any reuse.
+    const remember = (turn: DoubaoMediaTurn) => {
+      if (saved || !validTurn(turn)) return;
+      const { conversationId, runId, localMessageId } = turn;
       try {
         writeJsonFileAtomic(file, { key, turn: { conversationId, runId, localMessageId } });
+        saved = true;
       } catch {
         // A local persistence failure must not discard an already paid result.
         console.warn('豆包项目对话未能保存，本次生成结果仍可导入。');
       }
-    }
+    };
+    const result = await send(previousTurn(file, key), remember);
+    if (result.turn && result.turn.conversationId === result.conversationId) remember(result.turn);
     return result;
   });
   const tail = operation.then(() => {}, () => {});

@@ -4,7 +4,7 @@ export const snacks = ['sneak', 'crunch', 'gulp', 'heart'] as const
 export type Snack = typeof snacks[number]
 export type FreshSnack = 'image' | 'video'
 export type GnawBeat = Aside & {
-  phase: 'climb' | 'inhale' | 'open' | 'chomp' | 'taste' | 'release'
+  phase: 'climb' | 'inhale' | 'open' | 'chomp' | 'taste' | 'release' | 'watch' | 'tug' | 'chew' | 'swallow' | 'nuzzle'
   rise: number
 }
 
@@ -70,9 +70,67 @@ const fresh: Record<FreshSnack, Line> = {
   video: ['片头让我咬一帧！', 'Just one frame, please!'],
 }
 
+type Mouthful = [
+  rise: number, mouth: 'peek' | 'wow' | 'laugh' | 'stars', openMs: number, closeMs: number,
+  rest: 'watch' | 'tug' | 'chew' | 'nuzzle', restMs: number,
+]
+
+// Each unprompted snack has a different grip, jaw opening and recovery.
+// The largest climb fits the same 12px allowance as a long meal.
+const nibbles: Record<Snack, Mouthful[]> = {
+  sneak: [
+    [0, 'peek', 490, 680, 'watch', 1240],
+    [0, 'peek', 510, 620, 'watch', 950],
+    [3, 'wow', 630, 690, 'chew', 1180],
+  ],
+  crunch: [
+    [0, 'peek', 420, 510, 'tug', 760],
+    [4, 'wow', 470, 520, 'chew', 860],
+    [8, 'peek', 460, 480, 'tug', 840],
+    [12, 'laugh', 590, 580, 'chew', 1040],
+  ],
+  gulp: [
+    [0, 'wow', 720, 760, 'chew', 960],
+    [0, 'stars', 810, 860, 'tug', 880],
+    [0, 'laugh', 830, 930, 'chew', 1420],
+  ],
+  heart: [
+    [5, 'peek', 540, 640, 'nuzzle', 1050],
+    [10, 'peek', 560, 670, 'nuzzle', 1010],
+    [4, 'wow', 660, 790, 'chew', 1090],
+  ],
+}
+
+function nibble(snack: Snack, kind?: FreshSnack): GnawBeat[] {
+  const beats: GnawBeat[] = [
+    { phase: 'climb', face: 'peek', rise: 0, ms: 1020 },
+    { phase: 'inhale', face: 'peek', rise: 0, ms: 690 },
+  ]
+  const rhythm = 1 + Math.random() * .12
+  let height = 0
+  for (const [rise, mouth, openMs, closeMs, rest, restMs] of nibbles[snack]) {
+    const closed = mouth === 'peek' ? 'wink' : rest === 'chew' ? 'puff' : 'blink'
+    beats.push(
+      { phase: 'open', face: mouth, rise, ms: Math.round(openMs * rhythm) },
+      { phase: 'chomp', face: closed, rise, ms: Math.round(closeMs * rhythm) },
+      { phase: rest, face: rest === 'nuzzle' ? 'laugh' : 'puff', rise, ms: Math.round(restMs * rhythm) },
+    )
+    height = rise
+  }
+  const { lines, reactions } = menu[snack]
+  const caption = snack === 'heart' || snack === 'gulp' ? 4 : 1
+  beats.push(
+    { phase: 'swallow', face: 'blink', rise: height, ms: 720 },
+    { phase: 'taste', face: reactions[3], rise: 0, line: kind ? fresh[kind] : lines[caption], ms: 1870 },
+    { phase: 'release', face: 'blink', rise: 0, ms: 580 },
+  )
+  return beats
+}
+
 // Hold a whole sentence across a flurry of bites. Give her a moment to
 // react and change grips between flurries, without restarting the bubble.
-export function gnawBeats(snack: Snack, kind?: FreshSnack): GnawBeat[] {
+export function gnawBeats(snack: Snack, kind?: FreshSnack, quick = false): GnawBeat[] {
+  if (quick) return nibble(snack, kind)
   const { bites, pace, reactions, lines } = menu[snack]
   const beats: GnawBeat[] = [{ phase: 'climb', face: 'peek', rise: 0, ms: 760 }]
   const steps = [0, 5, 12, 4]

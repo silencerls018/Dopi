@@ -5,6 +5,7 @@ import { cn } from '../../../utils/cn'
 import { WorkbenchButton } from '../../../design'
 import { recoverableProviderReason } from '../runner/recoverableTimeout'
 import { selectedVendor } from '../runner/catalogTaskResolve'
+import { isDoubaoMediaVendor } from '../../../desktop/nativeMediaBridgeTypes'
 import type { GenerationCanvasNode } from '../model/generationCanvasTypes'
 import { doubaoAspectRecovery } from '../store/doubaoAspectRecovery'
 
@@ -28,7 +29,8 @@ export function NodeRecoverableReport({
   const { t } = useTranslation()
   const [pending, setPending] = React.useState(false)
   const original = doubaoAspectRecovery(node)
-  const reason = selectedVendor(node) === 'sixhome' ? recoverableProviderReason(node.error) : undefined
+  const vendor = node.runs?.[0]?.query?.vendor || node.progress?.query?.vendor || selectedVendor(node)
+  const reason = vendor === 'sixhome' || isDoubaoMediaVendor(vendor) ? recoverableProviderReason(node.error) : undefined
   const title = original ? t('generationCommon.recoverable.originalTitle') : t('generationCommon.recoverable.title')
   const description = original
     ? t('generationCommon.recoverable.originalDescription', { size: original.current.size.replace('x', '×'), ratio: original.current.ratio })

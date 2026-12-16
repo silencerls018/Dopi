@@ -24,7 +24,7 @@ function config(kind, upgrade = false) {
       11: { id: alternate.option_key, selectors: pic ? [selectors[0]] : selectors } } }),
   ] })] };
 }
-function renderer({ drop = false, failUpload = 0, dropAttachments = false, billed = '', rawUrl, prior, ack = receipt, videoMenu } = {}) {
+function renderer({ drop = false, failed = false, failUpload = 0, dropAttachments = false, billed = '', rawUrl, prior, ack = receipt, videoMenu } = {}) {
   const requests = [];
   const uploads = [];
   class UploaderService {
@@ -76,6 +76,7 @@ function renderer({ drop = false, failUpload = 0, dropAttachments = false, bille
         ? { type: 1, image: { status: 2, image_ori: { url: 'https://media.byteimg.com/original' }, image_ori_raw: { url: rawUrl } } }
         : { type: 2, video: { status: 3, vid: 'clip' } };
       const reply = { message_id: '3572', user_type: 2, bot_reply_message_id: receipt.runId,
+        ...(failed ? { content_status: 500 } : {}),
         ext: { is_finish: '1', commerce_model_data_v1: JSON.stringify({ model_names: billed ? [billed] : [] }) },
         content_block: [{ content: body.chat_ability.ability_type === 3
           ? { rich_media_layout_block: { media: [{ type: 6, creation: generated }] } }
@@ -87,13 +88,25 @@ function renderer({ drop = false, failUpload = 0, dropAttachments = false, bille
 }
 const desktop = work => withApp(resolveApp('doubao', {}), work);
 
+test('incomplete desktop replies are not mistaken for a removal of every model', async () => {
+  for (const videoMenu of [{}, { instruction_type: 18, instruction_item_list: [] }]) {
+    const client = renderer({ videoMenu });
+    await expect(desktop(() => readMediaOptions(client))).rejects.toMatchObject({ code: 'DOUBAO_MENU_UNAVAILABLE' });
+    expect(client.requests).toHaveLength(0);
+  }
+  expect(mediaOptions([], 'video')).toEqual([]);
+});
+
 test.each([image, video])('sends a single, isolated $kind skill request and returns only its original', async input => {
   const client = renderer(), accepted = vi.fn();
   expect((await desktop(() => readMediaOptions(client))).video[0].durations).toHaveLength(12);
   expect(client.requests).toHaveLength(0);
   const result = await desktop(() => generateMedia(client, input, new AbortController().signal, async () => {}, accepted));
   expect(client.requests).toHaveLength(1);
-  expect(accepted).toHaveBeenCalledExactlyOnceWith(receipt.conversationId);
+  expect(accepted).toHaveBeenCalledExactlyOnceWith(receipt.conversationId, result.turn, expect.objectContaining({
+    controls: expect.objectContaining({ ratio: input.parameters.aspect_ratio }), attachmentDigest: expect.stringMatching(/^[a-f0-9]{64}$/),
+  }));
+  expect(JSON.stringify(accepted.mock.calls[0])).not.toContain(input.prompt);
   const body = client.requests[0], pic = input.kind === 'image';
   expect(body.client_meta.conversation_id).toBe('');
   expect(body.option).toMatchObject({ need_create_conversation: true, agent_mode: 2, action_bar_skill_id: pic ? 3 : 17 });
@@ -139,6 +152,70 @@ test('excludes ambiguous native options that share the same canvas identifier', 
   controls[0] = template(menu);
   entry.instruction_item_list = [template({ selector_list: controls })];
   expect(mediaOptions([entry], 'video')).toEqual([]);
+});
+
+function videoVersions({ standardKey = 'seedance_v2.0_std', locked = false } = {}) {
+  const entry = config('video');
+  const [menu, links] = JSON.parse(entry.instruction_item_list[0].template).selector_list.map(row => JSON.parse(row.template));
+  menu.option_list.unshift({ id: 12, display_text: 'Seedance 2.0', option_key: standardKey, subscribe_config: { need_upgrade: locked } });
+  links.configs[12] = { ...links.configs[10], id: standardKey };
+  for (const option of menu.option_list) option.extra = { i2v_can_choose_ratio: '1' };
+  entry.instruction_item_list = [template({ selector_list: [template(menu), template(links)] })];
+  return entry;
+}
+
+test.each([
+  ['seedance-2.0-fast', 'Seedance 2.0 Fast', 'seedance_v2.0'],
+  ['seedance-2.0-mini', 'Seedance 2.0 Mini', 'seedance_v2.0_mini'],
+  ['seedance-2.0', 'Seedance 2.0', 'seedance_v2.0_std'],
+])('sends the exact option for %s in a continued chat with or without a reference', async (model, name, key) => {
+  for (const withImage of [false, true]) {
+    const client = renderer({ videoMenu: videoVersions(), billed: name, prior });
+    const input = { ...video, model, ...(withImage && { referenceImages: edit.referenceImages.slice(0, 1) }) };
+    const result = await continuation(client, input);
+    expect(client.requests).toHaveLength(1);
+    const [body] = client.requests;
+    const params = JSON.parse(body.chat_ability.ability_param);
+    expect(params).toMatchObject({ model: key, ratio: 'auto', duration: 15 });
+    const submitted = params.input_box_content.user_input_content;
+    expect(submitted).toContain('请使用 ' + name + ' 生成 15 秒的视频，自动选择画幅');
+    expect(submitted.endsWith('\n' + video.prompt)).toBe(true);
+    expect(submitted).not.toContain(key);
+    expect(body.messages[0].content_block.at(-1).content.text_block.text).toBe('生成视频：' + submitted);
+    expect(body.client_meta.conversation_id).toBe(anchor.conversationId);
+    expect(result.actualModel).toBe(name);
+    expect(client.uploads).toHaveLength(withImage ? 1 : 0);
+  }
+});
+
+test('uses the latest native key for a selected version after a menu update', async () => {
+  const client = renderer({ videoMenu: videoVersions({ standardKey: 'rotated-key' }) });
+  await desktop(() => generateMedia(client, { ...video, model: 'seedance-2.0' }, new AbortController().signal, async () => {}));
+  expect(JSON.parse(client.requests[0].chat_ability.ability_param).model).toBe('rotated-key');
+});
+
+test('stops on locked or ambiguous desktop keys before uploading or dispatching', async () => {
+  for (const [videoMenu, model] of [
+    [videoVersions({ locked: true }), 'seedance-2.0'],
+    [videoVersions({ locked: true, standardKey: 'seedance_v2.0' }), 'seedance-2.0-fast'],
+  ]) {
+    const client = renderer({ videoMenu });
+    const input = { ...video, model, referenceImages: edit.referenceImages.slice(0, 1) };
+    await expect(desktop(() => generateMedia(client, input, new AbortController().signal, async () => {})))
+      .rejects.toThrow(/模型/);
+    expect(client.requests).toHaveLength(0);
+    expect(client.uploads).toHaveLength(0);
+  }
+});
+
+test('never treats echoed video parameters as a model report or retries an unexpected model', async () => {
+  const run = client => desktop(() => generateMedia(client, video, new AbortController().signal, async () => {}));
+  expect(await run(renderer())).not.toHaveProperty('actualModel');
+  const client = renderer({ billed: 'Seedance 2.0' });
+  await expect(run(client)).resolves.toMatchObject({ actualModel: 'Seedance 2.0', url: 'https://media.byteimg.com/clip' });
+  expect(client.requests).toHaveLength(1);
+  expect(JSON.parse(client.requests[0].chat_ability.ability_param).model).toBe('seedance_v2.0');
+  await expect(run(renderer({ billed: 'unrelated' }))).rejects.toThrow(/型号/);
 });
 
 test('parses current and legacy input rules without inferring other attachments from a model name', () => {
@@ -224,13 +301,66 @@ test.each([
   expect(request.message).toContain(shape);
 });
 
-test.each([[image, 'auto'], [edit, 'auto'], [video, '16:9']])('leaves $0.model on $1 unchanged for automatic framing and video', (input, aspect_ratio) => {
+test.each([[image, 'auto'], [edit, 'auto']])('leaves $0.model on $1 unchanged for automatic image framing', (input, aspect_ratio) => {
   const prompt = 'A vertical 9:16 film still with a horizontal line.';
   const output = mediaRequest({ ...input, prompt, parameters: { ...input.parameters, aspect_ratio } }, mediaOptions([config(input.kind)], input.kind));
   const params = JSON.parse(output.mediaAbility.ability_param);
   const pic = input.kind === 'image';
   expect(output.message).toBe((pic ? '生成图片：' : '生成视频：') + prompt);
   expect((pic ? params.ability_param : params).input_box_content.user_input_content).toBe(prompt);
+});
+
+test('projects the selected Fast settings and only real references into the submitted copy', async () => {
+  const prompt = '@image1在扫地。\n海报写着“9:16”。';
+  const input = { ...video, prompt, referenceImages: edit.referenceImages.slice(0, 1),
+    parameters: { aspect_ratio: '16:9', duration: 4, preferred_resolution: '720p' } };
+  const client = renderer({ videoMenu: videoVersions(), prior });
+  await continuation(client, input);
+  const body = client.requests[0], params = JSON.parse(body.chat_ability.ability_param);
+  const text = params.input_box_content.user_input_content;
+  expect(text).toContain('请使用 Seedance 2.0 Fast 生成 4 秒的视频，画幅比例为 16:9，期望分辨率为 720p。');
+  expect(text).toContain('第一张参考图中的主体在扫地。\n海报写着“9:16”。');
+  expect(body.messages[0].content_block.at(-1).content.text_block.text).toBe('生成视频：' + text);
+  expect(params).toMatchObject({ model: 'seedance_v2.0', ratio: '16:9', duration: 4 });
+  expect(params).not.toHaveProperty('resolution');
+  expect(params).not.toHaveProperty('preferred_resolution');
+  expect(input.prompt).toBe(prompt);
+  expect(client.uploads).toHaveLength(1);
+  const noFile = mediaRequest({ ...video, prompt }, mediaOptions([config('video')], 'video'));
+  expect(noFile.message).toContain(prompt);
+  expect(noFile.message).not.toContain('第一张参考图');
+});
+
+test('uses the upload index within each media type without changing unrelated words or unavailable numbers', () => {
+  const clip = { durationSeconds: 2 };
+  const input = { ...video, prompt: '@image10追赶@image1，参考@video1的运镜，配上@audio1。@image11 mail@image1.com @image1x',
+    referenceImages: Array(10).fill({}), referenceVideos: [clip], referenceAudios: [clip] };
+  const options = mediaOptions([videoMenuWithInputs('Seedance 2.0 Fast', {}, [
+    { type: 'image', max_count: 10 }, { type: 'video', max_count: 1 }, { type: 'audio', max_count: 1 },
+  ])], 'video');
+  expect(mediaRequest(input, options).message).toContain('第十张参考图追赶第一张参考图，参考第一段参考视频的运镜，配上第一段参考音频。@image11 mail@image1.com @image1x');
+});
+
+test('native resolution follows the live options, with no fallback for locked or stale selections', async () => {
+  const entry = config('video');
+  const controls = JSON.parse(entry.instruction_item_list[0].template).selector_list.map(row => JSON.parse(row.template));
+  const selector = template({ key: 'video-resolution', option_list: [
+    { option_key: '720p' }, { option_key: '1080p' }, { option_key: '4k', subscribe_config: { need_upgrade: true } },
+    { option_key: '480p', disabled: true }, { option_key: 'other' },
+  ] });
+  controls[1].configs[10].selectors.push(selector);
+  entry.instruction_item_list = [template({ selector_list: controls.map(template) })];
+  const menu = mediaOptions([entry], 'video');
+  expect(menu[0].resolutions).toEqual(['720p', '1080p']);
+  const selected = { ...video, parameters: { ...video.parameters, resolution: '1080p' } };
+  const client = renderer({ videoMenu: entry });
+  await desktop(() => generateMedia(client, selected, new AbortController().signal, async () => {}));
+  const sent = JSON.parse(client.requests[0].chat_ability.ability_param);
+  expect(sent.resolution).toBe('1080p');
+  expect(sent.input_box_content.user_input_content).toContain('分辨率为 1080p');
+  expect(() => mediaRequest({ ...video, parameters: { ...video.parameters, resolution: '4k' } }, menu)).toThrow('分辨率');
+  expect(() => mediaRequest({ ...video, parameters: { ...video.parameters, preferred_resolution: '480p' } }, menu)).toThrow('分辨率');
+  expect(() => mediaRequest(selected, mediaOptions([config('video')], 'video'))).toThrow('分辨率');
 });
 
 test.each([image, edit, video])('continues only the project chat for $model and ignores the previous image', async input => {
@@ -250,8 +380,29 @@ test.each([image, edit, video])('continues only the project chat for $model and 
   expect(result.url).toBe('https://media.byteimg.com/' + (input.kind === 'image' ? 'original' : 'clip'));
 });
 
+test('reuses an accepted question after a failed video and never binds a lost acknowledgement', async () => {
+  const accepted = vi.fn();
+  const client = renderer({ prior, failed: true });
+  const submit = c => desktop(() => generateMedia(c, { ...video, previousTurn: anchor },
+    new AbortController().signal, async () => {}, accepted));
+  await expect(submit(client)).rejects.toThrow('生成失败');
+  const body = client.requests[0];
+  const turn = { conversationId: receipt.conversationId, runId: receipt.runId, localMessageId: body.messages[0].local_message_id };
+  expect(accepted).toHaveBeenCalledExactlyOnceWith(receipt.conversationId, turn, expect.any(Object));
+  const previous = (await client.imRequest()).batch_get_conv_info_downlink_body.conversation_info_list[0];
+  delete previous.messages.find(m => m.message_id === turn.runId).ext.chat_ability;
+  const next = renderer({ prior: previous, drop: true });
+  await expect(desktop(() => generateMedia(next, { ...image, previousTurn: turn },
+    new AbortController().signal, async () => {}, accepted))).rejects.toThrow('尚未确认');
+  expect(next.requests).toHaveLength(1);
+  expect(next.requests[0].client_meta.conversation_id).toBe(receipt.conversationId);
+  expect(next.requests[0].option.need_create_conversation).toBe(false);
+  expect(accepted).toHaveBeenCalledTimes(1);
+});
+
 test('leaves deleted, archived and manually continued chats alone before the single submission', async () => {
   for (const previous of [undefined, { ...prior, status: 8 },
+    { ...prior, messages: [{ user_type: 1, message_id: anchor.runId }] },
     { ...prior, messages: [...prior.messages, { user_type: 1, message_id: '3010' }] },
     { ...prior, messages: [{ ...prior.messages[0], local_message_id: 'foreign' }] }]) {
     const client = renderer({ prior: previous });

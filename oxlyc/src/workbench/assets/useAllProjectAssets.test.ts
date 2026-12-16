@@ -147,6 +147,26 @@ describe('shared all-project asset subscription', () => {
     expect(view.state.loading).toBe(false)
     expect(api.projects.list).not.toHaveBeenCalled()
   })
+
+  it('coalesces focus events, keeps the full previous list and applies external changes once', async () => {
+    const view = listen(['scope', 'p'])
+    await vi.runAllTimersAsync()
+    const previous = view.state.assets
+    api.assets.list.mockClear()
+    const last = deferred<{ items: ReturnType<typeof asset>[]; cursor: null }>()
+    api.assets.list.mockResolvedValueOnce({ items: [asset('renamed')], cursor: 'next' }).mockReturnValueOnce(last.promise)
+    for (let i = 0; i < 10; i++) window.dispatchEvent(new Event('focus'))
+    await vi.advanceTimersByTimeAsync(16)
+    expect(view.state.loading).toBe(false)
+    expect(api.assets.list).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(200)
+    expect(view.state.assets).toBe(previous)
+    expect(api.assets.list).toHaveBeenCalledTimes(2)
+    last.resolve({ items: [asset('new')], cursor: null })
+    await vi.runAllTimersAsync()
+    expect(view.state.assets.map(a => a.name).sort()).toEqual(['new.png', 'renamed.png'])
+    expect(view.state.loading).toBe(false)
+  })
   it('coalesces rapid refreshes and never publishes an invalidated in-flight page', async () => {
     const stale = deferred<{ items: ReturnType<typeof asset>[]; cursor: null }>()
     api.assets.list.mockReturnValueOnce(stale.promise).mockResolvedValue({ items: [asset('new')], cursor: null })

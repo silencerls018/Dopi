@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { DesignSwitch } from '../../design'
 import { getDesktopBridge } from '../../desktop/bridge'
 import { notifyNativeMediaRefresh } from '../../config/modelCatalogCache'
+import { watchMediaModelCatalog } from '../../config/nativeMediaRefresh'
 import { doubaoMediaPreview } from '../../../electron/ai/nativeMedia/doubaoModels'
 import { nativeMediaVendorKey, type NativeMediaKind, type NativeMediaModel, type NativeMediaProvider, type NativeMediaStatus } from '../../desktop/nativeMediaBridgeTypes'
 import { listWorkbenchModelCatalogModels, listWorkbenchModelCatalogVendors } from '../api/modelCatalogApi'
@@ -92,7 +93,18 @@ export function NativeMediaSettings({ provider, loggedIn, savedOnly = false }: {
   const refresh = React.useCallback(async (force = false) => {
     if (!api || locked.current) return
     locked.current = true; setBusy(true); setError('')
-    try { const next = await api.status(provider, force); if (alive.current) setStatus(next)
+    try {
+      const next = await api.status(provider, force)
+      if (next.menuUnavailable) {
+        if (alive.current) setStatus(previous => previous?.provider === provider
+          ? { ...next, capabilities: next.capabilities.map(cap => {
+            const saved = previous.capabilities.find(row => row.kind === cap.kind)
+            return { ...cap, models: saved?.models ?? [], lockedModels: saved?.lockedModels }
+          }) }
+          : next)
+        return
+      }
+      if (alive.current) setStatus(next)
       notifyNativeMediaRefresh()
     } catch (e) { if (alive.current) setError(e instanceof Error ? e.message : String(e)) }
     finally { locked.current = false; if (alive.current) setBusy(false) }
@@ -107,6 +119,12 @@ export function NativeMediaSettings({ provider, loggedIn, savedOnly = false }: {
     } else void refresh()
     return () => { active = false; alive.current = false }
   }, [api, provider, refresh, loggedIn, savedOnly])
+  React.useEffect(() => {
+    if (provider !== 'doubao' || savedOnly || !loggedIn) return
+    return watchMediaModelCatalog(next => {
+      if (!locked.current && alive.current) setStatus(next)
+    }, true)
+  }, [provider, savedOnly, loggedIn])
   const toggle = async (kind: NativeMediaKind, enabled: boolean) => {
     if (!api || locked.current) return
     locked.current = true; setBusy(true); setError('')

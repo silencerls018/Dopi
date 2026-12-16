@@ -26,9 +26,16 @@ describe("resolveNodeVisualSize — 真实渲染尺寸（连线锚点单一真�
     }
   });
 
-  it('retains the saved preview height for manual resizes and split tiles', () => {
+  it('fits a replacement inside the size limits without overwriting a user resize', () => {
     const manual = { ...portrait, size: { width: 400, height: 300 }, meta: { ...portrait.meta, previewHeight: 290, userResized: true } };
-    expect(resolveNodeVisualSize(node(manual))).toEqual({ width: 400, height: 290 });
+    expect(resolveNodeVisualSize(node(manual))).toEqual({ width: 292.5, height: 520 });
+    expect(resolveNodeVisualSize(node({ ...manual, result: { ...portrait.result, width: 1600, height: 900 } })))
+      .toEqual({ width: 400, height: 225 });
+    expect(manual.size).toEqual({ width: 400, height: 300 });
+    expect(manual.meta.previewHeight).toBe(290);
+  });
+
+  it('retains the saved preview height for split tiles', () => {
     for (const previewHeight of [520, 604]) {
       const split = { ...portrait, meta: { ...portrait.meta, previewHeight, source: 'image-grid-split-2x2' } };
       expect(resolveNodeVisualSize(node(split))).toEqual({ width: 340, height: previewHeight });

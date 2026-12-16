@@ -1,9 +1,17 @@
 import React from 'react'
-type EdgePaint = { id: string; path: string; incident: boolean; active: boolean; endX: number; endY: number; dot: boolean }
+import { ConnectionFlowCanvas } from './ConnectionFlowCanvas'
+import { useFlowPaused } from './useFlowPaused'
+import { useConnectionHighlightSpeed, useFlowColor, useFlowStyle } from './connectionHighlightPreference'
+import type { resolveCanvasEdgePreviewGeometry } from './canvasDragPreview'
+type EdgePaint = { id: string; curve: ReturnType<typeof resolveCanvasEdgePreviewGeometry>; incident: boolean; active: boolean; dot: boolean }
 
 /** Viewport-sized raster surface; SVG owns hit testing, keyboard access and drag previews. */
 export function CanvasEdgeRaster({ edges, highlight, strong, onReady }: { edges: EdgePaint[]; highlight: string; strong: boolean; onReady: (ready: boolean) => void }) {
   const ref = React.useRef<HTMLCanvasElement>(null)
+  const style = useFlowStyle()
+  const color = useFlowColor()
+  const speed = useConnectionHighlightSpeed()
+  const paused = useFlowPaused()
   const latest = React.useRef({ edges, highlight, strong, onReady })
   latest.current = { edges, highlight, strong, onReady }
   const paths = React.useMemo(() => {
@@ -11,8 +19,9 @@ export function CanvasEdgeRaster({ edges, highlight, strong, onReady }: { edges:
     const dots = [new Path2D(), new Path2D(), new Path2D()]
     for (const edge of edges) {
       const index = edge.active ? 2 : edge.incident ? 1 : 0
-      grouped[index].addPath(new Path2D(edge.path))
-      if (edge.dot) { dots[index].moveTo(edge.endX + 3.2, edge.endY); dots[index].arc(edge.endX, edge.endY, 3.2, 0, Math.PI * 2) }
+      const { path, endX, endY } = edge.curve
+      grouped[index].addPath(new Path2D(path))
+      if (edge.dot) { dots[index].moveTo(endX + 3.2, endY); dots[index].arc(endX, endY, 3.2, 0, Math.PI * 2) }
     }
     return { grouped, dots }
   }, [edges])
@@ -54,7 +63,7 @@ export function CanvasEdgeRaster({ edges, highlight, strong, onReady }: { edges:
       context.setTransform(dpr * zoom, 0, 0, dpr * zoom, dpr * camera.e, dpr * camera.f)
       const { grouped, dots } = pathsRef.current
       for (let index = 0; index < grouped.length; index++) {
-        context.globalAlpha = index === 0 ? 0.18 : 1
+        context.globalAlpha = index === 0 ? 0.34 : 1
         context.strokeStyle = color
         context.fillStyle = context.strokeStyle
         context.lineCap = 'round'
@@ -77,5 +86,8 @@ export function CanvasEdgeRaster({ edges, highlight, strong, onReady }: { edges:
     return () => { cancelAnimationFrame(frame); observer.disconnect(); themeObserver.disconnect(); resize.disconnect(); scheduleRef.current = () => {} }
   }, [])
   React.useLayoutEffect(() => scheduleRef.current(), [edges, highlight, strong])
-  return <canvas ref={ref} className="generation-canvas-v2__edge-raster absolute left-0 top-0 z-[2] origin-top-left pointer-events-none group-data-[dragging=true]/canvas:invisible" aria-hidden="true" />
+  return <>
+    <canvas ref={ref} className="generation-canvas-v2__edge-raster absolute left-0 top-0 z-[2] origin-top-left pointer-events-none group-data-[dragging=true]/canvas:invisible" aria-hidden="true" />
+    {!paused && <ConnectionFlowCanvas edges={edges} highlight={highlight} style={style} color={color} speed={speed} />}
+  </>
 }

@@ -55,6 +55,19 @@ await withProductionFixture('tests/ux/doubao-media-picker.fixture.tsx', 'doubao-
     await panel.getByRole('button', { name: '生成参数', exact: true }).click()
     await page.getByText('16:9', { exact: true }).waitFor()
     await page.getByText(kind === 'image' ? '透明背景' : '15s', { exact: true }).waitFor()
+    if (kind === 'video') {
+      await page.getByText('期望分辨率（仅写入提示词）', { exact: true }).waitFor()
+      for (const quality of ['480p', '1080p', '720p']) {
+        await page.getByText(quality, { exact: true }).click()
+        assert.equal((await snapshot()).meta.native_resolution, quality)
+      }
+      await page.getByText('16:9', { exact: true }).click()
+      await page.getByText('4s', { exact: true }).click()
+      assert.equal((await snapshot()).meta.native_duration, 4)
+      assert.equal((await snapshot()).meta.native_aspect_ratio, '16:9')
+      assert.equal((await snapshot()).meta.native_resolution, '720p')
+      assert.equal((await snapshot()).prompt, '保留这段提示词')
+    }
     await page.screenshot({ path: path.join(output, `doubao-${kind}-params.png`), animations: 'disabled' })
     await page.keyboard.press('Escape')
     await picker.click()
@@ -80,8 +93,29 @@ await withProductionFixture('tests/ux/doubao-media-picker.fixture.tsx', 'doubao-
       await other.waitFor()
       await report.waitFor({ state: 'hidden' })
       assert.equal((await snapshot()).meta.modelKey, vendor + '/seedance-2.0-mini')
-      await page.keyboard.press('Escape')
+      await panel.locator('.ProseMirror').click()
+      await other.waitFor({ state: 'detached' })
       console.log('PASS: text-only Doubao video reports the matched image and opens the model picker without creating an edge.')
+      await page.evaluate(() => window.doubaoPicker.changeVideos(false))
+      await picker.click()
+      await other.waitFor()
+      const added = page.getByRole('option', { name: /Seedance 2\.7/ })
+      await added.waitFor()
+      await doubao.waitFor()
+      assert.equal(await page.getByRole('option', { name: alternate }).count(), 0)
+      await picker.filter({ hasText: alternate }).getByText('暂不可用').waitFor()
+      assert.equal((await snapshot()).meta.modelKey, vendor + '/seedance-2.0-mini')
+      await page.evaluate(() => {
+        window.doubaoPicker.changeVideos(true)
+        window.dispatchEvent(new Event('focus'))
+      })
+      await page.getByRole('option', { name: alternate }).waitFor()
+      await added.waitFor({ state: 'detached' })
+      await picker.getByText('暂不可用').waitFor({ state: 'detached' })
+      assert.equal((await snapshot()).meta.modelKey, vendor + '/seedance-2.0-mini')
+      assert.equal((await snapshot()).prompt, '@Valeria Vance')
+      await page.keyboard.press('Escape')
+      console.log('PASS: opening the picker and returning to DOPI refresh the menu without changing the node.')
     }
     await toggle(false)
     await picker.click()
@@ -89,6 +123,20 @@ await withProductionFixture('tests/ux/doubao-media-picker.fixture.tsx', 'doubao-
     await doubao.waitFor({ state: 'detached' })
     await connect.waitFor()
     assert.equal((await snapshot()).meta.modelVendor, vendor, 'Disabling a provider must not silently switch the account')
+    if (kind === 'video') {
+      await page.keyboard.press('Escape')
+      const overlay = page.locator('[data-node-id="target"] .generation-canvas-v2-node__generating-overlay')
+      for (const [stage, message] of [['accepted', '豆包已受理'], ['confirmation', '请在豆包中确认'], ['checking', '重新查询']]) {
+        await page.evaluate(value => window.doubaoPicker.observe(value), stage)
+        await overlay.getByText(message, { exact: false }).waitFor()
+      }
+      await page.evaluate(() => window.doubaoPicker.observe('paused'))
+      await page.getByText(/豆包已受理，暂时无法确认进度/).waitFor()
+      await page.getByRole('button', { name: '查询结果' }).waitFor()
+      assert.equal(await page.getByRole('button', { name: '重试', exact: true }).count(), 0)
+      await page.screenshot({ path: path.join(output, 'doubao-video-recover.png'), animations: 'disabled' })
+      console.log('PASS: delayed video, confirmation and interrupted observation use the original task controls.')
+    }
 
     // The ordinary catalog configuration link should still work alongside
     // the direct account entry when there are no other enabled providers.
