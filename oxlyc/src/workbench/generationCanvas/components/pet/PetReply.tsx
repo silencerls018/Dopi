@@ -5,6 +5,7 @@ import { IconArrowsDiagonal, IconChevronRight, IconFlower, IconMessageCircle, Ic
 import { AiReplyActionButton } from '../../../ai/AiReplyActionButton'
 import { CANVAS_BLANK_CLICK_EVENT } from '../canvasPointerGestureModel'
 import { PetDialog } from './PetDialog'
+import { PET_NAME } from './petWords'
 import { AfterPetKnock, PetChoices } from './PetChoices'
 import type { CanvasChatQuestion } from '../../../../../electron/shared/canvasChat'
 import { petWorkLabel, type PetWorkPhase } from './petWork'
@@ -44,12 +45,13 @@ export function PetReply({ actor, phase, close, open, expand, copyText, choice, 
     host?.addEventListener(CANVAS_BLANK_CLICK_EVENT, dismissVisible)
     return () => host?.removeEventListener(CANVAS_BLANK_CLICK_EVENT, dismissVisible)
   }, [actor, close])
-  const card = choice ? <PetChoices actor={actor} close={close} open={open} expand={expand} {...choice} />
+  const card = choice && !choice.question.writingSkillPicker
+    ? <PetChoices actor={actor} close={close} open={open} expand={expand} {...choice} />
     : <PetDialog actor={actor} close={close} history={false} reply>
     <section className="pet-dialog__surface pet-reply" data-phase={phase}>
       <div className="pet-dialog__title" data-phase={phase}>
         <IconFlower size={17} stroke={1.8} aria-hidden="true" />
-        <strong>{en ? 'Canvas assistant' : '画布助手'}</strong>
+        <strong>{PET_NAME}</strong>
         <span className="pet-dialog__status" role="status">{petWorkLabel(phase, en)}</span>
         <button type="button" onClick={expand} aria-label={full} title={full}><IconArrowsDiagonal size={15} /></button>
         <button type="button" onClick={close} aria-label={dismiss} title={dismiss}><IconX size={16} /></button>

@@ -28,7 +28,9 @@ const temp = mkdtempSync(path.join(os.tmpdir(), 'dopi-drama-ui-'))
 const userData = path.join(temp, 'user')
 const entry = path.join(temp, 'main.cjs')
 const checkAssetResume = process.argv.includes('--breakdown-asset-resume')
-const checkVideoCardSwitch = process.argv.includes('--video-card-switch')
+const checkCategorySource = process.argv.includes('--category-source')
+const checkVideoCardSwitch = checkCategorySource || process.argv.includes('--video-card-switch')
+const checkManualAsset = process.argv.includes('--manual-asset')
 const checkSceneAnchor = process.argv.includes('--video-scene-anchor')
 const offlineVideo = checkVideoCardSwitch || checkSceneAnchor
 const originalZip = unzipSync(readFileSync(path.join(root, 'resources/drama-master-table/drama-master-table.zip')))
@@ -127,6 +129,8 @@ writeFileSync(
     process.argv.includes('--generation-resume') ? '(' + installResumeFixture.toString() + ')(ipcMain)' : '',
     "shell.openPath=async location=>{globalThis.dramaOpenedDirectory=location;return ''}",
     "shell.showItemInFolder=location=>{globalThis.dramaRevealedImage=location}",
+    checkCategorySource ? 'globalThis.testTrash = []; shell.trashItem = async file => {const fs=require("fs"), p=require("path"), root=' + JSON.stringify(temp)
+      + '; if(!fs.realpathSync(file).startsWith(fs.realpathSync(root)+p.sep)) throw Error("Outside test directory"); fs.renameSync(file,p.join(root,"trash-"+globalThis.testTrash.length));globalThis.testTrash.push(file)}' : '',
     'app.setAppPath(' + JSON.stringify(root) + ')',
     "app.on('browser-window-created',(_e,w)=>w.setOpacity(0))",
     'dialog.showSaveDialog=async()=>({canceled:false,filePath:globalThis.dramaBackupFixture || ' + JSON.stringify(path.join(temp, 'report.html')) + '})',
@@ -145,6 +149,9 @@ writeFileSync(
     'globalThis.dramaCanvasUsage=[];globalThis.dramaApiCalls=[]',
     `const handle = ipcMain.handle.bind(ipcMain)
      ipcMain.handle = (channel, handler) => {
+       if (${checkManualAsset} && ['oxlyc:native-canvas:start', 'oxlyc:tasks:run', 'oxlyc:tasks:grant-spend'].includes(channel)) {
+         return handle(channel, () => { (globalThis.manualAssetCalls ??= []).push(channel); throw Error('Manual asset entry must work offline') })
+       }
        if (${offlineVideo} && channel === 'oxlyc:tasks:run') return handle(channel, (_event, payload) => {
          (globalThis.videoCardRuns ??= []).push(payload)
          return { id:'video-card-input-audit', status:'failed', assets:[], error:'Offline fixture captured the video input' }
@@ -276,7 +283,8 @@ async function runChecks() {
   page.setDefaultTimeout(25000)
   const pageErrors = []
   page.on('pageerror', (e) => pageErrors.push(e.message))
-  await page.waitForLoadState('domcontentloaded')
+  // On a fresh profile the first BrowserWindow may still be showing about:blank.
+  await page.waitForURL(url => url.pathname.endsWith('/index.html'), { waitUntil: 'domcontentloaded' })
   const defaultDirectory = path.join(userData, 'writing-skills')
   assert.match(readFileSync(path.join(defaultDirectory, 'cinematic-director', 'SKILL.md'), 'utf8'), /name: cinematic-director/)
   await page.evaluate(async () => {
@@ -300,7 +308,7 @@ async function runChecks() {
   if (process.argv.includes('--outfit-references')) await seedOutfitCanvas(page)
   const canvasImage = process.argv.includes('--place-candidate') &&
     await (await import('./drama-place-candidate.mjs')).seedCanvasImage(page)
-  const videoCard = checkVideoCardSwitch && await (await import('./drama-video-card-switch.mjs')).seedVideoCardSwitch(page)
+  const videoCard = checkVideoCardSwitch && await (await import('./drama-video-card-switch.mjs')).seedVideoCardSwitch(page, checkCategorySource)
   const sceneAnchor = checkSceneAnchor && await (await import('./drama-video-scene-anchor.mjs')).seedSceneAnchor(page)
   const promptReferences = process.argv.includes('--prompt-reference-previews') && await seedPromptReferences(page)
   if (process.argv.includes('--scene-production')) {
@@ -329,7 +337,9 @@ async function runChecks() {
     return
   }
   if (videoCard) {
-    await (await import('./drama-video-card-switch.mjs')).verifyVideoCardSwitch(app, page, videoCard, pageErrors)
+    const checks = await import('./drama-video-card-switch.mjs')
+    if (checkCategorySource) await checks.verifyCategorySource(app, page, videoCard, pageErrors)
+    else await checks.verifyVideoCardSwitch(app, page, videoCard, pageErrors)
     assert.deepEqual(pageErrors, [])
     return
   }
@@ -579,6 +589,15 @@ async function runChecks() {
   const blockLibraryPopup = () => {
     const open = window.open.bind(window)
     window.open = (url, name, features) => name === 'oxlyc-drama-library' ? null : open(url, name, features)
+  }
+  if (checkManualAsset) {
+    const { verifyManualAsset } = await import('./drama-manual-asset.mjs')
+    const native = process.argv.includes('--native-window')
+    if (!native) await page.evaluate(blockLibraryPopup)
+    await verifyManualAsset({ app, page, native, pageErrors, root, temp, sample })
+    assert.deepEqual(pageErrors, [])
+    assert.deepEqual(await app.evaluate(() => globalThis.manualAssetCalls || []), [])
+    return
   }
   if (process.argv.includes('--library-close-lifecycle')) {
     await verifyLibraryCloseLifecycle(app, page, blockLibraryPopup)

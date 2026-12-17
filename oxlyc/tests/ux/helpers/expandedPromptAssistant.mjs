@@ -1,3 +1,4 @@
+/* global document */
 import assert from 'node:assert/strict'
 import path from 'node:path'
 
@@ -142,12 +143,12 @@ export async function checkAssistantLayout(page, node, output) {
       await page.setViewportSize({ width: 1500, height: 950 })
       const savedDraft = await input.inputValue()
       await input.fill('')
-      assert.ok(await checkBottomLayout() < 145)
-      const suggestion = assistant.locator('.canvas-assistant__suggestions button').first()
-      await suggestion.click()
-      assert.equal(await input.inputValue(), '帮我整理画布里的文字')
+      assert.ok(await checkBottomLayout() <= compactHeight + 1, 'Clearing the draft must not open an extra row')
+      assert.equal(await assistant.locator('.canvas-assistant__suggestions button').count(), 0)
+      assert.equal(await assistant.locator('.canvas-assistant__idle-mark').isVisible(), false)
+      await page.keyboard.insertText('核对镜头')
+      assert.equal(await input.inputValue(), '核对镜头')
       assert.ok(await input.evaluate(el => el === document.activeElement))
-      assert.ok(!await suggestion.isVisible())
       await input.fill(savedDraft + '\n' + '请核对这场戏的动作、场景和资产引用。\n'.repeat(55))
       assert.ok(await input.evaluate(el => el.scrollHeight > el.clientHeight))
       assert.ok(await checkBottomLayout() > compactHeight + 60)

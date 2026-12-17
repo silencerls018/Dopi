@@ -57,16 +57,20 @@ import { openWorkspaceFolder, selectWorkspaceFolder } from "./workspace/workspac
 import { getProjectsRoot } from "./runtimePaths";
 import { openProjectFolderPath, registerProjectArchiveIpc } from "./workspace/projectArchiveIpc";
 import { findExtractedProjectFolder } from "./workspace/projectTransfer";
-import { listWorkspaceFiles, resolveWorkspaceFilePath } from "./workspace/workspaceFileIndex";
+import { resolveWorkspaceFilePath } from "./workspace/workspaceFileIndex";
+import { listWorkspaceFilesForProject } from "./workspace/workspaceFileScan";
 import { registerWorkspaceFileDeleteIpc } from "./workspace/workspaceFileDelete";
 import { handleAssistantFile } from './workspace/assistantFile';
 import { projectIdFromUrl } from './ai/canvasProjectWindow';
 import { activateSceneFolder, deleteSceneFolder, ensureSceneFolder, renameSceneFolder } from "./workspace/sceneFolder";
 import { logCrash } from "./crashLog";
+import { observeMainLoopDelays } from "./window/mainWindowDiagnostics";
 import { installMainProcessLifecycle } from "./mainProcessLifecycle";
 import { registerHermesAgentChatIpc } from "./ai/hermes/agentChatIpc";
 import { registerLibtvMcpIpc } from './catalog/libtvMcpIpc';
 import { registerLibtvCanvasIpc } from './catalog/libtvCanvasIpc';
+import { initializeUpdreamIdentity } from './catalog/updreamProcess';
+import { registerUpdreamIpc } from './catalog/updreamIpc';
 import { registerOiioiiIpc } from './catalog/oiioiiIpc';
 import { registerTapnowIpc } from './catalog/tapnowIpc';
 import { registerMediaCliIpc } from './catalog/mediaCliIpc';
@@ -133,6 +137,7 @@ import { desktopT, registerI18nIpc, setDesktopLocale } from "./i18n";
 import { registerSettingsIpc } from "./settings/registerSettingsIpc";
 import { registerModelSettingsIpc } from './catalog/settingsIpc';
 import { readGraphicsSettings } from "./settings/graphicsSettings";
+import { initializeInterfaceScale } from "./window/interfaceScale";
 import { registerProductionRunIpc } from "./productionRun/productionRunIpc";
 import { registerRoleProfileIpc } from "./roles/roleProfileIpc";
 import { registerAgentWorkStatusIpc } from "./kanban/agentWorkStatusIpc";
@@ -208,6 +213,7 @@ if (process.platform === "win32") {
 const isMcpStdio = process.env.OXLYC_MCP_STDIO === "1";
 const allowE2eMultiInstance = process.env.OXLYC_E2E_ALLOW_MULTI_INSTANCE === "1";
 const hasSingleInstanceLock = isMcpStdio ? false : allowE2eMultiInstance ? true : app.requestSingleInstanceLock();
+if (hasSingleInstanceLock) initializeInterfaceScale();
 const releaseArchiveOpens = hasSingleInstanceLock ? listenForProjectArchives() : undefined;
 if (!isMcpStdio && !allowE2eMultiInstance) {
   if (!hasSingleInstanceLock) {
@@ -638,6 +644,7 @@ async function registerIpc(): Promise<void> {
   });
   registerLibtvMcpIpc();
   registerLibtvCanvasIpc();
+  registerUpdreamIpc();
   registerOiioiiIpc();
   registerTapnowIpc();
   registerMediaCliIpc();
@@ -722,20 +729,8 @@ async function registerIpc(): Promise<void> {
       },
     }),
   );
-  ipcMain.handle("oxlyc:workspace:list-files", (_event, payload) => {
-    const projectId = String((payload as { projectId?: unknown } | null)?.projectId || "").trim();
-    if (!projectId) throw new Error("projectId is required");
-    const project = readProject(projectId) as { lastKnownRootPath?: unknown } | null;
-    const rootPath = typeof project?.lastKnownRootPath === "string" ? project.lastKnownRootPath : "";
-    if (!rootPath) throw new Error("Project folder is unavailable");
-    return listWorkspaceFiles({
-      rootPath,
-      maxFiles:
-        typeof (payload as { limit?: unknown } | null)?.limit === "number"
-          ? (payload as { limit: number }).limit
-          : undefined,
-    });
-  });
+  ipcMain.handle("oxlyc:workspace:list-files", (_event, payload) =>
+    listWorkspaceFilesForProject(payload, projectDirById));
   ipcMain.handle("oxlyc:workspace:reveal-file", (_event, payload) => {
     const projectId = String((payload as { projectId?: unknown } | null)?.projectId || "").trim();
     const relativePath = String((payload as { relativePath?: unknown } | null)?.relativePath || "").trim();
@@ -1022,7 +1017,7 @@ if (hasSingleInstanceLock)
   app
     .whenReady()
     .then(async () => {
-      await Promise.all([initializeCatalogKeys(true), initializeMusicKeys(), initializeLibtvMcpKeys()]);
+      await Promise.all([initializeCatalogKeys(true), initializeMusicKeys(), initializeLibtvMcpKeys(), initializeUpdreamIdentity(true)]);
       initializePortableHermesRuntime(async () => {
         provisionFilmCrewProfiles();
         syncGeneralApiRuntimeToMainProfile();
@@ -1059,7 +1054,7 @@ if (hasSingleInstanceLock)
       powerMonitor.on("resume", kickRendererViewport);
       // A locked OS keyring at startup can become available later.
       powerMonitor.on("unlock-screen", () => {
-        void Promise.all([initializeCatalogKeys(true), initializeMusicKeys(), initializeLibtvMcpKeys()])
+        void Promise.all([initializeCatalogKeys(true), initializeMusicKeys(), initializeLibtvMcpKeys(), initializeUpdreamIdentity(true)])
           .catch(() => console.warn("[oxlyc:desktop] 暂时无法重新加载系统凭据。"));
       });
       // 写入内置模型种子（Seedance 等主流模型档案）；幂等、存在即跳过，不覆盖用户已有记录。
@@ -1073,6 +1068,7 @@ if (hasSingleInstanceLock)
       await applyProxyAtBoot().catch(error => console.error('[oxlyc:desktop] proxy boot failed:', error));
       await registerIpc();
       const mainWindow = await createWindow();
+      app.once("will-quit", observeMainLoopDelays(powerMonitor));
       releaseArchiveOpens?.();
       // Let Chromium present the shell before account probes/profile I/O. Hidden
       // windows may not run rAF, so the bounded fallback also permits background use.

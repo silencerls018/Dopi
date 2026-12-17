@@ -85,6 +85,16 @@ it('provides only an explicitly labelled initial video frame', async () => {
   } finally { await f.cleanup() }
 })
 
+it('previews only static webpage text in Hermes when the OS omits the MIME type', async () => {
+  const f = await mediaFixture('示例.xhtml', Buffer.from('<html><body><script>unsafe()</script><p>镜头一</p><p>镜头二</p></body></html>'))
+  try {
+    const content = await hermesCanvasAttachmentContent(f.attachments, scope, f.deps)
+    expect(content).toHaveLength(2)
+    expect(JSON.parse((content[1] as { text: string }).text)).toMatchObject({ kind: 'document', text: '镜头一\n镜头二', complete: true })
+    expect(JSON.stringify(content)).not.toContain('unsafe')
+  } finally { await f.cleanup() }
+})
+
 it('sends a bounded first DOCX page and continues from its exact leased offset', async () => {
   const story = '门卫：请开门。\n'.repeat(1500) + '剧情结尾。'
   const bytes = Buffer.from(zipSync({

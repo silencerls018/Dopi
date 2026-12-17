@@ -2,8 +2,10 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { createHash } from 'node:crypto';
 import { AUTOMATIC_MODEL_PROTOCOL, evaluateWithWatchdog, runtimeParameters, sendChatCompletion } from './upstream/protocol.mjs';
 import { messageBlocks, messageText, readTurn } from './upstream/turns.mjs';
+import { confirmedTurn, parameterReview, sendVideoConfirmation } from './videoConfirmation.mjs';
 import { uploadReferenceMedia, attachmentKey } from './mediaAttachments.mjs';
 import { checkVideoReferences, videoReferenceLimits } from './videoReferences.mjs';
+import { storedConversationMode } from './conversation-mode.mjs';
 
 const skills = {
   image: { instruction: 4, skill: 3, prefix: '生成图片：', family: 'seedream-' },
@@ -123,8 +125,8 @@ function framedImagePrompt(prompt, ratio) {
     '）。如描述、参考图或历史对话中的画幅与此不同，请以本次设置为准。';
 }
 
-// The canvas has already ordered and filtered attachments. Expand only tokens
-// that have a matching file in this turn, never a reference from chat history.
+// Document the ordered attachments outside the prompt. Never rewrite the
+// user's wording or bind unmatched tokens to a previous turn's uploads.
 function videoPrompt(input, name, ratio, resolution) {
   const { prompt, parameters, referenceImages = [], referenceVideos = [], referenceAudios = [] } = input;
   const media = {
@@ -132,24 +134,23 @@ function videoPrompt(input, name, ratio, resolution) {
     video: [referenceVideos.length, '段参考视频'],
     audio: [referenceAudios.length, '段参考音频'],
   };
-  const text = prompt.replace(/(?<![\w.@])@(image|video|audio)([1-9]\d*)(?![\w])/gi, (token, kind, number, offset) => {
+  const bindings = new Map();
+  for (const [token, kind, number] of prompt.matchAll(/(?<![\w.@])@(image|video|audio)([1-9]\d*)(?![\w])/gi)) {
     const [count, unit] = media[kind.toLowerCase()];
-    const n = Number(number);
-    if (n > count) return token;
-    const digits = '零一二三四五六七八九';
-    const tens = n < 10 ? '' : (n < 20 ? '' : digits[Math.floor(n / 10)]) + '十';
-    const ordinal = tens + (n % 10 ? digits[n % 10] : '');
-    const action = unit === '张参考图' && /^[ \t]*(?:正在|在)/.test(prompt.slice(offset + token.length));
-    return '第' + ordinal + unit + (action ? '中的主体' : '');
-  });
+    if (Number(number) <= count) bindings.set(token, token + ' 指第 ' + number + ' ' + unit);
+  }
   const framing = ratio === 'auto' ? '自动选择画幅' : '画幅比例为 ' + ratio;
-  const quality = resolution ? '，分辨率为 ' + resolution
-    : parameters.preferred_resolution ? '，期望分辨率为 ' + parameters.preferred_resolution : '';
+  const quality = resolution || parameters.preferred_resolution;
+  const resolutionText = quality ? '分辨率为 ' + quality : '分辨率为默认';
   const uploads = [referenceImages.length && referenceImages.length + ' 张图片',
     referenceVideos.length && referenceVideos.length + ' 段视频',
     referenceAudios.length && referenceAudios.length + ' 段音频'].filter(Boolean);
-  const scope = uploads.length ? '请仅参考本次上传的 ' + uploads.join('、') + '。' : '仅按本条描述生成，不使用历史素材。';
-  return `请使用 ${name} 生成 ${parameters.duration} 秒的视频，${framing}${quality}。${scope}\n${text}`;
+  const mode = referenceImages.length ? '图生视频' : uploads.length ? '参考素材生成视频' : '文生视频';
+  const scope = uploads.length ? '请仅参考本次上传的 ' + uploads.join('、') + '。' : '请勿使用历史素材。';
+  const mapping = bindings.size ? [...bindings.values()].join('，') + '。' : '';
+  // The canvas submits one independent task per requested output.
+  return `请使用 ${name} 生成 1 个 ${parameters.duration} 秒的视频。生成方式为${mode}，${framing}，${resolutionText}。\n` +
+    `${scope}${mapping}\n\n我的提示词原文：\n${prompt}\n\n请严格按照我的提示词原文生成视频，不要改写、润色、扩写或删减我的提示词。`;
 }
 
 export function mediaRequest(input, choices) {
@@ -216,8 +217,8 @@ function verificationFor(request, kind) {
   };
 }
 
-// Do not put private reply text, arbitrary server details or links into the
-// node or job log. Plain text can prompt a check but never ends observation.
+// Classify only the bound assistant reply. The node never receives arbitrary
+// text or links. A request for input can pause observation, not fail a job.
 function replyHint(reply) {
   const detail = parse(reply?.ext?.error_details);
   const text = [detail?.message, detail?.error_msg, reply && messageText(reply)].filter(v => typeof v === 'string').join(' ');
@@ -225,7 +226,20 @@ function replyHint(reply) {
     return 'quota';
   if (/未通过(?:内容|安全)?审核|审核不通过|不符合(?:内容|平台|社区)(?:安全)?(?:规范|要求|规定)|违反社区规范/.test(text))
     return 'review';
-  if (/请(?:先|点击|前往豆包)?确认|需要(?:你|您)?确认|(?:暂时)?无法(?:为你|为您)?生成/.test(text)) return 'attention';
+  const plain = text.replace(/[\s*#]/gu, '');
+  if (/(?:暂时)?无法(?:为你|为您)?生成|不能为(?:你|您)生成/u.test(plain)) return 'attention';
+  if (/无需确认|不需要确认|已确认|已经确认|正在生成|已开始生成|已提交生成|生成中/u.test(plain)) return;
+  if (/(?:请|需要)(?:您|你|先|点击|前往豆包){0,3}确认(?:一下)?(?:以下|上述|这些|生成|视频|图片|的){0,4}(?:参数|设置|是否生成|开始生成)|(?:视频|图片|图像)生成参数确认|确认(?:参数|设置)?后(?:我|才|将|再|就|即可|为你|为您|开始){0,6}生成/u.test(plain))
+    return 'confirmation';
+}
+
+function needsInput(result, replies) {
+  if (result.status === 'waiting_input') return 'confirmation';
+  if (result.status !== 'completed') return;
+  const latest = result.reply?.messageId;
+  const reply = latest == null ? replies.at(-1) : replies.find(m => String(m.message_id) === String(latest));
+  const hint = replyHint(reply);
+  if (hint) return hint === 'confirmation' ? 'confirmation' : 'attention';
 }
 
 function failureMessage(reply) {
@@ -235,15 +249,17 @@ function failureMessage(reply) {
   return '豆包已报告生成失败，请在豆包中查看本次任务。';
 }
 
-export function mediaResult(snapshot, receipt, kind, request, onProgress) {
-  const { root, messages, result } = snapshot;
+function terminalMediaError(message) {
+  return Object.assign(new Error(message), { code: 'DOUBAO_MEDIA_STOPPED' });
+}
+
+function originalMediaProof({ root, result }, receipt, kind, request) {
   if (result.conversationId !== receipt.conversationId || String(root.message_id) !== receipt.runId ||
       (root.local_message_id && root.local_message_id !== receipt.localMessageId))
     throw new Error('豆包会话与本次提交不一致，已停止读取。');
   const proof = request.mediaAbility ? verificationFor(request, kind) : request;
   const stored = parse(root.ext?.chat_ability);
   const wanted = proof.controls;
-  const requestedRatio = wanted.ratio;
   if (stored) {
     const params = parse(stored.ability_param);
     const actual = kind === 'image' ? params?.ability_param : params;
@@ -251,11 +267,22 @@ export function mediaResult(snapshot, receipt, kind, request, onProgress) {
       .some(key => wanted[key] != null && actual?.[key] !== wanted[key]))
       throw new Error('豆包会话中的模型或参数与本次选择不一致，请检查原任务。');
   }
+  return { proof, stored, root };
+}
+
+export function mediaResult(snapshot, receipt, kind, request, onProgress) {
+  return creationResult(snapshot, receipt.runId, kind, originalMediaProof(snapshot, receipt, kind, request), onProgress);
+}
+
+// A text confirmation has no media controls of its own. Always validate the
+// original upload and selected model, even when the creation is on the reply.
+function creationResult({ messages, result }, runId, kind, { proof, stored, root }, onProgress) {
+  const requestedRatio = proof.controls.ratio;
   // Never pick a markdown URL, search result, quoted attachment or cover.
   const replies = messages.filter(m => m.user_type === 2 && !m.status
-    && String(m.bot_reply_message_id || m.ext?.chat_id) === receipt.runId);
-  if (result.status === 'cancelled') throw new Error('豆包已停止本次生成。');
-  if (result.status === 'failed') throw new Error(failureMessage(replies.at(-1)));
+    && String(m.bot_reply_message_id || m.ext?.chat_id) === runId);
+  if (result.status === 'cancelled') throw terminalMediaError('豆包已停止本次生成。');
+  if (result.status === 'failed') throw terminalMediaError(failureMessage(replies.at(-1)));
   const hasAttachments = proof.attachmentDigest !== digest([]);
   let actualModel;
   const videoReports = new Map();
@@ -275,7 +302,7 @@ export function mediaResult(snapshot, receipt, kind, request, onProgress) {
       if (models.length !== 1 || typeof models[0] !== 'string' || !/^Seedance[ -][a-z0-9. -]{1,72}$/i.test(models[0]))
         throw new Error('无法确认豆包回报的视频型号，请查看豆包原任务，避免重复消耗额度。');
       for (const entry of videos) videoReports.set(entry.video, models[0]);
-    } else if (!names.includes(request.modelName)) {
+    } else if (!names.includes(proof.modelName)) {
       // Desktop image edits can be routed to a different Seedream version.
       // Retain the paid result only for this exact reference-bound request,
       // and report the billed model separately from the user's selection.
@@ -321,18 +348,35 @@ export function mediaResult(snapshot, receipt, kind, request, onProgress) {
     if (video) return { vid: video.vid, ...(videoReports.has(video) ? { actualModel: videoReports.get(video) } : {}) };
   }
   if (items.length && items.every(item => item.status === 4 || (kind === 'image' && item.status === 3)))
-    throw new Error(failureMessage(replies.at(-1)));
+    throw terminalMediaError(failureMessage(replies.at(-1)));
 
   // is_finish belongs to the chat reply. The creation card can arrive minutes
   // later. Do not infer a failed or completed generation from text alone.
   const active = items.some(item => item.status === 1 || (kind === 'video' && item.status === 2)) ||
     replies.some(m => messageBlocks(m).some(b => b.content?.creation_loading_block) ||
       (parse(m.ext?.async_job)?.status === 1 && parse(m.ext?.ai_creation_tool_list)?.some?.(tool => tool?.file_type === kind)));
-  if (result.status === 'waiting_input') onProgress?.('confirmation');
-  else if (active) onProgress?.('generating');
-  else if (result.status === 'completed' && replyHint(replies.at(-1))) onProgress?.('attention');
-  else onProgress?.('accepted');
+  const busy = active || result.tasks?.running || result.tasks?.unknown;
+  onProgress?.(busy ? 'generating' : needsInput(result, replies) || 'accepted');
   return null;
+}
+
+function hasLaterQuestion({ conversation, root }) {
+  const index = m => BigInt(m.index_in_conv || m.message_id || 0);
+  return conversation.messages.some(m => m.user_type === 1 && !m.status && index(m) > index(root));
+}
+
+// A reply in the desktop app can start another turn. Its creation is not
+// proof of a result for this receipt, and we should not ask for another reply.
+function pauseReason(snapshot, kind, state) {
+  if (kind !== 'video' || state !== 'confirmation') return state;
+  if (hasLaterQuestion(snapshot)) return 'continued';
+  // A native question or an approval may concern permissions, not generation.
+  // Only suggest a reply for an explicit, finished video parameter recap.
+  const { result } = snapshot;
+  if (result.status === 'completed' && !result.pending?.length &&
+      /视频生成参数确认|请(?:您|你)?先?确认(?:一下)?(?:以下|上述)?(?:视频)?(?:生成)?参数/u.test(
+        (result.reply?.text || '').replace(/[\s*#]/gu, ''))) return 'parameters';
+  return state;
 }
 
 // Recheck the accepted turn for this project and account. A failed request
@@ -351,12 +395,13 @@ async function projectConversation(client, previous) {
     throw new Error('无法核对豆包项目对话，未提交生成。请检查桌面端连接。', { cause: error });
   }
   const { root, conversation } = snapshot;
+  if (storedConversationMode(conversation) !== 'chat') return null;
   if ((conversation.status != null && conversation.status !== 1) || root.status ||
       (root.local_message_id ? root.local_message_id !== localMessageId : !root.ext?.chat_ability)) return null;
+  // A subsequent queued node must not answer an unresolved confirmation.
+  if (needsInput(snapshot.result, snapshot.messages.filter(m => !m.status)) === 'confirmation') return null;
   // If the user has continued this chat by hand, leave that history alone.
-  const index = m => BigInt(m.index_in_conv || m.message_id || 0);
-  const newer = conversation.messages.some(m => m.user_type === 1 && !m.status && index(m) > index(root));
-  return newer ? null : conversationId;
+  return hasLaterQuestion(snapshot) ? null : conversationId;
 }
 
 export async function generateMedia(client, options, signal, check, onSubmitted) {
@@ -393,7 +438,7 @@ export async function generateMedia(client, options, signal, check, onSubmitted)
   const turn = { conversationId: receipt.conversationId, runId: receipt.runId, localMessageId: receipt.localMessageId };
   const proof = verificationFor(request, kind);
   onSubmitted?.(turn.conversationId, turn, proof);
-  const result = await collectMedia(client, turn, kind, proof, signal, check, options.onProgress);
+  const result = await collectMedia(client, turn, kind, proof, signal, check, options.onProgress, options.onConversationMode);
   return { ...result, turn };
 }
 
@@ -401,11 +446,31 @@ function lookupPending(message, cause) {
   return Object.assign(new Error(message, { cause }), { code: 'DOUBAO_MEDIA_PENDING' });
 }
 
-export async function collectMedia(client, receipt, kind, request, signal, check, onProgress) {
+export async function reviewVideoConfirmation(client, receipt, proof, signal, check) {
+  signal.throwIfAborted();
+  await check();
+  const snapshot = await readTurn(client, receipt.conversationId, { runId: receipt.runId, deadline: Date.now() + 10000 });
+  await check();
+  signal.throwIfAborted();
+  const source = originalMediaProof(snapshot, receipt, 'video', proof);
+  let state;
+  const result = creationResult(snapshot, receipt.runId, 'video', source, value => { state = value; });
+  if (result || pauseReason(snapshot, 'video', state) !== 'parameters')
+    throw lookupPending('原任务状态已变化，请先查询结果。');
+  const { token, text } = parameterReview(snapshot, source, receipt);
+  return { token, text };
+}
+
+export async function collectMedia(client, receipt, kind, request, signal, check, onProgress, onConversationMode, options = {}) {
+  let confirmation = options.confirmation;
+  let confirm = options.confirmationToken !== undefined;
+  if ((confirm && confirmation) || ((confirm || confirmation) && kind !== 'video'))
+    throw lookupPending('本次任务不可再次确认，请查询结果。');
   // A chat reply can precede the completed creation, especially for video.
-  // Observe only the accepted question, with no second dispatch on any error.
+  // Observe the original question and, if sent, only its recorded confirmation.
   const deadline = Date.now() + (kind === 'image' ? 10 : 60) * 60_000;
-  let readFailures = 0, urlFailures = 0;
+  let readFailures = 0, urlFailures = 0, missingConfirmation = 0;
+  let pendingInput;
   while (Date.now() < deadline) {
     signal.throwIfAborted();
     let snapshot;
@@ -416,13 +481,73 @@ export async function collectMedia(client, receipt, kind, request, signal, check
       readFailures = 0;
     } catch (error) {
       signal.throwIfAborted();
+      if (confirm) throw lookupPending('无法重新核对豆包原对话，未发送确认。请查询原任务。');
       snapshot = null;
+      pendingInput = undefined;
       onProgress?.('checking');
       // A new conversation may take a few reads to appear in the client's history.
       if (++readFailures > 5) throw lookupPending('豆包已受理，暂时无法确认进度。请检查豆包连接和登录账号，再重新拉取原任务。', error);
     }
     if (snapshot) {
-      const result = mediaResult(snapshot, receipt, kind, request, onProgress);
+      // Never re-send or drop a paid result when the desktop reports a different mode.
+      const mode = storedConversationMode(snapshot.conversation);
+      if (mode !== 'unknown') onConversationMode?.(mode);
+      let state, reason, result;
+      let current = snapshot;
+      try {
+        const source = originalMediaProof(snapshot, receipt, kind, request);
+        result = creationResult(snapshot, receipt.runId, kind, source, value => { state = value; });
+        reason = pauseReason(snapshot, kind, state);
+        if (confirm) {
+          // A completed or active original wins the race with the button. A
+          // changed or missing recap cannot carry this click to a later turn.
+          confirm = false;
+          if (!result && reason === 'parameters') {
+            const review = parameterReview(snapshot, source, receipt);
+            await check();
+            signal.throwIfAborted();
+            confirmation = await sendVideoConfirmation(client, receipt, review, options, signal);
+            onProgress?.('accepted');
+            continue;
+          }
+          if (!result && state === 'accepted')
+            throw lookupPending('豆包原回复已变化，未发送确认。请查询原任务。');
+        }
+        if (!result && confirmation && state !== 'generating') {
+          const followup = confirmedTurn(snapshot, source, receipt, confirmation, options.onConfirmation);
+          if (followup) {
+            confirmation = followup.record;
+            missingConfirmation = 0;
+            current = followup;
+            result = creationResult(current, confirmation.runId, kind, source, value => { state = value; });
+            reason = 'sent';
+          } else {
+            if (++missingConfirmation > 3) throw Object.assign(lookupPending('暂未查到确认消息，请稍后再查。'),
+              { doubaoPauseReason: confirmation.runId ? 'sent' : 'uncertain' });
+            state = 'checking';
+          }
+        }
+      } catch (error) {
+        signal.throwIfAborted();
+        if (error?.code === 'DOUBAO_MEDIA_PENDING' || error?.code === 'DOUBAO_MEDIA_STOPPED') throw error;
+        if (confirmation || options.confirmationToken !== undefined) {
+          throw Object.assign(lookupPending('无法核对本次视频，请查看原任务。', error),
+            { doubaoPauseReason: confirmation ? confirmation.runId ? 'sent' : 'uncertain' : undefined });
+        }
+        throw error;
+      }
+      if (!result) onProgress?.(reason === 'continued' || (confirmation && (state === 'confirmation' || state === 'attention'))
+        ? 'checking' : state);
+      // Text may precede a live creation card. Require two consecutive
+      // observations of the same request for input before releasing the queue.
+      if (state === 'confirmation' || state === 'attention') {
+        const id = current.result.reply?.messageId ?? current.result.pending?.[0]?.messageId;
+        if (pendingInput?.reason === reason && pendingInput.id === id) {
+          throw Object.assign(lookupPending('请查看豆包原对话，本次查询没有返回生成结果。'),
+            { doubaoPauseReason: reason });
+        }
+        pendingInput = { reason, id };
+      } else pendingInput = undefined;
       if (result) {
         onProgress?.('retrieving');
         let url;

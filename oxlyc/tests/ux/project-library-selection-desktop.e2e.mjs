@@ -134,7 +134,7 @@ try {
         await workspace.evaluate(el => { el.scrollTop = el.scrollHeight })
         await rolePicker.click({ trial: true, timeout: 3000 })
         assert.ok(await workspace.evaluate(el => el.scrollTop > 0 && getComputedStyle(el).overflowY === 'auto'))
-        assert.ok((await workspace.locator('.creation-background-toggle').boundingBox()).height >= 32)
+        assert.ok((await workspace.getByRole('button', { name: '星空背景', exact: true }).boundingBox()).height >= 32)
       } finally {
         await device.send('Emulation.clearDeviceMetricsOverride')
         await device.detach()

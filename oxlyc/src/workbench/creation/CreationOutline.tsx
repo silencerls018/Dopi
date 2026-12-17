@@ -1,11 +1,10 @@
 import React from 'react'
-import { IconChevronDown, IconChevronRight, IconMovie, IconSparkles, IconUpload, IconVideo } from '@tabler/icons-react'
+import { IconChevronDown, IconChevronRight, IconMovie, IconUpload, IconVideo } from '@tabler/icons-react'
 import { useTranslation } from 'react-i18next'
-import { alertDialog, confirmDialog } from '../../design'
 import { cn } from '../../utils/cn'
 import { useWorkbenchStore } from '../workbenchStore'
 import { extractWorkbenchDocumentText } from './creationAiModes'
-import { parseScriptScenes, scriptTextToTiptapContent, shotBelongsToScene, type ScriptScene } from './scriptOutline'
+import { parseScriptScenes, shotBelongsToScene, type ScriptScene } from './scriptOutline'
 import {
   FULL_DOCUMENT_SCENE_CODE,
   latestDirectorPromptArchiveForScene,
@@ -27,62 +26,26 @@ type Props = {
   activePromptKey: string
   onSelectFull: () => void
   onSelectScene: (scene: ScriptScene) => void
-  onSelectShot: (index: number) => void
+  onSelectShot: (index: number, scene?: ScriptScene) => void
   onSelectPrompt: (selection: ArchivedPromptSelection) => void
-  starfieldEnabled: boolean
-  onToggleStarfield: () => void
+  importing: boolean
+  importScript: () => void
 }
 
-export default function CreationOutline({ activeSceneId, activeShotIndex, activePromptKey, onSelectFull, onSelectScene, onSelectShot, onSelectPrompt, starfieldEnabled, onToggleStarfield }: Props): JSX.Element {
+export default function CreationOutline({ activeSceneId, activeShotIndex, activePromptKey, onSelectFull, onSelectScene, onSelectShot, onSelectPrompt, importing, importScript }: Props): JSX.Element {
   const { t } = useTranslation()
   const workbenchDocument = useWorkbenchStore((state) => state.workbenchDocument)
-  const setWorkbenchDocument = useWorkbenchStore((state) => state.setWorkbenchDocument)
   const storyboardPlan = useWorkbenchStore((state) => state.storyboardPlan)
   const directorPromptArchive = useDirectorPromptArchiveStore((state) => state.entries)
   const setStoryboardEditorOpen = useWorkbenchStore((state) => state.setStoryboardEditorOpen)
   const text = React.useMemo(() => extractWorkbenchDocumentText(workbenchDocument), [workbenchDocument])
   const scenes = React.useMemo(() => parseScriptScenes(text), [text])
   const [collapsed, setCollapsed] = React.useState<Set<string>>(() => new Set())
-  const [importing, setImporting] = React.useState(false)
   const fullPromptArchive = latestDirectorPromptArchiveForScene(directorPromptArchive, FULL_DOCUMENT_SCENE_CODE)
 
   // Keep manual folds while editing the text of an existing scene.
   const sceneIds = JSON.stringify(scenes.map(scene => scene.id))
   React.useEffect(() => { setCollapsed(new Set()) }, [sceneIds])
-
-  const importScript = async (): Promise<void> => {
-    if (!window.oxlycDesktop?.script?.import || importing) return
-    if (text.trim()) {
-      const confirmed = await confirmDialog({
-        title: t('creationOutline.importTitle'),
-        message: t('creationOutline.replaceMessage'),
-        confirmLabel: t('creationOutline.continueImport'),
-        cancelLabel: t('common.cancel'),
-      })
-      if (!confirmed) return
-    }
-    setImporting(true)
-    try {
-      const result = await window.oxlycDesktop.script.import()
-      if (!result.ok) {
-        await alertDialog({ title: t('creationOutline.importFailed'), message: result.error || t('creationOutline.readFailed') })
-        return
-      }
-      if (result.canceled || !result.text) return
-      const title = (result.fileName || t('creationOutline.importTitle')).replace(/\.[^.]+$/, '')
-      setWorkbenchDocument({
-        version: 1,
-        title,
-        contentJson: { type: 'doc', content: scriptTextToTiptapContent(result.text) },
-        updatedAt: Date.now(),
-      })
-      setStoryboardEditorOpen(false)
-    } catch (error) {
-      await alertDialog({ title: t('creationOutline.importFailed'), message: error instanceof Error ? error.message : String(error) })
-    } finally {
-      setImporting(false)
-    }
-  }
 
   const shots = storyboardPlan?.shots || []
   const orphanShots = scenes.length > 1
@@ -91,10 +54,9 @@ export default function CreationOutline({ activeSceneId, activeShotIndex, active
 
   return (
     <aside className="creation-outline w-[210px] min-w-[180px] min-h-0 shrink-0 flex flex-col border border-oxlyc-line rounded-oxlyc bg-oxlyc-paper overflow-hidden">
-      <div className="h-11 shrink-0 flex items-center justify-between gap-2 px-3 border-b border-oxlyc-line">
+      <div className="creation-outline-header h-11 shrink-0 flex items-center justify-between gap-2 px-3 border-b border-oxlyc-line">
         <div className="min-w-0">
-          <div className="text-body-sm font-semibold text-oxlyc-ink">{t('creationOutline.title')}</div>
-          <div className="text-micro text-oxlyc-ink-40">{t('creationOutline.subtitle')}</div>
+          <div className="text-body-sm font-semibold text-oxlyc-ink">{t('creationAi.studio.outline')}</div>
         </div>
         <button
           type="button"
@@ -114,7 +76,7 @@ export default function CreationOutline({ activeSceneId, activeShotIndex, active
           onClick={() => { setStoryboardEditorOpen(false); onSelectFull() }}
           className={cn(
             'mb-1 w-full h-9 px-2 flex items-center gap-2 rounded-oxlyc-sm text-left text-caption font-semibold',
-            activeSceneId === null ? 'bg-oxlyc-accent-soft text-oxlyc-accent' : 'text-oxlyc-ink-60 hover:bg-oxlyc-ink-10',
+            activeSceneId === null && !activeShotIndex && !activePromptKey ? 'bg-oxlyc-accent-soft text-oxlyc-accent' : 'text-oxlyc-ink-60 hover:bg-oxlyc-ink-10',
           )}
         >
           <IconMovie size={14} stroke={1.6} /> {t('creationOutline.full')}
@@ -130,7 +92,7 @@ export default function CreationOutline({ activeSceneId, activeShotIndex, active
         ) : null}
         {scenes.length === 0 ? (
           <div className="px-2 py-3 text-caption leading-5 text-oxlyc-ink-40">
-            {text.trim() ? t('creationOutline.noScenes') : t('creationOutline.empty')}
+            {t('creationAi.studio.noScenes')}
           </div>
         ) : (
           <div className="space-y-0.5" role="tree" aria-label={t('creationOutline.scenesAria')}>
@@ -140,8 +102,8 @@ export default function CreationOutline({ activeSceneId, activeShotIndex, active
               const isOpen = !collapsed.has(scene.id)
               return (
                 <div key={scene.id} role="treeitem" aria-expanded={isOpen}>
-                  <div className={cn('group flex items-center rounded-oxlyc-sm', activeSceneId === scene.id ? 'bg-oxlyc-accent-soft' : 'hover:bg-oxlyc-ink-10')}>
-                    <button
+                  <div className={cn('creation-scene-row group flex items-center rounded-oxlyc-sm', activeSceneId === scene.id ? 'bg-oxlyc-accent-soft' : 'hover:bg-oxlyc-ink-10')}>
+                    {sceneShots.length || promptArchive ? <button
                       type="button"
                       onClick={() => setCollapsed((current) => {
                         const next = new Set(current)
@@ -153,11 +115,12 @@ export default function CreationOutline({ activeSceneId, activeShotIndex, active
                       aria-label={isOpen ? t('creationOutline.collapseScene') : t('creationOutline.expandScene')}
                     >
                       {isOpen ? <IconChevronDown size={14} /> : <IconChevronRight size={14} />}
-                    </button>
+                    </button> : <span className="creation-scene-indent" />}
                     <button
                       type="button"
                       onClick={() => { setStoryboardEditorOpen(false); onSelectScene(scene) }}
                       className="min-w-0 flex-1 h-8 flex items-center gap-1.5 pr-2 text-left"
+                      aria-current={activeSceneId === scene.id ? 'true' : undefined}
                       title={scene.title}
                     >
                       <IconMovie size={14} stroke={1.6} className="shrink-0 text-oxlyc-accent" />
@@ -170,7 +133,7 @@ export default function CreationOutline({ activeSceneId, activeShotIndex, active
                         <button
                           type="button"
                           key={shot.index}
-                          onClick={() => { onSelectShot(shot.index); focusShot(shot.index, () => setStoryboardEditorOpen(true)) }}
+                          onClick={() => { onSelectShot(shot.index, scene); focusShot(shot.index, () => setStoryboardEditorOpen(true)) }}
                           className={cn(
                             'relative w-full min-h-8 py-1 pr-2 flex items-start gap-1.5 text-left text-caption rounded-r-oxlyc-sm',
                             activeShotIndex === shot.index ? 'bg-oxlyc-accent-soft text-oxlyc-accent' : 'text-oxlyc-ink-50 hover:bg-oxlyc-ink-10 hover:text-oxlyc-ink-70',
@@ -215,20 +178,10 @@ export default function CreationOutline({ activeSceneId, activeShotIndex, active
           </div>
         )}
       </div>
-      <div className="shrink-0 flex flex-col gap-1.5 px-2.5 py-2 border-t border-oxlyc-line">
-        <button
-          type="button"
-          className="creation-background-toggle inline-flex min-h-8 min-w-0 shrink-0 items-center justify-center gap-1.5 rounded-oxlyc-sm border border-oxlyc-line bg-oxlyc-paper px-2 text-caption text-oxlyc-ink-60 transition-colors hover:bg-oxlyc-ink-10"
-          data-active={starfieldEnabled ? 'true' : undefined}
-          aria-pressed={starfieldEnabled}
-          title={t('creationAi.workspace.backgroundToggleHint')}
-          onClick={onToggleStarfield}
-        >
-          <IconSparkles size={14} stroke={1.7} aria-hidden="true" />
-          <span className="truncate">{t('creationAi.workspace.starfieldBackground')}</span>
-        </button>
-        <div className="px-0.5 text-micro leading-4 text-oxlyc-ink-40">{t('creationOutline.delivery')}</div>
-      </div>
+      <footer className="creation-note creation-counts">
+        <span>{t('creationAi.studio.scenes', { count: scenes.length })}</span>
+        <span>{t('creationAi.studio.words', { count: text.replace(/\s/g, '').length })}</span>
+      </footer>
     </aside>
   )
 }

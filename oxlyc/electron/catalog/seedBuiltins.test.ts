@@ -16,6 +16,22 @@ function emptyCatalog(): CatalogState {
 const NOW = "2026-06-05T00:00:00.000Z";
 
 describe("applyBuiltinSeeds", () => {
+  it('seeds Updream routes only for the official connection, without adding unverified models', () => {
+    const fresh = applyBuiltinSeeds(emptyCatalog(), NOW).state;
+    expect(fresh.models.some(m => m.vendorKey === 'updream')).toBe(false);
+    for (const kind of ['text_to_image', 'image_edit', 'text_to_video', 'image_to_video', 'text_to_audio', 'chat'] as const) {
+      const mapping = selectTaskMapping(fresh.mappings, 'updream', kind);
+      expect(mapping?.create.process).toMatchObject({ parser: 'updream-cli', args: ['create'] });
+      expect(mapping?.query?.process).toMatchObject({ parser: 'updream-cli', args: ['query'] });
+    }
+    const existing = emptyCatalog();
+    const custom = { key: 'updream', name: 'Saved provider', baseUrlHint: 'https://example.invalid', enabled: true,
+      authType: 'bearer' as const, createdAt: NOW, updatedAt: NOW };
+    existing.vendors.push(custom);
+    const updated = applyBuiltinSeeds(existing, NOW).state;
+    expect(updated.vendors.find(v => v.key === custom.key)).toEqual(custom);
+    expect(updated.mappings.some(m => m.vendorKey === custom.key)).toBe(false);
+  });
   it('does not seed disabled compatibility bridges and preserves historical choices and credentials verbatim', () => {
     const fresh = applyBuiltinSeeds(emptyCatalog(), NOW).state;
     expect(fresh.vendors.filter(vendor => isLegacyNativeTextVendor(vendor.key))).toEqual([]);

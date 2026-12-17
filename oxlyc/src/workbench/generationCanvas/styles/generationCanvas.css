@@ -302,6 +302,7 @@
 .workbench-generation[data-media-preview-open='true'] .generation-canvas-v2__navigation-stack,
 .workbench-generation[data-media-preview-open='true'] .generation-canvas-v2__background-controls,
 .workbench-generation[data-media-preview-open='true'] .generation-canvas-v2__selection-toolbar,
+.workbench-generation[data-media-preview-open='true'] .generation-canvas-v2__selection-connection,
 .workbench-generation[data-media-preview-open='true'] .generation-canvas-v2-node__composer,
 .workbench-generation[data-media-preview-open='true'] .generation-canvas-v2-node [role='toolbar'],
 .workbench-generation[data-media-preview-open='true'] .workbench-generation__ai {
@@ -326,28 +327,23 @@
   overflow: visible;
 }
 
+/* Keep the original ports in the selection layer, below the nodes and their hit areas. */
 .generation-canvas-v2__selection-connection {
   position: absolute;
   top: 50%;
   transform: translateY(-50%);
-  width: 30px;
-  height: 30px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  border: 1px solid var(--oxlyc-line);
+  display: grid;
+  place-items: center;
+  padding: 0;
   border-radius: 50%;
+  border: 1px solid var(--oxlyc-line);
   background: var(--oxlyc-paper);
   color: var(--oxlyc-ink);
-  cursor: crosshair;
-  pointer-events: auto;
+  touch-action: none;
 }
-.generation-canvas-v2__selection-connection:hover,
-.generation-canvas-v2__selection-connection:focus-visible {
+.generation-canvas-v2__selection-connection:is(:hover, :focus-visible) {
   border-color: var(--oxlyc-accent);
   color: var(--oxlyc-accent);
-  outline: 2px solid var(--oxlyc-accent);
-  outline-offset: 2px;
 }
 
 .generation-canvas-v2__edge-flow {
@@ -374,6 +370,12 @@
   display: none;
 }
 
+/* 拖动时，画笔和 SVG 命中区共用同一帧的位置。经典线条或大批量拖动只画 SVG。 */
+.generation-canvas-v2__stage[data-dragging='true'] .generation-canvas-v2__edge-raster:not([data-drag-art]),
+.generation-canvas-v2__stage[data-dragging='true'] .generation-canvas-v2__edge-raster[data-drag-art] ~ .generation-canvas-v2__edges :is(.generation-canvas-v2__edge-path, .generation-canvas-v2__edge-dot) {
+  visibility: hidden;
+}
+
 /* 节点拖动预览不写 React/store：只保留与被拖节点相连的边，并由同一 rAF 直接更新 SVG 路径。
    无关边、标签和选区覆盖层暂停，避免为了交互反馈让整层 React 重算。 */
 .generation-canvas-v2__stage[data-dragging='true'] .generation-canvas-v2__edge:not([data-drag-preview='true']),
@@ -381,6 +383,9 @@
 .generation-canvas-v2__stage[data-dragging='true'] .generation-canvas-v2__edge-controls,
 .generation-canvas-v2__stage[data-dragging='true'] .generation-canvas-v2__connection-highlights,
 .generation-canvas-v2__stage[data-dragging='true'] .generation-canvas-v2__selection-bounds,
+.generation-canvas-v2__stage[data-connecting='true'] .generation-canvas-v2__selection-connection,
+.generation-canvas-v2__stage[data-connecting='true'] .generation-canvas-v2__selection-toolbar,
+.generation-canvas-v2__stage[data-dragging='true'] .generation-canvas-v2__selection-connection,
 .generation-canvas-v2__stage[data-dragging='true'] .generation-canvas-v2__selection-toolbar {
   visibility: hidden;
 }
@@ -393,12 +398,6 @@
   box-shadow:
     0 0 0 1px color-mix(in oklch, var(--oxlyc-paper) 22%, transparent) inset,
     0 14px 34px color-mix(in oklch, var(--oxlyc-ink) 10%, transparent);
-}
-
-/* The shared selection frame already encloses these members; retain the group label and actions. */
-.generation-canvas-v2__group-box[data-selection-covered='true'][data-connectable='false'][data-collapsed='false'] {
-  border-color: transparent;
-  background: transparent;
 }
 
 .generation-canvas-v2__selection-bounds {

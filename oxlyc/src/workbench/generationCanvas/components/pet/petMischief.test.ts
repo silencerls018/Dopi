@@ -18,7 +18,7 @@ describe('idle trick scheduling', () => {
     const host = { closest: () => null, querySelector: () => null, querySelectorAll: () => [] } as unknown as HTMLElement
     const controller = new AbortController()
     const onToy = vi.fn<(toy: Toss | undefined) => void>()
-    const idle = petMischief(host, controller.signal, () => idle.clear(), onToy)
+    const idle = petMischief(host, controller.signal, () => idle.clear(), onToy, host)
     const plan = () => idle.plan({ width: 900, height: 600, nodes: [] } as unknown as Garden, { x: 820, y: 450 })
     vi.advanceTimersByTime(89999)
     expect(plan()).toBeUndefined()

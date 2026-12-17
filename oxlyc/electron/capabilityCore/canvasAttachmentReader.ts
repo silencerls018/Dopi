@@ -2,6 +2,7 @@ import fs from 'node:fs/promises'
 import path from 'node:path'
 import { resolveMediaPath } from '../assets/managedMedia'
 import { CANVAS_ATTACHMENT_FILE_MAX_BYTES, CANVAS_ATTACHMENT_VIDEO_MAX_BYTES, isCanvasDocument, type CanvasAssistantAttachment } from '../shared/canvasAttachments'
+import { isScriptTextDocument, isWebDocument, SCRIPT_FILE_EXTENSIONS } from '../shared/scriptFiles'
 import { extractTextFromBytes } from '../files/extractText'
 import { assertCanvasAssistantTurn, resolveCanvasAssistantAttachment } from './canvasAssistantScope'
 import { canvasAttachmentResult, type CanvasAttachmentResult, type CanvasAttachmentContent } from './canvasAttachmentResult'
@@ -60,7 +61,7 @@ export async function readCanvasAnalysisAttachment(params: Record<string, unknow
   if (bytes.length > CANVAS_ATTACHMENT_FILE_MAX_BYTES) throw new Error('剧本附件超过 30 MiB 读取上限。')
   const { extractScriptDocumentText } = await import('../files/scriptDocumentText')
   assertActive()
-  const script = await extractScriptDocumentText(bytes, attachment.fileName)
+  const script = await extractScriptDocumentText(bytes, attachment.fileName, attachment.contentType)
   assertActive()
   return { attachmentId: attachment.id, attachmentUrl: attachment.url, title: attachment.fileName, script, assertActive }
 }
@@ -124,7 +125,8 @@ export async function readCanvasChatAttachment(params: Record<string, unknown>, 
     }
     if (image && textOnly) return finish({ kind: 'image', error: `当前${connectionName}只支持文本，不能把图片传给模型查看；不能声称已看过这张图片。` }, undefined, true)
     const bytes = await fs.readFile(file, { signal })
-    const archive = isArchiveFile(attachment.fileName, bytes)
+    // ZIP-based Office documents and EPUB are documents, never Skill archives.
+    const archive = !/\.(?:epub|docm|xlsm|xlsb|pptm|wps|et|dps|doc|xls)$/i.test(attachment.fileName) && isArchiveFile(attachment.fileName, bytes)
     if (params.archiveEntry !== undefined && !archive) throw new Error('archiveEntry 仅用于读取压缩包返回的文件路径')
     if (bytes.length > CANVAS_ATTACHMENT_FILE_MAX_BYTES) throw new Error('附件超过 30 MiB 读取上限')
     check()
@@ -142,16 +144,31 @@ export async function readCanvasChatAttachment(params: Record<string, unknown>, 
       if (!entry) throw new Error('压缩包中没有这个文件，请使用返回的文件列表')
       documentBytes = Buffer.from(entry.bytes); documentName = entry.relativePath; contentType = ''
     }
-    const text = await deps.extract(documentBytes, contentType, documentName, { maxChars: null, signal, pdf: true })
+    const scriptFormat = isWebDocument(documentName, contentType) ? 'html' : isScriptTextDocument(documentName, contentType) ? 'text' : undefined
+    const ext = path.extname(documentName).slice(1).toLowerCase()
+    const scriptReader = !archive && SCRIPT_FILE_EXTENSIONS.includes(ext) &&
+      !['docx', 'pdf', 'txt', 'text', 'md', 'markdown', 'screenplay', 'fountain', 'csv', 'tsv', 'html', 'htm', 'xhtml'].includes(ext)
+    let text: string | null
+    if (scriptReader) {
+      const { extractScriptDocumentText } = await import('../files/scriptDocumentText')
+      try { text = await extractScriptDocumentText(documentBytes, documentName, contentType) }
+      catch (error) {
+        return finish({ kind: 'document', error: error instanceof Error ? error.message : '文档无法解析，请检查原件。' }, undefined, true)
+      }
+    } else text = await deps.extract(documentBytes, contentType, documentName, { maxChars: null, signal, pdf: true, scriptFormat })
     check()
-    if (text === null) return finish({ kind: 'document', error: /\.doc$/i.test(attachment.fileName) ? '不支持旧版 .doc 二进制文档，请另存为 DOCX、PDF 或 UTF-8 文本后附加。' : '无法提取文本：格式不受支持、编码不是有效 UTF-8、文档损坏或加密。请转换为 DOCX、XLSX、可提取文本的 PDF 或 UTF-8 文本。' }, undefined, true)
+    if (scriptFormat === 'html' && (text === null || !text.trim())) return finish({ kind: 'document', error: text === null
+      ? '无法解析网页正文，请将提示词另存为 UTF-8 文本后附加。'
+      : '网页没有可提取的静态正文。请将页面中显示的提示词复制到文本文件后附加，无需上传脚本。' }, undefined, true)
+    if (text === null) return finish({ kind: 'document', error: '无法提取文本：格式不受支持、编码不是有效 UTF-8、文档损坏或加密。请转换为 DOCX、XLSX、可提取文本的 PDF 或 UTF-8 文本。' }, undefined, true)
     if (text.length > 20_000_000) throw new Error('附件可提取文本超过读取上限，请拆分文档后附加')
     if (!text.trim()) return finish({ kind: 'document', totalCharacters: 0, complete: true, text: '', note: /\.pdf$/i.test(attachment.fileName) || attachment.contentType === 'application/pdf'
       ? 'PDF 没有可提取的文字层，可能是扫描件或空白页。本次没有 OCR，也没有查看页面图像。' : '附件未提取到非空文本。' })
     if (Number(offset) > text.length) throw new Error('offset 超出文档长度')
     const end = Math.min(text.length, Number(offset) + Number(limit))
     return finish({ kind: 'document', ...(archive ? { archiveEntry: documentName } : {}), offset, totalCharacters: text.length, text: text.slice(Number(offset), end),
-      ...(/\.pdf$/i.test(attachment.fileName) || attachment.contentType === 'application/pdf' ? { note: '仅提取 PDF 文字层，未查看页面图像或进行 OCR；扫描页和插图中的文字可能不在结果中。' } : {}),
+      ...(scriptFormat === 'html' ? { note: '仅提取网页静态正文，未执行脚本或加载外部内容。' }
+        : /\.pdf$/i.test(documentName) || contentType === 'application/pdf' ? { note: '仅提取 PDF 文字层，未查看页面图像或进行 OCR；扫描页和插图中的文字可能不在结果中。' } : {}),
       complete: end === text.length, ...(end < text.length ? { nextOffset: end, instruction: '尚未读完整份文档，继续按 nextOffset 分页读取。' } : {}) })
   } finally { clearTimeout(timer); leaseSignal.removeEventListener('abort', abort) }
 }

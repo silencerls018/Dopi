@@ -1,13 +1,16 @@
 import React from 'react'
 import { useTranslation } from 'react-i18next'
 import { EditorContent, type Editor, type JSONContent } from '@tiptap/react'
+import { findPassage, useScriptReturn } from './scriptLinks'
+import { getDesktopActiveProjectId } from '../../desktop/activeProject'
+import { toast } from '../../ui/toast'
 import SelectionGeneratePopover from './SelectionGeneratePopover'
 import { WorkbenchIconButton } from '../../design/workbenchActions'
 import { cn } from '../../utils/cn'
 import { useWorkbenchStore } from '../workbenchStore'
 import { normalizeWorkbenchContentJson, type CreationDocumentTools } from '../workbenchTypes'
 import { useTransientScrollingClass } from './useTransientScrollingClass'
-import { useOxlycRichTextEditor } from '../common/useOxlycRichTextEditor'
+import { isEditorReady, useOxlycRichTextEditor } from '../common/useOxlycRichTextEditor'
 import { buildRichTextActions, type RichTextAction } from '../common/richTextActions'
 import { extractWorkbenchDocumentText } from './creationAiModes'
 import type { ScriptScene } from './scriptOutline'
@@ -95,7 +98,7 @@ function WorkbenchEditorToolbar({ editor }: { editor: Editor | null }): JSX.Elem
   )
 }
 
-export default function WorkbenchEditor({ scene = null }: { scene?: ScriptScene | null }): JSX.Element {
+export default function WorkbenchEditor({ scene = null, startWriting = false }: { scene?: ScriptScene | null; startWriting?: boolean }): JSX.Element {
   const { t } = useTranslation()
   const workbenchDocument = useWorkbenchStore((state) => state.workbenchDocument)
   const setWorkbenchDocument = useWorkbenchStore((state) => state.setWorkbenchDocument)
@@ -156,9 +159,33 @@ export default function WorkbenchEditor({ scene = null }: { scene?: ScriptScene 
     onSelectionChange: handleSelectionChange,
   })
 
+  const request = useScriptReturn(s => s.request)
+  React.useEffect(() => {
+    if (!isEditorReady(editor) || !startWriting || request) return
+    editor.commands.focus('end')
+  }, [editor, startWriting, request])
+  React.useEffect(() => {
+    if (!editor || !request || request.projectId !== getDesktopActiveProjectId() ||
+        (scene?.code || '') !== request.link.sceneCode) return
+    const frame = requestAnimationFrame(() => {
+      if (editor.isDestroyed || request !== useScriptReturn.getState().request) return
+      useScriptReturn.setState({ request: null })
+      const match = findPassage(editor.state.doc, request.link)
+      if (!match) {
+        toast(t('creationAi.studio.missing'), 'warning')
+        return
+      }
+      editor.chain().focus().setTextSelection(match).scrollIntoView().run()
+      // The editor may have stayed mounted with this exact range selected while the canvas was visible.
+      handleSelectionChange(tools.readSelectionText())
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [editor, request, scene?.code, t, handleSelectionChange, tools])
+  React.useEffect(() => () => setCreationSelectionText(''), [setCreationSelectionText])
+
   React.useEffect(() => {
     const handleFocusScene = (event: Event): void => {
-      if (!editor) return
+      if (!isEditorReady(editor)) return
       const heading = (event as CustomEvent<{ heading?: string }>).detail?.heading?.trim()
       if (!heading) return
       let targetPosition: number | null = null
@@ -235,6 +262,7 @@ export default function WorkbenchEditor({ scene = null }: { scene?: ScriptScene 
       <WorkbenchEditorToolbar editor={editor} />
       <SelectionGeneratePopover
         editor={editor}
+        sceneCode={scene?.code}
         selectedText={selectionState.text}
         selectionVersion={selectionState.version}
         onCreated={clearSelectionText}

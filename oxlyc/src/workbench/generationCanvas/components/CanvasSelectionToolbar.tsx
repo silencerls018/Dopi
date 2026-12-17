@@ -8,7 +8,7 @@ import { useGenerationModelOptionsState } from '../adapters/modelOptionsAdapter'
 import type { CanvasGenerationExecutionGroup } from './canvasProductionScope'
 import { SelectionTidyMenuButton } from './SelectionTidyMenu'
 import type { CanvasViewportSource } from './canvasViewportCommitter'
-import { selectionToolbarPosition } from './selectionToolbarPosition'
+import { selectionToolbarPosition, type SelectionToolbarAnchor } from './selectionToolbarPosition'
 
 function modelGroupLabel(executionKind: string, count: number, t: ReturnType<typeof useTranslation>['t']): string {
   return t(`generationCommon.production.modelGroup.${executionKind}` as 'generationCommon.production.modelGroup.image', { count })
@@ -53,7 +53,7 @@ function BulkModelSelect({
 type CanvasSelectionToolbarProps = {
   selectedCount: number
   selectedGroupCount: number
-  anchor: { centerX: number; top: number; headerBottom: number }
+  anchor: SelectionToolbarAnchor
   viewport: CanvasViewportSource
   stageSize: { width: number; height: number }
   eligibleCount: number

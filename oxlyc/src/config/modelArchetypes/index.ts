@@ -1,4 +1,5 @@
 import { resolveSyncedLibtvArchetype } from "./libtvSchema";
+import { updreamArchetype } from '../../../electron/catalog/updreamSchema';
 import { oiioiiArchetype } from '../../../electron/catalog/oiioiiSchema';
 import { tapnowArchetype } from '../../../electron/catalog/tapnowSchema';
 import { mediaCliArchetype } from '../../../electron/catalog/mediaCliSchema';
@@ -148,6 +149,10 @@ export function resolveArchetypeForModel(model: ArchetypeModelLike | null | unde
 
 /** 解析「基础」档案（供应商无关，未特化）：显式 archetypeId 优先，否则按身份匹配 pattern。 */
 function resolveBaseArchetype(model: ArchetypeModelLike): ModelArchetype | null {
+  if (model.vendorKey === 'updream') {
+    const synced = updreamArchetype(model.modelKey || '', model.meta);
+    if (synced) return synced;
+  }
   if (model.vendorKey === 'oiioii') return oiioiiArchetype(model.modelKey || '', model.meta);
   if (model.vendorKey === 'tapnow') {
     const synced = tapnowArchetype(model.modelKey || '', model.meta);

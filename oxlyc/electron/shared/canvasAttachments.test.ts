@@ -1,7 +1,17 @@
 import { expect, it } from 'vitest'
-import { canvasAttachmentManifest, sanitizeCanvasAttachments, sanitizePersistedCanvasAttachments } from './canvasAttachments'
+import { SCRIPT_FILE_EXTENSIONS } from './scriptFiles'
+import { canvasAttachmentManifest, isCanvasPromptDocument, sanitizeCanvasAttachments, sanitizePersistedCanvasAttachments } from './canvasAttachments'
 
 const attachment = { id: 'file-1', url: 'oxlyc-local://asset/project/assets/upload/schema.sql', fileName: 'schema.sql', contentType: 'application/sql', kind: 'file' }
+it('recognizes static webpages and script files without an OS MIME, while leaving code out of prompt shortcuts', () => {
+  for (const ext of ['HTML', ...SCRIPT_FILE_EXTENSIONS]) {
+    expect(isCanvasPromptDocument({ kind: 'file', fileName: '台词.' + ext, contentType: 'application/octet-stream' })).toBe(true)
+  }
+  expect(isCanvasPromptDocument({ kind: 'file', fileName: '页面', contentType: 'application/xhtml+xml; charset=utf-8' })).toBe(true)
+  expect(isCanvasPromptDocument({ kind: 'file', fileName: 'app.js', contentType: 'text/javascript' })).toBe(false)
+  expect(isCanvasPromptDocument({ kind: 'image', fileName: 'image.html.png', contentType: 'image/png' })).toBe(false)
+})
+
 it('keeps durable attachment identity while excluding transient and executable caller fields', () => {
   const actual = sanitizeCanvasAttachments([{ ...attachment, previewUrl: 'blob:temporary', run: 'not executable', source: { projectId: 'project', canvasId: 'canvas', nodeId: 'node' } }])
   expect(actual).toEqual([{ ...attachment, source: { projectId: 'project', canvasId: 'canvas', nodeId: 'node' } }])

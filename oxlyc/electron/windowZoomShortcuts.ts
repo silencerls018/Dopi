@@ -12,18 +12,11 @@ export function resolveWindowZoomShortcut(
   return null
 }
 
-/** 拦截 Chromium 整页缩放：+/- 转发给画布，Ctrl/Cmd+0 保留为应用 100% 恢复保险。 */
+/** 整页缩放由窗口守卫恢复到用户设置，只有 +/- 需要转发给画布。 */
 export function installWindowZoomShortcuts(contents: WebContents): void {
-  // Chromium 会按 origin 记住上次页面缩放；窗口首次加载强制回 100%，避免用户卡在极小界面。
-  contents.once('did-finish-load', () => contents.setZoomLevel(0))
-  contents.on('before-input-event', (event, input) => {
+  contents.on('before-input-event', (_event, input) => {
     const shortcut = resolveWindowZoomShortcut(input)
-    if (!shortcut) return
-    event.preventDefault()
-    if (shortcut === 'reset') {
-      contents.setZoomLevel(0)
-      return
-    }
+    if (!shortcut || shortcut === 'reset') return
     contents.send('oxlyc:canvas:zoom-shortcut', shortcut === 'in' ? 1 : -1)
   })
 }

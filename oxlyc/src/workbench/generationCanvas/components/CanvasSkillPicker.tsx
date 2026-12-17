@@ -1,5 +1,5 @@
 import React from 'react'
-import { IconCheck, IconCode, IconFileText, IconPencil, IconPlus, IconSearch, IconTrash, IconX } from '@tabler/icons-react'
+import { IconCheck, IconCode, IconFileText, IconPencil, IconPlus, IconPuzzle, IconSearch, IconTrash, IconX } from '@tabler/icons-react'
 import type { NativeCanvasSkill } from '../agent/nativeCanvasClient'
 import { canvasSkillName } from '../agent/messageWritingSkill'
 import { CanvasSkillNameEditor } from './CanvasSkillNameEditor'
@@ -50,7 +50,9 @@ export function CanvasSelectedSkill({ skills, skillId, disabled, onSkillChange }
   </div>
 }
 
-function SkillMenu({ skills, skillId, onSkillChange, onDeleteSkill, onRenameSkill, close, id }: Pick<PickerProps, 'skills' | 'skillId' | 'onSkillChange' | 'onDeleteSkill' | 'onRenameSkill'> & {
+export function SkillMenu({ skills, skillId, onSkillChange, onDeleteSkill, onRenameSkill, close, id, storyboard }: Pick<PickerProps, 'skills' | 'skillId' | 'onSkillChange' | 'onDeleteSkill'> & {
+  onRenameSkill?: PickerProps['onRenameSkill']
+  storyboard?: { upload: (kind: 'file' | 'directory') => void; importing: boolean; error?: string }
   close: () => void
   id: string
 }) {
@@ -90,7 +92,7 @@ function SkillMenu({ skills, skillId, onSkillChange, onDeleteSkill, onRenameSkil
     setQuery(text)
     if (list.current) list.current.scrollTop = 0
   }
-  if (editing) return <div className="canvas-assistant__skill-menu" id={id} role="dialog" aria-label="重命名 Skill" data-canvas-wheel-lock="true">
+  if (editing && onRenameSkill) return <div className="canvas-assistant__skill-menu" id={id} role="dialog" aria-label="重命名 Skill" data-canvas-wheel-lock="true">
     <CanvasSkillNameEditor skill={editing} skills={skills} save={onRenameSkill} finish={saved => {
       reveal.current = editing.id
       if (saved) changeQuery('')
@@ -126,11 +128,11 @@ function SkillMenu({ skills, skillId, onSkillChange, onDeleteSkill, onRenameSkil
     if (options[index]) next?.closest('label')?.scrollIntoView({ block: 'nearest' })
   }
 
-  return <div className="canvas-assistant__skill-menu" id={id} role="dialog" aria-label="选择 Skill"
+  return <div className="canvas-assistant__skill-menu" id={id} role="dialog" aria-label={storyboard ? '选择分镜 Skill' : '选择 Skill'}
     data-canvas-wheel-lock="true" onKeyDown={keyDown}>
     <div className="canvas-assistant__skill-search">
       <IconSearch size={16} aria-hidden="true" />
-      <input ref={search} type="search" aria-label="搜索 Skill" placeholder="搜索 Skill 名称或说明" value={query}
+      <input ref={search} type="search" aria-label="搜索 Skill" placeholder={storyboard ? '选择分镜 Skill，选中后直接发送' : '搜索 Skill 名称或说明'} value={query}
         autoComplete="off" onChange={event => changeQuery(event.target.value)} />
       <button type="button" aria-label="关闭 Skill 列表" title="关闭 (Esc)" onClick={close}>Esc</button>
     </div>
@@ -162,7 +164,7 @@ function SkillMenu({ skills, skillId, onSkillChange, onDeleteSkill, onRenameSkil
                 </span>
               </span>
             </label>
-            {skill.source === 'user' && <div className="canvas-assistant__skill-actions">
+            {skill.source === 'user' && onRenameSkill && <div className="canvas-assistant__skill-actions">
               <button type="button" aria-label={`重命名 Skill ${name}`} title="重命名" onClick={() => setEditingId(skill.id)}>
                 <IconPencil size={14} aria-hidden="true" />
               </button>
@@ -177,10 +179,17 @@ function SkillMenu({ skills, skillId, onSkillChange, onDeleteSkill, onRenameSkil
       {!matches.length && <div className="canvas-assistant__skill-empty" role="status">
         {skills.length ? <><strong>没找到匹配的 Skill</strong>
           <button type="button" onClick={() => { changeQuery(''); search.current?.focus() }}>清空搜索</button></>
-          : <><strong>还没有 Skill</strong><span>点击加号上传文件，再告诉助手“安装这个 Skill”。</span></>}
+          : <><strong>还没有 Skill</strong><span>{storyboard ? '上传分镜 Skill 后，在这里选择它。' : '点击加号上传文件，再告诉助手“安装这个 Skill”。'}</span></>}
       </div>}
     </div>
-    {skills.length > 0 && <div className="canvas-assistant__skill-hint">仅用于下一条消息，发送后自动取消</div>}
+    {storyboard ? <>
+      {storyboard.error && <div role="alert" className="canvas-assistant__native-error">{storyboard.error}</div>}
+      <div className="canvas-assistant__skill-upload">
+        <button type="button" disabled={storyboard.importing} onClick={() => { changeQuery(''); storyboard.upload('file') }}>
+          <IconPlus size={14} />{storyboard.importing ? '正在导入…' : '上传 Skill'}</button>
+        <button type="button" disabled={storyboard.importing} onClick={() => { changeQuery(''); storyboard.upload('directory') }}>选择文件夹</button>
+      </div>
+    </> : skills.length > 0 && <div className="canvas-assistant__skill-hint">仅用于下一条消息，发送后自动取消</div>}
   </div>
 }
 
@@ -202,10 +211,13 @@ export function CanvasSkillPicker({ skills, skillId, disabled, filesDisabled = d
     onKeyDown={event => { if (open && event.key === 'Escape') { event.stopPropagation(); close() } }}
     onBlur={event => { if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget as Node)) setOpen(false) }}>
     <button type="button" aria-label="添加文件" title="添加文件，包括图片、文档和压缩包" disabled={filesDisabled}
-      onClick={() => { setOpen(false); onAddFiles() }}><IconPlus size={15} /></button>
+      onClick={() => { setOpen(false); onAddFiles() }}><IconPlus size={18} stroke={1.8} aria-hidden="true" /></button>
     <button ref={trigger} type="button" aria-label="Skill" title={skillId ? '更换或取消已选 Skill' : '选择下一条消息的 Skill'}
       aria-haspopup="dialog" aria-expanded={open} aria-controls={open ? id : undefined}
-      disabled={disabled} onClick={() => setOpen(value => !value)}>Skill{skillId ? ' · 1' : ''}</button>
+      data-selected={!!skillId} disabled={disabled} onClick={() => setOpen(value => !value)}>
+      <IconPuzzle className="canvas-assistant__skill-icon" size={17} aria-hidden="true" />
+      <span>Skill{skillId ? ' · 1' : ''}</span>
+    </button>
     {open && !disabled && <SkillMenu id={id} skills={skills} skillId={skillId} onSkillChange={choose} onDeleteSkill={onDeleteSkill} onRenameSkill={onRenameSkill} close={close} />}
   </div>
 }

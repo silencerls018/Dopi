@@ -2,7 +2,7 @@ import { expect, test, vi } from 'vitest';
 import vm from 'node:vm';
 import { randomUUID } from 'node:crypto';
 import { inspectCompatibility } from '../resources/doubao-bridge/compatibility.mjs';
-import { sendChatCompletion } from '../resources/doubao-bridge/upstream/protocol.mjs';
+import { sendChatCompletion, switchConversationModel } from '../resources/doubao-bridge/upstream/protocol.mjs';
 import { resolveApp, withApp } from '../resources/doubao-bridge/upstream/app.mjs';
 import { hasNativeActions } from '../resources/doubao-bridge/native-actions.mjs';
 
@@ -16,7 +16,9 @@ function renderer(version, overrides = {}) {
     TextDecoder: globalThis.TextDecoder, ReadableStream: globalThis.ReadableStream,
     setTimeout: globalThis.setTimeout, clearTimeout: globalThis.clearTimeout,
     fetch: async (url, options) => {
-      requests.push({ url, body: JSON.parse(options.body) });
+      const body = JSON.parse(options.body);
+      requests.push({ url, body });
+      if (body.cmd === 1114) return globalThis.Response.json({ status_code: 0 });
       return new globalThis.Response(`event: SSE_ACK\ndata: ${JSON.stringify({ ack_client_meta: { conversation_id: '12345678901234' }, query_list: [{ question_id: '23456789012345' }] })}\n\n`);
     },
     ...overrides,
@@ -88,13 +90,40 @@ test('new protocol retains model metadata and creates an isolated cloud conversa
   expect(body.option.need_create_conversation).toBe(true);
   expect(body.option.agent_mode).toBe(2);
   expect(body.ext.agent_mode).toBe('2');
-  expect(body.option.conversation_init_ext.mode_id).toBe('1');
+  expect(body.option.conversation_init_ext).toEqual({ mode_id: '1', model_item_key: model.key });
   expect(body.option.aggregate_params.mode_id).toBe('1');
   expect(body.user_context).toEqual([]);
   expect(body.option.model_config).toEqual({ model_item_key: model.key, model_extra_params: model.extraParams });
   expect(body.option.aggregate_params.provider_id).toBe(model.provider);
   expect(JSON.parse(body.ext.general_task_param)).toMatchObject({ runtime_type: 1, agent_task_param: { runtime_type: 1 } });
   expect(JSON.parse(body.ext.general_task_param)).not.toHaveProperty('client_option');
+});
+test.each([undefined, 'chat'])('uses chat for creation, model switch and continuation (mode=%s)', async mode => {
+  const client = renderer('2.40.20');
+  const options = { ...(mode && { mode }), message: 'synthetic', timeoutMs: 1000, waitForReply: false };
+  const model = { key: 'first', ndt: 1, extraParams: {} };
+  await inDoubao(async () => {
+    const { conversationId } = await sendChatCompletion(client, { ...options, model });
+    await switchConversationModel(client, conversationId, 'second', '4', mode);
+    await sendChatCompletion(client, { ...options, conversationId, model: { ...model, key: 'second' },
+      taskContext: { runtime: 'cloud' } });
+  });
+  expect(client.requests).toHaveLength(3);
+  const [first, change, next] = client.requests.map(req => req.body);
+  expect(first.option.conversation_init_ext.mode_id).toBe('1');
+  expect(change.uplink_body.modify_conversation_uplink_body).toMatchObject({
+    conversation_id: '12345678901234', model_item_key: 'second', reasoning_effort: '4', mode_id: '1',
+  });
+  expect(next.client_meta.conversation_id).toBe('12345678901234');
+  expect(next.option.need_create_conversation).toBe(false);
+  expect(next.option.model_config.model_item_key).toBe('second');
+  for (const body of [first, next]) {
+    expect(body.option.agent_mode).toBe(2);
+    expect(body.option.aggregate_params).toMatchObject({ mode_id: '1', agent_mode: '2' });
+    expect(body.ext.agent_mode).toBe('2');
+    expect(body.option.general_task_param.runtime_type).toBe(1);
+    expect(body.option.general_task_param).not.toHaveProperty('client_option');
+  }
 });
 test('rejects inline native actions even when no task or artifact was reported', () => {
   const snapshot = content => ({messages:[{content_block:[{block_type:10024,content}]}],nodes:[]});

@@ -66,6 +66,11 @@ export function readAnalysisTask(root: string, projectId: string, id: unknown): 
   }
   return task;
 }
+export function requireAnalysis(root: string, id: string, taskId: unknown) {
+  const task = readAnalysisTask(root, id, taskId);
+  if (!task) throw new Error("当前项目找不到这项分析任务");
+  return task;
+}
 function displayLabel(value: string) {
   return value.length > 160 ? value.slice(0, 160) + "…" : value;
 }

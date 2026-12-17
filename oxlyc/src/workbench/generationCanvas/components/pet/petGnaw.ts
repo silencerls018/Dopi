@@ -4,8 +4,9 @@ export const snacks = ['sneak', 'crunch', 'gulp', 'heart'] as const
 export type Snack = typeof snacks[number]
 export type FreshSnack = 'image' | 'video'
 export type GnawBeat = Aside & {
-  phase: 'climb' | 'inhale' | 'open' | 'chomp' | 'taste' | 'release' | 'watch' | 'tug' | 'chew' | 'swallow' | 'nuzzle'
+  phase: 'climb' | 'inhale' | 'open' | 'chomp' | 'taste' | 'release' | 'watch' | 'tug' | 'chew' | 'swallow' | 'nuzzle' | 'dash'
   rise: number
+  flurry?: boolean
 }
 
 type Line = NonNullable<Aside['line']>
@@ -23,7 +24,7 @@ const menu: Record<Snack, Course> = {
     lines: [
       ['我就尝一小口。', 'Just one tiny bite.'],
       ['呜……怎么是苦的呀。', 'Oof… why is it bitter?'],
-      ['往上啃一点试试。', 'Maybe higher up?'],
+      ['换个地方试试。', 'Let’s try another spot.'],
       ['这边也苦！', 'Still bitter!'],
       ['抱一下，嘴巴苦。', 'I need a hug. And sugar.'],
     ],
@@ -75,6 +76,21 @@ type Mouthful = [
   rest: 'watch' | 'tug' | 'chew' | 'nuzzle', restMs: number,
 ]
 
+// Three distinct pounces. Hold the last anticipation a little longer,
+// then close sharply. Both snack modes get the same nine extra bites.
+function encore(beats: GnawBeat[], line?: Line) {
+  for (let group = 0; group < 3; group++) {
+    beats.push({ phase: 'dash', face: 'caught', ms: 245, rise: 0, flurry: true })
+    for (const [index, openMs] of [196, 158, group === 2 ? 385 : 244].entries()) {
+      const pose = { rise: 0, flurry: true, line: group === 2 ? line : undefined }
+      beats.push(
+        { ...pose, phase: 'open', face: index === 2 ? 'laugh' : 'stars', ms: openMs },
+        { ...pose, phase: 'chomp', face: index === 1 ? 'puff' : 'blink', ms: index === 2 ? 235 : 152 },
+      )
+    }
+  }
+}
+
 // Each unprompted snack has a different grip, jaw opening and recovery.
 // The largest climb fits the same 12px allowance as a long meal.
 const nibbles: Record<Snack, Mouthful[]> = {
@@ -107,7 +123,6 @@ function nibble(snack: Snack, kind?: FreshSnack): GnawBeat[] {
     { phase: 'inhale', face: 'peek', rise: 0, ms: 690 },
   ]
   const rhythm = 1 + Math.random() * .12
-  let height = 0
   for (const [rise, mouth, openMs, closeMs, rest, restMs] of nibbles[snack]) {
     const closed = mouth === 'peek' ? 'wink' : rest === 'chew' ? 'puff' : 'blink'
     beats.push(
@@ -115,12 +130,12 @@ function nibble(snack: Snack, kind?: FreshSnack): GnawBeat[] {
       { phase: 'chomp', face: closed, rise, ms: Math.round(closeMs * rhythm) },
       { phase: rest, face: rest === 'nuzzle' ? 'laugh' : 'puff', rise, ms: Math.round(restMs * rhythm) },
     )
-    height = rise
   }
   const { lines, reactions } = menu[snack]
   const caption = snack === 'heart' || snack === 'gulp' ? 4 : 1
+  encore(beats)
   beats.push(
-    { phase: 'swallow', face: 'blink', rise: height, ms: 720 },
+    { phase: 'swallow', face: 'blink', rise: 0, ms: 720 },
     { phase: 'taste', face: reactions[3], rise: 0, line: kind ? fresh[kind] : lines[caption], ms: 1870 },
     { phase: 'release', face: 'blink', rise: 0, ms: 580 },
   )
@@ -137,7 +152,8 @@ export function gnawBeats(snack: Snack, kind?: FreshSnack, quick = false): GnawB
   for (const [round, count] of bites.entries()) {
     const line = !round && kind ? fresh[kind] : lines[round]
     const rise = steps[round]
-    beats.push({ phase: 'inhale', face: 'peek', rise, line, ms: 205 })
+    beats.push(round ? { phase: 'dash', face: 'caught', rise, ms: 245 }
+      : { phase: 'inhale', face: 'peek', rise, line, ms: 205 })
     for (let i = 0; i < count; i++) {
       const ms = pace + [60, -45, -80, 40, 0, -25][i % 6]
       const open = Math.round(ms * .51)
@@ -147,8 +163,9 @@ export function gnawBeats(snack: Snack, kind?: FreshSnack, quick = false): GnawB
         { phase: 'chomp', face: i % 2 ? 'puff' : 'blink', rise, line, ms: ms - open },
       )
     }
-    beats.push({ phase: 'taste', face: reactions[round], rise, line, ms: 760 })
+    beats.push({ phase: 'taste', face: reactions[round], rise, line, ms: 640 })
   }
+  encore(beats, ['拦不住啦！喵呜——', 'Can’t stop meow!'])
   beats.push({ phase: 'taste', face: snack === 'sneak' ? 'worried' : 'smug', rise: 0, line: lines[4], ms: 2070 },
     { phase: 'release', face: 'blink', rise: 0, ms: 355 })
   return beats

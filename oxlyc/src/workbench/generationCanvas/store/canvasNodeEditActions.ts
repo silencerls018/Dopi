@@ -15,6 +15,11 @@ import { applyVideoDurationFromTitle } from '../nodes/videoDurationFromTitle'
 const EDIT_BURST_WINDOW_MS = 3000
 let lastEditBurst = { nodeId: '', at: 0 }
 
+/** The next edit on the same node starts a separate undo step after a structural change. */
+export function finishEditBurst() {
+  lastEditBurst = { nodeId: '', at: 0 }
+}
+
 function pushEditBurstBarrier(nodeId: string, state: unknown): void {
   const now = Date.now()
   if (lastEditBurst.nodeId !== nodeId || now - lastEditBurst.at > EDIT_BURST_WINDOW_MS) {
@@ -47,7 +52,7 @@ export const createNodeEditActions: CanvasSliceCreator<Pick<CanvasNodeActions, '
       }
       if (options?.undo !== false) {
         pushUndoSnapshot(pre)
-        lastEditBurst = { nodeId: '', at: 0 }
+        finishEditBurst()
       }
       set(state => {
         for (const node of state.nodes) {

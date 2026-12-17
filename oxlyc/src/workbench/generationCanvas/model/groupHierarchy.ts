@@ -1,4 +1,34 @@
-import type { NodeGroup } from './generationCanvasTypes'
+import { indexGroupLayoutLocks } from '../../../../electron/shared/groupLayoutLocks'
+import type { GenerationCanvasNode, NodeGroup } from './generationCanvasTypes'
+
+type LayoutState = { groups: readonly NodeGroup[]; nodes: readonly GenerationCanvasNode[] }
+const cachedLocks = new WeakMap<LayoutState['nodes'], {
+  groups: LayoutState['groups']
+  index: ReturnType<typeof indexGroupLayoutLocks>
+}>()
+
+/** Store snapshots are immutable. All selected nodes share one membership lookup. */
+export function groupLayoutLocks({ groups, nodes }: LayoutState) {
+  const cached = cachedLocks.get(nodes)
+  if (cached?.groups === groups) return cached.index
+  const index = indexGroupLayoutLocks(groups, nodes)
+  cachedLocks.set(nodes, { groups, index })
+  return index
+}
+
+/** Expand only the move, never the user's edit, delete or generation selection. */
+export function groupMoveTargets(state: LayoutState, ids: readonly string[]) {
+  const nodeIds = new Set(ids)
+  const groupIds = new Set<string>()
+  const { byNode } = groupLayoutLocks(state)
+  for (const id of ids) {
+    const lock = byNode.get(id)
+    if (!lock || groupIds.has(lock.id)) continue
+    lock.nodeIds.forEach(nodeId => nodeIds.add(nodeId))
+    lock.groupIds.forEach(groupId => groupIds.add(groupId))
+  }
+  return { nodeIds, groupIds }
+}
 
 /** 返回组自身及所有后代组直接成员的去重节点 id；循环引用会被安全截断。 */
 export function getGroupDescendantNodeIds(groupId: string, groups: readonly NodeGroup[]): string[] {

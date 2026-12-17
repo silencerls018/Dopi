@@ -9,12 +9,24 @@ import { useCanvasOpeningStore } from '../generationCanvas/loading/canvasOpening
 import { useGenerationCanvasStore } from '../generationCanvas/store/generationCanvasStore'
 import { useProjectCanvasStore } from '../project/projectCanvasStore'
 import { useWorkbenchStore } from '../workbenchStore'
+import { categoryForAsset } from '../assets/categorySource'
+import { belongsToCategory, compareCategoryFiles, sameImage } from './classifiedDramaAssets'
 import type { LibraryDocument } from './librarySession'
 import type { DramaImageRef } from './persistence'
 
 type Placement = { projectId: string; canvasId: string; assetId: string; image: DramaImageRef }
 
-export function addDramaImageToCurrentCanvas({ projectId, canvasId, assetId, image }: Placement, doc: LibraryDocument | null) {
+export async function comparePlacedImages({ projectId, assetId, image }: Placement, doc: LibraryDocument | null) {
+  const asset = doc?.library.assets.find(row => row.id === assetId)
+  if (!asset) return
+  const card = { ...asset, aliases: dramaReferenceAliases(asset) }
+  const urls = useGenerationCanvasStore.getState().nodes.flatMap(node =>
+    node.result?.type === 'image' && node.result.url && belongsToCategory(node, card) ? [node.result.url] : [])
+  return compareCategoryFiles(projectId, [[image.url, ...urls]])
+}
+
+export function addDramaImageToCurrentCanvas({ projectId, canvasId, assetId, image }: Placement, doc: LibraryDocument | null,
+  copies?: ReadonlyMap<string, string>) {
   const project = useProjectCanvasStore.getState()
   if (!projectId || !isCreationProjectReady(projectId) || project.projectId !== projectId || project.activeCanvasId !== canvasId) {
     throw Error('当前项目或画布已切换，请重新选择。')
@@ -32,13 +44,17 @@ export function addDramaImageToCurrentCanvas({ projectId, canvasId, assetId, ima
   if (!choice) throw Error('图片版本已移除或发生变化，请重新选择。')
   const versionId = dramaImageVersionId(assetId, image)
   const workbench = useWorkbenchStore.getState()
+  const identity = { ...asset, name: choice.name, aliases: choice.current ? dramaReferenceAliases(asset) : [] }
+  const category = graph.nodes.find(node => belongsToCategory(node, identity) && node.result?.type === 'image' &&
+    !!node.result.url && sameImage(node.result.url, image.url, copies))
   const existing = graph.nodes.filter(node => {
     if (node.meta?.projectReferenceProxy || node.result?.type !== 'image' || node.result.url !== image.url) return false
     const id = node.meta?.dramaAssetId || node.meta?.assetId
     const pinned = node.meta?.dramaImageVersionId
     return (!pinned || pinned === versionId) && (id === assetId || id === versionId || !id && pinned === versionId)
   })
-  const previous = existing.find(node => node.categoryId === workbench.activeCategoryId) ?? existing.find(node => !node.meta?.classificationMirrorOf) ?? existing[0]
+  const previous = category ?? existing.find(node => node.categoryId === categoryForAsset[asset.category]) ??
+    existing.find(node => node.categoryId === workbench.activeCategoryId) ?? existing.find(node => !node.meta?.classificationMirrorOf) ?? existing[0]
   if (previous) {
     workbench.setActiveCategoryId(previous.categoryId || 'shots')
     focusAssetCanvasNode(previous.id)

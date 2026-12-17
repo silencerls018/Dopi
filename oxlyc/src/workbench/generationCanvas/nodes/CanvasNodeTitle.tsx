@@ -26,9 +26,10 @@ export function CanvasNodeTitle({
       )}
       data-canvas-node-title="true"
       data-visual-tag={color ? 'true' : undefined}
-      style={color ? { backgroundColor: color } : undefined}
+      style={color ? { backgroundColor: `color-mix(in srgb, ${color} 20%, var(--oxlyc-paper))`, boxShadow: `inset 0 0 0 1px color-mix(in srgb, ${color} 46%, transparent)` } : undefined}
       onPointerDown={(event) => event.stopPropagation()}
     >
+      {color && <span className="mr-1.5 size-1.5 shrink-0 rounded-full" style={{ backgroundColor: color }} aria-hidden />}
       {mediaKind ? <span data-node-title-icon={mediaKind} className="mr-1.5 inline-flex shrink-0" aria-hidden>
         {mediaKind === 'video' ? <IconVideo size={14} /> : <IconPhoto size={14} />}
       </span> : null}

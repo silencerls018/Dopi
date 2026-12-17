@@ -36,6 +36,14 @@ function metadata(result: Awaited<ReturnType<typeof readCanvasChatAttachment>>) 
   return JSON.parse(content.text)
 }
 
+it('reads a screenplay attachment as ordered dialogue in both chat and asset analysis', async () => {
+  const f = await fixture('场次.fdx', Buffer.from('<FinalDraft><Content><Paragraph Type="Action"><Text>铜钥匙</Text></Paragraph></Content></FinalDraft>'))
+  const chat = metadata(await readCanvasChatAttachment(f.params(), f.deps))
+  expect(chat).toMatchObject({ kind: 'document', complete: true, text: '铜钥匙' })
+  const analysis = await readCanvasAnalysisAttachment(f.params(), f.deps.resolve)
+  expect(analysis.script).toEqual(chat.text)
+})
+
 it('binds the complete DOCX from the current or prior chat lease and invalidates it on stop', async () => {
   const story = '第一场。' + '场内原文。'.repeat(27_000) + '最后一行。'
   const bytes = zipSync({
@@ -57,6 +65,58 @@ it('binds the complete DOCX from the current or prior chat lease and invalidates
   expect(prior).toMatchObject({ title: '01.docx', attachmentUrl: current.attachmentUrl, script: current.script })
   await expect(readCanvasAnalysisAttachment(args, async () => { release(); return f.file })).rejects.toThrow('过期')
 })
+
+it('uses the same ordered static HTML for paginated chat reads, history and full drama analysis', async () => {
+  const html = [
+    '<!doctype html><html><head><title>标题</title><style>.a{display:block}</style></head><body>',
+    '<script>fetch("https://example.invalid/secret")</script><p>1. <b>海边</b> &amp; 松林<br>顺光</p>',
+    '<img src="https://example.invalid/x"><iframe src="https://example.invalid/">嵌入文字</iframe>',
+    '<p hidden>隐藏内容</p><div style="display: none;">无效提示</div><template>模板</template>',
+    '<textarea>2. 雨后街道</textarea><pre>3. 长镜头</pre></body></html>',
+  ].join('')
+  const f = await fixture('提示词.HTML', Buffer.from(html))
+  const first = metadata(await readCanvasChatAttachment(f.params({ limit: 5 }), f.deps))
+  expect(first).toMatchObject({ kind: 'document', complete: false, nextOffset: 5, note: expect.stringContaining('静态正文') })
+  const next = metadata(await readCanvasChatAttachment(f.params({ offset: first.nextOffset }), f.deps))
+  const expected = '1. 海边 & 松林\n顺光\n2. 雨后街道\n3. 长镜头'
+  expect(first.text + next.text).toBe(expected)
+  expect(next.complete).toBe(true)
+  expect((await readCanvasAnalysisAttachment(f.params(), f.deps.resolve)).script).toBe(expected)
+  const prior = preparePriorCanvasDocuments([f.attachment], f.scope.projectId, f.scope.canvasId)
+  expect(prior[0]).toMatchObject({ fileName: f.attachment.fileName, url: f.attachment.url })
+})
+
+it('handles MIME-only HTML for text clients and extracts saved fragments in reading order', async () => {
+  const f = await fixture('prompts', Buffer.from('<p>甲</p><p>乙</p>'), 'doubao')
+  f.release()
+  cleanups.push(beginCanvasAssistantTurn({ ...f.scope, attachments: [{ ...f.attachment, contentType: 'text/html; charset=utf-8' }] }))
+  expect(metadata(await readCanvasChatAttachment(f.params(), f.deps)).text).toBe('甲\n乙')
+  expect((await readCanvasAnalysisAttachment(f.params(), f.deps.resolve)).script).toBe('甲\n乙')
+})
+
+it('reads plain scripts with the same Windows encodings in chat and whole-script analysis', async () => {
+  for (const [name, bytes] of [
+    ['提示词.txt', Buffer.from([0xd6, 0xd0, 0xce, 0xc4])],
+    ['prompt.fountain', Buffer.from('\ufeff中文', 'utf16le')],
+    ['prompt.screenplay', Buffer.from('中文')],
+  ] as const) {
+    const f = await fixture(name, bytes)
+    expect(metadata(await readCanvasChatAttachment(f.params(), f.deps)).text).toBe('中文')
+    expect((await readCanvasAnalysisAttachment(f.params(), f.deps.resolve)).script).toBe('中文')
+  }
+})
+
+it.each(['<script>const secret = 1</script>', '<!ENTITY secret SYSTEM "file:///invalid"><p>&secret;</p>'])(
+  'reports empty or unsafe HTML without falling back to raw code or markup', async html => {
+    const f = await fixture('page.htm', Buffer.from(html))
+    const result = await readCanvasChatAttachment(f.params(), f.deps)
+    expect(result.isError).toBe(true)
+    const body = metadata(result)
+    expect(body.error).toContain('网页')
+    expect(body.text).toBeUndefined()
+    expect(JSON.stringify(body)).not.toContain('secret')
+  },
+)
 
 it('lists ZIP files and reads exact package entries without extracting or installing them', async () => {
   const f = await fixture('my-skill.zip', Buffer.from(zipSync({ 'package/SKILL.md': strToU8('# 我的 Skill\n正文'), 'package/references/example.txt': strToU8('参考内容') })), 'hermes')

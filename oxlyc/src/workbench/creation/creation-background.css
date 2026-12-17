@@ -39,8 +39,8 @@
   --creation-starfield-base: #080d10;
   --creation-starfield-green: #2dd4bf;
   --creation-starfield-chrome: rgb(24 26 26 / 0.7);
-  --creation-starfield-panel: rgb(27 29 29 / 0.56);
-  --creation-starfield-editor: rgb(27 29 29 / 0.44);
+  --creation-starfield-panel: var(--oxlyc-paper);
+  --creation-starfield-editor: var(--oxlyc-paper);
   --creation-starfield-control: rgb(31 33 33 / 0.26);
   --creation-starfield-input: rgb(34 36 36 / 0.32);
   --creation-starfield-message: rgb(37 39 39 / 0.46);
@@ -62,7 +62,7 @@
   border-color: var(--creation-starfield-border) !important;
 }
 
-/* 星空模式使用深灰玻璃面板：只降低容器底色与边框的实体感，内容和文字保持原色。 */
+/* 星空保留在面板以外，长文与消息使用实体纸面。 */
 .workbench-creation[data-creation-background='starfield'] .creation-outline,
 .workbench-creation[data-creation-background='starfield'] .workbench-editor,
 .workbench-creation[data-creation-background='starfield'] .creation-storyboard-editor,
@@ -75,7 +75,7 @@
   backdrop-filter: none;
 }
 
-/* 中央正文面积最大，透明度再高一档，让点阵能明确穿透但不影响阅读。 */
+/* 单独保留编辑器的底色变量。 */
 .workbench-creation[data-creation-background='starfield'] .workbench-editor {
   background: var(--creation-starfield-editor) !important;
 }
@@ -106,8 +106,8 @@
   --creation-starfield-base: #eaf0ef;
   --creation-starfield-green: #168a7a;
   --creation-starfield-chrome: rgb(248 251 250 / 0.94);
-  --creation-starfield-panel: rgb(255 255 255 / 0.82);
-  --creation-starfield-editor: rgb(255 255 255 / 0.9);
+  --creation-starfield-panel: var(--oxlyc-paper);
+  --creation-starfield-editor: var(--oxlyc-paper);
   --creation-starfield-control: rgb(248 251 250 / 0.9);
   --creation-starfield-input: rgb(255 255 255 / 0.96);
   --creation-starfield-message: rgb(244 249 247 / 0.94);

@@ -36,8 +36,8 @@ export function runMediaProcess(command: string, args: string[], options: { cwd:
     const child = spawn(command, args, { cwd: options.cwd, env: options.env, windowsHide: true, shell: false })
     let stdout = '', stderr = '', stopped = ''
     const timer = setTimeout(() => { stopped = '请求超时，请查询原任务，不要重复生成。'; child.kill() }, options.timeoutMs || 60_000)
-    child.stdout.on('data', chunk => { stdout += String(chunk); if (stdout.length > 16 * 1024 * 1024) { stopped = 'CLI 响应超过大小限制。'; child.kill() } })
-    child.stderr.on('data', chunk => {
+    child.stdout.setEncoding('utf8').on('data', chunk => { stdout += String(chunk); if (stdout.length > 16 * 1024 * 1024) { stopped = 'CLI 响应超过大小限制。'; child.kill() } })
+    child.stderr.setEncoding('utf8').on('data', chunk => {
       stderr = (stderr + String(chunk)).slice(-32_000)
       try { options.onStderr?.(String(chunk)) } catch { stopped = '任务记录无法保存，请查询原任务。'; child.kill() }
     })

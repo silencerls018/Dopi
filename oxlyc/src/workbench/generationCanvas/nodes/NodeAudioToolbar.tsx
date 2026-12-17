@@ -1,11 +1,12 @@
 import { useTranslation } from 'react-i18next'
+import AudioCleanupActions from './AudioCleanupActions'
 import { DotMatrixIcon } from '../../../ui/app-shell/DotMatrixIcon'
 import { useProjectCanvasStore } from '../../project/projectCanvasStore'
 import { useAudioTrimDialog } from '../../assets/useAudioTrimDialog'
 import { canvasNodeToAssetRefs } from '../../assets/assetTypes'
 import { readCachedAudioClassifications } from '../../assets/audioClassifications'
 import type { GenerationCanvasNode } from '../model/generationCanvasTypes'
-import { FloatingToolbarShell, ToolbarButton, ToolbarDivider, ToolbarProvenanceButton } from './NodeFloatingToolbar'
+import { FloatingToolbarShell, ToolbarIconButton, ToolbarDivider, ToolbarProvenanceButton } from './NodeFloatingToolbar'
 import './nodeImageEditToolbar.css'
 
 const refreshedByAssetEvent = () => {}
@@ -21,10 +22,12 @@ export default function NodeAudioToolbar({ node, visible, downloading, onDownloa
     .find(item => item.kind === 'audio' && item.renderUrl === node.result?.url)
   return <>
     <FloatingToolbarShell visible={visible} ariaLabel={t('assetLibrary.trim.toolbar')} className="node-image-toolbar node-audio-toolbar">
-      <ToolbarButton icon={<DotMatrixIcon name="cutout" />} label={t('assetLibrary.trim.title')}
-        disabled={!asset} onClick={() => { if (asset) trim.open(asset) }} />
+      <AudioCleanupActions node={node} />
       <ToolbarDivider />
-      <ToolbarButton icon={<DotMatrixIcon name="download" />} label={t('generationCommon.resultDownload.download')}
+      <ToolbarIconButton icon={<DotMatrixIcon name="cutout" size={16} />} title={t('assetLibrary.trim.title')} ariaLabel={t('assetLibrary.trim.title')}
+        disabled={!asset} onClick={() => { if (asset) trim.open(asset) }} />
+      <ToolbarIconButton icon={<DotMatrixIcon name="download" size={16} />} title={t('generationCommon.resultDownload.download')}
+        ariaLabel={t('generationCommon.resultDownload.download')}
         disabled={downloading} onClick={onDownload} />
       <ToolbarProvenanceButton onOpen={onOpenProvenance} />
     </FloatingToolbarShell>

@@ -10,7 +10,7 @@ import { hasVideoCardMentions, isVideoReferenceImageUrl } from '../../../electro
 import { encodeMention } from '../assets/promptMentions'
 
 export type VideoAssetBinding = { id: string; name: string; tag: string; nodeId?: string; canvasId?: string; imageUrl?: string; replacesCardId?: string; referencePolicy?:'follow'|'pinned' }
-type Input = { prompt: string; scene?: string; bindings?: unknown; projectId?: string }
+type Input = { prompt: string; scene?: string; bindings?: unknown; pendingChoices?: unknown; projectId?: string }
 type ResolutionMode = 'strict' | 'draft'
 type ResolvedAsset = VideoCatalogAsset & { pinnedFile?: string }
 export type PreparedVideoPrompt = { prompt: string; meta: { videoAssetBindings?: VideoAssetBinding[]; verifyVideoCardMentions?: true } }
@@ -36,6 +36,8 @@ export function resolveVideoAssetPrompt(input: Input, assets: readonly VideoCata
   if ((!range || !assets.length) && !hasVideoCardMentions(referenceText)) return { prompt: input.prompt, meta: {} }
   const prior = Array.isArray(input.bindings) ? input.bindings.filter((b): b is VideoAssetBinding =>
     !!b && typeof b.id === 'string' && typeof b.name === 'string' && typeof b.tag === 'string') : []
+  const removedImages = new Set(Array.isArray(input.pendingChoices) ? input.pendingChoices.flatMap(row =>
+    row?.mediaKind === 'image' && typeof row.name === 'string' ? [normalized(row.name)] : []) : [])
   const bindings: VideoAssetBinding[] = []
   let verifyVideoCardMentions = false
   const canvasScene = videoSceneNumber(canvasName)
@@ -54,6 +56,10 @@ export function resolveVideoAssetPrompt(input: Input, assets: readonly VideoCata
   for (const a of assets) for (const n of [a.name, ...a.aliases]) if (n) spellings.add(n.replace(/^@/, ''))
   for (const b of prior) { spellings.add(b.name); spellings.add(b.tag) }
   const names = [...spellings].filter(Boolean).sort((a, b) => b.length - a.length)
+  function templateCard(asset: VideoCatalogAsset) {
+    const card = asset.templateCard
+    if (input.projectId && card?.imageUrl && parseOxlycLocalAssetUrl(card.imageUrl)?.projectId === input.projectId) return card
+  }
   function fileOf(asset: VideoCatalogAsset) {
     const url = asset.imageUrl
     if (input.projectId && url && isVideoReferenceImageUrl(url) &&
@@ -113,7 +119,7 @@ export function resolveVideoAssetPrompt(input: Input, assets: readonly VideoCata
     const recovered = !chosen && !audio && !kept && source?.imageUrl ? survivingFileOwner(source) : undefined
     if (!chosen && source?.imageUrl && !kept && !recovered)
       throw new Error('「' + tag + '」选定的画布图片已变更，请重新选择。')
-    const pinned = selectedId || pinnedNode || saved.some(b => b.imageUrl || b.id.includes(':image:') || assets.some(a => a.imageVersionId === b.id))
+    const pinned = selectedId || pinnedNode || saved.some(b => b.referencePolicy === 'pinned' || b.imageUrl || b.id.includes(':image:') || assets.some(a => a.imageVersionId === b.id))
     const local = chosen ? [chosen] : kept ? [kept] : recovered ? [recovered] : pinned ? [] : currentNamedNodes(tag, audio, !!replacesCardId)
     const looks = !local.length && !bound.length && !audio ? [...sceneLooks].find(([name]) => normalized(name) === word)?.[1] : undefined
     const named = local.length ? local : assets.filter(a => (a.category === 'audio') === audio &&
@@ -129,7 +135,14 @@ export function resolveVideoAssetPrompt(input: Input, assets: readonly VideoCata
     if (!candidates.length) return undefined
     const rank = (a: VideoCatalogAsset) => (bound.some(id => matchesId(a, id)) ? 100 : 0) + scopeRank(a) * 4 + Number(normalized(a.name) === word)
     const best = Math.max(...candidates.map(rank))
-    const matches = local.length ? local : candidates.filter(a => rank(a) === best)
+    // An imported idle template may have an old, unrelated ID. Bind the approved card itself so
+    // a later refresh can follow it without pretending its file came from the empty canvas node.
+    const matches = (local.length ? local : candidates.filter(a => rank(a) === best)).map((asset): VideoCatalogAsset => {
+      const card = !chosen && !pinned && isCanvasVideoAsset(asset, canvasId) && templateCard(asset)
+      if (!card || replacesCardId && replacesCardId !== card.id ||
+        saved.some(b => b.replacesCardId || b.id !== card.id && (b.referencePolicy || b.id !== asset.id))) return asset
+      return { ...card, libraryCard: true }
+    })
     if (local.length > 1 || looks && looks.size > 1 || new Set(matches.map(a => a.id + '\0' + a.name)).size > 1) {
       if (mode === 'draft' && !selectedId) return undefined
       if (local.length > 1) throw new Error('素材引用「@' + tag + '」在本画布对应多个资产，请选择具体文件。')
@@ -183,7 +196,7 @@ export function resolveVideoAssetPrompt(input: Input, assets: readonly VideoCata
           if (replaced && !chosen) throw new Error('「' + card.name + '」选定的本画布图片已变更，请重新选择。')
           const labelName = entry?.name || card.name
           const localNodes = !card.assetId.includes(':image:') && card.assetId !== entry?.imageVersionId ? currentNamedNodes(labelName, false) : []
-          if (!chosen && localNodes.length && !localNodes.some(a => a.imageUrl)) {
+          if (!chosen && localNodes.length && !localNodes.some(a => a.imageUrl || templateCard(a)?.id === card.assetId)) {
             out += '@' + chip[0]
             continue
           }
@@ -235,6 +248,8 @@ export function resolveVideoAssetPrompt(input: Input, assets: readonly VideoCata
       last = i + 1 + tag.length
       if (!tag || ['分镜', '站位'].includes(tag)) { out += '@' + tag; continue }
       const audioClause = /参考音\s*$/.test(out)
+      // Deleting an image restores its plain @name. A later assistant edit must not wire it back.
+      if (removedImages.has(normalized(tag)) && !isVideoVoiceReference(out, tag)) { out += '@' + tag; continue }
       const audio = audioReference(out, tag)
       const match = resolve(tag, audio)
       if (!match) {

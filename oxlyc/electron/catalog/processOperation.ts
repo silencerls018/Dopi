@@ -18,6 +18,7 @@ import type { JsonRecord } from "../jsonUtils";
 import { queryCodexImageOperation, startCodexImageOperation } from "./codexCli";
 import { startLibtvOperation } from "./libtvCli";
 import { queryLibtvOperation } from "./libtvTaskResult";
+import { startUpdreamOperation, queryUpdreamOperation } from './updreamJobs';
 import { startOiioiiOperation, queryOiioiiOperation } from './oiioiiJobs';
 import { startMediaCliOperation, queryMediaCliOperation } from './mediaCliJobs';
 import { isMediaCliProvider } from './mediaCliContract';
@@ -79,6 +80,7 @@ export async function executeProcessOperation(input: ProcessOperationInput): Pro
     if (!isMediaCliProvider(provider)) throw new Error('未知媒体服务。');
     return input.process.args[0] === 'query' ? queryMediaCliOperation(provider, input) : startMediaCliOperation(provider, input);
   }
+  if (input.process.parser === 'updream-cli') return input.process.args[0] === 'query' ? queryUpdreamOperation(input) : startUpdreamOperation(input);
   if (input.process.parser === 'oiioii-cli') return input.process.args[0] === 'query' ? queryOiioiiOperation(input) : startOiioiiOperation(input);
   if (input.process.parser === 'tapnow-mcp') {
     const { executeTapnowOperation } = await import('./tapnowJobs');

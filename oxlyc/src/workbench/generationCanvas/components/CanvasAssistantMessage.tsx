@@ -3,6 +3,7 @@ import type { Components } from 'react-markdown'
 import { IconArrowUpRight, IconCheck, IconChevronRight, IconFileText, IconFolder, IconLoader2,
   IconMovie, IconMusic, IconPhoto, IconPlayerStopFilled, IconAlertCircle } from '@tabler/icons-react'
 import type { CanvasChatActivity } from '../../../../electron/shared/canvasChat'
+import { ASSET_PROMPT_REWRITE_TOOL } from '../../../../electron/shared/assetPromptRewriteTool'
 import { CANVAS_CHAT_ATTACHMENT_TOOL } from '../../../../electron/shared/canvasAttachments'
 import { CANVAS_CREATIVE_SKILL_TOOL } from '../../../../electron/shared/canvasCreativeSkills'
 import { DRAMA_ANALYSIS_TOOL, DRAMA_OPEN_EVENT, dramaLibraryLink, dramaPromptPreviewLink, readDramaLibraryLink } from '../../../../electron/shared/dramaAnalysisTool'
@@ -18,6 +19,7 @@ import { MarkdownCodeBlock } from '../../common/MarkdownCodeBlock'
 import { assistantFileRemarkPlugin } from '../../common/assistantFilePaths'
 import { CanvasAssistantFile } from './CanvasAssistantFile'
 import { CanvasAssistantImage } from './CanvasAssistantImage'
+import { CanvasWritingChoice } from './CanvasWritingChoice'
 import { ShotBlockingPlanNotice } from './ShotBlockingPlanNotice'
 import { DramaAnalysisDelivery } from './DramaAnalysisDelivery'
 import { shotQuestionSpec } from '../agent/pendingShotModelQuestion'
@@ -25,6 +27,7 @@ import { requestCanvasChatFocusAfterSwitch } from './useCanvasChatFocus'
 import { switchProjectCanvas, useProjectCanvasStore } from '../../project/projectCanvasStore'
 import { useGenerationCanvasStore } from '../store/generationCanvasStore'
 import { canvasToolReply, incompleteCanvasReply } from '../agent/canvasToolReply'
+import { isCanvasWritingQuestion } from '../agent/canvasChatMessages'
 import { canvasPromptRemarkPlugin } from '../agent/canvasPromptBlocks'
 import { canvasWriterConflictMessage } from '../agent/canvasWriterConflictMessage'
 import { activateCanvasChatReference, canvasReferenceAliases, canvasReferenceHref, canvasReferenceKey, canvasReferenceRemarkPlugin,
@@ -139,6 +142,21 @@ function completedDramaReceipt(message?: string) {
   return !!progress && Number(progress[2]) > 0 && progress[1] === progress[2]
 }
 
+// Older hosts saved a name-only notice for large catalogs. Never infer a skill ID from that text.
+function legacyWritingNotice(activity: CanvasChatActivity) {
+  return activity.kind === 'notice' && activity.status === 'done' &&
+    (activity.toolName === DRAMA_ANALYSIS_TOOL || activity.toolName === ASSET_PROMPT_REWRITE_TOOL) &&
+    activity.message?.startsWith('全剧资产使用哪套写词规则？') && activity.message.includes('。请回复名称')
+}
+
+function WritingReplyDetails({ children }: { children: React.ReactNode }) {
+  const [expanded, setExpanded] = React.useState(false)
+  return <details className="writing-choice__history" onToggle={event => setExpanded(event.currentTarget.open)}>
+    <summary>查看助手原回复</summary>
+    {expanded && children}
+  </details>
+}
+
 export const CanvasAssistantMessage = React.memo(function CanvasAssistantMessage({ message, projectId, canvasId, pendingLabel, onQuestionReply, onQuestionFreeText, activeShotQuestionId, onRetry, attachmentReply, compact, questionLast }: {
   message: WorkbenchAiMessage; projectId: string; canvasId: string; pendingLabel?: string
   onQuestionReply?: (messageId: string, questionId: string, optionId: string) => void
@@ -160,6 +178,8 @@ export const CanvasAssistantMessage = React.memo(function CanvasAssistantMessage
     .map(activity => [activity.dramaTaskId!, activity.message!]))
   const notices = (message.canvasActivity || []).filter(activity => activity.kind === 'notice')
   const questions = (message.canvasActivity || []).filter(activity => activity.kind === 'question' && activity.question)
+  const hasWritingCard = questions.some(isCanvasWritingQuestion)
+  const showReplyFirst = questionLast || (!compact && hasWritingCard)
   const references = React.useMemo(() => uniqueCanvasReferences([
     ...(message.canvasReferences || []), ...(message.canvasActivity || []).flatMap(activity => activity.status === 'done' && !activity.kind ? activity.references || [] : []),
   ]), [message.canvasReferences, message.canvasActivity])
@@ -205,10 +225,19 @@ export const CanvasAssistantMessage = React.memo(function CanvasAssistantMessage
   const shown = allResults ? resolved : resolved.slice(0, 6)
   const writerConflict = message.status === 'error' ? canvasWriterConflictMessage(message.content) : undefined
   const reply = React.useMemo(() => canvasToolReply(writerConflict ?? message.content, pending), [message.content, pending, writerConflict])
-  const hasContent = !!reply.text.trim()
+  // Render long model echoes only on demand. A reply mentioning the catalog
+  // can also contain guidance the user needs to recover from a previous turn.
+  const hasLegacyCatalog = notices.some(legacyWritingNotice)
+  const foldWritingText = (hasWritingCard || hasLegacyCatalog) && !taskId && !resolved.length && !message.truncated &&
+    !message.attachments?.length && !activities.some(a => a.promptPreview || a.cardPromptSaved) &&
+    message.status !== 'error' && message.status !== 'cancelled' && !reply.unfinished
+  // A recovered parameter error may precede a successful choice even in a
+  // completed turn. Keep its step in the activity log, not in the picker.
+  const toolNarration = foldWritingText && /\b(?:attachmentId|promptSkill|writing_skill_required|userQuote)\b|\btarget\s*(?:字段|参数)/u.test(reply.text)
+  const hasContent = !toolNarration && !!reply.text.trim()
   const waitingForReply = pending && !hasContent && !activities.length && !questions.length
   const incomplete = reply.unfinished && !pending && message.status !== 'cancelled'
-  const foldQuestionReply = questions.length === 1 && !!questions[0].question?.answer && !resolved.length && !taskId
+  const foldQuestionReply = !hasWritingCard && questions.length === 1 && !!questions[0].question?.answer && !resolved.length && !taskId
     && !incomplete && !errors && !message.truncated && message.status !== 'error' && message.status !== 'cancelled'
   const replyBody = hasContent && <div className="canvas-chat__body"><OxlycMarkdown compact components={components} remarkPlugins={remarkPlugins}>{reply.text}</OxlycMarkdown></div>
   return <article className="canvas-chat__message" data-role="assistant" data-message-id={message.id}>
@@ -219,14 +248,20 @@ export const CanvasAssistantMessage = React.memo(function CanvasAssistantMessage
     {taskId && !reply.text.includes(dramaLibraryLink(projectId, taskId)) &&
       <button type="button" className="canvas-chat__question-custom" onClick={() => window.dispatchEvent(new CustomEvent(DRAMA_OPEN_EVENT, { detail: { projectId, taskId } }))}>打开全剧资产库</button>}
     {message.attachments?.length ? <AttachmentRail attachments={message.attachments} readOnly /> : null}
-    {notices.map(notice => notice.shotBlockingPlan ? <ShotBlockingPlanNotice key={notice.id} plan={notice.shotBlockingPlan}/> : <div key={notice.id} className="canvas-chat__notice" role="note" aria-label={notice.label}>
+    {notices.map(notice => legacyWritingNotice(notice) ? (hasWritingCard ? null :
+      <details key={notice.id} className="canvas-chat__notice writing-choice__history">
+        <summary>查看旧版写词选项</summary>
+        <p>{notice.message?.replace('？', '？\n').replaceAll('、', '\n').replace('。请回复名称', '\n请回复名称')}</p>
+      </details>) : notice.shotBlockingPlan ? <ShotBlockingPlanNotice key={notice.id} plan={notice.shotBlockingPlan}/> : <div key={notice.id} className="canvas-chat__notice" role="note" aria-label={notice.label}>
       <strong>{notice.label}</strong><p>{notice.message}</p>
     </div>)}
-    {questionLast && !foldQuestionReply && replyBody}
+    {showReplyFirst && !foldQuestionReply && !foldWritingText && replyBody}
     {questions.map(activity => {
       const question = activity.question!
       const origin = question.originCanvasId ?? question.directionCanvasId
       const canAnswer = !!onQuestionReply && (!origin || origin === canvasId)
+      if (isCanvasWritingQuestion(activity)) return <CanvasWritingChoice key={question.id} question={question} disabled={!canAnswer}
+        choose={optionId => onQuestionReply?.(message.id, question.id, optionId)} />
       const selected = question.options.find(option => option.id === question.answer)
       if (selected) return <section key={question.id} className="canvas-chat__answered" aria-label={question.prompt}>
         <details>
@@ -261,7 +296,8 @@ export const CanvasAssistantMessage = React.memo(function CanvasAssistantMessage
       </summary>
       <ActivitySteps activities={activities} pending={pending} byHref={byHref} />
     </details> : null}
-    {!questionLast && !foldQuestionReply && replyBody}
+    {foldWritingText && hasContent && !pending && <WritingReplyDetails>{replyBody}</WritingReplyDetails>}
+    {!showReplyFirst && !foldQuestionReply && !foldWritingText && replyBody}
     {incomplete && <p>{incompleteCanvasReply}</p>}
     {resolved.length ? <section className="canvas-chat__results" aria-label="本轮画布结果">
       <div className="canvas-chat__results-heading"><span>画布结果 <span>· {resolved.length}</span></span></div>
@@ -274,7 +310,7 @@ export const CanvasAssistantMessage = React.memo(function CanvasAssistantMessage
       {message.status === 'cancelled' ? <span className="canvas-chat__stopped"><IconPlayerStopFilled size={11} />已停止</span> : null}
       {incomplete || message.status === 'error' ? <span className="canvas-chat__error"><IconAlertCircle size={12} />本轮未完成</span> : null}
       {onRetry && (incomplete || message.status === 'error' || !!readAttachmentOnly) && <button type="button" className="canvas-chat__question-custom" onClick={() => onRetry(message.id)}>{writerConflict ? '在当前对话重试' : '重发原消息'}</button>}
-      {!compact && !pending && hasContent && !foldQuestionReply ? <AiReplyActionButton content={reply.text} /> : null}
+      {!compact && !pending && hasContent && !foldQuestionReply && !foldWritingText ? <AiReplyActionButton content={reply.text} /> : null}
     </div>
   </article>
 })

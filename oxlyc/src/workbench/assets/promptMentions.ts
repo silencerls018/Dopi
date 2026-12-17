@@ -120,8 +120,9 @@ export function projectPromptForSend(
   orderedVideoUrls: string[] = [],
   orderedAudioUrls: string[] = [],
   labels?: PromptMentionLabels,
+  preserveWhitespace = false,
 ): string {
-  return projectPromptMentions(prompt, mentionReferences(orderedImageUrls, orderedVideoUrls, orderedAudioUrls), false, labels)
+  return projectPromptMentions(prompt, mentionReferences(orderedImageUrls, orderedVideoUrls, orderedAudioUrls), preserveWhitespace, labels)
 }
 
 /** 纯文本预览显示资产卡名称，媒体引用按当前参考顺序编号。 */

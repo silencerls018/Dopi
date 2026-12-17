@@ -5,7 +5,7 @@ export type NativeMediaMode = 'text_to_image' | 'image_edit' | 'text_to_video' |
 export type NativeMediaParameter = {
   key: string; nativeKey: string; label: string; type: 'select' | 'number' | 'text' | 'boolean';
   options: Array<{ value: string | number | boolean; label: string }>;
-  defaultValue?: string | number | boolean; min?: number; max?: number; step?: number; placeholder?: string;
+  defaultValue?: string | number | boolean; min?: number; max?: number; step?: number; placeholder?: string; description?: string;
 }
 export type NativeMediaParameters = Partial<Record<NativeMediaMode, NativeMediaParameter[]>>
 export type DoubaoMediaProgress = 'accepted' | 'generating' | 'confirmation' | 'attention' | 'checking' | 'retrieving' | 'paused'
@@ -25,7 +25,11 @@ export type NativeMediaStatus = {
   provider: NativeMediaProvider; version: string; capabilities: NativeMediaCapability[]
   catalogChanged?: boolean; menuUnavailable?: boolean
 }
+export type DoubaoVideoTarget = { taskId: string; projectId: string; nodeId: string }
+export type DoubaoVideoReview = { taskId: string; token: string; text: string }
 export type NativeMediaBridge = {
+  reviewDoubaoVideo?: (target: DoubaoVideoTarget) => Promise<DoubaoVideoReview>
+  confirmDoubaoVideo?: (input: DoubaoVideoTarget & { token: string; grantId: string }) => Promise<void>
   status: (provider: NativeMediaProvider, force?: boolean) => Promise<NativeMediaStatus>
   setEnabled: (provider: NativeMediaProvider, kind: NativeMediaKind, enabled: boolean) => Promise<NativeMediaStatus>
   doubaoProjectChat?: (enabled?: boolean) => Promise<boolean>

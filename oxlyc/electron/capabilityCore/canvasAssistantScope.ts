@@ -4,7 +4,7 @@ import { DRAMA_ANALYSIS_METHOD } from '../shared/dramaAnalysisTool'
 import { ASSET_PROMPT_REWRITE_METHOD } from '../shared/assetPromptRewriteTool'
 import { CANVAS_ASSISTANT_METHODS } from '../shared/canvasAssistant'
 import { VIDEO_ASSET_CATALOG_METHOD } from '../shared/videoAssetCatalogTool'
-import { sanitizeCanvasChatQuestion, type CanvasChatActivity, type CanvasChatQuestion } from '../shared/canvasChat'
+import { sanitizeCanvasChatQuestion, writingSkillSnapshotLimit, type CanvasChatActivity, type CanvasChatQuestion } from '../shared/canvasChat'
 import { canvasChatOperation, canvasChatReceipt, canvasFailureMessage, canvasWritingOptions } from './canvasChatReceipts'
 import { ShotBlockingPlanNotices } from './shotBlockingPlanNotice'
 import { requestedShotModelPhase, readUserShotModelChoices, type ShotModelPhase } from '../shared/shotBlockingModelChoice'
@@ -25,12 +25,13 @@ import { assertReviewedCanvasAction, assertReviewedCanvasEffects, canvasActionEf
 import { CanvasOperationRejected, CanvasResourceRejected, readCanvasOperationRejection } from '../shared/canvasOperationRejected'
 import { SCENE_BLOCKING_METHOD } from '../shared/sceneBlockingTool'
 import { tiedCanvasTargets, tiedCanvasTargetQuestion, type CanvasTargetChoice } from './canvasTargetChoices'
+import { CanvasDramaPublication, checkPublicationChoice } from './canvasDramaPublication'
 
 export type CanvasAssistantScope = { projectId: string; canvasId: string; turnLease?: string; attachmentReader?: 'hermes'; toolDirectory?: true; threadId?: string }
 export const CANVAS_ASSISTANT_MCP_PATH = '/mcp/canvas'
 type FeedbackScope = { assetFeedback?: AssetFeedbackMode; assetFeedbackCardId?: string }
 type ConfirmedCanvasIntent = { plan: CanvasRequestIntent; original: boolean }
-type RequestReview = { intent?: CanvasRequestIntent; intentRequest?: string; confirmation?: ConfirmedCanvasIntent; missingReview?: boolean; pendingQuestion?: CanvasChatQuestion; ambiguousTargets?: NonNullable<ReturnType<typeof tiedCanvasTargets>>[] }
+type RequestReview = { publication: CanvasDramaPublication; intent?: CanvasRequestIntent; intentRequest?: string; confirmation?: ConfirmedCanvasIntent; missingReview?: boolean; pendingQuestion?: CanvasChatQuestion; ambiguousTargets?: NonNullable<ReturnType<typeof tiedCanvasTargets>>[] }
 type TurnLease = RequestReview & { id: string; scope: CanvasAssistantScope & FeedbackScope; cardVersionRead?: string; cardLanguage?: 'zh' | 'en'; onActivity?: (activity: CanvasChatActivity) => void; pending: Map<string, CanvasChatActivity>; shotPlans: ShotBlockingPlanNotices; shotModelChoices: ReturnType<typeof readUserShotModelChoices>; choosingModelsFirst: boolean; drawingDiagram: boolean; shotModelPicker?: ShotModelPickerSpec; userRequest: string; shownShotQuestion?: CanvasChatQuestion; spendGrants: Set<string>; awaitingAnswer?: 'choice' | 'writingSkill'; attachments: CanvasAssistantAttachment[]; priorDocuments: ReadonlyMap<string, CanvasAssistantAttachment>; attachmentInstalls: Map<string, Promise<unknown>>; skillId?: string; skillEntryReadThrough?: number; skillEntryRead?: boolean; skillPageVersions?: Map<string, string>; agent?: string; abort: AbortController }
 const leases = new Map<string, TurnLease>()
 const leasesById = new Map<string, TurnLease>()
@@ -83,6 +84,7 @@ export function beginCanvasAssistantTurn({message, ...scope}: CanvasAssistantSco
   }
   if (!followupPicker) pendingModelQuestions.delete(key)
   const lease: TurnLease = { id: crypto.randomUUID(), scope, onActivity, intent: confirmation?.plan, confirmation, pending: new Map(), shotPlans:new ShotBlockingPlanNotices(),
+    publication: new CanvasDramaPublication(),
     shotModelChoices, drawingDiagram:/站位图|走位图|人物位置图/u.test(reply), shotModelPicker:followupPicker, userRequest:reply, choosingModelsFirst:!!followupPicker || requestsModelChoiceFirst(reply), spendGrants: new Set(), attachments, priorDocuments, attachmentInstalls: new Map(),
     skillId: scope.skillId ?? (isNativeCanvasAgent(scope.agent) && scope.skills?.length === 1 ? scope.skills[0].id : undefined), agent: scope.agent, abort: new AbortController() }
   if (scope.assetFeedback === 'cardWrite') {
@@ -233,7 +235,9 @@ export async function observeCanvasAssistantCall<T>(scope: CanvasAssistantScope,
   const readTarget = method === ASSET_PROMPT_REWRITE_METHOD && params.action === 'read_card' && !!lease.scope.assetFeedbackCardId && params.assetId === lease.scope.assetFeedbackCardId
   const execute = async () => {
     if (readTarget) lease.cardVersionRead = undefined
+    const publication = lease.publication
     const result = await invoke()
+    if (method === DRAMA_ANALYSIS_METHOD && params.action === 'status') publication.recordStatus(params.taskId, result)
     if (method === 'canvas.read' && params.titleSearch && leases.get(key) === lease) {
       const search = params.titleSearch as { query?: string; offset?: number }
       const matches = tiedCanvasTargets(params, result)
@@ -305,6 +309,7 @@ export function acceptCanvasIntentSteer(scope: CanvasAssistantScope): (message: 
     if (!lease || leases.get(scopeKey(scope)) !== lease || lease.awaitingAnswer) return
     lease.intent = undefined
     lease.intentRequest = message
+    lease.publication = new CanvasDramaPublication()
     lease.missingReview = false
     lease.ambiguousTargets = undefined
     lease.confirmation = undefined
@@ -401,19 +406,28 @@ export function presentCanvasWritingChoice(params: Record<string, unknown>, meth
     || !('choices' in result) || !Array.isArray(result.choices)) return result
   const lease = requireLease(params)
   const breakdown = method === DRAMA_ANALYSIS_METHOD
-  if (lease.awaitingAnswer === 'writingSkill') return { ...result, alreadyAsked: true, instruction: '请等待用户回答本轮的写词选择问题。' }
-  // A chat card supports six buttons. Return the entire catalog for a free-text
-  // question when the card cannot represent every choice or this client has no UI.
+  if (lease.awaitingAnswer) {
+    const instruction = '请等待用户回答本轮的选择问题。'
+    return { ...result, alreadyAsked: true, instruction, guide: instruction }
+  }
+  // Only the host's writer catalog can exceed the ordinary six-button limit.
   const optionCount = result.choices.length + Number(breakdown)
-  if (!lease.onActivity || optionCount < 2 || optionCount > 6) {
+  if (!lease.onActivity || !result.choices.length || optionCount > writingSkillSnapshotLimit) {
     lease.awaitingAnswer = 'writingSkill'
     return { ...result, instruction: '请在聊天中列出本次全部可选写词规则并询问用户，结束本轮等待回复。' + (breakdown ? '也可让用户选择只拆清单，稍后写词。' : '') }
   }
   const savedId = 'hasWritingSelection' in result && result.hasWritingSelection === true && 'projectDefault' in result ? result.projectDefault : undefined
   const options = canvasWritingOptions(result.choices, breakdown, savedId)
-  const prompt = breakdown ? '这次在全剧资产库只拆清单，还是也用一套写词规则生成提示词？' : '本次全剧资产使用哪套写词规则？'
-  const { question, instruction } = askCanvasUser({ ...params, question: prompt, options }, 'writingSkill')
-  return { ...result, question, instruction }
+  const unavailable = 'projectDefault' in result && result.projectDefault === null
+  const prompt = (unavailable ? '原写词规则已不可用。' : '') + (breakdown ? '全剧资产用哪套规则写词？也可以只拆清单。' : '本次全剧资产使用哪套写词规则？')
+  const document = 'sourceDocument' in result ? result.sourceDocument : undefined
+  const sourceTitle = document && typeof document === 'object' && 'title' in document ? document.title : undefined
+  const { question, instruction } = recordQuestion(lease, 'writingSkill', { prompt, options, sourceTitle })
+  const guide = '画布已显示写词规则按钮，结束本轮等待选择。无需重复列出清单、解释调用过程或展示内部参数。' +
+    (breakdown ? '收到选择后保留原剧本和范围，按所选 promptSkill 和 mode=full 继续，只拆清单用 mode=analysis。' :
+      '收到选择后沿用原资产范围和所选 promptSkill 继续。') +
+    ('sourceDocument' in result ? '继续使用这份剧本在新一轮文档清单中对应的 attachmentId。' : '')
+  return { ...result, question, instruction, guide }
 }
 
 export function canvasAssistantShotModel(params:Record<string,unknown>,phase:ShotModelPhase,requested:{vendor?:string;modelKey?:string}={}) {
@@ -475,14 +489,16 @@ export function assertCanvasAssistantAction(params: Record<string, unknown>, met
     throw new CanvasOperationRejected(choosing ? '用户要求先选模型。请列出当前可用的模型供用户选择，收到回复后再生成。'
       : '本轮仅咨询资产方向或修改提示词草稿。请读取原设定，使用 oxlyc_ask_user 询问方向或在聊天中交付提示词。', 'action_not_requested')
   }
-  if (params.canvasIntentCheck) requireCanvasRequestIntent(params, method)
+  const publishing = method === DRAMA_ANALYSIS_METHOD && params.action === 'publish'
+  if (params.canvasIntentCheck || publishing) requireCanvasRequestIntent(params, method)
+  if (publishing) lease.publication.authorize(lease.intentRequest ?? lease.userRequest, params)
 }
 
-export function askCanvasUser(params: Record<string, unknown>, purpose: 'choice' | 'writingSkill' = 'choice') {
+export function askCanvasUser(params: Record<string, unknown>) {
   const lease = requireLease(params)
   const pending = lease.shownShotQuestion ?? (lease.onActivity ? lease.pendingQuestion : undefined)
   if (pending) return answerReceipt(pending)
-  if (purpose === 'choice' && typeof params.question === 'string') {
+  if (typeof params.question === 'string') {
     if (params.options !== undefined && (!Array.isArray(params.options) || params.options.length < 2 || params.options.length > 6))
       throw new Error('普通问题需要 2–6 个选项；站位模型使用 shotModelPicker 从目录读取。')
     const explicit = readShotModelPicker(params.shotModelPicker)
@@ -492,19 +508,23 @@ export function askCanvasUser(params: Record<string, unknown>, purpose: 'choice'
     const spec = lease.shotModelPicker ?? explicit ?? (phase ? {phase} : undefined)
     if (spec) {
       const catalog = shotModelQuestion(spec, lease.userRequest)
-      return recordQuestion(lease,purpose,catalog)
+      return recordQuestion(lease,'choice',catalog)
     }
   }
-  return recordQuestion(lease,purpose,{prompt:params.question,options:params.options})
+  return recordQuestion(lease,'choice',{prompt:params.question,options:params.options})
 }
 
-function recordQuestion(lease: TurnLease, purpose: 'choice' | 'writingSkill', {prompt, options, shotModelPicker}: {
-  prompt: unknown; options: unknown; shotModelPicker?: ShotModelPickerSpec
+function recordQuestion(lease: TurnLease, purpose: 'choice' | 'writingSkill', {prompt, options, shotModelPicker, sourceTitle}: {
+  prompt: unknown; options: unknown; shotModelPicker?: ShotModelPickerSpec; sourceTitle?: unknown
 }) {
   const question = sanitizeCanvasChatQuestion({ id: crypto.randomUUID(), prompt, options, originCanvasId: lease.scope.canvasId,
+    ...(purpose === 'writingSkill' && { writingSkillPicker: true, sourceTitle }),
     ...(shotModelPicker && { shotModelPicker, shotModelCanvasId: lease.scope.canvasId }),
     ...(purpose === 'choice' && lease.scope.assetFeedback && { directionCanvasId: lease.scope.canvasId }) })
+  if (!question && purpose === 'writingSkill') throw new Error('写词规则列表有无效选项，请核对全剧资产库的写词设置后重试。')
   if (!question) throw new Error('问题需要清晰正文和 2–6 个不同选项，每项包含 id、label、value')
+  if (purpose === 'choice' && !shotModelPicker && !lease.scope.assetFeedback)
+    checkPublicationChoice(lease.intentRequest ?? lease.userRequest, question)
   const key=scopeKey(lease.scope)
   pendingModelQuestions.delete(key)
   if (shotModelPicker) {

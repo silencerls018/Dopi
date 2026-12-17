@@ -1,13 +1,13 @@
 import React from 'react'
-import { IconArrowUp, IconCheck, IconClock, IconInfoCircle, IconPencil, IconTrash, IconX } from '@tabler/icons-react'
+import { IconArrowBackUp, IconArrowUp, IconCheck, IconClock, IconInfoCircle, IconPencil, IconTrash, IconX } from '@tabler/icons-react'
 import type { CanvasQueuedMessage } from '../../../../electron/shared/canvasAssistantQueue'
 import '../styles/canvasAssistantQueue.css'
 
-export function CanvasAssistantQueue({ rows, busy, canSteer, interrupt, paused, steerError, needsFreshScope, choiceLabel, onSend, onDelete, onEditStart, onEdit, onEditCancel }: {
+export function CanvasAssistantQueue({ rows, busy, canSteer, interrupt, paused, steerError, needsFreshScope, getChoice, onSend, onDelete, onEditStart, onEdit, onEditCancel }: {
   rows: CanvasQueuedMessage[]; busy: boolean; canSteer: boolean; interrupt: boolean; paused: boolean
   steerError?: (row: CanvasQueuedMessage) => string | undefined
   needsFreshScope?: (row: CanvasQueuedMessage) => boolean
-  choiceLabel: (row: CanvasQueuedMessage) => string | undefined
+  getChoice: (row: CanvasQueuedMessage) => { label: string; writingSkillPicker?: boolean } | undefined
   onSend: (id: string) => void; onDelete: (id: string) => void
   onEditStart: (id: string) => void; onEdit: (id: string, text: string) => void
   onEditCancel: (row: CanvasQueuedMessage) => void
@@ -23,6 +23,7 @@ export function CanvasAssistantQueue({ rows, busy, canSteer, interrupt, paused, 
       const fresh = busy && needsFreshScope?.(row)
       const reason = busy && !fresh ? steerError?.(row) : undefined
       const label = fresh ? '停止旧轮并发送' : action
+      const choice = getChoice(row)
       return <div key={row.id} className="canvas-assistant__queue-row" data-state={row.state} role="group" aria-label={`排队消息 ${index + 1}`}>
       <span className="canvas-assistant__queue-status" role="status"
         aria-label={row.error || (row.state === 'sending' ? '正在发送…' : row.state === 'editing' ? '修改中，暂不发送' : busy ? '本轮结束后发送' : '待发送')}
@@ -34,15 +35,18 @@ export function CanvasAssistantQueue({ rows, busy, canSteer, interrupt, paused, 
           disabled={paused || pending || !!row.attachmentError || (busy && (!canSteer || !!reason)) || editing?.row.id === row.id}
           title={fresh ? '停止当前回复，按本条消息指定的资产和操作开始新一轮' : action + ' · ' + (reason || actionHint)}
           onClick={() => onSend(row.id)}>{interrupt || fresh ? label : <IconArrowUp size={13} aria-hidden="true" />}</button>
-        <button type="button" aria-label="删除" title="删除" disabled={row.state === 'sending'} onClick={() => { if (editing?.row.id === row.id) setEditing(null); onDelete(row.id) }}><IconTrash size={13} aria-hidden="true" /></button>
-        <button type="button" aria-label="修改" title="修改" disabled={row.state === 'sending' || !!editing} onClick={() => { setEditing({ row, text: row.text }); onEditStart(row.id) }}><IconPencil size={13} aria-hidden="true" /></button>
+        {choice?.writingSkillPicker ? <button type="button" aria-label="取消选择" title="取消排队，重新选择写词规则"
+          disabled={row.state === 'sending'} onClick={() => onDelete(row.id)}><IconArrowBackUp size={14} aria-hidden="true" /></button> : <>
+          <button type="button" aria-label="删除" title="删除" disabled={row.state === 'sending'} onClick={() => { if (editing?.row.id === row.id) setEditing(null); onDelete(row.id) }}><IconTrash size={13} aria-hidden="true" /></button>
+          <button type="button" aria-label="修改" title="修改" disabled={row.state === 'sending' || !!editing} onClick={() => { setEditing({ row, text: row.text }); onEditStart(row.id) }}><IconPencil size={13} aria-hidden="true" /></button>
+        </>}
       </div>
       {editing?.row.id === row.id ? <div className="canvas-assistant__queue-editor">
         <textarea autoFocus aria-label="修改排队消息" value={editing.text} maxLength={256_000} onChange={event => setEditing({ ...editing, text: event.target.value })}
           onKeyDown={event => { if (event.key === 'Escape') { onEditCancel(editing.row); setEditing(null) } }} />
         <div><button type="button" aria-label="保存" title="保存修改" disabled={!editing.text.trim()} onClick={() => { onEdit(row.id, editing.text); setEditing(null) }}><IconCheck size={13} aria-hidden="true" /></button>
           <button type="button" aria-label="取消" title="取消修改" onClick={() => { onEditCancel(editing.row); setEditing(null) }}><IconX size={13} aria-hidden="true" /></button></div>
-      </div> : <p className="canvas-assistant__queue-text">{choiceLabel(row) ?? row.text}
+      </div> : <p className="canvas-assistant__queue-text">{choice?.label ?? row.text}
         {row.attachments?.length ? <small className="canvas-assistant__queue-attachments">{row.attachments.map(item => item.fileName).join(' · ')}</small> : null}
         {row.nativeSkill ? <small className="canvas-assistant__queue-attachments">Skill · {row.nativeSkill.name}</small> : null}
       </p>}

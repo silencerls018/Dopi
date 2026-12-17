@@ -1,5 +1,9 @@
 window.playerLabels = {
   player: ['本地播放', 'Local Player'], language: ['界面语言', 'Language'], help: ['键盘快捷键', 'Keyboard shortcuts'],
+  moreOptions: ['更多选项', 'More options'], shortcut: ['创建桌面快捷方式', 'Create desktop shortcut'],
+  shortcutReady: ['桌面快捷方式已就绪。', 'Desktop shortcut ready.'],
+  shortcutConflict: ['桌面已有同名快捷方式，未覆盖。', 'A different shortcut with this name already exists.'],
+  shortcutFailed: ['无法创建桌面快捷方式，请检查桌面权限。', 'Could not create the shortcut. Check desktop permissions.'],
   openFile: ['打开文件', 'Open file'], openFolder: ['打开文件夹', 'Open folder'],
   drop: ['拖入音频或文件夹', 'Drop audio or a folder here'],
   idle: ['选择曲目开始试听', 'Select a track to listen'],

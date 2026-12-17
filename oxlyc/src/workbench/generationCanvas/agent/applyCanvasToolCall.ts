@@ -189,7 +189,7 @@ export function parseCameraMoveSpec(record: Record<string, unknown>): {
   }
 }
 
-export async function applyCanvasToolCall(toolName: string, args: unknown, gesture?: CanvasGestureContext): Promise<unknown> {
+export async function applyCanvasToolCall(toolName: string, args: unknown, gesture?: CanvasGestureContext, beforeCreate?: () => void): Promise<unknown> {
   const record = args && typeof args === 'object' ? (args as Record<string, unknown>) : {}
   // S6-2:提议事务把手势上下文传进来,store 变更段(纯同步)包在上下文里——途经 action
   // 发出的画布事件统一携带 source:'agent'+txnId/proposalId。只包同步段,await 间隙不持有
@@ -284,6 +284,7 @@ export async function applyCanvasToolCall(toolName: string, args: unknown, gestu
         ...(meta ? { meta } : {}),
       }
     })
+    beforeCreate?.()
     const created = inCtx(() => generationCanvasTools.create_nodes(inputs))
     const clientIdToNodeId: Record<string, string> = {}
     incoming.forEach((raw, index) => {

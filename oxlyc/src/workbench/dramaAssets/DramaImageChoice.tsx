@@ -9,10 +9,10 @@ import { DramaPreviewImage } from './DramaPreviewImage'
 import type { DramaGenerationRecord } from './generation'
 import { dramaTurnaroundBase, isFinalDramaTurnaround } from '../../../electron/shared/drama/imageVersions'
 import { dramaCandidateRemovalIssue } from './candidateReviewDraft'
-import { addDramaImageToCurrentCanvas } from './dramaImageCanvas'
+import { addDramaImageToCurrentCanvas, comparePlacedImages } from './dramaImageCanvas'
 
 type Choice = { image: DramaImageRef; name: string; role: 'candidate' | 'provisional' | 'selected'; current: boolean }
-export type DramaImageCanvasTarget = { id: string; name: string; reveal: (nodeId: string) => void }
+export type DramaImageCanvasTarget = { id: string; name: string; reveal: (nodeId: string, canvasId?: string) => void }
 
 export function DramaImageChoice({ choice, pressed, disabled, choose, onProvisional, onRemove, action, asset, session, record, onUse, turnaround, canvasTarget }: {
   choice: Choice
@@ -36,16 +36,20 @@ export function DramaImageChoice({ choice, pressed, disabled, choose, onProvisio
   const placedNodeId = receipt?.nodeId
   const placementIssue = !canvasTarget ? '请先打开当前项目的画布'
     : asset.archived ? '该资产已归档' : image.projectId !== session.projectId || !image.url ? '图片在当前项目中不可用' : undefined
-  const placeImage = () => {
-    if (!canvasTarget) return
+  const [placing, setPlacing] = useState(false)
+  const placeImage = async () => {
+    if (!canvasTarget || placing) return
+    setPlacing(true)
     try {
-      const result = addDramaImageToCurrentCanvas({
-        projectId: session.projectId, canvasId: canvasTarget.id, assetId: asset.id, image,
-      }, session.snapshot().document)
+      const request = { projectId: session.projectId, canvasId: canvasTarget.id, assetId: asset.id, image }
+      const copies = await comparePlacedImages(request, session.snapshot().document)
+      const result = addDramaImageToCurrentCanvas(request, session.snapshot().document, copies)
       setPlacement({ canvasId: canvasTarget.id, nodeId: result.nodeId, message: result.status === 'added'
         ? '已添加到「' + result.canvasName + '」。' : '已定位「' + result.canvasName + '」中的已有节点。' })
     } catch (error) {
       setPlacement({ canvasId: canvasTarget.id, message: error instanceof Error ? error.message : String(error) })
+    } finally {
+      setPlacing(false)
     }
   }
   const removalNoteId = useId()
@@ -85,7 +89,7 @@ export function DramaImageChoice({ choice, pressed, disabled, choose, onProvisio
         title="暂用图以资产正式名称供给视频节点">
         {role === 'provisional' ? '取消暂用' : role === 'selected' ? (current ? '使用定稿中' : '恢复用定稿') : '暂用此图'}
       </button>}
-      <button type="button" className="drama-choice-canvas" disabled={removing || !!placementIssue}
+      <button type="button" className="drama-choice-canvas" disabled={placing || removing || !!placementIssue}
         aria-label={name + ' · 添加到当前画布'} title={placementIssue ?? ('目标画布：' + canvasTarget?.name)}
         onClick={placeImage}><IconPhotoPlus size={15} aria-hidden="true" />添加到当前画布</button>
       {role !== 'selected' && <button type="button" className="drama-choice-remove" disabled={disabled || removing || !!removalIssue}

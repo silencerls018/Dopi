@@ -13,7 +13,7 @@ import {
   type VideoModelControlBinding,
 } from '../../../../config/modelCatalogMeta'
 import { normalizeOrientation, type Orientation } from '../../../../utils/orientation'
-import { ASPECT_RATIO_KEYS, normalizeAspectRatioToWH } from '../aspectRatio'
+import { ASPECT_RATIO_KEYS, normalizeAspectRatioToWH, parseAspectRatioValue } from '../aspectRatio'
 import { resultUrl } from '../../runner/referenceUrl'
 import { applyImageControlPreferences } from './imageControlPreferences'
 import type { GenerationCanvasEdge, GenerationCanvasEdgeMode, GenerationCanvasNode } from '../../model/generationCanvasTypes'
@@ -666,20 +666,23 @@ export function manualAspectPatch(control: AspectControl, value: unknown): Recor
 /** 按模型真实控件及选项编码写入比例；不支持时返回空，不伪造仅影响外观的参数。 */
 export function modelAspectRatioPatch(
   controls: readonly DynamicModelControl[],
-  preferred: string,
+  preferred: string | number,
 ): Record<string, unknown> {
   const target = aspectOption(preferred) ?? preferred
   for (const control of controls) {
     if (!isAspectControl(control)) continue
-    const matched = control.options.find(option => (typeof option === 'string'
-      ? aspectChoice(control.key, option)
-      : aspectChoice(control.key, option.value, option.label)) === target)
+    const matched = control.options.find(option => {
+      const choice = typeof option === 'string' ? aspectChoice(control.key, option)
+        : aspectChoice(control.key, option.value, option.label)
+      return typeof target === 'number' ? parseAspectRatioValue(choice) === target : choice === target
+    })
     if (matched === undefined) continue
     const value = typeof matched === 'string' ? matched : matched.value
     const patch = isParameterControl(control)
       ? { [control.key]: value }
       : defaultPatchForCatalogControl({ ...control, defaultValue: value })
-    if (control.key !== 'aspect_ratio') patch.aspect_ratio = target === 'auto' ? null : target
+    const ratio = aspectControlChoice(control, value)
+    if (control.key !== 'aspect_ratio') patch.aspect_ratio = ratio === 'auto' ? null : ratio
     return patch
   }
   return {}

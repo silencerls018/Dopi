@@ -16,6 +16,7 @@ export type DesktopProjectLocationResult =
   | { ok: false; error: DesktopProjectLocationError }
 
 export type DesktopSettingsBridge = {
+  interfaceScale?: import('../../electron/shared/interfaceScale').InterfaceScaleBridge
   graphics?: {
     get: () => Promise<{ hardwareAccelerationEnabled: boolean; activeHardwareAccelerationEnabled: boolean; restartRequired: boolean }>
     set: (payload: { hardwareAccelerationEnabled: boolean }) => Promise<{ hardwareAccelerationEnabled: boolean; activeHardwareAccelerationEnabled: boolean; restartRequired: boolean }>

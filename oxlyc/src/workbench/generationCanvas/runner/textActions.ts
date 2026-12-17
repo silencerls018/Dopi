@@ -3,6 +3,7 @@ import type { GenerationCanvasNode, GenerationNodeResult, TiptapDocJson } from '
 import { useGenerationCanvasStore } from '../store/generationCanvasStore'
 import { markdownToTiptapContent } from '../../creation/markdownToTiptap'
 import { runCatalogGenerationTask, type CatalogTaskActionOptions } from './catalogTaskActions'
+import { editInactiveCanvas, isOriginActive } from './generationOwner'
 import { getDesktopActiveProjectId } from '../../../desktop/activeProject'
 import { getDesktopBridge } from '../../../desktop/bridge'
 
@@ -56,14 +57,25 @@ export async function generateText(
   const text = (result.text || '').trim()
   if (!text) return result
 
-  if (mode === 'rewrite') {
+  const origin = options.origin
+  if (origin && !isOriginActive(origin)) {
+    // Never update a different project's editor if the user switched canvases while waiting.
+    if (mode !== 'rewrite') {
+      const blocks = markdownToTiptapContent(text)
+      if (blocks.length) editInactiveCanvas(origin, snapshot => {
+        const original = snapshot.nodes.find(item => item.id === node.id)
+        if (!original || original.runs?.[0]?.id !== options.idempotencyKey) return
+        original.contentJson = { type: 'doc', content: mode === 'replace' ? blocks : [...baseContent, ...blocks] }
+      })
+    }
+  } else if (mode === 'rewrite') {
     // 让节点内编辑器替换当前选区（见 TextDocumentNode 的 apply effect）。
     markPendingSelectionApply(node.id, result.id)
   } else {
     // 完成：用最终文本定稿并持久化（覆盖流式过程的 persist:false 草稿）。
     writeStreamingDoc(node.id, mode, baseContent, text, true)
   }
-  await persistGeneratedMarkdown(node, mode, docText, text)
+  await persistGeneratedMarkdown(node, mode, docText, text, origin?.projectId)
   return result
 }
 
@@ -72,8 +84,9 @@ async function persistGeneratedMarkdown(
   mode: TextGenMode,
   previousText: string,
   generatedText: string,
+  sourceProjectId?: string,
 ): Promise<void> {
-  const projectId = getDesktopActiveProjectId().trim()
+  const projectId = (sourceProjectId ?? getDesktopActiveProjectId()).trim()
   const importFile = getDesktopBridge()?.assets?.importFile
   if (!projectId || !importFile) return
   const markdown = mode === 'append' && previousText

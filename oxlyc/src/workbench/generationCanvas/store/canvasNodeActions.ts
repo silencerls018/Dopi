@@ -7,7 +7,9 @@ import { planTidyCategory } from './tidyCanvasLayout'
 import { requestTidyViewportCheck } from '../../capability/liveCanvasView'
 import { useProjectCanvasStore } from '../../project/projectCanvasStore'
 import { createNodeEditActions } from './canvasNodeEditActions'
+import { createCategoryMoveActions } from './categoryMoveActions'
 import { createSelectionTidyActions } from './selectionTidyActions'
+import { groupLayoutLocks, groupMoveTargets } from '../model/groupHierarchy'
 import { getDefaultCategoryForNodeKind, type GenerationCanvasNode } from '../model/generationCanvasTypes'
 import { getGenerationNodeFootprintSize, isImageLikeGenerationNodeKind } from '../model/generationNodeKinds'
 import { getNodeSize } from '../components/generationCanvasGeometry'
@@ -17,6 +19,7 @@ import { isShotNumberedNode, nextShotIndex } from '../model/shotNumbering'
 import { CLIPBOARD_OFFSET, createClipboardNodeId, createNodeId } from './canvasIds'
 import { bumpPersistRevision, isCategoryId, shouldEmitCanvasMutation, shouldPersistCanvasMutation } from './canvasGuards'
 import { getHistoryFlags, pushUndoSnapshot } from '../events/canvasUndoJournal'
+import { beginNodeRemoval } from '../events/linkedAssetRemoval'
 import { emitCanvasGesture } from '../events/canvasEventEmitter'
 import { useWorkbenchStore } from '../../workbenchStore'
 import type { CanvasNodeActions, CanvasSliceCreator } from './canvasStoreTypes'
@@ -38,6 +41,7 @@ function reconcileTimelineForDeletedNodes(nodeIds: readonly string[]): void {
 
 export const createCanvasNodeActions: CanvasSliceCreator<CanvasNodeActions> = (set, get, api) => ({
   ...createNodeEditActions(set, get, api),
+  ...createCategoryMoveActions(set, get, api),
   ...createSelectionTidyActions(set, get, api),
   addNode: (input) => {
     const currentState = get()
@@ -48,7 +52,7 @@ export const createCanvasNodeActions: CanvasSliceCreator<CanvasNodeActions> = (s
     const executionDefaults = input.kind === 'video' ? currentState.generationDefaults.video : isImageLikeGenerationNodeKind(input.kind) ? currentState.generationDefaults.image : undefined
     const hasExplicitModel = input.meta?.modelKey || input.meta?.videoModel || input.meta?.imageModel
     const nodeMeta = hasExplicitModel ? input.meta : { ...executionDefaults, ...input.meta }
-    const size = automaticMediaSize({ kind: input.kind, categoryId, meta: nodeMeta }) ?? input.size
+    const size = automaticMediaSize({ kind: input.kind, renderKind: input.renderKind, categoryId, meta: nodeMeta }) ?? input.size
     // 优先留在当前视野；批量入口先整体定位，再用 exactPosition 保持组内布局。
     const siblings = currentState.nodes.filter((node) => (node.categoryId || 'shots') === (categoryId || 'shots'))
     const position = input.exactPosition && input.position
@@ -70,6 +74,7 @@ export const createCanvasNodeActions: CanvasSliceCreator<CanvasNodeActions> = (s
       : inheritVideoDurationFromTitle(baseNode, { ...nodeMeta }, executionDefaults, input.meta)
     const nextNode = {
       ...baseNode,
+      ...(input.renderKind && { renderKind: input.renderKind }),
       meta: { createdAt: Date.now(), ...baseNode.meta, ...initialMeta },
       ...(size ? { size: { ...size } } : {}),
       categoryId,
@@ -256,6 +261,11 @@ export const createCanvasNodeActions: CanvasSliceCreator<CanvasNodeActions> = (s
     // 守卫上移到 set 外(影子日志要与真实变更同真值;语义与原内嵌守卫等价)
     const existing = get().nodes.find((candidate) => candidate.id === nodeId)
     if (!existing || (existing.position.x === position.x && existing.position.y === position.y)) return
+    const lock = groupLayoutLocks(get()).byNode.get(nodeId)
+    if (lock) {
+      get().moveGroupNodes(lock.id, { x: position.x - existing.position.x, y: position.y - existing.position.y }, options)
+      return
+    }
     set((state) => {
       const node = state.nodes.find((candidate) => candidate.id === nodeId)
       if (!node) return
@@ -267,15 +277,15 @@ export const createCanvasNodeActions: CanvasSliceCreator<CanvasNodeActions> = (s
     }
   },
   moveSelectedNodes: (delta, options) => {
+    const { nodeIds: selected } = groupMoveTargets(get(), get().selectedNodeIds)
     set((state) => {
-      const selected = new Set(state.selectedNodeIds)
       if (!selected.size || (delta.x === 0 && delta.y === 0)) return
       let moved = false
       for (const node of state.nodes) {
         if (!selected.has(node.id)) continue
         node.position = {
-          x: Math.round(node.position.x + delta.x),
-          y: Math.round(node.position.y + delta.y),
+          x: node.position.x + Math.round(delta.x),
+          y: node.position.y + Math.round(delta.y),
         }
         moved = true
       }
@@ -283,7 +293,6 @@ export const createCanvasNodeActions: CanvasSliceCreator<CanvasNodeActions> = (s
     })
     // 后态读取:每个被移动节点一条 moved,共享一个手势 txn
     if (!shouldEmitCanvasMutation(options) || (delta.x === 0 && delta.y === 0)) return
-    const selected = new Set(get().selectedNodeIds)
     if (selected.size) {
       emitCanvasGesture(
         get().nodes
@@ -325,7 +334,7 @@ export const createCanvasNodeActions: CanvasSliceCreator<CanvasNodeActions> = (s
     const currentState = get()
     if (!currentState.selectedNodeIds.length) return
     const removedIds = [...currentState.selectedNodeIds]
-    pushUndoSnapshot(currentState)
+    beginNodeRemoval(currentState, removedIds)
     set((state) => {
       const next = removeNodes(state.nodes, state.edges, state.selectedNodeIds)
       state.nodes = next.nodes
@@ -432,6 +441,7 @@ export const createCanvasNodeActions: CanvasSliceCreator<CanvasNodeActions> = (s
       size: node.size ? { ...node.size } : nextNode.size,
       prompt: node.prompt || '',
       categoryId: node.categoryId,
+      renderKind: node.renderKind,
       groupId: node.groupId,
       derivedFrom: node.id,
       // 变体是新身份：领自己的镜头编号，不继承原节点的号。
@@ -728,7 +738,7 @@ export const createCanvasNodeActions: CanvasSliceCreator<CanvasNodeActions> = (s
   deleteNode: (nodeId) => {
     const current = get()
     if (!current.nodes.some((candidate) => candidate.id === nodeId)) return
-    pushUndoSnapshot(current)
+    beginNodeRemoval(current, [nodeId])
     set((state) => {
       const next = removeNodes(state.nodes, state.edges, [nodeId])
       state.nodes = next.nodes

@@ -50,7 +50,7 @@ function referenceCategory(candidate: ProjectReferenceCandidate): string {
   const original = candidate.node
   const categories = useWorkbenchStore.getState().categories
   let classification = original.categoryId
-  if (!classification || classification === FALLBACK_CATEGORY_ID) {
+  if ((!classification || classification === FALLBACK_CATEGORY_ID) && !original.meta?.canvasVisualTagOverride) {
     const mirror = useProjectCanvasStore.getState().canvases.find(canvas => canvas.id === candidate.canvasId)?.snapshot.nodes
       .find(node => node.meta?.classificationMirrorOf === original.id && node.result?.url === candidate.url)
     const tag = readNodeVisualTag(original)
@@ -66,7 +66,7 @@ export function referenceAssetNode(candidate: ProjectReferenceCandidate, target:
   const categoryId = referenceCategory(candidate)
   const kind = candidate.assetKind === 'audio' ? 'audio' : 'asset'
   const node = createGenerationNode({ id: createNodeId(kind), kind, title: candidate.title })
-  const mediaMeta = Object.fromEntries(['fileName', 'audioFilename', 'audioMime', 'canvasTitleOverride', 'visualTag', 'visualTagSource', 'audioTag',
+  const mediaMeta = Object.fromEntries(['fileName', 'audioFilename', 'audioMime', 'canvasTitleOverride', 'canvasVisualTagOverride', 'visualTag', 'visualTagSource', 'audioTag',
     'dramaAssetId', 'dramaDisplayName', 'dramaImageVersionId', 'assetId', 'assetType', 'referenceTag', 'referenceAliases',
     'imageWidth', 'imageHeight', 'videoWidth', 'videoHeight', 'videoDuration', 'durationSec', 'ratio', 'hasAudio']
     .filter(key => original.meta?.[key] != null).map(key => [key, original.meta![key]]))

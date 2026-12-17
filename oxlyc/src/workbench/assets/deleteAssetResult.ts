@@ -69,6 +69,17 @@ async function deleteAssetResultUnlocked(
 ): Promise<DeleteAssetResultOutcome> {
   const metadataProjectId = asset.origin.source === 'project' ? asset.origin.projectId : currentProjectId
   let removedResultCount = 0
+  const target = buildAssetResultDeletionPlan(asset, []).fileTarget
+  if (target && target.projectId !== metadataProjectId) throw new AssetStillReferencedError()
+  if (target?.relativePath.startsWith('.oxlyc/drama-media/') && !getDesktopBridge()?.dramaAssets?.read)
+    throw new AssetStillReferencedError()
+  // The history stack only approves removing one result. It must never remove an image from an asset card.
+  if (target && asset.kind === 'image' && getDesktopBridge()?.dramaAssets?.read) {
+    const { usedInDramaLibrary } = await import('./confirmedAssetDeletion')
+    if (await usedInDramaLibrary(target.projectId, asset.renderUrl)) throw new AssetStillReferencedError()
+    if (metadataProjectId === currentProjectId && useProjectCanvasStore.getState().projectId !== currentProjectId)
+      throw new Error('Project changed while checking asset references')
+  }
 
   if (metadataProjectId && metadataProjectId === currentProjectId) {
     const store = useGenerationCanvasStore.getState()
@@ -158,4 +169,12 @@ export function deleteAssetResult(
   const projectId = asset.origin.source === 'project' ? asset.origin.projectId : currentProjectId
   if (!projectId) return deleteAssetResultUnlocked(asset, currentProjectId)
   return serializeProjectDeletion(projectId, () => deleteAssetResultUnlocked(asset, currentProjectId))
+}
+
+/** The asset browser is the only entry point whose dialog explicitly authorizes project-wide cleanup. */
+export function deleteConfirmedLibraryAsset(asset: AssetRef, projectId: string): Promise<DeleteAssetResultOutcome> {
+  return serializeProjectDeletion(projectId, async () => {
+    const { deleteLibraryFile } = await import('./confirmedAssetDeletion')
+    return deleteLibraryFile(asset, projectId)
+  })
 }

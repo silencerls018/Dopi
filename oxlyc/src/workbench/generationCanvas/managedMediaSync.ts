@@ -5,19 +5,21 @@ import { useProjectCanvasStore } from '../project/projectCanvasStore'
 import { useGenerationCanvasStore } from './store/generationCanvasStore'
 import { readNodeVisualTag, type NodeVisualTag } from './nodes/nodeVisualTag'
 import type { GenerationCanvasNode } from './model/generationCanvasTypes'
+import { isScriptDocumentNode } from './model/scriptDocument'
 
 function nodeFileUrl(node: GenerationCanvasNode) {
+  if (isScriptDocumentNode(node) && typeof node.meta?.scriptUrl === 'string') return node.meta.scriptUrl
   return node.kind === 'text' && typeof node.meta?.markdownLinkUrl === 'string' ? node.meta.markdownLinkUrl : node.result?.url
 }
 
-/** Classification belongs to the file. The display title belongs to the canvas node. */
+/** File classifications may be shared. An explicit canvas placement belongs to one node. */
 function publishMediaDetails(projectId: string, url: string, fileTitle?: string, tag?: NodeVisualTag | null) {
   const project = useProjectCanvasStore.getState()
   if (project.projectId !== projectId) return
   const audioRename = fileTitle !== undefined && Object.prototype.hasOwnProperty.call(project.audioAssetNames, url) && project.audioAssetNames[url] !== fileTitle
   if (tag === undefined && !audioRename) return
   const patch = (node: GenerationCanvasNode) => {
-    if (tag === undefined || nodeFileUrl(node) !== url || readNodeVisualTag(node) === tag) return
+    if (tag === undefined || node.meta?.canvasVisualTagOverride || nodeFileUrl(node) !== url || readNodeVisualTag(node) === tag) return
     return { meta: { ...node.meta, visualTag: tag || undefined, visualTagSource: 'manual' } }
   }
   const store = useGenerationCanvasStore.getState()
@@ -64,16 +66,19 @@ export function initManagedMediaSync() {
       if (!url) continue
       const arrived = url !== nodeFileUrl(old)
       const imported = arrived && ['asset-upload', 'workspace-file', 'asset-library', 'asset-browser-upload'].includes(String(node.meta?.source))
-      const renamed = node.title !== old.title
+      // A cover title belongs to this icon. Other copies and assistant attachments share the original.
+      const renamed = !isScriptDocumentNode(node) && node.title !== old.title
       const nextTag = readNodeVisualTag(node)
-      const classified = nextTag !== readNodeVisualTag(old) && (node.meta?.visualTagSource === 'manual' || node.meta?.source === 'asset-browser-upload')
+      // Check both sides: undo can restore a legacy, file-backed manual tag.
+      const canvasOnly = node.meta?.canvasVisualTagOverride || old.meta?.canvasVisualTagOverride
+      const classified = !canvasOnly && nextTag !== readNodeVisualTag(old) && (node.meta?.visualTagSource === 'manual' || node.meta?.source === 'asset-browser-upload')
       const localized = arrived && !node.meta?.classificationMirrorOf && ['image','video','audio'].includes(node.kind)
         && node.meta?.source !== 'asset-library' && node.meta?.source !== 'workspace-file'
       if (!renamed && !classified && !imported && !localized) continue
       const file = parseOxlycLocalAssetUrl(url)
       if (!file || file.projectId !== project.projectId) continue
       if (arrived && !file.relativePath.startsWith('.oxlyc/media/')) continue
-      const tag = classified || node.meta?.visualTagSource === 'manual' || (imported && nextTag) ? nextTag : undefined
+      const tag = !canvasOnly && (classified || node.meta?.visualTagSource === 'manual' || (imported && nextTag)) ? nextTag : undefined
       const sameFile = submitted.get(url)
       if (sameFile && sameFile.title === node.title && sameFile.tag === tag) continue
       submitted.set(url, { title: node.title, tag })

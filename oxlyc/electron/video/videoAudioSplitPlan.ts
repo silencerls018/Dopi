@@ -2,15 +2,12 @@ import type { MediaProbeMetadata } from '../export/mediaProbe'
 import type { SplitAudioTrack } from './videoAudioSplitContract'
 
 export class VideoAudioSplitError extends Error {
-  constructor(public code: 'no_audio' | 'unsupported_video' | 'processing_failed', message: string) { super(message) }
+  constructor(public code: 'no_audio' | 'processing_failed', message: string) { super(message) }
 }
 
 export function planVideoAudioSplit(meta: MediaProbeMetadata, track: SplitAudioTrack) {
   const duration = meta.durationSeconds || 0
   if (meta.kind !== 'video' || duration <= 0) throw new VideoAudioSplitError('processing_failed', '无法读取有效的视频时长。')
-  const video = meta.videoCodec === 'h264' ? { ext: 'mp4', mime: 'video/mp4' }
-    : ['vp8', 'vp9', 'av1'].includes(meta.videoCodec || '') ? { ext: 'webm', mime: 'video/webm' } : null
-  if (!video) throw new VideoAudioSplitError('unsupported_video', `暂不支持直接分离 ${meta.videoCodec || '未知'} 视频编码，请先转换为 MP4 / H.264 或 WebM。`)
   const offset = (track.startTime || 0) - (meta.videoStartTime || 0)
   // Delayed/short soundtracks need actual silence, not two independently reset timestamps.
   const alignAudio = Math.abs(offset) > 0.001 || (track.durationSeconds !== undefined && Math.abs(track.durationSeconds - duration) > 0.05)
@@ -18,11 +15,11 @@ export function planVideoAudioSplit(meta: MediaProbeMetadata, track: SplitAudioT
     : !alignAudio && track.codec === 'mp3' ? { ext: 'mp3', mime: 'audio/mpeg', copy: true }
     : !alignAudio && ['opus', 'vorbis'].includes(track.codec) ? { ext: 'ogg', mime: 'audio/ogg', copy: true }
     : { ext: 'wav', mime: 'audio/wav', copy: false }
-  return { video, audio, duration, offset, alignAudio }
+  return { audio, duration, offset, alignAudio }
 }
 
-export function videoAudioSplitArgs(input: string, videoPath: string, audioPath: string,
-  track: SplitAudioTrack, plan: ReturnType<typeof planVideoAudioSplit>, output: 'video' | 'audio'): string[] {
+export function videoAudioSplitArgs(input: string, audioPath: string,
+  track: SplitAudioTrack, plan: ReturnType<typeof planVideoAudioSplit>): string[] {
   const audioArgs = plan.audio.copy ? ['-c:a', 'copy'] : ['-c:a', 'pcm_f32le']
   if (plan.alignAudio) {
     const filters = ['asetpts=PTS-STARTPTS']
@@ -31,7 +28,5 @@ export function videoAudioSplitArgs(input: string, videoPath: string, audioPath:
     filters.push('apad')
     audioArgs.push('-af', filters.join(','), '-t', String(plan.duration))
   }
-  return ['-nostdin', '-y', '-v', 'error', '-i', input, ...(output === 'video' ? [
-    '-map', '0:v:0', '-c:v', 'copy', '-an', '-sn', '-dn', ...(plan.video.ext === 'mp4' ? ['-movflags', '+faststart'] : []), videoPath,
-  ] : ['-map', `0:${track.index}`, '-vn', '-sn', '-dn', ...audioArgs, audioPath])]
+  return ['-nostdin', '-y', '-v', 'error', '-i', input, '-map', `0:${track.index}`, '-vn', '-sn', '-dn', ...audioArgs, audioPath]
 }

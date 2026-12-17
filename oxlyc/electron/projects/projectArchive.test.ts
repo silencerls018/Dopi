@@ -20,21 +20,25 @@ describe('portable project ZIP', () => {
   })
   afterEach(async () => { await fs.rm(temp, { recursive: true, force: true }) })
 
-  it('round trips metadata, empty directories, nested non-media files and binary media in a standard ZIP', async () => {
+  it('writes only the requested media and generated manifest, preserving binary files', async () => {
     const picture = Buffer.from([0, 0xff, 0xc2, 0x80])
     await fs.mkdir(path.join(project, '素材', '空目录'), { recursive: true })
     await fs.writeFile(path.join(project, '素材', '图.png'), picture)
     await fs.writeFile(path.join(project, '.notes'), '备注')
     await fs.writeFile(path.join(project, '素材', '分镜.txt'), '')
-    await writeProjectArchive(project, archive)
+    const { size, mtimeMs } = await fs.stat(path.join(project, '素材', '图.png'))
+    await writeProjectArchive(project, archive, [
+      { relative: '.oxlyc/project.json', json: JSON.parse(manifest) },
+      { relative: '素材/图.png', size, mtimeMs },
+    ])
     const contents = unzipSync(await fs.readFile(archive))
-    expect(Object.keys(contents).sort()).toEqual(['.notes', '.oxlyc/', '.oxlyc/project.json', '素材/', '素材/图.png', '素材/空目录/', '素材/分镜.txt'].sort())
+    expect(Object.keys(contents).sort()).toEqual(['.oxlyc/project.json', '素材/图.png'])
     expect(Buffer.from(contents['素材/图.png'])).toEqual(picture)
     const root = await extractProjectArchive(archive, stage)
     expect(root).toBe(stage)
     expect(await fs.readFile(path.join(root, '.oxlyc', 'project.json'), 'utf8')).toBe(manifest)
     expect(await fs.readFile(path.join(root, '素材', '图.png'))).toEqual(picture)
-    expect(await fs.readdir(path.join(root, '素材', '空目录'))).toEqual([])
+    expect(await fs.readdir(path.join(root, '素材'))).toEqual(['图.png'])
   })
 
   it('opens manually zipped project folders with one wrapper and legacy manifests', async () => {
@@ -66,10 +70,10 @@ describe('portable project ZIP', () => {
   })
 
   it('rejects a destination inside the source and preserves existing archives on export failure', async () => {
-    await expect(writeProjectArchive(project, path.join(project, 'copy.zip'))).rejects.toThrow(/之外/)
+    await expect(writeProjectArchive(project, path.join(project, 'copy.zip'), [])).rejects.toThrow(/之外/)
     await fs.writeFile(archive, 'original')
     await fs.symlink(temp, path.join(project, 'external'), 'junction')
-    await expect(writeProjectArchive(project, archive)).rejects.toThrow(/链接/)
+    await expect(writeProjectArchive(project, archive, [{ relative: 'external/file.png', size: 1, mtimeMs: 1 }])).rejects.toThrow(/链接/)
     expect(await fs.readFile(archive, 'utf8')).toBe('original')
     expect((await fs.readdir(temp)).sort()).toEqual(['拍摄项目', '项目.zip', 'import'].sort())
   })

@@ -48,6 +48,15 @@ describe('countShotUsage — 结构化引用计数（替代 prompt.includes(titl
     expect(countShotUsage('char', nodes, edges)).toBe(1)
   })
 
+  it('同一组连线在分镜移出、移回后立即更新使用数，撤销连线也重算', () => {
+    const nodes = [node('source', 'audio'), node('target', 'shots')]
+    const edges = [edge('source', 'target')]
+    expect(countShotUsage('source', nodes, edges)).toBe(1)
+    expect(countShotUsage('source', [nodes[0], node('target', 'cast')], edges)).toBe(0)
+    expect(countShotUsage('source', nodes, edges)).toBe(1)
+    expect(countShotUsage('source', nodes, [])).toBe(0)
+  })
+
   it('同一对 source→shot 多条边只算一次（去重，防 36/26 类虚高）', () => {
     const nodes = [node('char', 'character'), node('s1', 'shots')]
     const edges = [edge('char', 's1'), edge('char', 's1')]

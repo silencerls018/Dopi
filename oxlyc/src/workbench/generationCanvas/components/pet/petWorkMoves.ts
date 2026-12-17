@@ -75,6 +75,7 @@ const stillCue: Partial<Record<PetWorkCue, Action>> = {
 export function createWorkMoves(random = Math.random) {
   const groups = busyGroups.map(group => createShuffleBag<keyof typeof scenes>(group, random))
   const nextGroup = createShuffleBag(groups, random)
+  const scriptScene = createShuffleBag(['idea', 'review', 'notes', 'pair', 'plan', 'compare'] as const, random)
   function busyScene() {
     const nextRoutine = nextGroup()
     return scenes[nextRoutine()]
@@ -88,8 +89,8 @@ export function createWorkMoves(random = Math.random) {
     // Waiting, success and failure are signals to the user. They never enter
     // the busy pool or consume a turn in it.
     const scene: Scene = phase === 'waiting' ? (round % 2 ? scenes.listen : scenes.ask)
-      : phase === 'done' ? scenes.deliver : phase === 'error' ? scenes.help : busyScene()
-    return scene.map(([action, ms, effect]) => ({ pose: classic[action], action, ms, effect }))
+      : phase === 'done' ? scenes.deliver : phase === 'error' ? scenes.help : cue === 'script' ? scenes[scriptScene()] : busyScene()
+    return scene.map(([action, ms, effect]) => ({ pose: classic[action], action, ms: cue === 'script' ? ms + 650 : ms, effect }))
   }
 }
 

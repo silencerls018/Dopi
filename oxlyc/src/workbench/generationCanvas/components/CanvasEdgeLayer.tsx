@@ -6,9 +6,12 @@ import { resolveNodeVisualSize } from '../nodes/nodeSizing'
 import type { ConnectionAnchorSide } from '../store/canvasStoreTypes'
 import { resolveCanvasEdgePreviewGeometry } from './canvasDragPreview'
 import { CanvasEdgeRaster } from './CanvasEdgeRaster'
+import { useGenerationCanvasStore } from '../store/generationCanvasStore'
+import { isDecoratedStyle, linkAccent } from './connectionThemes'
 import {
   connectionHighlightColorValue,
   connectionHighlightEnabled,
+  useConnectionStyle,
   useConnectionHighlightColor,
 } from './connectionHighlightPreference'
 
@@ -63,8 +66,19 @@ function CanvasEdgeLayer({
 }: CanvasEdgeLayerProps): JSX.Element {
   const { t } = useTranslation()
   const connectionHighlightColor = useConnectionHighlightColor()
+  const art = useConnectionStyle()
   const highlightEnabled = linkFocus || connectionHighlightEnabled(connectionHighlightColor)
-  const highlight = connectionHighlightColorValue(connectionHighlightColor, linkFocus)
+  const highlight = linkAccent(art, connectionHighlightColorValue(connectionHighlightColor, linkFocus))
+  // Compare the real graph, not the culled render list. This also catches
+  // the first connection, before there is a raster mounted to paint it.
+  const graph = useGenerationCanvasStore(state => state.isReady && isDecoratedStyle(art) ? state.edges : null)
+  const starts = React.useRef<Map<string, number>>()
+  React.useLayoutEffect(() => {
+    if (!graph) { starts.current = undefined; return }
+    const previous = starts.current
+    const now = performance.now()
+    starts.current = new Map(graph.map(edge => [edge.id, previous ? previous.get(edge.id) ?? now : -Infinity]))
+  }, [graph])
   const activeEdgeId = activeEdge?.id ?? null
   const tagScale = 1 / (zoom || 1)
   const [rasterReady, setRasterReady] = React.useState(false)
@@ -115,11 +129,34 @@ function CanvasEdgeLayer({
       const incident = selectedNodeIds.has(edge.source) || selectedNodeIds.has(edge.target)
       return { id: edge.id, curve, active, incident, dot: !lightweight || active || incident }
     }), [edgeGeoms, visibleNodeIds, activeEdgeId, selectedNodeIds, lightweight])
+  const pending = React.useMemo(() => {
+    if (!pendingConnectionSourceId || !pendingCursorPos) return []
+    const { x: endX, y: endY } = pendingCursorPos
+    const left = pendingConnectionSourceSide === 'left'
+    const ids = selectedNodeIds.size > 1 && selectedNodeIds.has(pendingConnectionSourceId)
+      ? [...selectedNodeIds] : [pendingConnectionSourceId]
+    return ids.flatMap(id => {
+      const node = nodeById.get(id)
+      if (!node) return []
+      const size = resolveNodeVisualSize(node)
+      const startX = node.position.x + (left ? 0 : size.width)
+      const startY = node.position.y + size.height / 2
+      const bend = Math.max(40, Math.abs(endX - startX) * .45) * (left ? -1 : 1)
+      // A connection pulled from an input has its output at the cursor.
+      const curve = left ? { startX: endX, startY: endY, endX: startX, endY: startY, bend: -bend }
+        : { startX, startY, endX, endY, bend }
+      return [{ id, curve, active: false, incident: true,
+        path: `M ${startX} ${startY} C ${startX + bend} ${startY}, ${endX - bend} ${endY}, ${endX} ${endY}` }]
+    })
+  }, [pendingConnectionSourceId, pendingConnectionSourceSide, pendingCursorPos, selectedNodeIds, nodeById])
+  const illustratedPending = art === 'classic' ? undefined : pending
   return (
     <>
-      {!!paintEdges.length && <CanvasEdgeRaster edges={paintEdges} highlight={highlight} strong={highlightEnabled} onReady={setRasterReady} />}
+      {(paintEdges.length > 0 || !!illustratedPending?.length) &&
+        <CanvasEdgeRaster edges={paintEdges} starts={starts} pending={illustratedPending} art={art} highlight={highlight} strong={highlightEnabled} onReady={setRasterReady} />}
       <svg
         className="generation-canvas-v2__edges"
+        data-connection-style={art}
         data-raster-ready={rasterReady ? 'true' : undefined}
         style={
           {
@@ -186,39 +223,10 @@ function CanvasEdgeLayer({
             </g>
           )
         })}
-        {(() => {
-          if (!pendingConnectionSourceId || !pendingCursorPos) return null
-          const endX = pendingCursorPos.x
-          const endY = pendingCursorPos.y
-          const direction = pendingConnectionSourceSide === 'left' ? -1 : 1
-          const sourceNodes =
-            selectedNodeIds.size > 1 &&
-            selectedNodeIds.has(pendingConnectionSourceId)
-              ? [...selectedNodeIds]
-                  .map((nodeId) => nodeById.get(nodeId))
-                  .filter((node): node is GenerationCanvasNode => Boolean(node))
-              : [nodeById.get(pendingConnectionSourceId)].filter((node): node is GenerationCanvasNode => Boolean(node))
-          return (
-            <>
-              {sourceNodes.map((sourceNode) => {
-                const sourceSize = resolveNodeVisualSize(sourceNode)
-                const startX =
-                  pendingConnectionSourceSide === 'left'
-                    ? sourceNode.position.x
-                    : sourceNode.position.x + sourceSize.width
-                const startY = sourceNode.position.y + sourceSize.height / 2
-                const ctrl = Math.max(40, Math.abs(endX - startX) * 0.45)
-                return (
-                  <path
-                    key={sourceNode.id}
-                    className="generation-canvas-v2__edge-preview"
-                    d={`M ${startX} ${startY} C ${startX + ctrl * direction} ${startY}, ${endX - ctrl * direction} ${endY}, ${endX} ${endY}`}
-                  />
-                )
-              })}
-            </>
-          )
-        })()}
+        {pending.map(({ id, path }) => (
+          <path key={id} className="generation-canvas-v2__edge-preview" d={path}
+            opacity={illustratedPending && rasterReady ? .4 : 1} />
+        ))}
       </svg>
       {!readOnly && activeEdgeId ? (
         <div className="generation-canvas-v2__edge-controls absolute inset-0 z-[4] overflow-visible pointer-events-none">

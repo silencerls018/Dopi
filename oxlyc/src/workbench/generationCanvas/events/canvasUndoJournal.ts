@@ -11,7 +11,8 @@ type JournalCursor = {
   event?: JournalEvent
   projection?: CanvasProjection
 }
-type HistoryBarrier = { position: number; cursor: JournalCursor }
+type ProjectChange = { before: CanvasProjection; navigate: (undo: boolean) => void }
+type HistoryBarrier = { position: number; cursor: JournalCursor; categoryMoveIds?: readonly string[]; navigate?: ProjectChange['navigate'] }
 
 const HISTORY_LIMIT = 80
 
@@ -24,6 +25,19 @@ let redoBarriers: HistoryBarrier[] = []
 const transferredNodes = new Set<string>()
 const transferredGroups = new Set<string>()
 
+// Deleting a physical file cannot be reversed by canvas Undo. Keep other edits undoable and
+// scrub only snapshots that predate deletion, leaving later imports at the same path untouched.
+type Scrub = (snapshot: CanvasProjection) => CanvasProjection
+const removedMedia = new WeakMap<JournalCursor, Set<Scrub>>()
+export function checkpointRemovedMedia(current: CanvasProjection, scrub: Scrub) {
+  for (const barrier of [...undoBarriers, ...redoBarriers]) {
+    const actions = removedMedia.get(barrier.cursor) ?? new Set<Scrub>()
+    actions.add(scrub)
+    removedMedia.set(barrier.cursor, actions)
+  }
+  cursor = { position: ++position, projection: current }
+}
+
 function replayTo(target: JournalCursor): CanvasProjection {
   const events: JournalEvent[] = []
   let current = target
@@ -35,6 +49,7 @@ function replayTo(target: JournalCursor): CanvasProjection {
   for (let index = events.length - 1; index >= 0; index -= 1) {
     projection = applyCanvasEvent(projection, events[index])
   }
+  for (const scrub of removedMedia.get(target) ?? []) projection = scrub(projection)
   return transferredNodes.size ? excludeTransferredNodes(projection, transferredNodes, transferredGroups) : projection
 }
 
@@ -99,10 +114,16 @@ export function getHistoryFlags(): { canUndo: boolean; canRedo: boolean } {
   return { canUndo: undoBarriers.length > 0, canRedo: redoBarriers.length > 0 }
 }
 
+export function isCurrentProjectChange(navigate: ProjectChange['navigate']) {
+  return undoBarriers.at(-1)?.navigate === navigate
+}
+
 /** S6-2: proposal actions share the one barrier created outside their gesture context. */
-export function pushUndoSnapshot(_state?: unknown): void {
+export function pushUndoSnapshot(_state?: unknown, categoryMoveIds?: readonly string[], change?: ProjectChange): void {
   if (getActiveCanvasGestureContext()?.suppressUndoBarriers) return
-  undoBarriers.push({ position, cursor })
+  // The library can place assets between user gestures, outside the canvas event stream.
+  if (change) cursor = { position, projection: change.before }
+  undoBarriers.push({ position, cursor, categoryMoveIds, navigate: change?.navigate })
   redoBarriers = []
   if (undoBarriers.length > HISTORY_LIMIT) {
     undoBarriers = undoBarriers.slice(-HISTORY_LIMIT)
@@ -110,25 +131,70 @@ export function pushUndoSnapshot(_state?: unknown): void {
   }
 }
 
-export function popUndo(): CanvasProjection | undefined {
-  const barrier = undoBarriers.pop()
-  if (!barrier) return undefined
-  redoBarriers = [...redoBarriers, { position, cursor }].slice(-HISTORY_LIMIT)
-  cursor = barrier.cursor
-  return replayTo(cursor)
+function restoreFields<T extends object>(live: T, saved: T, keys: (keyof T)[]): T {
+  const result = { ...live }
+  for (const key of keys) {
+    if (Object.prototype.hasOwnProperty.call(saved, key)) result[key] = saved[key]
+    else delete result[key]
+  }
+  return result
 }
 
-export function popRedo(): CanvasProjection | undefined {
+function navigateTo(barrier: HistoryBarrier, live?: CanvasProjection): CanvasProjection {
+  cursor = barrier.cursor
+  const saved = replayTo(cursor)
+  if (removedMedia.has(cursor)) cursor = { position, projection: saved }
+  if (!barrier.categoryMoveIds || !live) return saved
+
+  // Job completion is not a new undo barrier. Restore only the placement that this
+  // gesture owns, keeping live results, progress, prompts and bindings on every card.
+  const ids = new Set(barrier.categoryMoveIds)
+  const placements = new Map(saved.nodes.filter(node => ids.has(node.id)).map(node => [node.id, node]))
+  const nodes = live.nodes.map(node => {
+    const target = placements.get(node.id)
+    if (!target) return node
+    const next = restoreFields(node, target, ['categoryId', 'position', 'groupId', 'shotIndex'])
+    const meta = restoreFields(node.meta ?? {}, target.meta ?? {},
+      ['visualTag', 'visualTagSource', 'canvasVisualTagOverride', 'storyboardOrigin'])
+    if (target.meta || Object.keys(meta).length) next.meta = meta
+    else delete next.meta
+    return next
+  })
+  const projection = { ...saved, nodes, edges: live.edges }
+  // A subsequent edit must replay from the corrected state. Share untouched records
+  // and replace the cursor instead of appending a full snapshot on every navigation.
+  cursor = { position, projection }
+  return projection
+}
+
+export function popUndo(live?: CanvasProjection): CanvasProjection | undefined {
+  const barrier = undoBarriers.pop()
+  if (!barrier) return undefined
+  redoBarriers = [...redoBarriers, { ...barrier, position, cursor }].slice(-HISTORY_LIMIT)
+  barrier.navigate?.(true)
+  return navigateTo(barrier, live)
+}
+
+export function popRedo(live?: CanvasProjection): CanvasProjection | undefined {
   const barrier = redoBarriers.pop()
   if (!barrier) return undefined
-  undoBarriers = [...undoBarriers, { position, cursor }].slice(-HISTORY_LIMIT)
-  cursor = barrier.cursor
-  return replayTo(cursor)
+  undoBarriers = [...undoBarriers, { ...barrier, position, cursor }].slice(-HISTORY_LIMIT)
+  barrier.navigate?.(false)
+  return navigateTo(barrier, live)
 }
 
 /** Transaction anchor: never rewinds when undo/redo changes the active cursor. */
 export function getUndoJournalPosition(): number {
   return position
+}
+
+/** A delayed undo affordance must never pop another edit, even after switching canvases
+ * (the counter resets) or capturing an empty drag barrier (the counter stays put). */
+export function captureUndoGuard(): () => boolean {
+  const top = undoBarriers.at(-1)
+  const at = position
+  if (!top || getActiveCanvasGestureContext()?.suppressUndoBarriers) return () => false
+  return () => position === at && undoBarriers.at(-1) === top
 }
 
 /** Remove transaction barriers, preserving earlier history and the actual compensated state. */

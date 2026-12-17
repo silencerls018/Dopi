@@ -8,6 +8,7 @@ const canvas = { nodes: [{ id: 'shot-1' }, { id: 'shot-2' }], selectedNodeIds: [
 describe('pet handoff selection', () => {
   it('pins only the handed node, even if another node becomes selected', () => {
     expect(petNodeSelection(held, scope, canvas)).toEqual(['shot-2'])
+    expect(petNodeSelection({ ...held, wireSide: 'right' }, scope, canvas)).toEqual(['shot-2'])
     expect(canvas.selectedNodeIds).toEqual(['shot-1'])
     expect(petNodeSelection(undefined, scope, canvas)).toEqual(['shot-1'])
   })

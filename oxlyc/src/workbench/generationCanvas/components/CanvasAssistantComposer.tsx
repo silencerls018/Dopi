@@ -1,4 +1,4 @@
-import { IconPlayerStopFilled, IconPlus, IconSend2 } from '@tabler/icons-react'
+import { IconArrowUp, IconPlayerStopFilled, IconPlus } from '@tabler/icons-react'
 import { WorkbenchIconButton } from '../../../design'
 import { AutoGrowTextarea } from '../../ai/composer/AutoGrowTextarea'
 import { handleAiComposerKeyDown } from '../../ai/aiComposerKeyboard'
@@ -7,6 +7,7 @@ import { AttachmentRail } from '../../ai/composer/AttachmentRail'
 import type { useNativeCanvasAttachments } from './useNativeCanvasAttachments'
 import { FOCUS_CANVAS_CHAT_REFERENCE_EVENT } from '../agent/canvasChatReferences'
 import '../styles/canvasAssistantAttachments.css'
+import '../styles/canvasAssistantComposer.css'
 import { ShotBlockingModelPicker } from './ShotBlockingModelPicker'
 import { isShotBlockingDraftRequest } from './shotBlockingDraft'
 
@@ -19,15 +20,14 @@ export function CanvasDraftComposer({ subscribe, getDraft, ...props }: Omit<Comp
   return <CanvasAssistantComposer {...props} draft={draft} />
 }
 
-export function CanvasAssistantComposer({ draft, busy, paused, inputDisabled = paused, onDraftChange, onSubmit, onStop, controls, hint, placeholder, formRef, attachmentInput, attachmentScope, draftScope, leading }: {
+export function CanvasAssistantComposer({ draft, busy, paused, inputDisabled = paused, onDraftChange, onSubmit, onStop, controls, notice, suggestions, hint, placeholder, formRef, attachmentInput, attachmentScope, draftScope }: {
   draft: string; busy: boolean; paused?: boolean; inputDisabled?: boolean
   onDraftChange: (value: string) => void; onSubmit: () => void; onStop: () => void
-  controls?: ReactNode; hint?: string; placeholder?: string
+  controls?: ReactNode; notice?: ReactNode; suggestions?: ReactNode; hint?: string; placeholder?: string
   formRef?: Ref<HTMLFormElement>
   attachmentInput?: ReturnType<typeof useNativeCanvasAttachments>
   attachmentScope?: { projectId: string; canvasId: string }
   draftScope?: string
-  leading?: ReactNode
 }): JSX.Element {
   const hintId = useId()
   const hasDraft = !!draft.trim() || !!attachmentInput?.availableCount
@@ -41,6 +41,7 @@ export function CanvasAssistantComposer({ draft, busy, paused, inputDisabled = p
     data-canvas-chat-drop={attachmentScope ? 'assistant' : undefined} data-project-id={attachmentScope?.projectId} data-canvas-id={attachmentScope?.canvasId}
     data-file-dragging={attachmentInput?.isDragging || undefined} {...attachmentInput?.dragHandlers}>
     <div className="canvas-assistant__composer-surface">
+      {notice && <div className="canvas-assistant__composer-notice">{notice}</div>}
       {attachmentInput ? <>
         <input hidden type="file" multiple aria-label="添加聊天文件" ref={attachmentInput.inputRef} accept={attachmentInput.accept} onChange={attachmentInput.onInputChange} />
         {attachmentInput.attachments.length ? <div className="canvas-assistant__attachments" aria-label="本条消息的附件">
@@ -52,7 +53,8 @@ export function CanvasAssistantComposer({ draft, busy, paused, inputDisabled = p
         {attachmentInput.blocked ? <div className="canvas-assistant__attachment-hint">附件正在准备或导入失败；完成或移除后即可发送。</div> : null}
         {attachmentInput.error ? <div className="canvas-assistant__native-error" role="alert">{attachmentInput.error}<button type="button" aria-label="关闭附件提示" onClick={attachmentInput.clearError}>×</button></div> : null}
       </> : null}
-      {leading ? <div className="pet-dialog__line">{leading}{textarea}</div> : textarea}
+      {textarea}
+      {suggestions}
       {isShotBlockingDraftRequest(draft) && <ShotBlockingModelPicker key={draftScope} draft={draft} disabled={inputDisabled} onChange={onDraftChange}/>}
       <div className="canvas-assistant__composer-footer">
         <div className="canvas-assistant__composer-controls">{controls || <div className="canvas-assistant__hermes-controls">
@@ -63,7 +65,7 @@ export function CanvasAssistantComposer({ draft, busy, paused, inputDisabled = p
           <WorkbenchIconButton type={showStop ? 'button' : 'submit'} label={showStop ? '停止回复' : '发送'}
             title={busy && hasDraft ? '加入队列，本轮结束后发送' : undefined}
             className="canvas-assistant__send" disabled={!showStop && (paused || !hasDraft || attachmentInput?.blocked)}
-            onClick={showStop ? onStop : undefined} icon={showStop ? <IconPlayerStopFilled size={13} /> : <IconSend2 size={15} />} />
+            onClick={showStop ? onStop : undefined} icon={showStop ? <IconPlayerStopFilled size={13} /> : <IconArrowUp size={18} stroke={2.2} />} />
         </div>
       </div>
       <span className="canvas-assistant__sr-only" id={hintId}>{help}</span>

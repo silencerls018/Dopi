@@ -1,3 +1,4 @@
+/* global document, Element, nativeCanvasFixture, nativeCanvasAudit */
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -7,12 +8,19 @@ await withProductionFixture('tests/ux/canvas-native-assistant.fixture.tsx', 'can
   await page.goto(`${base}?theme=dark`)
   const input = page.getByRole('textbox', { name: '画布助手输入' })
   await input.waitFor()
+  const messages = page.locator('.canvas-assistant__messages')
+  const mark = messages.locator('.canvas-assistant__idle-mark')
+  await messages.getByText('Hermes 保存的原对话', { exact: true }).waitFor()
+  assert.equal(await mark.count(), 0)
+  await page.getByRole('button', { name: '新对话', exact: true }).click()
   const measure = () => input.evaluate(el => ({ width: el.clientWidth, height: el.getBoundingClientRect().height,
     scrollHeight: el.scrollHeight, conversation: document.querySelector('.canvas-assistant__conversation').getBoundingClientRect().height }))
   const evidence = []
   const cdp = await page.context().newCDPSession(page)
   for (const mode of ['Hermes', 'native']) {
     if (mode === 'native') await page.getByRole('button', { name: '选择本机智能体', exact: true }).click()
+    await mark.waitFor()
+    assert.equal(await messages.locator('h3, p, button').count(), 0, mode + ' should open without canned suggestions')
     for (const width of [340, 480, 280]) {
       await page.evaluate(width => nativeCanvasFixture.resize(width), width)
       await page.waitForTimeout(600) // The production sidebar uses a width spring.
@@ -35,6 +43,7 @@ await withProductionFixture('tests/ux/canvas-native-assistant.fixture.tsx', 'can
         return count
       })
       assert.equal(await input.inputValue(), '弟弟')
+      assert.equal(await messages.locator('.canvas-assistant__suggestions').count(), 0)
       assert.equal(reads, 1, mode + ' should measure only once per controlled input change')
       const typed = await measure()
       evidence.push({ mode, width, empty, typed, reads })

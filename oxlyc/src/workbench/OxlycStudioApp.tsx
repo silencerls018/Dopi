@@ -21,6 +21,7 @@ import { persistActiveWorkbenchProjectNow } from './project/workbenchProjectSess
 import { beginProjectRename } from './project/projectRenameState'
 import type { ProjectGenerationCanvasEntry } from './project/projectRecordSchema'
 import { SettingsDialog, type SettingsTab } from './settings/SettingsDialog'
+import { InterfaceScalePicker } from './settings/InterfaceScalePicker'
 import {
   createLocalProject,
   deleteLocalProject,
@@ -39,7 +40,6 @@ import {
   flushConversationsNow,
   initConversationPersistence,
   loadProjectConversations,
-  persistActiveProjectConversations,
 } from './ai/conversationPersistence'
 import { initReviewEventBridge } from './generationCanvas/reviewEventBridge'
 import { initComfyuiProgressBridge } from './generationCanvas/comfyuiProgressBridge'
@@ -507,7 +507,6 @@ export default function OxlycStudioApp(): JSX.Element {
     if (activeProjectIdRef.current !== projectId) return
     const saved = await persistActiveWorkbenchProjectNow()
     if (saved?.id !== projectId) throw new Error(t('studio.projectSaveFailed'))
-    await persistActiveProjectConversations(projectId)
   }
 
   const openArchivedProject = (projectId: string) => {
@@ -569,8 +568,8 @@ export default function OxlycStudioApp(): JSX.Element {
   // 画布缺模型提示、技能卡等旧入口仍派发这个事件；统一导向设置内的模型页。
   React.useEffect(() => {
     const handleOpenModelSettings = (event: Event) => {
-      if (event instanceof CustomEvent && event.detail?.account === 'doubao') openSettings('doubao')
-      else if (event instanceof CustomEvent && event.detail?.account === 'tapnow') openSettings('tapnow')
+      const account = event instanceof CustomEvent ? event.detail?.account : undefined
+      if (account === 'doubao' || account === 'tapnow' || account === 'updream') openSettings(account)
       else openSettings('models')
     }
     window.addEventListener('oxlyc-open-model-catalog', handleOpenModelSettings)
@@ -773,6 +772,7 @@ export default function OxlycStudioApp(): JSX.Element {
           beforeExport={beforeProjectExport}
           onRevealProjectFolder={revealProjectFolder}
           onOpenModelCatalog={() => openSettings('models')}
+          onOpenSettings={() => openSettings('file')}
           hasTextModel={hasTextModel}
         />
         {settingsOpened ? (
@@ -840,6 +840,7 @@ export default function OxlycStudioApp(): JSX.Element {
   return (
     <>
       <React.Suspense fallback={null}>{viewContent}</React.Suspense>
+      <InterfaceScalePicker welcome />
       {newProjectSpec && (
         <NewProjectDialog
           onCancel={() => setNewProjectSpec(null)}

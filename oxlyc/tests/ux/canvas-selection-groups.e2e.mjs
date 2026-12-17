@@ -31,6 +31,7 @@ await withProductionFixture('tests/ux/canvas-node-interactions.fixture.tsx', 'ca
     assert.ok(Math.abs(box.height - first.height) < 1, `Toolbar height changes at ${value}`)
     assert.ok(Math.abs(box.width - first.width) < 1, `Toolbar width changes at ${value}`)
     const title = await group.locator('.generation-canvas-v2__group-box-label').boundingBox()
+    assert.ok(Math.abs(title.height - 36) < 1, 'Expanded group header must stay readable at ' + value)
     assert.equal(intersects(box, title), false, `Group title overlaps toolbar at ${value}`)
     assert.ok(box.x >= 0 && box.x + box.width <= 1500)
   }
@@ -41,6 +42,7 @@ await withProductionFixture('tests/ux/canvas-node-interactions.fixture.tsx', 'ca
   const folded = await group.boundingBox()
   assert.ok(folded.width >= 219 && folded.height >= 47, JSON.stringify(folded))
   assert.equal(await group.locator('[aria-expanded=false]').count(), 1)
+  assert.ok((await group.locator('.generation-canvas-v2__group-lock').boundingBox()).width >= 27)
   await page.evaluate(() => document.querySelector('.generation-canvas-v2__stage').setAttribute('data-starfield', 'true'))
   const paint = await group.evaluate(el => ({ background: getComputedStyle(el).backgroundColor, shadow: getComputedStyle(el).boxShadow }))
   assert.notEqual(paint.background, 'rgba(0, 0, 0, 0)', 'Folded group stays opaque on a starfield')

@@ -177,21 +177,25 @@ export function selectAnalysisSource(
 }
 
 /** Imports must re-read the same source even after a different script appears in the editor or canvas. */
-export function readBoundAnalysisScript(root: string, id: string, ref?: CanvasScriptRef | AttachmentScriptRef, units?: { text: string }[]) {
+export function readBoundAnalysisSource(root: string, id: string, ref?: CanvasScriptRef | AttachmentScriptRef, units?: { text: string }[]) {
   const project = loadProject(root, id);
+  const payload = project.payload;
+  const canvases = payload?.generationCanvases?.length
+    ? payload.generationCanvases.map(c => ({ ...c, name: c.name || c.id }))
+    : [{ id: "canvas-1-1", name: "1-1", snapshot: payload?.generationCanvas }];
   if (ref && "attachmentUrl" in ref) {
     // Whole-document tasks already store the exact upload text in their units.
     const snapshot = ref.fullScript ?? units?.map(unit => unit.text).join("");
     if (typeof snapshot !== "string" || textSha256(snapshot) !== ref.textSha256)
       throw new Error("分析任务中的剧本附件原文与记录不一致，请重新从附件开始分析。");
-    return snapshot;
+    return { script: snapshot, canvases };
   }
   if (!ref) {
     const doc = projectDocument(project);
     if (!doc.script) throw new Error("原项目剧本已清空，请按最新正文重新分析。");
-    return doc.script;
+    return { script: doc.script, canvases };
   }
   const matches = canvasSources(project, ref.sourceCanvasId, ref.sourceNodeId);
   if (matches.length !== 1) throw new Error("原文字节点已删除、清空或无法唯一定位，请重新选择来源。");
-  return matches[0].script;
+  return { script: matches[0].script, canvases };
 }

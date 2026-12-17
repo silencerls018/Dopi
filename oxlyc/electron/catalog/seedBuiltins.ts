@@ -62,6 +62,7 @@ import { REPLICATE_VENDOR_SEED } from "./replicate";
 import { COMFYUI_VENDOR_SEED, COMFYUI_CURATED_MODELS, COMFYUI_CURATED_MAPPINGS } from "./comfyuiLocal";
 import { CODEX_LOCAL_VENDOR_SEED, CODEX_IMAGE_CURATED_MODELS, CODEX_IMAGE_CURATED_MAPPINGS } from "./codexImages";
 import { LIBTV_VENDOR_SEED, LIBTV_CURATED_MODELS, LIBTV_CURATED_MAPPINGS } from "./libtv";
+import { UPDREAM_VENDOR_SEED, UPDREAM_MAPPINGS } from './updreamCatalog';
 import { OIIOII_VENDOR_SEED, OIIOII_MAPPINGS } from './oiioiiCatalog';
 import { QODER_AGENT_VENDOR_SEED, QODER_AGENT_CURATED_MODELS } from "./qoderAgentVendor";
 import { WORKBUDDY_AGENT_VENDOR_SEED, WORKBUDDY_AGENT_CURATED_MODELS } from "./workbuddyAgentVendor";
@@ -369,7 +370,7 @@ type VendorSeed = {
 const builtinVendorSeeds: VendorSeed[] = [
   KIE_VENDOR_SEED, APIMART_VENDOR_SEED, AGNES_VENDOR_SEED, MODELSCOPE_VENDOR_SEED,
   VOLCENGINE_VENDOR_SEED, VOLCENGINE_SPEECH_VENDOR_SEED, DREAMINA_VENDOR_SEED, RUNNINGHUB_VENDOR_SEED,
-  REPLICATE_VENDOR_SEED, COMFYUI_VENDOR_SEED, CODEX_LOCAL_VENDOR_SEED, LIBTV_VENDOR_SEED, OIIOII_VENDOR_SEED,
+  REPLICATE_VENDOR_SEED, COMFYUI_VENDOR_SEED, CODEX_LOCAL_VENDOR_SEED, LIBTV_VENDOR_SEED, OIIOII_VENDOR_SEED, UPDREAM_VENDOR_SEED,
 ];
 const bridgeVendorSeeds: VendorSeed[] = [
   QODER_AGENT_VENDOR_SEED, WORKBUDDY_AGENT_VENDOR_SEED, CODEX_AGENT_VENDOR_SEED,
@@ -627,6 +628,8 @@ export function applyBuiltinSeeds(state: CatalogState, now: string): { state: Ca
   if (reconcileMappings(mappings, COMFYUI_VENDOR_SEED.key, COMFYUI_CURATED_MAPPINGS, now)) changed = true;
   if (reconcileMappings(mappings, CODEX_LOCAL_VENDOR_SEED.key, CODEX_IMAGE_CURATED_MAPPINGS, now)) changed = true;
   if (reconcileMappings(mappings, LIBTV_VENDOR_SEED.key, LIBTV_CURATED_MAPPINGS, now)) changed = true;
+  const managedUpdream = vendors.some(v => v.key === UPDREAM_VENDOR_SEED.key && v.baseUrlHint === UPDREAM_VENDOR_SEED.baseUrl);
+  if (managedUpdream && reconcileMappings(mappings, UPDREAM_VENDOR_SEED.key, UPDREAM_MAPPINGS, now)) changed = true;
   if (reconcileMappings(mappings, OIIOII_VENDOR_SEED.key, OIIOII_MAPPINGS, now)) changed = true;
 
   const sixhome = applySixhomeSeeds(changed ? { ...state, vendors, models, mappings } : state, now);

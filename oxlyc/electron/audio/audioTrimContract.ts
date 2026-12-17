@@ -17,6 +17,7 @@ export type AudioJoinInput = {
 
 export type AudioTrimResult = { url: string; name: string; durationSeconds: number }
 export type AudioTrimBridge = {
+  models: import('./cleanup/manageContract').AudioModelBridge
   join: (input: AudioJoinInput) => Promise<AudioTrimResult>
   trim: (input: AudioTrimInput) => Promise<AudioTrimResult>
   cancelTrim: (requestId: string) => Promise<void>

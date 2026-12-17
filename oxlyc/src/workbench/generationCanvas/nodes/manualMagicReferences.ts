@@ -4,10 +4,11 @@ import { magicBindings } from '../model/magicReferenceBindings'
 import { choicesForReferenceUrl, findMagicReferenceIntents, pendingCanvasReferenceNames, type ProjectReferenceCandidate } from './magicReferenceLinks'
 import { currentMentionReferences } from './mentionCandidates'
 import type { SceneCharacterLooks } from '../../project/videoAssetCatalog'
-import { canvasLibraryImageChoices, currentCanvasImageChoices, isBlockingReference, isPinnedCardVersion, referenceFileChoices } from './referenceFileChoices'
+import { canvasLibraryImageChoices, currentCanvasImageChoices, isBlockingReference, isPinnedCardVersion, referenceFileChoices, verifiedReferenceIntent } from './referenceFileChoices'
 import { shotDiagramSources } from './shotDiagramSources'
 import { explicitShotDiagramReferenceUrls, shotBlockingMentionRows } from '../../../../electron/shared/shotBlockingMentions'
 import { parseDramaCardReference } from '../../../../electron/shared/drama/cardReference'
+import { preferCategory } from '../../assets/categorySource'
 
 /** A button click can correct a typed mention, a saved chip, or an edge the user drew by hand. */
 export function manualReferenceIntents(target: GenerationCanvasNode, nodes: GenerationCanvasNode[], edges: GenerationCanvasEdge[], candidates: ProjectReferenceCandidate[], sceneLooks?: SceneCharacterLooks, projectId?: string) {
@@ -41,7 +42,7 @@ export function manualReferenceIntents(target: GenerationCanvasNode, nodes: Gene
   const names = [...bindings, ...savedNames, ...sources.map(row => ({ canvasId: row.canvasId, nodeId: row.nodeId, url: row.url, name: row.title }))]
   const pendingNames = pendingCanvasReferenceNames(nodes)
   const intents = findMagicReferenceIntents(target.prompt || '', candidates, names, videoBindings, sceneLooks, projectId, target.kind,
-    { names: pendingNames, targetId: target.id })
+    { names: pendingNames, targetId: target.id, inputs })
   const chips = new Set(intents.flatMap(intent => intent.url ? [intent.url] : []))
   const imageSources = candidates.filter(row => !diagramUrls?.has(row.url))
   const competing = new Set<string>()
@@ -55,7 +56,8 @@ export function manualReferenceIntents(target: GenerationCanvasNode, nodes: Gene
     }
     intent.candidates = choices.map(choice => {
       const wired = connected.get(choice.url)
-      return wired?.currentCanvas && inputs.has(wired.nodeId) ? wired : choice
+      return wired?.currentCanvas && inputs.has(wired.nodeId) &&
+        !(choice.currentCanvas && preferCategory(choice.node, wired.node) < 0) ? wired : choice
     })
     if (intent.legacyCard) intent.localCardReplacement = true
     competing.add(intent.key)
@@ -70,7 +72,7 @@ export function manualReferenceIntents(target: GenerationCanvasNode, nodes: Gene
       if (local.length) {
         intent.candidates = local
         intent.localCardReplacement = true
-      } else if (pendingNames.get(card.name.normalize('NFKC').trim().toLowerCase())?.some(row => row.kind === 'image' && row.id !== target.id)) {
+      } else if (!intent.templateSource && pendingNames.get(card.name.normalize('NFKC').trim().toLowerCase())?.some(row => row.kind === 'image' && row.id !== target.id)) {
         intent.candidates = []
         intent.localMediaPending = true
       }
@@ -122,5 +124,5 @@ export function manualReferenceIntents(target: GenerationCanvasNode, nodes: Gene
     const looks = candidates.filter(row => row.assetKind === 'image' && ids.has(String(row.node.meta?.dramaAssetId || row.node.meta?.assetId)))
     if (looks.length) intent.candidates = [...pinned, ...looks]
   }
-  return intents.map(intent => ({ ...intent, candidates: referenceFileChoices(intent) }))
+  return intents.map(intent => verifiedReferenceIntent(intent))
 }

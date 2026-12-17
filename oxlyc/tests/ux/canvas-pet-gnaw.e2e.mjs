@@ -49,7 +49,7 @@ await withProductionFixture('tests/ux/canvas-pet.fixture.tsx', 'canvas-pet-gnaw'
 
   // Count actual bursts, not renders. A frozen pose during the drag must fail.
   await grip.evaluate(el => {
-    const trace = window.gnaw = { start: Date.now(), bites: 0, lines: new Set(), slip: 0, frames: 0 }
+    const trace = window.gnaw = { start: Date.now(), bites: 0, lines: new Set(), slip: 0, frames: 0, dashes: 0, flurry: [], lips: {} }
     const card = document.querySelector(`.generation-canvas-v2-node[data-node-id="${el.dataset.petGrip}"]`)
     const stage = card.closest('.generation-canvas-v2__stage')
     const a = el.getBoundingClientRect(), c = card.getBoundingClientRect()
@@ -63,10 +63,51 @@ await withProductionFixture('tests/ux/canvas-pet.fixture.tsx', 'canvas-pet-gnaw'
       trace.frame = requestAnimationFrame(follow)
     }
     follow()
-    let crumbs
+    // Sample the actual lip silhouette in its local coordinates. The two
+    // cheeks used to extend well below the middle, leaving a visible slot.
+    function sampleLip(lip) {
+      const css = getComputedStyle(lip)
+      const path = new Path2D(css.clipPath.match(/^path\("(.+)"\)$/)[1])
+      const ctx = document.createElement('canvas').getContext('2d')
+      const centre = parseFloat(css.getPropertyValue('--cat-centre'))
+      const rim = -parseFloat(css.top) - parseFloat(css.getPropertyValue('--press'))
+      const depths = Array.from({ length: 17 }, (_, i) => {
+        let depth = 0
+        while (depth < 16 && ctx.isPointInPath(path, centre + i - 8, rim + depth)) depth += .25
+        return depth
+      })
+      // The local path stays the same even if the entire portrait grows.
+      const { width, height } = lip.getBoundingClientRect()
+      return { depths, cellRatio: Math.max(width, height) / el.getBoundingClientRect().width }
+    }
+    let crumbs, phase, open
+    const anchor = () => {
+      const pet = el.getBoundingClientRect(), node = card.getBoundingClientRect()
+      return { edge: el.dataset.petEdge, x: pet.left + pet.width / 2 - node.left, y: pet.bottom - node.top }
+    }
     const sample = () => {
+      const pose = el.querySelector('.pet-lookout')
+      const next = pose?.dataset.gnaw
+      const jaw = pose?.querySelector('[data-jaw]')?.dataset.jaw
+      if (jaw && !trace.lips[jaw]) trace.lips[jaw] = sampleLip(pose.querySelector('.pet-cat-lip'))
+      if (next === 'dash' && phase !== next) trace.dashes++
+      phase = next
+      if (!open && next === 'open' && pose.dataset.flurry === 'true' && pose.querySelector('.pet-cat-lip')) {
+        open = { ...anchor(), jaw: pose.querySelector('[data-jaw]')?.dataset.jaw }
+      }
       const burst = el.querySelector('.pet-crumbs')
-      if (burst && burst !== crumbs) trace.bites++
+      if (burst && burst !== crumbs) {
+        trace.bites++
+        if (pose?.dataset.flurry === 'true') {
+          const node = card.getBoundingClientRect(), lip = burst.getBoundingClientRect()
+          trace.flurry.push({ id: el.dataset.petGrip, dash: trace.dashes, open, closed: anchor(),
+            jaw: pose.querySelector('[data-jaw]')?.dataset.jaw, paws: pose.querySelectorAll('.pet-cat-paw').length,
+            onEdge: el.dataset.petEdge === 'top'
+              ? Math.abs(lip.y - node.top) < 3 && lip.x >= node.left && lip.x <= node.right
+              : Math.abs(lip.x - node[el.dataset.petEdge]) < 3 && lip.y >= node.top && lip.y <= node.bottom })
+        }
+        open = undefined
+      }
       crumbs = burst
       const line = el.querySelector('.pet-aside')?.textContent
       if (line) trace.lines.add(line)
@@ -77,7 +118,7 @@ await withProductionFixture('tests/ux/canvas-pet.fixture.tsx', 'canvas-pet-gnaw'
       }
     }
     const observer = new MutationObserver(sample)
-    observer.observe(el, { childList: true, subtree: true, characterData: true, attributeFilter: ['data-pet-grip'] })
+    observer.observe(el, { childList: true, subtree: true, characterData: true, attributeFilter: ['data-pet-grip', 'data-gnaw'] })
     sample()
   })
   const nextBite = async () => {
@@ -124,16 +165,62 @@ await withProductionFixture('tests/ux/canvas-pet.fixture.tsx', 'canvas-pet-gnaw'
   assert.deepEqual(dragged, { ...expected, canUndo: true, selectedNodeIds: [id] })
   assert.equal(await page.locator('[data-pet-chat]').count(), 0)
 
-  await page.clock.runFor(12000)
+  // Sample the short poses with the script clock paused. Freeze just their
+  // CSS animation mid-frame so screenshots do not depend on GPU throughput.
+  await page.clock.pauseAt(new Date(await page.evaluate(() => Date.now() + 200)))
+  await page.clock.runFor(10000)
+  const capture = async (selector, name) => {
+    const pose = grip.locator(selector)
+    for (let i = 0; i < 100 && !await pose.count(); i++) await page.clock.runFor(60)
+    assert.equal(await pose.count(), 1, `Missing ${name} pose`)
+    await pose.evaluate(el => {
+      for (const a of el.getAnimations({ subtree: true })) {
+        if (!(a instanceof CSSAnimation)) continue
+        a.pause()
+        a.currentTime = a.effect.getTiming().duration * .55
+      }
+    })
+    const box = await grip.boundingBox()
+    await page.screenshot({ path: path.join(output, name + '.png'), clip: {
+      x: Math.max(0, box.x - 72), y: Math.max(0, box.y - 80), width: box.width + 144, height: box.height + 128,
+    } })
+    await pose.evaluate(el => el.getAnimations({ subtree: true }).forEach(a => a.play()))
+  }
+  await capture('[data-gnaw="dash"]', 'dash')
+  await capture('[data-flurry="true"][data-gnaw="open"]:has(.pet-gnaw-girl)', 'cat-mouth')
+  await page.clock.runFor(4200)
+  await page.clock.resume()
   await grip.waitFor({ state: 'detached' })
   await page.waitForFunction(() => window.gnaw.elapsed > 0)
-  const [elapsed, bites, lines, slip, frames] = await page.evaluate(() => {
-    const { elapsed, bites, lines, slip, frames } = window.gnaw
-    return [elapsed, bites, lines.size, slip, frames]
+  const { elapsed, bites, lines, slip, frames, dashes, flurry, lips } = await page.evaluate(() => {
+    const { lines, ...trace } = window.gnaw
+    return { ...trace, lines: lines.size }
   })
   assert.ok(frames >= 3 && slip < 5, `Grip slipped by ${slip}px across ${frames} drag frames`)
-  assert.ok(elapsed >= 12000 && elapsed < 23000, `Unexpected grip duration: ${elapsed} ms`)
-  assert.ok(bites >= 5 && lines >= 2, `Expected several bites and reactions, saw ${bites} bites and ${lines} lines`)
+  assert.ok(elapsed >= 19000 && elapsed < 25000, `Unexpected grip duration: ${elapsed} ms`)
+  assert.equal(bites, 15 + 9, 'All four regular rounds and nine extra bites must be visible')
+  assert.ok(lines >= 2, `Expected several reactions, saw ${lines} lines`)
+  assert.equal(dashes, 6)
+  assert.deepEqual(Object.keys(lips).sort(), ['focused', 'smile'])
+  for (const { depths, cellRatio } of Object.values(lips)) {
+    // 70px portrait in the 98px actor, allowing for the small bite recoil.
+    assert.ok(Math.abs(cellRatio - 70 / 98) < .07, `Unexpected bite portrait scale: ${cellRatio}`)
+    assert.ok(Math.min(...depths) >= 3, 'The whole lip must overlap the edge, including room for recoil')
+    assert.ok(Math.max(...depths) - Math.min(...depths) < 3, 'No deep notch between the cheeks')
+  }
+  assert.deepEqual(flurry.map(b => b.dash), [4, 4, 4, 5, 5, 5, 6, 6, 6])
+  const same = (a, b) => a.edge === b.edge && Math.hypot(a.x - b.x, a.y - b.y) < 3
+  for (const [i, hit] of flurry.entries()) {
+    assert.equal(hit.id, id)
+    assert.equal(hit.paws, 2)
+    assert.ok(hit.jaw && hit.jaw === hit.open?.jaw, 'Keep the same cat mouth on the rim throughout each bite')
+    assert.ok(hit.onEdge, 'The crumbs start on the current card edge')
+    assert.ok(hit.open && same(hit.open, hit.closed), 'Open and close the cat mouth at the same grip')
+    if (i) assert.equal(same(hit.closed, flurry[i - 1].closed), i % 3 !== 0, 'Change grip only after three bites')
+    if (i % 3) assert.equal(hit.jaw, flurry[i - 1].jaw, 'Keep biting without opening the jaw between rapid bites')
+  }
+  const edges = new Set(flurry.map(b => b.closed.edge))
+  assert.ok(edges.has('left') && edges.has('right'), 'Visit both sides when there is room')
   assert.equal(await target.evaluate(el => getComputedStyle(el).clipPath), 'none')
   assert.equal(await pet.locator('.pet-crumbs, [data-gnaw="open"]').count(), 0)
   assert.deepEqual(await graph(), dragged, 'Finishing the snack leaves the user’s move intact')
@@ -155,7 +242,7 @@ await withProductionFixture('tests/ux/canvas-pet.fixture.tsx', 'canvas-pet-gnaw'
   const result = await graph()
   await page.clock.runFor(11500)
   assert.equal(await grip.count(), 1, 'A new result waits for the current bite sequence')
-  await page.clock.runFor(6700)
+  await page.clock.runFor(9000)
   await grip.waitFor({ state: 'detached' })
   await page.locator(`[data-pet-visiting="${other}"] .pet-aside`).waitFor()
   assert.deepEqual(await graph(), result)

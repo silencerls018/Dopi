@@ -7,6 +7,7 @@ import '../../src/workbench/generationCanvas/styles/generationCanvas.css'
 import '../../src/workbench/generationCanvas/nodes/nodeInlineComposer.css'
 import i18n from '../../src/i18n'
 import { parseTapnowDetail, tapnowModelKey } from '../../electron/catalog/tapnowSchema'
+import { parseUpdreamModels, updreamModelKey } from '../../electron/catalog/updreamSchema'
 import type { GenerationCost, GenerationCostRequest } from '../../electron/shared/generationCost'
 import { preloadModelOptions } from '../../src/config/modelCatalogCache'
 import type { DesktopBridge } from '../../src/desktop/bridge'
@@ -24,7 +25,11 @@ const tapnowModel = parseTapnowDetail({
 }, { prompt: { type: 'string' }, model: { type: 'string' }, image_ids: { maxItems: 10 }, resolution: { type: 'string' } }, true)!
 const oiioiiModel = { id: 10, key: 'seedream45', name: 'Seedream', domain: 'image', sizes: ['2k'], aspect_ratios: ['1:1'],
   reference_image_count_max: 1, generation_input_contract: { media: { image: true }, prompt_only_supported: true } }
+const [updreamModel] = parseUpdreamModels('image', { models: [{
+  value: 'gpt-image-2', label: '画境 2', ratios: ['1:1'], resolutions: ['1k', '2k'], max_reference_images: 3,
+}] })
 const models = [
+  { vendorKey: 'updream', kind: 'image', modelKey: updreamModelKey(updreamModel), labelZh: 'Updream · 画境 2', meta: { updreamModel } },
   { vendorKey: 'tapnow', kind: 'image', modelKey: tapnowModelKey(tapnowModel), labelZh: 'Seedream 5.5', meta: { tapnowModel } },
   { vendorKey: 'oiioii', kind: 'image', modelKey: 'oiioii-10', labelZh: 'Seedream', meta: { oiioiiModel } },
   { vendorKey: 'runninghub', kind: 'video', modelKey: 'bytedance/seedance-2.0-global', labelZh: 'Seedance 2.0', meta: { archetypeId: 'runninghub-seedance' } },
@@ -40,6 +45,9 @@ async function previewCost(input: GenerationCostRequest): Promise<GenerationCost
   const { vendor, variants, sendInputs } = input
   if (vendor === 'runninghub') return { state: 'price', amount: 2.5 * variants, variants, unit: 'CNY' }
   if (vendor === 'oiioii') return { state: 'price', amount: 30 * variants, variants, unit: 'points' }
+  if (vendor === 'updream') return params.has('unavailable')
+    ? { state: 'unavailable' }
+    : { state: 'price', amount: 40 * variants, variants, unit: 'points', listPriceOnly: true }
   const { archetypeInput, resolution } = (input.request as { extras: { archetypeInput: Record<string, unknown>; resolution: string } }).extras
   const refs = archetypeInput.tapnow_images
   if (Array.isArray(refs) && refs.length && !sendInputs) return { state: 'inputs', images: refs.length }

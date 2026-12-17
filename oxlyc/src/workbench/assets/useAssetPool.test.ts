@@ -13,6 +13,13 @@ function asset(overrides: Partial<AssetRef> & Pick<AssetRef, 'id' | 'renderUrl' 
 }
 
 describe('composeAssetPoolSources', () => {
+  it('prefers the current categorized file when its storyboard copy is listed first', () => {
+    const shot = asset({ id: 's', name: '巨型机甲', renderUrl: 'local://one.png', ownerCategoryId: 'shots',
+      origin: { source: 'canvas', nodeId: 's' } })
+    const home = { ...shot, id: 'h', ownerCategoryId: 'cast', origin: { source: 'canvas' as const, nodeId: 'h' } }
+    expect(composeAssetPoolSources([shot, home], []).assets).toEqual([home])
+    expect(composeAssetPoolSources([shot, { ...home, isHistoricalResult: true }], []).assets).toEqual([shot])
+  })
   it('全部素材去重时保留画布来源，但项目素材仍保留独立的落盘文件来源', () => {
     const canvas = asset({
       id: 'node-1',

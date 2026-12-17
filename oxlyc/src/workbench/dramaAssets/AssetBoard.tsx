@@ -1,7 +1,7 @@
 import { isProductionAsset } from '../../../electron/shared/drama/productionRules'
 import React from 'react'
 import {
-  IconArrowUpRight, IconBooks, IconBox, IconBuildingSkyscraper, IconEyeOff, IconFileImport, IconFileText, IconLayoutGrid, IconUser,
+  IconArrowUpRight, IconBooks, IconBox, IconBuildingSkyscraper, IconEyeOff, IconFileImport, IconFileText, IconLayoutGrid, IconPlus, IconUser,
 } from '@tabler/icons-react'
 import type { DramaAsset, DramaAssetCategory } from './model'
 import type { CharacterGroup } from './characterLooks'
@@ -46,7 +46,7 @@ export function AssetCategoryFilters({ category, onCategory, matches, characterG
   </div>
 }
 
-export function EmptyAssetBoard({ category, query, filtered, showActions, onClearFilters, onAnalyze, onImport }: {
+export function EmptyAssetBoard({ category, query, filtered, showActions, onClearFilters, onAnalyze, onImport, onAdd }: {
   category: BoardCategory
   query: string
   filtered: boolean
@@ -54,6 +54,7 @@ export function EmptyAssetBoard({ category, query, filtered, showActions, onClea
   onClearFilters: () => void
   onAnalyze: () => void
   onImport: () => void
+  onAdd: () => void
 }) {
   return <section className="drama-asset-list drama-start" aria-label="资产列表" tabIndex={0}>
     <div className="drama-start-inner">
@@ -62,11 +63,12 @@ export function EmptyAssetBoard({ category, query, filtered, showActions, onClea
         <span data-category="character"><IconUser /></span>
         <span data-category="prop"><IconBox /></span>
       </div>
-      <h2 aria-live="polite">{query ? '没有符合筛选条件的资产' : category === 'all' ? '从剧本建立资产库' : '暂无已入库的' + categoryNames[category]}</h2>
-      <p>分析剧本，按场次整理角色、场景和道具。</p>
+      <h2 aria-live="polite">{query ? '没有符合筛选条件的资产' : category === 'all' ? '建立全剧资产库' : '暂无已入库的' + categoryNames[category]}</h2>
+      <p>可以手动添加角色、场景和道具，也可以从剧本中提取。</p>
       {showActions && <div className="drama-start-actions">
         {filtered && <button type="button" onClick={onClearFilters}>清除筛选</button>}
         <button className="primary" type="button" onClick={onAnalyze}><IconFileText size={17} aria-hidden="true" />分析剧本</button>
+        <button type="button" onClick={onAdd}><IconPlus size={17} aria-hidden="true" />添加资产</button>
         <button type="button" onClick={onImport}><IconFileImport size={17} aria-hidden="true" />导入已有工作稿</button>
       </div>}
     </div>

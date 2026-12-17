@@ -1,5 +1,6 @@
 import { ensureCharacterBases } from '../../../electron/shared/drama/characterBases'
 import { useCallback, useSyncExternalStore } from 'react'
+import { getDesktopBridge } from '../../desktop/bridge'
 import { activeDramaGenerationAssets, watchDramaGenerationAssets, type DramaGenerationRecord } from './generation'
 import type { DramaLibrary } from './model'
 import { loadDramaLibrary, saveDramaLibrary } from './persistence'
@@ -14,6 +15,7 @@ export type LibraryDocument = {
   pendingImageWriting?: import('./generationPreviewSession').PendingImageWriting
   imagePromptLanguage?: import('../../../electron/shared/drama/promptLanguage').DramaPromptLanguage
   importedScript?: string
+  importedBreakdown?: boolean
   skillSource?: import('../../../electron/shared/dramaSkill').DramaSkillSource
   sceneCanvases?: Record<string, string>
   completedSkillDraftRevision?: number
@@ -32,13 +34,23 @@ export class LibrarySession {
   private revision = 0
   private state: SessionState = { document: null, loading: true, error: '' }
   private listeners = new Set<() => void>()
+  private stopPublications?: () => void
   private pending: Promise<void> = Promise.resolve()
   constructor(readonly projectId: string) {}
   snapshot = () => this.state
   subscribe = (listener: () => void) => {
+    if (!this.listeners.size) {
+      this.stopPublications = getDesktopBridge()?.dramaAssets?.onAnalysisCardsPublished?.(id => {
+        if (id === this.projectId) void this.load('publication')
+      })
+    }
     this.listeners.add(listener)
     return () => {
       this.listeners.delete(listener)
+      if (!this.listeners.size) {
+        this.stopPublications?.()
+        this.stopPublications = undefined
+      }
     }
   }
   private publish(change: Partial<SessionState>) {
@@ -50,8 +62,10 @@ export class LibrarySession {
     this.pending = next.catch(() => {})
     return next
   }
-  load = () =>
+  load = (reason?: 'publication') =>
     this.enqueue(async () => {
+      // An automatic refresh queued behind a failed save must not dismiss the conflict.
+      if (reason === 'publication' && this.state.error) return
       try {
         const data = await loadDramaLibrary<LibraryDocument>(this.projectId)
         if (
@@ -77,6 +91,7 @@ export class LibrarySession {
     this.enqueue(async () => {
       if (this.state.loading || this.state.error) throw new Error('请先重新载入资产库，再保存更改。')
       const next = change(this.state.document)
+      if (next === this.state.document && finishDraftRevision === undefined && !analysis) return
       try {
         const saved = await saveDramaLibrary(this.projectId, this.revision, next, finishDraftRevision, analysis)
         this.revision = saved.revision
@@ -87,19 +102,40 @@ export class LibrarySession {
       }
     })
   records = () => this.state.document?.generation ?? {}
-  record = (id: string, value: DramaGenerationRecord, batchId?: string) =>
-    this.update((doc) => {
+  record = (id: string, value: DramaGenerationRecord, batchId?: string) => {
+    const queued = this.records()[id]
+    return this.update((doc) => {
       if (!doc || !doc.library.assets.some((a) => a.id === id)) throw new Error('资产已移除。')
       // A queued generation receipt can be older than an edit saved on an image card.
       const editedPrompts = doc.generation[id]?.editedPrompts ?? value.editedPrompts
       // Recovery from an individual asset card also completes its original batch item.
       const previous = doc.generation[id]
+      // A final may have changed while this write waited for a user edit. Keep the delivery as a candidate.
+      const oldKey = value.selected?.mediaKey
+      const newKey = previous?.selected?.mediaKey
+      const approvedSheet = oldKey && newKey && value.status === 'ready' && previous.runTurnaroundSource === newKey &&
+        value.turnaroundSources?.[oldKey] === newKey
+      const changedDuringSave = queued?.selected?.mediaKey !== newKey || queued?.provisional?.mediaKey !== previous?.provisional?.mediaKey ||
+        queued?.finalDemoted !== previous?.finalDemoted
+      const staleFinal = !approvedSheet && oldKey !== newKey && (previous?.finalDemoted || value.finalDemoted ||
+        (newKey && previous.history?.some(image => image.mediaKey === oldKey)))
+      if (previous && (changedDuringSave || staleFinal || previous.finalDemoted && !value.finalDemoted)) {
+        const history = [...(previous.history ?? [])]
+        const seen = new Set([...history, ...(queued?.history ?? [])].map(image => image.mediaKey))
+        for (const image of [...(value.history ?? [])].reverse()) {
+          if (!seen.has(image.mediaKey)) { history.unshift(image); seen.add(image.mediaKey) }
+        }
+        const finished = value.status === 'ready' || value.status === 'review'
+        value = { ...value, history, selected: previous.selected, provisional: previous.provisional, finalDemoted: previous.finalDemoted,
+          status: finished ? previous.selected ? 'ready' : history.length ? 'review' : 'idle' : value.status }
+      }
       const owner = batchId ?? ((previous?.status === 'running' || previous?.status === 'recoverable') ? previous.batchId : undefined)
       const complete = (value.status === 'ready' || value.status === 'review') && (!value.variantRuns ||
         value.variantRuns.length === value.variantTotal && value.variantRuns.every(item => item.status === 'ready' || item.status === 'review'))
       const next = owner && complete ? removeDramaBatchItems(doc, owner, new Set([id])) : doc
       return { ...next, generation: { ...doc.generation, [id]: { ...value, editedPrompts, batchId: complete ? undefined : owner } } }
     })
+  }
 }
 
 // A running job owns its original project session even after the workspace dialog closes.

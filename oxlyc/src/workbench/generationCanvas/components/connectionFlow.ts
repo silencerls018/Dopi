@@ -1,13 +1,15 @@
-import type { ConnectionFlow } from './connectionHighlightPreference'
+import type { ConnectionFlow, ConnectionStyle } from './connectionHighlightPreference'
+import { isDecoratedStyle } from './connectionThemes'
+import { strokeBend } from './connectionComposition'
 
 export type FlowCurve = { startX: number; startY: number; endX: number; endY: number; bend: number }
-export type FlowEdge = { id: string; curve: FlowCurve; active: boolean; incident: boolean }
+export type FlowEdge = { id: string; curve: FlowCurve; active: boolean; incident: boolean; dot?: boolean }
 export type FlowView = { zoom: number; x: number; y: number; width: number; height: number }
 type Point = { x: number; y: number; distance: number }
 
 // Stable per link, even after culling, reordering or selecting nodes. A final
 // avalanche keeps adjacent ids (e.g. edge-1, edge-2) from travelling together.
-function phaseFor(id: string) {
+export function phaseFor(id: string) {
   let h = 2166136261
   for (let i = 0; i < id.length; i++) h = Math.imul(h ^ id.charCodeAt(i), 16777619)
   h = Math.imul(h ^ (h >>> 16), 0x45d9f3b)
@@ -16,16 +18,24 @@ function phaseFor(id: string) {
 
 // Flatten once in canvas coordinates. Sampling by arc length makes the head
 // move uniformly even around the near-vertical ends of a steep Bézier.
-export function buildFlowTrack({ id, curve, active, incident }: FlowEdge) {
+export function buildFlowTrack({ id, curve, active, incident, dot }: FlowEdge, art?: ConnectionStyle) {
   const { startX, startY, endX, endY, bend } = curve
   const points: Point[] = [{ x: startX, y: startY, distance: 0 }]
   const dx = endX - startX, dy = endY - startY
-  const steps = Math.min(128, Math.max(32, Math.ceil(Math.sqrt(Math.hypot(dx, dy)) * 2)))
+  const span = Math.hypot(dx, dy)
+  const phase = phaseFor(id)
+  const bendStroke = art && isDecoratedStyle(art) && art !== 'circuit' && art !== 'reactor' && art !== 'plasmaFilm'
+    ? strokeBend(art, phase, span) : undefined
+  const steps = Math.min(128, Math.max(32, Math.ceil(Math.sqrt(span) * 2)))
+  // Use a consistent downward direction for gravity on reversed links.
+  const side = dx / Math.hypot(dx, 42)
+  const nx = -dy / (span || 1) * side, ny = dx / (span || 1) * side
   let length = 0
   for (let i = 1; i <= steps; i++) {
     const t = i / steps, ease = t * t * (3 - 2 * t)
-    const x = startX + dx * ease + 3 * bend * t * (1 - t) * (1 - 2 * t)
-    const y = startY + dy * ease
+    const shift = bendStroke?.(t) ?? 0
+    const x = startX + dx * ease + 3 * bend * t * (1 - t) * (1 - 2 * t) + nx * shift
+    const y = startY + dy * ease + ny * shift
     const previous = points[points.length - 1]
     const delta = Math.hypot(x - previous.x, y - previous.y)
     if (delta === 0) continue
@@ -34,12 +44,15 @@ export function buildFlowTrack({ id, curve, active, incident }: FlowEdge) {
   }
   // Whole number of waves keeps the overlap at the ends seamless.
   const spacing = length / Math.max(1, Math.round(length / 325))
+  // A falling petal or an orbit can still be visible after its anchor has
+  // crossed the viewport boundary.
+  const pad = art && isDecoratedStyle(art) ? 52 : 0
   return {
-    points, length, spacing, active, incident, phase: phaseFor(id),
+    id, points, length, spacing, active, incident, dot, phase,
     period: Math.max(1.25, spacing / 105),
-    left: Math.min(startX, startX + bend, endX - bend, endX),
-    right: Math.max(startX, startX + bend, endX - bend, endX),
-    top: Math.min(startY, endY), bottom: Math.max(startY, endY),
+    left: Math.min(startX, startX + bend, endX - bend, endX) - pad,
+    right: Math.max(startX, startX + bend, endX - bend, endX) + pad,
+    top: Math.min(startY, endY) - pad, bottom: Math.max(startY, endY) + pad,
   }
 }
 
@@ -47,7 +60,7 @@ export type FlowTrack = ReturnType<typeof buildFlowTrack>
 
 // Edits to text, progress and selection change the node map, but rarely move
 // endpoints. Only keep the last visible set so old projects cannot accumulate.
-export function createFlowTrackSelector() {
+export function createFlowTrackSelector(art?: ConnectionStyle) {
   let previous = new Map<string, { curve: FlowCurve; track: FlowTrack }>()
   return (edges: readonly FlowEdge[]) => {
     const cache = new Map<string, { curve: FlowCurve; track: FlowTrack }>()
@@ -58,10 +71,10 @@ export function createFlowTrackSelector() {
       if (known && known.curve.startX === startX && known.curve.startY === startY &&
           known.curve.endX === endX && known.curve.endY === endY && known.curve.bend === bend) {
         track = known.track
-        if (track.active !== edge.active || track.incident !== edge.incident) {
-          track = { ...track, active: edge.active, incident: edge.incident }
+        if (track.active !== edge.active || track.incident !== edge.incident || track.dot !== edge.dot) {
+          track = { ...track, active: edge.active, incident: edge.incident, dot: edge.dot }
         }
-      } else track = buildFlowTrack(edge)
+      } else track = buildFlowTrack(edge, art)
       cache.set(edge.id, { curve: edge.curve, track })
       return track
     })
@@ -74,7 +87,7 @@ export function flowHead(track: FlowTrack, elapsed: number) {
   return ((track.phase + elapsed / track.period) % 1) * track.spacing
 }
 
-export function pointAlongFlow(track: FlowTrack, distance: number) {
+export function pointAlongFlow(track: Pick<FlowTrack, 'points' | 'length'>, distance: number) {
   const { points, length } = track
   if (distance <= 0) return { ...points[0], index: 0 }
   if (distance >= length) return { ...points[points.length - 1], index: points.length - 1 }

@@ -188,10 +188,13 @@ footer { border-top:1px solid var(--line); color:var(--dim); font-size:11.5px; g
 #reveal { height:20px; min-width:0; font-size:11.5px; padding-inline:4px; }
 #reveal svg { width:13px; }
 #dropZone { position:fixed; inset:5px; background:#f6f9fdea; border:2px dashed #8ba8be; color:#365573; display:grid; place-items:center; pointer-events:none; font-size:16px; }
-#shortcuts { position:fixed; inset:40px 7px auto auto; padding:10px 14px; margin:0; background:white; border:1px solid #aab5c1; width:330px; max-height:calc(100dvh - 50px); box-shadow:0 6px 18px #23354a24; color:var(--ink); }
-#shortcuts h2 { padding:0; color:var(--ink); font-size:13px; }
+#shortcuts { position:fixed; inset:40px 7px auto auto; padding:12px 14px; margin:0; background:white; border:1px solid #c3cdd7; border-radius:7px; width:318px; max-height:calc(100dvh - 50px); box-shadow:0 6px 18px #23354a24; color:var(--ink); }
+#createShortcut { justify-content:flex-start; width:calc(100% + 12px); gap:8px; height:30px; margin:-6px -6px 8px; padding:0 6px; border-radius:4px; }
+#createShortcut svg { color:#476884; }
+#createShortcut:not([hidden]) + h2 { border-top:1px solid var(--line); padding-top:10px; }
+#shortcuts h2 { margin:0; padding:0; color:var(--ink); font-size:13px; }
 dl { display:grid; grid-template-columns:1fr auto; row-gap:5px; margin:10px 0; }
-dd { color:#365573; font-family:var(--mono); text-align:right; }
+dd { color:#365573; font:11.5px var(--mono); text-align:right; padding:2px 6px; background:#f3f5f8; border:1px solid #e1e6ec; border-radius:4px; justify-self:end; }
 #shortcuts p { color:var(--dim); font-size:12px; }
 @media (min-width:1080px) {
   :root { --columns:38px minmax(0,1fr) 58px 68px 82px 94px minmax(0,.48fr) minmax(0,.38fr); }

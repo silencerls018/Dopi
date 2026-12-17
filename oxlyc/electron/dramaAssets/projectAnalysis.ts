@@ -10,6 +10,7 @@ import { splitBreakdownUnits, type BreakdownUnit } from "../shared/drama/origina
 import { priorDirectory, type PromptProfile } from "../shared/drama/originalBreakdownMerge";
 import { analysisDeliveryStatus, type AnalysisDetail } from "../shared/drama/projectAnalysis";
 import { readDramaDocument } from "./libraryStore";
+import { publishAnalysisCards } from "./analysisPublication";
 import { readWritingSkillResource, resolveDramaSkill } from "./skillBinding";
 import { bindWritingSkillPackage } from "./writingSkillBinding";
 import { withOriginalExampleMaterials } from "./originalSkill";
@@ -19,6 +20,7 @@ import {
   digest,
   listAnalysisTasks,
   readAnalysisTask,
+  requireAnalysis,
   saveAnalysisTask,
   summary,
   withAnalysisLock,
@@ -214,11 +216,7 @@ function workUnit(task: AnalysisTask) {
     references: task.attachments.map((a) => ({ attachmentId: a.id, fileName: a.fileName, contentType: a.contentType })),
   };
 }
-export function requireAnalysis(root: string, id: string, taskId: unknown) {
-  const task = readAnalysisTask(root, id, taskId);
-  if (!task) throw new Error("当前项目找不到这项分析任务");
-  return task;
-}
+export { requireAnalysis } from "./analysisStore";
 export function detail(task: AnalysisTask): AnalysisDetail {
   const script = task.units.map((u) => u.text).join("");
   return {
@@ -276,6 +274,11 @@ async function runAnalysis(
     });
   if (args.action === "status" && !args.taskId)
     return { tasks: listAnalysisTasks(root, projectId), openAction: { type: "openDramaAssets", projectId } };
+  if (args.action === "publish") {
+    if (!fromCanvas) throw new Error("请在画布助手或全剧资产库确认入库。");
+    const { task, added, total, alreadyPublished } = await publishAnalysisCards(root, projectId, args.taskId, args.revision);
+    return { ...taskResult(task), status: "published", added, totalAssets: total, alreadyPublished };
+  }
   if (args.action === "submit")
     return withAnalysisLock(root, async () => {
       const task = requireAnalysis(root, projectId, args.taskId);
@@ -327,7 +330,7 @@ async function runAnalysis(
 export async function runProjectDramaAnalysis(root: string, projectId: string, args: Record<string, unknown>, fromCanvas = false,
   attachment?: AnalysisAttachmentSource) {
   const result = await runAnalysis(root, projectId, args, fromCanvas, attachment);
-  if (result.status === "ready") {
+  if (result.status === "ready" || result.status === "analysis") {
     const applied = readDramaDocument(root, projectId).document?.appliedAnalysisTasks;
     if (Array.isArray(applied) && applied.includes(result.taskId)) result.status = "published";
   }

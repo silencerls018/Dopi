@@ -14,6 +14,7 @@ export const COMPOSER_ATTACHMENT_ACCEPT =
   'image/*,.pdf,.doc,.docx,.xls,.xlsx,.csv,.txt,.md,.markdown'
 
 type SetAttachments = (updater: (prev: ComposerAttachment[]) => ComposerAttachment[]) => void
+export type OnAttachmentStored = (file: File, url: string) => Promise<ComposerAttachment['source']>
 
 let attachmentSeq = 0
 function nextAttachmentId(): string {
@@ -32,7 +33,7 @@ export type UseComposerAttachments = {
   openFilePicker: () => void
   inputRef: React.RefObject<HTMLInputElement>
   onInputChange: (event: React.ChangeEvent<HTMLInputElement>) => void
-  addFiles: (files: FileList | File[] | null | undefined, source?: ComposerAttachment['source']) => void
+  addFiles: (files: FileList | File[] | null | undefined, source?: ComposerAttachment['source'], onStored?: OnAttachmentStored) => void
   addReadyAttachment: (attachment: Pick<ComposerAttachment, 'fileName' | 'contentType' | 'url' | 'source'> & { sizeBytes?: number }) => void
   removeAttachment: (id: string) => void
   clearAttachments: () => void
@@ -60,19 +61,20 @@ export function useComposerAttachments(opts: {
   const onErrorRef = React.useRef(onError)
   onErrorRef.current = onError
 
-  const uploadOne = React.useCallback(async (id: string, file: File) => {
+  const uploadOne = React.useCallback(async (id: string, file: File, onStored?: OnAttachmentStored) => {
     try {
       if (projectId !== undefined && !projectId.trim()) throw new Error('请先打开项目画布')
       const asset = await importWorkbenchLocalAssetFile(file, undefined, projectId === undefined ? undefined : { projectId })
       const url = readAssetUrl(asset)
       if (!url) throw new Error(i18n.t('runtime.attachments.uploadNoUrl'))
+      const source = onStored ? await onStored(file, url) : undefined
       setAttachments((prev) =>
         prev.map((item) => {
           if (item.id !== id) return item
           if (item.previewUrl) {
             try { URL.revokeObjectURL(item.previewUrl) } catch { /* noop */ }
           }
-          return { ...item, status: 'ready', url, previewUrl: undefined }
+          return { ...item, status: 'ready', url, previewUrl: undefined, ...(source && { source }) }
         }),
       )
     } catch (caught: unknown) {
@@ -84,7 +86,7 @@ export function useComposerAttachments(opts: {
     }
   }, [setAttachments, projectId, onError])
 
-  const addFiles = React.useCallback((files: FileList | File[] | null | undefined, source?: ComposerAttachment['source']) => {
+  const addFiles = React.useCallback((files: FileList | File[] | null | undefined, source?: ComposerAttachment['source'], onStored?: OnAttachmentStored) => {
     const list = files ? Array.from(files) : []
     if (!list.length) return
     const accepted: Array<{ id: string; file: File }> = []
@@ -117,7 +119,7 @@ export function useComposerAttachments(opts: {
     }
     if (!nextAttachments.length) return
     setAttachments((prev) => [...prev, ...nextAttachments])
-    for (const { id, file } of accepted) void uploadOne(id, file)
+    for (const { id, file } of accepted) void uploadOne(id, file, onStored)
   }, [setAttachments, uploadOne, maxBytes])
 
   const addReadyAttachment = React.useCallback((attachment: Pick<ComposerAttachment, 'fileName' | 'contentType' | 'url' | 'source'> & { sizeBytes?: number }) => {

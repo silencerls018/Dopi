@@ -59,8 +59,9 @@ describe('Doubao desktop canvas generation', () => {
     const video = setup('video', menu)
     expect(image.node.meta).toMatchObject({ native_aspect_ratio: '16:9', native_background: 'transparent' })
     expect(video.node.meta).toMatchObject({ native_aspect_ratio: '9:16', native_duration: 5 })
+    expect(video.controls[1]).toMatchObject({ type: 'select' })
     expect(video.controls[1].options.map(o => typeof o === 'string' ? o : o.value)).toEqual([5, 10])
-    expect(inlineParameterPresentation(video.node).parts).toEqual(['9:16', '5s'])
+    expect(inlineParameterPresentation(video.node).parts).toEqual(['9:16', '默认', '5s'])
   })
 
   it('renders all Seedream ratios and both backgrounds together and submits the selected values', () => {
@@ -87,11 +88,13 @@ describe('Doubao desktop canvas generation', () => {
     expect(node.meta).toMatchObject({ native_aspect_ratio: 'auto', native_duration: 15 })
     expect(canRunGenerationNode(node)).toBe(true)
     expect(canRunGenerationNode({ ...node, meta: { modelVendor: option.vendor, modelKey: option.value } })).toBe(true)
-    expect(inlineParameterPresentation(node).parts).toEqual(['自动', '15s'])
+    expect(inlineParameterPresentation(node).parts).toEqual(['自动', '默认', '15s'])
     expect(controls.map(c => c.key)).toEqual(['native_aspect_ratio', 'native_duration', 'native_resolution'])
     expect(controls[0].options.map(o => typeof o === 'string' ? o : o.value))
       .toEqual(['auto', '3:4', '4:3', '9:16', '16:9', '1:1', '21:9'])
     const durations = [4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
+    expect(controls[1]).toMatchObject({ type: 'number', min: 4, max: 15, step: 1 })
+    expect(model.parameters!.text_to_video![1].type).toBe('select')
     expect(controls[1].options.map(o => typeof o === 'string' ? o : o.value)).toEqual(durations)
     for (const duration of durations) {
       const meta = { ...node.meta, ...modelAspectRatioPatch(controls, '16:9'), ...generationControlPatch(controls[1], String(duration)) }
@@ -364,4 +367,16 @@ describe('Doubao desktop canvas generation', () => {
     expect(() => buildCatalogTaskRequest({ ...node, meta: { ...node.meta, sourceVideoUrl: 'https://example.invalid/video.mp4' } }))
       .toThrow(kind === 'image' ? '仅支持图片' : '源视频')
   })
+})
+
+it('keeps video formatting through reference projection and removes only detached chips', () => {
+  const { node } = setup('video')
+  const prompt = '  镜头一\n\t  原地  行走 ，\n\n停下。\n'
+  expect(buildCatalogTaskRequest({ ...node, prompt }).request.prompt).toBe(prompt)
+  const marked = { ...node, prompt: encodeMention(source.result.url) + prompt + encodeMention(upload) }
+  const references = resolveGenerationReferences(marked, { nodes: [source, marked], edges: [edge] })
+  const { request } = buildCatalogTaskRequest(marked, { references })
+  expect(request.prompt).toBe('@image1' + prompt)
+  expect(taskTemplateParams(request).reference_images).toEqual([source.result.url])
+  expect(buildCatalogTaskRequest({ ...setup('image').node, prompt }).request.prompt).toBe('镜头一\n 原地 行走，\n\n停下。')
 })

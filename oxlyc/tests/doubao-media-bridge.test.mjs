@@ -24,7 +24,7 @@ function config(kind, upgrade = false) {
       11: { id: alternate.option_key, selectors: pic ? [selectors[0]] : selectors } } }),
   ] })] };
 }
-function renderer({ drop = false, failed = false, failUpload = 0, dropAttachments = false, billed = '', rawUrl, prior, ack = receipt, videoMenu } = {}) {
+function renderer({ drop = false, failed = false, failUpload = 0, dropAttachments = false, billed = '', rawUrl, prior, ack = receipt, videoMenu, savedMode = '1' } = {}) {
   const requests = [];
   const uploads = [];
   class UploaderService {
@@ -81,7 +81,7 @@ function renderer({ drop = false, failed = false, failUpload = 0, dropAttachment
         content_block: [{ content: body.chat_ability.ability_type === 3
           ? { rich_media_layout_block: { media: [{ type: 6, creation: generated }] } }
           : { creation_block: { creations: [generated] } } }] };
-      return { batch_get_conv_info_downlink_body: { conversation_info_list: [{ conversation_id: receipt.conversationId,
+      return { batch_get_conv_info_downlink_body: { conversation_info_list: [{ conversation_id: receipt.conversationId, extra: JSON.stringify({ mode_id: savedMode }),
         messages: [...(prior?.messages || []), root, reply] }] } };
     },
   };
@@ -110,6 +110,11 @@ test.each([image, video])('sends a single, isolated $kind skill request and retu
   const body = client.requests[0], pic = input.kind === 'image';
   expect(body.client_meta.conversation_id).toBe('');
   expect(body.option).toMatchObject({ need_create_conversation: true, agent_mode: 2, action_bar_skill_id: pic ? 3 : 17 });
+  expect(body.option.conversation_init_ext).toEqual({ mode_id: '1' });
+  expect(body.option.need_deep_think).toBe(0);
+  expect(body.ext.use_deep_think).toBe('0');
+  expect(body.option).not.toHaveProperty('model_config');
+  expect(body.ext.agent_mode).toBe('2');
   expect(body.ext).not.toHaveProperty('chat_ability');
   const params = JSON.parse(body.chat_ability.ability_param);
   expect(params).toMatchObject(pic ? { ability_type: 1, ability_param: { model: 'Seedream 5.5', transparent: 'true', ratio: '9:21' } }
@@ -175,11 +180,15 @@ test.each([
     const result = await continuation(client, input);
     expect(client.requests).toHaveLength(1);
     const [body] = client.requests;
+    expect(body.option).toMatchObject({ need_create_conversation: false, agent_mode: 2, action_bar_skill_id: 17 });
+    expect(body.ext.agent_mode).toBe('2');
     const params = JSON.parse(body.chat_ability.ability_param);
     expect(params).toMatchObject({ model: key, ratio: 'auto', duration: 15 });
     const submitted = params.input_box_content.user_input_content;
-    expect(submitted).toContain('请使用 ' + name + ' 生成 15 秒的视频，自动选择画幅');
-    expect(submitted.endsWith('\n' + video.prompt)).toBe(true);
+    expect(submitted).toContain('请使用 ' + name + ' 生成 1 个 15 秒的视频。生成方式为' + (withImage ? '图生视频' : '文生视频') + '，自动选择画幅，分辨率为默认。');
+    expect(params).not.toHaveProperty('resolution');
+    expect(submitted).toContain('我的提示词原文：\n' + video.prompt + '\n\n');
+    expect(submitted).toMatch(/请严格按照我的提示词原文生成视频，不要改写、润色、扩写或删减我的提示词。$/);
     expect(submitted).not.toContain(key);
     expect(body.messages[0].content_block.at(-1).content.text_block.text).toBe('生成视频：' + submitted);
     expect(body.client_meta.conversation_id).toBe(anchor.conversationId);
@@ -258,7 +267,7 @@ test('sends ordered Seedance references once and refuses incomplete or over-limi
 });
 
 const anchor = { conversationId: receipt.conversationId, runId: '3000', localMessageId: 'old' };
-const prior = { conversation_id: anchor.conversationId, status: 1, messages: [
+const prior = { conversation_id: anchor.conversationId, status: 1, extra: '{"mode_id":"1"}', messages: [
   { user_type: 1, message_id: anchor.runId, local_message_id: anchor.localMessageId, ext: { chat_ability: '{"ability_type":3}' } },
   { user_type: 2, message_id: '3001', bot_reply_message_id: anchor.runId, ext: { is_finish: '1' },
     content_block: [{ content: { creation_block: { creations: [{ type: 1,
@@ -310,16 +319,17 @@ test.each([[image, 'auto'], [edit, 'auto']])('leaves $0.model on $1 unchanged fo
   expect((pic ? params.ability_param : params).input_box_content.user_input_content).toBe(prompt);
 });
 
-test('projects the selected Fast settings and only real references into the submitted copy', async () => {
+test.each(['480p', '720p', '1080p'])('projects Fast settings and only real references without rewriting the prompt (%s)', async quality => {
   const prompt = '@image1在扫地。\n海报写着“9:16”。';
   const input = { ...video, prompt, referenceImages: edit.referenceImages.slice(0, 1),
-    parameters: { aspect_ratio: '16:9', duration: 4, preferred_resolution: '720p' } };
+    parameters: { aspect_ratio: '16:9', duration: 4, preferred_resolution: quality } };
   const client = renderer({ videoMenu: videoVersions(), prior });
   await continuation(client, input);
   const body = client.requests[0], params = JSON.parse(body.chat_ability.ability_param);
   const text = params.input_box_content.user_input_content;
-  expect(text).toContain('请使用 Seedance 2.0 Fast 生成 4 秒的视频，画幅比例为 16:9，期望分辨率为 720p。');
-  expect(text).toContain('第一张参考图中的主体在扫地。\n海报写着“9:16”。');
+  expect(text).toBe(`请使用 Seedance 2.0 Fast 生成 1 个 4 秒的视频。生成方式为图生视频，画幅比例为 16:9，分辨率为 ${quality}。\n` +
+    `请仅参考本次上传的 1 张图片。@image1 指第 1 张参考图。\n\n我的提示词原文：\n${prompt}\n\n` +
+    '请严格按照我的提示词原文生成视频，不要改写、润色、扩写或删减我的提示词。');
   expect(body.messages[0].content_block.at(-1).content.text_block.text).toBe('生成视频：' + text);
   expect(params).toMatchObject({ model: 'seedance_v2.0', ratio: '16:9', duration: 4 });
   expect(params).not.toHaveProperty('resolution');
@@ -328,7 +338,7 @@ test('projects the selected Fast settings and only real references into the subm
   expect(client.uploads).toHaveLength(1);
   const noFile = mediaRequest({ ...video, prompt }, mediaOptions([config('video')], 'video'));
   expect(noFile.message).toContain(prompt);
-  expect(noFile.message).not.toContain('第一张参考图');
+  expect(noFile.message).not.toContain('@image1 指');
 });
 
 test('uses the upload index within each media type without changing unrelated words or unavailable numbers', () => {
@@ -338,7 +348,10 @@ test('uses the upload index within each media type without changing unrelated wo
   const options = mediaOptions([videoMenuWithInputs('Seedance 2.0 Fast', {}, [
     { type: 'image', max_count: 10 }, { type: 'video', max_count: 1 }, { type: 'audio', max_count: 1 },
   ])], 'video');
-  expect(mediaRequest(input, options).message).toContain('第十张参考图追赶第一张参考图，参考第一段参考视频的运镜，配上第一段参考音频。@image11 mail@image1.com @image1x');
+  const { message } = mediaRequest(input, options);
+  expect(message).toContain('@image10 指第 10 张参考图，@image1 指第 1 张参考图，@video1 指第 1 段参考视频，@audio1 指第 1 段参考音频。');
+  expect(message).toContain('\n' + input.prompt + '\n');
+  expect(message).not.toContain('@image11 指');
 });
 
 test('native resolution follows the live options, with no fallback for locked or stale selections', async () => {
@@ -363,6 +376,57 @@ test('native resolution follows the live options, with no fallback for locked or
   expect(() => mediaRequest(selected, mediaOptions([config('video')], 'video'))).toThrow('分辨率');
 });
 
+test.each([image, edit, video])('leaves a stored Work thread intact even when its last message was sent as Chat ($model)', async input => {
+  const work = { ...prior, extra: JSON.stringify({ mode_id: '3', agent_mode_last_used: '2', model_item_key: '9',
+    agent_task_param: JSON.stringify({ runtime_type: 1 }) }),
+    messages: [{ ...prior.messages[0], ext: { ...prior.messages[0].ext, agent_mode: '2' } }] };
+  const client = renderer({ prior: work });
+  const modes = [];
+  await continuation(client, { ...input, onConversationMode: mode => modes.push(mode) });
+  expect(client.requests).toHaveLength(1);
+  const [body] = client.requests;
+  expect(body.client_meta.conversation_id).toBe('');
+  expect(body.option).toMatchObject({ need_create_conversation: true, need_deep_think: 0, agent_mode: 2 });
+  expect(body.option.conversation_init_ext).toEqual({ mode_id: '1' });
+  expect(client.uploads).toHaveLength(input.referenceImages?.length || 0);
+  expect(modes).toEqual(['chat']);
+});
+
+test.each([
+  [{ conv_extra: { mode_id: 1 }, extra: undefined }, true],
+  [{ extra: { mode_id: 1 } }, true],
+  [{ conv_extra: '{"mode_id":"3"}' }, false],
+  [{ extra: '{"mode_id":"3"}', conv_extra: { mode_id: 1 } }, false],
+  [{ extra: '{"agent_mode_last_used":"2"}' }, false],
+  [{ extra: undefined }, false],
+  [{ extra: 'malformed' }, false],
+])('checks the saved mode before reusing a project conversation (%j)', async (metadata, reuse) => {
+  const client = renderer({ prior: { ...prior, ...metadata } });
+  await continuation(client, video);
+  expect(client.requests).toHaveLength(1);
+  expect(client.requests[0].client_meta.conversation_id).toBe(reuse ? anchor.conversationId : '');
+});
+
+test('keeps an already accepted result and reports the actual stored mode without resubmitting', async () => {
+  const client = renderer({ savedMode: '3' });
+  const modes = [];
+  const result = await continuation(client, { ...video, onConversationMode: mode => modes.push(mode) });
+  expect(result.url).toBe('https://media.byteimg.com/clip');
+  expect(modes).toEqual(['work']);
+  expect(client.requests).toHaveLength(1);
+});
+
+test.each([{ text_block: { text: '请先确认参数：视频生成参数确认' } }, { interaction_ask_block: { status: 1 } }])(
+  'does not submit the next node into an earlier confirmation prompt', async content => {
+    const pending = structuredClone(prior);
+    pending.messages[1].content_block = [{ content }];
+    const client = renderer({ prior: pending });
+    await continuation(client, video);
+    expect(client.requests).toHaveLength(1);
+    expect(client.requests[0].client_meta.conversation_id).toBe('');
+    expect(client.requests[0].option.need_create_conversation).toBe(true);
+  });
+
 test.each([image, edit, video])('continues only the project chat for $model and ignores the previous image', async input => {
   const client = renderer({ prior });
   const result = await continuation(client, input);
@@ -370,6 +434,11 @@ test.each([image, edit, video])('continues only the project chat for $model and 
   const [body] = client.requests;
   expect(body.client_meta.conversation_id).toBe(anchor.conversationId);
   expect(body.option.need_create_conversation).toBe(false);
+  expect(body.option.aggregate_params).toMatchObject({ mode_id: '1', agent_mode: '2' });
+  expect(body.option.aggregate_params).not.toHaveProperty('model_item_key');
+  expect(body.option).not.toHaveProperty('conversation_init_ext');
+  expect(body.option.agent_mode).toBe(2);
+  expect(body.ext.agent_mode).toBe('2');
   expect(body.option).not.toHaveProperty('conversation_init_option');
   expect(body.option.general_task_param.need_modify_conversation).toBe(false);
   expect(body.option.action_bar_skill_id).toBe(input.kind === 'image' ? 3 : 17);

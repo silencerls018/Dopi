@@ -1,8 +1,17 @@
 import { sanitizeCanvasChatActivities, sanitizeCanvasChatReferences, type CanvasChatActivity, type CanvasChoiceReply } from '../../../../electron/shared/canvasChat'
+import { ASSET_PROMPT_REWRITE_TOOL } from '../../../../electron/shared/assetPromptRewriteTool'
+import { DRAMA_ANALYSIS_TOOL } from '../../../../electron/shared/dramaAnalysisTool'
 import type { WorkbenchAiMessage } from '../../ai/workbenchAiTypes'
 import { isCrossCanvasNodeReceipt } from './canvasChatReferences'
 
 export const canvasChoicePrompt = (question: string, value: string) => `关于“${question}”：${value}`
+
+/** Small catalogs in previous versions were stored as ordinary host questions. */
+export function isCanvasWritingQuestion(activity: CanvasChatActivity) {
+  const q = activity.question
+  return !!q && (q.writingSkillPicker === true || (activity.toolName === DRAMA_ANALYSIS_TOOL || activity.toolName === ASSET_PROMPT_REWRITE_TOOL) &&
+    q.options.some(option => option.id.startsWith('writer-') && option.value.startsWith('本次全剧资产写词使用 promptSkill=')))
+}
 
 /** A resumed provider may see only the button text. Carry the originating request from this canvas. */
 export function canvasClarificationHistory(history: WorkbenchAiMessage[], canvasId: string, reply?: CanvasChoiceReply) {
@@ -15,7 +24,9 @@ export function canvasClarificationHistory(history: WorkbenchAiMessage[], canvas
       !entry.question.directionCanvasId && !entry.question.shotModelPicker &&
       (!answer || answer.messageId === assistant.id && answer.questionId === entry.question.id))
     if (!activity?.question) break
-    steps.unshift({ request: user.content.slice(0, 4000), question: activity.question.prompt })
+    const { prompt, writingSkillPicker, sourceTitle } = activity.question
+    const question = writingSkillPicker && sourceTitle ? (prompt + ' 本次剧本《' + sourceTitle + '》').slice(0, 600) : prompt
+    steps.unshift({ request: user.content.slice(0, 4000), question })
     if (!user.canvasChoice) break
   }
   return steps
@@ -29,7 +40,8 @@ export function selectedCanvasChoice(source: WorkbenchAiMessage | undefined, tex
     if (activity.kind !== 'question' || !question?.answer || (choice && choice.questionId !== question.id)) continue
     const selected = question.options.find(option => option.id === question.answer)
     if (selected && (!choice || selected.id === choice.optionId) && text === canvasChoicePrompt(question.prompt, selected.value)) {
-      return { label: selected.label, choice: { messageId: source.id, questionId: question.id, optionId: selected.id } }
+      return { label: selected.label, ...(isCanvasWritingQuestion(activity) && { writingSkillPicker: true }),
+        choice: { messageId: source.id, questionId: question.id, optionId: selected.id } }
     }
   }
 }

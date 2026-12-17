@@ -560,7 +560,7 @@ async function generateOnCanvas(input: GenerateInput, snapshot: CanvasSnapshot, 
   const refControls = { ...input.params }
   delete refControls.shotBlockingWhiteBase
   delete refControls.shotBlocking4kDelivery
-  const cliParams = shotDeliveryId && hasSharedCliImageRoute(input.vendor) && (input.vendor !== 'tapnow' || input.modelKey.startsWith('tapnow-image-'))
+  const cliParams = shotDeliveryId && hasSharedCliImageRoute(input.vendor, input.modelKey) && (input.vendor !== 'tapnow' || input.modelKey.startsWith('tapnow-image-'))
     ? shotCliImageParams(listModelCatalogModels({vendorKey:input.vendor,kind:'image',enabled:true,includeImageTaskKinds:true})
       .find(model => model.modelKey === input.modelKey && model.imageTaskKinds?.includes(editBase ? 'image_edit' : 'text_to_image')), editBase?.urls ?? [])
     : {}

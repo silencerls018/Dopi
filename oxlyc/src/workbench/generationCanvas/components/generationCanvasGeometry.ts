@@ -7,7 +7,7 @@ import { getNodeSize as getNominalNodeSize } from '../model/generationNodeKinds'
 import { resolveNodeFootprintSize } from '../nodes/nodeSizing'
 import { usesInlineNodeComposer } from '../nodes/inlineComposerLayout'
 import type { CanvasGroupBox } from './GroupFrame'
-import { getGroupDepth, getGroupDescendantNodeIds } from '../model/groupHierarchy'
+import { getGroupDepth, getGroupDescendantNodeIds, groupLayoutLocks } from '../model/groupHierarchy'
 
 // getNodeSize 的真相源在 model 层（generationNodeKinds），跨 store/components/fixation 共用。
 // 这里重导出，让既有 components 调用方 import 路径不变（从 ./generationCanvasGeometry）。
@@ -81,7 +81,8 @@ export function centerNodeOffset(node: GenerationCanvasNode, stageSize: { width:
 
 export function getCanvasGroupBoxes(groups: readonly NodeGroup[], nodes: readonly GenerationCanvasNode[]): CanvasGroupBox[] {
   const nodeById = new Map(nodes.map((node) => [node.id, node]))
-  return groups.flatMap((group) => {
+  const locks = groupLayoutLocks({ groups, nodes })
+  const boxes = groups.flatMap<CanvasGroupBox>((group) => {
     // A collapsed ancestor owns its descendants' single visible card.
     let parentId = group.parentGroupId
     const visited = new Set([group.id])
@@ -103,8 +104,10 @@ export function getCanvasGroupBoxes(groups: readonly NodeGroup[], nodes: readonl
     const memberSizes = members.map((node) => ({ node, size: resolveNodeFootprintSize(node) }))
     const maxX = Math.max(...memberSizes.map(({ node, size }) => node.position.x + size.width))
     const maxY = Math.max(...memberSizes.map(({ node, size }) => node.position.y + size.height))
+    const lock = locks.byGroup.get(group.id)
     const expandedBox = {
       group,
+      parentLocked: Boolean(lock && lock.id !== group.id),
       left: minX - GROUP_BOX_PADDING,
       top: minY - GROUP_BOX_PADDING - GROUP_BOX_LABEL_HEIGHT,
       width: maxX - minX + GROUP_BOX_PADDING * 2,
@@ -120,6 +123,16 @@ export function getCanvasGroupBoxes(groups: readonly NodeGroup[], nodes: readonl
       height: COLLAPSED_GROUP_HEIGHT,
     }]
   }).sort((a, b) => a.depth - b.depth)
+  // Reserve a distinct row for each visible ancestor, even when the first
+  // child and its parent have identical left/top member coordinates.
+  const byId = new Map(boxes.map(box => [box.group.id, box]))
+  for (let i = boxes.length - 1; i >= 0; --i) {
+    const child = boxes[i]
+    const parent = child.group.parentGroupId && byId.get(child.group.parentGroupId)
+    if (!parent) continue
+    parent.headerRows = Math.max(parent.headerRows ?? 0, (child.headerRows ?? 0) + 1)
+  }
+  return boxes
 }
 
 export function getCollapsedGroupNodeIds(groups: readonly NodeGroup[]): Set<string> {

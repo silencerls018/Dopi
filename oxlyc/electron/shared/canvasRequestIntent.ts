@@ -74,7 +74,7 @@ export function canvasActionEffects(method: string, params: Row): CanvasEffect[]
       const request = row(params.request)
       return ids(request.nodeIds).length ? (rows(request.drafts).length ? ['layout', 'create'] : ['layout']) : ['create']
     }
-    case 'drama.analysis': return action === 'start' || action === 'submit' ? ['edit'] : []
+    case 'drama.analysis': return params.action === 'start' || params.action === 'submit' || params.action === 'publish' ? ['edit'] : []
     case 'drama.rewritePrompts': return action === 'update_card' || action === 'submit' ? ['edit'] : []
     case 'scene.blocking': return action === 'place' ? ['create'] : action === 'save' || action === 'register' ? ['edit'] : []
     case 'models.list': case 'canvas.read': case 'canvas.videoAssetCatalog': case 'canvas.skill':

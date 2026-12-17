@@ -7,7 +7,10 @@ import { detail, requireAnalysis, runProjectDramaAnalysis } from "./projectAnaly
 import { assertAnalysisImport, prepareAnalysisImport, saveAnalysisPrompts } from "./analysisReview";
 import { digest, saveAnalysisTask } from "./analysisStore";
 import { importDramaMasterTable } from "../shared/drama/model";
-import { writeDramaDocument } from "./libraryStore";
+import { readDramaDocument, writeDramaDocument } from "./libraryStore";
+import { appendAnalysisCards, publishAnalysisCards } from "./analysisPublication";
+import { addManualAsset } from "../shared/drama/sceneSupplements";
+import { isProductionAsset } from "../shared/drama/productionRules";
 import { splitBreakdownUnits } from "../shared/drama/originalBreakdownUnits";
 import { priorDirectory } from "../shared/drama/originalBreakdownMerge";
 import { listDirectoryWritingSkills, setWritingDirectory } from "./writingDirectory";
@@ -249,6 +252,71 @@ function sceneDraft(index = 0) {
   return raw;
 }
 const firstScene = () => sceneDraft();
+
+async function completedCardList() {
+  const task = await run({ action: "start", mode: "analysis", scenes: ["01"] });
+  const raw = firstScene();
+  for (const rows of Object.values(raw.assets) as string[][][]) for (const row of rows) row[2] = "";
+  await run({ action: "submit", taskId: task.taskId, unitId: (task.nextUnit as { unitId: string }).unitId, payload: raw });
+  return requireAnalysis(root, projectId, task.taskId);
+}
+
+it("publishes only explicitly adopted cards, retaining the previous library, and reports the result once", async () => {
+  const task = await completedCardList();
+  const args = { action: "publish", taskId: task.taskId, revision: task.revision };
+  const list = importDramaMasterTable(task.raw, undefined, true);
+  const saved = addManualAsset({ version: 1, title: "手工清单", assets: [], scenes: [] }, { name: "1", category: "scene" }, [], "");
+  const generation = { [saved.assetId]: { status: "ready", selected: { mediaKey: "test.jpg" }, history: [] } };
+  const layout = { [saved.assetId]: { x: 31, y: 12 } };
+  writeDramaDocument(root, projectId, 0, { version: 1, library: saved.library, generation, layout });
+  await expect(run(args)).rejects.toThrow("画布助手");
+  await expect(publishAnalysisCards(root, projectId, task.taskId, 0)).rejects.toThrow("草稿已变化");
+  expect(readDramaDocument(root, projectId).revision).toBe(1);
+  const [first, again] = await Promise.all([runProjectDramaAnalysis(root, projectId, args, true),
+    publishAnalysisCards(root, projectId, task.taskId, task.revision)]);
+  expect(first).toMatchObject({ status: "published", added: list.assets.length, totalAssets: list.assets.length + 1, alreadyPublished: false });
+  expect(again).toMatchObject({ added: 0, alreadyPublished: true });
+  const { document, revision } = readDramaDocument(root, projectId);
+  expect(revision).toBe(2);
+  expect(document).toMatchObject({ appliedAnalysisTasks: [task.taskId], layout, generation });
+  expect(document?.skillSource).toBeUndefined();
+  const library = document?.library as typeof list;
+  expect(library.assets[0]).toEqual(saved.library.assets[0]);
+  expect(library.assets.filter(isProductionAsset)).toHaveLength(list.assets.length + 1);
+  expect(library.assets.every(a => !a.prompt)).toBe(true);
+  expect(library.scenes).toEqual(list.scenes);
+  expect(await run({ action: "status", taskId: task.taskId })).toMatchObject({ status: "published" });
+  expect(await run({ action: "status" })).toMatchObject({ tasks: [{ status: "published" }] });
+  await expect(saveAnalysisPrompts(root, projectId, task.taskId, task.revision, task.raw!)).rejects.toThrow("已入库");
+});
+
+it("rejects partial tasks, changed scripts and stale task revisions before publishing any cards", async () => {
+  const partial = await run({ action: "start", mode: "analysis", scenes: ["01"] });
+  await expect(publishAnalysisCards(root, projectId, partial.taskId, partial.revision)).rejects.toThrow("完成");
+  const task = await completedCardList();
+  writeScript("第一场 改写后的剧本");
+  await expect(publishAnalysisCards(root, projectId, task.taskId, task.revision)).rejects.toThrow("剧本已经修改");
+  expect(readDramaDocument(root, projectId)).toEqual({ document: null, revision: 0 });
+});
+
+it("does not erase existing production prompts, reuse conflicting scene numbers or unarchive retired cards", async () => {
+  const task = await completedCardList();
+  const list = importDramaMasterTable(task.raw, undefined, true);
+  const previous = importDramaMasterTable(firstScene());
+  const edited = previous.assets[0];
+  edited.name = "用户改过的卡名";
+  edited.prompt = "手动编写的提示词";
+  const before = structuredClone(previous);
+  const merged = appendAnalysisCards(list, previous);
+  expect(merged.added).toBe(0);
+  expect(merged.library.assets).toEqual(before.assets);
+  expect(previous).toEqual(before);
+  const other = structuredClone(previous);
+  other.scenes[0].name = "另一份剧本";
+  expect(() => appendAnalysisCards(list, other)).toThrow("场号");
+  previous.assets[0].archived = true;
+  expect(() => appendAnalysisCards(list, previous)).toThrow("身份冲突");
+});
 
 it("resumes the same leased upload through chat ID changes, keeps revisions distinct and verifies import against the attached text", async () => {
   writeScript("");

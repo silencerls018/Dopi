@@ -25,12 +25,20 @@ const workbenchProjectGenerationCanvasPayloadSchema = z.object({
   groups: z.array(z.unknown()).optional(),
 }).passthrough().transform((value) => value as GenerationCanvasSnapshot)
 
+const dramaCategoryLinkSchema = z.object({
+  assetId: z.string(),
+  nodeId: z.string(),
+  awaitingFinal: z.literal(true).optional(),
+  verifiedCopy: z.object({ nodeUrl: z.string(), finalUrl: z.string() }).optional(),
+})
+
 const projectGenerationCanvasEntrySchema = z.object({
   id: z.string().min(1),
   name: z.string().min(1),
   createdAt: z.number().finite(),
   updatedAt: z.number().finite(),
   snapshot: workbenchProjectGenerationCanvasPayloadSchema,
+  dramaCategoryLinks: z.array(dramaCategoryLinkSchema).optional(),
 })
 
 export const workbenchProjectSummarySchema = z.object({
@@ -145,6 +153,8 @@ export type ProjectGenerationCanvasEntry = {
   createdAt: number
   updatedAt: number
   snapshot: GenerationCanvasSnapshot
+  /** Remember placements independently of the node so a user deletion stays deleted. */
+  dramaCategoryLinks?: z.infer<typeof dramaCategoryLinkSchema>[]
 }
 
 export type WorkbenchProjectRecordV1 = WorkbenchProjectSummary & {

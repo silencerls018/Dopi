@@ -3,6 +3,7 @@ import { decodePromptMentionUrl, parseDramaCardReference } from './cardReference
 import type { DramaVideoAsset } from './videoAssetDirectory'
 import { isPublishedSceneSource, recoverLegacySceneReferences } from './legacySceneReferences'
 import { materialReferenceListRange, sceneAnchorLocations } from './sceneAnchorReference'
+import { matchTemplateCard } from './templateReference'
 
 type Row = Record<string, unknown>
 type Node = {
@@ -19,7 +20,7 @@ type Node = {
 type Edge = { source: string; target: string; mode?: string }
 type Graph = { nodes: readonly Node[]; edges: readonly Edge[] }
 type Card = Pick<DramaVideoAsset, 'id' | 'name' | 'imageUrl'> & { finalImageUrl?: string } & Partial<
-    Pick<DramaVideoAsset, 'aliases' | 'sourceAssetId' | 'category' | 'imageVersionId' | 'roleNames'>
+    Pick<DramaVideoAsset, 'aliases' | 'sourceAssetId' | 'category' | 'imageVersionId' | 'roleNames' | 'canvasIds'>
   >
 const record = (value: unknown): value is Row => !!value && typeof value === 'object' && !Array.isArray(value)
 const rows = (value: unknown): Row[] => (Array.isArray(value) ? value.filter(record) : [])
@@ -60,6 +61,20 @@ function captionAfter(prompt: string, end: number, range: { start: number; end: 
   if (!range || end <= range.start || end > range.end) return
   const caption = /^[ \t]+([^@<>;；，,。\r\n]+?)[ \t]*(?=[;；，,。\r\n<]|$)/u.exec(prompt.slice(end, range.end))
   return caption && normalize(caption[1])
+}
+
+/** In imports the first label can be a short tag and the second its original full caption.
+ * Keep multiword names intact and never interpret arbitrary descriptive text as a second label. */
+function referenceLabels(text: string, byName: ReadonlyMap<string, ReadonlySet<string>>) {
+  if (!byName.has(normalize(text))) {
+    for (const gap of text.matchAll(/[ \t\u3000]+/gu)) {
+      const label = text.slice(0, gap.index)
+      const caption = text.slice(gap.index + gap[0].length)
+      const left = byName.get(normalize(label)), right = byName.get(normalize(caption))
+      if (left?.size === 1 && right?.size === 1 && right.has([...left][0])) return { label, caption }
+    }
+  }
+  return { label: text, caption: text }
 }
 
 /** Reconcile a snapshot from the current directory. Never substitute a file throughout a whole prompt or document. */
@@ -107,6 +122,7 @@ function sync<S extends Graph>(
       .map((card) => [card.id, card]),
   )
   const byName = new Map<string, Set<string>>()
+  const sceneNames = new Map<string, Set<string>>()
   const fileOwners = new Map<string, Set<string>>()
   for (const card of cards) {
     if (!card.imageUrl) continue
@@ -119,8 +135,20 @@ function sync<S extends Graph>(
       const ids = byName.get(name) ?? new Set<string>()
       ids.add(card.id)
       byName.set(name, ids)
+      if (card.canvasIds?.includes(canvasId)) {
+        const local = sceneNames.get(name) ?? new Set<string>()
+        local.add(card.id)
+        sceneNames.set(name, local)
+      }
     }
+  const scopedNames = sceneNames.size ? new Map([...byName, ...sceneNames]) : byName
   const sources = new Map(snapshot.nodes.map((node) => [node.id, node]))
+  const templateCards = new Map<string, Card | undefined>()
+  function templateCard(source: Node) {
+    if (!templateCards.has(source.id))
+      templateCards.set(source.id, matchTemplateCard(source, active, projectId, canvasId))
+    return templateCards.get(source.id)
+  }
   const edgesTo = new Map<string, Edge[]>()
   const edgesFrom = new Map<string, Edge[]>()
   for (const edge of snapshot.edges) {
@@ -218,22 +246,42 @@ function sync<S extends Graph>(
     })
     const recovered = bindings !== rawBindings || magic !== rawMagic
     const followed = bindings.filter((binding) => followsDramaCard(binding) && byId.has(String(binding.id)))
-    if (!followed.length && !recovered) continue
+    // A batch import can bind a shot before the library is populated. Its empty node is
+    // not a file selection. Only upgrade a surviving declaration, never an existing chip.
+    const templates = new Map<Row, Card>()
+    for (const binding of bindings) {
+      if (
+        binding.canvasId !== canvasId || typeof binding.nodeId !== 'string' ||
+        binding.referencePolicy === 'pinned' || binding.imageUrl || binding.imageVersionId || binding.replacesCardId ||
+        incoming.some(edge => edge.source === binding.nodeId) || magic.some(item => item.nodeId === binding.nodeId)
+      ) continue
+      const source = sources.get(binding.nodeId)
+      if (!source || source.id === editingNodeId || source.meta?.assetId !== binding.id) continue
+      const card = templateCard(source)
+      if (!card) continue
+      const names = [card.name, ...(card.aliases ?? [])].map(normalize)
+      if (![binding.name, binding.tag].every(name => typeof name === 'string' && names.includes(normalize(name)))) continue
+      if (bindings.some(other => other !== binding && [other.name, other.tag].some(
+        name => typeof name === 'string' && names.includes(normalize(name))))) continue
+      templates.set(binding, card)
+    }
+    if (!followed.length && !recovered && !templates.size) continue
     const ordinals = new Map<string, number>(),
       nextOrdinals = new Map<string, number>()
     const destinations = new Map<string, Set<string>>()
     const newMagic = new Map<Row, Row>(),
       newBindings = new Map<Row, Row>()
     const matchingCaption = (binding: Row, caption: string) => {
-      const ids = byName.get(caption)
+      const ids = scopedNames.get(caption)
       return ids
         ? ids.size === 1 && ids.has(String(binding.id))
         : [binding.tag, binding.name].some((value) => typeof value === 'string' && normalize(value) === caption)
     }
     // Explicit selections and pending local images take precedence over inferred captions, including legacy aliases.
-    const hasOverride = (card: Card, url?: string, label?: string) =>
+    const hasOverride = (card: Card, url?: string, label?: string, replacing?: Row) =>
       bindings.some(
         (binding) =>
+          binding !== replacing &&
           !followsDramaCard(binding) &&
           (binding.id === card.id ||
             binding.replacesCardId === card.id ||
@@ -243,7 +291,7 @@ function sync<S extends Graph>(
                 (name) => typeof name === 'string' && normalize(name) === normalize(label),
               ))),
       )
-    const localNameReserved = (card: Card, name: string, baseScene = false) => {
+    const localNameReserved = (card: Card, name: string, baseScene = false, templateId?: unknown) => {
       const labels = new Set([normalize(name), ...cardNames(card)])
       const pending = rows(node.meta?.magicReferencePendingChoices)
       if (pending.some((choice) => typeof choice.name === 'string' && labels.has(normalize(choice.name))))
@@ -257,6 +305,7 @@ function sync<S extends Graph>(
           return false
         if (
           candidate.id === node.id ||
+          candidate.id === templateId ||
           !candidate.title ||
           !labels.has(normalize(candidate.title)) ||
           candidate.meta?.projectReferenceProxy ||
@@ -277,13 +326,13 @@ function sync<S extends Graph>(
     const insertedChips = new Set<number>()
     let addedChars = 0
     const namedEntries = [...anchors].flatMap(([start, anchor]) =>
-      anchor.url ? [] : [{ start, end: anchor.end, label: anchor.name, scene: true }],
+      anchor.url ? [] : [{ start, end: anchor.end, label: anchor.name, caption: anchor.name, scene: true }],
     )
     if (block) {
-      const line = /^([ \t]*(?:[-*+][ \t]+)?)@([^@[<>；;，,。\r\n]+?)(?=[ \t]*(?:[；;，,。]|\r?$))/gmu
+      const line = /^([ \t]*(?:[-*+][ \t]+)?)@([^@[<>；;，,。\r\n]+?)(?=[ \t]*(?:[；;，,。<]|\r?$))/gmu
       for (const match of original.slice(block.start, block.end).matchAll(line)) {
         const start = block.start + match.index + match[1].length
-        namedEntries.push({ start, end: start + 1 + match[2].length, label: match[2], scene: false })
+        namedEntries.push({ start, end: start + 1 + match[2].length, ...referenceLabels(match[2], scopedNames), scene: false })
       }
     }
     let cursor = 0,
@@ -291,11 +340,21 @@ function sync<S extends Graph>(
     const unused = new Set(bindings.filter((row) => !rawBindings.includes(row) && !row.nodeId))
     for (const entry of namedEntries.sort((a, b) => a.start - b.start)) {
       const name = normalize(entry.label)
-      const matches = bindings.filter((binding) => matchingCaption(binding, name))
-      if (matches.length !== 1 || !followed.includes(matches[0])) continue
-      const card = byId.get(String(matches[0].id))!
-      if (hasOverride(card, undefined, name) || localNameReserved(card, name, entry.scene)) continue
-      const replacement = marker(card.finalImageUrl!) + ' ' + entry.label
+      const matches = bindings.filter((binding) => matchingCaption(templates.get(binding) ?? binding, name))
+      if (matches.length !== 1) continue
+      const binding = matches[0], template = templates.get(binding)
+      const card = template ?? (followed.includes(binding) ? byId.get(String(binding.id)) : undefined)
+      if (!card || (entry.scene && card.category && card.category !== 'scene')) continue
+      if (hasOverride(card, undefined, name, template && binding) ||
+          localNameReserved(card, name, entry.scene, template && binding.nodeId)) continue
+      if (template) {
+        const updated: Row = { ...binding, id: card.id, name: card.name, tag: entry.label,
+          imageUrl: card.finalImageUrl, referencePolicy: 'follow' }
+        delete updated.nodeId
+        delete updated.canvasId
+        newBindings.set(binding, updated)
+      }
+      const replacement = marker(card.finalImageUrl!) + ' ' + entry.caption
       insertedChips.add(entry.start + addedChars)
       addedChars += replacement.length - (entry.end - entry.start)
       expanded += original.slice(cursor, entry.start) + replacement

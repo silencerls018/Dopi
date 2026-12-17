@@ -1,6 +1,7 @@
 import React from 'react'
 import { useTranslation } from 'react-i18next'
-import { IconClockSearch, IconRefresh } from '@tabler/icons-react'
+import { IconClockSearch, IconMessageCircle, IconRefresh } from '@tabler/icons-react'
+import { doubaoMediaPauseReason } from '../../../../electron/shared/doubaoMediaPause'
 import { cn } from '../../../utils/cn'
 import { WorkbenchButton } from '../../../design'
 import { recoverableProviderReason } from '../runner/recoverableTimeout'
@@ -8,6 +9,7 @@ import { selectedVendor } from '../runner/catalogTaskResolve'
 import { isDoubaoMediaVendor } from '../../../desktop/nativeMediaBridgeTypes'
 import type { GenerationCanvasNode } from '../model/generationCanvasTypes'
 import { doubaoAspectRecovery } from '../store/doubaoAspectRecovery'
+import { DoubaoVideoPause } from './DoubaoVideoPause'
 
 /**
  * 可找回态（recoverable）—— 节点正文内联面板。
@@ -30,12 +32,20 @@ export function NodeRecoverableReport({
   const [pending, setPending] = React.useState(false)
   const original = doubaoAspectRecovery(node)
   const vendor = node.runs?.[0]?.query?.vendor || node.progress?.query?.vendor || selectedVendor(node)
-  const reason = vendor === 'sixhome' || isDoubaoMediaVendor(vendor) ? recoverableProviderReason(node.error) : undefined
-  const title = original ? t('generationCommon.recoverable.originalTitle') : t('generationCommon.recoverable.title')
+  const doubao = isDoubaoMediaVendor(vendor)
+  const reason = vendor === 'sixhome' || doubao ? recoverableProviderReason(node.error) : undefined
+  const pause = doubao && !original ? doubaoMediaPauseReason(reason) : undefined
+  const title = original ? t('generationCommon.recoverable.originalTitle')
+    : pause === 'confirmation' ? t('generationCommon.recoverable.doubaoConfirmationTitle')
+    : pause === 'attention' ? t('generationCommon.recoverable.doubaoAttentionTitle')
+    : t('generationCommon.recoverable.title')
   const description = original
     ? t('generationCommon.recoverable.originalDescription', { size: original.current.size.replace('x', '×'), ratio: original.current.ratio })
+    : pause === 'confirmation' ? t('generationCommon.recoverable.doubaoConfirmationDescription')
+    : pause === 'attention' ? t('generationCommon.recoverable.doubaoAttentionDescription')
     : reason || t('generationCommon.recoverable.description')
-  const action = original ? t('generationCommon.recoverable.originalAction') : t('generationCommon.recoverable.recover')
+  const action = original ? t('generationCommon.recoverable.originalAction')
+    : pause ? t('generationCommon.recoverable.doubaoQuery') : t('generationCommon.recoverable.recover')
 
   const handleRecover = React.useCallback(
     async (event: React.MouseEvent) => {
@@ -59,44 +69,59 @@ export function NodeRecoverableReport({
     [onDismiss],
   )
 
+  if (vendor === 'doubao-native-video' && pause && pause !== 'attention') {
+    const run = node.runs?.[0]
+    const taskId = run?.query?.taskId || node.progress?.query?.taskId || run?.taskId || node.progress?.taskId
+    // A fast recheck may finish in the same React update and invalidate the
+    // previous review even when the receipt and reason did not change.
+    return <DoubaoVideoPause key={JSON.stringify([node.id, run?.id, taskId, pause, run?.updatedAt])} node={node} taskId={taskId} pause={pause} pending={pending}
+      onRecover={onRecover && handleRecover} onDismiss={onDismiss && handleDismiss} />
+  }
+
   return (
     <div
       role="status"
-      aria-label={original ? title : t('generationCommon.recoverable.aria')}
+      aria-label={original || pause ? title : t('generationCommon.recoverable.aria')}
       className={cn(
         // 旧结果的历史和拆开按钮在 z-[8]，取回操作必须盖住它们。
         'absolute inset-0 z-10 flex min-w-0 flex-col gap-1 overflow-hidden rounded-oxlyc px-3 py-1.5',
         // 不透明纸底盖住棋盘格占位；细描边用中性 line（非 danger）——一眼是「等待中/可找回」不是「失败」。
         'bg-oxlyc-paper border border-oxlyc-line',
+        pause && 'items-center justify-center gap-2 text-center',
       )}
     >
-      <div className="flex shrink-0 items-center gap-2 pr-7">
-        <IconClockSearch size={16} stroke={1.6} className="mt-[1px] shrink-0 text-oxlyc-ink-60" />
+      <div className={cn('flex shrink-0 items-center gap-2', pause ? 'px-6' : 'pr-7')}>
+        {pause ? <IconMessageCircle size={24} stroke={1.8} className="shrink-0 rounded-full bg-oxlyc-accent-soft p-1 text-oxlyc-accent" />
+          : <IconClockSearch size={16} stroke={1.6} className="mt-[1px] shrink-0 text-oxlyc-ink-60" />}
         <span className="select-text cursor-text text-body font-bold leading-snug text-oxlyc-ink">
           {title}
         </span>
       </div>
-      <p className="min-h-0 flex-1 select-text cursor-text overflow-y-auto overscroll-contain [overflow-wrap:anywhere] text-caption leading-snug text-oxlyc-ink-60"
+      <p className={cn('min-h-0 select-text cursor-text overflow-y-auto overscroll-contain [overflow-wrap:anywhere] text-caption text-oxlyc-ink-60',
+        pause ? 'max-w-xs whitespace-pre-line text-balance leading-normal' : 'flex-1 leading-snug')}
         onWheel={event => { if (event.currentTarget.scrollHeight > event.currentTarget.clientHeight) event.stopPropagation() }}>
         {description}
         {original?.older && t('generationCommon.recoverable.originalHistory')}
       </p>
 
-      <div className="flex shrink-0 flex-wrap items-center justify-between gap-x-2 gap-y-1" onPointerDown={event => event.stopPropagation()}>
+      <div className={cn('flex shrink-0 flex-wrap items-center gap-y-1', pause ? 'justify-center gap-x-3' : 'justify-between gap-x-2')}
+        onPointerDown={event => event.stopPropagation()}>
         {onRecover ? (
           <WorkbenchButton
             size="sm"
             onClick={handleRecover}
             loading={pending}
-            className="bg-oxlyc-ink text-oxlyc-paper border-0 hover:bg-oxlyc-accent disabled:opacity-50"
+            className={cn('bg-oxlyc-ink text-oxlyc-paper border-0 hover:bg-oxlyc-accent disabled:opacity-50', pause && 'rounded-oxlyc-sm px-2')}
           >
             {!pending && <IconRefresh size={13} stroke={1.6} />}
             {pending ? t('generationCommon.recoverable.recovering') : action}
           </WorkbenchButton>
         ) : null}
         {onDismiss ? (
-          <button type="button" disabled={pending} onClick={handleDismiss} className="whitespace-nowrap text-caption text-oxlyc-ink-60 hover:text-oxlyc-ink">
-            {t('generationCommon.recoverable.dismiss')}
+          <button type="button" disabled={pending} onClick={handleDismiss}
+            title={pause ? t('generationCommon.recoverable.doubaoDismissHint') : undefined}
+            className="whitespace-nowrap text-caption text-oxlyc-ink-60 hover:text-oxlyc-ink">
+            {pause ? t('generationCommon.recoverable.doubaoDismiss') : t('generationCommon.recoverable.dismiss')}
           </button>
         ) : null}
       </div>

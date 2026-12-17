@@ -106,4 +106,14 @@ if ($needBootstrap -or ($args -contains '--prepare-only') -or -not (Test-Path $r
 
 Write-Log "Dependencies ready. Starting Dopi..."
 & powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File $runPs1 @args
-exit $LASTEXITCODE
+$runExitCode = $LASTEXITCODE
+# A terminated application cannot write its own final diagnostic.
+if ($runExitCode -ne 0) {
+  try {
+    $line = "[{0}] Dopi runner exited with code {1}" -f (Get-Date -Format 'o'), $runExitCode
+    Add-Content -LiteralPath $logFile -Value $line -Encoding UTF8 -ErrorAction Stop
+  } catch {
+    # The original exit code must survive an unavailable log.
+  }
+}
+exit $runExitCode

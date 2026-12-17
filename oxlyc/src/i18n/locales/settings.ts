@@ -4,18 +4,33 @@ import { zhTextApi, enTextApi } from './textApi'
 import { zhLibtvSettings, enLibtvSettings } from './libtvSettings'
 import { zhTapnowSettings, enTapnowSettings } from './tapnowSettings'
 import { zhOiioiiSettings, enOiioiiSettings } from './oiioiiSettings'
+import { zhUpdreamSettings, enUpdreamSettings } from './updreamSettings'
 import { zhMediaCliSettings, enMediaCliSettings } from './mediaCliSettings'
 import { zhCreativeMediaSettings, enCreativeMediaSettings } from './creativeMediaSettings'
 import { zhModelConnections, enModelConnections } from './modelConnections'
 import { zhNativeMedia, enNativeMedia } from './nativeMedia'
 import { zhPromptSections, enPromptSections } from './promptSections'
 export const zhSettings = {
+  interfaceScale: {
+    title: '界面缩放',
+    welcome: '选择界面大小',
+    preview: '点选比例，预览文字、菜单和按钮的大小。以后可以在「设置 → 通用」中调整。',
+    hint: '调整文字、菜单和按钮的大小。画布缩放比例单独设置。',
+    system: '跟随系统（{{percent}}%）',
+    adjusted: '为适应当前窗口，界面暂时按 {{percent}}% 显示。',
+    skip: '沿用系统设置',
+    confirm: '确认并继续',
+    readFailed: '无法读取界面缩放设置，请重新打开设置。',
+    previewFailed: '预览失败，请重新选择。',
+    saveFailed: '界面缩放设置保存失败，请重试。',
+  },
   promptSections: zhPromptSections,
   nativeMedia: zhNativeMedia,
   connections: zhModelConnections,
   libtv: zhLibtvSettings,
   tapnow: zhTapnowSettings,
   oiioii: zhOiioiiSettings,
+  updream: zhUpdreamSettings,
   mediaCli: zhMediaCliSettings,
   creativeMedia: zhCreativeMediaSettings,
   design: {
@@ -26,7 +41,7 @@ export const zhSettings = {
     description: {
       file: '管理项目位置与生成素材的保存方式。', general: '按你的习惯调整操作、显示与语言。',
       ai: '连接已有账号或模型平台，让创作工具随时可用。', runtime: '管理 AI 运行环境与版本更新。', models: '配置模型供应商与 API，选择默认文本模型。', libtv: '管理你的画布，让每一次生成各有归处。', presets: '为常用的创作流程配置默认参数。',
-      roles: '设置岗位人格、技能和使用的模型。', music: '管理背景音乐，让创作更有节奏。',
+      roles: '设置岗位人格、技能和使用的模型。', music: '在音乐工作台切换分析工具和模型。',
       about: '查看应用版本、更新与产品信息。',
     },
   },
@@ -132,7 +147,7 @@ export const zhSettings = {
     screenshotNeedsPermission: '请在 macOS 系统设置中允许 Dopi 录制屏幕，然后重新启动 Dopi。',
     screenshotOpenSettings: '打开系统设置',
     canvasPet: '画布助手 · 宠物模式',
-    canvasPetHint: '单击摸头，双击聊天。把节点递给她，或拎她去看作品，原节点留在原位。点花圃叫她回来，点小信封聊悄悄话、翻画册。',
+    canvasPetHint: '双击聊天，或把节点拖给她。',
     selectionFocus: {
       title: '节点聚焦',
       hint: '选中节点时，突出它和直接相连的节点。鼠标悬停在其他节点上可暂时恢复清晰。',
@@ -149,7 +164,19 @@ export const zhSettings = {
       },
     },
     connectionHighlight: '节点连线与流光',
-    connectionHighlightHint: '光从输出端流向接收端。隐藏连线时，流光也会停止。',
+    connectionEdition: { label: '连线风格', cartoon: '卡通版', film: '电影版' },
+    filmInteraction: '放电互动',
+    filmInteractionHint: '电弧会游动，向附近的节点放电。开启冉冉后，趴在节点上的小猫会跳进她怀里。关闭互动可让电弧静止。',
+    connectionStyle: '连线样式',
+    connectionStyles: {
+      rose: '荆棘玫瑰', crimson: '红线金结', heart: '蜜桃心跳', kitten: '奶猫爪印', sakura: '樱吹雪',
+      circuit: '芯片回路', reactor: '熔芯机甲', plasma: '等离子电弧', orbit: '星环漫游',
+      ribbon: '幻彩丝带', aurora: '极光', weave: '双弦', stars: '星轨', ink: '水墨', classic: '经典细线',
+    },
+    connectionHighlightHint: '节点之间和连向冉冉的线共用同一种样式。悬停预览，点击应用。',
+    revealDelay: '花纹延时',
+    noDelay: '立即',
+    revealDelayHint: '新连线立即生效，花纹沿线展开。关闭动效时直接显示完整花纹。',
     flowPaused: '性能模式或系统减少动态效果已开启。连线保持静态，动效设置会保留。',
     flowStyle: '连线动效',
     flowStyles: { off: '关闭', stream: '流光', pulse: '脉冲' },
@@ -232,6 +259,16 @@ export const zhSettings = {
     saveTo: '另存到',
     noDir: '未设置 · 点「选择」挑一个目录',
     pick: '选择',
+    audio: {
+      title: '音频模型', hint: '优先从国内魔搭下载，失败时自动切换备用源。所有项目共用，下载后可离线处理。',
+      summary: '已下载 {{count}} / {{total}}', manage: '管理模型', change: '更改位置', reveal: '打开文件夹',
+      move: '选择文件夹后，会将已下载的模型迁移到其中的 Dopi/models/audio，校验成功后再清理原文件。',
+      legacy: '正在沿用旧版模型目录。可恢复默认位置，将模型移到本地数据目录。',
+      reset: '恢复默认位置', download: '下载', remove: '移除', repair: '重新下载', cancel: '取消',
+      confirm: '确认移除', question: '只移除模型，保留已生成的音频。再次使用时需要重新下载。',
+      busy: '音频模型正在使用中', moving: '正在更改位置…', failed: '音频模型操作失败，请检查目录权限和可用空间。',
+      music: '去音乐 · 提取伴奏', noise: '去噪音', reverb: '去混响', karaoke: '去主唱', drums: '提取鼓声', bass: '提取贝斯',
+    },
     projectLocation: '新项目默认位置',
     projectLocationHint: '新建项目和导入项目压缩包时默认保存在这里。新建时可另选位置，已有项目不会移动。',
     projectLocationLoading: '正在读取…',
@@ -248,12 +285,26 @@ export const zhSettings = {
 }
 
 export const enSettings = {
+  interfaceScale: {
+    title: 'Interface scale',
+    welcome: 'Choose your interface size',
+    preview: 'Choose a scale to preview text, menus and buttons. You can change it later in Settings → General.',
+    hint: 'Adjust the size of text, menus and buttons. Canvas zoom is controlled separately.',
+    system: 'Follow system ({{percent}}%)',
+    adjusted: 'The interface is temporarily scaled to {{percent}}% to fit this window.',
+    skip: 'Use system setting',
+    confirm: 'Confirm and continue',
+    readFailed: 'Could not load the interface scale. Reopen Settings to try again.',
+    previewFailed: 'Could not preview this scale. Try selecting it again.',
+    saveFailed: 'Could not save the interface scale. Try again.',
+  },
   promptSections: enPromptSections,
   nativeMedia: enNativeMedia,
   connections: enModelConnections,
   libtv: enLibtvSettings,
   tapnow: enTapnowSettings,
   oiioii: enOiioiiSettings,
+  updream: enUpdreamSettings,
   mediaCli: enMediaCliSettings,
   creativeMedia: enCreativeMediaSettings,
   design: {
@@ -264,7 +315,7 @@ export const enSettings = {
     description: {
       file: 'Choose where projects and generated media are saved.', general: 'Adjust controls, appearance and language to suit your workflow.',
       ai: 'Connect your accounts and model providers in one place.', runtime: 'Manage the AI runtime and version updates.', models: 'Configure model providers and APIs, and choose a default text model.', libtv: 'Manage your canvases and choose where new generations belong.', presets: 'Set defaults for your creative workflows.',
-      roles: 'Configure role personas, skills and models.', music: 'Manage the music that accompanies your work.',
+      roles: 'Configure role personas, skills and models.', music: 'Switch analysis tools and models in the music workspace.',
       about: 'View the app version, updates and product information.',
     },
   },
@@ -370,7 +421,7 @@ export const enSettings = {
     screenshotNeedsPermission: 'Allow Dopi to record the screen in macOS System Settings, then restart Dopi.',
     screenshotOpenSettings: 'Open System Settings',
     canvasPet: 'Canvas assistant · Pet mode',
-    canvasPetHint: 'Click to pat her, double-click to chat. Hand her a node or drop her on one to look together. The node stays put. Click the garden to call her back or the envelope for little chats and drawings.',
+    canvasPetHint: 'Double-click to chat or drag a node to her.',
     selectionFocus: {
       title: 'Node focus',
       hint: 'Keep the selection and its direct connections in focus. Hover over another node to see it clearly.',
@@ -387,7 +438,19 @@ export const enSettings = {
       },
     },
     connectionHighlight: 'Connections and light trails',
-    connectionHighlightHint: 'Light travels from the source to the receiving node. Hiding connections also stops the animation.',
+    connectionEdition: { label: 'Connection look', cartoon: 'Cartoon', film: 'Cinematic' },
+    filmInteraction: 'Interactive sparks',
+    filmInteractionHint: 'Arcs ripple and spark toward nearby nodes. Enable Ranran to see the kitten leap from a node into her arms. Turn off interactions for a still arc.',
+    connectionStyle: 'Line style',
+    connectionStyles: {
+      rose: 'Briar Rose', crimson: 'Red Knot', heart: 'Heartbeat', kitten: 'Kitten Paws', sakura: 'Sakura',
+      circuit: 'Circuit', reactor: 'Reactor', plasma: 'Plasma', orbit: 'Orbit',
+      ribbon: 'Silk', aurora: 'Aurora', weave: 'Duet', stars: 'Starlight', ink: 'Ink', classic: 'Classic',
+    },
+    connectionHighlightHint: 'One style for links between nodes and links to Ranran. Hover to preview, click to apply.',
+    revealDelay: 'Detail delay',
+    noDelay: 'Now',
+    revealDelayHint: 'Links work immediately. Details unfold after the delay or appear instantly with animation off.',
     flowPaused: 'Performance mode or reduced motion is on. Your animation preferences are saved.',
     flowStyle: 'Animation',
     flowStyles: { off: 'Off', stream: 'Stream', pulse: 'Pulse' },
@@ -471,6 +534,17 @@ export const enSettings = {
     saveTo: 'Save to',
     noDir: 'Not set · click Choose to pick a folder',
     pick: 'Choose',
+    audio: {
+      title: 'Audio models', hint: 'Downloads from ModelScope in China first, with automatic fallback. Shared across projects and available offline.',
+      summary: '{{count}} of {{total}} downloaded', manage: 'Manage models', change: 'Change location', reveal: 'Open folder',
+      move: 'Models move to Dopi/models/audio in the selected folder. Originals are removed only after the new copies are verified.',
+      legacy: 'Using the previous model folder. Restore the default to move models to local app data.',
+      reset: 'Restore default', download: 'Download', remove: 'Remove', repair: 'Download again', cancel: 'Cancel',
+      confirm: 'Confirm removal', question: 'Your audio will remain. This model will download again the next time you use it.',
+      busy: 'Audio models are in use', moving: 'Changing location…', failed: 'Could not manage audio models. Check folder permissions and free space.',
+      music: 'Remove music · Extract backing track', noise: 'Reduce noise', reverb: 'Reduce reverb', karaoke: 'Remove lead vocals',
+      drums: 'Isolate drums', bass: 'Isolate bass',
+    },
     projectLocation: 'Default location for new projects',
     projectLocationHint: 'New projects and imported archives use this folder. You can choose a different location when creating a project. Existing projects stay where they are.',
     projectLocationLoading: 'Loading…',

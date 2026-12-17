@@ -116,6 +116,16 @@ export function referenceInputMode(archetype: ModelArchetype, meta: Record<strin
   return current.intent === 'text' ? automaticReferenceMode(archetype) ?? current : current
 }
 
+/** Only for new generators created from an image. Existing nodes own their mode. */
+export function initialImageInputMode(archetype: ModelArchetype, meta?: Record<string, unknown>) {
+  const acceptsImage = (mode: ArchetypeMode) =>
+    mode.slots.some(slot => slot.kind === 'first_frame' || slot.kind === 'image_ref')
+  const current = referenceInputMode(archetype, meta)
+  if (acceptsImage(current)) return current
+  return archetype.modes.find(mode => mode.intent === 'single' && acceptsImage(mode))
+    ?? archetype.modes.find(acceptsImage)
+}
+
 /**
  * 当前激活的变体（对称 currentArchetypeMode）。读 `meta.archetype.variantId`，回落 defaultVariantId，
  * 再回落 variants[0]。无 variants 档案 → null（UI 不显示变体段，传输不带变体 model）。

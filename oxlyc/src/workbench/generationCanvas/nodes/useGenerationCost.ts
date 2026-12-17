@@ -9,12 +9,12 @@ export type CostDisplay = GenerationCost | { state: 'loading' | 'uploading' | 'c
 type Preview = { value: CostDisplay; at: number }
 const ttl = 90_000
 
-/** A click can spend only after the current TapNow estimate was shown. No
- * hover may upload files or submit a prompt. Other providers are advisory. */
+/** No hover may upload files or submit a prompt. A TapNow quote additionally
+ * carries a spend ticket. Updream shows the account estimate or its fallback first. */
 export function useGenerationCost(node: GenerationCanvasNode, vendor: string, variants: number, enabled: boolean) {
   const ref = useRef<HTMLButtonElement>(null)
   const id = useId()
-  const supported = vendor === 'tapnow' || vendor === 'runninghub' || vendor === 'oiioii'
+  const supported = vendor === 'tapnow' || vendor === 'runninghub' || vendor === 'oiioii' || (vendor === 'updream' && !!node.meta?.updreamModel)
   const api = enabled && supported ? getDesktopBridge()?.tasks?.previewCost : undefined
   const [hover, setHover] = useState(false)
   const [focus, setFocus] = useState(false)
@@ -42,11 +42,16 @@ export function useGenerationCost(node: GenerationCanvasNode, vendor: string, va
   useLayoutEffect(() => {
     warmed.current = false
   }, [node.id, api, vendor])
+  useEffect(() => {
+    if (!api || vendor !== 'updream') return
+    window.addEventListener('oxlyc-model-catalog-changed', reset)
+    return () => window.removeEventListener('oxlyc-model-catalog-changed', reset)
+  }, [api, vendor, reset])
   // A pointer-down may focus a button before even one frame of the estimate has
   // been painted. Never treat that click (or a first tap) as consent to upload/spend.
   useLayoutEffect(() => {
     revealed.current = false
-    if (!visible || !preview || !['inputs', 'price'].includes(preview.value.state)) return
+    if (!visible || !preview || !['inputs', 'price', 'unavailable', 'manual'].includes(preview.value.state)) return
     let timer = 0
     const frame = requestAnimationFrame(() => {
       timer = window.setTimeout(() => {
@@ -86,6 +91,10 @@ export function useGenerationCost(node: GenerationCanvasNode, vendor: string, va
       }
       update({ state: !sendInputs ? 'loading' : images ? 'uploading' : 'checking' })
       try {
+        if (vendor === 'updream' && node.kind === 'text') {
+          update({ state: 'unavailable' })
+          return
+        }
         const built = await buildGenerationCostRequest(node.id)
         if (key !== epoch.current) return
         if (built.vendor !== vendor) {
@@ -110,7 +119,7 @@ export function useGenerationCost(node: GenerationCanvasNode, vendor: string, va
         if (key === epoch.current) working.current = false
       }
     },
-    [api, node.id, vendor, supported, variants],
+    [api, node.id, node.kind, vendor, supported, variants],
   )
 
   useEffect(() => {
@@ -139,8 +148,19 @@ export function useGenerationCost(node: GenerationCanvasNode, vendor: string, va
   }
   // null means the click was used for a quote, undefined means ordinary execution.
   function beforeGenerate(): string | null | undefined {
-    if (!api || vendor !== 'tapnow') return undefined
+    if (!api) return undefined
     const value = preview?.value
+    if (vendor === 'updream') {
+      if (visible && revealed.current && preview && Date.now() - preview.at < ttl) {
+        dismiss()
+        reset()
+        return undefined
+      }
+      setPinned(true)
+      if (!working.current && (!preview || Date.now() - preview.at >= ttl)) void load()
+      return null
+    }
+    if (vendor !== 'tapnow') return undefined
     if (value?.state === 'manual') return undefined
     if (
       value?.state === 'price' &&
@@ -188,5 +208,5 @@ export function useGenerationCost(node: GenerationCanvasNode, vendor: string, va
         },
       }
     : {}
-  return { active: !!api, beforeGenerate, events, bubble: value ? { id, anchor: ref, value, pinned } : null }
+  return { active: !!api, beforeGenerate, events, bubble: value ? { id, anchor: ref, value, pinned, advisory: vendor === 'updream' } : null }
 }

@@ -27,7 +27,7 @@ export async function isSafeStorageAvailable(): Promise<boolean> {
 // only active ciphertexts, never key by vendor alone. A failed/aborted write
 // must not displace the previous key or retain its replacement.
 const prepared = new WeakMap<ApiKeyRecord, string>();
-type Scope = "catalog" | "music" | "libtv";
+type Scope = "catalog" | "music" | "libtv" | "updream";
 const active = new Map<Scope, Map<string, string>>();
 
 export async function makeApiKeyRecordFromPlain(plain: string, vendorKey: string, enabled: boolean, createdAt: string, updatedAt: string): Promise<ApiKeyRecord> {

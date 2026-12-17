@@ -5,15 +5,21 @@ import { importLocalMediaFilesToGenerationCanvas } from '../adapters/assetImport
 import type { CanvasContextNodeMenu } from './useCanvasContextNodeMenu'
 import { categoryAllowsCreation, categoryImportRestrictionKey, categoryUploadAccept } from '../model/categoryCreationPolicy'
 import { dropKindFromFile } from '../model/nodeAssetDrop'
+import { isScriptCanvasFile } from '../model/scriptDocument'
+import { importScriptFilesToCanvas } from './canvasScriptDrop'
+import { SCRIPT_FILE_ACCEPT } from '../../../../electron/shared/scriptFiles'
 
 export function useCanvasContextUpload(activeCategoryId: string | undefined) {
   const { t } = useTranslation()
   const inputRef = React.useRef<HTMLInputElement | null>(null)
   const targetRef = React.useRef<{ basePosition: { x: number; y: number }; categoryId?: string } | null>(null)
 
-  const open = React.useCallback((menu: CanvasContextNodeMenu) => {
+  const open = React.useCallback((menu: CanvasContextNodeMenu, documentsOnly = false) => {
+    const input = inputRef.current
+    if (!input) return
+    input.accept = documentsOnly ? SCRIPT_FILE_ACCEPT : categoryUploadAccept(activeCategoryId)
     targetRef.current = { basePosition: { x: menu.canvasX, y: menu.canvasY }, categoryId: activeCategoryId }
-    inputRef.current?.click()
+    input.click()
   }, [activeCategoryId])
 
   const onChange = React.useCallback((event: React.ChangeEvent<HTMLInputElement>) => {
@@ -24,8 +30,11 @@ export function useCanvasContextUpload(activeCategoryId: string | undefined) {
     if (!target || selectedFiles.length === 0) return
     const { basePosition, categoryId } = target
     // The file dialog's accept filter is only a hint; enforce the rule before uploading.
-    const files = selectedFiles.filter((file) => categoryAllowsCreation(categoryId, dropKindFromFile(file)))
-    if (files.length !== selectedFiles.length) toast(t(categoryImportRestrictionKey(categoryId)), 'info')
+    const allowed = selectedFiles.filter(file => categoryAllowsCreation(categoryId, isScriptCanvasFile(file) ? 'text' : dropKindFromFile(file)))
+    if (allowed.length !== selectedFiles.length) toast(t(categoryImportRestrictionKey(categoryId)), 'info')
+    const documents = allowed.filter(isScriptCanvasFile)
+    const files = allowed.filter(file => !isScriptCanvasFile(file))
+    if (documents.length) void importScriptFilesToCanvas(documents, { basePosition, categoryId, select: true })
     if (!files.length) return
     void importLocalMediaFilesToGenerationCanvas(files, {
       basePosition,

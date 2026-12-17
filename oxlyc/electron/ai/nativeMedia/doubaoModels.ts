@@ -115,7 +115,7 @@ function projectModel(kind: NativeMediaKind, row: DoubaoImage | DoubaoVideo): Na
   if (kind === 'video' && 'durations' in row && Array.isArray(row.durations)) {
     const durations = videoDurations(id).filter(value => row.durations.includes(value))
     if (!durations.length) return undefined
-    controls.push({ key: 'native_duration', nativeKey: 'duration', type: 'select', label: '时长',
+    controls.push({ key: 'native_duration', nativeKey: 'duration', type: 'select', label: '时长(秒)',
       defaultValue: durations.includes(15) ? 15 : durations[0],
       options: durations.map(value => ({ value, label: `${value}s` })) })
     // A missing selector allows a prompt preference only. An explicitly locked
@@ -123,9 +123,10 @@ function projectModel(kind: NativeMediaKind, row: DoubaoImage | DoubaoVideo): Na
     const resolutions = row.resolutions ?? ['480p', '720p', '1080p']
     if (resolutions.length) controls.push({
       key: 'native_resolution', nativeKey: row.resolutions ? 'resolution' : 'preferred_resolution',
-      label: row.resolutions ? sourceText('markdownVideoResolution') : sourceText('preferredVideoResolution'),
+      label: '清晰度',
+      ...(!row.resolutions && { description: sourceText('promptResolutionHint') }),
       type: 'select', defaultValue: '',
-      options: [{ value: '', label: sourceText('nativeDefault') }, ...resolutions.map(value => ({ value, label: value }))],
+      options: [{ value: '', label: sourceText('resolutionDefault') }, ...resolutions.map(value => ({ value, label: value }))],
     })
     const limits = doubaoVideoLimits(row)
     if (limits.maxReferences || limits.maxVideoReferences || limits.maxAudioReferences) {

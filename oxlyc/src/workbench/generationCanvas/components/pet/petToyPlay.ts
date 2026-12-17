@@ -29,8 +29,9 @@ const found: Record<Plaything, PetText> = {
 
 export function petToyPlay(stage: PlayStage) {
   const { host, layer, signal, motion, show, onFloor, delayed, idle } = stage
-  let turn: { origin: PetPoint; trip: ToyTrip; miss?: PetPoint } | undefined
+  let turn: { origin: PetPoint; trip: ToyTrip; miss?: PetPoint; invited?: boolean } | undefined
   let watching = false, pointed = false
+  let asked = false
   let sheet: HTMLImageElement | undefined
 
   const clear = () => {
@@ -68,6 +69,21 @@ export function petToyPlay(stage: PlayStage) {
       if (!beat) { finish(); return }
       const [ms, frame, action] = beat
       action?.()
+      // One toy is on the floor now. Invite a pointer hint once while the
+      // toy can actually be indicated, and keep her reply for this throw.
+      if (frame.pose === 'toyWatch' && watching && !asked && !pointed && ms >= 2100 &&
+          Date.now() - (stage.memory.lastAside ?? -Infinity) >= 50000 && stage.canSpeak() &&
+          window.matchMedia('(any-hover: hover)').matches) {
+        const { end } = turn.trip
+        const raw = [...stage.field.raw, { left: end.x - 25, right: end.x + 25, top: end.y - 25, bottom: end.y + 25 }]
+        const bubble = bubbleOffset({ ...stage.field, raw }, stage.feet)
+        if (bubble) {
+          asked = turn.invited = true
+          stage.memory.lastAside = Date.now()
+          frame.bubble = bubble
+          frame.line = 'pointToy'
+        }
+      }
       show(frame)
       delayed(next, ms)
     }
@@ -90,13 +106,13 @@ export function petToyPlay(stage: PlayStage) {
     }
     const miss = round % 3 === 0 && stumbleSpot(stage.field, origin, trip)
     turn.miss = miss || undefined
-    const caption = pointed && Date.now() - (stage.memory.lastAside ?? 0) > 45000
+    const caption = pointed && (turn.invited || Date.now() - (stage.memory.lastAside ?? 0) > 45000)
     const pickup: Beat[] = [
       [980, { pose: 'toyPick', left }, () => onFloor({ trips: [trip] })],
       [2350, { pose: 'toyHug', left, plaything: item, effect: 'hearts' }, () => onFloor({ trips: [], carried: item })],
     ]
     const home = () => {
-      const bubble = caption ? bubbleOffset(stage.field, stage.feet) : undefined
+      const bubble = caption && stage.canSpeak() ? bubbleOffset(stage.field, stage.feet) : undefined
       if (bubble) stage.memory.lastAside = Date.now()
       sequence([[2600, { pose: 'toyHug', plaything: item, bubble, memoryLine: bubble ? found[item] : undefined }]], idle)
     }
@@ -127,6 +143,7 @@ export function petToyPlay(stage: PlayStage) {
 
   function start(item: Plaything, round: number) {
     if (turn || blocked()) return false
+    if (!round) asked = false
     const origin = stage.feet
     const [trip] = planScatter(stage.field, origin, [item])
     if (!trip) return false

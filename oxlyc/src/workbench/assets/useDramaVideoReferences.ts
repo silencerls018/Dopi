@@ -99,7 +99,7 @@ export function watchVideoReferenceDirectory(projectId: string, notify: () => vo
 export function useDramaVideoReferences(projectId?: string | null) {
   const key = projectId || ''
   const subscribe = React.useCallback((cb: () => void) => watchVideoReferenceDirectory(key, cb), [key])
-  const state = React.useSyncExternalStore(subscribe, () => cache.read(key))
+  const state = React.useSyncExternalStore(subscribe, () => cache.read(key), () => cache.read(key))
   return { assets: state.data?.assets ?? empty, cards: state.data?.cards ?? emptyCards, loading: !!key && (state.loading || (!state.data && !state.error)),
     checked: !key || (!!state.data && !state.error && !state.loading) }
 }

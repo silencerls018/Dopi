@@ -15,7 +15,12 @@ export type DoubaoReferenceInputs = {
 };
 
 type MediaProof = { modelName: string; controls: NativeParameterValues; attachmentDigest: string };
-export type DoubaoMediaReceipt = { expectedAccount: string; turn: DoubaoMediaTurn; proof: MediaProof };
+export type DoubaoConfirmation = { localMessageId: string; runId?: string; replyId: string; token: string };
+export type DoubaoMediaReceipt = { expectedAccount: string; turn: DoubaoMediaTurn; proof: MediaProof; confirmation?: DoubaoConfirmation };
+export type DoubaoResumeOptions = {
+  confirmationToken?: string;
+  onConfirmation?: (record: DoubaoConfirmation) => void;
+};
 export type DoubaoMediaInput = {
   expectedAccount: string;
   previousTurn?: DoubaoMediaTurn;
@@ -26,6 +31,7 @@ export type DoubaoMediaInput = {
   signal: AbortSignal;
   onSubmitted?: (conversationId: string, turn?: DoubaoMediaTurn, proof?: MediaProof) => void;
   onProgress?: (state: DoubaoMediaProgress) => void;
+  onConversationMode?: (mode: 'chat' | 'work') => void;
 } & DoubaoReferenceInputs;
 
 function mediaExtension(bytes: Buffer, kind: NativeMediaKind) {
@@ -69,8 +75,10 @@ export async function runDoubaoMedia({ projectId, ...input }: Omit<DoubaoMediaIn
   return downloadResult(input, result);
 }
 
-export async function retrieveDoubaoMedia(input: Pick<DoubaoMediaInput, 'kind' | 'signal' | 'onProgress'>, receipt: DoubaoMediaReceipt) {
-  const result = await resumeDoubaoMedia({ ...receipt, kind: input.kind, onProgress: input.onProgress }, input.signal);
+export async function retrieveDoubaoMedia(input: Pick<DoubaoMediaInput, 'kind' | 'signal' | 'onProgress' | 'onConversationMode'> & DoubaoResumeOptions, receipt: DoubaoMediaReceipt) {
+  const result = await resumeDoubaoMedia({ ...receipt, kind: input.kind, onProgress: input.onProgress,
+    confirmationToken: input.confirmationToken, onConfirmation: input.onConfirmation,
+    onConversationMode: input.onConversationMode }, input.signal);
   return downloadResult(input, result);
 }
 

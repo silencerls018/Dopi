@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { writeProjectArchive } from '../projects/projectArchive'
+import { zipSync } from 'fflate'
 import { findExtractedProjectFolder, importProjectArchive, openProjectFolder } from './projectTransfer'
 import { findRecentWorkspace, rememberWorkspace } from './workspaceRegistry'
 import { readWorkspaceProject } from './workspaceRepository'
@@ -13,6 +13,12 @@ const url = 'oxlyc-local://asset/' + id + '/footage/shot.bin'
 const manifest = { version: 2, id, name: '镜头包', updatedAt: 2, createdAt: 1, lastKnownRootPath: 'X:/studio',
   futureProperty: 'keep', payload: { media: url }, draft: true }
 const confirm = vi.fn(async () => true)
+
+// Historical whole-folder packages remain readable, including their old sidecars.
+function writeLegacyFixture() {
+  const files = ['.oxlyc/project.json', '.oxlyc/project.backup.json', 'footage/shot.bin']
+  fs.writeFileSync(zip, zipSync(Object.fromEntries(files.map(file => [file, fs.readFileSync(path.join(source, file))]))))
+}
 beforeEach(() => {
   temp = fs.mkdtempSync(path.join(os.tmpdir(), 'dopi-transfer-test-'))
   source = path.join(temp, 'zip-source')
@@ -28,7 +34,7 @@ beforeEach(() => {
 afterEach(() => fs.rmSync(temp, { recursive: true, force: true }))
 
 it('registers an editable copy under the recipient root, preserving project IDs, original backup and assets', async () => {
-  await writeProjectArchive(source, zip)
+  writeLegacyFixture()
   const record = await importProjectArchive(zip, deps, confirm)
   const root = record!.lastKnownRootPath!
   expect(path.dirname(root)).toBe(deps.defaultProjectsRoot)
@@ -61,7 +67,7 @@ it('opens a manually extracted wrapper and rebinds a moved project while preserv
 
 it('rejects a broken manifest instead of creating a blank project and clears partial imports', async () => {
   fs.writeFileSync(path.join(source, '.oxlyc/project.json'), '{}')
-  await writeProjectArchive(source, zip)
+  writeLegacyFixture()
   await expect(importProjectArchive(zip, deps, confirm)).rejects.toThrow()
   expect(fs.readdirSync(deps.defaultProjectsRoot)).toEqual([])
   expect(findRecentWorkspace(deps.settingsRoot, id)).toBeNull()

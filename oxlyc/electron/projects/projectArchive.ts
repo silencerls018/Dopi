@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { openAsBlob, promises as fs } from 'node:fs'
 import type { FileHandle } from 'node:fs/promises'
 import path from 'node:path'
-import { BlobReader, ZipReader, ZipWriter, type Entry } from '@zip.js/zip.js'
+import { BlobReader, TextReader, Uint8ArrayReader, ZipReader, ZipWriter, type Entry } from '@zip.js/zip.js'
 
 // The ZIP can travel between Windows and macOS. Reject names which would
 // overwrite another file or acquire a different meaning on the receiving OS.
@@ -29,30 +29,58 @@ function fileSink(file: FileHandle, maxBytes = Infinity) {
   })
 }
 
-async function addDirectory(writer: ZipWriter<unknown>, folder: string, prefix: string) {
-  const names = new Set<string>()
-  for (const entry of await fs.readdir(folder, { withFileTypes: true })) {
-    checkComponent(entry.name)
-    const relative = prefix + entry.name
-    const key = portableKey(entry.name)
-    if (names.has(key)) throw new Error('项目中的文件名在其他系统上会重名：' + relative)
-    names.add(key)
-    const absolute = path.join(folder, entry.name)
-    const stat = await fs.lstat(absolute)
-    if (stat.isDirectory()) {
-      await writer.add(relative + '/', undefined, { directory: true, lastModDate: stat.mtime })
-      await addDirectory(writer, absolute, relative + '/')
-    } else if (stat.isFile()) {
-      const blob = await openAsBlob(absolute)
-      const stored = /\.(?:mp4|mov|mkv|mp3|aac|flac|png|jpe?g|webp|zip|gz|7z)$/i.test(relative)
-      await writer.add(relative, new BlobReader(blob), { lastModDate: stat.mtime, executable: !!(stat.mode & 0o100), level: stored ? 0 : 1 })
-    } else {
-      throw new Error('请将链接或特殊文件替换为实际文件后重新打包：' + relative)
+export type PackageAsset = { relative: string; size: number; mtimeMs: number; embedded?: Uint8Array }
+export type PackageEntry = PackageAsset | { relative: string; json: unknown }
+
+// Every part, including intermediate directories, must be an ordinary file or
+// folder inside the project. A junction must not turn a media scan into a backup.
+export async function checkedPackagePath(root: string, relative: string) {
+  let target = root
+  for (const part of relative.split('/')) {
+    checkComponent(part)
+    target = path.join(target, part)
+    const stat = await fs.lstat(target)
+    if (stat.isSymbolicLink()) throw new Error('无法打包链接：' + relative)
+  }
+  return target
+}
+
+async function addEntries(writer: ZipWriter<unknown>, root: string, entries: PackageEntry[]) {
+  const names = new Map<string, string>()
+  for (const entry of entries) {
+    const parts = entry.relative.split('/')
+    let prefix = ''
+    for (const [index, part] of parts.entries()) {
+      checkComponent(part)
+      const name = prefix + part
+      const directory = index < parts.length - 1
+      const key = portableKey(name)
+      const prior = names.get(key)
+      if (prior && (!directory || prior !== name + '/')) throw new Error('压缩包内的路径重名：' + name)
+      names.set(key, name + (directory ? '/' : ''))
+      prefix = name + '/'
     }
+    if ('json' in entry) {
+      await writer.add(entry.relative, new TextReader(JSON.stringify(entry.json)), { level: 1 })
+      continue
+    }
+    if (parts.some(part => part.startsWith('.'))) throw new Error('无法打包隐藏文件：' + entry.relative)
+    if (entry.embedded) {
+      await writer.add(entry.relative, new Uint8ArrayReader(entry.embedded), { level: 0 })
+      continue
+    }
+    const file = await checkedPackagePath(root, entry.relative)
+    const stat = await fs.lstat(file)
+    if (!stat.isFile() || stat.size !== entry.size || stat.mtimeMs !== entry.mtimeMs) {
+      throw new Error('素材已变化，请重新打包：' + entry.relative)
+    }
+    const blob = await openAsBlob(file)
+    const stored = /\.(?:mp4|mov|mkv|mp3|aac|flac|png|jpe?g|webp|gif|webm)$/i.test(entry.relative)
+    await writer.add(entry.relative, new BlobReader(blob), { lastModDate: stat.mtime, level: stored ? 0 : 1 })
   }
 }
 
-export async function writeProjectArchive(projectDir: string, zipPath: string): Promise<void> {
+export async function writeProjectArchive(projectDir: string, zipPath: string, entries: PackageEntry[]): Promise<void> {
   const root = await fs.realpath(projectDir)
   const parent = await fs.realpath(path.dirname(zipPath))
   const inside = path.relative(root, parent)
@@ -64,7 +92,7 @@ export async function writeProjectArchive(projectDir: string, zipPath: string): 
   try {
     try {
       const writer = new ZipWriter(fileSink(file), { useWebWorkers: false })
-      await addDirectory(writer, root, '')
+      await addEntries(writer, root, entries)
       await writer.close()
       await file.sync()
     } finally {

@@ -75,7 +75,7 @@ export async function handleCapabilityApply(op: string, payload: unknown): Promi
     const request = sceneCanvasRequest.parse(data.request)
     const library = Array.isArray(data.assets) ? data.assets as DramaVideoAsset[] : []
     const usesAssets = request.action === 'place' && (request.nodeIds?.length || request.drafts?.some(draft => hasVideoAssetSection(draft.prompt)))
-    const assets = usesAssets ? mergeVideoAssetCatalog(library, sceneNodes) : []
+    const assets = usesAssets ? mergeVideoAssetCatalog(library, sceneNodes, projectId) : []
     const changed: ProjectGenerationCanvasEntry[] = []
     const previous = new Set(canvases)
     const result = applyAssistantSceneRequest(projectId, data.expectedCanvasId, request, assets, undefined,
@@ -97,7 +97,8 @@ export async function handleCapabilityApply(op: string, payload: unknown): Promi
     const edits = videoPrompts.filter(n => n.prompt !== prior.get(n.id)?.prompt || n.meta?.capabilityGenerationId !== prior.get(n.id)?.meta?.capabilityGenerationId)
     if (edits.length && projectId && state.projectId === projectId) {
       const resolved = await prepareVideoAssetPrompts(projectId, id,
-        edits.map(n => ({ prompt: n.prompt!, scene: n.title, bindings: n.meta?.videoAssetBindings ?? prior.get(n.id)?.meta?.videoAssetBindings })), 'strict', proposal.nodes)
+        edits.map(n => ({ prompt: n.prompt!, scene: n.title, bindings: n.meta?.videoAssetBindings ?? prior.get(n.id)?.meta?.videoAssetBindings,
+          pendingChoices: n.meta?.magicReferencePendingChoices ?? prior.get(n.id)?.meta?.magicReferencePendingChoices })), 'strict', proposal.nodes)
       const patches = new Map(edits.map((n, i) => [n.id, resolved[i]]))
       data.snapshot = { ...proposal, nodes: proposal.nodes.map(n => {
         const patch = patches.get(n.id)

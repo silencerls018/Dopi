@@ -1,6 +1,5 @@
 import React from 'react'
-import { emitCanvasGesture } from '../events/canvasEventEmitter'
-import { getGroupDescendantNodeIds } from '../model/groupHierarchy'
+import { getGroupDescendantNodeIds, groupLayoutLocks, groupMoveTargets } from '../model/groupHierarchy'
 import { useGenerationCanvasStore } from '../store/generationCanvasStore'
 import type { GenerationCanvasState } from '../store/canvasStoreTypes'
 import {
@@ -23,8 +22,8 @@ type DragRecord = {
   startClientY: number
   lastDelta: Delta
   moved: boolean
-  historyCaptured: boolean
   nodeIds: Set<string>
+  groupIds?: Set<string>
   previewTargets: CanvasDragPreviewTarget[]
   edgePreviewTargets: CanvasEdgeDragPreviewTarget[]
 }
@@ -63,7 +62,6 @@ function emptyDragRecord(event: React.PointerEvent<HTMLDivElement>, nodeIds: Set
     startClientY: event.clientY,
     lastDelta: { x: 0, y: 0 },
     moved: false,
-    historyCaptured: false,
     nodeIds,
     previewTargets: [],
     edgePreviewTargets: [],
@@ -117,29 +115,6 @@ export function useCanvasSelectionDrag({
     flushPendingDragPreview()
   }, [flushPendingDragPreview])
 
-  const emitGroupDragSettled = React.useCallback((groupId: string) => {
-    const state = useGenerationCanvasStore.getState()
-    const group = state.groups.find((candidate) => candidate.id === groupId)
-    if (!group) return
-    const nodeIds = new Set(getGroupDescendantNodeIds(group.id, state.groups))
-    const movedEvents = state.nodes
-      .filter((node) => nodeIds.has(node.id) && (node.categoryId || 'shots') === group.categoryId)
-      .map((node) => ({ type: 'canvas.node.moved' as const, payload: { nodeId: node.id, position: node.position } }))
-    if (movedEvents.length) {
-      emitCanvasGesture([...movedEvents, { type: 'canvas.group.updated', payload: { group } }])
-    }
-  }, [])
-
-  const emitSelectionDragSettled = React.useCallback(() => {
-    const state = useGenerationCanvasStore.getState()
-    const selected = new Set(state.selectedNodeIds)
-    if (!selected.size) return
-    const movedEvents = state.nodes
-      .filter((node) => selected.has(node.id))
-      .map((node) => ({ type: 'canvas.node.moved' as const, payload: { nodeId: node.id, position: node.position } }))
-    if (movedEvents.length) emitCanvasGesture(movedEvents)
-  }, [])
-
   React.useEffect(() => () => {
     if (dragMoveFrameRef.current !== null) window.cancelAnimationFrame(dragMoveFrameRef.current)
     pendingPreviewRef.current = null
@@ -152,18 +127,13 @@ export function useCanvasSelectionDrag({
   React.useEffect(() => {
     if (readOnly) return undefined
     const beginPreview = (drag: DragRecord, groupIds?: Set<string>) => {
-      if (!drag.historyCaptured) {
+      if (!drag.moved) {
         captureHistory()
-        drag.historyCaptured = true
-      }
-      if (!drag.previewTargets.length) {
         drag.previewTargets = collectCanvasDragPreviewTargets(drag.origin, { nodeIds: drag.nodeIds, groupIds })
-      }
-      if (!drag.edgePreviewTargets.length) {
         drag.edgePreviewTargets = collectCanvasEdgeDragPreviewTargets(drag.origin, drag.nodeIds)
+        setCanvasDragging(drag.origin, true)
+        drag.moved = true
       }
-      drag.moved = true
-      setCanvasDragging(drag.origin, true)
     }
     const handleMove = (event: PointerEvent) => {
       const scale = zoomRef.current || 1
@@ -186,7 +156,7 @@ export function useCanvasSelectionDrag({
         y: Math.round((event.clientY - selectionDrag.startClientY) / scale),
       }
       if (delta.x === selectionDrag.lastDelta.x && delta.y === selectionDrag.lastDelta.y) return
-      beginPreview(selectionDrag)
+      beginPreview(selectionDrag, selectionDrag.groupIds)
       selectionDrag.lastDelta = delta
       scheduleDragPreview(selectionDrag.previewTargets, selectionDrag.edgePreviewTargets, delta)
     }
@@ -197,22 +167,16 @@ export function useCanvasSelectionDrag({
       if (!activeDrag) return
       flushScheduledDragPreview()
       if (groupDrag?.moved) {
-        moveGroupNodes(groupDrag.groupId, groupDrag.lastDelta, { persist: false, emit: false })
+        moveGroupNodes(groupDrag.groupId, groupDrag.lastDelta, { persist: false })
       } else if (selectionDrag?.moved) {
-        moveSelectedNodes(selectionDrag.lastDelta, { persist: false, emit: false })
+        moveSelectedNodes(selectionDrag.lastDelta, { persist: false })
       }
       clearCanvasDragPreview(activeDrag.previewTargets)
       clearCanvasEdgeDragPreview(activeDrag.edgePreviewTargets)
       setCanvasDragging(activeDrag.origin, false)
       draggingGroupRef.current = null
       draggingSelectionRef.current = null
-      if (groupDrag?.moved) {
-        emitGroupDragSettled(groupDrag.groupId)
-        commitPersistedChange()
-      } else if (selectionDrag?.moved) {
-        emitSelectionDragSettled()
-        commitPersistedChange()
-      }
+      if (activeDrag.moved) commitPersistedChange()
     }
     window.addEventListener('pointermove', handleMove)
     window.addEventListener('pointerup', handleUp)
@@ -225,8 +189,6 @@ export function useCanvasSelectionDrag({
   }, [
     captureHistory,
     commitPersistedChange,
-    emitGroupDragSettled,
-    emitSelectionDragSettled,
     flushScheduledDragPreview,
     moveGroupNodes,
     moveSelectedNodes,
@@ -240,6 +202,7 @@ export function useCanvasSelectionDrag({
     event.preventDefault()
     event.stopPropagation()
     const state = useGenerationCanvasStore.getState()
+    groupId = groupLayoutLocks(state).byGroup.get(groupId)?.id ?? groupId
     const group = state.groups.find((candidate) => candidate.id === groupId)
     let memberIds: string[] = []
     let groupIds = new Set<string>()
@@ -258,10 +221,9 @@ export function useCanvasSelectionDrag({
     if (readOnly || event.button !== 0 || selectedNodeCount < 2) return
     event.preventDefault()
     event.stopPropagation()
-    draggingSelectionRef.current = emptyDragRecord(
-      event,
-      new Set(useGenerationCanvasStore.getState().selectedNodeIds),
-    )
+    const state = useGenerationCanvasStore.getState()
+    const { nodeIds, groupIds } = groupMoveTargets(state, state.selectedNodeIds)
+    draggingSelectionRef.current = { ...emptyDragRecord(event, nodeIds), groupIds }
   }, [readOnly, selectedNodeCount])
 
   return { handleGroupFramePointerDown, handleSelectionBoundsPointerDown }

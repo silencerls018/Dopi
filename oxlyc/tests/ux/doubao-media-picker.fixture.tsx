@@ -7,16 +7,33 @@ import { narrateDoubaoProgress } from '../../src/workbench/observability/narrate
 import '../../src/theme/oxlyc-tokens.css'
 import '../../src/workbench/generationCanvas/styles/generationCanvas.css'
 import type { DesktopBridge } from '../../src/desktop/bridge'
+import { doubaoMediaPauseMessages } from '../../electron/shared/doubaoMediaPause'
+import type { FetchWorkbenchTaskResultRequestDto } from '../../src/workbench/api/taskApi'
 import { nativeMediaVendorKey, type NativeMediaKind } from '../../electron/ai/nativeMedia/contract'
 import { doubaoMediaModels } from '../../electron/ai/nativeMedia/doubaoModels'
+import { nativeParameterValues } from '../../electron/ai/nativeMedia/parameters'
+import { taskTemplateParams } from '../../electron/catalog/taskParams'
+import { buildCatalogTaskRequest } from '../../src/workbench/generationCanvas/runner/catalogTaskActions'
 import { NativeMediaSettings } from '../../src/workbench/settings/NativeMediaSettings'
 import BaseGenerationNode from '../../src/workbench/generationCanvas/nodes/BaseGenerationNode'
 import { createGenerationNode } from '../../src/workbench/generationCanvas/model/graphOps'
 import { useGenerationCanvasStore as canvas } from '../../src/workbench/generationCanvas/store/generationCanvasStore'
+import { useProjectCanvasStore } from '../../src/workbench/project/projectCanvasStore'
+import { setDesktopActiveProjectId } from '../../src/desktop/activeProject'
 
 // As in the desktop catalog, disabling a capability leaves its model registered
 // and only disables the corresponding vendor. The renderer must refresh both.
 const enabled = { image: false, video: false }
+const originalQuery = { taskId: 'media-12345678-1234-4132-8987-000000000001', taskKind: 'image_to_video',
+  vendor: 'doubao-native-video', modelKey: 'doubao-native-video/seedance-2.0-fast' } as const
+const calls = {
+  queries: [] as FetchWorkbenchTaskResultRequestDto[], submissions: 0,
+  reviews: [] as unknown[], grants: [] as unknown[], confirmations: [] as unknown[],
+}
+const summary = '模型　Seedance 2.0 Fast\n时长　4 秒\n比例　16:9 横屏\n创作方向　保持参考图的构图与光影，镜头缓慢推进。'
+let reviewMode: 'normal' | 'markup' = 'normal'
+let release: () => void
+const confirmation = new Promise<void>(resolve => { release = resolve })
 const params = new URLSearchParams(location.search)
 const menu = {
   image: ['5.5', '5.0 Pro', '5.0 Flash', '4.5', '4.0'].map(version => ({
@@ -42,8 +59,26 @@ const status = async () => {
   return { provider: 'doubao', version: '2.39.20', capabilities: capabilities(), catalogChanged }
 }
 window.oxlycDesktop = {
+  tasks: {
+    grantSpend: async (input: unknown) => { calls.grants.push(input); return { grantId: 'fixture-grant' } },
+    run: async () => { calls.submissions++; throw new Error('Unexpected generation request') },
+    result: async (query: FetchWorkbenchTaskResultRequestDto) => {
+      calls.queries.push(query)
+      return { vendor: originalQuery.vendor, result: { id: originalQuery.taskId, kind: originalQuery.taskKind, status: 'running', assets: [],
+        raw: { doubaoProgress: 'paused', fail_reason: calls.confirmations.length ? doubaoMediaPauseMessages.sent : doubaoMediaPauseMessages.parameters } } }
+    },
+  },
   nativeMedia: {
     status,
+    reviewDoubaoVideo: async (input: unknown) => {
+      calls.reviews.push(input)
+      return { taskId: originalQuery.taskId, token: 'fixture-review',
+        text: reviewMode === 'markup' ? '<a href="https://example.invalid">fixture</a>' : summary }
+    },
+    confirmDoubaoVideo: async (input: unknown) => {
+      calls.confirmations.push(input)
+      await confirmation
+    },
     setEnabled: async (_provider: string, kind: NativeMediaKind, value: boolean) => {
       enabled[kind] = value
       return status()
@@ -71,6 +106,8 @@ window.oxlycDesktop = {
   previewCache: { lookup: async (jobs: unknown[]) => jobs.map(() => ({ url: '/thumbnail/result.png' })) },
 } as unknown as DesktopBridge
 await i18n.changeLanguage('zh-CN')
+setDesktopActiveProjectId('fixture')
+useProjectCanvasStore.setState({ projectId: 'fixture', activeCanvasId: 'canvas-1-1' })
 const kind = params.get('kind') === 'video' ? 'video' : 'image'
 const target = createGenerationNode({ id: 'target', kind, x: 190, y: 210 })
 const portrait = {
@@ -84,6 +121,30 @@ canvas.getState().restoreSnapshot({
 })
 Object.assign(window, { doubaoPicker: {
   snapshot: () => canvas.getState().nodes[0],
+  calls: () => calls,
+  reviewMode: (mode: typeof reviewMode) => { reviewMode = mode },
+  releaseConfirmation: () => release(),
+  language: async (language: string) => { await i18n.changeLanguage(language) },
+  compact: (width: number, height: number) => {
+    const node = canvas.getState().nodes[0]
+    canvas.getState().updateNode(target.id, { size: { width, height }, meta: { ...node.meta, userResized: true } })
+  },
+  pause: (reason: keyof typeof doubaoMediaPauseMessages, taskId: string = originalQuery.taskId) => {
+    const error = doubaoMediaPauseMessages[reason]
+    const time = Date.now()
+    canvas.setState(state => ({ nodes: state.nodes.map(node => node.id !== target.id ? node : {
+      ...node, status: 'recoverable' as const, error, progress: undefined, runs: [{
+        id: 'original-run', taskId, query: { ...originalQuery, taskId }, status: 'recoverable' as const,
+        error, startedAt: time - 20_000, updatedAt: time,
+      }],
+    }) }))
+  },
+  videoRequest: () => {
+    const { request, vendor } = buildCatalogTaskRequest(canvas.getState().nodes[0])
+    const model = doubaoMediaModels('video', menu).find(m => request.extras?.modelKey === vendor + '/' + m.id)!
+    const parameters = nativeParameterValues(model.parameters!.text_to_video!, taskTemplateParams(request))
+    return { input: { kind: 'video', model: model.id, prompt: request.prompt, parameters }, choices: menu.video }
+  },
   observe: (stage: string) => {
     canvas.setState(state => ({ nodes: state.nodes.map(node => node.id !== target.id ? node : {
       ...node, status: stage === 'paused' ? 'recoverable' as const : 'running' as const,

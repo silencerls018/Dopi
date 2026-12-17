@@ -52,6 +52,7 @@ function buildTurnaroundNodeSpec(node: GenerationCanvasNode, subject: 'character
           imageModelVendor: srcMeta.imageModelVendor,
           archetype: srcMeta.archetype,
           libtvSchema: srcMeta.libtvSchema,
+          updreamModel: srcMeta.updreamModel,
           oiioiiModel: srcMeta.oiioiiModel,
           tapnowModel: srcMeta.tapnowModel,
           creativeModel: srcMeta.creativeModel,

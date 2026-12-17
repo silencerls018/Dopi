@@ -7,6 +7,7 @@ import { assertSelectedCanvasSkill, canvasAssistantAcceptsShotPreview, presentCa
 import { CanvasResourceRejected } from '../shared/canvasOperationRejected'
 import * as catalog from './availableModels'
 import { shotBlockingChoicesForModel } from '../shared/shotBlockingModelChoice'
+import { sanitizeCanvasChatActivities, writingSkillSnapshotLimit } from '../shared/canvasChat'
 
 it('honors an explicit choose-first instruction before an assistant has even shown the model options',()=>{
   const scope={projectId:'p',canvasId:'choose-before-action'}
@@ -182,8 +183,8 @@ it.each(['drama.analysis', 'drama.rewritePrompts'])('displays the actual library
     expect(activity).toMatchObject({ kind: 'question', status: 'done' })
     expect(activity.question).not.toHaveProperty('directionCanvasId')
     expect(activity.question.options).toEqual([
-      expect.objectContaining({ label: expect.stringContaining('电影.md'), value: expect.stringContaining('promptSkill="dir:a"') }),
-      expect.objectContaining({ label: expect.stringContaining('电视.md（项目已选）'), value: expect.stringContaining('promptSkill="dir:b"') }),
+      expect.objectContaining({ label: '写实 · 1', source: '写词目录', fileName: '电影.md', value: expect.stringContaining('promptSkill="dir:a"') }),
+      expect.objectContaining({ label: '写实 · 2', source: '写词目录', fileName: '电视.md', projectDefault: true, value: expect.stringContaining('promptSkill="dir:b"') }),
       expect.objectContaining({ value: expect.stringContaining('promptSkill=""') }),
       ...(method === 'drama.analysis' ? [expect.objectContaining({ id: 'analysis' })] : []),
     ])
@@ -194,7 +195,66 @@ it.each(['drama.analysis', 'drama.rewritePrompts'])('displays the actual library
   } finally { release() }
 })
 
-it.each([[7, true], [3, false], [1, true]] as const)('returns every option for a text choice with %i entries and canvas events %s', (count, hasEvents) => {
+it.each(['drama.analysis', 'drama.rewritePrompts'])('keeps long writer catalogs actionable across receipt and history for %s', async method => {
+  const scope = { projectId: 'writing-project', canvasId: 'c' }, events = vi.fn()
+  const release = beginCanvasAssistantTurn(scope, events)
+  try {
+    const choices = Array.from({ length: 11 }, (_, index) => ({
+      id: 'user:' + crypto.randomUUID(), name: 'Skill ' + index,
+      displayName: index === 8 || index === 10 ? '同名规则' : '规则 ' + index, source: '画布技能库',
+    }))
+    choices.push({ id: '', name: '按总表规则写词', displayName: '', source: '总表' })
+    const params = scopedCanvasParams(scope, method, {})
+    const sourceDocument = { attachmentId: 'doc', title: '剧本.docx' }
+    const receipt = await observeCanvasAssistantCall(scope, method, params, async () => presentCanvasWritingChoice(params, method, {
+      status: 'writing_skill_required', choices, projectDefault: choices[10].id, hasWritingSelection: true,
+      guide: '请列出全剧资产库当前可用的写词选项', sourceDocument,
+    }))
+    expect(receipt).toMatchObject({ sourceDocument, guide: expect.stringContaining('新一轮文档清单') })
+    expect(receipt).not.toMatchObject({ guide: expect.stringContaining('请列出') })
+    const [activity] = sanitizeCanvasChatActivities(JSON.parse(JSON.stringify([events.mock.lastCall?.[0]])))
+    expect(activity).toMatchObject({ kind: 'question', question: { writingSkillPicker: true, originCanvasId: 'c' } })
+    const { options } = activity.question!
+    expect(options).toHaveLength(method === 'drama.analysis' ? 13 : 12)
+    expect(new Set(options.map(option => option.label)).size).toBe(options.length)
+    expect(activity.question?.sourceTitle).toBe('剧本.docx')
+    expect(options[8]).toMatchObject({ label: '同名规则 · 1', source: '画布技能库' })
+    expect(options[10]).toMatchObject({ label: '同名规则 · 2', source: '画布技能库', projectDefault: true })
+    expect(options.filter(option => option.projectDefault)).toHaveLength(1)
+    expect(options[10].value).toContain(JSON.stringify(choices[10].id))
+    expect(options[11].value).toContain('promptSkill=""')
+    expect(options.at(-1)?.id).toBe(method === 'drama.analysis' ? 'analysis' : 'writer-11')
+    expect(() => assertCanvasAssistantAction(params, 'generate')).toThrow('等待用户回答')
+  } finally { release() }
+})
+
+it('does not allow a model to upgrade a normal question to a host writing card', () => {
+  const scope = { projectId: 'writing-project', canvasId: 'c' }
+  const release = beginCanvasAssistantTurn(scope, vi.fn())
+  try {
+    const options = Array.from({ length: 7 }, (_, index) => ({
+      id: 'writer-' + index, label: '规则 ' + index, value: '本次全剧资产写词使用 promptSkill="user:' + index + '"。',
+      source: '画布技能库', projectDefault: true,
+    }))
+    const params = scopedCanvasParams(scope, 'canvas.ask', { writingSkillPicker: true, question: '随便选一个', options })
+    expect(() => askCanvasUser(params)).toThrow('2–6')
+    const { question } = askCanvasUser({ ...params, options: options.slice(0, 2) })
+    expect(question.writingSkillPicker).toBeUndefined()
+    expect(question.options[0]).not.toHaveProperty('projectDefault')
+  } finally { release() }
+})
+
+it('lets users confirm the remaining table rule when a saved writer is gone', () => {
+  const scope = { projectId: 'writing-project', canvasId: 'c' }, method = 'drama.rewritePrompts'
+  const release = beginCanvasAssistantTurn(scope, vi.fn())
+  try {
+    const result = { status: 'writing_skill_required', projectDefault: null, choices: [{ id: '', name: '按总表规则写词' }] }
+    const response = presentCanvasWritingChoice(scopedCanvasParams(scope, method, {}), method, result)
+    expect(response).toMatchObject({ question: { options: [{ id: 'writer-0', value: expect.stringContaining('promptSkill=""') }] } })
+  } finally { release() }
+})
+
+it.each([[writingSkillSnapshotLimit + 1, true], [12, false]] as const)('returns every option for a text choice with %i entries and canvas events %s', (count, hasEvents) => {
   const scope = { projectId: 'writing-project', canvasId: 'c' }, method = 'drama.rewritePrompts'
   const release = beginCanvasAssistantTurn(scope, hasEvents ? vi.fn() : undefined)
   try {

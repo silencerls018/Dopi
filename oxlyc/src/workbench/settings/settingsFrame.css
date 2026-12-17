@@ -118,7 +118,7 @@
   overflow-wrap: anywhere;
 }
 
-.settings-frame__panel[data-settings-panel='music'] h3 {
+.settings-frame__panel[data-settings-panel='music'] h2 {
   font-size: 15px;
   font-weight: 600;
 }
@@ -147,7 +147,7 @@
     row-gap: 6px;
   }
   .settings-frame__panel [aria-labelledby='music-analysis-heading'] > button {
-    grid-area: 1 / 2 / 4;
+    grid-area: 1 / 2 / 3;
     align-self: center;
   }
 }

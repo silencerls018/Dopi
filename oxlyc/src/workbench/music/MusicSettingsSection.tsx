@@ -11,6 +11,7 @@ import type { MusicSettings, MusicSettingsUpdate, MusicSettingsView } from '../.
 type KeyDraft = Pick<MusicSettingsUpdate, 'analysisApiKey' | 'elevenLabsApiKey' | 'freesoundApiKey'>
 const helpClass = 'text-body-sm leading-relaxed text-oxlyc-ink-60'
 const linkClass = 'text-oxlyc-accent underline underline-offset-2'
+const sectionClass = 'grid min-w-0 gap-3 rounded-oxlyc border border-oxlyc-line p-4'
 
 export function MusicSettingsSection(): JSX.Element {
   useTranslation()
@@ -55,52 +56,43 @@ export function MusicSettingsSection(): JSX.Element {
     } finally { setSaving(false) }
   }
   return <div className="text-oxlyc-ink">
-    <h2 className="mb-3 text-body font-medium">{uiText('musicWorkspace')}</h2>
-    <p className={`mb-5 ${helpClass}`}>{uiText('musicAnalysisUsesTheMainAppSClient')}</p>
-    {view ? <fieldset disabled={saving} className="grid gap-5 border-0 p-0">
-      <section aria-labelledby="music-analysis-heading" className="grid gap-3 rounded-oxlyc border border-oxlyc-line p-4">
-        <h3 id="music-analysis-heading" className="text-body font-medium">{uiText('musicAnalysisAndPrompts')}</h3>
-        <p className={helpClass}>{uiText('musicToolSource')}</p>
+    {view ? <fieldset disabled={saving} className="grid min-w-0 gap-4 border-0 p-0">
+      <section aria-labelledby="music-analysis-heading" className={sectionClass}>
+        <h2 id="music-analysis-heading" className="text-body font-medium">{uiText('musicAnalysisAndPrompts')}</h2>
         <p className={helpClass}>{view.analysisLabel || 'Hermes'}</p>
         <button type="button" className={`justify-self-start py-1 ${linkClass}`} onClick={() => { void getDesktopBridge()?.music?.open() }}>{uiText('musicOpenSettings')}</button>
       </section>
-      <section aria-labelledby="elevenlabs-heading" className="grid gap-3 rounded-oxlyc border border-oxlyc-line p-4">
-        <h3 id="elevenlabs-heading" className="text-body font-medium">{uiText('elevenlabsAiMusicGeneration')}</h3>
-        <p className={helpClass}>{uiText('savingSynchronizesToModelApiConnectionsSoCanvas')}</p>
-        <ol className={`list-decimal pl-5 ${helpClass}`}>
-          <li>{uiText('open')}{' '}<a className={linkClass} href="https://elevenlabs.io/app/developers/api-keys" target="_blank" rel="noreferrer">{uiText('elevenlabsApiKeysPage')}</a>{uiText('thenRegisterOrSignIn')}</li>
-          <li>{uiText('openDevelopersApiKeysInTheLeftSidebar')}</li>
-          <li>{uiText('copyTheCompleteApiKeyShownAtCreation')}</li>
-        </ol>
-        <p className={helpClass}>{uiText('musicApiRequiresAPaidAccountSupportingMusic')}<a className={linkClass} href="https://elevenlabs.io/docs/eleven-api/guides/cookbooks/music" target="_blank" rel="noreferrer">{uiText('officialMusicApiDocumentation')}</a>{uiText('sentenceEnd')}</p>
-        <MusicApiKeyField label={uiText('elevenlabsApiKey')} configured={view.hasElevenLabsApiKey} value={keys.elevenLabsApiKey}
-          onChange={(value) => updateKey('elevenLabsApiKey', value)} />
+      <section aria-labelledby="elevenlabs-heading" className={sectionClass}>
+        <MusicApiKeyField headingId="elevenlabs-heading" title={uiText('elevenlabsAiMusicGeneration')} label={uiText('elevenlabsApiKey')}
+          configured={view.hasElevenLabsApiKey} value={keys.elevenLabsApiKey} onChange={(value) => updateKey('elevenLabsApiKey', value)}>
+          <a className={linkClass} href="https://elevenlabs.io/app/developers/api-keys" target="_blank" rel="noreferrer">{uiText('elevenlabsApiKeysPage')}</a>{' '}
+          {uiText('musicElevenLabsKeyGuide')}{' '}
+          <a className={linkClass} href="https://elevenlabs.io/docs/eleven-api/guides/cookbooks/music" target="_blank" rel="noreferrer">{uiText('officialMusicApiDocumentation')}</a>
+        </MusicApiKeyField>
+        <p className="text-caption text-oxlyc-ink-60">
+          {uiText('musicPaidPlan')}{keys.elevenLabsApiKey && <> {uiText('musicKeySyncHint')}</>}
+        </p>
         <details className="text-body-sm">
-          <summary className="cursor-pointer">{uiText('musicModelVersionUsuallyNoChangeNeeded')}</summary>
-          <p className={`my-3 ${helpClass}`}>{uiText('thisIsTheModelVersionElevenlabsUsesTo')}</p>
-          <OxlycSelect ariaLabel={uiText('elevenlabsMusicModelVersion')} disabled={saving} value={view.settings.musicModel}
-            options={[...new Map([{ value: view.settings.musicModel, label: view.settings.musicModel }, ...(view.musicModels || [{ value: 'music_v2', label: uiText('elevenMusicV2Recommended') }, { value: 'music_v1', label: uiText('elevenMusicV1Legacy') }])].map(item => [item.value, item])).values()]}
-            onChange={(value) => update('musicModel', String(value))} />
+          <summary className="cursor-pointer">{uiText('musicModelsAndVoices')}</summary>
+          <div className="mt-3 grid min-w-0 justify-items-start gap-3">
+            <OxlycSelect ariaLabel={uiText('elevenlabsMusicModelVersion')} leadingLabel={uiText('musicModelVersion')} disabled={saving} value={view.settings.musicModel}
+              options={[...new Map([{ value: view.settings.musicModel, label: view.settings.musicModel }, ...(view.musicModels || [{ value: 'music_v2', label: uiText('elevenMusicV2Recommended') }, { value: 'music_v1', label: uiText('elevenMusicV1Legacy') }])].map(item => [item.value, item])).values()]}
+              onChange={(value) => update('musicModel', String(value))} />
+            {view.catalogConnected ? <ElevenLabsControls onChanged={() => {
+              void getDesktopBridge()?.music?.getSettings().then(next => setView(current => current && { ...current, musicModels: next.musicModels, catalogConnected: next.catalogConnected }))
+            }} /> : <p className={helpClass}>{uiText('musicVoiceSetup')}</p>}
+          </div>
         </details>
-        <p className={helpClass}>{view.catalogConnected ? uiText('connectedToTheModelCatalogSelectElevenlabsMusic') : uiText('savingTheElevenlabsKeyConnectsItToThe')}</p>
-        <ElevenLabsControls disabled={!view.catalogConnected} onChanged={() => {
-          void getDesktopBridge()?.music?.getSettings().then(next => setView(current => current && { ...current, musicModels: next.musicModels, catalogConnected: next.catalogConnected }))
-        }} />
       </section>
-      <section aria-labelledby="freesound-heading" className="grid gap-3 rounded-oxlyc border border-oxlyc-line p-4">
-        <h3 id="freesound-heading" className="text-body font-medium">{uiText('freesoundAudioAssetSearchOptional')}</h3>
-        <p className={helpClass}>{uiText('freesoundIsAnExternalSourceForSoundEffects')}</p>
-        <ol className={`list-decimal pl-5 ${helpClass}`}>
-          <li>{uiText('open')}{' '}<a className={linkClass} href="https://freesound.org/apiv2/apply" target="_blank" rel="noreferrer">{uiText('freesoundApiCredentialsPage')}</a>{uiText('thenRegisterOrSignIn')}</li>
-          <li>{uiText('requestApiCredentialsAndCopyTheClientSecret')}</li>
-          <li>{uiText('pasteItBelowAndSaveDoNotEnter')}</li>
-        </ol>
-        <MusicApiKeyField label={uiText('freesoundApiKey')} configured={view.hasFreesoundApiKey} value={keys.freesoundApiKey}
-          onChange={(value) => updateKey('freesoundApiKey', value)} />
-        <p className={helpClass}>{uiText('usageRightsDependOnTheLicenseOnEach')}</p>
+      <section aria-labelledby="freesound-heading" className={sectionClass}>
+        <MusicApiKeyField headingId="freesound-heading" title={uiText('freesoundAudioAssetSearchOptional')} label={uiText('freesoundApiKey')}
+          configured={view.hasFreesoundApiKey} value={keys.freesoundApiKey} onChange={(value) => updateKey('freesoundApiKey', value)}>
+          <a className={linkClass} href="https://freesound.org/apiv2/apply" target="_blank" rel="noreferrer">{uiText('freesoundApiCredentialsPage')}</a>{' '}
+          {uiText('musicFreesoundKeyGuide')}
+        </MusicApiKeyField>
+        <p className="text-caption text-oxlyc-ink-60">{uiText('usageRightsDependOnTheLicenseOnEach')}</p>
       </section>
       {view.legacyExternalCredentials && <p role="status" className={helpClass}>{uiText('legacyMusicSettingsReferenceAGeneralProviderEnter')}</p>}
-      <p className={helpClass}>{uiText('browseQuduoduoOnItsWebsiteThenImportDownloaded')}</p>
       <button type="button" className="rounded-oxlyc border-0 bg-oxlyc-ink p-2 text-oxlyc-paper cursor-pointer" onClick={() => void save()}>
         {saving ? uiText('saving') : uiText('saveMusicSettings')}
       </button>

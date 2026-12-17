@@ -4,7 +4,7 @@ const fs = require('node:fs')
 const { pathToFileURL } = require('node:url')
 const { createLibrary, isAudio, localPath } = require('./library')
 const { chooseAudio } = require('./commands')
-const { playerIcon, playerArgs } = require('./shortcut')
+const { playerIcon, playerArgs, createShortcut } = require('./shortcut')
 
 function start({ serveMusicPipe }) {
   const root = process.env.OXLYC_SETTINGS_DIR?.trim() || app.getPath('userData')
@@ -81,6 +81,7 @@ function start({ serveMusicPipe }) {
     })
     ipcMain.handle('local:library', async (event, action, value, option) => {
       if (!trusted(event)) throw new Error('INVALID_SENDER')
+      if (action === 'shortcut') return createShortcut(app, shell, value)
       if (action === 'roots') return library.roots()
       if (action === 'choose' && ['file', 'folder'].includes(value)) return chooseAudio(dialog, player, value, option)
       if (!localPath(value)) throw new Error('INVALID_PATH')

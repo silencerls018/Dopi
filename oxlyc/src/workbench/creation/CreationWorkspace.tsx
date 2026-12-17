@@ -6,165 +6,156 @@ import { CreationBotPanel } from './CreationBotPanel'
 import WorkbenchEditor from './WorkbenchEditor'
 import StoryboardPlanEditor from './storyboard/StoryboardPlanEditor'
 import CreationOutline from './CreationOutline'
-import { OxlycAILabel, WorkbenchButton } from '../../design'
+import { IconLayoutGrid, IconLayoutSidebarLeftCollapse, IconLayoutSidebarLeftExpand, IconLayoutSidebarRightExpand, IconSparkles } from '@tabler/icons-react'
+import { WorkbenchIconButton } from '../../design'
+import { toast } from '../../ui/toast'
+import { useProjectCanvasStore } from '../project/projectCanvasStore'
+import { addShot } from '../generationCanvas/agent/storyboardPlanEdits'
+import { BlankStoryboard, CreationStart } from './CreationStart'
+import { useScriptImport } from './useScriptImport'
+import { useDirectorPromptArchiveStore } from './directorPromptArchiveStore'
+import { useScriptReturn } from './scriptLinks'
+import { LinkedShots } from './LinkedShots'
 import { useWorkbenchStore } from '../workbenchStore'
 import { extractWorkbenchDocumentText } from './creationAiModes'
 import { parseScriptScenes } from './scriptOutline'
 import ArchivedPromptViewer from './ArchivedPromptViewer'
-import { archivedPromptSelectionKey, type ArchivedPromptSelection } from './directorPromptArchive'
+import { editableDirectorPrompt, archivedPromptSelectionKey, type ArchivedPromptSelection } from './directorPromptArchive'
 import { setCreationBackgroundMode, useCreationBackgroundMode } from './creationBackgroundPreference'
 import './creation-background.css'
+import './creationStudio.css'
 import { useProjectTaskHistoryState } from '../project/projectTaskHistoryState'
 import { getDesktopActiveProjectId } from '../../desktop/activeProject'
 
-export default function CreationWorkspace(): JSX.Element {
+export default function CreationWorkspace() {
+  const projectId = useProjectCanvasStore(state => state.projectId) || getDesktopActiveProjectId()
+  return <ProjectCreation key={projectId} projectId={projectId} />
+}
+
+function ProjectCreation({ projectId }: { projectId: string }) {
   const { t } = useTranslation()
-  const backgroundMode = useCreationBackgroundMode()
-  // 创作助手默认展开成编辑器右侧的 344px 侧栏（用户拍板 2026-07-25：回到 3c2fe821 之前的常驻右栏）。
-  // 收起态放 store（非本地 useState）→ 跨页面/跨导航不重置，收起「粘住」（根治 3c2fe821 本地 useState 每次进页重置的问题）。
-  const collapsed = useWorkbenchStore((s) => s.creationAiCollapsed)
-  const setCollapsed = useWorkbenchStore((s) => s.setCreationAiCollapsed)
-  // 一次性信号：打开示例/新项目时自动展开助手，让「拆镜头」CTA 一眼可见，消费后清掉。
-  const autoOpen = useWorkbenchStore((s) => s.creationAssistantAutoOpen)
-  const setAutoOpen = useWorkbenchStore((s) => s.setCreationAssistantAutoOpen)
-  // 原稿与分镜是同一创作阶段的两个工作面；方案存在后始终给出明确入口，避免“内容被替换”的错觉。
-  const storyboardPlan = useWorkbenchStore((s) => s.storyboardPlan)
-  const storyboardPlanCommitted = useWorkbenchStore((s) => s.storyboardPlanCommitted)
-  const storyboardEditorOpen = useWorkbenchStore((s) => s.storyboardEditorOpen)
-  const setStoryboardEditorOpen = useWorkbenchStore((s) => s.setStoryboardEditorOpen)
-  const workbenchDocument = useWorkbenchStore((s) => s.workbenchDocument)
-  const [activeSceneId, setActiveSceneId] = React.useState<string | null>(null)
-  const [activeShotIndex, setActiveShotIndex] = React.useState<number | null>(null)
-  const [activePrompt, setActivePrompt] = React.useState<ArchivedPromptSelection | null>(null)
-  const projectId = getDesktopActiveProjectId()
-  const taskEpoch = useProjectTaskHistoryState((state) => state.epochs[projectId] ?? 0)
-  React.useEffect(() => { setActivePrompt(null); setActiveShotIndex(null) }, [taskEpoch, projectId])
-  const scenes = React.useMemo(
-    () => parseScriptScenes(extractWorkbenchDocumentText(workbenchDocument)),
-    [workbenchDocument],
-  )
-  const activeScene = scenes.find((scene) => scene.id === activeSceneId) || null
-  const activeShot = storyboardPlan?.shots.find((shot) => shot.index === activeShotIndex) || null
+  const background = useCreationBackgroundMode()
+  const collapsed = useWorkbenchStore(s => s.creationAiCollapsed)
+  const setCollapsed = useWorkbenchStore(s => s.setCreationAiCollapsed)
+  const autoOpen = useWorkbenchStore(s => s.creationAssistantAutoOpen)
+  const plan = useWorkbenchStore(s => s.storyboardPlan)
+  const committed = useWorkbenchStore(s => s.storyboardPlanCommitted)
+  const board = useWorkbenchStore(s => s.storyboardEditorOpen)
+  const setBoard = useWorkbenchStore(s => s.setStoryboardEditorOpen)
+  const doc = useWorkbenchStore(s => s.workbenchDocument)
+  const [sceneId, setSceneId] = React.useState<string | null>(null)
+  const [shotIndex, setShotIndex] = React.useState<number | null>(null)
+  const [prompt, setPrompt] = React.useState<ArchivedPromptSelection | null>(null)
+  const [writing, setWriting] = React.useState(() => Boolean(doc.title || extractWorkbenchDocumentText(doc)))
+  const [outline, setOutline] = React.useState<boolean>()
+  const firstPrompt = React.useRef('')
+  const [blank, setBlank] = React.useState(false)
+  const taskEpoch = useProjectTaskHistoryState(s => s.epochs[projectId] ?? 0)
+  const request = useScriptReturn(s => s.request)
+  const text = React.useMemo(() => extractWorkbenchDocumentText(doc), [doc])
+  const scenes = React.useMemo(() => parseScriptScenes(text), [text])
+  const scene = scenes.find(item => item.id === sceneId) || null
+  const shot = board ? plan?.shots.find(item => item.index === shotIndex) : null
+  const hasArchives = useDirectorPromptArchiveStore(s => s.entries.length > 0)
+  const welcome = !hasArchives && !text && !writing && !plan && !doc.canvasLinks?.length && !doc.title && !prompt
+  const storyboard = board || (blank && !plan)
+  const canNavigate = !welcome
+  const showOutline = canNavigate && (outline ?? !storyboard)
+  const openSource = (id: string | null) => {
+    setSceneId(id); setShotIndex(null); setPrompt(null); setBlank(false); setBoard(false)
+  }
+  const { importing, importScript } = useScriptImport(projectId, () => { setWriting(true); setOutline(undefined); openSource(null) })
+  React.useEffect(() => { setPrompt(null); setShotIndex(null) }, [taskEpoch])
   React.useEffect(() => {
-    if (activeSceneId && !scenes.some((scene) => scene.id === activeSceneId)) setActiveSceneId(null)
-  }, [activeSceneId, scenes])
+    if (sceneId && !scene) setSceneId(null)
+  }, [sceneId, scene])
+  React.useEffect(() => {
+    if (plan) setBlank(false)
+  }, [plan])
   React.useEffect(() => {
     if (autoOpen) {
       setCollapsed(false)
-      setAutoOpen(false)
+      useWorkbenchStore.getState().setCreationAssistantAutoOpen(false)
     }
-  }, [autoOpen, setAutoOpen, setCollapsed])
-
-  return (
-    <section
-      className={cn(
-        'workbench-creation relative',
-        'w-full h-full min-w-0 min-h-0',
-        'pt-[22px] px-6 pb-6',
-        'bg-workbench-bg',
-        collapsed
-          ? 'grid'
-          : cn(
-              'grid grid-cols-[minmax(0,1fr)_344px] gap-5',
-              // 断点 1120→880（2026-08-07 飞书反馈「为什么变成上下了」）：1120 太宽，
-              // 常规窗口就触发上下堆叠，违背「常驻右栏」拍板（2026-07-25）；右栏 344 + 主区
-              // 最小可用 ~536 = 880 以下才真正需要堆叠。
-              'max-[880px]:grid-cols-[minmax(0,1fr)] max-[880px]:grid-rows-[minmax(420px,1fr)_minmax(320px,42vh)] max-[880px]:overflow-y-auto',
-            ),
-      )}
-      aria-label={t('creationAi.workspace.aria')}
-      data-creation-background={backgroundMode}
-    >
-      <div className="min-w-0 min-h-0 flex gap-3">
-        <CreationOutline
-          starfieldEnabled={backgroundMode === 'starfield'}
-          onToggleStarfield={() => setCreationBackgroundMode(backgroundMode === 'starfield' ? 'plain' : 'starfield')}
-          activeSceneId={activeSceneId}
-          activeShotIndex={activeShotIndex}
-          activePromptKey={activePrompt ? archivedPromptSelectionKey(activePrompt) : ''}
-          onSelectFull={() => { setActiveSceneId(null); setActiveShotIndex(null); setActivePrompt(null) }}
-          onSelectScene={(scene) => { setActiveSceneId(scene.id); setActiveShotIndex(null); setActivePrompt(null) }}
-          onSelectShot={(index) => { setActiveShotIndex(index); setActivePrompt(null) }}
-          onSelectPrompt={(selection) => {
-            setActiveSceneId(scenes.find((scene) => scene.code === selection.sceneCode)?.id ?? null)
-            setActiveShotIndex(null)
-            setStoryboardEditorOpen(false)
-            setActivePrompt(selection)
-          }}
-        />
-        <div className="min-w-0 min-h-0 flex-1 flex flex-col gap-2">
-        {storyboardPlan ? (
-          <div
-            className="creation-surface-tabs h-9 shrink-0 flex items-center justify-between gap-3 p-0.5 border border-oxlyc-line rounded-oxlyc bg-oxlyc-paper"
-            role="tablist"
-            aria-label={t('creationAi.workspace.surfacesAria')}
-          >
-            <div className="flex items-center gap-0.5">
-              {(
-                [
-                  { label: t('creationAi.workspace.source'), active: !storyboardEditorOpen, open: false },
-                  { label: t('creationAi.workspace.storyboard'), active: storyboardEditorOpen, open: true },
-                ] as const
-              ).map((tab) => (
-                <button
-                  key={tab.label}
-                  type="button"
-                  role="tab"
-                  aria-selected={tab.active}
-                  onClick={() => { setActivePrompt(null); setStoryboardEditorOpen(tab.open) }}
-                  className={cn(
-                    'h-7 px-3 rounded-oxlyc-sm text-caption font-semibold cursor-pointer',
-                    'transition-[background,color,box-shadow] duration-[var(--oxlyc-transition-fast)]',
-                    tab.active
-                      ? 'bg-oxlyc-ink-10 text-oxlyc-ink shadow-oxlyc-sm'
-                      : 'bg-transparent text-oxlyc-ink-40 hover:text-oxlyc-ink-60',
-                  )}
-                >
-                  {tab.label}
-                </button>
-              ))}
-            </div>
-            <span
-              className={cn('mr-2 text-micro', storyboardPlanCommitted ? 'text-workbench-success' : 'text-oxlyc-accent')}
-            >
-              {storyboardPlanCommitted ? t('creationAi.workspace.committed') : t('creationAi.workspace.draft')}
-            </span>
+  }, [autoOpen, setCollapsed])
+  React.useEffect(() => {
+    if (!request) return
+    if (request.projectId !== projectId) { useScriptReturn.setState({ request: null }); return }
+    const matches = scenes.filter(item => item.code === request.link.sceneCode)
+    setSceneId(matches.length === 1 ? matches[0].id : null)
+    setShotIndex(null); setPrompt(null); setBlank(false); setBoard(false)
+    if (request.link.sceneCode && matches.length !== 1) {
+      useScriptReturn.setState({ request: null })
+      toast(t('creationAi.studio.missing'), 'warning')
+    }
+  }, [request, projectId, scenes, setBoard, t])
+  const changeSurface = (toBoard: boolean) => {
+    setPrompt(null); setShotIndex(null)
+    if (toBoard && !blank && !plan) firstPrompt.current = useWorkbenchStore.getState().creationSelectionText
+    setBlank(toBoard && !plan); setBoard(toBoard && !!plan)
+  }
+  const addFirst = () => {
+    const state = useWorkbenchStore.getState()
+    if (state.storyboardPlan) return
+    const first = addShot({ title: doc.title, shots: [], anchors: [] })
+    state.setStoryboardPlan({ ...first, shots: [{ ...first.shots[0], prompt: firstPrompt.current,
+      ...(scene && { sceneId: scene.code }) }] })
+    setShotIndex(1); setBlank(false); setBoard(true)
+  }
+  return <section className={cn('workbench-creation creation-studio relative', 'w-full h-full min-w-0 min-h-0',
+    collapsed ? 'grid' : 'grid grid-cols-[minmax(0,1fr)_344px] gap-5')}
+    data-creation-background={background} data-assistant={collapsed ? 'closed' : 'open'} aria-label={t('creationAi.workspace.aria')}>
+    <div className="creation-stage" onKeyDown={event => {
+      if (event.key === 'Escape' && outline) setOutline(false)
+    }} data-outline={showOutline ? outline ? 'open' : 'auto' : 'closed'}>
+      {showOutline && outline && <button type="button" className="creation-scrim" aria-label={t('common.cancel')} onClick={() => setOutline(false)} />}
+      {showOutline && <CreationOutline activeSceneId={sceneId} activeShotIndex={shotIndex}
+        activePromptKey={prompt ? archivedPromptSelectionKey(prompt) : ''} importScript={importScript} importing={importing}
+        onSelectFull={() => { setOutline(undefined); openSource(null) }}
+        onSelectScene={item => { setOutline(undefined); openSource(item.id) }}
+        onSelectShot={(index, item) => { setSceneId(item?.id ?? null); setShotIndex(index); setPrompt(null); setOutline(undefined) }}
+        onSelectPrompt={item => {
+          openSource(scenes.find(s => s.code === item.sceneCode)?.id ?? null)
+          setOutline(undefined); setPrompt(item)
+        }} />}
+      <div className="creation-sheet">
+        <header className="creation-bar">
+          {canNavigate && <WorkbenchIconButton label={t('creationAi.studio.outlineToggle')}
+            className="creation-directory-toggle" icon={<><IconLayoutSidebarLeftCollapse size={17}/><IconLayoutSidebarLeftExpand size={17}/></>}
+            onClick={event => {
+              const parent = event.currentTarget.closest('.creation-stage')
+              const visible = parent?.querySelector('.creation-outline')?.getClientRects().length
+              setOutline(!visible)
+            }} />}
+          <div className="creation-switch" role="tablist" aria-label={t('creationAi.workspace.surfacesAria')}>
+            {[false, true].map(toBoard => <button type="button" role="tab" key={String(toBoard)}
+              aria-selected={storyboard === toBoard} onClick={() => changeSurface(toBoard)}>
+              {t(toBoard ? 'creationAi.workspace.storyboard' : 'creationAi.workspace.source')}</button>)}
           </div>
-        ) : null}
-        <div className="min-h-0 flex-1" data-creation-surface={activePrompt ? 'prompt' : storyboardEditorOpen ? 'storyboard' : 'source'}>
-          {activePrompt
-            ? <ArchivedPromptViewer
-                selection={activePrompt}
-                onClose={() => setActivePrompt(null)}
-                onTextChange={(editedPrompt) => setActivePrompt((current) => current ? {
-                  ...current,
-                  unit: { ...current.unit, editedPrompt },
-                } : null)}
-              />
-            : storyboardEditorOpen ? <StoryboardPlanEditor /> : <WorkbenchEditor scene={activeScene} />}
+          <span className="creation-bar-note">{plan && storyboard ? t(committed ? 'creationAi.workspace.committed' : 'creationAi.workspace.draft') : doc.title}</span>
+          <button className="creation-star-toggle" type="button" aria-label={t('creationAi.workspace.starfieldBackground')}
+            title={t('creationAi.workspace.backgroundToggleHint')} aria-pressed={background === 'starfield'}
+            onClick={() => setCreationBackgroundMode(background === 'starfield' ? 'plain' : 'starfield')}><IconSparkles size={17} /></button>
+          {!welcome && <WorkbenchIconButton label={t('creationAi.studio.canvas')} icon={<IconLayoutGrid size={17} />}
+            onClick={() => useWorkbenchStore.getState().setWorkspaceMode('generation')} />}
+          {collapsed && <WorkbenchIconButton label={t('creationAi.workspace.expandAssistant')}
+            icon={<IconLayoutSidebarRightExpand size={18} />} onClick={() => setCollapsed(false)} />}
+        </header>
+        <div className="creation-surface" data-creation-surface={prompt ? 'prompt' : storyboard ? 'storyboard' : 'source'}>
+          {prompt ? <ArchivedPromptViewer selection={prompt} onClose={() => setPrompt(null)}
+            onTextChange={editedPrompt => setPrompt(current => current ? { ...current, unit: { ...current.unit, editedPrompt } } : null)} />
+          : storyboard ? plan ? <StoryboardPlanEditor /> : <BlankStoryboard start={addFirst} />
+          : welcome ? <CreationStart write={() => setWriting(true)} load={importScript} importing={importing} onLoaded={() => { setWriting(true); openSource(null) }} />
+          : <WorkbenchEditor key={scene?.id ?? 'full'} scene={scene} startWriting={writing && !text && !request} />}
         </div>
-        </div>
+        {!storyboard && !prompt && !!doc.canvasLinks?.length && <LinkedShots links={doc.canvasLinks} sceneCode={scene?.code}/>}
       </div>
-      {collapsed ? (
-        <WorkbenchButton
-          className={cn(
-            'absolute top-[22px] right-6 z-[20]',
-            'inline-flex items-center gap-2 h-9 pl-[10px] pr-[14px]',
-            'border border-oxlyc-line rounded-full bg-oxlyc-paper text-oxlyc-ink',
-            'text-body-sm font-medium shadow-oxlyc-sm cursor-pointer',
-            'hover:shadow-oxlyc-md hover:-translate-y-px',
-          )}
-          aria-label={t('creationAi.workspace.expandAssistant')}
-          onClick={() => setCollapsed(false)}
-        >
-          <OxlycAILabel markSize={18} wordSize={13} suffix={t('creationAi.workspace.assistantSuffix')} />
-        </WorkbenchButton>
-      ) : null}
-      <div className={collapsed ? 'hidden' : 'min-h-0 min-w-0 h-full'} aria-hidden={collapsed || undefined}>
-        <CreationBotPanel activeScene={activeScene} activeShot={activeShot}
-          currentPrompt={activePrompt ? { label: uiText('currentPrompt', { value1: activePrompt.sceneCode, value2: activePrompt.variant }), text: activePrompt.unit.prompt } : undefined}
-          onCollapse={() => setCollapsed(true)} />
-      </div>
-    </section>
-  )
+    </div>
+    <div className={collapsed ? 'hidden' : 'creation-assistant'} aria-hidden={collapsed || undefined}>
+      <CreationBotPanel activeScene={scene} activeShot={shot || null} useSelection={!storyboard && !prompt}
+        currentPrompt={prompt ? { label: uiText('currentPrompt', { value1: prompt.sceneCode, value2: prompt.variant }) +
+          (prompt.unit.editedPrompt !== undefined ? ' · ' + t('creationAi.studio.edited') : ''), text: editableDirectorPrompt(prompt.unit) } : undefined}
+        onCollapse={() => setCollapsed(true)} />
+    </div>
+  </section>
 }

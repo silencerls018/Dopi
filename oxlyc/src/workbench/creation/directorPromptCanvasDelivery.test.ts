@@ -82,6 +82,19 @@ describe('current prompt canvas delivery and edit protection',()=>{
     const result=pushDirectorPromptUnitToCanvas({taskId:'manual',scriptTitle:'雨夜',variant:'30s',unit:p.variants['30s'][0],prompt:videoTemplatePrompt().replace('眉间收紧','嘴角绷紧')})
     expect(result).toMatchObject({createdNodes:0,updatedNodes:1});expect(video().id).toBe(id)
   })
+  it('leaves manually edited, locked and executed prompts untouched on manual push', () => {
+    const p = payload()
+    deliverDirectorPromptToCanvas(p, { deliveryKey: 'protected-manual', reveal: false })
+    const node = video()
+    for (const update of [{ locked: true }, { status: 'running' as const }, { prompt: '手动创作' }]) {
+      const protectedNode = { ...node, ...update }
+      useGenerationCanvasStore.setState({ nodes: [protectedNode] })
+      const result = pushDirectorPromptUnitToCanvas({ taskId: 'protected-manual', scriptTitle: '夜', variant: '30s',
+        unit: p.variants['30s'][0], prompt: '修改稿' })
+      expect(result.skippedNodes).toBe(1)
+      expect(video()).toEqual(protectedNode)
+    }
+  })
   it('replays revised references after a receipt without recreating deleted cards',()=>{
     const p=payload();deliverDirectorPromptToCanvas(p,{deliveryKey:'receipt',rootTaskId:'root',reveal:false})
     const id=video().id

@@ -1,18 +1,20 @@
 import { DRAMA_REVEAL_CANVAS_EVENT, type DramaLibraryRequest } from '../../../electron/shared/dramaAnalysisTool'
 import React from 'react'
+import { useDramaWorkspaceFocus } from './useDramaWorkspaceFocus'
 import { createPortal } from 'react-dom'
 import {
   IconAdjustmentsHorizontal, IconArrowLeft, IconChevronDown, IconFileText, IconLayoutGrid, IconListTree, IconMaximize,
-  IconMinimize, IconMovie, IconPhotoStar, IconSearch, IconTable, IconWriting, IconX,
+  IconMinimize, IconMovie, IconPhotoStar, IconPlus, IconSearch, IconTable, IconWriting, IconX,
 } from '@tabler/icons-react'
 import { AssetBoard, AssetCategoryFilters, EmptyAssetBoard } from './AssetBoard'
 import { PropProductionReview } from './PropProductionReview'
 import { decideProp, isProductionAsset } from '../../../electron/shared/drama/productionRules'
 import { SceneSupplementPanel } from './SceneSupplementPanel'
+import { ManualAssetPanel } from './ManualAssetPanel'
 import { addSceneSupplements } from '../../../electron/shared/drama/sceneSupplements'
 import { CharacterWardrobeBoard } from './CharacterWardrobeBoard'
 import { buildCharacterGroups, type CharacterGroup } from './characterLooks'
-import { useProjectCanvasStore } from '../project/projectCanvasStore'
+import { switchProjectCanvas, useProjectCanvasStore } from '../project/projectCanvasStore'
 import { requestCanvasChatFocusAfterSwitch } from '../generationCanvas/components/useCanvasChatFocus'
 import { useCanvasOpeningStore } from '../generationCanvas/loading/canvasOpeningStore'
 import { ImagePreviewDialog } from '../../media/ImagePreviewDialog'
@@ -61,7 +63,7 @@ import { DramaBatchControls } from './DramaBatchControls'
 import { getDesktopBridge } from '../../desktop/bridge'
 import { DotMatrixIcon } from '../../ui/app-shell/DotMatrixIcon'
 
-type Panel = 'prop-review' | 'supplement' | 'import' | 'skill' | 'generate' | 'turnaround' | 'inspect' | 'versions' | 'identity' | 'candidates' | 'writing-settings' | 'rewrite' | 'analysis' | null
+type Panel = 'prop-review' | 'add' | 'supplement' | 'import' | 'skill' | 'generate' | 'turnaround' | 'inspect' | 'versions' | 'identity' | 'candidates' | 'writing-settings' | 'rewrite' | 'analysis' | null
 type WorkspaceView = 'assets' | 'relations' | 'production'
 type GenerationOptions = { redo?: boolean; text?: StoredImagePrompt; missing?: boolean; retryOnly?: boolean }
 function readProductionScene(projectId: string) {
@@ -145,6 +147,19 @@ export default function DramaWorkspace({ projectId, request, ownerDocument, clos
   const inspecting = panel === 'inspect' || panel === 'versions'
   const reportingFromInspector = showReport && inspecting
   const layerOpen = !!panel || original || showReport
+  const openedAsset = React.useRef<DramaLibraryRequest | null>(null)
+  React.useEffect(() => {
+    if (!request.assetId || !doc || openedAsset.current === request) return
+    // A jump from a shot must never discard an in-progress edit in the library.
+    if (layerOpen && !inspecting) return
+    openedAsset.current = request
+    if (!doc.library.assets.some(asset => asset.id === request.assetId && isProductionAsset(asset))) {
+      setMessage('这条引用的资产已不在当前资产库中。')
+      return
+    }
+    setSelected(request.assetId)
+    setPanel('inspect')
+  }, [request, doc, inspecting, layerOpen, setMessage])
   React.useEffect(() => {
     void session.load()
   }, [session])
@@ -154,44 +169,8 @@ export default function DramaWorkspace({ projectId, request, ownerDocument, clos
     element.showModal()
     return () => element.close()
   }, [])
-  React.useLayoutEffect(() => {
-    const root = content.current
-    const viewWindow = workspaceDocument.defaultView
-    if (!root || !viewWindow) return
-    const current = root.querySelector<HTMLElement>(
-      panel && !reportingFromInspector ? '.drama-shade' : original ? '.drama-original' : showReport ? '.drama-report-layer' : '.drama-top',
-    )
-    if (!(panel || original || showReport) || !current) return
-    const previous = workspaceDocument.activeElement instanceof viewWindow.HTMLElement ? workspaceDocument.activeElement : null
-    const siblings = [...root.children].filter(
-      (child): child is HTMLElement => child instanceof viewWindow.HTMLElement && child !== current,
-    )
-    siblings.forEach((child) => {
-      child.inert = true
-    })
-    const returning = inspecting && !showReport && sceneTrigger.current
-    const versions = panel === 'versions' && !showReport && current.querySelector<HTMLElement>('.inspector-history')
-    if (returning && current.contains(returning)) returning.focus({ preventScroll: true })
-    else if (versions) {
-      versions.focus({ preventScroll: true })
-      versions.scrollIntoView({ block: 'start', inline: 'nearest' })
-    }
-    else current.querySelector<HTMLElement>('button:not(:disabled), input:not(:disabled), [tabindex="0"]')?.focus({ preventScroll: true })
-    if (!showReport) sceneTrigger.current = null
-    return () => {
-      siblings.forEach((child) => {
-        child.inert = false
-      })
-      if (previous?.isConnected) previous.focus({ preventScroll: true })
-    }
-  }, [panel, inspecting, original, showReport, reportingFromInspector, workspaceDocument])
-  React.useLayoutEffect(() => {
-    if (!restoreFocus || showReport) return
-    const card = workspaceDocument.getElementById('drama-card-' + restoreFocus)
-    card?.scrollIntoView({ block: 'center', inline: 'center' })
-    card?.querySelector<HTMLButtonElement>('.drama-name')?.focus({ preventScroll: true })
-    setRestoreFocus('')
-  }, [restoreFocus, showReport, workspaceDocument])
+  useDramaWorkspaceFocus({ content, sceneTrigger, workspaceDocument, panel, inspecting, original,
+    showReport, reportingFromInspector, restoreFocus, setRestoreFocus })
   const active = doc?.library.assets.filter(isProductionAsset) || []
   const missingAssetIds = active.filter(a => !doc?.generation[a.id]?.selected?.url).map(a => a.id)
   const canvases = useProjectCanvasStore(s => s.projectId === projectId ? s.canvases : noCanvases)
@@ -402,10 +381,11 @@ export default function DramaWorkspace({ projectId, request, ownerDocument, clos
   const currentCanvas = canvasLoading ? undefined : canvases.find(canvas => canvas.id === activeCanvas)
   const imageCanvasTarget = currentCanvas && {
     id: currentCanvas.id, name: currentCanvas.name,
-    reveal: (nodeId: string) => {
+    reveal: (nodeId: string, canvasId = currentCanvas.id) => {
       const live = useProjectCanvasStore.getState()
       if (live.projectId !== projectId || live.activeCanvasId !== currentCanvas.id) return
-      requestCanvasChatFocusAfterSwitch({ kind: 'node', id: nodeId, projectId, canvasId: currentCanvas.id })
+      if (canvasId !== currentCanvas.id && !switchProjectCanvas(canvasId)) return
+      requestCanvasChatFocusAfterSwitch({ kind: 'node', id: nodeId, projectId, canvasId })
       enterCanvas()
     },
   }
@@ -536,6 +516,9 @@ export default function DramaWorkspace({ projectId, request, ownerDocument, clos
         <>
           {view === 'assets' && <div className="drama-views">
             <div className="drama-view-tools">
+              {doc && <button type="button" title="手动添加资产" disabled={!!error} onClick={() => setPanel('add')}>
+                <IconPlus size={16} aria-hidden="true" /><span>添加资产</span>
+              </button>}
               {doc?.library.assets.some(a => !a.archived && a.propProduction) &&
                 <button onClick={() => setPanel('prop-review')}>道具制作取舍</button>}
               {!scene && !!doc?.library.scenes.length && <button onClick={() => setPanel('supplement')}>补漏</button>}
@@ -560,7 +543,7 @@ export default function DramaWorkspace({ projectId, request, ownerDocument, clos
           </div>}
           {view === 'production' ? (doc ? <SceneProduction doc={doc} session={session} sceneId={productionId} assets={sceneAssets}
             onScene={openProduction} onReport={openScene} onInspect={inspect} onGenerate={generate} onReviewAsset={reviewAsset}
-            onSupplement={() => setPanel('supplement')} enterCanvas={enterCanvas} notify={setMessage} /> :
+            onAdd={() => setPanel('add')} onSupplement={() => setPanel('supplement')} enterCanvas={enterCanvas} notify={setMessage} /> :
             <p className="drama-empty">还没有已入库的场次。</p>) : view === 'relations' ? <CharacterRelations raw={doc?.skillSource?.raw} script={doc?.skillSource?.script}
             library={doc?.library} document={doc} onAsset={inspect} onScene={openScene} /> : <>
           <div className="drama-filters" data-empty={!doc || undefined}>
@@ -599,6 +582,7 @@ export default function DramaWorkspace({ projectId, request, ownerDocument, clos
             </div>
           )}
           {!doc ? <EmptyAssetBoard category={category} query={query} filtered={isFiltered} showActions={!layerOpen}
+            onAdd={() => setPanel('add')}
             onClearFilters={() => filterScene('')} onAnalyze={() => setPanel('skill')} onImport={() => setPanel('import')} />
           : showWardrobe ? <CharacterWardrobeBoard doc={doc} groups={characterGroups} visible={visible}
             filtered={!!scene || !!query} selected={selected} onSelect={setSelected} onInspect={inspect}
@@ -643,6 +627,20 @@ export default function DramaWorkspace({ projectId, request, ownerDocument, clos
       )}
       {panel && (
         <div className="drama-shade" hidden={reportingFromInspector}>
+          {panel === 'add' && <ManualAssetPanel key={projectId} session={session} doc={doc} loadError={error}
+            initialScene={scopedScene} initialCategory={view === 'assets' && category !== 'all' ? category : 'character'}
+            close={() => setPanel(null)} added={(id, kind, sceneIds) => {
+              const inScene = !!scopedScene && sceneIds.includes(scopedScene)
+              if (view === 'production' && !inScene) chooseView('assets')
+              if (view !== 'production' || !inScene) {
+                setSearch('')
+                if (!inScene) setScene('')
+                if (category !== 'all') setCategory(kind)
+                setRestoreFocus(id)
+              }
+              setMessage('')
+              inspect(id)
+            }} />}
           {panel === 'prop-review' && doc && <section className="drama-sheet drama-supplement">
             <header><h2>道具制作取舍</h2><button onClick={() => setPanel(null)}>关闭</button></header>
             <PropProductionReview library={doc.library} onChoose={async (id, decision, host) => {
@@ -715,6 +713,7 @@ export default function DramaWorkspace({ projectId, request, ownerDocument, clos
                     library,
                     ...(language && { imagePromptLanguage: language }),
                     importedScript: skillSource ? undefined : sourceScript,
+                    importedBreakdown: true,
                     skillSource,
                     layout: current?.layout || {},
                     generation: current?.generation || {},

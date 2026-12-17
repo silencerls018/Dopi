@@ -28,10 +28,14 @@ await withProductionFixture('tests/ux/canvas-pet.fixture.tsx', 'canvas-pet-rim',
     await page.mouse.up()
   }
 
+  // The pinned editors and reference buttons now fill the gap between
+  // the two cards at the bottom. Drop to their right, before the tray.
+  const lastCard = await page.locator('[data-node-id="shot-1"].generation-canvas-v2-node').boundingBox()
+  const bottomX = lastCard.x + lastCard.width - canvas.x + 148
   // Unobstructed screen edges between the real toolbars, away from node grips.
   for (const [edge, x, y, pose] of [
     ['left', 50, 405, 'reach'], ['right', canvas.width - 50, 405, 'peek'],
-    ['top', 340, 50, 'stretch'], ['bottom', 460, canvas.height - 50, 'land'],
+    ['top', 340, 50, 'stretch'], ['bottom', bottomX, canvas.height - 50, 'land'],
   ]) {
     await drop(x, y)
     await page.locator(`[data-pet-rim="${edge}"][data-pet-pose="${pose}"]`).waitFor()

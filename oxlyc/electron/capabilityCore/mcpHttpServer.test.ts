@@ -4,7 +4,10 @@ import { ensureToken } from './security'
 import { canvasScopeToken, canvasTurnScopeToken, beginCanvasAssistantTurn } from './canvasAssistantScope'
 import { CANVAS_CREATIVE_SKILLS, CANVAS_CREATIVE_SKILL_TOOL } from '../shared/canvasCreativeSkills'
 import { CANVAS_CHAT_ATTACHMENT_TOOL } from '../shared/canvasAttachments'
-import { createCanvasMcpClient } from '../ai/nativeCanvas/mcpClient'
+import { createCanvasMcpClient, type CanvasMcpResult } from '../ai/nativeCanvas/mcpClient'
+import { providerCanvasTools } from '../ai/nativeCanvas/providerCanvasTools'
+import { withCanvasDirectory } from '../ai/nativeCanvas/canvasDirectory'
+import { withNativeModelCatalog } from '../ai/nativeCanvas/modelCatalog'
 import type { CanvasChatActivity } from '../shared/canvasChat'
 import { CANVAS_INTENT_TOOL, type CanvasEffect } from '../shared/canvasRequestIntent'
 import { botCanvasToken, botDramaToken, CANVAS_BOT_MCP_PATH, DRAMA_BOT_MCP_PATH } from './dramaProjectBridge'
@@ -64,9 +67,11 @@ async function reviewRequest(token: string, userQuote: string, target: string, e
   expect(canvasReply(result).status).toBe('ready')
 }
 
-function canvasReply(result: Awaited<ReturnType<typeof canvasToolCall>>) {
-  expect(result.isError, result.content[0].text).not.toBe(true)
-  return JSON.parse(result.content[0].text)
+function canvasReply(result: CanvasMcpResult) {
+  const text = result.content?.[0]?.text
+  expect(result.isError, text).not.toBe(true)
+  if (!text) throw new Error('画布操作缺少回执')
+  return JSON.parse(text)
 }
 
 it('asks before choosing a tied target or expanding a layout into deletion or generation at the real tool endpoint', async () => {
@@ -321,7 +326,7 @@ it('asks which writer to use for an attached Word script and resumes its breakdo
   try {
     const { createNamedProject } = await import('./core')
     const { projectDirById } = await import('../projects/repository')
-    const { setWritingDirectory } = await import('../dramaAssets/writingDirectory')
+    const { setWritingDirectory, listDirectoryWritingSkills } = await import('../dramaAssets/writingDirectory')
     const project = createNamedProject('雨夜候车室')
     const root = projectDirById(project.id)!
     const media = path.join(root, 'assets', 'imported')
@@ -363,9 +368,12 @@ it('asks which writer to use for an attached Word script and resumes its breakdo
     const question = activity.find(entry => entry.kind === 'question')?.question
     expect(question?.prompt).toContain('全剧资产')
     expect(question?.options.some(option => option.label.includes('ink'))).toBe(true)
-    const film = pending.choices.find((writer: {name: string}) => writer.name === 'film')
-    const answer = question!.options.find(option => option.value.includes(film.id))!
-    expect(answer.label).toContain('film')
+    // The host sends the writer directory to the UI once. Verify the visible choice still carries the bound ID.
+    expect(pending).toMatchObject({ status: 'writing_skill_required', sourceTitle: '01.docx' })
+    expect(pending.choices).toBeUndefined()
+    const film = listDirectoryWritingSkills().find(writer => writer.name === 'film')!
+    const answer = question!.options.find(option => option.label === 'film')!
+    expect(answer.value).toContain(JSON.stringify(film.id))
     expect(fs.existsSync(path.join(root, '.oxlyc/drama-analysis'))).toBe(false)
     release()
     release = beginCanvasAssistantTurn({ ...scope, message: answer.value, priorDocuments: [{ ...document, id: 'previous-1' }] }, entry => activity.push(entry))
@@ -432,8 +440,10 @@ it('shares one project analysis between a native turn and the project BOT throug
     const crossProject = { name: ASSET_PROMPT_REWRITE_TOOL, arguments: { action: 'read', projectId: 'other' } }
     const publishedTools = async (route: string, credentials: string) =>
       (await (await request(route, credentials, 'tools/list', {})).json()).result.tools
-    const actions = (tools: { name: string; inputSchema: { properties: { action: { enum: string[] } } } }[]) =>
-      tools.find(t => t.name === ASSET_PROMPT_REWRITE_TOOL)?.inputSchema.properties.action.enum
+    const actions = (tools: { name: string; inputSchema: { properties: { action: { enum: string[] } } } }[], name: string = ASSET_PROMPT_REWRITE_TOOL) =>
+      tools.find(t => t.name === name)?.inputSchema.properties.action.enum
+    expect(actions(await publishedTools(DRAMA_BOT_MCP_PATH, bot), DRAMA_ANALYSIS_TOOL)).not.toContain('publish')
+    expect(actions(await publishedTools('/mcp/canvas', native), DRAMA_ANALYSIS_TOOL)).toContain('publish')
     expect(actions(await publishedTools(DRAMA_BOT_MCP_PATH, bot))).toEqual(['read', 'material', 'submit', 'read_card'])
     expect(actions(await publishedTools('/mcp/canvas', native))).toContain('update_card')
     const direct = { name: ASSET_PROMPT_REWRITE_TOOL, arguments: { action: 'update_card', assetId: 'card', version: 'v', edits: { zh: '成品' } } }
@@ -508,6 +518,9 @@ it('shares one project analysis between a native turn and the project BOT throug
     expect(receipt).toMatchObject({ status: 'analysis', completed: 1, openAction: { projectId: project.id, taskId: job.taskId } })
     expect(receipt.libraryLink).toContain('?task=' + job.taskId)
     expect(decode(await call('/mcp/canvas', native, { action: 'status', taskId: job.taskId }))).toEqual(receipt)
+    const publish = { action: 'publish', taskId: job.taskId, revision: receipt.revision }
+    expect((await call(DRAMA_BOT_MCP_PATH, bot, publish)).isError).toBe(true)
+    expect((await call('/mcp/canvas', native, publish)).isError).toBe(true)
     const { importDramaMasterTable } = await import('../shared/drama/model')
     const { writeDramaDocument, readDramaDocument } = await import('../dramaAssets/libraryStore')
     const oldPrompt = '旧铜钟，侧面刻有细纹。'.repeat(300)
@@ -565,6 +578,101 @@ it('shares one project analysis between a native turn and the project BOT throug
     expect(draftTools.some((tool: { name: string }) => tool.name === SCENE_BLOCKING_TOOL)).toBe(false)
     expect((await (await request('/mcp/canvas', draft, 'tools/call', { name: DRAMA_ANALYSIS_TOOL, arguments: { action: 'start' } })).json()).error).toBeTruthy()
   } finally {
+    release?.(); await server?.close(); server = null
+    vi.unstubAllEnvs(); fs.rmSync(tmp, { recursive: true, force: true })
+  }
+})
+
+it.each(['hermes', ...NATIVE_CANVAS_AGENTS] as const)('publishes the chosen empty-prompt list once through a new %s turn and checks its receipt', async agent => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'canvas-analysis-publish-'))
+  for (const key of ['PROJECTS', 'SETTINGS', 'CAPABILITY']) vi.stubEnv('OXLYC_' + key + '_DIR', path.join(tmp, key))
+  let release: (() => void) | undefined
+  try {
+    const { createNamedProject } = await import('./core')
+    const { projectDirById } = await import('../projects/repository')
+    const { readDramaDocument } = await import('../dramaAssets/libraryStore')
+    const { id: projectId } = createNamedProject('清单入库'), root = projectDirById(projectId)!
+    const file = path.join(root, '.oxlyc/project.json'), doc = JSON.parse(fs.readFileSync(file, 'utf8'))
+    doc.payload.generationCanvases = [{ id: 'first', name: '1-1', snapshot: { nodes: [
+      { id: 'script', kind: 'text', title: '车站剧本', prompt: 'SC01 候车室 夜 内\n钟声响起。' },
+    ] } }]
+    fs.writeFileSync(file, JSON.stringify(doc))
+    ensureToken()
+    server = await startMcpHttpServer()
+    vi.mocked(readMcpPort).mockReturnValue(server.port)
+    const scope = { projectId, canvasId: 'first', threadId: 'asset-chat', agent }
+    const events: CanvasChatActivity[] = []
+    const begin = async (message: string, userQuote: string) => {
+      release?.()
+      release = beginCanvasAssistantTurn({ ...scope, message }, activity => events.push(activity))
+      // Hermes exposes the directory over HTTP. Native connectors wrap the per-turn client locally.
+      const signal = new AbortController().signal
+      const connect = () => createCanvasMcpClient(scope, signal)
+      const getDirectory = () => {
+        if (agent === 'hermes') {
+          const token = canvasScopeToken({ ...scope, attachmentReader: 'hermes', toolDirectory: true })
+          return (name: string, args: Record<string, unknown>) => canvasToolCall(token, name, args)
+        }
+        if (agent === 'codex') return withCanvasDirectory(() => withNativeModelCatalog(connect())).callTool
+        return providerCanvasTools({ ...scope, agent, projectRoot: root, message, skills: [], signal,
+          onEvent: () => {}, onApproval: async () => false }, connect).client.callTool
+      }
+      const directory = getDirectory()
+      const catalog = canvasReply(await directory('oxlyc_canvas_directory', { tool: DRAMA_ANALYSIS_TOOL }))
+      expect(catalog.tools[0].inputSchema.properties.action.enum).toContain('publish')
+      const run = (name: string, args: Record<string, unknown>) =>
+        directory('oxlyc_canvas_run', { name, arguments: agent === 'workbuddy' ? JSON.stringify(args) : args })
+      expect(canvasReply(await run(CANVAS_INTENT_TOOL, { userQuote, target: '候车室清单', effects: ['edit'] })).status).toBe('ready')
+      return { analysis: (args: Record<string, unknown>) => run(DRAMA_ANALYSIS_TOOL, args), run }
+    }
+    const refused = (result: CanvasMcpResult, reason: string) => {
+      if (agent === 'hermes') expect(canvasReply(result)).toMatchObject({ status: 'blocked', performed: false, reason })
+      else expect(result.isError).toBe(true)
+    }
+    const { analysis: first } = await begin('只拆清单，不写提示词', '只拆清单')
+    const job = canvasReply(await first({ action: 'start', mode: 'analysis', payload: { sourceCanvasId: 'first', sourceNodeId: 'script' } }))
+    const payload = { meta: { title: '候车室' }, roles: [], rows: [], assets: { 人物资产: [], 场景资产: [], 道具资产: [['圆钟', '场次 01', '']] },
+      scene_index: [{ sc: '01', scname: '候车室', props: ['圆钟'] }], source_check: { '01': [{ quote: '钟声响起。', props: ['圆钟'] }] } }
+    const { taskId, revision } = canvasReply(await first({ action: 'submit', taskId: job.taskId, unitId: job.nextUnit.unitId, payload }))
+    const publish = { action: 'publish', taskId, revision }, status = { action: 'status', taskId }
+    const { invokeProjectDrama } = await import('./dramaProjectBridge')
+    await expect(invokeProjectDrama(projectId, 'drama.analysis', publish)).rejects.toThrow('项目 BOT')
+    await expect(invokeProjectDrama(projectId, 'drama.analysis', publish, true)).rejects.toThrow('过期')
+    expect(canvasReply(await first(status)).status).toBe('analysis')
+    refused(await first(publish), 'action_not_requested')
+    const { analysis: paused } = await begin('把拆解清单保存到全剧资产库，先不要执行', '保存到全剧资产库')
+    expect(canvasReply(await paused(status)).status).toBe('analysis')
+    refused(await paused(publish), 'action_not_requested')
+    expect(readDramaDocument(root, projectId).revision).toBe(0)
+    const { analysis: second, run } = await begin('关于“你说的『加入资产库』具体指哪个？”：把全剧资产库里的 analysis 分析草稿正式发布为 published 入库资产卡（提示词留空，用我自己的图）',
+      '正式发布为 published 入库资产卡')
+    const repeated = await run('oxlyc_ask_user', { question: '你要把清单放在哪里？', options: [
+      { id: 'library', label: '正式入库', value: '把清单加入全剧资产库' },
+      { id: 'canvas', label: '画布分组', value: '只建画布节点' },
+    ] })
+    refused(repeated, 'delivery_already_chosen')
+    if (agent !== 'hermes') expect(repeated.content?.[0].text).toContain('无需再问')
+    expect(events.some(event => event.kind === 'question')).toBe(false)
+    refused(await second(publish), 'review_required')
+    expect(canvasReply(await second(status))).toMatchObject({ taskId, revision, status: 'analysis' })
+    refused(await second({ ...publish, revision: revision + 1 }), 'review_required')
+    expect(readDramaDocument(root, projectId).document?.appliedAnalysisTasks).toBeUndefined()
+    expect(canvasReply(await second(publish))).toMatchObject({ taskId, status: 'published', added: 1, totalAssets: 1, alreadyPublished: false })
+    expect(events.at(-1)).toMatchObject({ status: 'done', dramaTaskId: taskId, message: expect.stringContaining('新增 1 项') })
+    expect(canvasReply(await second(status)).status).toBe('published')
+    expect(canvasReply(await second(publish))).toMatchObject({ status: 'published', added: 0, alreadyPublished: true })
+    expect(events.at(-1)?.message).toContain('未重复添加')
+    const { analysis: nextTurn } = await begin('拆解资产，直接加入全剧资产库，不用写提示词', '直接加入全剧资产库')
+    expect(canvasReply(await nextTurn(status)).status).toBe('published')
+    expect(canvasReply(await nextTurn(publish))).toMatchObject({ status: 'published', added: 0, alreadyPublished: true })
+    const { analysis: saveList } = await begin('把拆解清单保存到全剧资产库，提示词留空', '保存到全剧资产库')
+    expect(canvasReply(await saveList(status)).status).toBe('published')
+    expect(canvasReply(await saveList(publish))).toMatchObject({ added: 0, alreadyPublished: true })
+    expect(readDramaDocument(root, projectId).revision).toBe(1)
+    expect(readDramaDocument(root, projectId).document).toMatchObject({ appliedAnalysisTasks: [taskId], library: { assets: [{ prompt: '' }] } })
+    expect(fs.readFileSync(file, 'utf8')).toBe(JSON.stringify(doc))
+  } finally {
+    vi.mocked(readMcpPort).mockReturnValue(null)
     release?.(); await server?.close(); server = null
     vi.unstubAllEnvs(); fs.rmSync(tmp, { recursive: true, force: true })
   }

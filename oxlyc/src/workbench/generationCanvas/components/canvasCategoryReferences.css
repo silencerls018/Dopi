@@ -1,0 +1,136 @@
+.category-reference-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+  user-select: none;
+}
+.category-reference-anchor {
+  position: absolute;
+  top: 0;
+  left: 0;
+  transform-origin: 0 0;
+}
+.category-reference-button {
+  position: absolute;
+  top: -17px;
+  right: 0;
+  display: flex;
+  align-items: center;
+  width: max-content;
+  max-width: 188px;
+  height: 34px;
+  padding: 4px 8px 4px 5px;
+  gap: 7px;
+  border: 1px solid color-mix(in srgb, var(--oxlyc-accent) 24%, var(--oxlyc-line));
+  border-radius: 11px;
+  background: color-mix(in srgb, var(--oxlyc-accent) 6%, var(--oxlyc-paper));
+  box-shadow: var(--oxlyc-shadow-sm);
+  color: var(--oxlyc-ink);
+  font-size: 12px;
+  font-weight: 550;
+  line-height: 16px;
+  pointer-events: auto;
+  transition: background-color .16s, border-color .16s, box-shadow .16s;
+}
+.category-reference-button::after {
+  content: '';
+  position: absolute;
+  inset-inline-start: 100%;
+  width: 12px;
+  height: 1px;
+  background: linear-gradient(90deg, var(--oxlyc-accent), transparent);
+  opacity: .6;
+  pointer-events: none;
+}
+[data-right] > .category-reference-button { left: 0; right: auto; }
+[data-right] > .category-reference-button::after { inset-inline-start: auto; right: 100%; transform: scaleX(-1); }
+.category-reference-button:is(:hover, :focus-visible, [data-expanded]) {
+  background: color-mix(in srgb, var(--oxlyc-accent) 12%, var(--oxlyc-paper));
+  border-color: var(--oxlyc-accent);
+  box-shadow: var(--oxlyc-shadow-md);
+}
+.category-reference-button:focus-visible { outline: 2px solid var(--oxlyc-accent); outline-offset: 2px; }
+.category-reference-label, .category-reference-name, .category-reference-group {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.category-reference-thumb {
+  position: relative;
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  overflow: hidden;
+  background: var(--oxlyc-accent-soft);
+  color: var(--oxlyc-accent);
+  pointer-events: none;
+}
+.category-reference-thumb :is(img, canvas) { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.category-reference-arrow { flex: none; color: var(--oxlyc-accent); transition: translate .16s; }
+.category-reference-button:hover .category-reference-arrow { translate: 1px -1px; }
+.category-reference-count {
+  flex: none;
+  padding: 1px 5px;
+  border-radius: 6px;
+  background: var(--oxlyc-accent-soft);
+  color: var(--oxlyc-accent);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+.category-reference-button[data-compact] { gap: 2px; padding-inline: 4px; }
+.category-reference-menu {
+  max-width: calc(100vw - 24px);
+  max-height: min(360px, 65dvh);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  padding: 5px;
+  border: 1px solid var(--oxlyc-line);
+  border-radius: 12px;
+  background: var(--oxlyc-paper);
+  color: var(--oxlyc-ink);
+  box-shadow: var(--oxlyc-shadow-lg);
+}
+.category-reference-menu [data-menu-item] {
+  width: 100%;
+  min-width: 0;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--oxlyc-ink);
+  font-size: 13px;
+  line-height: 18px;
+}
+.category-reference-menu .category-reference-row {
+  display: grid;
+  grid-template-columns: 30px minmax(0, 1fr) minmax(0, max-content) 14px;
+  align-items: center;
+  gap: 9px;
+  flex: 1;
+  min-width: 0;
+}
+.category-reference-row .category-reference-thumb { width: 30px; height: 30px; border-radius: 7px; }
+.category-reference-name { text-align: start; font-weight: 550; }
+.category-reference-group {
+  max-width: 72px;
+  padding: 1px 6px;
+  border-radius: 5px;
+  color: var(--oxlyc-ink-60);
+  background: var(--oxlyc-ink-05);
+  font-size: 11px;
+  font-weight: 500;
+}
+.category-reference-row .category-reference-arrow { color: var(--oxlyc-ink-60); }
+.category-reference-menu [data-menu-item]:is(:hover, :focus-visible, [data-hovered]) {
+  background: var(--oxlyc-accent-soft);
+}
+.category-reference-menu [data-menu-item]:is(:hover, :focus-visible, [data-hovered]) .category-reference-arrow { color: var(--oxlyc-accent); }
+.generation-canvas-v2__stage:is([data-dragging], [data-connecting]) .category-reference-layer { visibility: hidden; }
+@media (prefers-reduced-motion: reduce) {
+  .category-reference-button, .category-reference-arrow { transition: none; }
+}

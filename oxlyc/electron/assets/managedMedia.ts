@@ -87,9 +87,13 @@ export function usesMediaLayout(root: string): boolean {
   return fs.existsSync(path.join(root, '.oxlyc', 'media-layout.json'))
 }
 
-function pointerPath(root: string, key: string): string {
+export function mediaIndexPath(key: string): string {
   const hash = createHash('sha256').update(key).digest('hex')
-  return resolveWorkspaceRelativePath(root, '.oxlyc/media-index/' + hash + '.json')
+  return '.oxlyc/media-index/' + hash + '.json'
+}
+
+function pointerPath(root: string, key: string): string {
+  return resolveWorkspaceRelativePath(root, mediaIndexPath(key))
 }
 
 function readMeta(file: string): MediaMeta {

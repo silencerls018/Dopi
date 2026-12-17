@@ -38,6 +38,7 @@ async function waitSaved(count) {
   throw new Error(`Expected ${count} persisted nodes, got ${saved().payload.generationCanvas.nodes.length}`)
 }
 async function openProject(id) {
+  await page.waitForFunction(() => Boolean(window.oxlycDesktop?.projects && document.querySelector('#root')?.childElementCount))
   await page.evaluate(id => { location.hash = `/studio?projectId=${id}` }, id)
   await page.reload()
   await page.locator('.generation-canvas-v2__stage').waitFor()
@@ -47,7 +48,7 @@ async function select(id) {
   // Use the app's normal node-focus command so tall layouts do not put the toolbar under the app header.
   await page.evaluate(id => window.dispatchEvent(new CustomEvent('oxlyc-focus-generation-node', { detail: { nodeId: id } })), id)
   await page.waitForTimeout(300)
-  await page.getByRole('button', { name: '分离音视频', exact: true }).waitFor()
+  await page.getByRole('button', { name: '分离音频', exact: true }).waitFor()
 }
 try {
   page = await app.firstWindow(); page.setDefaultTimeout(20000)
@@ -77,59 +78,70 @@ try {
   await openProject('split-test')
   await select('normal')
   await page.screenshot({ path: path.join(output, 'toolbar.png') })
-  await page.getByRole('button', { name: '分离音视频', exact: true }).click()
-  const initial = await waitSaved(5)
-  const pair = initial.payload.generationCanvas.nodes.filter(node => node.meta?.splitJobId)
-  assert.equal(pair.length, 2)
-  assert.deepEqual(pair.map(node => node.kind).sort(), ['audio', 'video'])
+  await page.getByRole('button', { name: '分离音频', exact: true }).click()
+  const initial = await waitSaved(4)
+  const results = initial.payload.generationCanvas.nodes.filter(node => node.meta?.splitJobId)
+  assert.deepEqual(results.map(node => node.kind), ['audio'])
+  const audioId = results[0].id
   assert.equal(initial.payload.generationCanvas.nodes.find(node => node.id === 'normal').result.url, 'oxlyc-local://asset/split-test/assets/normal.mp4')
-  checks.push('real FFmpeg creates paired nodes and preserves original')
+  checks.push('real FFmpeg creates one audio node and preserves original')
   await page.keyboard.press('Control+z')
   await waitSaved(3)
   await page.keyboard.press('Control+Shift+z')
-  await waitSaved(5)
-  checks.push('single undo and redo affect both results')
+  await waitSaved(4)
+  checks.push('single undo and redo affect only the extracted audio')
   await page.getByRole('button', { name: '适应视图', exact: true }).click()
   await page.waitForTimeout(300)
   const boxes = await page.locator('.generation-canvas-v2-node').evaluateAll(nodes => nodes.map(node => {
     const rect = node.getBoundingClientRect(); return { id: node.getAttribute('data-node-id'), x: rect.x, y: rect.y, width: rect.width, height: rect.height }
   }))
-  for (const box of boxes.filter(box => pair.some(node => node.id === box.id))) {
+  assert.ok(boxes.some(box => box.id === audioId))
+  for (const box of boxes.filter(box => box.id === audioId)) {
     for (const other of boxes.filter(other => other.id !== box.id)) {
       assert.ok(box.x + box.width <= other.x + 1 || other.x + other.width <= box.x + 1 || box.y + box.height <= other.y + 1 || other.y + other.height <= box.y + 1, 'new media must not overlap other nodes')
     }
   }
-  checks.push('paired nodes avoid existing media in a crowded viewport')
-  const audioId = pair.find(node => node.kind === 'audio').id
+  checks.push('audio node avoids existing media in a crowded viewport')
   await page.locator(`[data-node-id="${audioId}"] .audio-waveform-toggle`).click()
   await page.waitForFunction(id => document.querySelector(`[data-node-id="${id}"] audio`)?.currentTime > 0.05, audioId)
   const audioError = await page.locator(`[data-node-id="${audioId}"] audio`).evaluate(audio => audio.error?.message || '')
   assert.equal(audioError, '')
-  const videoId = pair.find(node => node.kind === 'video').id
-  const playback = await page.locator(`[data-node-id="${videoId}"] video`).evaluate(async video => { await video.play(); return { duration: video.duration, error: video.error?.message || '' } })
+  // Check the persisted original independently of the canvas preview scheduler,
+  // which defers inactive video elements in a hidden test window.
+  const playback = await page.evaluate(async url => {
+    const video = document.createElement('video')
+    video.src = url
+    video.muted = true
+    document.body.append(video)
+    try {
+      await Promise.race([video.play(), new Promise((_, reject) => setTimeout(() => reject(new Error('Source video playback timed out')), 10000))])
+      return { duration: video.duration, error: video.error?.message || '' }
+    } finally { video.pause(); video.remove() }
+  }, saved().payload.generationCanvas.nodes.find(node => node.id === 'normal').result.url)
+  assert.ok(Math.abs(playback.duration - 2) < .05)
   assert.equal(playback.error, '')
-  checks.push('independent audio and silent video play in Electron')
-  await page.screenshot({ path: path.join(output, 'paired-nodes.png') })
+  checks.push('independent audio and original video play in Electron')
+  await page.screenshot({ path: path.join(output, 'extracted-audio.png') })
   await page.reload()
   await page.locator('.canvas-loading-boundary[aria-busy="false"]').waitFor()
-  await waitSaved(5)
+  await waitSaved(4)
   checks.push('results survive renderer reload without duplicates')
   await select('silent')
-  await page.getByRole('button', { name: '分离音视频', exact: true }).click()
+  await page.getByRole('button', { name: '分离音频', exact: true }).click()
   await page.getByText('该视频没有音频。', { exact: true }).waitFor()
-  assert.equal(saved().payload.generationCanvas.nodes.length, 5)
+  assert.equal(saved().payload.generationCanvas.nodes.length, 4)
   checks.push('no-audio message and no empty nodes')
   await select('multi')
-  await page.getByRole('button', { name: '分离音视频', exact: true }).click()
+  await page.getByRole('button', { name: '分离音频', exact: true }).click()
   const dialog = page.getByRole('dialog', { name: '选择音轨', exact: true })
   await dialog.waitFor()
   await page.screenshot({ path: path.join(output, 'audio-track-picker.png') })
   await dialog.getByRole('button', { name: /音轨 2/ }).waitFor()
   await dialog.getByRole('button', { name: '取消分离', exact: true }).click()
   await dialog.waitFor({ state: 'hidden' })
-  assert.equal(saved().payload.generationCanvas.nodes.length, 5)
+  assert.equal(saved().payload.generationCanvas.nodes.length, 4)
   checks.push('multi-track picker and cancellation')
-  await page.getByRole('button', { name: '分离音视频', exact: true }).click()
+  await page.getByRole('button', { name: '分离音频', exact: true }).click()
   await dialog.waitFor()
   await app.evaluate(() => { global.splitGate = new Promise(resolve => { global.releaseSplit = resolve }) })
   await dialog.getByRole('button', { name: /音轨 2/ }).click()
@@ -138,7 +150,7 @@ try {
   await page.waitForTimeout(1500)
   assert.equal(await page.locator('.generation-canvas-v2-node').count(), 0)
   await openProject('split-test')
-  await waitSaved(7)
+  await waitSaved(5)
   checks.push('pending results return only to the originating project after switching')
   await app.close()
   app = await electron.launch({ executablePath: require('electron'), args: [entry], cwd: root, env })
@@ -146,10 +158,11 @@ try {
   page.on('pageerror', error => errors.push(error.message))
   await page.waitForLoadState('domcontentloaded')
   await openProject('split-test')
-  await waitSaved(7)
+  await waitSaved(5)
   await page.waitForTimeout(1500)
-  assert.equal(saved().payload.generationCanvas.nodes.length, 7)
-  checks.push('full Electron restart restores paired files and nodes without replaying acknowledged jobs')
+  assert.equal(saved().payload.generationCanvas.nodes.length, 5)
+  assert.deepEqual(saved().payload.generationCanvas.nodes.filter(node => node.meta?.splitJobId).map(node => node.kind), ['audio', 'audio'])
+  checks.push('full Electron restart restores extracted audio nodes without replaying acknowledged jobs')
   assert.deepEqual(errors, [])
   fs.writeFileSync(path.join(output, 'result.json'), JSON.stringify({ passed: true, productionElectron: true, realFfmpeg: true, checks, rendererErrors: errors, modelCalls: 0, temp }, null, 2))
   console.log(JSON.stringify({ passed: true, output, checks, modelCalls: 0 }))

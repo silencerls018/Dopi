@@ -8,10 +8,11 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest
 import { createProject } from '../runtime'
 import * as assetStore from '../assets/projectAssetStore'
 import * as projects from '../projects/repository'
+import * as jsonFile from '../jsonFile'
+import * as ffmpegProcess from './runFfmpegProcess'
 import { absolutePathFromLocalAssetUrl } from '../assets/localAssetFile'
 import { probeMediaMetadata } from '../export/mediaProbe'
 import { acknowledgeVideoAudioSplit, cancelVideoAudioSplit, chooseVideoAudioSplitTrack, listVideoAudioSplits, startVideoAudioSplit, videoAudioSplitEvents } from './videoAudioSplit'
-import { runFfmpegProcess } from './runFfmpegProcess'
 import type { VideoAudioSplitJob } from './videoAudioSplitContract'
 
 let temp = '', projectId = ''
@@ -38,21 +39,22 @@ async function settled(job: VideoAudioSplitJob) {
   }, { timeout: 15000, interval: 30 })
   return current
 }
-function local(job: VideoAudioSplitJob, kind: 'video' | 'audio') {
-  return absolutePathFromLocalAssetUrl(job[kind]!.url, projectId)!
+function local(job: VideoAudioSplitJob) {
+  return absolutePathFromLocalAssetUrl(job.audio!.url, projectId)!
 }
 beforeAll(() => {
   temp = fs.mkdtempSync(path.join(os.tmpdir(), 'oxlyc-av-split-test-'))
   projectId = (createProject({ rootPath: path.join(temp, 'project'), name: 'Split test', payload: {} }) as { id: string }).id
   const image = ['-f', 'lavfi', '-i', 'testsrc=size=192x108:rate=25']
   const sound = ['-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=48000']
-  for (const [name, ext] of [['normal', 'mp4'], ['silent', 'mp4'], ['multi', 'mp4'], ['delayed', 'mkv'], ['webm', 'webm']]) files[name] = path.join(temp, `${name}.${ext}`)
+  for (const [name, ext] of [['normal', 'mp4'], ['silent', 'mp4'], ['multi', 'mp4'], ['delayed', 'mkv'], ['webm', 'webm'], ['tail', 'mp4']]) files[name] = path.join(temp, `${name}.${ext}`)
   run([...image, ...sound, '-t', '1', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', files.normal])
   run(['-i', files.normal, '-map', '0:v', '-c', 'copy', files.silent])
   run([...image, ...sound, '-f', 'lavfi', '-i', 'sine=frequency=880:sample_rate=48000', '-map', '0:v', '-map', '1:a', '-map', '2:a',
     '-t', '1', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-metadata:s:a:0', 'language=eng', '-metadata:s:a:1', 'language=zho', files.multi])
   run([...image, '-itsoffset', '0.25', ...sound, '-t', '1', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'pcm_s16le', files.delayed])
   run([...image, ...sound, '-t', '1', '-c:v', 'libvpx', '-c:a', 'libopus', files.webm])
+  run(['-t', '1', ...image, ...sound, '-t', '1.5', '-c:v', 'mpeg4', '-c:a', 'aac', files.tail])
 }, 60_000)
 afterEach(() => vi.restoreAllMocks())
 afterAll(() => {
@@ -60,8 +62,10 @@ afterAll(() => {
 })
 
 describe('real local video/audio separation', () => {
-  it('copies H.264/AAC packets without changing the original and persists recoverable paired assets', async () => {
+  it('runs a single audio-only extraction, copies AAC packets and leaves the original untouched', async () => {
     const changed = vi.fn()
+    const process = vi.spyOn(ffmpegProcess, 'runFfmpegProcess')
+    const publish = vi.spyOn(assetStore, 'moveAssetFile')
     videoAudioSplitEvents.once('changed', changed)
     const original = fileHash(files.normal)
     const initial = start(files.normal)
@@ -73,19 +77,21 @@ describe('real local video/audio separation', () => {
     const job = await settled(initial)
     expect(job.state, job.error).toBe('success')
     expect(changed).toHaveBeenNthCalledWith(2, scope)
-    expect(await probeMediaMetadata(local(job, 'video'))).toMatchObject({ kind: 'video', hasAudio: false, width: 192, height: 108 })
-    expect(await probeMediaMetadata(local(job, 'audio'))).toMatchObject({ kind: 'audio', hasAudio: true })
-    expect(hash(local(job, 'video'), '0:v')).toBe(hash(files.normal, '0:v'))
-    expect(hash(local(job, 'audio'), '0:a')).toBe(hash(files.normal, '0:a'))
+    expect(process).toHaveBeenCalledOnce()
+    expect(process.mock.calls[0][1]).toContain('-vn')
+    expect(publish).toHaveBeenCalledOnce()
+    expect(job.video).toBeUndefined()
+    expect(await probeMediaMetadata(local(job))).toMatchObject({ kind: 'audio', hasAudio: true })
+    expect(hash(local(job), '0:a')).toBe(hash(files.normal, '0:a'))
     expect(fileHash(files.normal)).toBe(original)
     expect(listVideoAudioSplits({ ...job, canvasId: 'other' })).toEqual([])
     videoAudioSplitEvents.once('changed', changed)
     acknowledgeVideoAudioSplit(job)
     expect(changed).toHaveBeenNthCalledWith(3, scope)
     expect(listVideoAudioSplits(job)).toEqual([])
-    expect(fs.existsSync(local(job, 'video'))).toBe(true)
+    expect(fs.existsSync(local(job))).toBe(true)
   })
-  it('rejects silent input without publishing either result', async () => {
+  it('rejects silent input without publishing a result', async () => {
     const job = await settled(start(files.silent))
     expect(job).toMatchObject({ state: 'failed', errorCode: 'no_audio' })
     expect(job.video).toBeUndefined(); expect(job.audio).toBeUndefined()
@@ -97,29 +103,39 @@ describe('real local video/audio separation', () => {
     expect(() => chooseVideoAudioSplitTrack({ ...job, audioTrackIndex: 99 })).toThrow()
     job = await settled(chooseVideoAudioSplitTrack({ ...job, audioTrackIndex: job.tracks![1].index }))
     expect(job.state, job.error).toBe('success')
-    expect(hash(local(job, 'audio'), '0:a')).toBe(hash(files.multi, '0:a:1'))
+    expect(hash(local(job), '0:a')).toBe(hash(files.multi, '0:a:1'))
   })
-  it('supports WebM and preserves video packets', async () => {
+  it('supports WebM without remuxing the video stream', async () => {
     const job = await settled(start(files.webm))
     expect(job.state, job.error).toBe('success')
-    expect(job.video?.contentType).toBe('video/webm')
-    expect(hash(local(job, 'video'), '0:v')).toBe(hash(files.webm, '0:v'))
+    expect(job.video).toBeUndefined()
+    expect(await probeMediaMetadata(local(job))).toMatchObject({ kind: 'audio', hasAudio: true })
   })
-  it('pads a delayed soundtrack so both outputs begin at the video origin', async () => {
+  it('trims audio tails to the video stream even with a video codec previously blocked by the remux step', async () => {
+    const job = await settled(start(files.tail))
+    expect(job.state, job.error).toBe('success')
+    expect(job.audio?.durationSeconds).toBeCloseTo(1, 2)
+  })
+  it('pads a delayed soundtrack so audio begins at the video origin', async () => {
     const job = await settled(start(files.delayed))
     expect(job.state, job.error).toBe('success')
     expect(job.audio?.contentType).toBe('audio/wav')
-    expect(job.audio?.durationSeconds).toBeCloseTo(job.video!.durationSeconds, 2)
-    const decoded = spawnSync(ffmpeg, ['-v', 'error', '-i', local(job, 'audio'), '-f', 'f32le', '-acodec', 'pcm_f32le', '-'], { windowsHide: true }).stdout
+    expect(job.audio?.durationSeconds).toBeCloseTo(1, 2)
+    const decoded = spawnSync(ffmpeg, ['-v', 'error', '-i', local(job), '-f', 'f32le', '-acodec', 'pcm_f32le', '-'], { windowsHide: true }).stdout
     expect(decoded.subarray(0, 48000 * 4 * 0.2).every(byte => byte === 0)).toBe(true)
     expect(decoded.subarray(48000 * 4 * 0.3, 48000 * 4 * 0.6).some(byte => byte !== 0)).toBe(true)
   })
-  it('rolls back the first asset if writing the second fails', async () => {
+  it('rolls back the audio asset if writing the receipt fails', async () => {
     const real = assetStore.moveAssetFile
+    const write = jsonFile.writeJsonFileAtomic
     let firstPath = ''
     vi.spyOn(assetStore, 'moveAssetFile').mockImplementationOnce((...args) => {
       const record = real(...args) as assetStore.LocalAssetRecord; firstPath = record.data.absolutePath; return record
-    }).mockImplementationOnce(() => { throw new Error('simulated disk full') })
+    })
+    vi.spyOn(jsonFile, 'writeJsonFileAtomic').mockImplementation((file, value) => {
+      if (file.includes('video-audio-splits') && (value as VideoAudioSplitJob).state === 'success') throw new Error('simulated disk full')
+      write(file, value)
+    })
     const job = await settled(start(files.normal))
     expect(job.state).toBe('failed')
     expect(firstPath).not.toBe('')
@@ -137,13 +153,13 @@ describe('real local video/audio separation', () => {
   })
   it('actually terminates a running FFmpeg process when cancelled', async () => {
     const abort = new AbortController()
-    const running = runFfmpegProcess(ffmpeg, ['-re', '-f', 'lavfi', '-i', 'sine=frequency=440', '-f', 'null', '-'],
+    const running = ffmpegProcess.runFfmpegProcess(ffmpeg, ['-re', '-f', 'lavfi', '-i', 'sine=frequency=440', '-f', 'null', '-'],
       (_code, stderr) => new Error(stderr), { signal: abort.signal, timeoutMs: 5000 })
     const timer = setTimeout(() => abort.abort(), 150)
     await expect(running).rejects.toThrow('Cancelled')
     clearTimeout(timer)
   })
-  it('follows a renamed owning canvas when publishing the two assets', async () => {
+  it('follows a renamed owning canvas when publishing the audio asset', async () => {
     let job = await settled(start(files.multi))
     const project = projects.readProject(projectId)!
     vi.spyOn(projects, 'readProject').mockReturnValue({ ...project, payload: {
@@ -151,8 +167,7 @@ describe('real local video/audio separation', () => {
     } })
     job = await settled(chooseVideoAudioSplitTrack({ ...job, audioTrackIndex: job.tracks![0].index }))
     expect(job.state, job.error).toBe('success')
-    expect(local(job, 'video')).toContain(`${path.sep}renamed-scene${path.sep}`)
-    expect(local(job, 'audio')).toContain(`${path.sep}renamed-scene${path.sep}`)
+    expect(local(job)).toContain(`${path.sep}renamed-scene${path.sep}`)
   })
   it('does not recreate a canvas deleted during a pending operation', async () => {
     let job = await settled(start(files.multi))

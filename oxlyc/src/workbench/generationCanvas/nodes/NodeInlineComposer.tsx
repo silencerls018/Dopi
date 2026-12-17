@@ -26,7 +26,8 @@ import { useCachedModelOptions } from '../../../config/useCachedModelOptions'
 import { dedupeModelOptions } from '../../../config/modelIdentity'
 import { translateDoubaoPickerLabel } from '../../../i18n/modelDisplayText'
 import { useModelFavorites } from '../../common/modelFavorites'
-import { buildAutomaticComposerModelPatch, needsAutomaticComposerModel, resolveComposerModelOption } from './composerModelSelection'
+import { applyLinkedImageAspect, buildAutomaticComposerModelPatch, needsAutomaticComposerModel, resolveComposerModelOption } from './composerModelSelection'
+import { mediaResultRatio } from './aspectRatio'
 import NodeParameterControls from './NodeParameterControls'
 import { COMPACT_DETAILS_ZOOM } from '../components/canvasNodeLevelOfDetail'
 
@@ -44,15 +45,28 @@ export default function NodeInlineComposer({ node, selected, pinned, visualSize 
   const modelOptions = useCachedModelOptions(getGenerationNodeCatalogKind(node.kind))
   const favorites = useModelFavorites()
   const modelOption = React.useMemo(() => resolveComposerModelOption(node, modelOptions, favorites), [node, modelOptions, favorites])
+  // Older assets may still be decoding when the wire is released. Read the source once.
+  const pendingRatio = useGenerationCanvasStore(state => {
+    if (node.meta?.linkedImageAspectRatio !== 'pending' || node.result?.url) return null
+    const edge = state.edges.find(item => item.target === node.id)
+    const source = edge && state.nodes.find(item => item.id === edge.source)
+    return source ? mediaResultRatio(source) : null
+  })
   // Commit automatic defaults independently of selection. Both presentations and
   // generation then use the same saved model, including old turnaround nodes.
   React.useLayoutEffect(() => {
-    if (!modelOption) return
+    if (!modelOption && !pendingRatio) return
     const state = useGenerationCanvasStore.getState()
     const latest = state.nodes.find(candidate => candidate.id === node.id)
-    if (!latest || !needsAutomaticComposerModel(latest.meta || {})) return
-    state.updateNode(node.id, buildAutomaticComposerModelPatch(latest, modelOption, modelOptions, state.nodes, state.edges), { undo: false })
-  }, [modelOption, modelOptions, node.id, node.meta?.pendingCharacterTurnaroundDefaults])
+    if (!latest) return
+    let meta = latest.meta
+    if (modelOption && needsAutomaticComposerModel(meta || {})) {
+      meta = buildAutomaticComposerModelPatch(latest, modelOption, modelOptions, state.nodes, state.edges).meta
+    }
+    if (pendingRatio && meta?.linkedImageAspectRatio === 'pending') meta = { ...meta, linkedImageAspectRatio: pendingRatio }
+    if (modelOption && meta?.linkedImageAspectRatio) meta = applyLinkedImageAspect({ ...latest, meta }, modelOption)
+    if (meta !== latest.meta) state.updateNode(node.id, { meta }, { undo: false })
+  }, [modelOption, modelOptions, node.id, node.meta?.pendingCharacterTurnaroundDefaults, node.meta?.linkedImageAspectRatio, pendingRatio])
   const { anchorRef: ref, canvasZoom, shiftX } = useComposerViewportPlacement({ node, visualSize, inline: pinned || !selected, sideOutset: INLINE_COMPOSER_SIDE_OUTSET })
   const [intent, setIntent] = React.useState<InlineComposerIntent | null>(null)
   const referenceDock = inlineReferenceDock(node)

@@ -3,7 +3,7 @@ import type { PetFrame } from './petFrames'
 import type { PetPoint } from './petPaths'
 import { distance, PET_SIZE } from './petStage'
 
-// Observe the existing pointer at the boundaries of a short performance.
+// Observe the pointer throughout each reveal, including between beats.
 // The result never claims a click, moves a hit area or waits for a response.
 export function peekGame() {
   let noticed = false

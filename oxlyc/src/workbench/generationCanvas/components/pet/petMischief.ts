@@ -1,8 +1,9 @@
 import { MEDIA_SPACE_START_EVENT } from '../../../../media/mediaSpaceGesture'
 import type { PetPoint } from './petPaths'
-import { distance, type Garden } from './petStage'
+import type { Garden } from './petStage'
 import { planVisit, type NodeVisit } from './petVisits'
-import type { Beat } from './petStories'
+import { prankBeats, prankClock, prankStories, type PrankBeat } from './petPrankPlan'
+import { stagePrank } from './petPrankScene'
 import { snacks, type Snack } from './petGnaw'
 import { GRIP_MOUTH } from './petGrip'
 import { biteMark } from './petBiteMark'
@@ -11,63 +12,38 @@ const tossProps = ['brick', 'bomb', 'hammer', 'duck', 'bunny'] as const
 export type TossProp = typeof tossProps[number]
 export type Trick = 'kick' | 'push' | 'nibble' | 'toss'
 export type Toss = { item: TossProp; fromX: number; fromY: number; xRatio: number; yRatio: number }
-type Cue = Beat & { impact?: boolean }
-const shocked: Cue = { pose: 'pout', ms: 2100, line: 'tantrum' }
-const tricks: Record<Exclude<Trick, 'nibble'>, Cue[]> = {
-  kick: [
-    { pose: 'tease', ms: 680 }, { pose: 'pout', ms: 690 }, { pose: 'land', ms: 255 },
-    { pose: 'flail', ms: 225 }, { pose: 'flail', ms: 310, impact: true, effect: 'stars' },
-    { pose: 'blink', ms: 490 }, shocked, { pose: 'hide', ms: 1450 },
-  ],
-  push: [
-    { pose: 'tease', ms: 870 }, { pose: 'inhale', ms: 390 }, { pose: 'brace', ms: 380 },
-    { pose: 'reachOut', ms: 420, impact: true }, { pose: 'blink', ms: 220 }, shocked,
-  ],
-  toss: [
-    { pose: 'hide', ms: 620 }, { pose: 'wink', ms: 1040, line: 'toss' },
-    { pose: 'land', ms: 310 }, { pose: 'twirl', ms: 2000, impact: true },
-    { pose: 'giggle', ms: 1150 }, { pose: 'wink', ms: 1600 },
-  ],
-}
-
-// Compose AFTER the board's translate. Never write positions, styles, undo
-// history or media. Cancelling these handles exposes the current React layout.
-function scatter(field: Garden, scene: NodeVisit) {
-  const sign = scene.edge === 'left' ? 1 : -1
-  return field.nodes.flatMap(({ element, left, right, top, bottom }, i) => {
-    if (!element?.isConnected) return []
-    const force = element === scene.card ? 1 : .6 + Math.random() * .4
-    const angle = (i % 2 ? -1 : 1) * (14 + 22 * Math.random()) * force
-    const x = sign * Math.min(145, (right - left) * .38) * force
-    const y = (i % 3 ? -1 : 1) * Math.min(94, (bottom - top) * .33) * force
-    const transform = (f: number) => `translate(${x * f}px, ${y * f}px) rotate(${angle * f}deg)`
-    return [element.animate([0, 1.36, .74, 1.09, 1].map(f => ({ transform: transform(f) })), {
-      composite: 'add', easing: 'ease-out', duration: 690, fill: 'forwards',
-      delay: Math.min(340, distance(scene.anchor, { x: (left + right) / 2, y: (top + bottom) / 2 }) * .32),
-    })]
-  })
-}
+const toss: PrankBeat[] = [
+  { pose: 'hide', ms: 620 }, { pose: 'wink', ms: 1040, line: 'toss' },
+  { pose: 'land', ms: 310 }, { pose: 'twirl', ms: 2000, impact: true },
+  { pose: 'giggle', ms: 1150 }, { pose: 'wink', ms: 1600 },
+]
 
 // Scallops follow the mouth in node-local coordinates, also on zoomed boards.
 // Extend the other edges past the caption, sockets and controls.
 function bite(scene: NodeVisit, snack: Snack, count: number, rise: number) {
   const { card, rect, anchor, edge } = scene
   const scale = card.offsetWidth / (rect.right - rect.left)
-  const y = (anchor.y - GRIP_MOUTH - rise - rect.top) * scale
-  const size = Math.min(snack === 'gulp' ? 16 : 12, 4 + count * .85)
-  const radius = Math.min(card.offsetWidth / 8, size * scale, y / 2.5, (card.offsetHeight - y) / 2.5)
-  const side = edge === 'left' ? 1 : -1
-  const x = side === 1 ? 0 : card.offsetWidth
+  const top = edge === 'top'
+  const along = (top ? anchor.x - rect.left : anchor.y - GRIP_MOUTH - rise - rect.top) * scale
+  const length = top ? card.offsetWidth : card.offsetHeight
+  // Even the widest bite (2.25 radii) must stay under the lip during
+  // recoil. Limit the depth to one screen pixel at any canvas zoom.
+  const radius = Math.max(0, Math.min((top ? card.offsetHeight : card.offsetWidth) / 8,
+    Math.min(7, 3 + count * .85) * scale, along / 2.5, (length - along) / 2.5))
+  function point(depth: number, offset: number) {
+    if (top) return `${along + offset}px ${depth}px`
+    return `${edge === 'left' ? depth : card.offsetWidth - depth}px ${along + offset}px`
+  }
   const points = ['-200% -200%', '300% -200%', '300% 300%', '-200% 300%']
-  const cut = [`${x - side * 150}px ${y - 2.5 * radius}px`]
-  for (const [dx, dy] of biteMark(snack, count, radius)) cut.push(`${x + side * dx}px ${y + dy}px`)
-  cut.push(`${x - side * 150}px ${y + 2.5 * radius}px`)
-  points.splice(side === 1 ? 4 : 2, 0, ...(side === 1 ? cut.reverse() : cut))
+  const cut = [point(-150, -2.5 * radius)]
+  const depthScale = Math.min(.17, scale / Math.max(1, 2.25 * radius))
+  for (const [depth, offset] of biteMark(snack, count, radius)) cut.push(point(depth * depthScale, offset))
+  cut.push(point(-150, 2.5 * radius))
+  points.splice(top ? 1 : edge === 'left' ? 4 : 2, 0, ...(edge === 'left' ? cut.reverse() : cut))
   const mask = { clipPath: `polygon(${points.join(',')})` }
   return card.animate([mask, mask], { duration: 1, fill: 'forwards' })
 }
 
-const idleMs = 90_000
 
 // Alternate bites with a shuffled set of other tricks. Only count a trick
 // when the prop actually leaves her hand or her foot/teeth reach the card.
@@ -93,14 +69,17 @@ export function canvasCovered(host: HTMLElement) {
   return !!(host.closest('[data-media-preview-open="true"]') || document.querySelector('[aria-modal="true"], [data-canvas-orb-board]'))
 }
 
-function canvasBusy(host: HTMLElement) {
+export function canvasBusy(host: HTMLElement) {
   return !!(canvasCovered(host) || host.querySelector('[data-status="running"], [data-status="queued"], [data-tidying="true"]') ||
     [...host.querySelectorAll('video, audio')].some(el => el instanceof HTMLMediaElement && !el.paused && !el.loop))
 }
 
 export function petMischief(host: HTMLElement, signal: AbortSignal, interrupt: () => void,
-  onToy: (toy: Toss | undefined) => void) {
-  let eligibleAt = Date.now() + idleMs
+  onToy: (toy: Toss | undefined) => void, layer: HTMLElement) {
+  const clock = prankClock()
+  const choose = prankStories()
+  let clearScene: (() => void) | undefined
+  let caughtUntil = 0
   let active: Trick | undefined
   let grip: NodeVisit | undefined
   let editing = false
@@ -113,6 +92,8 @@ export function petMischief(host: HTMLElement, signal: AbortSignal, interrupt: (
   let taste = Math.floor(Math.random() * snacks.length)
   let effects: Animation[] = []
   const restore = () => {
+    clearScene?.()
+    clearScene = undefined
     for (const effect of effects) effect.cancel()
     effects = []
   }
@@ -122,12 +103,12 @@ export function petMischief(host: HTMLElement, signal: AbortSignal, interrupt: (
     grip = undefined
     gripArea = undefined
     restore()
-    if (!quickBite) eligibleAt = Date.now() + idleMs
     quickBite = false
   }
   const resetIdle = () => {
-    eligibleAt = Date.now() + idleMs
-    if (active && !quickBite) interrupt()
+    clock.reset()
+    if (active && !grip) interrupt()
+    else if (grip) restore()
   }
   const dismissToy = () => {
     if (!toyVisible) return
@@ -135,13 +116,14 @@ export function petMischief(host: HTMLElement, signal: AbortSignal, interrupt: (
     onToy(undefined)
   }
   const activity = (event: Event) => {
+    if (clearScene || toyVisible) caughtUntil = Date.now() + 2700
     dismissToy()
     const key = (event.type === 'keydown' || event.type === 'keyup') && (event as KeyboardEvent).key !== 'Escape'
     const press = (event.type === 'pointerdown' || event.type === 'click') && (event as MouseEvent).button === 0
     const pet = grip && event.target instanceof Element && event.target.closest('[data-pet-layer]')
-    if (grip && (quickBite || ((key || press) && !pet))) {
-      eligibleAt = Date.now() + idleMs
-      if (quickBite && (pet || ((key || press) && event.target instanceof Node && !grip.card.contains(event.target)))) return
+    if (grip) {
+      clock.reset()
+      if (pet || (quickBite && (key || press) && event.target instanceof Node && !grip.card.contains(event.target))) return
       editing = true
       restore()
       return
@@ -149,13 +131,14 @@ export function petMischief(host: HTMLElement, signal: AbortSignal, interrupt: (
     resetIdle()
   }
   signal.addEventListener('abort', dismissToy, { once: true })
+  signal.addEventListener('abort', clear, { once: true })
   // Restore synchronously in capture, before any editor drag or zoom starts.
   for (const name of ['pointerdown', 'click', 'wheel', 'dragenter']) {
     document.addEventListener(name, activity, { capture: true, passive: true, signal })
   }
   document.addEventListener('pointermove', event => {
     if (grip) {
-      eligibleAt = Date.now() + idleMs
+      clock.reset()
       // Put the whole hit area back before the press. The teeth and crumbs
       // live outside the card and can keep moving throughout the drag.
       if (gripArea && quickBite && !event.buttons) {
@@ -170,9 +153,7 @@ export function petMischief(host: HTMLElement, signal: AbortSignal, interrupt: (
       if (!editing) { editing = true; restore() }
       return
     }
-    // Let the user move towards the pet and watch her finish. Restore when
-    // aiming at a shifted card so a click always lands on its real controls.
-    if (!active || active === 'toss' || (event.target instanceof Element && event.target.closest('[data-node-id]'))) activity(event)
+    activity(event)
   }, { capture: true, passive: true, signal })
   // The media/pan shortcut may own Space before our key listeners run.
   for (const name of ['keydown', 'keyup', MEDIA_SPACE_START_EVENT]) {
@@ -183,12 +164,15 @@ export function petMischief(host: HTMLElement, signal: AbortSignal, interrupt: (
   window.addEventListener('focus', resetIdle, { signal })
 
   function plan(field: Garden, feet: PetPoint) {
-    if (active || toyVisible || Date.now() < eligibleAt || document.hidden || !document.hasFocus()) return
+    const level = clock.due()
+    if (!level || active || toyVisible || document.hidden || !document.hasFocus()) return
     if (canvasBusy(host)) {
       resetIdle()
       return
     }
-    const candidates = field.nodes.filter(n => n.element && n.element.dataset.renderMode !== 'lightweight' && n.element.dataset.status !== 'error' &&
+    const candidates = field.nodes.filter(n => n.element && n.element.dataset.renderMode !== 'lightweight' &&
+      n.element.dataset.status !== 'error' && n.element.dataset.status !== 'recoverable' &&
+      ['image', 'video', 'audio', 'text'].includes(n.element.dataset.kind || '') &&
       n.right - n.left >= 50 && n.bottom - n.top >= 36)
     const nearby = (r: Garden['nodes'][number]) => Math.hypot(Math.max(0, r.left - feet.x, feet.x - r.right),
       Math.max(0, r.top - feet.y, feet.y - r.bottom))
@@ -197,11 +181,14 @@ export function petMischief(host: HTMLElement, signal: AbortSignal, interrupt: (
       scene = planVisit(field, feet, 'wander', n.element?.dataset.nodeId, undefined, true)
       if (scene) break
     }
-    const trick = rotation.pick(!!scene, Math.random())
+    const trick: Trick = level === 'small' || !scene ? rotation.pick(!!scene, Math.random())
+      : Math.random() < .5 ? 'kick' : 'push'
     if (trick === 'toss') scene = undefined
+    const story = scene && trick !== 'nibble' ? choose(level) : undefined
     active = trick
     const impact = () => {
-      rotation.commit(trick)
+      clock.played()
+      if (level === 'small') rotation.commit(trick)
       if (!scene) {
         toyVisible = true
         onToy({
@@ -210,12 +197,13 @@ export function petMischief(host: HTMLElement, signal: AbortSignal, interrupt: (
         })
         return
       }
-      effects = scatter(field, scene)
+      if (story) clearScene = stagePrank(layer, field, scene, level, story, resetIdle)
     }
-    return { scene, trick, beats: trick === 'nibble' ? [] : tricks[trick], impact }
+    return { scene, trick, level, story, beats: story ? prankBeats(story, trick === 'kick') : toss, impact }
   }
   function latch(scene: NodeVisit, quick = false) {
     const snack = snacks[taste]
+    const idleSnack = active === 'nibble'
     quickBite = quick
     active = 'nibble'
     grip = scene
@@ -223,9 +211,12 @@ export function petMischief(host: HTMLElement, signal: AbortSignal, interrupt: (
     gripArea = { left: rect.left, top: rect.top, scale: host.clientWidth ? rect.width / host.clientWidth : 1 }
     editing = scene.card.matches(':hover, :focus-within, [data-selected="true"]')
     let hits = 0
-    return { snack, chomp(rise: number) {
+    return { snack, letGo: restore, chomp(rise: number) {
       if (++hits === 1) {
-        if (!quick) rotation.commit('nibble')
+        if (idleSnack) {
+          clock.played()
+          rotation.commit('nibble')
+        }
         taste = (taste + 1) % snacks.length
       }
       if (!editing && !scene.card.matches(':hover, :focus-within, [data-selected="true"]')) {
@@ -235,5 +226,6 @@ export function petMischief(host: HTMLElement, signal: AbortSignal, interrupt: (
     } }
   }
   return { plan, clear, latch, get active() { return !!active }, get gripping() { return !!grip },
+    get caught() { return Date.now() < caughtUntil },
     get canSnack() { return !active } }
 }

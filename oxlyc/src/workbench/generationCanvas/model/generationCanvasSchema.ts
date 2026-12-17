@@ -138,6 +138,7 @@ export const nodeGroupSchema = z.object({
     h: z.number(),
   }).optional(),
   collapsed: z.boolean().optional(),
+  layoutLocked: z.boolean().optional(),
   // 组入参声明（真边仍是普通 node→node 边）；旧快照无 → undefined。
   inputLinks: z.array(z.object({
     sourceNodeId: z.string().min(1),

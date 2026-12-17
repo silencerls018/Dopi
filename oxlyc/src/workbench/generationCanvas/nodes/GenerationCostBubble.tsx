@@ -5,9 +5,9 @@ import { useWorkDotPreference } from '../../../ui/animation/workDotMatrixPrefere
 import type { CostDisplay } from './useGenerationCost'
 import './generationCostBubble.css'
 
-type Props = { id: string; anchor: React.RefObject<HTMLButtonElement | null>; value: CostDisplay; pinned: boolean }
+type Props = { id: string; anchor: React.RefObject<HTMLButtonElement | null>; value: CostDisplay; pinned: boolean; advisory?: boolean }
 
-export function GenerationCostBubble({ id, anchor, value, pinned }: Props) {
+export function GenerationCostBubble({ id, anchor, value, pinned, advisory }: Props) {
   const { t, i18n } = useTranslation()
   const box = React.useRef<HTMLDivElement>(null)
   const animate = useWorkDotPreference().enabled
@@ -46,7 +46,11 @@ export function GenerationCostBubble({ id, anchor, value, pinned }: Props) {
   const waiting = ['loading', 'uploading', 'checking'].includes(value.state)
   const problem = value.state === 'unavailable' || price?.insufficient
   const amount = price && new Intl.NumberFormat(i18n.language, { maximumSignificantDigits: 8 }).format(price.amount)
-  const note = price?.insufficient ? tr('insufficient') : pinned && price?.ticket ? tr('submit') : ''
+  const note = [
+    price?.listPriceOnly && tr('listPriceOnly'),
+    price?.insufficient && tr('insufficient'),
+    pinned && !waiting && (advisory || (price?.ticket && !price.insufficient)) && tr('submit'),
+  ].filter(Boolean).join(' · ')
   return createPortal(
     <div
       ref={box}
@@ -78,7 +82,7 @@ export function GenerationCostBubble({ id, anchor, value, pinned }: Props) {
             ) : (
               <>
                 <span>{price.variants > 1 ? tr('times', price.variants) : tr('estimate')}</span>
-                <strong>{amount}</strong>
+                <strong>{price.upperBound ? '≤ ' : ''}{amount}</strong>
                 <span className="generation-cost__unit">{price.unit === 'points' ? tr('points') : price.unit}</span>
               </>
             )
@@ -89,7 +93,7 @@ export function GenerationCostBubble({ id, anchor, value, pinned }: Props) {
                   ? tr('upload', value.images)
                   : tr('audio')
                 : value.state === 'unavailable'
-                  ? value.message || tr(pinned ? 'retry' : 'unavailable')
+                  ? value.message || tr(advisory ? 'unquoted' : pinned ? 'retry' : 'unavailable')
                   : tr(value.state)}
             </span>
           )}

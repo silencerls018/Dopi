@@ -117,13 +117,18 @@ export async function runtimeParameters(client, { timeoutMs = 10_000 } = {}) {
 // aggregate_params.provider_id. Values captured from live traffic.
 export const AUTOMATIC_MODEL_PROTOCOL = Object.freeze({ key: '9', ndt: 9, provider: '' });
 
+// Creation, model changes and follow-ups must agree. Only explicit work requests may opt out of chat.
+function conversationMode(mode) {
+  return mode === 'work' ? { id: '3', agent: 1, chat: false } : { id: '1', agent: 2, chat: true };
+}
+
 // The create-conversation handshake requires a complete top-level `ext` plus
 // `user_context`; omitting either silently merges the message into the current
 // conversation instead of creating one.
 export function conversationExt(model, localMessageId, workspace, options = {}) {
   const skillPaths = options.skillPaths || [`${HOME}/${currentApp().name}/skills`, `${HOME}/.agents/skills`];
   const sandboxAuthType = resolvePermission(options.permission);
-  const context = options.taskContext;
+  const context = options.taskContext ?? (options.mode === 'work' ? undefined : { runtime: 'cloud' });
   const cloud = context?.runtime === 'cloud';
   const gtp = {
     action: 0,
@@ -195,7 +200,7 @@ export function conversationExt(model, localMessageId, workspace, options = {}) 
     ...(options.goalId ? { leading_accessory_tags: JSON.stringify([{ tag: 'goal', display_text: '目标' }]) } : {}),
     general_task_param: JSON.stringify(gtp),
     use_deep_think: String(model.ndt),
-    agent_mode: options.mode === 'chat' ? '2' : '1',
+    agent_mode: String(conversationMode(options.mode).agent),
     sub_conv_firstmet_type: '1',
     collection_id: '',
     is_finish: '1',
@@ -325,7 +330,7 @@ const SEND_EXPRESSION = `(async () => {
       }],
       option: {
         create_time_ms: Date.now(),
-        agent_mode: args.mode === 'chat' ? 2 : 1,
+        agent_mode: args.mode.agent,
         need_deep_think: args.model.ndt,
         unique_key: crypto.randomUUID(),
         recovery_option: { is_recovery: false, req_create_time_sec: Math.floor(Date.now() / 1000), append_sse_event_scene: 0 },
@@ -336,7 +341,10 @@ const SEND_EXPRESSION = `(async () => {
         ...(args.ext?.active_goal_id ? { active_goal_id: args.ext.active_goal_id } : {}),
         conversation_init_option: !args.conversationId ? JSON.parse(args.ext.conversation_init_option) : undefined,
         conversation_init_ext: !args.conversationId
-          ? { model_item_key: args.model.key, reasoning_effort: args.reasoningEffort || '5', mode_id: args.mode === 'chat' ? '1' : '3',
+          ? args.mode.chat
+            ? { mode_id: args.mode.id, ...(args.model.key ? { model_item_key: args.model.key } : {}),
+                ...(args.reasoningEffort ? { reasoning_effort: args.reasoningEffort } : {}) }
+            : { model_item_key: args.model.key, reasoning_effort: args.reasoningEffort || '5', mode_id: args.mode.id,
             ...(args.ext ? { agent_task_param: JSON.stringify(JSON.parse(args.ext.general_task_param).agent_task_param) } : {}) }
           : undefined,
         model_config: hasModelMetadata
@@ -345,8 +353,10 @@ const SEND_EXPRESSION = `(async () => {
           : args.reasoningEffort ? { model_item_key: args.model.key, reasoning_effort: Number(args.reasoningEffort) } : undefined,
         aggregate_params: hasModelMetadata
           ? { provider_id: args.model.provider || '', model_item_key: args.model.key,
-            mode_id: args.mode === 'chat' ? '1' : '3', agent_mode: args.mode === 'chat' ? '2' : '1', conversation_mode: '', reasoning_effort: args.reasoningEffort || '' }
-          : (args.model.provider || args.reasoningEffort)
+            mode_id: args.mode.id, agent_mode: String(args.mode.agent), conversation_mode: '', reasoning_effort: args.reasoningEffort || '' }
+          : args.mode.chat && !args.model.key
+            ? { mode_id: args.mode.id, agent_mode: String(args.mode.agent) }
+            : (args.model.provider || args.reasoningEffort)
             ? { provider_id: args.model.provider || '',
               ...(args.reasoningEffort ? { reasoning_effort: args.reasoningEffort } : {}) }
             : undefined,
@@ -492,7 +502,7 @@ const MODIFY_EXPRESSION = `(async () => {
           conversation_id: args.conversationId,
           conversation_type: 3,
           bot_conversation_type: 3,
-          mode_id: '3',
+          mode_id: args.mode.id,
           model_item_key: args.modelKey,
           reasoning_effort: args.reasoningEffort || '5',
         },
@@ -552,7 +562,7 @@ export function defaultWorkspace() {
   return `${HOME}/${currentApp().name}/chats/${new Date().toISOString().slice(0, 10)}/cli-${Date.now()}`;
 }
 
-export async function sendChatCompletion(client, { conversationId, message, model, reasoningEffort, timeoutMs, waitForReply = true, workspace, skillPaths, permission, localConnectors, sandboxId, sharedFolderPath, localConversationId, localMessageId, debug, withExt, onReceipt, onDispatch, resumeRequest, runId, taskContext, attachmentBlocks, goalId, mode = 'work' }) {
+export async function sendChatCompletion(client, { conversationId, message, model, reasoningEffort, timeoutMs, waitForReply = true, workspace, skillPaths, permission, localConnectors, sandboxId, sharedFolderPath, localConversationId, localMessageId, debug, withExt, onReceipt, onDispatch, resumeRequest, runId, taskContext, attachmentBlocks, goalId, mode = 'chat' }) {
   const runtime = await runtimeParameters(client);
   localMessageId ||= crypto.randomUUID();
   const receiptBinding = client.subscribe && onReceipt ? '__doubaoReceipt_' + crypto.randomUUID().replaceAll('-', '') : null;
@@ -567,9 +577,11 @@ export async function sendChatCompletion(client, { conversationId, message, mode
     });
   }
   const createNew = !conversationId;
+  if (conversationMode(mode).chat && model.key === AUTOMATIC_MODEL_PROTOCOL.key && model.ndt === AUTOMATIC_MODEL_PROTOCOL.ndt)
+    model = { ndt: 0 };
   const expression = buildExpression(SEND_EXPRESSION, {
-    receiptBinding, resumeRequest, runId, mode,
-    mediaAbility: mode === 'chat' && !resumeRequest && taskContext?.runtime === 'cloud' ? taskContext.mediaAbility : undefined,
+    receiptBinding, resumeRequest, runId, mode: conversationMode(mode),
+    mediaAbility: mode !== 'work' && !resumeRequest && taskContext?.runtime === 'cloud' ? taskContext.mediaAbility : undefined,
     url: `${CHAT_URL}?${runtime.query}`,
     botId: BOT_ID,
     conversationId: conversationId || null,
@@ -618,12 +630,13 @@ export async function sendChatCompletion(client, { conversationId, message, mode
 }
 
 // reasoning_effort values observed from the app: 低=3 中=4 高=5 极高=6 最高=7.
-export async function switchConversationModel(client, conversationId, modelKey, reasoningEffort) {
+export async function switchConversationModel(client, conversationId, modelKey, reasoningEffort, mode = 'chat') {
   const runtime = await runtimeParameters(client);
   const result = await client.evaluate(buildExpression(MODIFY_EXPRESSION, {
     url: `${MODIFY_URL}?${runtime.query}`,
     conversationId,
     modelKey,
+    mode: conversationMode(mode),
     reasoningEffort: reasoningEffort || null,
   }));
   if (!result || result.status !== 200) {

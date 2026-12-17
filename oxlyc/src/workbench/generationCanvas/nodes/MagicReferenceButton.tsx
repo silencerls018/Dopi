@@ -2,6 +2,10 @@ import React from 'react'
 import { createPortal } from 'react-dom'
 import { IconAlertCircle, IconLibrary, IconPhoto, IconX } from '@tabler/icons-react'
 import { useTranslation } from 'react-i18next'
+import { getDesktopBridge } from '../../../desktop/bridge'
+import { imageCopyMap } from '../../../../electron/shared/drama/imageReferenceCopies'
+import { verifiedReferenceIntent } from './referenceFileChoices'
+import { isAssetCategory } from '../../assets/categorySource'
 import { SmartReferenceTrigger } from './SmartReferenceTrigger'
 import { toast } from '../../../ui/toast'
 import { applyMagicReferences } from './applyMagicReferences'
@@ -45,7 +49,7 @@ function candidateLocation(candidate: ProjectReferenceCandidate, source: string)
   }
 }
 
-type LinkReport = { choices: MagicReferenceIntent[]; issues: ReferenceIssue[]; linked: Map<string, string> }
+type LinkReport = { choices: MagicReferenceIntent[]; issues: ReferenceIssue[]; linked: Map<string, string>; copies?: ReadonlyMap<string, string> }
 
 // A background update can turn a plain @name into a URL chip while the picker is open.
 function sameChoice(open: MagicReferenceIntent, live: MagicReferenceIntent): boolean {
@@ -58,6 +62,8 @@ export function MagicReferenceButton({ node, assets, assetsLoading = false, comp
   const buttonRef = React.useRef<HTMLButtonElement | null>(null)
   const [request, setRequest] = React.useState<{ projectId: string; canvasId: string; nodeId: string } | null>(null)
   const [report, setReport] = React.useState<LinkReport | null>(null)
+  const [comparing, setComparing] = React.useState(false)
+  const comparison = React.useRef<symbol | null>(null)
   const open = report !== null
   const nodes = useGenerationCanvasStore(state => open ? state.nodes : null)
   const edges = useGenerationCanvasStore(state => open ? state.edges : null)
@@ -81,7 +87,11 @@ export function MagicReferenceButton({ node, assets, assetsLoading = false, comp
     const live = graph.nodes.find(item => item.id === node.id)
     if (live && !live.locked) return { live, nodes: graph.nodes, edges: graph.edges, canvases: owner.canvases }
   }, [projectId, activeCanvasId, node.id])
-  React.useEffect(() => { setReport(null) }, [activeCanvasId, projectId, node.id])
+  React.useEffect(() => {
+    setReport(null)
+    setComparing(false)
+    return () => { comparison.current = null }
+  }, [activeCanvasId, projectId, node.id])
   const hasSyntax = hasMagicReferenceSyntax(node.prompt || '')
 
   React.useEffect(() => {
@@ -101,14 +111,30 @@ export function MagicReferenceButton({ node, assets, assetsLoading = false, comp
     }
   }, [open])
 
-  const connect = React.useCallback(() => {
+  const connect = React.useCallback(async () => {
     const current = liveTarget()
     if (!current) return
-    const intents = readIntents(current.live, current.nodes, current.edges, current.canvases)
+    let intents = readIntents(current.live, current.nodes, current.edges, current.canvases)
     if (!intents.length) {
       toast(t(hasMagicReferenceSyntax(current.live.prompt || '')
         ? 'generationCommon.composer.magicReferenceNoMatches' : 'generationCommon.composer.magicReferenceNoMentions'), 'info')
       return
+    }
+    const urls = new Set(intents.flatMap(intent => intent.candidates.length < 2 ? [] :
+      intent.candidates.filter(row => row.assetKind === 'image').map(row => row.url)))
+    let copies: ReadonlyMap<string, string> | undefined
+    if (urls.size > 1) {
+      const ticket = Symbol()
+      comparison.current = ticket
+      setComparing(true)
+      copies = await imageCopyMap(projectId, [...urls], getDesktopBridge()?.assets?.identicalProjectImages)
+      if (comparison.current !== ticket) return
+      setComparing(false)
+      const fresh = liveTarget()
+      if (!fresh) return
+      // Never apply offsets or edges from a prompt that changed while the files were being checked.
+      intents = readIntents(fresh.live, fresh.nodes, fresh.edges, fresh.canvases)
+        .map(intent => verifiedReferenceIntent(intent, copies))
     }
     const unique = intents.flatMap(intent => {
       if (offersReferenceChoice(intent)) return []
@@ -128,7 +154,7 @@ export function MagicReferenceButton({ node, assets, assetsLoading = false, comp
       for (const intent of unique) {
         if (!failed.has(intent.key)) linked.set(intent.key, intent.candidates[0].url)
       }
-      setReport({ choices, issues, linked })
+      setReport({ choices, issues, linked, copies })
     } else if (result.connected) {
       toast(t('generationCommon.composer.magicReferenceConnected', { count: result.connected }), 'success')
     } else if (result.already || intents.every(intent => intent.connectedKey)) {
@@ -165,7 +191,7 @@ export function MagicReferenceButton({ node, assets, assetsLoading = false, comp
       } else {
         issues.push({ intent: original, reason })
       }
-      return choices.length || issues.length ? { choices, issues, linked } : null
+      return choices.length || issues.length ? { ...previous, choices, issues, linked } : null
     })
     if (success) toast(t('generationCommon.composer.magicReferenceConnected', { count: 1 }), 'success')
   }, [liveTarget, readIntents, node.id, t])
@@ -173,7 +199,8 @@ export function MagicReferenceButton({ node, assets, assetsLoading = false, comp
   const rect = buttonRef.current?.getBoundingClientRect()
   const above = rect && window.innerHeight - rect.bottom < 340 && rect.top > window.innerHeight - rect.bottom
   const choices = React.useMemo(() => nodes && edges && canvases && report?.choices.length && !node.locked ? readIntents(node, nodes, edges, canvases)
-    .filter(item => report.choices.some(open => sameChoice(open, item))) : [], [nodes, edges, canvases, node, readIntents, report])
+    .filter(item => report.choices.some(open => sameChoice(open, item)))
+    .map(intent => verifiedReferenceIntent(intent, report.copies)) : [], [nodes, edges, canvases, node, readIntents, report])
   const pending = report && new Set([
     ...report.issues.map(issue => issue.intent.key),
     ...report.choices.filter(item => !report.linked.has(item.key)).map(item => item.key),
@@ -229,7 +256,10 @@ export function MagicReferenceButton({ node, assets, assetsLoading = false, comp
                   {intent.candidates.map((candidate) => {
                     const media = { name: candidate.title, renderUrl: candidate.url, kind: candidate.assetKind, thumbUrl: candidate.node.result?.thumbnailUrl }
                     const connected = candidate.key === intent.connectedKey
-                    const source = candidate.publishedCardId || candidate.node.meta?.dramaAssetId
+                    const category = candidate.node.categoryId || 'shots'
+                    const source = candidate.currentCanvas && (isAssetCategory(category) || category === 'shots')
+                      ? t(`libraries.sidebar.builtinCategory.${category}` as 'libraries.sidebar.builtinCategory.shots')
+                      : candidate.publishedCardId || candidate.node.meta?.dramaAssetId
                       ? t('generationCommon.composer.magicReferenceDramaLibrary')
                       : candidate.currentCanvas ? t('generationCommon.composer.magicReferenceCurrentCanvas') : candidate.canvasName
                     const location = candidateLocation(candidate, source)
@@ -276,12 +306,12 @@ export function MagicReferenceButton({ node, assets, assetsLoading = false, comp
         node={node}
         buttonRef={buttonRef}
         compact={compact}
-        busy={request !== null}
+        busy={request !== null || comparing}
         animated
         aria-haspopup="dialog"
         aria-expanded={Boolean(popover)}
         data-has-mentions={hasSyntax ? 'true' : 'false'}
-        disabled={request !== null || node.locked}
+        disabled={request !== null || comparing || node.locked}
         onClick={(event) => {
           event.stopPropagation()
           setReport(null)

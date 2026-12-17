@@ -7,15 +7,12 @@ import { trackCanvasInteractions } from './canvasInteractionQuiet'
 import { DISABLE_SELECTION_DIMMING_TRIAL } from './selectionDimmingTrial'
 import { useCanvasPerformanceStore } from '../../../media/canvasPerformanceStore'
 import { useTranslation } from 'react-i18next'
-import { toast } from '../../../ui/toast'
 import { cn } from '../../../utils/cn'
 import { WORKSPACE_FILE_DRAG_MIME } from '../../explorer/workspaceFileDrag'
 import { ASSET_LIBRARY_DRAG_MIME } from '../../assets/assetLibraryDrag'
 import { CanvasProjectAssetsSession } from '../../assets/CanvasProjectAssetsSession'
 import { handleCanvasStageDrop } from './canvasStageDrop'
-import type { GenerationNodeKind } from '../model/generationCanvasTypes'
 import { getGenerationNodeComponent } from '../nodes/renderRegistry'
-import { completeNodeConnection } from '../nodes/completeNodeConnection'
 import { useGenerationCanvasStore } from '../store/generationCanvasStore'
 import { useBatchPlanPreviewStore } from './batchPlanPreview'
 import { useCanvasGroupActions } from './useCanvasGroupActions'
@@ -27,7 +24,7 @@ import { anyNodeVisibleInViewport, useAutoFitOnLoad } from './useAutoFitOnLoad'
 import { useCanvasShortcuts } from './useCanvasShortcuts'
 import { useCanvasPointerInteractions } from './useCanvasPointerInteractions'
 import { useCanvasContextNodeMenu } from './useCanvasContextNodeMenu'
-import { useDragToConnect, type CanvasConnectionEmptyDrop } from './useDragToConnect'
+import { useDragToConnect } from './useDragToConnect'
 import { CanvasEmptyState } from './CanvasEmptyState'
 import { CanvasNavigationStack } from './CanvasNavigationStack'
 import { SelectionPromptSaveController } from './SelectionPromptSaveController'
@@ -54,8 +51,9 @@ import { CanvasBatchGenerateDock } from './CanvasBatchGenerateDock'
 import { useCanvasProductionActions } from './useCanvasProductionActions'
 import { useCanvasScreenshotCapture } from './useCanvasScreenshotCapture'
 import { useCanvasContextUpload } from './useCanvasContextUpload'
-import { categoryAllowsCreation, categoryDefaultCreationKind } from '../model/categoryCreationPolicy'
-import { CanvasNodeCreationMenus, type CanvasConnectionCreateMenu } from './CanvasNodeCreationMenus'
+import { categoryDefaultCreationKind } from '../model/categoryCreationPolicy'
+import { CanvasNodeCreationMenus } from './CanvasNodeCreationMenus'
+import { useCanvasNodeCreationMenus } from './useCanvasNodeCreationMenus'
 import { useCanvasComposerPreference } from '../store/canvasComposerPreference'
 import { useCanvasFocusMode } from './canvasFocusMode'
 import { usePromptGroupShortcut } from './usePromptGroupShortcut'
@@ -63,26 +61,27 @@ import { CanvasSceneSwitcher } from './CanvasSceneSwitcher'
 import { useCanvasEdgeVisibility } from './useCanvasEdgeVisibility'
 import { useSelectionFocusMode } from './selectionFocusPreference'
 import { CanvasConnectionHighlights } from './CanvasConnectionHighlights'
+import { useWireSource } from './pet/petWireSurface'
+import { useConnectionStyle, useFilmInteraction } from './connectionHighlightPreference'
+import { useFlowPaused } from './useFlowPaused'
+import { PlasmaScene } from './PlasmaScene'
+import { CanvasCategoryReferences } from './CanvasCategoryReferences'
 import { CanvasMultiSelectionBounds } from './CanvasMultiSelectionBounds'
 import { isCanvasPointerLockedTarget } from './canvasPointerGestureModel'
 import { CANVAS_MIN_ZOOM, CANVAS_RESET_ZOOM } from './canvasDoubleClickViewport'
 import { CanvasEdgeAutoPanContext, useCanvasEdgeAutoPanController } from './CanvasEdgeAutoPan'
 import { CANVAS_BACKGROUND_COLOR_VALUES, useCanvasAppearancePreference } from './canvasAppearancePreference'
 import { resolveCanvasCursorSet, useCanvasCursorPreference, useCustomCanvasCursor } from './canvasCursorPreference'
-import { queueCanvasNodeForChat } from './canvasChatConnectionTarget'
-import { availableConnectionCreateKinds } from './connectionCreateMenuKinds'
-import { useCanvasConnectionCancellation } from './useCanvasConnectionCancellation'
 import { CanvasStarfieldBackground } from './CanvasStarfieldBackground'
 import type { EndTimeViewControl } from './CanvasEndTimeBackground'
 import { isStarfieldActive } from './canvasAppearancePreference'
-import { requestWhiteboardAutoOpen } from '../nodes/whiteboard/whiteboardOpenRequest'
-import { canDeriveDepthVideo, createDepthVideoNode } from '../nodes/depthVideoNode'
 import '../styles/generationCanvas.css'
 import '../styles/dragIsolationTrial.css'
 import { DRAG_ISOLATION_TRIAL } from './dragIsolationTrial'
 import { DiagnosticEmptyNode } from '../nodes/DiagnosticEmptyNode'
 import { DragDiagnosticPanel } from './DragDiagnosticPanel'
 import { CanvasCategoryNavigation } from './categoryNavigation/CanvasCategoryNavigation'
+import { CanvasCategoryMoveFeedback } from './CanvasCategoryMoveFeedback'
 import { useComfyuiNodeLifecycle } from '../nodes/comfyui/useComfyuiNodeLifecycle'
 import { useCanvasChatFocus } from './useCanvasChatFocus'
 import { registerCanvasCamera } from '../../capability/liveCanvasView'
@@ -154,7 +153,6 @@ export default function GenerationCanvas({ readOnly = false }: GenerationCanvasP
   )
   const selectedNodeIds = useGenerationCanvasStore((state) => state.selectedNodeIds)
   const addNode = useGenerationCanvasStore((state) => state.addNode)
-  const startConnection = useGenerationCanvasStore((state) => state.startConnection)
   const clearSelection = useGenerationCanvasStore((state) => state.clearSelection)
   const selectNodesInRect = useGenerationCanvasStore((state) => state.selectNodesInRect)
   const deleteSelectedNodes = useGenerationCanvasStore((state) => state.deleteSelectedNodes)
@@ -171,6 +169,7 @@ export default function GenerationCanvas({ readOnly = false }: GenerationCanvasP
   const pendingConnectionSourceSide = useGenerationCanvasStore((state) => state.pendingConnectionSourceSide)
   const cancelConnection = useGenerationCanvasStore((state) => state.cancelConnection)
   const setGroupCollapsed = useGenerationCanvasStore((state) => state.setGroupCollapsed)
+  const renameGroup = useGenerationCanvasStore(state => state.renameGroup)
   const undo = useGenerationCanvasStore((state) => state.undo)
   const redo = useGenerationCanvasStore((state) => state.redo)
   const markReady = useGenerationCanvasStore((state) => state.markReady)
@@ -213,6 +212,10 @@ export default function GenerationCanvas({ readOnly = false }: GenerationCanvasP
     zoomRef,
     stageSizeRef,
   } = useCanvasViewport(activeCategoryId, nodes)
+  const wireNodeId = useWireSource(stageRef)
+  const art = useConnectionStyle()
+  const interact = useFilmInteraction()
+  const reduceMotion = useFlowPaused()
   const stickerTool = useCanvasStickerTool({ stageRef, categoryId: activeCategoryId, disabled: readOnly })
   const edgeAutoPan = useCanvasEdgeAutoPanController(stageRef, setViewport)
   const edgesForRender = React.useMemo(() => {
@@ -254,17 +257,9 @@ export default function GenerationCanvas({ readOnly = false }: GenerationCanvasP
     clearSelection,
   })
   const contextUpload = useCanvasContextUpload(activeCategoryId)
-  const [connectionCreateMenu, setConnectionCreateMenu] = React.useState<CanvasConnectionCreateMenu | null>(null)
-  useCanvasConnectionCancellation({
-    pendingConnectionSourceId,
-    connectionMenuOpen: Boolean(connectionCreateMenu),
-    cancelConnection,
-    closeConnectionMenu: () => { setConnectionCreateMenu(null); setContextNodeMenu(null) },
+  const { connectionCreateMenu, handleDropConnectionOnEmpty, menuProps } = useCanvasNodeCreationMenus({
+    activeCategoryId, stageRef, nodes, allEdges, contextNodeMenu, setContextNodeMenu, pendingConnectionSourceId, cancelConnection,
   })
-  React.useEffect(() => {
-    setContextNodeMenu(null)
-    setConnectionCreateMenu(null)
-  }, [activeCategoryId, setContextNodeMenu])
   const [activeEdge, setActiveEdge] = React.useState<ActiveEdge | null>(null)
   const activeEdgeId = activeEdge?.id ?? null
   const [minimapVisible, setMinimapVisible] = React.useState(true)
@@ -277,10 +272,6 @@ export default function GenerationCanvas({ readOnly = false }: GenerationCanvasP
     if (!activeEdgeId || (!edgeVisibility.manuallyHidden && edges.some((edge) => edge.id === activeEdgeId))) return
     setActiveEdge(null)
   }, [activeEdgeId, edges, edgeVisibility.manuallyHidden])
-
-  // allNodes 的最新值给 drag-connection 等效应读（offset/zoom/stageSize 的 ref 由 useCanvasViewport 提供）。
-  const allNodesRef = React.useRef(allNodes)
-  allNodesRef.current = allNodes
 
   const pointer = useCanvasPointerInteractions({
     smoothWheelZoom: starfieldActive && (canvasAppearance.starfieldStyle === 'space' || canvasAppearance.starfieldStyle === 'nebula'),
@@ -309,85 +300,17 @@ export default function GenerationCanvas({ readOnly = false }: GenerationCanvasP
     selectNodes,
   })
 
-
-  React.useEffect(() => {
-    if (!contextNodeMenu) return undefined
-    const closeMenu = (event?: Event) => {
-      const target = event?.target instanceof Element ? event.target : null
-      if (target?.closest('.generation-canvas-v2__context-node-menu')) return
-      setContextNodeMenu(null)
-    }
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') closeMenu()
-    }
-    window.addEventListener('pointerdown', closeMenu)
-    window.addEventListener('keydown', handleKeyDown)
-    window.addEventListener('blur', closeMenu)
-    return () => {
-      window.removeEventListener('pointerdown', closeMenu)
-      window.removeEventListener('keydown', handleKeyDown)
-      window.removeEventListener('blur', closeMenu)
-    }
-  }, [contextNodeMenu, setContextNodeMenu])
-
-  React.useEffect(() => {
-    if (!connectionCreateMenu) return undefined
-    const closeMenu = () => {
-      setConnectionCreateMenu(null)
-      cancelConnection()
-    }
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') closeMenu()
-    }
-    window.addEventListener('pointerdown', closeMenu)
-    window.addEventListener('keydown', handleKeyDown)
-    window.addEventListener('blur', closeMenu)
-    return () => {
-      window.removeEventListener('pointerdown', closeMenu)
-      window.removeEventListener('keydown', handleKeyDown)
-      window.removeEventListener('blur', closeMenu)
-    }
-  }, [cancelConnection, connectionCreateMenu])
-
-  React.useEffect(() => {
-    if (!connectionCreateMenu) return
-    if (!pendingConnectionSourceId) return
-    if (pendingConnectionSourceId === connectionCreateMenu.sourceNodeId) return
-    setConnectionCreateMenu(null)
-  }, [connectionCreateMenu, pendingConnectionSourceId])
-
   // 成组动作与批量生产分开收口，避免生成链路出现第二个实现。
   const {
     handleGroupSelectedNodes,
     handleUngroupSelectedNodes,
     handleConnectToGroup,
+    handleGroupLayoutLock,
     contactSheetCount,
     handleBuildContactSheet,
   } = useCanvasGroupActions({ activeCategoryId, selectedGroupIds, selectedNodeIds })
   const production = useCanvasProductionActions({ activeCategoryId, selectedNodeIds })
   const handlePromptGroupSelectedNodes = usePromptGroupShortcut(activeCategoryId)
-
-  const handleDropConnectionOnEmpty = React.useCallback(({
-    sourceNodeId,
-    sourceSide,
-    stagePoint,
-    canvasPoint,
-  }: CanvasConnectionEmptyDrop) => {
-    if (!allNodesRef.current.some((node) => node.id === sourceNodeId) || !stageRef.current) {
-      cancelConnection()
-      return
-    }
-    setContextNodeMenu(null)
-    cancelConnection()
-    setConnectionCreateMenu({
-      sourceNodeId,
-      sourceSide,
-      stageX: stagePoint.x,
-      stageY: stagePoint.y,
-      canvasX: Math.round(canvasPoint.x),
-      canvasY: Math.round(canvasPoint.y),
-    })
-  }, [cancelConnection, setContextNodeMenu, stageRef])
 
   // 拖拽连线跟踪（含 rAF 节流预览线）抽到 useDragToConnect（R9/B3）
   const { pendingCursorPos, hoveredConnectionTargetId } = useDragToConnect({
@@ -522,64 +445,6 @@ export default function GenerationCanvas({ readOnly = false }: GenerationCanvasP
     pointer.onPointerCancel(event)
   }, [pointer])
 
-  const handleAddContextNode = (
-    kind: GenerationNodeKind,
-    menu: NonNullable<typeof contextNodeMenu>,
-  ) => {
-    setContextNodeMenu(null)
-    if (!categoryAllowsCreation(activeCategoryId, kind)) return
-    addNode({
-      kind,
-      position: { x: menu.canvasX, y: menu.canvasY },
-      categoryId: activeCategoryId,
-      exactPosition: true,
-      select: true,
-    })
-  }
-
-  const handleAddConnectedNode = (kind: GenerationNodeKind) => {
-    if (!connectionCreateMenu || !categoryAllowsCreation(activeCategoryId, kind)) return
-    const sourceNodeId = connectionCreateMenu.sourceNodeId
-    const sourceSide = connectionCreateMenu.sourceSide
-    const created = addNode({
-      kind,
-      position: { x: connectionCreateMenu.canvasX, y: connectionCreateMenu.canvasY },
-      categoryId: activeCategoryId,
-      exactPosition: true,
-      select: false,
-    })
-    if (kind === 'whiteboard') requestWhiteboardAutoOpen(created.id)
-    startConnection(sourceNodeId, sourceSide)
-    completeNodeConnection(created.id)
-    selectNode(created.id)
-    setConnectionCreateMenu(null)
-  }
-
-  const handleAddConnectedDepthVideo = React.useCallback(() => {
-    if (!connectionCreateMenu) return
-    createDepthVideoNode(connectionCreateMenu.sourceNodeId, {
-      x: connectionCreateMenu.canvasX,
-      y: connectionCreateMenu.canvasY,
-    })
-    cancelConnection()
-    setConnectionCreateMenu(null)
-  }, [cancelConnection, connectionCreateMenu])
-
-  const connectionCreateKinds = React.useMemo(() => {
-    if (!connectionCreateMenu) return []
-    const anchorNode = allNodes.find((node) => node.id === connectionCreateMenu.sourceNodeId)
-    return anchorNode
-      ? availableConnectionCreateKinds(anchorNode, connectionCreateMenu.sourceSide, allEdges)
-      : []
-  }, [allEdges, allNodes, connectionCreateMenu])
-
-  const handleOpenConnectedChatAi = React.useCallback(() => {
-    if (!connectionCreateMenu) return
-    if (!queueCanvasNodeForChat(connectionCreateMenu.sourceNodeId)) toast('当前聊天尚未就绪，请打开画布助手后重试。', 'info')
-    cancelConnection()
-    setConnectionCreateMenu(null)
-  }, [cancelConnection, connectionCreateMenu])
-
   // animate=true：用户点「适应视图」按钮，平滑过渡；自动加载（useAutoFitOnLoad）传 false 即时定位，避免每次开项目都「飞入」。
   const fitView = React.useCallback((animate = false) => {
     if (!nodes.length || !stageRef.current) return
@@ -649,7 +514,9 @@ export default function GenerationCanvas({ readOnly = false }: GenerationCanvasP
     return {
       centerX: selectedBounds.minX + selectedBounds.width / 2,
       top: Math.min(selectedBounds.minY - MULTI_SELECTION_BOUNDS_PADDING, ...related.map(box => box.top)),
-      headerBottom: related.length ? Math.max(...related.map(box => box.top + 40)) : selectedBounds.minY - MULTI_SELECTION_BOUNDS_PADDING,
+      bottom: Math.max(selectedBounds.minY + selectedBounds.height + MULTI_SELECTION_BOUNDS_PADDING, ...related.map(box => box.top + box.height)),
+      headerBottom: related.length ? Math.max(...related.map(box => box.top + 26)) : selectedBounds.minY - MULTI_SELECTION_BOUNDS_PADDING,
+      headerRows: related.length ? 1 + Math.max(...related.map(box => box.headerRows ?? 0)) : 0,
     }
   }, [selectedBounds, groupBoxes, groups, selectedSet])
 
@@ -674,6 +541,7 @@ export default function GenerationCanvas({ readOnly = false }: GenerationCanvasP
       <div className={cn('generation-canvas-v2__main', 'relative w-full h-full min-w-0 min-h-0')}>
         {!readOnly && !canvasFocusMode ? <CanvasSceneSwitcher /> : null}
         {!readOnly && !canvasFocusMode ? <CanvasCategoryNavigation appearance={canvasAppearance} /> : null}
+        {!readOnly && <CanvasCategoryMoveFeedback key={JSON.stringify([projectId, canvasId, activeCategoryId])} stageRef={stageRef} />}
         <div
           // 光标：按住即 grabbing 走 CSS `:active`（零 JS）；空格/中键/右键那几档由手势 hook
           // 直写 data-panning / data-space-pan——都不经过 React，点一下画布不再触发任何重渲染。
@@ -681,10 +549,12 @@ export default function GenerationCanvas({ readOnly = false }: GenerationCanvasP
           data-canvas-background-style={canvasAppearance.style}
           data-canvas-background-color={canvasAppearance.color}
           data-starfield={starfieldActive ? 'true' : undefined}
+          data-performance-mode={performanceMode || undefined}
           data-canvas-cursor={canvasCursor}
           data-dense-overview={isDenseCanvasOverview(displayedNodesForRender.length, zoom) || undefined}
           data-selection-focus={selectionFocus}
           data-connecting={pendingConnectionSourceId ? 'true' : undefined}
+          data-edges-hidden={edgeVisibility.manuallyHidden || undefined}
           style={
             {
               '--generation-canvas-background-color': CANVAS_BACKGROUND_COLOR_VALUES[canvasAppearance.color],
@@ -737,7 +607,9 @@ export default function GenerationCanvas({ readOnly = false }: GenerationCanvasP
             // Keep the infinite root unpromoted; only bounded media cards receive pan hints.
             className={cn('generation-canvas-v2__canvas', 'absolute inset-0 origin-top-left')}
           >
-            <CanvasMultiSelectionBounds bounds={selectedBounds} selectedNodeIds={visibleSelectedNodeIds} padding={MULTI_SELECTION_BOUNDS_PADDING} disabled={readOnly} onPointerDown={handleSelectionBoundsPointerDown} />
+            <CanvasMultiSelectionBounds bounds={selectedBounds} selectedNodeIds={visibleSelectedNodeIds}
+              padding={MULTI_SELECTION_BOUNDS_PADDING} disabled={readOnly} appearing={appearNodeIds.size > 0}
+              onPointerDown={handleSelectionBoundsPointerDown} />
             {!readOnly ? <CanvasSelectionTidyPreview categoryId={activeCategoryId} /> : null}
             {/* 分层不变量：组框(z0) < 连线(z2) < 节点(z3)；组框不再放 nodes(z3) 里盖住边命中区。 */}
             <GroupFrameList
@@ -746,6 +618,8 @@ export default function GenerationCanvas({ readOnly = false }: GenerationCanvasP
               selectionCoveredGroups={selectionCoveredGroups}
               onPointerDown={handleGroupFramePointerDown}
               onToggleCollapsed={setGroupCollapsed}
+              onToggleLayoutLock={readOnly ? undefined : handleGroupLayoutLock}
+              onRename={readOnly ? undefined : renameGroup}
               pendingConnection={!readOnly && Boolean(pendingConnectionSourceId)} pendingConnectionSide={pendingConnectionSourceSide}
               onConnectToGroup={handleConnectToGroup}
             />
@@ -766,6 +640,9 @@ export default function GenerationCanvas({ readOnly = false }: GenerationCanvasP
               onDisconnectEdge={disconnectEdge}
               getCanvasPointFromClientPoint={getCanvasPointFromClientPoint}
             />}
+            {!DRAG_ISOLATION_TRIAL && !readOnly && !edgeVisibility.manuallyHidden && selectedCount === 1 &&
+              <CanvasCategoryReferences allNodes={allNodes} edges={allEdges} targets={displayedNodesForRender} activeCategoryId={activeCategoryId}
+                selectedId={visibleSelectedNodeIds[0]} zoom={zoom} offsetX={offset.x} stageWidth={stageSize.width} />}
             <CanvasEdgeAutoPanContext.Provider value={edgeAutoPan}>
               <div className={cn('generation-canvas-v2__nodes', 'absolute top-0 left-0 w-full h-full')} data-tidying={isTidying || selectionTidying ? 'true' : undefined}>
                 <React.Suspense fallback={null}>
@@ -810,7 +687,8 @@ export default function GenerationCanvas({ readOnly = false }: GenerationCanvasP
                 </React.Suspense>
               </div>
             </CanvasEdgeAutoPanContext.Provider>
-            {!DRAG_ISOLATION_TRIAL && <CanvasConnectionHighlights nodes={displayedNodesForRender} highlightedNodeIds={edgeVisibility.highlightedNodeIds} zoom={zoom} linkFocus={linkFocus} />}
+            {!DRAG_ISOLATION_TRIAL && <CanvasConnectionHighlights nodes={displayedNodesForRender} edges={displayedEdgesForRender}
+              selectedNodeIds={selectedSet} wireNodeId={wireNodeId} highlightedNodeIds={edgeVisibility.highlightedNodeIds} zoom={zoom} linkFocus={linkFocus} />}
             {screenshotOverlay}
 
           </div>
@@ -855,13 +733,12 @@ export default function GenerationCanvas({ readOnly = false }: GenerationCanvasP
               onCreate={() => addNode({ kind: categoryDefaultCreationKind(activeCategoryId), position: { x: 240, y: 240 }, categoryId: activeCategoryId, select: true })}
             />
           ) : null}
-          <CanvasNodeCreationMenus activeCategoryId={activeCategoryId} contextMenu={contextNodeMenu} connectionMenu={connectionCreateMenu}
-            connectionKinds={connectionCreateKinds}
-            onAddContextNode={handleAddContextNode} onAddConnectedNode={handleAddConnectedNode}
-            onOpenConnectedChatAi={handleOpenConnectedChatAi}
-            onAddConnectedDepthVideo={connectionCreateMenu && canDeriveDepthVideo(allNodes.find((node) => node.id === connectionCreateMenu.sourceNodeId)) ? handleAddConnectedDepthVideo : undefined}
+          <CanvasNodeCreationMenus {...menuProps}
+            onImportDocument={(menu) => { setContextNodeMenu(null); contextUpload.open(menu, true) }}
             onUpload={(menu) => { setContextNodeMenu(null); contextUpload.open(menu) }} />
         </div>
+        {art === 'plasmaFilm' && interact && !reduceMotion && !readOnly && !edgeVisibility.manuallyHidden &&
+          <PlasmaScene key={activeCategoryId} stageRef={stageRef} />}
         {!canvasFocusMode ? <CanvasNavigationStack
           stickerControl={stickerTool.toolbar}
           batchGenerateDock={!readOnly && selectedCount === 0 && nodes.length > 0 ? <CanvasBatchGenerateDock {...production} /> : null}

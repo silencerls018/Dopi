@@ -40,7 +40,9 @@ async function start() {
   app = await electron.launch({ executablePath: require('electron'), args: [entry, '--user-data-dir=' + userData], cwd: root, env })
   page = await app.firstWindow(); page.setDefaultTimeout(15000)
   page.on('pageerror', error => errors.push(error.message))
-  await page.waitForLoadState('domcontentloaded')
+  // Opening a project reloads the page. Wait for Electron's initial loadURL
+  // to finish first, including when restarting with an existing project.
+  await page.waitForURL(url => url.protocol === 'file:' && url.pathname.endsWith('/index.html'), { waitUntil: 'load' })
   await app.evaluate(({BrowserWindow}) => BrowserWindow.getAllWindows()[0].setSize(1440, 1000))
 }
 const dialog = () => page.getByRole('dialog', { name: '画布生成设定', exact: true })

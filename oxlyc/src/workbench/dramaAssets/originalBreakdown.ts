@@ -1,11 +1,11 @@
 import type { ModelOption } from '../../config/models'
 import type { CanvasAssistantAttachment } from '../../../electron/shared/canvasAttachments'
-import { assetNeedsWriting, importDramaMasterTable } from './model'
+import { importDramaMasterTable } from './model'
 import { mergeBreakdownUnit, record, type PromptProfile, type RawProject } from './originalBreakdownMerge'
 import { buildBreakdownProjectResources } from './breakdownProjectResources'
 import { pageEnd, withBreakdownResources } from './breakdownResourceReader'
 import { splitBreakdownUnits, withLocationHeadings, type BreakdownUnit } from './originalBreakdownUnits'
-import { stageDiscoveryPrompts } from './breakdownAssetInventory'
+import { breakdownWritingInventory, stageDiscoveryPrompts } from './breakdownAssetInventory'
 import { annotateModelProps, basicPortraitRule, characterIdentityRule, propBreakdownRule } from '../../../electron/shared/drama/productionRules'
 import { characterRelationGuide } from '../../../electron/shared/drama/characterRelations'
 
@@ -213,7 +213,7 @@ export function acceptBreakdownReply(draft: BreakdownDraft, reply: string, profi
     conflicts: [...new Set([...draft.conflicts, ...result.conflicts])], lastError: undefined, rejectedReply: undefined,
     lastBaseline: { raw: draft.raw, conflicts: draft.conflicts, suggestedPrompts: draft.suggestedPrompts } }
   if (draft.workflow === 'per-asset' && next.completed === next.units.length) {
-    const pending = importDramaMasterTable(result.raw, undefined, true).assets.filter(assetNeedsWriting)
+    const { pending } = breakdownWritingInventory(result.raw)
     next.assetWriting = { completed: 0, total: pending.length, currentName: pending[0]?.name }
   }
   return next

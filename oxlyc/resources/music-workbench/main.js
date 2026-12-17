@@ -93,14 +93,13 @@ function emitFavoritesChanged() {
 }
 const { lookupTrack } = registerFavoriteActions({ ipcMain, dialog, shell, store: favorites, storage: musicStorage, sessions: searchSessions, fetchAudio: fetchCandidateAudio, safeName: safeFileStem,
   emit: emitFavoritesChanged })
-const localPlayerCommand = createPlayerCommand({ dialog, lookupTrack, send: shared?.sendPlayerCommand })
+const localPlayerCommand = createPlayerCommand({ lookupTrack, send: shared?.sendPlayerCommand })
 const workbenchUrl = pathToFileURL(path.join(__dirname, 'src', 'index.html')).href
 ipcMain.handle('music:local-player', (event, input) => {
   const owner = BrowserWindow.fromWebContents(event.sender)
   if (!owner || event.senderFrame !== event.sender.mainFrame || event.senderFrame?.url !== workbenchUrl) {
     return { ok: false, code: 'failed' }
   }
-  if (input?.action === 'shortcut') return require('./local-player/shortcut').createShortcut(app, shell, input.language)
   return localPlayerCommand(owner, input)
 })
 registerFavoriteLinkSync({ ipcMain, shell, store: favorites, shared, emit: emitFavoritesChanged })

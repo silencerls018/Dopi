@@ -2,6 +2,9 @@ import React from 'react'
 import { useTranslation } from 'react-i18next'
 import { IconAlertTriangle, IconCheck, IconMovie, IconLockOpen, IconPlus } from '@tabler/icons-react'
 import { alertDialog, confirmDialog, WorkbenchButton } from '../../../design'
+import { useProjectCanvasStore } from '../../project/projectCanvasStore'
+import { isCreationProjectReady } from '../creationBackgroundTurn'
+import { toast } from '../../../ui/toast'
 import { useWorkbenchStore } from '../../workbenchStore'
 import { applyCanvasToolCall, resolveCanvasToolNodeId } from '../../generationCanvas/agent/applyCanvasToolCall'
 import { useGenerationCanvasStore } from '../../generationCanvas/store/generationCanvasStore'
@@ -35,6 +38,7 @@ import StoryboardShotCard from './StoryboardShotCard'
 export default function StoryboardPlanEditor(): JSX.Element | null {
   const { t } = useTranslation()
   const plan = useWorkbenchStore((s) => s.storyboardPlan)
+  const committed = useWorkbenchStore(s => s.storyboardPlanCommitted)
   const setStoryboardPlan = useWorkbenchStore((s) => s.setStoryboardPlan)
   const commitStoryboardPlan = useWorkbenchStore((s) => s.commitStoryboardPlan)
   const discardStoryboardPlan = useWorkbenchStore((s) => s.discardStoryboardPlan)
@@ -74,8 +78,22 @@ export default function StoryboardPlanEditor(): JSX.Element | null {
 
   const onConfirm = async () => {
     if (issues.length > 0 || landing) return
+    const { projectId, activeCanvasId, canvases } = useProjectCanvasStore.getState()
+    const target = canvases.find(c => c.id === activeCanvasId)
     setLanding(true)
     try {
+      if (!target) throw new Error(t('creationAi.studio.stale'))
+      const message = t('creationAi.studio.confirmTarget', { name: target.name }) +
+        (committed ? '\n' + t('creationAi.studio.batch') : '\n' + t('creationAi.studio.noCharge'))
+      if (!await confirmDialog({ title: t('creationAi.studio.review'), message,
+        confirmLabel: t(committed ? 'creationAi.studio.copy' : 'storyboardEditor.confirmLanding'),
+        cancelLabel: t('common.cancel') })) return
+      const checkTarget = () => {
+        const live = useProjectCanvasStore.getState()
+        if (!isCreationProjectReady(projectId) || live.projectId !== projectId || live.activeCanvasId !== activeCanvasId ||
+          useWorkbenchStore.getState().storyboardPlan !== plan) throw new Error(t('creationAi.studio.stale'))
+      }
+      checkTarget()
       // 注入默认模型（用户拍板 B-clean）：定妆卡=图片模型（偏好 GPT Image 2）；镜头=视频模型
       // （偏好 Seedance，没在编辑器为某镜选模型时兜底）。通用解析，解析失败/无可用模型 → 全空，
       // 节点不带模型、用户在画布上自己选（不阻断落画布）。
@@ -90,7 +108,9 @@ export default function StoryboardPlanEditor(): JSX.Element | null {
         ...(videoDefault.modelKey ? { defaultVideoModelKey: videoDefault.modelKey } : {}),
         ...(videoDefault.modeId ? { defaultVideoModeId: videoDefault.modeId } : {}),
       })
-      await applyCanvasToolCall('create_canvas_nodes', args)
+      checkTarget()
+      const outcome = await applyCanvasToolCall('create_canvas_nodes', args, undefined, checkTarget) as { skippedEdges?: unknown[] }
+      if (outcome?.skippedEdges?.length) toast(t('creationAi.studio.incomplete'), 'warning')
       // 不再即焚:方案保留、转「已落画布」、收起编辑器 → 卡片留在对话流可回看/再编辑。
       commitStoryboardPlan()
       setWorkspaceMode('generation')

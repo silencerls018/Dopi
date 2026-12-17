@@ -7,8 +7,11 @@ import { buildDramaBackup, restoreDramaBackup } from './libraryBackup'
 import { readDramaDocument, saveDramaImage, writeDramaDocument } from './libraryStore'
 import { dramaTurnaroundBase, effectiveDramaImage, type DramaImageVersions } from '../shared/drama/imageVersions'
 import { removeDramaCandidate } from '../../src/workbench/dramaAssets/candidateReviewDraft'
+import { demoteDramaAsset } from '../../src/workbench/dramaAssets/demoteDramaAsset'
 import type { LibraryDocument } from '../../src/workbench/dramaAssets/librarySession'
 import { readDramaVideoAssets } from './videoAssetDirectory'
+import { addManualAsset } from '../shared/drama/sceneSupplements'
+import { importDramaMasterTable } from '../shared/drama/model'
 
 let root: string, source: string, target: string
 beforeEach(() => {
@@ -18,6 +21,21 @@ beforeEach(() => {
   fs.mkdirSync(source); fs.mkdirSync(target)
 })
 afterEach(() => fs.rmSync(root, { recursive: true, force: true }))
+
+it('backs up an unassigned manual card with its named original and keeps it after script import in another project', () => {
+  const { image } = fixture()
+  const { library, assetId } = addManualAsset({ version: 1, title: '剧名', assets: [], scenes: [] },
+    { category: 'character', name: '林岚' }, [], '车站月台')
+  writeDramaDocument(source, 'old-project', 1, { version: 1, layout: {}, library,
+    generation: { [assetId]: { status: 'ready', selected: image, history: [image] } } })
+  const archive = buildDramaBackup(source, 'old-project')
+  expect(Object.keys(unzipSync(archive))).toContain('media/林岚.png')
+  restoreDramaBackup(target, 'new-project', archive)
+  const doc = readDramaDocument(target, 'new-project').document as LibraryDocument
+  expect(doc.generation[assetId].selected).toMatchObject({ projectId: 'new-project', mediaKey: image.mediaKey })
+  const loaded = importDramaMasterTable({ assets: { 人物资产: [], 场景资产: [], 道具资产: [] }, roles: [], rows: [] }, doc.library)
+  expect(loaded.assets).toMatchObject([{ id: assetId, prompt: '车站月台', archived: false, usages: [] }])
+})
 
 function fixture() {
   const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+j8l8AAAAASUVORK5CYII=', 'base64')
@@ -40,6 +58,18 @@ function fixture() {
   writeDramaDocument(source, 'old-project', 0, doc)
   return { image, other, doc, archive: buildDramaBackup(source, 'old-project') }
 }
+
+it('restores a demoted single candidate as numbered media without assigning it to the base card', () => {
+  const { image } = fixture()
+  const doc = readDramaDocument(source, 'old-project').document as LibraryDocument
+  doc.generation.a1 = { selected: image, history: [], status: 'ready' }
+  writeDramaDocument(source, 'old-project', 1, demoteDramaAsset(doc, 'old-project', 'a1', image.url))
+  restoreDramaBackup(target, 'new-project', buildDramaBackup(source, 'old-project'))
+  const rows = readDramaVideoAssets(target, 'new-project')
+  expect(rows.find(row => row.id === 'a1')).toMatchObject({ finalDemoted: true })
+  expect(rows.find(row => row.id === 'a1')?.imageUrl).toBeUndefined()
+  expect(rows.find(row => row.sourceAssetId === 'a1')?.imageUrl).toContain('oxlyc-local://asset/new-project/')
+})
 
 it('keeps a removed candidate out of the reopened library and video directory while retaining shared original bytes', () => {
   const { image, other } = fixture()

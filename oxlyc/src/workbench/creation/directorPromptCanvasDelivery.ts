@@ -418,6 +418,15 @@ export function deliverDirectorPromptToCanvas(
   return { createdNodes, updatedNodes, skippedNodes, connectedEdges }
 }
 
+/** A manual revision belongs to the canvas that received the unit, regardless of the visible tab. */
+export function directorPromptTargets(key: string) {
+  const project = useProjectCanvasStore.getState()
+  return project.canvases.flatMap(canvas => {
+    const nodes = canvas.id === project.activeCanvasId ? useGenerationCanvasStore.getState().nodes : canvas.snapshot.nodes
+    return nodes.filter(n => n?.meta?.directorPromptUnitKey === key).map(() => canvas.id)
+  })
+}
+
 /** Push one archived/edited prompt and reconcile its tagged image references in the same operation. */
 export function pushDirectorPromptUnitToCanvas(input: {
   taskId: string
@@ -429,6 +438,10 @@ export function pushDirectorPromptUnitToCanvas(input: {
   const store = useGenerationCanvasStore.getState()
   const unitKey = `${input.taskId}:${input.variant}:${input.unit.unit_id}`
   const existing = store.nodes.find((node) => node.meta?.directorPromptUnitKey === unitKey)
+  const targets = directorPromptTargets(unitKey)
+  if (targets.length > 1 || (targets.length === 1 && !existing) || (existing && !canRefreshDelivery(existing))) {
+    return { createdNodes: 0, updatedNodes: 0, skippedNodes: 1, connectedEdges: 0 }
+  }
   const tags = stableReferenceTags(input.prompt)
   const meta = {
     ...(existing?.meta || {}),
@@ -441,7 +454,7 @@ export function pushDirectorPromptUnitToCanvas(input: {
   }
   let createdNodes = 0
   let updatedNodes = 0
-  let skippedNodes = 0
+  const skippedNodes = 0
   if (!existing) {
     store.addNode({
       kind: 'video', title: input.scriptTitle || input.unit.unit_id,
@@ -451,8 +464,6 @@ export function pushDirectorPromptUnitToCanvas(input: {
   } else if (existing.prompt !== input.prompt || JSON.stringify(existing.meta || {}) !== JSON.stringify(meta)) {
     store.updateNode(existing.id, { prompt: input.prompt, meta })
     updatedNodes = 1
-  } else {
-    skippedNodes = 1
   }
   const connectedEdges = reconcileDirectorPromptReferences()
   useGenerationCanvasStore.getState().commitPersistedChange()

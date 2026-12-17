@@ -3,7 +3,7 @@ import type { PetLine } from './petWords'
 import type { PetAction, PetElements, PetFrame, Lift } from './petFrames'
 import { petCardPlay } from './petCardPlay'
 import { createLeisure } from './petLeisure'
-import { canvasCovered } from './petMischief'
+import { canvasBusy, canvasCovered } from './petMischief'
 import { letterAfter, type Drawing } from './petPost'
 import { petGarden } from './petGarden'
 import { peekGame } from './petPeekGame'
@@ -15,7 +15,7 @@ import { startTravel } from './petGait'
 import { createWorkMoves, knockPath, workDestination } from './petWorkMoves'
 import { assistantThinking, watchPetScene, type PetSceneState } from './petWatch'
 import { createPetGestures } from './petGestures'
-import { canvasRim, type PetHideout } from './petHideout'
+import { atCover, canvasRim, type NodeHideout, type PetHideout } from './petHideout'
 import { petRoute } from './petVisitPath'
 import { dashImpact } from './petDash'
 import { dropTarget, visitValid } from './petVisits'
@@ -71,6 +71,8 @@ export function startPetLife({ host, layer, garden, actor, memory, show, onToy, 
   let cardDashAfter = Date.now() + 60000
   let comfortUntil = 0
   let hiding: PetHideout['edge'] | undefined
+  let cover: NodeHideout | undefined
+  let reactToPointer: (() => void) | undefined
   let lastShow = Date.now()
   let shyAfter = 0
   let rimAfter = 0
@@ -87,14 +89,18 @@ export function startPetLife({ host, layer, garden, actor, memory, show, onToy, 
     busy: () => !!(currentWork() || document.hidden),
   })
   const { post } = bed
+  const canSpeak = () => !paused && !menu && !lift && !press && !outsidePress && !currentWork() &&
+    !typing() && !document.hidden && document.hasFocus() && Date.now() >= Math.max(quietUntil, hoverUntil) &&
+    !canvasBusy(host)
   const leisure = createLeisure({
-    actor, memory, show, delayed, idle, busy: () => !!currentWork() || document.hidden,
+    actor, memory, show, delayed, idle, canSpeak, busy: () => !!currentWork() || document.hidden,
     get field() { return field }, get feet() { return feet },
     walk: stroll, explore: path => followPath(path, 'visit', () => { if (!playAtRim()) idle() }),
-    story: name => perform(name, true), hide: spot => stroll(spot.anchor, 'walk', spot),
+    story: name => perform(name, true), hide: approachCover,
   })
   const pose = (value: PetPose, line?: PetLine, effect?: PetFrame['effect'], left = false) => {
     const bubble = line && !paused ? bubbleOffset(field, feet) : undefined
+    if (bubble) memory.lastAside = Date.now()
     show({ pose: value, line, effect, left, bubble })
   }
   const place = (point: PetPoint) => {
@@ -106,7 +112,7 @@ export function startPetLife({ host, layer, garden, actor, memory, show, onToy, 
     get field() { return field },
     get feet() { return feet },
     get interrupted() { return !!lift || paused || menu || chatting },
-    typing, busy: () => outsidePress || !!typing(), working: () => !!currentWork(),
+    typing, canSpeak, busy: () => outsidePress || !!typing(), working: () => !!currentWork(),
     acting: () => { performing = true },
     visited: at => { lastShow = at },
     shared: () => post.notice('studio'),
@@ -119,6 +125,7 @@ export function startPetLife({ host, layer, garden, actor, memory, show, onToy, 
     cards.clear()
     if (!paused) layer.inert = false
     hiding = undefined
+    cover = reactToPointer = undefined
     gestures.reset()
     workPose = undefined
     performing = false
@@ -154,10 +161,10 @@ export function startPetLife({ host, layer, garden, actor, memory, show, onToy, 
       // Keep choices still and easy to click. If an aisle is blocked, do
       // another desk action instead of walking through a card or the chat.
       const continuing = petWorking(activity) && petWorking(phase)
-      if (activity !== 'waiting' && (activity === currentWork() || continuing) && !outsidePress && workRound % 2 === 1) {
+      if (!actor.dataset.petLinked && wardrobe.cue !== 'script' && activity !== 'waiting' && (activity === currentWork() || continuing) && !outsidePress && workRound % 2 === 1) {
         if (refresh('ready')) return
         const to = workDestination(field, feet, ++strides, Math.random())
-        if (to) { stroll(to, 'work', undefined, idle); return }
+        if (to) { stroll(to, 'work', idle); return }
       }
       idle()
     }
@@ -165,6 +172,7 @@ export function startPetLife({ host, layer, garden, actor, memory, show, onToy, 
   }
   function idle() {
     if (paused || menu || lift) return
+    cover = reactToPointer = hiding = undefined
     cards.clear()
     if (!paused) layer.inert = false
     window.clearTimeout(timer)
@@ -197,23 +205,35 @@ export function startPetLife({ host, layer, garden, actor, memory, show, onToy, 
       if (!motion.matches) delayed(next, step ? random(480, 950) : random(1200, 1600))
     }
   }
-  function perform(name: PetStory, spontaneous = false, edge?: PetHideout['edge']) {
+  function approachCover(spot: NodeHideout) {
+    const arrive = () => {
+      field = measureGarden(host)
+      if (currentWork() || !atCover(field, spot, spot.card)) { idle(); return }
+      perform('peek', true, spot.edge, spot)
+    }
+    if (distance(feet, spot.anchor) < .5) arrive()
+    else followPath(spot.path, 'visit', arrive)
+  }
+
+  function perform(name: PetStory, spontaneous = false, edge?: PetHideout['edge'], spot?: NodeHideout) {
     if (paused || menu || lift || (chatting && spontaneous)) return
     stop()
     performing = true
     hiding = edge
+    cover = spot
     lastShow = Date.now()
     memory.lastPlay = name
     // Most performances are silent while the user edits the canvas.
     const silent = spontaneous && lastShow - (memory.lastAside ?? 0) < 70000
-    const game = name === 'peek' && edge ? peekGame() : undefined
+    const game = spot ? peekGame() : undefined
     const beats = motion.matches ? [stillBeat(name)] : stories[name]
     const play = (index: number) => {
       if (!performing || paused || menu || lift) return
       const beat = beats[index]
       if (!beat || (spontaneous && currentWork())) { idle(); return }
       if (name === 'gift' && (motion.matches || beat.pose === 'hug')) memory.bunny = true
-      const reaction = game?.(feet, pointer, index === beats.length - 1)
+      reactToPointer = undefined
+      const reaction = game?.(feet, pointer, beat.peek === 'found')
       const line = silent && !reaction ? undefined : name === 'pat' && memory.pats === 2 && beat.line ? 'oneMore' : beat.line
       const topic = beat.line && letterAfter[name]
       const souvenir = beat.pose === 'sketchShow' ? post.favourite() : undefined
@@ -221,11 +241,24 @@ export function startPetLife({ host, layer, garden, actor, memory, show, onToy, 
       const memoryLine = !line ? undefined : reaction?.memoryLine ?? hello?.line ?? (souvenir ? post.caption(souvenir) : topic && post.recall(topic))
       const bubble = line ? bubbleOffset(field, feet) : undefined
       if (bubble) memory.lastAside = Date.now()
-      show({ story: name, pose: souvenir ? 'proud' : reaction?.pose ?? hello?.pose ?? beat.pose, souvenir, line, memoryLine, bubble,
+      const frame: PetFrame = { story: name, pose: souvenir ? 'proud' : reaction?.pose ?? hello?.pose ?? beat.pose, souvenir, line, memoryLine, bubble,
         accent: beat.accent, effect: reaction?.effect ?? beat.effect,
         rim: name !== 'peek' ? edge : undefined, left: name === 'window' && edge === 'right',
-        edge: name === 'peek' && index < beats.length - 1 ? hiding : undefined })
-      const slow = spontaneous && leisure.active && beat.ms > 200
+        edge: spot?.edge, peek: beat.peek }
+      if (game && (beat.peek === 'eyes' || beat.peek === 'head' || beat.peek === 'blink')) {
+        // React within the beat. Only proximity changes redraw the face,
+        // and a stationary cursor cannot hold the game open indefinitely.
+        let near = reaction?.pose === 'hide'
+        const reveal = () => show({ ...frame, pose: near ? 'hide' : beat.pose, peek: near ? 'duck' : beat.peek })
+        reactToPointer = () => {
+          const close = game(feet, pointer, false)?.pose === 'hide'
+          if (close === near) return
+          near = close
+          reveal()
+        }
+        reveal()
+      } else show(frame)
+      const slow = !game && spontaneous && leisure.active && beat.ms > 200
       delayed(() => play(index + 1), slow ? beat.ms * random(1.45, 1.95) : beat.ms)
     }
     play(0)
@@ -234,7 +267,7 @@ export function startPetLife({ host, layer, garden, actor, memory, show, onToy, 
   function followPath(path: PetPoint[], purpose: 'home' | 'visit', arrived: () => void) {
     const run = () => {
       const target = path.shift()
-      if (target) stroll(target, purpose, undefined, run)
+      if (target) stroll(target, purpose, run)
       else arrived()
     }
     run()
@@ -251,12 +284,12 @@ export function startPetLife({ host, layer, garden, actor, memory, show, onToy, 
       lastRim.set(edge, Date.now())
       perform(edge === 'top' ? 'sky' : edge === 'bottom' ? 'ledge' : 'window', !dropped, edge)
     }
-    if (distance(anchor, feet) > 1) stroll(anchor, 'walk', undefined, play)
+    if (distance(anchor, feet) > 1) stroll(anchor, 'walk', play)
     else play()
     return true
   }
 
-  function stroll(target: PetPoint, purpose: 'walk' | 'home' | 'beckon' | 'visit' | 'run' | 'relocate' | 'jump' | 'work' | 'choice' = 'walk', hideout?: PetHideout, then?: () => void, legMs?: number) {
+  function stroll(target: PetPoint, purpose: 'walk' | 'home' | 'beckon' | 'visit' | 'run' | 'relocate' | 'jump' | 'work' | 'choice' = 'walk', then?: () => void, legMs?: number) {
     gestures.reset()
     directedWalk = purpose === 'home' || purpose === 'relocate' || purpose === 'jump' || purpose === 'choice'
     const start = feet
@@ -290,7 +323,6 @@ export function startPetLife({ host, layer, garden, actor, memory, show, onToy, 
       if (then) { then(); return }
       if (currentWork()) { idle(); return }
       if (purpose === 'beckon') { perform('hello'); return }
-      if (hideout) { perform('peek', true, hideout.edge); return }
       if (impact && !assistantThinking() && !typing() && !outsidePress) {
         bumpAfter = Date.now() + 42000
         if (impact === 'bonk') cardDashAfter = Date.now() + 150000
@@ -320,7 +352,7 @@ export function startPetLife({ host, layer, garden, actor, memory, show, onToy, 
       if (leg) {
         const to = petWalkTarget(field.bounds, field.blocks, feet, leg.end)
         if (to && distance(to, leg.end) < .5) {
-          stroll(leg.end, 'choice', undefined, run, leg.ms)
+          stroll(leg.end, 'choice', run, leg.ms)
           return
         }
       }
@@ -342,11 +374,15 @@ export function startPetLife({ host, layer, garden, actor, memory, show, onToy, 
       idle()
       return
     }
+    // Hold the next autonomous outing until the kitten lets go. The same
+    // cancellable timer leaves work, handoffs and user gestures in charge.
+    if (actor.dataset.plasmaPose) { delayed(next, 200); return }
     if (refresh('ready')) return
-    if (leisure.continuing) { performing = true; leisure.play(cards); return }
-    // Only between interests can a garden gift, a prank or a new game win.
-    if (bed.wantsToPlay()) { performing = true; lastShow = Date.now(); bed.play(true); return }
+    // A quiet milestone can interrupt between rounds, never in mid-bite.
+    // Keep the current interest so she can return to it after the prank.
     if (cards.playTrick()) return
+    if (leisure.continuing) { performing = true; leisure.play(cards); return }
+    if (bed.wantsToPlay()) { performing = true; lastShow = Date.now(); bed.play(true); return }
     if (leisure.between(++step, pointer, rimAfter, Math.max(cardDashAfter, bumpAfter), lastRim)) return
     performing = true
     leisure.play(cards)
@@ -368,7 +404,7 @@ export function startPetLife({ host, layer, garden, actor, memory, show, onToy, 
       if (cards.toysFit(field)) { layer.inert = false; return true }
     }
     const onSpot = performing && !workPose && !hiding && !cards.current && !menu && !cards.active
-    if (state === 'moving' && (onSpot || cards.playing)) {
+    if (state === 'moving' && (onSpot || cards.playing || (workPose && (wardrobe.cue === 'script' || actor.dataset.petLinked)))) {
       layer.inert = true
       return true
     }
@@ -406,7 +442,7 @@ export function startPetLife({ host, layer, garden, actor, memory, show, onToy, 
       paused = true
       return true
     }
-    const valid = !cards.current || visitValid(cards.current, field)
+    const valid = (!cover || atCover(field, cover, cover.card)) && (!cards.current || visitValid(cards.current, field))
     // Streaming content can resize the dialog several times in one stride.
     // Only interrupt the walk if it would now collide with an obstacle.
     if (workTarget) {
@@ -429,7 +465,7 @@ export function startPetLife({ host, layer, garden, actor, memory, show, onToy, 
     paused = false
     // Move the hit box with the drawing, even for a long escape after zoom.
     if (!first && !motion.matches && distance(feet, settled) > 1) {
-      stroll(settled, 'relocate', undefined, idle)
+      stroll(settled, 'relocate', idle)
       return true
     }
     place(settled)
@@ -452,7 +488,7 @@ export function startPetLife({ host, layer, garden, actor, memory, show, onToy, 
     if (!target) { refresh('ready'); return }
     quietUntil = Date.now() + 3800
     if (!motion.matches && distance(feet, target) > 1) {
-      stroll(target, 'relocate', undefined, () => settle(target, cancelled, dizzy, pinched, inspect))
+      stroll(target, 'relocate', () => settle(target, cancelled, dizzy, pinched, inspect))
       return
     }
     place(target)
@@ -497,7 +533,7 @@ export function startPetLife({ host, layer, garden, actor, memory, show, onToy, 
     if (e.button !== 0 || !e.isPrimary || paused) return
     e.stopPropagation()
     if (actor.matches('[data-pet-story="bonk"], [data-pet-story="tumble"]')) comfortUntil = Date.now() + 900
-    const keepPlaying = leisure.active && !menu && !workPose
+    const keepPlaying = (leisure.active || cards.gripping) && !menu && !workPose
     if (keepPlaying) walk?.pause()
     else if (cards.current && performing) window.clearTimeout(timer)
     else stop()
@@ -530,7 +566,10 @@ export function startPetLife({ host, layer, garden, actor, memory, show, onToy, 
         pose('pinch', 'pinched', 'hearts')
         delayed(() => { if (lift?.moved) pose('squish', 'pinched') }, 690)
       } else {
-        pose('carry', 'carry', 'stars')
+        if (cards.caught) {
+          show({ pose: 'carry', line: 'carry', effect: 'stars', bubble: bubbleOffset(field, feet),
+            memoryLine: ['轻点！我知道错啦！', 'Gently! I’m sorry!'] })
+        } else pose('carry', 'carry', 'stars')
         delayed(() => { if (lift?.moved) pose('flail', 'carry') }, 730)
       }
     }
@@ -548,7 +587,7 @@ export function startPetLife({ host, layer, garden, actor, memory, show, onToy, 
   actor.addEventListener('lostpointercapture', e => release(e), events)
   actor.addEventListener('click', e => {
     if (e.detail && moved) { e.preventDefault(); e.stopPropagation() }
-    else if (leisure.active && e.detail === 1) {
+    else if ((leisure.active || cards.gripping) && e.detail === 1) {
       actor.querySelector('.pet-pat-heart')?.animate([{ opacity: 0, translate: '0 4px' }, { opacity: 1, offset: .28 },
         { opacity: 0, translate: '0 -23px' }], { duration: 1000 })
     } else if (e.detail === 1 && (e as PointerEvent).pointerType !== 'touch' && !chatting && !cards.current) {
@@ -569,6 +608,13 @@ export function startPetLife({ host, layer, garden, actor, memory, show, onToy, 
   actor.addEventListener('pointerleave', () => {
     hoverUntil = 0
     if (!lift && !menu && !paused && !walk && !performing && actor.dataset.petPose === 'wink') delayed(idle, 300)
+  }, events)
+  // OS file drags don't dispatch pointerenter. Hold the live drop target
+  // under the cursor, even if it was in the middle of a stride.
+  actor.addEventListener('dragover', event => {
+    if (!event.dataTransfer?.types.includes('Files') || paused || menu || lift) return
+    hoverUntil = Date.now() + 1500
+    if (walk) { leisure.end(); stop(); idle() }
   }, events)
 
   const closeMenu = () => {
@@ -619,7 +665,7 @@ export function startPetLife({ host, layer, garden, actor, memory, show, onToy, 
         return
       }
       const path = petRoute(field, feet, home)
-      if (!path) { stroll(home, 'jump', undefined, welcome); return }
+      if (!path) { stroll(home, 'jump', welcome); return }
       followPath(path, 'home', welcome)
     }
   }
@@ -672,6 +718,10 @@ export function startPetLife({ host, layer, garden, actor, memory, show, onToy, 
   // propagation. Convert to stage coordinates only when a question arrives.
   const rememberPointer = (e: PointerEvent) => {
     if (e.isPrimary) lastPointer = { x: e.clientX, y: e.clientY }
+    if (e.isPrimary && e.pointerType === 'mouse' && leisure.active) {
+      pointer = { x: (e.clientX - field.viewport.left) / field.scale, y: (e.clientY - field.viewport.top) / field.scale }
+      reactToPointer?.()
+    }
     if (e.isPrimary && e.pointerType === 'mouse' && !e.buttons && !paused && !walk) {
       rig.look = { x: (e.clientX - field.viewport.left) / field.scale - feet.x,
         y: (e.clientY - field.viewport.top) / field.scale - feet.y + PET_SIZE * .61, at: performance.now() }
@@ -704,7 +754,7 @@ export function startPetLife({ host, layer, garden, actor, memory, show, onToy, 
       else stroll(to, 'beckon')
     }
   }, events)
-  host.addEventListener('pointerleave', () => { pointer = undefined; gestures.reset() }, events)
+  host.addEventListener('pointerleave', () => { pointer = undefined; reactToPointer?.(); gestures.reset() }, events)
   motion.addEventListener('change', () => { if (!lift) { stop(); idle() } }, events)
   // Only actual media in a visible node may invite her to a screening.
   let lastScreening = -Infinity
@@ -749,6 +799,7 @@ export function startPetLife({ host, layer, garden, actor, memory, show, onToy, 
     },
     work(nextPhase: PetWorkPhase, cue?: PetWorkCue) {
       if (nextPhase === phase && wardrobe.cue === cue) return
+      const settling = cue === 'script' && wardrobe.cue !== cue
       wardrobe.update(nextPhase, cue)
       if (!petWorking(phase) || !petWorking(nextPhase)) workRound = 0
       phase = nextPhase
@@ -756,6 +807,7 @@ export function startPetLife({ host, layer, garden, actor, memory, show, onToy, 
       // An in-flight stride finishes at its original destination, then
       // uses the newest status. Never pull the pet out of someone's hand.
       if (paused || lift || menu || napping()) return
+      if (settling && !cards.gripping) { stop(); idle(); return }
       // A burst of tool receipts updates the label immediately. Let an
       // ongoing routine finish instead of flashing through first poses.
       if (!motion.matches && workPose && workPose !== 'knock' && petWorking(workPose) && petWorking(phase)) return
@@ -767,7 +819,7 @@ export function startPetLife({ host, layer, garden, actor, memory, show, onToy, 
         else requestChoice()
         return
       }
-      if (workTarget && !actor.dataset.petApproaching) return
+      if (cards.gripping || (workTarget && !actor.dataset.petApproaching)) return
       if (cards.current && cards.current.occasion !== 'wander' && !chatting) return
       stop()
       idle()

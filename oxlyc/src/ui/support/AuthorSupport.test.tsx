@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import i18n from '../../i18n'
 import { AuthorSupport } from './AuthorSupport'
+import { AuthorContactButton } from './AuthorContactButton'
 import { AUTHOR_WECHAT } from './supportContact'
 import { RootErrorBoundary } from '../ErrorBoundary'
 import { AboutSection } from '../../workbench/settings/AboutSection'
@@ -14,6 +15,19 @@ vi.mock('../app-shell/useUpdater', () => ({ useUpdater: () => ({ supported: fals
 afterEach(() => { void i18n.changeLanguage('zh-CN'); vi.unstubAllGlobals() })
 
 describe('author support in existing help and error panels', () => {
+  it('offers localized contact actions without mounting the dialog or codes on first paint', async () => {
+    for (const language of ['zh-CN', 'en']) {
+      await i18n.changeLanguage(language)
+      for (const place of ['canvas', 'general', 'about'] as const) {
+        const html = renderToStaticMarkup(<AuthorContactButton place={place} />)
+        expect(html).toContain(i18n.t('support.contact.invite.' + place))
+        expect(html).toContain('aria-haspopup="dialog"')
+        expect(html).toContain('aria-expanded="false"')
+        expect(html).not.toMatch(/support\.contact\.|<dialog|<img|<canvas/)
+      }
+    }
+  })
+
   it('renders a selectable contact and explicit copy action in both languages without copying on render', async () => {
     const writeText = vi.fn()
     vi.stubGlobal('navigator', { clipboard: { writeText } })
@@ -31,10 +45,13 @@ describe('author support in existing help and error panels', () => {
   it('keeps About contact separate from failures and places connection help inside its existing closed details', () => {
     const about = renderToStaticMarkup(<AboutSection onClose={vi.fn()} />)
     expect(about).toContain(AUTHOR_WECHAT)
+    expect(about).toContain('data-author-invite="about"')
+    expect(about).toContain(i18n.t('support.copyWechat'))
     expect(about).toContain('test')
     const connection = renderToStaticMarkup(<NativeCanvasConnectionHelp agent="traedesktop" />)
     expect(connection).toContain('请先在 TRAE CN 完成登录')
     expect(connection).toContain(AUTHOR_WECHAT)
+    expect(connection).not.toContain('data-author-invite')
     expect(connection).toMatch(/^<details[^>]*>/)
     expect(connection).not.toMatch(/^<details[^>]*\bopen=/)
   })
@@ -43,6 +60,7 @@ describe('author support in existing help and error panels', () => {
     expect(renderToStaticMarkup(<PortableRuntimeError />)).toBe('')
     const html = renderToStaticMarkup(<PortableRuntimeError details="Synthetic runtime failure: code 123" />)
     expect(html).toContain('Synthetic runtime failure: code 123')
+    expect(html).not.toContain('data-author-invite')
     expect(html).toContain(i18n.t('portableRuntime.copyError'))
     expect(html).toContain(AUTHOR_WECHAT)
   })

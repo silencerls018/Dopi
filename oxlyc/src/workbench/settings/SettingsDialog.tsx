@@ -5,6 +5,8 @@ import { IconAdjustmentsHorizontal, IconBrain, IconDownload, IconFolder, IconInf
 import { cn } from '../../utils/cn'
 import { SettingsFrame } from './SettingsFrame'
 import { SettingsGroup } from './SettingsGroup'
+import { AuthorContactButton } from '../../ui/support/AuthorContactButton'
+import { InterfaceScalePicker } from './InterfaceScalePicker'
 import { lazyWithChunkBoundary } from '../../ui/chunkBoundary'
 import { DesignButton, DesignSwitch } from '../../design'
 import { getDesktopBridge } from '../../desktop/bridge'
@@ -19,6 +21,7 @@ import { SelectionFocusSection } from './SelectionFocusSection'
 import { ConnectionHighlightSection } from './ConnectionHighlightSection'
 import { CanvasCursorSection } from './CanvasCursorSection'
 import { ProjectLocationSection } from './ProjectLocationSection'
+import { AudioModelsSection } from './AudioModelsSection'
 import { NotificationSettingsSection } from './NotificationSettingsSection'
 import { PromptTextColorSection } from './PromptTextColorSection'
 import { VideoPromptSectionsSection } from './VideoPromptSectionsSection'
@@ -36,7 +39,7 @@ const MusicSettingsSection = lazyWithChunkBoundary('音乐', () => import('../mu
 const LOCALE_LABEL_KEY: Record<AppLocale, string> = { 'zh-CN': 'common.chinese', en: 'common.english' }
 
 // 模型与服务共用入口，支持从节点直达指定账号。
-export type SettingsTab = 'file' | 'ai' | 'models' | 'libtv' | 'doubao' | 'tapnow' | 'music' | 'presets' | 'roles' | 'general' | 'runtime' | 'about'
+export type SettingsTab = 'file' | 'ai' | 'models' | 'libtv' | 'doubao' | 'tapnow' | 'updream' | 'music' | 'presets' | 'roles' | 'general' | 'runtime' | 'about'
 
 const TABS: { id: SettingsTab; icon: React.ElementType; labelKey: string }[] = [
   { id: 'file', icon: IconFolder, labelKey: 'settings.tab.file' },
@@ -54,7 +57,7 @@ export function SettingsDialog({ onClose, initialTab = 'file' }: { onClose: () =
   const dialogRef = React.useRef<HTMLDivElement>(null)
   const [tab, setTab] = React.useState<SettingsTab>(initialTab)
   const libtvConnection = useLibtvConnection()
-  const initialAccount = tab === 'libtv' || tab === 'doubao' || tab === 'tapnow' ? tab : undefined
+  const initialAccount = tab === 'libtv' || tab === 'doubao' || tab === 'tapnow' || tab === 'updream' ? tab : undefined
   const visibleTab = tab === 'models' || initialAccount ? 'ai' : tab
   // t 随语言变化重渲，渲染时读 getAppLocale() 即拿最新值（沿用 LanguageMenuButton 的做法）。
   const locale = getAppLocale()
@@ -148,6 +151,7 @@ export function SettingsDialog({ onClose, initialTab = 'file' }: { onClose: () =
                   </div>
                 </section>
                 <ProjectLocationSection />
+                <AudioModelsSection />
               </div>
             ) : visibleTab === 'ai' ? (
               <AiModelsSection view={tab === 'models' ? 'api' : 'accounts'} onViewChange={view => setTab(view === 'api' ? 'models' : 'ai')} onOpenRoles={() => setTab('roles')} libtvConnection={libtvConnection} initialAccount={initialAccount} />
@@ -164,6 +168,7 @@ export function SettingsDialog({ onClose, initialTab = 'file' }: { onClose: () =
               </div>
             ) : tab === 'general' ? (
               <div>
+                <InterfaceScalePicker />
                 <div className="mb-6 rounded-oxlyc-lg border border-oxlyc-line bg-oxlyc-paper p-5">
                   <VideoPromptSectionsSection />
                 </div>
@@ -177,6 +182,7 @@ export function SettingsDialog({ onClose, initialTab = 'file' }: { onClose: () =
                   <GpuAccelerationSection />
                   <WorkAnimationSection />
                   <SelectionFocusSection />
+                  <AuthorContactButton place="general" />
                   <ConnectionHighlightSection />
                   <PromptTextColorSection />
                   <CanvasCursorSection />

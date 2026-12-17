@@ -3,8 +3,12 @@
   "//2": "这份给 `pnpm typecheck` / CI 做真正的 tsc --noEmit，覆盖整个 src（含测试）。",
   "extends": "./tsconfig.json",
   "compilerOptions": {
-    "noEmit": true
+    "noEmit": true,
+    "paths": {
+      "@tabler/icons-react": ["./src/vendor/tablerIcons.ts"]
+    }
   },
+  "files": ["src/vendor/tablerIcons.d.ts"],
   "include": ["src/**/*.ts", "src/**/*.tsx", "src/**/*.d.ts"],
-  "exclude": ["src/**/*.test.ts", "src/**/*.test.tsx", "src/vendor/tablerIcons.ts"]
+  "exclude": ["src/**/*.test.ts", "src/**/*.test.tsx"]
 }

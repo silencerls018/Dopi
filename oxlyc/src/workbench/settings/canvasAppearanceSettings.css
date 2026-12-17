@@ -21,6 +21,14 @@
 .appearance-pet[data-enabled='true'] .appearance-pet__preview::after {
   background: var(--oxlyc-accent);
 }
+.appearance-pet__name {
+  padding: 2px 9px;
+  border-radius: 99px;
+  background: var(--oxlyc-accent-soft);
+  color: color-mix(in srgb, var(--oxlyc-accent) 72%, var(--oxlyc-ink));
+  font-size: 13px;
+  font-weight: 550;
+}
 @container (max-width: 370px) {
   .appearance-pet__preview { display: none; }
 }
@@ -126,6 +134,100 @@
   .appearance-motion__choices { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 
+.appearance-links__header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.appearance-links__edition {
+  width: min(100%, 210px);
+}
+.appearance-links__edition button[aria-pressed='true'] svg { color: var(--oxlyc-accent); }
+.appearance-links__edition button:focus-visible { outline: 2px solid var(--oxlyc-accent); outline-offset: 1px; }
+@container (max-width: 395px) {
+  .appearance-links__edition { width: 100%; }
+}
+
+.appearance-links__film {
+  position: relative;
+  aspect-ratio: 300 / 100;
+  overflow: hidden;
+  border-radius: var(--oxlyc-radius);
+  background:
+    radial-gradient(ellipse at 47% 45%, light-dark(#f8fbff, #15253c), transparent 68%),
+    linear-gradient(126deg, light-dark(#cfdeee, #090d13), light-dark(#e6ebf8, #0d1220) 65%, light-dark(#c4d1e7, #06080f));
+  box-shadow: inset 0 0 0 1px var(--oxlyc-line);
+}
+.appearance-links__film-name {
+  position: absolute;
+  inset: auto auto 5% 3%;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  color: light-dark(#334462, #bbd5f8);
+  font-weight: 550;
+}
+.appearance-links__terminal {
+  position: absolute;
+  width: clamp(12px, 3.1%, 24px);
+  aspect-ratio: 1;
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+  background:
+    radial-gradient(circle, #fff 8%, #b1e4ff 13%, #3a94ff 21%, #0e2348 38%, #091122 48%, transparent 54%),
+    conic-gradient(from 28deg, #7796ba, #294267 18%, #e2f9ff 45%, #526c94 60%, #1b2d48 79%, #d4eeff 94%, #7796ba);
+  box-shadow: 0 0 0 1px #091a34, 0 2px 6px #02091570, 0 0 24px #507fff60;
+}
+@container (max-width: 360px) {
+  .appearance-links__film-name { font-size: 11px; }
+}
+
+.appearance-links__styles {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 8px;
+  margin-bottom: 16px;
+}
+.appearance-links__styles button {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: center;
+  gap: 4px;
+  padding: 7px 7px 8px;
+  border: 1px solid var(--oxlyc-line);
+  border-radius: var(--oxlyc-radius);
+  background: color-mix(in srgb, var(--oxlyc-ink-05) 40%, transparent);
+  color: var(--oxlyc-ink-80);
+  transition: color 140ms, border-color 140ms, background-color 140ms;
+}
+.appearance-links__styles canvas {
+  display: block;
+  width: 100%;
+  height: 54px;
+  pointer-events: none;
+}
+.appearance-links__styles button > svg { position: absolute; top: 5px; left: 6px; }
+.appearance-links__styles button:hover {
+  border-color: color-mix(in srgb, var(--oxlyc-accent) 50%, var(--oxlyc-line));
+  color: var(--oxlyc-ink);
+}
+.appearance-links__styles button[aria-pressed='true'] {
+  border-color: var(--oxlyc-accent);
+  background: color-mix(in srgb, var(--oxlyc-accent) 10%, transparent);
+  color: color-mix(in srgb, var(--oxlyc-accent) 75%, var(--oxlyc-ink));
+  font-weight: 600;
+}
+.appearance-links__styles button:focus-visible { outline: 2px solid var(--oxlyc-accent); outline-offset: 2px; }
+@container (max-width: 600px) {
+  .appearance-links__styles { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@container (max-width: 295px) {
+  .appearance-links__styles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
 .appearance-links__layout {
   display: grid;
   grid-template-columns: minmax(0, 41fr) minmax(0, 59fr);
@@ -168,7 +270,7 @@
   animation: none;
   background: var(--generation-connection-highlight);
 }
-.appearance-links__flow {
+.appearance-links__base, .appearance-links__flow {
   position: absolute;
   inset: 0;
   width: 100%;

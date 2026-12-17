@@ -19,14 +19,15 @@ import type { GenerationCanvasNode, GenerationCanvasEdge } from '../model/genera
 
 // nodeId → 引用它的 shots 节点 id 集合
 type UsageMap = Map<string, Set<string>>
-const usageCache = new WeakMap<readonly GenerationCanvasEdge[], UsageMap>()
+// 分类移动保留原连线。目标是否仍是分镜取决于节点快照，连线变化也必须重算。
+const usageCache = new WeakMap<readonly GenerationCanvasNode[], { edges: readonly GenerationCanvasEdge[]; map: UsageMap }>()
 
 function buildUsageMap(
   nodes: readonly GenerationCanvasNode[],
   edges: readonly GenerationCanvasEdge[],
 ): UsageMap {
-  const cached = usageCache.get(edges)
-  if (cached) return cached
+  const cached = usageCache.get(nodes)
+  if (cached?.edges === edges) return cached.map
   const shotIds = new Set<string>()
   for (const node of nodes) {
     if ((node.categoryId || 'shots') === 'shots') shotIds.add(node.id)
@@ -41,7 +42,7 @@ function buildUsageMap(
     }
     bucket.add(edge.target) // Set 去重：同一 source→shot 多条边只算一个分镜
   }
-  usageCache.set(edges, map)
+  usageCache.set(nodes, { edges, map })
   return map
 }
 
@@ -70,7 +71,7 @@ export function useNodeUsageCount(nodeId: string, _nodeTitle?: string | undefine
 // ── 镜头「挂了哪些设定卡」（设定卡切片2）─────────────────────────────────────
 // 一个镜头节点被哪些角色/场景卡引用（指向本镜头的参考边里，source 是 character/scene 卡）。
 // 给镜头面常驻徽章用——不选中也能一眼看出「挂了林夏 / 咖啡馆」，免点开数连线（可审计）。
-// 缓存 keyed on edges（与 buildUsageMap 同模式）：生成进度 tick 改的是 nodes 引用、edges 稳定，
+// 挂载只依赖卡片类型，与分类移动无关。生成进度 tick 改的是 nodes 引用、edges 稳定，
 // 故徽章不随每次 tick 重建；title 在 edges 不变期间可能短暂滞后（改名才变），对徽章可接受。
 
 export type MountedCard = { id: string; title: string; kind: 'character' | 'scene' }

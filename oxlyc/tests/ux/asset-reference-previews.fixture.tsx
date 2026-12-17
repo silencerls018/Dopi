@@ -54,8 +54,8 @@ if (choice) {
   const other: GenerationCanvasNode = { id: 'external', kind: 'asset', title: source.name, position: { x: 0, y: 0 },
     result: { id: 'result', type: kind, url: source.renderUrl, createdAt: 1 } }
   const canvases = [{ id: '1-2', name: '1-2', createdAt: 1, updatedAt: 1,
-    snapshot: { nodes: choice === 'poster' ? [] : [other], groups: [], edges: [] } }]
-  if (choice === 'duplicates') {
+    snapshot: { nodes: choice === 'poster' || choice === 'sound' ? [] : [other], groups: [], edges: [] } }]
+  if (choice === 'duplicates' || choice === 'late-local') {
     const alternate = { ...other, id: 'alternate', categoryId: 'cast', result: { ...other.result!, url: 'oxlyc-local://asset/p/assets/alternate.png' } }
     canvases.push({ id: '1-3', name: '1-3', createdAt: 2, updatedAt: 2, snapshot: { nodes: [alternate], groups: [], edges: [] } })
   }
@@ -65,18 +65,19 @@ if (choice) {
   const local: GenerationCanvasNode = { ...other, id: 'local', categoryId: 'scene', result: { ...other.result!, url: '/original-local.png' } }
   const handlinked = choice === 'handlinked'
   if (handlinked) target.prompt = '镜头转向窗边。'
-  graph.getState().restoreSnapshot({ nodes: handlinked ? [target, local] : [target], groups: [], edges: [] })
+  const alternateLocal = { ...other, id: 'local-alternate', categoryId: 'shots' }
+  graph.getState().restoreSnapshot({ nodes: handlinked ? [target, local, alternateLocal] : [target], groups: [], edges: [] })
   if (handlinked) graph.getState().connectNodes(local.id, target.id, 'character_ref')
   if (choice === 'late-local') {
     useCanvasComposerPreference.getState().setAutomaticReferences(true)
-    Object.assign(window, { finishLocalAsset: () => {
+    Object.assign(window, { addLocalAlternative: () => graph.getState().restoreGraph([alternateLocal], []), finishLocalAsset: () => {
       graph.getState().restoreGraph([local], [])
       reconcileCanvasMagicReferences([], false)
     } })
   }
   const foreign: AssetRef = { ...source, id: 'foreign', renderUrl: '/another-project.png',
     origin: { source: 'project', projectId: 'another-project', relativePath: 'assets/Hero.png' } }
-  root.render(<ChoiceFixture source={source} assets={choice === 'poster' ? [source, foreign] : [foreign]} />)
+  root.render(<ChoiceFixture source={source} assets={choice === 'poster' || choice === 'sound' ? [source, foreign] : [foreign]} />)
 } else root.render(params.has('browser') ? <div data-asset-browser-scroll style={{ width: 800, height: 240, overflow: 'auto', display: 'flex' }}>
   {[
     { id: 'small', kind: 'image' as const, size: 72 },

@@ -16,8 +16,13 @@ import type { DesktopBridge } from '../../src/desktop/bridge'
 import type { GenerationCanvasNode } from '../../src/workbench/generationCanvas/model/generationCanvasTypes'
 
 const audit = { generationRequests: 0 }
+const withVideoModel = new URLSearchParams(location.search).has('videoModel')
 window.oxlycDesktop = {
-  modelCatalog: { listVendors: () => [], listModels: () => [], listMappings: () => [], health: () => ({ ok: true, issues: [], byKind: [], counts: {} }),
+  modelCatalog: {
+    listVendors: () => withVideoModel ? [{ key: 'fixture', name: 'Fixture', enabled: true, authType: 'none' }] : [],
+    listModels: ({ kind }: { kind: string }) => withVideoModel && kind === 'video'
+      ? [{ modelKey: 'agnes-video', vendorKey: 'fixture', labelZh: '测试视频', kind, enabled: true }] : [],
+    listMappings: () => [], health: () => ({ ok: true, issues: [], byKind: [], counts: {} }),
     createTask: async () => { audit.generationRequests++; throw new Error('Generation is disabled in this fixture') } },
   projects: { list: async () => [] }, assets: { list: async () => ({ items: [] }) },
   previewCache: { lookup: async (jobs: { url: string }[]) => jobs.map(job => ({ url: job.url })), info: async () => ({ retainOnDisable: true }) },

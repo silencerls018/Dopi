@@ -1,9 +1,15 @@
 // 素材域 IPC 注册器（2026-07-22 素材面收敛时从 main.ts 抽出,R9 巨壳门岗）：
 // 文件夹读写 + 本地文件导入 + 素材下载 + 自动另存/设置（集中设置页「文件与保存」）。
 import { dialog, ipcMain } from "electron";
+import { projectIdFromUrl } from "../ai/canvasProjectWindow";
 import { getAutoSavePrefs, setAutoSavePrefs, type AutoSavePrefs } from "./downloadPrefs";
 
 export function registerAssetsIpc(): void {
+  ipcMain.handle("oxlyc:assets:identical-project-images", async (event, projectId, urls) => {
+    if (event.senderFrame !== event.sender.mainFrame || projectIdFromUrl(event.sender.getURL()) !== projectId) return [];
+    const { identicalProjectImages } = await import("./identicalProjectImages");
+    return identicalProjectImages(projectId, urls);
+  });
   ipcMain.handle("oxlyc:assets:organize", async (_event, payload) => {
     const { projectDirById } = await import('../projects/repository');
     const { organizeMedia } = await import('./managedMedia');

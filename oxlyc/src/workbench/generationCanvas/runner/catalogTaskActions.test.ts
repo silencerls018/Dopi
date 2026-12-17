@@ -1480,7 +1480,7 @@ it('shows Doubao confirmation and delayed progress and offers original-task reco
   await expect(waitForCatalogTaskResult('doubao-native-video', { kind: running.kind, prompt: 'test' }, running, {
     fetchTaskResult: query, pollIntervalMs: 1, onProgress: progress => messages.push(progress.message || ''),
   })).rejects.toMatchObject({ recoverable: true, reason: '请重新拉取', detail: { taskId: running.id } })
-  expect(messages).toEqual([expect.stringContaining('豆包已受理'), expect.stringContaining('请在豆包中确认'),
+  expect(messages).toEqual([expect.stringContaining('豆包已受理'), expect.stringContaining('核对豆包的确认请求'),
     expect.stringContaining('正在生成'), expect.stringContaining('重新查询'), expect.stringContaining('正在获取文件')])
   expect(query).toHaveBeenCalledTimes(5)
   expect(query.mock.calls.every(([payload]) => payload.taskId === running.id && !payload.resumeDoubao)).toBe(true)

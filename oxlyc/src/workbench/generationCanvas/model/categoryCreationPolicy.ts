@@ -1,4 +1,5 @@
 import { acceptAttrForKinds } from '../../../../electron/assets/mediaTypes'
+import { SCRIPT_FILE_ACCEPT } from '../../../../electron/shared/scriptFiles'
 import type { GenerationNodeKind } from './generationCanvasTypes'
 
 const AUDIO_KINDS: GenerationNodeKind[] = ['audio']
@@ -21,7 +22,8 @@ export function categoryDefaultCreationKind(categoryId?: string): 'image' | 'aud
 }
 
 export function categoryUploadAccept(categoryId?: string): string {
-  return acceptAttrForKinds(categoryId === 'audio' ? ['audio'] : categoryCreationKinds(categoryId) ? ['image'] : ['image', 'video', 'audio'])
+  const media = acceptAttrForKinds(categoryId === 'audio' ? ['audio'] : categoryCreationKinds(categoryId) ? ['image'] : ['image', 'video', 'audio'])
+  return categoryAllowsCreation(categoryId, 'text') ? media + ',' + SCRIPT_FILE_ACCEPT : media
 }
 
 export function categoryImportRestrictionKey(categoryId?: string): string {

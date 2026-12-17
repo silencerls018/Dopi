@@ -1,5 +1,4 @@
-/* Keep original group interactions; only the fill is transparent. */
-.generation-canvas-v2__stage[data-starfield='true'] .generation-canvas-v2__group-box[data-collapsed='false'],
+/* Only the transient selection stays clear. Keep the group surface on every background. */
 .generation-canvas-v2__stage[data-starfield='true'] .generation-canvas-v2__selection-bounds {
   background: transparent !important;
 }

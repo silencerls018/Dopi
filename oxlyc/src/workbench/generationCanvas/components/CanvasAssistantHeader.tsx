@@ -5,7 +5,7 @@ import { WorkbenchIconButton } from '../../../design'
 import { getActiveConversationId, getConversationsRevision, listConversations, listLegacyCanvasConversations, subscribeConversations, switchConversation } from '../../ai/conversationPersistence'
 import { threadDisplayTitle, type ConversationThread } from '../../ai/conversationThreads'
 import type { CanvasAssistantRuntimeMode } from '../agent/canvasAssistantPreferences'
-import { nativeCanvasAgentChoices } from '../agent/nativeCanvasAgents'
+import { canvasChatAgents } from '../agent/nativeCanvasAgents'
 import type { NativeCanvasAgent } from '../agent/nativeCanvasClient'
 import { getCanvasAssistantConnection, useCanvasAssistantTurn } from '../agent/canvasAssistantTurn'
 
@@ -25,7 +25,7 @@ export function CanvasAssistantHeader({ disabled, projectId, roleId, onNewConver
   const agentTriggerRef = React.useRef<HTMLButtonElement>(null)
   const agentMenuId = React.useId()
   const turnState = useCanvasAssistantTurn()
-  const selectedAgent = nativeCanvasAgentChoices.find(choice => choice.id === agent)!
+  const selectedAgent = canvasChatAgents.find(choice => choice.id === agent)!
   React.useEffect(() => { setOpen(false); setAgentsOpen(false) }, [disabled, mode, agent])
   React.useEffect(() => {
     if (!agentsOpen && !open) return
@@ -66,7 +66,7 @@ export function CanvasAssistantHeader({ disabled, projectId, roleId, onNewConver
     </div> : null}
     {agentsOpen ? <div className="canvas-assistant__agent-menu" id={agentMenuId} role="dialog" aria-label="选择本机智能体">
       <div className="canvas-assistant__agent-menu-heading"><strong>本机智能体</strong><span>选择这次一起工作的助手</span></div>
-      <div className="canvas-assistant__agent-grid">{nativeCanvasAgentChoices.map(choice => <button type="button" key={choice.id}
+      <div className="canvas-assistant__agent-grid">{canvasChatAgents.map(choice => <button type="button" key={choice.id}
         className="canvas-assistant__agent-option" aria-label={choice.name + (choice.supported ? '' : '，待接入')} aria-pressed={choice.id === agent}
         disabled={!choice.supported || disabled} onClick={() => { if (choice.supported) { onAgentChange?.(choice.id); setAgentsOpen(false); agentTriggerRef.current?.focus() } }}>
         <span className="canvas-assistant__agent-logo" data-agent={choice.id}>{choice.logo ? <img src={choice.logo} alt="" /> : <IconSparkles size={30} />}</span>

@@ -1,14 +1,14 @@
 import crypto from 'node:crypto';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const fixture = vi.hoisted(() => ({ send: vi.fn(), switchModel: vi.fn(), wait: vi.fn(), stop: vi.fn(), read: vi.fn(), account: 'fixture-account', clients: [] }));
+const fixture = vi.hoisted(() => ({ send: vi.fn(), switchModel: vi.fn(), metadata: vi.fn(), wait: vi.fn(), stop: vi.fn(), read: vi.fn(), account: 'fixture-account', clients: [] }));
 vi.mock('../resources/doubao-bridge/upstream/cdp.mjs', () => ({
   cdpStatus: async () => ({ available: true }), findChatTarget: async () => ({ webSocketDebuggerUrl: 'ws://127.0.0.1:9225/devtools/page/fixture' }),
   CdpClient: class { constructor() { fixture.clients.push(this); } async connect() {} close() {} async evaluate() { return fixture.account; } },
 }));
 vi.mock('../resources/doubao-bridge/compatibility.mjs', () => ({ inspectCompatibility: async () => ({ version: 'fixture' }) }));
-vi.mock('../resources/doubao-bridge/upstream/protocol.mjs', () => ({ sendChatCompletion: fixture.send, switchConversationModel: fixture.switchModel }));
-vi.mock('../resources/doubao-bridge/upstream/turns.mjs', () => ({ waitTurn: fixture.wait, stopTurn: fixture.stop, readTurn: fixture.read, messageBlocks: message => message.content_block || [], messageText: message => message.text || '' }));
+vi.mock('../resources/doubao-bridge/upstream/protocol.mjs', async importOriginal => ({ ...(await importOriginal()), sendChatCompletion: fixture.send, switchConversationModel: fixture.switchModel }));
+vi.mock('../resources/doubao-bridge/upstream/turns.mjs', () => ({ imRequest: fixture.metadata, waitTurn: fixture.wait, stopTurn: fixture.stop, readTurn: fixture.read, messageBlocks: message => message.content_block || [], messageText: message => message.text || '' }));
 import { resumeMedia, run, runCanvas, runMedia } from '../resources/doubao-bridge/bridge.mjs';
 const receipt = { conversationId: '123456789012345', runId: '987654321012345' };
 const localMessageId = '2e6472c7-7e2a-4153-abab-1c8b4b492c21';
@@ -18,6 +18,9 @@ beforeEach(() => {
   vi.clearAllMocks(); fixture.clients.length = 0; fixture.account = 'fixture-account';
   fixture.send.mockImplementation(async (_client, input) => { input.onDispatch?.(); input.onReceipt(receipt); return receipt; });
   fixture.switchModel.mockResolvedValue({});
+  fixture.metadata.mockResolvedValue({ batch_get_conv_info_downlink_body: {
+    conversation_info_list: [{ conversation_id: receipt.conversationId, extra: '{"mode_id":"1"}' }],
+  } });
   fixture.wait.mockResolvedValue({ ...receipt, status: 'completed', reply: { text: 'answer' } });
   fixture.stop.mockResolvedValue({ stopped: true }); fixture.read.mockResolvedValue({ messages: [], nodes: [] });
 });
@@ -94,12 +97,32 @@ describe('Doubao canvas-specific bridge and unchanged BOT entry', () => {
   it('resumes only the supplied isolated chat and applies the selected model before sending', async () => {
     const onReceipt = vi.fn();
     await runCanvas({ ...options(), conversationId: receipt.conversationId }, new AbortController().signal, onReceipt);
-    expect(fixture.switchModel).toHaveBeenCalledWith(expect.anything(), receipt.conversationId, 'chosen-model');
+    expect(fixture.switchModel).toHaveBeenCalledWith(expect.anything(), receipt.conversationId, 'chosen-model', undefined, 'chat');
     expect(fixture.switchModel.mock.invocationCallOrder[0]).toBeLessThan(fixture.send.mock.invocationCallOrder[0]);
     expect(fixture.send.mock.calls[0][1]).toMatchObject({ conversationId: receipt.conversationId, mode: 'chat', taskContext: { runtime: 'cloud' } });
     expect(onReceipt.mock.calls[0][0]).toMatchObject({ phase: 'submitting', conversationId: receipt.conversationId });
   });
 
+  it('checks the saved Chat mode without sending the automatic Work model key', async () => {
+    await runCanvas({ ...options(), conversationId: receipt.conversationId, model: { key: '9', ndt: 9, provider: '' } }, new AbortController().signal);
+    expect(fixture.switchModel).not.toHaveBeenCalled();
+    expect(fixture.metadata.mock.calls[0][4]).toMatchObject({
+      conversation_id: [receipt.conversationId], option: { recent_message_count_per_conv: 0 },
+    });
+    expect(fixture.send).toHaveBeenCalledOnce();
+  });
+  it.each(['{"mode_id":"3","agent_mode_last_used":"2"}', undefined])('does not send on an unverified model switch (%s)', async extra => {
+    fixture.metadata.mockResolvedValueOnce({ batch_get_conv_info_downlink_body: {
+      conversation_info_list: [{ conversation_id: receipt.conversationId, extra }],
+    } });
+    const checkpoint = vi.fn();
+    await expect(runCanvas({ ...options(), conversationId: receipt.conversationId }, new AbortController().signal, checkpoint))
+      .rejects.toThrow('本条消息未发送');
+    expect(fixture.switchModel).toHaveBeenCalledOnce();
+    expect(fixture.send).not.toHaveBeenCalled();
+    expect(fixture.stop).not.toHaveBeenCalled();
+    expect(checkpoint).not.toHaveBeenCalled();
+  });
   it('reports unknown submission before a lost ACK without claiming cancellation', async () => {
     fixture.send.mockImplementationOnce(async (_client, input) => { input.onDispatch(); throw new Error('lost ACK'); });
     const received = vi.fn();

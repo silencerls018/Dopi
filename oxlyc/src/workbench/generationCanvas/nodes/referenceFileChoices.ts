@@ -1,5 +1,6 @@
 import type { MagicReferenceIntent, ProjectReferenceCandidate } from './magicReferenceLinks'
 import type { SceneCharacterLooks } from '../../project/videoAssetCatalog'
+import { preferCategory } from '../../assets/categorySource'
 import { parseDramaCardReference } from '../../../../electron/shared/drama/cardReference'
 import { currentCanvasImageMatches, isBlockingReference, referenceFileKey } from '../../../../electron/shared/drama/canvasCardImage'
 export { isBlockingReference }
@@ -52,19 +53,42 @@ export function sceneBlockingChoices(intent: MagicReferenceIntent): ProjectRefer
   return intent.candidates.filter(row => row.assetKind === 'image' && (row.inCurrentScene ?? row.currentCanvas))
 }
 
-/** One visible choice per media file within a mention. Keep the actual connected node when available. */
-export function referenceFileChoices(intent: MagicReferenceIntent): ProjectReferenceCandidate[] {
-  return distinctReferenceFiles(sceneBlockingChoices(intent), intent.connectedKey, intent.url)
+/** One visible choice per media file. Equivalent storyboard copies give way to the categorized original. */
+export function referenceFileChoices(intent: MagicReferenceIntent, copies?: ReadonlyMap<string, string>): ProjectReferenceCandidate[] {
+  const rows = distinctReferenceFiles(sceneBlockingChoices(intent), intent.connectedKey, intent.url, copies)
+  // Order alternatives, never use their insertion order to decide a tie.
+  return rows.sort((a, b) => sourceRank(b, intent.connectedKey, intent.url) - sourceRank(a, intent.connectedKey, intent.url))
 }
 
-export function distinctReferenceFiles(rows: readonly ProjectReferenceCandidate[], connectedKey?: string, url?: string): ProjectReferenceCandidate[] {
+export function verifiedReferenceIntent(intent: MagicReferenceIntent, copies?: ReadonlyMap<string, string>): MagicReferenceIntent {
+  const candidates = referenceFileChoices(intent, copies)
+  const only = candidates.length === 1 && candidates[0]
+  const key = (url: string) => referenceFileKey('image', copies?.get(url) ?? url)
+  if (only && only.assetKind === 'image' && intent.url && only.url !== intent.url && key(only.url) === key(intent.url))
+    return { ...intent, candidates, canonicalUrl: only.url }
+  return { ...intent, candidates }
+}
+
+function sourceRank(row: ProjectReferenceCandidate, connectedKey?: string, url?: string) {
+  if (row.key === connectedKey) return 8
+  if (row.url === url) return row.currentCanvas ? 7 : 6
+  if (row.currentCanvas) return row.node.meta?.classificationMirrorOf ? 4 : 5
+  if (row.inCurrentScene && row.approvedBaseCardId) return 3
+  if (row.approvedBaseCardId) return 2
+  return row.inCurrentScene ? 1 : 0
+}
+
+export function distinctReferenceFiles(rows: readonly ProjectReferenceCandidate[], connectedKey?: string, url?: string,
+  copies?: ReadonlyMap<string, string>): ProjectReferenceCandidate[] {
   const files = new Map<string, ProjectReferenceCandidate>()
-  const priority = (row: ProjectReferenceCandidate) => row.key === connectedKey ? 4 :
-    row.url === url && row.currentCanvas ? 3 : row.currentCanvas && !row.node.meta?.classificationMirrorOf ? 2 : row.currentCanvas ? 1 : 0
   for (const row of rows) {
-    const key = referenceFileKey(row.assetKind, row.url)
+    const key = referenceFileKey(row.assetKind, row.assetKind === 'image' ? copies?.get(row.url) ?? row.url : row.url)
     const previous = files.get(key)
-    if (!previous || priority(row) > priority(previous)) files.set(key, row)
+    const category = previous && (row.currentCanvas || row.canvasId === 'project-assets') &&
+      (previous.currentCanvas || previous.canvasId === 'project-assets') && row.assetKind === 'image'
+      ? preferCategory(row.node, previous.node) : 0
+    if (!previous || category < 0 || (!category && sourceRank(row, connectedKey, url) > sourceRank(previous, connectedKey, url)))
+      files.set(key, row)
   }
   return [...files.values()]
 }

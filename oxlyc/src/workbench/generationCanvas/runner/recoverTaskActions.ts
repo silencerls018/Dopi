@@ -1,8 +1,8 @@
-import { fetchWorkbenchTaskResultByVendor, type TaskResultDto } from '../../api/taskApi'
+import { fetchWorkbenchTaskResultByVendor, mintSpendGrant, type TaskResultDto } from '../../api/taskApi'
 import { useGenerationCanvasStore } from '../store/generationCanvasStore'
 import { getActiveWorkbenchProjectId, persistActiveWorkbenchProjectNow } from '../../project/workbenchProjectSession'
 import { localizeRemoteResultUrl } from './resultAssetLocalization'
-import { captureGenerationOrigin, generationRunTarget } from './generationOwner'
+import { captureGenerationOrigin, generationRunTarget, isOriginActive } from './generationOwner'
 import { liveNodeRuns } from '../store/liveNodeRuns'
 import { waitForCatalogTaskResult } from './catalogTaskActions'
 import { clearComfyuiCancel, isComfyuiCancelRequested } from './comfyuiTaskControl'
@@ -13,9 +13,10 @@ import i18n from '../../../i18n'
 import { getDesktopBridge } from '../../../desktop/bridge'
 import { useProjectCanvasStore } from '../../project/projectCanvasStore'
 import { isTaskQueryFailure } from '../../../../electron/shared/canvasImageReceipt'
+import { doubaoConfirmationGrantKey, doubaoMediaPauseReason } from '../../../../electron/shared/doubaoMediaPause'
 import { useToastStore } from '../../../ui/toast'
 import { doubaoAspectRecovery } from '../store/doubaoAspectRecovery'
-import { isDoubaoMediaVendor } from '../../../desktop/nativeMediaBridgeTypes'
+import { isDoubaoMediaVendor, type DoubaoVideoReview } from '../../../desktop/nativeMediaBridgeTypes'
 
 /** 从一个 recoverable 节点重建续查所需的 {taskId, vendor, taskKind, modelKey}（全在节点上，taskId 已落盘）。 */
 function buildRecoverPayload(nodeId: string): { taskId: string; vendor: string; taskKind: ReturnType<typeof resolveTaskKind>; prompt: string; modelKey: string; shotBlocking4kDelivery?:true } | null {
@@ -39,12 +40,61 @@ function buildRecoverPayload(nodeId: string): { taskId: string; vendor: string; 
   }
 }
 
+function currentVideoRequest(nodeId: string) {
+  const node = useGenerationCanvasStore.getState().nodes.find(n => n.id === nodeId)
+  const run = node?.runs?.[0]
+  const query = run?.query
+  const origin = captureGenerationOrigin(node?.title || '')
+  if (!origin.projectId || !node || node.kind !== 'video' || node.status !== 'recoverable'
+    || doubaoMediaPauseReason(node.error) !== 'parameters' || !run?.id || !query?.taskId
+    || query.vendor !== 'doubao-native-video' || (run.taskId && run.taskId !== query.taskId)
+    || node.meta?.capabilityGenerationId === run.id) throw new Error('原视频任务已变化，请重新查询。')
+  return { origin, runId: run.id, target: { nodeId, taskId: query.taskId, projectId: origin.projectId } }
+}
+
+export async function reviewDoubaoVideo(nodeId: string): Promise<DoubaoVideoReview> {
+  const read = getDesktopBridge()?.nativeMedia?.reviewDoubaoVideo
+  if (!read) throw new Error('请重启 Dopi 后核对视频参数。')
+  const { target, origin, runId } = currentVideoRequest(nodeId)
+  const review = await read(target)
+  if (!isOriginActive(origin) || currentVideoRequest(nodeId).runId !== runId || review.taskId !== target.taskId
+    || !review.token || !review.text) throw new Error('未能核对原视频任务。')
+  return review
+}
+
+// The explicit button is the only route to the paid reply. An ordinary
+// recovery, scheduled refresh or canvas restore cannot enter this path.
+export async function confirmDoubaoVideo(nodeId: string, review: DoubaoVideoReview): Promise<void> {
+  const { target, runId, origin } = currentVideoRequest(nodeId)
+  const send = getDesktopBridge()?.nativeMedia?.confirmDoubaoVideo
+  if (!send || review?.taskId !== target.taskId || !review.token || liveNodeRuns.has(runId))
+    throw new Error('视频任务不可确认，请先查询原任务。')
+  liveNodeRuns.add(runId, origin)
+  try {
+    const grantId = await mintSpendGrant([doubaoConfirmationGrantKey(nodeId, target.taskId)], 1)
+    const current = currentVideoRequest(nodeId)
+    if (!isOriginActive(origin) || current.runId !== runId || current.target.taskId !== target.taskId)
+      throw new Error('视频任务已切换，未发送确认。')
+    await send({ ...target, token: review.token, grantId })
+  } finally {
+    liveNodeRuns.delete(runId)
+  }
+  if (isOriginActive(origin) && useGenerationCanvasStore.getState().nodes.some(n => n.id === nodeId
+    && n.runs?.[0]?.id === runId && n.runs[0].query?.taskId === target.taskId && n.status === 'recoverable')) {
+    await observeNodeResult(nodeId, true)
+  }
+}
+
 /**
  * 重新拉取一个超时找回态节点的结果（query，不是 generate → 不铸付费令牌、不弹确认）。
  * 主进程 fetchTaskResult 在内存缓存 miss 时用 {vendor,modelKey,taskKind,taskId} 无状态重建查询，
  * 故重启 App 后仍可拉回。拉取期间节点显示 running（品牌 logo 转圈），出片 addNodeResult 回节点。
  */
 export async function recoverNodeResult(nodeId: string): Promise<void> {
+  return observeNodeResult(nodeId, false)
+}
+
+async function observeNodeResult(nodeId: string, afterConfirmation: boolean): Promise<void> {
   const id = String(nodeId || '').trim()
   if (!id) return
   const savedNode = useGenerationCanvasStore.getState().nodes.find(node => node.id === id)
@@ -112,14 +162,19 @@ export async function recoverNodeResult(nodeId: string): Promise<void> {
     let current: TaskResultDto
     try {
       const { result } = await fetchWorkbenchTaskResultByVendor({ ...payload, projectId: origin.projectId, sceneName: origin.sceneName,
-        nodeTitle: node.title, nodeId: id, ...(isDoubaoMediaVendor(payload.vendor) && { resumeDoubao: true }) })
+        nodeTitle: node.title, nodeId: id, ...(!afterConfirmation && isDoubaoMediaVendor(payload.vendor) && { resumeDoubao: true }) })
       current = await waitForCatalogTaskResult(payload.vendor, {
         kind: payload.taskKind, prompt: payload.prompt, extras: { nodeId: id, modelKey: payload.modelKey,
           ...(payload.shotBlocking4kDelivery && {shotBlocking4kDelivery:true}) },
       }, result, { origin, idempotencyKey: key, onProgress: progress => target.progress({ ...progress, runId }) })
     } catch (error) {
       if (isComfyuiCancelRequested(key)) return
-      target.status('recoverable', error instanceof Error ? error.message : String(error))
+      const message = error instanceof Error ? error.message : String(error)
+      target.status('recoverable', message)
+      if (!afterConfirmation && payload.vendor === 'doubao-native-video' && doubaoMediaPauseReason(message) && isOriginActive(origin)
+        && useGenerationCanvasStore.getState().nodes.some(n => n.id === id && n.runs?.[0]?.id === runId && n.error === message)) {
+        useToastStore.getState().push({ type: 'info', message: i18n.t('generationCommon.recoverable.doubaoChecked') })
+      }
       return
     }
     if (isComfyuiCancelRequested(key)) return
@@ -147,12 +202,16 @@ export async function recoverNodeResult(nodeId: string): Promise<void> {
   }
 }
 
-/** 放弃找回：用户明确把这个超时节点标为失败（进红色错误桶，可重试生成）。 */
+/** 放弃找回只影响画布，不会向原平台发送取消请求。 */
 export function dismissRecoverableNode(nodeId: string): void {
   const id = String(nodeId || '').trim()
   if (!id) return
   const store = useGenerationCanvasStore.getState()
   const node = store.nodes.find(candidate => candidate.id === id)
-  store.setNodeStatus(id, 'error', node && doubaoAspectRecovery(node)
-    ? i18n.t('generationCommon.recoverable.originalDismissed') : '已标记为失败：生成超时，未找回结果。可重新生成。')
+  if (!node) return
+  const vendor = node.runs?.[0]?.query?.vendor || node.progress?.query?.vendor || selectedVendor(node)
+  store.setNodeStatus(id, 'error', doubaoAspectRecovery(node)
+    ? i18n.t('generationCommon.recoverable.originalDismissed')
+    : isDoubaoMediaVendor(vendor) && doubaoMediaPauseReason(node.error)
+      ? i18n.t('generationCommon.recoverable.doubaoDismissed') : '已标记为失败：生成超时，未找回结果。可重新生成。')
 }

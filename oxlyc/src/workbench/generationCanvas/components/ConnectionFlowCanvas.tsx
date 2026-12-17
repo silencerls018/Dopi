@@ -1,28 +1,30 @@
-import { useLayoutEffect, useMemo, useRef } from 'react'
+import { useLayoutEffect, useRef, type RefObject } from 'react'
 import { scheduleAfterWindowReturn } from '../../common/scheduleAfterWindowReturn'
-import { createFlowTrackSelector, flowLight, onscreenTracks, paintConnectionFlow, type FlowEdge, type FlowView } from './connectionFlow'
-import type { ConnectionFlow, FlowColor, FlowStyle } from './connectionHighlightPreference'
+import { flowLight, onscreenTracks, paintConnectionFlow, type FlowTrack, type FlowView } from './connectionFlow'
+import { connectionFlowRate, type FlowColor, type FlowStyle } from './connectionHighlightPreference'
 
 type Props = {
-  edges: readonly FlowEdge[]
+  tracks: FlowTrack[]
+  onFrame: (elapsed: number, now: number) => void
   highlight: string
   style: FlowStyle
   color: FlowColor
   speed: number
   preview?: boolean
+  // The film brush paints its own light. Drive the existing raster from
+  // the same visibility-aware clock without allocating a second surface.
+  rasterRef?: RefObject<HTMLCanvasElement>
 }
 
 // The stage and the miniature preview share a single renderer. Neither has an
-// animation component (or a timer) per edge. The static base stays untouched.
+// animation component (or a timer) per edge. A moving stroke shares this clock.
 export function ConnectionFlowCanvas(props: Props) {
-  if (!props.edges.length || props.style === 'off') return null
-  return <LightSurface {...props} style={props.style} />
+  if (!props.tracks.length || (!props.rasterRef && props.style === 'off')) return null
+  return <LightSurface {...props} />
 }
 
-function LightSurface({ edges, highlight, preview, style, color, speed }: Props & ConnectionFlow) {
+function LightSurface({ tracks, onFrame, highlight, preview, style, color, speed, rasterRef }: Props) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
-  const selectTracks = useMemo(createFlowTrackSelector, [])
-  const tracks = useMemo(() => selectTracks(edges), [selectTracks, edges])
   const state = useRef({ tracks, style, color, speed })
   const invalidate = useRef<(palette: boolean) => void>(() => {})
   useLayoutEffect(() => {
@@ -32,7 +34,7 @@ function LightSurface({ edges, highlight, preview, style, color, speed }: Props 
   useLayoutEffect(() => invalidate.current(true), [color, highlight])
 
   useLayoutEffect(() => {
-    const canvas = canvasRef.current
+    const canvas = (rasterRef ?? canvasRef).current
     const area = preview ? canvas?.parentElement : canvas?.closest<HTMLElement>('.generation-canvas-v2__stage')
     const layer = preview ? null : canvas?.closest<HTMLElement>('.generation-canvas-v2__canvas')
     const context = canvas?.getContext('2d')
@@ -54,7 +56,7 @@ function LightSurface({ edges, highlight, preview, style, color, speed }: Props 
       area.dataset.dragging === 'true'
     const draw = (now: number) => {
       raf = 0
-      if (last && now - last < (inView.length > 70 ? 32 : 15)) {
+      if (last && now - last < (rasterRef ? (inView.length > 12 ? 63 : 30) : inView.length > 70 ? 32 : 15)) {
         raf = requestAnimationFrame(draw)
         return
       }
@@ -65,25 +67,28 @@ function LightSurface({ edges, highlight, preview, style, color, speed }: Props 
         const x = camera?.e ?? 0, y = camera?.f ?? 0
         view = { zoom, x, y, width, height }
         inView = onscreenTracks(state.current.tracks, view)
-        if (paletteDirty) {
-          light = flowLight(getComputedStyle(canvas).color, state.current.color === 'white')
-          paletteDirty = false
+        if (!rasterRef) {
+          if (paletteDirty) {
+            light = flowLight(getComputedStyle(canvas).color, state.current.color === 'white')
+            paletteDirty = false
+          }
+          // Bound the animated surface on high-DPI and ultrawide displays.
+          const scale = Math.min(window.devicePixelRatio || 1, 2, Math.sqrt(4_500_000 / (width * height)))
+          const w = Math.max(1, Math.round(width * scale)), h = Math.max(1, Math.round(height * scale))
+          if (canvas.width !== w) canvas.width = w
+          if (canvas.height !== h) canvas.height = h
+          if (layer) canvas.style.transform = `translate(${-x / zoom}px, ${-y / zoom}px) scale(${1 / zoom})`
+          context.setTransform(w / width * zoom, 0, 0, h / height * zoom, w / width * x, h / height * y)
         }
-        // Bound the animated surface on high-DPI and ultrawide displays.
-        const scale = Math.min(window.devicePixelRatio || 1, 2, Math.sqrt(4_500_000 / (width * height)))
-        const w = Math.max(1, Math.round(width * scale)), h = Math.max(1, Math.round(height * scale))
-        if (canvas.width !== w) canvas.width = w
-        if (canvas.height !== h) canvas.height = h
-        if (layer) canvas.style.transform = `translate(${-x / zoom}px, ${-y / zoom}px) scale(${1 / zoom})`
-        context.setTransform(w / width * zoom, 0, 0, h / height * zoom, w / width * x, h / height * y)
         dirty = false
       }
-      context.clearRect(-view.x / view.zoom, -view.y / view.zoom, view.width / view.zoom + 1, view.height / view.zoom + 1)
+      if (!rasterRef) context.clearRect(-view.x / view.zoom, -view.y / view.zoom, view.width / view.zoom + 1, view.height / view.zoom + 1)
       if (!inView.length) { pause(); return }
       const options = state.current
-      if (last) elapsed += Math.min(66, now - last) * (0.4 + 0.15 * options.speed) / 1000
+      if (last) elapsed += Math.min(66, now - last) * (rasterRef ? 1 : connectionFlowRate(options.speed)) / 1000
       last = now
-      paintConnectionFlow(context, inView, view, elapsed, options.style, light)
+      onFrame(elapsed, now)
+      if (!rasterRef && options.style !== 'off') paintConnectionFlow(context, inView, view, elapsed, options.style, light)
       raf = requestAnimationFrame(draw)
     }
     function refresh(palette = false) {
@@ -128,8 +133,9 @@ function LightSurface({ edges, highlight, preview, style, color, speed }: Props 
       intersection.disconnect()
       document.removeEventListener('visibilitychange', visibilityChanged)
     }
-  }, [preview])
+  }, [preview, onFrame, rasterRef])
 
+  if (rasterRef) return null
   return <canvas ref={canvasRef} aria-hidden="true" className={preview ? 'appearance-links__flow' : 'generation-canvas-v2__edge-flow'}
     style={{ color: color === 'white' ? 'light-dark(#506f9c, #bbdaff)' : highlight }} />
 }

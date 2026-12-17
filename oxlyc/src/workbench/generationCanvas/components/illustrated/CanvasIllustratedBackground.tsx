@@ -7,6 +7,10 @@ import './illustrated.css'
 const backgrounds = {
   neonHarbor: { image: './canvas-scenes/neon-harbor.webp', load: () => import('./harbor') },
   daybreak: { image: './canvas-scenes/daybreak.webp', load: () => import('./daybreak') },
+  vesper: {
+    image: './canvas-scenes/vesper.webp',
+    load: (signal: AbortSignal) => import('./vesper').then(module => module.loadScene(signal)),
+  },
 }
 
 type Props = CanvasViewport & {
@@ -57,7 +61,7 @@ export function CanvasIllustratedBackground({ mode, animated, zoom, offset, live
       // layout so both always describe the same pixels, even on ultrawide screens.
       const source = new Image()
       source.src = image.currentSrc || image.src
-      void Promise.all([import('./renderer'), backgrounds[mode].load(), source.decode()])
+      void Promise.all([import('./renderer'), backgrounds[mode].load(signal), source.decode()])
         .then(([{ mountBackground }, { createScene }]) => {
           if (signal.aborted) return
           const refresh = mountBackground(stage, source, createScene, () => liveViewport?.read() ?? view.current, signal, fail,

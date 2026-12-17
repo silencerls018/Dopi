@@ -7,13 +7,13 @@ describe('selection controls with a floating category strip', () => {
   const toolbar = { width: 400, height: 46 }
 
   it('keeps the top row clickable when a large selection reaches the category strip', () => {
-    const anchor = { centerX: 1000, top: -2, headerBottom: -2 }
+    const anchor = { centerX: 1000, top: -2, bottom: 320, headerBottom: -2 }
     expect(selectionToolbarPosition(anchor, view, stage, toolbar).y).toBeLessThan(64)
-    expect(selectionToolbarPosition(anchor, view, stage, toolbar, 64).y).toBeGreaterThanOrEqual(72)
+    expect(selectionToolbarPosition(anchor, view, stage, toolbar, 64).y).toBeGreaterThan(320 * view.zoom + view.offset.y)
   })
 
   it('preserves the usual placement when the strip is clear and keeps controls on small screens', () => {
-    const anchor = { centerX: 1000, top: 240, headerBottom: 260 }
+    const anchor = { centerX: 1000, top: 240, bottom: 500, headerBottom: 260 }
     const normal = selectionToolbarPosition(anchor, view, stage, toolbar)
     expect(selectionToolbarPosition(anchor, view, stage, toolbar, 64)).toEqual(normal)
     const small = selectionToolbarPosition(anchor, view, { width: 426, height: 310 }, toolbar, 72)

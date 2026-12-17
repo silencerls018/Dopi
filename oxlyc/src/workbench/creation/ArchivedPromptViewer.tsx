@@ -12,7 +12,9 @@ import {
   type ArchivedPromptSelection,
 } from './directorPromptArchive'
 import { useDirectorPromptArchiveStore } from './directorPromptArchiveStore'
-import { pushDirectorPromptUnitToCanvas } from './directorPromptCanvasDelivery'
+import CanvasTargetDialog from './CanvasTargetDialog'
+import { openTarget } from './createNodeFromSelection'
+import { directorPromptTargets, pushDirectorPromptUnitToCanvas } from './directorPromptCanvasDelivery'
 
 type Props = {
   selection: ArchivedPromptSelection
@@ -22,6 +24,7 @@ type Props = {
 
 export default function ArchivedPromptViewer({ selection, onClose, onTextChange }: Props): JSX.Element {
   const { t } = useTranslation()
+  const [sending, setSending] = React.useState(false)
   const [copied, setCopied] = React.useState(false)
   const [value, setValue] = React.useState(() => editableDirectorPrompt(selection.unit))
   const editPrompt = useDirectorPromptArchiveStore((state) => state.editPrompt)
@@ -62,8 +65,12 @@ export default function ArchivedPromptViewer({ selection, onClose, onTextChange 
     onTextChange(undefined)
   }
 
-  const pushToCanvas = (): void => {
-    pushDirectorPromptUnitToCanvas({
+  const unitKey = [selection.taskId, selection.variant, selection.unit.unitId].join(':')
+  const pushToCanvas = (projectId: string, canvasId: string): void => {
+    const owners = directorPromptTargets(unitKey)
+    if (owners.length > 1 || (owners.length && owners[0] !== canvasId)) throw new Error(t('creationAi.studio.protect'))
+    openTarget(projectId, canvasId)
+    const outcome = pushDirectorPromptUnitToCanvas({
       taskId: selection.taskId,
       scriptTitle: selection.scriptTitle,
       variant: selection.variant,
@@ -76,11 +83,16 @@ export default function ArchivedPromptViewer({ selection, onClose, onTextChange 
       },
       prompt: value,
     })
+    if (outcome.skippedNodes) throw new Error(t('creationAi.studio.protect'))
+    setSending(false)
     toast(t('creationOutline.pushedToCanvas'), 'success')
   }
 
   return (
     <section className="creation-prompt-viewer h-full min-h-0 flex flex-col border border-oxlyc-line rounded-oxlyc bg-oxlyc-paper overflow-hidden">
+      {sending && <CanvasTargetDialog title={t('creationOutline.pushToCanvas')} sceneCode={selection.sceneCode}
+        initialCanvasId={directorPromptTargets(unitKey)[0]} excerpt={value}
+        onCancel={() => setSending(false)} onConfirm={pushToCanvas}/>}
       <header className="shrink-0 px-4 py-3 flex flex-wrap items-center gap-3 border-b border-oxlyc-line">
         <div className="min-w-[160px] flex-1">
           <h2 className="truncate text-body-sm font-semibold text-oxlyc-ink">{selection.sceneTitle}</h2>
@@ -111,7 +123,7 @@ export default function ArchivedPromptViewer({ selection, onClose, onTextChange 
         </button>
         <button
           type="button"
-          onClick={pushToCanvas}
+          onClick={() => setSending(true)}
           disabled={!value.trim()}
           className="h-8 px-2.5 inline-flex items-center gap-1.5 rounded-oxlyc-sm bg-oxlyc-accent text-caption font-medium text-white hover:opacity-90 disabled:opacity-40"
         >

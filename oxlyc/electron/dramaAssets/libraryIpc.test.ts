@@ -5,6 +5,7 @@ import path from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { zipSync, strToU8 } from 'fflate'
 import { embedDramaImages, registerDramaLibraryIpc } from './libraryIpc'
+import { notifyAnalysisCardsPublished } from './analysisEvents'
 import type { DramaImageRef } from './libraryStore'
 import { setWritingDirectory } from './writingDirectory'
 import * as network from '../hardenedFetch'
@@ -13,6 +14,7 @@ import { windowHasDramaDraft } from './draftLease'
 type IpcHandler = (...args: unknown[]) => unknown
 
 const mocks = vi.hoisted(() => ({
+  windows: vi.fn(),
   handlers: new Map<string, IpcHandler>(), root: '', dialog: vi.fn(), openPath: vi.fn(), writeApi: vi.fn(),
 }))
 vi.mock('./executionApis', () => ({ listDramaExecutionApis: () => [], runPrivateDramaApi: mocks.writeApi }))
@@ -20,7 +22,7 @@ vi.mock('electron', () => ({
   ipcMain: { handle: (name: string, fn: IpcHandler) => mocks.handlers.set(name, fn) },
   app: { getAppPath: () => process.cwd() },
   shell: { openPath: mocks.openPath },
-  BrowserWindow: { fromWebContents: () => null },
+  BrowserWindow: { fromWebContents: () => null, getAllWindows: mocks.windows },
   dialog: { showSaveDialog: mocks.dialog, showOpenDialog: mocks.dialog },
 }))
 vi.mock('../projects/repository', () => ({
@@ -38,6 +40,7 @@ beforeEach(() => {
   mocks.root = fs.mkdtempSync(path.join(os.tmpdir(), 'drama-ipc-'))
   vi.stubEnv('OXLYC_SETTINGS_DIR', path.join(mocks.root, 'settings'))
   registerDramaLibraryIpc()
+  mocks.windows.mockReset().mockReturnValue([])
   mocks.openPath.mockReset().mockResolvedValue('')
 })
 afterEach(() => {
@@ -46,6 +49,26 @@ afterEach(() => {
   vi.unstubAllEnvs()
   fs.rmSync(mocks.root, { recursive: true, force: true })
 })
+it('notifies only live windows of the published project even when one renderer closes mid-send', () => {
+  const window = (id: string) => ({
+    isDestroyed: () => false,
+    webContents: { isDestroyed: () => false, getURL: () => 'file:///app#studio?projectId=' + id, send: vi.fn() },
+  })
+  const target = window('P1'), other = window('P2'), closed = window('P1'), closing = window('P1')
+  closed.webContents.isDestroyed = () => true
+  closing.webContents.send.mockImplementation(() => { throw new Error('gone') })
+  mocks.windows.mockReturnValue([closing, closed, other, target])
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+  notifyAnalysisCardsPublished('P1')
+  expect(warn).toHaveBeenCalledTimes(1)
+  expect(target.webContents.send).toHaveBeenCalledExactlyOnceWith('oxlyc:drama-assets:analysis-cards-published', 'P1')
+  expect(other.webContents.send).not.toHaveBeenCalled()
+  expect(closed.webContents.send).not.toHaveBeenCalled()
+  mocks.windows.mockImplementationOnce(() => { throw new Error('Electron shutdown') })
+  expect(() => notifyAnalysisCardsPublished('P1')).not.toThrow()
+  expect(warn).toHaveBeenCalledTimes(2)
+})
+
 it('returns the relative path of the named original from the requested project', async () => {
   const image = mocks.handlers.get('oxlyc:drama-assets:image')!
   const prepare = mocks.handlers.get('oxlyc:drama-assets:prepare-named-image')!

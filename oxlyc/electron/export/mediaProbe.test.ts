@@ -145,6 +145,26 @@ describe("parseFfprobeJson", () => {
     expect(metadata.frameCountEstimated).toBeUndefined();
   });
 
+  it("keeps Matroska track lengths independent when only stream end tags are present", () => {
+    const metadata = parseFfprobeJson(JSON.stringify({
+      streams: [
+        { codec_type: "video", start_time: "0", tags: { DURATION: "00:00:01.000000000" } },
+        { codec_type: "audio", start_time: "0.25", tags: { DURATION: "00:00:01.018000000" } },
+      ],
+      format: { format_name: "matroska,webm", duration: "1.018" },
+    }));
+    expect(metadata.durationSeconds).toBe(1);
+    expect(metadata.audioTracks?.[0].durationSeconds).toBeCloseTo(0.768, 4);
+  });
+
+  it.each(["malformed", "00:25:00.000", "00:00:00"])("ignores invalid Matroska track end tag %s", (DURATION) => {
+    const metadata = parseFfprobeJson(JSON.stringify({
+      streams: [{ codec_type: "video", tags: { DURATION } }],
+      format: { format_name: "matroska,webm", duration: "1.018" },
+    }));
+    expect(metadata.durationSeconds).toBe(1.018);
+  });
+
   it("throws a classified invalid_probe_output error for invalid probe output", () => {
     expect(() => parseFfprobeJson("not json")).toThrow(MediaProbeError);
 

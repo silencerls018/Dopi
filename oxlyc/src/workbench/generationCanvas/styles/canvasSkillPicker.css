@@ -1,3 +1,4 @@
+.canvas-assistant__skill-icon { display: none; }
 .canvas-assistant__skill-picker {
   display: flex;
   flex-shrink: 0;

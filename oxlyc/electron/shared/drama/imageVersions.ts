@@ -1,6 +1,8 @@
 type ProjectImage = { projectId: string; url: string; mediaKey?: string }
 export type DramaImageVersions<T extends ProjectImage = ProjectImage> = {
   selected?: T
+  /** The user returned the final to candidates. A single remaining candidate is not the default. */
+  finalDemoted?: true
   provisional?: T
   history?: readonly T[]
   /** Rendered turnaround media key → the approved source image's media key. */

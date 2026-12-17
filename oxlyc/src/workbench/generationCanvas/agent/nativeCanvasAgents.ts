@@ -3,6 +3,7 @@ import workbuddyLogo from '../../../assets/account-login/workbuddy.png'
 import qoderLogo from '../../../assets/account-login/qoder.svg'
 import doubaoLogo from '../../../assets/vendor-logos/doubao.png'
 import antigravityLogo from '../../../assets/account-login/antigravity.svg'
+import geminiLogo from '../../../assets/account-login/gemini.svg'
 import traeLogo from '../../../assets/account-login/trae.svg'
 import minimaxLogo from '../../../assets/account-login/minimax.svg'
 import zcodeLogo from '../../../assets/account-login/zcode.png'
@@ -22,3 +23,7 @@ export const nativeCanvasAgentChoices = [
   { id: 'minimax', name: 'MiniMax Code', logo: minimaxLogo, supported: true, source: '官方 CLI' },
   { id: 'zcode', name: NATIVE_CANVAS_AGENT_NAMES.zcode, logo: zcodeLogo, supported: true, source: '桌面版' },
 ] as const
+
+// Chat identifies the agent. Account setup identifies the sign-in client.
+export const canvasChatAgents = nativeCanvasAgentChoices.map(choice =>
+  choice.id === 'gemini' ? { ...choice, logo: geminiLogo } : choice)

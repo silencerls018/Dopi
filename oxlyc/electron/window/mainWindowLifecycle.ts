@@ -10,6 +10,8 @@ import { cthinkWindowOptions } from "./cthinkWindow";
 import { windowsAppDetails } from "./windowsAppDetails";
 import { appIconPath } from "./appIcon";
 import { applyToolWindowIdentity } from "./toolWindowIdentity";
+import { installTextEditMenu } from "./textEditMenu";
+import { installMainWindowDiagnostics } from "./mainWindowDiagnostics";
 
 export const isDesktopDev = Boolean(process.env.VITE_DEV_SERVER_URL || process.env.OXLYC_DESKTOP_DEV);
 const configuredUserDataDir = String(process.env.OXLYC_ELECTRON_USER_DATA_DIR || "").trim();
@@ -149,6 +151,7 @@ export async function createWindow(
   // 主工作台启动即铺满可用桌面，同时保留系统标题栏/任务栏与窗口还原能力。
   mainWindow.maximize();
   setMainWindow(mainWindow); // 主窗口单一真相（registry）；closed 条件清理防窗口重建竞态误清新窗
+  installMainWindowDiagnostics(mainWindow);
   installMainWindowInteractions(mainWindow);
   mainWindow.on("closed", () => {
     if (getMainWindow() === mainWindow) setMainWindow(null);
@@ -197,6 +200,7 @@ export async function createWindow(
     } else if (details.frameName.startsWith("oxlyc-cthink-")) {
       applyToolWindowIdentity(child, "cthink");
     } else return;
+    installTextEditMenu(child);
     child.webContents.on("will-navigate", (event) => event.preventDefault());
     child.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
     child.show();

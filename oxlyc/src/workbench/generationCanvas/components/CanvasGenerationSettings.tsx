@@ -146,7 +146,7 @@ function SettingsDialog({ onClose }: { onClose: () => void }): JSX.Element {
     if (apply) store.updateNodes(eligible.map(node => {
       const target = kind === 'video' ? { ...node, meta: { ...node.meta, videoDurationFromTitle: false } } : node
       const model = buildNodeModelChangePatch({ node: target, nodes, edges: store.edges, modelOptions: options, value: selected.value, vendor: selected.vendor })
-      const settings = { ...model.meta, ...meta, pendingAspectRatio: meta.pendingAspectRatio,
+      const settings = { ...model.meta, ...meta, pendingAspectRatio: meta.pendingAspectRatio, linkedImageAspectRatio: undefined,
         ...(kind === 'video' && { videoDurationFromTitle: meta.videoDurationFromTitle !== false }) }
       return { nodeId: node.id, patch: { meta: kind === 'video' ? applyCanvasVideoSettings(node, settings, selected, options) : settings } }
     }))

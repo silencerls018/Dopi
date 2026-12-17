@@ -38,6 +38,22 @@ describe('place one asset-library version on the active canvas', () => {
   })
   afterEach(() => { setCanvasEventSinkForTests(null); vi.unstubAllGlobals(); setDesktopActiveProjectId(''); useCanvasOpeningStore.setState({ reading: false }) })
 
+  it('locates a verified category original ahead of a matching storyboard copy without creating a third node', () => {
+    const { doc, request } = fixture()
+    const title = doc.library.assets[0].name
+    const target = { ...request, image: current }
+    const shot = { id: 'shot', title, kind: 'asset' as const, position: { x: 120, y: 120 }, categoryId: 'shots',
+      result: { id: 'r', type: 'image' as const, url: current.url, createdAt: 1 }, meta: { dramaAssetId: request.assetId } }
+    const original = { ...shot, id: 'home', categoryId: 'scene', meta: {}, result: { ...shot.result, url: other.url } }
+    graph().restoreSnapshot({ nodes: [shot, original], edges: [], groups: [] })
+    expect(addDramaImageToCurrentCanvas(target, doc).nodeId).toBe(shot.id)
+    expect(addDramaImageToCurrentCanvas(target, doc, new Map([[other.url, current.url]]))).toMatchObject({
+      status: 'located', nodeId: original.id,
+    })
+    expect(graph().nodes).toHaveLength(2)
+    expect(useWorkbenchStore.getState().activeCategoryId).toBe('scene')
+  })
+
   it('places the exact candidate as a ready independent node, locates it on a second click, and undoes the full insert in one step', () => {
     const { doc, request } = fixture(), before = structuredClone(doc)
     const remoteImport = vi.fn()

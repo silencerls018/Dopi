@@ -29,52 +29,80 @@
 }
 .generation-canvas-v2__selection-divider { width: 1px; height: 20px; background: var(--workbench-border-soft); }
 .generation-canvas-v2__group-box {
+  --group-scale: var(--group-title-scale, 1);
+  --group-tint: color-mix(in srgb, var(--canvas-group-color) 12%, var(--workbench-surface));
+  --group-border: color-mix(in srgb, var(--canvas-group-color) 66%, transparent);
   position: absolute;
   box-sizing: border-box;
   pointer-events: auto;
   user-select: none;
   cursor: grab;
-  border: 1px solid color-mix(in srgb, var(--canvas-group-color) 32%, var(--workbench-border-soft));
+  touch-action: none;
+  border: calc(1px * var(--group-scale)) solid var(--group-border);
   border-radius: var(--oxlyc-radius-lg);
-  background: transparent;
-  box-shadow: 0 0 64px 16px color-mix(in srgb, var(--canvas-group-color) 9%, transparent);
+  background: color-mix(in srgb, var(--group-tint) 51%, transparent);
+  box-shadow: inset 0 1px var(--oxlyc-ink-10), 0 6px 24px var(--oxlyc-ink-05);
+}
+.generation-canvas-v2__group-box[data-collapsed='false'] {
+  backdrop-filter: blur(calc(7px * var(--group-scale))) saturate(110%);
+}
+/* Reuse the tint alone during camera/drag gestures and on dense or low-power canvases. */
+.generation-canvas-v2__stage:is([data-dragging], [data-panning], [data-viewport-moving='true'], [data-dense-overview='true'], [data-performance-mode='true'])
+  .generation-canvas-v2__group-box[data-collapsed='false'] {
+  backdrop-filter: none;
+}
+.generation-canvas-v2__group-box:is([data-layout-locked='true'], [data-selection-covered='true'], :hover) {
+  --group-border: var(--canvas-group-color);
+}
+.generation-canvas-v2__group-box[data-layout-locked='true'] {
+  box-shadow: inset 0 calc(3px * var(--group-scale)) var(--canvas-group-color), 0 6px 24px var(--oxlyc-ink-05);
 }
 .generation-canvas-v2__group-box:active { cursor: grabbing; }
 .generation-canvas-v2__group-box[data-collapsed='true'] {
+  --group-scale: 1;
   transform: scale(var(--group-visibility-scale, 1));
   transform-origin: top left;
-  background: var(--workbench-surface);
-  box-shadow: 0 0 72px 22px color-mix(in srgb, var(--canvas-group-color) 12%, transparent), var(--oxlyc-shadow-md);
+  background: var(--group-tint);
+  border-color: var(--canvas-group-color);
+  box-shadow: inset 0 3px var(--canvas-group-color), var(--oxlyc-shadow-md);
 }
 .generation-canvas-v2__group-box[data-connectable='true'] { border-style: dashed; border-color: var(--oxlyc-accent); cursor: copy; }
 .generation-canvas-v2__group-box-label {
   position: absolute;
-  left: 8px;
-  top: 6px;
+  left: 0;
+  bottom: calc(100% - 26px + var(--group-header-rows, 0) * 40px * var(--group-scale));
+  transform: scale(var(--group-scale));
+  transform-origin: bottom left;
   display: flex;
   align-items: center;
   gap: 6px;
-  height: 32px;
-  max-width: calc(100% - 16px);
+  height: 36px;
+  width: max-content;
+  min-width: 154px;
+  max-width: min(460px, calc(100% / var(--group-scale)));
   box-sizing: border-box;
-  padding: 0 8px 0 5px;
-  border: 1px solid var(--workbench-border-soft);
-  border-radius: var(--oxlyc-radius-sm);
-  background: var(--workbench-surface);
+  padding: 0 4px 0 7px;
+  border: 1px solid var(--group-border);
+  border-radius: var(--oxlyc-radius-lg);
+  background: var(--group-tint);
   color: var(--workbench-ink);
-  font-size: 12px;
-  font-weight: 500;
+  box-shadow: var(--oxlyc-shadow-sm);
+  font-size: 15px;
+  font-weight: 650;
+  line-height: 1.3;
 }
 .generation-canvas-v2__group-box[data-collapsed='true'] .generation-canvas-v2__group-box-label {
   inset: 0;
+  width: 100%;
   height: 100%;
   max-width: none;
   border: 0;
   background: transparent;
-  padding: 0 10px;
+  box-shadow: none;
+  padding: 0 7px 0 10px;
 }
-.generation-canvas-v2__group-color { width: 6px; height: 18px; border-radius: 3px; background: var(--canvas-group-color); flex-shrink: 0; opacity: .75; }
-.generation-canvas-v2__group-toggle {
+.generation-canvas-v2__group-color { width: 4px; height: 20px; border-radius: 3px; background: var(--canvas-group-color); flex-shrink: 0; }
+.generation-canvas-v2__group-toggle, .generation-canvas-v2__group-lock {
   display: grid;
   place-items: center;
   width: 28px;
@@ -84,12 +112,34 @@
   border: 0;
   border-radius: var(--oxlyc-radius-sm);
   background: transparent;
-  color: var(--workbench-muted);
+  color: var(--workbench-ink);
   cursor: pointer;
   touch-action: manipulation;
 }
-.generation-canvas-v2__group-toggle:hover { background: var(--workbench-hover); color: var(--workbench-ink); }
+.generation-canvas-v2__group-lock { background: var(--oxlyc-ink-05); }
+.generation-canvas-v2__group-toggle:hover, .generation-canvas-v2__group-lock:hover { background: var(--workbench-hover); }
+.generation-canvas-v2__group-lock[aria-pressed='true'] {
+  color: var(--oxlyc-media-ground);
+  background: var(--canvas-group-color);
+  box-shadow: inset 0 0 0 1px var(--workbench-border-soft);
+}
+.generation-canvas-v2__group-lock:disabled { cursor: default; }
+.generation-canvas-v2__group-lock:focus-visible,
 .generation-canvas-v2__group-toggle:focus-visible,
 .generation-canvas-v2__group-box:focus-visible { outline: 2px solid var(--oxlyc-accent); outline-offset: 3px; }
-.generation-canvas-v2__group-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.generation-canvas-v2__group-count { flex-shrink: 0; padding: 2px 6px; border-radius: var(--oxlyc-radius-sm); background: var(--workbench-hover); color: var(--workbench-muted); font-variant-numeric: tabular-nums; }
+.generation-canvas-v2__group-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.generation-canvas-v2__group-name-input {
+  min-width: 0;
+  width: 168px;
+  color: inherit;
+  background: var(--workbench-surface);
+  font: inherit;
+  border: 1px solid var(--canvas-group-color);
+  border-radius: var(--oxlyc-radius-sm);
+  padding: 2px 4px;
+  cursor: text;
+}
+.generation-canvas-v2__group-count { flex-shrink: 0; padding: 2px 6px; border-radius: var(--oxlyc-radius-sm); background: var(--workbench-hover); font-size: 12px; font-weight: 550; font-variant-numeric: tabular-nums; }
+@media (prefers-reduced-transparency: reduce) {
+  .generation-canvas-v2__group-box[data-collapsed='false'] { backdrop-filter: none; background: var(--group-tint); }
+}

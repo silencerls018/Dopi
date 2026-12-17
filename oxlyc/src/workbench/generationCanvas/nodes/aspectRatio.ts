@@ -6,7 +6,7 @@
 // 比例值是 vendor 档案里的字符串（"16:9" / "9:16" / "1:1" …），存在 node.meta。
 // 不同档案的 key 命名不一：多数是 `aspect_ratio`，imagen4/qwen 用 `size`，
 // Seedream 改图模式用 `image_size`（named bucket 格式，见下方映射表）。
-import type { GenerationCanvasEdge, GenerationCanvasNode } from "../model/generationCanvasTypes";
+import type { GenerationCanvasEdge, GenerationCanvasNode, GenerationNodeResult } from "../model/generationCanvasTypes";
 
 // 比例参数可能用到的 meta key，按常见度排序。
 export const ASPECT_RATIO_KEYS = [
@@ -75,6 +75,8 @@ export function readNodeAspectRatio(node: Pick<GenerationCanvasNode, "meta">): n
   const meta = node.meta;
   if (!meta || typeof meta !== "object") return null;
   const bag = meta as Record<string, unknown>;
+  const linked = readFiniteNumber(bag.linkedImageAspectRatio);
+  if (linked && bag.aspect_ratio_user_set !== true) return linked;
   for (const key of ASPECT_RATIO_KEYS) {
     const ratio = parseAspectRatioValue(bag[key]);
     if (ratio) return ratio;
@@ -110,17 +112,47 @@ export function preferredVideoAspect(inputRatios: readonly number[]): "16:9" | "
   return "16:9";
 }
 
+export function readFiniteNumber(value: unknown): number | null {
+  const number = typeof value === 'string' ? Number(value) : value
+  return typeof number === 'number' && Number.isFinite(number) && number > 0 ? number : null
+}
+
+function dimensionsRatio(width: unknown, height: unknown) {
+  const w = readFiniteNumber(width)
+  const h = readFiniteNumber(height)
+  return w && h ? w / h : null
+}
+
+/** A new result or a restored history entry can precede the next decode.
+ * Its own dimensions take precedence over measurements of the previous image. */
+export function mediaResultRatio({ result, meta }: {
+  result?: Pick<GenerationNodeResult, 'type' | 'width' | 'height'>
+  meta?: GenerationCanvasNode['meta']
+}) {
+  if (result && result.type !== 'image' && result.type !== 'video') return null
+  const video = result?.type === 'video'
+  const ratio = dimensionsRatio(result?.width, result?.height)
+    ?? (video ? dimensionsRatio(meta?.videoWidth, meta?.videoHeight) : dimensionsRatio(meta?.imageWidth, meta?.imageHeight))
+    ?? readFiniteNumber(video ? meta?.videoAspectRatio : meta?.imageAspectRatio)
+  return readFiniteNumber(ratio)
+}
+
+/** 实际输出优先于下次生成的设置。导入的素材可能只有解码时测得的宽高。 */
+export function sourceMediaAspectRatio(node: GenerationCanvasNode): number | null {
+  return mediaResultRatio(node) ?? readNodeAspectRatio(node)
+}
+
 /** 采集节点已连接输入（首帧/尾帧/参考）的上游比例（可读的）。供 preferredVideoAspect 用。 */
-const INPUT_EDGE_MODES = new Set<string>(["first_frame", "last_frame", "reference"]);
+const INPUT_EDGE_MODES = new Set<string>(["first_frame", "last_frame", "reference", "character_ref"]);
 export function collectInputAspectRatios(
   nodeId: string,
   edges: readonly GenerationCanvasEdge[],
   nodes: readonly GenerationCanvasNode[],
 ): number[] {
   return edges
-    .filter((e) => e.target === nodeId && INPUT_EDGE_MODES.has(String(e.mode || "")))
+    .filter((e) => e.target === nodeId && INPUT_EDGE_MODES.has(e.mode ?? "reference"))
     .map((e) => nodes.find((n) => n.id === e.source))
     .filter((n): n is GenerationCanvasNode => Boolean(n))
-    .map((n) => readNodeAspectRatio(n))
+    .map(sourceMediaAspectRatio)
     .filter((r): r is number => r !== null);
 }

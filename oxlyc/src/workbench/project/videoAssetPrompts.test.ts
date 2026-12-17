@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { resolveVideoAssetPrompt } from './videoAssetPrompts'
-import type { VideoCatalogAsset } from './videoAssetCatalog'
+import { mergeVideoAssetCatalog, type VideoCatalogAsset } from './videoAssetCatalog'
 import { buildDramaCardReference } from '../../../electron/shared/drama/cardReference'
 import { encodeMention, parsePromptSegments, projectPromptForSend } from '../assets/promptMentions'
 import { upsertPromptAssetReference } from '../../shared/assetReferenceName'
@@ -21,6 +21,30 @@ const resolve = (prompt: string, directory = assets, bindings?: unknown) =>
   resolveVideoAssetPrompt({ prompt, scene: 'SCENE 03', bindings }, directory, '1-2', 'canvas2')
 
 describe('拆资产与视频模板 v3 共用项目中的实际名称', () => {
+  it('submits both approved scenes in order alongside the previously selected prop and preserves each caption', () => {
+    const root = 'oxlyc-local://asset/p/.oxlyc/drama-media/'
+    const cards = ['宇宙深处（星舰残骸）', '崩裂的卫星'].map((name, index): DramaVideoAsset => ({
+      id: 'scene-' + index, name, category: 'scene', aliases: index ? [] : ['宇宙深处'], sceneIds: ['01'], canvasIds: ['a'],
+      imageUrl: root + index + '.png', finalImageUrl: root + index + '.png',
+    }))
+    const templates = cards.map(({ name, id }, index): GenerationCanvasNode => ({
+      id: 'n' + index, kind: 'image', title: name, position: { x: 0, y: 0 }, categoryId: 'scene',
+      meta: { assetId: index ? id : 'imported', groupKey: 'design:01:scene:' + name },
+    }))
+    const rows = mergeVideoAssetCatalog(cards, [{ id: 'a', name: '01', nodes: templates }], 'p')
+    const prop = root + 'mech.png'
+    const prompt = '[素材引用]\n@宇宙深处 宇宙深处（星舰残骸），战舰坠落；\n@崩裂的卫星 崩裂的卫星，裂缝扩张；\n' + encodeMention(prop) + ' 巨型机甲；'
+    const legacy = { id: 'imported', name: cards[0].name, tag: '宇宙深处', canvasId: 'a', nodeId: 'n0' }
+    const output = resolveVideoAssetPrompt({ projectId: 'p', prompt, bindings: [legacy] }, rows, '01', 'a')
+    expect(output.meta.videoAssetBindings).toEqual(cards.map(({ id, name }, index) => ({ id, name, tag: index ? name : legacy.tag })))
+    expect(resolveVideoAssetPrompt({ projectId: 'p', prompt: output.prompt, bindings: output.meta.videoAssetBindings }, rows, '01', 'a')).toEqual(output)
+    const node: GenerationCanvasNode = { id: 'shot', kind: 'video', title: '', position: { x: 0, y: 0 }, prompt: output.prompt,
+      meta: { modelKey: 'sixhome', modelVendor: 'sixhome', vendor: 'sixhome', ...output.meta,
+        archetype: { id: 'sixhome-video', modeId: 'reference', variantId: 'seedance-2.0-standard' } } }
+    const { request } = buildCatalogTaskRequest(node, { origin: { projectId: 'p', sceneName: '01', nodeTitle: '', canvasId: 'a' }, videoCards: cards })
+    expect(request.extras?.referenceImages).toEqual([cards[0].imageUrl, cards[1].imageUrl, prop])
+    expect(request.prompt).toBe(prompt.replace('@宇宙深处', '@图1').replace('@崩裂的卫星', '@图2').replace(encodeMention(prop), '@图3'))
+  })
   it('助手写的资产说明从文字草稿到编辑器回读和提交均保留可见尖括号', () => {
     const file = 'oxlyc-local://asset/p/room.png'
     const room = { ...asset('node:here:room', '听证室', 'scene', [], '01B'), nodeId: 'room', canvasIds: ['here'], imageUrl: file }

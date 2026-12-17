@@ -20,7 +20,7 @@ const strings = z.array(str)
 const identifier = str.min(1).refine(s => !(s in Object.prototype))
 const librarySchema = z.object({
   version: z.literal(1), title: str, scenes: z.array(z.object({ id: identifier, name: str, fragments: strings })),
-  supplements: z.array(z.object({ assetId: identifier, sceneId: identifier, category: z.enum(['character', 'scene', 'prop']),
+  supplements: z.array(z.object({ assetId: identifier, sceneId: identifier.nullable(), category: z.enum(['character', 'scene', 'prop']),
     name: str.min(1), quote: str.optional(), reason: str.optional() })).optional(),
   todos: strings.optional(), identityIssues: strings.optional(),
   cast: z.array(z.object({ key: str, name: str, type: str })).optional(),
@@ -51,6 +51,7 @@ const imageWritingSchema = z.object({
   profile: z.object({ mode: z.enum(['external', 'builtin', 'asset']), source: str, fingerprint: str, promptSkillId: str.optional() }),
 })
 const recordSchema = z.object({
+  finalDemoted: z.literal(true).optional(),
   selected: imageSchema.optional(), provisional: imageSchema.optional(), history: z.array(imageSchema), externalReferences: z.record(imageSchema).optional(),
   turnaroundSources: z.record(str.min(1)).optional(),
   editedPrompts: z.record(z.object({ prompt: str.min(1), negativePrompt: str.optional() })).optional(),
@@ -64,6 +65,7 @@ const workspaceSchema = z.object({
   preparedImageWritingBySkill: z.record(z.record(imageWritingSchema)).optional(),
   generation: z.record(recordSchema),
   importedScript: str.optional(),
+  importedBreakdown: z.boolean().optional(),
   reportNodeRemoved: z.boolean().optional(),
   appliedAnalysisTasks: strings.optional(),
   referenceHtml: z.object({name: str, html: str}).optional(),
@@ -100,6 +102,7 @@ function transformImages(doc: BackupWorkspace, map: (ref: ImageSpec) => DramaIma
       for (const source of sources) if (source.pinned) map({ mediaKey: source.mediaKey, name: source.sourceName })
     }
     return [id, { status: selected ? 'ready' : history.length ? 'review' : 'idle', selected, provisional, history, externalReferences,
+      ...(!selected && record.finalDemoted && { finalDemoted: true }),
       sourcesByImage: record.sourcesByImage, writingByImage: record.writingByImage, turnaroundSources: record.turnaroundSources, editedPrompts: record.editedPrompts }]
   }))
   return { ...doc, generation }

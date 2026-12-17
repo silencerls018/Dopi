@@ -40,14 +40,8 @@
   padding: 7px 12px;
   box-shadow: 0 5px 15px #25103e28;
 }
+.pet-incoming--wire { top: calc(100% - 3px); bottom: auto; padding: 4px 9px; }
 [data-pet-cheek="right"] .canvas-pet-sprite { scale: -1 1; }
-[data-canvas-pet][data-hide-edge="left"] { clip-path: inset(-10px -4px -10px -10px); --hide-x: 61px; }
-[data-canvas-pet][data-hide-edge="right"] { clip-path: inset(-10px -10px -10px -4px); --hide-x: -61px; }
-[data-canvas-pet][data-hide-edge="top"] { clip-path: inset(-10px -10px -12px); --hide-y: 80px; }
-[data-canvas-pet][data-hide-edge="bottom"] { clip-path: inset(-6px -10px -10px); --hide-y: -43px; }
-[data-hide-edge]::before { opacity: 0; }
-[data-hide-edge] .pet-character { translate: var(--hide-x, 0px) var(--hide-y, 0px); transition: translate .28s ease; }
-[data-hide-edge][data-pet-pose="peek"] .pet-character { translate: calc(var(--hide-x, 0px) * .58) calc(var(--hide-y, 0px) * .55); }
 @media (prefers-reduced-motion: no-preference) {
   [data-pet-pose="wobble"] .pet-character { animation: pet-stagger .28s ease-in-out; }
   [data-pet-pose="plop"] .pet-character { animation: pet-bump .44s ease-out; }
@@ -63,7 +57,6 @@
   [data-pet-cheek] .pet-character { transform-origin: 28% 44%; }
   [data-pet-cheek="right"] .pet-character { transform-origin: 72% 44%; }
   [data-pet-cheek] [data-pose="squish"] { animation: pet-elastic-cheek 2.2s steps(1,end) infinite; }
-  [data-hide-edge][data-pet-pose="hide"] .pet-character { animation: pet-duck .28s ease-out; }
 }
 @keyframes pet-cart-park { from { opacity: 0; transform: translateX(17px); } 75% { transform: translateX(-1px); } }
 @keyframes pet-cart-roll { from { transform: rotate(205deg); } }
@@ -71,7 +64,6 @@
 @keyframes pet-cart-glow { from { transform: scale(0); } 50% { transform: scale(1.26); } }
 @keyframes pet-stagger { 30% { transform: rotate(-12deg); } 78% { transform: rotate(8deg); } }
 @keyframes pet-bump { 0% { transform: translateY(-14px); } 28% { transform: translateY(4px); } 64% { transform: translateY(-4px); } }
-@keyframes pet-duck { from { translate: 0 0; } }
 @keyframes pet-elastic-cheek {
   0%, 90% { background-position: 98% 0; }
   37% { background-position: 1.9% 98.6%; }

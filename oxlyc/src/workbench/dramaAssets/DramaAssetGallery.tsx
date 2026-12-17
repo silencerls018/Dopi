@@ -23,7 +23,8 @@ type Props = {
 }
 
 export function DramaAssetGallery({ projectId, assetName, reference, trigger, used, busy, error, onClose, onPick, onUpload }: Props) {
-  const host = trigger.closest<HTMLElement>('.drama-inspector')
+  const host = trigger.closest<HTMLElement>('.drama-sheet')
+  const creating = host?.classList.contains('drama-manual')
   const { assets, projectAssets, loading } = useAssetPool(projectId)
   const activeProject = useProjectCanvasStore(state => state.projectId)
   const [source, setSource] = React.useState<Source>('all')
@@ -78,7 +79,7 @@ export function DramaAssetGallery({ projectId, assetName, reference, trigger, us
   }, [host, busy, onClose])
 
   if (!host) return null
-  const title = reference === undefined ? '选择候选图' : '选择参考图'
+  const title = creating ? '选择资产图片' : reference === undefined ? '选择候选图' : '选择参考图'
   return createPortal(<section className="drama-asset-gallery" data-large={large || undefined} role="region" aria-label={title}
     onKeyDown={event => {
       if (event.key !== 'Escape' || event.nativeEvent.isComposing) return
@@ -97,7 +98,7 @@ export function DramaAssetGallery({ projectId, assetName, reference, trigger, us
       <div className="drama-gallery-heading-actions">
         <button className="drama-gallery-density" type="button" aria-pressed={large} title={large ? '切回标准缩略图' : '放大缩略图对比细节'}
           onClick={() => setLarge(value => !value)}><IconZoomIn size={16} aria-hidden="true" />大缩略图</button>
-        <button type="button" disabled={busy} onClick={onClose} aria-label="返回资产详情"><IconArrowLeft size={16} />返回详情</button>
+        <button type="button" disabled={busy} onClick={onClose} aria-label={creating ? '返回添加资产' : '返回资产详情'}><IconArrowLeft size={16} />{creating ? '返回添加' : '返回详情'}</button>
       </div>
     </header>
     <div className="drama-gallery-tools">
@@ -125,7 +126,7 @@ export function DramaAssetGallery({ projectId, assetName, reference, trigger, us
         {visible.map(item => {
           const picked = used.has(item.renderUrl)
           const detail = duplicateInfo.get(item.renderUrl)
-          const action = reference === undefined ? '添加候选图' : '绑定参考图'
+          const action = creating ? '选择图片' : reference === undefined ? '添加候选图' : '绑定参考图'
           return <div key={item.renderUrl} className="drama-gallery-tile" data-picked={picked || undefined}
             data-drama-preview-src={item.renderUrl} data-drama-preview-label={item.name}>
             <button type="button" data-asset-picker-item data-drama-preview-src={item.renderUrl} data-drama-preview-label={item.name}

@@ -4,7 +4,7 @@ import { LEGACY_FIVE_CREATIVE_SKILL_TOOL } from './legacyFiveCreativeSkillTool';
 import { CANVAS_CHAT_ATTACHMENT_TOOL } from '../../shared/canvasAttachments';
 import { canvasGenerationTargetDescription, generatedAssetReferenceSchema } from '../../shared/canvasAssistant';
 import { DELETE_SUBPROJECTS_TOOL } from '../../shared/deleteSubprojectsTool';
-import { DRAMA_ANALYSIS_TOOL } from '../../shared/dramaAnalysisTool';
+import { botDramaAnalysisCatalog, DRAMA_ANALYSIS_TOOL, dramaAnalysisTool } from '../../shared/dramaAnalysisTool';
 import { ASSET_PROMPT_REWRITE_TOOL } from '../../shared/assetPromptRewriteTool';
 import { ORGANIZE_CANVAS_TOOL, organizeCanvasTool, previousOrganizeCanvasDescription } from '../../shared/organizeCanvasTool';
 import { CANVAS_INTENT_TOOL } from '../../shared/canvasRequestIntent';
@@ -104,6 +104,14 @@ export function nativeCanvasToolCatalogUpgrade(tools: CanvasMcpTool[], savedHash
   if (!/^[a-f0-9]{64}$/.test(savedHash) || new Set(tools.map(tool => tool.name)).size !== tools.length) return null;
   const search = catalogHistorySearch(savedHash, format);
   if (search.matches(tools)) return null;
+  const analysis = tools.find(tool => tool.name === DRAMA_ANALYSIS_TOOL);
+  if (analysis?.description === dramaAnalysisTool.description
+    && canonical(analysis.inputSchema) === canonical(dramaAnalysisTool.inputSchema)) {
+    const previous = tools.map(tool => tool === analysis ? { ...analysis, ...botDramaAnalysisCatalog } : tool);
+    if (search.matches(previous)) return { relayTools: [analysis] };
+    const earlier = nativeCanvasToolCatalogUpgrade(previous, savedHash, format);
+    if (earlier) return { relayTools: [analysis, ...earlier.relayTools.filter(tool => tool.name !== analysis.name)] };
+  }
   const ask = tools.find(tool => tool.name === 'oxlyc_ask_user' && tool.description === shotModelAskDescription);
   const fields = ask?.inputSchema.properties as Record<string, unknown> | undefined;
   if (ask && fields?.shotModelPicker && canonical(fields.shotModelPicker) === canonical(shotModelPickerSchema)

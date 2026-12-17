@@ -31,6 +31,17 @@ beforeEach(() => {
 })
 afterEach(() => { vi.unstubAllEnvs(); fs.rmSync(root, { recursive: true, force: true }) })
 
+it('starts a separate project profile for identical canvas and chat IDs without inheriting the old profile', () => {
+  const first = ensureCanvasAssistantProfile(scope, runtime)
+  const other = ensureCanvasAssistantProfile({ ...scope, projectId: 'separate-project' }, runtime)
+  expect(other).not.toBe(first)
+  expect(ensureCanvasAssistantProfile(scope, runtime)).toBe(first)
+  for (const id of [first, other]) {
+    const config = parse(fs.readFileSync(path.join(root, 'profiles', id, 'config.yaml'), 'utf8'))
+    expect(config.memory).toMatchObject({ memory_enabled: false, user_profile_enabled: false })
+  }
+})
+
 it('provisions the canvas runtime even when a global BOT selection is unavailable', () => {
   expect(ensureCanvasAssistantProfile(scope, runtime)).toBe(profile)
   const config = parse(fs.readFileSync(path.join(home(), 'config.yaml'), 'utf8'))

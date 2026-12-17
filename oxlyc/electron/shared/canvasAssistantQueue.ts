@@ -1,16 +1,27 @@
 import { sanitizeCanvasAttachments, type CanvasAssistantAttachment } from './canvasAttachments'
 import { isContextTokens } from './canvasContextWindow'
 import { sanitizeCanvasChoiceReply, type CanvasChoiceReply } from './canvasChat'
+
+// Persist the action, never the expanded model instruction. A retry must keep
+// its purpose without interpreting ordinary user text as a shortcut.
+const attachmentActions = ['reverse', 'optimize', 'assets', 'storyboard', 'imageNodes', 'videoNodes', 'readScript'] as const
+export type CanvasAttachmentAction = typeof attachmentActions[number]
+function attachmentAction(value: unknown) {
+  return attachmentActions.find(action => action === value)
+}
 /** Pending authored messages are stored with their conversation, never in model history. */
 export type CanvasQueuedMessage = {
   id: string; canvasId: string; text: string; createdAt: number
   model?: string; reasoningEffort?: string; contextWindow?: number; selectedNodeIds?: string[]
   pinnedNodeId?: string
+  /** Presentation of this queued pin only. Never part of the model input. */
+  pinnedWireSide?: 'left' | 'right'
   hermesModel?: import('../catalog/textApiSelectionContract').TextApiDefault
   attachments?: CanvasAssistantAttachment[]
   attachmentError?: string
   nativeSkill?: { id: string; name: string }
   canvasChoice?: CanvasChoiceReply
+  attachmentAction?: CanvasAttachmentAction
   state: 'queued' | 'held' | 'sending' | 'editing'
   error?: string
 }
@@ -23,7 +34,9 @@ export function sanitizeCanvasSelection(value: unknown): string[] {
 
 export type BlockingShotTarget = { canvasId: string; nodeId: string }
 
-export function canvasRetrySelection(message: { role?: unknown; status?: unknown; retrySelectedNodeIds?: unknown; blockingShotTarget?: unknown }) {
+export function canvasRetrySelection(message: { role?: unknown; status?: unknown; retrySelectedNodeIds?: unknown; blockingShotTarget?: unknown; attachmentAction?: unknown }) {
+  const action = message.role === 'user' && attachmentAction(message.attachmentAction)
+  if (action) return { attachmentAction: action }
   const shot = message.blockingShotTarget
   if (message.role === 'user' && shot && typeof shot === 'object' && !Array.isArray(shot) &&
     'canvasId' in shot && 'nodeId' in shot && text(shot.canvasId, 200) && text(shot.nodeId, 200)) {
@@ -65,6 +78,7 @@ export function sanitizeCanvasQueue(value: unknown, restoring = false, messages:
     if (!text(row.id, 80) || seen.has(row.id) || !text(row.canvasId, 200) || !text(row.text, 256_000)) return []
     seen.add(row.id)
     const canvasChoice = sanitizeCanvasChoiceReply(row.canvasChoice)
+    const action = attachmentAction(row.attachmentAction)
     const state: CanvasQueuedMessage['state'] = row.state === 'sending' || row.state === 'held' || row.state === 'editing' ? row.state : 'queued'
     let attachments: CanvasAssistantAttachment[] | undefined
     let attachmentError = text(row.attachmentError, 2000) ? row.attachmentError : undefined
@@ -79,6 +93,7 @@ export function sanitizeCanvasQueue(value: unknown, restoring = false, messages:
     return [{ id: row.id, canvasId: row.canvasId, text: row.text, createdAt,
       state: attachmentError ? 'held' as const : delivery.state,
       ...(canvasChoice ? { canvasChoice } : {}),
+      ...(action ? { attachmentAction: action } : {}),
       ...(text(row.model, 200) ? { model: row.model } : {}),
       ...(row.hermesModel && typeof row.hermesModel === 'object' && text((row.hermesModel as Record<string, unknown>).vendorKey, 200) && text((row.hermesModel as Record<string, unknown>).modelKey, 200)
         ? { hermesModel: { vendorKey: (row.hermesModel as { vendorKey: string }).vendorKey, modelKey: (row.hermesModel as { modelKey: string }).modelKey,
@@ -86,7 +101,8 @@ export function sanitizeCanvasQueue(value: unknown, restoring = false, messages:
       ...(text(row.reasoningEffort, 32) ? { reasoningEffort: row.reasoningEffort } : {}),
       ...(isContextTokens(row.contextWindow) ? { contextWindow: row.contextWindow } : {}),
       ...(Array.isArray(row.selectedNodeIds) ? { selectedNodeIds: sanitizeCanvasSelection(row.selectedNodeIds) } : {}),
-      ...(text(row.pinnedNodeId, 200) ? { pinnedNodeId: row.pinnedNodeId } : {}),
+      ...(text(row.pinnedNodeId, 200) ? { pinnedNodeId: row.pinnedNodeId,
+        ...(row.pinnedWireSide === 'left' || row.pinnedWireSide === 'right' ? { pinnedWireSide: row.pinnedWireSide } : {}) } : {}),
       ...(attachments ? { attachments } : {}),
       ...(attachmentError ? { attachmentError } : {}),
       ...(row.nativeSkill && typeof row.nativeSkill === 'object' && text((row.nativeSkill as Record<string, unknown>).id, 200) && text((row.nativeSkill as Record<string, unknown>).name, 300)

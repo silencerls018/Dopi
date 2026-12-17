@@ -25,8 +25,20 @@ export function promptSource(text: string): PromptSource | undefined {
   if (library !== canvas) return library ? 'library' : 'canvas'
 }
 
+/** Saving a breakdown is a project action even when the user has an image selected. */
+export function isAnalysisListSave(text: string) {
+  if (!text.includes('保存')) return false
+  return affirmativeRequest(text).normalize('NFKC').split(/[,。!;]/u).some(clause => {
+    const request = clause.replace(/\s+/gu, '')
+    if (/提示词|原词|prompt|写回|文案/iu.test(request)) return false
+    const list = /清单|分析草稿|拆解结果|(?:这批|这些|所有|全部|\d+[个项张件名]?)(?:角色|场景|人物|道具|资产)/u
+    return list.test(request) && /保存(?:这份|这批)?(?:拆解|资产)?(?:清单|结果)?到(?:全剧)?资产库/u.test(request)
+  })
+}
+
 /** Recognise revisions separately from creating nodes, running a breakdown or explicitly rendering media. */
 export function canvasPromptRevision(text: string) {
+  if (isAnalysisListSave(text)) return
   const request = affirmativeRequest(text)
   if (/(?:拆解?|提取)(?:一下|出)?(?:全剧|剧本|这场|本场)?(?:里|中)?的?资产/u.test(request)) return
   const media = request.replace(/(?:生图|出图|生成(?:图片?|视频)?|画图)(?:用的?|的)?提示词/gu, '提示词')

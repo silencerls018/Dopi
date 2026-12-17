@@ -7,7 +7,8 @@ import { exploreRim, roamTarget } from './petRoam'
 import { dashToCard } from './petDash'
 import type { petCardPlay } from './petCardPlay'
 import { playTogether, type PetStory } from './petStories'
-import { findPetHideout, type PetHideout } from './petHideout'
+import { planHideout, type NodeHideout, type PetHideout } from './petHideout'
+import { createSmallTalk } from './petChatter'
 
 type Stage = {
   actor: HTMLButtonElement
@@ -18,8 +19,9 @@ type Stage = {
   delayed: (next: () => void, ms: number) => void
   idle: () => void
   busy: () => boolean
+  canSpeak: () => boolean
   story: (name: PetStory) => void
-  hide: (spot: PetHideout) => void
+  hide: (spot: NodeHideout) => void
   walk: (point: PetPoint, pace: 'walk' | 'run') => void
   explore: (path: PetPoint[]) => void
 }
@@ -27,6 +29,7 @@ type Stage = {
 export function createLeisure(stage: Stage) {
   const { actor, memory, show, delayed, idle } = stage
   const sessions = createPlaySessions()
+  const smallTalk = createSmallTalk(memory)
   let resting: PetFrame | undefined
   let strides = 0, exploreAfter = Date.now() + 65000
   function between(step: number, pointer: PetPoint | undefined, rimAfter: number, dashAfter: number,
@@ -57,11 +60,21 @@ export function createLeisure(stage: Stage) {
   function rest(next: () => void) {
     const session = sessions.check()
     if (!session) { end(); return false }
-    if (session.type === 'toy') show({ pose: 'toyHug', plaything: session.name })
-    else if (session.type === 'nibble') show({ pose: session.round % 2 ? 'chew' : 'think' })
-    else if (resting?.pastime === session.name) show(resting)
-    else show({ pose: 'idle' })
-    delayed(next, Math.max(1, Math.min(sessions.rest, session.until - performance.now())))
+    const ms = Math.max(1, Math.min(sessions.rest, session.until - performance.now()))
+    const frame: PetFrame = session.type === 'toy' ? { pose: 'toyHug', plaything: session.name }
+      : session.type === 'nibble' ? { pose: session.round % 2 ? 'chew' : 'think' }
+      : resting?.pastime === session.name ? resting : { pose: 'idle' }
+    const aside = smallTalk(stage.field, stage.feet, ms, stage.canSpeak)
+    // Keep hold of a toy or game. Borrow only the existing rest time and
+    // interruptible timer, even during a longer pause between bites.
+    show(aside ? { ...aside, ...frame, pose: frame.pose === 'idle' ? aside.pose : frame.pose } : frame)
+    if (aside && ms > 4200) {
+      const until = performance.now() + ms
+      delayed(() => {
+        show(frame)
+        delayed(next, Math.max(1, until - performance.now()))
+      }, 4200)
+    } else delayed(next, ms)
     return true
   }
   function play(session: PlaySession, cards: ReturnType<typeof petCardPlay>) {
@@ -80,8 +93,10 @@ export function createLeisure(stage: Stage) {
     }
     if (session.type === 'story') {
       if (session.name === 'peek') {
-        const spot = findPetHideout(field, feet, Math.random())
-        if (spot) { stage.hide(spot); return }
+        const spot = planHideout(field, feet, Math.random())
+        if (spot) stage.hide(spot)
+        else play(sessions.fallback(), cards)
+        return
       }
       // Give her a break between berries so the short "full" reaction
       // doesn't replace the rest of the entire session.

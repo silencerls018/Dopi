@@ -1,11 +1,15 @@
 import React from 'react'
 import sheet from '../../../../assets/canvas-pet/lean.webp'
 import praise from '../../../../assets/canvas-pet/praise.webp'
-import gnaw from '../../../../assets/canvas-pet/gnaw.webp'
-import chomp from '../../../../assets/canvas-pet/chomp.webp'
+import kitten from '../../../../assets/canvas-pet/cat-bite.webp'
 import type { Face } from './petCritic'
 import type { VisitFrame } from './petVisits'
+import type { PetHideout } from './petHideout'
+import type { PeekPhase } from './petStories'
+import { PetSprite } from './PetSprite'
+import { PET_SIZE } from './petStage'
 import './petPeek.css'
+import './petHideout.css'
 
 // Each side pose grips the edge at x=371 in a 418px square. The columns
 // are spaced by 392px, the rows by 418. No horizontal cut across her hair.
@@ -26,21 +30,40 @@ function sprite(face: Face, top: boolean): React.CSSProperties {
   }
 }
 
-// Full-body portraits share the same grip across both 3×2 sheets.
-function gnawCell({ phase, face, rise }: VisitFrame): [string, number] {
-  if (phase === 'inhale' || (phase === 'open' && face === 'peek')) return [gnaw, 1]
-  if (phase === 'open') return [chomp, face === 'stars' ? 2 : face === 'laugh' ? 1 : 0]
-  if (phase === 'tug' || phase === 'swallow' || (phase === 'chomp' && face === 'wink')) return [gnaw, 2]
-  if (phase === 'chomp') return [chomp, face === 'puff' ? 4 : 3]
-  if (phase === 'chew') return [gnaw, 3]
-  if (phase === 'nuzzle') return [gnaw, 5]
-  if (phase === 'taste') {
-    if (face === 'worried') return rise ? [chomp, 5] : [gnaw, 4]
-    if (face === 'laugh' || face === 'smug' || face === 'stars') return [gnaw, 5]
-    if (face === 'caught') return [gnaw, 0]
-    return [gnaw, face === 'blink' ? 2 : 3]
-  }
-  return [gnaw, phase === 'release' ? 5 : 0]
+// The hands stay on the rim while her face moves behind it. Share the
+// portraits used for a node visit, without the full-body walking rig.
+export function PetHideAndSeek({ edge, phase, caught }: {
+  edge: PetHideout['edge']
+  phase: PeekPhase
+  caught: boolean
+}) {
+  const vertical = edge === 'top' || edge === 'bottom'
+  const face = phase === 'blink' ? 'blink' : phase === 'found' ? (caught ? 'caught' : 'laugh') : 'peek'
+  const portrait = sprite(vertical && face === 'blink' ? 'laugh' : face, vertical)
+  const fingers = sprite('peek', vertical)
+  return <span className="pet-hideout" data-pet-hideout={phase} aria-hidden="true">
+    <span className="pet-hideout__turn">
+      <span className="pet-hideout__mask">
+        <span className="pet-hideout__portrait" style={portrait} />
+      </span>
+      <span className="pet-hideout__hands"><i style={fingers} /><i style={fingers} /></span>
+    </span>
+    {(phase === 'tuck' || phase === 'exit') && <span className="pet-hideout__pass">
+      <PetSprite pose={phase === 'tuck' ? 'idle' : 'wave'} size={PET_SIZE} />
+    </span>}
+  </span>
+}
+
+function gnawCell({ phase, face, jaw }: VisitFrame) {
+  // Only the upper row has a continuous illustrated lip and two fangs.
+  // The lower row is for reactions once she lets go of the card.
+  if (jaw === 'smile' || phase === 'inhale') return 2
+  if (jaw === 'focused' || phase === 'climb') return 1
+  if (phase === 'swallow') return 3
+  if (phase === 'dash' || face === 'puff') return 4
+  if (face === 'worried') return 5
+  if (phase === 'taste' && (face === 'laugh' || face === 'smug' || face === 'blink')) return 3
+  return 0
 }
 
 export function PetPeek({ frame }: { frame: VisitFrame }) {
@@ -48,19 +71,27 @@ export function PetPeek({ frame }: { frame: VisitFrame }) {
   const top = edge === 'top'
   const celebration = !top && face === 'yes'
   if (frame.phase) {
-    const [atlas, cell] = gnawCell(frame)
-    // The wide poses close about 18 source pixels higher. Keep the lip
-    // on the tooth mark instead of jumping up when the jaw shuts.
-    const jaw = atlas === chomp && (cell === 3 || cell === 4) ? 4 : 0
+    const cell = gnawCell(frame)
+    const from = frame.dashFrom
     return <span className="pet-lookout" data-gnaw={frame.phase} data-face={face}
-      data-slow-bite={frame.phase === 'chomp' && frame.ms >= 470 || undefined} aria-hidden="true">
-      <span className="pet-gnaw-girl" style={{
-        backgroundImage: `url("${atlas}")`,
-        backgroundPosition: `${cell % 3 * 50}% ${cell < 3 ? 0 : 100}%`,
+      data-flurry={frame.flurry || undefined} data-slow-bite={frame.phase === 'chomp' && frame.ms >= 470 || undefined}
+      aria-hidden="true" style={{
         '--step': -(frame.rise ?? 0) + 'px',
         '--beat': frame.ms + 'ms',
-        '--jaw': jaw + 'px',
-      } as React.CSSProperties} />
+        '--takeoff-x': (from?.x ?? 0) + 'px',
+        '--takeoff-y': (from?.y ?? 0) + 'px',
+      } as React.CSSProperties}>
+      {from && <span className="pet-cat-dash" style={{ rotate: Math.atan2(from.y, from.x) + 'rad',
+        width: Math.min(176, Math.hypot(from.x, from.y)) }}><i /><i /><i /></span>}
+      <span className="pet-cat-edge" data-jaw={frame.jaw} style={{
+        '--cat-sheet': `url("${kitten}")`,
+        '--cat-position': `${cell % 3 * 50}% ${cell < 3 ? 0 : 100}%`,
+        '--cat-centre': [282, 273, 261][cell % 3] * 116 / 512 + 'px',
+      } as React.CSSProperties}>
+        <span className="pet-cat-mask"><span className="pet-gnaw-girl" /></span>
+        {frame.jaw && <span className="pet-gnaw-girl pet-cat-lip" />}
+        <span className="pet-cat-paw" /><span className="pet-cat-paw" />
+      </span>
     </span>
   }
   return <span className="pet-lookout" aria-hidden="true" data-face={face} data-duck={duck || undefined}>

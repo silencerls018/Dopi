@@ -1,12 +1,13 @@
 import type { PetPoint } from './petPaths'
 import type { PetElements } from './petFrames'
-import { bubbleOffset, visitBubble, type Garden } from './petStage'
+import { bubbleOffset, measureGarden, visitBubble, type Garden } from './petStage'
 import { assistantThinking } from './petWatch'
-import { petMischief } from './petMischief'
+import { canvasBusy, petMischief } from './petMischief'
 import { petToyPlay } from './petToyPlay'
 import { gnawBeats, tugLines, type FreshSnack } from './petGnaw'
 import { trackGrip } from './petGrip'
-import { critique, followCard, freeToNibble, freshSnack, planNibble, planVisit, visitValid, type NodeVisit } from './petVisits'
+import { nextBiteDock } from './petVisitPath'
+import { critique, followCard, freeToNibble, freshSnack, planNibble, planVisit, visitValid, type NodeVisit, type VisitFrame } from './petVisits'
 import { spottedBeats, type Aside, type Occasion } from './petCritic'
 
 export type PlayStage = Pick<PetElements, 'host' | 'layer' | 'memory' | 'show' | 'onToy' | 'onFloor'> & {
@@ -17,6 +18,7 @@ export type PlayStage = Pick<PetElements, 'host' | 'layer' | 'memory' | 'show' |
   signal: AbortSignal
   typing: () => boolean | undefined
   busy: () => boolean
+  canSpeak: () => boolean
   working: () => boolean
   acting: () => void
   visited: (at: number) => void
@@ -33,7 +35,7 @@ export type PlayStage = Pick<PetElements, 'host' | 'layer' | 'memory' | 'show' |
 // interruptible timer as walking and mail, and always read the latest layout.
 export function petCardPlay(stage: PlayStage) {
   const { host, layer, memory, show, motion, typing, place, followPath, delayed, stop, idle } = stage
-  const mischief = petMischief(host, stage.signal, () => { stop(); idle() }, stage.onToy)
+  const mischief = petMischief(host, stage.signal, () => { stop(); idle() }, stage.onToy, layer)
   const toys = petToyPlay(stage)
   let visit: NodeVisit | undefined
   let lastCard = ''
@@ -47,7 +49,7 @@ export function petCardPlay(stage: PlayStage) {
     visit = scene
     stage.acting()
     lastCard = scene.id
-    const { snack, chomp } = mischief.latch(scene, quick)
+    const { snack, chomp, letGo } = mischief.latch(scene, quick)
     tugUntil = 0
     const beats = gnawBeats(snack, kind, quick)
     const allowCaption = !quick || Date.now() - (memory.lastAside ?? 0) > 55000
@@ -59,6 +61,22 @@ export function petCardPlay(stage: PlayStage) {
       stage.refresh()
     }
     scene.release = trackGrip(scene, layer, place, finish)
+    let hop = 0
+    let jaw: VisitFrame['jaw']
+    const dash = () => {
+      letGo()
+      const from = scene.anchor
+      const dock = nextBiteDock(measureGarden(host), scene.card, scene, hop++)
+      if (dock) {
+        // Rebind to the new edge and relative height, even mid-drag. Do
+        // not restart the snack, the timer or the interaction cooldown.
+        scene.release?.()
+        Object.assign(scene, dock)
+        place(scene.anchor)
+        scene.release = trackGrip(scene, layer, place, finish)
+      }
+      return { x: from.x - scene.anchor.x, y: from.y - scene.anchor.y }
+    }
     const play = (index: number) => {
       if (visit !== scene || !mischief.gripping) return
       const beat = beats[index]
@@ -67,14 +85,20 @@ export function petCardPlay(stage: PlayStage) {
         finish()
         return
       }
+      const dashFrom = beat.phase === 'dash' ? dash() : undefined
+      // Hold the upper lip on this edge until the next pounce. A bite is
+      // pressure and release, not switching faces on every timer tick.
+      if (beat.phase === 'open' && !jaw) jaw = hop % 2 === 0 ? 'smile' : 'focused'
+      if (dashFrom || beat.phase === 'swallow' || beats[index + 1]?.phase === 'release') jaw = undefined
       const crumbs = beat.phase === 'chomp'
-      if (crumbs) chomp(beat.rise)
-      const line = Date.now() < tugUntil ? tugLines[snack] : allowCaption ? beat.line : undefined
+      const rise = scene.edge === 'top' ? 0 : beat.rise
+      if (crumbs) chomp(rise)
+      const line = dashFrom ? undefined : Date.now() < tugUntil ? tugLines[snack] : allowCaption ? beat.line : undefined
       const bubble = line && visitBubble(stage.field, stage.feet)
       if (bubble) memory.lastAside = Date.now()
       show({
         pose: crumbs ? 'chew' : beat.phase === 'open' ? 'bite' : 'peek',
-        visit: { ...beat, line, id: scene.id, edge: scene.edge },
+        visit: { ...beat, line, rise, id: scene.id, edge: scene.edge, dashFrom, jaw },
         trick: 'nibble', snack, contact: scene.edge === 'left' ? 'right' : 'left',
         bubble, crumbs, effect: snack === 'heart' && beat.face === 'laugh' && !crumbs ? 'hearts' : undefined,
       })
@@ -160,15 +184,15 @@ export function petCardPlay(stage: PlayStage) {
     let hit = false
     const play = (index = 0) => {
       if (!mischief.active) return
-      if (typing() || assistantThinking() || (scene && !hit && !visitValid(scene, stage.field))) { idle(); return }
+      if (typing() || assistantThinking() || canvasBusy(host) || (scene && !hit && !visitValid(scene, stage.field))) { idle(); return }
       if (trick === 'nibble' && scene) { gnaw(scene); return }
       stage.acting()
       const beat = beats[index]
       if (!beat) {
         // Only node distortions time out. A thrown toy waits for user input.
         if (scene) {
-          show({ pose: 'tease', trick })
-          delayed(idle, 12000)
+          show({ pose: plan.story === 'nap' ? 'sleep' : 'tease', trick })
+          delayed(idle, plan.level === 'late' ? 30000 : 12000)
         } else idle()
         return
       }
@@ -176,8 +200,13 @@ export function petCardPlay(stage: PlayStage) {
         impact()
         hit = true
       }
+      const bubble = (beat.words || beat.line) && (visitBubble(stage.field, stage.feet)
+        ?? (hit ? bubbleOffset({ ...stage.field, raw: [] }, stage.feet) : undefined))
+      const munch = plan.story === 'cookie' && scene && beat.pose === 'bite'
       show({ pose: beat.pose, effect: beat.effect, trick, contact, left: contact === 'right', line: beat.line,
-        bubble: beat.line ? bubbleOffset(stage.field, stage.feet) : undefined })
+        visit: munch && scene ? { id: scene.id, edge: scene.edge, ms: beat.ms, face: 'puff',
+          jaw: 'smile', phase: beat.impact ? 'chomp' : 'open' } : undefined,
+        story: beat.tears ? 'tumble' : undefined, memoryLine: beat.words, bubble })
       delayed(() => play(index + 1), beat.ms)
     }
     if (scene) approach(scene, play)
@@ -192,6 +221,7 @@ export function petCardPlay(stage: PlayStage) {
     get playing() { return toys.active },
     toysFit: toys.fits,
     get gripping() { return mischief.gripping },
+    get caught() { return mischief.caught },
     get active() { return mischief.active || toys.active },
     tug() { if (!tugUntil) tugUntil = Date.now() + 2400 },
     spotted(patted: boolean) {

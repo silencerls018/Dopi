@@ -1,0 +1,41 @@
+.doubao-video-pause {
+  container: doubao-video-pause / size;
+  row-gap: 4px;
+}
+
+.doubao-video-pause__details {
+  scrollbar-width: thin;
+  scrollbar-color: var(--oxlyc-ink-30) transparent;
+}
+
+.doubao-video-pause__details:has(.doubao-video-pause__preview) {
+  border: 1px solid var(--oxlyc-line);
+  border-radius: 10px;
+  background: var(--oxlyc-ink-05);
+}
+
+.doubao-video-pause__preview {
+  padding: 8px 12px;
+  overflow-wrap: anywhere;
+  unicode-bidi: plaintext;
+}
+
+@container doubao-video-pause (height >= 150px) {
+  .doubao-video-pause__details { margin-block: 4px; }
+  .doubao-video-pause__actions { margin-top: 4px; }
+}
+
+/* Keep the heading and the actions visible while the details scroll. */
+@container doubao-video-pause (width < 320px) or (height < 150px) {
+  .doubao-video-pause__header {
+    gap: 4px;
+    padding-inline: 14px;
+  }
+  .doubao-video-pause__header strong { font-size: 12px; }
+  .doubao-video-pause__header span { display: none; }
+  .doubao-video-pause__header svg { display: none; }
+  .doubao-video-pause__preview { padding: 2px 6px; line-height: 1.4; }
+  .doubao-video-pause__actions { column-gap: 6px; }
+  .doubao-video-pause__actions .tc-workbench-button { padding-inline: 5px; }
+  .doubao-video-pause__actions svg { display: none; }
+}

@@ -1,6 +1,7 @@
 // BaseGenerationNode 的纯工具/常量：状态文案、尺寸边界、媒体尺寸推算、时间轴落点命中。
 // 从 BaseGenerationNode.tsx 抽出（纯函数 + 常量，无 React 依赖）。
 import type { GenerationCanvasNode } from "../model/generationCanvasTypes";
+import { SCRIPT_ICON_SIZE } from '../model/scriptDocument';
 import { readNodeAspectRatio } from "./aspectRatio";
 import { isCardRenderKind, resolveNodeRenderKind } from "./resolveRenderKind";
 import { getGenerationNodeDefaultSize } from '../model/generationNodeKinds';
@@ -46,6 +47,10 @@ export type ComposerAttachmentSide = "top" | "bottom";
 // 仍用上面的 MIN/MAX_NODE_*，故此处只为「自由拉伸」路径按 kind 取边界。
 export function getNodeSizeBounds(kind: GenerationCanvasNode["kind"], meta?: GenerationCanvasNode["meta"]): NodeSizeBounds {
     if (kind === "text") {
+        if (meta?.source === 'script-file') {
+            const { width, height } = SCRIPT_ICON_SIZE;
+            return { minWidth: width, maxWidth: width, minHeight: height, maxHeight: height };
+        }
         return {
             minWidth: Array.isArray(meta?.markdownPromptOptions) ? 380 : TEXT_MIN_WIDTH,
             maxWidth: TEXT_MAX_WIDTH,
@@ -366,6 +371,9 @@ export function buildAspectRatioNodePatch(
     targetRatio: number | null,
     side: ComposerAttachmentSide,
 ): Partial<GenerationCanvasNode> {
+    if (nextMeta.linkedImageAspectRatio !== undefined) {
+        nextMeta = { ...nextMeta, linkedImageAspectRatio: undefined };
+    }
     if (!targetRatio || !Number.isFinite(targetRatio) || targetRatio < 0 || node.result?.url) return { meta: nextMeta };
     const current = resolveNodeVisualSize(node);
     const size = usesDefaultMediaSize(node)

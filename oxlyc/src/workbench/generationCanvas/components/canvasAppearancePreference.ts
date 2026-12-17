@@ -16,7 +16,7 @@ export const CANVAS_BACKGROUND_COLORS = [
 ] as const
 export type CanvasBackgroundColor = (typeof CANVAS_BACKGROUND_COLORS)[number]
 // Settings and the random-background action share every available effect.
-export const STARFIELD_STYLES = ['stars', 'space', 'nebula', 'wind', 'endTime', 'foliage', 'neonHarbor', 'daybreak'] as const
+export const STARFIELD_STYLES = ['stars', 'space', 'nebula', 'wind', 'endTime', 'foliage', 'neonHarbor', 'daybreak', 'vesper'] as const
 export type StarfieldStyle = (typeof STARFIELD_STYLES)[number]
 
 export type CanvasAppearance = {

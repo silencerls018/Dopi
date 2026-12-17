@@ -12,6 +12,15 @@ const node = { id: 'v3', title: '妮刻娅-3', kind: 'asset' as const, position:
   result: { id: 'file', type: 'image' as const, url: 'oxlyc-local://asset/p/export/Nycea-3.png', createdAt: 1 } }
 afterEach(() => vi.unstubAllGlobals())
 
+it('keeps saving a breakdown separate from writing a selected card prompt', () => {
+  for (const message of ['把拆解清单保存到全剧资产库，提示词留空', '把这13个角色保存到资产库', '保存清单到资产库']) {
+    expect(assetFeedbackMode(message, false)).toBeUndefined()
+    expect(canvasAssetFeedback(message, [node], [node.id], 'canvas')).toBeUndefined()
+  }
+  expect(assetFeedbackMode('把选中资产卡的提示词保存到资产库', true)).toBe('cardWrite')
+  expect(assetFeedbackMode('把清单中女主角的提示词保存到全剧资产库', true)).toBe('cardWrite')
+})
+
 it('distinguishes a subjective reaction, source analysis and an explicit render', () => {
   expect(assetFeedbackMode('妮刻娅太丑了，而且我要得是真人电影', true)).toBe('directions')
   expect(assetFeedbackMode('我这个提示词是什么风格、什么时代？', true)).toBe('inspect')

@@ -17,6 +17,10 @@ export async function previewGenerationCost(payload: GenerationCostRequest): Pro
   if (typeof request.prompt !== "string" || !request.extras?.modelKey) return none;
   try {
     if (vendor === "tapnow") return await tapnowPricePreview(request, variants, payload.sendInputs === true);
+    if (vendor === "updream") {
+      const { updreamPricePreview } = await import("./updreamPricePreview");
+      return (await updreamPricePreview(request, variants)) ?? none;
+    }
     if (vendor === "oiioii") {
       const { oiioiiPricePreview } = await import("./oiioiiPricePreview");
       const result = await oiioiiPricePreview(request, variants);

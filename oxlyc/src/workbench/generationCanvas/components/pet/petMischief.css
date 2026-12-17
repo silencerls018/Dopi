@@ -10,6 +10,12 @@
   --scatter: 1;
 }
 .pet-lookout[data-slow-bite] ~ .pet-crumbs { --fall: .46s; }
+[data-pet-edge="top"] .pet-crumbs {
+  top: 110px !important;
+  left: 50%;
+  scale: 1;
+  rotate: 90deg;
+}
 .pet-crumbs i {
   position: absolute;
   width: 4px;

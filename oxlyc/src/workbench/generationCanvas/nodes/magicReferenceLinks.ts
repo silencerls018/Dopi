@@ -13,12 +13,17 @@ import { distinctReferenceFiles, isBlockingReference, isPinnedCardVersion } from
 import { shotDiagramSources } from './shotDiagramSources'
 import { decodePromptMentionUrl, parseDramaCardReference } from '../../../../electron/shared/drama/cardReference'
 import { referenceFileKey } from '../../../../electron/shared/drama/canvasCardImage'
+import { matchTemplateCard } from '../../../../electron/shared/drama/templateReference'
+import { isAssetCategory } from '../../assets/categorySource'
+
+type TemplateSource = { id: string; canvasId: string; nodeId: string; names: string[] }
 
 export type ProjectReferenceCandidate = {
   projectId?: string
   publishedCardId?: string
   /** A library base card whose published reference file is also its approved image. */
   approvedBaseCardId?: string
+  templateSource?: TemplateSource
   publishedImageVersionId?: string
   key: string
   canvasId: string
@@ -40,6 +45,7 @@ export type MagicReferenceOccurrence = {
 }
 
 export type MagicReferenceIntent = {
+  templateSource?: TemplateSource
   localMediaPending?: boolean
   legacyCard?: boolean
   /** The canvas file supersedes this logical asset card for the target video. */
@@ -64,7 +70,7 @@ export type MagicReferenceIntent = {
 
 const STRUCTURED_MENTION_RE = /@\[asset:([^\]]+)\]/g
 type ReferenceCard = Pick<DramaVideoAsset, 'id' | 'name' | 'category' | 'aliases' | 'sourceAssetId' | 'imageUrl' | 'finalImageUrl'> & {
-  imageVersionId?: string; reservedBaseAliases?: string[]
+  imageVersionId?: string; reservedBaseAliases?: string[]; canvasIds?: readonly string[]
 }
 
 function mediaKind(node: GenerationCanvasNode): PromptMentionKind | null {
@@ -136,7 +142,18 @@ export function buildProjectReferenceCandidates(input: {
   const activeEntry = input.canvases.find((canvas) => canvas.id === input.activeCanvasId)
   const diagrams = input.shotDiagrams ?? (input.currentNodes.some(node => node.id === input.targetNodeId && node.kind === 'video')
     ? shotDiagramSources(input.activeCanvasId, input.currentNodes, input.canvases) : undefined)
-  const lookup = createDramaVideoLookup((input.projectAssets || []).flatMap(row => row.dramaAsset ? [{ ...row.dramaAsset, imageUrl: row.url }] : []))
+  const cards = (input.projectAssets || []).flatMap(row => row.dramaAsset ? [{ ...row.dramaAsset, imageUrl: row.url }] : [])
+  const lookup = createDramaVideoLookup(cards)
+  // Evaluate the imported slots once per directory pass, including when the library file is already on a canvas.
+  const templates = new Map<string, TemplateSource | undefined>()
+  if (input.projectId && cards.length) for (const node of input.currentNodes) {
+    const card = matchTemplateCard(node, cards, input.projectId, input.activeCanvasId)
+    if (!card) continue
+    templates.set(card.id, templates.has(card.id) ? undefined : {
+      id: String(node.meta?.assetId), canvasId: input.activeCanvasId, nodeId: node.id,
+      names: [...new Set([node.title.trim(), card.name, ...card.aliases])],
+    })
+  }
   const currentName = activeEntry?.name
   const sceneNames = new Set(input.canvases.map(canvas => canvas.name))
   const all = [
@@ -182,7 +199,7 @@ export function buildProjectReferenceCandidates(input: {
         url,
         assetKind: asset.kind,
         currentCanvas: false,
-        inCurrentScene: !!sceneName && sceneName === currentName,
+        inCurrentScene: card?.canvasIds?.includes(input.activeCanvasId) || (!!sceneName && sceneName === currentName),
         node: synthetic,
       }]
     }),
@@ -191,7 +208,11 @@ export function buildProjectReferenceCandidates(input: {
   // Keep the source identities until the picker knows which edge is actually connected.
   const seen = new Set<string>()
   const nodeFiles = new Set<string>()
-  return all.filter(candidate => {
+  // A classification mirror may have the same identity as its storyboard source.
+  // Visit the categorized view first so the surviving link points to the right board.
+  const originals = all.filter(row => row.currentCanvas && row.assetKind === 'image' && isAssetCategory(row.node.categoryId))
+  const preferred = new Set(originals)
+  return [...originals, ...all.filter(row => !preferred.has(row))].filter(candidate => {
     if (input.projectId && !isReferenceUrlInProject(candidate.url, input.projectId)) return false
     if (diagrams?.urls.has(candidate.url) && !(candidate.currentCanvas || candidate.inCurrentScene)) return false
     const media = normalizeName(candidate.title) + '\u0000' + candidate.url + '\u0000' + (candidate.node.meta?.dramaAssetId || '')
@@ -205,6 +226,8 @@ export function buildProjectReferenceCandidates(input: {
     return true
   }).map(candidate => {
     if (input.projectId) candidate = { ...candidate, projectId: input.projectId }
+    const source = candidate.approvedBaseCardId && templates.get(candidate.approvedBaseCardId)
+    if (source && candidate.assetKind === 'image') candidate = { ...candidate, templateSource: source }
     if (!candidate.currentCanvas || !currentName) return candidate
     const folder = parseOxlycLocalAssetUrl(candidate.url)?.relativePath.split('/')[0]
     return folder && sceneNames.has(folder) && folder !== currentName ? { ...candidate, inCurrentScene: false } : candidate
@@ -297,7 +320,7 @@ export function findMagicReferenceIntents(
   sceneLooks?: SceneCharacterLooks,
   projectId?: string,
   targetKind?: GenerationCanvasNode['kind'],
-  localPending?: { names: ReturnType<typeof pendingCanvasReferenceNames>; targetId: string },
+  localPending?: { names: ReturnType<typeof pendingCanvasReferenceNames>; targetId: string; inputs?: ReadonlySet<string> },
 ): MagicReferenceIntent[] {
   const intents: MagicReferenceIntent[] = []
   const occupied: { start: number; end: number }[] = []
@@ -348,7 +371,14 @@ export function findMagicReferenceIntents(
 
   const byName = new Map<string, ProjectReferenceCandidate[]>()
   const localTitles = new Map<string, ProjectReferenceCandidate[]>()
+  const templateFiles = new Map<string, ProjectReferenceCandidate[]>()
   for (const candidate of candidates) {
+    if (candidate.templateSource && targetKind === 'video' && projectId && candidate.projectId === projectId) {
+      for (const label of candidate.templateSource.names) {
+        const name = normalizeName(label)
+        templateFiles.set(name, [...(templateFiles.get(name) ?? []), candidate])
+      }
+    }
     if (candidate.currentCanvas && (!isBlockingReference(candidate.title) || candidate.inCurrentScene !== false && candidate.assetKind === 'image')) {
       const name = normalizeName(candidate.title)
       localTitles.set(name, [...(localTitles.get(name) ?? []), candidate])
@@ -462,8 +492,10 @@ export function findMagicReferenceIntents(
     }
     if (!occurrences.length) continue
     const voiceOccurrences = occurrences.filter((occurrence) => isVoiceOccurrence(occurrence, group.title))
+    const templateRows = templateFiles.get(normalizeName(group.title))
     const namedOccurrences = occurrences.filter((occurrence) => !voiceOccurrences.includes(occurrence) &&
-      (declaredNames.has(occurrence.start) || repeatedAssetCaption(prompt.slice(occurrence.end), occurrence.text.slice(1))))
+      (declaredNames.has(occurrence.start) || repeatedAssetCaption(prompt.slice(occurrence.end), occurrence.text.slice(1)) ||
+        templateRows?.some(row => row.templateSource?.names.some(label => repeatedAssetCaption(prompt.slice(occurrence.end), label)))))
     const ordinaryOccurrences = occurrences.filter((occurrence) => !voiceOccurrences.includes(occurrence) && !namedOccurrences.includes(occurrence))
     if (voiceOccurrences.length) {
       intents.push({
@@ -485,8 +517,39 @@ export function findMagicReferenceIntents(
     }
   }
 
+  // A legacy shot may point at the empty importer node by its former ID and long name.
+  // Never transfer a selected file, an explicit edge or a competing local draft to the library.
+  function recoverTemplate(intent: MagicReferenceIntent) {
+    if (!localPending || intent.pinnedFile || intent.key.startsWith('voice:') ||
+      (intent.structured && !intent.legacyCard) || isBlockingReference(intent.name) || /^分镜(?:图)?$/u.test(intent.name)) return
+    const options = templateFiles.get(normalizeName(intent.name))
+    if (!options?.length || new Set(options.map(row => row.approvedBaseCardId)).size !== 1) return
+    const [candidate] = distinctReferenceFiles(options)
+    const source = candidate.templateSource!
+    if (localPending.inputs?.has(source.nodeId) || source.nodeId === localPending.targetId) return
+    if (intent.legacyCard && (!intent.candidates.includes(candidate) ||
+      parseDramaCardReference(intent.url || '')?.assetId !== candidate.approvedBaseCardId)) return
+    for (const label of source.names) {
+      const key = normalizeName(label)
+      const looks = sceneLooks?.get(label)
+      if (looks && (looks.size !== 1 || !looks.has(candidate.approvedBaseCardId!))) return
+      if (localPending.names.get(key)?.some(row => row.kind === 'image' && row.id !== source.nodeId)) return
+      if (localTitles.get(key)?.some(row => row.assetKind === 'image' && row.url !== candidate.url)) return
+    }
+    if (Array.isArray(videoAssetBindings)) {
+      const related = videoAssetBindings.filter(row => row && (row.nodeId === source.nodeId ||
+        source.names.includes(row.name) || source.names.includes(row.tag)))
+      if (related.some(row => row.id !== source.id || row.nodeId !== source.nodeId || row.canvasId !== source.canvasId ||
+        row.referencePolicy || row.imageUrl || row.imageVersionId || row.replacesCardId)) return
+    }
+    intent.candidates = [candidate]
+    intent.templateSource = source
+    intent.followCardId = candidate.approvedBaseCardId
+    return true
+  }
   for (const intent of intents) {
     if (!intent.structured && !intent.key.startsWith('voice:') && savedFileNames.has(normalizeName(intent.name))) intent.pinnedFile = true
+    if (templateFiles.size && recoverTemplate(intent)) continue
     if (!intent.structured && !isBlockingReference(intent.name) && !/^分镜(?:图)?$/u.test(intent.name)) {
       const name = normalizeName(intent.name)
       const required = intent.key.startsWith('voice:') ? 'audio' : scoped.has(intent.name) ? 'image' : undefined

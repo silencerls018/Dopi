@@ -53,7 +53,8 @@ export function DramaConversationEntry({ projectId }: { projectId: string }) {
     const open = (event: Event) => {
       const args = (event as CustomEvent).detail
       if (args?.projectId !== projectId) return
-      const intent = { taskId: typeof args.taskId === 'string' ? args.taskId : undefined, openSkill: args.openSkill === true, openRewrite: args.openRewrite === true }
+      const intent = { taskId: typeof args.taskId === 'string' ? args.taskId : undefined, openSkill: args.openSkill === true,
+        openRewrite: args.openRewrite === true, assetId: typeof args.assetId === 'string' ? args.assetId : undefined }
       if (bridge?.focusWindow && bridge.closeLibraryWindow) {
         if (!popup.current || popup.current.closed) {
           popup.current = window.open('about:blank', 'oxlyc-drama-library', 'popup=yes')
@@ -64,7 +65,7 @@ export function DramaConversationEntry({ projectId }: { projectId: string }) {
         }
       }
       const ownerDocument = popup.current?.document
-      setView(previous => previous && previous.ownerDocument === ownerDocument && !intent.taskId && !intent.openSkill && !intent.openRewrite
+      setView(previous => previous && previous.ownerDocument === ownerDocument && !intent.taskId && !intent.openSkill && !intent.openRewrite && !intent.assetId
         ? previous : { request: intent, ownerDocument })
     }
     window.addEventListener(DRAMA_OPEN_EVENT, open)

@@ -13,6 +13,7 @@ import { dramaTurnaroundBase, isFinalDramaTurnaround } from '../../../electron/s
 import { directDramaImageWriting, dramaOutfitReferenceIssue, dramaReferenceInputs, type DramaReferenceOverrides } from './generationReferences'
 import { registerWaitingDramaAssets } from './generationQueue'
 import { imageSubmissionOutcomeUnknown } from '../../../electron/shared/canvasImageReceipt'
+import { dramaHistoryWithChoices } from './demoteDramaAsset'
 export type { DramaImageRef } from './persistence'
 export { dramaOutfitPrompt, dramaReferenceInputs, dramaReferenceCount, type DramaReferenceOverrides, type DramaReferenceOverride } from './generationReferences'
 
@@ -22,6 +23,7 @@ type VariantReceipt = Pick<DramaGenerationRecord, 'status' | 'query' | 'pendingU
 export type DramaGenerationRecord = {
   status: 'idle' | 'running' | 'ready' | 'review' | 'failed' | 'recoverable'
   selected?: DramaImageRef
+  finalDemoted?: true
   provisional?: DramaImageRef
   history: DramaImageRef[]
   externalReferences?: Record<string, DramaImageRef>
@@ -126,13 +128,13 @@ export function selectDramaImage(record: DramaGenerationRecord | undefined, imag
   if (!image.url || !image.mediaKey) throw new Error('请先将图片保存到项目素材中')
   const pending = record?.status === 'running' || record?.status === 'recoverable'
   return {
-    ...(pending ? record : {}), status: pending ? record.status : 'ready', selected: image, provisional: undefined,
+    ...(pending ? record : {}), status: pending ? record.status : 'ready', selected: image, provisional: undefined, finalDemoted: undefined,
     externalReferences: record?.externalReferences,
     sourcesByImage: record?.sourcesByImage,
     turnaroundSources: record?.turnaroundSources,
     writingByImage: record?.writingByImage,
     editedPrompts: record?.editedPrompts,
-    history: addDramaCandidate(record?.history ?? [], image),
+    history: addDramaCandidate(dramaHistoryWithChoices(record), image),
   }
 }
 
@@ -314,8 +316,9 @@ function withCurrentImages(io: LibraryIO, id: string, record: DramaGenerationRec
   const current = io.readRecords()[id]
   if (!current) return record
   const history = record.runTurnaroundSource && current.selected?.mediaKey === record.runTurnaroundSource
-    ? addDramaCandidate(current.history, current.selected) : current.history
-  return { ...record, selected: current.selected, provisional: current.provisional, history, externalReferences: current.externalReferences,
+    ? addDramaCandidate(current.history ?? [], current.selected) : current.history ?? []
+  return { ...record, selected: current.selected, provisional: current.provisional, finalDemoted: current.finalDemoted,
+    history, externalReferences: current.externalReferences,
     sourcesByImage: current.sourcesByImage, writingByImage: current.writingByImage, turnaroundSources: current.turnaroundSources, editedPrompts: current.editedPrompts }
 }
 
@@ -342,7 +345,7 @@ async function deliverImages(io: LibraryIO, asset: DramaAsset, record: DramaGene
   const delivered = [...images.values()]
   const acceptSheet = !!portraitKey && !record.candidateOnly && delivered.length === 1 && !record.pendingUrls?.length
     && current?.selected?.mediaKey === portraitKey && current.selected.projectId === io.projectId && !isFinalDramaTurnaround(current)
-  const acceptFirst = !portraitKey && !record.candidateOnly && !current?.selected && !current?.provisional && delivered.length === 1
+  const acceptFirst = !portraitKey && !record.candidateOnly && !current?.selected && !current?.provisional && !current?.finalDemoted && delivered.length === 1
   const selected = acceptSheet || acceptFirst ? delivered[0] : current?.selected
   const turnaroundSources = portraitKey ? { ...current?.turnaroundSources } : current?.turnaroundSources
   const sourcesByImage = { ...current?.sourcesByImage }
@@ -356,7 +359,8 @@ async function deliverImages(io: LibraryIO, asset: DramaAsset, record: DramaGene
     if (writingByImage && record.runWriting) writingByImage[image.mediaKey] ??= record.runWriting
   }
   await io.onUpdate(asset.id, { status: selected ? 'ready' : 'review', history,
-    selected, provisional: acceptSheet ? undefined : current?.provisional, externalReferences: current?.externalReferences,
+    selected, provisional: acceptSheet ? undefined : current?.provisional, finalDemoted: selected ? undefined : current?.finalDemoted,
+    externalReferences: current?.externalReferences,
     sourcesByImage, writingByImage, turnaroundSources, editedPrompts: current?.editedPrompts })
 }
 

@@ -295,7 +295,7 @@ export default function NodeGenerationComposer({ node, visualSize, inline = fals
   const quantityAddress = nodeSelectedModelAddress(node.meta || {})
   const quantityModel = findModelOptionByIdentifier(quantityModels, quantityAddress.modelKey, quantityAddress.vendorKey)
   const variantCount = effectiveGenerationVariantCount(inlineQuantity ?? parseGenerationVariantCount(String(node.meta?.generationVariantCount || 1)), quantityModel?.meta)
-  const cost = useGenerationCost(node, quantityAddress.vendorKey, variantCount, canGenerateNow && !hasPendingRefs)
+  const cost = useGenerationCost(node, quantityAddress.vendorKey, variantCount, canGenerateNow && !hasPendingRefs && (!isTextKind || quantityAddress.vendorKey === 'updream'))
   const setVariantCount = onInlineQuantityChange ?? ((quantity: GenerationVariantCount) => {
     const store = useGenerationCanvasStore.getState()
     const latest = store.nodes.find((candidate) => candidate.id === node.id)

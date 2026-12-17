@@ -14,6 +14,36 @@ import { useGenerationCanvasStore } from './store/generationCanvasStore'
 
 vi.mock('../../desktop/bridge', () => ({ getDesktopBridge: vi.fn(), requireDesktopRuntime: vi.fn() }))
 
+it('keeps canvas moves, undo, redo and later file operations independent of shared file classification', async () => {
+  const graph = useGenerationCanvasStore.getState
+  const item = { id: 'a', title: '小白', kind: 'asset' as const, position: { x: 0, y: 0 }, categoryId: 'shots',
+    result: { id: 'file', type: 'image' as const, url: 'oxlyc-local://asset/p/.oxlyc/media/file.png', createdAt: 1 },
+    meta: { source: 'asset-browser-upload', visualTag: 'scene', visualTagSource: 'manual' } }
+  useProjectCanvasStore.setState({ projectId: 'p', activeCanvasId: '1', canvases: [], audioAssetNames: {} })
+  graph().restoreSnapshot({ nodes: [item, { ...item, id: 'b' }], edges: [], groups: [] })
+  const organize = vi.fn(async ({ title }) => ({ title }))
+  vi.mocked(getDesktopBridge).mockReturnValue({ assets: { organize } } as unknown as ReturnType<typeof getDesktopBridge>)
+  const stop = initManagedMediaSync()
+  try {
+    graph().moveNodesToCategory(['a'], 'cast')
+    graph().undo()
+    graph().redo()
+    graph().moveNodesToCategory(['a'], 'shots')
+    graph().restoreSnapshot(JSON.parse(JSON.stringify(graph().readDocumentSnapshot())))
+    expect(organize).not.toHaveBeenCalled()
+    expect(graph().nodes[1].meta?.visualTag).toBe('scene')
+    graph().updateNode('a', { title: '小白 2' }, { canvasTitleEdit: true })
+    await Promise.all(organize.mock.results.map(call => call.value))
+    expect(organize).toHaveBeenCalledWith(expect.objectContaining({ title: '小白 2', tag: undefined }))
+    graph().updateNode('b', { meta: { ...item.meta, visualTag: 'prop' } })
+    await Promise.all(organize.mock.results.map(call => call.value))
+    expect(organize).toHaveBeenLastCalledWith(expect.objectContaining({ tag: 'prop' }))
+    expect(graph().nodes[0].meta?.visualTag).toBeUndefined()
+  } finally {
+    stop()
+  }
+})
+
 it('keeps duplicate canvas titles after a filesystem collision and a canvas reload', async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'canvas-name-collision-'))
   const folder = path.join(root, '素材/未分类')

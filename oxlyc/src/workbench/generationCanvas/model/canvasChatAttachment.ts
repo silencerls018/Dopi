@@ -1,4 +1,6 @@
 import type { GenerationCanvasNode, GenerationResultType } from './generationCanvasTypes'
+import { parseOxlycLocalAssetUrl } from '../../../media/oxlycLocalAssetUrl'
+import { isScriptDocumentNode, scriptFormat } from './scriptDocument'
 
 export type CanvasChatAttachment = {
   fileName: string
@@ -20,6 +22,7 @@ export function buildNativeCanvasChatAttachment(node: GenerationCanvasNode | und
   if (!node || !scope.projectId || !scope.canvasId) return null
   const source = { ...scope, nodeId: node.id }
   const output = buildCanvasChatAttachment(node)
+  if (isScriptDocumentNode(node) && (!output?.url || parseOxlycLocalAssetUrl(output.url)?.projectId !== scope.projectId)) return null
   if (output) return { ...output, source }
   return { source, fileName: `${node.title || '画布节点'}.md`, contentType: 'text/markdown',
     content: [`# ${node.title || '画布节点'}`, `节点 ID：${node.id}`, `类型：${node.kind}`, '', '## 用户输入', node.prompt || '（尚未填写）'].join('\n') }
@@ -67,6 +70,13 @@ function stringMeta(node: GenerationCanvasNode, key: string): string {
 /** Converts the current node output into the attachment contract used by Chat AI. */
 export function buildCanvasChatAttachment(node: GenerationCanvasNode | undefined): CanvasChatAttachment | null {
   if (!node) return null
+  if (isScriptDocumentNode(node)) {
+    const url = stringMeta(node, 'scriptUrl')
+    const fileName = stringMeta(node, 'fileName')
+    const sizeBytes = node.meta?.scriptSizeBytes
+    if (!parseOxlycLocalAssetUrl(url) || !scriptFormat({ name: fileName })) return null
+    return { url, fileName, contentType: 'application/octet-stream', sizeBytes: typeof sizeBytes === 'number' ? sizeBytes : undefined }
+  }
   if (node.kind === 'text') {
     const content = node.prompt || ''
     if (!content.trim()) return null

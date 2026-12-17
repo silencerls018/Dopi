@@ -141,7 +141,8 @@ async function getCatalogModelOptions(kind?: NodeKind): Promise<ModelOption[]> {
   const revision = catalogRevision
   const promise = (async () => {
     try {
-      const rows = await listWorkbenchModelCatalogModels({ kind: catalogKind, enabled: true })
+      const rows = await listWorkbenchModelCatalogModels({ kind: catalogKind, enabled: true,
+        ...(catalogKind === 'text' && { includeCanvasText: true }) })
       const enabledVendorKeys = await getEnabledVendorKeys()
       const filteredRows = (Array.isArray(rows) ? rows : []).filter((row) => {
         const vendorKey = String(row?.vendorKey || '').trim().toLowerCase()

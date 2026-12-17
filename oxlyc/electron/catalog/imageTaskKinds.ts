@@ -26,7 +26,7 @@ function declaredKinds({vendorKey,modelKey,modelAlias}:Model,meta:Record<string,
     const modes = meta.nativeMedia.modes
     return (['text_to_image','image_edit'] as const).filter(kind => modes.includes(kind))
   }
-  if (hasSharedCliImageRoute(vendorKey) && (vendorKey !== 'tapnow' || meta.tapnowModel)) {
+  if (hasSharedCliImageRoute(vendorKey, modelKey) && (vendorKey !== 'tapnow' || meta.tapnowModel) && (vendorKey !== 'updream' || meta.updreamModel)) {
     const synced = syncedCliImageProfile(vendorKey, modelKey, meta)
     return synced ? promptedImageKinds(synced) : vendorKey === 'libtv-live' ? seededLibtvImageKinds(modelKey, meta) : []
   }
@@ -47,6 +47,8 @@ function processCanCreateImage(mapping: Mapping, model: Model, kind: ImageTaskKi
   switch (process.parser) {
     case 'libtv-cli':
       return model.vendorKey === 'libtv-live' && !command
+    case 'updream-cli':
+      return model.vendorKey === 'updream' && command === 'create'
     case 'oiioii-cli':
       return model.vendorKey === 'oiioii' && command === 'create'
     case 'tapnow-mcp':

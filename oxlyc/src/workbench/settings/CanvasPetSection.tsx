@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { DesignSwitch } from '../../design/forms'
 import { PetSprite } from '../generationCanvas/components/pet/PetSprite'
 import { setCanvasPetEnabled, useCanvasPetEnabled } from '../generationCanvas/components/pet/petPreference'
+import { PET_NAME } from '../generationCanvas/components/pet/petWords'
 import './canvasAppearanceSettings.css'
 
 export function CanvasPetSection(): JSX.Element {
@@ -15,8 +16,9 @@ export function CanvasPetSection(): JSX.Element {
         <PetSprite pose={enabled ? 'wink' : 'wave'} size={68} />
       </div>
       <div className="min-w-0 flex-1">
-        <h3 className="mb-1.5 text-body-sm font-medium text-oxlyc-ink">
+        <h3 className="mb-1.5 flex flex-wrap items-center gap-2 text-body-sm font-medium text-oxlyc-ink">
           <label htmlFor={id} className="cursor-pointer">{t('settings.general.canvasPet')}</label>
+          <span className="appearance-pet__name">{PET_NAME}</span>
         </h3>
         <p id={`${id}-hint`} className="text-caption leading-relaxed text-oxlyc-ink-60">
           {t('settings.general.canvasPetHint')}

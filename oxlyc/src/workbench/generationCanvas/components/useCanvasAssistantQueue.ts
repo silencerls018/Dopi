@@ -35,7 +35,7 @@ export function createCanvasQueueActions(projectId: string, canvasId: string, ro
     return all.map(row => row.canvasId === canvasId && row.state === 'editing'
       ? { ...row, state: 'held' as const, error: '修改尚未发送，请核对后继续。' } : row)
   })
-  const enqueue = (text: string, config: Pick<CanvasQueuedMessage, 'model' | 'reasoningEffort' | 'contextWindow' | 'hermesModel' | 'selectedNodeIds' | 'pinnedNodeId' | 'attachments' | 'nativeSkill' | 'canvasChoice'>, questionTime?: number) => {
+  const enqueue = (text: string, config: Pick<CanvasQueuedMessage, 'model' | 'reasoningEffort' | 'contextWindow' | 'hermesModel' | 'selectedNodeIds' | 'pinnedNodeId' | 'pinnedWireSide' | 'attachments' | 'nativeSkill' | 'canvasChoice' | 'attachmentAction'>, questionTime?: number) => {
     if (!text.trim() || text.length > 256_000 || text.includes('\0')) throw new Error('消息为空或过长')
     update(all => {
       if (all.length >= CANVAS_QUEUE_LIMIT) throw new Error(`最多排队 ${CANVAS_QUEUE_LIMIT} 条，请先发送或删除部分消息`)
@@ -60,6 +60,7 @@ export function createCanvasQueueActions(projectId: string, canvasId: string, ro
     if (!text.trim() || text.length > 256_000 || text.includes('\0')) return
     update(all => all.map(row => row.canvasId === canvasId && row.id === id && row.state !== 'sending'
       ? { ...row, id: crypto.randomUUID(), text, canvasChoice: text === row.text ? row.canvasChoice : undefined,
+        attachmentAction: text === row.text ? row.attachmentAction : undefined,
         state: row.state === 'held' ? 'held' : 'queued', error: row.state === 'held' ? row.error : undefined } : row))
   }
   const startEdit = (id: string) => update(all => all.map(row => row.canvasId === canvasId && row.id === id && row.state !== 'sending'

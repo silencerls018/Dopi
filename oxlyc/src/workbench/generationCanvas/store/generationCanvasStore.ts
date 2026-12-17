@@ -33,6 +33,16 @@ import { createCanvasRunActions } from './canvasRunActions'
 
 export { __resetCanvasUndoJournalForTests as __resetGenerationCanvasHistoryForTests } from '../events/canvasUndoJournal'
 
+/** Navigation does not restore historical selection. Drop cards that changed boards as
+ * well as deleted cards, so the next Delete cannot affect an invisible selection. */
+function selectionAfterHistory(state: GenerationCanvasState, restored: CanvasProjection) {
+  if (!state.selectedNodeIds.length) return state.selectedNodeIds
+  const selected = new Set(state.selectedNodeIds)
+  const categories = new Map(state.nodes.filter(node => selected.has(node.id)).map(node => [node.id, node.categoryId || 'shots']))
+  const surviving = new Set(restored.nodes.filter(node => categories.get(node.id) === (node.categoryId || 'shots')).map(node => node.id))
+  return state.selectedNodeIds.filter(id => surviving.has(id))
+}
+
 export const useGenerationCanvasStore = create<GenerationCanvasState>()(subscribeWithSelector(immer((set, get, store) => ({
   generationDefaults: {},
   setGenerationDefaults: (defaults) => {
@@ -162,15 +172,14 @@ export const useGenerationCanvasStore = create<GenerationCanvasState>()(subscrib
   },
   undo: () => {
     // S5-b-2 翻正:撤销 = 会话日志前缀重放(canvasHistory 状态栈已删)
-    const previous = popUndo()
+    const previous = popUndo(get())
     if (!previous) return
+    const selectedNodeIds = selectionAfterHistory(get(), previous)
     set((state) => {
       state.nodes = previous.nodes
       state.edges = previous.edges
       state.groups = previous.groups
-      // S5-b-0 session 摘除:撤销不回放选区(tldraw 教训)——保留当前选区,clamp 到仍存在的节点
-      const surviving = new Set(previous.nodes.map((node) => node.id))
-      state.selectedNodeIds = state.selectedNodeIds.filter((id) => surviving.has(id))
+      state.selectedNodeIds = selectedNodeIds
       state.pendingConnectionSourceId = ''
       state.pendingConnectionSourceSide = 'right'
       bumpPersistRevision(state)
@@ -180,15 +189,15 @@ export const useGenerationCanvasStore = create<GenerationCanvasState>()(subscrib
     emitCanvasGesture([{ type: 'canvas.snapshot.restored', payload: { snapshot: { nodes: previous.nodes, edges: previous.edges, groups: previous.groups } } }], { historyNavigation: true })
   },
   redo: () => {
-    const next = popRedo()
+    const next = popRedo(get())
     if (!next) return
+    const selectedNodeIds = selectionAfterHistory(get(), next)
     set((state) => {
       state.nodes = next.nodes
       state.edges = next.edges
       reconcileAutomaticImageModes(state.nodes, state.edges)
       state.groups = next.groups
-      const surviving = new Set(next.nodes.map((node) => node.id))
-      state.selectedNodeIds = state.selectedNodeIds.filter((id) => surviving.has(id))
+      state.selectedNodeIds = selectedNodeIds
       state.pendingConnectionSourceId = ''
       state.pendingConnectionSourceSide = 'right'
       bumpPersistRevision(state)

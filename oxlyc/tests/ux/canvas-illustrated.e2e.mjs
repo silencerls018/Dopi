@@ -58,11 +58,11 @@ await runFixture('tests/ux/canvas-foliage.fixture.tsx', 'canvas-illustrated', as
     s.clearSelection()
   })
   const before = await state()
-  for (const [style, name] of [['neonHarbor', '雨夜霓虹港'], ['daybreak', '风过眼睫']]) {
+  for (const [style, name] of [['neonHarbor', '雨夜霓虹港'], ['vesper', '暮光天使'], ['daybreak', '风过眼睫']]) {
     await choose(name)
     await ready(style)
     await page.mouse.move(1180, 520)
-    const clip = { x: 820, y: 180, width: 520, height: 530 }
+    const clip = style === 'vesper' ? { x: 250, y: 130, width: 550, height: 250 } : { x: 820, y: 180, width: 520, height: 530 }
     const initial = await page.screenshot({ clip })
     await page.waitForTimeout(400)
     assert.ok(!initial.equals(await page.screenshot({ clip })), `${name} should animate away from the nodes`)
@@ -109,6 +109,30 @@ await runFixture('tests/ux/canvas-foliage.fixture.tsx', 'canvas-illustrated', as
   assert.equal((await saved()).starfield, false)
   await choose('风过眼睫')
   await ready('daybreak')
+
+  // Reload with motion disabled. Only the poster should be needed until motion resumes.
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await choose('暮光天使')
+  const model = '**/canvas-scenes/vesper.glb'
+  let modelRequests = 0
+  await page.route(model, route => { modelRequests++; return route.abort('failed') })
+  await page.reload()
+  const still = page.locator('[data-illustrated-scene="vesper"][data-scene-status="static"] img')
+  await still.waitFor()
+  await still.evaluate(el => el.decode())
+  assert.equal(await still.getAttribute('src'), './canvas-scenes/vesper.webp')
+  assert.equal(await scene.locator('canvas').count(), 0)
+  assert.equal(modelRequests, 0)
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
+  await poster.waitFor()
+  assert.ok(modelRequests > 0, 'A failed angel model request should restore the poster')
+  await poster.evaluate(el => el.decode())
+  assert.equal(await scene.locator('canvas').count(), 0)
+  assert.equal((await saved()).starfieldStyle, 'vesper')
+  await page.unroute(model)
+  await choose('关闭')
+  await choose('暮光天使')
+  await ready('vesper')
   assert.equal(await page.evaluate(() => interactionTest.audit.generationRequests), 0)
 
   // Mount above each source image's next power of two. Resizing an already

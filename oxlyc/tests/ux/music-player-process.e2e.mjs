@@ -1,6 +1,6 @@
 /* global document, window */
 import assert from 'node:assert/strict'
-import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import os from 'node:os'
 import path from 'node:path'
@@ -35,13 +35,17 @@ const host = path.join(temp, 'host.cjs')
 writeFileSync(standalone, [
   "const { app } = require('electron')",
   'app.setPath("music", ' + JSON.stringify(music) + ')',
+  'app.setPath("desktop", __dirname)',
   'require(' + JSON.stringify(path.resolve('dist-electron/entry.js')) + ')',
 ].join('\n'))
 writeFileSync(host, [
-  "const { app, BrowserWindow } = require('electron')",
-  'app.setPath("userData", __dirname)',
+  "const { app, ipcMain } = require('electron')",
+  'for (const key of ["appData", "userData", "sessionData", "music", "desktop"]) app.setPath(key, __dirname)',
   'globalThis.send = require(' + JSON.stringify(path.resolve('dist-electron/music/localPlayer.js')) + ').sendPlayerCommand',
-  'app.whenReady().then(() => { globalThis.owner = new BrowserWindow({ show: false }); owner.loadURL("about:blank") })',
+  "ipcMain.handle('music:shared-settings', () => ({settings:{}}))",
+  "ipcMain.handle('music:canvas-context', () => ({colorScheme:'dark'}))",
+  'globalThis.oxlycMusicIntegration = { sendPlayerCommand: globalThis.send }',
+  'require(' + JSON.stringify(path.resolve('resources/music-workbench/main.js')) + ')',
 ].join('\n'))
 
 let player, workbench
@@ -56,7 +60,7 @@ try {
   page.on('console', message => { if (message.type() === 'error') console.error(message.text()) })
   await page.waitForLoadState('load')
   workbench = await _electron.launch({ ...config, args: [host], timeout: 12000 })
-  await workbench.firstWindow({ timeout: 5000 })
+  const studio = await workbench.firstWindow({ timeout: 5000 })
   const send = command => workbench.evaluate((_, command) => globalThis.send(command), command)
   assert.deepEqual(await send({ action: 'folder', path: music, language: 'en' }), { ok: true })
   await page.waitForFunction(() => document.querySelectorAll('.track').length === 2 && document.querySelector('#language').value === 'en')
@@ -66,6 +70,15 @@ try {
   assert.equal(await page.locator('#language').inputValue(), 'zh')
   const time = () => page.locator('#audio').evaluate(a => a.currentTime)
   const start = await time()
+  await page.locator('#language').selectOption('en')
+  await player.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].minimize())
+  await studio.locator('#openLocalPlayer').click()
+  await studio.waitForFunction(() => !document.querySelector('#openLocalPlayer').hasAttribute('aria-busy'))
+  assert.equal(await player.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].isMinimized()), false)
+  assert.equal(await page.locator('#language').inputValue(), 'en')
+  assert.equal(await page.locator('#audio').evaluate(a => a.paused), false)
+  assert.ok(await time() >= start)
+  await page.locator('#language').selectOption('zh')
   await workbench.close()
   workbench = null
   await page.waitForFunction(start => document.querySelector('#audio').currentTime > start + .5, start)
@@ -98,6 +111,41 @@ try {
   await page.screenshot({ path: path.join(output, 'en.png') })
   await page.locator('#stop').click()
   await page.waitForFunction(() => document.querySelector('#audio').paused && document.querySelector('#audio').currentTime < .1)
+  await page.locator('#help').click()
+  if (process.platform === 'win32') {
+    assert.equal(await player.evaluate(({ app }) => app.getPath('desktop')), temp)
+    const create = async () => {
+      if (!await page.locator('#shortcuts').isVisible()) await page.locator('#help').click()
+      await page.locator('#createShortcut').click()
+      await page.waitForFunction(() => !document.querySelector('#createShortcut').disabled)
+      assert.equal(await page.locator('#status').textContent(), 'Desktop shortcut ready.')
+    }
+    await create()
+    const shortcut = path.join(temp, 'Local Player.lnk')
+    const readLink = () => player.evaluate(({ shell }, link) => shell.readShortcutLink(link), shortcut)
+    const link = await readLink()
+    assert.match(link.args, / --local-player$/)
+    const ico = readFileSync('resources/music-workbench/local-player/player-icon.ico')
+    assert.deepEqual(readFileSync(link.icon), ico)
+    const sizes = Array.from({ length: ico.readUInt16LE(4) }, (_, i) => ico[6 + 16 * i] || 256)
+    assert.deepEqual(sizes, [16, 20, 24, 32, 40, 48, 64, 128, 256])
+    const setIcon = icon => player.evaluate(({ shell }, { shortcut, icon }) =>
+      shell.writeShortcutLink(shortcut, 'update', { icon, iconIndex: 0 }), { shortcut, icon })
+    const old = path.join(temp, 'music-workbench', 'local-player.ico')
+    mkdirSync(path.dirname(old), { recursive: true })
+    writeFileSync(old, readFileSync('resources/music-workbench/src/music-icon.ico'))
+    assert.ok(await setIcon(old))
+    await create()
+    assert.equal((await readLink()).icon, link.icon)
+    const custom = path.join(temp, 'user.ico')
+    writeFileSync(custom, ico)
+    assert.ok(await setIcon(custom))
+    await create()
+    assert.equal((await readLink()).icon, custom)
+  } else {
+    assert.equal(await page.locator('#createShortcut').isVisible(), false)
+    await page.keyboard.press('Escape')
+  }
   await page.locator('#search').fill('01')
   await page.waitForFunction(() => document.querySelectorAll('.track').length === 1)
   await player.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(700, 500))

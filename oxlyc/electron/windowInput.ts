@@ -11,17 +11,16 @@ export function isAppPageZoomShortcut(input: AppWindowInput): boolean {
   return PAGE_ZOOM_KEYS.has(input.key) || PAGE_ZOOM_CODES.has(input.code)
 }
 
-function resetPageZoom(contents: WebContents): void {
-  if (contents.isDestroyed()) return
-  if (contents.getZoomFactor() !== 1) contents.setZoomFactor(1)
-}
-
-export function installAppPageZoomGuard(contents: WebContents): void {
-  resetPageZoom(contents)
-  contents.on('did-finish-load', () => resetPageZoom(contents))
+export function installAppPageZoomGuard(contents: WebContents, restoreScale: () => void): void {
+  restoreScale()
+  contents.on('did-finish-load', restoreScale)
+  // Chromium can restore its per-origin zoom when the workbench changes hash routes.
+  contents.on('did-navigate-in-page', (_event, _url, isMainFrame) => {
+    if (isMainFrame) restoreScale()
+  })
   contents.on('before-input-event', (event, input) => {
     if (!isAppPageZoomShortcut(input)) return
     event.preventDefault()
-    resetPageZoom(contents)
+    restoreScale()
   })
 }

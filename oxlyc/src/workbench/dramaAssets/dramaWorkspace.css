@@ -91,6 +91,20 @@
 }
 .drama-analysis-actions button.primary { min-height: 38px; }
 .drama-analysis-actions [role='alert'] { max-height: 5em; overflow: auto; }
+.drama-analysis-card-note {
+  color: var(--oxlyc-ink-60);
+  font-size: 13px;
+  line-height: 1.5;
+}
+.drama-analysis-card-note span { display: block; }
+.drama-analysis-card-actions {
+  display: flex;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.drama-analysis-card-actions button { min-height: 38px; }
+.drama-analysis-card-actions button.primary { padding-inline: 20px; }
 .drama-analysis-task { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; }
 .drama-writing-list {
   display: grid;

@@ -24,6 +24,7 @@ await withProductionFixture('tests/ux/canvas-pet.fixture.tsx', 'canvas-pet-misch
     return [css.transform, css.clipPath]
   }))
   const toss = page.locator('[data-pet-toss]')
+  const drawings = page.locator('[data-pet-prank]')
   const glass = page.locator('.pet-toss__glass')
   const checkImpact = async () => {
     await page.locator('[data-pet-stuck]').waitFor()
@@ -84,24 +85,66 @@ await withProductionFixture('tests/ux/canvas-pet.fixture.tsx', 'canvas-pet-misch
       assert.equal(now.filter(([, mask]) => mask !== 'none').length, 1)
       assert.deepEqual(now.map(s => s[0]), before.styles.map(s => s[0]))
     } else {
-      await page.waitForFunction(original =>
-        [...document.querySelectorAll('.generation-canvas-v2-node[data-node-id]')].some((el, i) =>
-          getComputedStyle(el).transform !== original[i][0]), before.styles)
+      await drawings.waitFor()
       await page.waitForTimeout(1150)
-      assert.ok((await styles()).every(([transform, mask], i) => transform !== before.styles[i][0] && mask === 'none'))
+      assert.equal(await drawings.getAttribute('data-level'), 'small')
+      assert.equal(await drawings.getAttribute('data-pet-prank'), 'doodle')
+      assert.deepEqual(await styles(), before.styles, 'The originals keep their exact hit areas underneath the copies')
+      assert.ok(await cards.evaluateAll(els => els.every(el => getComputedStyle(el).opacity === '0')))
     }
     if (trick !== 'toss') assert.equal(await toss.count(), 0, 'Node tricks never throw a toy')
     await capture(snack ?? trick)
     assert.deepEqual(await graph(), before.graph)
+    const grip = await actor.getAttribute('data-pet-grip')
     await page.mouse.down({ button: 'middle' })
     await toss.waitFor({ state: 'detached' })
+    assert.equal(await drawings.count(), 0)
     assert.deepEqual(await styles(), before.styles, 'Restore before the first pan delta')
     await page.mouse.move(145, 150, { steps: 4 })
     await page.mouse.up({ button: 'middle' })
-    await page.locator('[data-pet-trick]').waitFor({ state: 'detached' })
+    if (!snack) await page.locator('[data-pet-trick]').waitFor({ state: 'detached' })
     await page.waitForFunction(x =>
       document.querySelector('.generation-canvas-v2-node[data-node-id]').getBoundingClientRect().left > x + 10, before.box.x)
-    assert.deepEqual(await graph(), before.graph, 'The graph, history and selection survive')
+    // The viewport commit can land before or after the frame we measure.
+    // The user's pan is the only allowed change to this snapshot.
+    const afterPan = await graph()
+    assert.deepEqual(afterPan, { ...before.graph, canvasOffset: afterPan.canvasOffset }, 'The graph, history and selection survive')
+    if (snack) {
+      assert.ok(grip)
+      assert.equal(await actor.getAttribute('data-pet-grip'), grip, 'Panning clears the mask but keeps the grip')
+      // Observe every closure, including those rendered while runFor is
+      // advancing the clock. Polling a 152ms pose can miss the whole finale.
+      await actor.evaluate(el => {
+        const bites = window.flurryGrips = []
+        let last
+        const observer = new MutationObserver(() => {
+          const burst = el.querySelector('[data-flurry="true"][data-gnaw="chomp"] ~ .pet-crumbs')
+          if (burst && burst !== last) bites.push(el.dataset.petGrip)
+          last = burst
+          if (!el.dataset.petGrip) observer.disconnect()
+        })
+        observer.observe(el, { childList: true, subtree: true, attributeFilter: ['data-pet-grip', 'data-gnaw'] })
+      })
+      const card = page.locator(`.generation-canvas-v2-node[data-node-id="${grip}"]`)
+      const panned = await card.boundingBox()
+      await page.mouse.wheel(0, 50)
+      await page.waitForFunction(({ id, y }) =>
+        document.querySelector(`.generation-canvas-v2-node[data-node-id="${id}"]`).getBoundingClientRect().y < y - 10,
+      { id: grip, y: panned.y })
+      assert.equal(await actor.getAttribute('data-pet-grip'), grip, 'Scrolling keeps the same card')
+      await page.keyboard.down('Control')
+      await page.mouse.wheel(0, -90)
+      await page.keyboard.up('Control')
+      await page.waitForFunction(z => window.petTest.snapshot().canvasZoom > z, before.graph.canvasZoom)
+      assert.equal(await actor.getAttribute('data-pet-grip'), grip, 'Zoom must not cancel the bite')
+      await page.clock.runFor(17700)
+      await page.locator('[data-pet-trick]').waitFor({ state: 'detached' })
+      assert.deepEqual(await page.evaluate(() => window.flurryGrips), Array(9).fill(grip),
+        'All nine extra bites stay on the original node through the viewport changes')
+      assert.ok((await styles()).every(([, mask]) => mask === 'none'))
+      const after = await graph()
+      assert.deepEqual(after, { ...before.graph, canvasZoom: after.canvasZoom, canvasOffset: after.canvasOffset })
+    }
     assert.deepEqual(await page.evaluate(() => {
       const { requests, generated, cancelled } = window.petTest
       return [requests.length, generated, cancelled]
@@ -177,9 +220,11 @@ await withProductionFixture('tests/ux/canvas-pet.fixture.tsx', 'canvas-pet-misch
   await page.locator('[data-pet-trick="kick"][data-pet-pose="tease"]:not([data-pet-contact])').waitFor()
   await page.clock.fastForward(9000)
   assert.equal(await actor.getAttribute('data-pet-trick'), 'kick')
-  assert.notDeepEqual(await styles(), unattended.styles)
+  assert.equal(await drawings.count(), 1)
+  assert.deepEqual(await styles(), unattended.styles)
   await page.clock.fastForward(3500)
   await page.locator('[data-pet-trick]').waitFor({ state: 'detached' })
+  assert.equal(await drawings.count(), 0)
   assert.deepEqual(await styles(), unattended.styles)
   assert.deepEqual(await graph(), unattended.graph)
   await page.clock.fastForward(2600)

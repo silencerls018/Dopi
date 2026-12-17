@@ -8,3 +8,13 @@ export const SCRIPT_FILE_EXTENSIONS = [
 export const SCRIPT_FILE_ACCEPT = SCRIPT_FILE_EXTENSIONS.map(ext => '.' + ext).join(',')
 export const SCRIPT_FILE_BYTES = 32 * 1024 * 1024
 export const SCRIPT_TEXT_LIMIT = 2_000_000
+
+/** A file drop may carry only the extension, or only the browser's MIME type. */
+export function isWebDocument(fileName: string, contentType: string) {
+  return /\.(?:html?|xhtml)$/iu.test(fileName) || /^(?:text\/html|application\/xhtml\+xml)(?:\s*;|$)/iu.test(contentType)
+}
+
+export function isScriptTextDocument(fileName: string, contentType: string) {
+  return /\.(?:txt|text|md|markdown|fountain|screenplay|srt|vtt|csv|tsv)$/iu.test(fileName) ||
+    /^text\/(?:plain|markdown|csv|tab-separated-values|vtt)(?:\s*;|$)/iu.test(contentType)
+}

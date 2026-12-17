@@ -1,6 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import {
   CONNECTION_HIGHLIGHT_COLORS,
+  CONNECTION_STYLES, readConnectionStyle, setConnectionStyle,
+  readFilmInteraction, setFilmInteraction, setConnectionEdition,
+  readConnectionRevealDelay, setConnectionRevealDelay,
   connectionHighlightEnabled,
   connectionHighlightColorValue,
   connectionHighlightDurationSeconds,
@@ -43,6 +46,71 @@ describe('connection highlight preference', () => {
     expect(readConnectionHighlightColor()).toBe('smokyAmethyst')
     storage.setItem('oxlyc.connection-highlight-color.v1', 'neon-red')
     expect(readConnectionHighlightColor()).toBe('default')
+  })
+
+  it('defaults to ribbon independently of saved animation, speed and palette choices', () => {
+    setFlowStyle('off')
+    setConnectionHighlightSpeed(6)
+    setConnectionHighlightColor('champagne')
+    expect(readConnectionStyle()).toBe('ribbon')
+    for (const style of CONNECTION_STYLES) {
+      setConnectionStyle(style)
+      expect(readConnectionStyle()).toBe(style)
+      expect(storage.getItem('oxlyc.connection-style.v1')).toBe(style)
+    }
+    storage.setItem('oxlyc.connection-style.v1', 'unknown-style')
+    expect(readConnectionStyle()).toBe('ribbon')
+    expect(readFlowStyle()).toBe('off')
+    expect(readConnectionHighlightSpeed()).toBe(6)
+    expect(readConnectionHighlightColor()).toBe('champagne')
+  })
+
+  it('switches to film without replacing the saved cartoon selection or its effects', () => {
+    storage.setItem('oxlyc.connection-style.v1', 'kitten')
+    setFlowStyle('off')
+    setConnectionRevealDelay(1000)
+    setConnectionHighlightSpeed(9)
+    setConnectionHighlightColor('iris')
+    expect(readConnectionStyle()).toBe('kitten')
+    expect(readFilmInteraction()).toBe(true)
+    setConnectionStyle('plasmaFilm')
+    expect(readConnectionStyle()).toBe('plasmaFilm')
+    expect(storage.getItem('oxlyc.connection-style.v1')).toBe('kitten')
+    setFilmInteraction(false)
+    setConnectionEdition('cartoon')
+    expect(readConnectionStyle()).toBe('kitten')
+    expect(readFlowStyle()).toBe('off')
+    expect(readConnectionRevealDelay()).toBe(1000)
+    expect(readConnectionHighlightSpeed()).toBe(9)
+    expect(readConnectionHighlightColor()).toBe('iris')
+    setConnectionEdition('film')
+    expect(readConnectionStyle()).toBe('plasmaFilm')
+    expect(readFilmInteraction()).toBe(false)
+    setConnectionStyle('rose')
+    expect(readConnectionStyle()).toBe('rose')
+  })
+
+  it('recovers an installed cartoon preference if the film settings are invalid', () => {
+    storage.setItem('oxlyc.connection-style.v1', 'plasma')
+    storage.setItem('oxlyc.connection-edition.v1', 'unknown')
+    storage.setItem('oxlyc.connection-film-interaction.v1', 'invalid')
+    expect(readConnectionStyle()).toBe('plasma')
+    expect(readFilmInteraction()).toBe(true)
+  })
+
+  it('validates the delay independently of a stored theme and flow mode', () => {
+    const key = 'oxlyc.connection-reveal-delay.v1'
+    setConnectionStyle('rose')
+    expect(readConnectionRevealDelay()).toBe(250)
+    setConnectionRevealDelay(0)
+    expect(readConnectionRevealDelay()).toBe(0)
+    setConnectionRevealDelay(1000)
+    expect(storage.getItem(key)).toBe('1000')
+    for (const invalid of ['', '-1', '100000', 'NaN']) {
+      storage.setItem(key, invalid)
+      expect(readConnectionRevealDelay()).toBe(250)
+    }
+    expect(readConnectionStyle()).toBe('rose')
   })
 
   it('disables the animated highlight in the default state', () => {

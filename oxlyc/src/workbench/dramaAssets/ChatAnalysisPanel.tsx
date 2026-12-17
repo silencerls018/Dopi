@@ -82,7 +82,8 @@ export function ChatAnalysisPanel({ id, session, doc, close, applied, resume }: 
   const [decisions, setDecisions] = useState<PairDecision[]>([])
   const projectId = session.projectId
   const [language, setLanguage] = useState<LibraryDocument['imagePromptLanguage']>()
-  const published = doc?.appliedAnalysisTasks?.includes(id)
+  const [cardsSaved, setCardsSaved] = useState(false)
+  const published = cardsSaved || doc?.appliedAnalysisTasks?.includes(id)
   useEffect(() => {
     let live = true
     let timer: ReturnType<typeof setTimeout>
@@ -108,6 +109,11 @@ export function ChatAnalysisPanel({ id, session, doc, close, applied, resume }: 
     () => (task?.raw ? importDramaMasterTable(task.raw, undefined, true) : undefined),
     [task?.raw],
   )
+  const draft = !published && task?.status === 'analysis' && task.completed === task.total && task.total > 0
+    ? library : undefined
+  const missingPrompts = draft?.assets.filter(assetNeedsWriting).length ?? 0
+  const canAddCards = !!draft?.scenes.length && missingPrompts > 0 && task?.mode === 'analysis' && !task.error
+  const hasPendingProps = draft?.assets.some(a => a.propProduction?.status === 'review' && !a.propProduction.decision)
   // A published draft retains its own cast and scenes. Replay the project's
   // saved merge/split decisions when locating those costumes in today's library.
   const graphLibrary = useMemo(() => view === 'graph' && published && task?.raw && doc?.library
@@ -138,6 +144,19 @@ export function ChatAnalysisPanel({ id, session, doc, close, applied, resume }: 
       throw new Error('资产库已变化，请刷新入库预览')
     setPreview({ source: result.source, library: importDramaMasterTable(result.source.raw, previous), previous })
     setDecisions([])
+  }
+  async function publishCards() {
+    if (!task || !canAddCards) return
+    if (useProjectCanvasStore.getState().projectId !== projectId) throw new Error('请返回分析所属项目')
+    const api = bridge()
+    if (!api?.publishAnalysisCards) throw new Error('请重新启动桌面端后再入库')
+    await api.publishAnalysisCards(projectId, id, task.revision)
+    setCardsSaved(true)
+    await session.load()
+    const state = session.snapshot()
+    if (state.error || !state.document?.appliedAnalysisTasks?.includes(id))
+      throw new Error('资产卡已保存，请重新载入资产库。' + state.error)
+    applied()
   }
   async function commit() {
     if (!preview || !task) return
@@ -197,22 +216,24 @@ export function ChatAnalysisPanel({ id, session, doc, close, applied, resume }: 
     <section aria-label="对话分析结果" className="drama-sheet drama-analysis-sheet">
       <header>
         <h2>{task ? taskTitle(task) : '项目分析'}</h2>
-        <button onClick={close}>返回资产库</button>
+        <button disabled={busy} onClick={close}>返回资产库</button>
       </header>
       <div className="drama-analysis-content" role="region" aria-label="分析与入库核对" tabIndex={0}>
         {task && (
           <>
             <p>
-              {published ? '已入库' : taskStatus(task)} · 已收 {task.completed} / {task.total} 段 · {task.promptSource}
+              {published ? '已入库' : taskStatus(task)} · 已收 {task.completed} / {task.total} 段
+              {task.status !== 'analysis' && ' · ' + task.promptSource}
             </p>
             {library && (
               <p>
                 {library.scenes.length} 场 · {library.assets.length} 项资产
+                {missingPrompts > 0 && ' · ' + missingPrompts + ' 项待写词'}
               </p>
             )}
             {library && task.status === 'analysis' && (
               <details>
-                <summary>查看资产草稿</summary>
+                <summary>{published ? '查看入库时的清单' : '查看资产草稿'}</summary>
                 {library.assets.map((asset) => (
                   <p key={asset.id}>
                     {asset.name} · {asset.scope || '制作参考'} · {assetNeedsWriting(asset) ? '待写词' : '已写词'}
@@ -245,7 +266,9 @@ export function ChatAnalysisPanel({ id, session, doc, close, applied, resume }: 
                     </button>
                   </>
                 )}
-                {task.status === 'analysis' && <button onClick={() => setView('write')}>补写缺失提示词</button>}
+                {draft && !canAddCards && <button onClick={() => setView('write')}>
+                  {missingPrompts ? '补写缺失提示词' : '校核已有提示词'}
+                </button>}
               </div>
             )}
             {view === 'graph' && task.raw && <CharacterRelations raw={task.raw} library={graphLibrary} document={doc} script={task.script} />}
@@ -280,9 +303,21 @@ export function ChatAnalysisPanel({ id, session, doc, close, applied, resume }: 
           </>
         )}
       </div>
-      {(error || (preview && !published)) && (
+      {(error || canAddCards || (preview && !published)) && (
         <footer className="drama-analysis-actions">
           {error && <p role="alert">{error}</p>}
+          {canAddCards && <>
+            <p className="drama-analysis-card-note" id="drama-analysis-card-note">
+              保留已有内容，新增资产会放到画布的角色、场景和道具分类。入库时不写词、不生成图片。
+              {hasPendingProps && <span>新道具单独建卡，可在「道具制作取舍」中调整。</span>}
+            </p>
+            <div className="drama-analysis-card-actions">
+              <button disabled={busy} onClick={() => setView('write')}>补写缺失提示词</button>
+              <button className="primary" disabled={busy} aria-describedby="drama-analysis-card-note" onClick={() => void perform(publishCards)}>
+                {busy ? '正在入库…' : '铺入资产库'}
+              </button>
+            </div>
+          </>}
           {preview && !published && (
             <button className="primary" disabled={busy} onClick={() => void perform(commit)}>
               铺入资产库

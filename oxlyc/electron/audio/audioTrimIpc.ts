@@ -1,9 +1,11 @@
 import { ipcMain } from 'electron'
 import { joinAudio } from './joinAudio'
 import { trimAudio } from './trimAudio'
+import { manageAudioModels } from './cleanup/modelManager'
 import type { AudioJoinInput, AudioTrimInput, AudioTrimResult } from './audioTrimContract'
 
 export function registerAudioTrimIpc(): void {
+  ipcMain.handle('oxlyc:audio:models', (_event, action) => manageAudioModels(action))
   ipcMain.handle('oxlyc:audio:join', async (event, input: AudioJoinInput) => {
     const controller = new AbortController()
     const cancel = () => controller.abort()

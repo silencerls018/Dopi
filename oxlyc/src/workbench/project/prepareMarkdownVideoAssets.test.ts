@@ -92,6 +92,19 @@ it('creates an ambiguous group without choosing an asset, alongside a group with
   expect(ambiguous.prompt).toBe('[素材引用]\n@林夏')
   expect(ambiguous.meta?.videoAssetBindings ?? []).toEqual([])
 })
+it('refreshes a sibling shot without restoring a deleted reference in the first shot', async () => {
+  directory.mockResolvedValue([])
+  const md = source()
+  await create(md)
+  const [first, second] = useGenerationCanvasStore.getState().nodes.filter(n => n.kind === 'video')
+  useGenerationCanvasStore.getState().updateNode(first.id, { meta: { ...first.meta,
+    magicReferencePendingChoices: [{ name: '林夏', mediaKind: 'image' }] } })
+  directory.mockResolvedValue(cards)
+  const origin = captureMarkdownSource(md)
+  const prepared = await prepareMarkdownVideoAssets(origin, origin.assertCurrent(), { refresh: true })
+  expect(prepared.get(first.id)).toMatchObject({ prompt: '[素材引用]\n@林夏', meta: { videoAssetBindings: [] } })
+  expect(prepared.get(second.id)?.prompt).toBe(waiting('04', '林夏·04'))
+})
 it.each(['empty', 'unavailable'])('creates all drafts when the project reference directory is %s', async (state) => {
   if (state === 'empty') directory.mockResolvedValue([])
   else directory.mockRejectedValue(new Error('项目资产目录暂时不可用'))

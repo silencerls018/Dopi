@@ -216,6 +216,20 @@
     } catch { status('unavailable',true) }
   }
   $('language').onchange = () => setLanguage($('language').value)
+  if (api.createShortcut) {
+    const shortcut = $('createShortcut')
+    shortcut.hidden = false
+    shortcut.onclick = async () => {
+      $('shortcuts').hidePopover()
+      shortcut.disabled = true
+      try {
+        const result = await api.createShortcut(language)
+        if (result.ok) status('shortcutReady')
+        else status(result.code === 'conflict' ? 'shortcutConflict' : 'shortcutFailed', true)
+      } catch { status('shortcutFailed', true) }
+      finally { shortcut.disabled = false }
+    }
+  }
   $('openFile').onclick = () => choose('file')
   $('openFolder').onclick = () => choose('folder')
   $('play').onclick = toggle

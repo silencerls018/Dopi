@@ -1,33 +1,16 @@
 import { readDramaDocument } from "./libraryStore";
 import { renderVerifiedMasterTable } from "./originalSkill";
 import { detail, requireAnalysis } from "./projectAnalysis";
-import { readBoundAnalysisScript } from "./analysisSource";
+import { verifyTaskScript } from "./analysisPublication";
 import { digest, saveAnalysisTask, withAnalysisLock } from "./analysisStore";
 import { assetNeedsWriting, importDramaMasterTable, type DramaLibrary } from "../shared/drama/model";
 import { updateLegacyPromptCopies } from "../shared/drama/legacyPromptCopies";
 import type { PromptProfile, RawProject } from "../shared/drama/originalBreakdownMerge";
 import { mergeScopedAnalysis } from "./scopedMerge";
-import { splitBreakdownUnits, type BreakdownUnit } from "../shared/drama/originalBreakdownUnits";
 import type { DramaSkillSource } from "../shared/dramaSkill";
 import type { AnalysisImportGuard } from "../shared/drama/projectAnalysis";
-import type { AnalysisTask } from "./analysisStore";
 
 export { listAnalysisTasks as listProjectAnalyses } from "./analysisStore";
-
-function verifyTaskScript(root: string, task: AnalysisTask) {
-  const source = readBoundAnalysisScript(root, task.projectId, task.sourceRef, task.units);
-  const signature = (unit: BreakdownUnit) =>
-    JSON.stringify([unit.episode, unit.label, unit.text.trim()]);
-  const expected = task.units.map(signature);
-  const keys = new Set(expected);
-  // A task saved before bare location headings were recognized can legitimately have one larger unit.
-  for (const recognizeLocationHeadings of [true, false]) {
-    const sourceUnits = splitBreakdownUnits(source, recognizeLocationHeadings);
-    const selected = task.isWhole ? sourceUnits : sourceUnits.filter((u) => keys.has(signature(u)));
-    if (digest(selected.map(signature)) === digest(expected)) return { sourceUnits, selected };
-  }
-  throw new Error("所选范围的剧本已经修改。请按最新正文重新发起分析，旧结果仍可查看和导出。");
-}
 
 /** Called synchronously immediately before the library's compare-and-swap, including after the preview was opened. */
 export function assertAnalysisImport(root: string, projectId: string, guard: AnalysisImportGuard) {
@@ -41,6 +24,8 @@ export function saveAnalysisPrompts(root: string, projectId: string, id: string,
     const task = requireAnalysis(root, projectId, id);
     if (task.revision !== revision || task.status !== "analysis" || !task.raw)
       throw new Error("分析草稿已变化，请重新打开");
+    const applied = readDramaDocument(root, projectId).document?.appliedAnalysisTasks;
+    if (Array.isArray(applied) && applied.includes(id)) throw new Error("清单已入库，请直接在资产卡上补写提示词。");
     const before = importDramaMasterTable(task.raw, undefined, true);
     const after = importDramaMasterTable(raw, undefined, true);
     if (digest(before.assets.map((a) => a.id)) !== digest(after.assets.map((a) => a.id)))

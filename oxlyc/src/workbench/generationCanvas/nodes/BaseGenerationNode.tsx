@@ -67,6 +67,8 @@ import {
 } from './nodeSizing'
 import { nodeMediaMeasurements } from './nodeMediaMeasurements'
 import { CanvasNodeTitle } from './CanvasNodeTitle'
+import { ScriptDocumentNode } from './render/ScriptDocumentNode'
+import { isScriptDocumentNode } from '../model/scriptDocument'
 import { ShotBlockingButton } from './ShotBlockingButton'
 import NodeInlineComposer from './NodeInlineComposer'
 import { NodeComposerPin } from './NodeComposerPin'
@@ -172,6 +174,7 @@ function BaseGenerationNodeImpl({
   const isCardKind = isCardRenderKind(renderKind)
   // C5: 文本节点走专属可编辑 body（TextDocumentNode），像 card 那样脱离图片预览。
   const isTextKind = node.kind === 'text'
+  const isScriptFile = isScriptDocumentNode(node)
   const isLinkedMarkdownText = isTextKind && Array.isArray(node.meta?.markdownPromptOptions)
   const hasResult = Boolean(node.result?.url)
   const mediaPreviewPriority = selected || focusFlash
@@ -182,7 +185,7 @@ function BaseGenerationNodeImpl({
   const inlineComposer = usesInlineNodeComposer(node) && !readOnly
   const composerPinned = useCanvasComposerPreference(state => state.pinned)
   const previewHeight = visualSize.height
-  const { handlePointerDown, handlePointerMove, handlePointerUp, handleResizePointerDown } = useNodeDragResize({
+  const { handlePointerDown, handlePointerMove, handlePointerUp, handleResizePointerDown, layoutLocked } = useNodeDragResize({
     node,
     selected,
     readOnly,
@@ -218,13 +221,18 @@ function BaseGenerationNodeImpl({
   const { handlePanoramaFileChange, handlePanoramaScreenshot } = useNodePanoramaHandlers(node, visualSize)
 
   const imageEditing = useNodeImageEditing(node, visualSize)
-  const { downloading: panoramaDownloading, download: downloadPanorama } = useResultDownload(node)
-  const showImageResultStack =
-    !isTextKind &&
+  const composerPin = selected && !readOnly && !isWorkspace && !isScriptFile ? <NodeComposerPin pinned={composerPinned} /> : null
+  const editableImageUrl =
     node.kind !== 'panorama' &&
     node.result?.type === 'image' &&
-    Boolean(node.result.url) &&
     (node.kind === 'image' || isAssetKind || isImageLikeGenerationNodeKind(node.kind))
+      ? node.result.url
+      : undefined
+  const crop = editableImageUrl && imageEditing.editGrid !== null
+    ? { gridSize: imageEditing.editGrid, imageUrl: editableImageUrl }
+    : null
+  const { downloading: panoramaDownloading, download: downloadPanorama } = useResultDownload(node)
+  const showImageResultStack = !crop && !isTextKind && Boolean(editableImageUrl)
   const useMagneticConnectionHandles = usesMagneticConnectionHandles(node.kind)
 
   return (
@@ -240,6 +248,7 @@ function BaseGenerationNodeImpl({
         'group-data-[canvas-overview=true]/canvas:[&:not([data-selected=true]):not(:focus-within)_[data-canvas-node-title=true]]:hidden',
       )}
       data-node-id={node.id}
+      data-script-file={isScriptFile || undefined}
       data-kind={node.kind}
       data-media-layer={node.result?.type === 'image' || node.result?.type === 'video' || node.result?.type === 'audio' ? 'true' : undefined}
       data-selected={selected ? 'true' : 'false'}
@@ -258,10 +267,10 @@ function BaseGenerationNodeImpl({
       onPointerCancel={handlePointerUp}
       onContextMenu={visualTagMenu.onContextMenu}
     >
-      <CanvasNodeTitle nodeId={node.id} value={node.title || ''} editable={!readOnly} color={visualTagColor} mediaKind={inlineComposer ? node.kind === 'video' ? 'video' : 'image' : undefined} />
+      {!isScriptFile && <CanvasNodeTitle nodeId={node.id} value={node.title || ''} editable={!readOnly} color={visualTagColor} mediaKind={inlineComposer ? node.kind === 'video' ? 'video' : 'image' : undefined} />}
       {!readOnly && node.kind === 'video' && !node.meta?.classificationMirrorOf && !node.meta?.projectReferenceProxy &&
         <ShotBlockingButton nodeId={node.id} title={node.title} />}
-      {selected && !readOnly && !isWorkspace ? <NodeComposerPin pinned={composerPinned} /> : null}
+      {!crop && composerPin}
       <NodeVisualTagOutline color={visualTagColor} />
       <NodeStickers node={node} readOnly={readOnly} />
       {visualTagMenu.menu}
@@ -372,14 +381,7 @@ function BaseGenerationNodeImpl({
         </FloatingToolbarShell>
       ) : null}
 
-      {node.kind !== 'panorama' &&
-      (node.kind === 'image' || isAssetKind || isImageLikeGenerationNodeKind(node.kind)) &&
-      imageToolbarPresent &&
-      !isMultiSelectActive &&
-      !readOnly &&
-      !imageStackOpen &&
-      node.result?.type === 'image' &&
-      node.result.url ? (
+      {editableImageUrl && imageToolbarPresent && !isMultiSelectActive && !readOnly && !imageStackOpen ? (
         <NodeImageEditToolbar
           node={node}
           visible={imageToolbarVisible}
@@ -484,7 +486,7 @@ function BaseGenerationNodeImpl({
       {isTextKind ? (
         <div className="w-full h-full" data-focus-body="text">
           <React.Suspense fallback={<NodeBodyLoading />}>
-            <TextDocumentNode node={node} />
+            {isScriptFile ? <ScriptDocumentNode node={node} readOnly={readOnly} /> : <TextDocumentNode node={node} />}
           </React.Suspense>
         </div>
       ) : null}
@@ -582,23 +584,20 @@ function BaseGenerationNodeImpl({
           <NodeGenerationPlaceholder node={node} inline={inlineComposer} selected={selected} />
         )}
         <ShotPreviewOverlays node={node} selected={selected} readOnly={readOnly} shotIndex={shotIndex} hasResult={hasResult} isGenerating={isGenerating} />
-        {imageEditing.editGrid !== null &&
-        (node.kind === 'image' || isAssetKind) &&
-        node.result?.type === 'image' &&
-        node.result.url ? (
-          <ImageCropGridOverlay
-            imageUrl={node.result.url}
-            gridSize={imageEditing.editGrid}
-            onConfirm={(result) => {
-              void imageEditing.handleEditConfirm(result)
-            }}
-            onCancel={() => imageEditing.cancelEdit()}
-          />
-        ) : null}
         {isRemoveBackgroundPending && hasResult ? (
           <RemoveBackgroundPendingOverlay message={node.progress?.message} progress={node.progress?.percent} />
         ) : null}
       </div>
+      {/* 卡片会隐藏图片预览层。编辑控件和图钉放在节点层，避免跟着预览一起消失。 */}
+      {crop ? (
+        <ImageCropGridOverlay
+          {...crop}
+          onConfirm={(result) => void imageEditing.handleEditConfirm(result)}
+          onCancel={imageEditing.cancelEdit}
+        >
+          {composerPin}
+        </ImageCropGridOverlay>
+      ) : null}
       {showImageResultStack ? (
         <ImageResultStackControls
           node={node}
@@ -614,7 +613,7 @@ function BaseGenerationNodeImpl({
       {imageStackOpen && showImageResultStack ? (
         <span
           className={cn(
-            'pointer-events-none absolute right-2 top-2 z-[9] inline-flex h-7 items-center gap-1 rounded-full px-2',
+            'node-stack-primary pointer-events-none absolute right-2 top-2 z-[9] inline-flex h-7 items-center gap-1 rounded-full px-2',
             'border-0 bg-oxlyc-ink text-micro font-medium text-oxlyc-paper shadow-oxlyc-sm',
           )}
         >
@@ -638,6 +637,7 @@ function BaseGenerationNodeImpl({
       node.kind !== 'whiteboard' &&
       !isWorkspace &&
       !isLinkedMarkdownText &&
+      !isScriptFile &&
       !isAssetKind &&
       !isDepthVideo ? (
         <DeferredInteractionPanel><React.Suspense fallback={null}>
@@ -645,7 +645,7 @@ function BaseGenerationNodeImpl({
         </React.Suspense></DeferredInteractionPanel>
       ) : null}
       {selected && !isMultiSelectActive && !readOnly && isDepthVideo ? <DeferredInteractionPanel><DepthVideoParameterPanel node={node} /></DeferredInteractionPanel> : null}
-      {selected && !readOnly
+      {selected && !readOnly && !layoutLocked && !isScriptFile
         ? RESIZE_DIRECTIONS.map((direction) => (
             <WorkbenchButton
               key={direction}

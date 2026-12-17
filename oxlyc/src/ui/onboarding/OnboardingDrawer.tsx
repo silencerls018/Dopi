@@ -41,6 +41,7 @@ import { adapterProviderState } from './adapterVerificationViewModel'
 import { CODEX_LOCAL_VENDOR_KEY } from './codexLocalProvider'
 import { isNativeMediaVendor } from '../../desktop/nativeMediaBridgeTypes'
 import { TAPNOW_VENDOR } from '../../../electron/catalog/tapnowCatalog'
+import { UPDREAM_VENDOR_SEED } from '../../../electron/catalog/updreamCatalog'
 import { CodexLocalImageCard } from './CodexLocalImageCard'
 import { KNOWN_VENDORS, isKnownVendor } from '../../config/knownVendors'
 import { getDesktopBridge } from '../../desktop/bridge'
@@ -311,6 +312,7 @@ export function OnboardingDrawer({ includeLibtv = true, presentation = 'drawer' 
     m.vendorKey !== 'dreamina' &&
     m.vendorKey !== 'libtv-live' &&
     !(m.vendorKey === TAPNOW_VENDOR.key && vendorMeta.get(m.vendorKey)?.baseUrl === TAPNOW_VENDOR.baseUrl) &&
+    !(m.vendorKey === UPDREAM_VENDOR_SEED.key && vendorMeta.get(m.vendorKey)?.baseUrl === UPDREAM_VENDOR_SEED.baseUrlHint) &&
     m.vendorKey !== 'sixhome' &&
     !isComfyuiVendorKey(m.vendorKey) &&
     !isNativeMediaVendor(m.vendorKey),

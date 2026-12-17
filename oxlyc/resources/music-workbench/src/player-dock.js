@@ -90,7 +90,7 @@ window.addEventListener('keydown', event => {
   if (!isPlaybackSpace(event) || !document.hasFocus() || event.isComposing || event.keyCode === 229 || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
   const target = event.target
   if (target instanceof Element && (target.isContentEditable || target.closest('input, textarea, select, [role="textbox"], [role="slider"]'))) return
-  if (document.querySelector('dialog[open], #localPlayerPanel:popover-open') || target instanceof Element && target.closest('#favoriteDialog, #deleteFavoriteCollectionPopover, #deleteMusicPlanPopover, #musicPlaybackOptions, #analysisModelsPopover, #modelSettingsButton, #openLocalPlayer') || !playbackDock.checkVisibility()) return
+  if (document.querySelector('dialog[open]') || target instanceof Element && target.closest('#favoriteDialog, #deleteFavoriteCollectionPopover, #deleteMusicPlanPopover, #musicPlaybackOptions, #analysisModelsPopover, #modelSettingsButton, #openLocalPlayer') || !playbackDock.checkVisibility()) return
   const player = byId(playbackDock.dataset.mode === 'generated' ? 'player' : 'candidatePlayer')
   if (!player.getAttribute('src')) return
   // Capture both key phases so focused buttons and native audio controls cannot also activate.

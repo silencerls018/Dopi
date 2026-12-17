@@ -31,7 +31,7 @@ export function selectionMediaType(node: GenerationCanvasNode): MediaType | null
   return null
 }
 
-function timestamp(node: GenerationCanvasNode): number {
+export function mediaCreationTime(node: GenerationCanvasNode): number {
   // Movement, renaming and progress updates must never make a material newer.
   for (const value of [node.result?.createdAt, node.meta?.importedAt, node.meta?.createdAt]) {
     if (typeof value === 'number' && Number.isFinite(value)) return value
@@ -71,8 +71,8 @@ export function selectionSquareLayout(
       const difference = MEDIA_ORDER[selectionMediaType(a)!] - MEDIA_ORDER[selectionMediaType(b)!]
       if (difference) return difference
     }
-    const aTime = timestamp(a)
-    const bTime = timestamp(b)
+    const aTime = mediaCreationTime(a)
+    const bTime = mediaCreationTime(b)
     return (aTime === bTime ? 0 : aTime > bTime ? -1 : 1) || a.id.localeCompare(b.id)
   })
   const columns = Math.ceil(Math.sqrt(ordered.length))

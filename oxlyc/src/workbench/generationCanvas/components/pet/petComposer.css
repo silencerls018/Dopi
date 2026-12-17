@@ -1,0 +1,107 @@
+/* The floating chat uses its outer panel as the writing surface. */
+[data-pet-chat] .canvas-assistant__composer {
+  --pet-send: 32px;
+  --pet-gap: 8px;
+  padding: 2px 13px 11px;
+  background: transparent;
+}
+[data-pet-chat] .canvas-assistant__composer-surface,
+[data-pet-chat] .canvas-assistant__composer-surface:focus-within {
+  background: transparent;
+  padding: 0;
+  border: 0;
+  box-shadow: none;
+}
+[data-pet-chat][data-history=true] .canvas-assistant__composer {
+  border-top: 1px solid var(--workbench-border);
+  padding-top: 6px;
+}
+[data-pet-chat] .canvas-assistant__composer textarea {
+  min-height: 44px;
+  max-height: 122px;
+  font-size: 14px;
+  line-height: 1.55;
+  padding: 7px 4px 10px;
+}
+[data-pet-chat] .canvas-assistant__composer-footer { gap: var(--pet-gap); }
+[data-pet-chat] .canvas-assistant__composer-actions { padding: 0; }
+[data-pet-chat] .canvas-assistant__send {
+  width: var(--pet-send);
+  height: var(--pet-send);
+  border-radius: 50%;
+}
+[data-pet-chat] .canvas-assistant__send:disabled {
+  color: var(--workbench-muted);
+  background: color-mix(in srgb, var(--workbench-ink) 8%, transparent);
+  opacity: .84;
+}
+[data-pet-chat] .canvas-assistant__native-toolbar { min-height: var(--pet-send); gap: 8px; }
+[data-pet-chat] .canvas-assistant__skill-picker { gap: 2px; }
+[data-pet-chat] .canvas-assistant__skill-picker > button {
+  width: 29px; height: 29px; padding: 0; border: none; border-radius: 8px;
+  color: color-mix(in srgb, var(--workbench-ink) 80%, var(--workbench-muted));
+}
+[data-pet-chat] .canvas-assistant__skill-picker > button svg { width: 18px; height: 18px; display: block; }
+[data-pet-chat] .canvas-assistant__skill-picker > button span { display: none; }
+[data-pet-chat] .canvas-assistant__skill-picker > button[data-selected=true] { color: var(--oxlyc-studio-accent); }
+/* The tool list normally opens above the form. In a short floating chat
+   use the entire panel, so search and the first results remain reachable. */
+[data-pet-chat] .pet-dialog__surface:has(.canvas-assistant__skill-menu) {
+  min-height: min(340px, var(--pet-fit));
+  overflow: clip;
+}
+[data-pet-chat] :is(.canvas-assistant__composer-surface, .canvas-assistant__native-controls):has(.canvas-assistant__skill-menu) {
+  position: static;
+  container-type: normal;
+}
+[data-pet-chat] .canvas-assistant__skill-menu {
+  inset: 0;
+  max-height: none;
+  border: none;
+  border-radius: inherit;
+  box-shadow: none;
+}
+[data-pet-chat] .canvas-assistant__skill-hint { display: none; }
+[data-pet-chat] .canvas-assistant__model {
+  flex: 0 1 auto; max-width: calc(100% - 68px); padding: 2px 5px;
+  border-color: transparent; background: color-mix(in srgb, currentColor 5%, transparent); border-radius: 8px;
+}
+[data-pet-chat] .canvas-assistant__model select { field-sizing: content; font-size: 12px; cursor: pointer; }
+[data-pet-chat] .canvas-assistant__model:focus-within { border-color: var(--oxlyc-studio-accent); }
+[data-pet-chat] .canvas-assistant__model-settings-trigger { width: 26px; }
+[data-pet-chat] .canvas-assistant__native-error {
+  margin: 0 0 6px; padding: 3px 4px; border: none;
+}
+[data-pet-chat] .canvas-assistant__setup {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px;
+  margin: 0 calc(-1 * (var(--pet-send) + var(--pet-gap))) 9px 0;
+  padding: 5px 6px 5px 9px;
+  background: var(--oxlyc-accent-soft); border-radius: 11px;
+  color: var(--workbench-ink); font-size: 12px; line-height: 1.55;
+}
+[data-pet-chat] .canvas-assistant__setup:has(> [data-client-setup]:only-child:empty) { display: none; }
+[data-pet-chat] .canvas-assistant__setup .canvas-assistant__native-error { margin: 0; padding-inline: 0; }
+[data-pet-chat] .canvas-assistant__setup-info { min-width: 0; overflow-wrap: anywhere; }
+[data-pet-chat] .canvas-assistant__setup-info summary {
+  display: flex; align-items: center; gap: 5px; cursor: pointer; list-style: none;
+  padding-block: 4px;
+}
+[data-pet-chat] .canvas-assistant__setup-info summary svg { flex: none; color: var(--oxlyc-studio-accent); }
+[data-pet-chat] .canvas-assistant__setup-info[open] summary svg:last-child { rotate: 180deg; }
+[data-pet-chat] .canvas-assistant__setup-info p { margin: 2px 0 3px; }
+[data-pet-chat] [data-client-setup] { gap: 4px; min-width: 0; max-width: 100%; margin-left: auto; }
+[data-pet-chat] [data-client-setup]:empty { display: none; }
+[data-pet-chat] [data-client-setup] > :is(button, a, select) {
+  font-size: 12px; min-height: 27px; padding: 3px 9px; border-radius: 7px; border: 0;
+  background: transparent; color: var(--workbench-ink);
+}
+[data-pet-chat] [data-client-setup] > :is(button, a):first-of-type:not([data-setup-action=verify]) {
+  background: var(--oxlyc-studio-surface); color: var(--oxlyc-studio-accent);
+}
+[data-pet-chat] [data-client-setup] > [data-setup-action=verify] { padding-inline: 6px; }
+@container assistant-composer (max-width: 340px) {
+  [data-pet-chat] [data-setup-action=verify] span { display: none; }
+}
+[data-pet-chat] [data-client-setup] > :is(button, a, select):hover { background: var(--workbench-hover); }
+[data-pet-chat][data-compact=true] .canvas-assistant__composer { padding: 2px 10px 7px; --pet-send: 30px; }
+[data-pet-chat][data-compact=true] .canvas-assistant__composer textarea { min-height: 32px; padding-block: 4px; }

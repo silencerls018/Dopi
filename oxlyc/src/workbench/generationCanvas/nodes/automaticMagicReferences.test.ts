@@ -16,6 +16,8 @@ import { manualReferenceIntents } from './manualMagicReferences'
 import { manualLinkCandidate, offersReferenceChoice } from './manualReferenceReport'
 import { buildDramaCardReference } from '../../../../electron/shared/drama/cardReference'
 import { buildMentionCandidates } from './mentionCandidates'
+import { imageCopyMap } from '../../../../electron/shared/drama/imageReferenceCopies'
+import { referenceFileChoices, verifiedReferenceIntent } from './referenceFileChoices'
 import { addDramaImageToCurrentCanvas } from '../../dramaAssets/dramaImageCanvas'
 import { importDramaMasterTable } from '../../dramaAssets/model'
 import type { LibraryDocument } from '../../dramaAssets/librarySession'
@@ -45,6 +47,83 @@ beforeEach(() => {
   setAutomatic(false)
   useProjectCanvasStore.setState({ projectId: 'proj', activeCanvasId: 'here', canvases: [entry] })
   reset([video])
+})
+
+it.each([false, true])('links the categorized file even if the storyboard copy came first (mirror %s)', mirror => {
+  const copy = { ...asset('copy'), categoryId: 'shots' }
+  const original = { ...copy, id: 'classified', categoryId: 'cast', ...(mirror && { meta: { classificationMirrorOf: copy.id } }) }
+  reset([video, copy, original])
+  const choices = buildProjectReferenceCandidates({ projectId: 'proj', activeCanvasId: 'here', currentNodes: graph().nodes,
+    canvases: [], targetNodeId: video.id })
+  const [intent] = manualReferenceIntents(video, graph().nodes, [], choices, undefined, 'proj')
+  expect(offersReferenceChoice(intent)).toBe(false)
+  expect(manualLinkCandidate(intent)?.nodeId).toBe(original.id)
+  expect(applyMagicReferences(video.id, [intent]).failed).toBe(0)
+  expect(graph().edges.map(edge => edge.source)).toEqual([original.id])
+  expect(graph().nodes.map(node => node.id)).toContain(copy.id)
+})
+
+it('only skips the storyboard file after comparison and preserves a real choice for two different pictures', async () => {
+  const copy = { ...asset('copy'), categoryId: 'shots' }
+  const original = asset('classified')
+  const first = copy.result!.url!, second = original.result!.url!
+  const target = { ...video, prompt: '[素材引用]\n@阿青 阿青；' }
+  reset([target, copy, original])
+  const choices = buildProjectReferenceCandidates({ projectId: 'proj', activeCanvasId: 'here', currentNodes: graph().nodes,
+    canvases: [], targetNodeId: video.id })
+  const [intent] = manualReferenceIntents(target, graph().nodes, [], choices, undefined, 'proj')
+  expect(offersReferenceChoice(intent)).toBe(true)
+  expect(new Set(intent.candidates.map(row => row.url))).toEqual(new Set([first, second]))
+  setAutomatic(true)
+  run()
+  expect(graph().edges).toHaveLength(0)
+  const copies = await imageCopyMap('proj', [first, second], async () => [[second, first]])
+  const verified = verifiedReferenceIntent(intent, copies)
+  expect(offersReferenceChoice(verified)).toBe(false)
+  expect(manualLinkCandidate(verified)?.nodeId).toBe(original.id)
+  const chip = verifiedReferenceIntent({ ...intent, url: first, structured: true }, copies)
+  expect(offersReferenceChoice(chip)).toBe(false)
+  expect(manualLinkCandidate(chip)?.nodeId).toBe(original.id)
+  reconcileCanvasMagicReferences([], true, true, undefined, copies)
+  expect(graph().edges.map(edge => edge.source)).toEqual([original.id])
+})
+
+it('prefers an explicitly wired canvas source over a different library file for a new name', () => {
+  const local = asset('wired')
+  const library = dramaReferenceAssets('proj', [{ id: 'role', name: local.title, category: 'character', aliases: [],
+    sceneIds: [], canvasIds: ['here'], imageUrl: asset('library').result!.url }])
+  reset([{ ...video, prompt: '[素材引用]\n@阿青；' }, local])
+  graph().connectNodes(local.id, video.id)
+  setAutomatic(true)
+  reconcileCanvasMagicReferences(library, true)
+  expect(graph().edges.map(edge => edge.source)).toEqual([local.id])
+  expect(graph().nodes[0].prompt).toContain(encodeMention(local.result!.url!))
+})
+
+it('compares only conflicting project files, then reuses the local source for an exact library copy', async () => {
+  const local = asset('working')
+  const url = local.result!.url!
+  const published = asset('library').result!.url!
+  const card = { id: 'role', name: local.title, category: 'character' as const, aliases: [],
+    sceneIds: [], canvasIds: ['here'], imageUrl: published, finalImageUrl: published }
+  const library = dramaReferenceAssets('proj', [card])
+  const target = { ...video, prompt: '[素材引用]\n@阿青 阿青；' }
+  reset([target, local])
+  setAutomatic(true)
+  const pending = reconcileCanvasMagicReferences(library, true)
+  expect(pending).toEqual(new Set([url, published]))
+  expect(graph().edges).toHaveLength(0)
+  const copies = await imageCopyMap('proj', [...pending], async () => [[published, url]])
+  const candidates = buildProjectReferenceCandidates({ projectId: 'proj', activeCanvasId: 'here', currentNodes: graph().nodes,
+    canvases: [], targetNodeId: target.id, projectAssets: [{ id: card.id, kind: 'image', name: card.name, url: published, dramaAsset: card }] })
+  const [intent] = manualReferenceIntents(target, graph().nodes, [], candidates, undefined, 'proj')
+  expect(referenceFileChoices(intent).map(row => row.url)).toEqual([url, published])
+  expect(referenceFileChoices(intent, copies).map(row => row.url)).toEqual([url])
+  expect(referenceFileChoices({ ...intent, url: published }, copies).map(row => row.nodeId)).toEqual([local.id])
+  expect(referenceFileChoices({ ...intent, url: published }).map(row => row.url)).toEqual([published, url])
+  reconcileCanvasMagicReferences(library, true, true, undefined, copies)
+  expect(graph().edges.map(edge => edge.source)).toEqual([local.id])
+  expect(graph().nodes[0].prompt).toContain(encodeMention(url))
 })
 
 it('links the version placed from the drama library and keeps a shot pinned to the approved portrait', () => {
@@ -475,6 +554,31 @@ describe('video reference selection across numbered canvases', () => {
     expect(graph().nodes[0].prompt).toBe(video.prompt)
     expect(graph().nodes[0].meta?.magicReferenceBindings).toEqual([])
     expect(graph().edges).toHaveLength(0)
+  })
+
+  it('keeps the same @ binding when the source moves across boards and returns', () => {
+    setAutomatic(true)
+    reset([video, { ...asset('local'), categoryId: 'shots' }])
+    run()
+    const before = graph().readDocumentSnapshot()
+    expect(before.edges.map(e => e.source)).toEqual(['local'])
+    for (const categoryId of ['cast', 'scene', 'shots']) {
+      graph().moveNodesToCategory(['local'], categoryId)
+      run()
+      expect(graph().nodes).toHaveLength(2)
+      expect(graph().nodes[1].categoryId).toBe(categoryId)
+      expect(graph().edges).toEqual(before.edges)
+      expect(graph().nodes[0]).toEqual(before.nodes[0])
+    }
+  })
+
+  it('keeps an explicit return to shots ahead of a stale mirror when importing an @ reference', () => {
+    const source = { ...remote, categoryId: 'shots', meta: { canvasVisualTagOverride: true, visualTagSource: 'manual' } }
+    const mirror = { ...remote, id: 'old-mirror', meta: { classificationMirrorOf: remote.id } }
+    useProjectCanvasStore.setState({ canvases: [{ ...entry, snapshot: { ...entry.snapshot, nodes: [source, mirror] } }] })
+    setAutomatic(true)
+    run()
+    expect(graph().nodes[1]).toMatchObject({ categoryId: 'shots', meta: { canvasVisualTagOverride: true } })
   })
 
   it('offers only the two local assets, folds category mirrors, and leaves ambiguity for manual selection', () => {

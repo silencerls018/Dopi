@@ -1,6 +1,6 @@
 /* global document, window */
 import assert from 'node:assert/strict'
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import os from 'node:os'
 import path from 'node:path'
@@ -25,8 +25,9 @@ ipcMain.handle('music:canvas-context', () => ({ colorScheme: 'dark' }))
 globalThis.oxlycMusicIntegration = {
   credentials() { throw Error('Unexpected credential request') },
   sendPlayerCommand(command) {
-    if (command.action === 'toggle' && !audit.launches.length) return { ok: false, code: 'closed' }
+    if (globalThis.failOnce) { globalThis.failOnce = false; throw Error('Simulated startup failure') }
     audit.launches.push(command)
+    if (globalThis.block) return new Promise(resolve => { globalThis.resume = () => resolve({ ok: true }) })
     return { ok: true }
   },
 }
@@ -50,93 +51,83 @@ try {
   page.setDefaultTimeout(6000)
   const audit = () => app.evaluate(() => globalThis.audit)
   const opener = page.locator('#openLocalPlayer')
-  const panel = page.locator('#localPlayerPanel')
-  const language = page.locator('#localPlayerLanguage')
-  const command = action => panel.locator(`[data-player-command="${action}"]`)
-  await opener.click()
-  assert.equal(await language.inputValue(), 'zh')
-  assert.equal(await command('open').innerText(), '打开播放器')
-  await command('file').click()
-  await panel.getByText('播放器独立运行，关闭画布后仍可播放。').waitFor()
-  assert.deepEqual(await audit(), { launches: [], dialogs: ['打开音频文件'], requests: [] })
-  await language.selectOption('en')
-  assert.equal(await command('open').innerText(), 'Open player')
+  const idle = () => page.waitForFunction(() => !document.getElementById('openLocalPlayer').hasAttribute('aria-busy'))
+  const output = path.resolve('.artifacts/music-local-player')
+  mkdirSync(output, { recursive: true })
+  await page.waitForLoadState('load')
+  // Stale preferences from the old popup must not override the player's language.
+  await page.evaluate(() => window.localStorage.setItem('music-maker:local-player:language', 'en'))
   await page.reload()
+  assert.equal(await page.locator('#localPlayerPanel').count(), 0)
+  assert.equal(await opener.getAttribute('popovertarget'), null)
+  assert.equal(await opener.getAttribute('aria-label'), '本地播放器')
+  const initialStatus = await page.locator('#status').textContent()
+  await app.evaluate(() => { globalThis.block = true })
   await opener.click()
-  assert.equal(await language.inputValue(), 'en')
-  assert.equal(await opener.getAttribute('aria-label'), 'Local playback')
-  assert.doesNotMatch(await panel.innerText(), /resonic|liqube/i)
-  await command('toggle').click()
-  await panel.getByText('Open the player first.').waitFor()
-  assert.deepEqual((await audit()).launches, [])
-  for (const action of ['open', 'folder', 'toggle', 'stop']) await command(action).click()
-  await panel.getByText('Command sent to the player.').waitFor()
-  assert.deepEqual((await audit()).dialogs, ['打开音频文件', 'Browse folder'])
-  assert.deepEqual((await audit()).launches, [{ action: 'open', language: 'en' }, { action: 'folder', language: 'en', path: temp },
-    { action: 'toggle' }, { action: 'stop' }])
-  if (process.platform === 'win32') {
-    await command('shortcut').click()
-    await panel.getByText('Use the desktop shortcut to open the player directly.').waitFor()
-    const shortcut = path.join(temp, 'Local Player.lnk')
-    const readLink = () => app.evaluate(({ shell }, link) => shell.readShortcutLink(link), shortcut)
-    const link = await readLink()
-    assert.match(link.args, / --local-player$/)
-    const ico = readFileSync('resources/music-workbench/local-player/player-icon.ico')
-    assert.deepEqual(readFileSync(link.icon), ico)
-    const sizes = Array.from({ length: ico.readUInt16LE(4) }, (_, i) => ico[6 + 16 * i] || 256)
-    assert.deepEqual(sizes, [16, 20, 24, 32, 40, 48, 64, 128, 256])
-    const setIcon = icon => app.evaluate(({ shell }, { shortcut, icon }) =>
-      shell.writeShortcutLink(shortcut, 'update', { icon, iconIndex: 0 }), { shortcut, icon })
-    const old = path.join(temp, 'local-player.ico')
-    writeFileSync(old, readFileSync('resources/music-workbench/src/music-icon.ico'))
-    assert.ok(await setIcon(old))
-    await command('shortcut').click()
-    await page.waitForFunction(() => !document.querySelector('[data-player-command="shortcut"]').disabled)
-    assert.equal((await readLink()).icon, link.icon)
-    const custom = path.join(temp, 'user.ico')
-    writeFileSync(custom, ico)
-    assert.ok(await setIcon(custom))
-    await command('shortcut').click()
-    await page.waitForFunction(() => !document.querySelector('[data-player-command="shortcut"]').disabled)
-    assert.equal((await readLink()).icon, custom)
+  await page.locator('#openLocalPlayer[aria-busy=true]').waitFor()
+  await opener.click()
+  assert.deepEqual(await audit(), { launches: [{ action: 'open' }], dialogs: [], requests: [] })
+  assert.equal(await page.locator(':popover-open').count(), 0)
+  await app.evaluate(() => { globalThis.block = false; globalThis.resume() })
+  await idle()
+  assert.equal(await page.locator('#status').textContent(), initialStatus)
+  await opener.press('Enter')
+  await idle()
+  await opener.press('Space')
+  await idle()
+  assert.deepEqual((await audit()).launches, Array(3).fill({ action: 'open' }))
+  await page.mouse.move(20, 100)
+  await opener.blur()
+  const header = page.locator('.topbar')
+  for (const theme of ['dark', 'light']) {
+    await page.evaluate(theme => { document.documentElement.dataset.theme = theme }, theme)
+    await header.screenshot({ path: path.join(output, 'toolbar-' + theme + '.png'), animations: 'disabled' })
   }
-
-  for (const width of [921, 761, 480]) {
+  for (const width of [1024, 921, 920, 761, 760, 480]) {
     await app.evaluate(({ BrowserWindow }, width) => BrowserWindow.getAllWindows()[0].setContentSize(width, 440), width)
     await page.waitForFunction(width => Math.abs(window.innerWidth - width) <= 1, width)
-    assert.ok(await panel.isVisible())
+    assert.ok(await opener.isVisible())
     const overflow = await page.evaluate(() => {
-      const elements = document.querySelectorAll('.brand, .header-tools button, #localPlayerPanel, #localPlayerPanel button')
+      const elements = document.querySelectorAll('.brand, .header-tools button')
+      let lastEdge = 0
       return [...elements].filter(element => {
         const rect = element.getBoundingClientRect()
-        return rect.left < 0 || rect.right > window.innerWidth || rect.bottom > window.innerHeight ||
-          (element.id === 'localPlayerPanel' && element.scrollWidth > element.clientWidth)
+        const clipped = rect.left < lastEdge || rect.right > innerWidth || rect.bottom > innerHeight
+        lastEdge = rect.right
+        return clipped
       }).map(element => element.id || element.className)
     })
     assert.deepEqual(overflow, [], `Clipped controls at ${width}px: ${overflow}`)
   }
-  await page.keyboard.press('Escape')
-  await panel.waitFor({ state: 'hidden' })
+  await header.screenshot({ path: path.join(output, 'toolbar-compact.png'), animations: 'disabled' })
+  await app.evaluate(() => { globalThis.failOnce = true })
+  await opener.click()
+  await idle()
+  await page.locator('#status.error').waitFor()
+  await opener.click()
+  await idle()
+  assert.equal((await audit()).launches.length, 4)
+  assert.equal(await page.locator('#status').textContent(), initialStatus)
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1200, 780))
   await page.locator('#openFavorites').click()
   const menu = item => page.locator(`[data-favorite-id="${item.id}"] .row-favorite-menu`)
   const playLocal = page.locator('#playFavoriteLocally')
   await menu(local).click()
   await playLocal.waitFor()
-  assert.equal(await playLocal.innerText(), 'Play in local player')
+  assert.equal(await playLocal.innerText(), '用本地播放器播放')
   await playLocal.click()
   await page.locator('#favoriteDialog').waitFor({ state: 'hidden' })
   await menu(link).click()
   await page.locator('#favoriteDialog').waitFor()
   assert.equal(await playLocal.isVisible(), false)
-  const unavailable = await page.evaluate(id => window.musicApp.localPlayerCommand('track', 'en', { favoriteId: id }), link.id)
+  const unavailable = await page.evaluate(id => window.musicApp.localPlayerCommand('track', { favoriteId: id }), link.id)
   assert.deepEqual(unavailable, { ok: false, code: 'unavailable' })
   const result = await audit()
-  assert.deepEqual(result.launches.slice(4), [{ action: 'file', path: file, language: 'en' }])
+  assert.deepEqual(result.launches.slice(4), [{ action: 'file', path: file }])
   assert.deepEqual(result.requests, [])
   assert.deepEqual(store.get(link.id), link)
   assert.deepEqual(errors, [])
-  console.log('PASS: independent local playback, bilingual controls, cancel, narrow windows, local versus linked favorites')
+  console.log('PASS: one-click local player, keyboard, double click, retry, narrow windows, local versus linked favorites')
 } finally {
   await app.close()
 }

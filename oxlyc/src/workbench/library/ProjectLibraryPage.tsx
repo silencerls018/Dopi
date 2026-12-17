@@ -16,6 +16,7 @@ import { ActionCard, DesignEmptyState, DesignSearchInput, confirmDialog, promptD
 import { ProjectNameField } from '../project/ProjectNameField'
 import { ProjectLibraryHeading } from './ProjectLibraryHeading'
 import { OpenProjectArchiveCard, ProjectArchiveButton } from './ProjectArchiveActions'
+import { ProjectArchiveDialog } from './ProjectArchiveDialog'
 import { CanvasGenerationIndicator } from './CanvasGenerationIndicator'
 import { OxlycImage } from '../../design/media'
 import { WindowControls } from '../../ui/app-shell/WindowControls'
@@ -37,6 +38,7 @@ type Props = {
   beforeExport?: (projectId: string) => Promise<void>
   onRevealProjectFolder?: (projectId: string) => void
   onOpenModelCatalog?: () => void
+  onOpenSettings?: () => void
   /** null = 查询中（不渲染告警）；false 时显示缺少文本模型的状态条。 */
   hasTextModel?: boolean | null
   projects: LocalProjectSummary[]
@@ -159,6 +161,7 @@ export default function ProjectLibraryPage({
   beforeExport,
   onRevealProjectFolder,
   onOpenModelCatalog,
+  onOpenSettings,
   hasTextModel = null,
   projects,
   embedded = false,
@@ -173,6 +176,7 @@ export default function ProjectLibraryPage({
   const [query, setQuery] = React.useState('')
   const [sourceFilter, setSourceFilter] = React.useState<'all' | 'native' | 'folder'>('all')
   const [browsedProjectId, setBrowsedProjectId] = React.useState('')
+  const [archiveProject, setArchiveProject] = React.useState<LocalProjectSummary | null>(null)
   const [browsedCanvases, setBrowsedCanvases] = React.useState<ProjectGenerationCanvasEntry[]>([])
   const [loadingCanvases, setLoadingCanvases] = React.useState(false)
   const [sceneFolderImages, setSceneFolderImages] = React.useState<Record<string, Array<{ url: string; createdAt: number }>>>({})
@@ -367,7 +371,7 @@ export default function ProjectLibraryPage({
       <main className="oxlyc-library-page__main studio-grid flex-1 overflow-y-auto">
         <div className="oxlyc-library-page__content">
         <section className="library-header shrink-0">
-          <ProjectLibraryHeading />
+          <ProjectLibraryHeading onOpenSettings={onOpenSettings} />
         </section>
 
         {embedded && browsedProject ? (
@@ -386,7 +390,7 @@ export default function ProjectLibraryPage({
                 <h2 className="m-0 truncate text-title font-semibold text-oxlyc-ink">{browsedProject.name}</h2>
                 <p className="m-0 mt-1 text-caption text-oxlyc-ink-60">{t('library.chooseSceneCanvas')}</p>
               </div>
-              {beforeExport && <ProjectArchiveButton project={browsedProject} beforeExport={beforeExport} />}
+              {beforeExport && <ProjectArchiveButton project={browsedProject} onChoose={setArchiveProject} />}
             </div>
 
             {loadingCanvases ? (
@@ -661,7 +665,7 @@ export default function ProjectLibraryPage({
                       <div className="text-micro text-oxlyc-ink-40">{formatUpdatedAt(project.updatedAt)}</div>
                     </div>
                     <div className="flex items-center gap-1">
-                    {beforeExport && <ProjectArchiveButton project={project} beforeExport={beforeExport} />}
+                    {beforeExport && <ProjectArchiveButton project={project} onChoose={setArchiveProject} />}
                     {onRevealProjectFolder && project.rootPath ? (
                       <button
                         type="button"
@@ -693,6 +697,8 @@ export default function ProjectLibraryPage({
         )}
         </div>
       </main>
+      {archiveProject && beforeExport && <ProjectArchiveDialog key={archiveProject.id}
+        project={archiveProject} beforeExport={beforeExport} onClose={() => setArchiveProject(null)} />}
     </div>
   )
 }

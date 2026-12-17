@@ -1,5 +1,7 @@
 import { expect,it } from 'vitest'
 import { imageTaskKindsForModel, type ImageTaskKind } from './imageTaskKinds'
+import { parseUpdreamModels, updreamModelKey } from './updreamSchema'
+import { UPDREAM_MAPPINGS } from './updreamCatalog'
 import { LIBTV_CURATED_MAPPINGS } from './libtv'
 import { mediaCliMappings } from './mediaCliCatalog'
 import { mediaCliModelKey } from './mediaCliContract'
@@ -16,6 +18,17 @@ const prompt={prompt:'{{request.prompt}}'}, edit={...prompt,image:'{{request.par
 function vendorRoutes(vendorKey: string, rows: Pick<Mapping, 'id' | 'name' | 'taskKind' | 'create'>[]): Mapping[] {
   return rows.map(row => ({ ...row, vendorKey, enabled: true, createdAt: '', updatedAt: '' }))
 }
+
+it('projects the synced Updream reference slot and preserves an unrelated HTTP vendor with the same key', () => {
+  const [spec] = parseUpdreamModels('image', { models: [{ value: 'gpt-image-2', max_reference_images: 1 }] })
+  const synced = { ...model(updreamModelKey(spec), 'updream'), meta: { updreamModel: spec } }
+  expect(imageTaskKindsForModel(synced, vendorRoutes('updream', UPDREAM_MAPPINGS))).toEqual(['text_to_image', 'image_edit'])
+  expect(shotCliImageParams(synced, ['base.png'])).toMatchObject({ updream_mode: 'reference', updream_image_ref: ['base.png'] })
+  expect(() => shotCliImageParams(synced, ['a.png', 'b.png'])).toThrow()
+  const saved = model('private-studio', 'updream')
+  const http = route('text_to_image', { ...prompt, model: '{{model.model_key}}' }, saved.modelKey)
+  expect(imageTaskKindsForModel(saved, [{ ...http, vendorKey: saved.vendorKey }])).toEqual(['text_to_image'])
+})
 
 it('offers LibTV seed and synced model modes through its shared create route', () => {
   const routes = vendorRoutes('libtv-live', LIBTV_CURATED_MAPPINGS)

@@ -10,6 +10,9 @@ exports.default = async function afterPack(context, { sourceRoot = context.packa
   const unpackedNodeModulesPath = path.join(resourcesPath, "app.asar.unpacked", "node_modules");
   const pruned = prunePlatformBinaries(unpackedNodeModulesPath, context.electronPlatformName, context.arch);
   console.log(`[afterPack] kept ${pruned.target}; removed ${pruned.removed.length} foreign media runtimes`);
+  if (context.electronPlatformName === "darwin") {
+    require("./packaging/mac-audio-runtime.cjs").stageMacAudioRuntime(sourceRoot, resourcesPath, context.arch);
+  }
   verifyReleaseArchive(path.join(resourcesPath, 'app.asar'), path.resolve(sourceRoot));
   require('./packaging/release-privacy.cjs').assertReleasePrivacy(resourcesPath);
   if (context.electronPlatformName === 'win32') {

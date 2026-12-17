@@ -63,6 +63,7 @@ import { getDesktopBridge } from '../../../desktop/bridge'
 import { isDoubaoMediaVendor, isNativeMediaVendor } from '../../../desktop/nativeMediaBridgeTypes'
 import { prepareDoubaoReferences } from './doubaoReferences'
 import { needsVideoCardInputs, prepareVideoCardInputs } from './videoCardInputs'
+import { videoImageCopies } from './videoImageCopies'
 
 // 重导出：实现已拆到 catalogTaskResolve（节点→vendor/model/kind 选择）与
 // catalogTaskResultParse（raw/asset/failure/provenance 解析），但 catalogTaskActions
@@ -248,14 +249,10 @@ export function buildCatalogTaskRequest(
   node: GenerationCanvasNode,
   options: CatalogTaskActionOptions = {},
 ): { vendor: string; request: TaskRequestDto } {
-  return prepareCatalogTaskRequest(node, options)
+  return prepareCatalogTaskRequest(prepareCatalogMedia(node, options), options)
 }
 
-function prepareCatalogTaskRequest(
-  node: GenerationCanvasNode,
-  options: CatalogTaskActionOptions,
-  verifiedShotBase?: GenerationNodeResult,
-): { vendor: string; request: TaskRequestDto } {
+function prepareCatalogMedia(node: GenerationCanvasNode, options: CatalogTaskActionOptions) {
   const origin = options.origin ?? captureGenerationOrigin(node.title)
   if (options.references?.pendingShotEndpoint) throw new ShotReferenceError('已关联的起止站位图尚未就绪。请等待站位图生成后再生成视频。')
   const endpointUrls = options.references?.connectedDiagramUrls?.length || node.meta?.shotBlockingReferenceMentions === true ?
@@ -292,9 +289,19 @@ function prepareCatalogTaskRequest(
         otherCanvases: options.otherCanvases ?? originSiblingCanvases(origin),
         diagramUrls: blockingDiagramUrls(registeredDiagrams ?? [], cardNodes ?? []) } : undefined) : undefined
   if (cardInputs) node = cardInputs.node
+  return { node, origin, videoDiagrams, explicitDiagrams, excludedDiagrams, cardInputs, hasCard }
+}
+
+function prepareCatalogTaskRequest(
+  { node, origin, videoDiagrams, explicitDiagrams, excludedDiagrams, cardInputs, hasCard }: ReturnType<typeof prepareCatalogMedia>,
+  options: CatalogTaskActionOptions,
+  verifiedShotBase?: GenerationNodeResult,
+  copies?: Awaited<ReturnType<typeof videoImageCopies>>,
+): { vendor: string; request: TaskRequestDto } {
+  if (copies) node = copies.node
   const vendor = selectedVendor(node)
   if (!vendor) throw new Error('请先在模型管理里选择一个可用模型')
-  const panelImages = options.references?.orderedReferenceImages ?? options.references?.referenceImages
+  const panelImages = copies?.references.orderedReferenceImages ?? options.references?.orderedReferenceImages ?? options.references?.referenceImages
   const selectedImages = uniqueStrings([...(panelImages ?? []), ...readStringArray(node.meta?.referenceImageUrls)])
   const picked = selectedImages.length ? selectedImages : node.references
   const base = shotBlockingBase(options.blockingCanvasNodes ?? [], node, origin.canvasId, picked, verifiedShotBase)
@@ -311,13 +318,15 @@ function prepareCatalogTaskRequest(
   }
   const modelKey = selectedModelKey(node)
   if (!modelKey) throw new Error('请先选择模型')
-  const rawPrompt = options.preservePrompt ? node.prompt ?? '' : asTrimmedString(node.prompt)
+  // Keep the video prompt's formatting while still projecting live media mentions.
+  const preserveWhitespace = vendor === 'doubao-native-video'
+  const rawPrompt = options.preservePrompt || preserveWhitespace ? node.prompt ?? '' : asTrimmedString(node.prompt)
   // 需不需要提示词按模型派生（promptRequirement 单源）：处理类 ComfyUI 工作流（去背景/超分/补帧）
   // 本就没有提示词槽，此前这里无条件抛一句英文 'prompt is required' 把整类工作流堵死。
   if (!rawPrompt.trim() && promptRequiredForNode(node, vendor)) throw new Error('请先写点提示词再生成。')
 
   let references = base ? { referenceImages: base.urls, orderedReferenceImages: base.urls } as Partial<ResolvedGenerationReferences> :
-    cardInputs?.references ?? options.references ?? {}
+    copies?.references ?? cardInputs?.references ?? options.references ?? {}
   const originalMeta = node.meta || {}
   const meta: Record<string, unknown> = { ...originalMeta }
   const durationArchetype = resolveTaskArchetype(meta)
@@ -382,13 +391,14 @@ function prepareCatalogTaskRequest(
     if (slot.kind === 'last_frame') return [asTrimmedString(references.lastFrameUrl) || asTrimmedString(meta.lastFrameUrl)]
     return []
   }).filter(Boolean)
+  const acceptedImages = copies?.accepted(orderedReferenceUrls) ?? orderedReferenceUrls
   if (node.kind === 'video') {
-    checkCrewVideoReferences(rawPrompt, meta, orderedReferenceUrls, asTrimmedString(sentReferenceExtras.firstFrameUrl), asTrimmedString(sentReferenceExtras.lastFrameUrl))
+    checkCrewVideoReferences(rawPrompt, meta, acceptedImages, asTrimmedString(sentReferenceExtras.firstFrameUrl), asTrimmedString(sentReferenceExtras.lastFrameUrl))
   }
   if (videoDiagrams?.length && frameUrls.some(diagramUrlMatcher(videoDiagrams)))
     throw new ShotReferenceError('首帧或尾帧使用了人物站位图。请在普通图片参考槽引用它，首尾帧请选择实际镜头画面。')
   for (const [url, name] of cardInputs?.images ?? []) {
-    if (!(orderedReferenceUrls.length ? orderedReferenceUrls : frameUrls).includes(url))
+    if (!(acceptedImages.length ? acceptedImages : frameUrls).includes(url))
       throw new ShotReferenceError(`「${name}」未进入当前模型的图片参考槽。请检查参考图数量和模型模式，再生成视频。`)
   }
   const semanticReferenceUrls = promptRefArchetype
@@ -415,7 +425,7 @@ function prepareCatalogTaskRequest(
       projectedPrompt = projectedPrompt.replace(assetReferenceTagRegex(), tag => tag === binding.tag ? tag.slice(1) : tag)
       continue
     }
-    const index = orderedReferenceUrls.indexOf(url)
+    const index = orderedReferenceUrls.indexOf(copies?.canonical(url) ?? url)
     if (index < 0) throw new Error(`资产 ${binding.tag} 未进入当前模型的图片参考槽`)
     // 导演交付时保存的是稳定逻辑标签（如 @雨夜窗前场景图），PromptEditor 持久化后则会把同一引用
     // 写成 @[asset:url]雨夜窗前场景图。两者是同一资产的两种表示，不能只查逻辑标签，否则正常的
@@ -455,17 +465,19 @@ function prepareCatalogTaskRequest(
       throw new ShotReferenceError(`当前视频模式的「${slot.label}」参考槽至少需要 ${slot.min} 个可用素材，请先选择文件。`)
   }
   if (cardInputs) {
-    const sent = new Set([...orderedReferenceUrls, ...frameUrls, ...orderedVideoUrls, ...orderedAudioUrls])
+    const sent = new Set([...acceptedImages, ...frameUrls, ...orderedVideoUrls, ...orderedAudioUrls])
     for (const url of cardInputs.mentions) if (!sent.has(url))
       throw new ShotReferenceError(`提示词中的参考素材「${url.split('/').pop()}」尚未关联，请先在参考槽选择该素材。`)
   }
   const preservePrompt = options.preservePrompt && !cardInputs && !explicitDiagrams.length
+  if (copies) projectedPrompt = copies.project(projectedPrompt)
   const prompt = preservePrompt ? rawPrompt : projectPromptForSend(
     diagrams?.length ? withoutDiagramChips(projectedPrompt, excludedDiagrams ?? diagrams, explicitDiagrams) : projectedPrompt,
     orderedReferenceUrls.length ? orderedReferenceUrls : frameUrls,
     orderedVideoUrls,
     orderedAudioUrls,
     mentionLabels,
+    preserveWhitespace,
   )
   // 站位构图参考：出关键帧时把 staging 灰模图当「构图蓝图」而非编辑底图——照站位/姿势/机位，
   // 但写实重渲染，别照搬灰模 3D 外观（评测发现 image_edit 直喂会出 CGI 感）。只对图像生成加。
@@ -497,6 +509,7 @@ function prepareCatalogTaskRequest(
   delete requestMeta.canvasTitleOverride
   delete requestMeta.videoDurationFromTitle
   delete requestMeta.pendingAspectRatio
+  delete requestMeta.linkedImageAspectRatio
   delete requestMeta.magicReferenceBindings
   delete requestMeta.videoAssetBindings
   delete requestMeta.directorReferenceBindings
@@ -700,7 +713,10 @@ export async function resolveCatalogTaskRequest(
       throw new Error('无法核对已采用的站位底图，请从原场次打开后重试。')
     verifiedBase = await validate(origin.projectId, origin.canvasId, sourceVideoId, sourceImage.id, adoptedId)
   }
-  return { executableNode, ...prepareCatalogTaskRequest(executableNode, options, verifiedBase) }
+  const media = prepareCatalogMedia(executableNode, options)
+  const copies = options.preservePrompt && !media.cardInputs && !media.explicitDiagrams.length ? undefined :
+    await videoImageCopies(options.origin.projectId, media.node, media.cardInputs?.references ?? options.references ?? {}, media.videoDiagrams)
+  return { executableNode, ...prepareCatalogTaskRequest(media, options, verifiedBase, copies) }
 }
 
 export async function runCatalogGenerationTask(
@@ -718,7 +734,8 @@ export async function runCatalogGenerationTask(
   // 文本任务 + 调用方要逐字 → 走流式通道:逐 token 回调 onTextDelta,终态直接返回
   // (文本无轮询,流 resolve 即 succeeded),不走下面的 runTask + 轮询。runTask 覆盖项
   // (测试注入)优先,保持单测可控。
-  if (options.onTextDelta && TEXT_STREAM_KINDS.has(request.kind) && !options.runTask) {
+  const canvasText = vendor === 'updream' && request.kind === 'chat' && !!executableNode.meta?.updreamModel
+  if (!canvasText && options.onTextDelta && TEXT_STREAM_KINDS.has(request.kind) && !options.runTask) {
     const runTextStream = options.runTextStream || runWorkbenchTextTaskStream
     report('requesting')
     const streamed = await runTextStream(vendor, request, { onDelta: options.onTextDelta })

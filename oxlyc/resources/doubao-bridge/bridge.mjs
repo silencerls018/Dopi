@@ -1,13 +1,14 @@
 import { createHash } from 'node:crypto';
 import { resolveApp, withApp } from './upstream/app.mjs';
 import { cdpStatus, findChatTarget, CdpClient } from './upstream/cdp.mjs';
-import { sendChatCompletion, switchConversationModel } from './upstream/protocol.mjs';
+import { AUTOMATIC_MODEL_PROTOCOL, sendChatCompletion, switchConversationModel } from './upstream/protocol.mjs';
+import { storedConversationMode } from './conversation-mode.mjs';
 import { inspectCompatibility } from './compatibility.mjs';
 import { accountModelsFromClient } from './models.mjs';
-import { waitTurn, stopTurn, readTurn } from './upstream/turns.mjs';
+import { imRequest, waitTurn, stopTurn, readTurn } from './upstream/turns.mjs';
 import { hasNativeActions } from './native-actions.mjs';
 import { readCanvasDispatchReply } from './canvas-reconcile.mjs';
-import { collectMedia, generateMedia, readMediaOptions } from './media.mjs';
+import { collectMedia, generateMedia, readMediaOptions, reviewVideoConfirmation } from './media.mjs';
 
 const endpoint = 'http://127.0.0.1:9225';
 const fingerprint = value => createHash('sha256').update(String(value)).digest('hex');
@@ -79,9 +80,8 @@ export function runMedia(options, signal, onSubmitted) {
     return generateMedia(client, options, signal, check, onSubmitted);
   });
 }
-// Read-only recovery. No model lookup, attachment upload or chat dispatch.
-export async function resumeMedia(options, signal) {
-  const { expectedAccount, turn, proof, kind, onProgress } = options;
+async function withAcceptedMedia(options, signal, work) {
+  const { expectedAccount, turn, proof, kind } = options;
   if (!/^\d{1,40}$/.test(turn?.conversationId) || !/^\d{1,40}$/.test(turn.runId) ||
       !/^[\w-]{1,128}$/.test(turn.localMessageId || '') || !/^[a-f0-9]{64}$/.test(proof?.attachmentDigest) ||
       !proof.controls?.model || !proof.controls.ratio || !proof.modelName ||
@@ -91,13 +91,25 @@ export async function resumeMedia(options, signal) {
     return await withMediaClient(options, signal, (client, status, check) => {
       if (status.account !== expectedAccount) throw new Error('account mismatch');
       connected = true;
-      return collectMedia(client, turn, kind, proof, signal, check, onProgress);
+      return work(client, check);
     });
   } catch (error) {
     signal.throwIfAborted();
     if (connected) throw error;
     throw Object.assign(new Error('请连接提交原任务时的豆包账号，再重新拉取结果。'), { code: 'DOUBAO_MEDIA_PENDING' });
   }
+}
+export function reviewMedia(options, signal) {
+  return withAcceptedMedia({ ...options, kind: 'video' }, signal, (client, check) =>
+    reviewVideoConfirmation(client, options.turn, options.proof, signal, check));
+}
+// Only the separate, spend-authorized button supplies a confirmation token.
+// Reopening a receipt (including a lost ACK) never dispatches a message.
+export function resumeMedia(options, signal) {
+  const { turn, proof, kind, onProgress, onConversationMode, confirmation, confirmationToken, onConfirmation } = options;
+  return withAcceptedMedia(options, signal, (client, check) =>
+    collectMedia(client, turn, kind, proof, signal, check, onProgress, onConversationMode,
+      { confirmation, confirmationToken, onConfirmation }));
 }
 export async function probe(options) {
   return withApp(context(options),async()=>{
@@ -197,9 +209,24 @@ async function runConversation(options, signal, onReceipt, conversationId, track
       await assertAccount(client,options.account);
       signal.throwIfAborted();
       if(!options.model?.key||!Number.isFinite(options.model.ndt)) throw new Error('豆包模型参数不可用，请刷新模型列表。');
-      if(conversationId) await switchConversationModel(client,conversationId,options.model.key);
+      const mode='chat';
+      if(conversationId) {
+        // The automatic Work key is not a Chat model selection. A successful
+        // model change alone also doesn't prove the saved conversation mode.
+        if(options.model.key!==AUTOMATIC_MODEL_PROTOCOL.key || options.model.ndt!==AUTOMATIC_MODEL_PROTOCOL.ndt)
+          await switchConversationModel(client,conversationId,options.model.key,undefined,mode);
+        signal.throwIfAborted();
+        const body=await imRequest(client,'conversation/batch_get',1111,'batch_get_conv_info_uplink_body',{
+          conversation_id:[conversationId],option:{recent_message_count_per_conv:0},ext:{},
+        },10000);
+        await assertAccount(client,options.account);
+        const saved=body?.batch_get_conv_info_downlink_body?.conversation_info_list?.find(row=>row.conversation_id===conversationId);
+        const savedMode=storedConversationMode(saved);
+        if(savedMode==='work') throw new Error('豆包仍将这条会话标为工作模式，本条消息未发送。请在画布助手中新建对话，原记录已保留。');
+        if(savedMode!=='chat') throw new Error('暂时无法确认豆包会话模式，本条消息未发送。请稍后重试或在画布助手中新建对话。');
+      }
       signal.throwIfAborted();
-      const sent=await sendChatCompletion(client,{conversationId,message:options.prompt,model:options.model,mode:'chat',
+      const sent=await sendChatCompletion(client,{conversationId,message:options.prompt,model:options.model,mode,
         timeoutMs:Math.min(20000,timeoutMs),waitForReply:false,onReceipt:checkpoint,
         ...(trackSubmission ? {onDispatch:dispatch=>{
           signal.throwIfAborted();

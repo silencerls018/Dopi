@@ -1,9 +1,9 @@
 import path from 'node:path'
-import { SCRIPT_FILE_BYTES, SCRIPT_FILE_EXTENSIONS, SCRIPT_TEXT_LIMIT } from '../shared/scriptFiles'
+import { isScriptTextDocument, isWebDocument, SCRIPT_FILE_BYTES, SCRIPT_FILE_EXTENSIONS, SCRIPT_TEXT_LIMIT } from '../shared/scriptFiles'
 import { extractDocx, extractXlsx, TEXT_ATTACHMENT_EXTENSIONS } from './extractText'
 import { extractPdfText } from './pdfText'
 import { extractLegacyWordText } from './legacyWordText'
-import { decodeScriptBytes, extractPresentation, readScriptMarkup, readScriptZip } from './scriptMarkup'
+import { decodeScriptBytes, extractPresentation, readPlainScriptText, readScriptMarkup, readScriptZip } from './scriptMarkup'
 import { extractRtfScript } from './scriptRtf'
 import { extractEpubScript } from './epubScriptText'
 
@@ -83,23 +83,21 @@ async function read(bytes: Buffer, ext: string): Promise<string> {
   }
   if (ext === 'rtf') return extractRtfScript(bytes)
   if (ext === 'fdx' || ext === 'fodt') return readScriptMarkup(decodeScriptBytes(bytes), ext === 'fdx' ? 'fdx' : 'odf')
-  if (['html', 'htm', 'xhtml'].includes(ext)) return readScriptMarkup(decodeScriptBytes(bytes), 'html')
   if (!SCRIPT_FILE_EXTENSIONS.includes(ext) && !TEXT_ATTACHMENT_EXTENSIONS.has(ext))
     throw new Error('暂不支持此文件格式，请将剧本导出为 DOCX、PDF 或文本。')
-  const text = decodeScriptBytes(bytes)
-  for (let i = 0; i < text.length; i++) {
-    const char = text.charCodeAt(i)
-    if (char < 9 || (char > 13 && char < 32)) throw new Error('文件包含二进制数据，请检查文件格式。')
-  }
+  const text = readPlainScriptText(bytes)
   if (ext === 'xml' && /<FinalDraft\b/.test(header)) return readScriptMarkup(text, 'fdx')
   return ['srt', 'vtt', 'ass', 'ssa'].includes(ext) ? subtitleText(text, ext) : text
 }
 
-export async function extractScriptDocumentText(bytes: Buffer, fileName: string) {
+export async function extractScriptDocumentText(bytes: Buffer, fileName: string, contentType = '') {
   if (bytes.length > SCRIPT_FILE_BYTES) throw new Error('剧本文件超过 32 MB，请分卷导入。')
   if (!bytes.length) throw new Error('文件为空，请选择含剧本正文的文件。')
   try {
-    const text = await read(bytes, path.extname(fileName).slice(1).toLowerCase())
+    const ext = path.extname(fileName).slice(1).toLowerCase()
+    const text = isWebDocument(fileName, contentType)
+      ? readScriptMarkup(decodeScriptBytes(bytes), 'html')
+      : await read(bytes, !ext && isScriptTextDocument(fileName, contentType) ? 'txt' : ext)
     if (!text.trim()) throw new Error('文件没有可提取的剧本正文，请检查内容。')
     if (text.length > SCRIPT_TEXT_LIMIT) throw new Error('剧本正文超过 200 万字符，请按集拆分后导入。')
     return text

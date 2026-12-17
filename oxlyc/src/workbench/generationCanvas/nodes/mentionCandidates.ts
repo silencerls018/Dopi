@@ -21,6 +21,7 @@ import type { AssetSemanticTag } from '../../assets/assetTypes'
 import type { PromptMentionKind, PromptMentionReference } from '../../assets/promptMentions'
 import type { AssetRef } from '../../assets/assetTypes'
 import { createDramaVideoLookup } from '../../../../electron/shared/drama/videoReferenceLookup'
+import { assetNameKey, isAssetCategory } from '../../assets/categorySource'
 import type { SceneCharacterLooks } from '../../project/videoAssetCatalog'
 import type { ProjectGenerationCanvasEntry } from '../../project/projectRecordSchema'
 import { shotDiagramSources } from './shotDiagramSources'
@@ -108,7 +109,12 @@ export function buildMentionCandidates(params: {
   const connectedNames = new Map<string, string>()
   const out: MentionCandidate[] = []
 
-  const newestFirst = nodes.map((node, index) => ({ node, index })).sort((a, b) => {
+  const imageKey = (node: GenerationCanvasNode) => node.result?.type === 'image' && node.result.url
+    ? assetNameKey(node.title) + '\u0000' + referenceFileKey('image', node.result.url) : ''
+  const classified = new Set(nodes.filter(node => node.id !== target.id && !node.meta?.projectReferenceProxy &&
+    isAssetCategory(node.categoryId)).map(imageKey).filter(Boolean))
+  const newestFirst = nodes.map((node, index) => ({ node, index })).filter(({ node }) =>
+    isAssetCategory(node.categoryId) || !classified.has(imageKey(node))).sort((a, b) => {
     const byMirror = Number(!!a.node.meta?.classificationMirrorOf) - Number(!!b.node.meta?.classificationMirrorOf)
     if (byMirror) return byMirror
     const aTime = a.node.createdAt ?? Number(a.node.id.match(/\d{12,}/)?.[0] || 0)

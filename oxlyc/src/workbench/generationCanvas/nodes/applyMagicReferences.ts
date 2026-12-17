@@ -87,6 +87,16 @@ export function applyMagicReferences(nodeId: string, intents: MagicReferenceInte
       intent.occurrences.some(o => sections.some(section => o.start >= section.start && o.end <= section.end))
     let bindingMoved = false
     if (intent.occurrences.length && candidate.assetKind === 'image') {
+      // Drop stale imported IDs only after the new file is connected. The author may have used a shorter alias.
+      const template = intent.templateSource
+      if (template) {
+        const kept = videoBindings.filter(row => row?.id !== template.id || row.nodeId !== template.nodeId ||
+          row.canvasId !== template.canvasId || row.imageUrl || row.referencePolicy || row.imageVersionId || row.replacesCardId)
+        if (kept.length !== videoBindings.length) {
+          videoBindings = kept
+          changedVideoBindings = true
+        }
+      }
       const oldCard = (intent.localCardReplacement || intent.pinnedFile) && intent.url ? parseDramaCardReference(intent.url)?.assetId : undefined
       const sameFile = (url: unknown, other: string | undefined) => typeof url === 'string' && !!other &&
         referenceFileKey('image', url) === referenceFileKey('image', other)
@@ -98,7 +108,7 @@ export function applyMagicReferences(nodeId: string, intents: MagicReferenceInte
           sameUrlBindings.includes(row) && (sameUrlBindings.length === 1 || named(row)))
       const original = videoBindings.find(replaces)
       const replacesCardId = oldCard || original?.replacesCardId
-      if (plainSectionImage || replacesCardId || original || follow && node.kind==='video') {
+      if (plainSectionImage || template || replacesCardId || original || follow && node.kind==='video') {
         const versionId = candidate.publishedImageVersionId || candidate.node.meta?.dramaImageVersionId
         const id = original?.id && original.id === versionId ? original.id :
           candidate.publishedCardId || candidate.node.meta?.dramaAssetId || candidate.node.meta?.assetId

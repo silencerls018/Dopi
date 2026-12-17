@@ -6,6 +6,7 @@ export type IconProps = Partial<Omit<ComponentPropsWithoutRef<'svg'>, 'stroke'>>
   title?: string
 }
 export type Icon = ForwardRefExoticComponent<IconProps & RefAttributes<SVGSVGElement>>
+export type TablerIcon = Icon
 
 export { default as Icon360 } from '@tabler/icons-react/dist/esm/icons/IconView360Arrow.mjs'
 export { default as Icon3dCubeSphere } from '@tabler/icons-react/dist/esm/icons/IconCube3dSphere.mjs'
@@ -56,6 +57,7 @@ export { default as IconBooks } from '@tabler/icons-react/dist/esm/icons/IconBoo
 export { default as IconBox } from '@tabler/icons-react/dist/esm/icons/IconBox.mjs'
 export { default as IconBoxMultiple } from '@tabler/icons-react/dist/esm/icons/IconBoxMultiple.mjs'
 export { default as IconBrain } from '@tabler/icons-react/dist/esm/icons/IconBrain.mjs'
+export { default as IconBrandTiktokFilled } from '@tabler/icons-react/dist/esm/icons/IconBrandTiktokFilled.mjs'
 export { default as IconBrush } from '@tabler/icons-react/dist/esm/icons/IconBrush.mjs'
 export { default as IconBulb } from '@tabler/icons-react/dist/esm/icons/IconBulb.mjs'
 export { default as IconCamera } from '@tabler/icons-react/dist/esm/icons/IconCamera.mjs'
@@ -89,6 +91,7 @@ export { default as IconEraser } from '@tabler/icons-react/dist/esm/icons/IconEr
 export { default as IconExternalLink } from '@tabler/icons-react/dist/esm/icons/IconExternalLink.mjs'
 export { default as IconEye } from '@tabler/icons-react/dist/esm/icons/IconEye.mjs'
 export { default as IconEyeOff } from '@tabler/icons-react/dist/esm/icons/IconEyeOff.mjs'
+export { default as IconFeather } from '@tabler/icons-react/dist/esm/icons/IconFeather.mjs'
 export { default as IconFile } from '@tabler/icons-react/dist/esm/icons/IconFile.mjs'
 export { default as IconFilePlus } from '@tabler/icons-react/dist/esm/icons/IconFilePlus.mjs'
 export { default as IconFileText } from '@tabler/icons-react/dist/esm/icons/IconFileText.mjs'
@@ -178,6 +181,7 @@ export { default as IconPlug } from '@tabler/icons-react/dist/esm/icons/IconPlug
 export { default as IconPlugConnected } from '@tabler/icons-react/dist/esm/icons/IconPlugConnected.mjs'
 export { default as IconPlus } from '@tabler/icons-react/dist/esm/icons/IconPlus.mjs'
 export { default as IconPointer } from '@tabler/icons-react/dist/esm/icons/IconPointer.mjs'
+export { default as IconPuzzle } from '@tabler/icons-react/dist/esm/icons/IconPuzzle.mjs'
 export { default as IconClock } from '@tabler/icons-react/dist/esm/icons/IconClock.mjs'
 export { default as IconClockSearch } from '@tabler/icons-react/dist/esm/icons/IconClockSearch.mjs'
 export { default as IconQrcode } from '@tabler/icons-react/dist/esm/icons/IconQrcode.mjs'

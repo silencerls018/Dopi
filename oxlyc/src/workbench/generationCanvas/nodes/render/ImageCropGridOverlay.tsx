@@ -58,11 +58,13 @@ export default function ImageCropGridOverlay({
   gridSize,
   onConfirm,
   onCancel,
+  children,
 }: {
   imageUrl: string
   gridSize: CropGridSize
   onConfirm: (result: CropGridResult) => void
   onCancel: () => void
+  children?: React.ReactNode
 }): JSX.Element {
   const { t } = useTranslation()
   const boxRef = React.useRef<HTMLDivElement>(null)
@@ -177,7 +179,7 @@ export default function ImageCropGridOverlay({
   return (
     <div
       ref={boxRef}
-      className="absolute inset-0 z-[14] select-none touch-none"
+      className="absolute inset-0 z-[14] overflow-hidden rounded-oxlyc select-none touch-none"
       onPointerDown={(event) => event.stopPropagation()}
       onPointerMove={handlePointerMove}
       onPointerUp={endDrag}
@@ -249,8 +251,8 @@ export default function ImageCropGridOverlay({
           onPointerDown={beginDrag({ kind: 'corner', corner: 'se' })}
         />
       </div>
-      {/* 确认 / 取消 */}
-      <div className="absolute right-2 top-2 flex items-center gap-1.5">
+      {/* 居中排列，给选框的两个上角留出拖动空间。 */}
+      <div className="node-crop-actions absolute left-1/2 -translate-x-1/2 top-2 flex items-center gap-1.5">
         <button
           type="button"
           aria-label={t('generationCommon.cropGrid.cancel')}
@@ -281,6 +283,7 @@ export default function ImageCropGridOverlay({
         >
           <IconCheck size={16} stroke={1.8} />
         </button>
+        {children}
       </div>
     </div>
   )

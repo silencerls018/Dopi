@@ -4,17 +4,22 @@ import { OxlycAILabel } from '../../../design/identity'
 import { WorkbenchButton } from '../../../design/workbenchActions'
 import { cn } from '../../../utils/cn'
 import { useGenerationCanvasStore } from '../store/generationCanvasStore'
+import { isScriptCanvasFile, namedScriptFile } from '../model/scriptDocument'
 import { getDesktopActiveProjectId, subscribeDesktopActiveProjectIdChange } from '../../../desktop/activeProject'
 import { useProjectTaskHistoryState } from '../../project/projectTaskHistoryState'
 import { useCanvasPetEnabled } from './pet/petPreference'
+import { AssistantFileInbox, assistantFileDropHandlers, createAssistantFileInbox } from './pet/assistantFileDrop'
 import { CANVAS_BLANK_CLICK_EVENT } from './canvasPointerGestureModel'
 import type { PetMemory } from './pet/petLife'
 import type { PetMood } from './pet/petChat'
+import type { PetNodePin, PetWire } from './pet/petNodeReference'
+import type { PetScriptTurn } from './pet/petScriptTurn'
 import type { PetWorkCue, PetWorkPhase } from './pet/petWork'
 import { useProjectCanvasStore } from '../../project/projectCanvasStore'
-import { canvasNativeAssistantRoleId } from '../../../../electron/shared/canvasAssistant'
+import { useWorkbenchStore } from '../../workbenchStore'
+import { CANVAS_ASSISTANT_ID, canvasNativeAssistantRoleId } from '../../../../electron/shared/canvasAssistant'
 import { isProjectConversationReady, subscribeConversations } from '../../ai/conversationPersistence'
-import { getActiveThread } from '../../ai/conversationThreads'
+import { getActiveThread, getActiveThreadId } from '../../ai/conversationThreads'
 import { readCanvasAssistantPreferences } from '../agent/canvasAssistantPreferences'
 
 const CanvasAssistantPanel = React.lazy(() => import('./CanvasAssistantPanel'))
@@ -25,10 +30,11 @@ type CanvasAssistantEntryProps = {
   onCollapsedChange?: (collapsed: boolean) => void
 }
 
-function CanvasAssistantLauncher({ onOpen }: { onOpen: () => void }): JSX.Element {
+function CanvasAssistantLauncher({ onOpen }: { onOpen: (files?: File[]) => void }): JSX.Element {
   const { t } = useTranslation()
   return (
     <aside
+      {...assistantFileDropHandlers(files => onOpen(files))}
       className={cn('generation-canvas-v2-assistant', 'block w-auto h-auto rounded-full')}
       data-collapsed="true"
       aria-label={t('generationCommon.canvas.assistantLauncher')}
@@ -42,7 +48,7 @@ function CanvasAssistantLauncher({ onOpen }: { onOpen: () => void }): JSX.Elemen
           'shadow-oxlyc-sm cursor-pointer',
           'hover:shadow-oxlyc-md hover:-translate-y-px',
         )}
-        onClick={onOpen}
+        onClick={() => onOpen()}
       >
         <OxlycAILabel markSize={18} wordSize={13} suffix="AI" suffixVariant="dot" />
       </WorkbenchButton>
@@ -64,25 +70,31 @@ export default function CanvasAssistantEntry({
   const petFocus = React.useRef(false)
   const memory = React.useRef<PetMemory>({})
   const canvasId = useProjectCanvasStore(state => state.activeCanvasId) || ''
-  const scope = JSON.stringify([projectId, canvasId, resetAt])
+  const { scope, inbox } = React.useMemo(() => ({
+    scope: JSON.stringify([projectId, canvasId, resetAt]),
+    inbox: createAssistantFileInbox(),
+  }), [projectId, canvasId, resetAt])
   const [meeting, setMeeting] = React.useState<{
-    actor: HTMLButtonElement; scope: string; nodeId?: string; releasedSelection?: readonly string[]
+    actor: HTMLButtonElement; scope: string; pin?: PetNodePin; releasedSelection?: readonly string[]
   }>()
   const [mood, react] = React.useState<PetMood>('listening')
   const [actor, setActor] = React.useState<HTMLButtonElement | null>(null)
-  const [job, setJob] = React.useState<{ phase: PetWorkPhase; cue?: PetWorkCue }>({ phase: 'idle' })
-  const onWork = React.useCallback((phase: PetWorkPhase, cue?: PetWorkCue) => {
-    setJob(previous => previous.phase === phase && previous.cue === cue ? previous : { phase, cue })
-  }, [])
+  const [turn, setTurn] = React.useState<PetScriptTurn>()
+  const [draftDocument, setDraftDocument] = React.useState<string>()
+  const [job, setJob] = React.useState<{ phase: PetWorkPhase; cue?: PetWorkCue; wire?: PetWire; scope?: string }>({ phase: 'idle' })
+  const onWork = React.useCallback((phase: PetWorkPhase, cue?: PetWorkCue, wire?: PetWire) => {
+    setJob(previous => previous.phase === phase && previous.cue === cue && previous.wire === wire && previous.scope === scope
+      ? previous : { phase, cue, wire, scope })
+  }, [scope])
   const dismiss = React.useCallback(() => { petFocus.current = false; setMeeting(undefined) }, [])
-  const restore = React.useCallback((nodeId: string) => {
-    setMeeting(current => current && !current.nodeId ? { ...current, nodeId } : current)
+  const restore = React.useCallback((pin: PetNodePin) => {
+    setMeeting(current => current && !current.pin ? { ...current, pin } : current)
   }, [])
   const release = React.useCallback(() => {
     const selection = useGenerationCanvasStore.getState().selectedNodeIds
     setMeeting(current => current && {
-      ...current, nodeId: undefined,
-      releasedSelection: selection.length === 1 && selection[0] === current.nodeId ? selection : undefined,
+      ...current, pin: undefined,
+      releasedSelection: selection.length === 1 && selection[0] === current.pin?.nodeId ? selection : undefined,
     })
   }, [])
   React.useLayoutEffect(() => {
@@ -139,34 +151,60 @@ export default function CanvasAssistantEntry({
     return subscribeConversations(check)
   }, [petEnabled, shouldLoadPanel, projectId, canvasId])
 
-  const openPanel = React.useCallback(() => {
+  const takeFiles = React.useCallback((files: File[], actor?: HTMLButtonElement) => {
+    const { mode, agent } = readCanvasAssistantPreferences(projectId, canvasId)
+    const roleId = mode === 'native' ? canvasNativeAssistantRoleId(canvasId, agent) : CANVAS_ASSISTANT_ID
+    const threadId = isProjectConversationReady(projectId)
+      ? getActiveThreadId(projectId, 'generation', Date.now(), roleId) : undefined
+    const host = actor?.closest<HTMLElement>('.workbench-generation__canvas')
+    const categoryId = useWorkbenchStore.getState().activeCategoryId
+    // Each project copy is uploaded once. Parse large documents one at a
+    // time so a multi-file drop cannot open a whole batch of PDFs at once.
+    let parsing = Promise.resolve()
+    inbox.put({ files: host ? files.map(namedScriptFile) : files, roleId, threadId, onStored: host ? async (file, url) => {
+      if (!isScriptCanvasFile(file)) return
+      const next = parsing.then(async () => {
+        const { placePetDocument } = await import('./pet/placePetDocument')
+        return placePetDocument({ file, url, projectId, canvasId, host, actor, categoryId })
+      })
+      parsing = next.then(() => undefined, () => undefined)
+      return next
+    } : undefined })
+  }, [inbox, projectId, canvasId])
+
+  const openPanel = React.useCallback((files?: File[]) => {
+    if (files) takeFiles(files)
     setShouldLoadPanel(true)
     setCollapsed(false)
-  }, [setCollapsed])
+  }, [setCollapsed, takeFiles])
 
-  const openFromPet = React.useCallback((actor: HTMLButtonElement, nodeId?: string) => {
+  const openFromPet = React.useCallback((actor: HTMLButtonElement, pin?: PetNodePin, files?: File[]) => {
+    if (files) takeFiles(files, actor)
     petFocus.current = true
     setShouldLoadPanel(true)
-    setMeeting({ actor, scope, nodeId })
-  }, [scope])
+    setMeeting({ actor, scope, pin })
+  }, [scope, takeFiles])
   const chat = petEnabled && meeting?.scope === scope ? {
     actor: meeting.actor, react, close: dismiss, release, restore, releasedSelection: meeting.releasedSelection,
-    reference: meeting.nodeId ? { projectId, canvasId, nodeId: meeting.nodeId } : undefined,
+    reference: meeting.pin ? { projectId, canvasId, ...meeting.pin } : undefined,
   } : undefined
 
   const launcher = <CanvasAssistantLauncher onOpen={openPanel} />
   const roaming = petEnabled && collapsed
   // Keep the panel mounted for in-flight turns, draft state and queue draining.
-  return <>
+  return <AssistantFileInbox.Provider value={inbox}>
     {roaming && <React.Suspense fallback={launcher}>
-      <CanvasPet key={scope} onOpen={openFromPet} onActor={setActor} phase={job.phase} cue={job.cue} chatting={!!chat} mood={mood} held={chat?.reference?.nodeId}
+      <CanvasPet key={scope} onOpen={openFromPet} onActor={setActor} phase={job.phase} cue={job.cue} chatting={!!chat} mood={mood}
+        pin={chat?.reference} liveWire={job.scope === scope ? job.wire : undefined}
+        projectId={projectId} canvasId={canvasId} turn={turn?.projectId === projectId && turn.canvasId === canvasId ? turn : undefined}
+        draftDocument={chat && !chat.reference ? draftDocument : undefined}
         onClose={dismiss} memory={memory.current} fallback={launcher} />
     </React.Suspense>}
     {shouldLoadPanel ? (
       <React.Suspense fallback={roaming ? null : launcher}>
         <CanvasAssistantPanel key={`${projectId}:${resetAt}`} petChat={chat} petFocus={petFocus} onCollapsedChange={onCollapsedChange}
-          petActor={roaming ? actor : null} onPetOpen={openFromPet} onPetWork={onWork} />
+          petActor={roaming ? actor : null} onPetOpen={openFromPet} onPetWork={onWork} onScriptTurn={setTurn} onDraftDocument={setDraftDocument} />
       </React.Suspense>
     ) : !roaming && launcher}
-  </>
+  </AssistantFileInbox.Provider>
 }

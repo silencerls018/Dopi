@@ -5,6 +5,8 @@ import { useGenerationCanvasStore } from '../generationCanvas/store/generationCa
 import { releaseProjectCanvases, useProjectCanvasStore } from './projectCanvasStore'
 import { mergeVideoAssetCatalog, readCanvasVideoAssetCatalog, videoSceneMatchRank, videoSceneNumber } from './videoAssetCatalog'
 import { resolveVideoAssetPrompt } from './videoAssetPrompts'
+import { encodeMention } from '../assets/promptMentions'
+import { buildDramaCardReference } from '../../../electron/shared/drama/cardReference'
 
 const node = (id: string, kind: GenerationCanvasNode['kind'], title: string, extra: Partial<GenerationCanvasNode> = {}): GenerationCanvasNode =>
   ({ id, kind, title, position: { x: 0, y: 0 }, ...extra })
@@ -19,6 +21,83 @@ const image = (url: string) => ({ id: url, type: 'image' as const, url, createdA
 afterEach(() => { releaseProjectCanvases() })
 
 describe('video prompt asset directory', () => {
+  const title = '宇宙深处'
+  const file = 'oxlyc-local://asset/p/.oxlyc/drama-media/space.png'
+  const location: DramaVideoAsset = { id: 'space', name: '宇宙深处（星舰残骸）', category: 'scene', aliases: [title],
+    sceneIds: ['01'], canvasIds: ['a'], imageUrl: file, finalImageUrl: file }
+  const empty = node('empty', 'image', title, { status: 'idle', categoryId: 'scene',
+    meta: { assetId: 'old-space', groupKey: 'design:01:scene:space' } })
+  const prompt = '[素材引用]\n@宇宙深处 宇宙深处（星舰残骸），战舰坠落；'
+  const legacy = { id: 'old-space', name: title, tag: title, nodeId: empty.id, canvasId: 'a' }
+
+  it('reports and binds the approved scene instead of an imported blank template, including a prior short name', () => {
+    const canvases = [onCanvas('a', '01', [empty])]
+    const args = { projectId: 'p', scene: 'a', assets: [location], limit: 1 }
+    const directory = readCanvasVideoAssetCatalog(args, canvases)
+    expect(directory).toMatchObject({ assets: [{ id: location.id, name: location.name, aliases: [title], hasReferenceMedia: true }], nextOffset: null })
+    expect(directory.assets[0]).not.toHaveProperty('nodeId')
+    const rows = mergeVideoAssetCatalog([location], canvases, 'p')
+    for (const mode of ['strict', 'draft'] as const) for (const bindings of [undefined, [legacy]]) {
+      const output = resolveVideoAssetPrompt({ projectId: 'p', prompt, bindings }, rows, '01', 'a', mode)
+      expect(output).toEqual({ prompt: prompt.replace('@' + title, encodeMention(file)), meta: { verifyVideoCardMentions: true,
+        videoAssetBindings: [{ id: location.id, name: location.name, tag: title }] } })
+      expect(resolveVideoAssetPrompt({ projectId: 'p', prompt: output.prompt, bindings: output.meta.videoAssetBindings },
+        rows, '01', 'a', mode)).toEqual(output)
+    }
+    expect(empty.result).toBeUndefined()
+  })
+
+  it('uses only the same approved card for a logical chip, and keeps manual choices and deleted names untouched', () => {
+    const scene = { ...location, name: title, aliases: [] }
+    const nodes = [empty, node('voice', 'audio', title)]
+    const rows = mergeVideoAssetCatalog([scene], [onCanvas('a', '01', nodes)], 'p')
+    const logical = encodeMention(buildDramaCardReference('p', scene.id, title))
+    const draft = { projectId: 'p', prompt: prompt.replace('@' + title, logical) }
+    expect(resolveVideoAssetPrompt(draft, rows, '01', 'a').prompt).toBe(draft.prompt.replace(logical, encodeMention(file)))
+    const pinned = { ...legacy, referencePolicy: 'pinned' }
+    expect(resolveVideoAssetPrompt({ projectId: 'p', prompt, bindings: [pinned] }, rows, '01', 'a'))
+      .toEqual({ prompt, meta: { videoAssetBindings: [pinned] } })
+    const deleted = prompt + '\n参考音：@' + title
+    const saved = resolveVideoAssetPrompt({ projectId: 'p', prompt: deleted, pendingChoices: [{ name: title, mediaKind: 'image' }] }, rows, '01', 'a')
+    expect(saved.prompt).toBe(deleted)
+    expect(saved.meta.videoAssetBindings).toMatchObject([{ nodeId: 'voice' }])
+  })
+
+  it('does not substitute unrelated, ambiguous, foreign, unfinished or actively generated artwork', () => {
+    const resolve = (cards: DramaVideoAsset[], source = empty, projectId = 'p') => resolveVideoAssetPrompt({ projectId, prompt },
+      mergeVideoAssetCatalog(cards, [onCanvas('a', '01', [source])], 'p'), '01', 'a')
+    for (const library of [
+      [location, { ...location, id: 'another' }], [{ ...location, finalImageUrl: undefined }], [{ ...location, canvasIds: ['b'] }],
+      [{ ...location, category: 'prop' as const }], [{ ...location, name: '宇宙深处以外', aliases: [] }],
+    ]) expect(resolve(library).prompt).toBe(prompt)
+    expect(resolve([location], empty, 'other').prompt).toBe(prompt)
+    expect(resolve([location], { ...empty, meta: {} }).prompt).toBe(prompt)
+    expect(resolve([location], { ...empty, status: 'running' }).prompt).toBe(prompt)
+    const local = 'oxlyc-local://asset/p/ready.png'
+    expect(resolve([location], { ...empty, result: image(local) }).prompt).toContain(encodeMention(local))
+    const both = mergeVideoAssetCatalog([location], [onCanvas('a', '01', [empty, node('new', 'image', title)])], 'p')
+    expect(() => resolveVideoAssetPrompt({ projectId: 'p', prompt }, both, '01', 'a')).toThrow('对应多个资产')
+  })
+
+  it('keeps an unassigned card available in other scenes after a copy is placed and renamed on a canvas', () => {
+    const shared = { ...card, sceneIds: [], canvasIds: [], sceneCanvases: {} }
+    const copy = real('copy', '仅在本场改名')
+    const canvases = [onCanvas('a', '1-1', [copy]), onCanvas('b', '1-2', [])]
+    const read = (scene: string) => readCanvasVideoAssetCatalog({ assets: [shared], scene }, canvases).assets
+    expect(read('a')).toMatchObject([{ name: copy.title, nodeId: copy.id }])
+    expect(read('b')).toMatchObject([{ name: shared.name, id: shared.id, hasReferenceMedia: true }])
+    expect(read('1-2')[0]).not.toHaveProperty('nodeId')
+  })
+
+  it('binds a classified mirror instead of its same-file storyboard copy and retains real file conflicts', () => {
+    const shot = node('shot', 'image', '机甲', { categoryId: 'shots', result: image('file:///same.png') })
+    const original = { ...shot, id: 'original', categoryId: 'cast', meta: { classificationMirrorOf: 'shot' } }
+    const resolve = (url: string) => resolveVideoAssetPrompt({ prompt: '[素材引用]\n@机甲。' },
+      mergeVideoAssetCatalog([], [onCanvas('a', '本场', [shot, { ...original, result: image(url) }])]), '本场', 'a')
+    expect(resolve('file:///same.png').meta.videoAssetBindings?.[0].nodeId).toBe('original')
+    expect(() => resolve('file:///other.png')).toThrow('对应多个资产')
+  })
+
   it('keeps a ready file and a separate unfinished local namesake ambiguous', () => {
     const ready = node('ready', 'image', '手机', { result: image('file:///ready.png') })
     const mirror = node('mirror', 'image', '手机', { result: ready.result, meta: { classificationMirrorOf: ready.id } })

@@ -23,6 +23,7 @@
   max-height: min(48vh, 395px, var(--pet-fit));
   font-size: 13px;
 }
+.pet-dialog .pet-reply:has(.writing-choice) { max-height: min(72vh, 490px, var(--pet-fit)); }
 .pet-reply .pet-dialog__title { padding-bottom: 9px; }
 .workbench-generation__canvas:has(> [data-pet-reply]) .pet-duty { display: none; }
 .pet-reply__body {

@@ -199,8 +199,9 @@ await withProductionFixture('tests/ux/canvas-pet.fixture.tsx', 'canvas-pet-hando
   await checkChat()
   await preview()
   await photo('compact')
-  await button('让它动起来').click()
-  assert.match(await input.inputValue(), /视频提示词/)
+  await button('反推提示词').waitFor()
+  assert.equal(await button('优化提示词').count(), 0, 'A result without a prompt only supports reverse prompting')
+  await input.fill('我还要写一段视频提示词')
   await page.mouse.click(100, 130) // Close on blank canvas with an unsent, pinned node.
   await chat.waitFor({ state: 'hidden' })
   await pet.dblclick()

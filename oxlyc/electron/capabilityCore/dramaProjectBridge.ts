@@ -31,6 +31,11 @@ function verifyProjectToken(token: string, secret: string | null, audience: stri
 
 async function analyzeProjectScript(root: string, projectId: string, params: Record<string, unknown>, fromCanvas: boolean) {
   const { runProjectDramaAnalysis } = await import('../dramaAssets/projectAnalysis')
+  if (params.action === 'publish') {
+    // The originating turn can be stopped or redirected while the project modules load.
+    const { assertCanvasAssistantAction } = await import('./canvasAssistantScope')
+    assertCanvasAssistantAction(params, DRAMA_ANALYSIS_METHOD)
+  }
   const run = () => runProjectDramaAnalysis(root, projectId, params, fromCanvas)
   if (params.action !== 'start') return run()
   const selectedNode = params.sourceCanvasId !== undefined || params.sourceNodeId !== undefined
@@ -74,6 +79,8 @@ export async function invokeProjectDrama(projectId: string, method: string, para
   }
   if (method === ASSET_PROMPT_REWRITE_METHOD && params.action === 'update_card' && !fromCanvas)
     throw new Error('项目 BOT 请用 read 和 submit 提交候选，由用户在全剧资产库采纳。')
+  if (method === DRAMA_ANALYSIS_METHOD && params.action === 'publish' && !fromCanvas)
+    throw new Error('项目 BOT 仅可交稿，请在全剧资产库核对并确认入库。')
   const { projectDirById } = await import('../projects/repository')
   const root = projectDirById(projectId)
   if (!root) throw new Error('分析所属项目未找到')

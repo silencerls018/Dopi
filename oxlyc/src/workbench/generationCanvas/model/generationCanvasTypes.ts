@@ -158,6 +158,8 @@ export type NodeGroup = {
   color?: string
   frameBounds?: { x: number; y: number; w: number; h: number }
   collapsed?: boolean
+  /** Move members together without locking prompts, results or connections. */
+  layoutLocked?: boolean
   /**
    * 组入参：连到这个组上的来源节点。**只是声明**——真边仍是普通 node→node 边（见 model/groupInputLinks.ts）。
    * 作用是让「以后新进组的成员自动补一根同款边」有据可依。旧快照无此字段 → optional。

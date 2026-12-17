@@ -3,6 +3,8 @@
 // 与 workbenchPersistence.ts 的轻量直通版 normalizeGenerationCanvasSnapshot 行为不同，故改名 normalizeStoreSnapshot。
 import { liveNodeRuns } from './liveNodeRuns'
 import { doubaoAspectRecovery } from './doubaoAspectRecovery'
+import { isDoubaoMediaVendor } from '../../../desktop/nativeMediaBridgeTypes'
+import { doubaoMediaPauseMessages } from '../../../../electron/shared/doubaoMediaPause'
 import { isGenerationNodeKind } from '../model/generationNodeKinds'
 import { normalizeNodeStickers } from '../stickers/stickerModel'
 import { nodeGroupSchema } from '../model/generationCanvasSchema'
@@ -37,11 +39,24 @@ function convergeStuckMidFlightNode(
   const savedDelivery = !!node.meta?.capabilityGenerationId && runs[0]?.id === node.meta.capabilityGenerationId
   const nextStatus: GenerationNodeStatus = taskId || savedDelivery ? 'recoverable' : 'idle'
   const nextRunStatus: GenerationNodeRunStatus = taskId || savedDelivery ? 'recoverable' : 'cancelled'
+  // Older jobs stored only the translated progress line. A generic request to
+  // check the chat does not prove confirmation, failure or a charge.
+  const progress = node.progress ?? runs[0]?.progress
+  const legacyHint = taskId && progress?.taskId === taskId && !node.error &&
+    isDoubaoMediaVendor(runs[0]?.query?.vendor ?? progress.query?.vendor ?? node.meta?.modelVendor)
+    ? legacyDoubaoPause(progress.message) : undefined
   const nextRuns = runs.length
     ? [{ ...runs[0], status: nextRunStatus, ...(taskId ? { taskId } : {}), progress: undefined }, ...runs.slice(1)]
     : taskId ? [{ id: node.progress?.runId || `recovered-${node.id}-${taskId}`, taskId,
         status: nextRunStatus, query: node.progress?.query, startedAt: node.progress?.updatedAt || 0, updatedAt: node.progress?.updatedAt || 0 }] : []
-  return { ...node, status: nextStatus, progress: undefined, runs: nextRuns }
+  return { ...node, status: nextStatus, progress: undefined, runs: nextRuns, ...(legacyHint && { error: legacyHint }) }
+}
+
+function legacyDoubaoPause(message?: string) {
+  if (message === '请查看豆包回复，画布仍在查询' || message === 'Check the reply in Doubao. Still waiting for the result.')
+    return doubaoMediaPauseMessages.attention
+  if (message === '请在豆包中确认，画布会继续查询' || message === 'Confirm in Doubao. The canvas will keep checking.')
+    return doubaoMediaPauseMessages.confirmation
 }
 
 /**

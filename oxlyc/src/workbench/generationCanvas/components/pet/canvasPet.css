@@ -10,7 +10,7 @@
   isolation: isolate;
 }
 .canvas-pet-layer [hidden], .canvas-pet-layer[hidden] { display: none; }
-.pet-duty {
+.pet-duty, .pet-nameplate {
   display: flex;
   align-items: center;
   gap: 5px;
@@ -28,6 +28,16 @@
   box-shadow: 0 2px 8px #2a0b5024, inset 0 0 0 1px #916bab38;
   pointer-events: none;
 }
+.pet-nameplate {
+  display: block;
+  top: calc(100% - 4px);
+  bottom: auto;
+  white-space: nowrap;
+  padding-block: 2px;
+  line-height: 16px;
+  opacity: 0;
+}
+[data-canvas-pet]:is(:hover, :focus-visible) .pet-nameplate { opacity: 1; }
 .pet-duty i {
   width: 6px;
   height: 6px;

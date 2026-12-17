@@ -1,8 +1,10 @@
 import type { DramaVideoAsset } from '../../../electron/shared/drama/videoAssetDirectory'
 import { createDramaVideoLookup } from '../../../electron/shared/drama/videoReferenceLookup'
+import { matchTemplateCard } from '../../../electron/shared/drama/templateReference'
 import type { GenerationCanvasNode } from '../generationCanvas/model/generationCanvasTypes'
 import { useGenerationCanvasStore } from '../generationCanvas/store/generationCanvasStore'
 import { useProjectCanvasStore } from './projectCanvasStore'
+import { isAssetCategory } from '../assets/categorySource'
 
 export type VideoCatalogAsset = Omit<DramaVideoAsset, 'category'> & {
   category: DramaVideoAsset['category'] | 'audio' | 'image'
@@ -10,6 +12,8 @@ export type VideoCatalogAsset = Omit<DramaVideoAsset, 'category'> & {
   libraryCard?: true
   /** Original library usages, independent of where a copy of the image was placed. */
   roleCard?: DramaVideoAsset
+  /** Retain the empty node's own identity for old bindings and explicit selections. */
+  templateCard?: DramaVideoAsset
 }
 
 /** Library canvasIds describe scene usage. Only materialized nodes have an owning canvas. */
@@ -76,6 +80,14 @@ export function sceneCharacterLooks(cards: readonly DramaVideoAsset[], canvasId:
       if (rank > 0 || approved) choices.get(name)!.add(card.id)
     }
   }
+  // A look with no scene assignment remains a choice alongside other scenes' finals.
+  // Leave roles with no scoped looks at all to ordinary name matching.
+  for (const card of cards) {
+    if (card.category !== 'character' || card.sourceAssetId || card.sceneIds.length || !card.imageUrl) continue
+    for (const name of card.roleNames ?? []) {
+      if (ranks.get(name) === 0) choices.get(name)!.add(card.id)
+    }
+  }
   return choices
 }
 
@@ -92,7 +104,7 @@ function categoryOf(node: GenerationCanvasNode): VideoCatalogAsset['category'] |
 }
 
 /** A renamed node covers its own scene. A published card keeps its name in scenes without a node. */
-export function mergeVideoAssetCatalog(cards: readonly DramaVideoAsset[], canvases: readonly SceneNodes[]): VideoCatalogAsset[] {
+export function mergeVideoAssetCatalog(cards: readonly DramaVideoAsset[], canvases: readonly SceneNodes[], projectId = ''): VideoCatalogAsset[] {
   const resolveVersion = createDramaVideoLookup(cards)
   const scenesByCanvas = new Map<string, Set<string>>()
   for (const card of cards) {
@@ -114,10 +126,23 @@ export function mergeVideoAssetCatalog(cards: readonly DramaVideoAsset[], canvas
   for (const canvas of canvases) {
     const sceneCanvas = !!videoSceneNumber(canvas.name) || mappedCanvases.has(canvas.id) ||
       scenesByCanvas.has(canvas.id) || declaredScenes.has(sceneKey(canvas.name))
-    const originalIds = new Set(canvas.nodes.map(node => node.id))
-    for (const node of canvas.nodes) {
+    const originals = new Map(canvas.nodes.map(node => [node.id, node]))
+    const categorized = canvas.nodes.filter(node => isAssetCategory(node.categoryId) && node.result?.type === 'image')
+    const prioritized = new Set(categorized)
+    const mirrors = new Set(categorized.flatMap(node => {
+      const original = originals.get(clean(node.meta?.classificationMirrorOf))
+      return original && !isAssetCategory(original.categoryId) && normalized(original.title) === normalized(node.title) &&
+        original.result?.url === node.result?.url ? [original.id] : []
+    }))
+    const visualNames = new Map<string, number>()
+    const templates: VideoCatalogAsset[] = []
+    for (const node of [...categorized, ...canvas.nodes.filter(row => !prioritized.has(row))]) {
       const meta = node.meta ?? {}
-      if (meta.projectReferenceProxy === true || originalIds.has(clean(meta.classificationMirrorOf))) continue
+      const source = originals.get(clean(meta.classificationMirrorOf))
+      const differentFile = source?.result?.type === 'image' && node.result?.type === 'image' &&
+        source.result.url && node.result.url && source.result.url !== node.result.url
+      if (meta.projectReferenceProxy === true || mirrors.has(node.id) ||
+        (source && !mirrors.has(source.id) && !differentFile)) continue
       const category = categoryOf(node)
       const matched = category && category !== 'audio' ? resolveVersion(node) : undefined
       const name = matched?.name || node.title.trim()
@@ -142,11 +167,23 @@ export function mergeVideoAssetCatalog(cards: readonly DramaVideoAsset[], canvas
         ...(card?.sourceAssetId ? { sourceAssetId: card.sourceAssetId } : {}),
         ...(node.result?.url ? { imageUrl: node.result.url } : {}) }
       rows.push(row)
-      if (card) {
+      if (category !== 'audio') {
+        const key = normalized(name)
+        visualNames.set(key, (visualNames.get(key) ?? 0) + 1)
+        const approved = projectId && !node.result && matchTemplateCard(node, cards, projectId, canvas.id)
+        if (approved) {
+          row.templateCard = approved
+          templates.push(row)
+        }
+      }
+      // The template is not an owner of the published file, even when both IDs already agree.
+      if (card && !row.templateCard) {
         local.set(id, [...(local.get(id) ?? []), row])
         if (!sceneCanvas) projectWide.add(row)
       }
     }
+    // A real namesake or another pending local image must still require an explicit choice.
+    for (const row of templates) if (visualNames.get(normalized(row.name)) !== 1) delete row.templateCard
   }
   for (const card of cards) {
     const matches = local.get(card.id) ?? []
@@ -176,21 +213,37 @@ export function projectVideoAssetCatalog(projectId: string, expectedCanvasId: st
   return mergeVideoAssetCatalog(assets, state.canvases.map(canvas => ({
     id: canvas.id, name: canvas.name, nodes: canvas.id === expectedCanvasId && proposedNodes ? proposedNodes :
       canvas.id === state.activeCanvasId ? live.nodes : canvas.snapshot.nodes,
-  })))
+  })), projectId)
 }
 
 export function readCanvasVideoAssetCatalog(data: Record<string, unknown>, background?: readonly SceneNodes[]) {
   const library = Array.isArray(data.assets) ? data.assets as DramaVideoAsset[] : []
-  const catalog = background ? mergeVideoAssetCatalog(library, background) : projectVideoAssetCatalog(clean(data.projectId), clean(data.expectedCanvasId), library)
+  const projectId = clean(data.projectId)
+  const catalog = background ? mergeVideoAssetCatalog(library, background, projectId) : projectVideoAssetCatalog(projectId, clean(data.expectedCanvasId), library)
   const scene = clean(data.scene)
   const target = (background ?? useProjectCanvasStore.getState().canvases).find(canvas => canvas.id === scene)
   const rows = scene ? catalog.map(row => {
     const rank = target && isCanvasVideoAsset(row, target.id) ? 4 : target && row.canvasIds.includes(target.id) ? 3 : videoSceneMatchRank(target?.name ?? scene, row.sceneIds)
-    return { row, rank: rank || (!row.sceneIds.length && !row.canvasIds.length ? 1 : 0) }
+    return { row, rank }
   }).filter(item => item.rank).sort((a, b) => b.rank - a.rank).map(item => item.row) : catalog
+  if (scene) {
+    // Placing a copy on another canvas must not narrow a project-wide card's scope.
+    const visible = new Set(rows.filter(row => row.libraryCard).map(row => row.id))
+    for (const card of library) {
+      if (!card.sceneIds.length && !card.canvasIds.length && !visible.has(card.id)) rows.push(card)
+    }
+  }
+  // Advertise the actual card, not a fictitious file on the empty node. Deduplicate before paging.
+  const seen = new Set<string>()
+  const available = rows.map((row): VideoCatalogAsset => row.templateCard ?? row).filter(row => {
+    if (row.nodeId) return true
+    if (seen.has(row.id)) return false
+    seen.add(row.id)
+    return true
+  })
   const offset = typeof data.offset === 'number' ? data.offset : 0
   const limit = typeof data.limit === 'number' ? data.limit : 100
-  const assets = rows.slice(offset, offset + limit).map(({ id, name, aliases, category, sceneIds, canvasIds, nodeId, imageUrl }) =>
+  const assets = available.slice(offset, offset + limit).map(({ id, name, aliases, category, sceneIds, canvasIds, nodeId, imageUrl }) =>
     ({ id, name, aliases, category, sceneIds, canvasIds, hasReferenceMedia: !!imageUrl, ...(nodeId ? { nodeId } : {}) }))
-  return { assets, nextOffset: offset + assets.length < rows.length ? offset + assets.length : null }
+  return { assets, nextOffset: offset + assets.length < available.length ? offset + assets.length : null }
 }

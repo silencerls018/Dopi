@@ -3,7 +3,7 @@ import { IconBox, IconBuildingSkyscraper, IconPhoto, IconPhotoPlus, IconUser } f
 import { DramaAssetGallery } from './DramaAssetGallery'
 import { addDramaCandidate, cleanDramaErrorText, dramaGenerationErrorText, recoverDramaGeneration, selectDramaImage, setProvisionalDramaImage, type DramaGenerationRecord } from './generation'
 import { dramaReservedAssetNames, dramaTurnaroundBase, namedDramaImages } from '../../../electron/shared/drama/imageVersions'
-import { useActiveDramaGenerationAssets, type LibraryDocument, type LibrarySession } from './librarySession'
+import { categoryNames, useActiveDramaGenerationAssets, type LibraryDocument, type LibrarySession } from './librarySession'
 import { dramaAssetPromptVersions, type DramaAsset } from './model'
 import { dramaPromptReadingVersions, inspectDramaPromptText } from '../../../electron/shared/drama/promptLanguage'
 import { getDramaStatePromptText } from '../../../electron/shared/drama/statePromptText'
@@ -14,6 +14,9 @@ import { bindDramaImage, importDramaImage, type DramaImageRef } from './persiste
 import { characterContinuity } from './characterContinuity'
 import { DramaPreviewImage } from './DramaPreviewImage'
 import { DramaImageChoice, type DramaImageCanvasTarget } from './DramaImageChoice'
+import { useProjectCanvasStore } from '../project/projectCanvasStore'
+import { useGenerationCanvasStore } from '../generationCanvas/store/generationCanvasStore'
+import { categoryForAsset } from '../assets/categorySource'
 import { removeDramaCandidate } from './candidateReviewDraft'
 import { DramaWritingPreview } from './DramaWritingPreview'
 import { CharacterLookbook } from './CharacterLookbook'
@@ -109,6 +112,26 @@ function Inspector({ session, doc, asset, canvasTarget, onScene, onGenerate, onT
   }
   const record = doc.generation[asset.id]
   const selected = record?.selected
+  const home = useProjectCanvasStore(state => state.projectId === session.projectId ?
+    state.canvases.find(entry => entry.dramaCategoryLinks?.some(link => link.assetId === asset.id)) : undefined)
+  const nodeId = home?.dramaCategoryLinks?.find(link => link.assetId === asset.id)?.nodeId
+  const inCategory = (node: { id: string; categoryId?: string }) =>
+    node?.id === nodeId && node?.categoryId === categoryForAsset[asset.category]
+  const onCurrent = home?.id === canvasTarget?.id
+  const onCanvas = useGenerationCanvasStore(state => !!nodeId && onCurrent && state.nodes.some(inCategory))
+  const location = home && nodeId && (onCurrent ? onCanvas : home.snapshot.nodes.some(inCategory))
+  function locate() {
+    if (!location || !home || !nodeId || !canvasTarget) return
+    const canvasId = home.id
+    const project = useProjectCanvasStore.getState()
+    const nodes = canvasId === project.activeCanvasId ? useGenerationCanvasStore.getState().nodes :
+      project.canvases.find(entry => entry.id === canvasId)?.snapshot.nodes
+    if (project.projectId !== session.projectId || !nodes?.some(inCategory)) {
+      setError('该分类中的节点已移除或移动，请重新选择素材。')
+      return
+    }
+    canvasTarget.reveal(nodeId, canvasId)
+  }
   const wardrobe = wardrobeEditPrompt(asset)
   const dirty = Object.keys(draft).length > 0
   const setField = (field: Editable, value: string) => setDraft(previous => {
@@ -215,6 +238,8 @@ function Inspector({ session, doc, asset, canvasTarget, onScene, onGenerate, onT
           <small className="inspector-image-status" data-status={record?.status ?? 'idle'}>{versions.length ? `已存 ${versions.length} 张 · ` : ''}{generationState}</small>
         </div>
         <div className="inspector-actions">
+          {location && canvasTarget && !asset.archived && <button type="button" data-locate-drama-asset={asset.id}
+            disabled={busy || dirty} onClick={locate}>定位到{categoryNames[asset.category]}</button>}
           <button disabled={busy || activeTask || asset.archived} onClick={event => { setError(''); setPicker({ trigger: event.currentTarget }) }}>
             <IconPhotoPlus size={16} aria-hidden="true" />添加候选图
           </button>

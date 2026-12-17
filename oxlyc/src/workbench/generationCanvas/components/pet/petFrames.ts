@@ -14,7 +14,7 @@ import type { ToyFloor } from './petToyPlay'
 import type { Plaything } from './petPlaythings'
 import type { Snack } from './petGnaw'
 import type { VisitFrame } from './petVisits'
-import type { Beat, PetStory, PlayMemory } from './petStories'
+import type { Beat, PeekPhase, PetStory, PlayMemory } from './petStories'
 
 export type PetAction = 'home' | 'pat' | 'nap' | 'off'
 export type PetMemory = PlayMemory & { feet?: PetPoint; napUntil?: number; greeted?: boolean; lastAside?: number; bunny?: boolean; flower?: Choice }
@@ -28,6 +28,7 @@ export type PetFrame = {
   running?: boolean
   heading?: number
   edge?: PetHideout['edge']
+  peek?: PeekPhase
   rim?: PetHideout['edge']
   trick?: Trick
   snack?: Snack

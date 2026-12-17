@@ -9,6 +9,7 @@ import { getActiveWorkbenchProjectId, isWorkbenchProjectPersistenceReady, persis
 import { getActiveProjectCanvasIdentity } from '../../project/projectCanvasIdentity'
 import type { GenerationCanvasNode } from '../model/generationCanvasTypes'
 import { addVideoAudioSplitResult } from './videoAudioSplitResult'
+import { validCleanup, validSteps, type AudioAction, type AudioStep } from '../../../../electron/shared/audioCleanup'
 
 export const useVideoAudioSplitStore = create<{ jobs: VideoAudioSplitJob[] }>(() => ({ jobs: [] }))
 const delivered = new Set<string>()
@@ -18,18 +19,27 @@ function remember(job: VideoAudioSplitJob) {
   useVideoAudioSplitStore.setState(state => ({ jobs: [job, ...state.jobs.filter(item => item.requestId !== job.requestId)] }))
 }
 
-export async function startNodeVideoAudioSplit(node: GenerationCanvasNode): Promise<void> {
+// Read from this exact result. Replacing a clip or switching versions must not
+// leave behind disabled actions from an older result on the same node.
+export function appliedAudioSteps(node: GenerationCanvasNode): AudioStep[] {
+  const params = node.result?.provenance?.params
+  return params?.action === 'audio-cleanup' && validSteps(params.audioSteps) ? params.audioSteps : []
+}
+
+export async function startNodeVideoAudioSplit(node: GenerationCanvasNode, action?: AudioAction): Promise<void> {
   const projectId = getActiveWorkbenchProjectId(), canvas = getActiveProjectCanvasIdentity()
   const api = getDesktopBridge()?.video?.splitAudio
-  if (!api || !projectId || !canvas || !node.result?.url || node.result.type !== 'video') {
-    toast(i18n.t('generationCommon.videoSplit.unavailable'), 'error'); return
+  const cleanup = action && { action, previous: appliedAudioSteps(node) }
+  if (cleanup && !validCleanup(cleanup)) return
+  if (!api || !projectId || !canvas || !node.result?.url || node.result.type !== (cleanup ? 'audio' : 'video')) {
+    toast(i18n.t(cleanup ? 'assetLibrary.cleanup.unavailable' : 'generationCommon.videoSplit.unavailable'), 'error'); return
   }
   const key = `${projectId}/${canvas.id}/${node.id}`
   if (starting.has(key)) return
   starting.add(key)
   try {
     remember(await api.start({ requestId: crypto.randomUUID(), projectId, canvasId: canvas.id, sceneName: canvas.name,
-      sourceNodeId: node.id, sourceResultId: node.result.id, sourceUrl: node.result.url }))
+      sourceNodeId: node.id, sourceResultId: node.result.id, sourceUrl: node.result.url, ...(cleanup && { cleanup }) }))
   } catch (error) { toast(String(error), 'error') }
   finally { starting.delete(key) }
 }
@@ -43,7 +53,7 @@ export async function cancelNodeVideoAudioSplit(job: VideoAudioSplitJob): Promis
   catch (error) { toast(String(error), 'error') }
 }
 
-/** Keep completed jobs pending until their owning canvas is ready and the paired nodes are saved. */
+/** Keep completed jobs pending until their owning canvas is ready and the audio node is saved. */
 export function useVideoAudioSplitDelivery(enabled = true): void {
   const projectId = useProjectCanvasStore(state => state.projectId)
   const canvasId = useProjectCanvasStore(state => state.activeCanvasId)
@@ -78,10 +88,13 @@ export function startVideoAudioSplitDelivery(projectId: string, canvasId: string
           if (result === 'deferred') continue
           delivered.add(job.requestId)
           if (result === 'source_missing') {
-            if (!reported.has(job.requestId)) { reported.add(job.requestId); toast(i18n.t('generationCommon.videoSplit.sourceMissing'), 'info') }
+            if (!reported.has(job.requestId)) {
+              reported.add(job.requestId)
+              toast(i18n.t(job.cleanup ? 'assetLibrary.cleanup.missing' : 'generationCommon.videoSplit.sourceMissing'), 'info')
+            }
             await api.acknowledge(job)
           } else {
-            if (result === 'added') toast(i18n.t('generationCommon.videoSplit.done'), 'success')
+            if (result === 'added') toast(i18n.t(job.cleanup ? 'assetLibrary.cleanup.done' : 'generationCommon.videoSplit.done'), 'success')
             const saved = await persistActiveWorkbenchProjectNow()
             if (saved?.id === projectId) await api.acknowledge(job)
           }

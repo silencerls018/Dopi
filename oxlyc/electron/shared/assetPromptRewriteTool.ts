@@ -5,7 +5,7 @@ export const WRITING_SELECTION_PATH = 'dopi://asset-writing/selection'
 export const assetPromptRewriteGuidance =
   '给已入库资产写词、补词或重写提示词，用 ' + ASSET_PROMPT_REWRITE_TOOL + '。用户要调整一张已有卡的原词时，用 read_card(assetId 或 assetName) 核对唯一卡片，以该卡的现有正文为底稿；多张匹配时先询问。只想看文字、复制或贴给用户时直接回复。画布用户要求保存到这张卡时，用 update_card，复制 read_card 返回的 scope、version，只在 edits 中提交要求修改的语种。项目 BOT 用 read 和 submit 暂存待采纳候选。version_conflict 后按 read 重读并根据最新原词重写。' +
   '询问全剧资产装了哪些写词 Skill 或当前用哪个时，调用 material(path="' + WRITING_SELECTION_PATH + '")，按项目实际名称和设置回答。成批写作时用 read 查正式资产库，点名 Skill 时传 promptSkill。' +
-  '收到 writing_skill_required 后等待用户选择。宿主已显示问题时结束本轮；需在聊天中询问时列出回执中全剧资产的写词 Skill 名称。收到选择后沿用原卡片范围并以所选 ID 作为 promptSkill 执行 read、material 和 submit。' +
+  '收到 writing_skill_required 后等待用户选择。已显示写词选择卡时结束本轮，不复述选项、内部参数或重试过程。仅在没有选择卡时逐行列出回执中的写词 Skill 名称，同名项用来源或文件名区分。收到选择后沿用原卡片范围并以所选 ID 作为 promptSkill 执行 read、material 和 submit。' +
   '按用户指定范围，用现有卡片 ID 选择资产；“全部重写”覆盖全部在用卡，“为这个资产写”只选对应卡。' +
   '跟随上一条明确的对象理解“ksrmj 写词”等简短回复。写作前用 material 读取 read 返回的 SKILL.md 或 writing-rules，按入口指引读取所需资料；同一规则正文已在当前上下文时可以复用。根据现有卡片资料按规则写作，按页用 submit 暂存候选。完成后告知用户在资产库“批量写提示词”查看并采纳。' +
   '这个流程复用现有卡片，只处理提示词，保留原剧本和场次。用户指向画布节点并要求修改节点里的词时，读取并编辑该节点；独立创作单条提示词时直接在聊天交付。'

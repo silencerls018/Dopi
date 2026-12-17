@@ -6,6 +6,7 @@ import type { ConnectionAnchorSide } from '../store/canvasStoreTypes'
 import { shouldFinishCanvasConnection } from './canvasPointerGestureModel'
 import { useGenerationCanvasStore } from '../store/generationCanvasStore'
 import { dropCanvasConnectionOnChat } from './canvasChatConnectionTarget'
+import { createPetHandoff } from './pet/petHandoff'
 
 type Offset = { x: number; y: number }
 
@@ -78,39 +79,50 @@ export function useDragToConnect({
       setHoveredConnectionTargetId(null)
       return undefined
     }
+    const stage = stageRef.current
+    const { selectedNodeIds } = useGenerationCanvasStore.getState()
+    // A selection handle represents a whole batch. Never pin just its first
+    // member. Either port of an individual card can hand that card to Ranran.
+    const batch = selectedNodeIds.length > 1 && selectedNodeIds.includes(pendingConnectionSourceId)
+    const handoff = stage && !batch ? createPetHandoff(stage, pendingConnectionSourceId, pendingConnectionSourceSide) : undefined
     let frame: number | null = null
-    let pending: Offset | null = null
-    let pendingClientPoint: Offset | null = null
+    let pointer: Pick<PointerEvent, 'clientX' | 'clientY'>
+    const clearHover = () => {
+      if (frame !== null) window.cancelAnimationFrame(frame)
+      frame = null
+      handoff?.cancel()
+      setHoveredConnectionTargetId(null)
+    }
     const handleMove = (event: PointerEvent) => {
-      if (!stageRef.current) return
-      const rect = stageRef.current.getBoundingClientRect()
-      const o = offsetRef.current
-      const z = zoomRef.current
-      pending = { x: (event.clientX - rect.left - o.x) / z, y: (event.clientY - rect.top - o.y) / z }
-      pendingClientPoint = { x: event.clientX, y: event.clientY }
+      pointer = event
       if (frame !== null) return
       frame = window.requestAnimationFrame(() => {
         frame = null
-        if (pending) setPendingCursorPos(pending)
-        if (pendingClientPoint) {
-          const candidate = findConnectionTargetNodeId(
-            pendingClientPoint.x,
-            pendingClientPoint.y,
-            pendingConnectionSourceId,
-          )
-          const supported = candidate && canCompleteNodeConnection(candidate) ? candidate : null
-          setHoveredConnectionTargetId((current) => current === supported ? current : supported)
-        }
+        if (!stageRef.current) return
+        const rect = stageRef.current.getBoundingClientRect()
+        const o = offsetRef.current
+        const z = zoomRef.current
+        const { clientX, clientY } = pointer
+        // The ribbon takes over the preview all the way to the hair clip.
+        const overPet = handoff?.move(pointer)
+        setPendingCursorPos(overPet ? null : { x: (clientX - rect.left - o.x) / z, y: (clientY - rect.top - o.y) / z })
+        const candidate = overPet ? null : findConnectionTargetNodeId(clientX, clientY, pendingConnectionSourceId)
+        const supported = candidate && canCompleteNodeConnection(candidate) ? candidate : null
+        setHoveredConnectionTargetId((current) => current === supported ? current : supported)
       })
     }
     const handleUp = (event: PointerEvent) => {
       // A right-button chord may cancel before React has removed this document listener.
-      if (useGenerationCanvasStore.getState().pendingConnectionSourceId !== pendingConnectionSourceId) return
+      const state = useGenerationCanvasStore.getState()
+      if (state.pendingConnectionSourceId !== pendingConnectionSourceId) return
       if (!shouldFinishCanvasConnection(event.button, event.defaultPrevented)) return
-      if (dropCanvasConnectionOnChat(event.clientX, event.clientY, pendingConnectionSourceId)) {
+      // Resolve the release point even when the last move hasn't painted yet.
+      // The handoff opens a local draft and must never create a graph edge.
+      if (dropCanvasConnectionOnChat(event.clientX, event.clientY, pendingConnectionSourceId) ||
+          (handoff && state.nodes.some(node => node.id === pendingConnectionSourceId) && handoff.drop(event))) {
+        clearHover()
         cancelConnection()
         setPendingCursorPos(null)
-        setHoveredConnectionTargetId(null)
         return
       }
       // 命中用**真实渲染的节点 DOM**（松手处完整元素栈），不再用名义尺寸算 AABB——
@@ -145,7 +157,7 @@ export function useDragToConnect({
         }
       }
       setPendingCursorPos(null)
-      setHoveredConnectionTargetId(null)
+      clearHover()
     }
     const handleCancel = () => cancelConnection()
     const handleKeyDown = (event: KeyboardEvent) => { if (event.key === 'Escape') cancelConnection() }
@@ -160,8 +172,7 @@ export function useDragToConnect({
       document.removeEventListener('keydown', handleKeyDown)
       document.removeEventListener('pointermove', handleMove)
       document.removeEventListener('pointerup', handleUp)
-      if (frame !== null) window.cancelAnimationFrame(frame)
-      setHoveredConnectionTargetId(null)
+      clearHover()
     }
   }, [pendingConnectionSourceId, pendingConnectionSourceSide, cancelConnection, onDropOnGroup, onDropOnEmpty, readOnly, offsetRef, stageRef, zoomRef])
 

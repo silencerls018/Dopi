@@ -40,7 +40,8 @@ function createShortcut(app, shell, language) {
     if (fs.existsSync(link)) {
       const current = shell.readShortcutLink(link)
       if (current.target.toLowerCase() !== target.toLowerCase() || current.args !== args) return { ok: false, code: 'conflict' }
-      const oldIcon = path.join(app.getPath('userData'), 'local-player.ico')
+      // Older shortcuts were created from the workbench profile.
+      const oldIcon = path.join(app.getPath('userData'), '..', 'music-workbench', 'local-player.ico')
       if (current.icon?.toLowerCase() !== oldIcon.toLowerCase()) return { ok: true }
       const updated = shell.writeShortcutLink(link, 'update', { icon: playerIcon(app), iconIndex: 0 })
       return updated ? { ok: true } : { ok: false, code: 'failed' }

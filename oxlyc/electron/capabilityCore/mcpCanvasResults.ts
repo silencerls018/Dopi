@@ -44,6 +44,16 @@ export function canvasRejectionReceipt(error: unknown) {
 // （标准）与 openai/outputTemplate（ChatGPT 别名）。always 附——宿主不支持则忽略这些附加字段（spec 设计），
 // 跨 Claude/ChatGPT/参考宿主通用（P4）；不 gate on 客户端声明，否则 ChatGPT 不声明该扩展就拿不到 widget。
 export async function buildToolResultPayload(transport: McpTransport, toolName: string, args: Record<string, unknown>, result: unknown): Promise<Record<string, unknown>> {
+  // The host has already delivered the full directory to the originating UI.
+  // Keep the follow-up instructions, not a second directory or stale attachment IDs.
+  if (transport.canvasTaskAuthorization && (toolName === DRAMA_ANALYSIS_TOOL || toolName === assetPromptRewriteTool.name)
+    && result && typeof result === 'object' && 'status' in result && result.status === 'writing_skill_required') {
+    const receipt = result as { question?: { writingSkillPicker?: boolean; sourceTitle?: string }; alreadyAsked?: boolean; guide?: string; instruction?: string }
+    if (receipt.question?.writingSkillPicker || receipt.alreadyAsked) {
+      return { content: [{ type: 'text', text: JSON.stringify({ status: result.status, instruction: receipt.instruction,
+        guide: receipt.guide, sourceTitle: receipt.question?.sourceTitle }) }] }
+    }
+  }
   if (toolName === assetPromptRewriteTool.name && args.action === 'material' && result && typeof result === 'object' && 'data' in result) {
     const image = result as { data?: string; mimeType?: string }
     if (typeof image.data !== 'string' || !image.mimeType?.startsWith('image/')) throw new Error('写词 Skill 参考图无效')

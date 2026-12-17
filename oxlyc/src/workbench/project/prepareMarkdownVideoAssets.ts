@@ -31,19 +31,20 @@ export async function prepareMarkdownVideoAssets(origin: Origin, source: Generat
   const store = useGenerationCanvasStore.getState()
   const connected = new Set(store.edges.filter(e => e.source === source.id && (!e.mode || e.mode === 'reference')).map(e => e.target))
   const videos = store.nodes.filter(n => connected.has(n.id) && n.kind === 'video' && n.meta?.markdownPromptSourceNodeId === source.id)
-  const entries: { key: string; option: LinkedMarkdownPromptOption; bindings?: unknown }[] = []
+  const entries: { key: string; option: LinkedMarkdownPromptOption; bindings?: unknown; pendingChoices?: unknown }[] = []
   for (const option of options) {
     if (input.optionId && option.id !== input.optionId) continue
     const existing = videos.filter(n => n.meta?.markdownPromptOptionId === option.id)
     if (input.refresh) {
-      for (const node of existing) entries.push({ key: node.id, option, bindings: node.meta?.videoAssetBindings })
+      for (const node of existing) entries.push({ key: node.id, option, bindings: node.meta?.videoAssetBindings,
+        pendingChoices: node.meta?.magicReferencePendingChoices })
     } else if (!existing.length && (input.kind ?? option.kind) === 'video') {
       entries.push({ key: option.id, option })
     }
   }
   if (!entries.length) return new Map()
-  const results = await prepareVideoAssetPrompts(origin.projectId, origin.canvasId, entries.map(({ option, bindings }) => ({
-    prompt: option.text, scene: option.scene, bindings,
+  const results = await prepareVideoAssetPrompts(origin.projectId, origin.canvasId, entries.map(({ option, bindings, pendingChoices }) => ({
+    prompt: option.text, scene: option.scene, bindings, pendingChoices,
   })), 'draft')
   origin.assertCurrent()
   return new Map(entries.map(({ key }, index) => [key, results[index]]))
@@ -61,7 +62,8 @@ export function fillConnectedMarkdownPrompt(get: typeof useGenerationCanvasStore
     return
   }
   const origin = captureMarkdownSource(sourceId)
-  void prepareVideoAssetPrompts(origin.projectId, origin.canvasId, [{ prompt: option.text, scene: option.scene }], 'draft')
+  void prepareVideoAssetPrompts(origin.projectId, origin.canvasId, [{ prompt: option.text, scene: option.scene,
+    pendingChoices: target.meta?.magicReferencePendingChoices }], 'draft')
     .then(([prepared]) => {
       const latest = get()
       if (selectedLinkedMarkdownPrompt(origin.assertCurrent())?.id !== option.id ||

@@ -2,7 +2,7 @@ import { listNativeCanvasSkills } from "../ai/nativeCanvas/skills";
 import { hiddenInstalledWritingSkills, projectWritingSelection } from "./writingSettings";
 import { isDirectoryWritingSkill, listDirectoryWritingSkills } from "./writingDirectory";
 
-type WritingChoice = { id: string; name: string; description?: string; source: string; fileName?: string };
+type WritingChoice = { id: string; name: string; displayName?: string; description?: string; source: string; fileName?: string };
 const tableRules: WritingChoice = { id: "", name: "按总表规则写词", source: "总表" };
 
 function installedWritingChoices(): WritingChoice[] {
@@ -10,7 +10,7 @@ function installedWritingChoices(): WritingChoice[] {
   return [
     ...listDirectoryWritingSkills().map(({ id, name, description, fileName }) => ({ id, name, description, fileName, source: "写词目录" })),
     ...listNativeCanvasSkills().filter(s => s.source === "user" && s.name !== "drama-master-table" && !hidden.has(s.id))
-      .map(({ id, name, description }) => ({ id, name, description, source: "画布技能库" })),
+      .map(({ id, name, displayName, description }) => ({ id, name, ...(displayName && { displayName }), description, source: "画布技能库" })),
   ];
 }
 

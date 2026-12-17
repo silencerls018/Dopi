@@ -1,7 +1,19 @@
-/* global document, window */
+/* global document, window, getComputedStyle */
 import assert from 'node:assert/strict'
 import path from 'node:path'
 import { withProductionFixture } from './productionFixture.mjs'
+import { mediaRequest } from '../../resources/doubao-bridge/media.mjs'
+
+// Exercise the production skill payload without sending the request to an account.
+async function videoMessage(page) {
+  const { input, choices } = await page.evaluate(() => window.doubaoPicker.videoRequest())
+  const { message, mediaAbility } = mediaRequest(input, choices)
+  const params = JSON.parse(mediaAbility.ability_param)
+  assert.equal(message, '生成视频：' + params.input_box_content.user_input_content)
+  assert.ok(message.includes('\n' + input.prompt + '\n'))
+  assert.match(message, /严格按照我的提示词原文生成视频，不要改写.*。$/)
+  return message
+}
 
 await withProductionFixture('tests/ux/doubao-media-picker.fixture.tsx', 'doubao-media-picker', async (page, { base, output }) => {
   page.setDefaultTimeout(6000)
@@ -54,18 +66,36 @@ await withProductionFixture('tests/ux/doubao-media-picker.fixture.tsx', 'doubao-
     await picker.filter({ hasText: name }).waitFor()
     await panel.getByRole('button', { name: '生成参数', exact: true }).click()
     await page.getByText('16:9', { exact: true }).waitFor()
-    await page.getByText(kind === 'image' ? '透明背景' : '15s', { exact: true }).waitFor()
+    if (kind === 'image') await page.getByText('透明背景', { exact: true }).waitFor()
     if (kind === 'video') {
-      await page.getByText('期望分辨率（仅写入提示词）', { exact: true }).waitFor()
-      for (const quality of ['480p', '1080p', '720p']) {
-        await page.getByText(quality, { exact: true }).click()
-        assert.equal((await snapshot()).meta.native_resolution, quality)
+      const dialog = page.locator('[data-generation-parameter-panel]')
+      const summary = panel.locator('[data-inline-summary]')
+      const ratios = dialog.locator('.node-inline-parameter-grid')
+      const resolution = dialog.getByRole('group', { name: '清晰度' })
+      const duration = dialog.getByRole('slider', { name: '时长(秒)' })
+      await duration.waitFor()
+      assert.equal(await duration.inputValue(), '15')
+      assert.match(await summary.innerText(), /默认 · 15s · 1个/)
+      assert.match(await videoMessage(page), /Seedance 2\.0 Fast.*15 秒.*分辨率为默认。/)
+      assert.deepEqual((await ratios.locator('button').allTextContents()).slice(0, 3), ['16:9', '21:9', '9:16'])
+      assert.equal(await ratios.evaluate(el => getComputedStyle(el).gridTemplateColumns.split(' ').length), 3)
+      assert.ok(await dialog.locator('[data-inline-quantity]').isVisible())
+      assert.ok(await dialog.evaluate(el => el.scrollHeight <= el.clientHeight + 1))
+      for (const quality of ['480p', '1080p', '默认', '720p']) {
+        const option = resolution.getByRole('button', { name: quality, exact: true })
+        await option.click()
+        assert.equal((await snapshot()).meta.native_resolution, quality === '默认' ? '' : quality)
+        assert.equal(await option.getAttribute('aria-pressed'), 'true')
+        assert.ok((await summary.innerText()).includes(quality))
+        assert.ok((await videoMessage(page)).includes(quality === '默认' ? '分辨率为默认。' : '分辨率为 ' + quality + '。'))
       }
-      await page.getByText('16:9', { exact: true }).click()
-      await page.getByText('4s', { exact: true }).click()
+      await ratios.getByText('16:9', { exact: true }).click()
+      await duration.press('Home')
       assert.equal((await snapshot()).meta.native_duration, 4)
       assert.equal((await snapshot()).meta.native_aspect_ratio, '16:9')
       assert.equal((await snapshot()).meta.native_resolution, '720p')
+      assert.equal(await summary.innerText(), '16:9 · 720p · 4s · 1个')
+      assert.match(await videoMessage(page), /Seedance 2\.0 Fast.*4 秒.*文生视频.*16:9.*分辨率为 720p。/)
       assert.equal((await snapshot()).prompt, '保留这段提示词')
     }
     await page.screenshot({ path: path.join(output, `doubao-${kind}-params.png`), animations: 'disabled' })
@@ -81,6 +111,7 @@ await withProductionFixture('tests/ux/doubao-media-picker.fixture.tsx', 'doubao-
       assert.equal(await page.getByText('透明背景', { exact: true }).count(), 0)
       await page.keyboard.press('Escape')
     } else {
+      assert.match(await videoMessage(page), /Seedance 2\.0 Mini.*分辨率为默认。/)
       await panel.locator('.ProseMirror').fill('@Valeria Vance')
       await panel.locator('[data-smart-reference-trigger]').click()
       const report = page.getByRole('dialog', { name: '素材连线结果' })
@@ -126,9 +157,10 @@ await withProductionFixture('tests/ux/doubao-media-picker.fixture.tsx', 'doubao-
     if (kind === 'video') {
       await page.keyboard.press('Escape')
       const overlay = page.locator('[data-node-id="target"] .generation-canvas-v2-node__generating-overlay')
-      for (const [stage, message] of [['accepted', '豆包已受理'], ['confirmation', '请在豆包中确认'], ['checking', '重新查询']]) {
+      for (const [stage, message] of [['accepted', '豆包已受理'], ['confirmation', '核对豆包的确认请求'], ['attention', '请查看豆包原对话'], ['checking', '重新查询']]) {
         await page.evaluate(value => window.doubaoPicker.observe(value), stage)
         await overlay.getByText(message, { exact: false }).waitFor()
+        assert.doesNotMatch(await overlay.innerText(), /仍在查询|会继续查询/)
       }
       await page.evaluate(() => window.doubaoPicker.observe('paused'))
       await page.getByText(/豆包已受理，暂时无法确认进度/).waitFor()
@@ -136,6 +168,125 @@ await withProductionFixture('tests/ux/doubao-media-picker.fixture.tsx', 'doubao-
       assert.equal(await page.getByRole('button', { name: '重试', exact: true }).count(), 0)
       await page.screenshot({ path: path.join(output, 'doubao-video-recover.png'), animations: 'disabled' })
       console.log('PASS: delayed video, confirmation and interrupted observation use the original task controls.')
+
+      const calls = () => page.evaluate(() => window.doubaoPicker.calls())
+      await page.evaluate(() => window.doubaoPicker.pause('confirmation'))
+      const legacy = page.getByRole('status', { name: '豆包等待确认' })
+      await legacy.getByText(/查询只读取结果/).waitFor()
+      await legacy.getByRole('button', { name: '核对豆包回复' }).waitFor()
+      assert.equal(await legacy.getByRole('button', { name: '确认生成' }).count(), 0)
+      assert.equal((await calls()).reviews.length, 0)
+      await toggle(true)
+      await page.evaluate(() => window.doubaoPicker.pause('parameters'))
+      const confirmation = page.getByRole('status', { name: '豆包 · 确认视频参数' })
+      const confirm = confirmation.getByRole('button', { name: '确认生成', exact: true })
+      await confirmation.getByText(/只发送一次确认，可能消耗豆包额度/).waitFor()
+      await confirmation.getByText(/镜头缓慢推进/).waitFor()
+      await confirmation.getByText(/\d\d:\d\d 发起/).waitFor()
+      await overlay.waitFor({ state: 'hidden' })
+      assert.doesNotMatch(await confirmation.innerText(), /超时|失败|仍在查询|重试|复制确认语|fixture-review/)
+      const target = { projectId: 'fixture', taskId: 'media-12345678-1234-4132-8987-000000000001', nodeId: 'target' }
+      const readOnly = { queries: [], submissions: 0, grants: [], confirmations: [], reviews: [target] }
+      assert.deepEqual(await calls(), readOnly)
+      await confirmation.screenshot({ path: path.join(output, 'doubao-video-confirmation.png'), animations: 'disabled' })
+      await page.evaluate(() => document.documentElement.setAttribute('data-mantine-color-scheme', 'dark'))
+      await confirmation.screenshot({ path: path.join(output, 'doubao-video-confirmation-dark.png'), animations: 'disabled' })
+      await confirm.evaluate(button => button.click())
+      assert.deepEqual(await calls(), readOnly, 'A synthetic click must never authorize a reply')
+      await confirmation.getByRole('button', { name: '查询结果', exact: true }).click()
+      await page.waitForFunction(() => window.doubaoPicker.calls().queries.length && window.doubaoPicker.snapshot().status === 'recoverable')
+      await confirmation.getByText(/镜头缓慢推进/).waitFor()
+      const audit = await calls()
+      assert.equal(audit.queries.length, 1)
+      assert.deepEqual(audit.reviews, [target, target], 'A recheck must fetch a fresh review even when the pause reason is unchanged')
+      const { taskId, modelKey, vendor: originalVendor, taskKind, resumeDoubao } = audit.queries[0]
+      assert.deepEqual({ taskId, modelKey, vendor: originalVendor, taskKind, resumeDoubao }, {
+        taskId: 'media-12345678-1234-4132-8987-000000000001', modelKey: vendor + '/seedance-2.0-fast',
+        vendor, taskKind: 'image_to_video', resumeDoubao: true,
+      })
+      assert.equal(audit.grants.length + audit.confirmations.length + audit.submissions, 0)
+      await page.evaluate(() => window.doubaoPicker.language('en'))
+      const english = page.getByRole('status', { name: 'Doubao · Video settings' })
+      await english.getByRole('button', { name: 'Generate' }).waitFor()
+      await page.evaluate(() => window.doubaoPicker.compact(240, 120))
+      await page.waitForFunction(() => document.querySelector('[role="status"][aria-label="Doubao · Video settings"]').clientWidth <= 240)
+      await english.screenshot({ path: path.join(output, 'doubao-video-confirmation-en-small.png'), animations: 'disabled' })
+      assert.ok(await english.locator('p').evaluate(p => {
+        const body = p.parentElement
+        body.scrollTop = 30
+        return body.clientHeight >= 16 && body.scrollTop > 0
+      }))
+      await english.getByRole('button', { name: 'Generate' }).click({ trial: true })
+      await english.getByRole('button', { name: 'Check' }).click({ trial: true })
+      await english.getByRole('button', { name: 'Dismiss' }).click({ trial: true })
+      await page.evaluate(() => window.doubaoPicker.pause('continued'))
+      const continued = page.getByRole('status', { name: 'New messages in Doubao' })
+      await continued.getByRole('button', { name: 'Import video' }).click({ trial: true })
+      assert.equal(await continued.getByRole('button', { name: 'Generate' }).count(), 0)
+      const chooser = page.waitForEvent('filechooser')
+      await continued.getByRole('button', { name: 'Import video' }).click()
+      await (await chooser).setFiles([])
+      await continued.getByRole('button', { name: 'Check original task' }).click({ trial: true })
+      await page.evaluate(() => { window.doubaoPicker.language('zh-CN'); window.doubaoPicker.compact(520, 293) })
+      await page.getByRole('status', { name: '原对话有新消息' }).screenshot({ path: path.join(output, 'doubao-video-continued.png'), animations: 'disabled' })
+      await page.evaluate(() => { window.doubaoPicker.language('en'); window.doubaoPicker.compact(240, 120) })
+      assert.deepEqual(await calls(), audit)
+      await page.evaluate(() => window.doubaoPicker.pause('attention'))
+      await page.getByRole('status', { name: 'Review Doubao’s reply' }).getByRole('button', { name: 'Dismiss' }).waitFor()
+      await page.evaluate(() => window.doubaoPicker.language('zh-CN'))
+      const attention = page.getByRole('status', { name: '请查看豆包回复' })
+      await attention.getByRole('button', { name: '查询原任务', exact: true }).waitFor()
+      await attention.screenshot({ path: path.join(output, 'doubao-video-attention-small.png'), animations: 'disabled' })
+      assert.doesNotMatch(await attention.innerText(), /确认参数|超时|失败|重试/)
+      await attention.getByRole('button', { name: '结束等待', exact: true }).click()
+      await attention.waitFor({ state: 'detached' })
+      assert.match((await snapshot()).error, /未取消豆包任务/)
+      assert.deepEqual(await calls(), audit)
+      console.log('PASS: Waiting, querying, importing, dismissing and synthetic clicks cannot authorize a video.')
+
+      await page.evaluate(() => {
+        window.doubaoPicker.compact(520, 293)
+        window.doubaoPicker.reviewMode('markup')
+        window.doubaoPicker.pause('parameters')
+      })
+      await confirmation.getByText(/<a href=/).waitFor()
+      assert.equal(await confirmation.locator('a').count(), 0)
+      await page.evaluate(() => window.doubaoPicker.pause('parameters', 'another-task'))
+      await confirmation.getByText(/暂时无法核对视频参数/).waitFor()
+      assert.equal(await confirm.count(), 0)
+      await page.evaluate(() => window.doubaoPicker.pause('uncertain'))
+      const uncertain = page.getByRole('status', { name: '确认状态待核实' })
+      await uncertain.getByRole('button', { name: '查询结果' }).waitFor()
+      await uncertain.getByRole('button', { name: '导入成片' }).waitFor()
+      assert.equal(await uncertain.getByRole('button', { name: '确认生成' }).count(), 0)
+      await page.evaluate(() => {
+        window.doubaoPicker.reviewMode('normal')
+        window.doubaoPicker.pause('parameters')
+      })
+      await confirmation.getByText(/镜头缓慢推进/).waitFor()
+      await confirm.dblclick()
+      await confirmation.getByRole('button', { name: '发送中' }).waitFor()
+      assert.equal(await confirmation.getByRole('button', { name: '查询结果' }).isDisabled(), true)
+      const grantKey = JSON.stringify(['doubao-video-confirmation', target.nodeId, target.taskId])
+      assert.deepEqual((await calls()).grants, [{ nodeIds: [grantKey], maxAttemptsPerNode: 1 }])
+      assert.deepEqual((await calls()).confirmations, [{ ...target, grantId: 'fixture-grant', token: 'fixture-review' }])
+      await page.evaluate(() => window.doubaoPicker.releaseConfirmation())
+      const sent = page.getByRole('status', { name: '已向豆包发送确认' })
+      await sent.getByRole('button', { name: '查询结果' }).waitFor()
+      assert.equal(await sent.getByRole('button', { name: '确认生成' }).count(), 0)
+      const afterSend = await calls()
+      assert.equal(afterSend.queries.length, 2)
+      assert.equal(afterSend.queries[1].taskId, target.taskId)
+      assert.equal(afterSend.queries[1].resumeDoubao, undefined)
+      await sent.getByRole('button', { name: '查询结果' }).click()
+      await page.waitForFunction(() => window.doubaoPicker.calls().queries.length === 3 && window.doubaoPicker.snapshot().status === 'recoverable')
+      const final = await calls()
+      assert.equal(final.submissions, 0)
+      assert.equal(final.grants.length, 1)
+      assert.equal(final.confirmations.length, 1)
+      assert.equal(final.queries[2].resumeDoubao, true)
+      assert.doesNotMatch(JSON.stringify(await snapshot()), /fixture-review|fixture-grant|镜头缓慢推进/)
+      console.log('PASS: A trusted double click sends one reviewed confirmation and follows the saved task without resubmission.')
     }
 
     // The ordinary catalog configuration link should still work alongside

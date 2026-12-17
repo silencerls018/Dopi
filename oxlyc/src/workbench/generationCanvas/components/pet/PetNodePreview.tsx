@@ -4,7 +4,7 @@ import { OxlycImage } from '../../../../design/media'
 import { useCanvasPerformanceStore } from '../../../../media/canvasPerformanceStore'
 import { useGenerationCanvasStore } from '../../store/generationCanvasStore'
 import type { GenerationNodeResult } from '../../model/generationCanvasTypes'
-import { paintPetThumbnail, petLocalThumbnail } from './petNodeThumbnail'
+import { paintNodeThumbnail, localNodeThumbnail } from '../nodeThumbnail'
 
 const icons = {
   text: IconFileText, video: IconMovie, audio: IconMusic, image: IconPhoto,
@@ -21,18 +21,18 @@ export const PetNodePreview = React.memo(function PetNodePreview({ nodeId, versi
   const node = useGenerationCanvasStore(state => version ? undefined : state.nodes.find(item => item.id === nodeId))
   const result = version ?? node?.result
   const cached = useCanvasPerformanceStore(state => result?.url ? state.entries[result.url]?.result?.url : undefined)
-  const thumb = result && petLocalThumbnail(result, cached)
+  const thumb = result && localNodeThumbnail(result, cached)
   const canvas = React.useRef<HTMLCanvasElement>(null)
   const [painted, setPainted] = React.useState(false)
   const [failed, setFailed] = React.useState<string>()
   React.useLayoutEffect(() => {
-    setPainted(!!(canvas.current && result && paintPetThumbnail(canvas.current, nodeId, result, thumb)))
+    setPainted(!!(canvas.current && result && paintNodeThumbnail(canvas.current, nodeId, result, thumb)))
   }, [nodeId, result, thumb])
   const kind = result?.type ?? node?.kind ?? 'image'
   const Icon = kind in icons ? icons[kind as keyof typeof icons] : IconPhoto
   return <span data-pet-node-preview={nodeId} aria-hidden="true" style={frame}>
     <canvas ref={canvas} hidden={!painted} style={media} />
-    {!painted && (thumb && thumb !== failed
+    {!painted && (node?.meta?.source === 'script-file' ? <b style={{ fontSize: 9 }}>{String(node.meta.scriptFormat)}</b> : thumb && thumb !== failed
       ? <OxlycImage src={thumb} style={media} onError={() => setFailed(thumb)} />
       : <Icon size="58%" stroke={1.7} />)}
   </span>

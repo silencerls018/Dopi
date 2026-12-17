@@ -35,6 +35,13 @@ const build = (over: Partial<Parameters<typeof buildMentionCandidates>[0]> = {})
   })
 
 describe('buildMentionCandidates — 三组候选', () => {
+  it('同名同文件优先显示分类原件，同时保留另一份同名图片', () => {
+    const copy = imageNode('copy', '机甲', 'https://x/a.png')
+    const original = { ...copy, categoryId: 'cast', id: 'original', meta: { classificationMirrorOf: copy.id } }
+    const other = imageNode('other', '机甲', 'https://x/b.png')
+    const choices = build({ nodes: [original, other, copy], query: '机甲' })
+    expect(choices.map(row => row.sourceNodeId).sort()).toEqual(['original', 'other'])
+  })
   it('画布上已出图的节点进「canvas」组，带 sourceNodeId（选中要建边）', () => {
     const target = imageNode('target', '镜头 1')
     const src = imageNode('a', '女主定妆', 'https://x/a.png')

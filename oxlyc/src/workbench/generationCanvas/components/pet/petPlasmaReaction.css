@@ -1,0 +1,69 @@
+[data-cat-cradle], .pet-kitten-collar, .pet-kitten-arms, .pet-hair-spark {
+  position: absolute;
+  pointer-events: none;
+  user-select: none;
+}
+[data-cat-cradle] {
+  width: 40px;
+  height: 40px;
+  left: calc(50% - 20px);
+  top: calc(64% - 20px);
+  filter: drop-shadow(0 1.5px 1.4px #60284466);
+}
+.pet-kitten-collar, .pet-kitten-arms, .pet-hair-spark { inset: 0; width: 100%; height: 100%; overflow: visible; }
+.pet-kitten-arms { filter: drop-shadow(0 .55px .4px #64314c50); }
+.pet-hair-spark { filter: drop-shadow(0 0 2px #5ad7ff) drop-shadow(0 0 5px #b399ff); }
+.pet-kitten-love, .pet-kitten-stroke { opacity: 0; }
+.pet-kitten-hold { transform-origin: 67px 61px; }
+.pet-kitten-stroke { transform-origin: 29px 61px; }
+@media (prefers-reduced-motion: no-preference) {
+  .film-kitten-tail { transform-origin: 536px 386px; animation: kitten-tail 5.3s ease-in-out infinite; }
+  .film-kitten-tip { transform-origin: 628px 386px; animation: kitten-tail 5.3s .13s ease-in-out infinite; }
+  .canvas-pet-layer [data-plasma-pose="spark"] .pet-character { animation: plasma-surprise .61s ease-out both; }
+  .pet-hair-spark { animation: plasma-frizz .49s ease-out both; }
+  .canvas-pet-layer [data-plasma-pose="reach"] .pet-character { animation: plasma-reach .54s ease-out both; }
+  .canvas-pet-layer [data-plasma-pose="catch"] .pet-character { animation: plasma-catch .53s ease-out both; }
+  [data-plasma-pose="stroke"] .pet-kitten-hold { animation: plasma-scoop .32s ease-out both; }
+  .canvas-pet-layer [data-plasma-pose="stroke"] .pet-character { animation: plasma-nuzzle 1.2s ease-in-out 2; }
+  [data-plasma-pose="stroke"] .pet-kitten-stroke { opacity: 1; animation: plasma-stroke 1.2s ease-in-out 2 both; }
+  [data-plasma-pose="stroke"] [data-film-kitten] { animation: plasma-purr 1.2s ease-in-out 2; }
+  [data-plasma-pose="stroke"] .pet-kitten-love { animation: plasma-heart 1.15s .37s ease-out 2 both; }
+  .canvas-pet-layer [data-plasma-pose="release"] .pet-character { animation: plasma-release .53s ease-out both; }
+}
+@keyframes kitten-tail {
+  0%, 32%, 68%, 100% { transform: rotate(0); }
+  12% { transform: rotate(-22deg); }
+  21% { transform: rotate(-5deg); }
+  26%, 85% { transform: rotate(-11deg); }
+}
+@keyframes plasma-surprise {
+  12% { transform: translate(-2px,-8px) rotate(-6deg); filter: drop-shadow(0 0 5px #a5ebff) brightness(1.12); }
+  26% { transform: translate(1px,-10px) rotate(4deg); }
+  39% { transform: translate(-1px,-8px) rotate(-3deg); }
+  61% { transform: translateY(1px) scale(1.03,.95); }
+  80% { transform: translateY(-1px); }
+}
+@keyframes plasma-frizz {
+  from { opacity: 0; transform: translateY(6px); }
+  22%, 55% { opacity: 1; }
+  to { opacity: 0; transform: translateY(-3px); }
+}
+@keyframes plasma-reach {
+  28% { transform: translateY(2px) scale(1.02,.96); }
+  76% { transform: translateY(-2px) rotate(-2deg); }
+}
+@keyframes plasma-catch {
+  32% { transform: translateY(2px) scale(1.06,.92) rotate(2deg); }
+  68% { transform: translateY(-1px) rotate(-2deg); }
+}
+@keyframes plasma-scoop { from { transform: rotate(-24deg); } 70% { transform: rotate(6deg); } }
+@keyframes plasma-nuzzle { 42% { transform: rotate(-3deg) scaleY(.98); } 74% { transform: rotate(-1deg); } }
+@keyframes plasma-stroke {
+  0%,100% { transform: translate(-1px,0) rotate(-36deg); }
+  26% { transform: translate(1px,-2px) rotate(-4deg); }
+  45% { transform: translate(0,0) rotate(1deg); }
+  75% { transform: translate(2px,-1px) rotate(21deg); }
+}
+@keyframes plasma-purr { 30% { transform: translateY(-1px) rotate(3deg); } 63% { transform: translateY(1px) rotate(-3deg); } }
+@keyframes plasma-heart { 0% { opacity: 0; } 22%,55% { opacity: 1; } 100% { opacity: 0; transform: translate(3px,-10px); } }
+@keyframes plasma-release { 28% { transform: rotate(3deg) translateY(-3px); } 66% { transform: scaleY(.96); } }

@@ -4,6 +4,10 @@ import { dramaReservedAssetNames, isFinalDramaTurnaround, namedDramaImages, type
 
 export type DramaVideoAsset = {
   id: string
+  /** A published breakdown has a home in a canvas category. Drafts and individual versions do not. */
+  fromBreakdown?: true
+  /** Explicitly cleared final. Set on the base only, never on a numbered candidate. */
+  finalDemoted?: true
   /** Numbered alternative of this library card. The unnumbered row keeps the original asset ID. */
   sourceAssetId?: string
   /** A binding to this specific candidate stays valid when it becomes the working image. */
@@ -22,6 +26,10 @@ export type DramaVideoAsset = {
 
 type AssetDocument = {
   library: DramaLibrary
+  appliedAnalysisTasks?: string[]
+  importedBreakdown?: boolean
+  completedSkillDraftRevision?: number
+  importedScript?: string
   skillSource?: { raw: Record<string, unknown> }
   sceneCanvases?: Record<string, string>
   generation?: Record<string, DramaImageVersions>
@@ -59,6 +67,7 @@ export function dramaVideoAssetDirectory(doc: AssetDocument, projectId: string):
       ...(inherited.get(source.id) ?? [])])
   }
   const active = doc.library.assets.filter(isProductionAsset)
+  const published = !!(doc.appliedAnalysisTasks?.length || doc.skillSource || doc.importedScript || doc.importedBreakdown || doc.completedSkillDraftRevision)
   const reservedNames = dramaReservedAssetNames(active)
   return active.flatMap(asset => {
     const generation = doc.generation?.[asset.id]
@@ -66,7 +75,7 @@ export function dramaVideoAssetDirectory(doc: AssetDocument, projectId: string):
       .filter(row => row.image.projectId === projectId && !!row.image.url)
     // A card with just one candidate is already unambiguous for @ references.
     // Keep approval in the library independent of the reference directory.
-    const onlyCandidate = !generation?.selected && !generation?.provisional && versions.length === 1 ? versions[0] : undefined
+    const onlyCandidate = !generation?.finalDemoted && !generation?.selected && !generation?.provisional && versions.length === 1 ? versions[0] : undefined
     const reference = versions.find(row => row.current) ?? onlyCandidate
     const sceneIds = [...new Set(asset.usages.map(use => use.sceneId))]
     const sceneCanvases = Object.fromEntries(sceneIds.flatMap(id => doc.sceneCanvases?.[id] ? [[id, doc.sceneCanvases[id]]] : []))
@@ -84,6 +93,8 @@ export function dramaVideoAssetDirectory(doc: AssetDocument, projectId: string):
       return { ...base, id, imageVersionId: id, sourceAssetId: asset.id, name, aliases: [], imageUrl: image.url }
     })
     const selected = generation?.selected
+    if (!selected && generation?.finalDemoted) base.finalDemoted = true
+    if (published) base.fromBreakdown = true
     if (selected?.projectId === projectId && selected.url) base.finalImageUrl = selected.url
     return [base, ...alternatives]
   })

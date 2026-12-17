@@ -10,6 +10,7 @@ export type CanvasAssistantTurn = {
   roleId: string
   threadId: string
   scope: string
+  petWire?: { nodeId: string; wireSide: 'left' | 'right' }
   assetFeedback?: import('../../../../electron/shared/canvasAssetFeedback').AssetFeedbackMode
   assetCard?: { id: string; directory: readonly Pick<import('../../dramaAssets/model').DramaAsset,
     'id' | 'name' | 'canonicalName' | 'sourceName' | 'referenceAliases' | 'archived'>[] }

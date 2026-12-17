@@ -259,8 +259,13 @@ try {
   const sidebarJoin = page.getByRole('menuitem', { name: '拼接音频（2 段）' })
   assert.match(await sidebarJoin.getAttribute('title'), /^来自节点的选段 → 片头对白$/)
   await sidebarJoin.click()
+  // The context menu can extend beyond the auto-hiding panel. Return the
+  // pointer to the rail before checking the joined file in the same library.
+  await assetRail.hover()
+  await sidebar.waitFor()
   await rows.filter({ hasText: '来自节点的选段（拼接）' }).waitFor()
-  await assetRail.click()
+  await page.locator('.canvas-category-strip').hover()
+  if (await sidebar.isVisible()) await sidebar.waitFor({ state: 'hidden', timeout: 1500 }).catch(() => assetRail.click())
   await nav.getByRole('button', { name: '分镜', exact: true }).click()
   await sourceNode.click({ button: 'right', position: { x: 12, y: 6 } })
   await page.getByRole('menuitem', { name: '复制节点', exact: true }).click()

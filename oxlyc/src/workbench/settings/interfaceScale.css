@@ -1,0 +1,53 @@
+.interface-scale-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.interface-scale-options label {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 38px;
+  padding: 8px 12px;
+  border: 1px solid var(--oxlyc-line);
+  border-radius: var(--oxlyc-radius-sm);
+  background: var(--oxlyc-paper);
+  color: var(--oxlyc-ink-80);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+
+.interface-scale-options input {
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  accent-color: var(--oxlyc-accent);
+  cursor: pointer;
+}
+
+.interface-scale-options label:hover {
+  background: var(--oxlyc-ink-05);
+}
+
+.interface-scale-options label:has(:checked) {
+  color: var(--oxlyc-ink);
+  border-color: var(--oxlyc-accent);
+  background: var(--oxlyc-accent-soft);
+}
+
+.interface-scale-options label:has(:focus-visible) {
+  outline: 2px solid var(--oxlyc-focus);
+  outline-offset: 2px;
+}
+
+[data-interface-scale-welcome] .interface-scale-options {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+}
+
+[data-interface-scale-welcome] .interface-scale-options label:first-child {
+  grid-column: 1 / -1;
+}

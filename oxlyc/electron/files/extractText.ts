@@ -57,7 +57,7 @@ export async function extractTextFromBytes(
   bytes: Buffer,
   contentType: string,
   fileName: string,
-  options: { maxChars?: number | null; signal?: AbortSignal; pdf?: boolean } = {},
+  options: { maxChars?: number | null; signal?: AbortSignal; pdf?: boolean; scriptFormat?: 'html' | 'text' } = {},
 ): Promise<string | null> {
   const ext = (fileName.split(".").pop() || "").toLowerCase();
   const ct = (contentType || "").toLowerCase();
@@ -75,6 +75,11 @@ export async function extractTextFromBytes(
     if (ct.includes("wordprocessingml") || ext === "docx") return finish(await extractDocx(bytes));
     if (ct.includes("sheet") || ct.includes("excel") || ext === "xlsx" || ext === "xls") {
       return finish(await extractXlsx(bytes));
+    }
+    if (options.scriptFormat) {
+      // Canvas previews share the full-script reader's text encodings and HTML parser.
+      const { decodeScriptBytes, readPlainScriptText, readScriptMarkup } = await import('./scriptMarkup');
+      return finish(options.scriptFormat === 'html' ? readScriptMarkup(decodeScriptBytes(bytes), 'html') : readPlainScriptText(bytes));
     }
     if (ct.startsWith("text/") || ct.includes('csv') || TEXT_ATTACHMENT_EXTENSIONS.has(ext)) {
       const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);

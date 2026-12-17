@@ -1,4 +1,4 @@
-import { canvasPromptRevision, isRevisionStatus } from './canvasPromptRevision'
+import { canvasPromptRevision, isAnalysisListSave, isRevisionStatus } from './canvasPromptRevision'
 
 export type AssetFeedbackMode = 'directions' | 'prompt' | 'inspect' | 'cardDraft' | 'cardWrite' | 'status'
 
@@ -21,6 +21,7 @@ export const isFeedbackFollowup = (text: string) => /^(?:先|只|就|暂时)?(?:
 // Other phrasings are covered by the shared agent guidance and its asset-direction question tool.
 export function assetFeedbackMode(text: string, hasAsset: boolean, answeringDirection = false): AssetFeedbackMode | undefined {
   if (isRevisionStatus(text)) return 'status'
+  if (isAnalysisListSave(text)) return
   const clauses = text.split(/[。！？!?，,；;\n]/u)
   const positive = clauses.filter(part => !negativeInstruction.test(part) && !/^(?:先|暂时)?(?:别|不(?:生成|出图|生图))/u.test(part.trim())).join('，')
   const paste = deliveryOnly.test(text)

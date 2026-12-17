@@ -271,7 +271,8 @@ export function applyAssistantSceneRequest(projectId: string, expectedCanvasId: 
   }
   for (const [index, node] of nodes.entries()) {
     if (!placed.has(node.id) || node.kind !== 'video' || !node.prompt || !hasVideoAssetSection(node.prompt)) continue
-    const resolved = resolveVideoAssetPrompt({ prompt: node.prompt, bindings: node.meta?.videoAssetBindings, projectId }, assets, target.name, target.id)
+    const resolved = resolveVideoAssetPrompt({ prompt: node.prompt, bindings: node.meta?.videoAssetBindings,
+      pendingChoices: node.meta?.magicReferencePendingChoices, projectId }, assets, target.name, target.id)
     if (resolved.prompt === node.prompt && (!resolved.meta.verifyVideoCardMentions || node.meta?.verifyVideoCardMentions === true)
       && (!resolved.meta.videoAssetBindings || JSON.stringify(resolved.meta.videoAssetBindings) === JSON.stringify(node.meta?.videoAssetBindings))) continue
     if (node.locked || ['running', 'queued', 'recoverable'].includes(node.status || '')) throw new Error('镜头已锁定或仍在生成，请稍后校对素材：' + node.title)

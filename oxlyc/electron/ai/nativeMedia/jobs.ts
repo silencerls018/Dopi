@@ -4,11 +4,14 @@ import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { getSettingsRoot } from '../../settings/settingsRoot';
 import { writeJsonFileAtomic } from '../../jsonFile';
+import { doubaoConfirmationGrantKey, doubaoMediaPauseMessages } from '../../shared/doubaoMediaPause';
+import { assertAndConsumeSpendGrant } from '../../spendGrant';
+import { readProject } from '../../projects/repository';
 import { materializeAssetToPath, toUrlList } from '../../catalog/dreaminaInputFiles';
 import type { ProcessOperationInput, ProcessResponse } from '../../catalog/processOperation';
 import { contentTypeFromPath } from '../../assets/assetPaths';
-import { nativeMediaVendorKey, type DoubaoMediaProgress, type NativeMediaKind, type NativeMediaProvider } from './contract';
-import type { DoubaoMediaReceipt } from '../doubaoAgent/media';
+import { nativeMediaVendorKey, type DoubaoMediaProgress, type DoubaoVideoReview, type DoubaoVideoTarget, type NativeMediaKind, type NativeMediaProvider } from './contract';
+import type { DoubaoConfirmation, DoubaoMediaReceipt } from '../doubaoAgent/media';
 import { readCatalog } from '../../catalog/catalogStore';
 import { doubaoMediaAccount, getNativeMediaStatus } from './service';
 import { runNativeMedia, safeMediaError, type MediaWorkerResult } from './worker';
@@ -23,10 +26,12 @@ type Job = { id: string; provider: NativeMediaProvider; kind: NativeMediaKind; p
   workDir: string; references: string[]; startedAt: number; status: 'running' | 'success' | 'fail'; sessionId: string;
   toolOutput: string; toolNames: string[]; files: string[]; urls: string[]; error: string;
   parameters?: NativeParameterValues; parameterReceipt?: NativeParameterValues; parameterFailure?: boolean; actualModel?: string;
-  requestedModelName?: string; aspectMismatch?: DoubaoAspectMismatch;
-  doubaoProgress?: DoubaoMediaProgress; doubaoReceipt?: DoubaoMediaReceipt };
+  nodeId?: string; requestedModelName?: string; aspectMismatch?: DoubaoAspectMismatch;
+  doubaoProgress?: DoubaoMediaProgress; doubaoReceipt?: DoubaoMediaReceipt; doubaoConversationMode?: 'chat' | 'work' };
 const live = new Map<string, AbortController>();
 const imports = new Map<string, Promise<void>>();
+// Retain only the digest actually shown to the user, never the chat text.
+const reviewed = new Map<string, string>();
 const root = () => path.join(getSettingsRoot(), 'native-media-jobs');
 const jobPath = (id: string) => { if (!/^media-[a-f0-9-]{36}$/.test(id)) throw new Error('媒体任务 ID 无效'); return path.join(root(), id, 'job.json'); };
 const save = (job: Job) => writeJsonFileAtomic(jobPath(job.id), job);
@@ -41,6 +46,10 @@ const response = (job: Job): ProcessResponse => ({ submit_id: job.id, gen_status
 
 function doubaoCallbacks(job: Job) {
   return {
+    onConversationMode(mode: 'chat' | 'work') {
+      // The next progress or terminal save includes only the observed mode, never the thread contents.
+      job.doubaoConversationMode = mode;
+    },
     onProgress(state: DoubaoMediaProgress) {
       if (job.doubaoProgress === state) return;
       job.doubaoProgress = state;
@@ -91,7 +100,7 @@ export async function startNativeMediaOperation(input: ProcessOperationInput, pr
   const status = await getNativeMediaStatus(provider);
   const cap = status.capabilities.find(c => c.kind === kind);
   if (!cap?.available || !cap.enabled) throw new Error(cap?.reason || '请先在账号页开启对应媒体生成');
-  const request = input.context.request as { kind?: string; prompt?: string; params?: Record<string, unknown> } | undefined;
+  const request = input.context.request as { kind?: string; prompt?: string; params?: Record<string, unknown>; extras?: { nodeId?: string } } | undefined;
   const modelCtx = input.context.model as { modelKey?: string } | undefined;
   const vendorKey = nativeMediaVendorKey(provider, kind);
   const selected = readCatalog().models.find(m => m.vendorKey === vendorKey && m.modelKey === modelCtx?.modelKey && m.enabled);
@@ -101,7 +110,10 @@ export async function startNativeMediaOperation(input: ProcessOperationInput, pr
   if (provider === 'doubao' && modelCtx?.modelKey !== vendorKey + '/' + currentModel.id)
     throw new Error('豆包型号与画布选择不一致，未提交生成。请刷新连接后重新选择。');
   const expectedAccount = provider === 'doubao' ? doubaoMediaAccount(status) : '';
-  const prompt = String(request?.prompt || '').trim(); if (!prompt) throw new Error('请输入生成描述');
+  const rawPrompt = String(request?.prompt || '');
+  const trimmedPrompt = rawPrompt.trim();
+  if (!trimmedPrompt) throw new Error('请输入生成描述');
+  const prompt = provider === 'doubao' && kind === 'video' ? rawPrompt : trimmedPrompt;
   const desktop = provider === 'doubao' ? doubaoReferenceUrls(kind, request?.kind, request?.params) : undefined;
   const references = desktop?.images ?? toUrlList(request?.params?.reference_images);
   if (desktop) validateDoubaoReferenceCounts(desktop, currentModel);
@@ -125,7 +137,7 @@ export async function startNativeMediaOperation(input: ProcessOperationInput, pr
     staged.push(stagedPath);
   }
   const job: Job = { id, provider, kind, projectId: input.projectId, model: resolvedModel, parameters, workDir, references: staged,
-    ...(provider === 'doubao' && kind === 'video' ? { requestedModelName: currentModel.name } : {}),
+    ...(provider === 'doubao' && kind === 'video' ? { requestedModelName: currentModel.name, nodeId: request?.extras?.nodeId } : {}),
     startedAt: Date.now(), status: 'running', sessionId: '', toolOutput: '', toolNames: [], files: [], urls: [], error: '' };
   save(job); const controller = new AbortController(); live.set(id, controller);
   const operation = provider === 'doubao' ? runDoubaoMediaJob({
@@ -154,7 +166,11 @@ export async function startNativeMediaOperation(input: ProcessOperationInput, pr
   return { response: { ...response(job), gen_status: 'queued' }, request: { provider, kind, model: job.model, parameters } };
 }
 
-function trackJob(job: Job, operation: Promise<MediaWorkerResult>) {
+function confirmationStatus(record: DoubaoConfirmation) {
+  return record.runId ? doubaoMediaPauseMessages.sent : doubaoMediaPauseMessages.uncertain;
+}
+
+function trackJob(job: Job, operation: Promise<MediaWorkerResult>, confirming = false) {
   const { kind, id } = job;
   void operation.then(async result => {
     job.sessionId = result.sessionId; job.toolOutput = result.toolOutput; job.toolNames = result.toolNames;
@@ -163,8 +179,13 @@ function trackJob(job: Job, operation: Promise<MediaWorkerResult>) {
     if (!job.files.length) job.error = safeMediaError('原生工具没有返回可导入的媒体文件。' + result.text.slice(-600) + result.toolOutput.slice(-600));
   }).catch(error => {
     job.error = safeMediaError(error);
-    if (job.doubaoReceipt && error?.code === 'DOUBAO_MEDIA_PENDING') {
+    const record = job.doubaoReceipt?.confirmation;
+    if (job.doubaoReceipt && (error?.code === 'DOUBAO_MEDIA_PENDING' || (confirming && !record?.runId))) {
       job.doubaoProgress = 'paused';
+      const reason: unknown = error?.doubaoPauseReason;
+      if (record && (reason || !record.runId)) job.error = confirmationStatus(record);
+      else if (reason === 'confirmation' || reason === 'attention' || reason === 'parameters' || reason === 'continued')
+        job.error = doubaoMediaPauseMessages[reason];
       return;
     }
     job.status = 'fail';
@@ -176,8 +197,95 @@ function trackJob(job: Job, operation: Promise<MediaWorkerResult>) {
       delete job.doubaoProgress;
     }
     save(job);
+  }).catch(error => console.warn('保存媒体任务状态失败', safeMediaError(error)));
+}
+
+// Legacy receipts have no node ID. Only an exact match on the latest saved
+// video run can authorize a reply. Never infer ownership from prompt or time.
+function savedVideoOwner({ projectId, nodeId, taskId }: DoubaoVideoTarget): boolean {
+  type Run = { taskId?: string; query?: { vendor?: string; taskId?: string } };
+  type Canvas = { nodes?: Array<{ id: string; kind: string; runs?: Run[] }> };
+  const payload = readProject(projectId)?.payload as {
+    generationCanvas?: Canvas; generationCanvases?: { snapshot?: Canvas }[];
+  } | undefined;
+  const canvases = [payload?.generationCanvas, ...(payload?.generationCanvases || []).map(canvas => canvas.snapshot)];
+  return canvases.some(canvas => {
+    const run = canvas?.nodes?.find(node => node.id === nodeId && node.kind === 'video')?.runs?.[0];
+    return run?.query?.vendor === 'doubao-native-video' && run.query.taskId === taskId && (!run.taskId || run.taskId === taskId);
   });
 }
+
+function pausedVideo(target: DoubaoVideoTarget) {
+  if (!target || ![target.taskId, target.nodeId, target.projectId].every(id => typeof id === 'string' && id.trim() === id && id))
+    throw new Error('缺少豆包原视频任务信息。');
+  const job = read(target.taskId);
+  if (job.id !== target.taskId || job.provider !== 'doubao' || job.kind !== 'video' || job.projectId !== target.projectId ||
+      (job.nodeId ? job.nodeId !== target.nodeId : !savedVideoOwner(target)))
+    throw new Error('视频任务与当前项目或节点不一致，未发送确认。');
+  const receipt = job.doubaoReceipt;
+  if (!receipt?.turn || receipt.confirmation || job.sessionId !== receipt.turn.conversationId || job.doubaoConversationMode === 'work' ||
+      live.has(job.id) || job.status !== 'running' || job.doubaoProgress !== 'paused' || job.error !== doubaoMediaPauseMessages.parameters ||
+      job.toolNames.length || job.urls.length || job.files.length)
+    throw new Error('该任务已处理或无需确认，请查询原任务。');
+  const catalog = readCatalog(), vendor = nativeMediaVendorKey('doubao', 'video');
+  if (!catalog.vendors.some(v => v.key === vendor && v.enabled) ||
+      !catalog.models.some(m => m.vendorKey === vendor && m.modelKey === vendor + '/' + job.model && m.enabled))
+    throw new Error('请先启用原豆包视频通道及型号。');
+  return { job, receipt };
+}
+
+export async function reviewDoubaoVideo(target: DoubaoVideoTarget): Promise<DoubaoVideoReview> {
+  const { reviewDoubaoMedia } = await import('../doubaoAgent/runtime');
+  const { job, receipt } = pausedVideo(target);
+  const { token, text } = await reviewDoubaoMedia(receipt, AbortSignal.timeout(30000));
+  if (live.has(job.id) || !/^[a-f0-9]{64}$/.test(token) || !text?.trim())
+    throw new Error('暂时无法核对豆包视频参数，请查询原任务。');
+  reviewed.set(job.id, token);
+  return { taskId: job.id, token, text };
+}
+
+export async function confirmDoubaoVideo(input: DoubaoVideoTarget & { token: string; grantId: string }): Promise<void> {
+  if (!input || !input.token || reviewed.get(input.taskId) !== input.token)
+    throw new Error('视频参数已变化，请重新核对。');
+  const status = await getNativeMediaStatus('doubao');
+  // Re-read after the last await. Confirmation, ordinary recovery and double
+  // clicks must compete for the same live job before any message is sent.
+  const { job, receipt } = pausedVideo(input);
+  const video = status.capabilities.find(capability => capability.kind === 'video');
+  if (!video?.available || !video.enabled || !video.models.some(m => m.id === job.model) ||
+      doubaoMediaAccount(status) !== receipt.expectedAccount || reviewed.get(job.id) !== input.token)
+    throw new Error('豆包账号、型号或参数已变化，未发送确认。请核对原任务。');
+  assertAndConsumeSpendGrant(input.grantId, doubaoConfirmationGrantKey(input.nodeId, input.taskId));
+  job.nodeId = input.nodeId;
+  resumeObservation(job, receipt, input.token);
+}
+
+function resumeObservation(job: Job, receipt: DoubaoMediaReceipt, confirmationToken?: string) {
+  const controller = new AbortController();
+  job.error = '';
+  job.doubaoProgress = 'checking';
+  save(job);
+  reviewed.delete(job.id);
+  live.set(job.id, controller);
+  trackJob(job, runDoubaoMediaJob({ resume: receipt, kind: job.kind, parameters: job.parameters || {},
+    workDir: job.workDir, signal: controller.signal, ...doubaoCallbacks(job), confirmationToken,
+    onConfirmation({ localMessageId, replyId, token, runId }) {
+      const previous = job.doubaoReceipt?.confirmation;
+      const allowed = previous
+        ? localMessageId === previous.localMessageId && replyId === previous.replyId && token === previous.token &&
+          !!runId && (!previous.runId || previous.runId === runId)
+        : !!confirmationToken && token === confirmationToken && !runId;
+      if (!allowed || live.get(job.id) !== controller || !localMessageId || !replyId)
+        throw new Error('豆包确认回执不匹配，已停止操作。');
+      // The bridge calls synchronously before dispatch, then again on ACK.
+      // Never allow an unpersisted message to leave the process.
+      const next = { ...receipt, confirmation: { localMessageId, replyId, token, runId } };
+      save({ ...job, doubaoReceipt: next });
+      job.doubaoReceipt = next;
+    },
+  }), !!confirmationToken);
+}
+
 export async function queryNativeMediaOperation(input: ProcessOperationInput, provider: NativeMediaProvider, kind: NativeMediaKind) {
   const meta = input.context.providerMeta as Record<string, unknown> | undefined;
   const id = String(meta?.task_id || meta?.query_id || '');
@@ -185,15 +293,8 @@ export async function queryNativeMediaOperation(input: ProcessOperationInput, pr
   if (job.projectId !== input.projectId || job.provider !== provider || job.kind !== kind) throw new Error('媒体任务不属于当前项目或账号通道');
   if (provider === 'doubao' && job.status === 'running' && job.doubaoReceipt && !live.has(id) &&
       !job.toolNames.length && meta?.resumeDoubao === true) {
-    // Only the existing recovery action may restart observation. Never submit
-    // or upload again, and do not follow a different turn of the project chat.
-    const controller = new AbortController();
-    job.error = '';
-    job.doubaoProgress = 'checking';
-    save(job);
-    live.set(id, controller);
-    trackJob(job, runDoubaoMediaJob({ resume: job.doubaoReceipt, kind, parameters: job.parameters || {},
-      workDir: job.workDir, signal: controller.signal, ...doubaoCallbacks(job) }));
+    // An ordinary receipt lookup never supplies a confirmation token.
+    resumeObservation(job, job.doubaoReceipt);
   }
   // A disabled provider may still recover an already paid-for result. Never resubmit here.
   if (!imports.has(id)) {
@@ -225,7 +326,8 @@ export async function queryNativeMediaOperation(input: ProcessOperationInput, pr
   if (latest.status === 'running' && !live.has(id) && !latest.urls.length) {
     if (provider === 'doubao' && latest.doubaoReceipt && !latest.toolNames.length) {
       latest.doubaoProgress = 'paused';
-      latest.error ||= '豆包任务查询中断，请重新拉取原任务，避免重复提交。';
+      latest.error ||= latest.doubaoReceipt.confirmation ? confirmationStatus(latest.doubaoReceipt.confirmation)
+        : '豆包任务查询中断，请重新拉取原任务，避免重复提交。';
     } else {
       latest.status = 'fail'; latest.error = '原生会话已退出，尚无可导入结果。请检查平台原始任务；重新生成可能再次计费。'; save(latest);
     }

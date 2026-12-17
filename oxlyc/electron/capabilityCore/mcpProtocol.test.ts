@@ -23,6 +23,22 @@ function client(options: Partial<McpTransport> = {}) {
   } }
 }
 
+it.each([
+  [DRAMA_ANALYSIS_TOOL, 'start', false], [assetPromptRewriteTool.name, 'read', true],
+] as const)('sends one concise writing prompt after the %s UI received its catalog', async (name, action, hermesCanvasReceipts) => {
+  const choices = [{ id: 'user:1', name: '写实' }]
+  const result = { status: 'writing_skill_required', choices, sourceDocument: { title: '剧本.docx', attachmentId: 'old' },
+    guide: '等待下一轮选择', instruction: '选择卡已显示' }
+  const invoke = vi.fn().mockResolvedValueOnce({ ...result, question: { writingSkillPicker: true, sourceTitle: '剧本.docx', options: choices } })
+    .mockResolvedValueOnce(result)
+  const mcp = client({ projectDramaAnalysis: true, allowedMethods: CANVAS_ASSISTANT_METHODS, canvasTaskAuthorization: true, hermesCanvasReceipts, invoke })
+  const call = () => mcp.call('tools/call', { name, arguments: { action } })
+  expect(JSON.parse((await call()).result!.content![0].text)).toEqual({
+    status: 'writing_skill_required', guide: '等待下一轮选择', instruction: '选择卡已显示', sourceTitle: '剧本.docx',
+  })
+  expect(JSON.parse((await call()).result!.content![0].text)).toEqual(result)
+})
+
 it('exposes a bounded scoped title search and preserves the explicit target for existing read authorization', async () => {
   const name = findCanvasNodesTool.name
   const pub = client()

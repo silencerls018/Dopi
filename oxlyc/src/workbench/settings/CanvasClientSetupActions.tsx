@@ -1,4 +1,5 @@
 import React from 'react'
+import { IconArrowUpRight, IconRefresh } from '@tabler/icons-react'
 import { useTranslation } from 'react-i18next'
 import { getDesktopBridge } from '../../desktop/bridge'
 import type { NativeCanvasAgent } from '../../../electron/shared/nativeCanvas'
@@ -18,8 +19,8 @@ export function CanvasVersionAction({ client, setup, disabled }: { client: Canva
     title={`${state.version} → ${state.latestVersion}`} onClick={() => void setup.run(client, 'update')}>{t('settings.connections.canvasAgents.update')}</button> : null
 }
 
-export function CanvasClientSetupActions({ client, setup, installed, signedIn, checking, emptyCatalog, onRefresh, showVersion = true }: {
-  client: NativeCanvasAgent; setup: CanvasClientSetup; installed?: boolean; signedIn?: boolean; checking?: boolean; emptyCatalog?: boolean; onRefresh: () => void; showVersion?: boolean
+export function CanvasClientSetupActions({ client, setup, installed, signedIn, checking, emptyCatalog, onRefresh, showVersion = true, inComposer = false }: {
+  client: NativeCanvasAgent; setup: CanvasClientSetup; installed?: boolean; signedIn?: boolean; checking?: boolean; emptyCatalog?: boolean; onRefresh: () => void; showVersion?: boolean; inComposer?: boolean
 }) {
   const { t } = useTranslation()
   const [region, setRegion] = React.useState<'cn' | 'global'>('cn')
@@ -81,18 +82,25 @@ export function CanvasClientSetupActions({ client, setup, installed, signedIn, c
         {openWorkspace ? <button type="button" className={accountButton} disabled={workspace.busy}
           title={t(key + 'zcodeWorkspaceHint')} onClick={() => void openInZCode()}>
           {t(key + (workspace.busy ? 'zcodeWorkspaceOpening' : 'zcodeWorkspace'))}
-        </button> : <button type="button" className={accountButton} disabled={opening}
+        </button> : <button type="button" className={accountButton} data-setup-action="login" disabled={opening}
           onClick={() => { if (!desktopDoubao) setHandoff(true); void setup.login(client, client === 'minimax' ? region : undefined) }}>
           {t(key + (desktopDoubao ? connecting ? 'connectingDoubao' : 'openDoubao'
             : client === 'zcode' ? 'openZCode' : opening ? 'signingIn' : loginError ? 'retrySignIn' : 'signIn'))}
+          {inComposer && !opening && <IconArrowUpRight size={14} aria-hidden="true" />}
         </button>}
       </> : null}
       {showVersion && managed && present && <CanvasVersionAction client={client} setup={setup} />}
     </>}
-    {!progress && !signedIn && (handoff || present || !managed) ? <button type="button" className={accountButton} disabled={connecting}
-      onClick={() => { setHandoff(false); onRefresh() }}>{t(key + (present ? 'verify' : 'refresh'))}</button> : null}
+    {!progress && !signedIn && (handoff || present || !managed) ? <button type="button" className={accountButton} data-setup-action="verify"
+      disabled={connecting || (inComposer && checking)} title={t(key + (present ? 'verify' : 'refresh'))}
+      aria-label={t(key + (present ? 'verify' : 'refresh'))} aria-busy={inComposer && checking || undefined}
+      onClick={() => { setHandoff(false); onRefresh() }}>
+      {inComposer && <IconRefresh size={15} aria-hidden="true" />}
+      {inComposer ? <span>{t(key + (present ? 'verify' : 'refresh'))}</span> : t(key + (present ? 'verify' : 'refresh'))}
+    </button> : null}
     {error && !loginError && managed && client !== 'zcode' ? <a className={accountButton} href={canvasAgentSetup[client].docsUrl} target="_blank" rel="noreferrer" onClick={() => setHandoff(true)}>{t(key + 'installGuide')}</a> : null}
-    {showVersion && present && state?.version && !progress ? <span className="text-caption text-oxlyc-ink-60">{state.version}{state.updateAvailable && ` → ${state.latestVersion}`}</span> : null}
+    {showVersion && present && state?.version && !progress && (!inComposer || state.updateAvailable)
+      ? <span className="text-caption text-oxlyc-ink-60">{state.version}{state.updateAvailable && ` → ${state.latestVersion}`}</span> : null}
     {desktopDoubao && present && !signedIn && !connecting && !error ? <p className="w-full text-caption text-oxlyc-ink-60">{t(key + 'doubaoConnectHint')}</p> : null}
     {error && !progress ? <p role="alert" className="w-full break-words text-caption text-workbench-danger">{error}</p> : null}
     {openWorkspace && workspace.opened ? <p role="status" className="w-full text-caption leading-relaxed text-oxlyc-ink-60">{t(key + 'zcodeWorkspaceHint')}</p> : null}

@@ -16,7 +16,7 @@ import {
   videoAspectDefaultPatch,
   type DynamicModelControl,
 } from './controls/parameterControlModel'
-import { applyArchetypeModeSwitch, defaultArchetypeModeId } from './controls/archetypeMeta'
+import { applyArchetypeModeSwitch, defaultArchetypeModeId, initialImageInputMode } from './controls/archetypeMeta'
 import { resolveArchetypeForOption, resolveRenderedControls } from './nodeModelArchetype'
 import { ASPECT_RATIO_KEYS, collectInputAspectRatios, normalizeAspectRatioToWH, preferredVideoAspect } from './aspectRatio'
 import { applyCharacterTurnaroundDefaults } from '../fixation/characterTurnaroundSettings'
@@ -99,6 +99,7 @@ export function buildNodeModelChangePatch({
     vendor: nextOption?.vendor || null,
     modelLabel: nextOption?.label || value || null,
     libtvSchema: (nextOption?.meta as Record<string, unknown> | undefined)?.libtvSchema,
+    updreamModel: (nextOption?.meta as Record<string, unknown> | undefined)?.updreamModel,
     oiioiiModel: (nextOption?.meta as Record<string, unknown> | undefined)?.oiioiiModel,
     tapnowModel: (nextOption?.meta as Record<string, unknown> | undefined)?.tapnowModel,
     creativeModel: (nextOption?.meta as Record<string, unknown> | undefined)?.creativeModel,
@@ -120,7 +121,11 @@ export function buildNodeModelChangePatch({
     if (isDoubaoMediaVendor(nextOption?.vendor) && !controls.some(control => control.key === 'native_background')) {
       delete nextMeta.native_background
     }
-    if (isVideoLike || nextOption?.vendor === 'tapnow' || isDoubaoMediaVendor(nextOption?.vendor)) {
+    const linkedMode = currentMeta.linkedImageAspectRatio && !currentAddress.modelKey && edges.some(edge => edge.target === node.id)
+      ? initialImageInputMode(nextArchetype) : undefined
+    if (linkedMode) {
+      nextMeta = applyArchetypeModeSwitch(nextMeta, nextArchetype, linkedMode.id)
+    } else if (isVideoLike || nextOption?.vendor === 'tapnow' || isDoubaoMediaVendor(nextOption?.vendor)) {
       nextMeta = applyArchetypeModeSwitch(nextMeta, nextArchetype, defaultArchetypeModeId(nextArchetype))
     }
     const promotedModeId = resolveModeForConnectedReferences(

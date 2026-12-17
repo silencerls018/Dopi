@@ -1,5 +1,5 @@
 import type { ModelArchetype, ArchetypeMode, ArchetypeReferenceSlot } from './types';
-import { isDoubaoMediaVendor, isNativeMediaVendor, type NativeMediaModel, type NativeReferenceLimits } from '../../desktop/nativeMediaBridgeTypes';
+import { isDoubaoMediaVendor, isNativeMediaVendor, type NativeMediaModel, type NativeMediaParameter, type NativeReferenceLimits } from '../../desktop/nativeMediaBridgeTypes';
 import { doubaoMediaPreview, doubaoVideoLimits } from '../../../electron/ai/nativeMedia/doubaoModels';
 import { CODEX_IMAGE_PROMPT_CONTROLS, CODEX_IMAGE_PROMPT_NOTICE } from '../../../electron/catalog/codexImagePreferences';
 
@@ -10,6 +10,16 @@ function videoSlots(data: NativeReferenceLimits): ArchetypeReferenceSlot[] {
   if (data.maxAudioReferences) slots.push({ kind: 'audio_ref', label: '参考音频', inputKey: 'reference_audio_urls', min: 0, max: data.maxAudioReferences });
   if (slots.length === 1) slots[0].min = 1;
   return slots;
+}
+
+// Use the standard seconds slider only for a continuous native menu. Keep the
+// original select schema in the main process so every submitted value is checked.
+function canvasParameter(control: NativeMediaParameter): NativeMediaParameter {
+  if (control.nativeKey !== 'duration' || control.type !== 'select' || control.options.length < 2) return control;
+  const min = control.options[0].value;
+  if (typeof min !== 'number' || !Number.isInteger(min) || min < 1 ||
+    !control.options.every((o, i) => o.value === min + i && o.label === o.value + 's')) return control;
+  return { ...control, type: 'number', min, max: min + control.options.length - 1, step: 1 };
 }
 
 /** Native tool modes, not reasoning-model names, define the canvas inputs. */
@@ -37,7 +47,7 @@ export function nativeMediaArchetype(vendor: string, modelKey: string, meta: unk
       maxMediaReferences: videoReference?.maxMediaReferences,
       slots: videoReference ? videoSlots(videoReference) : reference
         ? [{ kind: 'image_ref' as const, label: '参考图片', min: 1, max: data.maxReferences || 1, inputKey: 'reference_images' }] : [],
-      params: [...(data.parameters?.[mode] || []), ...(vendor === 'codex-local' ? CODEX_IMAGE_PROMPT_CONTROLS : [])],
+      params: [...(data.parameters?.[mode] || []).map(canvasParameter), ...(vendor === 'codex-local' ? CODEX_IMAGE_PROMPT_CONTROLS : [])],
     };
   });
   const automaticReferenceModeId = isDoubaoMediaVendor(vendor) ? modes.find(mode => mode.slots.length)?.id : undefined;

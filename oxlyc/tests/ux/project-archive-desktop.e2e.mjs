@@ -16,6 +16,8 @@ const entry = path.join(temp, 'main.cjs')
 const id = 'archive-roundtrip'
 const name = '交接样片'
 const media = 'assets/imported/参考图.png'
+const unused = '素材/未分类/未使用.png'
+const privateFile = '.oxlyc/hermes-bots-native/example/.env'
 const image = await fs.readFile(path.join(root, 'tests/ux/fixtures/reference-a.png'))
 const notes = '.notes/未入库的备注.txt'
 const noteText = '第 2 场需要保留场景音。'
@@ -48,7 +50,8 @@ async function withProfile(profile, openPath, run, launchWithZip = false) {
   try {
     const page = await app.firstWindow()
     page.setDefaultTimeout(25000)
-    await page.waitForLoadState('domcontentloaded')
+    await page.waitForURL(/index\.html/, { waitUntil: 'domcontentloaded' })
+    await page.waitForFunction(() => !!window.oxlycDesktop?.workspace?.previewArchive)
     if (launchWithZip) {
       await run(page)
       return
@@ -81,10 +84,40 @@ try {
     }, { id, name, media })
     await fs.mkdir(path.join(source, path.dirname(notes)), { recursive: true })
     await fs.mkdir(path.join(source, empty), { recursive: true })
+    for (const file of [media, unused, privateFile]) await fs.mkdir(path.join(source, path.dirname(file)), { recursive: true })
     await fs.writeFile(path.join(source, media), image)
+    await fs.writeFile(path.join(source, unused), image)
+    await fs.writeFile(path.join(source, privateFile), 'private fixture')
     await fs.writeFile(path.join(source, notes), noteText)
     await page.reload()
-    await page.getByRole('button', { name: '打包项目 ' + name, exact: true }).click()
+    const start = page.getByRole('button', { name: '打包项目 ' + name, exact: true })
+    const wizard = page.getByRole('dialog').filter({ has: page.locator('.archive-heading') })
+    const option = type => wizard.locator('[data-archive-option="' + type + '"]')
+    const confirm = wizard.getByRole('button', { name: '确认打包', exact: true })
+    await start.click()
+    await option('canvas').waitFor()
+    assert.match(await option('canvas').innerText(), /1 个文件/)
+    assert.match(await option('project').innerText(), /2 个文件/)
+    assert.equal(await wizard.getByText('下一步').count(), 0)
+    if (process.env.DOPI_ARCHIVE_QA_DIR) {
+      await wizard.screenshot({ path: path.join(process.env.DOPI_ARCHIVE_QA_DIR, 'archive-scope.png'), animations: 'disabled' })
+    }
+    await option('project').click()
+    await option('media').click()
+    await confirm.click()
+    await page.getByText('素材压缩包已保存至 ' + archive, { exact: true }).waitFor()
+    assert.deepEqual(Object.keys(unzipSync(await fs.readFile(archive))).sort(), [media, unused].sort())
+    await start.click()
+    await option('canvas').click()
+    await wizard.getByRole('button', { name: '返回', exact: true }).click()
+    await option('canvas').click()
+    if (process.env.DOPI_ARCHIVE_QA_DIR) {
+      await wizard.screenshot({ path: path.join(process.env.DOPI_ARCHIVE_QA_DIR, 'archive-mode.png'), animations: 'disabled' })
+    }
+    await option('edit').click()
+    await wizard.getByText('查看包内文件').click()
+    await wizard.getByText(media, { exact: true }).waitFor()
+    await confirm.click()
     await page.getByText('项目压缩包已保存至 ' + archive, { exact: true }).waitFor()
     await fs.unlink(path.join(source, media)) // The recipient must resolve the asset from their own copy.
   })
@@ -95,8 +128,9 @@ try {
   assert.ok(manifest, 'ZIP contains the DOPI manifest')
   const prefix = manifest.slice(0, -'.oxlyc/project.json'.length)
   assert.deepEqual(Buffer.from(files[prefix + media]), image)
-  assert.equal(Buffer.from(files[prefix + notes]).toString(), noteText)
-  assert.ok(files[prefix + empty + '/'], 'ZIP contains empty folders')
+  const copyId = JSON.parse(Buffer.from(files[manifest]).toString()).id
+  assert.notEqual(copyId, id)
+  for (const excluded of [notes, privateFile, unused, empty + '/']) assert.equal(files[prefix + excluded], undefined)
   await fs.mkdir(extracted)
   for (const [key, bytes] of Object.entries(files)) {
     const dest = path.resolve(extracted, key)
@@ -112,15 +146,14 @@ try {
   ]) {
     await withProfile(profile, input, async page => {
       if (action) await page.getByRole('button', { name: action }).click()
-      await page.waitForFunction(id => location.hash.includes('projectId=' + id), id)
+      await page.waitForFunction(id => location.hash.includes('projectId=' + id), copyId)
       await page.locator('.workbench-shell__body[aria-busy="false"]').waitFor()
-      const { lastKnownRootPath, payload } = await page.evaluate(id => window.oxlycDesktop.projects.readAsync(id), id)
+      const { lastKnownRootPath, payload } = await page.evaluate(id => window.oxlycDesktop.projects.readAsync(id), copyId)
       const node = payload.generationCanvases[0].snapshot.nodes[0]
       assert.equal(node.prompt, '雨中入场')
       const copiedImage = await page.evaluate(async url => Array.from(new Uint8Array(await (await fetch(url)).arrayBuffer())), node.result.url)
       assert.deepEqual(Buffer.from(copiedImage), image)
-      assert.equal(await fs.readFile(path.join(lastKnownRootPath, notes), 'utf8'), noteText)
-      assert.ok((await fs.stat(path.join(lastKnownRootPath, empty))).isDirectory())
+      for (const excluded of [notes, privateFile, unused]) await assert.rejects(fs.stat(path.join(lastKnownRootPath, excluded)), { code: 'ENOENT' })
       console.log('PASS', profile, 'opened the project and read its project-local media')
     }, action === null)
   }

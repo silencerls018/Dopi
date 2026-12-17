@@ -1,7 +1,12 @@
-export type PetNodeReference = { projectId: string; canvasId: string; nodeId: string }
+import type { ConnectionAnchorSide } from '../../store/canvasStoreTypes'
+
+/** Only a wire has a port. A plain pin is a card handed to the pet. */
+export type PetNodePin = { nodeId: string; wireSide?: ConnectionAnchorSide }
+export type PetWire = Required<PetNodePin>
+export type PetNodeReference = PetNodePin & { projectId: string; canvasId: string }
 
 /**
- * The node in her hands is the explicit selection for this draft. Keep the
+ * The referenced node is the explicit selection for this draft. Keep the
  * graph selection untouched. Fail closed if a tab changed or the node vanished.
  */
 export function petNodeSelection(

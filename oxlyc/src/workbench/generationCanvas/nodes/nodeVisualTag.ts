@@ -16,9 +16,9 @@ export {
 } from '../model/nodeClassification'
 
 export const NODE_VISUAL_TAG_COLORS: Record<NodeVisualTag, string> = {
-  character: '#ef6a61',
-  scene: '#f3a42b',
-  prop: '#3478f6',
+  character: '#e99d8e',
+  scene: '#dbb277',
+  prop: '#88b5e6',
 }
 
 /** 标签表达内容归属，不表达媒体格式；视频与声音不参加人物/场景/道具分类。 */
@@ -68,7 +68,8 @@ export function withNodeAudioTag(
   return next
 }
 
-export function resolveNodeLocalFile(node: Pick<GenerationCanvasNode, 'result' | 'history'>): OxlycLocalAssetTarget | null {
+export function resolveNodeLocalFile(node: Pick<GenerationCanvasNode, 'result' | 'history' | 'meta'>): OxlycLocalAssetTarget | null {
+  if (node.meta?.source === 'script-file') return parseOxlycLocalAssetUrl(node.meta.scriptUrl)
   const urls = [node.result?.url, ...(node.history || []).map((result) => result.url)]
   for (const url of urls) {
     const target = parseOxlycLocalAssetUrl(url)

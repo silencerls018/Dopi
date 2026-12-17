@@ -19,7 +19,6 @@ export function parameterValue(control: DynamicModelControl, meta: Record<string
 }
 export function parameterLabel(control: DynamicModelControl, meta: Record<string, unknown>): string {
   const value = parameterValue(control, meta)
-  if (control.key === 'native_resolution' && !value) return ''
   const option = control.options.find(option => String(typeof option === 'string' ? option : option.value) === value)
   const label = option ? typeof option === 'string' ? option : option.label : value
   return parameterGroup(control) === 'duration' && /^\d+(\.\d+)?$/.test(label) ? `${label}s` : label

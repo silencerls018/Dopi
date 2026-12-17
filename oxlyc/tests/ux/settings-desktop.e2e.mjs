@@ -5,6 +5,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import assert from 'node:assert/strict'
+import { expect } from 'playwright/test'
 
 const require = createRequire(import.meta.url)
 const root = process.cwd()
@@ -83,9 +84,12 @@ try {
   await page.getByRole('checkbox', { name: /测试模型 1$/ }).click()
   await page.waitForFunction(() => document.querySelector('[role="checkbox"][aria-label$="测试模型 1"]')?.getAttribute('aria-checked') === 'false')
   await page.waitForFunction(async () => (await window.oxlycDesktop.modelCatalog.settingsSnapshot()).models.find(model => model.modelKey === 'fixture-0')?.enabled === false)
-  const onDisk = JSON.parse(fs.readFileSync(path.join(userData, 'model-catalog.json'), 'utf8'))
-  assert.equal(onDisk.models.find(model => model.modelKey === 'fixture-0').enabled, false, 'Real IPC must persist model changes')
+  await expect.poll(() => {
+    const onDisk = JSON.parse(fs.readFileSync(path.join(userData, 'model-catalog.json'), 'utf8'))
+    return onDisk.models.find(model => model.modelKey === 'fixture-0')?.enabled
+  }, { message: 'Real IPC must persist model changes' }).toBe(false)
   await page.getByRole('tab', { name: '通用', exact: true }).click()
+  await page.locator('[data-interface-scale-settings] [data-interface-scale="system"]:checked').waitFor()
   assert.equal(await page.getByRole('tab', { name: '自动化与权限', exact: true }).count(), 0)
   const notifications = page.getByRole('switch', { name: '批量生成完成时系统通知', exact: true })
   const sound = page.getByRole('switch', { name: '批量生成完成提示音', exact: true })
@@ -111,7 +115,7 @@ try {
   await page.getByRole('tab', { name: '通用', exact: true }).click()
   await page.waitForFunction(() => document.querySelector('[aria-label="批量生成完成时系统通知"]')?.checked)
   assert.equal(await sound.isChecked(), false)
-  await page.getByRole('dialog', { name: '设置', exact: true }).getByRole('button', { name: '关闭', exact: true }).click()
+  await page.getByRole('dialog', { name: '设置', exact: true }).locator('header').getByRole('button', { name: '关闭', exact: true }).click()
   await page.getByRole('dialog').waitFor({ state: 'detached' })
   assert.deepEqual(errors, [])
   fs.writeFileSync(path.join(output, 'result.json'), JSON.stringify({ passed: true, isolatedUserData: userData, models: metadata.count, initialSettingsCalls: calls }, null, 2))

@@ -1,13 +1,13 @@
-import { assetThumbnailCache } from '../../../../media/assetThumbnailCache'
-import { parseOxlycLocalAssetUrl } from '../../../../media/oxlycLocalAssetUrl'
-import type { GenerationNodeResult } from '../../model/generationCanvasTypes'
-import { canvasImageBitmapCache } from '../../nodes/canvasImageBitmapCache'
-import { canvasVideoPosterKey } from '../../nodes/canvasVideoPoster'
+import { assetThumbnailCache } from '../../../media/assetThumbnailCache'
+import { parseOxlycLocalAssetUrl } from '../../../media/oxlycLocalAssetUrl'
+import type { GenerationNodeResult } from '../model/generationCanvasTypes'
+import { canvasImageBitmapCache } from '../nodes/canvasImageBitmapCache'
+import { canvasVideoPosterKey } from '../nodes/canvasVideoPoster'
 
 const MAX_EDGE = 128
 
 /** Use only existing previews. A provider can put the full remote original in thumbnailUrl. */
-export function petLocalThumbnail(result: GenerationNodeResult, performancePreview?: string): string | undefined {
+export function localNodeThumbnail(result: GenerationNodeResult, performancePreview?: string): string | undefined {
   const { url, type } = result
   const projectId = parseOxlycLocalAssetUrl(url)?.projectId
   const cached = url && projectId && (type === 'image' || type === 'video')
@@ -32,8 +32,8 @@ function paint(canvas: HTMLCanvasElement, source: ImageBitmap | HTMLImageElement
 }
 
 /** Borrow pixels only for the draw call. A long conversation must not pin a large canvas bitmap. */
-export function paintPetThumbnail(canvas: HTMLCanvasElement, nodeId: string, result: GenerationNodeResult, preview?: string,
-  sourceCard?: HTMLElement) {
+export function paintNodeThumbnail(canvas: HTMLCanvasElement, nodeId: string, result: GenerationNodeResult, preview?: string,
+  sourceCard?: HTMLElement | null) {
   const { url, thumbnailUrl, type } = result
   const video = type === 'video'
   const keys = new Set([preview, thumbnailUrl, video && url ? canvasVideoPosterKey(url) : type === 'image' ? url : undefined])
@@ -48,6 +48,7 @@ export function paintPetThumbnail(canvas: HTMLCanvasElement, nodeId: string, res
   }
   // Native <img> is also used when bitmap workers are unavailable. Draw only
   // the matching already-loaded image, never a neighbouring reference or sticker.
+  if (sourceCard === null) return false
   const node = sourceCard ?? canvas.closest('.workbench-generation')?.querySelector(`.generation-canvas-v2-node[data-node-id="${CSS.escape(nodeId)}"]`)
   if (node) for (const image of node.querySelectorAll('img')) {
     if (image.complete && keys.has(image.getAttribute('src') || image.currentSrc) && paint(canvas, image)) return true

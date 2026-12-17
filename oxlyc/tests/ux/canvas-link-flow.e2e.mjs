@@ -110,6 +110,9 @@ await withProductionFixture('tests/ux/canvas-node-interactions.fixture.tsx', 'ca
   await page.goto(base)
   await page.bringToFront()
   await page.locator('[data-node-id="node-0"]').waitFor()
+  // The fixture thumbnails are square but start with 5:3 placeholders. Their
+  // real dimensions move both ports, so sample the light on the settled row.
+  await page.waitForFunction(() => window.interactionTest.canvas.getState().nodes.every(n => n.meta.imageWidth && n.meta.imageHeight))
   assert.equal(await flow.count(), 0)
   await connect(false)
   await raster.waitFor()

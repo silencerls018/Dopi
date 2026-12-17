@@ -31,6 +31,14 @@
     "sha256": "220c06e174c2fa2d2c10faa2d15bf88e80ba503b2efa42da36d94d984af3c819",
     "modified": false
   },
+  "updream": {
+    "file": "updream.png",
+    "website": "https://www.updream.cn/",
+    "source": "https://s1.hdslb.com/bfs/static/jinkela/ai-tool/icon.png",
+    "sourceElement": "link[rel=\"icon\"]",
+    "sha256": "6cf88e1d3f768c062f076d511f326986c529467b013f2843d5496c9e275322f8",
+    "modified": false
+  },
   "flova": {
     "file": "flova.png",
     "website": "https://flova.tv/",

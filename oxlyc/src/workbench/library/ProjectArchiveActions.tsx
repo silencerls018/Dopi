@@ -6,34 +6,19 @@ import { getDesktopBridge } from '../../desktop/bridge'
 import { toast } from '../../ui/toast'
 import type { LocalProjectSummary } from './localProjectStore'
 
-export function ProjectArchiveButton({ project, beforeExport }: {
+export function ProjectArchiveButton({ project, onChoose }: {
   project: LocalProjectSummary
-  beforeExport: (projectId: string) => Promise<void>
+  onChoose: (project: LocalProjectSummary) => void
 }) {
   const { t } = useTranslation()
-  const [busy, setBusy] = useState(false)
-  const exportArchive = getDesktopBridge()?.workspace?.exportArchive
-  if (!exportArchive || project.missing) return null
-
-  const save = async () => {
-    setBusy(true)
-    try {
-      await beforeExport(project.id)
-      const path = await exportArchive(project.id)
-      if (path) toast(t('library.archiveSaved', { path }), 'success')
-    } catch (error) {
-      toast(error instanceof Error ? error.message : t('library.archiveSaveFailed'), 'error')
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  return <button type="button" className="library-export-project" disabled={busy} aria-busy={busy}
+  const workspace = getDesktopBridge()?.workspace
+  if (!workspace?.previewArchive || !workspace.exportArchive || project.missing) return null
+  return <button type="button" className="library-export-project" aria-haspopup="dialog"
     aria-label={t('library.archiveNamedProject', { name: project.name })}
     title={t('library.archiveProjectHint')}
-    onClick={event => { event.stopPropagation(); void save() }}>
+    onClick={event => { event.stopPropagation(); onChoose(project) }}>
     <IconFileZip size={16} stroke={1.6} aria-hidden="true" />
-    {t(busy ? 'library.archivingProject' : 'library.archiveProject')}
+    {t('library.archiveProject')}
   </button>
 }
 

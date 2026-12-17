@@ -10,6 +10,15 @@ export function decodeScriptBytes(input: Uint8Array) {
   catch { return new TextDecoder('gb18030', { fatal: true }).decode(bytes) }
 }
 
+export function readPlainScriptText(bytes: Uint8Array) {
+  const text = decodeScriptBytes(bytes)
+  for (let i = 0; i < text.length; i++) {
+    const char = text.charCodeAt(i)
+    if (char < 9 || (char > 13 && char < 32)) throw new Error('文件包含二进制数据，请检查文件格式。')
+  }
+  return text
+}
+
 function element(text: string, html = false): Element {
   if (/<!ENTITY\b/i.test(text)) throw new Error('文档包含自定义 XML 实体，请导出为标准剧本文档。')
   const doc = new DOMParser({ onError(level) {
@@ -21,9 +30,11 @@ function element(text: string, html = false): Element {
 
 const blockTags = new Set(['p', 'h', 'paragraph', 'div', 'section', 'article', 'li', 'tr', 'table', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6'])
 const ignored = new Set(['head', 'script', 'style', 'noscript', 'template', 'annotation', 'notes', 'scriptnote', 'headerandfooter', 'tracked-changes'])
+const htmlBlocks = new Set(['pre', 'textarea', 'blockquote', 'figure', 'figcaption', 'main', 'dt', 'dd', 'summary', 'details'])
+const htmlIgnored = new Set(['title', 'iframe', 'object', 'embed', 'canvas', 'svg'])
 
 /** Only collect visible body text. Style runs join inline, paragraphs retain their boundaries. */
-function bodyText(root: Element) {
+function bodyText(root: Element, html = false) {
   const output: string[] = []
   const walk = (node: Node, depth: number) => {
     if (depth > 256) throw new Error('文档嵌套层级过深')
@@ -33,8 +44,11 @@ function bodyText(root: Element) {
       return
     }
     if (node.nodeType !== 1) return
-    const tag = ((node as Element).localName || node.nodeName).toLowerCase()
+    const item = node as Element
+    const tag = (item.localName || node.nodeName).toLowerCase()
     if (ignored.has(tag)) return
+    if (html && (htmlIgnored.has(tag) || item.hasAttribute('hidden') ||
+      /(?:^|;)\s*(?:display\s*:\s*none|visibility\s*:\s*hidden)\b/i.test(item.getAttribute('style') || ''))) return
     if (tag === 'br' || tag === 'line-break') { output.push('\n'); return }
     if (tag === 'tab') { output.push('\t'); return }
     if (tag === 's' && (node as Element).prefix === 'text') {
@@ -42,9 +56,10 @@ function bodyText(root: Element) {
       output.push(' '.repeat(Math.min(1024, Math.max(1, count || 1))))
       return
     }
-    if (blockTags.has(tag)) output.push('\n')
+    const block = blockTags.has(tag) || (html && htmlBlocks.has(tag))
+    if (block) output.push('\n')
     for (let child = node.firstChild; child; child = child.nextSibling) walk(child, depth + 1)
-    if (blockTags.has(tag)) output.push('\n')
+    if (block) output.push('\n')
     else if (tag === 'td' || tag === 'th') output.push('\t')
   }
   walk(root, 0)
@@ -52,8 +67,15 @@ function bodyText(root: Element) {
 }
 
 export function readScriptMarkup(text: string, format: 'fdx' | 'odf' | 'html') {
-  const root = element(text, format === 'html')
-  if (format === 'html') return bodyText(root)
+  if (format === 'html') {
+    if (text.includes('\0')) throw new Error('网页文件包含无效字符，请另存为 UTF-8 文本。')
+    // xmldom is an offline parser. Give saved fragments with sibling blocks a
+    // single root too, without ever navigating to the page or fetching resources.
+    const source = /<html(?:\s|>)/i.test(text) ? text :
+      '<html>' + text.replace(/^\s*<!doctype\s+html[^>]*>/i, '') + '</html>'
+    return bodyText(element(source, true), true)
+  }
+  const root = element(text)
   if (format === 'fdx') {
     const content = Array.from(root.childNodes).find(node => node.nodeName === 'Content')
     if (root.localName !== 'FinalDraft' || !content) throw new Error('Final Draft 文档缺少剧本正文')

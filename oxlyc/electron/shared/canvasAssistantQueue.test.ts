@@ -8,7 +8,24 @@ const row = { id: 'queued-one', canvasId: 'canvas-one', text: '不要改对白\n
 const switched = { ...row, state: 'held' as const, error: '会话已切换，点击立刻发送继续。' }
 const completed = { id: 'reply', role: 'assistant', content: '完成', createdAt: 1, status: 'done' as const }
 describe('canvas queued message persistence', () => {
+  it('stores only known attachment actions with their original queue row and user message', () => {
+    const shortcut = { ...row, text: '拆分镜', attachmentAction: 'storyboard' }
+    expect(sanitizeCanvasQueue([shortcut], true)[0]?.attachmentAction).toBe('storyboard')
+    expect(sanitizeCanvasQueue([{ ...shortcut, attachmentAction: 'execute' }])[0]?.attachmentAction).toBeUndefined()
+    const request = { id: 'prompt', role: 'user', content: '反推提示词', attachmentAction: 'reverse' }
+    const messages = [request, { ...completed, attachmentAction: 'assets' }]
+    const area = normalizeToV3({ v: 3, roles: { 'canvas-assistant': { generation: { activeId: 't',
+      threads: [{ id: 't', messages }] } } } }, 1).roles['canvas-assistant'].generation
+    hydrateArea('shortcuts', 'generation', area, 2, 'canvas-assistant')
+    const saved = serializeArea('shortcuts', 'generation', 3, 'canvas-assistant').threads[0].messages
+    expect(saved[0]).toEqual(request)
+    expect(saved[1].attachmentAction).toBeUndefined()
+  })
   it('keeps a handed-over node for queued delivery, without accepting malformed identifiers', () => {
+    const wire = { pinnedNodeId: 'node-one', pinnedWireSide: 'left' }
+    expect(sanitizeCanvasQueue([{ ...row, ...wire }], true)[0]).toMatchObject(wire)
+    expect(sanitizeCanvasQueue([{ ...row, pinnedWireSide: 'right' }])[0]?.pinnedWireSide).toBeUndefined()
+    expect(sanitizeCanvasQueue([{ ...row, ...wire, pinnedWireSide: 'other' }])[0]?.pinnedWireSide).toBeUndefined()
     expect(sanitizeCanvasQueue([{ ...row, pinnedNodeId: 'node-one' }], true)[0]?.pinnedNodeId).toBe('node-one')
     for (const pinnedNodeId of [42, '  ', 'bad\0id', 'x'.repeat(201)]) {
       expect(sanitizeCanvasQueue([{ ...row, pinnedNodeId }])[0]?.pinnedNodeId).toBeUndefined()

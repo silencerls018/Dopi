@@ -39,6 +39,7 @@ export function FloatingToolbarShell({ ariaLabel, children, visible = true, clas
   // Keep compensating for canvas zoom until the exit fade unmounts the toolbar.
   const canvasZoom = useGenerationCanvasStore((state) => state.canvasZoom)
   const canvasOffset = useGenerationCanvasStore((state) => visible ? state.canvasOffset : null)
+  const groups = useGenerationCanvasStore(state => visible ? state.groups : null)
   const ref = React.useRef<HTMLDivElement>(null)
   const safeCanvasZoom = Math.max(canvasZoom || 1, 0.01)
   const align = React.useCallback(() => {
@@ -67,10 +68,33 @@ export function FloatingToolbarShell({ ariaLabel, children, visible = true, clas
         if (clamped < rect.right && clamped + width > rect.left) topLimit = Math.max(topLimit, rect.bottom + 6)
       }
       shiftY = Math.max(0, Math.min(topLimit, stage.bottom - toolbar.offsetHeight - 8) - top)
+      // The first row may share a screen-space band with its group title.
+      // Only measure the selected member's ancestors, never all canvas labels.
+      if (groups?.length && stageElement) {
+        const id = toolbar.closest<HTMLElement>('[data-node-id]')?.dataset.nodeId
+        let group = id ? groups.find(g => g.nodeIds.includes(id)) : undefined
+        let above = top + shiftY
+        let below = above
+        const visited = new Set<string>()
+        while (group && !visited.has(group.id)) {
+          visited.add(group.id)
+          const header = stageElement.querySelector(
+            `[data-group-id="${CSS.escape(group.id)}"] .generation-canvas-v2__group-box-label`,
+          )?.getBoundingClientRect()
+          if (header && clamped < header.right && clamped + width > header.left &&
+            above < header.bottom + 6 && above + toolbar.offsetHeight > header.top - 6) {
+            above = header.top - toolbar.offsetHeight - 6
+            below = Math.max(below, header.bottom + 6)
+          }
+          const parentId = group.parentGroupId
+          group = parentId ? groups.find(g => g.id === parentId) : undefined
+        }
+        shiftY = (above >= topLimit ? above : below) - top
+      }
     }
     toolbar.style.setProperty('--node-toolbar-offset', Math.round(clamped - left) / safeCanvasZoom + 'px, ' + Math.round(shiftY) / safeCanvasZoom + 'px')
     alignOpenToolbarMenu(toolbar, clamped, start, end, stage)
-  }, [visible, safeCanvasZoom])
+  }, [visible, safeCanvasZoom, groups])
   React.useLayoutEffect(align, [align, canvasZoom, canvasOffset])
   React.useLayoutEffect(() => {
     const toolbar = ref.current

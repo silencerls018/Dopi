@@ -1,6 +1,8 @@
 import type { GenerationCanvasNode, GenerationNodeResult } from '../model/generationCanvasTypes'
-import { readNodeAspectRatio } from './aspectRatio'
+import { mediaResultRatio, readFiniteNumber, readNodeAspectRatio } from './aspectRatio'
 import { isCardRenderKind, resolveNodeRenderKind } from './resolveRenderKind'
+
+export { mediaResultRatio, readFiniteNumber } from './aspectRatio'
 
 export const MIN_NODE_WIDTH = 240
 export const MAX_NODE_WIDTH = 680
@@ -36,28 +38,6 @@ function isMediaPreview(node: Presentation) {
 
 export function usesDefaultMediaSize(node: Presentation) {
   return node.meta?.userResized !== true && isMediaPreview(node)
-}
-
-export function readFiniteNumber(value: unknown): number | null {
-  const number = typeof value === 'string' ? Number(value) : value
-  return typeof number === 'number' && Number.isFinite(number) && number > 0 ? number : null
-}
-
-function dimensionsRatio(width: unknown, height: unknown) {
-  const w = readFiniteNumber(width)
-  const h = readFiniteNumber(height)
-  return w && h ? w / h : null
-}
-
-/** A new result or a restored history entry can precede the next decode.
- * Its own dimensions take precedence over measurements of the previous image. */
-export function mediaResultRatio({ result, meta }: Pick<MediaGeometryNode, 'result' | 'meta'>) {
-  if (result && result.type !== 'image' && result.type !== 'video') return null
-  const video = result?.type === 'video'
-  const ratio = dimensionsRatio(result?.width, result?.height)
-    ?? (video ? dimensionsRatio(meta?.videoWidth, meta?.videoHeight) : dimensionsRatio(meta?.imageWidth, meta?.imageHeight))
-    ?? readFiniteNumber(video ? meta?.videoAspectRatio : meta?.imageAspectRatio)
-  return readFiniteNumber(ratio)
 }
 
 /** Existing media owns its frame. Its next generation settings must not reshape it. */

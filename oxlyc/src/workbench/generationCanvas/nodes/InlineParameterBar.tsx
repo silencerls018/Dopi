@@ -120,8 +120,8 @@ function summaryPart(control: DynamicModelControl, meta: Record<string, unknown>
     return (controlInitialValue(control, meta) || 'false') === 'true' ? control.label : ''
   }
   const value = controlInitialValue(control, meta)
-  if (!value) return ''
   const matched = control.options.find((o) => controlValueToString(o.value) === value)
+  if (!matched && !value) return ''
   const label = matched ? matched.label : value.length > 8 ? `${value.slice(0, 8)}…` : value
   return localizeAutoOption(value, label, autoLabel).text
 }
@@ -206,14 +206,13 @@ export default function InlineParameterBar({
     const centeredLeft = rect.left + rect.width / 2 - PANEL_W / 2
     const left = Math.min(Math.max(8, centeredLeft), Math.max(8, vw - PANEL_W - 8))
     const spaceAbove = rect.top - 12
-    // 翻向此刻锁定：上方优先（底栏贴卡底），上方不足 240px 才放下方。定位仅此一次。
-    const side: 'above' | 'below' = portalTarget
-      ? (spaceAbove > vh - rect.bottom ? 'above' : 'below')
-      : (inline || spaceAbove >= 240 ? 'above' : 'below')
-    const belowLimit = portalTarget ? 560 : 420
-    const available = side === 'above' ? spaceAbove : vh - rect.bottom - 18
-    const minimum = portalTarget ? 0 : side === 'above' ? 64 : 160
-    const maxHeight = Math.max(minimum, Math.min(side === 'above' ? 560 : belowLimit, available))
+    const spaceBelow = vh - rect.bottom - 18
+    // Give the shared output panel the roomier side, including near the top of the canvas.
+    const side: 'above' | 'below' = portalTarget || inline
+      ? (spaceAbove >= spaceBelow ? 'above' : 'below')
+      : (spaceAbove >= 240 ? 'above' : 'below')
+    const available = side === 'above' ? spaceAbove : spaceBelow
+    const maxHeight = Math.max(0, Math.min(inline ? 680 : side === 'above' || portalTarget ? 560 : 420, available))
     // above 用 bottom 锚（面板实高小于 maxHeight 时依然贴住 pill 顶）；below 用 top 锚。
     const top = side === 'above' ? vh - rect.top + PANEL_GAP : rect.bottom + PANEL_GAP
     setPanelInit({ left, top, maxHeight, side })
@@ -321,8 +320,7 @@ export default function InlineParameterBar({
       }
     })
     const anyShape = entries.some((e) => e.shape)
-    const doubaoRatios = anyShape && isDoubaoMediaVendor(selectedModelOption?.vendor)
-    if (anyShape && !doubaoRatios) {
+    if (anyShape) {
       // Array.sort 稳定：同键项保持声明相对序。
       const rank = (entry: typeof entries[number]) => {
         const wh = normalizeAspectRatioToWH(entry.value) ?? normalizeAspectRatioToWH(entry.text)
@@ -332,7 +330,7 @@ export default function InlineParameterBar({
       entries = [...entries].sort((a, b) => rank(a) - rank(b))
     }
     if (inline) return <div className={anyShape ? 'node-inline-parameter-grid' : 'node-inline-parameter-options node-inline-parameter-options--grid'}
-      style={doubaoRatios ? { gridTemplateColumns: 'repeat(4, minmax(0, 1fr))' } : undefined} role="group" aria-label={label}>
+      role="group" aria-label={label}>
       {entries.map(option => <button type="button" key={option.value} aria-pressed={value === option.value}
         onClick={() => { onChange(option.value); if (activeControl && activeControl !== 'advanced' && option.value !== '__custom__') { closePanel(); activeTriggerRef.current?.focus() } }}>
         {anyShape ? shapedGroupLabel(option.text, option.shape) : option.text}
@@ -453,7 +451,7 @@ export default function InlineParameterBar({
       <div key={control.key} className="flex flex-col gap-1.5">
         <div className="text-micro font-semibold leading-none text-oxlyc-ink-40">{control.label}</div>
         {body}
-        {isParameterControl(control) && control.description ? <div className="text-micro text-oxlyc-ink-60 leading-relaxed">{control.description}</div> : null}
+        {isParameterControl(control) && control.description ? <div className="text-micro text-oxlyc-ink-60 leading-relaxed">{translateModelDisplayText(control.description)}</div> : null}
       </div>
     )
   }
@@ -591,7 +589,6 @@ export default function InlineParameterBar({
                     <div className="text-micro font-semibold text-oxlyc-ink-40">{t('generationCommon.parameters.variant')}</div>
                     {renderSegmented(t('generationCommon.parameters.variant'), activeVariantId || '', variantChoices.map(variant => ({ value: variant.id, text: variant.label })), value => onVariantSelect?.(value))}
                   </div> : null}
-                  {typeof nativeNotice === 'string' ? <p className="text-micro text-oxlyc-ink-60">{translateModelDisplayText(nativeNotice)}</p> : null}
                   {inline && activeControl === 'advanced' && !hasAdvanced ? <div className="text-caption text-oxlyc-ink-60">{t('generationCommon.parameters.noAdvancedOptions')}</div> : null}
                   {(inline ? activeControl === 'advanced' ? advancedControls : outputControls : renderedControls)
                     .filter(control => !fixedCount || parameterGroup(control) !== 'count').map(renderPanelGroup)}
@@ -606,6 +603,7 @@ export default function InlineParameterBar({
                       {GENERATION_VARIANT_COUNTS.map(count => <button type="button" key={count} disabled={quantityDisabled} aria-pressed={quantity === count} onClick={() => onQuantityChange(count)}>{t('generationCommon.parameters.countShort', { count })}</button>)}
                     </div>
                   </div> : null}
+                  {typeof nativeNotice === 'string' ? <p className="text-micro text-oxlyc-ink-60">{translateModelDisplayText(nativeNotice)}</p> : null}
                   {hasProvider && (!inline || activeControl === 'advanced') ? (
                     <div className="flex flex-col gap-1.5">
                       <div className="text-micro font-semibold leading-none text-oxlyc-ink-40">

@@ -36,10 +36,13 @@ describe('on-demand canvas operating guidance', () => {
       expect(entry).toContain('全剧资产库');
       expect(entry).toContain(DRAMA_ANALYSIS_TOOL);
       expect(entry).toContain('省略 mode、promptSkill 和 rules');
+      expect(entry).toContain('已显示写词选择卡时结束本轮');
     }
     expect(readCanvasGuide('drama')).toContain('只拆清单，暂不写词');
     for (const topic of ['drama', 'assetWriting']) {
       expect(readCanvasGuide(topic)).toContain('writing_skill_required');
+      expect(readCanvasGuide(topic)).toContain('不复述选项、内部参数或重试过程');
+      expect(readCanvasGuide(topic)).toContain('仅在没有选择卡时逐行列出');
       expect(readCanvasGuide(topic)).toContain(WRITING_SELECTION_PATH);
     }
   });

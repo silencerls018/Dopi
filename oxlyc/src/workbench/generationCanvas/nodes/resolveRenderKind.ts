@@ -24,8 +24,9 @@ const RENDER_KIND_BY_NODE_KIND: Record<string, string> = {
  * 4. categoryId 仅作「无 kind 信号」时的兜底（如 prop 分类的 image 节点 → prop-card）。
  */
 export function resolveNodeRenderKind(
-  node: Pick<GenerationCanvasNode, "kind" | "renderKind" | "categoryId"> & Partial<Pick<GenerationCanvasNode, "result">>,
+  node: Pick<GenerationCanvasNode, "kind" | "renderKind" | "categoryId"> & Partial<Pick<GenerationCanvasNode, "result" | "meta">>,
 ): string | undefined {
+  if (node.kind === 'text' && node.meta?.source === 'script-file') return undefined;
   if (node.kind === "asset") return node.result?.type === "audio" ? "audio-strip" : undefined;
   if (node.kind === 'comfyui') return undefined;
   const kindOwned = RENDER_KIND_BY_NODE_KIND[node.kind as string];

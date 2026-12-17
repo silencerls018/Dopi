@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { canvasRim, findPetHideout } from './petHideout'
+import { atCover, canvasRim, findPetHideout, planHideout } from './petHideout'
 import { measureGarden } from './petStage'
 import type { PetRect } from './petPaths'
 
@@ -77,5 +77,31 @@ describe('pet hideouts', () => {
     const before = garden([card])
     expect(garden([card], [], panel).home).toEqual(before.home)
     expect(garden([card], [panel]).home).not.toEqual(before.home)
+  })
+
+  it('can play again from the current cover and stops when it moves or disappears', () => {
+    const field = garden([card])
+    const trip = planHideout(field, { x: 247, y: 389 }, 0)!
+    expect(trip.card).toBe(field.nodes[0].element)
+    expect(trip.anchor.x).toBe(247)
+    expect(trip.anchor.y).toBeLessThan(389)
+    expect(planHideout(field, { x: 247, y: 389 }, .99)?.anchor.y).toBeGreaterThan(389)
+    expect(atCover(field, trip, trip.card)).toBe(trip.card)
+    expect(atCover(garden([]), trip, trip.card)).toBeUndefined()
+    expect(atCover(garden([card]), trip, trip.card)).toBeUndefined()
+    field.blocks[0].left += 20
+    expect(atCover(field, trip, trip.card)).toBeUndefined()
+  })
+
+  it('uses a walkable route to distant cover, never an empty stage or a toolbar', () => {
+    const start = { x: 84, y: 370 }
+    const far = { ...card, left: 680, right: 905 }
+    const trip = planHideout(garden([far]), start, .45)!
+    expect(trip.path.at(-1)).toEqual(trip.anchor)
+    expect(trip.edge).toBe('left')
+    expect(planHideout(garden([]), start, .45)).toBeUndefined()
+    expect(planHideout(garden([], [far]), start, .45)).toBeUndefined()
+    const wall = { left: 360, right: 380, top: 0, bottom: 720 }
+    expect(planHideout(garden([far], [wall]), start, .45)).toBeUndefined()
   })
 })

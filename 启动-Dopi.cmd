@@ -7,5 +7,10 @@ powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File "%~dp0启动-Dop
 set "EXIT_CODE=%ERRORLEVEL%"
 if "%EXIT_CODE%"=="0" goto :eof
 echo.
-echo [Dopi] Launch failed (exit code %EXIT_CODE%). See the red log above.
+if "%EXIT_CODE%"=="-805306369" (
+  echo [Dopi] 程序无响应后已终止（退出码 %EXIT_CODE%）。请重新打开 Dopi，检查最近的编辑是否已保存。
+) else (
+  echo [Dopi] 未能正常启动或运行（退出码 %EXIT_CODE%）。请查看上方提示。
+)
 pause >nul
+exit /b %EXIT_CODE%

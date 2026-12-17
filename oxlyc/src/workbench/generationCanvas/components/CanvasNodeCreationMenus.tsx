@@ -6,7 +6,7 @@ import { cn } from '../../../utils/cn'
 import { NodeAddMenu } from './CanvasToolbar'
 import type { CanvasContextNodeMenu } from './useCanvasContextNodeMenu'
 import { DotMatrixIcon } from '../../../ui/app-shell/DotMatrixIcon'
-import { categoryAllowsCreation, categoryCreationKinds } from '../model/categoryCreationPolicy'
+import { categoryCreationKinds } from '../model/categoryCreationPolicy'
 
 export type CanvasConnectionCreateMenu = CanvasContextNodeMenu & {
   sourceNodeId: string
@@ -19,19 +19,24 @@ export function CanvasNodeCreationMenus(props: {
   connectionMenu: CanvasConnectionCreateMenu | null
   onAddContextNode: (kind: GenerationNodeKind, menu: CanvasContextNodeMenu) => void
   onUpload: (menu: CanvasContextNodeMenu) => void
+  onImportDocument?: (menu: CanvasContextNodeMenu) => void
   connectionKinds: GenerationNodeKind[]
   onAddConnectedNode: (kind: GenerationNodeKind) => void
   onOpenConnectedChatAi: () => void
   onAddConnectedDepthVideo?: () => void
 }) {
-  useTranslation()
-  const { activeCategoryId, contextMenu, connectionMenu, connectionKinds, onAddContextNode, onUpload, onAddConnectedNode, onOpenConnectedChatAi, onAddConnectedDepthVideo } = props
+  const { t } = useTranslation()
+  const { activeCategoryId, contextMenu, connectionMenu, connectionKinds: allowedConnectionKinds, onAddContextNode, onUpload, onAddConnectedNode, onOpenConnectedChatAi, onAddConnectedDepthVideo } = props
   const contextKinds = categoryCreationKinds(activeCategoryId)
-  const allowedConnectionKinds = connectionKinds.filter((kind) => categoryAllowsCreation(activeCategoryId, kind))
   return (
     <>
       {contextMenu ? (
         <NodeAddMenu className={cn('generation-canvas-v2__context-node-menu', 'z-[50]')} style={{ left: contextMenu.stageX, top: contextMenu.stageY }} kinds={contextKinds}
+          topAction={!contextKinds && props.onImportDocument ? {
+            label: t('generationCommon.scriptDocument.import'),
+            icon: <DotMatrixIcon name="tasks" />,
+            onSelect: () => props.onImportDocument?.(contextMenu),
+          } : undefined}
           onPointerDown={(event) => event.stopPropagation()} onContextMenu={(event) => event.preventDefault()}
           onAddNode={(kind) => onAddContextNode(kind, contextMenu)} onUpload={() => onUpload(contextMenu)} />
       ) : null}

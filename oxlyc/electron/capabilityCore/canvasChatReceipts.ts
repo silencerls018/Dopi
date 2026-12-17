@@ -1,4 +1,4 @@
-import { sanitizeCanvasChatQuestion, sanitizeCanvasChatReferences, type CanvasChatActivity, type CanvasChatReference } from '../shared/canvasChat'
+import { analysisOnlyOption, sanitizeCanvasChatQuestion, sanitizeCanvasChatReferences, writingSkillReply, type CanvasChatActivity, type CanvasChatQuestion, type CanvasChatReference } from '../shared/canvasChat'
 import { CANVAS_CREATIVE_SKILLS, CANVAS_CREATIVE_SKILL_TOOL } from '../shared/canvasCreativeSkills'
 import { CANVAS_CHAT_ATTACHMENT_TOOL } from '../shared/canvasAttachments'
 import { DRAMA_ANALYSIS_METHOD, DRAMA_ANALYSIS_TOOL, isDramaTaskId } from '../shared/dramaAnalysisTool'
@@ -16,18 +16,35 @@ const row = (value: unknown): Row => value && typeof value === 'object' && !Arra
 const rows = (value: unknown): Row[] => Array.isArray(value) ? value.map(row) : []
 const values = (value: unknown): unknown[] => Array.isArray(value) ? value : []
 
-export function canvasWritingOptions(choices: Row[], breakdown: boolean, savedId?: unknown) {
-  const names = new Set(), duplicates = new Set()
-  for (const choice of choices) {
-    if (names.has(choice.name)) duplicates.add(choice.name)
-    names.add(choice.name)
+export function canvasWritingOptions(choices: Row[], breakdown: boolean, savedId?: unknown, textOnly = false) {
+  const names = choices.map(choice => String(choice.displayName || choice.name).replace(/\s+/gu, ' ').trim().slice(0, 400))
+  const reserved = new Set(names)
+  if (breakdown) reserved.add(analysisOnlyOption.label)
+  const duplicates = new Set<string>(), seen = new Set<string>()
+  if (breakdown) seen.add(analysisOnlyOption.label)
+  for (const name of names) {
+    if (seen.has(name)) duplicates.add(name)
+    seen.add(name)
   }
-  const options = choices.map((choice, index) => {
-    const label = duplicates.has(choice.name) ? (index + 1) + '. ' + choice.name + ' · ' + (choice.fileName || choice.source || choice.id) : String(choice.name)
-    return { id: 'writer-' + index, label: label + (typeof savedId === 'string' && choice.id === savedId ? '（项目已选）' : ''),
-      value: '本次全剧资产写词使用 promptSkill=' + JSON.stringify(choice.id) + '（' + choice.name + '）。' }
+  const sequence = new Map<string, number>()
+  const options: CanvasChatQuestion['options'] = choices.map((choice, index) => {
+    const id = String(choice.id)
+    const name = names[index]
+    const fileName = typeof choice.fileName === 'string' ? choice.fileName.split(/[\\/]/u).at(-1) : undefined
+    const source = !id ? '总表' : choice.source === '写词目录' || fileName ? '写词目录' : '画布技能库'
+    let label = name
+    if (duplicates.has(name)) {
+      let number = sequence.get(name) ?? 0
+      do { label = name + ' · ' + ++number } while (reserved.has(label))
+      sequence.set(name, number)
+      if (textOnly) label = (index + 1) + '. ' + name + ' · ' + (fileName || source)
+    }
+    if (textOnly && id === savedId) label += '（项目已选）'
+    return { id: 'writer-' + index, label, value: writingSkillReply(id), source, ...(fileName && { fileName }),
+      ...(typeof choice.description === 'string' && { description: choice.description }),
+      ...(id === savedId && { projectDefault: true as const }) }
   })
-  if (breakdown) options.push({ id: 'analysis', label: '只拆清单，稍后写词', value: '这次只拆资产清单，稍后写提示词。' })
+  if (breakdown) options.push(analysisOnlyOption)
   return options
 }
 
@@ -72,6 +89,7 @@ export function canvasChatOperation(method: string, params: Row): Pick<CanvasCha
   if (method === 'canvas.read' && params.titleSearch) return { toolName: FIND_CANVAS_NODES_TOOL, label: '按名称查找画布节点' }
   if (method === DRAMA_ANALYSIS_METHOD) {
     if (params.action === 'start') return { toolName, label: '启动剧本资产拆解' }
+    if (params.action === 'publish') return { toolName, label: '将拆解清单加入全剧资产库' }
     if (params.action === 'status') return { toolName, label: '查询拆解进度' }
     if (params.action === 'next') return { toolName, label: '读取待拆分段' }
     if (params.action === 'material') {
@@ -183,7 +201,7 @@ export function canvasChatReceipt(scope: Scope, method: string, params: Row, val
     const question = sanitizeCanvasChatQuestion(result.question)
     if (question) return { status: 'done', kind: 'question', question }
     const choices = rows(result.choices)
-    const options = canvasWritingOptions(choices, false, result.hasWritingSelection === true ? result.projectDefault : undefined)
+    const options = canvasWritingOptions(choices, false, result.hasWritingSelection === true ? result.projectDefault : undefined, true)
       .map(option => option.label).join('、')
     const alternative = method === DRAMA_ANALYSIS_METHOD ? '，也可以回复「只拆清单」' : ''
     const message = '全剧资产使用哪套写词规则？' + options + '。请回复名称' + alternative + '。'
@@ -228,10 +246,20 @@ export function canvasChatReceipt(scope: Scope, method: string, params: Row, val
   }
   if (method === DRAMA_ANALYSIS_METHOD) {
     const target = row(result.openAction)
+    if (params.action === 'publish' && (result.status !== 'published' || result.taskId !== params.taskId
+      || target.type !== 'openDramaAssets' || target.projectId !== scope.projectId || target.taskId !== params.taskId
+      || !isDramaTaskId(target.taskId) || typeof result.added !== 'number' || !Number.isSafeInteger(result.added) || result.added < 0
+      || typeof result.totalAssets !== 'number' || !Number.isSafeInteger(result.totalAssets) || result.totalAssets < result.added
+      || typeof result.alreadyPublished !== 'boolean')) {
+      return { status: 'error', message: '未收到对应清单的完整入库回执，请先核对全剧资产库。' }
+    }
     if (target.type === 'openDramaAssets' && target.projectId === scope.projectId && isDramaTaskId(target.taskId)) {
       const progress = typeof result.completed === 'number' && typeof result.total === 'number'
         ? `已交稿 ${result.completed} / ${result.total} 段` : undefined
-      const message = [progress, analysisDeliveryStatus(result.status)].filter(Boolean).join(' · ') || undefined
+      const delivery = params.action !== 'publish' ? analysisDeliveryStatus(result.status)
+        : result.alreadyPublished ? '这份清单已入库，未重复添加。'
+          : `已入库，新增 ${result.added} 项，全剧资产库共 ${result.totalAssets} 项。`
+      const message = [progress, delivery].filter(Boolean).join(' · ') || undefined
       return { status: 'done', dramaTaskId: target.taskId, message }
     }
   }

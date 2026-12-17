@@ -83,7 +83,8 @@ export type DesktopBridge = DesktopMediaBridge & {
   workspace: {
     selectFolder: (purpose?: 'project-parent') => Promise<import('../../electron/workspace/workspaceIpc').WorkspaceFolderSelection>
     openArchive?: () => Promise<{ id: string } | null>
-    exportArchive?: (projectId: string) => Promise<string | null>
+    previewArchive?: (projectId: string) => Promise<import('../../electron/shared/projectPackage').PackagePreview>
+    exportArchive?: (projectId: string, selection: import('../../electron/shared/projectPackage').PackageSelection) => Promise<string | null>
     openFolder: (payload: { rootPath: string; initialize?: boolean; name?: string }) => Promise<unknown>
     listFiles: (payload: { projectId: string; limit?: number }) => Promise<WorkspaceFileListResult>
     revealFile: (payload: { projectId: string; relativePath: string }) => Promise<{ ok: boolean }>
@@ -159,6 +160,7 @@ export type DesktopBridge = DesktopMediaBridge & {
     focusWindow?: (target: "canvas" | "library") => void
     closeLibraryWindow?: () => void
     onLibraryWindowChanged?: (listener: () => void) => () => void
+    onAnalysisCardsPublished?: (callback: (projectId: string) => void) => () => void
     writeWithApi: (projectId: string, requestId: string, apiId: string, prompt: string,
       attachments?: import('../../electron/shared/canvasAttachments').CanvasAssistantAttachment[]) => Promise<string>
     cancelWritingApi: (projectId: string, requestId: string) => Promise<void>
@@ -173,6 +175,7 @@ export type DesktopBridge = DesktopMediaBridge & {
     analyses: (id: string) => Promise<import('../../electron/shared/drama/projectAnalysis').ProjectAnalysisSummary[]>
     analysis: (id: string, task: string) => Promise<import('../../electron/shared/drama/projectAnalysis').AnalysisDetail>
     analysisPrompts: (id: string, task: string, revision: number, raw: Record<string,unknown>) => Promise<import('../../electron/shared/drama/projectAnalysis').AnalysisDetail>
+    publishAnalysisCards: (id: string, task: string, revision: number) => Promise<{ added: number; total: number; alreadyPublished: boolean }>
     prepareAnalysis: (id: string, task: string) => Promise<{ base: string; source: import('../../electron/shared/dramaSkill').DramaSkillSource }>
     beginDraft: (projectId: string, revision: number) => Promise<string>
     endDraft: (projectId: string, token: string) => Promise<void>
@@ -193,6 +196,7 @@ export type DesktopBridge = DesktopMediaBridge & {
     readDraft: (projectId: string) => Promise<import('../../electron/shared/dramaSkill').DramaDraftSnapshot>
     readWritingPreview: (id: string, scope: string) => Promise<import('../../electron/shared/dramaSkill').DramaDraftSnapshot>
     saveWritingPreview: (id: string, scope: string, revision: number, value: unknown) => Promise<number>
+    onWritingPreviewSaved?: (projectId: string, notify: (event: import('../../electron/shared/writingPreviewDelivery').WritingPreviewSaved) => void) => () => void
     hasPendingDraft: (projectId: string) => Promise<boolean>
     saveDraft: (projectId: string, revision: number, value: unknown) => Promise<number>
     backup: (projectId: string, restore: boolean) => Promise<{ canceled: boolean; path?: string }>
@@ -204,6 +208,7 @@ export type DesktopBridge = DesktopMediaBridge & {
     export: (projectId: string, name: string, contents: string) => Promise<{ canceled: boolean; path?: string }>
   }
   assets: {
+    identicalProjectImages?: (projectId: string, urls: readonly string[]) => Promise<string[][]>
     organize?: (payload: { projectId: string; relativePath: string; title?: string; tag?: 'character' | 'scene' | 'prop' | null }) => Promise<{ title: string; key: string; relativePath: string } | null>
     audioTagsGet?: (payload: { projectId: string }) => Promise<Record<string, 'music' | 'voice' | 'sound' | null>>
     audioTagsPatch?: (payload: { projectId: string; updates: Record<string, 'music' | 'voice' | 'sound' | null>; onlyMissing?: boolean }) => Promise<Record<string, 'music' | 'voice' | 'sound' | null>>
@@ -675,6 +680,7 @@ export type DesktopBridge = DesktopMediaBridge & {
   /** 独立的 LibTV Agent MCP 授权，与画布 CLI 可同时启用。 */
   libtvMcp?: import('./libtvMcpBridgeTypes').LibtvMcpBridge
   tapnow?: import('./tapnowBridgeTypes').TapnowBridge
+  updream?: import('../../electron/catalog/updreamContract').UpdreamBridge
   oiioii?: import('../../electron/catalog/oiioiiContract').OiioiiBridge
   mediaCli?: import('../../electron/catalog/mediaCliContract').MediaCliBridge
   creativeMedia?: import('../../electron/catalog/creativeMediaContract').CreativeMediaBridge

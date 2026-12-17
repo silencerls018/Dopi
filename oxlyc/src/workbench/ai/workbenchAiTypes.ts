@@ -2,7 +2,7 @@ import type { ComposerAttachment } from './composer/composerAttachmentTypes'
 import type { AgentUsage } from '../../api/desktopClient'
 import type { NativeCanvasMessageSkill } from '../../../electron/shared/nativeCanvas'
 import type { CanvasChatActivity, CanvasChatReference, CanvasChoiceReply } from '../../../electron/shared/canvasChat'
-import type { BlockingShotTarget } from '../../../electron/shared/canvasAssistantQueue'
+import type { BlockingShotTarget, CanvasAttachmentAction } from '../../../electron/shared/canvasAssistantQueue'
 
 export type WorkbenchAiMessage = {
   id: string
@@ -23,6 +23,7 @@ export type WorkbenchAiMessage = {
   /** Skill selected for this user message only; display metadata, not model text. */
   nativeSkill?: NativeCanvasMessageSkill
   canvasChoice?: CanvasChoiceReply
+  attachmentAction?: CanvasAttachmentAction
   /** A staged one-shot request must still target that video on retry, even in a shared project chat. */
   blockingShotTarget?: BlockingShotTarget
   /** Additional selected nodes for retrying a canvas turn that failed before submission. */

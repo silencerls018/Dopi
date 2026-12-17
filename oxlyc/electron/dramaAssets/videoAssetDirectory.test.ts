@@ -61,7 +61,7 @@ it('publishes exact current card names, stable versions, source aliases and scen
   writeDramaDocument(root, 'p', 0, document)
   const rows = readDramaVideoAssets(root, 'p')
   expect(rows).toHaveLength(2)
-  expect(rows.find(r => r.id === steel.id)).toEqual({ id: steel.id, name: '父亲的表', category: 'prop',
+  expect(rows.find(r => r.id === steel.id)).toEqual({ id: steel.id, name: '父亲的表', category: 'prop', fromBreakdown: true,
     aliases: expect.arrayContaining(['手表（机械）', '手表1-3', '手表', '腕表', '银表']), sceneIds: ['1-3'],
     canvasIds: ['canvas-room'], sceneCanvases: { '1-3': 'canvas-room' }, imageUrl: 'oxlyc-local://asset/p/watch.png',
     finalImageUrl: 'oxlyc-local://asset/p/watch.png' })

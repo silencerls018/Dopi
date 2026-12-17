@@ -97,7 +97,9 @@ export function watchPetScene(host: HTMLElement, refresh: (state: PetSceneState)
       if (gripping()) {
         if (!waitedForBite) {
           waitedForBite = true
-          expires = Date.now() + 22000
+          // A complete four-course visit plus the nine-bite finale can
+          // take 23s. Allow a few extra delivery ticks for a busy frame.
+          expires = Date.now() + 30000
         }
       } else if (previous === 'ready') {
         const viewport = host.getBoundingClientRect()

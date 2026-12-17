@@ -1,8 +1,7 @@
 const { contextBridge, ipcRenderer } = require('electron')
 
 contextBridge.exposeInMainWorld('musicApp', {
-  supportsPlayerShortcut: process.platform === 'win32',
-  localPlayerCommand: (action, language, reference) => ipcRenderer.invoke('music:local-player', { action, language, reference }),
+  localPlayerCommand: (action, reference) => ipcRenderer.invoke('music:local-player', { action, reference }),
   onAudioAccess: callback => {
     const listener = (_event, value) => callback(value)
     ipcRenderer.on('music:audio-access', listener)

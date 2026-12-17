@@ -7,7 +7,7 @@ import { useGenerationCanvasStore } from '../store/generationCanvasStore'
 import type { GenerationCanvasNode, GenerationNodeResult } from '../model/generationCanvasTypes'
 import { listNodeMediaResults, promoteNodeResult, resultIdentity } from '../model/nodeResultLifecycle'
 import { canvasNodeToAssetRefs } from '../../assets/assetTypes'
-import { deleteAssetResult } from '../../assets/deleteAssetResult'
+import { AssetStillReferencedError, deleteAssetResult } from '../../assets/deleteAssetResult'
 import { confirmDialog } from '../../../design'
 import { toast } from '../../../ui/toast'
 
@@ -88,6 +88,10 @@ export function ImageResultStackControls({
       if (outcome.failedFileCount > 0) toast(t('generationCommon.imagePreview.deleteFileFailed'), 'warning')
       else toast(t('generationCommon.imagePreview.deleted'), 'success')
     } catch (error) {
+      if (error instanceof AssetStillReferencedError) {
+        toast(t('assetLibrary.stillReferenced'), 'warning')
+        return
+      }
       console.error('delete image result failed', error)
       toast(t('generationCommon.imagePreview.deleteFailed'), 'error')
     }

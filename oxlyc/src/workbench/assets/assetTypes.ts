@@ -47,6 +47,7 @@ export type AssetRef = {
   thumbUrl?: string
   /** 落盘素材所属的画布节点；用于从项目素材删除时同步清理全项目素材。 */
   ownerNodeId?: string
+  ownerCategoryId?: string
   /** 画布节点中的单个生成结果；同一节点多图时用于精确设主图/删除。 */
   ownerResultId?: string
   isHistoricalResult?: boolean
@@ -86,6 +87,7 @@ export function canvasNodeToAssetRefs(node: GenerationCanvasNode): AssetRef[] {
       renderUrl,
       thumbUrl: thumbUrl || undefined,
       ownerNodeId: node.id,
+      ...(node.categoryId && { ownerCategoryId: node.categoryId }),
       ownerResultId: identity,
       ...(identity !== (node.result && resultIdentity(node.result)) ? { isHistoricalResult: true } : {}),
       source: 'canvas',

@@ -3,6 +3,7 @@ import { creativeMediaArchetype } from './creativeMediaSchema'
 import { resolveSyncedLibtvArchetype } from './libtvSchema'
 import { isMediaCliProvider } from './mediaCliContract'
 import { mediaCliArchetype } from './mediaCliSchema'
+import { updreamArchetype } from './updreamSchema'
 import { oiioiiArchetype } from './oiioiiSchema'
 import { tapnowArchetype } from './tapnowSchema'
 import { promptedImageMode, promptedImageSlot, type ImageTaskKind } from './promptedImageKinds'
@@ -11,11 +12,12 @@ import { ARCHETYPE_IMAGE_TASK_KINDS } from './archetypeImageTaskKinds.generated'
 import { isJsonRecord } from '../jsonUtils'
 import type { Model } from './types'
 
-export const hasSharedCliImageRoute = (vendor: string) =>
-  vendor === 'libtv-live' || vendor === 'oiioii' || vendor === 'tapnow' || isMediaCliProvider(vendor) || isCreativeProvider(vendor)
+export const hasSharedCliImageRoute = (vendor: string, modelKey: string) =>
+  vendor === 'libtv-live' || (vendor === 'updream' && modelKey.startsWith('updream-image-')) || vendor === 'oiioii' || vendor === 'tapnow' || isMediaCliProvider(vendor) || isCreativeProvider(vendor)
 
 export function syncedCliImageProfile(vendor: string, modelKey: string, meta: unknown) {
   if (vendor === 'libtv-live') return resolveSyncedLibtvArchetype(modelKey, meta)
+  if (vendor === 'updream') return updreamArchetype(modelKey, meta)
   if (vendor === 'oiioii') return oiioiiArchetype(modelKey, meta)
   if (vendor === 'tapnow') return tapnowArchetype(modelKey, meta)
   if (isMediaCliProvider(vendor)) {

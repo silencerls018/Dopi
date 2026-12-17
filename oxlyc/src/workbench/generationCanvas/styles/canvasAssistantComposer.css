@@ -1,0 +1,161 @@
+/* The form may sit in a sidebar, a floating panel, or the horizontal dock. */
+.canvas-assistant__composer-surface { container: assistant-composer / inline-size; }
+.canvas-assistant__composer-notice {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  margin: 0 0 4px;
+  padding: 3px 2px 9px;
+  border-bottom: 1px solid var(--oxlyc-surface-border);
+  font-size: 12px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+/* A connected client has no setup actions. Leave no empty strip or divider. */
+.canvas-assistant__composer-notice:empty,
+.canvas-assistant__composer-notice:has(> [data-client-setup]:only-child:empty),
+.canvas-assistant__composer-notice [data-client-setup]:empty { display: none; }
+
+.canvas-assistant__composer-notice :is(.canvas-assistant__setup-info, .canvas-assistant__native-error) {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  flex: 1 1 160px;
+  min-width: 0;
+  color: var(--oxlyc-ink-80);
+  font: inherit;
+}
+.canvas-assistant__composer-notice summary {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: fit-content;
+  max-width: 100%;
+  cursor: pointer;
+  list-style: none;
+  font-weight: 500;
+  text-wrap: pretty;
+}
+.canvas-assistant__composer-notice summary svg { flex: none; color: var(--workbench-muted); }
+.canvas-assistant__composer-notice summary svg:first-child { width: 17px; height: 17px; color: var(--oxlyc-accent); }
+.canvas-assistant__composer-notice summary:hover { color: var(--workbench-ink); }
+.canvas-assistant__composer-notice summary:focus-visible { outline: 2px solid var(--oxlyc-focus); outline-offset: 3px; }
+.canvas-assistant__composer-notice details[open] summary svg:last-child { rotate: 180deg; }
+.canvas-assistant__composer-notice details[open] summary { min-height: 28px; }
+.canvas-assistant__composer-notice details[open] ~ [data-client-setup] { align-self: flex-start; }
+.canvas-assistant__composer-notice details p { margin: 4px 0 0 24px; color: var(--workbench-muted); }
+
+.canvas-assistant__composer-notice [data-client-setup] {
+  gap: 5px;
+  min-width: 0;
+  max-width: 100%;
+}
+.canvas-assistant__composer-notice :is(button, a, select) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  max-width: 100%;
+  min-height: 28px;
+  padding: 4px 9px;
+  border: 0;
+  border-radius: var(--oxlyc-radius);
+  font: inherit;
+  font-weight: 500;
+  color: var(--oxlyc-accent);
+  background: var(--oxlyc-accent-soft);
+}
+.canvas-assistant__composer-notice [data-setup-action="verify"] {
+  color: var(--workbench-muted);
+  background: transparent;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .canvas-assistant__composer-notice [data-setup-action="verify"][aria-busy="true"] svg {
+    animation: assistant-checking 1s linear infinite;
+  }
+}
+@keyframes assistant-checking { to { transform: rotate(1turn); } }
+.canvas-assistant__composer-notice :is(button:enabled, a):hover { background: var(--workbench-hover); color: var(--workbench-ink); }
+.canvas-assistant__composer-notice [data-client-setup] p { margin: 0; }
+.canvas-assistant__composer-notice [data-client-setup] progress { max-width: 100%; accent-color: var(--oxlyc-accent); }
+
+.generation-canvas-v2-assistant .canvas-assistant__native-toolbar {
+  flex-wrap: nowrap;
+  min-height: 32px;
+  gap: 6px;
+}
+.generation-canvas-v2-assistant .canvas-assistant__skill-picker > button {
+  height: 30px;
+  gap: 5px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--oxlyc-radius);
+  font-weight: 500;
+  color: var(--oxlyc-ink-80);
+}
+.generation-canvas-v2-assistant .canvas-assistant__skill-picker > button:first-child {
+  width: 30px;
+  padding: 0;
+  background: var(--oxlyc-ink-05);
+  border-radius: 50%;
+}
+.generation-canvas-v2-assistant .canvas-assistant__skill-icon { display: block; }
+.generation-canvas-v2-assistant .canvas-assistant__skill-picker > button:enabled:hover {
+  color: var(--workbench-ink);
+  background: var(--workbench-hover);
+}
+.generation-canvas-v2-assistant .canvas-assistant__skill-picker > button:is([data-selected="true"], [aria-expanded="true"]) {
+  color: var(--oxlyc-accent);
+  background: var(--oxlyc-accent-soft);
+}
+.generation-canvas-v2-assistant .canvas-assistant__model {
+  flex: 0 1 auto;
+  margin-inline-start: auto;
+  border: 0;
+  gap: 2px;
+  min-height: 30px;
+  padding: 0;
+}
+.generation-canvas-v2-assistant .canvas-assistant__model select {
+  field-sizing: content;
+  border-radius: var(--oxlyc-radius);
+  min-height: 30px;
+  padding-inline: 6px 2px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--oxlyc-ink-80);
+  cursor: pointer;
+}
+.generation-canvas-v2-assistant .canvas-assistant__model select:disabled { color: var(--workbench-muted); cursor: default; opacity: 1; }
+.generation-canvas-v2-assistant .canvas-assistant__model select:disabled:has(option:only-child) { appearance: none; }
+.generation-canvas-v2-assistant .canvas-assistant__model select:focus-visible { outline: 2px solid var(--oxlyc-focus); }
+.generation-canvas-v2-assistant .canvas-assistant__model-settings-trigger {
+  width: 28px;
+  height: 30px;
+  border: 0;
+  border-radius: var(--oxlyc-radius);
+}
+.generation-canvas-v2-assistant .canvas-assistant__model :is(button,select):enabled:hover { background: var(--workbench-hover); }
+.generation-canvas-v2-assistant .canvas-assistant__send:disabled {
+  opacity: 1;
+  background: var(--oxlyc-ink-10);
+  color: var(--workbench-muted);
+}
+@container assistant-composer (max-width: 355px) {
+  .canvas-assistant__composer-notice { gap: 5px; }
+  .canvas-assistant__composer-notice [data-setup-action="verify"] { width: 28px; padding: 0; }
+  .canvas-assistant__composer-notice [data-setup-action="verify"] span { display: none; }
+}
+@container assistant-composer (max-width: 265px) {
+  .canvas-assistant__composer-notice .canvas-assistant__setup-info { flex-basis: 145px; }
+  .canvas-assistant__composer-notice summary { gap: 3px; }
+  .canvas-assistant__composer-notice details p { margin-inline-start: 20px; }
+  .canvas-assistant__composer-notice [data-client-setup] { gap: 2px; }
+  .canvas-assistant__composer-notice [data-setup-action="login"] { padding-inline: 6px; }
+  .canvas-assistant__composer-notice [data-setup-action="login"] svg { display: none; }
+  .generation-canvas-v2-assistant .canvas-assistant__skill-picker > button[aria-haspopup] { width: 28px; padding: 0; }
+  .generation-canvas-v2-assistant .canvas-assistant__skill-picker > button[aria-haspopup] span { display: none; }
+}

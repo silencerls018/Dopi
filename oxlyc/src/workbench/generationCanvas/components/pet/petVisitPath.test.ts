@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { petWalkTarget, type PetRect } from './petPaths'
 import { bubbleOffset, distance, measureGarden, visitBubble } from './petStage'
-import { findVisitPath, petRoute } from './petVisitPath'
+import { findVisitPath, nextBiteDock, petRoute } from './petVisitPath'
 
 const card = { left: 300, top: 240, right: 520, bottom: 440 }
 
@@ -57,6 +57,26 @@ describe('returning to the garden', () => {
 })
 
 describe('pet visits', () => {
+  it('pounces to the top and both clear sides without covering a title', () => {
+    const field = layout()
+    const start = { edge: 'left' as const, anchor: { x: 247, y: 389 } }
+    const hop = (from: typeof start | NonNullable<ReturnType<typeof nextBiteDock>>, index: number) =>
+      nextBiteDock(field, field.nodes[0].element!, from, index)!
+    const top = hop(start, 0), right = hop(top, 1), left = hop(right, 2)
+    expect([top.edge, right.edge, left.edge]).toEqual(['top', 'right', 'left'])
+    expect(top.anchor).toEqual({ x: 410, y: 228 })
+    expect(right.anchor.x).toBe(573)
+    expect(left.anchor.x).toBe(247)
+    const blocked = layout(card, [
+      { left: 290, right: 530, top: 210, bottom: 240 },
+      { left: 540, right: 750, top: 130, bottom: 600 },
+    ])
+    const only = nextBiteDock(blocked, blocked.nodes[0].element!, start, 0)!
+    expect(only.edge).toBe('left')
+    expect(only.anchor.y).not.toBe(start.anchor.y)
+    expect(nextBiteDock(blocked, field.nodes[0].element!, start, 0)).toBeUndefined()
+  })
+
   it('keeps a short line legible in a narrow lane between cards', () => {
     const field = layout({ left: 570, right: 850, top: 300, bottom: 510 }, [
       { left: 160, right: 440, top: 235, bottom: 445 },

@@ -33,6 +33,7 @@ export type GroupConnectResult = {
 
 export type CreateNodeInput = {
   kind: GenerationNodeKind
+  renderKind?: GenerationCanvasNode['renderKind']
   title?: string
   prompt?: string
   meta?: Record<string, unknown>
@@ -51,6 +52,13 @@ export type CanvasNodeActions = {
   updateNode: (nodeId: string, patch: Partial<GenerationCanvasNode>, options?: CanvasMutationOptions & { canvasTitleEdit?: boolean }) => void
   /** Apply many user edits with one undo barrier and one persist revision. */
   updateNodes: (updates: readonly { nodeId: string; patch: Partial<GenerationCanvasNode> }[], options?: { undo?: boolean }) => void
+  /** Move existing visual nodes within this canvas. The guard expires on any subsequent edit. */
+  moveNodesToCategory: (nodeIds: readonly string[], targetCategoryId: string) => {
+    movedIds: string[]
+    skippedIds: string[]
+    lockedIds: string[]
+    canUndo: () => boolean
+  }
   /** 给图片加内容标签，并在对应分类画布建立/更新一个共用同一素材文件的引用副本。 */
   applyVisualTagWithCategoryMirrors: (
     nodeIds: readonly string[],
@@ -104,6 +112,7 @@ export type CanvasGraphActions = {
   groupSelectedNodes: (categoryId: string, name?: string) => NodeGroup | null
   renameGroup: (groupId: string, name: string) => void
   setGroupCollapsed: (groupId: string, collapsed: boolean) => void
+  setGroupLayoutLocked: (groupId: string, locked: boolean) => 'changed' | 'protected' | 'unchanged'
   setGroupColor: (groupId: string, color: string) => void
   ungroup: (groupId: string) => void
   ungroupGroups: (groupIds: string[]) => void

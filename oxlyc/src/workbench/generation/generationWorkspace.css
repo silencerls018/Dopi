@@ -152,8 +152,6 @@
   .canvas-assistant__body .canvas-assistant__messages { padding-inline: clamp(14px, 2cqw, 42px); }
   .canvas-assistant__body .canvas-chat__message { max-width: 92ch; }
   .canvas-assistant__messages .canvas-assistant__empty { width: min(100%, 40rem); margin: auto; }
-  .canvas-assistant__empty > div:last-child { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; }
-  .canvas-assistant__empty > div:last-child > button { width: auto; max-width: 100%; }
   .canvas-assistant__header :is(.canvas-assistant__connection-menu, .canvas-assistant__history) { left: auto; width: min(420px, 95%); }
   .canvas-assistant__header .canvas-assistant__agent-menu { left: 50%; right: auto; width: min(480px, 95%); transform: translateX(-50%); }
   .canvas-assistant__writing-pane :is(.canvas-assistant__skill-menu, .canvas-assistant__reasoning-menu) { max-height: min(340px, 100cqh - 120px); }
@@ -203,12 +201,8 @@
   overscroll-behavior: contain;
 }
 [data-assistant-dock="bottom"] .canvas-assistant__messages .canvas-chat__message { max-width: min(100%, 84ch); }
-[data-assistant-dock="bottom"] .canvas-assistant__empty { margin: 0; padding: 0; }
-[data-assistant-dock="bottom"] .canvas-assistant__empty > :not(.canvas-assistant__suggestions),
-[data-assistant-dock="bottom"] [data-has-draft="true"] .canvas-assistant__empty { display: none; }
-[data-assistant-dock="bottom"] [data-has-draft="true"] .canvas-assistant__messages:has(> .canvas-assistant__empty:only-child) { padding-block: 0; }
-[data-assistant-dock="bottom"] .canvas-assistant__suggestions { display: flex; flex-wrap: wrap; gap: 6px; }
-[data-assistant-dock="bottom"] .canvas-assistant__suggestions button { width: auto; margin: 0; padding: 3px 9px; }
+[data-assistant-dock="bottom"] :is(.canvas-assistant__idle-mark, .canvas-assistant__empty) { display: none; }
+[data-assistant-dock="bottom"] .canvas-assistant__messages:has(> :is(.canvas-assistant__idle-mark, .canvas-assistant__empty):only-child) { padding-block: 0; }
 [data-assistant-dock="bottom"] .canvas-assistant__composer { padding: 2px var(--chat-inset) 9px; }
 [data-assistant-dock="bottom"] .canvas-assistant__composer-surface { padding: 4px 7px; }
 [data-assistant-dock="bottom"] .canvas-assistant__composer textarea {

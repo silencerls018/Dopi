@@ -22,7 +22,8 @@ import { addAssetToCurrentCanvas } from './addAssetToCurrentCanvas'
 import { useAssetDeletion } from './useAssetDeletion'
 import { VirtualAssetGrid } from './VirtualAssetGrid'
 import { useHoverMediaPreview } from '../../media/useHoverMediaPreview'
-import { findAssetCanvasLocation } from './locateAssetOnCanvas'
+import { categoryLocations, findAssetCanvasLocation } from './locateAssetOnCanvas'
+import { imageCopyMap } from '../../../electron/shared/drama/imageReferenceCopies'
 import { RainbowDotIcon } from '../../ui/app-shell/RainbowDotIcon'
 import { useWorkbenchStore } from '../workbenchStore'
 import { switchProjectCanvas, useProjectCanvasStore } from '../project/projectCanvasStore'
@@ -88,9 +89,27 @@ export default function AssetBrowserPanel({ projectId, active = true }: { projec
     return () => openAssetPreview(asset)
   }, [filtered, openAssetPreview])
   const hoverPreviewRef = useHoverMediaPreview<HTMLDivElement>(active && !previewAsset && !contextMenu && !trim.active ? hoverPreview : null)
+  const compareKey = React.useMemo(() => {
+    const asset = contextMenu?.asset
+    if (!asset || asset.kind !== 'image' || !projectId || projectId !== canvasState.projectId) return ''
+    const locations = categoryLocations(asset, canvasAssets, canvasState.canvases, canvasState.activeCanvasId)
+    if (locations.some(item => item.url === asset.renderUrl)) return ''
+    const urls = new Set([asset.renderUrl, ...locations.map(item => item.url)])
+    return urls.size > 1 ? JSON.stringify([...urls]) : ''
+  }, [contextMenu, canvasAssets, canvasState, projectId])
+  const [verified, setVerified] = React.useState<{ key: string; copies: ReadonlyMap<string, string> }>()
+  React.useEffect(() => {
+    if (!compareKey || !projectId) { setVerified(undefined); return }
+    let cancelled = false
+    void imageCopyMap(projectId, JSON.parse(compareKey), getDesktopBridge()?.assets?.identicalProjectImages).then(copies => {
+      if (!cancelled) setVerified({ key: compareKey, copies })
+    })
+    return () => { cancelled = true }
+  }, [compareKey, projectId])
   const contextLocation = React.useMemo(() => contextMenu && canvasState.projectId === projectId
-    ? findAssetCanvasLocation(contextMenu.asset, canvasAssets, canvasState.canvases, canvasState.activeCanvasId)
-    : null, [contextMenu, canvasAssets, canvasState, projectId])
+    ? findAssetCanvasLocation(contextMenu.asset, canvasAssets, canvasState.canvases, canvasState.activeCanvasId,
+      verified?.key === compareKey ? verified.copies : undefined)
+    : null, [contextMenu, canvasAssets, canvasState, projectId, verified, compareKey])
 
   const handleAssetClick = React.useCallback((asset: AssetRef, event: React.MouseEvent<HTMLElement>): void => {
     cancelPendingPreview()
@@ -303,7 +322,7 @@ export default function AssetBrowserPanel({ projectId, active = true }: { projec
           </button>}
           <button
             type="button"
-            disabled={!contextLocation}
+            disabled={!contextLocation || (!!compareKey && verified?.key !== compareKey)}
             className={cn(
               'flex h-9 w-full items-center gap-2 rounded-oxlyc-sm px-2.5 text-left text-caption',
               contextLocation ? 'text-oxlyc-ink hover:bg-oxlyc-ink-05' : 'cursor-not-allowed text-oxlyc-ink-60',

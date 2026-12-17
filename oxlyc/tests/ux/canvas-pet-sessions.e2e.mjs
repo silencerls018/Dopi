@@ -34,12 +34,13 @@ await withProductionFixture('tests/ux/canvas-pet.fixture.tsx', 'canvas-pet-sessi
   await page.waitForTimeout(1100)
   assert.equal(await session(), chosen)
   assert.equal(await actor.getAttribute('data-pet-game'), chosen)
-  // Run the full decision chain, including the older 90-second prank timer.
+  // A prank between rounds can borrow the stage, but never replace the interest.
   await actor.evaluate(el => {
     window.changedInterest = false
     const old = el.dataset.petSession
     new MutationObserver(() => {
-      if (el.dataset.petSession !== old || el.dataset.petTrick || el.dataset.petVisiting) window.changedInterest = true
+      if (el.dataset.petTrick) window.sawPrank = true
+      if (el.dataset.petSession !== old || el.dataset.petVisiting) window.changedInterest = true
     }).observe(el, { attributes: true })
   })
   for (let i = 0; i < 8; i++) {
@@ -47,6 +48,7 @@ await withProductionFixture('tests/ux/canvas-pet.fixture.tsx', 'canvas-pet-sessi
     assert.equal(await session(), chosen)
     assert.equal(await page.evaluate(() => window.changedInterest), false)
   }
+  assert.equal(await page.evaluate(() => window.sawPrank), true)
   await page.mouse.move(130, 120)
   await page.clock.fastForward(290000)
   for (let i = 0; i < 30 && await session() === chosen; i++) await page.clock.fastForward(4000)

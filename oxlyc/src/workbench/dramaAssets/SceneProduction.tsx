@@ -21,7 +21,7 @@ function needsGeneration(record?: DramaGenerationRecord) {
   return !record || record.status === 'idle' || (record.status === 'failed' && canRetryDramaAsset(record))
 }
 
-export function SceneProduction({ doc, session, sceneId, assets, onScene, onReport, onInspect, onGenerate, onReviewAsset, onSupplement, enterCanvas, notify }: {
+export function SceneProduction({ doc, session, sceneId, assets, onScene, onReport, onInspect, onGenerate, onReviewAsset, onSupplement, onAdd, enterCanvas, notify }: {
   doc: LibraryDocument
   session: LibrarySession
   sceneId: string
@@ -32,6 +32,7 @@ export function SceneProduction({ doc, session, sceneId, assets, onScene, onRepo
   onGenerate: (ids: string[]) => void
   onReviewAsset: (id?: string) => void
   onSupplement: () => void
+  onAdd: () => void
   enterCanvas: () => void
   notify: (message: string) => void
 }) {
@@ -120,7 +121,8 @@ export function SceneProduction({ doc, session, sceneId, assets, onScene, onRepo
     <div className="scene-production-columns" data-section={section}>
       <section className="scene-production-assets" aria-label="本场素材">
         <header><h2>本场素材 <small>{assets.length}</small></h2>
-          <button type="button" onClick={onSupplement}><IconPlus size={15} aria-hidden="true" />补漏</button></header>
+          <button type="button" onClick={onAdd}><IconPlus size={15} aria-hidden="true" />添加资产</button>
+          <button type="button" onClick={onSupplement}>补漏</button></header>
         {assets.length > 0 && <>
           <div className="scene-ready-count">已定稿 <span><b>{ready.length}</b> / {assets.length}</span></div>
           <progress aria-label="素材定稿进度" value={ready.length} max={assets.length} />
@@ -129,7 +131,7 @@ export function SceneProduction({ doc, session, sceneId, assets, onScene, onRepo
           {drafts.length ? '继续挑图（已暂存 ' + drafts.length + ' 项）' : '集中挑选本场定稿图'}
         </button>}
         {missing.length > 1 && <button type="button" className="scene-prepare-assets" onClick={() => onGenerate(missing.map(a => a.id))}>生成本场缺失素材（{missing.length}）</button>}
-        {assets.length === 0 && <p>本场还没有素材。可用「补漏」添加角色、场景或道具。</p>}
+        {assets.length === 0 && <p>可直接添加新资产，或用「补漏」关联库中已有的资产。</p>}
         <div key={sceneId} className="scene-asset-list">
           {pending.length > 0 && <><h3>未定稿 · {pending.length}</h3><ul>{pending.map(renderAsset)}</ul></>}
           {ready.length > 0 && <><h3>已定稿 · {ready.length}</h3><ul>{ready.map(renderAsset)}</ul></>}

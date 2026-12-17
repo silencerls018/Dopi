@@ -25,6 +25,8 @@ import i18n from '../../../i18n'
 import { linkedMarkdownNodePatch } from '../model/linkedMarkdownPrompts'
 import { hostedAssetUrl, importWorkbenchLocalAssetFile } from '../../api/assetUploadApi'
 import { categoryAllowsCreation, categoryImportRestrictionKey } from '../model/categoryCreationPolicy'
+import { isScriptCanvasFile } from '../model/scriptDocument'
+import { getProjectScriptFile, importScriptFilesToCanvas } from './canvasScriptDrop'
 
 export type CanvasStageDropContext = {
   readOnly: boolean
@@ -173,7 +175,8 @@ export function handleCanvasStageDrop(event: DragEvent<HTMLDivElement>, ctx: Can
   if (workspaceDrag) {
     event.preventDefault()
     event.stopPropagation()
-    if (!categoryAllowsCreation(ctx.activeCategoryId, workspaceDrag.kind)) {
+    const isDocument = isScriptCanvasFile(workspaceDrag)
+    if (!categoryAllowsCreation(ctx.activeCategoryId, isDocument ? 'text' : workspaceDrag.kind)) {
       toast(i18n.t(categoryImportRestrictionKey(ctx.activeCategoryId)), 'info')
       return
     }
@@ -195,6 +198,18 @@ export function handleCanvasStageDrop(event: DragEvent<HTMLDivElement>, ctx: Can
           sourceMeta: { source: 'workspace-file', workspaceRelativePath: saved?.data.relativePath || workspaceDrag.relativePath, markdownLinkUrl: link },
         }], { basePosition, categoryId: ctx.activeCategoryId })
       })().catch(() => toast(i18n.t('generationCommon.textDocument.markdownReadFailed'), 'error'))
+      return
+    }
+    if (isDocument) {
+      const target = currentImportTarget()
+      const url = buildWorkspaceFileUrl(workspaceDrag.projectId, workspaceDrag.relativePath)
+      void getProjectScriptFile(url, workspaceDrag.name).then(file => {
+        if (target.isCurrent()) return importScriptFilesToCanvas([file], { basePosition, categoryId: ctx.activeCategoryId, select: true })
+      }).catch(error => toast(error instanceof Error ? error.message : String(error), 'error'))
+      return
+    }
+    if (workspaceDrag.kind === 'text') {
+      toast(i18n.t('generationCommon.canvas.noImportableAssets'), 'info')
       return
     }
     const kind: 'image' | 'video' | 'audio' = workspaceDrag.kind === 'audio'
@@ -266,20 +281,23 @@ export function handleCanvasStageDrop(event: DragEvent<HTMLDivElement>, ctx: Can
     return
   }
 
-  // 3) OS 文件拖入：Markdown 建文档节点；媒体复制进项目并上传。
+  // 3) OS 文件拖入：Markdown 保留原可编辑节点，其他文档托管原件，媒体沿用原导入流程。
   const droppedFiles = Array.from(event.dataTransfer.files || [])
-  const allowedFiles = droppedFiles.filter((file) => categoryAllowsCreation(ctx.activeCategoryId, isMarkdownCanvasFile(file) ? 'text' : dropKindFromFile(file)))
+  const allowedFiles = droppedFiles.filter((file) => categoryAllowsCreation(ctx.activeCategoryId,
+    isMarkdownCanvasFile(file) || isScriptCanvasFile(file) ? 'text' : dropKindFromFile(file)))
   if (allowedFiles.length !== droppedFiles.length) {
     event.preventDefault()
     event.stopPropagation()
     toast(i18n.t(categoryImportRestrictionKey(ctx.activeCategoryId)), 'info')
   }
   const markdownFiles = allowedFiles.filter(isMarkdownCanvasFile)
+  const documents = allowedFiles.filter(file => !isMarkdownCanvasFile(file) && isScriptCanvasFile(file))
   const files = allowedFiles.filter((file) => {
+    if (isMarkdownCanvasFile(file) || isScriptCanvasFile(file)) return false
     const kind = dropKindFromFile(file)
     return kind === 'image' || kind === 'video' || kind === 'audio'
   })
-  if (!files.length && !markdownFiles.length) return
+  if (!files.length && !markdownFiles.length && !documents.length) return
   event.preventDefault()
   event.stopPropagation()
   const markdownBasePosition = files.length
@@ -290,6 +308,14 @@ export function handleCanvasStageDrop(event: DragEvent<HTMLDivElement>, ctx: Can
       basePosition: markdownBasePosition,
       categoryId: ctx.activeCategoryId,
     }).catch(() => toast(i18n.t('generationCommon.textDocument.markdownReadFailed'), 'error'))
+  }
+  if (documents.length) {
+    const rows = Math.ceil(markdownFiles.length / layoutColumns(markdownFiles.length))
+    void importScriptFilesToCanvas(documents, {
+      basePosition: { x: markdownBasePosition.x, y: markdownBasePosition.y + rows * (getGenerationNodeFootprintSize('asset').height + 36) },
+      categoryId: ctx.activeCategoryId,
+      select: true,
+    })
   }
   if (!files.length) return
   void importLocalMediaFilesToGenerationCanvas(files, { basePosition, categoryId: ctx.activeCategoryId })

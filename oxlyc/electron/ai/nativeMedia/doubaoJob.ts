@@ -1,6 +1,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import type { DoubaoMediaInput, DoubaoMediaReceipt } from '../doubaoAgent/media';
+import type { DoubaoMediaInput, DoubaoMediaReceipt, DoubaoResumeOptions } from '../doubaoAgent/media';
 import { probeMediaMetadata } from '../../export/mediaProbe';
 import { nativeMediaVendorKey } from './contract';
 import { matchesNativeAspect, validateNativeImageDimensions, verifyNativeJobImage } from './imageOutput';
@@ -30,11 +30,14 @@ export async function inspectDoubaoImage(file: string, parameters: NativeParamet
 export async function runDoubaoMediaJob(input: {
   workDir: string; onVerified: (conversationId: string, actualModel?: string) => void;
 } & (Omit<DoubaoMediaInput, 'previousTurn'> & { projectId: string }
-  | Pick<DoubaoMediaInput, 'kind' | 'signal' | 'parameters' | 'onProgress'> & { resume: DoubaoMediaReceipt })): Promise<MediaWorkerResult> {
+  | Pick<DoubaoMediaInput, 'kind' | 'signal' | 'parameters' | 'onProgress' | 'onConversationMode'> &
+    DoubaoResumeOptions & { resume: DoubaoMediaReceipt })): Promise<MediaWorkerResult> {
   const { runDoubaoMedia, retrieveDoubaoMedia } = await import('../doubaoAgent/media');
   const { kind, workDir, parameters, onVerified, ...operation } = input;
   const { bytes, extension, conversationId, actualModel } = 'resume' in operation
-    ? await retrieveDoubaoMedia({ kind, signal: operation.signal, onProgress: operation.onProgress }, operation.resume)
+    ? await retrieveDoubaoMedia({ kind, signal: operation.signal, onProgress: operation.onProgress,
+      onConversationMode: operation.onConversationMode, confirmationToken: operation.confirmationToken,
+      onConfirmation: operation.onConfirmation }, operation.resume)
     : await runDoubaoMedia({ ...operation, kind, parameters });
   // Only a complete file may enter the native job's recoverable output directory.
   const name = 'doubao' + extension;

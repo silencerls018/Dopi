@@ -6,7 +6,7 @@
  * 不依赖 store；所有数据由调用方传入，便于将来虚拟化或换 dnd 后端。
  */
 import React from 'react'
-import { IconChevronDown, IconChevronUp } from '@tabler/icons-react'
+import { IconChevronDown, IconChevronUp, IconLock, IconLockOpen } from '@tabler/icons-react'
 import { useTranslation } from 'react-i18next'
 import type { CanvasViewportSource } from './canvasViewportCommitter'
 import type { NodeGroup } from '../model/generationCanvasTypes'
@@ -21,6 +21,8 @@ export type CanvasGroupBox = {
   memberCount: number
   depth: number
   hasChildren: boolean
+  parentLocked?: boolean
+  headerRows?: number
 }
 
 export type GroupFrameProps = {
@@ -28,6 +30,8 @@ export type GroupFrameProps = {
   selectionCovered?: boolean
   onPointerDown: (event: React.PointerEvent<HTMLDivElement>, groupId: string) => void
   onToggleCollapsed: (groupId: string, collapsed: boolean) => void
+  onToggleLayoutLock?: (groupId: string, locked: boolean) => void
+  onRename?: (groupId: string, name: string) => void
   /**
    * 有线待连时，组框变成可落点：落下 = 给组内每个成员各连一根（见 store.connectToGroup）。
    * 此时**不能**再走拖动 handle，否则一拖就把组挪走了。
@@ -47,6 +51,8 @@ export default function GroupFrame({
   selectionCovered,
   onPointerDown,
   onToggleCollapsed,
+  onToggleLayoutLock,
+  onRename,
   pendingConnection,
   pendingConnectionSide,
   onConnectToGroup,
@@ -56,6 +62,14 @@ export default function GroupFrame({
   const colorIndex = Array.from(box.group.id).reduce((hash, char) => (hash * 31 + char.charCodeAt(0)) >>> 0, 0) % palette.length
   const groupColor = box.group.color || palette[colorIndex]
   const collapsed = Boolean(box.group.collapsed)
+  const locked = Boolean(box.group.layoutLocked || box.parentLocked)
+  const [editing, setEditing] = React.useState(false)
+  const canRename = onRename && !pendingConnection
+  const lockLabel = box.parentLocked
+    ? t('generationCommon.canvas.group.parentLocked')
+    : locked
+      ? t('generationCommon.canvas.group.unlockLayout', { name: box.group.name })
+      : t('generationCommon.canvas.group.lockLayout', { name: box.group.name })
   // 场次大组只是视觉/拖动容器；真实连线仍只落到资产叶组，避免父子成员重复物化边。
   const connectable = Boolean(pendingConnection && onConnectToGroup && box.memberCount > 0 && !box.hasChildren)
   const groupIsSource = connectable && pendingConnectionSide === 'left'
@@ -67,6 +81,7 @@ export default function GroupFrame({
       className="generation-canvas-v2__group-box"
       style={{
         '--canvas-group-color': groupColor,
+        '--group-header-rows': box.headerRows ?? 0,
         left: box.left,
         top: box.top,
         width: box.width,
@@ -78,6 +93,7 @@ export default function GroupFrame({
       data-group-id={box.group.id}
       data-group-depth={box.depth}
       data-collapsed={collapsed}
+      data-layout-locked={locked}
       data-connectable={connectable}
       data-selection-covered={Boolean(selectionCovered)}
       aria-label={
@@ -100,6 +116,12 @@ export default function GroupFrame({
         onPointerDown(event, box.group.id)
       }}
       onKeyDown={event => {
+        if (event.target === event.currentTarget && event.key === 'F2' && canRename) {
+          event.preventDefault()
+          event.stopPropagation()
+          setEditing(true)
+          return
+        }
         if (event.target !== event.currentTarget || !['Enter', ' '].includes(event.key)) return
         event.preventDefault()
         if (connectable) onConnectToGroup?.(box.group.id)
@@ -138,40 +160,87 @@ export default function GroupFrame({
         >
           {collapsed ? <IconChevronUp size={18} stroke={2} /> : <IconChevronDown size={18} stroke={2} />}
         </button>
-        <span className="generation-canvas-v2__group-name">{box.group.name}</span>
+        {editing && canRename ? (
+          <input
+            className="generation-canvas-v2__group-name-input"
+            aria-label={t('generationCommon.canvas.group.rename')}
+            defaultValue={box.group.name}
+            autoFocus
+            onFocus={event => event.currentTarget.select()}
+            onPointerDown={event => event.stopPropagation()}
+            onDoubleClick={event => event.stopPropagation()}
+            onKeyDown={event => {
+              event.stopPropagation()
+              if (event.nativeEvent.isComposing) return
+              if (event.key === 'Escape') event.currentTarget.value = box.group.name
+              if (event.key === 'Enter' || event.key === 'Escape') event.currentTarget.blur()
+            }}
+            onBlur={event => {
+              setEditing(false)
+              const name = event.currentTarget.value.trim()
+              if (name && name !== box.group.name) onRename(box.group.id, name)
+            }}
+          />
+        ) : (
+          <span
+            className="generation-canvas-v2__group-name"
+            title={canRename ? t('generationCommon.canvas.group.renameHint', { name: box.group.name }) : box.group.name}
+            onDoubleClick={event => {
+              event.stopPropagation()
+              if (canRename) setEditing(true)
+            }}
+          >{box.group.name}</span>
+        )}
         <span className="generation-canvas-v2__group-count">
           {box.memberCount}
         </span>
+        {(onToggleLayoutLock || locked) && (
+          <button
+            type="button"
+            className="generation-canvas-v2__group-lock"
+            title={lockLabel}
+            aria-label={lockLabel}
+            aria-pressed={locked}
+            disabled={!onToggleLayoutLock || box.parentLocked || pendingConnection}
+            onPointerDown={event => event.stopPropagation()}
+            onPointerUp={event => event.stopPropagation()}
+            onDoubleClick={event => event.stopPropagation()}
+            onClick={event => {
+              event.stopPropagation()
+              onToggleLayoutLock?.(box.group.id, !locked)
+            }}
+          >
+            {locked ? <IconLock size={17} stroke={2.1} /> : <IconLockOpen size={17} stroke={1.9} />}
+          </button>
+        )}
       </div>
     </div>
   )
 }
 
-export type GroupFrameListProps = {
+export type GroupFrameListProps = Omit<GroupFrameProps, 'box' | 'selectionCovered'> & {
   boxes: readonly CanvasGroupBox[]
   viewport?: CanvasViewportSource
   selectionCoveredGroups?: ReadonlySet<string>
-  onPointerDown: (event: React.PointerEvent<HTMLDivElement>, groupId: string) => void
-  onToggleCollapsed: (groupId: string, collapsed: boolean) => void
-  pendingConnection?: boolean
-  pendingConnectionSide?: ConnectionAnchorSide
-  onConnectToGroup?: (groupId: string) => void
 }
 
 export function GroupFrameList({
   boxes,
   viewport,
   selectionCoveredGroups,
-  onPointerDown,
-  onToggleCollapsed,
-  pendingConnection,
-  pendingConnectionSide,
-  onConnectToGroup,
+  ...actions
 }: GroupFrameListProps): JSX.Element {
   const layer = React.useRef<HTMLDivElement>(null)
   React.useLayoutEffect(() => {
     if (!viewport) return
-    const update = () => layer.current?.style.setProperty('--group-visibility-scale', String(Math.max(1, 1 / viewport.read().zoom)))
+    let lastScale = 0
+    const update = () => {
+      const scale = 1 / Math.max(0.01, viewport.read().zoom)
+      if (scale === lastScale) return
+      lastScale = scale
+      layer.current?.style.setProperty('--group-visibility-scale', String(Math.max(1, scale)))
+      layer.current?.style.setProperty('--group-title-scale', String(scale))
+    }
     update()
     return viewport.subscribe(update)
   }, [viewport])
@@ -182,11 +251,7 @@ export function GroupFrameList({
           key={box.group.id}
           box={box}
           selectionCovered={selectionCoveredGroups?.has(box.group.id)}
-          onPointerDown={onPointerDown}
-          onToggleCollapsed={onToggleCollapsed}
-          pendingConnection={pendingConnection}
-          pendingConnectionSide={pendingConnectionSide}
-          onConnectToGroup={onConnectToGroup}
+          {...actions}
         />
       ))}
     </div>

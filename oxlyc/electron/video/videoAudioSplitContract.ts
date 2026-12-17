@@ -1,3 +1,5 @@
+import type { AudioCleanup, AudioProgress } from '../shared/audioCleanup'
+
 export type SplitAudioTrack = {
   index: number
   codec: string
@@ -17,6 +19,8 @@ export type VideoAudioSplitInput = {
   sourceNodeId: string
   sourceResultId: string
   sourceUrl: string
+  /** Omitted for video extraction. All derived audio uses the same durable delivery queue. */
+  cleanup?: AudioCleanup
 }
 
 export type SplitAsset = {
@@ -30,8 +34,10 @@ export type SplitAsset = {
 export type VideoAudioSplitJob = VideoAudioSplitInput & {
   state: 'running' | 'choosing' | 'success' | 'failed' | 'cancelled'
   startedAt: number
+  progress?: AudioProgress
   tracks?: SplitAudioTrack[]
   audioTrackIndex?: number
+  /** Present only on receipts saved before audio-only extraction. */
   video?: SplitAsset
   audio?: SplitAsset
   acknowledged?: boolean

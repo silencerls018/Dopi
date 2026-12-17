@@ -2,12 +2,15 @@ import type { PetPose } from './PetSprite'
 import type { PetAccent } from './PetAccents'
 import type { PetLine } from './petWords'
 
+export type PeekPhase = 'tuck' | 'eyes' | 'blink' | 'head' | 'duck' | 'found' | 'exit'
+
 export type Beat = {
   pose: PetPose
   ms: number
   effect?: 'hearts' | 'stars' | 'petals'
   accent?: PetAccent
   line?: PetLine
+  peek?: PeekPhase
 }
 
 function beat(pose: PetPose, ms: number, extras?: Omit<Beat, 'pose' | 'ms'>): Beat {
@@ -57,8 +60,14 @@ export const stories = {
     beat('draw', 960), beat('sketchShow', 2350, { line: 'artist', effect: 'stars' }),
   ],
   peek: [
-    beat('hide', 690), beat('peek', 380), beat('hide', 520),
-    beat('peek', 650), beat('wave', 1680, { line: 'hidden', effect: 'petals' }),
+    beat('hide', 790, { peek: 'tuck' }),
+    beat('peek', 1120, { peek: 'eyes' }),
+    beat('blink', 135, { peek: 'blink' }),
+    beat('peek', 1530, { peek: 'head' }),
+    beat('hide', 660, { peek: 'duck' }),
+    beat('peek', 1080, { peek: 'eyes' }),
+    beat('giggle', 1870, { peek: 'found', line: 'hidden', effect: 'petals' }),
+    beat('wave', 680, { peek: 'exit' }),
   ],
   window: [
     beat('reach', 640), beat('hide', 520), beat('peek', 1050),

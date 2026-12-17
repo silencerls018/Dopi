@@ -8,13 +8,29 @@ const MAX_BYTES = 2 * 1024 * 1024; // 2MB 简单滚动
 
 function logFilePath(): string {
   const dir = app.getPath("logs"); // macOS: ~/Library/Logs/<app>
-  fs.mkdirSync(dir, { recursive: true });
   return path.join(dir, "oxlyc-crash.log");
+}
+
+// Non-fatal events must not block input or write back to a damaged console.
+// Callers supply only fixed event names, status codes and timing information.
+let pending = Promise.resolve();
+export function logDiagnostic(scope: string, message: string): Promise<void> {
+  const line = `[${new Date().toISOString()}] [${scope}] ${message}\n`;
+  pending = pending.then(async () => {
+    const file = logFilePath();
+    await fs.promises.mkdir(path.dirname(file), { recursive: true });
+    const size = await fs.promises.stat(file).then(info => info.size, () => 0);
+    await fs.promises.writeFile(file, line, { flag: size > MAX_BYTES ? "w" : "a" });
+  }).catch(() => {
+    // A missing or unwritable log folder must not interrupt the next event.
+  });
+  return pending;
 }
 
 function append(line: string): void {
   try {
     const file = logFilePath();
+    fs.mkdirSync(path.dirname(file), { recursive: true });
     try {
       if (fs.statSync(file).size > MAX_BYTES) fs.writeFileSync(file, "");
     } catch {

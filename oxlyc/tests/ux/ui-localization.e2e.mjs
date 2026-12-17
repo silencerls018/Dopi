@@ -4,10 +4,10 @@ import { withProductionFixture } from './productionFixture.mjs'
 
 await withProductionFixture('tests/ux/ui-localization.fixture.tsx', 'ui-localization', async (page, { base, output }) => {
   await page.goto(base)
-  await page.getByRole('heading', { name: '音乐工作台', exact: true }).waitFor()
+  await page.getByRole('heading', { name: '音乐分析与提示词', exact: true }).waitFor()
   await page.getByLabel('Freesound API Key', { exact: true }).fill('fixture-unsaved-key')
   await page.getByRole('button', { name: 'English', exact: true }).click()
-  await page.getByRole('heading', { name: 'Music workspace', exact: true }).waitFor()
+  await page.getByRole('heading', { name: 'Music analysis and prompts', exact: true }).waitFor()
   await page.getByRole('button', { name: 'Save music settings', exact: true }).waitFor()
   await page.getByLabel('Depth video parameters', { exact: true }).waitFor()
   await page.getByRole('navigation', { name: 'fixture-filters' }).getByRole('button', { name: 'Image', exact: true }).waitFor()
@@ -23,7 +23,7 @@ await withProductionFixture('tests/ux/ui-localization.fixture.tsx', 'ui-localiza
   await page.setViewportSize({ width: 520, height: 820 })
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth), false)
   await page.getByRole('button', { name: 'Chinese', exact: true }).click()
-  await page.getByRole('heading', { name: '音乐工作台', exact: true }).waitFor()
+  await page.getByRole('heading', { name: '音乐分析与提示词', exact: true }).waitFor()
   await page.getByRole('button', { name: '保存音乐设置', exact: true }).waitFor()
   await page.getByLabel('深度视频参数', { exact: true }).waitFor()
   await page.getByText('已保存，音乐窗口下一次请求会使用新设置。', { exact: true }).waitFor()

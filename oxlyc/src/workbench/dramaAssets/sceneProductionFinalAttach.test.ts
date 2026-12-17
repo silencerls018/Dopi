@@ -95,6 +95,18 @@ describe('一次接入唯一、可信的本场定稿图', () => {
     expect(choices.map(c => c.url)).toEqual([image('红门').url, image('圆钟').url])
   })
 
+  it('带旧空模板的镜头也可接入本场定稿，已手选或主动移除的除外', () => {
+    const empty: GenerationCanvasNode = { id: 'local', kind: 'image', title: '红门', categoryId: 'scene',
+      position: { x: 0, y: 0 }, status: 'idle', meta: { groupKey: 'board:scene:group', assetId: 'draft-red' } }
+    const row = { id: 'draft-red', nodeId: empty.id, canvasId: 'target', name: empty.title, tag: empty.title }
+    const node = shot('take')
+    const check = (meta: Record<string, unknown>) => prepare({ ...node, prompt: '[素材引用]\n@红门 红门，打开；',
+      meta: { ...node.meta, videoAssetBindings: [row], ...meta } }, book(), [empty]).choices
+    expect(check({}).map(c => c.url)).toEqual([image('红门').url])
+    expect(check({ videoAssetBindings: [{ ...row, referencePolicy: 'pinned' }] })).toEqual([])
+    expect(check({ magicReferencePendingChoices: [{ name: row.name, mediaKind: 'image' }] })).toEqual([])
+  })
+
   it('同名画布图必须先确认内容一致，已接入同图不再接入', () => {
     const node = { ...shot('take'), prompt: '@红门' }
     const local: GenerationCanvasNode = { ...shot('local'), kind: 'asset', title: '红门',

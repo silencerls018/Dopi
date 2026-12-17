@@ -1,12 +1,15 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { fetchWorkbenchTaskResultByVendor, mintSpendGrant, runWorkbenchTaskByVendor } from '../../api/taskApi'
-import { createProjectCanvas, hydrateProjectCanvases } from '../../project/projectCanvasStore'
+import { doubaoConfirmationGrantKey, doubaoMediaPauseMessages } from '../../../../electron/shared/doubaoMediaPause'
+import { getDesktopBridge, type DesktopBridge } from '../../../desktop/bridge'
+import { useToastStore } from '../../../ui/toast'
+import { createProjectCanvas, hydrateProjectCanvases, useProjectCanvasStore } from '../../project/projectCanvasStore'
 import { createDefaultWorkbenchProjectPayload } from '../../project/projectRecordSchema'
 import type { GenerationCanvasNode, GenerationNodeRunRecord } from '../model/generationCanvasTypes'
 import { normalizeStoreSnapshot } from '../store/canvasSnapshotNormalizer'
 import { useGenerationCanvasStore } from '../store/generationCanvasStore'
 import { captureGenerationOrigin, originDocument } from './generationOwner'
-import { dismissRecoverableNode, recoverNodeResult } from './recoverTaskActions'
+import { confirmDoubaoVideo, dismissRecoverableNode, recoverNodeResult, reviewDoubaoVideo } from './recoverTaskActions'
 
 vi.mock('../../../desktop/bridge', () => ({ getDesktopBridge: vi.fn() }))
 vi.mock('../../api/taskApi', async importOriginal => ({
@@ -130,8 +133,9 @@ describe('recovering saved Doubao images rejected for their aspect ratio', () =>
   })
 })
 
-it('requests observation of the original Doubao video when the user checks a paused result', async () => {
+it.each(['请连接原账号', doubaoMediaPauseMessages.parameters, doubaoMediaPauseMessages.continued])('checks the original Doubao video with feedback for a confirmed pause (%s)', async reason => {
   vi.clearAllMocks()
+  const feedback = vi.spyOn(useToastStore.getState(), 'push')
   const vendor = 'doubao-native-video'
   const query = { vendor, modelKey: vendor + '/seedance-2.0-fast', taskId: latest.taskId!, taskKind: 'image_to_video' as const }
   const pending = { ...node, id: 'clip', kind: 'video' as const, status: 'recoverable' as const, result: undefined, history: [],
@@ -140,10 +144,66 @@ it('requests observation of the original Doubao video when the user checks a pau
     ...createDefaultWorkbenchProjectPayload(), generationCanvas: { nodes: [pending], edges: [], groups: [] },
   }))
   fetchResult.mockResolvedValueOnce({ vendor, result: { id: query.taskId, status: 'running', kind: query.taskKind,
-    raw: { doubaoProgress: 'paused', fail_reason: '请连接原账号' }, assets: [] } })
+    raw: { doubaoProgress: 'paused', fail_reason: reason }, assets: [] } })
   await recoverNodeResult('clip')
   expect(fetchResult).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ ...query, resumeDoubao: true }))
-  expect(graph().nodes[0]).toMatchObject({ status: 'recoverable', error: '请连接原账号' })
+  expect(graph().nodes[0]).toMatchObject({ status: 'recoverable', error: reason })
+  if (reason === '请连接原账号') expect(feedback).not.toHaveBeenCalled()
+  else expect(feedback).toHaveBeenCalledWith(expect.objectContaining({ message: expect.stringContaining('暂未返回视频') }))
+  feedback.mockRestore()
   expect(runWorkbenchTaskByVendor).not.toHaveBeenCalled()
   expect(mintSpendGrant).not.toHaveBeenCalled()
+})
+
+describe('confirming an existing Doubao video on the canvas', () => {
+  const query = { vendor: 'doubao-native-video', modelKey: 'doubao-native-video/seedance-2.0-fast',
+    taskId: latest.taskId!, taskKind: 'image_to_video' as const }
+  const review = { taskId: query.taskId, token: 'a'.repeat(64), text: '视频生成参数确认' }
+  const read = vi.fn(async () => review)
+  const send = vi.fn(async () => {})
+  beforeEach(() => {
+    vi.clearAllMocks()
+    vi.mocked(getDesktopBridge).mockReturnValue({ nativeMedia: {
+      reviewDoubaoVideo: read, confirmDoubaoVideo: send,
+    } } as unknown as DesktopBridge)
+    vi.mocked(mintSpendGrant).mockResolvedValue('single-use')
+    const error = doubaoMediaPauseMessages.parameters
+    const paused = { ...node, id: 'clip', kind: 'video' as const, status: 'recoverable' as const, result: undefined, history: [],
+      error, runs: [{ ...latest, query, status: 'recoverable' as const, error }] }
+    graph().restoreSnapshot(hydrateProjectCanvases('project', {
+      ...createDefaultWorkbenchProjectPayload(), generationCanvas: { nodes: [paused], edges: [], groups: [] },
+    }))
+  })
+
+  it('reviews without spending and spends once for the selected task only, then observes without restarting it', async () => {
+    const result = await reviewDoubaoVideo('clip')
+    const target = { projectId: 'project', nodeId: 'clip', taskId: query.taskId }
+    expect(read).toHaveBeenCalledExactlyOnceWith(target)
+    expect(mintSpendGrant).not.toHaveBeenCalled()
+    fetchResult.mockResolvedValueOnce({ vendor: query.vendor, result: { id: query.taskId, status: 'running', kind: query.taskKind,
+      raw: { doubaoProgress: 'paused', fail_reason: doubaoMediaPauseMessages.sent }, assets: [] } })
+    const first = confirmDoubaoVideo('clip', result)
+    await expect(confirmDoubaoVideo('clip', result)).rejects.toThrow()
+    await first
+    expect(mintSpendGrant).toHaveBeenCalledExactlyOnceWith([doubaoConfirmationGrantKey('clip', query.taskId)], 1)
+    expect(send).toHaveBeenCalledExactlyOnceWith({ ...target, token: review.token, grantId: 'single-use' })
+    expect(fetchResult).toHaveBeenCalledExactlyOnceWith(expect.objectContaining(query))
+    expect(fetchResult.mock.calls[0][0].resumeDoubao).toBeUndefined()
+    expect(graph().nodes[0].error).toBe(doubaoMediaPauseMessages.sent)
+    await expect(confirmDoubaoVideo('clip', result)).rejects.toThrow()
+    expect(runWorkbenchTaskByVendor).not.toHaveBeenCalled()
+  })
+
+  it('rejects a stale review before spending and a project switch while getting authorization before sending', async () => {
+    await expect(confirmDoubaoVideo('clip', { ...review, taskId: 'different' })).rejects.toThrow()
+    expect(mintSpendGrant).not.toHaveBeenCalled()
+    vi.mocked(mintSpendGrant).mockImplementationOnce(async () => {
+      useProjectCanvasStore.setState({ projectId: 'other-project' })
+      return 'old-project-grant'
+    })
+    await expect(confirmDoubaoVideo('clip', review)).rejects.toThrow()
+    expect(send).not.toHaveBeenCalled()
+    expect(fetchResult).not.toHaveBeenCalled()
+    expect(runWorkbenchTaskByVendor).not.toHaveBeenCalled()
+  })
 })

@@ -76,10 +76,10 @@ Object.assign(window, { inlineTest: { canvas, load, audit,
     useProjectCanvasStore.setState({ projectId: 'fixture-project' })
     const store = canvas.getState()
     store.updateNode('node-1', { position: { x: 200, y: 120 }, meta: { modelKey: single ? 'fixture-zimage' : 'fixture-image-pro', modelVendor: 'fixture', vendor: 'fixture', archetype: { id: single ? 'libtv-z-image' : 'libtv-general-image-pro', modeId: 't2i' } } })
-    for (const index of [0, 2, 3]) store.updateNode(`node-${index}`, { kind: 'image', title: `参考素材 ${index}`, position: { x: 1800, y: index * 700 }, result: { type: 'image', url: `/image/reference-${index}.png`, createdAt: index + 1 }, status: 'success' })
+    for (const index of [0, 2, 3]) store.updateNode(`node-${index}`, { kind: 'image', title: `参考素材 ${index}`, position: { x: 1800, y: index * 700 }, result: { id: `reference-${index}`, type: 'image', url: `/image/reference-${index}.png`, createdAt: index + 1 }, status: 'success' })
     store.selectNode('node-1')
   },
-  result: (id: string) => canvas.getState().updateNode(id, { result: { type: 'image', url: '/image/result.png', createdAt: 1 }, status: 'success' }),
+  result: (id: string) => canvas.getState().updateNode(id, { result: { id: `result-${id}`, type: 'image', url: '/image/result.png', createdAt: 1 }, status: 'success' }),
   performance: async (enabled: boolean) => { await setCanvasPerformanceMode(enabled); document.documentElement.dataset.canvasPerformance = String(enabled) },
 } })
 function App() {

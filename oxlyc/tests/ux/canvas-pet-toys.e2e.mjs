@@ -34,6 +34,9 @@ await withProductionFixture('tests/ux/canvas-pet.fixture.tsx', 'canvas-pet-toys'
   }
 
   const before = await start()
+  // Let the greeting cool down without skipping the throw. A desktop user
+  // can point at this one toy, then hear the matching reply on its return.
+  await page.clock.setSystemTime(new Date(await page.evaluate(() => Date.now()) + 60000))
   const actor = page.locator('[data-canvas-pet]')
   const toy = await actor.getAttribute('data-pet-session')
   assert.equal(toy, 'plane')
@@ -51,6 +54,7 @@ await withProductionFixture('tests/ux/canvas-pet.fixture.tsx', 'canvas-pet-toys'
   })
   assert.equal(item.name, toy)
   assert.ok(item.safe)
+  await actor.locator('[data-pet-line="pointToy"]').waitFor()
   await page.mouse.move(item.x, item.y)
   await page.locator('[data-toy-item][data-chosen]').waitFor()
   await page.screenshot({ path: path.join(output, 'play.png') })
@@ -64,6 +68,7 @@ await withProductionFixture('tests/ux/canvas-pet.fixture.tsx', 'canvas-pet-toys'
   assert.equal(await toys.count(), 0)
   await pose('walk').locator('[data-plaything="plane"]').waitFor()
   await pose('toyHug').waitFor()
+  await actor.locator('.pet-aside').filter({ hasText: '你寄的信到啦。' }).waitFor()
   await page.locator('[data-toy-item="plane"]').waitFor({ timeout: 18000 })
   assert.equal(await actor.getAttribute('data-pet-session'), toy)
   await page.locator('[data-toy-state="returning"]').waitFor({ timeout: 15000 })

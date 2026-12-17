@@ -17,6 +17,7 @@ export function useCanvasGroupActions(params: {
   handleGroupSelectedNodes: () => void
   handleUngroupSelectedNodes: () => void
   handleConnectToGroup: (groupId: string) => void
+  handleGroupLayoutLock: (groupId: string, locked: boolean) => void
   /** 选中里已出图的张数（<2 就没有联系表可拼，浮条上那个钮不出现）。 */
   contactSheetCount: number
   handleBuildContactSheet: () => void
@@ -25,6 +26,15 @@ export function useCanvasGroupActions(params: {
   const { t } = useTranslation()
   const groupSelectedNodes = useGenerationCanvasStore((state) => state.groupSelectedNodes)
   const ungroupGroups = useGenerationCanvasStore((state) => state.ungroupGroups)
+
+  const handleGroupLayoutLock = React.useCallback((groupId: string, locked: boolean) => {
+    try {
+      const result = useGenerationCanvasStore.getState().setGroupLayoutLocked(groupId, locked)
+      if (result === 'protected') showInfoToast(t('generationCommon.canvas.group.lockProtected'))
+    } catch {
+      showInfoToast(t('generationCommon.canvas.group.lockFailed'))
+    }
+  }, [t])
 
   const handleGroupSelectedNodes = React.useCallback(() => {
     groupSelectedNodes(activeCategoryId)
@@ -86,6 +96,7 @@ export function useCanvasGroupActions(params: {
     handleGroupSelectedNodes,
     handleUngroupSelectedNodes,
     handleConnectToGroup,
+    handleGroupLayoutLock,
     contactSheetCount,
     handleBuildContactSheet,
   }

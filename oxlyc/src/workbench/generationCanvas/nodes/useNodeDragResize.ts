@@ -10,7 +10,7 @@ import { watchPendingNodePointer, type NodePointerSample } from './pendingNodePo
 import { DRAG_ISOLATION_TRIAL } from '../components/dragIsolationTrial'
 import type { GenerationCanvasNode } from '../model/generationCanvasTypes'
 import { useGenerationCanvasStore } from '../store/generationCanvasStore'
-import { emitCanvasGesture } from '../events/canvasEventEmitter'
+import { groupLayoutLocks, groupMoveTargets } from '../model/groupHierarchy'
 import { setCanvasDragging } from '../components/canvasDraggingFlag'
 import { createPetHandoff } from '../components/pet/petHandoff'
 import { defaultMediaSize, mediaResultRatio } from './mediaPreviewSize'
@@ -22,6 +22,7 @@ import {
   clearCanvasEdgeDragPreview,
   clearCanvasDragPreview,
   collectCanvasEdgeDragPreviewTargets,
+  collectCanvasDragPreviewTargets,
   collectNodeDragPreviewTargets,
   type CanvasEdgeDragPreviewTarget,
   type CanvasDragPreviewTarget,
@@ -68,6 +69,7 @@ export function useNodeDragResize({
   commitPersistedChange,
 }: UseNodeDragResizeArgs) {
   const edgeAutoPan = useCanvasEdgeAutoPan()
+  const layoutLocked = useGenerationCanvasStore(state => selected && groupLayoutLocks(state).byNode.has(node.id))
   const pendingPointerCleanup = React.useRef<(() => void) | null>(null)
   const dragStartRef = React.useRef<{
     pointerId: number
@@ -116,21 +118,6 @@ export function useNodeDragResize({
     applyCanvasDragPreview(dragStart.previewTargets, delta)
     applyCanvasEdgeDragPreview(dragStart.edgePreviewTargets, delta)
   }, [])
-
-  const emitDragSettled = React.useCallback(
-    (multi: boolean) => {
-      const state = useGenerationCanvasStore.getState()
-      const selectedIds = new Set(state.selectedNodeIds)
-      const movedEvents = state.nodes
-        .filter((candidate) => (multi ? selectedIds.has(candidate.id) : candidate.id === node.id))
-        .map((candidate) => ({
-          type: 'canvas.node.moved' as const,
-          payload: { nodeId: candidate.id, position: candidate.position },
-        }))
-      if (movedEvents.length) emitCanvasGesture(movedEvents)
-    },
-    [node.id],
-  )
 
   const requestMoveFrame = React.useCallback(() => {
     if (moveFrameRef.current !== null) return
@@ -333,18 +320,15 @@ export function useNodeDragResize({
       if (Math.abs(deltaX) < 2 && Math.abs(deltaY) < 2) return
       dragStart.dragging = true
       dragStart.stage = event.currentTarget.closest('.generation-canvas-v2__stage')
-      if (!dragStart.multi && !dragStart.additive && !DRAG_ISOLATION_TRIAL) {
+      const state = useGenerationCanvasStore.getState()
+      const targets = groupMoveTargets(state, dragStart.multi ? state.selectedNodeIds : [node.id])
+      if (!targets.groupIds.size && !dragStart.multi && !dragStart.additive && !DRAG_ISOLATION_TRIAL) {
         dragStart.handoff = createPetHandoff(event.currentTarget, node.id)
       }
-      dragStart.previewTargets = collectNodeDragPreviewTargets(event.currentTarget, dragStart.multi)
-      dragStart.edgePreviewTargets = collectCanvasEdgeDragPreviewTargets(
-        event.currentTarget,
-        new Set(
-          dragStart.previewTargets
-            .map(({ element }) => element.dataset.nodeId || '')
-            .filter(Boolean),
-        ),
-      )
+      dragStart.previewTargets = targets.groupIds.size
+        ? collectCanvasDragPreviewTargets(event.currentTarget, targets)
+        : collectNodeDragPreviewTargets(event.currentTarget, dragStart.multi)
+      dragStart.edgePreviewTargets = collectCanvasEdgeDragPreviewTargets(event.currentTarget, targets.nodeIds)
       setCanvasDragging(event.currentTarget, true)
 
       // 真开拖这一刻才抢 capture：从此 move/up 稳定送达外壳（可拖出画布），且 click 会被
@@ -388,7 +372,7 @@ export function useNodeDragResize({
       if (dragStart.multi) {
         moveSelectedNodes(
           { x: dragStart.lastDeltaX, y: dragStart.lastDeltaY },
-          { persist: false, emit: false },
+          { persist: false },
         )
       } else {
         moveNode(
@@ -397,7 +381,7 @@ export function useNodeDragResize({
             x: Math.round(dragStart.x + dragStart.lastDeltaX),
             y: Math.round(dragStart.y + dragStart.lastDeltaY),
           },
-          { persist: false, emit: false },
+          { persist: false },
         )
       }
       clearCanvasDragPreview(dragStart.previewTargets)
@@ -405,7 +389,6 @@ export function useNodeDragResize({
     }
     const hadResize = Boolean(resizeStartRef.current)
     if (dragStart?.dragging || hadResize) {
-      if (dragStart?.dragging) emitDragSettled(dragStart.multi)
       commitPersistedChange()
     }
     if (dragStart && !dragStart.dragging && dragStart.collapseSelectionOnClick) {
@@ -426,7 +409,7 @@ export function useNodeDragResize({
   const handleResizePointerDown = (direction: ResizeDirection) => (event: React.PointerEvent<HTMLButtonElement>) => {
     event.preventDefault()
     event.stopPropagation()
-    if (readOnly) return
+    if (readOnly || layoutLocked) return
     captureHistory()
     pendingResizePatchRef.current = null
     resizeStartRef.current = {
@@ -442,5 +425,5 @@ export function useNodeDragResize({
       event.currentTarget.setPointerCapture(event.pointerId)
     }
   }
-  return { handlePointerDown, handlePointerMove, handlePointerUp, handleResizePointerDown }
+  return { handlePointerDown, handlePointerMove, handlePointerUp, handleResizePointerDown, layoutLocked }
 }

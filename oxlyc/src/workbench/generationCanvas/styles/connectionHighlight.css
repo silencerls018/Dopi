@@ -39,3 +39,70 @@
 @media (prefers-reduced-motion: reduce) {
   .generation-canvas-v2__connection-highlight { animation: none; }
 }
+
+/* This sibling of the node is below its contents and never changes its hit area. */
+.generation-canvas-v2__theme-frame {
+  --u: var(--frame-unit, 1px);
+  --frame-radius: calc(var(--oxlyc-radius) + var(--generation-connection-highlight-gap, 4.5px));
+  --stamp-size: calc(23 * var(--u));
+  position: absolute;
+  left: 0;
+  top: 0;
+  pointer-events: none;
+  border-radius: var(--frame-radius);
+}
+.generation-canvas-v2__theme-frame[data-preview] {
+  --stamp-size: 17px;
+  inset: -4px;
+}
+.generation-canvas-v2__theme-frame[data-theme-frame='plasmaFilm'] {
+  box-shadow: 0 0 calc(8 * var(--u)) #367cff32, inset 0 0 calc(5 * var(--u)) #69bbff38;
+}
+.generation-canvas-v2__theme-frame[data-theme-frame='plasmaFilm']::before {
+  padding: calc(1.2 * var(--u));
+  background: linear-gradient(135deg, var(--frame-peak), var(--frame-base) 20%, var(--frame-end) 60%, var(--frame-peak));
+}
+.generation-canvas-v2__theme-frame::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  padding: calc(1.65 * var(--u));
+  border-radius: inherit;
+  background: linear-gradient(119deg, var(--frame-peak), var(--frame-base) 31%, var(--frame-peak) 60%, var(--frame-end));
+  mask: linear-gradient(white 0 0) content-box, linear-gradient(white 0 0);
+  mask-composite: exclude;
+  opacity: .8;
+}
+.generation-canvas-v2__theme-frame > canvas {
+  position: absolute;
+  left: 24%;
+  bottom: calc(-2 * var(--u));
+  transform: translate(-50%, 50%);
+  width: var(--stamp-size);
+  height: var(--stamp-size);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .generation-canvas-v2__theme-frame:not([data-still]) > canvas {
+    animation: connection-stamp-in .32s var(--frame-delay, 0s) ease-out backwards;
+  }
+  /* Only a tiny highlight moves. Avoid repainting a node-sized gradient. */
+  .generation-canvas-v2__theme-frame:not([data-still])::after {
+    content: '';
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: calc(5 * var(--u));
+    height: calc(5 * var(--u));
+    border-radius: 50%;
+    background: radial-gradient(white 18%, var(--frame-peak) 54%, transparent 74%);
+    box-shadow: 0 0 calc(5 * var(--u)) var(--frame-peak);
+    offset-path: inset(0 round var(--frame-radius));
+    animation: connection-frame-orbit var(--generation-connection-highlight-duration, 17s) var(--frame-delay, 0s) linear infinite;
+  }
+}
+@keyframes connection-stamp-in {
+  from { opacity: 0; transform: translate(-50%, 50%) scale(.65); }
+}
+@keyframes connection-frame-orbit {
+  to { offset-distance: 100%; }
+}

@@ -1,6 +1,7 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import process from 'node:process'
 import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
@@ -55,6 +56,53 @@ function diagnose(scriptPath, nodeOverride, fresh = true) {
 }
 
 describe.skipIf(process.platform !== 'win32')('Windows launcher Node fallback', () => {
+  it('records a terminated desktop process even when it could not write its own log', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dopi exit log '))
+    try {
+      const scripts = path.join(root, 'oxlyc', 'scripts')
+      fs.mkdirSync(scripts, { recursive: true })
+      for (const name of ['启动-Dopi.ps1', 'resolve-oxlyc-node.ps1', 'prepare-dev-tools.ps1']) {
+        fs.copyFileSync(path.join(bundleRoot, name), path.join(root, name))
+      }
+      fs.writeFileSync(path.join(scripts, 'hermes-runtime-setup.mjs'), 'console.log(JSON.stringify({ready:true}))')
+      fs.writeFileSync(path.join(scripts, 'check-development-deps.mjs'), 'process.exit(0)')
+      fs.writeFileSync(path.join(root, 'run-oxlyc.ps1'), 'exit -805306369')
+      const result = spawnSync(powershell, ['-NoLogo', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(root, '启动-Dopi.ps1')], {
+        cwd: root, env: diagnosticEnv(process.execPath), encoding: 'utf8', windowsHide: true, timeout: 20_000,
+      })
+      expect(result.status, result.stderr || result.stdout).toBe(-805306369 >>> 0)
+      expect(fs.readFileSync(path.join(root, '.runtime', 'oxlyc-setup.log'), 'utf8')).toContain('Dopi runner exited with code -805306369')
+    } finally { fs.rmSync(root, { force: true, recursive: true }) }
+  }, 25_000)
+
+  it.each([
+    [0, ''],
+    [15, '请查看上方提示'],
+    [-805306369, '无响应后已终止'],
+  ])('reports and preserves exit code %i through the CMD entry point', (code, message) => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dopi launcher '))
+    const cmd = path.basename(runCmd)
+    const stub = path.join(root, path.basename(setupScript))
+    try {
+      fs.copyFileSync(runCmd, path.join(root, cmd))
+      fs.writeFileSync(stub, `exit ${code}\n`)
+      const result = spawnSync(path.join(windowsRoot, 'System32', 'cmd.exe'), ['/d', '/c', cmd], {
+        cwd: root, env: diagnosticEnv(), encoding: 'utf8', input: 'x\r\n', windowsHide: true, timeout: 10_000,
+      })
+      expect(result.error).toBeUndefined()
+      expect(result.status, result.stderr).toBe(code >>> 0) // Windows returns an unsigned DWORD to Node.
+      if (code === 0) expect(result.stdout.trim()).toBe('')
+      else {
+        expect(result.stdout).toContain(message)
+        expect(result.stdout).toContain(String(code))
+      }
+    } finally {
+      fs.rmSync(stub, { force: true })
+      fs.rmSync(path.join(root, cmd), { force: true })
+      fs.rmdirSync(root)
+    }
+  }, 15_000)
+
   it('extracts a local Node ZIP from a directory with spaces without downloading', () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dopi local tools '))
     try {

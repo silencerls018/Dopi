@@ -14,6 +14,15 @@ await withProductionFixture('tests/ux/inline-node-composer.fixture.tsx', 'batch-
   })
   const handle = page.locator('[data-selection-connection=right]')
   await handle.waitFor()
+  // Keep the same selection while the live camera zooms and pans.
+  for (const [zoom, offset] of [[0.2, { x: 180, y: 230 }], [3, { x: -300, y: -680 }], [1, { x: 0, y: 0 }]]) {
+    await page.evaluate(({ zoom, offset }) => window.inlineTest.zoom(zoom, offset), { zoom, offset })
+    const box = await handle.boundingBox()
+    const selection = await page.locator('.generation-canvas-v2__selection-bounds').boundingBox()
+    assert.ok(Math.abs(box.height - Math.max(24, Math.min(30, zoom * 30))) < 0.1)
+    assert.ok(Math.abs(box.x + box.width / 2 - selection.x - selection.width + zoom) <= box.width / 2,
+      'Original output stays attached to its border at ' + zoom)
+  }
   const start = await handle.boundingBox()
   const original = await page.evaluate(() => window.inlineTest.canvas.getState().nodes.map(node => node.position))
   await page.mouse.move(start.x + start.width / 2, start.y + start.height / 2)

@@ -1,6 +1,7 @@
 import { CanvasOperationRejected } from './canvasOperationRejected'
 import { NODE_RENDER_SAFETY as GAP, storedFootprint } from './canvasInsertionGeometry'
 import { canvasLayoutProtection } from './canvasLayoutProtection'
+import { indexGroupLayoutLocks } from './groupLayoutLocks'
 import { MAX_ROW, arrangeBlocks, combine, shelf, type Block, type Point, type Relation } from './canvasWorkflowGraph'
 
 export const GROUP_BOX_PADDING = 24
@@ -17,7 +18,7 @@ type Node = {
 }
 type Group = {
   id: string; name?: string; categoryId?: string; nodeIds: readonly string[]
-  parentGroupId?: unknown; collapsed?: unknown
+  parentGroupId?: unknown; collapsed?: unknown; layoutLocked?: boolean
 }
 type Graph = {
   nodes: readonly Node[]
@@ -80,6 +81,7 @@ function inspect(graph: Graph, only?: string) {
   const skippedGroupNames: string[] = []
   const seen = new Set<string>()
   const roots = new Map<string, Branch[]>()
+  const { byNode: lockedMembers } = indexGroupLayoutLocks(graph.groups ?? [], graph.nodes)
   let lockedCount = 0, busyCount = 0
   for (const node of graph.nodes) {
     const key = category(node)
@@ -89,7 +91,7 @@ function inspect(graph: Graph, only?: string) {
     seen.add(node.id)
     if (!categories.has(key)) categories.set(key, [])
     categories.get(key)!.push(node)
-    const reason = canvasLayoutProtection(node, pending)
+    const reason = canvasLayoutProtection(node, pending) ?? (lockedMembers.has(node.id) ? 'locked' : undefined)
     if (reason === 'locked') lockedCount++
     if (reason === 'active') busyCount++
     if (reason) fixed.add(node.id)

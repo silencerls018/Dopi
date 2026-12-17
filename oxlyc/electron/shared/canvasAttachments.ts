@@ -1,3 +1,5 @@
+import { isScriptTextDocument, isWebDocument, SCRIPT_FILE_EXTENSIONS } from './scriptFiles'
+
 /** User-provided files for one canvas assistant message; never executable Skill instructions. */
 export type CanvasAssistantAttachment = {
   id: string; url: string; fileName: string; contentType: string; kind: 'image' | 'file'; sizeBytes?: number
@@ -64,9 +66,15 @@ export function canvasAttachmentManifest(attachments: CanvasAssistantAttachment[
   ].join('\n')
 }
 
+/** Prompt shortcuts and automatic initial previews share the same readable formats. */
+export function isCanvasPromptDocument({ kind, fileName, contentType }: Pick<CanvasAssistantAttachment, 'kind' | 'fileName' | 'contentType'>): boolean {
+  return kind === 'file' && (isWebDocument(fileName, contentType) || isScriptTextDocument(fileName, contentType) ||
+    SCRIPT_FILE_EXTENSIONS.includes(/\.([a-z0-9]+)$/i.exec(fileName)?.[1].toLowerCase() ?? '') ||
+    /^application\/(?:vnd\.openxmlformats-officedocument\.wordprocessingml\.document|pdf)(?:\s*;|$)/iu.test(contentType))
+}
+
 export function isCanvasDocument(attachment: CanvasAssistantAttachment): boolean {
-  return attachment.kind === 'file' && (/\.(docx|txt|md|markdown|pdf)$/iu.test(attachment.fileName) ||
-    /^(?:application\/(?:vnd\.openxmlformats-officedocument\.wordprocessingml\.document|pdf)|text\/[^;]+)(?:;|$)/iu.test(attachment.contentType))
+  return isCanvasPromptDocument(attachment) || (attachment.kind === 'file' && /^text\/[^;]+(?:;|$)/iu.test(attachment.contentType))
 }
 
 /** The caller supplies only earlier messages of the active chat, including after a retry or reload. */

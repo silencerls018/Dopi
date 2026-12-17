@@ -1,4 +1,5 @@
 import { getDesktopBridge, type DesktopBridge } from '../../desktop/bridge'
+import { updreamCanvasTextModels } from '../../../electron/catalog/updreamCatalog'
 import type { BillingModelKind } from '../../api/desktopClient'
 import type { ShotModelIdentity, ShotModelPhase, ShotModelPreferences } from '../../../electron/shared/shotBlockingModelChoice'
 
@@ -111,10 +112,15 @@ export async function getWorkbenchModelCatalogHealth(): Promise<ModelCatalogHeal
 
 export async function listWorkbenchModelCatalogModels(params?: {
   includeImageTaskKinds?: boolean
+  includeCanvasText?: boolean
   vendorKey?: string
   kind?: BillingModelKind
   enabled?: boolean
 }): Promise<ModelCatalogModelDto[]> {
   const api = requireDesktopRuntime('model catalog').modelCatalog
-  return (api.listModelsAsync ? await api.listModelsAsync(params) : api.listModels(params)) as ModelCatalogModelDto[]
+  const rows = (api.listModelsAsync ? await api.listModelsAsync(params) : api.listModels(params)) as ModelCatalogModelDto[]
+  if (!params?.includeCanvasText || (params.kind && params.kind !== 'text') || (params.vendorKey && params.vendorKey !== 'updream')) return rows
+  const vendor = (await listWorkbenchModelCatalogVendors()).find(item => item.key === 'updream')
+  const text = updreamCanvasTextModels(vendor).filter(row => params.enabled === undefined || row.enabled === params.enabled)
+  return [...rows, ...text]
 }

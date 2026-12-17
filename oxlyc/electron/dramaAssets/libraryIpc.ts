@@ -1,4 +1,4 @@
-import { dialog, ipcMain, shell } from 'electron'
+import { BrowserWindow, dialog, ipcMain, shell } from 'electron'
 import { dramaDialogParent } from '../window/dramaLibraryWindow'
 import { randomUUID } from 'node:crypto'
 import fs from 'node:fs'
@@ -20,11 +20,13 @@ import { bindWritingSkillPackage } from './writingSkillBinding'
 import { effectiveProjectPromptSkill, projectWritingInventory, removeProjectWritingSkill, setProjectPromptSkill } from './writingSettings'
 import { getWritingDirectory, importDirectoryWritingSkill, isDirectoryWritingSkill, setWritingDirectory } from './writingDirectory'
 import { WritingDirectoryWatch } from './writingDirectoryWatch'
+import { analysisEvents } from './analysisEvents'
 import { saveDramaPromptFile } from './promptFile'
 import { renderOriginalMasterTable } from './originalSkill'
 import { publishSkillDraft, readPendingSkillDraft, readSkillDraft, saveSkillDraft } from './draftStore'
 import { activeDramaDraftOwner, beginDramaDraft, endDramaDraft, requireActiveDramaDraft, reserveDramaDraftSegment } from './draftLease'
 import { detail, requireAnalysis } from './projectAnalysis'
+import { publishAnalysisCards } from './analysisPublication'
 import { assertAnalysisImport, listProjectAnalyses, prepareAnalysisImport, saveAnalysisPrompts } from './analysisReview'
 import type { AnalysisImportGuard } from '../shared/drama/projectAnalysis'
 import { projectIdFromUrl } from '../ai/canvasProjectWindow'
@@ -95,7 +97,22 @@ export function embedDramaImages(html: string, projectId: string): string {
   })
 }
 
+function broadcastPublishedCards(projectId: string) {
+  for (const window of BrowserWindow.getAllWindows()) {
+    try {
+      if (window.isDestroyed()) continue
+      const sender = window.webContents
+      if (!sender.isDestroyed() && projectIdFromUrl(sender.getURL()) === projectId)
+        sender.send('oxlyc:drama-assets:analysis-cards-published', projectId)
+    } catch (error) {
+      // A closing renderer cannot invalidate a committed import or block other project windows.
+      console.warn('[Dopi] 资产卡已入库，窗口刷新通知发送失败', error)
+    }
+  }
+}
+
 export function registerDramaLibraryIpc(): void {
+  analysisEvents.off('published', broadcastPublishedCards).on('published', broadcastPublishedCards)
   const writingWatch = new WritingDirectoryWatch()
   const checkExecutionProject = (event: Electron.IpcMainInvokeEvent, id: string, draftToken?: string) => {
     if (!id || event.senderFrame?.parent) throw new Error('只能访问当前窗口的项目拆解连接')
@@ -149,6 +166,10 @@ export function registerDramaLibraryIpc(): void {
   ipcMain.handle('oxlyc:drama-assets:analysis-prompts', (_e, id: string, task: string, revision: number, raw: Record<string, unknown>) =>
     saveAnalysisPrompts(projectRoot(id), id, task, revision, raw))
   ipcMain.handle('oxlyc:drama-assets:analysis-import', (_e, id: string, task: string) => prepareAnalysisImport(projectRoot(id), id, task))
+  ipcMain.handle('oxlyc:drama-assets:publish-analysis-cards', async (event, id: string, taskId: string, revision: number) => {
+    const { added, total, alreadyPublished } = await publishAnalysisCards(checkExecutionProject(event, id), id, taskId, revision)
+    return { added, total, alreadyPublished }
+  })
   ipcMain.handle('oxlyc:drama-assets:list-writing-skills', (event, id: string) => {
     const root = checkExecutionProject(event, id)
     writingWatch.observe(event.sender, id, getWritingDirectory())

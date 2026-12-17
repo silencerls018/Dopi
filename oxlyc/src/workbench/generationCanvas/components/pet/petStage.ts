@@ -78,8 +78,8 @@ export function visitBubble(field: Garden, foot: PetPoint): PetBubble | undefine
   }
 }
 
-export function bubbleOffset({ raw, width, height }: Garden, foot: PetPoint): PetPoint | undefined {
-  const w = 166, h = 62
+export function bubbleOffset({ raw, width, height }: Garden, foot: PetPoint, w = 166): PetPoint | undefined {
+  const h = 62
   const center = Math.max(8, Math.min(foot.x - w / 2, width - w - 8))
   const side = foot.y - PET_SIZE + 2
   for (const [x, y] of [[center, foot.y - PET_SIZE - h - 6], [foot.x - w - 45, side], [foot.x + 45, side]]) {

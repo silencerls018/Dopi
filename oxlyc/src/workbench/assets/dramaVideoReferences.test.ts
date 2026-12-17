@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest'
-import type { DramaVideoAsset } from '../../../electron/shared/drama/videoAssetDirectory'
+import { dramaVideoAssetDirectory, type DramaVideoAsset } from '../../../electron/shared/drama/videoAssetDirectory'
+import { addManualAsset } from '../../../electron/shared/drama/sceneSupplements'
+import type { DramaLibrary } from '../../../electron/shared/drama/model'
+import { sceneCharacterLooks } from '../project/videoAssetCatalog'
+import { manualReferenceIntents } from '../generationCanvas/nodes/manualMagicReferences'
+import { manualLinkCandidate, offersReferenceChoice } from '../generationCanvas/nodes/manualReferenceReport'
 import type { GenerationCanvasNode } from '../generationCanvas/model/generationCanvasTypes'
 import { buildMentionCandidates } from '../generationCanvas/nodes/mentionCandidates'
 import { buildProjectReferenceCandidates, findMagicReferenceIntents } from '../generationCanvas/nodes/magicReferenceLinks'
@@ -24,6 +29,52 @@ function magic(rows: DramaVideoAsset[], local = node) {
 }
 
 describe('video reference directory consumers', () => {
+  const empty: DramaLibrary = { version: 1, title: '新项目', assets: [], scenes: [] }
+
+  it.each([['character', 'Elena Ross'], ['scene', '旧车站'], ['prop', '铜钥匙']] as const)(
+    'offers a manual %s without a script in both @ and smart link after importing a picture', (category, name) => {
+      const { library, assetId } = addManualAsset(empty, { category, name }, [], '')
+      const before = dramaVideoAssetDirectory({ library }, 'p')
+      expect(references(before)).toEqual([])
+      const selected = { projectId: 'p', url: firstUrl }
+      const cards = dramaVideoAssetDirectory({ library, generation: { [assetId]: { selected, history: [selected] } } }, 'p')
+      const sceneLooks = sceneCharacterLooks(cards, 'canvas', '1-1')
+      const picker = buildMentionCandidates({ target, nodes: [], edges: [], libraryAssets: references(cards),
+        query: name, currentLabel: () => '', sceneLooks })
+      expect(picker.map(row => [row.label, row.url])).toEqual([[name, firstUrl]])
+      const shot = { ...target, prompt: '@' + name }
+      const [intent] = manualReferenceIntents(shot, [shot], [], magic(cards, shot), sceneLooks, 'p')
+      expect(manualLinkCandidate(intent)).toMatchObject({ url: firstUrl, approvedBaseCardId: assetId, node: { meta: { assetType: category } } })
+    })
+
+  it('keeps unassigned looks in the picker unless the role has a look assigned to this scene', () => {
+    const query = 'Elena Ross'
+    const basic = addManualAsset({ ...empty, scenes: [{ id: '1-2', name: '舞会', fragments: [] }] },
+      { category: 'character', name: query + '（常服）' }, [], '')
+    const dress = addManualAsset(basic.library, { category: 'character', name: query + '（礼服）' }, ['1-2'], '')
+    const cards = dramaVideoAssetDirectory({ library: dress.library, generation: {
+      [basic.assetId]: { selected: { projectId: 'p', url: firstUrl } },
+      [dress.assetId]: { selected: { projectId: 'p', url: nextUrl } },
+    } }, 'p')
+    const shot = { ...target, prompt: '@' + query }
+    const check = (scene: string, urls: string[]) => {
+      const sceneLooks = sceneCharacterLooks(cards, 'canvas', scene)
+      const picker = buildMentionCandidates({ target, nodes: [], edges: [], libraryAssets: references(cards),
+        query, currentLabel: () => '', sceneLooks })
+      expect(picker.map(row => row.url)).toEqual(urls)
+      const [intent] = manualReferenceIntents(shot, [shot], [], magic(cards, shot), sceneLooks, 'p')
+      expect(intent.candidates.map(row => row.url)).toEqual(urls)
+      expect(offersReferenceChoice(intent)).toBe(urls.length > 1)
+      expect(manualLinkCandidate(intent)?.url).toBe(urls.length === 1 ? urls[0] : undefined)
+    }
+    check('1-1', [firstUrl, nextUrl])
+    check('1-2', [nextUrl])
+    const explicit = { ...target, prompt: '@Elena Ross（常服）' }
+    const [chosen] = manualReferenceIntents(explicit, [explicit], [], magic(cards, explicit),
+      sceneCharacterLooks(cards, 'canvas', '1-2'), 'p')
+    expect(manualLinkCandidate(chosen)?.url).toBe(firstUrl)
+  })
+
   it('only publishes image-bearing versions owned by this project, keeping distinct names for a shared file', () => {
     const neighbor = { ...old, id: 'another', sourceAssetId: undefined, name: '道具' }
     const assets = dramaReferenceAssets('p', [original, old, neighbor, { ...current, imageUrl: 'oxlyc-local://asset/q/next.png' }])

@@ -4,6 +4,7 @@ import { IconAlertTriangle, IconChevronRight, IconCircleCheck, IconMap } from '@
 import { DesignProgress, OxlycLoadingMark, OxlycLogoMark, OxlycWordmark, WorkbenchButton } from '../../design'
 import { useUpdater } from '../../ui/app-shell/useUpdater'
 import { AuthorSupport } from '../../ui/support/AuthorSupport'
+import { AuthorContactButton } from '../../ui/support/AuthorContactButton'
 
 // 设置「关于」分区（2026-08-02 控件分层法 §1.5「归位」）。
 // 这一整块原先住在品牌钮的 AboutOxlycPopover 里——那个弹窗一钮四用（品牌 + 手册 + 明暗 + 更新），
@@ -71,7 +72,10 @@ export function AboutSection({ onClose }: AboutSectionProps): JSX.Element {
         </div>
       </div>
 
-      <AuthorSupport context="about" className="mb-4" />
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+        <AuthorSupport context="about" />
+        <AuthorContactButton place="about" />
+      </div>
 
       <div className="mb-4 flex flex-col gap-2">
         <AboutActionRow

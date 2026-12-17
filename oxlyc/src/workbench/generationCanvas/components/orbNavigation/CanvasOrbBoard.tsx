@@ -141,7 +141,7 @@ function OrbBoardContent({ view, audioLibrary, appearance, onBack, projectId, as
     onContextMenu={(e) => { creation.handleStageContextMenu(e); e.preventDefault(); e.stopPropagation() }}
     onKeyDown={(e) => {
       if (preview || menu || trim.active) return
-      if (audioLibrary && !isControl(e.target) && e.key === 'Delete' && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && !e.nativeEvent.isComposing) {
+      if ((audioLibrary || view === 'assets') && !isControl(e.target) && e.key === 'Delete' && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && !e.nativeEvent.isComposing) {
         e.preventDefault(); e.stopPropagation()
         if (!e.repeat) {
           const focusedId = (e.target as Element).closest<HTMLElement>('[data-orb-node]')?.dataset.orbNode
@@ -225,7 +225,7 @@ function OrbBoardContent({ view, audioLibrary, appearance, onBack, projectId, as
     {preview && <AssetPreviewDialog asset={preview} onClose={() => setPreview(null)} />}
     {trim.dialog}
     {menu && <OrbAssetMenu menu={menu} joinClips={selectedAudioAssets(assets, board.selected, menu.asset.id)} projectId={projectId} onJoined={refresh} onClose={closeMenu} onPreview={setPreview} onEdit={editImage}
-      onRename={asset => setEditingId(asset.id)} onDelete={audioLibrary ? asset => void removeAssets([asset]) : undefined} onTrimAudio={trim.open} />}
+      onRename={asset => setEditingId(asset.id)} onDelete={audioLibrary || view === 'assets' ? asset => void removeAssets([asset]) : undefined} onTrimAudio={trim.open} />}
     {creation.content}
     </div>
   </div>

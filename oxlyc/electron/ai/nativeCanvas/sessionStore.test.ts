@@ -52,14 +52,16 @@ describe('native canvas persisted ownership', () => {
     expect(workbuddy.read()).toMatchObject({ agent: 'workbuddy', nativeThreadId: 'codebuddy:session-1' })
     expect(codex.read()?.nativeThreadId).toBe('codex-existing')
   })
-  it('isolates visible chats, canvases, and project identities using non-path keys', () => {
-    const data = identity(), store = nativeCanvasSessionStore(data);
+  it.each(NATIVE_CANVAS_AGENTS)('isolates chats, canvases and projects for %s even when the other IDs are identical', agent => {
+    const data = { ...identity(), agent }, store = nativeCanvasSessionStore(data);
     store.write('native-1', 'tools-hash');
     expect(nativeCanvasSessionStore(data).read()?.nativeThreadId).toBe('native-1');
     for (const change of [{ projectId: 'other' }, { canvasId: '../other' }, { threadId: '../../other' }]) {
       const other = nativeCanvasSessionStore({ ...data, ...change });
       expect(other.read()).toBeNull();
       expect(path.relative(data.projectRoot, other.workspace).startsWith('..')).toBe(false);
+      other.write('native-2', 'tools-hash');
+      expect(readExistingNativeCanvasSession(data)?.nativeThreadId).toBe('native-1');
     }
   });
   it('rejects modified ownership without replacing the stored file', () => {

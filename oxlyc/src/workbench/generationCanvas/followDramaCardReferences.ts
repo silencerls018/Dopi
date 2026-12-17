@@ -2,6 +2,8 @@ import { useEffect, useMemo } from 'react'
 import { syncDramaCardReferences } from '../../../electron/shared/drama/followCardReferences'
 import type { DramaVideoAsset } from '../../../electron/shared/drama/videoAssetDirectory'
 import { useDramaVideoReferences } from '../assets/useDramaVideoReferences'
+import { syncClassifiedDramaAssets } from '../dramaAssets/classifiedDramaAssets'
+import { watchCategoryRemovals } from '../dramaAssets/categoryRemoval'
 import { useProjectCanvasStore } from '../project/projectCanvasStore'
 import { isWorkbenchProjectPersistenceReady } from '../project/workbenchProjectSession'
 import { useGenerationCanvasStore } from './store/generationCanvasStore'
@@ -48,6 +50,7 @@ export function synchronizeProjectCardReferences(
 
 export function useFollowDramaCardReferences(projectId: string) {
   const { cards, checked } = useDramaVideoReferences(projectId)
+  useEffect(() => projectId ? watchCategoryRemovals(projectId, cards) : undefined, [projectId, cards])
   // Keep the last verification across a background loading → ready transition.
   const synchronize = useMemo(() => {
     const verified = new Map<string, Pick<GenerationCanvasSnapshot, 'nodes' | 'edges'>>()
@@ -56,6 +59,8 @@ export function useFollowDramaCardReferences(projectId: string) {
   useEffect(() => {
     if (!projectId || !checked || !cards.length) return
     let timer: ReturnType<typeof setTimeout> | undefined
+    let disposed = false
+    let placed = false
     const schedule = () => {
       if (timer !== undefined) return
       timer = setTimeout(() => {
@@ -65,6 +70,13 @@ export function useFollowDramaCardReferences(projectId: string) {
           return
         }
         synchronize()
+        if (!placed && useGenerationCanvasStore.getState().isReady && useProjectCanvasStore.getState().projectId === projectId) {
+          placed = true
+          void syncClassifiedDramaAssets(projectId, cards, () => disposed).catch(error => {
+            placed = false
+            console.error('Failed to place published assets in canvas categories', error)
+          })
+        }
       }, 150)
     }
     schedule()
@@ -72,6 +84,7 @@ export function useFollowDramaCardReferences(projectId: string) {
     const offGraph = useGenerationCanvasStore.subscribe((state) => state.persistRevision, schedule)
     window.addEventListener('focusout', schedule)
     return () => {
+      disposed = true
       clearTimeout(timer)
       window.removeEventListener('focusout', schedule)
       offProject()

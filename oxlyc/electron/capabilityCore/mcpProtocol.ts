@@ -22,7 +22,7 @@ import { buildToolResultPayload, canvasRejectionReceipt, TOOL_UI_RESOURCE } from
 import { canvasControlActions, canvasNodeKinds, canvasZoomRange } from '../shared/canvasControl'
 import { CREW_DELIVERY_HELP, CREW_ROLES } from './crewDeliveryContract'
 import { CANVAS_CREATIVE_SKILL_TOOL } from '../shared/canvasCreativeSkills'
-import { dramaAnalysisTool, DRAMA_ANALYSIS_METHOD } from '../shared/dramaAnalysisTool'
+import { botDramaAnalysisCatalog, dramaAnalysisTool, DRAMA_ANALYSIS_METHOD } from '../shared/dramaAnalysisTool'
 import { shotModelAskDescription, shotModelPickerSchema } from '../shared/shotModelPicker'
 import { assetPromptRewriteTool, botAssetPromptRewriteCatalog } from '../shared/assetPromptRewriteTool'
 import { organizeCanvasDescription, organizeCanvasTool } from '../shared/organizeCanvasTool'
@@ -610,6 +610,7 @@ export function createMcpProtocol(transport: McpTransport) {
       reply(id, {
         tools: TOOLS.filter(toolAllowed).map(({ name, description, inputSchema: schema }) => {
           if (transport.projectBotShots && name === assetPromptRewriteTool.name) return botAssetPromptRewriteCatalog
+          if (!transport.canvasTaskAuthorization && name === dramaAnalysisTool.name) return botDramaAnalysisCatalog
           const inputSchema = transport.boundProjectId && 'required' in schema && schema.required
             ? { ...schema, required: schema.required.filter(key => key !== 'projectId') } : schema
           if (transport.boundProjectId && name === 'oxlyc_list_projects') description = '读取当前 BOT 项目的 ID、名称和前台状态。'
@@ -653,6 +654,8 @@ export function createMcpProtocol(transport: McpTransport) {
           throw new Error('只能操作本次 BOT 会话绑定的项目。')
         }
         const args = transport.boundProjectId ? { ...supplied, projectId: transport.boundProjectId } : supplied
+        if (tool.method === DRAMA_ANALYSIS_METHOD && args.action === 'publish' && !transport.canvasTaskAuthorization)
+          throw new Error('只可在用户明确授权的画布对话中将分析清单入库。')
         if (args.targetCanvasId !== undefined && !['canvas.read', 'canvas.setPrompt', 'canvas.deleteNodes', BOT_SHOT_METHOD].includes(tool.method)
           && !(tool.method === 'generate' && (transport.canvasTaskAuthorization || (args.blockingForVideoNodeId && args.nodeId && args.intent === 'image'))))
           throw new Error('此工具不支持指定其他目标画布。')

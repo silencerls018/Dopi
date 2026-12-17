@@ -45,6 +45,8 @@ export const uiRuntime = {
   "preferredAspectRatio": {"zh":"期望比例","en":"Preferred aspect ratio"},
   "preferredResolution": {"zh":"期望分辨率","en":"Preferred resolution"},
   "preferredVideoResolution": {"zh":"期望分辨率（仅写入提示词）","en":"Preferred resolution (prompt only)"},
+  "resolutionDefault": {"zh":"默认","en":"Default"},
+  "promptResolutionHint": {"zh":"清晰度仅通过提示词指定，实际分辨率以生成结果为准。","en":"Resolution is requested in the prompt only. The output may differ."},
   "refreshedModelsAndVoices": {"zh":"已刷新 {{value1}} 个模型、{{value2}} 个音色。{{value3}}{{value4}}","en":"Refreshed {{value1}} models and {{value2}} voices. {{value3}}{{value4}}"},
   "couldNotRefreshElevenlabs": {"zh":"ElevenLabs 刷新失败。","en":"Could not refresh ElevenLabs."},
   "voiceCreated": {"zh":"音色「{{value1}}」已创建（{{value2}}）。{{value3}}{{value4}}","en":"Voice “{{value1}}” created ({{value2}}). {{value3}}{{value4}}"},

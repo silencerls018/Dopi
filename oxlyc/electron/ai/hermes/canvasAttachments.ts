@@ -1,5 +1,5 @@
 import crypto from 'node:crypto'
-import { canvasAttachmentInScope, canvasAttachmentManifest, priorCanvasDocumentManifest, sanitizeCanvasAttachments, type CanvasAssistantAttachment } from '../../shared/canvasAttachments'
+import { canvasAttachmentInScope, canvasAttachmentManifest, isCanvasPromptDocument, priorCanvasDocumentManifest, sanitizeCanvasAttachments, type CanvasAssistantAttachment } from '../../shared/canvasAttachments'
 import { readCanvasChatAttachment, type AttachmentReaderDependencies } from '../../capabilityCore/canvasAttachmentReader'
 import { assertCanvasAssistantAction, observeCanvasAssistantCall, scopedCanvasParams, type CanvasAssistantScope } from '../../capabilityCore/canvasAssistantScope'
 import { loadCanvasCreativeSkill } from '../../capabilityCore/canvasCreativeSkills'
@@ -13,11 +13,6 @@ export function prepareHermesCanvasAttachments(value: unknown, projectId: string
     }
     return { ...attachment, id: `hermes-${crypto.randomUUID()}` }
   })
-}
-
-function isDocumentPreview(attachment: CanvasAssistantAttachment): boolean {
-  return attachment.kind === 'file' && (/\.(docx|txt|md|markdown|pdf)$/iu.test(attachment.fileName) ||
-    /^(?:application\/(?:vnd\.openxmlformats-officedocument\.wordprocessingml\.document|pdf)|text\/(?:plain|markdown))(?:;|$)/iu.test(attachment.contentType))
 }
 
 /** Supply the selected entry with the user message, even when history contains an
@@ -44,7 +39,7 @@ export async function hermesCanvasAttachmentContent(attachments: CanvasAssistant
   if (attachments.length) content.push({ type: 'text', text: canvasAttachmentManifest(attachments) })
   if (priorDocuments.length) content.push({ type: 'text', text: priorCanvasDocumentManifest(priorDocuments) })
   // Larger batches keep their remaining documents available through the reader.
-  const documents = previewDocuments ? attachments.filter(isDocumentPreview).slice(0, 4) : []
+  const documents = previewDocuments ? attachments.filter(isCanvasPromptDocument).slice(0, 4) : []
   const documentPageSize = Math.floor(8000 / Math.max(1, documents.length))
   let previewBytes = 0
   for (const attachment of attachments) {

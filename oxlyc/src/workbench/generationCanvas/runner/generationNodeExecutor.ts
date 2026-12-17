@@ -1,5 +1,5 @@
 import type { GenerationCanvasEdge, GenerationCanvasNode, GenerationNodeResult } from '../model/generationCanvasTypes'
-import type { CatalogTaskActionOptions } from './catalogTaskResolve'
+import { selectedVendor, selectedModelKey, type CatalogTaskActionOptions } from './catalogTaskResolve'
 import { getGenerationNodeExecutionKind } from '../model/generationNodeKinds'
 import { generateAudio } from './audioActions'
 import { generateImage } from './imageActions'
@@ -62,6 +62,10 @@ export const generationNodeExecutor: GenerationNodeExecutor = async (node, conte
       ...(onProgress ? { onProgress } : {}) })
   }
   if (executionKind === 'text') {
+    // Asynchronous canvas text is a paid project task, including the same one-shot grant as media.
+    if (selectedVendor(node) === 'updream' && selectedModelKey(node).startsWith('updream-text-')) {
+      return generateText(node, { ...gate, origin, onProgress })
+    }
     return generateText(node, onProgress ? { onProgress } : undefined)
   }
   if (executionKind === 'audio') {

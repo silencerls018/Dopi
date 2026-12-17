@@ -1,3 +1,14 @@
+import type { FlowEdge } from './connectionFlow'
+
+// A stage owns one optional raster painter. Both single-node and group drags
+// feed it the same live curves used for SVG hit testing, within their own RAF.
+type DragPainter = (edges: FlowEdge[]) => void
+const dragPainters = new WeakMap<Element, DragPainter>()
+export function registerEdgeDragPainter(stage: Element, paint: DragPainter) {
+  dragPainters.set(stage, paint)
+  return () => dragPainters.delete(stage)
+}
+
 export type CanvasDragPreviewTarget = {
   element: HTMLElement
   previousTranslate: string
@@ -12,6 +23,7 @@ type CanvasNodeBounds = {
 }
 
 export type CanvasEdgeDragPreviewTarget = {
+  stage?: Element
   element: SVGGElement
   paths: Array<{ element: SVGPathElement; previousPath: string | null }>
   dot: { element: SVGCircleElement; previousCx: string | null; previousCy: string | null } | null
@@ -123,6 +135,7 @@ export function collectCanvasEdgeDragPreviewTargets(
     }))
     const dotElement = element.querySelector<SVGCircleElement>('.generation-canvas-v2__edge-dot')
     targets.push({
+      stage,
       element,
       paths,
       dot: dotElement
@@ -161,16 +174,23 @@ export function applyCanvasEdgeDragPreview(
   targets: readonly CanvasEdgeDragPreviewTarget[],
   delta: { x: number; y: number },
 ): void {
+  const stage = targets[0]?.stage
+  // Keep large group drags on the lightweight SVG preview.
+  const painter = stage && targets.length <= 32 ? dragPainters.get(stage) : undefined
+  const moved: FlowEdge[] = []
   for (const target of targets) {
     const source = shiftedBounds(target.sourceBounds, target.sourceMoves, delta)
     const destination = shiftedBounds(target.targetBounds, target.targetMoves, delta)
     const geometry = resolveCanvasEdgePreviewGeometry(source, destination)
+    if (painter) moved.push({ id: target.element.dataset.edgeId!, curve: geometry,
+      active: target.element.dataset.active === 'true', incident: true, dot: Boolean(target.dot) })
     for (const path of target.paths) path.element.setAttribute('d', geometry.path)
     if (target.dot) {
       target.dot.element.setAttribute('cx', String(geometry.endX))
       target.dot.element.setAttribute('cy', String(geometry.endY))
     }
   }
+  painter?.(moved)
 }
 
 export function clearCanvasDragPreview(targets: readonly CanvasDragPreviewTarget[]): void {

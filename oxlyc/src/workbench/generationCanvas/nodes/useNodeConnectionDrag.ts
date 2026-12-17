@@ -4,7 +4,7 @@ import { useGenerationCanvasStore } from '../store/generationCanvasStore'
 import type { ConnectionAnchorSide } from '../store/canvasStoreTypes'
 
 /** Hover is a hint; only a held primary pointer moving in screen pixels starts a wire. */
-export function useNodeConnectionDrag(nodeId: string) {
+export function useNodeConnectionDrag(nodeId: string, onTap?: (side: ConnectionAnchorSide) => void) {
   const pendingCleanup = React.useRef<(() => void) | null>(null)
   React.useEffect(() => () => pendingCleanup.current?.(), [nodeId])
 
@@ -34,8 +34,11 @@ export function useNodeConnectionDrag(nodeId: string) {
     const up = (next: PointerEvent) => {
       if (next.pointerId !== pointerId) return
       cleanup()
-      // The magnetic area is outside the card: a short click behaves like blank canvas.
-      if (next.button === 0) useGenerationCanvasStore.getState().clearSelection()
+      if (next.button !== 0) return
+      // A single card's magnetic area acts like blank canvas. A batch control
+      // must leave the selection intact so the user can try dragging again.
+      if (onTap) onTap(side)
+      else useGenerationCanvasStore.getState().clearSelection()
     }
     const cancelSecondary = (next: MouseEvent) => { if (next.button === 2) cleanup() }
     const cancelEscape = (next: KeyboardEvent) => { if (next.key === 'Escape') cleanup() }
@@ -46,5 +49,5 @@ export function useNodeConnectionDrag(nodeId: string) {
     window.addEventListener('mousedown', cancelSecondary, true)
     window.addEventListener('keydown', cancelEscape, true)
     window.addEventListener('blur', cleanup)
-  }, [nodeId])
+  }, [nodeId, onTap])
 }

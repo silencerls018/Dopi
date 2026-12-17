@@ -1,0 +1,54 @@
+.canvas-assistant__action-row, .canvas-assistant__skill-upload {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: thin;
+  margin: 1px 0 7px;
+}
+.canvas-assistant__action-row[data-script-actions] { flex-wrap: wrap; gap: 4px; }
+.canvas-assistant__action-row[data-script-actions] button { padding: 0 6px; }
+.pet-dialog .canvas-assistant__action-row[data-script-actions] button:nth-child(n+4) svg { display: none; }
+.canvas-assistant__action-row button, .canvas-assistant__skill-upload button, .canvas-assistant__source-pick {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  white-space: nowrap;
+  flex: none;
+  gap: 4px;
+  height: 27px;
+  padding: 0 7px;
+  border: none;
+  border-radius: 8px;
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.35;
+  background: color-mix(in srgb, currentColor 6%, transparent);
+  color: var(--workbench-ink);
+  cursor: pointer;
+}
+.canvas-assistant__action-row button svg, .canvas-assistant__skill-upload svg {
+  color: var(--oxlyc-studio-accent);
+}
+.canvas-assistant__shortcuts button:disabled { opacity: .55; cursor: default; }
+.canvas-assistant__action-row button:is(:hover:enabled, [aria-expanded=true]),
+.canvas-assistant__skill-upload button:hover:enabled, .canvas-assistant__source-pick:hover:enabled {
+  background: var(--oxlyc-accent-soft);
+  color: var(--oxlyc-studio-accent);
+}
+.canvas-assistant__action-row button:focus-visible { outline: 2px solid var(--oxlyc-studio-accent); outline-offset: -2px; }
+.canvas-assistant__skill-upload { padding: 8px 10px; margin: 0; flex: none; border-top: 1px solid var(--workbench-border); }
+.canvas-assistant__source-pick { display: block; width: 100%; text-align: start; overflow: hidden; text-overflow: ellipsis; margin-bottom: 3px; }
+.generation-canvas-v2-assistant .canvas-assistant__shortcuts > .canvas-assistant__skill-menu {
+  inset: auto 0 43px;
+  max-height: min(355px, 48vh);
+}
+@container assistant-composer (max-width: 350px) {
+  .canvas-assistant__action-row { gap: 4px; }
+  .canvas-assistant__action-row button { padding: 0 6px; }
+  .canvas-assistant__action-row button svg { display: none; }
+}
+@container assistant-composer (max-width: 260px) {
+  .canvas-assistant__action-row button { padding: 0 4px; font-size: 11px; }
+}

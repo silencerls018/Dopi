@@ -7,9 +7,11 @@ import { groupMemberNodes, planGroupLinkEdges, removeGroupLinkEdgesForMember, up
 import { createGroupId } from './canvasIds'
 import { bumpPersistRevision, isCategoryId, shouldEmitCanvasMutation, shouldPersistCanvasMutation } from './canvasGuards'
 import { getHistoryFlags, pushUndoSnapshot } from '../events/canvasUndoJournal'
+import { beginNodeRemoval } from '../events/linkedAssetRemoval'
 import { emitCanvasGesture } from '../events/canvasEventEmitter'
 import type { CanvasGraphActions, CanvasSliceCreator } from './canvasStoreTypes'
-import { getGroupDescendantNodeIds } from '../model/groupHierarchy'
+import { getGroupDescendantNodeIds, groupLayoutLocks } from '../model/groupHierarchy'
+import { planGroupLock } from './groupLayout'
 import { fillConnectedMarkdownPrompt } from '../../project/prepareMarkdownVideoAssets'
 
 /**
@@ -366,39 +368,30 @@ export const createCanvasGraphActions: CanvasSliceCreator<CanvasGraphActions> = 
     ])
   },
   moveGroupNodes: (groupId, delta, options) => {
-    // 预判"会不会真的动"(与内嵌守卫同条件),动了才发事件
-    const shouldEmit = shouldEmitCanvasMutation(options)
-    const pre = shouldEmit ? get() : null
-    const preGroup = pre?.groups.find((candidate) => candidate.id === groupId)
-    const preNodeIds = preGroup ? new Set(getGroupDescendantNodeIds(preGroup.id, pre?.groups || [])) : null
-    const willMoveIds = pre && preGroup && preNodeIds && (delta.x !== 0 || delta.y !== 0)
-      ? pre.nodes.filter((node) => preNodeIds.has(node.id) && (node.categoryId || 'shots') === preGroup.categoryId).map((node) => node.id)
-      : []
+    const dx = Math.round(delta.x), dy = Math.round(delta.y)
+    if (!dx && !dy) return
+    const before = get()
+    const lock = groupLayoutLocks(before).byGroup.get(groupId)
+    const index = before.groups.findIndex(g => g.id === (lock?.id ?? groupId))
+    const group = before.groups[index]
+    if (!group) return
+    const ids = lock?.nodeIds ?? new Set(getGroupDescendantNodeIds(groupId, before.groups))
+    const members = before.nodes.flatMap((node, i) =>
+      ids.has(node.id) && (node.categoryId || 'shots') === group.categoryId ? [i] : [])
+    if (!members.length) return
     set((state) => {
-      if (delta.x === 0 && delta.y === 0) return
-      const group = state.groups.find((candidate) => candidate.id === groupId)
-      if (!group) return
-      const nodeIds = new Set(getGroupDescendantNodeIds(group.id, state.groups))
-      if (!nodeIds.size) return
-      let moved = false
-      for (const node of state.nodes) {
-        if (!nodeIds.has(node.id) || (node.categoryId || 'shots') !== group.categoryId) continue
-        node.position = {
-          x: Math.round(node.position.x + delta.x),
-          y: Math.round(node.position.y + delta.y),
-        }
-        moved = true
+      for (const i of members) {
+        const { x, y } = before.nodes[i].position
+        state.nodes[i].position = { x: x + dx, y: y + dy }
       }
-      if (!moved) return
-      group.updatedAt = Date.now()
+      state.groups[index].updatedAt = Date.now()
       if (shouldPersistCanvasMutation(options)) bumpPersistRevision(state)
     })
-    if (shouldEmit && willMoveIds.length) {
+    if (shouldEmitCanvasMutation(options)) {
       const post = get()
-      const postGroup = post.groups.find((candidate) => candidate.id === groupId)
       emitCanvasGesture([
-        ...post.nodes.filter((node) => willMoveIds.includes(node.id)).map((node) => ({ type: 'canvas.node.moved', payload: { nodeId: node.id, position: node.position } })),
-        ...(postGroup ? [{ type: 'canvas.group.updated', payload: { group: postGroup } }] : []),
+        ...members.map(i => ({ type: 'canvas.node.moved' as const, payload: { nodeId: post.nodes[i].id, position: post.nodes[i].position } })),
+        { type: 'canvas.group.updated', payload: { group: post.groups[index] } },
       ])
     }
   },
@@ -484,6 +477,39 @@ export const createCanvasGraphActions: CanvasSliceCreator<CanvasGraphActions> = 
     const renamed = get().groups.find((candidate) => candidate.id === groupId)
     if (renamed) emitCanvasGesture([{ type: 'canvas.group.updated', payload: { group: renamed } }])
   },
+  setGroupLayoutLocked: (groupId, locked) => {
+    const before = get()
+    const index = before.groups.findIndex(g => g.id === groupId)
+    const group = before.groups[index]
+    if (!group || Boolean(group.layoutLocked) === locked) return 'unchanged'
+    const owner = groupLayoutLocks(before).byGroup.get(groupId)
+    if (owner && owner.id !== groupId) return 'protected'
+    const positions = locked ? planGroupLock(group, before.groups, before.nodes) : null
+    if (locked && !positions) return 'protected'
+    const moved = positions ? before.nodes.flatMap((node, i) => {
+      const position = positions.get(node.id)
+      return position && (node.position.x !== position.x || node.position.y !== position.y)
+        ? [{ i, nodeId: node.id, position }] : []
+    }) : []
+    pushUndoSnapshot(before)
+    set(state => {
+      for (const { i, position } of moved) state.nodes[i].position = position
+      if (locked) state.groups[index].layoutLocked = true
+      else delete state.groups[index].layoutLocked
+      // Clicking the frame selects every member. Drop that exact selection on
+      // unlock so the very next drag moves only the grabbed card.
+      if (!locked && owner && state.selectedNodeIds.length === owner.nodeIds.size &&
+        state.selectedNodeIds.every(id => owner.nodeIds.has(id))) state.selectedNodeIds = []
+      state.groups[index].updatedAt = Date.now()
+      bumpPersistRevision(state)
+      Object.assign(state, getHistoryFlags())
+    })
+    emitCanvasGesture([
+      ...moved.map(({ nodeId, position }) => ({ type: 'canvas.node.moved' as const, payload: { nodeId, position } })),
+      { type: 'canvas.group.updated', payload: { group: get().groups[index] } },
+    ])
+    return 'changed'
+  },
   setGroupCollapsed: (groupId, collapsed) => {
     const current = get()
     const existing = current.groups.find((group) => group.id === groupId)
@@ -563,7 +589,8 @@ export const createCanvasGraphActions: CanvasSliceCreator<CanvasGraphActions> = 
     const existing = current.groups.find((group) => group.id === groupId)
     if (!existing) return
     const memberIds = [...existing.nodeIds]
-    pushUndoSnapshot(current)
+    if (deleteNodes) beginNodeRemoval(current, memberIds)
+    else pushUndoSnapshot(current)
     set((state) => {
       const group = state.groups.find((candidate) => candidate.id === groupId)
       if (!group) return

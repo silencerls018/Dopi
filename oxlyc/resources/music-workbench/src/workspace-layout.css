@@ -328,7 +328,6 @@ body:has(.shell.unified-workspace #playbackDock){padding-bottom:0;overflow-y:cli
 }
 .header-tools button:is(#openFavorites,#openSearchHistory,#openMusicPlans)[aria-current="page"],
 .shell:has(#analysisModelsPopover:popover-open) .header-tools #modelSettingsButton,
-.shell:has(#localPlayerPanel:popover-open) .header-tools #openLocalPlayer,
 .shell:has(#storagePopover:popover-open) .header-tools #storageMenuButton {
   color:var(--accent);
   background:var(--accent-soft);
@@ -510,61 +509,25 @@ body:has(.shell.unified-workspace #playbackDock){padding-bottom:0;overflow-y:cli
 #playbackDock .music-waveform { min-width:44px; }
 .shell:has(#musicPlaybackOptions:popover-open) #playbackDock #musicVolumeButton { color:var(--accent); background:var(--accent-soft); }
 #playbackDock .music-play-toggle:enabled:hover { box-shadow:0 0 0 4px var(--accent-soft); }
-#musicPlaybackOptions, #analysisModelsPopover, #localPlayerPanel, .storage-popover, .website-sources-popover, .candidate-detail-body, dialog {
+#musicPlaybackOptions, #analysisModelsPopover, .storage-popover, .website-sources-popover, .candidate-detail-body, dialog {
   box-shadow:var(--elevation);
   overscroll-behavior:contain;
 }
 .storage-popover { max-height:calc(100dvh - 92px); overflow:auto; }
-#localPlayerPanel {
-  position:fixed;
-  inset:62px 12px auto auto;
-  margin:0;
-  width:min(332px, calc(100vw - 20px));
-  max-height:calc(100dvh - 72px);
-  overflow:auto;
-  padding:14px;
-  border:1px solid var(--button-line);
-  border-radius:12px;
-  background:var(--paper);
-  color:var(--ink);
+/* The record is also the launch indicator, so the toolbar stays still. */
+.header-tools #openLocalPlayer .player-disc {
+  --player-rim: #7b889a;
+  --player-label: #c6ed75;
+  width:20px;
+  height:20px;
+  transition:transform var(--fast);
 }
-.local-player-heading { display:flex; align-items:center; gap:8px; margin-bottom:12px; }
-#localPlayerTitle { margin-right:auto; }
-#localPlayerLanguage {
-  min-height:28px;
-  padding:3px 6px;
-  border:1px solid var(--line);
-  border-radius:6px;
-  font:12px var(--font-ui);
-  color:var(--ink);
-  background:var(--button-bg);
-  cursor:pointer;
+.header-tools #openLocalPlayer:is(:hover, :focus-visible) .player-disc { transform:scale(1.08); }
+.header-tools #openLocalPlayer[aria-busy="true"] { cursor:progress; background:var(--button-bg); }
+@media (prefers-reduced-motion:no-preference) {
+  .header-tools #openLocalPlayer[aria-busy="true"] .player-disc { animation:player-launch 1.2s linear .15s infinite; }
 }
-#closeLocalPlayer { min-height:28px; width:28px; padding:0; font-size:19px; }
-#closeLocalPlayer:hover { background:var(--button-hover); }
-.local-player-actions { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; }
-.local-player-actions button {
-  display:flex;
-  align-items:center;
-  justify-content:center;
-  gap:6px;
-  padding:8px 4px;
-  font-size:12px;
-}
-.local-player-actions .primary { grid-column:1 / -1; }
-.local-player-actions svg {
-  width:16px;
-  height:16px;
-  flex:none;
-  fill:none;
-  stroke:currentColor;
-  stroke-width:1.8;
-  stroke-linecap:round;
-  stroke-linejoin:round;
-}
-.local-player-actions [data-player-command="shortcut"] { grid-column:1/-1; min-height:28px; font-size:12px; }
-#localPlayerStatus { margin-top:10px; line-height:1.5; font-size:12px; }
-#localPlayerStatus.error { color:var(--error); }
+@keyframes player-launch { to { transform:rotate(1turn); } }
 #playFavoriteLocally { display:flex; align-items:center; gap:8px; margin-bottom:5px; }
 @media (hover:hover) {
   .music-result-row:not(.selected):hover { background:var(--paper); }

@@ -103,6 +103,18 @@ function parseRational(value: unknown): number | undefined {
   return Number.isFinite(numeric) && numeric > 0 ? numeric : undefined;
 }
 
+// FFmpeg commonly stores a Matroska/WebM track's end time in DURATION instead
+// of stream.duration. The container may include padding or a longer audio track.
+function matroskaTrackDuration(format: unknown, stream?: FfprobeStream): number | undefined {
+  if (!isRecord(format) || !stringValue(format.format_name)?.split(",").includes("matroska") || !isRecord(stream?.tags)) return undefined;
+  const parts = stringValue(stream.tags.DURATION)?.match(/^(\d+):([0-5]\d):([0-5]\d(?:\.\d+)?)$/);
+  if (!parts) return undefined;
+  const end = Number(parts[1]) * 3600 + Number(parts[2]) * 60 + Number(parts[3]);
+  const container = finitePositiveNumber(format.duration);
+  if (container !== undefined && end > container + 0.05) return undefined;
+  return finitePositiveNumber(end - (finitePositiveNumber(stream.start_time) ?? 0));
+}
+
 function parseDuration(
   format: unknown,
   videoStream?: FfprobeStream,
@@ -113,6 +125,8 @@ function parseDuration(
   if (streamDuration !== undefined) return streamDuration;
   const exactFrameCount = finitePositiveInteger(videoStream?.nb_frames);
   if (exactFrameCount !== undefined && fps !== undefined) return exactFrameCount / fps;
+  const trackDuration = matroskaTrackDuration(format, videoStream);
+  if (trackDuration !== undefined) return trackDuration;
   if (isRecord(format)) {
     const duration = finitePositiveNumber(format.duration);
     if (duration !== undefined) return duration;
@@ -204,7 +218,7 @@ export function parseFfprobeJson(json: string): MediaProbeMetadata {
       sampleRate: finitePositiveInteger(stream.sample_rate),
       language: stringValue(tags.language), title: stringValue(tags.title),
       startTime: Number.isFinite(Number(stream.start_time)) ? Number(stream.start_time) : undefined,
-      durationSeconds: finitePositiveNumber(stream.duration),
+      durationSeconds: finitePositiveNumber(stream.duration) ?? matroskaTrackDuration(parsed.format, stream),
     }];
   });
   if (durationSeconds !== undefined && kind !== "image") metadata.durationSeconds = durationSeconds;

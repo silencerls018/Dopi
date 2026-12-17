@@ -13,6 +13,7 @@ export type PersistedMessage = {
   truncated?: boolean
   nativeSkill?: NativeCanvasMessageSkill
   canvasChoice?: CanvasChoiceReply
+  attachmentAction?: CanvasQueuedMessage['attachmentAction']
   blockingShotTarget?: BlockingShotTarget
   retrySelectedNodeIds?: string[]
   attachments?: PersistedCanvasAttachment[]
@@ -80,7 +81,7 @@ export function sanitizeMessages(value: unknown, hasCanvasQueue = false): Persis
       ...(rec.truncated === true ? { truncated: true } : {}),
       ...(nativeSkill ? { nativeSkill } : {}),
       ...(canvasChoice ? { canvasChoice } : {}),
-      ...canvasRetrySelection({ role: rec.role, status: canvasStatus, retrySelectedNodeIds: rec.retrySelectedNodeIds, blockingShotTarget: rec.blockingShotTarget }),
+      ...canvasRetrySelection({ role: rec.role, status: canvasStatus, retrySelectedNodeIds: rec.retrySelectedNodeIds, blockingShotTarget: rec.blockingShotTarget, attachmentAction: rec.attachmentAction }),
       ...(attachments.length ? { attachments } : {}),
       ...(canvasActivity.length ? { canvasActivity } : {}),
       ...(canvasReferences.length ? { canvasReferences } : {}),

@@ -5,7 +5,7 @@ import { LEGACY_FIVE_CREATIVE_SKILL_TOOL } from './legacyFiveCreativeSkillTool';
 import { CANVAS_CHAT_ATTACHMENT_TOOL } from '../../shared/canvasAttachments';
 import { canvasGenerationTargetDescription, generatedAssetReferenceSchema } from '../../shared/canvasAssistant';
 import { DELETE_SUBPROJECTS_TOOL } from '../../shared/deleteSubprojectsTool';
-import { DRAMA_ANALYSIS_TOOL } from '../../shared/dramaAnalysisTool';
+import { botDramaAnalysisCatalog, DRAMA_ANALYSIS_TOOL, dramaAnalysisTool } from '../../shared/dramaAnalysisTool';
 import { ASSET_PROMPT_REWRITE_TOOL } from '../../shared/assetPromptRewriteTool';
 import { ORGANIZE_CANVAS_TOOL, organizeCanvasTool } from '../../shared/organizeCanvasTool';
 import { FIND_CANVAS_NODES_TOOL } from '../../shared/findCanvasNodesTool';
@@ -22,6 +22,15 @@ const attachment = { name: CANVAS_CHAT_ATTACHMENT_TOOL, description: 'Read attac
   annotations: { readOnlyHint: true } };
 
 describe('creative Skill catalog migration', () => {
+  it.each(['canonical','json'] as const)('relays publication only for the original flat analysis catalog (%s)', format => {
+    const { name, description, inputSchema } = dramaAnalysisTool;
+    const latest = { name, description, inputSchema };
+    const saved = nativeCanvasToolsHash([...original, botDramaAnalysisCatalog], format);
+    expect(nativeCanvasToolCatalogUpgrade([...original, latest], saved, format)).toEqual({ relayTools: [latest] });
+    expect(nativeCanvasToolCatalogUpgrade([...original, { ...latest, description: 'other' }], saved, format)).toBeNull();
+    expect(nativeCanvasToolCatalogUpgrade([...original, { ...latest, inputSchema: { ...inputSchema, required: [] } }], saved, format)).toBeNull();
+    expect(nativeCanvasToolCatalogUpgrade([{ ...original[0], description: 'other' }, latest], saved, format)).toBeNull();
+  });
   it.each(['canonical','json'] as const)('keeps the old flat question catalog and relays the trusted picker (%s)', format => {
     const fields = {question:{type:'string'},options:{type:'array',maxItems:6}};
     const prior = {name:'oxlyc_ask_user',description:'需要用户选择时，在聊天中显示 2–6 个可点击选项，也允许自由输入。首次选择站位模型时，即使只有一个可用模型，也要提供该模型和稍后选择。显示后等待用户回答。',

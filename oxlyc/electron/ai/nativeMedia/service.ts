@@ -126,6 +126,11 @@ export async function setNativeMediaEnabled(provider: NativeMediaProvider, kind:
   return withEnabled(status);
 }
 export function registerNativeMediaIpc(onCatalogRefreshed: () => void) {
+  // Confirmation spends a one-shot grant. Keep it out of the read-only task query path.
+  ipcMain.handle('oxlyc:native-media:review-doubao-video', async (_event, target) =>
+    (await import('./jobs')).reviewDoubaoVideo(target));
+  ipcMain.handle('oxlyc:native-media:confirm-doubao-video', async (_event, target) =>
+    (await import('./jobs')).confirmDoubaoVideo(target));
   ipcMain.handle('oxlyc:native-media:doubao-project-chat', (_event, enabled?: boolean) => doubaoProjectChat(enabled));
   ipcMain.handle('oxlyc:native-media:status', (_event, provider: NativeMediaProvider, force?: boolean) => getNativeMediaStatus(provider, force));
   ipcMain.handle('oxlyc:native-media:enable', (_event, provider: NativeMediaProvider, kind: NativeMediaKind, enabled: boolean) => setNativeMediaEnabled(provider, kind, enabled));

@@ -43,6 +43,15 @@ describe('locate asset in live canvas', () => {
   it('never locates a removed result from the stale active snapshot', () => {
     expect(findAssetCanvasLocation({ ...current, renderUrl: 'local://1-1.png' }, [], canvases, '1-1')).toBeNull()
   })
+  it('finds the matching category on a different canvas ahead of a live same-name storyboard copy', () => {
+    const original = { ...canvases[1].snapshot.nodes[0], categoryId: 'cast', title: current.name }
+    const other = { ...canvases[1], snapshot: { ...canvases[1].snapshot, nodes: [original] } }
+    const entries = [canvases[0], other]
+    const copies = new Map([[original.result!.url!, current.renderUrl]])
+    expect(findAssetCanvasLocation(current, [current], entries, '1-1', copies))
+      .toEqual({ canvasId: '1-2', canvasName: '1-2', nodeId: 'reused' })
+    expect(findAssetCanvasLocation(current, [current], entries, '1-1')?.nodeId).toBe('current')
+  })
   it('uses live current media before searching other canvases', () => {
     expect(findAssetCanvasLocation(current, [current], canvases, '1-1'))
       .toEqual({ canvasId: '1-1', canvasName: '1-1', nodeId: 'current' })

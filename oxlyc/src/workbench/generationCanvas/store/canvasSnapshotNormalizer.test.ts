@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { normalizeStoreSnapshot } from './canvasSnapshotNormalizer'
+import { doubaoMediaPauseMessages } from '../../../../electron/shared/doubaoMediaPause'
 import { encodeMention } from '../../assets/promptMentions'
 
 // 重启收敛：磁盘里 status 仍 running/queued 的节点（上次退出时正在生成，已无活轮询循环）→
@@ -22,6 +23,22 @@ describe('normalizeStoreSnapshot — 重启收敛卡住的 mid-flight 节点', (
     expect(snap.nodes[0].progress).toBeUndefined()
     expect(snap.nodes[0].runs?.[0].status).toBe('recoverable')
     expect(snap.nodes[0].runs?.[0].taskId).toBe('up-1')
+  })
+
+  it('restores a legacy Doubao prompt on the original task only, without treating a generic reply as confirmation', () => {
+    const query = { vendor: 'doubao-native-video', modelKey: 'doubao-native-video/seedance-2.0-fast', taskKind: 'image_to_video', taskId: 'media-1' }
+    const running = nodeWith({ status: 'running', runs: [{ id: 'r1', status: 'running', taskId: query.taskId, query, startedAt: 1, updatedAt: 2 }] })
+    const progress = { phase: 'still-generating', message: '请查看豆包回复，画布仍在查询', updatedAt: 1, taskId: query.taskId }
+    const { nodes } = normalizeStoreSnapshot({ nodes: [
+      { ...running, progress },
+      { ...running, id: 'ask', progress: { ...progress, message: '请在豆包中确认，画布会继续查询' } },
+      { ...running, id: 'stale', progress: { ...progress, taskId: 'different' } },
+      { ...running, id: 'unrelated', runs: [], progress },
+    ] })
+    expect(nodes[0]).toMatchObject({ status: 'recoverable', error: doubaoMediaPauseMessages.attention, runs: [{ query }] })
+    expect(nodes[1].error).toBe(doubaoMediaPauseMessages.confirmation)
+    expect(nodes[2].error).toBeUndefined()
+    expect(nodes[3].error).toBeUndefined()
   })
 
   it('queued 但无 taskId（从没真发出去）→ idle，run 记录收敛 cancelled', () => {

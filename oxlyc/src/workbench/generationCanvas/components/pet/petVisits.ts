@@ -1,5 +1,5 @@
 import { useGenerationCanvasStore } from '../../store/generationCanvasStore'
-import { paintPetThumbnail } from './petNodeThumbnail'
+import { paintNodeThumbnail } from '../nodeThumbnail'
 import { paletteHint, reactionToNode, visitBeats, type Aside, type Occasion } from './petCritic'
 import { findVisitPath, type PetVisitPath } from './petVisitPath'
 import { distance, PET_SIZE, type Garden } from './petStage'
@@ -16,10 +16,13 @@ export type NodeVisit = PetVisitPath & {
   origin: PetPoint
   release?: () => void
 }
-export type VisitFrame = Aside & Pick<NodeVisit, 'id' | 'edge'> & Partial<Pick<GnawBeat, 'phase' | 'rise'>>
+export type VisitFrame = Aside & Pick<NodeVisit, 'id' | 'edge'> & Partial<Pick<GnawBeat, 'phase' | 'rise' | 'flurry'>> & {
+  dashFrom?: PetPoint
+  jaw?: 'smile' | 'focused'
+}
 
 export function freshSnack(scene: NodeVisit) {
-  if (scene.occasion !== 'fresh' || scene.edge === 'top') return
+  if (scene.occasion !== 'fresh' || (scene.edge === 'top' && scene.rect.right - scene.rect.left < 96)) return
   const node = useGenerationCanvasStore.getState().nodes.find(item => item.id === scene.id)
   const kind = node?.result?.type
   if (node?.status === 'success' && (kind === 'image' || kind === 'video')) return kind
@@ -113,7 +116,7 @@ export function critique(visit: NodeVisit, turn: number, reduced: boolean) {
   if (turn % 2 && node.result?.type === 'image' && node.status === 'success') {
     const sample = document.createElement('canvas')
     try {
-      if (paintPetThumbnail(sample, node.id, node.result, undefined, visit.card)) {
+      if (paintNodeThumbnail(sample, node.id, node.result, undefined, visit.card)) {
         const data = sample.getContext('2d')?.getImageData(0, 0, sample.width, sample.height)
         if (data) tint = paletteHint(data.data)
       }

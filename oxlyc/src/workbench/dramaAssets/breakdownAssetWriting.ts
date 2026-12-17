@@ -1,8 +1,7 @@
-import { assetNeedsWriting, importDramaMasterTable } from './model'
 import type { BreakdownDraft, OriginalSkillMaterials } from './originalBreakdown'
 import type { PromptProfile } from './originalBreakdownMerge'
 import { applyPromptChangesToRaw, poolNames, writeSingleAssetPrompt } from './promptRewrite'
-import { promptKey } from './breakdownAssetInventory'
+import { breakdownWritingInventory, promptKey } from './breakdownAssetInventory'
 import { buildBreakdownProjectResources } from './breakdownProjectResources'
 import { withBreakdownResources } from './breakdownResourceReader'
 
@@ -11,8 +10,7 @@ export async function finishBreakdownPrompts(initial: BreakdownDraft, materials:
   save: (draft: BreakdownDraft) => Promise<void> | void, signal?: AbortSignal, hasHistory = false) {
   let draft = initial
   const progress = initial.assetWriting!
-  const library = importDramaMasterTable(initial.raw, undefined, true)
-  const pending = library.assets.filter(assetNeedsWriting)
+  const { library, pending } = breakdownWritingInventory(initial.raw)
   if (pending.length !== progress.total - progress.completed) throw new Error('暂存的资产清单与写词进度不一致，请核对工作稿。')
   const rules = initial.promptRules || materials.references.find(ref => ref.path.endsWith('03-prompt-rules.md'))?.text
     || (materials.promptSource ? JSON.stringify(materials.promptSource) : '')

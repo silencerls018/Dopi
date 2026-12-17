@@ -10,7 +10,8 @@ import { threadDisplayTitle } from '../ai/conversationThreads'
 import { AssistantMessageView, UserMessageBubble } from '../ai/AssistantMessageView'
 import { useWorkbenchStore } from '../workbenchStore'
 import { extractWorkbenchDocumentText } from './creationAiModes'
-import { readWindowUrlParam } from '../windowUrlParam'
+import { useProjectCanvasStore } from '../project/projectCanvasStore'
+import { getDesktopActiveProjectId } from '../../desktop/activeProject'
 import type { ScriptScene } from './scriptOutline'
 import type { PlanShot } from '../generationCanvas/agent/storyboardPlan'
 import type { CreationBotInput } from '../../../electron/bots/creationBotInput'
@@ -18,14 +19,21 @@ import { isCreationProjectReady } from './creationBackgroundTurn'
 import { profileNameForRole } from '../../../electron/shared/roleProfileName'
 import { listAssistantRoles } from '../ai/assistantRoles'
 
-export type CreationPanelProps = { onCollapse?: () => void; activeScene?: ScriptScene | null; activeShot?: PlanShot | null; currentPrompt?: { label: string; text: string } }
+export type CreationPanelProps = { useSelection?: boolean; onCollapse?: () => void; activeScene?: ScriptScene | null; activeShot?: PlanShot | null; currentPrompt?: { label: string; text: string } }
 
 /** Same native BOT session and official composer as BOT mode; legacy records stay intact. */
-export function CreationBotPanel({ onCollapse, activeScene, activeShot, currentPrompt }: CreationPanelProps): JSX.Element {
-  useTranslation()
+export function CreationBotPanel({ onCollapse, useSelection, activeScene, activeShot, currentPrompt }: CreationPanelProps): JSX.Element {
+  const { t } = useTranslation()
   const roleId = useAssistantRoleId('creation')
   const profile = profileNameForRole(roleId)
-  const projectId = readWindowUrlParam('projectId') || ''
+  const projectId = useProjectCanvasStore(s => s.projectId) || getDesktopActiveProjectId()
+  const selectedText = useWorkbenchStore(s => useSelection ? s.creationSelectionText : '')
+  const [scope, setScope] = React.useState('auto')
+  const currentLabel = currentPrompt?.label || (activeShot ? t('creationAi.studio.shot', { index: activeShot.index }) :
+    activeScene ? activeScene.title : t('creationAi.studio.full'))
+  const hasLocal = Boolean(currentPrompt || activeShot || activeScene)
+  const currentScope = scope === 'selection' && !selectedText ? 'none' : scope
+  React.useEffect(() => { setScope('auto') }, [activeScene?.id, activeShot?.index, currentPrompt?.label, projectId])
   const [expanded, setExpanded] = React.useState(false)
   const [historyOpen, setHistoryOpen] = React.useState(false)
   const [selected, setSelected] = React.useState('')
@@ -37,9 +45,12 @@ export function CreationBotPanel({ onCollapse, activeScene, activeShot, currentP
     if (!isCreationProjectReady(projectId)) throw new Error('项目仍在加载，消息尚未发送，请稍后重试。')
     const state = useWorkbenchStore.getState()
     const full = extractWorkbenchDocumentText(state.workbenchDocument)
-    const text = currentPrompt ? currentPrompt.text : activeShot ? `镜头 ${activeShot.index}\n提示词：${activeShot.prompt}\n时长：${activeShot.durationSec}秒`
-      : activeScene ? full.replace(/\r\n?/g, '\n').split('\n').slice(activeScene.startLine, activeScene.endLine + 1).join('\n') : full
-    return { label: currentPrompt?.label || (activeShot ? `当前镜头 ${activeShot.index}` : activeScene ? `当前场次 ${activeScene.title}` : '当前页面（全文）'), text,
+    const context = currentScope === 'selection' ? { label: t('creationAi.studio.excerpt'), text: selectedText }
+      : currentScope === 'none' ? { label: t('creationAi.studio.none'), text: '' }
+      : currentScope === 'full' ? { label: t('creationAi.studio.full'), text: full }
+      : { label: currentLabel, text: currentPrompt ? currentPrompt.text : activeShot ? `镜头 ${activeShot.index}\n提示词：${activeShot.prompt}\n时长：${activeShot.durationSec}秒`
+      : activeScene ? full.replace(/\r\n?/g, '\n').split('\n').slice(activeScene.startLine, activeScene.endLine + 1).join('\n') : full }
+    return { ...context,
       ...(reference?.projectId === projectId && reference.roleId === roleId ? { history: reference.text } : {}) }
   }
   const onProfileChange = (next: string) => {
@@ -55,6 +66,15 @@ export function CreationBotPanel({ onCollapse, activeScene, activeShot, currentP
         {onCollapse && <button type="button" aria-label={uiText('collapseAiCreationPanel')} onClick={onCollapse}><IconX size={16} /></button>}
       </div>
     </header>
+    <label className="creation-context">
+      <span>{t('creationAi.studio.source')}</span>
+      <select value={currentScope} onChange={event => setScope(event.target.value)} title={currentScope === 'selection' ? selectedText : undefined}>
+        <option value="auto">{currentLabel}</option>
+        {selectedText && <option value="selection">{t('creationAi.studio.excerpt')} · {selectedText.slice(0, 26)}</option>}
+        {hasLocal && <option value="full">{t('creationAi.studio.full')}</option>}
+        <option value="none">{t('creationAi.studio.none')}</option>
+      </select>
+    </label>
     {reference?.projectId === projectId && reference.roleId === roleId && <div className="flex items-center gap-2 border-b border-workbench-border px-3 py-2 text-caption">{uiText('theSelectedDiscussionWillBeAttachedToYour')}<button className="ml-auto" onClick={() => setReference(null)}>{uiText('removeReference')}</button></div>}
     {/* Keep the native composer mounted while viewing history: drafts, attachments and queues belong to it. */}
     <div className="relative min-h-0 flex-1">

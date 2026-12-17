@@ -3,6 +3,7 @@
 // picker / 面板 / @ 引用都读它。去重按 renderUrl，画布优先（保留 nodeId 线索给连边用）。
 
 import React from 'react'
+import { assetNameKey, isAssetCategory } from './categorySource'
 import { useGenerationCanvasStore } from '../generationCanvas/store/generationCanvasStore'
 import { useProjectCanvasStore } from '../project/projectCanvasStore'
 import { useWorkspaceFiles } from '../workspace/useWorkspaceFiles'
@@ -31,7 +32,11 @@ export function composeAssetPoolSources(
 ): Pick<AssetPool, 'assets' | 'canvasAssets' | 'projectAssets'> {
   const byUrl = new Map<string, AssetRef>()
   for (const asset of canvasAssets) {
-    if (!byUrl.has(asset.renderUrl)) byUrl.set(asset.renderUrl, asset)
+    const prior = byUrl.get(asset.renderUrl)
+    if (!prior || (asset.kind === 'image' && !asset.isHistoricalResult && isAssetCategory(asset.ownerCategoryId) &&
+      !isAssetCategory(prior.ownerCategoryId) && assetNameKey(asset.name) === assetNameKey(prior.name))) {
+      byUrl.set(asset.renderUrl, asset)
+    }
   }
   for (const asset of projectAssets) {
     if (!byUrl.has(asset.renderUrl)) byUrl.set(asset.renderUrl, asset)
@@ -56,6 +61,7 @@ function sameCanvasAsset(left: AssetRef, right: AssetRef): boolean {
     left.renderUrl === right.renderUrl &&
     left.thumbUrl === right.thumbUrl &&
     left.ownerNodeId === right.ownerNodeId &&
+    left.ownerCategoryId === right.ownerCategoryId &&
     left.isHistoricalResult === right.isHistoricalResult &&
     left.ownerResultId === right.ownerResultId
   )

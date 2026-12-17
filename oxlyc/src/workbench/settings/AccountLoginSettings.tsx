@@ -14,6 +14,8 @@ import tapnowLogo from '../../assets/account-login/tapnow.png'
 import { TapnowSettingsSection } from './TapnowSettingsSection'
 import oiioiiLogo from '../../assets/account-login/oiioii.ico'
 import { OiioiiSettingsSection } from './OiioiiSettingsSection'
+import updreamLogo from '../../assets/account-login/updream.png'
+import { UpdreamSettingsSection } from './UpdreamSettingsSection'
 import { MediaCliSettingsSection } from './MediaCliSettingsSection'
 import xiaoyunqueLogo from '../../assets/account-login/xiaoyunque.png'
 import nadouLogo from '../../assets/account-login/nadou.ico'
@@ -27,7 +29,7 @@ import { LibtvConnectionSection } from './LibtvConnectionSection'
 import type { LibtvConnection } from './useLibtvConnection'
 
 const accounts = nativeCanvasAgentChoices
-type AccountSelection = NativeCanvasAgent | 'libtv' | 'tapnow' | 'oiioii' | MediaCliProvider | CreativeProvider
+type AccountSelection = NativeCanvasAgent | 'libtv' | 'tapnow' | 'oiioii' | 'updream' | MediaCliProvider | CreativeProvider
 
 export function AccountLoginSettings({ libtvConnection, initialAccount = 'workbuddy', active = true }: { libtvConnection?: LibtvConnection; initialAccount?: AccountSelection; active?: boolean }): JSX.Element {
   const { t } = useTranslation()
@@ -39,6 +41,7 @@ export function AccountLoginSettings({ libtvConnection, initialAccount = 'workbu
   }
   const providers = [...accounts, ...(libtvConnection ? [{ id: 'libtv' as const, name: 'LibTV', logo: libtvLogo }] : []),
     { id: 'tapnow' as const, name: 'TapNow', logo: tapnowLogo }, { id: 'oiioii' as const, name: 'OiiOii', logo: oiioiiLogo },
+    { id: 'updream' as const, name: 'Updream', logo: updreamLogo },
     { id: 'xiaoyunque' as const, name: '小云雀', logo: xiaoyunqueLogo }, { id: 'nadou' as const, name: '纳逗 Pro', logo: nadouLogo },
     { id: 'flova' as const, name: 'Flova', logo: flovaLogo }, { id: 'seko' as const, name: 'Seko', logo: sekoLogo }, { id: 'skywork' as const, name: '天工 · Skywork', logo: skyworkLogo }]
   const groups = [
@@ -105,6 +108,9 @@ export function AccountLoginSettings({ libtvConnection, initialAccount = 'workbu
       </div>)}
       <div id={`${id}-oiioii-panel`} role="tabpanel" aria-labelledby={`${id}-oiioii-tab`} hidden={selected !== 'oiioii'}>
         {visited.includes('oiioii') ? <OiioiiSettingsSection /> : null}
+      </div>
+      <div id={`${id}-updream-panel`} role="tabpanel" aria-labelledby={`${id}-updream-tab`} hidden={selected !== 'updream'}>
+        {visited.includes('updream') ? <UpdreamSettingsSection active={active && selected === 'updream'} /> : null}
       </div>
       {libtvConnection ? <div id={`${id}-libtv-panel`} role="tabpanel" aria-labelledby={`${id}-libtv-tab`} hidden={selected !== 'libtv'}>
         {visited.includes('libtv') ? <LibtvConnectionSection connection={libtvConnection} /> : null}

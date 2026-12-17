@@ -52,7 +52,7 @@
 }
 .node-inline-composer__parameters { display: flex; align-items: center; gap: 2px; margin: 6px auto 0; padding: 5px 8px; border: 1px solid var(--oxlyc-line); border-radius: var(--oxlyc-radius); background: var(--oxlyc-paper); min-width: 0; width: 100%; max-width: 100%; box-sizing: border-box; }
 .node-inline-composer__parameters > .generation-canvas-v2-node__params--parameters { width: 100%; gap: 2px; }
-.node-inline-composer__parameters button { display: inline-flex; flex-shrink: 0; align-items: center; justify-content: center; gap: 4px; height: 26px; padding: 0 7px; border: 0; border-radius: var(--oxlyc-radius-sm); background: transparent; color: var(--oxlyc-ink-80); font-size: 12px; white-space: nowrap; }
+.node-inline-composer__parameters :is(button, :where(span.node-inline-composer__mode)) { display: inline-flex; flex-shrink: 0; align-items: center; justify-content: center; gap: 4px; height: 26px; padding: 0 7px; border: 0; border-radius: var(--oxlyc-radius-sm); background: transparent; color: var(--oxlyc-ink-80); font-size: 12px; white-space: nowrap; }
 .node-inline-composer__parameters .node-inline-composer__model { min-width: 28px; flex: 1 1 80px; justify-content: space-between; overflow: hidden; }
 .node-inline-composer__parameters .node-inline-composer__mode { min-width: max-content; flex: 0 0 auto; }
 .node-inline-composer__model > span:first-child { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
@@ -173,6 +173,15 @@
 .node-inline-composer__parameters .node-inline-composer__summary { overflow: hidden; }
 
 .node-composer-pin { position: absolute; top: 10px; right: 10px; z-index: 24; display: grid; place-items: center; width: 24px; height: 24px; padding: 0; border: 1px solid var(--oxlyc-line); border-radius: var(--oxlyc-radius-sm); background: var(--oxlyc-paper); color: var(--oxlyc-ink-60); cursor: pointer; }
+.node-crop-actions > .node-composer-pin {
+  position: static;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  box-shadow: var(--oxlyc-shadow-md);
+}
+/* 10px inset + 24px pin + 6px gap. */
+.node-composer-pin ~ .node-stack-primary { right: 40px; }
 .node-composer-pin[aria-pressed=true] {
   color: var(--oxlyc-accent);
   background: var(--oxlyc-accent-soft);

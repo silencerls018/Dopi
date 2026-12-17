@@ -36,8 +36,13 @@ export function sceneFinalReferenceChoices(node: GenerationCanvasNode, model: Sh
     const url = card.finalImageUrl
     // A card's working image can be provisional, a single unapproved candidate or a different version.
     if (!url || !asUrl(url) || card.imageUrl !== url || intent.followCardId && intent.followCardId !== card.id) return []
-    if (Array.isArray(bindings) && bindings.some(row => [row?.name, row?.tag].some(tag => typeof tag === 'string' && normalize(tag) === name) &&
-      (row.id !== card.id || row.imageUrl || row.nodeId || row.referencePolicy === 'pinned'))) return []
+    const template = intent.templateSource
+    if (Array.isArray(bindings) && bindings.some(row => {
+      if (template && row?.id === template.id && row.nodeId === template.nodeId && row.canvasId === template.canvasId &&
+        !row.imageUrl && !row.referencePolicy && !row.imageVersionId && !row.replacesCardId) return false
+      return [row?.name, row?.tag].some(tag => typeof tag === 'string' && normalize(tag) === name) &&
+        (row.id !== card.id || row.imageUrl || row.nodeId || row.referencePolicy === 'pinned')
+    })) return []
     const final = intent.candidates.find(row => row.approvedBaseCardId === card.id && row.url === url)
     if (!final || final.node.result?.downloadStatus === 'failed' || !validateReferenceEdge(final.node, node, 'reference').ok ||
       intent.candidates.some(row => row.assetKind !== 'image' || !same(row.url, url))) return []

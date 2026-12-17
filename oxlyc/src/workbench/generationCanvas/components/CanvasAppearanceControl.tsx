@@ -1,6 +1,7 @@
 import React from 'react'
 import { Popover } from '@mantine/core'
 import { useCanvasPerformanceStore } from '../../../media/canvasPerformanceStore'
+import { AuthorContactButton } from '../../../ui/support/AuthorContactButton'
 import { IconCheck, IconPalette, IconX } from '@tabler/icons-react'
 import { useTranslation } from 'react-i18next'
 import { cn } from '../../../utils/cn'
@@ -53,7 +54,7 @@ export function CanvasAppearanceControl({
   const endTimeHintId = React.useId()
   return (
     <Popover opened={open} onChange={(next) => next ? setOpen(true) : closeSettings()} withinPortal zIndex={9500} position="top-end" offset={12} width="max-content" returnFocus={false}
-      middlewares={{ flip: true, shift: true }} keepMounted={false}>
+      closeOnEscape={false} middlewares={{ flip: true, shift: true }} keepMounted={false}>
       <Popover.Target>
       <span ref={triggerRef} className="inline-flex">
       <CanvasNavigationTooltipButton
@@ -72,10 +73,17 @@ export function CanvasAppearanceControl({
       </Popover.Target>
       {open ? (
         <Popover.Dropdown
+          // Handle Escape on bubble so the nested contact dialog can consume it first.
+          onKeyDown={event => {
+            if (event.key === 'Escape' && !event.defaultPrevented) {
+              event.stopPropagation()
+              closeSettings()
+            }
+          }}
           style={{ padding: 0, border: 0, background: 'transparent' }}>
         <section
           className={cn(
-            'w-[400px] max-w-[calc(100vw-32px)]',
+            'workbench-shell w-[400px] max-w-[calc(100vw-32px)]',
             'max-h-[min(620px,calc(100vh-88px))] overflow-y-auto rounded-oxlyc border border-workbench-border',
             'bg-oxlyc-paper p-3 shadow-oxlyc-lg pointer-events-auto',
           )}
@@ -100,26 +108,29 @@ export function CanvasAppearanceControl({
             <legend className="px-1 text-body-sm font-medium text-oxlyc-ink-60">
               {t('generationCommon.canvasAppearance.dynamicBackground')}
             </legend>
-            <div className="grid grid-cols-3 gap-2" role="radiogroup" aria-label={t('generationCommon.canvasAppearance.dynamicBackground')}>
-              {(['off', ...STARFIELD_STYLES] as const).map((style) => {
-                const selected = style === 'off' ? !appearance.starfield : appearance.starfield && appearance.starfieldStyle === style
-                return <button
-                  key={style} type="button" role="radio" aria-checked={selected}
-                  disabled={performanceMode}
-                  className={cn(
-                    'min-h-10 min-w-0 text-balance break-words rounded-oxlyc-sm border px-2 py-2 text-body-sm text-oxlyc-ink disabled:cursor-not-allowed disabled:opacity-50',
-                    selected ? 'border-oxlyc-ink bg-oxlyc-ink-05' : 'border-workbench-border hover:border-oxlyc-ink-40',
-                  )}
-                  onClick={() => onChange(style === 'off'
-                    ? { ...appearance, starfield: false }
-                    : { ...appearance, starfield: true, starfieldStyle: style })}
-                >
-                  {t(style === 'off' ? 'generationCommon.canvasAppearance.dynamicBackgroundOff'
-                    : style === 'endTime' ? 'generationCommon.canvasAppearance.endTimeTitle'
-                      : style === 'foliage' ? 'generationCommon.canvasAppearance.foliageTitle'
-                      : `generationCommon.navigation.starfieldStyle.${style}`)}
-                </button>
-              })}
+            <div className="grid grid-cols-3 gap-2">
+              <div style={{ display: 'contents' }} role="radiogroup" aria-label={t('generationCommon.canvasAppearance.dynamicBackground')}>
+                {(['off', ...STARFIELD_STYLES] as const).map((style) => {
+                  const selected = style === 'off' ? !appearance.starfield : appearance.starfield && appearance.starfieldStyle === style
+                  return <button
+                    key={style} type="button" role="radio" aria-checked={selected}
+                    disabled={performanceMode}
+                    className={cn(
+                      'min-h-10 min-w-0 text-balance break-words rounded-oxlyc-sm border px-2 py-2 text-body-sm text-oxlyc-ink disabled:cursor-not-allowed disabled:opacity-50',
+                      selected ? 'border-oxlyc-ink bg-oxlyc-ink-05' : 'border-workbench-border hover:border-oxlyc-ink-40',
+                    )}
+                    onClick={() => onChange(style === 'off'
+                      ? { ...appearance, starfield: false }
+                      : { ...appearance, starfield: true, starfieldStyle: style })}
+                  >
+                    {t(style === 'off' ? 'generationCommon.canvasAppearance.dynamicBackgroundOff'
+                      : style === 'endTime' ? 'generationCommon.canvasAppearance.endTimeTitle'
+                        : style === 'foliage' ? 'generationCommon.canvasAppearance.foliageTitle'
+                        : `generationCommon.navigation.starfieldStyle.${style}`)}
+                  </button>
+                })}
+              </div>
+              <AuthorContactButton place="canvas" />
             </div>
             {appearance.starfield && appearance.starfieldStyle === 'foliage' && <CanvasFoliageControls disabled={performanceMode} />}
             {(performanceMode || endTimeSelected) && <p id={endTimeHintId} className="mt-3 text-caption leading-relaxed text-oxlyc-ink-60">

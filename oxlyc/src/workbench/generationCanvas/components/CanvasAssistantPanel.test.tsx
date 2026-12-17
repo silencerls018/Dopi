@@ -1,24 +1,22 @@
 import React from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { expect, it, vi } from 'vitest'
+import { expect, it } from 'vitest'
 import { PetGreeting, PetPortrait } from './pet/PetGreeting'
 import { petChatCopy } from './pet/petChat'
 
 it.each([
-  ['zh-CN', '今天画什么', '画一张插画', '拆成三个镜头', '吐槽一下画布'],
-  ['en', 'What shall we draw?', 'Draw an illustration', 'Plan three shots', 'Roast my canvas'],
-])('offers three editable starter drafts in %s without submitting a task', (language, title, ...ideas) => {
-  const onPick = vi.fn()
-  const view = renderToStaticMarkup(<PetGreeting copy={petChatCopy(language)} disabled={false} hasDraft={false} onPick={onPick} />)
+  ['zh-CN', '我是冉冉，今天画什么？'],
+  ['en', 'I’m 冉冉. What shall we draw?'],
+])('keeps the expanded pet greeting free of starter prompts in %s', (language, title) => {
+  const view = renderToStaticMarkup(<PetGreeting copy={petChatCopy(language)} hasDraft={false} />)
   expect(view).toContain(title)
-  for (const idea of ideas) expect(view).toContain(idea)
-  expect(view.match(/type="button"/g)).toHaveLength(3)
-  expect(view).not.toContain('type="submit"')
-  expect(onPick).not.toHaveBeenCalled()
+  expect(view).toContain('data-pose="wave"')
+  expect(view).not.toContain('<button')
+  expect(view).not.toContain('canvas-assistant__suggestions')
 })
 
-it('keeps an existing draft out of reach of quick suggestions', () => {
-  const view = renderToStaticMarkup(<PetGreeting copy={petChatCopy('zh-CN')} disabled={false} hasDraft onPick={vi.fn()} />)
+it('still reacts to a draft without adding buttons', () => {
+  const view = renderToStaticMarkup(<PetGreeting copy={petChatCopy('zh-CN')} hasDraft />)
   expect(view).not.toContain('<button')
   expect(view).toContain('data-pose="wink"')
 })
