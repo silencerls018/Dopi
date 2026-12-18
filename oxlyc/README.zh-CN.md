@@ -1,36 +1,101 @@
 ![Dopi V6 · AI 影视创作工作台](docs/media/dopi-v6.svg)
 
-<p align="center"><strong>从一张参考图开始，比较两种运镜</strong></p>
+<p align="center"><strong>一张画布，排分镜、试运镜、配声音</strong></p>
 
-<p align="center"><a href="../README.md">完整图解</a> · <a href="../README.md#快速开始">启动指南</a> · <a href="../README.md#智能体与平台">智能体与平台</a> · <a href="CHANGELOG.md">更新日志</a> · <a href="README.md">English</a></p>
+<p align="center">
+  <a href="#创作示例">图解</a> · <a href="#智能体与平台">平台</a> · <a href="#版权与使用">版权</a> · <a href="#反馈与联系">定制</a> · <a href="README.md">English</a>
+</p>
 
-![《潮汐之门》的角色参考与五张分镜](docs/screenshots/canvas.jpg)
+<p align="center">
+  <a href="https://github.com/silencerls018/Dopi/releases/latest/download/Dopi-win-x64.exe"><strong>下载 Windows x64 版</strong></a> · <a href="#快速开始">安装与源码启动</a><br>
+  <sub>图解基于 0.19.24 源码版，公开安装包为 0.19.19</sub>
+</p>
 
-## 第一个镜头
+![《潮汐之门》分镜画布，角色参考图连接五个分镜](docs/screenshots/canvas.jpg)
 
-**[下载 Windows x64 安装包](https://github.com/silencerls018/Dopi/releases/latest/download/Dopi-win-x64.exe)**　·　[版本说明与校验](https://github.com/silencerls018/Dopi/releases/latest)　·　[源码启动指南](../README.md#快速开始)
+<p align="center"><sub>《潮汐之门》 · <a href="../README.md">返回图文首页</a></sub></p>
 
-当前安装包未做代码签名。请先核对发布页中的 SHA-256，保存项目并退出旧版，再运行 `Dopi-win-x64.exe`。0.19.19 内置更新使用私有通道，更新请从 [GitHub 发布页](https://github.com/silencerls018/Dopi/releases) 下载。
+<p align="center">
+  <strong>如果 Dopi 帮你做出了一个喜欢的镜头，欢迎请我喝杯咖啡。</strong><br>
+  <sub>支付宝 · 自愿支持　｜　<a href="#反馈与联系">定制开发请加微信 lc78lc</a></sub>
+</p>
+<p align="center"><a href="docs/screenshots/alipay.jpg"><img src="docs/screenshots/alipay.jpg" width="156" alt="支付宝自愿支持作者，点击查看收款码原图"></a></p>
 
-1. **导入参考图**　新建项目，把主角和场景图片拖进画布。打开左上角的「全剧资产库」，按场次核对角色造型。
-2. **试两种运镜**　从同一张图连出两个支持图片参考的视频节点。一个跟着伊岚走进拱门，另一个从水中倒影抬头拍穹顶。
-3. **选择平台**　可以用 RunningHub 画首帧、TapNow 生成视频、OiiOii 做配乐，也可接入本地 ComfyUI 工作流。各平台单独接入和计费。
+> **版权声明 · 侵权必究**　个人自用免费，商用请遵守 [AGPL-3.0-only](LICENSE)。请勿冒充官方收费、虚构授权或违规分发软件。[查看授权说明](#版权与使用)
 
-| 全剧资产库 | 画布助手 |
-| :---: | :---: |
-| ![伊岚的不同造型及使用场次](docs/screenshots/assets.png) | ![把星穹大殿交给宠物，准备询问运镜方案](docs/screenshots/assistant.jpg) |
+**Dopi 是一款面向影视创作者的 AI 桌面软件。** 你可以在画布上拆解剧本、整理角色设定、比较运镜，还能剪出想要的那句对白。
 
-在「设置 → 通用」启用宠物模式，把节点拖给宠物即可带图提问，节点保留在原位。也可以双击宠物直接聊天。
+银发旅人伊岚提灯走上断桥，巨鲸从头顶掠过。下一镜，是跟着她走进大殿，还是先让观众看见水里的星空？
 
-## 生成前确认
+把同一张参考图连到两个视频节点。一版从肩后跟拍，一版从倒影缓缓抬头。两版的构图、提示词和参考图都留在画布上，随时可以回头比较。
 
-在支持估价的任务上，悬停生成按钮可查看预计消耗。没有报价也可能收费。TapNow 参考图上传后，默认画布的其他成员可能看到。
+## 快速开始
 
-[查看估价范围](docs/generation-cost-preview.md) · [接入 TapNow](docs/tapnow-integration.md)
+**本页图解基于 0.19.24 源码版。** [公开安装包 0.19.19](https://github.com/silencerls018/Dopi/releases/tag/v0.19.19) 尚未包含全部新功能。
+
+1. **安装并新建项目**　从 [GitHub 发布页](https://github.com/silencerls018/Dopi/releases/latest) 下载 Windows x64 安装包。0.19.19 未签名，请先核对 SHA-256，再运行 `Dopi-win-x64.exe`。升级前请备份项目并退出旧版。
+2. **放进第一张参考图**　把图片拖进画布。从图片节点右侧拉出一条线，接到支持图片参考的视频节点。
+3. **试拍五秒**　在「设置 → 模型与服务」接入平台，选一个支持五秒视频的模型。写下镜头怎么动，核对参考图、时长和费用，再提交生成。
+
+0.19.19 的内置更新可能提示无权访问。请通过 [GitHub Releases](https://github.com/silencerls018/Dopi/releases) 获取更新。想先体验下文的新版功能，可以从源码启动。
+
+[查看源码启动、依赖与项目备份说明](../README.md#快速开始)
+
+## 创作示例
+
+### 01　从一场戏里找出要拍的镜头
+
+把剧本文档拖给画布助手，选择「读剧本」或「拆资产」。想拆分镜，点「拆分镜」并选择已安装的分镜技能。已有分镜表时，可以直接选「铺图片节点」或「铺视频节点」，先排好镜头，再决定生成哪些画面。铺节点本身不会提交图片或视频生成任务。
+
+![画布助手收到《潮汐之门》第三场剧本，显示拆资产、拆分镜和铺节点等操作](docs/screenshots/assistant-script.png)
+
+### 02　记住伊岚在哪一场提起了灯
+
+第 1 场，伊岚身披深色肩甲。到了第 2 场，她手里多了一盏铜灯。打开 **全剧资产库**，对照角色卡上的场次与定稿状态，就能看出哪些造型可以沿用、哪些还要补图。已有的设定图，可以通过「添加资产」补进来。
+
+![全剧资产库按场次列出伊岚的三套造型、守门人和四处场景](docs/screenshots/assets.png)
+
+### 03　把一张图交给助手，试两种运镜
+
+在「设置 → 通用」开启画布助手的宠物模式，把「星穹大殿」图片节点拖给助手，原图会留在画布上。可以从图片反推提示词，带有原提示词的图片节点还可以继续优化。
+
+![画布助手带着星穹大殿参考图，提供优化提示词和反推提示词两种操作](docs/screenshots/assistant.jpg)
+
+> 请写两版五秒运镜。第一版从伊岚肩后跟拍，第二版从水中倒影抬头看穹顶。两版都保留拱门里的行星和冷蓝色水面。先给我看文字，等我选好再生成。
+
+### 04　一次连好一组参考图
+
+框选图片，从**选框右侧的「＋」**拖到视频节点。缩小画布看全局时，加号依然清晰。下图演示连线过程，实际能用几张图取决于模型和参考模式。
+
+![多选图片后拖动选框右侧加号，多条连线汇入同一个视频节点](docs/screenshots/batch-connect.png)
+
+### 05　先看预计消耗，再决定生成几版
+
+将鼠标停在生成按钮上，或用键盘聚焦按钮。支持估价的任务会显示预计总消耗。图中的 **5 Tapies** 仅为示例，实际扣费以服务平台为准。
+
+![生成按钮旁显示所选参数对应的预计消耗](docs/screenshots/cost.png)
+
+**没有报价也可能收费。** 部分任务要先上传参考图或提交内容才能估价。TapNow 参考图会上传到账号的默认画布，其他画布成员可能看到。
+
+[查看估价范围](docs/generation-cost-preview.md)　·　[接入 TapNow](docs/tapnow-integration.md)
+
+### 06　把对白留下，把不需要的声音剪掉
+
+选中视频，点击「分离音频」，就能得到独立的音频节点。多音轨视频可以指定其中一轨，原视频和原声都会保留。
+
+![音频工具栏提供一键净化、去音乐、去噪音和去混响](docs/screenshots/audio-cleanup.png)
+
+- **对白听不清**　用「一键净化」尝试去音乐、降噪。想单独听节奏，展开「更多」提取鼓声或贝斯。首次使用会按需下载处理模型。
+- **只想保留一句台词**　在「裁剪音频」里拖动波形两端，试听选段后另存为新音频。图中从第 2 秒剪到第 6 秒，留下了 4 秒。
+
+<p align="center">
+  <img src="docs/screenshots/audio-stems.png" width="300" alt="音乐分轨可提取伴奏、鼓声和贝斯">
+  <img src="docs/screenshots/audio-trim.png" width="503" alt="裁剪音频窗口中选中四秒，试听后可另存为新音频">
+</p>
 
 ## 智能体与平台
 
-**先选一个助手，再接入你要用的生成平台。** 在「设置 → 模型与服务」中，已有客户端或平台账号可以从「本机智能体与账号」开始。使用密钥或本地模型时，打开「API 与模型」。
+在 **设置 → 模型与服务** 里按需接入。想讨论分镜，先连一个助手。只想做图或视频，可以直接接入生成平台。已有客户端或平台账号，从「本机智能体与账号」开始。使用密钥或本地模型时，查看「API 与模型」。
 
 ### 画布智能体
 
@@ -61,6 +126,17 @@
   <img src="docs/media/integrations/media-3.png" width="276" alt="Flova 用文字发起图片或视频任务，Seko 确认策划案后生成视频，天工 · Skywork 生成图片或编辑已有图片，ElevenLabs 为镜头配音、配乐">
 </p>
 
+<img src="src/assets/account-login/updream.png" width="22" alt="Updream"> **[Updream](docs/updream-integration.md)**　选择个人或团队空间，把本地项目绑定到已有的 Updream 项目，也可以新建一个。按账号权限使用图片、视频、语音、音乐与文字模型，生成前可查看预计积分。
+
+<img src="src/assets/account-login/doubao.png" width="34" alt="豆包"> **豆包桌面端**　制作视频时，可按模型支持的范围选择时长、画幅和分辨率。查询中断后，若原任务支持「重新拉取」，请先查询原任务，避免重复提交。
+
+<details>
+<summary>查看 Updream 接入界面</summary>
+
+![模型与服务中的 Updream 个人或团队空间连接面板](docs/screenshots/updream.png)
+
+</details>
+
 ### 模型接口与本地工作流
 
 已有模型密钥，可以直接选对应的服务。已有 **ComfyUI** 工作流，可以把它连进画布。**C-Think AI** 查询中断后，可用「继续查询」追踪保存了编号的任务，避免重复提交。
@@ -75,29 +151,45 @@
 
 [逐项查看接入条件和用途](docs/media/integrations/README.md)　·　[ComfyUI 工作流](docs/comfyui-workflow-integration.md)　·　[估价范围](docs/generation-cost-preview.md)　·　[TapNow 接入](docs/tapnow-integration.md)
 
+[继续查看分镜对比和三款动态背景](../README.md#分镜与画布)
+
 ## 版权与使用
+
+> **侵权必究**
+>
+> 请勿冒充 Dopi 官方发布软件、以作者名义收费或虚构合作关系。对侵犯著作权、侵害标识权益及违反许可分发软件等行为，相关权利人保留依法追究责任的权利。
 
 **个人自用免费，允许合规商用。** Dopi 桌面端代码采用 [GNU AGPL-3.0-only](LICENSE)。第三方模型和算力服务可能另行收费。
 
 | 使用场景 | 需要注意什么 |
 | --- | --- |
-| 日常使用 | 个人和企业运行原版软件无需向项目支付许可费。 |
-| 作品商用 | 仅使用 Dopi 创作，作品通常无需按 AGPL 发布。请核实素材、字体、音乐和模型服务的商用条款。 |
-| 软件分发 | 保留版权声明并附上许可证，修改版须标明改动及日期，按 AGPL 许可发布。分发安装包时，须按协议提供完整对应源码。 |
-| 网络服务 | 修改版支持远程交互时，须在显著位置向所有远程交互用户提供免费获取该版本对应源码的途径。 |
+| 创作与商用 | 个人和企业均可免费运行原版软件。仅使用 Dopi 创作，作品通常无需按 AGPL 发布。商用前请核实素材、字体、音乐及模型服务的授权。 |
+| 分发软件 | 保留版权声明与许可证，修改版须注明改动和日期，按协议授权。分发安装包时，须按协议提供完整对应源码。 |
+| 提供网络服务 | 若修改版支持远程交互，须显著提供让所有远程交互用户免费获取该版本对应源码的途径。 |
 
-**侵权必究。** 代码、示例作品和标识的权利归各自权利人所有。请勿冒充官方发布、虚构合作或假借官方名义收费。对侵权及违反许可的行为，相关权利人保留依法追究责任的权利。
-
-如计划闭源分发或需要超出开源许可范围的权利，请先与相关权利人洽谈授权。以上为使用说明，具体以[许可原文](LICENSE)为准。[Hermes](../Hermes/LICENSE) 和[其他第三方组件](docs/licenses/)沿用各自许可。
+示例作品和品牌标识的权利归各自权利人所有。需要开源许可之外的权利，请事先联系相关权利人。具体以[许可原文](LICENSE)为准。[Hermes](../Hermes/LICENSE) 与[第三方组件](docs/licenses/)沿用各自许可。
 
 ## 反馈与联系
 
 [报告问题](https://github.com/silencerls018/Dopi/issues/new?title=%5B%E9%97%AE%E9%A2%98%5D%20&body=%3C!--%20%E8%AF%B7%E5%85%88%E6%90%9C%E7%B4%A2%E5%B7%B2%E6%9C%89%E9%97%AE%E9%A2%98%E3%80%82%E5%86%85%E5%AE%B9%E5%85%AC%E5%BC%80%EF%BC%8C%E8%AF%B7%E9%81%AE%E4%BD%8F%E5%AF%86%E9%92%A5%E3%80%81%E8%B4%A6%E5%8F%B7%E5%92%8C%E7%A7%81%E4%BA%BA%E9%A1%B9%E7%9B%AE%E3%80%82%20--%3E%0A%23%23%23%20Dopi%20%E7%89%88%E6%9C%AC%E5%92%8C%E6%93%8D%E4%BD%9C%E7%B3%BB%E7%BB%9F%0A%0A%0A%23%23%23%20%E5%A4%8D%E7%8E%B0%E6%AD%A5%E9%AA%A4%0A1.%20%0A2.%20%0A%0A%23%23%23%20%E9%A2%84%E6%9C%9F%E7%BB%93%E6%9E%9C%0A%0A%0A%23%23%23%20%E5%AE%9E%E9%99%85%E7%BB%93%E6%9E%9C%E6%88%96%E6%8A%A5%E9%94%99%0A%0A%0A%23%23%23%20%E6%88%AA%E5%9B%BE%EF%BC%88%E5%8F%AF%E9%80%89%EF%BC%89%0A)　·　[提出建议](https://github.com/silencerls018/Dopi/issues/new?title=%5B%E5%BB%BA%E8%AE%AE%5D%20&body=%3C!--%20%E5%86%85%E5%AE%B9%E5%85%AC%E5%BC%80%EF%BC%8C%E8%AF%B7%E5%8B%BF%E5%A1%AB%E5%86%99%E4%B8%AA%E4%BA%BA%E4%BF%A1%E6%81%AF%E3%80%81%E5%AF%86%E9%92%A5%E6%88%96%E7%A7%81%E4%BA%BA%E9%A1%B9%E7%9B%AE%E5%86%85%E5%AE%B9%E3%80%82%20--%3E%0A%23%23%23%20%E6%83%B3%E5%AE%8C%E6%88%90%E4%BB%80%E4%B9%88%0A%0A%0A%23%23%23%20%E7%8E%B0%E5%9C%A8%E9%81%87%E5%88%B0%E7%9A%84%E5%9B%B0%E9%9A%BE%0A%0A%0A%23%23%23%20%E5%B8%8C%E6%9C%9B%E5%A6%82%E4%BD%95%E6%94%B9%E8%BF%9B%0A)　·　[查看已有反馈](https://github.com/silencerls018/Dopi/issues)
 
-反馈区公开可见。请先搜索相似问题，附上软件版本、系统版本和复现步骤。请勿上传密钥、账号信息或未公开的项目。建议由维护者评估，提交后不会自动改动代码。
+反馈区公开可见。请先搜索相似问题，写明软件版本、系统和复现步骤。发截图前请遮住账号、密钥和未公开的项目内容。
 
-<p align="center"><strong>作品交流　·　合作咨询　·　私下反馈</strong></p>
+### 定制开发与合作
+
+想为工作室定制动态背景、接入常用平台，或把团队的分镜流程搬进 Dopi？请加微信 **`lc78lc`**，备注 **「Dopi 定制」**。带上一张参考图，或简单说说现在怎么做、最想省掉哪一步。
+
+### 请作者喝杯咖啡
+
+如果 Dopi 让你少花一点时间整理素材，多留一点时间琢磨镜头，欢迎请我喝杯咖啡。支持完全自愿，金额随心。
+
 <p align="center">
-  <a href="docs/screenshots/wechat.png"><img src="docs/screenshots/wechat.png" width="218" alt="微信 lc78lc 好友二维码，点击查看原图"></a><br>
-  微信 <code>lc78lc</code>　请备注「Dopi」
+  <a href="docs/screenshots/wechat.png"><img src="docs/screenshots/wechat.png" width="218" alt="微信 lc78lc 好友二维码，点击查看原图"></a>　<a href="docs/screenshots/alipay.jpg"><img src="docs/screenshots/alipay.jpg" width="208" alt="支付宝自愿支持作者，点击查看收款码原图"></a>
 </p>
+
+<p align="center"><strong>微信联系作者　·　支付宝自愿支持</strong><br><sub>点击二维码可查看原图。定制需求请先用微信沟通。</sub></p>
+
+---
+
+<p align="center"><strong>谢谢你用 Dopi 讲自己的故事。</strong></p>
+<p align="center"><a href="https://github.com/silencerls018/Dopi/releases">版本下载</a> · <a href="#创作示例">回看图解</a> · <a href="LICENSE">许可证</a></p>

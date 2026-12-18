@@ -4,9 +4,20 @@
 
 <p align="center"><a href="../README.md">中文</a> · <a href="#quick-start">Start</a> · <a href="#inside-the-canvas">Gallery</a> · <a href="#agents-and-platforms">Integrations</a> · <a href="#usage-and-licensing">License</a> · <a href="#feedback-and-contact">Contact</a></p>
 
+<p align="center"><a href="https://github.com/silencerls018/Dopi/releases/latest/download/Dopi-win-x64.exe"><strong>Download for Windows x64</strong></a> · <a href="#quick-start">Setup</a><br>
+<sub>This guide shows source version 0.19.24. The public installer is 0.19.19 and lacks some of the features shown here.</sub></p>
+
 ![Dopi V6 showing a character reference and five connected shots](docs/screenshots/canvas.jpg)
 
-<p align="center"><sub>The Tide Gate · Shot canvas · <a href="CHANGELOG.md">Dopi 0.19.19</a></sub></p>
+<p align="center"><sub>The Tide Gate · One character, five shots</sub></p>
+
+<p align="center">
+  <strong>If Dopi helped you make a shot you love, you can buy me a coffee.</strong><br>
+  <sub>Optional support via Alipay · <a href="#feedback-and-contact">Custom development on WeChat · lc78lc</a></sub>
+</p>
+<p align="center"><a href="docs/screenshots/alipay.jpg"><img src="docs/screenshots/alipay.jpg" width="156" alt="Optional support via Alipay. Open the full-size QR code."></a></p>
+
+> **Copyright notice.** Commercial use is permitted under the [AGPL](LICENSE). Do not impersonate the project, collect payments in the author's name or redistribute Dopi in breach of the license. Rights holders may pursue infringement claims.
 
 A traveler crosses a broken bridge as a whale glides overhead. Should the next shot follow her into the hall, or start with the stars reflected in the water?
 
@@ -42,13 +53,19 @@ Back up projects saved outside the installation folder separately. Keep `.runtim
 
 ## Inside the canvas
 
-### 01　Keep a character consistent
+### Start with a scene
+
+Give the assistant a script and choose a breakdown of the assets or shots. If you already have a shot list, lay out image or video nodes before choosing which shots to generate. Creating the nodes does not start an image or video generation job.
+
+![The assistant offers script and storyboard actions for a scene document](docs/screenshots/assistant-script.png)
+
+### Keep a character consistent
 
 Open the asset library to see which scenes use the traveler's lantern or night costume. Keep a provisional image while you compare alternatives.
 
 ![Character variants and locations grouped by scene](docs/screenshots/assets.png)
 
-### 02　Hand a shot to the assistant
+### Hand a shot to the assistant
 
 Turn on pet mode in general settings. Drag the hall node to the pet. A conversation opens with the picture attached, and the node stays in place. Double-click the pet to start a chat.
 
@@ -56,7 +73,13 @@ Turn on pet mode in general settings. Drag the hall node to the pet. A conversat
 
 > Write two five-second camera moves for this hall. Follow the traveler through the arch in one. In the other, tilt up from the reflection to the dome. Keep the blue water and the planet in both. Wait for me to choose before generating anything.
 
-### 03　Check a quote before generating
+### Connect a set of references in one drag
+
+Select the images and drag the **+** on the right edge of the selection to a video node. The handle stays visible as you zoom out. Each model and mode has its own reference limits.
+
+![Multiple reference images connecting to one video node](docs/screenshots/batch-connect.png)
+
+### Check a quote before generating
 
 Hover over the generate button or focus it with the keyboard to see an estimate for supported jobs. The **5 Tapies** in this example are illustrative. Your provider determines the final charge.
 
@@ -65,6 +88,17 @@ Hover over the generate button or focus it with the keyboard to see an estimate 
 A task can incur charges even when no estimate appears. Some quotes require uploading a reference or submitting content. TapNow references may be visible to other members of your default canvas.
 
 [Estimate coverage](docs/generation-cost-preview.md) · [TapNow setup](docs/tapnow-integration.md) (Chinese)
+
+### Isolate a line of dialogue
+
+Extract a track from a video, clean up background noise and trim the waveform to the line you want. Preview it before saving a new file. The original remains intact. Stem separation runs locally and downloads models as needed.
+
+![Audio cleanup toolbar](docs/screenshots/audio-cleanup.png)
+
+<p align="center">
+  <img src="docs/screenshots/audio-stems.png" width="300" alt="Separate instruments, drums or bass">
+  <img src="docs/screenshots/audio-trim.png" width="503" alt="Preview four seconds and save them as a new audio file">
+</p>
 
 ## Agents and platforms
 
@@ -90,6 +124,17 @@ Make the first frame in **RunningHub**, animate it in **TapNow**, then try a sco
   <img src="docs/media/integrations/media-3-en.png" width="276" alt="Flova Text to image and video · Seko Review a plan, then render · Skywork Generate and edit images · ElevenLabs Voiceovers and music">
 </p>
 
+<img src="src/assets/account-login/updream.png" width="22" alt="Updream"> **[Updream](docs/updream-integration.md)** connects your local project to a personal or team workspace. Check available models and review the estimated credits before you generate.
+
+<img src="src/assets/account-login/doubao.png" width="34" alt="Doubao"> **Doubao Desktop** lets you choose supported video settings and retrieve results from eligible interrupted jobs before you resubmit.
+
+<details>
+<summary>View Updream connection settings</summary>
+
+![Updream connection panel](docs/screenshots/updream.png)
+
+</details>
+
 ### Model APIs and local workflows
 
 Connect your model provider, run an existing **ComfyUI** workflow or resume tracking a saved **C-Think AI** job after an interruption.
@@ -104,7 +149,7 @@ Services have separate accounts, requirements and fees. Some require a particula
 
 ## The shot board
 
-### 04　Compare portrait shots
+### Compare portrait shots
 
 Place six takes side by side to check how each movement flows into the next and how the palette shifts from green to red.
 
@@ -112,9 +157,9 @@ Place six takes side by side to check how each movement flows into the next and 
 
 Use the lower-left controls to arrange nodes by workflow or media type. Select a node to dim unrelated images. Open canvas settings at the lower right for shortcuts and animated backgrounds.
 
-| Neon Harbor | Daybreak |
-| :---: | :---: |
-| ![Neon reflected in a rainy harbor](docs/screenshots/neon-harbor.jpg) | ![Floating petals and a portrait](docs/screenshots/daybreak.jpg) |
+| Neon Harbor | Daybreak | Vesper Angel |
+| :---: | :---: | :---: |
+| ![Rain over the harbor](docs/screenshots/neon-harbor.jpg) | ![Petals and a portrait](docs/screenshots/daybreak.jpg) | ![Vesper Angel background](public/canvas-scenes/vesper.webp) |
 
 ## Usage and licensing
 
@@ -136,8 +181,20 @@ Contact the relevant rights holders if you need terms beyond the AGPL. The [lice
 
 Issues are public. Remove credentials and private project information before posting. Maintainers review suggestions and decide what to implement.
 
-<p align="center"><strong>Project questions and collaboration</strong></p>
+### Custom development
+
+For a custom background, a platform integration or a workflow tailored to your studio, add **`lc78lc`** on WeChat. Mention **Dopi** and tell me which step you would like to simplify.
+
+### Buy me a coffee
+
+If Dopi gave you more time to try another take, you can support development through Alipay. Any amount is welcome. Support is entirely optional.
+
 <p align="center">
-  <a href="docs/screenshots/wechat.png"><img src="docs/screenshots/wechat.png" width="218" alt="WeChat QR code for lc78lc"></a><br>
-  WeChat <code>lc78lc</code> · Please mention Dopi.
+  <a href="docs/screenshots/wechat.png"><img src="docs/screenshots/wechat.png" width="218" alt="Contact lc78lc on WeChat"></a>　<a href="docs/screenshots/alipay.jpg"><img src="docs/screenshots/alipay.jpg" width="208" alt="Optional support via Alipay. Open the full-size QR code."></a>
 </p>
+
+<p align="center"><strong>WeChat for custom work · Alipay for optional support</strong></p>
+
+---
+
+<p align="center">Thank you for telling your story with Dopi.</p>
