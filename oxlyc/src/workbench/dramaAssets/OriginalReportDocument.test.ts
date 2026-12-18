@@ -8,6 +8,8 @@ import { renderDramaReportHtml } from './reportExport'
 import { importDramaMasterTable } from './model'
 import { addIdentityRule, identityUsageKey } from './identity'
 import { resolveReportIdentity } from './OriginalReportIdentity'
+import { removeLibraryAssets } from './removeLibraryAssets'
+import { addManualAsset } from '../../../electron/shared/drama/sceneSupplements'
 import type { LibraryDocument } from './librarySession'
 
 const zip = unzipSync(
@@ -53,6 +55,29 @@ describe('original skill report', () => {
     expect(originalAssetStates(doc, 'other')[0].url).toBe('')
     selected.url = 'https://remote.example/image.png'
     expect(originalAssetStates(doc, 'P')[0].url).toBe('')
+  })
+  it('drops a removed original and finds its replacement only under the new card ID', () => {
+    const doc = fixture()
+    const asset = doc.library.assets.find(a => a.canonicalName === '缺角红车票')!
+    const erased = removeLibraryAssets(doc, [asset.id])
+    expect(findOriginalAsset(erased, '道具资产', asset.canonicalName)).toBeUndefined()
+    const added = addManualAsset(erased.library, { category: 'prop', name: asset.canonicalName }, [], '新车票')
+    const next = { ...erased, library: added.library }
+    expect(findOriginalAsset(next, '道具资产', asset.canonicalName)).toBe(added.assetId)
+    const states = originalAssetStates(next, 'p')
+    expect(states.find(row => row.id === added.assetId)).toMatchObject({ editedPrompt: '新车票', url: '' })
+    expect(states.some(row => row.id === asset.id)).toBe(false)
+  })
+  it('exports titled manual scenes once in both the scene headings and role links', () => {
+    const doc = fixture()
+    const scenes = [{ id: '重逢', name: '重逢' }, { id: '2-7', name: '车站夜雨' }]
+    doc.library = addManualAsset(doc.library, { category: 'character', name: '站长' }, scenes.map(row => row.id), '', scenes).library
+    const html = renderDramaReportHtml(doc)
+    expect(html).toContain('<h2>重逢</h2>')
+    expect(html).toContain('>重逢</a>')
+    expect(html).not.toContain('重逢 · 重逢')
+    expect(html).toContain('<h2>2-7 · 车站夜雨</h2>')
+    expect(html).toContain('>2-7 · 车站夜雨</a>')
   })
   it('resolves a split only on its selected role and fragment, and follows later merges', () => {
     const doc = fixture()

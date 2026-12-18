@@ -73,6 +73,8 @@ export function canvasNodeToAssetRefs(node: GenerationCanvasNode): AssetRef[] {
     const identity = resultIdentity(result)
     const renderUrl = String(result.url || result.thumbnailUrl || '').trim()
     const thumbUrl = String(result.thumbnailUrl || '').trim()
+    // Legacy results can have an invalid timestamp. Keep the image available as undated.
+    const createdAt = result.createdAt ? new Date(result.createdAt).toJSON() ?? undefined : undefined
     return {
       id: `${node.id}:${identity}`,
       kind: result.type as AssetKind,
@@ -80,8 +82,8 @@ export function canvasNodeToAssetRefs(node: GenerationCanvasNode): AssetRef[] {
       ...(typeof directoryId === 'string' ? { dramaSource: { id: directoryId,
         ...(node.meta?.canvasTitleOverride === true && { canvasTitleOverride: true }),
         displayName: typeof node.meta?.dramaDisplayName === 'string' ? node.meta.dramaDisplayName : undefined } } : {}),
-      createdAt: result.createdAt ? new Date(result.createdAt).toISOString() : undefined,
-      updatedAt: result.createdAt ? new Date(result.createdAt).toISOString() : undefined,
+      createdAt,
+      updatedAt: createdAt,
       ...(result.type === 'image' && semanticTag ? { semanticTag } : {}),
       ...(result.type === 'audio' && audioTag ? { audioTag } : {}),
       renderUrl,

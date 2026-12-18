@@ -209,18 +209,24 @@ describe('native canvas production MCP bridge over local HTTP', () => {
     expect(activities.at(-1)).toMatchObject({ toolName: 'oxlyc_organize_canvas', status: 'done', message: `已移动 ${movedCount} 个节点。` })
   })
 
-  it('edits a node found by title without overwriting a newer manual prompt', async () => {
+  it.each(['legacy', 'editor'])('edits a node found by title without overwriting a newer manual %s edit', async mode => {
+    // Older projects only have prompt. Today's editor updates contentJson independently.
+    if (mode === 'legacy') delete snapshot.nodes[0].contentJson
     const found = textResult(await client.callTool('oxlyc_find_canvas_nodes', { query: '待修改文本' }))
     expect(found.total).toBe(1)
     const [{ id: nodeId }] = found.nodes as Array<{ id: string }>
     const read = async () => textResult(await client.callTool('oxlyc_read_canvas', { nodeId }))
     const write = (version: unknown, prompt: string) => client.callTool('oxlyc_set_node_prompt', { nodeId, version, prompt })
     const original = await read()
-    snapshot.nodes[0].prompt = '用户刚把场景改成了夜景'
+    const revised = '用户刚把场景改成了夜景'
+    if (mode === 'legacy') snapshot.nodes[0].prompt = revised
+    else snapshot.nodes[0].contentJson = { type: 'doc', content: [
+      { type: 'paragraph', content: [{ type: 'text', text: revised }] },
+    ] }
     expect((await write(original.version, '旧稿的修改')).isError).toBe(true)
     expect(applied).not.toHaveBeenCalled()
     const latest = await read()
-    expect(latest.prompt).toBe('用户刚把场景改成了夜景')
+    expect(latest.prompt).toBe(revised)
     expect((await write(latest.version, '夜景，窗外有雨')).isError).not.toBe(true)
     expect((await read()).prompt).toBe('夜景，窗外有雨')
     expect(applied).toHaveBeenCalledOnce()

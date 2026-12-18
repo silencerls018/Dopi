@@ -1,7 +1,7 @@
 import path from 'node:path'
 import fs from 'node:fs'
 import { randomUUID } from 'node:crypto'
-import { addNodes, connectNodes, type CanvasSnapshot, type CanvasNode } from './canvasGraph'
+import { arrangeCanvasDrafts, connectDraftAssets, createCanvasDraft, connectNodes, type CanvasSnapshot, type CanvasNode } from './canvasGraph'
 import type { ProjectGateway } from './gateway'
 import { validateSubmission, type Submission } from './crewDeliveryContract'
 import { composeCrewPrompts, referenceLineV2, type AssetView } from './crewPromptComposer'
@@ -214,9 +214,8 @@ async function publish(state: CrewState, dir: string, gateway: ProjectGateway) {
     }
     const meta = { ...metadata, ...(managed ? {crewManagedTitle: nextManagedTitle} : {}), crewKey: key, crewItemId: id, crewSourceHash: digest(prompt), crewSourcePrompt: prompt, crewSceneId: state.scope.sceneId, crewRunId: state.scope.runId }
     if (!node) {
-      const added = addNodes(snapshot, [{ kind, title, prompt, meta }])
-      snapshot = added.snapshot
-      node = snapshot.nodes.find(n => n.id === added.ids[0])!
+      node = createCanvasDraft({ kind, title, prompt, meta })
+      snapshot.nodes.push(node)
       created++
     } else {
       // Preserve a user-renamed title and existing position, model selection and manual parameters.
@@ -338,7 +337,11 @@ async function publish(state: CrewState, dir: string, gateway: ProjectGateway) {
     if (JSON.stringify(await gateway.readDoc()) !== JSON.stringify(original)) {
       throw new Error('画布在组装期间发生变化，请重试交付')
     }
-    await gateway.apply(snapshot, original)
+    const drafts = snapshot.nodes.slice(original.nodes.length)
+    const ids = drafts.map(node => node.id)
+    connectDraftAssets(snapshot, drafts)
+    arrangeCanvasDrafts(snapshot, ids)
+    await gateway.apply(snapshot, original, undefined, ids)
   }
   const applied = await gateway.readDoc()
   const expectedNodes = snapshot.nodes.filter(n => n.meta?.crewKey === key)

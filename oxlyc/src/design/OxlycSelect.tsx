@@ -48,7 +48,7 @@ export type OxlycSelectProps = {
   disabled?: boolean
   title?: string
   className?: string
-  position?: 'top-start' | 'bottom-start'
+  position?: 'top-start' | 'top-end' | 'bottom-start'
   allowFlip?: boolean
   portalTarget?: HTMLElement | null
   searchable?: boolean

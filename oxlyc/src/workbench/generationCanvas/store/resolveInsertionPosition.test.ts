@@ -37,7 +37,7 @@ describe('resolveInsertionPosition (审计 A4 真碰撞避让)', () => {
     expect(result).not.toEqual({ x: 105, y: 105 })
   })
 
-  it('密集占用：螺旋找到的空位不与任何节点重叠', () => {
+  it('密集占用：找到的空位不与任何节点重叠', () => {
     // 在 base 周围铺一圈节点
     const existing: NodeBox[] = []
     for (let dx = -1; dx <= 1; dx += 1) {

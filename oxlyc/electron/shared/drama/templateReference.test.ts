@@ -64,6 +64,23 @@ it('waits for this project’s unique approved card and never claims a normal or
   ]) expect(matchTemplateCard(node, [space], 'p', 'a')).toBeUndefined()
 })
 
+it('only lets a manual link bypass a failed empty template for one approved image in scope', () => {
+  const timedOut = { ...first, status: 'recoverable', runs: [{ status: 'recoverable' }] }
+  const match = (node: typeof first, cards = [space]) => matchTemplateCard(node, cards, 'p', 'a', 'manualLink')
+  expect(match(timedOut)).toBe(space)
+  for (const node of [
+    { ...timedOut, locked: true }, { ...timedOut, history: [{ url: image('previous') }] },
+    { ...timedOut, status: 'queued' }, { ...timedOut, status: 'running' },
+    { ...timedOut, runs: [{ status: 'running' }] }, { ...timedOut, runs: [{ status: 'queued' }] },
+    { ...timedOut, meta: { ...timedOut.meta, referencePolicy: 'pinned' } },
+  ]) expect(match(node)).toBeUndefined()
+  expect(match(timedOut, [space, { ...space, id: 'other' }])).toBeUndefined()
+  expect(match(timedOut, [{ ...space, canvasIds: ['b'] }])).toBeUndefined()
+  expect(match(timedOut, [{ ...space, finalImageUrl: '' }])).toBeUndefined()
+  const graph = { nodes: [draft, timedOut], edges: [] }
+  expect(syncDramaCardReferences('p', 'a', graph, [space])).toBe(graph)
+})
+
 it('never recreates a removed, already replaced, wired or explicitly fixed reference', () => {
   for (const shot of [
     { ...draft, prompt: draft.prompt.replace('@宇宙深处', chip(image('replacement'))) },

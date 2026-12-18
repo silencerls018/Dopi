@@ -11,6 +11,8 @@ import { resolveInsertionPosition } from '../store/resolveInsertionPosition'
 import { useGenerationCanvasStore } from '../store/generationCanvasStore'
 import { archetypeForNode, resolveTargetModeForEdge, selectConnectionEdgeMode, validateReferenceEdge } from '../agent/referenceEdgeCapability'
 import { currentMentionReferences } from './mentionCandidates'
+import { hasReferenceUpload, withoutUpload } from './magicReferenceSources'
+import { mentionKindForSlot } from './referenceNumbering'
 import { shotDiagramSources } from './shotDiagramSources'
 import { isReferenceUrlInProject, type ProjectReferenceCandidate } from './magicReferenceLinks'
 import { resolveReferenceSlots } from '../runner/referenceSlots'
@@ -19,25 +21,9 @@ import { applyArchetypeModeSwitch, referenceSlotStorage } from './controls/arche
 import { explicitShotDiagramReferenceUrls } from '../../../../electron/shared/shotBlockingMentions'
 import { NODE_VISUAL_TAG_TARGET_CATEGORY, readNodeAudioTag, readNodeVisualTag } from './nodeVisualTag'
 
-type MagicReferenceLinkResult = { status: 'connected' | 'already'; nodeId: string }
-  | { status: 'unavailable' | 'unsupported' | 'full' | 'conflict' }
-
-function withoutUpload(target: GenerationCanvasNode, url: string): GenerationCanvasNode {
-  const meta = { ...target.meta }
-  let changed = false
-  for (const kind of ['audio_ref', 'image_ref', 'video_ref', 'first_frame', 'last_frame', 'source_video'] as const) {
-    const key = referenceSlotStorage({ kind })!.metaKey
-    const value = meta[key]
-    if (Array.isArray(value) && value.includes(url)) {
-      meta[key] = value.filter(item => item !== url)
-      changed = true
-    } else if (value === url) {
-      delete meta[key]
-      changed = true
-    }
-  }
-  return changed ? { ...target, meta } : target
-}
+type MagicReferenceLinkResult = { status: 'connected' | 'already'; nodeId: string; sourceCanvasId?: string }
+  | { status: 'unavailable' | 'unsupported' | 'conflict' }
+  | { status: 'full'; singleImageTitle?: string }
 
 function sourceEdges(targetId: string, url: string, nodes: GenerationCanvasNode[], edges: GenerationCanvasEdge[]) {
   const incoming = edges.filter(edge => edge.target === targetId)
@@ -101,7 +87,20 @@ export function connectMagicReferenceCandidate(targetId: string, candidate: Proj
       node.result?.url === candidate.url && node.result.type === candidate.assetKind &&
       (assetId ? (node.meta?.dramaAssetId || node.meta?.assetId) === assetId : node.title.trim() === candidate.title))
   if ((!existing && candidate.currentCanvas) || existing?.id === targetId) return { status: 'unavailable' }
-  const source = existing || referenceAssetNode(candidate, live, store.nodes)
+  // Edges are canvas-local. A sibling source belongs to its original canvas;
+  // attach the file to a real model input just as the @ picker does.
+  const sibling = !candidate.currentCanvas && candidate.canvasId !== 'project-assets'
+  const direct = !existing && (sibling || (candidate.assetKind === 'image' && !candidate.publishedCardId))
+  if (direct && sibling && candidate.projectId) {
+    const owner = project.canvases.find(canvas => canvas.id === candidate.canvasId)
+    if (!owner?.snapshot.nodes.some(row => row.id === candidate.nodeId && row.result?.url === candidate.url &&
+      row.result.type === candidate.assetKind)) return { status: 'unavailable' }
+  }
+  const source = existing || (direct ? candidate.node : referenceAssetNode(candidate, live, store.nodes))
+  if (direct && (!replaceUrl || replaceUrl === candidate.url) && hasReferenceUpload(live, candidate.url) &&
+    currentMentionReferences(live, store.nodes, store.edges).some(ref => ref.kind === candidate.assetKind && ref.url === candidate.url)) {
+    return { status: 'already', nodeId: candidate.nodeId, sourceCanvasId: candidate.canvasId }
+  }
   // The published card is authoritative on an explicit attachment. Preserve a title the
   // user changed on this canvas, while indexing both it and the card's latest spelling.
   const cardName = candidate.canvasId === 'project-assets' && candidate.node.meta?.dramaAssetId ? candidate.title : undefined
@@ -125,7 +124,7 @@ export function connectMagicReferenceCandidate(targetId: string, candidate: Proj
     }
   }
 
-  // An old project may attach this same URL as a file or through a proxy. Replace it with the chosen local node.
+  // Simulate a replacement without counting the old file or proxy twice.
   const replaced = new Set([candidate.url])
   if (replaceUrl) replaced.add(replaceUrl)
   let target = live
@@ -136,10 +135,12 @@ export function connectMagicReferenceCandidate(targetId: string, candidate: Proj
   }
   // The caller replaces this chip after the batch. Exclude it from the trial so a
   // deliberate one-for-one replacement can reuse its place among prompt references.
-  if (replaceUrl && replaceUrl !== candidate.url && target.prompt?.includes(encodeMention(replaceUrl))) {
-    target = { ...target, prompt: target.prompt.split(encodeMention(replaceUrl)).join('') }
+  for (const url of replaced) {
+    if ((direct || url !== candidate.url) && target.prompt?.includes(encodeMention(url))) {
+      target = { ...target, prompt: target.prompt.split(encodeMention(url)).join('') }
+    }
   }
-  const nodes = existing ? store.nodes : [...store.nodes, source]
+  const nodes = existing || direct ? store.nodes : [...store.nodes, source]
   const edges = removed.size ? store.edges.filter(edge => !removed.has(edge)) : store.edges
   const [originalEdge] = removed.size === 1 ? removed : []
   const placement = originalEdge ? { index: store.edges.indexOf(originalEdge), order: originalEdge.order } : undefined
@@ -148,11 +149,50 @@ export function connectMagicReferenceCandidate(targetId: string, candidate: Proj
   const promoted = archetype && resolveTargetModeForEdge(source,target,'character_ref')
   if (archetype && promoted) target={...target,meta:applyArchetypeModeSwitch(target.meta || {},archetype,promoted)}
   const slots = resolveReferenceSlots(target, nodes, edges).filter(slot => slot.accept.includes(candidate.assetKind)
+    && (!direct || mentionKindForSlot(slot.slotKind) === candidate.assetKind)
     && (!diagram || slot.slotKind === 'image_ref')
     && !(slot.slotKind === 'first_frame' && candidate.assetKind === 'video'))
   if (!slots.length) return { status: 'unsupported' }
   const available = slots.filter(slot => slot.fills.length < slot.max)
-  if (!available.length) return { status: 'full' }
+  if (!available.length) {
+    const slot = slots[0]
+    const fill = slot.fills[0]
+    if (slots.length === 1 && slot.slotKind === 'image_ref' && slot.max === 1 && fill?.status === 'resolved' && fill.origin.type === 'edge') {
+      const { sourceNodeId } = fill.origin
+      const singleImageTitle = nodes.find(node => node.id === sourceNodeId)?.title.trim()
+      if (singleImageTitle) return { status: 'full', singleImageTitle }
+    }
+    return { status: 'full' }
+  }
+  if (direct) {
+    if ([...removed].some(edge => edge.viaGroupId)) return { status: 'conflict' }
+    // Keep the original frame/array position when switching files.
+    const previous = replaceUrl && resolveReferenceSlots(live, store.nodes, store.edges)
+      .find(slot => slot.fills.some(fill => fill.url === replaceUrl))
+    const slot = (previous && available.find(row => row.slotKind === previous.slotKind)) || available[0]
+    const storage = referenceSlotStorage({ kind: slot.slotKind })
+    if (!storage) return { status: 'unsupported' }
+    const key = storage.metaKey
+    const prior = live.meta?.[key]
+    const current = target.meta?.[key]
+    const meta = { ...target.meta }
+    if (storage.isArray) {
+      const urls = Array.isArray(current) ? [...current] : []
+      const index = replaceUrl && Array.isArray(prior) ? prior.indexOf(replaceUrl) : -1
+      urls.splice(index < 0 ? urls.length : index, 0, candidate.url)
+      meta[key] = urls
+    } else {
+      meta[key] = candidate.url
+    }
+    const after = currentMentionReferences({ ...target, meta }, nodes, edges)
+    if (!after.some(ref => ref.kind === candidate.assetKind && ref.url === candidate.url) ||
+      before.some(ref => !after.some(item => item.url === ref.url && item.kind === ref.kind))) return { status: 'conflict' }
+    commit(() => {
+      if (replaceUrl && removed.size) disconnectMagicReferenceUrl(targetId, replaceUrl)
+      store.updateNode(targetId, { meta })
+    })
+    return { status: 'connected', nodeId: candidate.nodeId, sourceCanvasId: candidate.canvasId }
+  }
   const preferred = diagram ? 'character_ref' : selectConnectionEdgeMode(source, target, edges.filter(edge => edge.target === targetId))
   const modes = new Set(originalEdge?.mode && !diagram ? [originalEdge.mode, preferred] : [preferred])
   if (!diagram) {

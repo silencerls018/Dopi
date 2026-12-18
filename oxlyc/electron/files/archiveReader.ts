@@ -1,4 +1,5 @@
 import { Worker } from 'node:worker_threads'
+import { restoreZipNames } from '../ai/nativeCanvas/skillZip'
 import { NATIVE_SKILL_LIMITS, validateSkillFileSet, type NativeSkillFile } from '../ai/nativeCanvas/skillFiles'
 
 export function isArchiveFile(name: string, bytes?: Uint8Array): boolean {
@@ -88,7 +89,10 @@ export async function readArchiveFiles(bytes: Uint8Array, signal?: AbortSignal, 
     worker.once('message', (result: { error?: string; files?: NativeSkillFile[] }) => {
       if (result.error) { finish(archiveError(result.error)); return }
       try {
-        const files = result.files || []
+        let files = result.files || []
+        if (files.some(file => file.relativePath.includes('*')) && Buffer.from(bytes.subarray(0, 4)).toString('hex') === '504b0304') {
+          files = restoreZipNames(bytes, files)
+        }
         validateSkillFileSet(files)
         finish(undefined, files)
       } catch (error) { finish(error instanceof Error ? error : new Error(String(error))) }

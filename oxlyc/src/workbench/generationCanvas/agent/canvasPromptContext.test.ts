@@ -11,6 +11,16 @@ const node = (over: Partial<GenerationCanvasNode>): GenerationCanvasNode => ({
 })
 
 describe('formatCanvasForAgent — T1 紧凑画布上下文', () => {
+  it('uses the visible document in both the summary and the selected full text', () => {
+    const body = '远处传来敲门声。'.repeat(15)
+    const selected = node({ kind: 'text', prompt: '另写结尾', contentJson: { type: 'doc', content: [
+      { type: 'paragraph', content: [{ type: 'text', text: body }] },
+    ] } })
+    const context = formatCanvasForAgent({ nodes: [selected], edges: [] }, [selected])
+    expect(context).toContain(body.slice(0, 60) + '…')
+    expect(context).toContain(body)
+    expect(context).not.toContain('另写结尾')
+  })
   it('空画布一句话', () => {
     expect(formatCanvasForAgent({ nodes: [], edges: [] })).toBe('画布当前为空。')
   })

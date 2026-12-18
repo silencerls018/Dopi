@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest'
 import {
   filterShotCuts,
   formatShotTimestamp,
-  shotCutNodePositions,
   shotSheetRows,
   shotSheetTileStyle,
 } from './shotCutSelection'
@@ -75,25 +74,5 @@ describe('formatShotTimestamp', () => {
 
   it('小数秒向下取整', () => {
     expect(formatShotTimestamp(9.87)).toBe('0:09')
-  })
-})
-
-describe('shotCutNodePositions — 成组紧凑网格', () => {
-  const origin = { x: 100, y: 200 }
-  const sourceSize = { width: 320, height: 180 }
-
-  it('从源视频右侧开始，逐列铺开', () => {
-    const positions = shotCutNodePositions({ origin, sourceSize, count: 2, columns: 4 })
-    expect(positions[0]).toEqual({ x: 516, y: 200 })
-    expect(positions[1]).toEqual({ x: 868, y: 200 })
-  })
-
-  it('满一行后换行', () => {
-    const positions = shotCutNodePositions({ origin, sourceSize, count: 5, columns: 4 })
-    expect(positions[4]).toEqual({ x: 516, y: 412 })
-  })
-
-  it('count 为 0 → 空数组', () => {
-    expect(shotCutNodePositions({ origin, sourceSize, count: 0 })).toEqual([])
   })
 })

@@ -80,6 +80,10 @@ try {
   await page.screenshot({ path: path.join(output, 'toolbar.png') })
   await page.getByRole('button', { name: '分离音频', exact: true }).click()
   const initial = await waitSaved(4)
+  const notice = page.getByTestId('audio-save-feedback')
+  await notice.waitFor()
+  assert.match(await notice.innerText(), /已新增音频节点，并收录到「声音」/)
+  await notice.getByRole('button', { name: '关闭', exact: true }).click()
   const results = initial.payload.generationCanvas.nodes.filter(node => node.meta?.splitJobId)
   assert.deepEqual(results.map(node => node.kind), ['audio'])
   const audioId = results[0].id

@@ -56,12 +56,18 @@ export interface DramaAsset {
   statePrompts?: DramaStatePrompt[]
   propProduction?: PropProduction
   archived: boolean
+  /** Unlike an omitted import row, an explicitly removed asset must stay off the board on refresh. */
+  userDeleted?: true
+  /** User-authored production notes are separate from prompts and image edits. */
+  productionNote?: string
 }
 
 export interface DramaScene {
   id: string
   name: string
   fragments: string[]
+  /** A user-entered scene can be selected again before it appears in an imported script. */
+  manual?: true
 }
 
 export function assetNeedsWriting(asset: DramaAsset) {
@@ -189,7 +195,13 @@ export function importDramaMasterTable(input: unknown, previous?: DramaLibrary |
   const prior = previous?.assets ?? []
   const manualIds = new Set(previous?.identityRules?.filter(r => r.kind === 'split').map(r => r.targetId))
   const sourceAssets = prior.filter(a => !manualIds.has(a.id))
-  const priorByName = new Map(sourceAssets.map(a => [assetKey(a.category, a.canonicalName), a]))
+  const priorByName = new Map<string, DramaAsset>()
+  for (const asset of sourceAssets) {
+    const key = assetKey(asset.category, asset.canonicalName)
+    // Old script rows belong to the retired ID. A recreated namesake replays its own chosen scenes via supplements.
+    const current = priorByName.get(key)
+    if (!current || (!current.userDeleted && (asset.userDeleted || !asset.archived))) priorByName.set(key, asset)
+  }
   const reserved = new Set(prior.map(a => a.id))
   const matched = new Map<string, DramaAsset>()
   for (const kind of kinds) {
@@ -216,7 +228,8 @@ export function importDramaMasterTable(input: unknown, previous?: DramaLibrary |
       const key = assetKey(kind, name)
       check(!byName.has(key), category + ' 标准名重复：' + name)
       // Only an explicit, unambiguous source alias can carry a renamed asset's old ID.
-      const candidates = sourceAssets.filter(a => a.category === kind && !names.has(a.canonicalName) && aliases.get(assetKey(kind, a.canonicalName)) === name)
+      const candidates = sourceAssets.filter(a => a.category === kind && priorByName.get(assetKey(kind, a.canonicalName)) === a &&
+        !names.has(a.canonicalName) && aliases.get(assetKey(kind, a.canonicalName)) === name)
       const old = priorByName.get(key) ?? (candidates.length === 1 ? candidates[0] : undefined)
       const base = 'drama-' + kind + '-' + encodeURIComponent(name)
       let id = old?.id ?? base
@@ -422,6 +435,7 @@ export function importDramaMasterTable(input: unknown, previous?: DramaLibrary |
   const merged = assets.map(a => {
     const old = matched.get(a.id)
     if (!old) return a
+    if (old.userDeleted) return old
     const dependencies = old.writingProfile ? a.dependencies.map(dep => {
       const previousDep = old.dependencies.find(d => d.sourceId === dep.sourceId && d.sourceName === dep.sourceName)
       return previousDep ? { ...dep, editPrompt: previousDep.editPrompt } : dep

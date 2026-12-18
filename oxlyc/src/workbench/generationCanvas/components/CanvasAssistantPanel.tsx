@@ -10,6 +10,7 @@ import { nativeCanvasAgentNames } from '../agent/nativeCanvasAgents'
 import { nativeCanvasReasoning } from '../agent/nativeCanvasReasoning'
 import { useCanvasAssistantPreferences, useNextMessageSkill } from '../agent/canvasAssistantPreferences'
 import { getCanvasAssistantConnection, useCanvasAssistantTurn } from '../agent/canvasAssistantTurn'
+import { queuedInputError } from '../agent/canvasSteerSelection'
 import { alignDoubaoCanvasAccount, bindDoubaoCanvasThread, getActiveConversationId, getCanvasAssistantRole, getConversationsRevision, readCanvasMessageQueue, startNewConversation, switchCanvasAssistantRole, updateRoleConversationMessages, isProjectConversationReady, subscribeConversations } from '../../ai/conversationPersistence'
 import { listThreads, type ConversationThread } from '../../ai/conversationThreads'
 import { UserMessageBubble } from '../../ai/AssistantMessageView'
@@ -149,6 +150,10 @@ export default function CanvasAssistantPanel({ onCollapsedChange, petFocus, petC
   const queue = useCanvasAssistantQueue(projectId, canvasId, roleId, activeThreadId)
   const { scope: queueScope } = queue
   const busy = !!connection.turn && connection.turn.scope === queueScope
+  const targetId = busy && queue.rows.length ? connection.turn?.codexSelection?.single?.id : undefined
+  const readTarget = (state: ReturnType<typeof useGenerationCanvasStore.getState>) =>
+    targetId ? state.nodes.find(node => node.id === targetId) ?? null : null
+  const currentTarget = useGenerationCanvasStore(readTarget)
   const runtimeStatus = busy ? connection.status : ''
   const canSteer = busy && !!connection.steer
   const background = !busy ? connection.turn : null
@@ -398,14 +403,12 @@ export default function CanvasAssistantPanel({ onCollapsedChange, petFocus, petC
     } : message), projectId)
   }
   const queuedSteerError = (row: CanvasQueuedMessage, turn = connection.turn) => {
-    if (row.pinnedNodeId) return '这条消息引用了画布节点，等本轮结束后完整发送'
     if (row.canvasChoice) return '选项将在本轮结束后作为新消息发送'
     if (Object.keys(parseShotBlockingModelChoice(row.text)).length) return '站位模型选择将在本轮结束后作为新消息发送'
     const canvas = useGenerationCanvasStore.getState()
     const question = canvas.generationAiMessages.at(-1)?.canvasActivity?.filter(activity => activity.question).at(-1)?.question
     if (question && !question.answer) return '对这个问题的补充会在本轮结束后发送'
     if (!turn?.assetFeedback && canvasAssetFeedback(row.text, canvas.nodes, row.selectedNodeIds ?? canvas.selectedNodeIds, canvasId, question)) return '资产提示词咨询会在本轮结束后单独处理'
-    if (row.attachments?.length || row.nativeSkill) return '这条消息含附件或 Skill，等本轮结束后完整发送'
     if (!native && turn && JSON.stringify(row.hermesModel) !== JSON.stringify(turn.hermesModel)) return '这条消息的模型或档位与当前轮不同，请等本轮结束后按原配置发送'
     return native && turn && (row.model !== turn.model || row.reasoningEffort !== turn.reasoningEffort || row.contextWindow !== turn.contextWindow)
       ? '这条消息的模型或档位与当前轮不同，请等本轮结束后按原配置发送' : undefined
@@ -426,15 +429,24 @@ export default function CanvasAssistantPanel({ onCollapsedChange, petFocus, petC
     return next?.mode === 'cardDraft' || next?.mode === 'cardWrite' ||
       !!(turn.assetFeedbackNodeId && next?.target && turn.assetFeedbackNodeId !== next.target.id)
   }
+  const queueAction = (row: CanvasQueuedMessage, target = currentTarget) => {
+    const turn = connection.turn
+    if (!turn) return {}
+    const reason = queuedInputError(row, turn.codexSelection, target ?? undefined)
+    if (reason && turn.codexSelection) return { reason }
+    if (needsFreshScope(row, turn)) return { fresh: true }
+    return { reason: reason || queuedSteerError(row, turn) }
+  }
   const sendQueued = async (id: string) => {
     if (paused || preview) return
     const { turn, steer, steerMode } = readConnection()
     if (turn !== connection.turn || steerMode !== connection.steerMode) return
     if (turn && (!steer || turn.scope !== queue.scope)) return
     const existing = queue.rows.find(row => row.id === id)
-    if (existing?.attachmentError) return
-    const restart = !!existing && needsFreshScope(existing, turn)
-    if (turn && existing && !restart && queuedSteerError(existing, turn)) return
+    if (!existing || existing.attachmentError) return
+    // Recheck the live node even if a store edit has not rendered yet.
+    const { fresh: restart, reason } = queueAction(existing, readTarget(useGenerationCanvasStore.getState()))
+    if (reason) return
     const row = queue.claim(id)
     if (!row) return
     if (restart && turn?.stopForScopeChange) {
@@ -629,7 +641,7 @@ export default function CanvasAssistantPanel({ onCollapsedChange, petFocus, petC
     <div className="canvas-assistant__writing-pane">
     {petChat?.reference && !preview && <PetReference id={petChat.reference.nodeId} release={petChat.release} />}
     {!preview ? <CanvasAssistantQueue key={queue.scope} rows={queue.rows} busy={!!connection.turn} canSteer={canSteer}
-      interrupt={canSteer && connection.steerMode === 'interrupt'} paused={paused} steerError={queuedSteerError} needsFreshScope={needsFreshScope}
+      interrupt={canSteer && connection.steerMode === 'interrupt'} paused={paused} queueAction={queueAction}
       getChoice={queuedChoice}
       onSend={id => { void sendQueued(id) }} onDelete={discardQueuedMessage} onEditStart={queue.startEdit}
       onEdit={queue.edit} onEditCancel={queue.cancelEdit} /> : null}

@@ -45,7 +45,7 @@ function LocalBrowserPreview({ asset, active, playSize, tileSize }: { asset: Ass
   return <div ref={ref} data-asset-browser-preview="true" className="relative h-full w-full bg-oxlyc-ink-05">
     {nearby ? <AssetThumbnail url={asset.renderUrl} kind={asset.kind === 'video' ? 'video' : 'image'} active={active}
       profile={profile} onPreview={onPreview} alt={asset.name} className="h-full w-full object-cover text-caption text-oxlyc-ink-60"
-      pendingLabel={t('settings.performance.pending')} failureLabel={t('settings.performance.coverFailed')} /> : null}
+      pendingLabel={t('settings.performance.pending')} failureLabel={t(asset.kind === 'video' ? 'settings.performance.coverFailed' : 'settings.performance.imageFailed')} /> : null}
     {asset.kind === 'video' ? <span className="pointer-events-none absolute inset-0 grid place-items-center"><span className="rounded-full bg-black/60 p-2 text-white"><IconPlayerPlayFilled size={playSize} /></span></span> : null}
     {asset.kind === 'video' && typeof duration === 'number' ? <span className="pointer-events-none absolute bottom-1 right-1 rounded bg-black/70 px-1 text-xs text-white">{Math.floor(duration / 60)}:{String(Math.floor(duration % 60)).padStart(2, '0')}</span> : null}
   </div>

@@ -8,6 +8,7 @@ import { projectDirById } from '../../projects/repository'
 import { getSettingsRoot } from '../../settings/settingsRoot'
 import { findRecentWorkspace } from '../../workspace/workspaceRegistry'
 import { assertProjectNotResetting } from '../../projects/projectResetGuard'
+import { prepareSkillFolder } from './prepareSkillFolder'
 import { safeCodexError } from '../codexAgent/rpcClient'
 import { registerNativeCanvasWork } from './activity'
 import { runNativeCanvasTurn } from './runtime'
@@ -198,6 +199,7 @@ export function registerNativeCanvasIpc(deps: NativeCanvasIpcDeps = {}): void {
     return result
   })
   ipcMain.handle('oxlyc:native-canvas:skills', () => listNativeCanvasSkills())
+  ipcMain.handle('oxlyc:native-canvas:prepare-skill-folder', prepareSkillFolder)
   ipcMain.handle('oxlyc:native-canvas:rename-skill', (event, id: unknown, displayName: unknown) => {
     if (event.senderFrame?.parent) throw new Error('请在主窗口中修改 Skill 名称')
     if (typeof id !== 'string' || typeof displayName !== 'string') throw new Error('无效的 Skill 标识或显示名称')

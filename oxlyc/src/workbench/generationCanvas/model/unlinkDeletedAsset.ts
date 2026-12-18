@@ -4,6 +4,13 @@ import { videoReferenceListRanges } from '../../../../electron/shared/drama/scen
 import { parseOxlycLocalAssetUrl } from '../../../../electron/shared/oxlycLocalAssetUrl'
 import type { GenerationCanvasNode, GenerationCanvasSnapshot, GenerationNodeResult } from './generationCanvasTypes'
 
+/** Whole cards, including all their versions. Node identities are scoped to their own scene. */
+export type LibraryRemoval = {
+  ids: ReadonlySet<string>
+  sources: ReadonlyMap<string, ReadonlyMap<string, string>>
+  images: ReadonlyMap<string, string>
+}
+
 type Target = {
   projectId: string
   canvasId: string
@@ -12,6 +19,7 @@ type Target = {
   deletedFinalIds?: readonly string[]
   urls: readonly string[]
   fileDeleted?: boolean
+  library?: LibraryRemoval
 }
 type Row = Record<string, unknown>
 const text = (value: unknown) => typeof value === 'string' ? value.trim() : ''
@@ -75,6 +83,7 @@ function cleanValues(value: unknown, drop: (value: string) => boolean, richText 
  */
 export function unlinkDeletedAsset(snapshot: GenerationCanvasSnapshot, target: Target): GenerationCanvasSnapshot {
   const { projectId, canvasId, fileDeleted } = target
+  const library = fileDeleted ? undefined : target.library
   const assetId = fileDeleted ? undefined : target.assetId
   const deletedFinals = new Set(fileDeleted ? target.deletedFinalIds : undefined)
   const key = (value: unknown) => {
@@ -84,7 +93,8 @@ export function unlinkDeletedAsset(snapshot: GenerationCanvasSnapshot, target: T
   }
   const files = new Set(target.urls.map(key).filter(Boolean))
   const deleted = (url: unknown) => files.has(key(url))
-  const family = (id: unknown) => !!assetId && (id === assetId || text(id).startsWith(assetId + ':image:'))
+  const family = (id: unknown) => library ? library.ids.has(text(id).split(':image:')[0]) :
+    !!assetId && (id === assetId || text(id).startsWith(assetId + ':image:'))
   // An older version may still be pinned by its own immutable card ID. Its suffix can be a
   // media key, a URL or an opaque legacy token. Unknown versions are never assumed to be the final.
   const versions = new Set<string>()
@@ -96,7 +106,7 @@ export function unlinkDeletedAsset(snapshot: GenerationCanvasSnapshot, target: T
       return deleted(media) || files.has('local:' + media)
     } catch { return false }
   }
-  const sources = new Set<string>()
+  const sources = new Set(library?.sources.get(canvasId)?.keys())
   const lostResults = new Set<string>()
   const byId = new Map(snapshot.nodes.map(node => [node.id, node]))
   if (!fileDeleted && target.sourceNodeId) sources.add(target.sourceNodeId)
@@ -109,19 +119,28 @@ export function unlinkDeletedAsset(snapshot: GenerationCanvasSnapshot, target: T
         if (!row) continue
         if (deleted(row.url || row.providerUrl || row.thumbnailUrl)) lostResults.add(node.id + ':' + row.id)
       }
-    } else {
+    } else if (!library) {
       const ids = [meta?.dramaAssetId, meta?.assetId, meta?.dramaImageVersionId]
       const url = node.result?.url
       if (deleted(url)) for (const id of ids) if (family(id)) versions.add(text(id))
       if (owns(meta?.dramaFollowCardId) || (files.size && url ? deleted(url) && ids.some(family) : ids.some(owns))) sources.add(node.id)
     }
   }
-  if (!files.size && !sources.size && !assetId && !deletedFinals.size) return snapshot
+  if (!files.size && !sources.size && !assetId && !deletedFinals.size && !library?.ids.size) return snapshot
   const sourceRef = (value: string) => sources.has(value) || lostResults.has(value) ||
-    !fileDeleted && typeof value === 'string' && value.includes(':') && sources.has(value.split(':')[0])
-  const localSource = (row: Row) => (!row.canvasId || row.canvasId === canvasId) &&
-    (sources.has(text(row.nodeId)) || text(row.id).startsWith('node:' + canvasId + ':') &&
-      sources.has(text(row.id).slice(('node:' + canvasId + ':').length)))
+    !fileDeleted && typeof value === 'string' && value.includes(':') && !byId.has(value) && sources.has(value.split(':')[0])
+  const boundSource = (row: Row) => {
+    const scene = text(row.canvasId) || canvasId
+    const prefix = 'node:' + scene + ':'
+    const id = text(row.id)
+    let nodeId = text(row.nodeId)
+    if (id.startsWith(prefix) && !(scene === canvasId ? sources : library?.sources.get(scene))?.has(nodeId)) nodeId = id.slice(prefix.length)
+    return { scene, nodeId }
+  }
+  const localSource = (row: Row) => {
+    const { scene, nodeId } = boundSource(row)
+    return scene === canvasId ? sources.has(nodeId) : !!library?.sources.get(scene)?.has(nodeId)
+  }
   const incoming = new Map<string, string[]>()
   const edges = snapshot.edges.filter(edge => {
     if (!incoming.has(edge.target)) incoming.set(edge.target, [])
@@ -133,6 +152,7 @@ export function unlinkDeletedAsset(snapshot: GenerationCanvasSnapshot, target: T
     const meta: Row = { ...node.meta }
     const bindings = rows(meta.videoAssetBindings)
     const magic = rows(meta.magicReferenceBindings)
+    const director = library ? [...rows(meta.directorReferenceBindings), ...rows(meta.crewReferenceRequests)] : []
     const removed = new Set<Row>()
     const detached = new Set<Row>()
     const changedBindings = new Map<Row, Row>()
@@ -156,20 +176,35 @@ export function unlinkDeletedAsset(snapshot: GenerationCanvasSnapshot, target: T
     // relationship from a matching path alone, even when the same URL is a final in another scene.
     const rememberSource = (id: string) => {
       const source = byId.get(id)
-      const url = source?.result?.url
+      const url = source?.result?.url || library?.sources.get(canvasId)?.get(id)
       remember(sources.has(id), url, source?.title, source?.meta?.dramaDisplayName)
       if (sources.has(id) && !url) for (const file of files) keys.add(file)
     }
     for (const id of incoming.get(node.id) ?? []) rememberSource(id)
-    if (!fileDeleted) for (const ref of node.references ?? []) {
+    const oldReferences = Array.isArray(node.references) ? node.references : undefined
+    if (!fileDeleted) for (const ref of oldReferences ?? []) {
       if (!sourceRef(ref)) continue
-      const [id, ...suffix] = ref.split(':')
+      const [id, ...suffix] = sources.has(ref) ? [ref] : ref.split(':')
       if (!suffix.length) rememberSource(id)
       else {
-        const url = byId.get(id)?.history?.find(item => item.id === suffix.join(':'))?.url
+        const history = byId.get(id)?.history
+        const url = Array.isArray(history) ? history.find(item => item?.id === suffix.join(':'))?.url : undefined
         if (url && files.size && !deleted(url)) preservedResults.set(ref, url)
         remember(!preservedResults.has(ref), url)
       }
+    }
+    // Legacy director imports store their own asset IDs. Keep untouched tags when
+    // another surviving binding uses the same name, even when it shares the file.
+    const directorTags = new Set<string>()
+    for (const row of director) {
+      const id = text(row.assetId)
+      const remove = family(id) || sources.has(id) || !!id && (incoming.get(node.id) ?? []).some(source =>
+        sources.has(source) && byId.get(source)?.meta?.assetId === id)
+      if (remove) {
+        removed.add(row)
+        if (row.tag) directorTags.add(text(row.tag))
+      }
+      remember(remove, row.url || library?.images.get(id), row.name, row.tag)
     }
     for (const row of [...bindings, ...magic]) {
       const url = text(row.imageUrl || row.url)
@@ -206,9 +241,18 @@ export function unlinkDeletedAsset(snapshot: GenerationCanvasSnapshot, target: T
           changedBindings.set(row, next)
         }
       }
-      remember(remove, url, row.tag, row.name)
+      // Imported nodes can still store the canonical tag while the shot uses the card's display name.
+      // Only take additional spellings from the explicitly bound node, never from a same-file neighbour.
+      if (library && source) remember(remove, url, row.tag, row.name, source.meta?.dramaDisplayName, source.title)
+      else remember(remove, url, row.tag, row.name)
       // Older imports stored just the card ID, without a file on the binding.
-      if (remove && !url && !fileDeleted) {
+      if (!url && library) {
+        const { scene, nodeId } = boundSource(row)
+        const image = library.sources.get(scene)?.get(nodeId) || source?.result?.url ||
+          library.images.get(text(row.imageVersionId)) || library.images.get(text(row.id)) ||
+          library.images.get(text(row.followCardId)) || library.images.get(nodeId.replace(/^project-asset:/, ''))
+        remember(remove, image)
+      } else if (remove && !url && !fileDeleted) {
         if (localSource(row)) rememberSource(text(row.nodeId))
         else for (const file of files) keys.add(file)
       }
@@ -221,8 +265,8 @@ export function unlinkDeletedAsset(snapshot: GenerationCanvasSnapshot, target: T
     const surviving = new Map<string, number>()
     const renumber = new Map<Row, number>()
     const labels = [...names].filter(name => !otherNames.has(name)).sort((a, b) => b.length - a.length)
-    const ranges = labels.length && node.prompt ? videoReferenceListRanges(node.prompt) : []
-    const prompt = node.prompt?.replace(/@(?:\[asset:([^\]\r\n]+)\])?/gu, (marker, payload, index: number, full: string) => {
+    const ranges = labels.length && typeof node.prompt === 'string' ? videoReferenceListRanges(node.prompt) : []
+    const prompt = typeof node.prompt !== 'string' ? node.prompt : node.prompt.replace(/@(?:\[asset:([^\]\r\n]+)\])?/gu, (marker, payload, index: number, full: string) => {
       const tail = full.slice(index + marker.length)
       if (!payload) {
         if (!labels.length || ranges.length && !ranges.some(range => index >= range.start && index < range.end)) return marker
@@ -247,16 +291,20 @@ export function unlinkDeletedAsset(snapshot: GenerationCanvasSnapshot, target: T
       const name = text(owner?.name || logical?.name)
       return name && !tail.trimStart().startsWith(name) ? name.replace(/^@/, '') : ''
     })
-    const references = node.references?.map(value => preservedResults.get(value) ?? value).filter(value => !dropRef(value))
-    const lostRefs = preservedResults.size > 0 || references?.length !== node.references?.length
+    const references = oldReferences?.map(value => preservedResults.get(value) ?? value).filter(value => !dropRef(value))
+    const lostRefs = preservedResults.size > 0 || references?.length !== oldReferences?.length
     const contentJson = cleanValues(node.contentJson, dropUrl, true) as GenerationCanvasNode['contentJson']
     let changed = false
     for (const [field, value] of Object.entries(meta)) {
       let clean: unknown = value
-      if (Array.isArray(value) && (field === 'videoAssetBindings' || field === 'magicReferenceBindings')) {
+      if (Array.isArray(value) && (field === 'videoAssetBindings' || field === 'magicReferenceBindings' ||
+        library && (field === 'directorReferenceBindings' || field === 'crewReferenceRequests'))) {
         if (value.some(row => removed.has(row) || detached.has(row) || changedBindings.has(row) || renumber.has(row)))
           clean = value.filter(row => !removed.has(row) && !detached.has(row))
             .map(row => renumber.has(row) ? { ...row, ordinal: renumber.get(row) } : changedBindings.get(row) ?? row)
+      } else if (field === 'directorReferenceTags' && directorTags.size && Array.isArray(value)) {
+        const keep = value.filter(tag => !directorTags.has(tag) || otherNames.has(text(tag).replace(/^@/, '')))
+        if (keep.length !== value.length) clean = keep
       } else if (field === 'magicReferencePendingChoices' && Array.isArray(value)) {
         const keep = value.filter(row => !row || !(localSource(row) || dropUrl(text(row.url)) || !row.nodeId && labels.includes(row.name)))
         if (keep.length !== value.length) clean = keep

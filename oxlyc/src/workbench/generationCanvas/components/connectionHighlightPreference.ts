@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from 'react'
+import { preference } from './canvasPreference'
 import { FLORAL_STYLES, TECH_STYLES } from './connectionThemes'
 
 // Preserve the stored ids. The first tone keeps the outline off, independently
@@ -25,38 +25,6 @@ export type FlowStyle = typeof FLOW_STYLES[number]
 export type FlowColor = typeof FLOW_COLORS[number]
 export type ConnectionFlow = { style: Exclude<FlowStyle, 'off'>; color: FlowColor; speed: number }
 export const connectionFlowRate = (speed: number) => .4 + .15 * speed
-
-function preference<T extends string | number | boolean>(key: string, fallback: T, parse: (raw: string) => T | undefined) {
-  const listeners = new Set<() => void>()
-  let sessionValue: T | undefined
-  function read() {
-    if (sessionValue !== undefined) return sessionValue
-    if (typeof window === 'undefined') return fallback
-    try {
-      const value = window.localStorage.getItem(key)
-      return value === null ? fallback : parse(value) ?? fallback
-    } catch { return fallback }
-  }
-  function set(value: T) {
-    const next = parse(String(value)) ?? fallback
-    try {
-      window.localStorage.setItem(key, String(next))
-      sessionValue = undefined
-    } catch { sessionValue = next }
-    listeners.forEach(listener => listener())
-  }
-  function subscribe(listener: () => void) {
-    const sync = (event: StorageEvent) => {
-      if (event.key !== key && event.key !== null) return
-      sessionValue = undefined
-      listener()
-    }
-    window.addEventListener('storage', sync)
-    listeners.add(listener)
-    return () => { listeners.delete(listener); window.removeEventListener('storage', sync) }
-  }
-  return { read, set, useValue: () => useSyncExternalStore(subscribe, read, () => fallback) }
-}
 
 const color = preference<ConnectionHighlightColor>('oxlyc.connection-highlight-color.v1', 'default',
   raw => CONNECTION_HIGHLIGHT_COLORS.find(option => option.id === raw)?.id)

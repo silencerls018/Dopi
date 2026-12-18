@@ -4,7 +4,7 @@ import type { GenerationCanvasNode } from '../model/generationCanvasTypes'
 import { buildProjectReferenceCandidates } from './magicReferenceLinks'
 import { manualReferenceIntents } from './manualMagicReferences'
 import { buildDramaCardReference } from '../../../../electron/shared/drama/cardReference'
-import { manualLinkCandidate, missingReferenceIssue, offersReferenceChoice } from './manualReferenceReport'
+import { manualLinkCandidate, missingReferenceIssue, offersReferenceChoice, unusedBlockingFrame } from './manualReferenceReport'
 
 const url = (path: string) => 'oxlyc-local://asset/project/' + path
 const image = (id: string, title: string, file: string): GenerationCanvasNode => ({
@@ -18,6 +18,27 @@ const shot = (prompt: string): GenerationCanvasNode => ({ id: 'shot', kind: 'vid
   prompt, meta: { archetype: { id: 'libtv-seedance-25', modeId: 'multimodal' } } })
 
 describe('smart-link picker', () => {
+  it('offers to replace only a leftover last-frame link, never a pinned file, hand-drawn line or group', () => {
+    const file = url('tail.png')
+    const frame = { ...image('old', '站位', file), kind: 'image' as const,
+      result: { id: 'frame-last-123', type: 'image' as const, url: file, createdAt: 1 } }
+    const binding = { canvasId: 'here', nodeId: frame.id, name: frame.title, url: file, addedName: true, ordinal: 0 }
+    const target = { ...shot('[素材引用]\n@道具'), meta: { modelVendor: 'doubao-native-video',
+      modelKey: 'doubao-native-video/seedance-2.0-mini', nativeMedia: { id: 'seedance-2.0-mini', modes: ['image_to_video'], maxReferences: 1 },
+      magicReferenceBindings: [binding] } }
+    const edge = { id: 'input', source: frame.id, target: target.id, mode: 'reference' as const }
+    const find = (node: GenerationCanvasNode, options = {}) => unusedBlockingFrame(node, [node, frame], [{ ...edge, ...options }], 'here')
+    expect(find(target)).toBe(file)
+    expect(find(target, { viaGroupId: 'group' })).toBeUndefined()
+    expect(find(target, { viaPromptReference: true })).toBeUndefined()
+    expect(find({ ...target, prompt: '@站位' })).toBeUndefined()
+    expect(find({ ...target, prompt: encodeMention(file) })).toBeUndefined()
+    expect(find({ ...target, meta: { ...target.meta, magicReferenceBindings: [] } })).toBeUndefined()
+    expect(find({ ...target, meta: { ...target.meta, videoAssetBindings: [{ imageUrl: file, referencePolicy: 'pinned' }] } })).toBeUndefined()
+    expect(find({ ...target, status: 'running' })).toBeUndefined()
+    expect(find({ ...target, meta: { ...target.meta, nativeMedia: { ...target.meta.nativeMedia, maxReferences: 2 } } })).toBeUndefined()
+  })
+
   it('offers the uploaded portrait and the scene’s published role alias before and after either is linked', () => {
     const role = '恩芭'
     const upload = image('upload', role, url('upload.png'))

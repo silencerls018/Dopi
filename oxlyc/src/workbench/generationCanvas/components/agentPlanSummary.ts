@@ -49,7 +49,7 @@ export type AgentPlanSummary = {
   connectCallId: string | null
 }
 
-/** 轨迹层（T3 计划卡分组）：由 kind 纯函数推导，与 trajectoryLayout 同规则。 */
+/** 计划卡的展示分组由 kind 推导，画布位置由工作流整理器计算。 */
 export type AgentPlanLayer = 'reference' | 'keyframe' | 'video'
 
 export function planNodeLayer(node: Pick<PlannedNode, 'kind'>): AgentPlanLayer | null {

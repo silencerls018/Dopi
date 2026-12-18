@@ -12,7 +12,9 @@ import { projectDirById } from '../projects/repository'
 import { assertInsideWorkspace, resolveWorkspaceRelativePath } from '../workspace/workspacePaths'
 import { maxDramaImageBytes, readDramaDocument, saveDramaImage, writeDramaDocument } from './libraryStore'
 import { prepareNamedDramaImage } from './namedImage'
-import { readDramaVideoAssets } from './videoAssetDirectory'
+import { recoverDramaOriginal } from './recoverOriginal'
+import { broadcastAssetsUpdated } from '../assets/assetEvents'
+import { readDramaDirectoryState } from './videoAssetDirectory'
 import { mayHaveShotBoard } from '../sceneBlocking/store'
 import { archiveByteLimit, buildDramaBackup, restoreDramaBackup } from './libraryBackup'
 import { readWritingSkillResource, resolveDramaPromptSkill, resolveDramaSkill } from './skillBinding'
@@ -157,10 +159,10 @@ export function registerDramaLibraryIpc(): void {
     finally { release() }
   })
   ipcMain.handle('oxlyc:drama-assets:analyses', (_e, id: string) => listProjectAnalyses(projectRoot(id), id))
-  ipcMain.handle('oxlyc:drama-assets:video-directory', (_event, id: string, checkForBoard?: boolean) => {
+  ipcMain.handle('oxlyc:drama-assets:video-directory', (_event, id: string, mode?: boolean | 'library') => {
     const root = projectRoot(id)
-    const cards = readDramaVideoAssets(root, id)
-    return checkForBoard === true ? { cards, mayHaveShotBoard: mayHaveShotBoard(root) } : cards
+    const state = readDramaDirectoryState(root, id)
+    return mode === true ? { ...state, mayHaveShotBoard: mayHaveShotBoard(root) } : mode === 'library' ? state : state.cards
   })
   ipcMain.handle('oxlyc:drama-assets:analysis', (_e, id: string, task: string) => detail(requireAnalysis(projectRoot(id), id, task)))
   ipcMain.handle('oxlyc:drama-assets:analysis-prompts', (_e, id: string, task: string, revision: number, raw: Record<string, unknown>) =>
@@ -287,6 +289,15 @@ export function registerDramaLibraryIpc(): void {
   })
   ipcMain.handle('oxlyc:drama-assets:prepare-named-image', (_event, projectId: string, mediaKey: string, name: string) =>
     prepareNamedDramaImage(projectRoot(projectId), mediaKey, name))
+  ipcMain.handle('oxlyc:drama-assets:recover-original', async (event, projectId: string, mediaKey: string) => {
+    const result = await recoverDramaOriginal(projectId, mediaKey, () => {
+      if (event.sender.isDestroyed() || event.senderFrame !== event.sender.mainFrame || projectIdFromUrl(event.sender.getURL()) !== projectId)
+        throw new Error('请在原项目中找回图片。')
+      return projectRoot(projectId)
+    })
+    if (result === 'restored') broadcastAssetsUpdated(projectId)
+    return result
+  })
   ipcMain.handle('oxlyc:drama-assets:export', async (_event, projectId: string, suggestedName: string, contents: string) => {
     const root = projectRoot(projectId)
     const name = path.basename(suggestedName)

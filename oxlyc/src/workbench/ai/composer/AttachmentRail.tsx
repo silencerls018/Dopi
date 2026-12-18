@@ -1,4 +1,4 @@
-import { IconFile, IconFileText, IconPhoto, IconTable, IconX } from '@tabler/icons-react'
+import { IconFile, IconFileText, IconPhoto, IconPuzzle, IconTable, IconX } from '@tabler/icons-react'
 import { useTranslation } from 'react-i18next'
 import { OxlycLoadingMark } from '../../../design'
 import { cn } from '../../../utils/cn'
@@ -85,6 +85,10 @@ function AttachmentChip({
     )
   }
 
+  const skill = attachment.skillFileCount !== undefined
+  const caption = skill
+    ? attachment.skillFileCount ? t('runtime.attachments.packedSkill', { count: attachment.skillFileCount }) : t('runtime.attachments.packingSkill')
+    : [attachmentTypeLabel(attachment.fileName, attachment.contentType), formatAttachmentSize(attachment.sizeBytes)].filter(Boolean).join(' · ')
   return (
     <div
       className={cn(
@@ -95,19 +99,12 @@ function AttachmentChip({
       data-attachment-status={attachment.status}
     >
       <span className="grid size-7 shrink-0 place-items-center rounded-oxlyc-sm bg-oxlyc-ink-10 text-oxlyc-ink-60">
-        {uploading ? <OxlycLoadingMark size={15} /> : <FileGlyph fileName={attachment.fileName} />}
+        {uploading ? <OxlycLoadingMark size={15} /> : skill ? <IconPuzzle size={16} stroke={1.5} /> : <FileGlyph fileName={attachment.fileName} />}
       </span>
       <span className="flex min-w-0 flex-col">
         <span className="truncate text-body-sm text-oxlyc-ink">{attachment.fileName}</span>
         <span className="truncate text-micro text-oxlyc-ink-60">
-          {error
-            ? t('creationAi.attachmentRail.uploadFailed')
-            : [
-                attachmentTypeLabel(attachment.fileName, attachment.contentType),
-                formatAttachmentSize(attachment.sizeBytes),
-              ]
-                .filter(Boolean)
-                .join(' · ')}
+          {error ? t('creationAi.attachmentRail.uploadFailed') : caption}
         </span>
       </span>
       {readOnly ? null : (

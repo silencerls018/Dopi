@@ -91,7 +91,7 @@ describe('workflow layout in the actual canvas store', () => {
       node('legacy', { size: undefined, kind: 'audio' }), node('unknown', { size: undefined, kind: 'future' as GenerationCanvasNode['kind'] })]
     const active = canvasLayoutMetrics(nodes)
     expect(active.busyNodeIds).toEqual(['tool'])
-    expect(active.sizes.legacy).toEqual({ width: 520, height: 88 })
+    expect(active.sizes.legacy).toEqual({ width: 520, height: 72 })
     expect(active.sizes.unknown.width).toBeGreaterThan(0)
     expect(canvasLayoutMetrics(nodes, 'background').busyNodeIds).toEqual(['queued', 'tool'])
   })

@@ -13,6 +13,12 @@ const node = { id: 'frame', kind: 'image', title: '落日', prompt: '海边栈�
 const documentActions = ['assets', 'storyboard', 'imageNodes', 'videoNodes']
 
 describe('attachment action routing', () => {
+  it('offers document tools for a pinned rich text node even when the writing box is empty', () => {
+    const pin: GenerationCanvasNode = { ...node, kind: 'text', result: undefined, prompt: '',
+      contentJson: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: '第一场' }] }] } }
+    expect(attachmentActions([], pin)).toEqual(documentActions)
+    expect(attachmentActions([], { ...pin, prompt: '续写', contentJson: { type: 'doc', content: [] } })).toEqual([])
+  })
   it('passes an icon as a project-owned file and never substitutes the empty text node', async () => {
     const script: GenerationCanvasNode = { ...node, kind: 'text', prompt: '', result: undefined,
       meta: { source: 'script-file', scriptUrl: text.url, fileName: '对白.fdx', scriptSizeBytes: 1024 } }

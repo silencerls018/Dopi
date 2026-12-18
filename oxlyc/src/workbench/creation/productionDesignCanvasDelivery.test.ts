@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import { useGenerationCanvasStore } from '../generationCanvas/store/generationCanvasStore'
+import { planTidyCategory } from '../generationCanvas/store/tidyCanvasLayout'
 import { useWorkbenchStore } from '../workbenchStore'
 import { deliverProductionDesignToCanvas, diagnoseProductionDesignCanvasPayload, parseProductionDesignCanvasPayload } from './productionDesignCanvasDelivery'
 import { deliverDirectorPromptToCanvas, parseFinalVideoPromptsPayload } from './directorPromptCanvasDelivery'
@@ -35,6 +36,23 @@ describe('productionDesignCanvasDelivery', () => {
     expect(deliverProductionDesignToCanvas(diagnosis.payload!, { reveal: false }).skippedNodes).toBe(3)
     expect(useGenerationCanvasStore.getState().nodes.map(node => ({ title: node.title, status: node.status, tag: node.meta?.referenceTag })))
       .toEqual(names.map(title => ({ title, status: 'idle', tag: `@${title}` })))
+  })
+
+  it('同一场次的多个美术子组按整理画布的规则整批排版', () => {
+    const base = parseProductionDesignCanvasPayload(response)!
+    const payload = { ...base, asset_groups: ['张三', '李四'].map(name => ({
+      ...base.asset_groups[0], name, groupKey: 'characters-' + name,
+      nodes: ['正面', '侧面', '背面', '全景'].map((view, index) => ({
+        assetId: name + view, referenceTag: '@' + name + view, title: name + view, prompt: name + view,
+        params: { aspect_ratio: index === 3 ? '16:9' : '9:16' },
+      })),
+    })) }
+    expect(deliverProductionDesignToCanvas(payload, { reveal: false }).createdNodes).toBe(8)
+    const store = useGenerationCanvasStore.getState()
+    const tidy = planTidyCategory(store, { mode: 'flow', categoryId: 'shots', targetAspect: 1.6 })
+    expect(store.groups).toHaveLength(3)
+    expect(tidy.summary.beforeOverlapCount).toBe(0)
+    for (const node of store.nodes) expect(node.position).toEqual(tidy.positions.get(node.id))
   })
 
   it('指出坏节点的具体字段且不交付半包，不把引用名静默改成另一标题', () => {

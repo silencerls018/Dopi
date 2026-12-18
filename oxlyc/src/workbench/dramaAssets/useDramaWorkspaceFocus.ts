@@ -36,7 +36,7 @@ export function useDramaWorkspaceFocus({ content, sceneTrigger, workspaceDocumen
       versions.focus({ preventScroll: true })
       versions.scrollIntoView({ block: 'start', inline: 'nearest' })
     }
-    else current.querySelector<HTMLElement>(panel === 'add' ? 'input[name="assetName"]' :
+    else current.querySelector<HTMLElement>(panel === 'add' ? '[data-upload-image]' : inspecting ? '[aria-label="关闭资产详情"]' :
       'button:not(:disabled), input:not(:disabled), [tabindex="0"]')?.focus({ preventScroll: true })
     if (!showReport) sceneTrigger.current = null
     return () => {

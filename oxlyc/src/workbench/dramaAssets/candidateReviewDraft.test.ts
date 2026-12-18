@@ -1,5 +1,6 @@
-import { describe, expect, it } from 'vitest'
-import { candidateImage, commitCandidateChoices, dramaCandidateRemovalIssue, removeDramaCandidate, setCandidateChoice } from './candidateReviewDraft'
+import { describe, expect, it, vi } from 'vitest'
+import { candidateImage, commitCandidateChoices, dramaCandidateRemovalIssue, removeDramaCandidate, setCandidateChoice, unavailableCandidate } from './candidateReviewDraft'
+import { PREVIEW_SOURCE_UNAVAILABLE } from '../../../electron/media/previewCacheContract'
 import { effectiveDramaImage } from '../../../electron/shared/drama/imageVersions'
 import type { LibraryDocument } from './librarySession'
 import { importDramaMasterTable } from './model'
@@ -16,6 +17,26 @@ function fixture(): LibraryDocument {
   ])) }
 }
 describe('candidate review drafts', () => {
+  it('rechecks only the staged originals and distinguishes unavailable files from uncached previews', async () => {
+    const doc = fixture()
+    const local = (letter: string) => {
+      const key = '.oxlyc/drama-media/' + letter.repeat(64) + '.png'
+      return { ...image(key), url: 'oxlyc-local://asset/p/' + key }
+    }
+    const a = local('a'), b = local('b')
+    doc.generation[first].history = [a, local('c')]
+    doc.generation[second].history = [local('d'), b]
+    const choices = { [first]: { key: a.mediaKey }, [second]: { key: b.mediaKey } }
+    const before = structuredClone(doc)
+    const lookup = vi.fn().mockResolvedValueOnce([null, PREVIEW_SOURCE_UNAVAILABLE]).mockResolvedValue([null])
+    expect(await unavailableCandidate(doc, 'p', choices, { lookup })).toBe(second)
+    expect(lookup).toHaveBeenCalledExactlyOnceWith([a, b].map(({ url }) => ({ url, projectId: 'p', kind: 'image', profile: 'thumbnail' })))
+    expect(await unavailableCandidate(doc, 'p', { [first]: choices[first] }, { lookup })).toBeUndefined()
+    expect(doc).toEqual(before)
+    b.url = b.url.replace('asset/p/', 'asset/other/')
+    expect(await unavailableCandidate(doc, 'p', choices, { lookup })).toBe(second)
+    expect(lookup).toHaveBeenCalledTimes(2)
+  })
   it('removes a candidate and its own draft and version data from just the chosen asset', () => {
     const a = image('a'), b = image('b')
     const doc = fixture(), writing = { prompt: '底片', profile: { mode: 'builtin' as const, source: '', fingerprint: '' } }

@@ -8,7 +8,7 @@ async function verifyLayout({ app, surface, form, controls, temp }) {
   const win = await app.browserWindow(surface)
   // Electron captures the full physical window even when the CSS viewport is zoomed.
   const capture = async name => {
-    await surface.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+    await surface.evaluate(() => new Promise(resolve => window.requestAnimationFrame(() => window.requestAnimationFrame(resolve))))
     const png = await win.evaluate(async w => (await w.capturePage()).toPNG().toString('base64'))
     writeFileSync(path.join(temp, name), Buffer.from(png, 'base64'))
   }
@@ -19,8 +19,8 @@ async function verifyLayout({ app, surface, form, controls, temp }) {
       w.webContents.setZoomFactor(z)
       return w.getContentSize()
     }, [width, height, zoom])
-    await surface.waitForFunction(({ size, zoom }) => Math.abs(innerWidth - size[0] / zoom) < 2 &&
-      Math.abs(innerHeight - size[1] / zoom) < 2, { size, zoom })
+    await surface.waitForFunction(({ size, zoom }) => Math.abs(window.innerWidth - size[0] / zoom) < 2 &&
+      Math.abs(window.innerHeight - size[1] / zoom) < 2, { size, zoom })
     await capture('manual-asset-' + width + '.png')
     assert.ok(await form.evaluate(el => el.scrollWidth <= el.clientWidth + 1), 'Manual form fits without horizontal scrolling')
     for (const control of controls) {
@@ -60,7 +60,17 @@ export async function verifyManualAsset({ app, page, native, pageErrors, root, t
     await button(lib, '添加资产').click()
     await button(form, category).click()
     assert.ok(await confirm.isDisabled())
+    assert.ok(!await field('生成提示词').isVisible())
     await field('资产名称').fill(name)
+    assert.ok(await confirm.isDisabled(), 'A name alone cannot add an asset without an appearance')
+    if (await field('手填场次').isVisible()) {
+      await field('手填场次').fill('1-1')
+    } else {
+      await button(form, '选择所属场次').click()
+      await form.getByRole('checkbox', { name: /1-1/ }).check()
+      await button(form, '完成选择').click()
+    }
+    await button(form, '备注').click()
   }
   const picture = async file => {
     await button(form, '选择图片').click()
@@ -87,7 +97,8 @@ export async function verifyManualAsset({ app, page, native, pageErrors, root, t
   await form.getByText('@' + portrait + '（礼服）', { exact: false }).first().waitFor()
   assert.deepEqual(await read(), initial, 'Selecting an image does not commit a partial asset')
   if (native) await verifyLayout({ app, surface, form, temp,
-    controls: [button(form, '角色'), button(form, '更换图片'), field('资产名称'), field('造型'), field('生成提示词'), asFinal, confirm] })
+    controls: [button(form, '角色'), button(form, '更换图片'), field('资产名称'), field('手填场次'), button(form, '备注'),
+      field('造型'), field('生成提示词'), asFinal, confirm] })
   else await form.screenshot({ path: path.join(temp, 'manual-asset.png') })
   await save()
   await inspector.getByText(/已定稿/).first().waitFor()
@@ -98,7 +109,8 @@ export async function verifyManualAsset({ app, page, native, pageErrors, root, t
   assert.equal(character.subject, portrait)
   assert.equal(character.variant, '礼服')
   assert.equal(character.prompt, prompt)
-  assert.deepEqual(character.usages, [])
+  assert.deepEqual(character.usages.map(row => row.sceneId), ['1-1'])
+  assert.deepEqual(saved.document.library.scenes.map(row => row.id), ['1-1'])
   const approved = saved.document.generation[character.id]
   assert.equal(approved.status, 'ready')
   assert.ok(approved.selected.mediaKey)
@@ -161,9 +173,11 @@ export async function verifyManualAsset({ app, page, native, pageErrors, root, t
   }
   await importScript()
   const imported = (await read()).document
+  assert.deepEqual(imported.library.scenes.map(row => [row.id, row.name]), sample.scene_index.map(row => [row.sc, row.scname]))
   for (const old of library.assets) {
     const retained = imported.library.assets.find(asset => asset.id === old.id && !asset.archived)
     assert.equal(retained?.prompt, old.prompt, 'Script import must preserve ' + old.name)
+    assert.deepEqual(retained.usages.map(row => row.sceneId), ['1-1'])
     assert.deepEqual(imported.generation[old.id], generation[old.id])
   }
   const filter = reopened.getByRole('combobox', { name: '筛选场次' })
@@ -171,8 +185,10 @@ export async function verifyManualAsset({ app, page, native, pageErrors, root, t
   await button(reopened, '添加资产').click()
   const scopedForm = reopened.locator('section[aria-label="手动添加资产"]')
   await button(scopedForm, '道具').click()
+  await button(scopedForm, '选择所属场次').click()
   assert.ok(await scopedForm.getByRole('checkbox', { name: /1-2/ }).isChecked())
   assert.ok(!await scopedForm.getByRole('checkbox', { name: /1-1/ }).isChecked())
+  await button(scopedForm, '完成选择').click()
   await scopedForm.getByRole('textbox', { name: '资产名称', exact: true }).fill('纸灯笼')
   await button(scopedForm, '确认添加').click()
   await button(reopened, '关闭资产详情').click()
@@ -196,9 +212,11 @@ export async function verifyManualAsset({ app, page, native, pageErrors, root, t
   await button(roster, '添加资产').click()
   await button(scopedForm, '角色').click()
   await scopedForm.getByRole('textbox', { name: '资产名称', exact: true }).fill('夜班站长')
+  await button(scopedForm, '选择所属场次').click()
   assert.ok(await scopedForm.getByRole('checkbox', { name: /1-2/ }).isChecked())
   await scopedForm.getByRole('checkbox', { name: /1-1/ }).check()
   await scopedForm.screenshot({ path: path.join(temp, 'manual-asset-scenes.png') })
+  await button(scopedForm, '完成选择').click()
   await button(scopedForm, '确认添加').click()
   await button(reopened, '关闭资产详情').click()
   assert.equal(await selection.inputValue(), '1-2')

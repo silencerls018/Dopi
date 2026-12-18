@@ -1,7 +1,7 @@
 import type { GenerationCanvasNode } from '../model/generationCanvasTypes'
 import { useCanvasComposerPreference } from '../store/canvasComposerPreference'
 import { GENERATION_NODE_PLUGIN_BY_KIND } from './registry'
-import { INLINE_COMPOSER_MAX_HEIGHT } from '../../../../electron/shared/canvasInsertionGeometry'
+import { INLINE_COMPOSER_MAX_HEIGHT, INLINE_COMPOSER_SIDE_OUTSET } from '../../../../electron/shared/canvasInsertionGeometry'
 
 type InlineNode = Pick<GenerationCanvasNode, 'kind' | 'meta' | 'categoryId' | 'renderKind' | 'size' | 'prompt'>
 
@@ -9,8 +9,7 @@ export const INLINE_PROMPT_MAX_HEIGHT = 168 // Eight lines; pinned text and view
 export const INLINE_PORTRAIT_PROMPT_MAX_HEIGHT = 168
 export const INLINE_COMPOSER_DEFAULT_HEIGHT = 256
 export const INLINE_VIDEO_COMPOSER_DEFAULT_HEIGHT = 256
-export const INLINE_COMPOSER_SIDE_OUTSET = 46 // 36px control + 10px gap; shared with the pendant CSS.
-export { INLINE_COMPOSER_MAX_HEIGHT }
+export { INLINE_COMPOSER_MAX_HEIGHT, INLINE_COMPOSER_SIDE_OUTSET }
 export const INLINE_COMPOSER_LAYOUT_VERSION = 11
 
 export function inlineReferenceDock(node: Pick<GenerationCanvasNode, 'meta'>): 'left' | 'bottom' {

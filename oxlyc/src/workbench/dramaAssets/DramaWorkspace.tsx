@@ -11,6 +11,7 @@ import { PropProductionReview } from './PropProductionReview'
 import { decideProp, isProductionAsset } from '../../../electron/shared/drama/productionRules'
 import { SceneSupplementPanel } from './SceneSupplementPanel'
 import { ManualAssetPanel } from './ManualAssetPanel'
+import { sceneLabel } from './manualSceneChoice'
 import { addSceneSupplements } from '../../../electron/shared/drama/sceneSupplements'
 import { CharacterWardrobeBoard } from './CharacterWardrobeBoard'
 import { buildCharacterGroups, type CharacterGroup } from './characterLooks'
@@ -179,15 +180,14 @@ export default function DramaWorkspace({ projectId, request, ownerDocument, clos
   const productionId = doc?.library.scenes.some(s => s.id === productionScene) ? productionScene :
     doc && Object.entries(linkKnownCanvases(doc.library.scenes, canvases, doc.sceneCanvases)).find(([, id]) => id && id === activeCanvas)?.[0] || doc?.library.scenes[0]?.id || ''
   const scopedScene = view === 'production' ? productionId : scene
-  const sceneVariantGroups = React.useMemo(() => buildSceneVariantGroups(doc?.library.assets ?? [], doc?.library.scenes),
-    [doc?.library.assets, doc?.library.scenes])
   const sceneVersionByAsset = React.useMemo(() => {
     const index = new Map<string, { group: SceneVariantGroup; version: SceneVariant }>()
-    for (const group of sceneVariantGroups) {
+    const groups = (['scene', 'prop'] as const).flatMap(kind => buildSceneVariantGroups(doc?.library.assets ?? [], doc?.library.scenes, kind))
+    for (const group of groups) {
       for (const version of group.versions) index.set(version.asset.id, { group, version })
     }
     return index
-  }, [sceneVariantGroups])
+  }, [doc?.library.assets, doc?.library.scenes])
   const characterGroups = React.useMemo(() => doc ? buildCharacterGroups(doc, canvases) : [], [doc, canvases])
   const characterIndex = React.useMemo(() => {
     const index = new Map<string, { group: CharacterGroup; scenes: string[] }>()
@@ -516,7 +516,7 @@ export default function DramaWorkspace({ projectId, request, ownerDocument, clos
         <>
           {view === 'assets' && <div className="drama-views">
             <div className="drama-view-tools">
-              {doc && <button type="button" title="手动添加资产" disabled={!!error} onClick={() => setPanel('add')}>
+              {doc && <button type="button" title="添加角色、场景或道具" disabled={!!error} onClick={() => setPanel('add')}>
                 <IconPlus size={16} aria-hidden="true" /><span>添加资产</span>
               </button>}
               {doc?.library.assets.some(a => !a.archived && a.propProduction) &&
@@ -554,9 +554,7 @@ export default function DramaWorkspace({ projectId, request, ownerDocument, clos
               <select value={scene} onChange={(e) => setScene(e.target.value)}>
                 <option value="">全部场次</option>
                 {doc?.library.scenes.map((s) => (
-                  <option value={s.id} key={s.id}>
-                    {s.id} · {s.name}
-                  </option>
+                  <option value={s.id} key={s.id}>{sceneLabel(s)}</option>
                 ))}
               </select>
             </label>}
@@ -729,13 +727,18 @@ export default function DramaWorkspace({ projectId, request, ownerDocument, clos
           )}
           {inspecting && doc && selectedAsset && (
             <AssetInspector
-              asset={selectedAsset}
+              asset={selectedAsset} initialScene={scopedScene}
               canvasTarget={imageCanvasTarget}
               characterGroup={characterIndex.get(selectedAsset.id)?.group}
               sceneGroup={sceneVersionByAsset.get(selectedAsset.id)?.group}
               session={session}
               doc={doc}
               onLook={setSelected}
+              onRemoved={remaining => {
+                setSelected(remaining ?? '')
+                if (!remaining) { setRestoreFocus(''); setPanel(null) }
+                setMessage('已删除选中的资产和对应引用。原图保留在素材库。')
+              }}
               onScene={openScene}
               onGenerate={(id, text) => generate([id], { redo: !!text || !!doc.generation[id]?.history?.length, text })}
               onTurnaround={(assetId, source, text) => {

@@ -1,6 +1,7 @@
 import type { GenerationCanvasNode, GenerationResultType } from './generationCanvasTypes'
 import { parseOxlycLocalAssetUrl } from '../../../media/oxlycLocalAssetUrl'
 import { isScriptDocumentNode, scriptFormat } from './scriptDocument'
+import { canvasNodeText } from '../../../../electron/capabilityCore/canvasNodeText'
 
 export type CanvasChatAttachment = {
   fileName: string
@@ -25,7 +26,7 @@ export function buildNativeCanvasChatAttachment(node: GenerationCanvasNode | und
   if (isScriptDocumentNode(node) && (!output?.url || parseOxlycLocalAssetUrl(output.url)?.projectId !== scope.projectId)) return null
   if (output) return { ...output, source }
   return { source, fileName: `${node.title || '画布节点'}.md`, contentType: 'text/markdown',
-    content: [`# ${node.title || '画布节点'}`, `节点 ID：${node.id}`, `类型：${node.kind}`, '', '## 用户输入', node.prompt || '（尚未填写）'].join('\n') }
+    content: [`# ${node.title || '画布节点'}`, `节点 ID：${node.id}`, `类型：${node.kind}`, '', '## 用户输入', canvasNodeText(node) || '（尚未填写）'].join('\n') }
 }
 
 const MIME_BY_EXTENSION: Record<string, string> = {
@@ -78,7 +79,7 @@ export function buildCanvasChatAttachment(node: GenerationCanvasNode | undefined
     return { url, fileName, contentType: 'application/octet-stream', sizeBytes: typeof sizeBytes === 'number' ? sizeBytes : undefined }
   }
   if (node.kind === 'text') {
-    const content = node.prompt || ''
+    const content = canvasNodeText(node)
     if (!content.trim()) return null
     const metaName = stringMeta(node, 'fileName')
     return {

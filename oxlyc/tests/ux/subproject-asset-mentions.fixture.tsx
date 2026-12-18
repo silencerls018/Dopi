@@ -45,12 +45,60 @@ const local = asset('local-file', params.get('category') || 'prop', params.has('
 const nodes = params.has('missing') ? [target] : [target, local]
 const cards: DramaVideoAsset[] = []
 const edges: GenerationCanvasEdge[] = []
+let onChooseModel: (() => void) | undefined
+if (params.has('timedOutProp')) {
+  const imageUrl = 'oxlyc-local://asset/fixture/.oxlyc/drama-media/approved.png'
+  const prop = { id: 'approved', name, category: 'prop' as const, aliases: [], sceneIds: ['1-1'],
+    canvasIds: ['current'], imageUrl, finalImageUrl: imageUrl }
+  cards.push(prop)
+  local.status = 'recoverable'
+  local.meta = { assetId: 'legacy-prop', groupKey: 'script:prop:道具' }
+  const existing = { ...asset('existing', 'shots'), title: '站位' }
+  nodes.push(existing, { ...asset('approved', 'prop'), meta: { dramaAssetId: prop.id, dramaDisplayName: name },
+    result: { id: prop.id, type: 'image', url: imageUrl, createdAt: 1 } })
+  edges.push({ id: 'existing-edge', source: existing.id, target: target.id, mode: 'reference', order: 0 })
+  const videoAssetBindings = [{ id: local.meta.assetId, name, tag: name, nodeId: local.id, canvasId: 'current' }]
+  const multiImage = { ...target.meta, videoAssetBindings }
+  target.prompt = '[素材引用]\n@' + name + ' ' + name + '；\n\n[BGM & SOUND]'
+  target.meta = { modelVendor: 'doubao-native-video', modelKey: 'doubao-native-video/seedance-2.0-mini',
+    archetype: { id: 'doubao-native-video:doubao-native-video/seedance-2.0-mini', modeId: 'image_to_video' },
+    nativeMedia: { id: 'seedance-2.0-mini', modes: ['image_to_video'], maxReferences: 1 }, videoAssetBindings }
+  if (params.has('oldFrame')) {
+    existing.result!.id = 'frame-last-1234'
+    const bound = { nodeId: existing.id, canvasId: 'current', name: existing.title }
+    target.meta.magicReferenceBindings = [{ ...bound, ordinal: 0, url: existing.result!.url, addedName: true }]
+    target.meta.videoAssetBindings = [...videoAssetBindings, { ...bound, tag: existing.title,
+      id: 'node:current:' + existing.id, imageUrl: existing.result!.url }]
+  }
+  onChooseModel = () => graph.getState().updateNode(target.id, { meta: multiImage })
+}
 if (params.has('managedNames')) {
   const fileName = 'fe1eb5da'.repeat(8) + '.png'
   local.meta = { fileName }
   const imageUrl = location.origin + '/image/' + fileName
   cards.push({ id: 'portrait', name, category: 'character', aliases: [], roleNames: [name],
-    sceneIds: ['1-1'], canvasIds: ['current'], imageUrl, finalImageUrl: imageUrl })
+    sceneIds: ['1-1'], canvasIds: ['current'], imageUrl })
+}
+if (params.has('approvedRole')) {
+  const imageUrl = location.origin + '/image/approved.png'
+  cards.push({ id: 'role', name, category: 'character', aliases: [], roleNames: [name], sceneIds: ['1-3'],
+    canvasIds: [], imageUrl, finalImageUrl: imageUrl })
+  const imported = params.has('imported')
+  const url = local.result!.url!
+  local.categoryId = imported ? 'shots' : 'cast'
+  local.kind = imported ? 'asset' : 'image'
+  local.result!.id = 'fixture:.oxlyc/media/file.png'
+  local.meta = imported ? { fileName: name + '.png' } : { assetId: 'char-legacy' }
+  const bound = { nodeId: local.id, canvasId: 'current', name }
+  target.prompt = '[素材引用]\n' + (imported ? encodeMention(url) + ' ' + name : '@' + name) + ' ；'
+  target.meta = { ...target.meta, videoAssetBindings: [{ ...bound, tag: name, imageUrl: url,
+    id: imported ? 'node:current:' + local.id : 'char-legacy' }] }
+  if (imported) {
+    edges.push({ id: 'existing-edge', source: local.id, target: target.id, mode: 'reference' })
+    target.meta.magicReferenceBindings = [{ ...bound, ordinal: 0, url, addedName: true }]
+  }
+  nodes.push({ ...asset('approved-role', 'cast'), meta: { dramaAssetId: 'role', dramaDisplayName: name },
+    result: { id: 'role', type: 'image', url: imageUrl, createdAt: 2 } })
 }
 if (params.has('crossSceneFinal')) {
   const imageUrl = location.origin + '/image/approved-portrait.png'
@@ -82,7 +130,7 @@ if (params.has('replacement')) {
   nodes.push({ ...asset('replacement', 'prop'), title: '新图' })
   useCanvasComposerPreference.getState().setAutomaticReferences(true)
 }
-graph.setState({ nodes, edges, isReady: true })
+graph.getState().restoreSnapshot({ nodes, edges, groups: [], selectedNodeIds: [] })
 const current = canvas('current', nodes)
 const other = canvas('other', params.has('noSibling') ? [] : [asset('remote-file', 'shots')])
 if (params.has('crossSceneFinal')) {
@@ -100,6 +148,8 @@ Object.assign(window, { submissionFixture: {
     return buildVideoGenerationRequest(node, { videoCards: cards, references: resolveGenerationReferences(node, state) }).request
   },
   sources: () => graph.getState().edges.filter(edge => edge.target === target.id).map(edge => edge.source),
+  state: () => ({ nodes: graph.getState().nodes.map(node => node.id), meta: graph.getState().nodes[0].meta }),
+  undo: () => graph.getState().undo(),
   finishLocalImage: () => graph.getState().updateNode(local.id, { result: asset(local.id, 'prop').result }),
 } })
 
@@ -112,7 +162,8 @@ function Example() {
     {params.has('replacement') && <ReplacementControls />}
     <PromptEditor value={node.prompt || ''} onChange={prompt => graph.getState().updateNode(node.id, { prompt })}
       mentionCandidates={source.orderedMentionReferences} mentionSearch={source.mentionSearch} onMentionSelect={source.onMentionSelect} />
-    <MagicReferenceButton node={node} assets={dramaReferenceAssets('fixture', cards)} sceneLooks={sceneCharacterLooks(cards, current.id, current.name)} compact />
+    <MagicReferenceButton node={node} assets={dramaReferenceAssets('fixture', cards)} sceneLooks={sceneCharacterLooks(cards, current.id, current.name)}
+      onChooseModel={onChooseModel} compact />
     <output data-reference-urls={JSON.stringify(source.orderedMentionReferences.map(ref => ref.url))}>{node.prompt}</output>
   </main>
 }

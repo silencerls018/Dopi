@@ -3,16 +3,120 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 const generate = vi.fn()
 const lookup = vi.fn()
 const info = vi.fn(async () => ({ retainOnDisable: true }))
-const clear = vi.fn(async () => ({}))
-vi.mock('../desktop/bridge', () => ({ getDesktopBridge: () => ({ previewCache: { lookup, generate, info, clear } }) }))
+const clear = vi.fn(async (_projectId: string) => ({}))
+const onUpdated = vi.fn()
+vi.mock('../desktop/bridge', () => ({ getDesktopBridge: () => ({ previewCache: { lookup, generate, info, clear }, assets: { onUpdated } }) }))
 vi.mock('../workbench/generationCanvas/store/generationCanvasStore', () => ({ useGenerationCanvasStore: { getState: () => ({ nodes: [] }), subscribe: () => () => {} } }))
-import { enqueueCanvasPreview, releaseCanvasPreviewResources, setCanvasPerformanceMode, useCanvasPerformanceStore } from './canvasPerformanceStore'
+import { enqueueCanvasPreview, installCanvasPreviewScheduler, releaseCanvasPreviewResources, retryUnavailablePreview, setCanvasPerformanceMode, useCanvasPerformanceStore } from './canvasPerformanceStore'
 import { canvasImageBitmapCache } from '../workbench/generationCanvas/nodes/canvasImageBitmapCache'
 
 const url = 'oxlyc-local://asset/test/image.png'
+const unavailable = { unavailable: 'source' }
 beforeEach(() => { vi.useFakeTimers(); vi.stubGlobal('document', { hidden: false, querySelectorAll: () => [] }); generate.mockReset(); lookup.mockReset(); lookup.mockImplementation(async (jobs) => jobs.map(() => null)); clear.mockClear(); info.mockResolvedValue({ retainOnDisable: true }) })
 afterEach(async () => { await setCanvasPerformanceMode(false); vi.useRealTimers(); vi.unstubAllGlobals() })
 describe('optional canvas performance mode', () => {
+  it('queues only actual misses while preserving cached and unavailable entries in the same batch', async () => {
+    const cached = url + '?cached', missing = url + '?missing'
+    lookup.mockResolvedValueOnce([{ url: 'stored' }, unavailable, null])
+    generate.mockResolvedValue({ url: 'rendered' })
+    await setCanvasPerformanceMode(true)
+    for (const source of [cached, missing, url]) enqueueCanvasPreview(source, 'image')
+    await vi.advanceTimersByTimeAsync(0)
+    expect(useCanvasPerformanceStore.getState()).toMatchObject({
+      entries: { [cached]: { status: 'ready', result: { url: 'stored' } },
+        [missing]: { status: 'failed', sourceUnavailable: true }, [url]: { status: 'pending' } },
+      total: 3, failed: 1, cached: 1, checking: 0, completed: 0,
+    })
+    for (let i = 0; i < 5; i++) enqueueCanvasPreview(missing, 'image', true)
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(lookup).toHaveBeenCalledOnce()
+    expect(generate).toHaveBeenCalledExactlyOnceWith({ url, projectId: 'test', kind: 'image' })
+    expect(useCanvasPerformanceStore.getState()).toMatchObject({ total: 3, failed: 1, cached: 1, completed: 1 })
+  })
+  it('handles a file disappearing after lookup and rechecks just that source once after repair', async () => {
+    const video = 'oxlyc-local://asset/foreign-project/clip.mp4'
+    lookup.mockResolvedValueOnce([unavailable, null])
+    generate.mockResolvedValueOnce(unavailable).mockResolvedValueOnce({ url: 'restored' })
+    await setCanvasPerformanceMode(true)
+    enqueueCanvasPreview(url, 'image')
+    enqueueCanvasPreview(video, 'video')
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(useCanvasPerformanceStore.getState()).toMatchObject({
+      entries: { [video]: { status: 'failed', sourceUnavailable: true } }, total: 2, failed: 2, completed: 0,
+    })
+    retryUnavailablePreview(video)
+    retryUnavailablePreview(video)
+    retryUnavailablePreview('unrelated')
+    expect(useCanvasPerformanceStore.getState()).toMatchObject({ entries: { [video]: { status: 'pending' } }, total: 2, failed: 1 })
+    await vi.advanceTimersByTimeAsync(1000)
+    retryUnavailablePreview(video)
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(lookup).toHaveBeenCalledTimes(2)
+    expect(lookup).toHaveBeenLastCalledWith([{ url: video, projectId: 'foreign-project', kind: 'video' }])
+    expect(useCanvasPerformanceStore.getState().entries[video]).toEqual({ status: 'ready', result: { url: 'restored' } })
+    expect(useCanvasPerformanceStore.getState()).toMatchObject({ total: 2, failed: 1, completed: 1 })
+  })
+  it('rechecks unavailable sources on updates to their own project only and forgets them on project release', async () => {
+    vi.stubGlobal('window', new EventTarget())
+    const stop = vi.fn()
+    onUpdated.mockReturnValueOnce(stop)
+    const detach = installCanvasPreviewScheduler()
+    try {
+      const notify = onUpdated.mock.calls.at(-1)![0]
+      lookup.mockResolvedValueOnce([unavailable, unavailable]).mockResolvedValueOnce([{ url: 'recovered' }])
+      await setCanvasPerformanceMode(true)
+      enqueueCanvasPreview(url, 'image')
+      enqueueCanvasPreview('oxlyc-local://asset/other/clip.mp4', 'video')
+      await vi.advanceTimersByTimeAsync(0)
+      notify({ projectId: 'test' })
+      notify({ projectId: 'test' })
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(lookup).toHaveBeenLastCalledWith([{ url, projectId: 'test', kind: 'image' }])
+      expect(useCanvasPerformanceStore.getState()).toMatchObject({ total: 2, failed: 1, cached: 1, completed: 0 })
+      releaseCanvasPreviewResources()
+      notify({ projectId: 'other' })
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(lookup).toHaveBeenCalledTimes(2)
+      expect(generate).not.toHaveBeenCalled()
+      expect(useCanvasPerformanceStore.getState()).toMatchObject({ entries: {}, total: 0, failed: 0 })
+    } finally { detach() }
+    expect(stop).toHaveBeenCalledOnce()
+  })
+  it('does not turn a failed or incomplete cache check into a generation request', async () => {
+    lookup.mockRejectedValueOnce(new Error('IPC closed')).mockResolvedValueOnce([])
+    await setCanvasPerformanceMode(true)
+    enqueueCanvasPreview(url, 'image')
+    await vi.advanceTimersByTimeAsync(1000)
+    enqueueCanvasPreview(url + '?short', 'image')
+    await vi.advanceTimersByTimeAsync(1000)
+    retryUnavailablePreview(url)
+    expect(useCanvasPerformanceStore.getState().entries[url]).toEqual({ status: 'failed' })
+    expect(useCanvasPerformanceStore.getState()).toMatchObject({ failed: 2, total: 2, completed: 0, checking: 0 })
+    expect(generate).not.toHaveBeenCalled()
+  })
+  it('ignores a missing-source result delivered after a project switch or exit', async () => {
+    let finish!: (result: typeof unavailable) => void
+    generate.mockReturnValueOnce(new Promise(resolve => { finish = resolve }))
+    await setCanvasPerformanceMode(true)
+    enqueueCanvasPreview(url, 'image')
+    await vi.advanceTimersByTimeAsync(500)
+    releaseCanvasPreviewResources()
+    finish(unavailable)
+    await vi.advanceTimersByTimeAsync(0)
+    retryUnavailablePreview(url)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(lookup).toHaveBeenCalledOnce()
+    expect(useCanvasPerformanceStore.getState()).toMatchObject({ entries: {}, total: 0, failed: 0 })
+    lookup.mockResolvedValueOnce([unavailable])
+    enqueueCanvasPreview(url, 'image')
+    await vi.advanceTimersByTimeAsync(0)
+    await setCanvasPerformanceMode(false)
+    await setCanvasPerformanceMode(true)
+    retryUnavailablePreview(url)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(lookup).toHaveBeenCalledTimes(2)
+    expect(useCanvasPerformanceStore.getState()).toMatchObject({ entries: {}, total: 0, failed: 0 })
+  })
   it('honors disk-cache retention for released projects when the user disables the mode', async () => {
     info.mockResolvedValue({ retainOnDisable: false })
     await setCanvasPerformanceMode(true)

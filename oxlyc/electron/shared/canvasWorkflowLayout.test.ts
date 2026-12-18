@@ -20,6 +20,37 @@ function check(graph: Graph) {
 }
 
 describe('shared production layout', () => {
+  it('wraps complete keyframe/video pairs sharing one reference across multiple columns', () => {
+    const frames = Array.from({ length: 10 }, (_, i) => card('frame' + i))
+    const videos = frames.map(f => card('video' + f.id, { kind: 'video' }))
+    const { positions, summary } = check({
+      nodes: [card('reference'), ...frames, ...videos],
+      edges: frames.flatMap((f, i) => [edge('reference', f.id), edge(f.id, videos[i].id)]),
+    })
+    const points = frames.map(n => positions.get(n.id)!)
+    expect(new Set(points.map(p => p.x)).size).toBeGreaterThan(1)
+    expect(new Set(points.map(p => p.y)).size).toBeGreaterThan(1)
+    for (const [i, point] of points.entries()) {
+      const video = positions.get(videos[i].id)!
+      expect(video.x).toBeGreaterThan(point.x)
+      expect(video.y).toBe(point.y)
+    }
+    expect(summary.overlapCount).toBe(0)
+  })
+  it('wraps many parallel references and outputs without reversing the workflow', () => {
+    const siblings = Array.from({ length: 12 }, (_, i) => card('shot' + i))
+    const graph = { nodes: [card('video'), ...siblings, card('source')],
+      edges: siblings.flatMap(n => [edge('source', n.id), edge(n.id, 'video')]) }
+    const { positions, summary } = check(graph)
+    const points = siblings.map(n => positions.get(n.id)!)
+    expect(new Set(points.map(p => p.x)).size).toBeGreaterThan(1)
+    expect(new Set(points.map(p => p.y)).size).toBeGreaterThan(1)
+    for (const point of points) {
+      expect(point.x).toBeGreaterThan(positions.get('source')!.x)
+      expect(point.x).toBeLessThan(positions.get('video')!.x)
+    }
+    expect(summary.overlapCount).toBe(0)
+  })
   it('uses references even when the source is last, keeps a simple chain level and puts another round below', () => {
     const graph = { nodes: [card('video2'), card('image2', { regeneratedFrom: 'image' }), card('video'), card('image'), card('sketch')],
       edges: [edge('sketch', 'image'), edge('image', 'video'), edge('image2', 'video2'), edge('sketch', 'image2')] }

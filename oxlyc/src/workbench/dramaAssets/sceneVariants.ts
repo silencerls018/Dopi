@@ -1,4 +1,5 @@
 import type { DramaAsset, DramaScene } from './model'
+import { isProductionAsset } from '../../../electron/shared/drama/productionRules'
 import { inspectDramaPromptText } from '../../../electron/shared/drama/promptLanguage'
 
 export type SceneVariantEvidence = { kind: '布景' | '光线' | '天气' | '人流'; text: string }
@@ -113,13 +114,13 @@ function addEvidence(versions: SceneVariant[]) {
 
 const byScene = new Intl.Collator('zh-CN', { numeric: true }).compare
 
-export function buildSceneVariantGroups(assets: readonly DramaAsset[], scenes: readonly DramaScene[] = []): SceneVariantGroup[] {
+export function buildSceneVariantGroups(assets: readonly DramaAsset[], scenes: readonly DramaScene[] = [], category: 'scene' | 'prop' = 'scene'): SceneVariantGroup[] {
   const sceneOrder = new Map(scenes.map((scene, index) => [scene.id, index]))
   const compareScenes = (a: string, b: string) =>
     (sceneOrder.get(a) ?? Infinity) - (sceneOrder.get(b) ?? Infinity) || byScene(a, b)
   const groups = new Map<string, SceneVariantGroup>()
   for (const asset of assets) {
-    if (asset.category !== 'scene' || asset.archived || !asset.subjectId || !asset.subject) continue
+    if (asset.category !== category || !isProductionAsset(asset) || !asset.subjectId || !asset.subject) continue
     const group = groups.get(asset.subjectId) ?? { id: asset.subjectId, name: asset.subject, versions: [] }
     const canonicalVariant = /[（(]([^()（）]+)[)）]$/u.exec(asset.canonicalName)?.[1]
     const label = asset.name !== asset.sourceName ? asset.name : asset.variant || canonicalVariant || asset.canonicalName || asset.name
@@ -131,7 +132,10 @@ export function buildSceneVariantGroups(assets: readonly DramaAsset[], scenes: r
   for (const group of multiple) {
     group.versions.sort((a, b) => a.sceneIds.length && b.sceneIds.length ? compareScenes(a.sceneIds[0], b.sceneIds[0])
       : Number(!a.sceneIds.length) - Number(!b.sceneIds.length))
-    addEvidence(group.versions)
+    if (category === 'scene') addEvidence(group.versions)
+    for (const version of group.versions) {
+      if (!version.asset.variant && version.label === group.name) version.label = '初始状态'
+    }
   }
   return multiple
 }

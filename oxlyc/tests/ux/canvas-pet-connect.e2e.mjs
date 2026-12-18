@@ -2,7 +2,11 @@
 // Drag real connection handles through the canvas, including the inert pet layer.
 import assert from 'node:assert/strict'
 import path from 'node:path'
+import { require as loadTs } from 'tsx/cjs/api'
 import { withProductionFixture } from './productionFixture.mjs'
+
+const { readCanvas } = loadTs('../../electron/capabilityCore/canvasGraph.ts', import.meta.url)
+const { canvasReadView } = loadTs('../../electron/capabilityCore/canvasReadView.ts', import.meta.url)
 
 await withProductionFixture('tests/ux/canvas-pet.fixture.tsx', 'canvas-pet-connect', async (first, { base, output }) => {
   const context = await first.context().browser().newContext()
@@ -330,6 +334,86 @@ await withProductionFixture('tests/ux/canvas-pet.fixture.tsx', 'canvas-pet-conne
     assert.deepEqual(await graph(), saved)
     assert.deepEqual(errors, [])
     console.log('PASS shortcut consumes the draft but retains the ribbon and original until completion')
+
+    await page.goto(base + '?handoff')
+    await page.locator('[data-viewport-ready=true]').waitFor()
+    await pet.dblclick()
+    await page.locator('[data-pet-agent]').click()
+    await page.getByRole('button', { name: 'Codex', exact: true }).click()
+    await close.click()
+    await chat.waitFor({ state: 'hidden' })
+    const body = '高窗漏进星光，落在她的侧脸上。'
+    await page.evaluate(text => window.petTest.restoreArt({
+      nodes: ['scene', 'other'].map((id, i) => ({ id, kind: 'text', categoryId: 'shots', title: '文本', prompt: '',
+        size: { width: 360, height: 240 }, position: { x: 220, y: 120 + 320 * i },
+        contentJson: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text }] }] } })),
+      edges: [], groups: [], selectedNodeIds: [],
+    }), body)
+    await node('scene').getByText(body, { exact: true }).waitFor()
+    const beforeText = await graph()
+    await begin(node('scene'))
+    await overPet()
+    await release('scene', beforeText)
+    for (const name of ['拆资产', '拆分镜', '铺图片节点', '铺视频节点'])
+      await chat.getByRole('button', { name, exact: true }).waitFor()
+    await input.fill('这个节点的正文是什么？')
+    await capture('codex-text')
+    await chat.getByRole('button', { name: '发送', exact: true }).click()
+    await page.waitForFunction(() => window.petTest.requests.length === 1)
+    const { turn, snapshot } = await page.evaluate(() => ({
+      turn: window.petTest.requests[0], snapshot: window.petTest.snapshot(),
+    }))
+    assert.equal(turn.agent, 'codex')
+    assert.deepEqual(turn.selectedNodeIds, ['scene'])
+    assert.ok(!turn.attachments?.length)
+    const [nodeId] = turn.selectedNodeIds
+    const detail = canvasReadView(readCanvas(snapshot, nodeId), { nodeId }, { nativeOverview: true })
+    assert.equal(detail.prompt, body)
+    assert.equal(detail.totalCharacters, body.length)
+    await page.evaluate(() => {
+      window.petTest.emit({ type: 'steer-availability', available: true })
+      window.petTest.emit({ type: 'content-delta', delta: '我会保留俯拍构图。' })
+    })
+    const queue = chat.getByRole('region', { name: '排队消息', exact: true })
+    const sendNow = queue.getByRole('button', { name: '立刻发送', exact: true })
+    const enqueue = async text => {
+      await input.fill(text)
+      await chat.getByRole('button', { name: '发送', exact: true }).click()
+      await queue.getByText(text).waitFor()
+    }
+    const supplement = '那个俯拍构图改成双人近景'
+    await enqueue(supplement)
+    assert.ok(await sendNow.isEnabled(), await sendNow.getAttribute('title'))
+    await sendNow.click()
+    await queue.waitFor({ state: 'detached' })
+    await chat.getByLabel('添加聊天文件').setInputFiles({ name: '修改.txt', mimeType: 'text/plain', buffer: Buffer.from('双人镜头') })
+    await enqueue('再看看这个附件')
+    await queue.getByText('修改.txt', { exact: true }).waitFor()
+    assert.ok(await sendNow.isDisabled())
+    assert.match(await sendNow.getAttribute('title'), /附件/)
+    await queue.getByRole('button', { name: '删除', exact: true }).click()
+    await close.click()
+    await chat.waitFor({ state: 'hidden' })
+    await begin(node('other'))
+    await overPet()
+    await page.mouse.up()
+    await checkDraft('other')
+    await enqueue('帮我看看另一个节点')
+    assert.ok(await sendNow.isDisabled())
+    assert.match(await sendNow.getAttribute('title'), /节点/)
+    assert.deepEqual(await page.evaluate(() => window.petTest.steers), [{ sessionId: turn.requestId, text: supplement }])
+    assert.equal(await page.evaluate(() => window.petTest.requests.length), 1)
+    await page.evaluate(() => window.petTest.finish('已改成双人近景。'))
+    await page.waitForFunction(() => window.petTest.requests.length === 2)
+    assert.deepEqual(await page.evaluate(() => window.petTest.requests[1].selectedNodeIds), ['other'])
+    await page.evaluate(() => window.petTest.finish())
+    await chat.getByText('本机助手已收到。', { exact: true }).waitFor()
+    await chat.getByRole('button', { name: '移除引用', exact: true }).click()
+    await unlinked()
+    assert.deepEqual(await graph(), beforeText)
+    assert.deepEqual(errors, [])
+    console.log('PASS Codex text wire keeps the visible document readable with a blank writing prompt')
+    console.log('PASS Codex steers the same text node once, queues new attachments and sends another node on its own turn')
   } catch (error) {
     await capture('failed')
     throw error

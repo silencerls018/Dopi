@@ -31,6 +31,7 @@ const guides: Record<CanvasGuideTopic, string> = {
   ].join('\n'),
   nodes: [
     '建单张图或视频草稿分别用 oxlyc_create_image_node、oxlyc_create_video_node。批量或其他类型用 oxlyc_add_nodes，分批时记录每次回执返回的节点 ID。只修改已有节点时查 prompts。',
+    '同一批草稿尽量一次创建。默认省略 x/y，由画布按制作流程排列并避让原有节点。仅在用户指定位置时传坐标，不要为放新节点重排整张画布。',
     '需要连接时把回执里的真实 ID 交给 oxlyc_connect_nodes。已有节点按选区或 oxlyc_find_canvas_nodes 定位；创建一次后复用回执中的 ID。有素材引用时查 assets，放入指定子项目时查 scenes。用户要求实际出图或出视频时再查 media。'
   ].join('\n'),
   assetWriting: assetPromptRewriteGuidance,

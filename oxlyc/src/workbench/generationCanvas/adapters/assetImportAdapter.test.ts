@@ -8,6 +8,8 @@ import { setDesktopActiveProjectId } from '../../../desktop/activeProject'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { CanvasNodeTitle } from '../nodes/CanvasNodeTitle'
+import { planTidyCategory } from '../store/tidyCanvasLayout'
+import { defaultMediaSize } from '../nodes/mediaPreviewSize'
 
 function makeImageFile(name = 'image.png', size = 1024): File {
   return new File([new Uint8Array(size)], name, {
@@ -171,7 +173,7 @@ describe('importLocalMediaFilesToGenerationCanvas', () => {
       return importedAsset(file)
     })
     const result = await importLocalMediaFilesToGenerationCanvas(files, {
-      basePosition: { x: 10, y: 20 },
+      basePosition: { x: 10, y: 20 }, categoryId: 'shots',
       createObjectUrl: file => `blob:${file.name}`,
       revokeObjectUrl: revoked,
       readImageDimensions: async () => {
@@ -194,6 +196,7 @@ describe('importLocalMediaFilesToGenerationCanvas', () => {
     const nodes = useGenerationCanvasStore.getState().nodes
     expect(nodes).toHaveLength(25)
     expect(new Set(nodes.map(node => `${node.position.x},${node.position.y}`)).size).toBe(25)
+    expect(planTidyCategory(useGenerationCanvasStore.getState(), { mode: 'flow', targetAspect: 1.6 }).summary.beforeOverlapCount).toBe(0)
     nodes.forEach((node, index) => {
       expect(node.title).toBe(files[index].name.replace(/\.[^.]+$/, ''))
       expect(node.meta?.fileName).toBe(files[index].name)
@@ -208,6 +211,26 @@ describe('importLocalMediaFilesToGenerationCanvas', () => {
     expect(filterImportableMediaFiles([first, second, first])).toEqual({
       files: [first, second], skippedDuplicateCount: 1, skippedTooLargeCount: 0,
     })
+  })
+
+  it('keeps decoded portrait and ultrawide videos clear even when size arrives after creation', async () => {
+    const videos = Array.from({ length: 9 }, (_, i) => makeVideoFile(`clip-${i}.mp4`))
+    const basePosition = { x: 120, y: 60 }
+    await importLocalMediaFilesToGenerationCanvas([...videos, makeAudioFile()], {
+      basePosition, uploadFile: async file => importedAsset(file), readVideoDuration: async () => 4,
+    })
+    const state = useGenerationCanvasStore.getState()
+    const audio = state.nodes.find(n => n.kind === 'audio')
+    const media = state.nodes.filter(n => n.categoryId === 'shots')
+    expect(audio).toMatchObject({ categoryId: 'audio', position: basePosition })
+    expect(media).toHaveLength(videos.length)
+    expect(media[0].position).toEqual(basePosition)
+    for (const [width, height] of [[900, 1600], [2560, 900]]) {
+      const nodes = media.map(n => ({
+        ...n, size: defaultMediaSize(width / height), result: { ...n.result!, width, height },
+      }))
+      expect(planTidyCategory({ ...state, nodes }, { mode: 'flow', targetAspect: 1.6 }).summary.beforeOverlapCount).toBe(0)
+    }
   })
 
   it('keeps file validation and imports later files when one copy or metadata probe fails', async () => {

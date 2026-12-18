@@ -30,12 +30,14 @@ export function sceneFinalReferenceChoices(node: GenerationCanvasNode, model: Sh
       isBlockingReference(intent.name) || /^分镜(?:图)?$/u.test(intent.name)) return []
     const name = normalize(intent.name)
     if (!name || pinned.has(name)) return []
-    const matches = local.filter(card => [card.name, ...card.aliases].some(alias => normalize(alias) === name))
+    const matches = local.filter(card => !model.otherStates?.get(name)?.has(card.id) &&
+      [card.name, ...card.aliases].some(alias => normalize(alias) === name))
     if (matches.length !== 1) return []
     const [card] = matches
     const url = card.finalImageUrl
     // A card's working image can be provisional, a single unapproved candidate or a different version.
     if (!url || !asUrl(url) || card.imageUrl !== url || intent.followCardId && intent.followCardId !== card.id) return []
+    if (model.competingImages.some(row => normalize(row.title) === name && !same(row.url, url))) return []
     const template = intent.templateSource
     if (Array.isArray(bindings) && bindings.some(row => {
       if (template && row?.id === template.id && row.nodeId === template.nodeId && row.canvasId === template.canvasId &&

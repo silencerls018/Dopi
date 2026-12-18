@@ -1,5 +1,7 @@
-import { useId, useState } from 'react'
-import { IconColumns3, IconPhotoPlus, IconTrash } from '@tabler/icons-react'
+import { useEffect, useId, useState } from 'react'
+import { IconColumns3, IconPhotoPlus, IconSearch, IconTrash } from '@tabler/icons-react'
+import { canRecoverOriginal, recoverOriginal, subscribeOriginalRecovery } from '../../media/recoverOriginal'
+import { parseOxlycLocalAssetUrl } from '../../media/oxlycLocalAssetUrl'
 import type { DramaImageRef } from './persistence'
 import type { VersionPrompt } from './generationWriting'
 import type { LibrarySession } from './librarySession'
@@ -14,7 +16,7 @@ import { addDramaImageToCurrentCanvas, comparePlacedImages } from './dramaImageC
 type Choice = { image: DramaImageRef; name: string; role: 'candidate' | 'provisional' | 'selected'; current: boolean }
 export type DramaImageCanvasTarget = { id: string; name: string; reveal: (nodeId: string, canvasId?: string) => void }
 
-export function DramaImageChoice({ choice, pressed, disabled, choose, onProvisional, onRemove, action, asset, session, record, onUse, turnaround, canvasTarget }: {
+type Props = {
   choice: Choice
   pressed: boolean
   disabled: boolean
@@ -28,8 +30,37 @@ export function DramaImageChoice({ choice, pressed, disabled, choose, onProvisio
   record?: DramaGenerationRecord
   onUse?: (text: VersionPrompt) => void
   turnaround?: { open: (source: DramaImageRef) => void; blockedReason?: string }
-}) {
+}
+
+export function DramaImageChoice(props: Props) {
+  // The same content key may occur in different projects. Never let an old
+  // image's load error or in-flight recovery replace the new card's state.
+  return <ImageChoice key={JSON.stringify([props.session.projectId, props.choice.image.url])} {...props} />
+}
+
+function ImageChoice({ choice, pressed, disabled, choose, onProvisional, onRemove, action, asset, session, record, onUse, turnaround, canvasTarget }: Props) {
   const { image, name, role, current } = choice
+  const [picture, setPicture] = useState<'loading' | 'ready' | 'missing' | 'searching' | 'not-found' | 'failed'>('loading')
+  const file = parseOxlycLocalAssetUrl(image.url)
+  const sameProject = image.projectId === session.projectId && (!file || file.projectId === session.projectId)
+  const ready = sameProject && picture === 'ready'
+  const failed = picture !== 'loading' && picture !== 'ready'
+  const canSearch = failed && sameProject && file?.relativePath === image.mediaKey && canRecoverOriginal(image.url)
+  const searching = picture === 'searching'
+  useEffect(() => {
+    if (canSearch) return subscribeOriginalRecovery(image.url, () => setPicture('loading'))
+  }, [canSearch, image.url])
+
+  const recover = async () => {
+    if (!canSearch || searching) return
+    setPicture('searching')
+    try {
+      const result = await recoverOriginal(image.url)
+      setPicture(state => state !== 'searching' ? state : result === 'not-found' ? 'not-found' : 'loading')
+    } catch {
+      setPicture(state => state === 'searching' ? 'failed' : state)
+    }
+  }
   const [removing, setRemoving] = useState(false)
   const [placement, setPlacement] = useState<{ canvasId: string; message: string; nodeId?: string } | null>(null)
   const receipt = placement?.canvasId === canvasTarget?.id ? placement : null
@@ -69,30 +100,39 @@ export function DramaImageChoice({ choice, pressed, disabled, choose, onProvisio
     ? (role === 'selected' ? '当前正式资产' : '用作正式资产')
     : formal ? '改选为定稿底图' : action
   return <div className="drama-preview-tile drama-image-choice" data-image-role={role} data-current={current || undefined}>
-    <DramaPreviewImage src={image.url} label={name} assetId={asset.id}>
-      <img className={role === 'selected' ? 'inspector-selected' : role === 'provisional' ? 'inspector-provisional' : undefined} src={image.url} alt={name} loading="lazy" />
-    </DramaPreviewImage>
+    {failed ? <div className="drama-choice-missing">
+      <span role="status">{picture === 'not-found' ? '本项目中没有找到完全相同的原图，请重新选图。'
+        : picture === 'failed' ? '暂时无法找回，请检查项目文件夹后重试。'
+        : searching ? '正在本项目中查找相同图片…' : '原图暂不可用'}</span>
+      {canSearch && <button type="button" disabled={searching || removing || disabled} aria-busy={searching}
+        title="仅在当前项目中查找内容完全一致的原图，不改变选图。" onClick={recover}>
+        <IconSearch size={15} aria-hidden="true" />{searching ? '正在查找…' : '找回原图'}
+      </button>}
+    </div> : <DramaPreviewImage src={image.url} label={name} assetId={asset.id}>
+      <img className={role === 'selected' ? 'inspector-selected' : role === 'provisional' ? 'inspector-provisional' : undefined}
+        src={image.url} alt={name} loading="lazy" onLoad={() => setPicture('ready')} onError={() => setPicture('missing')} />
+    </DramaPreviewImage>}
     <div className="drama-choice-caption"><strong>{name}</strong>
       {badge && <small className="drama-choice-badge">{badge}</small>}
     </div>
     <div className="drama-choice-actions">
-      <button type="button" className="drama-choice-select" disabled={disabled} onClick={choose}
-        data-drama-preview-src={image.url} data-drama-preview-label={name} data-drama-preview-asset={asset.id}
+      <button type="button" className="drama-choice-select" disabled={disabled || (!ready && action !== '已选待保存')} onClick={choose}
+        data-drama-preview-src={failed ? undefined : image.url} data-drama-preview-label={name} data-drama-preview-asset={asset.id}
         title={role === 'selected' ? '另选定稿后，可将这张图作为候选移除。' : undefined}
         aria-pressed={pressed} aria-label={name + ' · ' + choiceAction}>{choiceAction}</button>
       {canShowTurnaround && <button type="button" className="primary drama-choice-turnaround"
-        disabled={disabled || !!turnaround.blockedReason} title={turnaround.blockedReason ?? '用这张定稿底图生成角色的正面、侧面和背面'}
+        disabled={disabled || !ready || !!turnaround.blockedReason} title={turnaround.blockedReason ?? '用这张定稿底图生成角色的正面、侧面和背面'}
         onClick={() => turnaround.open(base)}><IconColumns3 size={15} aria-hidden="true" />生成三视图</button>}
       {!isTurnaround && !formal && !(canShowTurnaround && current && role === 'selected') && <button type="button" className="drama-choice-temporary"
-        disabled={disabled || (current && role === 'selected')}
+        disabled={disabled || (current && role === 'selected') || (!ready && role !== 'provisional')}
         onClick={() => onProvisional(role === 'provisional' ? undefined : image)}
         title="暂用图以资产正式名称供给视频节点">
         {role === 'provisional' ? '取消暂用' : role === 'selected' ? (current ? '使用定稿中' : '恢复用定稿') : '暂用此图'}
       </button>}
-      <button type="button" className="drama-choice-canvas" disabled={placing || removing || !!placementIssue}
+      <button type="button" className="drama-choice-canvas" disabled={placing || removing || !ready || !!placementIssue}
         aria-label={name + ' · 添加到当前画布'} title={placementIssue ?? ('目标画布：' + canvasTarget?.name)}
         onClick={placeImage}><IconPhotoPlus size={15} aria-hidden="true" />添加到当前画布</button>
-      {role !== 'selected' && <button type="button" className="drama-choice-remove" disabled={disabled || removing || !!removalIssue}
+      {role !== 'selected' && <button type="button" className="drama-choice-remove" disabled={disabled || removing || searching || !!removalIssue}
         aria-label={name + ' · 移除候选图'} aria-describedby={removalNote ? removalNoteId : undefined}
         title={removalNote} aria-busy={removing || undefined} onClick={() => {
           setRemoving(true)

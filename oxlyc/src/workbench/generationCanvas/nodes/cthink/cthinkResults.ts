@@ -2,8 +2,8 @@ import type { TFunction } from 'i18next'
 import type { SimpaiBridge } from '../../../../desktop/simpaiBridgeTypes'
 import type { GenerationNodeResult } from '../../model/generationCanvasTypes'
 import { useGenerationCanvasStore } from '../../store/generationCanvasStore'
-import { positionInsertionBatch } from '../../store/positionInsertionBatch'
-import { outputPaths, resultKindFromPath, resultNodePosition } from './cthinkStudioModel'
+import { canvasDraftAnchor, layoutCanvasDrafts } from '../../store/layoutCanvasDrafts'
+import { outputPaths, resultKindFromPath } from './cthinkStudioModel'
 import type { CThinkRun } from './cthinkRun'
 
 type AssetDto = { id?: string; data?: { url?: string } }
@@ -49,30 +49,24 @@ export async function importCThinkResults(
   }
   // Add the whole batch only after all files are available. Position it
   // against the live canvas in case the user moved the source while waiting.
-  const { nodes, addNode, addNodeResult } = useGenerationCanvasStore.getState()
+  const { nodes, groups, addNode, addNodeResult } = useGenerationCanvasStore.getState()
   const node = nodes.find(item => item.id === nodeId)
   if (!node || !isCurrent()) return null
   const [primary, ...batchResults] = importedResults
-  addNodeResult(node.id, { ...primary, batchResults })
   const existingIndices = nodes.filter((candidate) => candidate.meta?.cthinkParentId === node.id)
     .map((candidate) => Number(candidate.meta?.cthinkResultIndex))
     .filter(Number.isFinite)
   const existingCount = existingIndices.length ? Math.max(...existingIndices) + 1 : 0
-  const positioned = positionInsertionBatch(importedResults.map((_, index) => ({
-    kind: 'asset' as const, position: resultNodePosition(node, existingCount + index),
+  const drafts = importedResults.map((result, index) => ({
+    kind: 'asset' as const, result,
     size: { width: 300, height: 220 }, categoryId: node.categoryId,
-  })), nodes)
-  importedResults.forEach((result, index) => {
-    const created = addNode({
-      kind: 'asset',
-      title: `${run.modelLabel} ${existingCount + index + 1}`,
-      position: positioned[index].position,
-      size: { width: 300, height: 220 },
-      categoryId: node.categoryId,
-      exactPosition: true,
-      select: false,
-      meta: { cthinkParentId: node.id, cthinkResultIndex: existingCount + index },
-    })
+    title: `${run.modelLabel} ${existingCount + index + 1}`,
+    meta: { cthinkParentId: node.id, cthinkResultIndex: existingCount + index },
+  }))
+  const positions = layoutCanvasDrafts(drafts, nodes, { anchor: canvasDraftAnchor(node), groups })
+  addNodeResult(node.id, { ...primary, batchResults })
+  drafts.forEach(({ result, ...input }, index) => {
+    const created = addNode({ ...input, position: positions[index], exactPosition: true, select: false })
     addNodeResult(created.id, result)
   })
   return importedResults

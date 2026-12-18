@@ -1,6 +1,7 @@
 import { automaticImageModeChangeEvents, reconcileAutomaticImageModes } from '../model/automaticImageMode'
 import { createEdgeId, createGenerationNode, nextEdgeOrderForTarget, removeNodes, upsertNode } from '../model/graphOps'
-import { resolveGroupInsertionDelta, resolveInsertionPosition } from './resolveInsertionPosition'
+import { resolveInsertionPosition } from './resolveInsertionPosition'
+import { canvasDraftAnchor, layoutCanvasDrafts, resolveCanvasDraft } from './layoutCanvasDrafts'
 import { getInsertionViewport } from './insertionViewport'
 import { positionInsertionBatch } from './positionInsertionBatch'
 import { planTidyCategory } from './tidyCanvasLayout'
@@ -10,10 +11,9 @@ import { createNodeEditActions } from './canvasNodeEditActions'
 import { createCategoryMoveActions } from './categoryMoveActions'
 import { createSelectionTidyActions } from './selectionTidyActions'
 import { groupLayoutLocks, groupMoveTargets } from '../model/groupHierarchy'
-import { getDefaultCategoryForNodeKind, type GenerationCanvasNode } from '../model/generationCanvasTypes'
-import { getGenerationNodeFootprintSize, isImageLikeGenerationNodeKind } from '../model/generationNodeKinds'
+import type { GenerationCanvasNode } from '../model/generationCanvasTypes'
+import { isImageLikeGenerationNodeKind } from '../model/generationNodeKinds'
 import { getNodeSize } from '../components/generationCanvasGeometry'
-import { automaticMediaSize } from '../nodes/mediaPreviewSize'
 import { withCategoryDefaultVisualTag } from '../model/nodeClassification'
 import { isShotNumberedNode, nextShotIndex } from '../model/shotNumbering'
 import { CLIPBOARD_OFFSET, createClipboardNodeId, createNodeId } from './canvasIds'
@@ -48,17 +48,12 @@ export const createCanvasNodeActions: CanvasSliceCreator<CanvasNodeActions> = (s
     // 节点出生必带 categoryId：调用方没给就按 kind 推断（与迁移共用同一映射）。
     // 这是「无分类节点」的总闸——漏传 categoryId 的创建入口曾在下次打开项目时
     // 触发 legacy 迁移 toast 甚至删节点（审计 A4 的入口集）。
-    const categoryId = isCategoryId(input.categoryId) ? input.categoryId : getDefaultCategoryForNodeKind(input.kind)
-    const executionDefaults = input.kind === 'video' ? currentState.generationDefaults.video : isImageLikeGenerationNodeKind(input.kind) ? currentState.generationDefaults.image : undefined
-    const hasExplicitModel = input.meta?.modelKey || input.meta?.videoModel || input.meta?.imageModel
-    const nodeMeta = hasExplicitModel ? input.meta : { ...executionDefaults, ...input.meta }
-    const size = automaticMediaSize({ kind: input.kind, renderKind: input.renderKind, categoryId, meta: nodeMeta }) ?? input.size
+    const { categoryId, executionDefaults, meta: nodeMeta, size } = resolveCanvasDraft(input, currentState.generationDefaults)
     // 优先留在当前视野；批量入口先整体定位，再用 exactPosition 保持组内布局。
-    const siblings = currentState.nodes.filter((node) => (node.categoryId || 'shots') === (categoryId || 'shots'))
     const position = input.exactPosition && input.position
       ? input.position
-      : resolveInsertionPosition(input.kind, input.position ?? { x: 120, y: 360 }, siblings,
-          { viewport: getInsertionViewport(categoryId), node: { ...input, categoryId, meta: nodeMeta, size } })
+      : layoutCanvasDrafts([{ ...input, categoryId, meta: nodeMeta, size }], currentState.nodes,
+          { anchor: input.position, groups: currentState.groups })[0]
     const baseNode = createGenerationNode({
       id: createNodeId(input.kind),
       kind: input.kind,
@@ -155,7 +150,6 @@ export const createCanvasNodeActions: CanvasSliceCreator<CanvasNodeActions> = (s
     const sourceMeta = new Map<string, Record<string, unknown>>()
     const mirrorUpdates: { nodeId: string; categoryId: string; meta: Record<string, unknown> }[] = []
     const createdMirrors: GenerationCanvasNode[] = []
-    const occupiedByCategory = new Map<string, GenerationCanvasNode[]>()
 
     for (const source of sources) {
       const nextMeta = { ...(source.meta || {}) }
@@ -175,8 +169,6 @@ export const createCanvasNodeActions: CanvasSliceCreator<CanvasNodeActions> = (s
         continue
       }
 
-      const siblings = occupiedByCategory.get(categoryId) || current.nodes.filter((node) => (node.categoryId || 'shots') === categoryId)
-      const position = resolveInsertionPosition(source.kind, source.position, siblings)
       const {
         id: _sourceId,
         categoryId: _sourceCategoryId,
@@ -190,7 +182,6 @@ export const createCanvasNodeActions: CanvasSliceCreator<CanvasNodeActions> = (s
         ...rest,
         id: createClipboardNodeId(source.id),
         title: source.title,
-        position,
         categoryId,
         meta: { ...nextMeta, classificationMirrorOf: source.id },
         references: source.references ? [...source.references] : undefined,
@@ -199,10 +190,12 @@ export const createCanvasNodeActions: CanvasSliceCreator<CanvasNodeActions> = (s
         size: source.size ? { ...source.size } : source.size,
       }
       createdMirrors.push(mirror)
-      occupiedByCategory.set(categoryId, [...siblings, mirror])
     }
 
     const touchedMirrorIds = new Set(mirrorUpdates.map((update) => update.nodeId))
+    const occupied = current.nodes.map(n => touchedMirrorIds.has(n.id) ? { ...n, categoryId, groupId: undefined } : n)
+    const positions = layoutCanvasDrafts(createdMirrors, occupied, { groups: current.groups })
+    createdMirrors.forEach((n, i) => { n.position = positions[i] })
     const touchedGroupIds = current.groups
       .filter((group) => group.nodeIds.some((nodeId) => touchedMirrorIds.has(nodeId)))
       .map((group) => group.id)
@@ -486,22 +479,14 @@ export const createCanvasNodeActions: CanvasSliceCreator<CanvasNodeActions> = (s
       ? [entries[0], ...(source.history || []).filter((entry) => entry.id !== entries[0].id && !movedIds.has(entry.id))]
       : [entries[0]]
 
-    const { width, height } = getGenerationNodeFootprintSize(source.kind, source.size, source)
-    const gap = 24
-    const columns = options.layout === 'row' ? entries.length : Math.min(3, Math.ceil(Math.sqrt(entries.length)))
     const created: GenerationCanvasNode[] = []
     let nextIndex = nextShotIndex(currentState.nodes)
     entries.slice(1).forEach((result, offset) => {
       const layoutIndex = offset + 1
-      const desiredPosition = {
-        x: source.position.x + (layoutIndex % columns) * (width + gap),
-        y: source.position.y + Math.floor(layoutIndex / columns) * (height + gap),
-      }
       created.push({
         ...source,
         id: createNodeId(source.kind),
         title: source.title ? `${source.title} · ${layoutIndex + 1}` : source.title,
-        position: desiredPosition,
         result,
         history: [result],
         status: 'success',
@@ -516,13 +501,17 @@ export const createCanvasNodeActions: CanvasSliceCreator<CanvasNodeActions> = (s
       })
     })
 
-    // 原节点也是网格的一格，避让必须包含它；否则只移动其余三格会拆散 2×2。
-    // 不强塞进视口：缩放后视野不足也保持整组间距，不挤压/移动其他节点。
-    const category = source.categoryId || getDefaultCategoryForNodeKind(source.kind)
-    const delta = resolveGroupInsertionDelta([source, ...created], currentState.nodes.filter(node =>
-      node.id !== source.id && (node.categoryId || getDefaultCategoryForNodeKind(node.kind)) === category))
-    const originalPosition = { x: source.position.x + delta.x, y: source.position.y + delta.y }
-    created.forEach(node => { node.position = { x: node.position.x + delta.x, y: node.position.y + delta.y } })
+    // A background completion never moves its source. An explicit split includes
+    // the first result in the same block as the other cells.
+    const fixed = options.layout === 'auto' || source.locked || source.status === 'running' || source.status === 'queued'
+      || groupLayoutLocks(currentState).byNode.has(source.id)
+    const batch = fixed ? created : [{ ...source, result: entries[0] }, ...created]
+    const positions = layoutCanvasDrafts(batch.map(({ kind, categoryId, size, renderKind, meta, result }) =>
+      ({ kind, categoryId, size, renderKind, meta, result })),
+      fixed ? currentState.nodes : currentState.nodes.filter(n => n.id !== source.id),
+      { anchor: fixed ? canvasDraftAnchor(source) : source.position, groups: currentState.groups, useViewport: false })
+    const originalPosition = fixed ? source.position : positions[0]
+    created.forEach((node, index) => { node.position = positions[fixed ? index : index + 1] })
 
     pushUndoSnapshot(currentState)
     set((state) => {

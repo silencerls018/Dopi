@@ -28,6 +28,13 @@
   box-shadow: 0 0 0 1px var(--oxlyc-accent), 0 0 28px color-mix(in srgb, var(--oxlyc-accent) 38%, transparent), var(--oxlyc-shadow-lg);
 }
 .category-arrival-flight .category-arrival-thumb { width: 64px; height: 64px; border-radius: inherit; }
+.category-arrival-thumb.category-arrival-sound {
+  background: linear-gradient(115deg, #98ecee, #b9b4ff 50%, #ffb1d3);
+  color: #292047;
+}
+.category-arrival-sound svg { width: 90%; }
+.category-arrival-flight .category-arrival-sound { height: 40px; }
+.category-arrival-notice:has(.category-arrival-sound) .category-arrival-copy { max-width: 340px; }
 .category-arrival-pulse {
   position: absolute;
   inset: 2px;
@@ -130,3 +137,5 @@
 @media (prefers-reduced-motion: reduce) {
   .category-arrival-notice, .category-arrival-pulse::before, .category-arrival-pulse > span { animation: none; }
 }
+:root[data-canvas-performance=true] :is(.category-arrival-notice, .category-arrival-pulse > span),
+:root[data-canvas-performance=true] .category-arrival-pulse::before { animation: none; }

@@ -1,27 +1,42 @@
+import { MAX_NODE_HEIGHT, MAX_NODE_WIDTH, mediaFrameSize } from './canvasMediaGeometry'
+import type { GenerationNodeResult } from './generationResult'
+
 type Point = { x: number; y: number }
 type Rect = Point & { width: number; height: number }
 type Size = { width: number; height: number }
-type LayoutNode = { kind: string; position: Point; size?: Size; categoryId?: string; result?: unknown }
+type LayoutNode = { kind: string; position: Point; size?: Size; categoryId?: string; result?: unknown; meta?: Record<string, unknown> }
 
 export const NODE_RENDER_SAFETY = 64
+export const INLINE_COMPOSER_SIDE_OUTSET = 46 // 36px control + 10px offset
+export const CANVAS_COLUMN_GAP = INLINE_COMPOSER_SIDE_OUTSET * 2 + 20
 export const INLINE_COMPOSER_MAX_HEIGHT = 440
 /** Generated and imported audio share the horizontal card, including old circular snapshots. */
-export const AUDIO_NODE_SIZE = { width: 520, height: 88 } as const
+export const AUDIO_NODE_SIZE = { width: 520, height: 72 } as const
 
 // Headless scene writes cannot measure a renderer's pinned prompt editor.
 export function storedFootprint(node: LayoutNode): Size {
-  const audio = node.kind === 'audio' || (node.kind === 'asset' && (node.result as { type?: string } | undefined)?.type === 'audio')
-  // Old snapshots may omit the kind-specific size. Reserve the largest media footprint in that case.
-  const size = audio ? AUDIO_NODE_SIZE : node.size ?? { width: 480, height: 340 }
+  const result = node.result as GenerationNodeResult | undefined
+  const audio = node.kind === 'audio' || (node.kind === 'asset' && result?.type === 'audio')
+  let size = audio ? AUDIO_NODE_SIZE : node.size ?? { width: 480, height: 340 }
+  // A draft's stored size is only nominal. The preview can grow when the
+  // project opens. Keep room for both it and any larger custom card.
+  if (!audio && ['image', 'video', 'keyframe', 'asset'].includes(node.kind)) {
+    const frame = mediaFrameSize({ ...node, result })
+    if (frame) size = { width: Math.max(size.width, frame.width), height: Math.max(size.height, frame.height) }
+    else if (node.meta?.userResized !== true && (result?.url || node.kind === 'asset')
+      && (result?.type === 'image' || result?.type === 'video')) {
+      size = { width: Math.max(size.width, MAX_NODE_WIDTH), height: Math.max(size.height, MAX_NODE_HEIGHT) }
+    }
+  }
   return { width: size.width + NODE_RENDER_SAFETY,
     height: size.height + NODE_RENDER_SAFETY + (audio ? 0 : INLINE_COMPOSER_MAX_HEIGHT) }
 }
 
 /** Pack variable-sized items in rows. The supplied footprints already include their spacing. */
-export function packCanvasGrid<T extends { id: string }>(
+export function packCanvasRows<T>(
   items: readonly T[], maxWidth: number, maxColumns: number, footprint: (item: T) => Size,
 ) {
-  const positions = new Map<string, Point>()
+  const placements: Array<{ item: T; x: number; y: number }> = []
   let x = 0, y = 0, rowHeight = 0, column = 0, width = 0
   for (const item of items) {
     const size = footprint(item)
@@ -31,28 +46,20 @@ export function packCanvasGrid<T extends { id: string }>(
       rowHeight = 0
       column = 0
     }
-    positions.set(item.id, { x, y })
+    placements.push({ item, x, y })
     x += size.width
     width = Math.max(width, x)
     rowHeight = Math.max(rowHeight, size.height)
     column++
   }
-  return { positions, width, height: y + rowHeight }
+  return { placements, width, height: y + rowHeight }
 }
 
-/** Keep a new shot diagram beside its video, with room for both cards' controls. */
-export function positionShotDiagram<T extends LayoutNode>(nodes: readonly T[], video: T, image: T,
-  footprint: (node: T) => Size = storedFootprint): Point {
-  const size = footprint(image)
-  const anchor = { x: video.position.x + footprint(video).width, y: video.position.y }
-  const occupied = nodes.filter(node => (node.categoryId ?? 'shots') === (video.categoryId ?? 'shots'))
-    .map(node => ({ ...node.position, ...footprint(node) }))
-  // Include a free column beyond the last obstacle even on densely packed canvases.
-  const left = Math.min(anchor.x, ...occupied.map(rect => rect.x)) - size.width
-  const top = Math.min(anchor.y, ...occupied.map(rect => rect.y)) - size.height
-  const right = Math.max(anchor.x, ...occupied.map(rect => rect.x + rect.width)) + size.width
-  const bottom = Math.max(anchor.y, ...occupied.map(rect => rect.y + rect.height)) + size.height
-  return visibleInsertionPosition(anchor, size, occupied, { x: left, y: top, width: right - left, height: bottom - top })
+export function packCanvasGrid<T extends { id: string }>(
+  items: readonly T[], maxWidth: number, maxColumns: number, footprint: (item: T) => Size,
+) {
+  const { placements, width, height } = packCanvasRows(items, maxWidth, maxColumns, footprint)
+  return { positions: new Map(placements.map(({ item, x, y }) => [item.id, { x, y }])), width, height }
 }
 
 /** Keep the whole footprint visible when it fits; otherwise keep its top-left controls visible. */

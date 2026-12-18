@@ -2,7 +2,7 @@ import { useWorkbenchStore } from '../../workbenchStore'
 import { emitCanvasGesture } from '../events/canvasEventEmitter'
 import { captureUndoGuard, getHistoryFlags, pushUndoSnapshot } from '../events/canvasUndoJournal'
 import type { GenerationCanvasNode, NodeGroup } from '../model/generationCanvasTypes'
-import { NODE_RENDER_SAFETY } from '../model/generationNodeKinds'
+import { findCanvasInsertionOrigin } from '../../../../electron/shared/canvasWorkflowLayout'
 import { groupLayoutLocks } from '../model/groupHierarchy'
 import { NODE_VISUAL_TAG_TARGET_CATEGORY, NODE_VISUAL_TAGS } from '../model/nodeClassification'
 import { isShotNumberedNode, nextShotIndex } from '../model/shotNumbering'
@@ -33,39 +33,6 @@ function canRejoin(groupId: string, groups: Map<string, NodeGroup>): boolean {
   return false
 }
 
-type Rect = { x: number; y: number; width: number; height: number }
-type Interval = [number, number]
-
-// Each overlapping card blocks an open interval for the new card's top-left corner.
-// Merge those intervals and take the closest end of the one covering the requested point.
-function nearestFree(at: number, blocked: Interval[]): number {
-  let low = -Infinity, high = -Infinity
-  for (const [start, end] of blocked.sort((a, b) => a[0] - b[0])) {
-    if (start >= high) {
-      if (high > at) break
-      low = start
-    }
-    high = Math.max(high, end)
-  }
-  if (at <= low || at >= high) return at
-  return at - low < high - at ? low : high
-}
-
-// Scan only the original row and column. Re-running the viewport's full candidate
-// search for every displaced card would become cubic on dense batch transfers.
-function nearbyPosition(rect: Rect, occupied: Rect[]) {
-  const row: Interval[] = [], column: Interval[] = []
-  for (const b of occupied) {
-    const left = b.x - rect.width - NODE_RENDER_SAFETY, right = b.x + b.width + NODE_RENDER_SAFETY
-    const top = b.y - rect.height - NODE_RENDER_SAFETY, bottom = b.y + b.height + NODE_RENDER_SAFETY
-    if (rect.y > top && rect.y < bottom) row.push([left, right])
-    if (rect.x > left && rect.x < right) column.push([top, bottom])
-  }
-  const x = nearestFree(rect.x, row)
-  const y = nearestFree(rect.y, column)
-  return Math.abs(x - rect.x) <= Math.abs(y - rect.y) ? { x, y: rect.y } : { x: rect.x, y }
-}
-
 /** Reserve free original locations before finding places for displaced cards. */
 function placeMoves(nodes: GenerationCanvasNode[], existing: GenerationCanvasNode[]) {
   const box = (node: GenerationCanvasNode) => ({ ...node.position, ...canvasLayoutSize(node) })
@@ -78,7 +45,7 @@ function placeMoves(nodes: GenerationCanvasNode[], existing: GenerationCanvasNod
     else occupied.push(rect)
   }
   for (const { node, rect } of displaced) {
-    node.position = nearbyPosition(rect, occupied)
+    node.position = findCanvasInsertionOrigin(rect, rect, occupied)
     occupied.push({ ...rect, ...node.position })
   }
 }

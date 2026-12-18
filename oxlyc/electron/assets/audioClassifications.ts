@@ -1,10 +1,11 @@
 import fs from 'node:fs'
 import path from 'node:path'
-import { getWorkspaceRepositoryDeps } from '../runtimePaths'
-import { resolveWorkspaceProjectDir } from '../workspace/workspaceRepository'
+import { projectDirById } from '../projects/repository'
 
 export type AudioClassifications = Record<string, 'music' | 'voice' | 'sound' | null>
-let resolveProject = (id: string): string | null => resolveWorkspaceProjectDir(id, getWorkspaceRepositoryDeps())
+// Use the same project identity as audio import and trimming, including projects
+// recovered by their manifest after the workspace registry lost their location.
+let resolveProject = (id: string): string | null => projectDirById(id)
 export function setAudioClassificationResolverForTests(resolver: typeof resolveProject): void { resolveProject = resolver }
 function filePath(projectId: string): string {
   const root = projectId && resolveProject(projectId)

@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { canReviewDramaImages, setProvisionalDramaImage } from './generation'
-import { candidateImage, commitCandidateChoices, removeDramaCandidate, setCandidateChoice } from './candidateReviewDraft'
+import { candidateImage, commitCandidateChoices, removeDramaCandidate, setCandidateChoice, unavailableCandidate } from './candidateReviewDraft'
+import { getDesktopBridge } from '../../desktop/bridge'
 import { dramaReservedAssetNames, namedDramaImages } from '../../../electron/shared/drama/imageVersions'
 import { categoryNames, useActiveDramaGenerationAssets, type LibraryDocument, type LibrarySession } from './librarySession'
 import type { DramaAsset } from './model'
@@ -56,10 +57,17 @@ export function CandidateReview({
       setPending(false)
     }
   }
-  const update = async (apply: (current: LibraryDocument) => LibraryDocument) => {
+  const update = async (apply: (current: LibraryDocument) => LibraryDocument, checkPicks = false) => {
     setPending(true)
     setError('')
     try {
+      if (checkPicks) {
+        const missing = await unavailableCandidate(doc, session.projectId, choices, getDesktopBridge()?.previewCache)
+        if (missing) {
+          setActiveId(missing)
+          throw new Error('这张暂存选图的原图不可用，请找回原图或重新选择。')
+        }
+      }
       await session.update((current) => {
         if (!current) throw new Error('资产库已关闭')
         return apply(current)
@@ -74,7 +82,7 @@ export function CandidateReview({
     }
   }
   const save = async (continueBatch: boolean) => {
-    if (await update(current => commitCandidateChoices(current, session.projectId, choices))) {
+    if (await update(current => commitCandidateChoices(current, session.projectId, choices), true)) {
       if (continueBatch) next()
       else close()
     }

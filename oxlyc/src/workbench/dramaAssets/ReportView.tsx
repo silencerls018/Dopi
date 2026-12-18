@@ -5,6 +5,7 @@ import type { LibraryDocument } from './librarySession'
 import type { DramaAsset, DramaAssetCategory } from './model'
 import { categoryLabels, categoryOrder, getReportImage, getReportRows, type DramaReportRow } from './reportExport'
 import { DramaPreviewImage } from './DramaPreviewImage'
+import { sceneLabel } from './manualSceneChoice'
 import './ReportView.css'
 
 type Props = {
@@ -90,7 +91,7 @@ export function ReportView({ doc, sceneId, sceneJump, onScene, onFilterScene, on
   }
   function record(r: DramaReportRow, index: number) {
     return <article key={index} className="dr-report-row">
-      <header>{tab === 'people' ? <button type="button" onClick={() => toScene(r.sceneId)}>{r.sceneId} · {r.sceneName}</button> :
+      <header>{tab === 'people' ? <button type="button" onClick={() => toScene(r.sceneId)}>{sceneLabel({ id: r.sceneId, name: r.sceneName })}</button> :
         r.roleKey ? <button type="button" onClick={() => { setTab('people'); setRole(r.roleKey); setQuery('') }}>{r.roleName}</button> : <strong>场次公共资产</strong>}
         {r.fragment && <span>{r.fragment}</span>}
       </header>
@@ -128,7 +129,7 @@ export function ReportView({ doc, sceneId, sceneJump, onScene, onFilterScene, on
       {tab === 'assets' && <><button type="button" aria-current={!category} onClick={() => setCategory('')}>全部资产</button>
         {categoryOrder.map(c => <button type="button" aria-current={category === c} key={c} onClick={() => setCategory(c)}>{categoryLabels[c]}<span>{assets.filter(a => a.category === c).length}</span></button>)}</>}
       {tab === 'scenes' && <><button type="button" aria-current={!sceneId} onClick={() => toScene('')}>全部场次</button>
-        {doc.library.scenes.map(s => <button type="button" aria-current={s.id === sceneId} key={s.id} onClick={() => toScene(s.id)}>{s.id} · {s.name}</button>)}</>}
+        {doc.library.scenes.map(s => <button type="button" aria-current={s.id === sceneId} key={s.id} onClick={() => toScene(s.id)}>{sceneLabel(s)}</button>)}</>}
       {tab === 'people' && <><button type="button" aria-current={!role} onClick={() => setRole('')}>全部角色</button>
         {[...roles].map(([key, name]) => <button type="button" aria-current={key === role} key={key} onClick={() => setRole(key)}>{name}</button>)}</>}
     </aside>
@@ -141,7 +142,7 @@ export function ReportView({ doc, sceneId, sceneJump, onScene, onFilterScene, on
       {tab === 'people' && visibleRoles.map(([key, name]) => <section className="dr-report-group" key={key}><h3>{name}</h3>
         {visibleRows.filter(r => r.roleKey === key).map(record)}</section>)}
       {tab === 'scenes' && visibleScenes.map(s => <section className="dr-report-group" key={s.id}>
-        <div className="dr-report-card-title"><h3>{s.id} · {s.name}</h3>
+        <div className="dr-report-card-title"><h3>{sceneLabel(s)}</h3>
           {onProduceScene && <button type="button" onClick={() => onProduceScene(s.id)}>制作本场</button>}
           {onSupplement && <button onClick={() => onSupplement(s.id)}>补漏</button>}
           {onFilterScene && <button type="button" onClick={() => onFilterScene(s.id)}>在资产库看本场</button>}</div>

@@ -14,9 +14,10 @@ import { resolveNodeVisualSize } from '../nodeSizing'
 
 type Props = {
   node: GenerationCanvasNode
+  readOnly?: boolean
 } & ImageMeasurements
 
-function CharacterCardNodeImpl({ node, onNaturalSize, onPreviewAspectRatio }: Props): JSX.Element {
+function CharacterCardNodeImpl({ node, readOnly, onNaturalSize, onPreviewAspectRatio }: Props): JSX.Element {
   const { t } = useTranslation()
   const meta = readCharacterMeta(node)
   const handleUpload = useNodeImageUpload(node.id, 'character-card-upload')
@@ -28,6 +29,7 @@ function CharacterCardNodeImpl({ node, onNaturalSize, onPreviewAspectRatio }: Pr
       <div className={cn('relative w-full h-full overflow-hidden', !hasImage && EMPTY_BG_CLASS)}>
         {hasImage ? (
           <DeferredNodeImage
+            readOnly={readOnly}
             src={node.result!.url!}
             previewSrc={node.result?.thumbnailUrl}
             displayWidth={displayWidth}
@@ -44,6 +46,6 @@ function CharacterCardNodeImpl({ node, onNaturalSize, onPreviewAspectRatio }: Pr
   )
 }
 
-const CharacterCardNode = React.memo(CharacterCardNodeImpl, (prev, next) => prev.node === next.node)
+const CharacterCardNode = React.memo(CharacterCardNodeImpl, (prev, next) => prev.node === next.node && prev.readOnly === next.readOnly)
 CharacterCardNode.displayName = 'CharacterCardNode'
 export default CharacterCardNode

@@ -29,11 +29,14 @@ export function AssetCategoryFilters({ category, onCategory, matches, characterG
   const outfitCount = matches.filter(asset => asset.category === 'character').length
   const matchingScenes = matches.filter(asset => asset.category === 'scene')
   const locationCount = new Set(matchingScenes.map(a => sceneVersions.get(a.id)?.group.id ?? a.id)).size
+  const props = matches.filter(asset => asset.category === 'prop')
+  const propCount = new Set(props.map(a => sceneVersions.get(a.id)?.group.id ?? a.id)).size
   return <div className="drama-category-filters" role="group" aria-label="资产分类">
     {(['all', 'character', 'scene', 'prop'] as const).map(key => {
       const Icon = categoryIcons[key]
       const count = key === 'character' ? `${characterCount} 组 · ${outfitCount} 套`
         : key === 'scene' ? `${locationCount} 处 · ${matchingScenes.length} 版`
+        : key === 'prop' && propCount < props.length ? `${propCount} 件 · ${props.length} 版`
         : (key === 'all' ? matches.length : matches.filter(asset => asset.category === key).length) + ' 项'
       return <button type="button" key={key} data-category={key} aria-pressed={category === key} onClick={() => onCategory(key)}
         title={key === 'character' ? characterCount + ' 个角色 · ' + outfitCount + ' 套造型'
@@ -227,7 +230,7 @@ export function AssetBoard({
         </h2>}
         <div className="drama-asset-grid">
           {clusters.map(cluster => cluster.group
-            ? <div key={cluster.group.id} className="drama-scene-group" role="group" aria-label={cluster.group.name + ' · 场景版本'}>
+            ? <div key={cluster.group.id} className="drama-scene-group" role="group" aria-label={cluster.group.name + (cluster.cards[0]?.category === 'prop' ? ' · 道具状态' : ' · 场景版本')}>
                 {cluster.cards.map(renderCard)}
               </div>
             : renderCard(cluster.cards[0]))}

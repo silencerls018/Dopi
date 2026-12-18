@@ -8,6 +8,8 @@ import { resolveGenerationReferences } from '../runner/generationReferenceResolv
 import { canRunGenerationNode } from '../runner/generationRunController'
 import { normalizeCatalogTaskResult } from '../runner/catalogTaskResultParse'
 import { resolveNodeRenderKind } from './resolveRenderKind'
+import { AUDIO_NODE_SIZE } from '../../../media/audioLayout'
+import { NODE_RENDER_SAFETY } from '../model/generationNodeKinds'
 
 describe('ElevenLabs catalog selection to canvas request', () => {
   it.each([
@@ -54,6 +56,11 @@ describe('ElevenLabs catalog selection to canvas request', () => {
     expect(children.map(n => n.title)).toEqual(['人声', '鼓', '贝斯', '吉他', '钢琴', '其他乐器'])
     expect(children.every(n => n.result?.type === 'audio' && n.result.durationSeconds === 60)).toBe(true)
     expect(children.every(n => resolveNodeRenderKind(n) === 'audio-strip')).toBe(true)
+    expect(children[0].position.y).toBe(children[1].position.y)
+    for (const [i, a] of children.entries()) for (const b of children.slice(i + 1)) {
+      expect(Math.abs(a.position.x - b.position.x) >= AUDIO_NODE_SIZE.width + NODE_RENDER_SAFETY ||
+        Math.abs(a.position.y - b.position.y) >= AUDIO_NODE_SIZE.height + NODE_RENDER_SAFETY).toBe(true)
+    }
     const snapshot = JSON.parse(JSON.stringify({ nodes: canvas.getState().nodes, edges: [], groups: [] }))
     canvas.getState().restoreSnapshot(snapshot)
     expect(canvas.getState().nodes.filter(n => n.meta?.stemSourceNodeId === node.id)).toHaveLength(6)

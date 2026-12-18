@@ -2,6 +2,7 @@ import { isProductionAsset } from '../../../electron/shared/drama/productionRule
 import type { DramaAsset, DramaAssetCategory, DramaUsage } from './model'
 import { wardrobeEditPrompt } from '../../../electron/shared/drama/wardrobeEdit'
 import type { LibraryDocument } from './librarySession'
+import { sceneLabel } from './manualSceneChoice'
 
 export const categoryLabels: Record<DramaAssetCategory, string> = { character: '人物造型', scene: '场景', prop: '道具' }
 export const categoryOrder: DramaAssetCategory[] = ['character', 'scene', 'prop']
@@ -68,14 +69,14 @@ export function renderDramaReportHtml(doc: LibraryDocument): string {
   }
   function record(r: DramaReportRow, byRole: boolean) {
     return '<div class="record"><strong>' +
-      (byRole ? link('scene', r.sceneId, r.sceneId + ' · ' + r.sceneName) : r.roleKey ? link('role', r.roleKey, r.roleName) : '场次公共资产') +
+      (byRole ? link('scene', r.sceneId, sceneLabel({ id: r.sceneId, name: r.sceneName })) : r.roleKey ? link('role', r.roleKey, r.roleName) : '场次公共资产') +
       '</strong>' + (r.fragment ? ' · ' + escape(r.fragment) : '') +
       (r.fit ? '<p>服装 · ' + escape(r.fit) + '</p>' : '') + (r.state ? '<p>外观变化 · ' + escape(r.state) + '</p>' : '') +
       '<p>' + r.assets.map(assetLink).join('　') + '</p></div>'
   }
   const roles = new Map(rows.filter(r => r.roleKey).map(r => [r.roleKey, r.roleName]))
   const catalog = categoryOrder.map(c => '<section><h2>' + categoryLabels[c] + '</h2><div class="cards">' + assets.filter(a => a.category === c).map(card).join('') + '</div></section>').join('')
-  const byScene = doc.library.scenes.map(s => '<section id="' + escape(id('scene', s.id)) + '"><h2>' + escape(s.id + ' · ' + s.name) + '</h2>' +
+  const byScene = doc.library.scenes.map(s => '<section id="' + escape(id('scene', s.id)) + '"><h2>' + escape(sceneLabel(s)) + '</h2>' +
     (rows.filter(r => r.sceneId === s.id).map(r => record(r, false)).join('') || '<p>本场没有登记可见资产</p>') + '</section>').join('')
   const byRole = [...roles].map(([key, name]) => '<section id="' + escape(id('role', key)) + '"><h2>' + escape(name) + '</h2>' +
     rows.filter(r => r.roleKey === key).map(r => record(r, true)).join('') + '</section>').join('')

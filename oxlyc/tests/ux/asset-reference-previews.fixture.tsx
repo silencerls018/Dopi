@@ -7,6 +7,9 @@ import { AssetMentionDisplay } from '../../src/workbench/assets/AssetMentionChip
 import type { AssetRef } from '../../src/workbench/assets/assetTypes'
 import { MagicReferenceButton } from '../../src/workbench/generationCanvas/nodes/MagicReferenceButton'
 import { currentMentionReferences } from '../../src/workbench/generationCanvas/nodes/mentionCandidates'
+import { magicBindings } from '../../src/workbench/generationCanvas/model/magicReferenceBindings'
+import { resolveGenerationReferences } from '../../src/workbench/generationCanvas/runner/generationReferenceResolver'
+import { buildVideoGenerationRequest } from '../../src/workbench/generationCanvas/runner/videoActions'
 import type { GenerationCanvasNode } from '../../src/workbench/generationCanvas/model/generationCanvasTypes'
 import { useGenerationCanvasStore as graph } from '../../src/workbench/generationCanvas/store/generationCanvasStore'
 import { reconcileCanvasMagicReferences } from '../../src/workbench/generationCanvas/nodes/automaticMagicReferences'
@@ -37,31 +40,39 @@ function ChoiceFixture({ source, assets }: { source: AssetRef; assets: AssetRef[
   const nodes = graph(state => state.nodes)
   const edges = graph(state => state.edges)
   const refs = currentMentionReferences(nodes[0], nodes, edges)
+  const [binding] = magicBindings(nodes[0])
   const linked = nodes.find(node => node.id === edges.find(edge => edge.target === nodes[0].id)?.source)
   return <div style={{ padding: 60 }}>
     <MagicReferenceButton node={nodes[0]} assets={assets} compact />
     <div style={{ position: 'absolute', right: 30, bottom: 40 }}>
       <AssetMentionDisplay url={source.renderUrl} kind={source.kind} index={1} />
     </div>
-    <output data-node-count={nodes.length} data-edges={edges.length} data-source={linked?.id} data-category={linked?.categoryId}
-      data-reference={refs[0]?.url || ''}>{nodes[0].prompt}</output>
+    <output data-node-count={nodes.length} data-edges={edges.length} data-source={linked?.id}
+      data-binding-node={binding?.nodeId} data-binding-canvas={binding?.canvasId} data-original={source.renderUrl}
+      data-reference={refs[0]?.url || ''} data-ref-kind={refs[0]?.kind}>{nodes[0].prompt}</output>
   </div>
 }
 if (choice) {
-  const kind = choice === 'poster' ? 'video' : choice === 'sound' ? 'audio' : 'image'
+  const projectFile = choice === 'poster' || choice === 'sound' || choice === 'file'
+  const kind = choice === 'poster' || choice === 'video' ? 'video' : choice === 'sound' || choice === 'audio' ? 'audio' : 'image'
   const source: AssetRef = { id: 'source', kind, name: 'Hero', renderUrl: kind === 'video' ? '/original.webm' : kind === 'audio' ? audioSample(0) : 'oxlyc-local://asset/p/assets/image.png',
     thumbUrl: kind === 'video' ? '/thumbnail/poster.png' : undefined, source: 'project', origin: { source: 'project', projectId: 'p', relativePath: 'assets/Hero' } }
   const other: GenerationCanvasNode = { id: 'external', kind: 'asset', title: source.name, position: { x: 0, y: 0 },
     result: { id: 'result', type: kind, url: source.renderUrl, createdAt: 1 } }
   const canvases = [{ id: '1-2', name: '1-2', createdAt: 1, updatedAt: 1,
-    snapshot: { nodes: choice === 'poster' || choice === 'sound' ? [] : [other], groups: [], edges: [] } }]
+    snapshot: { nodes: projectFile ? [] : [other], groups: [], edges: [] } }]
   if (choice === 'duplicates' || choice === 'late-local') {
     const alternate = { ...other, id: 'alternate', categoryId: 'cast', result: { ...other.result!, url: 'oxlyc-local://asset/p/assets/alternate.png' } }
     canvases.push({ id: '1-3', name: '1-3', createdAt: 2, updatedAt: 2, snapshot: { nodes: [alternate], groups: [], edges: [] } })
   }
   project.setState({ projectId: 'p', activeCanvasId: '1-1', canvases })
   const target: GenerationCanvasNode = { id: 'target', title: 'Target', kind: 'video', prompt: '@Hero', position: { x: 0, y: 0 },
-    meta: { archetype: { id: 'libtv-seedance-25', modeId: 'multimodal' } } }
+    meta: { modelKey: 'fixture-seedance', modelVendor: 'fixture', vendor: 'fixture', archetype: { id: 'libtv-seedance-25', modeId: 'multimodal' } } }
+  Object.assign(window, { previewVideoRequest() {
+    const state = graph.getState()
+    const shot = state.nodes.find(node => node.id === target.id)!
+    return buildVideoGenerationRequest(shot, { references: resolveGenerationReferences(shot, state) }).request
+  } })
   const local: GenerationCanvasNode = { ...other, id: 'local', categoryId: 'scene', result: { ...other.result!, url: '/original-local.png' } }
   const handlinked = choice === 'handlinked'
   if (handlinked) target.prompt = '镜头转向窗边。'
@@ -77,7 +88,7 @@ if (choice) {
   }
   const foreign: AssetRef = { ...source, id: 'foreign', renderUrl: '/another-project.png',
     origin: { source: 'project', projectId: 'another-project', relativePath: 'assets/Hero.png' } }
-  root.render(<ChoiceFixture source={source} assets={choice === 'poster' || choice === 'sound' ? [source, foreign] : [foreign]} />)
+  root.render(<ChoiceFixture source={source} assets={projectFile ? [source, foreign] : [foreign]} />)
 } else root.render(params.has('browser') ? <div data-asset-browser-scroll style={{ width: 800, height: 240, overflow: 'auto', display: 'flex' }}>
   {[
     { id: 'small', kind: 'image' as const, size: 72 },

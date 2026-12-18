@@ -30,11 +30,11 @@ export function NodeCardBody({
   mediaProps?: Pick<React.HTMLAttributes<HTMLDivElement>, 'onDoubleClick'>
 }): JSX.Element {
   return (
-    <div ref={mediaRef} {...mediaProps} data-focus-body="card"
+    <div ref={mediaRef} {...mediaProps} data-focus-body="card" data-audio-readonly={renderKind === 'audio-strip' && readOnly || undefined}
       className={renderKind === 'audio-strip' ? 'w-full h-full overflow-visible' : 'w-full h-full rounded-oxlyc shadow-oxlyc-md overflow-hidden ring-1 ring-inset ring-oxlyc-line'}>
-      {renderKind === 'character-card' && <CharacterCardNode node={node} {...measurements} />}
-      {renderKind === 'scene-card' && <SceneCardNode node={node} {...measurements} />}
-      {renderKind === 'prop-card' && <PropCardNode node={node} {...measurements} />}
+      {renderKind === 'character-card' && <CharacterCardNode node={node} readOnly={readOnly} {...measurements} />}
+      {renderKind === 'scene-card' && <SceneCardNode node={node} readOnly={readOnly} {...measurements} />}
+      {renderKind === 'prop-card' && <PropCardNode node={node} readOnly={readOnly} {...measurements} />}
       {renderKind === 'audio-strip' && <AudioStripNode node={node} />}
       {renderKind === 'whiteboard-card' && (
         <React.Suspense fallback={<div className='h-full w-full bg-oxlyc-paper' />}>

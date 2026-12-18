@@ -4,7 +4,6 @@ import { listSceneCanvasNodes } from './sceneCanvasDirectory'
 import { deferredShotVideoIntent, deferredShotVideoReceipt, shotCueWriteBlockReason, shotWriteBlockedReceipt } from '../../../electron/shared/shotCueWriteBlockReason'
 import { applyShotBlockingCue, assertBlockingVideo, assertShotBlockingDraft, formatShotBlockingCue, generationModelControls, legacyShotDiagramRefs, shotBlockingDraftKey, shotBlockingDrawingPrompt } from '../../../electron/shared/shotBlockingDraft'
 import { stagedShotBlockingPlan } from '../../../electron/shared/shotBlockingChatPlan'
-import { positionShotDiagram } from '../../../electron/shared/canvasInsertionGeometry'
 import { rejectShotOriginParams,shotPlacementOrigin } from '../../../electron/shared/shotBlockingOrigin'
 import { syncShotBlockingMentions } from '../../../electron/shared/shotBlockingMentions'
 import { materializeShotBlockingEdges } from '../../../electron/shared/shotBlockingAssetEdges'
@@ -12,11 +11,11 @@ import { hasVideoAssetSection, resolveVideoAssetPrompt } from './videoAssetPromp
 import type { VideoCatalogAsset } from './videoAssetCatalog'
 import { createGenerationNode, excludeTransferredNodes } from '../generationCanvas/model/graphOps'
 import { inheritVideoDurationFromTitle } from '../generationCanvas/nodes/videoDurationFromTitle'
-import { getGenerationNodeFootprintSize } from '../generationCanvas/model/generationNodeKinds'
 import { nextShotIndex } from '../generationCanvas/model/shotNumbering'
 import type { GenerationCanvasSnapshot, GenerationNodeResult } from '../generationCanvas/model/generationCanvasTypes'
 import { mergeGenerationResultHistory } from '../generationCanvas/model/generationResultHistory'
 import { resolveGroupInsertionDelta } from '../generationCanvas/store/resolveInsertionPosition'
+import { canvasDraftAnchor, layoutCanvasDrafts } from '../generationCanvas/store/layoutCanvasDrafts'
 import { createDefaultGenerationCanvasSnapshot } from '../generationCanvas/store/generationCanvasDefaults'
 import { useGenerationCanvasStore } from '../generationCanvas/store/generationCanvasStore'
 import { checkpointIncomingSceneTransfer, checkpointSceneTransfer, getHistoryFlags } from '../generationCanvas/events/canvasUndoJournal'
@@ -145,7 +144,7 @@ export function applyAssistantSceneRequest(projectId: string, expectedCanvasId: 
   }
   const nodes = [...destination.nodes]
   const byKey = new Map(nodes.filter(n => n.meta?.sceneDraftKey).map(n => [n.meta!.sceneDraftKey, n.id]))
-  let y = nodes.reduce((bottom, node) => Math.max(bottom, node.position.y + getGenerationNodeFootprintSize(node.kind, node.size, node).height), 0) + 60
+  const newDraftIds = new Set<string>()
   let shot = nextShotIndex(nodes)
   let corrected = false
   const deferredVideoSync: ReturnType<typeof deferredShotVideoReceipt>[] = []
@@ -227,20 +226,23 @@ export function applyAssistantSceneRequest(projectId: string, expectedCanvasId: 
     }
     if (!id) {
       id = 'node-' + crypto.randomUUID()
-      const node = createGenerationNode({ id, kind, title: draft.title, prompt: drawingPrompt, x: 120, y })
+      const node = createGenerationNode({ id, kind, title: draft.title, prompt: drawingPrompt })
       const source = videoId && nodes.find(existing => existing.id === videoId)
-      if (source) {
-        node.categoryId = source.categoryId ?? 'shots'
-        node.position = positionShotDiagram(nodes, source, node, card => getGenerationNodeFootprintSize(card.kind, card.size, card))
-      }
+      if (source) node.categoryId = source.categoryId ?? 'shots'
+      else newDraftIds.add(id)
       const defaults = destination.generationDefaults?.[kind]
-      nodes.push({ ...node, ...(kind === 'video' ? { categoryId: 'shots', shotIndex: shot++ } : {}), references: draft.references ?? [],
+      const created = { ...node, ...(kind === 'video' ? { categoryId: 'shots', shotIndex: shot++ } : {}), references: draft.references ?? [],
         meta: inheritVideoDurationFromTitle(node, { ...(!draft.modelKey ? defaults : {}), ...params,
           ...model, ...origin, sceneDraftKey: key,
           ...(videoId && { blockingForVideoNodeId: videoId, stagingComposition: true, ...(draft.shotBlockingCue && {shotBlockingCue:draft.shotBlockingCue}) }),
           ...(draft.blocking ? { sceneBlockingSceneId: draft.blocking.sceneId, sceneBlockingSlot: draft.blocking.slot,
-            sceneBlockingPlanPrompt: draft.prompt } : {}) }, defaults, params) })
-      y = Math.max(y, node.position.y + getGenerationNodeFootprintSize(node.kind, node.size, node).height + 60)
+            sceneBlockingPlanPrompt: draft.prompt } : {}) }, defaults, params) }
+      if (source) {
+        created.position = layoutCanvasDrafts([created], nodes.filter(n => !newDraftIds.has(n.id)), {
+          groups: destination.groups, anchor: canvasDraftAnchor(source), useViewport: false,
+        })[0]
+      }
+      nodes.push(created)
       byKey.set(key, id)
     }
     if (deferred && draft.shotBlockingCue) {
@@ -282,6 +284,15 @@ export function applyAssistantSceneRequest(projectId: string, expectedCanvasId: 
   const changed = corrected || !match || moving.size > 0 || nodes.length !== destination.nodes.length
   if (changed) {
     destination = { ...destination, ...materializeShotBlockingEdges(syncShotBlockingMentions(nodes),destination.edges) }
+    if (newDraftIds.size) {
+      // Transfers, retries and diagrams already placed beside their videos stay put.
+      const drafts = destination.nodes.filter(node => newDraftIds.has(node.id))
+      const occupied = destination.nodes.filter(node => !newDraftIds.has(node.id))
+      const positions = layoutCanvasDrafts(drafts, occupied, {
+        groups: destination.groups, edges: destination.edges, useViewport: !background && target.id === state.activeCanvasId,
+      })
+      drafts.forEach((node, index) => { node.position = positions[index] })
+    }
     const now = Date.now()
     const updated = { ...target, snapshot: destination, updatedAt: now }
     const canvases = state.canvases.map(entry => entry.id === target.id ? updated

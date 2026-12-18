@@ -15,6 +15,7 @@ export function buildCanvasMcpPrompt(mode?: 'agent' | 'chat' | 'refine', directo
     'oxlyc_read_canvas 读取当前项目节点的完整 prompt 和连线；不要仅凭聊天里的摘要修改。',
     'oxlyc_set_node_prompt 修改已有节点的 prompt，可选修改 title。先定位真实 nodeId；用户没要求改标题时不要传 title。',
     '当前画布创建草稿用 oxlyc_add_nodes 或 oxlyc_create_image_node / oxlyc_create_video_node；项目内创建子项目、向指定子项目放置草稿用 oxlyc_scene_canvas。连线用 oxlyc_connect_nodes。参数以实际工具 schema 为准。',
+    '同一批草稿尽量用一次 oxlyc_add_nodes 创建。默认省略 x/y，由画布按制作流程排列并避让原有节点。仅在用户指定位置时传坐标，不要为放新节点重排整张画布。',
     '移动、调整尺寸、单独改名、模型参数、参考素材、复制、删连线、创建/调整/重命名/解散分组和网格排版使用 oxlyc_edit_canvas。先读节点坐标、尺寸、锁定状态和组信息，再按实际 schema 组成 operations；工具批量操作原子提交，可用画布撤销。',
     crossCanvasPromptGuidance,
     '选择节点、撤销或重做使用 oxlyc_canvas_control；撤销是画布共享历史，只在用户明确要求时使用。',

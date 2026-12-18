@@ -7,10 +7,9 @@ import {
 import type { GenerationCanvasNode } from '../model/generationCanvasTypes'
 import { dropKindFromFile } from '../model/nodeAssetDrop'
 import { readVideoDurationSeconds } from '../../../media/videoDurationProbe'
-import { getGenerationNodeFootprintSize } from '../model/generationNodeKinds'
 import { defaultMediaSize } from '../nodes/mediaPreviewSize'
 import { useGenerationCanvasStore } from '../store/generationCanvasStore'
-import { positionInsertionBatch } from '../store/positionInsertionBatch'
+import { layoutCanvasDrafts } from '../store/layoutCanvasDrafts'
 import { getInsertionViewport } from '../store/insertionViewport'
 import { getDefaultCategoryForNodeKind } from '../model/generationCanvasTypes'
 import { nodeTitleFromFileName } from '../model/nodeTitleFromFileName'
@@ -62,25 +61,6 @@ function isValidImageDimensions(value: ImageDimensions | null): value is ImageDi
     value.width > 0 &&
     value.height > 0,
   )
-}
-
-function layoutColumns(count: number): number {
-  if (count <= 1) return 1
-  return Math.min(4, Math.ceil(Math.sqrt(count)))
-}
-
-function layoutImportPositions(
-  basePosition: { x: number; y: number },
-  items: Array<{ kind: 'image' | 'video' | 'audio'; size: { width: number; height: number } | undefined }>,
-): Array<{ x: number; y: number }> {
-  const columns = layoutColumns(items.length)
-  const footprints = items.map(({ kind, size }) => getGenerationNodeFootprintSize(kind === 'audio' ? 'audio' : 'asset', size))
-  const cellWidth = Math.max(...footprints.map((size) => size.width)) + 36
-  const cellHeight = Math.max(...footprints.map((size) => size.height)) + 36
-  return items.map((_, index) => ({
-    x: Math.round(basePosition.x + (index % columns) * cellWidth),
-    y: Math.round(basePosition.y + Math.floor(index / columns) * cellHeight),
-  }))
 }
 
 function readBrowserImageDimensions(url: string): Promise<ImageDimensions | null> {
@@ -336,13 +316,16 @@ export async function importLocalMediaFilesToGenerationCanvas(
     const size = isValidImageDimensions(dimensions) ? defaultMediaSize(dimensions.width / dimensions.height) : undefined
     return { file, kind, dimensions, size }
   })
-  const positions = layoutImportPositions(options.basePosition, prepared)
-  const boxes = prepared.map(({ kind, size }, index) => ({
+  const store = useGenerationCanvasStore.getState()
+  const drafts = prepared.map(({ kind, size, dimensions }) => ({
     kind: kind === 'audio' ? 'audio' as const : 'asset' as const,
-    size, categoryId: options.categoryId ?? getDefaultCategoryForNodeKind(kind === 'audio' ? 'audio' : 'asset'), position: positions[index],
+    size, categoryId: options.categoryId ?? getDefaultCategoryForNodeKind(kind === 'audio' ? 'audio' : 'asset'),
+    result: { type: kind, ...(size && dimensions) },
   }))
-  const placed = options.exactPosition && !boxes.some(node => getInsertionViewport(node.categoryId))
-    ? boxes : positionInsertionBatch(boxes, useGenerationCanvasStore.getState().nodes)
+  const exact = options.exactPosition && !drafts.some(node => getInsertionViewport(node.categoryId))
+  const positions = layoutCanvasDrafts(drafts, exact ? [] : store.nodes, {
+    anchor: options.basePosition, groups: exact ? [] : store.groups,
+  })
 
   const imported = await mapImportBatches(prepared, async ({ dimensions, file, kind, size }, index) => {
     if (!target.isCurrent()) return false
@@ -350,7 +333,7 @@ export async function importLocalMediaFilesToGenerationCanvas(
       kind: kind === 'audio' ? 'audio' : 'asset',
       title: nodeTitleFromFileName(file.name, kind === 'video' ? '参考视频' : kind === 'audio' ? '音频' : '参考图片'),
       prompt: '',
-      position: placed[index].position,
+      position: positions[index],
       size,
       categoryId: options.categoryId,
       exactPosition: true,

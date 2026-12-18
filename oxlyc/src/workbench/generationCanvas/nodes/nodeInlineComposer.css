@@ -173,6 +173,12 @@
 .node-inline-composer__parameters .node-inline-composer__summary { overflow: hidden; }
 
 .node-composer-pin { position: absolute; top: 10px; right: 10px; z-index: 24; display: grid; place-items: center; width: 24px; height: 24px; padding: 0; border: 1px solid var(--oxlyc-line); border-radius: var(--oxlyc-radius-sm); background: var(--oxlyc-paper); color: var(--oxlyc-ink-60); cursor: pointer; }
+[data-audio-strip-node] > .node-composer-pin {
+  top: 0;
+  right: 17px;
+  width: 18px;
+  height: 18px;
+}
 .node-crop-actions > .node-composer-pin {
   position: static;
   width: 32px;

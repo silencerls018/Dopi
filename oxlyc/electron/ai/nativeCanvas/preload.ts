@@ -1,4 +1,4 @@
-import type { IpcRenderer } from 'electron'
+import { webUtils, type IpcRenderer } from 'electron'
 import type { NativeCanvasBridge, NativeCanvasEvent } from '../../shared/nativeCanvas'
 
 export function createNativeCanvasBridge(ipc: Pick<IpcRenderer, 'invoke' | 'on' | 'removeListener'>): NativeCanvasBridge {
@@ -29,6 +29,13 @@ export function createNativeCanvasBridge(ipc: Pick<IpcRenderer, 'invoke' | 'on' 
     login: (agent, region) => region ? ipc.invoke('oxlyc:native-canvas:login', agent, region) : ipc.invoke('oxlyc:native-canvas:login', agent),
     models: (agent, force = false) => ipc.invoke('oxlyc:native-canvas:models', agent, force),
     skills: () => ipc.invoke('oxlyc:native-canvas:skills'),
+    prepareSkillFolder: async (folder, projectId) => {
+      // Only a genuine OS-backed File carries a path. Never take a path string
+      // from the page or expose the resolved path to it.
+      const directory = webUtils.getPathForFile(folder)
+      if (!directory) return { ok: false, error: '请从本机拖入包含 SKILL.md 的文件夹。' }
+      return ipc.invoke('oxlyc:native-canvas:prepare-skill-folder', projectId, directory)
+    },
     importSkill: kind => ipc.invoke('oxlyc:native-canvas:import-skill', kind),
     renameSkill: (id, displayName) => ipc.invoke('oxlyc:native-canvas:rename-skill', id, displayName),
     deleteSkill: id => ipc.invoke('oxlyc:native-canvas:delete-skill', id),

@@ -106,6 +106,35 @@ export async function verifyCategorySource(app, page, fixture, pageErrors) {
   await page.reload()
   await page.locator('.generation-canvas-v2__stage').waitFor()
   const { child, lib } = await openDramaCard(app, page, pageErrors, '远空')
+  if (process.argv.includes('--delete-library-card')) {
+    await lib.getByRole('button', { name: '删除场景', exact: true }).click()
+    const dialog = lib.locator('dialog.variant-confirm')
+    await dialog.waitFor()
+    assert.match(await dialog.innerText(), /1 个原节点.*2 个分镜/)
+    await dialog.getByRole('button', { name: '确认删除' }).click()
+    await dialog.waitFor({ state: 'detached' })
+    const cleaned = await saved(canvas => !canvas.snapshot.nodes.some(node => node.id === 'empty'))
+    assert.equal(cleaned.snapshot.edges.some(edge => edge.source === 'empty'), false)
+    assert.equal(cleaned.dramaCategoryLinks.some(link => link.assetId === fixture.sceneId), false)
+    assert.equal(cleaned.snapshot.nodes.find(node => node.id === 'storyboard-copy').result.url, fixture.copy)
+    for (const id of ['category-shot', 'imported']) {
+      const prompt = cleaned.snapshot.nodes.find(node => node.id === id).prompt
+      assert.ok(!prompt.includes('@') && prompt.includes('星云'), prompt)
+    }
+    await child.close()
+    await page.reload()
+    await page.locator('.generation-canvas-v2__stage').waitFor()
+    await page.getByRole('button', { name: '素材库', exact: true }).first().click()
+    for (const prefix of ['retained:', 'storyboard-copy:']) {
+      await page.locator('button[data-preview-asset-id^="' + prefix + '"][title="远空"]').waitFor({ timeout: 6000 })
+    }
+    const state = await page.evaluate(id => window.oxlycDesktop.dramaAssets.videoLibraryState(id), project)
+    assert.ok(!state.cards.some(card => card.id === fixture.sceneId))
+    assert.deepEqual(state.removed.find(card => card.id === fixture.sceneId)?.urls, [fixture.files.space.url])
+    assert.deepEqual(await app.evaluate(() => globalThis.testTrash), [])
+    console.log('PASS: confirmed library removal clears the original and shot, keeps the same-file copy and media across reload.')
+    return
+  }
   await lib.locator('[data-locate-drama-asset]').click()
   await page.locator('[data-node-id="empty"]').first().waitFor()
   assert.equal(await page.locator('[data-node-id="storyboard-copy"]').count(), 0)

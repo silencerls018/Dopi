@@ -4,6 +4,7 @@
 // 字段白名单:id/kind/title/锁/运行态/prompt 摘要 60 字;选中节点附完整提示词
 // (润色要原文);result/history/runs/meta/position 等与规划无关的字段一律不进。
 import type { GenerationCanvasNode, GenerationCanvasEdge } from '../model/generationCanvasTypes'
+import { canvasNodeText } from '../../../../electron/capabilityCore/canvasNodeText'
 
 type SnapshotLike = {
   nodes: readonly GenerationCanvasNode[]
@@ -26,7 +27,7 @@ export function formatCanvasForAgent(snapshot: SnapshotLike, selectedNodes: read
       node.result?.type === 'video' ? '已出视频' : node.result ? '已出图' : null,
       node.status && node.status !== 'idle' && node.status !== 'success' ? node.status : null,
     ].filter(Boolean)
-    const promptHead = head(node.prompt || '')
+    const promptHead = head(canvasNodeText(node))
     return [
       `- ${node.id} | ${node.kind}`,
       // 镜号(shotIndex)= 剧本时序的真相,排片即按它排;让 Agent 决策/复报能引用「镜 N」。
@@ -43,9 +44,11 @@ export function formatCanvasForAgent(snapshot: SnapshotLike, selectedNodes: read
     ? selectedNodes.map((node) => node.id)
     : (snapshot.selectedNodeIds ?? [])
   // 选中节点(通常 ≤1)给完整提示词——润色/改写需要原文,其余节点摘要即可。
-  const fullPrompts = selectedNodes
-    .filter((node) => (node.prompt || '').length > 60)
-    .map((node) => `「${node.title}」(${node.id}) 完整提示词:\n${node.prompt}`)
+  const fullPrompts = selectedNodes.flatMap(node => {
+    const text = canvasNodeText(node)
+    return text.length > 60 || (node.kind === 'text' && text !== head(text))
+      ? [`「${node.title}」(${node.id}) 完整提示词:\n${text}`] : []
+  })
   return [
     `画布节点 ${snapshot.nodes.length} 个(id | 类型 | 标题 | 状态 | prompt 摘要):`,
     ...lines,

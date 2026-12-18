@@ -144,9 +144,13 @@ await withProductionFixture('tests/ux/crew-reference-names.fixture.tsx', 'crew-r
   assert.equal(await page.evaluate(() => referenceAudit.read().edges.length), 0)
   await options.filter({ hasText: 'remote-costume.png' }).click()
   const remoteChoice = await page.evaluate(() => referenceAudit.read())
-  assert.equal(remoteChoice.edges.length, 1)
+  assert.deepEqual(remoteChoice.edges, [])
+  assert.deepEqual(remoteChoice.nodeIds, ['video'])
   assert.equal(remoteChoice.referenceImages.length, 1)
   assert.ok(remoteChoice.referenceImages[0].endsWith('/image/remote-costume.png'))
+  assert.deepEqual(remoteChoice.sources, [{ nodeId: 'other-costume', canvasId: 'two', url: remoteChoice.referenceImages[0] }])
+  await page.locator('[data-smart-reference-trigger]').click()
+  assert.deepEqual(await page.evaluate(() => referenceAudit.read()), remoteChoice)
   console.log('PASS: two remote namesakes require a choice when the current canvas has no match.')
 
   const buttons = '[data-smart-reference-trigger]'

@@ -646,7 +646,69 @@ describe('generationCanvasStore clipboard paste placement', () => {
       { x: 500, y: 600 },
       { x: 660, y: 640 },
     ])
-    expect(useGenerationCanvasStore.getState().edges.some((edge) => edge.source === pasted[0]?.id && edge.target === pasted[1]?.id)).toBe(true)
+    expect(useGenerationCanvasStore.getState().edges).toEqual([{ id: 'edge-copy-a-copy-b', source: 'copy-a', target: 'copy-b' }])
+  })
+
+  it('keeps a plain copy independent after the source is edited, removed and the document reopened', () => {
+    const store = useGenerationCanvasStore.getState()
+    const original = {
+      ...node('hero', 'cast', 'cast-group'), locked: true,
+      result: imageResult('chosen', 'oxlyc-local://asset/test/chosen.png'),
+      history: [imageResult('old', 'oxlyc-local://asset/test/old.png')],
+      references: ['input'], meta: { dramaFollowCardId: 'card', modelKey: 'fixture' },
+    }
+    store.restoreSnapshot({
+      nodes: [node('input', 'cast'), original, { ...node('existing', 'shots'), shotIndex: 7 }],
+      edges: [{ id: 'input-link', source: 'input', target: 'hero' }],
+      groups: [group('cast-group', 'cast', ['hero'])],
+    })
+    store.selectNode('input')
+    store.copySelectedNodes(['hero'])
+    expect(useGenerationCanvasStore.getState().selectedNodeIds).toEqual(['input'])
+    store.setNodeLocked('hero', false)
+    store.updateNodePrompt('hero', 'edited after copying')
+    store.pasteNodes({ x: 1800, y: 1400 }, 'shots')
+    const [copyId] = useGenerationCanvasStore.getState().selectedNodeIds
+    const readCopy = () => useGenerationCanvasStore.getState().nodes.find(n => n.id === copyId)!
+    expect(readCopy()).toMatchObject({ categoryId: 'shots', shotIndex: 8, prompt: original.prompt,
+      result: original.result, history: [], references: [], runs: [] })
+    expect(readCopy().meta?.dramaFollowCardId).toBeUndefined()
+    expect(readCopy().groupId).toBeUndefined()
+    expect(readCopy().derivedFrom).toBeUndefined()
+    expect(readCopy().locked).toBeFalsy()
+    expect(useGenerationCanvasStore.getState().edges).toEqual([{ id: 'input-link', source: 'input', target: 'hero' }])
+    store.deleteNode('hero')
+    const saved = JSON.parse(JSON.stringify(store.readDocumentSnapshot()))
+    store.restoreSnapshot(saved)
+    expect(readCopy()).toMatchObject({ result: original.result, prompt: original.prompt, categoryId: 'shots' })
+    expect(useGenerationCanvasStore.getState().edges).toEqual([])
+    expect(useGenerationCanvasStore.getState().hasClipboard).toBe(false)
+    store.pasteNodes(undefined, 'cast')
+    expect(useGenerationCanvasStore.getState().nodes).toHaveLength(3)
+  })
+
+  it('pastes the same batch into custom categories without links, then undoes and redoes it as one edit', () => {
+    const store = useGenerationCanvasStore.getState()
+    store.copySelectedNodes(['copy-a', 'copy-b'])
+    store.pasteNodes({ x: 50, y: 80 }, 'custom-story')
+    const first = store.readSnapshot()
+    const pasted = first.nodes.slice(2)
+    expect(pasted.map(n => n.categoryId)).toEqual(['custom-story', 'custom-story'])
+    expect(pasted.every(n => n.shotIndex === undefined)).toBe(true)
+    expect(first.edges).toHaveLength(1)
+    expect(first.selectedNodeIds).toEqual(pasted.map(n => n.id))
+    store.undo()
+    expect(store.readSnapshot().nodes).toEqual(first.nodes.slice(0, 2))
+    store.redo()
+    expect(store.readSnapshot().nodes).toEqual(first.nodes)
+    store.pasteNodes({ x: 50, y: 80 }, 'custom-story')
+    const again = store.readSnapshot().nodes.slice(4)
+    expect(again.map(n => n.title)).toEqual(pasted.map(n => n.title))
+    expect(again[0].id).not.toBe(pasted[0].id)
+    expect(again[0].position).not.toEqual(pasted[0].position)
+    expect(again[1].position.x - again[0].position.x).toBe(160)
+    expect(again[1].position.y - again[0].position.y).toBe(40)
+    expect(store.readSnapshot().edges).toEqual(first.edges)
   })
 })
 

@@ -43,10 +43,10 @@ export async function resumeCrewDeliveryWhenReady(
     }
     const gateway: ProjectGateway = {
       readDoc,
-      async apply(snapshot, expected) {
+      async apply(snapshot, expected, _id, autoPlaceIds) {
         assertCurrent()
         try {
-          await request('canvas.apply', { projectId, snapshot, expected, requireReady: true }, 15_000)
+          await request('canvas.apply', { projectId, snapshot, expected, autoPlaceIds, requireReady: true }, 15_000)
         } catch (error) {
           assertCurrent()
           if (error instanceof Error && error.message === 'CREW_CANVAS_NOT_READY') {

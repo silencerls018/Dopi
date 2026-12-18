@@ -4,7 +4,9 @@ import {
   showClipboardMediaPasteNotes,
 } from '../adapters/clipboardImagePaste'
 import { useGenerationCanvasStore } from '../store/generationCanvasStore'
+import { canvasPasteSource } from '../adapters/nodeClipboardMarker'
 import { showUndoToast } from '../../../utils/showUndoToast'
+import { toast } from '../../../ui/toast'
 import i18n from '../../../i18n'
 import { useCanvasOpeningStore } from '../loading/canvasOpeningStore'
 
@@ -45,7 +47,7 @@ export function isCanvasNumberedGroupShortcut(input: {
 export function useCanvasShortcuts(opts: {
   readOnly: boolean
   stageRef: React.RefObject<HTMLDivElement>
-  selectedNodeCount: number
+  selectedNodeIds: readonly string[]
   selectedGroupCount: number
   activeCategoryId: string
   /** 只用于清空（Escape）；签名收窄到 null 以兼容任意 ActiveEdge setState。 */
@@ -55,8 +57,8 @@ export function useCanvasShortcuts(opts: {
   groupSelectedNodes: () => void
   promptGroupSelectedNodes: () => void
   ungroupSelectedNodes: () => void
-  copySelectedNodes: () => void
-  pasteNodes: (basePosition?: { x: number; y: number }) => void
+  copySelectedNodes: (nodeIds: readonly string[]) => void
+  pasteNodes: (basePosition: { x: number; y: number }, targetCategoryId: string) => void
   getPastePosition: () => { x: number; y: number }
   zoomByStep: (direction: -1 | 1) => void
   undo: () => void
@@ -65,7 +67,7 @@ export function useCanvasShortcuts(opts: {
   const {
     readOnly,
     stageRef,
-    selectedNodeCount,
+    selectedNodeIds,
     selectedGroupCount,
     activeCategoryId,
     setActiveEdge,
@@ -82,6 +84,10 @@ export function useCanvasShortcuts(opts: {
     redo,
   } = opts
   const pasteFallbackTimerRef = React.useRef<number | null>(null)
+  // Position updates can rebuild the visible ID list on every drag frame.
+  // Keep the global keyboard and clipboard listeners stable while that happens.
+  const visibleSelection = React.useRef(selectedNodeIds)
+  React.useLayoutEffect(() => { visibleSelection.current = selectedNodeIds }, [selectedNodeIds])
 
   React.useEffect(() => {
     if (readOnly) return undefined
@@ -107,8 +113,8 @@ export function useCanvasShortcuts(opts: {
       if (event.defaultPrevented || event.isComposing || shouldIgnoreCanvasShortcut(event.target)) return
       const key = event.key.toLowerCase()
       const mod = event.metaKey || event.ctrlKey
+      const selectedNodeCount = visibleSelection.current.length
       const hasTextSelection = !(window.getSelection()?.isCollapsed ?? true)
-      if (mod && hasTextSelection && (key === 'c' || key === 'x')) return
       if (event.key === 'Escape') {
         setActiveEdge(null)
         cancelConnection()
@@ -161,16 +167,19 @@ export function useCanvasShortcuts(opts: {
         useGenerationCanvasStore.getState().selectAllNodes(activeCategoryId)
         return
       }
-      if (key === 'c') {
+      if ((key === 'c' || key === 'd') && !event.altKey && !event.shiftKey) {
+        if (!selectedNodeCount || hasTextSelection) return
         event.preventDefault()
-        copySelectedNodes()
+        if (event.repeat) return
+        if (key === 'c') copySelectedNodes(visibleSelection.current)
+        else useGenerationCanvasStore.getState().duplicateNodesWithConnections(visibleSelection.current)
         return
       }
       if (key === 'v') {
         clearPasteFallback()
         pasteFallbackTimerRef.current = window.setTimeout(() => {
           pasteFallbackTimerRef.current = null
-          pasteNodes(getPastePosition())
+          if (!shouldIgnoreCanvasShortcut(document.activeElement)) pasteNodes(getPastePosition(), activeCategoryId)
         }, 120)
         return
       }
@@ -190,23 +199,20 @@ export function useCanvasShortcuts(opts: {
       }
     }
     const handlePaste = (event: ClipboardEvent) => {
-      if (shouldIgnoreCanvasShortcut(event.target)) return
-      event.preventDefault()
       clearPasteFallback()
+      if (event.defaultPrevented || shouldIgnoreCanvasShortcut(event.target)) return
+      event.preventDefault()
       const pastePosition = getPastePosition()
+      const source = canvasPasteSource(event.clipboardData)
+      if (source === 'nodes') pasteNodes(pastePosition, activeCategoryId)
+      if (source !== 'external') return
       void pasteClipboardMediaToGenerationCanvas({
         clipboardData: event.clipboardData,
         basePosition: pastePosition,
         categoryId: activeCategoryId,
       }).then((result) => {
-        if (!result.handled) {
-          pasteNodes(pastePosition)
-          return
-        }
         showClipboardMediaPasteNotes(result)
-      }).catch(() => {
-        pasteNodes(pastePosition)
-      })
+      }).catch(() => toast(i18n.t('generationCommon.nodeTag.mediaPasteFailed'), 'error'))
     }
     const offDesktopZoom = window.oxlycDesktop?.window?.onCanvasZoomShortcut?.((direction) => {
       if (!stageRef.current || stageRef.current.offsetParent === null || stageRef.current.closest('[inert]')) return
@@ -233,7 +239,6 @@ export function useCanvasShortcuts(opts: {
     readOnly,
     redo,
     selectedGroupCount,
-    selectedNodeCount,
     setActiveEdge,
     stageRef,
     undo,

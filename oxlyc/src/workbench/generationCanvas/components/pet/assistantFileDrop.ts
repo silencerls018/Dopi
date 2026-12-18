@@ -1,5 +1,6 @@
 import React from 'react'
 import { toast } from '../../../../ui/toast'
+import { droppedChatFiles } from '../../../ai/composer/skillFolderDrop'
 import type { OnAttachmentStored, UseComposerAttachments } from '../../../ai/composer/useComposerAttachments'
 
 type Batch = { files: File[]; roleId: string; threadId?: string; onStored?: OnAttachmentStored }
@@ -60,7 +61,7 @@ export function assistantFileDropHandlers<T extends HTMLElement = HTMLElement>(
       if (!claim(event)) return
       highlight?.(false)
       // Chromium clears DataTransfer once the drop handler returns.
-      const files = Array.from(event.dataTransfer.files)
+      const files = droppedChatFiles(event.dataTransfer)
       if (files.length) accept(files, event.currentTarget)
       else toast('未读到文件，请从本机拖入文件，或点击加号选择文件。', 'warning')
     },

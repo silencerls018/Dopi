@@ -1,5 +1,6 @@
 import type { RawProject } from './originalBreakdownMerge'
 import type { DramaAsset, DramaLibrary } from './model'
+import { manualLookDefaultPrompt } from './manualLookPrompt'
 import { referenceChange, wardrobeEditPrompt } from './wardrobeEdit'
 import type { DramaPromptLanguage } from './promptLanguage'
 
@@ -60,8 +61,36 @@ function lookChange(asset: DramaAsset) {
   return values.size ? '将图1中的人物调整为以下造型：' + [...values].join('；') : ''
 }
 
+type LookLink = DramaAsset['dependencies'][number]
+
+/** Re-importing an original script can re-introduce references to deliberately removed cards. */
+function releaseDeletedSources(library: DramaLibrary, detached: Map<string, LookLink>): DramaLibrary {
+  const removed = new Set(library.assets.filter(asset => asset.userDeleted).map(asset => asset.id))
+  if (!removed.size) return library
+  const manual = new Map(library.supplements?.filter(row => row.sceneId === null && row.lookKind).map(row => [row.assetId, row]))
+  const assets = library.assets.map(asset => {
+    if (asset.userDeleted) return asset.archived ? asset : { ...asset, archived: true }
+    if (asset.archived) return asset
+    const dependencies = asset.dependencies.filter(dep => !dep.sourceId || !removed.has(dep.sourceId))
+    const prop = asset.propProduction
+    const releaseHost = prop?.hostId && removed.has(prop.hostId)
+    if (!releaseHost && dependencies.length === asset.dependencies.length) return asset
+    const row = manual.get(asset.id)
+    if (!dependencies.length && asset.dependencies.length === 1) detached.set(asset.id, asset.dependencies[0])
+    // A generated "edit image 1" instruction cannot stand alone after removing its source.
+    const clearDefault = detached.has(asset.id) && !asset.writingProfile && row?.lookKind && asset.prompt === asset.sourcePrompt &&
+      asset.prompt === manualLookDefaultPrompt(asset.category, asset.variant, row.lookKind)
+    return { ...asset, dependencies, ...(clearDefault && { prompt: '', sourcePrompt: '' }), ...(releaseHost && {
+      propProduction: { status: 'review' as const, reason: prop.reason },
+    }) }
+  })
+  return assets.some((asset, i) => asset !== library.assets[i]) ? { ...library, assets } : library
+}
+
 /** Link only looks with an unambiguous role identity. Explicit links may already describe a sequence of edits. */
 export function ensureCharacterBases(library: DramaLibrary, previous?: DramaLibrary | null, analysisOnly = false): DramaLibrary {
+  const detached = new Map<string, LookLink>()
+  library = releaseDeletedSources(library, detached)
   const groups = new Map<string, DramaAsset[]>()
   for (const asset of library.assets) {
     if (asset.archived || asset.category !== 'character' || !asset.subjectId.startsWith('role:')) continue
@@ -78,8 +107,9 @@ export function ensureCharacterBases(library: DramaLibrary, previous?: DramaLibr
     for (const look of looks) {
       let asset = look
       if (base && base !== look && !look.dependencies.length) {
-        const editPrompt = analysisOnly && !look.prompt.trim() ? '' : lookChange(look)
-        asset = { ...look, dependencies: [{ sourceId: base.id, sourceName: base.canonicalName, editPrompt }] }
+        const prior = detached.get(look.id)
+        const editPrompt = prior?.editPrompt ?? (analysisOnly && !look.prompt.trim() ? '' : lookChange(look))
+        asset = { ...look, dependencies: [{ ...prior, sourceId: base.id, sourceName: base.canonicalName, editPrompt }] }
       }
       if (asset.dependencies.length === 1 && asset.prompt === asset.sourcePrompt && (!analysisOnly || !!asset.prompt)) {
         const dep = asset.dependencies[0]

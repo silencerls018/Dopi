@@ -7,13 +7,14 @@ import { getLibrarySession } from '../dramaAssets/librarySession'
 import { useProjectCanvasStore } from '../project/projectCanvasStore'
 import { useCurrentProjectAssets } from './useAllProjectAssets'
 import type { AssetRef } from './assetTypes'
-import type { DramaVideoAsset } from '../../../electron/shared/drama/videoAssetDirectory'
+import type { DramaDirectoryState, DramaVideoAsset, RemovedDramaAsset } from '../../../electron/shared/drama/videoAssetDirectory'
 import { createDramaVideoLookup } from '../../../electron/shared/drama/videoReferenceLookup'
 import { sceneCharacterLooks } from '../project/videoAssetCatalog'
 
 const empty: AssetRef[] = []
 const emptyCards: DramaVideoAsset[] = []
-const cache = createAsyncResourceCache<{ assets: AssetRef[]; cards: DramaVideoAsset[] } | null>(null)
+const emptyRemoved: RemovedDramaAsset[] = []
+const cache = createAsyncResourceCache<(DramaDirectoryState & { assets: AssetRef[] }) | null>(null)
 type DirectoryWatcher = { count: number; stop: () => void; onFirstBoard?: () => void }
 const watchers = new Map<string, DirectoryWatcher>()
 
@@ -29,14 +30,16 @@ export function checkForFirstBoardOnReturn(projectId: string, onFound: () => voi
 async function readDirectory(projectId: string, entry: DirectoryWatcher) {
   const api = getDesktopBridge()?.dramaAssets
   const onFound = entry.onFirstBoard
-  if (!onFound) return await api?.videoAssetDirectory?.(projectId) ?? []
+  const read = async () => await api?.videoLibraryState?.(projectId) ??
+    { cards: await api?.videoAssetDirectory?.(projectId) ?? emptyCards, removed: emptyRemoved }
+  if (!onFound) return read()
   entry.onFirstBoard = undefined
   let mayHaveBoard = true
   try {
     const state = await api?.videoReferenceState?.(projectId)
-    if (!state) return await api?.videoAssetDirectory?.(projectId) ?? []
+    if (!state) return read()
     mayHaveBoard = state.mayHaveShotBoard
-    return state.cards
+    return { cards: state.cards, removed: state.removed ?? emptyRemoved }
   } finally {
     // Directory failures must not prevent the independent board sync.
     if (mayHaveBoard && watchers.get(projectId) === entry) onFound()
@@ -62,14 +65,14 @@ export function watchVideoReferenceDirectory(projectId: string, notify: () => vo
   let entry = watchers.get(projectId)
   if (!entry) {
     const load = async () => {
-      const cards = await readDirectory(projectId, watcher)
+      const { cards, removed } = await readDirectory(projectId, watcher)
       // IPC returns new objects even when every published version is unchanged.
       const previous = cache.read(projectId).data
-      if (previous && previous.cards.length === cards.length &&
+      if (previous && previous.cards.length === cards.length && JSON.stringify(previous.removed) === JSON.stringify(removed) &&
         cards.every((card, i) => card.id === previous.cards[i].id && JSON.stringify(card) === JSON.stringify(previous.cards[i]))) {
         return previous
       }
-      return { assets: dramaReferenceAssets(projectId, cards), cards }
+      return { assets: dramaReferenceAssets(projectId, cards), cards, removed }
     }
     let timer: ReturnType<typeof setTimeout>
     let cancelFocus: (() => void) | undefined
@@ -101,6 +104,7 @@ export function useDramaVideoReferences(projectId?: string | null) {
   const subscribe = React.useCallback((cb: () => void) => watchVideoReferenceDirectory(key, cb), [key])
   const state = React.useSyncExternalStore(subscribe, () => cache.read(key), () => cache.read(key))
   return { assets: state.data?.assets ?? empty, cards: state.data?.cards ?? emptyCards, loading: !!key && (state.loading || (!state.data && !state.error)),
+    removed: state.data?.removed ?? emptyRemoved,
     checked: !key || (!!state.data && !state.error && !state.loading) }
 }
 

@@ -2,6 +2,8 @@ import { describe, expect, it, vi } from 'vitest'
 import { editCanvas, editProjectCanvas } from './canvasEditing'
 import type { CanvasSnapshot } from './canvasGraph'
 import { storedFootprint } from '../shared/canvasInsertionGeometry'
+import { planCanvasLayout } from '../shared/canvasWorkflowLayout'
+import { markdownToTiptapContent } from './markdownToTiptap'
 import { organizeCanvasTool } from '../shared/organizeCanvasTool'
 
 const fixture = (): CanvasSnapshot => ({ capabilityCanvasId: 'one', selectedNodeIds: ['a'], nodes: [
@@ -91,9 +93,16 @@ describe('canvas assistant edits', () => {
     expect(snapshot.nodes[1]).toEqual(before.nodes[1]); expect(before).toEqual(original)
   })
   it('updates text-node rich text along with the requested prompt', () => {
-    const { snapshot } = editCanvas(fixture(), [{ type: 'update', nodeId: 'a', prompt: '第一行\n第二行' }])
+    const before = fixture()
+    before.nodes[0].contentJson = { type: 'doc', content: markdownToTiptapContent(before.nodes[0].prompt!) }
+    const { snapshot } = editCanvas(before, [{ type: 'update', nodeId: 'a', prompt: '第一行\n第二行' }])
     expect(snapshot.nodes[0].prompt).toBe('第一行\n第二行')
     expect(JSON.stringify(snapshot.nodes[0].contentJson)).toContain('第二行')
+  })
+  it('keeps an independent instruction when writing a new document body', () => {
+    const { snapshot } = editCanvas(fixture(), [{ type: 'update', nodeId: 'a', prompt: '第一行\n第二行' }])
+    expect(snapshot.nodes[0].prompt).toBe('原文\n不能改')
+    expect(snapshot.nodes[0].contentJson).toEqual({ type: 'doc', content: markdownToTiptapContent('第一行\n第二行') })
   })
   it('duplicates internal connections with fresh ids and preserves the originals', () => {
     const before = fixture(), { snapshot } = editCanvas(before, [{ type: 'duplicate', nodeIds: ['a', 'b'] }])
@@ -101,6 +110,41 @@ describe('canvas assistant edits', () => {
     expect(snapshot.nodes.slice(0, 2)).toEqual(before.nodes)
     expect(snapshot.edges[1]).toMatchObject({ source: snapshot.nodes[2].id, target: snapshot.nodes[3].id })
     expect(snapshot.nodes[3].result).toEqual(before.nodes[1].result)
+  })
+  it('avoids measured originals and nearby nodes while copying the selection as a unit', async () => {
+    const before = fixture()
+    before.nodes[1].position = { x: 25, y: 380 }
+    before.nodes[0].locked = true
+    before.nodes.push({ id: 'busy', kind: 'image', title: '生成中', position: { x: 990, y: 20 } })
+    before.capabilityLayout = {
+      busyNodeIds: ['busy'],
+      sizes: { a: { width: 900, height: 300 }, b: { width: 280, height: 210 }, busy: { width: 210, height: 120 } },
+    }
+    const source = structuredClone(before)
+    const readDoc = vi.fn(async () => before), apply = vi.fn()
+    const gateway = { readDoc, apply, confirmSpend: async () => null, confirmPlan: async () => true }
+    const { results } = await editProjectCanvas(gateway, [{ type: 'duplicate', nodeIds: ['a', 'b'] }])
+    expect(readDoc).toHaveBeenCalledWith(undefined, { forLayout: true })
+    expect(apply).toHaveBeenCalledTimes(1)
+    const next: CanvasSnapshot = apply.mock.calls[0][0]
+    expect(next).not.toHaveProperty('capabilityLayout')
+    expect(next.nodes.slice(0, 3)).toEqual(before.nodes)
+    const [a, b] = next.nodes.slice(3)
+    expect(results[0].copies).toEqual({ a: a.id, b: b.id })
+    expect(a.locked).toBe(false)
+    expect(a.position.x).toBeGreaterThanOrEqual(1200)
+    expect(b.position).toEqual({ x: a.position.x + 15, y: a.position.y + 360 })
+    expect(before).toEqual(source)
+  })
+  it('honors an exact duplicate offset, including zero, without moving the originals', () => {
+    for (const offset of [{ x: -200, y: 80 }, { x: 0, y: 0 }]) {
+      const before = fixture()
+      const { snapshot } = editCanvas(before, [{ type: 'duplicate', nodeIds: ['a', 'b'], offset }])
+      expect(snapshot.nodes.slice(0, 2)).toEqual(before.nodes)
+      expect(snapshot.nodes.slice(2).map(n => n.position)).toEqual(before.nodes.map(({ position }) => ({
+        x: position.x + offset.x, y: position.y + offset.y,
+      })))
+    }
   })
   it('groups, changes membership, renames and ungroups without deleting nodes', () => {
     const grouped = editCanvas(fixture(), [{ type: 'group', nodeIds: ['a', 'b'], name: '场景' }])
@@ -115,6 +159,59 @@ describe('canvas assistant edits', () => {
   it('lays out real node sizes with gaps and disconnects selected edges', () => {
     const { snapshot } = editCanvas(fixture(), [{ type: 'layout', nodeIds: ['a', 'b'], columns: 2, gap: 40 }, { type: 'disconnect', edgeIds: ['e'] }])
     expect(snapshot.nodes[1].position).toEqual({ x: 250, y: 20 }); expect(snapshot.edges).toEqual([])
+  })
+  it('uses the same flow and wraps as Tidy for automatic layout, anchored beside untouched cards', () => {
+    const before = fixture()
+    const selected = Array.from({ length: 12 }, (_, i) => ({
+      ...before.nodes[1], id: 'image-' + i, position: { x: -120, y: i * 5 },
+    }))
+    before.nodes = [...selected, { ...before.nodes[0], locked: true, position: { x: -120, y: 0 } }]
+    before.edges = [{ id: '2-to-1', source: 'image-2', target: 'image-1' }]
+    const ids = selected.map(n => n.id)
+    const { snapshot, results } = editCanvas(before, [{ type: 'layout', nodeIds: ids }])
+    expect(snapshot.nodes.at(-1)).toEqual(before.nodes.at(-1))
+    expect(results).toEqual([{ arrangedNodeIds: ids }])
+    const { positions } = planCanvasLayout({ ...before, nodes: selected })
+    const first = positions.get(ids[0])!
+    const origin = snapshot.nodes[0].position
+    for (const node of snapshot.nodes.slice(0, selected.length)) {
+      const point = positions.get(node.id)!
+      expect(node.position).toEqual({ x: origin.x + point.x - first.x, y: origin.y + point.y - first.y })
+    }
+    expect(new Set([...positions.values()].map(p => p.y)).size).toBeGreaterThan(1)
+    expect(planCanvasLayout(snapshot).summary.beforeOverlapCount).toBe(0)
+    expect(snapshot.nodes[2].position.x).toBeLessThan(snapshot.nodes[1].position.x)
+  })
+  it('keeps each category and group at its original anchor and skips a second undo entry', async () => {
+    const source = fixture()
+    source.nodes.push({ id: 'voice', kind: 'audio', categoryId: 'audio', title: '声音', position: { x: -4000, y: -800 } })
+    source.groups = [{ id: 'grp', categoryId: 'shots', nodeIds: ['a', 'b'], name: '分组', createdAt: 1, updatedAt: 1 }]
+    let current = source
+    const apply = vi.fn(async (s: CanvasSnapshot) => { current = s })
+    const gateway = { readDoc: async () => current, apply, confirmSpend: async () => null, confirmPlan: async () => true }
+    const operations = [{ type: 'layout', nodeIds: ['a', 'b', 'voice'] }]
+    await editProjectCanvas(gateway, operations)
+    expect(current.nodes[2]).toEqual(source.nodes[2])
+    expect(current.groups).toEqual(source.groups)
+    expect(Math.min(current.nodes[0].position.x, current.nodes[1].position.x)).toBe(10)
+    expect(Math.min(current.nodes[0].position.y, current.nodes[1].position.y)).toBe(20)
+    await editProjectCanvas(gateway, operations)
+    expect(apply).toHaveBeenCalledTimes(1)
+    expect(apply).toHaveBeenCalledWith(current, source)
+  })
+  it('keeps explicit columns and gaps using the renderer measurements and any in-batch resize', () => {
+    const before = fixture()
+    before.capabilityLayout = { sizes: { a: { width: 810, height: 400 } }, busyNodeIds: [] }
+    const update = { type: 'update', nodeId: 'a', prompt: '编辑' }
+    const op = { type: 'layout', nodeIds: ['a', 'b'], gap: 0 }
+    const horizontal = editCanvas(before, [update, op]).snapshot
+    expect(horizontal.nodes[1].position).toEqual({ x: 820, y: 20 })
+    expect(horizontal).not.toHaveProperty('capabilityLayout')
+    const vertical = editCanvas(before, [{ ...op, columns: 1, gap: 75 }]).snapshot
+    expect(vertical.nodes[1].position).toEqual({ x: 10, y: 495 })
+    const resized = editCanvas(before, [{ ...update, size: { width: 400, height: 200 } }, op]).snapshot
+    expect(resized.nodes[1].position).toEqual({ x: 410, y: 20 })
+    expect(before.capabilityLayout.sizes.a.width).toBe(810)
   })
   it('keeps pending work and whole groups fixed for custom grids while preserving single-node editing', async () => {
     const source = fixture()

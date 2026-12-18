@@ -1,4 +1,5 @@
-import { useEffect, useMemo } from 'react'
+import { useEffect, useMemo, useRef } from 'react'
+import { removeLibraryCanvasAssets } from '../dramaAssets/removeLibraryCanvasAssets'
 import { syncDramaCardReferences } from '../../../electron/shared/drama/followCardReferences'
 import type { DramaVideoAsset } from '../../../electron/shared/drama/videoAssetDirectory'
 import { useDramaVideoReferences } from '../assets/useDramaVideoReferences'
@@ -49,7 +50,8 @@ export function synchronizeProjectCardReferences(
 }
 
 export function useFollowDramaCardReferences(projectId: string) {
-  const { cards, checked } = useDramaVideoReferences(projectId)
+  const { cards, checked, removed } = useDramaVideoReferences(projectId)
+  const recovered = useRef<{ projectId: string; ids: Set<string> } | undefined>(undefined)
   useEffect(() => projectId ? watchCategoryRemovals(projectId, cards) : undefined, [projectId, cards])
   // Keep the last verification across a background loading → ready transition.
   const synchronize = useMemo(() => {
@@ -57,7 +59,7 @@ export function useFollowDramaCardReferences(projectId: string) {
     return () => synchronizeProjectCardReferences(projectId, cards, verified)
   }, [projectId, cards])
   useEffect(() => {
-    if (!projectId || !checked || !cards.length) return
+    if (!projectId || !checked || (!cards.length && !removed.length)) return
     let timer: ReturnType<typeof setTimeout> | undefined
     let disposed = false
     let placed = false
@@ -69,14 +71,20 @@ export function useFollowDramaCardReferences(projectId: string) {
           schedule()
           return
         }
-        synchronize()
         if (!placed && useGenerationCanvasStore.getState().isReady && useProjectCanvasStore.getState().projectId === projectId) {
           placed = true
+          // Recover if the library write completed but the canvas was closed before its next save.
+          const previous = recovered.current?.projectId === projectId ? recovered.current.ids : undefined
+          const ids = new Set(removed.map(item => item.id))
+          const missing = [...ids].filter(id => !previous?.has(id))
+          if (missing.length) removeLibraryCanvasAssets(projectId, missing, true)
+          recovered.current = { projectId, ids }
           void syncClassifiedDramaAssets(projectId, cards, () => disposed).catch(error => {
             placed = false
             console.error('Failed to place published assets in canvas categories', error)
           })
         }
+        synchronize()
       }, 150)
     }
     schedule()
@@ -90,5 +98,5 @@ export function useFollowDramaCardReferences(projectId: string) {
       offProject()
       offGraph()
     }
-  }, [projectId, cards, checked, synchronize])
+  }, [projectId, cards, removed, checked, synchronize])
 }

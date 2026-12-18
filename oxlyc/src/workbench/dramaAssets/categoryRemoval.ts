@@ -9,7 +9,7 @@ import type { GenerationCanvasSnapshot } from '../generationCanvas/model/generat
 import { unlinkDeletedAsset } from '../generationCanvas/model/unlinkDeletedAsset'
 import { useGenerationCanvasStore } from '../generationCanvas/store/generationCanvasStore'
 import { useProjectCanvasStore } from '../project/projectCanvasStore'
-import { sameImage } from './classifiedDramaAssets'
+import { categoryCardOwner, sameImage } from './classifiedDramaAssets'
 import { demoteDramaAsset } from './demoteDramaAsset'
 import { getLibrarySession, type LibraryDocument } from './librarySession'
 import type { DramaImageRef } from './persistence'
@@ -37,11 +37,14 @@ function targetsForRemoval(projectId: string, cards: readonly DramaVideoAsset[],
   const links = project.canvases.find(canvas => canvas.id === project.activeCanvasId)?.dramaCategoryLinks
   if (!links?.length) return []
   const deleted = new Set(ids)
+  const published = new Set(cards.map(card => card.id))
   return links.flatMap((link): Target[] => {
     if (!deleted.has(link.nodeId)) return []
     const node = snapshot.nodes.find(item => item.id === link.nodeId)
     const url = node?.result?.url
     if (!node || !isAssetCategory(node.categoryId) || !url || node.result?.type !== 'image') return []
+    const owner = categoryCardOwner(node, published)
+    if (owner && owner !== link.assetId) return []
     const card = cards.find(item => item.id === link.assetId)
     if (card && (card.sourceAssetId || node.categoryId !== categoryForAsset[card.category] || !card.finalImageUrl)) return []
     const finalUrl = card?.finalImageUrl || link.verifiedCopy?.finalUrl || url
@@ -73,11 +76,15 @@ export function watchCategoryRemovals(projectId: string, cards: readonly DramaVi
     function navigate(undo: boolean) {
       const live = useProjectCanvasStore.getState()
       if (live.projectId !== projectId || live.activeCanvasId !== homeId) return
+      const document = session.snapshot().document
+      const retired = new Set(document?.library.assets.filter(asset => asset.userDeleted).map(asset => asset.id))
+      if (targets.every(item => retired.has(item.assetId))) return
       const ticket = ++step
       if (others.size) {
         // A confirmed material deletion can happen between the category edit and Undo.
         // The canvas journal protects the active scene. Protect the other scenes here too.
         const removed = undo ? targets.filter(item => {
+          if (retired.has(item.assetId)) return true
           const prior = previous.get(item.assetId)
           if (!prior) return false
           const record = session.snapshot().document?.generation[item.assetId]
@@ -88,7 +95,8 @@ export function watchCategoryRemovals(projectId: string, cards: readonly DramaVi
           const change = others.get(canvas.id)
           if (!change || canvas.snapshot !== (undo ? change.after : change.before)) return canvas
           const restored = removed.reduce((graph, item) => unlinkDeletedAsset(graph, { projectId, canvasId: canvas.id,
-            assetId: item.assetId, urls: item.urls }), change.before)
+            assetId: item.assetId, urls: retired.has(item.assetId) ? [] : item.urls }), change.before)
+          if (undo) change.before = restored
           return { ...canvas, updatedAt: Date.now(), snapshot: undo ? restored : change.after }
         })
         useProjectCanvasStore.setState({ canvases })
@@ -100,6 +108,7 @@ export function watchCategoryRemovals(projectId: string, cards: readonly DramaVi
         if (!current) throw Error('全剧资产库不可用')
         let doc = current
         for (const { assetId, finalUrl } of targets) {
+          if (!doc.library.assets.some(asset => asset.id === assetId && !asset.archived && !asset.userDeleted)) continue
           if (undo) {
             doc = restoreFinal(doc, assetId, previous.get(assetId))
             continue

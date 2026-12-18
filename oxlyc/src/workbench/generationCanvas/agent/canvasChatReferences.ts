@@ -81,6 +81,7 @@ export function createCanvasChatReferenceSelector(references: readonly CanvasCha
       return target.label === old.label && target.unavailable === old.unavailable && target.categoryId === old.categoryId
         && target.destinationCanvasName === old.destinationCanvasName
         && target.node?.kind === old.node?.kind && target.node?.result === old.node?.result
+        && target.node?.contentJson === old.node?.contentJson
         && target.node?.prompt === old.node?.prompt && target.node?.meta?.fileName === old.node?.meta?.fileName
         && target.node?.status === old.node?.status && Boolean(target.group) === Boolean(old.group)
         && target.nodeIds.length === old.nodeIds.length && target.nodeIds.every((id, i) => id === old.nodeIds[i])

@@ -120,7 +120,9 @@ export function resolveVideoAssetPrompt(input: Input, assets: readonly VideoCata
     if (!chosen && source?.imageUrl && !kept && !recovered)
       throw new Error('「' + tag + '」选定的画布图片已变更，请重新选择。')
     const pinned = selectedId || pinnedNode || saved.some(b => b.referencePolicy === 'pinned' || b.imageUrl || b.id.includes(':image:') || assets.some(a => a.imageVersionId === b.id))
-    const local = chosen ? [chosen] : kept ? [kept] : recovered ? [recovered] : pinned ? [] : currentNamedNodes(tag, audio, !!replacesCardId)
+    const otherStates = !bound.length && !audio ? sceneLooks.otherStates?.get(word) : undefined
+    const local = chosen ? [chosen] : kept ? [kept] : recovered ? [recovered] : pinned ? [] :
+      currentNamedNodes(tag, audio, !!replacesCardId).filter(a => !otherStates?.has(a.roleCard?.id ?? a.id))
     const looks = !local.length && !bound.length && !audio ? [...sceneLooks].find(([name]) => normalized(name) === word)?.[1] : undefined
     const named = local.length ? local : assets.filter(a => (a.category === 'audio') === audio &&
       (!looks || a.roleCard && looks.has(a.roleCard.id)) &&

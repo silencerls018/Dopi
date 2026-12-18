@@ -19,9 +19,11 @@ const str = z.string()
 const strings = z.array(str)
 const identifier = str.min(1).refine(s => !(s in Object.prototype))
 const librarySchema = z.object({
-  version: z.literal(1), title: str, scenes: z.array(z.object({ id: identifier, name: str, fragments: strings })),
+  version: z.literal(1), title: str, scenes: z.array(z.object({ id: identifier, name: str, fragments: strings, manual: z.literal(true).optional() })),
   supplements: z.array(z.object({ assetId: identifier, sceneId: identifier.nullable(), category: z.enum(['character', 'scene', 'prop']),
-    name: str.min(1), quote: str.optional(), reason: str.optional() })).optional(),
+    name: str.min(1), quote: str.optional(), reason: str.optional(), lookOfId: identifier.optional(),
+    lookKind: z.enum(['outfit', 'state']).optional(), variant: str.optional(),
+    manualScene: z.object({ id: identifier, name: str.min(1) }).optional() })).optional(),
   todos: strings.optional(), identityIssues: strings.optional(),
   cast: z.array(z.object({ key: str, name: str, type: str })).optional(),
   characterRelations: z.array(z.object({ from: str, to: str, label: str, sceneId: str, quote: str,
@@ -32,12 +34,12 @@ const librarySchema = z.object({
   ])).optional(),
   assets: z.array(z.object({
     id: identifier, category: z.enum(['character', 'scene', 'prop']), canonicalName: str, name: str, referenceAliases: strings.optional(),
-    prompt: str, sourcePrompt: str, sourceName: str, subject: str, subjectId: str, variant: str, scope: str,
+    prompt: str, sourcePrompt: str, sourceName: str, subject: str, subjectId: str, variant: str, scope: str, productionNote: str.optional(),
     propProduction: z.object({ status: z.enum(['review', 'independent']), reason: str, decision: z.enum(['independent', 'integrated']).optional(), hostId: identifier.optional() }).optional(),
     writingProfile: z.object({ mode: z.enum(['builtin', 'external']), source: str, fingerprint: str, promptSkillId: str.optional() }).optional(),
     statePrompts: z.array(z.object({ label: str.min(1), prompt: str.min(1), negativePrompt: str.optional(),
       editPrompt: str.optional(), promptLanguage: z.enum(['zh', 'en']).optional() })).optional(),
-    isLead: z.boolean(), archived: z.boolean(), states: z.array(z.object({ label: str, scenes: strings })),
+    isLead: z.boolean(), archived: z.boolean(), userDeleted: z.literal(true).optional(), states: z.array(z.object({ label: str, scenes: strings })),
     dependencies: z.array(z.object({ sourceId: identifier.nullable(), sourceName: str, editPrompt: str, editKind: z.literal('wardrobe').optional() })),
     usages: z.array(z.object({ sceneId: identifier, sceneName: str, fragment: str, roleKey: str, roleName: str, fit: str, state: str, quote: str.optional() })),
   })),

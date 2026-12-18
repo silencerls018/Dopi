@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, readdirSync, utimesSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 
 const projectId = 'drama-gallery-test'
@@ -39,7 +39,12 @@ async function seedGallery(page, temp) {
   assert.ok(project, 'Fixture catalog is in the test project root')
   const samples = path.join(projects, project.name, '图库验收')
   mkdirSync(samples, { recursive: true })
-  images.forEach((img, index) => writeFileSync(path.join(samples, '场地参考-' + (index + 1) + '.png'), Buffer.from(img, 'base64')))
+  images.forEach((img, index) => {
+    const file = path.join(samples, '场地参考-' + (index + 1) + '.png')
+    writeFileSync(file, Buffer.from(img, 'base64'))
+    const modified = new Date(Date.UTC(2026, 0, index === 6 ? 20 : index + 1))
+    utimesSync(file, modified, modified)
+  })
   await page.reload()
   await page.locator('[data-project-card]').filter({ hasText: '选图空间验收' }).locator('.library-project-cover').click()
   await page.locator('.workbench-shell__body[aria-busy="false"]').waitFor()
@@ -64,6 +69,11 @@ export async function verifyAssetGallery(page, temp) {
   await add.click()
   await tiles.first().waitFor()
   assert.equal(await search.evaluate(el => document.activeElement === el), true)
+  await search.fill('场地参考-')
+  await tiles.nth(13).waitFor({ state: 'attached' })
+  assert.deepEqual(await tiles.locator('strong').allTextContents(),
+    [7, 14, 13, 12, 11, 10, 9, 8, 6, 5, 4, 3, 2, 1].map(i => '场地参考-' + i + '.png'))
+  await search.fill('')
   const [shell, panel, tile] = await Promise.all([library.locator('.drama-inspector'), gallery, tiles.first()].map(el => el.boundingBox()))
   assert.ok(shell && panel && tile && panel.width >= shell.width * .85 && panel.height > 350 && tile.width >= 122,
     'The gallery uses the inspector width and presents identifiable thumbnails')

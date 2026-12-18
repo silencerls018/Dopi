@@ -95,25 +95,43 @@ try {
   assert.equal(await app.evaluate(() => global.voiceAudit.runs.length), 1)
   assert.equal(await app.evaluate(() => global.voiceAudit.runs[0].request.extras.voice_id), 'test-new-clone')
   const source = page.locator('[data-node-id="sample"]'), player = source.locator('.audio-waveform-player')
-  await trackReady()
-  async function trackReady() { await player.locator('audio').evaluate(a => a.readyState >= 1 || new Promise(resolve => a.addEventListener('loadedmetadata', resolve, { once: true }))) }
+  await source.locator('[data-waveform-status=ready]').waitFor()
   const track = player.getByRole('slider'), wave = await track.boundingBox()
-  await page.mouse.click(wave.x + wave.width * .5, wave.y + wave.height / 2)
-  assert.ok(Math.abs(await player.locator('audio').evaluate(a => a.currentTime) - 2.5) < .1)
-  for (const control of [track, player.locator('.audio-waveform-toggle'), player.locator('.audio-waveform-mute'), player.locator('.audio-waveform-time')]) {
+  const grip = player.locator('.audio-waveform-grip'), hoverTime = player.locator('.audio-waveform-hover-time')
+  const original = await source.boundingBox(), centerY = wave.y + wave.height / 2
+  const waitForTime = seconds => page.waitForFunction(target =>
+    Math.abs(document.querySelector('[data-node-id="sample"] audio').currentTime - target) < .1, seconds)
+  await page.mouse.move(wave.x + wave.width * .5, centerY)
+  await hoverTime.waitFor()
+  assert.equal(await hoverTime.textContent(), '0:02')
+  assert.equal(await track.evaluate(el => getComputedStyle(el).cursor), 'ew-resize')
+  await page.mouse.click(wave.x + wave.width * .5, centerY)
+  await waitForTime(2.5)
+  await page.mouse.move(wave.x + wave.width * .2, centerY)
+  await page.mouse.down()
+  await page.mouse.move(wave.x + wave.width * .8, centerY, { steps: 16 })
+  await page.mouse.up()
+  await waitForTime(4)
+  assert.deepEqual(await source.boundingBox(), original, 'clicking and scrubbing the waveform only change playback time')
+  assert.equal(await player.locator('audio').evaluate(a => a.paused), true)
+  await grip.hover()
+  await hoverTime.waitFor({ state: 'hidden' })
+  assert.equal(await grip.evaluate(el => getComputedStyle(el).cursor), 'grab')
+  for (const control of [grip, player.locator('.audio-waveform-toggle'), player.locator('.audio-waveform-mute'), player.locator('.audio-waveform-time > span:first-child'), player]) {
     const before = await source.boundingBox(), controlBox = await control.boundingBox()
-    await page.mouse.move(controlBox.x + controlBox.width / 2, controlBox.y + controlBox.height / 2)
+    const x = controlBox.x + controlBox.width / 2, y = controlBox.y + (control === player ? controlBox.height - 5 : controlBox.height / 2)
+    await page.mouse.move(x, y)
     await page.mouse.down()
-    await page.mouse.move(controlBox.x + controlBox.width / 2 + 25, controlBox.y + controlBox.height / 2 + 15, { steps: 8 })
+    await page.mouse.move(x + 25, y + 15, { steps: 8 })
     await page.mouse.up()
     const after = await source.boundingBox()
-    assert.ok(Math.abs(after.x - before.x - 25) < 2 && Math.abs(after.y - before.y - 15) < 2, 'dragging each control moves the audio node')
+    assert.ok(Math.abs(after.x - before.x - 25) < 2 && Math.abs(after.y - before.y - 15) < 2, 'dragging the grip, controls or bottom edge moves the audio node')
     assert.equal(await player.locator('audio').evaluate(a => a.paused), true)
     assert.equal(await player.locator('audio').evaluate(a => a.muted), false)
-    assert.ok(Math.abs(await player.locator('audio').evaluate(a => a.currentTime) - 2.5) < .1)
+    assert.ok(Math.abs(await player.locator('audio').evaluate(a => a.currentTime) - 4) < .1, 'moving the node never seeks')
   }
   await page.screenshot({ path: path.join(output, 'audio-drag-desktop.png') })
-  console.log('PASS: production Electron/preload/IPC, one-click clone then TTS, quota and provider error stop TTS, voice management, click seek and drag from waveform/play/mute/time. Remote provider and TTS mocked; isolated project.')
+  console.log('PASS: production Electron/preload/IPC, one-click clone then TTS, quota and provider error stop TTS, voice management, waveform hover and seeking, node drag from grip/controls/edge. Remote provider and TTS mocked; isolated project.')
 } catch (error) {
   if (page) { await page.screenshot({ path: path.join(output, 'failure.png') }).catch(() => {}); console.error((await page.locator('body').innerText().catch(() => '')).slice(-6000)) }
   throw error

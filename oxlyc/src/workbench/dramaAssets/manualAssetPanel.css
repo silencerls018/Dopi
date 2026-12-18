@@ -1,6 +1,6 @@
 .drama-workspace .drama-sheet.drama-manual {
   container: drama-inspector / inline-size;
-  width: min(590px, 100%);
+  width: min(640px, 100%);
   padding: 0;
   max-height: 100%;
   overflow: hidden;
@@ -25,8 +25,7 @@
 .drama-manual-form header { border-bottom: 1px solid var(--oxlyc-line); }
 .drama-workspace .drama-manual-form header button { padding: 6px; border-color: transparent; background: transparent; }
 .drama-manual-fields,
-.drama-manual-name,
-.drama-manual-scenes { display: grid; min-width: 0; gap: 12px; }
+.drama-manual-name { display: grid; min-width: 0; gap: 12px; }
 .drama-manual-scroll { min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
 .drama-manual-fields {
   grid-template-columns: minmax(0, 1fr);
@@ -39,6 +38,7 @@
 .drama-manual-fields :is(label, input, textarea) { min-width: 0; }
 .drama-manual-fields textarea { resize: vertical; }
 .drama-manual-fields .drama-segments { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.drama-manual-fields .drama-manual-look-kind { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .drama-workspace .drama-manual-fields .drama-segments button {
   display: flex;
   align-items: center;
@@ -51,7 +51,11 @@
   grid-template-columns: minmax(110px, 31%) minmax(0, 1fr);
   gap: 18px;
 }
-.drama-manual-art { position: relative; min-height: 138px; }
+.manual-image-column { display: grid; min-width: 0; align-content: start; gap: 8px; }
+.drama-manual-art { position: relative; min-height: 146px; }
+.drama-workspace .manual-image-column .manual-image-library {
+  display: flex; align-items: center; justify-content: center; gap: 6px; font-size: 13px; min-height: 34px; padding-inline: 3px;
+}
 .drama-workspace .drama-manual-art button:first-child {
   width: 100%;
   height: 100%;
@@ -81,28 +85,58 @@
   bottom: 8px;
 }
 .drama-workspace .drama-manual-art button + button { top: 6px; right: 6px; bottom: auto; padding: 5px; }
-.drama-manual-name { align-content: center; }
-.drama-manual-scenes { gap: 7px; }
-.drama-manual-scenes small { margin-left: 4px; }
-.drama-manual-choices {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(190px, 100%), 1fr));
-  max-height: 112px;
-  overflow: auto;
-  gap: 4px;
+.drama-manual-name { align-content: start; min-width: 0; padding-block: 2px; gap: 14px; }
+.drama-manual-name > label { min-width: 0; }
+.drama-workspace .drama-manual-name > label input { min-height: 38px; }
+.drama-manual-name > label > span, .manual-scene-label > span { font-weight: 550; }
+.drama-manual-name > label > span small, .manual-scene-label > span small {
+  color: var(--oxlyc-ink-60); font-weight: 400; font-size: 12px; margin-left: 4px;
 }
-.drama-manual-choices label { cursor: pointer; padding: 5px 8px; border-radius: 6px; background: var(--drama-frost); }
-.drama-manual-choices label:has(:checked) { background: var(--oxlyc-accent-soft); color: var(--oxlyc-accent); }
+.drama-manual-source { display: flex; align-items: baseline; gap: 8px; margin-top: 4px; font-size: 14px; }
+.drama-manual-form header > div { min-width: 0; }
+.drama-manual-source strong { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.drama-manual-source small { flex: none; }
+.drama-manual-episodes {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-block: 3px;
+  overflow-x: auto;
+  overscroll-behavior: contain;
+}
+.drama-manual-episodes > * { flex: none; }
+.drama-workspace .drama-manual-episodes button { padding: 4px 10px; font-size: 13px; }
+.drama-workspace .drama-manual-episodes button[aria-pressed=true] {
+  color: var(--oxlyc-accent);
+  background: var(--oxlyc-accent-soft);
+  border-color: var(--oxlyc-accent);
+}
+.drama-workspace .drama-manual-episodes button[aria-pressed=mixed] {
+  border-style: dashed;
+  border-color: var(--oxlyc-accent);
+}
+.manual-extra { border-top: 1px solid var(--oxlyc-line); padding-top: 10px; }
+.drama-workspace .manual-extra > button {
+  display: flex; align-items: center; width: 100%; gap: 7px; border: 0; padding: 6px 2px; background: transparent;
+}
+.drama-workspace .manual-extra > button:hover { color: var(--oxlyc-accent); }
+.manual-extra > button svg:last-child { margin-left: auto; }
+.manual-extra > button[aria-expanded=true] svg:last-child { transform: rotate(180deg); }
+.manual-extra-fields { display: grid; padding-top: 10px; gap: 12px; }
+.manual-extra-fields .drama-check { flex-wrap: wrap; }
 .drama-manual-form input[type=checkbox] { accent-color: var(--oxlyc-accent); flex: none; }
 .drama-manual-form footer { border-top: 1px solid var(--oxlyc-line); }
 .drama-manual-form footer button { flex: none; }
-.drama-manual-form footer small { flex: 1; }
-.drama-manual-choices span,
-.drama-manual-form footer small { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; min-width: 0; }
-.drama-manual-form [role=alert] { padding: 8px var(--pad); color: var(--oxlyc-danger); max-height: 7em; overflow: auto; }
+.manual-guidance { flex: 1; min-width: 0; display: grid; gap: 3px; font-size: 13px; color: var(--oxlyc-ink-80); }
+.manual-guidance small { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.drama-manual-form > [role=alert] { padding: 8px var(--pad); color: var(--oxlyc-danger); max-height: 7em; overflow: auto; }
 @container drama-inspector (max-width: 410px) {
   .drama-manual-main { grid-template-columns: minmax(0, 1fr); gap: 10px; }
-  .drama-manual-art { min-height: 106px; }
+  .drama-manual-art { min-height: 104px; }
+  .manual-image-column { display: flex; align-items: stretch; }
+  .manual-image-column > * { flex: 1; }
+  .drama-manual-form footer { flex-wrap: wrap; justify-content: flex-end; }
+  .manual-guidance { flex-basis: 100%; }
   .drama-manual-fields { gap: 12px; }
 }
 @media (max-height: 570px) {

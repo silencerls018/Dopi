@@ -15,6 +15,11 @@ export function PerformanceVideoCover({ url, duration, onDimensions }: { url: st
   React.useEffect(() => {
     if (result?.width && result.height) dimensionsRef.current(result.width, result.height, result.durationSeconds)
   }, [result])
+  if (preview?.sourceUnavailable) {
+    return <div className="grid h-full w-full place-items-center bg-oxlyc-ink-05 p-2 text-center text-body-sm text-oxlyc-ink-60">
+      {t('settings.performance.sourceUnavailable')}
+    </div>
+  }
   const seconds = result?.durationSeconds ?? duration
   const time = typeof seconds === 'number' && Number.isFinite(seconds) ? `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, '0')}` : '--:--'
   return <div className="relative h-full w-full bg-oxlyc-ink-05" aria-label={t('settings.performance.video')}>

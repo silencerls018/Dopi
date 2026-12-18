@@ -34,7 +34,7 @@ export function OriginalReport(props: Props) {
   const identifiers = JSON.stringify([
     doc.library.assets.map((a) => [a.id, a.category, a.archived, a.canonicalName, a.sourceName, a.propProduction]),
     doc.library.identityRules, doc.library.supplements,
-    doc.library.scenes.map((s) => s.id),
+    doc.library.scenes.map((s) => s.manual ? [s.id, s.name] : s.id),
   ])
   const source = React.useMemo(() => {
     try {

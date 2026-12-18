@@ -27,7 +27,7 @@ function nodeKindLabel(kind: GenerationNodeKind, t: TFunction): string {
   return t(`canvas.nodeKinds.${kind}`, { defaultValue: kind })
 }
 
-type MenuAction = { label: string; icon: React.ReactNode; onSelect: () => void }
+type MenuAction = { label: string; icon: React.ReactNode; onSelect: () => void; shortcut?: React.ReactNode }
 type NodeAddMenuProps = {
   className?: string
   style?: React.CSSProperties
@@ -41,7 +41,7 @@ type NodeAddMenuProps = {
   topActions?: MenuAction[]
 }
 
-function MenuButton({ label, icon, onSelect, nodeKind, ariaLabel }: MenuAction & { nodeKind?: GenerationNodeKind; ariaLabel?: string }) {
+function MenuButton({ label, icon, onSelect, nodeKind, ariaLabel, shortcut }: MenuAction & { nodeKind?: GenerationNodeKind; ariaLabel?: string }) {
   return (
     <button type="button" role="menuitem" className="canvas-node-menu__item"
       data-node-kind={nodeKind} aria-label={ariaLabel || label}
@@ -58,6 +58,7 @@ function MenuButton({ label, icon, onSelect, nodeKind, ariaLabel }: MenuAction &
       }}>
       <span className="canvas-node-menu__icon" aria-hidden="true">{icon}</span>
       <span className="canvas-node-menu__label">{label}</span>
+      {shortcut}
     </button>
   )
 }

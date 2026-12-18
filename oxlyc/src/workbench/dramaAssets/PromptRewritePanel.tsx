@@ -11,6 +11,7 @@ import { assetNeedsWriting, type DramaAssetCategory, type DramaLibrary } from '.
 import type { RawProject } from './originalBreakdownMerge'
 import { followAnalysis, followProject, PromptSkillPicker } from './PromptSkillPicker'
 import { ImagePromptLanguageField } from './ImagePromptLanguageField'
+import { sceneLabel } from './manualSceneChoice'
 import { applyPromptChangesToLibrary, applyPromptChangesToRaw, generateAssetPromptChanges, promptChangeForCard, type WritingRules } from './promptRewrite'
 import { PromptReviewCheckpoint, promptReviewBasis, restorePromptReview, type PromptReview } from './promptReviewCheckpoint'
 
@@ -230,7 +231,7 @@ export function PromptRewritePanel({ session, doc, draft, onClose, settingsOnly,
           <option value="all">全部类别</option>{Object.entries(categoryNames).map(([id, name]) => <option key={id} value={id}>{name}</option>)}
         </select></label>
         <label>场次<select disabled={locked} value={scene} onChange={e => edit({ scene: e.target.value })}>
-          <option value="">全部场次</option>{library?.scenes.map(s => <option key={s.id} value={s.id}>{s.id} · {s.name}</option>)}
+          <option value="">全部场次</option>{library?.scenes.map(s => <option key={s.id} value={s.id}>{sceneLabel(s)}</option>)}
         </select></label></div>
         <div className="drama-segments">
           <button disabled={locked} onClick={() => choose(visible.map(a => a.id), true)}>全选筛选结果</button>

@@ -1,112 +1,101 @@
 ![Dopi V6 · AI filmmaking workspace](docs/media/dopi-v6.svg)
 
-<p align="center"><strong>Plan shots, compare takes and score a scene on one canvas.</strong></p>
-
-<p align="center"><a href="../README.md">中文</a> · <a href="#quick-start">Start</a> · <a href="#inside-the-canvas">Gallery</a> · <a href="#agents-and-platforms">Integrations</a> · <a href="#usage-and-licensing">License</a> · <a href="#feedback-and-contact">Contact</a></p>
-
-<p align="center"><a href="https://github.com/silencerls018/Dopi/releases/latest/download/Dopi-win-x64.exe"><strong>Download for Windows x64</strong></a> · <a href="#quick-start">Setup</a><br>
-<sub>This guide shows source version 0.19.24. The public installer is 0.19.19 and lacks some of the features shown here.</sub></p>
-
-![Dopi V6 showing a character reference and five connected shots](docs/screenshots/canvas.jpg)
-
-<p align="center"><sub>The Tide Gate · One character, five shots</sub></p>
+<p align="center"><strong>Dopi is a desktop app for AI filmmaking. Storyboard, compare takes and add sound on one canvas.</strong></p>
 
 <p align="center">
-  <strong>If Dopi helped you make a shot you love, you can buy me a coffee.</strong><br>
-  <sub>Optional support via Alipay · <a href="#feedback-and-contact">Custom development on WeChat · lc78lc</a></sub>
+  <a href="https://github.com/silencerls018/Dopi/releases/latest/download/Dopi-win-x64.exe"><strong>Download Dopi 0.19.25 · Windows x64</strong></a> · <a href="https://github.com/silencerls018/Dopi/releases/latest">Release notes and checksum</a><br>
+  <a href="#quick-start">Quick start</a> · <a href="#inside-the-canvas">Examples</a> · <a href="#agents-and-platforms">Integrations</a> · <a href="#usage-and-licensing">License</a> · <a href="#feedback-and-contact">Contact</a> · <a href="../README.md">中文</a>
 </p>
-<p align="center"><a href="docs/screenshots/alipay.jpg"><img src="docs/screenshots/alipay.jpg" width="156" alt="Optional support via Alipay. Open the full-size QR code."></a></p>
 
-> **Copyright notice.** Commercial use is permitted under the [AGPL](LICENSE). Do not impersonate the project, collect payments in the author's name or redistribute Dopi in breach of the license. Rights holders may pursue infringement claims.
+<table align="center">
+  <tr>
+    <td align="center"><strong>WeChat</strong><br><a href="docs/screenshots/wechat.png"><img src="docs/screenshots/wechat.png" width="138" alt="Contact lc78lc on WeChat"></a></td>
+    <td align="center"><strong>Alipay · Support</strong><br><a href="docs/screenshots/alipay.jpg"><img src="docs/screenshots/alipay.jpg" width="132" alt="Optional support via Alipay"></a></td>
+  </tr>
+</table>
 
-A traveler crosses a broken bridge as a whale glides overhead. Should the next shot follow her into the hall, or start with the stars reflected in the water?
+**New in 0.19.25**　Try the Flow canvas theme and trim silence from both ends of a recording in one click, then preview and save a copy.
 
-Connect the same still to two video nodes. Each can use a different model and camera move. Both takes stay on the canvas with their prompts and references.
+![One character reference connected to five shots in The Tide Gate](docs/screenshots/canvas.jpg)
+
+In *The Tide Gate*, Yilan carries a lantern into the great hall. Should the camera follow over her shoulder or tilt up from her reflection to the dome? Connect one reference image to two video nodes and compare the takes side by side.
 
 ## Quick start
 
-**[Download for Windows x64](https://github.com/silencerls018/Dopi/releases/latest/download/Dopi-win-x64.exe)** · [Release notes and checksums](https://github.com/silencerls018/Dopi/releases/latest)
+1. **Install Dopi.** Download the [Windows x64 installer](https://github.com/silencerls018/Dopi/releases/latest/download/Dopi-win-x64.exe) and check its SHA-256 against the [release page](https://github.com/silencerls018/Dopi/releases/latest) before running it. Back up your projects and quit Dopi before upgrading.
+2. **Choose a model.** Open Settings → Models and services, connect a provider and choose a video model that accepts reference images.
+3. **Try a shot.** Start a project and drop an image onto the canvas. Drag a connection from the right side of the image to a video node. Describe the camera move, check the duration and cost, then generate.
 
-1. The installer is unsigned. Check its SHA-256 against the release page, save any open projects and close the previous version before running `Dopi-win-x64.exe`.
-2. Start a project and drag a still onto the canvas. Connect it to a video node that accepts an image reference.
-3. Connect your preferred services in Settings. Check your inputs, model, duration and estimated costs before generating a take.
-
-**Updates**　Use [GitHub Releases](https://github.com/silencerls018/Dopi/releases) to download new versions. The in-app updater in 0.19.19 points to a private channel and may report an access error.
+Dopi is free for personal use. Third-party services may charge even if no estimate appears. If an older version fails to update, download the installer from [Releases](https://github.com/silencerls018/Dopi/releases).
 
 <details>
-<summary>Run from source, update or back up projects</summary>
+<summary>Run from source, update and back up projects</summary>
 
-Extract the source ZIP to an NTFS drive with at least 8 GB available. Double-click `启动-Dopi.cmd` in the root folder. The launcher checks dependencies, fetches missing components and builds Dopi. [Build details in Chinese](docs/build-0.19.19.md)
+On Windows x64, extract the full source to a local NTFS drive with at least 8 GB available. Double-click `启动-Dopi.cmd` in the repository root. The launcher checks dependencies, downloads missing files and builds Dopi.
 
-| Command | Action |
-| --- | --- |
-| `启动-Dopi.cmd` | Start your current version |
-| `启动-Dopi.cmd --update` | Fast-forward your Git checkout and start |
-| `启动-Dopi.cmd --prepare-only` | Prepare dependencies and build |
-| `启动-Dopi.cmd --dev` | Start in development mode |
-
-Save your work and close Dopi before updating. Updates require Git and a configured upstream. For a ZIP installation, download a new archive. To reuse cached dependencies, put them in `dependencies` or set `OXLYC_DEPENDENCY_DIR`. Remote models still require an account and a network connection.
-
-Back up projects saved outside the installation folder separately. Keep `.runtime` private. It may contain account credentials and chat history.
+- `启动-Dopi.cmd --update` updates a Git clone with a configured upstream by fast-forwarding, then launches Dopi. For a ZIP installation, download the source again.
+- `启动-Dopi.cmd --prepare-only` prepares dependencies and builds the app. Use `启动-Dopi.cmd --dev` for hot reload.
+- Put offline dependencies in `dependencies`, the launcher folder or your `Downloads` folder. You can also set `OXLYC_DEPENDENCY_DIR`. Remote models still need internet access.
+- Quit Dopi before moving `.runtime`, `dependencies` and `oxlyc` together. Back up external projects separately. Changing the default location leaves existing projects in place.
+- **Exclude the entire `.runtime` folder when sharing source.** It may contain account credentials, settings and conversations.
 
 </details>
 
 ## Inside the canvas
 
-### Start with a scene
+### Turn a script into shots
 
-Give the assistant a script and choose a breakdown of the assets or shots. If you already have a shot list, lay out image or video nodes before choosing which shots to generate. Creating the nodes does not start an image or video generation job.
+Drop your script into the assistant to list characters, sets and props, or pick an installed storyboarding skill to break down the scene. Already have a shot list? Lay out image or video nodes first. This step alone submits no generation jobs.
 
-![The assistant offers script and storyboard actions for a scene document](docs/screenshots/assistant-script.png)
+![Script shortcuts in the canvas assistant](docs/screenshots/assistant-script.png)
 
-### Keep a character consistent
+Check the asset library by scene to see when Yilan picks up the lantern and which costumes are approved.
 
-Open the asset library to see which scenes use the traveler's lantern or night costume. Keep a provisional image while you compare alternatives.
+![Yilan’s three costumes, the gatekeeper and four locations](docs/screenshots/assets.png)
 
-![Character variants and locations grouped by scene](docs/screenshots/assets.png)
+### Try two camera moves
 
-### Hand a shot to the assistant
+Enable the assistant’s pet mode in Settings → General. Drag an image node to the assistant. The original stays on the canvas.
 
-Turn on pet mode in general settings. Drag the hall node to the pet. A conversation opens with the picture attached, and the node stays in place. Double-click the pet to start a chat.
+> Write two five-second camera moves. Follow Yilan over her shoulder in one. In the other, tilt up from her reflection to the dome. Keep the planet in the arch and the cool blue water in both. Show me the text first and wait for my choice before generating.
 
-![The canvas assistant holding a reference image and a draft prompt](docs/screenshots/assistant.jpg)
+![The assistant can describe the reference or refine its prompt](docs/screenshots/assistant.jpg)
 
-> Write two five-second camera moves for this hall. Follow the traveler through the arch in one. In the other, tilt up from the reflection to the dome. Keep the blue water and the planet in both. Wait for me to choose before generating anything.
+For several references, select the images and drag the **+** on the right of the selection to a video node. The model and reference mode determine how many images you can use.
 
-### Connect a set of references in one drag
+![Connect several references to one video node](docs/screenshots/batch-connect.png)
 
-Select the images and drag the **+** on the right edge of the selection to a video node. The handle stays visible as you zoom out. Each model and mode has its own reference limits.
+### Check costs and sharing
 
-![Multiple reference images connecting to one video node](docs/screenshots/batch-connect.png)
+Hover over the generate button or focus it with the keyboard to see an estimate for supported jobs. The provider determines the final charge.
 
-### Check a quote before generating
+![Estimated cost beside the generate button](docs/screenshots/cost.png)
 
-Hover over the generate button or focus it with the keyboard to see an estimate for supported jobs. The **5 Tapies** in this example are illustrative. Your provider determines the final charge.
+Some estimates require uploading references or submitting content. [TapNow](docs/tapnow-integration.md) uploads references to your account’s default canvas, where other members may see them. Check permissions before sharing unpublished work. [Estimate coverage](docs/generation-cost-preview.md)
 
-![Example estimate beside the generate button](docs/screenshots/cost.png)
+### Keep a line of dialogue
 
-A task can incur charges even when no estimate appears. Some quotes require uploading a reference or submitting content. TapNow references may be visible to other members of your default canvas.
+Select a video and extract its audio. You can pick a track from a multitrack video. The original video and audio stay intact. Trim silence at the beginning and end, or drag the edges of the waveform. Preview the selection and save a copy.
 
-[Estimate coverage](docs/generation-cost-preview.md) · [TapNow setup](docs/tapnow-integration.md) (Chinese)
+![Audio cleanup, music removal, noise reduction and reverb controls](docs/screenshots/audio-cleanup.png)
 
-### Isolate a line of dialogue
-
-Extract a track from a video, clean up background noise and trim the waveform to the line you want. Preview it before saving a new file. The original remains intact. Stem separation runs locally and downloads models as needed.
-
-![Audio cleanup toolbar](docs/screenshots/audio-cleanup.png)
+Try audio cleanup to make speech clearer, or isolate the drums or bass under More. Dopi downloads the processing models as needed.
 
 <p align="center">
-  <img src="docs/screenshots/audio-stems.png" width="300" alt="Separate instruments, drums or bass">
-  <img src="docs/screenshots/audio-trim.png" width="503" alt="Preview four seconds and save them as a new audio file">
+  <img src="docs/screenshots/audio-stems.png" width="300" alt="Separate accompaniment, drums and bass">
+  <img src="docs/screenshots/audio-trim.png" width="503" alt="Preview and save a four-second selection">
 </p>
 
 ## Agents and platforms
 
-In **Settings → Models & Services**, connect a client or account, or choose the API and model settings for keys and local workflows. You can start with just one service.
+Open Settings → Models and services. Choose local agents and accounts for apps or provider logins, or APIs and models for keys and local models. Check account requirements, fees and which project files the assistant can read or change.
 
-### Canvas assistants
+[All integrations and requirements](docs/media/integrations/README.md) · [Updream](docs/updream-integration.md) · [TapNow](docs/tapnow-integration.md) · [ComfyUI workflows](docs/comfyui-workflow-integration.md) (guides in Chinese)
 
-Hand an assistant a reference still and ask for two camera moves. A tool-enabled assistant can also create and connect nodes. Image understanding and canvas access depend on the client, model and permissions.
+<details>
+<summary>Explore assistants, media services and local workflows</summary>
+
+**Canvas assistants** can suggest camera moves. Assistants with canvas tools can also create nodes and connect references.
 
 <p align="center">
   <img src="docs/media/integrations/agents-1-en.png" width="276" alt="Hermes Chat and canvas tools · Codex Sign in with ChatGPT · WorkBuddy Via CodeBuddy CLI">
@@ -114,9 +103,7 @@ Hand an assistant a reference still and ask for two camera moves. A tool-enabled
   <img src="docs/media/integrations/agents-3-en.png" width="276" alt="Qoder Connect the local client · MiniMax Code Via the official CLI · ZCode Desktop and API models">
 </p>
 
-### Images, video and sound
-
-Make the first frame in **RunningHub**, animate it in **TapNow**, then try a score from **OiiOii** or a voiceover from **ElevenLabs**.
+**Images, video and sound.** Make the first frame in RunningHub, animate it in TapNow and record a voiceover with ElevenLabs.
 
 <p align="center">
   <img src="docs/media/integrations/media-1-en.png" width="276" alt="RunningHub Images, video and 3D · TapNow Images, video and audio · OiiOii Images, video and music · LibTV Image and video generation">
@@ -124,20 +111,11 @@ Make the first frame in **RunningHub**, animate it in **TapNow**, then try a sco
   <img src="docs/media/integrations/media-3-en.png" width="276" alt="Flova Text to image and video · Seko Review a plan, then render · Skywork Generate and edit images · ElevenLabs Voiceovers and music">
 </p>
 
-<img src="src/assets/account-login/updream.png" width="22" alt="Updream"> **[Updream](docs/updream-integration.md)** connects your local project to a personal or team workspace. Check available models and review the estimated credits before you generate.
+Connect Updream to a personal or team workspace, link an existing project or create one, and check the estimated credits before generating.
 
-<img src="src/assets/account-login/doubao.png" width="34" alt="Doubao"> **Doubao Desktop** lets you choose supported video settings and retrieve results from eligible interrupted jobs before you resubmit.
+![Updream workspace settings](docs/screenshots/updream.png)
 
-<details>
-<summary>View Updream connection settings</summary>
-
-![Updream connection panel](docs/screenshots/updream.png)
-
-</details>
-
-### Model APIs and local workflows
-
-Connect your model provider, run an existing **ComfyUI** workflow or resume tracking a saved **C-Think AI** job after an interruption.
+**Models and workflows.** Connect a model with an API key or run a local ComfyUI workflow.
 
 <p align="center">
   <img src="docs/media/integrations/tools-1-en.png" width="276" alt="APIMart One key for multiple models · Kie.ai Access generation models · Agnes AI Text, image and video">
@@ -145,56 +123,41 @@ Connect your model provider, run an existing **ComfyUI** workflow or resume trac
   <img src="docs/media/integrations/tools-3-en.png" width="276" alt="Replicate Separate an image into layers · ComfyUI Run a local workflow · C-Think AI Resume tracking local jobs">
 </p>
 
-Services have separate accounts, requirements and fees. Some require a particular plan, an API key or a local client. All marks belong to their respective owners. [Connection guide in Chinese](docs/media/integrations/README.md) · [ComfyUI workflows](docs/comfyui-workflow-integration.md)
+</details>
 
 ## The shot board
 
-### Compare portrait shots
-
-Place six takes side by side to check how each movement flows into the next and how the palette shifts from green to red.
+Line up six portrait shots to see how the dancer’s movement carries across cuts and watch the colors shift from green to deep red.
 
 ![Six portrait shots of a dancer](docs/screenshots/vertical-shots.jpg)
 
-Use the lower-left controls to arrange nodes by workflow or media type. Select a node to dim unrelated images. Open canvas settings at the lower right for shortcuts and animated backgrounds.
+Use the lower-left controls to organize by workflow or asset type. You can undo the arrangement. In the lower-right corner, open Canvas settings → Animated backgrounds to switch scenes or turn them off.
 
 | Neon Harbor | Daybreak | Vesper Angel |
 | :---: | :---: | :---: |
-| ![Rain over the harbor](docs/screenshots/neon-harbor.jpg) | ![Petals and a portrait](docs/screenshots/daybreak.jpg) | ![Vesper Angel background](public/canvas-scenes/vesper.webp) |
+| ![Rain over the harbor](docs/screenshots/neon-harbor.jpg) | ![Petals and a portrait](docs/screenshots/daybreak.jpg) | ![Vesper Angel](public/canvas-scenes/vesper.webp) |
 
 ## Usage and licensing
 
-**Personal use is free. Commercial use is permitted under [AGPL-3.0-only](LICENSE).** Model providers and compute services may charge separately.
+Dopi’s desktop code uses [GNU AGPL-3.0-only](LICENSE). Individuals and businesses can run the original software free of charge.
 
-| Use | What to check |
-| --- | --- |
-| Creative work | Using Dopi does not automatically put your output under the AGPL. Check rights to source material, music and fonts, and the terms of the models and services you used. |
-| Distribution | Keep copyright notices and the license. Mark changes and their dates, license covered modifications under the AGPL, and provide the complete corresponding source for binary distributions as the license requires. |
-| Network services | If you modify Dopi and the modified version supports remote interaction, prominently offer all remote users free access to its corresponding source. |
+- **Creative work.** Using Dopi alone generally does not put your work under the AGPL. Check the rights to materials, fonts, music and model services before commercial use.
+- **Distribution.** Keep copyright notices and the license, mark changes and dates, and license covered modifications under the AGPL. Provide complete corresponding source when distributing installers.
+- **Network services.** If your modified version supports remote interaction, prominently offer all remote users free access to its corresponding source.
 
-Respect the rights of contributors and the owners of artwork and brand assets. Do not impersonate the project or claim an endorsement you have not received. Rights holders reserve the right to pursue infringement and license violations.
-
-Contact the relevant rights holders if you need terms beyond the AGPL. The [license text](LICENSE) governs. [Hermes](../Hermes/LICENSE) and [third-party components](docs/licenses/) retain their own licenses.
+Examples and trademarks belong to their respective owners. Do not claim official endorsement or charge in the author’s name. [Hermes](../Hermes/LICENSE) and [third-party components](docs/licenses/) retain their own licenses.
 
 ## Feedback and contact
 
 [Report a bug](https://github.com/silencerls018/Dopi/issues/new?title=%5BBug%5D%20&body=%23%23%23%20Dopi%20version%20and%20operating%20system%0A%0A%23%23%23%20Steps%20to%20reproduce%0A1.%20%0A2.%20%0A%0A%23%23%23%20Expected%20and%20actual%20behavior%0A%0A%3C!--%20This%20issue%20is%20public.%20Redact%20all%20credentials%20and%20personal%20information.%20--%3E) · [Suggest a feature](https://github.com/silencerls018/Dopi/issues/new?title=%5BIdea%5D%20&body=%23%23%23%20What%20would%20you%20like%20to%20do%3F%0A%0A%23%23%23%20What%20gets%20in%20the%20way%3F%0A%0A%23%23%23%20Suggested%20improvement%0A%0A%3C!--%20This%20issue%20is%20public.%20Leave%20out%20private%20information.%20--%3E) · [Browse issues](https://github.com/silencerls018/Dopi/issues)
 
-Issues are public. Remove credentials and private project information before posting. Maintainers review suggestions and decide what to implement.
+Issues are public. Include your version, operating system and steps to reproduce. Remove account details, keys and private project content.
 
-### Custom development
+For custom builds, integrations or team projects, add **lc78lc** on WeChat and mention “Dopi 定制”. If Dopi helped you get a shot you love, you can buy the author a coffee via Alipay. Support is optional. Select either code to open it at full size.
 
-For a custom background, a platform integration or a workflow tailored to your studio, add **`lc78lc`** on WeChat. Mention **Dopi** and tell me which step you would like to simplify.
-
-### Buy me a coffee
-
-If Dopi gave you more time to try another take, you can support development through Alipay. Any amount is welcome. Support is entirely optional.
-
-<p align="center">
-  <a href="docs/screenshots/wechat.png"><img src="docs/screenshots/wechat.png" width="218" alt="Contact lc78lc on WeChat"></a>　<a href="docs/screenshots/alipay.jpg"><img src="docs/screenshots/alipay.jpg" width="208" alt="Optional support via Alipay. Open the full-size QR code."></a>
-</p>
-
-<p align="center"><strong>WeChat for custom work · Alipay for optional support</strong></p>
-
----
-
-<p align="center">Thank you for telling your story with Dopi.</p>
+<table align="center">
+  <tr>
+    <td align="center"><strong>WeChat</strong><br><a href="docs/screenshots/wechat.png"><img src="docs/screenshots/wechat.png" width="138" alt="Contact lc78lc on WeChat"></a></td>
+    <td align="center"><strong>Alipay · Support</strong><br><a href="docs/screenshots/alipay.jpg"><img src="docs/screenshots/alipay.jpg" width="132" alt="Optional support via Alipay"></a></td>
+  </tr>
+</table>

@@ -22,6 +22,7 @@ import { WindowControls } from "../ui/app-shell/WindowControls";
 import { WorkbenchTitlebarActions } from "../ui/app-shell/WorkbenchTitlebarActions";
 import { handleWindowTitlebarDoubleClick } from "../ui/app-shell/windowTitlebarDoubleClick";
 import { AgentWorkBanner } from "./kanban/AgentWorkBanner";
+import { canvasTheme } from "./generationCanvas/components/canvasThemePreference";
 import type { OfficialBotProps } from "./bots/OfficialHermesBotWorkspace";
 import { showInfoToast } from "../utils/showInfoToast";
 import type { LocalProjectSummary } from "./library/localProjectStore";
@@ -176,6 +177,7 @@ export default function WorkbenchShell({
     }, [projectReading]);
     const resetAt = useProjectTaskHistoryState((state) => state.cutoffs[projectId ?? ''] ?? 0);
     const workspaceMode = useWorkbenchStore((state) => CANVAS_EDITION ? 'generation' : state.workspaceMode);
+    const canvasSkin = canvasTheme.useValue();
     const setWorkspaceMode = useWorkbenchStore(
         (state) => state.setWorkspaceMode,
     );
@@ -393,6 +395,7 @@ export default function WorkbenchShell({
                 'font-oxlyc-sans [font-feature-settings:"cv02","cv03","cv04","tnum"]',
             )}
             data-canvas-focus={canvasFocusMode ? "true" : undefined}
+            data-canvas-shell={workspaceMode === "generation" && !botMode && !projectLibraryActive ? canvasSkin : undefined}
             data-workspace-mode={workspaceMode}
             data-creation-background={creationStarfieldActive ? "starfield" : undefined}>
             {creationStarfieldActive ? <CreationStarfield fullscreen /> : null}

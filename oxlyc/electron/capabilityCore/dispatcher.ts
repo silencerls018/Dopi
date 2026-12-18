@@ -186,7 +186,7 @@ export async function dispatch(method: string, params: Record<string, unknown>, 
             return authorizeCanvasAssistantSpend(params, info, boundCanvasId)
           },
         } satisfies Partial<ProjectGateway> : {}),
-        apply: async (snapshot, expected) => {
+        apply: async (snapshot, expected, _id, autoPlaceIds) => {
         const before = expected || baseline || await readDoc()
         for (const node of before.nodes.filter(node => node.locked)) {
           if (JSON.stringify(node) !== JSON.stringify(snapshot.nodes.find(item => item.id === node.id))
@@ -196,7 +196,7 @@ export async function dispatch(method: string, params: Record<string, unknown>, 
         }
         await readDoc()
         if (params.canvasAssistantLease) assertCanvasAssistantAction(params, method)
-        await gateway.apply(snapshot, before, boundCanvasId)
+        await gateway.apply(snapshot, before, boundCanvasId, autoPlaceIds)
       } }
     } }
   }

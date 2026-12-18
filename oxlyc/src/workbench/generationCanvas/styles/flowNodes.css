@@ -1,0 +1,130 @@
+/* Keep the original media, editor and handle geometry. Imported sound files
+   can be asset nodes, so opt out by both their kind and their renderer. */
+.generation-canvas-v2[data-canvas-theme='flow'] .generation-canvas-v2-node:not([data-kind='audio'], [data-audio-strip-node]) {
+  --node-flow-sheet: linear-gradient(148deg, var(--flow-panel), var(--flow-deep));
+  --node-flow-glint: linear-gradient(146deg, var(--flow-aqua), transparent 20% 74%, var(--flow-iris) 87%, var(--flow-rose));
+
+  /* A soft ground behind the title keeps it readable on illustrated scenes.
+     Leave the user's coloured tags and keyboard outline in charge. */
+  & > [data-canvas-node-title]:not([data-visual-tag]) {
+    background: linear-gradient(100deg, color-mix(in srgb, var(--flow-deep) 86%, transparent), color-mix(in srgb, var(--flow-deep) 54%, transparent));
+    border-radius: 14px 5px 14px 6px;
+    text-shadow: 0 1px 2px var(--flow-deep);
+    box-shadow: none;
+  }
+  & > [data-canvas-node-title]:not([data-visual-tag]) [data-node-title-icon] { color: var(--flow-aqua); }
+  & > [data-canvas-node-title]:not([data-visual-tag]) [data-node-title-icon='video'] { color: var(--flow-rose); }
+  &[data-selected='true'] > [data-canvas-node-title]:not([data-visual-tag]) {
+    background: linear-gradient(110deg, color-mix(in srgb, var(--flow-aqua) 17%, var(--flow-panel)), var(--flow-deep));
+    box-shadow: inset 0 -1.5px var(--flow-aqua), var(--oxlyc-shadow-sm);
+  }
+
+  /* The glints sit outside the picture. Do not change the image clip, object
+     fit, selection filters or the focus-flash outline on its preview. */
+  &[data-media-layer='true'][data-status='success']:not([data-selection-dimmed], :has(> [data-visual-tag]))::after {
+    content: '';
+    position: absolute;
+    inset: -3px;
+    pointer-events: none;
+    border: 1.5px solid var(--flow-aqua);
+    border-right-color: var(--flow-rose);
+    border-bottom-color: var(--flow-iris);
+    border-radius: 17px 8px 17px 9px;
+    mask-image: linear-gradient(154deg, #000 5%, transparent 23% 75%, #000 95%);
+    opacity: .66;
+  }
+  &[data-media-layer='true']:is([data-selected='true'], :hover)::after { opacity: 1; }
+
+  & [data-focus-body='text'] div:has(> [data-markdown-document-surface='preview']) {
+    border-radius: 24px 10px 32px 12px;
+    background: var(--node-flow-sheet);
+    box-shadow: inset 0 0 0 1px var(--flow-edge), var(--oxlyc-shadow-sm);
+    & > header {
+      color: var(--flow-aqua);
+      border-color: transparent;
+    }
+  }
+
+  /* The drawing follows the end of the document, in its existing 80px lower
+     padding. Long text scrolls the entire decoration out of view. */
+  & [data-markdown-document-surface='preview'] > [data-canvas-text-scroll] {
+    position: relative;
+    min-height: 100%;
+    &::after {
+      content: '';
+      position: absolute;
+      pointer-events: none;
+      inset: auto 0 0;
+      height: min(24%, 56px);
+      background: var(--flow-spectrum);
+      mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 300 56' preserveAspectRatio='none' fill='none' stroke='black' stroke-width='.84'%3E%3Cpath d='M0 43C72 54 80 56 143 20S232 55 300 13 M0 44C72 50 86 57 148 18S236 60 300 15 M0 45C73 47 90 57 154 16S239 65 300 16 M0 46C74 44 96 57 160 14S241 69 300 17 M0 47C76 41 102 58 166 12S243 73 300 18 M0 48C77 38 108 58 172 11S245 77 300 19' opacity='.61'/%3E%3Cpath d='M0 49C71 48 89 2 149 19S226 60 300 17 M0 50C73 49 90 -2 152 18S225 55 300 16 M0 51C76 50 92 -6 155 17S223 50 300 15 M0 52C78 51 94 -10 158 16S220 45 300 14' opacity='.49'/%3E%3Cpath d='M0 46C77 63 118 5 162 12S238 63 300 16'/%3E%3C/svg%3E") center / 100% 100% no-repeat;
+    }
+  }
+
+  & :is(.node-inline-composer__prompt-shell, .node-inline-composer__parameters, [data-node-floating-toolbar],
+    .generation-canvas-v2-node__composer-card:not(.node-inline-composer__card)) {
+    border-color: transparent;
+    background: var(--node-flow-sheet) padding-box, var(--node-flow-glint) border-box;
+    border-radius: 16px 7px 22px 9px;
+  }
+  & .node-inline-composer__parameters {
+    border-radius: 17px 7px 18px 9px;
+    background: linear-gradient(115deg, var(--flow-deep), var(--flow-panel)) padding-box, var(--flow-edge);
+  }
+  /* The side-reference layout has 6px between prompt and parameters. Draw
+     two small arcs in that gap. Below-prompt reference rows keep it free. */
+  & [data-inline-reference-dock='left']:has(.node-inline-composer__prompt-shell) {
+    & .node-inline-composer__prompt-shell {
+      border-radius: 16px 7px 0 0;
+      background: linear-gradient(var(--flow-panel), var(--flow-deep)) padding-box,
+        linear-gradient(152deg, var(--flow-aqua), transparent 24%) border-box;
+    }
+    & .node-inline-composer__prompt-shell::after {
+      content: '';
+      pointer-events: none;
+      position: absolute;
+      inset: 100% 0 auto;
+      height: 8px;
+      background:
+        radial-gradient(ellipse 56% 140% at 46% 174%, transparent 86%, var(--flow-edge) 95%, transparent 100%),
+        radial-gradient(ellipse 38% 105% at 66% -41%, transparent 84%, var(--flow-edge) 94%, transparent 100%),
+        var(--flow-deep);
+    }
+    & + .node-inline-composer__parameters {
+      border-radius: 0 0 22px 10px;
+      background: linear-gradient(var(--flow-deep), var(--flow-panel)) padding-box,
+        linear-gradient(155deg, transparent 80%, var(--flow-iris) 92%, var(--flow-rose)) border-box;
+    }
+  }
+  & .node-inline-composer__prompt-shell:focus-within {
+    outline-color: var(--flow-iris);
+  }
+  & [data-node-floating-toolbar] {
+    border-radius: 24px 12px 28px 13px;
+  }
+  & :is(.node-toolbar__menu, .node-toolbar__button, .node-inline-composer__parameters button) {
+    border-radius: 13px 6px 12px 6px;
+  }
+  & :is(.node-composer-pin, .node-prompt-reference-rail__toggle,
+    .node-inline-composer__references [data-add-asset], .node-inline-composer__add,
+    [data-inline-reference-dock='left'] .node-inline-composer__tools button) {
+    border-radius: 50%;
+    &:not(:hover, [aria-pressed='true'], [aria-expanded='true']) {
+      border-color: var(--flow-edge);
+      background-color: var(--flow-panel);
+    }
+  }
+  & .node-inline-composer__run-controls :is([data-inline-generate], button:last-child):enabled {
+    background: var(--flow-spectrum);
+    color: var(--oxlyc-paper);
+    &:hover { box-shadow: 0 0 0 3px var(--flow-edge); }
+  }
+}
+
+/* Avoid per-node masks during overview and in performance mode. */
+:is(:root[data-canvas-performance='true'] .generation-canvas-v2[data-canvas-theme='flow'],
+    .generation-canvas-v2[data-canvas-theme='flow'] .generation-canvas-v2__stage:is([data-dense-overview], [data-canvas-overview='true']))
+  .generation-canvas-v2-node:not([data-kind='audio'], [data-audio-strip-node]) {
+  &[data-media-layer='true'][data-status='success']::after,
+  & [data-markdown-document-surface='preview'] > [data-canvas-text-scroll]::after { content: none; }
+}

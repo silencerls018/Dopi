@@ -637,13 +637,15 @@ export default function NodeParameterControls({
     setArrayValue(slot.key, moveArrayItem(arr, a, b))
   }
   const handleAssetRemove = (slot: AssetSlot, index: number) => {
-    if (slot.form === 'array') {
-      const shown = assetValuesByKey[slot.key]
-      if (!Array.isArray(shown) || !shown[index]) return
+    const shown = assetValuesByKey[slot.key]
+    const url = Array.isArray(shown) ? shown[index] : shown
+    // 首尾帧和源视频也可能来自跨画布直引。按点击时的文件核对最新槽位，连同提示词引用一次撤销。
+    if (slot.form === 'array' || referencePanelSlot(panel, slot.key)?.urls.includes(url)) {
+      if (!url) return
       const current = useGenerationCanvasStore.getState()
       const target = current.nodes.find(item => item.id === node.id)
       if (!target) return
-      const { edgeIds, patch } = removePanelReference(target, current.nodes, current.edges, slot.key, shown[index])
+      const { edgeIds, patch } = removePanelReference(target, current.nodes, current.edges, slot.key, url)
       if (!edgeIds.length && !Object.keys(patch).length) return
       current.captureHistory()
       const gesture = getActiveCanvasGestureContext() ?? { source: 'user' as const, txnId: crypto.randomUUID() }
@@ -651,6 +653,7 @@ export default function NodeParameterControls({
         for (const id of edgeIds) storeDisconnectEdge(id)
         if (Object.keys(patch).length) updateNode(target.id, patch)
       })
+      setOpenSlotKey('')
       return
     }
     if (slot.persistAsEdge) {

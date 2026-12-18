@@ -1,5 +1,5 @@
 import { useLayoutEffect, useMemo, useRef } from 'react'
-import { IconUser } from '@tabler/icons-react'
+import { IconPlus, IconUser } from '@tabler/icons-react'
 import { dramaCardImage } from '../../../electron/shared/drama/imageVersions'
 import type { CharacterGroup } from './characterLooks'
 import type { LibraryDocument } from './librarySession'
@@ -12,9 +12,10 @@ type Props = {
   asset: DramaAsset
   onLook: (id: string) => void
   onScene: (id: string) => void
+  onAdd?: () => void
 }
 
-export function CharacterLookbook({ group, doc, asset, onLook, onScene }: Props) {
+export function CharacterLookbook({ group, doc, asset, onLook, onScene, onAdd }: Props) {
   const name = group?.name || asset.subject || asset.name
   const looks = group?.looks ?? []
   const scenes = useMemo(() => new Map(doc.library.scenes.map(scene => [scene.id, scene.name])), [doc.library.scenes])
@@ -38,6 +39,7 @@ export function CharacterLookbook({ group, doc, asset, onLook, onScene }: Props)
   }, [asset.id])
   return <section className="drama-lookbook" aria-label={name + ' · 全剧造型'}>
     <header className="drama-lookbook-heading"><h3>全剧造型</h3><span>{looks.length} 套</span></header>
+    {onAdd && <button className="variant-add" type="button" onClick={onAdd}><IconPlus size={16} aria-hidden="true" />添加造型或状态</button>}
     <ul className="drama-look-list" ref={list}>
       {looks.map(({ asset: look, episodes }) => {
         const record = doc.generation[look.id]

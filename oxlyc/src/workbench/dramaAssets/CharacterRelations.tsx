@@ -2,6 +2,7 @@ import { useId, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent
 import { IconFocusCentered, IconMinus, IconPhoto, IconPlus } from '@tabler/icons-react'
 import type { DramaLibrary } from './model'
 import type { LibraryDocument } from './librarySession'
+import { sceneLabel } from './manualSceneChoice'
 import { buildCharacterGraph, characterGraphPortrait, projectCharacterGraph, type CharacterGraph, type CharacterGraphAsset, type GraphEdge, type GraphMode } from './characterGraph'
 import { graphCardHeight, graphLabel, layoutCharacters, portraitWidth, relationshipPath, type GraphPoint } from './characterGraphLayout'
 import './CharacterRelations.css'
@@ -186,7 +187,7 @@ function GraphView({ graph, onScene, onAsset }: { graph: CharacterGraph } & Pick
       <div className="drama-segments" aria-label="关系类型">{Object.entries(modes).map(([key, label]) =>
         <button key={key} aria-pressed={mode === key} onClick={() => { setMode(key as GraphMode); setSelection(null) }}>{label}</button>)}</div>
       <select aria-label="关系图场次" value={scene} onChange={e => { setScene(e.target.value); setSelection(null) }}>
-        <option value="">全部场次</option>{[...graph.scenes.values()].map(s => <option key={s.id} value={s.id}>{s.id} · {s.name}</option>)}
+        <option value="">全部场次</option>{[...graph.scenes.values()].map(s => <option key={s.id} value={s.id}>{sceneLabel(s)}</option>)}
       </select>
       <select aria-label="聚焦人物" value={scopeFocus} onChange={e => { setFocusedRole(e.target.value); setSelection({role:e.target.value}) }}>
         {scopedRoles.length <= 60 && <option value="">全部人物</option>}

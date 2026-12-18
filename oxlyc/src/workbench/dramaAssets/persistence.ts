@@ -1,4 +1,5 @@
 import { getDesktopBridge } from '../../desktop/bridge'
+import { originalAvailable } from '../../media/recoverOriginal'
 
 export type DramaLibrarySnapshot<T> = { revision: number; document: T | null }
 export type DramaImageRef = { url: string; name: string; projectId: string; mediaKey: string }
@@ -30,11 +31,15 @@ export async function saveDramaLibrary<T>(projectId: string, expectedRevision: n
 export async function importDramaImage(projectId: string, file: File): Promise<DramaImageRef> {
   if (file.size > 64 * 1024 * 1024) throw new Error('单张资产图片不能超过 64 MB')
   const bridge = desktop(projectId)
-  return bridge.image(projectId, file.name, await file.arrayBuffer())
+  const image = await bridge.image(projectId, file.name, await file.arrayBuffer())
+  originalAvailable(image.url)
+  return image
 }
 
-export function bindDramaImage(projectId: string, url: string, name: string): Promise<DramaImageRef> {
-  return desktop(projectId).image(projectId, name, url)
+export async function bindDramaImage(projectId: string, url: string, name: string): Promise<DramaImageRef> {
+  const image = await desktop(projectId).image(projectId, name, url)
+  originalAvailable(image.url)
+  return image
 }
 
 export function exportDramaLibrary(projectId: string, fileName: string, contents: string): Promise<{ canceled: boolean; path?: string }> {

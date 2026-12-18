@@ -54,9 +54,12 @@ export function appendAnalysisCards(incoming: DramaLibrary, previous?: DramaLibr
     if (!old) cast.set(role.key, role)
   }
   const cards = new Map(previous?.assets.map(a => [a.id, a]))
+  const removed = new Set(previous?.assets.filter(a => a.userDeleted).map(a => a.category + ':' + a.canonicalName))
   const start = cards.size
   for (const asset of incoming.assets) {
     const old = cards.get(asset.id)
+    // Additive analysis must respect a deliberate removal while still publishing unrelated new rows.
+    if (old?.userDeleted || removed.has(asset.category + ':' + asset.canonicalName)) continue
     const match = previous && matchingSceneAsset(previous, { category: asset.category, name: asset.canonicalName })
     if (match && match.id !== asset.id)
       throw new Error('「' + asset.canonicalName + '」与现有名称或别名冲突，请在全剧资产库核对。')

@@ -299,6 +299,16 @@ it("rejects partial tasks, changed scripts and stale task revisions before publi
   expect(readDramaDocument(root, projectId)).toEqual({ document: null, revision: 0 });
 });
 
+it("respects a user removal during additive analysis without blocking unrelated additions", () => {
+  const incoming = importDramaMasterTable(firstScene());
+  const retired = { ...incoming.assets[0], archived: true, userDeleted: true as const };
+  const previous = { ...incoming, assets: [retired] };
+  const merged = appendAnalysisCards(incoming, previous);
+  expect(merged.added).toBe(incoming.assets.length - 1);
+  expect(merged.library.assets[0]).toEqual(retired);
+  expect(merged.library.assets.filter(a => !a.archived).flatMap(a => a.dependencies.map(d => d.sourceId))).not.toContain(retired.id);
+});
+
 it("does not erase existing production prompts, reuse conflicting scene numbers or unarchive retired cards", async () => {
   const task = await completedCardList();
   const list = importDramaMasterTable(task.raw, undefined, true);

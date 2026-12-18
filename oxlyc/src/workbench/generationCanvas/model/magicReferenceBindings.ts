@@ -1,4 +1,7 @@
-import { encodeMention, type PromptMentionKind } from '../../assets/promptMentions'
+import { parseDramaCardReference } from '../../../../electron/shared/drama/cardReference'
+import { videoReferenceListRanges } from '../../../../electron/shared/drama/sceneAnchorReference'
+import { hasBoundVideoAssetMentions } from '../../../../electron/shared/drama/videoCardSubmission'
+import { encodeMention, parsePromptSegments, type PromptMentionKind } from '../../assets/promptMentions'
 import type { GenerationCanvasNode } from './generationCanvasTypes'
 
 /** Keep the user's spelling and distinguish a name inserted by the linker from authored text. */
@@ -20,7 +23,7 @@ export function magicBindings(node: GenerationCanvasNode): MagicReferenceBinding
 }
 
 type PendingReferenceChoice = { name: string; nodeId: string; url: string } | { name: string; mediaKind: PromptMentionKind }
-export type LostReference = { name: string; removedKind?: PromptMentionKind; removedNodeId?: string; mirrorOf?: string }
+export type LostReference = { name: string; removedKind?: PromptMentionKind; removedNodeId?: string; removedCanvasId?: string; mirrorOf?: string }
 
 export function pendingReferenceChoices(node: GenerationCanvasNode): PendingReferenceChoice[] {
   const value = node.meta?.magicReferencePendingChoices
@@ -28,30 +31,66 @@ export function pendingReferenceChoices(node: GenerationCanvasNode): PendingRefe
     ((typeof item.nodeId === 'string' && typeof item.url === 'string') || ['image', 'video', 'audio'].includes(item.mediaKind))) : []
 }
 
-/** A deleted canvas reference releases its saved file pin as well as its prompt chip. */
+/** The caller verifies the source canvas and node, even if the file still exists on disk. */
 export function releaseDeletedVideoBindings(node: GenerationCanvasNode,
-  isDeleted: (source: { canvasId: string; nodeId: string; imageUrl: string }) => boolean): GenerationCanvasNode {
+  isDeleted: (source: { canvasId: string; nodeId: string; imageUrl: string }) => boolean,
+  detachedDirectUrls?: ReadonlySet<string>): GenerationCanvasNode {
   const saved = node.meta?.videoAssetBindings
   if (!Array.isArray(saved) || !saved.length) return node
   const pending = pendingReferenceChoices(node).filter(choice => 'mediaKind' in choice && choice.mediaKind === 'image')
-  if (!pending.length) return node
-  const keep = saved.filter(row => !row || typeof row.nodeId !== 'string' ||
-    !pending.some(choice => choice.name === row.name || choice.name === row.tag) || !isDeleted(row))
+  const prompt = node.prompt || ''
+  const plain = node.kind === 'video' && /@(?!\[asset:)/u.test(prompt)
+  if (!pending.length && !plain && !detachedDirectUrls?.size) return node
+  let names: string | undefined
+  let explicit: Set<string> | undefined
+  const keep = saved.filter(row => {
+    if (typeof row?.nodeId !== 'string' || !row.nodeId || !isDeleted(row)) return true
+    if (pending.some(choice => choice.name === row.name || choice.name === row.tag)) return false
+    const protectedFile = typeof row.id !== 'string' || row.id.includes(':image:') ||
+      !!(row.referencePolicy || row.imageVersionId || row.replacesCardId)
+    // Direct links can outlive their chips after the user clears the prompt.
+    if (detachedDirectUrls?.has(row.imageUrl)) return protectedFile
+    // Imported shots can remember a file before any wire or chip exists. A plain
+    // @name loses that cache when its source disappears, but not an explicit look.
+    if (!plain || protectedFile || !row.canvasId || !row.imageUrl || !row.name || row.tag !== row.name) return true
+    names ??= videoReferenceListRanges(prompt).length ? prompt : '[素材引用]\n' + prompt
+    if (!hasBoundVideoAssetMentions(names, [row])) return true
+    if (!explicit) {
+      explicit = new Set()
+      for (const part of parsePromptSegments(prompt)) if (part.type === 'mention') {
+        explicit.add(part.url)
+        const card = parseDramaCardReference(part.url)
+        if (card) explicit.add(card.assetId)
+      }
+    }
+    return explicit.has(row.id) || explicit.has(row.imageUrl)
+  })
   return keep.length === saved.length ? node : { ...node, meta: { ...node.meta, videoAssetBindings: keep } }
 }
 
 export function restoreMagicReferenceNames(node: GenerationCanvasNode, lost: ReadonlyMap<string, LostReference>, remaining: readonly GenerationCanvasNode[]): GenerationCanvasNode {
-  if (!lost.size || !node.prompt) return node
-  let prompt = node.prompt
+  if (!lost.size || !node.prompt && !Array.from(lost.values()).some(source => source.removedCanvasId)) return node
+  let prompt = node.prompt || ''
   const bindings = magicBindings(node)
   const pending = pendingReferenceChoices(node)
   const missingNames = new Set<string>()
+  const retainedOrdinals = new Map<MagicReferenceBinding, number>()
   for (const [url, source] of lost) {
     const marker = encodeMention(url)
     let start = prompt.indexOf(marker)
     let ordinal = 0
+    let retained = 0
     while (start >= 0) {
       const binding = bindings.find(item => item.url === url && item.ordinal === ordinal)
+      // Multiple canvases can expose the same file. Removing one direct reference
+      // must not also remove a chip bound to the other owner, or a manual upload.
+      if (source.removedCanvasId && (binding?.canvasId !== source.removedCanvasId || binding.nodeId !== source.removedNodeId)) {
+        if (binding) retainedOrdinals.set(binding, retained)
+        retained++
+        ordinal++
+        start = prompt.indexOf(marker, start + marker.length)
+        continue
+      }
       const name = binding?.name || source.name
       const end = start + marker.length
       const added = binding?.addedName ?? true
@@ -64,7 +103,7 @@ export function restoreMagicReferenceNames(node: GenerationCanvasNode, lost: Rea
         }
         // A category mirror can outlive the source. Keep that same file available for manual selection.
         const family = source.mirrorOf || source.removedNodeId
-        for (const sibling of remaining) {
+        if (!source.removedCanvasId) for (const sibling of remaining) {
           if ((sibling.meta?.classificationMirrorOf || sibling.id) === family && sibling.result?.url === url &&
             !pending.some(choice => choice.name === name && 'nodeId' in choice && choice.nodeId === sibling.id && choice.url === url)) {
             pending.push({ name, nodeId: sibling.id, url })
@@ -77,8 +116,16 @@ export function restoreMagicReferenceNames(node: GenerationCanvasNode, lost: Rea
       ordinal++
     }
   }
-  const keep = bindings.filter(binding => !lost.has(binding.url))
-  if (prompt === node.prompt && keep.length === bindings.length) return node
+  const detached = new Set<string>()
+  const keep = bindings.flatMap(binding => {
+    const ordinal = retainedOrdinals.get(binding)
+    if (ordinal !== undefined) return [{ ...binding, ordinal }]
+    const source = lost.get(binding.url)
+    if (!source || source.removedCanvasId && (binding.canvasId !== source.removedCanvasId || binding.nodeId !== source.removedNodeId)) return [binding]
+    if (source.removedCanvasId) detached.add(binding.url)
+    return []
+  })
+  if (prompt === (node.prompt || '') && keep.length === bindings.length) return node
   const meta = { ...node.meta, magicReferenceBindings: keep }
   // A missing file may recover. Keep existing local alternatives available for explicit selection.
   const choices = pending.filter(choice => 'mediaKind' in choice || !missingNames.has(choice.name))
@@ -87,5 +134,8 @@ export function restoreMagicReferenceNames(node: GenerationCanvasNode, lost: Rea
     if (url && missingNames.has(candidate.title)) choices.push({ name: candidate.title, nodeId: candidate.id, url })
   }
   if (choices.length || node.meta?.magicReferencePendingChoices) Object.assign(meta, { magicReferencePendingChoices: choices })
-  return releaseDeletedVideoBindings({ ...node, prompt, meta }, row => lost.get(row.imageUrl)?.removedNodeId === row.nodeId)
+  return releaseDeletedVideoBindings({ ...node, ...(node.prompt !== undefined && { prompt }), meta }, row => {
+    const source = lost.get(row.imageUrl)
+    return source?.removedNodeId === row.nodeId && (!source.removedCanvasId || source.removedCanvasId === row.canvasId)
+  }, detached)
 }

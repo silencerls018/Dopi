@@ -3,10 +3,9 @@ import { IconArrowBackUp, IconArrowUp, IconCheck, IconClock, IconInfoCircle, Ico
 import type { CanvasQueuedMessage } from '../../../../electron/shared/canvasAssistantQueue'
 import '../styles/canvasAssistantQueue.css'
 
-export function CanvasAssistantQueue({ rows, busy, canSteer, interrupt, paused, steerError, needsFreshScope, getChoice, onSend, onDelete, onEditStart, onEdit, onEditCancel }: {
+export function CanvasAssistantQueue({ rows, busy, canSteer, interrupt, paused, queueAction, getChoice, onSend, onDelete, onEditStart, onEdit, onEditCancel }: {
   rows: CanvasQueuedMessage[]; busy: boolean; canSteer: boolean; interrupt: boolean; paused: boolean
-  steerError?: (row: CanvasQueuedMessage) => string | undefined
-  needsFreshScope?: (row: CanvasQueuedMessage) => boolean
+  queueAction: (row: CanvasQueuedMessage) => { fresh?: boolean; reason?: string }
   getChoice: (row: CanvasQueuedMessage) => { label: string; writingSkillPicker?: boolean } | undefined
   onSend: (id: string) => void; onDelete: (id: string) => void
   onEditStart: (id: string) => void; onEdit: (id: string, text: string) => void
@@ -20,8 +19,7 @@ export function CanvasAssistantQueue({ rows, busy, canSteer, interrupt, paused, 
   if (!rows.length) return null
   return <div className="canvas-assistant__queue" role="region" aria-label="排队消息">
     {rows.map((row, index) => {
-      const fresh = busy && needsFreshScope?.(row)
-      const reason = busy && !fresh ? steerError?.(row) : undefined
+      const { fresh, reason } = queueAction(row)
       const label = fresh ? '停止旧轮并发送' : action
       const choice = getChoice(row)
       return <div key={row.id} className="canvas-assistant__queue-row" data-state={row.state} role="group" aria-label={`排队消息 ${index + 1}`}>

@@ -1,3 +1,5 @@
+import { createElement, type ChangeEvent, type DragEvent } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { SCRIPT_FILE_EXTENSIONS } from '../../../../electron/shared/scriptFiles'
 import { useProjectCanvasStore } from '../../project/projectCanvasStore'
@@ -9,7 +11,10 @@ import { scriptReaderPages, searchScript } from '../model/scriptReader'
 import { resolveNodeVisualSize } from '../nodes/nodeSizing'
 import { resolveNodeLocalFile } from '../nodes/nodeVisualTag'
 import { useGenerationCanvasStore } from '../store/generationCanvasStore'
+import { planTidyCategory } from '../store/tidyCanvasLayout'
 import { addHostedScriptDocument, getProjectScriptFile, importScriptFilesToCanvas } from './canvasScriptDrop'
+import { handleCanvasStageDrop } from './canvasStageDrop'
+import { useCanvasContextUpload } from './useCanvasContextUpload'
 
 vi.mock('../../../ui/toast', () => ({ toast: vi.fn() }))
 const store = useGenerationCanvasStore.getState
@@ -113,12 +118,87 @@ describe('canvas scripts', () => {
     expect(toast).toHaveBeenCalledWith(expect.stringContaining('空稿.txt'), 'error')
   })
 
+  it('uses script icon dimensions and leaves no gaps for failed files in the batch', async () => {
+    const files = Array.from({ length: 9 }, (_, i) => new File([i === 2 ? '' : '场景'], `剧本${i}.txt`))
+    const imported = await importScriptFilesToCanvas(files, options)
+    expect(imported.map(n => n.meta?.fileName)).toEqual(files.filter(f => f.size).map(f => f.name))
+    expect(imported[0].position).toEqual(options.basePosition)
+    const { positions, summary } = planTidyCategory(store(), { mode: 'flow', targetAspect: 1.6 })
+    const first = positions.get(imported[0].id)!
+    expect(summary.beforeOverlapCount).toBe(0)
+    for (const node of imported) {
+      const point = positions.get(node.id)!
+      expect(node.position).toEqual({ x: point.x - first.x + options.basePosition.x, y: point.y - first.y + options.basePosition.y })
+    }
+  })
+
   it('does not add a late result to another canvas', async () => {
     importFile.mockImplementationOnce(async () => {
       useProjectCanvasStore.setState({ activeCanvasId: 'b' })
       return { name: '迟到.txt', data: { url } }
     })
     expect(await importScriptFilesToCanvas([new File(['内容'], '迟到.txt')], options)).toEqual([])
+    expect(store().nodes).toHaveLength(0)
+  })
+
+  it('keeps documents clear of every media row when dropping mixed files', async () => {
+    const files = [
+      ...Array.from({ length: 9 }, (_, i) => new File(['pixels'], `图${i}.png`, { type: 'image/png' })),
+      new File(['# 第一场'], '分镜.md'), new File(['剧本'], '剧本.txt'),
+    ]
+    handleCanvasStageDrop({
+      clientX: 200, clientY: 200,
+      currentTarget: { getBoundingClientRect: () => ({ left: 0, top: 0 }) },
+      dataTransfer: { getData: () => '', files },
+      preventDefault: vi.fn(), stopPropagation: vi.fn(),
+    } as unknown as DragEvent<HTMLDivElement>, {
+      readOnly: false, offset: { x: 0, y: 0 }, zoom: 1, activeCategoryId: 'shots',
+    })
+    await vi.waitFor(() => expect(store().nodes).toHaveLength(files.length))
+    expect(store().nodes.filter(n => n.kind === 'text')).toHaveLength(2)
+    expect(planTidyCategory(store(), { mode: 'flow', targetAspect: 1.6 }).summary.beforeOverlapCount).toBe(0)
+  })
+})
+
+describe('canvas context menu uploads', () => {
+  function openPicker() {
+    let upload!: ReturnType<typeof useCanvasContextUpload>
+    function Picker() {
+      upload = useCanvasContextUpload('shots')
+      return null
+    }
+    renderToStaticMarkup(createElement(Picker))
+    upload.inputRef.current = { click: vi.fn() } as unknown as HTMLInputElement
+    upload.open({ stageX: 0, stageY: 0, canvasX: 31, canvasY: 114 })
+    return (files: File[]) => upload.onChange({ currentTarget: { files } } as unknown as ChangeEvent<HTMLInputElement>)
+  }
+
+  const image = () => new File(['pixels'], '分镜.png', { type: 'image/png' })
+  const script = () => new File(['正文'], '剧本.txt')
+
+  it('keeps the single media anchor and places mixed uploads around document icons', async () => {
+    await openPicker()([image()])
+    expect(store().nodes[0].position).toEqual(options.basePosition)
+    await openPicker()([image(), script()])
+    expect(store().nodes.map(n => n.kind)).toEqual(['asset', 'text', 'asset'])
+    expect(planTidyCategory(store(), { mode: 'flow', targetAspect: 1.6 }).summary.beforeOverlapCount).toBe(0)
+  })
+
+  it('ignores a file selection from a previous canvas', async () => {
+    const select = openPicker()
+    useProjectCanvasStore.setState({ activeCanvasId: 'b' })
+    await select([image(), script()])
+    expect(importFile).not.toHaveBeenCalled()
+    expect(store().nodes).toHaveLength(0)
+  })
+
+  it('does not start a media batch after switching projects during a document import', async () => {
+    importFile.mockImplementationOnce(async () => {
+      useProjectCanvasStore.setState({ projectId: 'another' })
+      return { name: '剧本.txt', data: { url } }
+    })
+    await openPicker()([script(), image()])
+    expect(importFile).toHaveBeenCalledTimes(1)
     expect(store().nodes).toHaveLength(0)
   })
 })

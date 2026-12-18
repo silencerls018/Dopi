@@ -18,9 +18,19 @@ type Entry = ProjectGenerationCanvasEntry
 type Card = Pick<DramaVideoAsset, 'id' | 'name' | 'category' | 'aliases'>
 type Copies = ReadonlyMap<string, string>
 
-export function belongsToCategory(node: GenerationCanvasNode, card: Card) {
+/** Legacy board slots have their own assetId. Only a real library identity outranks a name match. */
+export function categoryCardOwner(node: GenerationCanvasNode, published?: ReadonlySet<string>) {
+  const explicit = node.meta?.dramaAssetId
+  if (typeof explicit === 'string' && explicit) return explicit
+  const id = node.meta?.assetId
+  if (typeof id === 'string' && (published?.has(id) || /^drama-(character|scene|prop)-/.test(id))) return id
+}
+
+export function belongsToCategory(node: GenerationCanvasNode, card: Card, published?: ReadonlySet<string>) {
   if (node.categoryId !== categoryForAsset[card.category] || node.meta?.projectReferenceProxy) return false
-  if (node.meta?.dramaAssetId === card.id || node.meta?.assetId === card.id) return true
+  const owner = categoryCardOwner(node, published)
+  if (owner) return owner === card.id
+  if (node.meta?.assetId === card.id) return true
   if (!node.title) return false
   const title = assetNameKey(node.title)
   return [card.name, ...card.aliases].some(name => assetNameKey(name) === title)
@@ -65,6 +75,7 @@ export function placeCategoryCards(entry: Entry, cards: readonly DramaVideoAsset
   prompts: ReadonlyMap<string, string> = new Map()): Entry {
   if (!cards.length) return entry
   const nodes = [...entry.snapshot.nodes]
+  const published = new Set([...prompts.keys(), ...cards.map(card => card.id)])
   const links = new Map(entry.dramaCategoryLinks?.map(row => [row.assetId, row]))
   const used = new Set([...links.values()].map(link => link.nodeId))
   const nextRow = new Map<string, { x: number; y: number; height: number }>()
@@ -104,12 +115,15 @@ export function placeCategoryCards(entry: Entry, cards: readonly DramaVideoAsset
     }
     // A fresh approval after demotion may recreate the original. Never re-place ordinary missing or moved nodes.
     if (linked && linked.categoryId !== categoryId || linkedId && !linked && !(link?.awaitingFinal && file)) continue
-    if (linked && !file) continue
-    if (linked && file && linked.result?.url && sameImage(linked.result.url, file, copies)) {
-      remember(card, linked)
+    const owner = linked && categoryCardOwner(linked, published)
+    const original = linked && (!owner || owner === card.id) ? linked : undefined
+    if (original && !file) continue
+    if (original && file && original.result?.url && sameImage(original.result.url, file, copies)) {
+      remember(card, original)
       continue
     }
-    const candidates = nodes.filter(node => node && (!used.has(node.id) || node.id === linkedId) && belongsToCategory(node, card))
+    const candidates = nodes.filter(node => node && (!used.has(node.id) || node.id === linkedId) &&
+      belongsToCategory(node, card, published))
     let node = file && candidates.find(item => item.result?.type === 'image' && item.result.url &&
       sameImage(item.result.url, file, copies)) || undefined
     const template = (item: GenerationCanvasNode) => {
@@ -174,6 +188,7 @@ export async function syncClassifiedDramaAssets(projectId: string, directory: re
   const graph = useGenerationCanvasStore.getState()
   if (project.projectId !== projectId || !graph.isReady || !project.canvases.length) return
   const activeId = project.activeCanvasId
+  const published = new Set(cards.map(card => card.id))
   const roots = new Map<string, string>()
   const byCanvas = new Map<string, DramaVideoAsset[]>()
   const categorized = new Map<string, GenerationCanvasNode[]>()
@@ -186,7 +201,7 @@ export async function syncClassifiedDramaAssets(projectId: string, directory: re
   const candidates = new Map<string, { canvasId: string; node: GenerationCanvasNode }[]>()
   for (const card of cards) {
     const rows = [...categorized].flatMap(([canvasId, nodes]) => roots.has(card.id) && roots.get(card.id) !== canvasId
-      ? [] : nodes.filter(node => belongsToCategory(node, card)).map(node => ({ canvasId, node })))
+      ? [] : nodes.filter(node => belongsToCategory(node, card, published)).map(node => ({ canvasId, node })))
     candidates.set(card.id, rows)
     if (card.finalImageUrl) comparisons.push([card.finalImageUrl, ...rows.flatMap(({ node }) =>
       node.result?.type === 'image' && node.result.url ? [node.result.url] : [])])
@@ -208,11 +223,14 @@ export async function syncClassifiedDramaAssets(projectId: string, directory: re
   const live = useProjectCanvasStore.getState(), editor = useGenerationCanvasStore.getState()
   if (cancelled() || live.projectId !== projectId || !editor.isReady) return
   const doc = session.snapshot().document
+  // A file comparison can finish after a user deletion. The directory may include newer
+  // publications absent from this window's cache, so exclude only confirmed deletions.
+  const deleted = new Set(doc?.library.assets.filter(asset => asset.userDeleted).map(asset => asset.id))
   const prompts = new Map(doc?.library.assets.map(asset => [asset.id, asset.prompt]))
   let changed = false
   const canvases = live.canvases.map(canvas => {
-    const selected = byCanvas.get(canvas.id)
-    if (!selected) return canvas
+    const selected = byCanvas.get(canvas.id)?.filter(card => !deleted.has(card.id))
+    if (!selected?.length) return canvas
     const visible = canvas.id === live.activeCanvasId
     const current = visible ? { ...canvas, snapshot: editor.readDocumentSnapshot() } : canvas
     const after = placeCategoryCards(current, selected, projectId, copies, prompts)

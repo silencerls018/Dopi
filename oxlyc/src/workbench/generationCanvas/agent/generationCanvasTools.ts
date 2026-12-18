@@ -2,12 +2,11 @@ import type { GenerationCanvasEdge, GenerationCanvasNode, GenerationNodeKind } f
 import { getGenerationNodeExecutionKind } from '../model/generationNodeKinds'
 import { collectNodeContext } from '../model/nodeContext'
 import { useGenerationCanvasStore } from '../store/generationCanvasStore'
-import { positionInsertionBatch } from '../store/positionInsertionBatch'
-import { getDefaultCategoryForNodeKind } from '../model/generationCanvasTypes'
-import { tidyNodeGrid } from '../store/tidyNodeGrid'
+import { layoutCanvasDrafts, resolveCanvasDraft } from '../store/layoutCanvasDrafts'
 import { validateReferenceEdge, type EdgeSkipReason } from './referenceEdgeCapability'
 export type CreateGenerationNodeToolInput = {
   kind: GenerationNodeKind
+  clientId?: string
   title?: string
   prompt?: string
   position?: { x: number; y: number }
@@ -58,14 +57,19 @@ export const generationCanvasTools = {
     const selected = new Set(state.selectedNodeIds)
     return state.nodes.filter((node) => selected.has(node.id))
   },
-  create_nodes(nodes: CreateGenerationNodeToolInput[]): GenerationCanvasNode[] {
-    if (nodes.length < 2) return nodes.map(node => useGenerationCanvasStore.getState().addNode(node))
-    const grid = tidyNodeGrid(nodes.map((node, index) => ({ ...node, id: String(index) })), 1400, 3)
-    const positioned = positionInsertionBatch(nodes.map((node, index) => ({
-      ...node, categoryId: node.categoryId ?? getDefaultCategoryForNodeKind(node.kind),
-      position: node.position ?? grid.positions.get(String(index))!,
-    })), useGenerationCanvasStore.getState().nodes)
-    return positioned.map(node => useGenerationCanvasStore.getState().addNode({ ...node, exactPosition: true }))
+  create_nodes(nodes: CreateGenerationNodeToolInput[], edges: readonly { source: string; target: string }[] = []): GenerationCanvasNode[] {
+    const state = useGenerationCanvasStore.getState()
+    const drafts = nodes.map((node, i) => ({ ...node, ...resolveCanvasDraft(node, state.generationDefaults),
+      id: node.clientId || 'draft-' + i }))
+    const existing = [...state.nodes]
+    for (const node of drafts) {
+      if (node.position) existing.push({ ...node, title: node.title || '', position: node.position })
+    }
+    const positions = layoutCanvasDrafts(drafts.filter(n => !n.position), existing, { groups: state.groups, edges })
+    let next = 0
+    return nodes.map(({ clientId: _clientId, ...node }) => state.addNode({
+      ...node, position: node.position ?? positions[next++], exactPosition: true,
+    }))
   },
   connect_nodes(edges: Array<Pick<GenerationCanvasEdge, 'source' | 'target' | 'mode'>>) {
     // 两道校验,放不行的边都带 reason 进 skipped——applyCanvasToolCall 原样回报给 LLM,它据此纠正:

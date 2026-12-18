@@ -1,23 +1,298 @@
-.audio-waveform-player{container-type:inline-size;position:relative;box-sizing:border-box;width:100%;height:100%;min-height:80px;min-width:0;padding:12px 16px;pointer-events:auto;display:flex;align-items:center;gap:16px;border:1px solid var(--oxlyc-line);border-radius:10px;background:var(--oxlyc-paper);color:var(--oxlyc-ink);cursor:inherit}
-.audio-waveform-player button{display:grid;place-items:center;border:0;cursor:pointer;color:inherit;font:inherit;flex-shrink:0}
-.audio-waveform-player .audio-waveform-toggle{width:32px;height:32px;padding:0;border-radius:50%;background:var(--oxlyc-ink-10);color:var(--oxlyc-ink)}
-.audio-waveform-player[data-audio-playing=true] .audio-waveform-toggle{background:#9cc5ba;color:#172620}
-.audio-waveform-main{flex:1;min-width:0;height:32px}
-.audio-waveform-caption{position:absolute;top:4px;left:64px;right:64px;display:flex;justify-content:space-between;align-items:center;gap:12px;height:18px;font-size:12px;line-height:18px}
-.audio-waveform-caption:not(:has(.audio-waveform-name)){justify-content:flex-end}
-.audio-waveform-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:500}
-.audio-waveform-name:has(input){flex:1;display:flex}
-.audio-waveform-name input{width:100%;color:inherit;font:inherit}
-.audio-waveform-time{flex-shrink:0;font-size:11px;font-variant-numeric:tabular-nums;color:var(--oxlyc-ink-60)}.audio-waveform-time>span{color:var(--oxlyc-ink-40)}
-.audio-waveform-track{position:relative;height:32px;min-width:0;cursor:ew-resize;touch-action:none;user-select:none}
-.audio-waveform-player[data-audio-node-drag=true] .audio-waveform-track{cursor:grab}
-.audio-waveform-player[data-audio-node-drag=true] .audio-waveform-display{pointer-events:none}
-.audio-waveform-display{height:32px;width:100%}.audio-waveform-track:focus-visible{outline:1px solid #9cc5ba;outline-offset:3px;border-radius:3px}
-.audio-waveform-player:not([data-waveform-status=ready]) .audio-waveform-display{visibility:hidden}
-.audio-waveform-baseline{position:absolute;top:15px;left:0;right:0;height:2px;background:var(--oxlyc-line);border-radius:2px;overflow:hidden;pointer-events:none}.audio-waveform-baseline i{display:block;height:100%;background:#9cc5ba}
-.audio-waveform-tools{display:grid;place-items:center;width:32px;height:32px;flex:0 0 32px}
-.audio-waveform-player .audio-waveform-mute{width:32px;height:32px;padding:0;border-radius:50%;background:transparent;color:var(--oxlyc-ink-60)}
-.audio-waveform-player .audio-waveform-preview{position:absolute;right:23px;top:4px;width:18px;height:18px;padding:0;border-radius:3px;background:transparent;color:var(--oxlyc-ink-40)}
-.audio-waveform-player button:hover{background:var(--oxlyc-ink-10);color:var(--oxlyc-ink)}.audio-waveform-player button:focus-visible{outline:2px solid #9cc5ba;outline-offset:3px}
-.audio-waveform-player audio{display:none}.audio-waveform-notice{position:absolute;bottom:3px;left:64px;right:64px;font-size:10px;line-height:12px;color:var(--oxlyc-ink-60);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;pointer-events:none}
-@container(max-width:320px){.audio-waveform-caption{gap:6px}.audio-waveform-name{font-size:11px}.audio-waveform-time{font-size:10px}}
+.audio-waveform-player {
+  --audio-accent: #41339b;
+  --audio-pin: #503bb5;
+  --audio-disc: linear-gradient(140deg, #29698e, #6254a8 58%, #984f91);
+  --audio-icon: white;
+  --audio-tint: #6552c31a;
+  --audio-ink-filter: brightness(.54) saturate(1.95);
+  --audio-halo: #ffffffda;
+  container-type: inline-size;
+  position: relative;
+  box-sizing: border-box;
+  width: 100%;
+  height: 100%;
+  min-height: 72px;
+  min-width: 0;
+  padding: 6px 10px;
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--oxlyc-ink);
+  cursor: inherit;
+}
+:root[data-mantine-color-scheme='dark'] .audio-waveform-player {
+  --audio-accent: #c5e8ff;
+  --audio-pin: #fff9fa;
+  --audio-disc: linear-gradient(145deg, #caffff, #c3d6ff 45%, #e9c3ff 78%, #ffdddd);
+  --audio-icon: #24223a;
+  --audio-tint: #b2b1ff2b;
+  --audio-ink-filter: none;
+  --audio-halo: #0c0b18ed;
+}
+.audio-waveform-player[data-audio-strip]:not([data-audio-node-drag]) {
+  border-radius: var(--oxlyc-radius);
+  background: var(--oxlyc-paper);
+}
+.audio-waveform-player[data-audio-node-drag] {
+  cursor: var(--generation-canvas-cursor-grab, grab);
+  touch-action: none;
+  user-select: none;
+  text-shadow: 0 0 3px var(--audio-halo), 0 0 6px var(--audio-halo);
+}
+.audio-waveform-glow {
+  display: none;
+  pointer-events: none;
+  position: absolute;
+  inset: -2px;
+  width: calc(100% + 4px);
+  height: calc(100% + 4px);
+  overflow: visible;
+  filter: var(--audio-ink-filter, none);
+}
+.audio-waveform-glow g {
+  filter: drop-shadow(0 0 3px #bb9cffbd);
+  animation: audio-drag-trace 2.8s linear infinite;
+}
+@keyframes audio-drag-trace {
+  from { stroke-dashoffset: -195; }
+  to { stroke-dashoffset: -695; }
+}
+/* Keep the cue attached to the gesture owner when the parent captures the pointer. */
+.audio-waveform-player:where(:hover, :active):where(:not(:has(
+  :is([data-board-controls], button, input, [contenteditable]):is(:hover, :active),
+  [data-seeking]
+))) > .audio-waveform-glow { display: block; }
+:is([data-audio-readonly], [data-space-pan], [data-panning]) .audio-waveform-player > .audio-waveform-glow {
+  display: none;
+}
+[data-audio-readonly] .audio-waveform-player { cursor: default; }
+[data-audio-readonly] .audio-waveform-grip { visibility: hidden; }
+@media (prefers-reduced-motion: reduce) {
+  .audio-waveform-glow g { animation: none; stroke-dashoffset: -325; }
+}
+:root[data-canvas-performance=true] .audio-waveform-glow g {
+  animation: none;
+  stroke-dashoffset: -325;
+  filter: none;
+}
+.audio-waveform-player button {
+  display: grid;
+  place-items: center;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+  color: inherit;
+  font: inherit;
+  flex-shrink: 0;
+}
+.audio-waveform-player .audio-waveform-toggle {
+  width: 32px;
+  height: 32px;
+  position: relative;
+  border-radius: 50%;
+  background: var(--audio-disc);
+  color: var(--audio-icon);
+  box-shadow: 0 0 0 3px var(--audio-tint), 0 2px 12px var(--audio-tint);
+  transition: box-shadow .2s;
+}
+.audio-waveform-player[data-audio-playing=false] .audio-waveform-toggle svg { margin-left: 2px; }
+.audio-waveform-player .audio-waveform-toggle:hover {
+  box-shadow: 0 0 0 4px var(--audio-tint), 0 0 15px color-mix(in srgb, var(--audio-accent) 38%, transparent);
+}
+.audio-waveform-main { flex: 1; min-width: 0; height: 36px; }
+.audio-waveform-caption {
+  position: absolute;
+  top: calc(50% - 34px);
+  left: 52px;
+  right: 52px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  height: 16px;
+  font-size: 12px;
+  line-height: 16px;
+}
+.audio-waveform-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+}
+.audio-waveform-name:has(input) { flex: 1; display: flex; }
+.audio-waveform-name input { width: 100%; color: inherit; font: inherit; }
+.audio-waveform-time {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-shrink: 0;
+  font-size: 11px;
+  line-height: 14px;
+  font-weight: 500;
+  letter-spacing: .025em;
+  font-variant-numeric: tabular-nums;
+  color: var(--audio-accent);
+}
+.audio-waveform-time > span:last-child { color: var(--oxlyc-ink-60); font-weight: 450; }
+.audio-waveform-time i { height: 9px; width: 1px; background: currentColor; opacity: .36; transform: skew(-15deg); }
+.audio-waveform-time:only-child { width: 100%; justify-content: space-between; }
+.audio-waveform-grip {
+  height: 16px;
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+.audio-waveform-grip::before {
+  content: '';
+  width: 20px;
+  height: 8px;
+  background: radial-gradient(circle, currentColor 1px, transparent 1.2px) 0 0 / 4px 4px;
+  opacity: .58;
+}
+.audio-waveform-grip:hover::before { opacity: 1; }
+.audio-waveform-grip[data-hint]:hover::after { content: attr(data-hint); letter-spacing: normal; }
+.audio-waveform-caption > .audio-waveform-grip { flex: 1 0 28px; }
+.audio-waveform-track {
+  position: relative;
+  height: 100%;
+  min-width: 0;
+  cursor: var(--generation-canvas-cursor-resize-horizontal, ew-resize);
+  touch-action: none;
+  user-select: none;
+}
+.audio-waveform-player[data-audio-node-drag] .audio-waveform-display {
+  pointer-events: none;
+  filter: drop-shadow(0 1px 2px var(--audio-halo));
+}
+.audio-waveform-display { height: 100%; width: 100%; }
+.audio-waveform-track:focus-visible { outline: none; }
+/* Programmatic focus during scrubbing can also match :focus-visible in Chromium. */
+.audio-waveform-track:focus-visible:not([data-pointer-focus])::after {
+  content: '';
+  pointer-events: none;
+  position: absolute;
+  inset: auto 0 -2px;
+  height: 2px;
+  background: linear-gradient(90deg, transparent, var(--oxlyc-focus) 8% 92%, transparent);
+}
+@media (forced-colors: active) {
+  .audio-waveform-track:focus-visible { outline: 2px solid Highlight; }
+}
+.audio-waveform-player:not([data-waveform-status=ready]) .audio-waveform-display { visibility: hidden; }
+.audio-waveform-player[data-audio-strip] .audio-waveform-display ::part(canvases),
+.audio-waveform-player[data-audio-strip] .audio-waveform-display ::part(progress) {
+  filter: var(--audio-ink-filter);
+}
+.audio-waveform-player[data-audio-strip] .audio-waveform-display ::part(canvases) { opacity: .69; }
+.audio-waveform-player[data-audio-strip][data-at-edge] .audio-waveform-display ::part(cursor) { visibility: hidden; }
+.audio-waveform-player[data-audio-strip] .audio-waveform-display ::part(cursor) {
+  background: linear-gradient(transparent, var(--audio-pin) 20% 80%, transparent);
+  box-shadow: 0 0 5px var(--audio-pin);
+}
+.audio-waveform-player[data-audio-strip] .audio-waveform-display ::part(cursor)::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--audio-pin);
+  box-shadow: 0 0 6px 1px var(--audio-pin);
+}
+.audio-waveform-hover-time {
+  position: absolute;
+  top: 100%;
+  pointer-events: none;
+  transform: translateX(-50%);
+  padding: 0 5px;
+  background: var(--oxlyc-ink);
+  border-radius: 5px;
+  font-size: 11px;
+  line-height: 16px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 550;
+  color: var(--oxlyc-paper);
+  text-shadow: none;
+}
+.audio-waveform-hover-time::before {
+  content: '';
+  position: absolute;
+  bottom: 100%;
+  left: 50%;
+  height: 36px;
+  border-left: 1px dashed var(--oxlyc-ink);
+  opacity: .7;
+}
+.audio-waveform-track[data-seeking] .audio-waveform-hover-time { background: var(--audio-accent); }
+.audio-waveform-track[data-seeking] .audio-waveform-hover-time::before { border-left: 1px solid var(--audio-pin); }
+.audio-waveform-player[data-audio-node-drag]:active:not(:has(.audio-waveform-track:active)),
+:is([data-dragging='true'], [data-panning]) [data-audio-node-drag] {
+  cursor: var(--generation-canvas-cursor-grabbing, grabbing);
+}
+.generation-canvas-v2__stage[data-dragging='true'] [data-audio-strip-node] {
+  cursor: var(--generation-canvas-cursor-grabbing, grabbing);
+}
+[data-space-pan] [data-audio-node-drag] .audio-waveform-track { cursor: var(--generation-canvas-cursor-grab, grab); }
+[data-panning] [data-audio-node-drag] .audio-waveform-track { cursor: var(--generation-canvas-cursor-grabbing, grabbing); }
+:is([data-space-pan], [data-panning], [data-dragging='true']) .audio-waveform-hover-time,
+.audio-waveform-player:has(.audio-waveform-hover-time:not([hidden])) .audio-waveform-notice { display: none; }
+.audio-waveform-baseline {
+  position: absolute;
+  top: calc(50% - 1px);
+  left: 0;
+  right: 0;
+  height: 2px;
+  background: var(--oxlyc-line);
+  border-radius: 2px;
+  overflow: hidden;
+  pointer-events: none;
+}
+.audio-waveform-baseline i { display: block; height: 100%; background: var(--audio-accent); }
+.audio-waveform-tools { display: grid; place-items: center; width: 32px; height: 32px; flex: 0 0 32px; }
+.audio-waveform-player .audio-waveform-mute {
+  position: relative;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--oxlyc-ink-80);
+  filter: drop-shadow(0 0 3px var(--audio-halo));
+}
+.audio-waveform-player .audio-waveform-preview {
+  position: absolute;
+  right: 17px;
+  top: 1px;
+  width: 18px;
+  height: 18px;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--oxlyc-ink-40);
+}
+.audio-waveform-player :is(.audio-waveform-mute, .audio-waveform-preview):hover { background: var(--audio-tint); color: var(--oxlyc-ink); }
+.audio-waveform-player button:focus-visible { outline: 2px solid var(--oxlyc-focus); outline-offset: 3px; }
+.audio-waveform-player audio { display: none; }
+.audio-waveform-notice {
+  position: absolute;
+  bottom: 3px;
+  left: 52px;
+  right: 52px;
+  font-size: 10px;
+  line-height: 12px;
+  color: var(--oxlyc-ink-60);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+}
+@container (max-width: 320px) {
+  .audio-waveform-caption, .audio-waveform-time { gap: 5px; }
+  .audio-waveform-name { font-size: 11px; }
+  .audio-waveform-time { font-size: 10px; }
+  .audio-waveform-grip:hover::after { display: none; }
+}

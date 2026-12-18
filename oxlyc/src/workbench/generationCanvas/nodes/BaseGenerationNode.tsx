@@ -250,6 +250,7 @@ function BaseGenerationNodeImpl({
       data-node-id={node.id}
       data-script-file={isScriptFile || undefined}
       data-kind={node.kind}
+      data-audio-strip-node={renderKind === 'audio-strip' || undefined}
       data-media-layer={node.result?.type === 'image' || node.result?.type === 'video' || node.result?.type === 'audio' ? 'true' : undefined}
       data-selected={selected ? 'true' : 'false'}
       data-focus-flash={focusFlash ? 'true' : 'false'}
@@ -564,6 +565,7 @@ function BaseGenerationNodeImpl({
             />
           ) : (
             <DeferredNodeImage
+              readOnly={readOnly}
               className={cn(
                 'w-full h-full min-h-0 object-contain pointer-events-none',
                 'select-none',
@@ -645,7 +647,7 @@ function BaseGenerationNodeImpl({
         </React.Suspense></DeferredInteractionPanel>
       ) : null}
       {selected && !isMultiSelectActive && !readOnly && isDepthVideo ? <DeferredInteractionPanel><DepthVideoParameterPanel node={node} /></DeferredInteractionPanel> : null}
-      {selected && !readOnly && !layoutLocked && !isScriptFile
+      {selected && !readOnly && !layoutLocked && !isScriptFile && renderKind !== 'audio-strip'
         ? RESIZE_DIRECTIONS.map((direction) => (
             <WorkbenchButton
               key={direction}

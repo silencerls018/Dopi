@@ -8,10 +8,11 @@ import { magicBindings, pendingReferenceChoices, type MagicReferenceBinding } fr
 import { useGenerationCanvasStore } from '../store/generationCanvasStore'
 import { connectMagicReferenceCandidate, disconnectMagicReferenceUrl } from './magicReferenceConnection'
 import { magicReferenceReplacement, replaceMagicReferenceOccurrences, type MagicReferenceIntent, type MagicReferenceOccurrence } from './magicReferenceLinks'
+import { referenceSourceLookup } from './magicReferenceSources'
 import { distinctReferenceFiles } from './referenceFileChoices'
 
 type ConnectionFailure = Exclude<ReturnType<typeof connectMagicReferenceCandidate>, { nodeId: string }>['status']
-export type MagicReferenceFailure = { intent: MagicReferenceIntent; reason: ConnectionFailure | 'unavailable' }
+export type MagicReferenceFailure = { intent: MagicReferenceIntent; reason: ConnectionFailure; singleImageTitle?: string }
 
 export function uniqueLocalReference(intent: MagicReferenceIntent) {
   if (!intent.structured && intent.connectedKey) {
@@ -37,15 +38,18 @@ export function uniqueLocalReference(intent: MagicReferenceIntent) {
   return local.length === 1 ? local[0] : undefined
 }
 
-export function applyMagicReferences(nodeId: string, intents: MagicReferenceIntent[], options: { undo?: boolean; automatic?:boolean } = {}) {
+export function applyMagicReferences(nodeId: string, intents: MagicReferenceIntent[], options: { undo?: boolean; automatic?: boolean; replaceFrameUrl?: string } = {}) {
   const store = useGenerationCanvasStore.getState()
-  const node = store.nodes.find(item => item.id === nodeId)
+  const target = store.nodes.find(item => item.id === nodeId)
   let connected = 0, already = 0
   const failures: MagicReferenceFailure[] = []
-  if (!node || node.locked) {
+  if (!target || target.locked) {
     for (const intent of intents) failures.push({ intent, reason: 'unavailable' })
     return { connected, already, failed: failures.length, failures }
   }
+  const { activeCanvasId, canvases } = useProjectCanvasStore.getState()
+  const node = options.automatic ? target : referenceSourceLookup(activeCanvasId, store.nodes, canvases).clean(target)
+  if (node !== target) store.updateNode(nodeId, { prompt: node.prompt, meta: node.meta }, { undo: false })
   const prompt = node.prompt || ''
   const sections = videoReferenceListRanges(prompt)
   const previous = magicBindings(node)
@@ -73,12 +77,21 @@ export function applyMagicReferences(nodeId: string, intents: MagicReferenceInte
       !intent.pinnedFile && !intent.localCardReplacement && (!intent.structured || logicalId === cardId) &&
       (candidate.canvasId==='project-assets' || candidate.node.meta?.dramaFollowCardId===cardId || intent.followCardId === cardId))
     const policy = cardId ? {referencePolicy:follow?'follow' as const:'pinned' as const} : {}
-    const result = connectMagicReferenceCandidate(nodeId, candidate, intent.url, commit)
-    if (!('nodeId' in result)) { failures.push({ intent, reason: result.status }); continue }
+    const replaceFrame = intents.length === 1 && !options.automatic && !intent.url && !intent.structured && options.replaceFrameUrl
+    const result = connectMagicReferenceCandidate(nodeId, candidate, replaceFrame || intent.url, commit)
+    if (!('nodeId' in result)) {
+      failures.push({ intent, reason: result.status, ...(result.status === 'full' && { singleImageTitle: result.singleImageTitle }) })
+      continue
+    }
     if (result.status === 'connected') connected++
     else already++
-    const canvasId = candidate.currentCanvas ? candidate.canvasId : useProjectCanvasStore.getState().activeCanvasId
-    if (follow && !candidate.currentCanvas && !store.nodes.some(old => old.id===result.nodeId)) {
+    if (replaceFrame) {
+      replacedUrls.add(replaceFrame)
+      videoBindings = videoBindings.filter(row => row?.imageUrl !== replaceFrame)
+      changedVideoBindings = true
+    }
+    const canvasId = result.sourceCanvasId ?? (candidate.currentCanvas ? candidate.canvasId : activeCanvasId)
+    if (follow && !result.sourceCanvasId && !candidate.currentCanvas && !store.nodes.some(old => old.id===result.nodeId)) {
       const created = useGenerationCanvasStore.getState().nodes.find(old=>old.id===result.nodeId)
       if (created) commit(()=>store.updateNode(created.id,{meta:{...created.meta,dramaFollowCardId:cardId}},{undo:false}))
     }
@@ -104,7 +117,7 @@ export function applyMagicReferences(nodeId: string, intents: MagicReferenceInte
       const sameUrlBindings = !plainVideoReference && !oldCard && intent.url ? videoBindings.filter(row => sameFile(row?.imageUrl, intent.url)) : []
       const replaces = (row: (typeof videoBindings)[number]) => !!row && (oldCard
         ? row.id === oldCard || row.replacesCardId === oldCard : plainVideoReference ?
-          named(row) && (!row.imageUrl || sameFile(row.imageUrl, candidate.url) || sameFile(row.imageUrl, intent.url)) :
+          named(row) && (intent.libraryName || !row.imageUrl || sameFile(row.imageUrl, candidate.url) || sameFile(row.imageUrl, intent.url)) :
           sameUrlBindings.includes(row) && (sameUrlBindings.length === 1 || named(row)))
       const original = videoBindings.find(replaces)
       const replacesCardId = oldCard || original?.replacesCardId

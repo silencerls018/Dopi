@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { categoryNames } from './librarySession'
+import { sceneLabel } from './manualSceneChoice'
 import type { DramaLibrary } from './model'
 
 export function ScriptEvidenceReview({ library, sourceChecked }: { library: DramaLibrary; sourceChecked: boolean }) {
@@ -12,7 +13,7 @@ export function ScriptEvidenceReview({ library, sourceChecked }: { library: Dram
     <summary>查看资产、出场与原文依据</summary>
     <label>核对场次
       <select value={sceneId} onChange={e => setSelection(e.target.value)}>
-        {library.scenes.map(scene => <option key={scene.id} value={scene.id}>{scene.id} · {scene.name}</option>)}
+        {library.scenes.map(scene => <option key={scene.id} value={scene.id}>{sceneLabel(scene)}</option>)}
         {(unassigned.length > 0 || library.scenes.length === 0) && <option value="">未关联场次</option>}
       </select>
     </label>

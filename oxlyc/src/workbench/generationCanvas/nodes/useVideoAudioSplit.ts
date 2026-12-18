@@ -9,6 +9,7 @@ import { getActiveWorkbenchProjectId, isWorkbenchProjectPersistenceReady, persis
 import { getActiveProjectCanvasIdentity } from '../../project/projectCanvasIdentity'
 import type { GenerationCanvasNode } from '../model/generationCanvasTypes'
 import { addVideoAudioSplitResult } from './videoAudioSplitResult'
+import { announceSavedAudio } from '../../assets/audioSaveFeedback'
 import { validCleanup, validSteps, type AudioAction, type AudioStep } from '../../../../electron/shared/audioCleanup'
 
 export const useVideoAudioSplitStore = create<{ jobs: VideoAudioSplitJob[] }>(() => ({ jobs: [] }))
@@ -94,7 +95,13 @@ export function startVideoAudioSplitDelivery(projectId: string, canvasId: string
             }
             await api.acknowledge(job)
           } else {
-            if (result === 'added') toast(i18n.t(job.cleanup ? 'assetLibrary.cleanup.done' : 'generationCommon.videoSplit.done'), 'success')
+            if (result === 'added') {
+              const shown = !job.cleanup && job.audio && announceSavedAudio({
+                action: 'split', projectId, sourceNodeId: job.sourceNodeId,
+                requestId: job.requestId, url: job.audio.url,
+              })
+              if (!shown) toast(i18n.t(job.cleanup ? 'assetLibrary.cleanup.done' : 'generationCommon.videoSplit.done'), 'success')
+            }
             const saved = await persistActiveWorkbenchProjectNow()
             if (saved?.id === projectId) await api.acknowledge(job)
           }

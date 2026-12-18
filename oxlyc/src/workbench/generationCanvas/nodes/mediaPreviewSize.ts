@@ -1,23 +1,10 @@
 import type { GenerationCanvasNode, GenerationNodeResult } from '../model/generationCanvasTypes'
-import { mediaResultRatio, readFiniteNumber, readNodeAspectRatio } from './aspectRatio'
+import { mediaFrameSize } from '../../../../electron/shared/canvasMediaGeometry'
 import { isCardRenderKind, resolveNodeRenderKind } from './resolveRenderKind'
 
-export { mediaResultRatio, readFiniteNumber } from './aspectRatio'
-
-export const MIN_NODE_WIDTH = 240
-export const MAX_NODE_WIDTH = 680
-export const MIN_NODE_HEIGHT = 120
-export const MAX_NODE_HEIGHT = 520
-
-// Use the existing full-height 9:16 preview as the area reference. Switching
-// ratios never feeds a previously rounded or constrained size into the next one.
-const PREVIEW_AREA = MAX_NODE_HEIGHT ** 2 * 9 / 16
-
-export function defaultMediaSize(ratio: number, preferredWidth = Math.sqrt(PREVIEW_AREA * ratio)) {
-  const width = Math.min(MAX_NODE_WIDTH, MAX_NODE_HEIGHT * ratio,
-    Math.max(MIN_NODE_WIDTH, MIN_NODE_HEIGHT * ratio, preferredWidth))
-  return { width, height: width / ratio }
-}
+export {
+  defaultMediaSize, mediaResultRatio, readFiniteNumber, MIN_NODE_WIDTH, MAX_NODE_WIDTH, MIN_NODE_HEIGHT, MAX_NODE_HEIGHT,
+} from '../../../../electron/shared/canvasMediaGeometry'
 
 type Presentation = Pick<GenerationCanvasNode, 'kind' | 'meta' | 'renderKind' | 'categoryId'>
 
@@ -42,20 +29,8 @@ export function usesDefaultMediaSize(node: Presentation) {
 
 /** Existing media owns its frame. Its next generation settings must not reshape it. */
 export function automaticMediaSize(node: MediaGeometryNode) {
-  const { result, meta } = node
+  const { meta } = node
   const resizedTile = node.kind === 'image' && meta?.userResized === true && isGridSplitImage(meta)
   if (!isMediaPreview(node) && !resizedTile) return
-  if (result?.url || node.kind === 'asset') {
-    const ratio = mediaResultRatio(node)
-    if (!ratio) return
-    // Keep the manually chosen scale and fit both axes to the current media.
-    if (meta?.userResized === true) {
-      const width = readFiniteNumber(node.size?.width)
-      return result?.url && width ? defaultMediaSize(ratio, width) : undefined
-    }
-    return defaultMediaSize(ratio)
-  }
-  if (meta?.userResized === true) return
-  const ratio = readNodeAspectRatio(node)
-  return ratio && ratio > 0 && Number.isFinite(ratio) ? defaultMediaSize(ratio) : undefined
+  return mediaFrameSize(node)
 }

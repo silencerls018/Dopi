@@ -10,6 +10,7 @@ import { canRetryDramaAsset, canReviewDramaImages, type DramaGenerationRecord } 
 import { categoryNames, type LibraryDocument, type LibrarySession } from './librarySession'
 import type { DramaAsset } from './model'
 import { SceneCanvasLink } from './SceneCanvasLink'
+import { sceneLabel } from './manualSceneChoice'
 import { linkKnownCanvases } from '../../../electron/shared/drama/sceneCanvasLinks'
 import { SceneProductionShots } from './SceneProductionShots'
 import { SceneBlockingEntry } from './SceneBlockingEntry'
@@ -96,7 +97,7 @@ export function SceneProduction({ doc, session, sceneId, assets, onScene, onRepo
     <div className="scene-production-toolbar">
       <div className="scene-production-picker">
         <select aria-label="制作场次" value={sceneId} onChange={e => onScene(e.target.value)}>
-          {doc.library.scenes.map(s => <option value={s.id} key={s.id}>{s.id} · {s.name}</option>)}
+          {doc.library.scenes.map(s => <option value={s.id} key={s.id}>{sceneLabel(s)}</option>)}
         </select>
         {doc.library.scenes.length > 1 && <>
           <button type="button" aria-label="上一场" title="上一场" disabled={!sceneIndex}

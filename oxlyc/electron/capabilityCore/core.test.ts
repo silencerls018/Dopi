@@ -416,6 +416,28 @@ describe('capabilityCore/core (磁盘网关：直写 project.json)', () => {
     expect(runTask).not.toHaveBeenCalled()
     expect((await gateway.readDoc('01B')).nodes[1].prompt).toBe('人工修改')
   })
+  it('reads and versions the current rich text instead of the separate writing instruction', async () => {
+    const body = '第一场。'.repeat(1000) + '完。'
+    const document = (text: string) => ({ type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text }] }] })
+    const node = { id: 'n', kind: 'text', title: '文本', prompt: '从另一个角度续写', position: { x: 0, y: 0 }, contentJson: document(body) }
+    const gateway: ProjectGateway = { readDoc: async () => ({ nodes: [node], edges: [] }), apply: vi.fn(), confirmPlan: vi.fn(), confirmSpend: vi.fn() }
+    const read = async (args = {}) => canvasReadView(await readProjectCanvas(gateway), { nodeId: node.id, ...args })
+    const start = await read()
+    if (!('version' in start)) throw new Error('expected node')
+    expect(start.totalCharacters).toBe(body.length)
+    const args = { version: start.version, promptOffset: start.nextOffset }
+    const end = await read(args)
+    if (!('prompt' in end)) throw new Error('expected final page')
+    expect(start.prompt + end.prompt).toBe(body)
+    node.contentJson = document('用户刚刚修改过正文')
+    await expect(read(args)).rejects.toThrow('变化')
+    await expect(setProjectNodePrompt(gateway, node.id, '旧改稿', undefined, '', start.version)).rejects.toThrow('版本已变化')
+    expect(gateway.apply).not.toHaveBeenCalled()
+    const fresh = await read()
+    if (!('version' in fresh)) throw new Error('expected fresh node')
+    await expect(setProjectNodePrompt(gateway, node.id, '新改稿', undefined, '', fresh.version)).resolves.toEqual({ changed: true })
+    expect(gateway.apply).toHaveBeenCalledTimes(1)
+  })
   it('locates the exact node owner and edits it while preserving the active scene, mirror, layout and other nodes', async () => {
     const project = createNamedProject('画布定位测试')
     const record = readProject(project.id)!

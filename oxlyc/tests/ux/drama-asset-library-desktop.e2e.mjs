@@ -591,7 +591,8 @@ async function runChecks() {
     window.open = (url, name, features) => name === 'oxlyc-drama-library' ? null : open(url, name, features)
   }
   if (checkManualAsset) {
-    const { verifyManualAsset } = await import('./drama-manual-asset.mjs')
+    const { verifyManualAsset } = process.argv.includes('--manage-states')
+      ? await import('./drama-manage-states.mjs') : await import('./drama-manual-asset.mjs')
     const native = process.argv.includes('--native-window')
     if (!native) await page.evaluate(blockLibraryPopup)
     await verifyManualAsset({ app, page, native, pageErrors, root, temp, sample })
@@ -1264,6 +1265,7 @@ async function runChecks() {
   assert.notEqual(calls[0].threadId, calls[2].threadId, 'independent segments have separate chats')
   assert.notEqual(calls[3].threadId, calls[4].threadId, 'switching agents keeps progress but starts a separate chat')
   const requests = calls.map(({ pasted, attachments, relative, profile, threadId, ...request }) => {
+    assert.ok(threadId, 'Each segment must identify its own conversation')
     assert.equal(pasted, false)
     assert.deepEqual(profile, writingProfile)
     assert.deepEqual(attachments, [])

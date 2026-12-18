@@ -5,10 +5,12 @@ import type { GenerationCanvasNode } from '../generationCanvas/model/generationC
 import { useGenerationCanvasStore } from '../generationCanvas/store/generationCanvasStore'
 import { useProjectCanvasStore, releaseProjectCanvases } from '../project/projectCanvasStore'
 import type { ProjectGenerationCanvasEntry } from '../project/projectRecordSchema'
-import { placeCategoryCards } from './classifiedDramaAssets'
+import { placeCategoryCards, syncClassifiedDramaAssets } from './classifiedDramaAssets'
 import { watchCategoryRemovals } from './categoryRemoval'
 import { getLibrarySession, type LibraryDocument } from './librarySession'
 import { importDramaMasterTable } from './model'
+import { removeLibraryAssets } from './removeLibraryAssets'
+import { removeLibraryCanvasAssets } from './removeLibraryCanvasAssets'
 
 const api = vi.hoisted(() => ({ read: vi.fn(), write: vi.fn(), toast: vi.fn() }))
 vi.mock('../../desktop/bridge', () => ({ getDesktopBridge: () => ({ dramaAssets: api }) }))
@@ -91,6 +93,38 @@ it('does not demote the original when a storyboard copy or an unverified replace
   await Promise.resolve()
   expect(api.write).not.toHaveBeenCalled()
   expect(record().selected).toEqual(selected)
+})
+
+it('cannot revive a user-deleted card by undoing an earlier category delete or replaying an outdated directory', async () => {
+  const { id, original, session, sibling, cards, record, projectId } = await fixture()
+  graph().deleteNode(original.id)
+  await vi.waitFor(() => expect(record().finalDemoted).toBe(true))
+  api.write.mockResolvedValueOnce({ ok: true, revision: 3 })
+  await session.update(doc => removeLibraryAssets(doc!, [id]))
+  removeLibraryCanvasAssets(projectId, [id])
+  const writes = api.write.mock.calls.length
+  graph().undo()
+  expect(graph().nodes.some(row => row.id === original.id)).toBe(false)
+  expect(sibling().prompt).not.toContain('@')
+  graph().redo()
+  await syncClassifiedDramaAssets(projectId, cards, () => false)
+  expect(graph().nodes.some(row => row.categoryId === 'scene')).toBe(false)
+  expect(useProjectCanvasStore.getState().canvases[0].dramaCategoryLinks).toEqual([])
+  expect(session.snapshot().document?.library.assets.find(row => row.id === id)?.userDeleted).toBe(true)
+  expect(api.write).toHaveBeenCalledTimes(writes)
+})
+
+it('leaves a replacement upload in a legacy slot when the recorded final belonged to the deleted card', async () => {
+  const { id, original, session, projectId, first } = await fixture()
+  const current = useProjectCanvasStore.getState()
+  const entry = { ...first, dramaCategoryLinks: [{ assetId: id, nodeId: original.id }] }
+  useProjectCanvasStore.setState({ canvases: [entry, current.canvases[1]] })
+  const replacementUrl = original.result!.url + '.new.png'
+  graph().updateNode(original.id, { result: { ...original.result!, url: replacementUrl } })
+  await session.update(doc => removeLibraryAssets(doc!, [id]))
+  removeLibraryCanvasAssets(projectId, [id])
+  expect(graph().nodes.find(node => node.id === original.id)?.result?.url).toBe(replacementUrl)
+  expect(useProjectCanvasStore.getState().canvases[0].dramaCategoryLinks).toEqual([])
 })
 
 it('restores the deletion when the library rejects its revision, without replaying a second write', async () => {

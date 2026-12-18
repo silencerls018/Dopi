@@ -1,24 +1,28 @@
 import React from 'react'
 import { useTranslation } from 'react-i18next'
-import { DesignButton, DesignModal, DesignNumberInput, DesignTextInput } from '../../design'
+import { DesignButton, DesignModal, DesignNumberInput } from '../../design'
 import { AudioWaveformPlayer } from '../../media/AudioWaveformPlayer'
+import type { SilenceScan } from '../../media/audioSilence'
+import { announceSavedAudio } from './audioSaveFeedback'
 import { getDesktopBridge } from '../../desktop/bridge'
 import { toast } from '../../ui/toast'
 import { nodeTitleFromFileName } from '../generationCanvas/model/nodeTitleFromFileName'
-import { DotMatrixIcon } from '../../ui/app-shell/DotMatrixIcon'
+import { IconArrowBackUp, IconLock, IconPlayerPause, IconPlayerPlayFilled, IconRotate, IconScissors, IconSparkles, IconX } from '@tabler/icons-react'
 import { AudioTrimTimeline } from './AudioTrimTimeline'
+import { AudioTrimName } from './AudioTrimName'
 import { audioTrimTime } from './audioTrimTime'
 import type { AssetRef } from './assetTypes'
 import './audioTrimDialog.css'
 
 const seconds = (value: number | string) => value === '' ? NaN : Number(value)
+const minimumSelection = .01 - 1e-9
 
 /** Own Space before focused buttons/sliders can act; text editing keeps native keys. */
 function consumePlaybackSpace(event: React.KeyboardEvent): boolean {
   if ((event.code !== 'Space' && event.key !== ' ') || event.nativeEvent.isComposing
     || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return false
   const target = event.target
-  if (target instanceof HTMLElement && (target.isContentEditable || target.closest('input, textarea, select'))) return false
+  if (target instanceof HTMLElement && (target.isContentEditable || target.closest('input, textarea, select, .audio-trim-output'))) return false
   event.preventDefault()
   event.stopPropagation()
   return true
@@ -34,6 +38,9 @@ export function AudioTrimDialog({ asset, projectId, onClose, onSaved }: {
   const initialized = React.useRef(false)
   const [duration, setDuration] = React.useState(0)
   const [range, setRange] = React.useState<[number | string, number | string]>([0, 0])
+  const [scan, setScan] = React.useState<SilenceScan | null>(null)
+  const [beforeTrim, setBeforeTrim] = React.useState<[number, number] | null>(null)
+  const rangeStatusId = React.useId()
   const [name, setName] = React.useState<string>(() => t('assetLibrary.trim.defaultName', {
     name: asset.source === 'project' ? nodeTitleFromFileName(asset.name, 'audio') : asset.name,
   }))
@@ -41,7 +48,24 @@ export function AudioTrimDialog({ asset, projectId, onClose, onSaved }: {
   const [playing, setPlaying] = React.useState(false), [cancelled, setCancelled] = React.useState(false)
   const cancelRequested = React.useRef(false)
   const start = seconds(range[0]), end = seconds(range[1])
-  const valid = duration > 0 && Number.isFinite(start) && Number.isFinite(end) && start >= 0 && end <= duration && end - start >= .01 - 1e-9
+  const valid = duration > 0 && Number.isFinite(start) && Number.isFinite(end) && start >= 0 && end <= duration && end - start >= minimumSelection
+  // Detection never moves the handles on its own or expands a hand-picked selection.
+  const trimStart = scan?.status === 'available' ? Math.max(start, scan.start) : start
+  const trimEnd = scan?.status === 'available' ? Math.min(end, scan.end) : end
+  const removable = trimStart - start + (end - trimEnd)
+  const canTrim = valid && trimEnd - trimStart >= minimumSelection && removable >= .001
+  const silenceDisabled = busy || (!canTrim && !beforeTrim)
+  const rangeStatus = () => {
+    if (!duration) return error ? '' : label('loading')
+    if (!valid) return label('invalidRange')
+    if (beforeTrim) return t('assetLibrary.trim.silenceRemoved', { seconds: (start - beforeTrim[0] + (beforeTrim[1] - end)).toFixed(3) })
+    if (!scan) return label('checkingSilence')
+    if (scan.status === 'unavailable') return label('silenceUnavailable')
+    if (scan.status === 'silent') return label('allSilent')
+    if (trimEnd - trimStart < minimumSelection) return label('selectionTooShort')
+    if (!canTrim) return label('noEdgeSilence')
+    return t('assetLibrary.trim.silenceFound', { seconds: removable.toFixed(3) })
+  }
   React.useEffect(() => {
     alive.current = true
     return () => {
@@ -75,7 +99,19 @@ export function AudioTrimDialog({ asset, projectId, onClose, onSaved }: {
       audio.removeEventListener('timeupdate', timeUpdate)
     }
   }, [valid, start, end, busy])
-  const changeRange = (value: typeof range) => { media.current?.pause(); setRange(value); setError('') }
+  const changeRange = (value: typeof range, restore: [number, number] | null = null) => {
+    media.current?.pause()
+    setRange(value)
+    setBeforeTrim(restore)
+    setError('')
+  }
+  const toggleSilence = () => {
+    if (silenceDisabled) return
+    const next: [number, number] = beforeTrim ?? [trimStart, trimEnd]
+    changeRange(next, beforeTrim ? null : [start, end])
+    // Space resumes at currentTime, so move the playhead even if it was inside the new range.
+    if (media.current) media.current.currentTime = next[0]
+  }
   const preview = async (restart = true) => {
     if (!media.current || !valid || busy) return
     if (!media.current.paused) { media.current.pause(); return }
@@ -97,9 +133,16 @@ export function AudioTrimDialog({ asset, projectId, onClose, onSaved }: {
     cancelRequested.current = false
     setCancelled(false); setBusy(true); setError('')
     try {
-      await api.trim({ requestId: request.current, projectId, sourceUrl: asset.renderUrl,
+      const saved = await api.trim({ requestId: request.current, projectId, sourceUrl: asset.renderUrl,
         name: name.trim(), startSeconds: start, endSeconds: end, audioTag: asset.audioTag })
-      if (alive.current) { onSaved(); toast(label('saved'), 'success'); onClose() }
+      if (alive.current) {
+        const origin = media.current?.closest('.audio-trim-track')?.getBoundingClientRect()
+        onSaved()
+        onClose()
+        if (!origin || !announceSavedAudio({ projectId, action: 'trim', origin, url: saved.url, name: saved.name, tag: asset.audioTag })) {
+          toast(label('saved'), 'success')
+        }
+      }
     } catch (reason) {
       if (alive.current) {
         if (cancelRequested.current) onClose()
@@ -111,20 +154,18 @@ export function AudioTrimDialog({ asset, projectId, onClose, onSaved }: {
     }
   }
   return <DesignModal className="audio-trim-modal" opened onClose={() => { if (!busy) onClose() }}
-    title={<span className="audio-trim-heading"><DotMatrixIcon name="cutout" size={20} />{label('title')}</span>} centered size={800} zIndex={10000}
+    title={<span className="audio-trim-heading"><IconScissors size={19} stroke={1.7} />{label('title')}
+      <span className="audio-trim-file" title={asset.name}>{asset.name}</span>
+      <span className="audio-trim-total">{label('originalLength')} <time>{audioTrimTime(duration)}</time></span>
+    </span>} centered size={800} zIndex={10000} closeButtonProps={{ icon: <IconX size={18} /> }}
     closeOnClickOutside={!busy} closeOnEscape={!busy} withCloseButton={!busy} onKeyDown={event => event.stopPropagation()}
     onKeyDownCapture={event => { if (consumePlaybackSpace(event) && !event.repeat) void preview(false) }}
     onKeyUpCapture={event => { consumePlaybackSpace(event) }}
     onPointerDown={event => event.stopPropagation()} onClick={event => event.stopPropagation()}>
     <div className="audio-trim-dialog" data-audio-trim-dialog data-canvas-pointer-lock="true" data-canvas-wheel-lock="true">
-      <div className="audio-trim-source">
-        <div className="audio-trim-file-icon"><DotMatrixIcon name="media-audio" size={22} /></div>
-        <div className="audio-trim-file"><strong title={asset.name}>{asset.name}</strong><span>{label('dragHint')}</span></div>
-        <div className="audio-trim-total"><span>{label('originalLength')}</span><time>{audioTrimTime(duration)}</time></div>
-      </div>
       <AudioTrimTimeline duration={duration} start={start} end={end} disabled={duration < .01 || busy} onChange={changeRange}>
         <div className="audio-trim-preview">
-        <AudioWaveformPlayer url={asset.renderUrl} title={asset.name} showTitle={false} waveformHeight={128} mediaRef={media} mediaProps={{ preload: 'metadata',
+        <AudioWaveformPlayer url={asset.renderUrl} title={asset.name} showTitle={false} variant="trim" mediaRef={media} onSilenceScan={setScan} mediaProps={{ preload: 'metadata',
           onLoadedMetadata: event => {
             const value = event.currentTarget.duration
             if (Number.isFinite(value) && value > 0) {
@@ -136,24 +177,27 @@ export function AudioTrimDialog({ asset, projectId, onClose, onSaved }: {
         </div>
       </AudioTrimTimeline>
       <div className="audio-trim-times">
-        <DesignNumberInput label={label('start')} value={range[0]} onChange={value => changeRange([value, range[1]])} min={0} max={duration} step={.01} decimalScale={3} clampBehavior="none" disabled={!duration || busy} />
-        <DesignNumberInput label={label('end')} value={range[1]} onChange={value => changeRange([range[0], value])} min={0} max={duration} step={.01} decimalScale={3} clampBehavior="none" disabled={!duration || busy} />
+        <DesignNumberInput className="audio-trim-start" label={label('start')} value={range[0]} onChange={value => changeRange([value, range[1]])} min={0} max={duration} step={.01} decimalScale={3} fixedDecimalScale clampBehavior="none" disabled={!duration || busy} />
         <div className="audio-trim-kept"><span>{label('selection')}</span><strong>{valid ? (end - start).toFixed(3) : '—'}<small> s</small></strong></div>
+        <DesignNumberInput className="audio-trim-end" label={label('end')} value={range[1]} onChange={value => changeRange([range[0], value])} min={0} max={duration} step={.01} decimalScale={3} fixedDecimalScale clampBehavior="none" disabled={!duration || busy} />
       </div>
       <div className="audio-trim-transport">
-        <DesignButton className="audio-trim-listen" title={label('spaceHint')} aria-keyshortcuts="Space" disabled={!valid || busy} leftSection={<DotMatrixIcon name={playing ? 'pause' : 'preview'} size={16} />} onClick={() => void preview()}>{label(playing ? 'pause' : 'preview')}</DesignButton>
-        <DesignButton variant="subtle" className="audio-trim-reset" disabled={!duration || busy} leftSection={<DotMatrixIcon name="rotate-left" size={16} />} onClick={() => changeRange([0, duration])}>{label('reset')}</DesignButton>
-        {!valid && <span className="audio-trim-range-status" role="status">{duration ? label('invalidRange') : label('loading')}</span>}
+        <DesignButton variant="subtle" className="audio-trim-listen" title={label('spaceHint')} aria-keyshortcuts="Space" disabled={!valid || busy}
+          leftSection={playing ? <IconPlayerPause size={16} /> : <IconPlayerPlayFilled size={16} />} onClick={() => void preview()}>{label(playing ? 'pause' : 'preview')}</DesignButton>
+        <DesignButton className="audio-trim-silence" disabled={silenceDisabled} aria-describedby={rangeStatusId}
+          title={label(beforeTrim ? 'restoreSelection' : 'silenceHint')} onClick={toggleSilence}
+          leftSection={beforeTrim ? <IconArrowBackUp size={16} /> : <IconSparkles size={16} />}>
+          {label(beforeTrim ? 'restoreSelection' : 'trimSilence')}
+        </DesignButton>
+        <DesignButton variant="subtle" className="audio-trim-reset" disabled={!duration || busy} leftSection={<IconRotate size={15} />} onClick={() => changeRange([0, duration])}>{label('reset')}</DesignButton>
+        <span className="audio-trim-range-status" id={rangeStatusId} role="status">{rangeStatus()}</span>
       </div>
-      <div className="audio-trim-output">
-        <DesignTextInput label={label('name')} value={name} maxLength={90} onChange={event => setName(event.currentTarget.value)} disabled={busy}
-          rightSection={<span className="audio-trim-extension">.wav</span>} rightSectionWidth={52} />
-      </div>
+      <AudioTrimName projectId={projectId} name={name} onChange={setName} disabled={busy} />
       {error && <p role="alert" className="audio-trim-error">{error}</p>}
       <div className="audio-trim-actions">
-        <span className="audio-trim-preserved" title={label('hint')}><DotMatrixIcon name="lock" size={14} />{label('preserved')}</span>
+        <span className="audio-trim-preserved" title={label('hint')}><IconLock size={14} />{label('preserved')}</span>
         <DesignButton variant="subtle" disabled={cancelled} onClick={() => void cancel()}>{label(cancelled ? 'cancelling' : 'cancel')}</DesignButton>
-        <DesignButton className="audio-trim-save" variant="filled" loading={busy} disabled={!valid || !name.trim()} leftSection={<DotMatrixIcon name="check" size={16} />} onClick={() => void save()}>{label(busy ? 'saving' : 'save')}</DesignButton>
+        <DesignButton className="audio-trim-save" variant="filled" loading={busy} disabled={!valid || !name.trim()} onClick={() => void save()}>{label(busy ? 'saving' : 'save')}</DesignButton>
       </div>
     </div>
   </DesignModal>

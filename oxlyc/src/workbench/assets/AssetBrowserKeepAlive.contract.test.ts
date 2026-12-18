@@ -28,7 +28,7 @@ describe('asset browser work-surface persistence contract', () => {
     expect(browserSource).toContain("t('assetLibrary.delete')")
     const confirmation = deletionSource.indexOf('const confirmed = await confirmDialog({')
     const cancelled = deletionSource.indexOf('if (!confirmed) return []')
-    const deletion = deletionSource.indexOf('await deleteAssetResult(asset, projectId')
+    const deletion = deletionSource.indexOf('await deleteConfirmedLibraryAsset(asset, projectId)')
     expect(confirmation).toBeGreaterThan(-1)
     expect(cancelled).toBeGreaterThan(confirmation)
     expect(deletion).toBeGreaterThan(cancelled)

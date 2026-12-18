@@ -24,6 +24,7 @@ import { prepareOrbImageEdit } from './orbAssetActions'
 import { OrbAssetMenu, type OrbAssetMenuState } from './OrbAssetMenu'
 import { layoutOrbBoard, orbBoardKey, orbNodeInView, zoomOrbBoard } from './orbBoardModel'
 import { useOrbBoard } from './useOrbBoard'
+import { useSavedAudioView, type SavedAudioRequest } from './useSavedAudioView'
 import { useAudioBoardCreation } from './useAudioBoardCreation'
 import { useHoverMediaPreview } from '../../../../media/useHoverMediaPreview'
 import { ORB_LABELS, type OrbView } from './orbPreferences'
@@ -34,8 +35,9 @@ const FILTER_ICONS: Partial<Record<AssetBrowserTab, DotMatrixIconName>> = {
   all: 'project-library', image: 'media-image', video: 'preview', audio: 'media-audio',
   music: 'music', voice: 'media-audio', sound: 'generation', otherAudio: 'assets',
 }
-export function CanvasOrbBoard({ view, audioLibrary = false, appearance = DEFAULT_CANVAS_APPEARANCE, onBack }: {
+export function CanvasOrbBoard({ view, audioLibrary = false, revealRequest, appearance = DEFAULT_CANVAS_APPEARANCE, onBack }: {
   view: Exclude<OrbView, 'all'>; audioLibrary?: boolean; appearance?: CanvasAppearance; onBack: () => void
+  revealRequest?: SavedAudioRequest
 }): JSX.Element {
   const nodes = useGenerationCanvasStore((s) => s.nodes)
   const canvases = useProjectCanvasStore((s) => s.canvases)
@@ -52,14 +54,15 @@ export function CanvasOrbBoard({ view, audioLibrary = false, appearance = DEFAUL
   }, [nodes, canvases, activeId, view, projectAssets, tags, projectId, audioNames])
   const [filter, setFilter] = React.useState<AssetBrowserTab>(audioLibrary ? 'audio' : 'all')
   const filtered = React.useMemo(() => filterAndSortBrowserAssets(assets, { tab: filter, query: '' }), [assets, filter])
-  return <OrbBoardContent key={filter} view={view} appearance={appearance} onBack={onBack} projectId={projectId}
+  return <OrbBoardContent key={filter} view={view} appearance={appearance} onBack={onBack} projectId={projectId} revealRequest={revealRequest}
     audioLibrary={audioLibrary} assets={filtered} allAssets={assets} filter={filter} onFilter={setFilter} loading={view === 'assets' && loading} refresh={refresh} />
 }
 
-function OrbBoardContent({ view, audioLibrary, appearance, onBack, projectId, assets, allAssets, filter, onFilter, loading, refresh }: {
+function OrbBoardContent({ view, audioLibrary, appearance, onBack, projectId, assets, allAssets, filter, onFilter, loading, refresh, revealRequest }: {
   view: Exclude<OrbView, 'all'>; appearance: CanvasAppearance; onBack: () => void; projectId: string
   audioLibrary: boolean; assets: AssetRef[]; allAssets: AssetRef[]; filter: AssetBrowserTab; onFilter: (filter: AssetBrowserTab) => void; loading: boolean
   refresh: () => void
+  revealRequest?: SavedAudioRequest
 }): JSX.Element {
   const { t } = useTranslation()
   const tabs = audioLibrary ? AUDIO_FILTERS : ORB_MEDIA_FILTERS
@@ -100,6 +103,7 @@ function OrbBoardContent({ view, audioLibrary, appearance, onBack, projectId, as
   }, [assets])
   const hoverPreviewRef = useHoverMediaPreview<HTMLDivElement>(preview || menu || trim.active || creation.contextNodeMenu ? null : hoverPreview)
   const filterRail = React.useRef<HTMLElement>(null)
+  useSavedAudioView({ request: revealRequest, board, filterRail, allAssets, filter, onFilter, loading, refresh })
   const closeMenu = React.useCallback(() => setMenu(null), [])
   const editImage = (asset: AssetRef) => {
     const nodeId = prepareOrbImageEdit(asset)
@@ -201,7 +205,7 @@ function OrbBoardContent({ view, audioLibrary, appearance, onBack, projectId, as
         }}
         onDoubleClick={(e) => { if ((e.target as Element).closest('button')) return; e.stopPropagation(); setPreview(asset) }}>
         {asset.kind !== 'audio' && <div className="orb-board-node-title">{asset.name}</div>}
-        <div className="orb-board-node-media">{asset.kind === 'audio' ? <AudioWaveformPlayer url={asset.renderUrl} title={asset.name} titleEditor={<span className="audio-waveform-name" data-board-controls="true">
+        <div className="orb-board-node-media">{asset.kind === 'audio' ? <AudioWaveformPlayer canvasDrag url={asset.renderUrl} title={asset.name} titleEditor={<span className="audio-waveform-name" data-board-controls="true">
           <InlineEditableTitle value={asset.name} label={t('assetLibrary.renameAudio') + ' · ' + asset.name} beginEditing={editingId === asset.id}
             onFinish={() => setEditingId(null)} onSave={value => void renameAudio(asset, value)} />
         </span>} onPreview={() => setPreview(asset)} /> : <AssetBrowserThumb asset={asset} active playSize={28} />}</div>

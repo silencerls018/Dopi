@@ -1,4 +1,6 @@
 import React from 'react'
+import { useTranslation } from 'react-i18next'
+import { subscribeOriginalRecovery } from './recoverOriginal'
 import { parseOxlycLocalAssetUrl } from './oxlycLocalAssetUrl'
 import { assetThumbnailCache as loader, connectAssetThumbnailCache } from './assetThumbnailCache'
 import type { PreviewProfile, PreviewResult } from '../../electron/media/previewCacheContract'
@@ -14,17 +16,21 @@ export const AssetThumbnail = React.memo(function AssetThumbnail({ url, classNam
   active?: boolean
   onPreview?: (preview: PreviewResult) => void
 }) {
+  const { t } = useTranslation()
   const projectId = parseOxlycLocalAssetUrl(url)?.projectId
   const revision = React.useSyncExternalStore(React.useCallback((listener) => {
     connectAssetThumbnailCache()
     return projectId ? loader.subscribe(projectId, listener) : () => {}
   }, [projectId]), React.useCallback(() => projectId ? loader.version(projectId) : 0, [projectId]))
   const identity = JSON.stringify([url, kind, profile])
-  const [loaded, setLoaded] = React.useState<{ source: string; preview: string } | null>(() => {
+  const [loaded, setLoaded] = React.useState<{ source: string; preview: string; unavailable?: boolean } | null>(() => {
     const preview = projectId ? loader.peek(projectId, url, kind, profile) : undefined
     return preview ? { source: identity, preview } : null
   })
   const [failure, setFailure] = React.useState<{ source: string; count: number } | null>(null)
+  const [restored, refresh] = React.useReducer(n => n + 1, 0)
+  const unavailable = loaded?.source === identity && loaded.unavailable
+  React.useEffect(() => unavailable ? subscribeOriginalRecovery(url, refresh) : undefined, [url, unavailable])
   const failureIdentity = JSON.stringify([identity, revision])
   const failures = failure?.source === failureIdentity ? failure.count : 0
   React.useEffect(() => {
@@ -33,13 +39,17 @@ export const AssetThumbnail = React.memo(function AssetThumbnail({ url, classNam
     const request = loader.acquire(projectId, url, kind, profile)
     void request.promise.then((preview) => {
       if (!subscribed) return
-      setLoaded({ source: identity, preview: preview || '' })
+      setLoaded({ source: identity, preview: preview || '', unavailable: request.sourceUnavailable() })
       const result = loader.peekResult(projectId, url, kind, profile)
       if (result && preview === result.url) onPreview?.(result)
     })
     return () => { subscribed = false; request.release() }
-  }, [projectId, url, failures, kind, profile, identity, active, revision, onPreview])
+  }, [projectId, url, failures, kind, profile, identity, active, revision, onPreview, restored])
   const src = projectId ? (loaded?.source === identity ? loaded.preview : undefined) : failures ? undefined : fallbackUrl || (kind === 'image' ? url : undefined)
+  if (!src && unavailable) {
+    const label = t('settings.performance.sourceUnavailable')
+    return <span role="img" aria-label={label} title={label} className={className} style={style}>{fallbackLabel || failureLabel ? label : null}</span>
+  }
   if (!src && fallbackLabel && loaded?.source === identity && !loaded.preview) {
     return <OxlycImage className={className} style={style} fallbackLabel={fallbackLabel} fallbackTitle={fallbackTitle} />
   }

@@ -120,6 +120,16 @@ describe('canvas chat resource identities', () => {
     expect(select({ nodes, groups: edited })[1].nodeIds).toEqual(['b'])
     expect(select({ nodes: [nodes[0]], groups: edited })[1].unavailable).toBe('分组为空')
   })
+  it('refreshes a text preview after editing only the document', () => {
+    const select = createCanvasChatReferenceSelector([ref('n')], scope)
+    const text = { ...node('n'), kind: 'text' as const, prompt: '续写' }
+    const initial = select({ nodes: [text], groups: [] })
+    const contentJson = { type: 'doc' as const, content: [{ type: 'paragraph', content: [{ type: 'text', text: '已修改' }] }] }
+    const edited = select({ nodes: [{ ...text, contentJson }], groups: [] })
+    expect(edited).not.toBe(initial)
+    expect(edited[0].node?.contentJson).toBe(contentJson)
+  })
+
   it('keeps render identity through drags but refreshes rename, deletion and actual media changes', () => {
     const select = createCanvasChatReferenceSelector([ref('n')], scope)
     const original = node('n')

@@ -19,7 +19,7 @@ export function isPinnedCardVersion(assetId: string, candidates: readonly Projec
 export function canvasLibraryImageChoices(intent: MagicReferenceIntent, candidates: readonly ProjectReferenceCandidate[],
   sceneLooks?: SceneCharacterLooks, videoAssetBindings?: unknown, projectId?: string): ProjectReferenceCandidate[] | undefined {
   const { name, url } = intent
-  if (!name || intent.key.startsWith('voice:') || isBlockingReference(name) || /^分镜(?:图)?$/u.test(name)) return
+  if (intent.libraryName || !name || intent.key.startsWith('voice:') || isBlockingReference(name) || /^分镜(?:图)?$/u.test(name)) return
   const card = intent.legacyCard && parseDramaCardReference(url ?? '')
   if (card && (card.projectId !== projectId || isPinnedCardVersion(card.assetId, candidates))) return
   const sameFile = (row: ProjectReferenceCandidate) => row.assetKind === 'image' && row.url === url

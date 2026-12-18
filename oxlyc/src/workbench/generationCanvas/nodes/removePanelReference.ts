@@ -32,10 +32,33 @@ export function removePanelReference(target: GenerationCanvasNode, nodes: Genera
     }
   }
   const patch: Partial<GenerationCanvasNode> = {}
-  const prompt = removeMention(shot?.prompt ?? target.prompt ?? '', url)
+  // Chips and bindings are keyed by file, not slot. The same file may still be the other frame.
+  const shared = panel.slots.some(other => other !== row && other.urls.includes(url))
+  const before = shot?.prompt ?? target.prompt ?? ''
+  const prompt = shared ? before : removeMention(before, url)
   if (prompt !== (target.prompt ?? '')) patch.prompt = prompt
   const meta: Record<string,unknown> = { ...(shot?.meta ?? target.meta) }
   if (shot) patch.meta = meta
+  if (!shared) {
+    for (const [field, property] of [['magicReferenceBindings', 'url'], ['videoAssetBindings', 'imageUrl']] as const) {
+      const bindings = meta[field]
+      if (!Array.isArray(bindings)) continue
+      const kept = bindings.filter(binding => binding?.[property] !== url)
+      if (kept.length === bindings.length) continue
+      meta[field] = kept
+      patch.meta = meta
+    }
+  }
+  // Clear old single-frame aliases too, or the submission resolver falls back to them after ×.
+  const frame = row.slot.slotKind
+  if (frame === 'first_frame' || frame === 'last_frame') {
+    const prefix = frame === 'first_frame' ? 'firstFrame' : 'lastFrame'
+    for (const field of [key, key + '_nodeRef', frame + '_url', prefix + 'Ref', prefix + 'Reference']) {
+      if (!(field in meta)) continue
+      delete meta[field]
+      patch.meta = meta
+    }
+  }
   const automaticVideo = target.kind === 'video' && !!archetypeForNode(target)?.automaticReferenceModeId
   if (automaticVideo) {
     const index = new Map(nodes.map(n => [n.id, n]))
@@ -48,7 +71,7 @@ export function removePanelReference(target: GenerationCanvasNode, nodes: Genera
     }
   }
   for (const field of imageSlot || automaticVideo ? [key, 'referenceImages', 'upstreamResultUrls'] : [key]) {
-    if (automaticVideo && meta[field] === url) {
+    if ((automaticVideo || field === key) && meta[field] === url) {
       delete meta[field]
       patch.meta = meta
     }

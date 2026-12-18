@@ -69,7 +69,7 @@ export function describeNativeSkill(files: NativeSkillFile[], fallbackName: stri
 }
 
 /** No links, junctions or special files are followed. Bounds are checked before file reads. */
-export function readSkillDirectory(directory: string): NativeSkillFile[] {
+export function readSkillDirectory(directory: string, { forAttachment = false } = {}): NativeSkillFile[] {
   const root = fs.lstatSync(directory)
   if (!root.isDirectory() || root.isSymbolicLink()) throw new Error('Skill 目录不能是符号链接')
   const files: NativeSkillFile[] = []
@@ -77,12 +77,16 @@ export function readSkillDirectory(directory: string): NativeSkillFile[] {
   const walk = (current: string, prefix: string): void => {
     for (const entry of fs.readdirSync(current)) {
       if (++entries > NATIVE_SKILL_LIMITS.files) throw new Error('Skill 文件数量超过限制（512 个）')
+      // A chat attachment may leave the machine. Omit local configuration,
+      // VCS metadata, dependency trees and OS thumbnails from the archive.
+      if (forAttachment && (entry.startsWith('.') || /^(node_modules|__MACOSX|__pycache__|Thumbs\.db|desktop\.ini)$/i.test(entry))) continue
       const relativePath = validateSkillRelativePath(prefix ? `${prefix}/${entry}` : entry)
       const absolute = path.join(current, entry)
       const stat = fs.lstatSync(absolute)
       if (stat.isSymbolicLink()) throw new Error('Skill 不能包含符号链接或目录联接')
       if (stat.isDirectory()) { walk(absolute, relativePath); continue }
       if (!stat.isFile()) throw new Error('Skill 不能包含特殊文件')
+      if (forAttachment && stat.nlink > 1) throw new Error('Skill 附件不能包含硬链接，请改用独立文件。')
       total += stat.size
       if (stat.size > NATIVE_SKILL_LIMITS.fileBytes || total > NATIVE_SKILL_LIMITS.totalBytes) throw new Error('Skill 文件体积超过限制')
       const bytes = fs.readFileSync(absolute)

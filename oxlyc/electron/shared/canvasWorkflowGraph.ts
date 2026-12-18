@@ -1,4 +1,4 @@
-import { NODE_RENDER_SAFETY as GAP } from './canvasInsertionGeometry'
+import { CANVAS_COLUMN_GAP as HORIZONTAL, NODE_RENDER_SAFETY as GAP, packCanvasRows } from './canvasInsertionGeometry'
 
 export type Point = { x: number; y: number }
 export type Block = {
@@ -16,7 +16,6 @@ export type LayoutStats = { wrapCount: number; cycleCount: number }
 type Placement = Point & { block: Block }
 type Arc = { from: Block; to: Block; round: boolean }
 
-const HORIZONTAL = GAP + 48
 const SECTION = GAP + 64
 export const MAX_ROW = 4800
 const compare = (a: Block, b: Block) => a.shot - b.shot || a.time - b.time || a.order - b.order
@@ -38,24 +37,17 @@ export function combine(rows: Placement[]): Block {
 }
 
 export function shelf(items: Block[], width: number, gap = GAP): Block {
-  const rows: Placement[] = []
-  let x = 0, y = 0, height = 0
-  for (const block of items) {
-    if (x && x + block.width > width) {
-      x = 0
-      y += height + gap
-      height = 0
-    }
-    rows.push({ block, x, y })
-    height = Math.max(height, block.height)
-    x += block.width + gap
-  }
-  return combine(rows)
+  const horizontal = Math.max(HORIZONTAL, gap)
+  const { placements } = packCanvasRows(items, width + horizontal, Infinity,
+    b => ({ width: b.width + horizontal, height: b.height + gap }))
+  return combine(placements.map(({ item: block, x, y }) => ({ block, x, y })))
 }
 
 function gridWidth(items: Block[], aspect: number) {
-  const area = items.reduce((sum, b) => sum + (b.width + GAP) * (b.height + GAP), 0)
-  return Math.min(MAX_ROW, Math.sqrt(area * Math.min(4, Math.max(0.8, aspect))) - GAP)
+  const area = items.reduce((sum, b) => sum + (b.width + HORIZONTAL) * (b.height + GAP), 0)
+  // An area estimate alone stacks even a pair of wide previews or audio strips.
+  const pair = items.length > 1 ? items[0].width + HORIZONTAL + items[1].width : 0
+  return Math.min(MAX_ROW, Math.max(pair, Math.sqrt(area * Math.min(4, Math.max(0.8, aspect))) - HORIZONTAL))
 }
 
 // Group only by explicit connections. Similar titles can belong to unrelated scenes.
@@ -126,6 +118,52 @@ function components(blocks: Block[], arcs: Arc[]): ColumnItem[] {
 function offsets(sizes: number[], gap: number) {
   let start = 0
   return sizes.map(size => { const result = start; start += size + gap; return result })
+}
+
+/** Compact parallel alternatives with identical inputs and outputs. When a
+ * keyframe has its own terminal video, keep the pair together in one cell. */
+function packSiblings(blocks: Block[], arcs: Arc[]) {
+  if (blocks.length < 5) return { blocks, arcs }
+  const index = new Map(blocks.map((b, i) => [b, i]))
+  const inputs = new Map(blocks.map(b => [b, new Set<Block>()]))
+  const outputs = new Map(blocks.map(b => [b, new Set<Block>()]))
+  const rounds = new Set<Block>()
+  for (const { from, to, round } of arcs) {
+    if (round) { rounds.add(from); rounds.add(to) }
+    outputs.get(from)!.add(to)
+    inputs.get(to)!.add(from)
+  }
+  const signature = (items: Set<Block>) => [...items].map(b => index.get(b)!).sort((a, b) => a - b).join(',')
+  const pairs = new Map<Block, Block>()
+  const sets = new Map<string, Block[]>()
+  for (const block of blocks) {
+    if (rounds.has(block)) continue
+    const targets = outputs.get(block)!
+    const only = targets.size === 1 ? [...targets][0] : undefined
+    const paired = only && inputs.get(only)!.size === 1 && !outputs.get(only)!.size && !rounds.has(only)
+    if (paired) pairs.set(block, only)
+    const key = [block.lane, signature(inputs.get(block)!), paired ? 'pair' + only.lane : signature(targets)].join(':')
+    if (!sets.has(key)) sets.set(key, [])
+    sets.get(key)!.push(block)
+  }
+  const owner = new Map<Block, Block>()
+  for (const siblings of sets.values()) {
+    if (siblings.length < 4) continue
+    const cells = siblings.sort(compare).map(b => {
+      const tail = pairs.get(b)
+      return tail ? combine([{ block: b, x: 0, y: 0 }, { block: tail, x: b.width + HORIZONTAL, y: 0 }]) : b
+    })
+    const batch = shelf(cells, gridWidth(cells, 1.6))
+    for (const b of siblings) {
+      owner.set(b, batch)
+      const tail = pairs.get(b)
+      if (tail) owner.set(tail, batch)
+    }
+  }
+  if (!owner.size) return { blocks, arcs }
+  const packed = (b: Block) => owner.get(b) ?? b
+  return { blocks: [...new Set(blocks.map(packed))],
+    arcs: arcs.map(({ from, to, round }) => ({ from: packed(from), to: packed(to), round })).filter(a => a.from !== a.to) }
 }
 
 /** Give a simple chain one row. Fan-outs take available rows below their source,
@@ -225,7 +263,10 @@ export function arrangeBlocks(items: Block[], relations: Relation[], mode: 'flow
       const block = group[0]
       if (block.positions.size > 1 || block.work) productions.push(block)
       else loose.push(block)
-    } else productions.push(chain(group, group.flatMap(b => links.get(b) ?? []), stats))
+    } else {
+      const packed = packSiblings(group, group.flatMap(b => links.get(b) ?? []))
+      productions.push(chain(packed.blocks, packed.arcs, stats))
+    }
   }
   const byWork = new Map<string | Block, Block[]>()
   for (const item of productions.sort(compare)) {

@@ -35,6 +35,7 @@ const audit = {
     canvas.getState().restoreSnapshot(snapshot)
   },
   requests: [] as Record<string, unknown>[], generated: 0, cancelled: 0,
+  steers: [] as { sessionId: string; text: string }[],
   grants: [] as { nodeIds: string[] }[], runs: [] as { vendor: string; request: TaskRequestDto }[],
   emit: (_event: unknown) => {}, finish: (_text?: string) => {},
   // Exercise the same run and result transitions as the desktop runner, without a provider.
@@ -64,7 +65,13 @@ const audit = {
 Object.assign(window, { petTest: audit })
 window.oxlycDesktop = {
   workspace: {},
-  projects: { list: async () => [] }, assets: { list: async () => ({ items: [] }) },
+  projects: { list: async () => [] },
+  assets: {
+    list: async () => ({ items: [] }),
+    importFile: async ({ fileName }: { fileName: string }) => ({
+      id: 'pet-attachment', name: fileName, data: { url: `oxlyc-local://asset/${projectId}/assets/upload/${encodeURIComponent(fileName)}` },
+    }),
+  },
   modelCatalog: {
     listVendors: () => artModel ? [{ key: 'fixture', name: '本地测试', enabled: true, authType: 'none' }] : [],
     listModels: ({ kind }: { kind?: string } = {}) => artModel && (!kind || kind === 'image')
@@ -103,6 +110,7 @@ window.oxlycDesktop = {
       return () => {}
     },
     start: async (request: Record<string, unknown>) => { audit.requests.push(request); return { sessionId: request.requestId } },
+    steer: async (sessionId: string, _messageId: string, text: string) => { audit.steers.push({ sessionId, text }) },
     cancel: async () => { audit.cancelled++ },
   },
   roleProfiles: { migrateTextApis: async () => ({ ok: true }), canvasTextApi: async () => ({

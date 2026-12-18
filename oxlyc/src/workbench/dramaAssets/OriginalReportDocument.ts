@@ -1,6 +1,7 @@
 import { isProductionAsset } from '../../../electron/shared/drama/productionRules'
 import { reportClient } from './OriginalReportClient'
 import { reconcileReportIdentity } from './OriginalReportIdentity'
+import { sceneLabel } from './manualSceneChoice'
 import reader from './rules/masterTableReader.js.txt?raw'
 import stylesheet from './OriginalReportReader.css?raw'
 import embeddedStyles from './OriginalReportEmbedded.css?raw'
@@ -53,8 +54,9 @@ export function originalAssetStates(doc: LibraryDocument, projectId: string): Re
 export function findOriginalAsset(doc: LibraryDocument, category: string, name: string) {
   const kind = categories[category as keyof typeof categories]
   if (!kind || !name) return undefined
-  let matches = doc.library.assets.filter((a) => a.category === kind && a.canonicalName === name)
-  if (!matches.length)
+  const canonical = doc.library.assets.filter((a) => a.category === kind && a.canonicalName === name)
+  let matches = canonical.filter((a) => !a.userDeleted)
+  if (!canonical.length)
     matches = doc.library.assets.filter(
       (a) => !a.archived && a.category === kind && (a.sourceName === name || a.name === name),
     )
@@ -139,6 +141,51 @@ function action(label: string, name: string, value: string) {
   return button
 }
 
+/** The saved HTML predates user-entered scenes. Add public records before the normal
+ * supplement pass so its live and offline scene links share the original reader. */
+function includeManualScenes(root: DocumentFragment, library: LibraryDocument['library'], dirs: Record<string, Group[]>) {
+  const list = root.getElementById('record-list')
+  const manual = library.scenes.filter(scene => scene.manual)
+  if (!list || !manual.length) return
+  const records = list.querySelectorAll<HTMLElement>('.record[data-scene]')
+  const seen = new Set([...records].map(record => record.dataset.scene))
+  const indexed = new Set(dirs.scene.map(group => group.key))
+  let order = records.length
+  for (const scene of manual) {
+    const key = scene.id
+    const title = sceneLabel(scene)
+    if (!indexed.has(key)) {
+      dirs.scene.push({ key, title, eyebrow: '', sub: '', line: '', count: '手填' })
+      indexed.add(key)
+    }
+    if (seen.has(key)) continue
+    seen.add(key)
+    const row = document.createElement('article')
+    row.className = 'record'
+    Object.assign(row.dataset, { scene: key, role: 'public', orderRole: order, orderScene: order, changed: '0' })
+    order++
+    const heading = document.createElement('h3')
+    const jump = document.createElement('button')
+    jump.type = 'button'
+    jump.className = 'jump'
+    jump.dataset.mode = 'scene'
+    jump.dataset.key = key
+    jump.textContent = title
+    heading.append(jump)
+    row.append(heading)
+    list.append(row)
+  }
+  const count = list.querySelectorAll('.record[data-role="public"]').length + ' 条'
+  const group = dirs.role.find(item => item.key === 'public')
+  if (group) group.count = count
+  else dirs.role.push({ key: 'public', title: '场次公共资产', eyebrow: '', sub: '', line: '', count })
+  const summary = root.querySelector('.mast-inner > p')
+  for (const node of summary?.childNodes ?? []) {
+    if (node.nodeType === Node.TEXT_NODE && node.textContent?.trim().match(/^\d+\s*场戏$/u))
+      node.textContent = ' ' + dirs.scene.length + ' 场戏 '
+  }
+}
+
 function mediaSlot(asset: ReportAsset, live: boolean) {
   const box = document.createElement('div')
   box.className = 'dopi-report-media'
@@ -174,6 +221,7 @@ export function originalReportDocument(params: {
   const sanitized = document.createElement('template')
   for (const child of Array.from(imported.content.childNodes)) clean(child, sanitized.content)
   const root = sanitized.content
+  includeManualScenes(root, doc.library, dirs)
   reconcileReportIdentity(root, doc.library, doc.skillSource?.raw?.roles, dirs.assets)
   const catalog = Array.from(root.querySelectorAll<HTMLElement>('.catalog-card'))
   const states = new Map(originalAssetStates(doc, projectId).map((s) => [s.id, s]))

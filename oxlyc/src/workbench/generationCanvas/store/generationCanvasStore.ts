@@ -14,16 +14,14 @@ import {
 import {
   buildSelectedClipboard,
   clearClipboard,
-  cloneClipboardPayload,
+  prepareNodePaste,
   getClipboard,
   setClipboard,
 } from './canvasClipboard'
-import { positionInsertionBatch } from './positionInsertionBatch'
-import { getInsertionViewport } from './insertionViewport'
+import { markCanvasNodeCopy } from '../adapters/nodeClipboardMarker'
 import { normalizeStoreSnapshot } from './canvasSnapshotNormalizer'
 import { reuseCanvasRecords } from './canvasGraphIdentity'
 import { createDefaultGenerationCanvasSnapshot } from './generationCanvasDefaults'
-import { isShotNumberedNode, nextShotIndex } from '../model/shotNumbering'
 import { emitCanvasGesture } from '../events/canvasEventEmitter'
 import { type CanvasProjection, applyCanvasEvent } from '../events/canvasEventReducer'
 import type { GenerationCanvasState } from './canvasStoreTypes'
@@ -96,18 +94,20 @@ export const useGenerationCanvasStore = create<GenerationCanvasState>()(subscrib
   resetGenerationAiConversation: () => {
     set({ generationAiDraft: '', generationAiMessages: [] })
   },
-  copySelectedNodes: () => {
-    const nextClipboard = buildSelectedClipboard(get())
+  copySelectedNodes: (nodeIds) => {
+    const nextClipboard = buildSelectedClipboard(get(), nodeIds)
     if (!nextClipboard) return
     setClipboard(nextClipboard)
+    markCanvasNodeCopy()
     set({ hasClipboard: true })
   },
   cutSelectedNodes: () => {
     const currentState = get()
-    const nextClipboard = buildSelectedClipboard(currentState)
+    const nextClipboard = buildSelectedClipboard(currentState, currentState.selectedNodeIds, true)
     if (!nextClipboard) return
     const removedIds = [...currentState.selectedNodeIds]
-    setClipboard({ ...nextClipboard, cut: true })
+    setClipboard(nextClipboard)
+    markCanvasNodeCopy()
     pushUndoSnapshot(currentState)
     set((state) => {
       const next = removeNodes(state.nodes, state.edges, state.selectedNodeIds)
@@ -120,42 +120,19 @@ export const useGenerationCanvasStore = create<GenerationCanvasState>()(subscrib
     })
     emitCanvasGesture(removedIds.map((nodeId) => ({ type: 'canvas.node.removed', payload: { nodeId } })))
   },
-  pasteNodes: (basePosition) => {
+  pasteNodes: (basePosition, targetCategoryId) => {
     const currentState = get()
     const clipboardPayload = getClipboard()
     if (!clipboardPayload) return
-    const cloned = cloneClipboardPayload(clipboardPayload)
-    if (!cloned.nodes.length) return
-    // 粘贴产物是新身份：镜头节点逐个领新编号，不复制原号（编号唯一，审计 A2）。
-    let nextIndex = nextShotIndex(currentState.nodes)
-    const numberedNodes = cloned.nodes.map((node) =>
-      isShotNumberedNode(node) ? { ...node, shotIndex: nextIndex++ } : node,
-    )
-    const positionedNodes = basePosition
-      ? (() => {
-          const minX = Math.min(...numberedNodes.map((node) => node.position.x))
-          const minY = Math.min(...numberedNodes.map((node) => node.position.y))
-          const dx = Math.round(basePosition.x - minX)
-          const dy = Math.round(basePosition.y - minY)
-          return numberedNodes.map((node) => ({
-            ...node,
-            position: {
-              x: Math.round(node.position.x + dx),
-              y: Math.round(node.position.y + dy),
-            },
-          }))
-        })()
-      : numberedNodes
-    const pastedNodes = basePosition && !positionedNodes.some(node => getInsertionViewport(node.categoryId))
-      ? positionedNodes : positionInsertionBatch(positionedNodes, currentState.nodes)
+    const cloned = prepareNodePaste(clipboardPayload, currentState.nodes, targetCategoryId, basePosition)
+    const pastedNodes = cloned.nodes
+    if (!pastedNodes.length) return
     // External references can disappear or belong to another canvas. Do not paste dangling edges.
     const availableIds = new Set([...currentState.nodes, ...pastedNodes].map(node => node.id))
     const pastedEdges = cloned.edges.filter(edge => availableIds.has(edge.source) && availableIds.has(edge.target))
     pushUndoSnapshot(currentState)
-    setClipboard({
-      nodes: pastedNodes,
-      edges: pastedEdges,
-    })
+    // Repeated pastes always start from the original snapshot. A cut becomes a copy after one move.
+    if (clipboardPayload.cut) setClipboard({ nodes: pastedNodes, edges: pastedEdges })
     set((state) => {
       state.nodes = [...state.nodes, ...pastedNodes]
       state.edges = [...state.edges, ...pastedEdges]

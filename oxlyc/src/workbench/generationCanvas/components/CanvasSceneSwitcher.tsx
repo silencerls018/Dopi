@@ -7,10 +7,12 @@ import { cn } from '../../../utils/cn'
 import { createProjectCanvas, renameProjectCanvas, switchProjectCanvas, useProjectCanvasStore } from '../../project/projectCanvasStore'
 import { getDesktopBridge } from '../../../desktop/bridge'
 import './canvasSceneSwitcher.css'
+import { canvasTheme } from './canvasThemePreference'
 import { DramaAssetsEntry } from '../../dramaAssets/DramaAssetsEntry'
 import { SceneBlockingEntry } from '../../dramaAssets/SceneBlockingEntry'
 
 export function CanvasSceneSwitcher(): JSX.Element {
+  const theme = canvasTheme.useValue()
   const root = React.useRef<HTMLDivElement>(null)
   React.useLayoutEffect(() => {
     const element = root.current, parent = element?.parentElement
@@ -101,7 +103,7 @@ export function CanvasSceneSwitcher(): JSX.Element {
             <IconChevronDown size={13} aria-hidden="true" />
           </button>
         </Menu.Target>
-        <Menu.Dropdown aria-label={switchLabel} className="canvas-scene-menu" data-canvas-pointer-lock="true"
+        <Menu.Dropdown aria-label={switchLabel} className="canvas-scene-menu" data-canvas-theme={theme} data-canvas-pointer-lock="true"
           ref={element => {
             list.current = element
             if (!element) return

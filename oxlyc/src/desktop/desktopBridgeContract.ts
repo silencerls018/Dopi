@@ -168,8 +168,10 @@ export type DesktopBridge = DesktopMediaBridge & {
     runExecutionApi: (projectId: string, draftToken: string, apiId: string, prompt: string,
       attachments?: import('../../electron/shared/canvasAttachments').CanvasAssistantAttachment[]) => Promise<string>
     videoAssetDirectory?: (projectId: string) => Promise<import('../../electron/shared/drama/videoAssetDirectory').DramaVideoAsset[]>
+    videoLibraryState?: (projectId: string) => Promise<import('../../electron/shared/drama/videoAssetDirectory').DramaDirectoryState>
     videoReferenceState?: (projectId: string) => Promise<{
       cards: import('../../electron/shared/drama/videoAssetDirectory').DramaVideoAsset[]
+      removed?: import('../../electron/shared/drama/videoAssetDirectory').RemovedDramaAsset[]
       mayHaveShotBoard: boolean
     }>
     analyses: (id: string) => Promise<import('../../electron/shared/drama/projectAnalysis').ProjectAnalysisSummary[]>
@@ -205,6 +207,7 @@ export type DesktopBridge = DesktopMediaBridge & {
     image: (projectId: string, name: string, input: string | ArrayBuffer) =>
       Promise<{ url: string; name: string; projectId: string; mediaKey: string }>
     prepareNamedImage: (projectId: string, mediaKey: string, name: string) => Promise<string>
+    recoverOriginal: (projectId: string, mediaKey: string) => Promise<'restored' | 'available' | 'not-found'>
     export: (projectId: string, name: string, contents: string) => Promise<{ canceled: boolean; path?: string }>
   }
   assets: {

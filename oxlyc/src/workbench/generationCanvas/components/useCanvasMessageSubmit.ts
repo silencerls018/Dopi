@@ -7,6 +7,7 @@ import { nativeCanvasStatusLabel } from '../agent/nativeCanvasStatus'
 import { nativeCanvasAgentNames } from '../agent/nativeCanvasAgents'
 import type { useNextMessageSkill } from '../agent/canvasAssistantPreferences'
 import { getCanvasAssistantConnection, startCanvasAssistantTurn, updateCanvasAssistantTurn, type CanvasAssistantTurn } from '../agent/canvasAssistantTurn'
+import { codexTurnSelection } from '../agent/canvasSteerSelection'
 import { assistantSessionKey } from '../../ai/assistantRoles'
 import { bindDoubaoCanvasThread, getActiveConversationId, getCanvasAssistantRole, updateRoleConversationMessages, isProjectConversationReady, flushPendingConversationWrite } from '../../ai/conversationPersistence'
 import { listThreads } from '../../ai/conversationThreads'
@@ -194,6 +195,7 @@ export function useCanvasMessageSubmit({
       hermesModel: queued?.hermesModel || hermesModel,
       flushReply: publisher.flush,
       petWire: pinnedNodeId && wireSide ? { nodeId: pinnedNodeId, wireSide } : undefined,
+      codexSelection: undefined as CanvasAssistantTurn['codexSelection'],
       assetFeedbackNodeId: feedback?.target?.id,
       async stopForScopeChange() {
         if (cancelled || !cancelProvider) throw new Error('当前回复状态已变化，请重新发送')
@@ -361,6 +363,7 @@ export function useCanvasMessageSubmit({
         throw new Error('原画布已切换，当前桌面版本无法在后台发送。')
       const sourceSelection = pinnedNodeId ? selectedNodeIds : assetFeedbackCardId || feedback?.source === 'chat' ? []
         : feedback?.source === 'canvas' ? (feedback.target ? [feedback.target.id] : []) : selectedNodeIds
+      if (native && agent === 'codex') turn.codexSelection = codexTurnSelection(nodes, sourceSelection, pin, attachments)
       if (!snapshot) return sendNativeCanvasMessage({ agent, projectId, canvasId, threadId, canvasTurnToken, expectedDoubaoAccount, message: instruction, clarification, assetReference, assetFeedback: feedbackMode, assetFeedbackCardId, model: queued?.model ?? selectedModel,
         reasoningEffort: queued ? queued.reasoningEffort : reasoningEffort, skillIds: selectedSkill ? [selectedSkill.id] : [],
         contextWindow: queued ? queued.contextWindow : contextWindow,

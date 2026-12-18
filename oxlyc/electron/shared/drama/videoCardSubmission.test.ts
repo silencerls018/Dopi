@@ -9,6 +9,114 @@ const fixed = root + 'detail.png'
 const photo = root + 'updated.png'
 const bound = { id: 'node:here:prop', nodeId: 'prop', canvasId: 'here', name: '木匣', tag: '木盒' }
 
+describe('plain character references in imported shots', () => {
+  const name = '伊森·科尔'
+  const prompt = '[素材引用]\n@' + name + '；\n[正文]\n@' + name
+  const role = { id: 'role', category: 'character' as const, name, imageUrl: photo, finalImageUrl: photo, canvasIds: [] as string[] }
+  const old = { id: 'char-ethan', name, tag: name, canvasId: 'here', nodeId: 'draft', imageUrl: fixed }
+  const source = { id: 'draft', kind: 'image', title: name, meta: { assetId: old.id }, result: { type: 'image', url: fixed } }
+  const scope = { nodes: [source], targetId: 'shot', canvasId: 'here', edges: [], videoAssetBindings: [old] }
+  const link = { source: source.id, target: scope.targetId }
+
+  it.each(['char-ethan', 'node:here:draft'])('drops a deleted local source cached as %s when there is no matching library card', id => {
+    const missing = { ...scope, nodes: [], videoAssetBindings: [{ ...old, id }] }
+    const result = resolveVideoCardSubmission('p', prompt, [], true, missing)
+    expect(result.media).toEqual([])
+    expect(result.images.size).toBe(0)
+    expect(result.prompt).toBe('[素材引用]\n' + name + '；\n[正文]\n@' + name)
+    expect(missing.videoAssetBindings[0].imageUrl).toBe(fixed)
+    const replacement = { ...source, id: 'new', result: { type: 'image', url: photo } }
+    const current = { ...missing, nodes: [replacement] }
+    expect(resolveVideoCardSubmission('p', prompt, [], true, current).media).toEqual([])
+    expect(resolveVideoCardSubmission('p', prompt, [], true, { ...current, edges: [{ source: 'new', target: scope.targetId }] }).media)
+      .toEqual([{ kind: 'image', url: photo }])
+  })
+
+  it('keeps explicit files, chips, versions, intact sources and valid sibling references without a matching library card', () => {
+    const file = { kind: 'image', url: fixed }
+    const missing = { ...scope, nodes: [] }
+    for (const binding of [{ ...old, referencePolicy: 'pinned' }, { ...old, imageVersionId: 'version' },
+      { ...old, id: 'role:image:v1' }, { ...old, replacesCardId: 'choice' }, { ...old, name: name + '17' },
+      { ...old, canvasId: undefined, nodeId: undefined }]) {
+      expect(resolveVideoCardSubmission('p', prompt, [], true, { ...missing, videoAssetBindings: [binding] }).media).toEqual([file])
+    }
+    expect(resolveVideoCardSubmission('p', prompt, [], true, scope).media).toEqual([file])
+    expect(resolveVideoCardSubmission('p', prompt.replace('@' + name, marker(fixed)), [], true, missing).media).toEqual([file])
+    const sibling = { ...missing, otherCanvases: [{ id: 'there', nodes: [source] }], videoAssetBindings: [{ ...old, canvasId: 'there' }] }
+    expect(resolveVideoCardSubmission('p', prompt, [], true, sibling).media).toEqual([file])
+    for (const otherCanvases of [[], [{ id: 'there', nodes: [] }]]) {
+      const removed = { ...sibling, otherCanvases }
+      expect(resolveVideoCardSubmission('p', prompt, [], true, removed).media).toEqual([])
+      expect(resolveVideoCardSubmission('p', prompt, [role], true, removed).media).toEqual([{ kind: 'image', url: photo }])
+    }
+    expect(() => resolveVideoCardSubmission('p', prompt, [], true, { ...missing,
+      videoAssetBindings: [{ ...old, imageUrl: 'oxlyc-local://asset/other/file.png' }] })).toThrow('选定的文件不可用')
+  })
+
+  it.each([true, false])('uses the unique approved look instead of the cached unlinked template (source present: %s)', present => {
+    const result = resolveVideoCardSubmission('p', prompt, [role, { ...role, id: 'role:image:old', sourceAssetId: role.id,
+      imageUrl: fixed, finalImageUrl: undefined }], true, { ...scope, nodes: present ? [source] : [] })
+    expect(result.media).toEqual([{ kind: 'image', url: photo }])
+    expect(result.prompt).toBe('[素材引用]\n' + marker(photo) + '；\n[正文]\n@' + name)
+    expect(scope.videoAssetBindings[0].imageUrl).toBe(fixed)
+  })
+
+  it('leaves a draft as text even with a same-name node or retained file, and respects an explicit temporary image', () => {
+    const working = { ...role, finalImageUrl: undefined }
+    for (const card of [{ ...working, candidateOnly: true as const }, { ...working, imageUrl: undefined },
+      { ...working, finalDemoted: true as const, imageUrl: undefined }]) {
+      for (const binding of [old, { ...old, id: 'node:here:draft' }, { id: role.id, tag: name, name }]) {
+        const result = resolveVideoCardSubmission('p', prompt, [card], true, { ...scope, videoAssetBindings: [binding] })
+        expect(result.media).toEqual([])
+        expect(result.prompt).toBe('[素材引用]\n' + name + '；\n[正文]\n@' + name)
+      }
+    }
+    for (const choice of [working, { ...working, finalDemoted: true as const }])
+      expect(resolveVideoCardSubmission('p', prompt, [choice], true, scope).media).toEqual([{ kind: 'image', url: photo }])
+  })
+
+  it('keeps a bare role alias text-only while allowing a numbered candidate and the actor’s voice', () => {
+    const alias = '伊森'
+    const draft = { ...role, aliases: [alias, name + '-1'], candidateOnly: true as const, finalImageUrl: undefined }
+    const voice = { id: 'voice', kind: 'audio', title: alias, result: { type: 'audio', url: root + 'voice.mp3' } }
+    const binding = { id: role.id, tag: alias, name }
+    const audio = { id: 'node:here:voice', name: alias, tag: alias, nodeId: voice.id, canvasId: 'here' }
+    const combined = resolveVideoCardSubmission('p', '[素材引用]\n@伊森；参考音：@伊森。', [draft], true,
+      { ...scope, nodes: [source, voice], videoAssetBindings: [binding, audio] })
+    expect(combined.prompt).toBe('[素材引用]\n伊森；参考音：' + marker(voice.result.url) + '。')
+    expect(combined.media).toEqual([{ kind: 'audio', url: voice.result.url }])
+    const explicit = resolveVideoCardSubmission('p', '[素材引用]\n@' + name + '-1；', [draft], true,
+      { ...scope, nodes: [], videoAssetBindings: [{ ...binding, tag: name + '-1' }] })
+    expect(explicit.media).toEqual([{ kind: 'image', url: photo }])
+  })
+
+  it('preserves direct files, explicit versions, chips and actual wires, even alongside a stale template', () => {
+    const file = { kind: 'image', url: fixed }
+    for (const binding of [{ ...old, referencePolicy: 'pinned' }, { ...old, id: 'role:image:v1' },
+      { ...old, imageVersionId: 'v1' }, { ...old, nodeId: undefined, canvasId: undefined }]) {
+      expect(resolveVideoCardSubmission('p', prompt, [role], true, { ...scope, videoAssetBindings: [binding] }).media).toEqual([file])
+    }
+    expect(resolveVideoCardSubmission('p', prompt.replace('@' + name, marker(fixed)), [role], true, scope).media).toEqual([file])
+    expect(resolveVideoCardSubmission('p', prompt, [role], true, { ...scope, edges: [link] }).media).toEqual([file])
+    const chosen = { ...source, id: 'chosen', result: { type: 'image', url: root + 'manual.png' } }
+    const wired = { ...scope, nodes: [chosen, source], edges: [{ ...link, source: chosen.id }] }
+    expect(resolveVideoCardSubmission('p', prompt, [role], true, wired).media).toEqual([{ kind: 'image', url: chosen.result.url }])
+  })
+
+  it('never chooses another scene or project, or guesses between looks', () => {
+    const elsewhere = { ...role, id: 'other', canvasIds: ['other'], imageUrl: fixed, finalImageUrl: fixed }
+    const here = { ...role, canvasIds: ['here'] }
+    const submit = (cards: (typeof role)[]) => resolveVideoCardSubmission('p', prompt, cards, true, scope)
+    expect(submit([here, elsewhere]).media).toEqual([{ kind: 'image', url: photo }])
+    expect(() => submit([elsewhere])).toThrow('重新选择')
+    expect(() => submit([here, { ...elsewhere, canvasIds: ['here'] }])).toThrow('重新选择')
+    const foreign = 'oxlyc-local://asset/other/role.png'
+    expect(() => submit([{ ...role, imageUrl: foreign, finalImageUrl: foreign }])).toThrow('本项目')
+    expect(() => resolveVideoCardSubmission('p', prompt, [role], true, { ...scope,
+      videoAssetBindings: [{ ...old, imageUrl: foreign }] })).toThrow('选定的文件不可用')
+  })
+})
+
 describe('video submission with optional asset illustrations', () => {
   it('uses the approved card for a logical mention while respecting a manually connected or saved image', () => {
     const name = '礼服', id = 'look'

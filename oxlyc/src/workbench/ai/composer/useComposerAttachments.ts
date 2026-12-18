@@ -1,6 +1,7 @@
 import React from 'react'
 import i18n from '../../../i18n'
 import { importWorkbenchLocalAssetFile } from '../../api/assetUploadApi'
+import { droppedChatFiles, folderArchiveName, isSkillFolderDrop, prepareDroppedSkill } from './skillFolderDrop'
 import {
   COMPOSER_ATTACHMENT_MAX_BYTES,
   attachmentKindFromContentType,
@@ -58,12 +59,25 @@ export function useComposerAttachments(opts: {
   const { setAttachments, onError, projectId, maxBytes = COMPOSER_ATTACHMENT_MAX_BYTES } = opts
   const inputRef = React.useRef<HTMLInputElement>(null)
   const [dragDepth, setDragDepth] = React.useState(0)
-  const onErrorRef = React.useRef(onError)
-  onErrorRef.current = onError
+  const packing = React.useRef(new Map<string, SetAttachments>())
+  React.useEffect(() => {
+    const active = packing.current
+    return () => active.clear()
+  }, [])
 
-  const uploadOne = React.useCallback(async (id: string, file: File, onStored?: OnAttachmentStored) => {
+  const uploadOne = React.useCallback(async (id: string, input: File, onStored?: OnAttachmentStored) => {
+    const folder = isSkillFolderDrop(input)
+    let file = input
+    let skillFileCount: number | undefined
+    if (folder) packing.current.set(id, setAttachments)
     try {
       if (projectId !== undefined && !projectId.trim()) throw new Error('请先打开项目画布')
+      if (folder) {
+        const packed = await prepareDroppedSkill(input, projectId || '')
+        if (!packing.current.has(id)) return
+        file = packed.file
+        skillFileCount = packed.count
+      }
       const asset = await importWorkbenchLocalAssetFile(file, undefined, projectId === undefined ? undefined : { projectId })
       const url = readAssetUrl(asset)
       if (!url) throw new Error(i18n.t('runtime.attachments.uploadNoUrl'))
@@ -74,27 +88,46 @@ export function useComposerAttachments(opts: {
           if (item.previewUrl) {
             try { URL.revokeObjectURL(item.previewUrl) } catch { /* noop */ }
           }
-          return { ...item, status: 'ready', url, previewUrl: undefined, ...(source && { source }) }
+          return { ...item, status: 'ready', url, previewUrl: undefined, ...(source && { source }),
+            ...(folder ? { sizeBytes: file.size, skillFileCount } : {}) }
         }),
       )
     } catch (caught: unknown) {
-      const message = caught instanceof Error ? caught.message : i18n.t('runtime.attachments.uploadFailed')
+      const message = caught instanceof Error && ['NotFoundError', 'NotReadableError'].includes(caught.name)
+        ? i18n.t('runtime.attachments.unreadable')
+        : caught instanceof Error ? caught.message : i18n.t('runtime.attachments.uploadFailed')
+      if (folder) {
+        if (!packing.current.has(id)) return
+        setAttachments(prev => prev.filter(item => item.id !== id))
+        onError?.(i18n.t('runtime.attachments.folderFailed', { name: input.name, message }))
+        return
+      }
       setAttachments((prev) =>
         prev.map((item) => (item.id === id ? { ...item, status: 'error', error: message } : item)),
       )
       onError?.(i18n.t('runtime.attachments.uploadFailedWithName', { name: file.name, message }))
+    } finally {
+      if (folder) packing.current.delete(id)
     }
   }, [setAttachments, projectId, onError])
 
   const addFiles = React.useCallback((files: FileList | File[] | null | undefined, source?: ComposerAttachment['source'], onStored?: OnAttachmentStored) => {
     const list = files ? Array.from(files) : []
     if (!list.length) return
+    onError?.('')
     const accepted: Array<{ id: string; file: File }> = []
     const nextAttachments: ComposerAttachment[] = []
     for (const file of list) {
+      if (isSkillFolderDrop(file)) {
+        const id = nextAttachmentId()
+        nextAttachments.push({ id, fileName: folderArchiveName(file), contentType: 'application/zip',
+          sizeBytes: 0, status: 'uploading', kind: 'file', skillFileCount: 0 })
+        accepted.push({ id, file })
+        continue
+      }
       const limit = typeof maxBytes === 'function' ? maxBytes(file) : maxBytes
       if (file.size > limit) {
-        onErrorRef.current?.(
+        onError?.(
           i18n.t('runtime.attachments.tooLarge', {
             name: file.name,
             limit: formatAttachmentSize(limit),
@@ -120,7 +153,7 @@ export function useComposerAttachments(opts: {
     if (!nextAttachments.length) return
     setAttachments((prev) => [...prev, ...nextAttachments])
     for (const { id, file } of accepted) void uploadOne(id, file, onStored)
-  }, [setAttachments, uploadOne, maxBytes])
+  }, [setAttachments, uploadOne, maxBytes, onError])
 
   const addReadyAttachment = React.useCallback((attachment: Pick<ComposerAttachment, 'fileName' | 'contentType' | 'url' | 'source'> & { sizeBytes?: number }) => {
     if (!attachment.url) return
@@ -137,6 +170,7 @@ export function useComposerAttachments(opts: {
   }, [setAttachments])
 
   const removeAttachment = React.useCallback((id: string) => {
+    packing.current.delete(id)
     setAttachments((prev) => {
       const target = prev.find((item) => item.id === id)
       if (target?.previewUrl) {
@@ -147,6 +181,7 @@ export function useComposerAttachments(opts: {
   }, [setAttachments])
 
   const clearAttachments = React.useCallback(() => {
+    for (const [id, owner] of packing.current) if (owner === setAttachments) packing.current.delete(id)
     setAttachments((prev) => {
       for (const item of prev) {
         if (item.previewUrl) {
@@ -200,7 +235,7 @@ export function useComposerAttachments(opts: {
       if (!hasFiles(event)) return
       event.preventDefault()
       setDragDepth(0)
-      addFiles(event.dataTransfer?.files)
+      addFiles(droppedChatFiles(event.dataTransfer))
     },
   }
 

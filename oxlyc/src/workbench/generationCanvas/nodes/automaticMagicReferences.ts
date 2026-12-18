@@ -1,11 +1,12 @@
 import type { AssetRef } from '../../assets/assetTypes'
 import { useProjectCanvasStore } from '../../project/projectCanvasStore'
-import { magicBindings, pendingReferenceChoices, releaseDeletedVideoBindings, restoreMagicReferenceNames, type LostReference, type MagicReferenceBinding } from '../model/magicReferenceBindings'
+import { magicBindings, pendingReferenceChoices, restoreMagicReferenceNames, type LostReference, type MagicReferenceBinding } from '../model/magicReferenceBindings'
 import { useCanvasComposerPreference } from '../store/canvasComposerPreference'
 import { useGenerationCanvasStore } from '../store/generationCanvasStore'
 import { applyMagicReferences, uniqueLocalReference } from './applyMagicReferences'
 import { disconnectMagicReferenceUrl } from './magicReferenceConnection'
 import { buildProjectReferenceCandidates, findMagicReferenceIntents, pendingCanvasReferenceNames } from './magicReferenceLinks'
+import { referenceSourceLookup } from './magicReferenceSources'
 import type { SceneCharacterLooks } from '../../project/videoAssetCatalog'
 import { canvasLibraryImageChoices, currentCanvasImageChoices, distinctReferenceFiles, isBlockingReference, isPinnedCardVersion, sceneBlockingChoices } from './referenceFileChoices'
 import { parseDramaCardReference } from '../../../../electron/shared/drama/cardReference'
@@ -26,36 +27,29 @@ export function reconcileCanvasMagicReferences(files: readonly AssetRef[], files
   let projectCandidates: ReturnType<typeof buildProjectReferenceCandidates> | undefined
   let pendingNames: ReturnType<typeof pendingCanvasReferenceNames> | undefined
   let fileUrls: Set<string> | undefined
-  const sourcesByCanvas = new Map<string, Map<string, string | undefined>>()
+  const sources = referenceSourceLookup(project.activeCanvasId, store.nodes, project.canvases, diagrams.urls)
   function bindingIsMissing(binding: MagicReferenceBinding): boolean {
     if (binding.canvasId === 'project-assets') {
       if (!filesLoaded) return false
       fileUrls ??= new Set(files.filter(file => file.origin.source === 'project' && file.origin.projectId === project.projectId).map(file => file.renderUrl))
       return !fileUrls.has(binding.url)
     }
-    let urls = sourcesByCanvas.get(binding.canvasId)
-    if (!urls) {
-      const nodes = binding.canvasId === project.activeCanvasId ? store.nodes :
-        project.canvases.find(entry => entry.id === binding.canvasId)?.snapshot.nodes ?? []
-      urls = new Map(nodes.map(node => [node.id, node.result?.url]))
-      sourcesByCanvas.set(binding.canvasId, urls)
-    }
-    return urls.get(binding.nodeId) !== binding.url
+    return binding.canvasId === project.activeCanvasId && sources.get(binding)?.result?.url !== binding.url
   }
 
   for (const target of store.nodes) {
     if (target.kind !== 'video' || target.locked || ['queued', 'running', 'recoverable'].includes(target.status ?? '')) continue
     if (!directoryChecked) continue
     // Earlier canvases kept a deleted source's physical-file pin alongside the restored @name.
-    let node = releaseDeletedVideoBindings(target, row => row.canvasId === project.activeCanvasId &&
-      !store.nodes.some(source => source.id === row.nodeId))
-    if (node !== target) store.updateNode(node.id, { meta: node.meta }, { undo: false })
+    let node = sources.clean(target)
+    if (node !== target) store.updateNode(node.id, { prompt: node.prompt, meta: node.meta }, { undo: false })
     const bindings = magicBindings(node)
     const canLink = automatic && !target.locked
     if (!bindings.length && (!canLink || !node.prompt?.includes('@'))) continue
     const lost = new Map<string, LostReference>()
     for (const binding of bindings) {
-      if (!diagrams.urls.has(binding.url) && bindingIsMissing(binding)) lost.set(binding.url, { name: binding.name })
+      if (diagrams.urls.has(binding.url) || !bindingIsMissing(binding)) continue
+      lost.set(binding.url, { name: binding.name })
     }
     if (lost.size) {
       for (const url of lost.keys()) disconnectMagicReferenceUrl(target.id, url)
@@ -117,9 +111,13 @@ export function reconcileCanvasMagicReferences(files: readonly AssetRef[], files
       if (logical && !intent.templateSource && !localCard.length && pendingNames?.get(intent.name.normalize('NFKC').trim().toLowerCase())?.some(row =>
         row.id !== target.id && row.kind === 'image')) return []
       if (localCard.length > 1 || (intent.legacyCard && deferCards && !localCard.length && !intent.pinnedFile)) return []
-      let choices = (localCard.length ? localCard : sceneBlockingChoices(intent)).filter(row => !diagrams.urls.has(row.url) ||
-        (intent.occurrences.every(inReferenceList) &&
-          (!isBlockingReference(intent.name) || belongsToShot(row.url))))
+      // Older extracted video frames were named "站位". A template label alone
+      // cannot turn one of those files into the drawing for this shot.
+      const blocking = isBlockingReference(intent.name)
+      let choices = (localCard.length ? localCard : sceneBlockingChoices(intent)).filter(row => {
+        if (blocking && !intent.structured && !belongsToShot(row.url)) return false
+        return !diagrams.urls.has(row.url) || (intent.occurrences.every(inReferenceList) && (!blocking || belongsToShot(row.url)))
+      })
       if (intent.structured && !intent.legacyCard) {
         if (!intent.occurrences.every(inReferenceList)) return []
         choices = choices.filter(row => row.currentCanvas && row.url === intent.url &&

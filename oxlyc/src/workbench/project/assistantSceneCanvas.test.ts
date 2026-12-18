@@ -9,6 +9,8 @@ import { captureGenerationOrigin } from '../generationCanvas/runner/generationOw
 import { sceneCanvasTool, type SceneCanvasRequest } from '../../../electron/shared/sceneCanvasTool'
 import { formatShotBlockingCue } from '../../../electron/shared/shotBlockingDraft'
 import { useGenerationCanvasStore } from '../generationCanvas/store/generationCanvasStore'
+import { registerInsertionViewport } from '../generationCanvas/store/insertionViewport'
+import { planTidyCategory } from '../generationCanvas/store/tidyCanvasLayout'
 import { createDefaultWorkbenchProjectPayload, workbenchProjectPayloadSchema } from './projectRecordSchema'
 import { createProjectCanvas, releaseProjectCanvases, switchProjectCanvas, useProjectCanvasStore } from './projectCanvasStore'
 import { restoreWorkbenchProjectPayload, setActiveWorkbenchProjectSaveTarget } from './workbenchProjectSession'
@@ -167,6 +169,55 @@ afterEach(() => {
   setActiveWorkbenchProjectSaveTarget(null)
   releaseProjectCanvases()
   rmSync(dir, { recursive: true, force: true })
+})
+
+it('lays out new scene drafts like Tidy without using the active scene viewport or moving cards on retry', async () => {
+  const unregister = registerInsertionViewport(() => ({ x: -20000, y: -10000, width: 4000, height: 3000 }))
+  const request = { action: 'place' as const, scene: '1-2', drafts: Array.from({ length: 8 }, (_, i) => ({
+    key: 'draft-' + i, title: '镜头 ' + i, prompt: '晨光', params: { aspect_ratio: i % 2 ? '16:9' : '9:16' },
+  })) }
+  try {
+    const first = await execute(request) as { canvasId: string }
+    const snapshot = useProjectCanvasStore.getState().canvases.find(c => c.id === first.canvasId)!.snapshot
+    const tidy = planTidyCategory(snapshot, { mode: 'flow', categoryId: 'shots', targetAspect: 1.6 })
+    expect(snapshot.nodes).toHaveLength(8)
+    expect(new Set(snapshot.nodes.map(n => n.position.x)).size).toBeGreaterThan(1)
+    expect(new Set(snapshot.nodes.map(n => n.position.y)).size).toBeGreaterThan(1)
+    expect(tidy.summary.beforeOverlapCount).toBe(0)
+    for (const node of snapshot.nodes) expect(node.position).toEqual(tidy.positions.get(node.id))
+    expect(await execute(request)).toMatchObject({ changed: false, nodeCount: 8 })
+    expect(useProjectCanvasStore.getState().activeCanvasId).toBe(active)
+  } finally {
+    unregister()
+  }
+})
+
+it('uses the visible scene for additions and keeps manually positioned retries as obstacles', async () => {
+  const view = { x: -9000, y: -7000, width: 4000, height: 3000 }
+  const unregister = registerInsertionViewport(() => view)
+  const drafts = ['A', 'B', 'C', 'D'].map(key => ({ key, title: key, prompt: '晨光' }))
+  try {
+    const first = await execute({ action: 'place', scene: active, drafts: drafts.slice(0, 1) }) as { placed: string[] }
+    const pinned = { x: -6300, y: -5400 }
+    useGenerationCanvasStore.getState().moveNode(first.placed[0], pinned)
+    const before = useGenerationCanvasStore.getState().nodes.map(node => ({ ...node.position }))
+    await execute({ action: 'place', scene: active, drafts })
+    const store = useGenerationCanvasStore.getState()
+    expect(store.nodes).toHaveLength(7)
+    expect(store.nodes.slice(0, 4).map(node => node.position)).toEqual(before)
+    const additions = store.nodes.slice(3)
+    expect(additions[0].position).toEqual(pinned)
+    for (const node of additions) {
+      expect(node.position.x).toBeGreaterThanOrEqual(view.x)
+      expect(node.position.x).toBeLessThan(view.x + view.width)
+      expect(node.position.y).toBeGreaterThanOrEqual(view.y)
+      expect(node.position.y).toBeLessThan(view.y + view.height)
+    }
+    const tidy = planTidyCategory({ nodes: additions, edges: [], groups: [] }, { mode: 'flow', categoryId: 'shots', targetAspect: 1.6 })
+    expect(tidy.summary.beforeOverlapCount).toBe(0)
+  } finally {
+    unregister()
+  }
 })
 
 it('routes scenes 03–20, reuses a padded scene, and reopens the project with exactly one copy of each node', async () => {

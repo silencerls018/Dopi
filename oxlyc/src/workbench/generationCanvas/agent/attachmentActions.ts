@@ -5,9 +5,10 @@ import { buildNativeCanvasChatAttachment } from '../model/canvasChatAttachment'
 import { isScriptDocumentNode } from '../model/scriptDocument'
 import { hostedAssetUrl, importWorkbenchLocalAssetFile, importWorkbenchRemoteAssetUrl } from '../../api/assetUploadApi'
 import { attachmentActionPrompt } from './attachmentActionPrompt'
+import { canvasNodeText } from '../../../../electron/capabilityCore/canvasNodeText'
 
 type Attachment = CanvasAssistantAttachment
-type Node = Pick<GenerationCanvasNode, 'kind' | 'prompt' | 'id' | 'result' | 'meta'>
+type Node = Pick<GenerationCanvasNode, 'kind' | 'prompt' | 'contentJson' | 'id' | 'result' | 'meta'>
 const documents: CanvasAttachmentAction[] = ['assets', 'storyboard', 'imageNodes', 'videoNodes']
 const imageFile = (file: Attachment) => file.kind === 'image' || /^image\//i.test(file.contentType)
   || /\.(?:png|jpe?g|webp|gif|bmp|avif|heic)$/iu.test(file.fileName)
@@ -22,7 +23,7 @@ export function attachmentActions(files: readonly Attachment[], node?: Node): Ca
   if (node && node.kind !== 'text') return []
   if (isScriptDocumentNode(node) && (!files.length || files.length === 1 && isCanvasPromptDocument(files[0])))
     return ['assets', 'storyboard', 'readScript', 'imageNodes', 'videoNodes']
-  if (files.length ? files.every(isCanvasPromptDocument) : isScriptDocumentNode(node) || node?.kind === 'text' && node.prompt?.trim()) return documents
+  if (files.length ? files.every(isCanvasPromptDocument) : node?.kind === 'text' && canvasNodeText(node).trim()) return documents
   return []
 }
 

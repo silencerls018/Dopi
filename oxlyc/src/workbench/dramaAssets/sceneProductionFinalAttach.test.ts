@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { addManualAsset } from '../../../electron/shared/drama/sceneSupplements'
 import type { GenerationCanvasNode } from '../generationCanvas/model/generationCanvasTypes'
 import { useGenerationCanvasStore } from '../generationCanvas/store/generationCanvasStore'
 import { useProjectCanvasStore } from '../project/projectCanvasStore'
@@ -105,6 +106,21 @@ describe('一次接入唯一、可信的本场定稿图', () => {
     expect(check({}).map(c => c.url)).toEqual([image('红门').url])
     expect(check({ videoAssetBindings: [{ ...row, referencePolicy: 'pinned' }] })).toEqual([])
     expect(check({ magicReferencePendingChoices: [{ name: row.name, mediaKind: 'image' }] })).toEqual([])
+  })
+
+  it('批量接入使用本场指定的状态，保留其他同名画布图的核对', () => {
+    const node = { ...shot('take'), prompt: '@红门' }
+    const doc = book()
+    const { library, assetId } = addManualAsset(doc.library, { category: 'scene', name: '红门（夜晚）',
+      variant: '夜晚', lookKind: 'state', lookOfId: '红门' }, ['1'], '', [])
+    doc.library = library
+    const selected = image('夜晚')
+    doc.generation[assetId] = { status: 'ready', selected, history: [selected] }
+    const original: GenerationCanvasNode = { ...shot('original'), kind: 'asset', title: '红门', meta: { dramaAssetId: '红门' },
+      result: { id: 'origin', type: 'image', url: image('红门').url, createdAt: 1 } }
+    expect(prepare(node, doc, [original]).choices.map(choice => choice.url)).toEqual([selected.url])
+    const other = { ...original, id: 'independent', meta: {}, result: { ...original.result!, url: image('手选图片').url } }
+    expect(prepare(node, doc, [original, other]).choices).toEqual([])
   })
 
   it('同名画布图必须先确认内容一致，已接入同图不再接入', () => {

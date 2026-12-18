@@ -40,7 +40,7 @@ const reset = (...nodes: GenerationCanvasNode[]) => graph().restoreSnapshot({ no
 const run = (cards = [approved, moon]) => reconcileCanvasMagicReferences(dramaReferenceAssets(projectId, cards), true)
 function manual(cards = [approved, moon]) {
   const { nodes, edges } = graph()
-  const candidates = buildProjectReferenceCandidates({ activeCanvasId: canvasId, projectId, currentNodes: nodes,
+  const candidates = buildProjectReferenceCandidates({ activeCanvasId: canvasId, projectId, currentNodes: nodes, purpose: 'manualLink',
     canvases: [], targetNodeId: shot.id, projectAssets: dramaReferenceAssets(projectId, cards).map(row => ({ ...row, url: row.renderUrl })) })
   return manualReferenceIntents(nodes[0], nodes, edges, candidates, undefined, projectId)
 }
@@ -53,7 +53,39 @@ beforeEach(() => {
 })
 afterEach(() => { useCanvasComposerPreference.getState().setAutomaticReferences(false) })
 
-describe('approved library media for idle imported slots', () => {
+describe('approved library media for empty imported slots', () => {
+  it.each(['recoverable', 'error'] as const)('resolves a %s empty prop on a manual click and keeps its job separate', status => {
+    const name = '蓝色火种'
+    const old: GenerationCanvasNode = { ...space, title: name, categoryId: 'prop', status,
+      meta: { assetId: 'prop-spark', groupKey: 'script:prop:道具' },
+      runs: [{ id: 'old-run', taskId: 'timeout', status, startedAt: 1, updatedAt: 2 }] }
+    const prop = { ...card('approved-prop', name), category: 'prop' as const }
+    const published: GenerationCanvasNode = { ...space, id: 'published', title: name, categoryId: 'prop', status: 'success',
+      result: { id: prop.imageVersionId!, type: 'image', url: prop.imageUrl!, createdAt: 3 },
+      meta: { assetId: prop.id, dramaAssetId: prop.id, dramaImageVersionId: prop.imageVersionId, dramaDisplayName: name } }
+    const target = { ...shot, prompt: '[素材引用]\n@蓝色火种 蓝色火种；\n\n[BGM & SOUND]',
+      meta: { ...shot.meta, videoAssetBindings: [binding(old)] } }
+    reset(target, old, published)
+    const before = graph().nodes[1]
+    expect(before.status).toBe(status)
+    run([prop])
+    expect(graph().edges).toHaveLength(0)
+    expect(graph().nodes[0].prompt).toBe(target.prompt)
+    const intents = manual([prop])
+    expect(manualLinkCandidate(intents[0])?.nodeId).toBe(published.id)
+    expect(applyMagicReferences(shot.id, intents)).toMatchObject({ connected: 1, failed: 0 })
+    expect(graph().nodes[1]).toEqual(before)
+    expect(graph().nodes[0].prompt).toBe(target.prompt.replace('@蓝色火种', encodeMention(prop.imageUrl!)))
+    expect(graph().nodes[0].meta?.videoAssetBindings).toMatchObject([
+      { id: prop.id, nodeId: published.id, imageUrl: prop.imageUrl, referencePolicy: 'pinned' },
+    ])
+    // The timed-out job can still return a different image later.
+    graph().updateNode(old.id, { status: 'success', result: { ...published.result!, id: 'recovered', url: moon.imageUrl! } })
+    run([prop])
+    expect(graph().edges.map(edge => edge.source)).toEqual([published.id])
+    expect(magicBindings(graph().nodes[0]).map(row => row.url)).toEqual([prop.imageUrl])
+  })
+
   it.each([true, false])('connects both real images once, replacing legacy bindings even for a shortened tag (automatic=%s)', automatic => {
     reset(shot, space, satellite)
     if (automatic) { run(); run() }

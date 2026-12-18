@@ -95,7 +95,14 @@ export function sceneShotReferences(node: GenerationCanvasNode, nodes: Generatio
   const candidates = buildProjectReferenceCandidates({ projectId: directory.projectId, activeCanvasId: canvas.id, targetNodeId: node.id, currentNodes: nodes,
     canvases, projectAssets: directory.projectAssets, projectAssetsLabel: '全剧资产' })
   const looks = sceneCharacterLooks(directory.cards, canvas.id, sceneId)
-  const intents = addMissingMentions(node.prompt || '', manualReferenceIntents(node, nodes, edges, candidates, looks, directory.projectId), directory.cards)
+  const intents = addMissingMentions(node.prompt || '', manualReferenceIntents(node, nodes, edges, candidates, looks, directory.projectId, canvas.id, canvases), directory.cards)
+  // Name resolution can prefer the published card. A bulk action must still verify independent
+  // canvas files with that title. Explicitly scoped versions of the same asset are not conflicts.
+  const normalize = (text: string) => text.normalize('NFKC').trim().toLowerCase()
+  const mentioned = new Set(intents.filter(intent => !intent.structured && !intent.url).map(intent => normalize(intent.name)))
+  const competingImages = candidates.filter(row => row.currentCanvas && row.assetKind === 'image' &&
+    mentioned.has(normalize(row.title)) && !looks.otherStates?.get(normalize(row.title))?.has(
+      row.publishedCardId || String(row.node.meta?.dramaAssetId || row.node.meta?.assetId)))
   const slots = resolveReferenceSlots(node, nodes, edges)
   const incoming = edges.filter(edge => edge.target === node.id)
   const sources = new Map(nodes.map(n => [n.id, n]))
@@ -115,7 +122,7 @@ export function sceneShotReferences(node: GenerationCanvasNode, nodes: Generatio
   const imageSlot = slots.find(slot => slot.slotKind === 'image_ref')
   const imageReferenceCapacity = imageSlot && mode && mode.intent !== 'firstlast' && mode.intent !== 'single'
     ? imageSlot.max - imageSlot.fills.length : 0
-  return { candidates, intents, refs, requiredSlots: slots.filter(s => s.fills.length < s.min),
+  return { candidates, intents, refs, competingImages, otherStates: looks.otherStates, requiredSlots: slots.filter(s => s.fills.length < s.min),
     supportsImageReferences: slots.some(slot => slot.accept.includes('image')), imageReferenceCapacity,
     connected: new Set(refs.filter(r => r.status === 'resolved').map(r => r.url)) }
 }

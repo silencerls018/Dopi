@@ -14,9 +14,10 @@ import { resolveNodeVisualSize } from '../nodeSizing'
 
 type Props = {
   node: GenerationCanvasNode
+  readOnly?: boolean
 } & ImageMeasurements
 
-function PropCardNodeImpl({ node, onNaturalSize, onPreviewAspectRatio }: Props): JSX.Element {
+function PropCardNodeImpl({ node, readOnly, onNaturalSize, onPreviewAspectRatio }: Props): JSX.Element {
   const { t } = useTranslation()
   const meta = readPropMeta(node)
   const hasImage = Boolean(node.result?.url)
@@ -28,6 +29,7 @@ function PropCardNodeImpl({ node, onNaturalSize, onPreviewAspectRatio }: Props):
       <div className={cn('relative w-full h-full overflow-hidden', !hasImage && EMPTY_BG_CLASS)}>
         {hasImage ? (
           <DeferredNodeImage
+            readOnly={readOnly}
             src={node.result!.url!}
             previewSrc={node.result?.thumbnailUrl}
             displayWidth={displayWidth}
@@ -44,6 +46,6 @@ function PropCardNodeImpl({ node, onNaturalSize, onPreviewAspectRatio }: Props):
   )
 }
 
-const PropCardNode = React.memo(PropCardNodeImpl, (prev, next) => prev.node === next.node)
+const PropCardNode = React.memo(PropCardNodeImpl, (prev, next) => prev.node === next.node && prev.readOnly === next.readOnly)
 PropCardNode.displayName = 'PropCardNode'
 export default PropCardNode

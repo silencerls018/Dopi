@@ -61,11 +61,64 @@ export function videoSceneMatchRank(scene: string, assetSceneIds: readonly strin
   return 2
 }
 
-export type SceneCharacterLooks = ReadonlyMap<string, ReadonlySet<string>>
+export type SceneCharacterLooks = ReadonlyMap<string, ReadonlySet<string>> & {
+  otherStates?: ReadonlyMap<string, ReadonlySet<string>>
+  /** Keep cards without files visible to name resolution, including after a final is withdrawn. */
+  libraryByName?: ReadonlyMap<string, readonly DramaVideoAsset[]>
+  unavailableNames?: readonly string[]
+}
+
+/** A scoped state overrides only its siblings. Do not override an unrelated node with the same title. */
+function withManualStates(choices: Map<string, Set<string>>, cards: readonly DramaVideoAsset[], canvasId: string, canvasName: string): SceneCharacterLooks {
+  const families = new Map<string, Map<string, DramaVideoAsset>>()
+  const ambiguous = new Set<string>()
+  for (const card of cards) {
+    if (card.sourceAssetId || !card.stateFamily?.name) continue
+    const { id, name } = card.stateFamily
+    const family = families.get(name) ?? new Map<string, DramaVideoAsset>()
+    if (family.size && family.values().next().value?.stateFamily?.id !== id) ambiguous.add(name)
+    family.set(card.id, card)
+    families.set(name, family)
+  }
+  const otherStates = new Map<string, Set<string>>()
+  for (const [name, group] of families) {
+    if (ambiguous.has(name) || [...(choices.get(name) ?? [])].some(id => !group.has(id))) continue
+    let highest = 0
+    const selected = new Set<string>()
+    for (const card of group.values()) {
+      const unmapped = card.sceneIds.filter(id => !card.sceneCanvases?.[id])
+      const match = card.canvasIds.includes(canvasId) ? 4 : videoSceneMatchRank(canvasName, unmapped)
+      // A user can assign a new version to a scene already present in the original breakdown.
+      // Unassigned originals remain a fallback, never borrow a later scene's manual state.
+      const rank = match ? match * 2 + Number(card.stateFamily?.manual) :
+        !card.sceneIds.length && !card.stateFamily?.manual ? 1 : 0
+      if (!rank || rank < highest) continue
+      if (rank > highest) { selected.clear(); highest = rank }
+      selected.add(card.id)
+    }
+    if (!highest && ![...group.values()].some(card => card.sceneIds.length)) continue
+    choices.set(name, selected)
+    otherStates.set(normalized(name), new Set([...group.keys()].filter(id => !selected.has(id))))
+  }
+  return otherStates.size ? Object.assign(choices, { otherStates }) : choices
+}
 
 /** Even an unfinished scene look takes precedence over approved looks from other scenes. */
 export function sceneCharacterLooks(cards: readonly DramaVideoAsset[], canvasId: string, canvasName: string): SceneCharacterLooks {
   const choices = new Map<string, Set<string>>()
+  const libraryByName = new Map<string, DramaVideoAsset[]>()
+  const unavailableNames = new Set<string>()
+  for (const card of cards) {
+    if (card.sourceAssetId) continue
+    if (!card.imageUrl) for (const label of [card.name, ...card.aliases]) unavailableNames.add(label)
+    for (const name of new Set([card.name, ...card.aliases, ...(card.roleNames ?? [])].map(normalized))) {
+      if (!name || (card.candidateOnly && name.startsWith(normalized(card.name) + '-') && /-\d+$/.test(name))) continue
+      const group = libraryByName.get(name)
+      if (group) group.push(card)
+      else libraryByName.set(name, [card])
+    }
+  }
+  if (libraryByName.size) Object.assign(choices, { libraryByName, unavailableNames: [...unavailableNames] })
   if (!videoSceneNumber(canvasName) && !cards.some(card => card.canvasIds.includes(canvasId) || card.sceneIds.includes(canvasName))) return choices
   const ranks = new Map<string, number>()
   for (const card of cards) {
@@ -88,7 +141,7 @@ export function sceneCharacterLooks(cards: readonly DramaVideoAsset[], canvasId:
       if (ranks.get(name) === 0) choices.get(name)!.add(card.id)
     }
   }
-  return choices
+  return withManualStates(choices, cards, canvasId, canvasName)
 }
 
 function categoryOf(node: GenerationCanvasNode): VideoCatalogAsset['category'] | undefined {
@@ -118,7 +171,7 @@ export function mergeVideoAssetCatalog(cards: readonly DramaVideoAsset[], canvas
   const rows: VideoCatalogAsset[] = []
   const local = new Map<string, VideoCatalogAsset[]>()
   const canvasNames = new Map(canvases.map(canvas => [canvas.id, canvas.name]))
-  const roleCards = new Map(cards.filter(card => card.roleNames?.length && !card.sourceAssetId).map(card => [card.id,
+  const roleCards = new Map(cards.filter(card => (card.roleNames?.length || card.stateFamily) && !card.sourceAssetId).map(card => [card.id,
     { ...card, sceneIds: unique([...card.sceneIds, ...card.canvasIds.map(id => canvasNames.get(id) ?? '')]) }]))
   const mappedCanvases = new Set(cards.flatMap(card => card.canvasIds))
   const declaredScenes = new Set(cards.flatMap(card => card.sceneIds.map(sceneKey)))

@@ -462,6 +462,18 @@ describe('direct video submission with a saved logical card', () => {
     } finally { useProjectCanvasStore.setState(previous) }
   })
 
+  it('checks the direct source again before sending, even before background cleanup runs', () => {
+    const base = sixhomeVideoNode()
+    const binding = { name, canvasId: 'other', nodeId: local.id, url: scene, ordinal: 0, addedName: true }
+    const linked = { ...base, prompt: encodeMention(scene) + ' 入场', meta: { ...base.meta,
+      magicReferenceBindings: [binding], referenceImageUrls: [scene] } }
+    const send = (nodes: GenerationCanvasNode[]) => buildCatalogTaskRequest(linked, { origin, otherCanvases: [{ id: 'other', nodes }] })
+    expect(send([local]).request.extras?.referenceImages).toEqual([scene])
+    expect(() => send([])).toThrow('来源已删除或更换')
+    expect(() => send([{ ...local, result: { ...local.result!, url: actor } }])).toThrow('来源已删除或更换')
+    expect(() => send([{ ...local, id: 'same-file-another-node' }])).toThrow('来源已删除或更换')
+  })
+
   it('materializes only the saved plain tag when its bound local node gains an image', () => {
     const userText = '[素材引用]\n@场馆医疗区；@未绑定文字。\n[正文]\n@场馆医疗区'
     const optional = seedanceVideoNode('omni', {})

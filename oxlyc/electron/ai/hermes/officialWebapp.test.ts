@@ -26,6 +26,24 @@ it('keeps the BOT login private and requires the selected local server and profi
   }
 })
 
+it('discards a late response after leaving a project and never exposes the failed command', async () => {
+  const launch = { command: 'python', args: [] }
+  const controller = new AbortController()
+  const exec = vi.mocked(execHermesPython)
+  const origin = 'http://127.0.0.1:55332'
+  const url = origin + '/webapp/launch#ticket=' + 't'.repeat(43)
+  exec.mockResolvedValueOnce({ stdout: JSON.stringify({ url, origin }), stderr: '' })
+  const pending = botWebappTicket(launch, {}, 'default', '1.0.6', 195_000, controller.signal, 375_000)
+  controller.abort()
+  await expect(pending).rejects.toBe(controller.signal.reason)
+  expect(exec.mock.calls.at(-1)?.[2]).toMatchObject({ timeout: 383_000, signal: controller.signal })
+
+  exec.mockRejectedValueOnce(Object.assign(new Error(url), { stdout: url, stderr: 'private ' + url, killed: true }))
+  const failed = botWebappTicket(launch, {}, 'default', '1.0.6', 195_000, new AbortController().signal)
+  await expect(failed).rejects.toThrow(/^等待 Hermes 登录服务响应超时，请稍后重试。$/)
+  await expect(failed).rejects.not.toHaveProperty('cause')
+})
+
 it('requires an official Webapp from the selected Hermes revision', () => {
   const root = mkdtempSync(path.join(tmpdir(), 'dopi-webapp-build-'))
   const desktop = path.join(root, '.generated', 'hermes-desktop')

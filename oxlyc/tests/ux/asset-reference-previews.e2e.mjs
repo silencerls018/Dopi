@@ -46,18 +46,26 @@ await withProductionFixture('tests/ux/asset-reference-previews.fixture.tsx', 'as
   const choices = page.locator('[data-magic-reference-popover] section button')
   const hover = page.locator('[data-asset-hover-preview]')
   const selection = page.locator('output')
+  async function checkDirect(nodeId, canvasId, kind = 'image') {
+    assert.equal(await selection.getAttribute('data-node-count'), '1')
+    assert.equal(await selection.getAttribute('data-edges'), '0')
+    assert.equal(await selection.getAttribute('data-binding-node'), nodeId)
+    assert.equal(await selection.getAttribute('data-binding-canvas'), canvasId)
+    assert.equal(await selection.getAttribute('data-ref-kind'), kind)
+    const request = await page.evaluate(() => window.previewVideoRequest())
+    const url = await selection.getAttribute('data-reference')
+    assert.deepEqual(request.extras.archetypeInput['libtv_' + kind + 's'], [url])
+    assert.ok(request.prompt.includes('@' + kind + '1'), request.prompt)
+  }
   await page.goto(base + '?choice=image')
   await page.locator('[data-smart-reference-trigger]').click()
-  // A unique sibling file now connects directly. Repeating the action reuses its local copy.
+  // A unique sibling connects directly without adding a local node or a dangling edge.
   assert.equal(await choices.count(), 0)
   assert.equal(await selection.getAttribute('data-reference'), 'oxlyc-local://asset/p/assets/image.png')
-  assert.equal(await selection.getAttribute('data-node-count'), '2')
-  assert.equal(await selection.getAttribute('data-edges'), '1')
-  assert.equal(await selection.getAttribute('data-category'), 'shots')
-  const imported = await selection.getAttribute('data-source')
+  await checkDirect('external', '1-2')
   await page.locator('[data-smart-reference-trigger]').click()
-  assert.equal(await selection.getAttribute('data-source'), imported)
-  assert.equal(await selection.getAttribute('data-node-count'), '2')
+  await checkDirect('external', '1-2')
+  assert.equal(await selection.getAttribute('data-reference'), 'oxlyc-local://asset/p/assets/image.png')
 
   // With competing files the user can inspect both before choosing. Keep the chip uniform
   // and fit the entire portrait inside the floating preview.
@@ -88,7 +96,7 @@ await withProductionFixture('tests/ux/asset-reference-previews.fixture.tsx', 'as
   await primary.click()
   await hover.waitFor({ state: 'detached' })
   assert.equal(await selection.getAttribute('data-reference'), 'oxlyc-local://asset/p/assets/image.png')
-  assert.equal(await selection.getAttribute('data-edges'), '1')
+  await checkDirect('external', '1-2')
   assert.equal(originals.length, 0, 'No chooser or mention should load the full local image for display')
 
   await page.setViewportSize({ width: 390, height: 500 })
@@ -104,7 +112,7 @@ await withProductionFixture('tests/ux/asset-reference-previews.fixture.tsx', 'as
   assert(bounds.x >= 0 && bounds.y >= 0 && bounds.x + bounds.width <= 390 && bounds.y + bounds.height <= 500)
   await alternate.click()
   assert.equal(await selection.getAttribute('data-reference'), 'oxlyc-local://asset/p/assets/alternate.png')
-  assert.equal(await selection.getAttribute('data-category'), 'cast')
+  await checkDirect('alternate', '1-3')
   await page.setViewportSize({ width: 1100, height: 800 })
 
   await page.goto(base + '?choice=handlinked')
@@ -133,6 +141,22 @@ await withProductionFixture('tests/ux/asset-reference-previews.fixture.tsx', 'as
   assert.equal(await selection.getAttribute('data-edges'), '1', 'A manual pick wins if an automatic match arrived while choosing')
   assert.equal(await selection.getAttribute('data-node-count'), '3')
 
+  await page.goto(base + '?choice=file')
+  await page.locator('[data-smart-reference-trigger]').click()
+  assert.equal(await choices.count(), 1)
+  assert.equal(await selection.getAttribute('data-reference'), '', 'A leftover file alone must never be auto-linked')
+  await choices.click()
+  await checkDirect('project-asset:source', 'project-assets')
+  assert.equal(await selection.getAttribute('data-reference'), 'oxlyc-local://asset/p/assets/image.png')
+
+  for (const kind of ['video', 'audio']) {
+    await page.goto(base + '?choice=' + kind)
+    await page.locator('[data-smart-reference-trigger]').click()
+    await checkDirect('external', '1-2', kind)
+    assert.equal(await selection.getAttribute('data-reference'), await selection.getAttribute('data-original'))
+  }
+  console.log('PASS: live sibling media and explicitly chosen project images use original sources without adding a node or edge.')
+
   await page.goto(base + '?choice=poster')
   await page.locator('[data-smart-reference-trigger]').click()
   await choices.locator('img[src="/thumbnail/poster.png"]').waitFor()
@@ -151,5 +175,8 @@ await withProductionFixture('tests/ux/asset-reference-previews.fixture.tsx', 'as
   assert.equal(await selection.getAttribute('data-reference'), '')
   await page.mouse.move(900, 700)
   await hover.waitFor({ state: 'detached' })
-  console.log('PASS: external selections create one reusable asset in its category, show the full image on hover and keep chips uniform.')
+  await choices.click()
+  assert.equal(await selection.getAttribute('data-reference'), await selection.getAttribute('data-original'))
+  assert.equal(await selection.getAttribute('data-edges'), '1')
+  console.log('PASS: hover and manual local replacements work, explicitly chosen project videos and audio keep their local wire.')
 })

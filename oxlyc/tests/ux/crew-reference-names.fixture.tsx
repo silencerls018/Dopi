@@ -2,6 +2,7 @@ import React from 'react'
 import { createRoot } from 'react-dom/client'
 import { notificationsStore } from '@mantine/notifications'
 import { buildDramaCardReference } from '../../electron/shared/drama/cardReference'
+import { buildOxlycLocalAssetUrl } from '../../electron/shared/oxlycLocalAssetUrl'
 import '../../src/i18n'
 import { MagicReferenceButton } from '../../src/workbench/generationCanvas/nodes/MagicReferenceButton'
 import { CanvasProjectAssetsSession } from '../../src/workbench/assets/CanvasProjectAssetsSession'
@@ -13,6 +14,7 @@ import { encodeMention, projectPromptForDisplay } from '../../src/workbench/asse
 import { resolveGenerationReferences } from '../../src/workbench/generationCanvas/runner/generationReferenceResolver'
 import { buildVideoGenerationRequest } from '../../src/workbench/generationCanvas/runner/videoActions'
 import { currentMentionReferences } from '../../src/workbench/generationCanvas/nodes/mentionCandidates'
+import { magicBindings } from '../../src/workbench/generationCanvas/model/magicReferenceBindings'
 import PromptEditor from '../../src/workbench/assets/PromptEditor'
 import type { AssetRef } from '../../src/workbench/assets/assetTypes'
 import type { GenerationCanvasNode } from '../../src/workbench/generationCanvas/model/generationCanvasTypes'
@@ -21,6 +23,7 @@ const original = '- @城头帅帐 城头帅帐：帐内宽大的帅案。\n- @�
 const adrian = 'ADRIAN CROSS'
 const foreignAsset: AssetRef = { id: 'foreign-actor', kind: 'image', name: adrian, source: 'project',
   renderUrl: location.origin + '/image/foreign.png', origin: { source: 'project', projectId: 'foreign-project', relativePath: 'actors/foreign.png' } }
+let adrianAssets: AssetRef[] = [foreignAsset]
 const nodes: GenerationCanvasNode[] = [
   { id: 'video', kind: 'video', title: '对话', position: { x: 600, y: 0 }, categoryId: 'shots', prompt: original,
     meta: { archetype: { id: 'libtv-seedance-25', modeId: 'multimodal' } } },
@@ -43,13 +46,16 @@ useProjectCanvasStore.setState({ projectId: new URLSearchParams(location.search)
 useGenerationCanvasStore.getState().restoreSnapshot(first)
 Object.assign(window, { referenceAudit: {
   original,
-  loadAdrianShot({ staleBinding = false, foreignCard = false, sibling = true, local = false, foreignNode = false, projectFile = false } = {}) {
+  loadAdrianShot({ staleBinding = false, foreignCard = false, sibling = true, local = false, foreignNode = false, projectFile = false, listedFile = false } = {}) {
     const project = useProjectCanvasStore.getState()
     const cardId = 'drama-character-ADRIAN%20CROSS'
     const promptRef = foreignCard ? encodeMention(buildDramaCardReference('foreign-project', cardId, adrian)) : '@' + adrian
-    const siblingUrl = projectFile ? 'oxlyc-local://asset/' + project.projectId + '/.oxlyc/drama-media/adrian-black-gold.png'
+    const relativePath = listedFile ? '素材/未分类/ADRIAN CROSS.png' : '.oxlyc/drama-media/adrian-black-gold.png'
+    const siblingUrl = projectFile ? buildOxlycLocalAssetUrl(project.projectId, relativePath)
       : location.origin + '/image/adrian-black-gold.png'
     const localUrl = location.origin + '/image/adrian-local.png'
+    adrianAssets = listedFile ? [foreignAsset, { id: 'old-file', kind: 'image', name: adrian, source: 'project',
+      renderUrl: siblingUrl, origin: { source: 'project', projectId: project.projectId, relativePath } }] : [foreignAsset]
     const shot: GenerationCanvasNode = { ...nodes[0], title: 'ADRIAN 参考镜头',
       prompt: '[素材引用]\n- ' + promptRef + ' ' + adrian + '；\n[正文]\n队长推开门。',
       meta: { modelKey: 'sixhome', modelVendor: 'sixhome', vendor: 'sixhome',
@@ -126,6 +132,7 @@ Object.assign(window, { referenceAudit: {
     return [...notifications, ...queue].filter(note => note.color === 'var(--oxlyc-danger)').length
   },
   switchScene: switchProjectCanvas,
+  deleteNode: (id: string) => useGenerationCanvasStore.getState().deleteNode(id),
   loadRemoteCostumes() {
     const other = second.nodes[1]
     const alternative = { ...other, id: 'other-costume', result: { ...other.result!, url: location.origin + '/image/remote-costume.png' } }
@@ -144,24 +151,25 @@ Object.assign(window, { referenceAudit: {
   read: () => {
     const state = useGenerationCanvasStore.getState()
     const target = state.nodes.find(node => node.id === 'video')!
-    const refs = resolveGenerationReferences(target, state)
-    return { prompt: target.prompt, edges: state.edges, referenceImages: refs.referenceImages,
-      display: projectPromptForDisplay(target.prompt!, refs.referenceImages, true) }
+    const referenceImages = currentMentionReferences(target, state.nodes, state.edges).filter(ref => ref.kind === 'image').map(ref => ref.url)
+    return { prompt: target.prompt, edges: state.edges, nodeIds: state.nodes.map(node => node.id), referenceImages,
+      sources: magicBindings(target).map(({ canvasId, nodeId, url }) => ({ canvasId, nodeId, url })),
+      display: projectPromptForDisplay(target.prompt!, referenceImages, true) }
   },
 } })
 function Fixture() {
   const state = useGenerationCanvasStore()
   const target = state.nodes.find(node => node.id === 'video')!
-  const refs = resolveGenerationReferences(target, state)
+  const refs = currentMentionReferences(target, state.nodes, state.edges)
   return <main style={{ padding: 40, fontSize: 22, lineHeight: 1.8, minHeight: '100vh', color: '#eee', background: '#20201e' }}>
     <h1>场景与角色设定</h1>
     <CanvasProjectAssetsSession />
     {state.nodes.filter(node => node.kind === 'video').map(node => (
-      <span key={node.id} data-video={node.id}><MagicReferenceButton node={node} assets={target.title === 'ADRIAN 参考镜头' ? [foreignAsset] : []} compact={node.id !== target.id} /></span>
+      <span key={node.id} data-video={node.id}><MagicReferenceButton node={node} assets={target.title === 'ADRIAN 参考镜头' ? adrianAssets : []} compact={node.id !== target.id} /></span>
     ))}
-    <pre data-testid="prompt" style={{ whiteSpace: 'pre-wrap' }}>{projectPromptForDisplay(target.prompt!, refs.referenceImages, true)}</pre>
+    <pre data-testid="prompt" style={{ whiteSpace: 'pre-wrap' }}>{projectPromptForDisplay(target.prompt!, refs, true)}</pre>
     {(target.title === 'N33' || target.title === 'ADRIAN 参考镜头') && <PromptEditor value={target.prompt!}
-      mentionCandidates={currentMentionReferences(target, state.nodes, state.edges)}
+      mentionCandidates={refs}
       onChange={prompt => state.updateNodePrompt(target.id, prompt)} />}
     <div data-testid="edges">参考连接：{state.edges.length}</div>
   </main>

@@ -1,5 +1,5 @@
 import React from 'react'
-import { createPortal } from 'react-dom'
+import { createPortal, flushSync } from 'react-dom'
 import { useTranslation } from 'react-i18next'
 import { BUILTIN_CATEGORIES, getBuiltinCategoryById, isBuiltinCategoryId, type ProjectCategory } from '../project/projectCategories'
 import { useProjectCanvasStore } from '../project/projectCanvasStore'
@@ -8,6 +8,8 @@ import { useWorkbenchStore } from '../workbenchStore'
 import { confirmDialog, promptDialog } from '../../design'
 import { useGenerationCanvasStore } from '../generationCanvas/store/generationCanvasStore'
 import { renameCanvasNode } from '../generationCanvas/nodes/renameCanvasNode'
+import { NodeCopyMenuItems } from '../generationCanvas/components/NodeCopyMenuItems'
+import { resolveNodeVisualTagMenuTargetIds } from '../generationCanvas/nodes/nodeVisualTagMenuTargets'
 import { useCommittedProposal } from '../generationCanvas/agent/proposalUndo'
 import CategoryItem from './CategoryItem'
 import GroupItem from './GroupItem'
@@ -19,11 +21,12 @@ type Props = {
   createCategoryNonce?: number
   /** Floating canvas navigation needs viewport-positioned menus outside its transform. */
   portalMenus?: boolean
+  onShowNodeCanvas?: (categoryId: string) => void
 }
 
 type SidebarMenuState =
   | { type: 'category'; categoryId: string; x: number; y: number }
-  | { type: 'node'; nodeId: string; x: number; y: number }
+  | { type: 'node'; nodeId: string; targetNodeIds: string[]; x: number; y: number }
   | { type: 'group'; groupId: string; x: number; y: number }
 
 type SidebarMenuPayload =
@@ -38,7 +41,7 @@ const DEFAULT_GROUP_COLOR = '#d8c3a5'
  * 不含 aside/折叠/标题外壳——外壳由承载它的 Tab 面板（ProjectExplorerSidebar）提供。
  * 仅在面板展开 + 「分类」tab 激活时挂载，故始终按展开态渲染。
  */
-export default function CategoryTree({ categories, createCategoryNonce = 0, portalMenus = false }: Props): JSX.Element {
+export default function CategoryTree({ categories, createCategoryNonce = 0, portalMenus = false, onShowNodeCanvas }: Props): JSX.Element {
   const { t } = useTranslation()
   const activeCategoryId = useWorkbenchStore((s) => s.activeCategoryId)
   const setActiveCategoryId = useWorkbenchStore((s) => s.setActiveCategoryId)
@@ -48,6 +51,7 @@ export default function CategoryTree({ categories, createCategoryNonce = 0, port
   const nodes = useGenerationCanvasStore((s) => s.nodes)
   const groups = useGenerationCanvasStore((s) => s.groups)
   const selectedNodeIds = useGenerationCanvasStore((s) => s.selectedNodeIds)
+  const hasClipboard = useGenerationCanvasStore((s) => s.hasClipboard)
   const selectNode = useGenerationCanvasStore((s) => s.selectNode)
   const duplicateNodeForRegeneration = useGenerationCanvasStore((s) => s.duplicateNodeForRegeneration)
   const copyNodeToCategory = useGenerationCanvasStore((s) => s.copyNodeToCategory)
@@ -63,6 +67,7 @@ export default function CategoryTree({ categories, createCategoryNonce = 0, port
   // 进入「分组」面板时所有分类默认折叠；仅由用户操作或明确的产物落点事件展开。
   const [expandedCategoryIds, setExpandedCategoryIds] = React.useState<Set<string>>(() => new Set())
   const [menu, setMenu] = React.useState<SidebarMenuState | null>(null)
+  const menuRef = React.useRef<HTMLDivElement>(null)
   const [editingGroupId, setEditingGroupId] = React.useState<string | null>(null)
   const [editingCategoryId, setEditingCategoryId] = React.useState<string | null>(null)
 
@@ -106,10 +111,23 @@ export default function CategoryTree({ categories, createCategoryNonce = 0, port
     }
   }, [menu])
 
+  React.useLayoutEffect(() => {
+    const element = menuRef.current
+    if (!menu || !element) return
+    const { width, height } = element.getBoundingClientRect()
+    element.style.left = Math.max(8, Math.min(menu.x, window.innerWidth - width - 8)) + 'px'
+    element.style.top = Math.max(8, Math.min(menu.y, window.innerHeight - height - 8)) + 'px'
+  }, [menu, hasClipboard])
+
   const openMenu = React.useCallback((event: React.MouseEvent<HTMLElement>, nextMenu: SidebarMenuPayload) => {
     event.preventDefault()
     event.stopPropagation()
-    setMenu({ ...nextMenu, x: event.clientX, y: event.clientY } as SidebarMenuState)
+    const point = { x: event.clientX, y: event.clientY }
+    if (nextMenu.type === 'node') {
+      const { nodes, selectedNodeIds } = useGenerationCanvasStore.getState()
+      const targetNodeIds = resolveNodeVisualTagMenuTargetIds({ nodeId: nextMenu.nodeId, nodes, selectedNodeIds })
+      setMenu({ ...nextMenu, ...point, targetNodeIds })
+    } else setMenu({ ...nextMenu, ...point })
   }, [])
 
   const closeMenu = React.useCallback(() => setMenu(null), [])
@@ -288,12 +306,13 @@ export default function CategoryTree({ categories, createCategoryNonce = 0, port
     if (confirmed && current.projectId === identity.projectId && current.activeCanvasId === identity.activeCanvasId) deleteCategory(categoryId)
   }, [categories, closeMenu, deleteCategory, t])
 
-  const handleCopyNode = React.useCallback((nodeId: string) => {
-    const node = nodeById.get(nodeId)
-    const categoryId = node?.categoryId
-    if (categoryId) copyNodeToCategory(nodeId, categoryId)
-    closeMenu()
-  }, [closeMenu, copyNodeToCategory, nodeById])
+  const pasteIntoCategory = (categoryId: string) => {
+    if (!visible.some(category => category.id === categoryId)) { closeMenu(); return }
+    // Let the destination canvas restore its own zoom and viewport before placing the batch.
+    flushSync(() => { closeMenu(); handleActivateCategory(categoryId) })
+    onShowNodeCanvas?.(categoryId)
+    useGenerationCanvasStore.getState().pasteNodes(undefined, categoryId)
+  }
 
   const handleRenameNode = React.useCallback(async (nodeId: string) => {
     const node = nodeById.get(nodeId)
@@ -362,9 +381,10 @@ export default function CategoryTree({ categories, createCategoryNonce = 0, port
     const dangerClass = 'w-full px-2.5 py-1 text-left text-caption text-workbench-danger hover:bg-workbench-danger-soft'
     return (
       <div
+        ref={menuRef}
         role="menu"
         data-category-context-menu="true"
-        className="fixed z-50 min-w-[120px] overflow-hidden rounded-oxlyc-sm border border-oxlyc-line bg-oxlyc-paper py-1 shadow-workbench-pop"
+        className="fixed z-50 min-w-[120px] max-h-[calc(100vh-16px)] overflow-y-auto rounded-oxlyc-sm border border-oxlyc-line bg-oxlyc-paper py-1 shadow-workbench-pop"
         style={{ left: menu.x, top: menu.y }}
         onClick={(event) => event.stopPropagation()}
         onContextMenu={(event) => event.preventDefault()}
@@ -374,6 +394,8 @@ export default function CategoryTree({ categories, createCategoryNonce = 0, port
           const isCustom = category ? !category.isBuiltin : false
           return (
             <>
+              {hasClipboard && <button type="button" role="menuitem" className={buttonClass}
+                onClick={() => pasteIntoCategory(menu.categoryId)}>{t('generationCommon.nodeTag.paste')}</button>}
               <button type="button" role="menuitem" className={buttonClass} onClick={() => handleCreateGroup(menu.categoryId)}>{t('libraries.sidebar.createGroup')}</button>
               {isCustom ? (
                 <>
@@ -387,7 +409,7 @@ export default function CategoryTree({ categories, createCategoryNonce = 0, port
         })() : null}
         {menu.type === 'node' ? (
           <>
-            <button type="button" role="menuitem" className={buttonClass} onClick={() => handleCopyNode(menu.nodeId)}>{t('libraries.sidebar.copy')}</button>
+            <NodeCopyMenuItems compact nodeIds={menu.targetNodeIds} onClose={closeMenu} />
             <button type="button" role="menuitem" className={buttonClass} onClick={() => handleRenameNode(menu.nodeId)}>{t('libraries.sidebar.rename')}</button>
             <button type="button" role="menuitem" className={buttonClass} onClick={() => handleRegenerateDerivedNode(menu.nodeId)}>{t('libraries.sidebar.regenerateDerived')}</button>
             <div className="my-0.5 h-px bg-oxlyc-line" />

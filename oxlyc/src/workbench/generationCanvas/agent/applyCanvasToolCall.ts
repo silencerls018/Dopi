@@ -7,7 +7,6 @@ import { generationCanvasTools, type CreateGenerationNodeToolInput } from './gen
 import { listAvailableModelsForAgent, type AgentModelEntry } from './availableModels'
 import { buildPlannedNodeMeta } from './plannedNodeMeta'
 import { withCanvasGestureContext, type CanvasGestureContext } from '../events/canvasGestureContext'
-import { layoutPlannedNodes, layoutStoryboardNodes } from './trajectoryLayout'
 import { formatCanvasForAgent } from './canvasPromptContext'
 import { buildDependencyWaves } from '../runner/dependencyWaves'
 import { runPlanWithToasts } from '../components/batchPlanPreview'
@@ -20,7 +19,7 @@ import { registerCanvasToolClientId, resolveCanvasToolNodeId } from './clientIdR
 export { resetClientIdRegistry, resolveCanvasToolNodeId } from './clientIdRegistry'
 
 // 批量创建节点的布局由渲染层 derive，而不是信任 LLM 发来的像素坐标。
-// 实现住在 trajectoryLayout（分层 + 避让 + 网格回退，步距由节点尺寸推导）。
+// 新增节点与整理画布共用按制作流程布局，创建前先按计划中的 clientId 关联连线。
 
 /**
  * Single source of truth for turning an agent canvas tool call into a real
@@ -54,12 +53,12 @@ function normalizeEdgeMode(raw: unknown): GenerationCanvasEdgeMode | undefined {
 }
 
 /** create 携带边 / connect_canvas_edges 共用的边参数归一（clientId→真实 id + mode 白名单）。 */
-function normalizePlannedEdges(rawEdges: unknown[]): Array<{ source: string; target: string; mode?: GenerationCanvasEdgeMode }> {
+function normalizePlannedEdges(rawEdges: unknown[], resolve = resolveNodeId): Array<{ source: string; target: string; mode?: GenerationCanvasEdgeMode }> {
   return rawEdges
     .map((raw) => (raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {}))
     .map((edge) => ({
-      source: resolveNodeId(String(edge.sourceClientId || edge.source || '').trim()),
-      target: resolveNodeId(String(edge.targetClientId || edge.target || '').trim()),
+      source: resolve(String(edge.sourceClientId || edge.source || '').trim()),
+      target: resolve(String(edge.targetClientId || edge.target || '').trim()),
       ...(normalizeEdgeMode(edge.mode) ? { mode: normalizeEdgeMode(edge.mode) } : {}),
     }))
     .filter((edge) => edge.source && edge.target)
@@ -226,21 +225,6 @@ export async function applyCanvasToolCall(toolName: string, args: unknown, gestu
     const entryByKey = new Map<string, AgentModelEntry>(
       needsModels ? (await listAvailableModelsForAgent()).map((entry) => [entry.modelKey, entry]) : [],
     )
-    const total = incoming.length
-    // T4 轨迹分层布局：层由 kind 推导（参考/关键帧/视频三列），原点避让画布已有节点
-    // 包围盒（修审计 bug D）；单层/不可推导退网格（同样避让）。忽略 LLM 像素坐标。
-    const plannedKinds = incoming.map((raw) => {
-      const node = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {}
-      return (typeof node.kind === 'string' ? node.kind : 'image') as GenerationNodeKind
-    })
-    // 分镜方案落画布（storyboardPlanToCreateNodesArgs 给 anchorCount）→ 参考行在上 + 镜头折行网格；
-    // 其余（agent 直接建卡）→ 原轨迹分层布局。两者都从已有节点包围盒下方起、不压旧内容。
-    const existingCanvasNodes = generationCanvasTools.read_canvas().nodes
-    const storyboardAnchorCount = typeof record.anchorCount === 'number' ? record.anchorCount : null
-    const layout =
-      storyboardAnchorCount !== null
-        ? layoutStoryboardNodes(plannedKinds, storyboardAnchorCount, existingCanvasNodes)
-        : layoutPlannedNodes(plannedKinds, existingCanvasNodes)
     // 整批强制分类（分镜方案落画布用，用户拍板 A）：角色/场景/镜头落进同一分类，参考边
     // 同屏可见可连。仅程序化调用方（storyboardPlanToCreateNodesArgs）会设；agent 直接建卡
     // 不带 → 走 kind 默认。只认白名单分类，挡住脏值把节点丢进不存在的分类而消失。
@@ -250,7 +234,7 @@ export async function applyCanvasToolCall(toolName: string, args: unknown, gestu
         : null
     const inputs: CreateGenerationNodeToolInput[] = incoming.map((raw, index) => {
       const node = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {}
-      const kind = plannedKinds[index]
+      const kind = (typeof node.kind === 'string' ? node.kind : 'image') as GenerationNodeKind
       const positionRecord =
         node.position && typeof node.position === 'object' ? (node.position as Record<string, unknown>) : null
       const plannedMeta = buildPlannedNodeMeta(node, entryByKey)
@@ -261,16 +245,12 @@ export async function applyCanvasToolCall(toolName: string, args: unknown, gestu
         ...(node.storyboardKeyframe === true ? { storyboardKeyframe: true } : {}),
       }
       const meta = Object.keys(identityMarks).length ? { ...(plannedMeta ?? {}), ...identityMarks } : plannedMeta
-      // 单节点：尊重 agent 指定位置（增量添加可能要贴近某节点），否则同走避让布局。
-      const position =
-        total > 1
-          ? layout[index]
-          : {
-              x: typeof positionRecord?.x === 'number' ? positionRecord.x : layout[index].x,
-              y: typeof positionRecord?.y === 'number' ? positionRecord.y : layout[index].y,
-            }
+      const position = incoming.length === 1 && typeof positionRecord?.x === 'number' && typeof positionRecord.y === 'number'
+        && Number.isFinite(positionRecord.x) && Number.isFinite(positionRecord.y)
+        ? { x: positionRecord.x, y: positionRecord.y } : undefined
       return {
         kind,
+        clientId: typeof node.clientId === 'string' ? node.clientId : undefined,
         // groupCategoryId 在则整批落同一分类（分镜方案：角色/场景/镜头落在一起）；否则按 kind
         // 归类（镜头→分镜、角色→cast、场景→scene）。character/scene kind 不参与 shotIndex，
         // 故落进 shots 也不抢「镜头 N」编号（见 model/shotNumbering.ts）。
@@ -285,7 +265,8 @@ export async function applyCanvasToolCall(toolName: string, args: unknown, gestu
       }
     })
     beforeCreate?.()
-    const created = inCtx(() => generationCanvasTools.create_nodes(inputs))
+    const rawPlanEdges = Array.isArray(record.edges) ? record.edges : []
+    const created = inCtx(() => generationCanvasTools.create_nodes(inputs, normalizePlannedEdges(rawPlanEdges, id => id)))
     const clientIdToNodeId: Record<string, string> = {}
     incoming.forEach((raw, index) => {
       const node = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {}
@@ -297,7 +278,6 @@ export async function applyCanvasToolCall(toolName: string, args: unknown, gestu
     })
     // 节点和边是一个计划、一次批准、一次落地（不许把连边拆成第二次审批——用户拍板）。
     // 边在节点注册进 registry 之后解析，clientId / 真实 id 混用都能落对。
-    const rawPlanEdges = Array.isArray(record.edges) ? record.edges : []
     let connectedCount = 0
     let skippedEdges: unknown[] = []
     if (rawPlanEdges.length) {

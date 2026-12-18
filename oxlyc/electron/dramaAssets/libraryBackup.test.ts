@@ -8,6 +8,7 @@ import { readDramaDocument, saveDramaImage, writeDramaDocument } from './library
 import { dramaTurnaroundBase, effectiveDramaImage, type DramaImageVersions } from '../shared/drama/imageVersions'
 import { removeDramaCandidate } from '../../src/workbench/dramaAssets/candidateReviewDraft'
 import { demoteDramaAsset } from '../../src/workbench/dramaAssets/demoteDramaAsset'
+import { removeLibraryAssets } from '../../src/workbench/dramaAssets/removeLibraryAssets'
 import type { LibraryDocument } from '../../src/workbench/dramaAssets/librarySession'
 import { readDramaVideoAssets } from './videoAssetDirectory'
 import { addManualAsset } from '../shared/drama/sceneSupplements'
@@ -21,6 +22,20 @@ beforeEach(() => {
   fs.mkdirSync(source); fs.mkdirSync(target)
 })
 afterEach(() => fs.rmSync(root, { recursive: true, force: true }))
+
+it('keeps user-entered scenes, their assignments and private production notes through backup and later script import', () => {
+  const typed = { id: '2-3', name: '雨夜' }
+  const base = addManualAsset({ version: 1, title: '剧名', assets: [], scenes: [] },
+    { category: 'scene', name: '车站' }, [typed.id], '', [typed])
+  const library = { ...base.library, assets: base.library.assets.map(a => ({ ...a, productionNote: '留意站台号码' })) }
+  writeDramaDocument(source, 'old-project', 0, { version: 1, layout: {}, library, generation: {} })
+  restoreDramaBackup(target, 'new-project', buildDramaBackup(source, 'old-project'))
+  const loaded = readDramaDocument(target, 'new-project').document as LibraryDocument
+  expect(loaded.library.scenes).toEqual([{ ...typed, fragments: [], manual: true }])
+  expect(loaded.library.supplements).toEqual(library.supplements)
+  const imported = importDramaMasterTable({ assets: { 人物资产: [], 场景资产: [], 道具资产: [] }, roles: [], rows: [] }, loaded.library)
+  expect(imported.assets).toMatchObject([{ productionNote: '留意站台号码', prompt: '', usages: [{ sceneId: '2-3' }] }])
+})
 
 it('backs up an unassigned manual card with its named original and keeps it after script import in another project', () => {
   const { image } = fixture()
@@ -58,6 +73,23 @@ function fixture() {
   writeDramaDocument(source, 'old-project', 0, doc)
   return { image, other, doc, archive: buildDramaBackup(source, 'old-project') }
 }
+
+it('keeps a removed card and its original image separate from its surviving manual state on restore', () => {
+  const { image } = fixture()
+  const doc = readDramaDocument(source, 'old-project').document as LibraryDocument
+  const variant = '战损（轻伤）'
+  const created = addManualAsset(doc.library, { category: 'character', name: '主角（' + variant + '）',
+    lookOfId: 'a1', lookKind: 'state', variant }, [], '战斗结束后')
+  doc.generation.a1 = { selected: image, history: [image], status: 'ready' }
+  const erased = removeLibraryAssets({ ...doc, library: created.library }, ['a1'])
+  writeDramaDocument(source, 'old-project', 1, erased)
+  restoreDramaBackup(target, 'new-project', buildDramaBackup(source, 'old-project'))
+  const loaded = readDramaDocument(target, 'new-project').document as LibraryDocument
+  expect(loaded.library.assets[0]).toMatchObject({ userDeleted: true, archived: true })
+  expect(loaded.generation.a1.selected).toMatchObject({ projectId: 'new-project', mediaKey: image.mediaKey })
+  expect(loaded.library.supplements).toEqual(created.library.supplements)
+  expect(readDramaVideoAssets(target, 'new-project').map(item => item.id)).toEqual([created.assetId])
+})
 
 it('restores a demoted single candidate as numbered media without assigning it to the base card', () => {
   const { image } = fixture()

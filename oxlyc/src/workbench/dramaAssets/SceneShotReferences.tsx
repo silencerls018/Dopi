@@ -46,6 +46,7 @@ export function SceneShotReferences({ projectId, sceneId, canvasId, doc, node, d
   const local = cards.filter(c => c.sceneIds.includes(sceneId))
   const sameImage = useSceneImageIdentity(projectId, [
     ...model.refs.flatMap(r => r.url || []),
+    ...model.competingImages.map(row => row.url),
     ...missing.flatMap(intent => intent.candidates.filter(c => c.assetKind === 'image').map(c => c.url)),
     ...local.flatMap(card => card.finalImageUrl || []),
   ])

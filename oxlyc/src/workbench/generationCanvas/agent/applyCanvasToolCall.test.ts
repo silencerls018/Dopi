@@ -19,6 +19,24 @@ function resetCanvas() {
 describe('applyCanvasToolCall clientId 翻译', () => {
   beforeEach(resetCanvas)
 
+  it('整批创建忽略模型重复坐标，按连线方向排布并给多个分镜换行', async () => {
+    const shots = Array.from({ length: 10 }, (_, i) => ({ clientId: 'frame' + i, kind: 'image',
+      title: '镜头 ' + i, position: { x: 40, y: 40 } }))
+    const result = await applyCanvasToolCall('create_canvas_nodes', {
+      nodes: [...shots, { clientId: 'source', kind: 'text', title: '剧本' }],
+      edges: shots.map(n => ({ sourceClientId: 'source', targetClientId: n.clientId, mode: 'reference' })),
+    }) as { createdNodeIds: string[] }
+    const state = useGenerationCanvasStore.getState()
+    const nodes = result.createdNodeIds.map(id => state.nodes.find(n => n.id === id)!)
+    expect(nodes).toHaveLength(11)
+    const frames = nodes.slice(0, 10)
+    expect(frames.map(n => n.title)).toEqual(shots.map(n => n.title))
+    expect(frames.every(n => n.position.x > nodes[10].position.x)).toBe(true)
+    expect(new Set(frames.map(n => n.position.x)).size).toBeGreaterThan(1)
+    expect(new Set(frames.map(n => n.position.y)).size).toBeGreaterThan(1)
+    expect(state.edges).toHaveLength(10)
+  })
+
   it('resetClientIdRegistry 清表后旧 clientId 不再解析到旧项目节点(P1 治跨项目串台)', async () => {
     const created = (await applyCanvasToolCall('create_canvas_nodes', {
       nodes: [{ clientId: 'n1', kind: 'image', title: '镜头 1', prompt: 'p1' }],

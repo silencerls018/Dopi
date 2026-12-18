@@ -1,4 +1,5 @@
-import { NODE_RENDER_SAFETY, packCanvasGrid } from '../../../../electron/shared/canvasInsertionGeometry'
+import { findCanvasInsertionOrigin } from '../../../../electron/shared/canvasWorkflowLayout'
+import { CANVAS_COLUMN_GAP, NODE_RENDER_SAFETY, packCanvasGrid } from '../../../../electron/shared/canvasInsertionGeometry'
 import type { GenerationCanvasNode } from '../model/generationCanvasTypes'
 import { canvasLayoutSize } from './canvasLayoutMetrics'
 
@@ -41,25 +42,6 @@ export function mediaCreationTime(node: GenerationCanvasNode): number {
   return times.length ? Math.max(...times) : Number.NEGATIVE_INFINITY
 }
 
-function intersects(a: SquareBounds, b: SquareBounds): boolean {
-  return a.x < b.x + b.width && a.x + a.width > b.x && a.y < b.y + b.height && a.y + a.height > b.y
-}
-
-function findSpace(bounds: SquareBounds, boxes: readonly SquareBounds[]): SquareBounds {
-  const free = (candidate: SquareBounds) => boxes.every(box => !intersects(candidate, box))
-  if (free(bounds)) return bounds
-  // Search whole-block offsets; never push unrelated nodes out of the way.
-  const directions = [[1, 0], [0, 1], [-1, 0], [0, -1], [1, 1], [-1, 1], [1, -1], [-1, -1]]
-  for (let ring = 1; ring <= 8; ring++) {
-    for (const [dx, dy] of directions) {
-      const candidate = { ...bounds, x: bounds.x + dx * bounds.width * ring, y: bounds.y + dy * bounds.height * ring }
-      if (free(candidate)) return candidate
-    }
-  }
-  // Guaranteed free fallback, even on a very dense canvas (no colliding last candidate).
-  return { ...bounds, x: Math.ceil(Math.max(bounds.x, ...boxes.map(box => box.x + box.width))) }
-}
-
 /** Square refers to the reserved grid including blank cells; material sizes stay intact. */
 export function selectionSquareLayout(
   nodes: readonly GenerationCanvasNode[], mode: SelectionTidyMode, obstacles: readonly GenerationCanvasNode[] = [],
@@ -78,19 +60,19 @@ export function selectionSquareLayout(
   const columns = Math.ceil(Math.sqrt(ordered.length))
   const footprint = (node: GenerationCanvasNode) => {
     const size = sizes?.[node.id] ?? canvasLayoutSize(node)
-    return { width: Math.ceil(size.width) + NODE_RENDER_SAFETY, height: Math.ceil(size.height) + NODE_RENDER_SAFETY }
+    return { width: Math.ceil(size.width) + CANVAS_COLUMN_GAP, height: Math.ceil(size.height) + NODE_RENDER_SAFETY }
   }
   const grid = packCanvasGrid(ordered, Infinity, columns, footprint)
-  const boxes = obstacles.map(node => ({ ...node.position, ...footprint(node) }))
-  for (const frame of frames) {
-    boxes.push({ ...frame, width: frame.width + NODE_RENDER_SAFETY, height: frame.height + NODE_RENDER_SAFETY })
-  }
+  const boxes = obstacles.map(node => ({ ...node.position, ...(sizes?.[node.id] ?? canvasLayoutSize(node)) }))
+  boxes.push(...frames)
   // Keep a square reserved outline without stretching rows into square cells.
   const side = Math.ceil(Math.max(grid.width, grid.height))
-  const bounds = findSpace({
+  const anchor = {
     x: Math.round(Math.min(...nodes.map(node => node.position.x))),
-    y: Math.round(Math.min(...nodes.map(node => node.position.y))), width: side, height: side,
-  }, boxes)
+    y: Math.round(Math.min(...nodes.map(node => node.position.y))),
+  }
+  const size = { width: side, height: side }
+  const bounds = { ...findCanvasInsertionOrigin(anchor, size, boxes), ...size }
   return { bounds, columns, positions: new Map([...grid.positions].map(([id, position]) => [id, {
     x: Math.round(bounds.x + position.x),
     y: Math.round(bounds.y + position.y),

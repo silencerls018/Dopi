@@ -531,7 +531,10 @@ export class HermesRuntimeManager {
     // The official control socket verifies this home's ready state and version as soon as
     // the gateway can accept a login, without waiting for a second public API health probe.
     const starting = manager.ensureClient(preflight);
-    const ticket = botWebappTicket(launch, env, profile, version, timeout, abort);
+    // The session owner initializes after REST comes up. Only a matching, starting
+    // gateway can use this additional window. Keep explicit deadlines authoritative.
+    const readyTimeout = manager.options.startupTimeoutMs || Math.min(15 * 60_000, timeout + 180_000);
+    const ticket = botWebappTicket(launch, env, profile, version, timeout, abort, readyTimeout);
     try { return await Promise.race([ticket, starting.then(() => ticket)]); }
     finally { controller.abort(); }
   }

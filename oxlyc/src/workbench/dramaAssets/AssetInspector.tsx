@@ -1,8 +1,10 @@
 import React from 'react'
-import { IconBox, IconBuildingSkyscraper, IconPhoto, IconPhotoPlus, IconUser } from '@tabler/icons-react'
+import { IconBox, IconBuildingSkyscraper, IconPhoto, IconPhotoPlus, IconPlus, IconUser } from '@tabler/icons-react'
+import { ManualAssetPanel } from './ManualAssetPanel'
+import { LibraryAssetDelete } from './LibraryAssetDelete'
 import { DramaAssetGallery } from './DramaAssetGallery'
 import { addDramaCandidate, cleanDramaErrorText, dramaGenerationErrorText, recoverDramaGeneration, selectDramaImage, setProvisionalDramaImage, type DramaGenerationRecord } from './generation'
-import { dramaReservedAssetNames, dramaTurnaroundBase, namedDramaImages } from '../../../electron/shared/drama/imageVersions'
+import { dramaCardImage, dramaReservedAssetNames, dramaTurnaroundBase, namedDramaImages } from '../../../electron/shared/drama/imageVersions'
 import { categoryNames, useActiveDramaGenerationAssets, type LibraryDocument, type LibrarySession } from './librarySession'
 import { dramaAssetPromptVersions, type DramaAsset } from './model'
 import { dramaPromptReadingVersions, inspectDramaPromptText } from '../../../electron/shared/drama/promptLanguage'
@@ -24,12 +26,13 @@ import type { CharacterGroup } from './characterLooks'
 import { dramaWritingSource, stateGenerationPrompt, type StoredImagePrompt, type VersionPrompt } from './generationWriting'
 import { sourceWritingProfile } from './promptRewrite'
 import './AssetInspector.css'
+import './assetVariantActions.css'
 
 type Props = { session: LibrarySession; doc: LibraryDocument; asset: DramaAsset; canvasTarget?: DramaImageCanvasTarget; onLook: (id: string) => void; onScene: (id: string) => void; onGenerate: (id: string, text?: StoredImagePrompt) => void; onTurnaround: (id: string, source: DramaImageRef, text?: VersionPrompt) => void; close: () => void }
 const kinds = { character: '人物', scene: '场景', prop: '道具' }
 const kindIcons = { character: IconUser, scene: IconBuildingSkyscraper, prop: IconBox }
 const states = { idle: '待制作', running: '生成中', ready: '已定稿', failed: '生成失败', recoverable: '待找回', review: '待选图' }
-type Editable = 'name' | 'prompt'
+type Editable = 'name' | 'prompt' | 'productionNote'
 type Draft = Partial<Record<Editable, { base: string; value: string }>>
 
 function requireLiveAsset(doc: LibraryDocument | null, id: string) {
@@ -38,8 +41,11 @@ function requireLiveAsset(doc: LibraryDocument | null, id: string) {
   return { doc, live }
 }
 
-export function AssetInspector(props: Props & { characterGroup?: CharacterGroup; sceneGroup?: SceneVariantGroup }) {
+export function AssetInspector(props: Props & { initialScene: string; characterGroup?: CharacterGroup; sceneGroup?: SceneVariantGroup; onRemoved: (remaining?: string) => void }) {
   const [drafts, setDrafts] = React.useState<Record<string, Draft>>({})
+  const [adding, setAdding] = React.useState(false)
+  const addPanel = React.useRef<HTMLDivElement>(null)
+  const returning = React.useRef(false)
   const key = props.session.projectId + '/' + props.asset.id
   const setDraft = (change: React.SetStateAction<Draft>) => setDrafts(all => {
     const next = { ...all }
@@ -52,6 +58,11 @@ export function AssetInspector(props: Props & { characterGroup?: CharacterGroup;
   const KindIcon = kindIcons[asset.category]
   const character = asset.category === 'character'
   const layout = React.useRef<HTMLDivElement>(null)
+  React.useLayoutEffect(() => {
+    if (adding) addPanel.current?.querySelector<HTMLButtonElement>('[data-upload-image]')?.focus()
+    else if (returning.current) layout.current?.querySelector<HTMLButtonElement>('.variant-add')?.focus()
+    returning.current = adding
+  }, [adding])
   const showDetail = (id: string) => {
     onLook(id)
     if (layout.current && layout.current.clientWidth <= 760) requestAnimationFrame(() => {
@@ -66,6 +77,20 @@ export function AssetInspector(props: Props & { characterGroup?: CharacterGroup;
   const sceneIds = [...new Set(asset.usages.map(usage => usage.sceneId))]
   const currentVersion = sceneGroup?.versions.find(version => version.asset.id === asset.id)
   const variantLabel = currentVersion?.label || asset.variant
+  const groupName = characterGroup?.name || sceneGroup?.name || asset.subject || asset.name
+  const members = characterGroup?.looks.map(row => row.asset) ?? sceneGroup?.versions.map(row => row.asset) ?? [asset]
+  const statesTitle = asset.category === 'prop' ? '道具状态' : '场景状态'
+  const comparison = sceneGroup && asset.category === 'scene' ? '同地点版本对照' : statesTitle
+  if (adding) return <div style={{ display: 'contents' }} ref={addPanel} onKeyDown={event => {
+    if (event.key === 'Escape' && !event.defaultPrevented && !event.nativeEvent.isComposing) {
+      event.preventDefault()
+      setAdding(false)
+    }
+  }}>
+    <ManualAssetPanel session={props.session} doc={doc} loadError={props.session.snapshot().error} initialScene={props.initialScene}
+      lookOf={asset} lookGroupName={groupName} initialCategory={asset.category}
+      close={() => setAdding(false)} added={id => { setAdding(false); showDetail(id) }} />
+  </div>
   return <aside className={'drama-inspector drama-sheet' + (character ? ' has-lookbook' : '')} aria-label="资产详情">
     <header className="inspector-top"><div>
       <span className="inspector-kind"><KindIcon size={15} aria-hidden="true" />{kinds[asset.category]}{!character && variantLabel && ' · ' + variantLabel}</span>
@@ -75,20 +100,29 @@ export function AssetInspector(props: Props & { characterGroup?: CharacterGroup;
           <button key={id} type="button" title={'查看场次 ' + id} onClick={() => onScene(id)}>{id}</button>)}
         {sceneIds.length > 4 && <small>共 {sceneIds.length} 场</small>}
       </div>}
-    </div><button type="button" aria-label="关闭资产详情" onClick={close}>关闭</button></header>
+    </div><span className="inspector-manage">
+      <LibraryAssetDelete key={key} session={props.session} doc={doc} asset={asset} groupName={groupName} members={members}
+        hasDraft={id => !!drafts[props.session.projectId + '/' + id]} removed={props.onRemoved} />
+      <button type="button" aria-label="关闭资产详情" onClick={close}>关闭</button>
+    </span></header>
     <div className="inspector-layout" ref={layout}>
-      {character && <div className="inspector-lookbook"><CharacterLookbook group={characterGroup} doc={doc} asset={asset} onLook={showDetail} onScene={onScene} /></div>}
-      {sceneGroup && <section className="inspector-scene-versions" aria-label="同地点版本对照">
-        <h3>同地点版本对照 <small>{sceneGroup.versions.length} 版</small></h3>
-        <ul>{sceneGroup.versions.map(({ asset: version, label, sceneIds: uses, evidence }) => (
-          <li key={version.id} data-current={version.id === asset.id || undefined}>
-            <button type="button" aria-pressed={version.id === asset.id} onClick={() => onLook(version.id)}>
+      {character && <div className="inspector-lookbook"><CharacterLookbook group={characterGroup} doc={doc} asset={asset} onLook={showDetail} onScene={onScene} onAdd={() => setAdding(true)} /></div>}
+      {!character && <section className="inspector-scene-versions" aria-label={comparison}>
+        <div className="variant-heading"><h3>{comparison} <small>{members.length} 版</small></h3>
+          <button className="variant-add" type="button" onClick={() => setAdding(true)}><IconPlus size={16} aria-hidden="true" />添加{statesTitle}</button>
+        </div>
+        {sceneGroup && <ul>{sceneGroup.versions.map(({ asset: version, label, sceneIds: uses, evidence }) => {
+          const { image, label: status } = dramaCardImage(doc.generation[version.id])
+          return <li key={version.id} data-current={version.id === asset.id || undefined}>
+            <button type="button" aria-pressed={version.id === asset.id} onClick={() => onLook(version.id)}
+              data-drama-preview-src={image?.url} data-drama-preview-label={image && version.name + ' · ' + status} data-drama-preview-asset={version.id}>
+              {image && <img src={image.url} alt="" loading="lazy" draggable={false} />}
               <strong>{label}</strong>
               <span>{uses.length ? '场次 ' + uses.join('、') : '仅作参考'}</span>
             </button>
             {evidence.map(({ kind, text }) => <p key={text}><small>{kind}</small><span>{text}</span></p>)}
           </li>
-        ))}</ul>
+        })}</ul>}
       </section>}
       <Inspector key={key} {...props} draft={drafts[key] ?? {}} setDraft={setDraft} />
     </div>
@@ -136,7 +170,7 @@ function Inspector({ session, doc, asset, canvasTarget, onScene, onGenerate, onT
   const dirty = Object.keys(draft).length > 0
   const setField = (field: Editable, value: string) => setDraft(previous => {
     const next = { ...previous }
-    const displayed = field === 'prompt' ? wardrobe ?? asset.prompt : asset.name
+    const displayed = field === 'prompt' ? wardrobe ?? asset.prompt : asset[field] ?? ''
     if (value === displayed) delete next[field]
     else next[field] = { base: previous[field]?.base ?? displayed, value }
     return next
@@ -145,19 +179,20 @@ function Inspector({ session, doc, asset, canvasTarget, onScene, onGenerate, onT
     await session.update(latest => {
       const { doc: current, live } = requireLiveAsset(latest, asset.id)
       const patch: Partial<Pick<DramaAsset, Editable>> = {}
-      for (const field of ['name', 'prompt'] as const) {
+      for (const field of ['name', 'prompt', 'productionNote'] as const) {
         const change = draft[field]
         if (!change) continue
         const value = change.value.trim()
-        if (!value) throw new Error(field === 'name' ? '请填写资产名称' : '请填写生成提示词')
-        const currentValue = field === 'prompt' ? wardrobeEditPrompt(live) ?? live.prompt : live.name
+        if (!value && field !== 'productionNote') throw new Error(field === 'name' ? '请填写资产名称' : '请填写生成提示词')
+        const currentValue = field === 'prompt' ? wardrobeEditPrompt(live) ?? live.prompt : live[field] ?? ''
         if (change.base !== currentValue && currentValue !== value) throw new Error('此字段已有新版本。放弃当前草稿可载入已保存的版本。')
         patch[field] = value
       }
       const renamed = patch.name && patch.name !== live.name
         ? { referenceAliases: [...new Set([...(live.referenceAliases || []), live.name])].filter(n => n !== patch.name) } : {}
       const updated = { ...live, ...patch, ...renamed }
-      if (patch.prompt && live.category === 'character' && live.dependencies.length === 1) {
+      if (patch.prompt && live.dependencies.length === 1 &&
+        (live.category === 'character' || current.library.supplements?.some(row => row.assetId === live.id && row.lookOfId))) {
         updated.dependencies = live.dependencies.map(dep => ({ ...dep, editPrompt: patch.prompt! }))
       }
       return { ...current, library: { ...current.library, assets: current.library.assets.map(a => a.id === live.id ? updated : a) } }
@@ -311,6 +346,11 @@ function Inspector({ session, doc, asset, canvasTarget, onScene, onGenerate, onT
           写词来源 · {writing.mode === 'builtin' ? '总表内置规范' : writing.source}{asset.prompt !== asset.sourcePrompt && ' · 已手动编辑'}
         </small>}
       </div>}
+      <details className="inspector-production-note" open={draft.productionNote ? true : undefined}>
+        <summary>创作备注{asset.productionNote && ' · 已填写'}</summary>
+        <textarea aria-label="创作备注" disabled={busy || asset.archived} rows={2} placeholder="仅供记录，不用于生成图片"
+          value={draft.productionNote?.value ?? asset.productionNote ?? ''} onChange={event => setField('productionNote', event.target.value)} />
+      </details>
       {dirty && <div className="inspector-actions"><button className="primary" disabled={busy} onClick={save}>保存修改</button><button disabled={busy} onClick={() => { setDraft({}); setError('') }}>放弃草稿</button></div>}
     </section>
     {!!asset.statePrompts?.length && <section className="inspector-state-prompts" aria-label="分状态成品提示词">

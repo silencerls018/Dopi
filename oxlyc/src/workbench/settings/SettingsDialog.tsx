@@ -16,6 +16,7 @@ import { CrewCollaborationSection } from './CrewCollaborationSection'
 import { PreviewCacheSection } from './PreviewCacheSection'
 import { GpuAccelerationSection } from './GpuAccelerationSection'
 import { CanvasPetSection } from './CanvasPetSection'
+import { CanvasThemePicker } from '../generationCanvas/components/CanvasThemePicker'
 import { WorkAnimationSection } from './WorkAnimationSection'
 import { SelectionFocusSection } from './SelectionFocusSection'
 import { ConnectionHighlightSection } from './ConnectionHighlightSection'
@@ -178,6 +179,7 @@ export function SettingsDialog({ onClose, initialTab = 'file' }: { onClose: () =
                 <NotificationSettingsSection />
                 <PreviewCacheSection />
                 <SettingsGroup title={t('settings.design.general.canvas')}>
+                  <CanvasThemePicker />
                   <CanvasPetSection />
                   <GpuAccelerationSection />
                   <WorkAnimationSection />

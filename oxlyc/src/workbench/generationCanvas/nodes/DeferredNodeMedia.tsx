@@ -1,5 +1,7 @@
 import React from 'react'
 import { enqueueCanvasPreview, useCanvasPerformanceStore } from '../../../media/canvasPerformanceStore'
+import { OriginalRecoveryNotice } from '../../../media/OriginalRecoveryNotice'
+import { canRecoverOriginal } from '../../../media/recoverOriginal'
 import { OxlycImage, type OxlycImageProps } from '../../../design/media'
 import { cn } from '../../../utils/cn'
 import { useDeferredNodeMediaSrc } from './deferredNodeMediaQueue'
@@ -24,6 +26,7 @@ export const DeferredNodeMediaPlaceholder = React.forwardRef<HTMLDivElement, { c
 
 export type DeferredNodeImageProps = Omit<OxlycImageProps, 'src'> & {
   src: string
+  readOnly?: boolean
   previewSrc?: string
   displayWidth?: number
   priority?: boolean
@@ -32,6 +35,7 @@ export type DeferredNodeImageProps = Omit<OxlycImageProps, 'src'> & {
 
 export function DeferredNodeImage({
   src,
+  readOnly = false,
   previewSrc,
   displayWidth,
   priority = false,
@@ -60,8 +64,12 @@ export function DeferredNodeImage({
     })
   const [failedPreviewSrc, setFailedPreviewSrc] = React.useState('')
   const [nativeOnlySrc, setNativeOnlySrc] = React.useState('')
+  const [failedOriginal, setFailedOriginal] = React.useState('')
+  const resetOriginal = React.useCallback(() => { setFailedOriginal(''); setNativeOnlySrc('') }, [])
+  React.useEffect(() => { setFailedOriginal('') }, [src])
+  const unavailable = performanceMode && performancePreview?.sourceUnavailable === true
   const normalizedPreviewSrc = previewSrc?.trim() || ''
-  const resolvedSrc = performanceMode && performancePreview?.status !== 'failed'
+  const resolvedSrc = unavailable ? '' : performanceMode && performancePreview?.status !== 'failed'
     ? performancePreview?.result?.url || ''
     : shouldUsePreview && failedPreviewSrc !== normalizedPreviewSrc ? normalizedPreviewSrc : src
   const credentials = props.crossOrigin === 'use-credentials' ? 'include' : 'same-origin'
@@ -79,6 +87,9 @@ export function DeferredNodeImage({
     if (onPreviewAspectRatio?.(width / height) === false && !cached) setFailedPreviewSrc(normalizedPreviewSrc)
   }
   const hideUntilReady = media.loading && !media.hasLoadedMedia
+  if (unavailable || (failedOriginal && failedOriginal === src && performancePreview?.status !== 'ready')) {
+    return <OriginalRecoveryNotice key={src} url={src} unavailable={unavailable} readOnly={readOnly} onRecovered={resetOriginal} />
+  }
   return (
     <>
       {hideUntilReady || (performanceMode && !resolvedSrc) ? <DeferredNodeMediaPlaceholder ref={media.placeholderRef} className={placeholderClassName} /> : null}
@@ -116,6 +127,7 @@ export function DeferredNodeImage({
               setFailedPreviewSrc(normalizedPreviewSrc)
               return
             }
+            if (showingFullResolution && canRecoverOriginal(src)) setFailedOriginal(src)
             onError?.(event)
           }}
         />

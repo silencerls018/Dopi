@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import { dramaVideoAssetDirectory, type DramaVideoAsset } from '../../../electron/shared/drama/videoAssetDirectory'
+import { dramaVideoAssetDirectory, removedDramaAssets, type DramaVideoAsset } from '../../../electron/shared/drama/videoAssetDirectory'
+import { retainedMedia } from './useAssetBrowserPool'
+import { mergeVideoAssetCatalog } from '../project/videoAssetCatalog'
+import { resolveVideoAssetPrompt } from '../project/videoAssetPrompts'
 import { addManualAsset } from '../../../electron/shared/drama/sceneSupplements'
 import type { DramaLibrary } from '../../../electron/shared/drama/model'
 import { sceneCharacterLooks } from '../project/videoAssetCatalog'
@@ -30,6 +33,41 @@ function magic(rows: DramaVideoAsset[], local = node) {
 
 describe('video reference directory consumers', () => {
   const empty: DramaLibrary = { version: 1, title: '新项目', assets: [], scenes: [] }
+
+  it.each([['scene', '老车站', '夜晚'], ['prop', '青铜剑', '破损'], ['character', '林岚', '淋雨']] as const)(
+    'uses a manual %s state for that episode only, even with the original on the canvas', (category, name, variant) => {
+      const scenes = ['1-1', '2-1'].map(id => ({ id, name: id, fragments: [] }))
+      const base = addManualAsset({ ...empty, scenes }, { category, name }, ['1-1', '2-1'], '')
+      const version = name + '（' + variant + '）'
+      const state = addManualAsset(base.library, { category, name: version, variant, lookKind: 'state', lookOfId: base.assetId }, ['2-1'], '')
+      const cards = dramaVideoAssetDirectory({ library: state.library, generation: {
+        [base.assetId]: { selected: { projectId: 'p', url: firstUrl } },
+        [state.assetId]: { selected: { projectId: 'p', url: nextUrl } },
+      } }, 'p')
+      const local = { ...node, title: name, meta: { dramaAssetId: base.assetId, dramaDisplayName: name, assetType: category } }
+      const shot = { ...target, prompt: '@' + name }
+      for (const [scene, id, url] of [['1-1', base.assetId, firstUrl], ['2-1', state.assetId, nextUrl]]) {
+        const sceneLooks = sceneCharacterLooks(cards, 'canvas', scene)
+        expect(sceneLooks.get(name)).toEqual(new Set([id]))
+        const [intent] = manualReferenceIntents(shot, [shot, local], [], magic(cards, local), sceneLooks, 'p')
+        expect(manualLinkCandidate(intent)?.url).toBe(url)
+        const catalog = mergeVideoAssetCatalog(cards, [{ id: 'canvas', name: scene, nodes: [local] }])
+        const resolve = (tag: string) => resolveVideoAssetPrompt({ prompt: '[素材引用]\n@' + tag + '；' }, catalog, scene, 'canvas')
+        expect(resolve(name).meta.videoAssetBindings?.[0].id).toBe(id)
+        expect(resolve(version).meta.videoAssetBindings?.[0].id).toBe(state.assetId)
+      }
+    })
+
+  it('lists local deleted media only in the project browser and rejects foreign paths', () => {
+    const { library, assetId } = addManualAsset(empty, { category: 'prop', name: '剑' }, [], '')
+    const selected = { projectId: 'p', url: firstUrl }
+    const doc = { library: { ...library, assets: library.assets.map(a => ({ ...a, archived: true, userDeleted: true as const })) },
+      generation: { [assetId]: { selected, history: [selected, { ...selected, url: nextUrl }, { ...selected, url: 'oxlyc-local://asset/q/a.png' }] } } }
+    expect(dramaVideoAssetDirectory(doc, 'p')).toEqual([])
+    const media = retainedMedia('p', removedDramaAssets(doc, 'p'))
+    expect(media.map(row => row.renderUrl)).toEqual([firstUrl, nextUrl])
+    expect(media.every(row => !row.dramaAsset)).toBe(true)
+  })
 
   it.each([['character', 'Elena Ross'], ['scene', '旧车站'], ['prop', '铜钥匙']] as const)(
     'offers a manual %s without a script in both @ and smart link after importing a picture', (category, name) => {

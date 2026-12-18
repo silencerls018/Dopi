@@ -5,6 +5,7 @@ import { projectDirById, sanitizeName } from '../projects/repository'
 import { moveAssetFile, type LocalAssetRecord } from '../assets/projectAssetStore'
 import { patchAudioClassifications } from '../assets/audioClassifications'
 import { broadcastAssetsUpdated } from '../assets/assetEvents'
+import { parseOxlycLocalAssetUrl } from '../shared/oxlycLocalAssetUrl'
 import { probeMediaMetadata } from '../export/mediaProbe'
 import { resolveFfmpegPath } from '../export/ffmpegPath'
 // This resolver handles local project URLs and bounded remote downloads for any media type.
@@ -55,7 +56,10 @@ export async function trimAudio(input: AudioTrimInput, signal?: AbortSignal): Pr
       kind: 'imported', source: 'audio-trim', trimStartSeconds: start, trimEndSeconds: Math.min(end, duration),
     }) as LocalAssetRecord
     if (input.audioTag === 'music' || input.audioTag === 'voice' || input.audioTag === 'sound') {
-      patchAudioClassifications({ projectId, updates: { [published.data.relativePath]: input.audioTag } })
+      // Match the library's URL identity: a stable media key for managed projects, a path for older ones.
+      const target = parseOxlycLocalAssetUrl(published.data.url)
+      if (target?.projectId !== projectId) throw new Error('Invalid trimmed audio location')
+      patchAudioClassifications({ projectId, updates: { [target.relativePath]: input.audioTag } })
       broadcastAssetsUpdated(projectId)
     }
     return { url: published.data.url, name: published.name, durationSeconds: result.durationSeconds }

@@ -1,0 +1,154 @@
+/* Paint the strand inside the existing one-pixel border. This leaves the hit
+   areas, the zoom menu's overflow and the camera's measurements untouched. */
+.generation-canvas-v2[data-canvas-theme='flow'] :is(
+  .canvas-scene-switcher,
+  .generation-canvas-v2__zoom-bar,
+  .generation-canvas-v2__background-controls,
+  .generation-canvas-v2__selection-toolbar,
+  .orb-board-controls
+),
+.workbench-shell[data-canvas-shell='flow'] .workbench-generation__ai .generation-canvas-v2-assistant__launcher {
+  border-color: transparent;
+  border-radius: min(25%, 46px) 15px min(25%, 48px) 17px / 16px 55% 18px 55%;
+  background:
+    linear-gradient(112deg, var(--flow-panel), var(--flow-deep) 68%, var(--flow-panel)) padding-box,
+    linear-gradient(131deg,
+      var(--flow-edge), color-mix(in srgb, var(--flow-aqua) 58%, transparent) 12%,
+      transparent 34% 50%, color-mix(in srgb, var(--flow-iris) 37%, transparent) 72%,
+      color-mix(in srgb, var(--flow-rose) 61%, transparent) 91%, var(--flow-edge)) border-box;
+  box-shadow: var(--oxlyc-shadow-sm);
+}
+
+.generation-canvas-v2[data-canvas-theme='flow'] .canvas-scene-switcher > button {
+  border-color: transparent;
+  border-radius: 16px 7px;
+}
+
+.generation-canvas-v2[data-canvas-theme='flow'] .canvas-scene-switcher > button + button {
+  position: relative;
+}
+
+.generation-canvas-v2[data-canvas-theme='flow'] .canvas-scene-switcher > button + button::before {
+  content: '';
+  position: absolute;
+  inset: 6px auto 6px -1px;
+  width: 1px;
+  transform: skewX(-9deg);
+  background: linear-gradient(transparent, var(--flow-edge) 30% 70%, transparent);
+  pointer-events: none;
+}
+
+.generation-canvas-v2[data-canvas-theme='flow'] .generation-canvas-v2__zoom-bar input[type='range'] {
+  accent-color: var(--flow-iris);
+}
+
+.generation-canvas-v2[data-canvas-theme='flow'] :is(
+  .generation-canvas-v2__zoom-bar .tc-workbench-button,
+  .generation-canvas-v2__background-controls button,
+  .orb-board-controls button
+) {
+  border-radius: 16px 9px;
+}
+
+.generation-canvas-v2[data-canvas-theme='flow'] :is(
+  .generation-canvas-v2__zoom-bar .tc-workbench-button:is([aria-pressed='true'], [aria-expanded='true']),
+  .generation-canvas-v2__background-controls .generation-canvas-v2__starfield-toggle:is([data-active='true'], [aria-expanded='true']),
+  .canvas-scene-switcher__trigger[aria-expanded='true'],
+  .orb-board-tabs button[aria-selected='true']
+) {
+  background: linear-gradient(112deg,
+    color-mix(in srgb, var(--flow-aqua) 17%, var(--flow-panel)),
+    color-mix(in srgb, var(--flow-iris) 13%, var(--flow-deep)));
+  color: var(--flow-aqua);
+  border-color: transparent;
+}
+
+/* The board's filters sit directly over artwork, so give the active label a
+   solid underlay and taper the mark below it clear of the count. */
+.generation-canvas-v2[data-canvas-theme='flow'] .orb-board-tabs button {
+  border-radius: 20px 9px;
+  outline-offset: -2px;
+}
+
+.generation-canvas-v2[data-canvas-theme='flow'] .orb-board-tabs button[aria-selected='true']::after {
+  content: '';
+  position: absolute;
+  inset: auto 10% 1px 7%;
+  height: 5px;
+  border-radius: 50%;
+  border-bottom: 1px solid var(--flow-aqua);
+  mask-image: linear-gradient(90deg, transparent, black 26%, transparent);
+  pointer-events: none;
+}
+
+/* The frame belongs to the picture or video card, outside the existing
+   thumbnail crop. Keep the selected outline distinct from a hover glint. */
+.generation-canvas-v2[data-canvas-theme='flow'] .orb-board-node:is([data-kind='image'], [data-kind='video']) {
+  --card-glint: var(--flow-aqua);
+  border-radius: 22px 9px 24px 10px;
+  border-color: transparent;
+  background:
+    linear-gradient(148deg, var(--flow-panel), var(--flow-deep)) padding-box,
+    linear-gradient(146deg, var(--card-glint), transparent 24% 72%, var(--flow-iris) 90%, var(--flow-rose)) border-box;
+  box-shadow: var(--oxlyc-shadow-sm);
+
+  &[data-kind='video'] { --card-glint: var(--flow-rose); }
+  &:hover { border-color: var(--flow-edge); }
+  &:is(:focus-visible, [data-selected='true']) { outline-color: var(--flow-aqua); }
+  & .orb-board-node-title { color: var(--oxlyc-ink-80); }
+  & footer > span { color: var(--card-glint); }
+  & footer button:hover {
+    border-radius: 11px 5px;
+    background: color-mix(in srgb, var(--card-glint) 12%, transparent);
+    color: var(--card-glint);
+  }
+}
+
+/* Scene and media menus live in portals and carry their owner's theme. */
+.generation-canvas-v2[data-canvas-theme='flow'] :is(
+  .generation-canvas-v2__stage > .canvas-node-menu,
+  .generation-canvas-v2__minimap,
+  #canvas-tidy-menu
+),
+:is(.canvas-scene-menu, .orb-asset-menu)[data-canvas-theme='flow'] {
+  border-color: transparent;
+  border-radius: 19px 9px 22px 10px;
+  background:
+    linear-gradient(142deg, var(--flow-panel), var(--flow-deep)) padding-box,
+    linear-gradient(142deg,
+      color-mix(in srgb, var(--flow-aqua) 62%, transparent), var(--flow-edge) 21% 74%,
+      color-mix(in srgb, var(--flow-iris) 58%, transparent)) border-box;
+}
+
+.generation-canvas-v2[data-canvas-theme='flow'] .generation-canvas-v2__stage > .canvas-node-menu .canvas-node-menu__separator {
+  background: linear-gradient(90deg, transparent, var(--flow-edge) 20% 65%, transparent);
+}
+
+.generation-canvas-v2[data-canvas-theme='flow'] :is(
+  .generation-canvas-v2__stage > .canvas-node-menu .canvas-node-menu__item,
+  #canvas-tidy-menu [role='menuitem']
+):is(:hover, :focus-visible),
+:is(.canvas-scene-menu, .orb-asset-menu)[data-canvas-theme='flow'] [role='menuitem']:enabled:is(:hover, :focus-visible) {
+  border-radius: 15px 7px;
+  background: linear-gradient(112deg,
+    color-mix(in srgb, var(--flow-aqua) 14%, transparent),
+    color-mix(in srgb, var(--flow-iris) 8%, transparent));
+}
+
+@media (hover: hover) {
+  .generation-canvas-v2[data-canvas-theme='flow'] :is(
+    .canvas-scene-switcher > button,
+    .generation-canvas-v2__zoom-bar .tc-workbench-button,
+    .generation-canvas-v2__background-controls button,
+    .orb-board-controls button,
+    .orb-board-tabs button
+  ):hover:enabled:not([aria-disabled='true']) {
+    color: var(--flow-aqua);
+    background-color: var(--flow-panel);
+    box-shadow: inset 0 -1px color-mix(in srgb, var(--flow-aqua) 55%, transparent);
+  }
+
+  .workbench-shell[data-canvas-shell='flow'] .workbench-generation__ai .generation-canvas-v2-assistant__launcher:hover {
+    box-shadow: 0 2px 15px color-mix(in srgb, var(--flow-iris) 19%, transparent);
+  }
+}

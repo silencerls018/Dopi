@@ -1,9 +1,11 @@
 import { uiText } from '../../../../electron/i18n/uiText'
 import { useTranslation } from 'react-i18next'
+import { IconClipboard } from '@tabler/icons-react'
 import type { GenerationNodeKind } from '../model/generationCanvasTypes'
 import type { ConnectionAnchorSide } from '../store/canvasStoreTypes'
 import { cn } from '../../../utils/cn'
 import { NodeAddMenu } from './CanvasToolbar'
+import { CanvasMenuShortcut } from './NodeCopyMenuItems'
 import type { CanvasContextNodeMenu } from './useCanvasContextNodeMenu'
 import { DotMatrixIcon } from '../../../ui/app-shell/DotMatrixIcon'
 import { categoryCreationKinds } from '../model/categoryCreationPolicy'
@@ -18,6 +20,7 @@ export function CanvasNodeCreationMenus(props: {
   contextMenu: CanvasContextNodeMenu | null
   connectionMenu: CanvasConnectionCreateMenu | null
   onAddContextNode: (kind: GenerationNodeKind, menu: CanvasContextNodeMenu) => void
+  onPasteNodes?: (menu: CanvasContextNodeMenu) => void
   onUpload: (menu: CanvasContextNodeMenu) => void
   onImportDocument?: (menu: CanvasContextNodeMenu) => void
   connectionKinds: GenerationNodeKind[]
@@ -32,11 +35,19 @@ export function CanvasNodeCreationMenus(props: {
     <>
       {contextMenu ? (
         <NodeAddMenu className={cn('generation-canvas-v2__context-node-menu', 'z-[50]')} style={{ left: contextMenu.stageX, top: contextMenu.stageY }} kinds={contextKinds}
-          topAction={!contextKinds && props.onImportDocument ? {
-            label: t('generationCommon.scriptDocument.import'),
-            icon: <DotMatrixIcon name="tasks" />,
-            onSelect: () => props.onImportDocument?.(contextMenu),
-          } : undefined}
+          topActions={[
+            ...(props.onPasteNodes ? [{
+              label: t('generationCommon.nodeTag.paste'),
+              icon: <IconClipboard />,
+              shortcut: <CanvasMenuShortcut letter="V" />,
+              onSelect: () => props.onPasteNodes?.(contextMenu),
+            }] : []),
+            ...(!contextKinds && props.onImportDocument ? [{
+              label: t('generationCommon.scriptDocument.import'),
+              icon: <DotMatrixIcon name="tasks" />,
+              onSelect: () => props.onImportDocument?.(contextMenu),
+            }] : []),
+          ]}
           onPointerDown={(event) => event.stopPropagation()} onContextMenu={(event) => event.preventDefault()}
           onAddNode={(kind) => onAddContextNode(kind, contextMenu)} onUpload={() => onUpload(contextMenu)} />
       ) : null}

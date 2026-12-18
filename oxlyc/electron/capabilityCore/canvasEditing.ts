@@ -3,7 +3,8 @@ import { setNodePrompt, type CanvasSnapshot, type CanvasNode } from './canvasGra
 import type { ProjectGateway } from './gateway'
 import { rejectShotOriginParams } from '../shared/shotBlockingOrigin'
 import { organizeByCategory } from './organizeCanvasLayout'
-import { getCanvasLayoutProtection } from '../shared/canvasWorkflowLayout'
+import { getCanvasLayoutProtection, planCanvasInsertion } from '../shared/canvasWorkflowLayout'
+import { CANVAS_COLUMN_GAP, NODE_RENDER_SAFETY, packCanvasGrid, storedFootprint } from '../shared/canvasInsertionGeometry'
 import { CanvasOperationRejected } from '../shared/canvasOperationRejected'
 
 type Row = Record<string, unknown>
@@ -26,6 +27,42 @@ function nodesFor(snapshot: CanvasSnapshot, value: unknown, writable = true): Ca
     if (writable && node.locked) throw new Error(`节点已锁定，请先在画布解锁: ${node.title || id}`)
     return node
   })
+}
+
+function layoutSelection(snapshot: CanvasSnapshot, members: CanvasNode[], op: Row) {
+  // Keep legacy x/y and the published position field equally strict.
+  const position = op.position === undefined ? undefined : row(op.position)
+  const px = position ? number(position.x) : undefined, py = position ? number(position.y) : undefined
+  const ox = op.x === undefined ? px : number(op.x), oy = op.y === undefined ? py : number(op.y)
+  if ((px !== undefined && ox !== px) || (py !== undefined && oy !== py)) throw new Error('layout 的 position 与 x/y 坐标冲突，请只提供一个一致的起点')
+  const explicit = ox !== undefined || oy !== undefined
+  const anchor = {
+    x: ox ?? Math.min(...members.map(node => node.position.x)),
+    y: oy ?? Math.min(...members.map(node => node.position.y)),
+  }
+  if (op.columns === undefined && op.gap === undefined) {
+    // An explicit origin is a placement request. Otherwise keep each category
+    // near the original selection and avoid all cards outside the selection.
+    return planCanvasInsertion(explicit ? { ...snapshot, nodes: members } : snapshot, new Set(members.map(n => n.id)), {
+      anchor: explicit ? anchor : undefined, anchorToNodes: true,
+    })
+  }
+
+  // Explicit grid coordinates follow request order, including a requested gap of zero.
+  const gap = op.gap === undefined ? undefined : number(op.gap)
+  const columns = op.columns === undefined ? members.length : number(op.columns)
+  if (!Number.isInteger(columns) || columns < 1 || (gap !== undefined && gap < 0)) throw new Error('列数或间距无效')
+  const { positions } = packCanvasGrid(members, Infinity, columns, node => {
+    const size = snapshot.capabilityLayout?.sizes[node.id] ?? (gap !== undefined ? node.size : undefined)
+    const box = size ?? storedFootprint(node)
+    const reserve = size ? 0 : NODE_RENDER_SAFETY
+    return { width: box.width - reserve + (gap ?? CANVAS_COLUMN_GAP), height: box.height - reserve + (gap ?? NODE_RENDER_SAFETY) }
+  })
+  for (const point of positions.values()) {
+    point.x += anchor.x
+    point.y += anchor.y
+  }
+  return positions
 }
 
 /** Validate and apply an entire edit batch to a clone, then commit once via the existing undo/save bridge. */
@@ -51,12 +88,15 @@ export function editCanvas(snapshot: CanvasSnapshot, operations: unknown): { sna
       results.push(summary)
       continue
     }
-    changed = true
+    if (op.type !== 'layout') changed = true
     if (op.type === 'update') {
       let node = nodesFor(next, [op.nodeId])[0]
       if (op.prompt !== undefined) {
         if (typeof op.prompt !== 'string') throw new Error('提示词必须是文本')
+        // setNodePrompt returns a document clone without transient renderer measurements.
+        const layout = next.capabilityLayout
         next = setNodePrompt(next, node.id, op.prompt).snapshot
+        if (layout) next.capabilityLayout = layout
         node = next.nodes.find(item => item.id === node.id)!
       }
       if (op.title !== undefined) {
@@ -68,6 +108,7 @@ export function editCanvas(snapshot: CanvasSnapshot, operations: unknown): { sna
         const s = row(op.size), width = number(s.width), height = number(s.height)
         if (width < 80 || height < 40 || width > 10000 || height > 10000) throw new Error('节点尺寸超出范围')
         node.size = { width, height }
+        if (next.capabilityLayout) next.capabilityLayout.sizes[node.id] = node.size
       }
       if (op.references !== undefined) {
         if (!Array.isArray(op.references) || op.references.some(value => typeof value !== 'string')) throw new Error('引用必须是 URL 列表')
@@ -85,8 +126,9 @@ export function editCanvas(snapshot: CanvasSnapshot, operations: unknown): { sna
       results.push({ nodeId: node.id })
     } else if (op.type === 'duplicate') {
       const sources = nodesFor(next, op.nodeIds, false), mapping = new Map<string, string>()
-      const offset = op.offset === undefined ? { x: 40, y: 40 } : row(op.offset)
-      const dx = number(offset.x), dy = number(offset.y)
+      const offset = op.offset === undefined ? undefined : row(op.offset)
+      const dx = offset ? number(offset.x) : 0, dy = offset ? number(offset.y) : 0
+      const copies: CanvasNode[] = []
       for (const node of sources) {
         const id = `node-${randomUUID()}`; mapping.set(node.id, id)
         const copy = structuredClone(node)
@@ -94,11 +136,18 @@ export function editCanvas(snapshot: CanvasSnapshot, operations: unknown): { sna
           delete copy.meta.shotBlockingFirstInScene
           delete copy.meta.shotBlockingNewSpace
         }
-        next.nodes.push({ ...copy, id, groupId: undefined, locked: false,
+        const measured = next.capabilityLayout?.sizes[node.id]
+        if (next.capabilityLayout && measured) next.capabilityLayout.sizes[id] = measured
+        copies.push({ ...copy, id, groupId: undefined, locked: false,
           status: node.status === 'running' || node.status === 'queued' ? 'idle' : node.status,
           position: { x: node.position.x + dx, y: node.position.y + dy } })
       }
+      next.nodes.push(...copies)
       next.edges.push(...next.edges.filter(edge => mapping.has(edge.source) && mapping.has(edge.target)).map(edge => ({ ...edge, id: `edge-${randomUUID()}`, source: mapping.get(edge.source)!, target: mapping.get(edge.target)! })))
+      if (!offset) {
+        const positions = planCanvasInsertion(next, new Set(mapping.values()), { preserveRelative: true })
+        for (const copy of copies) copy.position = positions.get(copy.id)!
+      }
       results.push({ copies: Object.fromEntries(mapping) })
     } else if (op.type === 'disconnect') {
       const edgeIds = ids(op.edgeIds)
@@ -142,8 +191,7 @@ export function editCanvas(snapshot: CanvasSnapshot, operations: unknown): { sna
       results.push({ removedGroupId: group.id })
     } else if (op.type === 'layout') {
       const members = nodesFor(next, op.nodeIds, false)
-      // A hand-specified grid is atomic: silently dropping a cell would change the
-      // ordering of the remaining cells. Check both sides of any regrouping in this batch.
+      // The selection is atomic. Check both sides of any regrouping in this batch.
       protectedBefore ??= getCanvasLayoutProtection(snapshot)
       if (membershipChanged) protectedNow ??= getCanvasLayoutProtection(next)
       const blocked = members.find(node => protectedBefore?.has(node.id) || protectedNow?.has(node.id))
@@ -152,21 +200,12 @@ export function editCanvas(snapshot: CanvasSnapshot, operations: unknown): { sna
         const reason = blocked.locked ? '已锁定' : '暂不能移动，节点或所在分组已锁定或有未完成任务'
         throw new CanvasOperationRejected(`「${name}」${reason}。本批未执行，请只排列其余可移动节点。`, 'layout_protected')
       }
-      const gap = op.gap === undefined ? 40 : number(op.gap)
-      const columns = op.columns === undefined ? members.length : number(op.columns)
-      if (!Number.isInteger(columns) || columns < 1 || gap < 0) throw new Error('列数或间距无效')
-      // position is the published schema; x/y remain accepted for existing callers.
-      // Never silently ignore either spelling or choose one conflicting anchor.
-      const position = op.position === undefined ? undefined : row(op.position)
-      const px = position ? number(position.x) : undefined, py = position ? number(position.y) : undefined
-      const ox = op.x === undefined ? px : number(op.x), oy = op.y === undefined ? py : number(op.y)
-      if ((px !== undefined && ox !== px) || (py !== undefined && oy !== py)) throw new Error('layout 的 position 与 x/y 坐标冲突，请只提供一个一致的起点')
-      const x = ox ?? Math.min(...members.map(node => node.position.x))
-      let y = oy ?? Math.min(...members.map(node => node.position.y))
-      for (let start = 0; start < members.length; start += columns) {
-        let left = x, height = 0
-        for (const node of members.slice(start, start + columns)) { node.position = { x: left, y }; left += (node.size?.width || 340) + gap; height = Math.max(height, node.size?.height || 280) }
-        y += height + gap
+      const positions = layoutSelection(next, members, op)
+      for (const node of members) {
+        const point = positions.get(node.id)!
+        if (point.x === node.position.x && point.y === node.position.y) continue
+        node.position = point
+        changed = true
       }
       results.push({ arrangedNodeIds: members.map(node => node.id) })
     } else throw new Error(`不支持的画布操作: ${String(op.type)}`)
@@ -177,7 +216,8 @@ export function editCanvas(snapshot: CanvasSnapshot, operations: unknown): { sna
 }
 
 export async function editProjectCanvas(gateway: ProjectGateway, operations: unknown): Promise<{ results: Row[] }> {
-  const layout = Array.isArray(operations) && operations.some(op => op?.type === 'organize_by_category' || op?.type === 'layout')
+  const layout = Array.isArray(operations) && operations.some(op =>
+    op?.type === 'organize_by_category' || op?.type === 'layout' || (op?.type === 'duplicate' && op.offset === undefined))
   const before = layout ? await gateway.readDoc(undefined, { forLayout: true }) : await gateway.readDoc()
   const result = editCanvas(before, operations)
   if (result.snapshot !== before) await gateway.apply(result.snapshot, before)

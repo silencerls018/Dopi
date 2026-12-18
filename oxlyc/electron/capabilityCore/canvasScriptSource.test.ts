@@ -32,6 +32,15 @@ beforeEach(() => {
 afterEach(() => fs.rmSync(root, { recursive: true, force: true }))
 
 describe('director screenplay from a canvas text node', () => {
+  it('uses the same edited text and line breaks as the assistant', async () => {
+    const body = '第一场\n门响。\n乙转头。'
+    canvas.nodes[0].contentJson = { type: 'doc', content: body.split('\n').map(line =>
+      ({ type: 'paragraph', content: [{ type: 'text', text: line }] })) }
+    const { workRef } = await start({ ...source, version: canvasPromptVersion(body) })
+    const work = readWork(root, caller.projectId, workRef)
+    expect(fs.readFileSync(path.join(root, work.source.path), 'utf8')).toBe(body)
+    expect(gateway.apply).not.toHaveBeenCalled()
+  })
   it('freezes the original beyond page one, binds absolute line citations and never edits the canvas', async () => {
     const {workRef} = await start(source)
     expect(gateway.readDoc).toHaveBeenCalledWith('scene')

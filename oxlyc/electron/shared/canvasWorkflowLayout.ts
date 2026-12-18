@@ -1,5 +1,5 @@
 import { CanvasOperationRejected } from './canvasOperationRejected'
-import { NODE_RENDER_SAFETY as GAP, storedFootprint } from './canvasInsertionGeometry'
+import { CANVAS_COLUMN_GAP as HORIZONTAL, NODE_RENDER_SAFETY as GAP, storedFootprint, visibleInsertionPosition } from './canvasInsertionGeometry'
 import { canvasLayoutProtection } from './canvasLayoutProtection'
 import { indexGroupLayoutLocks } from './groupLayoutLocks'
 import { MAX_ROW, arrangeBlocks, combine, shelf, type Block, type Point, type Relation } from './canvasWorkflowGraph'
@@ -167,9 +167,10 @@ function linksFor(graph: Graph) {
   return links
 }
 
-function intersect(a: Rect, b: Rect, margin = 0) {
-  return a.x < b.x + b.width + margin && b.x < a.x + a.width + margin &&
-    a.y < b.y + b.height + margin && b.y < a.y + a.height + margin
+function intersect(a: Rect, b: Rect, spacing = false) {
+  const dx = spacing ? HORIZONTAL : 0, dy = spacing ? GAP : 0
+  return a.x < b.x + b.width + dx && b.x < a.x + a.width + dx &&
+    a.y < b.y + b.height + dy && b.y < a.y + a.height + dy
 }
 
 function frame(content: Rect, group?: Group): Rect {
@@ -183,9 +184,10 @@ function frame(content: Rect, group?: Group): Rect {
 
 // Measure both nodes and the frames that the UI draws around them. Parent/child
 // containment is intentional, so only compare siblings at each level.
-function inspectBoxes(roots: Branch[], positions: Map<string, Point>, sizes: Map<string, Size>) {
+function inspectBoxes(roots: Branch[], positions: Map<string, Point>, sizes: Map<string, Size>, measureOnly = false) {
   let overlaps = 0
   function count(boxes: Rect[]) {
+    if (measureOnly) return
     const sorted = boxes.slice().sort((a, b) => a.x - b.x)
     for (let i = 0; i < sorted.length; i++) {
       const a = sorted[i]
@@ -215,15 +217,15 @@ function inspectBoxes(roots: Branch[], positions: Map<string, Point>, sizes: Map
 // A dependency on a fixed group can constrain the available horizontal range.
 // If no such range exists (two fixed ends too close), preserve the protected
 // positions and favour a clear row below over covering either endpoint.
-function findSpace(block: Block, y: number, occupied: Rect[], min: number, max: number): Point {
-  const start = min <= max ? Math.max(min, Math.min(max, ORIGIN)) : ORIGIN
-  const limit = Math.min(max, Math.max(start, ORIGIN + MAX_ROW - block.width))
+function findSpace(block: Size, y: number, occupied: Rect[], min: number, max: number, originX = ORIGIN): Point {
+  const start = min <= max ? Math.max(min, Math.min(max, originX)) : originX
+  const limit = Math.min(max, Math.max(start, originX + MAX_ROW - block.width))
   let x = start
   for (;;) {
     const box = { x, y, width: block.width, height: block.height }
-    const obstacle = occupied.find(r => intersect(box, r, GAP))
+    const obstacle = occupied.find(r => intersect(box, r, true))
     if (!obstacle) return { x, y }
-    const next = obstacle.x + obstacle.width + GAP
+    const next = obstacle.x + obstacle.width + HORIZONTAL
     if (next > x && next <= limit) x = next
     else {
       const nextRow = Math.max(y + GAP, obstacle.y + obstacle.height + GAP)
@@ -232,6 +234,73 @@ function findSpace(block: Block, y: number, occupied: Rect[], min: number, max: 
       x = start
     }
   }
+}
+
+/** Shared by automatic drafts, single-node gestures and rigid clipboard copies.
+ * Inputs exclude the gap, just like measured Tidy footprints. */
+export function findCanvasInsertionOrigin(anchor: Point, size: Size, occupied: Rect[], view?: Rect): Point {
+  if (!view) return findSpace(size, anchor.y, occupied, -Infinity, Infinity, anchor.x)
+  const footprint = { width: Math.ceil(size.width) + HORIZONTAL, height: Math.ceil(size.height) + GAP }
+  const viewWidth = view.width + HORIZONTAL - GAP
+  const start = visibleInsertionPosition(anchor, footprint,
+    occupied.map(r => ({ ...r, width: r.width + HORIZONTAL, height: r.height + GAP })), { ...view, width: viewWidth })
+  if (!occupied.some(rect => intersect({ ...start, ...size }, rect, true))) return start
+  // The viewport is full. Restart from a stable origin and wrap onto new
+  // rows instead of drifting offscreen from a least-overlap sample.
+  const left = Math.max(view.x, Math.min(anchor.x, view.x + Math.max(0, viewWidth - footprint.width)))
+  const top = Math.max(view.y, Math.min(anchor.y, view.y + Math.max(0, view.height - footprint.height)))
+  const max = Math.max(left + size.width + HORIZONTAL, view.x + view.width - size.width)
+  return findSpace(size, top, occupied, -Infinity, max, left)
+}
+
+/** Tidy only the new graph. Translate it as a unit per visible category, using
+ * the old cards and group frames solely as obstacles, never as tidy targets. */
+export function planCanvasInsertion(graph: Graph, newIds: ReadonlySet<string>, options: {
+  anchor?: Point
+  viewport?: (categoryId: string) => Rect | undefined
+  /** Duplicating a selection preserves its internal arrangement. */
+  preserveRelative?: boolean
+  /** Local tidy keeps the first card, rather than the outer frame, anchored. */
+  anchorToNodes?: boolean
+} = {}) {
+  // Fresh outputs may already be queued. They have no previous position to
+  // protect. Existing members, including members of locked groups, stay put.
+  const drafts = graph.nodes.filter(n => newIds.has(n.id)).map(n => ({ ...n, locked: false, status: 'idle', runs: undefined }))
+  const categories = new Set(drafts.map(category))
+  const nodes = graph.nodes.filter(n => categories.has(category(n)))
+  const groups = graph.groups ?? []
+  const sizes = new Map(nodes.map(n => [n.id, sizeOf(n, graph)]))
+  const previous = new Map(nodes.map(n => [n.id, n.position]))
+  const positions = options.preserveRelative ? new Map(drafts.map(n => [n.id, n.position])) : planCanvasLayout({
+    nodes: drafts, groups: groups.map(g => ({ ...g, layoutLocked: false })),
+    edges: graph.edges.filter(e => newIds.has(e.source) && newIds.has(e.target)),
+    capabilityLayout: graph.capabilityLayout && { sizes: graph.capabilityLayout.sizes, busyNodeIds: [] },
+  }).positions
+  for (const key of categories) {
+    const local = nodes.filter(n => category(n) === key)
+    const frames = groups.filter(g => category(g) === key)
+    const boxes = (fresh: boolean) => inspectBoxes(
+      hierarchy(local.filter(n => newIds.has(n.id) === fresh), frames), fresh ? positions : previous, sizes, true,
+    ).regions.map(region => region.rect)
+    const occupied = boxes(false), incoming = boxes(true)
+    const x = Math.min(...incoming.map(b => b.x)), y = Math.min(...incoming.map(b => b.y))
+    const size = { width: Math.max(...incoming.map(b => b.x + Math.ceil(b.width))) - x,
+      height: Math.max(...incoming.map(b => b.y + Math.ceil(b.height))) - y }
+    let anchor = options.anchor ?? { x, y }
+    if (options.anchorToNodes) {
+      const members = local.filter(n => newIds.has(n.id))
+      const align = (axis: keyof Point, edge: number) =>
+        (options.anchor?.[axis] ?? Math.min(...members.map(n => n.position[axis])))
+          - (Math.min(...members.map(n => positions.get(n.id)![axis])) - edge)
+      anchor = { x: align('x', x), y: align('y', y) }
+    }
+    const origin = findCanvasInsertionOrigin(anchor, size, occupied, options.viewport?.(key))
+    for (const node of local) {
+      const p = positions.get(node.id)
+      if (p) positions.set(node.id, { x: origin.x + (p.x - x), y: origin.y + (p.y - y) })
+    }
+  }
+  return positions
 }
 
 /** Simulate the whole edit, verify coordinates, then return just positions. The
@@ -307,9 +376,9 @@ export function planCanvasLayout(graph: Graph, options: Options = {}) {
             if (id === target && placed.has(source)) {
               const p = positions.get(source)!, size = sizes.get(source)!
               if (round) y = Math.max(y, p.y + size.height + GAP - offset.y)
-              else min = Math.max(min, p.x + size.width + GAP - offset.x)
+              else min = Math.max(min, p.x + size.width + HORIZONTAL - offset.x)
             } else if (id === source && placed.has(target) && !round) {
-              max = Math.min(max, positions.get(target)!.x - GAP - sizes.get(id)!.width - offset.x)
+              max = Math.min(max, positions.get(target)!.x - HORIZONTAL - sizes.get(id)!.width - offset.x)
             }
           }
         }

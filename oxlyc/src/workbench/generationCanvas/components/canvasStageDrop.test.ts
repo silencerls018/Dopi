@@ -1,14 +1,16 @@
 import type { DragEvent } from 'react'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { ASSET_LIBRARY_DRAG_MIME, serializeAssetLibraryDrag } from '../../assets/assetLibraryDrag'
-import { getGenerationNodeDefaultSize, getGenerationNodeFootprintSize } from '../model/generationNodeKinds'
+import { WORKSPACE_FILE_DRAG_MIME } from '../../explorer/workspaceFileDrag'
+import { getGenerationNodeDefaultSize, NODE_RENDER_SAFETY } from '../model/generationNodeKinds'
+import { resolveNodeFootprintSize } from '../nodes/nodeSizing'
+import { MAX_NODE_HEIGHT, MAX_NODE_WIDTH } from '../nodes/mediaPreviewSize'
 import { useGenerationCanvasStore } from '../store/generationCanvasStore'
+import { planTidyCategory } from '../store/tidyCanvasLayout'
 import {
   importMarkdownDocumentsToGenerationCanvas,
   handleCanvasStageDrop,
   isMarkdownCanvasFile,
-  layoutAssetLibraryDropPositions,
-  layoutDocumentDropPositions,
   resolveAssetLibraryDropPosition,
 } from './canvasStageDrop'
 
@@ -44,26 +46,24 @@ describe('Markdown canvas files', () => {
   })
 })
 
-describe('layoutDocumentDropPositions', () => {
-  it('lays multiple document drop positions into a non-overlapping grid', () => {
-    const positions = layoutDocumentDropPositions({ x: 120, y: 180 }, 5)
-    const footprint = getGenerationNodeFootprintSize('asset')
-
-    expect(positions).toHaveLength(5)
-    expect(positions[0]).toEqual({ x: 120, y: 180 })
-    expect(positions[1].x - positions[0].x).toBeGreaterThanOrEqual(footprint.width)
-    expect(positions[3].y - positions[0].y).toBeGreaterThanOrEqual(footprint.height)
-
-    for (let i = 0; i < positions.length; i += 1) {
-      for (let j = i + 1; j < positions.length; j += 1) {
-        const separatedX =
-          positions[i].x + footprint.width <= positions[j].x ||
-          positions[j].x + footprint.width <= positions[i].x
-        const separatedY =
-          positions[i].y + footprint.height <= positions[j].y ||
-          positions[j].y + footprint.height <= positions[i].y
-        expect(separatedX || separatedY).toBe(true)
-      }
+describe('canvas drop placement', () => {
+  it('uses the same geometry as Tidy for imported Markdown editors, anchored at the drop', () => {
+    const store = useGenerationCanvasStore.getState()
+    store.restoreSnapshot({ nodes: [], edges: [], groups: [], selectedNodeIds: [] })
+    const basePosition = { x: 120, y: 180 }
+    const docs = Array.from({ length: 8 }, (_, i) => ({ name: `场次${i}.md`, markdown: `# 场次 ${i}` }))
+    importMarkdownDocumentsToGenerationCanvas(docs, { basePosition, categoryId: 'writing' })
+    const state = useGenerationCanvasStore.getState()
+    expect(state.nodes).toHaveLength(docs.length)
+    expect(state.nodes[0].position).toEqual(basePosition)
+    const { positions, summary } = planTidyCategory(state, { mode: 'flow', targetAspect: 1.6 })
+    const first = positions.get(state.nodes[0].id)!
+    expect(summary.beforeOverlapCount).toBe(0)
+    expect(new Set(state.nodes.map(n => n.position.x)).size).toBeGreaterThan(1)
+    expect(new Set(state.nodes.map(n => n.position.y)).size).toBeGreaterThan(1)
+    for (const node of state.nodes) {
+      const tidy = positions.get(node.id)!
+      expect(node.position).toEqual({ x: basePosition.x + tidy.x - first.x, y: basePosition.y + tidy.y - first.y })
     }
   })
 
@@ -116,7 +116,7 @@ describe('asset library canvas drop', () => {
     expect(state.nodes[0]).toMatchObject({
       kind: 'audio',
       title: 'voice',
-      position: { x: 240, y: 156 },
+      position: resolveAssetLibraryDropPosition({ x: 500, y: 200 }, { xRatio: 0.5, yRatio: 0.5 }, 'audio'),
       categoryId: 'audio',
       status: 'success',
       result: { type: 'audio', url: 'oxlyc-local://asset/project-1/assets/voice.wav' },
@@ -125,15 +125,50 @@ describe('asset library canvas drop', () => {
     expect(state.selectedNodeIds).toEqual([state.nodes[0]?.id])
   })
 
-  it('spaces mixed visual and audio assets without overlap', () => {
-    const positions = layoutAssetLibraryDropPositions(
-      { x: 100, y: 100 },
-      [
-        { kind: 'image', name: 'a.png', renderUrl: 'asset://a', origin: { source: 'canvas', nodeId: 'a' } },
-        { kind: 'audio', name: 'b.wav', renderUrl: 'asset://b', origin: { source: 'canvas', nodeId: 'b' } },
-      ],
-    )
-    const audioFootprint = getGenerationNodeFootprintSize('audio')
-    expect(positions[1]!.x - positions[0]!.x).toBeGreaterThanOrEqual(audioFootprint.width)
+  it('anchors a workspace drop at the pointer and reserves room for the preview before it decodes', () => {
+    const store = useGenerationCanvasStore.getState()
+    const anchor = { x: 100, y: 100 }
+    const blocker = store.addNode({ kind: 'asset', categoryId: 'shots', position: { x: 550, y: 100 }, exactPosition: true })
+    const raw = JSON.stringify({ projectId: 'p', relativePath: 'photo.png', name: 'photo.png', kind: 'image' })
+    const drop = (clientX: number) => handleCanvasStageDrop({
+      clientX, clientY: anchor.y,
+      currentTarget: { getBoundingClientRect: () => ({ left: 0, top: 0 }) },
+      dataTransfer: { getData: (type: string) => type === WORKSPACE_FILE_DRAG_MIME ? raw : '', files: [] },
+      preventDefault: () => undefined, stopPropagation: () => undefined,
+    } as unknown as DragEvent<HTMLDivElement>, {
+      readOnly: false, offset: { x: 0, y: 0 }, zoom: 1, activeCategoryId: 'shots',
+    })
+    drop(anchor.x)
+    drop(-1000)
+    const [, shifted, free] = useGenerationCanvasStore.getState().nodes
+    expect(free.position).toEqual({ x: -1000, y: anchor.y })
+    const size = resolveNodeFootprintSize(blocker)
+    expect(shifted.position.x + MAX_NODE_WIDTH <= blocker.position.x || shifted.position.x >= blocker.position.x + size.width
+      || shifted.position.y + MAX_NODE_HEIGHT <= blocker.position.y || shifted.position.y >= blocker.position.y + size.height).toBe(true)
+  })
+
+  it('places mixed media in their workflow lanes and avoids the existing canvas', () => {
+    const store = useGenerationCanvasStore.getState()
+    const anchor = { x: 100, y: 100 }
+    const original = store.addNode({ kind: 'asset', categoryId: 'shots', position: anchor, exactPosition: true })
+    const raw = serializeAssetLibraryDrag([
+      { kind: 'audio', name: 'b.wav', renderUrl: 'asset://b', origin: { source: 'canvas', nodeId: 'b' } },
+      { kind: 'video', name: 'c.mp4', renderUrl: 'asset://c', origin: { source: 'canvas', nodeId: 'c' } },
+      { kind: 'image', name: 'a.png', renderUrl: 'asset://a', origin: { source: 'canvas', nodeId: 'a' } },
+    ])
+    handleCanvasStageDrop({
+      clientX: anchor.x, clientY: anchor.y,
+      currentTarget: { getBoundingClientRect: () => ({ left: 0, top: 0 }) },
+      dataTransfer: { getData: (type: string) => type === ASSET_LIBRARY_DRAG_MIME ? raw : '', files: [] },
+      preventDefault: () => undefined, stopPropagation: () => undefined,
+    } as unknown as DragEvent<HTMLDivElement>, {
+      readOnly: false, offset: { x: 0, y: 0 }, zoom: 1, activeCategoryId: 'shots',
+    })
+    const state = useGenerationCanvasStore.getState()
+    expect(state.nodes[0]).toMatchObject({ id: original.id, position: anchor })
+    const [, audio, video, image] = state.nodes
+    expect(video.position.y - image.position.y).toBeGreaterThanOrEqual(resolveNodeFootprintSize(image).height + NODE_RENDER_SAFETY)
+    expect(audio.position.y - video.position.y).toBeGreaterThanOrEqual(resolveNodeFootprintSize(video).height + NODE_RENDER_SAFETY)
+    expect(planTidyCategory(state, { mode: 'flow', targetAspect: 1.6 }).summary.beforeOverlapCount).toBe(0)
   })
 })

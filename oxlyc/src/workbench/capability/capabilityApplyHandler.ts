@@ -1,5 +1,6 @@
 import { useGenerationCanvasStore } from '../generationCanvas/store/generationCanvasStore'
 import { canvasLayoutMetrics } from '../generationCanvas/store/canvasLayoutMetrics'
+import { canvasDraftAnchor, layoutCanvasDrafts } from '../generationCanvas/store/layoutCanvasDrafts'
 import { uniqueNodeCanvas } from '../../../electron/shared/canvasNodeLocation'
 import { compactCardCanvasNode } from '../../../electron/shared/drama/canvasCardImage'
 import { getActiveWorkbenchProjectId, isWorkbenchProjectPersistenceReady, persistActiveWorkbenchProjectNow } from '../project/workbenchProjectSession'
@@ -262,7 +263,7 @@ export async function handleCapabilityApply(op: string, payload: unknown): Promi
         ...(name && { capabilitySceneName: name }),
         ...(data.requireReady === true ? { capabilityProjectId: projectId } : {}) }
     }
-    case 'canvas.apply':
+    case 'canvas.apply': {
       if (data.expected) {
         const current = readGraph()
         const metrics = (data.expected as CanvasSnapshot).capabilityLayout
@@ -285,9 +286,27 @@ export async function handleCapabilityApply(op: string, payload: unknown): Promi
           return { ok: true }
         }
       }
-      if (background) await saveBackgroundGraph(data.snapshot)
-      else useGenerationCanvasStore.getState().applyExternalGraph(data.snapshot)
+      // Re-measure a new batch on the live canvas (actual aspect ratios and
+      // pinned editors). This hint travels separately and is never persisted.
+      let graph = data.snapshot as GenerationCanvasSnapshot
+      if (Array.isArray(data.autoPlaceIds) && data.autoPlaceIds.length) {
+        const oldIds = new Set(readGraph().nodes.map(n => n.id))
+        const ids = new Set(data.autoPlaceIds.filter(id => !oldIds.has(id)))
+        const drafts = graph.nodes.filter(n => ids.has(n.id))
+        const existing = graph.nodes.filter(n => !ids.has(n.id))
+        const source = drafts.length === 1 && drafts[0].derivedFrom
+          ? existing.find(n => n.id === drafts[0].derivedFrom) : undefined
+        const positions = layoutCanvasDrafts(drafts, existing, {
+          groups: graph.groups, edges: graph.edges, useViewport: !background,
+          anchor: source && canvasDraftAnchor(source),
+        })
+        const byId = new Map(drafts.map((n, i) => [n.id, positions[i]]))
+        graph = { ...graph, nodes: graph.nodes.map(n => byId.has(n.id) ? { ...n, position: byId.get(n.id)! } : n) }
+      }
+      if (background) await saveBackgroundGraph(graph)
+      else useGenerationCanvasStore.getState().applyExternalGraph(graph)
       return { ok: true }
+    }
     case 'spend.confirm':
       return { confirmed: true }
     case 'plan.confirm':

@@ -14,9 +14,10 @@ import { resolveNodeVisualSize } from '../nodeSizing'
 
 type Props = {
   node: GenerationCanvasNode
+  readOnly?: boolean
 } & ImageMeasurements
 
-function SceneCardNodeImpl({ node, onNaturalSize, onPreviewAspectRatio }: Props): JSX.Element {
+function SceneCardNodeImpl({ node, readOnly, onNaturalSize, onPreviewAspectRatio }: Props): JSX.Element {
   const { t } = useTranslation()
   const meta = readSceneMeta(node)
   const hasImage = Boolean(node.result?.url)
@@ -28,6 +29,7 @@ function SceneCardNodeImpl({ node, onNaturalSize, onPreviewAspectRatio }: Props)
       <div className={cn('relative w-full h-full overflow-hidden', !hasImage && EMPTY_BG_CLASS)}>
         {hasImage ? (
           <DeferredNodeImage
+            readOnly={readOnly}
             src={node.result!.url!}
             previewSrc={node.result?.thumbnailUrl}
             displayWidth={displayWidth}
@@ -44,6 +46,6 @@ function SceneCardNodeImpl({ node, onNaturalSize, onPreviewAspectRatio }: Props)
   )
 }
 
-const SceneCardNode = React.memo(SceneCardNodeImpl, (prev, next) => prev.node === next.node)
+const SceneCardNode = React.memo(SceneCardNodeImpl, (prev, next) => prev.node === next.node && prev.readOnly === next.readOnly)
 SceneCardNode.displayName = 'SceneCardNode'
 export default SceneCardNode

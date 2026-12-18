@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { planCanvasLayout } from '../shared/canvasWorkflowLayout'
 
 import {
   addAssetGroups,
@@ -12,6 +13,14 @@ import {
 } from './canvasGraph'
 
 describe('capabilityCore/canvasGraph', () => {
+  it('keeps an independent writing instruction when revising the displayed body', () => {
+    const built = addNodes(emptyCanvasSnapshot(), [{ kind: 'text', prompt: '第一场' }])
+    built.snapshot.nodes[0].prompt = '接着写第二场'
+    expect(readCanvas(built.snapshot).nodes[0].prompt).toBe('第一场')
+    const revised = setNodePrompt(built.snapshot, built.ids[0], '雨夜，第一场')
+    expect(revised.snapshot.nodes[0].prompt).toBe('接着写第二场')
+    expect(readCanvas(revised.snapshot).nodes[0].prompt).toBe('雨夜，第一场')
+  })
   it('text delivery writes the document body consumed by the editor, including later rewrites', () => {
     const markdown = '# 图片提示词\n\n## 01 雪景\n\nNatural soft light.\n\n## 02 竹林\n\nSnow-covered bamboo.'
     const built = addNodes(emptyCanvasSnapshot(), [{ kind: 'text', title: 'prompts.md', prompt: markdown }])
@@ -44,8 +53,8 @@ describe('capabilityCore/canvasGraph', () => {
     expect(snapshot.nodes[0].kind).toBe('text')
     expect(snapshot.nodes[0].prompt).toBe('一句脚本')
     expect(snapshot.nodes[1].title).toBe('镜头 1')
-    // 不给坐标时纵向错开，y 严格递增（防「布局无避让」全堆原点）。
-    expect(snapshot.nodes[1].position.y).toBeGreaterThan(snapshot.nodes[0].position.y)
+    // Unconnected media and text use the same lanes as workflow tidy.
+    expect(snapshot.nodes[0].position.y).toBeGreaterThan(snapshot.nodes[1].position.y + snapshot.nodes[1].size!.height)
   })
 
   it('addNodes 不可变——原快照不被改写', () => {
@@ -76,7 +85,7 @@ describe('capabilityCore/canvasGraph', () => {
     expect(node.meta?.height).toBe(720)
     expect(node.references).toEqual(['oxlyc-local://ref.png'])
     expect(node.position).toEqual({ x: 120, y: 240 })
-    // 不给坐标时仍纵向错开
+    // 无坐标时由工作流整理器决定起点。
     const auto = addNodes(emptyCanvasSnapshot(), [{ kind: 'video', modelKey: 'kling' }])
     expect(auto.snapshot.nodes[0].position.y).toBeGreaterThan(0)
     expect(auto.snapshot.nodes[0].meta?.modelKey).toBe('kling')
@@ -99,7 +108,7 @@ describe('capabilityCore/canvasGraph', () => {
   })
 
   it('addAssetGroups 原子创建美术组与图片草稿，并按资产类型进入对应子画布', () => {
-    const result = addAssetGroups(emptyCanvasSnapshot(), [
+    const specs: Parameters<typeof addAssetGroups>[1] = [
       {
         name: '张三',
         groupKey: 'root-1:character:张三',
@@ -115,7 +124,8 @@ describe('capabilityCore/canvasGraph', () => {
         assetType: 'scene',
         nodes: [{ assetId: 'brief-1:scene:便利店:establishing', title: '便利店｜空场建立图', prompt: '空场提示词' }],
       },
-    ])
+    ]
+    const result = addAssetGroups(emptyCanvasSnapshot(), specs)
     expect(result.groups).toHaveLength(2)
     expect(result.snapshot.nodes).toHaveLength(3)
     const characterGroup = result.snapshot.groups?.find((group) => group.name === '张三')
@@ -128,7 +138,9 @@ describe('capabilityCore/canvasGraph', () => {
     }
     expect(result.snapshot.nodes[0].meta).toMatchObject({ assetId: 'brief-1:character:张三:turnaround', modelKey: 'soul-2', aspect_ratio: '3:2' })
     expect(result.snapshot.nodes[0].position.x).not.toBe(result.snapshot.nodes[1].position.x)
-    expect(result.snapshot.nodes[2].position.y).toBeGreaterThan(result.snapshot.nodes[0].position.y)
+    // A group in the cast tab must not move the first scene in another tab.
+    const sceneAlone = addAssetGroups(emptyCanvasSnapshot(), [specs[1]])
+    expect(result.snapshot.nodes[2].position).toEqual(sceneAlone.snapshot.nodes[0].position)
   })
 
   it('addAssetGroups 用 groupKey + assetId 幂等更新，不重复创建组或节点', () => {
@@ -164,6 +176,33 @@ describe('capabilityCore/canvasGraph', () => {
     expect(first.snapshot.nodes[0]).toMatchObject({ categoryId: 'shots', groupId: parent?.id, status: 'idle', meta: { aspect_ratio: '16:9' } })
     expect(second.snapshot.groups).toHaveLength(1)
     expect(second.snapshot.nodes).toHaveLength(1)
+    const expanded = addAssetGroups(second.snapshot, [{ ...spec, nodes: [...spec.nodes, { assetId: 'expressions', title: '表情' }] }])
+    expect(expanded.snapshot.nodes).toHaveLength(2)
+    expect(expanded.snapshot.groups?.find(g => g.id === parent?.id)?.nodeIds).toEqual([])
+    expect(expanded.snapshot.groups?.find(g => g.parentGroupId === parent?.id)?.nodeIds).toEqual(expanded.snapshot.nodes.map(n => n.id))
+    expect(expanded.snapshot.nodes[0].position).toEqual(first.snapshot.nodes[0].position)
+  })
+
+  it('uses the same wrapping and spacing as workflow tidy for an agent batch', () => {
+    const specs = Array.from({ length: 12 }, (_, i) => ({ kind: 'image', title: String(i), params: { aspect_ratio: '16:9' } }))
+    const { snapshot, ids, autoIds } = addNodes(emptyCanvasSnapshot(), specs)
+    const plan = planCanvasLayout(snapshot)
+    expect(autoIds).toEqual(ids)
+    expect(snapshot.nodes.map(n => n.position)).toEqual(ids.map(id => plan.positions.get(id)))
+    expect(new Set(snapshot.nodes.map(n => n.position.x)).size).toBeGreaterThan(1)
+    expect(new Set(snapshot.nodes.map(n => n.position.y)).size).toBeGreaterThan(1)
+    expect(plan.summary.beforeOverlapCount).toBe(0)
+  })
+
+  it('respects complete coordinates and avoids collisions on partial coordinates and later batches', () => {
+    const prior = addNodes(emptyCanvasSnapshot(), [{ kind: 'image', x: 500, y: 0 }]).snapshot
+    prior.nodes[0].locked = true
+    const result = addNodes(prior, [{ kind: 'image', x: 500 }, { kind: 'image', x: 500 },
+      { kind: 'image' }, { kind: 'image', x: 160, y: 1300 }])
+    expect(result.snapshot.nodes[0]).toEqual(prior.nodes[0])
+    expect(result.snapshot.nodes[4].position).toEqual({ x: 160, y: 1300 })
+    expect(planCanvasLayout(result.snapshot).summary.beforeOverlapCount).toBe(0)
+    expect(() => addNodes(prior, [{ kind: 'image', x: Infinity }])).toThrow('坐标')
   })
 
   it('connectNodes 按 target 入边数赋递增 order（保住 character1..N 顺序）', () => {

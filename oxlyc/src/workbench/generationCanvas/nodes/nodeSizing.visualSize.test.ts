@@ -78,7 +78,7 @@ describe("resolveNodeVisualSize — 真实渲染尺寸（连线锚点单一真�
   it("scene-card 固定宽 320；旧音频节点统一恢复为长条足迹", () => {
     expect(resolveNodeVisualSize(node({ kind: "scene", size: { width: 300, height: 190 } })).width).toBe(320);
     const audio = resolveNodeVisualSize(node({ kind: "audio", size: { width: 300, height: 190 } }));
-    expect(audio).toEqual({ width: 520, height: 88 });
+    expect(audio).toEqual({ width: 520, height: 72 });
     expect(resolveNodeVisualSize(node({ kind: 'asset', size: { width: 240, height: 240 }, result: { type: 'audio' } }))).toEqual(audio);
   });
 

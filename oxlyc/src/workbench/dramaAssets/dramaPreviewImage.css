@@ -57,6 +57,28 @@
   aspect-ratio: auto;
   max-height: min(48dvh, 510px);
 }
+.drama-choice-missing {
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  gap: 10px;
+  min-height: 142px;
+  padding: 18px;
+  border-radius: inherit;
+  background: var(--oxlyc-bg);
+  text-align: center;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--oxlyc-ink-60);
+}
+.drama-sheet .drama-choice-missing button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 10px;
+  background: var(--oxlyc-accent-soft);
+  color: var(--oxlyc-accent);
+}
 .drama-choice-caption, .drama-choice-actions {
   display: flex;
   align-items: center;

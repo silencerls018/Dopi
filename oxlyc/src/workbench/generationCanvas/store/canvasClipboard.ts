@@ -1,10 +1,11 @@
-// 画布剪贴板(harness S5-b-0:从 canvasHistory.ts 迁出)。
-// 评审 P1 在案:canvasHistory 将随翻正删除,但它混装着剪贴板——P1 纪律"旧的有价值
-// → 先把价值迁走再删"。本模块只管 copy/cut/paste 的数据面,语义逐字等价。
 import type { GenerationCanvasEdge, GenerationCanvasNode } from '../model/generationCanvasTypes'
 import { CLIPBOARD_OFFSET, createClipboardNodeId } from './canvasIds'
 import i18n from '../../../i18n'
-import { detachedNodeRunState } from './detachedNodeRunState'
+import { independentNodeCopy } from './independentNodeCopy'
+import { isShotNumberedNode, nextShotIndex } from '../model/shotNumbering'
+import { positionInsertionBatch } from './positionInsertionBatch'
+import { getInsertionViewport } from './insertionViewport'
+import { reconcileAutomaticImageModes } from '../model/automaticImageMode'
 
 export type GenerationCanvasClipboard = {
   nodes: GenerationCanvasNode[]
@@ -35,27 +36,30 @@ export function clearClipboard(): void {
 
 export function buildSelectedClipboard(
   state: { selectedNodeIds: string[]; nodes: GenerationCanvasNode[]; edges: GenerationCanvasEdge[] },
+  nodeIds: readonly string[] = state.selectedNodeIds,
+  cut = false,
 ): GenerationCanvasClipboard | null {
-  const selected = new Set(state.selectedNodeIds)
+  const selected = new Set(nodeIds)
   if (!selected.size) return null
   const nodes = state.nodes.filter((node) => selected.has(node.id))
   if (!nodes.length) return null
   return {
     nodes,
-    // Reuse upstream references for prompt variants; never attach a new copy to external outputs.
-    edges: state.edges.filter((edge) => selected.has(edge.target)),
+    ...(cut && { cut }),
+    // Copy is content only. Cut keeps the existing inputs on its first move.
+    edges: cut ? state.edges.filter(edge => selected.has(edge.target)) : [],
   }
 }
 
-export function cloneClipboardPayload(payload: GenerationCanvasClipboard): ClipboardPastePayload {
+export function cloneClipboardPayload(payload: GenerationCanvasClipboard, categoryId?: string): ClipboardPastePayload {
   const idMap = new Map<string, string>()
   const nodes = payload.nodes.map((node) => {
-    const nextId = createClipboardNodeId(node.id)
-    idMap.set(node.id, nextId)
+    const id = createClipboardNodeId(node.id)
+    idMap.set(node.id, id)
+    const copy = payload.cut ? { ...node, id }
+      : independentNodeCopy(node, id, categoryId || node.categoryId || 'shots')
     return {
-      ...node,
-      ...(!payload.cut ? detachedNodeRunState(node) : {}),
-      id: nextId,
+      ...copy,
       title: node.title ? i18n.t('generationCommon.whiteboard.copyName', { name: node.title }) : node.title,
       position: {
         x: node.position.x + CLIPBOARD_OFFSET,
@@ -63,7 +67,7 @@ export function cloneClipboardPayload(payload: GenerationCanvasClipboard): Clipb
       },
     }
   })
-  const edges = payload.edges.flatMap((edge) => {
+  const edges = !payload.cut ? [] : payload.edges.flatMap((edge) => {
     const source = idMap.get(edge.source) ?? edge.source
     const target = idMap.get(edge.target)
     if (!source || !target) return []
@@ -81,6 +85,27 @@ export function cloneClipboardPayload(payload: GenerationCanvasClipboard): Clipb
   }
 }
 
+/** Allocate shot numbers and place the full selection in the destination category. */
+export function prepareNodePaste(payload: GenerationCanvasClipboard, existing: readonly GenerationCanvasNode[],
+  categoryId?: string, anchor?: { x: number; y: number }): ClipboardPastePayload {
+  const cloned = cloneClipboardPayload(payload, categoryId)
+  const { nodes, edges } = cloned
+  if (!nodes.length) return cloned
+  let nextIndex = nextShotIndex(existing)
+  for (const node of nodes) {
+    if (isShotNumberedNode(node)) node.shotIndex = nextIndex++
+  }
+  if (!payload.cut) reconcileAutomaticImageModes(nodes, edges)
+  if (anchor) {
+    const dx = Math.round(anchor.x - Math.min(...nodes.map(node => node.position.x)))
+    const dy = Math.round(anchor.y - Math.min(...nodes.map(node => node.position.y)))
+    for (const node of nodes) node.position = { x: node.position.x + dx, y: node.position.y + dy }
+    // Preserve exact coordinates for programmatic placement without a mounted canvas.
+    if (!categoryId && !nodes.some(node => getInsertionViewport(node.categoryId))) return cloned
+  }
+  return { ...cloned, nodes: positionInsertionBatch(nodes, existing) }
+}
+
 export function __resetCanvasClipboardForTests(): void {
-  clipboard = null
+  clearClipboard()
 }

@@ -77,6 +77,43 @@ await withProductionFixture('tests/ux/canvas-top-navigation.fixture.tsx', 'canva
   assert.deepEqual(await board.boundingBox(), await page.locator('.generation-canvas-v2__main').boundingBox())
   await categories.getByRole('button', { name: '角色', exact: true }).click()
   assert.equal(await board.count(), 0)
+  // The animated highlight follows real button positions, even with a scrolled
+  // category list. Neither the buttons nor their original hit targets should move.
+  const geometry = () => categories.locator('button').evaluateAll(buttons =>
+    buttons.map(button => [button.offsetLeft, button.offsetWidth, button.offsetHeight]))
+  const classicGeometry = await geometry()
+  const palette = page.locator('[data-canvas-appearance-trigger]')
+  await palette.click()
+  await page.locator('[data-canvas-theme-option=flow]').check()
+  await page.keyboard.press('Escape')
+  assert.deepEqual(await geometry(), classicGeometry)
+  const layer = nav.locator('.category-flow')
+  const orbit = layer.locator('.category-flow__orbit')
+  const checkCenter = async () => {
+    await page.waitForFunction(() => {
+      const light = document.querySelector('.category-flow__current')?.getBoundingClientRect()
+      const icon = document.querySelector('.canvas-category-item[aria-pressed=true] .canvas-category-orb')?.getBoundingClientRect()
+      return light && icon && Math.abs(light.x + light.width / 2 - icon.x - icon.width / 2) < 1
+    })
+    assert.equal(await layer.evaluate(el => getComputedStyle(el).pointerEvents), 'none')
+  }
+  await checkCenter()
+  assert.equal(await orbit.evaluate(el => getComputedStyle(el).animationName), 'canvas-orbit')
+  await page.setViewportSize({ width: 620, height: 720 })
+  await categories.getByRole('button', { name: '自定义分类 12', exact: true }).click()
+  await checkCenter()
+  await check('flow: compact with custom categories', true)
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await page.waitForFunction(() => document.querySelector('.category-flow')?.dataset.moving === 'false')
+  assert.equal(await orbit.evaluate(el => getComputedStyle(el).animationName), 'none')
+  await page.setViewportSize({ width: 1300, height: 800 })
+  await categories.getByRole('button', { name: '场景', exact: true }).click()
+  await checkCenter()
+  await page.screenshot({ path: path.join(output, 'flow-light.png') })
+  await palette.click()
+  await page.locator('[data-canvas-theme-option=classic]').check()
+  await page.keyboard.press('Escape')
+  assert.equal(await layer.count(), 0)
   assert.equal(await page.evaluate(() => window.navigationTest.audit.generationRequests), 0)
   fs.writeFileSync(path.join(output, 'report.json'), JSON.stringify({ samples, generationRequests: 0 }, null, 2))
   console.log('PASS: stable top navigation, drag resize, collapse/reopen, two themes, custom overflow and results board; no generation')

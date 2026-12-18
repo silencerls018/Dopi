@@ -8,6 +8,8 @@ import { cn } from '../../../utils/cn'
 import { CanvasNavigationTooltipButton } from './CanvasNavigationTooltipButton'
 import { CanvasFoliageControls } from './CanvasFoliageControls'
 import { CanvasShortcutHelp } from './CanvasShortcutHelp'
+import { CanvasThemePicker } from './CanvasThemePicker'
+import { canvasTheme } from './canvasThemePreference'
 import {
   CANVAS_BACKGROUND_COLORS,
   CANVAS_BACKGROUND_COLOR_VALUES,
@@ -44,6 +46,7 @@ export function CanvasAppearanceControl({
 }): JSX.Element {
   const { t } = useTranslation()
   const performanceMode = useCanvasPerformanceStore((state) => state.enabled)
+  const theme = canvasTheme.useValue()
   const [open, setOpen] = React.useState(false)
   const triggerRef = React.useRef<HTMLSpanElement>(null)
   const closeSettings = () => {
@@ -88,6 +91,7 @@ export function CanvasAppearanceControl({
             'bg-oxlyc-paper p-3 shadow-oxlyc-lg pointer-events-auto',
           )}
           data-canvas-pointer-lock="true"
+          data-canvas-appearance={theme}
           data-canvas-wheel-lock="true"
           onPointerDown={(event) => event.stopPropagation()}
         >
@@ -103,6 +107,7 @@ export function CanvasAppearanceControl({
             </button>
           </header>
           <CanvasShortcutHelp />
+          <CanvasThemePicker />
 
           <fieldset className="mb-4 rounded-oxlyc border border-workbench-border bg-oxlyc-bg p-3">
             <legend className="px-1 text-body-sm font-medium text-oxlyc-ink-60">

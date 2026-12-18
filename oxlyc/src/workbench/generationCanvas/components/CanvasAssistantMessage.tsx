@@ -1,5 +1,6 @@
 import React from 'react'
 import type { Components } from 'react-markdown'
+import { canvasNodeText } from '../../../../electron/capabilityCore/canvasNodeText'
 import { IconArrowUpRight, IconCheck, IconChevronRight, IconFileText, IconFolder, IconLoader2,
   IconMovie, IconMusic, IconPhoto, IconPlayerStopFilled, IconAlertCircle } from '@tabler/icons-react'
 import type { CanvasChatActivity } from '../../../../electron/shared/canvasChat'
@@ -100,7 +101,7 @@ function ReferenceCard({ target }: { target: ResolvedCanvasChatReference }): JSX
   const label = target.unavailable || (target.destinationCanvasName && `前往 ${target.destinationCanvasName} · ${target.group ? '定位整组' : '定位节点'}`) || liveStatus || (target.group ? `${target.nodeIds.length} 个节点 · 定位整组`
     : result?.type === 'image' ? '图片 · 定位画布' : result?.type === 'video' ? '视频 · 定位画布'
       : result?.type === 'audio' ? '音频 · 定位画布' : '文件 · 定位画布')
-  const previewText = target.node?.result?.text || (target.node?.kind === 'text' ? target.node.prompt : '')
+  const previewText = target.node?.kind === 'text' ? canvasNodeText(target.node) : result?.text
   return <button type="button" className="canvas-chat__result" disabled={!!target.unavailable}
     title={target.unavailable ? `${target.label} · ${target.unavailable}` : `定位${target.destinationCanvasName || '当前画布'}的${target.group ? '分组' : '节点'}：${target.label}`}
     aria-label={`${target.unavailable ? '' : '定位 '}${target.label}${target.unavailable || target.destinationCanvasName ? `，${target.unavailable || target.destinationCanvasName}` : ''}`}

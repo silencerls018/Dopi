@@ -11,6 +11,39 @@ function fixture() {
 }
 
 describe('MCP canvas overview and exact target prompts', () => {
+  it('reads the visible text document through the native tool even with an empty writing prompt', async () => {
+    const snapshot = emptyCanvasSnapshot()
+    snapshot.nodes.push({ id: 'selected', kind: 'text', title: '文本', position: { x: 0, y: 0 }, prompt: '',
+      contentJson: { type: 'doc', content: [
+        { type: 'paragraph', content: [{ type: 'text', text: '窗外' }, { type: 'text', text: '有星光。', marks: [{ type: 'bold' }] },
+          { type: 'hardBreak' }, { type: 'text', text: '她转过头。' }] },
+        { type: 'paragraph', content: [{ type: 'text', text: '镜头停住。' }] },
+      ] } })
+    const original = structuredClone(snapshot)
+    const body = '窗外有星光。\n她转过头。\n镜头停住。'
+    const replies: unknown[] = []
+    const protocol = createMcpProtocol({ send: msg => replies.push(msg), nativeCanvasOverview: true,
+      invoke: async () => readCanvas(snapshot), isAppOpen: () => true })
+    protocol.handleIncoming({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: {
+      name: 'oxlyc_read_canvas', arguments: { projectId: 'p', nodeId: 'selected' },
+    } })
+    await vi.waitFor(() => expect(replies).toHaveLength(1))
+    const reply = replies[0] as { result: { content: { text: string }[] } }
+    expect(JSON.parse(reply.result.content[0].text)).toMatchObject({ prompt: body, totalCharacters: body.length, complete: true })
+    expect(canvasReadView(readCanvas(snapshot), {}, { nativeOverview: true })).toMatchObject({
+      nodes: [{ promptCharacters: body.length, prompt: body.replaceAll('\n', ' ') }],
+    })
+    expect(snapshot).toEqual(original)
+  })
+  it('preserves the exact original Markdown until the document is edited, including an explicit clear', () => {
+    const prompt = '\n# 场次一\r\n\r\n**旧稿**\n第二行\n'
+    const { snapshot } = addNodes(emptyCanvasSnapshot(), [{ kind: 'text', prompt }])
+    expect(readCanvas(snapshot).nodes[0].prompt).toBe(prompt)
+    snapshot.nodes[0].contentJson = { type: 'doc', content: [{ type: 'paragraph' }] }
+    expect(readCanvas(snapshot).nodes[0].prompt).toBe('')
+    delete snapshot.nodes[0].contentJson
+    expect(readCanvas(snapshot).nodes[0].prompt).toBe(prompt)
+  })
   it('gives the assistant the same shot usages as the selected node, including an @ with its line cut', () => {
     const diagram='file:///blocking.png'
     const snapshot=emptyCanvasSnapshot()

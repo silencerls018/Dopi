@@ -5,12 +5,13 @@ import os from 'node:os'
 import { spawn } from 'node:child_process'
 import { BrowserWindow, dialog, ipcMain } from 'electron'
 import { absolutePathFromLocalAssetUrl } from '../assets/localAssetFile'
+import { parseOxlycLocalAssetUrl } from '../shared/oxlycLocalAssetUrl'
 import { resolveFfmpegPath } from '../export/ffmpegPath'
 import { ensureExecutable } from '../export/ensureExecutable'
 import { probeMediaMetadata } from '../export/mediaProbe'
 import { previewDirectory, readPreviewSettings, servePreview, writePreviewSettings } from './previewCachePaths'
-import type { PreviewCacheInfo, PreviewResult, PreviewRequest, PreviewProfile } from './previewCacheContract'
-import { PREVIEW_MAX_EDGE } from './previewCacheContract'
+import type { PreviewCacheInfo, PreviewResult, PreviewRequest, PreviewProfile, PreviewResponse } from './previewCacheContract'
+import { PREVIEW_MAX_EDGE, PREVIEW_SOURCE_UNAVAILABLE } from './previewCacheContract'
 
 // Mutations and extraction share one queue: clearing cannot race a late file write.
 let tail: Promise<unknown> = Promise.resolve()
@@ -70,12 +71,25 @@ async function renderPreview(input: string, output: string, profile: PreviewProf
     child.on('close', (code) => { clearTimeout(timer); if (code === 0) resolve(); else reject(new Error(error || 'Preview generation failed')) })
   })
 }
+async function sourceFileStat(input: string) {
+  try {
+    const stat = await fs.stat(input)
+    return stat.isFile() ? stat : null
+  } catch (error) {
+    if (['ENOENT', 'ENOTDIR', 'EACCES', 'EPERM'].includes((error as NodeJS.ErrnoException).code ?? '')) return null
+    throw error
+  }
+}
 async function previewTarget(payload: PreviewRequest) {
   if (payload.kind !== 'image' && payload.kind !== 'video') throw new Error('Unsupported preview kind')
   if (payload.profile !== undefined && !Object.hasOwn(PREVIEW_MAX_EDGE, payload.profile)) throw new Error('Unsupported preview profile')
-  const input = absolutePathFromLocalAssetUrl(payload.url, payload.projectId)
-  if (!input) throw new Error('Preview requires a local project asset')
-  const sourceStat = await fs.stat(input)
+  const owner = parseOxlycLocalAssetUrl(payload.url)
+  if (!owner || owner.projectId !== payload.projectId) throw new Error('Preview requires a local project asset')
+  // Remove URL syntax before decoding. A literal %23 belongs to the filename.
+  const input = absolutePathFromLocalAssetUrl(payload.url.split(/[?#]/, 1)[0], payload.projectId)
+  if (!input) return null
+  const sourceStat = await sourceFileStat(input)
+  if (!sourceStat) return null
   const directory = previewDirectory(payload.projectId)
   const key = previewFingerprint(input, sourceStat.size, sourceStat.mtimeMs, payload.kind, payload.profile)
   const output = path.join(directory, `${key}.png`)
@@ -90,21 +104,24 @@ async function readCachedPreview(output: string, metadataPath: string): Promise<
   return null
 }
 // Read-only fast lane: never launches FFmpeg, waits for idle, or queues behind extraction.
-export async function lookupPreviews(payloads: PreviewRequest[]): Promise<Array<PreviewResult | null>> {
+export async function lookupPreviews(payloads: PreviewRequest[]): Promise<Array<PreviewResponse | null>> {
   if (!Array.isArray(payloads) || payloads.length > 512) throw new Error('Invalid preview lookup batch')
-  const results: Array<PreviewResult | null> = []
+  const results: Array<PreviewResponse | null> = []
   for (let offset = 0; offset < payloads.length; offset += 8) {
     results.push(...await Promise.all(payloads.slice(offset, offset + 8).map(async (payload) => {
       try {
         const target = await previewTarget(payload)
+        if (!target) return PREVIEW_SOURCE_UNAVAILABLE
         return await readCachedPreview(target.output, target.metadataPath)
-      } catch { return null }
+      } catch { return PREVIEW_SOURCE_UNAVAILABLE }
     })))
   }
   return results
 }
-export async function generatePreview(payload: PreviewRequest): Promise<PreviewResult> {
-  const { input, directory, output, metadataPath, sourceStat } = await previewTarget(payload)
+export async function generatePreview(payload: PreviewRequest): Promise<PreviewResponse> {
+  const target = await previewTarget(payload)
+  if (!target) return PREVIEW_SOURCE_UNAVAILABLE
+  const { input, directory, output, metadataPath, sourceStat } = target
   const cached = await readCachedPreview(output, metadataPath)
   if (cached) return cached
   await fs.mkdir(directory, { recursive: true })
@@ -132,6 +149,11 @@ export async function generatePreview(payload: PreviewRequest): Promise<PreviewR
     const info = { width: metadata.width, height: metadata.height, durationSeconds: metadata.durationSeconds }
     await fs.writeFile(metadataPath, JSON.stringify(info))
     return { ...info, url: servePreview(output) }
+  } catch (error) {
+    // A removal can also race probing or extraction. Keep real decoder and
+    // cache-write errors visible when the original is still there.
+    if (!await sourceFileStat(input)) return PREVIEW_SOURCE_UNAVAILABLE
+    throw error
   } finally { await fs.unlink(temp).catch(() => undefined) }
 }
 export function registerPreviewCacheIpc(): void {

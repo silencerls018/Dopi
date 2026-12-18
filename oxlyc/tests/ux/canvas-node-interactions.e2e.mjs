@@ -141,7 +141,7 @@ await withProductionFixture('tests/ux/canvas-node-interactions.fixture.tsx', 'ca
   assert.equal(keyboardCopy.progress, undefined)
   await page.evaluate(() => interactionTest.canvas.getState().selectNode('node-0'))
   await page.locator('[data-node-id="node-0"]').click({ button: 'right', position: { x: 50, y: 40 } })
-  await page.getByRole('menuitem', { name: /复制/ }).click()
+  await page.getByRole('menuitem', { name: '创建副本', exact: true }).click()
   await page.waitForFunction(() => interactionTest.canvas.getState().nodes.length === 6)
   snapshot = await state()
   const contextCopy = snapshot.nodes.find(n => n.id === snapshot.selected[0])

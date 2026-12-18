@@ -90,10 +90,12 @@ export function reconcileReportIdentity(
   dirs: { key: string; count: string }[],
 ) {
   const rules = (library.identityRules || []).filter((r) => r.kind !== 'separate')
-  if (!rules.length && !library.supplements?.length && !library.assets.some(a => a.propProduction && !isProductionAsset(a))) return
+  const removed = library.assets.filter(a => a.userDeleted)
+  if (!removed.length && !rules.length && !library.supplements?.length && !library.assets.some(a => a.propProduction && !isProductionAsset(a))) return
   const deferred = new Map(library.assets.filter(a => !a.archived && !isProductionAsset(a)).map(a => [a.id, a]))
   const original = [...root.querySelectorAll<HTMLElement>('.catalog-card')]
-  const byCanonical = new Map(library.assets.map((a) => [JSON.stringify([categories[a.category], a.canonicalName]), a]))
+  // A new card with the same name has its own scenes. Never attach it to the old script buttons.
+  const byCanonical = new Map([...library.assets, ...removed].map((a) => [JSON.stringify([categories[a.category], a.canonicalName]), a]))
   const assets = new Map(library.assets.filter(isProductionAsset).map((a) => [a.id, a]))
   const originalIds = original.map((card) => {
     const title = card.querySelector('.asset-title')
@@ -102,11 +104,16 @@ export function reconcileReportIdentity(
     )?.id
   })
   // Unknown upstream entries stay readable rather than being mapped to an unrelated DOPI card.
-  if (originalIds.some((id) => !id)) return
-  const slots = original.filter((_card, index) => assets.has(originalIds[index]!))
-  const indexById = new Map(slots.map((card, i) => [originalIds[original.indexOf(card)]!, i]))
+  if (!removed.length && originalIds.some((id) => !id)) return
+  const slots = new Map<number, number>()
+  const indexById = new Map<string, number>()
+  for (const [i, id] of originalIds.entries()) {
+    if (id && !assets.has(id)) continue
+    if (id) indexById.set(id, slots.size)
+    slots.set(i, slots.size)
+  }
   const added = [...assets.values()].filter((a) => !indexById.has(a.id))
-  added.forEach((asset, i) => indexById.set(asset.id, slots.length + i))
+  added.forEach((asset, i) => indexById.set(asset.id, slots.size + i))
 
   const roles = Array.isArray(rawRoles) ? rawRoles : []
   const affected = new Set([...rules.flatMap((rule) => [rule.sourceId, rule.targetId]), ...(library.supplements ?? []).map(s => s.assetId)])
@@ -118,8 +125,12 @@ export function reconcileReportIdentity(
     for (const button of scope.querySelectorAll<HTMLElement>('[data-asset],[data-open-source]')) {
       const isSource = button.dataset.openSource !== undefined
       const key = isSource ? 'openSource' : 'asset'
-      const originalId = originalIds[Number(button.dataset[key])]
-      if (!originalId) continue
+      const oldIndex = Number(button.dataset[key])
+      const originalId = originalIds[oldIndex]
+      if (!originalId) {
+        if (slots.has(oldIndex)) button.dataset[key] = String(slots.get(oldIndex))
+        continue
+      }
       const row = !isSource && button.closest<HTMLElement>('.record')
       let useKey: string | undefined
       if (row) {
@@ -142,18 +153,31 @@ export function reconcileReportIdentity(
         if (id !== originalId && (row || isSource)) button.textContent = asset.name
         if (row && asset.category === 'character' && id !== originalId)
           row.querySelector('.look-route')?.replaceWith(source(asset, indexById))
+      } else if (isSource) {
+        button.replaceWith(named('span', '原底图已移除', 'dopi-retired-source'))
+      } else {
+        // Keep the script readable without a clickable index pointing into a different card.
+        if (row && removed.some(a => a.id === id && a.category === 'character')) row.querySelector('.look-route')?.remove()
+        button.replaceWith(named('span', button.textContent || ''))
       }
     }
   for (const [index, card] of original.entries()) {
     const asset = assets.get(originalIds[index]!)
     if (!asset) {
-      card.remove()
+      if (slots.has(index)) card.id = 'asset-' + slots.get(index)
+      else card.remove()
       continue
     }
     card.id = 'asset-' + indexById.get(asset.id)
-    if (affected.has(asset.id)) {
+    if (affected.has(asset.id) || removed.length) {
       const template = card.querySelector('template')!
       for (const field of [card, template.content]) {
+        const route = field.querySelector('.dopi-retired-source')?.closest('.look-route')
+        if (route) {
+          route.replaceWith(source(asset, indexById))
+          if (!asset.dependencies.length) field.querySelector('[data-copy="edit"]')?.closest('.prompt-part')?.remove()
+        }
+        if (!affected.has(asset.id)) continue
         const originalUsage = field.querySelector('.asset-usage')
         if (originalUsage) originalUsage.replaceWith(usage(asset))
       }

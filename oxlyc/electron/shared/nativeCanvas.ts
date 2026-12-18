@@ -85,6 +85,7 @@ export type NativeCanvasEvent =
   | { type: 'approval'; approval: NativeCanvasApprovalRequest }
   | { type: 'result'; result: NativeCanvasResult }
   | { type: 'error'; message: string }
+export type SkillFolderResult = { ok: true; bytes: Uint8Array; count: number } | { ok: false; error: string }
 export type NativeCanvasBridge = {
   reserveTurn: (scope: CanvasTurnScope) => Promise<string>
   usage: () => Promise<CanvasAgentUsage[]>
@@ -102,6 +103,7 @@ export type NativeCanvasBridge = {
   login: (agent: NativeCanvasAgent, region?: 'cn' | 'global') => Promise<NativeCanvasLoginResult>
   models: (agent?: NativeCanvasAgent, force?: boolean) => Promise<NativeCanvasModels>
   skills: () => Promise<NativeCanvasSkill[]>
+  prepareSkillFolder?: (folder: File, projectId: string) => Promise<SkillFolderResult>
   importSkill: (kind: 'file' | 'directory') => Promise<NativeCanvasSkill | null>
   renameSkill: (id: string, displayName: string) => Promise<NativeCanvasSkill>
   deleteSkill: (id: string) => Promise<void>

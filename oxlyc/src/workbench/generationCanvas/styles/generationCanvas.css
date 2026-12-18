@@ -813,6 +813,11 @@
   transform: scale(1.08);
 }
 
+/* Keep the connection hit area inside the normal gap between adjacent audio strips. */
+[data-audio-strip-node] > .generation-canvas-v2-node__magnetic-handle { width: 56px; }
+[data-audio-strip-node] > .generation-canvas-v2-node__magnetic-handle[data-side='left'] { left: -56px; }
+[data-audio-strip-node] > .generation-canvas-v2-node__magnetic-handle[data-side='right'] { right: -56px; }
+
 .generation-canvas-v2-node__magnetic-handle-icon {
   --connection-handle-reveal-x: 0px;
   opacity: 0;

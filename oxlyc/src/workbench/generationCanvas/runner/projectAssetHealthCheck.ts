@@ -61,7 +61,7 @@ export async function runProjectAssetHealthCheck(projectId: string): Promise<voi
     if (!openingNodeIds.has(node.id)) continue
     const resultIds = currentImageBatchIds(node)
     if (resultIds.length > 1) useGenerationCanvasStore.getState().splitNodeImageResults(node.id, {
-      resultIds, select: false, preserveHistory: true, layout: 'row',
+      resultIds, select: false, preserveHistory: true, layout: 'auto',
     })
   }
 }

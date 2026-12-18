@@ -23,7 +23,8 @@ vi.mock('../projects/repository', () => ({
   },
 }))
 import { resolveFfmpegPath } from '../export/ffmpegPath'
-import { generatePreview, lookupPreviews, previewCacheInfo, clearPreviewCache, previewFingerprint } from './previewCache'
+import { generatePreview as requestPreview, lookupPreviews, previewCacheInfo, clearPreviewCache, previewFingerprint } from './previewCache'
+import { isPreviewUnavailable, PREVIEW_SOURCE_UNAVAILABLE, type PreviewRequest } from './previewCacheContract'
 import { previewDirectory, previewPathFromUrl, writePreviewSettings } from './previewCachePaths'
 import { probeMediaMetadata } from '../export/mediaProbe'
 
@@ -37,6 +38,12 @@ beforeAll(() => {
 }, 20000)
 afterAll(() => { if (root) fs.rmSync(root, { recursive: true, force: true }) })
 afterEach(() => { vi.restoreAllMocks(); vi.clearAllMocks() })
+
+async function generatePreview(payload: PreviewRequest) {
+  const result = await requestPreview(payload)
+  if (isPreviewUnavailable(result)) throw new Error('Expected a readable fixture')
+  return result
+}
 
 describe('preview cache with real FFmpeg', () => {
   it('creates a smaller image, reuses it and keeps the source dimensions', async () => {
@@ -157,6 +164,43 @@ describe('preview cache with real FFmpeg', () => {
     expect(previewFingerprint('x', 2, 3, 'image')).not.toBe(previewFingerprint('x', 2, 4, 'image'))
     expect(previewFingerprint('x', 2, 3, 'image', 'thumbnail')).not.toBe(previewFingerprint('x', 2, 3, 'image'))
     expect(previewFingerprint('x', 2, 3, 'image', 'thumbnail')).not.toBe(previewFingerprint('x', 2, 4, 'image', 'thumbnail'))
-    await expect(generatePreview({ projectId: 'other', url: 'oxlyc-local://asset/test/image.png', kind: 'image' })).rejects.toThrow()
+    await expect(requestPreview({ projectId: 'other', url: 'oxlyc-local://asset/test/image.png', kind: 'image' })).rejects.toThrow()
+  })
+
+  it('distinguishes a missing original from a readable cache miss and a hit without extracting anything', async () => {
+    const file = path.join(root, 'project', '角色 #01.png')
+    fs.copyFileSync(path.join(root, 'project', 'image.png'), file)
+    const source = { projectId: 'test', url: 'oxlyc-local://asset/test/' + encodeURIComponent(path.basename(file)), kind: 'image' as const }
+    const hit = await generatePreview({ ...source, url: source.url + '?v=17#frame' })
+    vi.mocked(childProcesses.spawn).mockClear()
+    const missing = { ...source, url: 'oxlyc-local://asset/test/.oxlyc/drama-media/absent.png' }
+    const uncached = { ...source, profile: 'browser' as const }
+    expect(await lookupPreviews([source, missing, uncached])).toEqual([hit, PREVIEW_SOURCE_UNAVAILABLE, null])
+    expect(await requestPreview(missing)).toEqual(PREVIEW_SOURCE_UNAVAILABLE)
+    expect(await requestPreview({ ...source, url: source.url + '#frame' })).toEqual(hit)
+    // The source may disappear between the lookup and the queued generate call.
+    fs.unlinkSync(file)
+    expect(await requestPreview(uncached)).toEqual(PREVIEW_SOURCE_UNAVAILABLE)
+    expect(await lookupPreviews([source])).toEqual([PREVIEW_SOURCE_UNAVAILABLE])
+    expect(childProcesses.spawn).not.toHaveBeenCalled()
+    fs.copyFileSync(path.join(root, 'project', 'image.png'), file)
+    expect(await generatePreview(uncached)).toMatchObject({ width: 2048, height: 1152 })
+  })
+
+  it('never treats untrusted paths as a reason to launch an extraction', async () => {
+    const bad = ['https://example.com/p.png', 'oxlyc-local://asset/test/%2E%2E/image.png',
+      'oxlyc-local://asset/other/image.png', 'oxlyc-local://asset/test/%ZZ.png']
+      .map(url => ({ projectId: 'test', kind: 'image' as const, url }))
+    expect(await lookupPreviews(bad)).toEqual(bad.map(() => PREVIEW_SOURCE_UNAVAILABLE))
+    for (const request of bad) await expect(requestPreview(request)).rejects.toThrow()
+    expect(childProcesses.spawn).not.toHaveBeenCalled()
+  })
+
+  it('still reports a real probe failure for a readable file', async () => {
+    const file = path.join(root, 'project', 'broken.jpg')
+    fs.writeFileSync(file, 'not a jpeg')
+    vi.spyOn(mediaProbe, 'probeMediaMetadata').mockRejectedValueOnce(new Error('fixture probe error'))
+    await expect(requestPreview({ projectId: 'test', url: 'oxlyc-local://asset/test/broken.jpg', kind: 'image' }))
+      .rejects.toThrow('fixture probe error')
   })
 })

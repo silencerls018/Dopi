@@ -11,6 +11,17 @@ function result(type: GenerationNodeResult['type'], url?: string): GenerationNod
 }
 
 describe('buildCanvasChatAttachment', () => {
+  it('attaches the current document, never the generation request or a deleted draft', () => {
+    const scope = { projectId: 'p', canvasId: 'c' }
+    const source = node({ kind: 'text', prompt: '请续写', contentJson: { type: 'doc', content: [
+      { type: 'paragraph', content: [{ type: 'text', text: '窗外有星光。' }] },
+    ] } })
+    expect(buildCanvasChatAttachment(source)?.content).toBe('窗外有星光。')
+    expect(buildNativeCanvasChatAttachment(source, scope)?.content).toBe('窗外有星光。')
+    source.contentJson = { type: 'doc', content: [] }
+    expect(buildCanvasChatAttachment(source)).toBeNull()
+    expect(buildNativeCanvasChatAttachment(source, scope)?.content).not.toContain('请续写')
+  })
   it('keeps the existing Markdown attachment behavior', () => {
     expect(buildCanvasChatAttachment(node({ kind: 'text', title: '最终提示词', prompt: '\n# 正文\n' }))).toEqual({
       fileName: '最终提示词.md',

@@ -47,6 +47,14 @@ describe('canvasNodeToAssetRefs', () => {
     expect(refs.map((ref) => ref.ownerResultId)).toEqual(['r1', 'r2'])
   })
 
+  it('keeps undated legacy images available without losing dated results from the same node', () => {
+    const refs = canvasNodeToAssetRefs(canvasNode({
+      result: { id: 'broken', type: 'image', url: 'broken.png', createdAt: 1e20 },
+      history: [{ id: 'dated', type: 'image', url: 'dated.png', createdAt: Date.UTC(2026, 11, 18) }],
+    }))
+    expect(refs.map(ref => ref.updatedAt)).toEqual([undefined, '2026-12-18T00:00:00.000Z'])
+  })
+
   it('carries semantic tags only on image assets', () => {
     const taggedImage = canvasNodeToAssetRefs(canvasNode({
       meta: { visualTag: 'character' },

@@ -17,6 +17,23 @@ const snapshot = { nodes: [], edges: [], groups: [], selectedNodeIds: [] }
 beforeEach(() => { vi.clearAllMocks(); mocks.ready.mockReturnValue(true); mocks.activeId.mockReturnValue('project'); mocks.canvasId = 'canvas'; mocks.read.mockReturnValue(snapshot) })
 
 describe('crew resume renderer readiness guard', () => {
+  it('measures only newly created drafts on live apply and keeps the saved snapshot free of layout hints', async () => {
+    const card = { id: 'existing', kind: 'image', position: { x: 160, y: 160 }, size: { width: 340, height: 280 },
+      categoryId: 'shots', title: 'image', meta: { aspect_ratio: '16:9' } }
+    const current = { ...snapshot, nodes: [{ ...card, locked: true }] }
+    mocks.read.mockReturnValue(current)
+    const proposal = { ...current, nodes: [...current.nodes, { ...card, id: 'a' }, { ...card, id: 'b' }] }
+    await handleCapabilityApply('canvas.apply', { projectId: 'project', snapshot: proposal,
+      expected: { ...current, capabilityCanvasId: 'canvas' }, autoPlaceIds: ['existing', 'a', 'b'] })
+    const [applied] = mocks.apply.mock.calls[0]
+    expect(applied.nodes[0]).toEqual(current.nodes[0])
+    expect(applied.nodes[1].position.x).toBeGreaterThanOrEqual(160 + 520 + 64)
+    expect(applied.nodes[2].position.x).toBeGreaterThanOrEqual(applied.nodes[1].position.x + 520 + 64)
+    expect(applied.nodes[2].position.y).toBe(applied.nodes[1].position.y)
+    expect(proposal.nodes[1].position).toEqual(card.position)
+    expect(applied).not.toHaveProperty('autoPlaceIds')
+    expect(applied).not.toHaveProperty('capabilityLayout')
+  })
   it('rechecks transient layout metrics after IPC cloning and rejects a stale queue', async () => {
     const input = { projectId: 'project', forLayout: true }
     const expected = structuredClone(await handleCapabilityApply('canvas.read-doc', input))

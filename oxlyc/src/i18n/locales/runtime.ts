@@ -114,6 +114,10 @@ export const zhRuntime = {
     uploadNoUrl: '上传未返回地址',
     uploadFailed: '附件上传失败',
     uploadFailedWithName: '附件「{{name}}」上传失败：{{message}}',
+    folderFailed: '无法添加「{{name}}」。{{message}}',
+    packingSkill: '正在打包 Skill…',
+    packedSkill: 'ZIP · {{count}} 个文件',
+    unreadable: '文件已移动或无法读取，请重新选择。',
     tooLarge: '附件「{{name}}」超过 {{limit}} 上限。',
   },
   capability: {
@@ -319,6 +323,10 @@ export const enRuntime = {
     uploadNoUrl: 'The upload did not return a URL',
     uploadFailed: 'Attachment upload failed',
     uploadFailedWithName: 'Failed to upload “{{name}}”: {{message}}',
+    folderFailed: 'Could not attach “{{name}}”. {{message}}',
+    packingSkill: 'Packing Skill…',
+    packedSkill: 'ZIP · {{count}} files',
+    unreadable: 'The file has moved or cannot be read. Select it again.',
     tooLarge: '“{{name}}” exceeds the {{limit}} attachment limit.',
   },
   capability: {

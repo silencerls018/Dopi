@@ -5,6 +5,7 @@ import { useProjectCanvasStore } from '../project/projectCanvasStore'
 import { useWorkbenchStore } from '../workbenchStore'
 import { extractWorkbenchDocumentText } from '../creation/creationAiModes'
 import { categoryNames } from './librarySession'
+import { sceneLabel } from './manualSceneChoice'
 import type { DramaAssetCategory, DramaLibrary } from './model'
 import { DramaExecutionPicker } from './DramaExecutionPicker'
 import { canvasExecutionChoice, type DramaExecutionSelection } from './dramaExecutionSelection'
@@ -22,7 +23,7 @@ export function SceneSupplementPanel(props: Props) {
   return <section className="drama-sheet drama-supplement" aria-label="资产补漏">
     <header><h2>资产补漏</h2><button onClick={props.close}>关闭</button></header>
     <label>出现场次<select value={id} onChange={e => setId(e.target.value)}>
-      {props.library.scenes.map(s => <option key={s.id} value={s.id}>{s.id} · {s.name}</option>)}
+      {props.library.scenes.map(s => <option key={s.id} value={s.id}>{sceneLabel(s)}</option>)}
     </select></label>
     {id ? <SceneForm key={JSON.stringify([props.projectId, id])} {...props} sceneId={id} /> : <p>尚无可补录的场次。</p>}
   </section>

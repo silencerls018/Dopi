@@ -188,8 +188,7 @@ export type PlanCreateNodesArgs = {
   edges: PlanCreatedEdge[]
   /**
    * 前 anchorCount 个 node 是参考卡（角色/场景/道具，按构造序先 push），其余是镜头。
-   * 落画布时交给 layoutStoryboardNodes 做「参考行在上 + 镜头折行网格」布局——道具锚 kind=image
-   * 与镜头 image 无法靠 kind 区分，故由域层用计数显式给出角色边界。
+   * 参考卡的身份由 referenceSheet 标记；自动排列使用与整理画布相同的连线和分组规则。
    */
   anchorCount: number
   /**

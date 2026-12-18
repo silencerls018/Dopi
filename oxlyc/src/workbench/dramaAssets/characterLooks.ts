@@ -71,6 +71,18 @@ function tagScenes(doc: CharacterSource, canvases: readonly Canvas[]) {
   }))
 }
 
+/** Use the same evidence as the episode labels in the lookbook. Bare scene numbers have no implied episode. */
+export function manualEpisodeGroups(doc: CharacterSource, canvases: readonly Canvas[] = []) {
+  const groups = new Map<string, string[]>()
+  for (const { episode, id } of tagScenes(doc, canvases).values()) {
+    if (!episode) continue
+    const scenes = groups.get(episode) ?? []
+    scenes.push(id)
+    groups.set(episode, scenes)
+  }
+  return [...groups].sort(([a], [b]) => byNumber(a, b))
+}
+
 function indexCharacters(doc: CharacterSource, canvases: readonly Canvas[]) {
   const library = doc.library
   const characters = library.assets.filter(item => item.category === 'character')
@@ -96,12 +108,22 @@ function indexCharacters(doc: CharacterSource, canvases: readonly Canvas[]) {
     left.add(b); right.add(a); links.set(a, left); links.set(b, right)
   }
   for (const rule of rules) if (assetsById.has(rule.sourceId) && assetsById.has(rule.targetId)) link('asset:' + rule.sourceId, 'asset:' + rule.targetId)
+  // Explicitly added looks can originate from old cards that have no role key or family.
+  const manual = new Set<string>()
+  for (const row of library.supplements ?? []) {
+    if (row.category !== 'character' || row.sceneId !== null) continue
+    manual.add(row.assetId)
+    if (!row.lookOfId) continue
+    const source = assetsById.get(row.lookOfId), added = assetsById.get(row.assetId)
+    if (!source || !added || source.subjectId !== added.subjectId) continue
+    link('asset:' + source.id, 'asset:' + added.id)
+  }
   const confirmedTargets = new Set(rules.filter(rule => rule.kind === 'merge').map(rule => rule.targetId))
   const owners = new Map<string, string>()
   const ambiguous = new Set<string>()
   for (const item of characters) {
     const declared = item.subjectId?.startsWith('role:') ? item.subjectId.slice(5) : ''
-    const rawUses = edited.has(item.id) ? [] : byAsset.get(item.canonicalName) ?? []
+    const rawUses = edited.has(item.id) || manual.has(item.id) ? [] : byAsset.get(item.canonicalName) ?? []
     const roles = new Set([declared, ...item.usages.map(use => use.roleKey), ...rawUses.map(use => use.role)].filter(Boolean))
     const owner = roles.size === 1 ? [...roles][0] : confirmedTargets.has(item.id) ? declared : ''
     if (owner) { owners.set(item.id, owner); link('asset:' + item.id, 'role:' + owner) }
@@ -111,8 +133,8 @@ function indexCharacters(doc: CharacterSource, canvases: readonly Canvas[]) {
   const sceneTags = tagScenes(doc, canvases)
   const compareEpisodes = (a: string | null, b: string | null) => a === b ? 0 : a === null ? 1 : b === null ? -1 : byNumber(a, b)
   function episodesFor(item: DramaAsset): EpisodeGroup[] {
-    // A user split moves specific scenes to a sibling. Replaying the original script rows would put them back.
-    const sceneIds = new Set(item.usages.length || edited.has(item.id) ? item.usages.map(use => use.sceneId) :
+    // A split or manual replacement can intentionally have no scenes. Never restore its namesake's script rows.
+    const sceneIds = new Set(item.usages.length || edited.has(item.id) || manual.has(item.id) ? item.usages.map(use => use.sceneId) :
       (byAsset.get(item.canonicalName) || []).map(use => use.scene))
     const groups = new Map<string | null, SceneTag[]>()
     for (const id of sceneIds) {

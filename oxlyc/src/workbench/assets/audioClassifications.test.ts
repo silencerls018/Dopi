@@ -4,6 +4,18 @@ import { browserProjectAssets } from './useAssetBrowserPool'
 import { canvasNodeToAssetRefs, workspaceNodeToAssetRef } from './assetTypes'
 import { filterAndSortBrowserAssets } from './assetBrowserModel'
 describe('shared project audio pool', () => {
+  it('never applies an old path-only trim tag to a cleared or replacement managed file', () => {
+    const relativePath = '素材/未分类/湖边 · 片段.wav'
+    const file = (mediaKey: string) => workspaceNodeToAssetRef({
+      id: relativePath, relativePath, mediaKey, kind: 'audio', name: '湖边 · 片段.wav',
+    }, 'p')!
+    const clips = [file('.oxlyc/media/old.wav'), file('.oxlyc/media/new.wav')]
+    const tags = { [relativePath]: 'voice' as const, '.oxlyc/media/old.wav': null }
+    expect(applyAudioClassifications(clips, tags, 'p').map(clip => clip.audioTag)).toEqual([undefined, undefined])
+    const classified = applyAudioClassifications(clips, { ...tags, '.oxlyc/media/new.wav': 'music' }, 'p')
+    expect(filterAndSortBrowserAssets(classified, { tab: 'music', query: '' }).map(clip => clip.id)).toEqual(['.oxlyc/media/new.wav'])
+  })
+
   it('retains the file and its classification after deleting the source node from shots', () => {
     const node = { id: 'n', kind: 'audio' as const, categoryId: 'shots', title: 'Voice', position: { x: 0, y: 0 }, meta: { audioTag: 'music' },
       result: { id: 'r', type: 'audio' as const, url: 'oxlyc-local://asset/p/assets/voice.wav', createdAt: 1 } }

@@ -1,6 +1,7 @@
 import { markdownToTiptapContent } from '../../creation/markdownToTiptap'
 import type { GenerationCanvasEdge, GenerationCanvasNode } from './generationCanvasTypes'
-import { getGenerationNodeExecutionKind, getGenerationNodeFootprintSize, getNodeSize } from './generationNodeKinds'
+import { getGenerationNodeExecutionKind } from './generationNodeKinds'
+import { canvasDraftAnchor, layoutCanvasDrafts } from '../store/layoutCanvasDrafts'
 
 export type LinkedMarkdownPromptKind = 'image' | 'video' | 'audio'
 
@@ -261,6 +262,7 @@ export function syncLinkedMarkdownPromptTarget(
 }
 
 type DerivePromptStore = LinkedPromptStore & {
+  groups?: readonly import('./generationCanvasTypes').NodeGroup[]
   addNode: (input: {
     kind: LinkedMarkdownPromptKind
     title: string
@@ -315,11 +317,6 @@ function deriveLinkedMarkdownOptions(
     }),
   )
   const allOptions = linkedMarkdownPromptOptions(source)
-  const sourceSize = getNodeSize(source)
-  const originX = source.position.x + sourceSize.width + 120
-  const originY = source.position.y
-  const rowCount = 4
-  // Keep the original slot for single-item creation, using the same ratio as the new nodes.
   const slots = allOptions.map((option) => {
     const targetKind = deriveOptions.kind || option.kind
     const prepared = targetKind === 'video' ? deriveOptions.preparedVideos?.get(option.id) : undefined
@@ -331,13 +328,13 @@ function deriveLinkedMarkdownOptions(
       ...(deriveOptions.aspectRatio && targetKind !== 'audio'
         ? { aspect_ratio: deriveOptions.aspectRatio, aspect_ratio_user_set: true, pendingAspectRatio: undefined } : {}),
     }
-    const footprint = getGenerationNodeFootprintSize(targetKind, undefined, {
-      categoryId: source.categoryId, meta: configuredMeta, prompt,
-    })
-    return { targetKind, prompt, configuredMeta, footprint }
+    return { targetKind, prompt, configuredMeta }
   })
-  const columnWidth = Math.max(...slots.map(({ footprint }) => footprint.width)) + 32
-  const rowHeight = Math.max(...slots.map(({ footprint }) => footprint.height)) + 32
+  const fresh = indexedOptions.filter(({ option }) => !existingByPrompt.has(option.id))
+  const positions = layoutCanvasDrafts(fresh.map(({ index }) => {
+    const { targetKind, prompt, configuredMeta } = slots[index]
+    return { kind: targetKind, prompt, meta: configuredMeta, categoryId: source.categoryId }
+  }), store.nodes, { anchor: canvasDraftAnchor(source), groups: store.groups })
   let created = 0
   let reused = 0
   const nodeIds: string[] = []
@@ -354,10 +351,7 @@ function deriveLinkedMarkdownOptions(
         kind: targetKind,
         title: option.title,
         prompt,
-        position: {
-          x: Math.round(originX + Math.floor(index / rowCount) * columnWidth),
-          y: Math.round(originY + (index % rowCount) * rowHeight),
-        },
+        position: positions[created],
         categoryId: source.categoryId,
         exactPosition: true,
         select: false,

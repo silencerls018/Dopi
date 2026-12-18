@@ -2,8 +2,10 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { visibleInsertionPosition } from './visibleInsertionPosition'
 import { registerInsertionViewport } from './insertionViewport'
 import { useGenerationCanvasStore } from './generationCanvasStore'
-import { getGenerationNodeFootprintSize } from '../model/generationNodeKinds'
+import { getGenerationNodeFootprintSize, NODE_RENDER_SAFETY } from '../model/generationNodeKinds'
+import { CANVAS_COLUMN_GAP } from '../../../../electron/shared/canvasInsertionGeometry'
 import { resolveNodeFootprintSize } from '../nodes/nodeSizing'
+import { MAX_NODE_WIDTH } from '../nodes/mediaPreviewSize'
 import type { GenerationCanvasNode } from '../model/generationCanvasTypes'
 import type { DragEvent } from 'react'
 import { handleCanvasStageDrop } from '../components/canvasStageDrop'
@@ -105,7 +107,7 @@ describe('canvas insertion paths in a panned viewport', () => {
     nodes.forEach(expectVisible)
     expect(nodes[0].position.y).toBe(nodes[1].position.y)
     expect(nodes[0].position.x).toBe(nodes[2].position.x)
-    expect(nodes[1].position.x - nodes[0].position.x).toBe(getGenerationNodeFootprintSize('asset').width + 36)
+    expect(nodes[1].position.x - nodes[0].position.x).toBe(MAX_NODE_WIDTH + CANVAS_COLUMN_GAP)
   })
 
   it('keeps an actual member of an oversized sparse duplicate visible', () => {
@@ -131,11 +133,11 @@ describe('canvas insertion paths in a panned viewport', () => {
     nodes.forEach(expectVisible)
     expect(nodes[1].position.y).toBe(nodes[0].position.y)
     expect(nodes[2].position.x).toBe(nodes[0].position.x)
-    expect(nodes[2].position.y - nodes[0].position.y).toBe(getGenerationNodeFootprintSize('asset', nodes[0].size).height + 36)
+    expect(nodes[2].position.y - nodes[0].position.y).toBeCloseTo(resolveNodeFootprintSize(nodes[0]).height + NODE_RENDER_SAFETY)
   })
 
-  it.each([1600, 1800])('fits a new asset group in %i px and preserves manually moved members on retry', width => {
-    const bounds = { ...view, width }
+  it.each([[1600, 1200], [1800, 1200], [1600, 1400], [1800, 1400]])('keeps a new asset group visible at %i × %i and preserves manually moved members on retry', (width, height) => {
+    const bounds = { ...view, width, height }
     unregister()
     unregister = registerInsertionViewport(category => category === 'shots' ? bounds : undefined)
     const payload: ProductionDesignCanvasPayload = { schema: 'production-design-canvas/v1', asset_groups: [{
@@ -145,15 +147,21 @@ describe('canvas insertion paths in a panned viewport', () => {
     deliverProductionDesignToCanvas(payload, { reveal: false })
     const store = useGenerationCanvasStore.getState()
     const nodes = store.nodes
-    // At 1600px the third landscape preview wraps. The outside safety margin
-    // can extend offscreen, but all previews and pinned editors must fit.
-    for (const node of nodes) {
-      if (width === 1600) expectBoundsVisible(node, bounds, resolveNodeFootprintSize(node))
-      else expectBoundsVisible(node, bounds, getGenerationNodeFootprintSize(node.kind, node.size, node))
-    }
     expect(new Set(nodes.map(node => node.groupId)).size).toBe(1)
-    expect(new Set(nodes.map(node => node.position.y)).size).toBe(width === 1600 ? 2 : 1)
-    expect(nodes[1].position.x - nodes[0].position.x).toBe(getGenerationNodeFootprintSize(nodes[0].kind, nodes[0].size, nodes[0]).width)
+    const card = resolveNodeFootprintSize(nodes[0])
+    expect(nodes[1].position.y).toBe(nodes[0].position.y)
+    expect(nodes[1].position.x - nodes[0].position.x).toBeCloseTo(card.width + CANVAS_COLUMN_GAP)
+    expect(nodes[2].position.x).toBe(nodes[0].position.x)
+    expect(nodes[2].position.y - nodes[0].position.y).toBeCloseTo(card.height + NODE_RENDER_SAFETY)
+    // The visible group header and two rows need 1225px before the bottom padding.
+    if (height === 1200) {
+      expect(nodes[0].position.y).toBe(bounds.y + 64)
+      expectBoundsVisible(nodes[0], bounds, card)
+      expectBoundsVisible(nodes[1], bounds, card)
+      expect(nodes[2].position.y).toBeLessThan(bounds.y + height)
+    } else {
+      for (const node of nodes) expectBoundsVisible(node, bounds, getGenerationNodeFootprintSize(node.kind, node.size, node))
+    }
     store.moveNode(nodes[0].id, { x: -7000, y: -7000 })
     deliverProductionDesignToCanvas(payload, { reveal: false })
     expect(useGenerationCanvasStore.getState().nodes).toHaveLength(3)

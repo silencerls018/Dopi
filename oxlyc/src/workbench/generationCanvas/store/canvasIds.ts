@@ -16,5 +16,7 @@ export function createRunId(nodeId: string): string {
 }
 
 export function createClipboardNodeId(nodeId: string): string {
-  return `${nodeId}-copy-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`
+  // A copy can itself be copied. Stay within the 200-character node ID contract.
+  const base = nodeId.length > 160 ? 'gen-v2' : nodeId
+  return `${base}-copy-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
 }

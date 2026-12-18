@@ -9,6 +9,35 @@ import { useHermesRenderer } from './useHermesRenderer'
 
 export type OfficialBotProps = { projectId: string; active: boolean; projectReady: boolean; onActive?: (viewId: string) => void }
 
+function GatewayProgress({ active }: { active: boolean }) {
+  const { t } = useTranslation()
+  const [started] = React.useState(() => performance.now())
+  const [seconds, setSeconds] = React.useState(0)
+  React.useEffect(() => {
+    if (!active) return
+    let timer: number
+    const refresh = () => {
+      window.clearTimeout(timer)
+      if (document.hidden) return
+      const elapsed = performance.now() - started
+      setSeconds(Math.floor(elapsed / 1000))
+      timer = window.setTimeout(refresh, elapsed < 15_000 ? 15_000 - elapsed : 5_000)
+    }
+    refresh()
+    document.addEventListener('visibilitychange', refresh)
+    return () => {
+      window.clearTimeout(timer)
+      document.removeEventListener('visibilitychange', refresh)
+    }
+  }, [active, started])
+  return <p role="status" className="text-caption text-workbench-muted">
+    {seconds < 15 ? t('botMode.connectingGateway') : <>
+      {t('botMode.gatewayStarting')}
+      <span aria-hidden="true" className="ml-2 tabular-nums">{t('botMode.gatewayWait', { seconds })}</span>
+    </>}
+  </p>
+}
+
 function OfficialWebapp({ projectId, active, onActive }: Omit<OfficialBotProps, 'projectReady'>) {
   const { t } = useTranslation()
   const api = getDesktopBridge()?.agentRuntime
@@ -139,9 +168,10 @@ function OfficialWebapp({ projectId, active, onActive }: Omit<OfficialBotProps, 
     </div> : stalled ? <div role="status" className="max-w-xl space-y-3 p-5 text-caption text-workbench-ink">
       <p>{t('botMode.pageStalled')}</p>
       <WorkbenchButton onClick={retry}>{t('botMode.reconnectPage')}</WorkbenchButton>
-    </div> : !ready ? <p role="status" className="text-caption text-workbench-muted">{t({
-      project: 'botMode.preparingProject', gateway: 'botMode.connectingGateway', page: 'botMode.openingOfficialPage',
-    }[stage])}</p> : null}
+    </div> : ready ? null : stage === 'gateway' ? <GatewayProgress key={`${projectId}:${attempt}`} active={active} /> :
+      <p role="status" className="text-caption text-workbench-muted">
+        {t(stage === 'project' ? 'botMode.preparingProject' : 'botMode.openingOfficialPage')}
+      </p>}
   </div>
 }
 

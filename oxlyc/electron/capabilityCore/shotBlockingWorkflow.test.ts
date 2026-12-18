@@ -7,6 +7,8 @@ import { canvasPromptVersion } from './canvasReadView'
 import { parseShotBlockingRpc, REUSE_SHOT_BLOCKING, sceneShotOperations, STAGE_SHOT_BLOCKING } from '../shared/shotBlockingWorkflow'
 import { sceneCanvasRequest } from '../shared/sceneCanvasTool'
 
+import { CANVAS_COLUMN_GAP } from '../shared/canvasInsertionGeometry'
+
 vi.mock('../catalog/catalogStore',()=>({readCatalog:()=>({models:[{enabled:true,kind:'image',modelKey:'sun',vendorKey:'sixhome'}]})}))
 
 const cue={actors:[{name:'宁',color:'红色',position:'左侧'}],appliesTo:'入场前'}
@@ -49,16 +51,17 @@ it('creates beside the source shot, avoids the neighbouring card, and preserves 
   target.position={x:120,y:60};target.size={width:340,height:280}
   state.edges.push({id:'e',source:'v2',target:'v3',mode:'first_frame'})
   const op={videoId:'v2',cue,prompt:'本镜位置'}
-  const neighbour={...video('neighbour',4),categoryId:'layout',position:{x:524,y:60},size:{width:340,height:280}}
+  const beside=target.position.x + target.size.width + CANVAS_COLUMN_GAP
+  const neighbour={...video('neighbour',4),categoryId:'layout',position:{x:beside,y:60},size:{width:340,height:280}}
   // Cards in other categories may occupy the same coordinates on another tab.
   state.nodes.push({...neighbour,id:'hidden',categoryId:'other'})
   const first=await writeShotBlocking(f.gateway,'p','c',[op],f.check)
   const diagram=f.get().nodes.find(n=>n.id===first.placed[0])!
-  expect(diagram).toMatchObject({categoryId:'layout',position:{x:524,y:60}})
+  expect(diagram).toMatchObject({categoryId:'layout',position:{x:beside,y:60}})
   const blocked=fixture([neighbour])
   Object.assign(blocked.get().nodes[1],target)
   const other=await writeShotBlocking(blocked.gateway,'p','c',[op],blocked.check)
-  expect(blocked.get().nodes.find(n=>n.id===other.placed[0])?.position).toEqual({x:928,y:60})
+  expect(blocked.get().nodes.find(n=>n.id===other.placed[0])?.position).toEqual({x:beside+neighbour.size.width+CANVAS_COLUMN_GAP,y:60})
   diagram.position={x:-404,y:903}
   expect((await writeShotBlocking(f.gateway,'p','c',[op],f.check)).changed).toBe(false)
   expect(f.get().nodes.find(n=>n.id===diagram.id)?.position).toEqual({x:-404,y:903})

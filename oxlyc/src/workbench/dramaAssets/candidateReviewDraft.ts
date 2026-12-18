@@ -1,5 +1,8 @@
 import { activeDramaGenerationAssets, canReviewDramaImages, selectDramaImage, type DramaGenerationRecord } from './generation'
 import { isProductionAsset } from '../../../electron/shared/drama/productionRules'
+import { isDramaImageKey } from '../../../electron/shared/drama/managedImageKey'
+import { isPreviewUnavailable, type PreviewCacheBridge } from '../../../electron/media/previewCacheContract'
+import { parseOxlycLocalAssetUrl } from '../../media/oxlycLocalAssetUrl'
 import type { LibraryDocument } from './librarySession'
 import type { DramaImageRef } from './persistence'
 
@@ -64,6 +67,27 @@ export function candidateImage(doc: LibraryDocument, projectId: string, id: stri
   if (!canReviewDramaImages(record) || record.selected?.mediaKey !== choice.previous ||
       !doc.library.assets.some(a => a.id === id && isProductionAsset(a))) return
   return record.history.find(image => image.projectId === projectId && image.mediaKey === choice.key && image.url)
+}
+
+/** A saved pick may be on a different page and have no mounted <img>. Check
+ * only the requested originals, never generating previews or changing drafts. */
+export async function unavailableCandidate(doc: LibraryDocument, projectId: string, shown: CandidateReviewChoices,
+  previews?: Pick<PreviewCacheBridge, 'lookup'>): Promise<string | undefined> {
+  const pending: { id: string; url: string }[] = []
+  for (const [id, choice] of Object.entries(shown)) {
+    const image = candidateImage(doc, projectId, id, choice)
+    if (!image || !isDramaImageKey(image.mediaKey)) continue
+    const file = parseOxlycLocalAssetUrl(image.url)
+    if (file?.projectId !== projectId || file.relativePath !== image.mediaKey) return id
+    pending.push({ id, url: image.url })
+  }
+  if (!previews?.lookup) return
+  for (let start = 0; start < pending.length; start += 128) {
+    const batch = pending.slice(start, start + 128)
+    const results = await previews.lookup(batch.map(({ url }) => ({ projectId, url, kind: 'image', profile: 'thumbnail' })))
+    const missing = results.findIndex(isPreviewUnavailable)
+    if (missing >= 0) return batch[missing].id
+  }
 }
 
 function assertUnchanged(doc: LibraryDocument, id: string, expected?: CandidateChoice) {

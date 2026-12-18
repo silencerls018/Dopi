@@ -7,8 +7,12 @@ import { useWorkbenchStore } from '../../../workbenchStore'
 import { useProjectCanvasStore } from '../../../project/projectCanvasStore'
 import { BUILTIN_CATEGORIES } from '../../../project/projectCategories'
 import { ThinkingOrb } from './ThinkingOrb'
+import { CategoryFlow } from './CategoryFlow'
+import { canvasTheme } from '../canvasThemePreference'
 import { ORB_STYLES } from './thinkingOrbs.js'
 import { CanvasOrbBoard } from '../orbNavigation/CanvasOrbBoard'
+import type { SavedAudioRequest } from '../orbNavigation/useSavedAudioView'
+import { AUDIO_REVEAL_EVENT, type AudioRevealTarget } from '../../../assets/audioSaveFeedback'
 import type { CanvasAppearance } from '../canvasAppearancePreference'
 import './canvasCategoryNavigation.css'
 import { useMigrateAudioClassifications } from '../../../assets/audioClassifications'
@@ -36,6 +40,7 @@ export function CanvasCategoryNavigation({ appearance }: { appearance?: CanvasAp
 
 function CategorySession({ appearance }: { appearance?: CanvasAppearance }): JSX.Element {
   const { t } = useTranslation()
+  const theme = canvasTheme.useValue()
   const categories = useWorkbenchStore((state) => state.categories)
   const activeId = useWorkbenchStore((state) => state.activeCategoryId)
   const setActive = useWorkbenchStore((state) => state.setActiveCategoryId)
@@ -45,11 +50,32 @@ function CategorySession({ appearance }: { appearance?: CanvasAppearance }): JSX
   const [managing, setManaging] = React.useState(false)
   const [showResults, setShowResults] = React.useState(false)
   const [audioCreation, setAudioCreation] = React.useState(false)
+  const [revealRequest, setRevealRequest] = React.useState<SavedAudioRequest>()
+  const audioOpen = !showResults && activeId === 'audio' && !audioCreation
   React.useEffect(() => { setAudioCreation(false) }, [activeId])
   const root = React.useRef<HTMLDivElement>(null)
   const manageButton = React.useRef<HTMLButtonElement>(null)
   const visible = React.useMemo(() => (categories.length ? categories : BUILTIN_CATEGORIES)
     .filter((category) => !category.isHidden).slice().sort((a, b) => a.order - b.order), [categories])
+
+  React.useEffect(() => {
+    const element = root.current
+    if (!element) return
+    const view = (event: Event) => {
+      const target = (event as CustomEvent<AudioRevealTarget>).detail
+      if (!target?.url || !target.projectId || target.projectId !== useProjectCanvasStore.getState().projectId) return
+      event.preventDefault()
+      setManaging(false)
+      setShowResults(false)
+      setAudioCreation(false)
+      setActive('audio')
+      const request: SavedAudioRequest = { ...target, finish: () => setRevealRequest(current => current === request ? undefined : current) }
+      setRevealRequest(request)
+    }
+    element.addEventListener(AUDIO_REVEAL_EVENT, view)
+    return () => element.removeEventListener(AUDIO_REVEAL_EVENT, view)
+  }, [setActive])
+  React.useEffect(() => { if (!audioOpen) setRevealRequest(undefined) }, [audioOpen])
 
   React.useEffect(() => {
     try { localStorage.setItem(LAST_STYLE_KEY, String(styleOffset)) } catch { /* Optional preference. */ }
@@ -102,11 +128,17 @@ function CategorySession({ appearance }: { appearance?: CanvasAppearance }): JSX
     onPointerDown={(event) => event.stopPropagation()} onWheel={(event) => event.stopPropagation()}
     onDoubleClick={(event) => event.stopPropagation()} onContextMenu={(event) => event.stopPropagation()}
     onKeyDown={(event) => {
+      // Clicking a category or its node leaves focus on that button. Let the
+      // canvas receive copy/paste, duplicate and undo only from those controls.
+      if (!showResults && (activeId !== 'audio' || audioCreation) && !event.altKey &&
+          (event.ctrlKey || event.metaKey) && ['c', 'v', 'd', 'z', 'y'].includes(event.key.toLowerCase()) &&
+          event.target instanceof Element && event.target.closest('button[data-category-id], button[data-node-id]')) return
       event.stopPropagation()
       if (event.key === 'Escape' && managing) { setManaging(false); manageButton.current?.focus() }
       else if (event.key === 'Escape' && showResults) setShowResults(false)
     }}>
     <nav className="canvas-category-strip" aria-label={t('sidebar.groups')}>
+      {theme === 'flow' && <CategoryFlow activeId={showResults ? 'results' : activeId} categories={visible} />}
       <div className="canvas-category-items">
         {visible.map((category, index) => {
           const selected = !showResults && activeId === category.id
@@ -131,11 +163,12 @@ function CategorySession({ appearance }: { appearance?: CanvasAppearance }): JSX
       </div>
     {managing && <section className="canvas-category-manager" aria-label={t('libraries.sidebar.manageGroups')}>
       <header><strong>{t('libraries.sidebar.manageGroups')}</strong><button type="button" aria-label={t('common.close')} onClick={() => { setManaging(false); manageButton.current?.focus() }}><IconX size={16} /></button></header>
-      <React.Suspense fallback={null}><CategoryTree categories={categories} portalMenus /></React.Suspense>
+      <React.Suspense fallback={null}><CategoryTree categories={categories} portalMenus
+        onShowNodeCanvas={(id) => { setShowResults(false); setAudioCreation(id === 'audio') }} /></React.Suspense>
     </section>}
     </nav>
   </div>
     {showResults && <CanvasOrbBoard view="generated" appearance={appearance} onBack={() => setShowResults(false)} />}
-    {!showResults && activeId === 'audio' && !audioCreation && <CanvasOrbBoard key="audio-library" view="assets" audioLibrary appearance={appearance} onBack={() => setAudioCreation(true)} />}
+    {audioOpen && <CanvasOrbBoard key="audio-library" view="assets" audioLibrary revealRequest={revealRequest} appearance={appearance} onBack={() => setAudioCreation(true)} />}
   </>
 }

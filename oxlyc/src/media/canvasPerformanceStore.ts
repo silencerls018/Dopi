@@ -1,17 +1,21 @@
 import { create } from 'zustand'
 import { isAmbientDragTrial } from './ambientDragTrial'
 import { getDesktopBridge } from '../desktop/bridge'
-import { parseOxlycLocalAssetUrl } from './oxlycLocalAssetUrl'
+import { localAssetSource, parseOxlycLocalAssetUrl } from './oxlycLocalAssetUrl'
+import { onOriginalAvailable } from './recoverOriginal'
 import { useGenerationCanvasStore } from '../workbench/generationCanvas/store/generationCanvasStore'
 import { releaseCanvasMediaResources, setCanvasMediaPerformanceMode } from '../workbench/generationCanvas/nodes/canvasImageBitmapCache'
-import type { PreviewResult } from '../../electron/media/previewCacheContract'
+import { isPreviewUnavailable, type PreviewResponse, type PreviewResult } from '../../electron/media/previewCacheContract'
 
-export type CanvasPreview = { status: 'pending' | 'ready' | 'failed'; result?: PreviewResult }
+export type CanvasPreview = { status: 'pending' | 'ready' | 'failed'; result?: PreviewResult; sourceUnavailable?: boolean }
 type State = { enabled: boolean; entries: Record<string, CanvasPreview>; completed: number; cached: number; checking: number; failed: number; total: number }
 export const useCanvasPerformanceStore = create<State>(() => ({ enabled: false, entries: {}, completed: 0, cached: 0, checking: 0, failed: 0, total: 0 }))
 type Job = { url: string; kind: 'image' | 'video'; projectId: string }
 const jobs: Job[] = []
 const checks: Job[] = []
+// Missing sources stay out of both queues until an asset update or an explicit repair.
+const unavailable = new Map<string, Job>()
+let stopRecovery: (() => void) | undefined
 let checkScheduled = false
 // Only IDs survive project release, so disabling the mode can still honor the
 // disk-cache retention preference for every project visited in this mode session.
@@ -21,6 +25,33 @@ let epoch = 0
 let blockedUntil = 0
 let pointerHeld = false
 let wake: ReturnType<typeof setTimeout> | undefined
+
+function previewEntry(job: Job, result: PreviewResponse | undefined): CanvasPreview {
+  if (isPreviewUnavailable(result)) {
+    unavailable.set(job.url, job)
+    return { status: 'failed', sourceUnavailable: true }
+  }
+  return result?.url ? { status: 'ready', result } : { status: 'failed' }
+}
+
+function recheckSources(batch: Job[]): void {
+  const state = useCanvasPerformanceStore.getState()
+  if (!state.enabled || !batch.length) return
+  const entries = { ...state.entries }
+  for (const job of batch) {
+    unavailable.delete(job.url)
+    entries[job.url] = { status: 'pending' }
+  }
+  checks.unshift(...batch)
+  useCanvasPerformanceStore.setState({ entries, failed: state.failed - batch.length })
+  scheduleChecks()
+}
+
+export function retryUnavailablePreview(url: string): void {
+  if (!unavailable.size) return
+  const source = localAssetSource(url)
+  recheckSources([...unavailable.values()].filter(job => localAssetSource(job.url) === source))
+}
 
 function scheduleChecks(): void {
   if (checkScheduled || !checks.length) return
@@ -32,25 +63,26 @@ async function checkCache(): Promise<void> {
   if (!batch.length) return
   const version = epoch
   useCanvasPerformanceStore.setState((state) => ({ checking: state.checking + batch.length }))
-  try {
-    const api = getDesktopBridge()?.previewCache
-    const results = api?.lookup ? await api.lookup(batch) : batch.map(() => null)
-    if (version !== epoch) return
+  let results: Array<PreviewResponse | null> = []
+  try { results = await getDesktopBridge()?.previewCache?.lookup(batch) ?? [] }
+  catch { /* An IPC failure is not a cache miss. Mark the affected entries failed below. */ }
+  if (version === epoch) {
     const entries = { ...useCanvasPerformanceStore.getState().entries }
-    let cached = 0
+    let cached = 0, failed = 0
     batch.forEach((job, index) => {
       const result = results[index]
-      if (result) { entries[job.url] = { status: 'ready', result }; cached += 1 }
-      else jobs.push(job)
+      if (result === null) { jobs.push(job); return }
+      const entry = previewEntry(job, result)
+      entries[job.url] = entry
+      if (entry.status === 'ready') cached++
+      else failed++
     })
-    useCanvasPerformanceStore.setState((state) => ({ entries, cached: state.cached + cached }))
-  } catch {
-    if (version === epoch) jobs.push(...batch)
-  } finally {
-    if (version === epoch) useCanvasPerformanceStore.setState((state) => ({ checking: state.checking - batch.length }))
-    scheduleChecks()
-    schedule()
+    useCanvasPerformanceStore.setState((state) => ({
+      entries, cached: state.cached + cached, failed: state.failed + failed, checking: state.checking - batch.length,
+    }))
   }
+  scheduleChecks()
+  schedule()
 }
 
 function schedule(): void {
@@ -63,14 +95,16 @@ async function pump(): Promise<void> {
   const job = jobs.shift()!
   const version = epoch
   running = true
-  try {
-    const api = getDesktopBridge()?.previewCache
-    if (!api) throw new Error('Preview cache unavailable')
-    const result = await api.generate(job)
-    if (version === epoch) useCanvasPerformanceStore.setState((state) => ({ entries: { ...state.entries, [job.url]: { status: 'ready', result } }, completed: state.completed + 1 }))
-  } catch {
-    if (version === epoch) useCanvasPerformanceStore.setState((state) => ({ entries: { ...state.entries, [job.url]: { status: 'failed' } }, failed: state.failed + 1 }))
-  } finally { running = false; schedule() }
+  let result: PreviewResponse | undefined
+  try { result = await getDesktopBridge()?.previewCache?.generate(job) }
+  catch { /* Decoder and IPC failures use the existing generic fallback. */ }
+  finally { running = false; schedule() }
+  if (version !== epoch) return
+  const entry = previewEntry(job, result)
+  useCanvasPerformanceStore.setState((state) => ({
+    entries: { ...state.entries, [job.url]: entry },
+    ...(entry.status === 'ready' ? { completed: state.completed + 1 } : { failed: state.failed + 1 }),
+  }))
 }
 export function enqueueCanvasPreview(url: string, kind: 'image' | 'video', priority = false): void {
   const state = useCanvasPerformanceStore.getState()
@@ -120,13 +154,20 @@ export async function setCanvasPerformanceMode(enabled: boolean): Promise<void> 
   const previousProjects = [...cleanupProjectIds]
   cleanupProjectIds.clear()
   epoch += 1
+  unavailable.clear()
   jobs.length = 0
   checks.length = 0
   if (wake) clearTimeout(wake)
   wake = undefined
   // Entries revalidate against disk on each activation; deleting cache never leaves stale URLs.
   useCanvasPerformanceStore.setState({ enabled, entries: {}, completed: 0, cached: 0, checking: 0, failed: 0, total: 0 })
-  if (enabled) { enqueueProject(); return }
+  if (enabled) {
+    stopRecovery = onOriginalAvailable(retryUnavailablePreview)
+    enqueueProject()
+    return
+  }
+  stopRecovery?.()
+  stopRecovery = undefined
   const api = getDesktopBridge()?.previewCache
   if (!api) return
   for (const projectId of previousProjects) {
@@ -138,6 +179,7 @@ export async function setCanvasPerformanceMode(enabled: boolean): Promise<void> 
  * In-flight IPC may finish on disk, but its old epoch cannot repopulate this UI. */
 export function releaseCanvasPreviewResources(): void {
   epoch += 1
+  unavailable.clear()
   jobs.length = 0
   checks.length = 0
   if (wake) clearTimeout(wake)
@@ -162,9 +204,13 @@ export function installCanvasPreviewScheduler(): () => void {
     // A progress tick cannot introduce media; avoid a full project scan per poll.
     if (state.nodes !== previous.nodes && state.transientProgressRevision === previous.transientProgressRevision) enqueueProject()
   })
+  const stopUpdates = getDesktopBridge()?.assets?.onUpdated?.(({ projectId }) => {
+    if (unavailable.size) recheckSources([...unavailable.values()].filter(job => job.projectId === projectId))
+  })
   enqueueProject()
   return () => {
     unsubscribe()
+    stopUpdates?.()
     window.removeEventListener('pointerdown', down, true)
     window.removeEventListener('pointerup', up, true)
     window.removeEventListener('pointercancel', up, true)

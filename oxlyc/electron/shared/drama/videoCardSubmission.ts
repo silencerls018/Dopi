@@ -7,7 +7,8 @@ import { referenceFileKey, resolveCanvasCardImage, savedCardImageBinding, type C
 import { parseOxlycLocalAssetUrl } from '../oxlycLocalAssetUrl'
 import { followsDramaCard, resolveFollowedCardMedia } from './followCardReferences'
 
-type Card = Pick<DramaVideoAsset, 'id' | 'name' | 'imageUrl' | 'imageVersionId' | 'sourceAssetId' | 'finalImageUrl'>
+type Card = Pick<DramaVideoAsset, 'id' | 'name' | 'imageUrl' | 'imageVersionId' | 'sourceAssetId' | 'finalImageUrl' |
+  'candidateOnly'> & Partial<Pick<DramaVideoAsset, 'category' | 'aliases' | 'roleNames' | 'canvasIds'>>
 const marker = /@\[asset:([^\]]+)\]/g
 const mediaLocation = /^(?:https?:\/\/|file:\/\/\/|oxlyc-local:\/\/asset\/)/i
 type MediaKind = 'image' | 'audio' | 'video'
@@ -41,7 +42,10 @@ export function hasVideoCardMentions(prompt: string) {
   return prompt.includes('@[asset:') && Array.from(prompt.matchAll(marker)).some(match => parseDramaCardReference(match[1]))
 }
 
-type TextBinding = { id: string; name: string; tag: string; nodeId?: string; canvasId?: string; imageUrl?: string }
+type TextBinding = {
+  id: string; name: string; tag: string; nodeId?: string; canvasId?: string; imageUrl?: string
+  referencePolicy?: string; imageVersionId?: string; replacesCardId?: string
+}
 type BoundMention = { start: number; end: number; label: string; rows: TextBinding[] }
 const folded = (value: string) => value.trim().normalize('NFKC').toLowerCase()
 
@@ -55,7 +59,9 @@ function* boundVideoAssetMentions(prompt: string, bindings: unknown): Generator<
     if (!binding || typeof binding.id !== 'string' || typeof binding.name !== 'string' || typeof binding.tag !== 'string') continue
     for (const name of new Set([binding.name, binding.tag].map(folded).filter(Boolean))) {
       const group = byName.get(name) || []
-      if (!group.some(row => row.id === binding.id && row.nodeId === binding.nodeId && row.canvasId === binding.canvasId && row.imageUrl === binding.imageUrl)) group.push(binding)
+      if (!group.some(row => row.id === binding.id && row.nodeId === binding.nodeId && row.canvasId === binding.canvasId &&
+        row.imageUrl === binding.imageUrl && row.referencePolicy === binding.referencePolicy &&
+        row.imageVersionId === binding.imageVersionId && row.replacesCardId === binding.replacesCardId)) group.push(binding)
       byName.set(name, group)
     }
   }
@@ -111,12 +117,64 @@ function boundVideoFile(projectId: string, binding: TextBinding, canvas: CanvasC
   return { name: node?.title || binding.name, url: usable ? url : undefined, kind }
 }
 
-function boundMentionFile(projectId: string, prompt: string, match: BoundMention, canvas: CanvasCardScope) {
+type BoundFile = ReturnType<typeof boundVideoFile> & { binding: TextBinding }
+
+/** Old imported shots cached a canvas file beside a plain @name before a wire
+ * existed. That cache must not silently select a draft or a deleted source. */
+function plainImageFiles(projectId: string, label: string, files: BoundFile[], canvas: CanvasCardScope, cards: readonly Card[]) {
+  if (!files.length || files.some(file => file.kind !== 'image')) return files
+  const name = folded(label)
+  const roles = cards.filter(card => card.category === 'character' && !card.sourceAssetId && !card.id.includes(':image:') &&
+    !(card.candidateOnly && name.startsWith(folded(card.name) + '-') && /-\d+$/.test(name)) &&
+    [card.name, ...(card.roleNames ?? []), ...(card.aliases ?? [])].some(value => folded(value) === name))
+  const incoming = new Set(canvas.edges?.filter(edge => edge.target === canvas.targetId).map(edge => edge.source))
+  const fixed = files.filter(({ binding }) => {
+    if (binding.referencePolicy === 'pinned' || binding.imageVersionId || binding.replacesCardId ||
+      binding.id.includes(':image:') || cards.some(card => card.imageVersionId === binding.id || card.sourceAssetId && card.id === binding.id)) return true
+    if (binding.imageUrl && (!binding.nodeId || !binding.canvasId)) return true
+    const owner = binding.canvasId === canvas.canvasId ? canvas : canvas.otherCanvases?.find(row => row.id === binding.canvasId)
+    const missingSource = owner ? !owner.nodes.some(row => row.id === binding.nodeId) :
+      binding.canvasId !== 'project-assets' && !!canvas.otherCanvases && !!canvas.canvasId
+    if (!roles.length) {
+      // A plain import's file can outlive its owner on this canvas or a sibling.
+      return !binding.imageUrl || !missingSource ||
+        folded(binding.name) !== name || folded(binding.tag) !== name ||
+        cards.some(card => card.id === binding.id)
+    }
+    if (binding.nodeId && binding.canvasId === canvas.canvasId && incoming.has(binding.nodeId)) return true
+    if (roles.some(card => card.id === binding.id) && !binding.imageUrl) return false
+    // A saved alias for a specific outfit is not an imported placeholder.
+    if (folded(binding.name) !== name || folded(binding.tag) !== name) return true
+    return !roles.some(card => card.id === binding.id) && (!binding.nodeId || !canvas.canvasId || binding.canvasId !== canvas.canvasId && !missingSource ||
+      cards.some(card => card.id === binding.id))
+  })
+  if (fixed.length) return fixed
+  // A user may have drawn a new edge without updating the old template binding.
+  const linked = incoming.size ? resolveCanvasCardImage(projectId, label, {
+    ...canvas, nodes: canvas.nodes.filter(node => incoming.has(node.id)), otherCanvases: undefined,
+  }) : undefined
+  const asFile = (url?: string): BoundFile[] => [{ ...files[0], name: label, url }]
+  if (!roles.length || linked !== undefined) return asFile(linked ?? undefined)
+  const local = roles.filter(card => canvas.canvasId && card.canvasIds?.includes(canvas.canvasId))
+  const scoped = local.length ? local : roles.filter(card => !card.canvasIds?.length)
+  const bound = roles.filter(card => files.some(file => file.binding.id === card.id))
+  const choices = bound.length ? bound.filter(card => scoped.includes(card)) : scoped
+  if (choices.length !== 1) throw new ShotReferenceError(`无法确定「${label}」在本场的造型，请在视频节点重新选择角色参考图。`)
+  const [card] = choices
+  if (card.candidateOnly || !card.imageUrl) return asFile()
+  // A base card's active image can be a user-selected temporary look.
+  const selected = publishedCardImage(projectId, card)
+  if (!selected) throw new ShotReferenceError(`「${label}」的角色参考图不可用，请重新选择本项目的图片。`)
+  return asFile(selected.url)
+}
+
+function boundMentionFile(projectId: string, prompt: string, match: BoundMention, canvas: CanvasCardScope, cards: readonly Card[]) {
   const files = match.rows.map(binding => ({ ...boundVideoFile(projectId, binding, canvas), binding }))
   const prefix = prompt.slice(prompt.lastIndexOf('\n', match.start - 1) + 1, match.start)
   const voice = isVideoVoiceReference(prefix, match.label)
   const visual = files.filter(file => file.kind !== 'audio')
-  const eligible = voice ? files.filter(file => file.kind === 'audio') : visual.length ? visual : files
+  const eligible = voice ? files.filter(file => file.kind === 'audio') :
+    visual.length ? plainImageFiles(projectId, match.label, visual, canvas, cards) : files
   const file = eligible[0]
   if (eligible.length > 1) {
     const chosen = file.url && referenceFileKey(file.kind, file.url)
@@ -264,7 +322,7 @@ export function resolveVideoCardSubmission(projectId: string, prompt: string, ca
     if (token.start < from) continue
     const inSection = ranges.some(range => token.start >= range.start && token.start < range.end)
     if (referenceSectionOnly && !inSection) continue
-    const file = 'rows' in token && canvas ? boundMentionFile(projectId, prompt, token, canvas) : undefined
+    const file = 'rows' in token && canvas ? boundMentionFile(projectId, prompt, token, canvas, cards) : undefined
     if ('rows' in token && !file) continue
     const raw = 'url' in token ? token.url : file?.url
     const card = raw ? resolveCard(raw, file ? [file.binding] : undefined, ordinal) : undefined

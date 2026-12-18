@@ -76,7 +76,7 @@ export function CanvasAttachmentActions({ projectId, canvasId, en, disabled, fil
       if (!active.current) return
       if (node && !files.length) {
         const current = useGenerationCanvasStore.getState().nodes.find(n => n.id === node.id)
-        if (!current || current.result?.url !== node.result?.url || current.prompt !== node.prompt)
+        if (!current || current.result?.url !== node.result?.url || current.prompt !== node.prompt || current.contentJson !== node.contentJson)
           throw new Error('节点内容已变化，请检查后再试。')
       }
       send(actions[action][en ? 1 : 0], { attachmentAction: action, attachments,

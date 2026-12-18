@@ -16,6 +16,7 @@ import { videoAssetSectionHeader } from '../shared/assetReferenceName'
 import { sceneAnchorReferenceRange } from '../shared/drama/sceneAnchorReference'
 import { videoPromptReferenceMedia } from '../shared/drama/videoCardSubmission'
 import { canvasPromptVersion } from './canvasReadView'
+import { canvasNodeText } from './canvasNodeText'
 import { capabilityVideoCardInput } from './videoCardInput'
 import { listProjects, createProject, readProject } from '../projects/repository'
 import { blockingNodeImageNotice, captureBlockingImage, deliverBlockingImage } from '../shared/blockingImageDelivery'
@@ -28,6 +29,7 @@ export { listAvailableModels } from './availableModels'
 import {
   addAssetGroups,
   addNodes,
+  arrangeCanvasDrafts,
   connectNodes,
   deleteNodes,
   readCanvas,
@@ -268,16 +270,15 @@ export async function addProjectNodes(gateway: ProjectGateway, specs: NodeSpec[]
     if (!approved) return { ids: [], cancelled: true }
   }
   const doc = await gateway.readDoc()
-  const { snapshot, ids } = addNodes(doc, specs)
+  const { snapshot, ids, autoIds } = addNodes(doc, specs)
   const created = new Set(ids)
   for (const node of snapshot.nodes) {
     if (!created.has(node.id)) continue
-    if (doc.capabilityCategoryId) node.categoryId = doc.capabilityCategoryId
     if (node.kind === 'video' && node.prompt?.trim()) {
       node.prompt = applyBlockingReference(node.prompt, projectShotCue(projectId, snapshot.capabilityCanvasId, node, snapshot.nodes, snapshot.edges))
     }
   }
-  await gateway.apply(snapshot, doc)
+  await gateway.apply(snapshot, doc, undefined, autoIds)
   return { ids }
 }
 
@@ -299,7 +300,8 @@ export async function addProjectAssetGroups(
   }
   const before = await gateway.readDoc()
   const result = addAssetGroups(before, specs)
-  if (result.groups.length) await gateway.apply(result.snapshot, before)
+  if (result.groups.length) await gateway.apply(result.snapshot, before, undefined,
+    result.snapshot.nodes.slice(before.nodes.length).map(n => n.id))
   return { groups: result.groups }
 }
 
@@ -317,7 +319,7 @@ export async function setProjectNodePrompt(gateway: ProjectGateway, nodeId: stri
   const doc = await gateway.readDoc()
   const node = doc.nodes.find(item => item.id === nodeId)
   if (!node) throw new Error(`画布「${doc.capabilitySceneName || doc.capabilityCanvasId || '当前画布'}」中找不到节点「${nodeId}」，请核对该场次的节点 ID。`)
-  if (version !== undefined && canvasPromptVersion(node.prompt ?? '') !== version) throw new Error('提示词版本已变化，请重读完整正文后修改。')
+  if (version !== undefined && canvasPromptVersion(canvasNodeText(node)) !== version) throw new Error('提示词版本已变化，请重读完整正文后修改。')
   if (node.locked) throw new Error(`节点已锁定，请先在画布解锁：${node.title || nodeId}`)
   if (node?.kind === 'video' && prompt.trim()) {
     prompt = applyBlockingReference(prompt, projectShotCue(projectId, doc.capabilityCanvasId, { ...node, prompt, title: title ?? node.title }, doc.nodes, doc.edges))
@@ -508,10 +510,11 @@ async function generateOnCanvas(input: GenerateInput, snapshot: CanvasSnapshot, 
       references: sourceReferences, modelKey: input.modelKey, meta: { modelVendor: input.vendor, modelAlias: input.modelKey,
         ...(source.kind === 'video' ? { sceneBlockingShotKey: source.id, videoAssetBindings: source.meta?.videoAssetBindings,
           verifyVideoCardMentions: source.meta?.verifyVideoCardMentions } : {}) },
-      x: source.position.x + (source.size?.width || 340) + 40, y: source.position.y }])
+      x: source.position.x, y: source.position.y }])
     nodeId = created.ids[0]
     snapshot = { ...created.snapshot, nodes: created.snapshot.nodes.map(item => item.id === nodeId
       ? { ...item, derivedFrom: source.id, ...(source.categoryId ? { categoryId: source.categoryId } : {}) } : item) }
+    arrangeCanvasDrafts(snapshot, [nodeId], source)
   }
   if (!nodeId) {
     const nodeKind = intent === 'video' ? 'video' : intent === 'audio' ? 'audio' : intent === 'text' ? 'text' : 'image'
@@ -651,7 +654,7 @@ async function generateOnCanvas(input: GenerateInput, snapshot: CanvasSnapshot, 
 
   // 先把节点以「排队中」态写出去——A 模式：节点立即出现在画布（所见即所得）；B 模式：落盘占位。
   snapshot = setNodeStatusInSnapshot(snapshot, nodeId, 'queued')
-  await gateway.apply(snapshot, initialSnapshot, scopedCanvasId)
+  await gateway.apply(snapshot, initialSnapshot, scopedCanvasId, nodeId !== input.nodeId ? [nodeId] : undefined)
   // The renderer resolves the project's reference names when a templated video is written.
   // Use that accepted text for the receipt and provider request as well.
   const usesAssetSection = intent === 'video' && videoAssetSectionHeader.test(prompt)

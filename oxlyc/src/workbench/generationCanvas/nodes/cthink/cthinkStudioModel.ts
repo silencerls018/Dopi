@@ -118,14 +118,3 @@ export function resultKindFromPath(path: string, fallback: string): CThinkMediaK
   if (/\.(png|jpe?g|webp|gif|avif)$/i.test(path)) return 'image'
   return fallback === 'video' || fallback === 'audio' ? fallback : 'image'
 }
-
-export function resultNodePosition(
-  source: { position: { x: number; y: number }; size?: { width: number; height: number } },
-  index: number,
-): { x: number; y: number } {
-  const columns = 3
-  return {
-    x: source.position.x + (source.size?.width || 360) + 88 + (index % columns) * 332,
-    y: source.position.y + Math.floor(index / columns) * 276,
-  }
-}

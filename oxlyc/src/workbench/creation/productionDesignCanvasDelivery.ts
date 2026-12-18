@@ -4,9 +4,7 @@ import { useWorkbenchStore } from '../workbenchStore'
 import { reconcileDirectorPromptReferences, reconcileDirectorStagingReferences } from './directorPromptCanvasDelivery'
 import { isJsonRecord, parseEmbeddedJson } from './embeddedJson'
 import { getInsertionViewport } from '../generationCanvas/store/insertionViewport'
-import { positionInsertionBatch } from '../generationCanvas/store/positionInsertionBatch'
-import { tidyNodeGrid } from '../generationCanvas/store/tidyNodeGrid'
-import { getGenerationNodeFootprintSize } from '../generationCanvas/model/generationNodeKinds'
+import { layoutCanvasDrafts } from '../generationCanvas/store/layoutCanvasDrafts'
 import { isAssetReferenceTag } from '../../shared/assetReferenceName'
 import type { CrewAssetSourceScope } from './crewAssetSourceLinks'
 
@@ -165,6 +163,14 @@ export function diagnoseProductionDesignCanvasPayload(text: string): ProductionD
   return { matched: false, payload: null, issues: [] }
 }
 
+function assetParameters(asset: ProductionDesignAssetGroup['nodes'][number]) {
+  return {
+    ...asset.params,
+    ...(asset.modelKey ? { modelKey: asset.modelKey } : {}),
+    aspect_ratio: asset.params?.aspect_ratio ?? '16:9',
+  }
+}
+
 /** Deterministic local delivery: no MCP, no model call, and no generation request. */
 export function deliverProductionDesignToCanvas(
   payload: ProductionDesignCanvasPayload,
@@ -174,6 +180,7 @@ export function deliverProductionDesignToCanvas(
   let updatedNodes = 0
   let skippedNodes = 0
   let connectedEdges = 0
+  const targets: Array<{ spec: ProductionDesignAssetGroup; groupId: string }> = []
   for (const spec of payload.asset_groups) {
     let store = useGenerationCanvasStore.getState()
     let parent = store.groups.find((group) => group.groupKey === spec.parentGroup.key) ?? null
@@ -195,25 +202,24 @@ export function deliverProductionDesignToCanvas(
         : group),
     }))
 
-    // Plan only new members. Retrying a delivery must not rearrange the user's existing cards.
-    store = useGenerationCanvasStore.getState()
-    const members = store.nodes.filter(node => node.groupId === child.id)
-    const origin = members.length ? {
-      x: Math.min(...members.map(node => node.position.x)),
-      y: Math.max(...members.map(node => node.position.y + getGenerationNodeFootprintSize(node.kind, node.size, node).height)),
-    } : { x: 120, y: 360 }
-    const drafts = spec.nodes.filter(asset => !store.nodes.some(node => node.meta?.assetId === asset.assetId))
-      .map(asset => ({ id: asset.assetId, kind: 'image' as const, prompt: asset.prompt,
-        categoryId: 'shots', meta: { ...asset.params, aspect_ratio: asset.params?.aspect_ratio ?? '16:9' } }))
-    const grid = tidyNodeGrid(drafts, getInsertionViewport('shots')?.width ?? 1400, 3)
-    const placed = positionInsertionBatch(drafts.map(draft => {
-      const offset = grid.positions.get(draft.id)!
-      return { ...draft, position: { x: origin.x + offset.x, y: origin.y + offset.y } }
-    }), store.nodes)
-    const positions = new Map(placed.map(node => [node.id, node.position]))
+    targets.push({ spec, groupId: child.id })
+  }
 
+  // Place the new cards together so the planner can measure nested scene and asset frames.
+  const canvas = useGenerationCanvasStore.getState()
+  const existingIds = new Set(canvas.nodes.map(node => node.meta?.assetId))
+  const drafts = targets.flatMap(({ spec, groupId }) => spec.nodes
+    .filter(asset => !existingIds.has(asset.assetId))
+    .map(asset => ({
+      id: asset.assetId, groupId, kind: 'image' as const, categoryId: 'shots', prompt: asset.prompt,
+      meta: assetParameters(asset),
+    })))
+  const positions = layoutCanvasDrafts(drafts, canvas.nodes, { groups: canvas.groups, edges: canvas.edges })
+  const byAssetId = new Map(drafts.map((draft, index) => [draft.id, positions[index]]))
+
+  for (const { spec, groupId } of targets) {
     for (const asset of spec.nodes) {
-      store = useGenerationCanvasStore.getState()
+      const store = useGenerationCanvasStore.getState()
       const existing = store.nodes.find((node) => node.meta?.assetId === asset.assetId)
       const scope = options.sourceScope
       const contexts = asset.source_context_ids ?? spec.source_context_ids
@@ -224,9 +230,7 @@ export function deliverProductionDesignToCanvas(
         ? [...new Set(declaredCuts ?? contextCuts ?? [])] : []
       const meta = {
         ...(existing?.meta || {}),
-        ...(asset.params || {}),
-        ...(asset.modelKey ? { modelKey: asset.modelKey } : {}),
-        aspect_ratio: asset.params?.aspect_ratio ?? '16:9',
+        ...assetParameters(asset),
         assetId: asset.assetId,
         referenceTag: asset.referenceTag,
         groupKey: spec.groupKey,
@@ -248,8 +252,8 @@ export function deliverProductionDesignToCanvas(
         }
       } else {
         const node = store.addNode({ kind: 'image', title: asset.title, prompt: asset.prompt, meta, categoryId: 'shots',
-          position: positions.get(asset.assetId), exactPosition: true, select: false })
-        useGenerationCanvasStore.getState().moveNodeToGroup(node.id, child.id)
+          position: byAssetId.get(asset.assetId), exactPosition: true, select: false })
+        useGenerationCanvasStore.getState().moveNodeToGroup(node.id, groupId)
         createdNodes += 1
       }
     }

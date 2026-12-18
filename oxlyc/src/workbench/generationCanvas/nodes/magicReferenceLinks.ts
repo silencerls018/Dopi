@@ -47,6 +47,10 @@ export type MagicReferenceOccurrence = {
 export type MagicReferenceIntent = {
   templateSource?: TemplateSource
   localMediaPending?: boolean
+  /** A bare library name has an authoritative selection, or is awaiting approval. */
+  libraryName?: boolean
+  /** An older smart link imported an ordinary project file. Only a click may replace its chip. */
+  offerApprovedReplacement?: boolean
   legacyCard?: boolean
   /** The canvas file supersedes this logical asset card for the target video. */
   localCardReplacement?: boolean
@@ -131,6 +135,7 @@ function candidatesFromNodes(
 /** 当前画布读 live store，其余画布读项目快照，避免活动画布尚未防抖落盘时漏掉刚生成的素材。 */
 export function buildProjectReferenceCandidates(input: {
   projectId?: string
+  purpose?: 'manualLink' | 'automatic'
   activeCanvasId: string
   currentNodes: readonly GenerationCanvasNode[]
   canvases: readonly ProjectGenerationCanvasEntry[]
@@ -147,7 +152,7 @@ export function buildProjectReferenceCandidates(input: {
   // Evaluate the imported slots once per directory pass, including when the library file is already on a canvas.
   const templates = new Map<string, TemplateSource | undefined>()
   if (input.projectId && cards.length) for (const node of input.currentNodes) {
-    const card = matchTemplateCard(node, cards, input.projectId, input.activeCanvasId)
+    const card = matchTemplateCard(node, cards, input.projectId, input.activeCanvasId, input.purpose)
     if (!card) continue
     templates.set(card.id, templates.has(card.id) ? undefined : {
       id: String(node.meta?.assetId), canvasId: input.activeCanvasId, nodeId: node.id,
@@ -182,7 +187,7 @@ export function buildProjectReferenceCandidates(input: {
         title,
         position: { x: 0, y: 0 },
         categoryId: 'shots',
-        meta: { fileName, ...(asset.semanticTag ? { visualTag: asset.semanticTag } : {}),
+        meta: { fileName, ...(card || asset.semanticTag ? { visualTag: card?.category ?? asset.semanticTag } : {}),
           ...(card ? { dramaAssetId: card.id, dramaDisplayName: card.name, dramaImageVersionId: card.imageVersionId, assetId: card.id,
             assetType: card.category, referenceTag: '@' + card.name, referenceAliases: card.aliases } : {}) },
         result: { id: asset.id, type: asset.kind, url, thumbnailUrl: asset.thumbUrl, createdAt: 0 },
@@ -401,6 +406,19 @@ export function findMagicReferenceIntents(
     byName.set(name, rows.filter(row => row.assetKind !== 'image' || ids.has(String(row.node.meta?.dramaAssetId || row.node.meta?.assetId))))
     scoped.set(name, ids.size === 1 ? 'unique' : 'choose')
   }
+  // Keep the directory candidates separate from legacy node and file bindings.
+  // A deleted canvas node can leave its original import in the project browser.
+  const libraryImages = new Map<string, ProjectReferenceCandidate[]>()
+  if (targetKind === 'video' && sceneLooks?.libraryByName) {
+    for (const row of candidates) {
+      if (!row.publishedCardId || row.assetKind !== 'image') continue
+      const images = libraryImages.get(row.publishedCardId)
+      if (images) images.push(row)
+      else libraryImages.set(row.publishedCardId, [row])
+    }
+    for (const label of sceneLooks.unavailableNames ?? [])
+      if (label && !byName.has(label) && prompt.includes('@' + label)) byName.set(label, [])
+  }
   // Keep physical files and explicit versions pinned. A logical card can yield to the canvas.
   const pinnedNames = new Set<string>()
   const savedFileNames = new Set<string>()
@@ -547,15 +565,56 @@ export function findMagicReferenceIntents(
     intent.followCardId = candidate.approvedBaseCardId
     return true
   }
+  function preferLibraryName(intent: MagicReferenceIntent) {
+    if (targetKind !== 'video' || intent.structured || intent.key.startsWith('voice:') ||
+      isBlockingReference(intent.name) || /^分镜(?:图)?$/u.test(intent.name)) return
+    const name = normalizeName(intent.name)
+    const group = sceneLooks?.libraryByName?.get(name)
+    if (!group?.length) return
+    const scope = sceneLooks?.get(intent.name) ?? (sceneLooks && [...sceneLooks].find(([label]) => normalizeName(label) === name)?.[1])
+    const cards = scope ? group.filter(card => scope.has(card.id)) : group
+    const saved = Array.isArray(videoAssetBindings) ? videoAssetBindings.filter(row => row &&
+      [row.name, row.tag].some(label => typeof label === 'string' && normalizeName(label) === name)) : []
+    // Physical chips and deliberate user choices remain authoritative. A template's
+    // remembered file alone is not evidence that the user picked that version.
+    if (saved.some(row => {
+      if (typeof row.id !== 'string' || row.referencePolicy === 'pinned' || row.imageVersionId ||
+        row.replacesCardId || isPinnedCardVersion(row.id, candidates) || localPending?.inputs?.has(row.nodeId)) return true
+      if (!row.imageUrl) return false
+      if (!row.nodeId || !row.canvasId || typeof row.imageUrl !== 'string' ||
+        projectId && !isReferenceUrlInProject(row.imageUrl, projectId)) return true
+      return [row.name, row.tag].some(label => typeof label === 'string' && normalizeName(label) !== name)
+    })) return
+    if (intent.candidates.some(row => row.currentCanvas && localPending?.inputs?.has(row.nodeId)) ||
+      localTitles.get(name)?.some(row => localPending?.inputs?.has(row.nodeId))) return
+    if (localPending?.names.get(name)?.some(row => row.kind === 'image' && row.id !== localPending.targetId)) return
+    const selected = cards.filter(card => card.imageUrl && (card.videoProvisional || card.imageUrl === card.finalImageUrl))
+    const choices = distinctReferenceFiles(selected.flatMap(card => (libraryImages.get(card.id) ?? [])
+      .filter(row => (card.videoProvisional || row.approvedBaseCardId === card.id) && row.url === card.imageUrl)))
+    if (!choices.length) {
+      // Older directories do not distinguish temporary selections from working media.
+      if (!selected.length && cards.some(card => card.imageUrl && !card.candidateOnly)) return
+      if (!group.some(card => card.category === 'character') && intent.candidates.length) return
+    }
+    intent.libraryName = true
+    intent.pinnedFile = false
+    intent.candidates = choices
+    intent.sceneLook = choices.length === 1 ? 'unique' : 'choose'
+    if (choices.length === 1 && choices[0].approvedBaseCardId) intent.followCardId = choices[0].approvedBaseCardId
+    return true
+  }
   for (const intent of intents) {
     if (!intent.structured && !intent.key.startsWith('voice:') && savedFileNames.has(normalizeName(intent.name))) intent.pinnedFile = true
     if (templateFiles.size && recoverTemplate(intent)) continue
+    if (preferLibraryName(intent)) continue
     if (!intent.structured && !isBlockingReference(intent.name) && !/^分镜(?:图)?$/u.test(intent.name)) {
       const name = normalizeName(intent.name)
       const required = intent.key.startsWith('voice:') ? 'audio' : scoped.has(intent.name) ? 'image' : undefined
       const pinned = !intent.key.startsWith('voice:') && pinnedNames.has(name)
+      const otherStates = !pinned && required === 'image' ? sceneLooks?.otherStates?.get(name) : undefined
       const exact = (pinned ? intent.candidates : localTitles.get(name) ?? []).filter(row =>
-        row.currentCanvas && normalizeName(row.title) === name && (!required || row.assetKind === required))
+        row.currentCanvas && normalizeName(row.title) === name && (!required || row.assetKind === required) &&
+        !otherStates?.has(row.publishedCardId || String(row.node.meta?.dramaAssetId || row.node.meta?.assetId)))
       const pending = !pinned && localPending?.names.get(name)?.some(row =>
         row.id !== localPending.targetId && (!required || row.kind === required))
       if (targetKind === 'video' && !pinned && !pending && !intent.key.startsWith('voice:')) {
@@ -571,6 +630,11 @@ export function findMagicReferenceIntents(
         intent.candidates = distinctReferenceFiles(exact, connected?.key)
         intent.sceneLook = pending ? 'choose' : undefined
         if (pending && !exact.length) intent.localMediaPending = true
+      } else if (!pinned && !required && intent.candidates.some(row => !row.currentCanvas && row.canvasId !== 'project-assets' &&
+        row.assetKind === 'image' && normalizeName(row.title) === name)) {
+        // Loose files can survive a deletion. They must not compete with a live
+        // sibling of the same name. Keep real library choices and other media.
+        intent.candidates = intent.candidates.filter(row => row.canvasId !== 'project-assets' || row.publishedCardId || row.assetKind !== 'image')
       }
     }
     if (intent.structured && intent.occurrences.some(occurrence => isVoiceOccurrence(occurrence, intent.name))) {

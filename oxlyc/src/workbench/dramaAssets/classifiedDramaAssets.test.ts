@@ -80,6 +80,24 @@ describe('published breakdown category ownership', () => {
     expect(different.snapshot.nodes[2]).toMatchObject({ categoryId: 'cast', result: { url: image } })
   })
 
+  it('does not claim an identically named and imaged node owned by another card, even through a stale link', () => {
+    const row = { ...ready(image), meta: { assetId: card.id, dramaAssetId: 'different' } }
+    const before = canvas([row])
+    const stale = { ...before, dramaCategoryLinks: [{ assetId: card.id, nodeId: row.id }] }
+    for (const entry of [before, stale]) {
+      const after = place(entry)
+      expect(after.snapshot.nodes).toHaveLength(2)
+      expect(after.snapshot.nodes[0]).toBe(row)
+      expect(after.dramaCategoryLinks).toEqual([{ assetId: card.id, nodeId: after.snapshot.nodes[1].id }])
+      expect(place(after)).toBe(after)
+    }
+    const second = { ...card, id: 'different' }
+    const legacy = { ...ready(image), meta: { assetId: second.id } }
+    const both = place(canvas([legacy]), [card, second])
+    expect(both.snapshot.nodes).toHaveLength(2)
+    expect(both.dramaCategoryLinks?.find(row => row.assetId === second.id)?.nodeId).toBe(legacy.id)
+  })
+
   it('preserves ordinary, locked, busy, pinned and ambiguous slots and does not adopt historical versions', () => {
     const empty = canvas()
     expect(place(empty, [{ ...card, sourceAssetId: 'past' }])).toBe(empty)

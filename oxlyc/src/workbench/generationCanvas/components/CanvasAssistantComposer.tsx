@@ -49,8 +49,10 @@ export function CanvasAssistantComposer({ draft, busy, paused, inputDisabled = p
           {attachmentInput.attachments.filter(item => item.source).map(item => <button type="button" key={item.id} className="canvas-assistant__attachment-source" title="定位画布中的源节点"
             onClick={() => window.dispatchEvent(new CustomEvent(FOCUS_CANVAS_CHAT_REFERENCE_EVENT, { detail: { kind: 'node', id: item.source!.nodeId, projectId: item.source!.projectId, canvasId: item.source!.canvasId } }))}>↗ {item.fileName}</button>)}
         </div> : null}
-        {attachmentInput.isDragging ? <div className="canvas-assistant__attachment-hint">松开以添加到本条消息</div> : null}
-        {attachmentInput.blocked ? <div className="canvas-assistant__attachment-hint">附件正在准备或导入失败；完成或移除后即可发送。</div> : null}
+        {attachmentInput.isDragging ? <div className="canvas-assistant__attachment-hint">松开添加文件或 Skill 文件夹</div> : null}
+        {attachmentInput.blocked ? <div className="canvas-assistant__attachment-hint">
+          {attachmentInput.attachments.some(item => item.status === 'error') ? '请移除导入失败的附件后再发送。' : '正在准备附件，完成后即可发送。'}
+        </div> : null}
         {attachmentInput.error ? <div className="canvas-assistant__native-error" role="alert">{attachmentInput.error}<button type="button" aria-label="关闭附件提示" onClick={attachmentInput.clearError}>×</button></div> : null}
       </> : null}
       {textarea}

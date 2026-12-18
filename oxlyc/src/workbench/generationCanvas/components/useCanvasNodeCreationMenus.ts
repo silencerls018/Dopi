@@ -30,6 +30,7 @@ export function useCanvasNodeCreationMenus({
 }: Options) {
   const { t } = useTranslation()
   const addNode = useGenerationCanvasStore(state => state.addNode)
+  const hasClipboard = useGenerationCanvasStore(state => state.hasClipboard)
   const startConnection = useGenerationCanvasStore(state => state.startConnection)
   const selectNode = useGenerationCanvasStore(state => state.selectNode)
   const [connectionCreateMenu, setConnectionCreateMenu] = React.useState<CanvasConnectionCreateMenu | null>(null)
@@ -170,10 +171,10 @@ export function useCanvasNodeCreationMenus({
 
   const handleOpenConnectedChatAi = React.useCallback(() => {
     if (!connectionCreateMenu) return
-    if (!queueCanvasNodeForChat(connectionCreateMenu.sourceNodeId)) toast('当前聊天尚未就绪，请打开画布助手后重试。', 'info')
+    if (!queueCanvasNodeForChat(connectionCreateMenu.sourceNodeId)) toast(t('generationCommon.scriptDocument.chatUnavailable'), 'info')
     cancelConnection()
     setConnectionCreateMenu(null)
-  }, [cancelConnection, connectionCreateMenu])
+  }, [cancelConnection, connectionCreateMenu, t])
 
   return {
     connectionCreateMenu,
@@ -181,6 +182,10 @@ export function useCanvasNodeCreationMenus({
     menuProps: {
       activeCategoryId, contextMenu: contextNodeMenu, connectionMenu: connectionCreateMenu,
       connectionKinds: connectionCreateKinds,
+      onPasteNodes: hasClipboard ? (menu: CanvasContextNodeMenu) => {
+        setContextNodeMenu(null)
+        useGenerationCanvasStore.getState().pasteNodes({ x: menu.canvasX, y: menu.canvasY }, activeCategoryId)
+      } : undefined,
       onAddContextNode: handleAddContextNode,
       onAddConnectedNode: handleAddConnectedNode,
       onOpenConnectedChatAi: handleOpenConnectedChatAi,

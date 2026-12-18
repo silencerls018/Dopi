@@ -37,6 +37,7 @@ function change(assets: DramaAsset[], rule: IdentityRule): DramaAsset[] {
   const source = assets.find(a => a.id === rule.sourceId)
   if (!source || source.archived) return assets
   const target = assets.find(a => a.id === rule.targetId)
+  if (target?.userDeleted) return assets
   if (rule.kind === 'split') {
     const keys = new Set(rule.uses)
     const moved = source.usages.filter(u => keys.has(identityUsageKey(u)))

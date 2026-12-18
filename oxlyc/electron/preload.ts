@@ -234,6 +234,7 @@ contextBridge.exposeInMainWorld("oxlycDesktop", {
     runExecutionApi: (projectId: string, draftToken: string, apiId: string, prompt: string, attachments?: import('./shared/canvasAttachments').CanvasAssistantAttachment[]) =>
       ipcRenderer.invoke('oxlyc:drama-assets:run-api', projectId, draftToken, apiId, prompt, attachments),
     videoAssetDirectory: (projectId: string) => ipcRenderer.invoke('oxlyc:drama-assets:video-directory', projectId),
+    videoLibraryState: (projectId: string) => ipcRenderer.invoke('oxlyc:drama-assets:video-directory', projectId, 'library'),
     videoReferenceState: (projectId: string) => ipcRenderer.invoke('oxlyc:drama-assets:video-directory', projectId, true),
     analyses: (id: string) => ipcRenderer.invoke('oxlyc:drama-assets:analyses', id),
     analysis: (id: string, task: string) => ipcRenderer.invoke('oxlyc:drama-assets:analysis', id, task),
@@ -274,6 +275,8 @@ contextBridge.exposeInMainWorld("oxlycDesktop", {
       ipcRenderer.invoke('oxlyc:drama-assets:image', projectId, name, input),
     prepareNamedImage: (projectId: string, mediaKey: string, name: string) =>
       ipcRenderer.invoke('oxlyc:drama-assets:prepare-named-image', projectId, mediaKey, name),
+    recoverOriginal: (projectId: string, mediaKey: string) =>
+      ipcRenderer.invoke('oxlyc:drama-assets:recover-original', projectId, mediaKey),
     export: (projectId: string, name: string, contents: string) =>
       ipcRenderer.invoke('oxlyc:drama-assets:export', projectId, name, contents),
   },

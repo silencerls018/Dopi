@@ -181,7 +181,7 @@ try {
     const firstNode = liveWindow().locator('.generation-canvas-v2-node').first()
     const point = await draggablePoint(firstNode, 'node to duplicate for minimap threshold')
     await liveWindow().mouse.click(point.x, point.y, { button: 'right' })
-    const duplicateNode = liveWindow().getByRole('menuitem', { name: '复制节点', exact: true })
+    const duplicateNode = liveWindow().getByRole('menuitem', { name: '创建副本', exact: true })
     await duplicateNode.waitFor({ timeout: 3000 })
     await duplicateNode.click()
     await liveWindow().waitForTimeout(120)
@@ -347,12 +347,12 @@ try {
 
   const firstAfterGroupDrag = await nodeHeaderPoint(0)
   await liveWindow().mouse.click(firstAfterGroupDrag.x, firstAfterGroupDrag.y, { button: 'right' })
-  const duplicateSelected = liveWindow().getByRole('menuitem', { name: '复制选中节点', exact: true })
+  const duplicateSelected = liveWindow().getByRole('menuitem', { name: '创建副本', exact: true })
   await duplicateSelected.waitFor({ timeout: 3000 })
   await duplicateSelected.click()
   await liveWindow().waitForTimeout(500)
   const duplicatedCount = await totalNodeCount()
-  assert(duplicatedCount === initialCount + 2, '多选右键复制仍复制两个节点', `${initialCount} → ${duplicatedCount}`)
+  assert(duplicatedCount === initialCount + 2, '多选右键创建副本仍复制两个节点', `${initialCount} → ${duplicatedCount}`)
 
   await liveWindow().screenshot({ path: path.join(shotsDir, '01-after-consecutive-drags.png') })
   console.log(`\nCANVAS NODE DRAG HOT PATH WALK PASS — ${JSON.stringify({ movedIds, metrics })}`)

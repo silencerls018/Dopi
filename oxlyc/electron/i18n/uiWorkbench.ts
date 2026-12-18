@@ -1,6 +1,9 @@
 // Shared renderer/main-process copy. Source strings are stable for stored metadata.
 export const uiWorkbench = {
-  "clickToSeekHoldAndDragTheAudio": {"zh":"点击定位播放进度，按住拖动音频块","en":"Click to seek; hold and drag the audio block"},
+  "seekOnWaveform": {"zh":"点击定位，左右拖动调节进度","en":"Click to seek or drag to scrub"},
+  "moveAudioNode": {"zh":"拖动音频块","en":"Drag to move audio"},
+  "audioPlayTrack": {"zh":"播放 {{value1}}","en":"Play {{value1}}"},
+  "audioPauseTrack": {"zh":"暂停 {{value1}}","en":"Pause {{value1}}"},
   "playbackProgress": {"zh":"{{value1}} 播放进度","en":"{{value1}} playback progress"},
   "volumeWaveform": {"zh":"{{value1}} 音量波形","en":"{{value1}} volume waveform"},
   "unmute": {"zh":"取消静音","en":"Unmute"},

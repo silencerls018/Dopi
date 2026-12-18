@@ -1,7 +1,7 @@
 import { uiText } from '../../../../electron/i18n/uiText'
 import React from 'react'
 import { createPortal } from 'react-dom'
-import { IconCheck, IconCopy, IconFileText, IconFolderOpen, IconLayersSubtract, IconTag, IconX } from '@tabler/icons-react'
+import { IconCheck, IconFileText, IconFolderOpen, IconLayersSubtract, IconTag, IconX } from '@tabler/icons-react'
 import { useTranslation } from 'react-i18next'
 import { CANVAS_EDITION } from '../../../canvasEdition'
 import { useScriptReturn } from '../../creation/scriptLinks'
@@ -23,6 +23,7 @@ import {
 } from './nodeVisualTag'
 import { canDeriveDepthVideo, createDepthVideoNode } from './depthVideoNode'
 import { SelectionTidyOptions } from '../components/SelectionTidyMenu'
+import { NodeCopyMenuItems } from '../components/NodeCopyMenuItems'
 import { readCachedAudioClassifications, saveAudioClassifications } from '../../assets/audioClassifications'
 import { JoinAudioMenuItem } from '../../assets/JoinAudioMenuItem'
 import { canvasNodeToAssetRefs, type AssetRef } from '../../assets/assetTypes'
@@ -71,7 +72,6 @@ export function useNodeVisualTagMenu({
   const projectId = useProjectCanvasStore(state => state.projectId)
   const trim = useAudioTrimDialog(projectId, refreshedByAssetEvent)
   const updateNodes = useGenerationCanvasStore((state) => state.updateNodes)
-  const duplicateNodesWithConnections = useGenerationCanvasStore((state) => state.duplicateNodesWithConnections)
   const [menuSnapshot, setMenuSnapshot] = React.useState<MenuSnapshot | null>(null)
   const menuRef = React.useRef<HTMLDivElement>(null)
   const menuOwnerRef = React.useRef<object>({})
@@ -228,18 +228,7 @@ export function useNodeVisualTagMenu({
             hasTag={menuSnapshot.hasAnyTag}
             onClose={closeMenu}
           />}
-          <button
-            type="button"
-            role="menuitem"
-            className="mb-1 flex w-full items-center gap-2 border-b border-oxlyc-line px-2 py-2 text-left text-body-sm text-oxlyc-ink hover:bg-oxlyc-ink-05"
-            onClick={() => {
-              duplicateNodesWithConnections(menuSnapshot.targetNodeIds)
-              closeMenu()
-            }}
-          >
-            <IconCopy size={15} aria-hidden="true" />
-            {t(menuSnapshot.isMultiTarget ? 'generationCommon.nodeTag.duplicateSelected' : 'generationCommon.nodeTag.duplicate')}
-          </button>
+          <NodeCopyMenuItems nodeIds={menuSnapshot.targetNodeIds} onClose={closeMenu} />
           <button type="button" role="menuitem" className="flex w-full items-center gap-2 rounded-oxlyc-sm px-2 py-2 text-left text-body-sm hover:bg-oxlyc-ink-05"
             onClick={() => {
               const store = useGenerationCanvasStore.getState()

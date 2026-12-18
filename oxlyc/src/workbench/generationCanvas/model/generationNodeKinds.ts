@@ -61,7 +61,7 @@ export function getNodeSize(node: MediaGeometryNode & Pick<GenerationCanvasNode,
 // 名义尺寸（registry.defaultSize）与真实渲染尺寸有差：footer/动态内容让实际比名义高一截
 // （真机实测十几到数十 px）。凡「落点间距 / 碰撞避让」都用这个外扩后的**足迹**来算，让间距
 // 吸收「渲染 > 名义」的增量 → 任何 kind、任何布局路径都不重叠。
-// 单插避让（store/resolveInsertionPosition）与批量布局（agent/trajectoryLayout）共用同一常量，
+// 单插避让（store/resolveInsertionPosition）与批量布局（store/layoutCanvasDrafts）共用同一常量，
 // 不许各搞一套余量（那就是第二份真相源，正是「有的路径会重叠」这类 bug 的来源）。
 // 基础尺寸同样走 getNodeSize（共用单一真相源，不再各自 size ?? DEFAULT[kind]）。
 export { NODE_RENDER_SAFETY }

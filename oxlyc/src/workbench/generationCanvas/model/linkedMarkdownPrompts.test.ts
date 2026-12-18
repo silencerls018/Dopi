@@ -248,7 +248,7 @@ describe('linked Markdown generation-node fill', () => {
 })
 
 describe('linked Markdown prompt node derivation', () => {
-  it('reserves the selected portrait height before creating a column of nodes', () => {
+  it('places adjacent portrait drafts side by side with their real width and gap', () => {
     const source = node({ id: 'md', kind: 'text', categoryId: 'shots', meta: {
       markdownPromptOptions: ['a', 'b'].map(id => ({ id, title: id, text: id, kind: 'image' })),
     } })
@@ -263,7 +263,8 @@ describe('linked Markdown prompt node derivation', () => {
       connectNodes: () => undefined, selectNodes: () => undefined, updateNode: () => undefined,
     }, source.id, { kind: 'image', aspectRatio: '9:16' })
     expect(nodes[1].meta).toMatchObject({ aspect_ratio: '9:16', aspect_ratio_user_set: true })
-    expect(nodes[2].position.y - nodes[1].position.y).toBeGreaterThan(520 + 256)
+    expect(nodes[2].position.y).toBe(nodes[1].position.y)
+    expect(nodes[2].position.x - nodes[1].position.x).toBeGreaterThanOrEqual(520 * 9 / 16 + 64)
   })
 
   it('creates one typed generation node per prompt and reuses them on the next click', () => {

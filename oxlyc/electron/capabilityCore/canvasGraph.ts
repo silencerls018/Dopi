@@ -9,9 +9,12 @@
 // 任何业务逻辑**，只按那份形状增删改 JSON。建出的节点是「最小合法节点」——renderer 载入时
 // 走既有 normalize（categoryMigration / getNodeSize 等）补全，不在这里抢着算。
 import { randomUUID } from 'node:crypto'
+import { planCanvasInsertion } from '../shared/canvasWorkflowLayout'
+import { CANVAS_COLUMN_GAP, NODE_RENDER_SAFETY, storedFootprint } from '../shared/canvasInsertionGeometry'
 import { canvasNodeKinds } from '../shared/canvasControl'
 import { upsertPromptAssetReference } from '../shared/assetReferenceName'
 import { markdownToTiptapContent } from './markdownToTiptap'
+import { canvasNodeText } from './canvasNodeText'
 import { materializeShotBlockingEdges } from '../shared/shotBlockingAssetEdges'
 import { rejectShotOriginParams } from '../shared/shotBlockingOrigin'
 import { shotBlockingUsagesForNode, type ShotBlockingUsage } from '../shared/shotBlockingUsages'
@@ -173,7 +176,7 @@ export function readCanvas(snapshot: CanvasSnapshot, inspectNodeId?: string): {
       id: node.id,
       kind: node.kind,
       title: node.title || '',
-      prompt: typeof node.prompt === 'string' ? node.prompt : '',
+      prompt: canvasNodeText(node),
       status: typeof node.status === 'string' ? node.status : 'idle',
       position: node.position || { x: 0, y: 0 },
       size: node.size,
@@ -200,52 +203,80 @@ export function readCanvas(snapshot: CanvasSnapshot, inspectNodeId?: string): {
   }
 }
 
-/**
- * 批量建节点。缺省纵向自动排布（避免外部调用方不给坐标时全堆原点重叠——那是
- * 「布局无避让」类问题的入口）。返回新快照 + 新建 id（按入参顺序，供后续连线引用）。
- */
+/** Build a draft without deciding its placement until its category, group and links are known. */
+export function createCanvasDraft(spec: NodeSpec): CanvasNode {
+  rejectShotOriginParams(spec.meta)
+  rejectShotOriginParams(spec.params)
+  if ([spec.x, spec.y].some(value => value !== undefined && !Number.isFinite(value))) throw new Error('节点坐标必须是有限数字')
+  const id = genId('node')
+  const kind = (spec.kind && spec.kind.trim()) || 'text'
+  if (!canvasNodeKinds.some(value => value === kind)) throw new Error(`未知画布节点类型：${kind}`)
+  // 把「推荐模型 + 生成参数 + 其它元数据」合并进 node.meta（renderer 的 plannedNodeMeta 自铺同源）。
+  const meta: Record<string, unknown> = { ...(spec.meta || {}) }
+  if (spec.modelKey) meta.modelKey = spec.modelKey
+  if (spec.params && typeof spec.params === 'object') {
+    for (const [key, value] of Object.entries(spec.params)) {
+      if (value !== undefined) meta[key] = value
+    }
+  }
+  return {
+    id,
+    kind,
+    title: (spec.title && spec.title.trim()) || '',
+    position: {
+      x: spec.x ?? 0,
+      y: spec.y ?? 0,
+    },
+    size: { ...DEFAULT_NODE_SIZE },
+    ...(spec.prompt ? { prompt: spec.prompt } : {}),
+    ...(kind === 'text' && spec.prompt ? { contentJson: { type: 'doc', content: markdownToTiptapContent(spec.prompt) } } : {}),
+    ...(spec.references && spec.references.length ? { references: [...spec.references] } : {}),
+    ...(Object.keys(meta).length ? { meta } : {}),
+    status: 'idle',
+  }
+}
+
+/** Only mutates the new draft records of an uncommitted snapshot. */
+export function arrangeCanvasDrafts(snapshot: CanvasSnapshot, ids: string[], beside?: CanvasNode) {
+  if (!ids.length) return
+  const anchor = beside && { x: beside.position.x + storedFootprint(beside).width - NODE_RENDER_SAFETY + CANVAS_COLUMN_GAP, y: beside.position.y }
+  const positions = planCanvasInsertion(snapshot, new Set(ids), { anchor })
+  for (const node of snapshot.nodes) {
+    const point = positions.get(node.id)
+    if (point) node.position = point
+  }
+}
+
+export function connectDraftAssets(snapshot: CanvasSnapshot, drafts: CanvasNode[]) {
+  if (drafts.some(n => n.kind === 'video' && n.prompt?.includes('@[asset:'))) {
+    Object.assign(snapshot, materializeShotBlockingEdges(snapshot.nodes, snapshot.edges, new Set(drafts.map(n => n.id))))
+  }
+}
+
+/** Preserve explicit coordinates. The return order and IDs never depend on display order. */
 export function addNodes(
   snapshot: CanvasSnapshot,
   specs: NodeSpec[],
-): { snapshot: CanvasSnapshot; ids: string[] } {
+): { snapshot: CanvasSnapshot; ids: string[]; autoIds: string[] } {
   const next = cloneSnapshot(snapshot)
-  const ids: string[] = []
-  // 起始落点：现有节点最大 y 之下，避免叠在已有内容上。
-  const baseY = next.nodes.reduce((max, node) => Math.max(max, (node.position?.y ?? 0) + (node.size?.height ?? DEFAULT_NODE_SIZE.height)), 0)
-  specs.forEach((spec, index) => {
-    rejectShotOriginParams(spec.meta)
-    rejectShotOriginParams(spec.params)
-    const id = genId('node')
-    ids.push(id)
-    const kind = (spec.kind && spec.kind.trim()) || 'text'
-    if (!canvasNodeKinds.some(value => value === kind)) throw new Error(`未知画布节点类型：${kind}`)
-    // 把「推荐模型 + 生成参数 + 其它元数据」合并进 node.meta（renderer 的 plannedNodeMeta 自铺同源）。
-    const meta: Record<string, unknown> = { ...(spec.meta || {}) }
-    if (spec.modelKey) meta.modelKey = spec.modelKey
-    if (spec.params && typeof spec.params === 'object') {
-      for (const [key, value] of Object.entries(spec.params)) {
-        if (value !== undefined) meta[key] = value
-      }
+  const drafts = specs.map(createCanvasDraft)
+  for (const node of drafts) if (snapshot.capabilityCategoryId) node.categoryId = snapshot.capabilityCategoryId
+  next.nodes.push(...drafts)
+  const ids = drafts.map(node => node.id)
+  const autoIds = ids.filter((_, i) => specs[i].x === undefined && specs[i].y === undefined)
+  connectDraftAssets(next, drafts)
+  // A single coordinate is a preferred start, not an exact point. Place these
+  // first so both explicit and partially specified cards protect their space.
+  const partial = drafts.filter((_, i) => (specs[i].x === undefined) !== (specs[i].y === undefined))
+  if (partial.length) {
+    const fixed = [...snapshot.nodes, ...drafts.filter((_, i) => specs[i].x !== undefined && specs[i].y !== undefined)]
+    for (const draft of partial) {
+      fixed.push(draft)
+      draft.position = planCanvasInsertion({ ...next, nodes: fixed }, new Set([draft.id]), { anchor: draft.position }).get(draft.id)!
     }
-    next.nodes.push({
-      id,
-      kind,
-      title: (spec.title && spec.title.trim()) || '',
-      position: {
-        x: typeof spec.x === 'number' ? spec.x : 0,
-        y: typeof spec.y === 'number' ? spec.y : baseY + 40 + index * (DEFAULT_NODE_SIZE.height + 40),
-      },
-      size: { ...DEFAULT_NODE_SIZE },
-      ...(spec.prompt ? { prompt: spec.prompt } : {}),
-      ...(kind === 'text' && spec.prompt ? { contentJson: { type: 'doc', content: markdownToTiptapContent(spec.prompt) } } : {}),
-      ...(spec.references && spec.references.length ? { references: [...spec.references] } : {}),
-      ...(Object.keys(meta).length ? { meta } : {}),
-      status: 'idle',
-    })
-  })
-  if (specs.some(spec=>spec.kind==='video' && spec.prompt?.includes('@[asset:')))
-    Object.assign(next,materializeShotBlockingEdges(next.nodes,next.edges,new Set(ids)))
-  return { snapshot: next, ids }
+  }
+  arrangeCanvasDrafts(next, autoIds)
+  return { snapshot: next, ids, autoIds }
 }
 
 /**
@@ -256,15 +287,8 @@ export function addAssetGroups(
   snapshot: CanvasSnapshot,
   specs: AssetGroupSpec[],
 ): { snapshot: CanvasSnapshot; groups: Array<{ groupId: string; name: string; nodeIds: string[]; parentGroupId?: string }> } {
-  let next = cloneSnapshot(snapshot)
+  const next = cloneSnapshot(snapshot)
   const created: Array<{ groupId: string; name: string; nodeIds: string[]; parentGroupId?: string }> = []
-  let nextGroupY = next.nodes.reduce(
-    (max, node) => Math.max(max, (node.position?.y ?? 0) + (node.size?.height ?? DEFAULT_NODE_SIZE.height)),
-    0,
-  )
-  const horizontalGap = 40
-  const verticalGap = 80
-  const columns = 3
   const categoryFor = (assetType: AssetGroupSpec['assetType']) =>
     assetType === 'character' ? 'cast' : assetType === 'scene' ? 'scene' : 'prop'
 
@@ -302,15 +326,7 @@ export function addAssetGroups(
     const existingGroup = (next.groups || []).find((group) => group.groupKey === groupKey)
     const groupId = existingGroup?.id || genId('group')
     const existingIds = new Set(existingGroup?.nodeIds || [])
-    const existingMembers = next.nodes.filter((node) => existingIds.has(node.id))
-    const groupBaseX = existingMembers.length
-      ? Math.min(...existingMembers.map((node) => node.position.x))
-      : 0
-    const groupBaseY = existingMembers.length
-      ? Math.min(...existingMembers.map((node) => node.position.y))
-      : nextGroupY + 40
     const nodeIds: string[] = [...(existingGroup?.nodeIds || [])]
-    let addedCount = 0
 
     nodes.forEach((node) => {
       const assetId = (node.assetId || '').trim()
@@ -339,20 +355,9 @@ export function addAssetGroups(
         if (!nodeIds.includes(existingNode.id)) nodeIds.push(existingNode.id)
         return
       }
-      const slot = existingMembers.length + addedCount
-      const added = addNodes(next, [{
-        ...node,
-        kind: 'image',
-        x: groupBaseX + (slot % columns) * (DEFAULT_NODE_SIZE.width + horizontalGap),
-        y: groupBaseY + Math.floor(slot / columns) * (DEFAULT_NODE_SIZE.height + horizontalGap),
-        meta,
-      }])
-      next = added.snapshot
-      const id = added.ids[0]
-      const createdNode = next.nodes.find((candidate) => candidate.id === id)
-      if (createdNode) Object.assign(createdNode, { categoryId, groupId })
-      nodeIds.push(id)
-      addedCount += 1
+      const draft = createCanvasDraft({ ...node, kind: 'image', meta })
+      next.nodes.push({ ...draft, categoryId, groupId })
+      nodeIds.push(draft.id)
     })
     if (!nodeIds.length) return
     const now = Date.now()
@@ -371,9 +376,14 @@ export function addAssetGroups(
         next.groups = (next.groups || []).filter((candidate) => candidate.id !== existingGroup.id)
       }
       created.push({ groupId: parentGroupId, name: parentName, nodeIds })
-      const rows = Math.ceil(nodeIds.length / columns)
-      nextGroupY = Math.max(nextGroupY, groupBaseY + rows * DEFAULT_NODE_SIZE.height + (rows - 1) * horizontalGap + verticalGap)
       return
+    }
+    // When a singleton grows into a subgroup its old direct membership must
+    // move with it. A node cannot be owned by both the parent and the child.
+    if (parentGroupId) {
+      const parent = next.groups?.find(candidate => candidate.id === parentGroupId)
+      const members = new Set(nodeIds)
+      if (parent) parent.nodeIds = parent.nodeIds.filter(id => !members.has(id))
     }
     const group: CanvasGroup = {
       ...(existingGroup || {}),
@@ -390,10 +400,9 @@ export function addAssetGroups(
       ? (next.groups || []).map((candidate) => candidate.id === groupId ? group : candidate)
       : [...(next.groups || []), group]
     created.push({ groupId, name, nodeIds, ...(parentGroupId ? { parentGroupId } : {}) })
-    const rows = Math.ceil(nodeIds.length / columns)
-    nextGroupY = Math.max(nextGroupY, groupBaseY + rows * DEFAULT_NODE_SIZE.height + (rows - 1) * horizontalGap + verticalGap)
   })
 
+  arrangeCanvasDrafts(next, next.nodes.slice(snapshot.nodes.length).map(n => n.id))
   return { snapshot: next, groups: created }
 }
 
@@ -445,9 +454,13 @@ export function setNodePrompt(
   const index = snapshot.nodes.findIndex((node) => node.id === nodeId)
   if (index < 0) return { snapshot, changed: false }
   const next = cloneSnapshot(snapshot)
+  const original = snapshot.nodes[index]
+  // A body edit must not replace an independent instruction typed under the document.
+  const keepInstruction = original.kind === 'text' && original.contentJson != null
+    && canvasNodeText(original) !== (original.prompt ?? '')
   next.nodes[index] = {
     ...next.nodes[index],
-    prompt,
+    ...(!keepInstruction && { prompt }),
     ...(next.nodes[index].kind === 'text' ? { contentJson: { type: 'doc', content: markdownToTiptapContent(prompt) } } : {}),
     ...(typeof title === 'string' && title.trim() ? { title: title.trim() } : {}),
   }

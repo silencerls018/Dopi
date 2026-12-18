@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { selectionMediaType, selectionSquareLayout } from './selectionSquareLayout'
 import { NODE_RENDER_SAFETY } from '../model/generationNodeKinds'
+import { CANVAS_COLUMN_GAP } from '../../../../electron/shared/canvasInsertionGeometry'
 import { resolveNodeFootprintSize } from '../nodes/nodeSizing'
 import { tidyCanvasLayout } from './tidyCanvasLayout'
 import type { GenerationCanvasNode, GenerationResultType } from '../model/generationCanvasTypes'
@@ -12,7 +13,10 @@ function node(id: string, time?: number, type: GenerationResultType = 'image'): 
 
 describe('selected material square layout', () => {
   it('matches whole-canvas tidy spacing horizontally and vertically without square-cell padding', () => {
-    const nodes = Array.from({ length: 9 }, (_, i) => node(`${i}`, i))
+    const nodes = Array.from({ length: 9 }, (_, i) => {
+      const image = node(`${i}`, i)
+      return { ...image, result: { ...image.result!, width: 1024, height: 1024 } }
+    })
     const selected = selectionSquareLayout(nodes, 'time')!
     const whole = tidyCanvasLayout(nodes, [], 1.4, 'type')
     const relativePositions = (positions: Map<string, { x: number; y: number }>) => {
@@ -23,7 +27,7 @@ describe('selected material square layout', () => {
     const positions = relativePositions(selected.positions)
     const rendered = resolveNodeFootprintSize(nodes[0])
     expect(rendered.width).toBeGreaterThan(nodes[0].size!.width) // old files can be narrower than the rendered minimum
-    expect(positions[1].x - positions[0].x - rendered.width).toBe(NODE_RENDER_SAFETY)
+    expect(positions[1].x - positions[0].x - rendered.width).toBe(CANVAS_COLUMN_GAP)
     expect(positions[3].y - positions[0].y - rendered.height).toBe(NODE_RENDER_SAFETY)
   })
   it.each([[2, 2], [3, 2], [5, 3], [9, 3], [30, 6], [50, 8]])('reserves a square for %i mixed-size materials', (count, columns) => {
@@ -65,11 +69,12 @@ describe('selected material square layout', () => {
     expect(selectionSquareLayout([node('single')], 'time')).toBeNull()
   })
 
-  it('moves the whole square clear of obstacles, including the dense fallback', () => {
+  it('wraps the whole square below a full row of obstacles without drifting sideways', () => {
     const nodes = [node('a', 1), node('b', 2)]
     const obstacle = { ...node('obstacle'), position: { x: -100000, y: -100000 }, size: { width: 200000, height: 200000 } }
     const bounds = selectionSquareLayout(nodes, 'time', [obstacle], { [obstacle.id]: obstacle.size })!.bounds
-    expect(bounds.x).toBeGreaterThanOrEqual(obstacle.position.x + obstacle.size.width + NODE_RENDER_SAFETY)
+    expect(bounds.x).toBe(nodes[0].position.x)
+    expect(bounds.y).toBeGreaterThanOrEqual(obstacle.position.y + obstacle.size.height + NODE_RENDER_SAFETY)
     expect(obstacle.position).toEqual({ x: -100000, y: -100000 })
   })
 })

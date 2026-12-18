@@ -16,10 +16,10 @@ import {
 import { attachDroppedMedia } from '../adapters/attachDroppedMedia'
 import { getDesktopBridge } from '../../../desktop/bridge'
 import { currentImportTarget, importLocalMediaFilesToGenerationCanvas } from '../adapters/assetImportAdapter'
-import { getGenerationNodeDefaultSize, getGenerationNodeFootprintSize } from '../model/generationNodeKinds'
+import { getGenerationNodeDefaultSize } from '../model/generationNodeKinds'
 import { dropKindFromFile } from '../model/nodeAssetDrop'
 import { useGenerationCanvasStore } from '../store/generationCanvasStore'
-import { positionInsertionBatch } from '../store/positionInsertionBatch'
+import { layoutCanvasDrafts } from '../store/layoutCanvasDrafts'
 import { toast } from '../../../ui/toast'
 import i18n from '../../../i18n'
 import { linkedMarkdownNodePatch } from '../model/linkedMarkdownPrompts'
@@ -39,26 +39,6 @@ function clampNodePos(value: number): number {
   return Math.round(value)
 }
 
-function layoutColumns(count: number): number {
-  if (count <= 1) return 1
-  return Math.min(4, Math.ceil(Math.sqrt(count)))
-}
-
-export function layoutDocumentDropPositions(
-  basePosition: { x: number; y: number },
-  count: number,
-): Array<{ x: number; y: number }> {
-  if (count <= 0) return []
-  const columns = layoutColumns(count)
-  const footprint = getGenerationNodeFootprintSize('asset')
-  const cellWidth = footprint.width + 36
-  const cellHeight = footprint.height + 36
-  return Array.from({ length: count }, (_, index) => ({
-    x: clampNodePos(basePosition.x + (index % columns) * cellWidth),
-    y: clampNodePos(basePosition.y + Math.floor(index / columns) * cellHeight),
-  }))
-}
-
 export function resolveAssetLibraryDropPosition(
   cursorPosition: { x: number; y: number },
   dragAnchor?: AssetLibraryDragPayload['dragAnchor'],
@@ -70,21 +50,6 @@ export function resolveAssetLibraryDropPosition(
     x: cursorPosition.x - size.width * dragAnchor.xRatio,
     y: cursorPosition.y - size.height * dragAnchor.yRatio,
   }
-}
-
-export function layoutAssetLibraryDropPositions(
-  basePosition: { x: number; y: number },
-  items: readonly AssetLibraryDragPayload[],
-): Array<{ x: number; y: number }> {
-  if (!items.length) return []
-  const columns = layoutColumns(items.length)
-  const footprints = items.map((item) => getGenerationNodeFootprintSize(item.kind === 'audio' ? 'audio' : 'asset'))
-  const cellWidth = Math.max(...footprints.map((size) => size.width)) + 36
-  const cellHeight = Math.max(...footprints.map((size) => size.height)) + 36
-  return items.map((_, index) => ({
-    x: clampNodePos(basePosition.x + (index % columns) * cellWidth),
-    y: clampNodePos(basePosition.y + Math.floor(index / columns) * cellHeight),
-  }))
 }
 
 export function isMarkdownCanvasFile(file: { name?: string; type?: string; kind?: string }): boolean {
@@ -106,34 +71,24 @@ export function importMarkdownDocumentsToGenerationCanvas(
 ): string[] {
   if (!documents.length) return []
   const store = useGenerationCanvasStore.getState()
-  const positions = positionInsertionBatch(layoutDocumentDropPositions(options.basePosition, documents.length)
-    .map(position => ({ kind: 'text' as const, position, categoryId: options.categoryId })), store.nodes).map(node => node.position)
-  const nodeIds = documents.map((document, index) => {
-    const markdown = String(document.markdown || '')
+  const drafts = documents.map(document => {
     const fileName = String(document.name || '').trim() || 'Markdown'
-    const node = store.addNode({
-      kind: 'text',
+    const meta = { source: 'markdown-file', ...document.sourceMeta, fileName }
+    return {
+      kind: 'text' as const, categoryId: options.categoryId,
       title: fileName.replace(/\.(?:md|markdown)$/i, '') || 'Markdown',
-      prompt: markdown,
+      ...linkedMarkdownNodePatch({ meta }, String(document.markdown || '')),
+    }
+  })
+  const positions = layoutCanvasDrafts(drafts, store.nodes, { anchor: options.basePosition, groups: store.groups })
+  const nodeIds = drafts.map(({ contentJson, ...draft }, index) => {
+    const node = store.addNode({
+      ...draft,
       position: positions[index],
-      categoryId: options.categoryId,
       exactPosition: true,
       select: false,
-      meta: {
-        source: 'markdown-file',
-        fileName,
-        ...(document.sourceMeta || {}),
-      },
     })
-    const linkUrl = typeof document.sourceMeta?.markdownLinkUrl === 'string' ? document.sourceMeta.markdownLinkUrl : undefined
-    const workspaceRelativePath = typeof document.sourceMeta?.workspaceRelativePath === 'string'
-      ? document.sourceMeta.workspaceRelativePath
-      : undefined
-    store.updateNode(node.id, linkedMarkdownNodePatch(node, markdown, {
-      url: linkUrl,
-      fileName,
-      workspaceRelativePath,
-    }))
+    store.updateNode(node.id, { contentJson })
     return node.id
   })
   nodeIds.forEach((nodeId, index) => store.selectNode(nodeId, index > 0))
@@ -219,11 +174,16 @@ export function handleCanvasStageDrop(event: DragEvent<HTMLDivElement>, ctx: Can
         : 'image'
     const url = buildWorkspaceFileUrl(workspaceDrag.projectId, workspaceDrag.relativePath)
     const store = useGenerationCanvasStore.getState()
+    const nodeKind = kind === 'audio' ? 'audio' : 'asset'
+    const anchor = { x: clampNodePos(basePosition.x), y: clampNodePos(basePosition.y) }
+    const [position] = layoutCanvasDrafts([{
+      kind: nodeKind, categoryId: ctx.activeCategoryId, result: { type: kind, url },
+    }], store.nodes, { anchor, groups: store.groups })
     const node = store.addNode({
-      kind: kind === 'audio' ? 'audio' : 'asset',
+      kind: nodeKind,
       title: workspaceDrag.name.replace(/\.[^.]+$/, '') || (kind === 'audio' ? '本地音频' : kind === 'video' ? '本地视频' : '本地素材'),
       prompt: '',
-      position: { x: clampNodePos(basePosition.x), y: clampNodePos(basePosition.y) },
+      position, exactPosition: true,
       categoryId: ctx.activeCategoryId,
     })
     const result = { id: `workspace-${node.id}-${Date.now()}`, type: kind, url, createdAt: Date.now() }
@@ -247,9 +207,11 @@ export function handleCanvasStageDrop(event: DragEvent<HTMLDivElement>, ctx: Can
       anchoredItem?.dragAnchor,
       anchoredItem?.kind === 'audio' ? 'audio' : 'asset',
     )
-    const positions = positionInsertionBatch(layoutAssetLibraryDropPositions(anchoredPosition, assetDragItems)
-      .map((position, index) => ({ kind: assetDragItems[index].kind === 'audio' ? 'audio' as const : 'asset' as const,
-        position, categoryId: ctx.activeCategoryId })), store.nodes).map(node => node.position)
+    const positions = layoutCanvasDrafts(assetDragItems.map(item => ({
+      kind: item.kind === 'audio' ? 'audio' as const : 'asset' as const, categoryId: ctx.activeCategoryId,
+      result: { type: item.kind, url: item.renderUrl },
+      meta: { visualTag: item.semanticTag, audioTag: item.audioTag },
+    })), store.nodes, { anchor: anchoredPosition, groups: store.groups })
     const nodeIds: string[] = []
     assetDragItems.forEach((assetDrag, index) => {
       const nodeKind = assetDrag.kind === 'audio' ? 'audio' : 'asset'
@@ -300,31 +262,26 @@ export function handleCanvasStageDrop(event: DragEvent<HTMLDivElement>, ctx: Can
   if (!files.length && !markdownFiles.length && !documents.length) return
   event.preventDefault()
   event.stopPropagation()
-  const markdownBasePosition = files.length
-    ? { x: basePosition.x, y: basePosition.y + getGenerationNodeFootprintSize('asset').height + 36 }
-    : basePosition
-  if (markdownFiles.length) {
-    void importMarkdownFilesToGenerationCanvas(markdownFiles, {
-      basePosition: markdownBasePosition,
-      categoryId: ctx.activeCategoryId,
-    }).catch(() => toast(i18n.t('generationCommon.textDocument.markdownReadFailed'), 'error'))
-  }
-  if (documents.length) {
-    const rows = Math.ceil(markdownFiles.length / layoutColumns(markdownFiles.length))
-    void importScriptFilesToCanvas(documents, {
-      basePosition: { x: markdownBasePosition.x, y: markdownBasePosition.y + rows * (getGenerationNodeFootprintSize('asset').height + 36) },
-      categoryId: ctx.activeCategoryId,
-      select: true,
-    })
-  }
-  if (!files.length) return
-  void importLocalMediaFilesToGenerationCanvas(files, { basePosition, categoryId: ctx.activeCategoryId })
-    .then((result) => {
-      // Aggregate file-size and import failures so skipped or failed files are visible.
-      const notes: string[] = []
-      if (result.skippedTooLargeCount > 0) notes.push(`${result.skippedTooLargeCount} 个文件过大`)
-      if (result.failedCount > 0) notes.push(`${result.failedCount} 个导入失败`)
-      if (notes.length) toast(notes.join('；'), result.failedCount > 0 ? 'error' : 'info')
-    })
-    .catch(() => {})
+  // Each mixed drop starts at the cursor. Wait for the media batch before planning
+  // documents so later rows cannot land on media still being copied.
+  const target = currentImportTarget()
+  const placement = { basePosition, categoryId: ctx.activeCategoryId }
+  void (async () => {
+    if (files.length) {
+      try {
+        const result = await importLocalMediaFilesToGenerationCanvas(files, placement)
+        const notes: string[] = []
+        if (result.skippedTooLargeCount > 0) notes.push(`${result.skippedTooLargeCount} 个文件过大`)
+        if (result.failedCount > 0) notes.push(`${result.failedCount} 个导入失败`)
+        if (notes.length) toast(notes.join('；'), result.failedCount > 0 ? 'error' : 'info')
+      } catch {
+        toast(i18n.t('generationCommon.canvas.importFailed', { count: files.length }), 'error')
+      }
+    }
+    if (markdownFiles.length && target.isCurrent()) {
+      await importMarkdownFilesToGenerationCanvas(markdownFiles, placement)
+        .catch(() => toast(i18n.t('generationCommon.textDocument.markdownReadFailed'), 'error'))
+    }
+    if (documents.length && target.isCurrent()) await importScriptFilesToCanvas(documents, { ...placement, select: true })
+  })().catch(error => toast(error instanceof Error ? error.message : String(error), 'error'))
 }

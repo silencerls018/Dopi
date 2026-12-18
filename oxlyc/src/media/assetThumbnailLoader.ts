@@ -1,11 +1,13 @@
-import type { PreviewCacheBridge, PreviewRequest, PreviewResult } from '../../electron/media/previewCacheContract'
+import { isPreviewUnavailable, type PreviewCacheBridge, type PreviewRequest, type PreviewResponse, type PreviewResult } from '../../electron/media/previewCacheContract'
 import { canvasInteractionBusy } from '../workbench/generationCanvas/components/canvasInteractionQuiet'
+import { localAssetSource } from './oxlycLocalAssetUrl'
 
 type Entry = {
   key: string; request: PreviewRequest; users: number
   phase: 'queued' | 'lookup' | 'waiting' | 'generating' | 'done'
   invalidated: boolean; url: string | null; checkedAt: number
   preview?: PreviewResult
+  sourceUnavailable?: boolean
   promise: Promise<string | null>; resolve: (url: string | null) => void
 }
 const keyFor = (projectId: string, url: string, kind: PreviewRequest['kind'], profile: PreviewRequest['profile']) => JSON.stringify([projectId, url, kind, profile])
@@ -24,11 +26,14 @@ export function createAssetThumbnailLoader(getApi: () => PreviewCacheBridge | un
     const idle = [...entries.values()].filter(entry => !entry.users && entry.phase === 'done')
     for (const entry of idle.slice(0, Math.max(0, idle.length - maxIdleEntries))) entries.delete(entry.key)
   }
-  const finish = (entry: Entry, url: string | null, preview?: PreviewResult) => {
-    entry.phase = 'done'; entry.url = entry.invalidated ? null : url; entry.checkedAt = Date.now()
-    entry.preview = entry.invalidated ? undefined : preview
+  const finish = (entry: Entry, result?: PreviewResponse | null) => {
+    entry.phase = 'done'
+    entry.checkedAt = Date.now()
+    entry.preview = !entry.invalidated && result && !isPreviewUnavailable(result) ? result : undefined
+    entry.sourceUnavailable = !entry.invalidated && isPreviewUnavailable(result)
+    entry.url = entry.preview?.url || null
     entry.resolve(entry.url)
-    if (!entry.users && !entry.url && entries.get(entry.key) === entry) entries.delete(entry.key)
+    if (!entry.users && !entry.url && !entry.sourceUnavailable && entries.get(entry.key) === entry) entries.delete(entry.key)
     prune()
   }
   const scheduleJobs = () => {
@@ -44,8 +49,7 @@ export function createAssetThumbnailLoader(getApi: () => PreviewCacheBridge | un
         if (entry.invalidated || !entry.users || entry.phase === 'done') { finish(entry, null); continue }
         entry.phase = 'generating'
         try {
-          const preview = await getApi()?.generate(entry.request)
-          finish(entry, preview?.url || null, preview)
+          finish(entry, await getApi()?.generate(entry.request))
         }
         catch { finish(entry, null) }
       }
@@ -64,7 +68,7 @@ export function createAssetThumbnailLoader(getApi: () => PreviewCacheBridge | un
       const cached = batch.length ? await getApi()?.lookup(batch.map(entry => entry.request)) || [] : []
       batch.forEach((entry, index) => {
         if (entry.invalidated) finish(entry, null)
-        else if (cached[index]) finish(entry, cached[index]!.url, cached[index]!)
+        else if (cached[index] !== null) finish(entry, cached[index])
         else if (!entry.users) finish(entry, null)
         else { entry.phase = 'waiting'; jobs.push(entry) }
       })
@@ -94,6 +98,12 @@ export function createAssetThumbnailLoader(getApi: () => PreviewCacheBridge | un
       }
     },
     invalidate(url: string) { invalidateMatching(entry => entry.request.url === url) },
+    // A project update may already have started a fresh request. Do not
+    // cancel it or evict a working thumbnail when re-binding the same image.
+    invalidateUnavailable(url: string) {
+      const source = localAssetSource(url)
+      invalidateMatching(entry => !!entry.sourceUnavailable && localAssetSource(entry.request.url) === source)
+    },
     peek(projectId: string, url: string, kind: PreviewRequest['kind'] = 'image', profile: PreviewRequest['profile'] = 'thumbnail') {
       return entries.get(keyFor(projectId, url, kind, profile))?.url || undefined
     },
@@ -103,7 +113,10 @@ export function createAssetThumbnailLoader(getApi: () => PreviewCacheBridge | un
     acquire(projectId: string, url: string, kind: PreviewRequest['kind'] = 'image', profile: PreviewRequest['profile'] = 'thumbnail') {
       const key = keyFor(projectId, url, kind, profile)
       let entry = entries.get(key)
-      if (entry?.phase === 'done' && Date.now() - entry.checkedAt >= revalidateAfterMs) { entries.delete(key); entry = undefined }
+      // Remember unavailable sources across rapid remounts. File changes and
+      // explicit recovery invalidate them immediately, otherwise retry on a later visit.
+      const ttl = entry?.sourceUnavailable ? Math.min(5000, revalidateAfterMs) : revalidateAfterMs
+      if (entry?.phase === 'done' && Date.now() - entry.checkedAt >= ttl) { entries.delete(key); entry = undefined }
       if (!entry) {
         let resolve!: Entry['resolve']
         const promise = new Promise<string | null>(done => { resolve = done })
@@ -117,6 +130,7 @@ export function createAssetThumbnailLoader(getApi: () => PreviewCacheBridge | un
       let released = false
       return {
         promise: current.promise,
+        sourceUnavailable: () => current.sourceUnavailable === true,
         release() {
           if (released) return
           released = true; current.users -= 1
@@ -125,7 +139,7 @@ export function createAssetThumbnailLoader(getApi: () => PreviewCacheBridge | un
               for (const queue of [checks, jobs]) { const index = queue.indexOf(current); if (index >= 0) queue.splice(index, 1) }
               finish(current, null)
             }
-            if (current.phase === 'done' && !current.url && entries.get(key) === current) entries.delete(key)
+            if (current.phase === 'done' && !current.url && !current.sourceUnavailable && entries.get(key) === current) entries.delete(key)
             prune()
           }
         },

@@ -5,13 +5,12 @@ import { applyShotBlockingCue, assertBlockingContinuitySource, assertBlockingVid
 import { getShotBlockingModelPreferences } from '../settings/shotBlockingModelPreferences'
 import type { ShotModelPhase, ShotModelIdentity } from '../shared/shotBlockingModelChoice'
 import type { ShotOperation } from '../shared/shotBlockingWorkflow'
-import { addNodes, type CanvasNode, type CanvasSnapshot } from './canvasGraph'
+import { arrangeCanvasDrafts, createCanvasDraft, type CanvasNode, type CanvasSnapshot } from './canvasGraph'
 import { resolveAttachmentAsset } from './canvasAttachmentReader'
 import { canvasPromptVersion } from './canvasReadView'
 import { findAdoptedShotBase } from './adoptShotDelivery'
 import { assertAdoptedShotHistory } from '../shared/shotBlockingBase'
 import type { ProjectGateway } from './gateway'
-import { positionShotDiagram } from '../shared/canvasInsertionGeometry'
 import { syncShotBlockingMentions } from '../shared/shotBlockingMentions'
 import { shotBlockingResultCue } from '../shared/shotBlockingResultCue'
 import { materializeShotBlockingEdges } from '../shared/shotBlockingAssetEdges'
@@ -129,11 +128,11 @@ export async function writeShotBlocking(gateway:ProjectGateway,projectId:string,
     if(source) await validateFile(projectId,source.result.url)
     if(!image) {
       if(!reuse && !op.prompt) throw new Error('只修视频文字须有本镜原站位图节点。新建时请填写图稿。')
-      const created=addNodes(snapshot,[{kind:'image',title:'站位',prompt:drawingPrompt??(reuse?boundImage(nodes,op.sourceVideoId)?.prompt:undefined),
-        meta:{sceneDraftKey:shotBlockingDraftKey(op.videoId),blockingForVideoNodeId:op.videoId,stagingComposition:true}}])
-      image=created.snapshot.nodes.at(-1)!
-      image={...image,categoryId:video.categoryId ?? 'shots',position:positionShotDiagram(nodes,video,image)}
+      image=createCanvasDraft({kind:'image',title:'站位',prompt:drawingPrompt??(reuse?boundImage(nodes,op.sourceVideoId)?.prompt:undefined),
+        meta:{sceneDraftKey:shotBlockingDraftKey(op.videoId),blockingForVideoNodeId:op.videoId,stagingComposition:true}})
+      image.categoryId=video.categoryId ?? 'shots'
       nodes.push(image)
+      arrangeCanvasDrafts(snapshot, [image.id], video)
     }
     const imageIndex=nodes.indexOf(image)
     if(reuse && pending) {

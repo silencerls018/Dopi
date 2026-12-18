@@ -28,6 +28,19 @@ function target(kind: string, archetypeId: string, modeId: string, meta?: Record
 }
 
 describe('resolveReferenceSlots — 能力驱动单一真相源', () => {
+  it('an empty diagram or a bare @站位 label does not reserve a reference image', () => {
+    const video = { ...target('video', 'sora-2', 'i2v'), prompt: '[素材引用]\n@站位 作为站位参考图。' }
+    const draft = node('站位', 'image', { meta: { blockingForVideoNodeId: video.id, sceneDraftKey: 'shot-blocking:' + video.id } })
+    const prop = node('已定稿道具', 'image', { url: 'https://cdn/prop.png' })
+    const nodes = [draft, prop, video]
+    expect(resolveReferenceSlots(video, nodes, [])[0].fills).toEqual([])
+    const edges: GenerationCanvasEdge[] = [
+      { id: 'diagram', source: draft.id, target: video.id, mode: 'character_ref', viaPromptReference: true },
+      { id: 'file', source: prop.id, target: video.id, mode: 'reference' },
+    ]
+    expect(resolveReferenceSlots(video, nodes, edges)[0].fills).toMatchObject([{ status: 'resolved', url: prop.result!.url }])
+  })
+
   it('Sora i2v：image 源经 first_frame 边、源已生成 → image_ref 槽显示该参考（这正是「连线没用」要修的）', () => {
     const img = node('img1', 'image', { url: 'https://cdn/a.png' })
     const tgt = target('video', 'sora-2', 'i2v')

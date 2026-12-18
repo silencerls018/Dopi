@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { mediaSlotsForPreset, outputPaths, resultNodePosition } from './cthinkStudioModel'
+import { mediaSlotsForPreset, outputPaths } from './cthinkStudioModel'
 
 describe('C-Think studio model', () => {
   it('does not expose generic media slots to a text-only preset', () => {
@@ -31,9 +31,8 @@ describe('C-Think studio model', () => {
     ])
   })
 
-  it('collects every returned output once and lays nodes out in rows', () => {
+  it('collects every returned output once in delivery order', () => {
     expect(outputPaths({ assets: [{ output_path: 'a.png' }, { path: 'b.png' }, { path: 'a.png' }] })).toEqual(['a.png', 'b.png'])
-    expect(resultNodePosition({ position: { x: 10, y: 20 }, size: { width: 400, height: 300 } }, 3)).toEqual({ x: 498, y: 296 })
   })
 
   it('treats a SimpAI original path and its cache path as one output', () => {

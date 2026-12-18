@@ -29,7 +29,10 @@ async function extractVideoFrameSourceToNode(
     : i18n.t(`generationCommon.node.extractFrame.${which}`)
 
   const { projectId, sceneName } = captureGenerationOrigin(source.title)
-  const assetName = which === 'last' ? i18n.t('generationCommon.node.extractFrame.blockingTitle') : undefined
+  const title = i18n.t('generationCommon.node.extractFrame.nodeTitle', {
+    title: source.title?.trim() || i18n.t('generationCommon.node.extractFrame.defaultVideoTitle'),
+    frame: label,
+  })
   if (!projectId) {
     toast(i18n.t('generationCommon.node.extractFrame.missingProject'), 'error')
     return null
@@ -42,7 +45,7 @@ async function extractVideoFrameSourceToNode(
 
   let url: string
   try {
-    const result = await extractFrame({ videoUrl, which, projectId, ...(assetName ? { assetName, sceneName } : {}) })
+    const result = await extractFrame({ videoUrl, which, projectId, ...(which === 'last' ? { assetName: title, sceneName } : {}) })
     url = result?.url || ''
   } catch (error) {
     toast(
@@ -62,10 +65,7 @@ async function extractVideoFrameSourceToNode(
   const store = useGenerationCanvasStore.getState()
   const created = store.addNode({
     kind: 'image',
-    title: assetName || i18n.t('generationCommon.node.extractFrame.nodeTitle', {
-      title: (source.title || i18n.t('generationCommon.node.extractFrame.defaultVideoTitle')).trim(),
-      frame: label,
-    }),
+    title,
     ...(source.position ? { position: source.position } : {}),
     categoryId: source.categoryId,
   })

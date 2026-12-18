@@ -50,7 +50,7 @@ export interface ProjectGateway {
   /** 读当前画布文档快照（A 模式读运行中 store，B 模式读盘）。 */
   readDoc(targetCanvasId?: string, options?: { forLayout?: boolean }): Promise<CanvasSnapshot>
   /** 写回画布快照（A 模式应用进 store→实时刷新，B 模式落盘）。 */
-  apply(snapshot: CanvasSnapshot, expected?: CanvasSnapshot, targetCanvasId?: string): Promise<void>
+  apply(snapshot: CanvasSnapshot, expected?: CanvasSnapshot, targetCanvasId?: string, autoPlaceIds?: readonly string[]): Promise<void>
   /** Atomic, target-scoped result delivery. It must never replace a stale whole-canvas snapshot. */
   deliverGeneration?(delivery: CanvasGenerationDelivery, targetCanvasId?: string): Promise<CanvasGenerationReceipt>
   markGenerationPending?(delivery: CanvasGenerationDelivery, message: string, targetCanvasId?: string): Promise<void>
@@ -186,7 +186,7 @@ export function createHermesGateway(projectId: string, projectOpen: () => boolea
     readDoc: (id, options) => options ? canvas().readDoc(id, options) : canvas().readDoc(id),
     readOtherReferenceCanvases: id => canvas().readOtherReferenceCanvases!(id),
     locateNode: id => canvas().locateNode!(id),
-    apply: (snapshot, expected, id) => canvas().apply(snapshot, expected, id),
+    apply: (snapshot, expected, id, autoPlaceIds) => canvas().apply(snapshot, expected, id, autoPlaceIds),
     deliverGeneration: (delivery, id) => canvas().deliverGeneration!(delivery, id),
     markGenerationPending: (delivery, message, id) => canvas().markGenerationPending!(delivery, message, id),
     // 免费可撤：不弹方案卡，自动放行（与磁盘网关同口径）。
@@ -235,8 +235,9 @@ export function createRendererGateway(projectId: string): ProjectGateway {
       if (options?.forLayout && raw?.capabilityLayout) snapshot.capabilityLayout = raw.capabilityLayout
       return snapshot
     },
-    async apply(snapshot, expected, targetCanvasId) {
-      await requestRenderer('canvas.apply', { projectId, snapshot, expected, targetCanvasId, requireActiveProject: true }, RENDERER_APPLY_TIMEOUT_MS)
+    async apply(snapshot, expected, targetCanvasId, autoPlaceIds) {
+      await requestRenderer('canvas.apply', { projectId, snapshot, expected, targetCanvasId, requireActiveProject: true,
+        ...(autoPlaceIds?.length && { autoPlaceIds }) }, RENDERER_APPLY_TIMEOUT_MS)
     },
     async deliverGeneration(delivery, targetCanvasId) {
       if (delivery.projectId !== projectId) throw new Error('生成结果不属于当前项目')

@@ -22,7 +22,8 @@ for (const [name, args] of [
 ]) execFileSync(ffmpeg, ['-hide_banner', '-loglevel', 'error', '-y', ...args, '-threads', '1', path.join(project, 'assets', name)], { windowsHide: true })
 const nodes = ['image', 'video'].map((type, index) => ({
   id: `${type}-node`, kind: 'asset', categoryId: 'shots', title: type,
-  position: { x: 100 + index * 380, y: 180 }, size: { width: 340, height: 240 }, status: 'success',
+  // Leave enough room for normalized media width, the drag and connection handles.
+  position: { x: 100 + index * 724, y: 180 }, size: { width: 340, height: 240 }, status: 'success',
   result: { id: type, type, url: `oxlyc-local://asset/${id}/assets/${type === 'image' ? 'image.png' : 'video.mp4'}`, createdAt: 1 },
   meta: { imageWidth: 640, imageHeight: 360, videoDuration: type === 'video' ? 2 : undefined },
 }))
@@ -33,10 +34,13 @@ const app = await electron.launch({ executablePath: require('electron'), args: [
   env: { ...process.env, OXLYC_E2E: '1', OXLYC_E2E_ALLOW_MULTI_INSTANCE: '1', OXLYC_ELECTRON_USER_DATA_DIR: path.join(root, 'chromium'), OXLYC_SETTINGS_DIR: path.join(root, 'settings'), OXLYC_PROJECTS_DIR: projects } })
 try {
   const win = await app.firstWindow()
-  await win.waitForLoadState('domcontentloaded')
+  await win.waitForLoadState('load')
+  await win.setViewportSize({ width: 1500, height: 940 })
+  await win.emulateMedia({ reducedMotion: 'no-preference' })
   await win.evaluate(() => {
     for (const key of ['oxlyc:splash:v1', 'oxlyc:journey-tour:v1', 'oxlyc:canvas-gesture-hint:v1']) localStorage.setItem(key, 'seen')
     localStorage.setItem('oxlyc.canvas-appearance.v1', JSON.stringify({ style: 'dots', color: 'default', starfield: true }))
+    localStorage.setItem('oxlyc.canvas-theme.v1', 'flow')
   })
   await win.reload()
   const card = win.locator('[data-project-card]', { hasText: '性能模式验证' }).first()
@@ -58,6 +62,14 @@ try {
       ipcMain.on(channel, () => files.appendFileSync(logPath, `${channel}\n`))
     }
   }, syncCallLog)
+  await win.locator('.canvas-loading-overlay').waitFor({ state: 'hidden' })
+  const moving = win.locator('.category-flow[data-moving=true]')
+  await moving.waitFor()
+  // Opening the project can leave the auto-expanding asset panel over the drag target.
+  await win.mouse.move(785, 201)
+  await win.locator('[data-asset-browser-scroll]').waitFor({ state: 'hidden' })
+  await image.waitFor({ state: 'visible' })
+  await image.evaluate(el => Promise.all(el.getAnimations().filter(a => a.effect.getTiming().iterations !== Infinity).map(a => a.finished.catch(() => {}))))
   const imageBounds = await image.boundingBox()
   assert.ok(imageBounds)
   await win.mouse.move(imageBounds.x + 30, imageBounds.y + 12)
@@ -118,8 +130,11 @@ try {
   assert.equal(normalEffects.cthinkLogo, 'none')
   // The current magic-reference design is static even in normal mode. Below,
   // still verify the performance override and exact restoration of its baseline.
+  const previewInfo = () => win.evaluate(projectId => window.oxlycDesktop.previewCache.info(projectId), id)
+  const initialCache = await previewInfo()
   await normal.click()
   await starfield.waitFor({ state: 'detached' })
+  await win.locator('.category-flow[data-moving=false]').waitFor()
   const reducedEffects = await effects()
   assert.equal(reducedEffects.highlight, 'none')
   assert.equal(reducedEffects.cthinkLogo, 'none')
@@ -127,21 +142,32 @@ try {
   assert.equal(reducedEffects.loading, 'none')
   assert.equal(reducedEffects.blur, 'none')
   for (const key of ['color', 'transform', 'outside']) assert.equal(reducedEffects[key], normalEffects[key])
-  await video.locator('img[src^="oxlyc-local://preview/"]').waitFor({ state: 'visible', timeout: 20000 })
-  await image.locator('img[src^="oxlyc-local://preview/"]').waitFor({ state: 'visible', timeout: 20000 })
+  // The bitmap renderer and its native image fallback must both display the test media.
+  const preview = node => node.locator('img[src^="oxlyc-local://preview/"], canvas[data-node-preview-bitmap=true][data-preview-width]')
+  await win.waitForFunction(() => document.querySelector('[aria-label="退出性能模式"]')?.title.includes('新生成 2'))
+  for (const [node, channel] of [[image, 0], [video, 2]]) {
+    await preview(node).waitFor({ state: 'visible', timeout: 20000 })
+    const pixel = await preview(node).evaluate(el => {
+      const ctx = document.createElement('canvas').getContext('2d')
+      ctx.drawImage(el, 0, 0, 1, 1)
+      return Array.from(ctx.getImageData(0, 0, 1, 1).data)
+    })
+    assert.ok(pixel[channel] > 215 && pixel[1] < 40, 'rendered thumbnail matches the original color')
+  }
   assert.equal(await video.locator('video').count(), 0)
   assert.ok((await video.textContent()).includes('0:02'))
   assert.equal(await video.locator('.tabler-icon-player-play-filled').count(), 1)
-  const before = await win.evaluate((projectId) => window.oxlycDesktop.previewCache.info(projectId), id)
-  assert.equal(before.files, 2)
+  const before = await previewInfo()
+  assert.equal(before.files - initialCache.files, 2, 'two canvas previews in addition to any library thumbnails')
   await win.screenshot({ path: path.join(root, 'performance.png') })
-  await video.locator('img[src^="oxlyc-local://preview/"]').dblclick()
+  await preview(video).dblclick()
   await win.locator('[role="dialog"] video').waitFor({ timeout: 10000 })
   const full = await win.locator('[role="dialog"] video').getAttribute('src')
   assert.ok(full.includes('/assets/video.mp4'))
   await win.keyboard.press('Escape')
   await win.getByRole('button', { name: '退出性能模式', exact: true }).click()
   await starfield.waitFor()
+  await moving.waitFor()
   await video.locator('video').waitFor({ timeout: 10000 })
   assert.deepEqual(await effects(), normalEffects)
   assert.equal(await win.locator('html').getAttribute('data-canvas-performance'), null)
@@ -150,8 +176,8 @@ try {
   const timestamps = Object.fromEntries(fs.readdirSync(before.path).map((name) => [name, fs.statSync(path.join(before.path, name)).mtimeMs]))
   const reentryStarted = Date.now()
   await win.getByRole('button', { name: '进入性能模式', exact: true }).click()
-  await image.locator('img[src^="oxlyc-local://preview/"]').waitFor({ state: 'visible', timeout: 10000 })
-  await video.locator('img[src^="oxlyc-local://preview/"]').waitFor({ state: 'visible', timeout: 10000 })
+  await preview(image).waitFor({ state: 'visible', timeout: 10000 })
+  await preview(video).waitFor({ state: 'visible', timeout: 10000 })
   const cacheReentryMs = Date.now() - reentryStarted
   const mode = win.getByRole('button', { name: '退出性能模式', exact: true })
   assert.ok((await mode.getAttribute('title')).includes('已复用 2，新生成 0'))
@@ -168,10 +194,14 @@ try {
   assert.ok((await win.locator('[role="dialog"] video').getAttribute('src')).includes('/assets/video.mp4'))
   await win.keyboard.press('Escape')
   await mode.click()
-  assert.equal(await browser.locator('[data-asset-browser-preview]').count(), 0)
+  await moving.waitFor()
+  // Local assets use cached thumbnails in both modes. Reopen the panel if it auto-hid.
+  if (!await browser.isVisible()) await win.getByRole('button', { name: '素材库', exact: true }).first().hover()
+  await browser.waitFor({ state: 'visible' })
+  assert.equal(await browser.locator('[data-asset-browser-preview]').count(), 2)
   await win.getByRole('button', { name: '设置', exact: true }).click()
   const settings = win.getByRole('dialog', { name: '设置', exact: true })
-  await settings.getByRole('button', { name: '通用', exact: true }).click()
+  await settings.locator('[data-settings-tab=general]').click()
   const cacheTitle = settings.getByRole('heading', { name: '画布性能与预览缓存' })
   await cacheTitle.scrollIntoViewIfNeeded()
   await settings.getByRole('button', { name: '退出性能模式并清理预览缓存' }).click()

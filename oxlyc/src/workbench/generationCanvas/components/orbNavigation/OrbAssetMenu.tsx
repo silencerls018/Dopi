@@ -9,6 +9,7 @@ import { toast } from '../../../../ui/toast'
 import { orbAssetLocalFile } from './orbAssetActions'
 import { JoinAudioMenuItem } from '../../../assets/JoinAudioMenuItem'
 import { AudioClassificationMenu } from '../../../assets/AudioClassificationMenu'
+import { canvasTheme } from '../canvasThemePreference'
 
 export type OrbAssetMenuState = { asset: AssetRef; x: number; y: number }
 export function OrbAssetMenu({ menu, onClose, onPreview, onEdit, onDelete, onRename, onTrimAudio, joinClips, projectId, onJoined }: {
@@ -19,6 +20,7 @@ export function OrbAssetMenu({ menu, onClose, onPreview, onEdit, onDelete, onRen
   onTrimAudio?: (asset: AssetRef) => void
 }): JSX.Element {
   const { t } = useTranslation()
+  const theme = canvasTheme.useValue()
   const ref = React.useRef<HTMLDivElement>(null)
   const target = orbAssetLocalFile(menu.asset)
   const canReveal = Boolean(target && getDesktopBridge()?.workspace?.revealFile)
@@ -36,6 +38,7 @@ export function OrbAssetMenu({ menu, onClose, onPreview, onEdit, onDelete, onRen
     } catch { toast(uiText('couldNotOpenTheFileLocationCheckThat'), 'error') }
   }
   return createPortal(<div ref={ref} className="orb-asset-menu" role="menu" aria-label={menu.asset.name}
+    data-canvas-theme={menu.asset.kind === 'audio' ? undefined : theme}
     style={{ left: Math.max(8, Math.min(menu.x, window.innerWidth - 296)), top: Math.max(8, Math.min(menu.y, window.innerHeight - (menu.asset.kind === 'audio' ? 400 : 260) - (onDelete ? 36 : 0))) }}
     onPointerDown={(event) => event.stopPropagation()} onContextMenu={(event) => { event.preventDefault(); event.stopPropagation() }}
     onKeyDown={(event) => {

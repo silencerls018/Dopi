@@ -9,6 +9,8 @@ export type ComposerAttachment = {
   fileName: string
   contentType: string
   sizeBytes: number
+  /** Draft only. Zero while a dropped Skill directory is being packed. */
+  skillFileCount?: number
   kind: ComposerAttachmentKind
   status: ComposerAttachmentStatus
   /** 上传完成后的 oxlyc-local:// 持久 URL（status==='ready' 时有值）。 */

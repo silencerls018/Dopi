@@ -4,7 +4,7 @@ import { IconAlertCircle, IconLibrary, IconPhoto, IconX } from '@tabler/icons-re
 import { useTranslation } from 'react-i18next'
 import { getDesktopBridge } from '../../../desktop/bridge'
 import { imageCopyMap } from '../../../../electron/shared/drama/imageReferenceCopies'
-import { verifiedReferenceIntent } from './referenceFileChoices'
+import { isBlockingReference, verifiedReferenceIntent } from './referenceFileChoices'
 import { isAssetCategory } from '../../assets/categorySource'
 import { SmartReferenceTrigger } from './SmartReferenceTrigger'
 import { toast } from '../../../ui/toast'
@@ -18,7 +18,7 @@ import { archetypeForNode } from '../agent/referenceEdgeCapability'
 import type { GenerationCanvasEdge, GenerationCanvasNode } from '../model/generationCanvasTypes'
 import type { ProjectGenerationCanvasEntry } from '../../project/projectRecordSchema'
 import { manualReferenceIntents } from './manualMagicReferences'
-import { manualLinkCandidate, missingReferenceIssue, offersReferenceChoice, referenceIssueName, type ReferenceIssue } from './manualReferenceReport'
+import { manualLinkCandidate, missingReferenceIssue, offersReferenceChoice, referenceIssueName, unusedBlockingFrame, type ReferenceIssue } from './manualReferenceReport'
 import { DRAMA_OPEN_EVENT } from '../../../../electron/shared/dramaAnalysisTool'
 import { useGenerationCanvasStore } from '../store/generationCanvasStore'
 import {
@@ -77,9 +77,9 @@ export function MagicReferenceButton({ node, assets, assetsLoading = false, comp
   }), [assets, projectId])
   const readIntents = React.useCallback((live: GenerationCanvasNode, currentNodes: GenerationCanvasNode[], currentEdges: GenerationCanvasEdge[], entries: ProjectGenerationCanvasEntry[]) =>
     manualReferenceIntents(live, currentNodes, currentEdges, buildProjectReferenceCandidates({
-      projectId, activeCanvasId, currentNodes, canvases: entries, targetNodeId: live.id, projectAssets,
+      projectId, activeCanvasId, currentNodes, canvases: entries, targetNodeId: live.id, projectAssets, purpose: 'manualLink',
       projectAssetsLabel: t('generationCommon.composer.magicReferenceProjectAssets'),
-    }), sceneLooks, projectId), [activeCanvasId, projectAssets, projectId, t, sceneLooks])
+    }), sceneLooks, projectId, activeCanvasId, entries), [activeCanvasId, projectAssets, projectId, t, sceneLooks])
   const liveTarget = React.useCallback(() => {
     const owner = useProjectCanvasStore.getState()
     if (owner.projectId !== projectId || owner.activeCanvasId !== activeCanvasId) return
@@ -171,14 +171,17 @@ export function MagicReferenceButton({ node, assets, assetsLoading = false, comp
     setRequest(null)
   }, [request, projectId, activeCanvasId, assetsLoading, node.id, node.locked, connect])
 
-  const chooseAmbiguous = React.useCallback((intent: MagicReferenceIntent, candidate: ProjectReferenceCandidate): void => {
+  const chooseCandidate = React.useCallback((intent: MagicReferenceIntent, candidate: ProjectReferenceCandidate, replaceFrameUrl?: string): void => {
     const current = liveTarget()
     if (!current) return
     const refreshed = readIntents(current.live, current.nodes, current.edges, current.canvases).find(item => sameChoice(intent, item))
     const selected = refreshed?.candidates.find(item => item.key === candidate.key)
-    const result = refreshed && selected ? applyMagicReferences(node.id, [{ ...refreshed, candidates: [selected] }]) : undefined
+    const canReplace = !replaceFrameUrl || (refreshed && !refreshed.structured && !refreshed.url &&
+      manualLinkCandidate(refreshed)?.key === candidate.key && selected?.approvedBaseCardId === candidate.approvedBaseCardId &&
+      unusedBlockingFrame(current.live, current.nodes, current.edges, activeCanvasId) === replaceFrameUrl)
+    const result = refreshed && selected && canReplace
+      ? applyMagicReferences(node.id, [{ ...refreshed, candidates: [selected] }], { replaceFrameUrl }) : undefined
     const success = Boolean(result?.connected || result?.already)
-    const reason = result?.failures[0]?.reason ?? 'unavailable'
     setReport(previous => {
       if (!previous) return null
       const original = previous.choices.find(item => sameChoice(item, intent)) ?? intent
@@ -187,14 +190,15 @@ export function MagicReferenceButton({ node, assets, assetsLoading = false, comp
       let choices = previous.choices
       if (success) {
         choices = choices.filter(item => item !== original)
+        if (replaceFrameUrl) for (const [key, url] of linked) if (url === replaceFrameUrl) linked.delete(key)
         linked.set(original.key, candidate.url)
       } else {
-        issues.push({ intent: original, reason })
+        issues.push(result?.failures[0] ?? { intent: original, reason: 'unavailable' })
       }
       return choices.length || issues.length ? { ...previous, choices, issues, linked } : null
     })
     if (success) toast(t('generationCommon.composer.magicReferenceConnected', { count: 1 }), 'success')
-  }, [liveTarget, readIntents, node.id, t])
+  }, [liveTarget, readIntents, node.id, activeCanvasId, t])
 
   const rect = buttonRef.current?.getBoundingClientRect()
   const above = rect && window.innerHeight - rect.bottom < 340 && rect.top > window.innerHeight - rect.bottom
@@ -208,6 +212,9 @@ export function MagicReferenceButton({ node, assets, assetsLoading = false, comp
   const unsupportedModel = report?.issues.some(issue => issue.reason === 'unsupported') && archetypeForNode(node)
   const textOnlyVideo = unsupportedModel && unsupportedModel.kind === 'video' &&
     unsupportedModel.modes.every(mode => mode.intent === 'text' && !mode.slots.length)
+  const imageLimitReached = node.kind === 'video' && report?.issues.some(issue =>
+    issue.reason === 'full' && issue.intent.candidates[0]?.assetKind === 'image')
+  const unusedFrame = imageLimitReached && nodes && edges ? unusedBlockingFrame(node, nodes, edges, activeCanvasId) : undefined
   const popover = report && (choices.length > 0 || report.issues.length > 0) && rect && typeof document !== 'undefined'
     ? createPortal(
         <div
@@ -234,14 +241,28 @@ export function MagicReferenceButton({ node, assets, assetsLoading = false, comp
             </button>
           </header>
           <div data-asset-browser-scroll className="min-h-0 max-h-[280px] overflow-y-auto p-2">
-            {report.issues.map(({ intent, reason }) => (
+            {report.issues.map(({ intent, reason, singleImageTitle }) => (
               <div key={intent.key} data-reference-issue={reason} className="flex gap-2 border-b border-oxlyc-line-soft px-1 py-2 last:border-0">
                 <IconAlertCircle size={15} className="mt-0.5 shrink-0 text-oxlyc-warning" />
                 <div className="min-w-0">
-                  <div className="break-words text-caption font-medium text-oxlyc-ink">{referenceIssueName(intent) || t('generationCommon.composer.magicReferenceUnnamed')}</div>
-                  <div className="mt-0.5 text-micro text-oxlyc-ink-60">{reason === 'unsupported' && textOnlyVideo
+                  <div className="break-words text-caption font-medium text-oxlyc-ink">
+                    {referenceIssueName(intent) || t('generationCommon.composer.magicReferenceUnnamed')}
+                    {reason === 'full' && intent.candidates[0]?.approvedBaseCardId &&
+                      <span className="ml-2 text-micro text-oxlyc-ink-60">{t('generationCommon.composer.magicReferenceApprovedFound')}</span>}
+                  </div>
+                  {unusedFrame && singleImageTitle && !intent.structured && !intent.url && intent.candidates[0]?.approvedBaseCardId ?
+                    <div className="mt-0.5 text-micro text-oxlyc-ink-60">
+                      {t('generationCommon.composer.magicReferenceOldFrame', { name: singleImageTitle })}
+                      <button type="button" className="mt-1.5 block text-caption text-oxlyc-accent hover:underline"
+                        onClick={() => chooseCandidate(intent, intent.candidates[0], unusedFrame)}>
+                        {t('generationCommon.composer.magicReferenceReplaceFrame')}
+                      </button>
+                    </div> :
+                  <div className="mt-0.5 break-words text-micro text-oxlyc-ink-60">{singleImageTitle
+                    ? t('generationCommon.composer.magicReferenceSingleImageFull', { name: singleImageTitle })
+                    : reason === 'unsupported' && textOnlyVideo
                     ? t('generationCommon.composer.magicReferenceFound')
-                    : t(`generationCommon.composer.magicReferenceIssue.${reason}`)}</div>
+                    : t(`generationCommon.composer.magicReferenceIssue.${reason}`)}</div>}
                 </div>
               </div>
             ))}
@@ -249,8 +270,12 @@ export function MagicReferenceButton({ node, assets, assetsLoading = false, comp
             {choices.map((intent) => (
               <section key={intent.key} className="mb-2 last:mb-0">
                 <div className="px-1 pb-1 text-caption font-medium text-oxlyc-ink">@{intent.name}</div>
+                {intent.offerApprovedReplacement &&
+                  <p className="px-1 pb-2 text-micro text-oxlyc-ink-60">{t('generationCommon.composer.magicReferenceReplaceImport')}</p>}
                 {intent.localCardReplacement && <p className="px-1 pb-2 text-micro text-oxlyc-ink-60">{t('generationCommon.composer.magicReferenceLocalCardReplacement')}</p>}
-                {!intent.structured && !intent.connectedKey && intent.candidates.length > 1 && intent.candidates.every(row => row.currentCanvas) &&
+                {!intent.structured && intent.sceneLook === 'choose' && isBlockingReference(intent.name) ?
+                  <p className="px-1 pb-2 text-micro text-oxlyc-ink-60">{t('generationCommon.composer.magicReferenceConfirmBlocking')}</p> :
+                  !intent.structured && !intent.connectedKey && intent.candidates.length > 1 && intent.candidates.every(row => row.currentCanvas) &&
                   <p className="px-1 pb-2 text-micro text-oxlyc-ink-60">{t('generationCommon.composer.magicReferenceDuplicateName')}</p>}
                 <div className="grid grid-cols-1 gap-1">
                   {intent.candidates.map((candidate) => {
@@ -268,14 +293,16 @@ export function MagicReferenceButton({ node, assets, assetsLoading = false, comp
                       media={media}
                       aria-pressed={connected}
                       className="flex min-w-0 w-full items-center gap-2 rounded-oxlyc-sm border border-transparent p-1.5 text-left hover:border-oxlyc-accent/40 hover:bg-oxlyc-accent-soft"
-                      onClick={() => chooseAmbiguous(intent, candidate)}
+                      onClick={() => chooseCandidate(intent, candidate)}
                     >
                       <AssetChoiceThumbnail media={media} className="size-10 shrink-0 rounded-oxlyc-sm object-cover" />
                       <span className="min-w-0 flex-1">
                         <span className="block truncate text-caption font-medium text-oxlyc-ink">{candidate.title}</span>
                         <span className="block truncate text-micro text-oxlyc-ink-45" title={location}>{location}</span>
                       </span>
-                      {connected ? <span className="shrink-0 text-micro text-oxlyc-accent">{t('generationCommon.composer.magicReferenceCurrent')}</span> : null}
+                      {connected || candidate.approvedBaseCardId ? <span className="shrink-0 text-micro text-oxlyc-accent">
+                        {connected ? t('generationCommon.composer.magicReferenceCurrent') : t('generationCommon.composer.magicReferenceApproved')}
+                      </span> : null}
                       {candidate.assetKind === 'image' ? <IconPhoto size={15} className="text-oxlyc-ink-35" /> : null}
                     </AssetPreviewButton>
                   })}
@@ -283,12 +310,12 @@ export function MagicReferenceButton({ node, assets, assetsLoading = false, comp
               </section>
             ))}
           </div>
-          {textOnlyVideo && <footer className="shrink-0 border-t border-oxlyc-line-soft px-3 py-2.5 text-caption">
-            <p>{t('generationCommon.composer.magicReferenceTextOnlyVideo', { model: node.meta?.modelLabel || unsupportedModel.label })}</p>
+          {(textOnlyVideo || (imageLimitReached && onChooseModel)) && <footer className="shrink-0 border-t border-oxlyc-line-soft px-3 py-2.5 text-caption">
+            {textOnlyVideo && <p>{t('generationCommon.composer.magicReferenceTextOnlyVideo', { model: node.meta?.modelLabel || unsupportedModel.label })}</p>}
             {onChooseModel && <button type="button" className="mt-1.5 text-oxlyc-accent hover:underline"
               onClick={() => { setReport(null); onChooseModel() }}>{t('generationCommon.composer.magicReferenceChangeVideoModel')}</button>}
           </footer>}
-          {report.issues.some(issue => issue.reason === 'card') && <footer className="shrink-0 border-t border-oxlyc-line-soft p-2">
+          {report.issues.some(issue => issue.reason === 'card' || issue.reason === 'notApproved') && <footer className="shrink-0 border-t border-oxlyc-line-soft p-2">
             <button type="button" className="inline-flex items-center gap-1.5 rounded-oxlyc-sm px-2 py-1 text-caption text-oxlyc-accent hover:bg-oxlyc-accent-soft"
               onClick={() => {
                 setReport(null)

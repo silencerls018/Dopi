@@ -38,7 +38,8 @@ await withProductionFixture('tests/ux/canvas-native-assistant.fixture.tsx', 'can
   assert.equal(await page.getByText('schema.sql', { exact: true }).count(), 1)
 
   // The production pointer hook must hit the composer before treating it as canvas empty space.
-  await page.evaluate(() => nativeCanvasFixture.seedCanvas([{ id: 'script-node', kind: 'text', title: '新剧本', prompt: '乙：这句不能丢。',
+  await page.evaluate(() => nativeCanvasFixture.seedCanvas([{ id: 'script-node', kind: 'text', title: '新剧本', prompt: '续写要求不属于正文',
+    contentJson: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: '乙：这句不能丢。' }] }] },
     position: { x: 30, y: 30 }, size: { width: 300, height: 230 }, categoryId: 'text' }], []))
   await input.fill('已有草稿保留')
   const handle = await page.getByRole('button', { name: '拖出节点引用线' }).boundingBox()
@@ -57,7 +58,7 @@ await withProductionFixture('tests/ux/canvas-native-assistant.fixture.tsx', 'can
   const nodeRequest = await page.evaluate(() => nativeCanvasAudit.requests[1])
   assert.equal(nodeRequest.attachments[0].source.nodeId, 'script-node')
   assert.ok(nodeRequest.selectedNodeIds.includes('script-node'))
-  assert.ok(await page.evaluate(() => nativeCanvasAudit.uploaded.some(file => file.text.includes('乙：这句不能丢。'))))
+  assert.ok(await page.evaluate(() => nativeCanvasAudit.uploaded.some(file => file.text === '乙：这句不能丢。')))
   await finish('节点引用已收到。')
 
   // Start rejection keeps the uploaded file available for retry; no text is required.

@@ -2,12 +2,19 @@ import { isProductionAsset } from './productionRules'
 import type { DramaAsset, DramaAssetCategory, DramaLibrary } from './model'
 import { dramaReservedAssetNames, isFinalDramaTurnaround, namedDramaImages, type DramaImageVersions } from './imageVersions'
 
+export type RemovedDramaAsset = Pick<DramaAsset, 'id' | 'name' | 'category'> & { urls: string[] }
+export type DramaDirectoryState = { cards: DramaVideoAsset[]; removed: RemovedDramaAsset[] }
+
 export type DramaVideoAsset = {
   id: string
   /** A published breakdown has a home in a canvas category. Drafts and individual versions do not. */
   fromBreakdown?: true
   /** Explicitly cleared final. Set on the base only, never on a numbered candidate. */
   finalDemoted?: true
+  /** A lone character candidate is searchable by version, but is not a choice for a bare role name. */
+  candidateOnly?: true
+  /** The user explicitly chose this reference with “暂用此图”. */
+  videoProvisional?: true
   /** Numbered alternative of this library card. The unnumbered row keeps the original asset ID. */
   sourceAssetId?: string
   /** A binding to this specific candidate stays valid when it becomes the working image. */
@@ -16,6 +23,8 @@ export type DramaVideoAsset = {
   category: DramaAssetCategory
   aliases: string[]
   roleNames?: string[]
+  /** Only families with a user-added version. A bare subject can follow the state chosen for the scene. */
+  stateFamily?: { id: string; name: string; manual: boolean }
   sceneIds: string[]
   canvasIds: string[]
   sceneCanvases?: Record<string, string>
@@ -67,14 +76,16 @@ export function dramaVideoAssetDirectory(doc: AssetDocument, projectId: string):
       ...(inherited.get(source.id) ?? [])])
   }
   const active = doc.library.assets.filter(isProductionAsset)
+  const manual = new Set(doc.library.supplements?.filter(item => item.sceneId === null).map(item => item.assetId))
+  const manualStates = new Set(doc.library.supplements?.filter(row => row.lookOfId).map(row => row.assetId))
+  const families = new Set(active.filter(asset => manualStates.has(asset.id)).map(asset => asset.subjectId))
   const published = !!(doc.appliedAnalysisTasks?.length || doc.skillSource || doc.importedScript || doc.importedBreakdown || doc.completedSkillDraftRevision)
   const reservedNames = dramaReservedAssetNames(active)
   return active.flatMap(asset => {
     const generation = doc.generation?.[asset.id]
     const versions = namedDramaImages(asset.name, generation, reservedNames)
       .filter(row => row.image.projectId === projectId && !!row.image.url)
-    // A card with just one candidate is already unambiguous for @ references.
-    // Keep approval in the library independent of the reference directory.
+    // Keep the sole candidate available to the file picker and explicit version references.
     const onlyCandidate = !generation?.finalDemoted && !generation?.selected && !generation?.provisional && versions.length === 1 ? versions[0] : undefined
     const reference = versions.find(row => row.current) ?? onlyCandidate
     const sceneIds = [...new Set(asset.usages.map(use => use.sceneId))]
@@ -82,6 +93,8 @@ export function dramaVideoAssetDirectory(doc: AssetDocument, projectId: string):
     const roleNames = asset.category === 'character' ? [...new Set([asset.subject, ...asset.usages.map(use => use.roleName)]
       .filter(Boolean).flatMap(name => [name, ...name.split(/\s+[/／]\s+/u)]))] : []
     const base: DramaVideoAsset = { id: asset.id, name: asset.name, category: asset.category,
+      ...(asset.category === 'character' && onlyCandidate && { candidateOnly: true as const }),
+      ...(asset.subjectId && families.has(asset.subjectId) && { stateFamily: { id: asset.subjectId, name: asset.subject, manual: manualStates.has(asset.id) } }),
       aliases: ownAliases(asset, [...(inherited.get(asset.id) ?? []), ...roleNames, ...(onlyCandidate ? [onlyCandidate.name] : [])]),
       ...(roleNames.length ? { roleNames } : {}),
       sceneIds, canvasIds: [...new Set(Object.values(sceneCanvases))],
@@ -93,9 +106,20 @@ export function dramaVideoAssetDirectory(doc: AssetDocument, projectId: string):
       return { ...base, id, imageVersionId: id, sourceAssetId: asset.id, name, aliases: [], imageUrl: image.url }
     })
     const selected = generation?.selected
+    if (reference?.role === 'provisional') base.videoProvisional = true
     if (!selected && generation?.finalDemoted) base.finalDemoted = true
-    if (published) base.fromBreakdown = true
     if (selected?.projectId === projectId && selected.url) base.finalImageUrl = selected.url
+    if (published || manual.has(asset.id) && base.finalImageUrl) base.fromBreakdown = true
     return [base, ...alternatives]
+  })
+}
+
+/** Retired images are discoverable in the media browser, never in automatic reference matching. */
+export function removedDramaAssets(doc: AssetDocument, projectId: string): RemovedDramaAsset[] {
+  return doc.library.assets.filter(asset => asset.userDeleted).map(({ id, name, category }) => {
+    const record = doc.generation?.[id]
+    const images = [record?.selected, record?.provisional, ...(record?.history ?? [])]
+    const urls = [...new Set(images.flatMap(image => image?.projectId === projectId && image.url ? [image.url] : []))]
+    return { id, name, category, urls }
   })
 }

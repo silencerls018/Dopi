@@ -59,6 +59,8 @@ import { parseVendorErrorFromMessage } from './vendorErrorIpc'
 import { blockingDiagramUrls, diagramUrlMatcher, isSceneShotImage, protectShotReferences, videoDiagramIdentities, withoutDiagramChips } from '../../../../electron/shared/blockingVideoReferences'
 import { isVideoLikeGenerationNodeKind } from '../model/generationNodeKinds'
 import { ShotReferenceError } from './catalogTaskFailure'
+import { magicBindings } from '../model/magicReferenceBindings'
+import { hasReferenceUpload } from '../nodes/magicReferenceSources'
 import { getDesktopBridge } from '../../../desktop/bridge'
 import { isDoubaoMediaVendor, isNativeMediaVendor } from '../../../desktop/nativeMediaBridgeTypes'
 import { prepareDoubaoReferences } from './doubaoReferences'
@@ -259,6 +261,21 @@ function prepareCatalogMedia(node: GenerationCanvasNode, options: CatalogTaskAct
     shotBlockingMentionRows(node,options.blockingCanvasNodes ?? []).map(row => row.url) : []
   const registeredDiagrams = isVideoLikeGenerationNodeKind(node.kind) ?
     blockingDiagramUrls([...(options.blockingDiagramUrls ?? []),...endpointUrls],options.blockingCanvasNodes ?? []) : undefined
+  // Submission may race the editor's delayed refresh after a canvas switch.
+  // Never send a removed source or silently swap it for a different file.
+  let otherCanvases = options.otherCanvases
+  if (node.kind === 'video' && origin.projectId && origin.canvasId) {
+    for (const binding of magicBindings(node)) {
+      if (!binding.canvasId || binding.canvasId === origin.canvasId || binding.canvasId === 'project-assets' ||
+        registeredDiagrams?.includes(binding.url) || !hasReferenceUpload(node, binding.url)) continue
+      otherCanvases ??= originSiblingCanvases(origin)
+      const owner = otherCanvases.find(canvas => canvas.id === binding.canvasId)
+      const source = owner?.nodes.find(row => row.id === binding.nodeId)
+      if ((source?.result as { url?: string } | undefined)?.url !== binding.url) {
+        throw new ShotReferenceError(`「${binding.name}」的来源已删除或更换，请核对参考素材后再生成。`)
+      }
+    }
+  }
   const videoDiagrams = registeredDiagrams ? videoDiagramIdentities(node.prompt ?? '',node.meta,registeredDiagrams,origin.canvasId) : undefined
   const explicitDiagrams = registeredDiagrams ? uniqueStrings([
     ...explicitShotDiagramReferenceUrls(node.prompt ?? '',registeredDiagrams),
@@ -286,7 +303,7 @@ function prepareCatalogMedia(node: GenerationCanvasNode, options: CatalogTaskAct
     (isVideoLikeGenerationNodeKind(node.kind) && videoPromptReferenceMedia(node.prompt ?? '').length > 0))
     ? prepareVideoCardInputs(node, options.references ?? {}, origin.projectId, options.videoCards ?? [],
       hasCard ? { nodes: cardNodes ?? [], edges: options.canvasEdges ?? cardCanvas?.edges, canvasId: origin.canvasId, targetId: node.id,
-        otherCanvases: options.otherCanvases ?? originSiblingCanvases(origin),
+        otherCanvases: otherCanvases ?? originSiblingCanvases(origin),
         diagramUrls: blockingDiagramUrls(registeredDiagrams ?? [], cardNodes ?? []) } : undefined) : undefined
   if (cardInputs) node = cardInputs.node
   return { node, origin, videoDiagrams, explicitDiagrams, excludedDiagrams, cardInputs, hasCard }

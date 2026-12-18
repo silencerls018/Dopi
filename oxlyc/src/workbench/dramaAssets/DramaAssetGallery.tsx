@@ -2,6 +2,7 @@ import React from 'react'
 import { createPortal } from 'react-dom'
 import { IconArrowLeft, IconCheck, IconPhoto, IconSearch, IconUpload, IconZoomIn } from '@tabler/icons-react'
 import { AssetBrowserThumb } from '../assets/AssetBrowserThumb'
+import { filterAndSortBrowserAssets } from '../assets/assetBrowserModel'
 import { filterAssets, type AssetRef, type AssetSource } from '../assets/assetTypes'
 import { useAssetPool } from '../assets/useAssetPool'
 import { useProjectCanvasStore } from '../project/projectCanvasStore'
@@ -33,14 +34,15 @@ export function DramaAssetGallery({ projectId, assetName, reference, trigger, us
   const search = React.useRef<HTMLInputElement>(null)
   const scroll = React.useRef<HTMLDivElement>(null)
   const pool = activeProject === projectId ? assets : projectAssets
-  const matches = React.useMemo(() => filterAssets(pool, { accept: ['image'], query }), [pool, query])
+  // Sort both sources together once, before searching or numbering same-name images.
+  const images = React.useMemo(() => filterAndSortBrowserAssets(pool, { tab: 'image', query: '' }), [pool])
+  const matches = React.useMemo(() => query ? filterAssets(images, { query }) : images, [images, query])
   const counts = { all: matches.length, canvas: 0, project: 0 }
   for (const item of matches) counts[item.source]++
   const visible = source === 'all' ? matches : matches.filter(item => item.source === source)
   const duplicateInfo = React.useMemo(() => {
     const byName = new Map<string, AssetRef[]>()
-    for (const item of pool) {
-      if (item.kind !== 'image') continue
+    for (const item of images) {
       const group = byName.get(item.name)
       if (group) group.push(item)
       else byName.set(item.name, [item])
@@ -55,15 +57,19 @@ export function DramaAssetGallery({ projectId, assetName, reference, trigger, us
       })
     }
     return labels
-  }, [pool])
+  }, [images])
 
   React.useLayoutEffect(() => {
     search.current?.focus({ preventScroll: true })
     return () => {
       // The initiating button becomes visible again after the gallery unmounts.
-      requestAnimationFrame(() => { if (trigger.isConnected) trigger.focus({ preventScroll: true }) })
+      const owner = trigger.ownerDocument
+      owner.defaultView?.requestAnimationFrame(() => {
+        if (trigger.isConnected && (!creating || !owner.activeElement || owner.activeElement === owner.body || owner.activeElement === host?.closest('dialog')))
+          trigger.focus({ preventScroll: true })
+      })
     }
-  }, [trigger])
+  }, [trigger, creating, host])
   React.useLayoutEffect(() => { if (scroll.current) scroll.current.scrollTop = 0 }, [source, query])
   React.useEffect(() => {
     const workspace = host?.closest('dialog')

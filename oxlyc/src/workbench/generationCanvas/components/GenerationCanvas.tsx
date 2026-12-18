@@ -71,11 +71,15 @@ import { isCanvasPointerLockedTarget } from './canvasPointerGestureModel'
 import { CANVAS_MIN_ZOOM, CANVAS_RESET_ZOOM } from './canvasDoubleClickViewport'
 import { CanvasEdgeAutoPanContext, useCanvasEdgeAutoPanController } from './CanvasEdgeAutoPan'
 import { CANVAS_BACKGROUND_COLOR_VALUES, useCanvasAppearancePreference } from './canvasAppearancePreference'
+import { canvasTheme } from './canvasThemePreference'
 import { resolveCanvasCursorSet, useCanvasCursorPreference, useCustomCanvasCursor } from './canvasCursorPreference'
 import { CanvasStarfieldBackground } from './CanvasStarfieldBackground'
 import type { EndTimeViewControl } from './CanvasEndTimeBackground'
 import { isStarfieldActive } from './canvasAppearancePreference'
 import '../styles/generationCanvas.css'
+import '../styles/flowTheme.css'
+import '../styles/flowNodes.css'
+import '../styles/flowControls.css'
 import '../styles/dragIsolationTrial.css'
 import { DRAG_ISOLATION_TRIAL } from './dragIsolationTrial'
 import { DiagnosticEmptyNode } from '../nodes/DiagnosticEmptyNode'
@@ -119,6 +123,7 @@ export default function GenerationCanvas({ readOnly = false }: GenerationCanvasP
   const { t } = useTranslation()
   const performanceMode = useCanvasPerformanceStore((state) => state.enabled)
   const [canvasAppearance, setCanvasAppearance] = useCanvasAppearancePreference()
+  const canvasSkin = canvasTheme.useValue()
   const [endTimeViewControl, setEndTimeViewControl] = React.useState<EndTimeViewControl | null>(null)
   const starfieldActive = !DRAG_ISOLATION_TRIAL && isStarfieldActive(canvasAppearance, performanceMode)
   const canvasCursor = useCanvasCursorPreference()
@@ -325,7 +330,7 @@ export default function GenerationCanvas({ readOnly = false }: GenerationCanvasP
     onDropOnEmpty: handleDropConnectionOnEmpty,
   })
 
-  const lastPastePositionRef = React.useRef<{ x: number; y: number } | null>(null)
+  const lastPointerRef = React.useRef<{ clientX: number; clientY: number } | null>(null)
 
   const getCanvasPointFromClientPoint = React.useCallback((clientX: number, clientY: number) => {
     if (!stageRef.current) return null
@@ -337,13 +342,8 @@ export default function GenerationCanvas({ readOnly = false }: GenerationCanvasP
   }, [offsetRef, stageRef, zoomRef])
 
   const rememberPastePositionFromClientPoint = React.useCallback((clientX: number, clientY: number) => {
-    const point = getCanvasPointFromClientPoint(clientX, clientY)
-    if (!point) return
-    lastPastePositionRef.current = {
-      x: Math.round(point.x),
-      y: Math.round(point.y),
-    }
-  }, [getCanvasPointFromClientPoint])
+    lastPointerRef.current = { clientX, clientY }
+  }, [])
 
   const getToolbarInsertionPosition = React.useCallback(
     () => {
@@ -362,10 +362,12 @@ export default function GenerationCanvas({ readOnly = false }: GenerationCanvasP
 
   const { screenshotOverlay } = useCanvasScreenshotCapture({ readOnly: readOnly || !isReady, stageRef, getInsertPosition: getToolbarInsertionPosition, categoryId: activeCategoryId })
 
-  const getPastePosition = React.useCallback(
-    () => lastPastePositionRef.current ?? getToolbarInsertionPosition(),
-    [getToolbarInsertionPosition],
-  )
+  const getPastePosition = React.useCallback(() => {
+    // Resolve against the destination viewport after switching categories or zooming.
+    const pointer = lastPointerRef.current
+    const point = pointer && stageRef.current?.matches(':hover') && getCanvasPointFromClientPoint(pointer.clientX, pointer.clientY)
+    return point ? { x: Math.round(point.x), y: Math.round(point.y) } : getToolbarInsertionPosition()
+  }, [getCanvasPointFromClientPoint, getToolbarInsertionPosition, stageRef])
 
   const handleZoomTo = React.useCallback((nextZoom: number) => {
     const rect = stageRef.current?.getBoundingClientRect()
@@ -383,7 +385,7 @@ export default function GenerationCanvas({ readOnly = false }: GenerationCanvasP
   useCanvasShortcuts({
     readOnly,
     stageRef,
-    selectedNodeCount: visibleSelectedNodeIds.length,
+    selectedNodeIds: visibleSelectedNodeIds,
     selectedGroupCount: selectedGroupIds.length,
     activeCategoryId,
     setActiveEdge,
@@ -457,7 +459,12 @@ export default function GenerationCanvas({ readOnly = false }: GenerationCanvasP
     const maxY = Math.max(...nodes.map((n) => n.position.y + getNodeSize(n).height))
     const contentW = maxX - minX + padding * 2
     const contentH = maxY - minY + padding * 2
-    const nextZoom = Math.min(1.2, Math.min(rect.width / contentW, rect.height / contentH))
+    // 导航占用固定屏幕像素，节点标题则跟着画布缩放。上下对称留边，保持适应后的画布中心。
+    const nav = stageRef.current.parentElement?.querySelector('.canvas-category-navigation')?.getBoundingClientRect()
+    const inset = nav ? clampNumber(nav.bottom - rect.top + 12, 0, rect.height / 3) : 0
+    const titleSpace = 36
+    const clearNavigationZoom = (rect.height - 2 * inset) / (maxY - minY + 2 * titleSpace)
+    const nextZoom = Math.min(1.2, rect.width / contentW, rect.height / contentH, clearNavigationZoom)
     const nextOffset = {
       x: (rect.width - contentW * nextZoom) / 2 - (minX - padding) * nextZoom,
       y: (rect.height - contentH * nextZoom) / 2 - (minY - padding) * nextZoom,
@@ -530,6 +537,7 @@ export default function GenerationCanvas({ readOnly = false }: GenerationCanvasP
         'grid grid-rows-[minmax(0,1fr)] w-full h-full min-w-0 min-h-0 bg-workbench-bg text-workbench-ink',
       )}
       aria-label={t('generationCommon.canvas.aria')}
+      data-canvas-theme={canvasSkin}
       data-ready={isReady ? 'true' : undefined}
       data-viewport-ready={viewportReady ? 'true' : undefined}
       data-node-render-count={displayedNodesForRender.length}

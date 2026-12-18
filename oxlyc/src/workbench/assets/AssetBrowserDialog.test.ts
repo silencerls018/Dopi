@@ -39,6 +39,19 @@ describe('full asset browser filtering', () => {
       .toEqual(['voice', 'music', 'audio', 'video', 'new-scene', 'prop', 'old-character'])
   })
 
+  it('interleaves project files and canvas images by date before filtering, with undated images last', () => {
+    const project = { source: 'project', projectId: 'p', relativePath: 'latest.png' } as const
+    const images = [
+      asset({ id: 'unknown', name: '图 A', updatedAt: 'invalid' }),
+      asset({ id: 'canvas', name: '图 B', createdAt: '2026-08-02T00:00:00Z' }),
+      asset({ id: 'file', name: '图 C', source: 'project', origin: project, updatedAt: '2026-08-03T00:00:00Z' }),
+      asset({ id: 'older', name: '图 D', createdAt: '2026-08-01T00:00:00Z' }),
+    ]
+    const sorted = filterAndSortBrowserAssets(images, { tab: 'image', query: '' })
+    expect(sorted.map(item => item.id)).toEqual(['file', 'canvas', 'older', 'unknown'])
+    expect(images[0].id).toBe('unknown')
+  })
+
   it('keeps unclassified media separate from explicit sound effects', () => {
     const sound = asset({ id: 'fx', kind: 'audio', audioTag: 'sound' })
     expect(filterAndSortBrowserAssets([...assets, sound], { tab: 'sound', query: '' }).map((item) => item.id)).toEqual(['fx'])

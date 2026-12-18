@@ -29,6 +29,14 @@ it('reads single-file GZIP without treating the compressed bytes as UTF-8', asyn
   expect(files[0].relativePath).toBe('SKILL.md')
   expect(Buffer.from(files[0].bytes).toString('utf8')).toBe('# Skill\n中文正文')
 })
+it('preserves distinct UTF-8 paths even when the decoder masks both names identically', async () => {
+  const files = await readArchiveFiles(zipSync({
+    '参考/镜头.md': Buffer.from('one'), '参考/布光.md': Buffer.from('two'),
+  }))
+  expect(files.map(file => [file.relativePath, Buffer.from(file.bytes).toString()])).toEqual([['参考/镜头.md', 'one'], ['参考/布光.md', 'two']])
+  await expect(readArchiveFiles(zipSync({ '参考/*.md': Buffer.from('bad') }))).rejects.toThrow('不安全')
+  await expect(readArchiveFiles(zipSync({ '../越界.md': Buffer.from('bad') }))).rejects.toThrow('不安全')
+})
 it('rejects unsafe paths, links and decompression bombs before installation', async () => {
   await expect(readArchiveFiles(zipSync({ '../outside': Buffer.from('no') }))).rejects.toThrow('不安全')
   await expect(readArchiveFiles(zipSync({ link: [Buffer.from('/outside'), { os: 3, attrs: 0o120777 << 16 }] }))).rejects.toThrow('链接')

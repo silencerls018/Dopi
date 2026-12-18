@@ -1,6 +1,6 @@
-import { NODE_RENDER_SAFETY, packCanvasGrid, visibleInsertionPosition } from '../../../../electron/shared/canvasInsertionGeometry'
+import { CANVAS_COLUMN_GAP, NODE_RENDER_SAFETY, packCanvasGrid } from '../../../../electron/shared/canvasInsertionGeometry'
 import { canvasLayoutProtection } from '../../../../electron/shared/canvasLayoutProtection'
-import { COLLAPSED_GROUP_WIDTH, GROUP_BOX_LABEL_HEIGHT, GROUP_BOX_PADDING } from '../../../../electron/shared/canvasWorkflowLayout'
+import { COLLAPSED_GROUP_WIDTH, GROUP_BOX_LABEL_HEIGHT, GROUP_BOX_PADDING, findCanvasInsertionOrigin } from '../../../../electron/shared/canvasWorkflowLayout'
 import { getCanvasGroupBoxes } from '../components/generationCanvasGeometry'
 import type { GenerationCanvasNode, NodeGroup } from '../model/generationCanvasTypes'
 import { getGroupDescendantNodeIds } from '../model/groupHierarchy'
@@ -54,7 +54,7 @@ export function planGroupLock(group: NodeGroup, allGroups: readonly NodeGroup[],
     if (tiles.length < 2) return tiles[0]
     tiles.sort(order)
     const columns = tiles.length <= 3 ? tiles.length : Math.ceil(Math.sqrt(tiles.length))
-    const grid = packCanvasGrid(tiles, Infinity, columns, tile => ({ width: tile.width + gap, height: tile.height + gap }))
+    const grid = packCanvasGrid(tiles, Infinity, columns, tile => ({ width: tile.width + CANVAS_COLUMN_GAP, height: tile.height + gap }))
     const positions = new Map<string, Point>()
     for (const tile of tiles) {
       const origin = grid.positions.get(tile.id)!
@@ -65,7 +65,7 @@ export function planGroupLock(group: NodeGroup, allGroups: readonly NodeGroup[],
     }
     const result = {
       id: current.id, first: tiles[0].first, positions,
-      width: Math.max(current.collapsed ? COLLAPSED_GROUP_WIDTH : 0, grid.width - gap + 2 * padding),
+      width: Math.max(current.collapsed ? COLLAPSED_GROUP_WIDTH : 0, grid.width - CANVAS_COLUMN_GAP + 2 * padding),
       height: grid.height - gap + 2 * padding + header,
     }
     if (!current.layoutLocked) return result
@@ -89,14 +89,7 @@ export function planGroupLock(group: NodeGroup, allGroups: readonly NodeGroup[],
     if (getGroupDescendantNodeIds(box.group.id, groups).some(id => ids.has(id))) continue
     occupied.push({ x: box.left, y: box.top, width: box.width, height: box.height })
   }
-  const obstacles = occupied.map(b => ({ x: b.x - padding, y: b.y - padding, width: b.width + padding * 2, height: b.height + padding * 2 }))
-  const left = Math.min(anchor.x, ...obstacles.map(b => b.x)) - block.width
-  const top = Math.min(anchor.y, ...obstacles.map(b => b.y)) - block.height
-  const origin = visibleInsertionPosition(anchor, block, obstacles, {
-    x: left, y: top,
-    width: Math.max(anchor.x + block.width, ...obstacles.map(b => b.x + b.width)) + block.width - left,
-    height: Math.max(anchor.y + block.height, ...obstacles.map(b => b.y + b.height)) + block.height - top,
-  })
+  const origin = findCanvasInsertionOrigin(anchor, block, occupied)
   for (const p of block.positions.values()) {
     p.x += origin.x
     p.y += origin.y

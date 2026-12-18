@@ -10,6 +10,8 @@ import * as assets from '../assets/projectAssetStore'
 import * as projects from '../projects/repository'
 import * as processRunner from '../video/runFfmpegProcess'
 import { absolutePathFromLocalAssetUrl } from '../assets/localAssetFile'
+import { organizeMedia } from '../assets/managedMedia'
+import { parseOxlycLocalAssetUrl } from '../shared/oxlycLocalAssetUrl'
 import { getAudioClassifications } from '../assets/audioClassifications'
 import * as classifications from '../assets/audioClassifications'
 import { probeMediaMetadata } from '../export/mediaProbe'
@@ -64,7 +66,45 @@ describe('real audio trimming', () => {
     expect(hash(source.data.absolutePath)).toBe(original)
     expect(projects.readProject(projectId)!.payload).toEqual(before)
     const relative = path.relative(projects.projectDirById(projectId)!, file).replaceAll('\\', '/')
+    expect(parseOxlycLocalAssetUrl(result.url)).toEqual({ projectId, relativePath: relative })
     expect(getAudioClassifications({ projectId })[relative]).toBe('voice')
+  })
+  it('saves a named voice clip when the project is only discoverable by its manifest', async () => {
+    const id = crypto.randomUUID()
+    const root = path.join(temporary, 'rediscovered')
+    fs.mkdirSync(path.join(root, '.oxlyc'), { recursive: true })
+    fs.writeFileSync(path.join(root, '.oxlyc', 'project.json'), JSON.stringify({ id, version: 2, name: '试音', payload: {} }))
+    fs.copyFileSync(source.data.absolutePath, path.join(root, 'source.wav'))
+    vi.stubEnv('OXLYC_PROJECTS_DIR', temporary)
+    try {
+      const result = await trimAudio(input({ projectId: id, sourceUrl: `oxlyc-local://asset/${id}/source.wav`, name: '张冬曦音色' }))
+      expect(path.basename(absolutePathFromLocalAssetUrl(result.url, id)!)).toBe('张冬曦音色.wav')
+      expect(getAudioClassifications({ projectId: id })[parseOxlycLocalAssetUrl(result.url)!.relativePath]).toBe('voice')
+      expect(hash(path.join(root, 'source.wav'))).toBe(hash(source.data.absolutePath))
+    } finally { vi.unstubAllEnvs() }
+  })
+  it('tags a new project trim by its stable media URL even after rename and name reuse', async () => {
+    const { id } = createProject({ parentPath: temporary, name: '声音测试', payload: {} })
+    const root = projects.projectDirById(id)!
+    const recording = assets.writeAsset(id, fs.readFileSync(source.data.absolutePath), '声音.wav', 'audio/wav', { kind: 'imported' }) as assets.LocalAssetRecord
+    const clip = input({ projectId: id, sourceUrl: recording.data.url, name: '湖边 · 片段' })
+    const first = await trimAudio(clip)
+    const key = parseOxlycLocalAssetUrl(first.url)!.relativePath
+    const file = absolutePathFromLocalAssetUrl(first.url, id)!
+    const physical = path.relative(root, file).replaceAll('\\', '/')
+    expect(key).toMatch(/^\.oxlyc\/media\//)
+    expect(key).not.toBe(physical)
+    expect(getAudioClassifications({ projectId: id })).toEqual({ [key]: 'voice' })
+
+    const renamed = organizeMedia(root, key, '新名字', undefined)!
+    expect(renamed.key).toBe(key)
+    expect(renamed.relativePath).not.toBe(physical)
+    const second = await trimAudio({ ...clip, requestId: crypto.randomUUID(), audioTag: 'music' })
+    const secondKey = parseOxlycLocalAssetUrl(second.url)!.relativePath
+    expect(absolutePathFromLocalAssetUrl(first.url, id)).toBe(path.join(root, renamed.relativePath))
+    expect(absolutePathFromLocalAssetUrl(second.url, id)).toBe(file)
+    expect(secondKey).not.toBe(key)
+    expect(getAudioClassifications({ projectId: id })).toEqual({ [key]: 'voice', [secondKey]: 'music' })
   })
   it('joins mixed-format clips in the requested order without changing either source', async () => {
     const mono = path.join(temporary, 'mono.mp3')
