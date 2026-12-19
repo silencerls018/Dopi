@@ -6,8 +6,12 @@
 <title>Dopi · 音乐工作台</title><link rel="stylesheet" href="./styles.css" />
 <link rel="icon" type="image/svg+xml" href="./music-icon.svg" />
 <link rel="stylesheet" href="./workspace-layout.css" />
+<link rel="stylesheet" href="./tideStudio.css" />
+<link rel="stylesheet" href="./music-glass.css" />
 </head>
 <body>
+<template id="songPauseIcon"><svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><rect x="3" y="2" width="3.25" height="12" rx="1.625"/><rect x="9.75" y="2" width="3.25" height="12" rx="1.625"/></svg></template>
+<script src="./music-glass.js"></script>
 <div class="shell unified-workspace">
 <header class="topbar">
 <div class="brand">
@@ -21,15 +25,10 @@
   <h1>音乐工作台</h1>
 </div>
 <div class="topbar-meta"><span class="provider-pill">音乐分析 · Hermes</span>
-<div class="header-tools">
+<div class="header-tools" role="group" aria-label="模型、曲库与文件">
 <button id="modelSettingsButton" class="secondary small model-settings-button" type="button" popovertarget="analysisModelsPopover" aria-label="分析模型设置" title="分析模型设置"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 17h16M9 4v6M15 14v6" /></svg><span>模型设置</span></button>
 <button id="openLocalPlayer" class="ghost small" type="button" title="打开本地播放器" aria-label="本地播放器">
-  <svg class="player-disc" viewBox="0 0 24 24" aria-hidden="true">
-    <circle cx="12" cy="12" r="11" fill="var(--vinyl)" stroke="var(--player-rim)" stroke-width="1"/>
-    <path d="M3.8 10.2a8.4 8.4 0 0 1 6.4-6.4m10 10a8.4 8.4 0 0 1-6.4 6.4" stroke="var(--player-rim)" stroke-width="1.25"/>
-    <circle cx="12" cy="12" r="6.6" fill="var(--player-label)" stroke="none"/>
-    <path d="M10.2 8.9q0-.55.5-.25l5 3.05q.5.3 0 .6l-5 3.05q-.5.3-.5-.25Z" fill="var(--vinyl)" stroke="none"/>
-  </svg>
+  <img class="player-disc" src="../local-player/player-icon.svg" width="20" height="20" alt="" draggable="false" />
   <span>本地播放器</span>
 </button>
 <button id="openFavorites" class="ghost small" type="button" aria-controls="favoritesPage" title="我的收藏"><svg class="header-heart" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1.1-1.1a5.5 5.5 0 0 0-7.8 7.8L12 21l8.8-8.6a5.5 5.5 0 0 0 0-7.8Z" /></svg><span>我的收藏</span><span id="favoriteHeaderCount" class="header-count"></span></button><button id="openSearchHistory" class="ghost small" type="button" aria-controls="searchHistoryPage" title="搜索历史"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 2.6-6.4L3 8m0-5v5h5m4-1v5l3 2"/></svg><span>搜索历史</span></button><button id="openMusicPlans" class="ghost small" type="button" title="方案记录"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3h10l4 4v14H5zM14 3v5h5M9 12h6m-6 4h4"/></svg><span>方案记录</span></button><button id="storageMenuButton" class="ghost small" type="button" popovertarget="storagePopover" aria-label="音乐保存位置" title="音乐保存位置"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 19V5a1 1 0 0 1 1-1h5l2 3h9a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1Zm0-9h18"/></svg><span>保存位置</span></button></div></div>
@@ -71,14 +70,19 @@
 <div class="result-top"><div class="section-heading"><div><span class="step">02</span><h2 id="resultTitle">为故事配乐</h2></div><span id="analysisTitle" class="heading-note">等待剧本</span></div>
 <nav class="workspace-tabs" role="tablist" aria-label="音乐工作区">
 <button id="directionsTab" role="tab" aria-selected="true" aria-controls="directionsPanel" data-panel="directionsPanel" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10v4m4-8v12M12 3v18m5-13v8m4-6v4"/></svg>音乐方向</button>
-<button id="searchTab" role="tab" aria-selected="false" aria-controls="acquisitionSection" data-panel="acquisitionSection" tabindex="-1" disabled type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 10.5a7.5 7.5 0 1 1-15 0 7.5 7.5 0 0 1 15 0Zm-2 5.5 5 5"/></svg>寻找音乐</button>
+<button id="searchTab" role="tab" aria-selected="false" aria-controls="acquisitionSection" data-panel="acquisitionSection" tabindex="-1" type="button" title="按关键词搜索或打开本地曲库"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 10.5a7.5 7.5 0 1 1-15 0 7.5 7.5 0 0 1 15 0Zm-2 5.5 5 5"/></svg>寻找音乐</button>
 <button id="generateTab" role="tab" aria-selected="false" aria-controls="aiGeneration" data-panel="aiGeneration" tabindex="-1" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 17.5a3 2.5 0 1 1-6 0 3 2.5 0 0 1 6 0Zm0 0V5l11-2v12m0 0a3 2.5 0 1 1-6 0 3 2.5 0 0 1 6 0ZM9 9l11-2"/></svg>AI 作曲</button>
 </nav><div id="musicPlanSaveWarning" class="plan-save-warning hidden"><span id="musicPlanSaveMessage" role="status"></span><button id="retryMusicPlanSave" class="secondary small" type="button">重试保存</button></div></div>
 <div class="result-scroll">
 <div id="analysisResult">
 <div id="approvedDirection" class="approved-direction hidden"><div><span class="selection-label">当前方向</span><strong id="approvedName"></strong><span id="tempoKey"></span></div><button id="changeDirection" class="ghost small" type="button">更换方向 ↗</button><p id="musicDirection"></p><small id="instrumentEnergy"></small></div>
 <section id="directionsPanel" role="tabpanel" aria-labelledby="directionsTab">
-<div id="emptyState" class="empty-state"><div class="matrix-disc" aria-hidden="true"><canvas id="ambientMatrix" width="360" height="360"></canvas></div><h3>为故事找到声音</h3><p>输入一段剧本或描述一个场景，<wbr>再从配乐方向中挑选合适的节奏和乐器。</p><button id="planFromDirections" class="secondary compact" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12H4m6-6-6 6 6 6"/></svg><span class="write-label">填写配乐需求</span><span class="plan-label">规划配乐</span></button></div>
+<div id="emptyState" class="empty-state">
+  <div class="matrix-disc" aria-hidden="true"><canvas id="ambientMatrix" width="960" height="320"></canvas></div>
+  <h3>为故事找到声音</h3>
+  <p>写下一段剧本或一个场景，挑选适合它的节奏与乐器。</p>
+  <button id="planFromDirections" class="secondary compact" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12H4m6-6-6 6 6 6"/></svg><span class="write-label">填写配乐需求</span><span class="plan-label">规划配乐</span></button>
+</div>
 <div id="directionContent" class="hidden">
 <div class="summary-card"><span id="summaryLabel">需求理解</span><strong id="storySummary"></strong><p id="subtext"></p><div id="arc" class="arc"></div></div>
 <div id="briefNotes" class="brief-notes hidden"></div><details id="referenceResearch" class="reference-research hidden"><summary id="referenceSummary">经典配乐参考</summary><p id="referenceNote"></p><div id="referenceSources"></div></details>
@@ -128,11 +132,29 @@
 </section>
 <div id="searchEmpty" class="search-empty search-starter">
 <div class="search-starter-heading"><span class="tiny-matrix" aria-hidden="true"></span><div><span class="sidebar-label">寻找音乐</span><h3 id="searchStarterTitle">从一段声音开始</h3></div></div>
-<p>选一个搜索方向，或直接修改关键词。</p>
+<p>输入关键词搜索音乐，或打开本地曲库试听。</p>
 <div id="searchStarterQueries"></div>
+<div id="musicInspiration" class="music-inspiration" role="group" aria-label="按类别组合搜索词"></div>
 <form id="searchStarterForm" class="search-starter-form"><label class="field"><span>搜索关键词</span><input id="searchStarterInput" maxlength="1000" placeholder="例如：ambient piano · 氛围钢琴" autocomplete="off" /></label><div class="search-starter-actions"><button class="primary compact" type="submit">搜索音乐 ↗</button><button id="browseLocalFromEmpty" class="secondary compact" type="button">打开本地曲库</button></div></form>
 </div>
+<div id="libraryHeading" class="results-heading"><h3>本地曲库 <span id="localListCount"></span></h3></div>
 <div id="libraryTracks" class="library-tracks hidden"></div>
+<template id="musicListDisplay">
+  <div class="list-display">
+    <div role="group" aria-label="列表显示">
+      <button type="button" data-display="original" title="恢复原始显示" aria-pressed="false">
+        <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 5h14M3 10h14M3 15h14"/></svg>原始
+      </button>
+      <button type="button" data-display="tide" title="流线显示" aria-pressed="true">
+        <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M1 10C6 10 5 1 10 10S14 10 19 10M1 10C5 10 7 17 10 10S16 10 19 10"/></svg>流线
+      </button>
+    </div>
+    <div role="group" aria-label="流线配色">
+      <button type="button" data-colors="default" title="默认配色 · 光潮" aria-pressed="false">默认</button>
+      <button type="button" data-colors="multi" title="多彩配色 · 相邻曲目使用不同色系" aria-pressed="true">多彩</button>
+    </div>
+  </div>
+</template>
 </section>
 </section>
 <section id="aiGeneration" class="hidden" role="tabpanel" aria-labelledby="generateTab">
@@ -164,7 +186,7 @@
 </div>
 <div id="musicResult" class="music-result hidden"><div class="dock-topline"><div class="result-title"><span class="tiny-matrix" aria-hidden="true"></span><div><strong id="resultName">生成完成</strong><small id="resultMeta"></small></div></div><div class="result-actions"><button id="favoriteGenerated" class="ghost small" type="button">☆ 加入分类</button><button id="saveAs" class="ghost small" type="button">↓ 另存为</button><button id="showFile" class="ghost small" type="button">文件位置 ↗</button><button id="adoptGenerated" class="primary compact" type="button">采用音乐 · 加入画布</button></div></div><audio id="player" hidden preload="metadata" aria-label="生成音乐试听"></audio></div>
 <div class="unified-transport" role="group" aria-label="播放控制">
-<button id="musicPlayToggle" class="music-play-toggle" type="button" aria-label="播放" title="播放 / 暂停（空格）" aria-keyshortcuts="Space"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="play-symbol" d="m8 5 11 7-11 7Z"/><path class="pause-symbol" d="M7 5h4v14H7zm6 0h4v14h-4z"/></svg></button>
+<button id="musicPlayToggle" class="music-play-toggle" type="button" aria-label="播放" title="播放 / 暂停（空格）" aria-keyshortcuts="Space"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="play-symbol" d="m8 5 11 7-11 7Z"/><g class="pause-symbol"><rect x="6" y="5" width="4" height="14" rx="2"/><rect x="14" y="5" width="4" height="14" rx="2"/></g></svg></button>
 <div id="musicWaveform" class="music-waveform" role="slider" tabindex="0" aria-label="音乐波形与播放进度" aria-valuemin="0" aria-valuemax="0" aria-valuenow="0" aria-disabled="true" aria-keyshortcuts="Space ArrowLeft ArrowRight Home End"><canvas id="musicWaveformCanvas" aria-hidden="true"></canvas><span id="musicWaveformStatus" class="waveform-status">选择音乐后显示波形</span></div>
 <span id="musicWaveformTime" class="waveform-time"></span>
 <div class="transport-buttons" role="group" aria-label="切换曲目"><button id="previousCandidate" class="secondary transport-button" type="button" aria-label="上一首" title="上一首"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 5v14m13-14L8 12l11 7Z"/></svg></button><button id="nextCandidate" class="secondary transport-button" type="button" aria-label="下一首" title="下一首"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 5v14M5 5l11 7-11 7Z"/></svg></button></div>
@@ -214,7 +236,8 @@
 <div id="favoriteDialog" class="favorite-popover" popover role="dialog" aria-labelledby="favoriteDialogTitle"><div class="favorite-popover-heading"><strong id="favoriteDialogTitle">收藏到</strong><button id="closeFavoriteDialog" type="button" aria-label="关闭收藏菜单">×</button></div><p id="favoriteDialogTrack"></p><button id="browseFavoriteFile" class="favorite-menu-action hidden" type="button"><svg class="file-reveal-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 8V5a1 1 0 0 1 1-1h5l2 3h9a1 1 0 0 1 1 1v2M3 8h5l2 3h11l-3 9H4L2 9a1 1 0 0 1 1-1Z" /></svg><span>浏览该文件</span></button>
 <button id="playFavoriteLocally" class="favorite-menu-action hidden" type="button"><svg class="file-reveal-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 4 13 8-13 8Z"/></svg><span>用本地播放器播放</span></button>
 <div id="favoriteCollectionChoices" class="favorite-collection-choices" role="group" aria-label="选择收藏分类"></div><button id="showFavoriteNewCollection" class="favorite-menu-action" type="button">＋ 新建分类</button><form id="favoriteForm" class="hidden"><label class="field"><span>分类名称</span><input id="favoriteNewName" maxlength="40" required placeholder="例如：战斗类" /></label><button id="confirmFavorite" class="primary compact" type="submit">创建分类</button></form><p id="favoriteDialogStatus" class="source-status" role="status"></p><button id="removeFavorite" class="favorite-menu-action hidden" type="button">取消收藏</button></div>
-<script src="./brief.js"></script><script src="./matrix.js"></script><script src="./query-notes.js"></script><script src="./spectrum.js"></script><script src="./app.js"></script><script src="./listening.js"></script><script src="./music-sort.js"></script><script src="./search-results.js"></script><script src="./workflow-ui.js"></script><script src="./model-selection.js"></script><script src="./integration.js"></script><script src="./music-plans.js"></script><script src="./search-history.js"></script><script src="./favorites.js"></script><script src="./creative-favorites.js"></script><script src="./player-dock.js"></script><script src="./waveform.js"></script>
+<script src="./brief.js"></script><script src="./matrix.js"></script><script src="./query-notes.js"></script><script src="./spectrum.js"></script><script src="./app.js"></script><script src="./listening.js"></script><script src="./music-sort.js"></script><script src="./search-results.js"></script><script src="./workflow-ui.js"></script><script src="./model-selection.js"></script><script src="./integration.js"></script><script src="./music-plans.js"></script><script src="./search-history.js"></script><script src="./favorites.js"></script><script src="./creative-favorites.js"></script><script src="./player-dock.js"></script>
+<script type="module" src="./waveform.js"></script>
 <dialog id="favoriteAccess" aria-labelledby="favoriteAccessTitle" aria-describedby="favoriteAccessRemote">
   <div class="dialog-head">
     <h3 id="favoriteAccessTitle">授权音乐收藏同步</h3>

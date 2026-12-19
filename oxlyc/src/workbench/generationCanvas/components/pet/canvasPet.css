@@ -164,6 +164,7 @@
 .pet-snooze span { position: relative; top: -6px; font-size: 22px; }
 .pet-actions {
   position: absolute;
+  z-index: 4;
   width: min(270px, 100% - 12px);
   padding: 10px;
   max-height: min(100% - 12px, max(132px, 100% - 136px));
@@ -190,13 +191,39 @@
 .pet-actions button:enabled:hover { color: var(--oxlyc-accent); background-color: var(--oxlyc-accent-soft); }
 .pet-actions__title { display: flex; align-items: center; justify-content: space-between; padding: 0 0 7px 5px; font-size: 13px; }
 .pet-actions__title button { width: 26px; height: 26px; color: var(--workbench-muted); }
-.pet-actions [data-pet-action="nap"] {
-  width: 100%;
-  padding: 5px;
-  background-color: color-mix(in srgb, var(--workbench-ink) 4%, transparent);
-  gap: 10px;
+.pet-actions__pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
 }
-.pet-actions__tip { text-align: center; color: var(--workbench-muted); font-size: 11px; line-height: 1.5; padding: 9px 1px; }
+.pet-actions__pair button {
+  position: relative;
+  min-width: 0;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 3px 10px;
+  background-color: color-mix(in srgb, var(--tint) 11%, var(--oxlyc-paper));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--tint) 18%, transparent);
+  font-weight: 550;
+  line-height: 18px;
+}
+.pet-actions__pair [data-pet-action="nap"] { --tint: #a78be8; }
+.pet-actions__pair [data-pet-action="summon"] { --tint: #ed9a57; }
+.pet-actions__portrait {
+  display: grid;
+  place-items: end center;
+  width: 52px;
+  height: 46px;
+  pointer-events: none;
+  filter: drop-shadow(0 2px 2px #45253728);
+}
+.pet-actions__portrait .pup-art { width: 49px; height: auto; }
+.pet-actions__lock { position: absolute; top: 8px; right: 9px; }
+@media (prefers-reduced-motion: no-preference) {
+  .pet-actions__portrait { transition: transform .18s ease-out; }
+  .pet-actions__pair button:enabled:is(:hover, :focus-visible) .pet-actions__portrait { transform: translateY(-2px) rotate(-4deg); }
+}
+.pet-actions__tip { text-align: center; text-wrap: balance; color: var(--workbench-muted); font-size: 11px; line-height: 1.5; padding: 9px 1px; }
 .pet-actions__footer { border-top: 1px solid var(--workbench-border); display: flex; padding-top: 6px; }
 .pet-actions__footer button { flex: 1; height: 30px; }
 .pet-actions__footer svg { color: var(--oxlyc-accent); }

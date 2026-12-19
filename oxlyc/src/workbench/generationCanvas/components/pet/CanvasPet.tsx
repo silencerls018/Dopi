@@ -1,7 +1,7 @@
 import React from 'react'
 import { createPortal } from 'react-dom'
 import { useTranslation } from 'react-i18next'
-import { IconMessageCircle, IconSparkles, IconX } from '@tabler/icons-react'
+import { IconLock, IconMessageCircle, IconSparkles, IconX } from '@tabler/icons-react'
 import gardenImage from '../../../../assets/canvas-pet/garden.webp'
 import { useCanvasPerformanceStore } from '../../../../media/canvasPerformanceStore'
 import { useGenerationCanvasStore } from '../../store/generationCanvasStore'
@@ -40,7 +40,12 @@ import type { Drawing, Choice } from './petPost'
 import { usePetExpression } from './usePetExpression'
 import type { PetMood } from './petChat'
 import { petCueLabel, petWorkLabel, petWorking, type PetWorkCue, type PetWorkPhase } from './petWork'
-import { setCanvasPetEnabled } from './petPreference'
+import { setCanvasPetEnabled, usePuppyCaged } from './petPreference'
+import { GardenPuppy } from './GardenPuppy'
+import { PuppySprite } from './PuppySprite'
+import { PuppyCage } from './PuppyCage'
+import { PuppyDuet } from './PuppyDuet'
+import type { PuppyEvents } from './puppyBond'
 import { startPetLife, type PetAction, type PetFrame, type PetMemory } from './petLife'
 import { PET_SIZE } from './petStage'
 import { GRIP_MOUTH } from './petGrip'
@@ -76,6 +81,10 @@ export default function CanvasPet({ projectId, canvasId, turn, draftDocument, on
   const garden = React.useRef<HTMLButtonElement>(null)
   const menu = React.useRef<HTMLDivElement>(null)
   const controller = React.useRef<ReturnType<typeof startPetLife>>()
+  const puppyCaged = usePuppyCaged()
+  const [puppyPresent, setPuppyPresent] = React.useState(false)
+  const puppy = React.useRef<PuppyEvents>()
+  const owner = React.useCallback(() => controller.current?.friend, [])
   const onTickle = React.useCallback(() => controller.current?.tickle(), [])
   const rig = React.useRef<PetRigInput>({})
   const lightweight = useCanvasPerformanceStore(state => state.enabled)
@@ -131,6 +140,8 @@ export default function CanvasPet({ projectId, canvasId, turn, draftDocument, on
   const paper = letter?.index === undefined || letter.drawing ? frame.souvenir : letter.pages[letter.index]
   const art = usePetArtwork(host, letter ? paper : undefined, en, closePaper)
   const canRead = !chatting && !onDuty && !offering && !held
+  const summonHint = !puppyPresent ? copy.puppySpace : puppyCaged ? copy.unlockPuppy
+    : !canRead || wire || art.preparing || script.pending ? copy.puppyBusy : undefined
   const plasma = usePetPlasma(actor, frame, !!host && canRead && !blocked && !crowded &&
     !reaction && !wire && !script.pending && !art.preparing && !toy && !floor)
   const expression = wiring ? 'wink' : working && !blocked ? undefined : plasma.sprite ?? reaction
@@ -154,7 +165,7 @@ export default function CanvasPet({ projectId, canvasId, turn, draftDocument, on
     if (!host || !actor.current || !layer.current || !garden.current) return
     const pick = createLinePicker()
     const life = startPetLife({
-      host, layer: layer.current, actor: actor.current, garden: garden.current, memory, rig: rig.current,
+      host, layer: layer.current, actor: actor.current, garden: garden.current, memory, rig: rig.current, puppy,
       show: next => setFrame({ ...next, choice: pick(next) }),
       onToy: setToy,
       onFloor: setFloor,
@@ -193,21 +204,20 @@ export default function CanvasPet({ projectId, canvasId, turn, draftDocument, on
       // Reserve room for the drawing before the first answer. A short
       // prompt and a taller picture must stay on the same side of her.
       const height = hasLetter ? Math.max(panel.offsetHeight, Math.min(425, root.clientHeight - 136)) : panel.offsetHeight
-      if (hasLetter) {
-        const head = point.y - PET_SIZE - 9
-        const below = point.y + 25
-        const fitsAbove = head - height >= 68
-        const fitsBelow = below + height + 64 <= root.clientHeight
+      // Leave Xiaobai and the cage door visible beside the flower bed.
+      const head = point.y - PET_SIZE - 9
+      const below = point.y + 25
+      const fitsAbove = head - height >= 68
+      const fitsBelow = below + height + 64 <= root.clientHeight
+      if (fitsAbove || fitsBelow) {
         const x = Math.max(6, Math.min(root.clientWidth - panel.offsetWidth - 6, point.x - panel.offsetWidth / 2))
-        if (fitsAbove || fitsBelow) {
-          panel.dataset.side = fitsAbove ? 'above' : 'below'
-          panel.style.left = x + 'px'
-          panel.style.top = (fitsAbove ? head - panel.offsetHeight : below) + 'px'
-          panel.style.setProperty('--tip', point.x - x + 'px')
-          return
-        }
-        delete panel.dataset.side
+        panel.dataset.side = fitsAbove ? 'above' : 'below'
+        panel.style.left = x + 'px'
+        panel.style.top = (fitsAbove ? head - panel.offsetHeight : below) + 'px'
+        panel.style.setProperty('--tip', point.x - x + 'px')
+        return
       }
+      delete panel.dataset.side
       const gap = hasLetter ? 83 : 54
       const dx = point.x + panel.offsetWidth + gap + 6 <= root.clientWidth
         ? point.x + gap : point.x - gap - panel.offsetWidth
@@ -223,7 +233,7 @@ export default function CanvasPet({ projectId, canvasId, turn, draftDocument, on
     observer.observe(root)
     panel.querySelector<HTMLButtonElement>('[data-pet-action]')?.focus({ preventScroll: true })
     return () => observer.disconnect()
-  }, [frame.menu, hasLetter])
+  }, [frame.menu, hasLetter, summonHint])
 
   function closePaper() {
     controller.current?.closeMenu()
@@ -233,8 +243,8 @@ export default function CanvasPet({ projectId, canvasId, turn, draftDocument, on
   function play(name: PetAction) {
     if (chatting) onClose()
     if (name === 'off') { setCanvasPetEnabled(false); return }
-    actor.current?.focus({ preventScroll: true })
     controller.current?.action(name)
+    actor.current?.focus({ preventScroll: true })
   }
 
   return <>
@@ -259,7 +269,11 @@ export default function CanvasPet({ projectId, canvasId, turn, draftDocument, on
         aria-expanded={hasLetter} data-writing={!!art.writing || undefined}
         onClick={() => controller.current?.openLetter(art.bookmark)}><Postmark /></button>}
       {playing && floor && <PetToyFloor floor={floor} />}
+      <GardenPuppy host={host} owner={owner} events={puppy} memory={memory} en={en}
+        locked={puppyCaged} onPresence={setPuppyPresent}
+        decorated={!!decoration} busy={onDuty || chatting || blocked || !!held || !!wire} />
       <button ref={actor} type="button" data-canvas-pet="" data-pet-pose={pose} data-pet-work={phase} data-pet-cue={cue}
+        data-puppy-beat={frame.puppyBeat}
         data-static-ready={plasma.ready || undefined} data-plasma-pose={plasma.pose}
         data-pet-script={working || undefined} data-pet-linked={linked && !wiring ? wire?.nodeId : undefined}
         {...assistantFileDropHandlers<HTMLButtonElement>((files, target) => {
@@ -305,6 +319,11 @@ export default function CanvasPet({ projectId, canvasId, turn, draftDocument, on
             <HeldPicture pose={pose} work={pose === 'proud' ? 'done' : 'waiting'} />}
         </span>}
         <span className="pet-pat-heart" aria-hidden="true">♥</span>
+        {!puppyPresent && <span className="pet-pocket-puppy" aria-hidden="true">
+          <PuppySprite pose="lie" still />
+          {puppyCaged && <PuppyCage still />}
+        </span>}
+        {frame.puppyBeat && <PuppyDuet beat={frame.puppyBeat} still={lightweight} />}
         {playing && !speech && !carrying && !visit && !frame.peek &&
           <span className="pet-nameplate" aria-hidden="true">{PET_NAME}</span>}
         {offering && <span className="pet-incoming">{copy.catchMe}</span>}
@@ -353,11 +372,23 @@ export default function CanvasPet({ projectId, canvasId, turn, draftDocument, on
             <IconX size={15} aria-hidden="true" />
           </button>
         </div>
-        <button type="button" data-pet-action="nap" onClick={() => play('nap')}>
-          <PetSprite pose={frame.sleeping ? 'stretch' : 'bunnyNap'} size={42} />
-          {frame.sleeping ? copy.wake : copy.nap}
-        </button>
-        <div className="pet-actions__tip">{copy.howTo}</div>
+        <div className="pet-actions__pair">
+          <button type="button" data-pet-action="nap" onClick={() => play('nap')}>
+            <span className="pet-actions__portrait" aria-hidden="true">
+              <PetSprite pose={frame.sleeping ? 'stretch' : 'bunnyNap'} size={46} />
+            </span>
+            {frame.sleeping ? copy.wake : copy.nap}
+          </button>
+          <button type="button" data-pet-action="summon" onClick={() => play('summon')}
+            disabled={!!summonHint} title={summonHint} aria-description={summonHint}>
+            <span className="pet-actions__portrait" aria-hidden="true">
+              <PuppySprite pose={puppyCaged ? 'lie' : 'jump'} still />
+            </span>
+            {puppyCaged && <IconLock className="pet-actions__lock" size={14} aria-hidden="true" />}
+            {copy.summon}
+          </button>
+        </div>
+        <div className="pet-actions__tip">{summonHint ?? copy.howTo}</div>
         <div className="pet-actions__footer">
           <button type="button" disabled={garden.current?.hidden} data-pet-action="home" onClick={() => play('home')}>
             <IconSparkles size={15} aria-hidden="true" />{copy.home}

@@ -3,6 +3,7 @@ const path = require('node:path')
 const { pathToFileURL } = require('node:url')
 const { spawn } = require('node:child_process')
 const { randomUUID } = require('node:crypto')
+const { createFolderAttributes } = require('./folder-attributes')
 
 function localPath(value) {
   return typeof value === 'string' && path.isAbsolute(value) && !value.includes('\0') && !/^[\\/]{2}/.test(value) &&
@@ -35,25 +36,117 @@ async function audioFile(value) {
   return { file, info }
 }
 
-async function list(directory) {
+const commonHidden = /^(?:\$recycle\.bin|recycler|system volume information|\$windows\.~[a-z]+|config\.msi)$/i
+const hiddenName = name => name.startsWith('.') || commonHidden.test(name)
+
+async function checkFolder(directory) {
+  // Dirent filters links inside a directory. Recheck the destination itself
+  // because a mount or folder may have changed since the branch was shown.
+  if (!(await fs.lstat(directory)).isDirectory()) throw new Error('INVALID_DIRECTORY')
+}
+
+async function visibleFolders(root, folders, showHidden, attributes, signal) {
+  if (!folders.length) return folders
+  const flags = await attributes.read(root,signal)
+  signal.throwIfAborted()
+  return folders.filter(({name}) => flags?.[name] !== 'link' &&
+    (showHidden || (flags?.[name] !== 'hidden' && !hiddenName(name))))
+}
+
+// Only inspect a small, bounded first page for the expansion arrow. Large
+// trees and uncertain cases remain expandable until the user opens them.
+async function probeBranch(folder, showHidden) {
+  try {
+    await checkFolder(folder.path)
+    let seen = 0
+    for await (const entry of await fs.opendir(folder.path, { bufferSize: 32 })) {
+      if (entry.isDirectory() && (showHidden || !hiddenName(entry.name))) { folder.hasChildren = true; return }
+      if (++seen === 32) return
+    }
+    folder.hasChildren = false
+  } catch { /* Unavailable folders can become accessible later. */ }
+}
+
+async function readBranches(directory, showHidden, attributes, signal) {
+  signal.throwIfAborted()
   const root = checkedPath(directory)
+  await checkFolder(root)
   const entries = await fs.readdir(root, { withFileTypes: true })
-  const folders = [], files = []
-  const audio = []
-  for (const entry of entries) {
-    if (entry.isDirectory()) folders.push({ name: entry.name, path: path.join(root, entry.name) })
-    else if (entry.isFile() && isAudio(entry.name)) audio.push(entry.name)
+  const folders = entries.filter(entry => entry.isDirectory()).map(({ name }) => ({ name, path:path.join(root,name) }))
+  return branchItems(root,folders,showHidden,attributes,signal)
+}
+
+async function branchItems(root,folders,showHidden,attributes,signal) {
+  const result = await visibleFolders(root,folders,showHidden,attributes,signal)
+  if (result.length <= 24) {
+    for (let i = 0; i < result.length; i += 6) {
+      signal.throwIfAborted()
+      await Promise.all(result.slice(i,i+6).map(item => probeBranch(item,showHidden)))
+    }
   }
-  // Bound outstanding stat calls even on a drive with a very large sample library.
-  for (let i = 0; i < audio.length; i += 24) {
-    await Promise.all(audio.slice(i, i + 24).map(async name => {
-      const file = path.join(root, name)
-      const info = await fs.stat(file).catch(() => null)
-      if (info?.isFile()) files.push({ name, path: file, size: info.size, mtime: info.mtimeMs, ext: extension(name) })
-    }))
+  return result.sort(byName)
+}
+
+// A normal folder remains unbounded. Explicit recursive scans have I/O and
+// memory budgets, and return partial results rather than blocking on a drive.
+const maxFolders = 4096, maxFiles = 25000, maxEntries = 150000
+async function listDirectory(directory, recursive, showHidden, attributes, signal, browse) {
+  signal.throwIfAborted()
+  const root = checkedPath(directory), parent = path.dirname(root)
+  const result = { path:root, parent:parent === root ? '' : parent, folders:[], files:[] }
+  if (recursive) Object.assign(result,{ recursive:true, partial:false })
+  const queue = [root]
+  let visited = 0
+  for (let index = 0; index < queue.length; index++) {
+    signal.throwIfAborted()
+    const dir = queue[index], folders = [], audio = []
+    let capped = false
+    try {
+      await checkFolder(dir)
+      const entries = recursive ? await fs.opendir(dir, {bufferSize:128}) : await fs.readdir(dir, {withFileTypes:true})
+      for await (const entry of entries) {
+        signal.throwIfAborted()
+        if (recursive && ++visited > maxEntries) { capped = true; break }
+        if (entry.isDirectory()) {
+          if (recursive && folders.length >= maxFolders) result.partial = true
+          else folders.push({ name:entry.name, path:path.join(dir,entry.name) })
+        } else if (entry.isFile() && isAudio(entry.name)) {
+          if (recursive && result.files.length + audio.length >= maxFiles) { capped = true; break }
+          audio.push(entry.name)
+        }
+      }
+    } catch (error) {
+      signal.throwIfAborted()
+      if (!index) throw error
+      result.partial = true
+      continue
+    }
+    if (!index) result.folders = browse && !recursive
+      ? await branchItems(root,folders,showHidden,attributes,signal)
+      : folders.sort(byName)
+    if (recursive && !capped) {
+      const children = await visibleFolders(dir,folders,showHidden,attributes,signal)
+      for (const child of children.sort(byName)) {
+        if (queue.length === maxFolders) { result.partial = true; break }
+        queue.push(child.path)
+      }
+    }
+    for (let i = 0; i < audio.length; i += 24) {
+      signal.throwIfAborted()
+      await Promise.all(audio.slice(i, i + 24).map(async name => {
+        const file = path.join(dir,name)
+        const info = await fs.lstat(file).catch(() => null)
+        if (!info?.isFile()) { if (recursive) result.partial = true; return }
+        const item = { name, path:file, size:info.size, mtime:info.mtimeMs, ext:extension(name) }
+        if (recursive) item.relativePath = path.relative(root,file)
+        result.files.push(item)
+      }))
+    }
+    if (capped) { result.partial = true; break }
   }
-  const parent = path.dirname(root)
-  return { path: root, parent: parent === root ? '' : parent, folders: folders.sort(byName), files: files.sort(byName) }
+  signal.throwIfAborted()
+  result.files.sort((a,b) => byName(a,b) || order.compare(a.path,b.path))
+  return result
 }
 
 // Stream the mono samples and compact in pairs as the song grows. Memory stays
@@ -134,9 +227,10 @@ async function probe(file, signal) {
 
 function createLibrary({ music, desktop, home, temp }) {
   const lifetime = new AbortController()
+  const attributes = createFolderAttributes()
   const tasks = new Set(), outputs = new Set()
   const cached = new Map(), pending = new Map(), queue = []
-  let analysis, conversion, scratch, previous
+  let analysis, conversion, scratch, previous, scan
   let probing = 0
   function track(task) {
     tasks.add(task)
@@ -150,10 +244,30 @@ function createLibrary({ music, desktop, home, temp }) {
     if (process.platform === 'win32') {
       for (const letter of 'ABCDEFGHIJKLMNOPQRSTUVWXYZ') targets.push([letter + ':', letter + ':\\'])
     } else targets.push(['/', '/'])
-    const found = await Promise.all(targets.map(async ([name, file]) => {
-      if (localPath(file) && (await fs.stat(file).catch(() => null))?.isDirectory()) return { name, path: path.resolve(file) }
-    }))
+    // Unavailable removable and mapped drives can hold stat open for many
+    // seconds. Keep the successful roots in their original order and let a
+    // subsequent refresh discover any drives that didn't respond in time.
+    const found = []
+    const probes = targets.map(async ([name, file], index) => {
+      if (!localPath(file) || !(await fs.stat(file).catch(() => null))?.isDirectory()) return
+      const item = { name, path:path.resolve(file) }
+      if (/^[A-Z]:$/.test(name)) item.system = name === process.env.SystemDrive?.toUpperCase()
+      found[index] = item
+    })
+    let timeout
+    try {
+      await Promise.race([Promise.all(probes), new Promise(resolve => { timeout = setTimeout(resolve,500) })])
+    } finally { clearTimeout(timeout) }
     return found.filter((item, i) => item && found.findIndex(other => other?.path === item.path) === i)
+  }
+
+  function cancelScan() { scan?.abort() }
+  function list(directory, options = {}) {
+    cancelScan()
+    const recursive = options.recursive === true
+    scan = recursive ? new AbortController() : null
+    const signal = scan ? AbortSignal.any([lifetime.signal,scan.signal]) : lifetime.signal
+    return track(listDirectory(directory,recursive,options.showHidden === true,attributes,signal,options.browse === true))
   }
 
   async function readMetadata(value) {
@@ -236,6 +350,7 @@ function createLibrary({ music, desktop, home, temp }) {
   }
   async function dispose() {
     lifetime.abort()
+    attributes.dispose()
     analysis?.abort()
     conversion?.abort()
     for (const job of queue.splice(0)) job.reject(lifetime.signal.reason)
@@ -246,7 +361,10 @@ function createLibrary({ music, desktop, home, temp }) {
     // Only remove this session's empty directory. Never sweep the user's temp root.
     if (scratch) await scratch.then(dir => fs.rmdir(dir)).catch(() => {})
   }
-  return { roots, list, metadata, analyze, media: (file, force = false) => track(prepare(file, force)), dispose }
+  return { roots, list, cancelScan, driveLabels:attributes.driveLabels,
+    branches:(directory,showHidden) => track(readBranches(directory,showHidden === true,attributes,lifetime.signal)),
+    metadata, analyze, clearMetadata: () => cached.clear(),
+    media: (file, force = false) => track(prepare(file, force)), dispose }
 }
 
 module.exports = { createLibrary, isAudio, audioExtensions, localPath }

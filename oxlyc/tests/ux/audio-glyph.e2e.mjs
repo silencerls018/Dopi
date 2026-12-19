@@ -7,6 +7,8 @@ await withProductionFixture('tests/ux/audio-glyph.fixture.tsx', 'audio-strips', 
   await page.goto(base)
   const node = page.locator('[data-node-id="music"]'), player = node.locator('.audio-waveform-player')
   await player.waitFor()
+  const firstPalette = await player.getAttribute('data-palette')
+  assert.ok(firstPalette)
   const strip = await node.boundingBox()
   assert.ok(strip.width / strip.height > 4, 'legacy node geometry becomes a horizontal strip')
   // The frame remains a drag surface even before the waveform has loaded.
@@ -103,7 +105,12 @@ await withProductionFixture('tests/ux/audio-glyph.fixture.tsx', 'audio-strips', 
   })
   await player.getByRole('button', { name: /^播放 / }).click()
   await page.locator('[data-node-id="music2"]').getByRole('button', { name: /^播放 / }).click()
+  assert.equal(await player.getAttribute('data-palette'), firstPalette, 'Dragging, playback and undo preserve color')
+  assert.notEqual(await page.locator('[data-node-id="music2"] .audio-waveform-player').getAttribute('data-palette'),
+    firstPalette, 'Independent nodes can have different colors despite sharing the same audio URL')
   assert.equal(await player.locator('audio').evaluate(a => a.paused), true, 'a new player pauses the previous one')
   assert.equal(await page.locator('audio').evaluateAll(items => items.filter(a => !a.paused).length), 1)
+  await page.reload()
+  assert.equal(await player.getAttribute('data-palette'), firstPalette, 'Reloading creates a new blob URL but preserves the node color')
   console.log('PASS: waveform hover, click and drag seek, grip/controls/edge move the node without seeking, undo, keyboard, narrow layout, exclusive playback')
 })

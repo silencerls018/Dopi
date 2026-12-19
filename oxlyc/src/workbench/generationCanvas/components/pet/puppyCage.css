@@ -1,0 +1,46 @@
+.pup-cage {
+  position: absolute;
+  left: -5px;
+  bottom: -3px;
+  width: 92px;
+  height: 80px;
+  overflow: visible;
+  pointer-events: none;
+}
+[data-puppy-cage] .pup-art {
+  transform-origin: 41px 68px;
+  transform: scale(.84);
+}
+[data-puppy-cage] .pup-art[data-low] { transform: translateY(-3px) scale(.84); }
+[data-puppy-cage] .puppy-dream { left: 23px; top: 21px; }
+.pup-cage-door { transform-origin: 78px 43px; }
+.pup-cage-latch { transform-origin: 43px 10px; }
+.pup-cage-loop { transform-origin: 36px 11px; }
+.pup-cage[data-open=true] .pup-cage-door { transform: matrix(-.16,-.1,0,1,0,0); }
+@media (prefers-reduced-motion: no-preference) {
+  .pup-cage[data-open=false]:not([data-still]) .pup-cage-door {
+    animation: pup-close-door .3s ease-out backwards;
+    transition: transform .14s ease-out;
+  }
+  .pup-cage:not([data-still]) .pup-cage-latch { animation: pup-catch-lock .28s ease-out .3s backwards; }
+  .pup-cage:not([data-still]) .pup-cage-loop { transition: transform .2s ease-out; }
+  [data-puppy-cage]:is(:hover, :focus-visible) .pup-cage:not([data-still]) .pup-cage-loop {
+    transform: translateY(-2px) rotate(-21deg);
+  }
+  [data-puppy-cage]:active .pup-cage:not([data-still]) .pup-cage-door {
+    animation: none;
+    transform: matrix(-.16,-.1,0,1,0,0);
+  }
+  [data-puppy-cage]:active .pup-cage:not([data-still]) .pup-cage-latch { opacity: 0; }
+}
+@keyframes pup-close-door {
+  from { transform: matrix(-.16,-.1,0,1,0,0); }
+  40% { transform: matrix(.55,-.075,0,1,0,0); }
+  80% { transform: scaleX(1.015); }
+  93% { transform: scaleX(.98); }
+}
+@keyframes pup-catch-lock {
+  from { transform: translateY(-12px) scale(.8); opacity: 0; }
+  56% { transform: translateY(1px) rotate(5deg) scale(1.07); opacity: 1; }
+  83% { transform: rotate(-6deg); }
+}

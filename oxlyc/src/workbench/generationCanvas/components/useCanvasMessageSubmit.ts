@@ -56,7 +56,7 @@ type SubmitOptions = {
   currentAccount: ReturnType<typeof useDoubaoCanvasAccountSwitch>['currentAccount']
   readConnection: () => ReturnType<typeof getCanvasAssistantConnection>
   getDraft: () => string; setDraft: (value: string) => void
-  setPreview: (value: null) => void; setQueueError: (value: string) => void
+  onDirectSubmit: () => void; setQueueError: (value: string) => void
   trackPetTurn: (scope: string, messageId: string) => void
 }
 
@@ -64,7 +64,7 @@ type SubmitOptions = {
 export function useCanvasMessageSubmit({
   projectId, canvasId: panelCanvasId, roleId, activeThreadId, paused, native, agent, selectedModel,
   reasoningEffort, contextWindow, hermesModel, availableSkills, nextSkill, files, currentAccount,
-  readConnection, getDraft, setDraft, setPreview, setQueueError, trackPetTurn,
+  readConnection, getDraft, setDraft, onDirectSubmit, setQueueError, trackPetTurn,
 }: SubmitOptions) {
   const { selection, consumeSelection, skillId } = nextSkill
   const doubao = native && agent === 'doubao'
@@ -242,7 +242,7 @@ export function useCanvasMessageSubmit({
     }
     if (!queued && fromDraft) { files.reserve(attachments); setDraft('') }
     if (direct) files.reserve(attachments)
-    if (!queued) setPreview(null)
+    if (!queued) onDirectSubmit()
     const pendingReply: WorkbenchAiMessage = { id: replyId, role: 'assistant', content: '', status: 'pending', createdAt: failedReply?.createdAt ?? Date.now() }
     update(current => failedReply ? current.map(message => message.id === replyId ? pendingReply : message) : [...current, { id: userId, role: 'user', content: text, createdAt: Date.now(),
       ...(canvasChoice && { canvasChoice }), ...(shot && { blockingShotTarget: shot }),
@@ -292,6 +292,12 @@ export function useCanvasMessageSubmit({
         if (!approved || cancelled) return
         turn.cancel('执行授权未送达：' + (error instanceof Error ? error.message : String(error)))
       })
+    }
+    const restoreUnsentDraft = () => {
+      if (queued || !fromDraft || cancelled || !mounted.current || getDraft()) return
+      const current = useProjectCanvasStore.getState()
+      if (getDesktopActiveProjectId() === projectId && current.projectId === projectId && current.activeCanvasId === canvasId &&
+          getCanvasAssistantRole() === roleId && getActiveConversationId('generation') === threadId) setDraft(body)
     }
     const send = async () => {
       const bridge = getDesktopBridge()?.nativeCanvas
@@ -356,7 +362,15 @@ export function useCanvasMessageSubmit({
               ? {prompt} : {instruction:'原提示词较长，请用 read_card 按页读取完整正文。'}) })
         }
       }
-      const canvasTurnToken = await bridge?.reserveTurn?.({ projectId, canvasId, threadId, roleId })
+      let canvasTurnToken: string | undefined
+      try {
+        canvasTurnToken = await bridge?.reserveTurn?.({ projectId, canvasId, threadId, roleId })
+      } catch (error) {
+        restoreUnsentDraft()
+        const reason = (error instanceof Error ? error.message : String(error))
+          .replace(/^Error invoking remote method 'oxlyc:native-canvas:reserve-turn':\s*(?:Error:\s*)?/, '')
+        throw new Error(reason || '画布助手未能启动，请重新打开原项目后重发。', { cause: error })
+      }
       if (cancelled) return { text: '' }
       const currentProject = useProjectCanvasStore.getState()
       if (!canvasTurnToken && (getDesktopActiveProjectId() !== projectId || currentProject.projectId !== projectId || currentProject.activeCanvasId !== canvasId))
@@ -370,9 +384,7 @@ export function useCanvasMessageSubmit({
         attachments, priorDocuments,
         selectedNodeIds: sourceSelection,
         onContent, onCancelReady, onApproval, onCanvasActivity, onSteerReady, onAccepted,
-        onStartRejected: () => {
-          if (!queued && fromDraft && !cancelled && mounted.current && !getDraft()) setDraft(text)
-        },
+        onStartRejected: restoreUnsentDraft,
         onSkillLoaded: id => update(current => current.map(message => message.id === userId && message.nativeSkill?.id === id
           ? { ...message, nativeSkill: { ...message.nativeSkill, status: 'provided' } } : message)),
         onStatus })
@@ -445,6 +457,6 @@ export function useCanvasMessageSubmit({
       }
     })
     return true
-  }, [paused, panelCanvasId, projectId, roleId, activeThreadId, canSendQueued, readConnection, currentAccount, native, agent, agentName, doubao, selectedModel, reasoningEffort, contextWindow, skillId, selection, consumeSelection, availableSkills, getDraft, setDraft, files, hermesModel, trackPetTurn, setPreview, setQueueError])
+  }, [paused, panelCanvasId, projectId, roleId, activeThreadId, canSendQueued, readConnection, currentAccount, native, agent, agentName, doubao, selectedModel, reasoningEffort, contextWindow, skillId, selection, consumeSelection, availableSkills, getDraft, setDraft, files, hermesModel, trackPetTurn, onDirectSubmit, setQueueError])
   return { submit, canSendQueued }
 }

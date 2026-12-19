@@ -156,6 +156,23 @@ describe('native canvas IPC ownership and lifecycle', () => {
     }
   })
 
+  it('distinguishes missing window ownership from a project switch and invalid conversation details', () => {
+    registerNativeCanvasIpc()
+    const owner = sender()
+    const scope = { ...payload, roleId: canvasNativeAssistantRoleId(payload.canvasId) }
+    const reserve = (change: object) => invoke('reserve-turn', owner, { ...scope, ...change })
+    expect(() => reserve({ projectId: 'other' })).toThrow('所属项目不一致')
+    expect(() => reserve({ projectId: '' })).toThrow('项目编号')
+    expect(() => reserve({ canvasId: 'x'.repeat(201) })).toThrow('画布编号')
+    expect(() => reserve({ threadId: 'bad\0id' })).toThrow('对话编号')
+    expect(() => reserve({ roleId: 'director' })).toThrow('助手身份')
+    expect(() => fixtures.handlers.get('oxlyc:native-canvas:reserve-turn')!(
+      { sender: owner, senderFrame: { parent: {} } }, scope)).toThrow('主窗口')
+    owner.getURL = () => 'file:///app/index.html?step=g#/studio'
+    expect(() => reserve({})).toThrow('窗口未关联项目')
+    expect(owner.listenerCount('did-start-navigation')).toBe(0)
+  })
+
   it('expires unused start reservations and revokes them on document replacement', () => {
     vi.useFakeTimers()
     const owner = sender()

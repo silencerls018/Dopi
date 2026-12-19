@@ -1,0 +1,44 @@
+.puppy-duet {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+[data-left] .puppy-duet { transform: scaleX(-1); }
+.puppy-huff {
+  position: absolute;
+  left: 12px;
+  top: 0;
+  width: 21px;
+  height: 21px;
+  rotate: -16deg;
+  filter: drop-shadow(0 1px 1px #4822324d);
+}
+[data-beat=mad] .puppy-huff { width: 27px; height: 27px; left: 5px; top: -4px; }
+.puppy-sleeve {
+  position: absolute;
+  left: 64px;
+  top: 55px;
+  width: 27px;
+  height: 19px;
+  transform-origin: 0% 60%;
+  rotate: 2deg;
+}
+.puppy-pop {
+  position: absolute;
+  width: 31px;
+  top: 60px;
+  left: 69px;
+}
+.canvas-pet-layer :is([data-puppy-beat=grab],[data-puppy-beat=stroke]) .pet-character {
+  transform-origin: 50% 90%;
+  rotate: 7deg;
+}
+.canvas-pet-layer :is([data-puppy-beat=grab],[data-puppy-beat=stroke])[data-left] .pet-character { rotate: -7deg; }
+@media (prefers-reduced-motion: no-preference) {
+  .puppy-duet:not([data-still]) .puppy-huff { animation: puppy-steam .38s ease-out 3; }
+  .puppy-duet:not([data-still]) .puppy-pop { animation: puppy-tap-pop .36s .06s both; }
+  .puppy-duet:not([data-still])[data-beat=stroke] .puppy-sleeve { animation: puppy-pat .52s ease-in-out 3; }
+}
+@keyframes puppy-steam { 0% { scale: .6; } 55% { scale: 1.18; } }
+@keyframes puppy-tap-pop { 0% { scale: 0; } 45% { scale: 1.2; } 100% { scale: 1.55; opacity: 0; } }
+@keyframes puppy-pat { 50% { rotate: -19deg; } }

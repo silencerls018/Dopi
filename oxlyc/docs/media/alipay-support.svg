@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 168 42" width="168" height="42" role="img" aria-label="支付宝打赏">
+  <defs>
+    <linearGradient id="band" x2="1" y2="0.4">
+      <stop stop-color="#0768ed"/>
+      <stop offset="1" stop-color="#166ce6"/>
+    </linearGradient>
+  </defs>
+  <rect width="168" height="42" rx="8" fill="url(#band)"/>
+  <g transform="translate(28 9.5) scale(.86)">
+    <rect x="1" y=".5" width="26" height="26" rx="5.6" fill="#fff"/>
+    <path fill="#1677ff" d="M12.2 4.1q0-.7.8-.7h3.1v3h7.2v1.4h-7.2v2.7h5.8a24.4 24.4 0 0 1-3.2 6.4c2.5.9 5.8 1.8 8.3 2.4v4.3c-3.4-1.3-6.7-2.8-10.1-4.5-2.4 2.5-5.1 4.1-8.6 4.1-3.3 0-5.4-1.9-5.4-4.4 0-2.8 2.6-4.8 6.4-4.8 2.3 0 4.5.7 6.9 1.8a18.4 18.4 0 0 0 2-4H6.9v-1.3h5.3V7.8H5.3V6.4h6.9Zm2.5 13.8c-2.4-1.2-4.6-2.1-6.4-2.1-2.3 0-3.7 1.3-3.7 2.9s1.4 2.7 3.5 2.7c2.4 0 4.6-1.3 6.6-3.5Z" fill-rule="evenodd"/>
+  </g>
+  <text x="100" y="27" text-anchor="middle" fill="white" font-family="Segoe UI, PingFang SC, Microsoft YaHei, sans-serif" font-size="16" font-weight="600">支付宝打赏</text>
+</svg>

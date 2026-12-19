@@ -677,11 +677,31 @@ export default function OxlycStudioApp(): JSX.Element {
   // on that refresh leaves the canvas visible without its active-ID/save binding.
   }, [ensureProjectPersistenceService, navigate, routeProjectId, t])
 
+  // Back can return to the library URL while the current canvas and draft
+  // remain mounted. Only the fully opened project can restore its own route.
+  React.useLayoutEffect(() => {
+    const id = activeProjectIdRef.current
+    if (!id || view !== 'studio' || projectReading || hydratingProjectRef.current ||
+        id !== activeProject?.id || id !== hydratedProjectId) return
+    if (!routeProjectId) {
+      navigate(buildStudioUrl(id), { replace: true })
+      return
+    }
+    if (routeProjectId !== id) return
+    // Older launch links can leave an outer projectId across hash changes.
+    // Retire it once the router and the loaded project agree.
+    const url = new URL(window.location.href)
+    if (url.searchParams.has('projectId')) {
+      url.searchParams.delete('projectId')
+      window.history.replaceState(window.history.state, '', url)
+    }
+  }, [activeProject?.id, hydratedProjectId, navigate, projectReading, routeProjectId, view])
+
   React.useEffect(() => {
     if (!initialHydrationAttemptedRef.current || hydratingProjectRef.current) return
     if (!routeProjectId || routeProjectId === activeProjectIdRef.current) return
     void hydrateProject(routeProjectId, { replaceUrl: true }).then((ok) => {
-      if (!ok) navigate(buildStudioUrl(), { replace: true })
+      if (!ok) navigate(buildStudioUrl(activeProjectIdRef.current), { replace: true })
     })
   }, [hydrateProject, navigate, routeProjectId])
 

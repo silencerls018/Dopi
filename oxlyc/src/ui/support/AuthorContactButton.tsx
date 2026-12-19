@@ -1,107 +1,15 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import {
-  IconChevronRight,
-  IconBrandTiktokFilled,
-  IconCheck,
-  IconCopy,
-  IconPlayerPause,
-  IconPlayerPlay,
-  IconQrcode,
-  IconX,
-} from '@tabler/icons-react'
+import { IconChevronRight, IconPlayerPause, IconPlayerPlay, IconQrcode, IconX } from '@tabler/icons-react'
 import { OxlycWordmark } from '../../design/identity'
 import { useOxlycColorScheme } from '../../theme/colorScheme'
-import { copyTextToClipboard } from '../../utils/copyTextToClipboard'
 import { useFlowPaused } from '../../workbench/generationCanvas/components/useFlowPaused'
-import { AUTHOR_DOUYIN, AUTHOR_WECHAT } from './supportContact'
+import { AuthorContactChannels } from './AuthorContactChannels'
 import { AuthorInviteArt } from './AuthorInviteArt'
 import type { AuthorContactScene } from './authorContactScene'
-import wechatQr from './assets/author-wechat.png'
-import douyinQr from './assets/author-douyin.png'
 import './authorContact.css'
 
 type Place = 'canvas' | 'general' | 'about'
-const channels = {
-  wechat: { id: AUTHOR_WECHAT, qr: wechatQr },
-  douyin: { id: AUTHOR_DOUYIN, qr: douyinQr },
-}
-
-function ChatMark() {
-  return (
-    <svg width="23" height="23" viewBox="0 0 28 26" aria-hidden="true">
-      <path
-        fill="#0cb764"
-        d="M19.92 9.7c-6.5-.1-10.65 4.44-9.42 9.18a12 12 0 0 1-4.04-.78l-3.8 1.84.99-3.58A7.7 7.7 0 0 1 .6 10.27c0-4.64 4.38-8.32 9.75-8.32 5.16 0 9.28 3.42 9.57 7.75Z"
-      />
-      <path
-        fill="#0cb764"
-        d="M12 17c0-3.58 3.55-6.54 7.85-6.54 4.25 0 7.65 2.96 7.65 6.54a6.2 6.2 0 0 1-2.73 5.01l.78 2.87-3.04-1.68a9.6 9.6 0 0 1-2.66.41c-4.3 0-7.85-2.99-7.85-6.61Z"
-      />
-      <g fill="#fff">
-        <circle cx="7" cy="8" r="1.27" />
-        <circle cx="13.55" cy="8" r="1.27" />
-        <circle cx="17.2" cy="15.3" r="1" />
-        <circle cx="22.25" cy="15.3" r="1" />
-      </g>
-    </svg>
-  )
-}
-
-function Channel({ name }: { name: keyof typeof channels }) {
-  const { t } = useTranslation()
-  const { id, qr } = channels[name]
-  const input = useRef<HTMLInputElement>(null)
-  const [status, setStatus] = useState<'idle' | 'copied' | 'manual'>('idle')
-  const timer = useRef<number>()
-  useEffect(() => () => window.clearTimeout(timer.current), [])
-
-  const copy = async () => {
-    const copied = await copyTextToClipboard(id).catch(() => false)
-    if (!input.current) return
-    window.clearTimeout(timer.current)
-    if (!copied) {
-      input.current.focus({ preventScroll: true })
-      input.current.select()
-      setStatus('manual')
-      return
-    }
-    setStatus('copied')
-    timer.current = window.setTimeout(() => setStatus('idle'), 2300)
-  }
-
-  const prefix = 'support.contact.' + name
-  return (
-    <section className="author-card__paper" data-contact-channel={name}>
-      <div className="author-card__channel">
-        {name === 'wechat' ? <ChatMark /> : <IconBrandTiktokFilled size={21} aria-hidden="true" />}
-        <h3>{t(prefix + '.name')}</h3>
-        <span>{t(prefix + '.scan')}</span>
-      </div>
-      <img className="author-card__qr" src={qr} alt={t(prefix + '.qr')} draggable={false} />
-      <div className="author-card__account">
-        <input
-          ref={input}
-          type="text"
-          readOnly
-          value={id}
-          aria-label={t(prefix + '.id')}
-          onFocus={(event) => event.currentTarget.select()}
-        />
-        <button type="button" onClick={copy} aria-label={t(prefix + '.copy')}>
-          {status === 'copied' ? <IconCheck size={15} /> : <IconCopy size={14} />}
-          <span role="status">
-            {status === 'copied'
-              ? t('support.copied')
-              : status === 'manual'
-                ? t('support.contact.manual')
-                : t('support.contact.copy')}
-          </span>
-        </button>
-      </div>
-    </section>
-  )
-}
 
 function useCardArt(dark: boolean) {
   const host = useRef<HTMLDivElement>(null)
@@ -138,7 +46,7 @@ function useCardArt(dark: boolean) {
       }
       scene.current.setPaused(pauseRef.current)
     }
-    // The two local codes and account actions work independently of the graphics backend.
+    // Contact codes and account actions work independently of the graphics backend.
     void load().catch(() => {
       if (!cancelled) setReady(false)
     })
@@ -239,10 +147,7 @@ function ContactDialog({ dismiss }: { dismiss: () => void }) {
             </button>
           </div>
         </header>
-        <div className="author-card__codes">
-          <Channel name="wechat" />
-          <Channel name="douyin" />
-        </div>
+        <AuthorContactChannels />
       </div>
     </dialog>
   )

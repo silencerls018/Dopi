@@ -1,4 +1,4 @@
-/* global saveMusicTrackAs, showMusicPlanSaveState, flushMusicPromptSaves, refreshMusicPromptEditor, browsedSearchSession */
+/* global saveMusicTrackAs, showMusicPlanSaveState, flushMusicPromptSaves, refreshMusicPromptEditor, browsedSearchSession, musicLibraryPreviews, musicGlass */
 /* exported currentCandidateResult, currentPlanInput, setMusicGenerationKey, preferLocalCandidate, playMusicAudio, restoreCompositionDirection */
 const byId = (id) => document.getElementById(id)
 
@@ -145,7 +145,9 @@ function cancelCandidatePlayback() {
 
 function updateCandidateControls() {
   for (const id of ['previousCandidate', 'nextCandidate', 'adoptCandidate']) byId(id).disabled = Boolean(candidateOperation) || (id !== 'adoptCandidate' && byId('playbackDock').dataset.mode === 'generated')
-  document.querySelectorAll('.music-result-play').forEach(button => { button.disabled = Boolean(candidateOperation) })
+  document.querySelectorAll('.music-result-play').forEach(button => {
+    button.disabled = Boolean(candidateOperation) || button.dataset.sourceOnly === 'true'
+  })
 }
 
 function resetCandidateSession() {
@@ -442,7 +444,7 @@ function renderAnalysis(analysis, skills = [], input = { script: elements.script
   byId('libraryTracks').classList.add('hidden')
   byId('musicResult').classList.add('hidden')
   byId('searchEmpty').classList.remove('hidden')
-  byId('searchTab').disabled = true
+  // Searching by keyword and browsing local files do not require a chosen direction.
   updateGenerationControls()
   byId('beatMap').classList.add('hidden')
   byId('toggleBeats').textContent = '展开'
@@ -556,6 +558,7 @@ function renderCandidate(result, provider, autoplay = true) {
   byId('adoptionNote').classList.add('hidden')
   byId('candidateProvider').textContent = currentCandidate.provider === 'local' ? '本地曲库' : providerLabels[currentCandidate.provider] || currentCandidate.provider.toUpperCase()
   byId('candidateTitle').textContent = result.track.title
+  byId('candidateTitle').title = result.track.title
   byId('candidateMeta').textContent = [result.track.artist, result.track.duration ? `${result.track.duration} 秒` : '', result.track.preview ? '在线播放' : '本地音频'].filter(Boolean).join(' · ')
   byId('candidatePosition').textContent = `候选 ${result.index + 1} / ${result.total}`
   byId('candidateLicense').textContent = result.track.license
@@ -665,25 +668,24 @@ byId('chooseLibrary').addEventListener('click', async () => {
     return
   }
   const container = byId('libraryTracks')
+  musicLibraryPreviews.clear()
   container.replaceChildren()
+  byId('localListCount').textContent = Math.min(20, result.tracks.length) + ' 首'
   if (result.tracks.length === 0) {
     container.textContent = '这个文件夹里没有可试听的音频文件。'
   } else {
-    result.tracks.slice(0, 20).forEach((track) => {
+    result.tracks.slice(0, 20).forEach((track, index) => {
       const row = document.createElement('div')
       row.className = 'library-track'
       const name = document.createElement('span')
       name.textContent = track.name
-      const audio = document.createElement('audio')
-      audio.controls = true
-      audio.preload = 'none'
-      audio.src = track.fileUrl
+      name.title = track.name
       const adopt = document.createElement('button')
       adopt.className = 'secondary'
       adopt.textContent = '采用音乐'
       adopt.type = 'button'
       adopt.addEventListener('click', () => { void adoptFile(adopt, { filePath: track.filePath, title: track.name }) })
-      row.append(name, audio, adopt)
+      row.append(musicGlass.heading(name), musicLibraryPreviews.create(track, index, row), adopt)
       row.addEventListener('contextmenu', (event) => {
         event.preventDefault()
         void window.musicApp.canvasMenu({ filePath: track.filePath, title: track.name })
@@ -982,6 +984,7 @@ byId('generate').addEventListener('click', async () => {
   player.src = result.fileUrl
   player.load()
   byId('resultName').textContent = title
+  byId('resultName').title = title
   byId('resultMeta').textContent = `${durationSeconds} 秒 · ${readableBytes(result.bytes)}`
   byId('musicResult').classList.remove('hidden')
   byId('listenGenerated').classList.remove('hidden')

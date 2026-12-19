@@ -6,7 +6,7 @@
 }
 .category-flow {
   position: absolute;
-  inset: -8px -23px -16px;
+  inset: -8px -36px -24px;
   z-index: -1;
   pointer-events: none;
   mask-image: linear-gradient(to right, transparent, black 45px calc(100% - 45px), transparent);
@@ -28,8 +28,17 @@
   opacity: 0;
 }
 .category-flow[data-located] .category-flow__current { opacity: 1; }
-.category-flow__glide { opacity: 0; }
-.category-flow__pin { fill: var(--oxlyc-ink); filter: drop-shadow(0 0 3px var(--flow-aqua)); }
+.category-flow__current canvas { display: block; width: 118px; height: 80px; }
+.category-flow__pin {
+  position: absolute;
+  left: calc(50% - 4.5px);
+  top: 72px;
+  width: 9px;
+  height: 3px;
+  border-radius: 50%;
+  background: var(--oxlyc-ink);
+  box-shadow: 0 0 7px var(--flow-aqua);
+}
 .generation-canvas-v2[data-canvas-theme=flow] .canvas-category-item[aria-pressed=true] {
   color: var(--flow-aqua);
 }
@@ -48,22 +57,6 @@
   border-color: var(--flow-edge);
   background: linear-gradient(145deg, var(--flow-panel), var(--flow-deep));
 }
-@media (prefers-reduced-motion: no-preference) {
-  .category-flow[data-moving=true] .category-flow__glide { opacity: .9; animation: canvas-orbit 8.2s linear infinite; }
-  .category-flow[data-moving=true][data-located] .category-flow__current {
-    transition: transform .46s cubic-bezier(.22,.72,.19,1), opacity .18s;
-  }
-  .category-flow[data-moving=true][data-located] .category-flow__orbit {
-    animation: canvas-orbit 6.8s linear infinite;
-  }
-  .category-flow[data-moving=true][data-located] .category-flow__pin {
-    animation: canvas-glimmer 3.4s ease-in-out infinite alternate;
-  }
-}
-@keyframes canvas-orbit { to { stroke-dashoffset: -100; } }
-@keyframes canvas-glimmer { from { opacity: .52; } to { opacity: 1; } }
-.workbench-shell__workspace[aria-hidden=true] .category-flow * { animation-play-state: paused; }
-
 /* The rail, title and activity bar are shared with other workspaces. Only the
    foreground canvas opts in, even when a hidden canvas remains mounted. */
 .workbench-shell[data-canvas-shell=flow] :is(.workbench-windowbar, .oxlyc-appbar) {

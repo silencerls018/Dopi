@@ -23,6 +23,34 @@ let generation = 0;
 let shuttingDown = false;
 let stopping: Promise<void> | undefined;
 
+function activeMusicTarget() {
+  if (!targets.size) return;
+  const windows = BrowserWindow.getAllWindows().filter((w) => !w.isDestroyed() && targets.has(w.webContents.id));
+  const window = windows.find((w) => w.isFocused()) ||
+    windows.find((w) => w.webContents.id === lastFocusedSender) || windows.at(-1);
+  return window && targets.get(window.webContents.id);
+}
+
+function playerTheme() {
+  const scheme = !shuttingDown && activeMusicTarget()?.colorScheme;
+  return scheme === 'light' || scheme === 'dark' ? scheme : 'system';
+}
+
+let lastPlayerTheme: ReturnType<typeof playerTheme> = 'system';
+let themeUpdate = Promise.resolve();
+function publishPlayerTheme() {
+  const colorScheme = playerTheme();
+  if (lastPlayerTheme === colorScheme) return themeUpdate;
+  lastPlayerTheme = colorScheme;
+  // Keep rapid canvas switches in order. Never launch, focus or send canvas
+  // data to the independent player. A new instance reads the scheme at startup.
+  themeUpdate = themeUpdate.then(async () => {
+    if (lastPlayerTheme !== colorScheme) return;
+    await requestMusicPipe('player', { action: 'player-theme', colorScheme }, 500).catch(() => {});
+  });
+  return themeUpdate;
+}
+
 export function stopMusicWindow(): Promise<void> {
   if (stopping) return stopping;
   ++generation;
@@ -164,11 +192,12 @@ export async function registerMusicIpc(): Promise<void> {
     if (shuttingDown) return;
     shuttingDown = true;
     event.preventDefault();
-    void stopMusicWindow().finally(() => app.quit());
+    void Promise.all([stopMusicWindow(), publishPlayerTheme()]).finally(() => app.quit());
   });
   try { await importSavedMusicApi(); } catch (error) { console.error('[music] catalog import failed', error instanceof Error ? error.message : 'unknown error'); }
   app.on("browser-window-focus", (_event, window) => {
     lastFocusedSender = window.webContents.id;
+    void publishPlayerTheme();
   });
   ipcMain.handle("oxlyc:music:open", openMusicWindow);
   ipcMain.handle("oxlyc:music:settings-get", () => musicAnalysisSettingsView());
@@ -183,6 +212,7 @@ export async function registerMusicIpc(): Promise<void> {
   ipcMain.on("oxlyc:music:target", (event, target: MusicTarget | null) => {
     if (target?.projectId && target.canvasId) targets.set(event.sender.id, target);
     else targets.delete(event.sender.id);
+    void publishPlayerTheme();
   });
   ipcMain.on("oxlyc:music:ack", (event, payload) => {
     const reply = replies.get(payload.requestId);
@@ -190,7 +220,7 @@ export async function registerMusicIpc(): Promise<void> {
   });
   void serveMusicPipe("host", async (payload, context) => {
     if (payload?.action === 'host-status') {
-      return { active: !shuttingDown };
+      return { active: !shuttingDown, colorScheme: playerTheme() };
     }
     if (payload?.action === 'analysis-settings') return musicAnalysisSettingsView(payload.refreshSource);
     if (payload?.action === 'analysis-save') return saveMusicAnalysisSelection(payload.input);
@@ -210,12 +240,7 @@ export async function registerMusicIpc(): Promise<void> {
       return { ...await musicAnalysisSettingsView(), catalogMessage: result.message };
     }
     if (payload?.action === "target") {
-      const windows = BrowserWindow.getAllWindows().filter((w) => !w.isDestroyed() && targets.has(w.webContents.id));
-      const window =
-        windows.find((w) => w.isFocused()) ||
-        windows.find((w) => w.webContents.id === lastFocusedSender) ||
-        windows.at(-1);
-      const target = window && targets.get(window.webContents.id);
+      const target = activeMusicTarget();
       if (!target) throw new Error("请打开目标画布");
       return target;
     }

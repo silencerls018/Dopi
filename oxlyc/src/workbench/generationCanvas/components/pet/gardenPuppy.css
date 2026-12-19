@@ -1,0 +1,135 @@
+.garden-puppy, .puppy-facing {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.puppy-bed { position: absolute; width: 0; height: 0; }
+/* If only Ranran fits, share her footprint without taking a node's clicks. */
+.pet-pocket-puppy {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  width: 82px;
+  height: 68px;
+  transform: scale(.45);
+  transform-origin: bottom left;
+  pointer-events: none;
+}
+.puppy-open-cage { position: absolute; left: -41px; top: -68px; width: 82px; height: 68px; }
+.canvas-pet-layer [data-puppy-chase=flight] {
+  pointer-events: none;
+  transform-origin: 50% 71%;
+}
+[data-puppy-chase=flight] .pup-shadow { opacity: 0; }
+.puppy-rug {
+  position: absolute;
+  width: 101px;
+  left: -50px;
+  top: -10px;
+  pointer-events: none;
+}
+.canvas-pet-layer [data-puppy-chain] {
+  position: absolute;
+  z-index: 1;
+  top: -37px;
+  width: 32px;
+  height: 40px;
+  border-radius: 10px;
+  filter: drop-shadow(0 1px 1px #3a151e57);
+}
+.canvas-pet-layer [data-puppy-chain] svg { overflow: visible; }
+.puppy-lock { transform-origin: 55px -22px; }
+[data-puppy-chain]:is(:hover, :focus-visible) .puppy-lock { transform: rotate(9deg) scale(1.16); }
+.canvas-pet-layer [data-puppy] {
+  position: absolute;
+  left: -41px;
+  top: -68px;
+  width: 82px;
+  height: 68px;
+  border-radius: 50%;
+  touch-action: manipulation;
+  filter: drop-shadow(0 1.5px 1px #30213a42);
+}
+[data-puppy][data-leftward=false] .puppy-facing,
+.garden-puppy[data-west=false] [data-puppy-chain] svg { transform: scaleX(-1); }
+.canvas-pet-layer [data-puppy-cage] { z-index: 1; border-radius: 35% 35% 5px 5px; }
+.canvas-pet-layer [data-puppy-cage]::before { content: ''; position: absolute; inset: -10px -5px -3px; }
+.canvas-pet-layer [data-puppy][data-pose=lick] { z-index: 1; clip-path: inset(-22px -6px -4px); }
+.canvas-pet-layer [data-puppy]:is([data-pose=caught],[data-pose=cry]) { z-index: 1; }
+.garden-puppy .puppy-bowl { position: absolute; width: 32px; left: 0; bottom: -1px; }
+.puppy-hint {
+  position: absolute;
+  bottom: 100%;
+  left: 50%;
+  translate: -50% 0;
+  background: #fff5ef;
+  color: #593c47;
+  width: max-content;
+  max-width: 132px;
+  border-radius: 18px;
+  font-size: 12px;
+  line-height: 16px;
+  padding: 6px 10px;
+  pointer-events: none;
+}
+[data-puppy-ball] {
+  position: absolute;
+  left: -7px;
+  top: -7px;
+  width: 14px;
+  height: 14px;
+  border: 1.7px solid #3d2832;
+  border-radius: 50%;
+  overflow: hidden;
+  background: radial-gradient(circle at 33% 32%, #fff1d1 5%, #ff9173 12%, #ff6757 43%, #c94149 95%);
+}
+[data-puppy-ball]::after {
+  content: '';
+  position: absolute;
+  inset: -4px 4px -1px -8px;
+  border-radius: 50%;
+  border: 2px solid #fff1cf;
+}
+.puppy-love i, .puppy-dream {
+  position: absolute;
+  left: 6px;
+  top: 1px;
+  font: 800 14px/1 system-ui;
+  color: #fb6e88;
+  -webkit-text-stroke: .65px #fff4ed;
+}
+.puppy-love i:nth-child(2) { left: 39px; top: -7px; color: #ff98ab; font-size: 11px; }
+.puppy-love i:nth-child(3) { left: 53px; top: 6px; font-size: 9px; }
+.puppy-dream { top: 17px; color: #8773c0; }
+.puppy-dream i { position: relative; top: -7px; font-size: 18px; font-style: normal; }
+.puppy-speed i { position: absolute; right: 6px; top: 21px; height: 2px; width: 14px; background: #927c99; border-radius: 4px; }
+.puppy-speed i:nth-child(2) { top: 14px; width: 9px; right: 10px; }
+.puppy-speed i:nth-child(3) { top: 56px; width: 19px; right: 1px; }
+.puppy-mark, .puppy-chomp { position: absolute; overflow: visible; }
+.puppy-chomp { width: 34px; left: -18px; bottom: 11px; filter: drop-shadow(0 1px 1px #6e2e4180); }
+.puppy-mark { width: 42px; left: 56px; bottom: 3px; }
+[data-pose=bite] .puppy-facing .pup-art { translate: -12px 0; }
+[data-pose=lick] .puppy-facing .pup-art { translate: -6px -3px; }
+@media (prefers-reduced-motion: no-preference) {
+  .garden-puppy:not([data-still]) .puppy-love i { animation: puppy-love 1.25s ease-out both infinite; }
+  .garden-puppy:not([data-still]) .puppy-love i:nth-child(2) { animation-delay: .21s; }
+  .garden-puppy:not([data-still]) .puppy-love i:nth-child(3) { animation-delay: .36s; }
+  .garden-puppy:not([data-still]) .puppy-dream { animation: puppy-love 2.8s ease-out infinite; }
+  .garden-puppy:not([data-still]) .puppy-speed i { animation: puppy-streak .38s ease-out infinite; }
+  .garden-puppy:not([data-still]) .puppy-speed i:nth-child(2) { animation-delay: -.23s; }
+  .garden-puppy:not([data-still]) .puppy-speed i:nth-child(3) { animation-delay: -.12s; }
+  .garden-puppy:not([data-still]) .puppy-chomp { animation: puppy-munch .52s ease-out infinite; }
+  .garden-puppy:not([data-still]) .puppy-mark path:first-child { animation: puppy-drop .5s linear infinite; }
+  .garden-puppy:not([data-still]) .puppy-mark ellipse { animation: puppy-puddle 1.65s both; transform-origin: 30px 28px; }
+  .garden-puppy:not([data-still]) [data-pose=bite] .pup-art { animation: puppy-tug .52s ease-in-out infinite; }
+}
+@keyframes puppy-love {
+  0% { translate: 0 3px; opacity: 0; scale: .4; }
+  27%, 58% { opacity: 1; scale: 1; }
+  100% { translate: -6px -17px; opacity: 0; }
+}
+@keyframes puppy-streak { from { translate: -5px 0; opacity: .94; } to { translate: 9px 1px; opacity: 0; } }
+@keyframes puppy-drop { to { stroke-dashoffset: -30; } }
+@keyframes puppy-puddle { 0%, 12% { scale: 0; } 70% { opacity: .75; } 100% { scale: 1; opacity: 0; } }
+@keyframes puppy-munch { 0%, 30% { opacity: 0; scale: .3; } 50% { opacity: 1; } 100% { opacity: 0; scale: 1.2; } }
+@keyframes puppy-tug { 0%, 100% { translate: -5px 0; } 40%, 65% { translate: -16px 0; } }

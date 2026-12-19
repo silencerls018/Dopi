@@ -147,10 +147,23 @@ try {
   await card.getByRole('button', { name: /^预览/ }).click()
   const preview = page.getByRole('dialog')
   await preview.locator('[data-waveform-status=ready]').waitFor()
-  const previewBox = await preview.locator('.audio-waveform-player').boundingBox()
-  assert.ok(previewBox.width / previewBox.height > 5)
-  await preview.screenshot({ path: path.join(output, 'audio-preview-strip.png') })
+  const previewBox = await preview.boundingBox()
+  const previewWave = preview.locator('[data-audio-immersive] .audio-waveform-track')
+  const previewWaveBox = await previewWave.boundingBox()
+  assert.ok(previewWaveBox.width > previewBox.width * .8 && previewWaveBox.height > previewBox.height * .35,
+    'the enlarged audio preview fills the stage')
+  await page.waitForFunction(() => {
+    const audio = document.querySelector('[data-audio-immersive] audio')
+    return audio && !audio.paused && audio.currentTime > .1
+  })
+  await preview.screenshot({ path: path.join(output, 'audio-preview-immersive.png') })
+  await page.keyboard.press('Space')
+  assert.ok(await preview.locator('audio').evaluate(a => a.paused), 'space pauses the enlarged audio')
+  await previewWave.click({ position: { x: previewWaveBox.width * .25, y: previewWaveBox.height / 2 } })
+  await page.waitForFunction(() => Math.abs(document.querySelector('[data-audio-immersive] audio').currentTime - 2) < .04)
   await page.keyboard.press('Escape'); await preview.waitFor({ state: 'hidden' })
+  assert.equal(await page.locator('[data-audio-immersive]').count(), 0, 'closing releases the preview audio')
+  assert.equal(await fallbackMedia.evaluate(a => a.paused), true, 'closing leaves the underlying card paused')
   // The visible audio library covers the generation canvas: its blank area must own creation too.
   const library = page.locator('[data-canvas-orb-board=audio]')
   const creationMenu = library.locator('[data-audio-creation-menu] [role=menu]')

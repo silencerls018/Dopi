@@ -83,12 +83,23 @@ await withProductionFixture('tests/ux/canvas-top-navigation.fixture.tsx', 'canva
     buttons.map(button => [button.offsetLeft, button.offsetWidth, button.offsetHeight]))
   const classicGeometry = await geometry()
   const palette = page.locator('[data-canvas-appearance-trigger]')
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
   await palette.click()
   await page.locator('[data-canvas-theme-option=flow]').check()
   await page.keyboard.press('Escape')
   assert.deepEqual(await geometry(), classicGeometry)
   const layer = nav.locator('.category-flow')
-  const orbit = layer.locator('.category-flow__orbit')
+  const orbit = layer.locator('.category-flow__current canvas')
+  const checkOrbit = async moving => {
+    await nav.locator('.category-flow[data-located][data-moving="' + moving + '"]').waitFor()
+    const changed = await orbit.evaluate(async surface => {
+      await new Promise(requestAnimationFrame)
+      const before = surface.toDataURL()
+      await new Promise(resolve => setTimeout(resolve, 300))
+      return before !== surface.toDataURL()
+    })
+    assert.equal(changed, moving, 'the real orbit follows the motion preference at this size')
+  }
   const checkCenter = async () => {
     await page.waitForFunction(() => {
       const light = document.querySelector('.category-flow__current')?.getBoundingClientRect()
@@ -98,14 +109,14 @@ await withProductionFixture('tests/ux/canvas-top-navigation.fixture.tsx', 'canva
     assert.equal(await layer.evaluate(el => getComputedStyle(el).pointerEvents), 'none')
   }
   await checkCenter()
-  assert.equal(await orbit.evaluate(el => getComputedStyle(el).animationName), 'canvas-orbit')
+  await checkOrbit(true)
   await page.setViewportSize({ width: 620, height: 720 })
   await categories.getByRole('button', { name: '自定义分类 12', exact: true }).click()
   await checkCenter()
   await check('flow: compact with custom categories', true)
+  await checkOrbit(true)
   await page.emulateMedia({ reducedMotion: 'reduce' })
-  await page.waitForFunction(() => document.querySelector('.category-flow')?.dataset.moving === 'false')
-  assert.equal(await orbit.evaluate(el => getComputedStyle(el).animationName), 'none')
+  await checkOrbit(false)
   await page.setViewportSize({ width: 1300, height: 800 })
   await categories.getByRole('button', { name: '场景', exact: true }).click()
   await checkCenter()

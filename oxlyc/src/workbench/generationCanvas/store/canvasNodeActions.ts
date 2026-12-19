@@ -323,25 +323,54 @@ export const createCanvasNodeActions: CanvasSliceCreator<CanvasNodeActions> = (s
       payload: { nodeId, position },
     })))
   },
-  deleteSelectedNodes: () => {
+  deleteSelectedNodes: (nodeIds) => {
     const currentState = get()
-    if (!currentState.selectedNodeIds.length) return
-    const removedIds = [...currentState.selectedNodeIds]
+    const requested = new Set(nodeIds ?? currentState.selectedNodeIds)
+    if (!requested.size) return 0
+    const removedIds = currentState.nodes.filter(node => requested.has(node.id)).map(node => node.id)
+    if (!removedIds.length) return 0
+    const removed = new Set(removedIds)
+    const touchedGroups = new Set<string>()
     beginNodeRemoval(currentState, removedIds)
+    const before = new Map(get().nodes.map(node => [node.id, node]))
     set((state) => {
-      const next = removeNodes(state.nodes, state.edges, state.selectedNodeIds)
+      const next = removeNodes(state.nodes, state.edges, removedIds)
       state.nodes = next.nodes
       state.edges = next.edges
       reconcileAutomaticImageModes(state.nodes, state.edges)
-      state.selectedNodeIds = []
+      for (const group of state.groups) {
+        const members = group.nodeIds.filter(id => !removed.has(id))
+        const inputs = group.inputLinks?.filter(link => !removed.has(link.sourceNodeId))
+        const outputs = group.outputLinks?.filter(link => !removed.has(link.targetNodeId))
+        if (members.length === group.nodeIds.length && inputs?.length === group.inputLinks?.length &&
+          outputs?.length === group.outputLinks?.length) continue
+        group.nodeIds = members
+        if (inputs) group.inputLinks = inputs
+        if (outputs) group.outputLinks = outputs
+        touchedGroups.add(group.id)
+      }
+      state.selectedNodeIds = state.selectedNodeIds.filter(id => !removed.has(id))
+      if (removed.has(state.pendingConnectionSourceId)) {
+        state.pendingConnectionSourceId = ''
+        state.pendingConnectionSourceSide = 'right'
+      }
       bumpPersistRevision(state)
       Object.assign(state, getHistoryFlags())
     })
     emitCanvasGesture([
       ...removedIds.map((nodeId) => ({ type: 'canvas.node.removed', payload: { nodeId } })),
-      ...automaticImageModeChangeEvents(currentState.nodes, get().nodes),
+      ...get().groups.filter(group => touchedGroups.has(group.id)).map(group => ({ type: 'canvas.group.updated', payload: { group } })),
+      // Replay removes one ID at a time. Record the final bindings and model
+      // mode so a second deleted copy cannot reappear as a reference choice.
+      ...get().nodes.flatMap(node => {
+        const old = before.get(node.id)
+        if (!old || (old.meta === node.meta && old.prompt === node.prompt)) return []
+        const patch = { meta: node.meta ?? null, ...(old.prompt !== node.prompt && { prompt: node.prompt ?? null }) }
+        return [{ type: 'canvas.node.updated', payload: { nodeId: node.id, patch } }]
+      }),
     ])
     reconcileTimelineForDeletedNodes(removedIds)
+    return removedIds.length
   },
   selectNode: (nodeId, additive = false) => {
     set((state) => {
@@ -724,31 +753,5 @@ export const createCanvasNodeActions: CanvasSliceCreator<CanvasNodeActions> = (s
     emitCanvasGesture([{ type: 'canvas.node.added', payload: { node: copiedNode } }])
     return copiedNode
   },
-  deleteNode: (nodeId) => {
-    const current = get()
-    if (!current.nodes.some((candidate) => candidate.id === nodeId)) return
-    beginNodeRemoval(current, [nodeId])
-    set((state) => {
-      const next = removeNodes(state.nodes, state.edges, [nodeId])
-      state.nodes = next.nodes
-      state.edges = next.edges
-      reconcileAutomaticImageModes(state.nodes, state.edges)
-      state.groups = state.groups.map((group) => ({
-        ...group,
-        nodeIds: group.nodeIds.filter((candidateNodeId) => candidateNodeId !== nodeId),
-      }))
-      state.selectedNodeIds = state.selectedNodeIds.filter((candidateNodeId) => candidateNodeId !== nodeId)
-      bumpPersistRevision(state)
-      Object.assign(state, getHistoryFlags())
-    })
-    // node.removed 只表达"删节点+其边"(deleteSelectedNodes 不清组,语义须分开);
-    // 本 action 还清理了组成员 → 发受影响组的后态(影子期不改 store 行为,只如实记账)。
-    const touchedGroups = get().groups.filter((group) => current.groups.some((before) => before.id === group.id && before.nodeIds.includes(nodeId)))
-    emitCanvasGesture([
-      { type: 'canvas.node.removed', payload: { nodeId } },
-      ...touchedGroups.map((group) => ({ type: 'canvas.group.updated', payload: { group } })),
-      ...automaticImageModeChangeEvents(current.nodes, get().nodes),
-    ])
-    reconcileTimelineForDeletedNodes([nodeId])
-  },
+  deleteNode: (nodeId) => { get().deleteSelectedNodes([nodeId]) },
 })

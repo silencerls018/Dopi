@@ -55,6 +55,7 @@ async function launch() {
   page = await app.firstWindow(); page.on('pageerror', error => errors.push(error.message))
   page.setDefaultTimeout(10000)
   await page.waitForLoadState('domcontentloaded')
+  await page.waitForFunction(() => typeof musicPlansReady !== 'undefined')
   await page.evaluate(() => musicPlansReady)
 }
 const planFile = id => path.join(root, 'music-plans', `${id}.json`)

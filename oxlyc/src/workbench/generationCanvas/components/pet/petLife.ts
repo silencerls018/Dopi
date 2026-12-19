@@ -1,4 +1,5 @@
 import type { PetPose } from './PetSprite'
+import type { PuppyFriend } from './puppyBond'
 import type { PetLine } from './petWords'
 import type { PetAction, PetElements, PetFrame, Lift } from './petFrames'
 import { petCardPlay } from './petCardPlay'
@@ -28,7 +29,7 @@ const typing = () => document.activeElement?.matches('input, textarea, [contente
 
 /** Movement owns the hit box. Expressive motion is local to the illustration
  * and never writes back to the path, timers or canvas store. */
-export function startPetLife({ host, layer, garden, actor, memory, show, onToy, onFloor, onDecorate, crowded, rig }: PetElements) {
+export function startPetLife({ host, layer, garden, actor, memory, show, onToy, onFloor, onDecorate, crowded, rig, puppy }: PetElements) {
   const motion = window.matchMedia('(prefers-reduced-motion: reduce)')
   const abort = new AbortController()
   const events = { signal: abort.signal }
@@ -52,6 +53,12 @@ export function startPetLife({ host, layer, garden, actor, memory, show, onToy, 
   let first = true
   let step = 0
   let performing = false
+  let duet: { cancel: () => void } | undefined
+  function endDuet() {
+    const previous = duet
+    duet = undefined
+    previous?.cancel()
+  }
   let chatting = false
   let phase: PetWorkPhase = 'idle'
   const wardrobe = createWardrobe()
@@ -119,6 +126,7 @@ export function startPetLife({ host, layer, garden, actor, memory, show, onToy, 
     place, followPath, delayed, stop: () => stop(), idle, refresh: () => refresh('ready'),
   })
   const stop = () => {
+    endDuet()
     delete actor.dataset.petApproaching
     if (post.active) { post.close(); menu = false }
     window.clearTimeout(pendingPat)
@@ -172,6 +180,7 @@ export function startPetLife({ host, layer, garden, actor, memory, show, onToy, 
   }
   function idle() {
     if (paused || menu || lift) return
+    endDuet()
     cover = reactToPointer = hiding = undefined
     cards.clear()
     if (!paused) layer.inert = false
@@ -187,6 +196,8 @@ export function startPetLife({ host, layer, garden, actor, memory, show, onToy, 
       perform('wake')
     } else if (activity) {
       workCycle(activity)
+    } else if (puppy?.current?.join()) {
+      return
     } else if (!motion.matches && leisure.rest(next)) return
     else if (hoverUntil > Date.now()) {
       pose('wink')
@@ -312,7 +323,8 @@ export function startPetLife({ host, layer, garden, actor, memory, show, onToy, 
     })
     const animation = startTravel(actor, path, length, time, hurry, !!impact)
     walk = animation
-    workTarget = purpose === 'work' || purpose === 'choice' ? target : undefined
+    if (!duet && (purpose === 'walk' || purpose === 'run' || purpose === 'home') && length > 78) puppy?.current?.stride(target)
+    workTarget = purpose === 'work' || purpose === 'choice' || duet ? target : undefined
     animation.onfinish = () => {
       if (walk !== animation) return
       place(target)
@@ -378,6 +390,7 @@ export function startPetLife({ host, layer, garden, actor, memory, show, onToy, 
     // cancellable timer leaves work, handoffs and user gestures in charge.
     if (actor.dataset.plasmaPose) { delayed(next, 200); return }
     if (refresh('ready')) return
+    if (puppy?.current?.join()) return
     // A quiet milestone can interrupt between rounds, never in mid-bite.
     // Keep the current interest so she can return to it after the prank.
     if (cards.playTrick()) return
@@ -403,7 +416,7 @@ export function startPetLife({ host, layer, garden, actor, memory, show, onToy, 
       bed.position()
       if (cards.toysFit(field)) { layer.inert = false; return true }
     }
-    const onSpot = performing && !workPose && !hiding && !cards.current && !menu && !cards.active
+    const onSpot = performing && !duet && !workPose && !hiding && !cards.current && !menu && !cards.active
     if (state === 'moving' && (onSpot || cards.playing || (workPose && (wardrobe.cue === 'script' || actor.dataset.petLinked)))) {
       layer.inert = true
       return true
@@ -636,6 +649,13 @@ export function startPetLife({ host, layer, garden, actor, memory, show, onToy, 
     if (paused || lift) return
     stop()
     menu = false
+    if (name === 'summon') {
+      // Close the menu before inviting her so the menu's busy guard does
+      // not reject the request. Keep the current pastime for after play.
+      memory.napUntil = 0
+      if (!puppy?.current?.summon()) idle()
+      return
+    }
     if (name === 'nap' || name === 'home') leisure.end()
     if (name === 'nap') {
       if (napping()) post.notice('dream')
@@ -657,7 +677,7 @@ export function startPetLife({ host, layer, garden, actor, memory, show, onToy, 
       post.notice('garden')
       quietUntil = Date.now() + 4200
       const home = field.home
-      const welcome = () => { performing = true; bed.play(false) }
+      const welcome = () => { performing = true; bed.play(false); puppy?.current?.welcome() }
       if (motion.matches || distance(feet, home) <= 1) {
         place(home)
         memory.feet = home
@@ -740,7 +760,10 @@ export function startPetLife({ host, layer, garden, actor, memory, show, onToy, 
     const x = pointer.x - feet.x
     const y = pointer.y - feet.y
     if (Math.abs(x) > 270 || y < -135 || y > 32 || typing() || !(e.target instanceof Element) ||
-      (!actor.contains(e.target) && e.target.closest('button, input, a, [role="button"], [data-node-id], [data-canvas-pointer-lock], [contenteditable]'))) {
+      // A wave beside Ranran can pass over the puppy or its post. Only
+      // unpressed moves reach here, so clicks still belong to those buttons.
+      (!actor.contains(e.target) && !e.target.closest('.garden-puppy') &&
+        e.target.closest('button, input, a, [role="button"], [data-node-id], [data-canvas-pointer-lock], [contenteditable]'))) {
       gestures.reset()
       return
     }
@@ -769,7 +792,10 @@ export function startPetLife({ host, layer, garden, actor, memory, show, onToy, 
     if (cards.visiting('screening', card.dataset.nodeId)) lastScreening = Date.now()
     else idle()
   }, { ...events, capture: true })
-  const unwatch = watchPetScene(host, refresh, () => cards.gripping, (event, nodeId) => {
+  const unwatch = watchPetScene(host, state => {
+    refresh(state)
+    puppy?.current?.scene(state)
+  }, () => cards.gripping, (event, nodeId) => {
     if (napping()) return
     if (leisure.active) { if (event === 'done') post.notice('studio'); return }
     if (chatting || phase === 'waiting') return false
@@ -788,7 +814,59 @@ export function startPetLife({ host, layer, garden, actor, memory, show, onToy, 
     pose('think', 'error')
     delayed(idle, 3150)
   })
+  const friend: PuppyFriend = {
+    get field() { return field },
+    get feet() { return feet },
+    get busy() {
+      return !!(abort.signal.aborted || paused || lift || press || menu || chatting || currentWork() || napping() ||
+        outsidePress || actor.dataset.petLinked || actor.dataset.plasmaPose || document.hidden)
+    },
+    get available() { return !this.busy && !duet && !performing && !walk && !cards.active && canSpeak() },
+    invite(manual, onCancel) {
+      if (this.busy || duet || (!manual && !this.available)) return
+      // Borrow a pause between rounds. Preserve her chosen 5–10 minute
+      // pastime and always allow work, drag, or a real conversation to win.
+      stop()
+      const token = { cancel: onCancel }
+      duet = token
+      performing = true
+      delayed(() => { stop(); idle() }, 40000)
+      return {
+        get active() { return duet === token && !friend.busy },
+        act(value, left, effect) { if (this.active && !walk) pose(value, undefined, effect, left) },
+        react(value, left, puppyBeat) {
+          if (this.active && !walk) show({ pose: value, left, puppyBeat })
+        },
+        pursue(path, arrived) {
+          let index = 0
+          const leg = () => {
+            if (duet !== token) return
+            if (!this.active) { stop(); idle(); return }
+            const target = path[index++]
+            if (!target) { arrived(); return }
+            if (motion.matches || distance(feet, target) < 1) {
+              place(target)
+              memory.feet = target
+              leg()
+              return
+            }
+            const ms = Math.max(160, distance(feet, target) * 3.7)
+            stroll(target, 'home', leg, ms)
+          }
+          leg()
+        },
+        run(to) {
+          if (!this.active || walk) return
+          stroll(to, 'home', () => { if (duet === token) pose('giggle', undefined, 'petals') })
+        },
+        done() {
+          if (duet === token) { duet = undefined; stop(); idle() }
+        },
+      }
+    },
+  }
   return {
+    friend,
     action, closeMenu, openLetter, respond: post.act,
     handed: () => { leisure.end(); stop(); post.notice('studio') },
     tickle() {
@@ -819,7 +897,7 @@ export function startPetLife({ host, layer, garden, actor, memory, show, onToy, 
         else requestChoice()
         return
       }
-      if (cards.gripping || (workTarget && !actor.dataset.petApproaching)) return
+      if (cards.gripping || (!duet && workTarget && !actor.dataset.petApproaching)) return
       if (cards.current && cards.current.occasion !== 'wander' && !chatting) return
       stop()
       idle()
@@ -835,7 +913,7 @@ export function startPetLife({ host, layer, garden, actor, memory, show, onToy, 
         memory.napUntil = 0
         if (phase === 'idle') workRound = 0
       }
-      if (!waking && (workTarget || (workPose && workPose !== 'idle' && workPose !== 'waiting'))) return
+      if (!waking && ((!duet && workTarget) || (workPose && workPose !== 'idle' && workPose !== 'waiting'))) return
       stop()
       idle()
     },

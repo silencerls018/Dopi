@@ -61,6 +61,9 @@ try {
   assert.equal(await page.locator('#localPlayerPanel').count(), 0)
   assert.equal(await opener.getAttribute('popovertarget'), null)
   assert.equal(await opener.getAttribute('aria-label'), '本地播放器')
+  const disc = opener.locator('img.player-disc')
+  assert.equal(await disc.getAttribute('src'), '../local-player/player-icon.svg')
+  await disc.evaluate(image => image.decode())
   const initialStatus = await page.locator('#status').textContent()
   await app.evaluate(() => { globalThis.block = true })
   await opener.click()
@@ -87,6 +90,7 @@ try {
     await app.evaluate(({ BrowserWindow }, width) => BrowserWindow.getAllWindows()[0].setContentSize(width, 440), width)
     await page.waitForFunction(width => Math.abs(window.innerWidth - width) <= 1, width)
     assert.ok(await opener.isVisible())
+    assert.ok(await disc.isVisible(), 'The record must remain visible when the text label is hidden')
     const overflow = await page.evaluate(() => {
       const elements = document.querySelectorAll('.brand, .header-tools button')
       let lastEdge = 0

@@ -30,9 +30,17 @@
   --audio-ink-filter: none;
   --audio-halo: #0c0b18ed;
 }
-.audio-waveform-player[data-audio-strip]:not([data-audio-node-drag]) {
-  border-radius: var(--oxlyc-radius);
-  background: var(--oxlyc-paper);
+.audio-tide { display: block; width: 100%; height: 100%; pointer-events: none; }
+:root .audio-waveform-player[data-palette] {
+  --audio-disc: linear-gradient(120deg, #ffffff66, #ffffff1a), var(--audio-pigment);
+  --audio-icon: #121526;
+  --audio-ink-filter: none;
+  color-scheme: light;
+}
+:root[data-mantine-color-scheme='dark'] .audio-waveform-player[data-palette],
+:root .audio-waveform-player[data-audio-immersive][data-palette] { color-scheme: dark; }
+.audio-waveform-player[data-palette] .audio-waveform-glow g {
+  filter: drop-shadow(0 0 3px color-mix(in srgb, var(--audio-accent) 68%, transparent));
 }
 .audio-waveform-player[data-audio-node-drag] {
   cursor: var(--generation-canvas-cursor-grab, grab);
@@ -183,28 +191,6 @@
   .audio-waveform-track:focus-visible { outline: 2px solid Highlight; }
 }
 .audio-waveform-player:not([data-waveform-status=ready]) .audio-waveform-display { visibility: hidden; }
-.audio-waveform-player[data-audio-strip] .audio-waveform-display ::part(canvases),
-.audio-waveform-player[data-audio-strip] .audio-waveform-display ::part(progress) {
-  filter: var(--audio-ink-filter);
-}
-.audio-waveform-player[data-audio-strip] .audio-waveform-display ::part(canvases) { opacity: .69; }
-.audio-waveform-player[data-audio-strip][data-at-edge] .audio-waveform-display ::part(cursor) { visibility: hidden; }
-.audio-waveform-player[data-audio-strip] .audio-waveform-display ::part(cursor) {
-  background: linear-gradient(transparent, var(--audio-pin) 20% 80%, transparent);
-  box-shadow: 0 0 5px var(--audio-pin);
-}
-.audio-waveform-player[data-audio-strip] .audio-waveform-display ::part(cursor)::after {
-  content: '';
-  position: absolute;
-  top: 50%;
-  left: 50%;
-  transform: translate(-50%, -50%);
-  width: 5px;
-  height: 5px;
-  border-radius: 50%;
-  background: var(--audio-pin);
-  box-shadow: 0 0 6px 1px var(--audio-pin);
-}
 .audio-waveform-hover-time {
   position: absolute;
   top: 100%;

@@ -18,9 +18,9 @@ function installFixtures({ ipcMain }, native, { beginCanvasAssistantTurn }, { cr
     runWorkBuddy: input => new Promise((resolve, reject) => {
       const { projectId, canvasId, threadId, signal } = input
       const key = 'workbuddy-' + audit.requests.length
-      audit.requests.push({ projectId, canvasId, threadId, key })
+      audit.requests.push({ projectId, canvasId, threadId, key, attachments: input.attachments?.map(file => file.url) })
       const scope = { projectId, canvasId, threadId, agent: 'workbuddy' }
-      const endTools = beginCanvasAssistantTurn(scope)
+      const endTools = beginCanvasAssistantTurn({ ...scope, message: input.message, attachments: input.attachments })
       const tools = createCanvasMcpClient(scope, signal)
       const abort = () => { endTools(); audit.cancelled.push(key); reject(Error('手动停止')) }
       signal.addEventListener('abort', abort, { once: true })
@@ -78,8 +78,8 @@ const app = await electron.launch({ executablePath: require('electron'), args: [
 try {
   const page = await app.firstWindow()
   page.setDefaultTimeout(12000)
-  await page.waitForLoadState('domcontentloaded')
-  const modes = ['hermes', 'workbuddy']
+  await page.waitForURL('**/index.html**', { waitUntil: 'domcontentloaded' })
+  const modes = ['workbuddy', 'hermes']
   const name = id => '跨项目验收 ' + id
   const button = text => page.getByRole('button', { name: text, exact: true })
   const input = page.getByRole('textbox', { name: '画布助手输入' })
@@ -128,20 +128,47 @@ try {
 
   for (const mode of modes) {
     const a = mode + '-A', b = mode + '-B'
+    const requestA = '请将「后台只修改甲项目」写回 ' + a + ' 节点的提示词。'
     const cancelled = () => app.evaluate(() => global.projectSwitchAudit.cancelled)
     const previousStops = await cancelled()
     await open(a)
-    const first = await begin(a + ' 的工作', a)
+    if (mode === 'workbuddy') {
+      // A history Back to the library URL keeps the active canvas mounted.
+      // Its draft and uploaded image must still belong to the same project.
+      await page.locator('input[aria-label="添加聊天文件"]').setInputFiles(path.join(root, 'resources/onboarding-demo/shot-2.jpg'))
+      const ready = page.locator('.canvas-assistant__composer [data-attachment-status="ready"]')
+      await ready.waitFor()
+      await input.fill(requestA)
+      await page.evaluate(() => new Promise(resolve => {
+        window.addEventListener('popstate', () => resolve(), { once: true })
+        history.back()
+      }))
+      await page.waitForFunction(id => location.hash.includes('projectId=' + id), a)
+      assert.equal(await input.inputValue(), requestA)
+      assert.equal(await ready.count(), 1)
+    }
+    const first = await begin(requestA, a)
+    if (mode === 'workbuddy') {
+      assert.equal(first.attachments?.length, 1)
+      assert.ok(first.attachments[0].startsWith('oxlyc-local://asset/' + a + '/'))
+    }
     await open(b)
     assert.deepEqual(await cancelled(), previousStops, '切换项目不能取消后台请求')
-    assert.equal(await message(a + ' 的工作').count(), 0)
+    assert.equal(await message(requestA).count(), 0)
     const second = await begin(b + ' 的工作', b)
     assert.notEqual(first.threadId, second.threadId)
     if (mode === 'workbuddy') {
-      const edited = await app.evaluate(async (_, { key, projectId }) => {
+      const edited = await app.evaluate(async (_, { key, projectId, requestA }) => {
         const tools = global.projectSwitchAudit.pending.get(key).tools
-        return tools.callTool('oxlyc_set_node_prompt', { projectId, nodeId: 'same-node', prompt: '后台只修改甲项目' })
-      }, { key: first.key, projectId: a })
+        const review = await tools.callTool('oxlyc_resolve_canvas_request', {
+          projectId, userQuote: requestA, effects: ['edit'], target: projectId, nodeIds: ['same-node'],
+        })
+        if (review.isError) return review
+        const original = await tools.callTool('oxlyc_read_canvas', { projectId, nodeId: 'same-node' })
+        if (original.isError) return original
+        const { version } = JSON.parse(original.content[0].text)
+        return tools.callTool('oxlyc_set_node_prompt', { projectId, nodeId: 'same-node', version, prompt: '后台只修改甲项目' })
+      }, { key: first.key, projectId: a, requestA })
       assert.ok(!edited.isError, JSON.stringify(edited.content))
       const prompts = await page.evaluate(async ids => Promise.all(ids.map(async id => {
         const project = await window.oxlycDesktop.projects.readAsync(id)
@@ -150,7 +177,7 @@ try {
       assert.deepEqual(prompts, ['后台只修改甲项目', b])
     }
     await open(a)
-    await message(a + ' 的工作').waitFor()
+    await message(requestA).waitFor()
     await button('停止回复').waitFor()
     assert.equal(await message(b + ' 的工作').count(), 0)
     await open(b)

@@ -1,51 +1,76 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 128 128">
+  <!-- A still of the player's rotating record, with the two reflections facing out. -->
   <defs>
-    <linearGradient id="rim" x2=".35" y2="1">
-      <stop stop-color="#f2f7fd"/>
-      <stop offset=".33" stop-color="#8c9eaf"/>
-      <stop offset=".65" stop-color="#465568"/>
-      <stop offset="1" stop-color="#9caaba"/>
+    <linearGradient id="vinyl" x2="0" y2="1">
+      <stop stop-color="#191a33"/>
+      <stop offset=".32" stop-color="#313451"/>
+      <stop offset=".64" stop-color="#2b2c47"/>
+      <stop offset="1" stop-color="#18182e"/>
     </linearGradient>
-    <radialGradient id="vinyl">
-      <stop stop-color="#090f18"/>
-      <stop offset=".54" stop-color="#111a27"/>
-      <stop offset=".89" stop-color="#223042"/>
-      <stop offset="1" stop-color="#0d1421"/>
+    <radialGradient id="pink" cx="0" cy="0" r="1" fx=".28" gradientUnits="userSpaceOnUse"
+        gradientTransform="translate(9 69) rotate(-5) scale(60 35)">
+      <stop stop-color="#fbc0e7"/>
+      <stop offset=".22" stop-color="#e2a4da"/>
+      <stop offset=".55" stop-color="#a161a6" stop-opacity=".86"/>
+      <stop offset="1" stop-color="#6f477c" stop-opacity="0"/>
     </radialGradient>
-    <linearGradient id="shine" x1=".05" y1=".91" x2=".92" y2=".08">
-      <stop stop-color="#a8becf" stop-opacity="0"/>
-      <stop offset=".5" stop-color="#c4d8ee" stop-opacity=".44"/>
-      <stop offset="1" stop-color="#a8becf" stop-opacity="0"/>
+    <radialGradient id="blue" cx="0" cy="0" r="1" fx=".28" gradientUnits="userSpaceOnUse"
+        gradientTransform="translate(119 59) rotate(175) scale(60 35)">
+      <stop stop-color="#a5f3ff"/>
+      <stop offset=".22" stop-color="#88d9ec"/>
+      <stop offset=".55" stop-color="#527ba5" stop-opacity=".84"/>
+      <stop offset="1" stop-color="#404364" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="rim" x1="0" y1="0" x2=".4" y2="1">
+      <stop stop-color="#8a91be"/>
+      <stop offset=".37" stop-color="#555b85"/>
+      <stop offset=".68" stop-color="#414569"/>
+      <stop offset="1" stop-color="#7078a2"/>
     </linearGradient>
-    <linearGradient id="label" x1=".23" x2=".73" y2="1">
-      <stop stop-color="#efffa6"/>
-      <stop offset=".55" stop-color="#c2ee67"/>
-      <stop offset="1" stop-color="#7dc94b"/>
+    <linearGradient id="label" x1="0" y1=".12" x2="1" y2=".88">
+      <stop stop-color="#7de5e7"/>
+      <stop offset=".37" stop-color="#a1c1ff"/>
+      <stop offset=".7" stop-color="#c7abff"/>
+      <stop offset="1" stop-color="#f4b3d7"/>
     </linearGradient>
-    <path id="glint" d="M64 64 7 50A59 59 0 0 1 47 7Z" fill="url(#shine)"/>
+    <radialGradient id="edge">
+      <stop offset=".8" stop-color="#111529" stop-opacity="0"/>
+      <stop offset=".96" stop-color="#111529" stop-opacity=".3"/>
+      <stop offset="1" stop-color="#111529" stop-opacity=".9"/>
+    </radialGradient>
   </defs>
   <style>
-    @media (max-width: 40px) {
-      .grooves { display:none }
-      .center { transform-origin:64px 64px; transform:scale(1.14) }
+    /* Keep small title-bar sizes free of moiré and the spindle hole legible. */
+    @media (max-width: 48px) {
+      .fine { display:none }
+      .grooves { stroke-width:3 }
+    }
+    @media (max-width: 24px) {
+      .grooves { stroke-opacity:.18 }
+      .label { transform-origin:64px 64px; transform:scale(1.13) }
     }
   </style>
-  <circle cx="64" cy="64" r="62" fill="url(#rim)" stroke="#232f3c" stroke-width="1.5"/>
-  <circle cx="64" cy="64" r="59" fill="url(#vinyl)"/>
-  <use href="#glint"/>
-  <use href="#glint" transform="rotate(180 64 64)" opacity=".72"/>
-  <g class="grooves" fill="none" stroke="#bdcfe0" stroke-width=".65" opacity=".26">
-    <circle cx="64" cy="64" r="56"/>
-    <circle cx="64" cy="64" r="53"/>
+  <circle cx="64" cy="64" r="63" fill="url(#rim)"/>
+  <circle cx="64" cy="64" r="61" fill="url(#vinyl)"/>
+  <circle cx="64" cy="64" r="61" fill="url(#pink)"/>
+  <circle cx="64" cy="64" r="61" fill="url(#blue)"/>
+  <g class="grooves" stroke="#11152d" stroke-width="1.65" stroke-opacity=".36" fill="none">
+    <circle cx="64" cy="64" r="57"/>
     <circle cx="64" cy="64" r="50"/>
-    <circle cx="64" cy="64" r="46"/>
     <circle cx="64" cy="64" r="43"/>
-    <circle cx="64" cy="64" r="40"/>
-    <circle cx="64" cy="64" r="37"/>
+    <circle cx="64" cy="64" r="36"/>
+    <circle cx="64" cy="64" r="29"/>
+    <g class="fine">
+      <circle cx="64" cy="64" r="53.5"/>
+      <circle cx="64" cy="64" r="46.5"/>
+      <circle cx="64" cy="64" r="39.5"/>
+      <circle cx="64" cy="64" r="32.5"/>
+      <circle cx="64" cy="64" r="25.5"/>
+    </g>
   </g>
-  <g class="center">
-    <circle cx="64" cy="64" r="33" fill="url(#label)" stroke="#0e1723" stroke-width="2"/>
-    <circle cx="64" cy="64" r="31" fill="none" stroke="#f5ffd3" stroke-opacity=".56"/>
-    <path d="M54 49Q54 45 58 47L82 61Q87 64 82 67L58 81Q54 83 54 79Z" fill="#162232"/>
+  <circle cx="64" cy="64" r="61" fill="url(#edge)"/>
+  <g class="label">
+    <circle cx="64" cy="64" r="23.5" fill="url(#label)"/>
+    <circle cx="64" cy="64" r="6.3" fill="#29263d"/>
   </g>
 </svg>

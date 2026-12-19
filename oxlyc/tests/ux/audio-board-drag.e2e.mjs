@@ -45,6 +45,7 @@ await withProductionFixture('tests/ux/audio-board-drag.fixture.tsx', 'audio-boar
   page.setDefaultTimeout(6000)
   await page.setViewportSize({ width: 1260, height: 750 })
   await page.emulateMedia({ reducedMotion: 'no-preference' })
+  let generatedColors
   for (const view of ['generated', 'audio']) {
     await page.goto(view === 'audio' ? base + '?library&light' : base)
     const board = page.locator('[data-canvas-orb-board="' + view + '"]')
@@ -54,6 +55,12 @@ await withProductionFixture('tests/ux/audio-board-drag.fixture.tsx', 'audio-boar
     const world = board.locator('[data-orb-board-world]')
     await other.locator('[data-waveform-status=ready]').waitFor()
     await card.locator('[data-waveform-status=ready]').waitFor()
+    const colors = () => cards.locator('.audio-waveform-player').evaluateAll(nodes => nodes.map(n => n.dataset.palette))
+    const initialColors = await colors()
+    assert.ok(initialColors.every(Boolean))
+    assert.equal(new Set(initialColors).size, 2)
+    if (view === 'generated') generatedColors = initialColors
+    else assert.deepEqual(initialColors, generatedColors, 'Asset and result boards share the same colors across themes')
     const camera = await world.getAttribute('style')
     const initial = await card.boundingBox()
     const lowerEdge = () => page.mouse.move(initial.x + initial.width / 2, initial.y + initial.height - 6)
@@ -116,6 +123,7 @@ await withProductionFixture('tests/ux/audio-board-drag.fixture.tsx', 'audio-boar
       return Math.abs(moved.x - x - 65) < 2 && Math.abs(moved.y - y - 48) < 2
     }, [await card.elementHandle(), initial.x, initial.y])
     assert.equal(await media.evaluate(a => a.currentTime), time, 'moving a card cannot seek')
+    assert.deepEqual(await colors(), initialColors, 'Moving and seeking leave clip palettes unchanged')
     assert.equal(await media.evaluate(a => a.paused), true)
     assert.equal(await world.getAttribute('style'), camera, 'media interactions do not pan the board')
     assert.equal(await card.getAttribute('data-selected'), 'true')

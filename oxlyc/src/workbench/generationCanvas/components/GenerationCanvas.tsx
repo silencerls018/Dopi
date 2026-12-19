@@ -160,7 +160,6 @@ export default function GenerationCanvas({ readOnly = false }: GenerationCanvasP
   const addNode = useGenerationCanvasStore((state) => state.addNode)
   const clearSelection = useGenerationCanvasStore((state) => state.clearSelection)
   const selectNodesInRect = useGenerationCanvasStore((state) => state.selectNodesInRect)
-  const deleteSelectedNodes = useGenerationCanvasStore((state) => state.deleteSelectedNodes)
   const copySelectedNodes = useGenerationCanvasStore((state) => state.copySelectedNodes)
   const pasteNodes = useGenerationCanvasStore((state) => state.pasteNodes)
   const selectNode = useGenerationCanvasStore((state) => state.selectNode)
@@ -390,7 +389,6 @@ export default function GenerationCanvas({ readOnly = false }: GenerationCanvasP
     activeCategoryId,
     setActiveEdge,
     cancelConnection,
-    deleteSelectedNodes,
     groupSelectedNodes: handleGroupSelectedNodes,
     promptGroupSelectedNodes: handlePromptGroupSelectedNodes,
     ungroupSelectedNodes: handleUngroupSelectedNodes,

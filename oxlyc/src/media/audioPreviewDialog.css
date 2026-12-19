@@ -1,0 +1,249 @@
+.audio-preview-dialog {
+  --gutter: clamp(22px, 4.55vw, 115px);
+  --transport: clamp(44px, 8.7vh, 132px);
+  --button: clamp(50px, min(4.8vw, 8.7vh), 80px);
+  --skip: calc(var(--button) / 2 + clamp(34px, 3.2vw, 56px));
+  --level-width: clamp(76px, 7.25vw, 120px);
+  --top: clamp(10px, 5vh, 75px);
+  --ruler: 78%;
+  --track-top: 19%;
+  --track-height: 56%;
+  --oxlyc-focus: #a9d7ff;
+  position: fixed;
+  inset: 0;
+  margin: 0;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  padding: 0;
+  border: 0;
+  overflow: hidden;
+  overscroll-behavior: contain;
+  user-select: none;
+  color-scheme: dark;
+  color: #dce5fa;
+  background:
+    radial-gradient(ellipse 55% 50% at 15% 47%, #006e9516, transparent 66%),
+    radial-gradient(ellipse 52% 56% at 83% 44%, #a22f7a0f, transparent 60%),
+    radial-gradient(ellipse 80% 90% at 50% 44%, #0a0b19 0%, #050711 44%, #04050a 78%);
+}
+.audio-preview-dialog::backdrop { background: #04050c; }
+.audio-preview-mark {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  top: var(--top);
+  left: var(--gutter);
+  height: 44px;
+  gap: 12px;
+  color: #f6f6ff;
+  font: 600 26px/1 "Segoe UI", sans-serif;
+  letter-spacing: -1px;
+  pointer-events: none;
+}
+.audio-preview-mark svg { width: 48px; height: 32px; filter: drop-shadow(0 0 8px #a47eff49); }
+.audio-preview-dialog > button {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  width: 42px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  color: #b0b7cf;
+  cursor: pointer;
+}
+.audio-preview-dialog > button:hover { color: white; background: #ffffff09; }
+.audio-preview-dialog > :is(button, input):focus-visible { outline: 2px solid var(--oxlyc-focus); outline-offset: 2px; }
+.audio-preview-close { top: var(--top); right: calc(var(--gutter) - 10px); }
+.audio-preview-skip, .audio-preview-loop, .audio-preview-volume {
+  bottom: var(--transport);
+  transform: translateY(50%);
+}
+.audio-preview-skip[data-direction="-5"] { right: calc(50% + var(--skip) - 21px); }
+.audio-preview-skip[data-direction="5"] { left: calc(50% + var(--skip) - 21px); }
+.audio-preview-skip svg { width: 25px; height: 25px; }
+.audio-preview-loop { right: calc(var(--gutter) + var(--level-width) + 66px); }
+.audio-preview-loop svg { width: 20px; height: 20px; }
+.audio-preview-dialog .audio-preview-loop[aria-pressed="true"] { color: #a6e8ff; background: #9fc8ff18; }
+.audio-preview-volume {
+  position: absolute;
+  appearance: none;
+  width: var(--level-width);
+  height: 30px;
+  right: var(--gutter);
+  padding: 0;
+  margin: 0;
+  cursor: pointer;
+  background: linear-gradient(90deg, #bbc7e4 var(--level), #3d425b var(--level)) 0 50%/100% 2px no-repeat;
+}
+.audio-preview-volume::-webkit-slider-thumb {
+  appearance: none;
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  background: #e4ecff;
+}
+.audio-preview-volume::-moz-range-thumb {
+  width: 11px;
+  height: 11px;
+  border: 0;
+  border-radius: 50%;
+  background: #e4ecff;
+}
+
+/* Keep the seek surface and the shared player's controls as the only pointer targets. */
+.audio-preview-dialog .audio-waveform-player[data-audio-immersive][data-audio-strip] {
+  display: block;
+  padding: 0;
+  pointer-events: none;
+  background: transparent;
+  color: inherit;
+  --audio-ink-filter: none;
+  --audio-accent: #c5e8ff;
+  --audio-pin: #fff9fa;
+  --audio-halo: #0c0b18ed;
+  --audio-tint: #b2b1ff2b;
+}
+.audio-preview-dialog .audio-waveform-main { height: 100%; }
+.audio-preview-dialog .audio-waveform-track {
+  position: absolute;
+  inset: var(--track-top) var(--gutter) auto;
+  height: var(--track-height);
+  pointer-events: auto;
+  cursor: ew-resize;
+}
+.audio-preview-dialog .audio-waveform-display {
+  pointer-events: none;
+  /* Fade only the outer glow. Keep both ends of the timeline visible and seekable. */
+  mask-image: linear-gradient(transparent, #000 5% 95%, transparent),
+    radial-gradient(ellipse 50% 63% at center, #000 88%, transparent),
+    linear-gradient(transparent 42%, #000 49% 51%, transparent 58%);
+  mask-composite: intersect, add;
+}
+.audio-preview-dialog .audio-waveform-player button { pointer-events: auto; }
+.audio-preview-dialog .audio-waveform-caption { display: contents; }
+.audio-preview-dialog .audio-waveform-name {
+  position: absolute;
+  left: var(--gutter);
+  max-width: 30%;
+  bottom: var(--transport);
+  transform: translateY(50%);
+  color: #f4f5ff;
+  font-size: clamp(18px, 1.75vw, 32px);
+  line-height: 1.35;
+  letter-spacing: .035em;
+  pointer-events: auto;
+}
+.audio-preview-dialog .audio-waveform-time {
+  position: absolute;
+  inset: var(--ruler) var(--gutter) auto;
+  padding-top: 12px;
+  justify-content: space-between;
+  font: 400 clamp(13px, 1.08vw, 20px)/1.1 "Bahnschrift", "Segoe UI", sans-serif;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: .045em;
+  color: #ddf5ff;
+}
+.audio-preview-dialog .audio-waveform-time > span:last-child { color: #afb6cd; }
+.audio-preview-dialog .audio-waveform-time i { display: none; }
+.audio-preview-dialog .audio-waveform-time::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: -10px;
+  height: 10px;
+  background:
+    linear-gradient(90deg, #d7e7ff6b 1px, transparent 1px) 0 100% / calc(100% / 32) 9px repeat-x,
+    linear-gradient(90deg, #d7e7ff45 1px, transparent 1px) 0 100% / calc(100% / 128) 4px repeat-x;
+  border-right: 1px solid #d7e7ff50;
+}
+.audio-preview-dialog .audio-waveform-player .audio-waveform-toggle {
+  position: absolute;
+  bottom: var(--transport);
+  left: 50%;
+  transform: translate(-50%, 50%);
+  width: var(--button);
+  height: var(--button);
+  background: linear-gradient(128deg, #fbffff, #c6eaff 35%, #cdc5ff 66%, #ffd5ee);
+  box-shadow: inset 0 0 0 1px #ffffff75, 0 0 26px #a5b4f834, 0 0 5px #a5b4f852;
+  color: #13152b;
+}
+.audio-preview-dialog .audio-waveform-player[data-palette] .audio-waveform-toggle {
+  background: var(--audio-disc);
+  box-shadow: inset 0 0 0 1px #ffffff75, 0 0 26px var(--audio-tint), 0 0 5px var(--audio-tint);
+}
+.audio-preview-dialog .audio-waveform-toggle::before {
+  content: '';
+  position: absolute;
+  inset: -6px;
+  border: 1px solid #bdcdfe33;
+  border-radius: 50%;
+}
+.audio-preview-dialog .audio-waveform-toggle svg { width: 50%; height: 50%; fill: currentColor; stroke: none; }
+.audio-preview-dialog .audio-waveform-tools {
+  position: absolute;
+  bottom: var(--transport);
+  transform: translateY(50%);
+  right: calc(var(--gutter) + var(--level-width) + 8px);
+  width: 42px;
+  height: 44px;
+}
+.audio-preview-dialog .audio-waveform-player .audio-waveform-mute { width: 42px; height: 42px; color: #bcc6dd; }
+.audio-preview-dialog .audio-waveform-mute svg { width: 20px; height: 20px; }
+.audio-preview-dialog .audio-waveform-notice {
+  inset: var(--ruler) 12% auto;
+  text-align: center;
+  font-size: 12px;
+  line-height: 18px;
+  color: #afb6cd;
+}
+.audio-preview-dialog .audio-waveform-hover-time {
+  top: 93%;
+  background: #e0e9ff;
+  color: #15182a;
+  padding: 2px 6px;
+  font-size: 13px;
+}
+.audio-preview-dialog .audio-waveform-hover-time::before {
+  height: var(--preview-cursor, 48vh);
+  width: 1px;
+  border: 0;
+  background: linear-gradient(transparent, #dbeeffc4);
+}
+
+@media (max-width: 710px) {
+  .audio-preview-dialog { --level-width: 0px; --skip: 55px; }
+  .audio-preview-dialog .audio-waveform-name { max-width: 26%; }
+  .audio-preview-dialog .audio-waveform-tools { right: calc(var(--gutter) - 10px); }
+  .audio-preview-loop { right: calc(var(--gutter) + 36px); }
+  .audio-preview-volume { display: none; }
+}
+@media (max-width: 570px) {
+  .audio-preview-dialog { --track-top: 27%; --track-height: 41%; --ruler: 71%; --preview-cursor: 35vh; }
+  .audio-preview-mark { gap: 6px; font-size: 21px; }
+  .audio-preview-mark svg { width: 35px; }
+  .audio-preview-dialog .audio-waveform-name {
+    inset: 20% var(--gutter) auto;
+    max-width: none;
+    text-align: center;
+    transform: translateY(-50%);
+  }
+  .audio-preview-loop { left: calc(var(--gutter) - 10px); right: auto; }
+}
+@media (max-height: 570px) {
+  .audio-preview-dialog {
+    --top: 4px; --transport: max(34px, 11%); --button: 42px; --ruler: 71%;
+    --track-height: 46%; --track-top: 21%; --preview-cursor: 39vh;
+  }
+  .audio-preview-mark { font-size: 20px; }
+  .audio-preview-mark svg { width: 32px; }
+}
+@media (max-height: 570px) and (max-width: 570px) {
+  .audio-preview-mark { display: none; }
+  .audio-preview-dialog .audio-waveform-name { inset: 25px 60px auto; }
+}

@@ -1,4 +1,5 @@
 import type { PetPose } from './PetSprite'
+import type { PuppyBeat, PuppyEvents } from './puppyBond'
 import type { Pastime } from './petPastimes'
 import type { PetRigInput } from './petMotion'
 import type { PetLine } from './petWords'
@@ -16,10 +17,11 @@ import type { Snack } from './petGnaw'
 import type { VisitFrame } from './petVisits'
 import type { Beat, PeekPhase, PetStory, PlayMemory } from './petStories'
 
-export type PetAction = 'home' | 'pat' | 'nap' | 'off'
-export type PetMemory = PlayMemory & { feet?: PetPoint; napUntil?: number; greeted?: boolean; lastAside?: number; bunny?: boolean; flower?: Choice }
+export type PetAction = 'home' | 'pat' | 'nap' | 'off' | 'summon'
+export type PetMemory = PlayMemory & { feet?: PetPoint; napUntil?: number; greeted?: boolean; lastAside?: number; bunny?: boolean; flower?: Choice; puppyLoose?: boolean }
 export type PetFrame = {
   pose: PetPose
+  puppyBeat?: PuppyBeat
   pastime?: Pastime
   work?: PetWorkPhase
   look?: WorkLook
@@ -50,6 +52,7 @@ export type PetFrame = {
 }
 
 export type PetElements = {
+  puppy?: { current: PuppyEvents | undefined }
   rig: PetRigInput
   host: HTMLElement
   layer: HTMLElement

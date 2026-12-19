@@ -3,7 +3,8 @@ export const PET_NAME = '冉冉'
 const zh = {
   open: '打开画布助手', garden: '叫她回花圃', actions: '画布助手',
   nap: '眯十分钟', wake: '叫醒她', home: '回花圃', off: '普通模式', close: '收起互动',
-  howTo: '双击聊天，拖给我节点或文件，也可以拉线到我身上。',
+  summon: '召唤小白', unlockPuppy: '先点笼门放小白出来。', puppyBusy: '等我忙完再陪小白玩。', puppySpace: '挪出一点空地，小白就能来玩啦。',
+  howTo: '双击聊天，也可以拖给我节点、文件或连线。',
   hint: '单击摸头，双击聊天，拖动可以拎起我',
   catchMe: '松手，我来接！',
   tieRibbon: '松手，系个蝴蝶结！',
@@ -63,6 +64,7 @@ type PetCopy = { [K in keyof typeof zh]: (typeof zh)[K] }
 const en: PetCopy = {
   open: 'Open canvas assistant', garden: 'Call her back to the garden', actions: 'Canvas assistant',
   nap: 'Nap 10 min', wake: 'Wake up', home: 'Garden', off: 'Regular mode', close: 'Close menu',
+  summon: 'Call Xiaobai', unlockPuppy: 'Click the cage to let Xiaobai out first.', puppyBusy: 'We can play when I’m free.', puppySpace: 'Make some room for Xiaobai to play.',
   howTo: 'Double-click to chat, drop a node or file, or drag a connection to me.',
   hint: 'Click to pat, double-click to chat or drag to pick me up',
   catchMe: 'Drop it, I’m ready!',

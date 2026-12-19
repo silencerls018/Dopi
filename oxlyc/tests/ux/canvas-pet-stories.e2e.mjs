@@ -1,4 +1,5 @@
 // node tests/ux/canvas-pet-stories.e2e.mjs — the production pet, canvas and a local mock desktop.
+/* global document, window, MutationObserver */
 import assert from 'node:assert/strict'
 import path from 'node:path'
 import { withProductionFixture } from './productionFixture.mjs'
@@ -82,7 +83,7 @@ await withProductionFixture('tests/ux/canvas-pet.fixture.tsx', 'canvas-pet-stori
   await pet.click({ button: 'right' })
   await action('off').waitFor()
   assert.deepEqual(await page.locator('[data-pet-action]').evaluateAll(buttons => buttons.map(b => b.dataset.petAction).sort()),
-    ['home', 'nap', 'off'], 'Unscripted play stays out of the context menu')
+    ['home', 'nap', 'off', 'summon'], 'Summon is the only game control in the context menu')
   await captureMenu('menu')
   await page.keyboard.press('Escape')
   await page.mouse.move(20, 140)
@@ -127,6 +128,7 @@ await withProductionFixture('tests/ux/canvas-pet.fixture.tsx', 'canvas-pet-stori
 
   const waving = await openScene()
   const origin = await pet.boundingBox()
+  // Waving to the left crosses Xiaobai's bed and post.
   await gesture(origin, [-57, -117, -57, -117, -57], 48)
   await story('hello')
   await checkScene(waving)

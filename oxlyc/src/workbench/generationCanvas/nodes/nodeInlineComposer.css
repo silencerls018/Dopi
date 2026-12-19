@@ -179,6 +179,12 @@
   width: 18px;
   height: 18px;
 }
+/* Selection can mount the pin between pointerdown and click. Reserve the
+   top-right corner for preview and mirror the pin above the play button. */
+[data-audio-strip-node]:has(.audio-waveform-preview) > .node-composer-pin {
+  right: auto;
+  left: 17px;
+}
 .node-crop-actions > .node-composer-pin {
   position: static;
   width: 32px;

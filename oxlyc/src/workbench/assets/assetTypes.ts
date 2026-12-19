@@ -56,6 +56,13 @@ export type AssetRef = {
   origin: AssetOrigin
 }
 
+// The same canvas result has different list IDs in the project browser and
+// the results board. Use the owning node for its primary recording in both.
+export function audioAssetPaletteKey(asset: Pick<AssetRef, 'id' | 'ownerNodeId' | 'ownerResultId' | 'isHistoricalResult'>): string {
+  if (!asset.ownerNodeId) return asset.id
+  return asset.isHistoricalResult && asset.ownerResultId ? `${asset.ownerNodeId}:${asset.ownerResultId}` : asset.ownerNodeId
+}
+
 export function audioDisplayName(name: string): string {
   return name.trim().replace(/\.(?:wav|wave|mp3|m4a|aac|ogg|oga|opus|flac|aif|aiff|wma|amr|ac3|webm)$/i, '').trim()
 }

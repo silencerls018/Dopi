@@ -74,7 +74,8 @@ export type CanvasNodeActions = {
   tidyCategory: (categoryId: string, targetAspect: number, mode?: TidyLayoutMode) => TidyLayoutSummary
   applyLayoutPositions: (positions: ReadonlyMap<string, { x: number; y: number }>) => void
   tidySelectedNodes: (nodeIds: readonly string[], mode: SelectionTidyMode) => SelectionTidyResult
-  deleteSelectedNodes: () => void
+  /** 允许快捷键和右键菜单传入当前选区。整批共用一次删除和撤销。 */
+  deleteSelectedNodes: (nodeIds?: readonly string[]) => number
   selectNode: (nodeId: string, additive?: boolean) => void
   selectNodes: (nodeIds: readonly string[]) => void
   clearSelection: () => void

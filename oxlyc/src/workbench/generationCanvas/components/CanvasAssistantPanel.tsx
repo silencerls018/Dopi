@@ -292,8 +292,12 @@ export default function CanvasAssistantPanel({ onCollapsedChange, petFocus, petC
     || (invalidContext ? '之前选择的上下文档位已不可用，请在模型设置中重新选择或恢复自动。' : '')
     || (missingSkills ? '有已选择的 Skill 不可用，请移除后重选。' : '')
 
-  const { showScrollToBottom, scrollToBottom } = useChatAutoScroll({ scrollRef, messages: visibleMessages,
-    contextKey: JSON.stringify([owner, activeThreadId, preview?.id, floating && choiceKey]), disabled: collapsed })
+  const { showScrollToBottom, scrollToBottom } = useChatAutoScroll({ scrollRef, disabled: collapsed,
+    contextKey: JSON.stringify([owner, activeThreadId, preview?.id, !!floating]) })
+  const onDirectSubmit = React.useCallback(() => {
+    setPreview(null)
+    scrollToBottom()
+  }, [scrollToBottom])
   React.useEffect(() => { onCollapsedChange?.(dockClosed) }, [dockClosed, onCollapsedChange])
   const reactToChat = floating?.react
   const lastStatus = visibleMessages.at(-1)?.status
@@ -311,7 +315,7 @@ export default function CanvasAssistantPanel({ onCollapsedChange, petFocus, petC
   const { submit, canSendQueued } = useCanvasMessageSubmit({
     projectId, canvasId, roleId, activeThreadId, paused, native, agent, selectedModel, reasoningEffort, contextWindow,
     hermesModel: hermesOptions.choice, availableSkills: options.skills, nextSkill, files, currentAccount,
-    readConnection, getDraft, setDraft, setPreview, setQueueError, trackPetTurn,
+    readConnection, getDraft, setDraft, onDirectSubmit, setQueueError, trackPetTurn,
   })
 
   const sendDraft = (text: string) => {

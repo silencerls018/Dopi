@@ -71,10 +71,23 @@ try {
   const time = () => page.locator('#audio').evaluate(a => a.currentTime)
   const start = await time()
   await page.locator('#language').selectOption('en')
+  await page.evaluate(() => {
+    window.playerVisible = true
+    window.localPlayer.onSignalVisibility(visible => { window.playerVisible = visible })
+  })
   await player.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].minimize())
+  await page.waitForFunction(() => !window.playerVisible, null, { polling:50 })
+  const position = () => page.locator('#waveform').getAttribute('aria-valuenow')
+  const frozen = await position()
+  await page.waitForFunction(from => document.querySelector('#audio').currentTime > from + 1.2,
+    await time(), { polling:50 })
+  assert.equal(await position(), frozen, 'minimizing stops drawing while the music continues')
   await studio.locator('#openLocalPlayer').click()
   await studio.waitForFunction(() => !document.querySelector('#openLocalPlayer').hasAttribute('aria-busy'))
   assert.equal(await player.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].isMinimized()), false)
+  await page.waitForFunction(() => window.playerVisible &&
+    Math.abs(Number(document.querySelector('#waveform').getAttribute('aria-valuenow')) -
+      document.querySelector('#audio').currentTime) < .2)
   assert.equal(await page.locator('#language').inputValue(), 'en')
   assert.equal(await page.locator('#audio').evaluate(a => a.paused), false)
   assert.ok(await time() >= start)
@@ -84,18 +97,32 @@ try {
   await page.waitForFunction(start => document.querySelector('#audio').currentTime > start + .5, start)
   await page.waitForFunction(() => {
     const canvas = document.querySelector('#meter')
-    const rgba = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data
-    for (let i = 0; i < rgba.length; i += 4) {
-      if (rgba[i + 1] > rgba[i] + 35 && rgba[i + 3] > 180) return true
-    }
-    return false
+    if (canvas.width < 4 || canvas.height < 2) return false
+    // Both channels must light up regardless of the active theme's meter hue.
+    const ctx = canvas.getContext('2d')
+    return [.25,.75].every(row => {
+      const left = Math.floor(canvas.width * .3)
+      const rgba = ctx.getImageData(left, Math.floor(canvas.height * row), left, 1).data
+      let lit = 0
+      for (let i = 0; i < rgba.length; i += 4) {
+        const [r,g,b,a] = rgba.subarray(i,i+4)
+        if (a > 180 && Math.max(r,g,b) - Math.min(r,g,b) > 35) lit++
+      }
+      return lit > left / 2
+    })
   })
   await page.screenshot({ path: path.join(output, 'zh.png') })
   await page.locator('#play').click()
   await page.waitForFunction(() => document.querySelector('#audio').paused)
   const box = await page.locator('#waveform').boundingBox()
   await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2)
-  await page.waitForFunction(() => Math.abs(document.querySelector('#audio').currentTime - 15) < 1)
+  await page.waitForFunction(() => {
+    const audio = document.querySelector('#audio')
+    return !audio.paused && Math.abs(audio.currentTime - 15) < 1
+  })
+  await page.locator('#play').click()
+  await page.waitForFunction(() => document.querySelector('#audio').paused)
+  await page.locator('#audio').evaluate(a => { a.currentTime = 15 })
   await page.locator('#setA').click()
   await page.locator('#audio').evaluate(a => { a.currentTime = 16 })
   await page.locator('#setB').click()
@@ -106,6 +133,7 @@ try {
   await page.locator('#next').click()
   await page.waitForFunction(() => document.querySelector('#trackTitle').textContent.includes('02'))
   await page.locator('#spectrumMode').click()
+  assert.equal(await page.locator('#spectrumMode').getAttribute('aria-pressed'), 'true')
   await page.locator('#language').selectOption('en')
   await page.waitForTimeout(400)
   await page.screenshot({ path: path.join(output, 'en.png') })

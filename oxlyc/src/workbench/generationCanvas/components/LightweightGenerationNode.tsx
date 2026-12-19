@@ -49,13 +49,12 @@ function LightweightGenerationNodeImpl({
   const visualTagColor = visualTag ? NODE_VISUAL_TAG_COLORS[visualTag] : undefined
   const visualTagMenu = useNodeVisualTagMenu({ nodeId: node.id, disabled: readOnly, revealTarget: resolveNodeLocalFile(node) })
   const pointerCleanup = React.useRef<(() => void) | null>(null)
-  const additiveRef = React.useRef(false)
   // Actions are stable; an overview card needs no subscription to the full graph.
   const actions = useGenerationCanvasStore.getState()
   const drag = useNodeDragResize({
     node, selected, readOnly, isMultiSelectActive: actions.selectedNodeIds.length > 1,
     sizeBounds: getNodeSizeBounds(node.kind, node.meta), visualSize,
-    selectNode: (id, additive) => onSelect(id, additive || additiveRef.current),
+    selectNode: (id, additive) => onSelect(id, !!additive),
     captureHistory: actions.captureHistory, moveNode: actions.moveNode,
     moveSelectedNodes: actions.moveSelectedNodes, updateNode: actions.updateNode,
     commitPersistedChange: actions.commitPersistedChange,
@@ -104,8 +103,7 @@ function LightweightGenerationNodeImpl({
       onPointerDown={(event) => {
         if (event.button !== 0) return
         event.stopPropagation()
-        additiveRef.current = event.shiftKey || event.metaKey || event.ctrlKey
-        if (readOnly) { onSelect(node.id, additiveRef.current); return }
+        if (readOnly) { drag.handlePointerDown(event); return }
         onInteractionChange(node.id)
         drag.handlePointerDown(event)
         pointerCleanup.current?.()

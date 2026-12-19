@@ -9,6 +9,7 @@ import { initManagedMediaSync } from './managedMediaSync'
 import { applyMagicReferences } from './nodes/applyMagicReferences'
 import { reconcileCanvasMagicReferences } from './nodes/automaticMagicReferences'
 import { buildProjectReferenceCandidates, findMagicReferenceIntents } from './nodes/magicReferenceLinks'
+import { resolveReferenceSlots } from './runner/referenceSlots'
 import { useCanvasComposerPreference } from './store/canvasComposerPreference'
 import { useGenerationCanvasStore } from './store/generationCanvasStore'
 
@@ -127,8 +128,15 @@ it('keeps a renamed project image after removing both nodes, then reconnects it 
       targetNodeId: 'video', projectAssets: [{ id: key, kind: 'image', name: fileName, semanticTag: 'character', url }] })
     const intents = findMagicReferenceIntents('@老街', choices)
     expect(applyMagicReferences('video', intents).connected).toBe(1)
-    expect(graph().nodes.find(n => n.id !== 'video')).toMatchObject({ title: '老街', result: { url } })
-    expect(graph().edges).toHaveLength(1)
+    // A project image attaches directly to the video. Reconnecting it must
+    // preserve the file without recreating either deleted canvas node.
+    expect(fs.readFileSync(resolveMediaPath(root, key), 'utf8')).toBe('local image')
+    expect(graph().nodes.map(n => n.id)).toEqual(['video'])
+    expect(graph().edges).toEqual([])
+    const [target] = graph().nodes
+    expect(target.meta?.magicReferenceBindings).toMatchObject([{ name: '老街', url, canvasId: 'project-assets' }])
+    const images = resolveReferenceSlots(target, graph().nodes, graph().edges).find(slot => slot.slotKind === 'image_ref')
+    expect(images?.fills.map(fill => fill.url)).toEqual([url])
   } finally {
     stop()
     fs.rmSync(root, { recursive: true, force: true })

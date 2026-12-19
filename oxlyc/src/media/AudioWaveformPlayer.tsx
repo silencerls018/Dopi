@@ -4,6 +4,9 @@ import { IconPlayerPlayFilled, IconPlayerPause, IconVolume, IconVolumeOff, IconM
 import type WaveSurfer from 'wavesurfer.js'
 import { AUDIO_WAVEFORM_POINT_LIMIT, cachedAudioWaveform, cacheAudioWaveform } from './audioWaveformCache'
 import { queueAudioWaveform } from './audioWaveformQueue'
+import { attachPlaybackTide, loadPlaybackWaveform } from './audioTidePlayback'
+import { audioTidePalette } from './audioTidePalette'
+import type { TidePalette } from '../../resources/music-workbench/local-player/ui/strip.mjs'
 import { attachWaveformAudio, pauseOtherWaveformPlayers } from './audioWaveformSession'
 import { AUDIO_SPECTRUM, drawStripWaveform, stripColors } from './audioStripWaveform'
 import { scanEdgeSilence, type SilenceScan } from './audioSilence'
@@ -12,7 +15,8 @@ import './audioWaveformPlayer.css'
 type Props = {
   url: string; title: string; autoPlay?: boolean; duration?: number; showTitle?: boolean
   canvasDrag?: boolean
-  variant?: 'strip' | 'trim'
+  paletteKey?: string
+  variant?: 'strip' | 'trim' | 'immersive'
   onSilenceScan?: (result: SilenceScan) => void
   titleEditor?: React.ReactNode
   onPreview?: () => void
@@ -22,12 +26,13 @@ type Props = {
 const time = (value: number) => Number.isFinite(value) && value >= 0 ? `${Math.floor(value / 60)}:${Math.floor(value % 60).toString().padStart(2, '0')}` : '--:--'
 // A pair of tapered highlights travel at the same speed along both long edges and the corners.
 // pathLength is normalized so changing the zoom or strip width doesn't change the timing.
-const DragGlow = React.memo(function DragGlow() {
+const DragGlow = React.memo(function DragGlow({ palette }: { palette?: TidePalette }) {
   const id = React.useId()
   return <svg className="audio-waveform-glow" aria-hidden="true" fill="none">
     <defs>
       <linearGradient id={id}>
-        {AUDIO_SPECTRUM.map(([offset, color]) => <stop key={offset} offset={offset} stopColor={color} />)}
+        {AUDIO_SPECTRUM.map(([offset, color], index) => <stop key={offset} offset={offset}
+          stopColor={palette ? `light-dark(${palette.light[index]}, ${palette.dark[index]})` : color} />)}
       </linearGradient>
     </defs>
     <g stroke={`url(#${id})`} strokeLinecap="round">
@@ -43,9 +48,16 @@ const DragGlow = React.memo(function DragGlow() {
 
 /** One centered waveform is both the volume overview and the seek control. */
 export function AudioWaveformPlayer(props: Props): JSX.Element { return <AudioWaveformSession key={props.url} {...props} /> }
-function AudioWaveformSession({ url, title, autoPlay = false, duration: knownDuration = 0, showTitle = true, canvasDrag = false, variant = 'strip', onSilenceScan, titleEditor, onPreview, mediaRef, mediaProps }: Props): JSX.Element {
-  const strip = variant === 'strip'
-  const ownSeek = canvasDrag || !strip
+function AudioWaveformSession({ url, title, autoPlay = false, duration: knownDuration = 0, showTitle = true, canvasDrag = false, paletteKey, variant = 'strip', onSilenceScan, titleEditor, onPreview, mediaRef, mediaProps }: Props): JSX.Element {
+  const strip = variant !== 'trim'
+  const immersive = variant === 'immersive'
+  const palette = strip && paletteKey ? audioTidePalette(paletteKey) : undefined
+  const paletteStyle = React.useMemo(() => palette ? {
+    '--audio-pigment': `linear-gradient(125deg, ${palette.dark.join(',')})`,
+    '--audio-accent': `light-dark(${palette.light[1]}, ${palette.dark[2]})`,
+    '--audio-tint': 'color-mix(in srgb, var(--audio-accent) 16%, transparent)',
+  } as React.CSSProperties : undefined, [palette])
+  const tideCanvas = React.useRef<HTMLCanvasElement>(null)
   const ownAudio = React.useRef<HTMLAudioElement>(null), audio = mediaRef || ownAudio
   const container = React.useRef<HTMLDivElement>(null), waveform = React.useRef<WaveSurfer>()
   const hoverTime = React.useRef<HTMLSpanElement>(null)
@@ -78,11 +90,23 @@ function AudioWaveformSession({ url, title, autoPlay = false, duration: knownDur
       if (media.paused) { media.preload = 'metadata'; media.load() }
       return
     }
+    if (strip) {
+      const controller = new AbortController()
+      let detach: (() => void) | undefined
+      void loadPlaybackWaveform(url, media.duration, controller.signal).then(value => {
+        if (controller.signal.aborted || !tideCanvas.current) return
+        detach = attachPlaybackTide(tideCanvas.current, media, value, immersive, palette)
+        setDuration(value.duration)
+        setStatus('ready')
+      }).catch(() => { if (!controller.signal.aborted) setStatus('error') })
+      return () => { controller.abort(); detach?.() }
+    }
+    // The trim editor alone keeps the static, sample-aligned WaveSurfer display.
     void import('wavesurfer.js').then(({ default: Wave }) => {
       if (disposed) return
-      wave = Wave.create({ container: element, media, url, height: strip ? 36 : 128, ...stripColors(element.clientWidth),
-        renderFunction: (data, ctx) => drawStripWaveform(data, ctx, !strip), cursorWidth: 1, sampleRate: 8000,
-        normalize: false, interact: !ownSeek, dragToSeek: ownSeek ? false : { debounceTime: 0 },
+      wave = Wave.create({ container: element, media, url, height: 128, ...stripColors(element.clientWidth),
+        renderFunction: (data, ctx) => drawStripWaveform(data, ctx, true), cursorWidth: 1, sampleRate: 8000,
+        normalize: false, interact: false, dragToSeek: false,
         // A placeholder prevents the constructor from fetching outside the decode queue.
         peaks: cached?.peaks || [new Float32Array(1)], duration: cached?.duration ?? media.duration })
       waveform.current = wave
@@ -113,7 +137,7 @@ function AudioWaveformSession({ url, title, autoPlay = false, duration: knownDur
       wave.on('error', () => { if (!disposed) setStatus('error') })
     }).catch(() => { if (!disposed) setStatus('error') })
     return () => { disposed = true; waveform.current = undefined; wave?.destroy() }
-  }, [requested, url, metadataReady, audio, ownSeek, strip, onSilenceScan])
+  }, [requested, url, metadataReady, audio, immersive, strip, palette, onSilenceScan])
   const toggle = () => {
     const media = audio.current!
     if (!media.paused) media.pause()
@@ -149,12 +173,13 @@ function AudioWaveformSession({ url, title, autoPlay = false, duration: knownDur
   }
   const progress = duration > 0 ? Math.min(1, currentTime / duration) : 0
   return <div className="audio-waveform-player" data-audio-strip={strip || undefined} data-waveform-status={status} data-audio-playing={playing} data-audio-node-drag={canvasDrag || undefined}
-    data-at-edge={progress === 0 || progress === 1 || undefined}
+    data-palette={palette?.id} style={paletteStyle}
+    data-audio-immersive={immersive || undefined} data-at-edge={progress === 0 || progress === 1 || undefined}
     onPointerDown={event => { if (!canvasDrag && (event.target as Element).closest('button, .audio-waveform-track')) event.stopPropagation() }}
     onClick={event => { if ((event.target as Element).closest('button, .audio-waveform-track')) event.stopPropagation() }}
     onDoubleClick={event => { if ((event.target as Element).closest('button, .audio-waveform-track')) event.stopPropagation() }}
     onKeyDown={event => { if (event.key !== 'Escape') event.stopPropagation() }}>
-    {canvasDrag && <DragGlow />}
+    {canvasDrag && <DragGlow palette={palette} />}
     <button type="button" className="audio-waveform-toggle" onClick={toggle} aria-label={uiText(playing ? 'audioPauseTrack' : 'audioPlayTrack', { value1: title })}>
       {playing ? <IconPlayerPause size={17} stroke={2.5} /> : <IconPlayerPlayFilled size={17} />}
     </button>
@@ -183,7 +208,7 @@ function AudioWaveformSession({ url, title, autoPlay = false, duration: knownDur
           event.preventDefault()
           event.currentTarget.dataset.pointerFocus = 'true'
           event.currentTarget.focus({ preventScroll: true })
-          if ((!ownSeek && status === 'ready') || !duration) return
+          if (!duration) return
           seekPointer.current = event.pointerId
           event.currentTarget.dataset.seeking = 'true'
           event.currentTarget.setPointerCapture(event.pointerId)
@@ -206,7 +231,9 @@ function AudioWaveformSession({ url, title, autoPlay = false, duration: knownDur
           finishSeek(event)
         }}
         onPointerCancel={finishSeek} onLostPointerCapture={finishSeek}>
-        <div ref={container} className="audio-waveform-display" aria-label={uiText('volumeWaveform', { value1: title })} />
+        <div ref={container} className="audio-waveform-display" aria-label={uiText('volumeWaveform', { value1: title })}>
+          {strip && <canvas className="audio-tide" ref={tideCanvas} aria-hidden="true" />}
+        </div>
         {status !== 'ready' && <div className="audio-waveform-baseline"><i style={{ width: `${progress * 100}%` }} /></div>}
         {duration > 0 && !playError && <span ref={hoverTime} className="audio-waveform-hover-time" hidden aria-hidden />}
       </div>

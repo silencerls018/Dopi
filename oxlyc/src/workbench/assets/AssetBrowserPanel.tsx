@@ -13,7 +13,7 @@ import { ASSET_LIBRARY_DRAG_MIME, serializeAssetLibraryDrag } from './assetLibra
 import { assetToDragPayload } from './assetLibraryUsage'
 import { useAssetBrowserPool } from './useAssetBrowserPool'
 import { filterAndSortBrowserAssets, type AssetBrowserTab } from './assetBrowserModel'
-import { selectedAudioAssets, type AssetRef } from './assetTypes'
+import { audioAssetPaletteKey, selectedAudioAssets, type AssetRef } from './assetTypes'
 import { AssetBrowserCategoryNav } from './AssetBrowserCategoryNav'
 import { AssetBrowserUploadButton } from './AssetBrowserUploadButton'
 import { getDesktopBridge } from '../../desktop/bridge'
@@ -262,7 +262,7 @@ export default function AssetBrowserPanel({ projectId, active = true }: { projec
               onClick={event => handleAssetClick(asset, event)}
               onDoubleClick={event => handleAssetDoubleClick(asset, event)}
               onKeyDown={event => { if (event.target === event.currentTarget && event.key === 'Enter') setPreviewAsset(asset) }}>
-              <AudioWaveformPlayer url={asset.renderUrl} title={asset.name} />
+              <AudioWaveformPlayer url={asset.renderUrl} title={asset.name} paletteKey={audioAssetPaletteKey(asset)} />
             </div>
           ) : (
               <button

@@ -51,7 +51,8 @@ describe('shared enlarged video player contract', () => {
   it('keeps the player and expanded backdrop transparent', () => {
     expect(playerSource).toContain('bg-transparent object-contain')
     expect(sharedPreviewSource).toContain('overscroll-contain bg-transparent')
-    expect(assetPreviewSource).toContain('overflow-hidden bg-transparent')
+    // The video branch delegates its backdrop to VideoPreviewDialog. Audio has its own stage.
+    expect(assetPreviewSource).toMatch(/if \(asset\.kind === 'video'\) \{\s*return \(\s*<VideoPreviewDialog/)
   })
 
   it('closes enlarged node video from letterbox space and keeps close away from the window controls', () => {

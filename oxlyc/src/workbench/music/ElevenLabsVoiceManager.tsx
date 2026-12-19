@@ -1,3 +1,4 @@
+import { AudioWaveformPlayer } from '../../media/AudioWaveformPlayer'
 import { uiText } from '../../../electron/i18n/uiText'
 import { useTranslation } from 'react-i18next'
 import React from 'react'
@@ -16,7 +17,10 @@ export function ElevenLabsVoiceManager({ selectedVoiceId, onSelect, disabled = f
   onSelect?: (voice: ElevenVoice) => void
   disabled?: boolean
 }) {
-  useTranslation()
+  const { t } = useTranslation()
+  const audio = React.useRef<HTMLAudioElement>(null)
+  const [level, setLevel] = React.useState(100)
+  const [rate, setRate] = React.useState(1)
   const [opened, setOpened] = React.useState(false)
   const [library, setLibrary] = React.useState<ElevenLabsVoiceLibrary | null>(null)
   const [loading, setLoading] = React.useState(false)
@@ -64,7 +68,37 @@ export function ElevenLabsVoiceManager({ selectedVoiceId, onSelect, disabled = f
         {library?.warning && <p role="status">{library.warning}</p>}
         {error && <p role="alert" className="eleven-voices__error">{error}</p>}
         <label className="eleven-voices__filter"><input type="checkbox" checked={showDefaults} onChange={event => setShowDefaults(event.target.checked)} />{uiText('includeOfficialPresetVoices')}</label>
-        {preview && <div className="eleven-voices__preview"><strong>{uiText('previewing')}{preview.name}</strong><audio key={preview.id} aria-label={uiText('voicePreview', { value1: preview.name })} src={preview.previewUrl} controls autoPlay preload="none" onError={() => setPreviewError('试听加载失败，请刷新后重试，或到官网试听。')} />{previewError && <p role="alert">{previewError}</p>}</div>}
+        {preview?.previewUrl && <div className="eleven-voices__preview"><strong>{uiText('previewing')}{preview.name}</strong>
+          <AudioWaveformPlayer key={preview.id} title={uiText('voicePreview', { value1: preview.name })}
+            url={preview.previewUrl} showTitle={false} autoPlay mediaRef={audio} mediaProps={{
+              onLoadedMetadata: ({ currentTarget }) => {
+                currentTarget.playbackRate = rate
+                currentTarget.volume = level / 100
+              },
+              onError: () => setPreviewError('试听加载失败，请刷新后重试，或到官网试听。'),
+            }} />
+          <div className="eleven-voices__listening">
+            <label>{t('timelinePreview.volume')}
+              <input type="range" min="0" max="100" value={level} onChange={event => {
+                const value = event.currentTarget.valueAsNumber
+                setLevel(value)
+                if (audio.current) {
+                  audio.current.volume = value / 100
+                  if (value) audio.current.muted = false
+                }
+              }} />
+            </label>
+            <label>{t('settings.workAnimation.speed')}
+              <select value={rate} onChange={event => {
+                const value = Number(event.currentTarget.value)
+                setRate(value)
+                if (audio.current) audio.current.playbackRate = value
+              }}>
+                {[0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2].map(value => <option key={value} value={value}>{value}×</option>)}
+              </select>
+            </label>
+          </div>
+          {previewError && <p role="alert">{previewError}</p>}</div>}
         {confirm && <div role="alertdialog" aria-label={uiText('confirmDeletionOfVoice', { value1: confirm.name })} className="eleven-voices__confirm">
           <strong>{uiText('confirmDeletionOf')}{confirm.name}」？</strong><p>{uiText('thisRemovesTheVoiceFromYourElevenlabsAccount')}{confirm.id === selectedVoiceId ? uiText('thisIsTheCurrentlySelectedVoiceYouWill') : uiText('projectsUsingItWillNoLongerBeAble')}{uiText('existingAudioFilesArePreserved')}</p>
           <code>{confirm.id}</code><div><button type="button" disabled={deleting} onClick={() => setConfirm(null)}>{uiText('cancel')}</button><button type="button" className="eleven-voices__danger" disabled={deleting} onClick={() => void remove()}>{deleting ? uiText('deleting') : uiText('confirmVoiceDeletion')}</button></div>

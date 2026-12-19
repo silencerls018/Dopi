@@ -1,0 +1,224 @@
+.pup-art {
+  display: block;
+  pointer-events: none;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+.pup-art .pup-head { transform-origin: 30px 39px; }
+.pup-art .pup-body { transform-origin: 41px 65px; }
+.pup-art .pup-eyes { transform-origin: 24px 27.5px; }
+.pup-art .pup-muzzle { transform-origin: 23px 30px; }
+.pup-art .pup-pant, .pup-art .pup-jaw { transform-origin: 24px 32px; }
+.pup-art .pup-lick { transform-origin: 26px 33px; }
+.pup-art .pup-dream { transform-origin: 21px 29px; }
+.pup-art .pup-far-ear { transform-origin: 23px 19px; }
+.pup-art .pup-near-ear { transform-origin: 46px 22px; }
+.pup-art .pup-medal { transform-origin: 29px 45px; }
+.pup-art .pup-belly { transform-origin: 41px 58px; }
+.pup-art .pup-shadow { transform-origin: 41px 65px; }
+.pup-art[data-pose="roll"] .pup-body { transform-origin: 41px 34px; transform: rotate(176deg); }
+.pup-art[data-pose="lick"] .pup-head { transform: rotate(12deg); }
+.pup-art[data-pose="jump"] .pup-body { transform: translateY(-6px) rotate(6deg); }
+
+@media (prefers-reduced-motion: no-preference) {
+  .pup-art:not([data-still]) {
+    & .pup-tail { animation: pup-wag .57s ease-in-out infinite alternate; }
+    & .pup-head { animation: pup-tilt 4.8s ease-in-out infinite; }
+    & .pup-belly { animation: pup-breathe 2.4s ease-in-out infinite; }
+    & .pup-eyes { animation: pup-blink 4.3s ease-in-out infinite; }
+    & .pup-pant { animation: pup-pant .52s ease-in-out infinite; }
+    & .pup-near-ear { animation: pup-listen 5.7s ease-in-out infinite; }
+    & .pup-far-ear { animation: pup-listen 4.8s ease-in-out -2s infinite; }
+    &[data-pose="sleep"] {
+      & .pup-tail { animation: pup-dream-tail 6s ease-in-out infinite; }
+      & .pup-head { animation: pup-snooze 3.6s ease-in-out infinite; }
+      & .pup-dream { animation: pup-bubble 3.6s ease-in-out infinite; }
+    }
+    &:is([data-pose="caught"], [data-pose="cry"]) .pup-tail { animation: none; }
+    &[data-pose="caught"] .pup-body { animation: pup-huddle 1.05s ease-out both; }
+    &[data-pose="caught"] .pup-head { animation: pup-shiver .14s ease-in-out 7; }
+    &[data-pose="cry"] {
+      & .pup-head { animation: pup-hiccup 2.6s ease-in-out both; }
+      & .pup-whimper { animation: pup-whimper .53s ease-in-out 4 forwards; transform-origin: 24px 37px; }
+      & .pup-teardrop { animation: pup-weep .78s ease-in 2 both; }
+      & g:nth-of-type(2) > .pup-teardrop { animation-delay: .27s; }
+      & .pup-droop { animation: pup-droop .78s ease-in-out 3; }
+    }
+    &[data-pose="lie"] .pup-head { animation: pup-snooze 2.3s ease-in-out infinite; }
+    &[data-down] .pup-head { animation: pup-dip .72s ease-in-out infinite; }
+    &[data-pose="sniff"] .pup-muzzle { animation: pup-wriggle .22s ease-in-out infinite; }
+    &[data-pose="eat"] .pup-jaw { animation: pup-nibble .36s ease-in-out infinite; }
+    &[data-pose="bite"] {
+      & .pup-head { animation: pup-chomp .49s ease-in-out infinite; }
+      & .pup-jaw { animation: pup-nibble .49s ease-in-out infinite; }
+    }
+    &[data-pose="mark"] .pup-back { animation: pup-lift 1.25s ease-in-out infinite; }
+    &[data-pose="pat"] {
+      & .pup-head { animation: pup-nuzzle 1.1s ease-in-out infinite; }
+      & .pup-front { animation: pup-wave .6s ease-in-out infinite; }
+    }
+    &[data-pose="lick"] {
+      & .pup-head { animation: pup-reach .52s ease-in-out infinite; }
+      & .pup-lick { animation: pup-lick .52s ease-in-out infinite; }
+    }
+    &[data-pose="roll"] .pup-body { animation: pup-roll 1.58s ease-in-out forwards; }
+    &[data-pose="roll"] .pup-front,
+    &[data-pose="roll"] .pup-far-back { animation: pup-wave .5s ease-in-out infinite; }
+    &[data-pose="roll"] .pup-back,
+    &[data-pose="roll"] .pup-far-front { animation: pup-wave .5s ease-in-out -.25s infinite; }
+    &[data-pose="bow"] .pup-belly { animation: pup-bounce .62s ease-in-out infinite; }
+    &:is([data-fast],[data-pose="pat"],[data-pose="lick"],[data-pose="bow"]) .pup-tail {
+      animation-duration: .15s;
+    }
+    &[data-pose="shake"] {
+      & .pup-head { animation: pup-shake .25s ease-in-out infinite alternate; }
+      & .pup-medal { animation: pup-wave .3s ease-in-out infinite; }
+      & .pup-near-ear, & .pup-far-ear { animation: pup-flap .25s ease-in-out infinite alternate; }
+    }
+    &[data-pose="walk"] {
+      & .pup-body { animation: pup-trot .42s ease-in-out infinite; }
+      & .pup-front, & .pup-far-back { animation: pup-step .84s ease-in-out infinite; }
+      & .pup-back, & .pup-far-front { animation: pup-step .84s ease-in-out -.42s infinite; }
+    }
+    &[data-fast] {
+      & .pup-body { animation: pup-gallop .54s ease-in-out infinite; }
+      & .pup-front { animation: pup-stride .54s ease-in-out infinite; --ankle: -106deg; }
+      & .pup-far-front { animation: pup-stride .54s ease-in-out -.07s infinite; --ankle: -55deg; }
+      & .pup-back { animation: pup-stride .54s ease-in-out -.025s infinite; --ankle: 114deg; }
+      & .pup-far-back { animation: pup-stride .54s ease-in-out -.085s infinite; --ankle: 63deg; }
+      & .pup-near-ear { animation: pup-flap .54s ease-in-out infinite; }
+      & .pup-far-ear { animation: pup-flap .54s ease-in-out -.09s infinite; }
+      & .pup-medal { animation: pup-wave .54s ease-in-out -.2s infinite; }
+      & .pup-shadow { animation: pup-shadow .54s ease-in-out infinite; }
+    }
+    &[data-pose="jump"] .pup-body { animation: pup-leap .7s ease-in-out forwards; }
+    &[data-pose="fetch"] .pup-neck {
+      transform-origin: 29px 38px;
+      animation: pup-pickup .24s ease-in-out;
+    }
+  }
+}
+@keyframes pup-wag {
+  from { transform: rotate(-21deg); }
+  to { transform: rotate(34deg); }
+}
+@keyframes pup-listen {
+  0%, 47%, 57%, 65%, 100% { transform: rotate(0); }
+  52%, 61% { transform: rotate(10deg); }
+}
+@keyframes pup-breathe { 50% { transform: scale(1.02, 1.05); } }
+@keyframes pup-tilt {
+  21%, 49%, 86% { transform: none; }
+  27%, 40% { transform: translate(0, -1px) rotate(-6deg); }
+  72% { transform: rotate(3deg); }
+}
+@keyframes pup-blink {
+  0%, 35%, 40%, 81%, 86%, 100% { transform: scaleY(1); }
+  37%, 84% { transform: scaleY(.06); }
+}
+@keyframes pup-pant { 50% { transform: scaleY(.78); } }
+@keyframes pup-dream-tail {
+  0%, 67%, 80%, 100% { transform: rotate(24deg); }
+  70%, 76% { transform: rotate(-5deg); }
+  73% { transform: rotate(32deg); }
+}
+@keyframes pup-snooze { 50% { transform: translateY(1.6px) rotate(-3deg); } }
+@keyframes pup-huddle {
+  0% { transform: translateY(-5px) scale(.94,1.1); }
+  18% { transform: scale(1.04,.86); }
+  36% { transform: scale(.98,1.03); }
+}
+@keyframes pup-shiver {
+  26% { transform: translateX(1.1px) rotate(-3deg); }
+  74% { transform: translateX(-1.1px) rotate(2deg); }
+}
+@keyframes pup-hiccup {
+  12%, 18%, 42%, 48%, 68% { transform: translateY(-2px) scaleY(1.04); }
+  15%, 45%, 72% { transform: translateY(1.4px) scaleY(.94); }
+  28%, 58%, 95%, 100% { transform: translateY(1px); }
+}
+@keyframes pup-whimper {
+  10% { transform: scaleY(1.25); }
+  87%, 100% { transform: scaleY(.44); }
+}
+@keyframes pup-weep {
+  0% { transform: scale(.25); opacity: .55; }
+  44% { transform: scale(1); opacity: 1; }
+  83% { transform: translateY(13px) scale(.93,1.1); opacity: 1; }
+  100% { transform: translateY(23px) scale(1.7,.24); opacity: 0; }
+}
+@keyframes pup-droop { 32% { transform: translateY(-1.4px); } }
+@keyframes pup-bubble {
+  0%, 100% { transform: scale(.18); }
+  50% { transform: scale(1.07); }
+}
+@keyframes pup-dip {
+  0%, 100% { transform: rotate(3deg); }
+  50% { transform: translate(-.4px, 3px) rotate(-6deg); }
+}
+@keyframes pup-wriggle { 50% { transform: translate(-1px, 1px); } }
+@keyframes pup-nibble { 51%, 60% { transform: scaleY(.08); } }
+@keyframes pup-chomp {
+  0%, 100% { transform: translate(2px, -1px) rotate(4deg); }
+  50% { transform: translate(-2.5px, .5px) rotate(-5deg); }
+}
+@keyframes pup-lift { 50% { transform: rotate(-12deg); } }
+@keyframes pup-wave {
+  0%, 100% { transform: rotate(-17deg); }
+  50% { transform: rotate(17deg); }
+}
+@keyframes pup-nuzzle { 45% { transform: translate(0, 1px) rotate(-12deg) scaleY(.91); } }
+@keyframes pup-reach {
+  0%, 100% { transform: rotate(6deg); }
+  42% { transform: translate(-3px, -2px) rotate(15deg); }
+}
+@keyframes pup-lick {
+  0%, 100% { transform: scale(.47); }
+  48% { transform: rotate(19deg) scale(1.23, 1); }
+}
+@keyframes pup-roll {
+  0% { transform: none; }
+  21% { transform: rotate(189deg); }
+  39%, 72% { transform: rotate(159deg); }
+  55% { transform: rotate(200deg); }
+  90%, 100% { transform: rotate(360deg); }
+}
+@keyframes pup-bounce { 50% { transform: translateY(-1px) rotate(-4deg); } }
+@keyframes pup-shake {
+  from { transform: translateX(-1.5px) rotate(-13deg); }
+  to { transform: translateX(1.5px) rotate(13deg); }
+}
+@keyframes pup-flap {
+  0%, 100% { transform: rotate(16deg); }
+  50% { transform: rotate(-10deg); }
+}
+@keyframes pup-trot { 42% { transform: translateY(-1.4px); } }
+@keyframes pup-step {
+  0%, 100% { transform: rotate(23deg); }
+  53% { transform: rotate(-21deg); }
+  75% { transform: scaleY(.75); }
+}
+@keyframes pup-gallop {
+  0%, 100% { transform: translateY(-3.3px) rotate(1.6deg); }
+  37% { transform: translateY(1.2px) rotate(-3deg) scaleY(.94); }
+  70% { transform: translateY(-.5px) rotate(3deg); }
+}
+@keyframes pup-leap {
+  0%, 100% { transform: scale(1.03, .9); }
+  45% { transform: translateY(-9px) rotate(6deg); }
+  70% { transform: translateY(-6px) rotate(-4deg); }
+}
+@keyframes pup-pickup {
+  from { transform: translate(-3px, 19px) rotate(-14deg); }
+  to { transform: none; }
+}
+@keyframes pup-stride {
+  0%, 100% { transform: rotate(0deg); }
+  42% { transform: rotate(var(--ankle)); }
+  68% { transform: rotate(calc(var(--ankle) * .75)) scaleY(.76); }
+}
+@keyframes pup-shadow {
+  0%, 100% { transform: scaleX(.8); opacity: .18; }
+  40% { transform: scaleX(1.08); opacity: .3; }
+}

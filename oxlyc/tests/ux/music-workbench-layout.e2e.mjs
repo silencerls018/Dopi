@@ -27,6 +27,12 @@ const server = createServer((req, res) => {
     res.end(wav.subarray(start, end + 1)); return
   }
   const filename = req.url === '/' ? 'index.html' : req.url.slice(1)
+  const shared = ['local-player/ui/lightTide.mjs', 'local-player/ui/strip.mjs', 'local-player/player-icon.svg']
+  if (shared.includes(filename) || ['tideStudio.css', 'music-glass.css', 'music-glass.js'].includes(filename)) {
+    res.setHeader('Content-Type', filename.endsWith('.svg') ? 'image/svg+xml' : filename.endsWith('.css') ? 'text/css' : 'text/javascript')
+    res.end(readFileSync(path.join(root, shared.includes(filename) ? '..' : '.', filename)))
+    return
+  }
   if (!['index.html', 'styles.css', 'workspace-layout.css', 'model-selection.js', 'waveform.js', 'music-sort.js', 'app.js', 'listening.js', 'search-results.js', 'search-history.js', 'music-plans.js', 'favorites.js', 'creative-favorites.js', 'favorite-sync-access.js', 'favorite-link-sync.js', 'integration.js', 'brief.js', 'matrix.js', 'query-notes.js', 'spectrum.js', 'workflow-ui.js', 'player-dock.js', 'local-player.js'].includes(filename)) { res.writeHead(404).end(); return }
   res.setHeader('Content-Type', filename.endsWith('.js') ? 'text/javascript' : filename.endsWith('.css') ? 'text/css' : 'text/html; charset=utf-8')
   res.end(readFileSync(path.join(root, filename)))
@@ -85,7 +91,10 @@ try {
       },
       adoptCandidate: async () => { window.audit.imports.push(track()); return { ok: true, track: track(), canvas: canvas() } },
       adoptFile: async (track) => { window.audit.imports.push(track); return { ok: true, canvas: canvas() } },
-      chooseLibrary: async () => ({ ok: true, tracks: [{ name: '本地配乐.wav', filePath: '/local.wav', fileUrl: '/fixture.wav' }] }),
+      chooseLibrary: async () => ({ ok: true, tracks: [
+        { name: '本地配乐.wav', filePath: '/local.wav', fileUrl: '/fixture.wav' },
+        { name: '雨后的车站.wav', filePath: '/local2.wav', fileUrl: '/fixture.wav?library=2' },
+      ] }),
       generate: async input => { window.audit.generationInput = input; if (window.audit.delayGeneration) await new Promise(resolve => { window.audit.finishGeneration = resolve }); return { ok: true, filePath: '/generated.wav', fileUrl: '/fixture.wav', bytes: 1500000, favoriteId: '111111111111111111111111' } },
       openSource: async () => {}, openSearch: async () => {}, canvasMenu: async () => {}, saveAs: async () => ({ canceled: true }), showFile: async () => {},
     }
@@ -166,6 +175,37 @@ try {
   await page.evaluate(() => { window.audit.theme = 'dark'; window.dispatchEvent(new Event('focus')) })
   await page.waitForFunction(() => document.documentElement.dataset.theme === 'dark')
   await shot('empty-dark')
+  await page.locator('#searchTab').click()
+  await page.locator('#searchStarterInput').waitFor()
+  assert.ok(await page.locator('#browseLocalFromEmpty').isVisible())
+  const phrase = page.locator('#searchStarterInput')
+  await phrase.fill('ambient')
+  for (const word of ['gentle', 'piano', 'rainy night']) {
+    await page.locator('#musicInspiration button[data-keyword="' + word + '"]').click()
+  }
+  assert.equal(await phrase.inputValue(), 'ambient gentle piano rainy night')
+  assert.equal(await page.evaluate(() => window.audit.searchInput), undefined)
+  await shot('discover-dark')
+  for (const [width, height] of [[320, 540], [480, 440], [760, 600]]) {
+    await page.setViewportSize({ width, height })
+    for (const control of [phrase, page.locator('#searchStarterForm .primary'), page.locator('#browseLocalFromEmpty'), page.locator('#musicInspiration button').last()]) {
+      await control.scrollIntoViewIfNeeded()
+      assert.ok(await control.evaluate(el => {
+        const box = el.getBoundingClientRect()
+        return box.x >= 0 && box.right <= innerWidth && el.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2))
+      }), 'Search and category controls must be reachable at ' + width + 'px: ' + control)
+    }
+  }
+  await page.setViewportSize({ width: 1280, height: 820 })
+  await page.locator('#musicInspiration button[data-keyword="rainy night"]').click()
+  assert.equal(await phrase.inputValue(), 'ambient gentle piano')
+  await phrase.fill('')
+  await page.locator('#openFavorites').click()
+  await page.locator('#favoritesPage').waitFor()
+  await page.locator('#backToSearchResults').click()
+  await page.locator('#searchStarterInput').waitFor()
+  assert.equal(await page.locator('#openFavorites').getAttribute('aria-current'), null)
+  await page.locator('#directionsTab').click()
   await page.evaluate(() => { window.audit.theme = 'light'; window.dispatchEvent(new Event('focus')) })
   await page.waitForFunction(() => document.documentElement.dataset.theme === 'light')
   await page.getByRole('button', { name: '填写配乐需求' }).click()
@@ -435,7 +475,72 @@ try {
   assert.equal(await page.locator('#candidateCard').isVisible(), false, 'Late candidates must not populate a different direction')
   await page.locator('#chooseLibrary').click()
   assert.equal(await page.locator('#candidateCard').isVisible(), false)
-  await page.locator('.library-track button').click()
+  const libraryRows = page.locator('.library-track'), firstTrack = libraryRows.first()
+  const views = page.locator('#libraryHeading .list-display')
+  const classic = views.getByRole('button', { name: '原始' })
+  const tideView = views.getByRole('button', { name: '流线' })
+  const colors = views.getByRole('group', { name: '流线配色' })
+  assert.equal(await tideView.getAttribute('aria-pressed'), 'true')
+  assert.equal(await colors.getByRole('button', { name: '多彩' }).getAttribute('aria-pressed'), 'true')
+  await firstTrack.locator('.music-waveform[data-state="ready"]').waitFor()
+  await classic.click()
+  assert.equal(await classic.getAttribute('aria-pressed'), 'true')
+  assert.equal(await colors.isVisible(), false)
+  assert.equal(await libraryRows.locator('audio[controls]:visible').count(), 2)
+  assert.equal(await libraryRows.locator('canvas:visible').count(), 0, 'No duplicate waveforms in original mode')
+  await page.locator('#chooseLibrary').click()
+  assert.equal(await libraryRows.locator('canvas').count(), 0, 'No list decoder when opening a folder in original mode')
+  await shot('library-original')
+  await tideView.click()
+  await colors.getByRole('button', { name: '默认' }).click()
+  assert.equal(await colors.getByRole('button', { name: '默认' }).getAttribute('aria-pressed'), 'true')
+  await firstTrack.locator('.music-waveform[data-state="ready"]').waitFor()
+  assert.equal(await libraryRows.locator('audio[controls]').count(), 0)
+  const localWave = firstTrack.getByRole('slider', { name: /音乐波形/ })
+  await localWave.press('Home')
+  await localWave.press('ArrowRight')
+  await page.waitForFunction(() => Math.abs(document.querySelector('.library-track audio').currentTime - 5) < .1)
+  await firstTrack.locator('.music-play-toggle').click()
+  await page.waitForFunction(() => document.querySelector('.library-track audio').currentTime > 5.1)
+  const firstGlass = await firstTrack.getAttribute('data-glass')
+  assert.ok(['frost', 'silver', 'crystal'].includes(firstGlass))
+  assert.equal(await firstTrack.getAttribute('data-playback'), 'playing')
+  await shot('library-glass')
+  await firstTrack.locator('.library-speaker').click()
+  await firstTrack.locator('input[type=range]').fill('0.35')
+  await firstTrack.locator('select').selectOption('1.5')
+  assert.deepEqual(await firstTrack.locator('audio').evaluate(el => [el.volume, el.playbackRate]), [.35, 1.5])
+  await firstTrack.locator('.library-speaker').click()
+  const media = await firstTrack.locator('audio').elementHandle()
+  const position = await media.evaluate(a => a.currentTime)
+  await colors.getByRole('button', { name: '多彩' }).click()
+  const palettes = () => libraryRows.locator('.library-transport').evaluateAll(nodes => nodes.map(node => node.dataset.palette))
+  assert.deepEqual(await palettes(), ['glacier','amber'])
+  assert.equal(await page.locator('#musicResults [data-colors="multi"]').getAttribute('aria-pressed'), 'true')
+  await classic.click()
+  assert.ok(await firstTrack.locator('audio[controls]').isVisible())
+  assert.equal(await firstTrack.getAttribute('data-glass'), firstGlass)
+  assert.equal(await colors.isVisible(), false)
+  assert.ok(await media.evaluate((a, start) => a.isConnected && !a.paused && a.currentTime >= start, position))
+  await tideView.click()
+  assert.deepEqual(await palettes(), ['glacier','amber'])
+  assert.deepEqual(await media.evaluate(a => [a.volume, a.playbackRate, a.paused]), [.35, 1.5, false])
+  assert.equal(await firstTrack.getAttribute('data-glass'), firstGlass)
+  await colors.getByRole('button', { name: '默认' }).click()
+  assert.deepEqual(await palettes(), ['default','default'])
+  await libraryRows.last().locator('.music-play-toggle').click()
+  await page.waitForFunction(() => {
+    const [first, second] = document.querySelectorAll('.library-track audio')
+    return first.paused && !second.paused && second.currentTime > 0
+  })
+  assert.equal(await firstTrack.getAttribute('data-glass'), null)
+  const secondGlass = await libraryRows.last().getAttribute('data-glass')
+  assert.ok(secondGlass && secondGlass !== firstGlass)
+  await libraryRows.last().locator('.music-play-toggle').click()
+  await page.locator('.library-track[data-playback="paused"]').waitFor()
+  assert.equal(await libraryRows.last().getAttribute('data-glass'), secondGlass)
+  await shot('library-tide')
+  await firstTrack.getByRole('button', { name: '采用音乐' }).click()
   assert.equal((await page.evaluate(() => window.audit.imports)).at(-1).filePath, '/local.wav')
   await page.locator('#generateTab').click()
   assert.equal(await page.locator('#acquisitionSection').isVisible(), false)

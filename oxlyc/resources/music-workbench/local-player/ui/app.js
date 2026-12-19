@@ -1,12 +1,42 @@
+import { createAudioSignal } from './signal.js'
+
 ;(() => {
+  const system = window.matchMedia('(prefers-color-scheme: dark)')
+  const theme = () => { document.documentElement.dataset.theme = system.matches ? 'dark' : 'light' }
+  theme()
+  system.addEventListener('change',theme)
   const $ = id => document.getElementById(id)
   const audio = $('audio'), canvas = $('waveform'), api = window.localPlayer
   let language = localStorage.getItem('language') === 'en' ? 'en' : 'zh'
   const t = key => window.playerLabels[key]?.[language === 'zh' ? 0 : 1] || key
   const state = { item:null, queue:[], metadata:{}, message:'', mode:'waveform', start:null, end:null }
   let revision = 0, selection = 0, wantsPlay = false, retrying = false, loopTimer
-  const browser = window.createAudioBrowser({ t, clock, status, play, choose, current: () => state.item?.path })
-  const signal = window.createAudioSignal({ audio, canvas, meter:$('meter'), onSeek:seek, onRange:setRange })
+  let draggingFile = false, queuedTime = null
+  const browser = window.createAudioBrowser({ t, clock, status, play, choose, dragFile, toggle,
+    current:() => state.item, language:() => language, changed:filesChanged, adjacent, folderRemoved })
+  const waveBlend = $('waveBlend')
+  const signal = createAudioSignal({ audio, canvas, waveBlend, meter:$('meter'), onSeek:seek, onRange:setRange,
+    dragFile, onPlayFrom:playFrom })
+  const storedBlend = localStorage.getItem('waveBlend')
+  if (storedBlend && Number.isFinite(Number(storedBlend))) waveBlend.value = storedBlend
+  function updateWaveBlend() {
+    const value = waveBlend.valueAsNumber
+    waveBlend.setAttribute('aria-valuetext', t('waveform') + ' ' + (100 - value) + '% · ' + t('ribbons') + ' ' + value + '%')
+    signal.setBlend(value / 100)
+  }
+  waveBlend.oninput = updateWaveBlend
+  waveBlend.onchange = () => localStorage.setItem('waveBlend', waveBlend.value)
+
+  // Share the original file with the OS, never the temporary playback URL.
+  async function dragFile(file,folder = false) {
+    if (draggingFile || !file) return
+    draggingFile = true
+    try {
+      if (!await api.dragFile(file,folder)) status('dragFailed', true)
+      else if (state.message === 'dragFailed') status('')
+    } catch { status('dragFailed', true) }
+    finally { draggingFile = false; $('dropZone').hidden = true }
+  }
 
   function tip(id,key) {
     $(id).title = t(key)
@@ -14,7 +44,7 @@
   }
   function status(key, error = false) {
     state.message = key
-    $('status').textContent = t(key)
+    $('status').textContent = t(key || 'dragHint')
     $('status').classList.toggle('error',error)
   }
   function clock(seconds, fraction = false) {
@@ -32,6 +62,7 @@
     const { item, metadata } = state
     $('trackTitle').textContent = item?.name || t('player')
     $('trackTitle').title = item?.path || ''
+    $('trackTitle').draggable = !!item
     const { artist, album, title, sampleRate, channels, bitrate } = metadata
     $('trackInfo').textContent = item ? [artist, title, album, item.ext?.toUpperCase(),
       sampleRate && (sampleRate / 1000) + ' kHz', channels && channels + ' ' + t('channels'),
@@ -44,6 +75,7 @@
     updateClock()
   }
   function updatePlayback() {
+    document.body.classList.toggle('playing',!audio.paused)
     $('play').setAttribute('aria-pressed',String(!audio.paused))
     tip('play',audio.paused ? 'play' : 'pause')
     clearInterval(loopTimer)
@@ -52,6 +84,7 @@
   function updateVolume() {
     const value = audio.muted ? 0 : Math.round(audio.volume * 100)
     $('volume').value = value
+    $('volume').style.setProperty('--volume',value+'%')
     $('level').textContent = value + '%'
     $('mute').setAttribute('aria-pressed', String(value === 0))
     tip('mute',value ? 'mute' : 'unmute')
@@ -64,6 +97,7 @@
     document.title = t('player')
     for (const el of document.querySelectorAll('[data-label]')) el.textContent = t(el.dataset.label)
     for (const el of document.querySelectorAll('[data-tip]')) tip(el.id,el.dataset.tip)
+    updateWaveBlend()
     updateTrack()
     updatePlayback()
     updateVolume()
@@ -84,10 +118,19 @@
     updatePlayback()
   }
   function seek(seconds) {
-    if (!Number.isFinite(audio.duration)) return
+    if (!Number.isFinite(audio.duration)) {
+      if (state.item) queuedTime = seconds
+      return
+    }
     if (state.end != null && (seconds < state.start || seconds >= state.end)) setRange(null,null)
     audio.currentTime = Math.max(0,Math.min(seconds,audio.duration))
     updateClock()
+  }
+  function playFrom(seconds) {
+    if (!state.item) return
+    seek(seconds)
+    if (audio.paused && audio.getAttribute('src')) resume()
+    else wantsPlay = true
   }
   function enforceLoop() {
     if (state.end != null && audio.currentTime >= state.end && !audio.seeking) audio.currentTime = state.start
@@ -98,10 +141,49 @@
     audio.pause()
   }
   function stop() {
+    queuedTime = null
     pause()
     setRange(null,null)
     if (audio.getAttribute('src')) audio.currentTime = 0
     updateClock()
+  }
+  function unload() {
+    queuedTime = null
+    revision++
+    pause()
+    state.item = null
+    state.metadata = {}
+    audio.removeAttribute('src')
+    audio.load()
+    canvas.dataset.state = 'empty'
+    signal.reset()
+    setRange(null,null)
+    updateTrack()
+    browser.update()
+  }
+  function folderRemoved(folder) {
+    const prefix = folder + (folder.includes('\\') ? '\\' : '/')
+    const matches = file => file.startsWith(prefix) || (prefix.includes('\\') && file.toLowerCase().startsWith(prefix.toLowerCase()))
+    state.queue = state.queue.filter(item => !matches(item.path))
+    if (state.item && matches(state.item.path)) unload()
+  }
+  function filesChanged(changes) {
+    const changed = new Map(changes.filter(change => change.from).map(change => [change.from,change.to]))
+    const active = state.item?.path
+    // A rename within the same folder keeps the decoder, playback position and loop.
+    for (const item of new Set([...state.queue,state.item])) {
+      if (!item || !changed.has(item.path)) continue
+      const to = changed.get(item.path)
+      const index = to && Math.max(to.lastIndexOf('/'),to.lastIndexOf('\\')) + 1
+      if (!index || !item.path.startsWith(to.slice(0,index)) || item.path.slice(index).match(/[\\/]/)) continue
+      item.path = to
+      item.name = to.slice(index)
+    }
+    state.queue = state.queue.filter(file => !changed.has(file.path))
+    if (changed.has(active)) {
+      if (state.item.path === active) unload()
+      else { signal.retarget(state.item.path); updateTrack() }
+    }
   }
   function resume() {
     wantsPlay = true
@@ -125,8 +207,9 @@
       }
     }
   }
-  function play(item, queue = browser.files()) {
+  function play(item, queue = browser.files(), select = true) {
     if (!item) return
+    queuedTime = null
     selection++
     const token = ++revision
     audio.pause()
@@ -134,9 +217,10 @@
     audio.load()
     wantsPlay = true
     state.item = item
+    if (select) browser.mark(item)
     state.queue = queue
     state.metadata = {}
-    signal.reset()
+    signal.reset(item.path)
     setRange(null,null)
     canvas.dataset.state = 'loading'
     status('')
@@ -180,7 +264,7 @@
       wantsPlay = false
       return
     }
-    play(queue[(next + queue.length) % queue.length],queue)
+    play(queue[(next + queue.length) % queue.length],queue,!auto)
   }
   audio.onended = () => {
     if (state.end != null || $('mode').value === 'one') {
@@ -191,6 +275,12 @@
   audio.onplay = audio.onpause = updatePlayback
   audio.ontimeupdate = () => { enforceLoop(); updateClock() }
   audio.ondurationchange = updateClock
+  audio.onloadedmetadata = () => {
+    if (queuedTime == null) return
+    const target = queuedTime
+    queuedTime = null
+    seek(target)
+  }
   audio.onerror = () => {
     if (!audio.error || !state.item || !audio.getAttribute('src')) return
     if (!retrying) void source(revision,true)
@@ -233,6 +323,16 @@
   $('openFile').onclick = () => choose('file')
   $('openFolder').onclick = () => choose('folder')
   $('play').onclick = toggle
+  canvas.onauxclick = event => { if (event.button === 1) { event.preventDefault(); toggle() } }
+  canvas.onwheel = event => {
+    event.preventDefault()
+    const step = Math.sign(-event.deltaY)
+    if (event.ctrlKey || event.metaKey) seek(audio.currentTime + step * 5)
+    else {
+      $('volume').value = Math.round(audio.volume * 100) + step * 5
+      $('volume').oninput()
+    }
+  }
   $('stop').onclick = stop
   $('prev').onclick = () => adjacent(-1)
   $('next').onclick = () => adjacent(1)
@@ -264,11 +364,15 @@
   $('speed').onchange = () => { audio.playbackRate = Number($('speed').value) }
   $('mode').onchange = () => localStorage.setItem('mode',$('mode').value)
   document.addEventListener('keydown',event => {
-    if (event.isComposing || event.altKey || $('shortcuts').matches(':popover-open')) return
+    if (event.isComposing || event.defaultPrevented || $('nameDialog').open || $('shortcuts').matches(':popover-open')) return
     const key = event.key.toLowerCase()
+    if (!event.target.closest('select, input') && !(key === 'escape' && state.start != null)
+      && browser.keydown(event)) { event.preventDefault(); return }
+    if (event.altKey) return
     if (event.ctrlKey || event.metaKey) {
       if (key === 'o') void choose(event.shiftKey ? 'folder' : 'file')
       else if (key === 'f') { $('search').focus(); $('search').select() }
+      else if (key === 'w') unload()
       else return
     } else {
       if (event.target.closest('select, input')) return
@@ -281,13 +385,15 @@
       else if (key === 's') stop()
       else if (key === 'm') $('mute').click()
       else if (key === 'escape') setRange(null,null)
+      else if (key === 'f4') document.body.classList.toggle('no-sidebar')
+      else if (key === 'f12') document.body.classList.toggle('no-signal')
       else return
     }
     event.preventDefault()
   })
   document.addEventListener('dragover',event => {
     event.preventDefault()
-    if (event.dataTransfer.types.includes('Files')) $('dropZone').hidden = false
+    if (!draggingFile && event.dataTransfer.types.includes('Files')) $('dropZone').hidden = false
   })
   document.addEventListener('dragleave',event => {
     if (!event.relatedTarget) $('dropZone').hidden = true
@@ -295,6 +401,7 @@
   document.addEventListener('drop',async event => {
     event.preventDefault()
     $('dropZone').hidden = true
+    if (draggingFile) return
     try {
       const target = await api.drop(event.dataTransfer.files[0])
       if (target?.kind === 'file') return await openFile(target.path)

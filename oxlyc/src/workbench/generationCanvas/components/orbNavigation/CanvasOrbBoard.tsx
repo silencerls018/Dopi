@@ -7,7 +7,7 @@ import React from 'react'
 import { AssetBrowserThumb } from '../../../assets/AssetBrowserThumb'
 import { AssetPreviewDialog } from '../../../assets/AssetPreviewDialog'
 import { useAudioTrimDialog } from '../../../assets/useAudioTrimDialog'
-import { selectedAudioAssets, type AssetRef } from '../../../assets/assetTypes'
+import { audioAssetPaletteKey, selectedAudioAssets, type AssetRef } from '../../../assets/assetTypes'
 import { useAssetBrowserPool } from '../../../assets/useAssetBrowserPool'
 import { useAssetDeletion } from '../../../assets/useAssetDeletion'
 import { filterAndSortBrowserAssets, type AssetBrowserTab } from '../../../assets/assetBrowserModel'
@@ -205,7 +205,8 @@ function OrbBoardContent({ view, audioLibrary, appearance, onBack, projectId, as
         }}
         onDoubleClick={(e) => { if ((e.target as Element).closest('button')) return; e.stopPropagation(); setPreview(asset) }}>
         {asset.kind !== 'audio' && <div className="orb-board-node-title">{asset.name}</div>}
-        <div className="orb-board-node-media">{asset.kind === 'audio' ? <AudioWaveformPlayer canvasDrag url={asset.renderUrl} title={asset.name} titleEditor={<span className="audio-waveform-name" data-board-controls="true">
+        <div className="orb-board-node-media">{asset.kind === 'audio' ? <AudioWaveformPlayer canvasDrag url={asset.renderUrl} title={asset.name}
+          paletteKey={audioAssetPaletteKey(asset)} titleEditor={<span className="audio-waveform-name" data-board-controls="true">
           <InlineEditableTitle value={asset.name} label={t('assetLibrary.renameAudio') + ' · ' + asset.name} beginEditing={editingId === asset.id}
             onFinish={() => setEditingId(null)} onSave={value => void renameAudio(asset, value)} />
         </span>} onPreview={() => setPreview(asset)} /> : <AssetBrowserThumb asset={asset} active playSize={28} />}</div>

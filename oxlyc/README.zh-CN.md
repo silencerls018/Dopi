@@ -9,8 +9,9 @@
 
 <table align="center">
   <tr>
-    <td align="center"><strong>微信 · 联系作者</strong><br><a href="docs/screenshots/wechat.png"><img src="docs/screenshots/wechat.png" width="138" alt="微信联系 lc78lc，点击查看原图"></a></td>
-    <td align="center"><strong>支付宝 · 自愿支持</strong><br><a href="docs/screenshots/alipay.jpg"><img src="docs/screenshots/alipay.jpg" width="132" alt="支付宝自愿支持，点击查看原图"></a></td>
+    <td align="center" width="33%"><a href="docs/screenshots/wechat.png"><img src="docs/media/wechat-contact.svg" width="168" alt="微信加好友"><br><img src="docs/screenshots/wechat-contact-tile.png" width="168" alt="微信联系作者 lc78lc，点击查看原图"></a><br>lc78lc</td>
+    <td align="center" width="33%"><a href="docs/screenshots/alipay.jpg"><img src="docs/media/alipay-support.svg" width="168" alt="支付宝打赏"><br><img src="docs/screenshots/alipay-support-tile.png" width="168" alt="支付宝自愿打赏宇辰，点击查看收款原图"></a><br>宇辰</td>
+    <td align="center" width="33%"><a href="docs/screenshots/co-creator-wechat-pay.jpg"><img src="docs/media/wechat-support.svg" width="168" alt="微信支付打赏"><br><img src="docs/screenshots/wechat-support-tile.png" width="168" alt="微信自愿打赏共创作者九十与你，点击查看收款原图"></a><br>九十与你</td>
   </tr>
 </table>
 
@@ -153,11 +154,14 @@ Dopi 桌面端采用 [GNU AGPL-3.0-only](LICENSE)。个人和企业均可免费�
 
 反馈公开可见。请附上版本、系统和复现步骤，遮住账号、密钥和私人项目内容。
 
-定制开发、平台接入或团队合作，请加微信 **lc78lc**，备注「Dopi 定制」。如果 Dopi 帮你拍出了喜欢的镜头，欢迎用支付宝请作者喝杯咖啡。支持自愿，金额随心。点击二维码可查看原图。
+定制开发、平台接入或团队合作，请加微信 **lc78lc**，备注「Dopi 定制」。
+
+如果 Dopi 帮你拍出了喜欢的镜头，可以用支付宝支持作者，也可以用微信打赏共创作者 **九十与你**。打赏自愿，金额随心。点击二维码可查看原图。
 
 <table align="center">
   <tr>
-    <td align="center"><strong>微信 · 联系作者</strong><br><a href="docs/screenshots/wechat.png"><img src="docs/screenshots/wechat.png" width="138" alt="微信联系 lc78lc，点击查看原图"></a></td>
-    <td align="center"><strong>支付宝 · 自愿支持</strong><br><a href="docs/screenshots/alipay.jpg"><img src="docs/screenshots/alipay.jpg" width="132" alt="支付宝自愿支持，点击查看原图"></a></td>
+    <td align="center" width="33%"><a href="docs/screenshots/wechat.png"><img src="docs/media/wechat-contact.svg" width="168" alt="微信加好友"><br><img src="docs/screenshots/wechat-contact-tile.png" width="168" alt="微信联系作者 lc78lc，点击查看原图"></a><br>lc78lc</td>
+    <td align="center" width="33%"><a href="docs/screenshots/alipay.jpg"><img src="docs/media/alipay-support.svg" width="168" alt="支付宝打赏"><br><img src="docs/screenshots/alipay-support-tile.png" width="168" alt="支付宝自愿打赏宇辰，点击查看收款原图"></a><br>宇辰</td>
+    <td align="center" width="33%"><a href="docs/screenshots/co-creator-wechat-pay.jpg"><img src="docs/media/wechat-support.svg" width="168" alt="微信支付打赏"><br><img src="docs/screenshots/wechat-support-tile.png" width="168" alt="微信自愿打赏共创作者九十与你，点击查看收款原图"></a><br>九十与你</td>
   </tr>
 </table>

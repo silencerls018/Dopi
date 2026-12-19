@@ -1,0 +1,169 @@
+/* Session glass is purely visual. Keep the grid, controls and scroll targets intact. */
+.song-heading { display:flex; align-items:center; min-width:0; gap:9px; container-type:inline-size; }
+.song-heading > :first-child { min-width:0; white-space:nowrap; text-overflow:ellipsis; overflow:hidden; }
+.song-playback { flex:none; display:inline-flex; align-items:center; gap:5px; white-space:nowrap; font-size:11px; line-height:16px; font-weight:500; color:var(--muted); }
+.music-result-row .result-play-icon svg { display:block; width:16px; height:16px; }
+.library-track { margin-inline:-10px; padding-inline:10px; }
+.music-result-list .music-result-row.selected[data-glass], .library-track[data-glass] {
+  position:relative; isolation:isolate;
+  --rim:var(--song-start,#8fdbf9);
+  --ice:var(--song-dark,#b59af6);
+  --end:var(--song-end,#ffadd5);
+  background:none; border-color:transparent; box-shadow:none;
+  border-radius:var(--corner);
+}
+.music-result-list .music-result-row[data-glass] + .music-result-row { border-top-color:transparent; }
+[data-glass][data-playback=playing] :is(.song-heading,.song-heading strong,.waveform-time,.library-speaker) { color:var(--read); }
+[data-glass][data-playback=playing] .result-track-info small { color:var(--sub); }
+[data-glass][data-playback=playing] .song-playback { color:var(--shine); }
+[data-glass][data-playback=playing] .song-playback::before {
+  content:""; width:14px; height:14px;
+  --bar:linear-gradient(currentColor 0 0);
+  background:var(--bar) 0 50%/2px 45%,var(--bar) 25% 50%/2px 85%,var(--bar) 50% 50%/2px 54%,var(--bar) 75% 50%/2px 100%,var(--bar) 100% 50%/2px 57%;
+  background-repeat:no-repeat;
+}
+@media(prefers-reduced-motion:no-preference) {
+  [data-playback=playing] .song-playback::before { animation:glass-meter .88s ease-in-out infinite alternate; }
+  [data-playback=playing] .music-glass { animation:glass-in .32s ease-out; }
+}
+@keyframes glass-meter {
+  0% { background-size:2px 65%,2px 30%,2px 94%,2px 50%,2px 32%; }
+  50% { background-size:2px 25%,2px 100%,2px 50%,2px 26%,2px 75%; }
+  100% { background-size:2px 46%,2px 65%,2px 32%,2px 100%,2px 51%; }
+}
+@keyframes glass-in { from{opacity:.35} to{opacity:1} }
+@container(max-width:175px) {
+  [data-playback=playing] .song-playback { font-size:0; gap:0; }
+}
+@container(max-width:110px) {
+  [data-glass]:not([data-playback=playing]) .song-playback { display:none; }
+}
+[data-playback=playing] .music-row-actions :is(button:not(.is-favorite),.favorite-button-group) {
+  color:var(--rest); background:rgb(12 17 40 / 15%); border-color:rgb(255 255 255 / 20%);
+}
+[data-theme=light] [data-playback=playing] .music-row-actions :is(button:not(.is-favorite),.favorite-button-group) {
+  background:rgb(255 255 255 / 38%); border-color:rgb(23 28 61 / 17%);
+}
+[data-playback=playing] .music-row-actions button:not(:disabled):hover { box-shadow:inset 0 0 0 1px currentColor; }
+[data-theme=dark] [data-playback=playing] .listening-badge { color:#d0fff0; background:#10172a36; border-color:#b3f4ed30; }
+@media(max-width:760px) {
+  .library-track { margin-inline:-6px; padding-inline:6px; }
+  .music-result-list .music-result-row.selected[data-glass] { border-radius:min(16px,var(--corner)); }
+}
+
+/* Material layers never intercept the list or change its geometry. */
+.music-glass,.music-glass:before,.music-glass:after,.glass-sheet,.glass-haze,.music-glass .glass-etch{inset:0;position:absolute;pointer-events:none;border-radius:inherit}
+.music-glass{z-index:-1;isolation:isolate;opacity:0}
+.glass-sheet,.music-glass .glass-etch{overflow:hidden}
+
+.glass-sheet:before,.glass-sheet:after{content:"";display:block;position:absolute;inset:0;border-radius:inherit}
+.music-glass:before,.music-glass:after{content:""}
+.music-glass:before{z-index:2;padding:1px;background:var(--edge);
+ mask:linear-gradient(white,white) content-box,linear-gradient(white,white);mask-composite:exclude}
+.music-glass:after{z-index:1}
+[data-glass]:not([data-playback=playing]) .music-glass{opacity:1;box-shadow:0 0 0 1px color-mix(in srgb,var(--ice) 28%,transparent) inset;
+ background:linear-gradient(103deg,color-mix(in srgb,var(--ice) 13%,var(--paper)),var(--paper))}
+[data-glass]:not([data-playback=playing]) .glass-sheet,[data-glass]:not([data-playback=playing]) .glass-haze,[data-glass]:not([data-playback=playing]) .music-glass:before,[data-glass]:not([data-playback=playing]) .music-glass:after{display:none}
+[data-glass][data-playback=playing]{--read:#fff;--sub:#e9eaf9;--rest:#f7f5ff;--shine:color-mix(in srgb,var(--ice),white 71%)}
+[data-glass][data-playback=playing] .music-glass{opacity:1;box-shadow:0 5px 18px #0103114d}
+[data-glass][data-playback=playing] .glass-sheet{backdrop-filter:blur(14px) saturate(145%)}
+[data-glass][data-playback=playing] .glass-haze{background:
+  radial-gradient(115px 78px at 2% 70%,var(--ice),transparent),
+  radial-gradient(20% 60% at 80% 100%,var(--end),transparent),
+  radial-gradient(85px 14px at 12% 5%,var(--rim),transparent);
+ filter:blur(14px);opacity:.46;inset:0 3px 1px 3px}
+[data-glass][data-playback=playing] .song-heading{text-shadow:0 1px 2px #0003}
+/* Frosted glass. Diffuse highlights are inside the glass. */
+[data-glass=frost]{--corner:14px}
+[data-glass=frost][data-playback=playing]{--edge:linear-gradient(156deg,#ffffffd9 0%,var(--rim) 5%,#eff3ff65 10%,#ffffff25 22%,#ffffff3d 48%,#ffffff13 70%,#ffffff77 94%,var(--end) 100%)}
+[data-glass=frost][data-playback=playing] .glass-sheet{
+ background:radial-gradient(ellipse 18% 220% at -3% 135%,color-mix(in srgb,var(--rim) 52%,transparent),transparent 79%),
+  radial-gradient(ellipse 36% 158% at 48% -60%,color-mix(in srgb,var(--ice) 36%,transparent),transparent),
+  radial-gradient(ellipse 22% 210% at 102% 102%,color-mix(in srgb,var(--end) 40%,transparent),transparent),
+  linear-gradient(116deg,#ffffff27,#ffffff02 16%,#ffffff13 29%,transparent 38%,#ffffff0c 82%,#ffffff16),
+  linear-gradient(90deg,color-mix(in srgb,var(--ice) 21%,#1b1c2c) 0%,#2c3045e8 54%,#30334ac9 100%);
+}
+[data-glass=frost][data-playback=playing] .glass-sheet:before{
+ background:radial-gradient(ellipse 140px 88px at 1.5% -60%,#ffffffba,transparent),
+  radial-gradient(ellipse 210px 55px at var(--glint,40%) -48%,#ffffff87,transparent),
+  radial-gradient(ellipse 23% 15% at 93% 102%,#cbedff5c,transparent)}
+[data-glass=frost][data-playback=playing] .glass-sheet:after{
+ background-image:url("data:image/svg+xml,%3Csvg viewBox='0 0 140 140' width='140' height='140' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='grain'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.94' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Cpath filter='url(%23grain)' d='M0 0h140v140H0z'/%3E%3C/svg%3E");
+ mix-blend-mode:soft-light;opacity:.24}
+[data-glass=frost][data-playback=playing] .music-glass:after{box-shadow:inset 0 2px 2px #ffffff1e,inset 1px 0 5px #ffffff26,inset 0 -2px 6px #e3e2ff11}
+[data-glass=frost][data-playback=playing] .glass-etch{opacity:.7;mix-blend-mode:screen}
+/* Smoked silver. Curved reflected horizon and mirror-polished rim. */
+[data-glass=silver]{--corner:11px}
+[data-glass=silver][data-playback=playing]{
+ --edge:linear-gradient(117deg,#6a778a,#fff 3%,#73829a 9%,#8a95ac55 26%,#d3deffaf 40%,#f6fbff 45%,#6b76933b 52%,#343b58 69%,#a3aabe 84%,#f2ffff 95%,#adb7cd57);
+ --sub:#d4d9e8;--shine:#fafbff}
+[data-glass=silver][data-playback=playing] .glass-sheet{
+ background:
+  linear-gradient(120deg,#fff1 6%,transparent 15%,transparent 34%,#e7edff0d 37%,#f0f3ff28 40%,#fff1 41.8%,#1519250a 42%,#f1f5ff12 45%,#fff0 46%,#fff0 77%,#fff2 85%,transparent 91%),
+  radial-gradient(ellipse 90% 200% at 56% 130%,#181b28 10%,#2e364a 44%,#495466 100%);
+}
+[data-glass=silver][data-playback=playing] .glass-etch{background:linear-gradient(90deg,#fff 1%,#fff1 8%,#fff2 19%,#fff 33%,#fff 75%,#fff2 84%,#fff3 92%,#fff 100%)}
+[data-glass=silver][data-playback=playing] .glass-sheet:before{background:
+  radial-gradient(ellipse 140px 20px at var(--glint,40%) 0,#ffffffe6,transparent 77%),
+  linear-gradient(to bottom,#cdd9fb54 0%,#ccd5ec13 4%,transparent 17%,transparent 70%,#ffffff0e 92%,#bec8e554 100%);
+  opacity:.65}
+[data-glass=silver][data-playback=playing] .glass-sheet:after{
+ background:repeating-linear-gradient(0deg,#b6c1df0a 0 .5px,transparent .65px 1.6px);opacity:.42}
+[data-glass=silver][data-playback=playing] .music-glass:after{box-shadow:inset 0 2px 1px #f3f7ff6b,inset 0 -2px 0 #131724,inset 0 -3px 1px #98a4bf4d,inset 0 0 10px #d7e6ff30}
+[data-glass=silver][data-playback=playing] .glass-haze{opacity:.17;filter:blur(10px)}
+
+/* Water-clear meniscus, refracted edge light. */
+[data-glass=crystal]{--corner:40px}
+[data-glass=crystal][data-playback=playing]{--edge:linear-gradient(172deg,#ffffffde 0%,var(--rim) 7%,#ffffff87 12%,#ffffff1c 25%,#ffffff41 54%,#fff2 70%,var(--end) 95%,#f9ffffed)}
+[data-glass=crystal][data-playback=playing] .glass-sheet{
+ background:radial-gradient(ellipse 14% 190% at 0 50%,color-mix(in srgb,var(--rim) 54%,transparent),transparent 75%),
+ radial-gradient(ellipse 42% 150% at 55% 130%,color-mix(in srgb,var(--ice) 20%,transparent),transparent),
+ radial-gradient(ellipse 24% 145% at 104% 0%,color-mix(in srgb,var(--end) 42%,transparent),transparent 80%),
+ linear-gradient(90deg,color-mix(in srgb,var(--ice) 16%,#141527),#161825dc 53%,#222941ea);
+}
+[data-glass=crystal][data-playback=playing] .glass-sheet:before{
+ background:radial-gradient(ellipse 128px 14px at 9% -2%,#fffd,transparent),
+  radial-gradient(ellipse 165px 28px at var(--glint,40%) -20%,#ffffff8f,transparent),
+  radial-gradient(ellipse 21% 6% at 76% 100%,#ffffff91,transparent),
+  linear-gradient(to bottom,#ffffff34,transparent 13%,transparent 82%,#ffffff18);
+}
+[data-glass=crystal][data-playback=playing] .glass-sheet:after{
+ box-shadow:inset 0 0 3px 1px #ffffff30,inset 1.3px 1.5px 1px #ffffff6c,inset -1.5px -1.5px 2px #d4edff63,inset 0 0 11px color-mix(in srgb,var(--ice) 45%,transparent);
+}
+[data-glass=crystal][data-playback=playing] .music-glass:after{
+ background:radial-gradient(ellipse 3% 32% at 1.6% 72%,#fff3,transparent),radial-gradient(ellipse 4% 38% at 99% 25%,#fff2,transparent);
+ box-shadow:0 0 13px color-mix(in srgb,var(--ice) 15%,transparent)}
+[data-glass=crystal][data-playback=playing] .glass-etch{mix-blend-mode:screen}
+[data-glass=crystal][data-playback=playing] .glass-haze{opacity:.55;filter:blur(10px)}
+
+[data-theme=light] [data-glass][data-playback=playing]{--read:#111328;--sub:#343957;--rest:#242843;--shine:var(--song-light,#644bbb)}
+[data-theme=light] [data-glass][data-playback=playing] .song-heading{text-shadow:none}
+[data-theme=light] [data-glass][data-playback=playing] .music-glass{box-shadow:0 4px 14px #18296616}
+[data-theme=light] [data-glass][data-playback=playing] .music-glass:before{background:linear-gradient(105deg,var(--song-light,#644bbb),white 28%,#9098b68c 46%,white 64%,var(--song-light,#5279ae))}
+[data-theme=light] [data-glass][data-playback=playing] .glass-haze{opacity:.29}
+[data-theme=light] [data-glass][data-playback=playing] .glass-sheet{
+ background:radial-gradient(ellipse 36% 280% at -4% 100%,var(--rim),transparent 83%),radial-gradient(ellipse 43% 170% at 90% -46%,#fff,transparent 62%),linear-gradient(110deg,color-mix(in srgb,var(--ice) 30%,#e6ebf9),color-mix(in srgb,var(--end) 21%,#e7ebf5))}
+[data-theme=light] [data-glass=silver][data-playback=playing] .glass-sheet{
+ background:linear-gradient(121deg,#ffffff5c 12%,#fff0 36%,white 44%,#fff0 44.5%,#fff8 78%,#fff0 90%),
+ linear-gradient(176deg,#d6dfea,#f0f3f7 38%,#b7c2d1 62%,#dce5f3 90%,#9299b3)}
+[data-theme=light] [data-glass=silver][data-playback=playing] .music-glass:after{box-shadow:inset 0 1px 2px white,inset 0 -2px 2px #6c789e80}
+
+[data-theme=light] [data-glass=crystal][data-playback=playing] .glass-sheet{box-shadow:inset 0 0 15px var(--ice)}
+[data-theme=light] [data-glass][data-playback=playing] .song-playback{color:#222648}
+
+.glass-etch {
+  background:linear-gradient(90deg,var(--rim),#ffffff1c 27%,#ffffff80 54%,#ffffff18 82%,var(--end));
+  mask:var(--glass-cut) center/100% 100% no-repeat;
+}
+[data-glass=frost] .glass-etch {
+  --glass-cut:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1000 68' preserveAspectRatio='none' fill='none' stroke='white'%3E%3Cpath d='M0 51 Q24 71 162 67.5T334 62 M0 47 C80 90 175 59 324 65 M780 3 Q856 -2 941 5 T1000 17'/%3E%3C/svg%3E");
+}
+[data-glass=silver] .glass-etch {
+  --glass-cut:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1000 68' preserveAspectRatio='none' fill='none' stroke='white'%3E%3Cpath fill='white' fill-opacity='.14' stroke-opacity='.23' d='M0 22 C198 53 368 1 632 22 S873 48 1000 22L1000 0H0Z'/%3E%3Cpath d='M3 66L994 66' opacity='.3'/%3E%3C/svg%3E");
+}
+[data-glass=crystal] .glass-etch {
+  --glass-cut:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1000 68' preserveAspectRatio='none' fill='none' stroke='white'%3E%3Cpath d='M0 20C20 72 93 69 170 66S288 58 379 72 M0 29C20 77 93 63 170 72S288 58 379 84 M0 16 C20 70 93 72 170 64 S288 58 379 68 M600 -9 C810 9 911 -10 966 3 Q1006 10 999 34 M600 -18C810 18 911 -4 966 6 Q1006 10 999 37 M600 -30 C810 30 911 11 966 10 Q1006 10 999 41 M9 18 C16 6 29 2 57 2 Q80 2 107 5 M899 65 Q986 67 991 50 M18 58 Q26 65 90 65 M921 6Q973 0 988 14'/%3E%3C/svg%3E");
+}
+@media (forced-colors:active) {
+  [data-playback=playing] .music-glass { outline:2px solid Highlight; outline-offset:-2px; }
+}

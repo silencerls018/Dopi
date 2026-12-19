@@ -210,8 +210,8 @@ dialog.author-contact {
   isolation: isolate;
   overflow: hidden;
   margin: auto;
-  width: min(630px, 100%);
-  padding: 23px 32px 36px;
+  width: min(1124px, 100%);
+  padding: 23px 34px 34px;
   border-radius: 23px;
   background: #171631;
   color: #fff;
@@ -271,7 +271,8 @@ dialog.author-contact {
 .author-card__header,
 .author-card__controls,
 .author-card__title,
-.author-card__channel,
+.author-card__platform,
+.author-card__scan,
 .author-card__account,
 .author-card button {
   display: flex;
@@ -286,7 +287,6 @@ dialog.author-contact {
   gap: 12px;
   justify-content: space-between;
   margin: 0 auto 21px;
-  width: min(534px, 100%);
 }
 .author-card__title {
   gap: 13px;
@@ -330,35 +330,56 @@ dialog.author-contact {
   outline: 2px solid currentColor;
   outline-offset: 3px;
 }
+.author-card__groups,
 .author-card__codes {
-  width: min(534px, 100%);
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  margin: 0 auto;
-  gap: 22px;
+  gap: 20px;
 }
 .author-card__paper {
   color: #1b1c28;
   background: #fff;
-  padding: 17px 16px 13px;
+  padding: 17px 18px 15px;
   border-radius: 17px;
   box-shadow:
     0 12px 34px #090c372b,
     0 2px 7px #0d113016;
 }
-.author-card__channel {
+.author-card__group-name {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  font-size: 15px;
+  font-weight: 650;
+  line-height: 22px;
+  letter-spacing: 0.04em;
+  margin: 0 0 14px;
+  color: var(--copy-text);
+}
+.author-card__group-name::before,
+.author-card__group-name::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--copy-text) 24%, white));
+}
+.author-card__group-name::after {
+  transform: rotate(180deg);
+}
+.author-card__platform {
   min-height: 24px;
-  margin: 0 3px 13px;
+  margin: 0 1px 10px;
   gap: 7px;
 }
-.author-card__channel h3 {
+.author-card__platform h4 {
   font-size: 16px;
   font-weight: 650;
   letter-spacing: 0.025em;
 }
-.author-card__channel span {
+.author-card__platform span {
   font-size: 12px;
-  color: #666a79;
+  color: #626678;
   margin-left: auto;
   text-align: right;
 }
@@ -376,11 +397,18 @@ dialog.author-contact {
   outline: 1px solid #ecedf4;
   outline-offset: -1px;
 }
-.author-card__account {
+.author-card__account,
+.author-card__scan {
   gap: 6px;
+  min-height: 28px;
+  margin-top: 10px;
   justify-content: space-between;
-  padding: 12px 2px 0;
   color: #45475a;
+}
+.author-card__scan {
+  justify-content: center;
+  color: #566173;
+  font-size: 12px;
 }
 .author-card__account input {
   color: inherit;
@@ -398,6 +426,7 @@ dialog.author-contact {
   line-height: 24px;
 }
 .author-card__account button {
+  flex: none;
   gap: 4px;
   font-size: 12px;
   white-space: nowrap;
@@ -405,62 +434,39 @@ dialog.author-contact {
   border-radius: 7px;
   background: var(--copy-bg);
   min-height: 28px;
+  min-width: 28px;
   padding: 0 9px;
 }
 .author-card__account button:hover {
   background: var(--copy-hover);
 }
-
-@media (max-width: 640px) {
-  .author-card {
-    padding: 21px 24px 30px;
-  }
-  .author-card__header {
-    margin-bottom: 18px;
-  }
-  .author-card__codes {
-    gap: 16px;
-  }
-}
-@media (max-width: 580px), (max-height: 480px) {
+@media (max-width: 1024px), (max-height: 500px) {
   dialog.author-contact {
     padding: 12px;
   }
   .author-card {
-    padding: 18px 16px 24px;
-    border-radius: 22px;
-  }
-  .author-card__title h2 {
-    font-size: 20px;
-  }
-  .author-card__title {
-    gap: 10px;
+    padding: 18px 22px 24px;
+    border-radius: 21px;
   }
   .author-card__header {
-    width: min(474px, 100%);
-    gap: 5px;
     margin-bottom: 16px;
   }
-  .author-card__controls {
-    gap: 5px;
-  }
-  .author-card__controls button {
-    width: 30px;
-    height: 30px;
-  }
+  .author-card__groups,
   .author-card__codes {
-    gap: 12px;
-    width: min(474px, 100%);
+    gap: 16px;
   }
   .author-card__paper {
-    padding: 12px;
-    border-radius: 14px;
+    padding: 13px 14px;
   }
-  .author-card__channel {
-    margin: 0 1px 9px;
+  .author-card__group-name {
+    margin-bottom: 10px;
   }
-  .author-card__account {
-    padding-top: 9px;
+  .author-card__platform {
+    gap: 5px;
+    margin-bottom: 8px;
+  }
+  .author-card__platform h4 {
+    font-size: 14px;
   }
   .author-card__account input {
     font-size: 12px;
@@ -469,18 +475,74 @@ dialog.author-contact {
     padding: 0 7px;
   }
 }
-@media (max-width: 485px) {
+@media (max-width: 859px) {
   .author-card {
-    width: min(362px, 100%);
-    padding-bottom: 20px;
+    width: min(100%, clamp(436px, calc(100dvh - 240px), 550px));
+    padding-block: 14px 16px;
   }
-  .author-card__header,
+  .author-card__groups {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+  }
+  .author-card__header {
+    margin-bottom: 12px;
+  }
+  .author-card__title h2 {
+    font-size: 20px;
+  }
+  .author-card__controls {
+    gap: 6px;
+  }
+  .author-card__paper {
+    padding: 8px 14px;
+  }
+  .author-card__group-name {
+    margin-bottom: 5px;
+    font-size: 14px;
+  }
+  .author-card__platform {
+    margin-bottom: 6px;
+  }
+  .author-card__account,
+  .author-card__scan {
+    margin-top: 7px;
+  }
+}
+@media (max-width: 480px) {
+  dialog.author-contact {
+    padding: 8px;
+  }
+  .author-card {
+    padding: 14px 10px 16px;
+  }
+  .author-card__header {
+    padding-inline: 4px;
+  }
+  .author-card__paper {
+    padding: 10px;
+    border-radius: 12px;
+  }
   .author-card__codes {
-    grid-template-columns: 1fr;
-    width: min(248px, 100%);
+    gap: 10px;
+  }
+  .author-card__platform {
+    gap: 4px;
+  }
+  .author-card__platform svg {
+    width: 18px;
+  }
+  .author-card__platform span {
+    font-size: 11px;
   }
   .author-card__title .oxlyc-wordmark {
     display: none;
+  }
+  .author-card__account button [role='status'] {
+    position: absolute;
+    clip-path: inset(50%);
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
   }
 }
 @media (prefers-reduced-motion: no-preference) {

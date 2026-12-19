@@ -11,7 +11,7 @@ import { AssetBrowserThumb } from './AssetBrowserThumb'
 import { VirtualAssetGrid } from './VirtualAssetGrid'
 import { useAssetBrowserPool } from './useAssetBrowserPool'
 import { useDramaVideoReferences, withDramaVideoReferences } from './useDramaVideoReferences'
-import type { AssetKind, AssetRef } from './assetTypes'
+import { audioAssetPaletteKey, type AssetKind, type AssetRef } from './assetTypes'
 import { acceptedKindsForBrowserTab, filterAndSortBrowserAssets, type AssetBrowserTab } from './assetBrowserModel'
 import { AssetBrowserCategoryNav } from './AssetBrowserCategoryNav'
 import { AssetBrowserUploadButton } from './AssetBrowserUploadButton'
@@ -179,7 +179,7 @@ export function AssetBrowserDialog({
                   atLimit.has(asset.kind) || (remaining != null && (selectedCountByKind[asset.kind] ?? 0) >= remaining)
                 )
                 if (asset.kind === 'audio') return <div key={asset.id} data-audio-asset-row="true" className={cn('flex items-center gap-3', dimmed && 'opacity-40')} style={{ height: 96 }}>
-                  <AudioWaveformPlayer url={asset.renderUrl} title={asset.name} />
+                  <AudioWaveformPlayer url={asset.renderUrl} title={asset.name} paletteKey={audioAssetPaletteKey(asset)} />
                   <button type="button" aria-label={uiText('select', { value1: asset.name })} aria-pressed={selected} disabled={dimmed}
                     className={cn('shrink-0 rounded-oxlyc border border-oxlyc-line px-3 py-2 text-caption', selected && 'bg-oxlyc-accent text-white')}
                     onClick={() => setSelectedIds(current => { const next = new Set(current); if (next.has(asset.id)) next.delete(asset.id); else next.add(asset.id); return next })}>

@@ -7,6 +7,7 @@ import { CANVAS_EDITION } from '../../../canvasEdition'
 import { useScriptReturn } from '../../creation/scriptLinks'
 import { CategoryMoveMenu } from './CategoryMoveMenu'
 import { useGenerationCanvasStore } from '../store/generationCanvasStore'
+import { deleteCanvasSelection } from '../components/deleteCanvasSelection'
 import { useWorkbenchStore } from '../../workbenchStore'
 import { getDesktopBridge } from '../../../desktop/bridge'
 import type { OxlycLocalAssetTarget } from '../../../media/oxlycLocalAssetUrl'
@@ -39,6 +40,7 @@ const refreshedByAssetEvent = () => {}
 type MenuPosition = { x: number; y: number }
 type MenuSnapshot = MenuPosition & {
   targetNodeIds: string[]
+  sourceCanvas: string
   source: HTMLElement
   sourceCategory: string
   hasAnyTag: boolean
@@ -153,6 +155,7 @@ export function useNodeVisualTagMenu({
         x: event.clientX,
         y: event.clientY,
         targetNodeIds,
+        sourceCanvas: useProjectCanvasStore.getState().activeCanvasId,
         source: event.currentTarget,
         sourceCategory,
         hasAnyTag: taggableNodes.some(readNodeVisualTag),
@@ -231,9 +234,8 @@ export function useNodeVisualTagMenu({
           <NodeCopyMenuItems nodeIds={menuSnapshot.targetNodeIds} onClose={closeMenu} />
           <button type="button" role="menuitem" className="flex w-full items-center gap-2 rounded-oxlyc-sm px-2 py-2 text-left text-body-sm hover:bg-oxlyc-ink-05"
             onClick={() => {
-              const store = useGenerationCanvasStore.getState()
-              for (const id of menuSnapshot.targetNodeIds) {
-                if (store.nodes.some(node => node.id === id && !node.locked)) store.deleteNode(id)
+              if (menuSnapshot.source.isConnected && useProjectCanvasStore.getState().activeCanvasId === menuSnapshot.sourceCanvas) {
+                deleteCanvasSelection(menuSnapshot.sourceCategory, menuSnapshot.targetNodeIds)
               }
               closeMenu()
             }}><IconX size={15} />{t('generationCommon.nodeTag.removeFromCanvas')}</button>

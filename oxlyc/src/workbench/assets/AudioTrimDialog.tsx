@@ -2,6 +2,7 @@ import React from 'react'
 import { useTranslation } from 'react-i18next'
 import { DesignButton, DesignModal, DesignNumberInput } from '../../design'
 import { AudioWaveformPlayer } from '../../media/AudioWaveformPlayer'
+import { nextAudioRange, orderedAudioRange } from '../../../resources/music-workbench/local-player/ui/audio-range.mjs'
 import type { SilenceScan } from '../../media/audioSilence'
 import { announceSavedAudio } from './audioSaveFeedback'
 import { getDesktopBridge } from '../../desktop/bridge'
@@ -38,6 +39,8 @@ export function AudioTrimDialog({ asset, projectId, onClose, onSaved }: {
   const initialized = React.useRef(false)
   const [duration, setDuration] = React.useState(0)
   const [range, setRange] = React.useState<[number | string, number | string]>([0, 0])
+  const [marks, setMarks] = React.useState<0 | 1 | 2>(0)
+  const auditionOutside = React.useRef(false)
   const [scan, setScan] = React.useState<SilenceScan | null>(null)
   const [beforeTrim, setBeforeTrim] = React.useState<[number, number] | null>(null)
   const rangeStatusId = React.useId()
@@ -58,6 +61,7 @@ export function AudioTrimDialog({ asset, projectId, onClose, onSaved }: {
   const rangeStatus = () => {
     if (!duration) return error ? '' : label('loading')
     if (!valid) return label('invalidRange')
+    if (marks === 1) return label('markEnd')
     if (beforeTrim) return t('assetLibrary.trim.silenceRemoved', { seconds: (start - beforeTrim[0] + (beforeTrim[1] - end)).toFixed(3) })
     if (!scan) return label('checkingSilence')
     if (scan.status === 'unavailable') return label('silenceUnavailable')
@@ -77,33 +81,49 @@ export function AudioTrimDialog({ asset, projectId, onClose, onSaved }: {
     const audio = media.current
     if (!audio) return
     let frame = 0
+    const stopAtEnd = () => {
+      if (audio.paused || auditionOutside.current || audio.currentTime < end) return
+      audio.pause()
+      audio.currentTime = end
+    }
     const tick = () => {
-      if (audio.currentTime >= end) { audio.pause(); audio.currentTime = end; return }
+      stopAtEnd()
       if (!audio.paused) frame = requestAnimationFrame(tick)
     }
     const play = () => {
-      if (!valid || busy) { audio.pause(); return }
-      if (audio.currentTime < start || audio.currentTime >= end) audio.currentTime = start
+      if (busy || (!valid && !auditionOutside.current)) { audio.pause(); return }
+      if (!auditionOutside.current && (audio.currentTime < start || audio.currentTime >= end)) audio.currentTime = start
       setPlaying(true)
       cancelAnimationFrame(frame)
       frame = requestAnimationFrame(tick)
     }
     const pause = () => { setPlaying(false); cancelAnimationFrame(frame) }
-    const seek = () => { if (!audio.paused && (audio.currentTime < start || audio.currentTime >= end)) audio.pause() }
-    const timeUpdate = () => { if (!audio.paused && audio.currentTime >= end) { audio.pause(); audio.currentTime = end } }
+    const seek = () => { if (!auditionOutside.current && !audio.paused && (audio.currentTime < start || audio.currentTime >= end)) audio.pause() }
     audio.addEventListener('play', play); audio.addEventListener('pause', pause); audio.addEventListener('seeking', seek)
-    audio.addEventListener('timeupdate', timeUpdate)
+    audio.addEventListener('timeupdate', stopAtEnd)
     return () => {
       cancelAnimationFrame(frame)
       audio.removeEventListener('play', play); audio.removeEventListener('pause', pause); audio.removeEventListener('seeking', seek)
-      audio.removeEventListener('timeupdate', timeUpdate)
+      audio.removeEventListener('timeupdate', stopAtEnd)
     }
   }, [valid, start, end, busy])
   const changeRange = (value: typeof range, restore: [number, number] | null = null) => {
     media.current?.pause()
+    auditionOutside.current = false
+    setMarks(0)
     setRange(value)
     setBeforeTrim(restore)
     setError('')
+  }
+  const mark = (time: number, other?: number) => {
+    if (busy || duration < .01) return
+    const next = other == null
+      ? nextAudioRange(marks ? start : null, marks === 2 ? end : null, time, minimumSelection)
+      : orderedAudioRange(time, other, minimumSelection)
+    if (!next) return
+    const [a,b] = next
+    changeRange([a == null ? 0 : Math.min(a, duration - .01), b ?? duration])
+    setMarks(a == null ? 0 : b == null ? 1 : 2)
   }
   const toggleSilence = () => {
     if (silenceDisabled) return
@@ -112,11 +132,18 @@ export function AudioTrimDialog({ asset, projectId, onClose, onSaved }: {
     // Space resumes at currentTime, so move the playhead even if it was inside the new range.
     if (media.current) media.current.currentTime = next[0]
   }
-  const preview = async (restart = true) => {
-    if (!media.current || !valid || busy) return
-    if (!media.current.paused) { media.current.pause(); return }
-    if (restart || media.current.currentTime < start || media.current.currentTime >= end) media.current.currentTime = start
-    try { await media.current.play() } catch { setError(label('playFailed')) }
+  const preview = async (restart = true, point?: number) => {
+    const audio = media.current
+    if (!audio || busy || (point == null && !valid)) return
+    if (point == null && !audio.paused) { audio.pause(); return }
+    // Audition the original on either side of the edit without changing the cut.
+    auditionOutside.current = point != null && (!valid || point < start || point >= end)
+    if (point != null) audio.currentTime = point
+    else if (restart || audio.currentTime < start || audio.currentTime >= end) audio.currentTime = start
+    if (!audio.paused) return
+    try { await audio.play() } catch (reason) {
+      if (alive.current && !(reason instanceof DOMException && reason.name === 'AbortError')) setError(label('playFailed'))
+    }
   }
   const cancel = async () => {
     if (!request.current) { onClose(); return }
@@ -163,7 +190,14 @@ export function AudioTrimDialog({ asset, projectId, onClose, onSaved }: {
     onKeyUpCapture={event => { consumePlaybackSpace(event) }}
     onPointerDown={event => event.stopPropagation()} onClick={event => event.stopPropagation()}>
     <div className="audio-trim-dialog" data-audio-trim-dialog data-canvas-pointer-lock="true" data-canvas-wheel-lock="true">
-      <AudioTrimTimeline duration={duration} start={start} end={end} disabled={duration < .01 || busy} onChange={changeRange}>
+      <AudioTrimTimeline duration={duration} start={start} end={end} disabled={duration < .01 || busy} onChange={changeRange}
+        onMark={mark} onListen={time => void preview(false, time)} onToggle={() => void preview(false)}
+        onScrub={time => {
+          const audio = media.current
+          if (!audio) return
+          audio.pause()
+          if (time != null) audio.currentTime = time
+        }}>
         <div className="audio-trim-preview">
         <AudioWaveformPlayer url={asset.renderUrl} title={asset.name} showTitle={false} variant="trim" mediaRef={media} onSilenceScan={setScan} mediaProps={{ preload: 'metadata',
           onLoadedMetadata: event => {
@@ -196,6 +230,7 @@ export function AudioTrimDialog({ asset, projectId, onClose, onSaved }: {
       {error && <p role="alert" className="audio-trim-error">{error}</p>}
       <div className="audio-trim-actions">
         <span className="audio-trim-preserved" title={label('hint')}><IconLock size={14} />{label('preserved')}</span>
+        <span className="audio-trim-gestures" title={label('gestureHelp')}>{label('gestures')}</span>
         <DesignButton variant="subtle" disabled={cancelled} onClick={() => void cancel()}>{label(cancelled ? 'cancelling' : 'cancel')}</DesignButton>
         <DesignButton className="audio-trim-save" variant="filled" loading={busy} disabled={!valid || !name.trim()} onClick={() => void save()}>{label(busy ? 'saving' : 'save')}</DesignButton>
       </div>

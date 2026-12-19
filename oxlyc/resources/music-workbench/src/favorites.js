@@ -1,5 +1,5 @@
 /* global byId, callMusic, setStatus, resultSourceNames, currentSearchSession, currentCandidate, browsedSearchSession,
-   candidateIndex, candidateOperation:writable,
+   candidateIndex, candidateOperation:writable, decorateMusicList, musicGlass, searchTideKeys,
    renderCandidate, renderResultRows, cancelCandidatePlayback, updateCandidateControls, decorateListeningRow, revealSearchWorkspace, showSearchPage, preferLocalCandidate, sortMusicItems, musicSortPreference, saveMusicSortPreference, playMusicAudio */
 /* exported appendMusicActions, renderFavorites, refreshFavorites, saveMusicTrackAs, visibleFavoriteQueue */
 let favoriteData = { items: [], collections: [{ id: 'default', name: '默认收藏' }], downloading: [] }
@@ -162,17 +162,20 @@ function renderFavorites() {
     row.classList.toggle('selected', currentCandidate?.favoriteId === item.id)
     const play = document.createElement('button'); play.type = 'button'; play.className = 'music-result-play'; play.disabled = Boolean(candidateOperation)
     const sourceOnly = item.status === 'linked' && !track.audioUrl && !track.filePath
-    if (sourceOnly) { play.disabled = true; play.title = '点击「来源」前往原网站试听。' }
-    const marker = document.createElement('span'); marker.className = 'result-play-icon'; marker.textContent = sourceOnly ? '↗' : currentCandidate?.favoriteId === item.id && !byId('candidatePlayer').paused ? 'Ⅱ' : '▷'
+    if (sourceOnly) { play.dataset.sourceOnly = 'true'; play.disabled = true; play.title = '点击「来源」前往原网站试听。' }
+    const marker = musicGlass.marker(sourceOnly)
     const info = document.createElement('span'); info.className = 'result-track-info'
-    const title = document.createElement('strong'); title.textContent = track.title
+    const title = document.createElement('strong'); title.textContent = title.title = track.title
     const meta = document.createElement('small'); meta.textContent = [...new Set([track.artist, track.duration ? `${track.duration} 秒` : '', resultSourceNames[track.provider], favoriteData.collections.find(group => group.id === item.collectionId)?.name, item.status === 'linked' ? (sourceOnly ? '来源页收藏' : '地址收藏') : ''].filter(Boolean))].join(' · ')
-    info.append(title, meta)
+    meta.title = meta.textContent
+    info.append(musicGlass.heading(title), meta)
     if (!['ready', 'linked'].includes(item.status)) { const note = document.createElement('small'); note.className = 'favorite-download-note'; note.textContent = favoriteData.downloading.includes(item.id) || favoriteRetries.has(item.id) ? '正在更新收藏…' : item.status === 'missing' && !track.audioUrl && !track.sourceUrl ? '本地文件缺失，请恢复原文件' : '原收藏文件不可用'; note.title = item.error || ''; info.append(note) }
     play.append(marker, info); play.addEventListener('click', () => { void playFavorite(item) }); row.append(play)
     decorateListeningRow(row, track)
+    if (!sourceOnly && currentCandidate?.favoriteId === item.id) musicGlass.sync(row, byId('candidatePlayer'), item.id)
     appendMusicActions(row, track, 0, currentSearchSession, item); list.append(row)
   }
+  decorateMusicList(list)
   if (currentCandidate?.favoriteId) {
     const position = items.findIndex(item => item.id === currentCandidate.favoriteId)
     if (position >= 0) byId('candidatePosition').textContent = `候选 ${position + 1} / ${items.length}`
@@ -355,13 +358,24 @@ byId('openFavorites').addEventListener('click', () => {
   renderFavorites()
   void refreshFavorites()
 })
-document.addEventListener('music-candidate', () => { renderFavoriteButton(byId('favoriteCandidate'), currentCandidate && favoriteFor(currentCandidate)) })
-document.addEventListener('music-results-cleared', () => { if (!currentCandidate?.favoriteId) favoriteQueue = [] })
-for (const name of ['play', 'pause', 'ended']) byId('candidatePlayer').addEventListener(name, () => {
+function syncMusicSelection() {
+  const player = byId('candidatePlayer')
   document.querySelectorAll('.music-result-row').forEach(row => {
     const selected = currentCandidate?.favoriteId ? row.dataset.favoriteId === currentCandidate.favoriteId : currentSearchSession === browsedSearchSession && !row.dataset.favoriteId && Number(row.dataset.index) === candidateIndex
-    const marker = row.querySelector('.result-play-icon'); if (marker) marker.textContent = selected && !byId('candidatePlayer').paused ? 'Ⅱ' : '▷'
+    if (!selected && !row.classList.contains('selected')) return
+    row.classList.toggle('selected', selected)
+    const key = selected && (row.dataset.favoriteId || searchTideKeys.get(candidateIndex))
+    musicGlass.sync(row, player, key)
   })
+}
+document.addEventListener('music-candidate', () => {
+  renderFavoriteButton(byId('favoriteCandidate'), currentCandidate && favoriteFor(currentCandidate))
+  syncMusicSelection()
 })
+document.addEventListener('music-results-cleared', () => {
+  if (!currentCandidate?.favoriteId) favoriteQueue = []
+  syncMusicSelection()
+})
+for (const name of musicGlass.events) byId('candidatePlayer').addEventListener(name, syncMusicSelection)
 window.musicApp.onFavoritesChanged?.(() => { void refreshFavorites() })
 void refreshFavorites()

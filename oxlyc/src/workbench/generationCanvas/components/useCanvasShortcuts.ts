@@ -5,7 +5,7 @@ import {
 } from '../adapters/clipboardImagePaste'
 import { useGenerationCanvasStore } from '../store/generationCanvasStore'
 import { canvasPasteSource } from '../adapters/nodeClipboardMarker'
-import { showUndoToast } from '../../../utils/showUndoToast'
+import { deleteCanvasSelection } from './deleteCanvasSelection'
 import { toast } from '../../../ui/toast'
 import i18n from '../../../i18n'
 import { useCanvasOpeningStore } from '../loading/canvasOpeningStore'
@@ -53,7 +53,6 @@ export function useCanvasShortcuts(opts: {
   /** 只用于清空（Escape）；签名收窄到 null 以兼容任意 ActiveEdge setState。 */
   setActiveEdge: (edge: null) => void
   cancelConnection: () => void
-  deleteSelectedNodes: () => void
   groupSelectedNodes: () => void
   promptGroupSelectedNodes: () => void
   ungroupSelectedNodes: () => void
@@ -72,7 +71,6 @@ export function useCanvasShortcuts(opts: {
     activeCategoryId,
     setActiveEdge,
     cancelConnection,
-    deleteSelectedNodes,
     groupSelectedNodes,
     promptGroupSelectedNodes,
     ungroupSelectedNodes,
@@ -123,17 +121,7 @@ export function useCanvasShortcuts(opts: {
       if (event.key === 'Delete' && !mod && !event.altKey && !event.shiftKey && !event.repeat) {
         if (!selectedNodeCount) return
         event.preventDefault()
-        const removedCount = selectedNodeCount
-        deleteSelectedNodes()
-        // 误删安全网（fb-20260724：画板衍生截图与原图在画布上无区分，框选一键 del 把原图也删了）。
-        // 删除照常发生，但删**多个**时给可点撤销的 toast（复用画布 undo）——单个删除很明确、不打扰；
-        // 多选才是批量误删的入口。这是通用护栏，覆盖所有多选误删，不止画板场景（P2 整类不复发）。
-        if (removedCount > 1) {
-          showUndoToast({
-            message: i18n.t('generationCommon.canvas.deletedNodesUndo', { count: removedCount }),
-            onUndo: undo,
-          })
-        }
+        deleteCanvasSelection(activeCategoryId)
         return
       }
       if (!mod) return
@@ -231,7 +219,6 @@ export function useCanvasShortcuts(opts: {
     activeCategoryId,
     cancelConnection,
     copySelectedNodes,
-    deleteSelectedNodes,
     getPastePosition,
     groupSelectedNodes,
     pasteNodes,

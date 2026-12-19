@@ -4,7 +4,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import i18n from '../../i18n'
 import { AuthorSupport } from './AuthorSupport'
 import { AuthorContactButton } from './AuthorContactButton'
-import { AUTHOR_WECHAT } from './supportContact'
+import { AuthorContactChannels } from './AuthorContactChannels'
+import { AUTHOR_DOUYIN, AUTHOR_WECHAT, CO_CREATOR_DOUYIN, CO_CREATOR_DOUYIN_NAME, CO_CREATOR_WECHAT_NAME } from './supportContact'
 import { RootErrorBoundary } from '../ErrorBoundary'
 import { AboutSection } from '../../workbench/settings/AboutSection'
 import { PortableRuntimeError } from '../../workbench/settings/PortableRuntimeError'
@@ -15,6 +16,24 @@ vi.mock('../app-shell/useUpdater', () => ({ useUpdater: () => ({ supported: fals
 afterEach(() => { void i18n.changeLanguage('zh-CN'); vi.unstubAllGlobals() })
 
 describe('author support in existing help and error panels', () => {
+  it('shows all four contact codes together, with copy controls only for actual account IDs', async () => {
+    for (const language of ['zh-CN', 'en']) {
+      await i18n.changeLanguage(language)
+      const html = renderToStaticMarkup(<AuthorContactChannels />)
+      expect(html.match(/data-contact-group="[^"]+"/g)).toEqual(['data-contact-group="author"', 'data-contact-group="coCreators"'])
+      expect(html.match(/data-contact-channel="[^"]+"/g)).toEqual(
+        ['wechat', 'douyin', 'wechat', 'douyin'].map(name => 'data-contact-channel="' + name + '"'),
+      )
+      expect(html.match(/<img /g)).toHaveLength(4)
+      expect(html.match(/<button /g)).toHaveLength(3)
+      for (const id of [AUTHOR_WECHAT, AUTHOR_DOUYIN, CO_CREATOR_DOUYIN]) expect(html).toContain('value="' + id + '"')
+      expect(html).toContain(CO_CREATOR_WECHAT_NAME)
+      expect(html).toContain(CO_CREATOR_DOUYIN_NAME)
+      expect(html).not.toContain('value="' + CO_CREATOR_WECHAT_NAME + '"')
+      expect(html).not.toMatch(/wechat-pay|support\.contact\.|role="tab"/)
+    }
+  })
+
   it('offers localized contact actions without mounting the dialog or codes on first paint', async () => {
     for (const language of ['zh-CN', 'en']) {
       await i18n.changeLanguage(language)

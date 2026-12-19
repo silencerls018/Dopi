@@ -128,11 +128,14 @@ function CategorySession({ appearance }: { appearance?: CanvasAppearance }): JSX
     onPointerDown={(event) => event.stopPropagation()} onWheel={(event) => event.stopPropagation()}
     onDoubleClick={(event) => event.stopPropagation()} onContextMenu={(event) => event.stopPropagation()}
     onKeyDown={(event) => {
-      // Clicking a category or its node leaves focus on that button. Let the
-      // canvas receive copy/paste, duplicate and undo only from those controls.
+      // Switching categories leaves focus on the button. Forward shortcuts to
+      // the node canvas only, never through the results or audio library.
       if (!showResults && (activeId !== 'audio' || audioCreation) && !event.altKey &&
-          (event.ctrlKey || event.metaKey) && ['c', 'v', 'd', 'z', 'y'].includes(event.key.toLowerCase()) &&
-          event.target instanceof Element && event.target.closest('button[data-category-id], button[data-node-id]')) return
+          event.target instanceof Element && event.target.closest('button[data-category-id], button[data-node-id]')) {
+        const mod = event.ctrlKey || event.metaKey
+        if (mod && ['a', 'c', 'v', 'd', 'z', 'y'].includes(event.key.toLowerCase())) return
+        if (!mod && !event.shiftKey && event.key === 'Delete') return
+      }
       event.stopPropagation()
       if (event.key === 'Escape' && managing) { setManaging(false); manageButton.current?.focus() }
       else if (event.key === 'Escape' && showResults) setShowResults(false)

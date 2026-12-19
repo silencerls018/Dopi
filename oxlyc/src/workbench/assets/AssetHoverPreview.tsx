@@ -5,9 +5,10 @@ import { AssetThumbnail } from '../../media/AssetThumbnail'
 import { AudioWaveformPlayer } from '../../media/AudioWaveformPlayer'
 import { parseOxlycLocalAssetUrl } from '../../media/oxlycLocalAssetUrl'
 import { cn } from '../../utils/cn'
-import type { AssetRef } from './assetTypes'
+import { audioAssetPaletteKey, type AssetRef } from './assetTypes'
 
 export type PreviewMedia = Pick<AssetRef, 'name' | 'kind' | 'renderUrl' | 'thumbUrl'>
+  & Partial<Pick<AssetRef, 'id' | 'ownerNodeId' | 'ownerResultId' | 'isHistoricalResult'>>
 export type HoverContext = 'tile' | 'choice' | 'mention'
 
 function hasCover({ kind, renderUrl, thumbUrl }: PreviewMedia): boolean {
@@ -28,7 +29,11 @@ export function AssetChoiceThumbnail({ media, className, alt = '', iconSize = 18
 export function HoverContent({ media, context }: { media: PreviewMedia; context: HoverContext }): JSX.Element {
   const { t } = useTranslation()
   const { renderUrl, kind, thumbUrl, name } = media
-  if (kind === 'audio') return <AudioWaveformPlayer url={renderUrl} title={name} autoPlay={context === 'mention'} />
+  if (kind === 'audio') {
+    const fallback = renderUrl.length <= 2048 && !/^(?:blob|data):/i.test(renderUrl) ? renderUrl : name
+    const paletteKey = audioAssetPaletteKey({ ...media, id: media.id || fallback })
+    return <AudioWaveformPlayer url={renderUrl} title={name} paletteKey={paletteKey} autoPlay={context === 'mention'} />
+  }
   if (!hasCover(media)) return <video src={renderUrl} muted playsInline preload="metadata" className="block h-full w-full object-contain" />
   return <AssetThumbnail url={renderUrl} kind={kind} profile="canvas" fallbackUrl={kind === 'video' ? thumbUrl : undefined}
     pendingLabel={t('settings.performance.pending')} failureLabel={t('media.loadFailed')} className="block h-full w-full object-contain" />

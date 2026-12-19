@@ -61,7 +61,7 @@ await withProductionFixture('tests/ux/canvas-pet.fixture.tsx', 'canvas-assistant
   }
   // Use physical coordinates. Locator.click() can auto-scroll or retry until the overlap disappears.
   const overlap = async (panel, name, requireOverlap = true) => {
-    // Let useChatAutoScroll finish its two layout passes before scrolling away from the latest reply.
+    // Let the header and images settle before scrolling away from the latest reply.
     const hit = await button(panel, name).evaluate(async control => {
       await document.fonts.ready
       await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
@@ -124,6 +124,9 @@ await withProductionFixture('tests/ux/canvas-pet.fixture.tsx', 'canvas-assistant
     await clickTitle(full, '收起助手', launcher, dock !== 'top' && dock !== 'bottom')
     await launcher.click()
     await image(full).waitFor()
+    assert.ok(await full.locator('.canvas-assistant__messages').evaluate(el =>
+      el.scrollTop > 0 && Math.abs(el.scrollHeight - el.clientHeight - el.scrollTop) <= 1),
+    'reopen at latest message on ' + dock + ' dock')
   }
   await generate(chat, '?theme=light')
   await image(chat).click()

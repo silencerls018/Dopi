@@ -537,7 +537,7 @@ export function useCanvasViewportGestures({
     const host = stage.matches('.generation-canvas-v2__stage') ? stage.closest<HTMLElement>('.workbench-generation__canvas') : null
     const overPet = (event: WheelEvent) => {
       if (event.defaultPrevented || !(event.target instanceof Element)) return
-      if (event.target.closest('[data-canvas-pet]:not([data-carrying]), [data-pet-garden], [data-pet-mail]')) handleWheel(event)
+      if (event.target.closest('[data-canvas-pet]:not([data-carrying]), [data-pet-garden], [data-pet-mail], [data-puppy], [data-puppy-chain]')) handleWheel(event)
     }
     stage.addEventListener('wheel', handleWheel, { passive: false })
     host?.addEventListener('wheel', overPet, { passive: false })

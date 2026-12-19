@@ -9,8 +9,9 @@
 
 <table align="center">
   <tr>
-    <td align="center"><strong>WeChat</strong><br><a href="docs/screenshots/wechat.png"><img src="docs/screenshots/wechat.png" width="138" alt="Contact lc78lc on WeChat"></a></td>
-    <td align="center"><strong>Alipay · Support</strong><br><a href="docs/screenshots/alipay.jpg"><img src="docs/screenshots/alipay.jpg" width="132" alt="Optional support via Alipay"></a></td>
+    <td align="center" width="33%"><a href="docs/screenshots/wechat.png"><img src="docs/media/wechat-contact-en.svg" width="168" alt="Add on WeChat"><br><img src="docs/screenshots/wechat-contact-tile.png" width="168" alt="Contact lc78lc on WeChat"></a><br>lc78lc</td>
+    <td align="center" width="33%"><a href="docs/screenshots/alipay.jpg"><img src="docs/media/alipay-support-en.svg" width="168" alt="Alipay tip"><br><img src="docs/screenshots/alipay-support-tile.png" width="168" alt="Optional tip to 宇辰 via Alipay"></a><br>宇辰</td>
+    <td align="center" width="33%"><a href="docs/screenshots/co-creator-wechat-pay.jpg"><img src="docs/media/wechat-support-en.svg" width="168" alt="WeChat Pay tip"><br><img src="docs/screenshots/wechat-support-tile.png" width="168" alt="Optional tip to 九十与你 via WeChat Pay"></a><br>九十与你</td>
   </tr>
 </table>
 
@@ -153,11 +154,14 @@ Examples and trademarks belong to their respective owners. Do not claim official
 
 Issues are public. Include your version, operating system and steps to reproduce. Remove account details, keys and private project content.
 
-For custom builds, integrations or team projects, add **lc78lc** on WeChat and mention “Dopi 定制”. If Dopi helped you get a shot you love, you can buy the author a coffee via Alipay. Support is optional. Select either code to open it at full size.
+For custom builds, integrations or team projects, add **lc78lc** on WeChat and mention “Dopi 定制”.
+
+You can support the author via Alipay or tip co-creator **九十与你** via WeChat Pay. Tips are optional. Select any code to view it at full size.
 
 <table align="center">
   <tr>
-    <td align="center"><strong>WeChat</strong><br><a href="docs/screenshots/wechat.png"><img src="docs/screenshots/wechat.png" width="138" alt="Contact lc78lc on WeChat"></a></td>
-    <td align="center"><strong>Alipay · Support</strong><br><a href="docs/screenshots/alipay.jpg"><img src="docs/screenshots/alipay.jpg" width="132" alt="Optional support via Alipay"></a></td>
+    <td align="center" width="33%"><a href="docs/screenshots/wechat.png"><img src="docs/media/wechat-contact-en.svg" width="168" alt="Add on WeChat"><br><img src="docs/screenshots/wechat-contact-tile.png" width="168" alt="Contact lc78lc on WeChat"></a><br>lc78lc</td>
+    <td align="center" width="33%"><a href="docs/screenshots/alipay.jpg"><img src="docs/media/alipay-support-en.svg" width="168" alt="Alipay tip"><br><img src="docs/screenshots/alipay-support-tile.png" width="168" alt="Optional tip to 宇辰 via Alipay"></a><br>宇辰</td>
+    <td align="center" width="33%"><a href="docs/screenshots/co-creator-wechat-pay.jpg"><img src="docs/media/wechat-support-en.svg" width="168" alt="WeChat Pay tip"><br><img src="docs/screenshots/wechat-support-tile.png" width="168" alt="Optional tip to 九十与你 via WeChat Pay"></a><br>九十与你</td>
   </tr>
 </table>

@@ -1,18 +1,14 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import { useGenerationCanvasStore } from './generationCanvasStore'
 import { setClipboard } from './canvasClipboard'
-import { DEFAULT_NODE_SIZE } from '../model/generationNodeKinds'
+import { getNodeSize } from '../model/generationNodeKinds'
+import { resolveNodeVisualSize } from '../nodes/nodeSizing'
 import type { GenerationCanvasNode } from '../model/generationCanvasTypes'
 
-// 卡片对用户可见的「名义」尺寸（registry defaultSize）。落点解算器内部还会外扩 RENDER_SAFETY，
-// 名义不重叠是更强保证：解算器外扩盒不压 → 名义盒一定不压。这里只断言用户真正看到的名义盒。
-function sizeOf(node: GenerationCanvasNode): { width: number; height: number } {
-  return node.size ?? DEFAULT_NODE_SIZE[node.kind] ?? { width: 340, height: 280 }
-}
-
+// 只检查画面上的卡片主体。角色卡等专用样式的实际宽度可能与存档尺寸不同。
 function overlaps(a: GenerationCanvasNode, b: GenerationCanvasNode): boolean {
-  const sa = sizeOf(a)
-  const sb = sizeOf(b)
+  const sa = resolveNodeVisualSize(a)
+  const sb = resolveNodeVisualSize(b)
   return (
     a.position.x < b.position.x + sb.width &&
     a.position.x + sa.width > b.position.x &&
@@ -60,6 +56,7 @@ describe('画布插入避让：所有交互式入口都不让卡片相互遮挡'
     // 切图瓦片式：落点与已有卡重叠，但 exactPosition 要求原地放置（不挪）。
     const tile = store.addNode({ kind: 'image', position: { x: 120, y: 110 }, categoryId: 'shots', exactPosition: true })
     expect(tile.position).toEqual({ x: 120, y: 110 })
+    expect(hasOverlapWithinCategory(useGenerationCanvasStore.getState().nodes)).toBe(true)
   })
 
   it('addNode：连续多次不传落点，互不重叠', () => {
@@ -72,10 +69,13 @@ describe('画布插入避让：所有交互式入口都不让卡片相互遮挡'
     const store = useGenerationCanvasStore.getState()
     const src = store.addNode({ kind: 'image', position: { x: 0, y: 0 }, categoryId: 'cast' })
     // 模拟 buildFixationNode 的「源右侧 + 64」落点，且该处已被占
-    const rightSlot = { x: src.position.x + (src.size?.width || 300) + 64, y: src.position.y }
+    const rightSlot = { x: src.position.x + getNodeSize(src).width + 64, y: src.position.y }
+    const occupied = store.addNode({ kind: 'image', position: rightSlot, categoryId: 'cast' })
+    expect(occupied.position).toEqual(rightSlot)
     store.addNode({ kind: 'image', position: rightSlot, categoryId: 'cast' })
-    store.addNode({ kind: 'image', position: rightSlot, categoryId: 'cast' })
-    expect(hasOverlapWithinCategory(useGenerationCanvasStore.getState().nodes)).toBe(false)
+    const nodes = useGenerationCanvasStore.getState().nodes
+    expect(nodes).toHaveLength(3)
+    expect(hasOverlapWithinCategory(nodes)).toBe(false)
   })
 
   it('duplicateNodeForRegeneration：变体不压住原卡', () => {

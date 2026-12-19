@@ -1,7 +1,7 @@
 {
   "name": "oxlyc",
   "private": true,
-  "version": "0.19.25",
+  "version": "0.19.26",
   "description": "Dopi brings AI storyboarding, image and video generation, and timeline editing into one workspace.",
   "author": "Dopi",
   "license": "AGPL-3.0-only",

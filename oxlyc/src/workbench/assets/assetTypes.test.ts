@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import type { GenerationCanvasNode } from '../generationCanvas/model/generationCanvasTypes'
 import type { WorkspaceFileNode } from '../../../electron/workspace/workspaceFileIndex'
-import { canvasNodeToAssetRefs, workspaceNodeToAssetRef, flattenWorkspaceFiles, filterAssets, moveArrayItem } from './assetTypes'
+import { audioAssetPaletteKey, canvasNodeToAssetRefs, workspaceNodeToAssetRef, flattenWorkspaceFiles, filterAssets, moveArrayItem } from './assetTypes'
 import type { AssetRef } from './assetTypes'
 
 const canvasNode = (overrides: Partial<GenerationCanvasNode>): GenerationCanvasNode =>
@@ -11,6 +11,13 @@ const wsNode = (overrides: Partial<WorkspaceFileNode>): WorkspaceFileNode =>
   ({ id: '', name: '', relativePath: '', kind: 'file', ...overrides } as WorkspaceFileNode)
 
 describe('canvasNodeToAssetRefs', () => {
+  it('keeps the primary sound tied to its node across boards and historical takes independent', () => {
+    const ref = { id: 'board:node:take', ownerNodeId: 'node', ownerResultId: 'take' }
+    expect(audioAssetPaletteKey(ref)).toBe('node')
+    expect(audioAssetPaletteKey({ ...ref, id: 'node:take' })).toBe('node')
+    expect(audioAssetPaletteKey({ ...ref, isHistoricalResult: true })).toBe('node:take')
+    expect(audioAssetPaletteKey({ id: 'music.wav' })).toBe('music.wav')
+  })
   it('maps every unique image result, carrying node and result identity', () => {
     const refs = canvasNodeToAssetRefs(
       canvasNode({ id: 'n1', title: '日落', result: { id: 'r1', type: 'image', url: 'oxlyc-local://asset/p/a.png' } as never }),

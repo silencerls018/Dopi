@@ -8,6 +8,7 @@ import type { MusicImport, MusicSettingsUpdate } from "./musicContract";
 type MusicEndpoint = 'host' | 'window' | 'player'
 export type PlayerCommand = { action: 'open' | 'file' | 'folder' | 'toggle' | 'pause' | 'stop'; path?: string; language?: 'zh' | 'en' }
 type MusicMessage = { action: "focus" | "refresh-credentials" | "shutdown" | "host-status" | "target" | "analysis-runtime" | "music-models-refresh" }
+  | { action: 'player-theme'; colorScheme: 'light' | 'dark' | 'system' }
   | { action: 'player'; command: PlayerCommand }
   | { action: 'analysis-hermes'; prompt: string }
   | { action: 'analysis-settings'; refreshSource?: string }

@@ -11,11 +11,17 @@ const lifetimes = new WeakMap<WebContents, {
 
 /** Reserve the submitter's scope before asynchronous model or attachment preparation. */
 export function reserveCanvasTurn(event: IpcMainInvokeEvent, scope: CanvasTurnScope) {
-  if (event.senderFrame?.parent || !scope || ![scope.projectId, scope.canvasId, scope.threadId].every(value =>
-    typeof value === 'string' && value.trim() && value.length <= 200 && !value.includes('\0')) ||
-    typeof scope.roleId !== 'string' || scope.roleId.length > 2048 || !isCanvasAssistantRole(scope.roleId) ||
-    projectIdFromUrl(event.sender.getURL()) !== scope.projectId) throw new Error('只能在当前项目中发起画布助手任务')
+  if (event.senderFrame?.parent) throw new Error('请在项目主窗口中使用画布助手。')
+  const validId = (value: unknown) => typeof value === 'string' && value.trim() && value.length <= 200 && !value.includes('\0')
+  if (!scope || !validId(scope.projectId)) throw new Error('项目编号无效，请从项目库重新打开原项目。')
+  if (!validId(scope.canvasId)) throw new Error('画布编号无效，请重新打开原场次。')
+  if (!validId(scope.threadId)) throw new Error('对话编号无效，请在原画布新建对话。')
+  if (typeof scope.roleId !== 'string' || scope.roleId.length > 2048 || !isCanvasAssistantRole(scope.roleId))
+    throw new Error('画布助手身份无效，请重新选择助手。')
   const sender = event.sender
+  const projectId = projectIdFromUrl(sender.getURL())
+  if (!projectId) throw new Error('窗口未关联项目，消息未发送。请从项目库重新打开原项目后重发。')
+  if (projectId !== scope.projectId) throw new Error('当前项目与消息所属项目不一致，消息未发送。请回到原项目后重发。')
   let document = lifetimes.get(sender)
   if (!document) {
     const turns = new Map<string, { scope: CanvasTurnScope; expire: ReturnType<typeof setTimeout> }>()

@@ -27,7 +27,8 @@ audit.requests.push({agent,model:input.model,scope:input.scope});input.onEvent({
 const settings=require(path.join(root,'dist-electron/music/musicSettings.js'));
 mock('music/musicCatalogBridge.js',{musicCatalogSettingsView:()=>({...settings.musicSettingsView(),musicModels:[{value:'music_v2',label:'music_v2'}]})});
 const transport=require(path.join(root,'dist-electron/music/musicTransport.js')),models=require(path.join(root,'dist-electron/music/musicAnalysisModels.js'));
-settings.saveMusicSettings({...settings.readMusicSettings(),analysisApiKey:'saved-private-key',analysisBaseUrl:'https://saved.invalid/v1',elevenLabsApiKey:'music-private-key'});
+// Encryption is async and safeStorage is available only after Electron is ready.
+globalThis.seedMusicSettings=()=>settings.saveMusicSettings({...settings.readMusicSettings(),analysisApiKey:'saved-private-key',analysisBaseUrl:'https://saved.invalid/v1',elevenLabsApiKey:'music-private-key'});
 globalThis.fetch=async()=>{throw Error('HTTP completion calls forbidden')};
 (async()=>{await transport.serveMusicPipe('host',async(payload,context)=>{
 if(payload.action==='analysis-settings')return models.musicAnalysisSettingsView(payload.refreshSource);
@@ -42,6 +43,7 @@ let app
 try {
   app = await _electron.launch({ executablePath: require('electron'), args: [entry], env })
   const page = await app.firstWindow(), errors = []; page.on('pageerror', error => errors.push(error.message))
+  await app.evaluate(() => globalThis.seedMusicSettings())
   await page.waitForFunction(() => document.querySelector('#analysisSourceSelect option[value="codex"]'))
   await page.locator('#modelSettingsButton').click()
   assert.equal(await page.locator('#analysisSourceSelect').inputValue(), 'hermes')

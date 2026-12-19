@@ -108,6 +108,53 @@ byId('refineSearch').addEventListener('click', async () => {
 // One set of query buttons moves into the empty workspace and back beside results.
 // Keep their existing selection handlers, Chinese annotations and search state.
 let starterQuery = ''
+const inspiration = byId('musicInspiration')
+const keywordInput = byId('searchStarterInput')
+// These tags edit the visible query only. Keep typed text and approved search
+// directions intact and let the user open the usual search confirmation dialog.
+const keywordFamilies = [
+  ['情绪', [['温柔', 'gentle'], ['松弛', 'relaxing'], ['忧郁', 'melancholic'], ['紧张', 'tense'], ['壮阔', 'epic']]],
+  ['乐器', [['钢琴', 'piano'], ['弦乐', 'strings'], ['吉他', 'guitar'], ['合成器', 'synth'], ['打击乐', 'percussion']]],
+  ['场景', [['雨夜', 'rainy night'], ['公路', 'road trip'], ['重逢', 'reunion'], ['追逐', 'chase'], ['片尾', 'end credits']]],
+]
+function keywordIndex(text, word) {
+  return (' ' + text.toLowerCase() + ' ').indexOf(' ' + word + ' ')
+}
+function syncKeywords() {
+  for (const button of inspiration.querySelectorAll('button')) {
+    button.setAttribute('aria-pressed', String(keywordIndex(keywordInput.value, button.dataset.keyword) >= 0))
+  }
+}
+for (const [label, words] of keywordFamilies) {
+  const row = document.createElement('div')
+  row.setAttribute('role', 'group')
+  row.setAttribute('aria-label', label)
+  const heading = document.createElement('strong')
+  heading.textContent = label
+  row.append(heading)
+  for (const [name, word] of words) {
+    const button = document.createElement('button')
+    button.type = 'button'
+    button.textContent = name
+    button.dataset.keyword = word
+    button.title = word
+    button.addEventListener('click', () => {
+      const text = keywordInput.value
+      const start = keywordIndex(text, word)
+      const query = start < 0 ? [text.trim(), word].filter(Boolean).join(' ')
+        : [text.slice(0, start).trimEnd(), text.slice(start + word.length).trimStart()].filter(Boolean).join(' ')
+      if (query.length > keywordInput.maxLength) {
+        setStatus('关键词已达长度上限，请先缩短搜索内容。', 'error')
+        return
+      }
+      keywordInput.value = query
+      syncKeywords()
+    })
+    row.append(button)
+  }
+  inspiration.append(row)
+}
+keywordInput.addEventListener('input', syncKeywords)
 function syncSearchStarter() {
   const empty = !byId('searchEmpty').classList.contains('hidden')
   document.querySelector('.shell').dataset.searchEmpty = String(empty)
@@ -115,6 +162,8 @@ function syncSearchStarter() {
   if (byId('searchQueries').parentElement !== slot) slot.append(byId('searchQueries'))
   const query = selectedQuery()
   if (query !== starterQuery) { byId('searchStarterInput').value = query; starterQuery = query }
+  inspiration.hidden = !empty || !!approvedConcept || !!query
+  if (!inspiration.hidden) syncKeywords()
   const title = approvedConcept?.name || '从一段声音开始'
   if (byId('searchStarterTitle').textContent !== title) byId('searchStarterTitle').textContent = title
 }

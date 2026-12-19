@@ -1,19 +1,57 @@
 /* global byId, generatedFilePath, updateCandidateControls, playMusicAudio */
+/* exported bindPlaybackOptions */
 const playbackDock = byId('playbackDock')
 const transportPlayers = [byId('candidatePlayer'), byId('player')]
 function activeMusicPlayer() { return transportPlayers[playbackDock.dataset.mode === 'generated' ? 1 : 0] }
+// The dock shares volume and speed across both sources, but local rows are independent.
+function bindPlaybackOptions(speaker, popup, targets, active) {
+  const mute = popup.querySelector('.volume-setting button')
+  const volume = popup.querySelector('input[type=range]'), output = popup.querySelector('output')
+  const speed = popup.querySelector('select')
+  const refresh = () => {
+    const player = active()
+    speaker.dataset.muted = String(player.muted || !player.volume)
+    volume.value = String(player.muted ? 0 : player.volume)
+    output.value = Math.round(Number(volume.value) * 100) + '%'
+    mute.textContent = player.muted ? '取消静音' : '静音'
+    mute.setAttribute('aria-label', mute.textContent)
+    mute.setAttribute('aria-pressed', String(player.muted))
+    speed.value = String(player.playbackRate)
+  }
+  mute.addEventListener('click', () => {
+    const muted = !active().muted
+    for (const player of targets) player.muted = muted
+  })
+  volume.addEventListener('input', () => {
+    for (const player of targets) { player.volume = Number(volume.value); player.muted = false }
+  })
+  speed.addEventListener('change', () => {
+    for (const player of targets) player.playbackRate = Number(speed.value)
+  })
+  for (const player of targets) {
+    player.addEventListener('volumechange', refresh)
+    player.addEventListener('ratechange', refresh)
+  }
+  function position() {
+    const anchor = speaker.getBoundingClientRect(), box = popup.getBoundingClientRect()
+    const top = anchor.top > box.height + 18 ? anchor.top - box.height - 10 : anchor.bottom + 8
+    popup.style.left = Math.max(8, Math.min(innerWidth - box.width - 8, anchor.right - box.width)) + 'px'
+    popup.style.top = Math.max(8, Math.min(innerHeight - box.height - 8, top)) + 'px'
+  }
+  popup.addEventListener('toggle', () => {
+    if (popup.matches(':popover-open')) { position(); window.addEventListener('resize', position) }
+    else window.removeEventListener('resize', position)
+  })
+  refresh()
+  return refresh
+}
+const syncPlaybackOptions = bindPlaybackOptions(byId('musicVolumeButton'), byId('musicPlaybackOptions'), transportPlayers, activeMusicPlayer)
 function refreshTransport() {
   const player = activeMusicPlayer(), playing = !player.paused && !player.ended
   byId('musicPlayToggle').disabled = !player.getAttribute('src')
   byId('musicPlayToggle').dataset.playing = String(playing)
   byId('musicPlayToggle').setAttribute('aria-label', playing ? '暂停' : '播放')
-  byId('musicVolumeButton').dataset.muted = String(player.muted || player.volume === 0)
-  byId('musicVolume').value = String(player.muted ? 0 : player.volume)
-  byId('musicVolumeValue').value = `${Math.round((player.muted ? 0 : player.volume) * 100)}%`
-  byId('musicMute').textContent = player.muted ? '取消静音' : '静音'
-  byId('musicMute').setAttribute('aria-label', player.muted ? '取消静音' : '静音')
-  byId('musicMute').setAttribute('aria-pressed', String(player.muted))
-  byId('musicPlaybackRate').value = String(player.playbackRate)
+  syncPlaybackOptions()
   byId('continuousPlayback').disabled = playbackDock.dataset.mode === 'generated'
   updateCandidateControls()
 }
@@ -24,33 +62,14 @@ async function toggleMusicPlayback() {
   else await playMusicAudio(player).catch(() => {})
 }
 byId('musicPlayToggle').addEventListener('click', () => { void toggleMusicPlayback() })
-byId('musicMute').addEventListener('click', () => {
-  const muted = !activeMusicPlayer().muted
-  for (const player of transportPlayers) player.muted = muted
-})
-byId('musicVolume').addEventListener('input', event => {
-  for (const player of transportPlayers) { player.volume = Number(event.target.value); player.muted = false }
-})
-byId('musicPlaybackRate').addEventListener('change', event => {
-  for (const player of transportPlayers) player.playbackRate = Number(event.target.value)
-})
 for (const player of transportPlayers) {
-  for (const event of ['play', 'pause', 'ended', 'emptied', 'loadedmetadata', 'volumechange', 'ratechange', 'error']) player.addEventListener(event, refreshTransport)
+  for (const event of ['play', 'pause', 'ended', 'emptied', 'loadedmetadata', 'error']) player.addEventListener(event, refreshTransport)
   player.addEventListener('play', () => {
     playbackDock.dataset.mode = player === byId('player') ? 'generated' : 'candidate'
     for (const other of transportPlayers) if (other !== player) other.pause()
     refreshPlaybackDock()
   })
 }
-function positionPlaybackOptions() {
-  const popup = byId('musicPlaybackOptions')
-  if (!popup.matches(':popover-open')) return
-  const anchor = byId('musicVolumeButton').getBoundingClientRect(), box = popup.getBoundingClientRect()
-  popup.style.left = `${Math.max(8, Math.min(innerWidth - box.width - 8, anchor.right - box.width))}px`
-  popup.style.top = `${Math.max(8, anchor.top - box.height - 10)}px`
-}
-byId('musicPlaybackOptions').addEventListener('toggle', positionPlaybackOptions)
-window.addEventListener('resize', positionPlaybackOptions)
 function refreshPlaybackDock() {
   const hasGenerated = generatedFilePath && !byId('musicResult').classList.contains('hidden')
   const hasCandidate = !byId('candidateCard').classList.contains('hidden')
@@ -67,7 +86,7 @@ new ResizeObserver(() => {
 document.addEventListener('music-panel-changed', () => {
   byId('candidateDetails').open = false
   byId('searchPlan').open = false
-  if (byId('musicPlaybackOptions').matches(':popover-open')) byId('musicPlaybackOptions').hidePopover()
+  document.querySelector('.music-playback-options:popover-open')?.hidePopover()
   refreshPlaybackDock()
 })
 document.addEventListener('music-candidate', () => {
@@ -89,7 +108,7 @@ function isPlaybackSpace(event) { return event.code === 'Space' || event.key ===
 window.addEventListener('keydown', event => {
   if (!isPlaybackSpace(event) || !document.hasFocus() || event.isComposing || event.keyCode === 229 || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
   const target = event.target
-  if (target instanceof Element && (target.isContentEditable || target.closest('input, textarea, select, [role="textbox"], [role="slider"]'))) return
+  if (target instanceof Element && (target.isContentEditable || target.closest('input, textarea, select, [role="textbox"], [role="slider"], .library-transport, .list-display'))) return
   if (document.querySelector('dialog[open]') || target instanceof Element && target.closest('#favoriteDialog, #deleteFavoriteCollectionPopover, #deleteMusicPlanPopover, #musicPlaybackOptions, #analysisModelsPopover, #modelSettingsButton, #openLocalPlayer') || !playbackDock.checkVisibility()) return
   const player = byId(playbackDock.dataset.mode === 'generated' ? 'player' : 'candidatePlayer')
   if (!player.getAttribute('src')) return

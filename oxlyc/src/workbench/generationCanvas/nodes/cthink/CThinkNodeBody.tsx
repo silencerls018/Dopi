@@ -331,7 +331,7 @@ function ResultPreview({
         {result.type === 'video' ? (
           <video src={result.url} controls className="block h-auto max-h-full w-auto max-w-full object-contain" />
         ) : null}
-        {result.type === 'audio' && result.url ? <div className="w-[88%]"><AudioWaveformPlayer url={result.url} title={uiText('audioResults')} /></div> : null}
+        {result.type === 'audio' && result.url ? <div className="w-[88%]"><AudioWaveformPlayer url={result.url} title={uiText('audioResults')} paletteKey={result.id} /></div> : null}
       </div>
     </div>
   )

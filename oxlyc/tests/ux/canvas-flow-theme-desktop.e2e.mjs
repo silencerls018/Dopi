@@ -1,6 +1,6 @@
 // Build the renderer and Electron, then run node tests/ux/canvas-flow-theme-desktop.e2e.mjs.
 // Real settings, canvas and media. Keep the test project and preferences outside user data.
-/* global getComputedStyle */
+/* global getComputedStyle, requestAnimationFrame */
 import assert from 'node:assert/strict'
 import { _electron as electron } from 'playwright'
 import { createRequire } from 'node:module'
@@ -17,7 +17,7 @@ fs.writeFileSync(entry, [
   "const {app,BrowserWindow,ipcMain}=require('electron');",
   'app.setAppPath(' + JSON.stringify(root) + ');',
   "app.commandLine.appendSwitch('force-device-scale-factor','1');app.commandLine.appendSwitch('disable-background-timer-throttling');app.commandLine.appendSwitch('disable-renderer-backgrounding');",
-  "BrowserWindow.prototype.show=function(){};app.on('browser-window-created',(_event,win)=>win.hide());",
+  "BrowserWindow.prototype.show=function(){};app.on('browser-window-created',(_event,win)=>{win.hide();win.webContents.setBackgroundThrottling(false)});",
   'const handle=ipcMain.handle.bind(ipcMain);ipcMain.handle=(channel,listener)=>handle(channel,async(...args)=>{',
   "if(channel==='oxlyc:dreamina:status'||channel==='oxlyc:libtv:status')return{installed:false,loggedIn:false};",
   "if(channel==='oxlyc:bots:desktop'&&args[1]?.kind!=='work-state'){const q=args[1];if(q.kind==='prepare')return{profile:'oxlyc',storage:{'group-chats':{}}};if(q.method==='profiles.list')return{profiles:[],bot_mode_protocol:true};if(q.method==='profiles.sessions'||q.method==='session.list')return{sessions:[]};return{};}",
@@ -87,16 +87,68 @@ try {
   const stage = canvas.locator('.generation-canvas-v2__stage')
   const nav = canvas.locator('.canvas-category-strip')
   const ribbon = nav.locator('.category-flow')
+  // Read the two decorative surfaces separately from the moving category icons.
+  // A single travelling glint cannot satisfy the across-the-strip coverage check.
+  const checkSilk = async moving => {
+    const samples = await ribbon.evaluate(async el => {
+      const layers = [el.querySelector('canvas.category-flow__ribbon'), el.querySelector('.category-flow__current canvas')]
+      const pixels = () => layers.map(c => c.getContext('2d').getImageData(0, 0, c.width, c.height).data)
+      await new Promise(requestAnimationFrame)
+      if (!layers.every(c => c?.checkVisibility({ checkOpacity: true }))) throw new Error('Missing visible ribbon or swirl')
+      // Chromium can change a few subpixel values when a GPU surface is first
+      // read back. Count actual strokes as well, including invisible repaints.
+      const strokes = [0, 0]
+      const restore = layers.map((layer, index) => {
+        const context = layer.getContext('2d'), stroke = context.stroke
+        context.stroke = function (...args) { strokes[index]++; return stroke.apply(this, args) }
+        return () => { context.stroke = stroke }
+      })
+      let previous = pixels()
+      const results = []
+      for (let frame = 0; frame < 2; frame++) {
+        await new Promise(resolve => setTimeout(resolve, 260))
+        const next = pixels()
+        results.push(next.map((data, index) => {
+          const before = previous[index], { width } = layers[index]
+          const columns = new Set()
+          let visible = 0
+          for (let i = 0; i < data.length; i += 4) {
+            const a = data[i + 3], b = before[i + 3]
+            if (a > 16) visible++
+            if (a === b && data[i] === before[i] && data[i + 1] === before[i + 1] && data[i + 2] === before[i + 2]) continue
+            // Compare premultiplied values so RGB noise on transparent pixels is ignored.
+            const delta = channel => Math.abs(data[i + channel] * a - before[i + channel] * b) / 255
+            if (Math.max(Math.abs(a - b), delta(0), delta(1), delta(2)) > 6) columns.add(i / 4 % width)
+          }
+          return { strokes: strokes[index], visible, coverage: columns.size / width }
+        }))
+        previous = next
+      }
+      for (const reset of restore) reset()
+      return results
+    })
+    for (const [strip, swirl] of samples) {
+      assert.ok(strip.visible > 100 && swirl.visible > 30, 'both layers retain visible artwork')
+      if (moving) {
+        assert.ok(strip.coverage > .4, 'silk moves across the category bar ' + JSON.stringify(strip))
+        assert.ok(swirl.coverage > .05, 'the selected category swirl moves ' + JSON.stringify(swirl))
+      } else {
+        assert.equal(strip.strokes + swirl.strokes, 0, 'paused artwork does not repaint')
+        assert.equal(strip.coverage + swirl.coverage, 0, 'paused artwork stays visually still')
+      }
+    }
+  }
   const verifyRibbon = async moving => {
     await nav.locator('.category-flow[data-located][data-moving="' + moving + '"]').waitFor()
     assert.equal(await ribbon.evaluate(el => getComputedStyle(el).pointerEvents), 'none')
-    assert.equal(await ribbon.evaluate(el => el.getAnimations({ subtree: true })
-      .some(a => a.playState === 'running' && a.effect.getTiming().iterations === Infinity)), moving)
+    if (!moving) assert.equal(await ribbon.evaluate(el => el.getAnimations({ subtree: true })
+      .some(a => a.playState === 'running' && a.effect.getTiming().iterations === Infinity)), false)
     await page.waitForFunction(el => {
       const pin = el.querySelector('.category-flow__pin'), orb = el.querySelector('[aria-pressed=true] .canvas-category-orb')
       const center = target => { const r = target.getBoundingClientRect(); return r.x + r.width / 2 }
       return pin && orb && Math.abs(center(pin) - center(orb)) < 2
     }, await nav.elementHandle())
+    await checkSilk(moving)
   }
   const audio = stage.locator('[data-node-id="sound"]')
   const media = audio.locator('audio')
@@ -222,11 +274,26 @@ try {
 
   await page.evaluate(() => localStorage.setItem('oxlyc-color-scheme', 'light'))
   await reload('flow', 'light')
+  await verifyRibbon(true)
   await photo('flow-light')
   const lightAudio = await audioDesign()
+  // Keep the original contexts observable even after React removes the elements.
+  const detachedStrokes = await ribbon.evaluateHandle(el => {
+    let count = 0
+    for (const surface of el.querySelectorAll('canvas')) {
+      const context = surface.getContext('2d'), stroke = context.stroke.bind(context)
+      context.stroke = (...args) => {
+        if (!surface.isConnected) count++
+        return stroke(...args)
+      }
+    }
+    return () => count
+  })
   await change('classic', 'appearance-light')
   assert.equal(await ribbon.count(), 0)
   await photo('classic-light')
+  assert.equal(await detachedStrokes.evaluate(count => count()), 0, 'classic stops painting detached ribbons')
+  await detachedStrokes.dispose()
   assert.deepEqual(await audioDesign(), lightAudio)
 
   // Use non-default values to catch a theme switch overwriting a previous background.
@@ -244,7 +311,7 @@ try {
   await reload('classic', 'light')
   assert.deepEqual(await background(), ['grid', 'mistBlue', false])
   assert.deepEqual(errors, [])
-  console.log('PASS: Classic default and restore, Flow persistence, synchronized settings, motion preference and performance mode, dark/light, background retention, audio, category and node interaction, library isolation')
+  console.log('PASS: Classic default and restore, Flow ribbon and swirl pixels, synchronized settings, motion preference and performance mode, dark/light, background retention, audio, category and node interaction, library isolation')
 } catch (error) {
   await page?.screenshot({ path: path.join(output, 'failure.png') }).catch(() => {})
   throw error

@@ -214,8 +214,9 @@ export function useNodeDragResize({
     // 视频不再整块拦截（原 `tagName==='VIDEO' return` 让视频节点拖不动也选不中——用户真机反馈）。
     // 放行 → 节点可拖可选、参数框正常弹；视频 play/pause 点击(无位移)仍工作(拖拽有位移阈值，dragging:false)。
     event.stopPropagation()
+    const additive = event.shiftKey || event.ctrlKey || event.metaKey
     if (readOnly) {
-      selectNode(node.id, event.shiftKey)
+      selectNode(node.id, additive)
       return
     }
     // ⚠️ 这里刻意【不】setPointerCapture。capture 一旦在按下时抢走，浏览器会把后续
@@ -227,12 +228,12 @@ export function useNodeDragResize({
       if (dragStartRef.current.pointerId !== event.pointerId) return
       cancelDrag()
     }
-    const dragSelection = selected && isMultiSelectActive && !event.shiftKey
+    const dragSelection = selected && isMultiSelectActive && !additive
     dragStartRef.current = {
       pointerId: event.pointerId,
       origin: event.currentTarget,
       priorSelection: useGenerationCanvasStore.getState().selectedNodeIds,
-      additive: event.shiftKey || event.ctrlKey || event.metaKey,
+      additive,
       pointerX: event.clientX,
       pointerY: event.clientY,
       x: node.position.x,
@@ -247,7 +248,7 @@ export function useNodeDragResize({
       previewTargets: [],
       edgePreviewTargets: [],
     }
-    if (!dragSelection) selectNode(node.id, event.shiftKey)
+    if (!dragSelection) selectNode(node.id, additive)
     pendingPointerCleanup.current = watchPendingNodePointer(event.currentTarget, event.pointerId, handlePointerMove, handlePointerUp, cancelDrag)
   }
 

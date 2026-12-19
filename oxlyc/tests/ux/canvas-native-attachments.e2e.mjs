@@ -103,6 +103,32 @@ await withProductionFixture('tests/ux/canvas-native-assistant.fixture.tsx', 'can
   assert.deepEqual((await page.evaluate(() => nativeCanvasAudit.requests.at(-1))).attachments || [], [])
   await finish('下一条没有继承附件。')
 
+  // A reservation failure precedes model startup. Keep the original draft
+  // and image ready for an explicit retry, without exposing Electron internals.
+  await addFiles(path.resolve('resources/onboarding-demo/shot-2.jpg'))
+  await composer.locator('[data-attachment-status="ready"]').waitFor()
+  await input.fill('请描述附件里的场景')
+  await page.evaluate(() => {
+    const api = window.oxlycDesktop.nativeCanvas
+    const reserve = api.reserveTurn
+    api.reserveTurn = async () => {
+      api.reserveTurn = reserve
+      throw new Error("Error invoking remote method 'oxlyc:native-canvas:reserve-turn': Error: 窗口未关联项目，消息未发送。")
+    }
+  })
+  await page.getByRole('button', { name: '发送', exact: true }).click()
+  await page.getByText('窗口未关联项目，消息未发送。', { exact: true }).waitFor()
+  assert.equal(await page.getByText(/Error invoking remote method/).count(), 0)
+  assert.equal(await input.inputValue(), '请描述附件里的场景')
+  assert.equal(await page.evaluate(() => nativeCanvasAudit.requests.length), 7)
+  await composer.locator('[data-attachment-status="ready"]').waitFor()
+  await page.getByRole('button', { name: '发送', exact: true }).click()
+  await page.waitForFunction(() => nativeCanvasAudit.requests.length === 8)
+  const retried = await page.evaluate(() => nativeCanvasAudit.requests.at(-1))
+  assert.equal(retried.message, '请描述附件里的场景')
+  assert.deepEqual(retried.attachments.map(file => file.fileName), ['shot-2.jpg'])
+  await finish('已收到重试的图片。')
+
   await page.evaluate(() => nativeCanvasFixture.installSkill())
   await page.getByRole('button', { name: 'Skill', exact: true }).click()
   await page.getByRole('button', { name: '删除 Skill 我的写作 Skill', exact: true }).click()

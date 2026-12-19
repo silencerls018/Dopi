@@ -1,7 +1,31 @@
 import { afterEach, expect, it, vi } from 'vitest'
-import { readCanvasPetEnabled, setCanvasPetEnabled } from './petPreference'
+import { readCanvasPetEnabled, setCanvasPetEnabled, readPuppyCaged, setPuppyCaged } from './petPreference'
 
 afterEach(() => vi.unstubAllGlobals())
+
+it('keeps the cage locked independently of project and pet visibility', () => {
+  const values = new Map<string, string>()
+  vi.stubGlobal('window', { localStorage: {
+    getItem: (name: string) => values.get(name) ?? null,
+    setItem: (name: string, value: string) => values.set(name, value),
+  } })
+  expect(readPuppyCaged()).toBe(false)
+  setPuppyCaged(true)
+  setCanvasPetEnabled(false)
+  setCanvasPetEnabled(true)
+  expect(readPuppyCaged()).toBe(true)
+  setPuppyCaged(false)
+  expect(readPuppyCaged()).toBe(false)
+})
+
+it('retains the door state in memory if storage is blocked', () => {
+  vi.stubGlobal('window', { localStorage: { setItem: () => { throw new Error('blocked') } } })
+  setPuppyCaged(true)
+  expect(readPuppyCaged()).toBe(true)
+  vi.stubGlobal('window', { localStorage: { setItem() {}, getItem: () => 'false' } })
+  setPuppyCaged(false)
+  expect(readPuppyCaged()).toBe(false)
+})
 
 it('keeps the normal assistant until the user opts in, even with invalid preferences', () => {
   expect(readCanvasPetEnabled()).toBe(false)

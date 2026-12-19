@@ -19,6 +19,7 @@ import { useGenerationCanvasStore } from '../../store/generationCanvasStore'
 import { persistNodeImageFile } from '../../adapters/persistNodeImage'
 import { UsageDot } from './CardCommon'
 import { AudioWaveformPlayer } from '../../../../media/AudioWaveformPlayer'
+import { AudioPreviewDialog } from '../../../../media/AudioPreviewDialog'
 
 type Props = {
   node: GenerationCanvasNode
@@ -73,7 +74,7 @@ function AudioStripNodeImpl({ node }: Props): JSX.Element {
     : null
   const result = node.result
   const isTranscript = result?.type === 'text' && Boolean(result.text)
-  const hasAudio = result?.type === 'audio' && Boolean(result.url)
+  const [preview, setPreview] = React.useState<string | null>(null)
 
   const handleUpload = React.useCallback(
     (event: React.ChangeEvent<HTMLInputElement>) => {
@@ -168,14 +169,22 @@ function AudioStripNodeImpl({ node }: Props): JSX.Element {
     )
   }
 
-  if (hasAudio) return <AudioWaveformPlayer url={result!.url!} duration={meta.durationSec || result?.durationSeconds || 0} title={node.title || audioKindLabel || '声音'} showTitle={false} canvasDrag
-    mediaProps={{ onLoadedMetadata: event => {
-      const durationSec = event.currentTarget.duration
-      const latest = useGenerationCanvasStore.getState().nodes.find(item => item.id === node.id)
-      if (latest && latest.result?.url === result?.url && Number.isFinite(durationSec) && latest.meta?.durationSec !== durationSec) {
-        updateNode(node.id, { meta: { ...latest.meta, durationSec } }, { undo: false })
-      }
-    } }} />
+  if (result?.type === 'audio' && result.url) {
+    const { url } = result
+    const title = node.title || audioKindLabel || '声音'
+    return <>
+      <AudioWaveformPlayer url={url} duration={meta.durationSec || result.durationSeconds || 0}
+        title={title} showTitle={false} paletteKey={node.id} canvasDrag onPreview={() => setPreview(url)}
+        mediaProps={{ onLoadedMetadata: event => {
+          const durationSec = event.currentTarget.duration
+          const latest = useGenerationCanvasStore.getState().nodes.find(item => item.id === node.id)
+          if (latest?.result?.url === url && Number.isFinite(durationSec) && latest.meta?.durationSec !== durationSec) {
+            updateNode(node.id, { meta: { ...latest.meta, durationSec } }, { undo: false })
+          }
+        } }} />
+      {preview === url && <AudioPreviewDialog url={url} title={title} paletteKey={node.id} onClose={() => setPreview(null)} />}
+    </>
+  }
 
   return (
     <div className="w-full h-full rounded-oxlyc-lg border border-oxlyc-line bg-oxlyc-paper flex items-center gap-4 px-5">

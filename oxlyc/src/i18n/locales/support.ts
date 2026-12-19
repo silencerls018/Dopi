@@ -1,6 +1,11 @@
 export const zhSupport = {
   contact: {
     title: '联系作者',
+    author: '作者',
+    coCreators: '共创作者',
+    namedQr: '{{nickname}}的{{channel}}二维码',
+    namedId: '{{nickname}}的{{channel}}',
+    copyNamed: '复制{{nickname}}的{{channel}}',
     invite: { canvas: '定制背景', general: '定制外观', about: '联系作者' },
     contactShort: '联系作者',
     wechat: { name: '微信', id: '微信号', scan: '扫码加好友', qr: '作者的微信二维码', copy: '复制微信号' },
@@ -18,6 +23,11 @@ export const zhSupport = {
 export const enSupport: typeof zhSupport = {
   contact: {
     title: 'Contact the author',
+    author: 'Author',
+    coCreators: 'Co-creators',
+    namedQr: '{{nickname}}’s {{channel}} code',
+    namedId: '{{nickname}}’s {{channel}}',
+    copyNamed: 'Copy {{nickname}}’s {{channel}}',
     invite: { canvas: 'Custom background', general: 'Custom appearance', about: 'Contact the author' },
     contactShort: 'Contact',
     wechat: { name: 'WeChat', id: 'WeChat ID', scan: 'Scan to add', qr: 'Author’s WeChat QR code', copy: 'Copy WeChat ID' },

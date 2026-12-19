@@ -31,7 +31,7 @@ export function ElevenLabsAudioSource({ node, mode }: { node: GenerationCanvasNo
   if (mode === 'conversion' && duration > 300) error = '音频超过 5 分钟，请先裁剪再转换。'
   return <div className="eleven-audio-source">
     <p>{url ? uiText('inputAudio2', { value1: duration ? ` · ${duration.toFixed(2)} 秒` : '' }) : uiText('connectAnAudioNodeOrUploadAFile')}</p>
-    {url && <AudioWaveformPlayer url={url} title={uiText('previewInputAudio')} mediaRef={player} mediaProps={{ preload: 'metadata',
+    {url && <AudioWaveformPlayer url={url} title={uiText('previewInputAudio')} paletteKey={node.id} mediaRef={player} mediaProps={{ preload: 'metadata',
       onLoadedMetadata: e => {
         const seconds = e.currentTarget.duration
         if (!Number.isFinite(seconds)) return

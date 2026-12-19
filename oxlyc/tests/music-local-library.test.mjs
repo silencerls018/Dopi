@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -8,6 +8,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const require = createRequire(import.meta.url)
 const { createLibrary, audioExtensions, isAudio } = require('../resources/music-workbench/local-player/library')
+const io = require('node:fs/promises')
 const ffmpeg = require('@ffmpeg-installer/ffmpeg').path
 
 function sample() {
@@ -37,8 +38,114 @@ describe('standalone player local library', () => {
     library = createLibrary({ music: root, desktop: root, temp: root })
   })
   afterEach(async () => {
+    vi.restoreAllMocks()
+    vi.unstubAllEnvs()
     await library.dispose()
     fs.rmSync(root, { recursive: true, force: true })
+  })
+
+  it('expands one folder level in natural order without probing audio, and detects leaf folders', async () => {
+    for (const name of ['.skip','Clip 10','Clip 2','声音 & # 1']) fs.mkdirSync(path.join(root,name))
+    fs.mkdirSync(path.join(root,'Clip 10','nested'))
+    fs.writeFileSync(path.join(root,'Clip 2','inside.mp3'),'no analysis')
+    const stat = vi.spyOn(io,'stat'), lstat = vi.spyOn(io,'lstat')
+    const branches = await library.branches(root)
+    expect(branches.map(item => item.name).filter(name => name.startsWith('Clip'))).toEqual(['Clip 2','Clip 10'])
+    expect(Object.fromEntries(branches.map(item => [item.name,item.hasChildren])))
+      .toEqual({'Clip 2':false,'Clip 10':true,'声音 & # 1':false})
+    expect((await library.branches(root,true)).map(item => item.name)).toContain('.skip')
+    expect([...stat.mock.calls,...lstat.mock.calls].map(args => args[0]).filter(isAudio)).toEqual([])
+    await expect(library.branches(original)).rejects.toThrow('INVALID_DIRECTORY')
+    await expect(library.branches('relative')).rejects.toThrow('INVALID_PATH')
+  })
+
+  it('reports an inaccessible nested folder as a partial result and does not follow junctions', async () => {
+    const denied = path.join(root,'denied'), good = path.join(root,'good')
+    const link = path.join(root,'alias')
+    fs.mkdirSync(denied)
+    fs.mkdirSync(good)
+    fs.writeFileSync(path.join(denied,'denied.wav'),'blocked')
+    fs.writeFileSync(path.join(good,path.basename(original)),'another file with the same name')
+    fs.symlinkSync(good,link,'junction')
+    const originalStat = io.lstat
+    vi.spyOn(io,'lstat').mockImplementation((file,...args) => file === denied
+      ? Promise.reject(Object.assign(new Error('permission denied'), {code:'EACCES'}))
+      : originalStat(file,...args))
+    const result = await library.list(root,{recursive:true})
+    expect(result).toMatchObject({recursive:true,partial:true})
+    expect(result.files.map(item => item.relativePath).sort()).toEqual([path.basename(original),path.join('good',path.basename(original))].sort())
+    expect((await library.branches(root,true)).map(item => item.name)).not.toContain('alias')
+    await expect(library.list(link,{recursive:true})).rejects.toThrow('INVALID_DIRECTORY')
+    await expect(library.branches(link)).rejects.toThrow('INVALID_DIRECTORY')
+    await expect(library.list(denied,{recursive:true})).rejects.toMatchObject({code:'EACCES'})
+  })
+
+  it('includes hidden subfolders only on request and does not lose nested paths with repeated names', async () => {
+    for (const name of ['rec 2','rec 10','.private']) {
+      fs.mkdirSync(path.join(root,name,'sub'),{recursive:true})
+      fs.writeFileSync(path.join(root,name,'sub','track.mp3'),'test')
+    }
+    const result = await library.list(root,{ recursive:true })
+    expect(result.partial).toBe(false)
+    expect(result.files.filter(item => item.name === 'track.mp3').map(item => item.relativePath))
+      .toEqual(['rec 2','rec 10'].map(name => path.join(name,'sub','track.mp3')))
+    expect((await library.list(root,{recursive:true,showHidden:true})).files).toHaveLength(4)
+    expect((await library.list(root)).files.map(item => item.path)).toEqual([original])
+  })
+
+  it('cancels explicit and superseded recursive scans but allows independent branch expansion', async () => {
+    const first = library.list(root,{recursive:true})
+    const latest = library.list(root)
+    await expect(first).rejects.toMatchObject({name:'AbortError'})
+    await expect(latest).resolves.toMatchObject({files:[{path:original}]})
+    const second = library.list(root,{recursive:true})
+    library.cancelScan()
+    await expect(second).rejects.toMatchObject({name:'AbortError'})
+    const both = await Promise.all([library.list(root,{recursive:true}),library.branches(root)])
+    expect(both[0].files).toHaveLength(1)
+    expect(both[1]).toEqual([])
+  })
+
+  it('stops a very large recursive enumeration and marks the result as incomplete', async () => {
+    const other = {name:'other.txt',isFile:() => true,isDirectory:() => false}
+    let exhausted = false
+    vi.spyOn(io,'opendir').mockImplementationOnce(async () => (async function* () {
+      for (let n = 0; n < 200000; n++) yield other
+      exhausted = true
+    })())
+    await expect(library.list(root,{recursive:true})).resolves.toMatchObject({
+      path:root, partial:true, recursive:true, files:[],
+    })
+    expect(exhausted).toBe(false)
+  })
+
+  it('returns responsive locations even if a drive cannot finish its initial probe', async () => {
+    const originalStat = io.stat
+    vi.spyOn(io,'stat').mockImplementation((target,...args) => target === root
+      ? originalStat(target,...args) : new Promise(() => {}))
+    expect(await library.roots()).toEqual([{name:'Music',path:root}])
+  })
+
+  it.runIf(process.platform === 'win32')('recognizes the Windows hidden attribute independently of the folder name', async () => {
+    const dir = path.join(root,'普通目录 & 100%')
+    fs.mkdirSync(dir)
+    const attrib = path.join(process.env.SystemRoot,'System32','attrib.exe')
+    execFileSync(attrib,['+H',dir],{ windowsHide:true })
+    fs.writeFileSync(path.join(dir,'invisible.wav'),'hidden')
+    const labels = await library.driveLabels()
+    expect(Object.entries(labels).every(([key,value]) => /^[A-Z]:$/.test(key) && typeof value === 'string')).toBe(true)
+    expect(await library.branches(root)).toEqual([])
+    expect(await library.branches(root,true)).toMatchObject([{path:dir}])
+    expect((await library.list(root,{recursive:true})).files).toHaveLength(1)
+    expect((await library.list(root,{recursive:true,showHidden:true})).files).toHaveLength(2)
+  })
+
+  it.runIf(process.platform === 'win32')('falls back to directory names if the Windows helper is unavailable', async () => {
+    vi.stubEnv('SystemRoot',path.join(root,'unavailable'))
+    for (const child of ['Clip','.private','$RECYCLE.BIN','System Volume Information']) fs.mkdirSync(path.join(root,child))
+    expect(await library.driveLabels()).toEqual({})
+    expect((await library.branches(root)).map(item => item.name)).toEqual(['Clip'])
+    expect(await library.branches(root,true)).toHaveLength(4)
   })
 
   it('lists folders non-recursively and sorts all audio files naturally, without limiting the collection to 200', async () => {
