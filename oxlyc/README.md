@@ -3,7 +3,8 @@
 <p align="center"><strong>Dopi is a desktop app for AI filmmaking. Storyboard, compare takes and add sound on one canvas.</strong></p>
 
 <p align="center">
-  <a href="https://github.com/silencerls018/Dopi/releases/latest/download/Dopi-win-x64.exe"><strong>Download Dopi 0.19.25 · Windows x64</strong></a> · <a href="https://github.com/silencerls018/Dopi/releases/latest">Release notes and checksum</a><br>
+  <a href="https://github.com/silencerls018/Dopi/releases/download/v1.0.0/Dopi-win-x64.exe"><strong>Download Dopi 1.0.0 · Windows x64</strong></a> · <a href="https://github.com/silencerls018/Dopi/releases/tag/v1.0.0">Release notes and checksum</a><br>
+  <sub>The installer and app show build 0.19.26. If you already have this build, you can skip the download.</sub><br>
   <a href="#quick-start">Quick start</a> · <a href="#inside-the-canvas">Examples</a> · <a href="#agents-and-platforms">Integrations</a> · <a href="#usage-and-licensing">License</a> · <a href="#feedback-and-contact">Contact</a> · <a href="../README.md">中文</a>
 </p>
 
@@ -15,7 +16,7 @@
   </tr>
 </table>
 
-**New in 0.19.25**　Try the Flow canvas theme and trim silence from both ends of a recording in one click, then preview and save a copy.
+**New in 1.0.0**　Right-click and drag across the waveform in the local player to loop a section. When trimming audio on the canvas or in the sound library, compare your selection with the original before saving a copy.
 
 ![One character reference connected to five shots in The Tide Gate](docs/screenshots/canvas.jpg)
 

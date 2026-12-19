@@ -1,8 +1,10 @@
-# Dopi 0.19.25 接入指南
+# Dopi 1.0.0 接入指南
 
 [返回图文首页](../../../../README.md#智能体与平台)　·　[估价范围](../../generation-cost-preview.md)　·　[TapNow 授权](../../tapnow-integration.md)
 
-[下载 Dopi 0.19.25 Windows x64 版](https://github.com/silencerls018/Dopi/releases/latest/download/Dopi-win-x64.exe)　·　[发布说明与校验值](https://github.com/silencerls018/Dopi/releases/latest)
+[下载 Dopi 1.0.0 正式版 · Windows x64](https://github.com/silencerls018/Dopi/releases/download/v1.0.0/Dopi-win-x64.exe)　·　[发布说明与校验值](https://github.com/silencerls018/Dopi/releases/tag/v1.0.0)
+
+安装程序和应用内显示 0.19.26。已安装该版本的用户无需重装。
 
 **从一个镜头开始。** 只想写分镜，先接一个画布助手。已有首帧想试运镜，直接连接支持参考图的视频模型即可。先用一张可以公开的测试图确认结果，再换成正式素材。
 

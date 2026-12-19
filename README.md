@@ -3,7 +3,8 @@
 <p align="center"><strong>Dopi 是一款 AI 影视创作软件。在一张画布上排分镜、试运镜、配声音。</strong></p>
 
 <p align="center">
-  <a href="https://github.com/silencerls018/Dopi/releases/latest/download/Dopi-win-x64.exe"><strong>下载 Dopi 0.19.25 · Windows x64</strong></a> · <a href="https://github.com/silencerls018/Dopi/releases/latest">更新说明与校验值</a><br>
+  <a href="https://github.com/silencerls018/Dopi/releases/download/v1.0.0/Dopi-win-x64.exe"><strong>下载 Dopi 1.0.0 正式版 · Windows x64</strong></a> · <a href="https://github.com/silencerls018/Dopi/releases/tag/v1.0.0">更新说明与校验值</a><br>
+  <sub>安装程序和应用内显示 0.19.26。已安装该版本的用户无需重装。</sub><br>
   <a href="#快速开始">快速开始</a> · <a href="#创作示例">创作示例</a> · <a href="#智能体与平台">支持的平台</a> · <a href="#版权与使用">许可</a> · <a href="#反馈与联系">反馈与定制</a> · <a href="oxlyc/README.md">English</a>
 </p>
 
@@ -15,7 +16,7 @@
   </tr>
 </table>
 
-**本次更新**　画布新增「流光」主题，音频可一键去除首尾静音，试听后另存为新文件。
+**本次更新**　在本地播放器里用右键拖选波形，循环试听一段音乐。在画布或声音资产库里裁剪时，可以对照原音试听，再另存为新文件。
 
 ![《潮汐之门》画布上，一张角色参考图连接五个分镜](oxlyc/docs/screenshots/canvas.jpg)
 
