@@ -242,6 +242,9 @@
       "dist/**",
       "dist-electron/**",
       "resources/**",
+      "!resources/onboarding-demo/shot-{1,2,3,5,6,7,8}.jpg",
+      "!resources/hermes-plugins/oxlyc-project-board/!(__init__.py){,/**}",
+      "!**/node_modules/node-pty/third_party/conpty/**/win10-*/{conpty.dll,OpenConsole.exe}",
       "!**/.hermes-update-*{,/**}",
       "!**/*.map",
       "!**/.env*",
@@ -275,6 +278,31 @@
       }
     ],
     "mac": {
+      "minimumSystemVersion": "13.5",
+      "files": [
+        {
+          "from": ".generated/release-defaults/runtime-entries-darwin-${arch}",
+          "to": ".",
+          "filter": [
+            "runtime-integrity.cjs",
+            "resources/runtime-integrity.json"
+          ]
+        }
+      ],
+      "asarUnpack": [
+        "resources/hermes-native-bots/prepare_home.py"
+      ],
+      "extraResources": [
+        {
+          "from": ".generated/node-runtime-v24.22.2-darwin-${arch}",
+          "to": "node-runtime",
+          "filter": [
+            "node",
+            "LICENSE",
+            "manifest.json"
+          ]
+        }
+      ],
       "target": [
         {
           "target": "dmg",

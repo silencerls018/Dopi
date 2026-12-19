@@ -2,7 +2,7 @@ import { assetReferenceTagRegex, isVideoVoiceReference, videoAssetReferenceRange
 import { dramaVideoAssetDirectory, type DramaVideoAsset } from '../../../electron/shared/drama/videoAssetDirectory'
 import { isVideoLikeGenerationNodeKind } from '../generationCanvas/model/generationNodeKinds'
 import type { GenerationCanvasNode, GenerationCanvasEdge } from '../generationCanvas/model/generationCanvasTypes'
-import { isShotNumberedNode } from '../generationCanvas/model/shotNumbering'
+import { isShotNumberedNode } from '../../../electron/shared/canvasNodeDefaults'
 import { archetypeForNode } from '../generationCanvas/agent/referenceEdgeCapability'
 import { currentArchetypeMode } from '../generationCanvas/nodes/controls/archetypeMeta'
 import { buildProjectReferenceCandidates, findMagicReferenceIntents, type MagicReferenceIntent } from '../generationCanvas/nodes/magicReferenceLinks'

@@ -253,7 +253,7 @@ export async function applyCanvasToolCall(toolName: string, args: unknown, gestu
         clientId: typeof node.clientId === 'string' ? node.clientId : undefined,
         // groupCategoryId 在则整批落同一分类（分镜方案：角色/场景/镜头落在一起）；否则按 kind
         // 归类（镜头→分镜、角色→cast、场景→scene）。character/scene kind 不参与 shotIndex，
-        // 故落进 shots 也不抢「镜头 N」编号（见 model/shotNumbering.ts）。
+        // 故落进 shots 也不抢「镜头 N」编号（见 shared/canvasNodeDefaults.ts）。
         categoryId: groupCategoryId ?? getDefaultCategoryForNodeKind(kind),
         title:
           typeof node.title === 'string' && node.title.trim()

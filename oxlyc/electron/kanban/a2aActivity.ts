@@ -4,16 +4,7 @@ import path from 'node:path'
 
 import { hermesProfileHome } from '../ai/hermes/hermesHome'
 import { resolveManagedHermesLaunch } from '../ai/hermes/runtimeManager'
-
-export type A2aActivityEvent = {
-  id: string
-  taskId: string
-  kind: 'a2a-request' | 'a2a-reply'
-  peer: string
-  sourceSessionId: string
-  content: string
-  at: number
-}
+import type { A2aActivityEvent } from '../shared/agentWork'
 
 type Runner = (profileHome: string) => Promise<{ code: number; stdout: string; stderr: string }>
 

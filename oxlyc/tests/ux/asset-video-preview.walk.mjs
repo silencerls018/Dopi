@@ -63,7 +63,6 @@ function seedProject({ id, name, folder, videoName, color, accent, updatedAt }) 
     lastKnownRootPath: projectRoot,
     workbenchDocument: null, timeline: null, generationCanvas, payload,
   }
-  fs.writeFileSync(path.join(projectRoot, 'project.json'), JSON.stringify(project, null, 2))
   fs.writeFileSync(path.join(projectRoot, '.oxlyc', 'project.json'), JSON.stringify(project, null, 2))
   return projectRoot
 }

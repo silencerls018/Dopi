@@ -4,7 +4,7 @@ import { DELIVERY_FIRST, hasDeliveryFirstPolicy, deliveryIssues, asDeliveryWarni
 import { parseActorBlocking, type ActorBlockingPlan } from './actorBlocking';
 import { blockingParticipants } from './blockingParticipants';
 import { parseLegacyStoredObject } from "./legacyStoredObject";
-import { normalizeCrewDelivery } from './crewDeliveryNormalization';
+import { normalizeCrewDelivery, parseBareJsonObject } from './crewDeliveryNormalization';
 import { validateUnitPerformanceCoverage } from './videoUnitPlanning';
 import { parseFinalPayload, resolvedDecisionIds } from "./crewFinalValidation";
 import { CREATIVE_WORKFLOW, creativeBody, creativeFinalAssignee, creativeSchema, departmentLinked, validateCreativePlan, validateCreativeHandoff } from './creativeWorkflow';
@@ -66,18 +66,6 @@ function handoffSchemaArray(value: unknown, expectedRoles: readonly CrewDepartme
   const schemas = expectedRoles.map((role) => value[role]);
   if (schemas.some((schema) => typeof schema !== "string" || !schema.trim())) return null;
   return schemas.map((schema) => String(schema).trim());
-}
-
-function parseBareJsonObject(value: unknown): Record<string, unknown> | null {
-  if (typeof value !== "string") return null;
-  const source = value.trim();
-  if (!source.startsWith("{") || !source.endsWith("}")) return null;
-  try {
-    const parsed: unknown = JSON.parse(source);
-    return isRecord(parsed) ? normalizeCrewDelivery(parsed) : null;
-  } catch {
-    return null;
-  }
 }
 
 function parseObjectLike(value: unknown): Record<string, unknown> | null {

@@ -9,7 +9,7 @@
 //
 // 所以：这类 URL 只能**当场渲染**，绝不能进任何会持久化的状态。下面把现存出现点钉成白名单，
 // 每条注明「为什么只渲染不落盘」。新增一处会红——那时请先回答：这个 URL 会不会被写进用户数据？
-// 会 → 改走主进程落成项目资产（electron/onboarding/demoAssetSeed.ts 是范例）。
+// 会 → 改走主进程落成项目资产。
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -19,6 +19,7 @@ const SRC_ROOT = path.dirname(fileURLToPath(import.meta.url))
 
 /** 只渲染、不持久化 → 允许直接用构建产物 URL。键 = 相对 src/ 的路径。 */
 const RENDER_ONLY_ALLOWLIST: Record<string, string> = {
+  'workbench/library/ArchiveArt.tsx': '打包卡片插图只用作 SVG <image> 引用，不参与项目读写。',
   'config/knownVendors.ts': '厂商 logo：只喂 <img src>，接入卡渲染完即弃，不进 catalog/项目文件。',
   'lib/removeBackground.ts': 'Worker 脚本地址：new Worker 当场消费，不是资产 URL。',
   'workbench/generationCanvas/nodes/canvasImageDecodePool.ts': '画布预览 Worker：只解码和显示，不把构建 URL 写入项目数据。',

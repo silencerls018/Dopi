@@ -189,6 +189,34 @@ describe("workspace repository", () => {
     expect(JSON.parse(fs.readFileSync(workspaceProjectBackupFile(selectedRoot), "utf8")).payload).toEqual({ draft: 1 });
   });
 
+  it('protects the only backup when opening a folder and restores only the matching current project', () => {
+    const rootPath = makeTempDir();
+    const repo = deps();
+    const created = createWorkspaceProject({ rootPath, record: { name: 'Original', payload: { text: 'kept' } } }, repo);
+    const backup = workspaceProjectBackupFile(rootPath);
+    const saved = fs.readFileSync(backup);
+    fs.unlinkSync(workspaceProjectFile(rootPath));
+    expect(() => createWorkspaceProject({ rootPath, record: { name: 'Blank' } }, repo)).toThrow();
+    expect(fs.readFileSync(backup)).toEqual(saved);
+    expect(fs.existsSync(workspaceProjectFile(rootPath))).toBe(false);
+    const standalone = path.join(rootPath, 'project.json');
+    fs.writeFileSync(standalone, 'unrelated');
+    expect(recoverWorkspaceProject(created.id, repo)).toMatchObject({ id: created.id, payload: { text: 'kept' } });
+    expect(fs.readFileSync(standalone, 'utf8')).toBe('unrelated');
+  });
+
+  it('never restores over a different project even when its manifest is incomplete', () => {
+    const rootPath = makeTempDir();
+    const repo = deps();
+    const created = createWorkspaceProject({ rootPath, record: { name: 'Original' } }, repo);
+    const file = workspaceProjectFile(rootPath);
+    const other = JSON.stringify({ version: 2, id: 'different-project' });
+    fs.writeFileSync(file, other);
+    expect(diagnoseWorkspaceProject(created.id, repo)).toMatchObject({ status: 'id-mismatch', recoverable: false });
+    expect(() => recoverWorkspaceProject(created.id, repo)).toThrow();
+    expect(fs.readFileSync(file, 'utf8')).toBe(other);
+  });
+
   it("diagnoses and recovers a corrupt manifest from the last valid backup", () => {
     const selectedRoot = makeTempDir();
     const repoDeps = deps();
@@ -337,15 +365,28 @@ describe("project identity for repeated asset lookups", () => {
     expect(resolveWorkspaceProjectDir(created.id, repoDeps)).toBe(movedRoot);
   });
 
-  it("migrates a registered legacy folder when resolving its assets", () => {
+  it("does not read or migrate a standalone project, even when registered", () => {
     const selectedRoot = makeTempDir(), repoDeps = deps();
     fs.writeFileSync(path.join(selectedRoot, "project.json"), JSON.stringify({ id: "legacy-asset-project", name: "Legacy", version: 1, createdAt: 1, updatedAt: 2, payload: { script: "keep" } }));
     fs.writeFileSync(recentWorkspacesPath(repoDeps.settingsRoot), JSON.stringify([{ id: "legacy-asset-project", name: "Legacy", rootPath: selectedRoot, lastOpenedAt: Date.now(), source: "folder" }]));
-    expect(resolveWorkspaceProjectDir("legacy-asset-project", repoDeps)).toBe(path.resolve(selectedRoot));
-    expect(fs.existsSync(workspaceProjectFile(selectedRoot))).toBe(true);
-    const reads = vi.spyOn(fs, "readFileSync");
-    expect(resolveWorkspaceProjectDir("legacy-asset-project", repoDeps)).toBe(path.resolve(selectedRoot));
-    expect(reads.mock.calls.filter(([file]) => String(file) === workspaceProjectFile(selectedRoot))).toHaveLength(0);
+    expect(resolveWorkspaceProjectDir("legacy-asset-project", repoDeps)).toBeNull();
+    expect(readWorkspaceProject("legacy-asset-project", repoDeps)).toBeNull();
+    expect(diagnoseWorkspaceProject("legacy-asset-project", repoDeps)).toMatchObject({ status: 'unsupported-format', recoverable: false });
+    expect(() => saveWorkspaceProject('legacy-asset-project', {}, repoDeps)).toThrow();
+    expect(fs.readdirSync(selectedRoot)).toEqual(['project.json']);
+  });
+
+  it.each([1, 3])("does not alter an unsupported v%s manifest or replace it with a current backup", version => {
+    const rootPath = makeTempDir(), repoDeps = deps();
+    const created = createWorkspaceProject({ rootPath, record: { name: 'User project' } }, repoDeps);
+    const raw = JSON.stringify({ ...created, version, payload: { image: 'data:image/png;base64,YWJj' } });
+    fs.writeFileSync(workspaceProjectFile(rootPath), raw);
+    expect(readWorkspaceProject(created.id, repoDeps)).toBeNull();
+    expect(diagnoseWorkspaceProject(created.id, repoDeps)).toMatchObject({ status: 'unsupported-format', recoverable: false });
+    expect(() => recoverWorkspaceProject(created.id, repoDeps)).toThrow();
+    expect(() => saveWorkspaceProject(created.id, {}, repoDeps)).toThrow();
+    expect(() => createWorkspaceProject({ rootPath, record: {} }, repoDeps)).toThrow();
+    expect(fs.readFileSync(workspaceProjectFile(rootPath), 'utf8')).toBe(raw);
   });
 });
 

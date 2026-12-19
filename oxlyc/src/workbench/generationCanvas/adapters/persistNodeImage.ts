@@ -11,7 +11,7 @@ import { hostedAssetUrl, importWorkbenchLocalAssetFile } from '../../api/assetUp
  * 落盘 → oxlyc-local:// URL），让所有「图进节点」的路径都收敛到本地文件 URL，store
  * 只存门牌号。绝不造并行版（P1）。
  *
- * 持久化约束（见 projectMediaMigration.assertWorkbenchProjectMediaUrlsPersistable）：
+ * 持久化约束（见 projectMediaValidation.assertWorkbenchProjectMediaUrlsPersistable）：
  * result.url 只能是 oxlyc-local:// 或 base64，不能是 blob:（保存会抛错）。因此这里
  * 直接 await 落盘换 oxlyc-local；只有落盘失败才退回 base64 兜底（可持久化、不丢图）。
  */

@@ -63,8 +63,7 @@ import { openWorkspaceFromLibrary } from './library/openWorkspaceFlow'
 import { lazyWithChunkBoundary } from '../ui/chunkBoundary'
 import { releaseWorkbenchProjectRuntimeState } from './project/releaseWorkbenchProjectSession'
 import { runAssetSurfaceMigrations } from './assets/assetSurfaceMigration'
-import { useDirectorPromptCanvasDelivery } from './creation/useDirectorPromptCanvasDelivery'
-import { useProductionDesignCanvasDelivery } from './creation/useProductionDesignCanvasDelivery'
+import { useCrewCanvasDelivery } from './creation/useCrewCanvasDelivery'
 
 type AppView = 'library' | 'studio'
 
@@ -140,10 +139,10 @@ export default function OxlycStudioApp(): JSX.Element {
     saveFailureNoticeProjectRef.current = null
     return () => { if (activeProject?.id) useToastStore.getState().remove(`project-save-failed:${activeProject.id}`) }
   }, [activeProject?.id])
-  useDirectorPromptCanvasDelivery(view === 'studio' ? activeProject?.id ?? '' : '')
-  useFollowDramaCardReferences(view === 'studio' ? activeProject?.id ?? '' : '')
-  useProductionDesignCanvasDelivery(view === 'studio' ? activeProject?.id ?? '' : '')
-  useBlockingCanvasDelivery(view === 'studio' ? activeProject?.id ?? '' : '')
+  const studioProjectId = view === 'studio' ? activeProject?.id ?? '' : ''
+  useCrewCanvasDelivery(studioProjectId)
+  useFollowDramaCardReferences(studioProjectId)
+  useBlockingCanvasDelivery(studioProjectId)
   React.useEffect(() => {
     const api = getDesktopBridge()?.sceneBlocking
     if (view === 'studio' && activeProject?.id && api) return startShotReferenceSync(activeProject.id, api)
@@ -215,7 +214,7 @@ export default function OxlycStudioApp(): JSX.Element {
       })
       projectPersistenceServiceRef.current = service
     }
-    return { module, service }
+    return service
   }, [t])
 
   React.useEffect(() => {
@@ -280,7 +279,7 @@ export default function OxlycStudioApp(): JSX.Element {
       hydratingProjectRef.current = true
       const endCreationProjectSwitch = beginCreationProjectSwitch()
       try {
-        const { module, service } = await ensureProjectPersistenceService()
+        const service = await ensureProjectPersistenceService()
         let hydrateError: unknown = null
         let hydrated = await service.hydrateProject(projectId).catch((error: unknown) => {
           hydrateError = error
@@ -304,6 +303,8 @@ export default function OxlycStudioApp(): JSX.Element {
               hydrated = await service.hydrateProject(projectId)
               if (hydrated) toast(t('studio.projectRecoveryComplete'), 'success')
             }
+          } else if (diagnostic?.status === 'unsupported-format') {
+            toast(t('studio.unsupportedProjectFormat'), 'error')
           } else if (diagnostic?.status === 'missing-folder') {
             toast(t('studio.projectFolderMissing'), 'error')
           } else if (diagnostic?.rootPath) {
@@ -339,10 +340,6 @@ export default function OxlycStudioApp(): JSX.Element {
         setDesktopActiveProjectId(hydrated.id)
         setActiveProject(hydrated)
         setView('studio')
-        const migrationDiag = module.consumeCategoryMigrationDiagnostic()
-        if (migrationDiag && (migrationDiag.migratedNodes > 0 || migrationDiag.categoriesSeeded)) {
-          toast(t('studio.migrationComplete', { count: migrationDiag.migratedNodes }), 'success')
-        }
         navigate(buildStudioUrl(hydrated.id), {
           replace: options.replaceUrl ?? false,
         })
@@ -640,7 +637,7 @@ export default function OxlycStudioApp(): JSX.Element {
     const finishOpening = beginCanvasProjectOpening(routeProjectId)
     hydratingProjectRef.current = true
     void ensureProjectPersistenceService()
-      .then(({ service }) => service.hydrateInitialProject())
+      .then((service) => service.hydrateInitialProject())
       .then((hydrated) => {
         if (cancelled) return
         if (hydrated) {
@@ -710,7 +707,7 @@ export default function OxlycStudioApp(): JSX.Element {
     if (!activeProject || activeProject.id !== persistenceProjectId) return
     let disposed = false
     let unbind: (() => void) | undefined
-    void ensureProjectPersistenceService().then(({ service }) => {
+    void ensureProjectPersistenceService().then((service) => {
       if (disposed || activeProjectIdRef.current !== activeProject.id) return
       const rawUnbind = service.bindProjectPersistence({
         project: activeProject,

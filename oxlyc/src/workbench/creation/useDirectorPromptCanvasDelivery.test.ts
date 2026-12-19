@@ -1,31 +1,79 @@
-// 导演的最终提示词消息只能自动落画布一次。节点是否仍存在不是消费凭据：用户删除节点或
-// 新建空白场次后，历史消息绝不能再次把旧视频节点“复活”。本仓没有组件 hook 测试环境，
-// 因此直接守住收据和依赖边界这两个导致回归的结构。
-import fs from 'node:fs'
-import path from 'node:path'
-import { fileURLToPath } from 'node:url'
-import { describe, expect, it } from 'vitest'
+import React from 'react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { videoTemplatePackage } from '../../../electron/kanban/videoPromptTemplateFixtures'
+import type { CrewActivityEvent } from '../ai/crewActivityModel'
+import { useDirectorPromptCanvasDelivery } from './useDirectorPromptCanvasDelivery'
+import { useDirectorPromptArchiveStore } from './directorPromptArchiveStore'
 
-const dir = path.dirname(fileURLToPath(import.meta.url))
-const source = fs.readFileSync(path.join(dir, 'useDirectorPromptCanvasDelivery.ts'), 'utf8')
+const mocks = vi.hoisted(() => ({ persist: vi.fn(), deliver: vi.fn() }))
+vi.mock('../project/workbenchProjectSession', () => ({ persistActiveWorkbenchProjectNow: mocks.persist }))
+vi.mock('./crewCanvasDeliveryReady', () => ({ isCrewCanvasDeliveryReady: () => true }))
+vi.mock('./directorPromptCanvasDelivery', async importOriginal => ({
+  ...await importOriginal<typeof import('./directorPromptCanvasDelivery')>(),
+  deliverDirectorPromptToCanvas: mocks.deliver,
+}))
 
-describe('导演提示词自动落画布的一次性消费契约', () => {
-  it('按项目和活动消息保存持久化消费收据', () => {
-    expect(source).toContain('oxlyc.director-prompt-canvas-delivered:${projectId}:${eventId}')
-    expect(source).toContain("window.localStorage.setItem(key, '1')")
-    expect(source).toContain('if (hasDeliveryReceipt(receipt)) {')
-    expect(source).toContain('continue')
-    expect(source.indexOf('.archive(archiveEntry)')).toBeLessThan(source.indexOf('if (hasDeliveryReceipt(receipt)) {'))
+const event: CrewActivityEvent = {
+  id: 'task:reply', kind: 'reply', fromRoleId: 'film-director', toRoleId: 'director',
+  title: '场 1-1', at: 1, status: 'done', content: JSON.stringify(videoTemplatePackage()),
+}
+const useTestDelivery = (projectId: string, override: Partial<CrewActivityEvent> = {}) =>
+  useDirectorPromptCanvasDelivery(projectId, [{ ...event, projectId, ...override }])
+
+describe('导演提示词自动交付', () => {
+  let storage: Map<string, string>
+  let cleanups: Array<() => void>
+  beforeEach(() => {
+    vi.clearAllMocks()
+    storage = new Map()
+    cleanups = []
+    vi.stubGlobal('window', {
+      localStorage: { getItem: (key: string) => storage.get(key), setItem: (key: string, value: string) => storage.set(key, value) },
+      setTimeout: vi.fn(() => 1), clearTimeout: vi.fn(),
+    })
+    vi.spyOn(React, 'useState').mockReturnValue([0, vi.fn()] as never)
+    vi.spyOn(React, 'useEffect').mockImplementation(effect => { const cleanup = effect(); if (cleanup) cleanups.push(cleanup) })
+    useDirectorPromptArchiveStore.getState().hydrate([])
+  })
+  afterEach(() => { cleanups.forEach(cleanup => cleanup()); vi.restoreAllMocks(); vi.unstubAllGlobals() })
+
+  it('同一次交付合并文档和视频，保存失败可重试，成功后仅更新未编辑的已有节点', async () => {
+    mocks.persist.mockResolvedValueOnce(null).mockResolvedValue({ id: 'retry' })
+    useTestDelivery('retry')
+    await vi.waitFor(() => expect(window.setTimeout).toHaveBeenCalledOnce())
+    expect(storage.size).toBe(0)
+    expect(mocks.deliver).toHaveBeenCalledExactlyOnceWith(expect.anything(), expect.objectContaining({ existingOnly: false }))
+    useTestDelivery('retry')
+    const receipt = 'oxlyc.director-prompt-canvas-delivered:retry:task:reply'
+    await vi.waitFor(() => expect([...storage]).toEqual([[receipt, '1']]))
+    useDirectorPromptArchiveStore.getState().hydrate([])
+    useTestDelivery('retry')
+    expect(mocks.deliver).toHaveBeenLastCalledWith(expect.anything(), expect.objectContaining({ existingOnly: true, reveal: false }))
+    expect(useDirectorPromptArchiveStore.getState().entries.map(entry => entry.id)).toEqual(['task:reply'])
+    useTestDelivery('another')
+    expect(mocks.deliver).toHaveBeenLastCalledWith(expect.anything(), expect.objectContaining({ existingOnly: false }))
   })
 
-  it('不再监听画布节点变化触发历史消息重投', () => {
-    expect(source).not.toContain('useGenerationCanvasStore')
-    expect(source).not.toContain('canvasRevision')
+  it('程序交付和导演交付遵守同一份当前格式，其他项目、旧版或进行中结果不能自动写入', async () => {
+    const program = { fromRoleId: 'oxlyc-program-assembly', taskBody: 'stage: final_synthesis\nexecution_mode: program_assembly/v1' }
+    useTestDelivery('assembly', { ...program, status: 'running' })
+    useTestDelivery('assembly', { projectId: 'other' })
+    useTestDelivery('assembly', { content: JSON.stringify({ ...videoTemplatePackage(), schema: 'final-video-prompts/v2' }) })
+    expect(mocks.deliver).not.toHaveBeenCalled()
+    mocks.persist.mockResolvedValue({ id: 'assembly' })
+    useTestDelivery('assembly', program)
+    await vi.waitFor(() => expect(storage.size).toBe(1))
+    expect(mocks.deliver).toHaveBeenCalledOnce()
   })
 
-  it('接收程序完成的导演最终卡并沿用同一个画布交付流程', () => {
-    expect(source).toContain('isProgramFinalActivity(event)')
-    expect(source).toContain('parseAcceptedProgramFinalPayload(event.content)')
-    expect(source).toContain('deliverDirectorPromptToCanvas(payload')
+  it('本地存储暂不可写时仍然按项目在会话内防止已删除文档复活', async () => {
+    const blocked = () => { throw new Error('storage blocked') }
+    vi.spyOn(window.localStorage, 'getItem').mockImplementation(blocked)
+    const write = vi.spyOn(window.localStorage, 'setItem').mockImplementation(blocked)
+    mocks.persist.mockResolvedValue({ id: 'offline' })
+    useTestDelivery('offline')
+    await vi.waitFor(() => expect(write).toHaveBeenCalledOnce())
+    useTestDelivery('offline')
+    expect(mocks.deliver).toHaveBeenLastCalledWith(expect.anything(), expect.objectContaining({ existingOnly: true }))
   })
 })

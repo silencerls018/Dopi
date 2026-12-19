@@ -1,10 +1,4 @@
-import { getDesktopBridge, type DesktopBridge } from '../desktop/bridge'
-
-export function requireDesktopRuntime(feature: string): DesktopBridge {
-  const desktop = getDesktopBridge()
-  if (!desktop) throw new Error(`${feature} requires the Electron desktop runtime`)
-  return desktop
-}
+import { requireDesktopRuntime } from '../desktop/requireDesktopRuntime'
 
 // 一条待发附件的「上线」表示（renderer→IPC→electron 透传）。bytes 不进 payload——
 // 只带 oxlyc-local:// URL，electron 主进程按需读字节（readOxlycLocalAsset）。

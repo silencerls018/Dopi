@@ -55,11 +55,6 @@ export type DirectorPromptCanvasDelivery = {
   connectedEdges: number
 }
 
-export type DirectorPromptMarkdownDelivery = Pick<
-  DirectorPromptCanvasDelivery,
-  'createdNodes' | 'updatedNodes' | 'skippedNodes'
->
-
 export function isProgramFinalActivity(event: { fromRoleId: string; taskBody?: string; status?: string }): boolean {
   return event.status === 'done' && event.fromRoleId === 'oxlyc-program-assembly'
     && /(?:^|\n)stage:\s*final_synthesis\s*(?:\n|$)/.test(event.taskBody || '')
@@ -233,66 +228,43 @@ export function reconcileDirectorPromptReferences(identity?: { deliveryKey: stri
   return connected
 }
 
-/** Add the selected disk-equivalent Markdown document as an editable canvas document. */
-export function deliverDirectorPromptMarkdownToCanvas(
-  payload: FinalVideoPromptsPayload,
+/** The document and its video cards are committed together by the caller. */
+function deliverDirectorPromptMarkdownToCanvas(
+  payload: FinalVideoPromptsPayload, variant: PromptVariantKey,
   options: { deliveryKey: string; taskTitle?: string; existingOnly?: boolean },
-): DirectorPromptMarkdownDelivery {
-  let createdNodes = 0
-  let updatedNodes = 0
-  let skippedNodes = 0
-  const deliveryKey = options.deliveryKey.trim()
-  if (!deliveryKey) return { createdNodes, updatedNodes, skippedNodes }
-
-  const selected = selectedPromptVariant(payload)
-  if (!selected) return { createdNodes, updatedNodes, skippedNodes }
-  for (const variant of [selected.key]) {
-    const store = useGenerationCanvasStore.getState()
-    const markdownKey = `${deliveryKey}:${variant}`
-    const markdown = videoPromptVariantMarkdown(payload, variant)
-    const candidates = store.nodes.filter((node) => node.meta?.directorPromptMarkdownKey === markdownKey)
-    const existing = candidates.at(-1)
-    if (existing?.meta?.directorPromptSourceHash === deliveryFingerprint(markdown)) {
-      skippedNodes += 1
-      continue
-    }
-    if (options.existingOnly && (!existing || !canRefreshDelivery(existing))) {
-      skippedNodes += 1
-      continue
-    }
-    const filenameLabel = promptVariantLabel(variant)
-    const fileName = finalPromptArtifactFileName({
-      taskId: deliveryKey,
-      taskTitle: options.taskTitle || payload.script_title || '导演最终提示词',
-      filenameLabel,
-    })
-    if (existing && canRefreshDelivery(existing)) {
-      const patch = linkedMarkdownNodePatch(existing, markdown, { fileName })
-      store.updateNode(existing.id, { ...patch, meta: { ...patch.meta, ...deliverySourceMeta(markdown, patch.contentJson) } })
-      updatedNodes += 1
-      continue
-    }
-    // Edited/legacy documents remain intact. A visible revision carries the new
-    // source instead of silently hiding it behind an existing delivery key.
-    const node = store.addNode({
-      kind: 'text',
-      title: fileName.replace(/\.md$/i, '') + (existing ? ' · 修订版' : ''),
-      prompt: markdown,
-      categoryId: 'shots',
-      select: false,
-      meta: {
-        source: 'director-prompt-markdown',
-        fileName,
-        directorPromptMarkdownKey: markdownKey,
-        directorPromptVariant: variant,
-      },
-    })
-    const patch = linkedMarkdownNodePatch(node, markdown, { fileName })
-    store.updateNode(node.id, { ...patch, meta: { ...patch.meta, ...deliverySourceMeta(markdown, patch.contentJson) } })
-    createdNodes += 1
+) {
+  const store = useGenerationCanvasStore.getState()
+  const markdownKey = `${options.deliveryKey}:${variant}`
+  const existing = store.nodes.filter(node => node.meta?.directorPromptMarkdownKey === markdownKey).at(-1)
+  const markdown = videoPromptVariantMarkdown(payload, variant)
+  if (existing?.meta?.directorPromptSourceHash === deliveryFingerprint(markdown)) {
+    return { createdNodes: 0, updatedNodes: 0, skippedNodes: 1 }
   }
-  if (createdNodes + updatedNodes > 0) useGenerationCanvasStore.getState().commitPersistedChange()
-  return { createdNodes, updatedNodes, skippedNodes }
+  const editable = existing && canRefreshDelivery(existing)
+  if (options.existingOnly && !editable) return { createdNodes: 0, updatedNodes: 0, skippedNodes: 1 }
+
+  const fileName = finalPromptArtifactFileName({
+    taskId: options.deliveryKey,
+    taskTitle: options.taskTitle || payload.script_title || '导演最终提示词',
+    filenameLabel: promptVariantLabel(variant),
+  })
+  // A manual revision gets its own card when the original has user edits.
+  const node = existing && editable ? existing : store.addNode({
+    kind: 'text',
+    title: fileName.replace(/\.md$/i, '') + (existing ? ' · 修订版' : ''),
+    prompt: markdown,
+    categoryId: 'shots',
+    select: false,
+    meta: {
+      source: 'director-prompt-markdown',
+      fileName,
+      directorPromptMarkdownKey: markdownKey,
+      directorPromptVariant: variant,
+    },
+  })
+  const patch = linkedMarkdownNodePatch(node, markdown, { fileName })
+  store.updateNode(node.id, { ...patch, meta: { ...patch.meta, ...deliverySourceMeta(markdown, patch.contentJson) } })
+  return { createdNodes: editable ? 0 : 1, updatedNodes: editable ? 1 : 0, skippedNodes: 0 }
 }
 
 /** Deterministic local delivery of the director's video prompt package. */
@@ -304,10 +276,9 @@ export function deliverDirectorPromptToCanvas(
   const deliveryKey = options.deliveryKey.trim()
   const selected = selectedPromptVariant(payload)
   if (!deliveryKey || !selected) return { createdNodes: 0, updatedNodes: 0, skippedNodes: 0, connectedEdges }
-  const markdown = deliverDirectorPromptMarkdownToCanvas(payload, options)
-  let createdNodes = markdown.createdNodes
-  let updatedNodes = markdown.updatedNodes
-  let skippedNodes = markdown.skippedNodes
+  let { createdNodes, updatedNodes, skippedNodes } = deliverDirectorPromptMarkdownToCanvas(
+    payload, selected.key, { ...options, deliveryKey },
+  )
 
   for (const asset of payload.staging_assets) {
     const store = useGenerationCanvasStore.getState()
@@ -406,7 +377,9 @@ export function deliverDirectorPromptToCanvas(
 
   }
 
-  connectedEdges += reconcileDirectorPromptReferences()
+  connectedEdges += reconcileDirectorPromptReferences(
+    options.existingOnly && options.rootTaskId ? { deliveryKey, rootTaskId: options.rootTaskId } : undefined,
+  )
 
   useGenerationCanvasStore.getState().commitPersistedChange()
   if (options.reveal !== false && createdNodes + updatedNodes + connectedEdges > 0) {

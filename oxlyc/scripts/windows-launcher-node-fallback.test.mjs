@@ -110,7 +110,8 @@ describe.skipIf(process.platform !== 'win32')('Windows launcher Node fallback', 
       const archiveRoot = `node-v${process.versions.node}-win-x64`
       const source = path.join(root, archiveRoot)
       fs.mkdirSync(source)
-      try { fs.linkSync(process.execPath, path.join(source, 'node.exe')) } catch { fs.copyFileSync(process.execPath, path.join(source, 'node.exe')) }
+      // Compress-Archive needs an independent file. A hard link shares the running Node executable's lock.
+      fs.copyFileSync(process.execPath, path.join(source, 'node.exe'))
       const script = `
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'resolve-oxlyc-node.ps1')

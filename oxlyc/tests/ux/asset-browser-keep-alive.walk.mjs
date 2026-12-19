@@ -37,9 +37,8 @@ const project = {
   id: projectId, name: '素材库现场保留验收', version: 2,
   createdAt: 1, updatedAt: 1, savedAt: 1, revision: 1,
   lastKnownRootPath: projectRoot,
-  workbenchDocument: null, timeline: null, generationCanvas, payload,
+  payload,
 }
-fs.writeFileSync(path.join(projectRoot, 'project.json'), JSON.stringify(project, null, 2))
 fs.writeFileSync(path.join(projectRoot, '.oxlyc', 'project.json'), JSON.stringify(project, null, 2))
 
 let passed = 0
@@ -49,12 +48,22 @@ function assert(condition, label) {
   console.log(`  ✓ ${label}`)
 }
 
+const entry = path.join(root, 'main.cjs')
+fs.writeFileSync(entry, [
+  "const {app,BrowserWindow}=require('electron');",
+  'app.setAppPath(' + JSON.stringify(repoRoot) + ');',
+  "app.commandLine.appendSwitch('disable-background-timer-throttling');app.commandLine.appendSwitch('disable-renderer-backgrounding');",
+  "BrowserWindow.prototype.show=function(){};BrowserWindow.prototype.focus=function(){};app.on('browser-window-created',(_e,win)=>win.hide());",
+  'require('+JSON.stringify(path.join(repoRoot,'dist-electron/main.js'))+');'
+].join('\n'))
 const app = await electron.launch({
   executablePath: require('electron'),
-  args: ['.', `--user-data-dir=${settingsDir}`],
+  args: [entry, `--user-data-dir=${settingsDir}`],
   cwd: repoRoot,
   env: {
     ...process.env,
+    OXLYC_DISABLE_CAPABILITY_CORE: '1', HERMES_HOME: path.join(root,'hermes'),
+    OXLYC_HERMES_PYTHON:path.join(root,'absent.exe'), OXLYC_DESKTOP_REMOTE_DEBUGGING_PORT: '0',
     OXLYC_E2E: '1', OXLYC_E2E_ALLOW_MULTI_INSTANCE: '1',
     OXLYC_ELECTRON_USER_DATA_DIR: settingsDir,
     OXLYC_SETTINGS_DIR: settingsDir,
@@ -64,7 +73,13 @@ const app = await electron.launch({
 
 try {
   let win = await app.firstWindow()
-  await win.waitForLoadState('domcontentloaded')
+  await win.waitForURL(/index\.html/, { waitUntil: 'domcontentloaded' })
+  await win.evaluate(() => {
+    for (const key of ['oxlyc:splash:v1', 'oxlyc:journey-tour:v1', 'oxlyc:canvas-gesture-hint:v1']) localStorage.setItem(key, 'seen')
+    localStorage.setItem('oxlyc:locale:v1','zh-CN')
+    localStorage.setItem('oxlyc.assetBrowser.tileSize','224')
+  })
+  await win.reload()
   await win.waitForTimeout(1800)
   const projectCard = win.locator('[data-project-card]', { hasText: project.name }).first()
   await projectCard.waitFor({ state: 'visible', timeout: 15_000 })
@@ -85,13 +100,33 @@ try {
   await scroll.waitFor({ state: 'visible', timeout: 15_000 })
   await win.locator(`button[title="${videoName}"]`).waitFor({ state: 'visible', timeout: 15_000 })
 
-  const before = await scroll.evaluate((element) => {
+  const slider = win.getByRole('slider', { name: '素材大小', exact: true })
+  assert(await slider.inputValue() === '224', '滑块读取已有素材大小偏好')
+  await slider.press('ArrowRight')
+  assert(await slider.inputValue() === '232', '键盘调整缩略图时使用原有步长')
+  assert(await win.evaluate(() => localStorage.getItem('oxlyc.assetBrowser.tileSize')) === '232', '素材大小已持久化')
+
+  // Virtualization keeps only nearby rows mounted. Visit each viewport and verify every file.
+  const before = await scroll.evaluate(async element => {
+    const frame = () => new Promise(resolve => requestAnimationFrame(resolve))
+    const names = new Set()
+    const titles = () => [...element.querySelectorAll('button[data-preview-asset-id]')].map(button => button.title)
     window.__oxlycAssetScrollElement = element
-    element.scrollTop = Math.max(1, element.scrollHeight - element.clientHeight - 80)
-    return { top: element.scrollTop, height: element.scrollHeight, client: element.clientHeight, children: element.querySelectorAll('button[title]').length }
+    await frame()
+    const bottom = element.scrollHeight - element.clientHeight
+    for (let top = 0; top < bottom + element.clientHeight; top += Math.max(1, element.clientHeight)) {
+      element.scrollTop = Math.min(top, bottom)
+      await frame()
+      await frame()
+      titles().forEach(name => names.add(name))
+      if (top >= bottom) break
+    }
+    return { top: element.scrollTop, height: element.scrollHeight, client: element.clientHeight, names: [...names], titles: titles() }
   })
   assert(before.top > 0 && before.height > before.client, '素材足够多，滚动位置已离开顶部')
-  assert(before.children >= 49, '素材缩略图已完整建立')
+  const expected = [videoName, ...fs.readdirSync(importedDir).filter(file => file.endsWith('.png'))]
+  assert(expected.length === 49 && expected.every(file => before.names.includes(file)), '滚动后可访问全部 49 个素材')
+  assert(before.titles.length > 0 && before.titles.length < expected.length, '屏幕只挂载邻近的素材行')
 
   await assetRail.click()
   await win.mouse.move(1000, 500)
@@ -102,11 +137,13 @@ try {
   const after = await scroll.evaluate((element) => ({
     sameElement: window.__oxlycAssetScrollElement === element,
     top: element.scrollTop,
-    children: element.querySelectorAll('button[title]').length,
+    titles: [...element.querySelectorAll('button[data-preview-asset-id]')].map(button => button.title),
   }))
   assert(after.sameElement, '重新打开复用同一个素材库 DOM，而不是重建缩略图')
   assert(Math.abs(after.top - before.top) <= 1, `滚动位置保持不变（${before.top} → ${after.top}）`)
-  assert(after.children === before.children, '重新打开后缩略图节点数量保持不变')
+  assert(JSON.stringify(after.titles) === JSON.stringify(before.titles), '重新打开后同一组素材仍然可见')
+  assert(await slider.inputValue() === '232', '关闭和重开后保留素材大小')
+  await scroll.evaluate(element => { element.scrollTop = 0 })
 
   await win.locator(`button[title="${videoName}"]`).click()
   const dialog = win.getByRole('dialog', { name: new RegExp(videoName.replace('.', '\\.')) }).first()

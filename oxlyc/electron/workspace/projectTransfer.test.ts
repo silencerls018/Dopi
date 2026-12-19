@@ -14,8 +14,7 @@ const manifest = { version: 2, id, name: '镜头包', updatedAt: 2, createdAt: 1
   futureProperty: 'keep', payload: { media: url }, draft: true }
 const confirm = vi.fn(async () => true)
 
-// Historical whole-folder packages remain readable, including their old sidecars.
-function writeLegacyFixture() {
+function writeWorkspaceFixture() {
   const files = ['.oxlyc/project.json', '.oxlyc/project.backup.json', 'footage/shot.bin']
   fs.writeFileSync(zip, zipSync(Object.fromEntries(files.map(file => [file, fs.readFileSync(path.join(source, file))]))))
 }
@@ -34,7 +33,7 @@ beforeEach(() => {
 afterEach(() => fs.rmSync(temp, { recursive: true, force: true }))
 
 it('registers an editable copy under the recipient root, preserving project IDs, original backup and assets', async () => {
-  writeLegacyFixture()
+  writeWorkspaceFixture()
   const record = await importProjectArchive(zip, deps, confirm)
   const root = record!.lastKnownRootPath!
   expect(path.dirname(root)).toBe(deps.defaultProjectsRoot)
@@ -67,16 +66,21 @@ it('opens a manually extracted wrapper and rebinds a moved project while preserv
 
 it('rejects a broken manifest instead of creating a blank project and clears partial imports', async () => {
   fs.writeFileSync(path.join(source, '.oxlyc/project.json'), '{}')
-  writeLegacyFixture()
+  writeWorkspaceFixture()
   await expect(importProjectArchive(zip, deps, confirm)).rejects.toThrow()
   expect(fs.readdirSync(deps.defaultProjectsRoot)).toEqual([])
   expect(findRecentWorkspace(deps.settingsRoot, id)).toBeNull()
 })
 
-it('recognizes and migrates a legacy folder without replacing its payload', async () => {
+it('rejects standalone folders and archives without changing the source or registering a project', async () => {
   const legacy = path.join(temp, 'legacy')
   fs.mkdirSync(legacy)
   fs.writeFileSync(path.join(legacy, 'project.json'), JSON.stringify({ version: 1, id, name: 'old', payload: { media: url } }))
-  expect(findExtractedProjectFolder(legacy)).toBe(legacy)
-  expect(await openProjectFolder(legacy, deps, confirm)).toMatchObject({ id, version: 2, payload: { media: url } })
+  expect(() => findExtractedProjectFolder(legacy)).toThrow()
+  expect(() => openProjectFolder(legacy, deps, confirm)).toThrow()
+  fs.writeFileSync(zip, zipSync({ 'project.json': fs.readFileSync(path.join(legacy, 'project.json')) }))
+  await expect(importProjectArchive(zip, deps, confirm)).rejects.toThrow()
+  expect(fs.readdirSync(deps.defaultProjectsRoot)).toEqual([])
+  expect(findRecentWorkspace(deps.settingsRoot, id)).toBeNull()
+  expect(fs.readdirSync(legacy)).toEqual(['project.json'])
 })

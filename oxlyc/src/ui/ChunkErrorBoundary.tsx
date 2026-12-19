@@ -1,3 +1,4 @@
+import { reloadRendererWindow } from './reloadRendererWindow'
 import React from 'react'
 import { cn } from '../utils/cn'
 import i18n from '../i18n'
@@ -6,20 +7,6 @@ import { isChunkLoadNetworkError } from './chunkLoad'
 const CHUNK_AUTO_RELOAD_DELAY_MS = 600
 const CHUNK_AUTO_RELOAD_COOLDOWN_MS = 15_000
 const CHUNK_AUTO_RELOAD_STORAGE_PREFIX = 'oxlyc.chunk-boundary.auto-reload'
-type DesktopReloadBridge = { oxlycDesktop?: { app?: { hardReloadWindow?: () => void } } }
-
-function reloadRendererWindow(): void {
-  try {
-    const hardReloadWindow = (window as unknown as DesktopReloadBridge).oxlycDesktop?.app?.hardReloadWindow
-    if (hardReloadWindow) {
-      hardReloadWindow()
-      return
-    }
-  } catch {
-    /* fall back to browser reload */
-  }
-  window.location.reload()
-}
 
 function canAutoReloadChunk(label: string, now = Date.now()): boolean {
   try {

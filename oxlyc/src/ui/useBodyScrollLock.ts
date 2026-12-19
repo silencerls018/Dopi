@@ -1,9 +1,10 @@
 import React from 'react'
 
-export function useBodyScrollLock(): void {
+export function useBodyScrollLock(active = true): void {
   React.useEffect(() => {
-    if (typeof document === 'undefined') return undefined
+    if (!active || typeof document === 'undefined') return undefined
     const { body } = document
+    if (window.getComputedStyle(body).overflow === 'clip') return
     const previous = {
       overflow: body.style.overflow,
       overscrollBehavior: body.style.overscrollBehavior,
@@ -14,5 +15,5 @@ export function useBodyScrollLock(): void {
       body.style.overflow = previous.overflow
       body.style.overscrollBehavior = previous.overscrollBehavior
     }
-  }, [])
+  }, [active])
 }

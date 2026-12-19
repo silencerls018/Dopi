@@ -7,6 +7,16 @@ const tools = ['terminal', 'write_file', 'kanban_create', 'memory', 'blender_get
 }));
 
 describe('Antigravity ordinary BOT function-call contract', () => {
+  it('requires a selected tool and keeps Antigravity errors separate from other providers', () => {
+    const required = selectChatTools(tools, 'required');
+    const optional = selectChatTools(tools, 'auto');
+    expect(antigravityToolSchema(required).properties.tool_calls.minItems).toBe(1);
+    expect(antigravityToolSchema(optional).properties.tool_calls.minItems).toBe(0);
+    const answer = JSON.stringify({ content: '完成', tool_calls: [] });
+    expect(parseAntigravityToolOutput(answer, optional)).toEqual({ content: '完成', calls: [] });
+    expect(() => parseAntigravityToolOutput(answer, required)).toThrow(/^Antigravity .*工具调用/);
+    expect(antigravityToolPrompt(required)).toContain('agy');
+  });
   it('preserves every supplied toolset and named selection without a Blender-specific filter', () => {
     const all = selectChatTools(tools, 'auto');
     const schema = antigravityToolSchema(all);

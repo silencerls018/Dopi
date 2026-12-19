@@ -13,7 +13,6 @@ import {
   type AgentWorkEvent,
   type AgentWorkStatus,
   type AgentWorkStatusOptions,
-  type AgentWorkStatusResult,
 } from "./agentWorkStatus";
 import {
   listProjectBoards,
@@ -25,30 +24,15 @@ import { attachCrewTaskDiagnostics } from './crewTaskDiagnostics';
 import { getActiveAgentWorkRevision, listActiveAgentWork, stopActiveAgentWork } from "../ai/hermes/agentChatIpc";
 import { a2aActivityMtimeMs, readA2aActivity } from "./a2aActivity";
 import { stopKanbanWorker } from "./stopWorker";
-import type { PromptExportStatusSnapshot } from "./promptExportLedgerTypes";
-import {
-  summarizeCrewRunUsage,
-  type CrewRunUsageHistory,
-} from "./agentRunUsage";
+import type { AgentWorkStatusPayload } from "../shared/agentWork";
+import { summarizeCrewRunUsage } from "./agentRunUsage";
 import { AGENT_STATUS_SNAPSHOT } from "./agentStatusSnapshot";
 import { projectTaskResetAt } from '../projects/projectTaskReset';
 import { getDesktopBotWorkRevision, listDesktopBotSessionWork, stopDesktopBotWork } from '../bots/desktopBotWorkState';
 import { readDesktopBotStatus } from '../bots/desktopBotBackground';
-import { withDesktopBotUsage, type DesktopBotUsage } from '../bots/desktopBotUsage';
+import { withDesktopBotUsage } from '../bots/desktopBotUsage';
 import { mergeDesktopBotBannerStatus } from '../bots/desktopBotBannerStatus';
 import { hermesRuntimeManager } from '../ai/hermes/runtimeManager';
-
-export type AgentWorkStatusIpcOptions = AgentWorkStatusOptions & {
-  readPromptExportStatus?: (projectId?: string) => PromptExportStatusSnapshot;
-  readPromptExportMtime?: () => number;
-};
-
-type AgentWorkStatusPayload = AgentWorkStatusResult & {
-  promptExports?: PromptExportStatusSnapshot["tasks"];
-  runUsage?: CrewRunUsageHistory;
-  botUsage?: DesktopBotUsage;
-  warning?: string;
-};
 
 /**
  * 主进程侧缓存：看板数据库 mtime 没变就复用上次结果，避免每 8 秒 spawn 一次 Hermes Python。
@@ -322,7 +306,7 @@ async function readAllProjectAgentStatus(
 }
 
 /** 注册 `oxlyc:kanban:agent-status` handler：返回各 Agent 工作状态（横幅轮询用）。 */
-export function registerAgentWorkStatusIpc(options: AgentWorkStatusIpcOptions = {}): void {
+export function registerAgentWorkStatusIpc(options: AgentWorkStatusOptions = {}): void {
   registerDesktopBoardApi();
   ipcMain.handle("oxlyc:kanban:agent-status", async (_event, projectIdValue?: string) => {
     const projectId = typeof projectIdValue === "string" ? projectIdValue.trim() : "";
@@ -344,7 +328,6 @@ export function registerAgentWorkStatusIpc(options: AgentWorkStatusIpcOptions = 
       projectBoardMtimeMs({ homeDir: options.homeDir }),
     );
     const a2aMtime = a2aActivityMtimeMs(options.homeDir);
-    const promptExportMtime = (options.readPromptExportMtime?.() ?? -1);
     // Model retries update logs without touching the task database. Include log changes in cache invalidation.
     const profilesRoot = path.join(hermesRoot(options.homeDir), "profiles");
     let logMtime = 0;
@@ -357,7 +340,7 @@ export function registerAgentWorkStatusIpc(options: AgentWorkStatusIpcOptions = 
       }
     } catch { /* profiles unavailable */ }
     const resetAt = projectTaskResetAt(projectId, options.homeDir);
-    const mtime = Math.max(kanbanMtime, a2aMtime, promptExportMtime, logMtime, resetAt) + getActiveAgentWorkRevision();
+    const mtime = Math.max(kanbanMtime, a2aMtime, logMtime, resetAt) + getActiveAgentWorkRevision();
     // 数据库没变且已有缓存 → 直接复用。
     if (cachedMtime === mtime && cachedProjectId === projectId && cachedResult) {
       return cachedResult.ok
@@ -374,7 +357,6 @@ export function registerAgentWorkStatusIpc(options: AgentWorkStatusIpcOptions = 
       readA2aActivity({ homeDir: options.homeDir }),
     ]);
     const projectA2aEvents = projectClarifications(a2aEvents, projectId, resetAt);
-    const promptExports = (options.readPromptExportStatus?.(projectId || undefined).tasks ?? []);
     // 失败时返回一个稳定的"空态"，让横幅显示"暂无看板任务"，而不是抛异常打断 UI。
     const mergedAgents = mergeA2aAgentStatus(boardStatus.agents, projectA2aEvents);
     for (const active of listActiveAgentWork()) {
@@ -408,7 +390,6 @@ export function registerAgentWorkStatusIpc(options: AgentWorkStatusIpcOptions = 
         projectScope: agent.activeProjectId && agent.activeProjectId !== projectId ? "other" : agent.projectScope,
       })),
       a2aEvents: projectA2aEvents,
-      promptExports,
       runUsage,
       dbMtimeMs: boardStatus.dbMtimeMs,
       activityMtimeMs: mtime,
@@ -429,13 +410,12 @@ export function registerAgentWorkStatusIpc(options: AgentWorkStatusIpcOptions = 
     }
   });
 
-  // 轻量探针：仅返回 kanban.db 修改时间，供前端判断"数据变了没"（省去频繁 spawn CLI）。
+  // Check board, session and live work changes before requesting a full status scan.
   ipcMain.handle("oxlyc:kanban:agent-status-mtime", () =>
     Math.max(
       kanbanDbMtimeMs({ homeDir: options.homeDir, env: options.env }),
       projectBoardMtimeMs({ homeDir: options.homeDir }),
       a2aActivityMtimeMs(options.homeDir),
-      (options.readPromptExportMtime?.() ?? -1),
     ) + getActiveAgentWorkRevision() + getDesktopBotWorkRevision(),
   );
 

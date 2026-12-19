@@ -1,4 +1,3 @@
-import React from 'react'
 import garden from '../../../../assets/canvas-pet/garden.webp'
 import type { Choice, Drawing } from './petPost'
 import './petMemoryProp.css'

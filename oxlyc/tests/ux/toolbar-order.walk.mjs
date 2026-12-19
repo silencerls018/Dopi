@@ -48,7 +48,6 @@ const nodes = [
 ]
 const payload = { workbenchDocument: null, timeline: null, generationCanvas: { nodes, edges: [], selectedNodeIds: [], groups: [], canvasZoom: 1, canvasPan: { x: 0, y: 0 } }, storyboardPlan: null, storyboardPlanCommitted: false }
 const project = { id: projectId, name: '工具栏梳理回归', version: 2, createdAt: 1, updatedAt: 1, savedAt: 1, revision: 1, lastKnownRootPath: projectRoot, workbenchDocument: null, timeline: null, generationCanvas: payload.generationCanvas, payload }
-fs.writeFileSync(path.join(projectRoot, 'project.json'), JSON.stringify(project))
 fs.writeFileSync(path.join(projectRoot, '.oxlyc', 'project.json'), JSON.stringify(project))
 
 const app = await electron.launch({

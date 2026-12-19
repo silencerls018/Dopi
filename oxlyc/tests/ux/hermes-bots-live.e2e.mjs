@@ -68,7 +68,6 @@ try {
     // This isolated fixture explicitly refreshes its old delivery; user history does not.
     await page.evaluate(({ projectId, taskId }) => {
       localStorage.removeItem(`oxlyc.director-prompt-canvas-delivered:${projectId}:${taskId}:reply`)
-      localStorage.removeItem(`oxlyc.director-prompt-markdown-delivered:v1:${projectId}:${taskId}:reply`)
     }, { projectId: project.id, taskId: process.env.OXLYC_LIVE_TEST_RESUME_TASK })
   }
   const roster = await app.evaluate(async ({ app }) => {

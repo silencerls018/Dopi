@@ -32,6 +32,17 @@ function targetPackageName(electronPlatformName, arch) {
   throw new Error(`Unsupported packaged media target: ${platform}/${String(arch)}`);
 }
 
+// ${platform} expands to the build host. Use the actual target OS and let
+// builder expand ${arch} per job, including parallel Intel / Apple Silicon jobs.
+// A standalone win.files string would create a second, unrestricted root set.
+function configurePtyTarget({ packager, electronPlatformName }) {
+  const main = packager.config.files.find(set => !set.from && !set.to);
+  if (!Array.isArray(main?.filter)) throw new Error("Missing normalized release file filters");
+  const prefix = "!**/node_modules/node-pty/prebuilds/!(";
+  main.filter = main.filter.filter(pattern => !pattern.startsWith(prefix));
+  main.filter.push(prefix + electronPlatformName + "-${arch}){,/**}");
+}
+
 function prunePlatformBinaries(unpackedNodeModulesPath, electronPlatformName, arch) {
   const target = targetPackageName(electronPlatformName, arch);
   const removed = [];
@@ -49,5 +60,5 @@ function prunePlatformBinaries(unpackedNodeModulesPath, electronPlatformName, ar
   return { target, removed };
 }
 
-module.exports = { ARCH_NAMES, PLATFORM_PACKAGES, normalizeArch, targetPackageName, prunePlatformBinaries };
+module.exports = { ARCH_NAMES, PLATFORM_PACKAGES, normalizeArch, targetPackageName, configurePtyTarget, prunePlatformBinaries };
 

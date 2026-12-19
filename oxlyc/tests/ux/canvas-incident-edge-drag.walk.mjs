@@ -100,7 +100,6 @@ const project = {
   payload,
 }
 fs.writeFileSync(projectFile, `${JSON.stringify(project, null, 2)}\n`)
-fs.writeFileSync(path.join(projectRoot, 'project.json'), `${JSON.stringify(project, null, 2)}\n`)
 
 const app = await launch()
 const win = await prepareWindow(app)

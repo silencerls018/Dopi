@@ -16,8 +16,7 @@ export function shouldEmitCanvasMutation(options?: CanvasMutationOptions): boole
   return options?.emit !== false
 }
 
-// 注意：这是 store 本地语义的 isCategoryId（自定义分类启用后不再限内置 5 个），
-// 与 project/projectCategoryMigration.ts 的白名单版本不同，不可互换。
+// Custom categories may use any non-empty ID.
 export function isCategoryId(value: unknown): value is CategoryId {
   return typeof value === 'string' && value.trim().length > 0
 }

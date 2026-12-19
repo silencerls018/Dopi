@@ -34,7 +34,6 @@ const project = {
   workbenchDocument: null, timeline: null, generationCanvas,
   payload: { workbenchDocument: null, timeline: null, generationCanvas, storyboardPlan: null, storyboardPlanCommitted: false },
 }
-fs.writeFileSync(path.join(projDir, 'project.json'), JSON.stringify(project, null, 2))
 fs.writeFileSync(path.join(projDir, '.oxlyc', 'project.json'), JSON.stringify(project, null, 2))
 
 const PNG = Buffer.from(

@@ -27,8 +27,9 @@ import { imageCopyMap } from '../../../electron/shared/drama/imageReferenceCopie
 import { RainbowDotIcon } from '../../ui/app-shell/RainbowDotIcon'
 import { useWorkbenchStore } from '../workbenchStore'
 import { switchProjectCanvas, useProjectCanvasStore } from '../project/projectCanvasStore'
+import { AssetTileSize } from './AssetTileSize'
+import { useAssetTileSize } from './useAssetTileSize'
 
-const SIZE_STORAGE_KEY = 'oxlyc.assetBrowser.tileSize'
 // 等满常见系统双击窗口：单击稍后打开预览，双击则在第二下立刻取消等待并落到画布。
 const SINGLE_CLICK_PREVIEW_DELAY_MS = 500
 const scrollPositions = new Map<string, number>()
@@ -58,11 +59,7 @@ export default function AssetBrowserPanel({ projectId, active = true }: { projec
     revealTarget: OxlycLocalAssetTarget | null
   } | null>(null)
   const [selectedAudio, setSelectedAudio] = React.useState<string[]>([])
-  const [tileSize, setTileSize] = React.useState(() => {
-    if (typeof window === 'undefined') return 160
-    const stored = Number(window.localStorage.getItem(SIZE_STORAGE_KEY))
-    return Number.isFinite(stored) && stored >= 72 && stored <= 320 ? stored : 160
-  })
+  const tileSize = useAssetTileSize()
 
   const filtered = React.useMemo(
     () => filterAndSortBrowserAssets(canvasOnly ? canvasAssets : assets, { tab, query }),
@@ -218,23 +215,7 @@ export default function AssetBrowserPanel({ projectId, active = true }: { projec
         <div className="flex w-full flex-wrap items-center gap-2 text-caption tabular-nums text-oxlyc-ink-60">
           <span>{t('assetLibrary.assetCount', { count: filtered.length })}</span>
           <AssetBrowserUploadButton tab={tab} projectId={projectId} projectAssets={projectAssets} refresh={refresh} />
-          <label className="ml-auto flex items-center gap-2">
-            <span>{t('assetLibrary.picker.thumbnailSize')}</span>
-            <input
-              type="range"
-              min={72}
-              max={320}
-              step={8}
-              value={tileSize}
-              aria-label={t('assetLibrary.picker.thumbnailSize')}
-              onChange={(event) => {
-                const value = Number(event.currentTarget.value)
-                setTileSize(value)
-                window.localStorage.setItem(SIZE_STORAGE_KEY, String(value))
-              }}
-              className="w-24 accent-oxlyc-accent"
-            />
-          </label>
+          <AssetTileSize />
         </div>
       </div>
 

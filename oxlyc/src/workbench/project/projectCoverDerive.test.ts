@@ -95,10 +95,10 @@ describe('deriveProjectCoverFromRaw', () => {
     expect(deriveProjectCoverFromRaw(raw)).toEqual({ imageUrls: ['https://cdn/inner.png'] })
   })
 
-  it('无 payload 包裹时读顶层；payload 非对象时同样回落顶层', () => {
+  it('忽略无 payload 的旧格式', () => {
     expect(
       deriveProjectCoverFromRaw({ generationCanvas: { nodes: [{ result: { type: 'video', url: 'https://cdn/top.mp4' } }] } }),
-    ).toEqual({ imageUrls: [], videoUrl: 'https://cdn/top.mp4' })
+    ).toEqual({ imageUrls: [] })
     expect(deriveProjectCoverFromRaw({ payload: 'oops' })).toEqual({ imageUrls: [] })
   })
 

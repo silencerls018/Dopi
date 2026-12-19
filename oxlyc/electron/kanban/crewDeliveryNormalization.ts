@@ -3,6 +3,19 @@ import { normalizeCrewSeconds } from './crewValueNormalization';
 type ObjectValue = Record<string, unknown>;
 const object = (v: unknown): v is ObjectValue => Boolean(v) && typeof v === 'object' && !Array.isArray(v);
 
+/** Strict JSON only. Recovery of wrapped or malformed input belongs to the caller. */
+export function parseBareJsonObject(value: unknown): ObjectValue | null {
+  if (typeof value !== 'string') return null;
+  const source = value.trim();
+  if (!source.startsWith('{') || !source.endsWith('}')) return null;
+  try {
+    const parsed: unknown = JSON.parse(source);
+    return object(parsed) ? normalizeCrewDelivery(parsed) : null;
+  } catch {
+    return null;
+  }
+}
+
 /** Mechanical conversion only: preserve creative prose byte for byte. */
 export function normalizeCrewDelivery(value: ObjectValue): ObjectValue {
   let result = structuredClone(value);

@@ -15,8 +15,8 @@ import { audioAssetPaletteKey, type AssetKind, type AssetRef } from './assetType
 import { acceptedKindsForBrowserTab, filterAndSortBrowserAssets, type AssetBrowserTab } from './assetBrowserModel'
 import { AssetBrowserCategoryNav } from './AssetBrowserCategoryNav'
 import { AssetBrowserUploadButton } from './AssetBrowserUploadButton'
-
-const SIZE_STORAGE_KEY = 'oxlyc.assetBrowser.tileSize'
+import { AssetTileSize } from './AssetTileSize'
+import { useAssetTileSize } from './useAssetTileSize'
 
 export function AssetBrowserDialog({
   projectId,
@@ -54,11 +54,7 @@ export function AssetBrowserDialog({
   const [tab, setTab] = React.useState<AssetBrowserTab>('all')
   const [query, setQuery] = React.useState('')
   const [selectedIds, setSelectedIds] = React.useState<Set<string>>(() => new Set())
-  const [tileSize, setTileSize] = React.useState(() => {
-    if (typeof window === 'undefined') return 160
-    const stored = Number(window.localStorage.getItem(SIZE_STORAGE_KEY))
-    return Number.isFinite(stored) && stored >= 72 && stored <= 320 ? stored : 160
-  })
+  const tileSize = useAssetTileSize()
 
   React.useLayoutEffect(() => {
     setHost(portalHost || document.body)
@@ -144,23 +140,7 @@ export function AssetBrowserDialog({
             <IconRefresh size={17} aria-hidden="true" />
           </button>
           <AssetBrowserUploadButton tab={tab} projectId={projectId} projectAssets={projectAssets} refresh={refresh} allowedKinds={accept} />
-          <label className="ml-auto flex items-center gap-2 text-caption text-oxlyc-ink-60">
-            <span>{t('assetLibrary.picker.thumbnailSize')}</span>
-            <input
-              type="range"
-              min={72}
-              max={320}
-              step={8}
-              value={tileSize}
-              aria-label={t('assetLibrary.picker.thumbnailSize')}
-              onChange={(event) => {
-                const value = Number(event.currentTarget.value)
-                setTileSize(value)
-                window.localStorage.setItem(SIZE_STORAGE_KEY, String(value))
-              }}
-              className="w-36 accent-oxlyc-accent"
-            />
-          </label>
+          <AssetTileSize wide />
           <button type="button" onClick={onClose} aria-label={t('assetLibrary.picker.closeBrowser')} className="grid size-9 place-items-center rounded-oxlyc-sm text-oxlyc-ink-60 hover:bg-oxlyc-ink-05 hover:text-oxlyc-ink">
             <IconX size={18} aria-hidden="true" />
           </button>

@@ -1,33 +1,22 @@
-import {
-    PROJECT_RECORD_PREFIX,
-    PROJECT_BACKUP_PREFIX,
-    PROJECT_BACKUP_INDEX_PREFIX,
-    canonicalProjectStorageKey,
-    migrateProjectStorage,
-    previousProjectStorageKeys,
-    readProjectStorageValue,
-    storageKeys,
-} from './projectStorageNamespace';
+export const PROJECT_INDEX_KEY = 'oxlyc-workbench-project-index-v1'
+export const PROJECT_RECORD_PREFIX = 'oxlyc-workbench-project-v1:'
+export const PROJECT_BACKUP_PREFIX = 'oxlyc-workbench-project-backup-v1:'
+const PROJECT_BACKUP_INDEX_PREFIX = 'oxlyc-workbench-project-backup-index-v1:'
 
-export { PROJECT_INDEX_KEY, PROJECT_RECORD_PREFIX, PROJECT_BACKUP_PREFIX, PROJECT_BACKUP_INDEX_PREFIX } from './projectStorageNamespace';
-
-const initializedStorage = new WeakSet<Storage>();
+function storageKeys(storage: Storage): string[] {
+  return Array.from({ length: storage.length }, (_, index) => storage.key(index))
+    .filter((key): key is string => key !== null)
+}
 
 function getStorage(): Storage | null {
-    if (typeof window === 'undefined') return null;
-    const storage = window.localStorage;
-    if (!initializedStorage.has(storage)) {
-        migrateProjectStorage(storage);
-        initializedStorage.add(storage);
-    }
-    return storage;
+    return typeof window === 'undefined' ? null : window.localStorage;
 }
 
 export function readJson(key: string): unknown {
     if (typeof window === "undefined") return null;
     try {
         const storage = getStorage();
-        return JSON.parse((storage && readProjectStorageValue(storage, key)) || "null");
+        return JSON.parse(storage?.getItem(key) || "null");
     } catch {
         return null;
     }
@@ -68,7 +57,6 @@ export function removeStorageKey(key: string): void {
     try {
         const storage = getStorage();
         if (!storage) return;
-        for (const previous of previousProjectStorageKeys(storage, key)) storage.removeItem(previous);
         storage.removeItem(key);
     } catch {
         // ignore
@@ -78,7 +66,7 @@ export function removeStorageKey(key: string): void {
 function evictOldBackups(): void {
     const storage = getStorage();
     if (!storage) return;
-    const keys = storageKeys(storage).filter(key => canonicalProjectStorageKey(key).startsWith(PROJECT_BACKUP_PREFIX));
+    const keys = storageKeys(storage).filter(key => key.startsWith(PROJECT_BACKUP_PREFIX));
     for (const key of keys) storage.removeItem(key);
 }
 
@@ -90,8 +78,13 @@ export function projectBackupKey(projectId: string): string {
     return `${PROJECT_BACKUP_PREFIX}${projectId}:latest`;
 }
 
-export function projectRevisionBackupKey(projectId: string, revision: number): string {
-    return `${PROJECT_BACKUP_PREFIX}${projectId}:r${revision}`;
+// Strict reads keep damaged records distinct from absent ones during saves.
+export function readStoredProject(id: string): Record<string, unknown> | null {
+  const value = getStorage()?.getItem(projectRecordKey(id))
+  if (value == null) return null
+  const raw: unknown = JSON.parse(value)
+  if (!raw || typeof raw !== 'object') throw new Error('Invalid project record: ' + id)
+  return raw as Record<string, unknown>
 }
 
 export function projectBackupIndexKey(projectId: string): string {
@@ -101,5 +94,5 @@ export function projectBackupIndexKey(projectId: string): string {
 export function readStorageKeys(): string[] {
     if (typeof window === "undefined") return [];
     const storage = getStorage();
-    return storage ? [...new Set(storageKeys(storage).map(canonicalProjectStorageKey))] : [];
+    return storage ? storageKeys(storage) : [];
 }

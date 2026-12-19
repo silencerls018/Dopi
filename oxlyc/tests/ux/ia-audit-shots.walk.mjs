@@ -36,7 +36,7 @@ function ff(args, label) {
   if (run.status !== 0) throw new Error(`${label} 夹具编码失败: ${run.stderr?.toString().slice(-400)}`)
 }
 
-// 播种一个已有画布 + 时间轴的项目（走查已验证的落盘形态：project.json + .oxlyc/project.json，version 2）。
+// 播种一个已有画布 + 时间轴的项目（走查已验证的落盘形态：.oxlyc/project.json，version 2）。
 function seedProject({ id, name, folder, nodes, timeline = null }) {
   const projectRoot = path.join(projectsDir, folder)
   fs.mkdirSync(path.join(projectRoot, '.oxlyc'), { recursive: true })
@@ -48,7 +48,6 @@ function seedProject({ id, name, folder, nodes, timeline = null }) {
     lastKnownRootPath: projectRoot,
     workbenchDocument: null, timeline, generationCanvas, payload,
   }
-  fs.writeFileSync(path.join(projectRoot, 'project.json'), JSON.stringify(project, null, 2))
   fs.writeFileSync(path.join(projectRoot, '.oxlyc', 'project.json'), JSON.stringify(project, null, 2))
   return projectRoot
 }

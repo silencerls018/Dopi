@@ -40,10 +40,9 @@ const nodes = COLORS.map((c, i) => ({
 const projectId = 'arrangecta-0001'
 const projDir = path.join(projectsDir, `arrangecta-${projectId}`)
 fs.mkdirSync(projDir, { recursive: true })
-// 只写顶层 project.json（不写 .oxlyc/ → 走 legacy 目录发现被正确迁移+列出；写了无效 .oxlyc
-// 反而会让发现直接 skip，无回退——首跑踩过）。启动时 listProjects 扫 OXLYC_PROJECTS_DIR 找到它。
+fs.mkdirSync(path.join(projDir, '.oxlyc'), { recursive: true })
 const project = {
-  id: projectId, name: '拼成初稿·空态提示', version: 1,
+  id: projectId, name: '拼成初稿·空态提示', version: 2,
   createdAt: 1, updatedAt: 1, savedAt: 1, revision: 1, lastKnownRootPath: projDir,
   payload: {
     workbenchDocument: { version: 1, title: '拼成初稿·空态提示', updatedAt: 1, contentJson: { type: 'doc', content: [] } },
@@ -52,7 +51,7 @@ const project = {
     storyboardPlan: null, storyboardPlanCommitted: false,
   },
 }
-fs.writeFileSync(path.join(projDir, 'project.json'), JSON.stringify(project, null, 2))
+fs.writeFileSync(path.join(projDir, '.oxlyc', 'project.json'), JSON.stringify(project, null, 2))
 
 let n = 0
 const snap = async (win, name) => {

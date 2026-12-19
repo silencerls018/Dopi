@@ -19,7 +19,7 @@ vi.mock("../ai/hermes/agentChatIpc", () => ({
 
 import { createProject, deleteProject, listProjects, projectDirById, readProject, resetEmptyDraftGcGuard } from "./repository";
 import { deleteProjectWithCleanup } from "./projectDeletion";
-import { resetLegacyDiscoveryGuard } from "../workspace/legacyProjectMigration";
+import { resetWorkspaceDiscovery } from "../workspace/workspaceDiscovery";
 import { findRecentWorkspace } from "../workspace/workspaceRegistry";
 
 function snapshotFiles(root: string): Map<string, Buffer> {
@@ -51,7 +51,7 @@ describe("project deletion output preservation", () => {
     stopWorkers.mockClear();
     removeBoard.mockClear();
     resetEmptyDraftGcGuard();
-    resetLegacyDiscoveryGuard();
+    resetWorkspaceDiscovery();
   });
 
   afterEach(() => {
@@ -107,7 +107,7 @@ describe("project deletion output preservation", () => {
     expectFilesUnchanged(originalFiles);
     expect(stopWorkers).toHaveBeenCalledWith(project.id);
     expect(removeBoard).toHaveBeenCalledWith(project.id);
-    resetLegacyDiscoveryGuard();
+    resetWorkspaceDiscovery();
     resetEmptyDraftGcGuard();
     expect(listProjects().some(p => p.id === project.id)).toBe(false);
     expectFilesUnchanged(originalFiles);
@@ -149,8 +149,9 @@ describe("project deletion output preservation", () => {
     fs.writeFileSync(path.join(dir, 'project.json'), JSON.stringify({ id: 'legacy-fixture', name: 'Legacy', payload: { text: 'keep' } }));
     fs.writeFileSync(path.join(dir, 'media.wav'), 'legacy-audio');
     const files = snapshotFiles(dir);
-    expect(deleteProject('legacy-fixture').preservedPath).toBe(dir);
-    resetLegacyDiscoveryGuard();
+    expect(deleteProject('legacy-fixture').preservedPath).toBeUndefined();
+    expect(fs.existsSync(path.join(dir, '.oxlyc'))).toBe(false);
+    resetWorkspaceDiscovery();
     expect(listProjects().some(p => p.id === 'legacy-fixture')).toBe(false);
     expectFilesUnchanged(files);
   });

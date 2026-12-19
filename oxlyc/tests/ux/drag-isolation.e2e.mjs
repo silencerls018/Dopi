@@ -10,7 +10,7 @@ const project = path.join(root, 'projects', 'drag-probe')
 fs.mkdirSync(path.join(project, '.oxlyc'), { recursive: true })
 const payload = { workbenchDocument: null, timeline: null, generationCanvas: { nodes: [{ id: 'probe-node', kind: 'asset', title: '测试节点', categoryId: 'shots', position: { x: 450, y: 350 }, size: { width: 200, height: 160 } }], edges: [], groups: [], selectedNodeIds: [], canvasZoom: 1, canvasPan: { x: 0, y: 0 } } }
 const record = { id: 'drag-probe', name: '拖动隔离测试', version: 2, createdAt: 1, updatedAt: 1, revision: 1, lastKnownRootPath: project, ...payload, payload }
-for (const file of ['project.json', '.oxlyc/project.json']) fs.writeFileSync(path.join(project, file), JSON.stringify(record))
+fs.writeFileSync(path.join(project, '.oxlyc/project.json'), JSON.stringify(record))
 const app = await electron.launch({ executablePath: require('electron'), args: ['.'], cwd: process.cwd(), env: { ...process.env, OXLYC_E2E: '1', OXLYC_E2E_ALLOW_MULTI_INSTANCE: '1', OXLYC_ELECTRON_USER_DATA_DIR: path.join(root, 'chromium'), OXLYC_SETTINGS_DIR: path.join(root, 'settings'), OXLYC_PROJECTS_DIR: path.join(root, 'projects') } })
 try {
   const win = await app.firstWindow()

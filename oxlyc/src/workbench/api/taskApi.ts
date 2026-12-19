@@ -1,5 +1,5 @@
 import { getDesktopActiveProjectId } from '../../desktop/activeProject'
-import { getDesktopBridge, type DesktopBridge } from '../../desktop/bridge'
+import { requireDesktopRuntime } from '../../desktop/requireDesktopRuntime'
 import { isRunningHubStandardAccessDenied } from '../../../electron/catalog/runninghubAccessMessage'
 
 export type TaskKind =
@@ -93,12 +93,6 @@ export type FetchWorkbenchTaskResultRequestDto = {
 export type FetchWorkbenchTaskResultResponseDto = {
   vendor: string
   result: TaskResultDto
-}
-
-function requireDesktopRuntime(feature: string): DesktopBridge {
-  const desktop = getDesktopBridge()
-  if (!desktop) throw new Error(`${feature} requires the Electron desktop runtime`)
-  return desktop
 }
 
 /** 付费守卫：真人确认后铸一次性令牌（绑 nodeIds），返回 grantId。仅由确认事件链调用。 */

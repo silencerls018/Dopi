@@ -13,6 +13,9 @@ const canvasStyleSource = fs.readFileSync(
 // 与任何浮层撑高都不可能把 app 顶出视口。
 describe('document scroll lock contract', () => {
   it('keeps html and body non-scrollable', () => {
+    const entry = fs.readFileSync(path.join(__dirname, 'index.css'), 'utf8')
+    expect(entry).toContain("@import './globals.css'")
+    expect(styleSource).toMatch(/body\s*\{[^}]*position:\s*relative/)
     expect(styleSource).toMatch(/html,\s*body\s*\{[^}]*overscroll-behavior:\s*none[^}]*overflow:\s*clip[^}]*\}/)
   })
 

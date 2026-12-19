@@ -1,3 +1,4 @@
+import { createArchetypeMatcher } from "../../../electron/shared/archetypeMatcher";
 import { resolveSyncedLibtvArchetype } from "./libtvSchema";
 import { updreamArchetype } from '../../../electron/catalog/updreamSchema';
 import { oiioiiArchetype } from '../../../electron/catalog/oiioiiSchema';
@@ -68,36 +69,8 @@ export function getArchetypeById(id: string | null | undefined): ModelArchetype 
   return MODEL_ARCHETYPES.find((a) => a.id === id) || null;
 }
 
-/** 归一模型标识：去掉 "models/" 前缀、trim、小写。 */
-function normalizeIdentifier(value: unknown): string {
-  const raw = typeof value === "string" ? value.trim() : "";
-  const noPrefix = raw.startsWith("models/") ? raw.slice("models/".length) : raw;
-  return noPrefix.toLowerCase();
-}
-
-/** 取标识的末段（去掉 vendor 前缀，如 "bytedance/seedance-2" → "seedance-2"）。 */
-function lastSegment(identifier: string): string {
-  const idx = identifier.lastIndexOf("/");
-  return idx >= 0 ? identifier.slice(idx + 1) : identifier;
-}
-
-/**
- * 匹配分两档，**精确整串永远优先于末段**（见 resolveBaseArchetype 的两趟解析）。
- * 只认相等、不认前缀：故 seedance-2 不会误命中 seedance-2-fast。
- * ⚠️ 规则与 electron/catalog/archetypeIdentity 逐字对齐，改一处必改两处。
- */
-function matchesExact(identifier: string, pattern: string): boolean {
-  const id = normalizeIdentifier(identifier);
-  const pat = normalizeIdentifier(pattern);
-  return Boolean(id) && Boolean(pat) && id === pat;
-}
-
-/** 去掉 vendor 前缀后末段相等（"bytedance/seedance-2" ↔ "seedance-2"）。 */
-function matchesLastSegment(identifier: string, pattern: string): boolean {
-  const id = normalizeIdentifier(identifier);
-  const pat = normalizeIdentifier(pattern);
-  return Boolean(id) && Boolean(pat) && lastSegment(id) === lastSegment(pat);
-}
+// 画布只按公开标识匹配，避免把即梦的 5.0 等内部变体号当作任意供应商的通用模型名。
+const matchArchetype = createArchetypeMatcher(MODEL_ARCHETYPES);
 
 export type ArchetypeModelLike = {
   modelKey?: string | null;
@@ -178,28 +151,16 @@ function resolveBaseArchetype(model: ArchetypeModelLike): ModelArchetype | null 
   // 判据用「vendor 是 6home」**或**「档案 id 就是 6home 的」——节点若丢了 vendor（老节点/外部导入），
   // 只认 archetypeId 也能按模型特化，不会退回默认模型、发出错的 modelKey。
   // ⚠️ 6home 供应商下**视频与生图两族模型共存** → 先按 modelKey 分族，别把生图模型套成视频档案。
-  const sixhomeArchetypeId = readArchetypeIdFromMeta(model.meta);
-  if (sixhomeArchetypeId === SIXHOME_IMAGE_ARCHETYPE_ID) {
+  const explicitId = readArchetypeIdFromMeta(model.meta);
+  if (explicitId === SIXHOME_IMAGE_ARCHETYPE_ID) {
     return sixhomeImageArchetype(model.modelKey || '');
   }
-  if (model.vendorKey === 'sixhome' || sixhomeArchetypeId === SIXHOME_ARCHETYPE_ID) {
+  if (model.vendorKey === 'sixhome' || explicitId === SIXHOME_ARCHETYPE_ID) {
     return isSixhomeImageModelKey(model.modelKey)
       ? sixhomeImageArchetype(model.modelKey || '')
       : sixhomeVideoArchetype(model.modelKey || '');
   }
-  const explicit = getArchetypeById(readArchetypeIdFromMeta(model.meta));
-  if (explicit) return explicit;
-  const identifiers = [model.modelKey, model.modelAlias].filter((v): v is string => typeof v === "string" && v.trim().length > 0);
-  // **两趟**：先全表找精确整串命中，无果再找末段命中。单趟会让结果取决于档案声明顺序
-  // （实测「Tongyi-MAI/Z-Image-Turbo」被排在前面的 z-image-turbo 档案靠末段抢走 = 认错模型、参数全错）。
-  for (const match of [matchesExact, matchesLastSegment]) {
-    for (const archetype of MODEL_ARCHETYPES) {
-      for (const identifier of identifiers) {
-        if (archetype.identifierPatterns.some((pattern) => match(identifier, pattern))) return archetype;
-      }
-    }
-  }
-  return null;
+  return getArchetypeById(explicitId) ?? matchArchetype(model.modelKey, model.modelAlias);
 }
 
 /**

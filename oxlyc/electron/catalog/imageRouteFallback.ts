@@ -12,28 +12,14 @@
 //     自家路径不同，永不误回退；
 //  ② 状态码是**确定性拒绝** 403/404/405：请求被路由层拒、未创建任务、未扣费——换路由重发
 //     不违「重试绝不包住付费提交」铁律。超时/5xx/歧义一律不重发（可能已扣费）；
-//  ③ 上游原话命中「路由/分组未开通」类窄短语——403 也可能是 key 无效/配额，那些不该换路由。
+//  ③ 403 还要求上游原话命中「路由/分组未开通」类窄短语，避免因无效密钥或配额错误切换路由。
 import type { HttpOperation } from "./types";
+import { matchesImageRouteDisabledText } from "./imageRouteMessage";
 import { NEWAPI_IMAGE_EDIT_OP } from "./newapiTransport";
 import { VendorRequestError } from "../vendor/vendorHttp";
 
 const OPENAI_IMAGE_PATHS = new Set(["/v1/images/generations", "/v1/images/edits"]);
 const DEFINITIVE_REJECT_STATUS = new Set([403, 404, 405]);
-
-/** 「生图路由/分组未开通」窄匹配（一并供渲染层文案分类复用语义，短语保持窄避免误吞普通 403）。 */
-export function matchesImageRouteDisabledText(text: string): boolean {
-  const lower = String(text || "").toLowerCase();
-  if (lower.includes("not enabled for this group")) return true;
-  if (lower.includes("image generation is not enabled")) return true;
-  if (lower.includes("images api is not enabled") || lower.includes("endpoint is disabled")) return true;
-  if (
-    (lower.includes("分组") || lower.includes("group")) &&
-    (lower.includes("未开通") || lower.includes("无权限") || lower.includes("not enabled") || lower.includes("no permission"))
-  ) {
-    return true;
-  }
-  return false;
-}
 
 /**
  * 判定是否可回退 + 给出回退 op。返回 null = 不回退（调用方原样抛错）。

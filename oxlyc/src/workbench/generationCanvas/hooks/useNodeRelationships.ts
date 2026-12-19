@@ -168,9 +168,7 @@ export function useHasFrameSourceEdge(nodeId: string, enabled: boolean): boolean
 /**
  * 当前分镜节点的 1-based 镜头编号。
  *
- * 编号 = 节点上的存储身份 `shotIndex`（创建时一次性分配，hydrate 时为存量回填，
- * 见 model/shotNumbering.ts），不再按 position.y + 随机 id 实时重排——旧实现下
- * 同行编号实质随机、加一个无关节点会改写所有既有编号（审计 A2）。
+ * 镜号在创建或移入分镜时分配，移动位置、插入其他节点均不影响既有镜号。
  * 非 shots 分类或未编号 kind（text/panorama 等）返回 null（不显徽标）。
  */
 export function useShotIndex(nodeId: string, categoryId: string | undefined): number | null {

@@ -5,7 +5,7 @@ import path from 'node:path'
 import { createRequire } from 'node:module'
 import { fileURLToPath } from 'node:url'
 import { _electron as electron } from 'playwright'
-import { unzipSync } from 'fflate'
+import { unzipSync, zipSync } from 'fflate'
 import { isolatedElectronLaunchOptions } from './helpers/electronFixture.mjs'
 
 const root = fileURLToPath(new URL('../../', import.meta.url))
@@ -70,6 +70,45 @@ async function withProfile(profile, openPath, run, launchWithZip = false) {
 }
 
 try {
+  const standalone = path.join(temp, '旧格式')
+  const unsupported = Buffer.from(JSON.stringify({ id: 'old', name: 'Old', version: 1, payload: { notes: 'original' } }))
+  const oldZip = path.join(temp, '旧格式.zip')
+  await fs.mkdir(standalone)
+  await fs.writeFile(path.join(standalone, 'project.json'), unsupported)
+  await fs.writeFile(oldZip, zipSync({ 'project.json': unsupported }))
+  const unsupportedMessage = /不支持此项目格式|Unsupported project format/
+  await withProfile('unsupported-zip', oldZip, async page => {
+    await assert.rejects(page.evaluate(() => window.oxlycDesktop.workspace.openArchive()), unsupportedMessage)
+    assert.deepEqual(await page.evaluate(() => window.oxlycDesktop.projects.listAsync()), [])
+  })
+  await withProfile('unsupported-folder', standalone, async page => {
+    const selected = await page.evaluate(() => window.oxlycDesktop.workspace.selectFolder())
+    assert.equal(selected.rootPath, standalone)
+    await assert.rejects(page.evaluate(rootPath =>
+      window.oxlycDesktop.workspace.openFolder({ rootPath, initialize: true }), standalone), unsupportedMessage)
+    assert.deepEqual(await fs.readdir(standalone), ['project.json'])
+    assert.deepEqual(await fs.readFile(path.join(standalone, 'project.json')), unsupported)
+    console.log('PASS unsupported archives and folders are rejected without rewriting the originals')
+
+    const current = await page.evaluate(() => window.oxlycDesktop.projects.create({
+      name: 'Backup test', payload: { generationCanvas: { nodes: [], edges: [] } },
+    }))
+    const manifest = path.join(current.lastKnownRootPath, '.oxlyc', 'project.json')
+    await fs.writeFile(manifest, JSON.stringify({ ...current, version: 1 }))
+    const diagnose = () => page.evaluate(id => window.oxlycDesktop.projects.diagnose(id), current.id)
+    const recover = () => page.evaluate(id => window.oxlycDesktop.projects.recover(id), current.id)
+    assert.equal((await diagnose()).status, 'unsupported-format')
+    await assert.rejects(recover(), /not recoverable/)
+    assert.equal(JSON.parse(await fs.readFile(manifest, 'utf8')).version, 1)
+    await fs.writeFile(manifest, '{incomplete')
+    assert.equal((await diagnose()).recoverable, true)
+    const restored = await recover()
+    assert.equal(restored.id, current.id)
+    assert.equal(restored.version, 2)
+    assert.deepEqual(restored.payload, current.payload)
+    console.log('PASS recovery only restores a damaged current project from its matching backup')
+  })
+
   await withProfile('sender', '', async page => {
     const source = await page.evaluate(async ({ id, name, media }) => {
       const url = 'oxlyc-local://asset/' + id + '/' + media.split('/').map(encodeURIComponent).join('/')
@@ -110,7 +149,10 @@ try {
     await start.click()
     await option('canvas').click()
     await wizard.getByRole('button', { name: '返回', exact: true }).click()
-    await option('canvas').click()
+    // Re-enter using the keyboard. Two synthetic mouse clicks at the same point within
+    // 300 ms are deliberately ignored by the wizard's double-click protection.
+    await option('canvas').press('Enter')
+    await option('edit').waitFor()
     if (process.env.DOPI_ARCHIVE_QA_DIR) {
       await wizard.screenshot({ path: path.join(process.env.DOPI_ARCHIVE_QA_DIR, 'archive-mode.png'), animations: 'disabled' })
     }

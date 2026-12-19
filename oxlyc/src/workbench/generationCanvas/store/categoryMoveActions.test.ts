@@ -1,6 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { useWorkbenchStore } from '../../workbenchStore'
-import { migrateGenerationCanvasSnapshot } from '../../project/projectCategoryMigration'
 import { getCanvasGroupBoxes } from '../components/generationCanvasGeometry'
 import { setCanvasEventSinkForTests, type CanvasShadowEvent } from '../events/canvasEventEmitter'
 import { applyCanvasEvent } from '../events/canvasEventReducer'
@@ -93,10 +92,10 @@ describe('moveNodesToCategory', () => {
     expect(graph().nodes[0].meta?.visualTag).toBeUndefined()
   })
 
-  it('hides an empty group while away and restores it in its original order after project migration and reload', () => {
+  it('hides an empty group while away and restores it in its original order after save and reload', () => {
     load([node('a', 0), node('b', 1000)], [group('g', ['b', 'a'], { name: '场次一', color: '#fdba74' })])
     state().moveNodesToCategory(['b', 'a'], 'cast')
-    const saved = migrateGenerationCanvasSnapshot(JSON.parse(JSON.stringify(graph()))).snapshot
+    const saved = JSON.parse(JSON.stringify(graph()))
     state().restoreSnapshot(saved)
     expect(graph().groups[0].nodeIds).toEqual([])
     expect(getCanvasGroupBoxes(graph().groups, graph().nodes)).toEqual([])

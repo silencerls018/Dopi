@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { backfillShotIndexes, isShotNumberedNode, nextShotIndex } from './shotNumbering'
+import { isShotNumberedNode, nextShotIndex } from '../../../../electron/shared/canvasNodeDefaults'
 import { useGenerationCanvasStore } from '../store/generationCanvasStore'
 import type { GenerationCanvasNode, GenerationNodeKind } from './generationCanvasTypes'
 
@@ -52,27 +52,6 @@ describe('shotNumbering（镜头编号 = 存储身份，审计 A2）', () => {
       makeNode({ id: 'c', kind: 'video', shotIndex: 7 }),
     ]
     expect(nextShotIndex(nodes)).toBe(8)
-  })
-
-  it('backfill 幂等：已有编号原样保留，缺号按 (y,x,id) 确定性续编', () => {
-    const nodes = [
-      makeNode({ id: 'kept', kind: 'image', shotIndex: 3, x: 999, y: 999 }),
-      makeNode({ id: 'b-row2', kind: 'video', x: 0, y: 100 }),
-      makeNode({ id: 'a-row1-right', kind: 'image', x: 200, y: 0 }),
-      makeNode({ id: 'a-row1-left', kind: 'image', x: 0, y: 0 }),
-      makeNode({ id: 'txt', kind: 'text' }),
-    ]
-    const first = backfillShotIndexes(nodes)
-    expect(first.changed).toBe(true)
-    const byId = new Map(first.nodes.map((node) => [node.id, node.shotIndex]))
-    expect(byId.get('kept')).toBe(3)
-    expect(byId.get('a-row1-left')).toBe(4)
-    expect(byId.get('a-row1-right')).toBe(5)
-    expect(byId.get('b-row2')).toBe(6)
-    expect(byId.get('txt')).toBeUndefined()
-
-    const second = backfillShotIndexes(first.nodes)
-    expect(second.changed).toBe(false)
   })
 
   it('store：加无关节点（text/panorama）不改写既有镜头编号——A2 的核心症状', () => {

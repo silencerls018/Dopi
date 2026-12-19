@@ -1,4 +1,5 @@
 import type { CrewToolRatio } from '../kanban/crewCreationRatio';
+import type { DesktopBotUsage } from './desktopBotUsage';
 
 /** Short public excerpts only. The session IDs are verified Hermes conversation IDs. */
 export type DesktopBotWorkDetail = {
@@ -43,6 +44,41 @@ export type AgentTaskDetail = {
   projectName?: string;
   boardId?: string;
   usage?: AgentTokenUsage;
+};
+
+export type CrewRunRoleUsage = AgentTokenUsage & { assignee: string; displayName: string };
+export type CrewRunUsageSnapshot = AgentTokenUsage & {
+  runId: string;
+  startedAt: number;
+  finished: boolean;
+  roles: CrewRunRoleUsage[];
+};
+export type CrewRunUsageHistory = { current?: CrewRunUsageSnapshot; previous?: CrewRunUsageSnapshot };
+
+export type A2aActivityEvent = {
+  id: string;
+  taskId: string;
+  kind: 'a2a-request' | 'a2a-reply';
+  peer: string;
+  sourceSessionId: string;
+  content: string;
+  at: number;
+};
+
+export type AgentWorkSnapshot = {
+  agents: AgentWorkStatus[];
+  dbMtimeMs: number;
+  fetchedAt: number;
+  a2aEvents?: A2aActivityEvent[];
+  activityMtimeMs?: number;
+};
+
+/** Public status contract for the desktop bridge, banner and canvas delivery. */
+export type AgentWorkStatusPayload = AgentWorkSnapshot & {
+  ok: boolean;
+  runUsage?: CrewRunUsageHistory;
+  botUsage?: DesktopBotUsage;
+  warning?: string;
 };
 
 export type AgentWorkEvent = {

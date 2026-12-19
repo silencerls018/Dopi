@@ -1,6 +1,6 @@
-import type { CrewContractIssue, CrewFinalPayload, CrewFinalPromptPayload } from "./crewContracts";
+import type { CrewContractIssue, CrewFinalPayload, CrewFinalPromptPayload } from "./crewContractTypes";
 import { parseFinalVideoPromptPackage, type VideoPromptReferenceAsset } from "./videoPromptPackage";
-import { normalizeCrewDelivery } from './crewDeliveryNormalization';
+import { parseBareJsonObject } from './crewDeliveryNormalization';
 export { VIDEO_PROMPT_SECTION_HEADINGS } from "./videoPromptPackage";
 
 const FINAL_RESULT_KEYS = ["first_actor", "prompt", "schema", "script_title"];
@@ -15,18 +15,6 @@ function text(value: unknown): string {
 
 function report(issues: CrewContractIssue[], code: string, path: string, message: string, taskId: string): void {
   issues.push({ code, path, message, taskId });
-}
-
-function parseBareJsonObject(value: unknown): Record<string, unknown> | null {
-  if (typeof value !== "string") return null;
-  const source = value.trim();
-  if (!source.startsWith("{") || !source.endsWith("}")) return null;
-  try {
-    const parsed: unknown = JSON.parse(source);
-    return isRecord(parsed) ? normalizeCrewDelivery(parsed) : null;
-  } catch {
-    return null;
-  }
 }
 
 function decodeLooseJsonString(source: string): string | null {

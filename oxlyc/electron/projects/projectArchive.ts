@@ -1,3 +1,4 @@
+import { desktopT } from '../i18n'
 import { invalidFilenameCharacter } from '../shared/textCharacters'
 import { randomUUID } from 'node:crypto'
 import { openAsBlob, promises as fs } from 'node:fs'
@@ -135,10 +136,11 @@ function inspectEntries(entries: Entry[]) {
     size += entry.uncompressedSize
     if (!Number.isSafeInteger(size)) throw new Error('压缩包内文件总量过大')
   }
-  const hasManifest = (prefix: string) => files.has(prefix + '.oxlyc/project.json') || files.has(prefix + 'project.json')
+  const hasManifest = (prefix: string) => files.has(prefix + '.oxlyc/project.json')
   if (hasManifest('')) return { prefix: '', size }
   const [wrapper] = roots
   if (roots.size === 1 && hasManifest(wrapper + '/')) return { prefix: wrapper, size }
+  if (files.has('project.json') || (roots.size === 1 && files.has(wrapper + '/project.json'))) throw new Error(desktopT('workspace.unsupportedFormat'))
   throw new Error('压缩包内未找到单个 DOPI 项目，请选择项目压缩包')
 }
 

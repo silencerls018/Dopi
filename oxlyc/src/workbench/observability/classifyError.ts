@@ -11,6 +11,7 @@ import {
 import { parseVendorErrorFromMessage, stripVendorErrorMarker } from '../generationCanvas/runner/vendorErrorIpc'
 import i18n from '../../i18n'
 import { isRunningHubStandardAccessDenied } from '../../../electron/catalog/runninghubAccessMessage'
+import { matchesImageRouteDisabledText } from '../../../electron/catalog/imageRouteMessage'
 
 export type GenerationErrorReport = {
   /** 分类结果本身（错误卡按它取动作/埋点，别再从 reason 文案反猜）。 */
@@ -211,23 +212,6 @@ function detectModelNotOpen(upstream: string | undefined, raw: string): boolean 
 }
 
 /**
- * 「中转生图路由未开通」文案信号（2026-07-24 y7api 403 定案："Image generation is not enabled
- * for this group"）——one-api/new-api 的令牌分组没开 /v1/images/* 路由。electron 侧同短语用于
- * 自动回退 chat 路由（catalog/imageRouteFallback，改短语两处同步）；走到这里=回退也失败，
- * 指引去中转控制台开分组，而不是误导成「查 API Key」。短语取窄，不吞普通 403。
- */
-function detectImageRouteDisabled(upstream: string | undefined, raw: string): boolean {
-  const text = `${upstream || ''} ${raw}`.toLowerCase()
-  if (text.includes('not enabled for this group')) return true
-  if (text.includes('image generation is not enabled')) return true
-  if (text.includes('images api is not enabled') || text.includes('endpoint is disabled')) return true
-  return (
-    (text.includes('分组') || text.includes('group')) &&
-    (text.includes('未开通') || text.includes('无权限') || text.includes('not enabled') || text.includes('no permission'))
-  )
-}
-
-/**
  * 「账号档位闸」是文案信号，不是状态码信号——会员/企业 Key/网页授权各家用不同码（即梦静默 exit≠0、
  * RunningHub 200+errorCode 1014、即梦 compliance 文本），分别会被派生成 unknown/input，把「开会员/换企业
  * Key/去授权」误导成「查参数」。故在 category 分类前先按文案判定，命中即压过 structured.category。
@@ -397,7 +381,7 @@ export function classifyGenerationError(message: string): GenerationErrorReport 
   // 账号档位闸（会员/企业 Key/网页授权）先判——它的关键词（会员/授权/开通即梦会员）比
   // model-not-open 更具体；反过来放后面会被宽词抢走（即梦 CLI 兜底文案曾被判成「模型未开通」
   // 并给出火山 Ark 指引，2026-07-06 真机走查抓出）。reason 出自 narrate，服务商原话单独提到可见区。
-  if (isRunningHubStandardAccessDenied(`${structured?.upstreamMsg || ''} ${cleanRaw}`))
+  if (isRunningHubStandardAccessDenied(endpointMessage))
     return reportFor('runninghub-key-type', cleanRaw, structured?.upstreamMsg)
   if (detectAccountGate(structured?.upstreamMsg, cleanRaw)) {
     return reportFor('account-gate', cleanRaw, structured?.upstreamMsg)
@@ -407,14 +391,12 @@ export function classifyGenerationError(message: string): GenerationErrorReport 
   if (detectModelUnavailableUpstream(structured?.upstreamMsg, cleanRaw)) {
     return reportFor('model-unavailable-upstream', cleanRaw, structured?.upstreamMsg)
   }
-  // 模型未开通先于 category 判(理由见 detectModelNotOpen)。
+  // 分组权限比笼统的「未开通」更具体。单凭报错文本无法断定主进程是否切换过通道。
+  if (matchesImageRouteDisabledText(endpointMessage)) {
+    return reportFor('image-route-disabled', cleanRaw, structured?.upstreamMsg)
+  }
   if (detectModelNotOpen(structured?.upstreamMsg, cleanRaw)) {
     return reportFor('model-not-open', cleanRaw, structured?.upstreamMsg)
-  }
-  // 中转生图路由未开通先于 category 判——403 会被派生成 auth（「API Key 无效」），把「去中转
-  // 控制台开分组」误导成「查密钥」（2026-07-24 y7api 真实报错定案）。
-  if (detectImageRouteDisabled(structured?.upstreamMsg, cleanRaw)) {
-    return reportFor('image-route-disabled', cleanRaw, structured?.upstreamMsg)
   }
   // 余额不足/欠费先于 category 判——RunningHub 605/1620 数值会被派生成 server/input 误导。
   if (detectBalance(structured?.upstreamMsg, cleanRaw)) {
@@ -431,11 +413,7 @@ export function classifyGenerationError(message: string): GenerationErrorReport 
   if (structured?.category && (STRUCTURED_KINDS as readonly string[]).includes(structured.category)) {
     return reportFor(structured.category as GenerationErrorKind, stripVendorErrorMarker(message), structured.upstreamMsg)
   }
-  // Strip any legacy "\n→ hint" tail that older builds baked into node.error.
-  const raw =
-    stripVendorErrorMarker(String(message || ''))
-      .split('\n→')[0]
-      .trim() || i18n.t('generationCommon.observability.error.unknown.reason')
+  const raw = cleanRaw
   if (raw.includes('网页媒体下载失败')) {
     return {
       kind: 'unknown',

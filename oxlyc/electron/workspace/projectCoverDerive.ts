@@ -42,7 +42,7 @@ export function deriveProjectCoverFromRaw(raw: unknown, max = 4): ProjectCover {
   if (!raw || typeof raw !== 'object') return { imageUrls: [] }
   const r = raw as Record<string, unknown>
   const payload = r.payload
-  const gc = (payload && typeof payload === 'object' ? (payload as Record<string, unknown>).generationCanvas : undefined) ?? r.generationCanvas
+  const gc = payload && typeof payload === 'object' ? (payload as Record<string, unknown>).generationCanvas : undefined
   const nodes = (gc as { nodes?: unknown } | undefined)?.nodes
   return deriveProjectCoverFromNodes(nodes, max)
 }

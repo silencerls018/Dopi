@@ -12,11 +12,11 @@ import { writeProjectArchive, type PackageEntry } from './projectArchive'
 
 export async function planProjectPackage(directory: string, id: string) {
   const root = await fs.realpath(directory)
-  const record = await readPackageJson(root, '.oxlyc/project.json') ?? await readPackageJson(root, 'project.json')
-  if (!record || record.id !== id || typeof record.name !== 'string' || !record.name) {
+  const record = await readPackageJson(root, '.oxlyc/project.json')
+  if (!record || record.version !== 2 || record.id !== id || typeof record.name !== 'string' || !record.name) {
     throw new Error(desktopT('workspace.projectUnavailable'))
   }
-  const source = fields(record.payload ?? record)
+  const source = fields(record.payload)
   const payload = await readPackageJson(root, ASSET_ALIASES_FILE, true)
     ? canonicalizeProjectAssetReferences(root, source) : source
   const canvas = packagePayload(payload, id, false)

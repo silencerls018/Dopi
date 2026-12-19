@@ -333,8 +333,8 @@ export const zhGenerationCommon = {
         hint: '这个模型需要更高的账号档位才能用——按下方「服务商原话」开通对应会员 / 换企业级 API Key / 先在服务商网页端完成授权；也可在「模型接入」换一个能用的模型。',
       },
       imageRouteDisabled: {
-        reason: '中转分组未开通生图路由',
-        hint: '这家中转给你的令牌分组没开 OpenAI 生图端点（/v1/images/*）。Dopi 已自动改走聊天路由出图；若仍失败，说明分组连聊天出图也没开——去中转控制台给令牌换分组或开通生图，或换一个模型。',
+        reason: '当前接口或分组未开通生图权限',
+        hint: '请在服务商控制台检查生图接口和令牌分组的权限，或在「模型接入」切换到已开通生图的模型。',
       },
       contentPolicy: { reason: '提示词被拦截', hint: '提示词触发了安全策略，请修改后重试。' },
       inputImageBlocked: {
@@ -1887,8 +1887,8 @@ export const enGenerationCommon = {
         hint: 'This model requires a higher account tier, an enterprise API key, or web authorization. Follow the provider message below or choose another model.',
       },
       imageRouteDisabled: {
-        reason: 'Image route not enabled for this relay group',
-        hint: 'Your relay token group has no access to the OpenAI image endpoints (/v1/images/*). Dopi already retried via the chat route; if it still fails, the group lacks chat image output too — switch the token group or enable image generation in the relay console, or pick another model.',
+        reason: 'Image generation is disabled for this endpoint or group',
+        hint: 'Check image generation permissions for the endpoint and token group in your provider’s console, or switch to a model with image access.',
       },
       contentPolicy: { reason: 'Prompt blocked', hint: 'The prompt triggered a safety policy. Edit it and try again.' },
       inputImageBlocked: {

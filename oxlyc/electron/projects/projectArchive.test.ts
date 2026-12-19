@@ -41,8 +41,8 @@ describe('portable project ZIP', () => {
     expect(await fs.readdir(path.join(root, '素材'))).toEqual(['图.png'])
   })
 
-  it('opens manually zipped project folders with one wrapper and legacy manifests', async () => {
-    await fs.writeFile(archive, zipSync({ '拍摄项目/project.json': strToU8(manifest) }))
+  it('opens manually zipped project folders with one wrapper and a workspace manifest', async () => {
+    await fs.writeFile(archive, zipSync({ '拍摄项目/.oxlyc/project.json': strToU8(manifest) }))
     expect(await extractProjectArchive(archive, stage)).toBe(path.join(stage, '拍摄项目'))
   })
 
@@ -55,14 +55,14 @@ describe('portable project ZIP', () => {
   })
 
   it('reports a damaged asset instead of importing a partial project', async () => {
-    const data = Buffer.from(zipSync({ 'project.json': strToU8(manifest), 'asset.bin': strToU8('test asset content') }, { level: 0 }))
+    const data = Buffer.from(zipSync({ '.oxlyc/project.json': strToU8(manifest), 'asset.bin': strToU8('test asset content') }, { level: 0 }))
     data[data.indexOf('test asset content')] ^= 1
     await fs.writeFile(archive, data)
     await expect(extractProjectArchive(archive, stage)).rejects.toThrow()
   })
 
   it('rejects a ZIP containing multiple projects or names that collide on another OS', async () => {
-    for (const names of [['one/project.json', 'two/project.json'], ['project.json', 'Photo/image.png', 'photo/second.png']]) {
+    for (const names of [['one/.oxlyc/project.json', 'two/.oxlyc/project.json'], ['.oxlyc/project.json', 'Photo/image.png', 'photo/second.png']]) {
       await fs.writeFile(archive, zipSync(Object.fromEntries(names.map(name => [name, strToU8(manifest)]))))
       await expect(extractProjectArchive(archive, stage)).rejects.toThrow()
       expect(await fs.readdir(stage)).toEqual([])

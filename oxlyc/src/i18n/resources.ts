@@ -55,13 +55,6 @@ export const zhCN = {
     undo: '撤销',
     confirm: '确认',
   },
-  crewActivity: {
-    assignment: '内部派工',
-    reply: '工作回执',
-    'a2a-request': 'A2A 请求',
-    'a2a-reply': 'A2A 回复',
-    humanReadable: '给人看的说明',
-  },
   media: {
     imageLoadFailedWithSource: '图片加载失败：{{source}}',
     noImage: '无图片',
@@ -329,30 +322,6 @@ export const zhCN = {
       gaffer: '表演指导',
       productionDesigner: '美术',
     },
-    promptExport: {
-      label: '提示词落盘',
-      details: '最终提示词文件',
-      readOnlyHint: '只读状态来自真实导出账本；只有完成写入并通过 SHA-256 回读校验才显示已保存。',
-      finalTask: '导演最终合成',
-      summary: {
-        saved: '{{count}} 份已保存',
-        retrying: '{{count}} 份重试中',
-        blocked: '{{count}} 份被校验阻止',
-      },
-      destination: {
-        project: '项目主副本',
-        desktop: '桌面副本',
-      },
-      state: {
-        saved: '已保存',
-        retrying: '重试中',
-        blocked: '校验阻止',
-      },
-      nextRetry: '下次重试：{{time}}',
-      pathUnavailable: '尚未生成文件路径',
-      contractBlocked: '交付契约校验未通过：{{issues}}',
-      moreIssues: '另有 {{count}} 项',
-    },
     phases: {
       running: '执行中',
       thinking: '请求模型 / 思考中',
@@ -548,7 +517,7 @@ export const zhCN = {
     projectRepairTitle: '项目暂时无法打开',
     projectRepairMessage: '未找到可用的自动备份。可以打开项目文件夹检查 .oxlyc/project.json：{{path}}',
     openProjectFolder: '打开项目文件夹',
-    migrationComplete: '项目已升级到目录树：{{count}} 个节点已归类',
+    unsupportedProjectFormat: '不支持此项目格式，请打开当前版本的项目。原文件已保留。',
     initializeTitle: '初始化为 Dopi 项目',
     initializeMessage: '{{path}}\n\nDopi 会创建 .oxlyc/，并把生成的图片、视频保存到 assets/ 和 exports/。',
     folderUnsupported: '当前运行环境不支持打开项目文件夹',
@@ -745,13 +714,6 @@ export const en = {
     noResults: 'No matching options',
     undo: 'Undo',
     confirm: 'Confirm',
-  },
-  crewActivity: {
-    assignment: 'Crew assignment',
-    reply: 'Crew handoff',
-    'a2a-request': 'A2A request',
-    'a2a-reply': 'A2A reply',
-    humanReadable: 'Plain-language summary',
   },
   media: {
     imageLoadFailedWithSource: 'Image failed to load: {{source}}',
@@ -1023,31 +985,6 @@ export const en = {
       gaffer: 'Acting Director',
       productionDesigner: 'Production Designer',
     },
-    promptExport: {
-      label: 'Prompt files',
-      details: 'Final prompt files',
-      readOnlyHint:
-        'Read-only status from the real export ledger. Saved means the write and SHA-256 read-back both succeeded.',
-      finalTask: 'Director final synthesis',
-      summary: {
-        saved: '{{count}} saved',
-        retrying: '{{count}} retrying',
-        blocked: '{{count}} blocked by validation',
-      },
-      destination: {
-        project: 'Project primary copy',
-        desktop: 'Desktop copy',
-      },
-      state: {
-        saved: 'Saved',
-        retrying: 'Retrying',
-        blocked: 'Validation blocked',
-      },
-      nextRetry: 'Next retry: {{time}}',
-      pathUnavailable: 'File path not created yet',
-      contractBlocked: 'Delivery contract validation failed: {{issues}}',
-      moreIssues: '{{count}} more issues',
-    },
     phases: {
       running: 'Running',
       thinking: 'Requesting model / thinking',
@@ -1250,7 +1187,7 @@ export const en = {
     projectRepairMessage:
       'No valid automatic backup was found. Open the project folder and inspect .oxlyc/project.json: {{path}}',
     openProjectFolder: 'Open project folder',
-    migrationComplete: 'Project folder tree upgraded: {{count}} nodes categorized',
+    unsupportedProjectFormat: 'Unsupported project format. Open a current workspace. Original files were preserved.',
     initializeTitle: 'Initialize as a Dopi project',
     initializeMessage:
       '{{path}}\n\nDopi will create .oxlyc/ and save generated images and videos in assets/ and exports/.',

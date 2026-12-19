@@ -101,10 +101,12 @@ it('requires a fresh selection after the reviewed list changes and never overwri
   expect(await fs.readFile(zip, 'utf8')).toBe('saved')
 })
 
-it('reports missing, foreign and hidden references without reading them, supports a single legacy canvas', async () => {
+it('reports missing, foreign and hidden references without reading them, supports a single current canvas', async () => {
   await fs.unlink(path.join(root, '.oxlyc/project.json'))
   const references = [url('assets/missing.jpg'), localAssetUrl('another', ref), url('.oxlyc/hermes-bots-native/bot/.env')]
   await write('project.json', { id, name: 'old', version: 1, generationCanvas: { nodes: [{ references }] } })
+  await expect(planProjectPackage(root, id)).rejects.toThrow()
+  await write('.oxlyc/project.json', { ...record, payload: { generationCanvas: { nodes: [{ references }] } } })
   const plan = await planProjectPackage(root, id)
   expect(plan.preview.canvas).toMatchObject({ unavailable: 3, count: 0 })
   await expect(saveProjectPackage(plan, { mode: 'media', scope: 'canvas', stamp: plan.preview.canvas.stamp }, zip)).rejects.toThrow()
@@ -114,9 +116,9 @@ it('reports missing, foreign and hidden references without reading them, support
   expect(json).not.toContain('oxlyc-local:')
 })
 
-it('keeps embedded legacy images available without migrating or updating the original', async () => {
+it('keeps embedded images available without migrating or updating the original', async () => {
   const data = 'data:image/png;base64,YWJj'
-  const old = { id, name: 'old', payload: { generationCanvas: { nodes: [{ result: { url: data }, references: [data] }] } } }
+  const old = { ...record, payload: { generationCanvas: { nodes: [{ result: { url: data }, references: [data] }] } } }
   await write('.oxlyc/project.json', old)
   const plan = await planProjectPackage(root, id)
   expect(plan.preview.canvas).toMatchObject({ count: 1, bytes: 3, unavailable: 0 })
@@ -138,7 +140,7 @@ it('skips nested projects and linked folders, including a desktop-like sibling n
 it('includes media referenced only by a stable library asset ID and preserves reimportable aliases', async () => {
   const old = 'assets/imported/ref.bin'
   await write('.oxlyc/asset-path-aliases.json', { version: 1, projectId: id, paths: { [old]: ref } })
-  await write('.oxlyc/project.json', { id, name: 'old', payload: { generationCanvas: {
+  await write('.oxlyc/project.json', { ...record, payload: { generationCanvas: {
     nodes: [{ result: { assetId: stableAssetId(id, old) } }, { references: [url(clip) + '?v=5'] }],
   } } })
   const plan = await planProjectPackage(root, id)

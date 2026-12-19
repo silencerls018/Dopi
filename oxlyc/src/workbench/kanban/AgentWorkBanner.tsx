@@ -5,9 +5,7 @@ import { createPortal } from 'react-dom'
 import { useTranslation } from 'react-i18next'
 import {
   IconAlertCircle,
-  IconCheck,
   IconChevronDown,
-  IconClock,
   IconMessageCircle,
   IconPlayerStop,
   IconPlugConnectedX,
@@ -17,52 +15,12 @@ import { SemanticDotIcon } from '../../ui/animation/SemanticDotIcon'
 import { WorkDotMatrix } from '../../ui/animation/WorkDotMatrix'
 import { formatTokens, isAnimatedWork, visualState } from './agentBannerPresentation'
 import { AgentWorkDetails } from './AgentWorkDetails'
-import { formatTimestamp, historyKey, roleHistory, visibleRole } from './agentWorkHistory'
-import type { AgentWorkStatus as AgentWorkStatusItem } from '../../../electron/shared/agentWork'
+import { historyKey, roleHistory, visibleRole } from './agentWorkHistory'
+import type { AgentWorkStatus as AgentWorkStatusItem, AgentWorkStatusPayload, CrewRunUsageHistory } from '../../../electron/shared/agentWork'
 import './agentWorkBanner.css'
 import type { DesktopBotUsage } from '../../../electron/shared/desktopBotUsage'
 import { useProjectTaskHistoryState } from '../project/projectTaskHistoryState'
 import { getDesktopActiveProjectId, subscribeDesktopActiveProjectIdChange } from '../../desktop/activeProject'
-import {
-  parsePromptExportContractError,
-  summarizePromptExports,
-  type PromptExportStatusItem,
-} from './promptExportStatusView'
-
-type AgentWorkStatusPayload = {
-  ok: boolean
-  agents: AgentWorkStatusItem[]
-  promptExports?: PromptExportStatusItem[]
-  runUsage?: CrewRunUsageHistory
-  botUsage?: DesktopBotUsage
-  dbMtimeMs: number
-  fetchedAt: number
-  warning?: string
-}
-
-type CrewRunUsageSnapshot = {
-  available?: boolean
-  runId: string
-  startedAt: number
-  finished: boolean
-  inputTokens: number
-  outputTokens: number
-  totalTokens: number
-  deltaTokens?: number
-  roles: Array<{
-    assignee: string
-    displayName: string
-    inputTokens: number
-    outputTokens: number
-    totalTokens: number
-    deltaTokens?: number
-  }>
-}
-
-type CrewRunUsageHistory = {
-  current?: CrewRunUsageSnapshot
-  previous?: CrewRunUsageSnapshot
-}
 
 const CREW_ROSTER: Array<{ assignee: string; nameKey: string }> = [
   { assignee: 'film-director', nameKey: 'agentBanner.crew.director' },
@@ -96,7 +54,7 @@ function withIdleCrewRoster(agents: AgentWorkStatusItem[], translate: (key: stri
 /** 轮询间隔：跟看板 dispatcher 节奏匹配即可，别太频繁烧算力。 */
 const POLL_MS = 8_000
 const CLEARED_AT_KEY = 'oxlyc.agent-work-banner.cleared-at.v2'
-const PROMPT_EXPORT_PANEL_ID = '__prompt-export__'
+
 
 function BannerDetails({ host, children, onClose }: { host: HTMLDivElement | null; children: React.ReactNode; onClose: () => void }): React.ReactPortal | null {
   const panelRef = React.useRef<HTMLDivElement>(null)
@@ -156,7 +114,6 @@ export function AgentWorkBanner({ onOpenBot, onOpenSession, actions }: {
 } = {}): JSX.Element | null {
   const { i18n, t } = useTranslation()
   const [agents, setAgents] = React.useState<AgentWorkStatusItem[]>([])
-  const [promptExports, setPromptExports] = React.useState<PromptExportStatusItem[]>([])
   const [runUsage, setRunUsage] = React.useState<CrewRunUsageHistory>({})
   const [botUsage, setBotUsage] = React.useState<DesktopBotUsage>()
   const [expanded, setExpanded] = React.useState<string | null>(null)
@@ -183,7 +140,6 @@ export function AgentWorkBanner({ onOpenBot, onOpenSession, actions }: {
     if (!canRead) return
     setExpanded(null)
     setAgents([])
-    setPromptExports([])
     setRunUsage({})
     setBotUsage(undefined)
     setActionError(null)
@@ -201,7 +157,6 @@ export function AgentWorkBanner({ onOpenBot, onOpenSession, actions }: {
         const payload = await fetchAgentStatus(projectId)
         if (cancelled || !payload || taskEpoch !== (useProjectTaskHistoryState.getState().epochs[projectId] ?? 0)) return
         setAgents(payload.agents)
-        setPromptExports(payload.promptExports ?? [])
         setRunUsage(payload.runUsage ?? {})
         setBotUsage(payload.botUsage)
       } finally {
@@ -236,25 +191,6 @@ export function AgentWorkBanner({ onOpenBot, onOpenSession, actions }: {
   }, [canRead, projectId, taskEpoch, resetting])
 
   const locale = i18n.resolvedLanguage || 'zh-CN'
-  const promptExportErrorText = (error: string): string => {
-    const contract = parsePromptExportContractError(error)
-    if (!contract) return error
-    const issues = contract.issues
-      .map((issue) => [
-        `${issue.category === 'contract' ? '契约问题' : issue.category === 'system' ? '系统问题' : '内容问题'}：${issue.code}`,
-        `位置 ${issue.path}${issue.taskId ? ` #${issue.taskId}` : ''}`,
-        issue.expected ? `期望 ${issue.expected}` : '',
-        issue.actual ? `实际 ${issue.actual}` : '',
-        issue.autoRework === false ? '未启动自动返工' : '',
-      ].filter(Boolean).join('｜'))
-      .join('; ')
-    const remaining = contract.total - contract.issues.length
-    return t('agentBanner.promptExport.contractBlocked', {
-      issues: remaining > 0
-        ? `${issues}; ${t('agentBanner.promptExport.moreIssues', { count: remaining })}`
-        : issues,
-    })
-  }
   const displayAgents = withIdleCrewRoster(agents, t).map(item => {
     const visible = visibleRole(item, clearedAt[historyKey(projectId, item.assignee)] || 0)
     const hidden = visible.tasks.length < item.tasks.length || (visible.botWork?.length ?? 0) < (item.botWork?.length ?? 0)
@@ -268,8 +204,6 @@ export function AgentWorkBanner({ onOpenBot, onOpenSession, actions }: {
   const totalDelta = botUsage ? 0 : runUsage.current?.deltaTokens ?? 0
   const usageLabel = t(botUsage ? 'agentBanner.tokens.botTotal' : 'agentBanner.tokens.currentRun')
   const usageHint = botUsage ? t('agentBanner.tokens.botTotalHint') : ''
-  const promptExportSummary = summarizePromptExports(promptExports)
-  const taskTitles = new Map(agents.flatMap((agent) => agent.tasks.map((task) => [task.id, task.title] as const)))
   const setHistoryHidden = (assignee: string, hidden: boolean): void => {
     const key = historyKey(projectId, assignee)
     const next = { ...clearedAt }
@@ -432,131 +366,6 @@ export function AgentWorkBanner({ onOpenBot, onOpenSession, actions }: {
           </span>
         )
       })}
-
-      {promptExports.length > 0 ? (
-        <>
-          <button
-            type="button"
-            className={cn(
-              'inline-flex shrink-0 items-center gap-1.5 rounded-pill px-2 py-0.5 transition-colors',
-              'hover:bg-workbench-surface-solid focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-workbench-accent',
-              promptExportSummary.state === 'saved' && 'bg-workbench-success-soft text-workbench-success',
-              promptExportSummary.state === 'retrying' && 'bg-workbench-accent-soft text-workbench-ink',
-              promptExportSummary.state === 'blocked' && 'bg-workbench-danger-soft text-workbench-danger',
-            )}
-            aria-expanded={expanded === PROMPT_EXPORT_PANEL_ID}
-            onClick={() =>
-              setExpanded((current) => (current === PROMPT_EXPORT_PANEL_ID ? null : PROMPT_EXPORT_PANEL_ID))
-            }
-          >
-            {promptExportSummary.state === 'saved' ? (
-              <IconCheck size={12} stroke={2} aria-hidden="true" />
-            ) : promptExportSummary.state === 'blocked' ? (
-              <IconAlertCircle size={12} stroke={2} aria-hidden="true" />
-            ) : (
-              <IconClock size={12} stroke={2} aria-hidden="true" />
-            )}
-            <span className="font-medium">{t('agentBanner.promptExport.label')}</span>
-            <span className="opacity-70">
-              {t(`agentBanner.promptExport.summary.${promptExportSummary.state}`, {
-                count: promptExportSummary.count,
-              })}
-            </span>
-            <IconChevronDown
-              size={11}
-              className={cn('transition-transform', expanded === PROMPT_EXPORT_PANEL_ID && 'rotate-180')}
-            />
-          </button>
-
-          {expanded === PROMPT_EXPORT_PANEL_ID ? (
-            <BannerDetails host={detailsHost} onClose={() => setExpanded(null)}>
-            <div className="order-last w-full rounded-lg border border-workbench-border bg-workbench-surface-solid p-3 text-caption text-workbench-ink shadow-sm">
-              <div className="mb-2">
-                <strong>{t('agentBanner.promptExport.details')}</strong>
-                <div className="mt-0.5 text-micro font-normal text-workbench-muted">
-                  {t('agentBanner.promptExport.readOnlyHint')}
-                </div>
-              </div>
-              <div className="grid max-h-80 gap-2 overflow-y-auto">
-                {promptExports.map((promptExport) => (
-                  <div
-                    key={`${promptExport.boardId}:${promptExport.taskId}`}
-                    className="rounded-md bg-workbench-surface-soft px-2 py-2"
-                  >
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="font-medium">
-                        {taskTitles.get(promptExport.taskId) ?? t('agentBanner.promptExport.finalTask')}
-                      </span>
-                      <span className="font-mono text-micro text-workbench-muted">
-                        {promptExport.taskId} · {formatTimestamp(promptExport.updatedAt, locale)}
-                      </span>
-                    </div>
-                    {promptExport.state === 'blocked' && promptExport.lastError ? (
-                      <div className="mt-1.5 rounded-md bg-workbench-danger-soft px-2 py-1.5 text-workbench-danger">
-                        {promptExportErrorText(promptExport.lastError)}
-                      </div>
-                    ) : null}
-                    {promptExport.state === 'retrying' && promptExport.nextRetryAt ? (
-                      <div className="mt-1 text-micro text-workbench-muted">
-                        {t('agentBanner.promptExport.nextRetry', {
-                          time: formatTimestamp(promptExport.nextRetryAt, locale),
-                        })}
-                      </div>
-                    ) : null}
-                    <div className="mt-1.5 grid gap-1.5">
-                      {(['project', 'desktop'] as const).map((kind) => {
-                        const destination = promptExport.destinations[kind]
-                        return (
-                          <div
-                            key={kind}
-                            className="rounded-md border border-workbench-border bg-workbench-surface-solid px-2 py-1.5"
-                          >
-                            <div className="flex items-center gap-1.5">
-                              {destination.state === 'saved' ? (
-                                <IconCheck size={12} className="text-workbench-success" stroke={2} aria-hidden="true" />
-                              ) : destination.state === 'blocked' ? (
-                                <IconAlertCircle
-                                  size={12}
-                                  className="text-workbench-danger"
-                                  stroke={2}
-                                  aria-hidden="true"
-                                />
-                              ) : (
-                                <IconClock size={12} stroke={2} aria-hidden="true" />
-                              )}
-                              <span className="font-medium">{t(`agentBanner.promptExport.destination.${kind}`)}</span>
-                              <span
-                                className={cn(
-                                  'text-micro',
-                                  destination.state === 'saved' && 'text-workbench-success',
-                                  destination.state === 'blocked' && 'text-workbench-danger',
-                                  destination.state === 'retrying' && 'text-workbench-muted',
-                                )}
-                              >
-                                {t(`agentBanner.promptExport.state.${destination.state}`)}
-                              </span>
-                            </div>
-                            <div
-                              className="mt-0.5 break-all font-mono text-micro text-workbench-muted"
-                              title={destination.path ?? undefined}
-                            >
-                              {destination.path ?? t('agentBanner.promptExport.pathUnavailable')}
-                            </div>
-                            {destination.state === 'retrying' && destination.error ? (
-                              <div className="mt-0.5 text-micro text-workbench-danger">{destination.error}</div>
-                            ) : null}
-                          </div>
-                        )
-                      })}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-            </BannerDetails>
-          ) : null}
-        </>
-      ) : null}
       </div>
       <span className="agent-banner__total agent-banner__tokens inline-flex shrink-0 items-center gap-1 px-2 py-0.5 font-mono text-micro text-workbench-muted"
         title={uiText('tokens', { value1: usageLabel, value2: totalAvailable ? totalUsage.toLocaleString() : '—', value3: usageHint ? ` · ${usageHint}` : '', value4: !botUsage && runUsage.previous ? ` · ${t('agentBanner.tokens.previousRun')}: ${formatTokens(runUsage.previous.totalTokens)}` : '', value5: totalDelta > 0 ? ` · +${formatTokens(totalDelta)}` : '' })}>

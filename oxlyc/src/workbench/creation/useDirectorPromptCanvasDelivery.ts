@@ -1,13 +1,12 @@
 import { uiText } from '../../../electron/i18n/uiText'
 import React from 'react'
-import { useCrewActivity } from '../ai/useCrewActivity'
+import type { CrewActivityEvent } from '../ai/crewActivityModel'
+import { hasDeliveryReceipt, saveDeliveryReceipt } from './crewDeliveryReceipts'
 import {
-  deliverDirectorPromptMarkdownToCanvas,
   deliverDirectorPromptToCanvas,
   isProgramFinalActivity,
   parseAcceptedProgramFinalPayload,
   parseFinalVideoPromptsPayload,
-  reconcileDirectorPromptReferences,
 } from './directorPromptCanvasDelivery'
 import { useWorkbenchStore } from '../workbenchStore'
 import { extractWorkbenchDocumentText } from './creationAiModes'
@@ -21,41 +20,15 @@ import { useProjectTaskHistoryState } from '../project/projectTaskHistoryState'
 import { useToastStore } from '../../ui/toast'
 import { crewAssetSourceScope } from './crewAssetSourceLinks'
 
-const sessionDeliveryReceipts = new Set<string>()
-
 function receiptKey(projectId: string, eventId: string): string {
   return `oxlyc.director-prompt-canvas-delivered:${projectId}:${eventId}`
-}
-
-function markdownReceiptKey(projectId: string, eventId: string): string {
-  return `oxlyc.director-prompt-markdown-delivered:v1:${projectId}:${eventId}`
-}
-
-function hasDeliveryReceipt(key: string): boolean {
-  if (sessionDeliveryReceipts.has(key)) return true
-  try {
-    return window.localStorage.getItem(key) === '1'
-  } catch {
-    return false
-  }
-}
-
-function saveDeliveryReceipt(key: string): void {
-  // 先保住本次运行内的幂等；即使 localStorage 暂不可写，也不能随着删节点/切画布反复投递。
-  sessionDeliveryReceipts.add(key)
-  try {
-    window.localStorage.setItem(key, '1')
-  } catch {
-    // 持久化收据不可用时退化为会话级收据，不阻断画布。
-  }
 }
 
 /**
  * Project-level delivery bridge. It deliberately does not depend on which
  * assistant panel or workspace tab is currently mounted.
  */
-export function useDirectorPromptCanvasDelivery(projectId: string): void {
-  const activity = useCrewActivity(projectId, 'creation')
+export function useDirectorPromptCanvasDelivery(projectId: string, activity: readonly CrewActivityEvent[]): void {
   const [retry, setRetry] = React.useState(0)
 
   React.useEffect(() => {
@@ -93,35 +66,23 @@ export function useDirectorPromptCanvasDelivery(projectId: string): void {
           const archiveEntry = createDirectorPromptArchiveEntry({ event, taskId, scene, payload })
           useDirectorPromptArchiveStore.getState().archive(archiveEntry)
         }
-        const markdownReceipt = markdownReceiptKey(projectId, event.id)
-        if (!hasDeliveryReceipt(markdownReceipt)) {
-          deliverDirectorPromptMarkdownToCanvas(payload, { deliveryKey: taskId, taskTitle: event.title })
-        }
         const receipt = receiptKey(projectId, event.id)
-        if (hasDeliveryReceipt(receipt)) {
-          // A backfilled art reference is a revision of the accepted result.
-          // Refresh existing untouched cards, while a user's deleted cards stay deleted.
-          deliverDirectorPromptToCanvas(payload, { deliveryKey: taskId, taskTitle: event.title,
-            rootTaskId: sourceScope.rootTaskId, existingOnly: true, reveal: false })
-          reconcileDirectorPromptReferences({ deliveryKey: taskId, rootTaskId: sourceScope.rootTaskId })
-          const saved = await persistActiveWorkbenchProjectNow()
-          if (!current()) return
-          if (saved?.id === projectId) saveDeliveryReceipt(markdownReceipt)
-          else retryLater()
-          continue
-        }
-        deliverDirectorPromptToCanvas(payload, { deliveryKey: taskId, taskTitle: event.title, rootTaskId: sourceScope.rootTaskId })
+        // The document and video cards are one delivery. Revisions must not
+        // recreate deleted cards or interrupt the user's current viewport.
+        const delivered = hasDeliveryReceipt(receipt)
+        deliverDirectorPromptToCanvas(payload, { deliveryKey: taskId, taskTitle: event.title,
+          rootTaskId: sourceScope.rootTaskId, existingOnly: delivered, reveal: !delivered })
         const saved = await persistActiveWorkbenchProjectNow()
         if (!current()) return
-        if (saved?.id === projectId) {
-          saveDeliveryReceipt(markdownReceipt)
+        if (saved?.id !== projectId || !isCrewCanvasDeliveryReady(projectId)) { retryLater(); return }
+        if (!delivered) {
           saveDeliveryReceipt(receipt)
           const warnings = [...new Set(payload.delivery_warnings ?? [])]
           if (warnings.length) useToastStore.getState().push({
             id: `${receipt}:warnings`, type: 'warning', ttl: false,
             message: uiText('promptsDeliveredLatestContentPreservedDifferencesForReview', { value1: warnings.length, value2: warnings.slice(0, 3).join('；'), value3: warnings.length > 3 ? '；其余差异保存在交付记录中。' : '' }),
           })
-        } else retryLater()
+        }
       }
     }
     void run().catch(retryLater)

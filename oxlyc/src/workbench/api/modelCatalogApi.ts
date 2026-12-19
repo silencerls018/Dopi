@@ -1,12 +1,14 @@
-import { getDesktopBridge, type DesktopBridge } from '../../desktop/bridge'
+import { requireDesktopRuntime } from '../../desktop/requireDesktopRuntime'
 import { updreamCanvasTextModels } from '../../../electron/catalog/updreamCatalog'
-import type { BillingModelKind } from '../../api/desktopClient'
+import type {
+  BillingModelKind,
+  ModelCatalogModelDto,
+  ModelCatalogVendorAuthType,
+  ModelCatalogVendorDto as DesktopVendorDto,
+} from '../../api/desktopClient'
 import type { ShotModelIdentity, ShotModelPhase, ShotModelPreferences } from '../../../electron/shared/shotBlockingModelChoice'
 
-// 单一真相源：复用 desktopClient 的 BillingModelKind（含 'audio'），避免两份定义漂移。
-export type { BillingModelKind }
-
-export type ModelCatalogVendorAuthType = 'none' | 'bearer' | 'x-api-key' | 'query'
+export type { BillingModelKind, ModelCatalogModelDto, ModelCatalogVendorAuthType }
 
 export type ModelCatalogHealthIssueCode =
   | 'catalog_empty'
@@ -42,51 +44,8 @@ export type ModelCatalogHealthDto = {
   issues: ModelCatalogHealthIssueDto[]
 }
 
-export type ModelCatalogVendorDto = {
-  key: string
-  name: string
-  enabled: boolean
-  hasApiKey?: boolean
-  baseUrlHint?: string | null
-  authType?: ModelCatalogVendorAuthType
-  authHeader?: string | null
-  authQueryParam?: string | null
-  meta?: unknown
-  createdAt: string
-  updatedAt: string
-}
-
-export type ModelCatalogModelDto = {
-  imageTaskKinds?: Array<'text_to_image'|'image_edit'>
-  modelKey: string
-  vendorKey: string
-  modelAlias?: string | null
-  labelZh: string
-  kind: BillingModelKind
-  enabled: boolean
-  meta?: unknown
-  pricing?: {
-    cost: number
-    enabled: boolean
-    createdAt?: string
-    updatedAt?: string
-    specCosts: Array<{
-      specKey: string
-      cost: number
-      enabled: boolean
-      createdAt?: string
-      updatedAt?: string
-    }>
-  }
-  createdAt: string
-  updatedAt: string
-}
-
-function requireDesktopRuntime(feature: string): DesktopBridge {
-  const desktop = getDesktopBridge()
-  if (!desktop) throw new Error(`${feature} requires the Electron desktop runtime`)
-  return desktop
-}
+// 工作台只使用供应商的通用字段，传输协议由桌面端处理。
+export type ModelCatalogVendorDto = Omit<DesktopVendorDto, 'providerKind'>
 
 export async function getShotBlockingModelPreferences(): Promise<ShotModelPreferences> {
   const api = requireDesktopRuntime('model catalog').modelCatalog

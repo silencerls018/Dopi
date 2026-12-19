@@ -32,30 +32,3 @@ export type PromptExportLedger = {
   updatedAt: number;
   entries: PromptExportLedgerEntry[];
 };
-
-export type PromptExportDestinationSnapshot = {
-  path: string | null;
-  state: "saved" | "retrying" | "blocked";
-  error?: string;
-  updatedAt?: number;
-};
-
-export type PromptExportTaskSnapshot = {
-  boardId: string;
-  taskId: string;
-  projectId: string;
-  state: "saved" | "retrying" | "blocked";
-  destinations: {
-    project: PromptExportDestinationSnapshot;
-    desktop: PromptExportDestinationSnapshot;
-  };
-  attempts: number;
-  nextRetryAt?: number;
-  lastError?: string;
-  updatedAt: number;
-};
-
-export type PromptExportStatusSnapshot = {
-  updatedAt: number;
-  tasks: PromptExportTaskSnapshot[];
-};

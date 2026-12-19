@@ -249,33 +249,6 @@ const workbenchBasePlugin = plugin(({ addBase, addUtilities }) => {
       outline: '2px solid var(--oxlyc-focus)',
       'outline-offset': '2px',
     },
-    'html, body, #root': {
-      width: '100%',
-      height: '100%',
-      background: 'var(--oxlyc-bg)',
-    },
-    'html, body': {
-      'overscroll-behavior': 'none',
-      overflow: 'hidden',
-      'scrollbar-gutter': 'auto',
-    },
-    body: {
-      margin: '0',
-      'min-height': '100%',
-      'font-family': 'var(--oxlyc-font-sans)',
-      'background-color': 'var(--oxlyc-bg)',
-      'background-image': 'none',
-      color: 'var(--oxlyc-ink)',
-    },
-    '#root': {
-      position: 'relative',
-      isolation: 'isolate',
-    },
-    '.oxlyc-loading-mark__logo': {
-      display: 'block',
-      width: 'var(--oxlyc-loading-size, 18px)',
-      height: 'var(--oxlyc-loading-size, 18px)',
-    },
     '.mantine-Tooltip-tooltip': {
       'white-space': 'nowrap !important',
       'word-break': 'normal !important',

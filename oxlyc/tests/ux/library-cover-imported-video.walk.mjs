@@ -36,7 +36,7 @@ function encodeFixture(args, label) {
   if (run.status !== 0) throw new Error(`${label} 夹具编码失败: ${run.stderr?.toString().slice(-400)}`)
 }
 
-/** 播种一个项目目录（project.json + .oxlyc/project.json，走查已验证的落盘形态）。 */
+/** 播种一个项目目录（.oxlyc/project.json，走查已验证的落盘形态）。 */
 function seedProject({ id, name, folder, nodes, timeline = null }) {
   const projectRoot = path.join(projectsDir, folder)
   fs.mkdirSync(path.join(projectRoot, '.oxlyc'), { recursive: true })
@@ -53,7 +53,6 @@ function seedProject({ id, name, folder, nodes, timeline = null }) {
     lastKnownRootPath: projectRoot,
     workbenchDocument: null, timeline, generationCanvas: payload.generationCanvas, payload,
   }
-  fs.writeFileSync(path.join(projectRoot, 'project.json'), JSON.stringify(project, null, 2))
   fs.writeFileSync(path.join(projectRoot, '.oxlyc', 'project.json'), JSON.stringify(project, null, 2))
   return projectRoot
 }

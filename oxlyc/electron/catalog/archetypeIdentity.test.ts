@@ -1,4 +1,4 @@
-// 主进程侧「modelKey → 档案 id」：身份表由档案生成，匹配规则与渲染层 identifierMatchesPattern 同源。
+// 主进程侧「modelKey → 档案 id」：身份表由档案生成，匹配规则与渲染层共用。
 import { describe, expect, it } from "vitest";
 import { archetypeIdForModel } from "./archetypeIdentity";
 import { nativeWireProfileForArchetype } from "./nativeWireProfiles";
@@ -23,6 +23,14 @@ describe("archetypeIdForModel", () => {
     expect(archetypeIdForModel("Tongyi-MAI/Z-Image")).toBe("modelscope-image");
     // 末段匹配本身仍要留着（用户自接时常带 vendor 前缀）。
     expect(archetypeIdForModel("bytedance/seedance-2")).toBe("seedance-2");
+  });
+
+  it("优先按整串匹配，等级相同则保留档案顺序和执行变体", () => {
+    expect(archetypeIdForModel("gpt-image-2", "seedance-2")).toBe("seedance-2");
+    expect(archetypeIdForModel("relay/gpt-image-2", "relay/seedance-2")).toBe("seedance-2");
+    expect(archetypeIdForModel(null, " models/Seedance-2 ")).toBe("seedance-2");
+    expect(archetypeIdForModel("5.0")).toBe("dreamina-image");
+    expect(archetypeIdForModel("models/")).toBeNull();
   });
 
   it("认不出的返回 null（不瞎猜）", () => {

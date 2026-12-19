@@ -1,7 +1,8 @@
 // Capture the README integration cards with the same logos used by the desktop app.
 import { chromium } from 'playwright'
 import { readFileSync } from 'node:fs'
-import { fileURLToPath } from 'node:url'
+import { URL, fileURLToPath } from 'node:url'
+import process from 'node:process'
 import { extname } from 'node:path'
 import assert from 'node:assert/strict'
 
@@ -92,7 +93,7 @@ try {
         strong { display: block; font-size: 16px; line-height: 23px; font-weight: 650 }
         small { display: block; font-size: 13px; line-height: 20px; color: ${accent}; margin-top: 2px }
       </style><main>${col.map(item => row(item, lang)).join('')}</main></html>`)
-      await page.evaluate(() => Promise.all([...document.images].map(i => i.decode())))
+      await page.locator('img').evaluateAll(images => Promise.all(images.map(image => image.decode())))
       const errors = await page.locator('section').evaluateAll(rows => rows.filter(r =>
         !r.querySelector('img').naturalWidth || r.scrollWidth > r.clientWidth
       ).map(r => r.innerText))

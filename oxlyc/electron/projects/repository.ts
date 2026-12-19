@@ -8,17 +8,11 @@ import crypto from "node:crypto";
 import { resolveAliasedAssetPath } from '../assets/assetPathAliases';
 import fs from "node:fs";
 import path from "node:path";
-import { ensureExportDirs } from "../export/exportPaths";
 import { writeJsonFileAtomic } from "../jsonFile";
 import type { JsonRecord } from "../jsonUtils";
-import { PROJECT_FILE, ensureDir, getProjectsRoot, getWorkspaceRepositoryDeps, readJson } from "../runtimePaths";
+import { ensureDir, getProjectsRoot, getWorkspaceRepositoryDeps } from "../runtimePaths";
 import { isStableAbsolutePath } from "../settings/projectLocationSettings";
-import {
-  discoverLegacyProjectsOnce,
-  isLegacyProjectSuppressed,
-  resetLegacyDiscoveryGuard,
-  suppressLegacyProjectRediscovery,
-} from "../workspace/legacyProjectMigration";
+import { discoverWorkspacesOnce, findMovedWorkspace, markWorkspaceRemoved } from "../workspace/workspaceDiscovery";
 import {
   backfillWorkspaceOrigins,
   findRecentWorkspace,
@@ -65,55 +59,9 @@ export function sanitizeName(value: unknown, fallback = "Untitled"): string {
     .trim() || fallback;
 }
 
-export function normalizeProjectRecord(input: unknown): ProjectRecord {
-  if (!input || typeof input !== "object" || Array.isArray(input)) {
-    throw new Error("Project record must be an object");
-  }
-  const raw = input as JsonRecord;
-  const id = typeof raw.id === "string" && raw.id.trim() ? raw.id.trim() : `project-${Date.now()}-${crypto.randomUUID().slice(0, 8)}`;
-  const time = Date.now();
-  return {
-    ...(raw as ProjectRecord),
-    id,
-    name: sanitizeName(raw.name, "Untitled Project"),
-    createdAt: typeof raw.createdAt === "number" ? raw.createdAt : time,
-    updatedAt: typeof raw.updatedAt === "number" ? raw.updatedAt : time,
-    revision: typeof raw.revision === "number" ? raw.revision : 0,
-    savedAt: typeof raw.savedAt === "number" ? raw.savedAt : time,
-    version: typeof raw.version === "number" ? raw.version : 1,
-  };
-}
-
-export function legacyProjectDirById(projectId: string): string | null {
-  const root = getProjectsRoot();
-  ensureDir(root);
-  for (const entry of fs.readdirSync(root, { withFileTypes: true })) {
-    if (!entry.isDirectory()) continue;
-    const projectDir = path.join(root, entry.name);
-    if (isLegacyProjectSuppressed(projectDir)) continue;
-    // 按内容（manifest id）找回项目目录。除了根 project.json（真·legacy），也查
-    // .oxlyc/project.json（workspace 项目的清单位置）——这样「文件夹被改名/移动后
-    // registry 路径失效」时，仍能扫到它，修「改名后 oxlyc-local 图全部 404 消失」。
-    for (const projectFile of [
-      path.join(projectDir, PROJECT_FILE),
-      path.join(projectDir, ".oxlyc", PROJECT_FILE),
-    ]) {
-      if (!fs.existsSync(projectFile)) continue;
-      const record = readJson<ProjectRecord | null>(projectFile, null);
-      if (record?.id === projectId) return projectDir;
-    }
-  }
-  return null;
-}
-
 export function projectDirById(projectId: string): string | null {
-  return resolveWorkspaceProjectDir(projectId, getWorkspaceRepositoryDeps()) || legacyProjectDirById(projectId);
-}
-
-export function ensureProjectFolders(projectDir: string): void {
-  ensureDir(projectDir);
-  ensureDir(path.join(projectDir, "assets"));
-  ensureExportDirs(projectDir);
+  const deps = getWorkspaceRepositoryDeps();
+  return resolveWorkspaceProjectDir(projectId, deps) || findMovedWorkspace(deps.defaultProjectsRoot, projectId);
 }
 
 function getInputRootPath(input: unknown): string | null {
@@ -122,7 +70,7 @@ function getInputRootPath(input: unknown): string | null {
   return typeof rootPath === "string" && rootPath.trim() ? rootPath.trim() : null;
 }
 
-// 启动 GC「一进程一次」guard（仿 discoverLegacyProjectsOnce）：首次列举 = App 启动加载库，
+// 启动 GC「一进程一次」guard：首次列举 = App 启动加载库，
 // 此刻盘上任何 draft 必来自上一个进程（本进程还没新建过）→ 回收它们是安全的；本会话之后新建的
 // 草稿在 GC 之后才产生，guard 保证只跑一次 → 永不误删当前会话项目。挂在 listProjects 而非 main.ts，
 // 既守住「启动一次」语义，又不越界改 main.ts（范围外）。
@@ -146,12 +94,8 @@ function prepareProjectList() {
   const deps = getWorkspaceRepositoryDeps();
   // 存量 registry 没有来源字段：按当前（切换前）默认根冻结一次，此后不随设置变化重算。
   backfillWorkspaceOrigins(deps.settingsRoot, deps.defaultProjectsRoot);
-  // 「发现」legacy 项目是一次性回填语义，不挂在每次列举上（P1 性能根因）：仅进程内
-  // 首次列举（或显式 syncLegacyProjects）才扫默认根并把带顶层清单的 legacy 项目重注册
-  // 进 registry；之后列举只走 registry（O(已注册数)），不再 O(磁盘目录数) fs 读 + 全量
-  // 重写 registry，也不会把已删/已 suppress 的项目反复复活。
-  for (const legacyProject of discoverLegacyProjectsOnce(deps.defaultProjectsRoot)) {
-    rememberWorkspace(deps.settingsRoot, legacyProject, {
+  for (const project of discoverWorkspacesOnce(deps.defaultProjectsRoot)) {
+    rememberWorkspace(deps.settingsRoot, project, {
       source: "native",
       nativeRootPath: deps.defaultProjectsRoot,
     }, { folderConflict: 'skip' });
@@ -185,13 +129,6 @@ function finishProjectList(deps: ReturnType<typeof getWorkspaceRepositoryDeps>, 
     return true;
   });
   return alive.sort((a, b) => b.updatedAt - a.updatedAt);
-}
-
-// 显式同步：清掉一次性发现 guard 并立即重新发现 + 重注册（首次启动后、用户手动刷新库、
-// 或外部改动磁盘项目集合时调用）。返回最新列表，避免调用方再单独跑一次 listProjects。
-export function syncLegacyProjects(): Array<Omit<ProjectRecord, "payload">> {
-  resetLegacyDiscoveryGuard();
-  return listProjects();
 }
 
 // 自动创建（例如工具调用）使用独立目录名，手动创建保留用户输入的文件夹名。
@@ -248,12 +185,7 @@ export function createProject(input: unknown): ProjectRecord {
 
 export function readProject(projectId: string): ProjectRecord | null {
   const id = String(projectId || "").trim();
-  const workspaceRecord = readWorkspaceProject(id, getWorkspaceRepositoryDeps());
-  if (workspaceRecord) return workspaceRecord;
-
-  const projectDir = legacyProjectDirById(id);
-  if (!projectDir) return null;
-  return normalizeProjectRecord(readJson<ProjectRecord>(path.join(projectDir, PROJECT_FILE), {} as ProjectRecord));
+  return readWorkspaceProject(id, getWorkspaceRepositoryDeps());
 }
 
 export function diagnoseProject(projectId: string) {
@@ -266,16 +198,7 @@ export function recoverProject(projectId: string): ProjectRecord {
 
 export function saveProject(projectId: string, input: unknown): ProjectRecord {
   const id = String(projectId || "").trim();
-  if (readWorkspaceProject(id, getWorkspaceRepositoryDeps())) {
-    return saveWorkspaceProject(id, input, getWorkspaceRepositoryDeps());
-  }
-
-  const projectDir = legacyProjectDirById(id);
-  if (!projectDir) throw new Error("Cannot save unknown workspace project");
-  const record = normalizeProjectRecord({ ...(input as JsonRecord), id });
-  ensureProjectFolders(projectDir);
-  writeJsonFileAtomic(path.join(projectDir, PROJECT_FILE), record);
-  return record;
+  return saveWorkspaceProject(id, input, getWorkspaceRepositoryDeps());
 }
 
 export function deleteProject(projectId: string): { id: string; deleted: boolean; preservedPath?: string } {
@@ -284,12 +207,12 @@ export function deleteProject(projectId: string): { id: string; deleted: boolean
   const deps = getWorkspaceRepositoryDeps();
   // Library removal keeps every file in place, including uploads, exports,
   // BOT outputs and unknown formats. Both IPC deletion paths use this boundary.
-  const projectDir = findRecentWorkspace(deps.settingsRoot, id)?.rootPath || legacyProjectDirById(id);
+  const projectDir = findRecentWorkspace(deps.settingsRoot, id)?.rootPath || findMovedWorkspace(deps.defaultProjectsRoot, id);
   const preservedPath = projectDir && fs.existsSync(projectDir) && fs.statSync(projectDir).isDirectory()
     ? path.resolve(projectDir) : undefined;
   // Mark first: failure leaves the entry intact. Otherwise startup discovery
-  // would resurrect a retained native/legacy project after it was removed.
-  if (preservedPath) suppressLegacyProjectRediscovery(preservedPath);
+  // would resurrect a retained project after it was removed.
+  if (preservedPath) markWorkspaceRemoved(preservedPath);
   removeWorkspaceReference(deps.settingsRoot, id);
   return { id, deleted: false, ...(preservedPath ? { preservedPath } : {}) };
 }

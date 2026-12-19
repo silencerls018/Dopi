@@ -9,13 +9,12 @@ vi.mock("electron", () => ({
 
 import {
   createProject,
-  legacyProjectDirById,
   listProjects,
   listProjectsAsync,
-  normalizeProjectRecord,
   resetEmptyDraftGcGuard,
   sanitizeName,
 } from "./repository";
+import { findMovedWorkspace } from "../workspace/workspaceDiscovery";
 import { findRecentWorkspace } from "../workspace/workspaceRegistry";
 
 describe("sanitizeName", () => {
@@ -36,35 +35,7 @@ describe("sanitizeName", () => {
   });
 });
 
-describe("normalizeProjectRecord", () => {
-  it("throws on non-object input", () => {
-    expect(() => normalizeProjectRecord(null)).toThrow();
-    expect(() => normalizeProjectRecord([])).toThrow();
-    expect(() => normalizeProjectRecord("x")).toThrow();
-  });
-  it("fills defaults and sanitizes the name", () => {
-    const rec = normalizeProjectRecord({ name: "My/Film" });
-    expect(rec.id).toMatch(/^project-/);
-    expect(rec.name).toBe("My_Film");
-    expect(rec.revision).toBe(0);
-    expect(rec.version).toBe(1);
-    expect(typeof rec.createdAt).toBe("number");
-    expect(typeof rec.updatedAt).toBe("number");
-    expect(typeof rec.savedAt).toBe("number");
-  });
-  it("preserves a provided id and numeric timestamps", () => {
-    const rec = normalizeProjectRecord({ id: " p1 ", name: "n", createdAt: 100, updatedAt: 200, revision: 5, version: 3 });
-    expect(rec.id).toBe("p1");
-    expect(rec.createdAt).toBe(100);
-    expect(rec.updatedAt).toBe(200);
-    expect(rec.revision).toBe(5);
-    expect(rec.version).toBe(3);
-  });
-});
-
-// 修「文件夹改名后 oxlyc-local 图全部 404 消失」：legacyProjectDirById 按内容（manifest id）
-// 找回项目目录，必须同时认根 project.json（legacy）和 .oxlyc/project.json（workspace 清单）。
-describe("legacyProjectDirById（folder rename 自愈）", () => {
+describe("findMovedWorkspace", () => {
   let root = "";
   let prevEnv: string | undefined;
   beforeEach(() => {
@@ -78,22 +49,23 @@ describe("legacyProjectDirById（folder rename 自愈）", () => {
     fs.rmSync(root, { recursive: true, force: true });
   });
 
-  it("按根 project.json 找到 legacy 项目目录", () => {
+  it("ignores standalone project.json without modifying it", () => {
     const dir = path.join(root, "any-renamed-folder");
     fs.mkdirSync(dir, { recursive: true });
     fs.writeFileSync(path.join(dir, "project.json"), JSON.stringify({ id: "id-legacy", name: "L", version: 1 }));
-    expect(legacyProjectDirById("id-legacy")).toBe(dir);
+    expect(findMovedWorkspace(root, "id-legacy")).toBeNull();
+    expect(fs.readdirSync(dir)).toEqual(["project.json"]);
   });
 
   it("按 .oxlyc/project.json 找到被改名的 workspace 项目（核心修复）", () => {
     const dir = path.join(root, "renamed-after-move");
     fs.mkdirSync(path.join(dir, ".oxlyc"), { recursive: true });
-    fs.writeFileSync(path.join(dir, ".oxlyc", "project.json"), JSON.stringify({ id: "id-oxlyc", name: "W", version: 1 }));
-    expect(legacyProjectDirById("id-oxlyc")).toBe(dir);
+    fs.writeFileSync(path.join(dir, ".oxlyc", "project.json"), JSON.stringify({ id: "id-oxlyc", name: "W", version: 2, createdAt: 1, updatedAt: 2 }));
+    expect(findMovedWorkspace(root, "id-oxlyc")).toBe(dir);
   });
 
   it("找不到匹配 id 时返回 null", () => {
-    expect(legacyProjectDirById("nope")).toBeNull();
+    expect(findMovedWorkspace(root, "nope")).toBeNull();
   });
 });
 

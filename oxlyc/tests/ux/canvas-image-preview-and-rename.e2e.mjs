@@ -68,7 +68,6 @@ const project = {
   generationCanvas: payload.generationCanvas,
   payload,
 }
-fs.writeFileSync(path.join(projectRoot, 'project.json'), JSON.stringify(project, null, 2))
 fs.writeFileSync(path.join(projectRoot, '.oxlyc', 'project.json'), JSON.stringify(project, null, 2))
 
 const app = await electron.launch({

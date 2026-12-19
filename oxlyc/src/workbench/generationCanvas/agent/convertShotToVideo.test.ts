@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import { convertImageShotToVideo } from './convertShotToVideo'
 import { useGenerationCanvasStore } from '../store/generationCanvasStore'
-import { isShotNumberedNode } from '../model/shotNumbering'
+import { isShotNumberedNode } from '../../../../electron/shared/canvasNodeDefaults'
 import { __resetCanvasUndoJournalForTests } from '../events/canvasUndoJournal'
 
 beforeEach(() => {

@@ -45,7 +45,8 @@ ipcMain.handle=(channel,listener)=>handle(channel,async(...args)=>{
  }
  return listener(...args);
 });
-global.__crewTemplateProbe=()=>{
+global.__crewTemplateProbe=async()=>{
+ await require(${JSON.stringify(path.join(root, 'dist-electron/desktopStartupReadiness.js'))}).waitForDesktopStartup();
  const fs=require('node:fs');
  const {parseFinalVideoPromptPackage}=require(${JSON.stringify(path.join(root, 'dist-electron/kanban/videoPromptPackage.js'))});
  const {parseSwsPromptLayout}=require(${JSON.stringify(path.join(root, 'dist-electron/kanban/swsPromptLayout.js'))});
@@ -75,6 +76,8 @@ try {
   const created = await page.evaluate(() => window.oxlycDesktop.projects.create({ name: '模板隔离启动验证' }))
   assert.ok(created, 'Real project IPC responds')
   await page.locator('.oxlyc-library-heading__title').waitFor()
+  // The window can show the library before the background role setup has finished.
+  const probe = await app.evaluate(() => global.__crewTemplateProbe())
   const roles = { 'film-director': 'film-directing', cinematographer: 'cinematography', gaffer: 'acting-direction', 'production-designer': 'production-design' }
   const documents = ['prompt-template-responsibilities.md', 'prompt-template-body.md', 'prompt-template-decisions.md']
   for (const [role, skill] of Object.entries(roles)) {
@@ -87,18 +90,15 @@ try {
       const relative = `skills/${skill}/references/${name}`
       assert.equal(fs.readFileSync(path.join(runtime, relative), 'utf8'), fs.readFileSync(path.join(source, relative), 'utf8'))
     }
-    for (const file of ['crew_template.py', 'crew_dp_timing.py', 'crew_final.py', 'crew_input.py', 'crew_gate.py', 'crew-gate.cjs']) {
-      assert.equal(fs.readFileSync(path.join(runtime, 'plugins/oxlyc-project-board', file), 'utf8'), fs.readFileSync(path.join(plugin, file), 'utf8'))
-    }
+    assert.equal(fs.existsSync(path.join(runtime, 'plugins/oxlyc-project-board')), false, role + ' must not install retired workflow hooks')
   }
-  const probe = await app.evaluate(() => global.__crewTemplateProbe())
   assert.deepEqual(probe.issues.filter(issue=>issue.severity!=='warning'), [])
   assert.equal(probe.schema, 'video-prompt-template/v2')
   assert.equal(probe.prompt, JSON.parse(rendered.stdout).variants['30s'][0].prompt)
   assert.deepEqual(errors, [])
   await page.screenshot({ path: path.join(output, 'desktop-startup.png') })
   const result = { passed: true, productionStartup: true, isolatedProjectIpc: true, fourRoleSourceCopies: true,
-    threeDocumentsMatch: true, pluginNewModulePresent: true, actualPythonOutputAcceptedByBuiltElectron: true,
+    threeDocumentsMatch: true, retiredPluginAbsent: true, actualPythonOutputAcceptedByBuiltElectron: true,
     liveModelCreation: false, liveCanvasDelivery: false, screenshot: path.join(output, 'desktop-startup.png') }
   fs.writeFileSync(path.join(output, 'result.json'), JSON.stringify(result, null, 2))
   console.log(JSON.stringify(result))

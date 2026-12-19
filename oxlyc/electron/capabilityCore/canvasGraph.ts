@@ -5,13 +5,12 @@
 // GenerationCanvasSnapshot（即 project.json 的 payload.generationCanvas，纯 JSON），
 // 输出新的 snapshot + 受影响的 id。零 electron、零 store、零副作用，故可在纯 Node 单测。
 //
-// 真相源铁律（P1）：节点/边的形状以 renderer 的 generationCanvasTypes 为准；这里**不复制
-// 任何业务逻辑**，只按那份形状增删改 JSON。建出的节点是「最小合法节点」——renderer 载入时
-// 走既有 normalize（categoryMigration / getNodeSize 等）补全，不在这里抢着算。
+// 新建节点与前端共用分类和镜号规则，落盘时即具备完整身份。
 import { randomUUID } from 'node:crypto'
 import { planCanvasInsertion } from '../shared/canvasWorkflowLayout'
 import { CANVAS_COLUMN_GAP, NODE_RENDER_SAFETY, storedFootprint } from '../shared/canvasInsertionGeometry'
 import { canvasNodeKinds } from '../shared/canvasControl'
+import { getDefaultCategoryForNodeKind, isShotNumberedNode, nextShotIndex } from '../shared/canvasNodeDefaults'
 import { upsertPromptAssetReference } from '../shared/assetReferenceName'
 import { markdownToTiptapContent } from './markdownToTiptap'
 import { canvasNodeText } from './canvasNodeText'
@@ -42,6 +41,7 @@ export type CanvasNode = {
   references?: string[]
   status?: string
   categoryId?: string
+  shotIndex?: number
   meta?: Record<string, unknown>
   [key: string]: unknown
 }
@@ -151,7 +151,14 @@ export function normalizeSnapshot(value: unknown): CanvasSnapshot {
     ...(typeof raw.capabilityCanvasId === 'string' ? { capabilityCanvasId: raw.capabilityCanvasId } : {}),
     ...(typeof raw.capabilitySceneName === 'string' && raw.capabilitySceneName.trim() ? { capabilitySceneName: raw.capabilitySceneName.trim() } : {}),
     ...(typeof raw.capabilityCategoryId === 'string' && raw.capabilityCategoryId ? { capabilityCategoryId: raw.capabilityCategoryId } : {}),
-    nodes: nodes.filter((node) => node && typeof node.id === 'string'),
+    // Reads and layout edits need the same usable coordinates for partially specified nodes.
+    nodes: nodes.filter(node => node && typeof node.id === 'string').map(node =>
+      Number.isFinite(node.position?.x) && Number.isFinite(node.position?.y) ? node : {
+        ...node, position: {
+          x: Number.isFinite(node.position?.x) ? node.position.x : 0,
+          y: Number.isFinite(node.position?.y) ? node.position.y : 0,
+        },
+      }),
     edges: edges.filter((edge) => edge && typeof edge.id === 'string' && typeof edge.source === 'string' && typeof edge.target === 'string'),
     groups: Array.isArray(raw.groups)
       ? (raw.groups as CanvasGroup[]).filter(
@@ -222,6 +229,7 @@ export function createCanvasDraft(spec: NodeSpec): CanvasNode {
   return {
     id,
     kind,
+    categoryId: getDefaultCategoryForNodeKind(kind),
     title: (spec.title && spec.title.trim()) || '',
     position: {
       x: spec.x ?? 0,
@@ -257,10 +265,15 @@ export function connectDraftAssets(snapshot: CanvasSnapshot, drafts: CanvasNode[
 export function addNodes(
   snapshot: CanvasSnapshot,
   specs: NodeSpec[],
+  categoryId = snapshot.capabilityCategoryId,
 ): { snapshot: CanvasSnapshot; ids: string[]; autoIds: string[] } {
   const next = cloneSnapshot(snapshot)
   const drafts = specs.map(createCanvasDraft)
-  for (const node of drafts) if (snapshot.capabilityCategoryId) node.categoryId = snapshot.capabilityCategoryId
+  let shot = nextShotIndex(snapshot.nodes)
+  for (const node of drafts) {
+    if (categoryId) node.categoryId = categoryId
+    if (isShotNumberedNode(node)) node.shotIndex = shot++
+  }
   next.nodes.push(...drafts)
   const ids = drafts.map(node => node.id)
   const autoIds = ids.filter((_, i) => specs[i].x === undefined && specs[i].y === undefined)

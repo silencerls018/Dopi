@@ -66,8 +66,6 @@ const project = {
     storyboardPlan: null, storyboardPlanCommitted: false,
   },
 }
-// 顶层 project.json（legacy 发现入口，discoverLegacyProjectsOnce 扫它注册）+ .oxlyc/project.json（workspace）。
-fs.writeFileSync(path.join(projDir, 'project.json'), JSON.stringify(project, null, 2))
 fs.writeFileSync(path.join(projDir, '.oxlyc', 'project.json'), JSON.stringify(project, null, 2))
 
 let n = 0

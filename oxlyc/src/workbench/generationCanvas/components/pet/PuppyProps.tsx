@@ -1,4 +1,3 @@
-import React from 'react'
 import { leashLinks } from './puppyGames'
 import type { PuppyPose } from './PuppySprite'
 

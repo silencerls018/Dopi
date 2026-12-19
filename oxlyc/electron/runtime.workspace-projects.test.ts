@@ -152,64 +152,21 @@ describe("runtime workspace project APIs", () => {
     expect(listProjects().some(project => project.id === created.id)).toBe(false);
   });
 
-  it("listProjects migrates legacy projects from the default projects root into the workspace registry", () => {
-    const defaultRoot = path.join(mockedDocumentsRoot, "oxlyc Projects");
-    const legacyRoot = path.join(defaultRoot, "Legacy Project");
-    fs.mkdirSync(legacyRoot, { recursive: true });
-    fs.writeFileSync(
-      path.join(legacyRoot, "project.json"),
-      JSON.stringify({
-        id: "legacy-id",
-        name: "Legacy Project",
-        version: 1,
-        createdAt: 100,
-        updatedAt: 200,
-        savedAt: 300,
-        revision: 2,
-        payload: { old: true },
-      }),
-    );
-
-    const projects = listProjects();
-
-    expect(projects).toEqual([expect.objectContaining({ id: "legacy-id", name: "Legacy Project", version: 2 })]);
-    expect(fs.existsSync(workspaceProjectFile(legacyRoot))).toBe(false);
-    expect(readProject("legacy-id")?.payload).toEqual({ old: true });
-    expect(fs.existsSync(workspaceProjectFile(legacyRoot))).toBe(true);
-  });
-
-  it("defers legacy payload migration from listProjects until readProject", () => {
-    const defaultRoot = path.join(mockedDocumentsRoot, "oxlyc Projects");
-    const legacyRoot = path.join(defaultRoot, "Bloated Legacy");
-    const dataUrl = "data:image/png;base64,aGVsbG8=";
-    fs.mkdirSync(legacyRoot, { recursive: true });
-    fs.writeFileSync(
-      path.join(legacyRoot, "project.json"),
-      JSON.stringify({
-        id: "bloated-legacy-id",
-        name: "Bloated Legacy",
-        version: 1,
-        createdAt: 100,
-        updatedAt: 200,
-        savedAt: 300,
-        revision: 2,
-        payload: { image: dataUrl },
-      }),
-    );
-
-    expect(listProjects()).toEqual([expect.objectContaining({ id: "bloated-legacy-id", name: "Bloated Legacy" })]);
-    expect(fs.existsSync(workspaceProjectFile(legacyRoot))).toBe(false);
-    expect(fs.existsSync(path.join(legacyRoot, "assets", "generated"))).toBe(false);
-
-    const read = readProject("bloated-legacy-id") as { payload: { image: string } } | null;
-    const rawLegacyAfterRead = fs.readFileSync(path.join(legacyRoot, "project.json"), "utf8");
-    const rawManifestAfterRead = fs.readFileSync(workspaceProjectFile(legacyRoot), "utf8");
-
-    expect(read?.payload.image).toMatch(/^oxlyc-local:\/\/asset\//);
-    expect(rawLegacyAfterRead).not.toContain(dataUrl);
-    expect(rawManifestAfterRead).not.toContain(dataUrl);
-    expect(rawManifestAfterRead).toContain("oxlyc-local://asset/");
-    expect(fs.readdirSync(path.join(legacyRoot, "assets", "generated", "2026-05-31"))).toHaveLength(1);
+  it("does not register, read, localize, or overwrite a standalone record", () => {
+    const dir = path.join(mockedDocumentsRoot, "oxlyc Projects", "Standalone");
+    fs.mkdirSync(dir, { recursive: true });
+    const file = path.join(dir, "project.json");
+    const original = JSON.stringify({ id: "old-id", name: "Standalone", version: 1, createdAt: 1, updatedAt: 2,
+      payload: { image: "data:image/png;base64,aGVsbG8=" } });
+    fs.writeFileSync(file, original);
+    expect(listProjects()).toEqual([]);
+    expect(readProject("old-id")).toBeNull();
+    expect(() => saveProject("old-id", { payload: {} })).toThrow();
+    expect(() => resolveProjectRelativePath("old-id", "image.png")).toThrow();
+    expect(() => createProject({ rootPath: dir })).toThrow();
+    expect(deleteProject("old-id")).toEqual({ id: "old-id", deleted: false });
+    expect(fs.readFileSync(file, "utf8")).toBe(original);
+    expect(fs.readdirSync(dir)).toEqual(["project.json"]);
   });
 
   (canCreateDirSymlink ? it : it.skip)("resolveProjectRelativePath rejects symlink escapes from a workspace project", () => {
@@ -222,22 +179,16 @@ describe("runtime workspace project APIs", () => {
     expect(() => resolveProjectRelativePath(created.id, "linked-outside/secret.txt")).toThrow(/inside the selected workspace|escapes project root/i);
   });
 
-  it("deleteProject does not make migrated legacy projects reappear on the next list", () => {
-    const defaultRoot = path.join(mockedDocumentsRoot, "oxlyc Projects");
-    const legacyRoot = path.join(defaultRoot, "Deleted Legacy");
-    fs.mkdirSync(legacyRoot, { recursive: true });
-    fs.writeFileSync(
-      path.join(legacyRoot, "project.json"),
-      JSON.stringify({ id: "delete-legacy-id", name: "Deleted Legacy", version: 1, payload: {} }),
-    );
-    expect(listProjects()).toEqual([expect.objectContaining({ id: "delete-legacy-id" })]);
-
-    // Retain the project bytes while suppressing automatic legacy rediscovery.
-    expect(deleteProject("delete-legacy-id")).toEqual({ id: "delete-legacy-id", deleted: false, preservedPath: legacyRoot });
-
-    expect(fs.existsSync(path.join(legacyRoot, "project.json"))).toBe(true);
+  it("rediscovers current workspace folders and keeps removed ones off the list", () => {
+    const dir = path.join(mockedDocumentsRoot, "oxlyc Projects", "Current");
+    fs.mkdirSync(path.join(dir, ".oxlyc"), { recursive: true });
+    fs.writeFileSync(workspaceProjectFile(dir), JSON.stringify({ id: 'current-id', name: 'Current', version: 2,
+      createdAt: 1, updatedAt: 2, payload: { generationCanvas: { nodes: [] } } }));
+    expect(listProjects()).toEqual([expect.objectContaining({ id: "current-id" })]);
+    expect(deleteProject("current-id").preservedPath).toBe(dir);
+    expect(fs.existsSync(workspaceProjectFile(dir))).toBe(true);
     expect(listProjects()).toEqual([]);
-    expect(readProject("delete-legacy-id")).toBeNull();
+    expect(readProject("current-id")).toBeNull();
   });
 
   it("creates named projects under a missing default parent and preserves both copies when defaults change", () => {

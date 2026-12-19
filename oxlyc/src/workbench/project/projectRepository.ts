@@ -4,25 +4,23 @@ import {
   type WorkbenchProjectRecordV1,
   type WorkbenchProjectSummary,
 } from './projectRecordSchema'
-import { assertWorkbenchProjectMediaUrlsPersistable } from './projectMediaMigration'
+import { assertWorkbenchProjectMediaUrlsPersistable } from './projectMediaValidation'
 import { getDesktopBridge } from '../../desktop/bridge'
 import { buildTemplateCategories, getProjectTemplate } from '../library/projectTemplates'
 import { createDefaultWorkbenchDocument } from '../workbenchTypes'
 import {
-  PROJECT_BACKUP_INDEX_PREFIX,
   PROJECT_BACKUP_PREFIX,
   PROJECT_INDEX_KEY,
   PROJECT_RECORD_PREFIX,
   projectBackupIndexKey,
   projectBackupKey,
   projectRecordKey,
-  projectRevisionBackupKey,
   readJson,
+  readStoredProject,
   readStorageKeys,
   removeStorageKey,
   writeJson,
 } from './projectStorage'
-import { readBackupIndex, rememberProjectBackup } from './projectBackup'
 import {
   createProjectRecord,
   normalizePayload,
@@ -62,26 +60,26 @@ function readIndex(): WorkbenchProjectSummary[] {
     .sort((a, b) => b.updatedAt - a.updatedAt)
 }
 
-function readRecordSummaries(): WorkbenchProjectSummary[] {
-  return readStorageKeys()
-    .filter((key) => key.startsWith(PROJECT_RECORD_PREFIX))
-    .flatMap((key): WorkbenchProjectSummary[] => {
-      const raw = readJson(key)
-      const summary = normalizeSummary(raw)
-      return summary ? [summary] : []
-    })
-    .sort((a, b) => b.updatedAt - a.updatedAt)
+// Read just the requested record on open/save. A stale index must never hide newer edits.
+function readBrowserProject(id: string) {
+  const record = readStoredProject(id)
+  if (!record) return null
+  if (record.id !== id || record.version !== 1) {
+    throw new Error(i18n.t('runtime.project.corruptRecord', { id }))
+  }
+  return record
 }
 
-function readMergedProjectSummaries(): WorkbenchProjectSummary[] {
-  const byId = new Map<string, WorkbenchProjectSummary>()
-  for (const summary of readRecordSummaries()) byId.set(summary.id, summary)
-  for (const summary of readIndex()) byId.set(summary.id, summary)
-  return Array.from(byId.values()).sort((a, b) => b.updatedAt - a.updatedAt)
-}
-
-function writeIndex(items: readonly WorkbenchProjectSummary[]): void {
-  writeJson(PROJECT_INDEX_KEY, items)
+function writeBrowserProject(record: WorkbenchProjectRecordV1, previous = readBrowserProject(record.id)) {
+  const { id } = record
+  // Keep one previous revision. The per-revision copy duplicated the entire payload on each save.
+  if (previous) {
+    if (!workbenchProjectRecordSchema.safeParse(previous).success) throw new Error(i18n.t('runtime.project.corruptRecord', { id }))
+    writeJson(projectBackupKey(id), previous)
+  }
+  writeJson(projectRecordKey(id), record)
+  writeJson(PROJECT_INDEX_KEY, [normalizeSummary(record), ...readIndex().filter(item => item.id !== id)])
+  return record
 }
 
 /** 封面字段统一从现场派生的 ProjectCover 铺进 summary（imageUrls 才进 thumbnail 字段；视频兜底走 coverVideoUrl）。 */
@@ -97,20 +95,24 @@ export function listLocalProjects(): WorkbenchProjectSummary[] {
   if (desktop) {
     return (desktop.projects.list() as WorkbenchProjectSummary[]).sort((a, b) => b.updatedAt - a.updatedAt)
   }
-  // 封面永远从 record 内容现场派生（与桌面 main list 同语义）；持久化 summary 里的缩略图
-  // 字段只在 record 读不出来时兜底——避免陈旧封面 URL（尤其视频 url 混进 <img>）钉死在列表里。
-  return readMergedProjectSummaries().map((summary) => {
-    try {
-      const raw = readJson(projectRecordKey(summary.id))
-      if (raw) {
-        const { thumbnail: _t, thumbnailUrls: _ts, ...rest } = summary
-        return { ...rest, ...summaryCoverFields(deriveProjectCoverFromRaw(raw)) }
-      }
-    } catch {
-      // ignore
+  const byId = new Map(readIndex().map(item => [item.id, item]))
+  for (const key of readStorageKeys()) {
+    if (!key.startsWith(PROJECT_RECORD_PREFIX)) continue
+    const id = key.slice(PROJECT_RECORD_PREFIX.length)
+    const raw = readJson(key)
+    if (!raw || typeof raw !== 'object' || !('version' in raw) || raw.version !== 1) {
+      byId.delete(id)
+      continue
     }
-    return summary
-  })
+    const summary = normalizeSummary(raw)
+    if (!summary || summary.id !== id) {
+      byId.delete(id)
+      continue
+    }
+    const { thumbnail: _t, thumbnailUrls: _ts, ...rest } = summary
+    byId.set(id, { ...rest, ...summaryCoverFields(deriveProjectCoverFromRaw(raw)) })
+  }
+  return [...byId.values()].sort((a, b) => b.updatedAt - a.updatedAt)
 }
 
 /** Desktop list refreshes must not block the renderer waiting for manifest IO. */
@@ -159,9 +161,7 @@ export function createLocalProject(
   if (desktop) {
     return desktop.projects.create(options.parentPath ? { ...record, parentPath: options.parentPath } : record) as WorkbenchProjectRecordV1
   }
-  writeJson(projectRecordKey(summary.id), record)
-  writeIndex([summary, ...readMergedProjectSummaries().filter((item) => item.id !== summary.id)])
-  return record
+  return writeBrowserProject(record)
 }
 
 export function readLocalProject(projectId: string): WorkbenchProjectRecordV1 | null {
@@ -172,13 +172,12 @@ export function readLocalProject(projectId: string): WorkbenchProjectRecordV1 | 
     const record = desktop.projects.read(id)
     return record ? normalizeRecord(normalizeSummary(record) || (record as WorkbenchProjectSummary), record) : null
   }
-  const summary = readMergedProjectSummaries().find((item) => item.id === id)
-  if (!summary) return null
-  const raw = readJson(projectRecordKey(id))
-  if (!raw) {
+  const record = readBrowserProject(id)
+  if (!record) {
+    if (!readIndex().some(item => item.id === id)) return null
     throw new Error(i18n.t('runtime.project.recordMissing', { id }))
   }
-  return normalizeRecord(summary, raw)
+  return normalizeRecord(normalizeSummary(record)!, record)
 }
 
 export async function readLocalProjectAsync(projectId: string): Promise<WorkbenchProjectRecordV1 | null> {
@@ -190,6 +189,25 @@ export async function readLocalProjectAsync(projectId: string): Promise<Workbenc
     return record ? normalizeRecord(normalizeSummary(record) || (record as WorkbenchProjectSummary), record) : null
   }
   return readLocalProject(id)
+}
+
+function prepareProjectSave(id: string, state: WorkbenchProjectPayload, raw: unknown, name?: string) {
+  const existing = normalizeSummary(raw)
+  if (existing && existing.id !== id) throw new Error(i18n.t('runtime.project.corruptRecord', { id }))
+  const now = Date.now()
+  const cover = deriveProjectCoverFromNodes(state.generationCanvas.nodes)
+  const record: WorkbenchProjectRecordV1 = {
+    id, version: 1,
+    name: name?.trim() || existing?.name || i18n.t('runtime.project.untitled'),
+    createdAt: existing?.createdAt || now, updatedAt: now, savedAt: now,
+    revision: (existing?.revision ?? 0) + 1,
+    ...(existing?.thumbStyle ? { thumbStyle: existing.thumbStyle } : {}),
+    ...(existing?.seedKey ? { seedKey: existing.seedKey } : {}),
+    ...(cover.imageUrls.length ? { thumbnail: cover.imageUrls[0], thumbnailUrls: cover.imageUrls } : {}),
+    payload: normalizePayload(state),
+  }
+  assertWorkbenchProjectMediaUrlsPersistable(record)
+  return record
 }
 
 const pendingAsyncSaves = new Map<string, Promise<WorkbenchProjectRecordV1>>()
@@ -217,21 +235,7 @@ export async function saveLocalProjectAsync(
     const raw = await desktop.projects.readAsync!(id)
     const afterRead = superseded()
     if (afterRead) return afterRead
-    const existing = normalizeSummary(raw)
-    const parsed = workbenchProjectRecordSchema.safeParse(raw)
-    const now = Date.now()
-    const cover = deriveProjectCoverFromNodes(state.generationCanvas.nodes)
-    const record: WorkbenchProjectRecordV1 = {
-      id, version: 1,
-      name: name?.trim() || existing?.name || i18n.t('runtime.project.untitled'),
-      createdAt: existing?.createdAt || now, updatedAt: now, savedAt: now,
-      revision: (parsed.success ? parsed.data.revision ?? 0 : existing?.revision ?? 0) + 1,
-      ...(existing?.thumbStyle ? { thumbStyle: existing.thumbStyle } : {}),
-      ...(existing?.seedKey ? { seedKey: existing.seedKey } : {}),
-      ...(cover.imageUrls.length ? { thumbnail: cover.imageUrls[0], thumbnailUrls: cover.imageUrls } : {}),
-      payload: normalizePayload(state),
-    }
-    assertWorkbenchProjectMediaUrlsPersistable(record)
+    const record = prepareProjectSave(id, state, raw, name)
     const saved = await desktop.projects.saveAsync!(id, { ...record, preserveProjectName: !name }) as WorkbenchProjectRecordV1
     return superseded() ?? saved
   })()
@@ -252,50 +256,15 @@ export function saveLocalProject(
   const id = String(projectId || '').trim()
   if (!id) throw new Error('projectId is required')
   const desktop = getDesktopBridge()
-  const now = Date.now()
-  const existingRecord = desktop ? desktop.projects.read(id) : readJson(projectRecordKey(id))
   const fence: { record?: WorkbenchProjectRecordV1 } = {}
   if (pendingAsyncSaves.has(id)) syncSaveFences.set(id, fence)
-  const existing = desktop
-    ? normalizeSummary(existingRecord)
-    : readMergedProjectSummaries().find((item) => item.id === id)
-  const existingRevision = (() => {
-    const parsed = workbenchProjectRecordSchema.safeParse(existingRecord)
-    if (parsed.success && typeof parsed.data.revision === 'number') return parsed.data.revision
-    return existing?.revision ?? 0
-  })()
-  // 封面 = 本次保存内容的现场派生（媒体类型分流）。刻意不沿用 existing 旧封面：
-  // 「派生为空就 keep 旧值」会让陈旧 URL（换环境失效 / 视频 url 混 <img>）永远钉在列表里。
-  const cover = deriveProjectCoverFromNodes(state.generationCanvas.nodes)
-  const summary: WorkbenchProjectSummary = {
-    id,
-    name: typeof name === 'string' && name.trim() ? name.trim() : existing?.name || i18n.t('runtime.project.untitled'),
-    createdAt: existing?.createdAt || now,
-    updatedAt: now,
-    revision: existingRevision + 1,
-    savedAt: now,
-    ...(existing?.thumbStyle ? { thumbStyle: existing.thumbStyle } : {}),
-    ...(existing?.seedKey ? { seedKey: existing.seedKey } : {}),
-    ...(cover.imageUrls.length ? { thumbnail: cover.imageUrls[0], thumbnailUrls: cover.imageUrls } : {}),
-  }
-  const payload = normalizePayload(state)
-  const record: WorkbenchProjectRecordV1 = {
-    ...summary,
-    version: 1,
-    payload,
-  }
-  assertWorkbenchProjectMediaUrlsPersistable(record)
-  if (desktop) {
-    const saved = desktop.projects.save(id, { ...record, preserveProjectName: !name }) as WorkbenchProjectRecordV1
-    fence.record = saved
-    return saved
-  }
-  if (existingRecord) rememberProjectBackup(id, existingRecord)
-  const nextIndex = [summary, ...readMergedProjectSummaries().filter((item) => item.id !== id)]
-  writeJson(projectRecordKey(id), record)
-  writeIndex(nextIndex)
-  fence.record = record
-  return record
+  const previous = desktop ? null : readBrowserProject(id)
+  const record = prepareProjectSave(id, state, desktop ? desktop.projects.read(id) : previous, name)
+  const saved = desktop
+    ? desktop.projects.save(id, { ...record, preserveProjectName: !name }) as WorkbenchProjectRecordV1
+    : writeBrowserProject(record, previous)
+  fence.record = saved
+  return saved
 }
 
 /**
@@ -325,12 +294,7 @@ export function renameLocalProject(projectId: string, name: string): WorkbenchPr
   assertWorkbenchProjectMediaUrlsPersistable(next)
   const desktop = getDesktopBridge()
   if (desktop) return desktop.projects.save(id, next) as WorkbenchProjectRecordV1
-  const existingRecord = readJson(projectRecordKey(id))
-  if (existingRecord) rememberProjectBackup(id, existingRecord)
-  writeJson(projectRecordKey(id), next)
-  const summary = normalizeSummary(next) || (next as WorkbenchProjectSummary)
-  writeIndex([summary, ...readMergedProjectSummaries().filter((item) => item.id !== id)])
-  return next
+  return writeBrowserProject(next)
 }
 
 export async function deleteLocalProject(projectId: string): Promise<{ preservedPath?: string }> {
@@ -345,17 +309,13 @@ export async function deleteLocalProject(projectId: string): Promise<{ preserved
     preservedPath = (result as { preservedPath?: string }).preservedPath
   }
   removeStorageKey(projectRecordKey(id))
-  removeStorageKey(projectBackupKey(id))
-  for (const revision of readBackupIndex(id)) {
-    removeStorageKey(projectRevisionBackupKey(id, revision))
-  }
   removeStorageKey(projectBackupIndexKey(id))
   for (const key of readStorageKeys()) {
-    if (key.startsWith(`${PROJECT_BACKUP_PREFIX}${id}:`) || key.startsWith(`${PROJECT_BACKUP_INDEX_PREFIX}${id}`)) {
+    if (key.startsWith(`${PROJECT_BACKUP_PREFIX}${id}:`)) {
       removeStorageKey(key)
     }
   }
-  writeIndex(readMergedProjectSummaries().filter((item) => item.id !== id))
+  writeJson(PROJECT_INDEX_KEY, readIndex().filter(item => item.id !== id))
   return preservedPath ? { preservedPath } : {}
 }
 
@@ -378,10 +338,5 @@ export async function saveLocalProjectRecordAsync(record: WorkbenchProjectRecord
       : await Promise.resolve(desktop.projects.save(id, { ...next, preserveProjectName: true }))
     return normalizeRecord(normalizeSummary(saved) || next, saved)
   }
-  const existingRecord = readJson(projectRecordKey(id))
-  if (existingRecord) rememberProjectBackup(id, existingRecord)
-  writeJson(projectRecordKey(id), next)
-  const summary = normalizeSummary(next) || (next as WorkbenchProjectSummary)
-  writeIndex([summary, ...readMergedProjectSummaries().filter((item) => item.id !== id)])
-  return next
+  return writeBrowserProject(next)
 }

@@ -9,7 +9,7 @@ import { validVideoPrompt } from "./crewContractTestFixtures";
 import { sha256Text } from "./promptExport";
 import { isCrewFinalSynthesisTask } from './crewContracts';
 import { listAllKanbanTasks, validateProductionCrewCandidate, requestProductionCrewRework } from './promptExportRuntime';
-import { promptExportStatusSnapshot, type PromptExportLedgerEntry } from './promptExportLedger';
+import type { PromptExportLedgerEntry } from './promptExportLedger';
 import { writeHistoricalPromptFixture } from '../../tests/support/historicalPromptFixture';
 import { singlePromptMarkdown } from "./promptMarkdown";
 
@@ -421,6 +421,13 @@ function expectListThenShow(
   ]);
 }
 
+function expectCompleteReceipt(entry: PromptExportLedgerEntry): void {
+  expect(entry).toMatchObject({
+    projectId: PROJECT_ID, state: 'complete',
+    destinations: { project: { status: 'written' }, desktop: { status: 'written' } },
+  });
+}
+
 function expectIdenticalDualWrite(entry: PromptExportLedgerEntry, paths: TempRoots, expectedPrompt: string): void {
   const projectPath = entry.destinations.project?.path || "";
   const desktopPath = entry.destinations.desktop?.path || "";
@@ -435,7 +442,7 @@ function expectIdenticalDualWrite(entry: PromptExportLedgerEntry, paths: TempRoo
   expect(entry.destinations.project?.sha256).toBe(sha256Text(projectContent));
   expect(entry.destinations.desktop?.sha256).toBe(sha256Text(desktopContent));
   expect(entry.destinations.project?.sha256).toBe(entry.destinations.desktop?.sha256);
-  expect(promptExportStatusSnapshot({ schema: "prompt-export-ledger/v2", updatedAt: 1, entries: [entry] }, PROJECT_ID).tasks[0]).toMatchObject({ state: "saved" });
+  expectCompleteReceipt(entry);
 }
 
 function expectThirtySecondWrite(entry: PromptExportLedgerEntry, paths: TempRoots): void {
@@ -447,7 +454,7 @@ function expectThirtySecondWrite(entry: PromptExportLedgerEntry, paths: TempRoot
     expect(fs.readFileSync(file30, "utf8")).toContain(VIDEO_PROMPT);
     expect(file30).toContain(destination === entry.destinations.project ? path.join(paths.project, ".oxlyc", "prompts") : paths.desktop);
   }
-  expect(promptExportStatusSnapshot({ schema: "prompt-export-ledger/v2", updatedAt: 1, entries: [entry] }, PROJECT_ID).tasks[0]).toMatchObject({ state: "saved" });
+  expectCompleteReceipt(entry);
 }
 
 describe("film crew contract and historical delivery compatibility", () => {

@@ -1,4 +1,3 @@
-import React from 'react'
 
 export type JourneyKind = 'lantern' | 'seaside' | 'picnic'
 type Version = { variant: 0 | 1 }

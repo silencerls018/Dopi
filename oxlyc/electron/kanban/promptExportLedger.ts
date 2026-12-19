@@ -1,7 +1,7 @@
 // Historical delivery receipts remain readable after the automatic exporter was retired.
 import fs from 'node:fs';
 import { writeFileAtomicVerified } from './promptExport';
-import type { PromptExportArtifactLedger, PromptExportDestinationLedger, PromptExportDestinationSnapshot, PromptExportLedger, PromptExportLedgerEntry, PromptExportStatusSnapshot, PromptExportTaskSnapshot } from './promptExportLedgerTypes';
+import type { PromptExportArtifactLedger, PromptExportDestinationLedger, PromptExportLedger, PromptExportLedgerEntry } from './promptExportLedgerTypes';
 export type * from './promptExportLedgerTypes';
 
 
@@ -94,63 +94,6 @@ export function readPromptExportLedger(filePath: string): {
   }
 }
 
-
-function destinationSnapshot(
-  entry: PromptExportLedgerEntry,
-  kind: "project" | "desktop",
-): PromptExportDestinationSnapshot {
-  const destination = entry.destinations[kind];
-  if (entry.state === "rejected") {
-    return {
-      path: destination?.path ?? null,
-      state: "blocked",
-      error: destination?.error ?? entry.lastError,
-      updatedAt: destination?.updatedAt,
-    };
-  }
-  if (destination?.status === "written") {
-    return { path: destination.path, state: "saved", updatedAt: destination.updatedAt };
-  }
-  return {
-    path: destination?.path ?? null,
-    state: "retrying",
-    error: destination?.error ?? entry.lastError,
-    updatedAt: destination?.updatedAt,
-  };
-}
-
-
-/** Read-only renderer projection. It never upgrades a missing/failed ledger destination to saved. */
-export function promptExportStatusSnapshot(ledger: PromptExportLedger, projectId?: string): PromptExportStatusSnapshot {
-  const tasks = ledger.entries
-    .filter((entry) => !projectId || entry.projectId === projectId)
-    .map((entry): PromptExportTaskSnapshot => {
-      const project = destinationSnapshot(entry, "project");
-      const desktop = destinationSnapshot(entry, "desktop");
-      const state =
-        entry.state === "rejected"
-          ? "blocked"
-          : project.state === "saved" && desktop.state === "saved"
-            ? "saved"
-            : "retrying";
-      return {
-        boardId: entry.boardId,
-        taskId: entry.taskId,
-        projectId: entry.projectId,
-        state,
-        destinations: { project, desktop },
-        attempts: entry.attempts,
-        nextRetryAt: entry.nextRetryAt,
-        lastError: entry.lastError,
-        updatedAt: entry.updatedAt,
-      };
-    })
-    .sort((left, right) => right.updatedAt - left.updatedAt || left.taskId.localeCompare(right.taskId));
-  return {
-    updatedAt: tasks.reduce((latest, task) => Math.max(latest, task.updatedAt), 0),
-    tasks,
-  };
-}
 
 /** No timers or generation: mutate only existing receipts during an explicit project reset. */
 export function createPromptExportLedgerStore(filePath: string) {

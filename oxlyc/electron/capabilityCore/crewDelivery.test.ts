@@ -40,6 +40,9 @@ describe('durable program-owned crew delivery', () => {
   it('keeps the persisted recovery budget when its project becomes unready, then resumes idempotently', async () => {
     const completed = await complete()
     const ids = snapshot.nodes.map(node => node.id)
+    const indices = () => snapshot.nodes.filter(node => node.kind === 'video').map(node => node.shotIndex)
+    expect(indices()).toEqual([1, 2])
+    expect(snapshot.nodes.filter(node => node.kind === 'image').every(node => node.shotIndex === undefined)).toBe(true)
     completed.status = 'delivery_pending'
     completed.deliveryAttempt = { sourceHash: digest(completed.sources), attempts: 1, phase: 'pending' }
     saveState(dir, completed)
@@ -49,6 +52,7 @@ describe('durable program-owned crew delivery', () => {
     expect(readState(dir, scope).deliveryAttempt).toMatchObject({ attempts: 1, phase: 'pending' })
     await crewDelivery('retry', scope, gateway, () => dir, { resumePending: true })
     expect(snapshot.nodes.map(node => node.id)).toEqual(ids)
+    expect(indices()).toEqual([1, 2])
     expect(readState(dir, scope).deliveryAttempt).toMatchObject({ attempts: 2, phase: 'complete' })
   })
 

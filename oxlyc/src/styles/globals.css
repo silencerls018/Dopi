@@ -1,27 +1,18 @@
-/* Global document primitives. Color tokens live in oxlyc-tokens.css / Tailwind base. */
-:root {
-  color-scheme: light;
-  /* 连线句柄热区几何（canvas 连线命中区，与配色无关，保留） */
-  --handle-hit-outside: 20px;
-  --handle-hit-inside: 8px;
-  --handle-hit-vertical: 18px;
-}
-
-* {
-  box-sizing: border-box;
-}
-
 body {
+  /* Keep absolutely positioned portals inside the clipped body, including during focus changes. */
+  position: relative;
   margin: 0;
   min-height: 100%;
   font-family: var(--oxlyc-font-sans);
-  background: var(--oxlyc-bg);
+  background-color: var(--oxlyc-bg);
+  background-image: none;
   color: var(--oxlyc-ink);
 }
 
 html,
 body,
 #root {
+  background: var(--oxlyc-bg);
   width: 100%;
   height: 100%;
 }
@@ -29,7 +20,7 @@ body,
 html,
 body {
   overscroll-behavior: none;
-  scrollbar-gutter: stable;
+  scrollbar-gutter: auto;
   /* 全屏壳不允许文档级滚动：clip 比 hidden 更彻底——连滚动容器身份都没有，
      任何 scroll-into-view 都不可能把 app 顶出视口。 */
   overflow: clip;

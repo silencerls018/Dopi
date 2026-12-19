@@ -66,7 +66,7 @@ try {
   app = await electron.launch({ executablePath: require('electron'), args: [entry], cwd: root, env })
   page = await app.firstWindow(); page.setDefaultTimeout(20000)
   page.on('pageerror', error => errors.push(error.message))
-  await page.waitForLoadState('domcontentloaded')
+  await page.waitForURL(url => url.protocol === 'file:' && url.pathname.endsWith('/index.html'), { waitUntil: 'domcontentloaded' })
   await page.evaluate(async () => {
     localStorage.setItem('__oxlycE2E', '1'); localStorage.setItem('oxlyc:locale:v1', 'zh-CN')
     localStorage.setItem('oxlyc-color-scheme', 'dark')
@@ -83,6 +83,25 @@ try {
   await page.getByRole('button', { name: '画布', exact: true }).click()
   await page.locator('.canvas-loading-boundary[aria-busy="false"]').waitFor()
   await state('saved')
+  const scroll = await page.evaluate(async () => {
+    const root = document.getElementById('root')
+    const top = root.getBoundingClientRect().top
+    const input = document.createElement('input')
+    input.style.cssText = 'position:absolute;top:calc(100vh + 650px);left:10px'
+    document.body.append(input)
+    try {
+      input.focus()
+      input.scrollIntoView({ block: 'end' })
+      await new Promise(resolve => requestAnimationFrame(resolve))
+      return {
+        overflow: getComputedStyle(document.body).overflow,
+        pageOffset: window.scrollY,
+        rootShift: root.getBoundingClientRect().top - top,
+      }
+    } finally { input.remove() }
+  })
+  assert.deepEqual(scroll, { overflow: 'clip', pageOffset: 0, rootShift: 0 })
+  checks.push('off-screen focus and scrollIntoView leave the canvas and window bar in place')
   const roots = fs.readdirSync(path.join(temp, 'projects'), { withFileTypes: true }).filter(item => item.isDirectory())
   manifest = roots.map(item => path.join(temp, 'projects', item.name, '.oxlyc', 'project.json')).find(file => fs.existsSync(file))
   assert.ok(manifest)

@@ -510,10 +510,10 @@ async function generateOnCanvas(input: GenerateInput, snapshot: CanvasSnapshot, 
       references: sourceReferences, modelKey: input.modelKey, meta: { modelVendor: input.vendor, modelAlias: input.modelKey,
         ...(source.kind === 'video' ? { sceneBlockingShotKey: source.id, videoAssetBindings: source.meta?.videoAssetBindings,
           verifyVideoCardMentions: source.meta?.verifyVideoCardMentions } : {}) },
-      x: source.position.x, y: source.position.y }])
+      x: source.position.x, y: source.position.y }], source.categoryId)
     nodeId = created.ids[0]
     snapshot = { ...created.snapshot, nodes: created.snapshot.nodes.map(item => item.id === nodeId
-      ? { ...item, derivedFrom: source.id, ...(source.categoryId ? { categoryId: source.categoryId } : {}) } : item) }
+      ? { ...item, derivedFrom: source.id } : item) }
     arrangeCanvasDrafts(snapshot, [nodeId], source)
   }
   if (!nodeId) {

@@ -1,4 +1,3 @@
-import React from 'react'
 import type { PuppyBeat } from './puppyBond'
 import './puppyDuet.css'
 

@@ -91,6 +91,10 @@ async function main() {
   fromRoot('./scripts/depth/check-bundled-tool.cjs').validateBundle(path.join(root, 'resources/depth-video-tool/v1'));
   fs.mkdirSync(output, { recursive: true });
   const { build, Platform, Arch } = fromRoot('electron-builder');
+  // Apply the desktop release's target-specific filters to this separate Windows build.
+  const runtimeFilters = pkg.build.files.filter(pattern =>
+    typeof pattern === 'string' && pattern.startsWith('!') &&
+    (pattern.includes('/node-pty/') || pattern.includes('/oxlyc-project-board/')));
   const artifacts = await build({
     projectDir: stage, publish: 'never', targets: Platform.WINDOWS.createTarget(['nsis'], Arch.x64),
     config: {
@@ -99,10 +103,18 @@ async function main() {
       electronVersion: fromRoot('electron/package.json').version,
       electronDist: path.dirname(fromRoot('electron')),
       npmRebuild: false, asar: true, compression: 'normal', forceCodeSigning: false,
-      afterPack: context => require('./verify-release.cjs').verifyWritingSkillSeed(path.join(context.appOutDir, 'resources/app.asar')),
+      beforePack: require('./platform-binaries.cjs').configurePtyTarget,
+      afterPack: context => {
+        const resources = path.join(context.appOutDir, 'resources');
+        const modules = path.join(resources, 'app.asar.unpacked/node_modules');
+        const { auditPackagedMedia, auditPackagedPty } = require('./audit-packaged-media.cjs');
+        const { target } = auditPackagedMedia(modules, context.electronPlatformName, context.arch);
+        auditPackagedPty(modules, target);
+        require('./verify-release.cjs').verifyWritingSkillSeed(path.join(resources, 'app.asar'));
+      },
       files: ['dist/**', 'dist-electron/**', 'canvas-launch.cjs', 'resources/**', 'build/icon.*', 'package.json',
-        '!**/*.map', '!**/*.ts', '!**/*.tsx', '!**/*.test.*', '!**/.env*', '!**/__pycache__/**'],
-      asarUnpack: ['node_modules/@ffmpeg-installer/**', 'node_modules/@ffprobe-installer/**'],
+        '!**/*.map', '!**/*.ts', '!**/*.tsx', '!**/*.test.*', '!**/.env*', '!**/__pycache__/**', ...runtimeFilters],
+      asarUnpack: pkg.build.asarUnpack,
       extraResources: [
         { from: path.join(root, 'resources/depth-video-tool/v1'), to: 'depth-video-tool/v1', filter: ['**/*'] },
         { from: path.join(root, '.generated/hermes-desktop'), to: 'hermes-desktop', filter: ['index.html', 'oxlyc-build.json', 'oxlyc-boot-theme.js', 'apple-touch-icon.png', 'assets/**', 'emojibase/**', 'webapp/**', '!**/*.map'] },

@@ -5,7 +5,7 @@ import type { GenerationCanvasNode, NodeGroup } from '../model/generationCanvasT
 import { findCanvasInsertionOrigin } from '../../../../electron/shared/canvasWorkflowLayout'
 import { groupLayoutLocks } from '../model/groupHierarchy'
 import { NODE_VISUAL_TAG_TARGET_CATEGORY, NODE_VISUAL_TAGS } from '../model/nodeClassification'
-import { isShotNumberedNode, nextShotIndex } from '../model/shotNumbering'
+import { isShotNumberedNode, nextShotIndex } from '../../../../electron/shared/canvasNodeDefaults'
 import { canNodeUseVisualTag, readNodeVisualTag, withNodeVisualTag } from '../nodes/nodeVisualTag'
 import { bumpPersistRevision } from './canvasGuards'
 import { canvasLayoutSize } from './canvasLayoutMetrics'

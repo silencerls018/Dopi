@@ -9,7 +9,8 @@ import { AUTHOR_DOUYIN, AUTHOR_WECHAT, CO_CREATOR_DOUYIN, CO_CREATOR_DOUYIN_NAME
 import { RootErrorBoundary } from '../ErrorBoundary'
 import { AboutSection } from '../../workbench/settings/AboutSection'
 import { PortableRuntimeError } from '../../workbench/settings/PortableRuntimeError'
-import { NativeCanvasConnectionHelp } from '../../workbench/generationCanvas/components/NativeCanvasConnectionHelp'
+import { CanvasAgentConnectionPanel } from '../../workbench/settings/CanvasAgentConnectionPanel'
+import { useCanvasClientSetup } from '../../workbench/settings/useCanvasClientSetup'
 
 vi.mock('../app-shell/useUpdater', () => ({ useUpdater: () => ({ supported: false, appInfo: { version: 'test', platform: 'win32', arch: 'x64' } }) }))
 
@@ -61,18 +62,27 @@ describe('author support in existing help and error panels', () => {
     expect(writeText).not.toHaveBeenCalled()
   })
 
-  it('keeps About contact separate from failures and places connection help inside its existing closed details', () => {
+  it('keeps About contact separate from failures', () => {
     const about = renderToStaticMarkup(<AboutSection onClose={vi.fn()} />)
     expect(about).toContain(AUTHOR_WECHAT)
     expect(about).toContain('data-author-invite="about"')
     expect(about).toContain(i18n.t('support.copyWechat'))
     expect(about).toContain('test')
-    const connection = renderToStaticMarkup(<NativeCanvasConnectionHelp agent="traedesktop" />)
-    expect(connection).toContain('请先在 TRAE CN 完成登录')
+  })
+
+  it('shows contact in the connection panel only on failure', () => {
+    vi.stubGlobal('window', {})
+    function Connection({ error }: { error: string }) {
+      const clientSetup = useCanvasClientSetup(false, vi.fn())
+      return <CanvasAgentConnectionPanel agent="traedesktop" available clientSetup={clientSetup}
+        connection={{ status: null, pending: null, error, loginOpened: false }} onVerify={vi.fn()} onLogin={vi.fn()} />
+    }
+    expect(renderToStaticMarkup(<Connection error="" />)).not.toContain(AUTHOR_WECHAT)
+    const connection = renderToStaticMarkup(<Connection error="Unable to verify" />)
+    expect(connection).toContain(i18n.t('settings.connections.canvasAgents.desktopVerify'))
+    expect(connection).toContain('Unable to verify')
     expect(connection).toContain(AUTHOR_WECHAT)
     expect(connection).not.toContain('data-author-invite')
-    expect(connection).toMatch(/^<details[^>]*>/)
-    expect(connection).not.toMatch(/^<details[^>]*\bopen=/)
   })
 
   it('preserves the original runtime error and shows no contact when there is no failure', () => {

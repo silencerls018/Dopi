@@ -6,8 +6,7 @@ import { fileStem } from '../assets/managedMedia'
 import { desktopT } from '../i18n'
 import { readJsonFile, writeJsonFileAtomic } from '../jsonFile'
 import { extractProjectArchive } from '../projects/projectArchive'
-import { migrateLegacyProjectFolder } from './legacyProjectMigration'
-import { hasWorkspaceManifest } from './workspaceManifest'
+import { hasStandaloneProjectFile, hasWorkspaceManifest } from './workspaceManifest'
 import { resolveWorkspaceRelativePath, workspaceProjectFile } from './workspacePaths'
 import { findRecentWorkspace, rememberWorkspace } from './workspaceRegistry'
 import { readWorkspaceProject, type WorkspaceRepositoryDeps } from './workspaceRepository'
@@ -15,20 +14,10 @@ import { normalizeWorkspaceProjectRecord, type WorkspaceProjectRecordV2 } from '
 
 export type ConfirmExistingProject = (rootPath: string) => Promise<boolean>
 
-function readLegacyHeader(root: string): { id: string; name: string } | null {
-  const file = resolveWorkspaceRelativePath(root, 'project.json')
-  if (!fs.existsSync(file) || !fs.statSync(file).isFile()) return null
-  try {
-    const raw = readJsonFile(file) as Record<string, unknown> | null
-    if (typeof raw?.id === 'string' && typeof raw.name === 'string' && ('payload' in raw || typeof raw.version === 'number')) {
-      return { id: raw.id, name: raw.name }
-    }
-  } catch { /* A folder can contain an unrelated project.json. */ }
-  return null
-}
-
 function hasProject(root: string) {
-  return hasWorkspaceManifest(root) || Boolean(readLegacyHeader(root))
+  if (hasWorkspaceManifest(root)) return true
+  if (hasStandaloneProjectFile(root)) throw new Error(desktopT('workspace.unsupportedFormat'))
+  return false
 }
 
 export function findExtractedProjectFolder(selected: string): string | null {
@@ -43,9 +32,7 @@ export function findExtractedProjectFolder(selected: string): string | null {
 
 function readTransferHeader(root: string) {
   try {
-    const header = hasWorkspaceManifest(root)
-      ? normalizeWorkspaceProjectRecord(readJsonFile(workspaceProjectFile(root)))
-      : readLegacyHeader(root)
+    const header = normalizeWorkspaceProjectRecord(readJsonFile(workspaceProjectFile(root)))
     if (header && header.id.trim() === header.id && header.id && !invalidFilenameCharacter.test(header.id)
         && !/[. ]$/.test(header.id) && !/^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(header.id)) return header
   } catch { /* Surface a single readable format error. */ }
@@ -54,7 +41,6 @@ function readTransferHeader(root: string) {
 
 function registerFolder(root: string, deps: WorkspaceRepositoryDeps, imported: boolean) {
   const file = workspaceProjectFile(root)
-  if (!fs.existsSync(file) && !migrateLegacyProjectFolder(root, true)) throw new Error(desktopT('workspace.invalidPackage'))
   const raw = readJsonFile(file) as Record<string, unknown>
   // Keep sidecars, backups, embedded references and future manifest fields intact.
   const installed = { ...raw, lastKnownRootPath: root, ...(imported && raw.draft === true ? { draft: false } : {}) }

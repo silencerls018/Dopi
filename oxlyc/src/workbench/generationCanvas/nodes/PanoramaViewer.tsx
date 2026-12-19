@@ -7,6 +7,7 @@ import { IconCamera, IconMaximize, IconX } from '@tabler/icons-react'
 import { OxlycImage } from '../../../design/media'
 import { cn } from '../../../utils/cn'
 import { WorkbenchIconButton } from '../../../design/workbenchActions'
+import { useBodyScrollLock } from '../../../ui/useBodyScrollLock'
 import { toast } from '../../../ui/toast'
 import i18n from '../../../i18n'
 
@@ -504,22 +505,16 @@ export default function PanoramaViewer({
     return () => onEnterFullscreen?.(null)
   }, [onEnterFullscreen, openFullscreen])
 
+  useBodyScrollLock(fullscreen)
+
   React.useEffect(() => {
     if (!fullscreen) return undefined
-    const body = document.body
-    const root = document.documentElement
-    const previousBodyOverflow = body.style.overflow
-    const previousRootOverflow = root.style.overflow
-    body.style.overflow = 'hidden'
-    root.style.overflow = 'hidden'
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') setFullscreen(false)
     }
     document.addEventListener('keydown', handleKeyDown)
     return () => {
       document.removeEventListener('keydown', handleKeyDown)
-      body.style.overflow = previousBodyOverflow
-      root.style.overflow = previousRootOverflow
     }
   }, [fullscreen])
 

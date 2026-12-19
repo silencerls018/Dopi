@@ -1,4 +1,5 @@
 import type { AssistantArea, AssistantRoleId } from './assistantRoles'
+import type { A2aActivityEvent } from '../../../electron/shared/agentWork'
 
 export type CrewActivityTask = {
   id: string
@@ -36,16 +37,6 @@ export type CrewDirectorShotContext = {
   emotionalPressure: string
   audienceEffect: string
   visibleBeatChange: string
-}
-
-export type A2aCrewActivity = {
-  id: string
-  taskId: string
-  kind: 'a2a-request' | 'a2a-reply'
-  peer: string
-  sourceSessionId: string
-  content: string
-  at: number
 }
 
 type TimelineMessage = { id: string; role: string; createdAt?: number }
@@ -220,7 +211,7 @@ export function crewEventsFromTasks(
 }
 
 export function crewEventsFromA2a(
-  activity: readonly A2aCrewActivity[],
+  activity: readonly A2aActivityEvent[],
   input: { projectId: string; area: AssistantArea; roleId?: AssistantRoleId },
 ): CrewActivityEvent[] {
   const events: CrewActivityEvent[] = []

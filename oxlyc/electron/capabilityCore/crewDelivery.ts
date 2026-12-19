@@ -1,6 +1,7 @@
 import path from 'node:path'
 import fs from 'node:fs'
 import { randomUUID } from 'node:crypto'
+import { nextShotIndex } from '../shared/canvasNodeDefaults'
 import { arrangeCanvasDrafts, connectDraftAssets, createCanvasDraft, connectNodes, type CanvasSnapshot, type CanvasNode } from './canvasGraph'
 import type { ProjectGateway } from './gateway'
 import { validateSubmission, type Submission } from './crewDeliveryContract'
@@ -181,6 +182,7 @@ async function publish(state: CrewState, dir: string, gateway: ProjectGateway) {
   let snapshot: CanvasSnapshot = structuredClone(original)
   const key = scopeKey(state.scope)
   const nextNodeIds = { ...state.nodeIds }
+  let nextShot = nextShotIndex(original.nodes)
   let created = 0
   const issues = state.issues
   const upsert = (id: string, kind: string, title: string, prompt: string, metadata: Record<string, unknown>) => {
@@ -215,6 +217,8 @@ async function publish(state: CrewState, dir: string, gateway: ProjectGateway) {
     const meta = { ...metadata, ...(managed ? {crewManagedTitle: nextManagedTitle} : {}), crewKey: key, crewItemId: id, crewSourceHash: digest(prompt), crewSourcePrompt: prompt, crewSceneId: state.scope.sceneId, crewRunId: state.scope.runId }
     if (!node) {
       node = createCanvasDraft({ kind, title, prompt, meta })
+      // Art references and their translations share the board but never consume shot numbers.
+      if (kind === 'video') node.shotIndex = nextShot++
       snapshot.nodes.push(node)
       created++
     } else {

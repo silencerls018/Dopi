@@ -166,7 +166,7 @@ export function registerNativeCanvasIpc(deps: NativeCanvasIpcDeps = {}): void {
       const canvas = textField(input, 'canvasId', 200)
       const thread = textField(input, 'threadId', 200)
       if (projectIdFromUrl(event.sender.getURL()) !== id) return false
-      // Use the read-only registry. projectDirById can create the default root or migrate a legacy project.
+      // Use the read-only registry to avoid scanning other projects or rebuilding summary caches.
       const root = deps.projectRoot ? deps.projectRoot(id) : findRecentWorkspace(getSettingsRoot(), id)?.rootPath
       if (!root) return false
       const record = readExistingNativeCanvasSession({ projectRoot: root, projectId: id, canvasId: canvas, threadId: thread, agent: 'doubao' })

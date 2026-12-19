@@ -4,7 +4,7 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 import '../../i18n'
-import { CrewActivityFeed } from './crewActivity'
+import { OxlycMarkdown } from '../common/OxlycMarkdown'
 
 function source(relativePath: string): string {
   return fs.readFileSync(path.resolve(__dirname, relativePath), 'utf8')
@@ -35,17 +35,8 @@ describe('chat text wrapping', () => {
     expect(css).toMatch(/\.canvas-assistant__messages\s*>\s*\*\s*\{[^}]*flex-shrink:\s*0/)
   })
 
-  it('renders the human summary as separated paragraphs', () => {
-    const html = renderToStaticMarkup(createElement(CrewActivityFeed, {
-      events: [{
-        id: 'reply', kind: 'reply', fromRoleId: 'cinematographer', toRoleId: 'film-director',
-        title: 'shot list', status: 'done', at: 1,
-        content: JSON.stringify({ schema: 'cinematography-handoff/v2', cuts: [{ cut_id: 'CUT-01' }] }),
-      }],
-    }))
-    const summary = html.split('data-human-readable-crew-summary="true"')[1]
-
-    expect(summary).toContain('gap-2.5')
-    expect(summary).toMatch(/<\/p><p\b[^>]*>[^<]*CUT-01/)
+  it('keeps paragraph breaks in compact assistant replies', () => {
+    const html = renderToStaticMarkup(createElement(OxlycMarkdown, { compact: true, children: '镜头清单\n\nCUT-01' }))
+    expect(html).toMatch(/镜头清单<\/p>\s*<p\b[^>]*>CUT-01/)
   })
 })

@@ -140,7 +140,7 @@ export type DesktopBridge = DesktopMediaBridge & {
     diagnose?: (projectId: string) => Promise<{
       projectId: string
       rootPath?: string
-      status: 'ok' | 'not-registered' | 'missing-folder' | 'missing-manifest' | 'corrupt-manifest' | 'id-mismatch'
+      status: 'ok' | 'not-registered' | 'missing-folder' | 'missing-manifest' | 'unsupported-format' | 'corrupt-manifest' | 'id-mismatch'
       recoverable: boolean
       backupAvailable: boolean
     }>
@@ -508,74 +508,7 @@ export type DesktopBridge = DesktopMediaBridge & {
   /** 看板 Agent 工作状态（横幅用）：谁在干活 / 谁干完了。 */
   kanban?: {
     desktopApi?: (request: Record<string, unknown>) => Promise<unknown>
-    agentStatus: (projectId?: string) => Promise<{
-      ok: boolean
-      agents: import('../../electron/shared/agentWork').AgentWorkStatus[]
-      a2aEvents?: Array<{
-        id: string
-        taskId: string
-        kind: 'a2a-request' | 'a2a-reply'
-        peer: string
-        sourceSessionId: string
-        content: string
-        at: number
-      }>
-      promptExports?: Array<{
-        boardId: string
-        taskId: string
-        projectId: string
-        state: 'saved' | 'retrying' | 'blocked'
-        destinations: {
-          project: { path: string | null; state: 'saved' | 'retrying' | 'blocked'; error?: string; updatedAt?: number }
-          desktop: { path: string | null; state: 'saved' | 'retrying' | 'blocked'; error?: string; updatedAt?: number }
-        }
-        attempts: number
-        nextRetryAt?: number
-        lastError?: string
-        updatedAt: number
-      }>
-      botUsage?: import('../../electron/shared/desktopBotUsage').DesktopBotUsage
-      runUsage?: {
-        current?: {
-          runId: string
-          startedAt: number
-          finished: boolean
-          inputTokens: number
-          outputTokens: number
-          totalTokens: number
-          deltaTokens?: number
-          roles: Array<{
-            assignee: string
-            displayName: string
-            inputTokens: number
-            outputTokens: number
-            totalTokens: number
-            deltaTokens?: number
-          }>
-        }
-        previous?: {
-          runId: string
-          startedAt: number
-          finished: boolean
-          inputTokens: number
-          outputTokens: number
-          totalTokens: number
-          deltaTokens?: number
-          roles: Array<{
-            assignee: string
-            displayName: string
-            inputTokens: number
-            outputTokens: number
-            totalTokens: number
-            deltaTokens?: number
-          }>
-        }
-      }
-      dbMtimeMs: number
-      activityMtimeMs?: number
-      fetchedAt: number
-      warning?: string
-    }>
+    agentStatus: (projectId?: string) => Promise<import('../../electron/shared/agentWork').AgentWorkStatusPayload>
     agentStatusMtime: () => Promise<number>
     stopTask: (payload: {
       boardId?: string

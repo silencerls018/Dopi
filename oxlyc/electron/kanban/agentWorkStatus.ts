@@ -17,10 +17,9 @@ import path from "node:path";
 
 import { resolveManagedHermesLaunch } from "../ai/hermes/runtimeManager";
 import { hermesRoot } from "../ai/hermes/hermesHome";
-import type { A2aActivityEvent } from "./a2aActivity";
 import { promptExportKanbanMtimeMs, resolvePromptExportKanbanBoard } from "./promptExportRuntime";
 import { supersededCrewTaskIds } from './crewTaskSupersession';
-import type { AgentTokenUsage, AgentWorkDiagnostic, AgentWorkEvent, AgentWorkStatus } from '../shared/agentWork';
+import type { AgentTokenUsage, AgentWorkDiagnostic, AgentWorkEvent, AgentWorkSnapshot, AgentWorkStatus } from '../shared/agentWork';
 export type { AgentBotWork, AgentTaskDetail, AgentTokenUsage, AgentWorkDiagnostic, AgentWorkEvent, AgentWorkStatus } from '../shared/agentWork';
 import { AGENT_STATUS_SNAPSHOT } from './agentStatusSnapshot';
 import { stopWorkerPython } from './stopWorker';
@@ -398,14 +397,7 @@ export function kanbanDbMtimeMs(opts: { homeDir?: string; env?: NodeJS.ProcessEn
 }
 
 export type AgentWorkStatusResult =
-  | {
-      ok: true;
-      agents: AgentWorkStatus[];
-      dbMtimeMs: number;
-      fetchedAt: number;
-      a2aEvents?: A2aActivityEvent[];
-      activityMtimeMs?: number;
-    }
+  | (AgentWorkSnapshot & { ok: true })
   | { ok: false; error: string };
 
 export type AgentWorkStatusOptions = {

@@ -1,24 +1,10 @@
+import { reloadRendererWindow } from './reloadRendererWindow'
 import React from 'react'
 import i18n from '../i18n'
 import { AuthorSupport } from './support/AuthorSupport'
 
 type Props = { children: React.ReactNode }
 type State = { error: Error | null; info: string }
-type DesktopReloadBridge = { oxlycDesktop?: { app?: { hardReloadWindow?: () => void } } }
-
-function reloadRendererWindow(): void {
-  try {
-    const hardReloadWindow = (window as unknown as DesktopReloadBridge).oxlycDesktop?.app?.hardReloadWindow
-    if (hardReloadWindow) {
-      hardReloadWindow()
-      return
-    }
-  } catch {
-    /* fall back to browser reload */
-  }
-  window.location.reload()
-}
-
 /**
  * 根 ErrorBoundary（多维审计 P0-8）：渲染层任意抛错时，给可读兜底 + 可复制错误，
  * 而不是整屏白让用户/维护者盲修。错误同时打到主进程崩溃日志（若桥可用）。

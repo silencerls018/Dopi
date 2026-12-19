@@ -4,7 +4,7 @@ import { emitCanvasGesture } from '../generationCanvas/events/canvasEventEmitter
 import { checkpointRemovedMedia } from '../generationCanvas/events/canvasUndoJournal'
 import type { GenerationCanvasNode, GenerationCanvasSnapshot } from '../generationCanvas/model/generationCanvasTypes'
 import { excludeTransferredNodes } from '../generationCanvas/model/graphOps'
-import { isShotNumberedNode } from '../generationCanvas/model/shotNumbering'
+import { isShotNumberedNode } from '../../../electron/shared/canvasNodeDefaults'
 import { unlinkDeletedAsset, type LibraryRemoval } from '../generationCanvas/model/unlinkDeletedAsset'
 import { useGenerationCanvasStore } from '../generationCanvas/store/generationCanvasStore'
 import { normalizeStoreSnapshot } from '../generationCanvas/store/canvasSnapshotNormalizer'

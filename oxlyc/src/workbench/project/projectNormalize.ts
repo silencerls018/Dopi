@@ -5,7 +5,6 @@ import {
   workbenchProjectPayloadSchema,
   workbenchProjectRecordSchema,
   type WorkbenchProjectPayload,
-  type WorkbenchProjectRecordLegacy,
   type WorkbenchProjectRecordV1,
   type WorkbenchProjectSummary,
 } from './projectRecordSchema'
@@ -51,26 +50,6 @@ export function normalizeSummary(input: unknown): WorkbenchProjectSummary | null
   }
 }
 
-function normalizeLegacyRecord(input: unknown): WorkbenchProjectRecordLegacy | null {
-  if (!input || typeof input !== 'object') return null
-  const raw = input as Record<string, unknown>
-  const id = typeof raw.id === 'string' ? raw.id.trim() : ''
-  const name = typeof raw.name === 'string' ? raw.name.trim() : ''
-  const createdAt = typeof raw.createdAt === 'number' && Number.isFinite(raw.createdAt) ? raw.createdAt : null
-  const updatedAt = typeof raw.updatedAt === 'number' && Number.isFinite(raw.updatedAt) ? raw.updatedAt : null
-  if (!id || !name || createdAt == null || updatedAt == null) return null
-  return {
-    id,
-    name,
-    createdAt,
-    updatedAt,
-    ...(typeof raw.thumbStyle === 'string' && raw.thumbStyle.trim() ? { thumbStyle: raw.thumbStyle.trim() } : {}),
-    workbenchDocument: raw.workbenchDocument,
-    timeline: raw.timeline,
-    generationCanvas: raw.generationCanvas,
-  }
-}
-
 export function normalizePayload(input: unknown): WorkbenchProjectPayload {
   const parsed = workbenchProjectPayloadSchema.safeParse(input)
   if (!parsed.success) {
@@ -94,52 +73,27 @@ export function normalizePayload(input: unknown): WorkbenchProjectPayload {
   }
 }
 
-/**
- * True when the raw record carries any persisted creation content. A workspace
- * that was initialized by "打开文件夹" on an existing folder (but never saved)
- * has a minimal manifest payload (just `{ rootPath }`) and none of these fields.
- */
-function recordHasPersistedContent(raw: unknown): boolean {
+// A folder can be renamed before its first canvas is saved. A rename increments revision.
+function isEmptyWorkspace(raw: unknown, id: string): boolean {
   if (!raw || typeof raw !== 'object') return false
-  const rec = raw as Record<string, unknown>
-  const containers: Array<Record<string, unknown> | undefined> = [
-    rec,
-    rec.payload && typeof rec.payload === 'object' ? (rec.payload as Record<string, unknown>) : undefined,
-  ]
-  return containers.some((container) =>
-    Boolean(container && (container.workbenchDocument || container.timeline || container.generationCanvas)),
-  )
+  const record = raw as Record<string, unknown>
+  if (record.version !== 2 || record.id !== id) return false
+  if ('generationCanvas' in record || 'timeline' in record || 'workbenchDocument' in record) return false
+  const payload = record.payload
+  if (payload === undefined) return (record.revision ?? 0) === 0
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return false
+  return Object.keys(payload).every(key => ['rootPath', 'name', 'id', 'draft', 'seedKey', 'parentPath'].includes(key))
 }
 
 export function normalizeRecord(summary: WorkbenchProjectSummary, raw: unknown): WorkbenchProjectRecordV1 {
-  const legacyParsed = workbenchProjectRecordSchema.safeParse(raw)
-  if (legacyParsed.success) {
-    return {
-      ...legacyParsed.data,
-      payload: normalizePayload(legacyParsed.data.payload),
-    }
+  const parsed = workbenchProjectRecordSchema.safeParse(raw)
+  if (parsed.success && parsed.data.id === summary.id) {
+    return { ...parsed.data, payload: normalizePayload(parsed.data.payload) }
   }
-  // Freshly-initialized workspace (existing folder opened via "打开文件夹",
-  // never saved): its manifest payload is minimal (just rootPath). Open it as
-  // an empty project with default payload instead of throwing 记录损坏 and
-  // failing to open silently.
-  if (!recordHasPersistedContent(raw)) {
-    return {
-      ...summary,
-      version: 1,
-      payload: createDefaultWorkbenchProjectPayload(),
-    }
+  if (isEmptyWorkspace(raw, summary.id)) {
+    return { ...summary, version: 1, payload: createDefaultWorkbenchProjectPayload() }
   }
-  const legacy = normalizeLegacyRecord(raw)
-  if (!legacy) {
-    throw new Error(i18n.t('runtime.project.corruptRecord', { id: summary.id }))
-  }
-  const payload = normalizePayload(legacy)
-  return {
-    ...summary,
-    version: 1,
-    payload,
-  }
+  throw new Error(i18n.t('runtime.project.corruptRecord', { id: summary.id }))
 }
 
 export function createProjectRecord(

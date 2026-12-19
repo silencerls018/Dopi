@@ -344,10 +344,13 @@ describe('capabilityCore/rpcServer', () => {
       const before = await rpc('canvas.read', { projectId }, token, headers)
       expect((before.body.result as { nodes: { id: string }[] }).nodes.map(node => node.id)).toEqual(['scene-two-node'])
       const added = await rpc('canvas.addNodes', { projectId, nodes: [{ kind: 'video', prompt: '第二场最终提示词' }] }, token, headers)
-      expect(added.body.ok).toBe(true)
+      expect(added.body.ok, JSON.stringify(added.body)).toBe(true)
       const payload = readProject(projectId)!.payload as { generationCanvas: { nodes: unknown[] }; generationCanvases: { id: string; snapshot: { nodes: unknown[] } }[] }
       expect(payload.generationCanvases[0].snapshot).toEqual(first)
       expect(payload.generationCanvases[1].snapshot.nodes).toHaveLength(2)
+      expect(payload.generationCanvases[1].snapshot.nodes[0]).toMatchObject({
+        id: 'scene-two-node', position: { x: 0, y: 0 }, prompt: '第二场原文',
+      })
       expect(payload.generationCanvas).toEqual(payload.generationCanvases[1].snapshot)
       const reopened = await rpc('canvas.read', { projectId }, token, headers)
       expect((reopened.body.result as { nodes: unknown[] }).nodes).toHaveLength(2)

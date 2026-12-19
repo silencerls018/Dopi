@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
 import { parse } from 'yaml';
+import { app } from 'electron';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { createHash } from 'node:crypto';
@@ -53,6 +54,40 @@ it('sets a native launch language only when missing and keeps explicit language 
   const other = path.join(path.dirname(home), 'other');
   seedProjectBotProfile(source, other, undefined, undefined, 'zh');
   expect(parse(fs.readFileSync(path.join(other, 'config.yaml'), 'utf8')).display.language).toBe('fr');
+});
+
+it('seeds the native webapp per role and preserves independent project languages across a runtime update', async () => {
+  const { root } = fixture();
+  vi.stubEnv('HERMES_HOME', path.join(root, 'global'));
+  vi.stubEnv('OXLYC_HERMES_PROFILE', 'oxlyc');
+  const primary = path.join(root, 'global/profiles/oxlyc');
+  fs.mkdirSync(primary, { recursive: true });
+  fs.writeFileSync(path.join(primary, 'config.yaml'), 'model: original\n');
+  const languages = vi.spyOn(app, 'getPreferredSystemLanguages').mockReturnValue(['zh-HK', 'en']);
+  try {
+    const launch = { command: '/managed/python', args: ['-m'], pythonPathEntry: '/source/v1' };
+    vi.mocked(resolveManagedHermesLaunch).mockReturnValue(launch);
+    const scope = (id: string) => ({ id, dir: path.join(root, id), storage: '' });
+    const file = (id: string, profile: string) => path.join(projectBotProfileHome(scope(id), profile), 'config.yaml');
+    const config = (id: string, profile: string) => parse(fs.readFileSync(file(id, profile), 'utf8'));
+    const locales = (id: string) => ['default', 'oxlyc', 'film-director'].map(profile => config(id, profile).display.language);
+    await ensureProjectBotHome(scope('first'));
+    expect(locales('first')).toEqual(['zh-hant', 'zh-hant', 'zh-hant']);
+    for (const [profile, language] of [['default', 'en'], ['film-director', 'ja']]) {
+      const changed = config('first', profile);
+      changed.display.language = language;
+      fs.writeFileSync(file('first', profile), JSON.stringify(changed));
+    }
+    languages.mockReturnValue(['zh-CN']);
+    vi.mocked(resolveManagedHermesLaunch).mockReturnValue({ ...launch, pythonPathEntry: '/source/v2' });
+    await ensureProjectBotHome(scope('first'));
+    await ensureProjectBotHome(scope('second'));
+    expect(locales('first')).toEqual(['en', 'zh', 'ja']);
+    expect(locales('second')).toEqual(['zh', 'zh', 'zh']);
+    expect(fs.readFileSync(path.join(primary, 'config.yaml'), 'utf8')).toBe('model: original\n');
+  } finally {
+    languages.mockRestore();
+  }
 });
 
 it('allocates the project Webapp independently and preserves an existing project listener', () => {

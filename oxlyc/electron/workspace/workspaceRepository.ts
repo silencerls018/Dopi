@@ -1,8 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { readJsonFile, writeJsonFileAtomic } from "../jsonFile";
-import { migrateLegacyProjectFolder } from "./legacyProjectMigration";
-import { initializeWorkspace, readWorkspaceManifest, readWorkspaceManifestSummary, writeWorkspaceManifest } from "./workspaceManifest";
+import { hasStandaloneProjectFile, initializeWorkspace, readWorkspaceManifest, readWorkspaceManifestSummary, writeWorkspaceManifest } from "./workspaceManifest";
 import {
   backfillWorkspaceOrigins,
   findRecentWorkspace,
@@ -34,6 +33,7 @@ export type WorkspaceProjectDiagnosticStatus =
   | "ok"
   | "not-registered"
   | "missing-folder"
+  | "unsupported-format"
   | "missing-manifest"
   | "corrupt-manifest"
   | "id-mismatch";
@@ -74,16 +74,20 @@ export function diagnoseWorkspaceProject(
   }
   const backupAvailable = Boolean(readValidProjectRecord(workspaceProjectBackupFile(rootPath), id));
   const manifestPath = workspaceProjectFile(rootPath);
+  const unsupported = { projectId: id, rootPath, status: "unsupported-format" as const, recoverable: false, backupAvailable };
   if (!fs.existsSync(manifestPath)) {
+    if (!backupAvailable && hasStandaloneProjectFile(rootPath)) return unsupported;
     return { projectId: id, rootPath, status: "missing-manifest", recoverable: backupAvailable, backupAvailable };
   }
   try {
-    const parsed = workspaceProjectRecordSchema.safeParse(readJsonFile(manifestPath));
+    const raw = readJsonFile(manifestPath);
+    if (raw && typeof raw === "object" && "version" in raw && raw.version !== 2) return unsupported;
+    if (raw && typeof raw === "object" && "id" in raw && typeof raw.id === "string" && raw.id && raw.id !== id) {
+      return { projectId: id, rootPath, status: "id-mismatch", recoverable: false, backupAvailable };
+    }
+    const parsed = workspaceProjectRecordSchema.safeParse(raw);
     if (!parsed.success) {
       return { projectId: id, rootPath, status: "corrupt-manifest", recoverable: backupAvailable, backupAvailable };
-    }
-    if (parsed.data.id !== id) {
-      return { projectId: id, rootPath, status: "id-mismatch", recoverable: backupAvailable, backupAvailable };
     }
     return { projectId: id, rootPath, status: "ok", recoverable: false, backupAvailable };
   } catch {
@@ -174,22 +178,6 @@ function withoutPayload(
   };
 }
 
-function hasLegacyProjectFile(rootPath: string): boolean {
-  try {
-    const filePath = path.join(path.resolve(rootPath), "project.json");
-    return fs.existsSync(filePath) && fs.statSync(filePath).isFile();
-  } catch {
-    return false;
-  }
-}
-
-function readManifestOrMigrateLegacy(rootPath: string): WorkspaceProjectRecordV2 | null {
-  const manifest = readWorkspaceManifest(rootPath);
-  if (manifest) return manifest;
-  if (!hasLegacyProjectFile(rootPath)) return null;
-  return migrateLegacyProjectFolder(rootPath);
-}
-
 export function createWorkspaceProject(
   input: { rootPath: string; record: unknown; origin?: WorkspaceOrigin },
   deps: WorkspaceRepositoryDeps,
@@ -271,7 +259,7 @@ export function readWorkspaceProject(projectId: string, deps: WorkspaceRepositor
   if (!entry || entry.missing) {
     return null;
   }
-  const manifest = readManifestOrMigrateLegacy(entry.rootPath);
+  const manifest = readWorkspaceManifest(entry.rootPath);
   if (!manifest || manifest.id !== projectId) {
     return null;
   }
@@ -408,8 +396,7 @@ export function resolveWorkspaceProjectDir(projectId: string, deps: WorkspaceRep
   }
   // Asset/cache lookups need identity, not the full canvas payload. The summary
   // validates the manifest signature and rebuilds itself after external changes.
-  const manifest = readWorkspaceManifestSummary(entry.rootPath) ??
-    (hasLegacyProjectFile(entry.rootPath) ? readManifestOrMigrateLegacy(entry.rootPath) : null);
+  const manifest = readWorkspaceManifestSummary(entry.rootPath);
   if (!manifest || manifest.id !== projectId) {
     return null;
   }

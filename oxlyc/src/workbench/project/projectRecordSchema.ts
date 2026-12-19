@@ -9,11 +9,7 @@ import { storyboardPlanSchema, type StoryboardPlan } from '../generationCanvas/a
 import { cloneBuiltinCategories, projectCategorySchema, type ProjectCategory } from './projectCategories'
 import { directorPromptArchiveEntrySchema, type DirectorPromptArchiveEntry } from '../creation/directorPromptArchive'
 
-// Persisted records come in two shapes that carry an identical `payload`:
-//   v1 = legacy single-file project.json
-//   v2 = workspace folder manifest (.oxlyc/project.json), adds lastKnownRootPath
-// The renderer keeps a single in-memory representation (version 1); both
-// persisted versions normalize into it, so we accept either tag here.
+// The current browser store and renderer use v1. Desktop manifests use v2.
 export const workbenchProjectRecordVersionSchema = z
   .union([z.literal(1), z.literal(2)])
   .transform(() => 1 as const)
@@ -61,13 +57,11 @@ export const workbenchProjectPayloadSchema = z.object({
   // 一律回工厂默认）全权负责。此处再用严格 z.object 当硬必填门是冗余且有害的——payload 只缺这两个
   // 可默认字段（画布内容完好）时会 safeParse 失败 → 整个项目硬抛「缺少必要字段」打不开。降为
   // z.unknown().optional()：缺失或 present-but-malformed 都交给 normalizer 降级，不再让项目锁死。
-  // generationCanvas（真实画布内容）保持必填——它是关键字段，缺它才走空项目兜底/上报。
+  // generationCanvas 是当前项目的必要字段。
   workbenchDocument: z.unknown().optional(),
   timeline: z.unknown().optional(),
-  // Keep project loading tolerant of legacy v0.5 category ids so the
-  // v5→v6 migration can run before the stricter canvas schema is enforced.
   generationCanvas: workbenchProjectGenerationCanvasPayloadSchema,
-  /** 项目内的独立场次画布；老项目缺省时由 generationCanvas 自动迁为“1-1”。 */
+  /** 项目内的独立场次画布；首次打开单画布时以 generationCanvas 建立“1-1”。 */
   generationCanvases: z.array(projectGenerationCanvasEntrySchema).optional(),
   audioAssetNames: z.record(z.string()).optional(),
   activeGenerationCanvasId: z.string().min(1).optional(),
@@ -160,17 +154,6 @@ export type ProjectGenerationCanvasEntry = {
 export type WorkbenchProjectRecordV1 = WorkbenchProjectSummary & {
   version: 1
   payload: WorkbenchProjectPayload
-}
-
-export type WorkbenchProjectRecordLegacy = {
-  id?: unknown
-  name?: unknown
-  createdAt?: unknown
-  updatedAt?: unknown
-  thumbStyle?: unknown
-  workbenchDocument?: unknown
-  timeline?: unknown
-  generationCanvas?: unknown
 }
 
 export function createDefaultWorkbenchProjectPayload(): WorkbenchProjectPayload {

@@ -157,7 +157,8 @@ export function ManualAssetPanel({ session, doc, loadError, initialScene, initia
           {(Object.keys(types) as DramaAssetCategory[]).map(key => {
             const Icon = types[key]
             return <button key={key} type="button" aria-pressed={key === category} onClick={() => {
-              if (key !== category) { setCategory(key); setVariant(''); setError('') }
+              setCategory(key)
+              if (key !== category) { setVariant(''); setError('') }
             }}><Icon size={17} aria-hidden="true" />{categoryNames[key]}</button>
           })}
         </div>}

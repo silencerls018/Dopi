@@ -6,6 +6,7 @@ const os = require('node:os');
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
 const { createRequire } = require('node:module');
+const { pathToFileURL } = require('node:url');
 const { execFileSync } = require('node:child_process');
 
 const packageRoot = path.resolve(process.argv[2]);
@@ -61,20 +62,26 @@ function verifyBot(resource) {
   }
 }
 
-app.whenReady().then(() => {
+app.whenReady().then(async () => {
   const requireApp = createRequire(path.join(archive, 'package.json'));
   const manifest = requireApp('./package.json');
   const imported = [];
   for (const name of Object.keys(manifest.dependencies)) {
-    const specifier = name === '@modelcontextprotocol/sdk' ? `${name}/client/index.js` : name;
+    // Match electron/files/pdfText.ts. PDF.js's browser entry needs a DOM.
+    const specifier = name === 'pdfjs-dist' ? 'pdfjs-dist/legacy/build/pdf.mjs'
+      : name === '@modelcontextprotocol/sdk' ? `${name}/client/index.js` : name;
     const resolved = requireApp.resolve(specifier);
     assert.ok(resolved.startsWith(archive + path.sep), `Dependency escaped package: ${name}`);
-    assert.ok(requireApp(specifier) !== undefined, `Could not import ${name}`);
+    if (name === 'pdfjs-dist') {
+      const pdf = await import(pathToFileURL(resolved).href);
+      assert.equal(typeof pdf.getDocument, 'function');
+    } else assert.ok(requireApp(specifier) !== undefined, `Could not import ${name}`);
     imported.push(name);
   }
   requireApp('./dist-electron/ai/hermes/officialGateway.cjs');
   for (const family of ['ffmpeg', 'ffprobe']) {
     const executable = requireApp(`@${family}-installer/${family}`).path.replace(/app\.asar([\\/])/, 'app.asar.unpacked$1');
+    assert.ok(fs.realpathSync(executable).startsWith(archive + '.unpacked' + path.sep), `External media binary: ${family}`);
     const output = execFileSync(executable, ['-version'], { encoding: 'utf8', windowsHide: true });
     assert.ok(output.toLowerCase().includes(family));
   }

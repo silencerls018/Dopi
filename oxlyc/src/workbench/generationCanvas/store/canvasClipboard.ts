@@ -2,7 +2,7 @@ import type { GenerationCanvasEdge, GenerationCanvasNode } from '../model/genera
 import { CLIPBOARD_OFFSET, createClipboardNodeId } from './canvasIds'
 import i18n from '../../../i18n'
 import { independentNodeCopy } from './independentNodeCopy'
-import { isShotNumberedNode, nextShotIndex } from '../model/shotNumbering'
+import { isShotNumberedNode, nextShotIndex } from '../../../../electron/shared/canvasNodeDefaults'
 import { positionInsertionBatch } from './positionInsertionBatch'
 import { getInsertionViewport } from './insertionViewport'
 import { reconcileAutomaticImageModes } from '../model/automaticImageMode'

@@ -13,6 +13,29 @@ import {
 } from './canvasGraph'
 
 describe('capabilityCore/canvasGraph', () => {
+  it('numbers only new shots in creation order with or without an interactive category', () => {
+    const original = { ...emptyCanvasSnapshot(), capabilityCanvasId: 'one', capabilityCategoryId: 'shots',
+      nodes: [{ id: 'existing', title: 'A', kind: 'image', position: { x: 0, y: 0 }, shotIndex: 7 }] }
+    const { nodes } = addNodes(original, [
+      { kind: 'image', x: 500, y: 300 }, { kind: 'text' },
+      { kind: 'image', meta: { referenceSheet: true } },
+      { kind: 'image', meta: { storyboardKeyframe: true } },
+      { kind: 'video', x: 0, y: 0 },
+    ]).snapshot
+    expect(nodes.map(n => n.shotIndex)).toEqual([7, 8, undefined, undefined, undefined, 9])
+    expect(nodes[0]).toEqual(original.nodes[0])
+    const custom = addNodes({ ...original, capabilityCategoryId: 'my-board' }, [{ kind: 'image' }]).snapshot.nodes[1]
+    expect(custom.categoryId).toBe('my-board')
+    expect(custom.shotIndex).toBeUndefined()
+    const fork = addNodes(original, [{ kind: 'image' }], 'cast').snapshot.nodes[1]
+    expect(fork.categoryId).toBe('cast')
+    expect(fork.shotIndex).toBeUndefined()
+    const other = addNodes({ ...emptyCanvasSnapshot(), capabilityCanvasId: 'two' },
+      ['scene', 'audio', 'character', 'shot', 'keyframe'].map(kind => ({ kind }))).snapshot
+    expect(other.nodes.map(n => n.categoryId)).toEqual(['scene', 'audio', 'cast', 'shots', 'shots'])
+    expect(other.nodes.map(n => n.shotIndex)).toEqual([undefined, undefined, undefined, 1, 2])
+  })
+
   it('keeps an independent writing instruction when revising the displayed body', () => {
     const built = addNodes(emptyCanvasSnapshot(), [{ kind: 'text', prompt: '第一场' }])
     built.snapshot.nodes[0].prompt = '接着写第二场'

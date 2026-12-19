@@ -5,7 +5,7 @@ import path from 'node:path'
 import { Worker } from 'node:worker_threads'
 import { ensureFilmProjectAgentsFile } from '../workspace/projectAgents'
 import { assessWorkspaceFolderSafety } from '../workspace/workspaceIpc'
-import { resolveWorkspaceRelativePath, workspaceProjectFile } from '../workspace/workspacePaths'
+import { workspaceProjectFile } from '../workspace/workspacePaths'
 import { findRecentWorkspace, relocateRecentWorkspace } from '../workspace/workspaceRegistry'
 import { readWorkspaceSummary, renameWorkspaceSummary } from '../workspace/workspaceSummary'
 import { ProjectFolderBusy, withProjectFolderMove } from './projectResetGuard'
@@ -21,6 +21,7 @@ const stageSource = `
   const { parentPort, workerData } = require('node:worker_threads')
   const { source, staged, id, name, rootPath } = workerData
   const record = JSON.parse(fs.readFileSync(source, 'utf8'))
+  if (record.version !== 2) throw Error('不支持此项目格式')
   if (record.id !== id) throw Error('项目标识已变化，请重新打开项目')
   const now = Date.now()
   const fields = { updatedAt: now, savedAt: now, revision: (record.revision || 0) + 1 }
@@ -76,8 +77,8 @@ export async function renameProject(id: string, rawName: string, deps: Workspace
   if (!assessWorkspaceFolderSafety(next).ok || path.dirname(next) !== path.dirname(previous)) throw new Error('此目录不能作为项目目录')
   verifyDestination(previous, next)
   hooks.checkActivity?.(id, previous)
-  const workspaceFile = workspaceProjectFile(previous)
-  const source = fs.existsSync(workspaceFile) ? workspaceFile : resolveWorkspaceRelativePath(previous, 'project.json')
+  const source = workspaceProjectFile(previous)
+  if (!fs.existsSync(source)) throw new Error('未找到当前版本的项目清单')
   const relative = path.relative(previous, source)
   const movedSource = path.join(next, relative)
   for (let attempt = 0; attempt < 4; attempt++) {
@@ -85,7 +86,7 @@ export async function renameProject(id: string, rawName: string, deps: Workspace
     const staged = path.join(path.dirname(previous), '.dopi-rename-' + nonce + '.tmp')
     const original = movedSource + '.' + nonce + '.previous'
     const stamp = signature(source)
-    const cached = source === workspaceFile ? readWorkspaceSummary(previous, () => null) : null
+    const cached = readWorkspaceSummary(previous, () => null)
     let moved = false, backedUp = false, boardMoved = false, committed = false
     const rollback = () => {
       if (backedUp) fs.renameSync(original, movedSource)

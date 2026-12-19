@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
-import { getArchetypeById, resolveArchetypeForModel, specializeArchetypeForVariant } from "./index";
+import { archetypeIdForModel } from "../../../electron/catalog/archetypeIdentity";
+import { getArchetypeById, MODEL_ARCHETYPES, resolveArchetypeForModel, specializeArchetypeForVariant } from "./index";
 
 // 钉死「通用第一」：同一个模型，经任意供应商接入，都解析到同一套档案 —— 解析器**不看 vendor**
 // （供应商无关识别是设计特性：seed-tts / 中转 Seedance 等档案就是给任意中转用的）。中转与内置家的
@@ -8,6 +9,23 @@ import { getArchetypeById, resolveArchetypeForModel, specializeArchetypeForVaria
 // 认不出的模型 → null（渲染层走通用回退）。'seedance-2' 不误命中 'seedance-2-fast'。
 
 describe("resolveArchetypeForModel — 供应商无关的识别桥", () => {
+  it("uses the same base identity in both processes for every public identifier", () => {
+    for (const key of new Set(MODEL_ARCHETYPES.flatMap(arch => arch.identifierPatterns))) {
+      for (const modelKey of [key, "models/" + key, " " + key.toUpperCase() + " ", "relay/" + key]) {
+        expect(resolveArchetypeForModel({ vendorKey: null, modelKey })?.id ?? null, modelKey)
+          .toBe(archetypeIdForModel(modelKey));
+      }
+    }
+  });
+
+  it("ranks full aliases over short matches and keeps provider-specific variant numbers scoped", () => {
+    const modelKey = "relay/Z-Image-Turbo";
+    const modelAlias = "models/Tongyi-MAI/Z-Image-Turbo";
+    expect(archetypeIdForModel(modelKey, modelAlias)).toBe("modelscope-image");
+    expect(resolveArchetypeForModel({ modelKey, modelAlias, vendorKey: null })?.id).toBe("modelscope-image");
+    expect(resolveArchetypeForModel({ modelKey: "5.0", vendorKey: "relay" })).toBeNull();
+  });
+
   it("显式 meta.archetypeId（我们 seed 的记录）直接命中", () => {
     const a = resolveArchetypeForModel({ modelKey: "bytedance/seedance-2", meta: { archetypeId: "seedance-2" } });
     expect(a?.id).toBe("seedance-2");

@@ -29,8 +29,6 @@ function electronEnv(extra = {}) {
 }
 
 function compileElectronMain() {
-  const gate = spawnSync(process.execPath, ['scripts/build-crew-gate.mjs'], { stdio: 'inherit', env: electronEnv() });
-  if (gate.status !== 0) process.exit(gate.status || 1);
   const result = spawnSync(process.execPath, [path.join(repoRoot, 'scripts/build-electron.mjs')], {
     stdio: "inherit",
     env: electronEnv(),

@@ -195,7 +195,7 @@ export type PlanCreateNodesArgs = {
    * 整批强制落进同一分类（用户拍板：一个分镜方案的角色/场景/镜头落在一起）。
    * 不设则按 kind 各归各类（cast/scene/shots）——agent 直接建卡仍走 kind 默认。
    * 设 'shots'：角色/场景与镜头同处「分镜」视图，参考边同屏可见可连、谁没生成一眼看到，
-   * 且不破坏编号（character/scene kind 不参与 shotIndex，见 model/shotNumbering.ts）。
+   * 且不破坏编号（character/scene kind 不参与 shotIndex，见 shared/canvasNodeDefaults.ts）。
    */
   groupCategoryId?: BuiltinCanvasCategoryId
 }

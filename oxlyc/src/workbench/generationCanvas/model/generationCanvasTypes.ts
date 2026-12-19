@@ -10,40 +10,10 @@ export type { GenerationNodeKind } from './generationNodeKinds'
 // 刻意独立于 error：① 不进红色错误桶误导用户 ② 批量/下游逻辑不把它当真失败传染。
 export type GenerationNodeStatus = 'idle' | 'queued' | 'running' | 'success' | 'error' | 'recoverable'
 
+export { CATEGORY_IDS, getDefaultCategoryForNodeKind, type BuiltinCanvasCategoryId } from '../../../../electron/shared/canvasNodeDefaults'
 
-
-export const CATEGORY_IDS = ['shots', 'cast', 'scene', 'prop', 'audio'] as const
-
-/** 内置 5 分类 id（闭合）。自定义顶层分类用任意字符串 id，故 CategoryId 放宽为 string。 */
-export type BuiltinCanvasCategoryId = (typeof CATEGORY_IDS)[number]
-
+/** 自定义分类可使用任意字符串标识。 */
 export type CategoryId = string
-
-/**
- * 按 kind 推断节点默认所属分类——kind→分类的唯一真相源。
- * 创建（默认画布/手动添加/agent 工具）与迁移（projectCategoryMigration）共用本函数；
- * 此前两处各持一份映射且互相矛盾（text 在迁移侧被判 null 删除），是「新建空白项目
- * 走 legacy 迁移并删默认节点」的根因（2026-06-13 审计 A4）。
- * - character → 'cast'（角色）
- * - scene / panorama / scene3d → 'scene'（场景资产）
- * - 其余（image/video/keyframe/shot/output/text…）→ 'shots'（分镜）
- * prop/audio 无独占 kind，由各自创建流程显式指定，不在此推断。
- */
-export function getDefaultCategoryForNodeKind(kind: GenerationNodeKind): BuiltinCanvasCategoryId {
-  switch (kind) {
-    case 'character':
-      return 'cast'
-    case 'scene':
-    case 'panorama':
-    case 'scene3d':
-    case 'model3d':
-      return 'scene'
-    case 'audio':
-      return 'audio'
-    default:
-      return 'shots'
-  }
-}
 
 export type GenerationNodeProgress = {
   runId?: string
@@ -105,9 +75,6 @@ export type GenerationCanvasNode = {
   meta?: Record<string, unknown>
   /**
    * Phase E: category this node belongs to within the project's directory tree.
-   * Legacy v0.4 nodes have no value here; the project loader normalizes them
-   * via projectCategoryMigration (E4). Optional for backward compat; after v0.6
-   * normalization every node should have a categoryId.
    */
   categoryId?: CategoryId
   groupId?: string
@@ -128,11 +95,7 @@ export type GenerationCanvasNode = {
    * 与 derivedFrom 不同，这是同分类血缘链（V1 → V2 → V3），UI 不显示"独立副本"角标。
    */
   regeneratedFrom?: string
-  /**
-   * E.2C-15 新增：分镜分类自动编号（仅 shots 分类用）。
-   * 由 store selector 按 (categoryId='shots', position.y 升序) 计算并写入。
-   * 拖动后重新计算。其它分类节点不写入此字段。
-   */
+  /** 创建或移入分镜时分配，移动位置不改变镜号。 */
   shotIndex?: number
   /**
    * E.2C-15 新增：节点渲染样式分发 key。

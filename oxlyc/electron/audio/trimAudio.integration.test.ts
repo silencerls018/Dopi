@@ -73,7 +73,7 @@ describe('real audio trimming', () => {
     const id = crypto.randomUUID()
     const root = path.join(temporary, 'rediscovered')
     fs.mkdirSync(path.join(root, '.oxlyc'), { recursive: true })
-    fs.writeFileSync(path.join(root, '.oxlyc', 'project.json'), JSON.stringify({ id, version: 2, name: '试音', payload: {} }))
+    fs.writeFileSync(path.join(root, '.oxlyc', 'project.json'), JSON.stringify({ id, version: 2, name: '试音', createdAt: 1, updatedAt: 1, payload: {} }))
     fs.copyFileSync(source.data.absolutePath, path.join(root, 'source.wav'))
     vi.stubEnv('OXLYC_PROJECTS_DIR', temporary)
     try {

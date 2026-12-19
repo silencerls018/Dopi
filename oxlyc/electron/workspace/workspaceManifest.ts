@@ -1,3 +1,4 @@
+import { desktopT } from "../i18n";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -12,6 +13,7 @@ import {
   workspaceAssetsImportedDir,
   workspaceExportsDir,
   workspaceOxlycDir,
+  workspaceProjectBackupFile,
   workspaceProjectFile,
 } from "./workspacePaths";
 import { normalizeWorkspaceProjectRecord, type WorkspaceProjectRecordV2 } from "./workspaceTypes";
@@ -20,11 +22,6 @@ import { readWorkspaceSummary, writeWorkspaceSummary, type WorkspaceManifestSumm
 function workspaceId(): string {
   return `workspace-${crypto.randomUUID()}`;
 }
-
-type TopLevelFieldsOptions = {
-  keys: string[];
-  stopBeforeKeys?: string[];
-};
 
 function isDataMediaUrl(value: unknown): value is string {
   return typeof value === "string" && /^data:(image|video|audio)\//i.test(value);
@@ -183,44 +180,8 @@ export function hasWorkspaceManifest(rootPath: string): boolean {
   return fs.existsSync(workspaceProjectFile(rootPath));
 }
 
-export function readProjectJsonFileWithEmbeddedMediaSlimming(
-  rootPath: string,
-  filePath: string,
-): unknown {
-  const raw = readJsonFile(filePath);
-  const stripped = stripSimpaiTransientRaw(raw);
-  const localized = localizeEmbeddedMediaUrls(rootPath, stripped.value);
-  if (stripped.changed || localized.changed) {
-    writeJsonFileAtomic(filePath, localized.value);
-    // Legacy migration has not written the new manifest yet. Its freshly
-    // localized files become referenced when writeWorkspaceManifest completes.
-    if (path.resolve(filePath) === workspaceProjectFile(rootPath)) cleanupOrphanedEmbeddedAssets(rootPath);
-  }
-  return localized.value;
-}
-
-export function readProjectJsonTopLevelFields(
-  filePath: string,
-  options: TopLevelFieldsOptions,
-): Record<string, unknown> | null {
-  const raw = readJsonFile(filePath);
-  const record = toProjectRecordObject(raw);
-  if (!record) return null;
-
-  const out: Record<string, unknown> = {};
-  for (const key of options.keys) {
-    if (Object.prototype.hasOwnProperty.call(record, key)) {
-      out[key] = record[key];
-    }
-  }
-  if (options.stopBeforeKeys?.length) {
-    for (const stopKey of options.stopBeforeKeys) {
-      if (Object.prototype.hasOwnProperty.call(record, stopKey)) {
-        break;
-      }
-    }
-  }
-  return out;
+export function hasStandaloneProjectFile(rootPath: string): boolean {
+  return fs.existsSync(path.join(rootPath, 'project.json'))
 }
 
 export function readWorkspaceManifest(rootPath: string): WorkspaceProjectRecordV2 | null {
@@ -230,9 +191,16 @@ export function readWorkspaceManifest(rootPath: string): WorkspaceProjectRecordV
     if (!fs.existsSync(filePath)) {
       return null;
     }
-    return normalizeWorkspaceProjectRecord(
-      canonicalizeProjectAssetReferences(rootPath, readProjectJsonFileWithEmbeddedMediaSlimming(rootPath, filePath)),
-    );
+    const raw = readJsonFile(filePath);
+    // Validate before materializing embedded data or touching any files.
+    normalizeWorkspaceProjectRecord(raw);
+    const stripped = stripSimpaiTransientRaw(raw);
+    const localized = localizeEmbeddedMediaUrls(rootPath, stripped.value);
+    if (stripped.changed || localized.changed) {
+      writeJsonFileAtomic(filePath, localized.value);
+      cleanupOrphanedEmbeddedAssets(rootPath);
+    }
+    return normalizeWorkspaceProjectRecord(canonicalizeProjectAssetReferences(rootPath, localized.value));
   } catch (error) {
     if (isWorkspaceBoundaryError(error)) {
       throw error;
@@ -275,12 +243,16 @@ export function initializeWorkspace(
   rootPath: string,
   input: { name?: string; payload?: unknown } = {},
 ): WorkspaceProjectRecordV2 {
-  ensureWorkspaceFolders(rootPath);
-  const existing = readWorkspaceManifest(rootPath);
-  if (existing) {
+  if (hasWorkspaceManifest(rootPath)) {
+    const existing = readWorkspaceManifest(rootPath);
+    if (!existing) throw new Error(desktopT("workspace.invalidPackage"));
+    ensureWorkspaceFolders(rootPath);
     return existing;
   }
-
+  // A missing manifest must never turn an existing backup into a blank workspace.
+  if (fs.existsSync(workspaceProjectBackupFile(rootPath))) throw new Error(desktopT("workspace.backupOnly"));
+  if (hasStandaloneProjectFile(rootPath)) throw new Error(desktopT("workspace.unsupportedFormat"));
+  ensureWorkspaceFolders(rootPath);
   const resolvedRoot = path.resolve(rootPath);
   const now = Date.now();
   const record: WorkspaceProjectRecordV2 = normalizeWorkspaceProjectRecord({

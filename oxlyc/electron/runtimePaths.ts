@@ -9,7 +9,6 @@ import { readProjectLocationSettings } from "./settings/projectLocationSettings"
 export { getSettingsRoot, SETTINGS_ROOT_ENV } from "./settings/settingsRoot";
 import { getSettingsRoot } from "./settings/settingsRoot";
 
-export const PROJECT_FILE = "project.json";
 export const PROJECT_ROOT_ENV = "OXLYC_PROJECTS_DIR";
 export const CATALOG_FILE = "model-catalog.json";
 export const SKILLS_ROOT_ENV = "OXLYC_SKILLS_DIR";

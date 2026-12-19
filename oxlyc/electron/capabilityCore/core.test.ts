@@ -938,6 +938,22 @@ describe('capabilityCore/core (磁盘网关：直写 project.json)', () => {
     expect(canvas.edges).toHaveLength(1)
     const shot = canvas.nodes.find((node) => node.id === ids[1])
     expect(shot?.prompt).toBe('电影感写实，黄昏光线')
+    expect((await createDiskGateway(project.id).readDoc()).nodes[1]).toMatchObject({ categoryId: 'shots', shotIndex: 1 })
+  })
+
+  it('persists new numbers on the active canvas without using another scene’s counter', async () => {
+    const { id } = createNamedProject('分场镜号')
+    const scene = (key: string, shotIndex: number) => ({
+      id: key, name: key, createdAt: 1, updatedAt: 1,
+      snapshot: { nodes: [{ id: key, kind: 'image', title: key, categoryId: 'shots', shotIndex, position: { x: 0, y: 0 } }], edges: [] },
+    })
+    const first = scene('1-1', 55), active = scene('1-2', 4)
+    saveProject(id, { payload: { generationCanvases: [first, active], activeGenerationCanvasId: active.id, generationCanvas: active.snapshot } })
+    await addProjectNodes(createDiskGateway(id), [{ kind: 'image' }, { kind: 'video' }], id)
+    const stored = createDiskGateway(id)
+    expect((await stored.readDoc(first.id)).nodes).toEqual(first.snapshot.nodes)
+    expect((await stored.readDoc(active.id)).nodes.map(n => n.shotIndex)).toEqual([4, 5, 6])
+    expect(readProject(id)?.payload).toMatchObject({ generationCanvas: { nodes: (await stored.readDoc()).nodes } })
   })
 
   it('方案门（Phase B）：≥2 节点弹门确认，批准落画布 / 拒绝不落回 cancelled / 单节点不弹', async () => {

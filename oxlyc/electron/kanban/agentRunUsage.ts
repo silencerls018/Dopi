@@ -1,21 +1,6 @@
-import type { AgentTokenUsage, AgentWorkStatus } from "./agentWorkStatus";
-
-export type CrewRunRoleUsage = AgentTokenUsage & {
-  assignee: string;
-  displayName: string;
-};
-
-export type CrewRunUsageSnapshot = AgentTokenUsage & {
-  runId: string;
-  startedAt: number;
-  finished: boolean;
-  roles: CrewRunRoleUsage[];
-};
-
-export type CrewRunUsageHistory = {
-  current?: CrewRunUsageSnapshot;
-  previous?: CrewRunUsageSnapshot;
-};
+import type {
+  AgentTokenUsage, AgentWorkStatus, CrewRunRoleUsage, CrewRunUsageSnapshot, CrewRunUsageHistory,
+} from '../shared/agentWork';
 
 type UsageTask = AgentWorkStatus["tasks"][number] & {
   assignee: string;

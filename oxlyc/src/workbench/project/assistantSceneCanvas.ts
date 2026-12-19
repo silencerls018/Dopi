@@ -11,7 +11,7 @@ import { hasVideoAssetSection, resolveVideoAssetPrompt } from './videoAssetPromp
 import type { VideoCatalogAsset } from './videoAssetCatalog'
 import { createGenerationNode, excludeTransferredNodes } from '../generationCanvas/model/graphOps'
 import { inheritVideoDurationFromTitle } from '../generationCanvas/nodes/videoDurationFromTitle'
-import { nextShotIndex } from '../generationCanvas/model/shotNumbering'
+import { nextShotIndex } from '../../../electron/shared/canvasNodeDefaults'
 import type { GenerationCanvasSnapshot, GenerationNodeResult } from '../generationCanvas/model/generationCanvasTypes'
 import { mergeGenerationResultHistory } from '../generationCanvas/model/generationResultHistory'
 import { resolveGroupInsertionDelta } from '../generationCanvas/store/resolveInsertionPosition'

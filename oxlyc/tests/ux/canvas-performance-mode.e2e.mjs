@@ -29,7 +29,7 @@ const nodes = ['image', 'video'].map((type, index) => ({
 }))
 const payload = { workbenchDocument: null, timeline: null, generationCanvas: { nodes, edges: [], selectedNodeIds: [], groups: [], canvasZoom: 1, canvasPan: { x: 0, y: 0 } } }
 const record = { id, name: '性能模式验证', version: 2, createdAt: 1, updatedAt: 1, revision: 1, lastKnownRootPath: project, ...payload, payload }
-for (const file of ['project.json', '.oxlyc/project.json']) fs.writeFileSync(path.join(project, file), JSON.stringify(record))
+fs.writeFileSync(path.join(project, '.oxlyc/project.json'), JSON.stringify(record))
 const app = await electron.launch({ executablePath: require('electron'), args: ['.', `--user-data-dir=${path.join(root, 'chromium')}`], cwd,
   env: { ...process.env, OXLYC_E2E: '1', OXLYC_E2E_ALLOW_MULTI_INSTANCE: '1', OXLYC_ELECTRON_USER_DATA_DIR: path.join(root, 'chromium'), OXLYC_SETTINGS_DIR: path.join(root, 'settings'), OXLYC_PROJECTS_DIR: projects } })
 try {

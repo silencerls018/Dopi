@@ -1,30 +1,18 @@
 import { uiText } from '../../../electron/i18n/uiText'
 import React from 'react'
-import { useCrewActivity } from '../ai/useCrewActivity'
-import {
-  persistActiveWorkbenchProjectNow,
-} from '../project/workbenchProjectSession'
+import type { CrewActivityEvent } from '../ai/crewActivityModel'
+import { persistActiveWorkbenchProjectNow } from '../project/workbenchProjectSession'
+import { hasDeliveryReceipt, saveDeliveryReceipt } from './crewDeliveryReceipts'
 import { deliverProductionDesignToCanvas, diagnoseProductionDesignCanvasPayload } from './productionDesignCanvasDelivery'
 import { isCrewCanvasDeliveryReady } from './crewCanvasDeliveryReady'
 import { useProjectTaskHistoryState } from '../project/projectTaskHistoryState'
 import { useToastStore } from '../../ui/toast'
 import { crewAssetSourceScope } from './crewAssetSourceLinks'
 
-const sessionReceipts = new Set<string>()
 const reportedFailures = new Map<string, string>()
 
 function receiptKey(projectId: string, eventId: string): string {
   return `oxlyc.production-design-canvas-delivered.v5:${projectId}:${eventId}`
-}
-
-function hasReceipt(key: string): boolean {
-  if (sessionReceipts.has(key)) return true
-  try { return window.localStorage.getItem(key) === '1' } catch { return false }
-}
-
-function saveReceipt(key: string): void {
-  sessionReceipts.add(key)
-  try { window.localStorage.setItem(key, '1') } catch { /* session receipt is enough */ }
 }
 
 function reportFailure(key: string, message: string, retry: () => void): void {
@@ -43,8 +31,7 @@ function clearFailure(key: string): void {
 }
 
 /** Deliver only after project hydration and persistence binding are both ready. */
-export function useProductionDesignCanvasDelivery(projectId: string): void {
-  const activity = useCrewActivity(projectId, 'creation')
+export function useProductionDesignCanvasDelivery(projectId: string, activity: readonly CrewActivityEvent[]): void {
   const [retry, setRetry] = React.useState(0)
 
   React.useEffect(() => {
@@ -61,17 +48,13 @@ export function useProductionDesignCanvasDelivery(projectId: string): void {
       }, 400)
     }
     const run = async () => {
-      if (!isCrewCanvasDeliveryReady(projectId)) {
-        retryLater()
-        return
-      }
       for (const event of activity) {
         if (!current()) return
         if (!isCrewCanvasDeliveryReady(projectId)) { retryLater(); return }
         if (event.projectId !== projectId) continue
         if (event.kind !== 'reply' || !['production-designer', 'art-director'].includes(event.fromRoleId)) continue
         const receipt = receiptKey(projectId, event.id)
-        if (hasReceipt(receipt)) continue
+        if (hasDeliveryReceipt(receipt)) continue
         const retryNow = () => { if (current()) setRetry((value) => value + 1) }
         const failure = (reason: string) => reportFailure(receipt, `美术“${event.title}”未落画布：${reason}`, retryNow)
         const diagnosis = diagnoseProductionDesignCanvasPayload(event.content)
@@ -92,7 +75,7 @@ export function useProductionDesignCanvasDelivery(projectId: string): void {
           const saved = await persistActiveWorkbenchProjectNow()
           if (!current()) return
           if (saved?.id === projectId && isCrewCanvasDeliveryReady(projectId)) {
-            saveReceipt(receipt)
+            saveDeliveryReceipt(receipt)
             clearFailure(receipt)
           } else {
             failure('节点尚未保存到当前项目，可重试保存')

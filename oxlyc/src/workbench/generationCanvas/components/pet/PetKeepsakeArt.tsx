@@ -1,4 +1,3 @@
-import React from 'react'
 import { PetJourneyArt, type JourneyKind } from './PetJourneyArt'
 
 export type KeepsakeKind = 'garden' | 'bunny' | 'sky' | 'studio' | 'dream' | 'berry' | JourneyKind

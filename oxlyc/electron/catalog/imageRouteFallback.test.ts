@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { chatImageFallbackOperation, matchesImageRouteDisabledText } from "./imageRouteFallback";
+import { chatImageFallbackOperation } from "./imageRouteFallback";
+import { matchesImageRouteDisabledText } from "./imageRouteMessage";
 import { NEWAPI_IMAGE_CREATE_OP, NEWAPI_IMAGE_EDIT_OP } from "./newapiTransport";
 import { VendorRequestError } from "../vendor/vendorHttp";
 

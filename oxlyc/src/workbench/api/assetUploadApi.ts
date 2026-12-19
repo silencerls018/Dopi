@@ -1,5 +1,5 @@
 import { getDesktopActiveProjectId } from '../../desktop/activeProject'
-import { getDesktopBridge, type DesktopBridge } from '../../desktop/bridge'
+import { requireDesktopRuntime } from '../../desktop/requireDesktopRuntime'
 import type { TaskKind } from './taskApi'
 
 export type WorkbenchAssetDto = {
@@ -26,12 +26,6 @@ export type UploadWorkbenchAssetMeta = {
   ownerNodeId?: string | null
   /** 资产分桶：用户上传='upload'（默认）；生成结果补救本地化='generated'（与主进程 localizeTaskAsset 同桶）。 */
   kind?: 'upload' | 'generated'
-}
-
-function requireDesktopRuntime(feature: string): DesktopBridge {
-  const desktop = getDesktopBridge()
-  if (!desktop) throw new Error(`${feature} requires the Electron desktop runtime`)
-  return desktop
 }
 
 function resolveProjectId(meta?: UploadWorkbenchAssetMeta): string {
