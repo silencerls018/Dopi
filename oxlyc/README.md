@@ -1,4 +1,4 @@
-![Dopi V6 · AI filmmaking workspace](docs/media/dopi-v6.svg)
+![Dopi V6 · AI filmmaking workspace — Yilan carries a lantern into the moonlit hall in The Tide Gate](docs/media/dopi-v6-en.jpg)
 
 <p align="center"><strong>Dopi is a desktop app for AI filmmaking. Storyboard, compare takes and add sound on one canvas.</strong></p>
 

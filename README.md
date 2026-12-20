@@ -1,4 +1,4 @@
-![Dopi V6 · AI 影视创作工作台](oxlyc/docs/media/dopi-v6.svg)
+![Dopi V6 · AI 影视创作工作台｜《潮汐之门》伊岚提灯走入月光下的大殿](oxlyc/docs/media/dopi-v6.jpg)
 
 <p align="center"><strong>Dopi 是一款 AI 影视创作软件。在一张画布上排分镜、试运镜、配声音。</strong></p>
 
