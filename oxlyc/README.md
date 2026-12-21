@@ -18,7 +18,7 @@
 
 **New in 1.0.0**　Right-click and drag across the waveform in the local player to loop a section. When trimming audio on the canvas or in the sound library, compare your selection with the original before saving a copy.
 
-![One character reference connected to five shots in The Tide Gate](docs/screenshots/canvas.jpg)
+![Yilan’s character reference and five connected shots in The Tide Gate](docs/screenshots/canvas-en.jpg)
 
 In *The Tide Gate*, Yilan carries a lantern into the great hall. Should the camera follow over her shoulder or tilt up from her reflection to the dome? Connect one reference image to two video nodes and compare the takes side by side.
 
@@ -47,9 +47,13 @@ On Windows x64, extract the full source to a local NTFS drive with at least 8 GB
 
 ### Turn a script into shots
 
-Drop your script into the assistant to list characters, sets and props, or pick an installed storyboarding skill to break down the scene. Already have a shot list? Lay out image or video nodes first. This step alone submits no generation jobs.
+In Settings → General, turn on **Canvas assistant · Pet mode**. Drag a script to the assistant and choose **Extract assets** to list characters, locations and props, or **Storyboard** to use an installed storyboarding skill.
 
-![Script shortcuts in the canvas assistant](docs/screenshots/assistant-script.png)
+Already have a shot list? Choose **Image nodes** or **Video nodes** to lay out the shots without submitting a generation job.
+
+<p align="center">
+  <img src="docs/screenshots/assistant-script-en.png" width="610" alt="The assistant offers shortcuts for Scene 3, including Extract assets and Storyboard">
+</p>
 
 Check the asset library by scene to see when Yilan picks up the lantern and which costumes are approved.
 
@@ -57,36 +61,64 @@ Check the asset library by scene to see when Yilan picks up the lantern and whic
 
 ### Try two camera moves
 
-Enable the assistant’s pet mode in Settings → General. Drag an image node to the assistant. The original stays on the canvas.
+Drag the image node to the assistant. The original stays on the canvas. Try this prompt.
 
 > Write two five-second camera moves. Follow Yilan over her shoulder in one. In the other, tilt up from her reflection to the dome. Keep the planet in the arch and the cool blue water in both. Show me the text first and wait for my choice before generating.
 
-![The assistant can describe the reference or refine its prompt](docs/screenshots/assistant.jpg)
+![The assistant has a reference image of the hall and a request for two camera moves](docs/screenshots/assistant-en.jpg)
 
 For several references, select the images and drag the **+** on the right of the selection to a video node. The model and reference mode determine how many images you can use.
 
-![Connect several references to one video node](docs/screenshots/batch-connect.png)
+![Drag the selection handle to connect three reference images to one video node](docs/screenshots/batch-connect-en.jpg)
 
 ### Check costs and sharing
 
-Hover over the generate button or focus it with the keyboard to see an estimate for supported jobs. The provider determines the final charge.
+Hover over Generate or use Tab to focus it. For supported jobs, the estimate covers all selected variations. The example shows 15 Tapies for three runs. The provider sets the final charge.
 
-![Estimated cost beside the generate button](docs/screenshots/cost.png)
+<p align="center">
+  <img src="docs/screenshots/cost-en.png" width="800" alt="An estimate of 15 Tapies for three runs">
+</p>
 
 Some estimates require uploading references or submitting content. [TapNow](docs/tapnow-integration.md) uploads references to your account’s default canvas, where other members may see them. Check permissions before sharing unpublished work. [Estimate coverage](docs/generation-cost-preview.md)
 
 ### Keep a line of dialogue
 
-Select a video and extract its audio. You can pick a track from a multitrack video. The original video and audio stay intact. Trim silence at the beginning and end, or drag the edges of the waveform. Preview the selection and save a copy.
-
-![Audio cleanup, music removal, noise reduction and reverb controls](docs/screenshots/audio-cleanup.png)
-
-Try audio cleanup to make speech clearer, or isolate the drums or bass under More. Dopi downloads the processing models as needed.
+Select a video and choose **Separate audio**. Dopi adds an audio node and leaves the original video and soundtrack intact. If the video has several audio tracks, choose the one with dialogue.
 
 <p align="center">
-  <img src="docs/screenshots/audio-stems.png" width="300" alt="Separate accompaniment, drums and bass">
-  <img src="docs/screenshots/audio-trim.png" width="503" alt="Preview and save a four-second selection">
+  <img src="docs/screenshots/audio-split-en.png" width="655" alt="Separate audio on the video toolbar">
 </p>
+
+Select the new audio node. **Clean voice** removes music and reduces noise. For room echo, try **De-reverb**. Dopi downloads the required models on first use.
+
+<p align="center">
+  <img src="docs/screenshots/audio-cleanup-en.png" width="765" alt="Audio node with Clean voice, De-reverb and the scissors button above the waveform">
+</p>
+
+Click the scissors next to **More** to open **Trim audio**. Click the waveform to listen or drag with the right mouse button from 2 to 6 seconds to select the four seconds shown below. Use **Trim silence** to remove quiet gaps at the start and end.
+
+If the project has characters, choosing Yilan fills in “Yilan Voice” as the clip name. Check the result with **Preview selection**, then choose **Save as new audio** to create a WAV file.
+
+<p align="center">
+  <a href="docs/screenshots/audio-trim-en.png"><img src="docs/screenshots/audio-trim-en.png" width="800" alt="A four-second selection from 2 to 6 seconds, named Yilan Voice. Click for full size."></a>
+</p>
+
+<details>
+<summary>Choosing a video track or isolating an instrument</summary>
+
+**Choose audio track** lists tracks already in the video. In this example, dialogue, score and waves were recorded on separate tracks.
+
+<p align="center">
+  <img src="docs/screenshots/audio-tracks-en.png" width="380" alt="Three audio tracks in the video, with dialogue on the first track">
+</p>
+
+For a single mixed recording, open **More** on the audio node to isolate drums, bass or an instrumental track. Dopi processes the clip locally and keeps the original.
+
+<p align="center">
+  <img src="docs/screenshots/audio-stems-en.png" width="358" alt="Music stems menu with Instrumental, Remove lead vocals, Isolate drums and Isolate bass">
+</p>
+
+</details>
 
 ## Agents and platforms
 
@@ -115,7 +147,7 @@ Open Settings → Models and services. Choose local agents and accounts for apps
 
 Connect Updream to a personal or team workspace, link an existing project or create one, and check the estimated credits before generating.
 
-![Updream workspace settings](docs/screenshots/updream.png)
+![Updream settings with Refresh status, API key and optional team ID](docs/screenshots/updream-en.png)
 
 **Models and workflows.** Connect a model with an API key or run a local ComfyUI workflow.
 
@@ -137,7 +169,7 @@ Use the lower-left controls to organize by workflow or asset type. You can undo 
 
 | Neon Harbor | Daybreak | Vesper Angel |
 | :---: | :---: | :---: |
-| ![Rain over the harbor](docs/screenshots/neon-harbor.jpg) | ![Petals and a portrait](docs/screenshots/daybreak.jpg) | ![Vesper Angel](public/canvas-scenes/vesper.webp) |
+| ![Rain over the harbor](docs/screenshots/neon-harbor.jpg) | ![Petals and a portrait](docs/screenshots/daybreak.jpg) | ![Vesper Angel](docs/screenshots/vesper.jpg) |
 
 ## Usage and licensing
 

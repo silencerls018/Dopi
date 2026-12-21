@@ -18,7 +18,7 @@
 
 **本次更新**　在本地播放器里用右键拖选波形，循环试听一段音乐。在画布或声音资产库里裁剪时，可以对照原音试听，再另存为新文件。
 
-![《潮汐之门》画布上，一张角色参考图连接五个分镜](oxlyc/docs/screenshots/canvas.jpg)
+![《潮汐之门》画布上，伊岚的角色参考图和五个分镜由彩色连线串起](oxlyc/docs/screenshots/canvas.jpg)
 
 《潮汐之门》里，伊岚提灯走进大殿。这一镜，跟在她肩后拍，还是从水中倒影看向穹顶？把同一张参考图连到两个视频节点，两版镜头就能并排比较。
 
@@ -47,9 +47,13 @@ Dopi 个人自用免费。第三方模型和算力可能收费，未显示估价
 
 ### 从剧本到分镜
 
-把剧本拖给画布助手，选「拆资产」整理角色、场景和道具，或选「拆分镜」调用已安装的分镜技能。已有分镜表？选「铺图片节点」或「铺视频节点」就能先排好镜头，这一步不会提交生成任务。
+在「设置 → 通用」打开「画布助手 · 宠物模式」。把剧本拖给画布助手，选「拆资产」整理角色、场景和道具，或选「拆分镜」调用已安装的分镜技能。
 
-![画布助手收到剧本后显示的快捷操作](oxlyc/docs/screenshots/assistant-script.png)
+已有分镜表？选「铺图片节点」或「铺视频节点」就能先排好镜头，这一步不会提交生成任务。
+
+<p align="center">
+  <img src="oxlyc/docs/screenshots/assistant-script.png" width="610" alt="画布助手收到《第三场》剧本后，显示拆资产、拆分镜和铺节点等操作">
+</p>
 
 在**全剧资产库**按场次对照角色造型。伊岚在哪一场提起铜灯、哪套造型已经定稿，一眼就能找到。
 
@@ -57,36 +61,64 @@ Dopi 个人自用免费。第三方模型和算力可能收费，未显示估价
 
 ### 用同一张图试两种运镜
 
-在「设置 → 通用」开启助手的宠物模式，把图片节点拖给助手，原图会留在画布上。试着让它写两版运镜。
+把「星穹大殿」图片节点拖给画布助手，原图会留在画布上。试着让它写两版运镜。
 
 > 给我写两版五秒运镜。一版从伊岚肩后跟拍，一版从水中倒影抬头看穹顶。都保留拱门里的行星和冷蓝色水面。先给我看文字，等我选好再生成。
 
-![把星穹大殿交给助手反推或优化提示词](oxlyc/docs/screenshots/assistant.jpg)
+![画布助手收到星穹大殿参考图和两版运镜要求](oxlyc/docs/screenshots/assistant.jpg)
 
 需要多张参考图时，框选图片，把选框右侧的「＋」拖到视频节点。能用几张图取决于模型和参考模式。
 
-![多张参考图一次连到同一个视频节点](oxlyc/docs/screenshots/batch-connect.png)
+![从选框右侧拖出连线，将三张参考图接到一个视频节点](oxlyc/docs/screenshots/batch-connect.jpg)
 
 ### 提交前看费用和素材去向
 
-鼠标悬停或用键盘聚焦生成按钮，支持估价的任务会显示预计总消耗。实际扣费以平台为准。
+将鼠标移到生成按钮上，或用 Tab 键选中它。支持估价的任务会显示预计总消耗。图中 15 Tapies 是三次生成的合计示例，实际扣费以平台为准。
 
-![生成按钮旁的预计消耗](oxlyc/docs/screenshots/cost.png)
+<p align="center">
+  <img src="oxlyc/docs/screenshots/cost.png" width="800" alt="生成按钮右侧显示三次生成的预计总消耗">
+</p>
 
 部分任务需要先上传素材或提交内容才能估价。[TapNow](oxlyc/docs/tapnow-integration.md) 会将参考图上传到账号的默认画布，其他成员可能看到。使用未公开素材前，请确认有权分享并查看[估价范围](oxlyc/docs/generation-cost-preview.md)。
 
 ### 留下想要的那句对白
 
-选中视频，点「分离音频」。多音轨视频可指定音轨，原视频和原声都会保留。在「裁剪音频」里去掉首尾静音，或拖动波形两端精确选段，试听后另存。
-
-![音频工具栏里的净化、去音乐、去噪音和去混响](oxlyc/docs/screenshots/audio-cleanup.png)
-
-对白听不清时，试试「一键净化」。想单独听鼓声或贝斯，展开「更多」分轨。首次使用会按需下载处理模型。
+选中视频，点「**分离音频**」。画布上会新增一个音频节点，原视频和原声都会保留。视频有多条音轨时，选含对白的那一条。
 
 <p align="center">
-  <img src="oxlyc/docs/screenshots/audio-stems.png" width="300" alt="分离伴奏、鼓声和贝斯">
-  <img src="oxlyc/docs/screenshots/audio-trim.png" width="503" alt="拖动波形两端，试听并另存四秒选段">
+  <img src="oxlyc/docs/screenshots/audio-split.png" width="505" alt="视频节点工具栏里的分离音频按钮">
 </p>
+
+选中新音频节点，点「一键净化」去除配乐、减轻噪声。回声太重时可用「去混响」。首次使用会按需下载模型。
+
+<p align="center">
+  <img src="oxlyc/docs/screenshots/audio-cleanup.png" width="660" alt="大殿对白的音频节点，波形上方是一键净化、去音乐、去噪音、去混响和裁剪工具">
+</p>
+
+点「更多」右侧的剪刀，打开「**裁剪音频**」。左键点波形试听，按住右键从第 2 秒拖到第 6 秒，就能选中图里这四秒对白。只想剪掉两头的空白，可以点「去首尾静音」。
+
+项目里已有角色时，选择「伊岚」会自动填入「伊岚音色」。试听选段后，点「另存为新音频」保存为 WAV 文件。
+
+<p align="center">
+  <a href="oxlyc/docs/screenshots/audio-trim.png"><img src="oxlyc/docs/screenshots/audio-trim.png" width="800" alt="裁剪音频窗口选中第 2 秒到第 6 秒的对白，新音频名称为伊岚音色，点击查看大图"></a>
+</p>
+
+<details>
+<summary>视频选音轨和音乐分轨有什么区别？</summary>
+
+「选择音轨」列出视频里已有的音轨。图中的对白、配乐和潮声各占一轨，选第一轨就能单独提取对白。
+
+<p align="center">
+  <img src="oxlyc/docs/screenshots/audio-tracks.png" width="380" alt="视频原有三条音轨，第一条是伊岚的对白">
+</p>
+
+如果声音已经混在一起，可在音频节点的「更多」里提取伴奏、鼓声或贝斯。分轨在本机完成，原音频会保留。
+
+<p align="center">
+  <img src="oxlyc/docs/screenshots/audio-stems.png" width="358" alt="音乐分轨菜单中的提取伴奏、去主唱、提取鼓声和提取贝斯">
+</p>
+
+</details>
 
 ## 智能体与平台
 
@@ -115,7 +147,7 @@ Dopi 个人自用免费。第三方模型和算力可能收费，未显示估价
 
 Updream 可关联个人或团队空间，绑定已有项目或新建项目。生成前可查看预计积分。
 
-![Updream 个人或团队空间连接面板](oxlyc/docs/screenshots/updream.png)
+![Updream 连接设置中的刷新状态、API 密钥和可选团队 ID](oxlyc/docs/screenshots/updream.png)
 
 **模型与工作流**　用密钥接入模型，或用 ComfyUI 运行本地工作流。
 
@@ -137,7 +169,7 @@ Updream 可关联个人或团队空间，绑定已有项目或新建项目。生
 
 | 雨夜霓虹港 | 风过眼睫 | 暮光天使 |
 | :---: | :---: | :---: |
-| ![雨夜的霓虹倒影](oxlyc/docs/screenshots/neon-harbor.jpg) | ![发丝与花瓣](oxlyc/docs/screenshots/daybreak.jpg) | ![暮光天使](oxlyc/public/canvas-scenes/vesper.webp) |
+| ![雨夜的霓虹倒影](oxlyc/docs/screenshots/neon-harbor.jpg) | ![发丝与花瓣](oxlyc/docs/screenshots/daybreak.jpg) | ![暮光天使](oxlyc/docs/screenshots/vesper.jpg) |
 
 ## 版权与使用
 
