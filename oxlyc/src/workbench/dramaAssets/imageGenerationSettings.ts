@@ -28,6 +28,11 @@ export function dramaCatalogAcceptsReferences(meta: unknown, count: number) {
   return (config?.supportsReferenceImages ?? config?.supportsImageToImage) !== false
 }
 
+// Optional catalog inputs can be declared without adding a default value to the node.
+export function dramaHasNegativeControl(option: ModelOption, meta: Record<string, unknown>) {
+  return resolveRenderedControls(option, meta, true, false).some(control => control.key === 'negative_prompt')
+}
+
 /** A batch may contain both portraits and edits. Only copy controls supported by this asset's mode. */
 export function dramaImageParameterPatch(option: ModelOption, meta: Record<string, unknown>, settings: Record<string, unknown>) {
   const patch: Record<string, unknown> = {}

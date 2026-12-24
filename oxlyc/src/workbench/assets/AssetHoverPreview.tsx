@@ -2,6 +2,7 @@ import React from 'react'
 import { useTranslation } from 'react-i18next'
 import { IconMusic, IconVideo } from '@tabler/icons-react'
 import { AssetThumbnail } from '../../media/AssetThumbnail'
+import type { PreviewProfile } from '../../../electron/media/previewCacheContract'
 import { AudioWaveformPlayer } from '../../media/AudioWaveformPlayer'
 import { parseOxlycLocalAssetUrl } from '../../media/oxlycLocalAssetUrl'
 import { cn } from '../../utils/cn'
@@ -16,11 +17,11 @@ function hasCover({ kind, renderUrl, thumbUrl }: PreviewMedia): boolean {
 }
 
 /** Small chooser tiles share the asset cache. Only a hovered video without a poster needs a video element. */
-export function AssetChoiceThumbnail({ media, className, alt = '', iconSize = 18 }: {
-  media: PreviewMedia; className: string; alt?: string; iconSize?: number
+export function AssetChoiceThumbnail({ media, className, alt = '', iconSize = 18, profile }: {
+  media: PreviewMedia; className: string; alt?: string; iconSize?: number; profile?: PreviewProfile
 }): React.ReactElement {
   if (media.kind !== 'audio' && hasCover(media)) {
-    return <AssetThumbnail url={media.renderUrl} kind={media.kind} fallbackUrl={media.thumbUrl} alt={alt} className={className} />
+    return <AssetThumbnail url={media.renderUrl} kind={media.kind} profile={profile} fallbackUrl={media.thumbUrl} alt={alt} className={className} />
   }
   const Icon = media.kind === 'audio' ? IconMusic : IconVideo
   return <span className={cn('grid place-items-center bg-oxlyc-ink-05 text-oxlyc-ink-60', className)}><Icon size={iconSize} /></span>

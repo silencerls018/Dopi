@@ -13,17 +13,20 @@ type TextStreamSession = {
 };
 
 const textStreamSessions = new Map<string, TextStreamSession>();
-/** Report only the received character count for a regular catalog request. Keep its provider routing intact. */
+/** Regular catalog requests share one per-request channel. Only send counts:
+ * text supplies characters and music supplies bytes, never the binary payload. */
 export function textProgressReporter(target: WebContents, requestId: unknown) {
   if (typeof requestId !== 'string' || !/^[a-f0-9-]{36}$/i.test(requestId)) return undefined;
   let count = 0, last = -Infinity;
-  return (delta: string) => {
-    if (!delta || target.isDestroyed()) return;
-    count += delta.length;
+  return (delta: string | number) => {
+    const increment = typeof delta === 'number' ? delta : delta.length;
+    if (!Number.isSafeInteger(increment) || increment <= 0 || target.isDestroyed()) return;
+    count += increment;
     const now = performance.now();
     if (now - last < 500) return;
     last = now;
-    target.send('oxlyc:tasks:text:count:' + requestId, count);
+    try { target.send('oxlyc:tasks:text:count:' + requestId, count); }
+    catch { /* The renderer may close between the check and send. Keep saving the paid result. */ }
   };
 }
 let textTaskRunnerPromise: Promise<typeof import("../textTaskRunner")> | null = null;

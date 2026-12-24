@@ -5,6 +5,7 @@ import os from 'node:os'
 import vm from 'node:vm'
 import { createRequire } from 'node:module'
 import { fileURLToPath } from 'node:url'
+import { elevenLabsPermissionHint } from '../electron/catalog/elevenLabsErrors'
 
 const main = fileURLToPath(new URL('../resources/music-workbench/main.js', import.meta.url))
 const nativeRequire = createRequire(main)
@@ -36,6 +37,7 @@ function harness(protocol = 'openai-compatible') {
   const requireFile = file => { if (!savedFiles.has(file)) throw new Error('missing'); return savedFiles.get(file) }
   const files = { ...fs.promises, mkdir: vi.fn(),
     writeFile: vi.fn(async (file, bytes) => { savedFiles.set(file, bytes) }),
+    rename: vi.fn(async (source, target) => { savedFiles.set(target, requireFile(source)); savedFiles.delete(source) }),
     unlink: vi.fn(async file => { savedFiles.delete(file) }),
     access: vi.fn(async file => { requireFile(file) }),
     stat: vi.fn(async file => ({ isFile: () => true, size: requireFile(file).length })),
@@ -52,7 +54,7 @@ function harness(protocol = 'openai-compatible') {
           : name === './search-history' ? { createSearchHistory: () => history }
             : name === './music-favorites' ? { createMusicFavorites: () => favorites }
               : name === './music-plans' ? { createMusicPlans: () => plans } : nativeRequire(name),
-    __dirname: path.dirname(main), oxlycMusicIntegration: { credentials, captureTarget, storageContext, importMusic }, fetch,
+    __dirname: path.dirname(main), oxlycMusicIntegration: { credentials, captureTarget, storageContext, importMusic, elevenLabsPermissionHint }, fetch,
     AbortController, AbortSignal, setTimeout, clearTimeout, Buffer, URLSearchParams, Error,
   }
   vm.runInNewContext(fs.readFileSync(main, 'utf8'), context, { filename: main })
@@ -422,6 +424,15 @@ describe('music workbench actual request handlers', () => {
       expect(protocol === 'openai-responses' ? body.input : body.messages[1].content).toContain('fixture script')
     }
   })
+  it('explains missing Music permission in the standalone workbench without exposing the key', async () => {
+    const h = harness()
+    h.fetch.mockResolvedValue({ ok:false, status:401, text:async()=>JSON.stringify({detail:{status:'unauthorized',message:'The API key you used is missing the permission music_generation to execute this operation. eleven-key'}}) })
+    const result = await h.invoke('music:generate',{prompt:'Piano',durationSeconds:15})
+    expect(result.ok).toBe(false)
+    expect(result.error).toContain('music_generation')
+    expect(result.error).not.toMatch(/无效|eleven-key|voices_write/)
+    expect(h.fetch).toHaveBeenCalledTimes(1)
+  })
   it.each([3, 15, 60, 600])('generates %i seconds with ElevenLabs credentials and the selected music version', async (durationSeconds) => {
     const h = harness()
     h.fetch.mockResolvedValue({ ok: true, arrayBuffer: async () => new ArrayBuffer(2048), headers: { get: () => null } })
@@ -500,6 +511,7 @@ describe('music workbench actual request handlers', () => {
     expect(h.importMusic).toHaveBeenCalledWith(expect.objectContaining({ filePath: result.audioPath, title: 'Same title', license: 'CC0', sourceUrl: 'https://freesound.org/s/1/', target: expect.objectContaining({ canvasId: 'c' }) }))
     expect(h.files.writeFile.mock.calls.at(-1)?.[1]).toContain('CC0')
     expect(h.files.copyFile).toHaveBeenCalledWith(search.track.filePath, result.audioPath)
+    expect(h.files.rename).toHaveBeenCalledWith(expect.stringMatching(/\.part$/), search.track.filePath)
     expect(h.captureTarget.mock.invocationCallOrder[0]).toBeLessThan(h.files.copyFile.mock.invocationCallOrder[0])
   })
   it('keeps equally named candidates from different sources in distinct files', async () => {

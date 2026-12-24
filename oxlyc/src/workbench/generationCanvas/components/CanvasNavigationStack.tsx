@@ -1,5 +1,4 @@
-// 画布左下角导航竖列（navigation-stack）：小地图 + 缩放条 + 显隐开关，从 GenerationCanvas 抽出
-// 以守住外壳 ≤800 行（R9）。容器负责定位（absolute left-4 bottom-3），minimap 改 relative 靠它定位。
+// 小地图和批量计划留在上方，缩放工具与场次导航始终共用一行。
 import React from 'react'
 import { useTranslation } from 'react-i18next'
 import { IconEyeOff, IconFocusCentered, IconLayoutGrid, IconMap, IconRotate, IconRoute, IconRouteOff } from '@tabler/icons-react'
@@ -7,6 +6,10 @@ import { TooltipProvider } from '../../../design'
 import { cn } from '../../../utils/cn'
 import { CanvasMinimap, MINIMAP_MIN_NODES } from './CanvasMinimap'
 import { CanvasNavigationTooltipButton } from './CanvasNavigationTooltipButton'
+import { CanvasNavigationTools } from './CanvasNavigationTools'
+import { CanvasSceneSwitcher } from './CanvasSceneSwitcher'
+import { useCanvasNavigationDock } from './useCanvasNavigationDock'
+import './canvasNavigationDock.css'
 import type { GenerationCanvasNode } from '../model/generationCanvasTypes'
 import { CanvasGenerationSettings } from './CanvasGenerationSettings'
 import { CanvasStarfieldControl } from './CanvasStarfieldControl'
@@ -78,7 +81,7 @@ function CanvasTidyMenu({ onTidy }: { onTidy: (mode: TidyLayoutMode) => void }):
   }, [onTidy])
 
   return (
-    <div ref={rootRef} className="relative inline-flex">
+    <div ref={rootRef} className="canvas-navigation-tidy relative inline-flex">
       {open ? (
         <div
           id="canvas-tidy-menu"
@@ -158,106 +161,144 @@ export function CanvasNavigationStack({
   const showMinimap = minimapVisible && hasMinimapContent
   const MinimapToggleIcon = showMinimap ? IconEyeOff : IconMap
 
+  const dock = useCanvasNavigationDock(stageSize.width, readOnly)
+  const side = (
+    <div
+      ref={dock.sideRef}
+      className={cn(
+        'generation-canvas-v2__background-controls inline-flex items-center gap-1 pointer-events-auto',
+        !dock.groupSide && 'absolute z-[20] rounded-oxlyc border border-workbench-border bg-oxlyc-paper p-1 shadow-workbench-sm',
+      )}
+      style={dock.groupSide ? undefined : { right: dock.right, bottom: dock.sideBottom }}
+      onPointerDown={(event) => event.stopPropagation()}
+      onKeyDown={(event) => {
+        // The appearance popover handles Escape inside its portal. A first
+        // Escape after opening it can still land on the trigger.
+        const trigger = event.target
+        if (event.key !== 'Escape' || !(trigger instanceof HTMLButtonElement) ||
+          !trigger.matches('[data-canvas-appearance-trigger][aria-expanded=true]')) return
+        event.preventDefault()
+        event.stopPropagation()
+        trigger.click()
+      }}
+    >
+      {batchGenerateDock}
+      {batchGenerateDock ? <span className="mx-0.5 h-4 w-px bg-workbench-border" aria-hidden="true" /> : null}
+      <TooltipProvider delayDuration={250} disableHoverableContent>
+        <CanvasStarfieldControl appearance={canvasAppearance} onChange={onCanvasAppearanceChange} />
+        <CanvasAppearanceControl appearance={canvasAppearance} onChange={onCanvasAppearanceChange} onAdjustBackgroundView={onAdjustBackgroundView} />
+      </TooltipProvider>
+    </div>
+  )
+
   return (
     <>
+      {!dock.groupSide && side}
       <div
-        className="generation-canvas-v2__background-controls absolute right-4 bottom-3 z-[20] inline-flex max-w-[calc(100%-2rem)] flex-wrap items-center gap-1 rounded-oxlyc border border-workbench-border bg-oxlyc-paper p-1 shadow-workbench-sm pointer-events-auto"
-        onPointerDown={(event) => event.stopPropagation()}
+        className="generation-canvas-v2__navigation-stack absolute bottom-3 z-[8] max-w-[calc(100%-2rem)] flex flex-col items-start gap-2 pointer-events-none"
+        style={{
+          left: dock.left,
+          '--canvas-tool-panel-limit': `${stageSize.width - 2 * dock.right}px`,
+          '--canvas-tool-panel-height': `${stageSize.height - 92}px`,
+        } as React.CSSProperties}
+        data-orb-controls={dock.orb ? dock.orbOnTop ? 'above' : 'inline' : undefined}
+        aria-label={t('generationCommon.navigation.aria')}
       >
-        {batchGenerateDock}
-        {batchGenerateDock ? <span className="mx-0.5 h-4 w-px bg-workbench-border" aria-hidden="true" /> : null}
-        <TooltipProvider delayDuration={250} disableHoverableContent>
-          <CanvasStarfieldControl appearance={canvasAppearance} onChange={onCanvasAppearanceChange} />
-          <CanvasAppearanceControl appearance={canvasAppearance} onChange={onCanvasAppearanceChange} onAdjustBackgroundView={onAdjustBackgroundView} />
-        </TooltipProvider>
-      </div>
-    <div
-      className={cn(
-        'generation-canvas-v2__navigation-stack',
-        'absolute left-4 bottom-3 z-[8] max-w-[calc(100%-2rem)] flex flex-col items-start gap-2 pointer-events-none',
-      )}
-      aria-label={t('generationCommon.navigation.aria')}
-    >
-      {showMinimap ? (
-        <CanvasMinimap
-          nodes={nodes}
-          selectedIds={selectedIds}
-          zoom={zoom}
-          offset={offset}
-          stageSize={stageSize}
-          onJumpToCanvasPoint={onJumpToCanvasPoint}
-        />
-      ) : null}
-      {batchPlanOverlay}
-      <div
-        className={cn(
-          'generation-canvas-v2__zoom-bar',
-          'inline-flex items-center gap-[2px] pointer-events-auto',
-          'min-h-9 p-1 border border-workbench-border rounded-oxlyc',
-          'bg-oxlyc-paper shadow-workbench-sm',
-        )}
-        aria-label={t('generationCommon.navigation.zoomControls')}
-      >
-        <TooltipProvider delayDuration={250} disableHoverableContent>
-          <CanvasNavigationTooltipButton
-            label={t('generationCommon.navigation.fitView')}
-            tooltip={
-              nodes.length === 0 ? t('generationCommon.navigation.emptyCanvas') : t('generationCommon.navigation.fitView')
-            }
-            disabled={nodes.length === 0}
-            onClick={onFitView}
-          >
-            <IconFocusCentered size={15} stroke={1.8} aria-hidden="true" />
-          </CanvasNavigationTooltipButton>
-          <CanvasNavigationTooltipButton label={t('generationCommon.navigation.resetView')} onClick={onResetView}>
-            <IconRotate size={15} stroke={1.8} aria-hidden="true" />
-          </CanvasNavigationTooltipButton>
-          <input
-            className="w-[78px] accent-workbench-accent"
-            type="range"
-            min="20"
-            max="300"
-            value={zoomPercent}
-            aria-valuetext={zoomPercent + '%'}
-            aria-label={t('generationCommon.navigation.zoomRatio')}
-            onChange={(event) => onZoomTo(Number(event.target.value) / 100)}
+        {showMinimap ? (
+          <CanvasMinimap
+            nodes={nodes}
+            selectedIds={selectedIds}
+            zoom={zoom}
+            offset={offset}
+            stageSize={stageSize}
+            onJumpToCanvasPoint={onJumpToCanvasPoint}
           />
-          <span className="generation-canvas-v2__zoom-value" aria-hidden="true">{zoomPercent}%</span>
-          {!readOnly ? <CanvasTidyMenu onTidy={onTidy} /> : null}
-          <CanvasNavigationTooltipButton
-            label={
-              showMinimap ? t('generationCommon.navigation.hideMinimap') : t('generationCommon.navigation.showMinimap')
-            }
-            tooltip={
-              hasMinimapContent
-                ? showMinimap
-                  ? t('generationCommon.navigation.hideMinimap')
-                  : t('generationCommon.navigation.showMinimap')
-                : t('generationCommon.navigation.minimapThreshold', { count: MINIMAP_MIN_NODES })
-            }
-            aria-pressed={showMinimap}
-            onClick={onToggleMinimap}
-          >
-            <MinimapToggleIcon size={15} stroke={1.8} aria-hidden="true" />
-          </CanvasNavigationTooltipButton>
-          <CanvasNavigationTooltipButton
-            label={
-              allEdgesVisible
-                ? t('generationCommon.navigation.hideEdges')
-                : t('generationCommon.navigation.showEdges')
-            }
-            aria-pressed={allEdgesVisible}
-            onClick={onToggleEdges}
-          >
-            {allEdgesVisible
-              ? <IconRouteOff size={15} stroke={1.8} aria-hidden="true" />
-              : <IconRoute size={15} stroke={1.8} aria-hidden="true" />}
-          </CanvasNavigationTooltipButton>
-          {!readOnly ? <CanvasGenerationSettings /> : null}
-          {!readOnly ? stickerControl : null}
-        </TooltipProvider>
+        ) : null}
+        {batchPlanOverlay}
+        <div
+          className={cn(
+            'generation-canvas-v2__zoom-bar',
+            'relative inline-flex items-center gap-[2px] pointer-events-auto',
+            'min-h-9 p-1 border border-workbench-border rounded-oxlyc',
+            'bg-oxlyc-paper shadow-workbench-sm',
+          )}
+          aria-label={t('generationCommon.navigation.zoomControls')}
+        >
+          <TooltipProvider delayDuration={250} disableHoverableContent>
+            <CanvasNavigationTools
+              dock={dock}
+              side={side}
+              fit={
+                <CanvasNavigationTooltipButton
+                  label={t('generationCommon.navigation.fitView')}
+                  tooltip={
+                    nodes.length === 0 ? t('generationCommon.navigation.emptyCanvas') : t('generationCommon.navigation.fitView')
+                  }
+                  disabled={nodes.length === 0}
+                  onClick={onFitView}
+                >
+                  <IconFocusCentered size={15} stroke={1.8} aria-hidden="true" />
+                </CanvasNavigationTooltipButton>
+              }
+              reset={
+                <CanvasNavigationTooltipButton label={t('generationCommon.navigation.resetView')} onClick={onResetView}>
+                  <IconRotate size={15} stroke={1.8} aria-hidden="true" />
+                </CanvasNavigationTooltipButton>
+              }
+              zoom={
+                <>
+                  <input
+                    className="w-[78px] accent-workbench-accent"
+                    type="range"
+                    min="20"
+                    max="300"
+                    value={zoomPercent}
+                    aria-valuetext={zoomPercent + '%'}
+                    aria-label={t('generationCommon.navigation.zoomRatio')}
+                    onChange={(event) => onZoomTo(Number(event.target.value) / 100)}
+                  />
+                  <span className="generation-canvas-v2__zoom-value" aria-hidden="true">{zoomPercent}%</span>
+                </>
+              }
+              tidy={!readOnly ? <CanvasTidyMenu onTidy={onTidy} /> : null}
+            >
+              <CanvasNavigationTooltipButton
+                label={
+                  showMinimap ? t('generationCommon.navigation.hideMinimap') : t('generationCommon.navigation.showMinimap')
+                }
+                tooltip={
+                  hasMinimapContent
+                    ? showMinimap
+                      ? t('generationCommon.navigation.hideMinimap')
+                      : t('generationCommon.navigation.showMinimap')
+                    : t('generationCommon.navigation.minimapThreshold', { count: MINIMAP_MIN_NODES })
+                }
+                aria-pressed={showMinimap}
+                onClick={onToggleMinimap}
+              >
+                <MinimapToggleIcon size={15} stroke={1.8} aria-hidden="true" />
+              </CanvasNavigationTooltipButton>
+              <CanvasNavigationTooltipButton
+                label={
+                  allEdgesVisible
+                    ? t('generationCommon.navigation.hideEdges')
+                    : t('generationCommon.navigation.showEdges')
+                }
+                aria-pressed={allEdgesVisible}
+                onClick={onToggleEdges}
+              >
+                {allEdgesVisible
+                  ? <IconRouteOff size={15} stroke={1.8} aria-hidden="true" />
+                  : <IconRoute size={15} stroke={1.8} aria-hidden="true" />}
+              </CanvasNavigationTooltipButton>
+              {!readOnly ? <CanvasGenerationSettings /> : null}
+              {!readOnly ? stickerControl : null}
+            </CanvasNavigationTools>
+          </TooltipProvider>
+          {!readOnly && <span className="canvas-navigation-divider" aria-hidden="true" />}
+          {!readOnly && <CanvasSceneSwitcher availableWidth={dock.availableWidth} />}
+        </div>
       </div>
-    </div>
     </>
   )
 }

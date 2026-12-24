@@ -31,7 +31,6 @@ export function inspectDramaCardPrompt(text: string) {
 
 export function getDramaStatePromptText(asset: DramaAsset, state: DramaStatePrompt, isDefault: boolean): DramaStatePrompt {
   if (!isDefault || asset.prompt === asset.sourcePrompt) return state
-  const current = inspectDramaCardPrompt(asset.prompt)
-  return { label: state.label, prompt: current.prompt, editPrompt: state.editPrompt,
-    negativePrompt: current.hasNegative ? current.negativePrompt : state.negativePrompt }
+  // A manual replacement owns the complete default prompt, including removal of exclusions.
+  return { label: state.label, prompt: asset.prompt, editPrompt: state.editPrompt }
 }

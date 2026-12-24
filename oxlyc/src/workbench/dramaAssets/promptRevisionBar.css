@@ -1,0 +1,95 @@
+.prompt-revision {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  margin-top: 8px;
+  font-size: 13px;
+}
+.prompt-revision-compose {
+  min-width: 0;
+  padding: 6px 9px;
+  border: 1px solid var(--oxlyc-line);
+  border-radius: 10px;
+  background: var(--oxlyc-bg);
+}
+.prompt-revision-compose:focus-within { border-color: var(--oxlyc-accent); }
+.prompt-revision-line, .prompt-revision-tools, .prompt-revision-change {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 8px;
+}
+.drama-workspace .prompt-revision-line input[type=text] {
+  flex: 1;
+  width: 0;
+  min-width: 0;
+  height: 30px;
+  padding: 2px;
+  border: none;
+  outline: none;
+  font-size: 14px;
+  background: transparent;
+  color: var(--oxlyc-ink);
+}
+.drama-workspace :is(.prompt-revision-line, .prompt-revision-change, .prompt-revision-tools) > button:not(.studio-picker-row),
+.prompt-revision-tools > span {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  min-height: 26px;
+  gap: 4px;
+  padding: 2px 4px;
+  font-size: 13px;
+  white-space: nowrap;
+  border: none;
+  background: transparent;
+  color: var(--oxlyc-ink-70);
+}
+.prompt-revision-tools > span > svg { color: var(--oxlyc-accent); }
+.prompt-revision-tools { margin-top: 3px; gap: 4px; }
+.drama-workspace .prompt-revision-tools > button.studio-picker-row {
+  flex: 0 1 auto;
+  grid-template-columns: minmax(0, 1fr) 16px;
+  min-height: 28px;
+  margin: 0;
+  width: auto;
+  padding-inline: 5px;
+  font-size: 13px;
+  color: var(--oxlyc-ink-80);
+}
+.prompt-revision-tools .studio-picker-label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.prompt-revision-tools .studio-picker-value { padding-inline-end: 3px; font-weight: 400; }
+.drama-workspace .prompt-revision-tools > button.prompt-revision-submit {
+  margin-left: auto;
+  min-height: 29px;
+  padding-inline: 10px;
+  font-weight: 600;
+  border-radius: 7px;
+  background: var(--oxlyc-accent-soft);
+  color: var(--oxlyc-accent);
+}
+.drama-workspace .prompt-revision-tools > button.prompt-revision-selection {
+  color: var(--oxlyc-accent);
+  background: var(--oxlyc-accent-soft);
+}
+.drama-workspace .prompt-revision-tools > button.prompt-revision-submit:enabled:hover {
+  background: color-mix(in srgb, var(--oxlyc-accent) 24%, transparent);
+}
+.drama-workspace .prompt-revision-line > button:enabled:hover,
+.drama-workspace .prompt-revision-change > button:enabled:hover { color: var(--oxlyc-accent); }
+.prompt-revision-change { color: var(--oxlyc-ink-60); }
+.prompt-revision-change > svg { flex: none; }
+.prompt-revision-change > :is(ins, del) {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.prompt-revision-change > ins { color: var(--oxlyc-accent); text-decoration: none; }
+.drama-workspace .prompt-revision-change > button { margin-left: auto; }
+.prompt-revision > p[role=alert] { margin: 0; color: var(--oxlyc-danger); overflow-wrap: anywhere; }

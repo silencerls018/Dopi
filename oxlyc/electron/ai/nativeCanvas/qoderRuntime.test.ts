@@ -103,7 +103,9 @@ describe('native Qoder canvas lifecycle', () => {
   it.each([
     { preview: true, final: '雨后路面。', expected: '雨后路面。' },
     { preview: true, final: '', expected: '' },
-    { preview: false, final: '雨后路面。', expected: '先读取写作规则。' },
+    { preview: false, final: '雨后路面。', expected: '雨后路面。' },
+    { preview: false, final: '先读取写作规则。雨后路面。', expected: '先读取写作规则。雨后路面。' },
+    { preview: false, final: '', expected: '先读取写作规则。' },
     { preview: false, breakdown: true, final: '雨后路面。', expected: '雨后路面。' },
   ])('selects the verified Qoder final for drama output (preview=$preview, final="$final")', async ({ preview, breakdown, final, expected }) => {
     const data: NativeCanvasTurnInput = input();
@@ -117,7 +119,35 @@ describe('native Qoder canvas lifecycle', () => {
       createMcpClient: () => ({ listTools: async () => tools, callTool: async () => ({}) }) });
     expect(result.text).toBe(expected);
     const deltas = vi.mocked(data.onEvent).mock.calls.flatMap(([event]) => event.type === 'content-delta' ? [event.delta] : []);
-    expect(deltas.join('')).toBe(expected);
+    const revised = !preview && !breakdown && final && !final.startsWith('先读取写作规则。');
+    expect(deltas.join('')).toBe(revised ? '先读取写作规则。' : expected);
+  });
+  it.each(['preview', 'breakdown', 'feedback', 'music'])('only advertises host tools for %s', async mode => {
+    const data: NativeCanvasTurnInput = input();
+    if (mode === 'preview') {
+      data.threadId = 'drama-draft-' + crypto.randomUUID();
+      bindFixtureWritingTurn(data);
+    } else if (mode === 'breakdown') bindFixtureBreakdownTurn(data);
+    else if (mode === 'music') {
+      data.scope = 'music';
+      data.execution = { instructions: '交付正文', beginTurn: () => () => {}, mcpClient: { listTools: async () => [], callTool: vi.fn() } };
+    } else data.assetFeedback = 'inspect';
+    const f = fixture(async options => {
+      expect(options.tools).toEqual([]);
+      expect(options.systemPrompt).not.toMatch(/Use the isolated|scripts and deliverables|user-selected Skill at/);
+      expect(options.settings?.permissions?.ask).toBeUndefined();
+      const request = { signal: data.signal, toolUseID: 'op' };
+      for (const tool of ['Bash', 'Write', 'Edit', 'Read', 'mcp__fake__oxlyc_read_draft_skill'])
+        expect(await options.canUseTool!(tool, {}, request)).toMatchObject({ behavior: 'deny' });
+      if (mode === 'preview' || mode === 'breakdown') {
+        const read = 'mcp__oxlyc_canvas__' + writingReadTool;
+        expect(options.allowedTools).toContain(read);
+        expect(await options.canUseTool!(read, { path: '.' }, request)).toMatchObject({ behavior: 'allow' });
+      }
+      expect(data.onApproval).not.toHaveBeenCalled();
+    });
+    await runQoderCanvasTurn(data, { resolveEntry: () => entry, createQuery: f.createQuery,
+      createMcpClient: () => ({ listTools: async () => tools, callTool: vi.fn() }) });
   });
   it('opens the bound writing package from its advertised MCP tool', async () => {
     const data: NativeCanvasTurnInput = input(), execution = bindFixtureWritingTurn(data);
@@ -220,7 +250,7 @@ describe('native Qoder canvas lifecycle', () => {
     const again = fixture(); await runQoderCanvasTurn(data, { ...deps, createQuery: again.createQuery });
     expect(again.options.resume).toBe(saved.nativeThreadId); expect(again.options.sessionId).toBeUndefined();
     expect(f.options).toMatchObject({ persistSession: true, settingSources: [], skills: [], plugins: [], memory: {}, strictMcpConfig: true,
-      allowedMcpServerNames: ['oxlyc_canvas'], tools: ['Read', 'Write', 'Edit', 'Bash', 'Glob', 'Grep'] });
+      allowedMcpServerNames: ['oxlyc_canvas'], tools: [] });
     expect(Object.keys(f.options.mcpServers!)).toEqual(['oxlyc_canvas']); expect(f.options.systemPrompt).not.toContain('Hermes');
     expect(f.message.message.content).toEqual(expect.arrayContaining([{ type: 'text', text: data.message }]));
     expect(f.close).toHaveBeenCalledOnce();
@@ -246,15 +276,15 @@ describe('native Qoder canvas lifecycle', () => {
     const f = fixture(), deps = { resolveEntry: () => entry, createQuery: f.createQuery, createMcpClient: () => ({ listTools: async () => tools, callTool: async () => ({}) }) };
     await runQoderCanvasTurn(data, deps);
     expect(f.message.message.content).toEqual([{ type: 'text', text: data.message }]);
-    const skillPath = JSON.parse(String(f.options.systemPrompt).match(/user-selected Skill at (".+?SKILL\.md")/)![1]);
-    expect(fs.readFileSync(skillPath, 'utf8')).toContain('Read refs.txt.');
+    expect(f.options.systemPrompt).toContain('Read refs.txt.');
+    expect(f.options.systemPrompt).not.toContain(source);
     expect(data.onEvent).toHaveBeenCalledWith({ type: 'skill-loaded', skillId: 'selected' });
     const second = fixture(); await runQoderCanvasTurn({ ...data, skills: [] }, { ...deps, createQuery: second.createQuery });
     expect(second.message.message.content).toEqual([{ type: 'text', text: data.message }]);
     expect(second.options.systemPrompt).toContain('Current selected Skills: []');
   });
   it('maps native file/command approval to a single permission and rejects unknown builtins', async () => {
-    const data = input();
+    const data = { ...input(), nativePermissionMode: 'interactive' as const };
     const f = fixture(async options => {
       const request = { signal: data.signal, toolUseID: 'id' };
       expect(await options.canUseTool!('Bash', { command: 'run selected script' }, request)).toMatchObject({ behavior: 'allow', permissionScope: 'once' });

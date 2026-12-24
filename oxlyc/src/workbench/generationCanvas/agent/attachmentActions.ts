@@ -64,7 +64,7 @@ export async function pinnedAttachment(node: GenerationCanvasNode, projectId: st
   return attachment
 }
 
-export function expandAttachmentAction(action: CanvasAttachmentAction, files: Attachment[], nodes: readonly Node[], skillName?: string) {
+export function expandAttachmentAction(action: CanvasAttachmentAction, files: Attachment[], nodes: readonly Node[], skillName?: string, byScene = false) {
   const nodeId = files.length === 1 ? files[0].source?.nodeId : undefined
   const node = nodeId ? nodes.find(item => item.id === nodeId) : undefined
   if (!files.length || nodeId && !node || !attachmentActions(files, node).includes(action))
@@ -73,5 +73,5 @@ export function expandAttachmentAction(action: CanvasAttachmentAction, files: At
   if (action === 'storyboard' && !skillName) throw new Error('请先选择拆分镜用的 Skill。')
   const script = isScriptDocumentNode(node)
   if (script && files[0].url !== node?.meta?.scriptUrl) throw new Error('剧本原件已变化，请重新添加。')
-  return attachmentActionPrompt(action, { nodeId: script ? undefined : nodeId, prompt: action === 'optimize' ? node?.prompt : undefined, skillName })
+  return attachmentActionPrompt(action, { nodeId: script ? undefined : nodeId, prompt: action === 'optimize' ? node?.prompt : undefined, skillName, byScene })
 }

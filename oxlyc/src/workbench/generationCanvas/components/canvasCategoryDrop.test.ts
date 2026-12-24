@@ -12,7 +12,7 @@ vi.mock('../../../ui/toast', () => ({ toast: vi.fn() }))
 vi.mock('../adapters/assetImportAdapter', async (original) => ({ ...await original<typeof import('../adapters/assetImportAdapter')>(), importLocalMediaFilesToGenerationCanvas: vi.fn().mockResolvedValue({ created: [] }) }))
 vi.mock('../../api/assetUploadApi', () => ({ importWorkbenchLocalAssetFile: vi.fn(), hostedAssetUrl: vi.fn() }))
 
-function drop(category: string, data: Record<string, string> = {}, files: File[] = []) {
+function drop(category: string, data: Record<string, string> = {}, files: File[] = [], onMediaImported?: (ids: string[]) => void) {
   handleCanvasStageDrop({
     clientX: 240, clientY: 260,
     currentTarget: { getBoundingClientRect: () => ({ left: 0, top: 0 }) },
@@ -20,6 +20,7 @@ function drop(category: string, data: Record<string, string> = {}, files: File[]
     preventDefault: vi.fn(), stopPropagation: vi.fn(),
   } as unknown as DragEvent<HTMLDivElement>, {
     readOnly: false, offset: { x: 0, y: 0 }, zoom: 1, activeCategoryId: category,
+    mediaImport: onMediaImported ? { onMediaImported } : undefined,
   })
 }
 
@@ -69,5 +70,22 @@ describe('category-aware canvas drops', () => {
     drop('audio', {}, [new File(['x'], 'photo.png', { type: 'image/png' })])
     expect(importLocalMediaFilesToGenerationCanvas).not.toHaveBeenCalled()
     expect(useGenerationCanvasStore.getState().nodes).toHaveLength(0)
+  })
+
+  it('reveals internal references from the project tree and library after attaching the audio', async () => {
+    const onMediaImported = vi.fn()
+    drop('audio', { [WORKSPACE_FILE_DRAG_MIME]: JSON.stringify({
+      projectId: 'project', relativePath: 'sample.wav', name: 'sample.wav', kind: 'audio',
+    }) }, [], onMediaImported)
+    drop('audio', { [ASSET_LIBRARY_DRAG_MIME]: serializeAssetLibraryDrag([
+      { kind: 'audio', name: 'a', renderUrl: 'asset://a', origin: { source: 'canvas', nodeId: 'a' } },
+      { kind: 'image', name: 'b', renderUrl: 'asset://b', origin: { source: 'canvas', nodeId: 'b' } },
+      { kind: 'audio', name: 'c', renderUrl: 'asset://c', origin: { source: 'canvas', nodeId: 'c' } },
+    ]) }, [], onMediaImported)
+    await vi.waitFor(() => expect(onMediaImported).toHaveBeenCalledTimes(2))
+    const [tree, a, c] = useGenerationCanvasStore.getState().nodes
+    expect(onMediaImported).toHaveBeenNthCalledWith(1, [tree.id])
+    expect(onMediaImported).toHaveBeenNthCalledWith(2, [a.id, c.id])
+    expect(importLocalMediaFilesToGenerationCanvas).not.toHaveBeenCalled()
   })
 })

@@ -1,10 +1,9 @@
 import React from 'react'
-import { IconChevronDown, IconChevronRight, IconMovie, IconUpload, IconVideo } from '@tabler/icons-react'
+import { IconChevronDown, IconChevronRight, IconMovie, IconSparkles, IconUpload, IconVideo } from '@tabler/icons-react'
 import { useTranslation } from 'react-i18next'
 import { cn } from '../../utils/cn'
 import { useWorkbenchStore } from '../workbenchStore'
-import { extractWorkbenchDocumentText } from './creationAiModes'
-import { parseScriptScenes, shotBelongsToScene, type ScriptScene } from './scriptOutline'
+import { shotBelongsToScene, type ScriptScene } from './scriptOutline'
 import {
   FULL_DOCUMENT_SCENE_CODE,
   latestDirectorPromptArchiveForScene,
@@ -21,6 +20,8 @@ function focusShot(index: number, openStoryboard: () => void): void {
 }
 
 type Props = {
+  scenes: ScriptScene[]
+  text: string
   activeSceneId: string | null
   activeShotIndex: number | null
   activePromptKey: string
@@ -30,16 +31,14 @@ type Props = {
   onSelectPrompt: (selection: ArchivedPromptSelection) => void
   importing: boolean
   importScript: () => void
+  onReview?: () => void
 }
 
-export default function CreationOutline({ activeSceneId, activeShotIndex, activePromptKey, onSelectFull, onSelectScene, onSelectShot, onSelectPrompt, importing, importScript }: Props): JSX.Element {
+export default function CreationOutline({ scenes, text, activeSceneId, activeShotIndex, activePromptKey, onSelectFull, onSelectScene, onSelectShot, onSelectPrompt, importing, importScript, onReview }: Props): JSX.Element {
   const { t } = useTranslation()
-  const workbenchDocument = useWorkbenchStore((state) => state.workbenchDocument)
   const storyboardPlan = useWorkbenchStore((state) => state.storyboardPlan)
   const directorPromptArchive = useDirectorPromptArchiveStore((state) => state.entries)
   const setStoryboardEditorOpen = useWorkbenchStore((state) => state.setStoryboardEditorOpen)
-  const text = React.useMemo(() => extractWorkbenchDocumentText(workbenchDocument), [workbenchDocument])
-  const scenes = React.useMemo(() => parseScriptScenes(text), [text])
   const [collapsed, setCollapsed] = React.useState<Set<string>>(() => new Set())
   const fullPromptArchive = latestDirectorPromptArchiveForScene(directorPromptArchive, FULL_DOCUMENT_SCENE_CODE)
 
@@ -96,12 +95,14 @@ export default function CreationOutline({ activeSceneId, activeShotIndex, active
           </div>
         ) : (
           <div className="space-y-0.5" role="tree" aria-label={t('creationOutline.scenesAria')}>
-            {scenes.map((scene) => {
+            {scenes.map((scene, order) => {
               const sceneShots = shots.filter((shot) => shotBelongsToScene(shot, scene) || (scenes.length === 1 && !shot.sceneId))
               const promptArchive = latestDirectorPromptArchiveForScene(directorPromptArchive, scene.code)
               const isOpen = !collapsed.has(scene.id)
               return (
                 <div key={scene.id} role="treeitem" aria-expanded={isOpen}>
+                  {scene.episode && scenes[order - 1]?.episode !== scene.episode &&
+                    <div className="scene-episode">{scene.episode}</div>}
                   <div className={cn('creation-scene-row group flex items-center rounded-oxlyc-sm', activeSceneId === scene.id ? 'bg-oxlyc-accent-soft' : 'hover:bg-oxlyc-ink-10')}>
                     {sceneShots.length || promptArchive ? <button
                       type="button"
@@ -123,8 +124,9 @@ export default function CreationOutline({ activeSceneId, activeShotIndex, active
                       aria-current={activeSceneId === scene.id ? 'true' : undefined}
                       title={scene.title}
                     >
-                      <IconMovie size={14} stroke={1.6} className="shrink-0 text-oxlyc-accent" />
-                      <span className={cn('truncate text-caption font-medium', activeSceneId === scene.id ? 'text-oxlyc-accent' : 'text-oxlyc-ink-70')}>{scene.title}</span>
+                      {scene.inferred ? <span className="scene-hint" aria-label={t('creationAi.studio.inferred')}>◇</span>
+                        : <IconMovie size={14} stroke={1.6} className="shrink-0 text-oxlyc-accent" />}
+                      <span className={cn('truncate text-caption font-medium', activeSceneId === scene.id ? 'text-oxlyc-accent' : 'text-oxlyc-ink-70')}>{scene.episode && !scene.title.startsWith(scene.code) ? scene.code + '  ' : ''}{scene.title}</span>
                     </button>
                   </div>
                   {isOpen && (sceneShots.length > 0 || promptArchive) ? (
@@ -178,6 +180,9 @@ export default function CreationOutline({ activeSceneId, activeShotIndex, active
           </div>
         )}
       </div>
+      {onReview && <button type="button" className="creation-review-entry" disabled={importing} onClick={onReview}>
+        <IconSparkles size={16}/>{t('creationAi.review.title')}
+      </button>}
       <footer className="creation-note creation-counts">
         <span>{t('creationAi.studio.scenes', { count: scenes.length })}</span>
         <span>{t('creationAi.studio.words', { count: text.replace(/\s/g, '').length })}</span>

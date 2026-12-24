@@ -1,8 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import {
   CONNECTION_HIGHLIGHT_COLORS,
-  CONNECTION_STYLES, readConnectionStyle, setConnectionStyle,
-  readFilmInteraction, setFilmInteraction, setConnectionEdition,
+  CONNECTION_STYLES, readConnectionStyle, setConnectionStyle, readFilmInteraction,
   readConnectionRevealDelay, setConnectionRevealDelay,
   connectionHighlightEnabled,
   connectionHighlightColorValue,
@@ -65,37 +64,29 @@ describe('connection highlight preference', () => {
     expect(readConnectionHighlightColor()).toBe('champagne')
   })
 
-  it('switches to film without replacing the saved cartoon selection or its effects', () => {
+  it('retains legacy lightning and its interaction setting, then saves new choices as styles', () => {
     storage.setItem('oxlyc.connection-style.v1', 'kitten')
+    storage.setItem('oxlyc.connection-edition.v1', 'film')
+    storage.setItem('oxlyc.connection-film-interaction.v1', 'false')
     setFlowStyle('off')
     setConnectionRevealDelay(1000)
     setConnectionHighlightSpeed(9)
     setConnectionHighlightColor('iris')
-    expect(readConnectionStyle()).toBe('kitten')
-    expect(readFilmInteraction()).toBe(true)
-    setConnectionStyle('plasmaFilm')
     expect(readConnectionStyle()).toBe('plasmaFilm')
+    expect(readFilmInteraction()).toBe(false)
     expect(storage.getItem('oxlyc.connection-style.v1')).toBe('kitten')
-    setFilmInteraction(false)
-    setConnectionEdition('cartoon')
-    expect(readConnectionStyle()).toBe('kitten')
+    setConnectionStyle('rose')
+    expect(readConnectionStyle()).toBe('rose')
     expect(readFlowStyle()).toBe('off')
     expect(readConnectionRevealDelay()).toBe(1000)
     expect(readConnectionHighlightSpeed()).toBe(9)
     expect(readConnectionHighlightColor()).toBe('iris')
-    setConnectionEdition('film')
-    expect(readConnectionStyle()).toBe('plasmaFilm')
-    expect(readFilmInteraction()).toBe(false)
-    setConnectionStyle('rose')
-    expect(readConnectionStyle()).toBe('rose')
   })
 
-  it('recovers an installed cartoon preference if the film settings are invalid', () => {
+  it('retains other installed preferences when legacy settings are invalid', () => {
     storage.setItem('oxlyc.connection-style.v1', 'plasma')
     storage.setItem('oxlyc.connection-edition.v1', 'unknown')
-    storage.setItem('oxlyc.connection-film-interaction.v1', 'invalid')
     expect(readConnectionStyle()).toBe('plasma')
-    expect(readFilmInteraction()).toBe(true)
   })
 
   it('validates the delay independently of a stored theme and flow mode', () => {
@@ -132,6 +123,16 @@ describe('connection highlight preference', () => {
     expect(readFlowColor()).toBe('match')
     expect(readConnectionHighlightColor()).toBe('champagne')
     expect(readConnectionHighlightSpeed()).toBe(7)
+  })
+
+  it.each(['veil', 'fireflies', 'ripple', 'chime', 'prism', 'koi'] as const)('saves %s independently of color and speed', style => {
+    setFlowColor('match')
+    setConnectionHighlightSpeed(6)
+    setFlowStyle(style)
+    expect(storage.getItem('oxlyc.connection-flow-style.v1')).toBe(style)
+    expect(readFlowStyle()).toBe(style)
+    expect(readFlowColor()).toBe('match')
+    expect(readConnectionHighlightSpeed()).toBe(6)
   })
 
   it('recovers from invalid animation preferences without changing the graph', () => {

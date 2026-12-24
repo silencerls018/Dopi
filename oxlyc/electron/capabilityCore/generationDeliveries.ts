@@ -5,11 +5,14 @@ import { projectDirById } from '../projects/repository'
 import { writeJsonFileAtomic } from '../jsonFile'
 import { inspectGenerationDelivery, mergeGenerationDelivery, type CanvasGenerationDelivery, type CanvasGenerationReceipt } from '../shared/canvasGenerationDelivery'
 import type { ProjectGateway } from './gateway'
+import { canvasPromptVersion } from './canvasReadView'
 import type { ShotBlockingCue } from '../shared/shotBlockingDraft'
+import type { GenerateIntent } from './generationTaskResults'
 
 export type GenerationDeliveryRecord = CanvasGenerationDelivery & {
   signature: string
   requestedNodeId?: string
+  promptVersion?: string
   vendor: string
   modelKey: string
   status: 'generating' | 'pending' | 'delivered'
@@ -17,7 +20,7 @@ export type GenerationDeliveryRecord = CanvasGenerationDelivery & {
   updatedAt: number
   error?: string
   receipt?: CanvasGenerationReceipt
-  providerTask?: { id: string; kind: string; prompt: string }
+  providerTask?: { id: string; kind: string; prompt: string; intent?: GenerateIntent }
   shotBlocking4kDelivery?: true
   shotBlockingCue?: ShotBlockingCue
 }
@@ -65,40 +68,65 @@ export function claimShotGeneration(record: GenerationDeliveryRecord): boolean {
   try { fs.writeFileSync(file, JSON.stringify(record), { flag: 'wx' }); return true }
   catch (error) { if ((error as NodeJS.ErrnoException).code === 'EEXIST') return false; throw error }
 }
-export function listPendingGenerationDeliveries(projectId: string, canvasId: string): GenerationDeliveryRecord[] {
+export function listPendingGenerationDeliveries(projectId: string, canvasId: string, includeAccepted = false): GenerationDeliveryRecord[] {
   const dir = directory(projectId)
   if (!fs.existsSync(dir)) return []
   return fs.readdirSync(dir).filter(name => /^[a-zA-Z0-9-]{1,100}\.json$/.test(name)).flatMap(name => {
     try {
       const record = readGenerationDelivery(projectId, name.slice(0, -5))
-      return record.canvasId === canvasId && record.status === 'pending' ? [record] : []
+      const accepted = includeAccepted && record.status === 'generating' && record.providerTask && !record.error
+      return record.canvasId === canvasId && (record.status === 'pending' || accepted) ? [record] : []
     } catch { return [] }
   })
+}
+
+/** Resolve the exact compared text only in memory. The sent prompt is often identical,
+ * but a video may contain provider-only instructions. The gateway checks it atomically
+ * at merge time, including a retry through the ordinary generation path. */
+async function guardedDelivery(record: GenerationDeliveryRecord, gateway: ProjectGateway): Promise<CanvasGenerationDelivery | CanvasGenerationReceipt> {
+  if (!record.promptVersion) return record
+  const submitted = record.results[0]?.provenance?.prompt
+  if (typeof submitted === 'string' && canvasPromptVersion(submitted) === record.promptVersion)
+    return { ...record, expectedPrompt: submitted }
+  const current = await gateway.readDoc(record.canvasId)
+  const existing = inspectGenerationDelivery(current, record)
+  if (existing) return existing
+  const prompt = current.nodes.find(node => node.id === record.nodeId)?.prompt ?? ''
+  if (canvasPromptVersion(prompt) !== record.promptVersion) throw new Error('原提示词已变化，未覆盖新内容')
+  return { ...record, expectedPrompt: prompt }
+}
+
+async function applyDelivery(delivery: CanvasGenerationDelivery, gateway: ProjectGateway) {
+  if (gateway.deliverGeneration) return gateway.deliverGeneration(delivery, delivery.canvasId)
+  const before = await gateway.readDoc(delivery.canvasId)
+  const existing = inspectGenerationDelivery(before, delivery)
+  if (existing) return existing
+  await gateway.apply(mergeGenerationDelivery(before, delivery), before, delivery.canvasId)
+  return { nodeIds: [delivery.nodeId], resultIds: delivery.results.map(result => result.id) }
 }
 
 /** No vendor call here. A renderer failure never becomes another paid submission. */
 export async function deliverSavedGeneration(record: GenerationDeliveryRecord, gateway: ProjectGateway) {
   if (!record.results.length) return { nodeId: record.nodeId, targetCanvasId: record.canvasId, status: 'generation_unknown', assets: [], error: '还没有收到这次生成的完成结果，请检查原任务；本次操作没有重新生成。' }
+  let checked: CanvasGenerationDelivery | CanvasGenerationReceipt | undefined
   try {
-    const receipt = gateway.deliverGeneration
-      ? await gateway.deliverGeneration(record, record.canvasId)
-      : await (async () => {
-        const before = await gateway.readDoc(record.canvasId)
-        const existing = inspectGenerationDelivery(before, record)
-        if (existing) return existing
-        await gateway.apply(mergeGenerationDelivery(before, record), before, record.canvasId)
-        return { nodeIds: [record.nodeId], resultIds: record.results.map(result => result.id) }
-      })()
+    checked = await guardedDelivery(record, gateway)
+    const receipt = 'nodeIds' in checked ? checked : await applyDelivery(checked, gateway)
     saveGenerationDelivery({ ...record, status: 'delivered', updatedAt: Date.now(), error: undefined, receipt })
-    return { nodeId: record.nodeId, targetCanvasId: record.canvasId, ...receipt, status: 'succeeded', assets: record.results,
+    return { nodeId: record.nodeId, targetCanvasId: record.canvasId, ...receipt, status: 'succeeded', assets: record.results, taskId: record.id,
       delivery: { id: record.id, status: 'delivered' },
       ...(record.results[0]?.text ? { text: record.results[0].text } : {}) }
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error)
-    const message = `已生成 ${record.results.length} 份结果，画布交付待恢复：${reason}。不要重新生成；使用原生成参数重试只会恢复已保存结果。`
-    try { saveGenerationDelivery({ ...record, status: 'pending', updatedAt: Date.now(), error: reason }) } catch { /* The initial durable receipt already contains the assets. */ }
-    try { await gateway.markGenerationPending?.(record, message, record.canvasId) } catch { /* A deleted or locked target must remain untouched. */ }
-    return { nodeId: record.nodeId, targetCanvasId: record.canvasId, status: 'delivery_pending', generationStatus: 'succeeded', assets: record.results,
+    const message = `已生成 ${record.results.length} 份结果，画布交付待恢复。${reason}。请找回原任务的结果，勿重复生成。`
+    try {
+      // A late failure from a second host cannot undo a confirmed delivery.
+      if (readGenerationDelivery(record.projectId, record.id).status !== 'delivered') {
+        saveGenerationDelivery({ ...record, status: 'pending', updatedAt: Date.now(), error: reason })
+        if (checked && 'results' in checked) await gateway.markGenerationPending?.(checked, message, record.canvasId)
+      }
+    } catch { /* The durable receipt keeps the assets. A changed target must remain untouched. */ }
+    return { nodeId: record.nodeId, targetCanvasId: record.canvasId, status: 'delivery_pending', generationStatus: 'succeeded', assets: record.results, taskId: record.id,
       delivery: { id: record.id, status: 'pending' }, error: message }
   }
 }

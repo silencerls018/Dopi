@@ -10,19 +10,35 @@ import { replyWaitNotice } from './replyWaitNotice'
 import type { NativeCanvasTurnInput } from './runtime'
 import { nativeCanvasSessionStore } from './sessionStore'
 import { prepareNativeCanvasSkills } from './skillWorkspace'
-import { canvasSelectionContext } from './taskGuidance'
 import { nativeCanvasToolsHash } from './toolCatalogCompatibility'
-import { withTraeDesktopSkills as withReadOnlySkills } from './traeDesktopSkills'
+import { TRAE_DESKTOP_SKILL_TOOL, withTraeDesktopSkills as withReadOnlySkills } from './traeDesktopSkills'
 import { createWorkBuddyMcpRelay } from './workbuddyMcpRelay'
 import { resolveZCodeRuntime } from './zcodeInstallation'
 import { decodeZCodeModel } from './zcodeModelInventory'
 import { runZCodeProtocol } from './zcodeProtocol'
+import { feedbackOperation, restrictNativeTools } from './canvasToolPolicy'
+import { CANVAS_CHAT_ATTACHMENT_TOOL } from '../../shared/canvasAttachments'
+import { countWritingCharacters } from './workbuddyWritingTools'
+import { draftSkillTool } from './draftSkillResources'
 
 type Dependencies = {
   locate?: typeof resolveZCodeRuntime
   run?: typeof runZCodeProtocol
   beginTurn?: typeof beginCanvasAssistantTurn
   createClient?: typeof createCanvasMcpClient
+}
+
+// ZCode asks about the exact MCP tool before forwarding it to the local relay.
+// This acknowledges the transport only. Attachment handles, relative paths and
+// per-turn canvas permissions are still checked by the tool on every invocation.
+function isScopedOperation(name: string, args: unknown, mode: NativeCanvasTurnInput['assetFeedback']) {
+  if (name !== 'oxlyc_canvas_run') return [draftSkillTool, TRAE_DESKTOP_SKILL_TOOL, CANVAS_CHAT_ATTACHMENT_TOOL,
+    countWritingCharacters, 'oxlyc_canvas_directory'].includes(name)
+  if (!args || typeof args !== 'object' || !('name' in args) || typeof args.name !== 'string') return false
+  // The directory itself validates its per-turn allowlist. Recognize this
+  // transport for ordinary canvas turns even when the local shell is off.
+  return mode ? feedbackOperation(mode, args.name, 'arguments' in args ? args.arguments : undefined)
+    : /^oxlyc_[a-z0-9_]+$/u.test(args.name)
 }
 
 // Session IDs survive restarts. Tool permissions and the relay only live for one turn.
@@ -57,13 +73,13 @@ export async function runZCodeCanvasTurn(input: NativeCanvasTurnInput, deps: Dep
     const skills = prepareNativeCanvasSkills(input.execution ? [] : input.skills, store.workspace)
     const host = providerCanvasTools(input, () => (deps.createClient ?? createCanvasMcpClient)(identity, signal))
     const client = skills.length ? withReadOnlySkills(host.client, skills, signal) : host.client
-    const tools = await acpAbortable(client.listTools(), signal)
+    const tools = host.plainChat ? [] : await acpAbortable(client.listTools(), signal)
     const pagedSkill = await acpAbortable(host.pagedSkillInstruction(skills), signal)
     const toolsHash = nativeCanvasToolsHash(tools)
     const instructions = [
       input.execution?.instructions ?? host.instructions,
       tools.length && '本轮只使用 DOPI 提供的 oxlyc_canvas MCP 工具。工具在 ZCode 中可能带 mcp__oxlyc_canvas__ 前缀。以本轮工具回执为准。',
-      !input.execution && !host.previewInstructions && canvasSelectionContext(input.selectedNodeIds),
+      !input.execution && !host.previewInstructions && host.selection,
       input.hostContext,
       !input.execution && (pagedSkill || (skills.length
         ? '仅以下 Skill 被选用于本轮。用 oxlyc_read_skill_resource 读取包内引用，传 skillId 和 relativePath。\n'
@@ -79,10 +95,15 @@ export async function runZCodeCanvasTurn(input: NativeCanvasTurnInput, deps: Dep
       })
     }
     signal.throwIfAborted()
+    const relayName = relay?.server.name
     const result = await (deps.run ?? runZCodeProtocol)({
       command: entry.command, args: entry.args, env: entry.env, cwd: workspace, workspaceKey,
       sessionId: saved?.nativeThreadId, model, message: instructions, signal,
       toolNames: tools.map(tool => tool.name),
+      ...(relayName && restrictNativeTools(input) && {
+        allowsRelayOperation: (qualifiedName: string, args: unknown) => !signal.aborted && tools.some(({ name }) =>
+          qualifiedName === `mcp__${relayName}__${name}` && isScopedOperation(name, args, input.assetFeedback)),
+      }),
       mcpServers: relay ? [{ ...relay.server, type: 'http', alwaysLoad: true, timeoutMs: canvasMcpTimeoutMs('oxlyc_generate') }] : [],
       async beforeSend() {
         // Do not submit a billable message when the scoped tools failed to connect.

@@ -82,6 +82,29 @@
 .canvas-assistant__composer-notice [data-client-setup] p { margin: 0; }
 .canvas-assistant__composer-notice [data-client-setup] progress { max-width: 100%; accent-color: var(--oxlyc-accent); }
 
+.canvas-assistant__composer-notice [data-hermes-runtime] {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  flex: 1 1 100%;
+  gap: 6px;
+  min-width: 0;
+  color: var(--oxlyc-ink-80);
+}
+.canvas-assistant__composer-notice [data-hermes-runtime] > span { flex: 1 1 170px; text-wrap: pretty; }
+.canvas-assistant__runtime-actions {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px;
+}
+.canvas-assistant__composer-notice [data-hermes-runtime] select {
+  background: var(--workbench-hover);
+  color: var(--workbench-ink);
+}
+.canvas-assistant__runtime-progress {
+  display: flex; align-items: center; flex: 1 1 174px; gap: 8px;
+  color: var(--workbench-muted); font-variant-numeric: tabular-nums;
+}
+.canvas-assistant__runtime-progress progress { flex: 1; width: 0; height: 5px; accent-color: var(--oxlyc-accent); }
+
 .generation-canvas-v2-assistant .canvas-assistant__native-toolbar {
   flex-wrap: nowrap;
   min-height: 32px;

@@ -17,6 +17,8 @@ type ZCodeServer = {
 export type ZCodeProtocolInput = ZCodeLaunch & {
   sessionId?: string; model?: Model; thoughtLevel?: string; message: string;
   mcpServers: ZCodeServer[]; toolNames: string[]; signal: AbortSignal;
+  /** Only a live, turn-owned relay may acknowledge a call from its own scoped catalog. */
+  allowsRelayOperation?: (qualifiedName: string, args: unknown) => boolean;
   beforeSend?: () => Promise<void>; onSession: (sessionId: string) => void; onSubmitted: () => void;
   onEvent: NativeCanvasTurnInput['onEvent']; onApproval: NativeCanvasTurnInput['onApproval'];
 };
@@ -204,8 +206,10 @@ async function sendTurn(host: Host, input: ZCodeProtocolInput, model: Model, ses
   host.permission = async params => {
     const id = params.requestId, name = params.toolName;
     if (ended || params.sessionId !== sessionId || typeof name !== 'string' || !tools.includes(name)
-      || typeof id !== 'string' || approvals.has(id) || (params.turnId && params.turnId !== turnId)) return false;
+      || typeof id !== 'string' || !id || approvals.has(id) || (params.turnId && params.turnId !== turnId)) return false;
     approvals.add(id);
+    if (input.allowsRelayOperation) return typeof turnId === 'string' && !!turnId && params.turnId === turnId
+      && !signal.aborted && input.allowsRelayOperation(name, params.input);
     const approved = await input.onApproval({ id, kind: 'command',
       description: 'ZCode 请求使用画布工具 ' + name + '\n' + JSON.stringify(params.input ?? {}).slice(0, 12000) });
     return approved && !ended;

@@ -157,9 +157,9 @@ export const SIXHOME_IMAGE_DEFAULT_MODEL_KEY = "gpt-image-2.0";
 
 /** Each 6home catalog row selects one billable upstream model. A shared
  * archetype's default in params.model must never replace that selected row. */
-export function sixhomeImageSubmissionModel(catalogKey: unknown, parameterKey: unknown): SixhomeImageModel {
+export function sixhomeImageSubmissionModel(catalogKey: unknown, parameterKey: unknown, synced?: SixhomeImageModel): SixhomeImageModel {
   const key = String(catalogKey ?? "").trim() || String(parameterKey ?? "").trim() || SIXHOME_IMAGE_DEFAULT_MODEL_KEY;
-  const model = SIXHOME_IMAGE_MODELS.find(candidate => candidate.modelKey === key);
+  const model = synced?.modelKey === key ? synced : SIXHOME_IMAGE_MODELS.find(candidate => candidate.modelKey === key);
   if (!model) throw new Error(`6home 未识别所选生图模型「${key}」，请重新选择模型后提交。`);
   return model;
 }
@@ -199,8 +199,7 @@ export type SixhomeImageSubmitInput = {
  *   - quality / aspectRatio 取该模型线上真实支持的集合（认不出就取该模型第一档）；
  *   - detailLevel **只在模型支持时才发**（线上对不支持的模型会把这个下拉整个清空，提交时就不带它）。
  */
-export function buildSixhomeImageSubmitForm(input: SixhomeImageSubmitInput): Record<string, string> {
-  const model = sixhomeImageModelByKey(input.modelKey);
+export function buildSixhomeImageSubmitForm(input: SixhomeImageSubmitInput, model = sixhomeImageModelByKey(input.modelKey)): Record<string, string> {
   const quality = model.qualities.includes(input.quality) ? input.quality : model.qualities[0];
   const aspectRatio = model.aspectRatios.includes(input.aspectRatio)
     ? input.aspectRatio

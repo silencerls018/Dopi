@@ -1,11 +1,13 @@
 import crypto from 'node:crypto'
+import { CANVAS_DELIVER_FILE_METHOD } from '../shared/assistantFiles'
+import { asksForCanvasFile } from '../shared/canvasFileRequest'
 import { readToken } from './security'
 import { DRAMA_ANALYSIS_METHOD } from '../shared/dramaAnalysisTool'
 import { ASSET_PROMPT_REWRITE_METHOD } from '../shared/assetPromptRewriteTool'
 import { CANVAS_ASSISTANT_METHODS } from '../shared/canvasAssistant'
 import { VIDEO_ASSET_CATALOG_METHOD } from '../shared/videoAssetCatalogTool'
 import { sanitizeCanvasChatQuestion, writingSkillSnapshotLimit, type CanvasChatActivity, type CanvasChatQuestion } from '../shared/canvasChat'
-import { canvasChatOperation, canvasChatReceipt, canvasFailureMessage, canvasWritingOptions } from './canvasChatReceipts'
+import { canvasChatOperation, canvasChatReceipt, canvasFailureMessage, canvasRejectionMessage, canvasWritingOptions } from './canvasChatReceipts'
 import { ShotBlockingPlanNotices } from './shotBlockingPlanNotice'
 import { requestedShotModelPhase, readUserShotModelChoices, type ShotModelPhase } from '../shared/shotBlockingModelChoice'
 import { setShotBlockingModelPreference, UnavailableShotModelError } from '../settings/shotBlockingModelPreferences'
@@ -19,25 +21,56 @@ import { canvasAttachmentInScope, isCanvasDocument, sanitizeCanvasAttachments, t
 import { isNativeCanvasAgent } from '../shared/nativeCanvas'
 import { isDramaDraftThread } from '../shared/dramaSkill'
 import { isBoundWritingSkillId } from '../shared/boundWritingSkillId'
-import { assetFeedbackMode, isAssetPromptReturnOnly, type AssetFeedbackMode } from '../shared/canvasAssetFeedback'
+import { assetFeedbackMode, isAssetPromptReturnOnly, isCardFeedback, type AssetFeedbackMode } from '../shared/canvasAssetFeedback'
+import { turnPurpose } from '../shared/canvasTurnPurpose'
 import { canvasPromptRevision } from '../shared/canvasPromptRevision'
 import { assertReviewedCanvasAction, assertReviewedCanvasEffects, canvasActionEffects, canvasIntentConflict, existingCanvasTargets, readCanvasRequestIntent, type CanvasRequestIntent } from '../shared/canvasRequestIntent'
 import { CanvasOperationRejected, CanvasResourceRejected, readCanvasOperationRejection } from '../shared/canvasOperationRejected'
 import { SCENE_BLOCKING_METHOD } from '../shared/sceneBlockingTool'
 import { tiedCanvasTargets, tiedCanvasTargetQuestion, type CanvasTargetChoice } from './canvasTargetChoices'
 import { CanvasDramaPublication, checkPublicationChoice } from './canvasDramaPublication'
+import { CanvasMaterialReads } from './canvasMaterialReads'
+import { canvasBreakdownRequest, canvasChoiceAnswer } from './canvasBreakdownRequest'
+import { canvasImageRequest, isImageCorrection } from '../shared/canvasImageRequest'
+import { CanvasDraftCategory } from './canvasDraftCategory'
+import type { CanvasPromptEdit } from '../shared/canvasPromptEdit'
+import type { CanvasSnapshot } from './canvasGraph'
+import { CanvasPromptEditGuard } from './canvasPromptEditGuard'
+import { CanvasCardGeneration } from './canvasCardGeneration'
+import { canvasWritingFilter } from '../shared/canvasWritingFilter'
+import { routeScriptDrafts, type ScriptRouting } from '../shared/scriptRouting'
+import { bindOperationCanvas } from './operationCanvas'
+import { CanvasCallGuard } from '../ai/nativeCanvas/canvasCallGuard'
+import { generationFollowup } from '../shared/canvasGenerationFollowup'
 
 export type CanvasAssistantScope = { projectId: string; canvasId: string; turnLease?: string; attachmentReader?: 'hermes'; toolDirectory?: true; threadId?: string }
 export const CANVAS_ASSISTANT_MCP_PATH = '/mcp/canvas'
-type FeedbackScope = { assetFeedback?: AssetFeedbackMode; assetFeedbackCardId?: string }
+type FeedbackScope = { assetFeedback?: AssetFeedbackMode; assetFeedbackCardId?: string; selectedNodeIds?: readonly string[]; scriptRouting?: ScriptRouting; operationCanvasId?: string }
 type ConfirmedCanvasIntent = { plan: CanvasRequestIntent; original: boolean }
-type RequestReview = { publication: CanvasDramaPublication; intent?: CanvasRequestIntent; intentRequest?: string; confirmation?: ConfirmedCanvasIntent; missingReview?: boolean; pendingQuestion?: CanvasChatQuestion; ambiguousTargets?: NonNullable<ReturnType<typeof tiedCanvasTargets>>[] }
+type RequestReview = {
+  independentBlockNotified?: true
+  publication: CanvasDramaPublication
+  draftCategory: CanvasDraftCategory
+  promptEdit?: CanvasPromptEditGuard
+  cardGeneration?: CanvasCardGeneration
+  intent?: CanvasRequestIntent
+  intentRequest?: string
+  confirmation?: ConfirmedCanvasIntent
+  missingReview?: boolean
+  pendingQuestion?: CanvasChatQuestion
+  ambiguousTargets?: NonNullable<ReturnType<typeof tiedCanvasTargets>>[]
+}
 type TurnLease = RequestReview & { id: string; scope: CanvasAssistantScope & FeedbackScope; cardVersionRead?: string; cardLanguage?: 'zh' | 'en'; onActivity?: (activity: CanvasChatActivity) => void; pending: Map<string, CanvasChatActivity>; shotPlans: ShotBlockingPlanNotices; shotModelChoices: ReturnType<typeof readUserShotModelChoices>; choosingModelsFirst: boolean; drawingDiagram: boolean; shotModelPicker?: ShotModelPickerSpec; userRequest: string; shownShotQuestion?: CanvasChatQuestion; spendGrants: Set<string>; awaitingAnswer?: 'choice' | 'writingSkill'; attachments: CanvasAssistantAttachment[]; priorDocuments: ReadonlyMap<string, CanvasAssistantAttachment>; attachmentInstalls: Map<string, Promise<unknown>>; skillId?: string; skillEntryReadThrough?: number; skillEntryRead?: boolean; skillPageVersions?: Map<string, string>; agent?: string; abort: AbortController }
 const leases = new Map<string, TurnLease>()
 const leasesById = new Map<string, TurnLease>()
+const materialReads = new WeakMap<TurnLease, CanvasMaterialReads>()
+const hermesGuards = new WeakMap<TurnLease, CanvasCallGuard>()
+const pendingBreakdowns = new Map<string, { next: NonNullable<ReturnType<CanvasDramaPublication['followup']>>; expires: number }>()
 // A free-text answer can name just the model on the very next turn in this conversation.
 const pendingModelQuestions=new Map<string,ShotModelPickerSpec>()
 const pendingIntentAnswers = new Map<string, Map<string, ConfirmedCanvasIntent>>()
+// Only a request in this turn can authorize file creation. Never infer it from the attachment body.
+const fileRequests = new WeakSet<TurnLease>()
 const scopeKey = (scope: CanvasAssistantScope): string => JSON.stringify([scope.projectId, scope.canvasId, scope.threadId])
 
 function notify(lease: TurnLease, activity: CanvasChatActivity): void {
@@ -45,21 +78,36 @@ function notify(lease: TurnLease, activity: CanvasChatActivity): void {
   try { lease.onActivity?.(activity) } catch { /* a closed renderer is not a tool failure */ }
 }
 
-export function beginCanvasAssistantTurn({message, ...scope}: CanvasAssistantScope & FeedbackScope & { message?: string; scope?: string; attachments?: CanvasAssistantAttachment[]; priorDocuments?: CanvasAssistantAttachment[]; skillId?: string; skills?: { id: string }[]; agent?: string }, onActivity?: (activity: CanvasChatActivity) => void): () => void {
+export function beginCanvasAssistantTurn({message, promptEdit, ...scope}: CanvasAssistantScope & FeedbackScope & { message?: string; promptEdit?: CanvasPromptEdit; scope?: string; attachments?: CanvasAssistantAttachment[]; priorDocuments?: CanvasAssistantAttachment[]; skillId?: string; skills?: { id: string }[]; agent?: string }, onActivity?: (activity: CanvasChatActivity) => void): () => void {
   if (scope.scope && scope.scope !== 'canvas') throw new Error('非画布任务不能取得画布助手授权')
   const key = scopeKey(scope)
   if (leases.has(key)) throw new Error('当前对话仍在处理上一条消息')
+  if (scope.operationCanvasId && (scope.assetFeedback || scope.scriptRouting || promptEdit || scope.selectedNodeIds?.length ||
+      scope.operationCanvasId === scope.canvasId || isDramaDraftThread(scope.threadId)))
+    throw new Error('无法同时操作之前的画布和当前任务。请切换到目标画布后重新发送。')
   const attachments = sanitizeCanvasAttachments(scope.attachments)
   const priorDocuments = new Map((scope.priorDocuments || []).map(file => [file.id, file]))
   if ((attachments.length || priorDocuments.size) && scope.agent !== 'hermes' && !isNativeCanvasAgent(scope.agent)) throw new Error('聊天附件仅供已授权的画布助手读取')
-  const shotModelChoices=readUserShotModelChoices(message ?? '',listAvailableModels)
-  const asked=pendingModelQuestions.get(key)
-  const reply = message?.trim() || ''
-  const confirmation = pendingIntentAnswers.get(key)?.get(reply)
+  // The provider still gets the original message. Pasted prose is never a
+  // command for the host to change defaults or resume a suspended canvas task.
+  const independent = scope.assetFeedback === 'independent'
+  const isolated = independent || scope.assetFeedback === 'history'
+  const reply = isolated ? '' : message?.trim() || ''
+  const purpose = turnPurpose(reply)
+  if (!scope.operationCanvasId && !scope.scriptRouting && !isDramaDraftThread(scope.threadId) &&
+      (purpose.explanation || purpose.cancelled || purpose.textTask && !scope.assetFeedback))
+    scope.assetFeedback = 'readOnly'
+  const shotModelChoices=readUserShotModelChoices(purpose.readOnly ? '' : reply,listAvailableModels)
+  const freshScope = isolated || purpose.readOnly || !!scope.operationCanvasId
+  const asked = freshScope ? undefined : pendingModelQuestions.get(key)
+  const pending = freshScope ? undefined : pendingBreakdowns.get(key)
+  pendingBreakdowns.delete(key)
+  const publication = CanvasDramaPublication.begin(purpose.readOnly ? '' : reply, pending && pending.expires > Date.now() ? pending.next : undefined)
+  const confirmation = freshScope ? undefined : pendingIntentAnswers.get(key)?.get(reply)
   pendingIntentAnswers.delete(key)
-  if (!scope.assetFeedback && !scope.skillId && !scope.skills?.length) scope.assetFeedback = assetFeedbackMode(reply, false)
-  const revision = canvasPromptRevision(reply)
-  if (!scope.assetFeedback && revision && !revision.source && !revision.write) scope.assetFeedback = 'prompt'
+  if (!scope.operationCanvasId && !publication.request && !scope.assetFeedback && !scope.skillId && !scope.skills?.length) scope.assetFeedback = assetFeedbackMode(reply, false)
+  const revision = !publication.request && canvasPromptRevision(reply)
+  if (!scope.operationCanvasId && !scope.assetFeedback && revision && !revision.source && !revision.write) scope.assetFeedback = 'prompt'
   if (scope.assetFeedback === 'cardWrite' && isAssetPromptReturnOnly(reply)) scope.assetFeedback = 'cardDraft'
   const legacyPicker = shotModelPickerFromOldReply(reply)
   if (asked && !Object.keys(shotModelChoices).length && message?.trim()) {
@@ -84,9 +132,14 @@ export function beginCanvasAssistantTurn({message, ...scope}: CanvasAssistantSco
   }
   if (!followupPicker) pendingModelQuestions.delete(key)
   const lease: TurnLease = { id: crypto.randomUUID(), scope, onActivity, intent: confirmation?.plan, confirmation, pending: new Map(), shotPlans:new ShotBlockingPlanNotices(),
-    publication: new CanvasDramaPublication(),
+    publication, draftCategory: new CanvasDraftCategory(),
+    promptEdit: !independent && promptEdit ? new CanvasPromptEditGuard(promptEdit) : undefined,
     shotModelChoices, drawingDiagram:/站位图|走位图|人物位置图/u.test(reply), shotModelPicker:followupPicker, userRequest:reply, choosingModelsFirst:!!followupPicker || requestsModelChoiceFirst(reply), spendGrants: new Set(), attachments, priorDocuments, attachmentInstalls: new Map(),
     skillId: scope.skillId ?? (isNativeCanvasAgent(scope.agent) && scope.skills?.length === 1 ? scope.skills[0].id : undefined), agent: scope.agent, abort: new AbortController() }
+  if (scope.assetFeedback === 'cardGenerate') {
+    lease.cardGeneration = new CanvasCardGeneration({ projectId: scope.projectId, canvasId: scope.canvasId,
+      assetId: scope.assetFeedbackCardId, request: reply, attachmentList: attachments })
+  }
   if (scope.assetFeedback === 'cardWrite') {
     const zh = /(?:只|仅|改|修改|调整|改写|更新|重写|保存|写回)(?:下|一下|这份|这个)?中文/u.test(reply)
     const en = /(?:只|仅|改|修改|调整|改写|更新|重写|保存|写回)(?:下|一下|这份|这个)?英文/u.test(reply)
@@ -100,12 +153,22 @@ export function beginCanvasAssistantTurn({message, ...scope}: CanvasAssistantSco
     notify(lease, { id: question.id, kind: 'question', toolName: 'oxlyc_ask_user', label: '选择站位图模型', status: 'done',
       startedAt: now, finishedAt: now, question })
   }
+  if (!promptEdit && !scope.operationCanvasId && !scope.scriptRouting && !publication.request &&
+      !isDramaDraftThread(scope.threadId) && !isBoundWritingSkillId(lease.skillId) &&
+      (!scope.assetFeedback || independent || scope.assetFeedback === 'readOnly') && asksForCanvasFile(message ?? '')) fileRequests.add(lease)
   leases.set(key, lease)
+  materialReads.set(lease, new CanvasMaterialReads())
   leasesById.set(lease.id, lease)
   return () => {
     if (leases.get(key)?.id !== lease.id) return
     leases.delete(key)
     leasesById.delete(lease.id)
+    const next = lease.publication.followup(lease.intentRequest ?? lease.userRequest)
+    if (next) {
+      for (const [id, entry] of pendingBreakdowns) if (entry.expires <= Date.now()) pendingBreakdowns.delete(id)
+      if (pendingBreakdowns.size >= 64) pendingBreakdowns.delete(pendingBreakdowns.keys().next().value!)
+      pendingBreakdowns.set(key, { next, expires: Date.now() + 30 * 60_000 })
+    }
     lease.abort.abort(new Error('画布助手操作已停止或过期，请重新发送请求'))
     for (const grantId of lease.spendGrants) revokeSpendGrant(grantId)
     lease.spendGrants.clear()
@@ -169,6 +232,21 @@ export function canvasAssistantHasAttachmentTools(scope: CanvasAssistantScope): 
   return !!lease && !!scope.turnLease && scope.turnLease === lease.id && isNativeCanvasAgent(lease.agent)
 }
 
+function canDeliverFile(lease: TurnLease) {
+  return fileRequests.has(lease) && !lease.awaitingAnswer && !lease.choosingModelsFirst && !lease.abort.signal.aborted
+}
+
+export function canvasAssistantAllowsFile(scope: CanvasAssistantScope) {
+  const lease = leases.get(scopeKey(scope))
+  return !!lease && canvasAssistantHasAttachmentTools(scope) && canDeliverFile(lease)
+}
+
+export function canvasFileTurn(params: Record<string, unknown>) {
+  const lease = requireLease(params)
+  if (!canDeliverFile(lease)) throw new CanvasOperationRejected('本轮没有要求交付新文件。', 'action_not_requested')
+  return lease.abort.signal
+}
+
 export function canvasAssistantAllowsDramaAnalysis(scope: CanvasAssistantScope): boolean {
   return !isDramaDraftThread(leases.get(scopeKey(scope))?.scope.threadId)
 }
@@ -221,6 +299,7 @@ export function authorizeCanvasAssistantSpend(params: Record<string, unknown>, i
     references: [{ kind: 'node', id: info.nodeId, projectId: info.projectId, canvasId: verifiedCanvasId ?? String(params.expectedCanvasId) }] })
   // A notice handler may synchronously stop/switch the task. It must not mint a late authorization.
   assertCanvasAssistantTurn(params)
+  assertCanvasAssistantAction(params, 'generate')
   const grantId = mintSpendGrant({ nodeIds: [info.nodeId], maxAttemptsPerNode: 1 })
   lease.spendGrants.add(grantId)
   return grantId
@@ -234,10 +313,18 @@ export async function observeCanvasAssistantCall<T>(scope: CanvasAssistantScope,
   if (leases.get(key) !== lease || (scope.turnLease && scope.turnLease !== lease.id)) throw new Error('画布工具事件不属于当前对话')
   const readTarget = method === ASSET_PROMPT_REWRITE_METHOD && params.action === 'read_card' && !!lease.scope.assetFeedbackCardId && params.assetId === lease.scope.assetFeedbackCardId
   const execute = async () => {
-    if (readTarget) lease.cardVersionRead = undefined
+    materialReads.get(lease)?.check(method, params)
+    if (readTarget) {
+      lease.cardVersionRead = undefined
+      lease.cardGeneration?.observeCard()
+    }
     const publication = lease.publication
     const result = await invoke()
+    if (method === 'canvas.scene' && lease.scope.operationCanvasId &&
+        (result as { canvasId?: string } | undefined)?.canvasId !== lease.scope.operationCanvasId)
+      throw new CanvasOperationRejected('找不到之前的画布。请在项目中选择需要操作的画布后再试。', 'target_out_of_scope')
     if (method === DRAMA_ANALYSIS_METHOD && params.action === 'status') publication.recordStatus(params.taskId, result)
+    if (method === DRAMA_ANALYSIS_METHOD && params.action === 'publish') publication.delivered()
     if (method === 'canvas.read' && params.titleSearch && leases.get(key) === lease) {
       const search = params.titleSearch as { query?: string; offset?: number }
       const matches = tiedCanvasTargets(params, result)
@@ -247,6 +334,7 @@ export async function observeCanvasAssistantCall<T>(scope: CanvasAssistantScope,
         lease.ambiguousTargets = matches ? [...other.slice(-15), matches] : other
       }
     }
+    if (readTarget && leases.get(key) === lease) lease.cardGeneration?.observeCard(result)
     if (readTarget && leases.get(key) === lease && result && typeof result === 'object'
       && 'status' in result && result.status === 'card_ready' && 'assetId' in result && result.assetId === lease.scope.assetFeedbackCardId
       && 'version' in result && typeof result.version === 'string' && result.version) lease.cardVersionRead = result.version
@@ -276,8 +364,9 @@ export async function observeCanvasAssistantCall<T>(scope: CanvasAssistantScope,
       const reason = method === 'canvas.attachment' ? error
         : (method === DRAMA_ANALYSIS_METHOD || method === SCENE_BLOCKING_METHOD) && error instanceof Error ? error.message : undefined
       notify(lease, { ...activity, status: waitingForModel || waitingForChoice ? 'done' : cancelled ? 'cancelled' : 'error', finishedAt: Date.now(),
+        ...(rejection && !waitingForChoice && !waitingForModel && !cancelled && { blockedByDopi: true }),
         message: waitingForModel ? '等待选择站位图模型' : waitingForChoice ? '等待回答选择卡' : cancelled ? '操作已取消'
-          : rejection?.message ?? canvasFailureMessage(method, reason) })
+          : rejection ? canvasRejectionMessage(rejection) : canvasFailureMessage(method, reason) })
     }
     throw error
   }
@@ -295,6 +384,44 @@ export function assertCanvasAssistantTurn(params: Record<string, unknown>): void
   requireLease(params)
 }
 
+export function hermesDirectoryOptions(scope: CanvasAssistantScope) {
+  const lease = leases.get(scopeKey(scope))
+  if (scope.attachmentReader !== 'hermes' || lease?.agent !== 'hermes' || isDramaDraftThread(scope.threadId) ||
+      scope.turnLease && scope.turnLease !== lease.id || isBoundWritingSkillId(lease.skillId)) return
+  let guard = hermesGuards.get(lease)
+  if (!guard) {
+    guard = new CanvasCallGuard(activity => { if (leases.get(scopeKey(scope)) === lease) notify(lease, activity) })
+    hermesGuards.set(lease, guard)
+  }
+  const feedback = lease.scope.assetFeedback
+  if (feedback === 'independent' || feedback === 'history') return { guard, feedback }
+  return { guard, selectedNodeIds: lease.scope.selectedNodeIds, ...(feedback === 'readOnly' && { feedback }) }
+}
+
+export function canvasCardGeneration(params: Record<string, unknown>) {
+  return requireLease(params).cardGeneration
+}
+
+export function canvasWritingSelection(params: Record<string, unknown>) {
+  return canvasWritingFilter(requireLease(params).userRequest)
+}
+
+export function canvasDraftCategory(params: Record<string, unknown>) {
+  return requireLease(params).draftCategory
+}
+
+/** Capture the exact authorization before any asynchronous project or document reads. */
+export function captureCanvasBreakdown(params: Record<string, unknown>) {
+  const lease = requireLease(params)
+  const publication = lease.publication
+  const assertActive = () => {
+    if (lease.publication !== publication || requireLease(params) !== lease)
+      throw new Error('画布操作已停止或过期，请按最新消息继续。')
+    assertCanvasAssistantAction(params, DRAMA_ANALYSIS_METHOD)
+  }
+  return { publication, assertActive }
+}
+
 /** Tell the assistant which scope the user's choice restored before it calls another tool. */
 export function canvasConfirmedReview(scope: CanvasAssistantScope) {
   const plan = leases.get(scopeKey(scope))?.confirmation?.plan
@@ -306,29 +433,44 @@ export function canvasConfirmedReview(scope: CanvasAssistantScope) {
 export function acceptCanvasIntentSteer(scope: CanvasAssistantScope): (message: string) => void {
   const lease = leases.get(scopeKey(scope))
   return message => {
-    if (!lease || leases.get(scopeKey(scope)) !== lease || lease.awaitingAnswer) return
+    if (!lease || leases.get(scopeKey(scope)) !== lease || lease.awaitingAnswer || lease.scope.assetFeedback === 'independent') return
+    // A correction can arrive after review but before dispatch.
+    for (const grant of lease.spendGrants) revokeSpendGrant(grant)
+    lease.spendGrants.clear()
     lease.intent = undefined
     lease.intentRequest = message
-    lease.publication = new CanvasDramaPublication()
+    lease.draftCategory = new CanvasDraftCategory()
+    lease.publication = new CanvasDramaPublication(canvasBreakdownRequest(message))
+    materialReads.set(lease, new CanvasMaterialReads())
     lease.missingReview = false
     lease.ambiguousTargets = undefined
     lease.confirmation = undefined
   }
 }
 
+// Publishing an existing image and publishing a breakdown are different
+// destinations. A bare “加入全剧资产库” can still refer to a reviewed breakdown.
+function assertCanvasImageDestination(command: string, possibleBreakdown: boolean) {
+  const image = canvasImageRequest(command)
+  if (!image || (possibleBreakdown && image === 'candidate' && !/图|张|幅|候选/u.test(command))) return
+  throw new CanvasOperationRejected('请将成图交给全剧资产库的候选图或定稿操作。不得改动画布、建立分组或重复生成。', 'action_not_requested')
+}
+
 export function resolveCanvasRequest(params: Record<string, unknown>) {
   const lease = requireLease(params)
+  assertIndependentScope(lease, 'canvas.resolveRequest', params)
   if (lease.awaitingAnswer) throw new CanvasOperationRejected('请等待用户回答当前问题。', 'awaiting_user')
   const request = lease.intentRequest ?? lease.userRequest
   const confirmed = lease.confirmation?.plan
   // The exact answer to an app-owned choice already identified the user's request.
   const plan = readCanvasRequestIntent(params, request, !!confirmed)
+  assertCanvasImageDestination(canvasChoiceAnswer(request), plan.effects.every(effect => effect === 'edit'))
   const previous = confirmed ?? lease.intent
   if (previous && (confirmed || previous.userQuote === plan.userQuote)) {
     // Omitting IDs on review preserves the already selected nodes.
     const allowed = previous.nodeIds
     if (allowed) plan.nodeIds ??= allowed
-    if (plan.effects.some(effect => !previous.effects.includes(effect))) {
+    if (plan.effects.some(effect => effect !== 'navigate' && !previous.effects.includes(effect))) {
       if (lease.confirmation?.original)
         throw new CanvasOperationRejected('用户选择了继续原任务。请按回执中的已确认动作执行。', 'action_not_requested', previous)
       showCanvasIntentQuestion(lease, canvasIntentConflict(previous, plan.effects), previous)
@@ -362,6 +504,7 @@ export function requireCanvasRequestIntent(params: Record<string, unknown>, meth
   catch (error) {
     if (lease.awaitingAnswer) throw new CanvasOperationRejected('请结束本轮并等待用户回答。', 'awaiting_user')
     const needed = canvasActionEffects(method, params)
+    if (needed.includes('navigate')) throw error
     // A wrong tool target after an explicit continuation should be corrected by the caller.
     const current = lease.intent
     if (lease.confirmation?.original || (lease.confirmation && current && needed.every(effect => current.effects.includes(effect)))) throw error
@@ -369,7 +512,7 @@ export function requireCanvasRequestIntent(params: Record<string, unknown>, meth
     lease.missingReview = true
     throw error
   }
-  if (lease.intent && lease.ambiguousTargets?.length && canvasActionEffects(method, params).length) {
+  if (lease.intent && lease.ambiguousTargets?.length && canvasActionEffects(method, params).some(effect => effect !== 'navigate')) {
     const question = tiedCanvasTargetQuestion(lease.ambiguousTargets, String(params.targetCanvasId ?? params.expectedCanvasId),
       lease.intent.target, lease.intentRequest ?? lease.userRequest, existingCanvasTargets(method, params))
     if (question) showCanvasIntentQuestion(lease, question)
@@ -454,18 +597,83 @@ function requestsModelChoiceFirst(message: string): boolean {
 
 export function canLocateProjectNodes(params: Record<string, unknown>): boolean {
   const lease = requireLease(params)
-  return !lease.scope.assetFeedback && !lease.awaitingAnswer && !isDramaDraftThread(lease.scope.threadId) && !isBoundWritingSkillId(lease.skillId)
+  return !lease.promptEdit && !lease.scope.assetFeedback && !lease.awaitingAnswer && !isDramaDraftThread(lease.scope.threadId) && !isBoundWritingSkillId(lease.skillId)
+}
+
+export function assertCanvasAssistantWrite(params: Record<string, unknown>, before: CanvasSnapshot, after: CanvasSnapshot) {
+  const lease = requireLease(params)
+  lease.promptEdit?.assertWrite(before, after, lease.intentRequest)
+}
+
+/** Cached provider tool registrations must not reopen a canvas operation.
+ * Readers continue to validate the exact attachment handle or package page. */
+function assertIndependentScope(lease: TurnLease, method: string, params: Record<string, unknown>) {
+  if (lease.scope.assetFeedback === 'history') throw new CanvasOperationRejected('本轮只查看聊天记录，未操作项目。', 'action_not_requested')
+  if (lease.scope.assetFeedback !== 'independent') return
+  if (method === CANVAS_DELIVER_FILE_METHOD && canDeliverFile(lease)) return
+  if (method === 'canvas.attachment' || (method === 'canvas.skill' && lease.skillId && lease.skillId === params.name)) return
+  const message = '独立任务未操作画布。要修改节点，请指定画布和节点。'
+  // This check can reject a stale tool before an observable operation even starts.
+  if (!lease.independentBlockNotified) {
+    lease.independentBlockNotified = true
+    const now = Date.now()
+    notify(lease, { id: crypto.randomUUID(), toolName: 'canvas.scope', label: '独立任务', message,
+      status: 'error', blockedByDopi: true, startedAt: now, finishedAt: now })
+  }
+  throw new CanvasOperationRejected(message, 'action_not_requested')
 }
 
 export function assertCanvasAssistantAction(params: Record<string, unknown>, method: string): void {
   const lease = requireLease(params)
+  assertIndependentScope(lease, method, params)
+  // Delivering a chat file grants no permission to create or change a canvas node.
+  if (method === CANVAS_DELIVER_FILE_METHOD) {
+    canvasFileTurn(params)
+    return
+  }
+  if (lease.scope.assetFeedback === 'independent') return
+  if (lease.scope.operationCanvasId) bindOperationCanvas(lease.scope.operationCanvasId, method, params)
+  if (lease.scope.scriptRouting) routeScriptDrafts(lease.scope.scriptRouting, method, params)
   if (isDramaDraftThread(lease.scope.threadId) && !['canvas.skill', 'models.list', 'canvas.read', 'canvas.attachment', VIDEO_ASSET_CATALOG_METHOD].includes(method)) {
     throw new Error('当前拆解任务仅提交总表工作稿，资产操作由入库预览执行。')
   }
   const choosing = lease.choosingModelsFirst && !(method==='canvas.scene' && (params.request as {action?:unknown}|undefined)?.action==='list')
-  const cardFeedback = lease.scope.assetFeedback === 'cardDraft' || lease.scope.assetFeedback === 'cardWrite'
+  const cardFeedback = isCardFeedback(lease.scope.assetFeedback)
+  // A confirmed image destination is never permission to improvise by
+  // creating groups, changing the view or generating another image. Existing
+  // analysis publications keep their separate task/revision checks.
+  const effects = canvasActionEffects(method, params)
+  if (effects.length) {
+    const command = canvasChoiceAnswer(lease.intentRequest ?? lease.userRequest)
+    const policies = [turnPurpose(command)]
+    if (lease.intentRequest) policies.push(turnPurpose(canvasChoiceAnswer(lease.userRequest)))
+    if (policies.some(policy => policy.noMedia && effects.includes('generate') ||
+        policy.noDelete && effects.includes('delete') || policy.noCreate && effects.includes('create')))
+      throw new CanvasOperationRejected(lease.scope.assetFeedback === 'cardDraft' ? '本轮仅咨询资产提示词，未生成媒体。' : '本轮没有授权这项操作，已按用户要求停止。', 'action_not_requested')
+    if (policies.some(policy => policy.readOnly) && !isDramaDraftThread(lease.scope.threadId) &&
+        (!lease.scope.scriptRouting || !!lease.intentRequest)) {
+      if (method === ASSET_PROMPT_REWRITE_METHOD && params.action === 'update_card')
+        throw new Error('本轮未获准保存资产卡，请在聊天中交付提示词。')
+      throw new CanvasOperationRejected('本轮只在聊天中答复，未修改项目。', 'action_not_requested')
+    }
+    const followup = generationFollowup(command)
+    if (followup && !(followup === 'recover' && method === 'generation.task' && params.action === 'deliver'))
+      throw new CanvasOperationRejected('本次只处理原任务。请用 oxlyc_generation_task 查询状态，不要新建任务或改动其他节点。', 'action_not_requested')
+    assertCanvasImageDestination(command, method === DRAMA_ANALYSIS_METHOD)
+    if (method === 'generate' && !lease.cardGeneration && !params.blockingForVideoNodeId &&
+        (params.intent ?? 'image') === 'image' && isImageCorrection(command))
+      throw new CanvasOperationRejected('本轮是图片修改意见，尚未授权再次出图。请先确认是否按新要求生成。', 'action_not_requested')
+    if (lease.publication.request && method !== DRAMA_ANALYSIS_METHOD)
+      throw new CanvasOperationRejected('本轮只拆资产并入库，不改动画布、写词或生成媒体。', 'action_not_requested')
+  }
   if (method === 'generate' && !lease.scope.assetFeedback && canvasPromptRevision(lease.userRequest)) {
     throw new CanvasOperationRejected('本轮仅要求修改提示词。请按用户要求改词，生成媒体需由用户明确指定。', 'action_not_requested')
+  }
+  lease.promptEdit?.assertAction(method, params)
+  if (method === 'generate' && lease.cardGeneration && !lease.awaitingAnswer && !choosing) {
+    lease.cardGeneration.assertRequest(params, lease.intent, lease.intentRequest)
+    requireCanvasRequestIntent(params, method)
+    return
   }
   if (method === ASSET_PROMPT_REWRITE_METHOD && params.action === 'update_card') {
     if (lease.scope.assetFeedback !== 'cardWrite' || lease.awaitingAnswer || choosing) throw new Error('本轮未获准保存资产卡，请在聊天中交付提示词。')
@@ -490,12 +698,14 @@ export function assertCanvasAssistantAction(params: Record<string, unknown>, met
       : '本轮仅咨询资产方向或修改提示词草稿。请读取原设定，使用 oxlyc_ask_user 询问方向或在聊天中交付提示词。', 'action_not_requested')
   }
   const publishing = method === DRAMA_ANALYSIS_METHOD && params.action === 'publish'
+  if (method === DRAMA_ANALYSIS_METHOD && params.action === 'submit') lease.publication.assertSubmission(params.taskId)
   if (params.canvasIntentCheck || publishing) requireCanvasRequestIntent(params, method)
   if (publishing) lease.publication.authorize(lease.intentRequest ?? lease.userRequest, params)
 }
 
 export function askCanvasUser(params: Record<string, unknown>) {
   const lease = requireLease(params)
+  assertIndependentScope(lease, 'canvas.ask', params)
   const pending = lease.shownShotQuestion ?? (lease.onActivity ? lease.pendingQuestion : undefined)
   if (pending) return answerReceipt(pending)
   if (typeof params.question === 'string') {
@@ -524,7 +734,7 @@ function recordQuestion(lease: TurnLease, purpose: 'choice' | 'writingSkill', {p
   if (!question && purpose === 'writingSkill') throw new Error('写词规则列表有无效选项，请核对全剧资产库的写词设置后重试。')
   if (!question) throw new Error('问题需要清晰正文和 2–6 个不同选项，每项包含 id、label、value')
   if (purpose === 'choice' && !shotModelPicker && !lease.scope.assetFeedback)
-    checkPublicationChoice(lease.intentRequest ?? lease.userRequest, question)
+    checkPublicationChoice(lease.intentRequest ?? lease.userRequest, question, !!lease.publication.request)
   const key=scopeKey(lease.scope)
   pendingModelQuestions.delete(key)
   if (shotModelPicker) {
@@ -572,6 +782,7 @@ export function scopedCanvasParams(scope: CanvasAssistantScope, method: string, 
   const lease = leases.get(scopeKey(scope))
   if (!lease) throw new Error('画布助手当前没有执行中的请求')
   if (scope.turnLease && scope.turnLease !== lease.id) throw new Error('画布助手操作已停止或过期，请重新发送请求')
+  assertIndependentScope(lease, method, params)
   if (isBoundWritingSkillId(lease.skillId) && (method !== 'canvas.skill' || params.name !== lease.skillId)) {
     throw new Error('本次写词会话只能读取用户选中的 Skill。')
   }

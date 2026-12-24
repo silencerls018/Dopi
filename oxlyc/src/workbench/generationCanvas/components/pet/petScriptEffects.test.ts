@@ -82,6 +82,19 @@ it('leaves the original document strand on the type line instead of a generic no
   expect(scriptOrigin({ ...page, left: -12 }, pin, 1024, 670, false, 'left')).toBeUndefined()
 })
 
+it('clips an explicit connection outside each edge without inventing an onscreen port', () => {
+  const pin = { x: 360, y: 210 }
+  for (const [x, y] of [[-20000, 140], [25000, 1100], [5, -88000], [1200, 5400]]) {
+    const card = { left: x - 180, right: x, top: y - 70, bottom: y + 70 }
+    const origin = scriptOrigin(card, pin, 840, 540, false, 'right', pin.x, true)!
+    expect(origin.x < 0 || origin.x > 840 || origin.y < 0 || origin.y > 540).toBe(true)
+    expect(Math.max(-origin.x, origin.x - 840, -origin.y, origin.y - 540)).toBeCloseTo(24)
+    expect((origin.x - pin.x) / (x - pin.x)).toBeCloseTo((origin.y - pin.y) / (y - pin.y))
+    expect(scriptCurve(origin, pin, 1, 500).x).toBeCloseTo(pin.x)
+    expect(scriptCurve(origin, pin, 1, 500).y).toBeCloseTo(pin.y)
+  }
+})
+
 it('keeps a direct curve behind the expanded conversation', () => {
   const pin = { x: 1310, y: 722 }
   const chat = { left: 882, right: 1233, top: 376, bottom: 831 }

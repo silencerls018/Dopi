@@ -37,7 +37,7 @@ import {
   uniqueStrings,
 } from './catalogTaskResolve'
 import { promptRequiredForNode } from './promptRequirement'
-import { elevenLabsPurpose } from '../../../../electron/catalog/elevenLabsSchema'
+import { omitElevenDrafts, validateElevenInputs } from './elevenMusicRequest'
 import { normalizeCatalogTaskResult } from './catalogTaskResultParse'
 import { localizeRemoteResultUrl } from './resultAssetLocalization'
 import {
@@ -63,7 +63,7 @@ import { magicBindings } from '../model/magicReferenceBindings'
 import { hasReferenceUpload } from '../nodes/magicReferenceSources'
 import { getDesktopBridge } from '../../../desktop/bridge'
 import { isDoubaoMediaVendor, isNativeMediaVendor } from '../../../desktop/nativeMediaBridgeTypes'
-import { prepareDoubaoReferences } from './doubaoReferences'
+import { prepareDoubaoReferences, withoutInactiveDoubaoLastFrame } from './doubaoReferences'
 import { needsVideoCardInputs, prepareVideoCardInputs } from './videoCardInputs'
 import { videoImageCopies } from './videoImageCopies'
 
@@ -254,7 +254,9 @@ export function buildCatalogTaskRequest(
   return prepareCatalogTaskRequest(prepareCatalogMedia(node, options), options)
 }
 
-function prepareCatalogMedia(node: GenerationCanvasNode, options: CatalogTaskActionOptions) {
+function prepareCatalogMedia(source: GenerationCanvasNode, options: CatalogTaskActionOptions) {
+  let node = withoutInactiveDoubaoLastFrame(source)
+  const hadInactiveLastFrame = node !== source
   const origin = options.origin ?? captureGenerationOrigin(node.title)
   if (options.references?.pendingShotEndpoint) throw new ShotReferenceError('已关联的起止站位图尚未就绪。请等待站位图生成后再生成视频。')
   const endpointUrls = options.references?.connectedDiagramUrls?.length || node.meta?.shotBlockingReferenceMentions === true ?
@@ -306,11 +308,11 @@ function prepareCatalogMedia(node: GenerationCanvasNode, options: CatalogTaskAct
         otherCanvases: otherCanvases ?? originSiblingCanvases(origin),
         diagramUrls: blockingDiagramUrls(registeredDiagrams ?? [], cardNodes ?? []) } : undefined) : undefined
   if (cardInputs) node = cardInputs.node
-  return { node, origin, videoDiagrams, explicitDiagrams, excludedDiagrams, cardInputs, hasCard }
+  return { node, origin, videoDiagrams, explicitDiagrams, excludedDiagrams, cardInputs, hasCard, hadInactiveLastFrame }
 }
 
 function prepareCatalogTaskRequest(
-  { node, origin, videoDiagrams, explicitDiagrams, excludedDiagrams, cardInputs, hasCard }: ReturnType<typeof prepareCatalogMedia>,
+  { node, origin, videoDiagrams, explicitDiagrams, excludedDiagrams, cardInputs, hasCard, hadInactiveLastFrame }: ReturnType<typeof prepareCatalogMedia>,
   options: CatalogTaskActionOptions,
   verifiedShotBase?: GenerationNodeResult,
   copies?: Awaited<ReturnType<typeof videoImageCopies>>,
@@ -347,7 +349,7 @@ function prepareCatalogTaskRequest(
   const originalMeta = node.meta || {}
   const meta: Record<string, unknown> = { ...originalMeta }
   const durationArchetype = resolveTaskArchetype(meta)
-  if (isDoubaoMediaVendor(vendor)) references = prepareDoubaoReferences(vendor, meta, references, picked, durationArchetype)
+  if (isDoubaoMediaVendor(vendor)) references = prepareDoubaoReferences(vendor, meta, references, picked, durationArchetype, hadInactiveLastFrame)
   if (explicitDiagrams.length) {
     const frames = { firstFrameUrl: references.firstFrameUrl || meta.firstFrameUrl, lastFrameUrl: references.lastFrameUrl || meta.lastFrameUrl }
     if ([frames.firstFrameUrl, frames.lastFrameUrl].some(url => typeof url === 'string' && explicitDiagrams.includes(url)))
@@ -373,10 +375,7 @@ function prepareCatalogTaskRequest(
   if (durationArchetype) {
     const variant = currentArchetypeVariant(durationArchetype, meta)
     const durationMode = currentArchetypeMode(specializeArchetypeForVariant(durationArchetype, variant?.id), meta)
-    if (elevenLabsPurpose(meta) && durationMode.slots.some(slot => slot.kind === 'audio_ref')) {
-      const audios = uniqueStrings([...(references.referenceAudios || []), ...readStringArray(meta.referenceAudioUrls)])
-      if (audios.length !== 1) throw new Error('请连接或上传一个输入音频；每次只能处理一个。')
-    }
+    validateElevenInputs(meta, durationMode, references)
     // Shot timings can suggest an initial duration. Submit the node setting within the model's own range.
     for (const control of durationMode.params) {
       if (!(control.key in meta)) continue
@@ -521,27 +520,15 @@ function prepareCatalogTaskRequest(
     const nativeKeys = new Set(currentArchetypeMode(durationArchetype, meta).params.map(control => control.key))
     for (const key of Object.keys(requestMeta)) if (key.startsWith('native_') && !nativeKeys.has(key)) delete requestMeta[key]
   }
-  // Clone receipts and source URLs belong to the canvas, not generation requests.
-  delete requestMeta.magicReferencePendingChoices
-  delete requestMeta.canvasTitleOverride
-  delete requestMeta.videoDurationFromTitle
-  delete requestMeta.pendingAspectRatio
-  delete requestMeta.linkedImageAspectRatio
-  delete requestMeta.magicReferenceBindings
-  delete requestMeta.videoAssetBindings
-  delete requestMeta.directorReferenceBindings
-  delete requestMeta.verifyVideoCardMentions
-  delete requestMeta.shotBlockingDiagramRefs
-  delete requestMeta.shotBlockingCueLine
-  delete requestMeta.shotBlockingEndpoints
-  delete requestMeta.shotBlockingRemovedReferenceUrls
-  delete requestMeta.shotBlockingWhiteBase
-  delete requestMeta.shotBlocking4kDelivery
-  delete requestMeta.sceneBlockingPlanPrompt
-  delete requestMeta.automaticMagicReferences
-  delete requestMeta.elevenLabsClone
-  delete requestMeta.elevenLabsVoiceMode
-  delete requestMeta.audioRangeSource
+  // Keep editable drafts, source bindings and receipts local to the canvas.
+  for (const key of [
+    'magicReferencePendingChoices', 'canvasTitleOverride', 'videoDurationFromTitle', 'pendingAspectRatio',
+    'linkedImageAspectRatio', 'magicReferenceBindings', 'videoAssetBindings', 'directorReferenceBindings',
+    'verifyVideoCardMentions', 'shotBlockingDiagramRefs', 'shotBlockingCueLine', 'shotBlockingEndpoints',
+    'shotBlockingRemovedReferenceUrls', 'shotBlockingWhiteBase', 'shotBlocking4kDelivery',
+    'sceneBlockingPlanPrompt', 'automaticMagicReferences',
+  ]) delete requestMeta[key]
+  omitElevenDrafts(requestMeta)
 
   const request: TaskRequestDto = {
     kind,

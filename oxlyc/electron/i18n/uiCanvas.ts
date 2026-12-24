@@ -1,5 +1,11 @@
 // Shared renderer/main-process copy. Source strings are stable for stored metadata.
 export const uiCanvas = {
+  "canvasAccountWait": {"zh":"请等待该智能体完成账号操作后再试。","en":"Wait for this agent to finish the account operation and try again."},
+  "canvasAccountWaitForTask": {"zh":"请等该助手的任务或账号操作完成后再试。","en":"Wait for current tasks or account operations to finish."},
+  "canvasAccountUnverified": {"zh":"暂时无法确认已退出，请检查官方客户端并刷新连接。","en":"Sign-out could not be verified. Check the official client and refresh the connection."},
+  "canvasAccountChanged": {"zh":"账号状态已变化，请重新验证连接。","en":"Account status changed. Verify the connection again."},
+  "canvasAccountSignedOutCodex": {"zh":"Codex 尚未登录，请使用 ChatGPT 账号登录。","en":"Codex is not signed in. Sign in with your ChatGPT account."},
+  "canvasAccountSignedOutQoder": {"zh":"Qoder 尚未登录，请登录后再验证连接。","en":"Qoder is not signed in. Sign in, then verify the connection."},
   "managedIndependentlyByOxlyc": {"zh":"由 Dopi 独立管理","en":"Managed independently by Dopi"},
   "comfyuiV": {"zh":"ComfyUI · v","en":"ComfyUI · v"},
   "installed": {"zh":"已安装","en":"Installed"},

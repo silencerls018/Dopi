@@ -3,6 +3,9 @@ import { IconSettings, IconRefresh, IconX } from '@tabler/icons-react'
 import { WorkbenchIconButton } from '../../../design'
 import { AuthorSupport } from '../../../ui/support/AuthorSupport'
 import { NativeAccountNetworkSwitch } from '../../settings/NativeAccountNetworkSwitch'
+import { CanvasAccountAction } from '../../settings/CanvasAccountAction'
+import type { CanvasClientSetup } from '../../settings/useCanvasClientSetup'
+import { isCanvasLogoutClient } from '../../../../electron/shared/canvasClientSetup'
 import type { NativeNetworkProvider } from '../../../../electron/ai/nativeAccountNetworkTypes'
 import type { NativeCanvasAgent } from '../agent/nativeCanvasClient'
 
@@ -11,9 +14,10 @@ const NETWORK: Partial<Record<NativeCanvasAgent, NativeNetworkProvider>> = {
 }
 
 /** Connection actions live in the header, outside the message composer. */
-export function CanvasConnectionSettings({ agent, name, status, capabilityNote, loading, refreshing, checkingClients, onRefresh }: {
+export function CanvasConnectionSettings({ agent, name, status, capabilityNote, loading, refreshing, checkingClients, onRefresh, setup, signedIn, busy }: {
   agent: NativeCanvasAgent; name: string; status: string; loading: boolean; refreshing: boolean; checkingClients: boolean; onRefresh: () => void
   capabilityNote?: string
+  setup: CanvasClientSetup; signedIn: boolean; busy: boolean
 }): JSX.Element {
   const [open, setOpen] = React.useState(false)
   const ref = React.useRef<HTMLDivElement>(null)
@@ -26,6 +30,7 @@ export function CanvasConnectionSettings({ agent, name, status, capabilityNote, 
     return () => window.removeEventListener('pointerdown', dismiss)
   }, [open])
   const provider = NETWORK[agent]
+  const signingOut = isCanvasLogoutClient(agent) && setup.clients[agent]?.signingOut
   return <div className="canvas-assistant__connection-settings" ref={ref}
     onBlur={event => { if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget as Node)) setOpen(false) }} onKeyDown={event => {
     if (event.key === 'Escape') { setOpen(false); trigger.current?.focus() }
@@ -34,7 +39,8 @@ export function CanvasConnectionSettings({ agent, name, status, capabilityNote, 
     {open ? <div className="canvas-assistant__connection-menu" role="dialog" aria-label="智能体连接设置">
       <div className="canvas-assistant__skill-heading"><strong>{name} · 连接设置</strong><WorkbenchIconButton label="关闭连接设置" icon={<IconX size={14} />} onClick={() => setOpen(false)} /></div>
       <div className="canvas-assistant__connection-status"><span role="status">{loading ? '正在检测…' : checkingClients ? '正在后台刷新…' : refreshing ? '正在更新模型列表…' : status}</span>
-        <WorkbenchIconButton label="刷新本机智能体" disabled={loading || refreshing || checkingClients} icon={<IconRefresh size={14} />} onClick={onRefresh} /></div>
+        <WorkbenchIconButton label="刷新本机智能体" disabled={loading || refreshing || checkingClients || signingOut} icon={<IconRefresh size={14} />} onClick={onRefresh} /></div>
+      <CanvasAccountAction key={agent} agent={agent} setup={setup} signedIn={signedIn} busy={busy} checking={loading || refreshing} />
       {capabilityNote && <p>{capabilityNote}</p>}
       {provider ? <NativeAccountNetworkSwitch key={agent} provider={provider} name={name} /> : null}
       <AuthorSupport context="about" />

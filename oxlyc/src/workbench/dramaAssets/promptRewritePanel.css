@@ -1,0 +1,218 @@
+.rewrite-pending {
+  padding: 2px 6px;
+  background: var(--oxlyc-accent-soft);
+  border-radius: 6px;
+  color: var(--oxlyc-accent);
+  font-size: 12px;
+}
+/* Replace the normal asset actions in selection mode. Keep the board at its usual width. */
+.rewrite-bar {
+  container: rewrite-bar / inline-size;
+  flex: none;
+  padding: 10px var(--drama-gutter);
+  background: var(--drama-panel);
+  border-bottom: 1px solid var(--drama-keyline);
+  font-size: 13px;
+  user-select: none;
+}
+.rewrite-bar-controls, .rewrite-bar-left, .rewrite-selection-tools, .rewrite-bar-actions,
+.rewrite-footer, .rewrite-footer-actions {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  gap: 8px;
+}
+.rewrite-bar-controls { justify-content: space-between; gap: 16px; }
+.rewrite-bar-left { flex-wrap: wrap; gap: 4px 12px; }
+.rewrite-bar-left strong {
+  padding-right: 16px;
+  border-right: 1px solid var(--oxlyc-line);
+  font-size: 15px;
+  font-weight: 600;
+}
+.rewrite-selection-tools { flex-wrap: wrap; gap: 4px; }
+.rewrite-selection-tools button, .rewrite-bar button.rewrite-exit {
+  color: var(--oxlyc-ink-80);
+  border: none;
+  background: transparent;
+  padding: 6px 8px;
+  font-size: 13px;
+  white-space: nowrap;
+}
+.rewrite-hidden-count { color: var(--oxlyc-ink-70); font-size: 12px; }
+.rewrite-bar-actions { flex: 1; justify-content: flex-end; max-width: 552px; }
+.rewrite-bar-actions > button:not(.studio-picker-row) { flex: none; }
+.drama-workspace .rewrite-bar button.studio-picker-row {
+  --studio-label-width: 68px;
+  --studio-row-height: 34px;
+  margin: 0;
+  width: min(100%, 340px);
+  font-size: 13px;
+  border: 1px solid var(--oxlyc-line);
+  background: var(--drama-frost);
+}
+.rewrite-bar .studio-picker-row .studio-picker-value { gap: 4px; }
+.rewrite-bar .studio-picker-row .studio-picker-value small { background: transparent; padding: 0; }
+.rewrite-bar button.rewrite-start, .rewrite-footer button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 36px;
+  border-radius: 8px;
+  padding-inline: 14px;
+  font-size: 14px;
+  line-height: 1.45;
+  white-space: nowrap;
+}
+.rewrite-bar button.rewrite-start, .rewrite-footer button.primary { padding-inline-end: 8px; }
+@container rewrite-bar (max-width: 890px) {
+  .rewrite-bar-controls { flex-direction: column; align-items: stretch; gap: 6px; }
+  .rewrite-bar-actions { max-width: none; }
+  .drama-workspace .rewrite-bar button.studio-picker-row { margin-inline-end: auto; }
+}
+@container rewrite-bar (max-width: 540px) {
+  .drama-workspace .rewrite-bar button.studio-picker-row { grid-template-columns: minmax(0, 1fr) 16px; }
+  .rewrite-bar .studio-picker-label, .rewrite-bar .studio-picker-value small { display: none; }
+  .rewrite-bar button.rewrite-start, .rewrite-bar button.rewrite-exit { padding-inline: 6px; font-size: 13px; }
+  .rewrite-bar-actions { gap: 4px; }
+}
+@container rewrite-bar (max-width: 385px) {
+  .rewrite-bar-left { gap: 2px; }
+  .rewrite-bar-left strong { font-size: 13px; padding-right: 6px; }
+  .rewrite-selection-tools { gap: 0; }
+  .rewrite-selection-tools button { padding-inline: 4px; }
+}
+
+.drama-shade:has(> .rewrite-sheet) {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  padding: clamp(8px, 2.4vw, 24px);
+}
+.drama-workspace .rewrite-sheet {
+  --rewrite-inset: clamp(14px, 2.4vw, 24px);
+  container: rewrite / inline-size;
+  width: min(760px, 100%);
+  max-height: min(100%, 760px);
+  min-height: 0;
+  padding: 0;
+  overflow: hidden;
+  gap: 0;
+  border-radius: 16px;
+}
+.drama-workspace .rewrite-sheet[data-empty] { width: min(500px, 100%); }
+.rewrite-sheet > header, .rewrite-footer, .rewrite-progress, .rewrite-error { flex: none; }
+.rewrite-sheet > header { padding: 18px var(--rewrite-inset); gap: 12px; }
+.rewrite-emblem {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 40px;
+  height: 40px;
+  border-radius: 12px;
+  background: var(--oxlyc-accent-soft);
+  color: var(--oxlyc-accent);
+}
+.rewrite-heading { flex: 1; min-width: 0; }
+.rewrite-sheet h2 { font-size: 18px; line-height: 1.4; font-weight: 600; }
+.rewrite-meta {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  color: var(--oxlyc-ink-70);
+  font-size: 13px;
+  margin-top: 2px;
+  white-space: nowrap;
+}
+.rewrite-meta span + span { overflow: hidden; text-overflow: ellipsis; }
+.rewrite-meta span + span::before { content: '·'; margin-right: 10px; }
+.rewrite-sheet button.rewrite-close {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  background: transparent;
+  border: none;
+  color: var(--oxlyc-ink-70);
+}
+.rewrite-sheet .prompt-review-list { margin: 0 calc(var(--rewrite-inset) - 8px); }
+.rewrite-sheet .prompt-review-check { display: flex; }
+.rewrite-progress {
+  padding: 0 var(--rewrite-inset) 16px;
+  color: var(--oxlyc-ink-70);
+  font-size: 13px;
+}
+.rewrite-progress span { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rewrite-progress progress { display: block; width: 100%; height: 4px; margin-bottom: 10px; appearance: none; }
+.rewrite-progress progress::-webkit-progress-bar { border-radius: 4px; background: var(--oxlyc-ink-10); }
+.rewrite-progress progress::-webkit-progress-value { border-radius: 4px; background: var(--oxlyc-accent); }
+.rewrite-error {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 8px 0 0;
+  color: var(--oxlyc-danger);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+  max-height: 18vh;
+  overflow: auto;
+  user-select: text;
+}
+.rewrite-error svg { flex: none; margin-top: 2px; }
+.rewrite-sheet .rewrite-error { margin: 8px var(--rewrite-inset); }
+.rewrite-footer {
+  flex-wrap: wrap;
+  padding: 14px var(--rewrite-inset);
+  border-top: 1px solid var(--oxlyc-line);
+  background: var(--drama-frost);
+  justify-content: flex-end;
+}
+.rewrite-footer-actions { flex-wrap: wrap; justify-content: flex-end; }
+.rewrite-saving { font-size: 13px; color: var(--oxlyc-ink-70); margin-right: 8px; }
+.rewrite-footer .rewrite-discard, .rewrite-footer > span { margin-right: auto; }
+.rewrite-footer button.rewrite-discard {
+  border: none;
+  padding-inline: 4px;
+  background: transparent;
+  color: var(--oxlyc-ink-70);
+  font-size: 13px;
+}
+.rewrite-footer button.rewrite-discard-confirm, .rewrite-footer button.rewrite-discard:enabled:hover { color: var(--oxlyc-danger); }
+.drama-workspace .rewrite-draft { width: min(600px, 100%); gap: 12px; overflow-y: auto; }
+.rewrite-draft > header { padding-bottom: 0; }
+.drama-workspace .rewrite-draft > :is(.drama-writing-list, .drama-segments, .rewrite-selection-tools, .studio-picker-row) {
+  margin-inline: var(--rewrite-inset);
+  width: auto;
+}
+.rewrite-draft > .drama-writing-list { min-height: 80px; }
+.rewrite-draft .drama-segments select { max-width: 100%; }
+.rewrite-draft .drama-segments label { min-width: 0; flex: 1; }
+@container rewrite (max-width: 510px) {
+  .rewrite-sheet > header { padding-block: 12px; }
+  .rewrite-footer { gap: 6px; padding: 10px 12px; }
+  .rewrite-footer-actions { gap: 6px; }
+  .rewrite-footer button { padding-inline: 8px; font-size: 13px; min-height: 32px; }
+  .rewrite-footer button.rewrite-discard { font-size: 12px; }
+  .rewrite-footer .rewrite-start svg, .rewrite-footer .primary svg { display: none; }
+}
+@media (max-height: 540px) {
+  .rewrite-sheet > header { padding-block: 8px; }
+  .rewrite-footer { padding-block: 8px; }
+  .rewrite-progress { padding-bottom: 8px; }
+}
+/* A zoomed library has only the back action in its title bar during a batch. */
+.drama-workspace[data-compact-window]:has(.rewrite-bar, .rewrite-sheet) .drama-top {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+.drama-workspace[data-compact-window]:has(.rewrite-bar, .rewrite-sheet) .drama-title-block {
+  padding-inline-end: 0;
+}
+.drama-workspace[data-compact-window]:has(.rewrite-bar, .rewrite-sheet) .drama-top nav:has(.drama-window-maximize) {
+  padding-inline-end: 68px;
+}
+@media (max-height: 480px), (max-width: 520px) {
+  .drama-window-content:has(> .rewrite-bar) > .drama-asset-list { min-height: 84px; }
+  .drama-window-content:has(> .rewrite-bar) > .rewrite-bar { padding-block: 6px; }
+}

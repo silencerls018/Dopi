@@ -31,6 +31,7 @@ import type {
 } from './bridgeSharedTypes'
 export type DesktopBridge = DesktopMediaBridge & {
   nativeCanvas?: import('../../electron/shared/nativeCanvas').NativeCanvasBridge
+  creationAgent?: import('../../electron/shared/creationAgent').CreationAgentBridge
   blockingBatch?: import('../../electron/shared/blockingBatch').BlockingBatchBridge
   blockingGeneration?: import('../../electron/shared/blockingGeneration').BlockingGenerationBridge
   sceneBlocking?: import('../../electron/shared/sceneBlocking').SceneBlockingBridge
@@ -38,10 +39,13 @@ export type DesktopBridge = DesktopMediaBridge & {
   music?: {
     open: () => Promise<void>
     getSettings: () => Promise<import('../../electron/music/musicContract').MusicSettingsView>
+    elevenConnection?: import('../../electron/catalog/elevenConnectionContract').ElevenConnectionBridge
     refreshModels?: () => Promise<import('../../electron/catalog/elevenLabsSchema').ElevenLabsRefreshResult>
+    composePlan?: (value: import('../../electron/catalog/elevenMusicArrangement').PlanRequest) => Promise<import('../../electron/catalog/elevenMusicArrangement').Arrangement>
     createVoice?: (value: import('../../electron/catalog/elevenLabsSchema').ElevenLabsCloneRequest) => Promise<import('../../electron/catalog/elevenLabsSchema').ElevenLabsCloneResult>
     listVoices?: () => Promise<import('../../electron/catalog/elevenLabsSchema').ElevenLabsVoiceLibrary>
     deleteVoice?: (value: import('../../electron/catalog/elevenLabsSchema').ElevenLabsDeleteVoiceRequest) => Promise<{ voiceId: string; message: string }>
+    musicFinetunes?: import('../../electron/catalog/musicFinetuneContract').MusicFinetuneBridge
     setSettings: (value: import('../../electron/music/musicContract').MusicSettingsUpdate) => Promise<import('../../electron/music/musicContract').MusicSettingsView>
     setTarget: (value: import('../../electron/music/musicContract').MusicTarget | null) => void
     acknowledge: (requestId: string, error?: string) => void
@@ -92,7 +96,7 @@ export type DesktopBridge = DesktopMediaBridge & {
     deleteFiles?: (payload: {
       projectId: string
       relativePaths: string[]
-    }) => Promise<{ ok: boolean; deletedCount: number; failedCount: number }>
+    }) => Promise<{ ok: boolean; deletedCount: number; failedCount: number; failedPaths: string[] }>
     revealProjectFolder: (payload: { projectId: string }) => Promise<{ ok: boolean }>
     ensureSceneFolder?: (payload: {
       projectId: string
@@ -645,8 +649,11 @@ export type DesktopBridge = DesktopMediaBridge & {
    * 两套共用同一持久分区，登录态互通。
    */
   sixhome?: {
-    syncModels: () => Promise<{ image: number; video: number }>
+    restore?: () => Promise<boolean>
+    syncModels: () => Promise<{ image: number; video: number; added?: string[]; failed?: ('image' | 'video')[]; skipped?: number }>
     status: () => Promise<{
+      connectionState?: 'unavailable' | 'locked' | 'rejected' | 'unconfirmed'
+      catalogChanged?: boolean
       loggedIn: boolean
       hasCredentials: boolean
       mode: 'http' | 'browser'

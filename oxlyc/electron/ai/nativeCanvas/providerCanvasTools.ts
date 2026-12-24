@@ -1,11 +1,14 @@
+import { CANVAS_DELIVER_FILE_TOOL } from '../../shared/assistantFiles';
+import { asksForCanvasFile } from '../../shared/canvasFileRequest';
 import { isDramaAssetWritingTurn, isDramaDraftThread } from '../../shared/dramaSkill';
-import { assetPreviewTools, assetPreviewInstructions } from './assetPreviewTools';
+import { assetPreviewTools, assetPreviewGuidance } from './assetPreviewTools';
+import { feedbackInstructionsFor } from './canvasToolPolicy';
 import { withCanvasDirectory } from './canvasDirectory';
 import { canvasGuideInstructions } from './canvasGuide';
 import type { CanvasMcpClient, CanvasMcpTool } from './mcpClient';
 import { withNativeModelCatalog } from './modelCatalog';
 import type { NativeCanvasTurnInput } from './runtime';
-import { nativeCanvasTaskGuidance } from './taskGuidance';
+import { canvasSelectionContext, nativeCanvasTaskGuidance } from './taskGuidance';
 import { isCreativeSkillCatalogUpgrade, nativeCanvasToolsHash } from './toolCatalogCompatibility';
 import { CANVAS_CREATIVE_SKILL_TOOL, CANVAS_SKILL_PAGE_CHARS } from '../../shared/canvasCreativeSkills';
 import type { PreparedNativeCanvasSkill } from './skillWorkspace';
@@ -14,15 +17,21 @@ import { randomUUID } from 'node:crypto';
 import { workBuddyDramaContinuationTarget } from '../../shared/dramaContinuation';
 import { DRAMA_ANALYSIS_TOOL } from '../../shared/dramaAnalysisTool';
 
-export function acpSkillAttachments(skills: PreparedNativeCanvasSkill[], pagedInstruction?: string) {
+export function acpSkillAttachments(skills: PreparedNativeCanvasSkill[], pagedInstruction?: string, restricted = false) {
   if (pagedInstruction) return [{ type: 'text', text: pagedInstruction }];
-  return skills.map(skill => ({ type: 'resource', resource: { uri: pathToFileURL(skill.path).href, mimeType: 'text/markdown', text: skill.content } }));
+  return skills.map((skill, index) => ({ type: 'resource', resource: {
+    uri: restricted ? `oxlyc://canvas/selected-skill/${index}/SKILL.md` : pathToFileURL(skill.path).href,
+    mimeType: 'text/markdown', text: skill.content,
+  } }));
 }
 
 /** These transports install fresh host tools every turn, including when resuming a native chat. */
 export function providerCanvasTools(input: NativeCanvasTurnInput, createClient: () => CanvasMcpClient) {
   const ordinary = !input.execution && !input.scope && !isDramaDraftThread(input.threadId);
+  const independent = ordinary && input.assetFeedback === 'independent';
+  const plainChat = independent && !input.skills.length && !input.attachments?.length && !input.priorDocuments?.length && !asksForCanvasFile(input.message);
   const preview = !input.execution && !input.scope && isDramaAssetWritingTurn(input);
+  const previewInstructions = preview ? assetPreviewGuidance(input) : undefined;
   let underlying = input.execution?.mcpClient;
   const getClient = () => underlying ??= withNativeModelCatalog(createClient());
   let catalog: Promise<CanvasMcpTool[]> | undefined;
@@ -31,7 +40,7 @@ export function providerCanvasTools(input: NativeCanvasTurnInput, createClient: 
   let readVersion: string | undefined;
   let entryPageCount = 0;
   const scoped: CanvasMcpClient = ordinary ? {
-    listTools: () => catalog ??= getClient().listTools().catch(error => { catalog = undefined; throw error; }),
+    listTools: () => plainChat ? Promise.resolve([]) : catalog ??= getClient().listTools().catch(error => { catalog = undefined; throw error; }),
     async callTool(name, args) {
       const result = await getClient().callTool(name, args);
       if (pendingSkill && name === CANVAS_CREATIVE_SKILL_TOOL && !result.isError && result.content?.[0]?.text) {
@@ -53,6 +62,9 @@ export function providerCanvasTools(input: NativeCanvasTurnInput, createClient: 
   } : preview ? assetPreviewTools(input, getClient) : getClient();
   return {
     client: ordinary ? withCanvasDirectory(scoped, {
+      selectedNodeIds: input.selectedNodeIds,
+      onStalled: activity => input.onEvent({ type: 'canvas-activity', activity }),
+      feedback: input.assetFeedback,
       ...(input.agent === 'workbuddy' && { argumentFormat: 'object-or-json' as const,
         continuationTaskId: !input.assetFeedback ? workBuddyDramaContinuationTarget(input.message, input.assetReference) : undefined }),
       onRejected(toolName, reason) {
@@ -61,13 +73,15 @@ export function providerCanvasTools(input: NativeCanvasTurnInput, createClient: 
           status: 'error', finishedAt: Date.now(), message: '未提交。' + reason } });
       },
     }) : scoped,
-    scoped,
-    instructions: ordinary ? canvasGuideInstructions : preview ? assetPreviewInstructions : nativeCanvasTaskGuidance,
-    previewInstructions: preview ? assetPreviewInstructions : undefined,
+    scoped, plainChat,
+    get selection() { return independent ? '' : canvasSelectionContext(input.selectedNodeIds); },
+    instructions: ordinary ? input.assetFeedback ? feedbackInstructionsFor(input.assetFeedback, asksForCanvasFile(input.message)) : canvasGuideInstructions
+      : previewInstructions ?? nativeCanvasTaskGuidance,
+    previewInstructions,
     get entryPageCount() { return entryPageCount; },
     async pagedSkillInstruction(skills: PreparedNativeCanvasSkill[]) {
       const skill = skills[0];
-      if (!ordinary || skills.length !== 1 || !skill.id.startsWith('user:') || skill.content.length <= CANVAS_SKILL_PAGE_CHARS
+      if (!ordinary || input.assetFeedback === 'history' || skills.length !== 1 || !skill.id.startsWith('user:') || skill.content.length <= CANVAS_SKILL_PAGE_CHARS
         || !(await scoped.listTools()).some(tool => tool.name === CANVAS_CREATIVE_SKILL_TOOL)) return undefined;
       pendingSkill = skill.id;
       const call = JSON.stringify({ name: CANVAS_CREATIVE_SKILL_TOOL, arguments: { name: skill.id } });
@@ -76,7 +90,7 @@ export function providerCanvasTools(input: NativeCanvasTurnInput, createClient: 
     async acceptsLegacyHash(hash: string, format: 'json' | 'canonical') {
       if (preview) return true; // Each provider here replaces the previous tool registration on resume.
       if (!ordinary) return false;
-      const tools = await scoped.listTools();
+      const tools = (plainChat ? await getClient().listTools() : await scoped.listTools()).filter(tool => tool.name !== CANVAS_DELIVER_FILE_TOOL);
       return nativeCanvasToolsHash(tools, format) === hash || isCreativeSkillCatalogUpgrade(tools, hash, format);
     },
   };

@@ -57,7 +57,8 @@ export function sceneBlockingChoices(intent: MagicReferenceIntent): ProjectRefer
 export function referenceFileChoices(intent: MagicReferenceIntent, copies?: ReadonlyMap<string, string>): ProjectReferenceCandidate[] {
   const rows = distinctReferenceFiles(sceneBlockingChoices(intent), intent.connectedKey, intent.url, copies)
   // Order alternatives, never use their insertion order to decide a tie.
-  return rows.sort((a, b) => sourceRank(b, intent.connectedKey, intent.url) - sourceRank(a, intent.connectedKey, intent.url))
+  return rows.sort((a, b) => Number(!!b.roleLook?.current) - Number(!!a.roleLook?.current) ||
+    sourceRank(b, intent.connectedKey, intent.url) - sourceRank(a, intent.connectedKey, intent.url))
 }
 
 export function verifiedReferenceIntent(intent: MagicReferenceIntent, copies?: ReadonlyMap<string, string>): MagicReferenceIntent {
@@ -84,6 +85,14 @@ export function distinctReferenceFiles(rows: readonly ProjectReferenceCandidate[
   for (const row of rows) {
     const key = referenceFileKey(row.assetKind, row.assetKind === 'image' ? copies?.get(row.url) ?? row.url : row.url)
     const previous = files.get(key)
+    // Two scene cards can intentionally share one photo. Preserve the actual wire or pinned copy,
+    // otherwise keep the current scene's identity before dropping the duplicate thumbnail.
+    if (previous?.roleLook && row.roleLook && previous.roleLook.current !== row.roleLook.current) {
+      const prefer = (item: ProjectReferenceCandidate) =>
+        item.key === connectedKey ? 3 : item.url === url && previous.url !== row.url ? 2 : item.roleLook?.current ? 1 : 0
+      if (prefer(row) > prefer(previous)) files.set(key, row)
+      continue
+    }
     const category = previous && (row.currentCanvas || row.canvasId === 'project-assets') &&
       (previous.currentCanvas || previous.canvasId === 'project-assets') && row.assetKind === 'image'
       ? preferCategory(row.node, previous.node) : 0

@@ -1,10 +1,41 @@
 const fs = require('node:fs')
 const path = require('node:path')
 const { randomUUID, createHash } = require('node:crypto')
+const { favoriteKey } = require('./favorite-links')
 
 function createMusicStorage(dataRoot, { musicRoot } = {}) {
   if (typeof musicRoot !== 'string' || !path.isAbsolute(musicRoot)) throw new Error('系统音乐目录不可用。')
   const config = path.join(dataRoot, 'music-storage.json')
+  // Export destinations belong to this machine, never to the synced favorites.
+  const copyIndex = path.join(dataRoot, 'music-saved-copies.json')
+  function copies() {
+    try {
+      const records = JSON.parse(fs.readFileSync(copyIndex, 'utf8'))
+      if (!records || typeof records !== 'object' || Array.isArray(records)) throw new Error('Invalid saved file index')
+      return records
+    } catch (error) {
+      if (error.code === 'ENOENT') return {}
+      throw error
+    }
+  }
+  function rememberCopy(track, filePath, info) {
+    const records = copies()
+    records[favoriteKey(track)] = { filePath, size: info.size, mtimeMs: info.mtimeMs }
+    fs.mkdirSync(dataRoot, { recursive: true })
+    const temporary = `${copyIndex}.${randomUUID()}.tmp`
+    try {
+      fs.writeFileSync(temporary, JSON.stringify(records), 'utf8')
+      fs.renameSync(temporary, copyIndex)
+    } finally { if (fs.existsSync(temporary)) fs.unlinkSync(temporary) }
+  }
+  async function savedCopy(track) {
+    try {
+      const record = copies()[favoriteKey(track)]
+      if (!record?.filePath || !path.isAbsolute(record.filePath)) return
+      const info = await fs.promises.stat(record.filePath)
+      if (info.isFile() && info.size > 0 && info.size === record.size && info.mtimeMs === record.mtimeMs) return record.filePath
+    } catch { /* A missing or replaced export must not break the online favorite. */ }
+  }
   function view() {
     let customRoot
     try {
@@ -27,6 +58,10 @@ function createMusicStorage(dataRoot, { musicRoot } = {}) {
     const folders = { 'generated-music': ['AI生成'], favorites: ['收藏音乐'] }
     if (!folders[name]) throw new Error('未知的音乐文件夹。')
     return path.join(snapshot.root, ...folders[name])
+  }
+  function searchFile(track, safeStem, snapshot) {
+    const identity = createHash('sha256').update(track.audioUrl).digest('hex').slice(0, 16)
+    return path.join(directory('searched-music', snapshot), `${safeStem}-${identity}.mp3`)
   }
   function favoriteDirectory(snapshot, collection) {
     const root = directory('favorites', snapshot)
@@ -55,7 +90,7 @@ function createMusicStorage(dataRoot, { musicRoot } = {}) {
     } finally { if (fs.existsSync(temporary)) fs.unlinkSync(temporary) }
     return view()
   }
-  return { view, capture, save, reset, directory, favoriteDirectory }
+  return { view, capture, save, reset, directory, favoriteDirectory, searchFile, rememberCopy, savedCopy }
 }
 const createFolderId = id => createHash('sha256').update(String(id)).digest('hex').slice(0, 8)
 module.exports = { createMusicStorage }

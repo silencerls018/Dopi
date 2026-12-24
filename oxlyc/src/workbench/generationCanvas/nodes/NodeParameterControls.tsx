@@ -55,6 +55,7 @@ import {
   referenceSlotStorage,
 } from './controls/archetypeMeta'
 import { referencePanelSlot, resolveReferencePanel } from './referenceNumbering'
+import { moveMusicVideo } from '../runner/musicVideoSequence'
 import { addAssetUrlToNode } from './nodeAssetWrite'
 import { removePanelReference } from './removePanelReference'
 import { getActiveCanvasGestureContext, withCanvasGestureContext } from '../events/canvasGestureContext'
@@ -85,6 +86,7 @@ import {
 } from './aspectRatio'
 import { buildNodeModelChangePatch } from './buildNodeModelChangePatch'
 import { planCanvasAssetReference } from './planCanvasAssetReference'
+import { resolveReferenceAsset } from './resolveAssetPick'
 import { archetypeForNode } from '../agent/referenceEdgeCapability'
 import { inlineReferencePresentation } from './inlineReferencePresentation'
 import { AssetThumbnail } from '../../../media/AssetThumbnail'
@@ -471,7 +473,8 @@ export default function NodeParameterControls({
         ]
       : modelImageUrlSlots
   const modeChoices = archetype ? archetypeModeChoices(archetype) : []
-  const showModeBar = modeChoices.length > 1 && !archetype?.automaticReferenceModeId
+  const musicPanel = archetype?.family === 'elevenlabs-music'
+  const showModeBar = !musicPanel && modeChoices.length > 1 && !archetype?.automaticReferenceModeId
   const showVariantBar = variantChoices.length > 1
   // 当前模式的数组参考槽（全能参考，meta-only）+ 源视频单槽（HappyHorse 视频编辑）。
   const arraySlots: ArchetypeArraySlot[] = archMode ? archetypeModeArraySlots(archMode) : []
@@ -568,48 +571,44 @@ export default function NodeParameterControls({
       resolvedFillUrlsByMetaKey.get(sourceVideoSlot.metaKey)?.[0] || readMeta(meta, sourceVideoSlot.metaKey) || ''
 
   const handleAssetPick = (slot: AssetSlot, asset: AssetRef) => {
+    const current = useGenerationCanvasStore.getState()
+    const pick = resolveReferenceAsset(asset, node.id, current.nodes)
+    if (pick.type === 'invalid') {
+      showInfoToast(pick.reason === 'self_reference' ? t('connection.selfReference') : t('connection.resultUnavailable'))
+      return
+    }
+    if (slot.accept !== asset.kind) { showInfoToast(t('connection.unsupported')); return }
     if (slot.form === 'array') {
       const arr = arraySlots.find((a) => a.metaKey === slot.key)
       if (!arr) return
-      if (!asset.otherCanvas && asset.source === 'canvas' && asset.origin.source === 'canvas') {
-        const current = useGenerationCanvasStore.getState()
+      if (pick.type === 'edge') {
         const plan = planCanvasAssetReference({
-          sourceNodeId: asset.origin.nodeId,
-          targetNodeId: node.id,
-          slotMetaKey: slot.key,
-          slotMax: slot.max,
-          nodes: current.nodes,
-          edges: current.edges,
+          sourceNodeId: pick.sourceNodeId, targetNodeId: node.id,
+          slotMetaKey: slot.key, slotMax: slot.max,
+          nodes: current.nodes, edges: current.edges,
         })
         if (!plan.ok) {
-          showInfoToast(
-            plan.reason === 'slot_full'
-              ? t('generationCommon.parameters.referenceFull', { max: slot.max })
-              : plan.reason === 'source_not_referenceable'
-                ? t('connection.sourceUnavailable')
-                : t('connection.unsupported'),
-          )
+          showInfoToast(plan.reason === 'slot_full'
+            ? t('generationCommon.parameters.referenceFull', { max: slot.max })
+            : plan.reason === 'source_not_referenceable' ? t('connection.sourceUnavailable') : t('connection.unsupported'))
           return
         }
         if (!plan.alreadyInSlot) {
           if (plan.existingEdgeId) updateEdgeMode(plan.existingEdgeId, plan.mode)
-          else storeConnectNodes(asset.origin.nodeId, node.id, plan.mode)
+          else storeConnectNodes(pick.sourceNodeId, node.id, plan.mode)
         }
-        setOpenSlotKey('')
-        return
-      }
-      handleArrayAdd({ ...arr, max: slot.max }, asset.renderUrl)
+      } else handleArrayAdd({ ...arr, max: slot.max }, pick.url)
       setOpenSlotKey('')
       return
     }
     if (slot.persistAsEdge) {
       const img = imageUrlSlots.find((i) => i.key === slot.key)
       if (!img) return
-      if (!asset.otherCanvas && asset.source === 'canvas' && asset.origin.source === 'canvas') handleSlotAssignment(img, asset.origin.nodeId)
-      else setSingleFrameUrlMeta(img, asset.renderUrl)
+      if (pick.type === 'edge') handleSlotAssignment(img, pick.sourceNodeId)
+      else setSingleFrameUrlMeta(img, pick.url)
       return
     }
-    updateMeta({ [slot.key]: asset.renderUrl })
+    updateMeta({ [slot.key]: pick.type === 'file' ? pick.url : asset.renderUrl })
     setOpenSlotKey('')
   }
   const handleAssetUpload = async (slot: AssetSlot, file: File) => {
@@ -631,6 +630,11 @@ export default function NodeParameterControls({
     if (slot.form !== 'array') return
     const shown = assetValuesByKey[slot.key]
     if (!Array.isArray(shown)) return
+    if (musicPanel && slot.accept === 'video') {
+      const row = referencePanelSlot(panel, slot.key)
+      if (row) updateMeta({ musicVideoOrder: moveMusicVideo(row.slot.fills, from, to) })
+      return
+    }
     const arr = readArchetypeArray(getLatestMeta(), slot.key)
     const a = arr.indexOf(shown[from]), b = arr.indexOf(shown[to])
     if (a < 0 || b < 0 || a === b) return
@@ -674,7 +678,8 @@ export default function NodeParameterControls({
         quantity={quantity} onQuantityChange={onQuantityChange} quantityDisabled={quantityDisabled}
         modelOptions={modelOptions}
         modelCatalogStatus={modelCatalogStatus}
-        renderedControls={renderedControls}
+        renderedControls={musicPanel ? [] : archetype?.family === 'elevenlabs-stems' ? renderedControls.filter(c => c.key !== 'output_format')
+          : archetype?.family.startsWith('elevenlabs-') ? renderedControls.filter(c => c.key !== 'voice_id') : renderedControls}
         selectedModelOption={selectedModelOption}
         archetype={archetype}
         meta={displayMeta}
@@ -687,7 +692,7 @@ export default function NodeParameterControls({
         activeVariantId={activeVariantId}
         onVariantSelect={handleVariantSwitch}
         automaticMode={inline && (isImageLike || Boolean(archetype?.automaticReferenceModeId))}
-        modeChoices={modeChoices}
+        modeChoices={musicPanel ? [] : modeChoices}
         activeModeId={activeMode?.id || ''}
         onModeSelect={handleModeSwitch}
       />
@@ -738,12 +743,18 @@ export default function NodeParameterControls({
         </button>)}
       </div> : null}
 
+      {showReferences && panel?.slots.some(({ slot }) => slot.slotKind === 'image_ref' && slot.fills.some(fill => fill.status === 'pending-extraction')) &&
+        <span className="text-caption text-oxlyc-ink-60">{t('generationCommon.agentPlan.relay')}</span>}
       {showReferences && !(inline && isImageLike && archMode?.intent === 'text') && (inline || assetSlots.length > 0 || browseAllRequest > 0) ? (
         <AssetReference
           videoReferences={isVideoLike || isImageLike}
           compact={inline}
           slots={assetSlots}
           valuesByKey={assetValuesByKey}
+          audioNameForUrl={musicPanel ? url => {
+            const source = panel?.slots.find(row => row.slot.slotKind === 'audio_ref')?.slot.fills.find(fill => fill.url === url)?.origin
+            return source?.type === 'edge' ? nodes.find(item => item.id === source.sourceNodeId)?.title?.trim() : undefined
+          } : undefined}
           occupiedByKey={arrayOccupiedByKey}
           projectId={getDesktopActiveProjectId() || null}
           openSlotKey={openSlotKey}

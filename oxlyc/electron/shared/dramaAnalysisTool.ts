@@ -21,25 +21,33 @@ export function readDramaLibraryLink(href: string | undefined, projectId: string
   return href.startsWith(base + '?task=') && isDramaTaskId(taskId) ? { projectId, taskId } : null
 }
 
-export const canvasBreakdownGuidance = '画布里说「拆资产」「把这场的角色、场景、道具拆出来」时，查 drama 并用 ' + DRAMA_ANALYSIS_TOOL + ' 的 start 在当前项目全剧资产库开始拆解。剧本来自聊天里的 Word 等文档时，直接在 start 传本轮附件清单里的 attachmentId。只说拆资产时省略 mode、promptSkill 和 rules。已显示写词选择卡时结束本轮等待用户回答，不复述选项、内部参数或重试过程。用户明确只想在聊天中看清单时直接回复。用户要求将拆解清单加入资产库时，查 drama，按原任务 status 的进度办理入库。保留用户已选的交付位置和留空提示词的要求，不重复提问，不用画布分组或改写提示词代替入库。'
+export const canvasBreakdownShortcut = '请拆资产，将本轮剧本的角色、场景、道具及场次关联交付到当前项目全剧资产库。'
+export const canvasMaterialGuidance = '复用同一任务已读的规则。只用 material 补读缺少的资料，按文件分页。complete=true、空页或偏移不再前进时立即停止读取该文件。仅在 complete=false 且 nextOffset 大于当前 offset 时续读。'
 
-const publicationGuidance = '画布用户明确要求把已拆好的清单正式加入全剧资产库（包括点选入库）时，沿用同一剧本的 taskId，本轮先查 status(taskId)。已收齐且为 analysis 时，核对原话和 edit 操作，直接调用 publish，顶层传同一 taskId 和 status 返回的 revision，保留空提示词和已有图片。用户已明确选择后不重复提问。只说拆解、查询进度、铺到画布或未明确入库时，不能 publish。ready 仍由用户预览确认，只有 published 才能报告已入库。项目 BOT 仅交稿。'
+export const canvasBreakdownGuidance = [
+  '画布用户说「拆资产」「建资产库」「把这场的角色、场景、道具拆出来」时，查 drama，按原话核对 edit 范围，用 ' + DRAMA_ANALYSIS_TOOL + ' 的 start 开始。普通拆资产省略 mode、promptSkill 和 rules，新卡提示词留空，校验完成后自动入库。不问写词 Skill、交付位置或是否建卡，不另建节点或出图。',
+  '剧本文档用本轮 attachmentId。用户在拆资产指令下一行直接粘贴带场号的剧本时，直接 start，核对返回的原文，不要转抄。仅在聊天看清单时直接回复。明确只分析或不要入库时保留草稿。已有清单要求入库时沿用原任务，查 drama。',
+  '只按实际回执简短报告结果，只有 published 才能说已入库。遇到待核对项，告知数量及全剧资产库入口，不重做拆解。',
+].join('')
 
-export const analysisContinuationGuidance = '用户要继续全剧资产分析、补交剩余场次，或接着本对话未完成的拆解说「继续」时，用 ' + DRAMA_ANALYSIS_TOOL + ' 的 status 查当前进度。优先用用户指定或本聊天回执确认的 taskId；已明确要续接资产分析但没有 ID，先列当前项目 status，按剧本、范围和进度匹配 collecting 任务，多项仍匹配就请用户选择。沿用任务保存的剧本、模式和写词 Skill。status.recovery 优先于 next；读它列出的 draftPath、sourcePath 和修订规则，在原 taskId 上修订报错分段。一般进度用 next 读取待交段与所列 material，再按原 unitId 提交。每次 submit 后核对状态，仍 collecting 就继续处理；处于 analysis、ready 或 published 时报告实际结果和资产库链接。'
+const publicationGuidance = '画布拆解以最后一次 submit 或复用任务的 start 返回值为准。已入库的任务不再 publish。用户明确要求把已有分析清单加入全剧资产库时，本轮先查原任务 status(taskId)。已收齐且为 analysis 时，核对原话和 edit 操作，直接调用 publish，顶层传同一 taskId 和 status 返回的 revision，保留空提示词和已有图片。查询进度、要求草稿或仅铺到画布时不得入库。ready 仍由用户预览确认。项目 BOT 仅交稿。'
+
+export const analysisContinuationGuidance = '用户要继续全剧资产分析、补交剩余场次，或接着本对话未完成的拆解说「继续」时，用 ' + DRAMA_ANALYSIS_TOOL + ' 的 status 查当前进度。优先用用户指定或本聊天回执确认的 taskId。没有 ID 时先列当前项目 status，按剧本、范围和进度匹配 collecting 任务，多项仍匹配就请用户选择。沿用任务保存的剧本、模式和写词 Skill。status.recovery 优先于 next，读它列出的 draftPath、sourcePath 和修订规则，只修正原任务的报错分段。按原 unitId 提交，每次依据 submit 回执继续，仍 collecting 且没有当前段时再取 next。' + canvasMaterialGuidance
 
 export const dramaAnalysisGuidance = [
+  canvasBreakdownGuidance,
   shotBlockingScopeGuidance,
   analysisContinuationGuidance,
   publicationGuidance,
   assetPromptRewriteGuidance,
   '用户要求用全场次总表、从项目剧本提取制作资产清单、整理人物关系图或交付全剧资产库时，在当前会话调用 ' + DRAMA_ANALYSIS_TOOL + '（工具名可能带 MCP 前缀）。',
-  '在任意画布助手或项目美术 BOT（production-designer）的对话里，真人说「工作，拆资产」「帮我拆资产」「把这场戏要用的东西列出来」就使用上述工具，直接从全剧资产库取得任务。向用户说明拆解结果会出现在全剧资产库。导演派工或用户明确要剧组美术交付时沿用 crew_work 的 art 流程；明确只在聊天给清单时直接回复，普通美术设计、剧本创作和分镜请求照常处理。其他 BOT 按本岗任务理解简短指令。',
+  '项目美术 BOT（production-designer）接到真人要求「工作，拆资产」「帮我拆资产」「把这场戏要用的东西列出来」时用上述工具交稿。导演派工或用户明确要剧组美术交付时沿用 crew_work 的 art 流程。其他 BOT 按本岗任务理解简短指令。',
   '按用户指定的全剧、集或场提交。用户说「这场」时从当前对话确定场次，画布助手还可以用 oxlyc_scene_canvas 的 list 核对当前画布的场名。start 用 scenes 限定原剧本场号或场名，跨集重号时同时传 episode。场次仍不明确时只询问场号。',
   '用户明确指选中的画布剧本节点时，将该节点的真实画布 ID 和节点 ID 一起传给 start 的 payload:{sourceCanvasId,sourceNodeId}。来源未指定时直接 start；收到 source_required 时用返回的候选与用户指定的原文核对，多项仍相符时请用户选一项，再用选中的两个 ID 继续。',
-  '剧本在本次或之前发送的文档里时，start 的 attachmentId 取自本轮文档清单。收到含 attachmentId 的候选时按文件名确认，下一轮用该文件的新 attachmentId 继续。已有聊天清单、提示词而用户追问入库时，先用 status 查本项目的任务；已有对应任务就接续，否则按原附件 start，沿用已确认内容逐段 submit。在收到任务回执后给出全剧资产库核对入口，只有 published 才表示已入库。',
-  '画布用户只说拆资产时，start 省略 mode、promptSkill 和 rules。明确只要清单或关系图、先分析或稍后写词时传 mode=analysis。明确要求连同提示词交付时传 mode=full，用户点名资产写词 Skill 时传 promptSkill，仅在要求全剧沿用时传 rememberPromptSkill=true。',
-  '收到 writing_skill_required 后等待用户选择。已显示写词选择卡时结束本轮，不复述选项、内部参数或重试过程。仅在没有选择卡时逐行列出回执中的写词 Skill 名称和「只拆清单，暂不写词」，同名项用来源或文件名区分。收到选择后保留原来源、集和场次重试 start，选 Skill 时传其 ID 及 mode=full，选只拆清单时传 mode=analysis。',
-  '从 start 或 next 读取当前段原文、写词来源和任务身份，通过 material 读取任务列出的原版 Skill 文件及实际写词规则，需要图像参考时用 reference 读取。按 Skill 用 submit 提交本段，继续同一 taskId 直至完成。向用户转达宿主的 deliveryStatus，并给出「打开全剧资产库」入口。analysis 是分析草稿，ready 是工作稿待审核入库，published 表示已正式入库。',
+  '用户指定本次或之前发送的文档时，在本轮文档清单中按文件名匹配，直接用对应 attachmentId 开始。仅在仍有多份可能的原件时请用户选一份，下一轮用该文件的新 attachmentId 继续。已有聊天清单而用户要求入库时，先查本项目 status。已有对应任务就接续，否则按原附件 start，沿用已确认内容逐段 submit。',
+  '明确只要清单或关系图、先分析或稍后写词时传 mode=analysis。明确要求连同提示词交付时传 mode=full，用户点名资产写词 Skill 时传 promptSkill，仅在要求全剧沿用时传 rememberPromptSkill=true。',
+  '明确要求写词且收到 writing_skill_required 后等待用户选择。已显示写词选择卡时结束本轮，不复述选项、内部参数或重试过程。仅在没有选择卡时逐行列出回执中的写词 Skill 名称和「只拆清单，暂不写词」，同名项用来源或文件名区分。收到选择后保留原来源、集和场次重试 start，选 Skill 时传其 ID 及 mode=full，选只拆清单时传 mode=analysis。',
+  '从 start 或 next 读取当前段原文、任务身份和实际规则，需要图像参考时用 reference。核对现有角色编号、标准名与别名，造型变化沿用同一角色。用 submit 提交本段，继续同一 taskId 直至完成。身份冲突保留旧卡，不靠改名、重开任务或重交整份剧本消除冲突。按 deliveryStatus 用一句话说明实际结果，有待核对项时附数量，给出回执里的全剧资产库入口。analysis 是分析草稿，ready 是待审核工作稿，published 表示已入库。',
   '普通问答直接回答。处于专用拆解窗口且已收到本段原文和完整字段约定时，按窗口要求直接返回该段 JSON。',
 ].join(' ')
 

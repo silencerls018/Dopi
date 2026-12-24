@@ -9,10 +9,12 @@ export function isCatalogVendorConnected(vendor: {
   enabled?: boolean
   authType?: string
   hasApiKey?: boolean
+  elevenCli?: "connected" | "disconnected"
   meta?: unknown
 }): boolean {
   if (!vendor.enabled) return false
   const key = String(vendor.key || '').trim().toLowerCase()
+  if (key === 'elevenlabs' && vendor.elevenCli) return vendor.elevenCli === 'connected'
   if (isNativeMediaVendor(key) && isJsonRecord(vendor.meta)) {
     const account = vendor.meta.nativeMedia
     if (isJsonRecord(account) && account.available === false) return false

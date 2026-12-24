@@ -15,7 +15,7 @@ export type PetAttention = {
 const clamp = (n: number, limit = 1) => Math.min(limit, Math.max(-limit, n))
 
 // Damped joints. Integrate at small fixed bounds even on a busy board or
-// after the window wakes up. Eyes lead the head, bows trail the shoulders.
+// after the window wakes up. A quick glance settles into a slower gaze.
 function spring(frequency: number, damping: number) {
   let value = 0, speed = 0
   return (target: number, seconds: number) => {
@@ -47,7 +47,7 @@ function attention(now: number, input: PetRigInput, world: PetAttention) {
 export function createPetMotion() {
   const eyesX = spring(32, .83), eyesY = spring(32, .83), cross = spring(26, .8)
   const turn = spring(13, .74), nod = spring(12, .79)
-  const pivot = spring(10, .42), locks = spring(8, .48), ribbon = spring(11, .43)
+  const pivot = spring(10, .42)
   const cheek = spring(23, .52), cheekY = spring(21, .53)
   let last = 0, start = 0, previous: PetPose | undefined
   let previousHold: PetRigInput['hold']
@@ -76,19 +76,14 @@ export function createPetMotion() {
     const target = attention(now, input, world)
     const gazeX = eyesX(target.x, dt), gazeY = eyesY(target.y, dt)
     const yaw = turn(target.x, dt), pitch = nod(target.y, dt)
-    const wind = world.scene === 'foliage' || world.scene === 'wind' ? 1 : world.scene === 'daybreak' ? .83 : .26
-    const breeze = wind * (Math.sin(t * 2.8) * .56 + Math.sin(t * 1.3) * .57)
-    const swing = pivot(hold ? vx + .14 * Math.sin(t * 5.1) : 0, dt)
-    const gust = breeze - .96 * swing - vx * .55
-    const hair = locks(gust, dt), skirt = ribbon(gust * .79, dt)
+    const swing = pivot(hold ? vx : 0, dt)
     const pullX = cheek(pulled ? .8 + Math.min(.45, Math.hypot(vx, vy) * .5) - vx * .25 : 0, dt)
     const pullY = cheekY(pulled ? vy : 0, dt)
     return {
       age, t, gazeX, gazeY, yaw, pitch, converge: cross(target.converge, dt),
-      hair: clamp(hair, 1.4), skirt: clamp(skirt, 1.2), swing: clamp(swing),
-      breathe: Math.sin(t * 2.2), held: !!hold, side, release,
+      swing: clamp(swing), held: !!hold, side, release,
       tug: release ? Math.cos(age * 28) * Math.exp(-age * 10) * .96 - .52 : clamp(pullX, 1.5),
-      tugY: clamp(pullY), kick: hold ? Math.sin(t * 13) : 0,
+      tugY: clamp(pullY),
       dizzy: !!hold && dizzyUntil > now,
     }
   }

@@ -21,6 +21,15 @@ export function resultUrl(result: GenerationNodeResult | undefined): string {
   return asUrl(result?.url) || asUrl(result?.providerUrl) || asUrl(result?.thumbnailUrl)
 }
 
+/** 当前结果可能还在保存。此时只允许从同一结果的历史记录恢复链接，避免误用另一版素材。 */
+export function currentResultUrl(node: GenerationCanvasNode | undefined): string {
+  if (!node?.result) return resultUrl(node?.history?.[0])
+  const current = node.result
+  const url = resultUrl(current)
+  if (url || typeof current.id !== 'string' || !current.id.trim()) return url
+  return resultUrl(node.history?.find(entry => entry.id === current.id))
+}
+
 /** 按 `nodeId` 或 `nodeId:resultId` 引用定位一条 result 的 URL；定位不到 → ''。 */
 export function findNodeResultUrl(nodesById: Map<string, GenerationCanvasNode>, reference: string): string {
   const [nodeId, resultId] = reference.split(':')
@@ -30,7 +39,7 @@ export function findNodeResultUrl(nodesById: Map<string, GenerationCanvasNode>, 
     const result = node.history?.find((entry) => entry.id === resultId)
     return resultUrl(result)
   }
-  return resultUrl(node.result) || resultUrl(node.history?.[0])
+  return currentResultUrl(node)
 }
 
 /** 把一个「可能是直接 URL、可能是节点引用」的值解析成 URL。 */

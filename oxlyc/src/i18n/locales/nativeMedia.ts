@@ -2,7 +2,7 @@ export const zhNativeMedia = {
   doubao: {
     image: '图片生成', video: '视频生成', upgrade: '需升级',
     projectChat: '按项目复用豆包对话',
-    projectChatOn: '每个项目使用独立对话。图片和视频任务在该对话中依次生成，前文可能影响后续结果。',
+    projectChatOn: '每个项目使用独立对话。仅在参考素材和顺序相同时复用，无参考素材的任务单独复用。历史内容仍可能影响生成。',
     projectChatOff: '每次生成图片或视频都会新建豆包对话。',
     readFailed: '暂时无法读取对话设置。', saveFailed: '未能保存对话设置。',
     restoreProjectChat: '恢复默认（开启）',
@@ -20,8 +20,8 @@ export const zhNativeMedia = {
 export const enNativeMedia = {
   doubao: {
     image: 'Image generation', video: 'Video generation', upgrade: 'Upgrade required',
-    projectChat: 'Reuse one Doubao chat per project',
-    projectChatOn: 'Each project has its own chat. Image and video tasks run in order in that chat. Earlier messages may affect later results.',
+    projectChat: 'Reuse Doubao chats within each project',
+    projectChatOn: 'Each project reuses a chat for the same references in the same order. Tasks without references share a separate chat. Previous messages can still affect results.',
     projectChatOff: 'Each image or video generation starts a new Doubao chat.',
     readFailed: 'Could not load the chat setting.', saveFailed: 'Could not save the chat setting.',
     restoreProjectChat: 'Restore default (on)',

@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { CANVAS_ASSISTANT_ID, canvasNativeAssistantRoleId } from '../../../electron/shared/canvasAssistant'
+import type { CanvasSetupSnapshot } from '../../../electron/shared/canvasClientSetup'
 import { useGenerationCanvasStore } from '../generationCanvas/store/generationCanvasStore'
 import { startCanvasAssistantTurn } from '../generationCanvas/agent/canvasAssistantTurn'
 import { createCanvasQueueActions } from '../generationCanvas/components/useCanvasAssistantQueue'
@@ -9,16 +10,101 @@ import type { PersistedConversationsV3 } from '../../desktop/bridgeSharedTypes'
 import { beginCreationProjectSwitch } from '../creation/creationBackgroundTurn'
 import { alignDoubaoCanvasAccount, bindDoubaoCanvasThread, flushConversationsNow, getActiveConversationId,
   getCanvasAssistantRole, initConversationPersistence, listConversations, listLegacyCanvasConversations, loadProjectConversations, persistActiveProjectConversations,
-  startNewConversation, switchCanvasAssistantRole, switchConversation, updateRoleConversationMessages } from './conversationPersistence'
+  startNewConversation, switchCanvasAssistantRole, switchConversation, readCanvasMessageQueue, setCanvasConversationWire, consumeCanvasReference, updateRoleConversationMessages } from './conversationPersistence'
 
 const api = vi.hoisted(() => ({ read: vi.fn(async (): Promise<{ ok: boolean; conversations: PersistedConversationsV3 | null }> => ({ ok: true, conversations: null })),
   write: vi.fn(async () => ({ ok: true })), seed: vi.fn() }))
-vi.mock('../../desktop/bridge', () => ({ getDesktopBridge: () => ({ conversations: api }) }))
+const onClientSetupChanged = vi.hoisted(() => vi.fn((_callback: (state: CanvasSetupSnapshot) => void) => () => {}))
+vi.mock('../../desktop/bridge', () => ({ getDesktopBridge: () => ({ conversations: api, nativeCanvas: { onClientSetupChanged } }) }))
 vi.mock('../../api/desktopClient', () => ({ seedWorkbenchAgentSession: api.seed }))
 let dispose: (() => void) | undefined
 afterEach(() => { dispose?.(); vi.clearAllMocks() })
 
 describe('native canvas conversation isolation', () => {
+  it('consumes only the exact draft used by a completed task, even after a chat switch or a new handoff to the same port', async () => {
+    const project = 'reference-owner', role = CANVAS_ASSISTANT_ID
+    dispose = initConversationPersistence(() => project)
+    await loadProjectConversations(project)
+    const thread = getActiveConversationId('generation')!
+    const canvasId = 'garden'
+    const saved = () => serializeArea(project, 'generation', 1, role).threads.find(item => item.id === thread)!
+    const link = { nodeId: 'n', wireSide: 'right' as const, referenceId: 'a' }
+    setCanvasConversationWire(project, role, thread, canvasId, link)
+    const first = getActiveThread(project, 'generation', 1, role).canvasWires![0]
+    createCanvasQueueActions(project, canvasId, role, thread).enqueue('继续', {
+      pinnedNodeId: 'n', pinnedWireSide: 'right', pinnedReferenceId: 'a', selectedNodeIds: ['n'],
+    })
+    setCanvasConversationWire(project, role, thread, canvasId, { ...link, referenceId: 'b' })
+    const replacement = getActiveThread(project, 'generation', 1, role).canvasWires![0]
+    expect(consumeCanvasReference(project, role, thread, first)).toBe(false)
+    expect(saved().canvasWires).toEqual([{ canvasId, ...link, referenceId: 'b' }])
+    setCanvasConversationWire(project, role, thread, 'station', { nodeId: 'card', referenceId: 'held' })
+    startNewConversation('generation')
+    const other = getActiveConversationId('generation')!
+    setCanvasConversationWire(project, role, other, canvasId, link)
+    expect(consumeCanvasReference(project, role, thread, replacement)).toBe(true)
+    expect(getActiveThread(project, 'generation', 1, role).canvasWires).toMatchObject([{ canvasId, ...link }])
+    expect(saved().canvasWires).toEqual([{ canvasId: 'station', nodeId: 'card', referenceId: 'held' }])
+    expect(saved().canvasQueue).toMatchObject([{ pinnedNodeId: 'n', pinnedReferenceId: 'a', selectedNodeIds: ['n'] }])
+  })
+
+  it('round-trips only the chosen port per canvas and chat, including a link made before the first message', async () => {
+    const project = 'wire-test', role = CANVAS_ASSISTANT_ID
+    dispose = initConversationPersistence(() => project)
+    await loadProjectConversations(project)
+    const thread = getActiveConversationId('generation')!
+    const wire = { nodeId: 'document', wireSide: 'left' } as const
+    const saved = () => serializeArea(project, 'generation', 1, role).threads.find(item => item.id === thread)!
+    setCanvasConversationWire(project, role, thread, 'first', { ...wire, nodeId: 'old' })
+    setCanvasConversationWire(project, role, thread, 'second', wire)
+    setCanvasConversationWire(project, role, thread, 'first', wire)
+    const wires = ['second', 'first'].map(canvasId => ({ canvasId, ...wire }))
+    expect(saved().canvasWires).toEqual(wires)
+    startNewConversation('generation')
+    expect(getActiveConversationId('generation')).not.toBe(thread)
+    expect(getActiveThread(project, 'generation', 1, role).canvasWires).toBeUndefined()
+    setCanvasConversationWire(project, role, thread, 'first')
+    expect(saved().canvasWires).toEqual(wires)
+    switchConversation('generation', thread)
+    const area = normalizeToV3({ v: 3, roles: { [role]: { generation: { activeId: thread, threads: [
+      { ...saved(), canvasWires: [...wires, { ...wires[0], wireSide: 'invalid' }, { ...wires[1], url: 'not stored' }, null] },
+    ] } } } }, 1).roles[role].generation
+    expect(area.threads[0].canvasWires).toEqual(wires)
+    hydrateArea(project, 'generation', area, 1, role)
+    setCanvasConversationWire(project, role, thread, 'first')
+    expect(saved().canvasWires).toEqual([wires[0]])
+    setCanvasConversationWire(project, role, thread, 'second')
+    expect(saved().canvasWires).toBeUndefined()
+  })
+
+  it('pauses only pending messages for the signed-out provider, even on inactive canvases', async () => {
+    const id = 'queued-before-signout'
+    dispose = initConversationPersistence(() => id)
+    const notify = onClientSetupChanged.mock.calls[0][0]
+    await loadProjectConversations(id)
+    const makeQueue = (canvasId: string, agent: 'codex' | 'workbuddy') => {
+      const role = canvasNativeAssistantRoleId(canvasId, agent)
+      switchCanvasAssistantRole(role)
+      const thread = getActiveConversationId('generation')!
+      const queue = createCanvasQueueActions(id, canvasId, role, thread)
+      queue.enqueue('保留草稿附件', { selectedNodeIds: ['node'] })
+      const read = () => readCanvasMessageQueue(id, role, thread)[0]
+      return { queue, read }
+    }
+    const first = makeQueue('one', 'codex')
+    const second = makeQueue('two', 'codex')
+    second.queue.startEdit(second.read().id)
+    const other = makeQueue('one', 'workbuddy')
+    const changed = { revision: 2, action: 'logout' as const }
+    notify({ revision: 2, clients: { codex: { changed } } })
+    for (const { read } of [first, second]) expect(read()).toMatchObject({
+      state: 'held', text: '保留草稿附件', selectedNodeIds: ['node'], error: expect.stringContaining('手动发送'),
+    })
+    expect(other.read().state).toBe('queued')
+    first.queue.restore(first.read().id, 'queued')
+    notify({ revision: 3, clients: { codex: { changed } } })
+    expect(first.read().state).toBe('queued')
+  })
   it('resumes legacy Doubao threads only after their native account ownership is verified', async () => {
     const projectId = 'doubao-proven-legacy', roleId = canvasNativeAssistantRoleId('main-canvas', 'doubao')
     const accountA = 'a'.repeat(64), accountB = 'b'.repeat(64)

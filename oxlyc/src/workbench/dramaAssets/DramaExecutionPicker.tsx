@@ -7,6 +7,7 @@ import { listNativeCanvasModels } from '../generationCanvas/agent/nativeCanvasCl
 import { useHermesCanvasModel } from '../generationCanvas/components/useHermesCanvasModel'
 import { textApiId } from '../settings/textApiState'
 import { canvasExecutionChoice, dramaExecutionLabel, type DramaExecutionSelection } from './dramaExecutionSelection'
+import { StudioPickerRow } from './StudioPickerRow'
 import { useDramaExecutionSources } from './useDramaExecutionSources'
 import './DramaExecutionPicker.css'
 
@@ -14,6 +15,7 @@ type Agent = NativeCanvasAgent | 'hermes'
 type Props = {
   purpose?: '拆解' | '写词' | '复核'
   inlineModels?: boolean
+  studio?: boolean
   compactWhenReady?: boolean
   projectId: string
   value: DramaExecutionSelection | null
@@ -70,7 +72,8 @@ function useSelectedNativeModels(agent: NativeCanvasAgent | undefined, refreshKe
   return result?.agent === agent ? result : undefined
 }
 
-export function DramaExecutionPicker({ projectId, value, onChange, onResolveDefault = onChange, preferences, disabled, onAvailabilityChange, purpose = '拆解', inlineModels = false, compactWhenReady = false }: Props) {
+export function DramaExecutionPicker({ projectId, value, onChange, onResolveDefault = onChange, preferences, disabled,
+  onAvailabilityChange, studio = false, purpose = studio ? '写词' : '拆解', inlineModels = studio, compactWhenReady = false }: Props) {
   // Both breakdown and single-scene review reserve a project draft session.
   const allowsConcurrentCanvas = (agent?: Agent) => purpose !== '写词' && (agent === 'codex' || agent === 'hermes')
   const [search, setSearch] = React.useState('')
@@ -97,6 +100,7 @@ export function DramaExecutionPicker({ projectId, value, onChange, onResolveDefa
   const filteredApis = apis?.choices.filter(row =>
     [row.label, row.vendorKey, row.modelKey, row.modelAlias, sourceLabels[row.source]].join(' ').toLowerCase().includes(query),
   ) || []
+  const showAgentModels = !studio || filteredAgents.some(row => row.id === agent)
 
   React.useEffect(() => {
     if (!busy || separateAgent !== agent) setSeparateAgent(undefined)
@@ -150,16 +154,16 @@ export function DramaExecutionPicker({ projectId, value, onChange, onResolveDefa
     refresh()
     if (agent === 'hermes') void hermes.refresh()
   }
-  if (compactWhenReady && available && !editing) return (
+  if (!studio && compactWhenReady && available && !editing) return (
     <section className="drama-execution-current" aria-label={`选择本次${purpose}方式`}>
       <div><span>当前{purpose}方式</span><strong>{dramaExecutionLabel(value)}</strong></div>
       <button type="button" disabled={disabled} aria-expanded={false} onClick={() => setEditing(true)}>更换{purpose}方式</button>
     </section>
   )
-  return (
+  const picker = (choose = onChange) => (
     <section className={'drama-execution-picker' + (inlineModels ? ' is-direct' : '')} aria-label={`选择本次${purpose}方式`}>
-<div className="drama-execution-heading"><h3>{purpose === '写词' ? '写词智能体与模型' : purpose + '方式'}</h3>
-        {compactWhenReady && available && <button type="button" aria-expanded={true} onClick={() => setEditing(false)}>收起</button>}
+      <div className="drama-execution-heading"><h3>{studio ? '写词模型' : purpose === '写词' ? '写词智能体与模型' : purpose + '方式'}</h3>
+        {!studio && compactWhenReady && available && <button type="button" aria-expanded={true} onClick={() => setEditing(false)}>收起</button>}
         {inlineModels && <input type="search" aria-label={`搜索${purpose}方式`} placeholder="搜索智能体或 API" value={search}
           onChange={event => setSearch(event.target.value)} />}
         <button type="button" className="drama-script-link" disabled={disabled} onClick={reload}>
@@ -196,18 +200,18 @@ export function DramaExecutionPicker({ projectId, value, onChange, onResolveDefa
         })}
       </div>
       {!filteredAgents.length && <small>没有匹配的智能体</small>}
-      {value?.kind === 'native' && !!nativeModels.length && (inlineModels || nativeModels.length > 1 || !nativeModel) && (
+      {showAgentModels && value?.kind === 'native' && !!nativeModels.length && (inlineModels || nativeModels.length > 1 || !nativeModel) && (
         <ExecutionModelOptions inline={inlineModels} label="本次智能体模型" current={value.model || nativeModel?.id || ''}
           disabled={disabled} choices={nativeModels.map(m => ({ id: m.id, name: m.name, unavailable: m.unavailableReason }))}
-          choose={model => onChange(canvasExecutionChoice({ ...preferences, mode: 'native', agent: value.agent,
+          choose={model => choose(canvasExecutionChoice({ ...preferences, mode: 'native', agent: value.agent,
             modelsByAgent: { ...preferences.modelsByAgent, [value.agent]: model } }))} />
       )}
-      {value?.kind === 'hermes' && !!hermesModels.length && (
+      {showAgentModels && value?.kind === 'hermes' && !!hermesModels.length && (
         <ExecutionModelOptions inline={inlineModels} label="Hermes 使用的文本模型" current={hermesSelection ? hermesId : ''}
           disabled={disabled} choices={hermesModels.map(m => ({ id: textApiId(m), name: m.label, unavailable: m.available ? undefined : '不可用' }))}
           choose={id => {
             const m = hermesModels.find(row => textApiId(row) === id)
-            if (m?.available) onChange({ kind: 'hermes', model: { vendorKey: m.vendorKey, modelKey: m.modelKey } })
+            if (m?.available) choose({ kind: 'hermes', model: { vendorKey: m.vendorKey, modelKey: m.modelKey } })
           }} />
       )}
       </div>{!!apis?.choices.length && <div className="drama-execution-source-group">
@@ -216,9 +220,10 @@ export function DramaExecutionPicker({ projectId, value, onChange, onResolveDefa
         {filteredApis.map(row => <button type="button" key={row.id} aria-pressed={apiChoice?.id === row.id} title={[row.label, row.reason].filter(Boolean).join(' · ')}
           disabled={disabled || !row.available} onClick={() => {
             if (compactWhenReady) setEditing(true)
-            onChange({ kind: 'api', id: row.id, label: row.label })
+            choose({ kind: 'api', id: row.id, label: row.label })
           }}>
           {inlineModels && <IconPlug size={16} aria-hidden="true" />}<span>{row.label}</span><small>{row.reason || sourceLabels[row.source]}</small>
+          {studio && row.id === apiChoice?.id && <IconCheck size={14} aria-hidden="true" />}
         </button>)}
       </div>
       {!filteredApis.length && <small>没有匹配的 API 模型</small>}
@@ -227,4 +232,19 @@ export function DramaExecutionPicker({ projectId, value, onChange, onResolveDefa
       {(!inlineModels || reason) && <p className="drama-execution-summary" role="status">{reason || '本次使用 · ' + dramaExecutionLabel(value)}</p>}
     </section>
   )
+  if (!studio) return picker()
+  const selected = agents.find(row => row.id === agent)
+  const model = value?.kind === 'hermes' ? hermesSelection?.label || value.model?.modelKey : nativeModel?.name || pinnedModel
+  const title = !value ? '选择智能体或 API' : value.kind === 'api' ? apiChoice?.label || value.label
+    : [selected?.name, model].filter(Boolean).join(' · ')
+  const icon = value?.kind === 'api' ? <IconPlug size={18} aria-hidden="true" /> : selected?.logo
+    ? <img src={selected.logo} alt="" /> : <IconSparkles size={18} aria-hidden="true" />
+  const pending = value?.kind === 'api' ? !apis : !activity || (value?.kind === 'native'
+    ? !native || (!value.model && native?.data?.loggedIn && nativeModel && !nativeModel.unavailableReason)
+    : hermes.loading || (hermes.ready && !value?.model && hermesSelection?.available))
+  const badge = !value || available ? undefined : busy || (agent && draftBusy(agent)) ? '使用中' : pending ? '连接中' : '不可用'
+  return <StudioPickerRow label="写词模型" value={title} icon={icon} disabled={disabled} badge={badge}
+    warning={reason} onDismiss={() => setSearch('')}>
+    {dismiss => picker(next => { onChange(next); dismiss() })}
+  </StudioPickerRow>
 }

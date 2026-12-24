@@ -1,0 +1,133 @@
+/* Only the scene picker can shrink. Its paging budget in useCanvasNavigationDock
+   excludes this padding and divider, as well as the measured tool groups. */
+.generation-canvas-v2__navigation-stack .generation-canvas-v2__zoom-bar {
+  flex-wrap: nowrap;
+  padding: 4px;
+}
+
+.canvas-navigation-tools {
+  display: inline-flex;
+  position: relative;
+  flex: none;
+  gap: 2px;
+  align-items: center;
+}
+
+.canvas-navigation-divider {
+  flex: none;
+  width: 1px;
+  height: 20px;
+  margin-inline: 5px;
+  background: var(--oxlyc-surface-border);
+}
+
+.generation-canvas-v2[data-canvas-theme='flow'] .canvas-navigation-divider {
+  transform: skewX(-9deg);
+  background: linear-gradient(transparent, var(--flow-edge) 30% 70%, transparent);
+}
+
+.canvas-navigation-tools__panel:not([hidden]) {
+  position: absolute;
+  z-index: 12;
+  bottom: calc(100% + 14px);
+  right: -5px;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  width: max-content;
+  max-width: min(284px, var(--canvas-tool-panel-limit));
+  padding: 6px;
+  gap: 4px;
+  color: var(--oxlyc-ink);
+  background: var(--oxlyc-paper);
+  border: 1px solid var(--oxlyc-surface-border);
+  border-radius: calc(var(--oxlyc-radius-sm) + 5px);
+  box-shadow: var(--oxlyc-shadow-md);
+}
+
+.canvas-navigation-tools__panel:has(.generation-canvas-v2__background-controls) {
+  left: -5px;
+  right: auto;
+}
+
+.canvas-navigation-tools__panel .generation-canvas-v2__background-controls {
+  flex-basis: 100%;
+  flex-wrap: wrap;
+  padding-top: 4px;
+  border-top: 1px solid var(--oxlyc-surface-border);
+}
+
+.canvas-navigation-tools__panel .generation-canvas-v2__production-dock {
+  max-width: 100%;
+}
+
+.generation-canvas-v2__navigation-stack:has(.canvas-sticker-picker, #canvas-tidy-menu, .canvas-navigation-tools__panel:not([hidden])) {
+  z-index: 32;
+}
+
+.canvas-navigation-tools__panel [data-storyboard-run-all] {
+  max-width: 100%;
+  height: auto;
+  min-height: 32px;
+  overflow-wrap: anywhere;
+}
+
+.canvas-navigation-tools__panel :is(.canvas-sticker-control, .canvas-navigation-tidy) {
+  position: static;
+}
+
+/* Anchor both secondary popovers to the panel, including when More is the
+   first button. Keep their controls reachable in short canvas viewports. */
+.canvas-navigation-tools__panel :is(.canvas-sticker-picker, #canvas-tidy-menu) {
+  left: -1px;
+  right: auto;
+  max-width: var(--canvas-tool-panel-limit);
+  max-height: max(64px, calc(var(--canvas-tool-panel-height) - 100%));
+  overflow-y: auto;
+}
+
+/* Results/audio use their own camera and undo actions. Leave the scene picker
+   anchored to the bottom, hiding the main canvas controls while the board is open. */
+.generation-canvas-v2__navigation-stack[data-orb-controls] {
+  z-index: 20;
+}
+
+.generation-canvas-v2__navigation-stack[data-orb-controls] > .generation-canvas-v2__zoom-bar {
+  visibility: visible;
+}
+
+.generation-canvas-v2__navigation-stack[data-orb-controls] :is(.canvas-navigation-tools, .canvas-navigation-divider) {
+  display: none;
+}
+
+.generation-canvas-v2__main:has(> [data-orb-controls]) > .generation-canvas-v2__background-controls {
+  max-width: calc(100% - 32px);
+  flex-wrap: wrap;
+}
+
+.generation-canvas-v2__main:has(> [data-orb-controls]) .orb-board-controls {
+  bottom: 12px;
+  left: 16px;
+}
+
+.generation-canvas-v2__main:has(> [data-orb-controls='above']) .orb-board-controls {
+  bottom: 64px;
+}
+
+@media (pointer: coarse) {
+  .canvas-navigation-tools .tc-workbench-button,
+  .generation-canvas-v2__background-controls button,
+  .generation-canvas-v2__main .orb-board-controls button {
+    min-width: 44px;
+    min-height: 44px;
+    justify-content: center;
+  }
+
+  .canvas-navigation-tools input[type='range'] {
+    min-height: 44px;
+  }
+
+  .generation-canvas-v2__main:has(> [data-orb-controls='above']) .orb-board-controls {
+    bottom: 74px;
+  }
+}

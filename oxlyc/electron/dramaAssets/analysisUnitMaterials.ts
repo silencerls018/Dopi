@@ -1,4 +1,5 @@
 import { priorDirectory } from '../shared/drama/originalBreakdownMerge'
+import { priorWardrobe } from '../shared/drama/wardrobeHistory'
 import type { BreakdownUnit } from '../shared/drama/originalBreakdownUnits'
 import type { AnalysisTask } from './analysisStore'
 
@@ -10,6 +11,7 @@ const directories = {
   confirmedAssets: (task: AnalysisTask) => task.confirmedAssets,
   existingProjectDirectory: (task: AnalysisTask) => task.projectDirectory,
   priorDirectory: (task: AnalysisTask) => priorDirectory(task.raw),
+  wardrobeHistory: (task: AnalysisTask) => priorWardrobe(task.raw, task.units[task.completed]?.text ?? ''),
 }
 
 /** Keep the existing inline fields for small inputs. Long inputs are read through

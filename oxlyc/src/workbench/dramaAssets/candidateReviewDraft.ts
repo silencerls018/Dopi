@@ -1,4 +1,4 @@
-import { activeDramaGenerationAssets, canReviewDramaImages, selectDramaImage, type DramaGenerationRecord } from './generation'
+import { activeDramaGenerationAssets, addDramaCandidate, canReviewDramaImages, selectDramaImage, type DramaGenerationRecord } from './generation'
 import { isProductionAsset } from '../../../electron/shared/drama/productionRules'
 import { isDramaImageKey } from '../../../electron/shared/drama/managedImageKey'
 import { isPreviewUnavailable, type PreviewCacheBridge } from '../../../electron/media/previewCacheContract'
@@ -11,6 +11,20 @@ export type CandidateReviewChoices = Record<string, CandidateChoice>
 
 function sameImage(a: DramaImageRef | undefined, b: DramaImageRef) {
   return a?.projectId === b.projectId && a.mediaKey === b.mediaKey
+}
+
+/** Older projects may have used a temporary video reference without putting it in history. */
+export function clearProvisionalChoice(doc: LibraryDocument | null, projectId: string, assetId: string, image: DramaImageRef): LibraryDocument {
+  const record = doc?.generation[assetId]
+  const current = record?.provisional
+  if (!doc || !record || !current || projectId !== image.projectId || !sameImage(current, image) ||
+      !doc.library.assets.some(asset => asset.id === assetId && !asset.archived)) throw Error('暂用图已变化，请重新打开选图。')
+  if (record.status === 'running' || record.status === 'recoverable' || activeDramaGenerationAssets(projectId)?.has(assetId)) {
+    throw Error('请先完成或找回当前生成任务。')
+  }
+  const status = record.status === 'failed' ? 'failed' : record.selected ? 'ready' : 'review'
+  const next: DramaGenerationRecord = { ...record, status, provisional: undefined, history: addDramaCandidate(record.history ?? [], current) }
+  return { ...doc, generation: { ...doc.generation, [assetId]: next } }
 }
 
 export function dramaCandidateRemovalIssue(record: DramaGenerationRecord | undefined, image: DramaImageRef): string | undefined {
@@ -66,7 +80,7 @@ export function candidateImage(doc: LibraryDocument, projectId: string, id: stri
   const record = doc.generation[id]
   if (!canReviewDramaImages(record) || record.selected?.mediaKey !== choice.previous ||
       !doc.library.assets.some(a => a.id === id && isProductionAsset(a))) return
-  return record.history.find(image => image.projectId === projectId && image.mediaKey === choice.key && image.url)
+  return [...record.history, record.provisional].find(image => image?.projectId === projectId && image.mediaKey === choice.key && image.url)
 }
 
 /** A saved pick may be on a different page and have no mounted <img>. Check

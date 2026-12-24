@@ -95,7 +95,8 @@ export function sceneShotReferences(node: GenerationCanvasNode, nodes: Generatio
   const candidates = buildProjectReferenceCandidates({ projectId: directory.projectId, activeCanvasId: canvas.id, targetNodeId: node.id, currentNodes: nodes,
     canvases, projectAssets: directory.projectAssets, projectAssetsLabel: '全剧资产' })
   const looks = sceneCharacterLooks(directory.cards, canvas.id, sceneId)
-  const intents = addMissingMentions(node.prompt || '', manualReferenceIntents(node, nodes, edges, candidates, looks, directory.projectId, canvas.id, canvases), directory.cards)
+  const intents = addMissingMentions(node.prompt || '', manualReferenceIntents(node, nodes, edges, candidates, looks,
+    directory.projectId, canvas.id, canvases, 'production'), directory.cards)
   // Name resolution can prefer the published card. A bulk action must still verify independent
   // canvas files with that title. Explicitly scoped versions of the same asset are not conflicts.
   const normalize = (text: string) => text.normalize('NFKC').trim().toLowerCase()

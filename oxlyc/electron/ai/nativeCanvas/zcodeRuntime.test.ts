@@ -7,6 +7,7 @@ import { readExistingNativeCanvasSession } from './sessionStore'
 import { encodeZCodeModel } from './zcodeModelInventory'
 import type { ZCodeProtocolInput } from './zcodeProtocol'
 import { runZCodeCanvasTurn } from './zcodeRuntime'
+import { bindFixtureBreakdownTurn, writingReadTool } from './fixtures/boundWriting'
 
 let root: string
 beforeEach(() => {
@@ -85,6 +86,52 @@ it('renews scoped tools on resume, reads only the selected Skill, and keeps the 
   expect(turns[1]).toMatchObject({ sessionId: 'session-one', cwd: turns[0].cwd, workspaceKey: turns[0].workspaceKey })
   expect(turns[1].mcpServers[0].headers).not.toEqual(turns[0].mcpServers[0].headers)
   expect(release).toHaveBeenCalledTimes(2)
+})
+
+it('permits only the current read relay and revokes access as soon as a draft ends', async () => {
+  const { input, deps } = fixture()
+  bindFixtureBreakdownTurn(input)
+  let read!: NonNullable<ZCodeProtocolInput['allowsRelayOperation']>
+  const run = async (turn: ZCodeProtocolInput) => {
+    await relay(turn, 'tools/list')
+    await turn.beforeSend?.()
+    read = turn.allowsRelayOperation!
+    expect(read('mcp__oxlyc_canvas__' + writingReadTool, { path: '.' })).toBe(true)
+    for (const name of ['mcp__other__' + writingReadTool, 'Bash', 'mcp__oxlyc_canvas__oxlyc_read_chat_attachment',
+      'mcp__oxlyc_canvas__oxlyc_set_node_prompt']) expect(read(name, {})).toBe(false)
+    const listing = await relay(turn, 'tools/call', { name: writingReadTool, arguments: { path: '.' } })
+    expect(listing.content[0].text).toContain('SKILL.md')
+    return { text: 'done' }
+  }
+  await runZCodeCanvasTurn(input, { ...deps, run })
+  expect(read('mcp__oxlyc_canvas__' + writingReadTool, { path: '.' })).toBe(false)
+})
+
+it('keeps scoped canvas calls available while ordinary turns deny native shell requests', async () => {
+  const { input, deps } = fixture()
+  const run = async (turn: ZCodeProtocolInput) => {
+    const call = 'mcp__oxlyc_canvas__oxlyc_canvas_run'
+    const read = { name: 'oxlyc_read_canvas', arguments: {} }
+    expect(turn.allowsRelayOperation!(call, read)).toBe(true)
+    expect(turn.allowsRelayOperation!(call, { name: 'Bash' })).toBe(false)
+    expect(turn.allowsRelayOperation!('Bash', {})).toBe(false)
+    expect((await relay(turn, 'tools/call', { name: 'oxlyc_canvas_run', arguments: read })).isError).not.toBe(true)
+    return { text: 'done' }
+  }
+  await runZCodeCanvasTurn(input, { ...deps, run })
+})
+
+it('keeps read-only feedback restricted to named reads through the current directory', async () => {
+  const { input, deps } = fixture()
+  const run = async (turn: ZCodeProtocolInput) => {
+    const call = 'mcp__oxlyc_canvas__oxlyc_canvas_run'
+    expect(turn.allowsRelayOperation!(call, { name: 'oxlyc_read_canvas' })).toBe(true)
+    expect(turn.allowsRelayOperation!(call, { name: 'oxlyc_asset_prompt_rewrite', arguments: { action: 'read_card' } })).toBe(true)
+    expect(turn.allowsRelayOperation!(call, { name: 'oxlyc_asset_prompt_rewrite', arguments: { action: 'update_card' } })).toBe(false)
+    expect(turn.allowsRelayOperation!(call, { name: 'oxlyc_set_node_prompt' })).toBe(false)
+    return { text: 'done' }
+  }
+  await runZCodeCanvasTurn({ ...input, assetFeedback: 'inspect' }, { ...deps, run })
 })
 
 it('cleans up a failed setup without a prompt receipt or a phantom session', async () => {

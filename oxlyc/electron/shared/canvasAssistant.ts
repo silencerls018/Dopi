@@ -2,6 +2,7 @@
 import { isNativeCanvasAgent, type NativeCanvasAgent } from './nativeCanvas'
 import { VIDEO_ASSET_CATALOG_METHOD } from './videoAssetCatalogTool'
 import { ASSET_PROMPT_REWRITE_METHOD } from './assetPromptRewriteTool'
+import { CANVAS_DELIVER_FILE_METHOD } from './assistantFiles'
 import { CANVAS_INTENT_METHOD } from './canvasRequestIntent'
 
 export const CANVAS_ASSISTANT_ID = 'canvas-assistant'
@@ -28,7 +29,8 @@ export function isCanvasAssistantRole(roleId: string): boolean {
   } catch { return false }
 }
 export const CANVAS_ASSISTANT_METHODS = [
-  CANVAS_INTENT_METHOD,
+  CANVAS_INTENT_METHOD, CANVAS_DELIVER_FILE_METHOD,
   'models.list', 'canvas.read', VIDEO_ASSET_CATALOG_METHOD, 'canvas.skill', 'canvas.attachment', 'canvas.installSkill', 'canvas.ask', 'drama.analysis', ASSET_PROMPT_REWRITE_METHOD, 'scene.blocking', 'canvas.addNodes', 'canvas.addAssetGroups',
   'canvas.connect', 'canvas.setPrompt', 'canvas.deleteNodes', 'canvas.deleteSubprojects', 'canvas.edit', 'canvas.control', 'canvas.scene', 'generate',
+  'generation.task',
 ] as const

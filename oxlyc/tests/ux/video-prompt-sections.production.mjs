@@ -1,3 +1,4 @@
+/* global document, window, location, getComputedStyle */
 import { _electron as electron } from 'playwright'
 import { createRequire } from 'node:module'
 import fs from 'node:fs/promises'
@@ -7,7 +8,7 @@ import assert from 'node:assert/strict'
 
 const require = createRequire(import.meta.url)
 const root = process.cwd()
-const template = await fs.readFile(path.join(root, 'resources/film-crew-profiles-v2/profiles/cinematographer/skills/cinematography/references/prompt-template-body.md'), 'utf8')
+const template = (await fs.readFile(path.join(root, 'resources/film-crew-profiles-v2/profiles/cinematographer/skills/cinematography/references/prompt-template-body.md'), 'utf8')).replace(/\r\n/g, '\n')
 const body = template.slice(template.indexOf('\n开场接戏\n') + 1)
 const first = body.slice(body.indexOf('镜头01｜'), body.indexOf('\n收尾接戏')).trim()
 const pixverseSchema = { modelKey: 'pixverse-v5.5', modelName: 'Pixverse V5.5', modality: 'video', baseType: 57,
@@ -48,14 +49,14 @@ try {
   app = await electron.launch({ executablePath: require('electron'), args: [entry, `--user-data-dir=${userData}`], cwd: root, env, timeout: 30000 })
   let page = await app.firstWindow({ timeout: 30000 })
   page.setDefaultTimeout(20000)
-  await page.waitForLoadState('domcontentloaded')
+  await page.waitForFunction(() => Boolean(document.querySelector('#root button') && window.oxlycDesktop?.projects?.create))
   console.log('Production Electron loaded')
-  await page.evaluate(prompt => {
+  await page.evaluate(async prompt => {
     localStorage.setItem('oxlyc:locale:v1','zh-CN')
     for (const key of ['oxlyc:splash:v1','oxlyc:journey-tour:v1','oxlyc:canvas-gesture-hint:v1']) localStorage.setItem(key, 'seen')
     const node = { id: 'compact-video', kind: 'video', categoryId: 'shots', title: '折叠验收', position: { x: 220, y: 200 },
       size: { width: 420, height: 240 }, prompt, references: [], history: [], status: 'idle', meta: { duration: 8, crewKey: 'folding', crewItemId: 'unit:G1', crewSourcePrompt: prompt } }
-    window.oxlycDesktop.projects.create({ id: 'compact-folding', name: '折叠验收', version: 2, payload: {
+    await window.oxlycDesktop.projects.create({ id: 'compact-folding', name: '折叠验收', version: 2, payload: {
       generationCanvas: { nodes: [node], edges: [], groups: [], selectedNodeIds: [node.id] },
     } })
     location.hash = '/studio?projectId=compact-folding'
@@ -95,11 +96,11 @@ try {
   assert.equal(await settings.getByRole('textbox', { name: '修改「更深细节」', exact: true }).count(), 0)
   await settings.getByRole('button', { name: '展开「自定义细节」', exact: true }).click()
   assert.equal(await settings.getByRole('textbox', { name: '修改「更深细节」', exact: true }).count(), 1)
-  assert.equal(await settings.getByText('旧版模板栏目', { exact: true }).count(), 0)
+  assert.equal(await settings.locator('.prompt-sections select, .prompt-sections [role="combobox"]').count(), 0)
   assert.equal(await settings.getByRole('heading', { name: '视频提示词栏目与折叠', exact: true }).count(), 1)
   const settingsGeometry = await settings.evaluate(element => ({ width: element.clientWidth, scrollWidth: element.scrollWidth }))
   assert.ok(settingsGeometry.scrollWidth <= settingsGeometry.width + 2)
-  await settings.getByRole('button', { name: '关闭', exact: true }).click()
+  await settings.getByLabel('关闭', { exact: true }).click()
   console.log('Production settings customization and nested folding passed')
   await node.click()
   const composer = node.locator('.generation-canvas-v2-node__composer')

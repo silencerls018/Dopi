@@ -6,10 +6,13 @@ import gardenImage from '../../../../assets/canvas-pet/garden.webp'
 import { useCanvasPerformanceStore } from '../../../../media/canvasPerformanceStore'
 import { useGenerationCanvasStore } from '../../store/generationCanvasStore'
 import { PetSprite } from './PetSprite'
+import { PetBowGuide } from './PetBowGuide'
+import { IncomingHint, OpenHands } from './PetCatchFlight'
 import { PetPastime } from './PetPastime'
 import { PetToyFloor, PetToyHands } from './PetToyFloor'
 import type { ToyFloor } from './petToyPlay'
 import { PetWeather } from './PetWeather'
+import { GardenKitten } from './GardenKitten'
 import { PetPlasmaReaction } from './PetPlasmaReaction'
 import { usePetPlasma } from './usePetPlasma'
 import { useWorkDrawing } from './petWorkAtlas'
@@ -40,11 +43,13 @@ import type { Drawing, Choice } from './petPost'
 import { usePetExpression } from './usePetExpression'
 import type { PetMood } from './petChat'
 import { petCueLabel, petWorkLabel, petWorking, type PetWorkCue, type PetWorkPhase } from './petWork'
-import { setCanvasPetEnabled, usePuppyCaged } from './petPreference'
+import { setCanvasPetEnabled, useCanvasPetScale, usePuppyCaged } from './petPreference'
 import { GardenPuppy } from './GardenPuppy'
 import { PuppySprite } from './PuppySprite'
 import { PuppyCage } from './PuppyCage'
 import { PuppyDuet } from './PuppyDuet'
+import type { startKittenLife } from './kittenLife'
+import { PetRompArt } from './PetRompArt'
 import type { PuppyEvents } from './puppyBond'
 import { startPetLife, type PetAction, type PetFrame, type PetMemory } from './petLife'
 import { PET_SIZE } from './petStage'
@@ -52,26 +57,26 @@ import { GRIP_MOUTH } from './petGrip'
 import { PET_NAME, petWords } from './petWords'
 import { createLinePicker } from './petChatter'
 import './canvasPet.css'
+import './petCelebration.css'
 
 type Props = {
   projectId: string
   canvasId: string
   turn?: PetScriptTurn
   draftDocument?: string
-  onOpen: (actor: HTMLButtonElement, pin?: PetNodePin, files?: File[]) => void
+  onOpen: (actor: HTMLButtonElement, pin?: PetNodePin, files?: File[]) => { extraFor: string } | false | void
   onActor: (actor: HTMLButtonElement | null) => void
   phase: PetWorkPhase
   cue?: PetWorkCue
   onClose: () => void
   chatting: boolean
   pin?: PetNodePin
-  liveWire?: PetWire
   mood: PetMood
   memory: PetMemory
   fallback: React.ReactNode
 }
 
-export default function CanvasPet({ projectId, canvasId, turn, draftDocument, onOpen, onActor, phase: chatPhase, cue: chatCue, onClose, chatting, pin, liveWire, mood, memory, fallback }: Props) {
+export default function CanvasPet({ projectId, canvasId, turn, draftDocument, onOpen, onActor, phase: chatPhase, cue: chatCue, onClose, chatting, pin, mood, memory, fallback }: Props) {
   const { i18n, t } = useTranslation()
   const copy = petWords(i18n.language)
   const en = i18n.language.startsWith('en')
@@ -81,9 +86,12 @@ export default function CanvasPet({ projectId, canvasId, turn, draftDocument, on
   const garden = React.useRef<HTMLButtonElement>(null)
   const menu = React.useRef<HTMLDivElement>(null)
   const controller = React.useRef<ReturnType<typeof startPetLife>>()
+  const preferredScale = useCanvasPetScale()
+  const [size, setSize] = React.useState(PET_SIZE)
   const puppyCaged = usePuppyCaged()
   const [puppyPresent, setPuppyPresent] = React.useState(false)
   const puppy = React.useRef<PuppyEvents>()
+  const kittenScene = React.useRef<ReturnType<typeof startKittenLife>>()
   const owner = React.useCallback(() => controller.current?.friend, [])
   const onTickle = React.useCallback(() => controller.current?.tickle(), [])
   const rig = React.useRef<PetRigInput>({})
@@ -97,10 +105,11 @@ export default function CanvasPet({ projectId, canvasId, turn, draftDocument, on
   const [offering, offer] = React.useState(false)
   const [wiring, previewWire] = React.useState<PetWire>()
   const held = pin?.wireSide ? undefined : pin?.nodeId ?? draftDocument
-  const wire = wiring ?? (held ? undefined : pin?.wireSide ? pin : liveWire)
+  const wire = wiring ?? (pin?.wireSide ? pin : undefined)
   const linked = useGenerationCanvasStore(state => !!wire && state.nodes.some(node => node.id === wire.nodeId))
   const resting = (!frame.work && frame.pose === 'idle') || (!!(held || linked) && frame.work === 'idle')
-  const { expression: reaction, recordPetCatch, practice } = usePetExpression(chatting, held, mood, offering, resting)
+  const { expression: reaction, recordPetCatch, activeDrop, catchingCard, flight } =
+    usePetExpression(chatting, held, mood, offering, resting, pin?.wireSide ? pin.nodeId : undefined)
   React.useLayoutEffect(() => { if (draftDocument) recordPetCatch(draftDocument) }, [draftDocument, recordPetCatch])
   const carrying = frame.line === 'carry' || frame.line === 'pinched'
   const blocked = carrying || !!frame.menu || offering || !!wiring
@@ -110,7 +119,11 @@ export default function CanvasPet({ projectId, canvasId, turn, draftDocument, on
   const cue = working ? 'script' : chatCue
   // A draft ribbon is purely visual. Only real tool activity sets a work
   // phase, starts progress reporting or delivers cards.
-  const ribbonNodeId = linked ? wire?.nodeId : working ? script.nodeId : undefined
+  // A running tool may finish after the user has explicitly detached its source.
+  // A dropped document and a wire both prevent reuse from chat history.
+  // A one-turn handoff can still show its working ribbon while the pin is present.
+  const ribbonNodeId = linked ? wire?.nodeId
+    : working && (!turn?.fromWire || held === script.nodeId) ? script.nodeId : undefined
   const ribbonSide = linked ? wire?.wireSide : undefined
   const lastRibbon = React.useRef<PetNodePin>()
   React.useLayoutEffect(() => {
@@ -144,10 +157,11 @@ export default function CanvasPet({ projectId, canvasId, turn, draftDocument, on
     : !canRead || wire || art.preparing || script.pending ? copy.puppyBusy : undefined
   const plasma = usePetPlasma(actor, frame, !!host && canRead && !blocked && !crowded &&
     !reaction && !wire && !script.pending && !art.preparing && !toy && !floor)
-  const expression = wiring ? 'wink' : working && !blocked ? undefined : plasma.sprite ?? reaction
+  const expression = wiring ? 'wink' : catchingCard ? reaction : working && !blocked ? undefined : plasma.sprite ?? reaction
   const mailTitle = en ? 'Garden mail and sketchbook' : '花圃来信和画册'
   const pose = carrying ? frame.pose : expression ?? (art.preparing ? 'draw' : frame.pose)
   const playing = canRead && !expression && !frame.menu
+  const knock = !offering && !wiring && !catchingCard ? frame.knock : undefined
   const inHands = frame.plaything ?? (pose === 'walk' ? floor?.carried : undefined)
   const line = !expression && frame.line && copy[frame.line]
   const visit = expression || carrying ? undefined : frame.visit
@@ -165,25 +179,25 @@ export default function CanvasPet({ projectId, canvasId, turn, draftDocument, on
     if (!host || !actor.current || !layer.current || !garden.current) return
     const pick = createLinePicker()
     const life = startPetLife({
-      host, layer: layer.current, actor: actor.current, garden: garden.current, memory, rig: rig.current, puppy,
+      host, layer: layer.current, actor: actor.current, garden: garden.current, memory, rig: rig.current, puppy, kittenScene,
       show: next => setFrame({ ...next, choice: pick(next) }),
       onToy: setToy,
       onFloor: setFloor,
       onDecorate: decorate,
-      crowded: setCrowded,
+      crowded: setCrowded, resized: setSize,
     })
     controller.current = life
     const target = actor.current
     onActor(target)
     const receive = (event: Event) => {
-      const { nodeId, phase, wireSide } = (event as CustomEvent<PetHandoffDetail>).detail
+      const { nodeId, phase, wireSide, from } = (event as CustomEvent<PetHandoffDetail>).detail
       if (wireSide) previewWire(phase === 'enter' ? { nodeId, wireSide } : undefined)
       else offer(phase === 'enter')
       if (phase !== 'drop') return
       event.preventDefault()
-      if (!wireSide) recordPetCatch(nodeId)
       life.handed()
-      onOpen(target, { nodeId, wireSide })
+      const receipt = onOpen(target, { nodeId, wireSide })
+      if (!wireSide && receipt !== false) recordPetCatch(nodeId, from, receipt?.extraFor)
     }
     target.addEventListener(PET_HANDOFF_EVENT, receive)
     return () => {
@@ -193,6 +207,7 @@ export default function CanvasPet({ projectId, canvasId, turn, draftDocument, on
       controller.current = undefined
     }
   }, [host, memory, onOpen, onActor, recordPetCatch])
+  React.useLayoutEffect(() => { controller.current?.resize(preferredScale) }, [host, preferredScale])
   React.useLayoutEffect(() => { controller.current?.converse(chatting) }, [host, chatting])
   React.useLayoutEffect(() => { controller.current?.work(phase, cue) }, [host, phase, cue])
   React.useLayoutEffect(() => { if (chatting && frame.menu && !hasLetter) onClose() }, [chatting, frame.menu, hasLetter, onClose])
@@ -205,7 +220,7 @@ export default function CanvasPet({ projectId, canvasId, turn, draftDocument, on
       // prompt and a taller picture must stay on the same side of her.
       const height = hasLetter ? Math.max(panel.offsetHeight, Math.min(425, root.clientHeight - 136)) : panel.offsetHeight
       // Leave Xiaobai and the cage door visible beside the flower bed.
-      const head = point.y - PET_SIZE - 9
+      const head = point.y - size - 9
       const below = point.y + 25
       const fitsAbove = head - height >= 68
       const fitsBelow = below + height + 64 <= root.clientHeight
@@ -218,14 +233,14 @@ export default function CanvasPet({ projectId, canvasId, turn, draftDocument, on
         return
       }
       delete panel.dataset.side
-      const gap = hasLetter ? 83 : 54
+      const gap = size / 2 + (hasLetter ? 34 : 5)
       const dx = point.x + panel.offsetWidth + gap + 6 <= root.clientWidth
         ? point.x + gap : point.x - gap - panel.offsetWidth
       panel.style.left = Math.max(6, Math.min(root.clientWidth - panel.offsetWidth - 6, dx)) + 'px'
       // Keep both the top navigation and the bottom tools usable while playing.
       const top = Math.min(72, root.clientHeight - height - 6)
       panel.style.top = Math.max(top, Math.min(root.clientHeight - height - 64,
-        point.y - PET_SIZE / 2 - height / 2)) + 'px'
+        point.y - size / 2 - height / 2)) + 'px'
     }
     reposition()
     const observer = new ResizeObserver(reposition)
@@ -233,7 +248,7 @@ export default function CanvasPet({ projectId, canvasId, turn, draftDocument, on
     observer.observe(root)
     panel.querySelector<HTMLButtonElement>('[data-pet-action]')?.focus({ preventScroll: true })
     return () => observer.disconnect()
-  }, [frame.menu, hasLetter, summonHint])
+  }, [frame.menu, hasLetter, summonHint, size])
 
   function closePaper() {
     controller.current?.closeMenu()
@@ -269,12 +284,15 @@ export default function CanvasPet({ projectId, canvasId, turn, draftDocument, on
         aria-expanded={hasLetter} data-writing={!!art.writing || undefined}
         onClick={() => controller.current?.openLetter(art.bookmark)}><Postmark /></button>}
       {playing && floor && <PetToyFloor floor={floor} />}
+      <GardenKitten host={host} actor={actor} puppy={puppy} scene={kittenScene} />
       <GardenPuppy host={host} owner={owner} events={puppy} memory={memory} en={en}
         locked={puppyCaged} onPresence={setPuppyPresent}
         decorated={!!decoration} busy={onDuty || chatting || blocked || !!held || !!wire} />
       <button ref={actor} type="button" data-canvas-pet="" data-pet-pose={pose} data-pet-work={phase} data-pet-cue={cue}
-        data-puppy-beat={frame.puppyBeat}
-        data-static-ready={plasma.ready || undefined} data-plasma-pose={plasma.pose}
+        data-puppy-beat={frame.puppyBeat} data-pet-celebrating={frame.celebrating}
+        data-romp-beat={frame.romp?.beat}
+        data-static-ready={plasma.sparkReady || undefined} data-kitten-ready={plasma.kittenReady || undefined}
+        data-plasma-pose={plasma.pose}
         data-pet-script={working || undefined} data-pet-linked={linked && !wiring ? wire?.nodeId : undefined}
         {...assistantFileDropHandlers<HTMLButtonElement>((files, target) => {
           controller.current?.closeMenu()
@@ -282,69 +300,77 @@ export default function CanvasPet({ projectId, canvasId, turn, draftDocument, on
           onOpen(target, undefined, files)
         }, offer)}
         data-pet-outfit={drawing?.outfit} data-work-action={drawing?.action}
-        style={{ width: PET_SIZE, height: PET_SIZE, left: -PET_SIZE / 2, top: -PET_SIZE }}
-        data-pet-story={frame.story} data-pet-game={frame.pastime} data-pet-rim={frame.rim} data-pet-knock={frame.knock}
+        style={{ width: size, height: size, left: -size / 2, top: -size }}
+        data-pet-story={frame.story} data-pet-game={frame.pastime} data-pet-rim={frame.rim} data-pet-knock={knock}
         data-pet-trick={frame.trick} data-pet-contact={frame.contact} data-pet-snack={frame.snack}
         data-pet-visiting={visit?.id} data-pet-edge={visit?.edge}
-        data-pet-grip={visit?.phase ? visit.id : undefined}
+        data-pet-grip={visit?.phase ? visit.id : undefined} data-pet-catching={catchingCard?.id}
         data-chatting={chatting || undefined} data-hide-edge={frame.edge} data-pet-running={frame.running || undefined}
-        data-carrying={carrying ? 'true' : undefined} data-left={(!plasma.pose && frame.left) || undefined}
+        data-carrying={carrying ? 'true' : undefined}
+        data-left={(!plasma.pose && !expression && frame.left) || undefined}
         aria-label={copy.open + ' · ' + PET_NAME} aria-description={copy.hint} aria-expanded={!!frame.menu || chatting}
         onClick={event => {
           if (chatting) { host.querySelector<HTMLTextAreaElement>('[data-pet-chat] textarea')?.focus(); return }
           if (event.detail === 0 || event.detail === 2 || onDuty || (!event.currentTarget.dataset.petSession &&
               host.querySelector('[data-pet-reply]')) || (event.nativeEvent as PointerEvent).pointerType === 'touch') {
-            onOpen(event.currentTarget, visit ? { nodeId: visit.id } : undefined)
+            onOpen(event.currentTarget, visit && !linked ? { nodeId: visit.id } : undefined)
           }
         }} draggable={false}>
-        {frame.heading !== undefined && !expression && <span className="pet-trail" aria-hidden="true"
-          style={{ rotate: frame.heading + 'rad' }}><i /><i /><i /><i /></span>}
-        {!lightweight && <PetWeather idle={pose === 'idle'} onTickle={onTickle} resting={!expression && !carrying && !frame.story &&
-          !frame.work && !visit && !frame.running && !chatting && !offering && !onDuty && !frame.menu && !speech &&
-          (pose === 'idle' || pose === 'walk')} />}
-        {visit ? <PetPeek frame={visit} /> : frame.peek && frame.edge && !expression && !carrying ?
-          <PetHideAndSeek edge={frame.edge} phase={frame.peek} caught={pose === 'tease'} /> : <span className="pet-character">
-          {frame.knock ? <span className="pet-knocking" aria-hidden="true">
-            <i /><i />
-          </span> : <PetSprite pose={pose === 'sleep' ? 'bunnyNap' : pose} size={PET_SIZE}
-            work={drawing} rig={lightweight ? undefined : rig.current} />}
-          {plasma.ready && <PetPlasmaReaction pose={plasma.pose} />}
-          {drawing && !lightweight && !script.landing && <PetWorkAccent action={drawing.action} outfit={drawing.outfit} />}
-          {playing && inHands && <PetToyHands item={inHands} />}
-          {playing && frame.pastime && <PetPastime kind={frame.pastime} pose={pose} />}
-          {tears && <PetTears kind={tears} />}
-          {!linked && (held || frame.work) && !carrying && !drawing && <HeldPicture id={held} pose={pose} work={frame.work} practice={practice} />}
-          {paper && !held && <HeldPicture pose={pose}><PetKeepsakeArt {...paper} /></HeldPicture>}
-          {frame.trick && !held && !expression && (pose === 'study' || pose === 'caught' || pose === 'proud') &&
-            <HeldPicture pose={pose} work={pose === 'proud' ? 'done' : 'waiting'} />}
-        </span>}
-        <span className="pet-pat-heart" aria-hidden="true">♥</span>
+        <span className="pet-figure" style={{ width: PET_SIZE, height: PET_SIZE,
+          '--puppy-unit': frame.puppyBeat ? PET_SIZE / size : undefined,
+          transform: size === PET_SIZE ? undefined : `scale(${size / PET_SIZE})` } as React.CSSProperties}>
+          {frame.heading !== undefined && !expression && <span className="pet-trail" aria-hidden="true"
+            style={{ rotate: frame.heading + 'rad' }}><i /><i /><i /><i /></span>}
+          {!lightweight && <PetWeather idle={pose === 'idle'} onTickle={onTickle} resting={!expression && !carrying && !frame.story &&
+            !frame.work && !visit && !frame.running && !chatting && !offering && !onDuty && !frame.menu && !speech &&
+            (pose === 'idle' || pose === 'walk')} />}
+          {visit ? <PetPeek frame={visit} /> : frame.peek && frame.edge && !expression && !carrying ?
+            <PetHideAndSeek edge={frame.edge} phase={frame.peek} caught={pose === 'tease'} /> : <span className="pet-character">
+            {knock ? <span className="pet-knocking" aria-hidden="true">
+              <i /><i /><PetBowGuide />
+            </span> : <PetSprite pose={pose === 'sleep' ? 'bunnyNap' : pose} size={PET_SIZE}
+              work={drawing} rig={lightweight ? undefined : rig.current} />}
+            {plasma.ready && <PetPlasmaReaction pose={plasma.pose} />}
+            {offering && <OpenHands />}
+            {frame.romp?.effect && <PetRompArt effect={frame.romp.effect} animal={frame.romp.animal} />}
+            {drawing && !lightweight && !script.landing && <PetWorkAccent action={drawing.action} outfit={drawing.outfit} />}
+            {playing && inHands && <PetToyHands item={inHands} />}
+            {playing && frame.pastime && <PetPastime kind={frame.pastime} pose={pose} />}
+            {tears && <PetTears kind={tears} />}
+            {(catchingCard || (!linked && (held || frame.work))) && !carrying && !drawing && !wiring &&
+              <HeldPicture key={activeDrop?.sequence} id={catchingCard?.id ?? held} pose={pose}
+                work={frame.work} practice={activeDrop?.practice} flight={flight} />}
+            {paper && !held && <HeldPicture pose={pose}><PetKeepsakeArt {...paper} /></HeldPicture>}
+            {frame.trick && !held && !expression && (pose === 'study' || pose === 'caught' || pose === 'proud') &&
+              <HeldPicture pose={pose} work={pose === 'proud' ? 'done' : 'waiting'} />}
+          </span>}
+          <span className="pet-pat-heart" aria-hidden="true">♥</span>
+          {frame.puppyBeat && <PuppyDuet beat={frame.puppyBeat} still={lightweight} />}
+          {frame.crumbs && <span className="pet-crumbs" style={{ top: PET_SIZE - GRIP_MOUTH - (visit?.rise ?? 0) }} aria-hidden="true"><i /><i /><i /><i /><i /><i /></span>}
+          {!expression && frame.accent && <PetAccents kind={frame.accent} />}
+        </span>
         {!puppyPresent && <span className="pet-pocket-puppy" aria-hidden="true">
           <PuppySprite pose="lie" still />
           {puppyCaged && <PuppyCage still />}
         </span>}
-        {frame.puppyBeat && <PuppyDuet beat={frame.puppyBeat} still={lightweight} />}
         {playing && !speech && !carrying && !visit && !frame.peek &&
           <span className="pet-nameplate" aria-hidden="true">{PET_NAME}</span>}
-        {offering && <span className="pet-incoming">{copy.catchMe}</span>}
-        {wiring && <span className="pet-incoming pet-incoming--wire">{copy.tieRibbon}</span>}
-        {onDuty && (!chatting || working) && !offering && !carrying && !speech && !frame.menu && !visit &&
+        {(offering || wiring) && <IncomingHint wire={!!wiring}>{wiring ? copy.tieRibbon : copy.catchMe}</IncomingHint>}
+        {onDuty && (!chatting || working) && !wiring && !offering && !carrying && !speech && !frame.menu && !visit &&
           <span className="pet-duty" aria-hidden="true">
             {petWorking(phase) && <i />}{working ? script.duty : cue ? petCueLabel(cue, en) : petWorkLabel(phase, en)}
           </span>}
         {aside && !blocked && !speech && !visit && <span className="pet-aside" data-pet-thought="" key={aside.words}
-          data-side={aside.offset.y > -PET_SIZE ? (aside.offset.x > 0 ? 'right' : 'left') : 'top'}
-          style={{ left: aside.offset.x + PET_SIZE / 2, top: aside.offset.y + PET_SIZE, width: aside.width }}>{aside.words}</span>}
-        {frame.crumbs && <span className="pet-crumbs" style={{ top: PET_SIZE - GRIP_MOUTH - (visit?.rise ?? 0) }} aria-hidden="true"><i /><i /><i /><i /><i /></span>}
-        {!expression && frame.accent && <PetAccents kind={frame.accent} />}
+          data-side={aside.offset.y > -size ? (aside.offset.x > 0 ? 'right' : 'left') : 'top'}
+          style={{ left: aside.offset.x + size / 2, top: aside.offset.y + size, width: aside.width }}>{aside.words}</span>}
         {pose === 'sleep' && <span className="pet-snooze" aria-hidden="true">z<span>z</span></span>}
         {(pose === 'plop' || (!expression && frame.effect)) && <span key={frame.effect} data-pet-effect={pose === 'plop' ? 'stars' : frame.effect} aria-hidden="true">
           <i /><i /><i /><i /><i /><i />
         </span>}
         {speech && frame.bubble && <span key={speech} className="pet-aside" aria-hidden="true"
           data-pet-line={frame.memoryLine || visit?.line ? undefined : frame.line}
-          data-side={frame.bubble.y > -PET_SIZE ? (frame.bubble.x > 0 ? 'right' : 'left') : 'top'}
-          style={{ left: frame.bubble.x + PET_SIZE / 2, top: frame.bubble.y + PET_SIZE,
+          data-side={frame.bubble.y > -size ? (frame.bubble.x > 0 ? 'right' : 'left') : 'top'}
+          style={{ left: frame.bubble.x + size / 2, top: frame.bubble.y + size,
             ...(frame.bubble.width && { width: frame.bubble.width, padding: '6px 7px', fontSize: 11.5,
               bottom: `calc(100% + ${6 + (frame.bubble.rise ?? 0)}px)`, '--tip': -frame.bubble.x - 4 + 'px' }) }}>
           {speech}

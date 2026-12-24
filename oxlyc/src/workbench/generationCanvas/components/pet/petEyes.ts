@@ -11,29 +11,35 @@ const eyes: Partial<Record<Drawing, Eyes>> = {
   pucker: [151, 112, 0, 0], think: [134, 111, 188, 97],
 }
 
-const scale = RIG_SIZE / 308
 const opacity = (value: number) => Math.max(0, Math.min(1, value))
 const white = [248, 245, 253], ink = [86, 64, 102]
 
+export function tracksGaze(pose: Drawing) {
+  return !!eyes[pose]
+}
+
 /** Extract just the open eye areas from the original cell once. Composite
  * two moving iris layers in drawing space before moving the head. */
-export function faceTexture(pose: Drawing, art: Uint8ClampedArray) {
+export function faceTexture(pose: Drawing, art: Uint8ClampedArray, size = RIG_SIZE) {
   const pair = eyes[pose]
   if (!pair) return () => art
+  const scale = size / 308
   const face = art.slice()
   const mask: { index: number; x: number; y: number; inward: number; blend: number }[] = []
   for (const side of [0, 2]) {
     if (!pair[side]) continue
     const cx = pair[side] * scale, cy = pair[side + 1] * scale
-    for (let j = Math.floor(cy) - 8; j <= cy + 8; j++) {
-      for (let i = Math.floor(cx) - 9; i <= cx + 9; i++) {
+    for (let j = Math.floor(cy - 10.8 * scale); j < cy + 10.8 * scale; j++) {
+      for (let i = Math.floor(cx - 14 * scale); i < cx + 14 * scale; i++) {
         const x = (i + .5 - cx) / scale, y = (j + .5 - cy) / scale
         const blend = opacity(4.5 * (1 - (x / 14) ** 2 - (y / 10.8) ** 2))
-        if (blend > 0) mask.push({ index: (j * RIG_SIZE + i) * 4, x, y, inward: side ? -1 : 1, blend })
+        if (blend > 0) mask.push({ index: (j * size + i) * 4, x, y, inward: side ? -1 : 1, blend })
       }
     }
   }
   return (m: PetMotion) => {
+    const gazeX = m.gazeX * .8 + m.yaw * .2
+    const gazeY = m.gazeY * .8 + m.pitch * .2
     for (const { index, x, y, inward, blend } of mask) {
       if (m.dizzy) {
         const wave = Math.hypot(x, y) * 1.06 - Math.atan2(y, x) - m.t * 10
@@ -41,10 +47,10 @@ export function faceTexture(pose: Drawing, art: Uint8ClampedArray) {
         for (let c = 0; c < 3; c++) face[index + c] = white[c] + swirl * (ink[c] - white[c])
         continue
       }
-      const dx = -(m.gazeX + m.converge * inward) * 4.1, dy = -m.gazeY * 2.85
+      const dx = -(gazeX + m.converge * inward) * 4.1, dy = -gazeY * 2.85
       const u = dx * scale, v = dy * scale, ix = Math.floor(u), iy = Math.floor(v)
       const sx = u - ix, sy = v - iy
-      const src = index + 4 * (iy * RIG_SIZE + ix), below = src + RIG_SIZE * 4
+      const src = index + 4 * (iy * size + ix), below = src + size * 4
       const iris = opacity(5 * (1 - ((x + dx) / 10.9) ** 2 - ((y + dy) / 11.7) ** 2))
       for (let c = 0; c < 3; c++) {
         const upper = art[src + c] * (1 - sx) + art[src + 4 + c] * sx

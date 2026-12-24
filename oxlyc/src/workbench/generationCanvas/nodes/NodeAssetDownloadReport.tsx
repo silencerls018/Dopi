@@ -18,7 +18,7 @@ export function NodeAssetDownloadReport({ onRetry }: { onRetry: () => Promise<un
   return (
     <div
       className={cn(
-        'absolute inset-0 z-[5] grid place-items-center rounded-oxlyc p-4',
+        'generation-node-download-error absolute inset-0 z-[5] grid place-items-center rounded-oxlyc p-4',
         'bg-oxlyc-paper/[0.96] border border-oxlyc-line',
       )}
       role="alert"

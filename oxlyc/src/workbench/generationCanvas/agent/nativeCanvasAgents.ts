@@ -1,3 +1,5 @@
+import { getDesktopBridge } from '../../../desktop/bridge'
+import { supportsDoubaoDesktop } from '../../../../electron/shared/canvasClientSetup'
 import codexLogo from '../../../assets/account-login/codex.svg'
 import workbuddyLogo from '../../../assets/account-login/workbuddy.png'
 import qoderLogo from '../../../assets/account-login/qoder.svg'
@@ -16,7 +18,7 @@ export const nativeCanvasAgentChoices = [
   { id: 'workbuddy', name: 'WorkBuddy', logo: workbuddyLogo, supported: true },
   { id: 'qoder', name: 'Qoder', logo: qoderLogo, supported: true },
   { id: 'gemini', name: 'Gemini', logo: antigravityLogo, supported: true, source: 'Antigravity' },
-  { id: 'doubao', name: '豆包', logo: doubaoLogo, supported: true },
+  { id: 'doubao', name: '豆包', logo: doubaoLogo, get supported() { return supportsDoubaoDesktop(getDesktopBridge()?.platform) } },
   { id: 'doubaocli', name: NATIVE_CANVAS_AGENT_NAMES.doubaocli, logo: doubaoLogo, supported: true },
   { id: 'traedesktop', name: 'TRAE CN', logo: traeLogo, supported: true, source: '个人桌面' },
   { id: 'trae', name: 'TRAE', logo: traeLogo, supported: true, source: '企业 CLI' },

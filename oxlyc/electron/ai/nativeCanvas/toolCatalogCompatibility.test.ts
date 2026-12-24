@@ -16,6 +16,11 @@ import { VIDEO_ASSET_CATALOG_TOOL } from '../../shared/videoAssetCatalogTool';
 import { shotModelAskDescription, shotModelPickerSchema } from '../../shared/shotModelPicker';
 
 const original = [{ name: 'oxlyc_read_canvas', description: 'Read', inputSchema: { type: 'object' } }];
+it.each(['canonical', 'json'] as const)('restores an existing %s catalog when generation recovery is added', format => {
+  const recovery = { name: 'oxlyc_generation_task', inputSchema: { type: 'object' } };
+  const saved = nativeCanvasToolsHash(original, format);
+  expect(nativeCanvasToolCatalogUpgrade([...original, recovery], saved, format)).toEqual({ relayTools: [recovery] });
+});
 const loader = { name: CREATIVE_SKILL_LOADER_TOOL, inputSchema: { type: 'object' } };
 const attachment = { name: CANVAS_CHAT_ATTACHMENT_TOOL, description: 'Read attached data only',
   inputSchema: { type: 'object', properties: { attachmentId: { type: 'string' } }, required: ['attachmentId'], additionalProperties: false },

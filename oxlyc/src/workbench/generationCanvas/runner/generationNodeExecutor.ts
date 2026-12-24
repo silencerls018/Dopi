@@ -6,7 +6,7 @@ import { generateImage } from './imageActions'
 import { generate3D } from './model3dActions'
 import { resolveGenerationReferences } from './generationReferenceResolver'
 import { applyRelayFirstFrame } from './relayFrameResolver'
-import { withConnectedTextPrompts } from './connectedTextPrompt'
+import { withConnectedTextPrompts, withMusicTextPrompts } from './connectedTextPrompt'
 import { generateText } from './textActions'
 import { generateVideo } from './videoActions'
 import { isProductionShot, readShotDiagramUrls } from './sceneBlocking'
@@ -70,7 +70,7 @@ export const generationNodeExecutor: GenerationNodeExecutor = async (node, conte
   }
   if (executionKind === 'audio') {
     const references = resolveGenerationReferences(node, context)
-    return generateAudio(node, { references, ...gate, ...(onProgress ? { onProgress } : {}) })
+    return generateAudio(withMusicTextPrompts(node, context), { references, ...gate, ...(onProgress ? { onProgress } : {}) })
   }
   if (executionKind === 'model3d') {
     const references = resolveGenerationReferences(node, context)

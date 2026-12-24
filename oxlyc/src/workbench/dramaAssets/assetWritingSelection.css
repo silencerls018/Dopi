@@ -1,0 +1,48 @@
+.drama-card.drama-writing-target {
+  cursor: pointer;
+  user-select: none;
+}
+
+.drama-card.drama-writing-target:has(input:checked) {
+  background: color-mix(in srgb, var(--oxlyc-accent) 8%, var(--oxlyc-paper));
+  border-color: var(--oxlyc-accent);
+  box-shadow: 0 0 0 1px var(--oxlyc-accent);
+}
+
+.drama-card.drama-writing-target:has(input:focus-visible) {
+  outline: 2px solid var(--oxlyc-focus);
+  outline-offset: 3px;
+}
+
+.drama-workspace .drama-writing-choice input:focus-visible { outline: none; }
+.drama-workspace .drama-writing-target .drama-name:hover { color: var(--oxlyc-ink); }
+.drama-writing-scenes,
+.drama-writing-choice {
+  color: var(--oxlyc-ink-60);
+  font-size: 12px;
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+}
+
+.drama-writing-choice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: auto;
+  padding-top: 8px;
+  border-top: 1px solid var(--oxlyc-line-soft);
+}
+
+.drama-writing-choice input[type='checkbox'] {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  margin-inline-start: auto;
+  cursor: inherit;
+}
+
+.drama-writing-choice [data-missing='true'] { color: var(--oxlyc-ink); font-weight: 600; }
+.drama-writing-choice .drama-writing-edited { color: var(--oxlyc-warning); }
+.drama-card.drama-writing-target:has(input:disabled) { cursor: default; opacity: .65; }

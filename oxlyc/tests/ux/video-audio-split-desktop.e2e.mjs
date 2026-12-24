@@ -15,7 +15,7 @@ fs.writeFileSync(entry, [
   "const {app,BrowserWindow,ipcMain}=require('electron');",
   `app.setAppPath(${JSON.stringify(root)});`,
   "BrowserWindow.prototype.show=function(){};app.on('browser-window-created',(_event,win)=>win.hide());",
-  "app.commandLine.appendSwitch('disable-background-timer-throttling');app.commandLine.appendSwitch('disable-renderer-backgrounding');",
+  "app.commandLine.appendSwitch('force-device-scale-factor','1');app.commandLine.appendSwitch('disable-background-timer-throttling');app.commandLine.appendSwitch('disable-renderer-backgrounding');",
   `const runner=require(${JSON.stringify(path.join(root, 'dist-electron/video/runFfmpegProcess.js'))});`,
   'const realRun=runner.runFfmpegProcess;global.splitGate=null;global.releaseSplit=null;',
   'runner.runFfmpegProcess=async(...args)=>{if(global.splitGate)await global.splitGate;return realRun(...args)};',
@@ -50,11 +50,29 @@ async function select(id) {
   await page.waitForTimeout(300)
   await page.getByRole('button', { name: '分离音频', exact: true }).waitFor()
 }
+async function checkArrival(url) {
+  const library = page.locator('[data-canvas-orb-board=audio]')
+  const card = library.locator('[data-audio-arrival=split][data-selected=true]')
+  await card.locator('[data-waveform-status=ready]').waitFor()
+  assert.equal(await card.getByRole('status').textContent(), '刚提取')
+  assert.equal(await card.locator('audio').getAttribute('src'), url)
+  assert.equal(await card.locator('audio').evaluate(audio => audio.paused), true)
+  assert.ok(await card.evaluate(node => {
+    const rect = node.getBoundingClientRect()
+    const stage = node.closest('.orb-board-viewport')
+    const area = stage.getBoundingClientRect()
+    const rail = stage.querySelector('.orb-board-header').getBoundingClientRect()
+    const label = node.querySelector('.orb-audio-arrival-label').getBoundingClientRect()
+    return rect.left > rail.right && rect.right < area.right && label.top > rail.top &&
+      rect.bottom < area.bottom && rect.width > 300 &&
+      node.contains(document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2))
+  }), 'the exact extracted clip and its badge must be visible and readable above other cards')
+}
 try {
   page = await app.firstWindow(); page.setDefaultTimeout(20000)
   page.on('pageerror', error => errors.push(error.message))
   await page.waitForLoadState('domcontentloaded')
-  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1500, 1100))
+  await (await app.browserWindow(page)).evaluate(win => { win.unmaximize(); win.setContentSize(1740, 980) })
   projectRoot = await page.evaluate(async () => {
     localStorage.setItem('oxlyc:locale:v1', 'zh-CN'); localStorage.setItem('oxlyc-color-scheme', 'dark')
     for (const key of ['oxlyc:splash:v1', 'oxlyc:journey-tour:v1', 'oxlyc:canvas-gesture-hint:v1']) localStorage.setItem(key, 'seen')
@@ -72,6 +90,9 @@ try {
   const run = args => { const result = spawnSync(ffmpeg, ['-v', 'error', '-y', ...args], { windowsHide: true }); assert.equal(result.status, 0, result.stderr.toString()) }
   const image = ['-f', 'lavfi', '-i', 'testsrc=size=320x180:rate=25'], sound = ['-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=48000']
   run([...image, ...sound, '-t', '2', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', path.join(projectRoot, 'assets/normal.mp4')])
+  const oldClip = path.join(projectRoot, 'assets/原始视频 · 音频.wav')
+  run([...sound, '-t', '0.5', oldClip])
+  for (let i = 0; i < 32; i++) fs.copyFileSync(oldClip, path.join(projectRoot, 'assets', '旧录音-' + i + '.wav'))
   run(['-i', path.join(projectRoot, 'assets/normal.mp4'), '-map', '0:v', '-c', 'copy', path.join(projectRoot, 'assets/silent.mp4')])
   run([...image, ...sound, '-f', 'lavfi', '-i', 'sine=frequency=880:sample_rate=48000', '-map', '0:v', '-map', '1:a', '-map', '2:a', '-t', '2',
     '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-metadata:s:a:0', 'language=eng', '-metadata:s:a:1', 'language=zho', path.join(projectRoot, 'assets/multi.mp4')])
@@ -126,6 +147,31 @@ try {
   assert.equal(playback.error, '')
   checks.push('independent audio and original video play in Electron')
   await page.screenshot({ path: path.join(output, 'extracted-audio.png') })
+  const nav = page.locator('.canvas-category-strip')
+  const cameraKey = 'oxlyc.canvas-orb-board.v1:' + JSON.stringify(['split-test', 'assets', 'audio'])
+  const previous = { zoom: .12, offset: { x: -9000, y: -8000 }, positions: {} }
+  await page.evaluate(([key, view]) => localStorage.setItem(key, JSON.stringify(view)), [cameraKey, previous])
+  await nav.getByRole('button', { name: '声音', exact: true }).click()
+  await checkArrival(results[0].result.url)
+  const library = page.locator('[data-canvas-orb-board=audio]')
+  assert.ok(await library.locator('[data-kind=audio]').count() > 1)
+  assert.equal(await library.locator('[data-audio-arrival]').count(), 1)
+  await page.waitForFunction(() => !document.querySelector('[data-canvas-orb-board=audio] [data-waveform-status=loading]'))
+  await page.screenshot({ path: path.join(output, 'library-arrival.png') })
+  const highlighted = await library.locator('[data-audio-arrival=split]').boundingBox()
+  const { width, height } = await page.evaluate(() => ({ width: innerWidth, height: innerHeight }))
+  const x = Math.max(0, highlighted.x - 28), y = Math.max(0, highlighted.y - 48)
+  await page.screenshot({ path: path.join(output, 'library-arrival-detail.png'),
+    clip: { x, y, width: Math.min(width - x, highlighted.width * 2 + 96), height: Math.min(height - y, 308) } })
+  await nav.getByRole('button', { name: '分镜', exact: true }).click()
+  await library.waitFor({ state: 'detached' })
+  await page.evaluate(([key, view]) => localStorage.setItem(key, JSON.stringify(view)), [cameraKey, previous])
+  await nav.getByRole('button', { name: '声音', exact: true }).click()
+  await library.getByRole('button', { name: '12%', exact: true }).waitFor()
+  await page.waitForFunction(() => !document.querySelector('.orb-board-title')?.textContent.includes('加载'))
+  assert.equal(await library.locator('[data-audio-arrival]').count(), 0)
+  await nav.getByRole('button', { name: '分镜', exact: true }).click()
+  checks.push('direct Audio entry finds one new clip among old recordings after dismissal, without refocusing on return')
   await page.reload()
   await page.locator('.canvas-loading-boundary[aria-busy="false"]').waitFor()
   await waitSaved(4)
@@ -167,6 +213,14 @@ try {
   assert.equal(saved().payload.generationCanvas.nodes.length, 5)
   assert.deepEqual(saved().payload.generationCanvas.nodes.filter(node => node.meta?.splitJobId).map(node => node.kind), ['audio', 'audio'])
   checks.push('full Electron restart restores extracted audio nodes without replaying acknowledged jobs')
+  await select('normal')
+  await page.getByRole('button', { name: '分离音频', exact: true }).click()
+  await page.getByTestId('audio-save-feedback').getByRole('button', { name: '查看', exact: true }).click()
+  const repeated = await waitSaved(6)
+  const newest = repeated.payload.generationCanvas.nodes.find(node => node.meta?.sourceNodeId === 'normal' && node.id !== audioId)
+  await checkArrival(newest.result.url)
+  assert.equal(await page.locator('[data-audio-arrival=split]').count(), 1)
+  checks.push('View highlights only the repeated extraction of the same source, even with identical titles')
   assert.deepEqual(errors, [])
   fs.writeFileSync(path.join(output, 'result.json'), JSON.stringify({ passed: true, productionElectron: true, realFfmpeg: true, checks, rendererErrors: errors, modelCalls: 0, temp }, null, 2))
   console.log(JSON.stringify({ passed: true, output, checks, modelCalls: 0 }))

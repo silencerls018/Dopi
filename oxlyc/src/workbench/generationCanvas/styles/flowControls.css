@@ -1,7 +1,6 @@
 /* Paint the strand inside the existing one-pixel border. This leaves the hit
    areas, the zoom menu's overflow and the camera's measurements untouched. */
 .generation-canvas-v2[data-canvas-theme='flow'] :is(
-  .canvas-scene-switcher,
   .generation-canvas-v2__zoom-bar,
   .generation-canvas-v2__background-controls,
   .generation-canvas-v2__selection-toolbar,
@@ -19,25 +18,6 @@
   box-shadow: var(--oxlyc-shadow-sm);
 }
 
-.generation-canvas-v2[data-canvas-theme='flow'] .canvas-scene-switcher > button {
-  border-color: transparent;
-  border-radius: 16px 7px;
-}
-
-.generation-canvas-v2[data-canvas-theme='flow'] .canvas-scene-switcher > button + button {
-  position: relative;
-}
-
-.generation-canvas-v2[data-canvas-theme='flow'] .canvas-scene-switcher > button + button::before {
-  content: '';
-  position: absolute;
-  inset: 6px auto 6px -1px;
-  width: 1px;
-  transform: skewX(-9deg);
-  background: linear-gradient(transparent, var(--flow-edge) 30% 70%, transparent);
-  pointer-events: none;
-}
-
 .generation-canvas-v2[data-canvas-theme='flow'] .generation-canvas-v2__zoom-bar input[type='range'] {
   accent-color: var(--flow-iris);
 }
@@ -53,7 +33,6 @@
 .generation-canvas-v2[data-canvas-theme='flow'] :is(
   .generation-canvas-v2__zoom-bar .tc-workbench-button:is([aria-pressed='true'], [aria-expanded='true']),
   .generation-canvas-v2__background-controls .generation-canvas-v2__starfield-toggle:is([data-active='true'], [aria-expanded='true']),
-  .canvas-scene-switcher__trigger[aria-expanded='true'],
   .orb-board-tabs button[aria-selected='true']
 ) {
   background: linear-gradient(112deg,
@@ -110,7 +89,7 @@
   .generation-canvas-v2__minimap,
   #canvas-tidy-menu
 ),
-:is(.canvas-scene-menu, .orb-asset-menu)[data-canvas-theme='flow'] {
+.orb-asset-menu[data-canvas-theme='flow'] {
   border-color: transparent;
   border-radius: 19px 9px 22px 10px;
   background:
@@ -128,7 +107,7 @@
   .generation-canvas-v2__stage > .canvas-node-menu .canvas-node-menu__item,
   #canvas-tidy-menu [role='menuitem']
 ):is(:hover, :focus-visible),
-:is(.canvas-scene-menu, .orb-asset-menu)[data-canvas-theme='flow'] [role='menuitem']:enabled:is(:hover, :focus-visible) {
+.orb-asset-menu[data-canvas-theme='flow'] [role='menuitem']:enabled:is(:hover, :focus-visible) {
   border-radius: 15px 7px;
   background: linear-gradient(112deg,
     color-mix(in srgb, var(--flow-aqua) 14%, transparent),
@@ -137,7 +116,6 @@
 
 @media (hover: hover) {
   .generation-canvas-v2[data-canvas-theme='flow'] :is(
-    .canvas-scene-switcher > button,
     .generation-canvas-v2__zoom-bar .tc-workbench-button,
     .generation-canvas-v2__background-controls button,
     .orb-board-controls button,

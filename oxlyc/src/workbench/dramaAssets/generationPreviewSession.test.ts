@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
-import { canSubmitDramaGenerationReview, getDramaGenerationPreview, type DramaGenerationPreviewContext, type DramaGenerationReview } from './generationPreviewSession'
+import { canSubmitDramaGenerationReview, getDramaGenerationPreviews, previewForTarget, type DramaGenerationPreviewContext, type DramaGenerationReview } from './generationPreviewSession'
+import { pendingImageWritings, removePendingImageWriting } from './generationPreviewStore'
+import { describePreviewTarget } from './generationPreviewTarget'
 import type { DramaAsset } from './model'
 import type { LibraryDocument, LibrarySession } from './librarySession'
 
@@ -14,18 +16,68 @@ const review: DramaGenerationReview = {
   writer: 'Hermes', target: context.target,
 }
 
-function storedPreview(key: string) {
+function getDramaGenerationPreview(key: string) {
+  return getDramaGenerationPreviews(key).forTarget(context)
+}
+
+function storedPreview(key: string, target = context) {
   let disk = structuredClone(review.document)
   const persist = async (change: (doc: LibraryDocument) => LibraryDocument) => { disk = structuredClone(change(disk)) }
   const update = vi.fn(persist)
   const library = { snapshot: () => ({ document: disk }), update } as unknown as LibrarySession
-  const session = getDramaGenerationPreview(key)
-  session.attach(library)
-  return { session, persist, update, read: () => disk }
+  const project = getDramaGenerationPreviews(key)
+  project.attach(library)
+  return { project, library, session: project.forTarget(target), persist, update, read: () => disk }
 }
 
 describe('project-owned generation previews', () => {
-  it('keeps a ready review and its hand edits editable after a failed switch, then clears the saved copy on retry', async () => {
+  it('labels same-asset reviews using gallery names without revealing internal file keys', () => {
+    const assets = [{ id: 'coat', name: '林岚' }, { id: 'other', name: '林岚-1' }] as DramaAsset[]
+    const images = ['final', 'second', 'first'].map(mediaKey => ({ mediaKey, projectId: 'p', name: '', url: 'app://image/' + mediaKey }))
+    const generation: LibraryDocument['generation'] = { coat: { status: 'ready', selected: images[0], history: images,
+      editedPrompts: { first: { prompt: '改过的词' } } } }
+    const label = (mediaKey: string, prompt = '旧词') => describePreviewTarget({
+      ...context, versionPrompt: { assetId: 'coat', mediaKey, prompt },
+    }, assets, generation)
+    expect(label('final')).toBe('林岚 · 定稿图 · 图片原词')
+    expect(label('first', '改过的词')).toBe('林岚 · 候选图 2 · 已改用词')
+    expect(label('second')).toBe('林岚 · 候选图 3 · 图片原词')
+    expect(label('removed')).toBe('林岚 · 原图已变更')
+    expect(describePreviewTarget({ ...context, versionPrompt: { assetId: 'coat', prompt: '', stateLabel: '雨后' } }, assets, generation)).toBe('林岚 · 雨后')
+  })
+
+  it('只恢复当前资产自己的预览，切换角色无需放弃已有的修改', async () => {
+    const current = { ...context, initialIds: ['coat'] }
+    const { session, read } = storedPreview('other-asset', current)
+    const other = { ...current, initialIds: ['titan'] }
+    session.start(current, async () => review)
+    expect(previewForTarget(session.snapshot(), other).status).toBe('idle')
+    await vi.waitFor(() => expect(session.snapshot().status).toBe('ready'))
+    session.editWriting('coat', { prompt: '上次确认前的修改' })
+    session.flushEdits()
+    const ready = session.snapshot()
+    expect(previewForTarget(ready, current)).toBe(ready)
+    expect(previewForTarget(ready, other).review).toBeUndefined()
+    expect(previewForTarget(ready, undefined).status).toBe('idle')
+    expect(read().pendingImageWriting?.ready?.edits?.coat.prompt).toBe('上次确认前的修改')
+  })
+
+  it('相同文字也不能跨图片、状态或批次恢复，拒绝与目标矛盾的旧选择', () => {
+    const photo = { assetId: 'coat', mediaKey: 'photo-a', prompt: '蓝色外套' }
+    const current = { ...context, initialIds: ['coat'], versionPrompt: photo }
+    const state = { status: 'failed', context: current, error: '中断', progress: '' } as const
+    expect(previewForTarget(state, current)).toBe(state)
+    for (const change of [
+      { versionPrompt: { ...photo, mediaKey: 'photo-b' } }, { versionPrompt: undefined },
+      { versionPrompt: { assetId: 'coat', stateLabel: '雨后', prompt: photo.prompt } },
+      { retryOnly: true }, { force: false }, { projectMissing: true }, { imagePromptLanguage: 'zh' as const },
+    ]) expect(previewForTarget(state, { ...current, ...change }).status).toBe('idle')
+    expect(previewForTarget({ ...state, context: { ...current, ids: ['lead'] } }, current).status).toBe('idle')
+    const batch = { ...state, context }
+    expect(previewForTarget(batch, { ...context, initialIds: [...context.initialIds].reverse() })).toBe(batch)
+  })
+
+  it('keeps a ready review and its hand edits editable after a failed discard, then clears the saved copy on retry', async () => {
     const { session, update, read } = storedPreview('discard-write-failure')
     session.start(context, async () => review)
     await vi.waitFor(() => expect(session.snapshot().status).toBe('ready'))
@@ -34,39 +86,37 @@ describe('project-owned generation previews', () => {
     const original = session.snapshot()
     const id = session.checkpointId()
     update.mockRejectedValueOnce(new Error('磁盘写入失败'))
-    await expect(session.discardForSwitch(context)).rejects.toThrow('磁盘写入失败')
-    expect(session.snapshot()).toBe(original)
+    session.clear()
+    await vi.waitFor(() => expect(session.snapshot()).toBe(original))
     expect(session.checkpointId()).toBe(id)
     expect(read().pendingImageWriting?.ready?.edits?.coat.prompt).toBe('蓝色羊毛外套')
     session.editWriting('coat', { prompt: '短款蓝色外套' })
     session.flushEdits()
     expect(read().pendingImageWriting?.ready?.edits?.coat.prompt).toBe('短款蓝色外套')
-    await session.discardForSwitch(context)
+    session.clear()
     expect(session.snapshot().status).toBe('idle')
     expect(session.checkpointId()).toBeUndefined()
     expect(read().pendingImageWriting).toBeUndefined()
   })
 
-  it('requires the same inactive preview and the matching saved checkpoint', async () => {
+  it('never discards a running preview or a different checkpoint written from another window', async () => {
     const { session, persist, read } = storedPreview('discard-identity')
     let reject!: (error: Error) => void
     session.start(context, () => new Promise((_, fail) => { reject = fail }))
-    await expect(session.discardForSwitch(context)).rejects.toThrow('预览已变更')
+    session.clear()
+    expect(session.snapshot().status).toBe('running')
+    await vi.waitFor(() => expect(reject).toBeTypeOf('function'))
     reject(new Error('写词失败'))
     await vi.waitFor(() => expect(session.snapshot().status).toBe('failed'))
-    await expect(session.discardForSwitch({ ...context })).rejects.toThrow('预览已变更')
     const saved = read().pendingImageWriting!
     await persist(doc => ({ ...doc, pendingImageWriting: { ...saved, id: 'another-window' } }))
-    await expect(session.discardForSwitch(context)).rejects.toThrow('已保存的预览已变更')
+    session.clear()
     expect(read().pendingImageWriting?.id).toBe('another-window')
-    await persist(doc => ({ ...doc, pendingImageWriting: saved }))
-    await session.discardForSwitch(context)
     expect(session.snapshot().status).toBe('idle')
-    expect(read().pendingImageWriting).toBeUndefined()
   })
 
   it.each(['queued', 'saving'])('never clears a replacement while the old discard is %s', async phase => {
-    const { session, update, persist, read } = storedPreview('discard-race-' + phase)
+    const { project, library, session, update, persist, read } = storedPreview('discard-race-' + phase)
     session.start(context, async () => { throw new Error('not ready') })
     await vi.waitFor(() => expect(session.snapshot().status).toBe('failed'))
     let resume!: () => void
@@ -76,16 +126,16 @@ describe('project-owned generation previews', () => {
       await persist(change)
       if (phase === 'saving') await gate
     })
-    const old = session.discardForSwitch(context)
-    const next = { ...context }
-    session.start(next, async () => review)
-    await vi.waitFor(() => expect(session.snapshot().status).toBe('ready'))
-    const newId = session.checkpointId()
+    session.clear()
+    const replacement = { id: 'replacement', context }
+    await persist(doc => ({ ...doc, pendingImageWriting: replacement }))
+    project.attach(library)
+    const latest = project.forTarget(context)
+    expect(latest.checkpointId()).toBe(replacement.id)
     resume()
-    await expect(old).rejects.toThrow('预览已变更')
-    expect(session.snapshot().context).toBe(next)
-    expect(read().pendingImageWriting?.id).toBe(newId)
-    expect(session.checkpointId()).toBe(newId)
+    await update.mock.results.at(-1)?.value
+    expect(read().pendingImageWriting).toEqual(replacement)
+    expect(latest.checkpointId()).toBe(replacement.id)
   })
 
   it('重启后能打开已核对的那批提示词，包括手动改写，并等待用户确认生图', async () => {
@@ -94,8 +144,8 @@ describe('project-owned generation previews', () => {
       snapshot: () => ({ document: disk }),
       update: async (change: (doc: LibraryDocument) => LibraryDocument) => { disk = structuredClone(change(disk)) },
     } as LibrarySession
+    getDramaGenerationPreviews('before-restart').attach(library)
     const first = getDramaGenerationPreview('before-restart')
-    first.attach(library)
     first.start(context, async () => {
       expect(disk.pendingImageWriting?.context.ids).toEqual(context.ids)
       return review
@@ -105,8 +155,8 @@ describe('project-owned generation previews', () => {
     first.flushEdits()
     // An unrelated image may have finished while the preview was closed.
     disk.generation.prop = { status: 'ready', history: [] }
+    getDramaGenerationPreviews('after-restart').attach(library)
     const reopened = getDramaGenerationPreview('after-restart')
-    reopened.attach(library)
     await vi.waitFor(() => expect(reopened.snapshot().status).toBe('ready'))
     expect(reopened.snapshot().review?.writing.get('coat')?.prompt).toBe('红色外套')
     expect(reopened.checkpointId()).toBe(disk.pendingImageWriting?.id)
@@ -194,10 +244,9 @@ describe('project-owned generation previews', () => {
       generation: { lead: { status: 'running', runId: 'existing-task', history: [] } } } }))
     await Promise.resolve()
     session.editWriting('coat', { prompt: '  白色外套\n\n保持构图。\n' })
-    session.editWriting('coat', { negativePrompt: '' })
     session.editWriting('lead', { prompt: '不能改的已提交任务' })
     const edited = getDramaGenerationPreview('edit-batch-text').snapshot().review?.writing
-    expect(edited?.get('coat')).toEqual({ prompt: '  白色外套\n\n保持构图。\n', negativePrompt: '',
+    expect(edited?.get('coat')).toEqual({ prompt: '  白色外套\n\n保持构图。\n', verbatimPromptFields: true,
       profile: { mode: 'asset', source: '本次手动编辑', fingerprint: '' }, editedFrom: original.profile, promptSkillId: 'costume' })
     expect(edited?.get('lead')).toBe(original)
     expect(writing.get('coat')?.prompt).toBe('蓝色外套')
@@ -206,7 +255,7 @@ describe('project-owned generation previews', () => {
     session.clear()
   })
 
-  it('keeps an explicitly chosen language and separate saved prompt fields through a second edit in preview', async () => {
+  it('keeps the selected language and never revives omitted text after a second edit', async () => {
     const session = getDramaGenerationPreview('edit-saved-prompt-again')
     const source = { mode: 'external' as const, source: '造型', fingerprint: 'file-version' }
     const original = { prompt: 'A street sign', negativePrompt: 'watermark', verbatimPromptFields: true as const, promptLanguage: 'en' as const,
@@ -214,7 +263,9 @@ describe('project-owned generation previews', () => {
     session.start(context, async () => ({ ...review, writing: new Map([['coat', original]]) }))
     await Promise.resolve()
     session.editWriting('coat', { prompt: 'A street sign reading “English:”' })
-    expect(session.snapshot().review?.writing.get('coat')).toEqual({ ...original, prompt: 'A street sign reading “English:”' })
+    expect(session.snapshot().review?.writing.get('coat')).toEqual({ ...original, prompt: 'A street sign reading “English:”', negativePrompt: undefined })
+    session.editWriting('coat', { prompt: 'A street sign\n\nNegative prompt: watermark' })
+    expect(session.snapshot().review?.writing.get('coat')).toBe(original)
     session.clear()
   })
 
@@ -255,23 +306,86 @@ describe('project-owned generation previews', () => {
     expect(session.snapshot().status).toBe('ready')
   })
 
-  it('invalidates a background or reopened preview when the project language changes', async () => {
-    const session = getDramaGenerationPreview('change-language')
+  it('keeps separate language drafts through a restart and refuses submission to the wrong language', async () => {
+    const { project, library, session, persist, read } = storedPreview('change-language')
+    session.start(context, async () => review)
+    await vi.waitFor(() => expect(session.snapshot().status).toBe('ready'))
+    session.editWriting('coat', { prompt: 'Blue coat' })
+    session.flushEdits()
+    await persist(doc => ({ ...doc, imagePromptLanguage: 'zh' }))
+    const zh = { ...context, imagePromptLanguage: 'zh' as const }
+    const chinese = project.forTarget(zh)
+    expect(chinese.snapshot().status).toBe('idle')
+    chinese.start(zh, async () => ({ ...review, document: read() }))
+    await vi.waitFor(() => expect(chinese.snapshot().status).toBe('ready'))
+    chinese.editWriting('coat', { prompt: '深蓝色外套' })
+    chinese.flushEdits()
+    const reopened = getDramaGenerationPreviews('restore-both-languages')
+    reopened.attach(library)
+    await vi.waitFor(() => expect(reopened.snapshot().map(s => s.status)).toEqual(['ready', 'ready']))
+    const en = reopened.forTarget(context).snapshot().review!
+    expect(en.writing.get('coat')?.prompt).toBe('Blue coat')
+    expect(en.stale).toBeFalsy()
+    expect(canSubmitDramaGenerationReview(en, read())).toBe(false)
+    expect(reopened.forTarget(zh).snapshot().review?.writing.get('coat')?.prompt).toBe('深蓝色外套')
+  })
+
+  it('simultaneously writes independent targets; editing, deleting and cancelling do not evict neighbors', async () => {
+    const { project, session, library, read } = storedPreview('parallel')
+    const a = { ...context, ids: ['coat'], initialIds: ['coat'], versionPrompt: { assetId: 'coat', mediaKey: 'a', prompt: 'A' } }
+    const b = { ...a, versionPrompt: { ...a.versionPrompt, mediaKey: 'b' } }
+    const c = { ...context, ids: ['scarf'], initialIds: ['scarf'] }
+    const first = project.forTarget(a), second = project.forTarget(b), third = project.forTarget(c)
+    expect(project.snapshot()).toHaveLength(0)
     let finish!: (value: DramaGenerationReview) => void
-    let signal!: AbortSignal
-    session.start(context, active => {
-      signal = active
-      return new Promise(resolve => { finish = resolve })
-    })
-    session.invalidateLanguage('en')
-    expect(signal.aborted).toBe(false)
-    session.invalidateLanguage('zh')
-    expect(signal.aborted).toBe(true)
-    session.start({ ...context, imagePromptLanguage: 'zh' }, async () => review)
+    expect(session.start(context, () => new Promise(resolve => { finish = resolve }))).toBe(true)
+    expect(first.start(a, async () => review)).toBe(true)
+    expect(second.start(b, async () => review)).toBe(true)
+    const cancelled = vi.fn()
+    expect(third.start(c, signal => new Promise((_, reject) => {
+      signal.addEventListener('abort', () => { cancelled(); reject(new Error('cancelled')) })
+    }))).toBe(true)
+    await vi.waitFor(() => expect([first.snapshot().status, second.snapshot().status]).toEqual(['ready', 'ready']))
+    expect(project.forTarget({ ...a, initialIds: ['coat'] })).toBe(first)
+    expect(() => project.prepareRemoval(read(), read(), ['scarf'])).toThrow('等待')
+    first.editWriting('coat', { prompt: '版本一的改词' })
+    first.flushEdits()
+    second.editWriting('coat', { prompt: '版本二的改词' })
+    second.flushEdits()
+    third.cancel()
+    expect(cancelled).toHaveBeenCalledOnce()
     finish(review)
-    await Promise.resolve()
-    expect(session.snapshot()).toMatchObject({ status: 'ready', context: { imagePromptLanguage: 'zh' } })
-    getDramaGenerationPreview('change-language').invalidateLanguage('en')
-    expect(session.snapshot().status).toBe('idle')
+    await vi.waitFor(() => expect(session.snapshot().status).toBe('ready'))
+    expect(project.snapshot()).toHaveLength(3)
+    expect(pendingImageWritings(read()).map(v => v.ready?.edits?.coat.prompt)).toEqual([undefined, '版本一的改词', '版本二的改词'])
+    const reopened = getDramaGenerationPreviews('parallel-after-restart')
+    reopened.attach(library)
+    await vi.waitFor(() => expect(reopened.snapshot().map(v => v.status)).toEqual(['ready', 'ready', 'ready']))
+    reopened.forTarget(context).clear()
+    expect(read().pendingImageWriting?.id).toBe(first.checkpointId())
+    expect(reopened.forTarget(b).snapshot().review?.writing.get('coat')?.prompt).toBe('版本二的改词')
+    const next = removePendingImageWriting(read(), second.checkpointId()!)
+    const done = reopened.prepareRemoval(read(), next, ['removed-reference'])
+    expect(reopened.snapshot()).toHaveLength(2)
+    done()
+    expect(reopened.snapshot()).toHaveLength(1)
+    expect(read().additionalImageWritings).toBeUndefined()
+    expect(reopened.forTarget(a).snapshot().review?.writing.get('coat')?.prompt).toBe('版本一的改词')
+  })
+
+  it('recovers hand edits visibly when the source changed, but blocks reuse of the stale review', async () => {
+    const { session, library, persist, read } = storedPreview('changed-source')
+    session.start(context, async () => review)
+    await vi.waitFor(() => expect(session.snapshot().status).toBe('ready'))
+    session.editWriting('coat', { prompt: '手动保留的蓝色外套' })
+    session.flushEdits()
+    await persist(doc => ({ ...doc, generation: { coat: { status: 'review', history: [] } } }))
+    const reopened = getDramaGenerationPreviews('changed-source-restart')
+    reopened.attach(library)
+    const saved = reopened.forTarget(context)
+    await vi.waitFor(() => expect(saved.snapshot().review?.stale).toBe(true))
+    const stale = saved.snapshot().review!
+    expect(stale.writing.get('coat')?.prompt).toBe('手动保留的蓝色外套')
+    expect(canSubmitDramaGenerationReview(stale, read())).toBe(false)
   })
 })

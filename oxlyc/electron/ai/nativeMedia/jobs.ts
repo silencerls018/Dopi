@@ -10,15 +10,16 @@ import { readProject } from '../../projects/repository';
 import { materializeAssetToPath, toUrlList } from '../../catalog/dreaminaInputFiles';
 import type { ProcessOperationInput, ProcessResponse } from '../../catalog/processOperation';
 import { contentTypeFromPath } from '../../assets/assetPaths';
+import { absolutePathFromLocalAssetUrl } from '../../assets/localAssetFile';
 import { nativeMediaVendorKey, type DoubaoMediaProgress, type DoubaoVideoReview, type DoubaoVideoTarget, type NativeMediaKind, type NativeMediaProvider } from './contract';
 import type { DoubaoConfirmation, DoubaoMediaReceipt } from '../doubaoAgent/media';
 import { readCatalog } from '../../catalog/catalogStore';
 import { doubaoMediaAccount, getNativeMediaStatus } from './service';
 import { runNativeMedia, safeMediaError, type MediaWorkerResult } from './worker';
-import { mediaArtifactPaths } from './artifacts';
+import { mediaArtifactPaths, mediaFileKind } from './artifacts';
 import { nativeParameterValues, nativeParameterInstruction, type NativeParameterValues } from './parameters';
 import { verifyNativeJobImage } from './imageOutput';
-import { inspectDoubaoImage, runDoubaoMediaJob, type DoubaoAspectMismatch } from './doubaoJob';
+import { doubaoDigest, inspectDoubaoImage, runDoubaoMediaJob, verifyDoubaoVideo, type DoubaoAspectMismatch, type DoubaoDownload } from './doubaoJob';
 import { doubaoReferenceUrls, readDoubaoReferenceImages, validateDoubaoReferenceCounts } from './doubaoReferences';
 import { readDoubaoReferenceClips } from './doubaoReferenceFiles';
 
@@ -26,7 +27,7 @@ type Job = { id: string; provider: NativeMediaProvider; kind: NativeMediaKind; p
   workDir: string; references: string[]; startedAt: number; status: 'running' | 'success' | 'fail'; sessionId: string;
   toolOutput: string; toolNames: string[]; files: string[]; urls: string[]; error: string;
   parameters?: NativeParameterValues; parameterReceipt?: NativeParameterValues; parameterFailure?: boolean; actualModel?: string;
-  nodeId?: string; requestedModelName?: string; aspectMismatch?: DoubaoAspectMismatch;
+  nodeId?: string; requestedModelName?: string; aspectMismatch?: DoubaoAspectMismatch; doubaoDownload?: DoubaoDownload;
   doubaoProgress?: DoubaoMediaProgress; doubaoReceipt?: DoubaoMediaReceipt; doubaoConversationMode?: 'chat' | 'work' };
 const live = new Map<string, AbortController>();
 const imports = new Map<string, Promise<void>>();
@@ -41,6 +42,7 @@ const response = (job: Job): ProcessResponse => ({ submit_id: job.id, gen_status
   fail_reason: job.error, queue_info: null, video_url: job.urls, _stdout: '', _stderr: '',
   ...(job.status === 'running' && job.doubaoProgress ? { doubaoProgress: job.doubaoProgress } : {}),
   ...(job.aspectMismatch ? { aspectMismatch: job.aspectMismatch } : {}),
+  ...(job.kind === 'image' && job.doubaoDownload?.referenceMismatch === true ? { referenceMismatch: true } : {}),
   ...(job.requestedModelName && job.parameterReceipt ? { requestedModelName: job.requestedModelName } : {}),
   ...(job.actualModel ? { actualModel: job.actualModel } : {}) });
 
@@ -55,7 +57,8 @@ function doubaoCallbacks(job: Job) {
       job.doubaoProgress = state;
       save(job);
     },
-    onVerified(conversationId: string, actualModel?: string) {
+    onDownloaded(download: DoubaoDownload, conversationId: string, actualModel?: string) {
+      job.doubaoDownload = download;
       if (actualModel) job.actualModel = actualModel;
       job.sessionId = conversationId;
       job.toolNames = [nativeMediaVendorKey('doubao', job.kind)];
@@ -65,16 +68,34 @@ function doubaoCallbacks(job: Job) {
   };
 }
 
-function verifiedDoubaoImage(job: Job) {
-  return job.provider === 'doubao' && job.kind === 'image' && /^\d{1,40}$/.test(job.sessionId)
-    && job.toolNames.includes(nativeMediaVendorKey('doubao', 'image')) && !!job.parameterReceipt
+function verifiedDoubaoRequest(job: Job) {
+  return job.provider === 'doubao' && /^\d{1,40}$/.test(job.sessionId)
+    && (!job.doubaoReceipt || job.doubaoReceipt.turn.conversationId === job.sessionId && !!job.doubaoReceipt.turn.runId)
+    && job.toolNames.includes(nativeMediaVendorKey('doubao', job.kind)) && !!job.parameterReceipt
     && isDeepStrictEqual(job.parameters, job.parameterReceipt);
 }
 
-async function verifyJobImage(job: Job, file: string) {
-  job.parameterFailure = true;
-  if (verifiedDoubaoImage(job)) job.aspectMismatch = await inspectDoubaoImage(file, job.parameters!);
-  else await verifyNativeJobImage(file, job.parameters);
+function jobFiles(job: Job) {
+  const files = mediaArtifactPaths(job);
+  if (job.provider !== 'doubao') return files;
+  // Never take an unfinished write, a sibling job's result or another file
+  // merely because it was found while scanning this directory.
+  return files.filter(file => path.dirname(file) === path.join(job.workDir, 'output') &&
+    (job.doubaoDownload ? path.basename(file) === job.doubaoDownload.name : /^doubao\.(mp4|jpg|png|webp)$/.test(path.basename(file))));
+}
+
+async function verifyJobOutput(job: Job, file: string) {
+  if (job.provider === 'doubao') {
+    if (!verifiedDoubaoRequest(job)) throw new Error('豆包原任务参数无法核实，请检查原始结果。');
+    // Interrupted jobs still need the decoder. Completed jobs are pinned to
+    // the original bytes, checked immediately before import.
+    if (job.doubaoDownload && job.status === 'success') return;
+    if (job.kind === 'image') job.aspectMismatch = await inspectDoubaoImage(file, job.parameters!);
+    else await verifyDoubaoVideo(file, job.parameters!);
+  } else if (job.kind === 'image') {
+    job.parameterFailure = true;
+    await verifyNativeJobImage(file, job.parameters);
+  } else return;
   job.parameterFailure = false;
 }
 
@@ -144,6 +165,11 @@ export async function startNativeMediaOperation(input: ProcessOperationInput, pr
     projectId: job.projectId, expectedAccount,
     kind, workDir, model: resolvedModel, parameters, prompt, signal: controller.signal, referenceImages, ...clips,
     ...doubaoCallbacks(job),
+    onDispatch(turn, proof) {
+      const receipt = { expectedAccount, turn, proof };
+      save({ ...job, doubaoReceipt: receipt });
+      job.doubaoReceipt = receipt;
+    },
     onSubmitted: (conversationId, turn, proof) => {
       job.sessionId = conversationId;
       job.doubaoProgress = 'accepted';
@@ -171,16 +197,18 @@ function confirmationStatus(record: DoubaoConfirmation) {
 }
 
 function trackJob(job: Job, operation: Promise<MediaWorkerResult>, confirming = false) {
-  const { kind, id } = job;
+  const { id } = job;
   void operation.then(async result => {
     job.sessionId = result.sessionId; job.toolOutput = result.toolOutput; job.toolNames = result.toolNames;
-    job.files = mediaArtifactPaths(job); job.status = job.files.length ? 'success' : 'fail';
-    if (kind === 'image' && job.files.length) await verifyJobImage(job, job.files[0]);
+    job.files = jobFiles(job);
+    if (job.files.length) await verifyJobOutput(job, job.files[0]);
+    else if (job.doubaoDownload) throw Object.assign(new Error('豆包结果暂时无法读取，请重新拉取原任务。'), { code: 'DOUBAO_MEDIA_PENDING' });
+    job.status = job.files.length ? 'success' : 'fail';
     if (!job.files.length) job.error = safeMediaError('原生工具没有返回可导入的媒体文件。' + result.text.slice(-600) + result.toolOutput.slice(-600));
   }).catch(error => {
     job.error = safeMediaError(error);
     const record = job.doubaoReceipt?.confirmation;
-    if (job.doubaoReceipt && (error?.code === 'DOUBAO_MEDIA_PENDING' || (confirming && !record?.runId))) {
+    if ((job.doubaoReceipt || job.doubaoDownload) && (error?.code === 'DOUBAO_MEDIA_PENDING' || (confirming && !record?.runId))) {
       job.doubaoProgress = 'paused';
       const reason: unknown = error?.doubaoPauseReason;
       if (record && (reason || !record.runId)) job.error = confirmationStatus(record);
@@ -189,7 +217,7 @@ function trackJob(job: Job, operation: Promise<MediaWorkerResult>, confirming = 
       return;
     }
     job.status = 'fail';
-    job.parameterFailure ||= Object.keys(job.parameters || {}).length > 0 && !job.parameterReceipt;
+    job.parameterFailure ||= !!job.doubaoDownload || (Object.keys(job.parameters || {}).length > 0 && !job.parameterReceipt);
   }).finally(() => {
     live.delete(id);
     if (job.status !== 'running') {
@@ -223,7 +251,7 @@ function pausedVideo(target: DoubaoVideoTarget) {
       (job.nodeId ? job.nodeId !== target.nodeId : !savedVideoOwner(target)))
     throw new Error('视频任务与当前项目或节点不一致，未发送确认。');
   const receipt = job.doubaoReceipt;
-  if (!receipt?.turn || receipt.confirmation || job.sessionId !== receipt.turn.conversationId || job.doubaoConversationMode === 'work' ||
+  if (!receipt?.turn?.runId || receipt.confirmation || job.sessionId !== receipt.turn.conversationId || job.doubaoConversationMode === 'work' ||
       live.has(job.id) || job.status !== 'running' || job.doubaoProgress !== 'paused' || job.error !== doubaoMediaPauseMessages.parameters ||
       job.toolNames.length || job.urls.length || job.files.length)
     throw new Error('该任务已处理或无需确认，请查询原任务。');
@@ -269,6 +297,15 @@ function resumeObservation(job: Job, receipt: DoubaoMediaReceipt, confirmationTo
   live.set(job.id, controller);
   trackJob(job, runDoubaoMediaJob({ resume: receipt, kind: job.kind, parameters: job.parameters || {},
     workDir: job.workDir, signal: controller.signal, ...doubaoCallbacks(job), confirmationToken,
+    onRecovered(turn) {
+      if (live.get(job.id) !== controller || job.doubaoReceipt?.turn.runId || !turn.runId || !turn.conversationId ||
+          turn.conversationId !== receipt.turn.conversationId || turn.localMessageId !== receipt.turn.localMessageId)
+        throw new Error('豆包原任务回执不匹配，已停止操作。');
+      const next = { ...receipt, turn };
+      save({ ...job, sessionId: turn.conversationId, doubaoReceipt: next });
+      job.sessionId = turn.conversationId;
+      job.doubaoReceipt = next;
+    },
     onConfirmation({ localMessageId, replyId, token, runId }) {
       const previous = job.doubaoReceipt?.confirmation;
       const allowed = previous
@@ -286,47 +323,73 @@ function resumeObservation(job: Job, receipt: DoubaoMediaReceipt, confirmationTo
   }), !!confirmationToken);
 }
 
+async function importJobResult(input: ProcessOperationInput, job: Job) {
+  if (job.provider === 'doubao' && job.urls.length) {
+    const local = absolutePathFromLocalAssetUrl(job.urls[0], job.projectId);
+    if (!local || mediaFileKind(local) !== job.kind) job.urls = [];
+  }
+  if (job.urls.length || !job.toolNames.length) return;
+  // Earlier versions rejected paid originals solely for their framing.
+  const previousAspectFailure = job.kind === 'image' && verifiedDoubaoRequest(job) &&
+    /^原生输出为 \d+x\d+，与所选画幅 \d+:\d+ 不一致/.test(job.error);
+  if ((job.parameterFailure && !previousAspectFailure) || (Object.keys(job.parameters || {}).length && !job.parameterReceipt)) return;
+  job.files = jobFiles(job);
+  const file = job.files[0];
+  if (!file) {
+    if (job.provider === 'doubao' && job.status === 'success')
+      throw new Error('豆包项目素材和本地原件均不可用，请前往豆包核对原任务。');
+    return;
+  }
+  try { await verifyJobOutput(job, file); }
+  catch (error) {
+    job.error = safeMediaError(error);
+    if ((error as NodeJS.ErrnoException)?.code === 'DOUBAO_MEDIA_PENDING' && (job.doubaoDownload || job.doubaoReceipt)) {
+      job.status = 'running';
+      job.doubaoProgress = 'paused';
+    } else {
+      job.status = 'fail';
+      job.parameterFailure = true;
+    }
+    save(job);
+    return;
+  }
+  const bytes = await fs.promises.readFile(file);
+  if (job.doubaoDownload && await doubaoDigest(bytes) !== job.doubaoDownload.sha256)
+    throw new Error('豆包原始文件已改变，无法确认与本次生成一致，未导入项目。');
+  const asset = input.writeAsset(job.projectId, bytes, `${job.provider}-${job.id}${path.extname(file)}`, contentTypeFromPath(file),
+    { kind: 'generated', source: 'native-media', nativeJobId: job.id, provider: job.provider });
+  const url = (asset as { data?: { url?: string }; url?: string } | undefined)?.data?.url || (asset as { url?: string } | undefined)?.url;
+  if (!url) throw new Error('媒体素材导入失败，可重新拉取结果');
+  job.urls = [url]; job.status = 'success'; job.error = '';
+  delete job.doubaoReceipt;
+  delete job.doubaoProgress;
+  save(job);
+}
+
 export async function queryNativeMediaOperation(input: ProcessOperationInput, provider: NativeMediaProvider, kind: NativeMediaKind) {
   const meta = input.context.providerMeta as Record<string, unknown> | undefined;
   const id = String(meta?.task_id || meta?.query_id || '');
   const job = read(id);
-  if (job.projectId !== input.projectId || job.provider !== provider || job.kind !== kind) throw new Error('媒体任务不属于当前项目或账号通道');
-  if (provider === 'doubao' && job.status === 'running' && job.doubaoReceipt && !live.has(id) &&
-      !job.toolNames.length && meta?.resumeDoubao === true) {
-    // An ordinary receipt lookup never supplies a confirmation token.
-    resumeObservation(job, job.doubaoReceipt);
-  }
+  if (job.id !== id || job.projectId !== input.projectId || job.provider !== provider || job.kind !== kind)
+    throw new Error('媒体任务不属于当前项目或账号通道');
   // A disabled provider may still recover an already paid-for result. Never resubmit here.
-  if (!imports.has(id)) {
-    const operation = (async () => {
-      // Old desktop versions rejected paid originals solely for their framing.
-      // Recover only from the verified local job, through the same checks as a new result.
-      const previousAspectFailure = job.parameterFailure && verifiedDoubaoImage(job) &&
-        /^原生输出为 \d+x\d+，与所选画幅 \d+:\d+ 不一致/.test(job.error);
-      if (!live.has(id) && !job.urls.length && job.toolNames.length && (!job.parameterFailure || previousAspectFailure)
-        && (!Object.keys(job.parameters || {}).length || job.parameterReceipt)) {
-        job.files = mediaArtifactPaths(job);
-        if (job.files.length) {
-          if (job.kind === 'image') {
-            try { await verifyJobImage(job, job.files[0]); }
-            catch (error) { job.status = 'fail'; job.error = safeMediaError(error); job.parameterFailure = true; save(job); return; }
-          }
-          const file = job.files[0], bytes = await fs.promises.readFile(file);
-          const asset = input.writeAsset(job.projectId, bytes, `${job.provider}-${job.id}${path.extname(file)}`, contentTypeFromPath(file), { kind: 'generated', source: 'native-media', nativeJobId: id, provider: job.provider });
-          const url = (asset as { data?: { url?: string }; url?: string } | undefined)?.data?.url || (asset as { url?: string } | undefined)?.url;
-          if (!url) throw new Error('媒体素材导入失败，可重新拉取结果');
-          job.urls = [url]; job.status = 'success'; job.error = ''; save(job);
-        }
-      }
-    })();
-    imports.set(id, operation); void operation.finally(() => imports.delete(id)).catch(() => undefined);
+  if (!imports.has(id) && !live.has(id)) {
+    const resume = provider === 'doubao' && meta?.resumeDoubao === true;
+    if (resume && job.status === 'running' && job.doubaoReceipt && (!job.toolNames.length || !jobFiles(job).length)) {
+      // No checkpointed local download. Observe only the original turn.
+      resumeObservation(job, job.doubaoReceipt);
+    } else if (resume || job.doubaoProgress !== 'paused') {
+      const operation = importJobResult(input, job);
+      imports.set(id, operation); void operation.finally(() => imports.delete(id)).catch(() => undefined);
+    }
   }
-  await imports.get(id);
+  const importing = imports.get(id);
+  if (importing) await importing;
   const latest = read(id);
   if (latest.status === 'running' && !live.has(id) && !latest.urls.length) {
-    if (provider === 'doubao' && latest.doubaoReceipt && !latest.toolNames.length) {
+    if (provider === 'doubao' && (latest.doubaoReceipt || latest.doubaoDownload)) {
       latest.doubaoProgress = 'paused';
-      latest.error ||= latest.doubaoReceipt.confirmation ? confirmationStatus(latest.doubaoReceipt.confirmation)
+      latest.error ||= latest.doubaoReceipt?.confirmation ? confirmationStatus(latest.doubaoReceipt.confirmation)
         : '豆包任务查询中断，请重新拉取原任务，避免重复提交。';
     } else {
       latest.status = 'fail'; latest.error = '原生会话已退出，尚无可导入结果。请检查平台原始任务；重新生成可能再次计费。'; save(latest);

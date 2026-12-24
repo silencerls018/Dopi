@@ -62,6 +62,8 @@ export function videoSceneMatchRank(scene: string, assetSceneIds: readonly strin
 }
 
 export type SceneCharacterLooks = ReadonlyMap<string, ReadonlySet<string>> & {
+  /** Approved IDs for a bare role on a known scene. Empty means wait, absent means ordinary matching. */
+  scopedRoles?: ReadonlyMap<string, ReadonlySet<string>>
   otherStates?: ReadonlyMap<string, ReadonlySet<string>>
   /** Keep cards without files visible to name resolution, including after a final is withdrawn. */
   libraryByName?: ReadonlyMap<string, readonly DramaVideoAsset[]>
@@ -141,7 +143,24 @@ export function sceneCharacterLooks(cards: readonly DramaVideoAsset[], canvasId:
       if (ranks.get(name) === 0) choices.get(name)!.add(card.id)
     }
   }
-  return withManualStates(choices, cards, canvasId, canvasName)
+  const looks = withManualStates(choices, cards, canvasId, canvasName)
+  const scopedRoles = new Map<string, Set<string>>()
+  for (const [name, rank] of ranks) {
+    const key = normalized(name)
+    const group = libraryByName.get(key) ?? []
+    // Old directories exposing just an image URL have no approval data. Keep their local lookup.
+    if (!group.some(card => card.category === 'character' && (!card.imageUrl || card.finalImageUrl ||
+      card.finalDemoted || card.candidateOnly || card.videoProvisional))) continue
+    const approved = scopedRoles.get(key) ?? new Set<string>()
+    scopedRoles.set(key, approved)
+    // The ordinary @ picker may suggest another scene. Never bind those suggestions in the background.
+    if (!rank) continue
+    const selected = looks.get(name)
+    for (const card of group) {
+      if (selected?.has(card.id) && card.finalImageUrl && card.imageUrl === card.finalImageUrl) approved.add(card.id)
+    }
+  }
+  return scopedRoles.size ? Object.assign(looks, { scopedRoles }) : looks
 }
 
 function categoryOf(node: GenerationCanvasNode): VideoCatalogAsset['category'] | undefined {

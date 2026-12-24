@@ -6,10 +6,10 @@ import { assertAdapterExecutionReady } from './catalog/adapterReadiness';
 import { selectRunningHubTaskMapping } from './catalog/runninghubTaskMapping';
 import { rememberRunningHubAccessDenied } from './catalog/runninghubAccessStore';
 import { taskContinuationError } from './tasks/taskContinuation';
-import { localizeAssetsForVendor, resolveAssetIngestionWithFallback, trustedLocalOutputOrigin } from "./catalog/assetLocalization";
+import { localizeAssetsForVendor, resolveAssetIngestionWithFallback } from "./catalog/assetLocalization";
 import { readOxlycLocalAsset, postJsonForAssetUpload, postMultipartForAssetUpload } from "./assets/localAssetFile";
 import { extensionFromMime } from "./assets/assetPaths";
-import { generatedAssetFileName, importRemoteAsset, writeAsset } from "./assets/projectAssetStore";
+import { generatedAssetFileName, writeAsset } from "./assets/projectAssetStore";
 import { endpoint } from "./vendorEndpoint";
 import { requestJson, requestMultipart } from "./vendor/vendorHttp";
 import { runMultipartProfileOperation } from "./catalog/multipartOperation";
@@ -17,9 +17,7 @@ import { templateContext, buildProfileHttpRequest } from "./catalog/profileHttpR
 import { chatImageFallbackOperation } from "./catalog/imageRouteFallback";
 import { buildNormalizedRecipe, buildTaskProvenance } from "./vendor/provenance";
 import { traceVendorCompleted, traceVendorRequested } from "./events/vendorCallTrace";
-import { scheduleTechnicalReview } from "./review/reviewTrace";
-import { localizedTaskAssetFileName, probeLocalizedDurationSeconds } from "./assets/localizedAsset";
-import { sixhomeShot4kDelivery } from './shared/sixhomeShot4k';
+import { buildProfileTaskResult, localizeTaskAsset } from "./tasks/profileTaskResult";
 import {
   type AuthType,
   authHeaders as buildAuthHeaders,
@@ -28,17 +26,8 @@ import {
 import { executeProcessOperation } from "./catalog/processOperation";
 import { executeTextTask } from "./textTaskRunner";
 import { runAudioTask } from "./audioTaskRunner";
-import { firstString, isJsonRecord, trim, type JsonRecord } from "./jsonUtils";
-import {
-  collectAssetUrls,
-  firstMappedString,
-  providerMetaFromResponse,
-  taskFailureMessageFromResponse,
-  taskStatusFromResponse,
-  valuesFromMapping,
-} from "./tasks/responseParsing";
+import { firstString, trim, type JsonRecord } from "./jsonUtils";
 import { extractAssetUrl } from "./tasks/assetUrlExtract";
-import { applyResponseTransform } from "./tasks/responseTransforms";
 import { applyRequestTransform } from "./tasks/requestTransforms";
 import { TtlLruCache } from "./tasks/taskCache";
 import { markTaskAdmitted } from "./tasks/taskAdmission";
@@ -55,8 +44,8 @@ import {
 // 公共 API：main.ts 仍从 "./runtime" 消费这些 —— re-export 保持其 import 不变。
 export { createProject, deleteProject, listProjects, readProject, resolveProjectRelativePath, saveProject };
 export { importRemoteAsset, listProjectAssets, listProjectAssetsAsync, moveAssetFile, writeAsset } from "./assets/projectAssetStore";
-// localizedTaskAssetFileName 已抽到 ./assets/localizedAsset（规则 9/12 减负 giant shell）；re-export 保持既有 import（含 runtime.assets.test）不变。
-export { localizedTaskAssetFileName };
+export { localizedTaskAssetFileName } from "./assets/localizedAsset";
+export { buildProfileTaskResult, localizeTaskAsset };
 
 // 任务执行复用 catalog 状态（readCatalog + extractVendorExtraHeaders 纯函数）；
 // catalogStore 反向复用本文件任务引擎 → 运行期循环引用（CommonJS 安全）。
@@ -204,48 +193,6 @@ function authHeaders(vendor: Vendor, apiKey: string): Record<string, string> {
 export { billingKindForTaskKind } from "./catalog/types";
 export { extractAssetUrl } from "./tasks/assetUrlExtract";
 
-export async function localizeTaskAsset(
-  projectId: string,
-  assetUrl: string,
-  type: "image" | "video" | "audio" | "model3d",
-  nodeId?: string, vendor?: Pick<Vendor, "key" | "baseUrlHint">, sceneName?: string, nodeTitle?: string,
-  preferredFileName?: string,
-  shotBlocking4kDelivery = false,
-): Promise<TaskResult["assets"][number]> {
-  const imported = (await importRemoteAsset({
-    projectId,
-    url: assetUrl,
-    kind: "generated",
-    ownerNodeId: nodeId || null,
-    fileName: localizedTaskAssetFileName(type, assetUrl),
-    nodeTitle,
-    preferredFileName,
-    sceneName: sceneName || null,
-  }, { trustedPrivateOrigin: trustedLocalOutputOrigin(vendor) || undefined, shotBlocking4kDelivery })) as {
-    id?: string; name?: string; data?: { url?: string; absolutePath?: string; width?: number; height?: number }
-  };
-  const durationSeconds = await probeLocalizedDurationSeconds(type, imported.data?.absolutePath);
-  if (type === "image" || type === "video")
-    scheduleTechnicalReview({
-      projectId,
-      nodeId,
-      absolutePath: String(imported.data?.absolutePath || ""),
-      assetUrl: String(imported.data?.url || assetUrl),
-      type,
-    }); // S4-2b:落地技术自检,仅图像/视频（3D 模型不送 VLM）
-  return {
-    type,
-    url: String(imported.data?.url || assetUrl),
-    thumbnailUrl: type === "image" ? String(imported.data?.url || assetUrl) : null,
-    assetId: imported.id || null,
-    assetName: imported.name || null,
-    ...(durationSeconds !== undefined ? { durationSeconds } : {}),
-    ...(shotBlocking4kDelivery && imported.data?.width && imported.data.height ? {width:imported.data.width, height:imported.data.height} : {}),
-    // 原始 CDN URL 留存：任何 vendor 都能直接使用，不需要再上传或转 base64。
-    providerUrl: /^https?:\/\//i.test(assetUrl) ? assetUrl : null,
-  };
-}
-
 export function findTaskMapping(vendorKey: string, taskKind: ProfileKind, modelKey?: string): Mapping | null {
   // 按 (vendor, taskKind, modelKey) 选——同 vendor 下两个模型共用一个 taskKind 但请求形状不同时
   // （如 HappyHorse 与 Kling 都 text_to_video），靠 modelKey 精确路由，不再「第一个赢、另一个套错模板」。
@@ -323,76 +270,7 @@ export async function executeProfileOperation(input: {
   return { response, request: built.preview };
 }
 
-/** 归一上游响应成 TaskResult：命名响应变换（可选）→ 点路径 mapping（kie 等返 JSON 字符串已透明 parse）。 */
-export async function buildProfileTaskResult(input: {
-  response: unknown;
-  mapping: Mapping;
-  operation: HttpOperation;
-  request: TaskRequest;
-  taskIdFallback: string;
-  wantedKind: BillingModelKind;
-  projectId?: string;
-  nodeId?: string;
-  /** S4-1:provenance 统一在本出口写(修主路径漏写根因),需要 vendor/model。 */
-  vendor?: Vendor;
-  model?: Model;
-}): Promise<{ result: TaskResult; providerMeta: JsonRecord }> {
-  // 命名响应变换（P4，如 ComfyUI /history 归一）：response_mapping 前对 raw response 应用一次；未声明→原样。
-  const response = applyResponseTransform(input.operation.response_transform, input.response, {
-    baseUrl: String(input.vendor?.baseUrlHint || ""),
-  });
-  const { response_mapping: rawResponseMapping, provider_meta_mapping: rawMetaMapping } = input.operation;
-  const responseMapping = isJsonRecord(rawResponseMapping) ? rawResponseMapping : null;
-  const providerMetaMapping = isJsonRecord(rawMetaMapping) ? rawMetaMapping : null;
-  const providerMeta = providerMetaFromResponse(response, providerMetaMapping);
-  const taskId = firstString(
-    firstMappedString(response, responseMapping, "task_id"),
-    providerMeta.task_id,
-    providerMeta.query_id,
-    extractTaskIdShared(response),
-    input.taskIdFallback,
-  );
-  const mappedAssetValues = ["assets", "image_url", "video_url", "audio_url", "model_url"].flatMap((key) =>
-    valuesFromMapping(response, responseMapping, key),
-  );
-  const assetUrls = Array.from(
-    new Set([...mappedAssetValues.flatMap(collectAssetUrls), ...collectAssetUrls(extractAssetUrl(response))]),
-  );
-  const status = taskStatusFromResponse(response, responseMapping, input.mapping.statusMapping, assetUrls);
-  const type: "image" | "video" | "audio" | "model3d" =
-    input.wantedKind === "video" ? "video" : input.wantedKind === "audio" ? "audio" : input.wantedKind === "model3d" ? "model3d" : "image";
-  // 通道可选地给成品起名（response_mapping.asset_name）：6home 给的是**节点的文件名**。
-  const assetFileName = firstMappedString(response, responseMapping, "asset_name");
-  const shot4k = type === 'image' && sixhomeShot4kDelivery(input.vendor?.key, input.request);
-  const assets = input.projectId && (shot4k || !shouldDeferTaskAssetLocalization(input.request))
-    ? await Promise.all(assetUrls.map((url) => localizeTaskAsset(input.projectId || "", url, type, input.nodeId, input.vendor,
-      String(input.request.extras?.sceneName || ""), String(input.request.extras?.nodeTitle || ""), assetFileName || undefined, shot4k)))
-    : assetUrls.map((url) => ({ ...unlocalizedTaskAsset(type, url), ...(assetFileName ? { assetName: assetFileName } : {}) }));
-  return {
-    providerMeta,
-    result: {
-      id: taskId,
-      kind: input.request.kind,
-      status,
-      assets,
-      raw: input.response,
-      ...(status === "failed" ? { error: taskFailureMessageFromResponse(response, responseMapping) } : {}),
-      // S4-1:profile 主路径补 provenance(与 fallback 共用 buildTaskProvenance,单一真相)。
-      ...(status === "succeeded" && input.vendor && input.model
-        ? {
-            provenance: buildTaskProvenance({
-              vendor: input.vendor,
-              model: input.model,
-              request: input.request,
-              vendorRequestId: taskId,
-            }),
-          }
-        : {}),
-    },
-  };
-}
-
-export async function runTask(payload: unknown, onDelta?: (delta: string) => void): Promise<TaskResult> {
+export async function runTask(payload: unknown, onDelta?: (delta: string | number) => void): Promise<TaskResult> {
   const raw = payload as { vendor?: string; request?: TaskRequest };
   const vendorKey = trim(raw.vendor);
   const request = raw.request;
@@ -411,14 +289,14 @@ export async function runTask(payload: unknown, onDelta?: (delta: string) => voi
   request.extras = applyHeadlessParamDefaults(request.extras, (model?.meta as { archetypeId?: string } | undefined)?.archetypeId, kind, vendorKey, mapping?.create?.defaultParams);
   // 自定义调用脚本（用户数据，plan 2026-08-04）：存在即接管图像/视频/3D 请求；对 L3 护栏它就是「有 mapping」（否则改图类被误拒），参考缺失的拒发仍生效。派发抽到 catalog/customCallDispatch（R12）。
   const customCallScript = trim((model as Model).customCall?.script);
-  assertAdapterExecutionReady(model, mapping, customCallScript);
+  assertAdapterExecutionReady(model, mapping, customCallScript, vendor);
   // L3 诚实护栏：图生图/图生视频缺参考或缺 mapping → 付费守卫之前拒发人话，绝不静默退化纯文生（判定在 taskParams.imageEditGuardError）。
   const guardError = imageEditGuardError(kind, request, Boolean(mapping) || Boolean(customCallScript), model.labelZh || model.modelKey, customCallScript ? undefined : mapping?.create?.body);
   if (guardError) throw new Error(guardError);
   // 第四路 audio：TTS/Whisper 同步收口（二进制/multipart）。付费守卫：必发 vendor，进来即校验消费令牌。
   if (wantedKind === "audio" && !mapping?.create.process) {
     assertAndConsumeSpendGrant(grantId, nodeId);
-    return runAudioTask({ vendor, model, apiKey, request, kind, taskId, projectId, nodeId, mapping });
+    return runAudioTask({ vendor, model, apiKey, request, kind, taskId, projectId, nodeId, mapping, onBytes: onDelta });
   }
   if (customCallScript && wantedKind !== "text") // 先于 mapping/fallback；localizeTaskAsset 注入避免循环依赖
     return runCustomCallTask({ vendor, model, apiKey, script: customCallScript, request, kind, wantedKind, projectId, nodeId, grantId, taskId, localizeTaskAsset });

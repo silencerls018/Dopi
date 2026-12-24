@@ -2,7 +2,7 @@ import { uiText } from '../../../electron/i18n/uiText'
 import { useTranslation } from 'react-i18next'
 import React from 'react'
 import { getDesktopBridge } from '../../desktop/bridge'
-import { notifyModelOptionsRefresh } from '../../config/modelCatalogCache'
+import { notifyNativeMediaRefresh } from '../../config/modelCatalogCache'
 import { VoiceCloneForm } from './VoiceCloneForm'
 import { ElevenLabsVoiceManager } from './ElevenLabsVoiceManager'
 
@@ -10,7 +10,6 @@ export function ElevenLabsControls({ onChanged, disabled = false }: { onChanged:
   useTranslation()
   const [busy, setBusy] = React.useState(false)
   const [status, setStatus] = React.useState('')
-  const changed = () => { notifyModelOptionsRefresh(); onChanged() }
   async function refresh() {
     const refreshModels = getDesktopBridge()?.music?.refreshModels
     if (!refreshModels) { setStatus('请重启桌面软件以启用模型刷新。'); return }
@@ -19,7 +18,8 @@ export function ElevenLabsControls({ onChanged, disabled = false }: { onChanged:
     try {
       const result = await refreshModels()
       setStatus(result.message)
-      changed()
+      notifyNativeMediaRefresh()
+      onChanged()
     } catch (error) { setStatus(error instanceof Error ? error.message : '刷新失败，请重试。') }
     finally { setBusy(false) }
   }
@@ -30,9 +30,11 @@ export function ElevenLabsControls({ onChanged, disabled = false }: { onChanged:
     <details className="text-body-sm">
       <summary className="cursor-pointer">{uiText('uploadSamplesToCreateAClonedVoice')}</summary>
       <div className="mt-3 grid gap-3">
-        <VoiceCloneForm onCreated={changed} />
+        <VoiceCloneForm onCreated={onChanged} />
       </div>
     </details>
     <p role="status" className="text-caption text-oxlyc-ink-60">{status}</p>
+    {/ElevenLabs HTTP (401|403)\b/.test(status) &&
+      <a className="text-caption underline" href="https://elevenlabs.io/app/developers/api-keys" target="_blank" rel="noreferrer">{uiText('elevenEditPermissions')}</a>}
   </fieldset>
 }

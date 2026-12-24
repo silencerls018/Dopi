@@ -73,7 +73,17 @@ export async function buildToolResultPayload(transport: McpTransport, toolName: 
   }
   const preview = ((toolName==='oxlyc_generate' && args.intent==='image' && args.blockingForVideoNodeId) ||
     (toolName===botShotTool.name && args.action==='generate')) ? await transport.shotPreview?.(args,result) : undefined
-  const payload: Record<string, unknown> = { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }, ...(preview ? [preview] : [])] }
+  // The assistant resumes by Dopi's delivery id. Vendor task ids and duplicated
+  // prompt/reference payloads belong only to the local generation record.
+  const scoped = transport.canvasTaskAuthorization && toolName === 'oxlyc_generate'
+  const receipt = scoped && result && typeof result === 'object' && 'assets' in result && Array.isArray(result.assets)
+    ? { ...result, assets: result.assets.map(asset => {
+        if (!asset || typeof asset !== 'object') return asset
+        const { id, type, url, text, assetId, width, height, model, downloadStatus } = asset
+        return { id, type, url, text, assetId, width, height, model, downloadStatus }
+      }) }
+    : result
+  const payload: Record<string, unknown> = { content: [{ type: 'text', text: JSON.stringify(receipt, null, scoped ? undefined : 2) }, ...(preview ? [preview] : [])] }
   const uiUri = TOOL_UI_RESOURCE[toolName]
   if (toolName === 'oxlyc_generate' && uiUri) {
     payload.structuredContent = {

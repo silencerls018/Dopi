@@ -111,7 +111,9 @@ function AudioDetails({ arrival, dismiss }: { arrival: AudioArrival; dismiss: ()
     : t(action === 'trim' ? 'assetLibrary.trim.savedTrim' : 'assetLibrary.trim.savedJoin', { category })
   const reveal = () => {
     const nav = arrival.tab?.closest('.canvas-category-navigation')
-    const request = new CustomEvent<AudioRevealTarget>(AUDIO_REVEAL_EVENT, { detail: { projectId, url }, cancelable: true })
+    const request = new CustomEvent<AudioRevealTarget>(AUDIO_REVEAL_EVENT, {
+      detail: { projectId, url, action, ...(action === 'trim' && tag && { preferredTag: tag }) }, cancelable: true,
+    })
     if (!nav?.isConnected || nav.dispatchEvent(request)) toast(t('assetLibrary.trim.locateFailed'), 'info')
     dismiss()
   }

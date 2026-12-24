@@ -64,8 +64,12 @@ export function useCanvasAgentConnections(selected: NativeCanvasAgent | null, ac
     finally { locks.current.delete(agent); update(agent, { pending: null }) }
   }, [api, connections, t, update])
 
-  const setup = useCanvasClientSetup(active, (agent, verify) => {
-    void Promise.resolve(reads.current.get(agent)).then(() => refresh(agent, verify))
+  const setup = useCanvasClientSetup(active, (agent, verify, accountChanged) => {
+    void Promise.resolve(reads.current.get(agent)).then(() => {
+      if (!alive.current) return
+      if (accountChanged) update(agent, { status: null, loginOpened: false })
+      return refresh(agent, verify)
+    })
   })
   const refreshVersions = async (client?: CanvasSetupClient) => {
     await setup.refresh(client)

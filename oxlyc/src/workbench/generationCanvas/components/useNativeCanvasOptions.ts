@@ -21,6 +21,17 @@ export function useNativeCanvasOptions(enabled: boolean, agent: NativeCanvasAgen
   const pending = React.useRef(new Map<NativeCanvasAgent, { promise: ReturnType<typeof readOptions>; skillsRevision: number; force: boolean }>())
   const runtimes = React.useRef(new Map<NativeCanvasAgent, Runtime>())
   const lastChecked = React.useRef(new Map<NativeCanvasAgent, number>())
+  const accountRevision = React.useRef(new Map<NativeCanvasAgent, number>())
+  const invalidateAccount = React.useCallback((client: NativeCanvasAgent) => {
+    accountRevision.current.set(client, (accountRevision.current.get(client) ?? 0) + 1)
+    pending.current.delete(client)
+    runtimes.current.delete(client)
+    lastChecked.current.delete(client)
+    if (client === agent) {
+      sequence.current++
+      setResult({ agent, runtime: null, refreshing: true, modelReadFailed: false, error: '' })
+    }
+  }, [agent])
   const skillsRevision = React.useRef(0)
   const busyRef = React.useRef(busy)
   busyRef.current = busy
@@ -42,6 +53,7 @@ export function useNativeCanvasOptions(enabled: boolean, agent: NativeCanvasAgen
   }, [enabled])
   const refresh = React.useCallback(async (force = true, modelsOnly = false) => {
     const request = ++sequence.current
+    const revision = accountRevision.current.get(agent)
     let operation = pending.current.get(agent)
     if (force && operation && !operation.force) {
       // A cached read cannot satisfy a later explicit connection check.
@@ -57,6 +69,7 @@ export function useNativeCanvasOptions(enabled: boolean, agent: NativeCanvasAgen
     setResult({ agent, runtime: runtimes.current.get(agent) || null, refreshing: true, modelReadFailed: false, error: '' })
     if (force && !modelsOnly) setImportError('')
     const [modelsResult, skillsResult] = await operation.promise
+    if (revision !== accountRevision.current.get(agent)) return null
     if (pending.current.get(agent) === operation) pending.current.delete(agent)
     // A switch back to a cached list should not postpone the next live read.
     if (operation.force || !lastChecked.current.has(agent)) lastChecked.current.set(agent, Date.now())
@@ -141,5 +154,5 @@ export function useNativeCanvasOptions(enabled: boolean, agent: NativeCanvasAgen
     ? [result.error, runtime?.previousModelsOnly && t('settings.connections.canvasAgents.previousModelsOnly'), importError].filter(Boolean).join(' ')
     : importError || (current ? result.error : '')
   return { runtime, skills, loading: refreshing && !runtime, refreshing, importing, deleting, modelReadFailed, unavailableStatus,
-    error, refresh, checkOnOpen, importSkill, deleteSkill, renameSkill }
+    error, refresh, invalidateAccount, checkOnOpen, importSkill, deleteSkill, renameSkill }
 }

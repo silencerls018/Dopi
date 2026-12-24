@@ -31,6 +31,12 @@ let pending: { bin: string; promise: Promise<Catalog> } | undefined;
 const loginProbe = new NativeAccountProbe<Awaited<ReturnType<typeof checkCodexLogin>>>(value => value.ok);
 const settingsPath = () => path.join(getSettingsRoot(), 'codex-agent.json');
 
+export function invalidateCodexAccount(): void {
+  loginProbe.invalidate();
+  cache = undefined;
+  pending = undefined;
+}
+
 export function normalizeCodexSettings(value: unknown): Settings {
   const input = value && typeof value === 'object' ? value as Record<string, unknown> : {};
   return { enabled: input.enabled === true, token: isQoderAgentToken(input.token) ? input.token : '',
@@ -87,12 +93,19 @@ export async function getCodexAgentStatus(options: Options = {}, force = false, 
     model: settings.model, reasoningEffort: settings.reasoningEffort, models: available.map(model => model.id), modelOptions: available };
 }
 export async function refreshCodexAgentModels(force = false, options: Options = {}) {
+  const assertCurrent = loginProbe.guard();
   const status = await getCodexAgentStatus(options, false, false, force);
+  assertCurrent();
   if (!status.loggedIn) return { ok: false as const, error: status.message, status };
-  try {
-    const { models: available, warning } = await models(status.resolvedPath, force, options.listModels);
-    return { ok: true as const, status: { ...status, message: warning, models: available.map(model => model.id), modelOptions: available } };
-  } catch (error) { return { ok: false as const, error: error instanceof Error ? error.message : String(error), status }; }
+  let catalog: Catalog;
+  try { catalog = await models(status.resolvedPath, force, options.listModels); }
+  catch (error) {
+    assertCurrent();
+    return { ok: false as const, error: error instanceof Error ? error.message : String(error), status };
+  }
+  assertCurrent();
+  const { models: available, warning } = catalog;
+  return { ok: true as const, status: { ...status, message: warning, models: available.map(model => model.id), modelOptions: available } };
 }
 async function applyCatalog(enabled: boolean, opened?: QoderAgentServerHandle) {
   const preparedKey = opened ? await prepareCatalogApiKey(CODEX_AGENT_VENDOR_KEY, { apiKey: opened.token, enabled: true }) : null;

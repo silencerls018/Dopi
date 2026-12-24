@@ -1,4 +1,7 @@
 {
+  "hermes-agent/agent/redaction/url.py": [
+    "56c8ce18445f355f16f39597f03400f31522bcd52aedf4caafa0c9d84e665d9b"
+  ],
   "Hermes/tests/acp_adapter/test_acp_logging_redaction.py": [
     "6eca5077c6adbea561aad22a37b512f1e1cf65172c9fd246951595eade82428c"
   ],

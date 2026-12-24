@@ -1,48 +1,29 @@
+import { activeElevenCli, clearElevenVoiceCache } from './elevenAccount';
 import crypto from "node:crypto";
-import fs from 'node:fs';
-import path from "node:path";
 import { findNonHeaderSafeChar, isJsonRecord, nowIso, type JsonRecord } from "../jsonUtils";
 import { imageTaskKindsForModel, type ImageTaskKind } from "./imageTaskKinds";
 import { filterLibtvImageDirectory } from './libtvImageDirectory';
 import { isCatalogVendorConnected } from '../shared/catalogVendorConnection';
 import { sanitizeName } from "../projects/repository";
-import { writeJsonFileAtomic } from "../jsonFile";
-import { CATALOG_FILE, getSettingsRoot, readJson } from "../runtimePaths";
+import { readJson } from "../runtimePaths";
 import { type ApiKeyRecord, decryptApiKeyRecord, isSafeStorageAvailable, makeApiKeyRecordFromPlain, cacheApiKeyRecords } from "./secrets";
 import { humanizeModelKey } from "./modelLabel";
 import { applyBuiltinSeeds, applySixhomeSeeds } from "./seedBuiltins";
-import { migrateRelayImageEditProtocols } from "./relayImageEditMigration";
-import { migrateRelayVideoImageToVideo } from "./relayVideoI2vMigration";
-import { migrateRelayImageEditCapability, migrateRelayParamMaps } from "./relayLegacyMigrations";
+import { catalogPath, defaultCatalog, migrateCatalogForward, writeCatalog } from "./catalogPersistence";
+import { extractLegacyStages, normalizeEnabled, normalizeProviderKind } from "./catalogNormalization";
 import type { AiSdkProviderKind, BillingModelKind, CatalogState, HttpOperation, Mapping, Model, ProfileKind, Vendor } from "./types";
 import { CURRENT_CATALOG_VERSION } from "./types";
 import { applyModelEnabledChanges, type ModelEnabledChange } from './modelEnabledChanges';
 import { projectRunningHubModelAccess } from './runninghubAccess';
 import { resolveCatalogTextApi, textApiSelection } from './generalApiRuntime';
-import { migrateDocumentedAdapters, migrateDocumentedParameterControls } from './documentedAdapterMigration';
 import type { TextApiRef } from './textApiSelectionContract';
 
+export { normalizeProviderKind } from "./catalogNormalization";
 // 各版 relay 迁移各住独立模块（R9 分层：迁移与读写盘/事务无关）。这里只做接线 + 再导出，
 // 测试与既有调用方按原路径 import 不变。
 export { migrateRelayImageEditProtocols } from "./relayImageEditMigration";
 export { migrateRelayVideoImageToVideo } from "./relayVideoI2vMigration";
 export { migrateRelayImageEditCapability, migrateRelayParamMaps } from "./relayLegacyMigrations";
-
-function catalogPath(): string {
-  return path.join(getSettingsRoot(), CATALOG_FILE);
-}
-
-function defaultCatalog(): CatalogState {
-  // v0.8: empty catalog. Fresh users add their own models via the Wizard.
-  // No more phantom seed entries (chatfire/sora/gpt-4o-mini) that have no keys.
-  return {
-    version: CURRENT_CATALOG_VERSION,
-    vendors: [],
-    models: [],
-    mappings: [],
-    apiKeysByVendor: {},
-  };
-}
 
 export function readCatalog(): CatalogState {
   const parsed = readJson<CatalogState | null>(catalogPath(), null);
@@ -66,6 +47,7 @@ export function readCatalog(): CatalogState {
     ...migrated,
     vendors: migrated.vendors.map((vendor) => ({
       ...vendor,
+      elevenCli: vendor.key === "elevenlabs" ? activeElevenCli(migrated) : undefined,
       providerKind: normalizeProviderKind(vendor.providerKind),
       hasApiKey: Boolean(apiKeysByVendor[vendor.key]?.apiKey && apiKeysByVendor[vendor.key]?.enabled !== false),
     })),
@@ -84,190 +66,6 @@ export function ensureBuiltinModelSeeds(vendor?: "sixhome"): void {
   const apply = vendor === "sixhome" ? applySixhomeSeeds : applyBuiltinSeeds;
   const { state, changed } = apply(base, new Date().toISOString());
   if (!current || changed) writeCatalog(state);
-}
-
-/**
- * Convert one legacy mapping payload into a `{create, query}` pair, handling:
- *  - bare op: `{method, path, headers, body}` → treat as create
- *  - v2 envelope: `{version: "v2", create: {default: op}, query: {default: op}}`
- *    → unwrap both stages
- * Returns whatever is recognizable; the caller merges across rows.
- */
-function extractLegacyStages(raw: unknown): { create?: HttpOperation; query?: HttpOperation; statusMapping?: Record<string, string[]> } {
-  if (!isJsonRecord(raw)) return {};
-  const out: { create?: HttpOperation; query?: HttpOperation; statusMapping?: Record<string, string[]> } = {};
-  const opFrom = (v: unknown): HttpOperation | undefined => {
-    if (!isJsonRecord(v)) return undefined;
-    const inner = isJsonRecord(v.default) ? v.default : v;
-    if (typeof inner.method === "string" && typeof inner.path === "string") return inner as unknown as HttpOperation;
-    return undefined;
-  };
-  // Bare op first — a legacy {method, path, headers, body, query} row has its
-  // own `query` field (HTTP query params), so envelope detection by the
-  // presence of `raw.query` is wrong. Only unwrap an envelope when the marker
-  // `version === "v2"` is present or `raw.create` is itself an op.
-  if (typeof raw.method === "string" && typeof raw.path === "string") {
-    out.create = raw as unknown as HttpOperation;
-  } else if (raw.version === "v2" || opFrom(raw.create) || opFrom(raw.query)) {
-    const c = opFrom(raw.create);
-    const q = opFrom(raw.query);
-    if (c) out.create = c;
-    if (q) out.query = q;
-    if (isJsonRecord(raw.status_mapping)) out.statusMapping = raw.status_mapping as Record<string, string[]>;
-  }
-  return out;
-}
-
-function normalizeLegacyMappings(rawMappings: unknown): Mapping[] {
-  const list = Array.isArray(rawMappings) ? rawMappings : [];
-  const grouped = new Map<string, Mapping>();
-  for (const item of list) {
-    if (!isJsonRecord(item)) continue;
-    const vendorKey = String(item.vendorKey || "").trim();
-    const taskKind = (item.taskKind as ProfileKind) || "chat";
-    if (!vendorKey) continue;
-    const key = `${vendorKey}|${taskKind}`;
-    const existing = grouped.get(key);
-    const name = String(item.name || "");
-    const isQueryRow = /\bquery\b/i.test(name);
-    const fromRequest = extractLegacyStages(item.requestMapping);
-    const fromResponse = extractLegacyStages(item.responseMapping);
-    // If the row's name says "query" but the legacy op landed in `create`,
-    // promote it to `query` — those old rows stored a single op regardless of stage.
-    const stages: { create?: HttpOperation; query?: HttpOperation; statusMapping?: Record<string, string[]> } = {};
-    for (const stage of [fromRequest, fromResponse]) {
-      if (stage.create && isQueryRow && !stage.query) {
-        stages.query = stages.query || stage.create;
-      } else {
-        if (stage.create) stages.create = stages.create || stage.create;
-        if (stage.query) stages.query = stages.query || stage.query;
-      }
-      if (stage.statusMapping) stages.statusMapping = { ...(stages.statusMapping || {}), ...stage.statusMapping };
-    }
-    const baseName = name.replace(/\s*\((create|query)\)\s*$/i, "").trim() || taskKind;
-    const id = String(item.id || "").trim() || `mapping-${crypto.randomUUID()}`;
-    const createdAt = String(item.createdAt || nowIso());
-    if (!existing) {
-      if (!stages.create && !stages.query) continue; // unsalvageable
-      grouped.set(key, {
-        id,
-        vendorKey,
-        taskKind,
-        name: baseName,
-        enabled: normalizeEnabled(item.enabled, true),
-        create: stages.create || (stages.query as HttpOperation), // create is required; fall back if only query was salvageable
-        ...(stages.query ? { query: stages.query } : {}),
-        ...(stages.statusMapping ? { statusMapping: stages.statusMapping } : {}),
-        createdAt,
-        updatedAt: nowIso(),
-      });
-    } else {
-      // Merge: keep first row's create, fill in query from any later row.
-      if (!existing.query && stages.query) existing.query = stages.query;
-      if (!existing.query && stages.create && isQueryRow) existing.query = stages.create;
-      if (stages.statusMapping) existing.statusMapping = { ...(existing.statusMapping || {}), ...stages.statusMapping };
-      existing.updatedAt = nowIso();
-    }
-  }
-  return Array.from(grouped.values());
-}
-
-/**
- * In-place forward migration. Unknown future versions fall back to defaults.
- * Always returns a state at CURRENT_CATALOG_VERSION.
- */
-function migrateCatalogForward(state: CatalogState): CatalogState {
-  let s = state;
-
-  if (!s.version || (s.version as number) < 1) {
-    // Garbled state — fall back to defaults rather than risk corruption.
-    return defaultCatalog();
-  }
-
-  if (s.version === 1) {
-    // v1 → v2: tag remaining plaintext records for a later keyring upgrade.
-    const apiKeysByVendor: Record<string, ApiKeyRecord> = {};
-    for (const [k, rec] of Object.entries(s.apiKeysByVendor || {})) {
-      apiKeysByVendor[k] = { ...rec, enc: rec.enc || "plain" };
-    }
-    s = { ...s, version: 2, apiKeysByVendor };
-    writeCatalog(s);
-  }
-
-  if (s.version === 2) {
-    // v2 → v3: collapse legacy {requestMapping,responseMapping} into flat
-    // {create,query}. Handles three legacy shapes — bare op, v2 envelope, and
-    // split create/query rows — and dedupes by (vendorKey, taskKind).
-    s = { ...s, version: 3, mappings: normalizeLegacyMappings(s.mappings) };
-    writeCatalog(s);
-  }
-
-  if (s.version === 3) {
-    // v3 → v4: 给用户自建中转的旧图像/视频 op 补 paramMap（铁律翻译层），修「档案中性化后比例/清晰度
-    // 发不出去」。只碰非内置 vendor 的 OpenAI 兼容 relay op（见 migrateRelayParamMaps）。
-    const { mappings } = migrateRelayParamMaps(s.mappings);
-    s = { ...s, version: 4, mappings };
-    writeCatalog(s);
-  }
-
-  if (s.version === 4) {
-    // v4 → v5: 存量中转 image 条目补图生图能力（image_edit mapping + supportsReferenceImages +
-    // 老标准参数升级）。此前这些字段只在新接入写，老条目要「删了重加」——迁移根治（见
-    // migrateRelayImageEditCapability 注释 + docs/plan/2026-07-06-i2i-reference-reliability.md）。
-    const migrated = migrateRelayImageEditCapability(s);
-    s = { ...migrated.state, version: 5 };
-    writeCatalog(s);
-  }
-
-  if (s.version === 5) {
-    // v5 → v6：同一中转的不同图片模型按真实 image_edit 协议精确分流；存量 Grok 自动修复，无需删后重加。
-    const migrated = migrateRelayImageEditProtocols(s);
-    s = { ...migrated.state, version: 6 };
-    writeCatalog(s);
-  }
-
-  if (s.version === 6) {
-    // v6 → v7：**重跑**协议分流。v6 迁移跑在「gpt-image/dall-e-2 还没接 OpenAI multipart edits」之前，
-    // 故存量 gpt-image-2 等被留在 chat/completions（图生图在只认 /v1/images/edits 的中转站接不上）。
-    // migrateRelayImageEditProtocols 幂等，重跑即按新智能默认把 gpt-image/dall-e-2 升到 multipart。
-    // 无版本 bump 就不会重跑（v6 已是终版）——所以必须 bump 到 v7 强制存量用户也升级。
-    const migrated = migrateRelayImageEditProtocols(s);
-    s = { ...migrated.state, version: 7 };
-    writeCatalog(s);
-  }
-
-  if (s.version === 7) {
-    // v7 → v8：存量中转 video 条目补「图生视频」通道（image_to_video mapping）。接入路径此前只建
-    // text_to_video，视频节点一连参考图就报「没有配置图生视频通道 · 请删除后重新接入」——而重接
-    // 也不会建（根因在接入路径，已同 commit 修）。迁移让存量直接可用，不必删了重加。
-    const migrated = migrateRelayVideoImageToVideo(s);
-    s = { ...migrated.state, version: 8 };
-    writeCatalog(s);
-  }
-
-  if (s.version === 8) {
-    try { fs.copyFileSync(catalogPath(), catalogPath() + '.pre-v9.backup', fs.constants.COPYFILE_EXCL); }
-    catch (error) { if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error; }
-    s = { ...migrateDocumentedAdapters(s), version: 9 };
-    writeCatalog(s);
-  }
-
-  if (s.version === 9) {
-    try { fs.copyFileSync(catalogPath(), catalogPath() + '.pre-v10.backup', fs.constants.COPYFILE_EXCL); }
-    catch (error) { if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error; }
-    s = { ...migrateDocumentedParameterControls(s), version: 10 };
-    writeCatalog(s);
-  }
-
-  if ((s.version as number) > CURRENT_CATALOG_VERSION) {
-    // Newer file than this app understands — return it untouched so it stays
-    // readable, and let `writeCatalog` REFUSE any write back (read-only guard).
-    // This actually enforces "don't downgrade" instead of only warning about it.
-    console.warn(`[catalog] file version ${s.version} > app version ${CURRENT_CATALOG_VERSION}; read-only (writes refused)`);
-    return s;
-  }
-
-  return s;
 }
 
 /** Call after app.ready, before the first synchronous catalog consumer. */
@@ -301,30 +99,6 @@ export async function initializeCatalogKeys(upgradePlaintext = false): Promise<v
   }
 }
 
-/**
- * 只读保护（P1·修高版本静默降级根因）：写盘前先看磁盘当前文件的版本——若它高于本应用
- * 理解的 CURRENT_CATALOG_VERSION，则**拒绝写回**（抛错），绝不把更新版应用写入的新字段
- * 以当前形状压扁丢弃。保护设在唯一写盘 choke point，覆盖所有 upsert/delete/import，而非
- * 逐函数堵症状。读路径不调它 → 高版本文件仍可读、可用。
- */
-function onDiskCatalogVersion(): number | null {
-  const parsed = readJson<CatalogState | null>(catalogPath(), null);
-  const v = parsed?.version;
-  return typeof v === "number" ? v : null;
-}
-
-function writeCatalog(state: CatalogState): CatalogState {
-  const diskVersion = onDiskCatalogVersion();
-  if (diskVersion != null && diskVersion > CURRENT_CATALOG_VERSION) {
-    throw new Error(
-      `[catalog] refusing to write: on-disk version ${diskVersion} > app version ${CURRENT_CATALOG_VERSION} (read-only to avoid silent downgrade). Update the app to edit this catalog.`,
-    );
-  }
-  writeJsonFileAtomic(catalogPath(), state);
-  void cacheApiKeyRecords("catalog", Object.values(state.apiKeysByVendor || {}));
-  return state;
-}
-
 export function setDefaultTextApi(ref: TextApiRef & { reasoningEffort?: string }, applyToBots = false): void {
   const state = readCatalog();
   if (!resolveCatalogTextApi(state, ref)) throw new Error('所选文本 API 不可用，请检查模型、平台开关和密钥');
@@ -338,14 +112,6 @@ export function migrateLegacyDefaultTextApi(ref: TextApiRef): void {
   const state = readCatalog();
   if (state.legacyTextApiMigrated || state.defaultTextModelSource === 'user') return;
   writeCatalog({ ...state, defaultTextModel: ref, defaultTextModelSource: 'user', legacyTextApiMigrated: true });
-}
-
-function normalizeEnabled(value: unknown, fallback = true): boolean {
-  return typeof value === "boolean" ? value : fallback;
-}
-
-export function normalizeProviderKind(value: unknown, fallback: AiSdkProviderKind = "openai-compatible"): AiSdkProviderKind {
-  return value === "anthropic" || value === "openai-compatible" || value === "openai-responses" ? value : fallback;
 }
 
 function filterByParams<T extends { vendorKey?: string; kind?: BillingModelKind; enabled?: boolean; taskKind?: ProfileKind }>(
@@ -424,6 +190,7 @@ export function getModelCatalogHealth(): unknown {
   const executableModels = enabledModels.filter((model) => {
     const vendor = state.vendors.find((item) => item.key === model.vendorKey);
     const apiKey = state.apiKeysByVendor[model.vendorKey];
+    if (vendor?.elevenCli) return model.kind === "audio" && isCatalogVendorConnected(vendor);
     return Boolean(vendor?.enabled && (vendor.authType === "none" || (apiKey?.enabled && apiKey.apiKey)));
   });
   const byKind = (["text", "image", "video", "audio"] as BillingModelKind[]).map((kind) => ({
@@ -440,6 +207,8 @@ export function getModelCatalogHealth(): unknown {
     const apiKey = state.apiKeysByVendor[model.vendorKey];
     if (!vendor?.enabled) {
       issues.push({ code: "vendor_disabled", severity: "error", message: `Vendor disabled: ${model.vendorKey}`, vendorKey: model.vendorKey, modelKey: model.modelKey, kind: model.kind });
+    } else if (vendor.elevenCli) {
+      if (!isCatalogVendorConnected(vendor)) issues.push({ code: "vendor_login_required", severity: "error", message: "请重新登录 ElevenLabs CLI。", vendorKey: model.vendorKey, modelKey: model.modelKey, kind: model.kind });
     } else if (vendor.authType !== "none" && !apiKey?.apiKey) {
       issues.push({ code: "vendor_api_key_missing", severity: "error", message: `API key missing: ${model.vendorKey}`, vendorKey: model.vendorKey, modelKey: model.modelKey, kind: model.kind });
     }
@@ -509,6 +278,8 @@ export function deleteModelCatalogVendor(key: string): void {
   state.vendors = state.vendors.filter((vendor) => vendor.key !== key);
   state.models = state.models.filter((model) => model.vendorKey !== key);
   state.mappings = state.mappings.filter((mapping) => mapping.vendorKey !== key);
+  // Removing the adapter must not reactivate an old workbench key behind a CLI user's back.
+  if (key === "elevenlabs" && state.elevenConnection) state.elevenConnection = { mode: state.elevenConnection.mode };
   delete state.apiKeysByVendor[key];
   writeCatalog(state);
 }
@@ -543,6 +314,8 @@ export async function prepareCatalogApiKey(vendorKey: string, payload: unknown):
 
 function applyApiKeyUpsert(state: CatalogState, record: ApiKeyRecord): void {
   const existing = state.apiKeysByVendor[record.vendorKey];
+  if (record.vendorKey === "elevenlabs" && !activeElevenCli(state) && existing &&
+      decryptApiKeyRecord(existing) !== decryptApiKeyRecord(record)) clearElevenVoiceCache(state);
   record.createdAt = existing?.createdAt || record.createdAt;
   state.apiKeysByVendor[record.vendorKey] = record;
 }
@@ -569,6 +342,7 @@ export function clearModelCatalogVendorApiKey(vendorKey: string): unknown {
   const key = String(vendorKey || "").trim();
   const t = nowIso();
   pendingKeySaves.delete(key);
+  if (key === "elevenlabs" && !activeElevenCli(state)) clearElevenVoiceCache(state);
   delete state.apiKeysByVendor[key];
   writeCatalog(state);
   return { vendorKey: key, hasApiKey: false, enabled: false, createdAt: t, updatedAt: t };
@@ -645,10 +419,10 @@ export function deleteModelCatalogModel(vendorKey: string, modelKey: string): vo
 export function deleteModelCatalogModels(targets: Array<{ vendorKey: string; modelKey: string }>): void {
   const list = Array.isArray(targets) ? targets : [];
   if (list.length === 0) return;
-  const keySet = new Set(list.map((t) => `${String(t?.vendorKey ?? "")} ${String(t?.modelKey ?? "")}`));
+  const keySet = new Set(list.map((t) => `${String(t?.vendorKey ?? "")}\u0000${String(t?.modelKey ?? "")}`));
   const state = readCatalog();
-  state.models = state.models.filter((model) => !keySet.has(`${model.vendorKey} ${model.modelKey}`));
-  state.mappings = state.mappings.filter((mapping) => !mapping.modelKey || !keySet.has(`${mapping.vendorKey} ${mapping.modelKey}`));
+  state.models = state.models.filter((model) => !keySet.has(`${model.vendorKey}\u0000${model.modelKey}`));
+  state.mappings = state.mappings.filter((mapping) => !mapping.modelKey || !keySet.has(`${mapping.vendorKey}\u0000${mapping.modelKey}`));
   writeCatalog(state);
 }
 
@@ -710,11 +484,12 @@ export function deleteModelCatalogMapping(id: string): void {
 export function exportModelCatalogPackage(params?: unknown): unknown {
   const state = readCatalog();
   const includeApiKeys = Boolean((params as JsonRecord | undefined)?.includeApiKeys);
+  if (activeElevenCli(state)) clearElevenVoiceCache(state);
   return {
     version: "desktop-local-v1",
     exportedAt: nowIso(),
     vendors: state.vendors.map((vendor) => ({
-      vendor,
+      vendor: { ...vendor, elevenCli: undefined },
       // Export carries plaintext keys for portability; re-import will re-encrypt on the target machine.
       ...(includeApiKeys && state.apiKeysByVendor[vendor.key]?.apiKey
         ? { apiKey: { apiKey: decryptApiKeyRecord(state.apiKeysByVendor[vendor.key]), enabled: state.apiKeysByVendor[vendor.key].enabled } }

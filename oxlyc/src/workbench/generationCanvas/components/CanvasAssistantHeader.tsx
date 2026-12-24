@@ -9,29 +9,40 @@ import { canvasChatAgents } from '../agent/nativeCanvasAgents'
 import type { NativeCanvasAgent } from '../agent/nativeCanvasClient'
 import { getCanvasAssistantConnection, useCanvasAssistantTurn } from '../agent/canvasAssistantTurn'
 
-export function CanvasAssistantHeader({ disabled, projectId, roleId, onNewConversation, onCollapse, onPreviewHistory, mode = 'hermes', onModeChange, agent = 'codex', onAgentChange, connectionSettings, doubaoAccount, doubaoAccountSwitching, portrait }: {
+export function CanvasAssistantHeader({ disabled, projectId, roleId, onNewConversation, onCollapse, onPreviewHistory, mode = 'hermes', onModeChange, agent = 'codex', onAgentChange, connectionSettings, accountActions, doubaoAccount, doubaoAccountSwitching, portrait }: {
   disabled: boolean; projectId: string; roleId: string; onNewConversation: () => void; onCollapse: () => void
   onPreviewHistory: (thread: ConversationThread | null) => void
   mode?: CanvasAssistantRuntimeMode; onModeChange?: (mode: CanvasAssistantRuntimeMode) => void
   agent?: NativeCanvasAgent; onAgentChange?: (agent: NativeCanvasAgent) => void
   connectionSettings?: React.ReactNode
+  accountActions?: React.ReactNode
   portrait?: React.ReactNode
   doubaoAccount?: string; doubaoAccountSwitching?: boolean
 }): JSX.Element {
   const { t } = useTranslation()
+  const platformNote = t('settings.connections.canvasAgents.windowsOnly')
   const [open, setOpen] = React.useState(false)
   const [agentsOpen, setAgentsOpen] = React.useState(false)
   const headerRef = React.useRef<HTMLElement>(null)
   const agentTriggerRef = React.useRef<HTMLButtonElement>(null)
+  const agentMenuRef = React.useRef<HTMLDivElement>(null)
   const agentMenuId = React.useId()
   const turnState = useCanvasAssistantTurn()
   const selectedAgent = canvasChatAgents.find(choice => choice.id === agent)!
   React.useEffect(() => { setOpen(false); setAgentsOpen(false) }, [disabled, mode, agent])
   React.useEffect(() => {
     if (!agentsOpen && !open) return
-    const dismiss = (event: PointerEvent) => { if (!headerRef.current?.contains(event.target as Node)) { setAgentsOpen(false); setOpen(false) } }
+    const dismiss = (event: Event) => {
+      const node = event.target as Node
+      if (!agentMenuRef.current?.contains(node) && !agentTriggerRef.current?.contains(node)) setAgentsOpen(false)
+      if (!headerRef.current?.contains(node)) setOpen(false)
+    }
     document.addEventListener('pointerdown', dismiss)
-    return () => document.removeEventListener('pointerdown', dismiss)
+    document.addEventListener('focusin', dismiss)
+    return () => {
+      document.removeEventListener('pointerdown', dismiss)
+      document.removeEventListener('focusin', dismiss)
+    }
   }, [agentsOpen, open])
   React.useSyncExternalStore(subscribeConversations, getConversationsRevision, getConversationsRevision)
   const currentId = getActiveConversationId('generation')
@@ -64,16 +75,19 @@ export function CanvasAssistantHeader({ disabled, projectId, roleId, onNewConver
           onClick={() => { setOpen(false); if (mode !== 'native') { setAgentsOpen(false); onModeChange('native') } else if (onAgentChange) setAgentsOpen(!agentsOpen) }}>{selectedAgent.logo ? <img src={selectedAgent.logo} alt="" /> : <IconSparkles size={16} />}<span>{selectedAgent.name}</span></button>
       </div>
     </div> : null}
-    {agentsOpen ? <div className="canvas-assistant__agent-menu" id={agentMenuId} role="dialog" aria-label="选择本机智能体">
-      <div className="canvas-assistant__agent-menu-heading"><strong>本机智能体</strong><span>选择这次一起工作的助手</span></div>
+    {agentsOpen ? <div className="canvas-assistant__agent-menu" ref={agentMenuRef} id={agentMenuId} role="dialog" aria-label="选择本机智能体">
+      <div className="canvas-assistant__agent-menu-heading"><strong>{t('settings.connections.canvasAgents.account.agents')}</strong>
+        <WorkbenchIconButton label={t('settings.connections.canvasAgents.account.closePicker')} icon={<IconX size={16} />} onClick={() => { setAgentsOpen(false); agentTriggerRef.current?.focus() }} />
+      </div>
       <div className="canvas-assistant__agent-grid">{canvasChatAgents.map(choice => <button type="button" key={choice.id}
-        className="canvas-assistant__agent-option" aria-label={choice.name + (choice.supported ? '' : '，待接入')} aria-pressed={choice.id === agent}
+        className="canvas-assistant__agent-option" aria-label={choice.name + (choice.supported ? '' : '，' + platformNote)} aria-pressed={choice.id === agent}
         disabled={!choice.supported || disabled} onClick={() => { if (choice.supported) { onAgentChange?.(choice.id); setAgentsOpen(false); agentTriggerRef.current?.focus() } }}>
         <span className="canvas-assistant__agent-logo" data-agent={choice.id}>{choice.logo ? <img src={choice.logo} alt="" /> : <IconSparkles size={30} />}</span>
         <span className="canvas-assistant__agent-name">{choice.name}</span>
-        {'source' in choice ? <small>{choice.source}</small> : choice.supported ? null : <small>待接入</small>}
+        {'source' in choice ? <small>{choice.source}</small> : choice.supported ? null : <small>{platformNote}</small>}
         {choice.id === agent ? <IconCheck className="canvas-assistant__agent-check" size={13} aria-label="已选择" /> : null}
       </button>)}</div>
+      {accountActions}
     </div> : null}
     {open ? <div className="canvas-assistant__history" role="dialog" aria-label="会话历史" onKeyDown={e => { if (e.key === 'Escape') setOpen(false) }}>
       <div className="canvas-assistant__history-heading"><strong>会话历史</strong><WorkbenchIconButton label="关闭历史" icon={<IconX size={14} />} onClick={() => setOpen(false)} /></div>

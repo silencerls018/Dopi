@@ -41,10 +41,10 @@ it('starts the actual library workflow with one source, never mixes bound nodes 
   expect(node).not.toContain('attachmentId')
   for (const request of [file, node]) {
     for (const term of [DRAMA_ANALYSIS_TOOL, 'start', 'taskId', 'submit', 'recovery', 'published']) expect(request).toContain(term)
-    expect(request).toContain('宿主已显示写词选择卡时结束本轮')
-    expect(request).toContain('不要复述选项、内部参数或重试过程')
-    expect(request).toContain('仅在宿主要求用文字询问时逐行列出选项')
-    expect(request).not.toContain('oxlyc_add_nodes')
+    expect(request.split('\n')[0]).toBe('请拆资产，将本轮剧本的角色、场景、道具及场次关联交付到当前项目全剧资产库。')
+    for (const term of ['自动入库', '不问写词 Skill', '新卡提示词留空', '不重建任务', 'complete=true', 'nextOffset 大于当前 offset', '不生成媒体'])
+      expect(request).toContain(term)
+    expect(request).not.toMatch(/oxlyc_add_nodes|写词选择卡|等待用户选择|逐行列出选项/)
   }
 })
 

@@ -2,12 +2,20 @@ import React from 'react'
 import { NodeAddMenu } from '../CanvasToolbar'
 import { useCanvasContextNodeMenu } from '../useCanvasContextNodeMenu'
 import { useCanvasContextUpload } from '../useCanvasContextUpload'
+import { handleCanvasStageDrop } from '../canvasStageDrop'
+import { mediaDropHandlers } from '../../../assets/mediaDropHandlers'
+import type { AssetBrowserTab } from '../../../assets/assetBrowserModel'
+import type { AudioRevealTarget } from '../../../assets/audioSaveFeedback'
+import type { CanvasMediaImportOptions } from '../../adapters/assetImportAdapter'
+import { useProjectCanvasStore } from '../../../project/projectCanvasStore'
 import { categoryCreationKinds } from '../../model/categoryCreationPolicy'
 import { useGenerationCanvasStore } from '../../store/generationCanvasStore'
 
 /** The audio library uses the same blank-canvas menu and import path as its creation canvas. */
-export function useAudioBoardCreation({ enabled, stageRef, zoomRef, offsetRef, clearSelection, onCreated }: {
+export function useAudioBoardCreation({ enabled, stageRef, zoomRef, offsetRef, clearSelection, onCreated, filter, onImported }: {
   enabled: boolean
+  filter: AssetBrowserTab
+  onImported?: (target: AudioRevealTarget) => void
   stageRef: React.RefObject<HTMLDivElement>
   zoomRef: React.MutableRefObject<number>
   offsetRef: React.MutableRefObject<{ x: number; y: number }>
@@ -15,9 +23,27 @@ export function useAudioBoardCreation({ enabled, stageRef, zoomRef, offsetRef, c
   onCreated: () => void
 }) {
   const context = useCanvasContextNodeMenu({ readOnly: !enabled, stageRef, zoomRef, offsetRef, clearSelection, pendingConnectionSourceId: null })
-  const upload = useCanvasContextUpload('audio')
+  const mediaImport: CanvasMediaImportOptions = {
+    audioTag: filter === 'music' || filter === 'voice' || filter === 'sound' ? filter : undefined,
+    onMediaImported(ids) {
+      // The board unmounts on category, filter, scene or project changes. Never pull the user back.
+      if (!enabled || !onImported || !stageRef.current?.isConnected) return
+      const projectId = useProjectCanvasStore.getState().projectId
+      const requested = new Set(ids)
+      const urls = useGenerationCanvasStore.getState().nodes.flatMap(({ id, result }) =>
+        requested.has(id) && result?.type === 'audio' && result.url ? [result.url] : [])
+      if (urls.length) onImported({ projectId, url: urls[0], urls, action: 'upload' })
+    },
+  }
+  const upload = useCanvasContextUpload('audio', mediaImport)
   const blankPointer = React.useRef<number | null>(null)
   const { contextNodeMenu: menu, setContextNodeMenu } = context
+  const dropHandlers = enabled ? mediaDropHandlers<HTMLDivElement>(event => {
+    setContextNodeMenu(null)
+    handleCanvasStageDrop(event, {
+      readOnly: false, activeCategoryId: 'audio', offset: offsetRef.current, zoom: zoomRef.current, mediaImport,
+    })
+  }, { acceptReferences: true }) : undefined
   React.useEffect(() => {
     if (!menu) return
     const root = stageRef.current?.querySelector<HTMLElement>('[data-audio-creation-menu]')
@@ -48,7 +74,7 @@ export function useAudioBoardCreation({ enabled, stageRef, zoomRef, offsetRef, c
     onCreated()
     requestAnimationFrame(() => window.dispatchEvent(new CustomEvent('oxlyc-focus-generation-node', { detail: { nodeId: node.id } })))
   }
-  return { ...context,
+  return { ...context, dropHandlers,
     prepareContextMenuPointerDown: (event: React.PointerEvent<HTMLDivElement>) => {
       blankPointer.current = event.pointerId
       return context.prepareContextMenuPointerDown(event)

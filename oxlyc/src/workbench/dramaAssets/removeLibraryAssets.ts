@@ -4,6 +4,7 @@ import type { DramaGenerationRecord, DramaReferenceOverrides } from './generatio
 import type { DramaImageBatch } from './generationBatchPersistence'
 import type { LibraryDocument } from './librarySession'
 import type { DramaAsset, DramaLibrary } from './model'
+import { mapPendingImageWritings } from './generationPreviewStore'
 
 function omitKeys<T>(rows: Record<string, T>, ids: Set<string>) {
   return Object.fromEntries(Object.entries(rows).filter(([id]) => !ids.has(id)))
@@ -110,21 +111,22 @@ export function removeLibraryAssets(doc: LibraryDocument, ids: readonly string[]
   }
   for (const id of protectedIds) if (generating?.has(id) || hasReceipt(doc.generation[id]))
     throw Error('请先完成或找回这项资产及关联资产的生图任务，再删除。')
-  let pendingImageWriting = doc.pendingImageWriting
-  if (pendingImageWriting) {
+  const cleaned = mapPendingImageWritings(doc, pendingImageWriting => {
     const { context, ready } = pendingImageWriting
     const stale = new Set(affected)
     for (const overrides of [context.referenceOverrides, context.outfitReferences, ready?.referenceOverrides, ready?.outfitReferences])
       addAffectedOverrides(stale, removed, overrides)
     if ([...context.ids, ...context.initialIds, ...(ready?.prompts.map(([id]) => id) ?? [])].some(id => stale.has(id)))
-      pendingImageWriting = undefined
-  }
+      return undefined
+    return pendingImageWriting
+  })
   const source = doc.skillSource
   const skillSource = source && Array.isArray(source.raw?.dopi_asset_supplements)
     ? { ...source, raw: { ...source.raw, dopi_asset_supplements: library.supplements ?? [] } } : source
-  return { ...doc, library, skillSource, layout: omitKeys(doc.layout, removed),
+  return { ...cleaned, library, skillSource, layout: omitKeys(doc.layout, removed),
     candidateReviewChoices: doc.candidateReviewChoices && omitKeys(doc.candidateReviewChoices, removed),
     preparedImageWriting: doc.preparedImageWriting && omitKeys(doc.preparedImageWriting, affected),
     preparedImageWritingBySkill: doc.preparedImageWritingBySkill && omitKeys(doc.preparedImageWritingBySkill, affected),
-    pendingImageWriting, generationBatches: doc.generationBatches && generationBatches }
+    generationTextDrafts: doc.generationTextDrafts && omitKeys(doc.generationTextDrafts, affected),
+    generationBatches: doc.generationBatches && generationBatches }
 }

@@ -40,6 +40,7 @@ export type AudioTaskInput = {
   projectId: string;
   nodeId: string;
   mapping: Mapping | null;
+  onBytes?: (delta: number) => void;
 };
 
 export async function runAudioTask(input: AudioTaskInput): Promise<TaskResult> {

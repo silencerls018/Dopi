@@ -13,7 +13,7 @@ vi.mock('../../catalog/catalogStore', () => ({
   }),
 }));
 vi.mock('../hermes/roleProfileSync', () => ({ syncGeneralApiRuntimeToMainProfile: () => undefined }));
-import { configureCodexAgent, getCodexAgentStatus, normalizeCodexSettings, readCodexAgentSettings, refreshCodexAgentModels, setCodexAgentEnabled } from './service';
+import { configureCodexAgent, getCodexAgentStatus, invalidateCodexAccount, normalizeCodexSettings, readCodexAgentSettings, refreshCodexAgentModels, setCodexAgentEnabled } from './service';
 const checkLogin = async () => ({ ok: true as const });
 const listModels = async () => [{ id: 'recommended', name: 'Recommended', isDefault: true, defaultReasoningEffort: 'low', supportedReasoningEfforts: [{ reasoningEffort: 'low' }] },
   { id: 'selected', name: 'Selected', defaultReasoningEffort: 'medium', supportedReasoningEfforts: [{ reasoningEffort: 'low' }, { reasoningEffort: 'high' }] }];
@@ -30,6 +30,28 @@ afterEach(async () => {
   if (previous === undefined) delete process.env.OXLYC_SETTINGS_DIR; else process.env.OXLYC_SETTINGS_DIR = previous;
 });
 describe('Codex general text lifecycle', () => {
+  it('forgets login, cached models and an unfinished catalog read when accounts change on the same client', async () => {
+    const login = vi.fn(checkLogin);
+    let release!: () => void;
+    const list = vi.fn(listModels).mockImplementationOnce(listModels)
+      .mockImplementationOnce(async () => {
+        await new Promise<void>(resolve => { release = resolve; });
+        return listModels();
+      }).mockResolvedValueOnce([]);
+    const injected = { ...options(), checkLogin: login, listModels: list };
+    expect((await refreshCodexAgentModels(false, injected)).status.models).toContain('selected');
+    const pending = refreshCodexAgentModels(true, injected);
+    await vi.waitFor(() => expect(list).toHaveBeenCalledTimes(2));
+    invalidateCodexAccount();
+    expect((await getCodexAgentStatus(injected, false, true)).models).toEqual([]);
+    expect(login).toHaveBeenCalledTimes(2);
+    expect((await refreshCodexAgentModels(false, injected)).status.models).toEqual([]);
+    release();
+    await expect(pending).rejects.toThrow('账号状态已变化');
+    expect((await getCodexAgentStatus(injected, false, true)).models).toEqual([]);
+    expect(list).toHaveBeenCalledTimes(3);
+    expect(state.writes).toEqual([]);
+  });
   it('lists models from the executable whose login was verified even if discovery changes concurrently', async () => {
     const resolveEntry = vi.fn().mockReturnValueOnce({ hostExe: root, installDir: root })
       .mockReturnValue({ hostExe: 'different', installDir: '' });

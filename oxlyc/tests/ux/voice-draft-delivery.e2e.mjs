@@ -1,0 +1,35 @@
+import assert from 'node:assert/strict'
+import { withProductionFixture } from './productionFixture.mjs'
+
+await withProductionFixture('tests/ux/voice-draft-delivery.fixture.tsx', 'voice-draft-delivery', async (page, { base }) => {
+  page.setDefaultTimeout(6000)
+  await page.goto(base)
+  const board = page.locator('[data-canvas-orb-board]')
+  const stage = page.locator('.generation-canvas-v2__stage')
+  const audio = page.locator('[data-category-id="audio"]')
+  const results = page.locator('[data-canvas-view="results"]')
+  const check = async count => {
+    await page.waitForFunction(index => window.voiceDelivery.focused.length === index, count)
+    await board.waitFor({ state: 'detached' })
+    await stage.waitFor()
+    assert.equal(await stage.innerText(), 'audio')
+    const state = await page.evaluate(() => window.voiceDelivery.state())
+    assert.equal(state.length, count)
+    assert.deepEqual(await page.evaluate(() => window.voiceDelivery.focused), state.map(row => row[0]))
+    for (const [, status, voice] of state) assert.deepEqual([status, voice], ['idle', 'uploaded-voice'])
+  }
+  await page.getByRole('button', { name: 'Use voice' }).click()
+  await check(1)
+  await audio.click()
+  await page.locator('[data-canvas-orb-board="audio"]').waitFor()
+  await page.evaluate(() => window.voiceDelivery.deliver())
+  await check(2)
+  await page.locator('[data-category-id="shots"]').click()
+  await results.click()
+  await page.locator('[data-canvas-orb-board="generated"]').waitFor()
+  await page.evaluate(() => window.voiceDelivery.deliver())
+  await check(3)
+  await audio.click()
+  await page.locator('[data-canvas-orb-board="audio"]').waitFor()
+  console.log('PASS: voice drafts focus across workspace mount, sound library and results overlay. Sound button still opens the library.')
+})

@@ -206,13 +206,15 @@ export function useComposerAttachments(opts: {
   }, [addFiles])
 
   const handlePaste = React.useCallback((event: React.ClipboardEvent) => {
-    const files = Array.from(event.clipboardData?.files || [])
-    const images = files.filter((file) => file.type.startsWith('image/'))
-    if (images.length) {
-      event.preventDefault()
-      addFiles(images)
+    if (event.defaultPrevented || !event.clipboardData) return
+    const files = droppedChatFiles(event.clipboardData)
+    if (!files.length) {
+      if (event.clipboardData.types?.includes('Files')) onError?.(i18n.t('runtime.attachments.unreadable'))
+      return
     }
-  }, [addFiles])
+    event.preventDefault()
+    addFiles(files)
+  }, [addFiles, onError])
 
   const hasFiles = (event: React.DragEvent): boolean =>
     Array.from(event.dataTransfer?.types || []).includes('Files')

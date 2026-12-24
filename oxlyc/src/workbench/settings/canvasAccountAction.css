@@ -1,0 +1,102 @@
+.canvas-account {
+  container: account / inline-size;
+  min-width: 0;
+  margin-block: 10px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--oxlyc-ink-60);
+  overflow-wrap: anywhere;
+}
+.canvas-account:empty { display: none; }
+.canvas-account__row, .canvas-account__identity, .canvas-account__actions, .canvas-account__title {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px;
+  min-width: 0;
+}
+.canvas-account__row { justify-content: space-between; gap: 12px; }
+.canvas-account__identity { flex: 1 1 126px; flex-wrap: nowrap; gap: 10px; }
+.canvas-account__avatar {
+  position: relative;
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  background: var(--oxlyc-accent-soft);
+  color: var(--oxlyc-accent);
+}
+.canvas-account__avatar::after {
+  content: "";
+  position: absolute;
+  bottom: -1px;
+  right: -1px;
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  border: 2px solid var(--oxlyc-paper);
+  background: var(--workbench-success);
+}
+.canvas-account__title > svg { flex-shrink: 0; color: var(--oxlyc-accent); }
+.canvas-account__title:has(~ .canvas-account__actions [data-account-confirm="logout"]) > svg { color: var(--oxlyc-danger); }
+.canvas-account__summary { min-width: 0; }
+.canvas-account strong { font-size: 13px; font-weight: 600; color: var(--oxlyc-ink); }
+.canvas-account__summary strong { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.canvas-account__identity span { display: block; font-size: 11px; }
+.canvas-account p { margin: 6px 0 0; line-height: 1.65; text-wrap: pretty; }
+.canvas-account__actions { gap: 8px; }
+.canvas-account__actions :is(button,select) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 34px;
+  min-width: 0;
+  max-width: 100%;
+  padding: 6px 12px;
+  border: 1px solid var(--oxlyc-line);
+  border-radius: 8px;
+  background: var(--oxlyc-paper);
+  color: var(--oxlyc-ink-80);
+  font: inherit;
+  font-weight: 500;
+  cursor: pointer;
+}
+.canvas-account__actions svg { flex: none; stroke-width: 1.7; }
+.canvas-account__actions [data-account-action="switch"], .canvas-account__actions [data-account-confirm] {
+  --action-hue: var(--oxlyc-accent);
+  color: color-mix(in srgb, var(--action-hue) 82%, var(--oxlyc-ink));
+  background: color-mix(in srgb, var(--action-hue) 14%, var(--oxlyc-paper));
+  border-color: color-mix(in srgb, var(--action-hue) 26%, transparent);
+  font-weight: 600;
+}
+.canvas-account__actions [data-account-confirm="logout"] { --action-hue: var(--oxlyc-danger); }
+.canvas-account__actions :is(button,select):disabled { opacity: .5; cursor: default; }
+.canvas-account__actions :focus-visible { outline: 2px solid var(--oxlyc-accent); outline-offset: 2px; }
+.canvas-account__review { scroll-margin: 10px; }
+.canvas-account__review p { text-wrap: balance; }
+.canvas-account__review .canvas-account__actions { justify-content: flex-end; margin-top: 10px; }
+.canvas-account__review select { margin-inline-end: auto; }
+@media (hover: hover) {
+  .canvas-account__actions button:enabled:hover {
+    background: color-mix(in srgb, var(--action-hue, var(--oxlyc-ink)) 20%, var(--oxlyc-paper));
+    color: var(--oxlyc-ink);
+  }
+  .canvas-account__actions [data-account-action="logout"]:enabled:hover {
+    color: var(--oxlyc-danger);
+    background: color-mix(in srgb, var(--oxlyc-danger) 9%, var(--oxlyc-paper));
+    border-color: color-mix(in srgb, var(--oxlyc-danger) 26%, transparent);
+  }
+}
+@container account (max-width: 365px) {
+  .canvas-account__row { gap: 10px; }
+  .canvas-account__avatar { width: 31px; height: 31px; }
+  .canvas-account__row .canvas-account__actions { width: 100%; }
+  .canvas-account__row button { flex: 1 1 auto; }
+  .canvas-account__actions :is(button,select) { padding-inline: 8px; }
+}
+@container account (max-width: 248px) {
+  .canvas-account__review select { width: 100%; }
+}

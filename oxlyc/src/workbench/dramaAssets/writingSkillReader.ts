@@ -19,6 +19,10 @@ export async function readWritingSkillFiles(input: {
       input.signal.throwIfAborted()
       if (files.has(path)) continue
       const file = await bridge.readWritingSkillFile(input.projectId, input.skill.id, path, input.draftToken)
+      input.signal.throwIfAborted()
+      if (path === 'SKILL.md' && (file.path !== path || !('text' in file) || !file.text.trim())) {
+        throw new Error('无法读取所选 Skill 的 SKILL.md 正文，请检查写词目录。')
+      }
       files.set(file.path, file)
     }
     if (files.size === previous) throw new Error('写词模型重复请求已提供的 Skill 文件，无法继续。')
@@ -33,7 +37,7 @@ export async function readWritingSkillFiles(input: {
     if (attachments.length > CANVAS_ATTACHMENT_LIMIT) throw new Error('所读 Skill 图像超过当前连接的附件上限，请选择支持文件的智能体。')
     input.signal.throwIfAborted()
     const reply = await input.send([
-      '已激活 Skill ' + input.skill.name + '。从 SKILL.md 开始，按相对路径读取任务需要的资源。',
+      '已激活 Skill ' + input.skill.name + '。下方已提供完整的 SKILL.md 和本次已读资料，直接使用。只请求尚未提供且本次需要的文件。',
       '需要文件或目录时单独返回 {"readSkillFile":"相对于 Skill 根目录的路径"}，也可一次提供路径数组。宿主会返回真实内容。此连接可以读取文件，无法运行包内脚本；若任务必须运行脚本，请返回 {"skillError":"缺少的能力及所需文件"}。',
       ...sections, input.task,
     ].join('\n\n'), attachments.length ? attachments : undefined)

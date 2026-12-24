@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { currentSceneName, switchCanvasScene } from './helpers/canvasScenes.mjs'
 import { invoke, readLiveInstance } from '../../scripts/lib/oxlycClient.mjs'
 
 // Injected before loading the application. Keep the real model catalog, HTTP form
@@ -58,10 +59,8 @@ export async function verifyExplicitRawRpcModel(app) {
 export async function verifyCrossCanvasBlocking(app) {
   const page = await app.firstWindow()
   const projectId = 'assistant-cross-canvas'
-  const trigger = page.locator('.canvas-scene-switcher__trigger')
-  const active = trigger.locator('.canvas-scene-switcher__name')
-  await trigger.hover()
-  await page.locator('.canvas-scene-menu').getByRole('menuitem', { name: '01A', exact: true }).click()
+  const active = currentSceneName(page)
+  await switchCanvasScene(page, null, '01A')
   await active.filter({ hasText: /^01A$/ }).waitFor()
   const launcher = page.locator('.generation-canvas-v2-assistant__launcher')
   if (await launcher.isVisible()) await launcher.click()
@@ -124,9 +123,7 @@ export async function verifyCrossCanvasBlocking(app) {
   assert.ok(withChoice.startsWith(draftText+'\n站位首图模型：') && withChoice.endsWith('[sixhome/gpt-image-2.5-sunburst]'))
   assert.equal(await editModel.inputValue(),'')
   assert.equal(await app.evaluate(() => global.blockingProvider.forms.length),0)
-  const scenes = page.locator('.canvas-scene-menu')
-  await trigger.hover()
-  await scenes.getByRole('menuitem',{name:'01B',exact:true}).click()
+  await switchCanvasScene(page, null, '01B')
   await active.filter({hasText:/^01B$/}).waitFor()
   assert.equal(await input.inputValue(),'')
   assert.equal(await choose.count(),0,'another canvas must not inherit the first shot model')
@@ -142,18 +139,15 @@ export async function verifyCrossCanvasBlocking(app) {
   const editDraft=await input.inputValue()
   assert.ok(editDraft.startsWith(hermesDraft+'\n站位改图模型：') && editDraft.endsWith('[sixhome/gemini-3.0]'))
   assert.equal(await attached.count(),1)
-  await trigger.hover()
-  await scenes.getByRole('menuitem',{name:'01C',exact:true}).click()
+  await switchCanvasScene(page, null, '01C')
   await active.filter({hasText:/^01C$/}).waitFor()
   assert.equal(await input.inputValue(),'','another Hermes canvas must not inherit this edit model')
   assert.equal(await attached.count(),0)
-  await trigger.hover()
-  await scenes.getByRole('menuitem',{name:'01B',exact:true}).click()
+  await switchCanvasScene(page, null, '01B')
   await active.filter({hasText:/^01B$/}).waitFor()
   assert.equal(await input.inputValue(),editDraft)
   await attached.waitFor()
-  await trigger.hover()
-  await scenes.getByRole('menuitem',{name:'01A',exact:true}).click()
+  await switchCanvasScene(page, null, '01A')
   await active.filter({hasText:/^01A$/}).waitFor()
   assert.equal(await input.inputValue(),withChoice)
   await page.getByRole('button', { name: '发送', exact: true }).click()
@@ -224,19 +218,21 @@ export async function verifyCrossCanvasBlocking(app) {
     assert.equal(replay.delivery.id, generated.delivery.id)
     assert.deepEqual(replay.assets, generated.assets)
     const vendor = await app.evaluate(() => global.blockingProvider)
-    const submittedPrompt = generated.assets[0].provenance.prompt
+    assert.equal(generated.assets[0].provenance, undefined, '助手回执无需重复发送提示词')
+    const doc = await page.evaluate(id => window.oxlycDesktop.projects.read(id), projectId)
+    const image = doc.payload.generationCanvases.find(scene => scene.id === target.canvasId).snapshot.nodes.find(node => node.id === imageId)
+    const submittedPrompt = image.result.provenance.prompt
     assert.ok(submittedPrompt.includes(prompt))
     assert.equal(submittedPrompt.match(/NOAH（红色线）/gu)?.length, 1)
     assert.match(submittedPrompt, /白底二维彩色线稿/u)
     assert.deepEqual(vendor.forms, [{ modelKey, quality: '2160p', aspectRatio: '16:9', detailLevel: 'medium', imageCount: '1', prompt: submittedPrompt, referenceImages: '[]' }])
     assert.ok(vendor.completedPolls > 0)
-    const doc = await page.evaluate(id => window.oxlycDesktop.projects.read(id), projectId)
     assert.equal(doc.payload.activeGenerationCanvasId, 'canvas-01a')
     const [a, b, c] = doc.payload.generationCanvases.map(canvas => canvas.snapshot.nodes)
     assert.deepEqual(a.map(node => node.id), ['origin-shot'])
     assert.deepEqual(c.map(node => [node.id, node.prompt]), [['shared-shot', '01C 的原始镜头。']])
     assert.equal(b.length, 3)
-    const image = b.find(node => node.id === imageId)
+    assert.ok(b.includes(image))
     assert.equal(image.meta.blockingForVideoNodeId, video.id)
     assert.equal(image.status, 'success')
     assert.match(image.result.url, /^oxlyc-local:\/\//u)
@@ -352,6 +348,7 @@ export async function verifyCrossCanvasBlocking(app) {
 
 export async function verifyRestartedShotModelPicker(app) {
   const page=await app.firstWindow()
+  await page.waitForURL(/index\.html/)
   await page.waitForLoadState('domcontentloaded')
   await page.evaluate(()=>{location.hash='/studio?projectId=assistant-cross-canvas'})
   await page.reload()
@@ -380,8 +377,7 @@ export async function verifyRestartedShotModelPicker(app) {
   assert.equal(await app.evaluate(()=>global.blockingProvider.forms.length),0)
   console.log('PASS · 初次两栏为空，已选模型跨画布、客户端和进程重启保留；禁用后提示重新选择，另一阶段沿用原模型')
 
-  await page.locator('.canvas-scene-switcher__trigger').hover()
-  await page.locator('.canvas-scene-menu').getByRole('menuitem',{name:'01A',exact:true}).click()
+  await switchCanvasScene(page, null, '01A')
   await input.fill('请画站位图，先让我选模型。')
   await page.getByRole('button',{name:'发送',exact:true}).click()
   await page.locator('.canvas-chat__waiting').getByText('WorkBuddy 等待测试回包',{exact:true}).waitFor()

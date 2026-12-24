@@ -1,4 +1,4 @@
-import { DOUBAO_DESKTOP_CONNECT_LABEL, TRAE_CN_DESKTOP_RELEASE } from '../../../electron/shared/canvasClientSetup'
+import { DOUBAO_DESKTOP_WINDOWS_ONLY, DOUBAO_DESKTOP_CONNECT_LABEL, TRAE_CN_DESKTOP_RELEASE } from '../../../electron/shared/canvasClientSetup'
 
 export const zhModelConnections = {
   accounts: '本机智能体与账号', api: 'API 与模型', chooseMethod: '接入方式',
@@ -14,6 +14,21 @@ export const zhModelConnections = {
   groups: { text: { title: '画布助手 · 本机智能体', hint: '检测安装位置，登录后验证连接。打开页面只检查本机安装，不会自动下载或启动客户端。' }, media: { title: '图像与视频', hint: '用于画布中的图像生成与视频创作。' } },
   canvasAgents: {
     openDoubao: DOUBAO_DESKTOP_CONNECT_LABEL,
+    account: {
+      current: '当前账号', signedIn: '已登录', reading: '正在检查账号…', logout: '退出账号', switch: '更换账号',
+      switchTitle: '更换 {{name}} 账号？', logoutTitle: '退出 {{name}} 账号？',
+      cancel: '取消', confirmSwitch: '确认更换', confirmLogout: '确认退出',
+      switchDetail: '先退出再登录，其他应用可能需要重新登录。聊天和草稿保留，排队暂停。建议换号后新建对话。',
+      logoutDetail: '聊天和草稿保留，排队消息暂停。共用此账号的其他应用可能需要重新登录。',
+      openDoubao: '打开豆包', openFailed: '无法打开豆包，请检查客户端是否已安装。',
+      doubaoHint: '请在豆包内更换或退出账号', connected: '已连接',
+      agents: '本机智能体', closePicker: '关闭智能体选择',
+      verify: '已登录？验证连接后可管理账号。', waiting: '请等当前任务结束后再更换或退出账号。',
+      signingOut: '正在退出并确认账号状态…', signedOut: '已退出，聊天记录和草稿已保留。',
+      authorize: '请完成登录，再刷新连接确认当前账号。', failed: '账号操作未完成，请刷新连接后重试。',
+      manual: '请在 {{name}} 官方客户端中退出或更换账号，返回后刷新连接。',
+      qoder: '请在 Qoder CLI 中输入 /logout 并确认退出，然后返回登录。',
+    },
     openZCode: '打开 ZCode',
     zcodeWorkspace: '在 ZCode 中操作画布',
     zcodeWorkspaceOpening: '正在打开 ZCode…',
@@ -22,6 +37,8 @@ export const zhModelConnections = {
     retryInstall: '重试安装',
     verifying: '正在校验安装包',
     connectingDoubao: '正在连接豆包…', doubaoConnectFailed: '未能连接豆包，请重试。',
+    doubaoWindowsOnly: DOUBAO_DESKTOP_WINDOWS_ONLY,
+    windowsOnly: '仅支持 Windows',
     doubaoConnectHint: `如果豆包已在后台运行，请从菜单或托盘完全退出，再点“${DOUBAO_DESKTOP_CONNECT_LABEL}”。`,
     install: '安装', update: '更新', signIn: '登录', signingIn: '等待授权', waiting: '等待下载', downloading: '下载中', installing: '正在后台安装',
     clientVersion: '客户端版本', currentVersion: '当前版本 {{version}}', newVersion: '新版本 {{version}}', upToDate: '已是最新版本',
@@ -75,6 +92,21 @@ export const enModelConnections = {
   groups: { text: { title: 'Canvas assistant · Local agents', hint: 'Detect installations, sign in, then verify the connection. Opening this page only checks local files; it does not download or launch clients.' }, media: { title: 'Images & video', hint: 'For image generation and video creation on the canvas.' } },
   canvasAgents: {
     openDoubao: 'Open and connect Doubao',
+    account: {
+      current: 'Current account', signedIn: 'Signed in', reading: 'Checking account…', logout: 'Sign out', switch: 'Change account',
+      switchTitle: 'Change {{name}} account?', logoutTitle: 'Sign out of {{name}}?',
+      cancel: 'Cancel', confirmSwitch: 'Confirm change', confirmLogout: 'Confirm sign-out',
+      switchDetail: 'You’ll sign out first. Chats and drafts stay saved. Queued messages pause. Other apps may need a new sign-in. Start a new chat after switching to keep your previous context separate.',
+      logoutDetail: 'Chats and drafts stay saved. Queued messages pause. Other apps sharing this account may need a new sign-in.',
+      openDoubao: 'Open Doubao', openFailed: 'Could not open Doubao. Check that the app is installed.',
+      doubaoHint: 'Use Doubao to switch accounts or sign out', connected: 'Connected',
+      agents: 'Local assistants', closePicker: 'Close assistant picker',
+      verify: 'Already signed in? Verify the connection to manage your account.', waiting: 'Wait for the current task to finish before changing accounts or signing out.',
+      signingOut: 'Signing out and verifying…', signedOut: 'Signed out. Your chats and drafts are saved.',
+      authorize: 'Finish signing in, then refresh to verify your account.', failed: 'Account action incomplete. Refresh the connection and try again.',
+      manual: 'Sign out or change accounts in the official {{name}} client, then return and refresh the connection.',
+      qoder: 'Enter /logout in Qoder CLI and confirm, then return to sign in.',
+    },
     openZCode: 'Open ZCode',
     zcodeWorkspace: 'Work on canvas in ZCode',
     zcodeWorkspaceOpening: 'Opening ZCode…',
@@ -83,6 +115,8 @@ export const enModelConnections = {
     retryInstall: 'Retry installation',
     verifying: 'Verifying installer',
     connectingDoubao: 'Connecting to Doubao…', doubaoConnectFailed: 'Could not connect to Doubao. Try again.',
+    windowsOnly: 'Windows only',
+    doubaoWindowsOnly: 'The Doubao desktop connection is available on Windows only. Configure Doubao CLI separately for text and canvas tools.',
     doubaoConnectHint: 'If Doubao is already running, quit it from its menu or the system tray, then select Open and connect Doubao.',
     install: 'Install', update: 'Update', signIn: 'Sign in', signingIn: 'Awaiting authorization', waiting: 'Waiting for download', downloading: 'Downloading', installing: 'Installing in the background',
     clientVersion: 'Client version', currentVersion: 'Current version {{version}}', newVersion: 'New version {{version}}', upToDate: 'Up to date',

@@ -12,8 +12,10 @@ export function DramaAnalysisDelivery({ projectId, taskId, receipt }: { projectI
   const applied = useSyncExternalStore(session.subscribe,
     () => session.snapshot().document?.appliedAnalysisTasks?.includes(taskId) === true, () => false)
   const current = analysisDeliveryStatus(applied ? 'published' : task?.status)
+  const published = applied || task?.status === 'published'
+  const summary = published && receipt.includes('已入库，') ? receipt.split(' · ').at(-1) : undefined
   return <section className="canvas-chat__notice" role="note" aria-label="拆解交稿回执">
     <strong>{current ? '全剧资产库当前状态' : '拆解交稿回执'}</strong>
-    <p>{current ?? receipt}</p>
+    <p>{summary ?? current ?? receipt}</p>
   </section>
 }

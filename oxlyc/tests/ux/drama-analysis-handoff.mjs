@@ -227,7 +227,11 @@ async function verifyUnpublishedLibraryHome(app, page, projectId, payload, previ
     await result().getByRole('button', { name: '铺入资产库', exact: true }).click()
     await result().waitFor({ state: 'detached' })
     await library.getByRole('article', { name: propName, exact: true }).waitFor()
-    await library.getByRole('button', { name: '道具制作取舍' }).waitFor()
+    const tools = library.locator('details.drama-production-tools')
+    const trigger = tools.locator(':scope > summary')
+    await trigger.click()
+    await tools.getByRole('button', { name: '道具制作取舍' }).waitFor()
+    await trigger.click()
     const saved = (await read()).document
     assert.deepEqual(saved.appliedAnalysisTasks, [analysis.taskId])
     assert.deepEqual(saved.generation, {})

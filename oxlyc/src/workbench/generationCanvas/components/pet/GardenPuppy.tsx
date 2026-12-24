@@ -3,7 +3,7 @@ import { useFlowPaused } from '../useFlowPaused'
 import type { PetMemory } from './petFrames'
 import type { PuppyEvents, PuppyFriend } from './puppyBond'
 import { PuppySprite } from './PuppySprite'
-import { PuppyPost, PuppyEffect } from './PuppyProps'
+import { PuppyPost, PuppyEffect, PuppyCushions } from './PuppyProps'
 import { PuppyCage } from './PuppyCage'
 import { startPuppyLife, type PuppyFrame } from './puppyLife'
 import './gardenPuppy.css'
@@ -24,6 +24,7 @@ export function GardenPuppy({ host, owner, events, memory, en, decorated, busy, 
   const button = React.useRef<HTMLButtonElement>(null)
   const ball = React.useRef<HTMLSpanElement>(null)
   const life = React.useRef<ReturnType<typeof startPuppyLife>>()
+  const blocked = React.useRef(busy)
   const [frame, show] = React.useState<PuppyFrame>({ pose: 'lie', west: true, left: true, stake: 55, tethered: true, game: 'rest', caged: locked })
   const { pose, game, home, left, west, tethered, hint, caged, chase } = frame
   const present = !!home
@@ -34,7 +35,8 @@ export function GardenPuppy({ host, owner, events, memory, en, decorated, busy, 
     : en ? 'Xiaobai · Click to pet' : '小白 · 点一下摸头'
   React.useEffect(() => {
     if (!button.current || !ball.current) return
-    const pet = startPuppyLife({ button: button.current, ball: ball.current, host, memory, still, owner, show })
+    const pet = startPuppyLife({ button: button.current, ball: ball.current, host, memory, still, owner, show,
+      isBlocked: () => blocked.current })
     life.current = events.current = pet
     return () => {
       events.current = undefined
@@ -44,7 +46,10 @@ export function GardenPuppy({ host, owner, events, memory, en, decorated, busy, 
   }, [events, host, memory, owner, still])
   React.useEffect(() => { life.current?.scene('ready') }, [decorated])
   React.useLayoutEffect(() => { life.current?.syncCage(locked) }, [locked])
-  React.useEffect(() => { if (busy) life.current?.interrupt() }, [busy])
+  React.useLayoutEffect(() => {
+    blocked.current = busy
+    if (busy) life.current?.interrupt()
+  }, [busy])
   return <div className="garden-puppy" hidden={!home} data-still={still || undefined} data-west={west}
     onContextMenu={e => { e.preventDefault(); e.stopPropagation() }}>
     {home && <div className="puppy-bed" style={{ left: home.x, top: home.y }}>
@@ -72,6 +77,7 @@ export function GardenPuppy({ host, owner, events, memory, en, decorated, busy, 
         e.stopPropagation()
         life.current?.action(caged ? 'release' : 'pat')
       }}>
+      {frame.perch && <PuppyCushions rise={frame.perch} />}
       <span className="puppy-facing" aria-hidden="true"><PuppySprite pose={pose} still={still} /><PuppyEffect pose={pose} /></span>
       {caged && <PuppyCage still={still} />}
       {hint && <span className="puppy-hint">{en ? 'I need more room' : '这里太挤啦'}</span>}

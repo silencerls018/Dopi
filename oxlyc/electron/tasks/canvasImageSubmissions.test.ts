@@ -7,7 +7,7 @@ import { projectDirById } from '../projects/repository'
 import { queryCanvasImageSubmission, recordCanvasImageSubmission } from './canvasImageSubmissions'
 import { canvasImageReceiptId } from '../shared/canvasImageReceipt'
 
-vi.mock('../projects/repository', () => ({ projectDirById: vi.fn() }))
+vi.mock('../projects/repository', () => ({ projectDirById: vi.fn(), resolveProjectRelativePath: (_id: string, relative: string) => path.join(dir, relative) }))
 const payload = { vendor: 'vendor-a', request: { kind: 'text_to_image', prompt: 'test', extras: {
   projectId: 'p', nodeId: 'n', nodeTitle: '远景', sceneName: '1-1', modelKey: 'model-a', idempotencyKey: 'operation-1', deferAssetLocalization: true,
 } } satisfies TaskRequest }
@@ -35,6 +35,18 @@ it('can reconnect while the first response is still pending, then replays the co
   expect(query).not.toHaveBeenCalled()
   const files = fs.readdirSync(path.join(dir, '.oxlyc/image-receipts'))
   expect(fs.readFileSync(path.join(dir, '.oxlyc/image-receipts', files[0]), 'utf8')).not.toContain('omit-me')
+})
+
+it('rechecks a missing local Doubao image on the original route without a new submission', async () => {
+  const vendor = 'doubao-native-image'
+  const missing = { ...done, id: 'media-34c763a0-6a57-4236-a7d5-8dc47b542704', assets: [{ type: 'image' as const, url: 'oxlyc-local://asset/p/.oxlyc/media/missing.png' }] }
+  const submit = vi.fn(async () => missing)
+  await recordCanvasImageSubmission({ ...payload, vendor }, submit)
+  const query = vi.fn(async () => ({ vendor, result: done }))
+  const reply = await queryCanvasImageSubmission({ ...lookup, resumeDoubao: true }, query)
+  expect(reply.result).toEqual(done)
+  expect(query).toHaveBeenCalledWith(expect.objectContaining({ vendor, taskId: missing.id, projectId: 'p' }))
+  expect(submit).toHaveBeenCalledTimes(1)
 })
 
 it('can recover an asynchronous provider id from the saved local receipt and original route', async () => {

@@ -20,13 +20,17 @@ export function bindFixtureBreakdownTurn(input: NativeCanvasTurnInput) {
   input.execution = createDraftExecution(input)
 }
 
-export function bindFixtureWritingTurn(input: NativeCanvasTurnInput) {
+export function bindFixtureWritingSkill(input: NativeCanvasTurnInput) {
   vi.stubEnv('OXLYC_SETTINGS_DIR', path.join(input.projectRoot, 'fixture-settings'))
   const bound = snapshotWritingSkill(describeNativeSkill([
     { relativePath: 'SKILL.md', bytes: Buffer.from('---\nname: actual-writer\ndescription: writing fixture\n---\n' + entryMarker) },
     { relativePath: 'references/rule.md', bytes: Buffer.from(referenceMarker) },
   ], 'actual-writer'))
   input.skills = [resolveBoundWritingSkill(bound.id)]
+}
+
+export function bindFixtureWritingTurn(input: NativeCanvasTurnInput) {
+  bindFixtureWritingSkill(input)
   const scope = createDraftExecution(input)
   input.execution = scope
   return scope

@@ -15,7 +15,12 @@ fs.writeFileSync(entry, [
   'app.setAppPath(' + JSON.stringify(root) + ');',
   "app.commandLine.appendSwitch('force-device-scale-factor','1');app.commandLine.appendSwitch('disable-background-timer-throttling');app.commandLine.appendSwitch('disable-renderer-backgrounding');",
   "BrowserWindow.prototype.show=function(){};app.on('browser-window-created',(_event,win)=>win.hide());",
+  "const originalFetch=global.fetch;global.fetch=async(url,init={})=>{if(!String(url).startsWith('https://api.elevenlabs.io/'))return originalFetch(url,init);",
+  "if(init.method==='POST')throw new Error('Unexpected upload');",
+  "if(String(url).endsWith('/v1/models'))return Response.json([{model_id:'voice-conversion',name:'Fixture',can_do_voice_conversion:true}]);",
+  "if(String(url).includes('/v2/voices?'))return Response.json({voices:[],has_more:false});return Response.json({});};",
   'const handle=ipcMain.handle.bind(ipcMain);ipcMain.handle=(channel,listener)=>handle(channel,async(...args)=>{',
+  "if(channel==='oxlyc:workspace:delete-files')globalThis.audioDeleteBatches?.push(args[1].relativePaths);",
   "if(channel==='oxlyc:dreamina:status'||channel==='oxlyc:libtv:status')return{installed:false,loggedIn:false};",
   "if(channel==='oxlyc:bots:desktop'&&args[1]?.kind!=='work-state'){const q=args[1];if(q.kind==='prepare')return{profile:'oxlyc',storage:{'group-chats':{}}};if(q.method==='profiles.list')return{profiles:[],bot_mode_protocol:true};if(q.method==='profiles.sessions'||q.method==='session.list')return{sessions:[]};return{};}",
   'return listener(...args);});require(' + JSON.stringify(path.join(root, 'dist-electron/main.js')) + ');',
@@ -26,20 +31,22 @@ const env = { ...process.env, OXLYC_E2E: '1', OXLYC_E2E_ALLOW_MULTI_INSTANCE: '1
 delete env.ELECTRON_RUN_AS_NODE; delete env.VITE_DEV_SERVER_URL; delete env.OXLYC_DESKTOP_DEV
 const app = await electron.launch({ executablePath: require('electron'), args: [entry], cwd: root, env })
 let page
-try {
+async function runChecks() {
   page = await app.firstWindow(); page.setDefaultTimeout(25000)
   await page.waitForLoadState('domcontentloaded')
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1440, 1000))
-  const projectRoot = await page.evaluate(async () => {
+  const multiDelete = process.argv.includes('--multi-delete')
+  const projectRoot = await page.evaluate(async multiDelete => {
     localStorage.setItem('oxlyc:locale:v1', 'zh-CN'); localStorage.setItem('oxlyc-color-scheme', 'dark')
     for (const key of ['oxlyc:splash:v1', 'oxlyc:journey-tour:v1', 'oxlyc:canvas-gesture-hint:v1']) localStorage.setItem(key, 'seen')
+    if (multiDelete) return
     const node = { id: 'audio-in-shots', kind: 'audio', categoryId: 'shots', title: '音量起伏验收', position: { x: 180, y: 180 },
       status: 'success', meta: { audioTag: 'voice' }, result: { id: 'a', type: 'audio',
         url: 'oxlyc-local://asset/audio-library-test/assets/voice.wav', createdAt: 200, model: 'fixture' } }
     const record = await window.oxlycDesktop.projects.create({ id: 'audio-library-test', name: '声音库隔离验收', version: 2,
       payload: { generationCanvas: { nodes: [node], edges: [], groups: [], selectedNodeIds: [] } } })
     return record.lastKnownRootPath
-  })
+  }, multiDelete)
   const rate = 16000, seconds = 8, wav = Buffer.alloc(44 + rate * seconds * 2)
   wav.write('RIFF'); wav.writeUInt32LE(wav.length - 8, 4); wav.write('WAVEfmt ', 8); wav.writeUInt32LE(16, 16)
   wav.writeUInt16LE(1, 20); wav.writeUInt16LE(1, 22); wav.writeUInt32LE(rate, 24); wav.writeUInt32LE(rate * 2, 28)
@@ -47,6 +54,11 @@ try {
   for (let i = 0; i < rate * seconds; i++) {
     const t = i / rate, envelope = .15 + .85 * Math.abs(Math.sin(t * 7.2) * Math.cos(t * 1.9))
     wav.writeInt16LE(Math.round(Math.sin(t * 2 * Math.PI * 220) * envelope * (t < 4 ? 2200 : 24000)), 44 + i * 2)
+  }
+  if (multiDelete) {
+    const { verifyAudioMultiDelete } = await import('./audio-library-multi-delete.mjs')
+    await verifyAudioMultiDelete({ app, page, temp, wav })
+    return
   }
   fs.mkdirSync(path.join(projectRoot, 'assets'), { recursive: true })
   const audioFile = path.join(projectRoot, 'assets/voice.wav')
@@ -144,26 +156,29 @@ try {
   await page.waitForFunction(() => { const a = document.querySelector('[data-orb-node] audio'); return a && !a.paused && !a.muted && a.currentTime > .2 })
   await fallbackMedia.evaluate(a => a.pause())
   await page.evaluate(() => window.__restoreAudioFetch())
-  await card.getByRole('button', { name: /^预览/ }).click()
-  const preview = page.getByRole('dialog')
-  await preview.locator('[data-waveform-status=ready]').waitFor()
-  const previewBox = await preview.boundingBox()
-  const previewWave = preview.locator('[data-audio-immersive] .audio-waveform-track')
-  const previewWaveBox = await previewWave.boundingBox()
-  assert.ok(previewWaveBox.width > previewBox.width * .8 && previewWaveBox.height > previewBox.height * .35,
-    'the enlarged audio preview fills the stage')
-  await page.waitForFunction(() => {
-    const audio = document.querySelector('[data-audio-immersive] audio')
-    return audio && !audio.paused && audio.currentTime > .1
-  })
-  await preview.screenshot({ path: path.join(output, 'audio-preview-immersive.png') })
-  await page.keyboard.press('Space')
-  assert.ok(await preview.locator('audio').evaluate(a => a.paused), 'space pauses the enlarged audio')
-  await previewWave.click({ position: { x: previewWaveBox.width * .25, y: previewWaveBox.height / 2 } })
-  await page.waitForFunction(() => Math.abs(document.querySelector('[data-audio-immersive] audio').currentTime - 2) < .04)
-  await page.keyboard.press('Escape'); await preview.waitFor({ state: 'hidden' })
-  assert.equal(await page.locator('[data-audio-immersive]').count(), 0, 'closing releases the preview audio')
-  assert.equal(await fallbackMedia.evaluate(a => a.paused), true, 'closing leaves the underlying card paused')
+  assert.equal(await card.getByRole('button', { name: /^预览/ }).count(), 0)
+  await card.getByRole('button', { name: /^声音操作/ }).click()
+  const actions = page.locator('.orb-asset-menu')
+  assert.equal(await actions.getByRole('menuitem', { name: '预览' }).count(), 0)
+  assert.equal(await actions.getByRole('menuitem', { name: '用声音模型处理' }).count(), 0)
+  await actions.getByRole('menuitem', { name: '克隆声音' }).click()
+  const clone = page.getByRole('dialog', { name: /克隆声音/ })
+  await clone.getByRole('button', { name: '接入 ElevenLabs' }).click()
+  await page.getByLabel('ElevenLabs API Key', { exact: true }).fill('isolated-audio-actions-fixture')
+  const save = page.getByRole('button', { name: '保存音乐设置', exact: true })
+  await save.click()
+  await page.getByRole('button', { name: '清除 ElevenLabs API Key', exact: true }).waitFor()
+  await page.keyboard.press('Escape')
+  await clone.getByLabel('音色名称', { exact: true }).waitFor()
+  assert.equal(await clone.getByLabel('音色名称', { exact: true }).inputValue(), await card.getAttribute('aria-label'))
+  await page.keyboard.press('Escape')
+  await clone.waitFor({ state: 'detached' })
+  await card.getByRole('button', { name: /^声音操作/ }).click()
+  await actions.getByRole('menuitem', { name: '用声音模型处理' }).click()
+  await actions.getByRole('menuitem', { name: /音乐分轨/ }).first().waitFor()
+  await page.keyboard.press('Escape')
+  await actions.waitFor({ state: 'detached' })
+  assert.ok(await fallbackMedia.evaluate(a => a.paused), 'opening audio actions never starts a second playback')
   // The visible audio library covers the generation canvas: its blank area must own creation too.
   const library = page.locator('[data-canvas-orb-board=audio]')
   const creationMenu = library.locator('[data-audio-creation-menu] [role=menu]')
@@ -243,6 +258,7 @@ try {
   await page.getByRole('menuitem', { name: '删除', exact: true }).click()
   await page.getByRole('button', { name: '删除', exact: true }).click()
   await importedCard.waitFor({ state: 'detached' })
+  await library.locator('[data-board-deleting]').waitFor({ state: 'detached' })
   assert.equal(fs.existsSync(importedFile), false, 'library deletion removes the project copy')
   assert.deepEqual(fs.readFileSync(originalAudio), wav, 'original source audio is untouched')
   const afterDelete = await page.evaluate(() => window.oxlycDesktop.projects.read('audio-library-test'))
@@ -261,6 +277,7 @@ try {
   await page.keyboard.press('Delete')
   await page.getByRole('button', { name: '删除', exact: true }).click()
   await card.waitFor({ state: 'detached' })
+  await library.locator('[data-board-deleting]').waitFor({ state: 'detached' })
   assert.equal(fs.existsSync(audioFile), false)
   await page.reload()
   await nav.getByRole('button', { name: '声音', exact: true }).click()
@@ -269,10 +286,13 @@ try {
   assert.equal(await card.count(), 0, 'deleted audio does not reappear after reload')
   assert.deepEqual(errors, [])
   fs.writeFileSync(path.join(output, 'evidence.json'), JSON.stringify({ projectRoot, audioFile, waveformPixels: pixels,
-    nodeBox, resultsBox: box, previewBox, playback: true, seek: true, waveformFailureStillPlays: true, preview: true, nodeRemoved: true, filePreserved: true, classificationAfterReload: tags,
+    nodeBox, resultsBox: box, playback: true, seek: true, waveformFailureStillPlays: true, cloneSetup: true, nodeRemoved: true, filePreserved: true, classificationAfterReload: tags,
     blankContextCreation: ['left', 'right', 'keyboard'], contextUpload: true,
     deleteViaMenu: true, deleteViaKeyboard: true, cancelPreservesFile: true, sourceFilePreserved: true, deletionSurvivesReload: true, errors }, null, 2))
   console.log('PASS: audio playback/seek/classification, library upload, menu/keyboard deletion, cancel, original-file preservation and deletion after reload')
+}
+try {
+  await runChecks()
 } catch (error) {
   if (page && !page.isClosed()) { console.error((await page.locator('body').innerText()).slice(-2000)); console.error(await page.locator('audio').evaluateAll(items => items.map(a => ({ src: a.src, time: a.currentTime, duration: a.duration, paused: a.paused, error: a.error?.message, seekable: Array.from({length:a.seekable.length}, (_,i)=>[a.seekable.start(i),a.seekable.end(i)]) })))); await page.screenshot({ path: path.join(output, 'failure.png') }).catch(() => {}) }
   throw error

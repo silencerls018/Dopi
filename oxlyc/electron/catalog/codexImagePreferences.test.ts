@@ -8,7 +8,8 @@ vi.mock('node:child_process', async original => ({ ...await original<typeof impo
 vi.mock('../ai/nativeMedia/service', () => ({ getNativeMediaStatus: async () => ({ capabilities: [{ kind: 'image', available: true, enabled: true,
   models: [{ parameters: { text_to_image: [], image_edit: [] } }] }] }) }))
 import { CODEX_IMAGE_PROMPT_CONTROLS, codexImagePromptPreferences } from './codexImagePreferences'
-import { buildCodexImagePrompt } from './codexCli'
+import { buildCodexImagePrompt, startCodexImageOperation } from './codexCli'
+import { accountInUse, beginAccountChange } from '../ai/nativeCanvas/usage'
 import { executeProcessOperation } from './processOperation'
 import { taskTemplateParams } from './taskParams'
 import { nativeParameterValues } from '../ai/nativeMedia/parameters'
@@ -20,8 +21,42 @@ import { buildCatalogTaskRequest } from '../../src/workbench/generationCanvas/ru
 import { createGenerationNode } from '../../src/workbench/generationCanvas/model/graphOps'
 
 let root: string
-beforeEach(() => { root = fs.mkdtempSync(path.join(os.tmpdir(), 'codex-prompt-options-')); vi.stubEnv('CODEX_HOME', root) })
+beforeEach(() => {
+  root = fs.mkdtempSync(path.join(os.tmpdir(), 'codex-prompt-options-'))
+  vi.stubEnv('CODEX_HOME', root)
+  vi.stubEnv('CODEX_BIN', path.join(root, 'mock-codex.exe'))
+})
 afterEach(() => { vi.unstubAllEnvs(); vi.clearAllMocks(); fs.rmSync(root, { recursive: true, force: true }) })
+
+describe('Codex image account use', () => {
+  const input = () => ({ prompt: 'fixture', projectId: 'fixture', writeAsset: vi.fn() })
+
+  it('blocks image startup during sign-out and releases the login after a preflight failure', async () => {
+    const done = beginAccountChange('codex')!
+    try {
+      await expect(startCodexImageOperation(input())).rejects.toThrow('账号操作')
+      expect(spawn).not.toHaveBeenCalled()
+    } finally { done() }
+    await expect(startCodexImageOperation({ ...input(), params: { codex_prompt_resolution: '8K' } })).rejects.toThrow('重新选择')
+    expect(accountInUse('codex')).toBe(false)
+    expect(spawn).not.toHaveBeenCalled()
+  })
+
+  it('prevents switching through launch and after queued receipts until the last child exits', async () => {
+    const first = new EventEmitter(), second = new EventEmitter()
+    vi.mocked(spawn).mockReturnValueOnce(first as never).mockReturnValueOnce(second as never)
+    const preparing = startCodexImageOperation(input())
+    expect(accountInUse('codex')).toBe(true)
+    await preparing
+    await startCodexImageOperation(input())
+    expect(beginAccountChange('codex')).toBeUndefined()
+    first.emit('error', new Error('spawn failed'))
+    first.emit('close', 1)
+    expect(accountInUse('codex')).toBe(true)
+    second.emit('close', 1)
+    expect(accountInUse('codex')).toBe(false)
+  })
+})
 
 describe('Codex prompt preferences', () => {
   it('shows both controls for old and refreshed text/edit models while retaining native defaults', () => {

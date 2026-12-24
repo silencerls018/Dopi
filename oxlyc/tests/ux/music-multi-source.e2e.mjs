@@ -1,6 +1,6 @@
 import { _electron } from 'playwright'
 import { createRequire } from 'node:module'
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, unlinkSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, unlinkSync, renameSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import assert from 'node:assert/strict'
@@ -256,12 +256,37 @@ try {
     assert.notEqual(heart.fill, 'none'); assert.equal(heart.fill, heart.color)
     const rgb = heart.color.match(/\d+/g).map(Number); assert.ok(rgb[0] > rgb[1] && rgb[0] > rgb[2], 'Saved favorites use a red heart')
     assert.equal(firstFavorite.collectionId, 'default')
+    const searchRow = page.locator('#musicResultList .music-result-row').first()
+    const fileMenu = page.locator('#trackFileMenu')
+    const exported = path.join(temp, '试听 另存为.mp3')
+    await app.evaluate(({ dialog, shell }, filePath) => {
+      globalThis.musicRevealedFiles = []
+      shell.showItemInFolder = path => { globalThis.musicRevealedFiles.push(path) }
+      dialog.showSaveDialog = async () => ({ canceled: false, filePath })
+    }, exported)
+    await searchRow.click({ button: 'right' })
+    await fileMenu.locator('#saveAndRevealTrack').waitFor()
+    assert.equal(await page.locator('#favoriteDialog').isVisible(), false)
+    assert.equal(await fileMenu.locator('button:visible').count(), 1)
+    assert.equal(existsSync(exported), false, 'Opening the menu must not download the preview')
+    await page.screenshot({ path: path.join(temp, 'online-file-menu.png') })
+    await fileMenu.locator('#saveAndRevealTrack').click()
+    await page.waitForFunction(destination => document.getElementById('status').textContent.includes(destination), exported)
+    assert.deepEqual(await app.evaluate(() => globalThis.musicRevealedFiles), [exported])
+    assert.equal(await page.evaluate(() => favoriteData.items[0].status), 'linked')
+    unlinkSync(exported)
+    await searchRow.click({ button: 'right' })
+    await fileMenu.locator('#saveAndRevealTrack').waitFor()
+    await page.keyboard.press('Escape')
     const copy = path.join(temp, 'music-copy.mp3')
     await app.evaluate(({ dialog }, filePath) => { dialog.showSaveDialog = async () => ({ canceled: false, filePath }) }, copy)
     await page.locator('#musicResultList .row-save-as').first().click()
     await page.waitForFunction(destination => document.getElementById('status').textContent.includes(destination), copy)
     const firstBytes = readFileSync(copy)
     assert.ok(firstBytes.length > 1024)
+    await searchRow.click({ button: 'right' })
+    await fileMenu.locator('#browseFavoriteFile').click()
+    assert.deepEqual(await app.evaluate(() => globalThis.musicRevealedFiles), [exported, copy])
     await app.evaluate(({ dialog }) => { dialog.showSaveDialog = async () => ({ canceled: true }) })
     await page.locator('#musicResultList .row-save-as').first().click()
     assert.equal(await page.evaluate(() => favoriteData.items.length), 1)
@@ -279,25 +304,28 @@ try {
     }
     firstFavorite = seedLegacyDownload(firstFavorite)
     await page.evaluate(() => refreshFavorites())
-    // Right-clicking a search result offers the same category picker as the arrow.
-    await app.evaluate(({ shell }) => { globalThis.musicRevealedFiles = []; shell.showItemInFolder = filePath => { globalThis.musicRevealedFiles.push(filePath) } })
-    await page.locator('#musicResultList .music-result-row').first().click({ button: 'right' })
+    // Prefer the managed original over any exports. Categories stay on the arrow.
+    await app.evaluate(() => { globalThis.musicRevealedFiles = [] })
+    await searchRow.click({ button: 'right' })
     await page.locator('#browseFavoriteFile').waitFor()
     assert.equal(await page.locator('dialog[open]').count(), 0, 'Right click must not open a blocking modal')
-    const menuBox = await page.locator('#favoriteDialog').boundingBox()
-    assert.ok(menuBox.width <= 250 && menuBox.height < 360, 'Use a compact anchored popup')
-    assert.equal(await page.locator('#favoriteDialog').evaluate(popup => getComputedStyle(popup, '::backdrop').backgroundColor), 'rgba(0, 0, 0, 0)')
+    assert.equal(await page.locator('#favoriteDialog').isVisible(), false)
+    assert.equal(await fileMenu.locator('button:visible').count(), 1)
+    const menuBox = await fileMenu.boundingBox()
+    assert.ok(menuBox.width <= 250 && menuBox.height < 80, 'Use a single compact file action')
+    assert.equal(await fileMenu.evaluate(popup => getComputedStyle(popup, '::backdrop').backgroundColor), 'rgba(0, 0, 0, 0)')
     await page.screenshot({ path: path.join(temp, 'favorite-context-menu.png') })
     await page.locator('#browseFavoriteFile').click()
-    await page.waitForFunction(() => !document.getElementById('favoriteDialog').matches(':popover-open'))
+    await fileMenu.waitFor({ state: 'hidden' })
     assert.deepEqual(await app.evaluate(() => globalThis.musicRevealedFiles), [firstFavorite.track.filePath], 'Browse passes the exact downloaded file to the native Explorer reveal API')
-    await page.locator('#musicResultList .music-result-row').first().click({ button: 'right' })
+    await searchRow.click({ button: 'right' })
+    await page.locator('#browseFavoriteFile').waitFor()
     await page.keyboard.press('Escape')
-    assert.equal(await page.locator('#favoriteDialog').isVisible(), false)
+    assert.equal(await fileMenu.isVisible(), false)
     await page.locator('#musicResultList .row-favorite-menu').first().click()
     await page.locator('.brand').click()
     assert.equal(await page.locator('#favoriteDialog').isVisible(), false, 'Clicking elsewhere dismisses the popup')
-    await page.locator('#musicResultList .music-result-row').first().click({ button: 'right' })
+    await page.locator('#musicResultList .row-favorite-menu').first().click()
     await page.locator('#showFavoriteNewCollection').click()
     await page.locator('#favoriteNewName').fill('战斗类')
     await page.locator('#confirmFavorite').click()
@@ -394,6 +422,18 @@ try {
     await page.locator('.history-restore').first().click()
     await page.waitForFunction(() => !historyBusy && musicResults.length > 0)
     await page.locator('#musicSourceFilters [data-source="chosic"]').click()
+    // With the managed original offline, the export must still be discoverable
+    // after a fresh launch without fetching audio or changing the favorite.
+    await app.evaluate(({ shell }) => { shell.showItemInFolder = path => { globalThis.revealedAfterRestart = path } })
+    const original = path.join(temp, '音乐', '收藏音乐', '战斗类', firstFavorite.id + '.mp3')
+    assert.equal(firstFavorite.track.filePath, original)
+    renameSync(original, original + '.offline')
+    try {
+      await page.locator('#musicResultList .music-result-row').first().click({ button: 'right' })
+      await page.locator('#browseFavoriteFile').click()
+      assert.equal(await app.evaluate(() => globalThis.revealedAfterRestart), copy)
+      assert.deepEqual(await app.evaluate(() => globalThis.historyNetworkRequests), [])
+    } finally { renameSync(original + '.offline', original) }
     await page.locator('#musicResultList .music-result-play').first().click()
     await page.waitForFunction(filePath => currentCandidate?.filePath === filePath && !candidateOperation && !currentCandidate.preview, firstFavorite.track.filePath)
     await page.waitForFunction(() => document.getElementById('candidatePlayer').currentTime > 0.1)

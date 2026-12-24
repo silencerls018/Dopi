@@ -1,4 +1,5 @@
 import { canvasDragExceededThreshold } from '../workbench/generationCanvas/components/canvasPointerGestureModel'
+import { playingCanvasAudio } from './audioWaveformSession'
 
 export const MEDIA_SPACE_TAP_MS = 250
 export const MEDIA_SPACE_START_EVENT = 'oxlyc:media-space-start'
@@ -8,6 +9,7 @@ type Point = { clientX: number; clientY: number }
 type Press = {
   started: number; origin: Point | null; cancelled: boolean
   preview?: { element: HTMLElement; resolve: Preview; activate: () => void; hovered: Element }
+  audio?: HTMLAudioElement
   pan?: Pan
 }
 function createGestures(document: Document) {
@@ -68,8 +70,14 @@ function createGestures(document: Document) {
     // Keep keyboard activation on an opted-in floating control, even when
     // the pointer rests on a canvas node behind it.
     if (event.target instanceof window.HTMLElement && event.target.closest('[data-canvas-keyboard-lock]')) return
-    const hovered = spaceTarget(event)
-    if (!hovered || hovered.closest('[inert]') || editingOwnsSpace(event, hovered)) return
+    const hovered = spaceTarget(event) ?? document.body
+    if (hovered.closest('[inert]') || editingOwnsSpace(event, hovered)) return
+    // A tap stops the current audition even over another node. Keep native
+    // keyboard activation on focused controls outside the canvas.
+    const node = hovered.closest('[data-node-id], [data-orb-node]')
+    const focusedControl = event.target instanceof window.HTMLElement && !event.target.closest('[data-audio-node-drag]') &&
+      event.target.closest('button, a[href], [role="button"], [role="tab"]')
+    const activeAudio = !editable(event.target) ? playingCanvasAudio(document) : undefined
     let preview: Press['preview']
     let pan: Pan | undefined
     for (let element: Element | null = hovered; element; element = element.parentElement) {
@@ -79,16 +87,19 @@ function createGestures(document: Document) {
       const candidate = canvases.get(element as HTMLElement)
       if (!candidate) continue
       const lock = hovered.closest('[data-canvas-pointer-lock="true"]')
-      if (lock && element.contains(lock) && !lock.matches('.audio-waveform-track')) return
+      const locked = lock && element.contains(lock) && !lock.matches('.audio-waveform-track')
       // A node owns Space even when a previously clicked control retains focus.
       // Toolbar controls retain their native keyboard activation.
-      if (!hovered.closest('[data-node-id], [data-orb-node]') &&
-        hovered.closest('button, a[href], [role="button"], [data-board-controls]')) return
+      if (locked || (!node && hovered.closest('button, a[href], [role="button"], [data-board-controls]'))) {
+        if (!activeAudio || focusedControl) return
+        break
+      }
       pan = candidate
       break
     }
-    if (!preview && (!pan || editable(event.target))) return
-    press = { started: performance.now(), origin: pointer, cancelled: pointerButtons !== 0, preview, pan }
+    const audio = pan || node || !focusedControl ? activeAudio : undefined
+    if (!audio && !preview && (!pan || editable(event.target))) return
+    press = { started: performance.now(), origin: pointer, cancelled: pointerButtons !== 0, preview, pan, audio }
     consume(event)
     // Space owns both key events. Let idle observers see the press without
     // forwarding the shortcut to other keyboard handlers.
@@ -103,6 +114,7 @@ function createGestures(document: Document) {
     finish()
     if (completed.cancelled || performance.now() - completed.started > MEDIA_SPACE_TAP_MS ||
       modified(event) || blocked()) return
+    if (completed.audio) { completed.audio.pause(); return }
     const { preview } = completed
     const hovered = spaceTarget(event)
     if (preview && hovered && !editingOwnsSpace(event, hovered) && preview.element.isConnected && preview.element.contains(hovered) &&

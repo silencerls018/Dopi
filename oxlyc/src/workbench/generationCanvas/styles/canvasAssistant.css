@@ -123,27 +123,33 @@
 .canvas-assistant__mode-switch .canvas-assistant__native-mode-main { flex: 1; display: flex; align-items: center; justify-content: center; gap: 6px; padding: 7px 5px; }
 .canvas-assistant__native-mode-main img { width: 19px; height: 19px; object-fit: contain; flex-shrink: 0; }
 .canvas-assistant__native-mode-main span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.canvas-assistant__agent-menu { position: absolute; z-index: 30; top: calc(100% + 6px); left: 8px; right: 8px; padding: 12px; border: 1px solid var(--workbench-border); border-radius: 12px; background: var(--oxlyc-studio-surface); box-shadow: var(--oxlyc-shadow-md); container: assistant-agents / inline-size; }
-.canvas-assistant__agent-menu-heading { display: flex; flex-direction: column; gap: 3px; margin-bottom: 10px; }
-.canvas-assistant__agent-menu-heading strong { font-size: 12px; }
-.canvas-assistant__agent-menu-heading > span { color: var(--workbench-muted); font-size: 10px; }
-.canvas-assistant__agent-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 7px; }
+.canvas-assistant__agent-menu { position: absolute; display: flex; flex-direction: column; z-index: 30; top: calc(100% + 6px); left: 8px; right: 8px; padding: 12px; border: 1px solid var(--workbench-border); border-radius: 12px; background: var(--oxlyc-studio-surface); box-shadow: var(--oxlyc-shadow-md); container: assistant-agents / inline-size; }
+.canvas-assistant__agent-menu-heading { display: flex; align-items: center; justify-content: space-between; margin: -4px -3px 8px 1px; }
+.canvas-assistant__agent-menu-heading strong { font-size: 13px; }
+.canvas-assistant__agent-menu .canvas-account { flex: none; margin: 13px 0 0; border-top: 1px solid var(--workbench-border); padding-top: 12px; }
+.canvas-assistant__agent-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 7px; min-height: 94px; overflow-y: auto; overscroll-behavior: contain; margin: -4px; padding: 4px; scrollbar-width: thin; }
 .canvas-assistant__connection-help { margin: 6px 0; color: var(--workbench-muted); font-size: 11px; line-height: 1.6; }
 .canvas-assistant__connection-help summary { cursor: pointer; }
 .canvas-assistant__connection-help p { margin: 5px 0; overflow-wrap: anywhere; }
 .canvas-assistant__connection-help a { color: var(--oxlyc-studio-accent); text-decoration: underline; }
-.canvas-assistant__agent-option { position: relative; display: flex; align-items: center; flex-direction: column; gap: 5px; min-width: 0; min-height: 88px; padding: 12px 3px 9px; border: 1px solid var(--workbench-border); border-radius: 9px; color: var(--workbench-ink); background: var(--workbench-bg); font: inherit; }
+.canvas-assistant__agent-option { position: relative; display: flex; align-items: center; flex-direction: column; gap: 5px; min-width: 0; min-height: 88px; padding: 12px 3px 9px; border: 1px solid var(--workbench-border); border-radius: 10px; color: var(--workbench-ink); background: var(--workbench-bg); font: inherit; }
 .canvas-assistant__agent-option:not(:disabled):hover { background: var(--oxlyc-accent-soft); }
 .canvas-assistant__agent-option[aria-pressed="true"] { border-color: var(--oxlyc-studio-accent); background: var(--oxlyc-accent-soft); }
 .canvas-assistant__agent-logo { display: grid; place-items: center; width: 30px; height: 30px; overflow: hidden; }
 .canvas-assistant__agent-logo img { width: 100%; height: 100%; object-fit: contain; }
 .canvas-assistant__agent-logo[data-agent="gemini"] { color: #6b86de; }
-.canvas-assistant__agent-name { font-size: 11px; }
+.canvas-assistant__agent-name { font-size: 11px; font-weight: 500; }
 .canvas-assistant__agent-option small { font-size: 9px; color: var(--workbench-muted); }
 .canvas-assistant__agent-check { position: absolute; top: 5px; right: 5px; color: var(--oxlyc-studio-accent); }
+@container assistant-agents (min-width: 510px) {
+  .canvas-assistant__agent-name { font-size: 12px; }
+  .canvas-assistant__agent-option small { font-size: 10px; }
+  .canvas-assistant__agent-menu-heading strong { font-size: 14px; }
+  .canvas-assistant__agent-grid { gap: 8px; }
+}
 @container assistant-agents (max-width: 440px) {
   .canvas-assistant__agent-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
-  .canvas-assistant__agent-option { display: grid; grid-template-columns: 24px minmax(0, 1fr); align-content: center; min-height: 48px; padding: 5px 8px; gap: 1px 7px; text-align: start; }
+  .canvas-assistant__agent-option { display: grid; grid-template-columns: 24px minmax(0, 1fr); align-content: center; min-height: 44px; padding: 5px 8px; gap: 1px 7px; text-align: start; }
   .canvas-assistant__agent-logo { grid-row: 1 / -1; width: 24px; height: 24px; }
   .canvas-assistant__agent-option:has(small) { grid-template-rows: auto auto; }
   .canvas-assistant__agent-name { overflow-wrap: anywhere; }

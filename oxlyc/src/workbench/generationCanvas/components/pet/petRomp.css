@@ -1,0 +1,44 @@
+/* Keep the animal just in front of her hair, with the real button
+   underneath still available for a second drag or a conversation. */
+.canvas-pet-layer [data-romp-partner] {
+  z-index: 3;
+  pointer-events: none;
+  transform-origin: 50% 100%;
+}
+.garden-puppy:has([data-romp-partner]) [data-puppy-chain] { visibility: hidden; }
+[data-canvas-pet][data-romp] .pet-nameplate { display: none; }
+[data-romp-partner] .pup-shadow { opacity: 0; }
+[data-pet-layer]:has([data-romp-beat="hat"], [data-romp-beat="temper"]) [data-romp-partner] .puppy-facing {
+  transform-origin: 50% 96%;
+  scale: .85;
+}
+@media (prefers-reduced-motion: no-preference) {
+  [data-romp-beat="shake"] .pet-character { animation: romp-shoo .52s ease-in-out; }
+  [data-romp-beat="hat"] .pet-character { animation: romp-weight .54s ease-out; }
+  [data-romp-beat="frazzled"] .pet-character,
+  [data-romp-beat="spun"] .pet-character { animation: romp-gasp .6s ease-out; }
+  [data-romp-beat="splat"] .pet-character { animation: romp-smack .42s ease-out; }
+  [data-romp-beat="nest"] .pet-character, [data-romp-beat="doze"] .pet-character,
+  [data-romp-beat="kiss"] .pet-character { animation: romp-close 2.6s ease-in-out infinite alternate; }
+  [data-romp-beat][data-left] .pet-character { --romp-turn: -1; }
+}
+@keyframes romp-shoo {
+  18%, 56% { rotate: -10deg; }
+  37%, 74% { rotate: 9deg; }
+}
+@keyframes romp-weight {
+  23% { translate: 0 2px; rotate: 2deg; }
+  56% { rotate: -2deg; }
+}
+@keyframes romp-gasp {
+  23% { translate: 0 -9px; rotate: -5deg; }
+  50% { translate: 0 -2px; rotate: 4deg; }
+  72% { translate: 0 1px; rotate: -2deg; }
+}
+@keyframes romp-smack {
+  23% { rotate: calc(-8deg * var(--romp-turn, 1)); }
+}
+@keyframes romp-close {
+  from { rotate: calc(3deg * var(--romp-turn, 1)); }
+  55%, to { rotate: calc(7deg * var(--romp-turn, 1)); }
+}

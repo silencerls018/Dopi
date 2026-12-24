@@ -52,11 +52,10 @@ it('exports each state once and retains manual edits plus separate negative and 
 
   const edited = { ...library, assets: [{ ...asset, prompt: '手工确认的主词\n\nNegative prompt: 手工确认的负向词' }] }
   const current = renderDramaPromptMarkdown(edited)
-  expect(current).toContain('#### 状态 · 常态（默认）\n\n**正向提示词**\n\n```text\n手工确认的主词\n```')
-  expect(current).toContain('**负向提示词**\n\n```text\n手工确认的负向词\n```')
+  expect(current).toContain('#### 状态 · 常态（默认）\n\n**提示词**\n\n```text\n手工确认的主词\n\nNegative prompt: 手工确认的负向词\n```')
+  expect(current).not.toContain('**负向提示词**')
   expect(current).toContain('**编辑提示词**\n\n```text\n沿用参考图的构图\n```')
-  expect(current).toContain('#### 状态 · 雨湿 \\[夜\\]\n\n**正向提示词**\n\n````text\n雨湿主词\n```\n夜间街景\n````')
-  expect(current).toContain('**负向提示词**\n\n```text\n不要积水盖过鞋面\n```')
+  expect(current).toContain('#### 状态 · 雨湿 \\[夜\\]\n\n**提示词**\n\n````text\n雨湿主词\n```\n夜间街景\n\nNegative prompt: 不要积水盖过鞋面\n````')
   expect(current).toContain('**编辑提示词**\n\n```text\n调整领口和袖口的水渍\n```')
   expect(current).not.toMatch(/原始主词|原始负向/u)
 })

@@ -14,7 +14,12 @@ export function isWebDocument(fileName: string, contentType: string) {
   return /\.(?:html?|xhtml)$/iu.test(fileName) || /^(?:text\/html|application\/xhtml\+xml)(?:\s*;|$)/iu.test(contentType)
 }
 
+export function isSubtitleDocument(fileName: string, contentType: string) {
+  return /\.(?:srt|vtt|ass|ssa)$/iu.test(fileName) ||
+    /^(?:application\/x-subrip|text\/(?:srt|vtt|x-ssa|x-ass))(?:\s*;|$)/iu.test(contentType)
+}
+
 export function isScriptTextDocument(fileName: string, contentType: string) {
-  return /\.(?:txt|text|md|markdown|fountain|screenplay|srt|vtt|csv|tsv)$/iu.test(fileName) ||
-    /^text\/(?:plain|markdown|csv|tab-separated-values|vtt)(?:\s*;|$)/iu.test(contentType)
+  return isSubtitleDocument(fileName, contentType) || /\.(?:txt|text|md|markdown|fountain|screenplay|csv|tsv)$/iu.test(fileName) ||
+    /^text\/(?:plain|markdown|csv|tab-separated-values)(?:\s*;|$)/iu.test(contentType)
 }

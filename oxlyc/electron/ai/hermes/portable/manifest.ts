@@ -10,6 +10,8 @@ export type PortableLimits = { maxPayloadBytes: number; maxArchiveBytes: number;
 export const DEFAULT_LIMITS: Readonly<PortableLimits> = Object.freeze({ maxPayloadBytes: 12 * 1024 ** 2, maxArchiveBytes: 8 * 1024 ** 3,
   maxUnpackedBytes: 16 * 1024 ** 3, maxFiles: 100_000, maxTarOverheadBytes: 128 * 1024 ** 2 });
 export type ReleasePolicy = { publicKeyPem: string; appVersion: string; platform: string; arch: string; allowedOrigins: ReadonlySet<string>;
+  /** The first sequence signed by the successor also ends the original key's authority. */
+  successor?: { publicKeyPem: string; firstSequence: number; allowedOrigins: ReadonlySet<string> };
   fixedReleaseId?: string; minimumSequence?: number; limits?: Partial<PortableLimits> };
 export type RuntimePaths = { python: string; bootstrap: string; worker: string; repo: string; sitePackages: string; desktop: string };
 export type ReleaseData = { schema: 'dopi-hermes-release/v1'; releaseId: string; sequence: number; hermes: { version: string; sha: string };
@@ -90,6 +92,13 @@ function validateFileTree(files: Record<string, unknown>, limits: PortableLimits
   }
   return total;
 }
+function readSigner(pem: string) {
+  if (typeof pem !== 'string' || pem.length > 1024 || !pem.startsWith('-----BEGIN PUBLIC KEY-----')) fail('INVALID_TRUST_KEY');
+  let key; try { key = createPublicKey(pem); } catch { fail('INVALID_TRUST_KEY'); }
+  if (key.asymmetricKeyType !== 'ed25519') fail('INVALID_TRUST_KEY');
+  return { key, keyId: createHash('sha256').update(key.export({ type: 'spki', format: 'der' })).digest('hex').slice(0, 16) };
+}
+
 export function verifyReleaseEnvelope(input: unknown, policy: ReleasePolicy): VerifiedRelease {
   const limits = limitsFor(policy.limits);
   if (typeof input === 'string' || Buffer.isBuffer(input) || input instanceof Uint8Array) {
@@ -98,19 +107,21 @@ export function verifyReleaseEnvelope(input: unknown, policy: ReleasePolicy): Ve
     catch { fail('INVALID_RELEASE_ENVELOPE'); }
   }
   fields(input, ['keyId', 'payload', 'signature'], 'INVALID_RELEASE_ENVELOPE');
-  if (typeof policy.publicKeyPem !== 'string' || policy.publicKeyPem.length > 1024 || !policy.publicKeyPem.startsWith('-----BEGIN PUBLIC KEY-----')) fail('INVALID_TRUST_KEY');
-  let key; try { key = createPublicKey(policy.publicKeyPem); } catch { fail('INVALID_TRUST_KEY'); }
-  if (key.asymmetricKeyType !== 'ed25519') fail('INVALID_TRUST_KEY');
-  const keyId = createHash('sha256').update(key.export({ type: 'spki', format: 'der' })).digest('hex').slice(0, 16);
-  if (input.keyId !== keyId) fail('RELEASE_KEY_MISMATCH');
+  const original = readSigner(policy.publicKeyPem);
+  const successor = policy.successor;
+  if (successor && !integer(successor.firstSequence, 2, Number.MAX_SAFE_INTEGER)) fail('INVALID_RELEASE_SEQUENCE');
+  const useSuccessor = input.keyId !== original.keyId;
+  const signer = useSuccessor && successor ? readSigner(successor.publicKeyPem) : original;
+  if (input.keyId !== signer.keyId) fail('RELEASE_KEY_MISMATCH');
   const bytes = base64(input.payload, limits.maxPayloadBytes), signature = base64(input.signature, 64);
-  if (signature.length !== 64 || !verify(null, bytes, key, signature)) fail('RELEASE_SIGNATURE_INVALID');
+  if (signature.length !== 64 || !verify(null, bytes, signer.key, signature)) fail('RELEASE_SIGNATURE_INVALID');
   let data: unknown;
   try { data = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)); } catch { fail('INVALID_RELEASE_PAYLOAD'); }
   fields(data, ['schema', 'releaseId', 'sequence', 'hermes', 'platform', 'arch', 'minimumAppVersion', 'createdAt', 'archive', 'runtime', 'files'], 'INVALID_RELEASE_PAYLOAD');
   if (data.schema !== 'dopi-hermes-release/v1' || typeof data.releaseId !== 'string' || !/^[a-zA-Z0-9][a-zA-Z0-9.-]{0,100}$/.test(data.releaseId)) fail('INVALID_RELEASE_PAYLOAD');
   if (policy.fixedReleaseId !== undefined && data.releaseId !== policy.fixedReleaseId) fail('RELEASE_ID_MISMATCH');
   if (!integer(data.sequence, 1, Number.MAX_SAFE_INTEGER)) fail('INVALID_RELEASE_SEQUENCE');
+  if (successor && (data.sequence >= successor.firstSequence) !== useSuccessor) fail('RELEASE_KEY_SEQUENCE_MISMATCH');
   if (policy.minimumSequence !== undefined && !integer(policy.minimumSequence, 1, Number.MAX_SAFE_INTEGER)) fail('INVALID_RELEASE_SEQUENCE');
   if (data.sequence < (policy.minimumSequence ?? 1)) fail('RELEASE_ROLLBACK_REJECTED');
   if (data.platform !== 'win32' || data.arch !== 'x64' || data.platform !== policy.platform || data.arch !== policy.arch) fail('RELEASE_PLATFORM_MISMATCH');
@@ -122,7 +133,7 @@ export function verifyReleaseEnvelope(input: unknown, policy: ReleasePolicy): Ve
   fields(data.archive, ['url', 'format', 'size', 'sha256', 'unpackedSize'], 'INVALID_ARCHIVE');
   if (data.archive.format !== 'tar.gz' || typeof data.archive.url !== 'string' || !digest(data.archive.sha256)
     || !integer(data.archive.size, 1, limits.maxArchiveBytes) || !integer(data.archive.unpackedSize, 1, limits.maxUnpackedBytes)) fail('INVALID_ARCHIVE');
-  trustedHttpsUrl(data.archive.url, policy.allowedOrigins);
+  trustedHttpsUrl(data.archive.url, useSuccessor && successor ? successor.allowedOrigins : policy.allowedOrigins);
   if (!object(data.files)) fail('INVALID_FILE_INVENTORY');
   if (validateFileTree(data.files, limits) !== data.archive.unpackedSize) fail('UNPACKED_SIZE_MISMATCH');
   fields(data.runtime, ['python', 'bootstrap', 'worker', 'repo', 'sitePackages', 'desktop'], 'INVALID_RUNTIME_PATHS');

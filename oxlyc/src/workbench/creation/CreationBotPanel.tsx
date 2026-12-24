@@ -32,7 +32,7 @@ export function CreationBotPanel({ onCollapse, useSelection, activeScene, active
   const currentLabel = currentPrompt?.label || (activeShot ? t('creationAi.studio.shot', { index: activeShot.index }) :
     activeScene ? activeScene.title : t('creationAi.studio.full'))
   const hasLocal = Boolean(currentPrompt || activeShot || activeScene)
-  const currentScope = scope === 'selection' && !selectedText ? 'none' : scope
+  const currentScope = (scope === 'selection' && !selectedText) || (scope === 'auto' && !hasLocal) ? 'none' : scope
   React.useEffect(() => { setScope('auto') }, [activeScene?.id, activeShot?.index, currentPrompt?.label, projectId])
   const [expanded, setExpanded] = React.useState(false)
   const [historyOpen, setHistoryOpen] = React.useState(false)
@@ -44,7 +44,8 @@ export function CreationBotPanel({ onCollapse, useSelection, activeScene, active
   const readInput = (): CreationBotInput => {
     if (!isCreationProjectReady(projectId)) throw new Error('项目仍在加载，消息尚未发送，请稍后重试。')
     const state = useWorkbenchStore.getState()
-    const full = extractWorkbenchDocumentText(state.workbenchDocument)
+    const full = currentScope === 'full' || (currentScope === 'auto' && activeScene && !activeShot && !currentPrompt)
+      ? extractWorkbenchDocumentText(state.workbenchDocument) : ''
     const context = currentScope === 'selection' ? { label: t('creationAi.studio.excerpt'), text: selectedText }
       : currentScope === 'none' ? { label: t('creationAi.studio.none'), text: '' }
       : currentScope === 'full' ? { label: t('creationAi.studio.full'), text: full }
@@ -69,9 +70,9 @@ export function CreationBotPanel({ onCollapse, useSelection, activeScene, active
     <label className="creation-context">
       <span>{t('creationAi.studio.source')}</span>
       <select value={currentScope} onChange={event => setScope(event.target.value)} title={currentScope === 'selection' ? selectedText : undefined}>
-        <option value="auto">{currentLabel}</option>
+        {hasLocal && <option value="auto">{currentLabel}</option>}
         {selectedText && <option value="selection">{t('creationAi.studio.excerpt')} · {selectedText.slice(0, 26)}</option>}
-        {hasLocal && <option value="full">{t('creationAi.studio.full')}</option>}
+        <option value="full">{t('creationAi.studio.full')}</option>
         <option value="none">{t('creationAi.studio.none')}</option>
       </select>
     </label>

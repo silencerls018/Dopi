@@ -1,33 +1,25 @@
 import React from 'react'
-import { registerSceneRename } from './capability/liveCanvasScenes'
+import { useProjectSceneActions } from './project/useProjectSceneActions'
 import { DramaConversationEntry } from './dramaAssets/DramaConversationEntry'
 import { CANVAS_EDITION } from '../canvasEdition'
 import { useTranslation } from 'react-i18next'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { ConfirmDialogHost, confirmDialog } from '../design'
+import { confirmWindowClose } from './windowCloseDialog'
 import GenerationCanvasEntry from './generationCanvas/loading/GenerationCanvasEntry'
 import { beginCanvasProjectOpening, useCanvasOpeningStore } from './generationCanvas/loading/canvasOpeningStore'
 import WorkbenchShell from './WorkbenchShell'
 import ProjectLibraryPage from './library/ProjectLibraryPage'
 import { NewProjectDialog } from './library/NewProjectDialog'
-import {
-  deleteProjectCanvas,
-  renameProjectCanvas,
-  rewriteSceneAssetUrls,
-  switchProjectCanvas,
-  useProjectCanvasStore,
-} from './project/projectCanvasStore'
+import { useProjectCanvasStore } from './project/projectCanvasStore'
 import { persistActiveWorkbenchProjectNow } from './project/workbenchProjectSession'
 import { beginProjectRename } from './project/projectRenameState'
-import type { ProjectGenerationCanvasEntry } from './project/projectRecordSchema'
 import { SettingsDialog, type SettingsTab } from './settings/SettingsDialog'
 import { InterfaceScalePicker } from './settings/InterfaceScalePicker'
 import {
   createLocalProject,
   deleteLocalProject,
-  readLocalProjectAsync,
   renameLocalProject,
-  saveLocalProjectRecordAsync,
   useLocalProjects,
   type LocalProjectSummary,
 } from './library/localProjectStore'
@@ -159,19 +151,17 @@ export default function OxlycStudioApp(): JSX.Element {
         return
       }
       pendingCloseRequestRef.current = requestId
-      void confirmDialog({
-        title: t('studio.closeTitle'),
-        message: payload.hasDramaDraft ? t('studio.closeDuringBreakdown') : t('studio.closeMessage'),
-        confirmLabel: t('common.close'),
-        cancelLabel: t('common.cancel'),
-        tone: 'info',
-      })
+      const project = activeProjectForPersistence.current
+      void confirmWindowClose(project, !!payload.hasDramaDraft)
         .then(async (confirmed) => {
           const latestWindowBridge = getDesktopBridge()?.window
-          if (confirmed) {
-            await persistActiveWorkbenchProjectNow()
-            latestWindowBridge?.confirmClose?.(requestId)
+          if (!confirmed || (project?.id ?? null) !== activeProjectIdRef.current) {
+            latestWindowBridge?.cancelClose?.(requestId)
+            return
           }
+          const saved = await persistActiveWorkbenchProjectNow()
+          if (project && saved?.id !== project.id) throw new Error(t('studio.projectSaveFailed'))
+          if ((project?.id ?? null) === activeProjectIdRef.current) latestWindowBridge?.confirmClose?.(requestId)
           else latestWindowBridge?.cancelClose?.(requestId)
         })
         .catch((error: unknown) => {
@@ -363,127 +353,8 @@ export default function OxlycStudioApp(): JSX.Element {
     [hydrateProject],
   )
 
-  const openProjectCanvas = React.useCallback(async (projectId: string, canvasId: string) => {
-    useWorkbenchStore.getState().setWorkspaceMode('generation')
-    if (activeProjectIdRef.current !== projectId) {
-      const opened = await hydrateProject(projectId)
-      if (!opened) return
-    }
-    switchProjectCanvas(canvasId)
-  }, [hydrateProject])
-
-  const readRecordCanvases = React.useCallback((record: Awaited<ReturnType<typeof readLocalProjectAsync>>): ProjectGenerationCanvasEntry[] => {
-    if (!record) return []
-    if (record.payload.generationCanvases?.length) return record.payload.generationCanvases
-    const now = record.updatedAt || Date.now()
-    return [{ id: 'canvas-1-1', name: '1-1', createdAt: now, updatedAt: now, snapshot: record.payload.generationCanvas }]
-  }, [])
-
-  const renameProjectScene = React.useCallback(async (
-    projectId: string,
-    canvasId: string,
-    oldName: string,
-    requestedName: string,
-  ): Promise<string | null> => {
-    const bridge = getDesktopBridge()?.workspace
-    if (!bridge?.renameSceneFolder) return null
-    let rollbackFolder: { current: string; previous: string } | null = null
-    let activeStateRenamed = false
-    try {
-      const record = activeProjectIdRef.current === projectId ? null : await readLocalProjectAsync(projectId)
-      const canvases = record ? readRecordCanvases(record) : useProjectCanvasStore.getState().canvases
-      if (canvases.some((canvas) => canvas.id !== canvasId && canvas.name === requestedName.trim())) {
-        toast(t('library.sceneNameExists'), 'error')
-        return null
-      }
-      const folder = await bridge.renameSceneFolder({ projectId, oldName, newName: requestedName })
-      rollbackFolder = { current: folder.name, previous: folder.oldName }
-      if (activeProjectIdRef.current === projectId) {
-        if (!renameProjectCanvas(canvasId, folder.name)) {
-          await bridge.renameSceneFolder({ projectId, oldName: folder.name, newName: folder.oldName }).catch(() => {})
-          return null
-        }
-        activeStateRenamed = true
-        await persistActiveWorkbenchProjectNow()
-      } else if (record) {
-        const nextCanvases = canvases.map((canvas) => ({
-          ...canvas,
-          ...(canvas.id === canvasId ? { name: folder.name, updatedAt: Date.now() } : {}),
-          snapshot: rewriteSceneAssetUrls(canvas.snapshot, projectId, folder.oldName, folder.name),
-        }))
-        const activeId = record.payload.activeGenerationCanvasId || nextCanvases[0]?.id
-        const activeCanvas = nextCanvases.find((canvas) => canvas.id === activeId) || nextCanvases[0]
-        await saveLocalProjectRecordAsync({
-          ...record,
-          payload: {
-            ...record.payload,
-            generationCanvases: nextCanvases,
-            activeGenerationCanvasId: activeCanvas?.id,
-            generationCanvas: activeCanvas?.snapshot || record.payload.generationCanvas,
-          },
-        })
-        refreshProjects()
-      }
-      return folder.name
-    } catch {
-      if (rollbackFolder && !activeStateRenamed) {
-        await bridge.renameSceneFolder({
-          projectId,
-          oldName: rollbackFolder.current,
-          newName: rollbackFolder.previous,
-        }).catch(() => {})
-      }
-      toast(t('library.sceneRenameFailed'), 'error')
-      return null
-    }
-  }, [readRecordCanvases, refreshProjects, t])
-
-  React.useLayoutEffect(() => registerSceneRename(renameProjectScene), [renameProjectScene])
-
-  const deleteProjectScene = React.useCallback(async (
-    projectId: string,
-    canvasId: string,
-    name: string,
-  ): Promise<boolean> => {
-    const bridge = getDesktopBridge()?.workspace
-    if (!bridge?.deleteSceneFolder) return false
-    try {
-      if (activeProjectIdRef.current === projectId) {
-        if (!deleteProjectCanvas(canvasId)) return false
-        await persistActiveWorkbenchProjectNow()
-      } else {
-        const record = await readLocalProjectAsync(projectId)
-        if (!record) return false
-        const canvases = readRecordCanvases(record)
-        if (canvases.length <= 1) return false
-        const nextCanvases = canvases.filter((canvas) => canvas.id !== canvasId)
-        const activeCanvas = nextCanvases.find((canvas) => canvas.id === record.payload.activeGenerationCanvasId) || nextCanvases[0]
-        await saveLocalProjectRecordAsync({
-          ...record,
-          payload: {
-            ...record.payload,
-            generationCanvases: nextCanvases,
-            activeGenerationCanvasId: activeCanvas.id,
-            generationCanvas: activeCanvas.snapshot,
-          },
-        })
-        refreshProjects()
-      }
-      await bridge.deleteSceneFolder({ projectId, name })
-      return true
-    } catch {
-      toast(t('library.sceneDeleteFailed'), 'error')
-      return false
-    }
-  }, [readRecordCanvases, refreshProjects, t])
-
-  const revealProjectSceneFolder = React.useCallback(async (projectId: string, name: string): Promise<void> => {
-    try {
-      await getDesktopBridge()?.workspace.revealSceneFolder?.({ projectId, name })
-    } catch {
-      toast(t('library.sceneFolderOpenFailed'), 'error')
-    }
-  }, [t])
+  const { openProjectCanvas, renameProjectScene, deleteProjectScene, revealProjectSceneFolder } =
+    useProjectSceneActions({ activeProjectIdRef, hydrateProject, refreshProjects, t })
 
   const openWorkspaceFolder = React.useCallback(async () => {
     await openWorkspaceFromLibrary({

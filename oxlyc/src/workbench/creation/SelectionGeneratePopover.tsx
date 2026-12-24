@@ -1,7 +1,7 @@
 import React from 'react'
 import { useTranslation } from 'react-i18next'
 import type { Editor } from '@tiptap/react'
-import { IconBold, IconH1, IconH2, IconItalic, IconPhoto, IconVideo } from '@tabler/icons-react'
+import { IconFeather, IconBold, IconH1, IconH2, IconItalic, IconPhoto, IconVideo } from '@tabler/icons-react'
 import { WorkbenchIconButton } from '../../design/workbenchActions'
 import { cn } from '../../utils/cn'
 import { createNodeFromSelection, existingSelectionNode, type SelectionGenerationKind } from './createNodeFromSelection'
@@ -15,6 +15,7 @@ type SelectionGeneratePopoverProps = {
   selectedText: string
   selectionVersion: number
   onCreated?: () => void
+  onAsk?: () => void
 }
 
 type SelectionPopoverPosition = {
@@ -68,6 +69,7 @@ export default function SelectionGeneratePopover({
   selectedText,
   selectionVersion,
   onCreated,
+  onAsk,
 }: SelectionGeneratePopoverProps): JSX.Element | null {
   const { t } = useTranslation()
   const normalizedText = selectedText.trim()
@@ -133,7 +135,7 @@ export default function SelectionGeneratePopover({
 
   const handleCreate = (kind: SelectionGenerationKind) => {
     const { doc, selection } = editor.state
-    const passage = readPassage(doc, selection.from, selection.to, sceneCode)
+    const passage = readPassage(doc, selection.from, selection.to, sceneCode, useWorkbenchStore.getState().workbenchDocument.sceneBreaks)
     if (passage) setDraft({ kind, passage, document: useWorkbenchStore.getState().workbenchDocument })
   }
 
@@ -185,6 +187,9 @@ export default function SelectionGeneratePopover({
       data-placement={position.placement}
       style={{ left: position.left, top: position.top }}
     >
+      {onAsk && <WorkbenchIconButton className="workbench-selection-popover__tool--generate h-[30px] inline-flex items-center"
+        label={t('creationAi.studio.assist')} onMouseDown={event => event.preventDefault()} onClick={onAsk}
+        icon={<><IconFeather size={15} /><span>{t('creationAi.studio.assist')}</span></>} />}
       <div
         className={cn('workbench-selection-popover__format-group', 'inline-flex items-center gap-[3px] shrink-0')}
         aria-label={t('creationAi.selection.formatting')}

@@ -1,0 +1,40 @@
+/* The card and both hitboxes stay still. Animate the illustration inside
+   Ranran's scale wrapper and preserve Xiaobai's facing transform. */
+@media (prefers-reduced-motion: no-preference) {
+  .canvas-pet-layer:not([data-lightweight]) [data-pet-celebrating] .pet-character {
+    animation: pet-result-step 3.01s ease-in-out both;
+  }
+  .canvas-pet-layer:not([data-lightweight]) [data-puppy-game="dance"] .puppy-facing {
+    transform-origin: 50% 94%;
+    animation: puppy-result-step .62s ease-in-out 4 alternate;
+  }
+  .canvas-pet-layer [data-pet-celebrating]::before {
+    animation: pet-result-shadow 3.01s ease-in-out both;
+  }
+}
+
+@keyframes pet-result-step {
+  0%, 62%, 100% { transform: none; }
+  5% { transform: translate(-4px, -3px) rotate(-9deg); }
+  10%, 20%, 52%, 84% { transform: scale(1.06, .92); }
+  15% { transform: translate(4px, -3px) rotate(9deg); }
+  27% { transform: translateY(-9px) rotate(-6deg); }
+  35% { transform: translate(-3px, -12px) rotate(-3deg); }
+  43% { transform: translate(3px, -10px) rotate(5deg); }
+  54% { transform: scale(1.08, .88); }
+  68% { transform: translateY(-16px) rotate(-5deg) scale(.97, 1.03); }
+  74% { transform: translateY(-14px) rotate(5deg); }
+  87% { transform: translateY(-3px) rotate(-4deg); }
+  93% { transform: rotate(4deg); }
+}
+
+@keyframes puppy-result-step {
+  0%, 50%, 100% { translate: 0 0; rotate: 0deg; }
+  24% { translate: 4px -3px; rotate: 9deg; }
+  75% { translate: -4px -3px; rotate: -9deg; }
+}
+
+@keyframes pet-result-shadow {
+  0%, 20%, 52%, 60%, 84%, 100% { scale: 1; }
+  34%, 69% { scale: .6; opacity: .23; }
+}

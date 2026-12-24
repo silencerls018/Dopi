@@ -80,10 +80,12 @@ export function mediaOptions(raw, kind) {
       continue;
     }
     const duration = options.find(option => option.key === 'video-duration');
-    if (!(duration?.step_length > 0)) continue;
+    if (duration?.disabled || !(duration?.step_length > 0)) continue;
+    const upgradeAt = Number(duration.tag_starting_duration);
+    if (duration.subscribe_config?.need_upgrade && (!Number.isFinite(upgradeAt) || upgradeAt <= 0)) continue;
     const durations = Array.from({ length: 27 }, (_, i) => i + 4).filter(n => n >= duration.lower_bound &&
       n <= duration.upper_bound && (n - duration.lower_bound) % duration.step_length === 0 &&
-      !(duration.subscribe_config?.need_upgrade && n >= duration.tag_starting_duration));
+      !(duration.subscribe_config?.need_upgrade && n >= upgradeAt));
     const resolution = options.find(option => option.key === 'video-resolution');
     const resolutions = resolution && available(resolution)
       ? [...new Set(values('video-resolution').filter(value => typeof value === 'string' && /^(?:\d{3,4}p|[1-8]k)$/i.test(value)))]
@@ -127,8 +129,7 @@ function framedImagePrompt(prompt, ratio) {
 
 // Document the ordered attachments outside the prompt. Never rewrite the
 // user's wording or bind unmatched tokens to a previous turn's uploads.
-function videoPrompt(input, name, ratio, resolution) {
-  const { prompt, parameters, referenceImages = [], referenceVideos = [], referenceAudios = [] } = input;
+function referenceMapping({ prompt, referenceImages = [], referenceVideos = [], referenceAudios = [] }) {
   const media = {
     image: [referenceImages.length, '张参考图'],
     video: [referenceVideos.length, '段参考视频'],
@@ -139,6 +140,22 @@ function videoPrompt(input, name, ratio, resolution) {
     const [count, unit] = media[kind.toLowerCase()];
     if (Number(number) <= count) bindings.set(token, token + ' 指第 ' + number + ' ' + unit);
   }
+  return bindings.size ? [...bindings.values()].join('，') + '。' : '';
+}
+
+function imagePrompt(input, ratio) {
+  const count = input.referenceImages?.length || 0;
+  const description = framedImagePrompt(input.prompt, ratio);
+  const independent = '请忽略历史对话中的图片、生成结果和描述。';
+  if (!count) return description + '\n\n' + independent;
+  const scope = count === 1
+    ? '请仅以本次上传的 1 张图片为底图。若要求“其他不变”，请保留这张图中未指定修改的内容，包括构图、视角和背景。'
+    : '请仅使用本次上传的 ' + count + ' 张图片，按本次上传顺序编号，按以下要求使用各图。';
+  return scope + independent + referenceMapping(input) + '\n\n本次要求：\n' + description;
+}
+
+function videoPrompt(input, name, ratio, resolution) {
+  const { prompt, parameters, referenceImages = [], referenceVideos = [], referenceAudios = [] } = input;
   const framing = ratio === 'auto' ? '自动选择画幅' : '画幅比例为 ' + ratio;
   const quality = resolution || parameters.preferred_resolution;
   const resolutionText = quality ? '分辨率为 ' + quality : '分辨率为默认';
@@ -147,7 +164,7 @@ function videoPrompt(input, name, ratio, resolution) {
     referenceAudios.length && referenceAudios.length + ' 段音频'].filter(Boolean);
   const mode = referenceImages.length ? '图生视频' : uploads.length ? '参考素材生成视频' : '文生视频';
   const scope = uploads.length ? '请仅参考本次上传的 ' + uploads.join('、') + '。' : '请勿使用历史素材。';
-  const mapping = bindings.size ? [...bindings.values()].join('，') + '。' : '';
+  const mapping = referenceMapping(input);
   // The canvas submits one independent task per requested output.
   return `请使用 ${name} 生成 1 个 ${parameters.duration} 秒的视频。生成方式为${mode}，${framing}，${resolutionText}。\n` +
     `${scope}${mapping}\n\n我的提示词原文：\n${prompt}\n\n请严格按照我的提示词原文生成视频，不要改写、润色、扩写或删减我的提示词。`;
@@ -189,7 +206,7 @@ export function mediaRequest(input, choices) {
         (selected.resolutions != null || !['480p', '720p', '1080p'].includes(parameters.preferred_resolution)))
       throw new Error('豆包的分辨率选项已变化，请重新选择。');
   }
-  const content = kind === 'image' ? framedImagePrompt(prompt, ratio) : videoPrompt(input, selected.name, ratio, params.resolution);
+  const content = kind === 'image' ? imagePrompt(input, ratio) : videoPrompt(input, selected.name, ratio, params.resolution);
   params.input_box_content = { user_input_content: content, reply_message_format: spec.prefix + '%s' };
   // Image generation uses a nested operation (1 = generate). Video accepts
   // the model and clip parameters directly in the skill's ability_param.
@@ -274,6 +291,25 @@ export function mediaResult(snapshot, receipt, kind, request, onProgress) {
   return creationResult(snapshot, receipt.runId, kind, originalMediaProof(snapshot, receipt, kind, request), onProgress);
 }
 
+function creationEntries(message) {
+  return messageBlocks(message).flatMap(({ content }) => [
+    ...(content?.creation_block?.creations || []),
+    ...(content?.rich_media_layout_block?.media || []).map(row => row.creation).filter(Boolean),
+  ]);
+}
+
+const receivedAttachments = root => messageBlocks(root).flatMap(block => block.content?.attachment_block?.attachments || []);
+
+// The user message and the image tool have separate reference lists. An
+// accepted one-image message can still produce a two-image edit. An absent
+// report is inconclusive. Only report a foreign URI, never persist the URI.
+function usedOtherImages(image, received) {
+  const params = parse(image?.gen_params);
+  const sources = Array.isArray(params?.img_uris) ? params.img_uris : [];
+  return [params?.img_uri, ...sources].some(uri => typeof uri === 'string' && uri.trim() &&
+    !received.some(file => file.image?.uri === uri));
+}
+
 // A text confirmation has no media controls of its own. Always validate the
 // original upload and selected model, even when the creation is on the reply.
 function creationResult({ messages, result }, runId, kind, { proof, stored, root }, onProgress) {
@@ -287,10 +323,7 @@ function creationResult({ messages, result }, runId, kind, { proof, stored, root
   let actualModel;
   const videoReports = new Map();
   const creations = replies.flatMap(m => {
-    const entries = messageBlocks(m).flatMap(({ content }) => [
-      ...(content?.creation_block?.creations || []),
-      ...(content?.rich_media_layout_block?.media || []).map(row => row.creation).filter(Boolean),
-    ]);
+    const entries = creationEntries(m);
     const names = parse(m.ext?.commerce_model_data_v1)?.model_names;
     if (!entries.length || !Array.isArray(names) || !names.length) return entries;
     if (kind === 'video') {
@@ -319,30 +352,32 @@ function creationResult({ messages, result }, runId, kind, { proof, stored, root
   // the proof before accepting any file, not before displaying progress.
   const ready = items.some(item => kind === 'image' ? item.status === 2 : item.status === 3 && item.vid);
   if (ready && !stored) throw lookupPending('豆包暂未返回可核对的生成参数，请重新拉取原任务。');
-  if (ready && hasAttachments) {
-    const received = messageBlocks(root).flatMap(block => block.content?.attachment_block?.attachments || []);
-    if (digest(received.map(attachmentKey)) !== proof.attachmentDigest)
-      throw new Error('豆包会话中的' + (kind === 'image' ? '参考图' : '参考素材') + '与本次提交不一致，请在客户端查看原任务，避免重复提交。');
-  }
+  const received = receivedAttachments(root);
+  if (ready && digest(received.map(attachmentKey)) !== proof.attachmentDigest)
+    throw new Error('豆包会话中的' + (kind === 'image' ? '参考图' : '参考素材') + '与本次提交不一致，请在客户端查看原任务，避免重复提交。');
   if (kind === 'image') {
     // Doubao can supply a full-resolution source and a separate, branded
     // display copy. Only use URLs from the same verified creation.
     const [w, h] = String(requestedRatio).split(':').map(Number);
-    let first;
+    let best, bestRank = Infinity;
     for (const image of items) {
       if (image.status !== 2) continue;
       const raw = image.image_ori_raw?.url, display = image.image_ori?.url;
       const url = typeof raw === 'string' && raw.trim() ? raw : display;
       if (typeof url !== 'string' || !url.trim()) continue;
       const fallback = typeof display === 'string' && display && display !== url ? { fallbackUrl: display } : {};
-      const candidate = { url, ...fallback, ...(actualModel ? { actualModel } : {}) };
-      // Prefer the first completed match within this reply. Keep the original
-      // if none match so the host can inspect and report its decoded dimensions.
+      const mismatch = usedOtherImages(image, received);
+      // Prefer the requested references, then framing. Keep a paid result
+      // with a warning if every candidate used an unrelated image.
       const source = url === raw && image.image_ori_raw.width && image.image_ori_raw.height ? image.image_ori_raw : image.image_ori;
-      if (!w || !h || Math.abs(source?.width / source?.height / (w / h) - 1) <= 0.02) return candidate;
-      first ??= candidate;
+      const framed = !w || !h || Math.abs(source?.width / source?.height / (w / h) - 1) <= 0.02;
+      const rank = (mismatch ? 2 : 0) + (framed ? 0 : 1);
+      if (rank >= bestRank) continue;
+      best = { url, ...fallback, ...(actualModel ? { actualModel } : {}), ...(mismatch ? { referenceMismatch: true } : {}) };
+      bestRank = rank;
+      if (rank === 0) return best;
     }
-    if (first) return first;
+    if (best) return best;
   } else {
     const video = items.find(item => item.status === 3 && item.vid);
     if (video) return { vid: video.vid, ...(videoReports.has(video) ? { actualModel: videoReports.get(video) } : {}) };
@@ -400,6 +435,11 @@ async function projectConversation(client, previous) {
       (root.local_message_id ? root.local_message_id !== localMessageId : !root.ext?.chat_ability)) return null;
   // A subsequent queued node must not answer an unresolved confirmation.
   if (needsInput(snapshot.result, snapshot.messages.filter(m => !m.status)) === 'confirmation') return null;
+  // Retire the binding after a confirmed crossover, even for identical
+  // inputs. Leave the original chat and its paid creations untouched.
+  const received = receivedAttachments(root);
+  if (snapshot.messages.some(m => m.user_type === 2 && !m.status && String(m.bot_reply_message_id || m.ext?.chat_id) === runId &&
+    creationEntries(m).some(entry => entry.type === 1 && usedOtherImages(entry.image, received)))) return null;
   // If the user has continued this chat by hand, leave that history alone.
   return hasLaterQuestion(snapshot) ? null : conversationId;
 }
@@ -418,32 +458,72 @@ export async function generateMedia(client, options, signal, check, onSubmitted)
     throw new Error('豆包参考素材未全部上传，未提交生成。');
   await check();
   signal.throwIfAborted();
-  let receipt;
+  const proof = verificationFor(request, kind);
+  let dispatched, receipt;
   try {
     receipt = await sendChatCompletion(client, {
       conversationId, mode: 'chat', message: request.message, model: AUTOMATIC_MODEL_PROTOCOL, attachmentBlocks,
-      timeoutMs: 20000, waitForReply: false, onDispatch: () => signal.throwIfAborted(),
+      timeoutMs: 20000, waitForReply: false,
+      onDispatch: ({ localMessageId }) => {
+        signal.throwIfAborted();
+        // The native transport has not sent anything yet. Persist identifiers and hashes only.
+        const turn = { conversationId: conversationId || '', localMessageId, runId: '' };
+        const pendingProof = { ...proof, messageDigest: digest(request.message.trim()), previousRunId: options.previousTurn?.runId };
+        options.onDispatch?.(turn, pendingProof);
+        dispatched = { turn, proof: pendingProof };
+      },
       taskContext: { runtime: 'cloud', previousAgentParam: { runtime_type: 1 }, mediaAbility: request.mediaAbility },
     });
-    if (!/^\d{1,40}$/.test(receipt.conversationId) || !/^\d{1,40}$/.test(receipt.runId) || !receipt.localMessageId ||
-        (conversationId && (receipt.conversationId !== conversationId || receipt.runId === options.previousTurn.runId)))
-      throw new Error('missing receipt');
-  } catch {
+  } catch (cause) {
     signal.throwIfAborted();
-    throw new Error('豆包提交结果尚未确认，请在豆包检查是否已生成，避免重复消耗额度。');
+    if (!dispatched) throw new Error('豆包提交准备失败，未发送本次生成请求。请检查连接和本地存储。', { cause });
+    receipt = await recoverMediaTurn(client, dispatched.turn, kind, dispatched.proof, signal, check);
   }
-  // The next turn must follow this accepted question even when rendering
-  // fails or asks for confirmation. The project stores just the identifiers,
-  // while the pending job also keeps the proof needed for read-only recovery.
+  if (!/^\d{1,40}$/.test(receipt.conversationId) || !/^\d{1,40}$/.test(receipt.runId) ||
+      !dispatched || receipt.localMessageId !== dispatched.turn.localMessageId ||
+      (conversationId && (receipt.conversationId !== conversationId || receipt.runId === options.previousTurn.runId)))
+    throw lookupPending('豆包提交结果尚未确认，请在豆包检查是否已生成，避免重复消耗额度。');
   const turn = { conversationId: receipt.conversationId, runId: receipt.runId, localMessageId: receipt.localMessageId };
-  const proof = verificationFor(request, kind);
-  onSubmitted?.(turn.conversationId, turn, proof);
+  try { onSubmitted?.(turn.conversationId, turn, proof); }
+  catch (cause) {
+    throw lookupPending('豆包已受理，暂时无法保存任务回执。请检查本地存储后重新拉取原任务。', cause);
+  }
   const result = await collectMedia(client, turn, kind, proof, signal, check, options.onProgress, options.onConversationMode);
   return { ...result, turn };
 }
 
 function lookupPending(message, cause) {
   return Object.assign(new Error(message, { cause }), { code: 'DOUBAO_MEDIA_PENDING' });
+}
+
+// One read of the known project conversation. A new chat with no server ID
+// cannot be attributed safely. Never scan conversations or use the latest reply.
+export async function recoverMediaTurn(client, pending, kind, proof, signal, check, onRecovered) {
+  const { conversationId, localMessageId } = pending;
+  const unknown = '豆包提交结果尚未确认，请在豆包检查是否已生成，避免重复消耗额度。';
+  signal.throwIfAborted();
+  if (!/^\d{1,40}$/.test(conversationId) || !/^[a-f0-9-]{36}$/i.test(localMessageId) ||
+      !/^[a-f0-9]{64}$/.test(proof.messageDigest)) throw lookupPending(unknown);
+  try {
+    await check();
+    signal.throwIfAborted();
+    const snapshot = await readTurn(client, conversationId, { localMessageId, deadline: Date.now() + 8000 });
+    await check();
+    signal.throwIfAborted();
+    const { conversation, root } = snapshot;
+    const turn = { conversationId, localMessageId, runId: String(root.message_id) };
+    const attachments = messageBlocks(root).flatMap(block => block.content?.attachment_block?.attachments || []);
+    if (root.status || (conversation.status != null && conversation.status !== 1) || storedConversationMode(conversation) !== 'chat' ||
+        conversation.messages.filter(m => m.user_type === 1 && m.local_message_id === localMessageId).length !== 1 ||
+        root.local_message_id !== localMessageId || !/^\d{1,40}$/.test(turn.runId) || turn.runId === proof.previousRunId ||
+        digest(messageText(root)) !== proof.messageDigest || digest(attachments.map(attachmentKey)) !== proof.attachmentDigest ||
+        !originalMediaProof(snapshot, turn, kind, proof).stored) throw new Error('Unverified media receipt');
+    onRecovered?.(turn);
+    return turn;
+  } catch (cause) {
+    signal.throwIfAborted();
+    throw lookupPending(unknown, cause);
+  }
 }
 
 export async function reviewVideoConfirmation(client, receipt, proof, signal, check) {
@@ -559,6 +639,7 @@ export async function collectMedia(client, receipt, kind, request, signal, check
           url = null;
         }
         if (url) return { url, conversationId: receipt.conversationId, ...(result.fallbackUrl ? { fallbackUrl: result.fallbackUrl } : {}),
+          ...(result.referenceMismatch ? { referenceMismatch: true } : {}),
           ...(result.actualModel ? { actualModel: result.actualModel } : {}) };
         if (++urlFailures > 3) throw lookupPending('豆包已生成，暂时无法读取文件地址。请重新拉取原任务。');
       }

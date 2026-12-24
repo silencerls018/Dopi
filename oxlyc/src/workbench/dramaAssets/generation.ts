@@ -2,10 +2,13 @@ import { isProductionAsset } from '../../../electron/shared/drama/productionRule
 import type { DramaAsset } from './model'
 import { isRecoverableTimeoutError, type RecoverableTimeoutDetail } from '../generationCanvas/runner/recoverableTimeout'
 import { wardrobeEditPrompt } from '../../../electron/shared/drama/wardrobeEdit'
+import { characterLookDraft, lookRequirement } from '../../../electron/shared/drama/characterLook'
+import { wardrobePromptIssue } from '../../../electron/shared/drama/wardrobeContext'
 import { generateDramaImage, recoverDramaImage, DramaProviderFailure } from './generationTransport'
 import { CatalogTaskFailure } from '../generationCanvas/runner/catalogTaskFailure'
 import type { DramaImageRef } from './persistence'
-import { applyDramaNegativePrompt, resolveDramaImageWriting, type DramaImageWriting, type ImagePromptText } from './generationWriting'
+import { resolveDramaImageWriting, type DramaImageWriting, type ImagePromptText } from './generationWriting'
+import { singleBodyWriting } from './imagePromptBody'
 import type { DramaPromptLanguage } from '../../../electron/shared/drama/promptLanguage'
 import { parseGenerationVariantCount } from '../generationCanvas/nodes/generationVariantCount'
 import { parameterGroup } from '../generationCanvas/nodes/groupedParameterModel'
@@ -14,6 +17,7 @@ import { directDramaImageWriting, dramaOutfitReferenceIssue, dramaReferenceInput
 import { registerWaitingDramaAssets } from './generationQueue'
 import { imageSubmissionOutcomeUnknown } from '../../../electron/shared/canvasImageReceipt'
 import { dramaHistoryWithChoices } from './demoteDramaAsset'
+import { regenerationImage } from './imageRegeneration'
 export type { DramaImageRef } from './persistence'
 export { dramaOutfitPrompt, dramaReferenceInputs, dramaReferenceCount, type DramaReferenceOverrides, type DramaReferenceOverride } from './generationReferences'
 
@@ -162,7 +166,7 @@ function leadBase(asset: DramaAsset, scope: Scope) {
   return scope.reviewReferenceIds?.has(asset.id) || asset.id === scope.leadId || (asset.isLead && !asset.dependencies.some(link => link.sourceId))
 }
 
-export function buildDramaGenerationPlan(assets: readonly DramaAsset[], records: Records, scope: Scope = {}, busy?: ReadonlySet<string>): DramaGenerationPlan {
+export function buildDramaGenerationPlan(assets: readonly DramaAsset[], records: Records, scope: Scope & { editingLookId?: string } = {}, busy?: ReadonlySet<string>): DramaGenerationPlan {
   const active = new Map(assets.filter(isProductionAsset).map(asset => [asset.id, asset]))
   const savedBatchReason = '已在保存的批次中，可返回资产库点「继续本批出图」'
   if (scope.turnaround) {
@@ -172,6 +176,7 @@ export function buildDramaGenerationPlan(assets: readonly DramaAsset[], records:
     let reason = ''
     if (busy?.has(assetId)) reason = '该资产正在处理'
     else if (scope.savedBatchAssetIds?.has(assetId)) reason = savedBatchReason
+    else if (active.get(assetId)?.identityReview) reason = '请先在全剧资产库核对这张卡的身份'
     else if (active.get(assetId)?.category !== 'character') reason = '请选择有效的角色资产'
     else if (!source?.url || !source.mediaKey || source.mediaKey !== sourceMediaKey) reason = '角色定稿底图已变化或缺失，请重新选择'
     else if (!prompt.trim()) reason = '请填写角色三视图提示词'
@@ -184,7 +189,8 @@ export function buildDramaGenerationPlan(assets: readonly DramaAsset[], records:
   }
   const resumingTurnaround = (id: string) => records[id]?.status === 'running' && !!records[id].runTurnaroundSource
   const resumingInputs = (id: string) => replayableRun(records[id]) && !!records[id].runReferences
-  const dependencies = (asset: DramaAsset) => resumingTurnaround(asset.id) || resumingInputs(asset.id) ? []
+  const missingLooks = new Map<string, string>()
+  const dependencies = (asset: DramaAsset) => asset.identityReview || resumingTurnaround(asset.id) || resumingInputs(asset.id) ? []
     : dramaReferenceInputs(asset, records, scope.referenceOverrides).flatMap(link => !link.pinned && link.sourceId ? [link.sourceId] : [])
   function missingClosure(roots: readonly string[]) {
     const missing = new Set<string>()
@@ -194,6 +200,16 @@ export function buildDramaGenerationPlan(assets: readonly DramaAsset[], records:
       const asset = active.get(id)
       if (missing.has(id) || !asset || (records[id]?.selected?.url && !regenerating.has(id))) continue
       missing.add(id)
+      // Do not start paid prerequisites for a blocked look. Other assets can still proceed.
+      if (asset.category === 'character' && asset.dependencies.length && id !== scope.editingLookId && !replayableRun(records[id]) &&
+          !scope.reviewedWriting?.has(id) && scope.versionPromptAssetId !== id) {
+        const note = scope.assetPromptDrafts?.[id] ?? scope.outfitNotes?.[id]
+        const { issue } = lookRequirement(asset, assets, note, !!scope.outfitReferences?.[id])
+        if (issue) {
+          missingLooks.set(id, issue)
+          continue
+        }
+      }
       if (!scope.retryOnly && !scope.resumeBatchId && !scope.savedBatchAssetIds?.has(id)) stack.push(...dependencies(asset))
     }
     return missing
@@ -206,7 +222,7 @@ export function buildDramaGenerationPlan(assets: readonly DramaAsset[], records:
   while (changed) {
     changed = false
     for (const id of planned) {
-      if (!held.has(id) && dependencies(active.get(id)!).some(source => pauseSources.has(source) || held.has(source))) {
+      if (!held.has(id) && !missingLooks.has(id) && dependencies(active.get(id)!).some(source => pauseSources.has(source) || held.has(source))) {
         held.add(id)
         changed = true
       }
@@ -222,24 +238,35 @@ export function buildDramaGenerationPlan(assets: readonly DramaAsset[], records:
     if (held.has(id)) { remaining.delete(id); continue }
     const asset = active.get(id)!
     const record = records[id]
-    if (scope.retryOnly && !canRetryDramaAsset(record)) blocked.set(id, '该资产已不是可重试的失败项')
+    if (asset.identityReview) blocked.set(id, '请先在全剧资产库核对这张卡的身份')
+    else if (scope.retryOnly && !canRetryDramaAsset(record)) blocked.set(id, '该资产已不是可重试的失败项')
     else if (busy?.has(id)) blocked.set(id, '该资产正在处理')
     else if (scope.savedBatchAssetIds?.has(id)) blocked.set(id, savedBatchReason)
     else if (record?.status === 'recoverable' || (record?.status === 'running' && record.query)) blocked.set(id, '请先找回已提交的任务')
     else if (resumingTurnaround(id) || resumingInputs(id)) continue
+    else if (missingLooks.has(id)) blocked.set(id, missingLooks.get(id)!)
     else {
       const inputs = dramaReferenceInputs(asset, records, scope.referenceOverrides, scope.outfitReferences)
       const outfitIssue = dramaOutfitReferenceIssue(inputs)
-      const unavailable = inputs.find(link => link.pinned && (!link.image?.mediaKey || !link.image.url ||
-        scope.projectId && link.image.projectId !== scope.projectId || link.sourceId && (!active.has(link.sourceId) ||
-          records[link.sourceId]?.selected?.mediaKey !== link.image.mediaKey)))
+      const unverified = inputs.find(link => link.sourceId && active.get(link.sourceId)?.identityReview)
+      const unavailable = inputs.find(link => {
+        if (!link.pinned) return false
+        if (!link.image?.mediaKey || !link.image.url || scope.projectId && link.image.projectId !== scope.projectId) return true
+        if (link.ownVersion) {
+          const version = regenerationImage(record, link.image.mediaKey)
+          return link.sourceId !== id || link.role === 'outfit' || !version || version.projectId !== link.image.projectId || version.url !== link.image.url
+        }
+        return link.sourceId && (!active.has(link.sourceId) || records[link.sourceId]?.selected?.mediaKey !== link.image.mediaKey)
+      })
       const missing = inputs.find(link => !link.pinned && (link.sourceId ? !active.has(link.sourceId) : !link.image?.url))
-      if (outfitIssue) blocked.set(id, outfitIssue)
-      else if (unavailable) blocked.set(id, unavailable.role === 'outfit' ? '本次选择的服装参考图已变化或不可用，请重新选择' : '本次选择的角色原型图已变化或不可用，请重新选择')
+      if (unverified) blocked.set(id, '请先核对参考卡「' + unverified.sourceName + '」的身份')
+      else if (outfitIssue) blocked.set(id, outfitIssue)
+      else if (unavailable) blocked.set(id, unavailable.ownVersion ? '原图已变化或不可用，请重新选择'
+        : unavailable.role === 'outfit' ? '本次选择的服装参考图已变化或不可用，请重新选择' : '本次选择的角色原型图已变化或不可用，请重新选择')
       else if (missing) blocked.set(id, '缺少来源资产：' + missing.sourceName)
       else if (scope.assetPromptDrafts?.[id] !== undefined && !scope.assetPromptDrafts[id].trim()) blocked.set(id, '请填写本次生图提示词，或恢复原文')
       else if (!scope.writeMissingPrompts && !scope.reviewedWriting?.get(id)?.prompt.trim() && scope.versionPromptAssetId !== id && !scope.assetPromptDrafts?.[id] && !(wardrobeEditPrompt(asset) ?? asset.prompt).trim() &&
-        !(asset.category === 'character' && inputs.length && (scope.outfitNotes?.[id]?.trim() || scope.outfitReferences?.[id]))) blocked.set(id, '缺少图片提示词')
+        !(asset.category === 'character' && inputs.length && (scope.outfitNotes?.[id]?.trim() || scope.outfitReferences?.[id] || characterLookDraft(asset, assets)))) blocked.set(id, '缺少图片提示词')
     }
     if (blocked.has(id)) remaining.delete(id)
   }
@@ -401,6 +428,7 @@ async function submitAssetImage(io: LibraryIO, asset: DramaAsset, initial: Drama
     const result = await generateDramaImage({
       projectId: io.projectId, asset, writing: record.runWriting, references: record.runReferences ?? [],
       turnaround: !!record.runTurnaroundSource,
+      ...(replay && { replay: true }),
       ...(replay && record.runTurnaroundSource && !record.runSettings?.includeTurnaroundNegative && { replayLegacyTurnaround: true }),
       modelKey: record.runSettings?.modelKey, vendor: record.runSettings?.vendor, imageSettings: record.runSettings?.imageSettings,
       runId: record.runId!, grantId, regenerate,
@@ -466,7 +494,8 @@ export async function runDramaGenerationBatch(options: BatchOptions): Promise<Dr
     const writing = reviewed ?? (turnaround || !fresh.length ? undefined : await options.prepareWriting?.(fresh.map(id => byId.get(id)!)))
     const language = options.imagePromptLanguage ?? 'en'
     const freshWriting = new Map<string, DramaImageWriting>()
-    const override = options.imageSettings?.negative_prompt
+    const imageSettings = options.imageSettings && 'negative_prompt' in options.imageSettings
+      ? Object.fromEntries(Object.entries(options.imageSettings).filter(([key]) => key !== 'negative_prompt')) : options.imageSettings
     for (const id of fresh) {
       const asset = byId.get(id)!
       const saved = writing?.get(id)
@@ -478,7 +507,9 @@ export async function runDramaGenerationBatch(options: BatchOptions): Promise<Dr
       }, language)
       else text = directDramaImageWriting(asset, dramaReferenceInputs(asset, recordsAtStart, options.referenceOverrides, options.outfitReferences).length
         ? options.outfitNotes?.[id] : undefined, options.outfitReferences?.[id], assets, options.assetPromptDrafts?.[id], language)
-      freshWriting.set(id, !reviewed && typeof override === 'string' ? applyDramaNegativePrompt(text, override, language) : text)
+      const issue = wardrobePromptIssue(asset, text.prompt, assets, text.negativePrompt)
+      if (issue) throw new Error('「' + asset.name + '」' + issue)
+      freshWriting.set(id, singleBodyWriting(text))
     }
     if (options.onPrepared) {
       const approved = new Map(freshWriting)
@@ -524,10 +555,7 @@ export async function runDramaGenerationBatch(options: BatchOptions): Promise<Dr
         }
         // After an interruption before the query receipt was saved, reuse the same submission key.
         const runWriting = replay ? previous.runWriting ?? reviewed?.get(id) : freshWriting.get(id)
-        const imageSettings = !replay && typeof override === 'string' && override.trim() && runWriting?.negativePrompt !== override
-          ? { ...options.imageSettings, negative_prompt: runWriting?.negativePrompt } : options.imageSettings
-        const runSettings = (replay && previous.runSettings) || { modelKey: options.modelKey, vendor: options.vendor, imageSettings,
-          ...(!replay && portraitKey && runWriting?.negativePrompt && { includeTurnaroundNegative: true as const }) }
+        const runSettings = (replay && previous.runSettings) || { modelKey: options.modelKey, vendor: options.vendor, imageSettings }
         const sheetCandidatesOnly = !!portraitKey && (isFinalDramaTurnaround(previous) || Object.entries(runSettings.imageSettings ?? {})
           .some(([key, value]) => parameterGroup({ key }) === 'count' && Number(value) > 1))
         const base: DramaGenerationRecord = { status: 'running', history: previous?.history ?? [], runSettings, runWriting, runTurnaroundSource: portraitKey,

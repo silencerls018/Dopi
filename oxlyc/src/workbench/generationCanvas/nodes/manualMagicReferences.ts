@@ -1,7 +1,7 @@
 import type { GenerationCanvasEdge, GenerationCanvasNode } from '../model/generationCanvasTypes'
 import { isVideoLikeGenerationNodeKind } from '../model/generationNodeKinds'
 import { magicBindings } from '../model/magicReferenceBindings'
-import { choicesForReferenceUrl, findMagicReferenceIntents, pendingCanvasReferenceNames, type ProjectReferenceCandidate } from './magicReferenceLinks'
+import { choicesForReferenceUrl, findMagicReferenceIntents, pendingCanvasReferenceNames, type MagicReferenceIntent, type ProjectReferenceCandidate } from './magicReferenceLinks'
 import { referenceSourceLookup } from './magicReferenceSources'
 import type { ProjectGenerationCanvasEntry } from '../../project/projectRecordSchema'
 import { currentMentionReferences } from './mentionCandidates'
@@ -12,9 +12,40 @@ import { explicitShotDiagramReferenceUrls, shotBlockingMentionRows } from '../..
 import { parseDramaCardReference } from '../../../../electron/shared/drama/cardReference'
 import { preferCategory } from '../../assets/categorySource'
 
+/** Only the explicit picker may broaden a bare role to approved looks from other scenes. */
+function withRoleChoices(intent: MagicReferenceIntent, looks: SceneCharacterLooks, images: ProjectReferenceCandidate[],
+  bindings: GenerationCanvasNode['meta']) {
+  if (intent.legacyCard || intent.key.startsWith('voice:') || isBlockingReference(intent.name) ||
+    /^分镜(?:图)?$/u.test(intent.name) || intent.localMediaPending || intent.pinnedFile) return intent
+  const name = intent.name.normalize('NFKC').trim().toLowerCase()
+  const scope = looks.scopedRoles?.get(name)
+  if (!scope) return intent
+  const saved = bindings?.videoAssetBindings
+  if (intent.structured && (!intent.candidates.some(row => row.assetKind === 'image' && row.url === intent.url) ||
+    Array.isArray(saved) && saved.some(row => row?.imageUrl === intent.url &&
+      typeof row.id === 'string' && isPinnedCardVersion(row.id, images)))) return intent
+  const finals = new Map(looks.libraryByName?.get(name)?.flatMap(card =>
+    card.category === 'character' && card.finalImageUrl && card.imageUrl === card.finalImageUrl &&
+      card.roleNames?.some(role => role.normalize('NFKC').trim().toLowerCase() === name) ? [[card.id, card] as const] : []))
+  const candidates: ProjectReferenceCandidate[] = []
+  for (const row of images) {
+    if (!row.approvedBaseCardId) continue
+    const card = finals.get(row.approvedBaseCardId)
+    if (!card || card.finalImageUrl !== row.url) continue
+    const current = scope.has(card.id)
+    candidates.push({ ...row, roleLook: { sceneIds: card.sceneIds, current, recommended: current && scope.size === 1 } })
+  }
+  if (!candidates.length) return intent
+  // Keep any existing wire available alongside the approved alternatives. Never choose a lone
+  // out-of-scene file just because it was the only thumbnail to load.
+  const recommended = candidates.some(row => row.roleLook?.recommended)
+  const existing = intent.candidates.filter(row => !row.approvedBaseCardId || !finals.has(row.approvedBaseCardId))
+  return { ...intent, sceneLook: recommended ? 'unique' as const : 'choose' as const, candidates: [...candidates, ...existing] }
+}
+
 /** A button click can correct a typed mention, a saved chip, or an edge the user drew by hand. */
 export function manualReferenceIntents(target: GenerationCanvasNode, nodes: GenerationCanvasNode[], edges: GenerationCanvasEdge[], candidates: ProjectReferenceCandidate[], sceneLooks?: SceneCharacterLooks, projectId?: string,
-  activeCanvasId?: string, canvases: readonly ProjectGenerationCanvasEntry[] = []) {
+  activeCanvasId?: string, canvases: readonly ProjectGenerationCanvasEntry[] = [], mode: 'manual' | 'production' = 'manual') {
   if (activeCanvasId) target = referenceSourceLookup(activeCanvasId, nodes, canvases).clean(target)
   const bindings = magicBindings(target)
   const diagramUrls = target.kind==='video' ? shotDiagramSources('',nodes).urls : undefined
@@ -162,5 +193,6 @@ export function manualReferenceIntents(target: GenerationCanvasNode, nodes: Gene
     const looks = candidates.filter(row => row.assetKind === 'image' && ids.has(String(row.node.meta?.dramaAssetId || row.node.meta?.assetId)))
     if (looks.length) intent.candidates = [...pinned, ...looks]
   }
-  return intents.map(intent => verifiedReferenceIntent(intent))
+  return intents.map(intent => verifiedReferenceIntent(mode === 'manual' && target.kind === 'video' && sceneLooks?.scopedRoles &&
+    !(intent.url && diagramUrls?.has(intent.url)) ? withRoleChoices(intent, sceneLooks, imageSources, target.meta) : intent))
 }

@@ -477,11 +477,13 @@ async function saveSearchCandidate(track, signal) {
   const bytes = Buffer.from(await response.arrayBuffer())
   deadline.throwIfAborted()
   if (bytes.length < 1024) throw new Error('下载的候选音乐文件异常。')
-  const directory = musicStorage.directory('searched-music', storage)
-  await fs.mkdir(directory, { recursive: true })
-  const identity = createHash('sha256').update(track.audioUrl).digest('hex').slice(0, 16)
-  const filePath = path.join(directory, `${safeFileStem(track.title)}-${identity}.mp3`)
-  await fs.writeFile(filePath, bytes)
+  const filePath = musicStorage.searchFile(track, safeFileStem(track.title), storage)
+  await fs.mkdir(path.dirname(filePath), { recursive: true })
+  const temporary = `${filePath}.${randomUUID()}.part`
+  try {
+    await fs.writeFile(temporary, bytes)
+    await fs.rename(temporary, filePath)
+  } finally { await fs.unlink(temporary).catch(() => {}) }
   return { ...track, filePath, fileUrl: pathToFileURL(filePath).href, bytes: bytes.length }
 }
 
@@ -746,7 +748,7 @@ function validateGenerationRequest(input) {
   const prompt = typeof input?.prompt === 'string' ? input.prompt.trim() : ''
   const durationSeconds = Number(input?.durationSeconds)
 
-  if (!apiKey) throw new Error('请先填写 ElevenLabs API Key。')
+  if (!apiKey && !credentials.compose) throw new Error('请在主软件音乐设置中连接 ElevenLabs。')
   if (!prompt) throw new Error('请先填写音乐描述。')
   if (prompt.length > MAX_PROMPT_CHARS) throw new Error(`音乐描述不能超过 ${MAX_PROMPT_CHARS} 个字符。`)
   if (!Number.isInteger(durationSeconds) || durationSeconds < 3 || durationSeconds > 600) {
@@ -755,6 +757,7 @@ function validateGenerationRequest(input) {
 
   return {
     apiKey,
+    compose: credentials.compose,
     endpoint: credentials.endpoint,
     model: credentials.model,
     prompt,
@@ -783,32 +786,31 @@ ipcMain.handle('music:generate', async (_event, rawInput) => {
     try { await fs.writeFile(probe, '', { flag: 'wx' }) }
     catch { throw new Error('音乐保存目录无法写入，请检查磁盘或更改保存位置后再生成。') }
     finally { await fs.unlink(probe).catch(() => {}) }
-    const response = await fetch(input.endpoint, {
-      method: 'POST',
-      redirect: 'error',
-      headers: {
-        'Content-Type': 'application/json',
-        'xi-api-key': input.apiKey,
-      },
-      body: JSON.stringify({
-        prompt: input.prompt,
-        music_length_ms: input.durationSeconds * 1000,
-        model_id: input.model,
-        force_instrumental: input.forceInstrumental,
-      }),
-      signal: controller.signal,
+    const payload = JSON.stringify({
+      prompt: input.prompt,
+      music_length_ms: input.durationSeconds * 1000,
+      model_id: input.model,
+      force_instrumental: input.forceInstrumental,
     })
+    const response = input.compose
+      ? await input.compose(payload, controller.signal)
+      : await fetch(input.endpoint, {
+          method: 'POST', redirect: 'error', signal: controller.signal, body: payload,
+          headers: { 'Content-Type': 'application/json', 'xi-api-key': input.apiKey },
+        })
 
     if (!response.ok) {
       const body = await response.text()
       let detail = body
+      let permissionHint = ''
       try {
         const parsed = JSON.parse(body)
         detail = parsed?.detail?.message || parsed?.detail || parsed?.message || body
+        if (parsed?.detail && typeof parsed.detail === 'object') permissionHint = shared?.elevenLabsPermissionHint?.(parsed.detail) || ''
       } catch {
         // Keep the server text when it is not JSON.
       }
-      if (response.status === 401) detail = 'API Key 无效，或者该账号没有访问权限。'
+      if (response.status === 401 || response.status === 403) detail = permissionHint || '请求未获授权，请检查 ElevenLabs 连接、Music 权限和账号访问限制。'
       if (response.status === 402) detail = '账号额度不足，请在 ElevenLabs 检查余额或套餐。'
       if (response.status === 429) detail = '请求过于频繁，请稍后再试。'
       return { ok: false, error: `生成失败（${response.status}）：${String(detail).slice(0, 500)}` }

@@ -1,6 +1,6 @@
 import { startEnabledNativeTextBridges, stopNativeTextBridges } from './ai/nativeTextBridgeLifecycle';
 import { registerBotWebappPane } from './bots/botWebappPane';
-import { app, BrowserWindow, dialog, ipcMain, powerMonitor, protocol, screen, session, shell } from "electron";
+import { app, BrowserWindow, ipcMain, powerMonitor, protocol, screen, session } from "electron";
 import path from "node:path";
 import fs from "node:fs/promises";
 import { setTimeout as delay } from "node:timers/promises";
@@ -9,73 +9,25 @@ import { createDesktopServiceStartup } from './desktopServiceStartup';
 import { listenForProjectArchives } from './window/projectArchiveLaunch';
 import { setDesktopStartupReadiness } from './desktopStartupReadiness';
 import { contentSecurityPolicyForUrl } from "./contentSecurityPolicy";
-import {
-  createProject,
-  deleteProject,
-  diagnoseProject,
-  listProjects,
-  listProjectsAsync,
-  projectDirById,
-  resolveProjectRelativePath,
-  readProject,
-  recoverProject,
-  saveProject,
-} from "./projects/repository";
-import { deleteProjectWithCleanup } from "./projects/projectDeletion";
-import { resetProjectTaskHistory } from './projects/projectTaskReset';
-import { invalidateAgentWorkStatusCache } from './kanban/agentWorkStatusIpc';
+import { registerSyncIpc } from "./syncIpc";
+import { projectDirById } from "./projects/repository";
+import { createProjectWorkspaceIpc } from "./workspace/projectWorkspaceIpc";
 import { registerAssetsIpc } from "./assets/assetsIpc";
-import { registerProjectRenameIpc } from "./projects/projectRenameIpc";
 import { registerDramaLibraryIpc } from "./dramaAssets/libraryIpc";
 import { registerSceneBlockingIpc } from "./sceneBlocking/ipc";
 import { registerBlockingBatchIpc } from "./sceneBlocking/batch";
 import { registerBlockingGenerationIpc } from "./sceneBlocking/generationIpc";
 import { getWritingDirectory } from "./dramaAssets/writingDirectory";
-import {
-  clearModelCatalogVendorApiKey,
-  deleteModelCatalogMapping,
-  deleteModelCatalogModel,
-  deleteModelCatalogModels,
-  deleteModelCatalogVendor,
-  ensureBuiltinModelSeeds,
-  initializeCatalogKeys,
-  exportModelCatalogPackage,
-  getModelCatalogHealth,
-  importModelCatalogPackage,
-  listModelCatalogMappings,
-  listModelCatalogModels,
-  listModelCatalogVendors,
-  upsertModelCatalogMapping,
-  upsertModelCatalogModel,
-  upsertModelCatalogVendor,
-} from "./catalog/catalogStore";
-import { runTaskWithIdempotency } from "./submissionLedger";
-import { runTaskIpcGuard } from "./tasks/taskIpcGuard";
-import { grantTaskSpend } from "./grantTaskSpend";
+import { ensureBuiltinModelSeeds, initializeCatalogKeys } from "./catalog/catalogStore";
+import { registerCatalogIpc } from "./catalog/registerCatalogIpc";
+import { registerGenerationTaskIpc } from "./tasks/generationTaskIpc";
 import { registerNotificationIpc } from "./notificationIpc";
-import { openWorkspaceFolder, selectWorkspaceFolder } from "./workspace/workspaceIpc";
-import { getProjectsRoot } from "./runtimePaths";
-import { openProjectFolderPath, registerProjectArchiveIpc } from "./workspace/projectArchiveIpc";
-import { findExtractedProjectFolder } from "./workspace/projectTransfer";
-import { resolveWorkspaceFilePath } from "./workspace/workspaceFileIndex";
-import { listWorkspaceFilesForProject } from "./workspace/workspaceFileScan";
-import { registerWorkspaceFileDeleteIpc } from "./workspace/workspaceFileDelete";
-import { handleAssistantFile } from './workspace/assistantFile';
-import { projectIdFromUrl } from './ai/canvasProjectWindow';
-import { activateSceneFolder, deleteSceneFolder, ensureSceneFolder, renameSceneFolder } from "./workspace/sceneFolder";
 import { logCrash } from "./crashLog";
 import { observeMainLoopDelays } from "./window/mainWindowDiagnostics";
 import { installMainProcessLifecycle } from "./mainProcessLifecycle";
 import { registerHermesAgentChatIpc } from "./ai/hermes/agentChatIpc";
-import { registerLibtvMcpIpc } from './catalog/libtvMcpIpc';
-import { registerLibtvCanvasIpc } from './catalog/libtvCanvasIpc';
+import { registerMediaPlatformIpc } from "./catalog/mediaPlatformIpc";
 import { initializeUpdreamIdentity } from './catalog/updreamProcess';
-import { registerUpdreamIpc } from './catalog/updreamIpc';
-import { registerOiioiiIpc } from './catalog/oiioiiIpc';
-import { registerTapnowIpc } from './catalog/tapnowIpc';
-import { registerMediaCliIpc } from './catalog/mediaCliIpc';
-import { registerCreativeMediaIpc } from './catalog/creativeMediaIpc';
-import { registerLibtvVideoIpc } from './catalog/libtvVideoIpc';
 import { connectCodexLogin } from './roles/codexLogin';
 import { registerHermesRuntimeIpc } from "./ai/hermes/runtimeIpc";
 import { initializePortableHermesRuntime, ensurePortableHermesPrepared,
@@ -105,7 +57,8 @@ import { registerNativeMediaIpc } from './ai/nativeMedia/service';
 import { stopAntigravityAgentBackendOnQuit } from './ai/antigravityAgent/service';
 import { listProjectRoleProfiles } from "./roles/roleProfileStore";
 import { provisionFilmCrewProfiles } from "./roles/filmCrewProvision";
-import { registerTextStreamIpc, textProgressReporter } from "./ai/textStreamIpc";
+import { registerTextStreamIpc } from "./ai/textStreamIpc";
+import { registerCreationAgentIpc } from "./ai/creationAgent/ipc";
 import { registerConversationsIpc } from "./conversations/conversationsIpc";
 import { setEventLogSecretsProvider } from "./events/eventLogRepository";
 import { registerEventsIpc } from "./events/eventsIpc";
@@ -116,13 +69,10 @@ import { catalogSecretsProvider } from "./events/secretsProvider";
 import { registerOnboardingIpc } from "./ai/onboarding/onboardingIpc";
 import { registerProviderAdapterIpc } from "./providerAdapter/ipc";
 import { registerUpdaterIpc } from "./update/autoUpdater";
-import { readMcpInfo, installMcp, uninstallMcp } from "./capabilityCore/mcpConfig";
-import { verifyMcp } from "./capabilityCore/mcpVerify";
-import { readGenerationActivity } from "./capabilityCore/rendererBridge";
-import { GENERATION_ACTIVITY_CHANNEL } from "./shared/canvasGenerationDelivery";
+import { registerCapabilityIpc } from "./capabilityCore/capabilityIpc";
 import { registerLocalProtocol, handleOxlycLocalRequest, setHermesRendererOrigin } from "./protocol/localProtocol";
 import { startHermesRendererServer } from './protocol/hermesRendererServer';
-import { registerPreviewCacheIpc } from './media/previewCache';
+import { registerMediaToolsIpc } from "./media/mediaToolsIpc";
 import {
   createWindow,
   getRendererUrl,
@@ -130,12 +80,8 @@ import {
   isMainWindowRecreationInProgress,
   recreateMainWindowFromSender,
 } from "./window/mainWindowLifecycle";
-import { registerScreenshotIpc } from "./screenshot/screenshotIpc";
-import { registerVideoAudioSplitIpc } from './video/videoAudioSplitIpc';
-import { registerAudioTrimIpc } from './audio/audioTrimIpc';
-import { desktopT, registerI18nIpc, setDesktopLocale } from "./i18n";
+import { registerI18nIpc, setDesktopLocale } from "./i18n";
 import { registerSettingsIpc } from "./settings/registerSettingsIpc";
-import { registerModelSettingsIpc } from './catalog/settingsIpc';
 import { readGraphicsSettings } from "./settings/graphicsSettings";
 import { initializeInterfaceScale } from "./window/interfaceScale";
 import { registerProductionRunIpc } from "./productionRun/productionRunIpc";
@@ -434,21 +380,6 @@ if (lowMemoryMode || process.env.OXLYC_DISABLE_V8_JIT === "1") {
   app.commandLine.appendSwitch("js-flags", process.env.OXLYC_V8_FLAGS);
 }
 
-function registerSyncIpc<TArgs extends unknown[], TResult>(
-  channel: string,
-  handler: (...args: TArgs) => TResult,
-): void {
-  ipcMain.on(channel, (event, ...args: TArgs) => {
-    try {
-      event.returnValue = { ok: true, value: handler(...args) };
-    } catch (error) {
-      event.returnValue = {
-        ok: false,
-        error: error instanceof Error ? error.message : String(error),
-      };
-    }
-  });
-}
 /** 前端更新通用模型配置后，立即刷新当前项目所有角色 Profile 的 API runtime。 */
 async function syncActiveRoleApiProfiles(): Promise<void> {
   if (!portableHermesPrepared()) return;
@@ -486,9 +417,7 @@ async function registerIpc(): Promise<void> {
   registerSceneBlockingIpc();
   registerBlockingBatchIpc();
   registerBlockingGenerationIpc();
-  const selectedWorkspaceRoots = new Set<string>();
-  // A parent selected for a new child must never authorize opening the parent as a workspace.
-  let selectedProjectParent: string | undefined;
+  const projectIpc = createProjectWorkspaceIpc();
   registerI18nIpc();
   // 渲染层崩溃（RootErrorBoundary）也落到同一崩溃日志（P0-8）。
   ipcMain.on("oxlyc:log:renderer-crash", (_event, message: unknown) => logCrash("renderer", String(message)));
@@ -518,96 +447,18 @@ async function registerIpc(): Promise<void> {
     BrowserWindow.fromWebContents(event.sender)?.isFullScreen() ?? false,
   );
   ipcMain.handle("oxlyc:window:close", (event) => BrowserWindow.fromWebContents(event.sender)?.close());
-  registerSyncIpc("oxlyc:projects:list", listProjects);
-  ipcMain.handle('oxlyc:projects:reset-task-history', async (_event, projectId: unknown) => {
-    const result = await resetProjectTaskHistory(String(projectId || ''));
-    invalidateAgentWorkStatusCache();
-    return result;
-  });
-  ipcMain.handle("oxlyc:projects:list-async", () => listProjectsAsync());
-  registerSyncIpc("oxlyc:projects:create", (record: unknown) => {
-    if (record && typeof record === "object" && typeof (record as { rootPath?: unknown }).rootPath === "string") {
-      throw new Error("Use oxlyc:workspace:open-folder to create or open folder-backed projects");
-    }
-    const parent = (record as { parentPath?: unknown } | null)?.parentPath;
-    if (parent !== undefined && (typeof parent !== 'string' || (parent !== getProjectsRoot() && parent !== selectedProjectParent))) {
-      throw new Error('请先在目录选择器中选择项目位置');
-    }
-    const project = createProject(record);
-    if (parent !== undefined) selectedProjectParent = undefined;
-    return project;
-  });
-  registerSyncIpc("oxlyc:projects:read", readProject);
-  registerProjectRenameIpc();
-  ipcMain.handle("oxlyc:projects:read-async", (_event, projectId: unknown) => readProject(String(projectId || "")));
-  ipcMain.handle("oxlyc:projects:diagnose", (_event, projectId: unknown) => diagnoseProject(String(projectId || "")));
-  ipcMain.handle("oxlyc:projects:recover", (_event, projectId: unknown) => recoverProject(String(projectId || "")));
-  registerSyncIpc("oxlyc:projects:save", saveProject);
-  ipcMain.handle("oxlyc:projects:save-async", (_event, projectId: unknown, record: unknown) =>
-    saveProject(String(projectId || ""), record),
-  );
-  registerSyncIpc("oxlyc:projects:delete", deleteProject);
-  ipcMain.handle("oxlyc:projects:delete-async", (_event, projectId: unknown) =>
-    deleteProjectWithCleanup(String(projectId || "")),
-  );
+  projectIpc.registerProjects();
   ipcMain.on("oxlyc:app:reopen-library-window", (event) => {
     recreateMainWindowFromSender(event.sender, { preserveRoute: false, reason: "reopen library window" });
   });
   ipcMain.on("oxlyc:app:hard-reload-window", (event) => {
     recreateMainWindowFromSender(event.sender, { preserveRoute: true, reason: "hard reload window" });
   });
-  registerSyncIpc("oxlyc:model-catalog:vendors:list", listModelCatalogVendors);
-  registerSyncIpc("oxlyc:model-catalog:models:list", listModelCatalogModels);
-  registerModelSettingsIpc(syncActiveRoleApiProfiles);
-  registerSyncIpc("oxlyc:model-catalog:mappings:list", listModelCatalogMappings);
-  ipcMain.handle("oxlyc:model-catalog:mappings:list-async", (_event, params: unknown) => listModelCatalogMappings(params));
-  registerSyncIpc("oxlyc:model-catalog:health", getModelCatalogHealth);
-  registerSyncIpc("oxlyc:model-catalog:vendor:upsert", (payload: unknown) => {
-    const result = upsertModelCatalogVendor(payload);
-    syncActiveRoleApiProfiles();
-    return result;
-  });
-  registerSyncIpc("oxlyc:model-catalog:vendor:delete", (vendorKey: unknown) => {
-    const result = deleteModelCatalogVendor(String(vendorKey || ""));
-    syncActiveRoleApiProfiles();
-    return result;
-  });
-  registerSyncIpc("oxlyc:model-catalog:vendor-api-key:clear", (vendorKey: unknown) => {
-    const result = clearModelCatalogVendorApiKey(String(vendorKey || ""));
-    syncActiveRoleApiProfiles();
-    return result;
-  });
-  registerSyncIpc("oxlyc:model-catalog:model:upsert", (payload: unknown) => {
-    const result = upsertModelCatalogModel(payload);
-    syncActiveRoleApiProfiles();
-    return result;
-  });
-  registerSyncIpc("oxlyc:model-catalog:model:delete", (vendorKey: unknown, modelKey: unknown) => {
-    const result = deleteModelCatalogModel(String(vendorKey || ""), String(modelKey || ""));
-    syncActiveRoleApiProfiles();
-    return result;
-  });
-  registerSyncIpc("oxlyc:model-catalog:models:delete", (payload: unknown) => {
-    const result = deleteModelCatalogModels(payload as Parameters<typeof deleteModelCatalogModels>[0]);
-    syncActiveRoleApiProfiles();
-    return result;
-  });
-  registerSyncIpc("oxlyc:model-catalog:mapping:upsert", upsertModelCatalogMapping);
-  registerSyncIpc("oxlyc:model-catalog:mapping:delete", deleteModelCatalogMapping);
-  registerSyncIpc("oxlyc:model-catalog:export", exportModelCatalogPackage);
-  ipcMain.handle("oxlyc:model-catalog:import", async (_event, payload: unknown) => {
-    const result = await importModelCatalogPackage(payload);
-    await syncActiveRoleApiProfiles();
-    return result;
-  });
-  // ComfyUI 域 IPC（探测/导入/缺件对账）全住 electron/comfyuiIpc.ts（main.ts 800 行门腾空间）。
+  registerCatalogIpc(syncActiveRoleApiProfiles);
   registerComfyuiIpc(registerSyncIpc);
   registerSimpaiIpc();
   await registerMusicIpc();
-  // 自定义调用域（契约/AI 指令/试跑）住 electron/catalog/customCallIpc.ts（同上，腾 800 行门）。
   registerCustomCallIpc(registerSyncIpc);
-  // 系统通知（任务跑完且窗口失焦时）住 electron/notificationIpc.ts，同样为 800 行门腾空间。
-  // 静态 import 而非惰性 require：该文件只依赖 electron 本身，载入零成本，且不吃 no-require-imports 警告配额。
   registerNotificationIpc();
   // Skill / Playbook 域（业务函数在 electron/skills/*，这里只接同步 IPC 管道）。
   registerSyncIpc("oxlyc:skill:list", listSkillsForRenderer);
@@ -621,166 +472,8 @@ async function registerIpc(): Promise<void> {
     const { fetchModelCatalogDocs } = await import("./catalog/catalogCommit");
     return fetchModelCatalogDocs(payload);
   });
-  // 即梦会员（dreamina CLI）：设备码登录/账户检测/安装（异步，spawn 本地 CLI）。
-  ipcMain.handle("oxlyc:dreamina:status", async () => {
-    const { dreaminaStatus } = await import("./catalog/dreaminaLoginIpc");
-    return dreaminaStatus();
-  });
-  ipcMain.handle("oxlyc:dreamina:login-start", async () => {
-    const { dreaminaLoginStart } = await import("./catalog/dreaminaLoginIpc");
-    return dreaminaLoginStart();
-  });
-  ipcMain.handle("oxlyc:dreamina:login-poll", async (_event, deviceCode: unknown) => {
-    const { dreaminaLoginPoll } = await import("./catalog/dreaminaLoginIpc");
-    return dreaminaLoginPoll(String(deviceCode || ""));
-  });
-  ipcMain.handle("oxlyc:dreamina:logout", async () => {
-    const { dreaminaLogout } = await import("./catalog/dreaminaLoginIpc");
-    return dreaminaLogout();
-  });
-  ipcMain.handle("oxlyc:dreamina:install", async () => {
-    const { dreaminaInstall } = await import("./catalog/dreaminaLoginIpc");
-    return dreaminaInstall();
-  });
-  registerLibtvMcpIpc();
-  registerLibtvCanvasIpc();
-  registerUpdreamIpc();
-  registerOiioiiIpc();
-  registerTapnowIpc();
-  registerMediaCliIpc();
-  registerCreativeMediaIpc();
-  registerLibtvVideoIpc();
-  ipcMain.handle('oxlyc:libtv:diagnostics', async () => (await import('./catalog/libtvDiagnostics')).libtvDiagnostics());
-  // LibTV（Live TV 无线画布）：浏览器回调式登录/状态/登出（本地 libtv CLI，异步 spawn）。
-  ipcMain.handle("oxlyc:libtv:status", async () => {
-    const { libtvStatus } = await import("./catalog/libtvLoginIpc");
-    return libtvStatus();
-  });
-  ipcMain.handle("oxlyc:libtv:sync-models", async (_event, force: unknown) => {
-    const { syncLibtvModels } = await import("./catalog/libtvModelSync");
-    return syncLibtvModels(force === true);
-  });
-  ipcMain.handle("oxlyc:libtv:install", async () => {
-    const { libtvInstall } = await import("./catalog/libtvLoginIpc");
-    return libtvInstall();
-  });
-  ipcMain.handle("oxlyc:libtv:login-start", async () => {
-    const { libtvLoginStart } = await import("./catalog/libtvLoginIpc");
-    return libtvLoginStart();
-  });
-  ipcMain.handle("oxlyc:libtv:logout", async () => {
-    const { libtvLogout } = await import("./catalog/libtvLoginIpc");
-    return libtvLogout();
-  });
-  // 6home：登录只有账号密码一条路；**连接方式两套**（纯 HTTP / 浏览器驱动），用户自选。
-  ipcMain.handle("oxlyc:sixhome:sync-models", async () => {
-    const { sixhomeSyncModelsRequest } = await import("./catalog/sixhomeLoginIpc");
-    return sixhomeSyncModelsRequest();
-  });
-  ipcMain.handle("oxlyc:sixhome:status", async () => {
-    const { sixhomeConnectionStatus } = await import("./catalog/sixhomeLoginIpc");
-    return sixhomeConnectionStatus();
-  });
-  ipcMain.handle("oxlyc:sixhome:login", async (_event, input: unknown) => {
-    const { sixhomeLoginRequest } = await import("./catalog/sixhomeLoginIpc");
-    const payload = (input || {}) as { username?: unknown; password?: unknown; remember?: unknown };
-    return sixhomeLoginRequest({
-      username: String(payload.username ?? ""),
-      password: String(payload.password ?? ""),
-      remember: payload.remember !== false,
-    });
-  });
-  ipcMain.handle("oxlyc:sixhome:logout", async () => {
-    const { sixhomeLogoutRequest } = await import("./catalog/sixhomeLoginIpc");
-    return sixhomeLogoutRequest();
-  });
-  ipcMain.handle("oxlyc:sixhome:connection-mode", async (_event, mode: unknown) => {
-    const { sixhomeSetConnectionModeRequest } = await import("./catalog/sixhomeLoginIpc");
-    return sixhomeSetConnectionModeRequest(mode);
-  });
-  registerProjectArchiveIpc();
-  ipcMain.handle("oxlyc:workspace:select-folder", async (_event, purpose?: unknown) => {
-    const selection = await selectWorkspaceFolder(
-      { showOpenDialog: (options) => dialog.showOpenDialog(options) },
-      purpose === 'project-parent' ? { projectParentDefault: getProjectsRoot() } : {},
-    );
-    if (!selection.canceled && !('rejected' in selection)) {
-      if (purpose === 'project-parent') selectedProjectParent = selection.rootPath;
-      else selectedWorkspaceRoots.add(selection.rootPath);
-    }
-    return selection;
-  });
-  ipcMain.handle("oxlyc:workspace:open-folder", (_event, payload) =>
-    openWorkspaceFolder(payload, {
-      createProject,
-      findProjectFolder: findExtractedProjectFolder,
-      openProjectFolder: openProjectFolderPath,
-      selectedRootPaths: selectedWorkspaceRoots,
-      confirmInitialize: async (rootPath) => {
-        const result = await dialog.showMessageBox({
-          type: "question",
-          buttons: [desktopT("common.cancel"), desktopT("common.initialize")],
-          defaultId: 1,
-          cancelId: 0,
-          message: desktopT("workspace.initializeTitle"),
-          detail: desktopT("workspace.initializeDetail", { path: rootPath }),
-        });
-        return result.response === 1;
-      },
-    }),
-  );
-  ipcMain.handle("oxlyc:workspace:list-files", (_event, payload) =>
-    listWorkspaceFilesForProject(payload, projectDirById));
-  ipcMain.handle("oxlyc:workspace:reveal-file", (_event, payload) => {
-    const projectId = String((payload as { projectId?: unknown } | null)?.projectId || "").trim();
-    const relativePath = String((payload as { relativePath?: unknown } | null)?.relativePath || "").trim();
-    if (!projectId) throw new Error("projectId is required");
-    const project = readProject(projectId) as { lastKnownRootPath?: unknown } | null;
-    const rootPath = typeof project?.lastKnownRootPath === "string" ? path.resolve(project.lastKnownRootPath) : "";
-    if (!rootPath) throw new Error("Project folder is unavailable");
-    const absolutePath = resolveWorkspaceFilePath(rootPath, relativePath);
-    shell.showItemInFolder(absolutePath);
-    return { ok: true };
-  });
-  registerWorkspaceFileDeleteIpc({ readProject });
-  ipcMain.handle('oxlyc:workspace:assistant-file', (event, payload) => {
-    if (payload?.action === 'preview' && (event.senderFrame?.parent || projectIdFromUrl(event.sender.getURL()) !== payload.projectId)) {
-      throw new Error('请在图片所属的项目中预览。');
-    }
-    return handleAssistantFile(payload, projectDirById, shell, resolveProjectRelativePath);
-  });
-  ipcMain.handle("oxlyc:workspace:reveal-project-folder", (_event, payload) => {
-    const projectId = String((payload as { projectId?: unknown } | null)?.projectId || "").trim();
-    if (!projectId) throw new Error("projectId is required");
-    const project = readProject(projectId) as { lastKnownRootPath?: unknown } | null;
-    const rootPath = typeof project?.lastKnownRootPath === "string" ? path.resolve(project.lastKnownRootPath) : "";
-    if (!rootPath) throw new Error("Project folder is unavailable");
-    void shell.openPath(rootPath);
-    return { ok: true };
-  });
-  ipcMain.handle("oxlyc:workspace:scene-folder-ensure", (_event, payload) => {
-    const raw = payload as { projectId?: unknown; name?: unknown } | null;
-    return { ok: true, ...ensureSceneFolder(String(raw?.projectId || ''), raw?.name) };
-  });
-  ipcMain.handle("oxlyc:workspace:scene-folder-activate", (_event, payload) => {
-    const raw = payload as { projectId?: unknown; name?: unknown } | null;
-    return { ok: true, ...activateSceneFolder(String(raw?.projectId || ''), raw?.name) };
-  });
-  ipcMain.handle("oxlyc:workspace:scene-folder-reveal", async (_event, payload) => {
-    const raw = payload as { projectId?: unknown; name?: unknown } | null;
-    const info = ensureSceneFolder(String(raw?.projectId || ''), raw?.name);
-    const error = await shell.openPath(info.absolutePath);
-    if (error) throw new Error(error);
-    return { ok: true, ...info };
-  });
-  ipcMain.handle("oxlyc:workspace:scene-folder-rename", (_event, payload) => {
-    const raw = payload as { projectId?: unknown; oldName?: unknown; newName?: unknown } | null;
-    return { ok: true, ...renameSceneFolder(String(raw?.projectId || ''), raw?.oldName, raw?.newName) };
-  });
-  ipcMain.handle("oxlyc:workspace:scene-folder-delete", (_event, payload) => {
-    const raw = payload as { projectId?: unknown; name?: unknown } | null;
-    return { ok: true, ...deleteSceneFolder(String(raw?.projectId || ''), raw?.name) };
-  });
+  registerMediaPlatformIpc();
+  projectIpc.registerWorkspace();
   ipcMain.handle("oxlyc:model-catalog:mapping:test", async (_event, id, payload) => {
     const { testModelCatalogMapping } = await import("./catalog/catalogCommit");
     return testModelCatalogMapping(id, payload);
@@ -800,96 +493,13 @@ async function registerIpc(): Promise<void> {
       void ensureAllRoleProfiles(activeCapabilityProjectId).then(() => hermesRuntimeManager.restart()).catch(() => undefined);
     },
   });
-  ipcMain.handle("oxlyc:video:extract-frame", async (_event, payload) => {
-    const { extractVideoFrameToAsset } = await import("./video/extractVideoFrame");
-    return extractVideoFrameToAsset(payload);
+  registerMediaToolsIpc();
+  registerGenerationTaskIpc(loadRuntimeModule);
+  registerCapabilityIpc({
+    setActiveCapabilityProject,
+    getActiveCapabilityPort,
+    getActiveCapabilityProjectId: () => activeCapabilityProjectId,
   });
-  registerVideoAudioSplitIpc();
-  registerAudioTrimIpc();
-  ipcMain.handle("oxlyc:video:extract-filmstrip", async (_event, payload) => {
-    const { extractVideoFilmstripToAsset } = await import("./video/extractVideoFrame");
-    return extractVideoFilmstripToAsset(payload);
-  });
-  registerScreenshotIpc();
-  registerPreviewCacheIpc();
-  ipcMain.handle("oxlyc:video:detect-shot-cuts", async (_event, payload) => {
-    const { detectShotCuts } = await import("./video/detectShotCuts");
-    return detectShotCuts(payload);
-  });
-  ipcMain.handle("oxlyc:media:asset-info", async (_event, payload) => {
-    const { readMediaAssetInfo } = await import("./media/mediaAssetInfo");
-    return readMediaAssetInfo(payload);
-  });
-  ipcMain.handle("oxlyc:video:generate-depth", async (_event, payload) => {
-    const { generateDepthVideo } = await import("./video/depthVideo");
-    return generateDepthVideo(payload as never);
-  });
-  ipcMain.handle("oxlyc:image:decompose-layers", async (_event, payload) => {
-    const { decomposeLayers } = await import("./image/decomposeLayers");
-    return decomposeLayers(payload);
-  });
-  ipcMain.handle("oxlyc:scene3d:frames-to-video", async (_event, payload) => {
-    const { framesToVideoAsset } = await import("./video/framesToVideo");
-    return framesToVideoAsset(payload);
-  });
-  // 估价不产生生成授权。
-  ipcMain.handle("oxlyc:tasks:preview-cost", async (_event, payload) => {
-    const { previewGenerationCost } = await import("./catalog/generationCost");
-    return previewGenerationCost(payload);
-  });
-  ipcMain.handle("oxlyc:tasks:grant-spend", (_event, payload) => grantTaskSpend(payload));
-  // 提交幂等包在 IPC 边界：渲染层每次提交（含控制器重试）都经此，同 idempotencyKey 的提交内核 at-most-once
-  // （堵「提交瞬间丢回执 → 重试 → 二次下单」；query 类 oxlyc:tasks:result 不包，查结果本就免费）。
-  ipcMain.handle("oxlyc:tasks:run", (event, payload, progressId?: string) =>
-    runTaskIpcGuard(payload, async () => {
-      const { runTask } = await loadRuntimeModule();
-      const { recordCanvasImageSubmission } = await import('./tasks/canvasImageSubmissions');
-      return runTaskWithIdempotency(payload, () => recordCanvasImageSubmission(payload, () => runTask(payload, textProgressReporter(event.sender, progressId))));
-    }),
-  );
-  ipcMain.handle("oxlyc:tasks:result", (_event, payload) =>
-    runTaskIpcGuard(payload, async () => {
-      const { fetchTaskResult } = await loadRuntimeModule();
-      const { queryCanvasImageSubmission } = await import('./tasks/canvasImageSubmissions');
-      return queryCanvasImageSubmission(payload, fetchTaskResult);
-    }),
-  );
-  // 能力核 A/B 守卫：renderer 在打开/切换/关闭项目时上报当前打开的 projectId，
-  // 让外部调用拒绝直写「正在窗口里编辑」的工程（防内存 store 回盘覆盖，见 capabilityCore/rpcServer）。
-  ipcMain.on("oxlyc:capability:active-project", (_event, projectId: unknown) =>
-    setActiveCapabilityProject(String(projectId || "")),
-  );
-  // 「接入 AI 编程助手」卡：读接入状态/配置片段 + 一键写入/撤销 ~/.claude.json 的 mcpServers.oxlyc。
-  registerSyncIpc("oxlyc:capability:mcp-info", () => readMcpInfo(getActiveCapabilityPort()));
-  ipcMain.handle("oxlyc:capability:mcp-info-async", () => readMcpInfo(getActiveCapabilityPort()));
-  ipcMain.handle(GENERATION_ACTIVITY_CHANNEL, readGenerationActivity);
-  ipcMain.handle('oxlyc:capability:resolve-pending-shot-blocking', async (_event, projectId:string, canvasId:string, imageId:string) => {
-    if (!projectId || projectId !== activeCapabilityProjectId || ![canvasId,imageId].every(id => typeof id === 'string' && id.trim() && id.length <= 200))
-      throw new Error('找不到当前项目中的站位图。');
-    const { createRendererGateway } = await import('./capabilityCore/gateway');
-    const { resolvePendingShotBlocking } = await import('./capabilityCore/resolvePendingShotBlocking');
-    await resolvePendingShotBlocking(createRendererGateway(projectId),projectId,canvasId,imageId);
-  });
-  ipcMain.handle('oxlyc:capability:validate-adopted-shot-base', async (_event, projectId: string, canvasId: string,
-    videoId: string, imageId: string, deliveryId: string) => {
-    if (![projectId, canvasId, videoId, imageId, deliveryId].every(id => typeof id === 'string' && id.trim() && id.length <= 200))
-      throw new Error('缺少核对已采用站位底图所需的项目、画布或交付记录。');
-    const { validateAdoptedShotBase } = await import('./capabilityCore/adoptShotDelivery');
-    return validateAdoptedShotBase(projectId, canvasId, videoId, imageId, deliveryId);
-  });
-  ipcMain.handle('oxlyc:capability:retry-generation', async (_event, input: { projectId: string; canvasId: string; deliveryId: string }) => {
-    const { readGenerationDelivery, deliverSavedGeneration } = await import('./capabilityCore/generationDeliveries');
-    const { createRendererGateway } = await import('./capabilityCore/gateway');
-    const delivery = readGenerationDelivery(String(input?.projectId || ''), String(input?.deliveryId || ''));
-    if (delivery.canvasId !== input.canvasId) throw new Error('生成结果不属于当前画布');
-    return deliverSavedGeneration(delivery, createRendererGateway(delivery.projectId));
-  });
-  registerSyncIpc("oxlyc:capability:mcp-install", installMcp);
-  registerSyncIpc("oxlyc:capability:mcp-uninstall", uninstallMcp);
-  // 实连验证（异步：真起一次配置里那条命令握手）。「配置里有这行字」≠「还连得上」，见 mcpVerify 头注释。
-  ipcMain.handle("oxlyc:capability:mcp-verify", (_event, client: unknown) =>
-    verifyMcp(typeof client === "string" ? client : undefined),
-  );
   registerHermesAgentChatIpc({
     connectCodexLogin,
     createClient: () => hermesRuntimeManager.createClient(),
@@ -947,6 +557,7 @@ async function registerIpc(): Promise<void> {
     checkUpdate: checkPortableHermesUpdate, installUpdate: installPortableHermesUpdate,
   });
   registerTextStreamIpc();
+  registerCreationAgentIpc();
   registerConversationsIpc();
   registerEventsIpc();
   registerMemoryIpc();

@@ -73,6 +73,7 @@ export type RunWorkbenchAgentInput = {
   /** T2 token 优化:会话内稳定的静态段(身份/规则/模型清单/记忆),走 system 槽吃 vendor 前缀缓存。 */
   systemPrompt?: string
   canvasTurnContext?: string
+  canvasSelectionIds?: string[]
   canvasToolMode?: 'agent' | 'refine'
   crewInput?: { label: string; text: string; scope: 'page' | 'script' }
   /** explicit=调用方已按角色/当前页面提供剧本范围，公共层不得再次注入全文。 */
@@ -89,6 +90,7 @@ export type RunWorkbenchAgentInput = {
   canvasSkillId?: string
   assetFeedback?: import('../../../electron/shared/canvasAssetFeedback').AssetFeedbackMode
   assetFeedbackCardId?: string
+  promptEdit?: import('../../../electron/shared/canvasPromptEdit').CanvasPromptEdit
   draftToken?: string
   canvasTurnToken?: string
   roleId?: AssistantRoleId
@@ -116,8 +118,9 @@ export async function runWorkbenchAgent(input: RunWorkbenchAgentInput): Promise<
   const projectId = input.projectId || readWindowUrlParam('projectId') || ''
   const migrated = await migrateTextApiPreferences(projectId)
   const sharedApi = migrated || role.id === CANVAS_ASSISTANT_ID ? null : resolveAssistantModelPref(role.id)
-  const fullScript = extractWorkbenchDocumentText(useWorkbenchStore.getState().workbenchDocument)
-  const systemPrompt = [
+  const fullScript = input.documentContext === 'explicit'
+    ? undefined : extractWorkbenchDocumentText(useWorkbenchStore.getState().workbenchDocument)
+  const systemPrompt = input.assetFeedback === 'independent' ? '' : [
     `当前工作方法：${input.skillName}`,
     input.systemPrompt,
     input.documentContext === 'explicit'
@@ -129,6 +132,7 @@ export async function runWorkbenchAgent(input: RunWorkbenchAgentInput): Promise<
   const request = {
     prompt: input.prompt,
     ...(input.canvasTurnContext && { canvasTurnContext: input.canvasTurnContext }),
+    ...(input.canvasSelectionIds && { canvasSelectionIds: input.canvasSelectionIds }),
     ...(input.canvasToolMode && { canvasToolMode: input.canvasToolMode }),
     systemPrompt,
     crewInput: input.crewInput,
@@ -141,6 +145,7 @@ export async function runWorkbenchAgent(input: RunWorkbenchAgentInput): Promise<
     canvasSkillId: input.canvasSkillId,
     assetFeedback: input.assetFeedback,
     assetFeedbackCardId: input.assetFeedbackCardId,
+    ...(input.promptEdit && { promptEdit: input.promptEdit }),
     projectId,
     roleId: role.id,
     agentVendorKey: sharedApi?.vendorKey || '',

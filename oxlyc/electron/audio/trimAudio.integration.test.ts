@@ -32,7 +32,7 @@ const decode = (file: string) => run(['-i', file, '-map', '0:a:0', '-f', 'f32le'
 const hash = (file: string) => crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex')
 function input(overrides: Partial<AudioTrimInput> = {}): AudioTrimInput {
   return { requestId: crypto.randomUUID(), projectId, sourceUrl: source.data.url, name: 'take.dialogue.v2（裁剪）',
-    startSeconds: .375, endSeconds: 1.625, audioTag: 'voice', ...overrides }
+    startSeconds: .375, endSeconds: 1.625, ...overrides }
 }
 beforeAll(() => {
   temporary = fs.mkdtempSync(path.join(os.tmpdir(), 'oxlyc-audio-trim-test-'))
@@ -52,7 +52,7 @@ afterAll(() => {
 })
 
 describe('real audio trimming', () => {
-  it('preserves exact selected PCM samples, both channels, the source, project graph and classification', async () => {
+  it('files a trim of unclassified audio under voice while preserving PCM samples, both channels, source and graph', async () => {
     const original = hash(source.data.absolutePath)
     const before = projects.readProject(projectId)!.payload
     const result = await trimAudio(input())
@@ -68,6 +68,7 @@ describe('real audio trimming', () => {
     const relative = path.relative(projects.projectDirById(projectId)!, file).replaceAll('\\', '/')
     expect(parseOxlycLocalAssetUrl(result.url)).toEqual({ projectId, relativePath: relative })
     expect(getAudioClassifications({ projectId })[relative]).toBe('voice')
+    expect(getAudioClassifications({ projectId })).not.toHaveProperty([parseOxlycLocalAssetUrl(source.data.url)!.relativePath])
   })
   it('saves a named voice clip when the project is only discoverable by its manifest', async () => {
     const id = crypto.randomUUID()

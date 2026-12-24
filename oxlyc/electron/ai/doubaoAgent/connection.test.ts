@@ -28,3 +28,18 @@ it('rejects a port owned by a different application before launch', async () => 
   await expect(ensureDoubaoConnection(location, { check: async () => ({ available: false, identityMismatch: true }), launch })).rejects.toThrow('身份不匹配');
   expect(launch).not.toHaveBeenCalled();
 });
+it('allows a starting desktop to publish its page list, without a second launch', async () => {
+  const check = vi.fn().mockResolvedValueOnce({ available: false })
+    .mockResolvedValueOnce({ available: false, identityMismatch: true }).mockResolvedValue({ available: true });
+  const launch = vi.fn(), wait = vi.fn();
+  await ensureDoubaoConnection(location, { check, launch, wait });
+  expect(launch).toHaveBeenCalledOnce();
+  expect(wait).toHaveBeenCalledOnce();
+});
+it('never accepts an unidentified endpoint even after launching', async () => {
+  let time = 0;
+  const check = vi.fn().mockResolvedValueOnce({ available: false }).mockResolvedValue({ available: false, identityMismatch: true });
+  await expect(ensureDoubaoConnection(location, { check, launch: vi.fn(), now: () => time,
+    timeoutMs: 100, wait: async () => { time += 50; } })).rejects.toThrow('身份不匹配');
+  expect(time).toBe(100);
+});

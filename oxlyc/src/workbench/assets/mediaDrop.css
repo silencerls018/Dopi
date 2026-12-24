@@ -1,0 +1,4 @@
+[data-media-drag-over] {
+  outline: 2px dashed var(--oxlyc-accent);
+  outline-offset: -4px;
+}

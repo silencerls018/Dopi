@@ -15,13 +15,15 @@ export const CONNECTION_HIGHLIGHT_COLORS = [
 ] as const
 export type ConnectionHighlightColor = (typeof CONNECTION_HIGHLIGHT_COLORS)[number]['id']
 // The stroke remains visible even when animated light is turned off.
-export const CONNECTION_STYLES = [...FLORAL_STYLES, ...TECH_STYLES, 'stars', 'ribbon', 'aurora', 'weave', 'ink', 'classic'] as const
-type CartoonStyle = typeof CONNECTION_STYLES[number]
-export type ConnectionStyle = CartoonStyle | 'plasmaFilm'
-type ConnectionEdition = 'cartoon' | 'film'
-export const FLOW_STYLES = ['off', 'stream', 'pulse'] as const
+export const CONNECTION_STYLES = [...FLORAL_STYLES, ...TECH_STYLES, 'plasmaFilm', 'stars', 'ribbon', 'aurora', 'weave', 'ink', 'classic'] as const
+export type ConnectionStyle = typeof CONNECTION_STYLES[number]
+export const FLOW_STYLES = ['off', 'stream', 'pulse', 'veil', 'fireflies', 'ripple', 'chime', 'prism', 'koi'] as const
 export const FLOW_COLORS = ['white', 'match'] as const
 export type FlowStyle = typeof FLOW_STYLES[number]
+export type ArtFlow = Exclude<FlowStyle, 'off' | 'stream' | 'pulse'>
+export function isArtFlow(style: FlowStyle): style is ArtFlow {
+  return style !== 'off' && style !== 'stream' && style !== 'pulse'
+}
 export type FlowColor = typeof FLOW_COLORS[number]
 export type ConnectionFlow = { style: Exclude<FlowStyle, 'off'>; color: FlowColor; speed: number }
 export const connectionFlowRate = (speed: number) => .4 + .15 * speed
@@ -30,13 +32,14 @@ const color = preference<ConnectionHighlightColor>('oxlyc.connection-highlight-c
   raw => CONNECTION_HIGHLIGHT_COLORS.find(option => option.id === raw)?.id)
 const speed = preference<number>('oxlyc.connection-highlight-speed.v1', 4,
   raw => raw.trim() && Number.isFinite(Number(raw)) ? Math.min(10, Math.max(1, Math.round(Number(raw)))) : undefined)
-// Keep the original style key readable by older installations. Switching
-// editions never overwrites the user's last cartoon style or its effects.
-const stroke = preference<CartoonStyle>('oxlyc.connection-style.v1', 'ribbon', raw => CONNECTION_STYLES.find(id => id === raw))
-const edition = preference<ConnectionEdition>('oxlyc.connection-edition.v1', 'cartoon',
-  raw => raw === 'film' || raw === 'cartoon' ? raw : undefined)
+const stroke = preference<ConnectionStyle>('oxlyc.connection-style.v1', 'ribbon', raw => CONNECTION_STYLES.find(id => id === raw))
+// Old film installations can still have an unrelated style underneath.
+// Honor the old edition until the user picks a style in the unified list.
+const legacyEdition = preference<'film' | 'cartoon'>('oxlyc.connection-edition.v1', 'cartoon',
+  raw => raw === 'film' ? 'film' : undefined)
 const interaction = preference<boolean>('oxlyc.connection-film-interaction.v1', true,
   raw => raw === 'false' ? false : raw === 'true' ? true : undefined)
+export const { read: readFilmInteraction, set: setFilmInteraction, useValue: useFilmInteraction } = interaction
 export const REVEAL_DELAYS = [0, 250, 500, 1000] as const
 const delay = preference<number>('oxlyc.connection-reveal-delay.v1', 250, raw => REVEAL_DELAYS.find(ms => String(ms) === raw))
 export const { read: readConnectionRevealDelay, set: setConnectionRevealDelay, useValue: useConnectionRevealDelay } = delay
@@ -45,24 +48,21 @@ const tint = preference<FlowColor>('oxlyc.connection-flow-color.v1', 'white', ra
 
 export const { read: readConnectionHighlightColor, set: setConnectionHighlightColor, useValue: useConnectionHighlightColor } = color
 export const { read: readConnectionHighlightSpeed, set: setConnectionHighlightSpeed, useValue: useConnectionHighlightSpeed } = speed
-export const { set: setConnectionEdition } = edition
-export const { read: readFilmInteraction, set: setFilmInteraction, useValue: useFilmInteraction } = interaction
 export const { read: readFlowStyle, set: setFlowStyle, useValue: useFlowStyle } = flow
 export const { read: readFlowColor, set: setFlowColor, useValue: useFlowColor } = tint
 
 export function readConnectionStyle(): ConnectionStyle {
-  return edition.read() === 'film' ? 'plasmaFilm' : stroke.read()
+  return legacyEdition.read() === 'film' ? 'plasmaFilm' : stroke.read()
 }
 
 export function useConnectionStyle(): ConnectionStyle {
-  const cartoon = stroke.useValue()
-  return edition.useValue() === 'film' ? 'plasmaFilm' : cartoon
+  const style = stroke.useValue()
+  return legacyEdition.useValue() === 'film' ? 'plasmaFilm' : style
 }
 
 export function setConnectionStyle(style: ConnectionStyle) {
-  if (style === 'plasmaFilm') return edition.set('film')
   stroke.set(style)
-  if (edition.read() !== 'cartoon') edition.set('cartoon')
+  if (legacyEdition.read() === 'film') legacyEdition.set('cartoon')
 }
 
 export function connectionHighlightDurationSeconds(speed: number): number {

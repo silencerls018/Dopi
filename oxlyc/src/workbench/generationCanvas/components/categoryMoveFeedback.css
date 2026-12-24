@@ -91,7 +91,7 @@
 .category-arrival[data-with-nav=true] .category-arrival-notice {
   top: 76px;
   /* Mirror the navigation strip's centre while there is room on both sides. */
-  --nav-centre: calc(50% + (12px + var(--canvas-scene-controls-width, 160px) - var(--canvas-assistant-launcher-space, 0px)) / 2);
+  --nav-centre: calc(50% - var(--canvas-assistant-launcher-space, 0px) / 2);
   left: clamp(min(50%, 270px), var(--nav-centre), max(50%, 100% - 270px));
 }
 .category-arrival-copy { min-width: 0; max-width: 300px; margin-inline: 6px 12px; }

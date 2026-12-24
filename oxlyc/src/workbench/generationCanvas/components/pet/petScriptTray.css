@@ -8,12 +8,12 @@
   border: 1px solid #9edac5; box-shadow: 0 2px 8px #153a3940;
 }
 .canvas-pet-layer .pet-script-star {
-  position: absolute; top: -15px; left: -67px; padding: 4px;
+  position: absolute; top: -15px; left: calc(-18px - var(--pet-radius, 49px)); padding: 4px;
   width: 24px; height: 24px; border-radius: 50%;
   background: linear-gradient(155deg, #fffdf8, #f1e7ff);
   box-shadow: 0 2px 7px #39254340, inset 0 0 0 1px #9460bb47;
 }
-.pet-script-star[data-side=right] { left: 43px; }
+.pet-script-star[data-side=right] { left: calc(var(--pet-radius, 49px) - 6px); }
 .pet-script-star svg { fill: #ffd983; stroke: #a8623a; stroke-width: 1.35; }
 .pet-script-star:hover svg { scale: 1.14; rotate: 12deg; }
 [data-pet-script] .pet-duty {

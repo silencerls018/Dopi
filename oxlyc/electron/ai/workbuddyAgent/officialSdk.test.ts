@@ -1,10 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-const mock = vi.hoisted(() => ({ authenticate: vi.fn(), createSession: vi.fn(), close: vi.fn(), models: vi.fn(), login: vi.fn(), model: vi.fn(), route: 'fixture-network' }));
+const mock = vi.hoisted(() => ({ authenticate: vi.fn(), logout: vi.fn(), createSession: vi.fn(), close: vi.fn(), models: vi.fn(), login: vi.fn(), model: vi.fn(), route: 'fixture-network' }));
 vi.mock('./workerLaunch', async original => ({ ...await original<typeof import('./workerLaunch')>(), checkWorkBuddyLogin: mock.login }));
-vi.mock('@tencent-ai/agent-sdk', () => ({ unstable_v2_authenticate: mock.authenticate, unstable_v2_createSession: mock.createSession }));
+vi.mock('@tencent-ai/agent-sdk', () => ({ unstable_v2_authenticate: mock.authenticate, unstable_v2_logout: mock.logout, unstable_v2_createSession: mock.createSession }));
 vi.mock('../nativeAccountNetwork', () => ({ buildNativeAccountEnv: (_provider: string, env: NodeJS.ProcessEnv) => env,
   nativeAccountNetworkKey: () => mock.route }));
-import { loginOfficialCodeBuddy, readOfficialCodeBuddyModels, checkOfficialCodeBuddyLogin, getOfficialCodeBuddyModelInventorySnapshot } from './officialSdk';
+import { loginOfficialCodeBuddy, logoutOfficialCodeBuddy, readOfficialCodeBuddyModels, checkOfficialCodeBuddyLogin, getOfficialCodeBuddyModelInventorySnapshot, workBuddyLoginLabel } from './officialSdk';
 const entry = { hostExe: process.execPath, runtimeScript: '/official/cli/bin/codebuddy', installDir: '/official/cli' };
 afterEach(() => { vi.unstubAllEnvs(); vi.clearAllMocks(); vi.useRealTimers(); mock.route = 'fixture-network'; });
 describe('official CodeBuddy SDK boundary', () => {
@@ -22,6 +22,92 @@ describe('official CodeBuddy SDK boundary', () => {
     const open = vi.fn(async () => undefined);
     expect(await loginOfficialCodeBuddy(entry, open)).toBeUndefined();
     expect(open).toHaveBeenCalledWith('https://copilot.tencent.com/login?state=fixture');
+    expect(workBuddyLoginLabel(entry)).toBeUndefined();
+    mock.authenticate.mockResolvedValueOnce({ userinfo: { userId: 'private-id', userName: 'private-id',
+      token: 'private-token', userNickname: 'private-token' } });
+    await loginOfficialCodeBuddy(entry, open);
+    expect(workBuddyLoginLabel(entry)).toBeUndefined();
+  });
+  it('retains only a recent nickname or username without extending its lifetime or starting a second worker', async () => {
+    vi.useFakeTimers();
+    const signIn = () => loginOfficialCodeBuddy(entry, async () => undefined);
+    mock.authenticate.mockResolvedValueOnce({ userinfo: { userNickname: '星海', userName: 'River', token: 'secret' } });
+    await signIn();
+    expect(workBuddyLoginLabel(entry)).toBe('星海');
+    await vi.advanceTimersByTimeAsync(290_000);
+    expect(workBuddyLoginLabel(entry)).toBe('星海');
+    await vi.advanceTimersByTimeAsync(10_001);
+    expect(workBuddyLoginLabel(entry)).toBeUndefined();
+    mock.authenticate.mockResolvedValueOnce({ userinfo: { userName: 'River' } });
+    await signIn();
+    expect(workBuddyLoginLabel(entry)).toBe('River');
+    expect(mock.createSession).not.toHaveBeenCalled();
+    expect(mock.login).not.toHaveBeenCalled();
+    mock.authenticate.mockRejectedValueOnce(new Error('cancelled'));
+    await expect(signIn()).rejects.toThrow('cancelled');
+    expect(workBuddyLoginLabel(entry)).toBeUndefined();
+  });
+  it('drops the label on client, route or login changes and does not restore it on switching back', async () => {
+    const signIn = async () => {
+      mock.authenticate.mockResolvedValueOnce({ userinfo: { userNickname: '星海' } });
+      await loginOfficialCodeBuddy(entry, async () => undefined);
+      expect(workBuddyLoginLabel(entry)).toBe('星海');
+    };
+    await signIn();
+    expect(workBuddyLoginLabel({ ...entry, runtimeScript: '/another/cli' })).toBeUndefined();
+    expect(workBuddyLoginLabel(entry)).toBeUndefined();
+    await signIn();
+    mock.route = 'another-route';
+    expect(workBuddyLoginLabel(entry)).toBeUndefined();
+    mock.route = 'fixture-network';
+    expect(workBuddyLoginLabel(entry)).toBeUndefined();
+    await signIn();
+    mock.login.mockResolvedValueOnce({ loggedIn: false, checkState: 'needs-login' });
+    await checkOfficialCodeBuddyLogin(entry);
+    expect(workBuddyLoginLabel(entry)).toBeUndefined();
+    await signIn();
+    await logoutOfficialCodeBuddy(entry);
+    expect(workBuddyLoginLabel(entry)).toBeUndefined();
+  });
+  it('ignores late sign-in and signed-out status results from a previous account', async () => {
+    let finish!: () => void;
+    mock.authenticate.mockImplementationOnce(() => new Promise(resolve => {
+      finish = () => resolve({ userinfo: { userNickname: '旧账号' } });
+    }));
+    const staleSignIn = loginOfficialCodeBuddy(entry, async () => undefined);
+    await vi.waitFor(() => expect(finish).toBeTypeOf('function'));
+    await logoutOfficialCodeBuddy(entry);
+    finish(); await staleSignIn;
+    expect(workBuddyLoginLabel(entry)).toBeUndefined();
+    mock.login.mockImplementationOnce(() => new Promise(resolve => {
+      finish = () => resolve({ loggedIn: false, checkState: 'needs-login' });
+    }));
+    const staleStatus = checkOfficialCodeBuddyLogin(entry);
+    mock.authenticate.mockResolvedValueOnce({ userinfo: { userNickname: '新账号' } });
+    await loginOfficialCodeBuddy(entry, async () => undefined);
+    finish(); await staleStatus;
+    expect(workBuddyLoginLabel(entry)).toBe('新账号');
+    await logoutOfficialCodeBuddy(entry);
+  });
+  it('signs out via the same SDK runtime and prevents a stale login probe from restoring the catalog', async () => {
+    const isolated = { ...entry, installDir: '/logout' };
+    vi.stubEnv('CODEBUDDY_AUTH_TOKEN', 'inherited-secret');
+    mock.models.mockResolvedValue([{ id: 'old-model' }]);
+    mock.createSession.mockReturnValue({ getAvailableModelsRaw: mock.models, close: mock.close });
+    await readOfficialCodeBuddyModels(isolated);
+    expect(getOfficialCodeBuddyModelInventorySnapshot(isolated)).toBeDefined();
+    let resume!: () => void;
+    mock.login.mockImplementationOnce(() => new Promise(resolve => {
+      resume = () => resolve({ installed: true, loggedIn: true, checkState: 'ready' });
+    }));
+    const stale = checkOfficialCodeBuddyLogin(isolated);
+    await logoutOfficialCodeBuddy(isolated);
+    expect(mock.logout).toHaveBeenCalledOnce();
+    expect(mock.logout.mock.calls[0][0]).toMatchObject({ environment: 'internal',
+      pathToCodebuddyCode: entry.runtimeScript, executable: entry.hostExe, env: { CODEBUDDY_AUTH_TOKEN: '' } });
+    resume(); await stale;
+    expect(mock.createSession).toHaveBeenCalledOnce();
+    expect(getOfficialCodeBuddyModelInventorySnapshot(isolated)).toBeUndefined();
   });
   it('reads public model metadata without sending a prompt, shares concurrent reads, and closes the session', async () => {
     mock.models.mockResolvedValue([{ id: 'image-account-model', tags: ['text-to-image'] }]);

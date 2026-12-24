@@ -1,5 +1,6 @@
 // Production Electron acceptance: native file routing and real local image editing, isolated from user projects.
 import assert from 'node:assert/strict'
+import { openSceneMenu } from './helpers/canvasScenes.mjs'
 import { _electron as electron } from 'playwright'
 import { createRequire } from 'node:module'
 import { execFileSync } from 'node:child_process'
@@ -100,7 +101,10 @@ try {
     assert.equal(await page.locator('[data-canvas-orb-board] h2').innerText(),'成果')
     assert.equal(await nav.isVisible(),true)
     await assertCanvasCoverage()
-    await page.getByRole('button', {name:'新建场次', exact:true}).click({trial:true})
+    const menu = await openSceneMenu(page, 1)
+    await menu.locator('[data-scene-action="create"]').click({ trial: true })
+    await page.keyboard.press('Escape')
+    await menu.waitFor({ state: 'hidden' })
   }
   async function assertFilterRail() {
     const rail = page.locator('.orb-board-header'), tabs = rail.getByRole('tab')

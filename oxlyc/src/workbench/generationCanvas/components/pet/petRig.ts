@@ -1,7 +1,8 @@
 import { readSceneFocus } from '../illustrated/sceneFocus'
-import { faceTexture } from './petEyes'
+import { faceTexture, tracksGaze } from './petEyes'
 import { createPetMotion, type PetAttention, type PetMotion, type PetRigInput } from './petMotion'
-import { drawSkin, GRID, RIG_SIZE, skin, type Drawing } from './petSkin'
+import { drawSkin, GRID, skin, type Drawing } from './petSkin'
+import { CELL, MAX_DETAIL, watchPetResolution } from './petResolution'
 import { workCell, type WorkDrawing } from './petWorkAtlas'
 import type { PetPose } from './PetSprite'
 
@@ -33,17 +34,21 @@ export function createPetRig(canvas: HTMLCanvasElement, input: PetRigInput, cell
   const move = createPetMotion()
   const pictures = new Map<string, HTMLImageElement>()
   const textures = new Map<string, ReturnType<typeof faceTexture>>()
-  const workPixels = new Map<string, Uint8ClampedArray>()
   let work: WorkDrawing | undefined
   const grid = new Float32Array((GRID + 1) ** 2 * 2)
   const world: PetAttention = {}
   let ctx: CanvasRenderingContext2D | null = null
   let frame: ImageData
-  let current: PetPose | undefined, timer = 0, nextFocus = 0
+  let current: PetPose | undefined, timer = 0, nextFocus = 0, nextPaint = 0
   let failed = false, slow = 0, focused = document.hasFocus()
 
+  let ceiling = MAX_DETAIL, recoverAt = 0
+  let fastDrag = false, dragCost = 0
+  const resolution = watchPetResolution(actor, signal, sync)
+
   function stop(fallback: boolean) {
-    window.clearTimeout(timer)
+    cancelAnimationFrame(timer)
+    nextPaint = 0
     timer = 0
     if (fallback) canvas.dataset.petRig = ''
   }
@@ -53,22 +58,21 @@ export function createPetRig(canvas: HTMLCanvasElement, input: PetRigInput, cell
       !layer!.hidden && !layer!.inert && !signal.aborted
   }
 
-  function crop(sheet: HTMLImageElement, width: number, x: number, y: number) {
+  function prepare(size: number) {
+    if (frame && canvas.width === size) return
+    canvas.width = canvas.height = size
+    ctx!.imageSmoothingQuality = 'high'
+    frame = ctx!.createImageData(size, size)
+    textures.clear()
+  }
+
+  function drawCell(sheet: HTMLImageElement, width: number, x: number, y: number) {
     const scale = sheet.naturalWidth / width
-    ctx!.clearRect(0, 0, RIG_SIZE, RIG_SIZE)
-    ctx!.drawImage(sheet, x * scale, y * scale, 308 * scale, 308 * scale, 0, 0, RIG_SIZE, RIG_SIZE)
-    return ctx!.getImageData(0, 0, RIG_SIZE, RIG_SIZE).data
+    const size = canvas.width
+    ctx!.clearRect(0, 0, size, size)
+    ctx!.drawImage(sheet, x * scale, y * scale, CELL * scale, CELL * scale, 0, 0, size, size)
   }
-  function workTexture(look: WorkDrawing) {
-    const key = look.action
-    let pixels = workPixels.get(key)
-    if (!pixels) {
-      const [, width, , [x, y]] = workCell(look)
-      pixels = crop(look.image, width, x, y)
-      workPixels.set(key, pixels)
-    }
-    return pixels
-  }
+
   function texture(pose: Drawing) {
     const cached = textures.get(pose)
     if (cached) return cached
@@ -82,12 +86,18 @@ export function createPetRig(canvas: HTMLCanvasElement, input: PetRigInput, cell
       if (!sheet.complete) sheet.addEventListener('load', sync, { once: true, signal })
     }
     if (!sheet.complete || !sheet.naturalWidth) return
-    // Reuse one small readback surface for both the initial crop and the
-    // final frame. Every crop is cached for this pet's lifetime only.
-    const y = lower ? 311 : top
-    const face = faceTexture(pose, crop(sheet, width, left, y))
+    drawCell(sheet, width, left, lower ? 311 : top)
+    const pixels = ctx!.getImageData(0, 0, canvas.width, canvas.height).data
+    const face = faceTexture(pose, pixels, canvas.width)
+    if (textures.size >= 4) textures.delete(textures.keys().next().value!)
     textures.set(pose, face)
     return face
+  }
+
+  function releasePivot() {
+    if (!canvas.style.transform) return
+    canvas.style.removeProperty('transform')
+    canvas.style.removeProperty('transform-origin')
   }
 
   function aim(now: number) {
@@ -112,41 +122,78 @@ export function createPetRig(canvas: HTMLCanvasElement, input: PetRigInput, cell
     if (!ctx) {
       ctx = canvas.getContext('2d', { willReadFrequently: true })
       if (!ctx) { failed = true; return }
-      ctx.imageSmoothingQuality = 'high'
-      frame = ctx.createImageData(RIG_SIZE, RIG_SIZE)
+    }
+    if (work) {
+      // Each costume has different hands, expressions and props. Draw the
+      // actual cell once per beat or resize. Separate accents supply motion.
+      releasePivot()
+      prepare(resolution())
+      const [, width, , [x, y]] = workCell(work)
+      drawCell(work.image, width, x, y)
+      delete canvas.dataset.petDrawing
+      canvas.dataset.petRig = 'ready'
+      return
     }
     aim(now)
     const motion = move(now, current, input, world)
     const drawing = drawingAt(current, motion)
-    // Work illustrations have their own eyes and props.
-    // Never apply the idle portrait's iris cutouts to a book or camera.
-    const pixels = work ? workTexture(work) : texture(drawing)?.(motion)
+    const large = drawing === 'pinch' || drawing === 'squish' || drawing === 'pucker' || drawing === 'surprise'
+    const size = resolution(large ? ceiling : Math.min(CELL, ceiling))
+    prepare(size)
+    const pixels = texture(drawing)?.(motion)
     if (!pixels) {
       stop(true)
       // The CSS fallback stays visible during decode or if a sheet fails.
-      if (drawing !== current) timer = window.setTimeout(tick, 64)
+      if (drawing !== current) schedule(now, 64)
       return
     }
-    skin(grid, drawing, motion, work?.action)
-    drawSkin(grid, pixels, frame.data)
+    if ((large && (motion.held || motion.release)) || (drawing === 'wave' && motion.age < 1.25)) {
+      skin(grid, drawing, motion, size)
+      drawSkin(grid, pixels, frame.data, size)
+    } else frame.data.set(pixels)
     ctx.putImageData(frame, 0, 0)
+    if (canvas.dataset.petDrawing !== drawing) canvas.dataset.petDrawing = drawing
     if (motion.held || motion.release) {
-      const rotate = motion.swing * 20 + Math.sin(motion.t * 5) * 3
+      const rotate = motion.swing * 20
       canvas.style.transformOrigin = motion.release ? '50% 44%' : motion.side ? '28% 44%' : '50% 12%'
       canvas.style.transform = (motion.release && motion.side === 1 ? 'scaleX(-1) ' : '') + 'rotate(' + rotate + 'deg)'
-    } else if (canvas.style.transform) {
-      canvas.style.removeProperty('transform')
-      canvas.style.removeProperty('transform-origin')
-    }
+    } else releasePivot()
     if (canvas.dataset.petRig !== 'ready') canvas.dataset.petRig = 'ready'
-    // Give the editor priority. Reduce sampling when the CPU is busy,
-    // and yield completely on machines that cannot sustain a small rig.
+    if (!motion.held && !motion.release && !tracksGaze(drawing)) return
+    // Shed oversampling first. Even on a busy board keep the normal cell
+    // sharp at 3x, and budget fewer redraws instead of stretching pixels.
     const cost = performance.now() - now
-    slow = cost > 8 ? slow + 1 : Math.max(0, slow - 1)
-    if (slow >= 6) { failed = true; stop(true); return }
+    slow = cost > 8 ? Math.min(6, slow + 1) : Math.max(0, slow - 1)
+    if (slow >= 6 && size > CELL) {
+      slow = 0
+      ceiling = Math.max(CELL, size - GRID)
+      recoverAt = now + 4000
+    } else if (ceiling < MAX_DETAIL && now >= recoverAt && cost < 5) {
+      ceiling += GRID
+      recoverAt = now + 1500
+    }
     const quick = motion.held || motion.release || current === 'land' ||
       current === 'wave' || world.guest || (input.look && now - input.look.at < 500)
-    timer = window.setTimeout(tick, Math.max(1, (slow ? 106 : quick ? 33 : 66) - cost))
+    // Use separate entry and exit thresholds so a drag near the budget
+    // doesn't alternate between 16 and 33 ms on successive frames.
+    if (motion.held) {
+      dragCost = dragCost ? dragCost * .8 + cost * .2 : cost
+      fastDrag = dragCost < (fastDrag ? 5 : 3.5)
+    } else {
+      dragCost = 0
+      fastDrag = false
+    }
+    const interval = fastDrag ? 16 : quick ? 33 : 50
+    schedule(now, slow >= 3 ? Math.min(150, Math.max(66, cost * 5)) : interval)
+  }
+
+  function schedule(now: number, interval: number) {
+    nextPaint = now + interval
+    timer = requestAnimationFrame(onFrame)
+  }
+  function onFrame() {
+    if (performance.now() + 2 < nextPaint) timer = requestAnimationFrame(onFrame)
+    else tick()
   }
 
   function tick() {
@@ -169,9 +216,14 @@ export function createPetRig(canvas: HTMLCanvasElement, input: PetRigInput, cell
   window.addEventListener('blur', () => { focused = false; sync() }, { signal })
   reduced.addEventListener('change', sync, { signal })
   canvas.addEventListener('contextlost', () => { failed = true; stop(true) }, { signal })
+  canvas.addEventListener('contextrestored', () => {
+    failed = false
+    ctx = null
+    textures.clear()
+    sync()
+  }, { signal })
   return {
     set(pose: PetPose, next?: WorkDrawing) {
-      if (next?.outfit !== work?.outfit) workPixels.clear()
       work = next
       current = work || rigged.has(pose) ? pose : undefined
       stop(true)

@@ -7,7 +7,7 @@ import { PassThrough } from 'node:stream';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { RpcChild, RpcLaunch } from '../codexAgent/rpcClient';
 import { runTraeCanvasTurn } from './traeRuntime';
-import { bindFixtureBreakdownTurn } from './fixtures/boundWriting';
+import { bindFixtureBreakdownTurn, bindFixtureWritingSkill, entryMarker, readFixtureMcpResource, referenceMarker } from './fixtures/boundWriting';
 import type { TraeFrame } from './traeAcp';
 import type { NativeCanvasTurnInput } from './runtime';
 import { nativeCanvasSessionStore } from './sessionStore';
@@ -173,6 +173,36 @@ describe('Trae via official TRAE ACP canvas', () => {
     expect(vi.mocked(fake.launch).mock.calls[0][1]).toContain('mcp_servers."global".enabled=false');
     expect(vi.mocked(fake.launch).mock.calls[0][1]).not.toContain('--dangerously-skip-permissions');
   });
+  it('makes writing references available through this turn without suggesting native commands', async () => {
+    const data = input();
+    data.threadId = 'drama-draft-' + crypto.randomUUID();
+    bindFixtureWritingSkill(data);
+    const fake = fixture(() => undefined);
+    const pending = runTraeCanvasTurn(data, deps(fake));
+    try {
+      await vi.waitFor(() => expect(fake.requests.some(frame => frame.method === 'session/prompt')).toBe(true));
+      const sent = JSON.stringify(fake.requests.find(frame => frame.method === 'session/prompt')!.params);
+      expect(sent).toContain(entryMarker);
+      expect(sent).toContain('oxlyc_read_draft_skill');
+      expect(sent).toContain('oxlyc://canvas/selected-skill/');
+      expect(sent).not.toMatch(/file:\/\/|Native command permissions/);
+      const headers = Object.fromEntries(fake.server.headers.map(h => [h.name, h.value]));
+      expect(await readFixtureMcpResource(fake.server.url, headers, 'references/rule.md')).toBe(referenceMarker);
+      expect(data.onApproval).not.toHaveBeenCalled();
+    } finally {
+      const frame = fake.requests.find(frame => frame.method === 'session/prompt');
+      if (frame) done(frame, fake.send);
+      await pending;
+      vi.unstubAllEnvs();
+    }
+  });
+  it('omits native file-delivery directions during read-only feedback', async () => {
+    const fake = fixture(done);
+    await runTraeCanvasTurn({ ...input(), assetFeedback: 'inspect' }, deps(fake));
+    const sent = JSON.stringify(fake.requests.find(frame => frame.method === 'session/prompt')!.params);
+    expect(sent).toContain('oxlyc_canvas_directory');
+    expect(sent).not.toMatch(/Use the isolated|Native command permissions/);
+  });
   it('provides only the current selected Skill and preserves referenced files', async () => {
     const data = input(), directory = path.join(data.projectRoot, 'selected'); fs.mkdirSync(directory); fs.mkdirSync(path.join(directory, 'references'));
     fs.writeFileSync(path.join(directory, 'SKILL.md'), '---\nname: selected\ndescription: fixture\n---\nRead references/check.md');
@@ -198,11 +228,12 @@ describe('Trae via official TRAE ACP canvas', () => {
       sessionId: 'trae:native', toolCall: { kind: 'execute', title: 'Run fixture command' }, options: [
         { optionId: 'always', kind: 'allow_always' }, { optionId: 'once', kind: 'allow_once' }, { optionId: 'deny', kind: 'reject_once' } ] } });
     }, { reply: (frame, send) => { if (frame.id === 'permit') { expect(frame.result).toEqual({ outcome: { outcome: 'selected', optionId: 'deny' } }); done(promptFrame, send); } } });
-    await runTraeCanvasTurn(data, deps(fake)); expect(data.onApproval).toHaveBeenCalledOnce();
+    await runTraeCanvasTurn(data, deps(fake)); expect(data.onApproval).not.toHaveBeenCalled();
   });
   it('revokes the canvas lease and HTTP endpoint immediately while native permission is pending', async () => {
     const data = input(), controller = new AbortController(); data.signal = controller.signal;
     let resolveApproval!: (approved: boolean) => void;
+    data.nativePermissionMode = 'interactive';
     data.onApproval = vi.fn(() => new Promise<boolean>(resolve => { resolveApproval = resolve; }));
     const fake = fixture((_frame, send) => send({ id: 80, method: 'session/request_permission', params: { sessionId: 'trae:native',
       toolCall: { kind: 'edit', title: 'Write local file' }, options: [{ optionId: 'once', kind: 'allow_once' }] } }));

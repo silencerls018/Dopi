@@ -1,0 +1,31 @@
+/* Keep the inner hit area off the scrollbar, close button and send control. */
+[data-pet-resize] {
+  position: absolute;
+  z-index: 3;
+  touch-action: none;
+  user-select: none;
+  padding: 0;
+  margin: 0;
+  border: 0;
+  background: none;
+}
+.pet-dialog:has([data-pet-picker], .canvas-assistant__skill-menu) [data-pet-resize] { display: none; }
+[data-pet-resize="n"], [data-pet-resize="s"] { left: 14px; right: 14px; height: 9px; cursor: ns-resize; }
+[data-pet-resize="w"], [data-pet-resize="e"] { top: 14px; bottom: 14px; width: 9px; cursor: ew-resize; }
+[data-pet-resize^="s"] { bottom: -5px; }
+[data-pet-resize^="n"] { top: -5px; }
+[data-pet-resize$="w"] { left: -5px; }
+[data-pet-resize$="e"] { right: -5px; }
+[data-pet-resize="ne"], [data-pet-resize="sw"],
+[data-pet-resize="nw"], [data-pet-resize="se"] { width: 20px; height: 20px; cursor: nwse-resize; }
+[data-pet-resize="ne"], [data-pet-resize="sw"] { cursor: nesw-resize; }
+[data-pet-resize="se"] { right: 1px; bottom: 1px; border-radius: 6px; color: var(--workbench-muted); }
+[data-pet-resize="se"]::after {
+  content: '';
+  position: absolute;
+  inset: 4px 7px 7px 4px;
+  background: linear-gradient(135deg, transparent 40%, currentColor 40% 51%, transparent 51% 68%, currentColor 68% 79%, transparent 79%);
+  opacity: .7;
+}
+[data-pet-resize="se"]:is(:hover, :focus-visible) { color: var(--oxlyc-studio-accent); }
+[data-pet-resize="se"]:focus-visible { outline: 2px solid currentColor; outline-offset: -2px; }

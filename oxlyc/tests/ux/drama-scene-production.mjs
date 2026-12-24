@@ -134,8 +134,10 @@ export async function verifySceneProduction({ app, page, native, sample, temp, p
   await button('资产列表').click()
   await button('只看当前场次').click()
   assert.equal(await lib.getByRole('combobox', { name: '筛选场次' }).inputValue(), '1-2')
-  assert.ok(await lib.getByRole('combobox', { name: '关联场次子项目' }).inputValue())
-  await button('制作本场').click()
+  const tools = lib.locator('details.drama-production-tools')
+  await tools.locator(':scope > summary').click()
+  assert.ok(await tools.getByRole('combobox', { name: '关联场次子项目' }).inputValue())
+  await tools.getByRole('button', { name: '制作本场', exact: true }).click()
   await scene.selectOption('1-1')
   await shots.waitFor()
   if (!native) {

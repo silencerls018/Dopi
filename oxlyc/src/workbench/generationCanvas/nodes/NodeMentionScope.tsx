@@ -5,9 +5,12 @@ import type { PromptMentionReference } from '../../assets/promptMentions'
 import type { GenerationCanvasNode } from '../model/generationCanvasTypes'
 import { resolveGenerationReferences } from '../runner/generationReferenceResolver'
 import { useGenerationCanvasStore } from '../store/generationCanvasStore'
+import { ReferencePickerSource, type ChoiceSearch } from '../../assets/referencePickerSource'
 
-export function NodeMentionScope({ node, references, children }: {
+export function NodeMentionScope({ node, references, children, search, loading = false }: {
   node: GenerationCanvasNode
+  search?: ChoiceSearch
+  loading?: boolean
   references: readonly PromptMentionReference[]
   children: React.ReactNode
 }) {
@@ -19,5 +22,8 @@ export function NodeMentionScope({ node, references, children }: {
     if (!graph) return missing
     return disconnectedMentionUrls(node, references, resolveGenerationReferences(node, graph))
   }, [graph, missing, node, references])
-  return <DisconnectedMentions.Provider value={disconnected}>{children}</DisconnectedMentions.Provider>
+  const source = React.useMemo(() => search ? { search, loading } : null, [search, loading])
+  return <ReferencePickerSource.Provider value={source}>
+    <DisconnectedMentions.Provider value={disconnected}>{children}</DisconnectedMentions.Provider>
+  </ReferencePickerSource.Provider>
 }

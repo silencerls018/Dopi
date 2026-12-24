@@ -43,6 +43,7 @@ await withProductionFixture('tests/ux/canvas-native-assistant.fixture.tsx', 'can
     const stream = library ? 'hermesRequests' : 'requests'
     await page.waitForFunction(key => nativeCanvasAudit[key].length === 1, stream)
     const request = await page.evaluate(key => nativeCanvasAudit[key][0], stream)
+    assert.match(request.message ?? request.prompt, /保留冷暖对比/u, 'choosing a source must preserve the authored instruction')
     const context = request.canvasTurnContext?.split('\n\n').find(chunk => chunk.startsWith('{'))
     const canvas = context && JSON.parse(context)
     const reference = request.assetReference ?? canvas?.assetReference
@@ -60,9 +61,66 @@ await withProductionFixture('tests/ux/canvas-native-assistant.fixture.tsx', 'can
     await page.getByText('提示词草稿', { exact: true }).waitFor()
     assert.deepEqual(await page.evaluate(() => nativeCanvasFixture.canvasState().nodes.map(n => n.prompt)), ['第一镜原词：洗手间的幕帘。', '第二镜原词：洗手间的镜面。'])
     await send('请把玄关的资产提示词重写后贴给我')
-    const names = page.getByRole('region', { name: '你指的是哪张正式资产卡？' }).last()
-    await names.getByRole('button', { name: '宴会厅洗手间（夜）', exact: true }).waitFor()
+    await page.getByText('当前全剧资产库没有匹配的资产卡。', { exact: false }).waitFor()
+    assert.equal(await page.getByRole('button', { name: '宴会厅洗手间（夜）', exact: true }).count(), 0)
     assert.equal(await page.evaluate(key => nativeCanvasAudit[key].length, stream), 1)
+    await page.evaluate(() => sessionStorage.clear())
+  }
+  for (const client of ['hermesRequests', 'requests']) {
+    await page.goto(base + '?receipts=1')
+    if (client === 'requests') {
+      const picker = page.getByRole('button', { name: '选择本机智能体', exact: true })
+      await picker.click()
+      const dialog = page.getByRole('dialog', { name: '选择本机智能体' })
+      if (!await dialog.isVisible()) await picker.click()
+      await dialog.getByRole('button', { name: 'WorkBuddy', exact: true }).click()
+    } else {
+      const toggle = page.getByRole('button', { name: 'Hermes 模式', exact: true })
+      if (await toggle.getAttribute('aria-pressed') !== 'true') await toggle.click()
+    }
+    const input = page.getByRole('textbox', { name: '画布助手输入' })
+    await input.waitFor()
+    await page.evaluate(() => {
+      nativeCanvasFixture.seedCanvas([
+        { id: 'a', title: '候车厅', prompt: '本组20秒，4镜。列车进站。', kind: 'video', position: { x: 0, y: 0 } },
+        { id: 'b', title: '不要修改', prompt: '另一段原词', kind: 'video', position: { x: 50, y: 0 } },
+      ], [])
+      nativeCanvasFixture.selectNode('b')
+      nativeCanvasFixture.connectPromptNode('a')
+    })
+    const send = async (text, count) => {
+      await input.fill(text)
+      await page.getByRole('button', { name: '发送', exact: true }).click()
+      await page.waitForFunction(([key, n]) => nativeCanvasAudit[key].length === n, [client, count], { timeout: 8000 })
+      return page.evaluate(key => nativeCanvasAudit[key].at(-1), client)
+    }
+    const finish = async text => {
+      await page.evaluate(([key, text]) => {
+        if (key === 'hermesRequests') nativeCanvasFixture.finishHermes(text)
+        else nativeCanvasFixture.emit({ type: 'result', result: { text } })
+      }, [client, text])
+      await page.getByRole('button', { name: '停止回复', exact: true }).waitFor({ state: 'hidden' })
+    }
+    const original = '这个提示词改一下，增加两个镜头。车到站后仰拍站牌，最后延长时钟特写。整体再加 10 秒。'
+    const draft = await send(original, 1)
+    assert.equal(draft.message ?? draft.prompt, original)
+    assert.equal(draft.assetFeedback, 'prompt')
+    assert.match(draft.assetReference ?? draft.canvasTurnContext, /列车进站/u)
+    assert.doesNotMatch(draft.assetReference ?? draft.canvasTurnContext, /另一段原词/u)
+    await finish('已给出本组30秒6镜的草稿。')
+    const apply = await send('你直接填里去行吗？', 2)
+    assert.deepEqual(apply.promptEdit, { nodeId: 'a', request: original })
+    assert.equal(apply.assetFeedback, undefined)
+    await finish('已写回候车厅。')
+    const recall = await send('我之前的原话是啥？把聊天记录找出来', 3)
+    assert.equal(recall.assetFeedback, 'history')
+    assert.match(recall.assetReference ?? recall.canvasTurnContext, /车到站后仰拍站牌/u)
+    assert.equal(recall.promptEdit, undefined)
+    await finish('已列出记录。')
+    const next = await send('现在帮我看一下画布的布局。', 4)
+    assert.equal(next.promptEdit, undefined)
+    assert.doesNotMatch(JSON.stringify(next), /车到站后仰拍站牌|本组20秒/u)
+    await finish('布局正常。')
     await page.evaluate(() => sessionStorage.clear())
   }
   console.log('Verified both prompt-source choices, original edit instructions and zero tool turns before selection.')

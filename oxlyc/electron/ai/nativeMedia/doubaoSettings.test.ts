@@ -4,7 +4,7 @@ import os from 'node:os'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { readCatalog } from '../../catalog/catalogStore'
 import { isCatalogVendorConnected } from '../../shared/catalogVendorConnection'
-import { getNativeMediaStatus, registerNativeMediaIpc, setNativeMediaEnabled } from './service'
+import { doubaoMediaAccount, getNativeMediaStatus, registerNativeMediaIpc, setNativeMediaEnabled } from './service'
 import { nativeParameterValues } from './parameters'
 import { doubaoMediaPreview } from './doubaoModels'
 
@@ -47,6 +47,39 @@ it('persists independent desktop switches and keeps the current account out of t
   expect(catalog.vendors.map(v => [v.key, v.enabled])).toEqual([['doubao-native-image', false], ['doubao-native-video', true]])
   expect(catalog.mappings.map(m => m.taskKind).sort()).toEqual(['image_edit', 'image_to_video', 'text_to_image', 'text_to_video'])
   expect(JSON.stringify(catalog)).not.toContain(session.account)
+})
+
+it('queues one fresh menu after an older background probe when the account changes', async () => {
+  let finish!: (value: typeof session) => void
+  desktop.probeDoubaoMedia.mockReturnValueOnce(new Promise(resolve => { finish = resolve }))
+  const background = getNativeMediaStatus('doubao')
+  const switched = { ...session, account: 'b'.repeat(64), options: { image: [seedream], video: [] } }
+  desktop.probeDoubaoMedia.mockResolvedValue(switched)
+  const refresh = getNativeMediaStatus('doubao', true)
+  const other = getNativeMediaStatus('doubao', true)
+  expect(desktop.probeDoubaoMedia).toHaveBeenCalledOnce()
+  finish(session)
+  expect(doubaoMediaAccount(await background)).toBe(session.account)
+  expect(doubaoMediaAccount(await refresh)).toBe(switched.account)
+  expect(await other).toBe(await refresh)
+  expect(desktop.probeDoubaoMedia).toHaveBeenCalledTimes(2)
+  expect((await refresh).capabilities[1].available).toBe(false)
+  expect(readCatalog().models.filter(model => model.kind === 'video' && model.enabled)).toHaveLength(0)
+})
+
+it('can switch off locally during a slow probe without affecting the other switch', async () => {
+  await setNativeMediaEnabled('doubao', 'image', true)
+  await setNativeMediaEnabled('doubao', 'video', true)
+  let finish!: (value: typeof session) => void
+  desktop.probeDoubaoMedia.mockReturnValueOnce(new Promise(resolve => { finish = resolve }))
+  const reading = getNativeMediaStatus('doubao')
+  const off = setNativeMediaEnabled('doubao', 'video', false)
+  const saved = readCatalog().vendors.find(v => v.key === 'doubao-native-video')?.enabled
+  finish(session)
+  for (const result of await Promise.all([reading, off])) expect(result.capabilities.map(cap => cap.enabled)).toEqual([true, false])
+  expect(saved).toBe(false)
+  await setNativeMediaEnabled('doubao', 'image', false)
+  expect(desktop.probeDoubaoMedia).toHaveBeenCalledTimes(3)
 })
 
 it('keeps the last catalog on a failed menu read and reconciles confirmed changes without repeated writes', async () => {

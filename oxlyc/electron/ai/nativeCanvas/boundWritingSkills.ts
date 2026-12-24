@@ -51,7 +51,7 @@ export function readBoundWritingSkillPackage(id: string) {
 
 export function resolveBoundWritingSkill(id: string) {
   const snapshot = verifiedSnapshot(id)
-  return { id, name: snapshot.pkg.name, path: snapshot.path }
+  return { id, name: snapshot.pkg.name, path: snapshot.path, resourceNames: snapshot.pkg.files.map(file => file.relativePath) }
 }
 
 export function describeBoundWritingSkill(id: string) {

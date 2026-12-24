@@ -5,7 +5,7 @@ import { readJsonFile, writeJsonFileAtomic } from '../../jsonFile';
 import { getSettingsRoot } from '../../settings/settingsRoot';
 
 export type DoubaoMediaTurn = { conversationId: string; runId: string; localMessageId: string };
-type Scope = { projectId: string; expectedAccount: string; signal: AbortSignal };
+type Scope = { projectId: string; expectedAccount: string; signal: AbortSignal; referenceKeys?: readonly string[] };
 const tails = new Map<string, Promise<void>>();
 const root = () => path.join(getSettingsRoot(), 'doubao-media');
 
@@ -44,9 +44,13 @@ export async function inDoubaoProjectChat<T extends { conversationId: string; tu
   signal.throwIfAborted();
   if (!/^[a-f0-9]{64}$/.test(expectedAccount)) throw new Error('请重新验证豆包桌面端连接。');
   if (!projectId || projectId === 'local' || !doubaoProjectChat()) return send();
-  const key = createHash('sha256').update(JSON.stringify([expectedAccount, projectId])).digest('hex');
+  // A project still has one queue. Doubao can silently reuse earlier uploads
+  // as the base image, so only continue a chat with the same ordered inputs.
+  // Even [] has a new key. Legacy chats could contain any mix of materials.
+  const queue = JSON.stringify([expectedAccount, projectId]);
+  const key = createHash('sha256').update(JSON.stringify([expectedAccount, projectId, scope.referenceKeys ?? []])).digest('hex');
   const file = path.join(root(), 'conversations', key + '.json');
-  const previous = tails.get(file) ?? Promise.resolve();
+  const previous = tails.get(queue) ?? Promise.resolve();
   const operation = previous.then(async () => {
     signal.throwIfAborted();
     let saved = false;
@@ -68,6 +72,6 @@ export async function inDoubaoProjectChat<T extends { conversationId: string; tu
     return result;
   });
   const tail = operation.then(() => {}, () => {});
-  tails.set(file, tail);
-  try { return await operation; } finally { if (tails.get(file) === tail) tails.delete(file); }
+  tails.set(queue, tail);
+  try { return await operation; } finally { if (tails.get(queue) === tail) tails.delete(queue); }
 }

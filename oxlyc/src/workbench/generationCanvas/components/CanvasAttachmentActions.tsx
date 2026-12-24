@@ -11,7 +11,7 @@ import { SkillMenu } from './CanvasSkillPicker'
 import '../styles/canvasAttachmentActions.css'
 
 const actions = {
-  readScript: ['读剧本', 'Read script', IconBooks, '读原文，在对话里梳理故事和人物关系'],
+  readScript: ['读剧本', 'Read script', IconBooks, '梳理故事，识别到场次时按场建立视频提示词草稿，不生成视频'],
   optimize: ['优化提示词', 'Optimize prompt', IconWand, '结合原图和节点原词优化，保留原节点'],
   reverse: ['反推提示词', 'Image to prompt', IconSearch, '分析图片，反推尽可能还原原图的提示词'],
   assets: ['拆资产', 'Extract assets', IconLibrary, '从剧本拆解角色、场景和道具，接入全剧资产库'],

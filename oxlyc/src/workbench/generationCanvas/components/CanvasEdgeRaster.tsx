@@ -2,7 +2,7 @@ import React from 'react'
 import { ConnectionFlowCanvas } from './ConnectionFlowCanvas'
 import { useFlowPaused } from './useFlowPaused'
 import { filmTimes } from './cinematicPlasma'
-import { useFilmInteraction, useConnectionHighlightSpeed, useConnectionRevealDelay, useFlowColor, useFlowStyle, type ConnectionStyle } from './connectionHighlightPreference'
+import { useFilmInteraction, useConnectionHighlightSpeed, useConnectionRevealDelay, useFlowColor, useFlowStyle, type ConnectionStyle, type FlowStyle } from './connectionHighlightPreference'
 import { isDecoratedStyle, revealProgress } from './connectionThemes'
 import { buildFlowTrack, createFlowTrackSelector, onscreenTracks, type FlowEdge } from './connectionFlow'
 import { connectionPalette, paintConnectionArt } from './connectionArt'
@@ -16,6 +16,7 @@ type Props = {
   strong: boolean
   art: ConnectionStyle
   preview?: boolean
+  previewFlow?: FlowStyle
   onReady?: (ready: boolean) => void
 }
 
@@ -38,9 +39,10 @@ function groupPaths(edges: readonly FlowEdge[]) {
 }
 
 /** A viewport-sized surface. SVG owns hit testing, keyboard access and the fallback stroke. */
-export function CanvasEdgeRaster({ edges, starts, pending, highlight, strong, art, onReady, preview = false }: Props) {
+export function CanvasEdgeRaster({ edges, starts, pending, highlight, strong, art, onReady, preview = false, previewFlow }: Props) {
   const ref = React.useRef<HTMLCanvasElement>(null)
-  const style = useFlowStyle()
+  const savedFlow = useFlowStyle()
+  const style = preview ? previewFlow ?? savedFlow : savedFlow
   const color = useFlowColor()
   const speed = useConnectionHighlightSpeed()
   const paused = useFlowPaused()

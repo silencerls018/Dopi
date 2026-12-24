@@ -15,6 +15,7 @@ import { getDefaultCategoryForNodeKind } from '../model/generationCanvasTypes'
 import { nodeTitleFromFileName } from '../model/nodeTitleFromFileName'
 import { getDesktopActiveProjectId } from '../../../desktop/activeProject'
 import { useProjectCanvasStore } from '../../project/projectCanvasStore'
+import type { AssetAudioTag } from '../../assets/assetTypes'
 
 export const GENERATION_CANVAS_IMAGE_IMPORT_MAX_BYTES = 30 * 1024 * 1024
 // 视频文件远大于图片，单独给宽上限；本地优先 App，用户导入自己的片段。
@@ -36,7 +37,12 @@ export type GenerationAssetImportResult = {
   failedCount: number
 }
 
-export type ImportImageFilesOptions = {
+export type CanvasMediaImportOptions = {
+  audioTag?: AssetAudioTag
+  onMediaImported?: (nodeIds: string[]) => void
+}
+
+export type ImportImageFilesOptions = CanvasMediaImportOptions & {
   basePosition: { x: number; y: number }
   categoryId?: string
   createObjectUrl?: (file: File) => string
@@ -346,6 +352,7 @@ export async function importLocalMediaFilesToGenerationCanvas(
         source: 'local-drop',
         fileName: file.name,
         uploadStatus: 'uploading',
+        ...(kind === 'audio' && options.audioTag && { audioTag: options.audioTag }),
         ...(dimensions && size && {
           imageWidth: dimensions.width,
           imageHeight: dimensions.height,
@@ -356,7 +363,8 @@ export async function importLocalMediaFilesToGenerationCanvas(
     }, { persist: false })
     created.push({ node, file, kind })
     try {
-      return await uploadAndApplyAssetToNode(node.id, file, kind, { uploadFile, recoverFile, probeVideoDuration, target })
+      const saved = await uploadAndApplyAssetToNode(node.id, file, kind, { uploadFile, recoverFile, probeVideoDuration, target })
+      return saved ? node.id : false
     } catch {
       if (target.readNode(node.id)) {
         pendingRetryImports.set(node.id, { file, kind, projectId: target.projectId })
@@ -370,6 +378,10 @@ export async function importLocalMediaFilesToGenerationCanvas(
     }
   })
 
+  if (options.onMediaImported && target.isCurrent()) {
+    const successful = imported.filter((id): id is string => typeof id === 'string')
+    if (successful.length) options.onMediaImported(successful)
+  }
   return {
     created,
     skippedDuplicateCount: filtered.skippedDuplicateCount,

@@ -6,6 +6,7 @@ import { withProductionFixture } from './productionFixture.mjs'
 const styleKey = 'oxlyc.connection-flow-style.v1'
 const tintKey = 'oxlyc.connection-flow-color.v1'
 const outlineKey = 'oxlyc.connection-highlight-color.v1'
+const artFlows = ['veil', 'fireflies', 'ripple', 'chime', 'prism', 'koi']
 
 await withProductionFixture('tests/ux/settings-performance.fixture.tsx', 'canvas-flow-settings', async (page, { base, output }) => {
   const section = page.locator('[data-connection-highlight-settings]')
@@ -26,7 +27,8 @@ await withProductionFixture('tests/ux/settings-performance.fixture.tsx', 'canvas
   await tint('match').click()
   await style('pulse').click()
   await page.mouse.move(0, 0)
-  await section.screenshot({ path: path.join(output, 'pulse.png') })
+  const layout = section.locator('.appearance-links__layout')
+  await layout.screenshot({ path: path.join(output, 'pulse.png') })
   await page.setViewportSize({ width: 720, height: 900 })
   await open('light')
   await pressed(style('pulse'))
@@ -37,7 +39,90 @@ await withProductionFixture('tests/ux/settings-performance.fixture.tsx', 'canvas
   await pressed(style('off'))
   assert.deepEqual(await page.evaluate(keys => keys.map(k => localStorage.getItem(k)), [styleKey, tintKey, outlineKey]),
     ['off', 'match', 'champagne'])
+
+  // An uncommitted preview can animate even when the graph is set to Off.
+  const preview = section.locator('canvas.appearance-links__flow')
+  const showing = id => section.locator(`canvas.appearance-links__flow[data-connection-flow="${id}"]`).waitFor()
+  const saved = () => page.evaluate(key => localStorage.getItem(key), styleKey)
+  const checkOff = async () => {
+    await preview.waitFor({ state: 'detached' })
+    await pressed(style('off'))
+    assert.equal(await saved(), 'off')
+  }
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
+  await style('veil').hover()
+  await showing('veil')
+  await pressed(style('off'))
+  assert.equal(await saved(), 'off')
+  await page.mouse.move(0, 0)
+  await checkOff()
+  await style('pulse').press('Tab')
+  await showing('veil')
+  assert.equal(await saved(), 'off')
+  await style('off').focus()
+  await checkOff()
+
+  for (const id of artFlows) {
+    await style(id).click()
+    await showing(id)
+    await pressed(style(id))
+    assert.equal(await saved(), id)
+    await pressed(tint('match'))
+  }
+  await page.mouse.move(0, 0)
+  await page.setViewportSize({ width: 460, height: 940 })
+  await open('light')
+  await pressed(style('koi'))
+  await showing('koi')
+  assert.ok(await section.locator('button[data-flow-style]').evaluateAll(buttons =>
+    buttons.every(button => button.scrollWidth <= button.clientWidth + 1 && button.clientWidth > 0)),
+    'Flow options fit the compact dialog')
+  await layout.screenshot({ path: path.join(output, 'koi-compact.png') })
+  await style('ripple').hover()
+  await showing('ripple')
+  await pressed(style('koi'))
+  assert.equal(await saved(), 'koi')
+  await page.mouse.move(0, 0)
+  await showing('koi')
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await preview.waitFor({ state: 'detached' })
+  await section.locator('canvas.appearance-links__base').waitFor()
+  await pressed(style('koi'))
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
+  await showing('koi')
 })
+
+// Read only the transparent motion layer along the horizontal fixture edge.
+// Sample multiple non-empty shapes and allow for the fade at either port.
+async function checkArtFlow(flow, id, tint) {
+  const sample = await flow.evaluate(async (canvas, match) => {
+    await new Promise(requestAnimationFrame)
+    await new Promise(requestAnimationFrame)
+    const line = document.querySelector('.generation-canvas-v2__edge-hit').getBoundingClientRect()
+    const rect = canvas.getBoundingClientRect()
+    const sx = canvas.width / rect.width, sy = canvas.height / rect.height
+    const x = Math.floor((line.left - rect.left) * sx)
+    const y = Math.floor((line.top - rect.top) * sy) - 28
+    const context = canvas.getContext('2d')
+    const frames = new Set()
+    let tinted = false
+    const deadline = performance.now() + 1800
+    while (performance.now() < deadline && (frames.size < 4 || !tinted)) {
+      await new Promise(requestAnimationFrame)
+      const pixels = context.getImageData(x, y, Math.ceil(line.width * sx), 56).data
+      let hash = 0
+      for (let i = 0; i < pixels.length; i += 4) {
+        if (pixels[i + 3] < 24) continue
+        hash = Math.imul(hash ^ (i + 1), 16777619)
+        tinted ||= match ? pixels[i] - pixels[i + 2] > 14 : Math.min(pixels[i], pixels[i + 1], pixels[i + 2]) > 218
+      }
+      if (hash) frames.add(hash)
+    }
+    return { frames: frames.size, tinted }
+  }, tint === 'match')
+  assert.ok(sample.frames >= 3, `${id} ${tint} should move along the wire`)
+  assert.ok(sample.tinted, `${id} ${tint} should use the selected tint`)
+}
 
 // A straight fixture edge lets us follow the luminous head in actual screen pixels.
 // Ignore wrap-around jumps, stationary frames, and the terminals at either end.
@@ -119,6 +204,25 @@ await withProductionFixture('tests/ux/canvas-node-interactions.fixture.tsx', 'ca
   await flow.waitFor()
   assert.equal(await flow.evaluate(el => getComputedStyle(el).pointerEvents), 'none')
   assert.ok((await checkDirection(flow, 1)).white, 'A new user sees white light without selecting a node')
+  await change(outlineKey, 'champagne')
+  const showing = id => page.locator(`canvas.generation-canvas-v2__edge-flow[data-connection-flow="${id}"]`).waitFor()
+  for (const tint of ['white', 'match']) {
+    await change(tintKey, tint)
+    for (const id of artFlows) {
+      await change(styleKey, id)
+      await showing(id)
+      await checkArtFlow(flow, id, tint)
+    }
+  }
+  await page.evaluate(() => window.interactionTest.setCanvasPerformanceMode(true))
+  await off()
+  await raster.waitFor()
+  await page.evaluate(() => window.interactionTest.setCanvasPerformanceMode(false))
+  await showing('koi')
+  await change(tintKey, 'white')
+  await change(outlineKey, 'default')
+  await change(styleKey, 'stream')
+  await showing('stream')
   await connect(true)
   // A horizontal SVG curve has zero bounding-box height, even when painted.
   await page.locator('[data-edge-id="test-link"][data-source-id="node-1"]').waitFor({ state: 'attached' })
@@ -195,4 +299,5 @@ await withProductionFixture('tests/ux/canvas-node-interactions.fixture.tsx', 'ca
   assert.equal(await raster.count(), 0)
   assert.deepEqual(errors, [])
   await context.close()
+  console.log('PASS connection flow preferences, previews, live animation pixels, tints and motion controls')
 })

@@ -1,5 +1,6 @@
 import { isCanvasAssistantRole } from '../shared/canvasAssistant'
-import { canvasRetrySelection, sanitizeCanvasQueue, type BlockingShotTarget, type CanvasQueuedMessage } from '../shared/canvasAssistantQueue'
+import { CREATION_HISTORY_ID, creationHistoryLabel, creationHistoryRecords } from '../shared/creationHistory'
+import { canvasRequestTarget, canvasRetrySelection, sanitizeCanvasQueue, sanitizeCanvasWires, type BlockingShotTarget, type CanvasAssistantWire, type CanvasQueuedMessage } from '../shared/canvasAssistantQueue'
 import type { NativeCanvasMessageSkill } from '../shared/nativeCanvas'
 import { sanitizeCanvasChatActivities, sanitizeCanvasChatReferences, sanitizeCanvasChoiceReply, type CanvasChatActivity, type CanvasChatReference, type CanvasChoiceReply } from '../shared/canvasChat'
 import { sanitizePersistedCanvasAttachments, type PersistedCanvasAttachment } from '../shared/canvasAttachments'
@@ -13,6 +14,7 @@ export type PersistedMessage = {
   truncated?: boolean
   nativeSkill?: NativeCanvasMessageSkill
   canvasChoice?: CanvasChoiceReply
+  canvasRequest?: import('../shared/canvasAssistantQueue').CanvasRequestTarget
   attachmentAction?: CanvasQueuedMessage['attachmentAction']
   blockingShotTarget?: BlockingShotTarget
   retrySelectedNodeIds?: string[]
@@ -28,6 +30,7 @@ export type PersistedThread = {
   updatedAt: number
   messages: PersistedMessage[]
   canvasQueue?: CanvasQueuedMessage[]
+  canvasWires?: CanvasAssistantWire[]
   doubaoAccountKey?: string
 }
 export type PersistedArea = { activeId: string | null; threads: PersistedThread[] }
@@ -81,6 +84,7 @@ export function sanitizeMessages(value: unknown, hasCanvasQueue = false): Persis
       ...(rec.truncated === true ? { truncated: true } : {}),
       ...(nativeSkill ? { nativeSkill } : {}),
       ...(canvasChoice ? { canvasChoice } : {}),
+      ...canvasRequestTarget({ role: rec.role, canvasRequest: rec.canvasRequest }),
       ...canvasRetrySelection({ role: rec.role, status: canvasStatus, retrySelectedNodeIds: rec.retrySelectedNodeIds, blockingShotTarget: rec.blockingShotTarget, attachmentAction: rec.attachmentAction }),
       ...(attachments.length ? { attachments } : {}),
       ...(canvasActivity.length ? { canvasActivity } : {}),
@@ -91,13 +95,21 @@ export function sanitizeMessages(value: unknown, hasCanvasQueue = false): Persis
   return out
 }
 
-function sanitizeThread(value: unknown, doubao: boolean): PersistedThread | null {
+function sanitizeThread(value: unknown, doubao: boolean, creation: boolean): PersistedThread | null {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null
   const rec = value as Record<string, unknown>
   if (typeof rec.id !== 'string' || !rec.id) return null
   const createdAt = Number.isFinite(rec.createdAt) ? (rec.createdAt as number) : 0
   const updatedAt = Number.isFinite(rec.updatedAt) ? (rec.updatedAt as number) : createdAt
+  if (creation) return {
+    id: rec.id,
+    title: creationHistoryLabel(rec.title),
+    createdAt,
+    updatedAt,
+    messages: creationHistoryRecords(rec.messages).slice(-MAX_MESSAGES),
+  }
   const canvasQueue = Array.isArray(rec.canvasQueue) ? sanitizeCanvasQueue(rec.canvasQueue) : undefined
+  const canvasWires = sanitizeCanvasWires(rec.canvasWires)
   return {
     id: rec.id,
     title: typeof rec.title === 'string' ? rec.title : '',
@@ -105,18 +117,19 @@ function sanitizeThread(value: unknown, doubao: boolean): PersistedThread | null
     updatedAt,
     messages: sanitizeMessages(rec.messages, !!canvasQueue?.length),
     ...(canvasQueue ? { canvasQueue } : {}),
+    ...(canvasWires.length ? { canvasWires } : {}),
     ...(doubao && isDoubaoAccountKey(rec.doubaoAccountKey) ? { doubaoAccountKey: rec.doubaoAccountKey } : {}),
   }
 }
 
 /** 线程列表:净化 + 按 updatedAt 倒序裁到 MAX_THREADS(留最新);activeId 须指向留下的线程。 */
-export function sanitizeArea(value: unknown, doubao = false): PersistedArea {
+export function sanitizeArea(value: unknown, doubao = false, creation = false): PersistedArea {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return { activeId: null, threads: [] }
   const rec = value as Record<string, unknown>
   const threads: PersistedThread[] = []
   if (Array.isArray(rec.threads)) {
     for (const item of rec.threads) {
-      const thread = sanitizeThread(item, doubao)
+      const thread = sanitizeThread(item, doubao, creation)
       if (thread) threads.push(thread)
     }
   }
@@ -147,14 +160,16 @@ function sanitizeRoles(value: unknown): Record<string, PersistedRoleConversation
   for (const [roleId, rawRole] of Object.entries(value as Record<string, unknown>)) {
     // Canvas buckets are application identities, one per canvas, not custom crew roles.
     // They must survive serialization even after the legacy 32-role limit is reached.
-    if (!isCanvasAssistantRole(roleId)) {
+    if (!isCanvasAssistantRole(roleId) && roleId !== CREATION_HISTORY_ID) {
       if (!/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/.test(roleId) || ordinaryRoles >= 32) continue
       ordinaryRoles++
     }
     const record = rawRole && typeof rawRole === 'object' && !Array.isArray(rawRole)
       ? rawRole as Record<string, unknown>
       : {}
-    roles[roleId] = { creation: sanitizeArea(record.creation), generation: sanitizeArea(record.generation, isDoubaoCanvasRole(roleId)) }
+    roles[roleId] = roleId === CREATION_HISTORY_ID
+      ? { creation: sanitizeArea(record.creation, false, true), generation: EMPTY_AREA() }
+      : { creation: sanitizeArea(record.creation), generation: sanitizeArea(record.generation, isDoubaoCanvasRole(roleId)) }
   }
   return roles
 }
@@ -199,7 +214,7 @@ export function preserveLegacyCanvasChats(previous: unknown, next: PersistedConv
     ? raw.roles as Record<string, PersistedRoleConversations> : normalizeToV3(previous, Date.now()).roles
   const roles = { ...next.roles }
   for (const [id, role] of Object.entries(old)) {
-    if (isCanvasAssistantRole(id) || !role || typeof role !== 'object') continue
+    if (isCanvasAssistantRole(id) || id === CREATION_HISTORY_ID || !role || typeof role !== 'object') continue
     roles[id] = roles[id] ? { ...roles[id], generation: role.generation } : role
   }
   return { ...next, roles }

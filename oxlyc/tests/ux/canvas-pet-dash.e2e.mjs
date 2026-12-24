@@ -8,7 +8,11 @@ await withProductionFixture('tests/ux/canvas-pet.fixture.tsx', 'canvas-pet-dash'
   await page.clock.install()
   await page.setViewportSize({ width: 1360, height: 840 })
   await page.emulateMedia({ reducedMotion: 'no-preference' })
-  await page.addInitScript(() => localStorage.setItem('oxlyc.canvas-pet.v1', 'true'))
+  await page.addInitScript(() => {
+    localStorage.setItem('oxlyc.canvas-pet.v1', 'true')
+    // Keep the initial garden activity repeatable until the chosen sprint.
+    Math.random = () => .81
+  })
   await page.route('**/image/*.png', route => route.fulfill({
     path: path.resolve('resources/onboarding-demo', route.request().url().endsWith('/0.png') ? 'shot-2.jpg' : 'shot-3.jpg'),
     contentType: 'image/jpeg',
@@ -31,7 +35,9 @@ await withProductionFixture('tests/ux/canvas-pet.fixture.tsx', 'canvas-pet-dash'
     await page.mouse.move(80, 122)
   }
   for (const [story, roll, x, y, tears] of [
-    ['bonk', .43, 1140, 266, 'cry'], ['tumble', .13, 1120, 250, 'sniff'],
+    // The .13 stride travels 175px horizontally. It must hit x=1305
+    // during the sprint, before the separate walk to peek over the rim.
+    ['bonk', .43, 1140, 266, 'cry'], ['tumble', .13, 1150, 250, 'sniff'],
   ]) {
     const before = await open()
     await drop(x, y)
@@ -40,6 +46,7 @@ await withProductionFixture('tests/ux/canvas-pet.fixture.tsx', 'canvas-pet-dash'
     await page.evaluate(r => { Math.random = () => r }, roll)
     await page.clock.fastForward(4400)
     await page.locator('.pet-trail').waitFor()
+    await pet.locator('.pet-walk[data-pet-rig="ready"]').waitFor()
     assert.ok(await pet.evaluate(el => getComputedStyle(el).pointerEvents !== 'none'))
     await page.waitForTimeout(260)
     await capture('sprint-' + story)

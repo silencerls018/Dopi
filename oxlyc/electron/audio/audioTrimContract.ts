@@ -1,3 +1,5 @@
+export const DEFAULT_TRIM_AUDIO_TAG = 'voice'
+
 export type AudioTrimInput = {
   requestId: string
   projectId: string
@@ -5,6 +7,7 @@ export type AudioTrimInput = {
   name: string
   startSeconds: number
   endSeconds: number
+  /** Explicit destination for callers that offer a choice. The editor defaults to voice. */
   audioTag?: 'music' | 'voice' | 'sound'
 }
 

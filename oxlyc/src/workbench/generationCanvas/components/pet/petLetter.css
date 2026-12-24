@@ -9,7 +9,7 @@
 }
 .canvas-pet-layer [data-pet-mail] {
   position: absolute;
-  left: 45px;
+  left: calc(var(--pet-radius, 49px) - 4px);
   top: -33px;
   width: 34px;
   height: 33px;

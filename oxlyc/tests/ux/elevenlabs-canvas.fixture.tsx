@@ -18,13 +18,22 @@ import { resolveGenerationReferences } from '../../src/workbench/generationCanva
 import { elevenLabsOperation, type ElevenModel } from '../../electron/catalog/elevenLabsSchema'
 import type { DesktopBridge } from '../../src/desktop/bridge'
 
-function wav(seconds: number) {
+function wav(seconds: number, withSignal = false) {
   const rate = 8000, bytes = new Uint8Array(44 + rate * seconds * 2), view = new DataView(bytes.buffer)
   const word = (offset: number, s: string) => [...s].forEach((c, i) => bytes[offset + i] = c.charCodeAt(0))
   word(0, 'RIFF'); view.setUint32(4, bytes.length - 8, true); word(8, 'WAVE'); word(12, 'fmt ')
   view.setUint32(16, 16, true); view.setUint16(20, 1, true); view.setUint16(22, 1, true)
   view.setUint32(24, rate, true); view.setUint32(28, rate * 2, true); view.setUint16(32, 2, true); view.setUint16(34, 16, true)
   word(36, 'data'); view.setUint32(40, bytes.length - 44, true)
+  if (withSignal) {
+    // A repeating arpeggio with rests makes the selection and seek positions verifiable on a real waveform.
+    const notes = [220, 330, 415, 494, 277, 330, 370, 494]
+    for (let i = 0; i < rate * seconds; i++) {
+      const time = i / rate, beat = Math.floor(time * 2)
+      const volume = (.6 + .3 * Math.sin(time * 1.7) + .1 * Math.cos(beat * 3)) * Math.exp(-2.7 * (time % .5))
+      view.setInt16(44 + i * 2, Math.round(14000 * volume * Math.sin(2 * Math.PI * notes[beat % notes.length] * time)), true)
+    }
+  }
   return URL.createObjectURL(new Blob([bytes], { type: 'audio/wav' }))
 }
 const specs: ElevenModel[] = [
@@ -63,7 +72,8 @@ window.oxlycDesktop = {
     listMappingsAsync: async () => specs.map(spec => ({ id: spec.id, vendorKey: 'elevenlabs', modelKey: spec.id, enabled: true, taskKind: 'text_to_audio', create: elevenLabsOperation(spec) })),
   }, projects: { list: async () => [] }, assets: { list: async () => ({ items: [] }) },
 } as unknown as DesktopBridge
-await i18n.changeLanguage('zh-CN')
+const params = new URLSearchParams(location.search)
+await i18n.changeLanguage(params.has('en') ? 'en' : 'zh-CN')
 await Promise.all([preloadModelOptions('audio'), getCatalogHealth()])
 function load(seconds = 5, verification = false) {
   audit.verification = verification
@@ -78,9 +88,9 @@ load()
 Object.assign(window, { elevenCanvas: { canvas, audit, load, music: () => {
   const node = { ...createGenerationNode({ id: 'target', kind: 'audio' }), meta: { modelKey: 'music_v2_5', modelVendor: 'elevenlabs', vendor: 'elevenlabs', elevenLabs: structuredClone(specs[2]) } }
   canvas.getState().restoreSnapshot({ nodes: [node], edges: [], groups: [] })
-}, advanced: (index: number, seconds = 60) => {
+}, advanced: (index: number, seconds = 60, withSignal = false) => {
   const spec = specs[index]
-  const source = { ...createGenerationNode({ id: 'source', kind: 'asset' }), title: '测试音频.wav', result: { id: 'source-result', type: 'audio' as const, url: wav(seconds), createdAt: 1 } }
+  const source = { ...createGenerationNode({ id: 'source', kind: 'asset' }), title: withSignal ? '海岸序曲.wav' : '测试音频.wav', result: { id: 'source-result', type: 'audio' as const, url: wav(seconds, withSignal), createdAt: 1 } }
   const node = { ...createGenerationNode({ id: 'target', kind: 'audio' }), prompt: 'cinematic, piano, no vocals', meta: { modelKey: spec.id, modelVendor: 'elevenlabs', vendor: 'elevenlabs', elevenLabs: structuredClone(spec) } }
   canvas.getState().restoreSnapshot({ nodes: [source, node], edges: [], groups: [] })
   canvas.getState().startConnection('source')
@@ -104,6 +114,13 @@ function App() {
   const node = canvas(s => s.nodes.find(n => n.id === 'target')!)
   const nodes = canvas(s => s.nodes)
   const stems = nodes.filter(n => n.meta?.stemSourceNodeId)
+  if (params.has('strip')) return <MantineProvider forceColorScheme={params.has('dark') ? 'dark' : 'light'}>
+    <div className="generation-canvas-v2__stage" style={{ position: 'fixed', inset: 0 }}>
+      <div data-strip-stage style={{ transform: 'scale(' + (Number(params.get('zoom')) || 1) + ')', transformOrigin: '0 0' }}>
+        <BaseGenerationNode node={node} selected />
+      </div>
+    </div>
+  </MantineProvider>
   return <MantineProvider>{location.search.includes('feedback') && <Notifications position="top-right" />}<div className="generation-canvas-v2__stage" style={{ position: 'fixed', inset: 0, background: 'var(--oxlyc-bg)', overflow: 'auto' }}>
     {stems.length ? <div data-stem-results>{stems.map(stem => <BaseGenerationNode key={stem.id} node={stem} selected={false} />)}</div>
       : <div style={{ position: 'relative', width: '100%', height: 20, marginTop: 20 }}><NodeGenerationComposer node={node} visualSize={{ width: 320, height: 80 }} /></div>}

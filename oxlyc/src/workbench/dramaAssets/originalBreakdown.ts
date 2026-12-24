@@ -6,8 +6,9 @@ import { buildBreakdownProjectResources } from './breakdownProjectResources'
 import { pageEnd, withBreakdownResources } from './breakdownResourceReader'
 import { splitBreakdownUnits, withLocationHeadings, type BreakdownUnit } from './originalBreakdownUnits'
 import { breakdownWritingInventory, stageDiscoveryPrompts } from './breakdownAssetInventory'
-import { annotateModelProps, basicPortraitRule, characterIdentityRule, propBreakdownRule } from '../../../electron/shared/drama/productionRules'
+import { annotateModelProps, characterInventoryRule, fullCharacterBreakdownRule, propBreakdownRule } from '../../../electron/shared/drama/productionRules'
 import { characterRelationGuide } from '../../../electron/shared/drama/characterRelations'
+import { priorWardrobe } from '../../../electron/shared/drama/wardrobeHistory'
 
 export interface OriginalSkillMaterials {
   name: string
@@ -141,6 +142,9 @@ export async function activeProfile(materials: OriginalSkillMaterials, rules: st
 function segmentRequest(draft: BreakdownDraft, unit: BreakdownUnit, materials: OriginalSkillMaterials, rules: string, profile: PromptProfile, correction?: string) {
   const inventory = draft.workflow === 'per-asset'
   const { resources, hint } = buildBreakdownProjectResources(draft.raw, materials.continuity)
+  const wardrobe = JSON.stringify(priorWardrobe(draft.raw, unit.text))
+  const pageWardrobe = wardrobe && wardrobe.length > 4000
+  if (pageWardrobe) resources['project/wardrobe-history.json'] = wardrobe
   resources['SKILL.md'] = materials.instructions
   for (const ref of materials.references) {
     if (ref.path === 'references/03-prompt-rules.md' && (inventory || profile.mode !== 'builtin')) continue
@@ -167,12 +171,12 @@ function segmentRequest(draft: BreakdownDraft, unit: BreakdownUnit, materials: O
     '本次写词来源：' + JSON.stringify(profile),
     longRules ? '本段包含写词，先查 writing/rules 并按指定写法交付。' : writingRules && '本次指定写词规则：\n' + writingRules,
     '严格按原技能逐段先记 source_check 再填场次和三类资产。每一场、每个实际片段都要真实原句；包括空镜、无声人物、场次公用资产。原文未写明的连续性、归属、建议定妆写入 meta.todos。保留原场号；同号异场使用全剧唯一编号，并在 source_heading 存原文标题整行。',
-    inventory ? '每位角色只登记一个基础形象；衣装、妆发和伤情的显著变化用版本与底图依赖表达。' : characterIdentityRule,
+    inventory ? characterInventoryRule : fullCharacterBreakdownRule,
+    wardrobe && (pageWardrobe ? '核对衣物时按需读取 project/wardrobe-history.json。' : '相关角色的穿着记录\n' + wardrobe),
     propBreakdownRule,
-    !inventory && basicPortraitRule,
     inventory || profile.mode === 'builtin' ? '在 asset_versions.人物资产[标准名].identity_description 填单人形象与服装的描述。' : '按本次写词规则选择相应用途的写法和格式。',
     '角色行的 state 只写原文明示、拍下一镜要接得上的细节，例如「有｜右手拿战术板」「有｜左腕缠绷带」「有｜右袖破损」。首次出场已有这些细节也要写。多个细节合为一句，没有就填「无」。公共道具归场次，角色行只关联该角色实际使用或携带的道具。',
-    inventory ? '本段返回 meta、roles、scene_index、rows、assets（三类数组）及 source_check。沿用已登记的角色 key 与资产标准名、避免重复之前的场次。新衣装版本在 look_edits 登记底图与 edit_kind；同名但身份或物件不确定时，保留独立条目及原文依据。' :
+    inventory ? '本段返回 meta、roles、scene_index、rows、assets（三类数组）及 source_check。沿用已登记的角色 key 与资产标准名，避免重复之前的场次。同名但身份或物件不确定时，保留独立条目及原文依据。' :
     '本段返回 meta、roles、scene_index、rows、assets（三类数组都必需）、source_check 和需要的可选字段。涉及已登记的同一角色或同一外观，直接引用目录中准确的 role_key、标准名，不重写提示词，不重发此前场次和摘句。已有定妆、仅换衣服的版本在 look_edits 中登记底图和 edit_kind: "wardrobe"；assets 第三列与 edit_prompt 使用同一句换装指令，只写衣服、鞋或配件的实际变化。其余新资产给出本类提示词及范围，引用旧底图时填制作依赖。同名且不确定是同一物件时保留可区分标准名与原文依据。不要给两个人套用同一 role_key。',
     hint,
     characterRelationGuide,

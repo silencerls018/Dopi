@@ -100,7 +100,17 @@ await withProductionFixture('tests/ux/canvas-pet.fixture.tsx', 'canvas-attachmen
       await page.locator('[data-viewport-ready=true]').waitFor()
       await page.evaluate(() => {
         const api = window.oxlycDesktop
-        api.assets.importFile = async ({ projectId, fileName }) => ({ data: { url: 'oxlyc-local://asset/' + projectId + '/' + encodeURIComponent(fileName) } })
+        const files = new Map(), fallback = window.fetch
+        window.fetch = async (url, ...args) => files.has(url) ? new Response(files.get(url)) : fallback(url, ...args)
+        api.assets.importFile = async ({ projectId, fileName, bytes }) => {
+          const url = 'oxlyc-local://asset/' + projectId + '/' + encodeURIComponent(fileName)
+          files.set(url, bytes)
+          return { data: { url } }
+        }
+        api.script = { extract: async (_, bytes) => {
+          const source = new TextDecoder().decode(bytes)
+          return { ok: true, text: new DOMParser().parseFromString(source, 'text/html').body.textContent }
+        } }
         const skills = []
         api.nativeCanvas.skills = async () => [...skills]
         api.nativeCanvas.importSkill = async () => {

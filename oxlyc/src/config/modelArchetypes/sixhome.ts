@@ -130,11 +130,15 @@ const BASE_ARCHETYPE: ModelArchetype = {
  *
  * 认不出的 modelKey 回落到线上默认档（seedance-2.0-standard），与通道层的兜底一致。
  */
-export function sixhomeVideoArchetype(modelKey: string | null | undefined): ModelArchetype {
-  const model = sixhomeModelByKey(modelKey);
+export function sixhomeVideoArchetype(modelKey: string | null | undefined, synced?: SixhomeModel): ModelArchetype {
+  const model = synced && synced.modelKey === modelKey ? synced : sixhomeModelByKey(modelKey);
   return {
     ...BASE_ARCHETYPE,
-    modes: [{ ...REFERENCE_MODE, modelEnum: model.modelKey, params: paramsForModel(model) }],
+    modes: [{
+      ...REFERENCE_MODE, modelEnum: model.modelKey, params: paramsForModel(model),
+      slots: REFERENCE_MODE.slots.map(slot => slot.kind === "image_ref" && model.imageCap
+        ? { ...slot, max: model.imageCap, defaultCount: Math.min(slot.defaultCount ?? 7, model.imageCap) } : slot),
+    }],
   };
 }
 

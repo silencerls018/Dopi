@@ -73,6 +73,7 @@ export function useNodeModelAutoSelect({
         modelLabel: firstOption.label,
         libtvSchema: (firstOption.meta as Record<string, unknown> | undefined)?.libtvSchema,
         updreamModel: (firstOption.meta as Record<string, unknown> | undefined)?.updreamModel,
+        sixhomeModel: (firstOption.meta as Record<string, unknown> | undefined)?.sixhomeModel,
         oiioiiModel: (firstOption.meta as Record<string, unknown> | undefined)?.oiioiiModel,
         tapnowModel: (firstOption.meta as Record<string, unknown> | undefined)?.tapnowModel,
         creativeModel: (firstOption.meta as Record<string, unknown> | undefined)?.creativeModel,
@@ -107,6 +108,7 @@ export function useNodeModelAutoSelect({
         modelLabel: selectedModelOption.label,
         libtvSchema: (selectedModelOption.meta as Record<string, unknown> | undefined)?.libtvSchema,
         updreamModel: (selectedModelOption.meta as Record<string, unknown> | undefined)?.updreamModel,
+        sixhomeModel: (selectedModelOption.meta as Record<string, unknown> | undefined)?.sixhomeModel,
         oiioiiModel: (selectedModelOption.meta as Record<string, unknown> | undefined)?.oiioiiModel,
         tapnowModel: (selectedModelOption.meta as Record<string, unknown> | undefined)?.tapnowModel,
         creativeModel: (selectedModelOption.meta as Record<string, unknown> | undefined)?.creativeModel,
@@ -201,6 +203,7 @@ export function useNodeModelAutoSelect({
         modelLabel: target.label,
         libtvSchema: (target.meta as Record<string, unknown> | undefined)?.libtvSchema,
         updreamModel: (target.meta as Record<string, unknown> | undefined)?.updreamModel,
+        sixhomeModel: (target.meta as Record<string, unknown> | undefined)?.sixhomeModel,
         oiioiiModel: (target.meta as Record<string, unknown> | undefined)?.oiioiiModel,
         tapnowModel: (target.meta as Record<string, unknown> | undefined)?.tapnowModel,
         creativeModel: (target.meta as Record<string, unknown> | undefined)?.creativeModel,
@@ -246,11 +249,12 @@ export function useNodeModelAutoSelect({
     // 默认选择/渠道迁移可能已换模型；等新快照再用对应的 schema/档案，不能把旧模型写回去。
     if (currentAddress.modelKey !== renderedAddress.modelKey || currentAddress.vendorKey !== renderedAddress.vendorKey) return
     const nativeMedia = isNativeMediaVendor(selectedModelOption?.vendor)
-    const schemaKey = selectedModelOption?.vendor === 'updream' ? 'updreamModel'
+    const schemaKey = selectedModelOption?.vendor === 'sixhome' ? 'sixhomeModel'
+      : selectedModelOption?.vendor === 'updream' ? 'updreamModel'
       : selectedModelOption?.vendor === 'tapnow' ? 'tapnowModel'
       : ['flova', 'seko', 'skywork'].includes(selectedModelOption?.vendor || '') ? 'creativeModel' : ['xiaoyunque', 'nadou'].includes(selectedModelOption?.vendor || '') ? 'mediaCliModel' : selectedModelOption?.vendor === 'oiioii' ? 'oiioiiModel' : selectedModelOption?.vendor === 'runninghub' ? 'runninghubSchema' : nativeMedia ? 'nativeMedia' : selectedModelOption?.vendor === 'elevenlabs' ? 'elevenLabs' : 'libtvSchema'
     const schema = (selectedModelOption?.meta as Record<string, unknown> | undefined)?.[schemaKey]
-    const schemaChanged = (nativeMedia || ['libtv-live', 'elevenlabs', 'runninghub', 'oiioii', 'updream', 'tapnow', 'xiaoyunque', 'nadou', 'flova', 'seko', 'skywork'].includes(selectedModelOption?.vendor || '')) && Boolean(schema)
+    const schemaChanged = (nativeMedia || ['libtv-live', 'elevenlabs', 'runninghub', 'oiioii', 'updream', 'sixhome', 'tapnow', 'xiaoyunque', 'nadou', 'flova', 'seko', 'skywork'].includes(selectedModelOption?.vendor || '')) && Boolean(schema)
       && schema !== latestMeta[schemaKey]
       && JSON.stringify(schema) !== JSON.stringify(latestMeta[schemaKey])
     const syncedMeta = schemaChanged ? { ...latestMeta, [schemaKey]: schema } : latestMeta

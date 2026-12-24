@@ -160,7 +160,7 @@
 <section id="aiGeneration" class="hidden" role="tabpanel" aria-labelledby="generateTab">
 <div class="subheading"><h3>AI 作曲</h3><small>ElevenLabs</small></div>
 <div class="music-generation-model"><label class="field"><span>音乐生成模型</span><select id="musicGenerationModel" aria-label="ElevenLabs 音乐生成模型"><option value="music_v2">music_v2</option></select></label><button id="refreshMusicModels" class="secondary small" type="button">↻ 刷新模型</button><span id="musicModelStatus" role="status"></span></div>
-<p class="generation-explanation">根据作曲描述生成新的音频。使用 ElevenLabs 独立密钥，生成可能产生服务费用。</p>
+<p class="generation-explanation">根据作曲描述生成新的音频。使用 ElevenLabs <span id="musicGenerationChannel">当前连接</span>，生成可能产生服务费用。</p>
 <div id="generationGuide" class="generation-guide"><p id="generationPrerequisites" role="status"></p></div>
 <div id="compositionDirectionPicker" class="composition-direction-picker hidden"><p id="compositionDirectionsLabel">选择一条作曲提示词</p><div id="compositionDirections" role="group" aria-labelledby="compositionDirectionsLabel"></div><small>选择后可以继续编辑，切换方向会保留各自的修改。</small></div>
 <div class="composition-mode-actions"><button id="newMusicComposition" class="secondary small" type="button">独立作曲 · 自己写提示词</button></div>
@@ -233,7 +233,22 @@
 </dialog>
 <div id="deleteFavoriteCollectionPopover" class="collection-delete-popover" popover role="dialog" aria-labelledby="deleteFavoriteCollectionTitle"><strong id="deleteFavoriteCollectionTitle"></strong><p>分类中的音乐会移回「默认收藏」，本地文件保留。</p><p id="deleteFavoriteCollectionStatus" role="status"></p><div class="collection-delete-actions"><button id="cancelFavoriteCollectionDelete" class="secondary small" type="button">保留</button><button id="confirmFavoriteCollectionDelete" class="primary compact" type="button">删除分类</button></div></div>
 <div id="deleteMusicPlanPopover" class="plan-delete-popover" popover role="dialog" aria-labelledby="deleteMusicPlanTitle"><strong id="deleteMusicPlanTitle"></strong><p>删除整条方案，已生成的音乐和收藏保留。</p><p id="deleteMusicPlanStatus" role="status"></p><div class="collection-delete-actions"><button id="cancelMusicPlanDelete" class="secondary small" type="button">保留</button><button id="confirmMusicPlanDelete" class="primary compact" type="button">删除方案</button></div></div><dialog id="deleteHistoryDialog" aria-labelledby="deleteHistoryTitle"><div class="dialog-heading"><h2 id="deleteHistoryTitle">删除这组搜索结果？</h2></div><p id="deleteHistoryQuery"></p><p class="source-status">只移除这组搜索记录。已下载、已采用和另存为的音乐文件都会保留。</p><div class="dialog-actions"><button id="cancelDeleteHistory" class="secondary" type="button">保留</button><button id="confirmDeleteHistory" class="primary compact" type="button">删除整组结果</button></div></dialog>
-<div id="favoriteDialog" class="favorite-popover" popover role="dialog" aria-labelledby="favoriteDialogTitle"><div class="favorite-popover-heading"><strong id="favoriteDialogTitle">收藏到</strong><button id="closeFavoriteDialog" type="button" aria-label="关闭收藏菜单">×</button></div><p id="favoriteDialogTrack"></p><button id="browseFavoriteFile" class="favorite-menu-action hidden" type="button"><svg class="file-reveal-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 8V5a1 1 0 0 1 1-1h5l2 3h9a1 1 0 0 1 1 1v2M3 8h5l2 3h11l-3 9H4L2 9a1 1 0 0 1 1-1Z" /></svg><span>浏览该文件</span></button>
+<div id="trackFileMenu" popover role="menu" aria-label="音乐文件">
+  <p id="trackFileHint" role="status"></p>
+  <button id="browseFavoriteFile" type="button" role="menuitem" hidden>
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 18V6a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v2M3 19.5 5 11h17l-2 8.5Z"/></svg>
+    浏览文件位置
+  </button>
+  <button id="saveAndRevealTrack" type="button" role="menuitem" hidden>
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/></svg>
+    另存为并定位…
+  </button>
+  <button id="visitTrackSource" type="button" role="menuitem" hidden>
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 4h7v7m0-7L10 14M9 5H5a1 1 0 0 0-1 1v13a1 1 0 0 0 1 1h13a1 1 0 0 0 1-1v-4"/></svg>
+    打开来源页
+  </button>
+</div>
+<div id="favoriteDialog" class="favorite-popover" popover role="dialog" aria-labelledby="favoriteDialogTitle"><div class="favorite-popover-heading"><strong id="favoriteDialogTitle">收藏到</strong><button id="closeFavoriteDialog" type="button" aria-label="关闭收藏菜单">×</button></div><p id="favoriteDialogTrack"></p>
 <button id="playFavoriteLocally" class="favorite-menu-action hidden" type="button"><svg class="file-reveal-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 4 13 8-13 8Z"/></svg><span>用本地播放器播放</span></button>
 <div id="favoriteCollectionChoices" class="favorite-collection-choices" role="group" aria-label="选择收藏分类"></div><button id="showFavoriteNewCollection" class="favorite-menu-action" type="button">＋ 新建分类</button><form id="favoriteForm" class="hidden"><label class="field"><span>分类名称</span><input id="favoriteNewName" maxlength="40" required placeholder="例如：战斗类" /></label><button id="confirmFavorite" class="primary compact" type="submit">创建分类</button></form><p id="favoriteDialogStatus" class="source-status" role="status"></p><button id="removeFavorite" class="favorite-menu-action hidden" type="button">取消收藏</button></div>
 <script src="./brief.js"></script><script src="./matrix.js"></script><script src="./query-notes.js"></script><script src="./spectrum.js"></script><script src="./app.js"></script><script src="./listening.js"></script><script src="./music-sort.js"></script><script src="./search-results.js"></script><script src="./workflow-ui.js"></script><script src="./model-selection.js"></script><script src="./integration.js"></script><script src="./music-plans.js"></script><script src="./search-history.js"></script><script src="./favorites.js"></script><script src="./creative-favorites.js"></script><script src="./player-dock.js"></script>

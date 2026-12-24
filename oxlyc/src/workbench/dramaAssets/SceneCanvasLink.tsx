@@ -32,8 +32,8 @@ export function SceneCanvasLink({
   if (projectId !== session.projectId) return null
   const links = linkKnownCanvases(doc.library.scenes, entries, doc.sceneCanvases)
   const linkedScene = Object.keys(links).find((id) => links[id] === active)
-  if (!scene) return linkedScene ? <button className="drama-current-canvas" title={'只看当前画布关联的第 ' + linkedScene + ' 场素材'} onClick={() => onScene(linkedScene)}>
-    <IconFocusCentered size={16} aria-hidden="true" /><span>只看当前场次</span>
+  if (!scene) return linkedScene ? <button className="drama-current-canvas" aria-label="只看当前场次" title={'只看当前画布关联的第 ' + linkedScene + ' 场素材'} onClick={() => onScene(linkedScene)}>
+    <IconFocusCentered size={16} aria-hidden="true" /><span>当前场次</span>
   </button> : null
   const target = links[scene]
   async function assign(canvas: string, create = false) {

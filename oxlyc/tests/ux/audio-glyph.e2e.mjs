@@ -1,4 +1,6 @@
+/* global window, document, getComputedStyle */
 import { withProductionFixture } from './productionFixture.mjs'
+import { checkCanvasSeekBand } from './audio-seek-band.mjs'
 import assert from 'node:assert/strict'
 import fs from 'node:fs/promises'
 await fs.mkdir('.artifacts/audio-strips', { recursive: true })
@@ -38,7 +40,7 @@ await withProductionFixture('tests/ux/audio-glyph.fixture.tsx', 'audio-strips', 
   await moveOnWave(.65)
   await hoverTime.waitFor()
   assert.equal(await glow.isVisible(), false)
-  assert.equal(await hoverTime.textContent(), '0:06')
+  assert.match(await hoverTime.textContent(), /^0:06\.5\d\d$/)
   assert.equal(await range.evaluate(el => getComputedStyle(el).cursor), 'ew-resize')
   assert.equal(await player.locator('audio').evaluate(a => a.currentTime), 0, 'hover previews time without seeking')
   await player.screenshot({ path: '.artifacts/audio-strips/hover-time.png' })
@@ -69,11 +71,15 @@ await withProductionFixture('tests/ux/audio-glyph.fixture.tsx', 'audio-strips', 
     assert.ok(Math.abs(await player.locator('audio').evaluate(a => a.currentTime) - 1) < .1, 'moving the node never seeks')
     await page.evaluate(() => window.audioTest.store.getState().undo())
   }
+  await page.evaluate(() => window.audioTest.store.getState().clearSelection())
+  const media = await player.locator('audio').elementHandle()
   await page.mouse.click(waveBounds.x + waveBounds.width * .25, waveBounds.y + waveBounds.height / 2)
-  await waitForTime(2.5)
-  assert.equal(await player.locator('audio').evaluate(a => a.paused), true, 'click seeking stays paused')
-  await player.getByRole('button', { name: /^播放 / }).click()
-  await page.waitForFunction(() => !document.querySelector('.audio-waveform-player audio').paused)
+  await page.waitForFunction(a => !a.paused && a.currentTime >= 2.5 && a.currentTime < 3.5, media)
+  assert.equal(await node.getAttribute('data-selected'), 'true')
+  await page.evaluate(() => window.audioTest.store.getState().clearSelection())
+  await page.waitForFunction(a => a.paused, media)
+  await page.mouse.click(waveBounds.x + waveBounds.width * .4, waveBounds.y + waveBounds.height / 2 + 10)
+  await page.waitForFunction(a => !a.paused && a.currentTime >= 4 && a.currentTime < 5, media)
   await page.mouse.click(waveBounds.x + waveBounds.width * .8, waveBounds.y + waveBounds.height / 2)
   await page.waitForFunction(() => document.querySelector('.audio-waveform-player audio').currentTime > 7.5)
   assert.deepEqual(await position(), { x: 350, y: 180 })
@@ -112,5 +118,43 @@ await withProductionFixture('tests/ux/audio-glyph.fixture.tsx', 'audio-strips', 
   assert.equal(await page.locator('audio').evaluateAll(items => items.filter(a => !a.paused).length), 1)
   await page.reload()
   assert.equal(await player.getAttribute('data-palette'), firstPalette, 'Reloading creates a new blob URL but preserves the node color')
+  await player.locator('.audio-waveform-track').waitFor()
+  await checkCanvasSeekBand(page, player)
   console.log('PASS: waveform hover, click and drag seek, grip/controls/edge move the node without seeking, undo, keyboard, narrow layout, exclusive playback')
+
+  // Delay metadata until after the click, using the same real WAV as above.
+  const wav = Buffer.from(await player.locator('audio').evaluate(async el =>
+    Array.from(new Uint8Array(await (await fetch(el.src)).arrayBuffer()))))
+  for (const cancel of [true, false]) {
+    const url = base + (cancel ? '/cancel.wav' : '/start.wav')
+    let release
+    const gate = new Promise(resolve => { release = resolve })
+    await page.route(url, async route => {
+      await gate
+      const start = Number(route.request().headers().range?.match(/bytes=(\d+)/)?.[1] || 0)
+      await route.fulfill({ status: 206, contentType: 'audio/wav', body: wav.subarray(start),
+        headers: { 'Accept-Ranges': 'bytes', 'Content-Range': `bytes ${start}-${wav.length - 1}/${wav.length}` } })
+    })
+    await page.evaluate(url => {
+      const store = window.audioTest.store.getState()
+      store.clearSelection()
+      store.updateNode('music', { meta: {}, result: { ...store.nodes[0].result, url } })
+    }, url)
+    const next = player.locator('audio[src="' + url + '"]')
+    await next.waitFor({ state: 'attached' })
+    assert.equal(await next.evaluate(el => el.readyState), 0)
+    const target = await range.boundingBox()
+    await page.mouse.click(target.x + target.width / 2, target.y + target.height / 2)
+    assert.equal(await node.getAttribute('data-selected'), 'true')
+    if (cancel) await page.keyboard.press('Space')
+    release()
+    await node.locator('[data-waveform-status=ready]').waitFor({ timeout: 5000 })
+    if (cancel) {
+      assert.equal(await next.evaluate(el => el.paused), true)
+      assert.equal(await player.locator('.audio-waveform-notice').count(), 0)
+    } else {
+      await page.waitForFunction(el => !el.paused && el.currentTime >= 5 && el.currentTime < 6.5, await next.elementHandle(), { timeout: 3000 })
+    }
+  }
+  console.log('PASS: cold waveform seeks from the first click and Space cancels a pending audition')
 })

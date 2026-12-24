@@ -2,6 +2,7 @@ import type { RawLanguageModel } from '@tencent-ai/agent-sdk';
 import type { WorkBuddyEntry } from './installationDiscovery';
 import { buildWorkBuddyEnv, checkWorkBuddyLogin, type WorkBuddyLoginState } from './workerLaunch';
 import { buildNativeAccountEnv, nativeAccountNetworkKey } from '../nativeAccountNetwork';
+import { accountDisplayLabel } from '../accountDisplayLabel';
 import { readProxyPrefs } from '../../proxySettings';
 
 function sdkOptions(entry: WorkBuddyEntry) {
@@ -16,20 +17,55 @@ function sdkOptions(entry: WorkBuddyEntry) {
 }
 
 export async function loginOfficialCodeBuddy(entry: WorkBuddyEntry, openUrl: (url: string) => Promise<void>): Promise<void> {
+  resetAccountInventory();
+  const revision = accountRevision, key = inventoryKey(entry);
   const { unstable_v2_authenticate } = await import('@tencent-ai/agent-sdk');
-  // The SDK owns credential persistence/refresh; only the URL crosses our UI boundary.
-  await unstable_v2_authenticate({ ...sdkOptions(entry), methodId: 'internal', timeout: 300_000,
+  const result = await unstable_v2_authenticate({ ...sdkOptions(entry), methodId: 'internal', timeout: 300_000,
     onAuthUrl: async ({ authUrl }) => {
       const url = new URL(authUrl);
       if (url.protocol !== 'https:') throw new Error('官方登录返回了无效地址。');
       await openUrl(url.href);
     } });
-  inventory = undefined;
+  if (revision !== accountRevision) return;
+  resetAccountInventory();
+  if (key !== inventoryKey(entry)) return;
+  // Only the SDK's sign-in result carries a display name. Never retain userinfo (it contains credentials).
+  const user = result?.userinfo;
+  const label = accountDisplayLabel(...[user?.userNickname, user?.userName]
+    .filter(value => value !== user?.userId && value !== user?.token));
+  if (label) {
+    const ttl = 5 * 60_000;
+    loginLabel = { key, label, expires: Date.now() + ttl, timer: setTimeout(clearLoginLabel, ttl).unref() };
+  }
+}
+
+export async function logoutOfficialCodeBuddy(entry: WorkBuddyEntry): Promise<void> {
+  resetAccountInventory();
+  const { unstable_v2_logout } = await import('@tencent-ai/agent-sdk');
+  try { await unstable_v2_logout(sdkOptions(entry)); }
+  finally { resetAccountInventory(); }
 }
 
 export type OfficialCodeBuddyModelInventory = { models: RawLanguageModel[]; defaultModelId?: string };
 let inventory: { key: string; expires: number; operation: Promise<OfficialCodeBuddyModelInventory> } | undefined;
+let loginLabel: { key: string; label: string; expires: number; timer: NodeJS.Timeout } | undefined;
+let accountRevision = 0;
+function clearLoginLabel() {
+  clearTimeout(loginLabel?.timer);
+  loginLabel = undefined;
+}
+function resetAccountInventory() {
+  accountRevision++;
+  inventory = undefined;
+  clearLoginLabel();
+}
 const inventoryKey = (entry: WorkBuddyEntry) => JSON.stringify([entry, nativeAccountNetworkKey('workbuddy')]);
+
+/** Reading a recent sign-in never starts the CLI or extends the label's lifetime. */
+export function workBuddyLoginLabel(entry: WorkBuddyEntry): string | undefined {
+  if (loginLabel && (loginLabel.key !== inventoryKey(entry) || loginLabel.expires <= Date.now())) clearLoginLabel();
+  return loginLabel?.label;
+}
 
 /** Read only the catalog already obtained by the account status probe. The caller's
  * status snapshot owns freshness; this never launches a worker or extends the TTL. */
@@ -49,8 +85,12 @@ export async function readOfficialCodeBuddyModels(entry: WorkBuddyEntry, force =
 
 /** ACP establishes login; the SDK's public catalog avoids ACP's early startup list. */
 export async function checkOfficialCodeBuddyLogin(entry: WorkBuddyEntry | null, timeoutMs = 30_000): Promise<WorkBuddyLoginState> {
+  const revision = accountRevision;
   const state = await checkWorkBuddyLogin(entry, timeoutMs);
-  if (!entry || !state.loggedIn) return state;
+  // A probe from the previous account must not repopulate the new account's inventory.
+  if (revision !== accountRevision) return state;
+  if (!entry || !state.loggedIn) { clearLoginLabel(); return state; }
+  if (loginLabel && loginLabel.key !== inventoryKey(entry)) clearLoginLabel();
   // --effort is a documented CLI option. ACP thought_level is a different control.
   const reasoningEfforts = ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
   try {

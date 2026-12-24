@@ -141,6 +141,12 @@ it('keeps a Hermes whole-canvas workflow in the reviewed project, including empt
   vi.stubEnv('OXLYC_SETTINGS_DIR', path.join(tmp, 'settings'))
   vi.stubEnv('OXLYC_CAPABILITY_DIR', path.join(tmp, 'caps'))
   let release: (() => void) | undefined
+  const renderer = await import('./rendererBridge')
+  const { checkCanvasConnections } = await import('../../src/workbench/capability/checkCanvasConnections')
+  const bridge = vi.spyOn(renderer, 'requestRenderer').mockImplementation(async (op, data) => {
+    expect(op).toBe('canvas.check-connections')
+    return checkCanvasConnections(data as Record<string, unknown>)
+  })
   try {
     const { createNamedProject } = await import('./core')
     const project = createNamedProject('流程整理')
@@ -159,7 +165,8 @@ it('keeps a Hermes whole-canvas workflow in the reviewed project, including empt
     const { ids: [result, source] } = await call('oxlyc_add_nodes', {
       nodes: [{ kind: 'image', title: '结果', x: 0, y: 0 }, { kind: 'image', title: '来源', x: 2500, y: 0 }],
     })
-    await call('oxlyc_connect_nodes', { connections: [{ source, target: result }] })
+    expect(await call('oxlyc_connect_nodes', { connections: [{ source, target: result }] })).toMatchObject({ edgeIds: [expect.any(String)], skipped: [] })
+    expect(bridge).toHaveBeenCalledOnce()
     await begin('整理画布', ['layout'])
     const first = await call('oxlyc_organize_canvas')
     expect(first.results[0]).toMatchObject({ mode: 'flow', overlapCount: 0 })
@@ -171,6 +178,7 @@ it('keeps a Hermes whole-canvas workflow in the reviewed project, including empt
     expect((await call('oxlyc_organize_canvas')).results[0].movedCount).toBe(0)
     expect(events.filter(event => event.status === 'error' || event.question)).toHaveLength(0)
   } finally {
+    bridge.mockRestore()
     release?.(); await server?.close(); server = null
     vi.unstubAllEnvs(); fs.rmSync(tmp, { recursive: true, force: true })
   }
@@ -360,9 +368,9 @@ it('asks which writer to use for an attached Word script and resumes its breakdo
       expect(result.isError, result.content[0].text).not.toBe(true)
       return JSON.parse(result.content[0].text)
     }
-    release = beginCanvasAssistantTurn({ ...scope, message: '先拆资产', attachments: [document] }, entry => activity.push(entry))
-    await reviewRequest(token, '先拆资产', '附件剧本', ['edit'], true)
-    const pending = await run({ action: 'start' })
+    release = beginCanvasAssistantTurn({ ...scope, message: '拆资产并一起写提示词', attachments: [document] }, entry => activity.push(entry))
+    await reviewRequest(token, '拆资产并一起写提示词', '附件剧本', ['edit'], true)
+    const pending = await run({ action: 'start', mode: 'full' })
     expect(pending.taskId).toBeUndefined()
     expect(pending.libraryLink).toBeUndefined()
     const question = activity.find(entry => entry.kind === 'question')?.question
@@ -384,6 +392,22 @@ it('asks which writer to use for an attached Word script and resumes its breakdo
     expect(await run({ action: 'material', taskId: job.taskId, path: 'writing/SKILL.md' })).toMatchObject({
       text: expect.stringContaining('Rules for film'),
     })
+    release()
+    activity.length = 0
+    release = beginCanvasAssistantTurn({ ...scope, message: '拆资产', attachments: [document] }, entry => activity.push(entry))
+    await reviewRequest(token, '拆资产', '附件剧本', ['edit'], true)
+    const list = await run({ action: 'start', mode: 'full', promptSkill: 'deleted-rule', rememberPromptSkill: true })
+    expect(list).toMatchObject({ mode: 'analysis', status: 'collecting', nextUnit: { text: expect.stringContaining('雨打在站牌上') } })
+    expect(list.taskId).not.toBe(job.taskId)
+    expect(activity.some(entry => entry.kind === 'question')).toBe(false)
+    release()
+    const scoped = '拆第二集第一场的资产\n第一集\nSC01 车站 夜 内\n甲。\n第二集\nSC01 茶馆 夜 内\n乙。\nSC02 长街 夜 外\n丙。'
+    release = beginCanvasAssistantTurn({ ...scope, message: scoped }, entry => activity.push(entry))
+    await reviewRequest(token, '拆第二集第一场的资产', '茶馆', ['edit'], true)
+    const tea = await run({ action: 'start', episode: '第一集', scenes: ['02'] })
+    expect(tea).toMatchObject({ total: 1, scope: expect.stringContaining('第二集'), nextUnit: { text: expect.stringContaining('乙。') } })
+    expect(tea.nextUnit.text).not.toMatch(/甲。|丙。/u)
+    expect((await run({ action: 'start' })).taskId).toBe(tea.taskId)
   } finally {
     release?.(); await server?.close(); server = null
     vi.unstubAllEnvs(); fs.rmSync(tmp, { recursive: true, force: true })
@@ -670,6 +694,24 @@ it.each(['hermes', ...NATIVE_CANVAS_AGENTS] as const)('publishes the chosen empt
     expect(canvasReply(await saveList(publish))).toMatchObject({ added: 0, alreadyPublished: true })
     expect(readDramaDocument(root, projectId).revision).toBe(1)
     expect(readDramaDocument(root, projectId).document).toMatchObject({ appliedAnalysisTasks: [taskId], library: { assets: [{ prompt: '' }] } })
+    const pasted = '帮我拆资产\nSC02 车厢 夜 内\n乘客捡起车票。'
+    const { analysis: direct } = await begin(pasted, '帮我拆资产')
+    const source = canvasReply(await direct({ action: 'start', mode: 'full', promptSkill: 'invalid-provider-default' }))
+    expect(source).toMatchObject({ status: 'collecting', mode: 'analysis', nextUnit: { text: 'SC02 车厢 夜 内\n乘客捡起车票。' } })
+    expect(source.materialPaths).not.toContain('writing/SKILL.md')
+    expect(readDramaDocument(root, projectId).revision).toBe(1)
+    const ticket = { meta: { title: '车厢' }, roles: [], rows: [], assets: { 人物资产: [], 场景资产: [], 道具资产: [['车票', '场次 02', '']] },
+      scene_index: [{ sc: '02', scname: '车厢', props: ['车票'] }], source_check: { '02': [{ quote: '乘客捡起车票。', props: ['车票'] }] } }
+    const submit = { action: 'submit', taskId: source.taskId, unitId: source.nextUnit.unitId, payload: ticket }
+    const published = canvasReply(await direct(submit))
+    expect(published).toMatchObject({ status: 'published', added: 1, totalAssets: 2, reviewCount: 0 })
+    expect(published.libraryLink).not.toContain('?task=')
+    expect(events.at(-1)).toMatchObject({ dramaPublished: true, message: expect.stringContaining('新增 1 项') })
+    expect(canvasReply(await direct(submit)).status).toBe('published')
+    expect(canvasReply(await direct({ action: 'start' })).status).toBe('published')
+    expect(events.some(event => event.kind === 'question')).toBe(false)
+    expect(readDramaDocument(root, projectId)).toMatchObject({ revision: 2, document: { appliedAnalysisTasks: [taskId, source.taskId],
+      generation: {}, library: { assets: [{ canonicalName: '圆钟', prompt: '' }, { canonicalName: '车票', prompt: '' }] } } })
     expect(fs.readFileSync(file, 'utf8')).toBe(JSON.stringify(doc))
   } finally {
     vi.mocked(readMcpPort).mockReturnValue(null)

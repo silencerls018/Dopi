@@ -46,7 +46,7 @@ export function playPuppyChase(plan: Chase, stage: Stage) {
   }
   function caught(left: boolean) {
     mark('caught')
-    turn.react('toyPick', left, 'grab')
+    turn.react('stroke', left, 'grab')
     display('caught', left)
     after(780, () => {
       mark('windup')

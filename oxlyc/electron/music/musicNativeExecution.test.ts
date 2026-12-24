@@ -5,6 +5,7 @@ import { describe, it, expect, vi } from 'vitest';
 const run = vi.hoisted(() => vi.fn(async () => ({ text: '{"ok":true}' })));
 vi.mock('../ai/nativeCanvas/runtimes', () => ({ nativeRuntimes: { workbuddy: run } }));
 import { runMusicNativeAnalysis } from './musicNativeExecution';
+import { accountInUse } from '../ai/nativeCanvas/usage';
 describe('music reuses the canvas native runtime', () => {
   it('passes music-only context, no canvas tools, and independent identities', async () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'music-native-scope-'));
@@ -12,7 +13,10 @@ describe('music reuses the canvas native runtime', () => {
       const runtime = { execution: { mode: 'native' as const, agent: 'workbuddy' as const, model: 'chosen' },
         model: 'chosen', selection: { source: 'workbuddy', model: 'chosen', label: 'WorkBuddy' } };
       const options = { root, signal: new AbortController().signal, onEvent: vi.fn() };
-      await runMusicNativeAnalysis(runtime, 'private script', options);
+      const pending = runMusicNativeAnalysis(runtime, 'private script', options);
+      expect(accountInUse('workbuddy')).toBe(true);
+      await pending;
+      expect(accountInUse('workbuddy')).toBe(false);
       await runMusicNativeAnalysis(runtime, 'another script', options);
       const [first] = run.mock.calls[0] as unknown as [import('../ai/nativeCanvas/runtime').NativeCanvasTurnInput];
       const [second] = run.mock.calls[1] as unknown as [import('../ai/nativeCanvas/runtime').NativeCanvasTurnInput];

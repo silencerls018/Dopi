@@ -17,7 +17,7 @@ export function prepareHermesCanvasAttachments(value: unknown, projectId: string
 
 /** Supply the selected entry with the user message, even when history contains an
  * earlier installation archive. Use the same lease, pagination and audit as MCP. */
-export async function hermesCanvasSkillContent(scope: CanvasAssistantScope, id: string): Promise<HermesUserContent> {
+export async function hermesCanvasSkillContent(scope: CanvasAssistantScope, id: string, onFiles?: (files: string[]) => void): Promise<HermesUserContent> {
   const params = scopedCanvasParams({ ...scope, attachmentReader: 'hermes' }, 'canvas.skill', { name: id, canvasIntentCheck: true })
   const page = await observeCanvasAssistantCall(scope, 'canvas.skill', params, async () => {
     assertCanvasAssistantAction(params, 'canvas.skill')
@@ -25,6 +25,7 @@ export async function hermesCanvasSkillContent(scope: CanvasAssistantScope, id: 
   })
   // A package may contain hundreds of long file names. Its full index remains available via MCP.
   const { files, ...entry } = page
+  if (files) onFiles?.(files)
   const index = files && JSON.stringify(files).length > 8000
     ? { filesOmitted: true, instruction: '需要完整文件清单时用同一 name 调用 oxlyc_load_canvas_skill。' }
     : { files }
@@ -34,9 +35,11 @@ export async function hermesCanvasSkillContent(scope: CanvasAssistantScope, id: 
 /** Keep file contents and filenames on the user side of the Runs API. The active
  * canvas lease and normal reader also govern these initial pages and image previews. */
 export async function hermesCanvasAttachmentContent(attachments: CanvasAssistantAttachment[], scope: CanvasAssistantScope,
-  readerDependencies: Partial<AttachmentReaderDependencies> = {}, previewDocuments = true, priorDocuments: CanvasAssistantAttachment[] = []): Promise<HermesUserContent[]> {
+  readerDependencies: Partial<AttachmentReaderDependencies> = {}, previewDocuments = true, priorDocuments: CanvasAssistantAttachment[] = [], independent = false): Promise<HermesUserContent[]> {
   const content: HermesUserContent[] = []
-  if (attachments.length) content.push({ type: 'text', text: canvasAttachmentManifest(attachments) })
+  if (attachments.length) content.push({ type: 'text', text: independent
+    ? '本次提供的附件\n' + JSON.stringify(attachments.map(({ id, fileName, contentType }) => ({ attachmentId: id, fileName, contentType })))
+    : canvasAttachmentManifest(attachments) })
   if (priorDocuments.length) content.push({ type: 'text', text: priorCanvasDocumentManifest(priorDocuments) })
   // Larger batches keep their remaining documents available through the reader.
   const documents = previewDocuments ? attachments.filter(isCanvasPromptDocument).slice(0, 4) : []

@@ -3,7 +3,7 @@ import { sourceText } from '../i18n/uiText'
 // Pure, serializable metadata shared by the catalog and canvas; no credentials.
 export const ELEVENLABS_VENDOR = 'elevenlabs';
 export const ELEVENLABS_ORIGIN = 'https://api.elevenlabs.io';
-export const BUILTIN_MUSIC_MODELS = ['music_v1', 'music_v2', 'music_v2_5'];
+export const BUILTIN_MUSIC_MODELS = ['music_v2_5', 'music_v2', 'music_v1'];
 export type ElevenVoice = { id: string; name: string; category: string; previewUrl?: string };
 export type ElevenLabsVoiceLibrary = { voices: ElevenVoice[]; slotsUsed: number | null; voiceLimit: number | null; warning?: string };
 export type ElevenLabsDeleteVoiceRequest = { voiceId: string; name: string; confirmed: true };
@@ -73,6 +73,11 @@ export function elevenLabsArchetype(modelKey: string, meta: unknown) {
   const spec = record(record(meta).elevenLabs), capability = spec.capability;
   if (capability !== 'music' && capability !== 'speech' && capability !== 'conversion' && capability !== 'stems') return null;
   const voices = Array.isArray(spec.voices) ? [...spec.voices] as ElevenVoice[] : [];
+  // Live manager results may arrive before the cached model list includes the selected voice.
+  const selected = record(record(meta).elevenLabsSelectedVoice);
+  if (typeof selected.id === 'string' && selected.id && selected.id === record(meta).voice_id &&
+    !(Array.isArray(spec.deletedVoiceIds) && spec.deletedVoiceIds.includes(selected.id)) && !voices.some(v => v.id === selected.id))
+    voices.push({ id: selected.id, name: text(selected.name) || selected.id, category: text(selected.category) });
   const clone = record(record(meta).elevenLabsClone);
   if (typeof clone.voiceId === 'string' && clone.requiresVerification === false && !(Array.isArray(spec.deletedVoiceIds) && spec.deletedVoiceIds.includes(clone.voiceId)) && !voices.some(v => v.id === clone.voiceId))
     voices.push({ id: clone.voiceId, name: text(clone.name) || clone.voiceId, category: 'cloned' });
@@ -93,7 +98,8 @@ export function elevenLabsArchetype(modelKey: string, meta: unknown) {
     : [{ value: 'mp3_44100_128', label: 'MP3 · 128 kbps' }, { value: 'mp3_44100_192', label: sourceText('mp3192KbpsRequiresASupportedPlan') }, { value: 'wav_44100', label: sourceText('wav441KhzRequiresASupportedPlan') }],
     defaultValue: capability === 'music' ? 'auto' : 'mp3_44100_128' });
   if (capability === 'stems') params.find(p => p.key === 'output_format')!.options = params.find(p => p.key === 'output_format')!.options.filter(o => o.value !== 'wav_44100');
-  const slots = [{ kind: 'audio_ref' as const, label: sourceText('inputAudio'), min: 1, max: 1 }];
+  const slots: { kind:'audio_ref'|'video_ref'; label:string; min:number; max:number; numbered?:boolean }[] =
+    [{ kind:'audio_ref', label:sourceText('inputAudio'), min:1, max:1 }];
   const modes = [{ id: capability as string, intent: 'text' as 'text' | 'single' | 'edit', vendorTerm: capability === 'music' ? '文字配乐' : capability === 'conversion' ? '声音转换' : capability === 'stems' ? '音乐分轨' : '配音生成',
     hint: capability === 'music' ? sourceText('describeTheMusicalStyleMoodAndInstruments') : capability === 'speech' ? sourceText('enterDialogueAndChooseAVoice') : sourceText('connectOrUploadAudio'),
     promptRequired: capability === 'music' || capability === 'speech', modelEnum: modelKey,
@@ -108,6 +114,15 @@ export function elevenLabsArchetype(modelKey: string, meta: unknown) {
     const strength: Parameter = { key: 'condition_strength', label: sourceText('referenceStrength'), type: 'select', options: [{ value: 'low', label: sourceText('low') }, { value: 'medium', label: sourceText('medium') }, { value: 'high', label: sourceText('high') }, { value: 'xhigh', label: sourceText('veryHigh') }], defaultValue: 'medium' };
     modes.push({ id: 'reference_music', intent: 'single', vendorTerm: '参考 demo', hint: sourceText('chooseAReferenceClipUpTo30Seconds'), promptRequired: true, modelEnum: modelKey, slots, params: [...planParams, strength] });
     modes.push({ id: 'inpaint', intent: 'edit', vendorTerm: '局部重绘', hint: sourceText('replaceTheSelectedSectionAndRetainTheRest'), promptRequired: true, modelEnum: modelKey, slots, params: planParams.filter(p => p.key !== 'music_length_ms') });
+  }
+  if (capability === 'music' && BUILTIN_MUSIC_MODELS.includes(modelKey)) {
+    const output = params.filter(p => p.key === 'output_format');
+    modes.push(
+      { id: 'arrange_music', intent: 'text', vendorTerm: '分段编曲', hint: sourceText('musicPlanHint'), promptRequired: false, modelEnum: modelKey, slots: [], params: output },
+      { id: 'video_music', intent: 'single', vendorTerm: '视频配乐', hint: sourceText('musicVideoHint'), promptRequired: false, modelEnum: modelKey,
+        slots: [{ kind: 'video_ref', label: sourceText('musicVideoSource'), min: 1, max: 10, numbered:true }], params: [] },
+      { id: 'extract_music', intent: 'edit', vendorTerm: '提取编曲', hint: sourceText('musicExtractHint'), promptRequired: false, modelEnum: modelKey, slots, params: [] },
+    );
   }
   return {
     id: `elevenlabs-${modelKey}`, family: `elevenlabs-${capability}`, label: elevenLabsModelLabel(modelKey, text(spec.name), capability),
@@ -126,7 +141,7 @@ export function elevenLabsOperation(model: ElevenModel) {
     method: 'POST', path: music ? '/v1/music' : model.capability === 'stems' ? '/v1/music/stem-separation' : model.capability === 'conversion' ? '/v1/speech-to-speech/{{request.params.voice_id}}' : '/v1/text-to-speech/{{request.params.voice_id}}',
     query: { output_format: '{{request.params.output_format}}' }, headers: { 'Content-Type': 'application/json' },
     body: music
-      ? { model_id: model.id, prompt: '{{request.prompt}}', music_length_ms: '{{request.params.music_length_ms}}', force_instrumental: '{{request.params.force_instrumental}}', reference_audio_urls: '{{request.params.reference_audio_urls}}' }
+      ? { model_id: model.id, prompt: '{{request.prompt}}', music_length_ms: '{{request.params.music_length_ms}}', force_instrumental: '{{request.params.force_instrumental}}', reference_video_urls: '{{request.params.reference_video_urls}}', reference_audio_urls: '{{request.params.reference_audio_urls}}' }
       : { model_id: model.id, text: '{{request.prompt}}', reference_audio_urls: '{{request.params.reference_audio_urls}}', ...(v4 ? { voice_settings: { stability: '{{request.params.stability}}', similarity_boost: '{{request.params.similarity_boost}}' } } : {}) },
     defaultParams: music ? { music_length_ms: 30000, force_instrumental: true, response_format: 'mp3', output_format: 'auto' }
       : { voice_id: model.voices?.[0]?.id || '', response_format: 'mp3', output_format: 'mp3_44100_128', ...(v4 ? { stability: 0.5, similarity_boost: 0.75 } : {}) },

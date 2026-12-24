@@ -15,6 +15,7 @@ import PromptEditor from '../../assets/PromptEditor'
 import { promptToContent } from '../../assets/promptEditorContent'
 import { useCurrentVideoReferenceAssets } from '../../assets/useDramaVideoReferences'
 import { useNodeMentionSource } from './useNodeMentionSource'
+import { asMentionLibraryAsset } from './mentionCandidates'
 import { NodeMentionScope } from './NodeMentionScope'
 import type { GenerationCanvasNode } from '../model/generationCanvasTypes'
 import { useGenerationCanvasStore } from '../store/generationCanvasStore'
@@ -37,7 +38,7 @@ import {
   isImageLikeGenerationNodeKind,
   isVideoLikeGenerationNodeKind,
 } from '../model/generationNodeKinds'
-import { resolveArchetypeForModel } from '../../../config/modelArchetypes'
+import { resolveTaskArchetype } from '../runner/catalogTaskResolve'
 import { applyArchetypeModeSwitch, currentArchetypeMode } from './controls/archetypeMeta'
 import { archetypeForNode, resolveModeForReferenceDemand } from '../agent/referenceEdgeCapability'
 import { addAssetUrlToNode } from './nodeAssetWrite'
@@ -55,6 +56,8 @@ import { inlineReferenceDock } from './inlineComposerLayout'
 import { MagicReferenceButton } from './MagicReferenceButton'
 import { requestSelectionPromptSave } from '../components/selectionPromptSaveRequest'
 import { ElevenLabsAudioPanel } from './ElevenLabsAudioPanel'
+import { ElevenMusicPanel, ElevenMusicOptions } from './ElevenMusicPanel'
+import { musicIssue } from '../runner/elevenMusicRequest'
 import { elevenLabsPurpose } from '../../../../electron/catalog/elevenLabsSchema'
 import { needsElevenLabsClone } from '../model/elevenLabsVoiceSamples'
 import type { VoiceCloneHandle } from '../../music/VoiceCloneForm'
@@ -263,7 +266,6 @@ export default function NodeGenerationComposer({ node, visualSize, inline = fals
   )
   const hasPendingRefs = pendingRefKey.length > 0
   // 视频缺参考本会禁用「生成」；但若缺的是「连了线、只是还没生成」的上游 → 仍可点（去备齐），不禁用。
-  const canGenerateNow = !preparingVoice && (cloneActive ? cloneReady : canGenerate || (hasPendingRefs && !isGenerating))
   const isTextKind = node.kind === 'text'
   // 声音节点：解析当前档案模式（配音 speech / 转写 transcribe），驱动「台词框 vs 音频参考槽」分流。
   const isAudioKind = isAudioLikeGenerationNodeKind(node.kind)
@@ -272,15 +274,15 @@ export default function NodeGenerationComposer({ node, visualSize, inline = fals
   const audioMode = React.useMemo(() => {
     if (!isAudioKind) return null
     const meta = node.meta || {}
-    const archetype = resolveArchetypeForModel({
-      modelKey: typeof meta.modelKey === 'string' ? meta.modelKey : undefined,
-      modelAlias: typeof meta.modelAlias === 'string' ? meta.modelAlias : undefined,
-      vendorKey: typeof meta.modelVendor === 'string' ? meta.modelVendor : typeof meta.vendor === 'string' ? meta.vendor : null,
-      meta,
-    })
+    const archetype = resolveTaskArchetype(meta)
     return archetype ? currentArchetypeMode(archetype, meta) : null
   }, [isAudioKind, node.meta])
-  const audioIsTranscribe = audioMode?.transportTaskKind === 'transcribe' || (isAudioKind && audioMode?.promptRequired === false)
+  const music = elevenPurpose === 'music'
+  const musicMode = audioMode?.id || 'music'
+  const [musicHold, setMusicHold] = React.useState('')
+  const issue = music || elevenPurpose === 'stems' ? musicIssue(node.meta || {}, musicMode) : ''
+  const canGenerateNow = !issue && !musicHold && !preparingVoice && (cloneActive ? cloneReady : canGenerate || (hasPendingRefs && !isGenerating))
+  const audioIsTranscribe = audioMode?.transportTaskKind === 'transcribe' || (isAudioKind && audioMode?.promptRequired === false && musicMode !== 'video_music')
   const textGenMode = getTextGenMode(node)
   const hasPromptPickerButton = Boolean(nodeExecutionKind) && !isAudioKind && !audioIsTranscribe && !isTextKind && nodeExecutionKind !== 'image' && nodeExecutionKind !== 'video'
   const showsPromptEditor = !audioIsTranscribe && !isTextKind
@@ -314,7 +316,7 @@ export default function NodeGenerationComposer({ node, visualSize, inline = fals
   const mentionLibraryAssets = React.useMemo(
     () => projectAssets
       .filter((asset) => (asset.kind === 'image' || asset.kind === 'video' || asset.kind === 'audio') && asset.renderUrl)
-      .map((asset) => ({ id: asset.id, name: asset.name, url: asset.renderUrl, kind: asset.kind, thumbUrl: asset.thumbUrl, semanticTag: asset.semanticTag, dramaAsset: asset.dramaAsset })),
+      .map(asMentionLibraryAsset),
     [projectAssets],
   )
   const { orderedMentionReferences: mentionCandidates, mentionSearch, onMentionSelect } =
@@ -495,7 +497,9 @@ export default function NodeGenerationComposer({ node, visualSize, inline = fals
   }, [anchorRef])
   const promptPlaceholder = isTextKind
     ? t(`generationCommon.${TEXT_MODE_PLACEHOLDER_KEY[textGenMode]}`)
-    : elevenPurpose === 'music' ? '描述配乐：风格、情绪、节奏、乐器，以及是否需要歌词…'
+    : musicMode === 'video_music' && music ? uiText('musicPromptOptional')
+    : music && musicMode !== 'music' ? uiText('musicStylePrompt')
+    : music ? uiText('musicTextPrompt')
     : elevenPurpose === 'speech' ? '输入要朗读的台词；V4 可用 [whispering] 等标签指导表达…'
     : getGenerationNodePromptPlaceholder(node.kind)
 
@@ -522,7 +526,7 @@ export default function NodeGenerationComposer({ node, visualSize, inline = fals
   }, [intent, promptEditor, onIntentHandled, openExpandedPrompt, anchorRef, browseAssets])
 
   return (
-    <NodeMentionScope node={node} references={mentionCandidates}>
+    <NodeMentionScope node={node} references={mentionCandidates} search={mentionSearch} loading={projectAssetsLoading}>
       {/* 外层只做定位锚（不裁剪），宽度跟随内层卡（w-max 包住按内容长开的卡，便于 -translate-x-1/2 居中）。 */}
       <div
       ref={anchorRef}
@@ -551,6 +555,7 @@ export default function NodeGenerationComposer({ node, visualSize, inline = fals
         className={cn(
           'generation-canvas-v2-node__composer-card',
           isAudioKind && 'generation-canvas-v2-node__composer-card--audio',
+          music && 'eleven-music-composer',
           inline ? 'node-inline-composer__card node-inline-composer__active' : 'relative flex flex-col gap-2.5 p-3 min-h-[150px] min-w-[360px] max-w-[880px] w-max',
           // 宽度内容驱动（w-max）：按底栏一行(锁+参数+生成钮)的真实宽长开，参数少则窄、多则宽，不塌不爆、不换行。
           // max-w-[880px] 兜底：现有最宽是 apimart Seedance 7 控件(model+变体+比例+清晰度+时长+seed+生成音频)
@@ -562,12 +567,14 @@ export default function NodeGenerationComposer({ node, visualSize, inline = fals
         style={{ maxHeight: inline ? undefined : 400, cursor: 'default', touchAction: 'auto' }}
       >
       {(node.kind === 'video' || (node.kind === 'image' && isBlockingDiagram(node.meta))) && <ShotBlockingUsageList node={node} />}
-      {elevenPurpose ? <ElevenLabsAudioPanel key={`${node.id}:${node.meta?.modelKey}`} node={node} cloneRef={cloneRef} onCloneReady={setCloneReady} onCloneModeChange={setCloneActive} busy={preparingVoice} /> : null}
-      {!inline && (hasReferenceControls || hasPromptPickerButton || showsPromptEditor) ? (
+      {music ? <ElevenMusicPanel key={`${node.id}:${node.meta?.modelKey}`} node={node} mode={musicMode} disabled={isGenerating} onExpand={openExpandedPrompt} onHold={setMusicHold}>
+        {!inline && audioMode?.slots.length ? <NodeParameterControls node={node} section="references" onInsertMention={insertMention} browseAllRequest={browseAssetsRequest} /> : null}
+      </ElevenMusicPanel> : elevenPurpose ? <ElevenLabsAudioPanel key={`${node.id}:${node.meta?.modelKey}`} node={node} cloneRef={cloneRef} onCloneReady={setCloneReady} onCloneModeChange={setCloneActive} busy={preparingVoice} /> : null}
+      {!music && !inline && (hasReferenceControls || hasPromptPickerButton || showsPromptEditor) ? (
         <div className={cn(inline ? 'node-inline-composer__references' : 'flex w-0 min-w-full items-start gap-3')}>
           {hasReferenceControls ? (
             <div className={cn('min-w-0 flex-1')}>
-              {elevenPurpose && showsPromptEditor ? <span className="text-caption text-oxlyc-ink-60">{elevenPurpose === 'music' ? uiText('musicDescription') : uiText('speechDialogue')}</span> : null}
+              {elevenPurpose && showsPromptEditor ? <span className="text-caption text-oxlyc-ink-60">{uiText('speechDialogue')}</span> : null}
               <NodeParameterControls
                 node={node}
                 section="references"
@@ -626,7 +633,7 @@ export default function NodeGenerationComposer({ node, visualSize, inline = fals
         ) : null}
       </AnimatePresence>
       {/* 参考区：图像/视频的参考槽，以及声音的「配音生成/转写」模式切换 + 转写的音频参考槽。 */}
-      {hasReferenceControls && !inline ? (
+      {!music && hasReferenceControls && !inline ? (
         // 样张 v4 .divider：参考区与描述之间一条极淡分隔线
         <div className={cn('h-px bg-oxlyc-line-soft')} />
       ) : null}
@@ -670,7 +677,7 @@ export default function NodeGenerationComposer({ node, visualSize, inline = fals
           }}
         >
           <PromptEditor
-            key={elevenPurpose || node.kind}
+            key={music ? musicMode : elevenPurpose || node.kind}
             className={cn(inline ? 'node-inline-composer__editor min-h-12' : 'min-h-24')}
             value={node.prompt || ''}
             placeholder={promptPlaceholder}
@@ -689,6 +696,7 @@ export default function NodeGenerationComposer({ node, visualSize, inline = fals
         </div>
         </div>
       )}
+      {music || elevenPurpose === 'stems' ? <ElevenMusicOptions node={node} mode={musicMode} disabled={isGenerating} issue={issue} /> : null}
       {inline ? <div className="node-inline-composer__references">
         <NodePromptReferenceRail orientation={referenceDock === 'left' ? 'vertical' : 'horizontal'} toggle={<ReferenceDockToggle node={node} />}>
           <NodeParameterControls node={node} section="references" onInsertMention={insertMention} browseAllRequest={expandedPromptHost ? 0 : browseAssetsRequest} inline />
@@ -719,13 +727,14 @@ export default function NodeGenerationComposer({ node, visualSize, inline = fals
             : videoMode?.intent === 'single' || videoMode?.intent === 'firstlast' || videoSlots?.some(slot => slot.kind === 'first_frame') || (!videoSlots && !acceptsDrop)
               ? t('generationCommon.composer.videoFirstFrameRequired') : t('generationCommon.composer.videoReferenceRequired')
           const disabledReason = !canGenerateNow && !isGenerating
-            ? cloneRequired || cloneActive ? '请补齐声音样本和音色名称；如需声音验证，请先在官网完成。' : nodeExecutionKind === 'video'
+            ? musicHold || issue || (music || elevenPurpose === 'stems' ? (musicMode === 'video_music' ? '请先连接或上传视频。' : '请先连接或上传音频。') : '') ||
+              (cloneRequired || cloneActive ? '请补齐声音样本和音色名称；如需声音验证，请先在官网完成。' : nodeExecutionKind === 'video'
               ? videoHint
               : nodeExecutionKind === 'image'
                 ? acceptsDrop
                   ? t('generationCommon.composer.imageReferenceRequired')
                   : t('generationCommon.composer.imageConnectionRequired')
-                : t('generationCommon.composer.unsupportedKind', { kind: node.kind })
+                : t('generationCommon.composer.unsupportedKind', { kind: node.kind }))
             : undefined
           const title = disabledReason
             ?? (isGenerating
@@ -739,7 +748,7 @@ export default function NodeGenerationComposer({ node, visualSize, inline = fals
             <NodeGenerateButton
               cost={cost} kind={nodeExecutionKind} enabled={canGenerateNow} loading={isGenerating || preparingVoice}
               title={title} disabledReason={disabledReason} onClick={handleGenerate}
-              label={elevenPurpose ? audioMode?.id === 'conversion' ? uiText('convertVoice') : elevenPurpose === 'stems' ? uiText('separateStems') : elevenPurpose === 'music' ? uiText('generateMusic') : uiText('generateSpeech') : hasResult ? t('generationCommon.composer.regenerate') : t('generationCommon.composer.generateAsset')}
+              label={elevenPurpose ? audioMode?.id === 'conversion' ? uiText('convertVoice') : elevenPurpose === 'stems' ? uiText('separateStems') : musicMode === 'extract_music' ? uiText('musicExtractAction') : music ? uiText('generateMusic') : uiText('generateSpeech') : hasResult ? t('generationCommon.composer.regenerate') : t('generationCommon.composer.generateAsset')}
             />
           )
         })()}

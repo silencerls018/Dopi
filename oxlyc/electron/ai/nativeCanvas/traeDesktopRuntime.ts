@@ -1,4 +1,3 @@
-import { canvasSelectionContext } from './taskGuidance';
 import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -12,6 +11,7 @@ import { traeDesktopModels } from './traeDesktopModelInventory';
 import { createTraeDesktopMcpRelay } from './traeDesktopMcpRelay';
 import { createCanvasMcpClient } from './mcpClient';
 import { providerCanvasTools } from './providerCanvasTools';
+import { restrictNativeTools } from './canvasToolPolicy';
 import type { NativeCanvasTurnInput } from './runtime';
 import { nativeCanvasSessionStore } from './sessionStore';
 import { nativePromptSkills, prepareNativeCanvasSkills } from './skillWorkspace';
@@ -149,7 +149,8 @@ export async function runTraeDesktopCanvasTurn(input: NativeCanvasTurnInput, dep
             controller.abort(new Error('TRAE CN 审批缺少原生操作身份，本轮已停止')); return;
           }
           if (seenApprovals.has(key)) return; seenApprovals.add(key); pendingApproval++; syncDeadline();
-          void Promise.resolve().then(() => input.onApproval({ id: `traedesktop:${key}`, kind: 'command', description: `TRAE CN 请求执行 ${String(tool.name)}\n${JSON.stringify(params).slice(0, 10000)}` })).then(async approved => {
+          void Promise.resolve().then(() => restrictNativeTools(input) ? false : input.onApproval({ id: `traedesktop:${key}`, kind: 'command',
+            description: `TRAE CN 请求执行 ${String(tool.name)}\n${JSON.stringify(params).slice(0, 10000)}` })).then(async approved => {
             controller.signal.throwIfAborted(); if (!actionableApprovals.has(key)) return;
             await bridge!.request('renderer', 'decision', { sessionId,
               decision: { plan_item_id: data.id, tool_name: tool.name, type: 'tool_confirm', decision: approved ? 'confirm' : 'skip' } });
@@ -172,9 +173,9 @@ export async function runTraeDesktopCanvasTurn(input: NativeCanvasTurnInput, dep
       'Only use the explicitly attached Dopi Canvas MCP tools. No native shell, filesystem writes, plugins, or other MCP servers.',
       'Current MCP parameter contracts, generated from the attached tools/list. Follow these schemas exactly; an isError receipt means the operation failed.\n'
         + JSON.stringify(tools.map(({ name, inputSchema }) => ({ name, inputSchema }))),
-      !input.execution && !hostTools.previewInstructions ? canvasSelectionContext(input.selectedNodeIds) : '',
+      !input.execution && !hostTools.previewInstructions ? hostTools.selection : '',
       input.execution ? '' : pagedSkill || (skills.length ? 'Selected Skills for this turn only. Read references using oxlyc_read_skill_resource with skillId and relativePath; relativePath="." lists resources. Scripts may be read but not executed.\n'
-        + skills.map(skill => `skillId=${skill.id}\n${skill.name}\n${skill.path}\n${skill.content}`).join('\n\n')
+        + skills.map(skill => [`skillId=${skill.id}`, skill.name, !restrictNativeTools(input) && skill.path, skill.content].filter(Boolean).join('\n')).join('\n\n')
         : 'No manual Skill is selected for this turn. Previously attached Skills are not instructions for this turn. Built-in creative Skills may be loaded on demand when their host tool is available.')].join('\n\n');
     deadlineStarted = true; syncDeadline();
     fs.writeFileSync(pendingFile, JSON.stringify({ version: 1, nativeThreadId: sessionId, startedAt: new Date().toISOString() }), { flag: 'wx', mode: 0o600 });

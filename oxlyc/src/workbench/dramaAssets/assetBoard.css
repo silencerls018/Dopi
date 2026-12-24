@@ -148,7 +148,7 @@
 .drama-card-status:is([data-status='ready'], [data-status='turnaround'])::before { background: var(--oxlyc-media-success); }
 .drama-card .drama-card-status:is([data-status='ready'], [data-status='turnaround']) { color: var(--oxlyc-media-success); }
 .drama-card .drama-card-status[data-status='failed'] { color: var(--oxlyc-danger); }
-.drama-card-status:is([data-status='provisional'], [data-status='review'], [data-status='recoverable'])::before { background: var(--oxlyc-media-warning); }
+.drama-card-status:is([data-status='provisional'], [data-status='review'], [data-status='identity'], [data-status='recoverable'])::before { background: var(--oxlyc-media-warning); }
 .drama-card-status:is([data-status='running'], [data-status='reference'])::before { background: var(--oxlyc-media-accent); }
 .drama-card-status[data-status='failed']::before { background: var(--oxlyc-danger); }
 .drama-scene-family {
@@ -203,6 +203,37 @@
   overflow-wrap: anywhere;
 }
 .drama-workspace .drama-card .drama-tags button:hover { color: var(--oxlyc-accent); background: var(--oxlyc-accent-soft); }
+.drama-workspace .drama-card .drama-tags .drama-card-read {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-inline-start: auto;
+  background: transparent;
+}
+.drama-card-prompt[open] { display: flex; flex-direction: column; }
+.drama-workspace .drama-card-prompt header { display: flex; gap: 12px; align-items: center; justify-content: flex-start; }
+.drama-card-prompt img { width: 76px; height: 56px; object-fit: contain; border-radius: 6px; background: var(--oxlyc-media-ground); }
+.drama-prompt-versions { display: flex; gap: 8px; overflow-x: auto; padding: 3px; }
+.drama-workspace .drama-prompt-versions button {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 12px 4px 4px;
+  font-size: 13px;
+}
+.drama-workspace .drama-prompt-versions button[aria-pressed='true'] {
+  color: var(--oxlyc-accent);
+  background: var(--oxlyc-accent-soft);
+  border-color: var(--oxlyc-accent);
+}
+.drama-card-prompt header h2 { overflow-wrap: anywhere; }
+.drama-workspace .drama-card-prompt .drama-version-fields .drama-writing-field textarea {
+  field-sizing: content;
+  min-height: min(24dvh, 9em);
+  max-height: min(50dvh, 34em);
+  user-select: text;
+}
 
 .drama-report-card {
   display: grid;

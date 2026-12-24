@@ -1,8 +1,8 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
-// Exact hashes of reviewed synthetic regression/doc tokens. New tokens in the
-// same test file still fail; these exceptions never apply to release paths.
+// Each reviewed example is bound to its exact path and token hash. This includes
+// a URL slug in the bundled Hermes redaction docs. Other matches still fail.
 const reviewedFixtures = require('./privacy-reviewed-fixtures.json');
 
 const secretPatterns = [

@@ -1,26 +1,27 @@
+import { apiSecret, elevenRequest, ElevenConnectionError, sameElevenAccess, type ElevenAccess, withElevenWork } from './elevenAccess';
 import { uiText } from '../i18n/uiText'
 import { readCatalog, mutateCatalog } from './catalogStore';
 import { elevenLabsCredential, upsertElevenModels } from './elevenLabsCatalog';
 import { elevenLabsCloneAccountIssue, elevenLabsHttpError } from './elevenLabsErrors';
-import { ELEVEN_STEMS_MODEL, ELEVENLABS_ORIGIN, ELEVENLABS_VENDOR, musicModelsFromOpenApi, parseElevenModels, parseElevenVoices, record, type ElevenModel, type ElevenVoice, type ElevenLabsRefreshResult, type ElevenLabsCloneRequest, type ElevenLabsCloneResult } from './elevenLabsSchema';
+import { ELEVEN_STEMS_MODEL, ELEVENLABS_VENDOR, musicModelsFromOpenApi, parseElevenModels, parseElevenVoices, record, type ElevenModel, type ElevenVoice, type ElevenLabsRefreshResult, type ElevenLabsCloneRequest, type ElevenLabsCloneResult } from './elevenLabsSchema';
 
-export async function elevenLabsJsonRequest(path: string, apiKey?: string, init: RequestInit = {}, redactions: string[] = []): Promise<unknown> {
-  const response = await fetch(`${ELEVENLABS_ORIGIN}${path}`, {
+export async function elevenLabsJsonRequest(path: string, apiKey?: ElevenAccess, init: RequestInit = {}, redactions: string[] = []): Promise<unknown> {
+  const response = await elevenRequest(apiKey, path, {
     ...init, redirect: 'error', signal: AbortSignal.timeout(init.method === 'POST' ? 120_000 : 20_000),
-    headers: apiKey ? { 'xi-api-key': apiKey } : {},
-  }).catch(() => {
+  }).catch(error => {
+    if (error instanceof ElevenConnectionError) throw error;
     throw new Error(init.method === 'POST' ? '上传结果未确认，请先到 ElevenLabs 官网核对音色列表，以免重复创建。' : init.method === 'DELETE' ? '删除结果未确认，请先刷新音色列表核对，避免重复操作。' : '无法读取 ElevenLabs，请检查网络后重试。');
   });
   if (!response.ok) {
     // Read only structured error fields; never echo a raw gateway response or credentials.
     const body: unknown = await response.json().catch(() => null);
-    throw new Error(elevenLabsHttpError(response.status, body, [apiKey || '', ...redactions]));
+    throw new Error(elevenLabsHttpError(response.status, body, [apiSecret(apiKey), ...redactions]));
   }
   return response.status === 204 ? null : response.json();
 }
 const jsonRequest = elevenLabsJsonRequest;
 
-export async function listElevenLabsVoices(apiKey: string): Promise<ElevenVoice[]> {
+export async function listElevenLabsVoices(apiKey: ElevenAccess): Promise<ElevenVoice[]> {
   const voices: ElevenVoice[] = [], seen = new Set<string>();
   let next = '';
   for (let page = 0; page < 100; page++) {
@@ -37,7 +38,7 @@ export async function listElevenLabsVoices(apiKey: string): Promise<ElevenVoice[
 let refreshing: Promise<ElevenLabsRefreshResult> | undefined;
 export function refreshElevenLabsModels(): Promise<ElevenLabsRefreshResult> {
   if (refreshing) return refreshing;
-  refreshing = refresh().finally(() => { refreshing = undefined; });
+  refreshing = withElevenWork(refresh).finally(() => { refreshing = undefined; });
   return refreshing;
 }
 
@@ -54,7 +55,7 @@ async function refresh(): Promise<ElevenLabsRefreshResult> {
     if (voices.status === 'rejected') warnings.push(`音色未刷新：${voices.reason instanceof Error ? voices.reason.message : '读取失败'}`);
     if (music.status === 'rejected' || !music.value.length) warnings.push('音乐版本未能从官方接口说明刷新，保留现有版本。');
     // Read again after network waits, preserving concurrent edits and detecting key changes.
-    if (elevenLabsCredential() !== key) throw new Error('凭证在刷新期间发生变化，请重新刷新。');
+    if (!sameElevenAccess(elevenLabsCredential(), key)) throw new Error('凭证在刷新期间发生变化，请重新刷新。');
     const state = readCatalog();
     const supported: ElevenModel[] = models.status === 'fulfilled' ? models.value.supported : state.models
       .filter(m => m.vendorKey === ELEVENLABS_VENDOR && ['speech', 'conversion'].includes(String(record(record(m.meta).elevenLabs).capability)))
@@ -81,6 +82,10 @@ async function refresh(): Promise<ElevenLabsRefreshResult> {
 }
 
 export async function createElevenLabsVoice(input: ElevenLabsCloneRequest): Promise<ElevenLabsCloneResult> {
+  return withElevenWork(() => createVoice(input));
+}
+
+async function createVoice(input: ElevenLabsCloneRequest): Promise<ElevenLabsCloneResult> {
   const name = typeof input?.name === 'string' ? input.name.trim() : '';
   if (!name || name.length > 100) throw new Error('请输入 1–100 字的音色名称。');
   if (!Array.isArray(input.samples) || !input.samples.length || input.samples.length > 20) throw new Error('请选择 1–20 个声音样本。');
@@ -101,7 +106,7 @@ export async function createElevenLabsVoice(input: ElevenLabsCloneRequest): Prom
   const subscription = await jsonRequest('/v1/user/subscription', key).catch(() => null);
   const accountIssue = elevenLabsCloneAccountIssue(subscription);
   if (accountIssue) throw new Error(accountIssue);
-  if (elevenLabsCredential() !== key) throw new Error('凭证在检查期间发生变化，请重新创建。');
+  if (!sameElevenAccess(elevenLabsCredential(), key)) throw new Error('凭证在检查期间发生变化，请重新创建。');
   const result = record(await jsonRequest('/v1/voices/add', key, { method: 'POST', body: form }, [name, ...input.samples.map(sample => sample.name)]));
   const voiceId = typeof result.voice_id === 'string' ? result.voice_id : '';
   if (!voiceId) throw new Error('ElevenLabs 未返回音色编号，请到官网核对后再操作，以免重复创建。');

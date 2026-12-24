@@ -4,6 +4,8 @@ import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { nativeCanvasSessionStore, readExistingNativeCanvasSession } from './sessionStore';
 import { NATIVE_CANVAS_AGENTS } from '../../shared/nativeCanvas';
+import { miniMaxAssetWriterThread } from '../../shared/dramaSkill';
+import { projectHistoryFiles } from '../../projects/projectHistoryFiles';
 
 const directories: string[] = [];
 function identity() {
@@ -16,6 +18,22 @@ afterEach(() => {
   }
 });
 describe('native canvas persisted ownership', () => {
+  it('resets and rolls back the project writer mapping without deleting workspace files or older independent chats', async () => {
+    const data = { ...identity(), agent: 'minimax' as const, threadId: miniMaxAssetWriterThread };
+    const writer = nativeCanvasSessionStore(data);
+    writer.write('writer', 'tools');
+    const legacy = nativeCanvasSessionStore({ ...data, threadId: 'drama-draft-' + crypto.randomUUID() });
+    legacy.write('legacy', 'tools');
+    const file = path.join(writer.workspace, 'output.txt');
+    fs.writeFileSync(file, 'keep');
+    const history = await projectHistoryFiles(data.projectRoot, path.join(data.projectRoot, 'backup'), data.projectId, {});
+    await history.apply(() => ({}));
+    expect(readExistingNativeCanvasSession({ ...data, canvasId: 'another' })).toBeNull();
+    expect(fs.readFileSync(file, 'utf8')).toBe('keep');
+    expect(legacy.read()?.nativeThreadId).toBe('legacy');
+    await history.rollback();
+    expect(readExistingNativeCanvasSession({ ...data, canvasId: 'another' })?.nativeThreadId).toBe('writer');
+  });
   it('reads only an existing receipt without creating session or workspace directories', () => {
     const data = { ...identity(), agent: 'doubao' as const };
     expect(readExistingNativeCanvasSession(data)).toBeNull();

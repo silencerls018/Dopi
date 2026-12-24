@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { currentStride, gaitFrame, planGait, startTravel } from './petGait'
+import { currentStride, gaitFrame, isPetTravelling, legJoints, planGait, startTravel } from './petGait'
 import { PET_SIZE } from './petStage'
 
 const px = PET_SIZE / 308
@@ -86,9 +86,47 @@ describe('pet gait', () => {
     expect(dash.steps).toBeLessThan(10)
     expect(dash.length).toBeLessThanOrEqual(162)
   })
+
+  it.each([false, true])('eases ankle speed and rotation through toe-off and landing (running=%s)', run => {
+    const gait = planGait(run ? 196 : 144, run ? 862.4 : 2304, run)
+    const sample = (step: number) => gaitFrame(gait, step / gait.steps).near
+    const support = run ? .29 : .5
+    const delta = .00001
+    for (const transition of [2 - support, 2 + support]) {
+      const before = sample(transition - delta), after = sample(transition + delta)
+      expect(Math.abs((after.x - before.x) / (2 * delta) + gait.length)).toBeLessThan(.05)
+      expect(Math.abs(after.y - before.y)).toBeLessThan(1e-6)
+      expect(Math.abs(after.angle - before.angle)).toBeLessThan(1e-8)
+    }
+  })
+
+  it.each([224, 225, 234])('never folds the knee behind the ankle for hip height %s', hip => {
+    const gaits = [planGait(144, 2304, false), planGait(196, 862.4, true), planGait(1600, 1000, true)]
+    for (const gait of gaits) {
+      let clearance = Infinity
+      for (let i = 0; i <= 240; i++) {
+        const stride = gaitFrame(gait, i / 240)
+        for (const rear of [true, false]) {
+          const leg = legJoints(stride, hip, rear)
+          clearance = Math.min(clearance, leg.kneeY - leg.hipY, leg.y - leg.kneeY)
+        }
+      }
+      expect(clearance).toBeGreaterThan(8)
+    }
+  })
 })
 
 describe('pet travel clock', () => {
+  it('tracks the wire endpoint only while the actor is travelling', () => {
+    const trip = { playState: 'running' }
+    const actor = { animate: () => trip } as unknown as HTMLElement
+    expect(isPetTravelling(actor)).toBe(false)
+    startTravel(actor, [{ x: 0, y: 0 }, { x: 100, y: 40 }], 108, 950, true)
+    expect(isPetTravelling(actor)).toBe(true)
+    trip.playState = 'finished'
+    expect(isPetTravelling(actor)).toBe(false)
+  })
+
   it.each([0, 72, -72])('keeps the shoe planted on a sloping path with %s px horizontal travel', dx => {
     const clock = { progress: 0 }
     const actor = { animate: () => ({ effect: { getComputedTiming: () => clock } }) } as unknown as HTMLElement

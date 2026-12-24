@@ -42,27 +42,37 @@ export function canvasReadView(canvas: Canvas, args: Record<string, unknown>, op
     const node = canvas.nodes.find((item) => item.id === args.nodeId)
     if (!node) throw new Error(`节点不存在: ${args.nodeId}${canvas.targetCanvasId ? '；请核对画布「' + (canvas.canvasName || canvas.targetCanvasId) + '」的节点 ID。' : ''}`)
     const version = canvasPromptVersion(node.prompt)
+    const links = canvas.focus?.nodes[0]?.nodeId === node.id ? canvas.focus : undefined
+    const edgeOffset = offsetOf(args.edgeOffset)
+    const next = edgeOffset + (links?.links.length ?? 0)
+    if (links && (edgeOffset > links.totalLinks || next === edgeOffset && next < links.totalLinks))
+      throw new Error('节点关联分页已失效，请从 edgeOffset=0 重新读取')
     const offset = offsetOf(args.promptOffset)
     if ((offset > 0 && args.version !== version) || (args.version !== undefined && args.version !== version)) {
       throw new Error('提示词已变化或缺少 version，请从 promptOffset=0 重新读取，勿拼接不同版本')
     }
     if (offset > node.prompt.length) throw new Error('正文偏移超出范围')
-    let end = Math.min(offset + 3000, node.prompt.length)
-    // Bound the serialized response too (quotes/newlines can expand in JSON).
-    while (JSON.stringify(node.prompt.slice(offset, end)).length > 3800) end = offset + Math.floor((end - offset) / 2)
-    if (end < node.prompt.length && /[\uD800-\uDBFF]/.test(node.prompt.charAt(end - 1))) end -= 1
-    return {
+    const details = {
       ...(canvas.targetCanvasId && { targetCanvasId: canvas.targetCanvasId }),
       ...(canvas.canvasName && { canvasName: canvas.canvasName }),
       nodeId: node.id, kind: node.kind, title: node.title.slice(0, 200), version,
+      status: node.status, hasResult: links?.nodes[0].hasResult ?? node.hasResult,
+      ...(links && { resultId: links.nodes[0].resultId, resultType: links.nodes[0].resultType, taskId: links.nodes[0].taskId,
+        downloadFailed: links.nodes[0].downloadFailed, assetId: links.nodes[0].assetId, group: links.nodes[0].group,
+        ...(!offset && { links: links.links, totalLinks: links.totalLinks, nextEdgeOffset: next < links.totalLinks ? next : null }) }),
       position: node.position, size: node.size, locked: node.locked, categoryId: node.categoryId,
       groupId: node.groupId, references: node.references, modelKey: node.modelKey,
+      ...(node.params && { params: node.params }),
       ...(canvas.shotBlocking?.nodeId===node.id && { shotBlockingUsages:canvas.shotBlocking.usages }),
-      prompt: node.prompt.slice(offset, end), promptOffset: offset,
-      totalCharacters: node.prompt.length, nextOffset: end < node.prompt.length ? end : null,
-      complete: end === node.prompt.length,
+      promptOffset: offset, totalCharacters: node.prompt.length,
       instruction: '按 nextOffset 继续读取并原样拼接 prompt，携带同一个 version。全部读完才可修改并写回；写回后从头读回核对。',
     }
+    let end = Math.min(offset + 3000, node.prompt.length)
+    const budget = Math.max(128, Math.min(3800, 5800 - JSON.stringify(details).length))
+    while (JSON.stringify(node.prompt.slice(offset, end)).length > budget) end = offset + Math.floor((end - offset) / 2)
+    if (end < node.prompt.length && /[\uD800-\uDBFF]/.test(node.prompt.charAt(end - 1))) end -= 1
+    return { ...details, prompt: node.prompt.slice(offset, end), nextOffset: end < node.prompt.length ? end : null,
+      complete: end === node.prompt.length }
   }
   const native = options.nativeOverview === true
   const nodes = page(canvas.nodes.map((node) => ({

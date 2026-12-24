@@ -19,7 +19,7 @@ function observeAssetUpdates(): void {
 }
 ;(import.meta as ImportMeta & { hot?: { dispose: (callback: () => void) => void } }).hot?.dispose(() => disconnect?.())
 
-export function useWorkspaceFiles(projectId: string | null): WorkspaceFilesState & { refresh: () => void } {
+export function useWorkspaceFiles(projectId: string | null): WorkspaceFilesState & { refresh: () => Promise<void> } {
   const key = projectId || ''
   const subscribe = React.useCallback((listener: () => void) => cache.subscribe(key, listener), [key])
   const read = React.useCallback(() => cache.read(key), [key])
@@ -27,9 +27,13 @@ export function useWorkspaceFiles(projectId: string | null): WorkspaceFilesState
   const load = React.useCallback((force = false) => {
     const bridge = getDesktopBridge()
     if (!projectId || !bridge?.workspace?.listFiles) return
-    void cache.load(key, () => bridge.workspace.listFiles({ projectId, limit: WORKSPACE_FILE_LIMIT }), force)
+    return cache.load(key, () => bridge.workspace.listFiles({ projectId, limit: WORKSPACE_FILE_LIMIT }), force)
   }, [key, projectId])
-  const refresh = React.useCallback(() => { load(true); window.dispatchEvent(new CustomEvent('oxlyc:all-project-assets:refresh', { detail: { projectId } })) }, [load, projectId])
+  const refresh = React.useCallback(async () => {
+    const refreshed = load(true)
+    window.dispatchEvent(new CustomEvent('oxlyc:all-project-assets:refresh', { detail: { projectId } }))
+    await refreshed
+  }, [load, projectId])
   React.useEffect(() => {
     observeAssetUpdates()
     load()

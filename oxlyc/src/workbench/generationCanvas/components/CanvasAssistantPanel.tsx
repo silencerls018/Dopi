@@ -1,10 +1,12 @@
 import { CanvasClientSetupActions } from '../../settings/CanvasClientSetupActions'
 import { useCanvasClientSetup } from '../../settings/useCanvasClientSetup'
+import { isCanvasLogoutClient } from '../../../../electron/shared/canvasClientSetup'
 import React from 'react'
 import { useTranslation } from 'react-i18next'
 import { createStore } from 'zustand/vanilla'
 import { OxlycAILabel, WorkbenchButton } from '../../../design'
 import { CANVAS_ASSISTANT_ID, canvasNativeAssistantRoleId } from '../../../../electron/shared/canvasAssistant'
+import { canvasScriptRequest } from '../../../../electron/shared/canvasScriptReference'
 import { verifyDoubaoCanvasChatAccount } from '../agent/nativeCanvasClient'
 import { nativeCanvasAgentNames } from '../agent/nativeCanvasAgents'
 import { nativeCanvasReasoning } from '../agent/nativeCanvasReasoning'
@@ -19,6 +21,7 @@ import { canvasToolReply } from '../agent/canvasToolReply'
 import type { WorkbenchAiMessage } from '../../ai/workbenchAiTypes'
 import type { CanvasChoiceReply } from '../../../../electron/shared/canvasChat'
 import { canvasAssetFeedback } from '../agent/assetFeedback'
+import { canvasImageRequest, explicitImageContinuation } from '../../../../electron/shared/canvasImageRequest'
 import { feedbackCardCandidates } from '../agent/assetFeedbackCards'
 import { canvasChoicePrompt, isCanvasWritingQuestion, selectedCanvasChoice } from '../agent/canvasChatMessages'
 import { CanvasAssistantMessage } from './CanvasAssistantMessage'
@@ -32,29 +35,32 @@ import { CanvasDraftComposer } from './CanvasAssistantComposer'
 import { CanvasAttachmentActions, type AttachmentRequest } from './CanvasAttachmentActions'
 import { isShotBlockingDraftRequest } from './shotBlockingDraft'
 import { ShotBlockingQuestion } from './ShotBlockingQuestion'
-import type { ImageModel } from './shotModelCatalog'
+import { useShotBlockingControls, type ImageModel } from './shotModelCatalog'
 import { pendingShotModelQuestion } from '../agent/pendingShotModelQuestion'
 import { parseShotBlockingModelChoice, setShotBlockingModelChoice } from '../../../../electron/shared/shotBlockingModelChoice'
 import { CanvasAssistantHeader } from './CanvasAssistantHeader'
 import { useCanvasPetEnabled } from './pet/petPreference'
 import { PetGreeting, PetPortrait } from './pet/PetGreeting'
-import { petChatCopy, usePetComposerFocus, usePetDraftNode, type PetConversation } from './pet/petChat'
+import { petChatCopy, usePetComposerFocus, usePetReference, type IncomingWire, type PetConversation } from './pet/petChat'
 import { PetDialog, PetDialogTitle, PetNodeIdeas, PetReference, type PetNodeIdea } from './pet/PetDialog'
 import { PetPendingChoice, PetReply } from './pet/PetReply'
 import { petQuestions, usePetDelivery, type PetWorkCue, type PetWorkPhase } from './pet/petWork'
-import { petNodeSelection, type PetWire } from './pet/petNodeReference'
+import { petNodeSelection, type PetNodePin } from './pet/petNodeReference'
 import { scriptTurn, usePetScriptTurn, type PetScriptTurn } from './pet/petScriptTurn'
 import { isScriptDocumentNode } from '../model/scriptDocument'
 import { CanvasConnectionSettings } from './CanvasConnectionSettings'
+import { CanvasAccountAction } from '../../settings/CanvasAccountAction'
 import { NativeCanvasControls, NativeCanvasNotice } from './NativeCanvasControls'
 import { HermesCanvasControls } from './HermesCanvasControls'
 import { useHermesCanvasModel } from './useHermesCanvasModel'
+import { HermesRuntimeNotice } from './HermesCanvasRuntime'
+import { useHermesCanvasRuntime } from './useHermesCanvasRuntime'
 import { useNativeCanvasOptions } from './useNativeCanvasOptions'
 import { canvasSkillName, messageWritingSkill } from '../agent/messageWritingSkill'
 import { useDoubaoCanvasAccountSwitch } from './useDoubaoCanvasAccountSwitch'
 import { useNativeCanvasAttachments } from './useNativeCanvasAttachments'
 import { useAssistantFileDrop } from './pet/assistantFileDrop'
-import { isCanvasPromptDocument, sanitizeCanvasAttachments } from '../../../../electron/shared/canvasAttachments'
+import { doubaoChatAttachmentError, isCanvasPromptDocument, sanitizeCanvasAttachments } from '../../../../electron/shared/canvasAttachments'
 import { lastQuestionTime, pauseChatQueue, useCanvasAssistantQueue } from './useCanvasAssistantQueue'
 import { drainNextCanvasMessage } from '../agent/drainNextCanvasMessage'
 import { CanvasAssistantQueue } from './CanvasAssistantQueue'
@@ -64,6 +70,10 @@ import { useBlockingAssistantTask } from '../../dramaAssets/blockingAssistantTas
 import { BlockingAssistantTaskCard } from './BlockingAssistantTaskCard'
 import { useDramaAnalysisContinuation } from '../agent/dramaAnalysisContinuation'
 import { useCanvasMessageSubmit } from './useCanvasMessageSubmit'
+import { promptSelection } from '../agent/canvasPromptTask'
+import { independentTask } from '../agent/independentTask'
+import { conversationScope, previousOperation } from '../agent/canvasConversationScope'
+import { CanvasAssistantScope } from './CanvasAssistantScope'
 import '../styles/canvasAssistant.css'
 
 // Historical messages keep stable handlers, but clicks must use the latest committed conversation and model.
@@ -73,7 +83,9 @@ function useReplyAction<Args extends string[]>(action: (...args: Args) => void) 
   return React.useCallback((...args: Args) => current.current(...args), [])
 }
 
-export default function CanvasAssistantPanel({ onCollapsedChange, petFocus, petChat, petActor, onPetOpen, onPetWork, onScriptTurn, onDraftDocument }: {
+export default function CanvasAssistantPanel({ onCollapsedChange, petFocus, petChat, petActor, onPetOpen, onPetWork, onScriptTurn, onDraftDocument, incoming, onWireAccepted }: {
+  incoming?: IncomingWire
+  onWireAccepted?: () => void
   onDraftDocument?: (nodeId?: string) => void
   onScriptTurn?: (turn?: PetScriptTurn) => void
   onCollapsedChange?: (value: boolean) => void
@@ -81,7 +93,7 @@ export default function CanvasAssistantPanel({ onCollapsedChange, petFocus, petC
   petChat?: PetConversation
   petActor?: HTMLButtonElement | null
   onPetOpen?: (actor: HTMLButtonElement) => void
-  onPetWork?: (phase: PetWorkPhase, cue?: PetWorkCue, wire?: PetWire) => void
+  onPetWork?: (phase: PetWorkPhase, cue?: PetWorkCue, pin?: PetNodePin) => void
 }): JSX.Element | null {
   const { t, i18n } = useTranslation()
   const pet = useCanvasPetEnabled() ? petChatCopy(i18n.language) : null
@@ -100,7 +112,7 @@ export default function CanvasAssistantPanel({ onCollapsedChange, petFocus, petC
   const blockingTask = useBlockingAssistantTask(({ pending }) => pending?.projectId === projectId && (!pending.shot || pending.shot.canvasId === canvasId) ? pending : null)
   const continuation = useDramaAnalysisContinuation(state =>
     state.pending?.projectId === projectId && state.pending.canvasId === canvasId ? state.pending : undefined)
-  const [pendingAppend, setPendingAppend] = React.useState<{ scope: string; prompt: string }>()
+  const [pendingAppend, setPendingAppend] = React.useState<{ scope: string; prompt: string; source?: 'scene' }>()
   const messages = useGenerationCanvasStore(state => state.generationAiMessages)
   const setHermesDraft = useGenerationCanvasStore(state => state.setGenerationAiDraft)
   const hermesDrafts = React.useRef(new Map<string, string>())
@@ -145,7 +157,10 @@ export default function CanvasAssistantPanel({ onCollapsedChange, petFocus, petC
   const [queueError, setQueueError] = React.useState('')
   const owner = scopeKey + ':' + roleId
   const skillScopeKey = JSON.stringify([owner, activeThreadId])
-  usePetDraftNode(petChat, skillScopeKey, roleReady && conversationsReady && !!activeThreadId, hasDraft)
+  const { pin: taskPin, reference, release, selection: canvasSelection, prepareReferenceRelease } = usePetReference({
+    projectId, canvasId, roleId, threadId: activeThreadId, scope: skillScopeKey,
+    ready: roleReady && conversationsReady && !!activeThreadId && !resetting, incoming, onWireAccepted,
+  })
   const files = useNativeCanvasAttachments(roleReady, skillScopeKey, projectId, canvasId)
   const queue = useCanvasAssistantQueue(projectId, canvasId, roleId, activeThreadId)
   const { scope: queueScope } = queue
@@ -218,13 +233,19 @@ export default function CanvasAssistantPanel({ onCollapsedChange, petFocus, petC
     if (doubao) refreshAccount()
     else if (!readConnection().turn) void options.refresh()
   }
-  const clientSetup = useCanvasClientSetup(native, client => {
-    if (client === agent) refreshModels()
+  const clientSetup = useCanvasClientSetup(native, (client, _verify, accountChanged) => {
+    if (accountChanged) options.invalidateAccount(client)
+    if (client === agent) {
+      if (accountChanged) void options.refresh()
+      else refreshModels()
+    }
   })
+  const signingOut = isCanvasLogoutClient(agent) && clientSetup.clients[agent]?.signingOut
   const zcodeSetup = agent === 'zcode' ? clientSetup.clients.zcode : undefined
   const showZCodeSetup = agent === 'zcode' && !options.runtime?.installed && (
     zcodeSetup?.progress || zcodeSetup?.error || clientSetup.errors.zcode?.action === 'setup' || (zcodeSetup?.installed && options.refreshing))
   const hermesOptions = useHermesCanvasModel(!native, preferences.hermesModel, !collapsed && !connection.turn)
+  const hermesRuntime = useHermesCanvasRuntime(!native)
   const selectedModel = preferences.modelsByAgent[agent] || options.runtime?.models.find(model => model.isDefault && !model.unavailableReason)?.id || options.runtime?.models.find(model => !model.unavailableReason)?.id || ''
   const selectedModelInfo = options.runtime?.models.find(model => model.id === selectedModel)
   const reasoningEffort = nativeCanvasReasoning(selectedModelInfo, preferences.effortsByAgent[agent]?.[selectedModel]).value
@@ -233,7 +254,7 @@ export default function CanvasAssistantPanel({ onCollapsedChange, petFocus, petC
   const invalidContext = !!selectedModelInfo && contextWindow !== undefined && !selectedModelInfo.contextWindow?.options.includes(contextWindow)
   const modelAvailable = !!selectedModelInfo && !selectedModelInfo.unavailableReason && !options.runtime?.previousModelsOnly
   const missingSkills = !!skillId && !options.skills.some(skill => skill.id === skillId)
-  const nativeReady = !!options.runtime?.installed && options.runtime.loggedIn && modelAvailable && !invalidEffort && !invalidContext && !missingSkills && !options.loading && !options.importing && !options.deleting
+  const nativeReady = !signingOut && !!options.runtime?.installed && options.runtime.loggedIn && modelAvailable && !invalidEffort && !invalidContext && !missingSkills && !options.loading && !options.importing && !options.deleting
   const inputDisabled = resetting || !conversationsReady || !projectId || !canvasId || !roleReady
   let lastUserIndex = visibleMessages.length - 1
   while (lastUserIndex >= 0 && visibleMessages[lastUserIndex].role !== 'user') lastUserIndex--
@@ -250,14 +271,11 @@ export default function CanvasAssistantPanel({ onCollapsedChange, petFocus, petC
   React.useLayoutEffect(() => { onDraftDocument?.(draftDocument) }, [onDraftDocument, draftDocument])
   const scriptRequest = petReady ? scriptTurn(visibleMessages, lastUserIndex, projectId, canvasId, busy) : undefined
   usePetScriptTurn(scriptRequest, onScriptTurn)
-  // A shortcut consumes its pin immediately. Keep its ribbon tied to that
-  // exact turn until the reply arrives, even if the user closes the bubble.
-  const activeWire = petReady && busy ? connection.turn?.petWire : undefined
   const relayWork = React.useCallback((phase: PetWorkPhase, cue?: PetWorkCue) => {
-    onPetWork?.(phase, cue, activeWire)
-  }, [onPetWork, activeWire])
+    onPetWork?.(phase, cue, taskPin)
+  }, [onPetWork, taskPin])
   const delivery = usePetDelivery({
-    enabled: petReady, scope: queueScope, busy, collapsed, onWork: relayWork,
+    enabled: petReady, scope: queueScope, busy, collapsed, floating: !!floating, onWork: relayWork,
     last: tail?.role === 'assistant' ? tail : undefined,
     choiceKey,
   })
@@ -271,7 +289,7 @@ export default function CanvasAssistantPanel({ onCollapsedChange, petFocus, petC
     const current = getDraft()
     const alreadyAdded = current.trim() === continuation.prompt.trim() || current.trimEnd().endsWith('\n\n' + continuation.prompt.trim())
     if (!alreadyAdded && (current.trim() || files.attachments.length || skillId)) {
-      setPendingAppend({ scope: skillScopeKey, prompt: continuation.prompt })
+      setPendingAppend({ scope: skillScopeKey, prompt: continuation.prompt, source: continuation.source })
     } else {
       setPendingAppend(undefined)
       if (!alreadyAdded) setDraft(continuation.prompt)
@@ -280,7 +298,7 @@ export default function CanvasAssistantPanel({ onCollapsedChange, petFocus, petC
       if (getActiveConversationId('generation') === activeThreadId) composerRef.current?.querySelector('textarea')?.focus()
     })
   }, [continuation, inputDisabled, activeThreadId, doubao, switchingDoubaoAccount, getDraft, setDraft, skillScopeKey, files.attachments.length, skillId])
-  const paused = inputDisabled || (native ? !nativeReady : !hermesOptions.ready || missingSkills || options.importing || !!options.deleting) ||
+  const paused = inputDisabled || !hermesRuntime.ready || (native ? !nativeReady : !hermesOptions.ready || missingSkills || options.importing || !!options.deleting) ||
     (doubao && (!doubaoAccount || switchingDoubaoAccount))
   const nativeStatus = runtimeStatus || (agent === 'doubao' && clientSetup.connectingDoubao ? '正在连接豆包…'
     : !options.runtime ? `本机 ${agentName} 尚未就绪` : !options.runtime.installed ? `未检测到本机 ${agentName}`
@@ -313,34 +331,43 @@ export default function CanvasAssistantPanel({ onCollapsedChange, petFocus, petC
   React.useLayoutEffect(() => { setQueueError('') }, [queueScope])
 
   const { submit, canSendQueued } = useCanvasMessageSubmit({
+    prepareReferenceRelease,
     projectId, canvasId, roleId, activeThreadId, paused, native, agent, selectedModel, reasoningEffort, contextWindow,
     hermesModel: hermesOptions.choice, availableSkills: options.skills, nextSkill, files, currentAccount,
+    canUseRuntime: hermesRuntime.canSend,
     readConnection, getDraft, setDraft, onDirectSubmit, setQueueError, trackPetTurn,
   })
 
   const sendDraft = (text: string) => {
     if (paused || files.blocked || (!text.trim() && !files.availableCount)) return
     setQueueError('')
-    const pinnedNodeId = petChat?.reference?.nodeId
-    const pinnedWireSide = petChat?.reference?.wireSide
-    const canvas = useGenerationCanvasStore.getState()
-    // Removing the card excludes an unchanged selection of that same node.
-    // A new deliberate selection restores normal canvas context.
-    const selectedNodeIds = petChat?.releasedSelection === canvas.selectedNodeIds ? []
-      : petNodeSelection(petChat?.reference, { projectId, canvasId }, canvas)
+    const history = useGenerationCanvasStore.getState().generationAiMessages
+    const { independent, notice, operationCanvasId } = conversationScope({ text, canvasId, history, fresh: !!files.availableCount,
+      previousCanvasId: useProjectCanvasStore.getState().previousCanvasId,
+      hasSelection: !!reference || !!canvasSelection().length })
+    if (notice) { setQueueError(notice); return }
+    const chat = !!independent
+    const explicitNodes = chat || operationCanvasId ? undefined
+      : promptSelection(text, useGenerationCanvasStore.getState().nodes, canvasSelection())
+    const linked = chat || operationCanvasId || explicitNodes ? undefined : reference
+    const pinnedNodeId = linked?.nodeId
+    const pinnedWireSide = linked?.wireSide
+    const pinnedReferenceId = linked?.referenceId
+    const selectedNodeIds = chat || operationCanvasId ? [] : linked ? petNodeSelection(linked, { projectId, canvasId }, useGenerationCanvasStore.getState()) : explicitNodes ?? canvasSelection()
     if (!selectedNodeIds) { setQueueError('引用的节点已经移除，请重新选择。'); return }
+    const target = { pinnedNodeId, pinnedWireSide, pinnedReferenceId, selectedNodeIds, operationCanvasId, ...(chat && { independent: true as const }) }
     if (!readConnection().turn && !queue.rows.length) {
-      submit(text, undefined, true, undefined, undefined, { pinnedNodeId, pinnedWireSide, selectedNodeIds })
+      submit(text, undefined, true, undefined, undefined, target)
       return
     }
     try {
       const attachments = sanitizeCanvasAttachments(files.snapshot())
+      if (doubaoChatAttachmentError(native ? agent : undefined, attachments)) return
       const prior = queue.rows.at(-1)
-      const history = useGenerationCanvasStore.getState().generationAiMessages
-      const skill = messageWritingSkill(text, options.skills, skillId, prior ? [...history.slice(-1), { role: 'user', content: prior.text }] : history)
+      const skill = messageWritingSkill(text, options.skills, skillId, chat || operationCanvasId ? [] : prior ? [...history.slice(-1), { role: 'user', content: prior.text }] : history)
       queue.enqueue(text.trim() ? text : '请查看这些附件。', { attachments,
         ...(skill ? { nativeSkill: { id: skill.id, name: canvasSkillName(skill) } } : {}),
-        ...(native ? { model: selectedModel, reasoningEffort, contextWindow } : { hermesModel: hermesOptions.choice }), selectedNodeIds, pinnedNodeId, pinnedWireSide },
+        ...(native ? { model: selectedModel, reasoningEffort, contextWindow } : { hermesModel: hermesOptions.choice }), ...target },
         lastQuestionTime(history.at(-1), canvasId))
       files.consume(attachments)
       consumeSelection(selection)
@@ -352,12 +379,15 @@ export default function CanvasAssistantPanel({ onCollapsedChange, petFocus, petC
         getActiveConversationId('generation') !== activeThreadId || getCanvasAssistantRole() !== roleId ||
         useProjectCanvasStore.getState().activeCanvasId !== canvasId) return false
     try {
+      const target = taskPin ? { pinnedNodeId: taskPin.nodeId, pinnedWireSide: taskPin.wireSide,
+        pinnedReferenceId: taskPin.referenceId, selectedNodeIds: [taskPin.nodeId] }
+        : { selectedNodeIds: canvasSelection() }
       if (readConnection().turn || queue.rows.length) {
         queue.enqueue(text, { ...(canvasChoice && { canvasChoice }),
           ...(native ? { model: selectedModel, reasoningEffort, contextWindow } : { hermesModel: hermesOptions.choice }),
-          selectedNodeIds: useGenerationCanvasStore.getState().selectedNodeIds },
+          ...target },
           lastQuestionTime(useGenerationCanvasStore.getState().generationAiMessages.at(-1), canvasId))
-      } else if (!submit(text, undefined, false, undefined, canvasChoice)) return false
+      } else if (!submit(text, undefined, false, undefined, canvasChoice, target)) return false
       setQueueError('')
       return true
     } catch (error) {
@@ -426,16 +456,25 @@ export default function CanvasAssistantPanel({ onCollapsedChange, petFocus, petC
     const next = canvasAssetFeedback(row.text, canvas.nodes, row.selectedNodeIds ?? canvas.selectedNodeIds, canvasId, question, history, row.canvasChoice)
     if (turn.assetCard) {
       if (!next || next.mode === 'inspect' || next.mode === 'directions') return true
-      if ((next.mode === 'cardWrite') !== (turn.assetFeedback === 'cardWrite')) return true
+      if (next.mode !== turn.assetFeedback) return true
       const targets = feedbackCardCandidates(turn.assetCard.directory, next.requests, turn.assetCard.id)
       return targets.length !== 1 || targets[0].id !== turn.assetCard.id
     }
-    return next?.mode === 'cardDraft' || next?.mode === 'cardWrite' ||
+    return next?.mode === 'cardDraft' || next?.mode === 'cardWrite' || next?.mode === 'cardGenerate' ||
       !!(turn.assetFeedbackNodeId && next?.target && turn.assetFeedbackNodeId !== next.target.id)
   }
   const queueAction = (row: CanvasQueuedMessage, target = currentTarget) => {
     const turn = connection.turn
     if (!turn) return {}
+    if (turn.operationCanvasId || row.operationCanvasId || previousOperation(row.text))
+      return { reason: '跨画布任务将在当前回复结束后单独核对目标画布' }
+    if (turn.assetFeedback === 'independent' || row.independent ||
+        !row.canvasChoice && !row.attachmentAction && independentTask({ text: row.text, canvasId, history: [] }))
+      return { reason: '独立任务将在当前回复结束后单独发送' }
+    if (canvasImageRequest(row.text) || explicitImageContinuation(row.text))
+      return { reason: '本轮结束后将单独核对目标图片和操作范围' }
+    if (!row.attachments?.length && !row.attachmentAction && canvasScriptRequest(row.text))
+      return { reason: t('generationCommon.scriptScene.waiting') }
     const reason = queuedInputError(row, turn.codexSelection, target ?? undefined)
     if (reason && turn.codexSelection) return { reason }
     if (needsFreshScope(row, turn)) return { fresh: true }
@@ -465,7 +504,10 @@ export default function CanvasAssistantPanel({ onCollapsedChange, petFocus, petC
       return
     }
     if (!turn) {
-      if (!submit(row.text, row)) queue.restore(row.id, row.state, row.error)
+      if (!submit(row.text, row)) {
+        queue.restore(row.id, row.state, row.error)
+        setQueueError('消息仍在队列中。请先处理最新问题，或核对原画布和助手连接后重试。')
+      }
       return
     }
     const commit = turn.prepareFollowup(row)
@@ -500,12 +542,17 @@ export default function CanvasAssistantPanel({ onCollapsedChange, petFocus, petC
     && !connection.turn && queue.rows.every(row => row.state === 'held')
   const canAnswer = !preview && !paused && !backgroundThread
   const pendingLabel = busy ? native ? nativeStatus : runtimeStatus || undefined : undefined
-  const shotPicker = shotRequest && <ShotBlockingQuestion key={skillScopeKey + ':' + canvasId + ':' + shotRequest.messageId + ':' + shotRequest.question.id}
+  const shotKey = shotRequest && JSON.stringify([skillScopeKey, canvasId, shotRequest.messageId, shotRequest.question.id])
+  const controls = useShotBlockingControls(!collapsed || delivery.present ? shotKey : undefined)
+  const shotPicker = shotRequest && <ShotBlockingQuestion key={shotKey} controls={controls}
     spec={shotRequest.spec} before={shotRequest.before} after={shotRequest.after} disabled={paused || queuedShotChoice}
     onChoose={chooseShotModel} onLater={!shotRequest.after.length && !shotRequest.question.answer && shotRequest.question.options.some(o => o.id === 'later')
       ? () => answerQuestion(shotRequest.messageId, shotRequest.question.id, 'later') : undefined}/>
   const showReply = (message: WorkbenchAiMessage, index: number, compact = false) => (
-    <CanvasAssistantMessage key={message.id} message={message} projectId={projectId} canvasId={canvasId} compact={compact}
+    <CanvasAssistantMessage key={message.id} projectId={projectId} canvasId={canvasId} compact={compact}
+      request={visibleMessages[index - 1]?.canvasRequest}
+      message={!native && message.status === 'error' && message.content.trim() === 'RUNTIME_DOWNLOAD_REQUIRED'
+        ? { ...message, content: t('portableRuntime.canvasPreviousError') } : message}
       questionLast={!!floating && questions.some(q => q.message === message)}
       pendingLabel={message.status === 'pending' || message.status === 'streaming' ? pendingLabel : undefined}
       attachmentReply={!!visibleMessages[index - 1]?.attachments?.length}
@@ -515,20 +562,22 @@ export default function CanvasAssistantPanel({ onCollapsedChange, petFocus, petC
       onQuestionFreeText={!compact && canAnswer && index > lastUserIndex ? focusComposer : undefined} />
   )
   function resumePet() {
-    if (petActor?.isConnected && onPetOpen) onPetOpen(petActor)
+    if (!collapsed) focusComposer()
+    else if (petActor?.isConnected && onPetOpen) onPetOpen(petActor)
     else setCollapsed(false)
   }
 
-  if (collapsed && pet) {
+  function renderDelivery() {
     if (!delivery.present || !petActor?.isConnected || !tail) return null
     if (delivery.minimized) return <PetPendingChoice actor={petActor} restore={delivery.restore}
       count={questions.length === 1 && !shotPicker ? questions[0].question.options.length : undefined} />
     // A compact ticket must never cover a fee notice, a failed step or a
     // specialized model picker that needs the complete message controls.
     const single = !shotPicker && canAnswer && !queueError && questions.length === 1 &&
-      !questions[0].message.canvasActivity?.some(a => a.kind === 'notice' || a.status === 'error') ? questions[0] : undefined
+      !questions[0].message.canvasActivity?.some(a => a.kind === 'notice' || a.status === 'error' || isCanvasWritingQuestion(a)) ? questions[0] : undefined
     return <PetReply key={choiceKey ?? tail.id} actor={petActor} phase={delivery.phase} close={delivery.close}
-      open={resumePet} expand={() => setCollapsed(false)} restored={delivery.restored}
+      open={resumePet} expand={() => setCollapsed(false)} restored={delivery.restored || !collapsed}
+      surface={floating ? 'chat' : collapsed ? 'canvas' : 'sidebar'}
       choice={single && { question: single.question, choose: id => answerQuestion(single.message.id, single.question.id, id) }}
       copyText={delivery.phase === 'done' && !shotPicker && !tail.canvasActivity?.some(isCanvasWritingQuestion)
         ? canvasToolReply(tail.content, false).text : undefined}>
@@ -538,6 +587,7 @@ export default function CanvasAssistantPanel({ onCollapsedChange, petFocus, petC
       {queueError && <p className="canvas-assistant__native-error" role="alert">{queueError}</p>}
     </PetReply>
   }
+  if (collapsed && pet) return renderDelivery()
   if (collapsed) return <aside className="generation-canvas-v2-assistant" data-collapsed="true" {...fileDrop}>
     <WorkbenchButton className="generation-canvas-v2-assistant__launcher" onClick={() => setCollapsed(false)}><OxlycAILabel markSize={18} wordSize={13} suffix="AI" suffixVariant="dot" /></WorkbenchButton>
   </aside>
@@ -548,7 +598,8 @@ export default function CanvasAssistantPanel({ onCollapsedChange, petFocus, petC
     else setCollapsed(true)
   }
   const actionFiles = floating ? draftFiles : files.blocked ? [] : files.snapshot()
-  const pin = files.availableCount ? undefined : petChat?.reference?.nodeId
+  const pin = files.availableCount ? undefined : reference?.nodeId
+  const attachmentError = doubaoChatAttachmentError(native ? agent : undefined, actionFiles)
   const documentReceived = floating && (actionFiles.some(isCanvasPromptDocument) ||
     pin && isScriptDocumentNode(useGenerationCanvasStore.getState().nodes.find(n => n.id === pin)))
   const sendAction = (label: string, request?: AttachmentRequest) => {
@@ -557,20 +608,21 @@ export default function CanvasAssistantPanel({ onCollapsedChange, petFocus, petC
       useProjectCanvasStore.getState().activeCanvasId !== canvasId) return
     setQueueError('')
     try {
-      if (pin && !petNodeSelection(petChat?.reference, { projectId, canvasId }, useGenerationCanvasStore.getState()))
+      if (pin && !petNodeSelection(reference, { projectId, canvasId }, useGenerationCanvasStore.getState()))
         throw new Error('引用的节点已经移除，请重新选择。')
       // A shortcut owns just its inputs. It never borrows a draft, the next
       // message's Skill, an unrelated selection or the previous script.
       const target = { ...request, selectedNodeIds: pin ? [pin] : [], pinnedNodeId: pin,
-        pinnedWireSide: pin ? petChat?.reference?.wireSide : undefined }
+        pinnedWireSide: pin ? reference?.wireSide : undefined, pinnedReferenceId: pin ? reference?.referenceId : undefined }
       if (readConnection().turn || queue.rows.length) {
         const attachments = sanitizeCanvasAttachments(request?.attachments)
+        const reason = doubaoChatAttachmentError(native ? agent : undefined, attachments)
+        if (reason) throw new Error(reason)
         queue.enqueue(label, { ...target, attachments,
           ...(native ? { model: selectedModel, reasoningEffort, contextWindow } : { hermesModel: hermesOptions.choice }) },
           lastQuestionTime(useGenerationCanvasStore.getState().generationAiMessages.at(-1), canvasId))
         files.consume(attachments)
       } else if (!submit(label, undefined, false, undefined, undefined, target)) return
-      if (pin) petChat?.release()
     } catch (error) { setQueueError(error instanceof Error ? error.message : String(error)) }
   }
   const en = i18n.language.startsWith('en')
@@ -598,37 +650,43 @@ export default function CanvasAssistantPanel({ onCollapsedChange, petFocus, petC
       onPick={value => value === 'hermes' ? updatePreferences({ mode: 'hermes' }) : updatePreferences({ mode: 'native', agent: value })}
       phase={delivery.phase === 'done' ? 'idle' : delivery.phase}
       cue={busy && !choiceKey && scriptRequest?.taskId ? 'script' : delivery.cue} onClose={closeChat}
-      onChoices={choiceKey ? scrollToBottom : undefined} onExpand={() => setCollapsed(false)} /> : <CanvasAssistantHeader disabled={options.importing || !!options.deleting}
+      onChoices={choiceKey ? () => { delivery.restore(); scrollToBottom() } : undefined} onExpand={() => setCollapsed(false)} /> : <CanvasAssistantHeader disabled={options.importing || !!options.deleting}
       portrait={pet && <PetPortrait busy={busy} writing={hasDraft} answered={visibleMessages.at(-1)?.status === 'done'} />}
       doubaoAccount={doubaoAccount} doubaoAccountSwitching={switchingDoubaoAccount}
       projectId={projectId} roleId={roleId} mode={preferences.mode} agent={agent} onModeChange={mode => updatePreferences({ mode })}
+      accountActions={native && <CanvasAccountAction key={agent} agent={agent} setup={clientSetup} picker
+        signedIn={!!options.runtime?.loggedIn} busy={!!connection.turn} checking={options.loading || options.refreshing} />}
       connectionSettings={native ? <CanvasConnectionSettings agent={agent} name={agentName} status={nativeStatus} loading={options.loading} refreshing={options.refreshing} checkingClients={clientSetup.checking}
-        capabilityNote={options.runtime?.capabilityNote}
+        capabilityNote={options.runtime?.capabilityNote} setup={clientSetup} signedIn={!!options.runtime?.loggedIn} busy={!!connection.turn}
         onRefresh={() => { void clientSetup.refresh(); refreshModels() }} /> : undefined}
       onAgentChange={agent => updatePreferences({ mode: 'native', agent })}
-      onNewConversation={() => { selectSkill(''); petChat?.release(); startNewConversation('generation', doubaoAccount) }} onCollapse={closeChat} onPreviewHistory={setPreview} />}
+      onNewConversation={() => { selectSkill(''); startNewConversation('generation', doubaoAccount) }} onCollapse={closeChat} onPreviewHistory={setPreview} />}
     {accountSwitch.message ? <div className="canvas-assistant__archive-note">
       <span role="status">{accountSwitch.message}</span>
       {accountSwitch.retry && <button type="button" onClick={refreshAccount}>重新同步账号</button>}
     </div> : null}
     {preview ? <div className="canvas-assistant__archive-note">以前的聊天保留原样，仅供查看。<button type="button" onClick={() => setPreview(null)}>返回画布助手</button></div> : null}
-    {!preview && pendingAppend?.scope === skillScopeKey && <section className="canvas-assistant__blocking-task" aria-label="续接全剧资产分析">
-      <div><strong>续接全剧资产分析</strong><small>输入框里已有草稿，可把续接消息加在末尾。</small></div>
-      <button type="button" disabled={inputDisabled} onClick={() => {
+    {!preview && pendingAppend?.scope === skillScopeKey && <section className="canvas-assistant__blocking-task" aria-label={t(pendingAppend.source ? 'creationAi.studio.writeScene' : 'creationAi.studio.resumeAssets')}>
+      <div><strong>{t(pendingAppend.source ? 'creationAi.studio.writeScene' : 'creationAi.studio.resumeAssets')}</strong><small>{pendingAppend.source ? pendingAppend.prompt : t('creationAi.studio.appendHint')}</small></div>
+      {pendingAppend.source ? <button type="button" disabled={paused || !!connection.turn} onClick={() => {
+        // Existing text, attachments and skills belong to the user's separate draft.
+        if (submit(pendingAppend.prompt, undefined, false, undefined, undefined, { selectedNodeIds: [] })) setPendingAppend(undefined)
+      }}>{t('creationAi.studio.sendScene')}</button> : <button type="button" disabled={inputDisabled} onClick={() => {
         const draft = getDraft()
         setDraft(draft.trim() ? draft + '\n\n' + pendingAppend.prompt : pendingAppend.prompt)
         setPendingAppend(undefined)
         composerRef.current?.querySelector('textarea')?.focus()
-      }}>追加到当前草稿</button>
-      <button type="button" onClick={() => setPendingAppend(undefined)}>保留原草稿</button>
+      }}>{t('creationAi.studio.append')}</button>}
+      <button type="button" onClick={() => setPendingAppend(undefined)}>{t('creationAi.studio.keepDraft')}</button>
     </section>}
     {blockingTask && !preview && <BlockingAssistantTaskCard task={blockingTask} assistant={native ? agentName : 'Hermes'}
       disabled={paused || !!connection.turn} send={task => submit(task, undefined, false)} />}
+    {floating && choiceKey && <div data-pet-choice-slot="" />}
     <div className="canvas-assistant__body">
     <div className="canvas-assistant__conversation">
     <div className="canvas-assistant__messages" ref={scrollRef}>
       {!preview && projectId ? <CanvasAssistantProductionStatus projectId={projectId} /> : null}
-      {!visibleMessages.length && pet && !floating && !petChat?.reference && !preview && !blockingTask &&
+      {!visibleMessages.length && pet && !floating && !reference && !preview && !blockingTask &&
         <PetGreeting copy={pet} hasDraft={hasDraft} />}
       {!visibleMessages.length && !pet && !preview && !blockingTask &&
         <OxlycAILabel className="canvas-assistant__idle-mark" markSize={28} wordSize={19} suffixVariant="dot" />}
@@ -643,28 +701,32 @@ export default function CanvasAssistantPanel({ onCollapsedChange, petFocus, petC
     {showScrollToBottom ? <button type="button" className="canvas-assistant__latest" onClick={scrollToBottom} aria-label="回到最新消息">↓ 最新消息</button> : null}
     </div>
     <div className="canvas-assistant__writing-pane">
-    {petChat?.reference && !preview && <PetReference id={petChat.reference.nodeId} release={petChat.release} />}
+    {reference && !preview && <PetReference id={reference.nodeId} release={() => { release(); setQueueError('') }} />}
     {!preview ? <CanvasAssistantQueue key={queue.scope} rows={queue.rows} busy={!!connection.turn} canSteer={canSteer}
       interrupt={canSteer && connection.steerMode === 'interrupt'} paused={paused} queueAction={queueAction}
       getChoice={queuedChoice}
       onSend={id => { void sendQueued(id) }} onDelete={discardQueuedMessage} onEditStart={queue.startEdit}
       onEdit={queue.edit} onEditCancel={queue.cancelEdit} /> : null}
     {background && !preview ? <div role="status" className="canvas-assistant__archive-note">{runningScene ? `场次 ${runningScene}` : '原会话'} 的助手正在处理，新消息将排队。</div> : null}
-    {queueError ? <p className="canvas-assistant__native-error" role="alert">{queueError}</p> : null}
-    {!preview ? <CanvasDraftComposer formRef={composerRef} draftScope={skillScopeKey} subscribe={subscribeDraft} getDraft={getDraft} busy={busy} paused={paused} inputDisabled={inputDisabled} onDraftChange={setDraft} onSubmit={() => sendDraft(getDraft())}
+    {queueError || (!preview && attachmentError) ? <p className="canvas-assistant__native-error" role="alert">{queueError || attachmentError}</p> : null}
+    {!preview && roleReady && conversationsReady && <CanvasAssistantScope projectId={projectId} canvasId={canvasId}
+      messages={visibleMessages} turn={connection.turn} getDraft={getDraft} subscribe={subscribeDraft}
+      linked={!!reference} fresh={!!files.availableCount} en={en} />}
+    {!preview ? <CanvasDraftComposer formRef={composerRef} draftScope={skillScopeKey} subscribe={subscribeDraft} getDraft={getDraft} busy={busy} paused={paused || !!attachmentError} inputDisabled={inputDisabled} onDraftChange={setDraft} onSubmit={() => sendDraft(getDraft())}
       attachmentInput={files} attachmentScope={roleReady ? { projectId, canvasId } : undefined}
-      suggestions={!files.blocked && (pin || actionFiles.length > 0) && actionFiles.length === files.availableCount &&
+      suggestions={!attachmentError && !files.blocked && (pin || actionFiles.length > 0) && actionFiles.length === files.availableCount &&
         <CanvasAttachmentActions key={JSON.stringify([skillScopeKey, pin, ...actionFiles.map(file => file.id)])}
           projectId={projectId} canvasId={canvasId} en={en} disabled={paused || !activeThreadId}
           files={actionFiles} pin={pin} send={sendAction} skills={options.skills} error={options.error}
           importing={options.importing} importSkill={options.importSkill}
           fallback={pin && <PetNodeIdeas id={pin} disabled={paused} pick={chooseIdea} />} />}
-      placeholder={floating?.reference?.wireSide ? t('generationCommon.scriptDocument.linked') :
+      placeholder={taskPin?.wireSide ? t('generationCommon.scriptDocument.linked') :
         documentReceived ? t('generationCommon.scriptDocument.received') :
         pet?.placeholder ?? (native ? `和 ${agentName} 对话，或让它处理当前画布…` : undefined)}
       hint="任务默认授权执行 · 消耗额度时会提示"
       onStop={() => { queue.hold('当前回复已停止，点击立刻发送继续。'); if (connection.turn?.scope === queue.scope) connection.turn.cancel() }}
       notice={native ? !floating && nativeNotice : <>
+        <HermesRuntimeNotice runtime={hermesRuntime} />
         {hermesMessage && <p className="canvas-assistant__native-error" role="alert">{hermesMessage}</p>}
         {options.error && <p className="canvas-assistant__native-error" role="alert">{options.error}</p>}
       </>}
@@ -695,5 +757,9 @@ export default function CanvasAssistantPanel({ onCollapsedChange, petFocus, petC
     </div>
     </div>
   </aside>
-  return floating ? <PetDialog actor={floating.actor} close={closeChat} history={!!visibleMessages.length || !!blockingTask}>{panel}</PetDialog> : panel
+  return <>
+    {floating ? <PetDialog actor={floating.actor} close={closeChat} history={!!visibleMessages.length || !!blockingTask}
+      hasAttachment={!!reference || files.attachments.length > 0}>{panel}</PetDialog> : panel}
+    {choiceKey && renderDelivery()}
+  </>
 }

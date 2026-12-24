@@ -138,7 +138,7 @@ async function runChecks() {
   const addBox = await expanded.locator('[data-add-asset]').boundingBox(), pickerBox = await picker.boundingBox()
   assert.equal(await picker.getAttribute('data-placement'), 'right')
   assert.ok(Math.abs(pickerBox.x - addBox.x - addBox.width - 4) < 1 && Math.abs(pickerBox.y - addBox.y) < 1, JSON.stringify({ addBox, pickerBox }))
-  assert.equal((await picker.locator('[data-asset-picker-item]').first().boundingBox()).width, 96)
+  assert.ok((await picker.locator('[data-asset-picker-item] .rp-thumb').first().boundingBox()).width >= 96)
   await page.waitForFunction(() => {
     const img = document.querySelector('[data-asset-picker-popover] [data-asset-picker-item] img')
     return img?.complete && Math.max(img.naturalWidth, img.naturalHeight) >= img.getBoundingClientRect().width * devicePixelRatio - 1

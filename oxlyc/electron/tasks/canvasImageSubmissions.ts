@@ -60,7 +60,15 @@ export async function queryCanvasImageSubmission(payload: Record<string, unknown
   const receipt = JSON.parse(fs.readFileSync(file, 'utf8')) as Receipt
   const { result, vendor, nodeId, modelKey, sceneName, nodeTitle } = receipt
   if (nodeId !== payload.nodeId) throw new Error('图片回执与节点不匹配')
-  if (result.status === 'succeeded' || result.status === 'failed') return { result, vendor }
+  if (result.status === 'failed') return { result, vendor }
+  if (result.status === 'succeeded') {
+    if (vendor !== 'doubao-native-image' || !result.id.startsWith('media-')) return { result, vendor }
+    const { absolutePathFromLocalAssetUrl } = await import('../assets/localAssetFile')
+    if (result.assets.length && result.assets.every(asset => absolutePathFromLocalAssetUrl(asset.url, String(payload.projectId)))) {
+      return { result, vendor }
+    }
+    // The project copy disappeared. Ask the original local job for its verified output.
+  }
   if (result.id === id) {
     if (!pending.has(file)) throw new Error('供应商尚未返回可查询的任务号，请在平台核对该次提交')
     return { result, vendor }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { importDramaMasterTable } from './model'
+import { assetNeedsWriting, importDramaMasterTable } from './model'
 
 function catalog(...names: string[]) {
   return names.map(name => [name, '', name + ' 的完整提示词'])
@@ -38,6 +38,24 @@ function lastBus() {
 }
 
 describe('drama master table import', () => {
+  it('reads inventory changes when edit_prompt is blank, without relaxing full table validation', () => {
+    const data = lastBus()
+    const wet = '林岚（湿发湿袖）'
+    const load = (edit_prompt: string, changes: string | string[], analysis = true) =>
+      importDramaMasterTable({ ...data, look_edits: { ...data.look_edits, [wet]: {
+        source_asset: '林岚（灰色雨衣）', edit_prompt, changes,
+      } } }, undefined, analysis).assets.find(a => a.canonicalName === wet)!
+    expect(() => load('', '打湿额发', false)).toThrow('.edit_prompt')
+    data.assets.人物资产[1][2] = '原有定妆词'
+    expect(load('', '打湿额发').prompt).toBe('原有定妆词')
+    data.assets.人物资产[1][2] = ''
+    const draft = load('  ', '有｜打湿额发')
+    expect(draft).toMatchObject({ prompt: '', sourcePrompt: '', dependencies: [{ editPrompt: '打湿额发' }] })
+    expect(assetNeedsWriting(draft)).toBe(true)
+    expect(load('保留完整编辑指令', '打湿额发').dependencies[0].editPrompt).toBe('保留完整编辑指令')
+    expect(load('', ['无', '同上', ' ', '待确认']).dependencies[0].editPrompt).toBe('')
+  })
+
   it('imports four indexed scenes, nine production assets, shared references and an empty shot from 末班车', () => {
     const d = importDramaMasterTable(JSON.stringify(lastBus()))
     expect(d.scenes).toHaveLength(4)

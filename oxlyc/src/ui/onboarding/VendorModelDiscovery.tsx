@@ -11,10 +11,11 @@ import { ElevenLabsControls } from '../../workbench/music/ElevenLabsControls'
 import { IconRefresh } from '@tabler/icons-react'
 import { notifyModelOptionsRefresh } from '../../config/modelCatalogCache'
 
-export function VendorModelDiscovery({ vendorKey, vendorName, onChanged }: {
+export function VendorModelDiscovery({ vendorKey, vendorName, onChanged, disabled }: {
   vendorKey: string
   vendorName: string
   onChanged: () => void
+  disabled?: boolean
 }): JSX.Element {
   const { t } = useTranslation()
   const [opened, setOpened] = React.useState(false)
@@ -104,7 +105,7 @@ export function VendorModelDiscovery({ vendorKey, vendorName, onChanged }: {
   }
 
   const close = () => { if (!saving) { ++request.current; setFetching(false); setOpened(false) } }
-  if (vendorKey === 'elevenlabs') return <ElevenLabsControls onChanged={onChanged} />
+  if (vendorKey === 'elevenlabs') return <ElevenLabsControls disabled={disabled} onChanged={onChanged} />
   return <>
     <DesignButton variant="light" leftSection={<IconRefresh size={14} />} onClick={() => { setOpened(true); if (!run || isAdapterRunTerminal(run.stage)) { setRun(null); setCandidates([]); setNextCursor(undefined); void scan() } }}>
       {t('onboardingProviders.vendorCard.refreshModels')}

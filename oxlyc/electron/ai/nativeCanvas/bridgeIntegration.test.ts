@@ -1,5 +1,5 @@
 import http from 'node:http'
-import type { AddressInfo } from 'node:net'
+import { listenCanvasRelay } from './listenCanvasRelay'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createCanvasMcpClient, type CanvasMcpResult } from './mcpClient'
 import { withCanvasDirectory } from './canvasDirectory'
@@ -9,7 +9,8 @@ import { createMcpProtocol } from '../../capabilityCore/mcpProtocol'
 import { dispatch } from '../../capabilityCore/dispatcher'
 import { addNodes, connectNodes, emptyCanvasSnapshot, type CanvasSnapshot } from '../../capabilityCore/canvasGraph'
 import { beginCanvasAssistantTurn, canvasTurnScopeToken, CANVAS_ASSISTANT_MCP_PATH,
-  scopedCanvasParams, verifyCanvasScopeToken, observeCanvasAssistantCall } from '../../capabilityCore/canvasAssistantScope'
+  scopedCanvasParams, verifyCanvasScopeToken, observeCanvasAssistantCall, resolveCanvasRequest } from '../../capabilityCore/canvasAssistantScope'
+import { CANVAS_INTENT_METHOD, CANVAS_INTENT_TOOL, type CanvasEffect } from '../../shared/canvasRequestIntent'
 import type { CanvasChatActivity } from '../../shared/canvasChat'
 import { CANVAS_ASSISTANT_METHODS } from '../../shared/canvasAssistant'
 import type { ProjectGateway } from '../../capabilityCore/gateway'
@@ -23,7 +24,7 @@ vi.mock('../../capabilityCore/crewHandoff', () => ({ readCrewInput: vi.fn() }))
 vi.mock('../../capabilityCore/crewWork', () => ({ crewWork: vi.fn() }))
 
 const scope = { projectId: 'bridge-project', canvasId: 'bridge-canvas' }
-const releases: Array<() => void> = []
+let release: (() => void) | undefined
 let server: http.Server
 let snapshot: CanvasSnapshot
 let nodeIds: string[]
@@ -51,6 +52,20 @@ async function rawRequest(method: string, params: unknown = {}, bearer = token) 
   return { status: response.status, body: await response.json() as { result?: CanvasMcpResult & { tools?: Array<{ name: string; inputSchema: { required?: string[] } }> }; error?: unknown } }
 }
 
+function beginTurn(message?: string) {
+  release?.()
+  release = beginCanvasAssistantTurn({ ...scope, message, agent: 'codex' }, activity => activities.push(activity))
+  token = canvasTurnScopeToken(scope)
+  client = createCanvasMcpClient(scope, controller.signal)
+}
+
+async function reviewTurn(userQuote: string, target: string, effects: CanvasEffect[], ids?: string[]) {
+  beginTurn(userQuote)
+  const result = await client.callTool(CANVAS_INTENT_TOOL, { userQuote, target, effects, nodeIds: ids })
+  expect(result.isError, result.content?.[0]?.text).not.toBe(true)
+  expect(textResult(result)).toMatchObject({ status: 'ready', target, effects, ...(ids && { nodeIds: ids }) })
+}
+
 beforeEach(async () => {
   calls.length = 0; activities.length = 0; readBarrier = undefined; measurements = undefined; applied.mockReset(); runTask.mockClear()
   const built = addNodes(emptyCanvasSnapshot(), [
@@ -75,8 +90,6 @@ beforeEach(async () => {
     }, apply: applied,
     confirmSpend: async () => { throw new Error('Paid work is not part of this integration') }, confirmPlan: async () => true,
   }
-  releases.push(beginCanvasAssistantTurn(scope, activity => activities.push(activity)))
-  token = canvasTurnScopeToken(scope)
   controller = new AbortController()
   server = http.createServer((request, response) => {
     response.setHeader('connection', 'close')
@@ -92,8 +105,10 @@ beforeEach(async () => {
       const protocol = createMcpProtocol({
         send: frame => response.end(JSON.stringify(frame)), isAppOpen: () => true, allowedMethods: CANVAS_ASSISTANT_METHODS, canvasTaskAuthorization: true,
         invoke: async (method, args) => {
-          const params = scopedCanvasParams(signedScope, method, args)
+          const params = scopedCanvasParams(signedScope, method, { ...args, canvasIntentCheck: true })
           calls.push({ method, params })
+          if (method === CANVAS_INTENT_METHOD)
+            return observeCanvasAssistantCall(signedScope, method, params, async () => resolveCanvasRequest(params))
           return observeCanvasAssistantCall(signedScope, method, params, () => dispatch(method, params, { runTask, makeGateway: projectId => {
             if (projectId !== scope.projectId) throw new Error('Unexpected project gateway')
             return gateway
@@ -103,14 +118,14 @@ beforeEach(async () => {
       protocol.handleIncoming(JSON.parse(Buffer.concat(chunks).toString()))
     })().catch(error => { response.writeHead(500); response.end(JSON.stringify({ error: { message: String(error) } })) })
   })
-  await new Promise<void>((resolve, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', resolve) })
-  fixture.port = (server.address() as AddressInfo).port
-  client = createCanvasMcpClient(scope, controller.signal)
+  fixture.port = await listenCanvasRelay(server, new AbortController().signal)
+  beginTurn()
 })
 
 afterEach(async () => {
   controller?.abort()
-  for (const release of releases.splice(0)) release()
+  release?.()
+  release = undefined
   if (server) await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()))
   fixture.port = 0
   expect(runTask).not.toHaveBeenCalled()
@@ -140,6 +155,7 @@ describe('native canvas production MCP bridge over local HTTP', () => {
     } finally {list.mockRestore()}
   })
   it('adapts the actual catalog and performs read/edit/read with host scope injection and an undo baseline', async () => {
+    await reviewTurn('修改待修改文本节点的正文并移动它', '待修改文本', ['edit', 'layout'], [nodeIds[0]])
     const tools = await client.listTools()
     expect(tools.map(tool => tool.name)).toEqual(expect.arrayContaining(['oxlyc_read_canvas', 'oxlyc_set_node_prompt', 'oxlyc_edit_canvas']))
     expect(tools.some(tool => tool.name === 'oxlyc_create_project' || tool.name === 'oxlyc_crew_work')).toBe(false)
@@ -191,8 +207,16 @@ describe('native canvas production MCP bridge over local HTTP', () => {
     expect(applied).not.toHaveBeenCalled()
   })
 
-  it('organizes a live snapshot through one authenticated request and reports the actual counts', async () => {
-    const client = createCanvasMcpClient(scope, controller.signal)
+  it('does not accept a signed turn in place of an explicit layout review', async () => {
+    beginTurn('整理整张画布的布局')
+    const result = await client.callTool('oxlyc_organize_canvas', {})
+    expect(result.isError).toBe(true)
+    expect(result.content?.[0].text).toContain(CANVAS_INTENT_TOOL)
+    expect(applied).not.toHaveBeenCalled()
+  })
+
+  it('organizes a live snapshot with a single reviewed edit and reports the actual counts', async () => {
+    await reviewTurn('整理整张画布的布局', '当前整张画布', ['layout'])
     snapshot.nodes[0].categoryId = 'cast'
     snapshot.nodes[1].categoryId = 'cast'
     snapshot.nodes[1].position = { x: 2467, y: 1699 }
@@ -204,12 +228,13 @@ describe('native canvas production MCP bridge over local HTTP', () => {
     expect(result).toMatchObject({ results: [{ mode: 'flow', categoryCounts: { cast: 2 }, lockedCount: 0, movedCount, overlapCount: 0 }] })
     expect(snapshot.nodes[0].position.x + 1350).toBeLessThan(snapshot.nodes[1].position.x)
     expect(snapshot).not.toHaveProperty('capabilityLayout')
-    expect(calls.map(call => call.method)).toEqual(['canvas.edit'])
+    expect(calls.map(call => call.method)).toEqual([CANVAS_INTENT_METHOD, 'canvas.edit'])
     expect(applied).toHaveBeenCalledOnce()
     expect(activities.at(-1)).toMatchObject({ toolName: 'oxlyc_organize_canvas', status: 'done', message: `已移动 ${movedCount} 个节点。` })
   })
 
   it.each(['legacy', 'editor'])('edits a node found by title without overwriting a newer manual %s edit', async mode => {
+    await reviewTurn('修改待修改文本节点的提示词', '待修改文本', ['edit'], [nodeIds[0]])
     // Older projects only have prompt. Today's editor updates contentJson independently.
     if (mode === 'legacy') delete snapshot.nodes[0].contentJson
     const found = textResult(await client.callTool('oxlyc_find_canvas_nodes', { query: '待修改文本' }))
@@ -233,6 +258,7 @@ describe('native canvas production MCP bridge over local HTTP', () => {
   })
 
   it('enforces locked nodes, rejects client and server scope escalation, and catches a switched canvas', async () => {
+    await reviewTurn('修改当前画布两个节点的提示词', '当前画布的两个节点', ['edit'], nodeIds)
     await client.listTools()
     snapshot.nodes[0].locked = true
     const before = structuredClone(snapshot)
@@ -256,9 +282,9 @@ describe('native canvas production MCP bridge over local HTTP', () => {
 
   it('cannot revive an old HTTP client after cancellation and a subsequent turn lease', async () => {
     await client.listTools()
-    releases[0]()
-    releases.push(beginCanvasAssistantTurn(scope))
-    const old = await client.callTool('oxlyc_set_node_prompt', { nodeId: nodeIds[0], prompt: '迟到的旧请求' })
+    const oldClient = client
+    await reviewTurn('更新待修改文本节点的提示词', '待修改文本', ['edit'], [nodeIds[0]])
+    const old = await oldClient.callTool('oxlyc_set_node_prompt', { nodeId: nodeIds[0], prompt: '迟到的旧请求' })
     expect(old.isError).toBe(true)
     expect(old.content?.[0].text).toContain('过期')
     expect(applied).not.toHaveBeenCalled()
@@ -270,6 +296,7 @@ describe('native canvas production MCP bridge over local HTTP', () => {
   })
 
   it('rejects an edit cancelled while the real dispatcher is awaiting the renderer snapshot', async () => {
+    await reviewTurn('修改待修改文本节点的提示词', '待修改文本', ['edit'], [nodeIds[0]])
     let reading!: () => void, completeRead!: () => void
     const hasStartedReading = new Promise<void>(resolve => { reading = resolve })
     const pendingRead = new Promise<void>(resolve => { completeRead = resolve })
@@ -277,7 +304,7 @@ describe('native canvas production MCP bridge over local HTTP', () => {
     const before = structuredClone(snapshot)
     const pendingEdit = client.callTool('oxlyc_set_node_prompt', { nodeId: nodeIds[0], prompt: '停止后不得写入' })
     await hasStartedReading
-    releases[0]()
+    release!()
     completeRead()
     const result = await pendingEdit
     expect(result.isError).toBe(true)

@@ -6,7 +6,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { withProductionFixture } from './productionFixture.mjs'
 
-await withProductionFixture('tests/ux/canvas-pet.fixture.tsx', 'canvas-pet-script', async (page, { base, output }) => {
+await withProductionFixture('tests/ux/canvas-pet-script.fixture.tsx', 'canvas-pet-script', async (page, { base, output }) => {
   page.setDefaultTimeout(9000)
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.emulateMedia({ reducedMotion: 'no-preference' })
@@ -47,9 +47,13 @@ await withProductionFixture('tests/ux/canvas-pet.fixture.tsx', 'canvas-pet-scrip
       const api = window.oxlycDesktop
       const audit = window.petTest
       audit.imports = []
-      api.assets.importFile = async ({ projectId, fileName }) => {
+      const files = new Map(), fallback = window.fetch
+      window.fetch = async (url, ...args) => files.has(url) ? new Response(files.get(url)) : fallback(url, ...args)
+      api.assets.importFile = async ({ projectId, fileName, bytes }) => {
         audit.imports.push({ projectId, fileName })
-        return { data: { url: 'oxlyc-local://asset/' + projectId + '/' + encodeURIComponent(fileName) } }
+        const url = 'oxlyc-local://asset/' + projectId + '/' + encodeURIComponent(fileName)
+        files.set(url, bytes)
+        return { data: { url } }
       }
       api.script = { extract: async (_, bytes) => {
         audit.text = new TextDecoder().decode(bytes)
@@ -107,6 +111,7 @@ await withProductionFixture('tests/ux/canvas-pet.fixture.tsx', 'canvas-pet-scrip
     await action.click()
     await page.waitForFunction(() => window.petTest.requests.length === 1)
     const req = await page.evaluate(() => window.petTest.requests[0])
+    assert.deepEqual(await page.evaluate(() => window.savedSceneNames), ['花园', '1-1', '1-2'])
     const instruction = req.message ?? req.prompt
     assert.match(instruction, /oxlyc_drama_analysis/)
     assert.match(instruction, /attachmentId/)
@@ -180,15 +185,18 @@ await withProductionFixture('tests/ux/canvas-pet.fixture.tsx', 'canvas-pet-scrip
       projectId: 'pet-test', taskId: 'a'.repeat(64), openSkill: false, openRewrite: false,
     })
     assert.equal(await page.locator('.pet-script-confirmed').count(), 0, 'Opening an analysis does not apply it')
-    await chat.getByRole('button', { name: '收起助手', exact: true }).click()
-    await chat.waitFor({ state: 'hidden' })
-    const source = await icon.boundingBox()
-    await page.mouse.move(source.x + source.width / 2, source.y + source.height / 2)
-    await page.mouse.down()
-    const target = await actor.boundingBox()
-    await page.mouse.move(target.x + target.width / 2, target.y + target.height / 2, { steps: 16 })
-    await page.mouse.up()
-    await action.waitFor()
+    const handOver = async () => {
+      await chat.getByRole('button', { name: '收起助手', exact: true }).click()
+      await chat.waitFor({ state: 'hidden' })
+      const source = await icon.boundingBox()
+      await page.mouse.move(source.x + source.width / 2, source.y + source.height / 2)
+      await page.mouse.down()
+      const target = await actor.boundingBox()
+      await page.mouse.move(target.x + target.width / 2, target.y + target.height / 2, { steps: 16 })
+      await page.mouse.up()
+      await action.waitFor()
+    }
+    await handOver()
     assert.equal(await page.evaluate(() => window.petTest.requests.length), 1, 'A handoff does not submit a request')
     assert.deepEqual(await page.evaluate(id => window.petTest.snapshot().nodes.find(n => n.id === id).position, document.id),
       document.position, 'The icon stays in place')
@@ -207,18 +215,22 @@ await withProductionFixture('tests/ux/canvas-pet.fixture.tsx', 'canvas-pet-scrip
     await page.evaluate(() => window.petTest.finish('第二场也出现了铜钥匙。'))
     await chat.getByText('第二场也出现了铜钥匙。', { exact: true }).waitFor()
     console.log('PASS natural-language chat with existing script icon without any second upload')
+    assert.equal(await action.count(), 0, 'A one-turn drop must clear once answered')
     await page.emulateMedia({ reducedMotion: 'reduce' })
+    await handOver()
     await chat.getByRole('button', { name: '读剧本', exact: true }).click()
     await page.waitForFunction(() => window.petTest.requests.length === 3)
     const read = await page.evaluate(() => window.petTest.requests[2])
     assert.equal(read.attachments[0].url, original)
     assert.match(read.message ?? read.prompt, /nextOffset/)
+    assert.match(read.message ?? read.prompt, /分场建立视频提示词草稿/)
+    assert.equal(await page.evaluate(() => window.petTest.imports.length), 1)
     assert.doesNotMatch(read.message ?? read.prompt, /oxlyc_drama_analysis/)
     await ribbon.waitFor()
     await page.evaluate(() => window.petTest.finish('这是一把出现在两场戏中的铜钥匙。'))
     await ribbon.waitFor({ state: 'hidden' })
     assert.equal(await tray.count(), 0, 'Reading the script alone leaves the asset library alone')
-    console.log('PASS read-only script action under reduced motion, correct original and no card delivery')
+    console.log('PASS script handoff under reduced motion, original document, scene drafts and no card delivery')
   } catch (error) {
     await capture('failed')
     throw error

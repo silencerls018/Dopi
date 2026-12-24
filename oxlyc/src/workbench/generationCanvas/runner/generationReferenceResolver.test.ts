@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { resolveGenerationReferences } from './generationReferenceResolver'
+import { buildCatalogTaskRequest } from './catalogTaskActions'
 import type { GenerationCanvasEdge, GenerationCanvasNode } from '../model/generationCanvasTypes'
 
 function node(id: string, kind: string, url?: string): GenerationCanvasNode {
@@ -115,6 +116,20 @@ describe('resolveGenerationReferences — URL 优先级一致（#4 根因：prov
 })
 
 describe('resolveGenerationReferences — 图生图链只取直接参考，不递归串入祖先', () => {
+  it.each(['image', 'video'])('当前图片尚未落盘时，豆包 %s 连线不取旧图，提交前提示上游未就绪', (kind) => {
+    const source = node('a', 'image', 'data:image/png;base64,AA==')
+    source.history = [{ id: 'old', type: 'image', createdAt: 1, url: 'https://cdn/old.png' }]
+    const target = node('b', kind)
+    target.prompt = '其他不变'
+    target.meta = { modelVendor: 'doubao-native-' + kind, modelKey: kind === 'image' ? 'seedream-5.5' : 'seedance-2.0-fast' }
+    const references = resolveGenerationReferences(target, {
+      nodes: [source, target], edges: [{ id: 'ab', source: 'a', target: 'b', mode: 'reference' }],
+    })
+    expect(references.referenceImages).toEqual([])
+    expect(references.pendingMediaReference).toBe(true)
+    expect(() => buildCatalogTaskRequest(target, { references })).toThrow('豆包参考素材尚未就绪')
+  })
+
   it('A → B → C：C 只收到直接相连的 B，不把祖先 A 塞进参考数组', () => {
     const a = node('a', 'image', 'https://cdn/a.png')
     const b = node('b', 'image', 'https://cdn/b.png')

@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react'
 import { parseBreakdownReply } from './originalBreakdown'
 import { readStatePrompts } from './model'
+import { imagePromptBody } from './imagePromptBody'
 
 function deliveredStates(versions: unknown, category: string, name: string) {
   const specs = versions as Record<string, Record<string, { state_prompts?: unknown }>> | undefined
@@ -28,8 +29,7 @@ export function BreakdownDelivery({ text, raw }: { text?: string; raw?: Record<s
         <summary>{row.category} · {row.name}</summary>
         {row.states?.length ? row.states.map(state => <details key={state.label}>
           <summary>{state.label}</summary>
-          <p style={{ whiteSpace: 'pre-wrap' }}>{state.prompt}</p>
-          {state.negativePrompt && <p style={{ whiteSpace: 'pre-wrap' }}>负向提示词<br />{state.negativePrompt}</p>}
+          <p style={{ whiteSpace: 'pre-wrap' }}>{imagePromptBody(state)}</p>
           {state.editPrompt && state.editPrompt !== state.prompt && <p style={{ whiteSpace: 'pre-wrap' }}>参考图编辑词<br />{state.editPrompt}</p>}
         </details>) : <p style={{ whiteSpace: 'pre-wrap' }}>{row.prompt}</p>}
       </details>)}

@@ -17,9 +17,10 @@ import {
   MCP_APP_MIME_TYPE,
   OXLYC_LIVE_DRAFT_WIDGET_HTML,
 } from './mcpAppWidget'
+import { canvasFileTool } from '../shared/canvasFileTool'
 import { canvasResourceTools } from './mcpCanvasResources'
 import { buildToolResultPayload, canvasRejectionReceipt, TOOL_UI_RESOURCE } from './mcpCanvasResults'
-import { canvasControlActions, canvasNodeKinds, canvasZoomRange } from '../shared/canvasControl'
+import { canvasControlActions, canvasDraftCategoryField, canvasNodeKinds, canvasZoomRange } from '../shared/canvasControl'
 import { CREW_DELIVERY_HELP, CREW_ROLES } from './crewDeliveryContract'
 import { CANVAS_CREATIVE_SKILL_TOOL } from '../shared/canvasCreativeSkills'
 import { botDramaAnalysisCatalog, dramaAnalysisTool, DRAMA_ANALYSIS_METHOD } from '../shared/dramaAnalysisTool'
@@ -27,6 +28,7 @@ import { shotModelAskDescription, shotModelPickerSchema } from '../shared/shotMo
 import { assetPromptRewriteTool, botAssetPromptRewriteCatalog } from '../shared/assetPromptRewriteTool'
 import { organizeCanvasDescription, organizeCanvasTool } from '../shared/organizeCanvasTool'
 import { findCanvasNodesTool } from '../shared/findCanvasNodesTool'
+import { generationTaskTool } from '../shared/generationTaskTool'
 import { canvasIntentTool } from '../shared/canvasRequestIntent'
 import { CANVAS_CHAT_ATTACHMENT_TOOL } from '../shared/canvasAttachments'
 import { sceneCanvasTool } from '../shared/sceneCanvasTool'
@@ -53,6 +55,7 @@ export interface McpTransport {
   canvasCreativeSkills?: boolean
   /** Native-agent leases only; the trusted local reader supplies actual MCP content blocks. */
   canvasAttachments?: boolean
+  canvasFileDelivery?: boolean
   /** Only the authenticated canvas route sets this; dispatch still validates its live task lease. */
   canvasTaskAuthorization?: boolean
   /** Hermes counts MCP errors against the entire server. Checked canvas denials are operation receipts. */
@@ -74,7 +77,7 @@ const PROTOCOL_VERSION = '2025-11-25'
 /** 从 create_*_node 的参数里挑出生成参数（比例/分辨率/时长），只留非空项。 */
 function buildNodeParams(
   a: Record<string, unknown>,
-  picks: Array<{ key: string; target?: string; type?: 'number' | 'string' }>,
+  picks: ReadonlyArray<{ key: string; target?: string; type?: 'number' | 'string' }>,
 ): Record<string, unknown> | undefined {
   const params: Record<string, unknown> = {}
   for (const pick of picks) {
@@ -92,29 +95,18 @@ function buildNodeParams(
   return Object.keys(params).length ? params : undefined
 }
 
-/** 图片节点生成参数：画面比例 + 分辨率宽高（seed 等由 Hermes 可选透传）。 */
-function buildImageNodeParams(a: Record<string, unknown>): Record<string, unknown> | undefined {
-  return buildNodeParams(a, [
-    { key: 'aspectRatio', target: 'aspect_ratio', type: 'string' },
-    { key: 'width', type: 'number' },
-    { key: 'height', type: 'number' },
-  ])
-}
-
-/** 视频节点生成参数：画面比例 + 分辨率宽高 + 时长。 */
-function buildVideoNodeParams(a: Record<string, unknown>): Record<string, unknown> | undefined {
-  return buildNodeParams(a, [
-    { key: 'aspectRatio', target: 'aspect_ratio', type: 'string' },
-    { key: 'width', type: 'number' },
-    { key: 'height', type: 'number' },
-    { key: 'duration', type: 'number' },
-  ])
-}
+const imageParameters = [
+  { key: 'aspectRatio', target: 'aspect_ratio', type: 'string' },
+  { key: 'width', type: 'number' },
+  { key: 'height', type: 'number' },
+] as const
+const videoParameters = [...imageParameters, { key: 'duration', type: 'number' }] as const
 
 // 工具定义：name → { description, inputSchema(JSON Schema), method(能力核方法), build(args→params) }。
 const TOOLS = [
   canvasIntentTool,
   findCanvasNodesTool,
+  generationTaskTool,
   organizeCanvasTool,
   assetPromptRewriteTool,
   videoAssetCatalogTool,
@@ -124,6 +116,7 @@ const TOOLS = [
   sceneBlockingTool,
   botShotTool,
   ...canvasResourceTools,
+  canvasFileTool,
   dramaAnalysisTool,
   {
     name: 'oxlyc_crew_work',
@@ -192,7 +185,7 @@ const TOOLS = [
   },
   {
     name: 'oxlyc_read_canvas',
-    description: '读取画布。默认返回分页概览（正文仅60字摘要）；修改前必须传 nodeId 获取目标节点原文。长正文按 nextOffset→promptOffset 携带 version 续读并原样拼接，complete=true 后才可修改；写回后再次读取核对。无需读取本地缓存文件。',
+    description: '读取画布。默认返回分页概览（正文仅60字摘要）；修改前必须传 nodeId 获取目标节点原文。params 只包含已保存的常用生成参数（如 aspect_ratio、duration、width、height），缺项不代表模型默认值。长正文按 nextOffset→promptOffset 携带 version 续读并原样拼接，complete=true 后才可修改；写回后再次读取核对。无需读取本地缓存文件。',
     inputSchema: { type: 'object', properties: {
       projectId: { type: 'string' }, nodeId: { type: 'string', description: '目标节点 ID；不传则读取概览' },
       targetCanvasId: { type: 'string', description: '本项目目标画布 ID（场次列表返回的 canvasId）；有 nodeId 时可省略以定位唯一所属画布。' },
@@ -203,11 +196,12 @@ const TOOLS = [
     }, required: ['projectId'] },
     method: 'canvas.read',
     build: (a: Record<string, unknown>) => ({ projectId: a.projectId, ...(a.nodeId !== undefined && { nodeId: a.nodeId }),
+      ...(a.nodeId !== undefined && a.edgeOffset !== undefined && { edgeOffset: a.edgeOffset }),
       ...(a.targetCanvasId !== undefined && { targetCanvasId: a.targetCanvasId }) }),
   },
   {
     name: 'oxlyc_add_nodes',
-    description: '往项目画布批量加节点（镜头/文本/图片/视频等）。返回新建节点 id。',
+    description: '往项目画布批量加节点（镜头/文本/图片/视频等）。返回新建节点 id。创建画布节点不会更新全剧资产库的候选图或定稿。',
     inputSchema: {
       type: 'object',
       properties: {
@@ -218,6 +212,7 @@ const TOOLS = [
             type: 'object',
             properties: {
               kind: { type: 'string', enum: [...canvasNodeKinds], description: '与 Dopi 画布编辑器一致的节点类型。默认 text。' },
+              categoryId: canvasDraftCategoryField,
               title: { type: 'string' },
               prompt: { type: 'string' },
               modelKey: { type: 'string', description: '推荐模型（可选，落进节点 meta，renderer 据此预选模型）' },
@@ -236,7 +231,7 @@ const TOOLS = [
   },
   {
     name: 'oxlyc_create_asset_groups',
-    description: '把美术资产提示词按人物、场景或道具一次铺成无限画布分组。每组创建命名图片草稿节点并自动归组；只建草稿，不调用生成 API、不扣费。',
+    description: '把美术资产提示词按人物、场景或道具一次铺成无限画布分组。每组创建命名图片草稿节点并自动归组。只建草稿，不扣费，不会更新全剧资产库的候选图或定稿。',
     inputSchema: {
       type: 'object',
       properties: {
@@ -295,6 +290,7 @@ const TOOLS = [
       properties: {
         projectId: { type: 'string' },
         prompt: { type: 'string', description: '图片提示词' },
+        categoryId: canvasDraftCategoryField,
         title: { type: 'string', description: '节点标题（可选）' },
         modelKey: { type: 'string', description: '推荐模型（可选）' },
         aspectRatio: { type: 'string', description: '画面比例，如 16:9、9:16（可选）' },
@@ -312,13 +308,14 @@ const TOOLS = [
       nodes: [
         {
           kind: 'image',
+          ...(a.categoryId !== undefined && { categoryId: a.categoryId }),
           title: typeof a.title === 'string' ? a.title : '',
           prompt: String(a.prompt || ''),
           ...(typeof a.modelKey === 'string' && a.modelKey ? { modelKey: a.modelKey } : {}),
           ...(typeof a.x === 'number' ? { x: a.x } : {}),
           ...(typeof a.y === 'number' ? { y: a.y } : {}),
           ...(Array.isArray(a.references) ? { references: a.references } : {}),
-          params: buildImageNodeParams(a),
+          params: buildNodeParams(a, imageParameters),
         },
       ],
     }),
@@ -331,6 +328,7 @@ const TOOLS = [
       properties: {
         projectId: { type: 'string' },
         prompt: { type: 'string', description: '视频提示词' },
+        categoryId: canvasDraftCategoryField,
         title: { type: 'string', description: '节点标题（可选）' },
         modelKey: { type: 'string', description: '推荐模型（可选）' },
         aspectRatio: { type: 'string', description: '画面比例，如 16:9、9:16（可选）' },
@@ -349,13 +347,14 @@ const TOOLS = [
       nodes: [
         {
           kind: 'video',
+          ...(a.categoryId !== undefined && { categoryId: a.categoryId }),
           title: typeof a.title === 'string' ? a.title : '',
           prompt: String(a.prompt || ''),
           ...(typeof a.modelKey === 'string' && a.modelKey ? { modelKey: a.modelKey } : {}),
           ...(typeof a.x === 'number' ? { x: a.x } : {}),
           ...(typeof a.y === 'number' ? { y: a.y } : {}),
           ...(Array.isArray(a.references) ? { references: a.references } : {}),
-          params: buildVideoNodeParams(a),
+          params: buildNodeParams(a, videoParameters),
         },
       ],
     }),
@@ -401,7 +400,7 @@ const TOOLS = [
   },
   {
     name: 'oxlyc_edit_canvas',
-    description: '批量编辑当前画布，整批原子提交且可撤销。update 仅改给出的字段（单独改名不会改提示词）；duplicate 复制节点及内部连线；disconnect 删除连线；group 创建/调整分组；rename_group 改组名；ungroup 解散组但保留节点；layout 按指定顺序网格排版。锁定节点须由用户先解锁。',
+    description: '批量编辑当前画布，整批原子提交且可撤销。update 仅改给出的字段（单独改名不会改提示词）；duplicate 复制节点及内部连线；disconnect 删除连线，须核对两端节点。group 创建分组，传已有 groupId 会保留原成员并追加。rename_group 改组名，ungroup 解散组但保留节点，二者须核对全部组员。layout 按指定顺序网格排版。锁定节点须由用户先解锁。',
     inputSchema: { type: 'object', properties: {
       projectId: { type: 'string' }, operations: { type: 'array', minItems: 1, maxItems: 100, items: {
         type: 'object', required: ['type'], additionalProperties: false, properties: {
@@ -426,7 +425,7 @@ const TOOLS = [
   },
   {
     name: 'oxlyc_canvas_control',
-    description: '控制当前打开的画布。select 选择节点（空列表清空选择），undo/redo 使用共享历史，仅在用户要求时执行。get_view 返回当前可见画布的分类、选择、缩放、像素偏移与视口尺寸。set_view 设置绝对 zoom 和/或 offset，fit_view 适应当前分类中的全部节点。list_categories 列出可见分类；switch_category 使用 categoryId 切换分类，接下来通过 add_nodes 或 create_image/video_node 创建的草稿会进入该分类。',
+    description: '控制当前打开的画布。select 选择节点（空列表清空选择），undo/redo 使用共享历史，仅在用户要求时执行。get_view 返回当前可见画布的分类、选择、缩放、像素偏移与视口尺寸。set_view 设置绝对 zoom 和/或 offset，fit_view 适应当前分类中的全部节点。list_categories 列出可见分类，switch_category 使用 categoryId 切换分类。画布助手本轮随后创建的草稿进入该分类。切分类只影响视图和新建位置，不会入库或定稿。',
     inputSchema: { type: 'object', properties: {
       projectId: { type: 'string' }, action: { type: 'string', enum: [...canvasControlActions] },
       categoryId: { type: 'string' },
@@ -516,7 +515,9 @@ type SkillContentFrame = { name: string; directoryName: string; description: str
  */
 export function createMcpProtocol(transport: McpTransport) {
   const toolAllowed = (tool: ToolDef): boolean => (tool.method !== 'canvas.skill' || transport.canvasCreativeSkills === true)
+    && (tool.method !== canvasFileTool.method || transport.canvasFileDelivery === true)
     && (tool.method !== canvasIntentTool.method || transport.canvasTaskAuthorization === true)
+    && (tool.method !== generationTaskTool.method || transport.canvasTaskAuthorization === true)
     && (![organizeCanvasTool.name, findCanvasNodesTool.name].some(name => name === tool.name)
       || transport.canvasTaskAuthorization === true || transport.projectCanvasTools === true)
     && (![sceneCanvasTool.method, deleteSubprojectsTool.method].some(method => method === tool.method) || transport.canvasTaskAuthorization === true)

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { currentSceneName } from './helpers/canvasScenes.mjs'
 
 // Run separately with node tests/ux/assistant-scene-canvas-desktop.e2e.mjs --cross-canvas-prompts.
 export async function verifyCrossCanvasPrompts(app) {
@@ -22,7 +23,7 @@ export async function verifyCrossCanvasPrompts(app) {
   }, projectId)
   await page.reload()
   const originNode = page.locator('[data-node-id="origin-shot"]')
-  const active = page.locator('.canvas-scene-switcher__trigger .canvas-scene-switcher__name')
+  const active = currentSceneName(page)
   await originNode.first().waitFor({ timeout: 45000 })
   assert.equal(await active.innerText(), '01A')
   const launcher = page.locator('.generation-canvas-v2-assistant__launcher')

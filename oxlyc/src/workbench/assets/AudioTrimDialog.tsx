@@ -5,6 +5,7 @@ import { AudioWaveformPlayer } from '../../media/AudioWaveformPlayer'
 import { nextAudioRange, orderedAudioRange } from '../../../resources/music-workbench/local-player/ui/audio-range.mjs'
 import type { SilenceScan } from '../../media/audioSilence'
 import { announceSavedAudio } from './audioSaveFeedback'
+import { DEFAULT_TRIM_AUDIO_TAG } from '../../../electron/audio/audioTrimContract'
 import { getDesktopBridge } from '../../desktop/bridge'
 import { toast } from '../../ui/toast'
 import { nodeTitleFromFileName } from '../generationCanvas/model/nodeTitleFromFileName'
@@ -161,12 +162,12 @@ export function AudioTrimDialog({ asset, projectId, onClose, onSaved }: {
     setCancelled(false); setBusy(true); setError('')
     try {
       const saved = await api.trim({ requestId: request.current, projectId, sourceUrl: asset.renderUrl,
-        name: name.trim(), startSeconds: start, endSeconds: end, audioTag: asset.audioTag })
+        name: name.trim(), startSeconds: start, endSeconds: end, audioTag: DEFAULT_TRIM_AUDIO_TAG })
       if (alive.current) {
         const origin = media.current?.closest('.audio-trim-track')?.getBoundingClientRect()
         onSaved()
         onClose()
-        if (!origin || !announceSavedAudio({ projectId, action: 'trim', origin, url: saved.url, name: saved.name, tag: asset.audioTag })) {
+        if (!origin || !announceSavedAudio({ projectId, action: 'trim', origin, url: saved.url, name: saved.name, tag: DEFAULT_TRIM_AUDIO_TAG })) {
           toast(label('saved'), 'success')
         }
       }

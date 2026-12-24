@@ -89,6 +89,33 @@ beforeEach(() => {
 })
 
 describe('全剧资产生成', () => {
+  it.each(['换回来时的衣服，穿高跟鞋。', '在原有衣着外披上伊森的工装衬衫。'])('旧预览不能把剧情指代提交给图片模型：%s', async prompt => {
+    const io = session([asset('伊森·科尔'), asset('林岚'), asset('外出服', '林岚')])
+    io.readRecords()['林岚'] = { status: 'ready', selected: image('林岚'), history: [image('林岚')] }
+    const reviewedWriting = new Map([['外出服', { prompt, profile: { mode: 'external' as const, source: 'Skill', fingerprint: 'v1' } }]])
+    const onPrepared = vi.fn()
+    await expect(runDramaGenerationBatch({ ...io, assetIds: ['外出服'], reviewedWriting, onPrepared })).rejects.toThrow('服装参考图')
+    expect(onPrepared).not.toHaveBeenCalled()
+    expect(mintSpendGrant).not.toHaveBeenCalled()
+    expect(generateDramaImage).not.toHaveBeenCalled()
+    expect(reviewedWriting.get('外出服')?.prompt).toBe(prompt)
+  })
+
+  it('旧项目的服装依据在实际请求中使用图1人物和具体衣物，原来的卡片与图片不变', async () => {
+    const look = { ...asset('新造型', '林岚'), variant: '男士工装衬衫', prompt: '',
+      usages: [{ sceneId: '1-1', sceneName: '室内', fragment: '', roleKey: 'L', roleName: '林岚', fit: '在原有衣着外披上伊森的工装衬衫。', state: '无' }],
+      dependencies: [{ sourceId: '林岚', sourceName: '林岚', editKind: 'wardrobe' as const, editPrompt: '' }] }
+    const io = session([asset('伊森·科尔'), asset('林岚'), look])
+    io.readRecords()['林岚'] = { status: 'ready', selected: image('林岚'), history: [image('林岚')] }
+    await runDramaGenerationBatch({ ...io, assetIds: ['新造型'] })
+    expect(generateDramaImage).toHaveBeenCalledTimes(1)
+    expect(vi.mocked(generateDramaImage).mock.calls[0][0]).toMatchObject({
+      references: [image('林岚').url], writing: { prompt: '沿用图1的角色和构图，仅调整衣装。在图1人物现有衣着外披上一件男士工装衬衫。' },
+    })
+    expect(look.prompt).toBe('')
+    expect(io.readRecords()['林岚'].selected).toEqual(image('林岚'))
+  })
+
   it('核对成品词后可直接提交空资产卡，其余缺词项继续显示原因', async () => {
     const assets = ['已有成品词', '尚待写词'].map(id => ({ ...asset(id), prompt: '', sourcePrompt: '' }))
     const io = session(assets)
@@ -375,9 +402,10 @@ describe('全剧资产生成', () => {
     const calls = vi.mocked(generateDramaImage).mock.calls.map(([call]) => call)
     expect(calls.map(call => call.regenerate)).toEqual([false, true, true])
     expect(new Set(calls.map(call => call.runId)).size).toBe(3)
-    expect(calls.every(call => call.imageSettings === imageSettings)).toBe(true)
+    for (const call of calls) expect(call.imageSettings).toEqual({ generationVariantCount: 3, aspect_ratio: '2:3' })
     expect(io.readRecords()['林岚']).toMatchObject({ status: 'review', history: ['图3', '图2', '图1'].map(image),
-      writingByImage: { 图1: { negativePrompt: '避免反光' } } })
+      writingByImage: { 图1: { prompt: '画 林岚' } } })
+    expect(io.readRecords()['林岚'].writingByImage?.['图1'].negativePrompt).toBeUndefined()
     expect(io.readRecords()['林岚'].variantRuns?.every(run => !!run.query)).toBe(true)
     await runDramaGenerationBatch({ ...io, regenerateIds: ['林岚'], imageSettings: { count: 4, generationVariantCount: 1 } })
     expect(generateDramaImage).toHaveBeenCalledTimes(4)
@@ -392,8 +420,10 @@ describe('全剧资产生成', () => {
     vi.mocked(generateDramaImage).mockRejectedValue(new Error('供应商拒绝任务'))
     const result = await runDramaGenerationBatch({ ...io, imageSettings, prepareWriting: async () => new Map([['A', writing]]) })
     expect(result.failed).toEqual(['A'])
-    expect(io.readRecords().A).toMatchObject({ status: 'failed', history: [], runSettings: { imageSettings },
-      runWriting: { ...writing, skillNegativePrompt: writing.negativePrompt, negativePrompt: imageSettings.negative_prompt } })
+    expect(io.readRecords().A).toMatchObject({ status: 'failed', history: [], runSettings: { imageSettings: { generationVariantCount: 2 } },
+      runWriting: { prompt: '已写好的正向词\n\nNegative prompt: Skill 负向词', inputHash: 'hash', promptSkillId: 'director' } })
+    expect(io.readRecords().A.runSettings?.imageSettings).not.toHaveProperty('negative_prompt')
+    expect(io.readRecords().A.runWriting?.negativePrompt).toBeUndefined()
   })
 
   it('旧版并行批次含多份回执时分别找回，保留已出图和真实失败', async () => {

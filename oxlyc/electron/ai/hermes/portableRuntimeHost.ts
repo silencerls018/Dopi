@@ -1,9 +1,11 @@
 import { app, BrowserWindow } from 'electron';
+import { existsSync } from 'node:fs';
+import { uiText } from '../../i18n/uiText';
 import path from 'node:path';
 import { PortableRuntimeCoordinator } from './portable/coordinator';
 import { OfficialRuntimeController } from './officialRuntimeController';
-import { PORTABLE_BASELINE_RELEASE, explainPortableRuntimeError, parsePortableRuntimeSource,
-  portableDownloadConfiguration, portableReleasePolicy } from './portable/config';
+import { PORTABLE_BUNDLE_POLICY, explainPortableRuntimeError, parsePortableRuntimeSource,
+  portableDownloadConfiguration, portableReleasePolicy, portableSourceFailure } from './portable/config';
 import { readPortableRuntimeSource, writePortableRuntimeSource } from './portable/sourcePreference';
 import type { RuntimeProgress } from './portable/store';
 import { formatPortableRuntimeError, sanitizePortableRuntimeDiagnosticText } from './portable/diagnostics';
@@ -11,11 +13,12 @@ import { configurePortableRuntimeBinding, selectPortableRuntime } from './portab
 import { hermesRuntimeManager } from './runtimeManager';
 import { hermesTargetIsOlder, type HermesRuntimeUpdateCheck, type HermesRuntimeUpdateEvent } from './runtimeUpdate';
 import { normalizeHermesUpdateChannel, type HermesUpdateChannel } from './runtimeUpdateChannels';
-import type { PortableRuntimeSource, PortableRuntimeStatus } from '../../shared/portableRuntime';
+import { DEFAULT_PORTABLE_RUNTIME_SOURCE, type PortableRuntimeSource, type PortableRuntimeStatus } from '../../shared/portableRuntime';
 import { resolveHermesRuntimeStorage, prepareHermesRuntimeStorage, acknowledgeLegacyOfficialSelection,
   type HermesRuntimeStoragePaths } from './runtimeStorage';
 
 let coordinator: PortableRuntimeCoordinator | undefined;
+let bundledDirectory: string | undefined;
 let official: OfficialRuntimeController | undefined;
 let lastProgressAt = 0;
 let afterPrepared: (() => void | Promise<void>) | undefined;
@@ -24,7 +27,7 @@ let hostClosed = false;
 let startupFailure: RuntimeProgress | undefined;
 let retiredPreparation: Promise<void> = Promise.resolve();
 let cleanupInProgress = false;
-let downloadSource: PortableRuntimeSource = 'github';
+let downloadSource: PortableRuntimeSource = DEFAULT_PORTABLE_RUNTIME_SOURCE;
 let storagePaths: HermesRuntimeStoragePaths | undefined;
 let storagePreparation: Promise<void> | undefined;
 let storageController: AbortController | undefined;
@@ -46,8 +49,11 @@ export function portableHermesStatus(): PortableRuntimeStatus {
     : pendingCheck && stored.phase === 'ready' ? { phase: 'checking' as const, releaseId: stored.releaseId } : stored);
   const current = official?.current() || coordinator?.current();
   return { ...status, enabled: portableHermesEnabled(), source: downloadSource, distribution: official?.hasSelectedDistribution() ? 'official' : 'portable',
+    ...(bundledDirectory && !current && !official?.hasSelectedDistribution() ? { bundled: true } : {}),
     version: official?.selectedIdentityStatus()?.version || current?.release.hermes.version,
-    ...(status.error ? { message: explainPortableRuntimeError(Error(status.error)) } : {}) };
+    ...(status.error ? { message: status.sourceFailure && status.sourceFailure.source !== downloadSource
+      ? uiText('portableSourceChanged', { source: downloadSource === 'github' ? 'GitHub' : 'CNB' })
+      : explainPortableRuntimeError(Error(status.error), status.sourceFailure) } : {}) };
 }
 
 function emitProgress(progress: RuntimeProgress): void {
@@ -65,6 +71,10 @@ export function initializePortableHermesRuntime(prepared?: () => void | Promise<
   if (coordinator || !app.isPackaged) return;
   if (process.platform !== 'win32' || process.arch !== 'x64') return;
   afterPrepared = prepared;
+  // Only the public Windows installer can provide this fixed, signed first-use bundle.
+  const bundle = process.resourcesPath && app.getName() === 'oxlyc'
+    ? path.join(process.resourcesPath, 'hermes-bundle') : undefined;
+  bundledDirectory = bundle && existsSync(path.join(bundle, 'release.json')) ? bundle : undefined;
   downloadSource = readPortableRuntimeSource(app.getPath('userData'));
   // Runtime placement is shared by V7, V8 and custom. User profiles and
   // licensing identities remain separate from this installation-owned store.
@@ -74,7 +84,8 @@ export function initializePortableHermesRuntime(prepared?: () => void | Promise<
   coordinator = new PortableRuntimeCoordinator({
     directory: storagePaths?.stable || path.join(app.getPath('userData'), 'hermes-runtime'),
     policy: portableReleasePolicy(app.getVersion()),
-    bootstrapUrl: downloads.bootstrapUrl, bootstrapReleaseId: PORTABLE_BASELINE_RELEASE, updateUrl: downloads.updateUrl,
+    bootstrapUrl: downloads.bootstrapUrl, bootstrapReleaseId: downloads.bootstrapReleaseId, updateUrl: downloads.updateUrl,
+    bundlePolicy: PORTABLE_BUNDLE_POLICY,
     // Existing global fetch uses DOPI's configured proxy and system trust roots.
     // The downloader independently admits each redirect and omits credentials.
     network: { ...downloads.network, fetch: (url, init) => globalThis.fetch(url, init),
@@ -250,7 +261,7 @@ export async function preparePortableHermesRuntime(repair = false): Promise<Prep
       else if (!existingOfficial) {
         if (repair) await active.repair();
         else if (retryInstalledStartup) await active.ensureInstalled();
-        else await active.ensure();
+        else await active.ensure(bundledDirectory);
       }
       assertCurrent();
       starting = true;
@@ -262,12 +273,14 @@ export async function preparePortableHermesRuntime(repair = false): Promise<Prep
       assertCurrent();
       return { ok: true };
     } catch (error) {
-      const phase = starting || waitingForCleanup ? 'starting' : active.snapshot().phase;
+      const snapshot = active.snapshot();
+      const phase = starting || waitingForCleanup ? 'starting' : snapshot.failedPhase || snapshot.phase;
       const occurredAt = new Date().toISOString();
-      const details = formatPortableRuntimeError(error, { phase, releaseId: active.current()?.release.releaseId, occurredAt });
+      const details = formatPortableRuntimeError(error, { phase, operation: repair ? 'repair' : 'prepare',
+        releaseId: active.current()?.release.releaseId, occurredAt });
       if (current()) {
         startupFailure = { phase: 'error', failedPhase: phase, releaseId: active.current()?.release.releaseId,
-          error: sanitizePortableRuntimeDiagnosticText(error instanceof Error ? error.message : String(error)), details, occurredAt };
+          error: sanitizePortableRuntimeDiagnosticText(error instanceof Error ? error.message : String(error)), sourceFailure: portableSourceFailure(error), details, occurredAt };
       }
       return { ok: false, error: explainPortableRuntimeError(error), details };
     } finally {
@@ -395,14 +408,16 @@ export async function installPortableHermesUpdate(emit: (event: HermesRuntimeUpd
     emit({ phase: 'completed', percent: 100, version: runtime.release.hermes.version });
     return { ok: true, version: runtime.release.hermes.version };
   } catch (error) {
+    const snapshot = channel === 'stable' ? active.snapshot() : official?.snapshot() || active.snapshot();
+    const phase = snapshot.failedPhase || snapshot.phase;
+    const occurredAt = new Date().toISOString();
+    const details = formatPortableRuntimeError(error, { phase, operation: 'update', releaseId: active.current()?.release.releaseId, occurredAt });
     if (current()) startupFailure = { phase: 'error', error: sanitizePortableRuntimeDiagnosticText(error instanceof Error ? error.message : String(error)),
-      failedPhase: official?.snapshot()?.phase || coordinator.snapshot().phase,
-      details: formatPortableRuntimeError(error), occurredAt: new Date().toISOString() };
+      failedPhase: phase, sourceFailure: portableSourceFailure(error), details, occurredAt };
     if (current() && startupFailure) emitProgress(startupFailure);
     const message = explainPortableRuntimeError(error);
     emit({ phase: 'error', percent: 0, message });
-    return { ok: false, error: message, details: formatPortableRuntimeError(error, {
-      phase: coordinator.snapshot().phase, releaseId: coordinator.current()?.release.releaseId, occurredAt: new Date().toISOString() }) };
+    return { ok: false, error: message, details };
   } finally {
     if (current()) { pendingUpdate = undefined; emitProgress(official?.snapshot() || active.snapshot()); }
   }

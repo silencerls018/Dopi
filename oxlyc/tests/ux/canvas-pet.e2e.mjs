@@ -49,7 +49,7 @@ await withProductionFixture('tests/ux/canvas-pet.fixture.tsx', 'canvas-pet', asy
   assert.equal(await preference(), null)
   await page.goto(base + '?settings')
   const settings = page.locator('[data-canvas-pet-settings]')
-  const toggle = settings.locator('input')
+  const toggle = settings.locator('input[type="checkbox"]')
   assert.equal(await toggle.isChecked(), false)
   const name = settings.getByText('冉冉', { exact: true })
   assert.equal(await name.evaluate(el => el.closest('button, input, [contenteditable], [role="button"]') === null), true)

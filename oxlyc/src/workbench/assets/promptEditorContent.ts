@@ -43,10 +43,13 @@ export function promptToContent(
   }
 }
 
-/** Keep the stored text of folded reference-list captions when editing the rest of a prompt. */
+/** Paragraphs and inline breaks (Shift+Enter or a pasted <br>) both represent real prompt lines. */
 export function contentToPrompt(doc: JSONContent): string {
-  return (doc.content ?? []).map(paragraph => (paragraph.content ?? []).map(node =>
-    node.type === 'assetMention'
-      ? encodeMention(String(node.attrs?.url || '')) + (node.attrs?.referenceCaption || '')
-      : (node.text || '')).join('')).join('\n')
+  return (doc.content ?? []).map(paragraph => (paragraph.content ?? []).map(node => {
+    if (node.type === 'hardBreak') return '\n'
+    if (node.type === 'assetMention') {
+      return encodeMention(String(node.attrs?.url || '')) + (node.attrs?.referenceCaption || '')
+    }
+    return node.text || ''
+  }).join('')).join('\n')
 }

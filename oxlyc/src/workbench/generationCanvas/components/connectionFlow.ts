@@ -1,6 +1,9 @@
 import type { ConnectionFlow, ConnectionStyle } from './connectionHighlightPreference'
 import { isDecoratedStyle } from './connectionThemes'
 import { strokeBend } from './connectionComposition'
+import { pointAlongFlow } from './connectionFlowPath'
+import { paintArtFlow } from './connectionMotion'
+export { pointAlongFlow } from './connectionFlowPath'
 
 export type FlowCurve = { startX: number; startY: number; endX: number; endY: number; bend: number }
 export type FlowEdge = { id: string; curve: FlowCurve; active: boolean; incident: boolean; dot?: boolean }
@@ -87,21 +90,6 @@ export function flowHead(track: FlowTrack, elapsed: number) {
   return ((track.phase + elapsed / track.period) % 1) * track.spacing
 }
 
-export function pointAlongFlow(track: Pick<FlowTrack, 'points' | 'length'>, distance: number) {
-  const { points, length } = track
-  if (distance <= 0) return { ...points[0], index: 0 }
-  if (distance >= length) return { ...points[points.length - 1], index: points.length - 1 }
-  let lo = 0, hi = points.length - 1
-  while (lo + 1 < hi) {
-    const mid = (lo + hi) >> 1
-    if (points[mid].distance <= distance) lo = mid
-    else hi = mid
-  }
-  const a = points[lo], b = points[hi]
-  const fraction = (distance - a.distance) / (b.distance - a.distance)
-  return { x: a.x + (b.x - a.x) * fraction, y: a.y + (b.y - a.y) * fraction, index: lo }
-}
-
 export function onscreenTracks(tracks: FlowTrack[], view: FlowView) {
   const { zoom, x, y, width, height } = view
   // Arc distance is at least the straight-line distance to the viewport.
@@ -138,7 +126,8 @@ export function flowLight(tint: string, white: boolean) {
     ctx.fillRect(0, 0, 64, 64)
   }
   return {
-    sprite, core: white ? '#ffffff' : `color-mix(in srgb, ${tint} 76%, white)`,
+    sprite, tint, core: white ? '#ffffff' : `color-mix(in srgb, ${tint} 76%, white)`,
+    rim: `color-mix(in srgb, ${tint} 66%, #182044)`,
     mid: `color-mix(in srgb, ${tint} 45%, transparent)`, transparent: `color-mix(in srgb, ${tint} 0%, transparent)`,
   }
 }
@@ -191,6 +180,12 @@ export function paintConnectionFlow(ctx: CanvasRenderingContext2D, tracks: Retur
     const strong = track.incident || track.active
     const intensity = strong ? 1 : focused ? 0.31 : dense ? 0.72 : 0.94
     const size = (strong ? 1.18 : dense ? 0.82 : 1) / zoom
+    if (style !== 'stream' && style !== 'pulse') {
+      paintArtFlow(ctx, track, style, light, elapsed, {
+        start, end, size, intensity, simple: zoom < .45 || (tracks.length > 32 && !track.active),
+      })
+      continue
+    }
     const pulse = style === 'pulse'
     const tail = Math.min(track.spacing * (pulse ? 0.23 : 0.56), (pulse ? 24 : 104) * size)
     const echo = pulse ? tail * 1.46 : 0

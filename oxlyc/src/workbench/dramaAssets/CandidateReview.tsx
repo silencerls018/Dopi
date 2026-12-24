@@ -1,12 +1,11 @@
 import { useState } from 'react'
-import { canReviewDramaImages, setProvisionalDramaImage } from './generation'
-import { candidateImage, commitCandidateChoices, removeDramaCandidate, setCandidateChoice, unavailableCandidate } from './candidateReviewDraft'
+import { canReviewDramaImages } from './generation'
+import { candidateImage, clearProvisionalChoice, commitCandidateChoices, removeDramaCandidate, setCandidateChoice, unavailableCandidate } from './candidateReviewDraft'
 import { getDesktopBridge } from '../../desktop/bridge'
 import { dramaReservedAssetNames, namedDramaImages } from '../../../electron/shared/drama/imageVersions'
 import { categoryNames, useActiveDramaGenerationAssets, type LibraryDocument, type LibrarySession } from './librarySession'
 import type { DramaAsset } from './model'
 import { DramaImageChoice, type DramaImageCanvasTarget } from './DramaImageChoice'
-import type { DramaImageRef } from './persistence'
 import './candidateReview.css'
 
 export function CandidateReview({
@@ -40,23 +39,6 @@ export function CandidateReview({
   const stale = drafts.filter(([id]) => !choices[id])
   const changed = Object.keys(choices).length
   const reservedNames = dramaReservedAssetNames(doc.library.assets)
-  const setProvisional = async (id: string, image?: DramaImageRef) => {
-    setPending(true)
-    setError('')
-    try {
-      await session.update(current => {
-        const record = current?.generation[id]
-        if (!current || !record || !canReviewDramaImages(record) || !current.library.assets.some(a => a.id === id && !a.archived)) {
-          throw new Error('候选已变化，请重新打开选图。')
-        }
-        return { ...current, generation: { ...current.generation, [id]: setProvisionalDramaImage(record, image) } }
-      })
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
-    } finally {
-      setPending(false)
-    }
-  }
   const update = async (apply: (current: LibraryDocument) => LibraryDocument, checkPicks = false) => {
     setPending(true)
     setError('')
@@ -124,7 +106,7 @@ export function CandidateReview({
                 choose={() => void update(current => setCandidateChoice(current, session.projectId, active.id,
                   doc.candidateReviewChoices?.[active.id], choice.role === 'selected' || picked ? undefined :
                     { key: choice.image.mediaKey, previous: doc.generation[active.id]?.selected?.mediaKey }))}
-                onProvisional={image => void setProvisional(active.id, image)}
+                onClearProvisional={image => update(current => clearProvisionalChoice(current, session.projectId, active.id, image))}
                 onRemove={image => update(current => removeDramaCandidate(current, session.projectId, active.id, image))} />
             })}
           </div>

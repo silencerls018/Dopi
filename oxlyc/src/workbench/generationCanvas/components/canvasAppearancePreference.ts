@@ -1,4 +1,5 @@
 import React from 'react'
+import { LIGHT_SCENES } from './lightScenes/preferences'
 
 export const CANVAS_BACKGROUND_STYLES = ['dots', 'grid', 'solid'] as const
 export type CanvasBackgroundStyle = (typeof CANVAS_BACKGROUND_STYLES)[number]
@@ -16,7 +17,8 @@ export const CANVAS_BACKGROUND_COLORS = [
 ] as const
 export type CanvasBackgroundColor = (typeof CANVAS_BACKGROUND_COLORS)[number]
 // Settings and the random-background action share every available effect.
-export const STARFIELD_STYLES = ['stars', 'space', 'nebula', 'wind', 'endTime', 'foliage', 'neonHarbor', 'daybreak', 'vesper'] as const
+export const CLASSIC_STARFIELD_STYLES = ['stars', 'space', 'nebula', 'wind', 'endTime', 'foliage', 'neonHarbor', 'daybreak', 'vesper'] as const
+export const STARFIELD_STYLES = [...CLASSIC_STARFIELD_STYLES, ...LIGHT_SCENES] as const
 export type StarfieldStyle = (typeof STARFIELD_STYLES)[number]
 
 export type CanvasAppearance = {

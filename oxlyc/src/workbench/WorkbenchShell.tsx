@@ -20,6 +20,7 @@ import ProjectExplorerSidebar from "./explorer/ProjectExplorerSidebar";
 import { lazyWithChunkBoundary } from "../ui/chunkBoundary";
 import { WindowControls } from "../ui/app-shell/WindowControls";
 import { WorkbenchTitlebarActions } from "../ui/app-shell/WorkbenchTitlebarActions";
+import { WorkbenchProjectHeading } from "../ui/app-shell/WorkbenchProjectHeading";
 import { handleWindowTitlebarDoubleClick } from "../ui/app-shell/windowTitlebarDoubleClick";
 import { AgentWorkBanner } from "./kanban/AgentWorkBanner";
 import { canvasTheme } from "./generationCanvas/components/canvasThemePreference";
@@ -386,6 +387,12 @@ export default function WorkbenchShell({
         onOpenProjectCanvas?.(nextProjectId, canvasId);
     }, [leaveProjectLibrary, onOpenProjectCanvas]);
 
+    const canvasActive = workspaceMode === "generation" && !botMode && !projectLibraryActive;
+    const projectHeading = projectId && !projectReading ? (
+        <WorkbenchProjectHeading key={projectId} projectId={projectId} projectName={projectName}
+            onRenameProject={onRenameProject} canvasActive={canvasActive} />
+    ) : null;
+
     return (
         <div
             className={cn(
@@ -395,7 +402,7 @@ export default function WorkbenchShell({
                 'font-oxlyc-sans [font-feature-settings:"cv02","cv03","cv04","tnum"]',
             )}
             data-canvas-focus={canvasFocusMode ? "true" : undefined}
-            data-canvas-shell={workspaceMode === "generation" && !botMode && !projectLibraryActive ? canvasSkin : undefined}
+            data-canvas-shell={canvasActive ? canvasSkin : undefined}
             data-workspace-mode={workspaceMode}
             data-creation-background={creationStarfieldActive ? "starfield" : undefined}>
             {creationStarfieldActive ? <CreationStarfield fullscreen /> : null}
@@ -421,13 +428,14 @@ export default function WorkbenchShell({
                     >
                         <OxlycBrand markSize={18} wordSize={14} />
                     </span>
+                    {projectHeading}
                     <div
-                        className="app-drag relative z-[1] h-full min-w-0 flex-1"
+                        className="app-drag relative z-[1] h-full flex-1"
                         data-window-drag-region="true"
                         aria-hidden="true"
                     />
                     <div ref={actionsRef} className="h-full shrink-0">
-                        <WorkbenchTitlebarActions projectId={projectId} projectName={projectName} onRenameProject={onRenameProject} onRevealTaskNode={handleRevealTaskNode} />
+                        <WorkbenchTitlebarActions projectId={projectId} projectName={projectName} onRevealTaskNode={handleRevealTaskNode} />
                     </div>
                     <WindowControls className="relative z-[2]" />
                 </div>
@@ -438,7 +446,7 @@ export default function WorkbenchShell({
                 projectName={projectName}
                 onBackToLibrary={onBackToLibrary}
                 onOpenSettings={onOpenSettings}
-                onRenameProject={onRenameProject}
+                projectHeading={projectHeading}
                 botMode={botMode}
                 onBotModeChange={handleBotModeChange}
                 onRevealTaskNode={handleRevealTaskNode}

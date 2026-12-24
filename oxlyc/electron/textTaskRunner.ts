@@ -37,7 +37,12 @@ export async function executeTextTask(input: {
       ...(Number.isFinite(temperatureValue) ? { temperature: temperatureValue } : {}),
       ...(Number.isFinite(maxTokensValue) && maxTokensValue > 0 ? { maxTokens: maxTokensValue } : {}),
     },
-    { onDelta: input.onDelta, abortSignal: input.abortSignal, skillWriting: input.request.extras?.textTaskPurpose === 'drama-skill' },
+    {
+      onDelta: input.onDelta,
+      abortSignal: input.abortSignal,
+      skillWriting: input.request.extras?.textTaskPurpose === 'drama-skill',
+      strictCompletion: input.request.extras?.textTaskPurpose === 'script-edit',
+    },
   );
   return { id: input.taskId, kind: input.kind, status: "succeeded", assets: [], raw };
 }

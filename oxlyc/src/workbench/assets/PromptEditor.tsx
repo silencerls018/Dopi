@@ -2,6 +2,7 @@ import React from 'react'
 import { createPortal } from 'react-dom'
 import { useEditor, EditorContent, type Editor } from '@tiptap/react'
 import { closeHistory } from '@tiptap/pm/history'
+import { Slice } from '@tiptap/pm/model'
 import { IconDeviceFloppy, IconCopy, IconPaperclip, IconListCheck, IconClipboard, IconMaximize } from '@tabler/icons-react'
 import { useTranslation } from 'react-i18next'
 import StarterKit from '@tiptap/starter-kit'
@@ -104,6 +105,11 @@ export default function PromptEditor({ value, onChange, placeholder, className, 
     editorProps: {
       attributes: { class: 'generation-canvas-v2-node__prompt-input outline-0' },
       transformPastedText: normalizeVideoPromptLayout,
+      // ProseMirror's default plain-text parser collapses consecutive line breaks.
+      clipboardTextParser: (text, $context) => {
+        const doc = $context.doc.type.schema.nodeFromJSON(promptToContent(text, orderedUrlsRef.current))
+        return Slice.maxOpen(doc.content)
+      },
     },
     onUpdate: ({ editor: current }) => {
       const next = contentToPrompt(current.getJSON())
@@ -260,7 +266,7 @@ export default function PromptEditor({ value, onChange, placeholder, className, 
               if (editable === false || !restoreMenuSelection()) return
               void navigator.clipboard?.readText().then((text) => {
                 if (!text || editor.isDestroyed) return
-                editor.commands.insertContent(normalizeVideoPromptLayout(text))
+                editor.view.pasteText(text)
               }).catch(() => undefined)
               setTextMenu(null)
             }}

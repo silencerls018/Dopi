@@ -117,7 +117,7 @@ export default function NodeInlineComposer({ node, selected, pinned, visualSize 
   if (!pinned && !selected) return null
   if (compact) return <div className="node-inline-composer" data-inline-composer="true" data-composer-pinned="true"
     data-composer-detail="compact" aria-hidden="true" style={{ height: inlineComposerHeight(node, visualSize), pointerEvents: 'none' }} />
-  const { billingWarning, actualModel, aspectMismatch } = doubaoMediaNotices(node)
+  const { billingWarning, actualModel, aspectMismatch, referenceMismatch } = doubaoMediaNotices(node)
   const staticBody = (() => {
     const label = modelOption ? dedupeModelOptions([modelOption])[0]?.label || modelOption.label : t('generationCommon.parameters.selectModel')
     const modelLabel = translateDoubaoPickerLabel(label)
@@ -188,7 +188,11 @@ export default function NodeInlineComposer({ node, selected, pinned, visualSize 
     {selected ? <React.Suspense fallback={staticBody}><DeferredInteractionPanel fallback={staticBody}>
       <Editor node={node} visualSize={visualSize} inline intent={intent} onIntentHandled={() => setIntent(null)} inlineQuantity={quantity} onInlineQuantityChange={setQuantity} />
     </DeferredInteractionPanel></React.Suspense> : staticBody}
-    {billingWarning || actualModel || aspectMismatch ? <div className="node-inline-composer__doubao-notices" role="status">
+    {billingWarning || actualModel || aspectMismatch || referenceMismatch ? <div className="node-inline-composer__doubao-notices" role="status">
+      {referenceMismatch ? <span className="flex items-start gap-1">
+        <IconAlertCircle aria-hidden size={16} className="shrink-0 text-oxlyc-warning" />
+        {t('generationCommon.parameters.doubaoReferenceMismatch')}
+      </span> : null}
       {billingWarning ? <span className="flex items-start gap-1">
         <IconAlertCircle aria-hidden size={16} className="shrink-0 text-oxlyc-warning" />
         {t('generationCommon.parameters.doubaoEditBilling')}

@@ -17,8 +17,8 @@
 .pet-kitten-hold { transform-origin: 67px 61px; }
 .pet-kitten-stroke { transform-origin: 29px 61px; }
 @media (prefers-reduced-motion: no-preference) {
-  .film-kitten-tail { transform-origin: 536px 386px; animation: kitten-tail 5.3s ease-in-out infinite; }
-  .film-kitten-tip { transform-origin: 628px 386px; animation: kitten-tail 5.3s .13s ease-in-out infinite; }
+  .kitten-sprite-tail { transform-origin: 536px 386px; animation: kitten-tail 5.3s ease-in-out infinite; }
+  .kitten-sprite-tip { transform-origin: 628px 386px; animation: kitten-tail 5.3s .13s ease-in-out infinite; }
   .canvas-pet-layer [data-plasma-pose="spark"] .pet-character { animation: plasma-surprise .61s ease-out both; }
   .pet-hair-spark { animation: plasma-frizz .49s ease-out both; }
   .canvas-pet-layer [data-plasma-pose="reach"] .pet-character { animation: plasma-reach .54s ease-out both; }
@@ -26,7 +26,7 @@
   [data-plasma-pose="stroke"] .pet-kitten-hold { animation: plasma-scoop .32s ease-out both; }
   .canvas-pet-layer [data-plasma-pose="stroke"] .pet-character { animation: plasma-nuzzle 1.2s ease-in-out 2; }
   [data-plasma-pose="stroke"] .pet-kitten-stroke { opacity: 1; animation: plasma-stroke 1.2s ease-in-out 2 both; }
-  [data-plasma-pose="stroke"] [data-film-kitten] { animation: plasma-purr 1.2s ease-in-out 2; }
+  [data-plasma-pose="stroke"] [data-kitten-sprite] { animation: plasma-purr 1.2s ease-in-out 2; }
   [data-plasma-pose="stroke"] .pet-kitten-love { animation: plasma-heart 1.15s .37s ease-out 2 both; }
   .canvas-pet-layer [data-plasma-pose="release"] .pet-character { animation: plasma-release .53s ease-out both; }
 }

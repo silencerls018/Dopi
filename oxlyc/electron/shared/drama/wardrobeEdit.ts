@@ -63,6 +63,7 @@ function compactInstruction(edit: string): string {
 export function wardrobeEditPrompt(asset: DramaAsset): string | undefined {
   if (!isWardrobeEdit(asset)) return
   if (asset.prompt !== asset.sourcePrompt && asset.prompt.trim()) return asset.prompt.trim()
+  if (asset.writingProfile?.mode === 'external' && asset.prompt && asset.prompt === asset.dependencies[0].editPrompt) return asset.prompt
   const edit = compactInstruction(asset.dependencies[0].editPrompt)
   if (edit) return referenceChange(edit)
   const fromCard = compactInstruction(asset.sourcePrompt)
@@ -84,8 +85,10 @@ export function referenceChange(text: string) {
 /** Exact positive text used when a generation runs directly from the saved asset. */
 export function dramaAssetImagePrompt(asset: DramaAsset): string {
   if (asset.category === 'character' && asset.dependencies.length === 1) {
+    if (asset.writingProfile?.mode === 'external' && asset.prompt && asset.prompt === asset.dependencies[0].editPrompt) return asset.prompt
     const wardrobe = wardrobeEditPrompt(asset)
     if (wardrobe !== undefined) return wardrobe
+    if (!asset.dependencies[0].editPrompt.trim()) return asset.prompt.trim()
     return asset.prompt !== asset.sourcePrompt && asset.prompt.trim() && asset.sourcePrompt
       ? asset.prompt.trim() : referenceChange(asset.dependencies[0].editPrompt)
   }

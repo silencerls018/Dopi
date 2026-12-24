@@ -13,7 +13,7 @@ describe('asset deletion refresh signal', () => {
     mocks.trash.mockRejectedValueOnce(new Error('locked'))
     const handler = mocks.handle.mock.calls[0][1]
     expect(await handler(null, { projectId: 'p', relativePaths: ['locked.png', 'removed.png'] }))
-      .toEqual({ ok: false, deletedCount: 1, failedCount: 1 })
+      .toEqual({ ok: false, deletedCount: 1, failedCount: 1, failedPaths: ['locked.png'] })
     expect(mocks.broadcast).toHaveBeenCalledExactlyOnceWith('p')
   })
   it('does not broadcast when no file was deleted', async () => {

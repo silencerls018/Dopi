@@ -120,9 +120,15 @@ function librarySources(target: GenerationCanvasNode, projectId: string, cards: 
   for (const row of saved) {
     if (!row?.id || row.nodeId || row.canvasId || row.replacesCardId) continue
     const card = cards.find(item => item.id === row.id || item.imageVersionId === row.id)
-    if (!card?.imageUrl || parseOxlycLocalAssetUrl(card.imageUrl)?.projectId !== projectId) continue
-    const key = referenceFileKey('image', card.imageUrl)
-    if (!mentioned.has(key) || (row.imageUrl && referenceFileKey('image', row.imageUrl) !== key)) continue
+    if (!card?.imageUrl) continue
+    // A legacy temporary image can coexist with a final already used by this shot.
+    // Only a card binding can match either file. Explicit image versions stay pinned.
+    const files = card.videoProvisional && row.id === card.id && !card.sourceAssetId
+      ? [card.finalImageUrl, card.imageUrl] : [card.imageUrl]
+    const key = files.flatMap(url => url && parseOxlycLocalAssetUrl(url)?.projectId === projectId
+      ? [referenceFileKey('image', url)] : []).find(file => mentioned.has(file) &&
+        (!row.imageUrl || referenceFileKey('image', row.imageUrl) === file))
+    if (!key) continue
     if (pending.some(choice => 'mediaKind' in choice ? choice.mediaKind === 'image' &&
       [row.name, row.tag, card.name, ...card.aliases].includes(choice.name) : referenceFileKey('image', choice.url) === key)) continue
     const category = categories.find(item => item.id === categoryForAsset[card.category] && item.id !== activeCategoryId && !item.isHidden)

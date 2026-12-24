@@ -58,6 +58,16 @@ function transport(replies: string[], loaded = 'native-1', onPrompt?: (send: (fr
   return { frames, launch, deps: { locate: () => 'official-cli', launch: launch as unknown as RpcLaunch } }
 }
 
+it('accepts a poem outside an envelope without invoking or discovering host tools', async () => {
+  const { input } = setup()
+  delete input.execution
+  const text = '晚风掠过青山。'
+  const cli = transport([text])
+  const createMcp = vi.fn(() => { throw new Error('Unexpected canvas discovery') })
+  await expect(runDoubaoCliCanvasTurn({ ...input, message: '写首诗' }, { ...cli.deps, createMcp })).resolves.toEqual({ text })
+  expect(createMcp).not.toHaveBeenCalled()
+})
+
 it('answers a plain canvas question without loading the backing catalog', async () => {
   const { input } = setup()
   delete input.execution
@@ -69,6 +79,16 @@ it('answers a plain canvas question without loading the backing catalog', async 
   expect(prompt).toContain('oxlyc_canvas_directory')
   expect(prompt).toContain('oxlyc_canvas_run')
   expect(createMcp).not.toHaveBeenCalled()
+})
+
+it('never suggests a host counter or file command in inline tool-free writing', async () => {
+  const { input } = setup()
+  delete input.execution
+  input.threadId = 'drama-draft-' + crypto.randomUUID()
+  const cli = transport(['交付成品'])
+  await expect(runDoubaoCliCanvasTurn(input, cli.deps)).resolves.toEqual({ text: '交付成品' })
+  const sent = JSON.stringify(cli.frames.find(frame => frame.method === 'session/prompt')?.params)
+  expect(sent).not.toMatch(/oxlyc_count_prompt_characters|oxlyc_read_draft_skill|tool_calls/)
 })
 
 it('sends real scoped receipts to the same session and loads only that ID on the next turn', async () => {

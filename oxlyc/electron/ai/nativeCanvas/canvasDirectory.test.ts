@@ -1,7 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
 import { canvasDirectoryTools, withCanvasDirectory } from './canvasDirectory';
+import { videoAssetCatalogTool } from '../../shared/videoAssetCatalogTool';
 import { nativeCanvasToolsHash } from './toolCatalogCompatibility';
 import { organizeCanvasTool } from '../../shared/organizeCanvasTool';
+import { botDramaAnalysisCatalog, dramaAnalysisTool } from '../../shared/dramaAnalysisTool';
 
 const node = { name: 'oxlyc_edit_canvas', inputSchema: { type: 'object', required: ['nodes'] } };
 const media = { name: 'oxlyc_generate', inputSchema: { type: 'object', required: ['intent'] } };
@@ -10,6 +12,23 @@ describe('scoped canvas directory', () => {
   it('retains the v1 declarations pinned in existing native sessions', () => {
     expect(nativeCanvasToolsHash(canvasDirectoryTools)).toBe('8c4f5c1aab350d6e4be4b535a29c42c08e551e320e126601eab6c1f434b34400');
     expect(nativeCanvasToolsHash(canvasDirectoryTools, 'json')).toBe('2255256bcf3281ce9db70ddc4b0002e2162228692271bbe30efbcfee051653f3');
+  });
+  it('explains canvas defaults on topic and exact lookups without changing registered tools or project BOT defaults', async () => {
+    const registered = { name: dramaAnalysisTool.name, inputSchema: dramaAnalysisTool.inputSchema, description: dramaAnalysisTool.description };
+    const hash = nativeCanvasToolsHash([registered]);
+    const host = withCanvasDirectory({ listTools: async () => [registered], callTool: vi.fn() });
+    for (const args of [{ topic: 'drama' }, { topic: 'assets' }, { tool: registered.name }]) {
+      const page = await host.callTool('oxlyc_canvas_directory', args);
+      const [entry] = JSON.parse(page.content![0].text!).tools;
+      expect(entry.description).toContain('自动入库');
+      const { mode, ...fields } = entry.inputSchema.properties;
+      expect(mode.description).toContain('默认 analysis');
+      expect(mode.enum).toEqual(registered.inputSchema.properties.mode.enum);
+      expect({ ...fields, mode: registered.inputSchema.properties.mode }).toEqual(registered.inputSchema.properties);
+    }
+    expect(nativeCanvasToolsHash([registered])).toBe(hash);
+    expect(botDramaAnalysisCatalog.inputSchema.properties.mode.description).toContain('默认 full');
+    expect(botDramaAnalysisCatalog.inputSchema.properties.action.enum).not.toContain('publish');
   });
   it('advertises only the compact entry points and discovers a topic when requested', async () => {
     const source = { listTools: vi.fn(async () => [node, media]), callTool: vi.fn() };
@@ -67,6 +86,49 @@ describe('scoped canvas directory', () => {
     expect(JSON.stringify(page)).not.toContain('模板规则');
     const exact = await host.callTool('oxlyc_canvas_directory', { tool: bulky.name });
     expect(JSON.parse(exact.content![0].text!).tools).toEqual([bulky]);
+  });
+
+  it('bounds implicit video catalog reads, honors requested pages and never substitutes canvas creation for a card', async () => {
+    const callTool = vi.fn(async () => ({ content: [{ type: 'text', text: '{"assets":[],"nextOffset":12}' }] }));
+    const host = withCanvasDirectory({ listTools: async () => [videoAssetCatalogTool,
+      { name: 'oxlyc_add_nodes', inputSchema: {} }, { name: 'oxlyc_create_asset_groups', inputSchema: {} }], callTool });
+    const lookup = await host.callTool('oxlyc_canvas_directory', { topic: 'library' });
+    const page = JSON.parse(lookup.content![0].text!);
+    expect(page.tools).toEqual([]);
+    expect(page.guidance).toContain('禁止用建节点');
+    const name = videoAssetCatalogTool.name;
+    const receipt = await host.callTool('oxlyc_canvas_run', { name, arguments: {} });
+    expect(callTool).toHaveBeenLastCalledWith(name, { limit: 12 });
+    expect(JSON.parse(receipt.content![0].text!).nextOffset).toBe(12);
+    const args = { offset: 12, scene: '2-1', limit: 75 };
+    await host.callTool('oxlyc_canvas_run', { name, arguments: args });
+    expect(callTool).toHaveBeenLastCalledWith(name, args);
+  });
+
+  it('keeps the first overview compact without dropping later rows, exact prompts or error evidence', async () => {
+    const nodes = Array.from({ length: 176 }, (_, index) => ({ id: String(index), prompt: 'x'.repeat(58) }));
+    const edges = nodes.slice(0, 100), groups = nodes.slice(0, 40);
+    const callTool = vi.fn(async (_: string, args: Record<string, unknown>) => {
+      const page = args.nodeId ? { nodeId: args.nodeId, prompt: 'x'.repeat(12000), version: 'version-1' } : {
+        nodes: nodes.slice(Number(args.offset ?? 0)), edges: edges.slice(Number(args.edgeOffset ?? 0)),
+        groups: groups.slice(Number(args.groupOffset ?? 0)), totalNodes: nodes.length, totalEdges: edges.length,
+        totalGroups: groups.length, nextOffset: null, nextEdgeOffset: null, nextGroupOffset: null,
+      };
+      return { content: [{ type: 'text', text: JSON.stringify(page) }] };
+    });
+    const name = 'oxlyc_read_canvas';
+    const host = withCanvasDirectory({ listTools: async () => [{ name, inputSchema: {} }], callTool });
+    const read = async (args: Record<string, unknown>) => JSON.parse(
+      (await host.callTool('oxlyc_canvas_run', { name, arguments: args })).content![0].text!);
+    const first = await read({});
+    expect(first.nodes).toHaveLength(24);
+    expect(first.totalNodes).toBe(nodes.length);
+    const rest = await read({ offset: first.nextOffset, edgeOffset: first.nextEdgeOffset, groupOffset: first.nextGroupOffset });
+    expect([...first.nodes, ...rest.nodes]).toEqual(nodes);
+    expect([...first.edges, ...rest.edges]).toEqual(edges);
+    expect([...first.groups, ...rest.groups]).toEqual(groups);
+    expect((await read({ offset: 0 })).nodes).toEqual(nodes);
+    expect((await read({ nodeId: '1' })).prompt).toHaveLength(12000);
   });
 
   it('counts the topic guidance in the discovery page budget', async () => {

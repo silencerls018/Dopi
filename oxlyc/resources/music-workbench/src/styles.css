@@ -296,7 +296,39 @@ dialog { color:var(--ink); border:1px solid var(--line); border-radius:16px; box
 #favoriteDialog #removeFavorite{margin-top:5px;border:0;border-top:1px solid var(--line);border-radius:0;padding:8px 9px 4px;background:transparent;color:var(--muted);font-size:12px;min-height:32px}
 #favoriteDialog .field{margin:8px 4px}#favoriteDialog .field>span{font-size:11px}#favoriteDialog input{padding:8px 9px;min-width:0;width:100%;font-size:12px}#favoriteDialog #confirmFavorite{width:100%;font-size:12px;min-height:32px;padding:7px 9px}
 #favoriteDialogStatus{font-size:11px;margin:6px 4px;color:var(--error)}#favoriteDialogStatus:empty{display:none}
-#browseFavoriteFile{display:flex;align-items:center;gap:8px;margin-bottom:5px}.file-reveal-icon{width:15px;height:15px;flex-shrink:0;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+.file-reveal-icon, #trackFileMenu svg { width:16px; height:16px; flex:none; fill:none; stroke:currentColor; stroke-width:1.75; stroke-linecap:round; stroke-linejoin:round; }
+#trackFileMenu {
+  position:fixed;
+  inset:auto;
+  margin:0;
+  width:max-content;
+  min-width:164px;
+  max-width:min(224px, 100vw - 16px);
+  padding:5px;
+  border:1px solid var(--button-line);
+  border-radius:10px;
+  background:var(--paper);
+  color:var(--ink);
+  box-shadow:var(--elevation);
+}
+#trackFileMenu::backdrop { background:transparent; }
+#trackFileHint { padding:4px 9px; font-size:11px; color:var(--muted); line-height:1.55; }
+#trackFileHint:empty, #trackFileMenu [hidden] { display:none; }
+#trackFileMenu button:not([hidden]) {
+  display:flex;
+  align-items:center;
+  gap:9px;
+  width:100%;
+  min-height:34px;
+  padding:7px 10px;
+  font-size:13px;
+  font-weight:500;
+  border-radius:6px;
+  background:transparent;
+  color:inherit;
+}
+#trackFileMenu button:not([hidden]):is(:hover,:focus-visible) { background:var(--accent-soft); outline-offset:-2px; }
+#trackFileMenu svg { color:var(--accent); }
 .search-history-tabs{position:relative;gap:6px}.search-history-tabs button{font-weight:500}
 .source-status:empty{display:none}.manual-source-row{font-size:10px;margin-bottom:10px}
 .background-search{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:9px 12px;margin:12px 0;background:var(--soft);border-radius:8px;font-size:11px;color:var(--accent)}

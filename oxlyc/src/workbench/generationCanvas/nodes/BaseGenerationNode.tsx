@@ -20,7 +20,7 @@ import { useNodeImageEditing } from './useNodeImageEditing'
 import { useNodeDragResize } from './useNodeDragResize'
 import { useNodeConnectionDrag } from './useNodeConnectionDrag'
 import { DeferredInteractionPanel } from './DeferredInteractionPanel'
-import { useShotIndex, useMountedCards } from '../hooks/useNodeRelationships'
+import { useMountedCards } from '../hooks/useNodeRelationships'
 import { lazyWithChunkBoundary } from '../../../ui/chunkBoundary'
 import {
   RemoveBackgroundPendingOverlay,
@@ -215,7 +215,7 @@ function BaseGenerationNodeImpl({
         ? `独立副本（来自 ${sourceNodeLabel}）`
         : '独立副本（源节点已不存在）'
   // L3：待生成卡给镜头序号，让未选中的占位卡也能一眼分清哪个镜头（非 shots 返回 null）。
-  const shotIndex = useShotIndex(node.id, node.categoryId)
+  const shotIndex = node.categoryId === 'shots' && typeof node.shotIndex === 'number' ? node.shotIndex : null
   // 切片2：镜头「挂了哪些设定卡」——不选中也能一眼看出挂了林夏/咖啡馆（可审计，免数连线）。
   const mountedCards = useMountedCards(node.id)
   const { handlePanoramaFileChange, handlePanoramaScreenshot } = useNodePanoramaHandlers(node, visualSize)
@@ -455,6 +455,7 @@ function BaseGenerationNodeImpl({
       {status === 'error' && node.error && !cthinkNotice ? (
         <NodeErrorReport
           message={node.error} meta={node.meta}
+          audioStrip={renderKind === 'audio-strip'}
           onRetry={
             isAssetKind && node.meta?.source === 'clipboard-url'
               ? undefined

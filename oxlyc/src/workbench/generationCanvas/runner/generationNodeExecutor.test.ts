@@ -77,4 +77,18 @@ describe('generationNodeExecutor connected text prompt integration', () => {
     expect(request.prompt).toBe('base prompt\n\nconnected story context')
     expect(target.prompt).toBe('base prompt')
   })
+
+  it.each(['music', 'video_music', 'arrange_music'])('only uses connected text for a visible ElevenLabs music prompt in %s', async modeId => {
+    const text = textNode('text-1', 'gentle piano')
+    const target: GenerationCanvasNode = {
+      ...mediaNode('music-1', 'video'), kind: 'audio', prompt: '',
+      meta: { modelKey: 'music_v2_5', vendor: 'elevenlabs', elevenLabs: { id: 'music_v2_5', capability: 'music' },
+        ...(modeId === 'arrange_music' ? {music_arrangement:{sections:[{name:'Verse',duration_ms:30000,styles:'piano'}]}} : {}),
+        archetype: { id: 'elevenlabs-music_v2_5', modeId }, referenceVideoUrls: ['oxlyc-local://asset/p/clip.mp4'] },
+    }
+    await generationNodeExecutor(target, { nodes: [text, target], edges: [textPromptEdge(text.id, target.id)] })
+    const [, request] = runWorkbenchTaskByVendor.mock.calls[0] as [string, TaskRequestDto]
+    expect(request.prompt).toBe(modeId === 'arrange_music' ? '' : 'gentle piano')
+    expect(target.prompt).toBe('')
+  })
 })

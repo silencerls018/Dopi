@@ -14,7 +14,7 @@ import {
 } from '../../../../config/modelCatalogMeta'
 import { normalizeOrientation, type Orientation } from '../../../../utils/orientation'
 import { ASPECT_RATIO_KEYS, normalizeAspectRatioToWH, parseAspectRatioValue } from '../aspectRatio'
-import { resultUrl } from '../../runner/referenceUrl'
+import { currentResultUrl } from '../../runner/referenceUrl'
 import { applyImageControlPreferences } from './imageControlPreferences'
 import type { GenerationCanvasEdge, GenerationCanvasEdgeMode, GenerationCanvasNode } from '../../model/generationCanvasTypes'
 import type { WorkbenchAssetDto } from '../../../api/assetUploadApi'
@@ -244,11 +244,7 @@ function readDefaultParam(meta: unknown, key: string): string {
   return typeof value === 'string' || typeof value === 'number' ? String(value) : ''
 }
 
-export function resultPreviewUrl(node: GenerationCanvasNode | undefined): string {
-  // URL 口径单源 referenceUrl.resultUrl（本地持久文件优先，providerUrl 兜底）——显示 / 槽解析 / 生成
-  // 收集三处必须同一份，否则「显示有、生成兜不到」（#4）与「过期临时链发给服务商」两类 bug 复发。
-  return resultUrl(node?.result) || resultUrl(node?.history?.[0])
-}
+export const resultPreviewUrl = currentResultUrl
 
 export function assetUrl(asset: WorkbenchAssetDto): string {
   const data = asset.data && typeof asset.data === 'object' && !Array.isArray(asset.data)

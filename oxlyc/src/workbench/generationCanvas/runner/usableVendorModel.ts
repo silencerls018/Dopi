@@ -4,6 +4,7 @@ import {
   listWorkbenchModelCatalogVendors,
 } from '../../api/modelCatalogApi'
 import { isNativeMediaVendor } from '../../../desktop/nativeMediaBridgeTypes'
+import { isCatalogVendorConnected } from '../../../../electron/shared/catalogVendorConnection'
 import { resolveArchetypeForModel, type ModelArchetype } from '../../../config/modelArchetypes'
 
 /**
@@ -11,10 +12,11 @@ import { resolveArchetypeForModel, type ModelArchetype } from '../../../config/m
  *
  * 根因修复（2026-06-08）：旧代码把「内置启用（enabled）」当成「能用」，于是用户断开某供应商
  * （只拔了 key，vendor.enabled 仍为 true）后，钉死该供应商的老节点运行时仍去要它的 key →
- * `API key missing: <vendor>`。可用性必须由 hasApiKey 派生，不看 enabled 单独一项。
+ * `API key missing: <vendor>`。还要核对实际选用的连接方式。
  */
 export function vendorIsUsable(vendor: ModelCatalogVendorDto | null | undefined): boolean {
   if (!vendor || !vendor.enabled) return false
+  if (vendor.key === 'elevenlabs') return isCatalogVendorConnected(vendor)
   if (isNativeMediaVendor(vendor.key) && (vendor.meta as { nativeMedia?: { available?: boolean } } | undefined)?.nativeMedia?.available === false) return false
   if (vendor.authType === 'none') return true
   return Boolean(vendor.hasApiKey)

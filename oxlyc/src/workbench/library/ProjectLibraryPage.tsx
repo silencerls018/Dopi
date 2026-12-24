@@ -14,6 +14,7 @@ import {
 import { cn } from '../../utils/cn'
 import { ActionCard, DesignEmptyState, DesignSearchInput, confirmDialog, promptDialog } from '../../design'
 import { ProjectNameField } from '../project/ProjectNameField'
+import { SceneCanvasLabel } from '../project/SceneCanvasLabel'
 import { ProjectLibraryHeading } from './ProjectLibraryHeading'
 import { OpenProjectArchiveCard, ProjectArchiveButton } from './ProjectArchiveActions'
 import { ProjectArchiveDialog } from './ProjectArchiveDialog'
@@ -403,6 +404,7 @@ export default function ProjectLibraryPage({
                   <div
                     key={canvas.id}
                     role="button"
+                    aria-description={canvas.sceneSummary}
                     tabIndex={0}
                     onClick={() => onOpenProjectCanvas?.(browsedProject.id, canvas.id)}
                     onKeyDown={(event) => {
@@ -433,7 +435,7 @@ export default function ProjectLibraryPage({
                     <div className="flex items-center gap-2 px-3 py-3">
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-2 text-body-sm font-semibold text-oxlyc-ink">
-                          <span className="truncate" title={canvas.name}>{canvas.name}</span>
+                          <SceneCanvasLabel scene={canvas} />
                           <CanvasGenerationIndicator projectId={browsedProject.id} canvasId={canvas.id} />
                         </div>
                         <div className="mt-1 text-micro text-oxlyc-ink-40">

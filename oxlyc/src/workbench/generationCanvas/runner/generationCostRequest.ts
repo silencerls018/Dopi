@@ -1,7 +1,7 @@
 import { captureBlockingImage } from '../../../../electron/shared/blockingImageDelivery'
 import { getDesktopBridge } from '../../../desktop/bridge'
 import type { TaskRequestDto } from '../../api/taskApi'
-import { archetypeForNode, referenceAssetKindForNode, resolveModeForConnectedReferences } from '../agent/referenceEdgeCapability'
+import { archetypeForNode, referenceAssetKindForNode, resolveSubmissionMode } from '../agent/referenceEdgeCapability'
 import { needsElevenLabsClone } from '../model/elevenLabsVoiceSamples'
 import { getGenerationNodeExecutionKind } from '../model/generationNodeKinds'
 import { applyArchetypeModeSwitch, currentArchetypeMode } from '../nodes/controls/archetypeMeta'
@@ -9,7 +9,7 @@ import { isDepthVideoNode } from '../nodes/depthVideoNode'
 import { useGenerationCanvasStore } from '../store/generationCanvasStore'
 import { resolveCatalogTaskRequest } from './catalogTaskActions'
 import { selectedVendor } from './catalogTaskResolve'
-import { withConnectedTextPrompts } from './connectedTextPrompt'
+import { withConnectedTextPrompts, withMusicTextPrompts } from './connectedTextPrompt'
 import { captureGenerationOrigin, isOriginActive, originSiblingCanvases } from './generationOwner'
 import { resolveGenerationReferences } from './generationReferenceResolver'
 import { collectUngeneratedReferenceAncestors } from './referenceAncestors'
@@ -40,7 +40,7 @@ export async function buildGenerationCostRequest(nodeId: string): Promise<{ vend
       collectUngeneratedReferenceAncestors(nodeId, { nodes, edges }).length) throw new ManualCostRequired()
 
   // Same active-edge mode reconciliation as runGenerationNode, applied only to a copy.
-  const mode = resolveModeForConnectedReferences(source, nodes, edges)
+  const mode = resolveSubmissionMode(source, nodes, edges)
   const archetype = archetypeForNode(source)
   let node = mode && archetype
     ? { ...source, meta: applyArchetypeModeSwitch(source.meta ?? {}, archetype, mode) }
@@ -70,7 +70,8 @@ export async function buildGenerationCostRequest(nodeId: string): Promise<{ vend
     delete references.relayFromVideoUrl
   }
   const visual = kind === 'image' || kind === 'video'
-  const promptNode = visual ? withConnectedTextPrompts(shot.node, { nodes, edges }) : shot.node
+  const promptNode = visual ? withConnectedTextPrompts(shot.node, { nodes, edges })
+    : kind === 'audio' ? withMusicTextPrompts(shot.node, { nodes, edges }) : shot.node
   const { vendor, request } = await resolveCatalogTaskRequest(promptNode, {
     origin, references,
     ...(visual && { blockingCanvasNodes: nodes, blockingDiagramUrls: shot.blockingDiagramUrls }),

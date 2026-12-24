@@ -23,6 +23,7 @@ fs.writeFileSync(entry, [
   // E2E startup normally skips close confirmation; explicitly install the production handler.
   `app.on('browser-window-created',(_event,win)=>{win.hide();require(${JSON.stringify(path.join(root, 'dist-electron/windowCloseConfirmation.js'))}).installWindowCloseConfirmation(win);});`,
   'const handle=ipcMain.handle.bind(ipcMain);ipcMain.handle=(channel,listener)=>handle(channel,async(...args)=>{',
+  "if(channel==='oxlyc:projects:save-async'&&globalThis.feedbackRejectSave)throw new Error('Simulated storage failure');",
   "if(channel==='oxlyc:dreamina:status'||channel==='oxlyc:libtv:status')return{installed:false,loggedIn:false};",
   "if(channel==='oxlyc:bots:desktop'&&args[1]?.kind!=='work-state'){const q=args[1];if(q.kind==='prepare')return{profile:'oxlyc',storage:{'group-chats':{}}};if(q.method==='profiles.list')return{profiles:[],bot_mode_protocol:true};if(q.method==='profiles.sessions'||q.method==='session.list')return{sessions:[]};return{};}",
   `return listener(...args);});require(${JSON.stringify(path.join(root, 'dist-electron/main.js'))});`,
@@ -42,7 +43,7 @@ async function launch() {
   page = await app.firstWindow()
   page.setDefaultTimeout(20000)
   page.on('pageerror', error => errors.push(error.message))
-  await page.waitForLoadState('domcontentloaded')
+  await page.waitForURL(url => url.pathname.endsWith('/index.html'), { waitUntil: 'domcontentloaded' })
 }
 async function openProject() {
   await page.evaluate(() => { location.hash = '/studio?projectId=feedback-check' })
@@ -120,16 +121,31 @@ try {
   for (const theme of ['dark', 'light']) {
     await setTheme(theme)
     await page.evaluate(() => window.oxlycDesktop.window.close())
-    const dialog = page.getByRole('dialog', { name: '关闭 oxlyc？', exact: true })
+    const dialog = page.getByRole('dialog', { name: '关闭 Dopi？', exact: true })
     await dialog.waitFor()
     await page.waitForFunction(() => document.activeElement?.hasAttribute('data-confirm-dialog-cancel'))
-    assert.equal(await dialog.locator('.dot-matrix-icon').count(), 2)
+    await dialog.getByText('提示与保存验收', { exact: true }).waitFor()
+    await dialog.getByRole('button', { name: '保存并关闭', exact: true }).waitFor()
+    await dialog.locator('.window-close__art img').evaluate(img => img.decode())
     await page.screenshot({ path: path.join(output, `close-${theme}.png`) })
     await dialog.screenshot({ path: path.join(output, `close-${theme}-detail.png`) })
     await page.keyboard.press('Escape')
     await dialog.waitFor({ state: 'hidden' })
   }
   checks.push('native close request uses shared dialog; Escape cancels without closing')
+
+  await app.evaluate(() => { globalThis.feedbackRejectSave = true })
+  await page.evaluate(() => window.oxlycDesktop.window.close())
+  await page.locator('[data-confirm-dialog-confirm]').click()
+  await page.locator('[data-project-save-state="error"]').first().waitFor({ state: 'attached' })
+  await page.evaluate(() => window.oxlycDesktop.window.close())
+  const retry = page.getByRole('dialog', { name: '关闭 Dopi？', exact: true })
+  await retry.getByText('保存失败', { exact: true }).waitFor()
+  await retry.getByRole('button', { name: '继续创作' }).click()
+  await retry.waitFor({ state: 'hidden' })
+  await app.evaluate(() => { globalThis.feedbackRejectSave = false })
+  assert.equal(readSavedTitle(), '自动保存已验证')
+  checks.push('failed save keeps the window open and permits a later retry')
 
   await page.getByText('自动保存已验证', { exact: true }).click()
   await titleInput.fill('关闭前最后一次编辑')

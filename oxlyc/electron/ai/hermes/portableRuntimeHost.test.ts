@@ -37,9 +37,10 @@ vi.mock('./runtimeStorage', () => ({
   prepareHermesRuntimeStorage: (...args: StorageArgs) => { state.storageOptions = args[2]; return state.prepareStorage(...args); },
   acknowledgeLegacyOfficialSelection: state.acknowledgeStorage,
 }));
-vi.mock('./portable/config', () => ({ PORTABLE_BASELINE_RELEASE: 'test', portableReleasePolicy: () => ({}),
+vi.mock('./portable/config', async importOriginal => ({ ...await importOriginal<typeof import('./portable/config')>(),
+  PORTABLE_BUNDLE_POLICY: { fixedReleaseId: 'test', minimumSequence: 5 }, portableReleasePolicy: () => ({}),
   parsePortableRuntimeSource: (source: unknown) => { if (source !== 'github' && source !== 'cnb') throw Error('INVALID_RUNTIME_DOWNLOAD_SOURCE'); return source; },
-  portableDownloadConfiguration: (source: string) => ({ bootstrapUrl: `https://${source}.invalid/bootstrap`, updateUrl: `https://${source}.invalid/update`, network: {} }),
+  portableDownloadConfiguration: (source: string) => ({ bootstrapReleaseId: 'test', bootstrapUrl: `https://${source}.invalid/bootstrap`, updateUrl: `https://${source}.invalid/update`, network: {} }),
   explainPortableRuntimeError: () => 'Agent 准备失败，请重试。' }));
 vi.mock('./portable/sourcePreference', () => ({ readPortableRuntimeSource: () => state.source, writePortableRuntimeSource: state.writeSource }));
 vi.mock('./portableRuntimeBinding', () => ({ configurePortableRuntimeBinding: state.binding, selectPortableRuntime: vi.fn() }));
@@ -260,6 +261,24 @@ it('retains cleanup failure and refuses to resume a new account over an unclean 
   expect(result.ok).toBe(false); expect(result.details).toContain('owned process could not stop');
   expect(host.portableHermesStatus()).toMatchObject({ phase: 'error', failedPhase: 'starting' });
   expect(state.start).toHaveBeenCalledOnce(); expect(state.ensure).toHaveBeenCalledOnce();
+});
+
+it('preserves the failed repair step and source across a manual change without starting another download', async () => {
+  state.source = 'cnb';
+  const host = await load();
+  state.status = { phase: 'error', failedPhase: 'checking' };
+  state.repair.mockRejectedValueOnce(Object.assign(Error('DOWNLOAD_HTTP_ERROR: 404'), {
+    code: 'DOWNLOAD_HTTP_ERROR', sourceOrigin: 'https://cnb.cool', httpStatus: 404, resource: 'manifest',
+  }));
+  const result = await host.preparePortableHermesRuntime(true);
+  expect(result.ok).toBe(false);
+  expect(JSON.parse(result.details!)).toMatchObject({ operation: 'repair', phase: 'checking', error: { httpStatus: 404 } });
+  expect(host.portableHermesStatus()).toMatchObject({ source: 'cnb', failedPhase: 'checking',
+    sourceFailure: { source: 'cnb', httpStatus: 404, resource: 'manifest' } });
+  await expect(host.setPortableHermesSource('github')).resolves.toMatchObject({ source: 'github',
+    message: expect.stringContaining('已切换到 GitHub'), sourceFailure: { source: 'cnb' } });
+  expect(state.ensure).not.toHaveBeenCalled();
+  expect(state.repair).toHaveBeenCalledOnce();
 });
 
 it('restores source preference and changes idle transport without restarting or rechecking installed bytes', async () => {

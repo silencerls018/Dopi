@@ -10,6 +10,7 @@ import { setCanvasPerformanceMode } from '../../src/media/canvasPerformanceStore
 import { CanvasOrbBoard } from '../../src/workbench/generationCanvas/components/orbNavigation/CanvasOrbBoard'
 import { useGenerationCanvasStore } from '../../src/workbench/generationCanvas/store/generationCanvasStore'
 import { useProjectCanvasStore } from '../../src/workbench/project/projectCanvasStore'
+import { announceSavedAudio } from '../../src/workbench/assets/audioSaveFeedback'
 
 // Render the actual board and its wrappers. No desktop session or project files are involved.
 const params = new URLSearchParams(location.search)
@@ -27,6 +28,13 @@ useGenerationCanvasStore.getState().restoreSnapshot({
   edges: [], groups: [],
 })
 if (params.has('performance')) void setCanvasPerformanceMode(true)
+if (params.has('arrivals')) {
+  for (const node of useGenerationCanvasStore.getState().nodes) {
+    if (node.kind !== 'audio') continue
+    announceSavedAudio({ action: 'split', sourceNodeId: 'source', requestId: node.id,
+      projectId: 'audio-board-fixture', url: node.result!.url! })
+  }
+}
 createRoot(document.getElementById('root')!).render(
   <MantineProvider forceColorScheme={params.has('light') ? 'light' : 'dark'}>
     <PerformanceModeButton />

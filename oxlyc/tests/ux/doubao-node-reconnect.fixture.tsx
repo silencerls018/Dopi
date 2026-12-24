@@ -62,7 +62,9 @@ const history = (kind === 'video' ? [] : [1, 2, 3]).map(n => ({
   id: 'prior-' + n, type: 'image' as const, url: location.origin + '/image/' + n + '.png', createdAt: 10 - n,
 }))
 const offline = '豆包本机连接不可用。请从豆包菜单或托盘完整退出，再点“启动豆包连接”；只关闭窗口可能仍在后台运行。'
-const error = params.has('other') ? '网络请求超时' : params.has('savedRuntime') ? legacyRuntime
+const error = params.has('menu') ? '暂时无法读取豆包生成选项，请稍后刷新。'
+  : params.has('switched') ? '豆包账号已切换，任务未提交。请确认账号后再生成。'
+  : params.has('other') ? '网络请求超时' : params.has('savedRuntime') ? legacyRuntime
   : offline + (params.has('long') ? '\n' + 'fixture-details-'.repeat(100) : '')
 const target = createGenerationNode({ id: 'target', kind, x: 260, y: 155 })
 canvas.getState().restoreSnapshot({

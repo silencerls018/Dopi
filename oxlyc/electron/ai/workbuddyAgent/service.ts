@@ -25,6 +25,10 @@ const loginProbe = new NativeAccountProbe<WorkBuddyLoginState>(value => value.lo
 const settingsPath = () => path.join(getSettingsRoot(), 'workbuddy-agent.json');
 let restoreAttempt: { key: string; at: number; error?: string } | undefined;
 
+export function invalidateWorkBuddyAccount(): void {
+  loginProbe.invalidate();
+}
+
 export function normalizeWorkBuddySettings(value: unknown): WorkBuddySettings {
   const input = value && typeof value === 'object' ? value as Record<string, unknown> : {};
   return { enabled: input.enabled === true, token: isQoderAgentToken(input.token) ? input.token : '',

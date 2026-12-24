@@ -16,6 +16,11 @@ await withProductionFixture('tests/ux/doubao-node-reconnect.fixture.tsx', 'douba
     return { calls, prompt, model: meta.modelKey, history: history.map(row => row.id), result: result?.id }
   })
   for (const [width, height, scenario] of [[410, 231, 'dark'], [320, 180, 'long'], [240, 120, 'compact']]) {
+    // The node now measures the actual media, including on error. Provide
+    // the intended aspect ratio instead of the shared fixture's 1×1 image.
+    const media = /\/(?:image|thumbnail)\/.*\.png$/
+    await page.route(media, route => route.fulfill({ contentType: 'image/svg+xml',
+      body: `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}"/>` }))
     await page.goto(base + '/?w=' + width + '&h=' + height + '&' + scenario)
     await connect.waitFor()
     const before = await state()
@@ -57,6 +62,7 @@ await withProductionFixture('tests/ux/doubao-node-reconnect.fixture.tsx', 'douba
     assert.deepEqual(await state(), { ...before, calls: [['login', 'doubao'], ['status', 'doubao', true]] })
     await retry.click({ trial: true })
     await card.screenshot({ path: path.join(output, 'connected-' + width + '.png'), animations: 'disabled' })
+    await page.unroute(media)
   }
 
   await page.goto(base + '/?video&failOnce')
@@ -71,6 +77,17 @@ await withProductionFixture('tests/ux/doubao-node-reconnect.fixture.tsx', 'douba
 
   const login = ['login', 'doubao']
   const status = ['status', 'doubao', true]
+  for (const reason of ['menu', 'switched']) {
+    await page.goto(base + '/?video&' + reason)
+    const refresh = card.getByRole('button', { name: '刷新模型', exact: true })
+    await refresh.waitFor()
+    const previous = await state()
+    assert.ok(await retry.isDisabled())
+    await refresh.click()
+    await connected.waitFor()
+    assert.deepEqual(await state(), { ...previous, calls: [status] })
+    assert.ok(await retry.isEnabled())
+  }
   const verify = card.getByRole('button', { name: '重新验证', exact: true })
   const stack = /runtime parameters|<anonymous>|open a chat/i
 

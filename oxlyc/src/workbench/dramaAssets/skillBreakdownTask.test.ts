@@ -142,6 +142,8 @@ describe('project background script breakdown', () => {
     const job = new SkillBreakdownTask(request.session.projectId)
     await job.start(request)
     const { revision, saved } = job.snapshot()
+    expect(send.mock.calls[0][0].prompt).toContain('changes 必须写明')
+    expect(send.mock.calls[0][0].prompt).toContain('edit_prompt 留空')
     expect(job.snapshot()).toMatchObject({ status: 'error', saved: { draft: {
       completed: 2, assetWriting: { total: 4, completed: 2, currentName: '钥匙' },
     } } })

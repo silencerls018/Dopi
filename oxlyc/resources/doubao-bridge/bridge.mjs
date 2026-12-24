@@ -1,14 +1,14 @@
 import { createHash } from 'node:crypto';
 import { resolveApp, withApp } from './upstream/app.mjs';
 import { cdpStatus, findChatTarget, CdpClient } from './upstream/cdp.mjs';
-import { AUTOMATIC_MODEL_PROTOCOL, sendChatCompletion, switchConversationModel } from './upstream/protocol.mjs';
+import { AUTOMATIC_MODEL_PROTOCOL, evaluateWithWatchdog, sendChatCompletion, switchConversationModel } from './upstream/protocol.mjs';
 import { storedConversationMode } from './conversation-mode.mjs';
 import { inspectCompatibility } from './compatibility.mjs';
 import { accountModelsFromClient } from './models.mjs';
 import { imRequest, waitTurn, stopTurn, readTurn } from './upstream/turns.mjs';
 import { hasNativeActions } from './native-actions.mjs';
 import { readCanvasDispatchReply } from './canvas-reconcile.mjs';
-import { collectMedia, generateMedia, readMediaOptions, reviewVideoConfirmation } from './media.mjs';
+import { collectMedia, recoverMediaTurn, generateMedia, readMediaOptions, reviewVideoConfirmation } from './media.mjs';
 
 const endpoint = 'http://127.0.0.1:9225';
 const fingerprint = value => createHash('sha256').update(String(value)).digest('hex');
@@ -23,14 +23,24 @@ async function connect() {
   const url=new URL(target.webSocketDebuggerUrl);
   if(url.protocol!=='ws:'||url.hostname!=='127.0.0.1'||url.port!=='9225') throw new Error('豆包调试端点身份不匹配。');
   const client=new CdpClient(url.href);
-  const timer=setTimeout(()=>client.close(),5000);
-  try { await client.connect(); } finally { clearTimeout(timer); }
+  // Closing before the socket opens does not guarantee an error event.
+  let timer;
+  try {
+    await Promise.race([client.connect(), new Promise((_, reject) => {
+      timer=setTimeout(()=>reject(new Error('豆包本机连接不可用，连接超时。')),5000);
+    })]);
+  } catch (error) {
+    client.close();
+    throw error;
+  } finally { clearTimeout(timer); }
   connections.add(client);
   return client;
 }
 function close(client) { connections.delete(client); client.close(); }
 async function identity(client) {
-  const uid=await client.evaluate('localStorage.getItem("flow_tea_user_id")');
+  // Bound the account read itself, including the last check after menu discovery.
+  // Media generation and observation have their own independent deadlines.
+  const uid=await evaluateWithWatchdog(client,'localStorage.getItem("flow_tea_user_id")',5000);
   if(!uid||uid==='0') throw new Error('请先在豆包客户端登录，再刷新检测。');
   return fingerprint(uid);
 }
@@ -72,6 +82,9 @@ export function probeMedia(options) {
     const options = await readMediaOptions(client);
     await check();
     return { ...status, options };
+  }).catch(cause => {
+    if (cause?.code !== 'timeout') throw cause;
+    throw Object.assign(new Error('豆包账号验证超时，请稍后刷新。', { cause }), { code: 'DOUBAO_MENU_UNAVAILABLE' });
   });
 }
 export function runMedia(options, signal, onSubmitted) {
@@ -80,9 +93,9 @@ export function runMedia(options, signal, onSubmitted) {
     return generateMedia(client, options, signal, check, onSubmitted);
   });
 }
-async function withAcceptedMedia(options, signal, work) {
+async function withAcceptedMedia(options, signal, work, pending = false) {
   const { expectedAccount, turn, proof, kind } = options;
-  if (!/^\d{1,40}$/.test(turn?.conversationId) || !/^\d{1,40}$/.test(turn.runId) ||
+  if (!/^\d{1,40}$/.test(turn?.conversationId) || (!pending && !/^\d{1,40}$/.test(turn.runId)) ||
       !/^[\w-]{1,128}$/.test(turn.localMessageId || '') || !/^[a-f0-9]{64}$/.test(proof?.attachmentDigest) ||
       !proof.controls?.model || !proof.controls.ratio || !proof.modelName ||
       (kind === 'video' && !proof.controls.duration)) throw new Error('豆包原任务回执不完整，无法安全找回。');
@@ -105,11 +118,16 @@ export function reviewMedia(options, signal) {
 }
 // Only the separate, spend-authorized button supplies a confirmation token.
 // Reopening a receipt (including a lost ACK) never dispatches a message.
-export function resumeMedia(options, signal) {
+export async function resumeMedia(options, signal) {
   const { turn, proof, kind, onProgress, onConversationMode, confirmation, confirmationToken, onConfirmation } = options;
-  return withAcceptedMedia(options, signal, (client, check) =>
-    collectMedia(client, turn, kind, proof, signal, check, onProgress, onConversationMode,
-      { confirmation, confirmationToken, onConfirmation }));
+  const pending = turn?.runId === '' && !!proof?.messageDigest;
+  if (pending && (!turn.conversationId || confirmation || confirmationToken !== undefined))
+    throw Object.assign(new Error('豆包提交结果尚未确认，请在豆包检查原任务，避免重复消耗额度。'), { code: 'DOUBAO_MEDIA_PENDING' });
+  return withAcceptedMedia(options, signal, async (client, check) => {
+    const original = pending ? await recoverMediaTurn(client, turn, kind, proof, signal, check, options.onRecovered) : turn;
+    return collectMedia(client, original, kind, proof, signal, check, onProgress, onConversationMode,
+      { confirmation, confirmationToken, onConfirmation });
+  }, pending);
 }
 export async function probe(options) {
   return withApp(context(options),async()=>{

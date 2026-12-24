@@ -56,7 +56,7 @@ export async function withProductionFixture(entry, artifactName, run, options = 
   let browser
   try {
     browser = await chromium.launch({ channel: process.env.PLAYWRIGHT_CHANNEL || 'chrome', headless: true })
-    const page = await browser.newPage({ viewport: { width: 1100, height: 800 } })
+    const page = await browser.newPage({ viewport: { width: 1100, height: 800 }, deviceScaleFactor: options.deviceScaleFactor ?? 1 })
     const errors = []
     page.on('pageerror', (error) => errors.push(error.message))
     try { await run(page, { base, output }) }

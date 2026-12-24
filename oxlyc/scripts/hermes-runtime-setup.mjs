@@ -1,6 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { spawnSync } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
 import { findPythonLauncher, pythonLauncherArgs } from './bootstrapPython.mjs'
 import { compareReleaseVersions as compareRuntimeVersions, readDeploymentRelease } from './hermes-deployment.mjs'
@@ -39,20 +40,65 @@ export function selectedRuntime(bundleRoot, { isWin = process.platform === 'win3
   const sourceRoot = path.join(runtimeRoot, 'hermes-agent-sources', target.sha)
   const kit = process.env.OXLYC_DEVKIT_ROOT
   if (kit && readJson(path.join(kit, 'manifest.json'))?.hermes?.sha === target.sha) {
-    return { appRoot, runtimeRoot, manifest, target, sourceRoot: path.join(kit, 'hermes-agent'),
+    return { appRoot, runtimeRoot, manifest, target, devkit: true, sourceRoot: path.join(kit, 'hermes-agent'),
       venvRoot: path.join(kit, 'python'), markerPath: path.join(kit, 'python/.oxlyc-hermes-runtime-update.json'),
       python: path.join(kit, 'python/python.exe') }
   }
-  return { appRoot, runtimeRoot, manifest, target, sourceRoot, venvRoot, markerPath,
+  return { appRoot, runtimeRoot, manifest, target, sourceRoot, venvRoot, markerPath, deployment,
     python: path.join(venvRoot, isWin ? 'Scripts/python.exe' : 'bin/python') }
 }
 
-export function runtimeIsReady(runtime, spawn = spawnSync) {
+function verifiedInstallation(runtime) {
   const marker = readJson(runtime.markerPath)
   const ready = readJson(path.join(runtime.venvRoot, '.oxlyc-hermes-runtime-ready.json'))
   if (!marker || marker.sha !== runtime.target.sha || marker.version !== runtime.target.version || ready?.sha !== marker.sha
     || ready.pythonVersion !== runtime.manifest.pythonVersion
-    || !fs.existsSync(runtime.python) || !fs.existsSync(path.join(runtime.sourceRoot, 'pyproject.toml'))) return false
+    || !fs.statSync(runtime.python, { throwIfNoEntry: false })?.isFile()
+    || !fs.statSync(path.join(runtime.sourceRoot, 'pyproject.toml'), { throwIfNoEntry: false })?.isFile()) return null
+  return marker
+}
+
+function assertManagedPaths(runtime) {
+  const { runtimeRoot, sourceRoot, venvRoot, target } = runtime
+  const cache = path.join(runtimeRoot, 'hermes-agent-sources')
+  if (sourceRoot !== path.join(cache, target.sha) || path.dirname(venvRoot) !== runtimeRoot) {
+    throw new Error('Hermes 运行环境不在受管目录内，已停止自动修复。')
+  }
+  // Windows junctions are links too. POSIX venv/bin/python itself is normally a symlink.
+  for (const entry of [runtimeRoot, cache, sourceRoot, venvRoot, path.dirname(runtime.python),
+    runtime.markerPath, path.join(venvRoot, '.oxlyc-hermes-runtime-ready.json'),
+    path.join(runtimeRoot, 'hermes-deployment.json'), path.join(sourceRoot, 'pyproject.toml'),
+    path.join(sourceRoot, 'scripts'), path.join(sourceRoot, 'scripts/write_install_stamp.py'),
+    path.join(sourceRoot, 'install-stamp.json'), ...(process.platform === 'win32' ? [runtime.python] : [])]) {
+    if (fs.lstatSync(entry, { throwIfNoEntry: false })?.isSymbolicLink()) {
+      throw new Error(`Hermes 受管路径包含链接，已停止自动修复：${entry}`)
+    }
+  }
+}
+
+function hasReleaseStamp(runtime, file = path.join(runtime.sourceRoot, 'install-stamp.json')) {
+  const stat = fs.lstatSync(file, { throwIfNoEntry: false })
+  if (!stat) return false
+  const stamp = stat.isFile() && readJson(file)
+  if (stamp?.commit !== runtime.target.sha || stamp?.baseVersion !== runtime.target.version
+    || stamp?.updateMechanism !== 'external') {
+    throw new Error('Hermes 版本标记与所选发行版不符，已保留原文件。')
+  }
+  return true
+}
+
+export function runtimeIsReady(runtime, spawn = spawnSync) {
+  try {
+    if (!runtime.devkit) {
+      assertManagedPaths(runtime)
+      if (!hasReleaseStamp(runtime)) return false
+    }
+    return probeInstallation(runtime, spawn)
+  } catch { return false }
+}
+
+function probeInstallation(runtime, spawn) {
+  if (!verifiedInstallation(runtime)) return false
   const compatibility = spawn(runtime.python, ['-B', path.join(runtime.appRoot, 'scripts/hermes_runtime_compat.py'), runtime.sourceRoot, '--check'], {
     encoding: 'utf8', windowsHide: true, timeout: 30_000,
   })
@@ -63,6 +109,13 @@ export function runtimeIsReady(runtime, spawn = spawnSync) {
     'with tempfile.TemporaryDirectory(prefix="oxlyc-hermes-ready-") as home:',
     '    os.environ["HERMES_HOME"] = home',
     '    os.environ.pop("HERMES_INSTALL_STATE_DIR", None)',
+    '    if len(sys.argv) == 3:',
+    '        os.environ.pop("HERMES_INSTALL_ROOT", None)',
+    '        from hermes_cli.version_info import get_version_info',
+    '        info = get_version_info()',
+    '        if (info.base_version, info.commit) != tuple(sys.argv[1:]):',
+    '            sys.exit(78)',
+    '        del sys.argv[1:]',
     '    import hermes_cli.main',
     '    from importlib import import_module, util',
     '    modern = util.find_spec("tools.mcp") and util.find_spec("tools.mcp.connection")',
@@ -70,11 +123,16 @@ export function runtimeIsReady(runtime, spawn = spawnSync) {
     '    assert client._ensure_mcp_sdk() and (callable(client.streamable_http_client) if modern else client._MCP_HTTP_AVAILABLE)',
     '    import aiohttp, tui_gateway.methods_onboarding',
   ].join('\n')
-  const result = spawn(runtime.python, ['-B', '-c', probe], {
+  const identity = !runtime.devkit && compareRuntimeVersions(runtime.target.version, '1.0.0') >= 0
+    ? [runtime.target.version, runtime.target.sha] : []
+  const result = spawn(runtime.python, ['-B', '-c', probe, ...identity], {
+    cwd: runtime.sourceRoot,
     env: { ...process.env, PYTHONPATH: runtime.sourceRoot, HERMES_DISABLE_LAZY_INSTALLS: '1', PYTHONUTF8: '1' },
     // Match the managed runtime's cold import budget before deciding to reinstall.
     encoding: 'utf8', windowsHide: true, timeout: 90_000,
   })
+  // A conflicting identity is a configuration error. Reinstalling Python packages cannot fix it.
+  if (result.status === 78) throw new Error('实际加载的 Hermes 版本与发布记录不一致，已保留原运行环境。')
   return result.status === 0
 }
 
@@ -90,14 +148,62 @@ function run(command, args, options = {}) {
   return result
 }
 
-export function prepareHermesRuntime(bundleRoot, { launcher, onProgress = console.error, spawn = spawnSync } = {}) {
-  const runtime = selectedRuntime(bundleRoot)
-  // Existing installs receive the same guarded repairs as clean installs, without
-  // reinstalling dependencies or touching profile data. --check remains read-only.
-  if (fs.existsSync(runtime.python) && fs.existsSync(path.join(runtime.sourceRoot, 'install-stamp.json'))) {
+function writeReleaseStamp(runtime) {
+  const { sourceRoot, target, python } = runtime
+  assertManagedPaths(runtime)
+  const writer = path.join(sourceRoot, 'scripts/write_install_stamp.py')
+  if (!fs.lstatSync(writer, { throwIfNoEntry: false })?.isFile()
+    || fs.lstatSync(path.join(sourceRoot, '.git'), { throwIfNoEntry: false })) {
+    throw new Error('Hermes 源码目录不是可识别的官方发行归档，无法写入版本标记。')
+  }
+  const output = path.join(sourceRoot, 'install-stamp.json')
+  const temporary = `${output}.${randomUUID()}.tmp`
+  try {
+    run(python, ['-B', writer, '--output', temporary,
+      '--commit', target.sha, '--branch', `release/${target.version}`,
+      '--base-version', target.version, '--distance', '0', '--source', 'oxlyc-release',
+      '--distribution', 'desktop-app', '--update-mechanism', 'external'], {
+      env: { ...process.env, PYTHONUTF8: '1', GIT_CEILING_DIRECTORIES: path.dirname(sourceRoot) },
+      timeout: 30_000,
+    })
+    if (!hasReleaseStamp(runtime, temporary)) throw new Error('Hermes 未生成版本标记。')
+    // Another launch may have finished while the official writer was running.
+    if (!hasReleaseStamp(runtime)) fs.renameSync(temporary, output)
+  } finally {
+    fs.rmSync(temporary, { force: true })
+  }
+}
+
+// Only local, already verified installations can be repaired before bootstrap
+// asks for a system Python or permission to download dependencies.
+export function prepareInstalledHermesRuntime(runtime, spawn = spawnSync) {
+  if (runtime.devkit) {
+    if (runtimeIsReady(runtime, spawn)) return true
+    throw new Error('离线开发包中的 Hermes 运行环境校验失败，请重新准备开发包。')
+  }
+  assertManagedPaths(runtime)
+  const { target, manifest, deployment, venvRoot } = runtime
+  if (!hasReleaseStamp(runtime)) {
+    // A legacy marker can influence selection but cannot attest its own identity.
+    const marker = verifiedInstallation(runtime)
+    const fromUpdate = target === deployment && deployment.source === 'verified-in-app-update'
+    if ((target !== deployment && target !== manifest) || (target.source && !fromUpdate)
+      || (fromUpdate && (deployment.venvDirectory !== path.basename(venvRoot) || marker?.source !== 'editable-archive'))
+      || (!fromUpdate && marker && marker.source !== 'official-release')) {
+      throw new Error('Hermes 发行记录与已验证的运行环境不一致，已停止自动修复。')
+    }
+    if (!marker) return false
+    writeReleaseStamp(runtime)
+  }
+  if (fs.existsSync(runtime.python)) {
     run(runtime.python, ['-B', path.join(runtime.appRoot, 'scripts/hermes_runtime_compat.py'), runtime.sourceRoot])
   }
-  if (runtimeIsReady(runtime, spawn)) return runtime
+  return probeInstallation(runtime, spawn)
+}
+
+export function prepareHermesRuntime(bundleRoot, { launcher, onProgress = console.error, spawn = spawnSync } = {}) {
+  const runtime = selectedRuntime(bundleRoot)
+  if (prepareInstalledHermesRuntime(runtime, spawn)) return runtime
   fs.mkdirSync(runtime.runtimeRoot, { recursive: true })
   if (!launcher) {
     launcher = findPythonLauncher({ isWin: process.platform === 'win32', commandExists: command => spawnSync(process.platform === 'win32' ? 'where.exe' : 'which', [command], { windowsHide: true }).status === 0 })
@@ -113,16 +219,7 @@ export function prepareHermesRuntime(bundleRoot, { launcher, onProgress = consol
     run(launcher.command, pythonLauncherArgs(launcher, ['-m', 'venv', runtime.venvRoot]))
   }
   run(runtime.python, ['-c', 'import sys; assert sys.version_info[:2] == (3,14), "Hermes environment requires Python 3.14"'])
-  const writer = path.join(runtime.sourceRoot, 'scripts/write_install_stamp.py')
-  const stamp = readJson(path.join(runtime.sourceRoot, 'install-stamp.json'))
-  if (stamp?.commit !== runtime.target.sha || stamp?.baseVersion !== runtime.target.version) {
-    run(runtime.python, [writer, '--output', path.join(runtime.sourceRoot, 'install-stamp.json'),
-      '--commit', runtime.target.sha, '--branch', `release/${runtime.target.version}`,
-      '--base-version', runtime.target.version, '--distance', '0', '--source', 'oxlyc-release',
-      '--distribution', 'desktop-app', '--update-mechanism', 'external'], {
-      env: { ...process.env, PYTHONUTF8: '1', GIT_CEILING_DIRECTORIES: path.dirname(runtime.sourceRoot) },
-    })
-  }
+  if (!hasReleaseStamp(runtime)) writeReleaseStamp(runtime)
   onProgress('Installing the official Hermes package and local API dependencies…')
   run(runtime.python, ['-B', path.join(runtime.appRoot, 'scripts/install-hermes-runtime.py'), runtime.sourceRoot, runtime.venvRoot], { timeout: 1_800_000 })
   onProgress('Checking real gateway and management APIs in a temporary Hermes home…')

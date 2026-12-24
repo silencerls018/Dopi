@@ -47,7 +47,7 @@ export async function listShotModelOptions() {
   return shotComposerModelOptions(models, vendors)
 }
 
-export function useShotModelCatalog<T>(load: () => Promise<T>) {
+export function useShotModelCatalog<T>(load: () => Promise<T>, active = true) {
   const [catalog, setCatalog] = React.useState<T>()
   const [error, setError] = React.useState(false)
   const [revision, refresh] = React.useReducer((value) => value + 1, 0)
@@ -55,6 +55,7 @@ export function useShotModelCatalog<T>(load: () => Promise<T>) {
     let disposed = false
     setError(false)
     setCatalog(undefined)
+    if (!active) return
     void load().then(
       (result) => {
         if (!disposed) setCatalog(result)
@@ -66,16 +67,26 @@ export function useShotModelCatalog<T>(load: () => Promise<T>) {
     return () => {
       disposed = true
     }
-  }, [load, revision])
+  }, [active, load, revision])
   React.useEffect(() => {
+    if (!active) return
     window.addEventListener(MODEL_REFRESH_EVENT, refresh)
     window.addEventListener('focus', refresh)
     return () => {
       window.removeEventListener(MODEL_REFRESH_EVENT, refresh)
       window.removeEventListener('focus', refresh)
     }
-  }, [])
+  }, [active])
   return { catalog, setCatalog, error, refresh }
+}
+
+// Ranran and the conversation show the same question. Keep their selectors
+// and the live model catalog together, including while changing surfaces.
+export function useShotBlockingControls(scope?: string) {
+  const { catalog, error, refresh } = useShotModelCatalog(listShotModelOptions, !!scope)
+  const [state, setState] = React.useState({ scope, search: '', vendor: '', selection: '' })
+  if (state.scope !== scope) setState({ scope, search: '', vendor: '', selection: '' })
+  return { catalog, error, refresh, state, setState }
 }
 
 export function shotQuestionCatalog(models: ImageModel[], spec: ShotModelPickerSpec, before: string[], after: string[]) {

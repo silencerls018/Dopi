@@ -9,6 +9,7 @@ import { ASSET_PROMPT_REWRITE_TOOL } from '../../shared/assetPromptRewriteTool';
 import { ORGANIZE_CANVAS_TOOL, organizeCanvasTool, previousOrganizeCanvasDescription } from '../../shared/organizeCanvasTool';
 import { CANVAS_INTENT_TOOL } from '../../shared/canvasRequestIntent';
 import { FIND_CANVAS_NODES_TOOL } from '../../shared/findCanvasNodesTool';
+import { GENERATION_TASK_TOOL } from '../../shared/generationTaskTool';
 import { SCENE_CANVAS_TOOL, sceneCanvasTool, sceneDescriptionBeforeShotPreparation } from '../../shared/sceneCanvasTool';
 import { SCENE_BLOCKING_TOOL } from '../../shared/sceneBlockingTool';
 import { legacySceneCanvasTool, sceneDescriptionBeforeShotBlocking, sceneDescriptionBeforeSubprojects } from './legacySceneCanvasTool';
@@ -128,7 +129,7 @@ export function nativeCanvasToolCatalogUpgrade(tools: CanvasMcpTool[], savedHash
   // These optional additions shipped after the schema migrations below. Match
   // their scoped flat registrations before looking through the older catalogs.
   const variants: Array<{ tools: CanvasMcpTool[]; added: CanvasMcpTool[] }> = [{ tools, added: [] }];
-  for (const name of [CANVAS_INTENT_TOOL, ASSET_PROMPT_REWRITE_TOOL, ORGANIZE_CANVAS_TOOL, FIND_CANVAS_NODES_TOOL]) {
+  for (const name of [CANVAS_INTENT_TOOL, ASSET_PROMPT_REWRITE_TOOL, ORGANIZE_CANVAS_TOOL, FIND_CANVAS_NODES_TOOL, GENERATION_TASK_TOOL]) {
     const addition = tools.find(tool => tool.name === name);
     if (!addition) continue;
     for (const prior of [...variants]) {

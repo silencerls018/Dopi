@@ -2,10 +2,11 @@ import { describe, expect, it } from 'vitest'
 import { petWalkTarget, type PetRect } from './petPaths'
 import { bubbleOffset, distance, measureGarden, visitBubble } from './petStage'
 import { findVisitPath, nextBiteDock, petRoute } from './petVisitPath'
+import { danceAisle, puppyDanceRoute } from './petCelebration'
 
 const card = { left: 300, top: 240, right: 520, bottom: 440 }
 
-function layout(target: PetRect = card, other: PetRect[] = []) {
+function layout(target: PetRect = card, other: PetRect[] = [], size?: number) {
   const screen = (r: PetRect) => ({
     left: 10 + r.left * 2, top: 20 + r.top * 2, right: 10 + r.right * 2, bottom: 20 + r.bottom * 2,
     width: (r.right - r.left) * 2, height: (r.bottom - r.top) * 2,
@@ -16,8 +17,21 @@ function layout(target: PetRect = card, other: PetRect[] = []) {
     querySelectorAll: () => [...other, target].map(rect => ({
       closest: () => null, matches: () => rect === target, getBoundingClientRect: () => screen(rect),
     })),
-  } as unknown as HTMLElement)
+  } as unknown as HTMLElement, size)
 }
+
+it.each([98, 294])('finds separate places to dance around a tiny result at sprite size %i', size => {
+  const thumbnail = { left: 470, top: 310, right: 494, bottom: 326 }
+  const field = layout(thumbnail, [], size)
+  const feet = { x: 770, y: 540 }
+  expect(findVisitPath(field, feet, field.nodes[0], false, true)).toBeUndefined()
+  const visit = danceAisle(field, feet, thumbnail)!
+  expect(visit.anchor.x - size / 2).toBeGreaterThan(thumbnail.right)
+  expect(visit.path.at(-1)).toEqual(visit.anchor)
+  const puppy = puppyDanceRoute(field, feet, thumbnail, visit.anchor)!
+  expect(puppy.path.at(-1)!.x + 41).toBeLessThan(thumbnail.left)
+  expect(puppy.left).toBe(false)
+})
 
 describe('returning to the garden', () => {
   const feet = { x: 100, y: 240 }

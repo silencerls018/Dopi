@@ -7,7 +7,7 @@ import { hasImageEditReferences } from '../../catalog/taskParams';
 import { hardenedFetch } from '../../hardenedFetch';
 import type { DoubaoReferenceImage } from '../doubaoAgent/media';
 import type { NativeMediaKind, NativeMediaModel } from './contract';
-import { verifiedFileReader } from './doubaoReferenceFiles';
+import { referenceDigest, verifiedReferenceFile } from './doubaoReferenceFiles';
 
 export type DoubaoReferenceUrls = { images: string[]; videos: string[]; audios: string[] };
 
@@ -33,13 +33,16 @@ function orderedUrls(primary: unknown, aliases: unknown[], firstFrames: unknown[
   return urls;
 }
 
+function imageUrls(params: Record<string, unknown>, firstFrames: unknown[] = []) {
+  return orderedUrls(params.reference_images, [params.referenceImages, params.reference_image_urls,
+    params.referenceImageUrls, params.image_urls, params.styleReferenceImages, params.characterReferenceImages,
+    params.compositionReferenceImages, params.image_url, params.imageUrl, params.image, params.referenceImageUrl], firstFrames);
+}
+
 function videoUrls(params: Record<string, unknown>): DoubaoReferenceUrls {
   if (toUrlList([params.last_frame_url, params.lastFrameUrl, params.end_frame_url]).length)
     throw new Error('豆包当前不支持指定尾帧，请使用参考图片。');
-  const images = orderedUrls(params.reference_images, [params.referenceImages, params.reference_image_urls,
-    params.referenceImageUrls, params.image_urls, params.styleReferenceImages, params.characterReferenceImages,
-    params.compositionReferenceImages, params.image_url, params.imageUrl, params.image, params.referenceImageUrl],
-    [params.first_frame_url, params.firstFrameUrl]);
+  const images = imageUrls(params, [params.first_frame_url, params.firstFrameUrl]);
   const videos = orderedUrls(params.reference_video_urls, [params.referenceVideoUrls, params.source_video_url,
     params.sourceVideoUrl, params.video_urls, params.referenceVideos]);
   const audios = orderedUrls(params.reference_audio_urls, [params.referenceAudioUrls, params.source_audio_url,
@@ -72,12 +75,7 @@ export function doubaoReferenceUrls(kind: NativeMediaKind, taskKind?: string, pa
     }
     return inputs;
   }
-  const urls = toUrlList(params.reference_images);
-  const append = (values: unknown[]) => {
-    for (const url of toUrlList(values)) if (!urls.includes(url)) urls.push(url);
-  };
-  append([params.referenceImages, params.reference_image_urls, params.referenceImageUrls, params.image_urls,
-    params.styleReferenceImages, params.characterReferenceImages, params.compositionReferenceImages]);
+  const urls = imageUrls(params);
   const other = toUrlList([params.reference_video_urls, params.reference_audio_urls, params.source_video_url,
     params.referenceVideoUrls, params.referenceAudioUrls, params.sourceVideoUrl, params.last_frame_url, params.lastFrameUrl,
     params.video_urls, params.audio_urls, params.referenceVideos, params.referenceAudios]);
@@ -85,7 +83,6 @@ export function doubaoReferenceUrls(kind: NativeMediaKind, taskKind?: string, pa
   if (other.length || firstFrame.some(url => !urls.includes(url)))
     throw new Error('豆包当前不支持首尾帧、视频或音频参考素材。图生图请使用图片参考槽。');
 
-  append([params.image_url, params.imageUrl, params.image, params.referenceImageUrl]);
   if (taskKind === 'image_edit') {
     if (!urls.length) throw new Error('豆包图生图缺少可读取的参考图。');
     return { images: urls, videos: [], audios: [] };
@@ -141,13 +138,13 @@ export async function readDoubaoReferenceImages(urls: readonly string[], project
     if (!mimeType || !validImage(bytes, mimeType))
       throw new Error('豆包参考图仅支持 PNG、JPEG 或 WebP 图片，请检查参考图文件。');
     if (lazy && url.startsWith('oxlyc-local://')) {
-      images.push({ mimeType, readBase64: verifiedFileReader(url, projectId, bytes) });
+      images.push({ mimeType, ...verifiedReferenceFile(url, projectId, bytes) });
     } else {
       // An external URL can change between validation and upload. Keep its exact
       // bytes, with the same memory budget as six full-sized image references.
       retained += bytes.length;
       if (retained > 6 * maxBytes) throw new Error('外部参考图合计超过 120 MB，请先将图片导入当前项目。');
-      images.push({ mimeType, base64: bytes.toString('base64') });
+      images.push({ mimeType, sha256: referenceDigest(bytes), base64: bytes.toString('base64') });
     }
   }
   return images;

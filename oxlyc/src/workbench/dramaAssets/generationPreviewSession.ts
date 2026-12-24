@@ -1,4 +1,6 @@
 import { includedProps } from '../../../electron/shared/drama/productionRules'
+import { wardrobePromptIssue } from '../../../electron/shared/drama/wardrobeContext'
+import type { DramaAsset } from './model'
 import type { DramaPromptLanguage } from '../../../electron/shared/drama/promptLanguage'
 import type { DramaExecutionSelection } from './dramaExecutionSelection'
 import type { DramaImageWriting, ImagePromptText, StoredImagePrompt } from './generationWriting'
@@ -7,8 +9,13 @@ import type { LibraryDocument, LibrarySession } from './librarySession'
 import type { DramaGenerationPlan } from './generation'
 import { buildCharacterGroups } from './characterLooks'
 import { dramaReferenceInputs, type DramaReferenceOverrides } from './generationReferences'
+import { cleanSkillWriting } from './writingReport'
+import { imagePromptBody } from './imagePromptBody'
+import { matchesPreviewTarget, type PreviewTarget } from './generationPreviewTarget'
+import { mapPendingImageWritings, pendingImageWritings, removePendingImageWriting, startPendingImageWriting } from './generationPreviewStore'
 
 export type DramaGenerationReview = {
+  stale?: boolean
   projectPlan?: DramaGenerationPlan
   imagesPerAsset?: number
   referenceOverrides?: DramaReferenceOverrides
@@ -22,6 +29,12 @@ export type DramaGenerationReview = {
 export type DramaSubmissionPreview =
   | { writing: DramaImageWriting; issue?: undefined }
   | { issue: string; writing?: undefined }
+
+export function reviewImageWriting(asset: DramaAsset | undefined, assets: readonly DramaAsset[], writing: DramaImageWriting) {
+  const issue = asset && wardrobePromptIssue(asset, writing.prompt, assets, writing.negativePrompt)
+  if (issue) throw new Error(issue)
+  return writing
+}
 
 export function inspectDramaSubmission(resolve: () => DramaImageWriting): DramaSubmissionPreview {
   try {
@@ -37,7 +50,7 @@ export function canSubmitDramaGenerationReview(
   review: DramaGenerationReview, current: LibraryDocument | null, ids: Iterable<string> = review.writing.keys(),
 ): boolean {
   const before = review.document
-  if (!current || current.library.title !== before.library.title || current.skillSource?.skillId !== before.skillSource?.skillId) return false
+  if (review.stale || !current || current.library.title !== before.library.title || current.skillSource?.skillId !== before.skillSource?.skillId) return false
   if ((before.imagePromptLanguage ?? 'en') !== (current.imagePromptLanguage ?? 'en')) return false
   if (review.projectPlan && (before.library !== current.library || before.skillSource !== current.skillSource)) {
     const identities = (doc: LibraryDocument) => buildCharacterGroups(doc, [])
@@ -78,6 +91,7 @@ export type DramaGenerationPreviewContext = {
   referenceOverrides?: DramaReferenceOverrides
   outfitReferences?: DramaReferenceOverrides
   outfitNotes?: Record<string, string>
+  outfitPhotoNotes?: Record<string, Record<string, string>>
   assetPromptDrafts?: Record<string, string>
   directDrafts?: Record<string, { source: string; text: ImagePromptText & Pick<DramaImageWriting, 'promptLanguage'> }>
   savedPromptDrafts?: SavedGenerationPromptDrafts
@@ -130,19 +144,27 @@ type PreviewState =
 type WritePreview = (signal: AbortSignal, onStatus: (progress: string) => void) => Promise<DramaGenerationReview>
 const idle: PreviewState = { status: 'idle', progress: '' }
 
+export function previewForTarget(state: PreviewState, target?: PreviewTarget): PreviewState {
+  if (!state.context || !target || !matchesPreviewTarget(state.context, target)) return idle
+  // A single-asset studio cannot restore another asset through a stale selection.
+  if (!target.projectMissing && target.initialIds.length === 1 &&
+      (state.context.ids.length !== 1 || state.context.ids[0] !== target.initialIds[0])) return idle
+  return state
+}
+
 class DramaGenerationPreviewSession {
   private state: PreviewState = idle
   private listeners = new Set<() => void>()
   private active?: AbortController
-  private library?: LibrarySession
   private pendingId?: string
   private editTimer?: ReturnType<typeof setTimeout>
 
-  attach(library: LibrarySession) {
-    this.library = library
-    const doc = library.snapshot().document
-    const saved = doc?.pendingImageWriting
-    if (saved && !this.pendingId && this.state.status === 'idle') {
+  constructor(private readonly owner: DramaGenerationPreviews, readonly target: PreviewTarget) {}
+
+  private get library() { return this.owner.library }
+
+  restore(saved: PendingImageWriting, doc: LibraryDocument) {
+    if (!this.pendingId && this.state.status === 'idle') {
       this.pendingId = saved.id
       this.publish({ status: 'failed', context: saved.context, progress: '',
         error: '上次预览已中断，继续时会复用已保存且设置相同的提示词。' })
@@ -156,11 +178,22 @@ class DramaGenerationPreviewSession {
     const ready = saved.ready!
     const { basis: _basis, prompts, edits, ...options } = ready
     const originals = new Map(prompts)
-    if (ready.basis !== await reviewBasis(doc, new Set(originals.keys()), options) ||
-        this.pendingId !== saved.id || this.state.status !== 'failed') return
+    // The project may currently be viewed in a different language. Keep each
+    // review with its own basis, and validate the live language again on send.
+    const language = saved.context.imagePromptLanguage ?? 'en'
+    const source = (doc.imagePromptLanguage ?? 'en') === language ? doc : { ...doc, imagePromptLanguage: language }
+    const stale = ready.basis !== await reviewBasis(source, new Set(originals.keys()), options)
+    if (this.pendingId !== saved.id || this.state.status !== 'failed') return
+    if (stale && !Object.keys(edits ?? {}).length) return
+    for (const [id, value] of originals) {
+      const record = doc.generation[id]
+      if (record?.runId && (record.status === 'running' || record.status === 'recoverable' || record.retrySameRun)) continue
+      originals.set(id, cleanSkillWriting(value))
+    }
     const writing = new Map(originals)
     for (const [id, value] of Object.entries(edits ?? {})) if (originals.has(id)) writing.set(id, value)
-    this.publish({ status: 'ready', context: saved.context, progress: '', originals, review: { ...options, document: doc, writing } })
+    this.publish({ status: 'ready', context: saved.context, progress: '', originals,
+      review: { ...options, document: source, writing, ...(stale && { stale: true }) } })
   }
 
   checkpointId = () => this.pendingId
@@ -173,11 +206,14 @@ class DramaGenerationPreviewSession {
 
   private publish(next: PreviewState) {
     this.state = next
+    this.owner.changed(this)
     for (const listener of this.listeners) listener()
   }
 
   start = (context: DramaGenerationPreviewContext, write: WritePreview): boolean => {
     if (this.state.status === 'running' || this.state.status === 'ready') return false
+    const existing = this.owner.activeForTarget(context)
+    if (!matchesPreviewTarget(this.target, context) || (existing && existing !== this)) return false
     const run = new AbortController()
     this.active = run
     const onStatus = (progress: string) => {
@@ -198,8 +234,7 @@ class DramaGenerationPreviewSession {
         try {
           await this.library.update(doc => {
             if (!doc) throw new Error('资产库已关闭。')
-            if (doc.pendingImageWriting && doc.pendingImageWriting.id !== previous) throw new Error('另一批写词预览已保存，请重新打开资产库。')
-            return { ...doc, pendingImageWriting: { id, context } }
+            return startPendingImageWriting(doc, { id, context }, previous)
           })
         } catch (error) {
           if (this.pendingId === id) this.pendingId = previous
@@ -208,14 +243,17 @@ class DramaGenerationPreviewSession {
       }
       run.signal.throwIfAborted()
       const review = await write(run.signal, onStatus)
+      run.signal.throwIfAborted()
       if (this.library) {
         const { document, writing, ...options } = review
         const ready = { ...options, basis: await reviewBasis(document, new Set(writing.keys()), options), prompts: [...writing] }
         const id = this.pendingId
         await this.library.update(doc => {
           run.signal.throwIfAborted()
-          if (!doc?.pendingImageWriting || doc.pendingImageWriting.id !== id) throw new Error('写词预览已更新，请重新打开。')
-          return { ...doc, pendingImageWriting: { ...doc.pendingImageWriting, ready } }
+          if (!doc) throw new Error('资产库已关闭。')
+          const next = mapPendingImageWritings(doc, item => item.id === id ? { ...item, ready } : item)
+          if (next === doc) throw new Error('写词预览已更新，请重新打开。')
+          return next
         })
       }
       next = { status: 'ready', context, progress: '', review, originals: review.writing }
@@ -235,14 +273,14 @@ class DramaGenerationPreviewSession {
     const current = state.review.writing.get(id)
     const record = state.review.document.generation[id]
     if (!original || !current || (record?.status === 'running' && record.runId)) return
-    const text = change ? { prompt: current.prompt, negativePrompt: current.negativePrompt, ...change } : original
-    const restored = text.prompt === original.prompt && (text.negativePrompt ?? '') === (original.negativePrompt ?? '')
+    const text = change ? { prompt: change.prompt ?? current.prompt, negativePrompt: change.negativePrompt } : original
+    const restored = imagePromptBody(text) === imagePromptBody(original)
     // Keep the actual submitted text on the image receipt. A batch-only edit must
     // never qualify as a cached result of running the original Skill.
     const updated: DramaImageWriting = restored ? original : {
       prompt: text.prompt, negativePrompt: text.negativePrompt,
       ...((original.verbatimPromptFields || text.prompt === original.prompt) && original.promptLanguage && { promptLanguage: original.promptLanguage }),
-      ...(original.verbatimPromptFields && { verbatimPromptFields: true }),
+      verbatimPromptFields: true,
       profile: { mode: 'asset', source: '本次手动编辑', fingerprint: '' },
       ...(original.editedFrom && { editedFrom: original.editedFrom }),
       ...(original.profile.mode !== 'asset' && { editedFrom: original.profile, promptSkillId: original.promptSkillId }),
@@ -265,44 +303,8 @@ class DramaGenerationPreviewSession {
     const edits = Object.fromEntries([...state.review.writing].filter(([key, text]) => text !== state.originals.get(key)))
     void this.library.update(doc => {
       if (!doc) throw new Error('资产库已关闭。')
-      const saved = doc.pendingImageWriting
-      if (saved?.id !== id || !saved.ready) return doc
-      return { ...doc, pendingImageWriting: { ...saved, ready: { ...saved.ready, edits } } }
+      return mapPendingImageWritings(doc, item => item.id === id && item.ready ? { ...item, ready: { ...item.ready, edits } } : item)
     }).catch(() => { /* LibrarySession exposes write errors to the workspace. */ })
-  }
-
-  private removeSavedCheckpoint(library: LibrarySession, id: string, expectedContext?: DramaGenerationPreviewContext) {
-    return library.update(doc => {
-      if (!doc) throw new Error('资产库已关闭。')
-      if (expectedContext) this.assertSwitchable(expectedContext, id)
-      if (doc.pendingImageWriting?.id !== id) {
-        if (expectedContext) throw new Error('已保存的预览已变更，请重新查看。')
-        return doc
-      }
-      const { pendingImageWriting: _removed, ...rest } = doc
-      return rest
-    })
-  }
-
-  private assertSwitchable(context: DramaGenerationPreviewContext, id: string | undefined) {
-    if ((this.state.status !== 'ready' && this.state.status !== 'failed') ||
-        this.state.context !== context || this.pendingId !== id) throw new Error('写词预览已变更，请重新查看。')
-  }
-
-  discardForSwitch = async (expectedContext: DramaGenerationPreviewContext): Promise<void> => {
-    const id = this.pendingId
-    this.assertSwitchable(expectedContext, id)
-    if (id && this.library) {
-      await this.removeSavedCheckpoint(this.library, id, expectedContext)
-      // A retry or another window action may have started while the file was being saved.
-      this.assertSwitchable(expectedContext, id)
-    } else if (this.library?.snapshot().document?.pendingImageWriting) {
-      throw new Error('已保存的预览已变更，请重新查看。')
-    }
-    clearTimeout(this.editTimer)
-    this.editTimer = undefined
-    this.pendingId = undefined
-    this.publish(idle)
   }
 
   private discardCheckpoint() {
@@ -311,11 +313,15 @@ class DramaGenerationPreviewSession {
     const id = this.pendingId
     this.pendingId = undefined
     if (!id || !this.library) return
-    const context = this.state.context
-    void this.removeSavedCheckpoint(this.library, id).catch(error => {
-      if (context && !this.pendingId && this.snapshot().status === 'idle') {
+    const previous = this.state
+    const context = previous.context
+    void this.library.update(doc => {
+      if (!doc) throw new Error('资产库已关闭。')
+      return removePendingImageWriting(doc, id)
+    }).catch(error => {
+      if (context && !this.pendingId && this.snapshot().status === 'idle' && !this.owner.activeForTarget(context)) {
         this.pendingId = id
-        this.publish({ status: 'failed', context, progress: '', error: String(error) })
+        this.publish(previous.status === 'ready' ? previous : { status: 'failed', context, progress: '', error: String(error) })
       }
     })
   }
@@ -335,21 +341,79 @@ class DramaGenerationPreviewSession {
       this.publish(idle)
     }
   }
+}
 
-  invalidateLanguage = (language: DramaPromptLanguage) => {
-    if (!this.state.context || (this.state.context.imagePromptLanguage ?? 'en') === language) return
-    if (this.state.status === 'running') this.cancel()
-    else this.clear()
+type ActivePreview = Exclude<PreviewState, { status: 'idle' }>
+
+// A running job or saved review outlives its studio panel. Merely opening
+// a candidate must not retain a session or subscribe it to the project.
+class DramaGenerationPreviews {
+  library?: LibrarySession
+  private active = new Set<DramaGenerationPreviewSession>()
+  private panels = new WeakMap<string[], DramaGenerationPreviewSession>()
+  private states: ActivePreview[] = []
+  private listeners = new Set<() => void>()
+
+  attach(library: LibrarySession) {
+    this.library = library
+    const doc = library.snapshot().document
+    if (!doc) return
+    for (const saved of pendingImageWritings(doc)) this.forTarget(saved.context).restore(saved, doc)
+  }
+
+  snapshot = () => this.states
+  subscribe = (listener: () => void) => {
+    this.listeners.add(listener)
+    return () => { this.listeners.delete(listener) }
+  }
+
+  activeForTarget(target: PreviewTarget) {
+    for (const session of this.active) if (matchesPreviewTarget(session.target, target)) return session
+  }
+
+  forTarget(target: PreviewTarget): DramaGenerationPreviewSession {
+    const active = this.activeForTarget(target)
+    if (active) return active
+    const panel = this.panels.get(target.initialIds)
+    if (panel && matchesPreviewTarget(panel.target, target)) return panel
+    const session = new DramaGenerationPreviewSession(this, target)
+    this.panels.set(target.initialIds, session)
+    return session
+  }
+
+  changed(session: DramaGenerationPreviewSession) {
+    if (session.snapshot().status === 'idle') this.active.delete(session)
+    else this.active.add(session)
+    this.states = [...this.active].reverse().map(item => item.snapshot()).filter((s): s is ActivePreview => !!s.context)
+    for (const listener of this.listeners) listener()
+  }
+
+  /** Run inside the library transaction. Clear matching live reviews only
+   * after the removal is committed, never after a failed disk write. */
+  prepareRemoval(current: LibraryDocument, next: LibraryDocument, ids: string[]) {
+    const kept = new Set(pendingImageWritings(next).map(item => item.id))
+    const removed = new Set(pendingImageWritings(current).map(item => item.id).filter(id => !kept.has(id)))
+    const invalidated = new Map<DramaGenerationPreviewSession, DramaGenerationPreviewContext>()
+    for (const session of this.active) {
+      const { status, context } = session.snapshot()
+      if (!context) continue
+      const id = session.checkpointId()
+      if (!(id && removed.has(id)) && !ids.some(item => context.ids.includes(item) || context.initialIds.includes(item))) continue
+      if (status === 'running') throw Error('请等待关联资产写词完成后再删除。')
+      invalidated.set(session, context)
+    }
+    return () => {
+      for (const [session, context] of invalidated) if (session.snapshot().context === context) session.clear()
+    }
   }
 }
 
-// The workspace dialog can unmount while its project is still writing a preview.
-const sessions = new Map<string, DramaGenerationPreviewSession>()
-export function getDramaGenerationPreview(projectId: string) {
-  let session = sessions.get(projectId)
-  if (!session) {
-    session = new DramaGenerationPreviewSession()
-    sessions.set(projectId, session)
+const projects = new Map<string, DramaGenerationPreviews>()
+export function getDramaGenerationPreviews(projectId: string) {
+  let previews = projects.get(projectId)
+  if (!previews) {
+    previews = new DramaGenerationPreviews()
+    projects.set(projectId, previews)
   }
-  return session
+  return previews
 }

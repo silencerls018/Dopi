@@ -12,6 +12,8 @@ import { assertSafeAncestors, extractReleaseArchive } from './archive';
 /** Origins and optional TLS agent are trusted main-process construction inputs,
  * never renderer inputs. No API, cookie or authorization headers are accepted. */
 export type DownloadPolicy = { allowedOrigins: ReadonlySet<string>; signal?: AbortSignal; agent?: Agent;
+  /** Admission for remote manifests only. Local recovery keeps the original signed release. */
+  validateRemoteRelease?: (release: VerifiedRelease) => void;
   /** Trusted host transport mapping only; the admitted signed release stays unchanged. */
   resolveArchiveUrl?: (release: VerifiedRelease) => string;
   fetch?: (url: string, init: RequestInit) => Promise<Response>;
@@ -49,10 +51,11 @@ function operation(policy: DownloadPolicy): { signal: AbortSignal; dispose: () =
   policy.signal?.addEventListener('abort', abort, { once: true }); if (policy.signal?.aborted) abort();
   return { signal: controller.signal, dispose: () => { clearTimeout(timer); policy.signal?.removeEventListener('abort', abort); } };
 }
-async function response(urlText: string, policy: DownloadPolicy, signal: AbortSignal, offset = 0): Promise<DownloadResponse> {
+async function response(urlText: string, policy: DownloadPolicy, signal: AbortSignal, resource: 'manifest' | 'archive', offset = 0): Promise<DownloadResponse> {
   const maximum = policy.maxRedirects ?? 5, idle = policy.idleTimeoutMs ?? 30_000;
   if (!Number.isSafeInteger(maximum) || maximum < 0 || maximum > 10 || !Number.isSafeInteger(idle) || idle < 1) fail('INVALID_DOWNLOAD_POLICY');
-  let url = trustedHttpsUrl(urlText, policy.allowedOrigins);
+  const initial = trustedHttpsUrl(urlText, policy.allowedOrigins);
+  let url = initial;
   for (let hop = 0; hop <= maximum; hop++) {
     const incoming = policy.fetch ? undefined : await new Promise<IncomingMessage>((resolve, reject) => {
       const req = request(url, { method: 'GET', agent: policy.agent, signal,
@@ -66,7 +69,13 @@ async function response(urlText: string, policy: DownloadPolicy, signal: AbortSi
       if (!location || hop === maximum) fail('DOWNLOAD_REDIRECT_LIMIT');
       url = trustedHttpsUrl(new URL(location, url).href, policy.allowedOrigins); continue;
     }
-    if (res.status !== 200 && !(offset > 0 && res.status === 206)) { const status = res.status; res.body.destroy(); fail('DOWNLOAD_HTTP_ERROR', String(status)); }
+    if (res.status !== 200 && !(offset > 0 && res.status === 206)) {
+      res.body.destroy();
+      // Keep the selected origin even after a redirect, never the signed CDN URL.
+      throw Object.assign(new PortableRuntimeError('DOWNLOAD_HTTP_ERROR', String(res.status)), {
+        resource, sourceOrigin: initial.origin, responseOrigin: url.origin, httpStatus: res.status,
+      });
+    }
     if (res.header('content-encoding') && res.header('content-encoding') !== 'identity') { res.body.destroy(); fail('UNEXPECTED_CONTENT_ENCODING'); }
     return res;
   }
@@ -82,7 +91,7 @@ export async function fetchReleaseEnvelope(url: string, verification: ReleasePol
   const maximum = Math.ceil(limitsFor(verification.limits).maxPayloadBytes / 3) * 4 + 1024;
   const active = operation({ ...network, timeoutMs: network.timeoutMs ?? 60_000 });
   try {
-    const res = await response(url, network, active.signal); checkContentLength(res, maximum);
+    const res = await response(url, network, active.signal, 'manifest'); checkContentLength(res, maximum);
     const chunks: Buffer[] = []; let size = 0;
     try {
       for await (const chunk of res.body) {
@@ -90,7 +99,9 @@ export async function fetchReleaseEnvelope(url: string, verification: ReleasePol
       }
     } finally { res.body.destroy(); }
     const envelope = new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks));
-    return { envelope, release: verifyReleaseEnvelope(envelope, verification) };
+    const release = verifyReleaseEnvelope(envelope, verification);
+    network.validateRemoteRelease?.(release);
+    return { envelope, release };
   } finally { active.dispose(); }
 }
 export async function downloadReleaseArchive(release: VerifiedRelease, archivePath: string, policy: DownloadPolicy,
@@ -115,7 +126,7 @@ export async function downloadReleaseArchive(release: VerifiedRelease, archivePa
     for (let attempt = 0; ; attempt++) {
       let res: DownloadResponse | undefined;
       try {
-        res = await response(archiveUrl, policy, active.signal, offset);
+        res = await response(archiveUrl, policy, active.signal, 'archive', offset);
         if (offset && res.status === 200) { await reserved.truncate(0); offset = 0; hash = createHash('sha256'); }
         if (res.status === 206 && res.header('content-range') !== `bytes ${offset}-${release.archive.size - 1}/${release.archive.size}`) fail('DOWNLOAD_RANGE_MISMATCH');
         checkContentLength(res, release.archive.size - offset, release.archive.size - offset);

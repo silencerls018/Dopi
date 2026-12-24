@@ -32,8 +32,8 @@ function doubaoAspectMismatch(params?: Record<string, unknown>) {
   return { requestedAspectRatio, actualAspectRatio, actualWidth, actualHeight }
 }
 
-/** The current selection applies to the next run. Keep model and aspect
- * notices tied to the displayed result when the user changes the controls. */
+/** Keep receipt notices tied to the displayed result when the user changes
+ * the model, framing or references for the next run. */
 export function doubaoMediaNotices(node: Pick<GenerationCanvasNode, 'kind' | 'meta' | 'result'>) {
   const key = String(node.meta?.modelKey || '')
   const billingWarning = key.startsWith('doubao-native-image/seedream-') && key !== 'doubao-native-image/seedream-5.5'
@@ -44,5 +44,7 @@ export function doubaoMediaNotices(node: Pick<GenerationCanvasNode, 'kind' | 'me
     && typeof requested === 'string' && requested.trim() && requested !== receipt.modelKey
     ? receipt.modelVersion?.trim() : undefined
   const aspectMismatch = receipt?.provider === 'doubao-native-image' ? doubaoAspectMismatch(receipt.params) : undefined
-  return { billingWarning, actualModel, aspectMismatch }
+  const referenceMismatch = node.result?.type === 'image' && receipt?.provider === 'doubao-native-image'
+    && receipt.params?.referenceMismatch === true
+  return { billingWarning, actualModel, aspectMismatch, referenceMismatch }
 }

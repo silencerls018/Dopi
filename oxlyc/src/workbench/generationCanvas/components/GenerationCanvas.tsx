@@ -57,9 +57,8 @@ import { useCanvasNodeCreationMenus } from './useCanvasNodeCreationMenus'
 import { useCanvasComposerPreference } from '../store/canvasComposerPreference'
 import { useCanvasFocusMode } from './canvasFocusMode'
 import { usePromptGroupShortcut } from './usePromptGroupShortcut'
-import { CanvasSceneSwitcher } from './CanvasSceneSwitcher'
 import { useCanvasEdgeVisibility } from './useCanvasEdgeVisibility'
-import { useSelectionFocusMode } from './selectionFocusPreference'
+import { selectionDotSize, useSelectionFocusMode } from './selectionFocusPreference'
 import { CanvasConnectionHighlights } from './CanvasConnectionHighlights'
 import { useWireSource } from './pet/petWireSurface'
 import { useConnectionStyle, useFilmInteraction } from './connectionHighlightPreference'
@@ -86,6 +85,7 @@ import { DiagnosticEmptyNode } from '../nodes/DiagnosticEmptyNode'
 import { DragDiagnosticPanel } from './DragDiagnosticPanel'
 import { CanvasCategoryNavigation } from './categoryNavigation/CanvasCategoryNavigation'
 import { CanvasCategoryMoveFeedback } from './CanvasCategoryMoveFeedback'
+import { CanvasCelebrations } from './celebration/CanvasCelebrations'
 import { useComfyuiNodeLifecycle } from '../nodes/comfyui/useComfyuiNodeLifecycle'
 import { useCanvasChatFocus } from './useCanvasChatFocus'
 import { registerCanvasCamera } from '../../capability/liveCanvasView'
@@ -545,7 +545,6 @@ export default function GenerationCanvas({ readOnly = false }: GenerationCanvasP
     >
       {DRAG_ISOLATION_TRIAL && <DragDiagnosticPanel />}
       <div className={cn('generation-canvas-v2__main', 'relative w-full h-full min-w-0 min-h-0')}>
-        {!readOnly && !canvasFocusMode ? <CanvasSceneSwitcher /> : null}
         {!readOnly && !canvasFocusMode ? <CanvasCategoryNavigation appearance={canvasAppearance} /> : null}
         {!readOnly && <CanvasCategoryMoveFeedback key={JSON.stringify([projectId, canvasId, activeCategoryId])} stageRef={stageRef} />}
         <div
@@ -564,7 +563,7 @@ export default function GenerationCanvas({ readOnly = false }: GenerationCanvasP
           style={
             {
               '--generation-canvas-background-color': CANVAS_BACKGROUND_COLOR_VALUES[canvasAppearance.color],
-              '--selection-dot-size': selectionFocus === 'dots' ? `${4 / Math.max(.25, zoom)}px` : undefined,
+              '--selection-dot-size': selectionDotSize(selectionFocus, zoom),
               '--generation-canvas-cursor': canvasCursorSet.default,
               '--generation-canvas-cursor-pointer': canvasCursorSet.pointer,
               '--generation-canvas-cursor-text': canvasCursorSet.text,
@@ -743,6 +742,9 @@ export default function GenerationCanvas({ readOnly = false }: GenerationCanvasP
             onImportDocument={(menu) => { setContextNodeMenu(null); contextUpload.open(menu, true) }}
             onUpload={(menu) => { setContextNodeMenu(null); contextUpload.open(menu) }} />
         </div>
+        {!readOnly && <CanvasCelebrations key={JSON.stringify([projectId, canvasId])}
+          nodes={nodeById} collapsed={collapsedNodeIds} stage={stageRef} size={stageSize}
+          viewport={liveViewport} quiet={reduceMotion} onLocate={handleMinimapJump} />}
         {art === 'plasmaFilm' && interact && !reduceMotion && !readOnly && !edgeVisibility.manuallyHidden &&
           <PlasmaScene key={activeCategoryId} stageRef={stageRef} />}
         {!canvasFocusMode ? <CanvasNavigationStack

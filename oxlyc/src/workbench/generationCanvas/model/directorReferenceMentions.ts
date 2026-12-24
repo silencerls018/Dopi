@@ -1,7 +1,7 @@
 import { encodeMention } from '../../assets/promptMentions'
 import { ASSET_REFERENCE_TAG_SOURCE } from '../../../shared/assetReferenceName'
 import type { GenerationCanvasEdge, GenerationCanvasNode } from './generationCanvasTypes'
-import { resultUrl } from '../runner/referenceUrl'
+import { currentResultUrl, resultUrl } from '../runner/referenceUrl'
 import { CREW_COMPACT_PARTS, CREW_FRAME_GLOBAL_HEADINGS, CREW_WORLD_START } from '../../../../electron/shared/crewPromptPresentation'
 
 type DirectorReferenceBinding = { tag: string; assetId: string; url?: string }
@@ -100,7 +100,7 @@ export function materializeDirectorReferenceMentions(
       if (pinned) bindings.push(pinned)
       continue
     }
-    const url = resultUrl(source.result) || resultUrl(source.history?.[0])
+    const url = currentResultUrl(source)
     if (url) {
       const marker = encodeMention(url)
       if (pinned?.url && pinned.url !== url) replacements.set(encodeMention(pinned.url), marker)

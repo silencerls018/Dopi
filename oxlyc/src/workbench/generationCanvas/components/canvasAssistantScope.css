@@ -1,0 +1,24 @@
+.canvas-assistant__scope {
+  flex: none;
+  min-width: 0;
+  padding: 8px 15px 0;
+  color: var(--workbench-muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.canvas-scope__line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  white-space: nowrap;
+}
+.canvas-scope__line > span { display: flex; align-items: baseline; min-width: 0; gap: 4px; }
+.canvas-scope__line > span + span { padding-left: 9px; border-left: 1px solid var(--workbench-border); }
+.canvas-scope__line bdi, .canvas-scope__line strong { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.canvas-scope__line bdi { font-weight: 500; color: var(--workbench-ink); }
+.canvas-scope__line strong { margin-inline-start: auto; flex-shrink: 0; max-width: 46%; font-weight: 600; }
+.canvas-assistant__scope:not([data-scope="idle"]) strong { color: var(--oxlyc-studio-accent); }
+.canvas-assistant__scope[data-scope="previous"] span + span bdi,
+.canvas-assistant__scope[data-scope="readOnly"] span:first-child bdi,
+.canvas-assistant__scope[data-scope="current"] span:first-child bdi { color: var(--oxlyc-studio-accent); }
+.pet-dialog .canvas-assistant__scope { padding: 6px 16px; }

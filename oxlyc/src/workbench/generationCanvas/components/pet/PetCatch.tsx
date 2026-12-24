@@ -1,6 +1,8 @@
 import React from 'react'
 import { PetNodePreview } from './PetNodePreview'
-import { windows } from './usePetExpression'
+import { PrintWings } from './PetCatchFlight'
+import type { CatchOrigin } from './petHandoff'
+import { FLIGHT_MS, windows } from './usePetExpression'
 import type { PetPose } from './PetSprite'
 import type { PetWorkPhase } from './petWork'
 import type { CatchPractice } from './petPractice'
@@ -52,15 +54,36 @@ function PrintCart() {
   </svg>
 }
 
-export function HeldPicture({ pose, id, work, children, practice }: {
+// Translate in fractions of the photo, not absolute screen pixels. Its
+// last position is the exact same window used once the fingers close.
+function flightStyle(from: CatchOrigin): React.CSSProperties {
+  const [x, y, w, h] = windows.caught
+  const dx = from.x * 308 - x - w / 2
+  const dy = from.y * 308 - y - h / 2
+  return {
+    '--catch-ms': FLIGHT_MS + 'ms',
+    '--catch-x': dx / w * 100 + '%', '--catch-y': dy / h * 100 + '%',
+    '--catch-arc': (dx * .45 + from.side * 59) / w * 100 + '%',
+    '--catch-lift': Math.max(-107, Math.min(-25, dy * .48 - 28)) / h * 100 + '%',
+    '--catch-tip': from.side * 13 + 'deg', '--catch-turn': from.side * -7 + 'deg',
+  } as React.CSSProperties
+}
+
+export function HeldPicture({ pose, id, work, children, practice, flight }: {
   pose: PetPose; id?: string; work?: PetWorkPhase; children?: React.ReactNode; practice?: CatchPractice
+  flight?: CatchOrigin
 }) {
-  if (!Object.hasOwn(windows, pose)) return null
-  const [x, y, width, height] = windows[pose as keyof typeof windows]
+  if (!flight && !Object.hasOwn(windows, pose)) return null
+  const [x, y, width, height] = flight ? windows.caught : windows[pose as keyof typeof windows]
   return <>
-    <span data-pet-held={id} data-pet-practice={practice} data-pet-note={id ? undefined : children ? 'print' : work} aria-hidden="true" style={{
+    <span data-pet-held={id} data-pet-practice={practice} data-pet-flight={flight ? 'print' : undefined}
+      data-pet-note={id ? undefined : children ? 'print' : work} aria-hidden="true" style={{
       left: x / 3.08 + '%', top: y / 3.08 + '%', width: width / 3.08 + '%', height: height / 3.08 + '%',
-    }}>{id ? <PetNodePreview nodeId={id} /> : children ?? (work && <WorkNote phase={work} />)}</span>
-    {id && practice === 'cart' && pose !== 'dazed' && <PrintCart />}
+      ...flight && flightStyle(flight),
+    }}>
+      {id ? <PetNodePreview nodeId={id} /> : children ?? (work && <WorkNote phase={work} />)}
+      {flight && <PrintWings />}
+    </span>
+    {id && practice === 'cart' && pose !== 'dazed' && !flight && <PrintCart />}
   </>
 }

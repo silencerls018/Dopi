@@ -12,6 +12,8 @@ const DEFAULT_CANVAS_ID = 'canvas-1-1'
 type ProjectCanvasState = {
   projectId: string
   activeCanvasId: string
+  /** Last canvas actually left in this open project. Never persisted or inferred from chat. */
+  previousCanvasId: string | null
   canvases: ProjectGenerationCanvasEntry[]
   audioAssetNames: Record<string, string>
 }
@@ -19,6 +21,7 @@ type ProjectCanvasState = {
 export const useProjectCanvasStore = create<ProjectCanvasState>(() => ({
   projectId: '',
   activeCanvasId: DEFAULT_CANVAS_ID,
+  previousCanvasId: null,
   canvases: [],
   audioAssetNames: {},
 }))
@@ -47,7 +50,7 @@ export function hydrateProjectCanvases(projectId: string, payload: WorkbenchProj
   })
   const requested = payload.activeGenerationCanvasId
   const active = persisted.find((entry) => entry.id === requested) || persisted[0]
-  useProjectCanvasStore.setState({ projectId, activeCanvasId: active.id, canvases: persisted, audioAssetNames: payload.audioAssetNames || {} })
+  useProjectCanvasStore.setState({ projectId, activeCanvasId: active.id, previousCanvasId: null, canvases: persisted, audioAssetNames: payload.audioAssetNames || {} })
   setActiveProjectCanvasIdentity({ id: active.id, name: active.name })
   return active.snapshot
 }
@@ -118,11 +121,13 @@ export function deleteProjectCanvases(canvasIds: string[]): boolean {
   const canvases = current.filter((entry) => !ids.has(entry.id))
   if (ids.has(state.activeCanvasId)) {
     const active = canvases[0]
-    useProjectCanvasStore.setState({ canvases, activeCanvasId: active.id })
+    // The canvas we just left no longer exists. Never silently target a different surviving canvas.
+    useProjectCanvasStore.setState({ canvases, activeCanvasId: active.id, previousCanvasId: null })
     setActiveProjectCanvasIdentity({ id: active.id, name: active.name })
     restoreCanvas(active.snapshot)
   } else {
-    useProjectCanvasStore.setState({ canvases })
+    const previousCanvasId = state.previousCanvasId && ids.has(state.previousCanvasId) ? null : state.previousCanvasId
+    useProjectCanvasStore.setState({ canvases, previousCanvasId })
   }
   useGenerationCanvasStore.getState().commitPersistedChange()
   return true
@@ -134,30 +139,33 @@ export function switchProjectCanvas(canvasId: string): boolean {
   const target = state.canvases.find((entry) => entry.id === canvasId)
   if (!target) return false
   const canvases = replaceActiveSnapshot(state.canvases, state.activeCanvasId)
-  useProjectCanvasStore.setState({ activeCanvasId: target.id, canvases })
+  useProjectCanvasStore.setState({ activeCanvasId: target.id, previousCanvasId: state.activeCanvasId, canvases })
   setActiveProjectCanvasIdentity({ id: target.id, name: target.name })
   restoreCanvas(target.snapshot)
   return true
 }
 
-export function createProjectCanvas(name?: string): ProjectGenerationCanvasEntry {
+export function createProjectCanvas(name?: string, sceneSummary?: string): ProjectGenerationCanvasEntry {
   const state = useProjectCanvasStore.getState()
   const canvases = replaceActiveSnapshot(state.canvases, state.activeCanvasId)
   const now = Date.now()
+  const summary = sceneSummary?.trim()
   const entry: ProjectGenerationCanvasEntry = {
     id: `canvas-${now.toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
     name: String(name || '').trim() || `1-${canvases.length + 1}`,
+    ...(summary ? { sceneSummary: summary } : {}),
     createdAt: now,
     updatedAt: now,
     snapshot: createDefaultGenerationCanvasSnapshot(),
   }
-  useProjectCanvasStore.setState({ activeCanvasId: entry.id, canvases: [...canvases, entry] })
+  const previousCanvasId = canvases.some(canvas => canvas.id === state.activeCanvasId) ? state.activeCanvasId : null
+  useProjectCanvasStore.setState({ activeCanvasId: entry.id, previousCanvasId, canvases: [...canvases, entry] })
   setActiveProjectCanvasIdentity({ id: entry.id, name: entry.name })
   restoreCanvas(entry.snapshot)
   return entry
 }
 
 export function releaseProjectCanvases(): void {
-  useProjectCanvasStore.setState({ projectId: '', activeCanvasId: DEFAULT_CANVAS_ID, canvases: [], audioAssetNames: {} })
+  useProjectCanvasStore.setState({ projectId: '', activeCanvasId: DEFAULT_CANVAS_ID, previousCanvasId: null, canvases: [], audioAssetNames: {} })
   setActiveProjectCanvasIdentity(null)
 }

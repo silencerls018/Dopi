@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { switchCanvasScene } from './helpers/canvasScenes.mjs'
 import { createRequire } from 'node:module'
 import { captureVideoRequest, checkImage, openDramaCard, openVideoEditor, setFinal } from './drama-video-card-switch.mjs'
 
@@ -126,8 +127,7 @@ export async function verifySceneAnchor(app, page, fixture, pageErrors) {
   await page.keyboard.press('Escape')
   await checkEditor(typed, 'final', '输入裸卡名')
   await sendOffline(typed, 'final', '输入裸卡名')
-  await page.locator('.canvas-scene-switcher__trigger').hover()
-  await page.getByRole('menuitem', { name: '已有图五' }).click()
+  await switchCanvasScene(page, null, '已有图五')
   let stored = await openVideoEditor(page, 'stored-shot')
   await checkEditor(stored, 'final', '已保存旧关联')
   await setFinal(await openDramaCard(app, page, pageErrors, cardName), urls.revised)
@@ -142,8 +142,7 @@ export async function verifySceneAnchor(app, page, fixture, pageErrors) {
   await checkEditor(pinned, 'stale', '手动固定版本')
   await sendOffline(pinned, 'stale', '手动固定版本')
   // The user disconnected the fifth edge and attached a file directly. An obsolete magic binding remains in the saved shot.
-  await page.locator('.canvas-scene-switcher__trigger').hover()
-  await page.getByRole('menuitem', { name: '手动换图' }).click()
+  await switchCanvasScene(page, null, '手动换图')
   const manual = await openVideoEditor(page, 'manual-shot')
   await checkEditor(manual, 'final', '已断开旧线并手动指定新文件')
   await sendOffline(manual, 'final', '已断开旧线并手动指定新文件')

@@ -15,13 +15,13 @@ type OxlycAppBarProps = {
   projectId?: string | null
   onBackToLibrary?: () => void
   onOpenSettings?: () => void
-  onRenameProject?: (name: string) => void
+  projectHeading?: React.ReactNode
   botMode?: boolean
   onBotModeChange?: (active: boolean) => void
   onRevealTaskNode?: (nodeId: string) => void
 }
 
-export default function OxlycAppBar({ workspaceMode, onRevealTaskNode, projectId, projectName, onRenameProject }: OxlycAppBarProps): JSX.Element {
+export default function OxlycAppBar({ workspaceMode, onRevealTaskNode, projectId, projectName, projectHeading }: OxlycAppBarProps): JSX.Element {
   const { t } = useTranslation()
 
   return (
@@ -42,7 +42,7 @@ export default function OxlycAppBar({ workspaceMode, onRevealTaskNode, projectId
         className={cn(
           'oxlyc-appbar__left',
           'app-no-drag',
-          'inline-flex items-center justify-self-start gap-3 min-w-0',
+          'flex items-center gap-3 min-w-0 pr-2',
           'max-[700px]:gap-0',
         )}
       >
@@ -59,10 +59,10 @@ export default function OxlycAppBar({ workspaceMode, onRevealTaskNode, projectId
             />
           </>
         ) : null}
-
+        {projectHeading}
       </div>
       <div className="app-no-drag inline-flex items-center justify-self-end">
-        <WorkbenchTitlebarActions projectId={projectId} projectName={projectName} onRenameProject={onRenameProject} {...(onRevealTaskNode ? { onRevealTaskNode } : {})} />
+        <WorkbenchTitlebarActions projectId={projectId} projectName={projectName} {...(onRevealTaskNode ? { onRevealTaskNode } : {})} />
       </div>
     </header>
   )

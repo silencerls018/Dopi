@@ -7,7 +7,8 @@ import { queueAudioWaveform } from './audioWaveformQueue'
 import { attachPlaybackTide, loadPlaybackWaveform } from './audioTidePlayback'
 import { audioTidePalette } from './audioTidePalette'
 import type { TidePalette } from '../../resources/music-workbench/local-player/ui/strip.mjs'
-import { attachWaveformAudio, pauseOtherWaveformPlayers } from './audioWaveformSession'
+import { attachWaveformAudio, pauseOtherWaveformPlayers, playWaveformAudio } from './audioWaveformSession'
+import { canvasDragExceededThreshold } from '../workbench/generationCanvas/components/canvasPointerGestureModel'
 import { AUDIO_SPECTRUM, drawStripWaveform, stripColors } from './audioStripWaveform'
 import { scanEdgeSilence, type SilenceScan } from './audioSilence'
 import './audioWaveformPlayer.css'
@@ -15,10 +16,15 @@ import './audioWaveformPlayer.css'
 type Props = {
   url: string; title: string; autoPlay?: boolean; duration?: number; showTitle?: boolean
   canvasDrag?: boolean
+  canvasActive?: boolean
+  onCanvasActivate?: () => void
+  canvasTrackRef?: React.Ref<HTMLDivElement>
   paletteKey?: string
   variant?: 'strip' | 'trim' | 'immersive'
   onSilenceScan?: (result: SilenceScan) => void
   titleEditor?: React.ReactNode
+  actions?: React.ReactNode
+  trackOverlay?: React.ReactNode
   onPreview?: () => void
   mediaRef?: React.RefObject<HTMLAudioElement>
   mediaProps?: Pick<React.AudioHTMLAttributes<HTMLAudioElement>, 'preload' | 'onLoadedMetadata' | 'onError' | 'onTimeUpdate'>
@@ -48,7 +54,7 @@ const DragGlow = React.memo(function DragGlow({ palette }: { palette?: TidePalet
 
 /** One centered waveform is both the volume overview and the seek control. */
 export function AudioWaveformPlayer(props: Props): JSX.Element { return <AudioWaveformSession key={props.url} {...props} /> }
-function AudioWaveformSession({ url, title, autoPlay = false, duration: knownDuration = 0, showTitle = true, canvasDrag = false, paletteKey, variant = 'strip', onSilenceScan, titleEditor, onPreview, mediaRef, mediaProps }: Props): JSX.Element {
+function AudioWaveformSession({ url, title, autoPlay = false, duration: knownDuration = 0, showTitle = true, canvasDrag = false, canvasActive, onCanvasActivate, canvasTrackRef, paletteKey, variant = 'strip', onSilenceScan, titleEditor, actions, trackOverlay, onPreview, mediaRef, mediaProps }: Props): JSX.Element {
   const strip = variant !== 'trim'
   const immersive = variant === 'immersive'
   const palette = strip && paletteKey ? audioTidePalette(paletteKey) : undefined
@@ -61,8 +67,12 @@ function AudioWaveformSession({ url, title, autoPlay = false, duration: knownDur
   const ownAudio = React.useRef<HTMLAudioElement>(null), audio = mediaRef || ownAudio
   const container = React.useRef<HTMLDivElement>(null), waveform = React.useRef<WaveSurfer>()
   const hoverTime = React.useRef<HTMLSpanElement>(null)
-  const seekPointer = React.useRef<number | null>(null)
+  const seekPointer = React.useRef<{ id: number; x: number; y: number; moved: boolean } | null>(null)
+  const pendingFraction = React.useRef<number | null>(null)
   const [requested, setRequested] = React.useState(false)
+  // The perimeter effect is only visible under the pointer. Avoid a hidden SVG
+  // tree per untouched card when a whole board is shown, selected or removed.
+  const [glowMounted, setGlowMounted] = React.useState(false)
   const [status, setStatus] = React.useState<'idle' | 'loading' | 'ready' | 'error' | 'long'>('idle')
   const [playing, setPlaying] = React.useState(false), [muted, setMuted] = React.useState(false)
   const [duration, setDuration] = React.useState(() => knownDuration || cachedAudioWaveform(url)?.duration || 0), [currentTime, setCurrentTime] = React.useState(0)
@@ -70,7 +80,12 @@ function AudioWaveformSession({ url, title, autoPlay = false, duration: knownDur
   React.useEffect(() => {
     if (status === 'long' || status === 'error' || playError) onSilenceScan?.({ status: 'unavailable' })
   }, [status, playError, onSilenceScan])
-  React.useEffect(() => attachWaveformAudio(audio.current!, url), [url, audio])
+  React.useEffect(() => attachWaveformAudio(audio.current!, url, canvasDrag), [url, audio, canvasDrag])
+  React.useLayoutEffect(() => {
+    if (canvasActive !== false) return
+    pendingFraction.current = null
+    if (audio.current && !audio.current.paused) audio.current.pause()
+  }, [canvasActive, audio])
   React.useEffect(() => {
     const observer = new IntersectionObserver(entries => {
       if (entries.some(entry => entry.isIntersecting)) { setRequested(true); observer.disconnect() }
@@ -138,10 +153,20 @@ function AudioWaveformSession({ url, title, autoPlay = false, duration: knownDur
     }).catch(() => { if (!disposed) setStatus('error') })
     return () => { disposed = true; waveform.current = undefined; wave?.destroy() }
   }, [requested, url, metadataReady, audio, immersive, strip, palette, onSilenceScan])
-  const toggle = () => {
+  const play = () => {
     const media = audio.current!
-    if (!media.paused) media.pause()
-    else { setPlayError(false); void media.play().catch(() => setPlayError(true)) }
+    if (!canvasActive) onCanvasActivate?.()
+    if (!media.paused) return
+    setPlayError(false)
+    void playWaveformAudio(media, canvasDrag).catch(error => {
+      // A quick change of selection can pause a still-buffering play request.
+      if (error?.name !== 'AbortError' && audio.current === media) setPlayError(true)
+    })
+  }
+  const toggle = (event: React.MouseEvent<HTMLButtonElement>) => {
+    if (canvasDrag && (event.ctrlKey || event.metaKey || event.shiftKey)) return
+    if (audio.current?.paused) play()
+    else audio.current?.pause()
   }
   const seek = (seconds: number) => {
     if (!audio.current || !duration) return
@@ -154,46 +179,79 @@ function AudioWaveformSession({ url, title, autoPlay = false, duration: knownDur
     const box = event.currentTarget.getBoundingClientRect()
     return box.width ? Math.max(0, Math.min(1, (event.clientX - box.left) / box.width)) : 0
   }
+  const seekFraction = (fraction: number) => {
+    if (canvasDrag && !audio.current?.readyState) pendingFraction.current = fraction
+    seek(fraction * duration)
+  }
   const showTime = (fraction: number) => {
     const label = hoverTime.current
     if (!label) return
     label.style.left = `${fraction * 100}%`
     const seconds = fraction * duration
     const ms = Math.round(seconds * 1000)
-    label.textContent = strip ? time(seconds) : time(ms / 1000) + '.' + String(ms % 1000).padStart(3, '0')
+    label.textContent = strip && !canvasDrag ? time(seconds) : time(ms / 1000) + '.' + String(ms % 1000).padStart(3, '0')
     label.hidden = false
   }
   const hideTime = () => { if (hoverTime.current) hoverTime.current.hidden = true }
+  const startPointer = (event: React.PointerEvent<HTMLDivElement>) => {
+    seekPointer.current = { id: event.pointerId, x: event.clientX, y: event.clientY, moved: false }
+    event.currentTarget.setPointerCapture(event.pointerId)
+  }
+  const trackMovement = (event: React.PointerEvent<HTMLDivElement>) => {
+    const pointer = seekPointer.current
+    if (pointer?.id === event.pointerId) {
+      pointer.moved ||= canvasDragExceededThreshold(pointer.x, pointer.y, event.clientX, event.clientY)
+    }
+  }
   const finishSeek = (event: React.PointerEvent<HTMLDivElement>) => {
-    if (seekPointer.current !== event.pointerId) return
+    if (seekPointer.current?.id !== event.pointerId) return
     seekPointer.current = null
     delete event.currentTarget.dataset.seeking
     if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId)
     hideTime()
   }
+  const releasePointer = (event: React.PointerEvent<HTMLDivElement>) => {
+    if (seekPointer.current?.id !== event.pointerId) return
+    trackMovement(event)
+    const click = !seekPointer.current.moved
+    if (click || event.currentTarget.dataset.seeking) seekFraction(position(event))
+    finishSeek(event)
+    if (canvasDrag && click) play()
+  }
   const progress = duration > 0 ? Math.min(1, currentTime / duration) : 0
   return <div className="audio-waveform-player" data-audio-strip={strip || undefined} data-waveform-status={status} data-audio-playing={playing} data-audio-node-drag={canvasDrag || undefined}
     data-palette={palette?.id} style={paletteStyle}
     data-audio-immersive={immersive || undefined} data-at-edge={progress === 0 || progress === 1 || undefined}
+    onPointerEnter={canvasDrag && !glowMounted ? () => setGlowMounted(true) : undefined}
     onPointerDown={event => { if (!canvasDrag && (event.target as Element).closest('button, .audio-waveform-track')) event.stopPropagation() }}
     onClick={event => { if ((event.target as Element).closest('button, .audio-waveform-track')) event.stopPropagation() }}
     onDoubleClick={event => { if ((event.target as Element).closest('button, .audio-waveform-track')) event.stopPropagation() }}
     onKeyDown={event => { if (event.key !== 'Escape') event.stopPropagation() }}>
-    {canvasDrag && <DragGlow palette={palette} />}
+    {canvasDrag && glowMounted && <DragGlow palette={palette} />}
     <button type="button" className="audio-waveform-toggle" onClick={toggle} aria-label={uiText(playing ? 'audioPauseTrack' : 'audioPlayTrack', { value1: title })}>
       {playing ? <IconPlayerPause size={17} stroke={2.5} /> : <IconPlayerPlayFilled size={17} />}
     </button>
-    <div className="audio-waveform-main">
+    <div className="audio-waveform-main"
+      onPointerDown={event => {
+        // Outside the fine seek band a drag belongs to the card, but a click
+        // anywhere on the visible waveform still plays the corresponding time.
+        if (!canvasDrag || event.target !== event.currentTarget || !event.isPrimary || event.button !== 0 ||
+          event.ctrlKey || event.metaKey || event.shiftKey) return
+        startPointer(event)
+      }}
+      onPointerMoveCapture={trackMovement} onPointerUp={releasePointer}
+      onPointerCancel={finishSeek} onLostPointerCapture={finishSeek}>
       <div className="audio-waveform-caption">{showTitle && (titleEditor ?? <span className="audio-waveform-name" title={title}>{title}</span>)}
         {canvasDrag && showTitle && <span className="audio-waveform-grip" title={uiText('moveAudioNode')} />}
         <span className="audio-waveform-time"><span>{time(currentTime)}</span>
           {canvasDrag && !showTitle ? <span className="audio-waveform-grip" data-hint={uiText('moveAudioNode')} /> : <i aria-hidden />}
           <span>{duration ? time(duration) : '--:--'}</span></span>
       </div>
-      <div className="audio-waveform-track" role="slider" tabIndex={0} data-canvas-pointer-lock={canvasDrag ? undefined : 'true'} data-board-controls="true"
-        aria-description={uiText('seekOnWaveform')}
+      <div ref={canvasTrackRef} className="audio-waveform-track" role="slider" tabIndex={0} data-canvas-pointer-lock={canvasDrag ? undefined : 'true'} data-board-controls="true"
+        aria-description={uiText(canvasDrag ? 'playOnCanvasWaveform' : 'seekOnWaveform')}
         aria-label={uiText('playbackProgress', { value1: title })} aria-valuemin={0} aria-valuemax={duration || 0} aria-valuenow={currentTime}
-        aria-valuetext={`${time(currentTime)} / ${time(duration)}`} aria-disabled={!duration} aria-orientation="horizontal"
+        aria-valuetext={`${time(currentTime)} / ${time(duration)}`} aria-disabled={!duration && !canvasDrag}
+        aria-busy={canvasDrag && !duration && !playError || undefined} aria-orientation="horizontal"
         onBlur={event => { delete event.currentTarget.dataset.pointerFocus }}
         onKeyDown={event => {
           delete event.currentTarget.dataset.pointerFocus
@@ -201,35 +259,31 @@ function AudioWaveformSession({ url, title, autoPlay = false, duration: knownDur
           if (next !== null) { event.preventDefault(); seek(next) }
         }}
         onPointerDown={event => {
-          if (event.button !== 0 || !event.isPrimary) return
+          if (event.button !== 0 || !event.isPrimary || (canvasDrag && (event.ctrlKey || event.metaKey || event.shiftKey))) return
           // Own the entire gesture, even if the pointer crosses a node edge while scrubbing.
           // Space and middle-button panning still take precedence in the stage capture handler.
           event.stopPropagation()
           event.preventDefault()
           event.currentTarget.dataset.pointerFocus = 'true'
           event.currentTarget.focus({ preventScroll: true })
-          if (!duration) return
-          seekPointer.current = event.pointerId
+          if (!duration && !canvasDrag) return
+          if (!canvasActive) onCanvasActivate?.()
+          startPointer(event)
           event.currentTarget.dataset.seeking = 'true'
-          event.currentTarget.setPointerCapture(event.pointerId)
           const fraction = position(event)
           showTime(fraction)
-          seek(fraction * duration)
+          seekFraction(fraction)
         }}
         onPointerMove={event => {
           if (!event.isPrimary) return
-          const seeking = seekPointer.current === event.pointerId
+          const seeking = seekPointer.current?.id === event.pointerId
           if (!seeking && (event.pointerType === 'touch' || (canvasDrag && event.buttons))) { hideTime(); return }
           const fraction = position(event)
-          if (seeking) { event.stopPropagation(); seek(fraction * duration) }
+          if (seeking) { event.stopPropagation(); seekFraction(fraction) }
           showTime(fraction)
         }}
         onPointerLeave={() => { if (seekPointer.current === null) hideTime() }}
-        onPointerUp={event => {
-          if (seekPointer.current !== event.pointerId) return
-          seek(position(event) * duration)
-          finishSeek(event)
-        }}
+        onPointerUp={releasePointer}
         onPointerCancel={finishSeek} onLostPointerCapture={finishSeek}>
         <div ref={container} className="audio-waveform-display" aria-label={uiText('volumeWaveform', { value1: title })}>
           {strip && <canvas className="audio-tide" ref={tideCanvas} aria-hidden="true" />}
@@ -237,17 +291,32 @@ function AudioWaveformSession({ url, title, autoPlay = false, duration: knownDur
         {status !== 'ready' && <div className="audio-waveform-baseline"><i style={{ width: `${progress * 100}%` }} /></div>}
         {duration > 0 && !playError && <span ref={hoverTime} className="audio-waveform-hover-time" hidden aria-hidden />}
       </div>
+      {trackOverlay}
     </div>
     <div className="audio-waveform-tools">
       <button type="button" className="audio-waveform-mute" aria-label={muted ? uiText('unmute') : uiText('mute')} onClick={() => { if (audio.current) audio.current.muted = !muted }}>
         {muted ? <IconVolumeOff size={16} /> : <IconVolume size={16} />}
       </button>
       {onPreview && <button type="button" className="audio-waveform-preview" aria-label={uiText('preview', { value1: title })} onClick={onPreview}><IconMaximize size={14} /></button>}
+      {actions}
     </div>
     <audio ref={audio} src={url} autoPlay={autoPlay} preload={mediaProps?.preload || 'none'} aria-label={uiText('audio2', { value1: title })}
-      onLoadedMetadata={event => { const seconds = event.currentTarget.duration; if (Number.isFinite(seconds)) setDuration(seconds); setMetadataReady(true); mediaProps?.onLoadedMetadata?.(event) }}
+      onLoadedMetadata={event => {
+        const media = event.currentTarget
+        if (Number.isFinite(media.duration)) {
+          setDuration(media.duration)
+          if (pendingFraction.current !== null) media.currentTime = media.duration * pendingFraction.current
+        }
+        pendingFraction.current = null
+        setMetadataReady(true)
+        mediaProps?.onLoadedMetadata?.(event)
+      }}
       onTimeUpdate={event => { setCurrentTime(event.currentTarget.currentTime); mediaProps?.onTimeUpdate?.(event) }}
-      onPlay={event => { pauseOtherWaveformPlayers(event.currentTarget); setPlaying(true); setRequested(true); setPlayError(false) }}
+      onPlay={event => {
+        if (event.currentTarget.paused) return
+        pauseOtherWaveformPlayers(event.currentTarget)
+        setPlaying(true); setRequested(true); setPlayError(false)
+      }}
       onPause={() => setPlaying(false)} onEnded={() => setPlaying(false)} onVolumeChange={event => setMuted(event.currentTarget.muted)}
       onError={event => { setPlayError(true); mediaProps?.onError?.(event) }} />
     {(playError || status === 'loading' || status === 'error' || status === 'long') && <span className="audio-waveform-notice" role="status">

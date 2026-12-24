@@ -1,0 +1,125 @@
+.drama-workspace button.studio-picker-row {
+  display: grid;
+  grid-template-columns: var(--studio-label-width, 100px) minmax(0, 1fr) 16px;
+  align-items: center;
+  width: calc(100% + 16px);
+  min-width: 0;
+  min-height: var(--studio-row-height, 44px);
+  margin-inline: -8px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  font-size: 15px;
+  text-align: start;
+}
+.drama-workspace button.studio-picker-row:is(:enabled:hover, [aria-expanded=true]) {
+  background: var(--oxlyc-ink-05);
+}
+.studio-picker-label, .studio-picker-row > svg { color: var(--oxlyc-ink-70); }
+.studio-picker-value {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+  padding-inline-end: 8px;
+  font-weight: 500;
+}
+.studio-picker-value > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.studio-picker-value > img { width: 19px; height: 19px; object-fit: contain; border-radius: 5px; }
+.studio-picker-value > svg { color: var(--oxlyc-accent); }
+.studio-picker-value > :is(svg, img, small) { flex: none; }
+.studio-picker-value small {
+  padding: 2px 7px;
+  border-radius: 5px;
+  background: var(--oxlyc-ink-10);
+  color: var(--oxlyc-ink-70);
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1.5;
+}
+.studio-picker-value small[data-warning=true] { color: var(--oxlyc-warning); }
+
+.drama-workspace dialog.studio-picker-dialog {
+  position: fixed;
+  inset: auto;
+  width: 380px;
+  max-width: calc(100dvw - 24px);
+  max-height: min(90dvh, 640px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  margin: 0;
+  padding: 12px;
+  border: 1px solid var(--oxlyc-line);
+  border-radius: 14px;
+  box-shadow: var(--drama-shadow);
+  background: var(--drama-panel);
+  color: var(--oxlyc-ink);
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.studio-picker-dialog::backdrop { background: color-mix(in srgb, var(--oxlyc-scrim) 50%, transparent); }
+.drama-workspace button.studio-picker-close {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  display: grid;
+  place-items: center;
+  width: 29px;
+  height: 29px;
+  padding: 0;
+  border: 0;
+  color: var(--oxlyc-ink-70);
+  background: transparent;
+}
+.studio-picker-dialog :is(.writing-source-heading, .drama-execution-heading) {
+  min-height: 30px;
+  margin-inline-start: 4px;
+  padding-right: 36px;
+  font-size: 15px;
+}
+.studio-picker-dialog .writing-skill-choices {
+  grid-template-columns: minmax(0, 1fr);
+  max-height: min(48dvh, 360px);
+  gap: 1px;
+  scrollbar-width: thin;
+}
+.studio-picker-dialog .writing-skill-row {
+  border: 0;
+  background: transparent;
+}
+.studio-picker-dialog .writing-skill-row:has(input:enabled):hover { background: var(--oxlyc-ink-05); }
+.studio-picker-dialog .writing-skill-row[data-selected] { background: var(--oxlyc-accent-soft); }
+.drama-sheet .studio-picker-dialog .writing-skill-cards label.writing-skill-card { gap: 10px; }
+.studio-picker-dialog .writing-skill-row .writing-skill-symbol { background: transparent; }
+.studio-picker-dialog .writing-skill-identity strong { font-size: 14px; font-weight: 500; }
+.studio-picker-dialog .writing-skill-identity small { font-size: 12px; }
+.studio-picker-dialog .writing-skill-add { padding-block-start: 10px; border-top: 1px solid var(--oxlyc-line); }
+.studio-picker-dialog .drama-prompt-directory > small { flex-basis: 100%; }
+.drama-workspace dialog.studio-picker-dialog:has(.drama-execution-picker) { width: 612px; }
+.studio-picker-dialog .drama-execution-picker { gap: 12px; }
+.studio-picker-dialog .drama-execution-heading input { flex: 1 1 140px; width: auto; }
+.studio-picker-dialog .drama-execution-heading button { font-size: 13px; }
+.studio-picker-dialog .is-direct .drama-execution-sources[data-has-apis="true"] {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+}
+.studio-picker-dialog .is-direct .drama-execution-agents {
+  grid-template-columns: repeat(auto-fit, minmax(min(132px, 100%), 1fr));
+}
+.studio-picker-dialog .is-direct :is(.drama-execution-agent, .drama-execution-apis button) {
+  border-color: transparent;
+}
+.studio-picker-dialog .is-direct button[aria-pressed=true] {
+  box-shadow: none;
+  background: var(--oxlyc-accent-soft);
+  border-color: var(--drama-keyline);
+}
+.studio-picker-dialog .is-direct .drama-execution-agent strong { font-size: 13px; }
+.studio-picker-dialog .is-direct .drama-execution-agent small { font-size: 11px; }
+.studio-picker-dialog .drama-execution-summary { color: var(--oxlyc-warning); }
+.studio-picker-dialog :is(.drama-execution-apis, .drama-direct-model-chips) {
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}

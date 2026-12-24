@@ -5,7 +5,7 @@ import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { runNativeCanvasTurn, nativeCanvasCodexArgs, type NativeCanvasTurnInput } from './runtime';
-import { nativeCanvasSessionStore } from './sessionStore';
+import { nativeCanvasSessionStore, readExistingNativeCanvasSession } from './sessionStore';
 import { type RpcChild, type RpcLaunch } from '../codexAgent/rpcClient';
 import { beginCanvasAssistantTurn } from '../../capabilityCore/canvasAssistantScope';
 import { createWorkBuddyMcpRelay } from './workbuddyMcpRelay';
@@ -16,7 +16,9 @@ import { LEGACY_FIVE_CREATIVE_SKILL_TOOL } from './legacyFiveCreativeSkillTool';
 import { CANVAS_CHAT_ATTACHMENT_TOOL } from '../../shared/canvasAttachments';
 import { canvasAssistantReplyGuidance } from '../../shared/canvasOperatingGuidance';
 import { createDraftExecution } from './draftExecution';
-import { bindFixtureBreakdownTurn } from './fixtures/boundWriting';
+import { bindFixtureBreakdownTurn, bindFixtureWritingSkill, entryMarker, referenceMarker, writingReadTool } from './fixtures/boundWriting';
+import { countWritingCharacters } from './workbuddyWritingTools';
+import { feedbackToolInstructions } from './canvasToolPolicy';
 
 vi.mock('../codexAgent/service', () => ({ resolveCodexAgentEntry: () => null }));
 
@@ -123,7 +125,7 @@ describe('native Codex canvas sessions', () => {
       await turn;
       const fork = f.requests.find(frame => frame.method === 'thread/fork');
       expect(fork?.params).toMatchObject({ threadId: 'native-thread', lastTurnId: 'previous-turn', ephemeral: false,
-        cwd: store.workspace, sandbox: 'workspace-write', developerInstructions: expect.stringContaining(canvasGuideInstructions) });
+        cwd: store.workspace, sandbox: 'read-only', developerInstructions: expect.stringContaining(canvasGuideInstructions) });
       expect(f.requests.find(frame => frame.method === 'turn/start')?.params).toMatchObject({
         threadId: 'fork-id', input: [{ type: 'text', text: data.message }],
       });
@@ -163,7 +165,7 @@ describe('native Codex canvas sessions', () => {
     { preview: true, phase: 'final_answer', expected: '夜雨。' },
     { preview: true, phase: undefined, expected: '夜雨。' },
     { preview: true, phase: 'commentary', expected: '' },
-    { preview: false, phase: 'final_answer', expected: '先读写作规则。夜雨' },
+    { preview: false, phase: 'final_answer', expected: '先读写作规则。夜雨。' },
     { preview: false, breakdown: true, phase: 'final_answer', expected: '夜雨。' },
   ])('keeps Codex writing output separate from tool commentary (preview=$preview, phase=$phase)', async ({ preview, breakdown, phase, expected }) => {
     const data = input();
@@ -184,6 +186,26 @@ describe('native Codex canvas sessions', () => {
     const deltas = vi.mocked(data.onEvent).mock.calls.flatMap(([event]) => event.type === 'content-delta' ? [event.delta] : []);
     expect(deltas.join('')).toBe(expected);
   });
+  it('reconciles revised and repeated Codex snapshots by item without appending duplicate text', async () => {
+    const data = input();
+    const f = fixture(send => {
+      const delta = (itemId: string, value: string) =>
+        send({ method: 'item/agentMessage/delta', params: { ...scope, itemId, delta: value } });
+      const snapshot = (id: string, text: string) =>
+        send({ method: 'item/completed', params: { ...scope, item: { type: 'agentMessage', id, text } } });
+      delta('one', '明月');
+      snapshot('one', '明月照山川。');
+      snapshot('one', '明月照山川。');
+      delta('two', '待改稿');
+      snapshot('two', '晚风吹旧城。');
+      delta('two', '迟到的碎片');
+      send(completed());
+    });
+    const result = await runNativeCanvasTurn({ ...data, assetFeedback: 'independent' }, dependencies(f));
+    expect(result.text).toBe('明月照山川。晚风吹旧城。');
+    const deltas = vi.mocked(data.onEvent).mock.calls.flatMap(([event]) => event.type === 'content-delta' ? [event.delta] : []);
+    expect(deltas.join('')).toBe('明月照山川。待改稿');
+  });
   it('uses an independent read-only Codex thread while the original canvas turn is still replying', async () => {
     const data = input(), canvas = fixture(() => {}), draft = fixture(send => send(completed()));
     const running = runNativeCanvasTurn(data, dependencies(canvas, { timeoutMs: 10_000 }));
@@ -193,12 +215,15 @@ describe('native Codex canvas sessions', () => {
         execution: createDraftExecution(data) };
       await runNativeCanvasTurn(dedicated, dependencies(draft));
       expect(draft.requests.find(frame => frame.method === 'thread/start')?.params).toMatchObject({
-        sandbox: 'read-only', environments: [], approvalPolicy: 'never', dynamicTools: [{ name: 'oxlyc_read_draft_skill' }],
+        ephemeral: false, sandbox: 'read-only', environments: [], approvalPolicy: 'never', dynamicTools: [{ name: 'oxlyc_read_draft_skill' }],
       });
       expect(draft.requests.find(frame => frame.method === 'turn/start')?.params).toMatchObject({ environments: [], approvalPolicy: 'never' });
-      expect(canvas.requests.find(frame => frame.method === 'thread/start')?.params).toMatchObject({ sandbox: 'workspace-write' });
+      expect(canvas.requests.find(frame => frame.method === 'thread/start')?.params).toMatchObject({ sandbox: 'read-only' });
       expect(canvas.requests.some(frame => frame.method === 'turn/interrupt')).toBe(false);
       expect(nativeCanvasSessionStore(dedicated).workspace).not.toBe(nativeCanvasSessionStore(data).workspace);
+      const continuation = fixture(send => send(completed()));
+      await runNativeCanvasTurn(dedicated, dependencies(continuation));
+      expect(continuation.requests.find(frame => frame.method === 'thread/resume')?.params?.threadId).toBe('native-thread');
     } finally {
       canvas.send(completed());
       await running;
@@ -368,16 +393,14 @@ describe('native Codex canvas sessions', () => {
     expect(await runNativeCanvasTurn(data, dependencies(f, { createMcpClient: () => mcp }))).toEqual({ text: '完成', usage: { promptTokens: 11, completionTokens: 2, totalTokens: 13 } });
     expect(mcp.callTool).toHaveBeenCalledExactlyOnceWith('oxlyc_edit_canvas', { text: '真实修改' });
     expect(mcp.listTools).toHaveBeenCalledTimes(1);
-    expect(f.requests.find(r => r.method === 'thread/start')?.params).toMatchObject({ ephemeral: false, approvalPolicy: 'on-request', sandbox: 'workspace-write', model: 'selected-model' });
+    expect(f.requests.find(r => r.method === 'thread/start')?.params).toMatchObject({ ephemeral: false, approvalPolicy: 'never', sandbox: 'read-only', model: 'selected-model' });
     expect(f.requests.find(r => r.method === 'thread/start')?.params?.developerInstructions).toContain('["selected-1"]');
     expect(f.requests.find(r => r.method === 'thread/start')?.params?.config).toMatchObject({ mcp_servers: { unrelated: { enabled: false } }, model_reasoning_effort: 'medium' });
     expect(f.requests.find(r => r.method === 'turn/start')?.params?.effort).toBe('medium');
-    expect(f.requests.find(r => r.method === 'thread/start')?.params?.environments).toEqual([
-      { environmentId: 'local', cwd: expect.any(String), runtimeWorkspaceRoots: [expect.any(String)] },
-    ]);
+    expect(f.requests.find(r => r.method === 'thread/start')?.params?.environments).toEqual([]);
     expect((f.requests.find(r => r.method === 'turn/start')?.params?.input as Array<{ text: string }>)[0].text).toBe(data.message);
     expect(nativeCanvasCodexArgs()).toContain('image_generation');
-    expect(nativeCanvasCodexArgs()).not.toContain('shell_tool');
+    expect(nativeCanvasCodexArgs()).toContain('shell_tool');
     const mapping = nativeCanvasSessionStore(data);
     expect(mapping.read()?.nativeThreadId).toBe('native-thread');
     expect(mapping.workspace).toContain(`${path.sep}.oxlyc${path.sep}native-canvas${path.sep}`);
@@ -403,9 +426,7 @@ describe('native Codex canvas sessions', () => {
     expect(String(nativeSkills[0].path)).toContain(`${path.sep}.agents${path.sep}skills${path.sep}oxlyc-native-`);
     expect(fs.readFileSync(String(nativeSkills[0].path), 'utf8')).toContain('# My Skill');
     expect(vi.mocked(data.onEvent).mock.calls.flatMap(([event]) => event.type === 'skill-loaded' ? [event.skillId] : [])).toEqual(['skill-1']);
-    expect(second.requests.find(r => r.method === 'turn/start')?.params?.environments).toEqual([
-      { environmentId: 'local', cwd: expect.any(String), runtimeWorkspaceRoots: [expect.any(String)] },
-    ]);
+    expect(second.requests.find(r => r.method === 'turn/start')?.params?.environments).toEqual([]);
     expect(nativeCanvasSessionStore({ ...data, threadId: 'other-chat' }).read()).toBeNull();
     expect(nativeCanvasSessionStore({ ...data, canvasId: 'other-canvas' }).read()).toBeNull();
   });
@@ -421,6 +442,7 @@ describe('native Codex canvas sessions', () => {
 
   it('waits for user approval and returns a one-time decline without granting session access', async () => {
     const data = input();
+    data.nativePermissionMode = 'interactive';
     let answer!: (value: boolean) => void;
     data.onApproval = vi.fn(() => new Promise(resolve => { answer = resolve; }));
     const f = fixture(send => send({ id: 201, method: 'item/commandExecution/requestApproval', params: { ...scope, itemId: 'command-1', command: 'python create.py', cwd: 'isolated', reason: 'Run selected Skill' } }),
@@ -436,6 +458,7 @@ describe('native Codex canvas sessions', () => {
 
   it.each([true, false])('handles extra permissions with an explicit turn-only grant: %s', async approved => {
     const data = input(); data.onApproval = vi.fn(async () => approved);
+    data.nativePermissionMode = 'interactive';
     const permissions = { network: { enabled: true }, fileSystem: { read: ['C:/reference'], write: null } };
     const f = fixture(send => send({ id: 203, method: 'item/permissions/requestApproval', params: { ...scope, permissions,
       itemId: 'permission-1', cwd: 'isolated', reason: 'Read a Skill reference' } }), (frame, send) => { if (frame.id === 203) send(completed()); });
@@ -454,6 +477,7 @@ describe('native Codex canvas sessions', () => {
 
   it('cancels during approval, interrupts the native turn, releases the lease, and ignores a late approval', async () => {
     const data = input(), abort = new AbortController(); data.signal = abort.signal;
+    data.nativePermissionMode = 'interactive';
     let answer!: (value: boolean) => void;
     data.onApproval = vi.fn(() => new Promise(resolve => { answer = resolve; }));
     const f = fixture(send => send({ id: 202, method: 'item/fileChange/requestApproval', params: { ...scope, itemId: 'file-1', reason: 'Edit output' } }));
@@ -474,20 +498,143 @@ describe('native Codex canvas sessions', () => {
     expect(callTool).not.toHaveBeenCalled();
   });
 
-  it.each([false, true])('limits a writing preview to its handles even on a legacy Codex thread (resume=%s)', async resume => {
+  it('keeps local commands disabled when resuming normal canvas work after feedback', async () => {
+    const data = input();
+    const first = fixture(send => send(completed()));
+    await runNativeCanvasTurn(data, dependencies(first));
+    const onApproval = vi.fn(async () => true);
+    const f = fixture(send => {
+      send({ id: 201, method: 'item/commandExecution/requestApproval', params: { ...scope, command: 'find .' } });
+      send({ id: 202, method: 'item/fileChange/requestApproval', params: { ...scope, itemId: 'edit' } });
+      send({ id: 203, method: 'item/permissions/requestApproval', params: { ...scope, permissions: { network: { enabled: true } } } });
+    }, (frame, send) => { if (frame.id === 203) send(completed()); });
+    await runNativeCanvasTurn({ ...data, assetFeedback: 'prompt', hostContext: '仅在聊天交付', onApproval }, dependencies(f));
+    const setup = f.requests.find(frame => frame.method === 'thread/resume')?.params;
+    expect(setup).toMatchObject({ sandbox: 'read-only', approvalPolicy: 'never' });
+    expect(setup?.developerInstructions).toContain(feedbackToolInstructions);
+    expect(setup?.developerInstructions).toContain('仅在聊天交付');
+    expect(setup?.developerInstructions).not.toContain(canvasGuideInstructions);
+    expect(f.requests.find(frame => frame.method === 'turn/start')?.params).toMatchObject({ environments: [], approvalPolicy: 'never' });
+    expect(onApproval).not.toHaveBeenCalled();
+    for (const id of [201, 202]) expect(f.requests.find(frame => frame.id === id)?.result).toEqual({ decision: 'decline' });
+    expect(f.requests.find(frame => frame.id === 203)?.result).toEqual({ permissions: {}, scope: 'turn' });
+    const next = fixture(send => send(completed()));
+    await runNativeCanvasTurn(data, dependencies(next));
+    expect(next.requests.find(frame => frame.method === 'thread/resume')?.params).toMatchObject({
+      sandbox: 'read-only', approvalPolicy: 'never', developerInstructions: expect.stringContaining(canvasGuideInstructions),
+    });
+  });
+
+  it('keeps music analysis isolated with no workstation, command, or canvas tools', async () => {
+    const f = fixture(send => send(completed()));
+    const execution = { beginTurn: () => () => {}, instructions: 'music', mcpClient: { listTools: async () => [], callTool: vi.fn() } };
+    await runNativeCanvasTurn({ ...input(), scope: 'music', execution }, dependencies(f));
+    expect(f.requests.find(frame => frame.method === 'thread/start')?.params).toMatchObject({
+      sandbox: 'read-only', environments: [], approvalPolicy: 'never', dynamicTools: [], developerInstructions: 'music',
+    });
+    expect(f.requests.some(frame => frame.method === 'environment/status')).toBe(false);
+  });
+
+  it.each([false, true])('restricts one-shot writing to its own tools and leaves prior receipts untouched (legacy=%s)', async legacy => {
     const data = input();
     data.threadId = 'drama-draft-' + crypto.randomUUID();
-    const store = nativeCanvasSessionStore(data);
-    if (resume) store.write('native-thread', nativeCanvasToolsHash([{ name: 'oxlyc_edit_canvas', inputSchema: { type: 'object' } }]));
+    if (legacy) nativeCanvasSessionStore(data).write('legacy-thread', nativeCanvasToolsHash([{ name: 'oxlyc_edit_canvas', inputSchema: { type: 'object' } }]));
+    const prior = readExistingNativeCanvasSession(data);
     const f = fixture(send => send(toolFrame('oxlyc_edit_canvas')));
     const createMcpClient = vi.fn(() => { throw new Error('Unexpected canvas access'); });
     await expect(runNativeCanvasTurn(data, dependencies(f, { createMcpClient }))).rejects.toThrow('未授权');
-    const setup = f.requests.find(frame => frame.method === (resume ? 'thread/resume' : 'thread/start'))?.params;
-    expect(setup?.developerInstructions).toContain('按照本次资产资料');
-    expect(setup?.sandbox).toBe('workspace-write');
-    if (resume) expect(setup?.threadId).toBe('native-thread');
-    else expect(setup?.dynamicTools).toEqual([]);
+    const setup = f.requests.find(frame => frame.method === 'thread/start')?.params;
+    expect(setup?.developerInstructions).toContain('仅处理本次输入的文字');
+    expect(setup).toMatchObject({ sandbox: 'read-only', approvalPolicy: 'never', environments: [], ephemeral: true,
+      dynamicTools: [{ name: countWritingCharacters }] });
+    expect(f.requests.some(frame => frame.method === 'environment/status')).toBe(false);
+    const turn = f.requests.find(frame => frame.method === 'turn/start')?.params;
+    expect(turn).toMatchObject({ environments: [], approvalPolicy: 'never' });
+    expect(turn).not.toHaveProperty('sandboxPolicy');
+    expect(f.requests.some(frame => frame.method === 'thread/resume' || frame.method === 'thread/fork')).toBe(false);
+    expect(readExistingNativeCanvasSession(data)).toEqual(prior);
+    if (!legacy) expect(fs.readdirSync(data.projectRoot)).toEqual([]);
+    expect(fs.existsSync(String(setup?.cwd))).toBe(false);
     expect(createMcpClient).not.toHaveBeenCalled();
+  });
+
+  it('keeps a bound writer, relative Skill files and successive attachment reads in one temporary Codex turn', async () => {
+    const data: NativeCanvasTurnInput = { ...input(), agent: 'codex', threadId: 'drama-draft-' + crypto.randomUUID(),
+      attachments: ['first', 'second'].map(id => ({ id, kind: 'image', fileName: id + '.png', contentType: 'image/png',
+        url: 'oxlyc-local://asset/project/' + id + '.png' })) };
+    try {
+      bindFixtureWritingSkill(data);
+      const reads = [
+        { tool: writingReadTool, arguments: { path: '.' } },
+        { tool: writingReadTool, arguments: { path: 'references/rule.md' } },
+        { tool: countWritingCharacters, arguments: { texts: ['雨后街景。'] } },
+        { tool: writingReadTool, arguments: { path: 'references/nonexistent-optional.md' } },
+        ...['first', 'second'].map(attachmentId => ({ tool: CANVAS_CHAT_ATTACHMENT_TOOL, arguments: { attachmentId } })),
+      ];
+      const read = (i: number) => ({ id: 200 + i, method: 'item/tool/call', params: { ...scope, callId: 'call-' + i, ...reads[i] } });
+      const callTool = vi.fn(async () => ({ content: [{ type: 'text', text: 'image receipt' }] }));
+      const mcp = { listTools: async () => [{ name: CANVAS_CHAT_ATTACHMENT_TOOL, inputSchema: {} }], callTool };
+      let skillCopy = '', reference = '';
+      const f = fixture(send => send(read(0)), (frame, send) => {
+        if (typeof frame.id !== 'number' || frame.id < 200) return;
+        const index = frame.id - 200;
+        if (index < reads.length - 1) { send(read(index + 1)); return; }
+        const parts = f.requests.find(request => request.method === 'turn/start')?.params?.input as Array<{ type: string; path: string }>;
+        const entry = parts.find(part => part.type === 'skill')!.path;
+        skillCopy = fs.readFileSync(entry, 'utf8');
+        reference = fs.readFileSync(path.join(path.dirname(entry), 'references', 'rule.md'), 'utf8');
+        send({ method: 'item/completed', params: { ...scope, item: { type: 'agentMessage', id: 'final', text: '雨后街景。' } } });
+        send(completed());
+      });
+      const launch = vi.fn(f.launch);
+      expect(await runNativeCanvasTurn(data, dependencies(f, { createMcpClient: () => mcp, launch }))).toEqual({ text: '雨后街景。' });
+      expect(launch.mock.calls[0][1]).toEqual(expect.arrayContaining(['shell_tool', 'unified_exec']));
+      const setup = f.requests.find(frame => frame.method === 'thread/start')?.params;
+      expect(setup).toMatchObject({ ephemeral: true, sandbox: 'read-only', environments: [], approvalPolicy: 'never' });
+      expect((setup?.dynamicTools as Array<{ name: string }>).map(tool => tool.name).sort()).toEqual([
+        CANVAS_CHAT_ATTACHMENT_TOOL, writingReadTool, countWritingCharacters,
+      ].sort());
+      expect(setup?.developerInstructions).toContain(writingReadTool);
+      expect(setup?.developerInstructions).not.toMatch(/Get-Content|脚本限本轮/);
+      expect(f.requests.some(frame => frame.method === 'environment/status')).toBe(false);
+      expect(f.requests.find(frame => frame.method === 'turn/start')?.params).toMatchObject({ environments: [], approvalPolicy: 'never' });
+      const receipts = f.requests.filter(frame => Number(frame.id) >= 200).map(frame => frame.result);
+      expect(receipts).toHaveLength(reads.length);
+      // A missing optional reference should not abort subsequent attachment reads or the final answer.
+      for (const [index, receipt] of receipts.entries()) expect(receipt).toMatchObject({ success: index !== 3 });
+      expect(JSON.stringify(receipts[0])).toContain('references/rule.md');
+      expect(JSON.stringify(receipts[1])).toContain(referenceMarker);
+      expect(JSON.stringify(receipts[2])).toContain('[5]');
+      expect(data.onEvent).toHaveBeenCalledWith({ type: 'runtime-status', label: 'Codex 正在核对提示词字符数' });
+      expect(data.onApproval).not.toHaveBeenCalled();
+      expect(f.requests.filter(frame => frame.method === 'turn/start')).toHaveLength(1);
+      expect(callTool.mock.calls).toEqual(['first', 'second'].map(attachmentId => [CANVAS_CHAT_ATTACHMENT_TOOL, { attachmentId }]));
+      expect(skillCopy).toContain(entryMarker);
+      expect(reference).toBe(referenceMarker);
+      expect(fs.existsSync(String(setup?.cwd))).toBe(false);
+      expect(fs.existsSync(data.skills[0].path)).toBe(true);
+      expect(readExistingNativeCanvasSession(data)).toBeNull();
+    } finally { vi.unstubAllEnvs(); }
+  });
+
+  it('cleans up an interrupted writer without creating a resumable thread or reusing its workspace on retry', async () => {
+    const controller = new AbortController();
+    const data = { ...input(), threadId: 'drama-draft-' + crypto.randomUUID() };
+    const first = fixture(() => {});
+    const pending = runNativeCanvasTurn({ ...data, signal: controller.signal }, dependencies(first, { timeoutMs: 10_000 }));
+    await vi.waitFor(() => expect(first.requests.some(frame => frame.method === 'turn/start')).toBe(true));
+    controller.abort();
+    await expect(pending).rejects.toThrow('已停止');
+    const second = fixture(send => send(completed()));
+    await runNativeCanvasTurn(data, dependencies(second));
+    const workspaces = [first, second].map(f => {
+      const start = f.requests.find(frame => frame.method === 'thread/start')?.params;
+      expect(start).toMatchObject({ ephemeral: true, cwd: expect.any(String) });
+      expect(fs.existsSync(String(start?.cwd))).toBe(false);
+      return start?.cwd;
+    });
+    expect(new Set(workspaces).size).toBe(2);
+    expect(fs.readdirSync(data.projectRoot)).toEqual([]);
   });
 
   it('returns tool errors as failed receipts so the native agent can explain or recover', async () => {
@@ -496,6 +643,31 @@ describe('native Codex canvas sessions', () => {
     });
     await runNativeCanvasTurn(data, dependencies(f, { createMcpClient: () => ({ listTools: async () => [{ name: 'oxlyc_edit_canvas', inputSchema: {} }],
       callTool: async () => ({ isError: true, content: [{ type: 'text', text: '用户取消了生成确认' }] }) }) }));
+  });
+
+  it('keeps the legacy thread while restricting its direct tools for only the feedback turn', async () => {
+    const data = input();
+    const tools = [{ name: 'oxlyc_edit_canvas', inputSchema: { type: 'object' } }];
+    const mcp = { listTools: async () => tools, callTool: vi.fn(async () => ({ content: [{ type: 'text', text: 'OK' }] })) };
+    nativeCanvasSessionStore(data).write('native-thread', nativeCanvasToolsHash(tools));
+    const saved = nativeCanvasSessionStore(data).read();
+    for (const feedback of [true, false]) {
+      const f = fixture(send => send(toolFrame('oxlyc_edit_canvas')), (frame, send) => {
+        if (frame.id === 200) send(completed());
+      }, false, async frame => {
+        const config = frame.params?.config as { mcp_servers: Record<string, { url: string; http_headers: Record<string, string> }> };
+        const server = config.mcp_servers.oxlyc_creative_skills;
+        const response = await fetch(server.url, { method: 'POST', headers: { ...server.http_headers, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }) });
+        expect((await response.json()).result.tools).toEqual(canvasDirectoryTools);
+      });
+      await runNativeCanvasTurn(feedback ? { ...data, assetFeedback: 'prompt', message: '只给我文字' } : data,
+        dependencies(f, { createMcpClient: () => mcp }));
+      expect(f.requests.find(frame => frame.method === 'thread/resume')?.params?.threadId).toBe('native-thread');
+      expect(f.requests.find(frame => frame.id === 200)?.result).toMatchObject({ success: !feedback });
+      expect(mcp.callTool).toHaveBeenCalledTimes(feedback ? 0 : 1);
+      expect(nativeCanvasSessionStore(data).read()).toEqual(saved);
+    }
   });
 
   it('releases the canvas lease when legacy tool setup fails', async () => {

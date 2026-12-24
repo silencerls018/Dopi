@@ -17,7 +17,7 @@ import { createHash } from 'node:crypto'
 import { createInterface } from 'node:readline/promises'
 import { ensurePnpmRunner, runPnpm } from './pnpmRunner.mjs'
 import { findPythonLauncher } from './bootstrapPython.mjs'
-import { prepareHermesRuntime, selectedRuntime, runtimeIsReady } from './hermes-runtime-setup.mjs'
+import { prepareHermesRuntime, prepareInstalledHermesRuntime, selectedRuntime } from './hermes-runtime-setup.mjs'
 import { deploymentReleasePath, ensureDeploymentRelease } from './hermes-deployment.mjs'
 import { dependencyFingerprint, installedDevkitDependenciesMatch, preserveDevkitModulesBeforeInstall, resolveElectronExecutable } from './development-dependencies.mjs'
 
@@ -129,6 +129,39 @@ function findPython() {
   return findPythonLauncher({ isWin, commandExists: has })
 }
 
+async function prepareRuntime() {
+  await ensureDeploymentRelease(bundleRoot, { refresh: process.argv.includes('--refresh-hermes'), onProgress: info })
+  const installed = selectedRuntime(bundleRoot)
+  if (prepareInstalledHermesRuntime(installed)) return installed
+
+  log('检查 Python 3.14')
+  let python = findPython()
+  if (!python && isWin && fs.existsSync(dependencyDir)) {
+    const installer = fs.readdirSync(dependencyDir).filter(name => /^python-3\.14\.\d+-amd64\.exe$/.test(name)).sort((a, b) => b.localeCompare(a, undefined, { numeric: true }))[0]
+    if (installer) {
+      const target = path.join(runtimeRoot, 'python')
+      info(`使用本地 Python 安装包：${installer}`)
+      run(path.join(dependencyDir, installer), ['/quiet', 'InstallAllUsers=0', 'Include_launcher=0', 'Include_test=0', 'PrependPath=0', `TargetDir=${target}`])
+      process.env.OXLYC_PYTHON = path.join(target, 'python.exe')
+      python = findPython()
+    }
+  }
+  if (!python) {
+    await allowDownloads('未找到 Python 3.14 或可用的本地安装包')
+  }
+  if (!python && ensureUv()) {
+    info('使用 uv 自动安装 Python 3.14…')
+    run('uv', ['python', 'install', '3.14'])
+    python = findPythonLauncher({ isWin, commandExists: has })
+  }
+  if (!python) {
+    throw new Error('未找到 Python 3.14，且无法自动安装。请安装 Python：https://www.python.org/downloads/')
+  }
+  info(`Python：${python.label}（${python.version}）`)
+  await allowDownloads('Hermes 环境需要安装或修复')
+  return prepareHermesRuntime(bundleRoot, { launcher: python, onProgress: info })
+}
+
 async function main() {
   fs.mkdirSync(runtimeRoot, { recursive: true })
 
@@ -166,36 +199,8 @@ async function main() {
     return result
   }
 
-  // 2. Python
-  log('检查 Python 3.14')
-  let python = findPython()
-  if (!python && isWin && fs.existsSync(dependencyDir)) {
-    const installer = fs.readdirSync(dependencyDir).filter(name => /^python-3\.14\.\d+-amd64\.exe$/.test(name)).sort((a, b) => b.localeCompare(a, undefined, { numeric: true }))[0]
-    if (installer) {
-      const target = path.join(runtimeRoot, 'python')
-      info(`使用本地 Python 安装包：${installer}`)
-      run(path.join(dependencyDir, installer), ['/quiet', 'InstallAllUsers=0', 'Include_launcher=0', 'Include_test=0', 'PrependPath=0', `TargetDir=${target}`])
-      process.env.OXLYC_PYTHON = path.join(target, 'python.exe')
-      python = findPython()
-    }
-  }
-  if (!python) {
-    await allowDownloads('未找到 Python 3.14 或可用的本地安装包')
-  }
-  if (!python && ensureUv()) {
-    info('使用 uv 自动安装 Python 3.14…')
-    run('uv', ['python', 'install', '3.14'])
-    python = findPythonLauncher({ isWin, commandExists: has })
-  }
-  if (!python) {
-    throw new Error('未找到 Python 3.14，且无法自动安装。请安装 Python：https://www.python.org/downloads/')
-  }
-  info(`Python：${python.label}（${python.version}）`)
-
-  await ensureDeploymentRelease(bundleRoot, { refresh: process.argv.includes('--refresh-hermes'), onProgress: info })
-  if (!runtimeIsReady(selectedRuntime(bundleRoot))) await allowDownloads('Hermes 环境需要安装或修复')
-  // Prepare the selected official release; retain earlier caches for recovery.
-  const prepared = prepareHermesRuntime(bundleRoot, { launcher: python, onProgress: info })
+  // 2. Reuse the managed Python before looking for a system-wide launcher.
+  const prepared = await prepareRuntime()
   const hermesSource = prepared.sourceRoot
   info(`Hermes 运行时源码：${hermesSource}`)
   if (process.argv.includes('--hermes-only')) return

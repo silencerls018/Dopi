@@ -1,6 +1,7 @@
 import { create } from 'zustand'
 import type { Node as ProseMirrorNode } from '@tiptap/pm/model'
-import { parseScriptScenes } from './scriptOutline'
+import { sceneOptions, type SceneBreak } from './scriptStructure'
+import { parseScriptScenes, type ScriptScene } from './scriptOutline'
 import { deliveryFingerprint } from './directorDeliveryRevision'
 
 export type Passage = { text: string; sceneCode: string; start: number; fingerprint: string; unique?: boolean }
@@ -34,9 +35,9 @@ export function indexScript(doc: ProseMirrorNode) {
   return { text, spans }
 }
 
-function sceneRange(text: string, code: string) {
+function sceneRange(text: string, code: string, scenes: ScriptScene[]) {
   if (!code) return { start: 0, end: text.length }
-  const matches = parseScriptScenes(text).filter(scene => scene.code === code)
+  const matches = scenes.filter(scene => scene.code === code)
   if (matches.length !== 1) return null
   const lines = text.split('\n')
   const { startLine, endLine } = matches[0]
@@ -44,7 +45,7 @@ function sceneRange(text: string, code: string) {
   return { start, end: lines.slice(0, endLine + 1).join('\n').length }
 }
 
-export function readPassage(doc: ProseMirrorNode, from: number, to: number, sceneCode?: string): Passage | null {
+export function readPassage(doc: ProseMirrorNode, from: number, to: number, sceneCode?: string, breaks?: SceneBreak[]): Passage | null {
   const { text, spans } = indexScript(doc)
   const offset = (position: number) => {
     const item = spans.find(s => s.pos + s.length >= position)
@@ -55,9 +56,13 @@ export function readPassage(doc: ProseMirrorNode, from: number, to: number, scen
   if (!quote) return null
   const start = offset(from) + raw.length - raw.trimStart().length
   const line = text.slice(0, start).split('\n').length - 1
-  const scene = parseScriptScenes(text).find(s => s.startLine <= line && s.endLine >= line)
+  const leading = text.slice(0, text.length - text.trimStart().length).split('\n').length - 1
+  const scenes = sceneCode ? [] : parseScriptScenes(text.trim(), sceneOptions(text.trim(), breaks)).map(item => ({
+    ...item, startLine: item.startLine + leading, endLine: item.endLine + leading,
+  }))
+  const scene = scenes.find(s => s.startLine <= line && s.endLine >= line)
   const code = sceneCode || scene?.code || ''
-  const range = sceneRange(text, code)
+  const range = sceneCode ? { start: 0, end: text.length } : sceneRange(text, code, scenes)
   const scoped = range && start >= range.start && start + quote.length <= range.end
   const base = scoped ? range.start : 0
   const original = scoped ? text.slice(base, range.end) : text
@@ -65,9 +70,11 @@ export function readPassage(doc: ProseMirrorNode, from: number, to: number, scen
     unique: original.indexOf(quote) === original.lastIndexOf(quote), fingerprint: deliveryFingerprint(original) }
 }
 
-export function findPassage(doc: ProseMirrorNode, origin: Passage) {
+export function findPassage(doc: ProseMirrorNode, origin: Passage, visibleScene?: string) {
   const { text, spans } = indexScript(doc)
-  const range = sceneRange(text, origin.sceneCode)
+  const range = visibleScene && visibleScene === origin.sceneCode
+    ? { start: 0, end: text.length }
+    : sceneRange(text, origin.sceneCode, origin.sceneCode ? parseScriptScenes(text) : [])
   if (!range) return null
   const scoped = text.slice(range.start, range.end)
   const same = deliveryFingerprint(scoped) === origin.fingerprint

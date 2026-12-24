@@ -31,19 +31,25 @@ export function PetScriptTray({ host, projectId, delivery, landed, en, nodeId }:
   React.useLayoutEffect(() => {
     const el = panel.current
     if (!el || !visible) return
-    const entry = host.querySelector<HTMLElement>('.drama-entry')
+    const entry = host.closest('.workbench-shell')?.querySelector<HTMLElement>('.drama-entry')
+    const strip = host.querySelector<HTMLElement>('.canvas-category-strip')
     const position = () => {
       const box = entry?.getBoundingClientRect()
       const viewport = host.getBoundingClientRect()
       const scale = viewport.width / host.clientWidth || 1
-      const center = box?.width ? (box.left + box.width / 2 - viewport.left) / scale : host.clientWidth - 96
-      const below = box?.width ? (box.bottom - viewport.top) / scale + 9 : 68
+      const center = box?.width ? (box.left + box.width / 2 - viewport.left) / scale : 8
       const x = Math.max(8, Math.min(center - el.offsetWidth / 2, host.clientWidth - el.offsetWidth - 8))
+      const nav = strip?.getBoundingClientRect()
+      const overlaps = nav?.width && x < (nav.right - viewport.left) / scale + 8 &&
+        x + el.offsetWidth > (nav.left - viewport.left) / scale - 8
+      const below = overlaps ? (nav.bottom - viewport.top) / scale + 8 : 8
       el.style.left = x + 'px'
       el.style.top = Math.max(8, Math.min(below, host.clientHeight - el.offsetHeight - 12)) + 'px'
     }
     const resize = new ResizeObserver(position)
-    for (const item of [el, host, entry, entry?.parentElement]) if (item) resize.observe(item)
+    for (const item of [el, host, entry, entry?.closest('.workbench-project-heading'), strip, strip?.parentElement]) {
+      if (item) resize.observe(item)
+    }
     position()
     return () => resize.disconnect()
   }, [host, visible, expanded])

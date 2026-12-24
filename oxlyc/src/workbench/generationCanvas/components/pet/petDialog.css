@@ -1,4 +1,5 @@
 @import './petComposer.css';
+@import './petDialogResize.css';
 
 .pet-dialog {
   --pet-tone: color-mix(in srgb, var(--oxlyc-studio-surface) 92%, #b49aff);
@@ -51,7 +52,13 @@
   scrollbar-width: thin;
   max-height: inherit;
 }
-.pet-dialog[data-history="true"] .pet-dialog__surface { height: min(455px, 68vh); }
+.pet-dialog[data-history="true"] .canvas-assistant__conversation {
+  flex: 1 12 auto;
+  min-height: clamp(30px, var(--pet-fit) - 170px, 96px);
+}
+.pet-dialog[data-history="true"]:is([data-pet-attachment], :has(.canvas-assistant__queue)) .canvas-assistant__conversation {
+  min-height: clamp(20px, var(--pet-fit) - 260px, 96px);
+}
 .pet-dialog:has([data-pet-picker]) .pet-dialog__surface { min-height: min(300px, var(--pet-fit, 300px)); }
 [data-pet-chat] .pet-dialog__surface, [data-pet-picker] {
   background: linear-gradient(145deg, var(--pet-tone), var(--oxlyc-studio-surface) 65%);
@@ -63,7 +70,6 @@
 .pet-dialog[data-history="false"] .canvas-assistant__messages:empty { padding: 0; }
 .pet-dialog[data-history="false"] .canvas-assistant__conversation:has(.canvas-assistant__messages:empty) { flex: none; }
 .pet-dialog .canvas-assistant__messages { padding: 5px 16px 10px; gap: 10px; scrollbar-width: thin; }
-.pet-dialog[data-history="true"] .canvas-assistant__conversation { min-height: 96px; }
 .pet-dialog__title, .pet-dialog__subject, .pet-dialog__ideas { display: flex; align-items: center; gap: 7px; }
 .pet-dialog__title {
   flex: none; padding: 11px 12px 6px 17px; font-size: 13px;
@@ -153,9 +159,9 @@
 .pet-dialog[data-compact=true] .pet-dialog__surface > .pet-dialog__title { padding-block: 4px 0; }
 .pet-dialog[data-compact=true] .pet-dialog__subject { font-size: 12px; line-height: 1.25; gap: 7px; padding: 3px 12px; }
 .pet-dialog[data-compact=true] .pet-dialog__preview { width: 33px; height: 32px; }
-.pet-dialog[data-compact=true][data-history=true] .canvas-assistant__conversation { min-height: 30px; }
 .pet-dialog[data-compact=true][data-history=true] .pet-dialog__preview { width: 21px; height: 21px; }
-.pet-dialog[data-compact=true][data-history=true] .pet-dialog__surface { height: var(--pet-fit); }
+.pet-dialog[data-user-height] .pet-dialog__surface { height: var(--pet-fit); }
+.pet-dialog[data-user-height][data-history="false"] .canvas-assistant__conversation:has(.canvas-assistant__messages:empty) { flex: 1; }
 @media (prefers-reduced-motion: no-preference) {
   .pet-dialog { animation: pet-dialog-arrive .15s ease-out; }
   .pet-dialog__title[data-working] > svg { animation: pet-work-flower 6s linear infinite; }

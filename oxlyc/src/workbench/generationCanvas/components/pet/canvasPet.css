@@ -105,6 +105,12 @@
   pointer-events: none;
 }
 [data-carrying]::before { opacity: .15; transform: translateY(12px) scale(.58); }
+.pet-figure {
+  position: absolute;
+  inset: 0 auto auto 0;
+  transform-origin: top left;
+  pointer-events: none;
+}
 .pet-character, .pet-aside, .pet-snooze, [data-pet-effect] { position: absolute; pointer-events: none; }
 .pet-character {
   inset: 0;

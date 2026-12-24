@@ -1,4 +1,5 @@
 import { phaseFor, pointAlongFlow, type FlowTrack, type onscreenTracks } from './connectionFlow'
+import { measureStrand } from './connectionFlowPath'
 import { filament } from './cinematicPlasma'
 import type { ConnectionStyle } from './connectionHighlightPreference'
 import { isDecoratedStyle, paintDecoratedTrack, themeColors, type DecoratedStyle } from './connectionBrush'
@@ -195,13 +196,8 @@ export function paintConnectionStrand(ctx: Pen, strand: { x: number; y: number }
     ctx.stroke()
     return
   }
-  let length = 0
-  const points = strand.map((p, i) => {
-    if (i) length += Math.hypot(p.x - strand[i - 1].x, p.y - strand[i - 1].y)
-    return { ...p, distance: length }
-  })
-  if (length < 1) return
-  const track = { points, length, phase: phaseFor(sourceId) }
+  const track = measureStrand(strand, phaseFor(sourceId))
+  if (track.length < 1) return
   if (isDecoratedStyle(art)) paintDecoratedTrack(ctx, art, track, 1, opacity, dark, time, progress)
   else drawArtwork(ctx, track, connectionPalette(art, dark), 1, opacity, time, false)
 }

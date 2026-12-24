@@ -91,7 +91,7 @@ export function packagePayload(payload: Fields, projectId: string, all: boolean)
   const active = canvases.find(canvas => canvas.id === payload.activeGenerationCanvasId) ?? canvases[0]
   const selected = active ? (all ? canvases : [active]) : []
   const entries = selected.map(canvas => ({
-    ...pick(canvas, ['id', 'name', 'createdAt', 'updatedAt']),
+    ...pick(canvas, ['id', 'name', 'sceneSummary', 'createdAt', 'updatedAt']),
     snapshot: scopedSnapshot(canvas.snapshot, all),
   }))
   const scoped: Fields = {

@@ -23,6 +23,10 @@ function installWritingCodexFixture(root, breakdownFixture) {
         createInterface({ input: child.stdin }).on('line', line => {
           const { id, method, params } = JSON.parse(line)
           if (id == null) return
+          if ((method === 'thread/start' && params.ephemeral !== true) || method === 'thread/resume' || method === 'thread/fork') {
+            send({ id, error: { message: 'Asset writing must run in a fresh ephemeral Codex thread' } })
+            return
+          }
           if (method !== 'turn/start') {
             const result = ({
               'config/read': { config: {} }, 'environment/status': { status: 'ready' },
@@ -32,7 +36,7 @@ function installWritingCodexFixture(root, breakdownFixture) {
             return
           }
           try {
-            const text = readFromSelectedSkill(params.input)
+            const text = globalThis.wardrobeAdvice ? recommendOutfits(input, params.input) : readFromSelectedSkill(params.input)
             const threadId = 'fixture-chat', turn = { id: 'fixture-turn', status: 'completed' }
             send({ id, result: { turn: { id: turn.id } } })
             send({ method: 'turn/started', params: { threadId, turn: { id: turn.id } } })
@@ -50,6 +54,25 @@ function installWritingCodexFixture(root, breakdownFixture) {
       minimax: breakdownFixture,
     },
   })
+}
+
+function recommendOutfits(input, inputs) {
+  const fixture = globalThis.wardrobeAdvice
+  fixture.calls++
+  assert.equal(input.model, 'codex-fixture')
+  assert.ok(inputs.every(item => item.type === 'text'), 'No Skill files or image attachments expected')
+  const message = inputs.map(item => item.text).join('\n')
+  assert.match(message, /^为角色提供 3 套穿搭建议。/u)
+  // Inspect the actual context, independently of any examples in the instructions.
+  const context = message.trim().split('\n').at(-1)
+  const { scenes, details } = JSON.parse(context)
+  assert.equal(scenes.length, 1)
+  assert.match(scenes[0].scene, /修理厂/u)
+  assert.match(scenes[0].action, /会谈结束/u)
+  assert.match(scenes[0].state, /律师/u)
+  assert.match(details, /高跟鞋/u)
+  assert.doesNotMatch(context, /「请补充服装」|机械师|手套沾油|穿工装裤/u)
+  return JSON.stringify({ outfits: fixture.outfits })
 }
 
 function readFromSelectedSkill(inputs) {

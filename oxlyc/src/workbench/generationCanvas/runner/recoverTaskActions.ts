@@ -109,6 +109,10 @@ async function observeNodeResult(nodeId: string, afterConfirmation: boolean): Pr
     try {
       if (!retry) throw new Error('请重启应用以加载生成结果恢复功能')
       const reply = await retry({ projectId, canvasId, deliveryId })
+      if (reply.status === 'failed') {
+        if (stillCurrent()) useGenerationCanvasStore.getState().setNodeStatus(id, 'error', reply.error || '原任务生成失败')
+        return
+      }
       if (reply.status !== 'succeeded') throw new Error(reply.error || '画布交付尚未恢复')
       if (stillCurrent()) await persistActiveWorkbenchProjectNow()
     } catch (error) {

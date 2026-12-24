@@ -1,0 +1,71 @@
+[data-pet-palms] {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+  filter: drop-shadow(0 1px 1px #562758a6);
+  background:
+    radial-gradient(ellipse 13% 12% at 26% 57%, #fff4bb7d, transparent),
+    radial-gradient(ellipse 13% 12% at 69% 57%, #fff4bb7d, transparent);
+}
+[data-pet-held][data-pet-flight] {
+  clip-path: none;
+  overflow: visible;
+  border-radius: 1px;
+  z-index: 1;
+  box-shadow: 0 0 0 1.1px #fff9f0, 0 0 0 1.5px #b28cbe, 0 1.6px 3px #391b4c40;
+}
+.pet-print-wings {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+}
+@media (prefers-reduced-motion: no-preference) {
+  [data-pet-palms] g { transform-origin: center; animation: pet-palm-welcome .28s ease-out both; }
+  [data-pet-palms] g:nth-child(2) { animation-delay: .08s; }
+  [data-pet-palms] g:nth-child(3) { animation: pet-palm-hello .63s ease-out both; }
+  [data-pet-flight] { animation: pet-print-arrival var(--catch-ms) both; }
+  .pet-print-wings { animation: pet-print-fold var(--catch-ms) ease-in both; }
+  .pet-print-wing { transform-origin: 0 24px; animation: pet-print-flap calc(var(--catch-ms) * .42) ease-in-out 2; }
+  [data-pet-catching][data-pet-pose="caught"] .pet-character { animation: pet-print-weight .2s ease-out both; }
+}
+@keyframes pet-palm-welcome {
+  from { opacity: .84; transform: scale(.91); }
+  62% { transform: scale(1.04); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes pet-palm-hello {
+  0% { opacity: 0; transform: scale(.78); }
+  34% { opacity: 1; }
+  100% { opacity: 0; transform: scale(1.13); }
+}
+@keyframes pet-print-arrival {
+  0% {
+    transform: translate(var(--catch-x),var(--catch-y)) rotate(var(--catch-tip)) scale(1.64);
+    animation-timing-function: cubic-bezier(.16,.62,.48,1);
+  }
+  41% {
+    transform: translate(var(--catch-arc),var(--catch-lift)) rotate(var(--catch-turn)) scale(1.37);
+    animation-timing-function: cubic-bezier(.4,0,.45,1);
+  }
+  88% { transform: translateY(6%) rotate(2deg) scale(1.02); }
+  100% { transform: none; }
+}
+@keyframes pet-print-flap {
+  0%, 100% { transform: rotate(14deg); }
+  50% { transform: rotate(-23deg); }
+}
+@keyframes pet-print-fold {
+  0%, 62% { opacity: 1; transform: scale(1); }
+  88%, 100% { opacity: 0; transform: scale(.64); }
+}
+@keyframes pet-print-weight {
+  0% { transform: translateY(-1px); }
+  42% { transform: translateY(2px) rotate(2deg); }
+  100% { transform: none; }
+}

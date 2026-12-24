@@ -1,0 +1,16 @@
+/* Both the embedded and detached library render this dialog outside the workbench shell. */
+.drama-workspace {
+  user-select: none;
+}
+
+/* Only actual content should start a text selection, never a toolbar or card label. */
+.drama-workspace :where(
+  input:not([type]), input[type='text'], input[type='search'], input[type='number'], textarea,
+  [contenteditable=''], [contenteditable='true'], [contenteditable='plaintext-only'],
+  .select-text, pre, blockquote, q, [role='alert'],
+  .drama-prompt-directory small, .drama-batch-directory > small,
+  .drama-choice-writing p, .drama-prop-choice p, .studio-context > p,
+  .inspector-dependency p, .dr-report-row p, .dr-report-todos li
+) {
+  user-select: text;
+}

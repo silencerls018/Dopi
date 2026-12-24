@@ -122,13 +122,18 @@ await withProductionFixture('tests/ux/canvas-pet.fixture.tsx', 'canvas-pet-rig',
     await page.getByRole('radio', { name, exact: true }).click()
     await page.getByRole('button', { name: '关闭画布设置', exact: true }).click()
   }
+  const visit = async (name, guest) => {
+    await choose(name)
+    // Weather visitors land only when the character is resting. Start a
+    // fresh rest after each switch, even if a walk began in the panel.
+    await pet.press('ArrowLeft')
+    await page.waitForFunction(kind => window.visitors.includes(kind), guest)
+  }
   await choose('雨夜霓虹港')
   await pet.locator('.pet-rain-canopy').waitFor()
   assert.equal(await pet.locator('.pet-rain-grip').evaluate(el => getComputedStyle(el).pointerEvents), 'none')
-  await choose('风过眼睫')
-  await page.waitForFunction(() => window.visitors.includes('petal'))
-  await choose('绿植玻璃（试用）')
-  await page.waitForFunction(() => window.visitors.includes('firefly'))
+  await visit('风过眼睫', 'petal')
+  await visit('绿植玻璃（试用）', 'firefly')
   await page.emulateMedia({ reducedMotion: 'reduce' })
   await page.locator('[data-pet-scene]').waitFor({ state: 'detached' })
   assert.equal(await pet.locator('.pet-weather-guest, .pet-rain-canopy').count(), 0)

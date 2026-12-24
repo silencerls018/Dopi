@@ -45,6 +45,7 @@ type AssetReferenceProps = {
   slots: AssetSlot[]
   /** 每个槽当前值:单 → 缩略图 url(空串=空);数组 → url 列表(仅有 url 的显示项)。 */
   valuesByKey: Record<string, string | string[]>
+  audioNameForUrl?: (url: string) => string | undefined
   /** 数组槽**已占用位置数**(含连线 + pending 边,单源 resolveReferenceSlots.fills.length)。容量(能否再加)
    *  按它判,而非有 url 的显示数——否则被 pending 边占满的槽仍显示「+」却加不进去。无此 key → 退回按显示数。 */
   occupiedByKey?: Record<string, number> | Map<string, number>
@@ -83,14 +84,8 @@ function displayRef(url: string, kind: AssetKind, name: string): AssetRef {
   return { id: url, kind, name, renderUrl: url, source: 'project', origin: { source: 'project', projectId: '', relativePath: '' } }
 }
 
-function kindFromFile(file: File): AssetKind {
-  if (file.type.startsWith('video/')) return 'video'
-  if (file.type.startsWith('audio/')) return 'audio'
-  return 'image'
-}
-
 export default function AssetReference({
-  slots, valuesByKey, occupiedByKey, projectId, videoReferences, openSlotKey, uploadingSlotKey,
+  slots, valuesByKey, occupiedByKey, projectId, videoReferences, openSlotKey, uploadingSlotKey, audioNameForUrl,
   onTogglePicker, onPick, onUpload, onRemove, onInsertMention, onReorder, browseAllRequest = 0,
   compact = false, onEmptyAdd, readOnly = false, onReferenceActivate,
 }: AssetReferenceProps): JSX.Element {
@@ -334,7 +329,7 @@ export default function AssetReference({
             {arrayTiles.map(({ slot, url, index }) => (
               <AssetTile
                 key={`${slot.key}-${url}-${index}`}
-                asset={displayRef(url, slot.accept, `${slot.label}${index + 1}`)}
+                asset={displayRef(url, slot.accept, (slot.accept === 'audio' && audioNameForUrl?.(url)) || `${slot.label}${index + 1}`)}
                 previewProfile={previewProfile}
                 index={slot.numbered ? index + 1 : undefined}
                 onRemove={readOnly ? undefined : () => onRemove(slot, index)}
@@ -369,7 +364,7 @@ export default function AssetReference({
                 accept={arrayAccepts}
                 uploading={arrayUploading}
                 onPick={(asset) => onPick(routeByKind(asset.kind), asset)}
-                onUpload={(file) => onUpload(routeByKind(kindFromFile(file)), file)}
+                onUpload={(file, kind) => onUpload(routeByKind(kind), file)}
                 onBrowseAll={() => openBrowser(MERGED_ARRAY_KEY)}
                 atLimitKinds={atLimitKinds}
               />

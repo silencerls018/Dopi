@@ -31,10 +31,10 @@ export function puppyMotion(button: HTMLElement, ball: HTMLElement, still: boole
     motion.cancel()
     step = undefined
   }
-  function stride(to: PetPoint, pace: Pace, arrived: () => void) {
+  function stride(to: PetPoint, pace: Pace | 'jump', arrived: () => void, timeScale = 1) {
     if (still || distance(feet, to) < 2) { place(to); arrived(); return }
     const motion = button.animate([{ transform: at(feet) }, { transform: at(to) }], {
-      duration: puppyStride(feet, to, pace), easing: 'cubic-bezier(.22,.12,.75,.92)', fill: 'forwards',
+      duration: puppyStride(feet, to, pace) * timeScale, easing: 'cubic-bezier(.22,.12,.75,.92)', fill: 'forwards',
     })
     finishAt(motion, to, arrived)
   }

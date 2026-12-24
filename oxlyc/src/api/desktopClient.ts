@@ -29,6 +29,7 @@ export type ModelCatalogVendorDto = {
   name: string
   enabled: boolean
   hasApiKey?: boolean
+  elevenCli?: 'connected' | 'disconnected'
   baseUrlHint?: string | null
   authType?: ModelCatalogVendorAuthType
   authHeader?: string | null

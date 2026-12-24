@@ -1,4 +1,3 @@
-import { canvasSelectionContext } from './taskGuidance';
 import { randomUUID } from 'node:crypto';
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { query, type ModelInfo, type Options, type Query, type SDKUserMessage } from '@qoder-ai/qoder-agent-sdk';
@@ -10,7 +9,6 @@ import { replyWaitNotice } from './replyWaitNotice';
 import { createCanvasMcpClient } from './mcpClient';
 import { createWorkBuddyMcpRelay } from './workbuddyMcpRelay';
 import { nativePromptSkills, prepareNativeCanvasSkills } from './skillWorkspace';
-import { isBoundWritingSkillId } from '../../shared/boundWritingSkillId';
 import { needsFinalDramaReply } from '../../shared/dramaSkill';
 import { nativeCanvasSessionStore } from './sessionStore';
 import { stopNativeCanvasProcess } from './processStop';
@@ -18,6 +16,7 @@ import { assertNativeReasoning } from './reasoning';
 import { qoderCanvasModel } from './qoderModelInventory';
 import { assertCanvasContextWindow } from '../../shared/canvasContextWindow';
 import { providerCanvasTools } from './providerCanvasTools';
+import { restrictNativeTools } from './canvasToolPolicy';
 import type { NativeCanvasTurnInput } from './runtime';
 import { nativeCanvasToolsHash } from './toolCatalogCompatibility';
 
@@ -86,7 +85,7 @@ export async function runQoderCanvasTurn(input: NativeCanvasTurnInput, deps: Dep
       if (promptAccepted) return;
       promptAccepted = true;
       input.onPromptSubmitted?.();
-      for (const skill of skills) input.onEvent({ type: 'skill-loaded', skillId: skill.id });
+      if (!pagedSkill) for (const skill of skills) input.onEvent({ type: 'skill-loaded', skillId: skill.id });
     };
     status(saved ? '正在恢复 Qoder 对话' : '正在连接本机 Qoder');
     const hostTools = providerCanvasTools(input, () => (deps.createMcpClient || createCanvasMcpClient)(input, controller.signal));
@@ -100,6 +99,11 @@ export async function runQoderCanvasTurn(input: NativeCanvasTurnInput, deps: Dep
     });
     controller.signal.throwIfAborted();
     const allowed = tools.map(tool => `mcp__oxlyc_canvas__${tool.name}`);
+    const restricted = restrictNativeTools(input);
+    const builtins = restricted ? [] : BUILTINS;
+    const pagedSkill = restricted && await hostTools.pagedSkillInstruction(skills);
+    const skillHints = pagedSkill ? [pagedSkill] : skills.map(skill => restricted ? skill.content
+      : `Read and apply the user-selected Skill at ${JSON.stringify(skill.path)} for this request. Resolve relative resources from its directory.`);
     const nativeId = saved?.nativeThreadId || randomUUID();
     const initialMessageId = randomUUID();
     let submit!: () => void;
@@ -112,29 +116,29 @@ export async function runQoderCanvasTurn(input: NativeCanvasTurnInput, deps: Dep
     const options: Options = {
       ...buildQoderSdkOptions(entry, { prompt: '', model: input.model, reasoningEffort: input.reasoningEffort }, controller),
       cwd: store.workspace, persistSession: true, ...(saved ? { resume: nativeId } : { sessionId: nativeId }),
-      tools: BUILTINS, skills: [], plugins: [], settingSources: [], memory: {}, evolution: {},
+      tools: builtins, skills: [], plugins: [], settingSources: [], memory: {}, evolution: {},
       settings: { mcp: { lazyLoad: false }, disableAllHooks: true, enabledPlugins: {},
-        permissions: { ask: ['Bash', 'Write', 'Edit'], defaultMode: 'default' } },
+        permissions: { ...(restricted ? {} : { ask: ['Bash', 'Write', 'Edit'] }), defaultMode: 'default' } },
       strictMcpConfig: true, allowedMcpServerNames: ['oxlyc_canvas'], allowedTools: allowed,
       mcpServers: { oxlyc_canvas: { type: 'http', url: relay.server.url,
         headers: Object.fromEntries(relay.server.headers.map(header => [header.name, header.value])),
         tools: tools.map(tool => ({ name: tool.name, alwaysLoad: true, permission_policy: 'always_allow' })) } },
-      systemPrompt: [input.execution?.instructions ?? hostTools.previewInstructions ?? [
+      systemPrompt: [input.execution?.instructions ?? hostTools.previewInstructions ?? (restricted ? hostTools.instructions : [
         'You are the native Qoder agent working in the current Dopi project.', hostTools.instructions,
         'Use canvas tools for canvas changes and media generation. The canvas host applies the current task authorization and cost notices; never bypass its tools with commands or external services.',
         'Use the isolated current working directory for scripts and deliverables. Never write project storage, application files, or chat mappings through shell commands.',
         'Manual Skill attachments apply only to the current message and take priority over built-in creative Skills for overlapping work. Resolve their references/scripts from their supplied directories. Native command permissions are handled by the host task policy.',
         'Keep output files in this workspace and report their absolute paths. Do not claim a Skill was used unless its supplied instructions were loaded.',
-      ].join('\n'), input.hostContext,
-      !input.execution && !hostTools.previewInstructions && canvasSelectionContext(input.selectedNodeIds),
-      `Current selected Skills: ${JSON.stringify(skills.map(skill => skill.name))}. Earlier manual selections are not active.`,
-      ...skills.filter(skill => !input.execution || !isBoundWritingSkillId(skill.id)).map(skill =>
-        `Read and apply the user-selected Skill at ${JSON.stringify(skill.path)} for this request. Resolve relative resources from its directory.`),
+      ].join('\n')), input.hostContext,
+      !input.execution && !hostTools.previewInstructions && hostTools.selection,
+      !input.execution && `Current selected Skills: ${JSON.stringify(skills.map(skill => skill.name))}. Earlier manual selections are not active.`,
+      ...(!input.execution ? skillHints : []),
       ].filter(Boolean).join('\n\n'),
       canUseTool: async (name, args, request) => {
         controller.signal.throwIfAborted();
         if (allowed.includes(name)) return { behavior: 'allow', updatedInput: args };
-        if (!BUILTINS.includes(name)) return { behavior: 'deny', message: 'This native canvas session does not expose that tool.' };
+        if (!builtins.includes(name)) return { behavior: 'deny', message: restricted
+          ? '请仅使用本轮列出的宿主工具，按已有资料继续处理可完成的部分。' : 'This native canvas session does not expose that tool.' };
         wait(true);
         try {
           status('正在核对本轮 Qoder 操作授权');
@@ -228,10 +232,14 @@ export async function runQoderCanvasTurn(input: NativeCanvasTurnInput, deps: Dep
         if (frame.subtype !== 'success' || frame.is_error) throw new Error('Qoder 未完成本轮，请检查连接后重试');
         if (frame.session_id !== nativeId) throw new Error('Qoder 返回了不匹配的会话结果');
         // The verified success frame carries the final answer. Earlier messages can announce a Skill read.
-        if (finalReplyOnly || !text) {
-          text = frame.result || '';
-          if (finalReplyOnly && text.length > 8 * 1024 * 1024) throw new Error('Qoder 回复过大');
-          if (text) input.onEvent({ type: 'content-delta', delta: text });
+        const finalText = frame.result || '';
+        if (finalText.length > 8 * 1024 * 1024) throw new Error('Qoder 回复过大');
+        if (finalReplyOnly || finalText.trim()) {
+          // A non-prefix answer supersedes the streamed draft in the terminal result.
+          // Streaming it again would append a second answer before the UI settles.
+          const delta = finalReplyOnly ? finalText : finalText.startsWith(text) ? finalText.slice(text.length) : '';
+          if (delta) input.onEvent({ type: 'content-delta', delta });
+          text = finalText;
         }
         store.write(nativeId, toolsHash);
         if (frame.usage) usage = { promptTokens: frame.usage.input_tokens || 0, completionTokens: frame.usage.output_tokens || 0,

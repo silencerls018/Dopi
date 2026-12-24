@@ -240,14 +240,14 @@ try {
     const picker = document.querySelector('[data-testid="asset-picker"]'); // 渲染在 body(逃出 composer 裁剪)
     const cs = (el) => el ? getComputedStyle(el) : null;
     const search = picker?.querySelector('input[aria-label="搜索素材名"]')?.closest("label") || picker?.querySelector('input[aria-label="搜索素材名"]')?.parentElement;
-    const items = picker?.querySelectorAll('button[aria-label]:not([aria-label="上传本地文件"])') || [];
+    const items = picker?.querySelectorAll('[data-asset-picker-item] .rp-thumb') || [];
     const item = items[0];
-    const upload = Array.from(picker?.querySelectorAll("label") || []).find((l) => /上传本地文件/.test(l.textContent));
+    const upload = picker?.querySelector('.rp-import');
     const pr = picker ? picker.getBoundingClientRect() : null;
     return {
       pickerW: pr ? Math.round(pr.width) : -1,
       pickerRadius: picker ? cs(picker).borderTopLeftRadius : "?",
-      pickerPad: picker ? cs(picker).paddingTop : "?",
+      pickerPad: picker ? cs(picker.querySelector('.rp-top')).paddingInlineStart : "?",
       pickerShadow: picker ? cs(picker).boxShadow : "?",
       searchH: search ? Math.round(search.getBoundingClientRect().height) : -1,
       itemCount: items.length,
@@ -258,14 +258,13 @@ try {
       uploadVisible: upload ? (upload.getBoundingClientRect().bottom <= window.innerHeight + 1) : false,
     };
   });
-  console.log("\n── 选择器(规范 §5:300宽 / 10圆角 / 48项 / 30搜索 / 34上传) ──");
-  assert(p.pickerW === 300, "picker 宽 300", String(p.pickerW));
-  assert(px(p.pickerRadius) === "10px", "picker 圆角 10px", p.pickerRadius);
-  assert(px(p.pickerPad) === "10px", "picker padding 10px", p.pickerPad);
-  assert(p.searchH === 30, "搜索框高 30", String(p.searchH));
-  if (p.itemCount > 0) assert(p.itemW === 48, "picker tile 48", String(p.itemW));
-  else console.log("  ⊘ picker tile 48 — 跳过（当前项目素材池为空，无 tile 可量）");
-  assert(p.uploadH === 34, "上传按钮高 34", String(p.uploadH));
+  console.log("\n── 统一素材选择器 ──");
+  assert([510, 594].includes(p.pickerW), "网格或大图对照布局", String(p.pickerW));
+  assert(px(p.pickerRadius) === "17px", "picker 圆角 17px", p.pickerRadius);
+  assert(px(p.pickerPad) === "16px", "picker padding 16px", p.pickerPad);
+  assert([30, 36].includes(p.searchH), "搜索框适应可用高度", String(p.searchH));
+  if (p.itemCount > 0) assert(p.itemW >= (p.pickerW === 510 ? 96 : 54), "缩略图可辨认", String(p.itemW));
+  assert(p.uploadH >= 32, "上传按钮高至少 32", String(p.uploadH));
 
   console.log("\n── 遮挡回归(规范 §5:picker 绝不被裁、上传按钮可见) ──");
   assert(p.fullyVisible, "picker 完整在视口内(未被 composer overflow 裁剪)", `fullyVisible=${p.fullyVisible}`);

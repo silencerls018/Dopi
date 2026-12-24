@@ -1,18 +1,22 @@
 import fs from 'node:fs'
 import { absolutePathFromLocalAssetUrl } from '../assets/localAssetFile'
 import { WRITING_SELECTION_PATH } from '../shared/assetPromptRewriteTool'
+import type { CanvasWritingFilter } from '../shared/canvasWritingFilter'
 import { dramaPromptPreviewLink } from '../shared/dramaAnalysisTool'
 import { bundledDramaSkillId, type DramaSkillSource, type WritingSkillResource } from '../shared/dramaSkill'
 import { restorePromptReview, reviewedWritingProfile, type PromptReview, type WritingRules } from '../shared/drama/assetPromptReview'
 import { assetReviewPrompt, assetWritingInput, prepareAssetPrompt } from '../shared/drama/assetWriting'
 import { ensureCharacterBases } from '../shared/drama/characterBases'
+import type { DramaImageVersions } from '../shared/drama/imageVersions'
 import { assetNeedsWriting, readStatePrompts, type DramaAsset, type DramaLibrary } from '../shared/drama/model'
 import { record } from '../shared/drama/originalBreakdownMerge'
-import { basicPortraitRule, characterIdentityRule, includedProps } from '../shared/drama/productionRules'
+import { basicPortraitRule, characterIdentityRule, imageContextRule, includedProps } from '../shared/drama/productionRules'
 import { wardrobeEditPrompt } from '../shared/drama/wardrobeEdit'
+import { cleanWritingFields } from '../shared/drama/writingReport'
 import { digest } from './analysisStore'
 import { readSkillDraft, saveSkillDraft } from './draftStore'
 import { readDramaDocument, writeDramaDocument } from './libraryStore'
+import { materialPage } from './materialPage'
 import { cardPromptSpans, editCardPrompt, findPromptCards } from './cardPromptEdit'
 import { readWritingSkillResource, resolveDramaSkill } from './skillBinding'
 import { bindWritingSkillPackage } from './writingSkillBinding'
@@ -40,13 +44,6 @@ function pageOffset(arg: unknown, length: number) {
   return arg
 }
 
-function textPage(path: string, text: string, start: unknown, pageSize = 16000) {
-  const offset = pageOffset(start, text.length)
-  let end = Math.min(text.length, offset + pageSize)
-  if (end < text.length && /[\uD800-\uDBFF]/u.test(text[end - 1])) end--
-  return { path, text: text.slice(offset, end), nextOffset: end, complete: end === text.length }
-}
-
 function material(root: string, projectId: string, writing: WritingRules, args: Args) {
   if (typeof args.path !== 'string') throw new Error('请提供写词资料的路径')
   let file: WritingSkillResource
@@ -63,29 +60,50 @@ function material(root: string, projectId: string, writing: WritingRules, args: 
     if (!path) throw new Error('当前项目没有这张 Skill 参考图')
     return { mimeType: file.attachment.contentType, data: fs.readFileSync(path).toString('base64') }
   }
-  return textPage(file.path, file.text, args.offset)
+  return materialPage(file.path, file.text, args.offset)
 }
 
 const cardResource = 'dopi://asset-writing/'
 const cardPageChars = 6000
-const compactIndex = (assets: DramaAsset[]) => assets.map(asset => ({
-  id: asset.id, name: asset.name, category: asset.category, needsWriting: assetNeedsWriting(asset),
-}))
 const cardInput = (asset: DramaAsset, library: DramaLibrary) => assetWritingInput(asset, undefined, undefined, undefined, library.assets)
+
+// An asset can have an empty card prompt and still have a final, provisional
+// or candidate image. A reference input or a pending job is not a card image.
+export function writingTargets(projectId: string, library: DramaLibrary, generation: unknown, filter?: CanvasWritingFilter) {
+  const records = generation as Record<string, DramaImageVersions> | undefined
+  const hasImage = (asset: DramaAsset) => {
+    const record = records?.[asset.id]
+    const belongs = (image?: DramaImageVersions['selected']) =>
+      image?.projectId === projectId && !!(image.mediaKey || image.url)
+    return belongs(record?.selected) || belongs(record?.provisional) ||
+      (Array.isArray(record?.history) && record.history.some(belongs))
+  }
+  const active = library.assets.filter(asset => {
+    if (asset.archived) return false
+    if (!filter) return true
+    if (!filter.categories.includes(asset.category)) return false
+    return filter.missing === 'image' ? !hasImage(asset) : assetNeedsWriting(asset)
+  })
+  const compactIndex = () => active.map(asset => ({
+    id: asset.id, name: asset.name, category: asset.category, hasImage: hasImage(asset), needsWriting: assetNeedsWriting(asset),
+  }))
+  return { active, compactIndex }
+}
 
 function selectAssets(active: DramaAsset[], ids: unknown) {
   if (ids === undefined) return active
   if (!Array.isArray(ids) || !ids.length || ids.some(id => typeof id !== 'string')) throw new Error('assetIds 需要一个或多个现有资产 ID')
   const wanted = new Set(ids)
   const selected = active.filter(asset => wanted.has(asset.id))
-  if (selected.length !== wanted.size) throw new Error('选中的资产已移除或不在当前库，请重新读取资产列表')
+  if (selected.length !== wanted.size) throw new Error('选中的资产已移除或不在本次范围内，请省略 assetIds 重新读取目标列表')
   return selected
 }
 
-function submittedChange(asset: DramaAsset, row: Args, writing: WritingRules) {
+function submittedChange(asset: DramaAsset, row: Args, writing: WritingRules, library: DramaLibrary) {
   const [main] = readStatePrompts([{ ...row, label: asset.name }], asset.name)
-  const fields = ({ prompt, negativePrompt, editPrompt }: typeof main) => assetReviewPrompt(asset, { prompt, negativePrompt,
-    editPrompt: asset.dependencies.length ? editPrompt : undefined })
+  const fields = (state: typeof main) => assetReviewPrompt(asset, cleanWritingFields({
+    ...state, editPrompt: asset.dependencies.length ? state.editPrompt : undefined,
+  }, asset.name))
   const change = fields(main)
   if (row.statePrompts !== undefined) {
     change.statePrompts = readStatePrompts(row.statePrompts, asset.name).map(state => {
@@ -94,7 +112,7 @@ function submittedChange(asset: DramaAsset, row: Args, writing: WritingRules) {
       return { label: state.label, ...prompt }
     })
   }
-  return prepareAssetPrompt(change, writing.profile, !!asset.dependencies.length)
+  return prepareAssetPrompt(change, writing.profile, !!asset.dependencies.length, library.assets)
 }
 
 type CardEditContext = {
@@ -135,7 +153,7 @@ async function singleCard(root: string, projectId: string, args: Args,
   }
   // Other cards and image progress may change between chat turns. The save still compares the
   // whole document revision immediately before writing the new prompt onto its latest snapshot.
-  const version = digest(['card-prompt-v1', projectId, asset, stored.title, document?.skillSource, document?.importedScript,
+  const version = digest(['card-prompt-v2', projectId, asset, stored.title, document?.skillSource, document?.importedScript,
     writing?.skillId, writing?.profile, writing?.rules, writing?.attachments])
   const conflict = { status: 'version_conflict', read, assetId: asset.id,
     guide: '本次未写入。请按 read 的范围重新读取当前原词和 version，依据新原词修订后用同一 assetId 和写词规则提交。' }
@@ -147,8 +165,8 @@ async function singleCard(root: string, projectId: string, args: Args,
     return { status: 'card_ready', assetId: asset.id, name: asset.name, category: asset.category, scope, promptSource,
       version, ...(writing && { writingProfile: writing.profile, materialPaths: [writing.bound ? 'SKILL.md' : 'writing-rules'] }),
       ...(choiceRequired && { writingChoice: choiceRequired }), ...(writingError && { writingError }),
-      ...(serialized.length <= cardPageChars ? content : { contentPage: textPage('card-prompt.json', serialized, args.offset, cardPageChars) }),
-      guide: '只在聊天交付时回复正文。用户要求保存到此卡时，保留 scope 和 version，update_card 的 edits 只填 editable 中需要修改的语言。长卡按 contentPage.nextOffset 用同一 assetId 和 version 读完。' }
+      ...(serialized.length <= cardPageChars ? content : { contentPage: materialPage('card-prompt.json', serialized, args.offset, cardPageChars) }),
+      guide: '只在聊天交付时回复正文。用户要求保存到此卡时，保留 scope 和 version，update_card 的 edits 只填 editable 中需要修改的语言。仅在 contentPage.complete=false 时，用同一 assetId 和 version 按 contentPage.nextOffset 续读。' }
   }
   if (args.version !== version) return conflict
   const updated = editCardPrompt(prompt, args.edits)
@@ -164,7 +182,7 @@ async function singleCard(root: string, projectId: string, args: Args,
     languages: Object.keys(args.edits as object), guide: updated !== prompt ? '已保存到资产详情的「编辑用词」，生成时选择「资产卡提示词」可用此版。' : '卡上的对应提示词已与提交内容一致。' }
 }
 
-export async function runAssetPromptRewrite(root: string, projectId: string, args: Args): Promise<Args> {
+export async function runAssetPromptRewrite(root: string, projectId: string, args: Args, filter?: CanvasWritingFilter): Promise<Args> {
   if (typeof args.action !== 'string' || !['read', 'material', 'submit', 'read_card', 'update_card'].includes(args.action)) throw new Error('请选择有效的资产写词操作')
   if (args.action === 'material' && args.path === WRITING_SELECTION_PATH) {
     if (args.promptSkill !== undefined) throw new Error('查询当前写词设置时请省略 promptSkill')
@@ -179,19 +197,26 @@ export async function runAssetPromptRewrite(root: string, projectId: string, arg
   const setting = args.promptSkill === undefined ? projectWritingOptions(root, projectId) : undefined
   const source = document?.skillSource as DramaSkillSource | undefined
   const resolveWriter = () => writingRules(root, projectId, source?.skillId || bundledDramaSkillId, setting ? setting.preferred?.id : args.promptSkill)
+  if (filter && (args.action === 'read_card' || args.action === 'update_card'))
+    throw new Error('本次按条件批量写词，请用 read 读取目标卡，再用 submit 暂存候选。')
   if (args.action === 'read_card' || args.action === 'update_card')
     return singleCard(root, projectId, args, { revision, document, stored, choiceRequired: setting?.choiceRequired, resolveWriter })
   const library = ensureCharacterBases(stored)
-  const active = library.assets.filter(asset => !asset.archived)
+  const { active, compactIndex } = writingTargets(projectId, library, document?.generation, filter)
+  const targetFilter = filter && { ...filter, count: active.length }
+  if (filter && args.action === 'read' && !active.length) {
+    return { targetFilter, selectedCount: 0, assets: [], available: [],
+      guidance: '所选类别中没有' + (filter.missing === 'image' ? '尚未出图' : '缺少提示词') + '的卡片。请直接告知用户，无需选择写词规则或提交候选。' }
+  }
   const basePath = cardResource + revision + '/'
   const indexPath = basePath + 'index.json'
   const cardPath = (id: string) => basePath + 'card/' + encodeURIComponent(id) + '.json'
   if (setting?.choiceRequired) return setting.choiceRequired
   if (args.action === 'material' && typeof args.path === 'string' && args.path.startsWith(cardResource)) {
-    if (args.path === indexPath) return textPage(indexPath, JSON.stringify(compactIndex(active)), args.offset, cardPageChars)
+    if (args.path === indexPath) return materialPage(indexPath, JSON.stringify(compactIndex()), args.offset, cardPageChars)
     const asset = active.find(asset => cardPath(asset.id) === args.path)
     if (!asset) throw new Error('资产卡资料已变化或不存在，请重新 read 取得当前路径')
-    return textPage(args.path, JSON.stringify(cardInput(asset, library)), args.offset, cardPageChars)
+    return materialPage(args.path, JSON.stringify(cardInput(asset, library)), args.offset, cardPageChars)
   }
   const writing = await resolveWriter()
   if (args.action === 'material') return material(root, projectId, writing, args)
@@ -210,12 +235,12 @@ export async function runAssetPromptRewrite(root: string, projectId: string, arg
   if (args.action === 'read') {
     const offset = pageOffset(args.offset, selected.length)
     const page = selected.slice(offset, offset + 5)
-    const available = compactIndex(active)
+    const available = compactIndex()
     const indexCharacters = JSON.stringify(available).length
     const inlineIndex = offset === 0 && indexCharacters <= 4000
     let remaining = cardPageChars - (inlineIndex ? indexCharacters : 0)
     const hasCharacters = page.some(a => a.category === 'character')
-    return { version, scope,
+    return { version, scope, ...(targetFilter && { targetFilter }),
       selectedCount: selected.length, title: library.title, writingProfile: writing.profile,
       ruleSource: !setting ? '本次指定' : setting.hasWritingSelection ? '项目写词设置' : '默认写词规则',
       ...(writing.promptSkillId && { promptSkillId: writing.promptSkillId }),
@@ -234,8 +259,13 @@ export async function runAssetPromptRewrite(root: string, projectId: string, arg
       }),
       ...(offset + page.length < selected.length && { nextOffset: offset + page.length }),
       ...(outdated || !compatible ? { previewConflict: '资产库已有其他规则或旧来源的候选词，请先在批量写提示词中核对现有预览。' } : {}),
-      guidance: [hasCharacters && characterIdentityRule, hasCharacters && basicPortraitRule,
-        '卡片有 contextMaterial 时用 material 按 nextOffset 读到 complete，取得原词、出场依据与参考图要求。availableMaterial 是查找卡片 ID 的目录，已知目标时直接读目标。相同写词规则沿用已读资料。多状态可分别交 statePrompts，有底图的资产附 editPrompt。'].filter(Boolean).join(' ') }
+      guidance: [filter && (filter.missing === 'image'
+        ? '已按类别筛出尚未出图的卡片。已有提示词的卡也要处理，不能再用 needsWriting 排除。'
+        : '已按类别筛出缺少提示词的卡片，已有图片的卡也要处理。'),
+        imageContextRule, hasCharacters && characterIdentityRule, hasCharacters && basicPortraitRule,
+        '按所选 Skill 交付一份可直接用于出图的完整正文，原样保留成品的格式和模型原生语法。省略自检、统计和交付说明。',
+        hasCharacters && '有 wardrobeIssue 时先核对相关资产的穿着依据，仅写已知改动，不猜测。完全缺少依据时先处理其他卡，集中提示缺项。',
+        '卡片有 contextMaterial 时用 material 取得原词、出场依据与参考图要求。资料仅在 complete=false 时按 nextOffset 续读。availableMaterial 是查找卡片 ID 的目录，已知目标时直接读目标。相同写词规则沿用已读资料。多状态可分别交 statePrompts，有底图的资产附 editPrompt。'].filter(Boolean).join(' ') }
   }
   // All checks and the preview CAS below are synchronous after loading the writing package.
   if (args.version !== version || readDramaDocument(root, projectId, { readOnly: true }).revision !== revision) {
@@ -250,7 +280,7 @@ export async function runAssetPromptRewrite(root: string, projectId: string, arg
     const asset = typeof row.id === 'string' && targets.get(row.id)
     if (!asset || !targets.delete(asset.id)) throw new Error('候选资产 ID 重复或不在本次选区')
     if (ready.has(asset.id)) throw new Error('此资产已有候选，请继续其余资产或在预览中重新选择')
-    return { ...submittedChange(asset, row, writing), included: includedProps(asset.id, library.assets) }
+    return { ...submittedChange(asset, row, writing, library), included: includedProps(asset.id, library.assets) }
   })
   const changed = [...review.changed, ...batch]
   const next: PromptReview = { ...review, selection, writing, started: true, changed,
@@ -258,7 +288,12 @@ export async function runAssetPromptRewrite(root: string, projectId: string, arg
     accepted: [...review.accepted, ...batch.filter(c => c.asset.prompt === c.asset.sourcePrompt).map(c => c.asset.id)] }
   const nextRevision = saveSkillDraft(root, projectId, previous.revision, next, 'library')
   const remainingCount = ids.filter(id => !ready.has(id)).length - batch.length
-  return { status: 'preview', savedCount: batch.length, candidateCount: changed.length, selectedCount: ids.length,
+  const candidateCount = filter ? active.filter(asset => ready.has(asset.id)).length + batch.length : changed.length
+  const filterRemaining = active.length - candidateCount
+  return { status: 'preview', savedCount: batch.length, candidateCount, selectedCount: ids.length,
+    ...(targetFilter && { targetFilter, filterRemaining, previewTotal: changed.length }),
     remainingCount, version: versionAt(nextRevision), scope, libraryLink: '[查看候选提示词](' + dramaPromptPreviewLink(projectId) + ')',
-    guide: remainingCount ? '已暂存本批。继续处理选区内尚无候选的卡片。' : '所选卡片的候选已备齐，将 libraryLink 发给用户核对、采纳。' }
+    guide: remainingCount ? '已暂存本批。继续处理选区内尚无候选的卡片。'
+      : filter && filterRemaining ? '本批已备齐。筛选范围内还有 ' + filterRemaining + ' 张缺少候选。若用户要求全部，省略 assetIds 重新 read 并继续。'
+      : '所选卡片的候选已备齐，将 libraryLink 发给用户核对、采纳。' }
 }

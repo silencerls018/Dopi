@@ -1,6 +1,7 @@
-import { CANVAS_SETUP_CLIENTS, supportsCanvasClientUpdate, supportsZCodeInstall, type CanvasClientSetupState, type CanvasSetupClient, type CanvasSetupSnapshot, type ClientInstallProgress } from '../../shared/canvasClientSetup'
+import { CANVAS_SETUP_CLIENTS, supportsCanvasClientUpdate, supportsZCodeInstall, type CanvasClientSetupState, type CanvasLogoutClient, type CanvasSetupClient, type CanvasSetupSnapshot, type ClientInstallProgress } from '../../shared/canvasClientSetup'
 import { installOfficialNativeCli, readNativeCliVersion } from '../nativeCliInstall'
 import { hasCanvasCliUpdate, latestCanvasCliVersion } from '../nativeCliRelease'
+import { uiText } from '../../i18n/uiText'
 
 /** Use exactly the entry the canvas will launch, including the selected Node runtime for script clients. */
 export async function resolveCanvasSetupEntry(client: CanvasSetupClient, passive = false): Promise<{ hostExe: string; runtimeScript?: string } | null> {
@@ -72,7 +73,7 @@ export function createCanvasClientSetup(notify: (value: CanvasSetupSnapshot) => 
     notify(snapshot)
   }
   const check = (client: CanvasSetupClient) => {
-    if (jobs.has(client) || snapshot.clients[client]?.signingIn) return Promise.resolve()
+    if (jobs.has(client) || snapshot.clients[client]?.signingIn || snapshot.clients[client]?.signingOut) return Promise.resolve()
     const active = checks.get(client)
     if (active) return active
     patch(client, { checking: true, error: undefined, updateAvailable: false, latestVersion: undefined })
@@ -102,7 +103,19 @@ export function createCanvasClientSetup(notify: (value: CanvasSetupSnapshot) => 
       if (client) return check(client)
       await Promise.all(CANVAS_SETUP_CLIENTS.map(check))
     },
+    async logout(client: CanvasLogoutClient, signOut: () => Promise<{ ok: boolean; error?: string }>) {
+      if (jobs.has(client) || snapshot.clients[client]?.signingIn || snapshot.clients[client]?.signingOut) {
+        return { ok: false, error: uiText('canvasAccountWaitForTask') }
+      }
+      patch(client, { signingOut: true })
+      try {
+        const result = await signOut()
+        if (result.ok) patch(client, { loginError: undefined, changed: { revision: snapshot.revision + 1, action: 'logout' } })
+        return result
+      } finally { patch(client, { signingOut: false }) }
+    },
     async login(client: CanvasSetupClient, signIn: () => Promise<{ ok: boolean; error?: string }>) {
+      if (snapshot.clients[client]?.signingOut) return { ok: false, error: uiText('canvasAccountWait') }
       if (jobs.has(client)) return { ok: false, error: '请等待客户端安装完成。' }
       patch(client, { signingIn: true, error: undefined, loginError: undefined })
       try {
@@ -122,7 +135,7 @@ export function createCanvasClientSetup(notify: (value: CanvasSetupSnapshot) => 
       if (action === 'update' && !supportsCanvasClientUpdate(client)) return Promise.reject(new Error('此客户端由官方应用管理更新。'))
       const active = jobs.get(client)
       if (active) return active
-      if (snapshot.clients[client]?.signingIn) return Promise.reject(new Error('请先完成正在进行的登录。'))
+      if (snapshot.clients[client]?.signingIn || snapshot.clients[client]?.signingOut) return Promise.reject(new Error(uiText('canvasAccountWait')))
       const checkInFlight = checks.get(client)
       patch(client, { progress: { phase: 'waiting' }, error: undefined })
       const job = (async () => {

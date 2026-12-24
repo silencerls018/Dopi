@@ -232,9 +232,10 @@ export function MagicReferenceButton({ node, assets, assetsLoading = false, comp
           <header className="flex shrink-0 items-start justify-between gap-3 border-b border-oxlyc-line-soft px-3 py-2.5">
             <div>
               <div className="text-body-sm font-semibold text-oxlyc-ink">{t(report.issues.length ? 'generationCommon.composer.magicReferenceResult' : 'generationCommon.composer.magicReferenceAmbiguous')}</div>
+              {(report.issues.length > 0 || choices.some(item => !item.candidates.some(row => row.roleLook))) &&
               <div className="mt-0.5 text-micro text-oxlyc-ink-60">{report.issues.length
                 ? t('generationCommon.composer.magicReferenceSummary', { linked: new Set(report.linked.values()).size, pending })
-                : t('generationCommon.composer.magicReferenceAmbiguousHint')}</div>
+                : t('generationCommon.composer.magicReferenceAmbiguousHint')}</div>}
             </div>
             <button type="button" aria-label={t('common.close')} className="grid size-7 place-items-center rounded-full text-oxlyc-ink-45 hover:bg-oxlyc-ink-05" onClick={() => setReport(null)}>
               <IconX size={15} />
@@ -275,7 +276,7 @@ export function MagicReferenceButton({ node, assets, assetsLoading = false, comp
                 {intent.localCardReplacement && <p className="px-1 pb-2 text-micro text-oxlyc-ink-60">{t('generationCommon.composer.magicReferenceLocalCardReplacement')}</p>}
                 {!intent.structured && intent.sceneLook === 'choose' && isBlockingReference(intent.name) ?
                   <p className="px-1 pb-2 text-micro text-oxlyc-ink-60">{t('generationCommon.composer.magicReferenceConfirmBlocking')}</p> :
-                  !intent.structured && !intent.connectedKey && intent.candidates.length > 1 && intent.candidates.every(row => row.currentCanvas) &&
+                  !intent.structured && !intent.connectedKey && intent.candidates.length > 1 && intent.candidates.every(row => row.currentCanvas && !row.roleLook) &&
                   <p className="px-1 pb-2 text-micro text-oxlyc-ink-60">{t('generationCommon.composer.magicReferenceDuplicateName')}</p>}
                 <div className="grid grid-cols-1 gap-1">
                   {intent.candidates.map((candidate) => {
@@ -287,7 +288,7 @@ export function MagicReferenceButton({ node, assets, assetsLoading = false, comp
                       : candidate.publishedCardId || candidate.node.meta?.dramaAssetId
                       ? t('generationCommon.composer.magicReferenceDramaLibrary')
                       : candidate.currentCanvas ? t('generationCommon.composer.magicReferenceCurrentCanvas') : candidate.canvasName
-                    const location = candidateLocation(candidate, source)
+                    const location = candidate.roleLook?.sceneIds.join(' · ') || candidateLocation(candidate, source)
                     return <AssetPreviewButton
                       key={candidate.key}
                       media={media}
@@ -301,7 +302,10 @@ export function MagicReferenceButton({ node, assets, assetsLoading = false, comp
                         <span className="block truncate text-micro text-oxlyc-ink-45" title={location}>{location}</span>
                       </span>
                       {connected || candidate.approvedBaseCardId ? <span className="shrink-0 text-micro text-oxlyc-accent">
-                        {connected ? t('generationCommon.composer.magicReferenceCurrent') : t('generationCommon.composer.magicReferenceApproved')}
+                        {connected ? t('generationCommon.composer.magicReferenceCurrent')
+                          : candidate.roleLook?.recommended ? t('generationCommon.composer.magicReferenceScenePick')
+                          : candidate.roleLook?.current ? t('generationCommon.composer.magicReferenceSceneApproved')
+                          : t('generationCommon.composer.magicReferenceApproved')}
                       </span> : null}
                       {candidate.assetKind === 'image' ? <IconPhoto size={15} className="text-oxlyc-ink-35" /> : null}
                     </AssetPreviewButton>

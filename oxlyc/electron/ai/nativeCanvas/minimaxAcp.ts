@@ -60,7 +60,7 @@ export function resolveMiniMaxCanvasEntry(env: NodeJS.ProcessEnv = process.env, 
   return npm || null;
 }
 
-function miniMaxEnvironment(env: NodeJS.ProcessEnv) {
+export function miniMaxEnvironment(env: NodeJS.ProcessEnv) {
   const clean = { ...env };
   for (const key of Object.keys(clean)) if (/^(?:__MAVIS_(?:PARENT|RUNTIME)_|AGENT_?ARCHON_|MAVIS_ACCESS_TOKEN$|MCODE_AUTH_BROKER_|ELECTRON_RUN_AS_NODE$)/i.test(key)) delete clean[key];
   return clean;
@@ -115,7 +115,7 @@ export class MiniMaxCanvasRpc {
         const waiting = !frame.method && typeof frame.id === 'number' ? this.pending.get(frame.id) : undefined;
         if (waiting) {
           this.pending.delete(frame.id as number);
-          if (frame.error) waiting.reject(miniMaxError(frame.error.message || 'MiniMax Code 原生请求失败'));
+          if (frame.error) waiting.reject(Object.assign(miniMaxError(frame.error.message || 'MiniMax Code 原生请求失败'), { code: frame.error.code }));
           else waiting.resolve(frame.result || {});
         } else this.onFrame?.(frame);
       }

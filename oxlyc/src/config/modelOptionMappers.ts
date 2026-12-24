@@ -48,7 +48,11 @@ export function toCatalogModelOptions(items: ModelCatalogModelDto[]): ModelOptio
     if (!value || seen.has(dedupeKey)) continue
     seen.add(dedupeKey)
     const labelZh = typeof item?.labelZh === 'string' ? item.labelZh.trim() : ''
-    const label = labelZh || alias || value
+    const rawLabel = labelZh || alias || value
+    // Some ElevenLabs catalogs return the transport ID as the music model's display name.
+    const label = vendor === 'elevenlabs' && (rawLabel === modelKey || rawLabel === '配乐 · ' + modelKey)
+      ? rawLabel.replace(/music_v(\d+(?:_\d+)*)$/, (_, version: string) => 'Music v' + version.replaceAll('_', '.'))
+      : rawLabel
     // 认得的模型（按模型身份，供应商无关）→ 用内置档案的控件覆盖 meta.parameterControls，
     // 这样现有渲染路径不变就能渲染档案控件；认不出则保持原 meta（走通用 flat 解析）。
     const archControls = hasProtocolParameterControls(item?.meta) ? undefined : archetypeParameterControls({ modelKey: modelKey || value, modelAlias: alias, vendorKey: vendor, meta: item?.meta })

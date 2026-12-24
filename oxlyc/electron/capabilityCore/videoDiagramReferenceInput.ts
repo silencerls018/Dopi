@@ -1,6 +1,7 @@
 import { archetypeIdForModel } from '../catalog/archetypeIdentity'
 import { VIDEO_REFERENCE_MODES, type VideoReferenceMode } from '../catalog/archetypeVideoReferences.generated'
 import { readCatalog } from '../catalog/catalogStore'
+import { syncedSixhomeModel } from '../catalog/sixhomeModels'
 import { SIXHOME_ARCHETYPE_ID, SIXHOME_MODELS } from '../catalog/sixhomeContract'
 
 type Fields=Record<string,unknown>
@@ -16,7 +17,7 @@ export function shotVideoReferenceMode(vendor:string,modelKey:string,meta:Fields
   const catalog=readCatalog().models.find(m=>m.vendorKey===vendor && m.modelKey===modelKey && m.kind==='video')
   const selected=dict(params.archetype??(meta?.modelKey===modelKey?meta?.archetype:undefined))
   const catalogId=dict(catalog?.meta).archetypeId
-  const id=vendor==='sixhome'?(SIXHOME_MODELS.some(m=>m.modelKey===modelKey)?SIXHOME_ARCHETYPE_ID:null):
+  const id=vendor==='sixhome'?(syncedSixhomeModel(modelKey,catalog?.meta)?.kind==='video' || SIXHOME_MODELS.some(m=>m.modelKey===modelKey)?SIXHOME_ARCHETYPE_ID:null):
     typeof catalogId==='string'?catalogId:archetypeIdForModel(modelKey,catalog?.modelAlias)
   const list=id?VIDEO_REFERENCE_MODES[id]:undefined
   const mode=selected.modeId?list?.find(m=>m.id===selected.modeId && (!selected.id || selected.id===id)):

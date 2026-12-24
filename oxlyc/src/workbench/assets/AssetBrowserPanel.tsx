@@ -2,6 +2,8 @@ import React from 'react'
 import { DesignSearchInput } from '../../design'
 import { JoinAudioMenuItem } from './JoinAudioMenuItem'
 import { AudioClassificationMenu } from './AudioClassificationMenu'
+import { AudioActionsButton, CloneVoiceMenuItem } from './AudioAssetActions'
+import { useAssetVoiceClone } from './useAssetVoiceClone'
 import { AudioWaveformPlayer } from '../../media/AudioWaveformPlayer'
 import { IconCut, IconFocusCentered, IconFolderOpen, IconPhoto, IconTrash } from '@tabler/icons-react'
 import { useTranslation } from 'react-i18next'
@@ -16,6 +18,7 @@ import { filterAndSortBrowserAssets, type AssetBrowserTab } from './assetBrowser
 import { audioAssetPaletteKey, selectedAudioAssets, type AssetRef } from './assetTypes'
 import { AssetBrowserCategoryNav } from './AssetBrowserCategoryNav'
 import { AssetBrowserUploadButton } from './AssetBrowserUploadButton'
+import { useAssetBrowserUpload } from './useAssetBrowserUpload'
 import { getDesktopBridge } from '../../desktop/bridge'
 import { parseOxlycLocalAssetUrl, type OxlycLocalAssetTarget } from '../../media/oxlycLocalAssetUrl'
 import { addAssetToCurrentCanvas } from './addAssetToCurrentCanvas'
@@ -34,12 +37,13 @@ import { useAssetTileSize } from './useAssetTileSize'
 const SINGLE_CLICK_PREVIEW_DELAY_MS = 500
 const scrollPositions = new Map<string, number>()
 
-/** 左栏的全量素材浏览器：与节点里的「浏览全部素材」共用数据源、分类和排序，但点击只预览。 */
+/** 左栏与素材选择器共用数据源。声音在卡片内播放，图片和视频可放大预览。 */
 export default function AssetBrowserPanel({ projectId, active = true }: { projectId: string | null; active?: boolean }): JSX.Element {
   const { t } = useTranslation()
   const { assets, canvasAssets, canvasName, projectAssets, loading, refresh } = useAssetBrowserPool(projectId)
   const deleteAssets = useAssetDeletion(projectId, refresh)
   const trim = useAudioTrimDialog(projectId, refresh)
+  const clone = useAssetVoiceClone(projectId)
   const canvasState = useProjectCanvasStore()
   const [canvasOnly, setCanvasOnly] = React.useState(false)
   const [tab, setTab] = React.useState<AssetBrowserTab>('all')
@@ -48,6 +52,9 @@ export default function AssetBrowserPanel({ projectId, active = true }: { projec
   const previewTimerRef = React.useRef<number | null>(null)
   const scrollRef = React.useRef<HTMLDivElement | null>(null)
   const [scrollElement, setScrollElement] = React.useState<HTMLDivElement | null>(null)
+  const upload = useAssetBrowserUpload({
+    tab, projectId, projectAssets, refresh, query, setQuery, canvasOnly, setCanvasOnly, scrollElement,
+  })
   const attachScroll = React.useCallback((element: HTMLDivElement | null) => {
     scrollRef.current = element
     setScrollElement(element)
@@ -85,7 +92,7 @@ export default function AssetBrowserPanel({ projectId, active = true }: { projec
     if (!asset || (asset.kind !== 'image' && asset.kind !== 'video')) return null
     return () => openAssetPreview(asset)
   }, [filtered, openAssetPreview])
-  const hoverPreviewRef = useHoverMediaPreview<HTMLDivElement>(active && !previewAsset && !contextMenu && !trim.active ? hoverPreview : null)
+  const hoverPreviewRef = useHoverMediaPreview<HTMLDivElement>(active && !previewAsset && !contextMenu && !trim.active && !clone.active ? hoverPreview : null)
   const compareKey = React.useMemo(() => {
     const asset = contextMenu?.asset
     if (!asset || asset.kind !== 'image' || !projectId || projectId !== canvasState.projectId) return ''
@@ -115,7 +122,7 @@ export default function AssetBrowserPanel({ projectId, active = true }: { projec
       return
     }
     setSelectedAudio(asset.kind === 'audio' ? [asset.id] : [])
-    if (event.detail > 1) return
+    if (asset.kind === 'audio' || event.detail > 1) return
     if (event.detail === 0) {
       openAssetPreview(asset)
       return
@@ -174,16 +181,20 @@ export default function AssetBrowserPanel({ projectId, active = true }: { projec
     event.dataTransfer.effectAllowed = 'copy'
   }, [])
 
-  const handleContextMenu = React.useCallback((asset: AssetRef, event: React.MouseEvent<HTMLElement>): void => {
-    event.preventDefault()
-    event.stopPropagation()
+  const openMenu = React.useCallback((asset: AssetRef, x: number, y: number): void => {
     cancelPendingPreview()
     const revealTarget = asset.origin.source === 'project'
       ? { projectId: asset.origin.projectId, relativePath: asset.origin.relativePath }
       : parseOxlycLocalAssetUrl(asset.renderUrl)
     setSelectedAudio(ids => ids.includes(asset.id) ? ids : asset.kind === 'audio' ? [asset.id] : [])
-    setContextMenu({ asset, x: event.clientX, y: event.clientY, revealTarget })
+    setContextMenu({ asset, x, y, revealTarget })
   }, [cancelPendingPreview])
+
+  const handleContextMenu = React.useCallback((asset: AssetRef, event: React.MouseEvent<HTMLElement>): void => {
+    event.preventDefault()
+    event.stopPropagation()
+    openMenu(asset, event.clientX, event.clientY)
+  }, [openMenu])
 
   const handleDeleteAsset = React.useCallback(async (asset: AssetRef): Promise<void> => {
     setContextMenu(null)
@@ -208,13 +219,13 @@ export default function AssetBrowserPanel({ projectId, active = true }: { projec
   }, [active, contextMenu])
 
   return (
-    <div ref={hoverPreviewRef} className="oxlyc-ui-chrome studio-surface asset-browser-panel flex min-h-0 flex-1 flex-col">
+    <div ref={hoverPreviewRef} {...(active && upload.dropHandlers)} className="oxlyc-ui-chrome studio-surface asset-browser-panel flex min-h-0 flex-1 flex-col">
       <div className="studio-toolbar flex flex-wrap items-center gap-3 shrink-0 px-3 py-3">
         <DesignSearchInput value={query} onChange={setQuery} size="md" className="w-full"
           placeholder={t('assetLibrary.picker.searchPlaceholder')} ariaLabel={t('assetLibrary.picker.searchAria')} />
         <div className="flex w-full flex-wrap items-center gap-2 text-caption tabular-nums text-oxlyc-ink-60">
           <span>{t('assetLibrary.assetCount', { count: filtered.length })}</span>
-          <AssetBrowserUploadButton tab={tab} projectId={projectId} projectAssets={projectAssets} refresh={refresh} />
+          <AssetBrowserUploadButton {...upload.buttonProps} />
           <AssetTileSize />
         </div>
       </div>
@@ -242,8 +253,15 @@ export default function AssetBrowserPanel({ projectId, active = true }: { projec
               style={{ height: 96 }} onContextMenu={event => handleContextMenu(asset, event)} onDragStart={event => handleDragStart(asset, event)}
               onClick={event => handleAssetClick(asset, event)}
               onDoubleClick={event => handleAssetDoubleClick(asset, event)}
-              onKeyDown={event => { if (event.target === event.currentTarget && event.key === 'Enter') setPreviewAsset(asset) }}>
-              <AudioWaveformPlayer url={asset.renderUrl} title={asset.name} paletteKey={audioAssetPaletteKey(asset)} />
+              onKeyDown={event => {
+                if (event.target === event.currentTarget && event.key === 'Enter') {
+                  event.stopPropagation()
+                  event.currentTarget.querySelector<HTMLButtonElement>('.audio-waveform-toggle')?.click()
+                }
+              }}>
+              <AudioWaveformPlayer url={asset.renderUrl} title={asset.name} paletteKey={audioAssetPaletteKey(asset)}
+                actions={<AudioActionsButton name={asset.name} expanded={contextMenu?.asset.id === asset.id}
+                  onOpen={(x, y) => contextMenu?.asset.id === asset.id ? setContextMenu(null) : openMenu(asset, x, y)} />} />
             </div>
           ) : (
               <button
@@ -286,14 +304,17 @@ export default function AssetBrowserPanel({ projectId, active = true }: { projec
 
       {previewAsset ? <AssetPreviewDialog asset={previewAsset} onClose={() => setPreviewAsset(null)} /> : null}
       {trim.dialog}
+      {clone.dialog}
       {active && contextMenu ? (
         <div
           className="fixed z-[140] min-w-52 rounded-oxlyc border border-oxlyc-line bg-oxlyc-paper p-1.5 shadow-oxlyc-lg"
-          style={{ left: Math.max(8, Math.min(contextMenu.x, window.innerWidth - 224)), top: Math.max(8, Math.min(contextMenu.y, window.innerHeight - (contextMenu.asset.kind === 'audio' ? 324 : 132))) }}
+          style={{ left: Math.max(8, Math.min(contextMenu.x, window.innerWidth - 224)), top: Math.max(8, Math.min(contextMenu.y, window.innerHeight - (contextMenu.asset.kind === 'audio' ? 396 : 132))),
+            maxHeight: 'calc(100vh - 16px)', overflowY: 'auto' }}
           role="menu"
           aria-label={contextMenu.asset.name}
           onPointerDown={(event) => event.stopPropagation()}
         >
+          {contextMenu.asset.kind === 'audio' && <CloneVoiceMenuItem onClick={() => { clone.open(contextMenu.asset); setContextMenu(null) }} />}
           <JoinAudioMenuItem clips={selectedAudioAssets(filtered, selectedAudio, contextMenu.asset.id)} projectId={projectId} onClose={() => setContextMenu(null)} onSaved={refresh} />
           <AudioClassificationMenu asset={contextMenu.asset} onClose={() => setContextMenu(null)} />
           {contextMenu.asset.kind === 'audio' && <button type="button" role="menuitem"

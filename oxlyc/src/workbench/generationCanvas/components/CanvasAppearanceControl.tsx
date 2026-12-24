@@ -10,11 +10,13 @@ import { CanvasFoliageControls } from './CanvasFoliageControls'
 import { CanvasShortcutHelp } from './CanvasShortcutHelp'
 import { CanvasThemePicker } from './CanvasThemePicker'
 import { canvasTheme } from './canvasThemePreference'
+import { LightSceneControls } from './lightScenes/LightSceneControls'
+import { isLightScene } from './lightScenes/preferences'
 import {
   CANVAS_BACKGROUND_COLORS,
   CANVAS_BACKGROUND_COLOR_VALUES,
   CANVAS_BACKGROUND_STYLES,
-  STARFIELD_STYLES,
+  CLASSIC_STARFIELD_STYLES,
   type CanvasAppearance,
   type CanvasBackgroundStyle,
 } from './canvasAppearancePreference'
@@ -115,7 +117,7 @@ export function CanvasAppearanceControl({
             </legend>
             <div className="grid grid-cols-3 gap-2">
               <div style={{ display: 'contents' }} role="radiogroup" aria-label={t('generationCommon.canvasAppearance.dynamicBackground')}>
-                {(['off', ...STARFIELD_STYLES] as const).map((style) => {
+                {(['off', ...CLASSIC_STARFIELD_STYLES] as const).map((style) => {
                   const selected = style === 'off' ? !appearance.starfield : appearance.starfield && appearance.starfieldStyle === style
                   return <button
                     key={style} type="button" role="radio" aria-checked={selected}
@@ -147,6 +149,11 @@ export function CanvasAppearanceControl({
               className="mt-3 w-full rounded-oxlyc-sm border border-workbench-border bg-oxlyc-paper px-3 py-2 text-body-sm font-medium text-oxlyc-ink hover:bg-oxlyc-ink-05 disabled:cursor-not-allowed disabled:opacity-50"
               onClick={() => { setOpen(false); onAdjustBackgroundView?.() }}
             >{t('generationCommon.canvasAppearance.endTimeAdjust')}</button>}
+            <LightSceneControls
+              selected={appearance.starfield && isLightScene(appearance.starfieldStyle) ? appearance.starfieldStyle : undefined}
+              disabled={performanceMode}
+              onSelect={starfieldStyle => onChange({ ...appearance, starfield: true, starfieldStyle })}
+            />
           </fieldset>
 
           <fieldset>

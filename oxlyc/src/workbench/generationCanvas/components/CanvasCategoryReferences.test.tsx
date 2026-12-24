@@ -10,6 +10,8 @@ vi.mock('./categoryMoveFeedback', () => ({ focusCategoryNode: vi.fn() }))
 vi.mock('../../assets/useDramaVideoReferences', () => ({
   useDramaVideoReferences: () => ({ cards: [
     { id: 'space', name: '远空', category: 'scene', aliases: ['深空'], imageUrl: 'oxlyc-local://asset/proj/sky.png' },
+    { id: 'lead', name: '程安', category: 'character', aliases: [], videoProvisional: true, imageVersionId: 'lead:image:temp',
+      imageUrl: 'oxlyc-local://asset/proj/temp.png', finalImageUrl: 'oxlyc-local://asset/proj/final.png' },
   ] }),
 }))
 vi.mock('../../project/projectCanvasStore', () => ({
@@ -46,6 +48,17 @@ function render(overrides: Partial<React.ComponentProps<typeof CanvasCategoryRef
 }
 
 describe('cross-category references', () => {
+  it('keeps the old final reachable while a video temporary image exists without redirecting a pinned version', () => {
+    const linked = (file: string, id = 'lead', imageUrl?: string) => renderDraft({ ...shot,
+      prompt: '[素材引用]\n' + encodeMention('oxlyc-local://asset/proj/' + file + '.png') + ' 程安；',
+      meta: { videoAssetBindings: [{ id, name: '程安', tag: '程安', imageUrl }] },
+    }, [])
+    expect(linked('final')).toContain('magicReferenceDramaLibrary · 程安')
+    expect(linked('temp')).toContain('magicReferenceDramaLibrary · 程安')
+    expect(linked('final', 'lead:image:temp')).toBe('')
+    expect(linked('final', 'lead', 'oxlyc-local://asset/proj/temp.png')).toBe('')
+    expect(linked('unrelated')).toBe('')
+  })
   it('links a saved file directly to its library card without adding a canvas source or using stale names', () => {
     const url = 'oxlyc-local://asset/proj/sky.png'
     const row = { id: 'space', name: '远空', tag: '深空', imageUrl: url, referencePolicy: 'follow' }

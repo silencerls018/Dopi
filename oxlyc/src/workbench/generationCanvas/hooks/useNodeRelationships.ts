@@ -164,17 +164,3 @@ export function useHasFrameSourceEdge(nodeId: string, enabled: boolean): boolean
     ),
   )
 }
-
-/**
- * 当前分镜节点的 1-based 镜头编号。
- *
- * 镜号在创建或移入分镜时分配，移动位置、插入其他节点均不影响既有镜号。
- * 非 shots 分类或未编号 kind（text/panorama 等）返回 null（不显徽标）。
- */
-export function useShotIndex(nodeId: string, categoryId: string | undefined): number | null {
-  return useGenerationCanvasStore((state) => {
-    if (categoryId !== 'shots') return null
-    const node = state.nodes.find((candidate) => candidate.id === nodeId)
-    return typeof node?.shotIndex === 'number' ? node.shotIndex : null
-  })
-}

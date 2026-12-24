@@ -14,7 +14,7 @@ vi.mock('../../catalog/catalogStore', () => ({
   }),
 }));
 vi.mock('../hermes/roleProfileSync', () => ({ syncGeneralApiRuntimeToMainProfile: state.sync }));
-import { configureWorkBuddyAgent, getWorkBuddyAgentStatus, refreshWorkBuddyAgentStatus, normalizeWorkBuddySettings, readWorkBuddySettings, restoreWorkBuddyAgentBackend, setWorkBuddyAgentEnabled } from './service';
+import { configureWorkBuddyAgent, getWorkBuddyAgentStatus, invalidateWorkBuddyAccount, refreshWorkBuddyAgentStatus, normalizeWorkBuddySettings, readWorkBuddySettings, restoreWorkBuddyAgentBackend, setWorkBuddyAgentEnabled } from './service';
 import type { WorkBuddyLoginState } from './workerLaunch';
 import { resolveWorkBuddyEntry } from './installationDiscovery';
 const entry = { hostExe: 'fixture', runtimeScript: 'fixture', installDir: 'fixture' };
@@ -39,6 +39,16 @@ async function enable() {
   return result;
 }
 describe('WorkBuddy backend lifecycle', () => {
+  it('forgets the previous login and model snapshot on the same client without changing preferences', async () => {
+    const probe = vi.fn(async () => ready);
+    const options = { resolveEntry: () => entry, probe };
+    expect((await getWorkBuddyAgentStatus(false, options, true)).models).toEqual(['auto']);
+    probe.mockResolvedValue({ ...ready, loggedIn: false, checkState: 'needs-login', models: [] });
+    invalidateWorkBuddyAccount();
+    expect(await getWorkBuddyAgentStatus(false, options, true)).toMatchObject({ loggedIn: false, models: [] });
+    expect(probe).toHaveBeenCalledTimes(2);
+    expect(state.writes).toEqual([]);
+  });
   it('uses the verified model snapshot for new jobs after TTL expiry; only refresh probes again', async () => {
     const probe = vi.fn(async () => ({ ...ready, models: ['auto', 'music-model'] }));
     const options = { port: 0, resolveEntry: () => entry, probe,

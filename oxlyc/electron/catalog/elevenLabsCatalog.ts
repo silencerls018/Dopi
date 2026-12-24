@@ -1,3 +1,4 @@
+import { cliAccess, type ElevenAccess } from './elevenAccess';
 import { mutateCatalog, prepareCatalogApiKey, readCatalog, clearModelCatalogVendorApiKey, type CatalogMutation } from './catalogStore';
 import { decryptApiKeyRecord, decryptApiKeyRecordAsync, type ApiKeyRecord } from './secrets';
 import { findNonHeaderSafeChar } from '../jsonUtils';
@@ -42,7 +43,7 @@ export async function syncMusicCredentialToCatalog(credential?: ApiKeyRecord, ex
   const importKey = prepared && shouldImport() ? prepared : undefined;
   // Do not revive a deliberately disconnected catalog on every startup.
   const missingModels = BUILTIN_MUSIC_MODELS.filter(id => !state.models.some(m => m.vendorKey === ELEVENLABS_VENDOR && m.modelKey === id));
-  const upgradeAdapter = meta.elevenLabsAdapterVersion !== 3;
+  const upgradeAdapter = meta.elevenLabsAdapterVersion !== 4;
   if (vendor && !importKey && !missingModels.length && !explicit && !upgradeAdapter) return;
   // Imported music keys must never follow an edited vendor URL or extra headers.
   if (importKey && vendor?.baseUrlHint && new URL(vendor.baseUrlHint).origin !== ELEVENLABS_ORIGIN)
@@ -51,7 +52,7 @@ export async function syncMusicCredentialToCatalog(credential?: ApiKeyRecord, ex
     tx.upsertVendor({ key: ELEVENLABS_VENDOR, name: vendor?.name || 'ElevenLabs', enabled: vendor?.enabled ?? true,
       baseUrlHint: importKey || !vendor ? ELEVENLABS_ORIGIN : vendor.baseUrlHint,
       authType: 'x-api-key', authHeader: 'xi-api-key',
-      meta: { ...meta, elevenLabsAdapterVersion: 3, ...(importKey ? { musicCredentialImported: true, extraHeaders: {} } : {}) } });
+      meta: { ...meta, elevenLabsAdapterVersion: 4, ...(importKey ? { musicCredentialImported: true, extraHeaders: {} } : {}) } });
     if (importKey) tx.upsertApiKey(importKey);
     upsertElevenModels(tx, state, missingModels.map(id => ({ id, name: id, capability: 'music' })));
     if (upgradeAdapter) upsertElevenModels(tx, state, [ELEVEN_STEMS_MODEL]);
@@ -64,12 +65,13 @@ export async function syncMusicCredentialToCatalog(credential?: ApiKeyRecord, ex
     clearModelCatalogVendorApiKey(ELEVENLABS_VENDOR);
 }
 
-export function elevenLabsCredential(): string {
+export function elevenLabsCredential(): ElevenAccess {
   const state = readCatalog(), vendor = state.vendors.find(v => v.key === ELEVENLABS_VENDOR);
   const saved = state.apiKeysByVendor[ELEVENLABS_VENDOR];
-  if (!vendor?.enabled || saved?.enabled === false) throw new Error('请先启用 ElevenLabs 接入。');
+  if (!vendor?.enabled || (!vendor.elevenCli && saved?.enabled === false)) throw new Error('请先启用 ElevenLabs 接入。');
   if (new URL(vendor.baseUrlHint || ELEVENLABS_ORIGIN).origin !== ELEVENLABS_ORIGIN)
     throw new Error('ElevenLabs 模型刷新只支持官方接入地址。');
+  if (vendor.elevenCli) return cliAccess(state, readCatalog);
   const key = decryptApiKeyRecord(saved);
   if (!key) throw new Error('请先在音乐设置或模型 API 接入中保存 ElevenLabs API Key。');
   return key;

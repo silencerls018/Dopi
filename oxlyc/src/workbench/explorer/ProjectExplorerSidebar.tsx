@@ -17,8 +17,10 @@ import { lazyWithChunkBoundary } from '../../ui/chunkBoundary'
 import { readLocalProjectAsync, type LocalProjectSummary } from '../library/localProjectStore'
 import { CanvasGenerationIndicator } from '../library/CanvasGenerationIndicator'
 import { useProjectCanvasStore } from '../project/projectCanvasStore'
+import { SceneCanvasLabel } from '../project/SceneCanvasLabel'
 import type { ProjectGenerationCanvasEntry } from '../project/projectRecordSchema'
 import { collapsedAfterRailSelection, shouldDeferSidebarAutoHide } from './projectExplorerSidebarState'
+import { useAssetLibraryDragPreview } from './useAssetLibraryDragPreview'
 import { DotMatrixIcon, type DotMatrixIconName } from '../../ui/app-shell/DotMatrixIcon'
 import { NAVIGATION_RAIL_LABEL_CLASS } from '../../ui/app-shell/navigationRailStyles'
 
@@ -137,14 +139,14 @@ function ProjectQuickTree({
             {expanded ? (
               <div className="ml-7 border-l border-oxlyc-line-soft pl-3">
                 {canvases.map((canvas) => (
-                  <button key={canvas.id} type="button" className={cn(
+                  <button key={canvas.id} type="button" aria-description={canvas.sceneSummary} className={cn(
                     'flex h-8 w-full items-center gap-2 rounded-oxlyc-sm border-0 bg-transparent px-2 text-left text-caption hover:bg-oxlyc-ink-05',
                     project.id === projectId && canvas.id === activeCanvasId ? 'font-semibold text-oxlyc-accent' : 'text-oxlyc-ink-60',
                   )} onClick={() => {
                     onLibraryViewChange?.(false)
                     onOpenProjectCanvas?.(project.id, canvas.id)
                   }}>
-                    <span className="truncate">{canvas.name}</span>
+                    <SceneCanvasLabel scene={canvas} />
                     <CanvasGenerationIndicator projectId={project.id} canvasId={canvas.id} />
                   </button>
                 ))}
@@ -170,7 +172,8 @@ export default function ProjectExplorerSidebar({
 }: Props): JSX.Element {
   const { t } = useTranslation()
   const [selectedTab, setTab] = React.useState<ProjectSidebarTab>('asset-library')
-  const tab = projectsOnly ? 'project-library' : selectedTab
+  const assetDrag = useAssetLibraryDragPreview(projectsOnly || railOnly || libraryActive ? null : projectId)
+  const tab = projectsOnly ? 'project-library' : assetDrag.active ? 'asset-library' : selectedTab
   const [projectsExpanded, setProjectsExpanded] = React.useState(true)
   const [expandedProjectIds, setExpandedProjectIds] = React.useState<Set<string>>(() => new Set(projectId ? [projectId] : []))
   const [projectCanvases, setProjectCanvases] = React.useState<Record<string, ProjectGenerationCanvasEntry[]>>({})
@@ -184,7 +187,7 @@ export default function ProjectExplorerSidebar({
   const pointerInsideRef = React.useRef(false)
   const composingRef = React.useRef(false)
   const hoverCloseTimerRef = React.useRef<number | null>(null)
-  const panelVisible = !railOnly && (!collapsed || hoverExpanded)
+  const panelVisible = !railOnly && (!collapsed || hoverExpanded || assetDrag.active)
 
   const cancelHoverClose = React.useCallback(() => {
     if (hoverCloseTimerRef.current !== null) window.clearTimeout(hoverCloseTimerRef.current)
@@ -349,8 +352,9 @@ export default function ProjectExplorerSidebar({
   return (
     <aside
       ref={sidebarRef}
+      {...assetDrag.sidebar}
       data-collapsed={collapsed ? 'true' : 'false'}
-      data-hover-expanded={hoverExpanded ? 'true' : undefined}
+      data-hover-expanded={hoverExpanded || assetDrag.active ? 'true' : undefined}
       className={cn(
         'relative z-[30] flex h-full min-h-0 shrink-0 overflow-visible border-r border-oxlyc-line bg-oxlyc-paper text-oxlyc-ink',
       )}
@@ -393,6 +397,7 @@ export default function ProjectExplorerSidebar({
                       className={cn(RAIL_ITEM_BUTTON_CLASS, active && RAIL_BUTTON_ACTIVE_CLASS)}
                       aria-label={item.label}
                       aria-pressed={active}
+                      {...(item.id === 'asset-library' && assetDrag.button)}
                       onClick={() => selectTab(item.id)}
                     >
                       <DotMatrixIcon name={item.icon} size={18} />
@@ -508,9 +513,11 @@ export default function ProjectExplorerSidebar({
                     onLibraryViewChange={onLibraryViewChange}
                     t={t}
                   />
-                ) : tab === 'prompt-library' ? (
+                ) : selectedTab === 'prompt-library' ? (
                   <React.Suspense fallback={null}>
-                    <PromptLibraryContent active projectId={projectId} compact showHeader={false} />
+                    {/* A temporary file drag must not discard an unsaved prompt draft. */}
+                    <PromptLibraryContent active projectId={projectId} compact showHeader={false}
+                      className={assetDrag.active ? '!hidden' : undefined} />
                   </React.Suspense>
                 ) : null}
               {/*

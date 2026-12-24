@@ -75,6 +75,8 @@ try {
   await page.evaluate(() => { for (const key of ['oxlyc:splash:v1', 'oxlyc:journey-tour:v1']) localStorage.setItem(key, 'seen'); localStorage.setItem('oxlyc:locale:v1', 'zh-CN') })
   await page.evaluate(id => { location.hash = `/studio?projectId=${id}` }, setup.id)
   await page.getByRole('button', { name: '创作', exact: true }).click({ timeout: 45000 })
+  await page.getByRole('button', { name: '展开创作助手', exact: true }).click()
+  await page.getByRole('button', { name: '剧组 BOT', exact: true }).click()
   const iframe = page.locator('iframe[title="创作区 BOT 对话"]')
   await iframe.waitFor({ timeout: 90000 })
   const frame = page.frameLocator('iframe[title="创作区 BOT 对话"]')
@@ -93,6 +95,7 @@ try {
   await page.screenshot({ path: path.join(output, 'creation-before.png'), animations: 'disabled' })
   record('creation-ready-history-and-draft-preserved')
   const prompt = '走流程，不用美术。只交付视频提示词草稿到当前画布，不生成图片、视频或音频。'
+  await page.locator('.creation-context select').selectOption('full')
   await composer.fill(prompt)
   await composer.press('Enter')
   record('submitted-through-creation')

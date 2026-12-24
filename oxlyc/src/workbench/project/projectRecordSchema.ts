@@ -31,6 +31,7 @@ const dramaCategoryLinkSchema = z.object({
 const projectGenerationCanvasEntrySchema = z.object({
   id: z.string().min(1),
   name: z.string().min(1),
+  sceneSummary: z.string().trim().optional().catch(undefined),
   createdAt: z.number().finite(),
   updatedAt: z.number().finite(),
   snapshot: workbenchProjectGenerationCanvasPayloadSchema,
@@ -144,6 +145,8 @@ export type WorkbenchProjectPayload = {
 export type ProjectGenerationCanvasEntry = {
   id: string
   name: string
+  /** Display only. Keep the scene number and its media folder name stable. */
+  sceneSummary?: string
   createdAt: number
   updatedAt: number
   snapshot: GenerationCanvasSnapshot

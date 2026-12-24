@@ -24,14 +24,14 @@ function VideoReferenceLimits({ model, preview = false }: { model?: NativeMediaM
 
 // Opening the local agent panel only reads saved preferences. Verifying the
 // connection explicitly enables the live media probe.
-async function savedDoubaoSwitches(): Promise<NativeMediaStatus> {
+async function savedDoubaoSwitches(includeModels: boolean): Promise<NativeMediaStatus> {
   const vendors = await listWorkbenchModelCatalogVendors()
   const capabilities = await Promise.all((['image', 'video'] as const).map(async kind => {
     const vendorKey = nativeMediaVendorKey('doubao', kind)
     const vendor = vendors.find(row => row.key === vendorKey)
     // Saved model labels are optional. A failed read must not hide a switch
     // the user may need to turn off while offline.
-    const rows = vendor ? await listWorkbenchModelCatalogModels({ vendorKey, enabled: true }).catch(() => []) : []
+    const rows = includeModels && vendor ? await listWorkbenchModelCatalogModels({ vendorKey, enabled: true }).catch(() => []) : []
     const models = rows.flatMap(row => {
       const native = (row.meta as { nativeMedia?: NativeMediaModel & { available?: boolean } } | undefined)?.nativeMedia
       return row.vendorKey === vendorKey && row.enabled && native?.name && native.available !== false ? [native] : []
@@ -86,55 +86,67 @@ export function NativeMediaSettings({ provider, loggedIn, savedOnly = false }: {
   const { t } = useTranslation()
   const api = getDesktopBridge()?.nativeMedia
   const [status, setStatus] = React.useState<NativeMediaStatus | null>(null)
-  const [busy, setBusy] = React.useState(false)
+  const [checking, setChecking] = React.useState(false)
+  const [saving, setSaving] = React.useState(false)
+  const busy = checking || saving
   const [error, setError] = React.useState('')
   const alive = React.useRef(true)
   const locked = React.useRef(false)
+  const refreshId = React.useRef<symbol>()
+  const writeId = React.useRef(0)
   const refresh = React.useCallback(async (force = false) => {
     if (!api || locked.current) return
-    locked.current = true; setBusy(true); setError('')
+    const id = Symbol(), before = writeId.current
+    refreshId.current = id
+    setChecking(true); setError('')
     try {
       const next = await api.status(provider, force)
-      if (next.menuUnavailable) {
-        if (alive.current) setStatus(previous => previous?.provider === provider
-          ? { ...next, capabilities: next.capabilities.map(cap => {
-            const saved = previous.capabilities.find(row => row.kind === cap.kind)
-            return { ...cap, models: saved?.models ?? [], lockedModels: saved?.lockedModels }
-          }) }
-          : next)
-        return
-      }
-      if (alive.current) setStatus(next)
-      notifyNativeMediaRefresh()
-    } catch (e) { if (alive.current) setError(e instanceof Error ? e.message : String(e)) }
-    finally { locked.current = false; if (alive.current) setBusy(false) }
+      if (id !== refreshId.current) return
+      const changed = before !== writeId.current
+      setStatus(previous => previous?.provider === provider && (next.menuUnavailable || changed)
+        ? { ...next, capabilities: next.capabilities.map(cap => {
+          const saved = previous.capabilities.find(row => row.kind === cap.kind)
+          return { ...cap, ...(changed && saved && { enabled: saved.enabled }),
+            ...(next.menuUnavailable && { models: saved?.models ?? [], lockedModels: saved?.lockedModels }) }
+        }) }
+        : next)
+      if (!next.menuUnavailable) notifyNativeMediaRefresh()
+    } catch (e) { if (id === refreshId.current) setError(e instanceof Error ? e.message : String(e)) }
+    finally { if (id === refreshId.current) setChecking(false) }
   }, [api, provider])
   React.useEffect(() => {
     alive.current = true
     let active = true
-    if (api && provider === 'doubao' && savedOnly) {
+    if (api && provider === 'doubao') {
       setError('')
-      void savedDoubaoSwitches().then(next => { if (active) setStatus(next) })
-        .catch(reason => { if (active) setError(reason instanceof Error ? reason.message : String(reason)) })
-    } else void refresh()
-    return () => { active = false; alive.current = false }
+      // While the live menu loads, saved switches can still be turned off.
+      void savedDoubaoSwitches(savedOnly).then(next => { if (active) setStatus(previous => savedOnly ? next : previous ?? next) })
+        .catch(reason => { if (active && savedOnly) setError(reason instanceof Error ? reason.message : String(reason)) })
+    }
+    if (!savedOnly || provider !== 'doubao') void refresh(provider === 'doubao')
+    return () => { active = false; alive.current = false; refreshId.current = undefined }
   }, [api, provider, refresh, loggedIn, savedOnly])
   React.useEffect(() => {
-    if (provider !== 'doubao' || savedOnly || !loggedIn) return
+    if (provider !== 'doubao' || savedOnly || !loggedIn || checking) return
     return watchMediaModelCatalog(next => {
       if (!locked.current && alive.current) setStatus(next)
     }, true)
-  }, [provider, savedOnly, loggedIn])
+  }, [provider, savedOnly, loggedIn, checking])
   const toggle = async (kind: NativeMediaKind, enabled: boolean) => {
     if (!api || locked.current) return
-    locked.current = true; setBusy(true); setError('')
+    locked.current = true; setSaving(true); setError('')
     try {
       const next = await api.setEnabled(provider, kind, enabled)
-      if (alive.current) setStatus(next)
+      if (alive.current) {
+        writeId.current++
+        setStatus(previous => provider === 'doubao' && !enabled && previous?.provider === provider
+          ? { ...previous, capabilities: previous.capabilities.map(cap => cap.kind === kind ? { ...cap, enabled: false } : cap) }
+          : next)
+      }
     } catch (e) { if (alive.current) setError(e instanceof Error ? e.message : String(e)) }
     finally {
       locked.current = false
-      if (alive.current) setBusy(false)
+      if (alive.current) setSaving(false)
       // A rejected toggle can also remove a disconnected account from the catalog.
       notifyNativeMediaRefresh()
     }
@@ -149,7 +161,7 @@ export function NativeMediaSettings({ provider, loggedIn, savedOnly = false }: {
           return <div key={kind} className="min-w-52 flex-1">
             <div className="flex items-center justify-between gap-3">
               <div className="text-body-sm font-medium text-oxlyc-ink">{t(`settings.nativeMedia.doubao.${kind}`)}</div>
-              <DesignSwitch checked={cap?.enabled === true} disabled={busy || !cap || (!cap.enabled && (savedOnly || !cap.available))}
+              <DesignSwitch checked={cap?.enabled === true} disabled={saving || !cap || (!cap.enabled && (checking || savedOnly || !cap.available))}
                 aria-label={t(`settings.nativeMedia.doubao.${kind}`)} onChange={event => { void toggle(kind, event.currentTarget.checked) }} />
             </div>
             {cap?.models.length ? <div className="mt-2 flex flex-wrap gap-1.5 text-caption text-oxlyc-ink-80">

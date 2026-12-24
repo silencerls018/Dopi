@@ -106,6 +106,21 @@ button:disabled { opacity:.42; cursor:default; }
 button:where(:not(:disabled)):hover,select:hover { background:var(--hover); color:var(--ink); }
 button:not(:disabled):active { color:var(--accent); }
 :focus-visible,button:focus-visible,select:focus-visible { outline:2px solid var(--focus); outline-offset:-2px; }
+/* Large keyboard targets get a short marker in the gutter, clear of the waveform and rows. */
+:is(#waveform,#tracks):focus-visible { outline:none; }
+.plot:has(> #waveform:focus-visible)::after,
+.browser:has(> #tracks:focus-visible) .columns::after {
+  content:'';
+  position:absolute;
+  inset-inline:0;
+  margin-inline:auto;
+  bottom:-1px;
+  width:min(25%,84px);
+  border-bottom:2px solid var(--focus);
+  border-radius:2px;
+  pointer-events:none;
+}
+.plot:has(> #waveform:focus-visible)::after { bottom:-3px; }
 svg { width:16px; height:16px; stroke:currentColor; stroke-width:1.65; stroke-linejoin:round; stroke-linecap:round; fill:none; flex:none; }
 .glyphs { position:absolute; width:0; height:0; overflow:hidden; }
 .glyph { width:16px; height:16px; stroke:none; }
@@ -309,7 +324,7 @@ nav button { height:27px; min-width:27px; padding:0 5px; }
 .filter input:focus { outline:none; }
 .filter input::placeholder { color:var(--muted); }
 .columns,.track { display:grid; grid-template-columns:var(--columns); align-items:center; }
-.columns { padding-right:var(--gutter,0px); font-size:12px; background:var(--panel); border-bottom:1px solid var(--line); color:var(--muted); }
+.columns { position:relative; padding-right:var(--gutter,0px); font-size:12px; background:var(--panel); border-bottom:1px solid var(--line); color:var(--muted); }
 .columns > span,.track > span:first-child { text-align:center; }
 .columns > span.tag,.track > span.tag { display:none; text-align:left; padding:0 7px; }
 .columns > span,.columns button {

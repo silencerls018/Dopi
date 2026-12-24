@@ -26,6 +26,8 @@ try {
   await page.waitForFunction(() => Boolean(window.oxlycDesktop?.projects), undefined, { timeout: 90000 })
   await page.evaluate(id => { location.hash = `/studio?projectId=${id}` }, previous.project.id)
   await page.getByRole('button', { name: '创作', exact: true }).click({ timeout: 60000 })
+  await page.getByRole('button', { name: '展开创作助手', exact: true }).click()
+  await page.getByRole('button', { name: '剧组 BOT', exact: true }).click()
   const creation = page.frameLocator('iframe[title="创作区 BOT 对话"]')
   await creation.locator('[data-oxlyc-native-chat] [contenteditable="true"]').first().waitFor({ timeout: 150000 })
   const status = await page.evaluate(id => window.oxlycDesktop.kanban.agentStatus(id), previous.project.id)

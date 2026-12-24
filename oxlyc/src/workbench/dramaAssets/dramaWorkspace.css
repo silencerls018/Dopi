@@ -1,5 +1,6 @@
 @import './dramaMediaTheme.css';
 @import './assetBoard.css';
+@import './dramaTextSelection.css';
 
 .drama-image-file-menu {
   position: fixed;
@@ -170,13 +171,6 @@
   font-size: 13px;
   overflow-wrap: anywhere;
 }
-.drama-workspace :is(.drama-top, .drama-views, .drama-filters, .drama-scene-tools) {
-  user-select: none;
-}
-.drama-workspace .drama-search input,
-.drama-workspace .drama-project-skill {
-  user-select: text;
-}
 .drama-top,
 .drama-top nav,
 .drama-workspace .drama-views,
@@ -184,7 +178,6 @@
 .drama-view-tools,
 .drama-view-actions,
 .drama-filters,
-.drama-scene-tools,
 .drama-segments {
   display: flex;
   align-items: center;
@@ -193,7 +186,8 @@
 }
 .drama-top {
   justify-content: space-between;
-  gap: 8px 18px;
+  gap: 4px 12px;
+  min-height: 56px;
   padding: 0 var(--drama-gutter);
   border-bottom: 1px solid var(--oxlyc-line);
   background: var(--oxlyc-paper);
@@ -201,18 +195,18 @@
 .drama-top .drama-title-block {
   display: flex;
   align-items: center;
-  gap: 11px;
+  gap: 12px;
   min-width: 0;
   flex: 1 1 145px;
   max-width: clamp(215px, 25vw, 360px);
-  padding-block: 10px;
+  padding-block: 6px;
 }
 .drama-top .drama-library-symbol {
   display: grid;
   place-items: center;
   flex: none;
-  width: 38px;
-  height: 38px;
+  width: 32px;
+  height: 32px;
   border-radius: var(--oxlyc-radius);
   color: var(--oxlyc-accent);
   background: var(--oxlyc-accent-soft);
@@ -220,7 +214,7 @@
 .drama-title-copy { min-width: 0; }
 .drama-top h1 {
   margin: 0;
-  font-size: 20px;
+  font-size: 18px;
   line-height: 1.3;
   font-weight: 650;
 }
@@ -230,7 +224,7 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  margin-top: 1px;
+  margin-top: 0;
   color: var(--oxlyc-ink-60);
   font-size: 12px;
 }
@@ -313,10 +307,7 @@
 .drama-top nav button,
 .drama-management > summary,
 .drama-view-switch button,
-.drama-view-tools button,
-.drama-view-actions > button,
-.drama-filters button,
-.drama-scene-tools button {
+.drama-filters button {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -335,8 +326,8 @@
   position: relative;
 }
 .drama-management > summary {
-  padding: 6px 10px;
-  border: 1px solid var(--oxlyc-line);
+  padding: 6px 8px;
+  border: 1px solid transparent;
   border-radius: 6px;
   cursor: pointer;
 }
@@ -372,23 +363,12 @@
 .drama-workspace small {
   color: var(--oxlyc-ink-60);
 }
-.drama-workspace .drama-views {
-  justify-content: space-between;
-  gap: 6px 18px;
-  padding: 5px var(--drama-gutter);
-  border-bottom: 1px solid var(--oxlyc-line);
-  background: var(--drama-panel);
-}
 .drama-view-switch {
   align-self: stretch;
   gap: 4px;
   cursor: auto;
 }
 .drama-view-switch[hidden] { display: none; }
-.drama-view-actions { margin-inline-start: auto; gap: 6px; }
-.drama-all-approved { color: var(--oxlyc-ink-60); font-size: 13px; }
-.drama-view-tools:empty { display: none; }
-.drama-view-actions > button:not(.primary) { border-color: transparent; }
 .drama-workspace .drama-view-switch button {
   position: relative;
   align-self: stretch;
@@ -412,30 +392,9 @@
   background: var(--oxlyc-accent);
   border-radius: 3px 3px 0 0;
 }
-.drama-workspace .drama-view-switch button:enabled:not([aria-pressed=true]):hover,
-.drama-workspace .drama-view-tools button:enabled:hover {
+.drama-workspace .drama-view-switch button:enabled:not([aria-pressed=true]):hover {
   background: var(--oxlyc-ink-05);
   color: var(--oxlyc-ink);
-}
-.drama-view-tools {
-  gap: 3px;
-  margin-block: 3px;
-}
-.drama-workspace .drama-view-tools button {
-  border-color: transparent;
-  background: transparent;
-  color: var(--oxlyc-ink-80);
-}
-.drama-filters,
-.drama-scene-tools {
-  padding: 9px var(--drama-gutter);
-  gap: 8px 10px;
-  border-bottom: 1px solid var(--oxlyc-line);
-  background: var(--drama-frost);
-}
-.drama-scene-tools {
-  padding-block: 7px;
-  background: var(--oxlyc-bg);
 }
 .drama-segments {
   gap: 2px;
@@ -464,125 +423,6 @@
   font-size: 11px;
   font-variant-numeric: tabular-nums;
 }
-.drama-filters { container: asset-filters / inline-size; }
-.drama-category-filters {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(max-content, 1fr));
-  gap: 4px;
-  max-width: 100%;
-  margin-inline-end: auto;
-}
-.drama-category-filters [data-category='character'] { --category-mark: var(--oxlyc-media-success); }
-.drama-category-filters [data-category='scene'] { --category-mark: var(--oxlyc-media-accent); }
-.drama-category-filters [data-category='prop'] { --category-mark: var(--oxlyc-media-video); }
-.drama-workspace .drama-category-filters button {
-  display: grid;
-  grid-template-columns: auto 1fr;
-  align-content: center;
-  justify-items: start;
-  gap: 2px 9px;
-  min-height: 48px;
-  padding: 5px 12px;
-  border-color: transparent;
-  border-radius: 8px;
-  background: transparent;
-  color: var(--oxlyc-ink-80);
-  font-size: 14px;
-  font-weight: 600;
-  line-height: 1.25;
-  text-align: start;
-}
-.drama-category-filters button svg {
-  grid-row: span 2;
-  align-self: center;
-  color: var(--category-mark, var(--oxlyc-accent));
-}
-.drama-category-filters button small {
-  font-size: 12px;
-  font-weight: 450;
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-.drama-workspace .drama-category-filters button:hover { background: var(--oxlyc-ink-05); }
-.drama-workspace .drama-category-filters button[aria-pressed='true'] {
-  background: var(--oxlyc-paper);
-  border-color: var(--drama-keyline);
-  color: var(--oxlyc-accent);
-  box-shadow: var(--oxlyc-shadow-sm);
-}
-.drama-filters[data-empty] { padding-block: 5px; }
-@container asset-filters (min-width: 861px) {
-  .drama-filters[data-empty] .drama-category-filters { grid-template-columns: repeat(4, auto); }
-  .drama-filters[data-empty] .drama-category-filters button {
-    grid-template-columns: auto auto auto;
-    min-height: 44px;
-    gap: 6px;
-  }
-  .drama-filters[data-empty] .drama-category-filters button svg { grid-row: auto; }
-}
-@container asset-filters (max-width: 860px) {
-  .drama-category-filters { flex-basis: 100%; grid-template-columns: repeat(4, minmax(0, 1fr)); }
-  .drama-workspace .drama-category-filters button { padding-inline: 9px; gap: 2px 7px; }
-  .drama-category-filters button small { white-space: normal; }
-}
-@container asset-filters (max-width: 470px) {
-  .drama-workspace .drama-category-filters button {
-    grid-template-columns: minmax(0, 1fr);
-    justify-items: center;
-    padding-inline: 1px;
-    text-align: center;
-  }
-  .drama-category-filters button svg { display: none; }
-}
-.drama-scene-filter,
-.drama-search {
-  display: flex;
-  align-items: center;
-  min-width: 0;
-  gap: 6px;
-}
-.drama-filters > select,
-.drama-scene-filter select,
-.drama-scene-tools select {
-  width: auto;
-  min-width: 0;
-  max-width: min(220px, 100%);
-  height: 34px;
-  font-size: 13px;
-  text-overflow: ellipsis;
-}
-.drama-search {
-  flex: 1 1 164px;
-  max-width: 300px;
-  background: var(--oxlyc-paper);
-  height: 34px;
-  padding-inline: 9px 1px;
-  border: 1px solid var(--oxlyc-line);
-  border-radius: 6px;
-  color: var(--oxlyc-ink-60);
-}
-.drama-workspace .drama-filters select { background: var(--oxlyc-paper); }
-.drama-search:focus-within {
-  outline: 2px solid var(--oxlyc-accent);
-  outline-offset: 1px;
-}
-.drama-search svg {
-  flex: none;
-}
-.drama-filters .drama-search input[type='search'] {
-  min-width: 0;
-  width: 100%;
-  padding: 4px 6px 4px 0;
-  border: none;
-  outline: none;
-  background: transparent;
-  color: var(--oxlyc-ink);
-  font-size: 13px;
-}
-.drama-filters .drama-current-canvas {
-  border-color: transparent;
-  color: var(--oxlyc-ink);
-}
 .drama-workspace[data-compact-window] {
   --drama-gutter: 12px;
 }
@@ -593,24 +433,7 @@
 .drama-workspace[data-compact-window] .drama-views { padding-inline: 10px; }
 .drama-workspace[data-compact-window] .drama-view-switch { gap: 0; }
 .drama-workspace[data-compact-window] .drama-view-switch button { min-height: 34px; padding: 4px 7px; }
-.drama-workspace[data-compact-window] .drama-view-tools { margin: 0; }
-.drama-workspace[data-compact-window] .drama-view-actions { gap: 2px; }
-.drama-workspace[data-compact-window] .drama-view-actions > button { padding: 4px 6px; font-size: 12px; }
-.drama-workspace[data-compact-window] .drama-view-tools button:has(svg),
-.drama-workspace[data-compact-window] .drama-current-canvas { width: 31px; height: 31px; padding: 0; }
-.drama-workspace[data-compact-window] :is(.drama-view-tools button, .drama-current-canvas) > span {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  padding: 0;
-  overflow: hidden;
-  clip-path: inset(50%);
-  white-space: nowrap;
-}
 .drama-workspace[data-compact-window] .drama-filters { padding: 6px var(--drama-gutter); }
-.drama-workspace[data-compact-window] .drama-scene-filter select { width: 94px; height: 30px; padding: 3px 5px; }
-.drama-workspace[data-compact-window] .drama-search { flex: 1 1 78px; height: 30px; max-width: 260px; }
-.drama-workspace[data-compact-window] .drama-filters > select { height: 30px; padding: 3px 5px; }
 .drama-empty {
   margin: auto;
   padding: 24px;
@@ -642,22 +465,7 @@
   background: var(--oxlyc-scrim);
 }
 .drama-shade[hidden] { display: none; }
-.drama-preview-conflict[open] {
-  width: min(480px, calc(100% - 32px));
-  margin: auto;
-  color: inherit;
-}
-.drama-preview-conflict::backdrop { background: var(--oxlyc-scrim); }
-.drama-preview-conflict dl {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  gap: 6px 16px;
-  margin: 0;
-}
-.drama-preview-conflict dt, .drama-preview-conflict p { color: var(--oxlyc-ink-60); }
-.drama-preview-conflict [role='alert'] { color: var(--oxlyc-danger); }
-.drama-preview-conflict dd { margin: 0; overflow-wrap: anywhere; }
-.drama-preview-conflict footer { display: flex; flex-wrap: wrap; gap: 8px; }
+.drama-workspace .drama-analysis-tasks select { width: auto; max-width: min(240px, 100%); }
 .drama-sheet {
   display: flex;
   flex-direction: column;
@@ -792,41 +600,7 @@
     min-height: 36px;
     padding-inline: 7px;
   }
-  .drama-workspace .drama-views {
-    gap: 2px 8px;
-  }
-  .drama-view-tools {
-    margin-inline-start: auto;
-    gap: 1px;
-  }
-  .drama-view-tools button {
-    padding-inline: 5px;
-  }
-  .drama-filters, .drama-scene-tools {
-    padding-block: 7px;
-    gap: 6px;
-  }
-  .drama-segments button {
-    padding-inline: 6px;
-  }
-  .drama-scene-filter select,
-  .drama-scene-tools select {
-    max-width: min(155px, 100%);
-  }
-}
-@media (max-width: 420px) {
-  .drama-workspace .drama-views {
-    align-items: flex-start;
-  }
-  .drama-workspace .drama-view-switch button {
-    gap: 4px;
-  }
-  .drama-view-tools {
-    margin-inline-start: 0;
-  }
-  .drama-filters .drama-current-canvas {
-    margin-inline-start: 0;
-  }
+  .drama-segments button { padding-inline: 6px; }
 }
 .drama-candidates { display: flex; flex-wrap: wrap; gap: 8px; }
 .drama-candidates img { display: block; width: 96px; height: 96px; object-fit: contain; }

@@ -1,9 +1,9 @@
 import { Extension } from '@tiptap/core'
-import Suggestion, { exitSuggestion } from '@tiptap/suggestion'
+import Suggestion, { exitSuggestion, SuggestionPluginKey } from '@tiptap/suggestion'
 import { ReactRenderer } from '@tiptap/react'
 import AssetMentionSuggestionList, { type MentionSuggestionItem, type MentionSuggestionListRef } from './AssetMentionSuggestionList'
 import type { PromptMentionReference } from './promptMentions'
-import { videoAssetReferenceRange } from '../../../electron/shared/assetReferenceName'
+import { onOutsideAssetPicker, positionAssetPicker } from './assetPickerPlacement'
 
 // 打 @ 唤起 suggestion(规范 §4 快捷路径)。候选由 getCandidates(query) 注入 —— 三组：
 // 「当前参考」(已在 image_ref 槽里、与发送投影同一数组) / 「画布」已出图的节点 / 「素材库」。
@@ -11,21 +11,13 @@ import { videoAssetReferenceRange } from '../../../electron/shared/assetReferenc
 // query 现在**参与过滤**(候选多了、有名字可搜)，与旧版「打 @ 即全列」不同。
 // 下拉用 ReactRenderer 渲染到 body(逃 composer overflow 裁剪)+ 向上翻转 + 视口 clamp(规范 §5 / 本会话遮挡教训)。
 
-const MARGIN = 8
-const GAP = 4
 export const ASSET_MENTION_ALLOWED_PREFIXES: string[] | null = null
 
-function positionPopup(el: HTMLElement, rect: DOMRect | null): void {
-  if (!rect) return
-  const h = el.offsetHeight || 44
-  const w = el.offsetWidth || 200
-  let top = rect.bottom + GAP
-  if (top + h > window.innerHeight - MARGIN) top = Math.max(MARGIN, rect.top - GAP - h)
-  let left = rect.left
-  if (left + w > window.innerWidth - MARGIN) left = window.innerWidth - MARGIN - w
-  left = Math.max(MARGIN, left)
-  el.style.top = `${top}px`
-  el.style.left = `${left}px`
+function keepMentionFocus(event: MouseEvent) {
+  // Clicking a tab, tile or version must not move the insertion point. Native
+  // controls, including their labels, still need their normal mouse behavior.
+  if (event.button !== 0 || !(event.target instanceof Element)) return
+  if (!event.target.closest('input, select, textarea, label, [contenteditable=true]')) event.preventDefault()
 }
 
 export function createAssetMentionSuggestion(options: {
@@ -50,46 +42,75 @@ export function createAssetMentionSuggestion(options: {
           allowSpaces: false,
           startOfLine: false,
           allow: () => options.isEnabled?.() ?? true,
-          items: ({ query, editor }): MentionSuggestionItem[] => {
-            const prefix = editor.state.doc.textBetween(0, editor.state.selection.from, '\n', '\uFFFC')
-            const section = videoAssetReferenceRange(prefix)
-            return options.getCandidates(query || '', section?.end === prefix.length)
-          },
+          // The mounted picker owns the live catalog, including late-arriving files.
           command: ({ editor, range, props }) => {
             const item = props as MentionSuggestionItem
-            // 先建立真实引用（可能被能力校验拒），拿到最终编号再插 chip；拒了就只删掉 @ 触发段、不留假引用。
+            // Only replace the typed query after a reference has been accepted.
             const reference = options.onSelect(item)
+            if (!reference) { exitSuggestion(editor.view); editor.commands.focus(); return }
             const chain = editor.chain().focus().deleteRange(range)
-            if (!reference) { chain.run(); return }
             chain.insertAssetMention(item.url, reference.index, reference.kind, reference.label).run()
           },
           render: () => {
             let renderer: ReactRenderer<MentionSuggestionListRef> | null = null
-            let el: HTMLElement | null = null
+            let clientRect: (() => DOMRect | null) | null | undefined
+            let placement: ReturnType<typeof positionAssetPicker> | undefined
+            let cleanup: (() => void) | undefined
+            const close = () => {
+              cleanup?.()
+              cleanup = undefined
+              placement = undefined
+              clientRect = undefined
+              renderer?.destroy()
+              renderer = null
+            }
             return {
               onStart: (props) => {
-                renderer = new ReactRenderer(AssetMentionSuggestionList, { props, editor: props.editor })
-                el = document.createElement('div')
-                el.style.position = 'fixed'
-                el.style.zIndex = '60'
+                close()
+                const { editor } = props
+                if (editor.isDestroyed || !SuggestionPluginKey.getState(editor.state)?.active) return
+                renderer = new ReactRenderer(AssetMentionSuggestionList, { props: { ...props, search: options.getCandidates }, editor: props.editor })
+                const el = document.createElement('div')
+                // The expanded prompt's capture listener yields Escape to this
+                // layer first, including when focus is in a picker control.
+                el.dataset.assetPickerPopover = 'mention'
                 document.body.appendChild(el)
                 el.appendChild(renderer.element)
-                positionPopup(el, props.clientRect?.() ?? null)
+                clientRect = props.clientRect
+                const tracker = positionAssetPicker(el, editor.view.dom, () => editor.isDestroyed
+                  ? null : clientRect?.() ?? editor.view.coordsAtPos(editor.state.selection.from))
+                placement = tracker
+                const dismiss = () => { if (!editor.isDestroyed) exitSuggestion(editor.view) }
+                const stop = onOutsideAssetPicker(el, dismiss)
+                el.addEventListener('mousedown', keepMentionFocus)
+                // A picker search field (or the body after closing the full asset
+                // browser) does not send keys to ProseMirror.
+                const onKey = (event: KeyboardEvent) => {
+                  if (event.key !== 'Escape' || event.isComposing || event.defaultPrevented) return
+                  if (event.target !== document.body && !(event.target instanceof Node && el.contains(event.target))) return
+                  event.preventDefault()
+                  event.stopPropagation()
+                  dismiss()
+                  if (!editor.isDestroyed) editor.commands.focus()
+                }
+                document.addEventListener('keydown', onKey)
+                cleanup = () => {
+                  document.removeEventListener('keydown', onKey)
+                  tracker.destroy()
+                  stop()
+                  el.remove()
+                }
               },
               onUpdate: (props) => {
+                clientRect = props.clientRect
                 renderer?.updateProps(props)
-                if (el) positionPopup(el, props.clientRect?.() ?? null)
+                placement?.schedule()
               },
               onKeyDown: (props) => {
-                if (props.event.key === 'Escape') { exitSuggestion(props.view); return true }
+                if (props.event.key === 'Escape') return true // Suggestion dispatches its own exit.
                 return renderer?.ref?.onKeyDown({ event: props.event }) ?? false
               },
-              onExit: () => {
-                el?.remove()
-                el = null
-                renderer?.destroy()
-                renderer = null
-              },
+              onExit: close,
             }
           },
         }),

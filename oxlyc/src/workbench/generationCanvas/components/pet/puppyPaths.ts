@@ -31,17 +31,18 @@ export function puppyHome(field: Garden, hasProp = false, near?: PetPoint): PetP
   if (!home) return
   // Flower bed radius 79, stake offset 55, button radius 16, plus 2px.
   // The entire flower bed, including the side used to call Ranran, stays live.
-  const gap = (room: number) => hasProp ? 177 : Math.max(139, Math.min(152, room - 50))
+  const gap = (room: number) => Math.max(field.size / 2 + 73,
+    hasProp ? 177 : Math.max(139, Math.min(152, room - 50)))
   const left = home.x - gap(home.x)
   const right = home.x + gap(field.width - home.x)
-  const reserved = { left, right, top: home.y - 114, bottom: home.y + 102 }
+  const reserved = { left, right, top: home.y - field.size - 16, bottom: home.y + 102 }
   let fallback: PetPoint | undefined
   for (const west of [true, false]) {
     const { bounds, blocks } = west ? ground(field, 50, 72) : ground(field, 72, 50)
     // Prefer the garden to a more distant opening on the canvas.
     bounds.left = Math.max(bounds.left, west ? left - 28 : home.x)
     bounds.right = Math.min(bounds.right, west ? home.x : right + 28)
-    bounds.top = Math.max(bounds.top, home.y - 144)
+    bounds.top = Math.max(bounds.top, home.y - field.size - 46)
     bounds.bottom = Math.min(bounds.bottom, home.y + 124)
     const spot = petLanding(bounds, [...blocks, reserved], { x: west ? left : right, y: home.y + 12 })
     if (!spot) continue

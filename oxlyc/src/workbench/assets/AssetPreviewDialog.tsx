@@ -2,12 +2,11 @@ import { useTranslation } from 'react-i18next'
 import { VideoPreviewDialog } from '../../media/VideoPreviewDialog'
 import { claimExclusiveVideoPlayback } from '../generationCanvas/nodes/videoPlaybackExclusivity'
 import { extractVideoFrameAssetToNode } from '../generationCanvas/nodes/extractVideoFrameToNode'
-import { audioAssetPaletteKey, type AssetRef } from './assetTypes'
+import type { AssetRef } from './assetTypes'
 import { ImagePreviewDialog } from '../../media/ImagePreviewDialog'
-import { AudioPreviewDialog } from '../../media/AudioPreviewDialog'
 
 // 成果与素材库复用独立的 body-portal 图片/视频预览，不依赖主画布是否挂载或可见。
-export function AssetPreviewDialog({ asset, onClose }: { asset: AssetRef; onClose: () => void }): JSX.Element {
+export function AssetPreviewDialog({ asset, onClose }: { asset: AssetRef; onClose: () => void }): JSX.Element | null {
   const { t } = useTranslation()
   const title = asset.name || ''
 
@@ -29,5 +28,5 @@ export function AssetPreviewDialog({ asset, onClose }: { asset: AssetRef; onClos
     )
   }
 
-  return <AudioPreviewDialog url={asset.renderUrl} title={title} paletteKey={audioAssetPaletteKey(asset)} onClose={onClose} />
+  return null
 }

@@ -4,7 +4,9 @@ import { archetypeForNode, referenceAssetKindForNode } from '../agent/referenceE
 import { currentArchetypeMode } from '../nodes/controls/archetypeMeta'
 import { asUrl, findNodeResultUrl, resolveReferenceUrl } from './referenceUrl'
 import { isElevenLabsVoiceSampleEdge } from '../model/elevenLabsVoiceSamples'
-import { orderedReferenceImageUrls } from '../nodes/referenceNumbering'
+import { orderedReferenceImageUrls, resolveReferencePanel } from '../nodes/referenceNumbering'
+import { selectedVendor } from './catalogTaskResolve'
+import { isDoubaoMediaVendor } from '../../../desktop/nativeMediaBridgeTypes'
 import { promptMediaEdgeInputs } from '../../../../electron/shared/promptMediaEdges'
 
 export type ResolvedGenerationReferences = {
@@ -14,10 +16,8 @@ export type ResolvedGenerationReferences = {
   pendingShotEndpoint?: boolean
   pendingMediaReference?: boolean
   /**
-   * **面板顺序**的图片 url（image_ref 槽的位置序，含边与上传）。只在档案声明了
-   * lastFrameToImageRef（6home）时给出——那时「边在前 + 上传在后」的合并顺序会与面板反序
-   * （尾帧占位边落 image_ref[1]），面板①就不是请求里的 @图1（张冠李戴）。
-   * 其余档案不给这个字段，行为一字不变。
+   * 面板中的图片位置顺序。6home 的占位边和切换到豆包前的首尾帧连线都可能
+   * 让图片位置不同于连线的创建顺序。完整输入仍保留在 referenceImages 中供上限检查。
    */
   orderedReferenceImages?: string[]
   /** Stable logical asset identity aligned to actual reference URLs. */
@@ -72,6 +72,9 @@ export function resolveGenerationReferences(
   const nodes = context.nodes || [node]
   const edges = context.edges || []
   const linked = promptMediaEdgeInputs(node, nodes, edges)
+  const vendor = selectedVendor(node)
+  const doubaoVideo = vendor === 'doubao-native-video'
+  const doubao = isDoubaoMediaVendor(vendor)
   const { nodesById, assetKindByUrl, firstNodeByResultUrl } = getGenerationReferenceNodeIndex(nodes)
   const referenceImages: string[] = []
   const styleReferenceImages: string[] = []
@@ -91,7 +94,7 @@ export function resolveGenerationReferences(
     if (sampleSource && isElevenLabsVoiceSampleEdge(sampleSource, node, edge.mode)) continue
     const sourceUrl = findNodeResultUrl(nodesById, edge.source)
     if (!sourceUrl) {
-      if (node.kind === 'video' && sampleSource && referenceAssetKindForNode(sampleSource)) pendingMediaReference = true
+      if ((node.kind === 'video' || doubao) && sampleSource && referenceAssetKindForNode(sampleSource)) pendingMediaReference = true
       continue
     }
     if (edge.mode === 'first_frame') {
@@ -147,7 +150,7 @@ export function resolveGenerationReferences(
 
   ;(node.references || []).forEach((reference) => {
     const url = asUrl(reference) || findNodeResultUrl(nodesById, reference)
-    if (node.kind === 'video' && !url) pendingMediaReference = true
+    if ((node.kind === 'video' || doubao) && !url) pendingMediaReference = true
     pushUnique(referenceImages, url)
   })
   const meta = node.meta || {}
@@ -172,13 +175,16 @@ export function resolveGenerationReferences(
     else if (kind === 'audio') referenceAudios.push(url)
     else imageReferenceImages.push(url)
   }
-  // 6home（声明 lastFrameToImageRef）：尾帧占位边落 image_ref[1]，面板按位置序显示，
-  // 而发送侧是「边在前 + 上传在后」——两者会反序，面板①就不是请求里的 @图1。
-  // 这里把**面板顺序**（image_ref 槽的位置序，含边与上传）一并带出去，发送侧改用它，
-  // 于是「面板徽标 = 文本框 chip = 请求里的 @N」逐位对齐。其余档案不产出这个字段，行为不变。
-  const orderedReferenceImages = archetypeForNode(node)?.lastFrameToImageRef
-    ? orderedReferenceImageUrls(node, nodes, edges)
-    : undefined
+  if (Array.isArray(meta.musicVideoOrder) && archetypeForNode(node)?.family === 'elevenlabs-music') {
+    const sequence = resolveReferencePanel(node, nodes, edges).slots.find(row => row.slot.slotKind === 'video_ref')
+    // Include over-cap edge inputs for the preflight check. The request builder de-duplicates direct uploads.
+    if (sequence) referenceVideos.splice(0, referenceVideos.length, ...new Set([...sequence.urls, ...referenceVideos]))
+  }
+  // 豆包把旧首尾帧图片连线显示为普通图片。沿用面板位置，同时保留完整的连线列表，
+  // 切换到上限更小的账号或型号时仍能报出超限。
+  const orderedReferenceImages = doubao && (firstFrameFromEdge || lastFrameFromEdge || relayFromVideoUrl)
+    ? resolveReferencePanel(node, nodes, edges).slots.find(row => row.slot.slotKind === 'image_ref')?.urls
+    : archetypeForNode(node)?.lastFrameToImageRef ? orderedReferenceImageUrls(node, nodes, edges) : undefined
   const referenceImageAssets = imageReferenceImages.flatMap((url) => {
     const source = firstNodeByResultUrl.get(url)
     const assetId = typeof source?.meta?.assetId === 'string' ? source.meta.assetId.trim() : ''
@@ -194,7 +200,8 @@ export function resolveGenerationReferences(
     // relay 时首帧要等抽帧填，绝不 fallback 到通用参考图（否则又冒充）。只从**图片**参考兜底（视频已分流）。
     (relayFromVideoUrl || linked.diagramEdgeIds.size ? undefined : imageReferenceImages[0]) ||
     undefined
-  const lastFrameUrl =
+  // 旧模型的尾帧也不能被接力逻辑当作新视频的首帧。
+  const lastFrameUrl = doubaoVideo ? undefined :
     lastFrameFromEdge ||
     asUrl(meta.lastFrameUrl) ||
     asUrl(meta.last_frame_url) ||

@@ -1,6 +1,8 @@
+import { turnPurpose } from './canvasTurnPurpose'
+
 export type PromptSource = 'library' | 'canvas' | 'chat'
 
-export const isRevisionStatus = (text: string) => /^(?:你)?(?:改了[吗么没]?|改(?:好|完)了[吗么没]?)[？?！!。 ]*$/u.test(text.trim())
+export const isRevisionStatus = (text: string) => /^(?:你)?(?:已经)?(?:改(?:好|完|进去)?了[吗么没]?|(?:填进去|写进去|写回|保存|加进去)了(?:吗|么|没(?:有)?)|(?:为啥|为什么|怎么)(?:还)?(?:没|没有|不)(?:改|加|写回|填进去))[？?！!。 ]*$/u.test(text.trim())
 
 /** The same named subject can occur on an asset card and in several shot prompts. */
 export function revisionSubject(text: string) {
@@ -12,7 +14,7 @@ export function revisionSubject(text: string) {
 function affirmativeRequest(text: string) {
   return text.split(/[\x60]{3}/u, 1)[0].split(/[，,。；;！!？?\n]|而是|但是/u)
     .map(part => part.trim().replace(/^(?:我说的(?:是)?|我(?:是)?(?:想|要)|请你?)/u, ''))
-    .filter(part => !/^(?:我)?(?:不是(?:要|让)?|没让你|并非|不用|无需|不需要|不要|不必|别|先[不别]|暂[不别]|don't|do not)\s*/iu.test(part))
+    .filter(part => !/^(?:我)?(?:不是(?:要|让)?|没让你|并非|不用|无需|不需要|不要|不必|不(?:再|生成|生图|出图|画|重绘|渲染|许|准)|别|先[不别]|暂[不别]|don't|do not)\s*/iu.test(part))
     .join('，')
 }
 
@@ -21,7 +23,7 @@ export function promptSource(text: string): PromptSource | undefined {
   if (/(?:我(?:贴|发|提供)的|下面|以下|这段|附件(?:里|中)?的?)(?:原文|原词|文字|提示词)|我来(?:粘?贴|提供)原词/u.test(request)
       || /[\x60]{3}[^\n]*\n[\s\S]*[\x60]{3}/u.test(text)) return 'chat'
   const library = /全剧资产|资产库|资产卡|(?:角色|人物|场景|道具)资产|资产(?:的)?(?:原词|提示词)/u.test(request)
-  const canvas = /(?:视频|镜头|图片|画布|选中)(?:节点|的?提示词)|(?:这个|该|选中的?|当前)节点|节点(?:里|上|的)?(?:原词|提示词)/u.test(request)
+  const canvas = /节点|选中|所选|(?:视频|镜头|图片|画布|选中)(?:节点|的?提示词)|(?:这个|该|选中的?|当前)节点|节点(?:里|上|的)?(?:原词|提示词)/u.test(request)
   if (library !== canvas) return library ? 'library' : 'canvas'
 }
 
@@ -43,13 +45,13 @@ export function canvasPromptRevision(text: string) {
   if (/(?:拆解?|提取)(?:一下|出)?(?:全剧|剧本|这场|本场)?(?:里|中)?的?资产/u.test(request)) return
   const media = request.replace(/(?:生图|出图|生成(?:图片?|视频)?|画图)(?:用的?|的)?提示词/gu, '提示词')
   if (/(?:出图|生图|重绘|重画|渲染|生成(?:一[张个段版幅]|新[图版]|图像|图片?|视频|成片))|(?:创建|新建|建立|添加|串联|分发).{0,12}节点|(?:generate|render|regenerate)\s+(?:an? |the )?(?:image|video|picture)/iu.test(media)) return
-  const edit = /(?:重(?:新)?写|改写|改[下好]?|修改|调整|润色|优化|重做|写回|保存|贴给我).{0,26}(?:提示词|原词|prompt)|(?:提示词|原词|prompt).{0,22}(?:重(?:新)?写|改写|改(?:下|一下|成)|修改|调整|润色|优化|写回|贴给我)|(?:rewrite|revise|edit)\s+(?:(?:the|this|that|my)\s+)?prompt/iu.test(request)
+  const edit = /(?:重(?:新)?写|改写|改[下好]?|修改|调整|润色|优化|重做|更新|翻译|写回|保存|贴给我).{0,26}(?:提示词|原词|prompt)|(?:提示词|原词|prompt).{0,22}(?:重(?:新)?写|改写|改(?:下|一下|成|为)|修改|更新|翻译|调整|润色|优化|写回|贴给我)|(?:rewrite|revise|edit)\s+(?:(?:the|this|that|my)\s+)?prompt/iu.test(request)
   const lighting = /(?:灯光|光线|照明|曝光|亮度|画面).{0,12}(?:太亮|过亮|太暗|过暗|太平|压暗|调暗|提亮)|(?:压暗|调暗|提亮).{0,10}(?:画面|灯光|光线|背景|整体)/u.test(request)
   const source = promptSource(text)
   if (!edit && !lighting && !(source && /(?:我说的是|我指的是).{0,18}(?:提示词|原词)/u.test(text))) return
-  const draft = /(?:贴给我|发给我|给我看|先看看|在聊天|只给.{0,5}(?:词|文字)|不(?:要|用|必)?(?:改动|写回|保存)|别(?:写回|保存))/u.test(text)
+  const draft = turnPurpose(text).readOnly || /(?:贴给我|发给我|给我看|先看看|在聊天|只给.{0,5}(?:词|文字)|不(?:要|用|必)?(?:改动|写回|保存)|别(?:写回|保存))/u.test(text)
   const write = !draft && (/(?:写回|保存到|应用到|更新到|改到)/u.test(request)
     || source === 'library' && /全剧资产|资产库/u.test(request) && edit
-    || source === 'canvas' && /(?:直接|请|帮我)(?:修改|更新)(?:这个|当前|选中)?节点的?提示词/u.test(request))
+    || source === 'canvas' && edit && /(?:修改|改动|更改|更新|替换|改写|改一下|改下).{0,22}(?:节点|选中|所选)|(?:节点|选中|所选).{0,25}(?:改成|改为|修改为|更新为|换成|替换|保存|写入)|(?:修改|更新|保存|写入).{0,8}(?:提示词|原词)/u.test(request))
   return { source, write }
 }

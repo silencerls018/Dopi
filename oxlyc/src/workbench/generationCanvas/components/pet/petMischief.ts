@@ -24,7 +24,7 @@ function bite(scene: NodeVisit, snack: Snack, count: number, rise: number) {
   const { card, rect, anchor, edge } = scene
   const scale = card.offsetWidth / (rect.right - rect.left)
   const top = edge === 'top'
-  const along = (top ? anchor.x - rect.left : anchor.y - GRIP_MOUTH - rise - rect.top) * scale
+  const along = (top ? anchor.x - rect.left : anchor.y - (GRIP_MOUTH + rise) * scene.actorScale - rect.top) * scale
   const length = top ? card.offsetWidth : card.offsetHeight
   // Even the widest bite (2.25 radii) must stay under the lip during
   // recoil. Limit the depth to one screen pixel at any canvas zoom.

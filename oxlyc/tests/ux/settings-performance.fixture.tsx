@@ -1,4 +1,4 @@
-import { isCanvasSetupClient, type CanvasClientSetupState, type CanvasSetupClient, type CanvasSetupSnapshot } from '../../electron/shared/canvasClientSetup'
+import { isCanvasSetupClient, type CanvasClientSetupState, type CanvasLogoutClient, type CanvasSetupClient, type CanvasSetupSnapshot } from '../../electron/shared/canvasClientSetup'
 import React from 'react'
 import { createRoot } from 'react-dom/client'
 import { MantineProvider } from '@mantine/core'
@@ -19,6 +19,7 @@ const fixture = { syncCalls: [] as string[], asyncCalls: [] as string[], writes:
 const canvasFixture = { calls: [] as Array<{ action: string; agent?: string; verify?: boolean }>, signedIn: new Set<NativeCanvasAgent>(['workbuddy', 'traedesktop']),
   installed: new Set<NativeCanvasAgent>(['workbuddy', 'qoder', 'gemini', 'doubao', 'trae', 'traedesktop']),
   advanceInstall: null as null | (() => void), failNextInstall: false, loginRegion: '',
+  codexLabel: 'a***@example.test', holdSwitchLogin: false, releaseSwitchLogin: null as null | (() => void),
   holdVersion: false, failNextVersion: false, releaseVersion: null as null | (() => void),
   updated: new Set<NativeCanvasAgent>(),
   reportLoginFailure: (client: CanvasSetupClient) => publishSetup(client, { loginError: '网页登录未完成' }),
@@ -145,6 +146,29 @@ window.oxlycDesktop = {
       if (agent === 'gemini') return { installed, authState: 'error', message: '连接验证失败（隔离测试）' }
       if (agent === 'trae') return { installed, authState: 'verified', modelCount: 0, message: '已登录，但模型列表暂不可用（隔离测试）' }
       return { installed, resolvedPath, authState: canvasFixture.signedIn.has(agent) ? 'verified' : 'required', modelCount: canvasFixture.signedIn.has(agent) ? 3 : 0, message: '' }
+    },
+    accountInfo: async (agent: NativeCanvasAgent) => {
+      canvasFixture.calls.push({ action: 'accountInfo', agent })
+      return agent === 'codex' && canvasFixture.signedIn.has(agent)
+        ? { canLogout: true, label: canvasFixture.codexLabel } : { canLogout: false }
+    },
+    logout: async (agent: CanvasLogoutClient, action: 'logout' | 'switch') => {
+      canvasFixture.calls.push({ action, agent })
+      publishSetup(agent, { signingOut: true })
+      canvasFixture.signedIn.delete(agent)
+      publishSetup(agent, { loginError: undefined, changed: { revision: setupSnapshot.revision + 1, action: 'logout' } })
+      publishSetup(agent, { signingOut: false })
+      if (action === 'switch') {
+        publishSetup(agent, { signingIn: true })
+        if (canvasFixture.holdSwitchLogin) await new Promise<void>(resolve => {
+          canvasFixture.releaseSwitchLogin = () => { canvasFixture.holdSwitchLogin = false; resolve() }
+        })
+        canvasFixture.codexLabel = 'b***@example.test'
+        canvasFixture.signedIn.add(agent)
+        publishSetup(agent, { installed: true, changed: { revision: setupSnapshot.revision + 1, action: 'login' } })
+        publishSetup(agent, { signingIn: false })
+      }
+      return { ok: true, signedOut: true }
     },
     login: async (agent: NativeCanvasAgent, region?: string) => {
       canvasFixture.calls.push({ action: 'login', agent })

@@ -1,12 +1,14 @@
 import { z } from 'zod'
 import { CanvasOperationRejected } from './canvasOperationRejected'
+import { canvasEditTargets, pendingCanvasEditTargets } from './canvasEditTargets'
 
 export const CANVAS_INTENT_TOOL = 'oxlyc_resolve_canvas_request'
 export const CANVAS_INTENT_METHOD = 'canvas.resolveRequest'
-const effects = ['layout', 'create', 'edit', 'connect', 'delete', 'generate', 'install'] as const
+const effects = ['layout', 'create', 'edit', 'connect', 'delete', 'generate', 'install', 'navigate'] as const
 export type CanvasEffect = typeof effects[number]
 const effectLabels: Record<CanvasEffect, string> = {
   layout: '整理布局', create: '新建内容', edit: '修改内容', connect: '调整连线', delete: '删除', generate: '生成媒体', install: '安装 Skill',
+  navigate: '切换视图或选择节点',
 }
 
 const intent = z.object({
@@ -25,7 +27,7 @@ export const canvasIntentTool = {
     userQuote: { type: 'string', description: '支持这项操作的本轮用户原话节选。简短续接可引用本轮答复，结合上文理解。' },
     target: { type: 'string', description: '用作品中的名称说明实际对象及范围。' },
     effects: { type: 'array', minItems: 1, uniqueItems: true, items: { type: 'string', enum: [...effects] },
-      description: '仅列任务需要的动作。layout 排版分组，create 新建或复制，edit 修改或保存，connect 连线，delete 删除，generate 正式生成媒体，install 安装。' },
+      description: '仅列任务需要的动作。layout 排版分组，create 新建或复制，edit 修改或保存，connect 连线，delete 删除，generate 正式生成媒体，install 安装。仅切换分类、选中节点、调整视野时用 navigate，已核对的任务无需另加 navigate。' },
     nodeIds: { type: 'array', items: { type: 'string' }, description: '仅操作指定已有节点时传已核实的全部节点 ID。整画布、子项目、资产卡或需要后续新建节点的任务可省略。' },
   }, required: ['userQuote', 'target', 'effects'] },
   build: ({ projectId, ...args }: Record<string, unknown>) => ({ projectId, ...intent.parse(args) }),
@@ -67,8 +69,15 @@ export function canvasActionEffects(method: string, params: Row): CanvasEffect[]
     case 'canvas.setPrompt': return ['edit']
     case 'canvas.deleteNodes': case 'canvas.deleteSubprojects': return ['delete']
     case 'generate': return ['generate']
+    case 'generation.task': return params.action === 'deliver' ? ['edit'] : []
     case 'canvas.installSkill': return ['install']
-    case 'canvas.control': return action === 'get_view' || action === 'list_categories' ? [] : action === 'undo' || action === 'redo' ? ['edit'] : ['layout']
+    case 'canvas.control': {
+      switch (params.action) {
+        case 'get_view': case 'list_categories': return []
+        case 'select': case 'switch_category': case 'set_view': case 'fit_view': return ['navigate']
+        default: return ['edit']
+      }
+    }
     case 'canvas.scene': {
       if (action !== 'place') return []
       const request = row(params.request)
@@ -86,15 +95,11 @@ export function canvasActionEffects(method: string, params: Row): CanvasEffect[]
 /** Under a named-node plan, only calls whose actual destination can be checked may write. */
 export function existingCanvasTargets(method: string, params: Row): string[] {
   switch (method) {
-    case 'canvas.setPrompt': return ids([params.nodeId])
+    case 'generation.task': case 'canvas.setPrompt': return ids([params.nodeId])
     case 'canvas.deleteNodes': return ids(params.nodeIds)
     case 'canvas.control': return params.action === 'select' ? ids(params.nodeIds) : []
     case 'canvas.connect': return rows(params.connections).flatMap(link => ids([link.source, link.target]))
-    case 'canvas.edit': return rows(params.operations).flatMap(op => {
-      if (op.type === 'organize_by_category') return ['']
-      const targets = [...ids([op.nodeId]), ...ids(op.nodeIds)]
-      return targets.length ? targets : ['']
-    })
+    case 'canvas.edit': return canvasEditTargets(params, rows(params.operations))
     case 'canvas.scene': {
       const request = row(params.request)
       return [...ids(request.nodeIds), ...rows(request.drafts).map(draft =>
@@ -109,7 +114,9 @@ export function existingCanvasTargets(method: string, params: Row): string[] {
 export function assertReviewedCanvasEffects(plan: CanvasRequestIntent | undefined, method: string, params: Row): boolean {
   const needed = canvasActionEffects(method, params)
   if (!needed.length) return false
-  if (!plan || needed.some(effect => !plan.effects.includes(effect)))
+  // View controls can assist an already reviewed task. Their own grant never
+  // authorizes graph edits, moving nodes, undo or redo.
+  if (!plan || needed.some(effect => effect !== 'navigate' && !plan.effects.includes(effect)))
     throw new CanvasOperationRejected(`尚未核对本次操作（${needed.join('、')}）。请先用 ${CANVAS_INTENT_TOOL} 核对用户所要的结果、对象和范围。不能从对话或画布确定时，用 oxlyc_ask_user 列出具体选项并等待。本次操作未执行。`, 'review_required', plan)
   return true
 }
@@ -123,6 +130,8 @@ export function assertReviewedCanvasTargets(plan: CanvasRequestIntent | undefine
 
 export function assertReviewedCanvasAction(plan: CanvasRequestIntent | undefined, method: string, params: Row): void {
   if (!assertReviewedCanvasEffects(plan, method, params) || method === 'canvas.addNodes') return
+  if (method === 'canvas.control' && canvasActionEffects(method, params).includes('navigate') && params.action !== 'select') return
+  if (method === 'canvas.edit' && pendingCanvasEditTargets(params)) return
   assertReviewedCanvasTargets(plan, existingCanvasTargets(method, params))
 }
 

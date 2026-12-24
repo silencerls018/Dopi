@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { currentSceneName, switchCanvasScene } from './helpers/canvasScenes.mjs'
 import { createRequire } from 'node:module'
 
 const projectId = 'drama-ui-test'
@@ -112,10 +113,8 @@ export async function verifyCanvasImagePlacement({ app, page, fixture, native, p
   assert.deepEqual(oldFinal.position, { x: 300, y: 450 })
   await candidate.getByRole('button', { name: '查看画布', exact: true }).click()
   await page.locator('[data-node-id="' + first.id + '"][data-selected="true"]').first().waitFor()
-  const switcher = page.locator('.canvas-scene-switcher__trigger')
-  await switcher.hover()
-  await page.locator('.canvas-scene-menu').getByRole('menuitem', { name: '1-2', exact: true }).click()
-  await page.locator('.canvas-scene-switcher__name').filter({ hasText: '1-2' }).waitFor()
+  await switchCanvasScene(page, 1, '1-2')
+  await currentSceneName(page).filter({ hasText: '1-2' }).waitFor()
   if (!native) {
     await entry.click()
     if (!await candidate.isVisible()) await details()

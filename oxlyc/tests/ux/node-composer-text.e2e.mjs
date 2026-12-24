@@ -1,3 +1,4 @@
+/* global window, document, NodeFilter, getComputedStyle */
 import assert from 'node:assert/strict'
 import path from 'node:path'
 import { withProductionFixture } from './productionFixture.mjs'
@@ -124,7 +125,7 @@ await withProductionFixture('tests/ux/inline-node-composer.fixture.tsx', 'node-c
     window.inlineTest.zoom(1)
     const store = window.inlineTest.canvas.getState(), node = store.nodes.find(n => n.id === 'node-0')
     const mentions = referenceImageUrls.map(url => `@[asset:${encodeURIComponent(url)}]`).join(' ')
-    store.updateNode(node.id, { prompt: `镜头1 / Shot 1\n细雨落在屋檐。\n\n动作与表演：\n角色看向 ${mentions}\n`,
+    store.updateNode(node.id, { prompt: `镜头01｜0–3秒\n细雨落在屋檐。\n\n- 表演：\n角色看向 ${mentions}\n`,
       meta: { ...node.meta, referenceImageUrls, referenceVideoUrls: [], referenceAudioUrls: [] } })
   }, referenceUrls)
   const formatting = async selector => node.locator(selector).evaluate(element => ({
@@ -143,6 +144,9 @@ await withProductionFixture('tests/ux/inline-node-composer.fixture.tsx', 'node-c
       const mention = mentions.nth(index)
       const thumb = await mention.locator('img').boundingBox()
       assert.deepEqual([thumb.width, thumb.height], [thumbSize, thumbSize], 'All inline thumbnails stay the same square size')
+      // Scrolling the prompt dismisses a hover preview. Finish scrolling before entering the chip.
+      await page.mouse.move(5, 5)
+      await mention.scrollIntoViewIfNeeded()
       await mention.hover()
       const fits = await page.locator(`[data-asset-hover-preview="image"] img[src="${url}"]`).evaluate(async image => {
         await image.decode()

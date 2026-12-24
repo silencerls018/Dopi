@@ -333,9 +333,9 @@ it('links a generic blocking mention only to its own shot; manual search can sti
       currentLabel:()=>'',insideAssetSection:true}).some(row=>row.url===url)).toBe(true)
     expect(buildMentionCandidates({ target, nodes: graph().nodes, edges: graph().edges, libraryAssets: [file], query: '站位', currentLabel: () => '' })).toEqual([])
   }
-  // The same drawing remains usable when making another image.
+  // An image node can explicitly choose either version of the drawing.
   expect(buildMentionCandidates({ target: { ...video, kind: 'image' }, nodes: [diagram], edges: [], libraryAssets: [],
-    query: '站位', currentLabel: () => '' }).map(row => row.url)).toEqual([url])
+    query: '站位', currentLabel: () => '' }).map(row => row.url)).toEqual([url, old])
 })
 
 it('retains previously saved ordinary edges and fixed file mentions alongside a different same-named image', () => {
@@ -514,7 +514,7 @@ describe('video reference selection across numbered canvases', () => {
   const files = dramaReferenceAssets('proj', looks)
   const projectAssets = files.map(f => ({ id: f.id, kind: f.kind, name: f.name, url: f.renderUrl, dramaAsset: f.dramaAsset }))
 
-  it('links a unique approved role across scenes while leaving multiple approved looks for manual selection', () => {
+  it('offers even a single out-of-scene final only after a click and waits for an explicit choice', () => {
     const role = 'Elena Ross'
     const target = { ...video, prompt: '@' + role }
     const dress = { ...look('dress', role, ['1-2']), roleNames: [role], aliases: [] }
@@ -541,6 +541,13 @@ describe('video reference selection across numbered canvases', () => {
     expect(scope([here, approved]).get(role)).toEqual(new Set([here.id]))
     expect(scope([dress]).get(role)?.size).toBe(0)
     reconcileCanvasMagicReferences(single, true, true, scope([approved]))
+    expect(graph().edges).toHaveLength(0)
+    expect(graph().nodes[0].prompt).toBe(target.prompt)
+    const [outside] = manualReferenceIntents(target, [target], [], candidates, scope([approved]), 'proj')
+    expect(offersReferenceChoice(outside)).toBe(true)
+    expect(outside.candidates.map(row => row.url)).toEqual([approved.imageUrl])
+    expect(manualLinkCandidate(outside)).toBeUndefined()
+    expect(applyMagicReferences(target.id, [outside]).connected).toBe(1)
     expect(graph().edges).toHaveLength(1)
     expect(magicBindings(graph().nodes[0]).map(row => row.url)).toEqual([approved.imageUrl])
   })

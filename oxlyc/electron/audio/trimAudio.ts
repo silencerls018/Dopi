@@ -11,7 +11,7 @@ import { resolveFfmpegPath } from '../export/ffmpegPath'
 // This resolver handles local project URLs and bounded remote downloads for any media type.
 import { resolveVideoLocalPath as resolveMediaLocalPath } from '../video/extractVideoFrame'
 import { runFfmpegProcess } from '../video/runFfmpegProcess'
-import type { AudioTrimInput, AudioTrimResult } from './audioTrimContract'
+import { DEFAULT_TRIM_AUDIO_TAG, type AudioTrimInput, type AudioTrimResult } from './audioTrimContract'
 
 export async function trimAudio(input: AudioTrimInput, signal?: AbortSignal): Promise<AudioTrimResult> {
   if (!input || typeof input.projectId !== 'string' || typeof input.sourceUrl !== 'string'
@@ -55,13 +55,12 @@ export async function trimAudio(input: AudioTrimInput, signal?: AbortSignal): Pr
     published = moveAssetFile(projectId, output, name, 'audio/wav', {
       kind: 'imported', source: 'audio-trim', trimStartSeconds: start, trimEndSeconds: Math.min(end, duration),
     }) as LocalAssetRecord
-    if (input.audioTag === 'music' || input.audioTag === 'voice' || input.audioTag === 'sound') {
-      // Match the library's URL identity: a stable media key for managed projects, a path for older ones.
-      const target = parseOxlycLocalAssetUrl(published.data.url)
-      if (target?.projectId !== projectId) throw new Error('Invalid trimmed audio location')
-      patchAudioClassifications({ projectId, updates: { [target.relativePath]: input.audioTag } })
-      broadcastAssetsUpdated(projectId)
-    }
+    // Match the library's URL identity: a stable media key for managed projects, a path for older ones.
+    const target = parseOxlycLocalAssetUrl(published.data.url)
+    if (target?.projectId !== projectId) throw new Error('Invalid trimmed audio location')
+    const tag = input.audioTag === 'music' || input.audioTag === 'sound' ? input.audioTag : DEFAULT_TRIM_AUDIO_TAG
+    patchAudioClassifications({ projectId, updates: { [target.relativePath]: tag } })
+    broadcastAssetsUpdated(projectId)
     return { url: published.data.url, name: published.name, durationSeconds: result.durationSeconds }
   } catch (error) {
     // Only roll back the file created by this call, never its source or other assets.

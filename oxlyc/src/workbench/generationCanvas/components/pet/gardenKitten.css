@@ -1,0 +1,98 @@
+.garden-kitten, .garden-kitten * { pointer-events: none; user-select: none; }
+.garden-kitten { position: absolute; inset: 0; overflow: hidden; }
+.garden-kitten [data-kitten] {
+  position: absolute;
+  left: -33px;
+  top: -52px;
+  width: 66px;
+  height: 52px;
+  transform-origin: 50% 100%;
+}
+.kitten-facing, .kitten-body { position: absolute; inset: 0; transform-origin: 50% 100%; }
+[data-kitten][data-right] .kitten-facing { transform: scaleX(-1); }
+.kitten-drawing {
+  display: none;
+  position: absolute;
+  left: 50%;
+  bottom: 0;
+  transform: translateX(-50%);
+  filter: drop-shadow(0 1px 1.6px #45162285);
+}
+[data-kitten][data-pose="rest"] .kitten-drawing:nth-child(1) { display: block; width: 69px; height: 46px; bottom: -7px; }
+[data-kitten][data-pose="startled"] .kitten-drawing:nth-child(2) { display: block; width: 58px; height: 50px; bottom: -1px; }
+[data-kitten][data-pose="jump"] .kitten-drawing:nth-child(3) { display: block; width: 76px; height: 44px; }
+[data-kitten][data-pose="cuddle"] .kitten-drawing:nth-child(4) { display: block; width: 64px; height: 48px; bottom: -1px; }
+.kitten-body::before {
+  content: "";
+  position: absolute;
+  bottom: -3px;
+  left: 6px;
+  width: 50px;
+  height: 8px;
+  background: radial-gradient(ellipse, #381c3866, transparent 72%);
+}
+[data-kitten][data-pose="jump"] .kitten-body::before { display: none; }
+/* The outstretched forepaw is at (2,24) in the 76 × 44 leap drawing.
+   Pivot on that contact, including while the hind legs swing underneath. */
+[data-kitten][data-trick="slide"] .kitten-body { transform-origin: -3px 32px; transform: translate(36px,20px) rotate(86deg); }
+[data-kitten][data-trick="slide"] .kitten-facing::after {
+  content: "";
+  position: absolute;
+  width: 11px;
+  height: 16px;
+  left: 27.5px;
+  top: 44px;
+  background: white;
+  filter: drop-shadow(0 0 2px #ffb15c);
+  clip-path: polygon(50% 0,62% 39%,100% 50%,62% 60%,50% 100%,38% 60%,0 50%,38% 39%);
+  animation: kitten-sparkle .28s ease-in-out infinite alternate;
+}
+.kitten-scratch {
+  position: absolute;
+  display: none;
+  width: 20px;
+  overflow: visible;
+  filter: drop-shadow(0 0 2px #ffc07388);
+}
+.kitten-scratch[data-visible] { display: block; }
+.kitten-facing > :is(svg, .kitten-zzz, i) { position: absolute; display: none; }
+.kitten-heart { width: 15px; top: -3px; left: 2px; }
+.kitten-zzz {
+  top: -5px;
+  right: 8px;
+  color: #ffedce;
+  text-shadow: 0 1px 3px #633234, 0 0 2px #986078;
+  font: 800 14px/1 system-ui;
+}
+.kitten-zzz small { position: relative; bottom: 6px; left: 2px; font-size: 10px; }
+.kitten-yarn { width: 27px; left: -15px; bottom: -1px; filter: drop-shadow(0 2px 1px #361b335c); }
+.kitten-flutter { width: 18px; left: -3px; top: 0; filter: drop-shadow(0 1px 2px #9c5368); }
+.kitten-glow { left: 6px; bottom: -2px; width: 5px; height: 5px; border-radius: 50%; background: #fffce5; box-shadow: 0 0 3px 1px #ffc5a7, 0 0 9px 2px #fc9c44; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .garden-kitten:not([data-still]) [data-kitten]:not([data-pose="jump"]) .kitten-body { animation: kitten-breathe 3.7s ease-in-out infinite; }
+  [data-kitten][data-trick="purr"] .kitten-heart { display: block; animation: kitten-love 1.7s ease-out infinite; }
+  [data-kitten][data-trick="sleep"] .kitten-zzz { display: block; animation: kitten-nap 3.4s ease-in-out infinite; }
+  [data-kitten][data-trick="yarn"] .kitten-yarn { display: block; animation: kitten-swat 2.4s ease-in-out infinite; }
+  [data-kitten][data-trick="butterfly"] .kitten-flutter { display: block; animation: kitten-flutter 4.5s ease-in-out infinite, kitten-wings .18s ease-in-out infinite alternate; }
+  [data-kitten][data-trick="fish"] .kitten-glow { display: block; animation: kitten-fish 3.6s ease-in-out infinite; }
+  [data-kitten][data-trick="slide"] .kitten-free-paw { transform-origin: 208px 259px; animation: kitten-flail .66s ease-in-out infinite; }
+  [data-kitten][data-trick="knead"] .kitten-paw { animation: kitten-knead 1.12s ease-in-out infinite; }
+  [data-kitten][data-trick="knead"] .kitten-paw + .kitten-paw { animation-delay: -.56s; }
+  [data-kitten]:is([data-trick="yarn"], [data-trick="butterfly"], [data-trick="swat"]) .kitten-foreleg {
+    transform-origin: 137px 285px;
+    animation: kitten-tap 2.4s ease-in-out infinite;
+  }
+}
+.garden-kitten[data-still] * { animation: none; }
+@keyframes kitten-flail { 0%,100% { transform: rotate(-8deg); } 55% { transform: rotate(-31deg); } }
+@keyframes kitten-knead { 50% { transform: translate(0,-39px); } }
+@keyframes kitten-tap { 15%, 55% { transform: rotate(0); } 22% { transform: rotate(24deg); } 31% { transform: rotate(-33deg); } }
+@keyframes kitten-breathe { 54% { transform: scale(.995,1.032); } }
+@keyframes kitten-sparkle { to { transform: scale(.55) rotate(32deg); } }
+@keyframes kitten-love { 0%,100% { opacity: 0; } 24%,56% { opacity: 1; } to { transform: translate(-4px,-14px) rotate(-16deg); } }
+@keyframes kitten-nap { 0%,100% { opacity: 0; } 38%,62% { opacity: 1; } to { transform: translate(5px,-10px) rotate(12deg); } }
+@keyframes kitten-swat { 0%,27%,100% { transform: translateX(7px); } 44% { transform: translate(-10px,-6px) rotate(-64deg); } 60% { transform: translateX(-15px) rotate(-85deg); } }
+@keyframes kitten-wings { to { scale: .38 1; } }
+@keyframes kitten-flutter { 25% { transform: translate(-10px,12px) rotate(-18deg); } 60% { transform: translate(9px,-9px) rotate(21deg); } 85% { transform: translate(2px,-6px); } }
+@keyframes kitten-fish { from { opacity: 0; transform: translateX(-11px); } 20%,45% { opacity: 1; transform: translateX(5px); } 55% { opacity: .5; } 75%,to { opacity: 0; transform: translateX(32px); } }

@@ -14,6 +14,11 @@ function model(modelKey: string, vendorKey: string, archetypeId?: string, kind: 
 }
 
 describe('vendorIsUsable —「能用」由 hasApiKey 派生，不只看 enabled', () => {
+  it('ElevenLabs 只检查当前选中的连接方式', () => {
+    expect(vendorIsUsable(vendor('elevenlabs', { elevenCli: 'connected', hasApiKey: false }))).toBe(true)
+    expect(vendorIsUsable(vendor('elevenlabs', { elevenCli: 'disconnected', hasApiKey: true }))).toBe(false)
+    expect(vendorIsUsable(vendor('elevenlabs', { elevenCli: 'connected', enabled: false }))).toBe(false)
+  })
   it('启用 + 有 key → 可用', () => expect(vendorIsUsable(vendor('kie'))).toBe(true))
   it('启用 + 无 key（断开后）→ 不可用', () => expect(vendorIsUsable(vendor('kie', { hasApiKey: false }))).toBe(false))
   it('禁用 → 不可用', () => expect(vendorIsUsable(vendor('kie', { enabled: false }))).toBe(false))

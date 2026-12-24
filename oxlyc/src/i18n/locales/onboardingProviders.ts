@@ -505,7 +505,21 @@ export const zhOnboardingProviders = {
   sixhome: {
     name: '6home',
     syncModels: '同步 6home 模型',
-    synced: '已同步 {{image}} 个生图模型和 {{video}} 个视频模型。',
+    synced: '本次从官网读取了 {{image}} 个生图模型、{{video}} 个视频模型。',
+    syncing: '正在读取官网模型和参数…',
+    added: '新增 {{names}}。',
+    imageFailed: '生图列表读取失败，已保留原列表。',
+    videoFailed: '视频列表读取失败，已保留原列表。',
+    skipped: '有 {{number}} 个模型参数不完整或标识冲突，已跳过。',
+    unverified: '连接待确认',
+    retry: '重新检查连接',
+    notSaved: '已登录，但系统暂时无法加密保存密码，本次仅保留会话。',
+    issue: {
+      unavailable: '暂时无法连接 6home，原有模型已保留。请检查网络后重试。',
+      locked: '无法读取已保存的密码。请解锁系统钥匙串后重试，或重新登录。',
+      rejected: '6home 未接受已保存的登录信息，自动续登已暂停。请重新登录。',
+      unconfirmed: '6home 登录后仍返回登录页。请稍后重试或重新登录。',
+    },
     subtitle: '视频（PixVerse / Seedance / Kling / Veo）+ 生图（GPT Image / Nano Banana / Seedream / Kling Image）',
     status: {
       loginRequired: '待登录',
@@ -524,7 +538,7 @@ export const zhOnboardingProviders = {
     logout: '退出登录',
     logoutSuccess: '已退出 6home 登录',
     loggedInTitle: '已登录 6home',
-    loggedInRemembered: '已记住账号密码，掉线后会自动重新登录。',
+    loggedInRemembered: '已保存登录信息。会话过期后会在启动、检查连接或使用时尝试自动登录。',
     loggedInSessionOnly: '仅保留本次会话，掉线后需要重新登录。',
     mode: {
       label: '连接方式',
@@ -1309,7 +1323,21 @@ export const enOnboardingProviders = {
   sixhome: {
     name: '6home',
     syncModels: 'Sync 6home models',
-    synced: 'Synced {{image}} image models and {{video}} video models.',
+    synced: 'Read {{image}} image models and {{video}} video models from 6home.',
+    syncing: 'Checking models and settings on 6home…',
+    added: 'Added {{names}}.',
+    imageFailed: 'Could not load image models. Kept the previous list.',
+    videoFailed: 'Could not load video models. Kept the previous list.',
+    skipped: 'Skipped {{number}} models with missing settings or conflicting IDs.',
+    unverified: 'Connection unverified',
+    retry: 'Check connection again',
+    notSaved: 'Signed in for this session. The system could not securely save your password.',
+    issue: {
+      unavailable: 'Could not connect to 6home. Your models are still available. Check your connection and retry.',
+      locked: 'Could not access the saved password. Unlock the system keychain and retry or sign in again.',
+      rejected: '6home rejected your saved sign-in. Automatic sign-in is paused. Please sign in again.',
+      unconfirmed: '6home still shows the sign-in page. Retry later or sign in again.',
+    },
     subtitle: 'Video (PixVerse / Seedance / Kling / Veo) + image generation (GPT Image / Nano Banana / Seedream / Kling Image)',
     status: {
       loginRequired: 'Sign-in required',
@@ -1328,7 +1356,7 @@ export const enOnboardingProviders = {
     logout: 'Sign out',
     logoutSuccess: 'Signed out of 6home',
     loggedInTitle: 'Signed in to 6home',
-    loggedInRemembered: 'The account is remembered, so a dropped session signs itself back in.',
+    loggedInRemembered: 'Saved sign-in. Dopi will try to reconnect at startup, on a connection check, or when needed.',
     loggedInSessionOnly: 'Only this session is kept. Sign in again if the session drops.',
     mode: {
       label: 'Connection mode',

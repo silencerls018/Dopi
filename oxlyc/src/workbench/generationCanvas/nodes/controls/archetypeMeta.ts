@@ -234,7 +234,9 @@ export function hasArchetypeArrayReferences(
   archetype: ModelArchetype,
 ): boolean {
   const mode = currentArchetypeMode(archetype, meta)
-  return archetypeModeArraySlots(mode).some((slot) => readArchetypeArray(meta, slot.metaKey).length > 0)
+  return archetypeModeArraySlots(mode).some((slot) => readArchetypeArray(meta, slot.metaKey).length > 0 ||
+    (slot.accept === 'image' && archetype.automaticReferenceModeId === mode.id &&
+      typeof meta?.referenceImageUrl === 'string' && meta.referenceImageUrl.trim().length > 0))
 }
 
 /**

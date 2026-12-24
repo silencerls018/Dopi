@@ -8,6 +8,7 @@ export const doubaoSkillResourceTool: CanvasMcpTool = { name: 'oxlyc_read_skill_
   description: '只读本条消息选中 Skill 包内的 UTF-8 文本。path="." 列出参考文件；其他 path 为包内相对路径，可分页读取。不能执行脚本或访问包外文件。',
   inputSchema: { type: 'object', properties: { path: { type: 'string' }, offset: { type: 'integer', minimum: 0 }, limit: { type: 'integer', minimum: 1, maximum: 32768 } }, required: ['path'], additionalProperties: false } }
 const MAX_FILE_BYTES = 2 * 1024 * 1024
+export class NonTextSkillResource extends Error {}
 const textResult = (value: unknown): CanvasMcpResult => ({ content: [{ type: 'text', text: JSON.stringify(value) }] })
 
 export function readDoubaoSkillResource(skills: ReadonlyArray<Pick<PreparedNativeCanvasSkill, 'path'>>, args: Record<string, unknown>): CanvasMcpResult {
@@ -43,7 +44,7 @@ export function readDoubaoSkillResource(skills: ReadonlyArray<Pick<PreparedNativ
     walk(file, requested === '.' ? '' : requested + '/')
     return textResult({ files: entries, scriptsExecutable: false })
   }
-  if (!stat.isFile() || stat.size > MAX_FILE_BYTES) throw new Error('Skill 资源只支持 2 MiB 以内的文本文件')
+  if (!stat.isFile() || stat.size > MAX_FILE_BYTES) throw new NonTextSkillResource('Skill 资源只支持 2 MiB 以内的文本文件')
   const offset = args.offset ?? 0, limit = args.limit ?? 16_384
   if (!Number.isSafeInteger(offset) || Number(offset) < 0 || !Number.isSafeInteger(limit) || Number(limit) < 1 || Number(limit) > 32768) throw new Error('Skill 资源分页参数无效')
   // Open without following a final symlink; validate the handle again before reading.
@@ -53,8 +54,8 @@ export function readDoubaoSkillResource(skills: ReadonlyArray<Pick<PreparedNativ
     if (!info.isFile() || info.size > MAX_FILE_BYTES) throw new Error('Skill 资源文件在读取前发生变化')
     let content: string
     try { content = new TextDecoder('utf-8', { fatal: true }).decode(fs.readFileSync(fd)) }
-    catch { throw new Error('该 Skill 资源不是 UTF-8 文本；豆包画布接入不能读取二进制附件') }
-    if (content.includes('\0')) throw new Error('该 Skill 资源不是文本；不能作为文本提供给豆包')
+    catch { throw new NonTextSkillResource('该 Skill 资源不是 UTF-8 文本。请选择文本参考文件。') }
+    if (content.includes('\0')) throw new NonTextSkillResource('该 Skill 资源不能作为文本读取。')
     const end = Math.min(content.length, Number(offset) + Number(limit))
     return textResult({ path: requested, content: content.slice(Number(offset), end), totalCharacters: content.length,
       offset, complete: end >= content.length, ...(end < content.length ? { nextOffset: end } : {}), scriptsExecutable: false })

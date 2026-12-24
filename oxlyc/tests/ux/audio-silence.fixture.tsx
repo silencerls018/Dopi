@@ -53,7 +53,7 @@ window.oxlycDesktop = {
 export function AudioSilenceFixture() {
   const [open, setOpen] = React.useState(true)
   return open ? <AudioTrimDialog projectId="audio-test"
-    asset={{ id: 'take-1', name: '湖边对白', kind: 'audio', audioTag: 'voice', renderUrl: url,
+    asset={{ id: 'take-1', name: '湖边对白', kind: 'audio', audioTag: 'sound', renderUrl: url,
       source: 'canvas', origin: { source: 'canvas', nodeId: 'take-1' } }}
     onSaved={() => { audit.saved++ }} onClose={() => setOpen(false)} /> : null
 }

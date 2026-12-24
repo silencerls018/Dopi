@@ -2,7 +2,7 @@ import fs from 'node:fs/promises'
 import path from 'node:path'
 import { resolveMediaPath } from '../assets/managedMedia'
 import { CANVAS_ATTACHMENT_FILE_MAX_BYTES, CANVAS_ATTACHMENT_VIDEO_MAX_BYTES, isCanvasDocument, type CanvasAssistantAttachment } from '../shared/canvasAttachments'
-import { isScriptTextDocument, isWebDocument, SCRIPT_FILE_EXTENSIONS } from '../shared/scriptFiles'
+import { isScriptTextDocument, isSubtitleDocument, isWebDocument, SCRIPT_FILE_EXTENSIONS } from '../shared/scriptFiles'
 import { extractTextFromBytes } from '../files/extractText'
 import { assertCanvasAssistantTurn, resolveCanvasAssistantAttachment } from './canvasAssistantScope'
 import { canvasAttachmentResult, type CanvasAttachmentResult, type CanvasAttachmentContent } from './canvasAttachmentResult'
@@ -146,7 +146,10 @@ export async function readCanvasChatAttachment(params: Record<string, unknown>, 
     }
     const scriptFormat = isWebDocument(documentName, contentType) ? 'html' : isScriptTextDocument(documentName, contentType) ? 'text' : undefined
     const ext = path.extname(documentName).slice(1).toLowerCase()
-    const scriptReader = !archive && SCRIPT_FILE_EXTENSIONS.includes(ext) &&
+    // Only script analysis wants dialogue alone. Page chat subtitles over the
+    // original decoded text so timestamps, cue IDs and layout survive editing.
+    const subtitle = isSubtitleDocument(documentName, contentType)
+    const scriptReader = !archive && !subtitle && SCRIPT_FILE_EXTENSIONS.includes(ext) &&
       !['docx', 'pdf', 'txt', 'text', 'md', 'markdown', 'screenplay', 'fountain', 'csv', 'tsv', 'html', 'htm', 'xhtml'].includes(ext)
     let text: string | null
     if (scriptReader) {
@@ -168,6 +171,7 @@ export async function readCanvasChatAttachment(params: Record<string, unknown>, 
     const end = Math.min(text.length, Number(offset) + Number(limit))
     return finish({ kind: 'document', ...(archive ? { archiveEntry: documentName } : {}), offset, totalCharacters: text.length, text: text.slice(Number(offset), end),
       ...(scriptFormat === 'html' ? { note: '仅提取网页静态正文，未执行脚本或加载外部内容。' }
+        : subtitle ? { note: '字幕原文，未过滤时间码或序号。校对台词时沿用原时间轴，不能凭空补时间码。' }
         : /\.pdf$/i.test(documentName) || contentType === 'application/pdf' ? { note: '仅提取 PDF 文字层，未查看页面图像或进行 OCR；扫描页和插图中的文字可能不在结果中。' } : {}),
       complete: end === text.length, ...(end < text.length ? { nextOffset: end, instruction: '尚未读完整份文档，继续按 nextOffset 分页读取。' } : {}) })
   } finally { clearTimeout(timer); leaseSignal.removeEventListener('abort', abort) }

@@ -11,13 +11,19 @@ export function ConnectionStyleSample({ art }: { art: ConnectionStyle }) {
     const ctx = canvas?.getContext('2d')
     if (!canvas || !ctx) return
     const draw = () => {
-      const w = canvas.clientWidth, h = canvas.clientHeight
-      if (!w || !h) return
+      const width = canvas.clientWidth, height = canvas.clientHeight
+      if (!width || !height) return
       const scheme = getComputedStyle(canvas).colorScheme
-      canvas.width = w * 2
-      canvas.height = h * 2
-      ctx.scale(2, 2)
-      const curve = { startX: 5, startY: h * .71, endX: w - 5, endY: h * .29, bend: w * .39 }
+      canvas.width = width * 2
+      canvas.height = height * 2
+      // The film brush sheds its branches on short paths. Fit a complete
+      // discharge in the swatch even in the narrowest settings layout.
+      const film = art === 'plasmaFilm'
+      const w = film ? Math.max(160, width) : width
+      const h = film ? 72 : height
+      const tilt = film ? .14 : .21
+      ctx.scale(canvas.width / w, canvas.height / h)
+      const curve = { startX: 5, startY: h * (.5 + tilt), endX: w - 5, endY: h * (.5 - tilt), bend: w * .39 }
       if (art === 'classic') {
         ctx.beginPath()
         ctx.moveTo(curve.startX, curve.startY)
@@ -27,7 +33,7 @@ export function ConnectionStyleSample({ art }: { art: ConnectionStyle }) {
         ctx.stroke()
       } else {
         const track = buildFlowTrack({ id: 'swatch-' + art, active: false, incident: false, curve }, art)
-        paintConnectionArt(ctx, [{ track, start: 0, end: track.length }], 1, connectionPalette(art, scheme === 'dark'), 0)
+        paintConnectionArt(ctx, [{ track, start: 0, end: track.length }], 1, connectionPalette(art, scheme === 'dark'), film ? .28 : 0)
       }
     }
     const resize = new ResizeObserver(draw)

@@ -28,6 +28,12 @@ afterEach(() => {
 })
 
 describe('Doubao desktop media reconnect', () => {
+  it('does not offer to restart an unsupported desktop on a saved Mac node', () => {
+    vi.stubGlobal('window', { oxlycDesktop: { platform: 'darwin' } })
+    expect(canReconnectDoubao(disconnected, image)).toBe(false)
+    expect(canReconnectDoubao(timedOut, video)).toBe(false)
+  })
+
   it('recognizes both the initial and the subsequent offline errors without probing on render', () => {
     const api = desktop()
     for (const address of [image, video]) {
@@ -49,6 +55,20 @@ describe('Doubao desktop media reconnect', () => {
       disconnected + ' 请勿重复提交。', disconnected + ' (taskId=media-123)']) {
       expect(canReconnectDoubao(raw, image)).toBe(false)
     }
+  })
+
+  it('offers a read-only refresh when a menu or current account needs verification', async () => {
+    const api = desktop()
+    for (const reason of ['暂时无法读取豆包生成选项，请稍后刷新。', '豆包账号验证超时，请稍后刷新。',
+      '豆包账号已切换，任务未提交。请确认账号后再生成。', '豆包登录账号已变化，请刷新检测后重试；未复用原会话。']) {
+      expect(canReconnectDoubao(reason, video)).toBe(true)
+      expect(canReconnectDoubao(reason + ' 请勿重复提交。', video)).toBe(false)
+    }
+    await reconnectDoubaoMedia({ ...video, verifyOnly: true })
+    expect(api.login).not.toHaveBeenCalled()
+    expect(api.status).toHaveBeenCalledExactlyOnceWith('doubao', true)
+    expect(api.run).not.toHaveBeenCalled()
+    expect(api.setEnabled).not.toHaveBeenCalled()
   })
 
   it('shares one launch and refresh between simultaneous nodes without touching generation or preferences', async () => {

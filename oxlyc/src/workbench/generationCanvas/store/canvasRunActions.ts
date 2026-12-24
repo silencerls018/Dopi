@@ -6,9 +6,8 @@ import { getRunDurationSeconds, mergeRunRecord } from './runRecordHelpers'
 import { emitCanvasGesture } from '../events/canvasEventEmitter'
 import type { CanvasRunActions, CanvasSliceCreator } from './canvasStoreTypes'
 import { completeNodeRun, detachBatchResults, updateRunProgress, updateRunStatus } from './nodeRunUpdates'
-import { record } from '../../../../electron/catalog/elevenLabsSchema'
+import { elevenTrackDrafts } from './elevenTrackDrafts'
 import { usesAutomaticImageBatchLayout } from '../model/imageBatchLayout'
-import { canvasDraftAnchor, layoutCanvasDrafts } from './layoutCanvasDrafts'
 import { doubaoAspectRecovery } from './doubaoAspectRecovery'
 import { updateShotBlockingResultMentions, type ShotMentionUpdate } from './shotBlockingResultMentions'
 
@@ -111,26 +110,11 @@ export const createCanvasRunActions: CanvasSliceCreator<CanvasRunActions> = (set
         layout: 'auto',
       })
     }
-    if (record(result.raw).elevenLabsMode === 'stems') {
+    if (completedNode && result.type === 'audio') {
       const state = get()
-      const parent = state.nodes.find(n => n.id === nodeId)
-      if (parent) {
-        const names: Record<string, string> = { vocals: '人声', instrumental: '伴奏', drums: '鼓', bass: '贝斯', guitar: '吉他', piano: '钢琴', other: '其他乐器' }
-        const delivered = new Set(state.nodes.map(n => n.meta?.stemResultId))
-        const drafts = detachBatchResults(result).batch.flatMap((track, index) => {
-          if (track.type !== 'audio' || !track.url || delivered.has(track.id)) return []
-          delivered.add(track.id)
-          const file = track.assetName || `音轨 ${index + 1}`
-          const name = Object.entries(names).find(([key]) => file.toLowerCase().replace(/\.[^.]+$/, '').split(/[-_ ]/).includes(key))?.[1] || file
-          return [{ kind: 'asset' as const, title: name, categoryId: parent.categoryId, result: track,
-            meta: { stemSourceNodeId: nodeId, stemResultId: track.id } }]
-        })
-        if (!drafts.length) return
-        const positions = layoutCanvasDrafts(drafts, state.nodes, { anchor: canvasDraftAnchor(parent), groups: state.groups })
-        drafts.forEach(({ result: track, ...input }, index) => {
-          const child = state.addNode({ ...input, position: positions[index], exactPosition: true, select: false })
-          state.updateNode(child.id, { result: track, status: 'success' })
-        })
+      for (const { result: track, ...input } of elevenTrackDrafts(completedNode, result, state, true)) {
+        const child = state.addNode({ ...input, exactPosition: true, select: false })
+        state.updateNode(child.id, { result: track, status: 'success' })
       }
     }
   },

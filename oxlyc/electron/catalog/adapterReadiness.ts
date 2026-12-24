@@ -1,4 +1,4 @@
-import type { HttpOperation, Mapping, Model } from './types';
+import type { HttpOperation, Mapping, Model, Vendor } from './types';
 import { isDoubaoMediaVendor } from '../ai/nativeMedia/contract';
 import { defaultMediaModes } from './nativeMediaCatalog';
 
@@ -9,7 +9,9 @@ export function isDoubaoMediaOperation(vendorKey: string, operation: HttpOperati
 }
 
 /** Configuration readiness is independent from a paid live verification. */
-export function assertAdapterExecutionReady(model: Model, mapping: Mapping | null, customCall: string): void {
+export function assertAdapterExecutionReady(model: Model, mapping: Mapping | null, customCall: string, vendor?: Vendor): void {
+  if (vendor?.elevenCli && (mapping?.taskKind !== 'text_to_audio' || customCall || mapping.create?.process || mapping.create?.audioResponse !== 'elevenlabs'))
+    throw new Error('ElevenLabs CLI 仅支持官方音频调用，请刷新模型后重试。');
   if (isDoubaoMediaVendor(model.vendorKey)) {
     if (customCall || !mapping || (model.kind !== 'image' && model.kind !== 'video') || model.vendorKey !== `doubao-native-${model.kind}`
       || !defaultMediaModes('doubao', model.kind).some(mode => mode === mapping.taskKind)

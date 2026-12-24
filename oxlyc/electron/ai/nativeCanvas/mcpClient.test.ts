@@ -1,5 +1,5 @@
 import http from 'node:http';
-import type { AddressInfo } from 'node:net';
+import { listenCanvasRelay } from './listenCanvasRelay';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createCanvasMcpClient } from './mcpClient';
 import { beginCanvasAssistantTurn, scopedCanvasParams, verifyCanvasScopeToken } from '../../capabilityCore/canvasAssistantScope';
@@ -21,8 +21,7 @@ async function listen(handle: (req: http.IncomingMessage, res: http.ServerRespon
     let body = ''; req.on('data', data => { body += data; });
     req.on('end', () => handle(req, res, JSON.parse(body)));
   });
-  await new Promise<void>(resolve => server!.listen(0, '127.0.0.1', resolve));
-  state.port = (server.address() as AddressInfo).port;
+  state.port = await listenCanvasRelay(server, new AbortController().signal);
 }
 describe('native canvas HTTP tool transport', () => {
   it('uses only the scoped endpoint and rejects an old client under a new lease', async () => {

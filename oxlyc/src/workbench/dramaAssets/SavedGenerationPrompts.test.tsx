@@ -26,7 +26,9 @@ it('shows the stored result for the resolved writing Skill without preparing a n
   expect(html).toContain('英文原文')
   expect(html).toContain('>雨水打在风衣上。</textarea>')
   expect(html).not.toContain('readonly=""')
-  expect(html).toContain('已保存的负向提示词')
+  expect(html).not.toContain('负向')
+  expect(html).toContain('aria-label="复制已保存的提示词"')
+  expect(html.match(/<textarea/g)).toHaveLength(1)
   expect(html).toContain('本次使用中文版')
   expect(html).not.toContain('本次发送')
 })
@@ -43,6 +45,17 @@ it.each([undefined, '', 'writing-dir:other'])('keeps an unwritten or unresolved 
   const html = readSkill(id, { ...card, statePrompts: [{ label: '旧版', prompt: '旧正词', negativePrompt: '旧负词' }] })
   expect(html).toContain('还没有为这项资产保存提示词')
   for (const unrelated of ['textarea', '复制', '英文原文', 'ksrmj', '旧正词', '旧负词']) expect(html).not.toContain(unrelated)
+})
+
+it('distinguishes a draft from saved Skill text and explains an unspecified outfit', () => {
+  const use = { sceneId: '02', sceneName: '庄园', fragment: '', roleKey: 'A', roleName: '林', fit: '衣服款式未交代。', state: '无' }
+  const look: DramaAsset = { ...card, category: 'character', sourcePrompt: '', prompt: '', usages: [use],
+    dependencies: [{ sourceId: 'base', sourceName: '原型', editPrompt: '', editKind: 'wardrobe' }] }
+  expect(readSkill('new', look)).toContain('剧本未写明服装细节')
+  const ready = { ...look, usages: [{ ...use, fit: '灰色风衣' }] }
+  expect(readSkill('new', ready)).toContain('已有剧本造型要求')
+  expect(readSkill('local:photo', ready)).toContain('Skill 成品 · 摄影')
+  expect(readSkill('local:photo', ready)).not.toContain('已有剧本造型要求')
 })
 
 it('uses the original card body only for its verified legacy binding and keeps manual edits in direct mode', () => {
@@ -97,15 +110,48 @@ it('keeps the chosen sending language visible when reading a different version',
   expect(html).toContain('本次使用中文版')
 })
 
-it('keeps a cleared draft editable and exposes restore without losing the negative prompt', () => {
+it('uses one editor for a resolved Skill submission and keeps later edits in it', () => {
+  const source = { kind: 'skill' as const, id: 'local:photo' }
+  const row = readSavedGenerationPrompt(doc, card, source, 'en')
+  const writing = { prompt: 'Coat under daylight.', negativePrompt: 'glare', profile: originalProfile }
+  const show = (drafts: SavedGenerationPromptDrafts) => renderToStaticMarkup(<PromptEditor
+    assets={[card]} doc={doc} source={source} drafts={drafts} onDraftsChange={() => {}}
+    submissions={new Map([[card.id, { writing }]])} />)
+  const resolved = show({})
+  expect(resolved.match(/<textarea/g)).toHaveLength(1)
+  expect(resolved).toContain('>Coat under daylight.\n\nNegative prompt: glare</textarea>')
+  expect(resolved).not.toContain('Raindrops on the coat.')
+  const edited = show(updateSavedGenerationPromptDraft({}, row, { prompt: 'Coat under moonlight.' }))
+  expect(edited.match(/<textarea/g)).toHaveLength(1)
+  expect(edited).toContain('>Coat under moonlight.</textarea>')
+  expect(edited).not.toContain('glare')
+})
+
+it('keeps a cleared draft editable and exposes restore for the whole prompt', () => {
   const source = { kind: 'asset' as const }
   const row = readSavedGenerationPrompt(doc, card, source, 'zh')
-  const drafts = updateSavedGenerationPromptDraft({}, row, { prompt: '', negativePrompt: '去除高光' })
+  const drafts = updateSavedGenerationPromptDraft({}, row, { prompt: '', negativePrompt: undefined })
   const html = renderToStaticMarkup(<SavedGenerationPrompts assets={[card]} doc={doc} source={source} drafts={drafts} />)
   expect(html).toContain('恢复原文')
-  expect(html).toContain('请填写正向提示词')
-  expect(html).toContain('>去除高光</textarea>')
+  expect(html).toContain('请填写提示词')
+  expect(html).not.toContain('负向')
   expect(html).not.toContain('readonly=""')
+})
+
+it('combines an old saved exclusion once and keeps it deleted when editing the unified prompt', () => {
+  const source = { kind: 'skill' as const, id: 'local:ink' }
+  const original = { prompt: '灰色风衣', negativePrompt: '高光', profile: originalProfile, promptSkillId: source.id }
+  const saved = { ...doc, preparedImageWriting: { [card.id]: original } }
+  const row = readSavedGenerationPrompt(saved, card, source, 'zh')
+  const show = (drafts?: SavedGenerationPromptDrafts) => renderToStaticMarkup(
+    <SavedGenerationPrompts assets={[card]} doc={saved} source={source} drafts={drafts ?? {}} />)
+  expect(show()).toContain('>灰色风衣\n\nNegative prompt: 高光</textarea>')
+  expect(show().match(/<textarea/g)).toHaveLength(1)
+  const edited = updateSavedGenerationPromptDraft({}, row, { prompt: '灰色风衣', negativePrompt: undefined })
+  expect(show(edited)).toContain('>灰色风衣</textarea>')
+  expect(show(edited)).not.toContain('高光')
+  expect(show(updateSavedGenerationPromptDraft(edited, row))).toContain('>灰色风衣\n\nNegative prompt: 高光</textarea>')
+  expect(original.negativePrompt).toBe('高光')
 })
 
 it.each(['running', 'recoverable'] as const)('keeps prompts read-only while a %s task still has a run ID', status => {
@@ -114,8 +160,22 @@ it.each(['running', 'recoverable'] as const)('keeps prompts read-only while a %s
   const row = readSavedGenerationPrompt(doc, card, source, 'zh')
   const drafts = updateSavedGenerationPromptDraft({}, row, { prompt: '尚未提交的词' })
   const html = renderToStaticMarkup(<SavedGenerationPrompts assets={[card]} doc={running} source={source} drafts={drafts} />)
-  expect(html.match(/readonly=""/g)).toHaveLength(2)
+  expect(html.match(/readonly=""/g)).toHaveLength(1)
+  expect(html).not.toContain('负向')
   expect(html).toContain('原任务沿用提交时的用词')
   expect(html).not.toContain('本次使用中文版')
   expect(html).not.toContain('尚未提交的词')
+})
+
+it('opens the saved prompt immediately and leaves unused Skills empty', () => {
+  const render = (id?: string) => renderToStaticMarkup(<PromptEditor compact assets={[card]} doc={doc}
+    source={{ kind: 'skill', id }} drafts={{}} onDraftsChange={() => {}} />)
+  expect(render()).toBe('')
+  expect(render('local:other')).toBe('')
+  const saved = render('local:photo')
+  expect(saved).toContain('<div class="studio-saved">')
+  expect(saved).not.toContain('<details')
+  expect(saved).toContain('已保存的提示词')
+  expect(saved).toContain('>雨水打在风衣上。</textarea>')
+  expect(saved).not.toContain(card.sourcePrompt)
 })

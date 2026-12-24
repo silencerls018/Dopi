@@ -1,5 +1,6 @@
 import React from 'react'
 import { useTranslation } from 'react-i18next'
+import { playingCanvasAudio } from '../../../../media/audioWaveformSession'
 import { IconAdjustmentsHorizontal, IconPlus, IconX } from '../../../../vendor/tablerIcons'
 import { promptDialog } from '../../../../design'
 import { lazyWithChunkBoundary } from '../../../../ui/chunkBoundary'
@@ -11,8 +12,10 @@ import { CategoryFlow } from './CategoryFlow'
 import { canvasTheme } from '../canvasThemePreference'
 import { ORB_STYLES } from './thinkingOrbs.js'
 import { CanvasOrbBoard } from '../orbNavigation/CanvasOrbBoard'
-import type { SavedAudioRequest } from '../orbNavigation/useSavedAudioView'
 import { AUDIO_REVEAL_EVENT, type AudioRevealTarget } from '../../../assets/audioSaveFeedback'
+import type { VoiceDraftFocus } from '../../../assets/voiceDraftDelivery'
+import { FOCUS_CANVAS_CHAT_REFERENCE_EVENT } from '../../agent/canvasChatReferences'
+import { useGenerationCanvasStore } from '../../store/generationCanvasStore'
 import type { CanvasAppearance } from '../canvasAppearancePreference'
 import './canvasCategoryNavigation.css'
 import { useMigrateAudioClassifications } from '../../../assets/audioClassifications'
@@ -50,10 +53,30 @@ function CategorySession({ appearance }: { appearance?: CanvasAppearance }): JSX
   const [managing, setManaging] = React.useState(false)
   const [showResults, setShowResults] = React.useState(false)
   const [audioCreation, setAudioCreation] = React.useState(false)
-  const [revealRequest, setRevealRequest] = React.useState<SavedAudioRequest>()
+  const [revealRequest, setRevealRequest] = React.useState<AudioRevealTarget>()
   const audioOpen = !showResults && activeId === 'audio' && !audioCreation
-  React.useEffect(() => { setAudioCreation(false) }, [activeId])
+  React.useEffect(() => { if (activeId !== 'audio') setAudioCreation(false) }, [activeId])
+  // The scoped focus request survives a switch from a different workspace. Only
+  // explicit draft requests should bypass the usual sound-library landing page.
+  React.useLayoutEffect(() => {
+    const revealDraft = (event: Event) => {
+      const target = (event as CustomEvent<VoiceDraftFocus>).detail
+      if (target?.openAudioCreation !== true || target.kind !== 'node') return
+      const project = useProjectCanvasStore.getState()
+      if (target.projectId !== project.projectId || target.canvasId !== project.activeCanvasId) return
+      if (!useGenerationCanvasStore.getState().nodes.some(node => node.id === target.id && node.categoryId === 'audio')) return
+      setManaging(false)
+      setShowResults(false)
+      setAudioCreation(true)
+    }
+    window.addEventListener(FOCUS_CANVAS_CHAT_REFERENCE_EVENT, revealDraft)
+    return () => window.removeEventListener(FOCUS_CANVAS_CHAT_REFERENCE_EVENT, revealDraft)
+  }, [])
   const root = React.useRef<HTMLDivElement>(null)
+  // Results and the sound library cover the editor without unmounting its nodes.
+  React.useLayoutEffect(() => {
+    if ((showResults || audioOpen) && root.current) playingCanvasAudio(root.current.ownerDocument)?.pause()
+  }, [showResults, audioOpen])
   const manageButton = React.useRef<HTMLButtonElement>(null)
   const visible = React.useMemo(() => (categories.length ? categories : BUILTIN_CATEGORIES)
     .filter((category) => !category.isHidden).slice().sort((a, b) => a.order - b.order), [categories])
@@ -69,8 +92,7 @@ function CategorySession({ appearance }: { appearance?: CanvasAppearance }): JSX
       setShowResults(false)
       setAudioCreation(false)
       setActive('audio')
-      const request: SavedAudioRequest = { ...target, finish: () => setRevealRequest(current => current === request ? undefined : current) }
-      setRevealRequest(request)
+      setRevealRequest(target)
     }
     element.addEventListener(AUDIO_REVEAL_EVENT, view)
     return () => element.removeEventListener(AUDIO_REVEAL_EVENT, view)

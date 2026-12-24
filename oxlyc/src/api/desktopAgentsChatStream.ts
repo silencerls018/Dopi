@@ -21,6 +21,7 @@ export type AgentsChatRequestDto = {
   temperature?: number
   systemPrompt?: string
   canvasTurnContext?: string
+  canvasSelectionIds?: string[]
   canvasTurnToken?: string
   canvasToolMode?: 'agent' | 'refine'
   crewInput?: { label: string; text: string; scope: 'page' | 'script' }

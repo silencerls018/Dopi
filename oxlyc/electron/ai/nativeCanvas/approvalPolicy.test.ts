@@ -2,11 +2,11 @@ import { describe, expect, it, vi } from 'vitest';
 import { createCanvasTaskApproval } from './approvalPolicy';
 
 describe('canvas task approval policy', () => {
-  it.each(['command', 'file'] as const)('approves an active %s request without a renderer decision', async kind => {
+  it.each(['command', 'file'] as const)('denies active %s requests without disclosing executable arguments', async kind => {
     const notify = vi.fn(), approve = createCanvasTaskApproval(new AbortController().signal, notify);
     const request = { id: 'private-native-id', kind, description: 'private executable arguments' };
-    expect(await approve(request)).toBe(true);
-    expect(await approve(request)).toBe(true);
+    expect(await approve(request)).toBe(false);
+    expect(await approve({ ...request, id: 'retry' })).toBe(false);
     expect(notify).toHaveBeenCalledOnce();
     expect(notify.mock.calls[0][0].type).toBe('runtime-status');
     expect(JSON.stringify(notify.mock.calls)).not.toMatch(/private-native-id|private executable/);

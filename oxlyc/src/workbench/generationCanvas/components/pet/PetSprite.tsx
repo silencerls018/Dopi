@@ -1,14 +1,19 @@
 import React from 'react'
+import { PuppyPartner } from './PuppyDuet'
+import type { PuppyContact } from './puppyBond'
 import atlas from '../../../../assets/canvas-pet/dopi.webp'
 import pastimes from '../../../../assets/canvas-pet/pastimes.webp'
 import director from '../../../../assets/canvas-pet/director.webp'
 import handoff from '../../../../assets/canvas-pet/handoff.webp'
 import cheeks from '../../../../assets/canvas-pet/cheeks.webp'
 import toybox from '../../../../assets/canvas-pet/toybox.webp'
+import friends from '../../../../assets/canvas-pet/puppy-friends.webp'
 import { createPetRig } from './petRig'
 import { PetWalk } from './PetWalk'
 import { workCell, type WorkDrawing } from './petWorkAtlas'
 import { RIG_SIZE } from './petSkin'
+import { PET_SIZE } from './petStage'
+import { PetBowGuide } from './PetBowGuide'
 import type { PetRigInput } from './petMotion'
 import './petSprite.css'
 
@@ -50,7 +55,7 @@ const playtime = {
   toyPick: [7, 946], toyHug: [314, 940], toyLaugh: [630, 940], toyInnocent: [945, 940],
 } as const
 
-export type PetPose = keyof typeof frames | keyof typeof activities | keyof typeof performances | keyof typeof receiving | keyof typeof lifted | keyof typeof playtime
+export type PetPose = keyof typeof frames | keyof typeof activities | keyof typeof performances | keyof typeof receiving | keyof typeof lifted | keyof typeof playtime | PuppyContact
 
 function cell(pose: PetPose) {
   if (Object.hasOwn(playtime, pose)) return [toybox, 1254, 1254, playtime[pose as keyof typeof playtime]] as const
@@ -73,12 +78,49 @@ function LiveDrawing({ pose, input, work }: { pose: PetPose; input: PetRigInput;
   return <canvas ref={canvas} data-pet-rig="" width={RIG_SIZE} height={RIG_SIZE} />
 }
 
-export function PetSprite({ pose, size, rig, work }: { pose: PetPose; size: number; rig?: PetRigInput; work?: WorkDrawing }) {
+type Costume = { pose: PetPose; work?: WorkDrawing }
+
+// Keep the last drawing on screen during the first read of a new sheet.
+// Body language can change faster than decoding, especially on a cold start.
+function useVisiblePose(pose: PetPose, work?: WorkDrawing): Costume {
+  const contact = pose === 'stroke' || pose === 'five' || pose === 'boop'
+  const sheet = contact ? friends : cell(pose)[0]
+  const [ready, setReady] = React.useState(sheet)
+  const previous = React.useRef<Costume>({ pose, work })
+  const visible = !!work || ready === sheet
+  React.useLayoutEffect(() => {
+    if (visible) previous.current = { pose, work }
+  }, [visible, pose, work])
+  React.useLayoutEffect(() => {
+    if (visible) return
+    const image = new Image()
+    image.src = sheet
+    if (image.complete && image.naturalWidth) {
+      setReady(sheet)
+      return
+    }
+    let current = true
+    void image.decode().then(() => {
+      if (current) setReady(sheet)
+    }).catch(error => {
+      if (current) console.warn('[canvas:pet] Keeping the last illustration', error)
+    })
+    return () => { current = false }
+  }, [visible, sheet])
+  return visible ? { pose, work } : previous.current
+}
+
+export function PetSprite({ size, rig, ...requested }: Costume & { size: number; rig?: PetRigInput }) {
+  const { pose, work } = useVisiblePose(requested.pose, requested.work)
+  if (pose === 'stroke' || pose === 'five' || pose === 'boop') return <PuppyPartner beat={pose} size={size} />
   const [sheet, width, height, [x, y]] = work ? workCell(work) : cell(pose)
   return <span aria-hidden="true" className="canvas-pet-sprite" data-pose={pose} style={{
     width: size, height: size, backgroundImage: `url("${sheet}")`,
     backgroundSize: `${width / 308 * 100}% ${height / 308 * 100}%`,
     backgroundPosition: `${x / (width - 308) * 100}% ${y / (height - 308) * 100}%`,
-  }}>{pose === 'walk' ? <PetWalk sheet={sheet} x={x} y={y} work={work} lightweight={!rig} />
-    : rig && <LiveDrawing pose={pose} input={rig} work={work} />}</span>
+  }}>
+    {pose === 'walk' ? <PetWalk sheet={sheet} x={x} y={y} work={work} lightweight={!rig} />
+      : rig && <LiveDrawing pose={pose} input={rig} work={work} />}
+    {size === PET_SIZE && <PetBowGuide work={work} />}
+  </span>
 }

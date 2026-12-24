@@ -14,12 +14,13 @@ function translation(element: HTMLElement | null) {
  * by the observer and mirrored before paint, with no second animation frame. */
 export function trackGrip(scene: NodeVisit, layer: HTMLElement, place: (point: PetPoint) => void, lost: () => void) {
   const { card, id, edge, anchor, rect } = scene
+  const mouth = GRIP_MOUTH * scene.actorScale
   const camera = card.closest<HTMLElement>('.generation-canvas-v2__canvas')
   const stage = card.closest<HTMLElement>('.generation-canvas-v2__stage')
   const nodes = card.parentElement
   const gap = edge === 'top' ? anchor.y - rect.top : anchor.x - rect[edge]
   const fraction = edge === 'top' ? (anchor.x - rect.left) / (rect.right - rect.left)
-    : (anchor.y - GRIP_MOUTH - rect.top) / (rect.bottom - rect.top)
+    : (anchor.y - mouth - rect.top) / (rect.bottom - rect.top)
   let base: { x: number; y: number; width: number; height: number; viewWidth: number; viewHeight: number } | undefined
   let disposed = false
   const changes = new MutationObserver(() => sync(false))
@@ -61,7 +62,7 @@ export function trackGrip(scene: NodeVisit, layer: HTMLElement, place: (point: P
     scene.rect = { left, top, right, bottom }
     scene.anchor = edge === 'top'
       ? { x: left + (right - left) * fraction, y: top + gap }
-      : { x: scene.rect[edge] + gap, y: top + (bottom - top) * fraction + GRIP_MOUTH }
+      : { x: scene.rect[edge] + gap, y: top + (bottom - top) * fraction + mouth }
     place(scene.anchor)
   }
   changes.observe(card, { attributeFilter: ['style', 'data-node-id'] })

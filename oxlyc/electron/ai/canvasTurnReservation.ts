@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import type { IpcMainInvokeEvent, WebContents } from 'electron'
 import { isCanvasAssistantRole } from '../shared/canvasAssistant'
 import type { CanvasTurnScope } from '../shared/nativeCanvas'
+import { scriptRoutingSchema } from '../shared/scriptRouting'
 import { projectIdFromUrl, watchCanvasProjectWindow } from './canvasProjectWindow'
 
 const lifetimes = new WeakMap<WebContents, {
@@ -15,7 +16,11 @@ export function reserveCanvasTurn(event: IpcMainInvokeEvent, scope: CanvasTurnSc
   const validId = (value: unknown) => typeof value === 'string' && value.trim() && value.length <= 200 && !value.includes('\0')
   if (!scope || !validId(scope.projectId)) throw new Error('项目编号无效，请从项目库重新打开原项目。')
   if (!validId(scope.canvasId)) throw new Error('画布编号无效，请重新打开原场次。')
+  if (scope.operationCanvasId !== undefined && (!validId(scope.operationCanvasId) || scope.operationCanvasId === scope.canvasId ||
+      scope.operationCanvasId.trim() !== scope.operationCanvasId || scope.scriptRouting !== undefined))
+    throw new Error('无法确认之前的画布，消息未发送。请切换到目标画布后再试。')
   if (!validId(scope.threadId)) throw new Error('对话编号无效，请在原画布新建对话。')
+  if (scope.scriptRouting !== undefined) scope = { ...scope, scriptRouting: scriptRoutingSchema.parse(scope.scriptRouting) }
   if (typeof scope.roleId !== 'string' || scope.roleId.length > 2048 || !isCanvasAssistantRole(scope.roleId))
     throw new Error('画布助手身份无效，请重新选择助手。')
   const sender = event.sender
@@ -66,4 +71,8 @@ export function acceptCanvasTurn(event: IpcMainInvokeEvent, scope: CanvasTurnSco
     throw new Error('画布任务的启动凭据无效，请在原对话中重新发送')
   }
   forgetCanvasTurn(event.sender, token)
+  return {
+    ...(saved.scriptRouting && { scriptRouting: saved.scriptRouting }),
+    ...(saved.operationCanvasId && { operationCanvasId: saved.operationCanvasId }),
+  }
 }

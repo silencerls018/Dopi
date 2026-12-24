@@ -1,6 +1,6 @@
 import type { GenerationCanvasEdge, GenerationCanvasNode } from '../model/generationCanvasTypes'
 import { sortEdgesByOrder } from '../model/graphOps'
-import { asUrl, findNodeResultUrl } from './referenceUrl'
+import { findNodeResultUrl, resultUrl } from './referenceUrl'
 
 type NodeIndex = {
   nodesById: Map<string, GenerationCanvasNode>
@@ -24,8 +24,8 @@ export function getGenerationReferenceNodeIndex(nodes: GenerationCanvasNode[]): 
     const resultType = node.result?.type
     const kind = resultType === 'video' || (!resultType && node.kind === 'video') ? 'video'
       : resultType === 'audio' || (!resultType && node.kind === 'audio') ? 'audio' : 'image'
-    for (const value of [node.result?.url, ...(node.history || []).map((result) => result.url)]) {
-      const url = asUrl(value)
+    for (const result of [node.result, ...(node.history ?? [])]) {
+      const url = resultUrl(result)
       if (url && !assetKindByUrl.has(url)) assetKindByUrl.set(url, kind)
     }
     const url = findNodeResultUrl(nodesById, node.id)

@@ -37,6 +37,25 @@ export function PuppyPost({ tied, pose, toward, stake }: { tied: boolean; pose: 
   </svg>
 }
 
+// Taller partners need a footstool. Keep the real button on Xiaobai and
+// paint the cushions in the free strip between his paws and her knees.
+export function PuppyCushions({ rise }: { rise: number }) {
+  const fabrics = ['#bca5ec', '#ffc4cc', '#ffe1a7', '#a7e3db']
+  const count = Math.min(fabrics.length, Math.max(1, Math.round(rise / 25)))
+  const step = rise / count
+  return <svg className="puppy-cushions" width="82" height={rise + 12} aria-hidden="true">
+    <ellipse cx="41" cy={rise + 6} rx="37" ry="5" fill="#21182f" opacity=".24" />
+    {Array.from({ length: count }, (_, i) =>
+      <g key={i} transform={`translate(${i % 2 ? 5 : 1} ${rise - step * (i + 1)}) scale(1 ${(step + 6) / 30})`}>
+        <path d="M5 15Q-1 4 5 3Q15 5 23 3Q39 0 59 4Q66 6 73 3Q77 4 72 15Q78 28 71 28C53 24 38 33 16 27Q10 26 5 28Q0 28 5 15Z"
+          fill={fabrics[i]} stroke="#553b53" strokeWidth="2" strokeLinejoin="round" />
+        <path d="M6 16Q31 23 71 16L72 24Q42 29 5 24Z" fill="#673c74" opacity=".18" />
+        <path d="M6 15Q32 22 71 15" stroke="#fff8ea" strokeWidth="1.5" strokeDasharray="3 2" fill="none" />
+        <path d="M12 10L26 8" stroke="#fff" opacity=".67" strokeWidth="2.6" strokeLinecap="round" />
+      </g>)}
+  </svg>
+}
+
 function Bowl() {
   return <svg className="puppy-bowl" viewBox="0 0 36 23" aria-hidden="true">
     <ellipse fill="#33131e30" cx="18" cy="19" rx="18" ry="3" />

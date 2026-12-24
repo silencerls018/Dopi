@@ -10,6 +10,7 @@ import { promptedImageKinds, type ImageTaskKind } from './promptedImageKinds'
 import { resolveSyncedRunningHubArchetype } from './runninghubSchema'
 import { selectRunningHubTaskMapping } from './runninghubTaskMapping'
 import { hasSharedCliImageRoute, seededLibtvImageKinds, syncedCliImageProfile } from './shotCliImageParams'
+import { syncedSixhomeModel } from './sixhomeModels'
 import { SIXHOME_IMAGE_ARCHETYPE_ID, SIXHOME_IMAGE_MODELS } from './sixhomeImageContract'
 import { imageEditGuardError } from './taskParams'
 import { selectTaskMapping, type Mapping, type Model } from './types'
@@ -20,7 +21,7 @@ const probeImage = 'https://example.invalid/dopi-image-capability.png'
 const probeModel = 'DOPI_IMAGE_CAPABILITY_MODEL'
 
 function declaredKinds({vendorKey,modelKey,modelAlias}:Model,meta:Record<string,unknown>): ImageTaskKind[] | undefined {
-  if (vendorKey === 'sixhome') return SIXHOME_IMAGE_MODELS.some(m => m.modelKey === modelKey)
+  if (vendorKey === 'sixhome') return (syncedSixhomeModel(modelKey, meta)?.kind === 'image' || SIXHOME_IMAGE_MODELS.some(m => m.modelKey === modelKey))
     ? ARCHETYPE_IMAGE_TASK_KINDS[SIXHOME_IMAGE_ARCHETYPE_ID] : []
   if (isNativeMediaVendor(vendorKey) && isJsonRecord(meta.nativeMedia) && Array.isArray(meta.nativeMedia.modes)) {
     const modes = meta.nativeMedia.modes

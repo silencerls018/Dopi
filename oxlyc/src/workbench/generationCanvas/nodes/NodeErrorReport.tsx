@@ -2,15 +2,18 @@ import React from 'react'
 import { useTranslation } from 'react-i18next'
 import { IconAlertTriangle, IconChevronDown, IconChevronRight, IconCircleCheck, IconRefresh, IconReplace, IconSettings } from '@tabler/icons-react'
 import doubaoLogo from '../../../assets/vendor-logos/doubao.png'
-import { WorkbenchButton } from '../../../design'
+import { DesignModal, WorkbenchButton } from '../../../design'
 import { isKnownVendor } from '../../../config/knownVendors'
 import { setPendingCustomCallIntent } from '../../../ui/onboarding/customCallIntent'
 import { isComfyuiVendorKey } from '../runner/comfyuiTaskControl'
 import { nodeSelectedModelAddress } from './controls/parameterControlModel'
 import { canReconnectDoubao, reconnectDoubaoMedia } from './doubaoReconnect'
 import { doubaoRuntimeWaitState } from '../../observability/classifyError'
+import { elevenLabsPurpose } from '../../../../electron/catalog/elevenLabsSchema'
+import { elevenAudioMode } from '../../../../electron/catalog/elevenLabsMusicPlan'
 import { classifyGenerationError } from '../runner/generationRunController'
 import { narrateErrorActionLabel, type GenerationErrorAction } from '../../observability/narrate'
+import './audioStripReports.css'
 
 const ACTION_ICON: Record<GenerationErrorAction, typeof IconRefresh> = {
   retry: IconRefresh,
@@ -35,14 +38,16 @@ export function NodeErrorReport({
   message,
   onRetry,
   meta,
+  audioStrip = false,
 }: {
   message: string
   onRetry?: () => void
+  audioStrip?: boolean
   /** 节点 meta（内部经 nodeSelectedModelAddress 取双键寻址，防同名 modelKey 误路由）。 */
   meta?: Record<string, unknown>
 }): JSX.Element {
   const { t } = useTranslation()
-  const report = React.useMemo(() => classifyGenerationError(message), [message])
+  const report = classifyGenerationError(message, elevenAudioMode(meta, elevenLabsPurpose(meta) || ''))
   const [showRaw, setShowRaw] = React.useState(false)
   const [copied, setCopied] = React.useState(false)
   const rootRef = React.useRef<HTMLDivElement>(null)
@@ -53,9 +58,13 @@ export function NodeErrorReport({
   React.useEffect(() => { setConnection(undefined) }, [message, address.modelKey, address.vendorKey])
   const connecting = doubao && connection?.state === 'pending'
   const connected = doubao && connection?.state === 'ready'
-  const waiting = doubao && !connected && !connecting && doubaoRuntimeWaitState(connection?.error || report.raw)
+  const state = doubao && !connected && (doubaoRuntimeWaitState(connection?.error || '') ?? doubaoRuntimeWaitState(report.raw))
+  const verifyOnly = state === 'menu' || state === 'account'
+  const waiting = state === 'loading' || state === 'timed-out'
   const reason = !doubao ? report.reason
     : connected ? t('generationCommon.error.doubaoConnected')
+    : state === 'menu' ? t('generationCommon.error.doubaoMenuPending')
+    : state === 'account' ? t('generationCommon.error.doubaoAccountChanged')
     : waiting ? t('generationCommon.error.doubaoChatPending')
     : t('generationCommon.error.doubaoOffline')
   const hint = !doubao ? report.hint
@@ -76,7 +85,7 @@ export function NodeErrorReport({
     setShowRaw(false)
     setConnection(attempt)
     try {
-      await reconnectDoubaoMedia(address)
+      await reconnectDoubaoMedia({ ...address, verifyOnly })
       setConnection(current => current === attempt ? { state: 'ready' } : current)
     } catch (error) {
       const message = error instanceof Error ? error.message : t('generationCommon.error.doubaoFailed')
@@ -153,14 +162,31 @@ export function NodeErrorReport({
     [diagnostic],
   )
 
-  const details = showRaw ? (
+  // Audio strips have a fixed 72px height. Keep the full diagnostic readable even at low canvas zoom.
+  const details = !showRaw ? null : audioStrip ? (
+    <DesignModal opened centered size="lg" zIndex={10000} onClose={() => setShowRaw(false)}
+      title={t('generationCommon.error.technicalDetails')}
+      onKeyDown={event => event.stopPropagation()} onPointerDown={event => event.stopPropagation()}
+      onClick={event => event.stopPropagation()} onWheel={event => event.stopPropagation()}>
+      <div data-canvas-keyboard-lock="true" data-canvas-wheel-lock="true" data-canvas-pointer-lock="true"
+        className="grid min-w-0 gap-3 select-text text-body-sm">
+        <strong className="min-w-0 break-words">{reason}</strong>
+        {hint && <p className="min-w-0 break-words">{hint}</p>}
+        <pre className="min-w-0 overflow-auto whitespace-pre-wrap break-all rounded-oxlyc-sm bg-oxlyc-ink-05 p-3 font-oxlyc-mono text-caption"
+          style={{ maxHeight: '45vh' }} tabIndex={0}>{diagnostic}</pre>
+        <WorkbenchButton className="justify-self-end" onClick={handleCopy}>
+          {copied ? t('generationCommon.error.copied') : t('generationCommon.error.copyDetails')}
+        </WorkbenchButton>
+      </div>
+    </DesignModal>
+  ) : (
     <pre
       className="mb-2 max-h-[88px] select-text overflow-auto whitespace-pre-wrap break-all rounded-oxlyc-sm bg-oxlyc-ink-05 p-2 font-oxlyc-mono text-micro text-oxlyc-ink-60"
       onPointerDown={(event) => event.stopPropagation()}
     >
       {diagnostic}
     </pre>
-  ) : null
+  )
 
   return (
     <div
@@ -218,6 +244,7 @@ export function NodeErrorReport({
             onPointerDown={event => event.stopPropagation()} onClick={handleReconnect}>
             {!connecting && <img src={doubaoLogo} alt="" className="h-5 w-5 rounded-full" />}
             {connecting ? t('generationCommon.error.doubaoConnecting')
+              : verifyOnly ? t('generationCommon.error.doubaoRefresh')
               : waiting ? t('generationCommon.error.doubaoVerify') : t('generationCommon.error.doubaoRestart')}
           </WorkbenchButton>
         </div>
@@ -226,12 +253,17 @@ export function NodeErrorReport({
       {/* 主动作按类型走（narrate 的 ACTION_BY_KIND）：确定性失败给「换个模型/去模型接入」，
           偶发失败才给「重试」。以前一律红「重试」，和「重试还会是同样结果」的文案自相矛盾。 */}
       <div className="generation-node-error__actions flex items-center gap-2">
-        {(() => {
+        {report.helpLink ? (
+          <a className="inline-flex items-center justify-center rounded-oxlyc-sm bg-oxlyc-ink px-3 py-1 text-caption font-medium text-oxlyc-paper"
+            href={report.helpLink.href} target="_blank" rel="noreferrer" onClick={event => event.stopPropagation()}>
+            {report.helpLink.label}
+          </a>
+        ) : (() => {
           const PrimaryIcon = ACTION_ICON[primaryAction]
           return (
             <WorkbenchButton
               size="sm"
-              disabled={connecting}
+              disabled={connecting || (verifyOnly && primaryAction === 'retry')}
               onClick={actionHandlers[primaryAction]}
               aria-label={narrateErrorActionLabel(primaryAction, 'primary')}
               className="bg-oxlyc-ink text-oxlyc-paper border-0 hover:bg-oxlyc-ink-80"
@@ -250,10 +282,10 @@ export function NodeErrorReport({
             {narrateErrorActionLabel(secondaryAction, 'secondary')}
           </button>
         ) : null}
-        <button type="button" onClick={handleCopy} className="text-caption text-oxlyc-ink-40 hover:text-oxlyc-ink">
+        <button type="button" onClick={handleCopy} className="generation-node-error__copy text-caption text-oxlyc-ink-40 hover:text-oxlyc-ink">
           {copied ? t('generationCommon.error.copied') : t('generationCommon.error.copyDetails')}
         </button>
-        <div className="min-w-0 flex-1" />
+        {!audioStrip && <div className="min-w-0 flex-1" />}
         <button
           type="button"
           onClick={(event) => {
@@ -261,6 +293,7 @@ export function NodeErrorReport({
             setShowRaw((value) => !value)
           }}
           aria-expanded={showRaw}
+          aria-haspopup={audioStrip ? 'dialog' : undefined}
           className="inline-flex items-center gap-0.5 text-micro text-oxlyc-ink-40 hover:text-oxlyc-ink-60"
         >
           {t('generationCommon.error.technicalDetails')}

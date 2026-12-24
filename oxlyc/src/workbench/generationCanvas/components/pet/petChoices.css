@@ -1,7 +1,8 @@
 /* The sprite is rendered inside the real draggable character. Controls live
    above the stage so a shake of the books never moves a click target. */
-[data-canvas-pet]:has(> .pet-offer-art):not([data-carrying]) > .pet-character { visibility: hidden; }
-[data-carrying] > .pet-offer-art { visibility: hidden; }
+.canvas-pet-layer:not([data-offered]) [data-canvas-pet]:has(> .pet-offer-art):not([data-carrying], [data-pet-catching]) .pet-character { visibility: hidden; }
+[data-offered] [data-canvas-pet] > .pet-offer-art,
+:is([data-carrying], [data-pet-catching]) > .pet-offer-art { visibility: hidden; }
 .pet-offer-art {
   background-position: 100% 100%;
   filter: drop-shadow(0 2px 3px #27102e44);
@@ -23,7 +24,7 @@
   pointer-events: none;
   isolation: isolate;
 }
-.pet-choice button {
+.pet-choice__bubble > button, .pet-choice__tickets > button {
   appearance: none;
   box-sizing: border-box;
   font: inherit;
@@ -34,6 +35,43 @@
   cursor: pointer;
   pointer-events: auto;
 }
+.pet-choice__bubble > .pet-offer-art { display: none; }
+.pet-choice[data-portrait] .pet-choice__bubble > .pet-offer-art {
+  display: block;
+  position: relative;
+  flex: none;
+  width: 34px;
+  height: 34px;
+  margin: -4px 6px -4px -9px;
+  animation: none;
+}
+.pet-choice .pet-choice__detail {
+  --pet-tint: var(--oxlyc-studio-accent);
+  box-sizing: border-box;
+  width: 100%;
+  padding-block: 10px;
+  max-height: min(445px, var(--choice-height) - 60px);
+  border: 1px solid var(--workbench-border);
+  border-radius: 16px;
+  background: var(--oxlyc-studio-surface);
+  color: var(--workbench-ink);
+  box-shadow: 0 4px 16px #23133632;
+  pointer-events: auto;
+}
+[data-pet-choice-slot]:empty { display: none; }
+[data-pet-choice-slot] { flex: none; padding: 5px 10px; }
+[data-pet-choice-slot] .pet-choice {
+  position: relative;
+  gap: 4px;
+}
+[data-pet-choice-slot] .pet-choice__bubble { width: 100%; }
+[data-pet-choice-slot] .pet-choice__bubble strong { flex: 1; }
+[data-pet-choice-slot] .pet-choice .pet-choice__tickets {
+  flex-flow: row wrap;
+  align-content: flex-start;
+  overflow: auto;
+}
+[data-pet-choice-slot] .pet-choice .pet-choice__ticket { max-width: 100%; }
 .pet-choice__bubble {
   display: flex;
   flex: none;
@@ -49,6 +87,7 @@
   pointer-events: auto;
 }
 .pet-choice__bubble strong {
+  min-width: 0;
   margin-right: 6px;
   font-weight: 600;
   overflow-wrap: anywhere;
@@ -56,6 +95,9 @@
   overflow: auto;
   scrollbar-width: thin;
   overscroll-behavior: contain;
+}
+.pet-choice[data-stacked] .pet-choice__bubble strong {
+  max-height: min(9lh, calc(var(--choice-height) * .4));
 }
 .pet-choice__bubble button {
   display: grid;

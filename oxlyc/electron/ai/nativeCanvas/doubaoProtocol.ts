@@ -6,12 +6,20 @@ export const doubaoCanvasOutputContract = '只返回一个 JSON 对象：{"conte
 
 export const doubaoBreakdownOutputContract = doubaoCanvasOutputContract + ' 向资产库索取资料时，将单独的 readBreakdownResource 请求 JSON 作为 content 字符串返回，tool_calls 为空。'
 
-export function parseDoubaoCanvasDecision(text: string, tools: CanvasMcpTool[], breakdown = false) {
+// Some chat models answer directly despite receiving a tool catalog. Only
+// accept unstructured prose. Never salvage a call from a broken envelope.
+function isPlainReply(text: string) {
+  return !!text.trim() && !/^\s*(?:[{[]|\x60{3,}\s*json\b)/iu.test(text)
+    && !/(?:tool[\s_-]*calls?\b|function[\s_-]*calls?\b|oxlyc_|readBreakdownResource|DSML|["'](?:arguments|content)["']\s*:)/iu.test(text)
+}
+
+export function parseDoubaoCanvasDecision(text: string, tools: CanvasMcpTool[], breakdown = false, allowPlainReply = false) {
   if (text.length > 512_000) throw new Error('豆包回复超出画布工具接口限制，未执行该回复中的工具')
   if (!tools.length) {
     if (!text.trim()) throw new Error('豆包返回了空回复')
     return { content: text, calls: [] }
   }
+  if (allowPlainReply && !breakdown && isPlainReply(text)) return { content: text, calls: [] }
   const fenced = /^```(?:json)?\s*\n([\s\S]*?)\n```$/i.exec(text.trim())
   let value: { content?: unknown; tool_calls?: unknown; readBreakdownResource?: unknown }
   try { value = JSON.parse(fenced ? fenced[1] : text) }

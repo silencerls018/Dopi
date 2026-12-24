@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest'
-import { readCanvasPetEnabled, setCanvasPetEnabled, readPuppyCaged, setPuppyCaged } from './petPreference'
+import { readCanvasPetScale, setCanvasPetScale, readCanvasPetEnabled, setCanvasPetEnabled, readPuppyCaged, setPuppyCaged } from './petPreference'
 
 afterEach(() => vi.unstubAllGlobals())
 
@@ -54,4 +54,27 @@ it('lets the user switch back immediately when storage refuses writes', () => {
   expect(readCanvasPetEnabled()).toBe(false)
   setCanvasPetEnabled(true)
   expect(readCanvasPetEnabled()).toBe(true)
+})
+
+it('keeps the scale independent of pet visibility and handles bad or unavailable storage', () => {
+  const values = new Map<string, string>()
+  const key = 'oxlyc.canvas-pet.scale.v1'
+  vi.stubGlobal('window', { localStorage: {
+    getItem: (name: string) => values.get(name) ?? null,
+    setItem: (name: string, value: string) => values.set(name, value),
+  } })
+  expect(readCanvasPetScale()).toBe(1)
+  for (const [raw, expected] of [['broken', 1], ['-1', 1], ['1.81', 1.8], ['4', 3]] as const) {
+    values.set(key, raw)
+    expect(readCanvasPetScale()).toBe(expected)
+  }
+  setCanvasPetScale(2.4)
+  setCanvasPetEnabled(false)
+  setCanvasPetEnabled(true)
+  expect(readCanvasPetScale()).toBe(2.4)
+  vi.stubGlobal('window', { localStorage: { setItem: () => { throw new Error('blocked') } } })
+  setCanvasPetScale(1.6)
+  expect(readCanvasPetScale()).toBe(1.6)
+  vi.stubGlobal('window', { localStorage: { setItem() {}, getItem: () => null } })
+  setCanvasPetScale(1)
 })

@@ -14,6 +14,7 @@ import { refreshElevenLabsModels, createElevenLabsVoice } from './elevenLabsRemo
 import { elevenLabsArchetype, musicModelsFromOpenApi } from './elevenLabsSchema';
 import { buildProfileHttpRequest } from './profileHttpRequest';
 import { syncMusicCredentialToCatalog } from './elevenLabsCatalog';
+import { findExecutableModel } from './executableModel';
 import { getElevenLabsVoiceLibrary, deleteElevenLabsVoice } from './elevenLabsVoiceManagement';
 
 const schema = { paths: { '/v1/music': { post: { requestBody: { content: { 'application/json': { schema: { $ref: '#/components/schemas/Music' } } } } } } }, components: { schemas: { Music: { properties: { model_id: { enum: ['music_v2', 'music_v4'] } } } } } };
@@ -30,6 +31,11 @@ const readOnlyFetch = () => vi.fn(async (url: string, init?: RequestInit) => {
 });
 
 describe('ElevenLabs music-to-catalog integration', () => {
+  it('does not use a disabled key for an enabled canvas model', async () => {
+    await saveMusicAndSyncCatalog({ ...readMusicSettings(), elevenLabsApiKey: 'music-key' });
+    await upsertModelCatalogVendorApiKey('elevenlabs', { apiKey: 'disabled-key', enabled: false });
+    expect(() => findExecutableModel('elevenlabs', 'music_v2', 'audio')).toThrow('已停用');
+  });
   it('imports an existing music key once, encrypts catalog storage and respects later disconnects', async () => {
     await saveMusicSettings({ ...readMusicSettings(), elevenLabsApiKey: 'music-key' });
     await importSavedMusicApi(); await importSavedMusicApi();
@@ -137,6 +143,10 @@ describe('ElevenLabs music-to-catalog integration', () => {
     const after = readCatalog();
     expect(after.apiKeysByVendor).toEqual(before.apiKeysByVendor);
     expect(after.defaultTextModel).toEqual(before.defaultTextModel);
+    expect(after.mappings.find(m => m.modelKey === 'music_v2_5')?.create?.body).toMatchObject({
+      reference_video_urls: '{{request.params.reference_video_urls}}',
+      reference_audio_urls: '{{request.params.reference_audio_urls}}',
+    });
     expect(after.models.find(m => m.modelKey === 'eleven_v4')).toMatchObject({ enabled: false, labelZh: '我的配音模型' });
     expect(after.mappings.find(m => m.modelKey === 'eleven_v4')?.create).toMatchObject({
       query: { output_format: '{{request.params.output_format}}' },
@@ -177,6 +187,16 @@ describe('ElevenLabs music-to-catalog integration', () => {
     vi.stubGlobal('fetch', fetch);
     await expect(createElevenLabsVoice({ name: 'My voice', samples: [{ name: 'sample.wav', type: 'audio/wav', bytes: new Uint8Array([1, 2]).buffer }] })).rejects.toThrow('名额已满（10 / 10）');
     expect(fetch).toHaveBeenCalledTimes(1);
+  });
+  it('reports voices_write on clone failure without retry, refresh or modifying saved credentials', async () => {
+    await saveMusicSettings({ ...readMusicSettings(), elevenLabsApiKey: 'music-key' }); await importSavedMusicApi();
+    const before = readCatalog().apiKeysByVendor;
+    const fetch = vi.fn(async (url: string) => url.endsWith('/subscription') ? Response.json({voice_limit: 10, voice_slots_used: 1})
+      : Response.json({detail:{status:'unauthorized',message:'The API key you used is missing the permission voices_write to execute this operation.'}},{status:401}));
+    vi.stubGlobal('fetch',fetch);
+    await expect(createElevenLabsVoice({name:'My voice',samples:[{name:'sample.wav',type:'audio/wav',bytes:new Uint8Array([1,2]).buffer}]})).rejects.toThrow('voices_write');
+    expect(fetch.mock.calls.map(([url])=>new URL(url).pathname)).toEqual(['/v1/user/subscription','/v1/voices/add']);
+    expect(readCatalog().apiKeysByVendor).toEqual(before);
   });
   it('allows restricted subscription reads and exposes the POST error without retrying', async () => {
     await saveMusicSettings({ ...readMusicSettings(), elevenLabsApiKey: 'music-key' }); await importSavedMusicApi();

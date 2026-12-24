@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { disconnectedMentionUrls } from '../../assets/disconnectedMentions'
 import { encodeMention } from '../../assets/promptMentions'
 import { doubaoMediaModels, type DoubaoMediaOptions } from '../../../../electron/ai/nativeMedia/doubaoModels'
+import { doubaoReferenceUrls } from '../../../../electron/ai/nativeMedia/doubaoReferences'
 import { nativeParameterValues } from '../../../../electron/ai/nativeMedia/parameters'
 import { nativeMediaMappings } from '../../../../electron/catalog/nativeMediaCatalog'
 import { taskTemplateParams } from '../../../../electron/catalog/taskParams'
@@ -10,6 +11,7 @@ import { toCatalogModelOptions } from '../../../config/modelOptionMappers'
 import { nativeMediaVendorKey, type NativeMediaKind } from '../../../desktop/nativeMediaBridgeTypes'
 import { generationControlPatch } from '../components/generationSettingsModel'
 import { createGenerationNode } from '../model/graphOps'
+import type { GenerationCanvasEdge, GenerationCanvasNode } from '../model/generationCanvasTypes'
 import { reconcileAutomaticImageModes } from '../model/automaticImageMode'
 import { selectConnectionEdgeMode, validateReferenceEdge } from '../agent/referenceEdgeCapability'
 import { resolveNodeArraySlots } from '../model/nodeAssetDrop'
@@ -210,7 +212,7 @@ describe('Doubao desktop canvas generation', () => {
     const provenance = { timestamp: 1, provider: 'doubao-native-image', modelKey: option.value, modelVersion: 'Seedream 5.5',
       params: { requestedModelKey: 'doubao-native-image/seedream-4.5' } }
     const result = { id: 'result', type: 'image' as const, createdAt: 1, provenance }
-    expect(doubaoMediaNotices({ ...node, result })).toEqual({ billingWarning: false, actualModel: 'Seedream 5.5' })
+    expect(doubaoMediaNotices({ ...node, result })).toEqual({ billingWarning: false, actualModel: 'Seedream 5.5', referenceMismatch: false })
     for (const change of [{ provider: 'other' }, { params: undefined }, { params: { requestedModelKey: option.value } }, { modelVersion: undefined }]) {
       expect(doubaoMediaNotices({ ...node, result: { ...result, provenance: { ...provenance, ...change } } }).actualModel).toBeUndefined()
     }
@@ -227,15 +229,27 @@ describe('Doubao desktop canvas generation', () => {
     expect(doubaoMediaNotices({ ...node, result: { ...result, provenance: { ...provenance, modelKey: requestedModelKey } } }).actualModel).toBeUndefined()
   })
 
+  it('only warns on an explicit reference mismatch in the displayed Doubao image receipt', () => {
+    const { node } = setup('image')
+    const provenance = { timestamp: 1, provider: 'doubao-native-image', params: { referenceMismatch: true } }
+    const result = { id: 'result', type: 'image' as const, createdAt: 1, provenance }
+    expect(doubaoMediaNotices({ ...node, meta: { modelKey: 'other' }, result }).referenceMismatch).toBe(true)
+    expect(doubaoMediaNotices({ ...node, result: { ...result, type: 'video' } }).referenceMismatch).toBe(false)
+    for (const change of [{ provider: 'other' }, { provider: 'doubao-native-video' }, { params: undefined },
+      { params: { referenceMismatch: 'true' } }, { params: { referenceMismatch: false } }]) {
+      expect(doubaoMediaNotices({ ...node, result: { ...result, provenance: { ...provenance, ...change } } }).referenceMismatch).toBe(false)
+    }
+  })
+
   it('shows the returned orientation beside the billed model without changing the next selection', () => {
     const { node, option } = setup('image')
     node.meta.native_aspect_ratio = '4:3'
     const dimensions = { requestedAspectRatio: '16:9', actualAspectRatio: '9:16', actualWidth: 1152, actualHeight: 2047 }
-    const params = { ...dimensions, requestedModelKey: 'doubao-native-image/seedream-4.5' }
+    const params = { ...dimensions, requestedModelKey: 'doubao-native-image/seedream-4.5', referenceMismatch: true }
     const provenance = { timestamp: 1, provider: 'doubao-native-image', modelKey: option.value, modelVersion: 'Seedream 5.5', params }
     const result = { id: 'result', type: 'image' as const, createdAt: 1, provenance }
     expect(doubaoMediaNotices({ ...node, result })).toEqual({
-      billingWarning: false, actualModel: 'Seedream 5.5', aspectMismatch: dimensions,
+      billingWarning: false, actualModel: 'Seedream 5.5', aspectMismatch: dimensions, referenceMismatch: true,
     })
     expect(node.meta.native_aspect_ratio).toBe('4:3')
     for (const change of [{ provider: 'other' }, { params: undefined }, { params: { ...params, requestedAspectRatio: 'auto' } },
@@ -366,6 +380,219 @@ describe('Doubao desktop canvas generation', () => {
       .toThrow(kind === 'image' ? '仅支持图片' : '尾帧')
     expect(() => buildCatalogTaskRequest({ ...node, meta: { ...node.meta, sourceVideoUrl: 'https://example.invalid/video.mp4' } }))
       .toThrow(kind === 'image' ? '仅支持图片' : '源视频')
+  })
+})
+
+describe('Doubao reference panel and submitted media', () => {
+  function switchWithUpload(kind: NativeMediaKind) {
+    const { option, node: blank } = setup(kind)
+    const other = { value: 'gateway', label: 'Gateway', vendor: 'gateway' }
+    // NodeParameterControls writes all three keys for a single image-url control.
+    const old = { ...blank, meta: { modelKey: other.value, modelVendor: other.vendor,
+      image_url: upload, referenceImages: [upload], referenceImageUrl: upload } }
+    const node = { ...old, ...buildNodeModelChangePatch({ node: old, nodes: [old], edges: [],
+      modelOptions: [other, option], value: option.value, vendor: option.vendor }) }
+    return node
+  }
+
+  function check(node: GenerationCanvasNode, images: string[], edges: GenerationCanvasEdge[] = []) {
+    const nodes = [source, node]
+    reconcileAutomaticImageModes(nodes, edges)
+    expect(resolveReferencePanel(node, nodes, edges).slots[0].urls).toEqual(images)
+    const references = resolveGenerationReferences(node, { nodes, edges })
+    const { request } = buildCatalogTaskRequest(node, { references })
+    expect(node.meta?.archetype).toMatchObject({ modeId: request.kind })
+    expect(doubaoReferenceUrls(node.kind === 'video' ? 'video' : 'image', request.kind, taskTemplateParams(request)).images).toEqual(images)
+    return request
+  }
+
+  it.each(['image', 'video'] as const)('shows and removes a single upload after switching to %s', kind => {
+    const node = switchWithUpload(kind)
+    check(node, [upload])
+    node.meta.referenceImageUrls = [source.result.url]
+    node.prompt = encodeMention(source.result.url) + '月亮'
+    expect(check(node, [upload, source.result.url]).prompt).toContain('@image2')
+    Object.assign(node, removePanelReference(node, [node], [], 'referenceImageUrls', upload).patch)
+    expect(check(node, [source.result.url]).prompt).toContain('@image1')
+    expect(node.meta.image_url).toBeUndefined()
+    Object.assign(node, removePanelReference(node, [node], [], 'referenceImageUrls', source.result.url).patch)
+    check(node, [])
+  })
+
+  it('keeps a wired picture before an older upload even in a video reference section', () => {
+    const node = switchWithUpload('video')
+    node.prompt = '[素材引用]\n' + [source.result.url, upload].map(encodeMention).join('；') + '\n[镜头] 月亮'
+    expect(check(node, [source.result.url, upload], [edge]).prompt).toContain('@image1；@image2')
+  })
+
+  it('refuses stale extra images even if supplied by a client outside the canvas', () => {
+    expect(() => doubaoReferenceUrls('image', 'image_edit', {
+      reference_images: [upload], image_url: source.result.url,
+    })).toThrow('参考素材与当前选择不一致')
+  })
+
+  it('keeps a single saved image usable and blocks an unresolved second input before submission', () => {
+    const { node } = setup('image')
+    node.meta.referenceImageUrl = upload
+    check(node, [upload])
+    expect(canRunGenerationNode(node)).toBe(true)
+    const references = resolveGenerationReferences(node, { nodes: [node, { ...source, result: undefined }], edges: [edge] })
+    expect(() => buildCatalogTaskRequest(node, { references })).toThrow('尚未就绪')
+  })
+
+  it('keeps a provider-only clip in the same video slot for display and submission', () => {
+    const { node } = setup('video')
+    const providerUrl = 'https://example.invalid/movie.mp4'
+    const film = { ...source, kind: 'video' as const, result: { type: 'video' as const, providerUrl } }
+    const nodes = [film, node], edges = [edge]
+    reconcileAutomaticImageModes(nodes, edges)
+    expect(resolveReferencePanel(node, nodes, edges).slots[1].urls).toEqual([providerUrl])
+    const references = resolveGenerationReferences(node, { nodes, edges })
+    const { request } = buildCatalogTaskRequest(node, { references })
+    expect(doubaoReferenceUrls('video', request.kind, taskTemplateParams(request))).toEqual({ images: [], videos: [providerUrl], audios: [] })
+  })
+
+  it('keeps explicit video relays in the image slot without uploading the source clip', () => {
+    const { node } = setup('video')
+    const film = { ...source, kind: 'video' as const, result: { type: 'video' as const, url: 'file:///movie.mp4' } }
+    const nodes = [film, node], edges = [{ ...edge, mode: 'first_frame' as const }]
+    reconcileAutomaticImageModes(nodes, edges)
+    const panel = resolveReferencePanel(node, nodes, edges)
+    expect(panel.slots[0].slot.fills[0]).toMatchObject({ status: 'pending-extraction', url: null })
+    expect(panel.slots[1].urls).toEqual([])
+    const refs = resolveGenerationReferences(node, { nodes, edges })
+    expect(refs.relayFromVideoUrl).toBe(film.result.url)
+    expect(refs.referenceVideos).toEqual([])
+    expect(resolveReferencePanel(node, nodes, [edge]).slots[1].urls).toEqual([film.result.url])
+  })
+})
+
+describe('Doubao Fast after switching models', () => {
+  const pictures = ['actor', 'partner', 'house', 'room'].map(id => ({
+    ...createGenerationNode({ id, kind: 'image' }),
+    result: { id, type: 'image' as const, url: 'oxlyc-local://asset/project/' + id + '.png', createdAt: 1 },
+  }))
+  const urls = pictures.map(picture => picture.result.url)
+  const prompt = '[素材引用]\n' + urls.map(encodeMention).join('；') + '\n[镜头] 夜景'
+  const blank = createGenerationNode({ id: 'target', kind: 'video', prompt })
+  const previous = { value: 'seedance-2', modelKey: 'seedance-2', vendor: 'kie', label: 'Seedance 2', meta: { archetypeId: 'seedance-2' } }
+  const frameMode = { ...blank, meta: { modelKey: previous.value, modelVendor: previous.vendor,
+    archetype: { id: previous.value, modeId: 'firstlast' } } }
+
+  function switchToFast(from: GenerationCanvasNode, edges: GenerationCanvasEdge[]) {
+    const { option } = setup('video')
+    const { meta } = buildNodeModelChangePatch({ node: from, nodes: [...pictures, from], edges,
+      modelOptions: [previous, option], value: option.value, vendor: option.vendor })
+    return { ...from, meta: { ...meta, native_aspect_ratio: '16:9', native_duration: 15 } }
+  }
+
+  function wire(node: GenerationCanvasNode, edges: GenerationCanvasEdge[], count = pictures.length) {
+    for (const picture of pictures.slice(edges.length, count)) {
+      const mode = selectConnectionEdgeMode(picture, node, edges)
+      expect(validateReferenceEdge(picture, node, mode).ok).toBe(true)
+      edges.push({ id: 'wire-' + picture.id, source: picture.id, target: node.id, mode, order: edges.length })
+    }
+  }
+
+  function checkFourImages(node: GenerationCanvasNode, edges: GenerationCanvasEdge[]) {
+    const nodes = [...pictures, node]
+    reconcileAutomaticImageModes(nodes, edges)
+    const before = structuredClone({ nodes, edges })
+    const panel = resolveReferencePanel(node, nodes, edges)
+    expect(panel.slots.find(row => row.slot.slotKind === 'image_ref')?.urls).toEqual(urls)
+    const references = resolveGenerationReferences(node, { nodes, edges })
+    const { request } = buildCatalogTaskRequest(node, { references })
+    expect(request.kind).toBe('image_to_video')
+    expect(request.prompt?.match(/@image\d+/g)).toEqual(['@image1', '@image2', '@image3', '@image4'])
+    const params = taskTemplateParams(request)
+    expect(params).toMatchObject({ reference_images: urls, native_duration: 15, native_aspect_ratio: '16:9' })
+    expect(params.last_frame_url).toBeUndefined()
+    expect({ nodes, edges }).toEqual(before)
+    return request
+  }
+
+  it('keeps four ordinary references when Fast was selected before connecting', () => {
+    const node = switchToFast(blank, [])
+    const edges: GenerationCanvasEdge[] = []
+    wire(node, edges)
+    expect(edges.map(row => row.mode)).toEqual(Array(4).fill('reference'))
+    checkFourImages(node, edges)
+  })
+
+  it('uses images connected before choosing a model without sending the legacy frame roles', () => {
+    const edges: GenerationCanvasEdge[] = []
+    wire(blank, edges)
+    expect(edges.map(row => row.mode)).toEqual(['first_frame', 'last_frame', 'reference', 'reference'])
+    checkFourImages(switchToFast(blank, edges), edges)
+  })
+
+  it('keeps panel order when the old end frame was linked first and also uploaded', () => {
+    const edges: GenerationCanvasEdge[] = []
+    wire(frameMode, edges, 2)
+    expect(edges.map(row => row.mode)).toEqual(['first_frame', 'last_frame'])
+    edges[0].order = 1
+    edges[1].order = 0
+    const node = switchToFast(frameMode, edges)
+    wire(node, edges)
+    checkFourImages({ ...node, meta: { ...node.meta, referenceImageUrls: [urls[1]] } }, edges)
+  })
+
+  it.each(['lastFrameUrl', 'last_frame_url', 'lastFrameRef', 'lastFrameReference', 'lastFrameUrl_nodeRef'])(
+    'preserves inactive %s for the original mode but excludes it from the Fast request', field => {
+      const hidden = 'oxlyc-local://asset/project/hidden.png'
+      const old = { ...frameMode, meta: { ...frameMode.meta, [field]: hidden } }
+      const node = switchToFast(old, [])
+      const edges: GenerationCanvasEdge[] = []
+      wire(node, edges)
+      expect(node.meta).toHaveProperty(field, hidden)
+      const request = checkFourImages(node, edges)
+      expect(JSON.stringify(request)).not.toContain(hidden)
+      expect(request.extras).not.toHaveProperty(field)
+    },
+  )
+
+  it('deduplicates an inactive end-frame node reference already wired as a visible image', () => {
+    const node = switchToFast({ ...frameMode, meta: { ...frameMode.meta, lastFrameRef: pictures[1].id } }, [])
+    const edges: GenerationCanvasEdge[] = []
+    wire(node, edges)
+    const request = checkFourImages(node, edges)
+    expect(request.extras).not.toHaveProperty('lastFrameRef')
+  })
+
+  it('does not send a hidden frame as the only input or silently start a text-only task', () => {
+    const node = switchToFast({ ...frameMode, prompt: '夜景', meta: { ...frameMode.meta, lastFrameUrl: urls[1] } }, [])
+    reconcileAutomaticImageModes([node], [])
+    const references = resolveGenerationReferences(node)
+    expect(references.lastFrameUrl).toBeUndefined()
+    expect(() => buildCatalogTaskRequest(node, { references })).toThrow('普通参考图')
+    expect(node.meta).toHaveProperty('lastFrameUrl', urls[1])
+  })
+
+  it('keeps the complete list when the active account has fewer slots than the old wires', () => {
+    const edges: GenerationCanvasEdge[] = []
+    wire(frameMode, edges, 2)
+    const { node } = setup('video', { image: [], video: [{ id: 'seedance-2.0-mini', name: 'Seedance 2.0 Mini',
+      model: 'video', ratios: ['auto'], durations: [5], maxReferences: 1 }] })
+    const nodes = [node, ...pictures]
+    reconcileAutomaticImageModes(nodes, edges)
+    expect(resolveReferencePanel(node, nodes, edges).slots[0].urls).toEqual([urls[0]])
+    const references = resolveGenerationReferences(node, { nodes, edges })
+    expect(references.referenceImages).toEqual(urls.slice(0, 2))
+    expect(() => buildCatalogTaskRequest(node, { references })).toThrow('最多支持 1 张参考图')
+  })
+
+  it('keeps real frame slots on the original model and never accepts an explicitly requested Doubao end frame', () => {
+    const edges: GenerationCanvasEdge[] = []
+    wire(frameMode, edges, 2)
+    const original = { ...frameMode, prompt: '夜景' }
+    const node = switchToFast(original, edges)
+    const context = { nodes: [...pictures, node], edges }
+    const references = resolveGenerationReferences(node, context)
+    expect(() => buildCatalogTaskRequest(node, { references: { ...references, lastFrameUrl: urls[1] } })).toThrow('不支持指定尾帧')
+    const frames = resolveGenerationReferences(original, { nodes: [...pictures, original], edges })
+    expect(frames).toMatchObject({ firstFrameUrl: urls[0], lastFrameUrl: urls[1] })
+    const { request } = buildCatalogTaskRequest(original, { references: frames })
+    expect(request.extras).toMatchObject({ firstFrameUrl: urls[0], lastFrameUrl: urls[1] })
   })
 })
 

@@ -1,5 +1,5 @@
 import { petWalkTarget, type PetPoint } from './petPaths'
-import { distance, type Garden } from './petStage'
+import { distance, PET_SIZE, type Garden } from './petStage'
 import { petRoute } from './petVisitPath'
 import { puppyRoute } from './puppyPaths'
 
@@ -25,7 +25,7 @@ function escape(field: Garden, girl: PetPoint, dog: PetPoint, angle: number, rea
   for (let i = 0; i < 12; i++) {
     const turn = angle + i * 2.4
     const dx = Math.cos(turn)
-    const lead = dx > 0 ? 62 : -62
+    const lead = (dx > 0 ? 1 : -1) * (31 * field.size / PET_SIZE + 31)
     const x = Math.max(b.left + Math.max(lead, 0), Math.min(b.right + Math.min(lead, 0), dog.x + reach * dx))
     const y = Math.max(b.top, Math.min(b.bottom, dog.y + reach * Math.sin(turn)))
     const pup = { x, y }
@@ -67,16 +67,17 @@ function lob(field: Garden, start: PetPoint, home: PetPoint, lift: number) {
 
 function lastDash(field: Garden, girl: PetPoint, dog: PetPoint, home: PetPoint) {
   const { bounds: b, blocks } = field
+  const reach = 31 * field.size / PET_SIZE + 23
   const options: { pup: PetPoint; friend: PetPoint; cost: number }[] = []
   for (const sign of [1, -1]) {
-    const room = (sign > 0 ? home.x - b.left : b.right - home.x) - 54
+    const room = (sign > 0 ? home.x - b.left : b.right - home.x) - reach
     if (room < 35) continue
     const spans = new Set([214, 148, 292, 110, 72, 39].map(span => Math.min(room, span)))
     const rows = new Set([0, -36, 36, -72, 72, -145, 145, -216, 216].map(dy => Math.max(b.top, Math.min(b.bottom, home.y + dy))))
     for (const span of spans) for (const y of rows) {
       // Ranran, her toe, the dog's paws and the cage face the same way.
       const pup = { x: home.x - sign * span, y }
-      const friend = { x: pup.x - sign * 54, y }
+      const friend = { x: pup.x - sign * reach, y }
       const left = Math.min(friend.x, pup.x), right = Math.max(friend.x, pup.x)
       if (left < b.left || right > b.right || blocks.some(r => y > r.top && y < r.bottom && left < r.right && right > r.left)) continue
       const sprint = distance(dog, pup), chase = distance(girl, friend)

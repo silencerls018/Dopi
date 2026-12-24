@@ -2,21 +2,32 @@ import assert from 'node:assert/strict'
 import path from 'node:path'
 import fs from 'node:fs'
 import { withProductionFixture } from './productionFixture.mjs'
+import { currentSceneName, episodeButton, openSceneMenu } from './helpers/canvasScenes.mjs'
 
 await withProductionFixture('tests/ux/canvas-top-navigation.fixture.tsx', 'canvas-top-navigation', async (page, { base, output }) => {
   const samples = []
   const nav = page.locator('.canvas-category-navigation')
   const categories = page.locator('.canvas-category-items')
+  const assets = page.locator('.workbench-drama-actions').getByRole('button', { name: '全剧资产库', exact: true })
   async function check(label, overlay = false) {
     await page.waitForTimeout(350)
     await nav.evaluate(el => Promise.all(el.getAnimations().map(animation => animation.finished.catch(() => {}))))
     const scene = await page.locator('.canvas-scene-switcher').boundingBox()
+    const tools = await page.locator('.canvas-navigation-tools').boundingBox()
+    const heading = await page.locator('.workbench-current-scene').boundingBox()
+    const library = await assets.boundingBox()
     const bounds = await nav.boundingBox()
     const main = await page.locator('.generation-canvas-v2__main').boundingBox()
     const actions = await page.locator('.canvas-category-actions').boundingBox()
     const assistant = await page.locator('.workbench-generation__ai').boundingBox()
     assert.ok(Math.abs(bounds.y - main.y - 8) < 1, `${label}: categories stay at the top (offset ${bounds.y - main.y})`)
-    assert.ok(scene.x + scene.width + 10 <= bounds.x, `${label}: scene controls don't overlap`)
+    assert.ok(heading.x + heading.width <= library.x && library.y + library.height <= main.y + 1, `${label}: library beside scene title`)
+    assert.ok(scene.y >= bounds.y + bounds.height + 10, `${label}: scene controls stay below categories`)
+    assert.ok(scene.y + scene.height <= main.y + main.height && scene.y >= main.y + main.height - 80, `${label}: docked to bottom`)
+    assert.ok(scene.x >= tools.x + tools.width && scene.x + scene.width <= main.x + main.width, `${label}: inside canvas beside tools`)
+    assert.ok(Math.abs(scene.y + scene.height / 2 - tools.y - tools.height / 2) < 2, `${label}: one row of controls`)
+    await assets.click({ trial: true })
+    await page.locator('.canvas-scene-switcher [data-episode][aria-current=true]').click({ trial: true })
     assert.ok(bounds.x + bounds.width <= main.x + main.width - 15, `${label}: inside canvas`)
     assert.ok(actions.x + actions.width <= bounds.x + bounds.width + 1, `${label}: management remains accessible`)
     if (overlay) assert.ok(bounds.x + bounds.width + 10 <= assistant.x, `${label}: capsule has its own space`)
@@ -25,13 +36,15 @@ await withProductionFixture('tests/ux/canvas-top-navigation.fixture.tsx', 'canva
       const panel = await page.locator('.canvas-assistant').boundingBox()
       assert.ok(panel.width <= assistant.width + 1, `${label}: assistant contents fit the narrower dock`)
     }
-    samples.push({ label, scene, bounds, main, assistant })
+    samples.push({ label, scene, tools, heading, library, bounds, main, assistant })
   }
   for (const theme of ['dark', 'light']) {
     await page.setViewportSize({ width: 1500, height: 850 })
     await page.goto(`${base}/?theme=${theme}`)
     await nav.waitFor()
     await check(`${theme}: expanded`)
+    assert.equal(await currentSceneName(page).textContent(), '1-1')
+    assert.equal(await episodeButton(page, 1).getAttribute('aria-current'), 'true')
     assert.equal(await page.evaluate(() => document.documentElement.getAttribute('data-mantine-color-scheme')), theme)
     const handle = await page.getByRole('separator').boundingBox()
     await page.mouse.move(handle.x + handle.width / 2, handle.y + handle.height / 2)
@@ -50,7 +63,7 @@ await withProductionFixture('tests/ux/canvas-top-navigation.fixture.tsx', 'canva
   // Long scene names, overflow categories and keyboard access after resizing.
   await page.evaluate(() => {
     const { workbench, project } = window.navigationTest
-    project.setState({ canvases: [{ id: 'main', name: '这是一个很长的场次名称用于布局检查' }] })
+    project.setState({ canvases: [{ ...project.getState().canvases[0], name: '这是一个很长的场次名称用于布局检查' }] })
     for (let i = 1; i <= 12; i++) workbench.getState().addCategory(`自定义分类 ${i}`)
     const last = workbench.getState().categories.at(-1)
     workbench.getState().setActiveCategoryId(last.id)
@@ -68,6 +81,12 @@ await withProductionFixture('tests/ux/canvas-top-navigation.fixture.tsx', 'canva
   await page.getByRole('button', { name: '收起画布助手', exact: true }).click()
   await page.setViewportSize({ width: 600, height: 720 })
   await check('small collapsed with long scene and categories', true)
+  const menu = await openSceneMenu(page, null)
+  const name = await currentSceneName(page).textContent()
+  assert.equal(await menu.getByRole('menuitem', { name, exact: true }).getAttribute('aria-current'), 'true')
+  assert.equal(await page.locator('.workbench-current-scene').getAttribute('title'), name)
+  await page.keyboard.press('Escape')
+  await menu.waitFor({ state: 'hidden' })
   await page.screenshot({ path: path.join(output, 'custom-categories.png') })
   // The results/audio boards still occupy the full canvas, rather than a toolbar-sized container.
   await page.setViewportSize({ width: 1300, height: 800 })
@@ -75,6 +94,7 @@ await withProductionFixture('tests/ux/canvas-top-navigation.fixture.tsx', 'canva
   const board = page.locator('[data-canvas-orb-board]')
   await board.waitFor()
   assert.deepEqual(await board.boundingBox(), await page.locator('.generation-canvas-v2__main').boundingBox())
+  await episodeButton(page, null).click({ trial: true })
   await categories.getByRole('button', { name: '角色', exact: true }).click()
   assert.equal(await board.count(), 0)
   // The animated highlight follows real button positions, even with a scrolled

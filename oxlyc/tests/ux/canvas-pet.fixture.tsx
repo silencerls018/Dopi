@@ -35,11 +35,12 @@ const audit = {
     canvas.getState().restoreSnapshot(snapshot)
   },
   requests: [] as Record<string, unknown>[], generated: 0, cancelled: 0,
+  messages: () => canvas.getState().generationAiMessages,
   steers: [] as { sessionId: string; text: string }[],
   grants: [] as { nodeIds: string[] }[], runs: [] as { vendor: string; request: TaskRequestDto }[],
   emit: (_event: unknown) => {}, finish: (_text?: string) => {},
   // Exercise the same run and result transitions as the desktop runner, without a provider.
-  start(id: string, kind: 'image' | 'video' = 'image') {
+  start(id: string, kind: 'image' | 'video' | 'audio' = 'image') {
     const state = canvas.getState()
     if (state.nodes.find(node => node.id === id)?.kind !== kind) {
       state.updateNode(id, { kind, result: undefined, history: [] }, { undo: false })
@@ -50,11 +51,12 @@ const audit = {
     const state = canvas.getState()
     const node = state.nodes.find(item => item.id === id)
     if (!node || node.status !== 'running') throw new Error('Start the test node first')
-    const video = node.kind === 'video'
+    const type = node.kind === 'video' || node.kind === 'audio' ? node.kind : 'image'
+    const media = { image: '/image/2.png', video: '/video/clip.webm', audio: '/audio/clip.wav' }
     state.addNodeResult(id, {
-      id: 'result-' + node.runs?.[0].id, type: video ? 'video' : 'image', createdAt: Date.now(),
-      url: url ?? (video ? '/video/clip.webm' : '/image/2.png'),
-      ...(video && { thumbnailUrl: '/image/2.png', durationSeconds: 4 }),
+      id: 'result-' + node.runs?.[0].id, type, createdAt: Date.now(), url: url ?? media[type],
+      ...(type === 'video' && { thumbnailUrl: '/image/2.png', durationSeconds: 4 }),
+      ...(type === 'audio' && { durationSeconds: 1 }),
     })
   },
   snapshot: () => {

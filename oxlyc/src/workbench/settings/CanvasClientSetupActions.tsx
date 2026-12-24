@@ -3,7 +3,7 @@ import { IconArrowUpRight, IconRefresh } from '@tabler/icons-react'
 import { useTranslation } from 'react-i18next'
 import { getDesktopBridge } from '../../desktop/bridge'
 import type { NativeCanvasAgent } from '../../../electron/shared/nativeCanvas'
-import { supportsCanvasClientUpdate, type CanvasSetupClient } from '../../../electron/shared/canvasClientSetup'
+import { supportsDoubaoDesktop, supportsCanvasClientUpdate, type CanvasSetupClient } from '../../../electron/shared/canvasClientSetup'
 import { canInstallCanvasClient, canvasAgentDownloadUrl, canvasAgentSetup } from './canvasAgentSetup'
 import { accountButton } from './accountStyles'
 import type { CanvasClientSetup } from './useCanvasClientSetup'
@@ -15,7 +15,7 @@ export function CanvasVersionAction({ client, setup, disabled }: { client: Canva
   if (client === 'zcode') return <a className={accountButton} href={canvasAgentDownloadUrl(client)} target="_blank" rel="noreferrer">
     {t('settings.connections.canvasAgents.officialUpdate')}
   </a>
-  return supportsCanvasClientUpdate(client) ? <button type="button" className={accountButton} disabled={disabled || state.signingIn}
+  return supportsCanvasClientUpdate(client) ? <button type="button" className={accountButton} disabled={disabled || state.signingIn || state.signingOut}
     title={`${state.version} → ${state.latestVersion}`} onClick={() => void setup.run(client, 'update')}>{t('settings.connections.canvasAgents.update')}</button> : null
 }
 
@@ -60,7 +60,7 @@ export function CanvasClientSetupActions({ client, setup, installed, signedIn, c
     } catch { setWorkspace({ error: t(key + 'zcodeWorkspaceFailed') }) }
   }
   const ratio = progress?.total && progress.bytes !== undefined ? Math.min(1, progress.bytes / progress.total) : undefined
-  if (!setup.available) return null
+  if (!setup.available || (desktopDoubao && !supportsDoubaoDesktop(getDesktopBridge()?.platform))) return null
   // The previous "not installed" result may still be visible while ZCode lists its models.
   if (client === 'zcode' && checking && state?.installed && !present && !progress) {
     return <div data-client-setup={client} role="status" className="text-caption">{t(key + 'states.checking')}</div>
@@ -75,14 +75,14 @@ export function CanvasClientSetupActions({ client, setup, installed, signedIn, c
         ? <button type="button" className={accountButton} onClick={() => void setup.run(client, 'install')}>{t(key + (retryInstall ? 'retryInstall' : 'install'))}</button>
         : <a className={accountButton} href={canvasAgentDownloadUrl(client)} target="_blank" rel="noreferrer" onClick={() => setHandoff(true)}>{t(key + 'download')}</a>)}
       {present && (!signedIn || loginError || opening) ? <>
-        {client === 'minimax' ? <select className={accountButton} aria-label={t(key + 'region')} value={region} disabled={state?.signingIn}
+        {client === 'minimax' ? <select className={accountButton} aria-label={t(key + 'region')} value={region} disabled={state?.signingIn || state?.signingOut}
           onChange={event => setRegion(event.target.value === 'global' ? 'global' : 'cn')}>
           <option value="cn">{t(key + 'cn')}</option><option value="global">{t(key + 'global')}</option>
         </select> : null}
         {openWorkspace ? <button type="button" className={accountButton} disabled={workspace.busy}
           title={t(key + 'zcodeWorkspaceHint')} onClick={() => void openInZCode()}>
           {t(key + (workspace.busy ? 'zcodeWorkspaceOpening' : 'zcodeWorkspace'))}
-        </button> : <button type="button" className={accountButton} data-setup-action="login" disabled={opening}
+        </button> : <button type="button" className={accountButton} data-setup-action="login" disabled={opening || state?.signingOut}
           onClick={() => { if (!desktopDoubao) setHandoff(true); void setup.login(client, client === 'minimax' ? region : undefined) }}>
           {t(key + (desktopDoubao ? connecting ? 'connectingDoubao' : 'openDoubao'
             : client === 'zcode' ? 'openZCode' : opening ? 'signingIn' : loginError ? 'retrySignIn' : 'signIn'))}
@@ -92,7 +92,7 @@ export function CanvasClientSetupActions({ client, setup, installed, signedIn, c
       {showVersion && managed && present && <CanvasVersionAction client={client} setup={setup} />}
     </>}
     {!progress && !signedIn && (handoff || present || !managed) ? <button type="button" className={accountButton} data-setup-action="verify"
-      disabled={connecting || (inComposer && checking)} title={t(key + (present ? 'verify' : 'refresh'))}
+      disabled={connecting || state?.signingOut || (inComposer && checking)} title={t(key + (present ? 'verify' : 'refresh'))}
       aria-label={t(key + (present ? 'verify' : 'refresh'))} aria-busy={inComposer && checking || undefined}
       onClick={() => { setHandoff(false); onRefresh() }}>
       {inComposer && <IconRefresh size={15} aria-hidden="true" />}

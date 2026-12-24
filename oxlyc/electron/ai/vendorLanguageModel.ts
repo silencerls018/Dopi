@@ -7,6 +7,21 @@ import { buildAiSdkModel } from "./buildAiSdkModel";
 import { endpoint } from "../vendorEndpoint";
 import { extractVendorExtraHeaders, normalizeProviderKind } from "../catalog/catalogStore";
 import type { Model, Vendor } from "../catalog/types";
+import { isLegacyNativeTextVendor } from "../shared/legacyNativeTextBridge";
+
+// Match resolveCatalogTextApi's SDK placeholder for explicitly keyless text servers.
+// Media adapters and account bridges have their own connection and credential checks.
+function acceptsKeylessText(vendor: Vendor, model: Model): boolean {
+  if (vendor.authType !== "none" || model.kind !== "text" || isLegacyNativeTextVendor(vendor.key)) return false;
+  const base = vendor.baseUrlHint?.trim() || "";
+  if (!/^https?:\/\/[^/\s]/i.test(base)) return false;
+  try {
+    const url = new URL(base);
+    return !!url.hostname && !url.username && !url.password;
+  } catch {
+    return false;
+  }
+}
 
 export function buildLanguageModelForVendor(vendor: Vendor, model: Model, apiKey: string): LanguageModelV1 {
   const providerKind = normalizeProviderKind(vendor.providerKind);
@@ -18,7 +33,7 @@ export function buildLanguageModelForVendor(vendor: Vendor, model: Model, apiKey
   return buildAiSdkModel({
     kind: providerKind,
     baseURL,
-    apiKey,
+    apiKey: !apiKey?.trim() && acceptsKeylessText(vendor, model) ? "no-key-required" : apiKey,
     modelId: model.modelAlias || model.modelKey,
     ...(headers ? { headers } : {}),
   });

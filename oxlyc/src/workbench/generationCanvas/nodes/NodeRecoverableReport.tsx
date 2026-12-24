@@ -84,7 +84,7 @@ export function NodeRecoverableReport({
       aria-label={original || pause ? title : t('generationCommon.recoverable.aria')}
       className={cn(
         // 旧结果的历史和拆开按钮在 z-[8]，取回操作必须盖住它们。
-        'absolute inset-0 z-10 flex min-w-0 flex-col gap-1 overflow-hidden rounded-oxlyc px-3 py-1.5',
+        'generation-node-recoverable absolute inset-0 z-10 flex min-w-0 flex-col gap-1 overflow-hidden rounded-oxlyc px-3 py-1.5',
         // 不透明纸底盖住棋盘格占位；细描边用中性 line（非 danger）——一眼是「等待中/可找回」不是「失败」。
         'bg-oxlyc-paper border border-oxlyc-line',
         pause && 'items-center justify-center gap-2 text-center',

@@ -5,6 +5,22 @@
   padding: 2px 13px 11px;
   background: transparent;
 }
+/* In a short panel let a multi-line draft scroll before it pushes the
+   footer off screen. Prefer shrinking the conversation on larger panels. */
+[data-pet-chat] .canvas-assistant__composer,
+[data-pet-chat] .canvas-assistant__composer-surface {
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 1;
+  min-height: 0;
+}
+[data-pet-chat] .canvas-assistant__composer-footer { flex: none; }
+[data-pet-chat] .canvas-assistant__attachments {
+  flex: none;
+  max-height: clamp(44px, var(--pet-fit) - 272px, 160px);
+  padding: 2px 4px;
+}
+[data-pet-chat][data-compact=true] .canvas-assistant__action-row[data-script-actions] { flex-wrap: nowrap; }
 [data-pet-chat] .canvas-assistant__composer-surface,
 [data-pet-chat] .canvas-assistant__composer-surface:focus-within {
   background: transparent;

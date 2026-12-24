@@ -1,0 +1,74 @@
+.eleven-speech-start {
+  display: grid;
+  min-width: 0;
+  gap: 9px;
+  padding: 12px;
+  border-radius: var(--oxlyc-radius);
+  background: var(--oxlyc-ink-05);
+  color: var(--oxlyc-ink-70);
+  font-size: 12px;
+  line-height: 1.6;
+}
+.eleven-speech-start p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.eleven-speech-start label,
+.eleven-speech-picker {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--oxlyc-ink-80);
+}
+.eleven-speech-start select,
+.eleven-speech-picker select,
+.eleven-speech-picker input {
+  min-width: 0;
+  flex: 1;
+  height: 34px;
+  padding: 0 9px;
+  border: 1px solid var(--oxlyc-line);
+  color: var(--oxlyc-ink);
+  background: var(--oxlyc-paper);
+  border-radius: var(--oxlyc-radius-sm);
+  font: inherit;
+  text-overflow: ellipsis;
+}
+.eleven-speech-start button {
+  padding: 8px 10px;
+  border-radius: var(--oxlyc-radius);
+  background: var(--oxlyc-ink);
+  color: var(--oxlyc-paper);
+  font-weight: 600;
+  cursor: pointer;
+}
+.eleven-speech-start button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.eleven-speech-start [role='alert'] {
+  color: var(--oxlyc-danger);
+}
+.eleven-audio-panel .eleven-speech-entry {
+  padding: 0;
+  border: 0;
+}
+.eleven-audio-panel .eleven-speech-entry summary {
+  width: fit-content;
+  list-style: none;
+  color: var(--oxlyc-accent);
+  font-weight: 500;
+}
+.eleven-speech-entry summary::after {
+  content: ' ›';
+}
+.eleven-speech-entry[open] summary::after {
+  content: ' ⌄';
+}
+.eleven-speech-start :focus-visible,
+.eleven-speech-picker :focus-visible {
+  outline: 2px solid var(--oxlyc-accent);
+  outline-offset: 1px;
+}

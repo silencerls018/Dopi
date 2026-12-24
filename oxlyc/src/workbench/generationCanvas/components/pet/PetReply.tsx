@@ -28,9 +28,10 @@ export function PetPendingChoice({ actor, restore, count }: {
 
 // A single delivery, anchored once. Reuse the real reply and action controls
 // from the still-mounted panel rather than maintaining a second conversation.
-export function PetReply({ actor, phase, close, open, expand, copyText, choice, restored, children }: {
+export function PetReply({ actor, phase, close, open, expand, copyText, choice, restored, children, surface }: {
   actor: HTMLButtonElement; phase: PetWorkPhase; close: () => void
   restored: boolean
+  surface: 'canvas' | 'chat' | 'sidebar'
   choice?: { question: CanvasChatQuestion; choose: (id: string) => void }
   open: () => void; expand: () => void; copyText?: string; children: React.ReactNode
 }) {
@@ -45,8 +46,9 @@ export function PetReply({ actor, phase, close, open, expand, copyText, choice, 
     host?.addEventListener(CANVAS_BLANK_CLICK_EVENT, dismissVisible)
     return () => host?.removeEventListener(CANVAS_BLANK_CLICK_EVENT, dismissVisible)
   }, [actor, close])
-  const card = choice && !choice.question.writingSkillPicker
-    ? <PetChoices actor={actor} close={close} open={open} expand={expand} {...choice} />
+  const card = phase === 'waiting'
+    ? <PetChoices actor={actor} close={close} open={open} surface={surface} expand={expand}
+        choice={choice}>{children}</PetChoices>
     : <PetDialog actor={actor} close={close} history={false} reply>
     <section className="pet-dialog__surface pet-reply" data-phase={phase}>
       <div className="pet-dialog__title" data-phase={phase}>
@@ -59,7 +61,7 @@ export function PetReply({ actor, phase, close, open, expand, copyText, choice, 
       <div className="pet-reply__body">{children}</div>
       <div className="pet-reply__actions">
         <button type="button" className="pet-reply__continue" onClick={open}>
-          <IconMessageCircle size={15} />{phase === 'waiting' ? (en ? 'Write my own answer' : '自己补充') : (en ? 'Keep chatting' : '继续聊')}
+          <IconMessageCircle size={15} />{en ? 'Keep chatting' : '继续聊'}
         </button>
         {copyText && <AiReplyActionButton content={copyText} />}
       </div>

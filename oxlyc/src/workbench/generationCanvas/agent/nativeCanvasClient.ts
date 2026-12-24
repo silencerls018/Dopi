@@ -28,10 +28,13 @@ export const renameNativeCanvasSkill = (id: string, displayName: string) => {
 
 /** Subscribe before start so immediate failures/first tokens cannot race the IPC reply. */
 export function sendNativeCanvasMessage(input: {
+  sceneReference?: import('../../../../electron/shared/canvasScriptReference').CanvasScriptReference
   clarification?: import('../../../../electron/shared/canvasChat').CanvasClarificationStep[]
   assetFeedback?: import('../../../../electron/shared/canvasAssetFeedback').AssetFeedbackMode
   assetFeedbackCardId?: string
+  promptEdit?: import('../../../../electron/shared/canvasPromptEdit').CanvasPromptEdit
   assetReference?: string
+  chatDraft?: string
   projectId: string; canvasId: string; threadId: string; message: string; model: string; skillIds: string[]
   agent?: NativeCanvasAgent
   draftToken?: string
@@ -40,6 +43,7 @@ export function sendNativeCanvasMessage(input: {
   reasoningEffort?: string
   contextWindow?: number
   selectedNodeIds?: string[]
+  canvasFocus?: import('../../../../electron/shared/canvasFocus').CanvasFocus
   attachments?: CanvasAssistantAttachment[]
   priorDocuments?: CanvasAssistantAttachment[]
   onContent?: (delta: string, text: string) => void
@@ -106,9 +110,13 @@ export function sendNativeCanvasMessage(input: {
     input.onCancelReady?.(cancel)
     if (cancelled) return
     starting = api.start({ requestId, projectId: input.projectId, canvasId: input.canvasId, threadId: input.threadId,
+      ...(input.sceneReference && { sceneReference: { ...input.sceneReference } }),
+      ...(input.canvasFocus && { canvasFocus: input.canvasFocus }),
       ...(input.clarification?.length && { clarification: input.clarification }),
       ...(input.assetFeedback && { assetFeedback: input.assetFeedback }),
       ...(input.assetFeedbackCardId && { assetFeedbackCardId: input.assetFeedbackCardId }),
+      ...(input.promptEdit && { promptEdit: { ...input.promptEdit } }),
+      ...(input.chatDraft && { chatDraft: input.chatDraft }),
       ...(input.assetReference && (input.assetFeedback || dramaContinuationReceiptIds(input.message, input.assetReference).length)
         && { assetReference: input.assetReference }),
       ...(input.draftToken && { draftToken: input.draftToken }),

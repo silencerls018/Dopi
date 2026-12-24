@@ -50,6 +50,7 @@ export const useGenerationCanvasStore = create<GenerationCanvasState>()(subscrib
   isReady: false,
   persistRevision: 0,
   transientProgressRevision: 0,
+  transientHistoryRevision: 0,
   // 初始画布走默认快照单一真相源（勿再内联一份节点/边，见审计 A4）。
   ...createDefaultGenerationCanvasSnapshot(),
   selectedNodeIds: [],
@@ -153,6 +154,7 @@ export const useGenerationCanvasStore = create<GenerationCanvasState>()(subscrib
     if (!previous) return
     const selectedNodeIds = selectionAfterHistory(get(), previous)
     set((state) => {
+      state.transientHistoryRevision += 1
       state.nodes = previous.nodes
       state.edges = previous.edges
       state.groups = previous.groups
@@ -170,6 +172,7 @@ export const useGenerationCanvasStore = create<GenerationCanvasState>()(subscrib
     if (!next) return
     const selectedNodeIds = selectionAfterHistory(get(), next)
     set((state) => {
+      state.transientHistoryRevision += 1
       state.nodes = next.nodes
       state.edges = next.edges
       reconcileAutomaticImageModes(state.nodes, state.edges)
@@ -212,6 +215,7 @@ export const useGenerationCanvasStore = create<GenerationCanvasState>()(subscrib
       isReady: true,
       generationDefaults: normalized.generationDefaults || {},
       persistRevision: get().persistRevision,
+      transientHistoryRevision: get().transientHistoryRevision + 1,
       nodes: normalized.nodes,
       edges: normalized.edges,
       groups: normalized.groups,

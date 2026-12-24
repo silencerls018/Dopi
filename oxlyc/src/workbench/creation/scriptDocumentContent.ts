@@ -1,6 +1,7 @@
 import type { JSONContent } from '@tiptap/core'
 import { normalizeWorkbenchContentJson } from '../workbenchTypes'
 import { parseScriptScenes, type ScriptScene } from './scriptOutline'
+import { sceneOptions, type SceneBreak } from './scriptStructure'
 
 import { extractScriptNodeText, inlineScriptBlocks as INLINE_CONTENT } from '../../../electron/shared/scriptNodeText'
 export { extractScriptNodeText }
@@ -27,20 +28,25 @@ function sliceLines(node: JSONContent, from: number, to: number): JSONContent | 
   return { ...node, content }
 }
 
-function documentScene(content: unknown, scene: ScriptScene) {
+function documentScene(content: unknown, scene: ScriptScene, breaks?: SceneBreak[]) {
   const doc = normalizeWorkbenchContentJson(content) as JSONContent
-  // Use untrimmed text here: leading blank paragraphs must not shift scene offsets.
-  const current = parseScriptScenes(extractScriptNodeText(doc)).find((candidate) => candidate.id === scene.id)
+  // Scene bounds already include manual splits. Translate the trimmed manuscript back to document lines.
+  const text = extractScriptNodeText(doc)
+  const leading = text.slice(0, text.length - text.trimStart().length).split('\n').length - 1
+  const source = text.trim()
+  const matched = parseScriptScenes(source, sceneOptions(source, breaks)).find(item => item.id === scene.id)
+  if (!matched || matched.code !== scene.code || matched.startLine !== scene.startLine) return { doc, current: null }
+  const current = { startLine: leading + matched.startLine, endLine: leading + matched.endLine }
   return { doc, current }
 }
 
-export function readScriptSceneContent(content: unknown, scene: ScriptScene): JSONContent {
-  const { doc, current } = documentScene(content, scene)
+export function readScriptSceneContent(content: unknown, scene: ScriptScene, breaks?: SceneBreak[]): JSONContent {
+  const { doc, current } = documentScene(content, scene, breaks)
   return current ? sliceLines(doc, current.startLine, current.endLine)! : { type: 'doc', content: [] }
 }
 
-export function replaceScriptSceneContent(content: unknown, scene: ScriptScene, replacement: unknown): JSONContent {
-  const { doc, current } = documentScene(content, scene)
+export function replaceScriptSceneContent(content: unknown, scene: ScriptScene, replacement: unknown, breaks?: SceneBreak[]): JSONContent {
+  const { doc, current } = documentScene(content, scene, breaks)
   if (!current) return doc
   const next = normalizeWorkbenchContentJson(replacement) as JSONContent
   const selected = sliceLines(doc, current.startLine, current.endLine)

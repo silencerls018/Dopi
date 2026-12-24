@@ -1,3 +1,5 @@
+import { doubaoChatAttachmentError } from '../../shared/canvasAttachments'
+import { acpPermission } from './acpPermission'
 import { beginCanvasAssistantTurn } from '../../capabilityCore/canvasAssistantScope'
 import { isDramaAssetWritingTurn, needsFinalDramaReply } from '../../shared/dramaSkill'
 import type { NativeCanvasResult } from '../../shared/nativeCanvas'
@@ -9,6 +11,7 @@ import { doubaoBreakdownOutputContract, doubaoCanvasOutputContract, doubaoCanvas
 import { doubaoSkillResourceTool, readDoubaoSkillResource } from './doubaoSkillResources'
 import { createCanvasMcpClient } from './mcpClient'
 import { providerCanvasTools } from './providerCanvasTools'
+import { assetPreviewInstructions } from './assetPreviewTools'
 import { replyWaitNotice } from './replyWaitNotice'
 import type { NativeCanvasTurnInput } from './runtime'
 import { nativeCanvasSessionStore } from './sessionStore'
@@ -29,9 +32,8 @@ function cliError(value: unknown): Error {
 export async function runDoubaoCliCanvasTurn(input: NativeCanvasTurnInput, deps: Dependencies = {}): Promise<NativeCanvasResult> {
   input.signal.throwIfAborted()
   if (!input.message.trim()) throw new Error('请输入消息')
-  if (input.attachments?.some(item => item.kind === 'image' || /^(image|audio|video)\//i.test(item.contentType))) {
-    throw new Error('豆包官方 CLI 画布连接支持文字，请选择能读取这类媒体附件的智能体。')
-  }
+  const attachmentError = doubaoChatAttachmentError('doubaocli', input.attachments)
+  if (attachmentError) throw new Error(attachmentError)
   const executable = (deps.locate || findDoubaoCli)()
   if (!executable) throw new Error('未检测到豆包官方 CLI，请先安装。')
   const identity = { ...input, agent: 'doubaocli' as const }
@@ -56,12 +58,13 @@ export async function runDoubaoCliCanvasTurn(input: NativeCanvasTurnInput, deps:
     const skills = prepareNativeCanvasSkills(input.execution ? [] : input.skills, store.workspace)
     const hostTools = providerCanvasTools(input, () => (deps.createMcp || createCanvasMcpClient)(identity, controller.signal))
     const mcp = hostTools.client
-    const canvasTools = isDramaAssetWritingTurn(input) && !input.execution ? [] : await acpAbortable(mcp.listTools(), controller.signal)
+    const inlineWriting = isDramaAssetWritingTurn(input) && !input.execution
+    const canvasTools = inlineWriting ? [] : await acpAbortable(mcp.listTools(), controller.signal)
     const toolsHash = nativeCanvasToolsHash(canvasTools, 'json')
     if (saved && toolsHash !== saved.toolsHash && !await acpAbortable(hostTools.acceptsLegacyHash(saved.toolsHash, 'json'), controller.signal)) {
       throw new Error('画布工具已更新，请新建豆包 CLI 对话。原有记录已保留。')
     }
-    const tools = skills.length ? [...canvasTools, doubaoSkillResourceTool] : canvasTools
+    const tools = hostTools.plainChat ? [] : skills.length ? [...canvasTools, doubaoSkillResourceTool] : canvasTools
     const pagedSkill = await hostTools.pagedSkillInstruction(skills)
     const args = ['acp', 'serve', '--permission-mode', 'plan']
     if (input.model) args.push('--model', input.model)
@@ -73,7 +76,7 @@ export async function runDoubaoCliCanvasTurn(input: NativeCanvasTurnInput, deps:
       if (controller.signal.aborted) return
       if (frame.method && frame.id !== undefined) {
         // The host executes validated proposals. Never grant the CLI a second path to file or shell actions.
-        if (frame.method === 'session/request_permission') connection.respond(frame.id, { outcome: { outcome: 'cancelled' } })
+        if (frame.method === 'session/request_permission') connection.respond(frame.id, acpPermission(frame.params?.options, true).response())
         else connection.respondError(frame.id, 'This client only supports scoped canvas tools')
         return
       }
@@ -115,10 +118,10 @@ export async function runDoubaoCliCanvasTurn(input: NativeCanvasTurnInput, deps:
     }
     store.write(sessionId, toolsHash)
     clearTimeout(setupTimer)
-    const rules = input.execution?.instructions || hostTools.instructions
+    const rules = input.execution?.instructions || (inlineWriting ? assetPreviewInstructions : hostTools.instructions)
     const output = tools.length ? (input.scope === 'drama' ? doubaoBreakdownOutputContract : doubaoCanvasOutputContract) : '直接提供本次任务要求的完整正文。'
-    let prompt = [rules, '通过宿主提供的画布工具完成操作。请勿使用豆包内置工具、终端和文件操作。',
-      '本轮选择的节点：' + JSON.stringify(input.selectedNodeIds || []),
+    let prompt = [rules, tools.length ? '只使用本轮宿主工具。请勿使用豆包内置工具、终端和文件操作。' : '本轮仅用已提供的资料直接回答，无需工具。',
+      hostTools.selection,
       '本轮选择的 Skill：' + JSON.stringify(input.skills.map(({ id, name }) => ({ id, name }))),
       ...(pagedSkill ? [pagedSkill] : skills.map(skill => skill.content)), input.hostContext,
       '本轮宿主工具：' + JSON.stringify(tools), output, '用户消息：\n' + input.message].filter(Boolean).join('\n\n')
@@ -134,7 +137,7 @@ export async function runDoubaoCliCanvasTurn(input: NativeCanvasTurnInput, deps:
       notice.clear()
       controller.signal.throwIfAborted()
       if (result.stopReason !== 'end_turn') throw new Error(result.stopReason === 'cancelled' ? '已停止' : '豆包 CLI 本轮提前结束')
-      const decision = parseDoubaoCanvasDecision(chunks, tools, input.scope === 'drama')
+      const decision = parseDoubaoCanvasDecision(chunks, tools, input.scope === 'drama', !input.scope && !input.execution && !inlineWriting)
       if (!round && !pagedSkill) for (const skill of nativePromptSkills(input)) input.onEvent({ type: 'skill-loaded', skillId: skill.id })
       await acpAbortable(validateDoubaoCanvasCalls(decision.calls, input, hostTools.scoped), controller.signal)
       if (decision.content) {

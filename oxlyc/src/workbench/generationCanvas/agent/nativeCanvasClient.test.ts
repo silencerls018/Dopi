@@ -21,6 +21,23 @@ function fixture(start?: (input: NativeCanvasRequest) => Promise<{ sessionId: st
 }
 const input = { projectId: 'p', canvasId: 'c', threadId: 't', message: '整理画布', model: 'available-model', skillIds: ['builtin:canvas-organize'] }
 describe('native canvas stream client', () => {
+  it('keeps the confirmed write separate from the original prompt request and snapshots its target', async () => {
+    const f = fixture(), promptEdit = { nodeId: 'target', request: '总长加十秒' }
+    const message = '直接填进去'
+    const reply = sendNativeCanvasMessage({ ...input, message, promptEdit, selectedNodeIds: ['target'] })
+    promptEdit.nodeId = 'other'
+    expect(f.api.start).toHaveBeenCalledWith(expect.objectContaining({ message, promptEdit: { nodeId: 'target', request: '总长加十秒' } }))
+    f.emit({ type: 'result', result: { text: 'done' } })
+    await reply
+  })
+  it('keeps the scene source separate from the command and skill selection', async () => {
+    const f = fixture()
+    const sceneReference = { projectId: 'p', code: '1-1', text: '1-1 测试原文' }
+    const message = '给我写 1-1 的提示词'
+    const result = sendNativeCanvasMessage({ ...input, message, sceneReference })
+    expect(f.api.start).toHaveBeenCalledWith(expect.objectContaining({ message, sceneReference, skillIds: input.skillIds }))
+    f.emit({ type: 'result', result: { text: 'done' } }); await result
+  })
   it('forwards a typed continuation receipt to native IPC on an ordinary turn', async () => {
     const f = fixture(), assetReference = dramaContinuationReceiptPrefix + JSON.stringify(['a'.repeat(64)])
     const result = sendNativeCanvasMessage({ ...input, message: '继续', assetReference })

@@ -19,11 +19,6 @@
   font-weight: 600;
   font-size: 1.067em;
 }
-:is(.ProseMirror, .prompt-document-preview)[data-video-prompt-document] .video-prompt-heading__english {
-  font-size: .78em;
-  font-weight: 400;
-  margin-left: 6px;
-}
 :root[data-mantine-color-scheme='dark'] :is(.ProseMirror, .prompt-document-preview)[data-video-prompt-document] .workbench-editor__prompt-heading { --video-prompt-heading-color: var(--video-prompt-color-dark); }
 :is(.ProseMirror, .prompt-document-preview)[data-video-prompt-document] .video-prompt-heading__body { margin: 0; padding-left: var(--video-prompt-indent); }
 

@@ -1,8 +1,16 @@
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useId, useRef, useState, type DragEvent, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 import { IconPhotoStar, IconPhoto, IconPhotoPlus, IconUpload, IconUser } from '@tabler/icons-react'
 import { directDramaImageWriting, rawDirectDramaImageWriting } from './generationReferences'
+import { imagePromptBody } from './imagePromptBody'
+import { lookRequirement } from '../../../electron/shared/drama/characterLook'
+import { outfitEditorText } from './outfitChoiceText'
+import type { OutfitAdvisor } from './outfitRecommendations'
 import { inspectDramaSubmission } from './generationPreviewSession'
 import { DramaPreviewImage } from './DramaPreviewImage'
+import { isPortraitCandidate, isSameCharacter } from './studioDirection'
+import { regenerationImage } from './imageRegeneration'
+import { CharacterReferenceGallery } from './CharacterReferenceGallery'
 import { OutfitPhoto, OutfitReferenceField } from './OutfitReferenceField'
 import { dramaReferenceInputs, type DramaGenerationRecord, type DramaReferenceOverride, type DramaReferenceOverrides } from './generation'
 import type { LibraryDocument } from './librarySession'
@@ -10,8 +18,9 @@ import type { DramaAsset } from './model'
 import { importDramaImage } from './persistence'
 import './batchAssetReferences.css'
 
-type Props = {
+export type BatchReferenceProps = {
   projectId: string
+  currentVersion?: string
   doc: LibraryDocument
   assetIds: readonly string[]
   overrides: DramaReferenceOverrides
@@ -22,10 +31,12 @@ type Props = {
   outfitNotes: Record<string, string>
   assetPromptDrafts?: Record<string, string>
   savedPromptEditIds?: string[]
+  directionHint?: string
+  outfitAdvisor?: OutfitAdvisor
   onAssetPromptChange: (id: string, value?: string) => void
-  onOutfitNoteChange: (id: string, value: string) => void
+  onOutfitNoteChange: (id: string, value?: string) => void
   outfitReferences: DramaReferenceOverrides
-  onOutfitReferenceChange: (id: string, value?: DramaReferenceOverride) => void
+  onOutfitReferenceChange: (id: string, value?: DramaReferenceOverride, portrait?: DramaReferenceOverride) => void
 }
 
 function submittedSources(record: DramaGenerationRecord) {
@@ -50,7 +61,7 @@ function referenceViews(asset: DramaAsset, doc: LibraryDocument, overrides?: Dra
       sourceId: input.sourceId,
       sourceName: input.pinned ? input.sourceName : source?.name || input.sourceName,
       url: input.image?.url,
-      state: input.image ? (input.pinned ? (input.sourceId ? '本次选用 · 项目定稿' : '本次选用 · 本地图片') : '已关联底图')
+      state: input.image ? (input.pinned ? (input.ownVersion ? '本次选用 · 当前图片' : input.sourceId ? '本次选用 · 项目定稿' : '本次选用 · 本地图片') : '已关联底图')
         : source && !source.archived ? '待原型定稿' : '需要提供底图',
     }
   })
@@ -87,12 +98,14 @@ function ReviewedOutfitPhoto({ outfit }: { outfit: { name: string; url: string }
   </div>
 }
 
-export function BatchReferenceSummary({ doc, assetIds, overrides, outfitReferences }: Pick<Props, 'doc' | 'assetIds'> & {
+export function BatchReferenceSummary({ doc, assetIds, overrides, outfitReferences, hasGallery }: Pick<BatchReferenceProps, 'doc' | 'assetIds'> & {
+  hasGallery?: boolean
   overrides?: DramaReferenceOverrides; outfitReferences?: DramaReferenceOverrides
 }) {
   return <>{doc.library.assets.filter(asset => asset.category === 'character' && assetIds.includes(asset.id)).map(asset => {
     const inputs = referenceViews(asset, doc, overrides)
     const outfit = reviewedOutfit(asset, doc, outfitReferences)
+    if (hasGallery && inputs.length === 1 && !outfit) return null
     if (outfit && inputs.length) {
       const [identity, ...dependencies] = inputs
       const seen = new Set([identity.url, outfit.url])
@@ -118,7 +131,7 @@ export function BatchReferenceSummary({ doc, assetIds, overrides, outfitReferenc
   })}</>
 }
 
-export function BatchAssetReferences(props: Props) {
+export function BatchAssetReferences(props: BatchReferenceProps) {
   const { doc, assetIds } = props
   const selectedIds = new Set(assetIds)
   const characters = doc.library.assets.filter(asset => selectedIds.has(asset.id) && asset.category === 'character' && !asset.archived)
@@ -141,9 +154,15 @@ export function BatchAssetReferences(props: Props) {
   </div>
 }
 
-function CharacterReference({ projectId, doc, asset, overrides, onChange, disabled, onImportingChange,
+type Studio = { linkedCount: number; review: boolean; outfitHost: HTMLElement | null }
+
+export function CharacterReferenceStage({ linkedCount, review, outfitHost, ...props }: BatchReferenceProps & { asset: DramaAsset } & Studio) {
+  return <CharacterReference key={props.projectId + '/' + props.asset.id} {...props} studio={{ linkedCount, review, outfitHost }} />
+}
+
+function CharacterReference({ projectId, doc, asset, overrides, onChange, disabled, onImportingChange, studio, currentVersion,
   allowOutfitNotes, outfitNotes, onOutfitNoteChange, outfitReferences, onOutfitReferenceChange,
-  assetPromptDrafts, onAssetPromptChange, savedPromptEditIds }: Props & { asset: DramaAsset }) {
+  assetPromptDrafts, onAssetPromptChange, savedPromptEditIds, directionHint, outfitAdvisor }: BatchReferenceProps & { asset: DramaAsset; studio?: Studio }) {
   const [choosing, setChoosing] = useState(false)
   const [query, setQuery] = useState('')
   const [importing, setImporting] = useState(false)
@@ -167,25 +186,41 @@ function CharacterReference({ projectId, doc, asset, overrides, onChange, disabl
   const replay = !!record?.runId && (record.status === 'running' || record.status === 'recoverable')
   const inputs = referenceViews(asset, doc, overrides)
   const hasOverride = !!overrides[asset.id]
-  const locked = disabled || replay || importing || bindingOutfit
+  const readOnly = replay || !!studio?.review
+  const locked = disabled || readOnly || importing || bindingOutfit
   const outfit = reviewedOutfit(asset, doc, outfitReferences)
   const sourceMissing = inputs.some(input => !input.url)
-  const candidates = doc.library.assets.flatMap(other => {
-    const image = doc.generation[other.id]?.selected
-    return !other.archived && image?.url && image.projectId === projectId ? [{ other, image }] : []
+  const candidates = readOnly ? [] : doc.library.assets.flatMap(other => {
+    const image = isPortraitCandidate(other, doc, projectId)
+    return image ? [{ other, image }] : []
   }).sort((a, b) => Number(b.other.id === asset.id) - Number(a.other.id === asset.id)
     || Number(b.other.subjectId === asset.subjectId) - Number(a.other.subjectId === asset.subjectId)
     || Number(b.other.category === 'character') - Number(a.other.category === 'character'))
-  const related = candidates.filter(({ other }) => other.id === asset.id || other.category === 'character' &&
-    !!asset.subjectId?.trim() && other.subjectId === asset.subjectId)
-  const sameCharacter = !locked && !inputs.some(input => input.url) ? related.filter(({ image }, index) =>
-    related.findIndex(item => item.image.mediaKey === image.mediaKey) === index).slice(0, 3) : []
+  const current = studio && !readOnly && !asset.identityReview ? regenerationImage(record, currentVersion) : undefined
+  const related = candidates.filter(({ other }) => isSameCharacter(asset, other))
+  if (current?.url && current.projectId === projectId && current.mediaKey !== record?.selected?.mediaKey) {
+    related.unshift({ other: asset, image: current })
+  }
+  const seen = new Set<string>()
+  const distinct = related.filter(({ image }) => {
+    if (seen.has(image.mediaKey)) return false
+    seen.add(image.mediaKey)
+    return true
+  })
+  const switchingPortrait = studio && hasOverride && inputs.length === 1 && distinct.some(({ image }) => image.url === inputs[0].url)
+  const sameCharacter = (studio || !locked) && !asset.identityReview && (switchingPortrait || !inputs.some(input => input.url))
+    ? distinct.slice(0, studio ? undefined : 3) : []
   const visible = candidates.filter(({ other, image }) => (other.name + ' ' + image.name).toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()))
-  const chooseCandidate = ({ other, image }: typeof candidates[number]) => {
-    onChange(asset.id, { image, sourceId: other.id, sourceName: other.name })
+  const candidateReference = ({ other, image }: typeof candidates[number]): DramaReferenceOverride => {
+    const ownVersion = other.id === asset.id && image.mediaKey !== record?.selected?.mediaKey
+    return { image, sourceId: other.id, sourceName: other.name, ...(ownVersion && { ownVersion: true }) }
+  }
+  const chooseCandidate = (candidate: typeof candidates[number]) => {
+    if (locked) return
+    onChange(asset.id, candidateReference(candidate))
     setChoosing(false)
     setError('')
-    pickerButton.current?.focus()
+    if (choosing) pickerButton.current?.focus()
   }
   const upload = async (file: File) => {
     if (locked || uploading.current) return
@@ -211,40 +246,101 @@ function CharacterReference({ projectId, doc, asset, overrides, onChange, disabl
   }
   const editingPrompt = assetPromptDrafts !== undefined && !outfitReferences[asset.id]
   const draft = assetPromptDrafts?.[asset.id]
+  // A displayed breakdown is context for the selected writer. Only user edits
+  // enter outfitNotes and invalidate reuse of this Skill's saved prompt.
+  const requirement = lookRequirement(asset, doc.library.assets, editingPrompt ? draft : outfitNotes[asset.id], !!outfitReferences[asset.id])
+  const look = !outfitReferences[asset.id] ? requirement.look : undefined
+  const edited = outfitNotes[asset.id] !== undefined
   const note = editingPrompt
-    ? draft ?? inspectDramaSubmission(() => directDramaImageWriting(asset, outfitNotes[asset.id], undefined, doc.library.assets, undefined,
-        doc.imagePromptLanguage ?? 'en')).writing?.prompt ?? rawDirectDramaImageWriting(asset, outfitNotes[asset.id], undefined, doc.library.assets).prompt
-    : outfitNotes[asset.id] ?? ''
-  const actions = !replay && <div className="batch-reference-actions">
-    <button ref={pickerButton} type="button" disabled={locked} aria-expanded={choosing} aria-controls={pickerId}
-      onClick={() => { setChoosing(!choosing); setQuery(''); setError('') }}>
-      <IconPhotoStar size={15} aria-hidden="true" />从项目定稿中选择
-    </button>
-    {inputs[0]?.url && <button type="button" disabled={locked} onClick={() => filePicker.current?.click()}>
-      <IconUpload size={15} aria-hidden="true" />上传原型图
-    </button>}
-    {hasOverride && <button type="button" className="batch-reference-reset" disabled={locked}
-      onClick={() => { onChange(asset.id, undefined); setError('') }}>{asset.dependencies.length ? '恢复关联底图' : '移除底图'}</button>}
-  </div>
-  return <div className="batch-reference-card" role="group" aria-label={'角色原型 · ' + asset.name}>
-    <div className="batch-reference-heading"><IconUser size={16} aria-hidden="true" /><h3>{asset.name}</h3></div>
-    <div className="batch-reference-body" onDragOver={event => {
+    ? draft ?? imagePromptBody(inspectDramaSubmission(() => directDramaImageWriting(asset, outfitNotes[asset.id], undefined, doc.library.assets, undefined,
+        doc.imagePromptLanguage ?? 'en')).writing ?? rawDirectDramaImageWriting(asset, outfitNotes[asset.id], undefined, doc.library.assets))
+    : requirement.text
+  const drop = {
+    onDragOver(event: DragEvent<HTMLDivElement>) {
       if (!event.dataTransfer.types.includes('Files')) return
       event.preventDefault()
       event.stopPropagation()
       event.dataTransfer.dropEffect = locked ? 'none' : 'copy'
-    }} onDrop={event => {
+    },
+    onDrop(event: DragEvent<HTMLDivElement>) {
       if (!event.dataTransfer.files.length) return
       event.preventDefault()
       event.stopPropagation()
       if (!locked) void upload(event.dataTransfer.files[0])
-    }}>
-      {!replay && <input type="file" hidden ref={filePicker} accept="image/*" disabled={locked}
-        aria-label={'上传角色原型图 · ' + asset.name} onChange={event => {
-          const file = event.currentTarget.files?.[0]
-          event.currentTarget.value = ''
-          if (file) void upload(file)
-        }} />}
+    },
+  }
+  const reset = () => { onChange(asset.id, undefined); setError('') }
+  const selectFile = () => filePicker.current?.click()
+  const fileInput = !readOnly && <input type="file" hidden ref={filePicker} accept="image/*" disabled={locked}
+    aria-label={'上传角色原型图 · ' + asset.name} onChange={event => {
+      const file = event.currentTarget.files?.[0]
+      event.currentTarget.value = ''
+      if (file) void upload(file)
+    }} />
+  const actions = !readOnly && <div className="batch-reference-actions">
+    <button ref={pickerButton} type="button" disabled={locked} aria-expanded={choosing} aria-controls={pickerId}
+      aria-label={studio && choosing ? '返回角色参考' : '从项目定稿中选择'}
+      onClick={() => { setChoosing(!choosing); setQuery(''); setError('') }}>
+      <IconPhotoStar size={15} aria-hidden="true" />{studio ? choosing ? '返回角色参考' : '项目定稿' : '从项目定稿中选择'}
+    </button>
+    {(studio || inputs[0]?.url) && <button type="button" disabled={locked} onClick={selectFile}>
+      <IconUpload size={15} aria-hidden="true" />{studio ? importing ? '导入中…' : '上传底图' : '上传原型图'}
+    </button>}
+    {!studio && hasOverride && <button type="button" className="batch-reference-reset" disabled={locked}
+      onClick={reset}>{asset.dependencies.length ? '恢复关联底图' : '移除底图'}</button>}
+  </div>
+  const picker = !readOnly && choosing && <div className="batch-reference-picker" id={pickerId} role="group" aria-label="选择项目定稿图">
+    {candidates.length > 6 && <input type="search" value={query} aria-label="搜索项目定稿图" placeholder="搜索资产名称" onChange={e => setQuery(e.target.value)} />}
+    {visible.length ? <div className="batch-reference-grid">
+      {visible.map(item => <button type="button" key={item.other.id} disabled={locked}
+        data-drama-preview-src={item.image.url} data-drama-preview-label={item.other.name} data-drama-preview-asset={item.other.id}
+        aria-label={'使用定稿图 · ' + item.other.name} onClick={() => chooseCandidate(item)}>
+        <img src={item.image.url} alt="" loading="lazy" /><span>{item.other.name}</span></button>)}
+    </div> : <p>{candidates.length ? '没有匹配的定稿图。' : '项目中还没有定稿图，可从本地上传原型图。'}</p>}
+  </div>
+  const issue = savedPromptEditIds?.includes(asset.id) ? undefined : requirement.issue
+  const field = allowOutfitNotes && !readOnly && <OutfitReferenceField projectId={projectId} doc={doc} asset={asset} advisor={outfitAdvisor}
+    value={outfitReferences[asset.id]} onChange={value => {
+      // An uploaded outfit means "dress the person shown on the left". Pin the
+      // displayed portrait at that moment, never a later gallery suggestion.
+      const suggested = value && studio && !hasOverride && !choosing && !inputs.some(input => input.url) && asset.dependencies.length <= 1
+        ? sameCharacter[0] : undefined
+      onOutfitReferenceChange(asset.id, value, suggested ? candidateReference(suggested) : undefined)
+    }}
+    note={outfitEditorText(note, !!issue && !outfitReferences[asset.id], editingPrompt ? draft !== undefined : edited)}
+    onNoteChange={text => editingPrompt ? onAssetPromptChange(asset.id, text) : onOutfitNoteChange(asset.id, text)}
+    editingPrompt={editingPrompt} showNote={!!directionHint || !savedPromptEditIds?.includes(asset.id)} studio={!!studio}
+    directionHint={directionHint}
+    wardrobeIssue={issue}
+    lookKind={look && !(editingPrompt && edited) ? (look.wardrobe ? 'wardrobe' : 'appearance') : undefined}
+    onRestore={editingPrompt ? draft !== undefined ? () => onAssetPromptChange(asset.id) : undefined
+      : edited ? () => onOutfitNoteChange(asset.id) : undefined}
+    hasPrototype={inputs.length > 0} disabled={locked}
+    onBusyChange={busy => { setBindingOutfit(busy); onImportingChange(busy) }} />
+  const notice = error && <p className="batch-reference-error" role="alert">{error}</p>
+  const soleReference = studio?.review && inputs.length === 1 && !outfit
+  if (studio) return <div className="portrait-stage" role={soleReference ? 'group' : undefined}
+    aria-label={soleReference ? asset.name + ' · 本次参考图' : undefined} {...drop} onKeyDown={event => {
+    if (!choosing || event.key !== 'Escape' || event.nativeEvent.isComposing) return
+    event.stopPropagation()
+    event.preventDefault()
+    setChoosing(false)
+    pickerButton.current?.focus()
+  }}>
+    <div className="portrait-heading"><h3>角色参考</h3>{actions}</div>
+    {fileInput}
+    <CharacterReferenceGallery asset={asset} inputs={inputs} candidates={sameCharacter} linkedCount={studio.linkedCount}
+      currentCandidate={current?.mediaKey !== record?.selected?.mediaKey ? current?.mediaKey : undefined}
+      pinned={hasOverride} locked={locked} readOnly={readOnly} review={studio.review} importing={importing} picker={picker}
+      onApply={chooseCandidate} onReset={reset} onUpload={selectFile} />
+    {notice}
+    {studio.outfitHost && field && createPortal(field, studio.outfitHost)}
+    {replay && outfit && !studio.review && <ReviewedOutfitPhoto outfit={outfit} />}
+  </div>
+  return <div className="batch-reference-card" role="group" aria-label={'角色原型 · ' + asset.name}>
+    <div className="batch-reference-heading"><IconUser size={16} aria-hidden="true" /><h3>{asset.name}</h3></div>
+    <div className="batch-reference-body" {...drop}>
+      {fileInput}
       <div className="batch-reference-label">角色原型图</div>
       <ReferenceImages inputs={inputs.length ? inputs : [{ sourceId: null, sourceName: replay ? '原任务未使用底图' : '尚未选择原型图',
         url: undefined, state: replay ? '' : '换装时选用同一角色的底图，保留人物长相。' }]} actions={actions}
@@ -265,24 +361,10 @@ function CharacterReference({ projectId, doc, asset, overrides, onChange, disabl
         </div>}
         {sourceMissing && <small>可直接指定本次底图，或先完成关联原型的定稿。</small>}
         {asset.dependencies.length > 1 && <small>本次选择的原型图将和已关联的参考图一起使用。</small>}
-        {choosing && <div className="batch-reference-picker" id={pickerId} role="group" aria-label="选择项目定稿图">
-          {candidates.length > 6 && <input type="search" value={query} aria-label="搜索项目定稿图" placeholder="搜索资产名称" onChange={e => setQuery(e.target.value)} />}
-          {visible.length ? <div className="batch-reference-grid">
-            {visible.map(item => <button type="button" key={item.other.id} disabled={locked}
-              data-drama-preview-src={item.image.url} data-drama-preview-label={item.other.name} data-drama-preview-asset={item.other.id}
-              aria-label={'使用定稿图 · ' + item.other.name} onClick={() => chooseCandidate(item)}>
-              <img src={item.image.url} alt="" loading="lazy" /><span>{item.other.name}</span></button>)}
-          </div> : <p>{candidates.length ? '没有匹配的定稿图。' : '项目中还没有定稿图，可从本地上传原型图。'}</p>}
-        </div>}
+        {picker}
       </>}
-      {error && <p className="batch-reference-error" role="alert">{error}</p>}
-      {allowOutfitNotes && !replay && <OutfitReferenceField projectId={projectId} doc={doc} characterName={asset.name}
-        value={outfitReferences[asset.id]} onChange={value => onOutfitReferenceChange(asset.id, value)}
-        note={note} onNoteChange={text => editingPrompt ? onAssetPromptChange(asset.id, text) : onOutfitNoteChange(asset.id, text)}
-        editingPrompt={editingPrompt} showNote={!savedPromptEditIds?.includes(asset.id)}
-        onRestore={editingPrompt && draft !== undefined ? () => onAssetPromptChange(asset.id) : undefined}
-        hasPrototype={inputs.length > 0} disabled={locked}
-        onBusyChange={busy => { setBindingOutfit(busy); onImportingChange(busy) }} />}
+      {notice}
+      {field}
       {replay && outfit && <ReviewedOutfitPhoto outfit={outfit} />}
     </div>
   </div>

@@ -4,7 +4,7 @@ import path from 'node:path'
 import { require as loadTs } from 'tsx/cjs/api'
 import { withProductionFixture } from './productionFixture.mjs'
 
-const { beginCanvasAssistantTurn, scopedCanvasParams, observeCanvasAssistantCall, presentCanvasWritingChoice } =
+const { beginCanvasAssistantTurn, scopedCanvasParams, observeCanvasAssistantCall, presentCanvasWritingChoice, canvasWritingSelection } =
   loadTs('../../electron/capabilityCore/canvasAssistantScope.ts', import.meta.url)
 
 // Supply only the installed catalog. The real host must produce the card and the
@@ -24,20 +24,20 @@ async function writingActivity(attachment) {
   const events = []
   const release = beginCanvasAssistantTurn(scope, event => events.push(event))
   try {
-    const method = 'drama.analysis'
-    const params = scopedCanvasParams(scope, method, { action: 'start' })
+    const method = attachment ? 'drama.analysis' : 'drama.rewritePrompts'
+    const params = scopedCanvasParams(scope, method, { action: attachment ? 'start' : 'read' })
     await observeCanvasAssistantCall(scope, method, params, async () => presentCanvasWritingChoice(params, method, {
       status: 'writing_skill_required', choices, projectDefault: choices[0].id, hasWritingSelection: true,
-      sourceDocument: { attachmentId: attachment.id, title: attachment.fileName },
+      ...(attachment && { sourceDocument: { attachmentId: attachment.id, title: attachment.fileName } }),
     }))
     const receipt = events.at(-1)
     assert.equal(receipt.kind, 'question', 'A long writing catalog must not become a text notice')
-    assert.equal(receipt.question.options.length, 13)
+    assert.equal(receipt.question.options.length, attachment ? 13 : 12)
     return receipt
   } finally { release() }
 }
 
-await withProductionFixture('tests/ux/canvas-native-assistant.fixture.tsx', 'canvas-writing-choice', async (page, { base, output }) => {
+await withProductionFixture('tests/ux/canvas-writing-choice.fixture.tsx', 'canvas-writing-choice', async (page, { base, output }) => {
   const request = '请拆解这次上传的剧本，整理全剧资产。'
   for (const hermes of [false, true]) {
     await page.setViewportSize({ width: hermes ? 1100 : 440, height: 820 })
@@ -53,6 +53,7 @@ await withProductionFixture('tests/ux/canvas-native-assistant.fixture.tsx', 'can
     await page.getByRole('button', { name: '发送', exact: true }).click()
     const stream = hermes ? 'hermesRequests' : 'requests'
     await page.waitForFunction(key => nativeCanvasAudit[key].length === 1, stream)
+    assert.ok((await page.evaluate(() => window.savedSceneNames)).includes('1-1'))
     const activity = await writingActivity(await page.evaluate(key => nativeCanvasAudit[key][0].attachments[0], stream))
     await page.evaluate(({ activity, hermes }) => {
       const event = { type: 'canvas-activity', activity }
@@ -170,6 +171,41 @@ await withProductionFixture('tests/ux/canvas-native-assistant.fixture.tsx', 'can
       else nativeCanvasFixture.emit({ type: 'result', result: { text } })
     }, hermes)
     await page.waitForFunction(() => sessionStorage.getItem('receipt-conversations')?.includes('已切换到新正文。'))
+    const batch = '把资产库里没生成的场景和道具的提示词都写出来'
+    await page.getByRole('textbox', { name: '画布助手输入' }).fill(batch)
+    await page.getByRole('button', { name: '发送', exact: true }).click()
+    await page.waitForFunction(key => nativeCanvasAudit[key].length === 2, stream)
+    const writing = await writingActivity()
+    await page.evaluate(({ activity, hermes }) => {
+      const event = { type: 'canvas-activity', activity }
+      const text = '请选择本次写词规则。'
+      if (hermes) {
+        nativeCanvasFixture.emitHermes(event)
+        nativeCanvasFixture.finishHermes(text)
+      } else {
+        nativeCanvasFixture.emit(event)
+        nativeCanvasFixture.emit({ type: 'result', result: { text } })
+      }
+    }, { activity: writing, hermes })
+    await page.getByRole('region', { name: writing.question.prompt, exact: true })
+      .getByRole('button', { name: 'ksrmj', exact: true }).click({ timeout: 5000 })
+    await page.waitForFunction(key => nativeCanvasAudit[key].length === 3, stream, { timeout: 5000 })
+    const picked = await page.evaluate(key => nativeCanvasAudit[key][2], stream)
+    const scope = { projectId: 'native-fixture', canvasId: 'canvas-one' }
+    const message = picked.prompt ?? picked.message
+    assert.ok(message.includes(writing.question.options[1].value))
+    const release = beginCanvasAssistantTurn({ ...scope, message })
+    try {
+      const params = scopedCanvasParams(scope, 'drama.rewritePrompts', { action: 'read' })
+      assert.deepEqual(canvasWritingSelection(params), { missing: 'image', categories: ['scene', 'prop'] })
+    } finally { release() }
+    await page.evaluate(hermes => {
+      const text = '已收到出图筛选条件。'
+      if (hermes) nativeCanvasFixture.finishHermes(text)
+      else nativeCanvasFixture.emit({ type: 'result', result: { text } })
+    }, hermes)
+    await page.waitForFunction(() => sessionStorage.getItem('receipt-conversations')?.includes('已收到出图筛选条件。'))
+    console.log('PASS ' + stream + ' · writing picker preserves the image criterion and categories on the host')
     await page.evaluate(() => sessionStorage.clear())
   }
   console.log('PASS writing rule catalog: native duplicate IDs, Hermes analysis only, narrow layout, search and restored answers')

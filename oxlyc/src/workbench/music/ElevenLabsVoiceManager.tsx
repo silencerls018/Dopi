@@ -67,6 +67,8 @@ export function ElevenLabsVoiceManager({ selectedVoiceId, onSelect, disabled = f
         <p>{uiText('previewsPlayExistingAccountAudioWithoutGeneratingNew')}</p>
         {library?.warning && <p role="status">{library.warning}</p>}
         {error && <p role="alert" className="eleven-voices__error">{error}</p>}
+        {/ElevenLabs HTTP (401|403)\b|\bvoices_(read|write)\b/.test(error) &&
+          <a href="https://elevenlabs.io/app/developers/api-keys" target="_blank" rel="noreferrer">{uiText('elevenEditPermissions')}</a>}
         <label className="eleven-voices__filter"><input type="checkbox" checked={showDefaults} onChange={event => setShowDefaults(event.target.checked)} />{uiText('includeOfficialPresetVoices')}</label>
         {preview?.previewUrl && <div className="eleven-voices__preview"><strong>{uiText('previewing')}{preview.name}</strong>
           <AudioWaveformPlayer key={preview.id} title={uiText('voicePreview', { value1: preview.name })}

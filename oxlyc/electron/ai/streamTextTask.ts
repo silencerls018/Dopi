@@ -26,6 +26,8 @@ export type StreamTextTaskOptions = {
   onDelta?: (delta: string) => void;
   abortSignal?: AbortSignal;
   skillWriting?: boolean;
+  /** A candidate can replace user text. A non-empty partial stream is unsafe for adoption. */
+  strictCompletion?: boolean;
 };
 
 // 文本流式超时（根因修复 2026-06-13）：中转接了连接却不吐 token/不关流时，
@@ -111,6 +113,10 @@ export async function streamTextTask(
     external?.throwIfAborted();
     const finishReason = await result.finishReason;
     if (finishReason === 'length') throw new Error('输出达到长度上限，内容尚未完成。请增加输出预算或缩短本次任务后重试。');
+    if (opts.strictCompletion && finishReason !== 'stop') {
+      if (finishReason === 'content-filter') throw new Error('模型服务中止了输出，未收到完整建议。请调整选文或要求。');
+      throw new Error('模型未确认输出完成，建议可能不完整。请检查连接后重试。');
+    }
     if (finishReason === 'error' || !text.trim()) throw new Error('模型未返回完整的文字结果，请检查连接后重试。');
     return { text, raw: { choices: [{ message: { role: "assistant", content: text } }] } };
   } catch (err) {

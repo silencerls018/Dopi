@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import path from 'node:path'
+import { studioControls } from './drama-portrait-studio.mjs'
 
 // Called by the isolated Electron main process. The catalog, prompt preparation,
 // plan, UI and result persistence use the same paths as a real project.
@@ -24,7 +25,8 @@ export function fixtureWritingPreview(payload) {
   const assets = cards.map(card => ({
     id: card.id, prompt: card.displayName === '车票'
       ? '\n  车票 · 铜版纸上的青色圆点。\n\n  留白覆盖画面一半。\n' : card.displayName + ' · 铜版纸上的青色圆点。',
-    ...(card.displayName === '车票' && { negativePrompt: card.displayName + ' · 避免镜面高光。' }),
+    ...(card.displayName === '车票' && { negativePrompt: card.displayName + ' · 避免镜面高光。' +
+      '\n\n### 交付自检（不进入模型）\n- 文本与负向：排除水印。\n- 字数：正向 2220 字符，负向 379 字符。\n- 未交付项：未提交画布节点。' }),
   }))
   const [asset] = assets
   // Exercise a plain-text writer and a legacy writer that announced its Skill read before delivery.
@@ -39,37 +41,42 @@ export async function verifyWritingConfirmation({ app, page, lib, url, temp }) {
   const plan = lib.getByRole('region', { name: '批量出图计划', exact: true })
   const preview = lib.getByRole('region', { name: '提示词预览', exact: true })
   const review = lib.getByRole('region', { name: '确认生图提示词', exact: true })
-  const planPrompt = plan.locator('.drama-batch-plan').getByRole('textbox', { name: '成品提示词', exact: true })
+  const studio = studioControls(plan)
+  const planPrompt = plan.locator('.studio-controls').getByRole('textbox', { name: '成品提示词', exact: true })
+  const savedPrompt = studio.saved.getByRole('textbox', { name: '已保存的提示词', exact: true })
   const field = preview.getByRole('textbox', { name: '成品提示词', exact: true })
   const restore = preview.getByRole('button', { name: '恢复原文', exact: true })
   const confirm = review.getByRole('button', { name: /^确认生成 \d+ 项$/u })
-  const previewButton = plan.getByRole('button', { name: '预览提示词', exact: true })
+  const previewButton = studio.preview
   const selectTestImageModel = async () => {
     await plan.locator('.node-inline-composer__model').click()
     await lib.locator('.drama-parameter-popovers').getByRole('option', { name: /参数验收单图/ }).click()
   }
-  const startPreview = async () => {
-    await plan.getByRole('radio', { name: 'print-process', exact: true }).click()
-    const writer = plan.getByRole('group', { name: '文本模型 API' })
-    if (await writer.count()) await writer.getByRole('button', { name: /验收连接 B/ }).click()
+  const startPreview = async (batch = false) => {
+    if (batch) await plan.getByRole('radio', { name: 'print-process', exact: true }).click()
+    else await studio.choose('print-process')
+    if (batch || await studio.writer.isVisible()) {
+      const picker = batch ? plan : await studio.openWriter()
+      await picker.getByRole('group', { name: '文本模型 API' }).getByRole('button', { name: /验收连接 B/ }).click()
+    }
     await selectTestImageModel()
     await previewButton.click()
     await preview.waitFor()
   }
+  const checkBody = async (scope, expected, label = '成品提示词') => {
+    assert.equal(await scope.getByRole('textbox', { name: label, exact: true }).inputValue(), expected)
+    assert.equal(await scope.locator('textarea').count(), 1)
+    assert.equal(await scope.getByRole('button', { name: /负向提示词|负向词/ }).count(), 0)
+  }
   const checkedText = async name => {
-    const positive = await preview.getByRole('textbox', { name: '成品提示词', exact: true }).inputValue()
-    assert.equal(positive, name === '车票' ? '\n  车票 · 铜版纸上的青色圆点。\n\n  留白覆盖画面一半。\n' : name + ' · 铜版纸上的青色圆点。')
-    const negativeField = preview.getByRole('textbox', { name: '负向提示词', exact: true })
-    if (name === '候车室') {
-      assert.equal(await negativeField.count(), 0)
-      return { positive }
-    }
-    const negative = await negativeField.inputValue()
-    assert.equal(negative, name + ' · 避免镜面高光。')
-    return { positive, negative }
+    const prompt = name === '车票'
+      ? '\n  车票 · 铜版纸上的青色圆点。\n\n  留白覆盖画面一半。\n' + '\n\nNegative prompt: 车票 · 避免镜面高光。'
+      : name + ' · 铜版纸上的青色圆点。'
+    await checkBody(preview, prompt)
+    return prompt
   }
 
-  await startPreview()
+  await startPreview(true)
   const select = preview.getByRole('combobox', { name: /查看资产/ })
   const names = await select.getByRole('option').allTextContents()
   assert.deepEqual(names.sort(), ['候车室', '车票'].sort())
@@ -95,6 +102,7 @@ export async function verifyWritingConfirmation({ app, page, lib, url, temp }) {
   await review.screenshot({ path: path.join(temp, 'edited-writing-review.png') })
   await restore.click()
   await checkedText('车票')
+  await review.screenshot({ path: path.join(temp, 'single-body-writing-review.png') })
   assert.equal((await received()).images.length, 0)
   await lib.getByRole('button', { name: '返回调整', exact: true }).click()
   await preview.waitFor({ state: 'hidden' })
@@ -106,7 +114,7 @@ export async function verifyWritingConfirmation({ app, page, lib, url, temp }) {
   const callsBeforeDirect = (await received()).writes.length
   await plan.waitFor()
   assert.equal(await planPrompt.count(), 0, 'Opening a fresh plan without selecting a Skill leaves the prompt area empty')
-  await plan.getByRole('radio', { name: '直接使用资产卡现有提示词', exact: true }).click()
+  await studio.choose('直接使用资产卡现有提示词')
   assert.equal(await planPrompt.inputValue(), '缺角车票')
   await selectTestImageModel()
   await previewButton.click()
@@ -131,6 +139,7 @@ export async function verifyWritingConfirmation({ app, page, lib, url, temp }) {
   const direct = await received()
   assert.equal(direct.images.length, 1)
   assert.equal(direct.images[0].prompt, directPrompt)
+  assert.equal(direct.images[0].extras?.negative_prompt, undefined)
   assert.equal(direct.writes.length, callsBeforeDirect)
   const savedTicket = () => page.evaluate(async () => {
     const { document } = await window.oxlycDesktop.dramaAssets.read('drama-ui-test')
@@ -144,9 +153,10 @@ export async function verifyWritingConfirmation({ app, page, lib, url, temp }) {
   await inspectTicket.click()
   await regenerateTicket.click()
   await startPreview()
-  const { positive, negative } = await checkedText('车票')
-  const revised = positive + ' 保留两行排版。'
+  const original = await checkedText('车票')
+  const revised = original.replace('青色圆点', '绿色圆点').replace('镜面高光', '金属反光')
   await field.fill(revised)
+  await checkBody(preview, revised)
   const before = await received()
   assert.equal(before.images.length, direct.images.length)
   assert.deepEqual(before.writes.map(request => request.read), [false, true, false, true])
@@ -161,22 +171,25 @@ export async function verifyWritingConfirmation({ app, page, lib, url, temp }) {
   assert.equal(after.writes.length, before.writes.length)
   assert.equal(after.images.length, before.images.length + 1)
   assert.equal(after.images.at(-1).vendor, 'drama-fixture-a')
-  assert.equal(after.images.at(-1).prompt, revised + '\n\nNegative prompt: ' + negative)
+  assert.equal(after.images.at(-1).prompt, revised)
+  assert.equal(after.images.at(-1).extras?.negative_prompt, undefined)
   const saved = await savedTicket()
   assert.equal(saved.prompt, '缺角车票')
   assert.ok(saved.receipts.some(row => row.prompt === directPrompt))
-  assert.ok(saved.receipts.some(row => row.prompt === revised && !row.inputHash))
+  assert.ok(saved.receipts.some(row => row.prompt === revised && !row.inputHash && row.negativePrompt === undefined))
   await inspectTicket.click()
   await regenerateTicket.click()
   await plan.waitFor()
   assert.equal(await planPrompt.count(), 0, 'Reopening the plan leaves the saved prompts hidden until selecting a Skill')
-  const printProcess = plan.getByRole('radio', { name: 'print-process', exact: true })
-  await printProcess.click()
-  assert.equal(await planPrompt.inputValue(), positive, 'Selecting the original Skill restores its saved prompt')
-  await plan.getByRole('radio', { name: 'cinematic-director', description: 'Skill · 文件夹', exact: true }).click()
-  assert.equal(await planPrompt.count(), 0, 'Selecting an unused Skill does not restore another Skill’s prompt')
-  await printProcess.click()
-  assert.equal(await planPrompt.inputValue(), positive, 'Switching back restores only the original Skill’s prompt')
+  await studio.choose('print-process')
+  await studio.openSaved()
+  assert.equal(await savedPrompt.inputValue(), original, 'Selecting the original Skill restores its saved prompt')
+  await studio.choose('cinematic-director', { description: 'Skill · 文件夹' })
+  assert.equal(await studio.saved.count(), 0, 'Selecting an unused Skill does not restore another Skill’s prompt')
+  assert.equal(await planPrompt.count(), 0)
+  await studio.choose('print-process')
+  await studio.openSaved()
+  assert.equal(await savedPrompt.inputValue(), original, 'Switching back restores only the original Skill’s prompt')
   await selectTestImageModel()
   await previewButton.click()
   await review.waitFor()
@@ -197,10 +210,9 @@ export async function verifyWritingConfirmation({ app, page, lib, url, temp }) {
   await page.waitForFunction(() => document.querySelector('.drama-notice')?.textContent?.includes('失败 1 项'))
   if (!await close.isVisible()) await inspectScene.click()
   const savedRun = lib.getByRole('region', { name: '本次任务提示词', exact: true })
-  assert.equal(await savedRun.getByRole('textbox', { name: '成品提示词', exact: true }).inputValue(), sceneWriting.positive)
+  await checkBody(savedRun, sceneWriting)
   assert.equal(await savedRun.getByRole('textbox', { name: '成品提示词', exact: true }).isEditable(), false)
-  assert.equal(await savedRun.getByRole('textbox', { name: '负向提示词', exact: true }).count(), 0)
-  assert.equal((await received()).images.at(-1).prompt, sceneWriting.positive)
+  assert.equal((await received()).images.at(-1).prompt, sceneWriting)
   await close.click()
   await app.evaluate(() => { globalThis.dramaPromptFixture.failImage = false })
   await lib.getByRole('button', { name: '查看 车票', exact: true }).click()
@@ -208,21 +220,19 @@ export async function verifyWritingConfirmation({ app, page, lib, url, temp }) {
   await ticket.locator('summary').first().click()
   await ticket.getByRole('button', { name: '编辑提示词' }).click()
   const editor = page.getByRole('dialog', { name: /^编辑提示词 · / })
-  await editor.getByRole('textbox', { name: '正向提示词' }).fill('旧车票上印有蓝色编号')
-  await editor.getByRole('textbox', { name: /负向提示词/ }).fill('避免红字')
+  const edition = '旧车票上印有蓝色编号\n负向提示词：避免红字'
+  await editor.getByRole('textbox', { name: '提示词', exact: true }).fill(edition)
+  await checkBody(editor, edition, '提示词')
   await editor.getByRole('button', { name: '保存提示词' }).click()
   await editor.waitFor({ state: 'hidden' })
   const prior = await received()
   await ticket.getByRole('button', { name: '用此词生成' }).click()
-  await plan.locator('.node-inline-composer__model').click()
-  await lib.locator('.drama-parameter-popovers').getByRole('option', { name: /参数验收单图/ }).click()
-  await previewButton.click()
-  await preview.waitFor()
-  assert.equal(await preview.getByLabel('成品提示词', { exact: true }).inputValue(), '旧车票上印有蓝色编号')
-  assert.equal(await preview.getByLabel('负向提示词', { exact: true }).inputValue(), '避免红字')
+  await selectTestImageModel()
+  await checkBody(plan.locator('.studio-image-prompt'), edition, '提示词')
+  assert.equal(await previewButton.count(), 0, 'An edited image prompt can be sent without an extra preview')
   assert.equal((await received()).images.length, prior.images.length)
   await app.evaluate(() => { globalThis.dramaPromptFixture.saveTimeout = true })
-  await lib.getByRole('button', { name: '确认生成 1 项' }).click()
+  await plan.getByRole('button', { name: '按文字生成新图', exact: true }).click()
   const notice = lib.locator('.drama-notice').filter({ hasText: '1 项待找回' })
   await notice.waitFor()
   assert.doesNotMatch(await notice.innerText(), /失败|oxlyc:|60000ms/)
@@ -242,7 +252,8 @@ export async function verifyWritingConfirmation({ app, page, lib, url, temp }) {
   assert.equal(await warning.count(), 0)
   await close.click()
   assert.equal((await received()).images.length, prior.images.length + 1)
-  assert.equal((await received()).images.at(-1).prompt, '旧车票上印有蓝色编号\n\nNegative prompt: 避免红字')
+  assert.equal((await received()).images.at(-1).prompt, edition)
+  assert.equal((await received()).images.at(-1).extras?.negative_prompt, undefined)
   assert.equal((await received()).writes.length, prior.writes.length)
   await app.evaluate(() => { delete globalThis.dramaPromptFixture })
   console.log('Verified separate text and image models, Skill-specific saved prompts, preview cancellation, exact submit text and failed-run prompt inspection.')

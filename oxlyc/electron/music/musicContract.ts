@@ -40,6 +40,7 @@ export type MusicSettingsView = {
   legacyExternalCredentials: boolean;
   musicModels?: { value: string; label: string }[];
   catalogConnected?: boolean;
+  musicConnection?: "api" | "cli";
   catalogMessage?: string;
   analysisSources?: MusicAnalysisSource[];
   analysisLabel?: string;

@@ -1,14 +1,15 @@
 import type { PortableRuntimeSource, PortableRuntimeStatus } from './shared/portableRuntime';
-import type { ScreenshotTarget, ScreenshotPreview, ScreenshotCommit } from './shared/canvasScreenshot';
 import { contextBridge, ipcRenderer } from "electron";
 import { createModelCatalogBridge } from './catalog/preloadBridge';
 import { workspaceBridge } from './workspace/preloadBridge';
 import { createWorkflowBridge } from './comfyui/workflowPreload';
 import { createNativeCanvasBridge } from './ai/nativeCanvas/preload';
-import type { LibtvCanvasMutation } from './catalog/libtvCanvasContract';
+import { createCreationAgentBridge } from './ai/creationAgent/preload';
+import { createDramaAssetsBridge } from "./dramaAssets/preloadBridge";
+import { createMediaBridge } from "./media/preloadBridge";
+import { createMediaPlatformBridge } from "./catalog/mediaPlatformPreload";
 import { GENERATION_ACTIVITY_CHANNEL, type GenerationCanvasScope } from './shared/canvasGenerationDelivery';
 import { DRAMA_OPEN_EVENT, type DramaLibraryRequest } from './shared/dramaAnalysisTool';
-import { writingPreviewBridge } from './shared/writingPreviewDelivery';
 
 type SyncResult<T> = { ok: true; value: T } | { ok: false; error: string };
 
@@ -29,6 +30,7 @@ ipcRenderer.on(DRAMA_OPEN_EVENT, (_event, request: DramaLibraryRequest & { proje
 
 contextBridge.exposeInMainWorld("oxlycDesktop", {
   nativeCanvas: createNativeCanvasBridge(ipcRenderer),
+  creationAgent: createCreationAgentBridge(ipcRenderer),
   blockingBatch: {
     preview: (q: {projectId: string}) => ipcRenderer.invoke('oxlyc:blocking-batch:preview', q),
     start: (q: import('./shared/blockingBatch').BlockingBatchRequest) => ipcRenderer.invoke('oxlyc:blocking-batch:start', q),
@@ -64,10 +66,14 @@ contextBridge.exposeInMainWorld("oxlycDesktop", {
   music: {
     open: () => ipcRenderer.invoke('oxlyc:music:open'),
     getSettings: () => ipcRenderer.invoke('oxlyc:music:settings-get'),
+    elevenConnection: (action: import('./catalog/elevenConnectionContract').ElevenConnectionAction) =>
+      ipcRenderer.invoke('oxlyc:music:eleven-connection', action),
     refreshModels: () => ipcRenderer.invoke('oxlyc:music:models-refresh'),
+    composePlan: (value: unknown) => ipcRenderer.invoke('oxlyc:music:compose-plan', value),
     createVoice: (value: unknown) => ipcRenderer.invoke('oxlyc:music:voice-create', value),
     listVoices: () => ipcRenderer.invoke('oxlyc:music:voices-list'),
     deleteVoice: (value: unknown) => ipcRenderer.invoke('oxlyc:music:voice-delete', value),
+    musicFinetunes: (value: unknown) => ipcRenderer.invoke('oxlyc:music:finetunes', value),
     setSettings: (value: unknown) => ipcRenderer.invoke('oxlyc:music:settings-set', value),
     setTarget: (value: unknown) => ipcRenderer.send('oxlyc:music:target', value),
     acknowledge: (requestId: string, error?: string) => ipcRenderer.send('oxlyc:music:ack', { requestId, error }),
@@ -213,307 +219,9 @@ contextBridge.exposeInMainWorld("oxlycDesktop", {
     events: (projectId: string, runId: string, afterCursor: number) =>
       ipcRenderer.invoke("oxlyc:production-runs:events", { projectId, runId, afterCursor }),
   },
-  dramaAssets: {
-    focusWindow: (target: "canvas" | "library") => ipcRenderer.send("oxlyc:drama-assets:focus-window", target),
-    closeLibraryWindow: () => ipcRenderer.send("oxlyc:drama-assets:close-library-window"),
-    onLibraryWindowChanged: (listener: () => void) => {
-      const notify = () => listener()
-      ipcRenderer.on('oxlyc:drama-assets:window-changed', notify)
-      return () => { ipcRenderer.removeListener('oxlyc:drama-assets:window-changed', notify) }
-    },
-    onAnalysisCardsPublished: (callback: (projectId: string) => void) => {
-      const notify = (_event: Electron.IpcRendererEvent, projectId: string) => callback(projectId)
-      ipcRenderer.on('oxlyc:drama-assets:analysis-cards-published', notify)
-      return () => { ipcRenderer.removeListener('oxlyc:drama-assets:analysis-cards-published', notify) }
-    },
-    writeWithApi: (projectId: string, requestId: string, apiId: string, prompt: string, attachments?: import('./shared/canvasAttachments').CanvasAssistantAttachment[]) =>
-      ipcRenderer.invoke('oxlyc:drama-assets:write-with-api', projectId, requestId, apiId, prompt, attachments),
-    cancelWritingApi: (projectId: string, requestId: string) =>
-      ipcRenderer.invoke('oxlyc:drama-assets:cancel-writing-api', projectId, requestId),
-    listExecutionApis: (projectId: string, draftToken?: string) => ipcRenderer.invoke('oxlyc:drama-assets:execution-apis', projectId, draftToken),
-    runExecutionApi: (projectId: string, draftToken: string, apiId: string, prompt: string, attachments?: import('./shared/canvasAttachments').CanvasAssistantAttachment[]) =>
-      ipcRenderer.invoke('oxlyc:drama-assets:run-api', projectId, draftToken, apiId, prompt, attachments),
-    videoAssetDirectory: (projectId: string) => ipcRenderer.invoke('oxlyc:drama-assets:video-directory', projectId),
-    videoLibraryState: (projectId: string) => ipcRenderer.invoke('oxlyc:drama-assets:video-directory', projectId, 'library'),
-    videoReferenceState: (projectId: string) => ipcRenderer.invoke('oxlyc:drama-assets:video-directory', projectId, true),
-    analyses: (id: string) => ipcRenderer.invoke('oxlyc:drama-assets:analyses', id),
-    analysis: (id: string, task: string) => ipcRenderer.invoke('oxlyc:drama-assets:analysis', id, task),
-    analysisPrompts: (id: string, task: string, revision: number, raw: Record<string,unknown>) => ipcRenderer.invoke('oxlyc:drama-assets:analysis-prompts', id, task, revision, raw),
-    publishAnalysisCards: (id: string, task: string, revision: number) => ipcRenderer.invoke('oxlyc:drama-assets:publish-analysis-cards', id, task, revision),
-    prepareAnalysis: (id: string, task: string) => ipcRenderer.invoke('oxlyc:drama-assets:analysis-import', id, task),
-    beginDraft: (projectId: string, revision: number) => ipcRenderer.invoke('oxlyc:drama-assets:begin-draft', projectId, revision),
-    endDraft: (projectId: string, token: string) => ipcRenderer.invoke('oxlyc:drama-assets:end-draft', projectId, token),
-    skillInfo: (projectId: string, skillId: string, readPromptMaterials?: boolean) => ipcRenderer.invoke('oxlyc:drama-assets:skill-info', projectId, skillId, readPromptMaterials),
-    promptSkill: (projectId: string, skillId: string) => ipcRenderer.invoke('oxlyc:drama-assets:prompt-skill', projectId, skillId),
-    bindWritingSkill: (projectId: string, skillId: string, fingerprint?: string, draftToken?: string) => ipcRenderer.invoke('oxlyc:drama-assets:bind-writing-skill', projectId, skillId, fingerprint, draftToken),
-    readWritingSkillFile: (projectId: string, boundId: string, path: string, draftToken?: string) => ipcRenderer.invoke('oxlyc:drama-assets:read-writing-file', projectId, boundId, path, draftToken),
-    getWritingDefault: (projectId: string) => ipcRenderer.invoke('oxlyc:drama-assets:writing-default', projectId),
-    listWritingSkills: (projectId: string) => ipcRenderer.invoke('oxlyc:drama-assets:list-writing-skills', projectId),
-    importWritingSkill: (projectId: string, kind: 'file' | 'directory') => ipcRenderer.invoke('oxlyc:drama-assets:import-writing-skill', projectId, kind),
-    deleteWritingSkill: (projectId: string, skillId: string) => ipcRenderer.invoke('oxlyc:drama-assets:delete-writing-skill', projectId, skillId),
-    onWritingSkillsChanged: (callback: () => void) => {
-      const changed = () => callback()
-      ipcRenderer.on('oxlyc:drama-assets:writing-skills-changed', changed)
-      return () => ipcRenderer.removeListener('oxlyc:drama-assets:writing-skills-changed', changed)
-    },
-    chooseWritingDirectory: (projectId: string) => ipcRenderer.invoke('oxlyc:drama-assets:choose-writing-directory', projectId),
-    openWritingDirectory: (projectId: string) => ipcRenderer.invoke('oxlyc:drama-assets:open-writing-directory', projectId),
-    setWritingDefault: (projectId: string, skillId: string) => ipcRenderer.invoke('oxlyc:drama-assets:set-writing-default', projectId, skillId),
-    savePromptFile: (projectId: string, title: string, markdown: string, draftToken?: string) =>
-      ipcRenderer.invoke('oxlyc:drama-assets:save-prompt-file', projectId, title, markdown, draftToken),
-    renderSkill: (projectId: string, raw: unknown, script?: string) => ipcRenderer.invoke('oxlyc:drama-assets:render-skill', projectId, raw, script),
-    readDraft: (projectId: string) => ipcRenderer.invoke('oxlyc:drama-assets:read-draft', projectId),
-    readWritingPreview: (id: string, scope: string) => ipcRenderer.invoke('oxlyc:drama-assets:read-writing-preview', id, scope),
-    ...writingPreviewBridge((id, scope, revision, value) => ipcRenderer.invoke('oxlyc:drama-assets:save-writing-preview', id, scope, revision, value)),
-    hasPendingDraft: (projectId: string) => ipcRenderer.invoke('oxlyc:drama-assets:has-pending-draft', projectId),
-    saveDraft: (projectId: string, revision: number, value: unknown) => ipcRenderer.invoke('oxlyc:drama-assets:save-draft', projectId, revision, value),
-    backup: (projectId: string, restore: boolean) => ipcRenderer.invoke('oxlyc:drama-assets:backup', projectId, restore),
-    read: (projectId: string) => ipcRenderer.invoke('oxlyc:drama-assets:read', projectId),
-    write: (projectId: string, expectedRevision: number, data: unknown, finishDraftRevision?: number, analysis?: import('./shared/drama/projectAnalysis').AnalysisImportGuard) =>
-      ipcRenderer.invoke('oxlyc:drama-assets:write', projectId, expectedRevision, data, finishDraftRevision, analysis),
-    image: (projectId: string, name: string, input: string | ArrayBuffer) =>
-      ipcRenderer.invoke('oxlyc:drama-assets:image', projectId, name, input),
-    prepareNamedImage: (projectId: string, mediaKey: string, name: string) =>
-      ipcRenderer.invoke('oxlyc:drama-assets:prepare-named-image', projectId, mediaKey, name),
-    recoverOriginal: (projectId: string, mediaKey: string) =>
-      ipcRenderer.invoke('oxlyc:drama-assets:recover-original', projectId, mediaKey),
-    export: (projectId: string, name: string, contents: string) =>
-      ipcRenderer.invoke('oxlyc:drama-assets:export', projectId, name, contents),
-  },
-  assets: {
-    identicalProjectImages: (projectId: string, urls: readonly string[]) =>
-      ipcRenderer.invoke("oxlyc:assets:identical-project-images", projectId, urls) as Promise<string[][]>,
-    organize: (payload: unknown) => ipcRenderer.invoke("oxlyc:assets:organize", payload),
-    list: (payload: unknown) => ipcRenderer.invoke("oxlyc:assets:list", payload),
-    // 素材文件夹（素材面收敛 2026-07-22 转正）：per-project 落盘,素材库唯一消费者。
-    audioTagsGet: (payload: unknown) => ipcRenderer.invoke("oxlyc:assets:audio-tags-get", payload),
-    audioTagsPatch: (payload: unknown) => ipcRenderer.invoke("oxlyc:assets:audio-tags-patch", payload),
-    foldersGet: (payload: unknown) => ipcRenderer.invoke("oxlyc:assets:folders-get", payload),
-    foldersSave: (payload: unknown) => ipcRenderer.invoke("oxlyc:assets:folders-save", payload),
-    // 素材写入层（writeAsset/moveAssetFile）落盘即广播——素材库的统一刷新信号，
-    // 拖拽、上传和 agent 等导入路径统一广播素材刷新。
-    onUpdated: (cb: (payload: unknown) => void) => {
-      const listener = (_: unknown, v: unknown) => cb(v);
-      ipcRenderer.on("oxlyc:assets:updated", listener);
-      return () => ipcRenderer.removeListener("oxlyc:assets:updated", listener);
-    },
-    importRemoteUrl: (payload: unknown) => ipcRenderer.invoke("oxlyc:assets:import-remote-url", payload),
-    importFile: (payload: unknown) => ipcRenderer.invoke("oxlyc:assets:import-file", payload),
-    // 播放懒自愈：oxlyc-local 视频解不了（HEVC 存量/供应商 HEVC 产物）→ 主进程转码出新 MP4 资产。
-    ensurePlayable: (payload: unknown) => ipcRenderer.invoke("oxlyc:assets:ensure-playable", payload),
-    download: (payload: unknown) =>
-      ipcRenderer.invoke("oxlyc:assets:download", payload) as Promise<{
-        ok: boolean;
-        canceled?: boolean;
-        path?: string;
-      }>,
-    // 自动另存（生成完成即调，best-effort）+ 集中设置页读写/选目录。
-    autoSave: (payload: unknown) =>
-      ipcRenderer.invoke("oxlyc:assets:auto-save", payload) as Promise<{ ok: boolean; path?: string }>,
-    getAutoSavePrefs: () =>
-      ipcRenderer.invoke("oxlyc:settings:auto-save-get") as Promise<{ enabled: boolean; dir: string }>,
-    setAutoSavePrefs: (payload: unknown) =>
-      ipcRenderer.invoke("oxlyc:settings:auto-save-set", payload) as Promise<{ enabled: boolean; dir: string }>,
-    pickSaveDir: () => ipcRenderer.invoke("oxlyc:settings:pick-dir") as Promise<{ dir: string }>,
-  },
-  simpai: {
-    presence: () => ipcRenderer.invoke("oxlyc:simpai:presence"),
-    loraDetails: (payload: unknown) => ipcRenderer.invoke("oxlyc:simpai:lora-details", payload),
-    saveLora: (payload: unknown) => ipcRenderer.invoke("oxlyc:simpai:save-lora", payload),
-    modelDownloads: (payload: unknown) => ipcRenderer.invoke("oxlyc:simpai:model-downloads", payload),
-    discover: (payload?: unknown) => ipcRenderer.invoke("oxlyc:simpai:discover", payload),
-    installLocation: () => ipcRenderer.invoke("oxlyc:simpai:install-location"),
-    setInstallLocation: (payload: unknown) => ipcRenderer.invoke("oxlyc:simpai:set-install-location", payload),
-    pickInstallLocation: () => ipcRenderer.invoke("oxlyc:simpai:pick-install-location"),
-    launch: () => ipcRenderer.invoke("oxlyc:simpai:launch"),
-    stop: () => ipcRenderer.invoke("oxlyc:simpai:stop"),
-    launchStatus: () => ipcRenderer.invoke("oxlyc:simpai:launch-status"),
-    presets: () => ipcRenderer.invoke("oxlyc:simpai:presets"),
-    modelCatalog: (payload: unknown) => ipcRenderer.invoke("oxlyc:simpai:model-catalog", payload),
-    modelStatus: (payload: unknown) => ipcRenderer.invoke("oxlyc:simpai:model-status", payload),
-    dryRun: (payload: unknown) => ipcRenderer.invoke("oxlyc:simpai:dry-run", payload),
-    run: (payload: unknown) => ipcRenderer.invoke("oxlyc:simpai:run", payload),
-    poll: (payload: unknown) => ipcRenderer.invoke("oxlyc:simpai:poll", payload),
-    control: (payload: unknown) => ipcRenderer.invoke("oxlyc:simpai:control", payload),
-    importOutput: (payload: unknown) => ipcRenderer.invoke("oxlyc:simpai:import-output", payload),
-  },
-  audio: {
-    models: (action: unknown) => ipcRenderer.invoke('oxlyc:audio:models', action),
-    join: (input: unknown) => ipcRenderer.invoke('oxlyc:audio:join', input),
-    trim: (input: unknown) => ipcRenderer.invoke('oxlyc:audio:trim', input),
-    cancelTrim: (requestId: string) => ipcRenderer.invoke('oxlyc:audio:trim:cancel', requestId),
-  },
-  video: {
-    splitAudio: {
-      onChanged: (callback: (change: import('./video/videoAudioSplitContract').VideoAudioSplitChange) => void) => {
-        const listener = (_event: Electron.IpcRendererEvent, change: import('./video/videoAudioSplitContract').VideoAudioSplitChange) => callback(change)
-        ipcRenderer.on('oxlyc:video:split:changed', listener)
-        return () => { ipcRenderer.off('oxlyc:video:split:changed', listener) }
-      },
-      start: (input: unknown) => ipcRenderer.invoke('oxlyc:video:split:start', input),
-      chooseTrack: (input: unknown) => ipcRenderer.invoke('oxlyc:video:split:choose', input),
-      list: (input: unknown) => ipcRenderer.invoke('oxlyc:video:split:list', input),
-      cancel: (input: unknown) => ipcRenderer.invoke('oxlyc:video:split:cancel', input),
-      acknowledge: (input: unknown) => ipcRenderer.invoke('oxlyc:video:split:acknowledge', input),
-    },
-    extractFrame: (payload: unknown) =>
-      ipcRenderer.invoke("oxlyc:video:extract-frame", payload) as Promise<{ url: string }>,
-    extractFilmstrip: (payload: unknown) =>
-      ipcRenderer.invoke("oxlyc:video:extract-filmstrip", payload) as Promise<{
-        url: string;
-        tiles: number;
-        tileHeight: number;
-      }>,
-    detectShotCuts: (payload: unknown) =>
-      ipcRenderer.invoke("oxlyc:video:detect-shot-cuts", payload) as Promise<unknown>,
-    generateDepth: (payload: unknown) =>
-      ipcRenderer.invoke("oxlyc:video:generate-depth", payload) as Promise<{
-        url: string;
-        assetId?: string;
-        model: string;
-      }>,
-  },
-  media: {
-    assetInfo: (payload: unknown) => ipcRenderer.invoke("oxlyc:media:asset-info", payload) as Promise<unknown>,
-  },
-  previewCache: {
-    onInvalidated: (cb: (payload: { projectId?: string }) => void) => {
-      const listener = (_: unknown, payload: { projectId?: string }) => cb(payload);
-      ipcRenderer.on('oxlyc:preview:invalidated', listener);
-      return () => ipcRenderer.removeListener('oxlyc:preview:invalidated', listener);
-    },
-    lookup: (payload: unknown) => ipcRenderer.invoke('oxlyc:preview:lookup', payload),
-    info: (id: string) => ipcRenderer.invoke('oxlyc:preview:info', id),
-    configure: (payload: unknown) => ipcRenderer.invoke('oxlyc:preview:configure', payload),
-    clear: (id: string) => ipcRenderer.invoke('oxlyc:preview:clear', id),
-    generate: (payload: unknown) => ipcRenderer.invoke('oxlyc:preview:generate', payload),
-  },
-  screenshot: {
-    get: () => ipcRenderer.invoke("oxlyc:screenshot:get") as Promise<unknown>,
-    set: (payload: unknown) => ipcRenderer.invoke("oxlyc:screenshot:set", payload) as Promise<unknown>,
-    openPermissionSettings: () => ipcRenderer.invoke("oxlyc:screenshot:open-permission-settings") as Promise<unknown>,
-    setTarget: (target: ScreenshotTarget | null) => ipcRenderer.invoke("oxlyc:screenshot:set-target", target),
-    commit: (request: ScreenshotCommit) => ipcRenderer.invoke("oxlyc:screenshot:commit", request),
-    discard: (id: string) => ipcRenderer.invoke("oxlyc:screenshot:discard", id),
-    // 走查专用：对应的 handler 只在主进程 OXLYC_E2E=1 时注册，生产环境这里会直接 reject（门禁在主进程侧）。
-    e2eCapture: () => ipcRenderer.invoke("oxlyc:screenshot:e2e-capture") as Promise<unknown>,
-    onCaptured: (cb: (payload: ScreenshotPreview) => void) => {
-      const listener = (_: unknown, value: ScreenshotPreview) => cb(value);
-      ipcRenderer.on("oxlyc:screenshot:captured", listener);
-      return () => ipcRenderer.removeListener("oxlyc:screenshot:captured", listener);
-    },
-    onDenied: (cb: (payload: { screenAccess: string }) => void) => {
-      const listener = (_: unknown, value: { screenAccess: string }) => cb(value);
-      ipcRenderer.on("oxlyc:screenshot:denied", listener);
-      return () => ipcRenderer.removeListener("oxlyc:screenshot:denied", listener);
-    },
-    onFailed: (cb: (payload: { reason: string }) => void) => {
-      const listener = (_: unknown, value: { reason: string }) => cb(value);
-      ipcRenderer.on("oxlyc:screenshot:failed", listener);
-      return () => ipcRenderer.removeListener("oxlyc:screenshot:failed", listener);
-    },
-  },
-  image: {
-    decomposeLayers: (payload: unknown) =>
-      ipcRenderer.invoke("oxlyc:image:decompose-layers", payload) as Promise<{ layers: string[] }>,
-  },
-  dreamina: {
-    status: () => ipcRenderer.invoke("oxlyc:dreamina:status"),
-    loginStart: () => ipcRenderer.invoke("oxlyc:dreamina:login-start"),
-    loginPoll: (deviceCode: string) => ipcRenderer.invoke("oxlyc:dreamina:login-poll", deviceCode),
-    logout: () => ipcRenderer.invoke("oxlyc:dreamina:logout"),
-    install: () => ipcRenderer.invoke("oxlyc:dreamina:install"),
-  },
-  tapnow: {
-    status: () => ipcRenderer.invoke('oxlyc:tapnow:status'),
-    login: (site: 'media' | 'ai') => ipcRenderer.invoke('oxlyc:tapnow:login', site),
-    refresh: () => ipcRenderer.invoke('oxlyc:tapnow:refresh'),
-    cancel: () => ipcRenderer.invoke('oxlyc:tapnow:cancel'),
-    disconnect: () => ipcRenderer.invoke('oxlyc:tapnow:disconnect'),
-  },
-  libtvMcp: {
-    status: () => ipcRenderer.invoke('oxlyc:libtv-mcp:status'),
-    loginStart: () => ipcRenderer.invoke('oxlyc:libtv-mcp:login'),
-    cancelLogin: () => ipcRenderer.invoke('oxlyc:libtv-mcp:cancel-login'),
-    setEnabled: (enabled: boolean) => ipcRenderer.invoke('oxlyc:libtv-mcp:set-enabled', enabled),
-    logout: () => ipcRenderer.invoke('oxlyc:libtv-mcp:logout'),
-  },
-  creativeMedia: {
-    status: (p: import('./catalog/creativeMediaContract').CreativeProvider) => ipcRenderer.invoke('oxlyc:creative:status', p),
-    login: () => ipcRenderer.invoke('oxlyc:creative:login'),
-    saveKey: (p: import('./catalog/creativeMediaContract').CreativeProvider, key: string) => ipcRenderer.invoke('oxlyc:creative:key', p, key),
-    disconnect: (p: import('./catalog/creativeMediaContract').CreativeProvider) => ipcRenderer.invoke('oxlyc:creative:disconnect', p),
-    sync: (p: import('./catalog/creativeMediaContract').CreativeProvider) => ipcRenderer.invoke('oxlyc:creative:sync', p),
-    projects: (id: string) => ipcRenderer.invoke('oxlyc:creative:projects', id),
-    select: (input: import('./catalog/creativeMediaContract').CreativeSelection) => ipcRenderer.invoke('oxlyc:creative:select', input),
-    createProject: (input: import('./catalog/canvasCreation').CanvasCreationInput) => ipcRenderer.invoke('oxlyc:creative:create-project', input),
-    open: (p: import('./catalog/creativeMediaContract').CreativeProvider, projectId?: string, jobId?: string) => ipcRenderer.invoke('oxlyc:creative:open', p, projectId, jobId),
-    jobs: (p: import('./catalog/creativeMediaContract').CreativeProvider, id: string) => ipcRenderer.invoke('oxlyc:creative:jobs', p, id),
-    confirmPlan: (projectId: string, jobId: string, scope: string) => ipcRenderer.invoke('oxlyc:creative:confirm', projectId, jobId, scope),
-  },
-  mediaCli: {
-    status: (p: import('./catalog/mediaCliContract').MediaCliProvider) => ipcRenderer.invoke('oxlyc:media-cli:status', p),
-    install: (p: import('./catalog/mediaCliContract').MediaCliProvider) => ipcRenderer.invoke('oxlyc:media-cli:install', p),
-    login: (p: import('./catalog/mediaCliContract').MediaCliProvider) => ipcRenderer.invoke('oxlyc:media-cli:login', p),
-    logout: (p: import('./catalog/mediaCliContract').MediaCliProvider) => ipcRenderer.invoke('oxlyc:media-cli:logout', p),
-    syncModels: (p: import('./catalog/mediaCliContract').MediaCliProvider) => ipcRenderer.invoke('oxlyc:media-cli:sync', p),
-    canvases: (p: import('./catalog/mediaCliContract').MediaCliProvider, id: string, space?: string) => ipcRenderer.invoke('oxlyc:media-cli:canvases', p, id, space),
-    selectCanvas: (p: import('./catalog/mediaCliContract').MediaCliProvider, input: import('./catalog/mediaCliContract').MediaCliSelection) => ipcRenderer.invoke('oxlyc:media-cli:select', p, input),
-    createCanvas: (p: import('./catalog/mediaCliContract').MediaCliProvider, input: import('./catalog/mediaCliContract').MediaCliCreate) => ipcRenderer.invoke('oxlyc:media-cli:create', p, input),
-    openCanvas: (p: import('./catalog/mediaCliContract').MediaCliProvider, input: import('./catalog/mediaCliContract').MediaCliSelection) => ipcRenderer.invoke('oxlyc:media-cli:open', p, input),
-  },
-  updream: {
-    status: () => ipcRenderer.invoke('oxlyc:updream:status'),
-    install: () => ipcRenderer.invoke('oxlyc:updream:install'),
-    login: (input: import('./catalog/updreamContract').UpdreamLoginInput) => ipcRenderer.invoke('oxlyc:updream:login', input),
-    openKeyPage: () => ipcRenderer.invoke('oxlyc:updream:open-key-page'),
-    logout: () => ipcRenderer.invoke('oxlyc:updream:logout'),
-    syncModels: () => ipcRenderer.invoke('oxlyc:updream:sync-models'),
-    canvases: (projectId: string) => ipcRenderer.invoke('oxlyc:updream:canvases', projectId),
-    selectCanvas: (input: import('./catalog/updreamContract').UpdreamCanvasInput) => ipcRenderer.invoke('oxlyc:updream:canvas-select', input),
-    createCanvas: (input: import('./catalog/updreamContract').UpdreamCanvasInput) => ipcRenderer.invoke('oxlyc:updream:canvas-create', input),
-    openCanvas: (input: import('./catalog/updreamContract').UpdreamCanvasInput) => ipcRenderer.invoke('oxlyc:updream:canvas-open', input),
-  },
-  oiioii: {
-    status: () => ipcRenderer.invoke('oxlyc:oiioii:status'),
-    install: () => ipcRenderer.invoke('oxlyc:oiioii:install'),
-    login: () => ipcRenderer.invoke('oxlyc:oiioii:login'),
-    logout: () => ipcRenderer.invoke('oxlyc:oiioii:logout'),
-    syncModels: () => ipcRenderer.invoke('oxlyc:oiioii:sync-models'),
-    canvases: (projectId: string) => ipcRenderer.invoke('oxlyc:oiioii:canvases', projectId),
-    selectCanvas: (input: import('./catalog/oiioiiContract').OiioiiCanvasInput) => ipcRenderer.invoke('oxlyc:oiioii:canvas-select', input),
-    createCanvas: (input: import('./catalog/oiioiiContract').OiioiiCanvasInput) => ipcRenderer.invoke('oxlyc:oiioii:canvas-create', input),
-    openCanvas: (input: import('./catalog/oiioiiContract').OiioiiCanvasInput) => ipcRenderer.invoke('oxlyc:oiioii:canvas-open', input),
-  },
-  libtv: {
-    video: {
-      models: () => ipcRenderer.invoke('oxlyc:libtv:video-models'),
-      start: (input: import('./catalog/libtvVideoContract').LibtvVideoInput) => ipcRenderer.invoke('oxlyc:libtv:video-start', input),
-      get: (input: { requestId: string; projectId: string }) => ipcRenderer.invoke('oxlyc:libtv:video-get', input),
-    },
-    canvases: {
-      list: () => ipcRenderer.invoke('oxlyc:libtv:canvases'),
-      create: (input: LibtvCanvasMutation) => ipcRenderer.invoke('oxlyc:libtv:canvas-create', input),
-      select: (input: LibtvCanvasMutation) => ipcRenderer.invoke('oxlyc:libtv:canvas-select', input),
-      rename: (input: LibtvCanvasMutation) => ipcRenderer.invoke('oxlyc:libtv:canvas-rename', input),
-      open: (input: LibtvCanvasMutation) => ipcRenderer.invoke('oxlyc:libtv:canvas-open', input),
-    },
-    status: () => ipcRenderer.invoke("oxlyc:libtv:status"),
-    diagnostics: () => ipcRenderer.invoke('oxlyc:libtv:diagnostics'),
-    syncModels: (force?: boolean) => ipcRenderer.invoke("oxlyc:libtv:sync-models", force),
-    install: () => ipcRenderer.invoke("oxlyc:libtv:install"),
-    loginStart: () => ipcRenderer.invoke("oxlyc:libtv:login-start"),
-    logout: () => ipcRenderer.invoke("oxlyc:libtv:logout"),
-  },
-  sixhome: {
-    syncModels: () => ipcRenderer.invoke("oxlyc:sixhome:sync-models"),
-    status: () => ipcRenderer.invoke("oxlyc:sixhome:status"),
-    login: (input: { username: string; password: string; remember?: boolean }) =>
-      ipcRenderer.invoke("oxlyc:sixhome:login", input),
-    logout: () => ipcRenderer.invoke("oxlyc:sixhome:logout"),
-    setConnectionMode: (mode: 'http' | 'browser') =>
-      ipcRenderer.invoke("oxlyc:sixhome:connection-mode", mode),
-  },
+  ...createDramaAssetsBridge(ipcRenderer),
+  ...createMediaBridge(ipcRenderer),
+  ...createMediaPlatformBridge(ipcRenderer),
   qoderAgent: {
     configure: (config: { model?: string; executablePath?: string; reasoningEffort?: string }) => ipcRenderer.invoke('oxlyc:qoder-agent:configure', config),
     chooseExecutable: () => ipcRenderer.invoke('oxlyc:qoder-agent:choose-executable'),

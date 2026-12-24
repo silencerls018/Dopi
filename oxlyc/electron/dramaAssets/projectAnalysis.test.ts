@@ -6,7 +6,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { detail, requireAnalysis, runProjectDramaAnalysis } from "./projectAnalysis";
 import { assertAnalysisImport, prepareAnalysisImport, saveAnalysisPrompts } from "./analysisReview";
 import { digest, saveAnalysisTask } from "./analysisStore";
-import { importDramaMasterTable } from "../shared/drama/model";
+import { importDramaMasterTable, type DramaLibrary } from "../shared/drama/model";
 import { readDramaDocument, writeDramaDocument } from "./libraryStore";
 import { appendAnalysisCards, publishAnalysisCards } from "./analysisPublication";
 import { addManualAsset } from "../shared/drama/sceneSupplements";
@@ -61,7 +61,14 @@ it("serves the schema's complete example on new and resumed tasks with the match
   const read = () => run({ action: "material", taskId, path });
   expect(materialPaths).toContain(path);
   expect((await run({ action: "next", taskId })).materialPaths).toContain(path);
-  expect(await read()).toMatchObject({ path, text: fixture("json"), complete: true });
+  const page = await read();
+  expect(page).toMatchObject({ path, offset: 0, text: fixture("json"), complete: true });
+  expect(page).not.toHaveProperty("nextOffset");
+  // A native conversation resumed from the old response may still request its EOF cursor.
+  const eof = await run({ action: "material", taskId, path, offset: fixture("json").length });
+  expect(eof).toMatchObject({ complete: true, text: "", guide: expect.stringContaining("停止续读") });
+  expect(eof).not.toHaveProperty("nextOffset");
+  expect(await read()).toEqual(page);
 
   const saved = requireAnalysis(root, projectId, taskId);
   expect(saved.materials.find(m => m.path === path)?.text).toBe(fixture("json"));
@@ -78,7 +85,7 @@ it("serves the schema's complete example on new and resumed tasks with the match
   await expect(read()).rejects.toThrow("没有这份材料");
 });
 
-it("keeps bare canvas breakdowns in analysis mode and asks which writer to use when there are several", async () => {
+it("keeps list-only canvas jobs independent of installed writers and still supports explicit writing", async () => {
   const canvasStart = (args = {}) => runProjectDramaAnalysis(root, projectId, { action: "start", ...args }, true);
   expect(await canvasStart()).toMatchObject({ mode: "analysis" });
   expect(await run({ action: "start" })).toMatchObject({ mode: "full" });
@@ -91,7 +98,7 @@ it("keeps bare canvas breakdowns in analysis mode and asks which writer to use w
   const ink = writers.find(w => w.fileName === "水墨.md")!;
   const tasksBefore = await run({ action: "status" });
   const required = { status: "writing_skill_required", choices: [...writers.map(w => ({ id: w.id, name: w.name })), { id: "" }] };
-  expect(await canvasStart()).toMatchObject(required);
+  expect(await canvasStart()).toMatchObject({ mode: "analysis", status: "collecting" });
   expect(await canvasStart({ mode: "full" })).toMatchObject(required);
   expect(await run({ action: "start" })).toMatchObject(required);
   expect(await run({ action: "status" })).toEqual(tasksBefore);
@@ -109,7 +116,7 @@ it("keeps bare canvas breakdowns in analysis mode and asks which writer to use w
   const builtin = await canvasStart({ promptSkill: "" });
   expect(requireAnalysis(root, projectId, builtin.taskId).profile).toMatchObject({ mode: "builtin", promptSkillId: "" });
   setProjectPromptSkill(root, projectId, ink.id);
-  expect(await canvasStart()).toMatchObject({ ...required, projectDefault: ink.id });
+  expect(await canvasStart()).toMatchObject({ mode: "analysis", taskId: deferred.taskId });
   expect(await canvasStart({ mode: "full" })).toMatchObject({ mode: "full", promptSource: "水墨" });
   fs.unlinkSync(secondFile);
   expect(await canvasStart({ mode: "full" })).toMatchObject({ status: "writing_skill_required", projectDefault: null });
@@ -127,6 +134,22 @@ it('keeps a one-line imported scene out of the display heading and selected scop
   expect((await read(textMaterial.path)).text).toBe(heading);
   expect(JSON.parse(String((await read(headingsMaterial.path)).text)).heading).toBe(heading);
   expect((await read((work.scopeMaterial as { path: string }).path)).text).toBe(heading);
+});
+
+it("pages wardrobe history by the current unit's named roles while preserving conflicting looks", async () => {
+  writeScript('SC12 车站夜\n林岚换回来时的衣服，穿高跟鞋。');
+  const { taskId } = await run({ action: "start", mode: "analysis" });
+  const saved = requireAnalysis(root, projectId, taskId);
+  const fits = Array.from({ length: 120 }, (_, n) => ({ sc: String(n), role_key: "lin", asset: "林岚冬装", fit: n % 2 ? "白色大衣" : "灰色风衣" }));
+  saved.raw = { ...sample, roles: [{ key: "lin", name: "林岚" }, { key: "wu", name: "吴越" }],
+    rows: [...fits, { sc: "03", role_key: "wu", asset: "吴越", fit: "无关的卫衣" }] };
+  saveAnalysisTask(root, saved);
+  const next = await run({ action: "next", taskId });
+  const resource = next.wardrobeHistoryMaterial as { path: string };
+  expect(next.materialPaths).toContain(resource.path);
+  expect(JSON.stringify(next)).not.toContain("白色大衣");
+  const page = await run({ action: "material", taskId, path: resource.path });
+  expect(JSON.parse(String(page.text)).rows).toEqual(fits.map(row => ({ ...row, name: "林岚" })));
 });
 
 it("pages a long scene and all three saved project lookups without splitting the unit or leaking another unit's material", async () => {
@@ -161,21 +184,30 @@ it("pages a long scene and all three saved project lookups without splitting the
   for (const [resource, expected] of materials) {
     expect(result.materialPaths).toContain(resource.path);
     expect(resource.characters).toBe(expected.length);
-    let offset = 0, complete = false, joined = '';
-    while (!complete) {
+    let offset = 0, joined = '';
+    for (;;) {
       const page = await run({ action: 'material', taskId, path: resource.path, offset });
       const chunk = page.text as string;
+      expect(page.offset).toBe(offset);
+      expect(chunk.length).toBeGreaterThan(0);
       expect(chunk.length).toBeLessThanOrEqual(16000);
       expect(chunk).not.toMatch(/[\uD800-\uDBFF]$/u);
       joined += chunk;
+      expect(page.complete).toBe(joined.length === expected.length);
+      if (page.complete) {
+        expect(page).not.toHaveProperty('nextOffset');
+        break;
+      }
       expect(page.nextOffset).toBe(joined.length);
-      offset = Number(page.nextOffset); complete = page.complete === true;
+      offset = Number(page.nextOffset);
     }
     expect(joined).toBe(expected);
   }
   const path = materials[0][0].path;
   await expect(runProjectDramaAnalysis(root, 'different-project', { action: 'material', taskId, path })).rejects.toThrow();
-  await expect(run({ action: 'material', taskId, path, offset: -1 })).rejects.toThrow('读取位置');
+  for (const offset of [-1, 16000, saved.units[0].text.length + 1, null, 1.5]) {
+    await expect(run({ action: 'material', taskId, path, offset })).rejects.toThrow('读取位置');
+  }
   saved.completed = 1; saveAnalysisTask(root, saved);
   await expect(run({ action: 'material', taskId, path })).rejects.toThrow();
   expect(await run({ action: 'next', taskId })).toMatchObject({ nextUnit: { unitId: saved.units[1].id, text: saved.units[1].text } });
@@ -261,6 +293,58 @@ async function completedCardList() {
   return requireAnalysis(root, projectId, task.taskId);
 }
 
+it("keeps structured look changes through submission and publication without creating a written prompt", async () => {
+  const quote = "林岚脱下雨衣，换上蓝色外套。";
+  writeScript("SC01 候车室 夜 内\n" + quote);
+  const task = await run({ action: "start", mode: "analysis" });
+  const changes = ["脱下雨衣", "换上蓝色外套"];
+  const payload = {
+    roles: [{ key: "LIN", name: "林岚", type: "主角" }], scene_index: [{ sc: "01", scname: "候车室" }],
+    assets: { 人物资产: [["雨衣", "01", ""], ["蓝外套", "01", ""]], 场景资产: [], 道具资产: [] },
+    rows: ["雨衣", "蓝外套"].map(asset => ({ asset, role_key: "LIN", sc: "01", scname: "候车室", fit: asset, state: "无", scenes: [], props: [] })),
+    look_edits: { 蓝外套: { source_asset: "雨衣", edit_kind: "wardrobe", changes, edit_prompt: "" } },
+    source_check: { "01": [{ quote }] },
+  };
+  const result = await run({ action: "submit", taskId: task.taskId, unitId: (task.nextUnit as { unitId: string }).unitId, payload });
+  expect(requireAnalysis(root, projectId, task.taskId).raw).toMatchObject({ look_edits: payload.look_edits, assets: payload.assets });
+  await publishAnalysisCards(root, projectId, task.taskId, result.revision);
+  expect(readDramaDocument(root, projectId).document?.library).toMatchObject({ assets: [{ prompt: "" }, {
+    prompt: "", sourcePrompt: "", dependencies: [{ editKind: "wardrobe", editPrompt: changes.join("\n") }],
+  }] });
+});
+
+it("keeps outfit alternatives in the breakdown without adopting them as clothing or prompts", async () => {
+  const quote = "林岚脱下雨衣，换回来时的衣服，穿上高跟鞋。";
+  writeScript("SC01 候车室 夜 内\n" + quote);
+  const task = await run({ action: "start", mode: "analysis" });
+  expect(task.modeInstruction).toContain("outfit_suggestions");
+  expect(task.modeInstruction).toContain("服装款式未交代");
+  const suggestions = ["长袖衬衫配西裤", "收腰连衣裙", "针织开衫配半身裙"];
+  const payload = {
+    roles: [{ key: "LIN", name: "林岚", type: "主角", profession: "律师", intro: "刚出庭" }], scene_index: [{ sc: "01", scname: "候车室" }],
+    assets: { 人物资产: [["雨衣", "01", ""], ["换装", "01", ""]], 场景资产: [], 道具资产: [] },
+    rows: ["雨衣", "换装"].map(asset => ({
+      asset, role_key: "LIN", sc: "01", scname: "候车室", state: "无", scenes: [], props: [],
+      fit: asset === "换装" ? "服装款式未交代，穿上高跟鞋" : asset,
+    })),
+    look_edits: { 换装: {
+      source_asset: "雨衣", edit_kind: "wardrobe", changes: "脱下雨衣，穿上高跟鞋", edit_prompt: "", outfit_suggestions: suggestions,
+    } },
+    source_check: { "01": [{ quote }] },
+  };
+  const result = await run({ action: "submit", taskId: task.taskId, unitId: (task.nextUnit as { unitId: string }).unitId, payload });
+  expect(requireAnalysis(root, projectId, task.taskId).raw).toMatchObject({ look_edits: payload.look_edits, rows: payload.rows });
+  await publishAnalysisCards(root, projectId, task.taskId, result.revision);
+  const library = readDramaDocument(root, projectId).document?.library as DramaLibrary;
+  expect(library).toMatchObject({ cast: [{ key: "LIN", occupation: "律师", intro: "刚出庭" }], assets: [{ prompt: "" }, {
+    outfitSuggestions: suggestions,
+    prompt: "", sourcePrompt: "", dependencies: [{ editPrompt: "脱下雨衣，穿上高跟鞋" }],
+  }] });
+  const facts = library.assets.map(({ prompt, sourcePrompt, usages, dependencies, states, statePrompts }) =>
+    ({ prompt, sourcePrompt, usages, dependencies, states, statePrompts }));
+  for (const suggestion of suggestions) expect(JSON.stringify(facts)).not.toContain(suggestion);
+});
+
 it("publishes only explicitly adopted cards, retaining the previous library, and reports the result once", async () => {
   const task = await completedCardList();
   const args = { action: "publish", taskId: task.taskId, revision: task.revision };
@@ -271,6 +355,9 @@ it("publishes only explicitly adopted cards, retaining the previous library, and
   writeDramaDocument(root, projectId, 0, { version: 1, library: saved.library, generation, layout });
   await expect(run(args)).rejects.toThrow("画布助手");
   await expect(publishAnalysisCards(root, projectId, task.taskId, 0)).rejects.toThrow("草稿已变化");
+  await expect(publishAnalysisCards(root, projectId, task.taskId, task.revision, () => {
+    throw new Error("操作已停止");
+  })).rejects.toThrow("操作已停止");
   expect(readDramaDocument(root, projectId).revision).toBe(1);
   const [first, again] = await Promise.all([runProjectDramaAnalysis(root, projectId, args, true),
     publishAnalysisCards(root, projectId, task.taskId, task.revision)]);
@@ -325,7 +412,9 @@ it("does not erase existing production prompts, reuse conflicting scene numbers 
   other.scenes[0].name = "另一份剧本";
   expect(() => appendAnalysisCards(list, other)).toThrow("场号");
   previous.assets[0].archived = true;
-  expect(() => appendAnalysisCards(list, previous)).toThrow("身份冲突");
+  const skipped = appendAnalysisCards(list, previous);
+  expect(skipped.added).toBe(0);
+  expect(skipped.library.assets[0]).toEqual(previous.assets[0]);
 });
 
 it("resumes the same leased upload through chat ID changes, keeps revisions distinct and verifies import against the attached text", async () => {
@@ -687,6 +776,10 @@ it("keeps the relationship draft readable with empty prompts and publishes HTML 
   const a = await run({ action: "start", mode: "analysis", scenes: ["01"] });
   expect(a.modeInstruction).toContain("edit_kind=wardrobe");
   expect(a.modeInstruction).toContain("第三列写空串");
+  expect(a.modeInstruction).toContain("changes 必须写明");
+  expect(a.modeInstruction).toContain("换回旧装时追溯");
+  expect(a.modeInstruction).toContain("缺项记入 meta.todos");
+  expect(a.guide).not.toContain("资产第三列与 edit_prompt 只写");
   const raw = firstScene();
   await expect(run({ action: "submit", taskId: a.taskId, unitId: (a.nextUnit as { unitId: string }).unitId, payload: raw }))
     .rejects.toThrow("本次只拆资产清单");

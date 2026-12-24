@@ -20,7 +20,7 @@ export const at = ({ x, y }: PetPoint) => `translate3d(${x}px, ${y}px, 0)`
 
 /** The overlay is a sibling of the zoomed stage. Read screen rectangles only
  * when the layout changes or before a stride, never on animation frames. */
-export function measureGarden(host: HTMLElement) {
+export function measureGarden(host: HTMLElement, requestedSize = PET_SIZE) {
   const viewport = host.getBoundingClientRect()
   const width = host.clientWidth, height = host.clientHeight
   const scale = width && viewport.width ? viewport.width / width : 1
@@ -41,16 +41,40 @@ export function measureGarden(host: HTMLElement) {
     raw.push(rect)
     if (el.matches('.generation-canvas-v2-node[data-node-id]')) nodes.push(Object.assign(rect, { element: el }))
   }
-  const bounds = { left: 55, right: width - 55, top: PET_SIZE + 12, bottom: height - 18 }
-  const blocks = raw.map(b => ({
-    left: b.left - 53, right: b.right + 53, top: b.top - 12, bottom: b.bottom + PET_SIZE + 6,
-  }))
-  const home = petLanding(
-    { ...bounds, left: 87, right: width - 87, bottom: height - 33 },
-    raw.map(b => ({ left: b.left - 85, right: b.right + 85, top: b.top - 26, bottom: b.bottom + PET_SIZE + 6 })),
-    { x: width - 130, y: height - 99 },
-  )
-  return { bounds, blocks, home, raw, width, height, scale, viewport, nodes, nodeCount: nodes.length }
+  // Keep all distances in stage pixels. Only Ranran's footprint changes.
+  // Reuse this obstacle snapshot when the requested size doesn't fit.
+  const layout = (size: number) => {
+    const half = size / 2
+    const bounds = { left: half + 6, right: width - half - 6, top: size + 12, bottom: height - 18 }
+    const blocks = raw.map(b => ({
+      left: b.left - half - 4, right: b.right + half + 4, top: b.top - 12, bottom: b.bottom + size + 6,
+    }))
+    const margin = Math.max(87, half + 6)
+    const mailMargin = Math.max(87, half + 38)
+    const home = petLanding(
+      { ...bounds, left: margin, right: width - mailMargin, bottom: height - 33 },
+      raw.map(b => ({ left: b.left - mailMargin + 2, right: b.right + margin - 2, top: b.top - 26, bottom: b.bottom + size + 6 })),
+      { x: width - 130, y: height - 99 },
+    )
+    return { bounds, blocks, home, size }
+  }
+  const fits = (area: ReturnType<typeof layout>) => area.home ||
+    petLanding(area.bounds, area.blocks, { x: width / 2, y: height / 2 })
+  let area = layout(requestedSize)
+  if (requestedSize > PET_SIZE && !fits(area)) {
+    // Find the largest step that fits without changing the saved preference.
+    let low = 10, high = Math.round(requestedSize / PET_SIZE * 10)
+    area = layout(PET_SIZE)
+    if (fits(area)) {
+      while (high - low > 1) {
+        const step = Math.floor((low + high) / 2)
+        const candidate = layout(Math.round(step * PET_SIZE / 10))
+        if (fits(candidate)) { area = candidate; low = step }
+        else high = step
+      }
+    }
+  }
+  return { ...area, raw, width, height, scale, viewport, nodes, nodeCount: nodes.length }
 }
 export type Garden = ReturnType<typeof measureGarden>
 export type PetBubble = PetPoint & { width?: number; rise?: number }
@@ -61,7 +85,7 @@ export function visitBubble(field: Garden, foot: PetPoint): PetBubble | undefine
   const standard = bubbleOffset(field, foot)
   if (standard) return standard
   for (const rise of [0, 34, 68]) {
-    const bottom = foot.y - PET_SIZE - 6 - rise
+    const bottom = foot.y - field.size - 6 - rise
     const top = bottom - 72
     if (top < 6) break
     let left = 6, right = field.width - 6
@@ -78,11 +102,12 @@ export function visitBubble(field: Garden, foot: PetPoint): PetBubble | undefine
   }
 }
 
-export function bubbleOffset({ raw, width, height }: Garden, foot: PetPoint, w = 166): PetPoint | undefined {
+export function bubbleOffset({ raw, width, height, size = PET_SIZE }: Garden, foot: PetPoint, w = 166): PetPoint | undefined {
   const h = 62
   const center = Math.max(8, Math.min(foot.x - w / 2, width - w - 8))
-  const side = foot.y - PET_SIZE + 2
-  for (const [x, y] of [[center, foot.y - PET_SIZE - h - 6], [foot.x - w - 45, side], [foot.x + 45, side]]) {
+  const side = foot.y - size + 2
+  const gap = size / 2 - 4
+  for (const [x, y] of [[center, foot.y - size - h - 6], [foot.x - w - gap, side], [foot.x + gap, side]]) {
     if (x < 6 || y < 6 || x + w > width - 6 || y + h > height - 6) continue
     if (!raw.some(r => r.left < x + w && r.right > x && r.top < y + h && r.bottom > y)) {
       return { x: x - foot.x, y: y - foot.y }

@@ -1,5 +1,5 @@
 import { petWalkTarget, type PetPoint } from './petPaths'
-import { distance, PET_SIZE, type Garden } from './petStage'
+import { distance, type Garden } from './petStage'
 import { findVisitPath } from './petVisitPath'
 
 export type PetHideout = { edge: 'left' | 'right' | 'top' | 'bottom'; anchor: PetPoint }
@@ -7,16 +7,16 @@ export type NodeHideout = PetHideout & { card: HTMLElement; path: PetPoint[] }
 
 // Check the whole strip to the physical rim, including the few pixels beyond
 // the walking bounds where a hand or a foot will touch the glass.
-export function canvasRim({ bounds, raw, width, height }: Garden, { x, y }: PetPoint): PetHideout | undefined {
+export function canvasRim({ bounds, raw, width, height, size }: Garden, { x, y }: PetPoint): PetHideout | undefined {
   const gap = Math.min(x - bounds.left, bounds.right - x, y - bounds.top, bounds.bottom - y)
   if (gap < 0 || gap > 40) return
   const edge = gap === x - bounds.left ? 'left' : gap === bounds.right - x ? 'right'
     : gap === y - bounds.top ? 'top' : 'bottom'
   const side = edge === 'left' || edge === 'right'
   const anchor = side ? { x: bounds[edge], y } : { x, y: bounds[edge] }
-  const left = edge === 'left' ? 0 : x - PET_SIZE / 2 - 4
-  const right = edge === 'right' ? width : x + PET_SIZE / 2 + 4
-  const top = edge === 'top' ? 0 : y - PET_SIZE - 6
+  const left = edge === 'left' ? 0 : x - size / 2 - 4
+  const right = edge === 'right' ? width : x + size / 2 + 4
+  const top = edge === 'top' ? 0 : y - size - 6
   const bottom = edge === 'bottom' ? height : y + 12
   if (raw.some(r => r.left < right && r.right > left && r.top < bottom && r.bottom > top)) return
   return { edge, anchor }
@@ -27,7 +27,7 @@ export function canvasRim({ bounds, raw, width, height }: Garden, { x, y }: PetP
  * that edge, so the button and the path both stay fully on unoccupied canvas.
  */
 export function findPetHideout(field: Garden, feet: PetPoint, random: number): PetHideout | undefined {
-  const { raw, blocks, bounds } = field
+  const { raw, blocks, bounds, size } = field
   const nodes = new Set(field.nodes)
   const candidates: Array<PetHideout & { travel: number }> = []
   function add(edge: PetHideout['edge'], x: number, y: number) {
@@ -57,12 +57,12 @@ export function findPetHideout(field: Garden, feet: PetPoint, random: number): P
     const padded = blocks[i]
     const width = Math.min(node.right, field.width) - Math.max(node.left, 0)
     const height = Math.min(node.bottom, field.height) - Math.max(node.top, 0)
-    const y0 = Math.max(bounds.top, node.top + PET_SIZE + 4), y1 = Math.min(bounds.bottom, node.bottom - 4)
+    const y0 = Math.max(bounds.top, node.top + size + 4), y1 = Math.min(bounds.bottom, node.bottom - 4)
     if (width >= 60 && y0 <= y1) {
       if (feet.x <= padded.left) along('left', padded.left, y0, y1)
       if (feet.x >= padded.right) along('right', padded.right, y0, y1)
     }
-    const x0 = Math.max(bounds.left, node.left + PET_SIZE / 2 + 4), x1 = Math.min(bounds.right, node.right - PET_SIZE / 2 - 4)
+    const x0 = Math.max(bounds.left, node.left + size / 2 + 4), x1 = Math.min(bounds.right, node.right - size / 2 - 4)
     if (height >= 60 && x0 <= x1) {
       if (feet.y <= padded.top) along('top', padded.top, x0, x1)
       if (feet.y >= padded.bottom) along('bottom', padded.bottom, x0, x1)
@@ -84,13 +84,14 @@ export function findPetHideout(field: Garden, feet: PetPoint, random: number): P
 // Recheck the actual edge at arrival and on layout changes. A valid
 // standing position alone says nothing about whether the cover is still there.
 export function atCover(field: Garden, { anchor, edge }: PetHideout, card?: HTMLElement) {
+  const { size } = field
   const side = edge === 'left' || edge === 'right'
   for (let i = 0; i < field.raw.length; i++) {
     const node: Garden['nodes'][number] = field.raw[i]
     if (!node.element || (card && node.element !== card)) continue
     if (Math.abs((side ? anchor.x : anchor.y) - field.blocks[i][edge]) > 1) continue
-    const fits = side ? node.top <= anchor.y - PET_SIZE && node.bottom >= anchor.y
-      : node.left <= anchor.x - PET_SIZE / 2 && node.right >= anchor.x + PET_SIZE / 2
+    const fits = side ? node.top <= anchor.y - size && node.bottom >= anchor.y
+      : node.left <= anchor.x - size / 2 && node.right >= anchor.x + size / 2
     if (fits) return node.element
   }
 }

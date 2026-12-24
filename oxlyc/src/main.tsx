@@ -1,4 +1,5 @@
 import React from 'react'
+import { getDesktopBridge } from './desktop/bridge'
 import { createRoot } from 'react-dom/client'
 import OxlycRouterApp from './OxlycRouterApp'
 // 自托管品牌字体（本地优先：不依赖系统是否装 Inter/Fraunces，保证任意机器一致）。
@@ -26,3 +27,12 @@ createRoot(container).render(
     </OxlycColorSchemeProvider>
   </React.StrictMode>
 )
+
+// 旧版本可能在网络超时后移除了连接标记。页面呈现后再恢复，避免阻塞启动。
+function restoreSixhome() {
+  void getDesktopBridge()?.sixhome?.restore?.().then(async changed => {
+    if (changed) (await import('./config/modelCatalogCache')).notifyModelOptionsRefresh('all')
+  }).catch(() => { /* Settings and the next task retry on demand. */ })
+}
+window.setTimeout(restoreSixhome, 1500)
+window.addEventListener('online', restoreSixhome)

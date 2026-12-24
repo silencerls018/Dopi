@@ -1,9 +1,10 @@
 import type { NativeCanvasAgent, NativeCanvasModels } from '../../shared/nativeCanvas'
-import { getCodexAgentStatus, refreshCodexAgentModels } from '../codexAgent/service'
-import { getWorkBuddyAgentStatus, resolveConfiguredWorkBuddyEntry } from '../workbuddyAgent/service'
+import { getCodexAgentStatus, invalidateCodexAccount, refreshCodexAgentModels } from '../codexAgent/service'
+import { getWorkBuddyAgentStatus, invalidateWorkBuddyAccount, resolveConfiguredWorkBuddyEntry } from '../workbuddyAgent/service'
 import { getOfficialCodeBuddyModelInventorySnapshot, type OfficialCodeBuddyModelInventory } from '../workbuddyAgent/officialSdk'
 import { nativeReasoning } from './reasoning'
 import { canvasContextWindow } from '../../shared/canvasContextWindow'
+import { invalidateNativeAccount, nativeAccountGuard } from '../nativeAccountGuard'
 
 // Keep the executable on the host. A second window may discover a new version
 // while this turn is being prepared. Never accept a binary path from the renderer.
@@ -22,16 +23,28 @@ function codexCatalog(status: Awaited<ReturnType<typeof getCodexAgentStatus>>, e
   return catalog
 }
 
+type InventoryCache = { validUntil: number; provider?: Promise<(force: boolean) => Promise<NativeCanvasModels>>; currentLabel?: () => string | undefined }
+function invalidate(agent: NativeCanvasAgent): void {
+  invalidateNativeAccount(agent)
+  if (agent === 'codex') invalidateCodexAccount()
+  if (agent === 'workbuddy') invalidateWorkBuddyAccount()
+}
+
 /** Inventories come from each local client's actual account capabilities, never a guessed model catalog. */
-export function createNativeCanvasModelInventory(): (force: boolean, agent?: NativeCanvasAgent) => Promise<NativeCanvasModels> {
-  let codexValidUntil = 0, workbuddyValidUntil = 0
-  type Inventory = (force: boolean) => Promise<NativeCanvasModels>
-  const extended: Partial<Record<NativeCanvasAgent, Promise<Inventory>>> = {}
-  return async (force, agent = 'codex') => {
+export function createNativeCanvasModelInventory() {
+  const caches = new WeakMap<object, InventoryCache>()
+  async function read(force: boolean, agent: NativeCanvasAgent = 'codex'): Promise<NativeCanvasModels> {
+    const assertCurrent = nativeAccountGuard(agent)
+    const cache: InventoryCache = caches.get(assertCurrent) ?? { validUntil: 0 }
+    caches.set(assertCurrent, cache)
     // Load only the selected provider. Other native clients are never probed by opening this one.
     if (agent !== 'codex' && agent !== 'workbuddy') {
       const loaders = {
-        qoder: () => import('./qoderModelInventory').then(module => module.createQoderCanvasModelInventory()),
+        qoder: () => import('./qoderModelInventory').then(module => {
+          const probe = module.createQoderCanvasModelInventory()
+          cache.currentLabel = probe.currentLabel
+          return probe
+        }),
         gemini: () => import('./geminiModelInventory').then(module => module.createGeminiCanvasModelInventory()),
         doubao: () => import('./doubaoModelInventory').then(module => module.createDoubaoCanvasModelInventory()),
         doubaocli: () => import('./doubaoCliModelInventory').then(module => module.createDoubaoCliCanvasModelInventory()),
@@ -40,15 +53,21 @@ export function createNativeCanvasModelInventory(): (force: boolean, agent?: Nat
         traedesktop: () => import('./traeDesktopModelInventory').then(module => module.createTraeDesktopCanvasModelInventory()),
         zcode: () => import('./zcodeModelInventory').then(module => module.createZCodeCanvasModelInventory()),
       }
-      const pending = extended[agent] ||= loaders[agent]()
-      try { return await (await pending)(force) }
-      catch (error) { if (extended[agent] === pending) delete extended[agent]; throw error }
+      const pending = cache.provider ??= loaders[agent]()
+      try {
+        const probe = await pending
+        assertCurrent()
+        const result = await probe(force)
+        assertCurrent()
+        return result
+      } catch (error) { if (cache.provider === pending) delete cache.provider; throw error }
     }
     if (agent === 'workbuddy') {
-      const snapshot = !force && Date.now() < workbuddyValidUntil
+      const snapshot = !force && Date.now() < cache.validUntil
       const status = await getWorkBuddyAgentStatus(force, {}, snapshot)
-      if (!status.loggedIn) workbuddyValidUntil = 0
-      else if (!snapshot) workbuddyValidUntil = Date.now() + 5 * 60_000
+      assertCurrent()
+      if (!status.loggedIn) cache.validUntil = 0
+      else if (!snapshot) cache.validUntil = Date.now() + 5 * 60_000
       const options = status.modelOptions?.length ? status.modelOptions : (status.models || []).map(id => ({ id, name: id }))
       // An unavailable capability probe must not turn a valid native login into a failure.
       // Unknown capabilities stay absent; explicit requests cannot select an unverified level.
@@ -57,6 +76,7 @@ export function createNativeCanvasModelInventory(): (force: boolean, agent?: Nat
       // The account probe already fetched this catalog. Reuse its exact route/login
       // cache instead of starting a second SDK worker for reasoning/default metadata.
       if (entry) { try { metadata = await getOfficialCodeBuddyModelInventorySnapshot(entry) } catch { /* Capabilities remain unknown. */ } }
+      assertCurrent()
       return { installed: status.installed, loggedIn: status.loggedIn, message: status.message || status.modelWarning || '',
         models: status.loggedIn ? options.map(model => {
           const native = metadata?.models.find(value => value.id === (model.id === 'auto' ? metadata.defaultModelId : model.id))
@@ -67,15 +87,19 @@ export function createNativeCanvasModelInventory(): (force: boolean, agent?: Nat
     }
     // Status can carry the last catalog indefinitely. Only a model-list read
     // may renew its deadline, even when the cached account is still valid.
-    if (!force && Date.now() < codexValidUntil) {
+    if (!force && Date.now() < cache.validUntil) {
       const status = await getCodexAgentStatus({}, false, true)
-      if (!status.installed || !status.loggedIn) codexValidUntil = 0
+      assertCurrent()
+      if (!status.installed || !status.loggedIn) cache.validUntil = 0
       if (!status.installed || !status.loggedIn || status.modelOptions?.length) {
         return codexCatalog(status)
       }
     }
     const result = await refreshCodexAgentModels(force)
-    codexValidUntil = result.ok && !result.status.message ? Date.now() + 5 * 60_000 : 0
+    assertCurrent()
+    cache.validUntil = result.ok && !result.status.message ? Date.now() + 5 * 60_000 : 0
     return codexCatalog(result.status, result.ok ? undefined : result.error || '请先在账号设置中登录 Codex')
   }
+  const currentLabel = (agent: NativeCanvasAgent) => caches.get(nativeAccountGuard(agent))?.currentLabel?.()
+  return Object.assign(read, { invalidate, currentLabel })
 }

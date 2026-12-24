@@ -23,6 +23,7 @@ export type WorkbenchAiMessage = {
   /** Skill selected for this user message only; display metadata, not model text. */
   nativeSkill?: NativeCanvasMessageSkill
   canvasChoice?: CanvasChoiceReply
+  canvasRequest?: import('../../../electron/shared/canvasAssistantQueue').CanvasRequestTarget
   attachmentAction?: CanvasAttachmentAction
   /** A staged one-shot request must still target that video on retry, even in a shared project chat. */
   blockingShotTarget?: BlockingShotTarget

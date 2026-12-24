@@ -1,8 +1,21 @@
 import type { ModelArchetype } from '../../../config/modelArchetypes'
+import type { GenerationCanvasNode } from '../model/generationCanvasTypes'
 import type { ResolvedGenerationReferences } from './generationReferenceResolver'
-import { asTrimmedString, readStringArray, uniqueStrings } from './catalogTaskResolve'
+import { asTrimmedString, readStringArray, selectedVendor, uniqueStrings } from './catalogTaskResolve'
 import { automaticReferenceMode, currentArchetypeMode } from '../nodes/controls/archetypeMeta'
 import { asUrl } from './referenceUrl'
+
+const savedLastFrameKeys = ['lastFrameUrl', 'last_frame_url', 'lastFrameRef', 'lastFrameReference', 'lastFrameUrl_nodeRef']
+
+/** Frame uploads persist across model changes. Exclude inactive slots before
+ * resolving chips and library cards. Linked pictures already appear in referenceImages. */
+export function withoutInactiveDoubaoLastFrame(node: GenerationCanvasNode): GenerationCanvasNode {
+  if (selectedVendor(node) !== 'doubao-native-video' || !node.meta ||
+    !savedLastFrameKeys.some(key => node.meta?.[key])) return node
+  const meta = { ...node.meta }
+  for (const key of savedLastFrameKeys) delete meta[key]
+  return { ...node, meta }
+}
 
 /** Reconcile only the request copy. A linked image can also be reported as
  * firstFrameUrl by the generic resolver, even on an ordinary image node. */
@@ -12,13 +25,19 @@ export function prepareDoubaoReferences(
   references: Partial<ResolvedGenerationReferences>,
   picked: readonly string[] | undefined,
   archetype: ModelArchetype | null,
+  hadInactiveLastFrame = false,
 ): Partial<ResolvedGenerationReferences> {
   const video = vendor === 'doubao-native-video'
-  if (video && references.pendingMediaReference)
-    throw new Error('豆包视频的参考素材尚未就绪，请检查上游节点。')
+  if (references.pendingMediaReference)
+    throw new Error('豆包参考素材尚未就绪，请检查上游节点。')
+  // Gateway controls mirror a single upload into image_url and referenceImages.
+  // Only the visible references are active here. Let taskTemplateParams derive
+  // the standard aliases from their order without changing the original node.
+  for (const key of ['image_url', 'imageUrl', 'image', 'image_urls', 'reference_image_urls',
+    'styleReferenceImages', 'characterReferenceImages', 'compositionReferenceImages']) delete meta[key]
   const images = uniqueStrings([
     ...(references.orderedReferenceImages ?? []),
-    ...(!references.orderedReferenceImages || video ? references.referenceImages ?? [] : []),
+    ...(references.referenceImages ?? []),
     ...readStringArray(meta.referenceImages),
     ...(video ? [asTrimmedString(references.firstFrameUrl) || asTrimmedString(meta.firstFrameUrl) || asTrimmedString(meta.first_frame_url)] : []),
     ...readStringArray(meta.referenceImageUrls),
@@ -46,6 +65,8 @@ export function prepareDoubaoReferences(
     images.push(...uniqueStrings(urls))
   }
   if (!images.length && !videos.length && !audios.length) {
+    if (video && hadInactiveLastFrame)
+      throw new Error('当前节点只有旧模型留下的尾帧。请在参考栏添加普通参考图，或切回支持首尾帧的模型。')
     const requested = (meta.archetype as { modeId?: string } | undefined)?.modeId
     if (video && requested === 'image_to_video') throw new Error('豆包图生视频需要参考素材，请先连接或上传素材。')
     if (archetype && currentArchetypeMode(archetype, meta).transportTaskKind === 'image_edit')

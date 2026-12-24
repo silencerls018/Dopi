@@ -163,6 +163,12 @@ it('chooses a local collection, resolves each same-named package independently a
     fs.writeFileSync(path.join(dir, '新镜头.skill'), zipSync({ 'SKILL.md': strToU8(entry) }))
     expect(await notice).toEqual([])
     expect(await invoke('list-writing-skills')).toMatchObject({ entries: expect.arrayContaining([expect.objectContaining({ fileName: '新镜头.skill' })]) })
+    const selection = once(sender, 'oxlyc:drama-assets:writing-skills-changed', { signal: AbortSignal.timeout(4000) })
+    const { entries } = await invoke('list-writing-skills') as import('../shared/dramaSkill').DramaWritingSkillInventory
+    const added = entries.find(row => row.fileName === '新镜头.skill')!.id
+    await invoke('set-writing-default', added)
+    expect(await selection).toEqual([])
+    expect(await invoke('list-writing-skills')).toMatchObject({ projectDefault: added })
   } finally { sender.emit('destroyed') }
 })
 it('opens the active writing directory from the project window and reports an unavailable folder', async () => {

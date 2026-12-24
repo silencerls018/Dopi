@@ -18,7 +18,9 @@ function fixture() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'oxlyc-runtime-中文 '))
   roots.push(root)
   write(root, 'oxlyc/hermes-runtime.json', { version: '0.22.0', sha, pythonVersion: '3.14', venvDirectory: 'hermes-venv-py314' })
+  write(root, 'oxlyc/hermes-desktop.json', { version: '0.22.0', sha })
   write(root, `.runtime/hermes-agent-sources/${sha}/pyproject.toml`, 'version = "0.0.0"')
+  write(root, `.runtime/hermes-agent-sources/${sha}/scripts/write_install_stamp.py`, 'fixture writer')
   write(root, '.runtime/hermes-venv/.oxlyc-hermes-runtime-update.json', { sha: oldSha, version: '0.21.7' })
   write(root, '.runtime/hermes-venv/preserve.txt', 'working old environment')
   write(root, '.runtime/hermes-home/profiles/oxlyc/state.db', 'original chat data')
@@ -26,8 +28,36 @@ function fixture() {
   write(root, path.relative(root, runtime.python), 'fixture python')
   return { root, runtime }
 }
-beforeEach(() => { spawn.mockReset(); spawn.mockReturnValue({ status: 0, stdout: '', stderr: '' }) })
-afterEach(() => { for (const root of roots.splice(0)) fs.rmSync(root, { recursive: true, force: true }) })
+function updatedFixture() {
+  const { root } = fixture()
+  const release = { version: '1.0.8', sha: 'b'.repeat(40) }
+  write(root, '.runtime/hermes-deployment.json', {
+    schema: 1, ...release, source: 'verified-in-app-update', venvDirectory: 'hermes-venv-py314',
+  })
+  const runtime = selectedRuntime(root)
+  write(runtime.venvRoot, '.oxlyc-hermes-runtime-update.json', { ...release, source: 'editable-archive' })
+  write(runtime.venvRoot, '.oxlyc-hermes-runtime-ready.json', { sha: release.sha, pythonVersion: '3.14' })
+  write(runtime.sourceRoot, 'pyproject.toml', 'version = "1.0.6"')
+  write(runtime.sourceRoot, 'scripts/write_install_stamp.py', 'fixture writer')
+  return { root, runtime, release, stamp: path.join(runtime.sourceRoot, 'install-stamp.json') }
+}
+function fakePython(_command, args) {
+  if (args.includes('--output')) {
+    const get = key => args[args.indexOf(key) + 1]
+    fs.writeFileSync(get('--output'), JSON.stringify({
+      commit: get('--commit'), baseVersion: get('--base-version'), updateMechanism: get('--update-mechanism'),
+    }))
+  }
+  return { status: 0, stdout: '', stderr: '' }
+}
+beforeEach(() => {
+  vi.stubEnv('OXLYC_DEVKIT_ROOT', undefined)
+  spawn.mockReset().mockImplementation(fakePython)
+})
+afterEach(() => {
+  vi.unstubAllEnvs()
+  for (const root of roots.splice(0)) fs.rmSync(root, { recursive: true, force: true })
+})
 
 describe('Hermes 0.22 runtime rollout', () => {
   it('keeps the published release manifest and stable channel on the same official commit', () => {
@@ -69,7 +99,7 @@ describe('Hermes 0.22 runtime rollout', () => {
     fs.writeFileSync(readyFile, JSON.stringify({ sha: oldSha, pythonVersion: '3.14' }))
     spawn.mockImplementation((_command, args) => {
       const fail = args.some(arg => String(arg).endsWith(failure === 'install' ? 'install-hermes-runtime.py' : 'verify-hermes-runtime.py'))
-      return { status: fail ? 1 : 0, stdout: '', stderr: fail ? 'candidate failed' : '' }
+      return fail ? { status: 1, stderr: 'candidate failed' } : fakePython(_command, args)
     })
     expect(() => prepareHermesRuntime(root, { launcher: { command: 'python', args: [] }, onProgress: () => {} })).toThrow('candidate failed')
     expect(fs.existsSync(runtime.markerPath)).toBe(false)
@@ -85,8 +115,8 @@ describe('Hermes 0.22 runtime rollout', () => {
     expect(runtimeIsReady(runtime)).toBe(true)
     spawn.mockClear()
     prepareHermesRuntime(root, { launcher: { command: 'python', args: [] }, onProgress: () => {} })
-    expect(spawn).toHaveBeenCalledTimes(2)
-    expect(spawn.mock.calls[0][1]).not.toContain('install')
+    expect(spawn).toHaveBeenCalledTimes(3)
+    expect(spawn.mock.calls.some(([, args]) => args.includes('--output'))).toBe(false)
     spawn.mockReturnValue({ status: 1 })
     expect(runtimeIsReady(runtime)).toBe(false)
   })
@@ -99,11 +129,142 @@ describe('Hermes 0.22 runtime rollout', () => {
     const { root, runtime } = fixture()
     write(root, path.relative(root, runtime.markerPath), { sha, version: '0.22.0' })
     write(root, path.relative(root, path.join(runtime.venvRoot, '.oxlyc-hermes-runtime-ready.json')), { sha, pythonVersion: '3.14' })
-    write(root, path.relative(root, path.join(runtime.sourceRoot, 'install-stamp.json')), { commit: sha })
+    write(runtime.sourceRoot, 'install-stamp.json', { commit: sha, baseVersion: '0.22.0', updateMechanism: 'external' })
     prepareHermesRuntime(root)
     expect(spawn.mock.calls[0][1]).toEqual(['-B', path.join(runtime.appRoot, 'scripts/hermes_runtime_compat.py'), runtime.sourceRoot])
     expect(spawn.mock.calls[1][1]).toContain('--check')
     expect(spawn.mock.calls).toHaveLength(3)
     expect(fs.readFileSync(path.join(root, '.runtime/hermes-home/profiles/oxlyc/state.db'), 'utf8')).toBe('original chat data')
+  })
+})
+
+describe('managed release identity after an in-app update', () => {
+  it('detects a missing stamp without writes, then repairs with the verified release and checks the loaded identity', () => {
+    const { root, runtime, release, stamp } = updatedFixture()
+    const before = fs.readFileSync(runtime.markerPath, 'utf8')
+    expect(runtimeIsReady(runtime)).toBe(false)
+    expect(fs.existsSync(stamp)).toBe(false)
+    expect(spawn).not.toHaveBeenCalled()
+    prepareHermesRuntime(root)
+    expect(JSON.parse(fs.readFileSync(stamp, 'utf8'))).toEqual({
+      commit: release.sha, baseVersion: release.version, updateMechanism: 'external',
+    })
+    expect(spawn.mock.calls[0][1].slice(0, 3)).toEqual(['-B', path.join(runtime.sourceRoot, 'scripts/write_install_stamp.py'), '--output'])
+    expect(spawn.mock.calls[0][1][3]).not.toBe(stamp)
+    expect(spawn.mock.calls[0][2].env.GIT_CEILING_DIRECTORIES).toBe(path.dirname(runtime.sourceRoot))
+    expect(spawn.mock.calls.every(([command]) => command === runtime.python)).toBe(true)
+    expect(spawn.mock.calls).toHaveLength(4)
+    expect(spawn.mock.calls.at(-1)[1].slice(-3)).toEqual([expect.stringContaining('get_version_info()'), release.version, release.sha])
+    expect(fs.readFileSync(runtime.markerPath, 'utf8')).toBe(before)
+    expect(fs.readFileSync(path.join(root, '.runtime/hermes-home/profiles/oxlyc/state.db'), 'utf8')).toBe('original chat data')
+    expect(runtimeIsReady(runtime)).toBe(true)
+  })
+
+  it.each(['commit', 'baseVersion', 'updateMechanism'])('never replaces a conflicting %s', key => {
+    const { root, runtime, release, stamp } = updatedFixture()
+    const original = JSON.stringify({ commit: release.sha, baseVersion: release.version, updateMechanism: 'external', [key]: 'other' })
+    fs.writeFileSync(stamp, original)
+    expect(runtimeIsReady(runtime)).toBe(false)
+    expect(() => prepareHermesRuntime(root)).toThrow('版本标记')
+    expect(fs.readFileSync(stamp, 'utf8')).toBe(original)
+    expect(spawn).not.toHaveBeenCalled()
+  })
+
+  it('never tries to reinstall dependencies if Python resolves a conflicting release', () => {
+    const { root, runtime, release, stamp } = updatedFixture()
+    fs.writeFileSync(stamp, JSON.stringify({ commit: release.sha, baseVersion: release.version, updateMechanism: 'external' }))
+    spawn.mockImplementation((_command, args) => ({ status: args.includes('-c') ? 78 : 0 }))
+    expect(runtimeIsReady(runtime)).toBe(false)
+    expect(() => prepareHermesRuntime(root)).toThrow('实际加载')
+    expect(spawn.mock.calls.every(([command]) => command === runtime.python)).toBe(true)
+    expect(fs.existsSync(path.join(runtime.venvRoot, '.oxlyc-hermes-runtime-ready.json'))).toBe(true)
+  })
+
+  it.each(['marker', 'deployment', 'source', 'ready', 'writer', 'checkout'])('refuses unverified or ambiguous sources (%s)', issue => {
+    const { root, runtime, release, stamp } = updatedFixture()
+    if (issue === 'marker') write(runtime.venvRoot, '.oxlyc-hermes-runtime-update.json', { ...release, source: 'git' })
+    if (issue === 'deployment') fs.unlinkSync(path.join(runtime.runtimeRoot, 'hermes-deployment.json'))
+    if (issue === 'source') write(runtime.runtimeRoot, 'hermes-deployment.json', { ...runtime.deployment, source: 'other' })
+    if (issue === 'ready') write(runtime.venvRoot, '.oxlyc-hermes-runtime-ready.json', { sha, pythonVersion: '3.14' })
+    if (issue === 'writer') fs.unlinkSync(path.join(runtime.sourceRoot, 'scripts/write_install_stamp.py'))
+    if (issue === 'checkout') write(runtime.sourceRoot, '.git', 'gitdir: other')
+    expect(() => prepareHermesRuntime(root)).toThrow(/发行/)
+    expect(spawn).not.toHaveBeenCalled()
+    expect(fs.existsSync(stamp)).toBe(false)
+  })
+
+  it.each(['cache', 'source', 'scripts'])('does not follow a redirected %s directory', entry => {
+    const { root, runtime, stamp } = updatedFixture()
+    const directory = { cache: path.dirname(runtime.sourceRoot), source: runtime.sourceRoot, scripts: path.join(runtime.sourceRoot, 'scripts') }[entry]
+    const outside = path.join(root, 'outside')
+    fs.renameSync(directory, outside)
+    fs.symlinkSync(outside, directory, 'junction')
+    expect(runtimeIsReady(runtime)).toBe(false)
+    expect(() => prepareHermesRuntime(root)).toThrow('链接')
+    expect(spawn).not.toHaveBeenCalled()
+    expect(fs.existsSync(stamp)).toBe(false)
+  })
+
+  it.each([0, 1])('discards incomplete output from the writer (exit %i) without invalidating the environment', status => {
+    const { root, runtime, stamp } = updatedFixture()
+    const before = fs.readdirSync(runtime.sourceRoot)
+    spawn.mockImplementationOnce((_command, args) => {
+      fs.writeFileSync(args[args.indexOf('--output') + 1], '{')
+      return { status, stderr: 'writer failed' }
+    })
+    expect(() => prepareHermesRuntime(root)).toThrow(/版本标记|writer failed/)
+    expect(fs.existsSync(stamp)).toBe(false)
+    expect(fs.readdirSync(runtime.sourceRoot)).toEqual(before)
+    expect(fs.existsSync(path.join(runtime.venvRoot, '.oxlyc-hermes-runtime-ready.json'))).toBe(true)
+    expect(spawn).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps the verified offline devkit read-only and does not require an archive stamp', () => {
+    const { root, release } = updatedFixture()
+    const kit = path.join(root, 'devkit')
+    vi.stubEnv('OXLYC_DEVKIT_ROOT', kit)
+    write(kit, 'manifest.json', { hermes: release })
+    write(kit, 'python/python.exe', 'fixture python')
+    write(kit, 'python/.oxlyc-hermes-runtime-update.json', release)
+    write(kit, 'python/.oxlyc-hermes-runtime-ready.json', { sha: release.sha, pythonVersion: '3.14' })
+    write(kit, 'hermes-agent/pyproject.toml', 'version = "1.0.6"')
+    expect(prepareHermesRuntime(root).sourceRoot).toBe(path.join(kit, 'hermes-agent'))
+    expect(spawn).toHaveBeenCalledTimes(2)
+    expect(spawn.mock.calls[0][1]).toContain('--check')
+    expect(fs.readdirSync(path.join(kit, 'hermes-agent'))).toEqual(['pyproject.toml'])
+  })
+
+  it('uses the real --check / bootstrap --hermes-only path offline without looking up system Python', async () => {
+    const { root, runtime, stamp } = updatedFixture()
+    const { spawnSync } = await vi.importActual('node:child_process')
+    for (const file of ['bootstrap', 'bootstrapPython', 'pnpmRunner', 'hermes-deployment', 'hermes-runtime-setup', 'development-dependencies']) {
+      write(root, `oxlyc/scripts/${file}.mjs`, fs.readFileSync(new URL(`./${file}.mjs`, import.meta.url), 'utf8'))
+    }
+    write(root, 'offline.cjs', `
+      const fs = require('node:fs')
+      require('node:child_process').spawnSync = (command, args) => {
+        if (command !== process.env.TEST_PYTHON || args[0] !== '-B') throw Error('unexpected command ' + command)
+        if (args.includes('--output')) {
+          const get = key => args[args.indexOf(key) + 1]
+          fs.writeFileSync(get('--output'), JSON.stringify({
+            commit: get('--commit'), baseVersion: get('--base-version'), updateMechanism: get('--update-mechanism'),
+          }))
+        } else if (args[1] !== '-c' && !args[1].endsWith('hermes_runtime_compat.py')) throw Error('unexpected installation')
+        return { status: 0 }
+      }
+      require('node:module').syncBuiltinESMExports()
+      global.fetch = () => { throw Error('unexpected network') }
+    `)
+    const run = (name, arg) => spawnSync(process.execPath, ['--require', './offline.cjs', `oxlyc/scripts/${name}.mjs`, arg], {
+      cwd: root, windowsHide: true, encoding: 'utf8', timeout: 10_000, input: 'n\n',
+      env: { ...process.env, TEST_PYTHON: runtime.python, OXLYC_DEVKIT_ROOT: '' },
+    })
+    const check = () => run('hermes-runtime-setup', '--check')
+    expect(check().status).toBe(1)
+    expect(fs.existsSync(stamp)).toBe(false)
+    const boot = run('bootstrap', '--hermes-only')
+    expect(boot.status, boot.stderr + boot.stdout).toBe(0)
+    expect(boot.stdout).not.toContain('允许联网')
+    expect(JSON.parse(check().stdout)).toMatchObject({ ready: true, version: '1.0.8' })
   })
 })

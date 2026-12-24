@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useId, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react'
 import { IconCheck, IconFilePlus, IconFolder, IconFolderPlus, IconLink, IconTrash } from '@tabler/icons-react'
 import './writingSkillCards.css'
 
@@ -12,10 +12,11 @@ export type WritingSkillCard = {
   builtIn?: boolean
   shared?: boolean
 }
-export function WritingSkillCards({ label, value, cards, onSelect, onAdd, onRemove, projectDefault, onFollowProject,
+export function WritingSkillCards({ label, value, cards, onSelect, onCommit, onAdd, onRemove, projectDefault, onFollowProject,
   followingProject, loaded, disabled, busy, missing, directory, error }: {
   label: string; value: string; cards: WritingSkillCard[]
   onSelect: (id: string) => void; onAdd: (kind: 'file' | 'directory') => void
+  onCommit?: () => void
   onRemove: (id: string) => Promise<boolean>; projectDefault?: string; onFollowProject?: () => void
   followingProject: boolean; loaded: boolean; disabled?: boolean; busy: boolean; missing: boolean
   directory: ReactNode; error: string
@@ -26,6 +27,17 @@ export function WritingSkillCards({ label, value, cards, onSelect, onAdd, onRemo
   const confirmCancel = useRef<HTMLButtonElement>(null)
   const deleteTrigger = useRef<HTMLButtonElement | null>(null)
   const locked = disabled || busy
+  // Arrow-key navigation also dispatches a click. Keep the selector open until
+  // the user commits with a pointer, Enter or Space.
+  const commit = onCommit && {
+    onClick: (event: MouseEvent<HTMLInputElement>) => { if (event.detail) onCommit() },
+    onKeyDown: (event: KeyboardEvent<HTMLInputElement>) => {
+      if (event.key !== 'Enter' && event.key !== ' ') return
+      event.preventDefault()
+      event.currentTarget.click()
+      onCommit()
+    },
+  }
   useEffect(() => {
     if (pending) confirmCancel.current?.focus()
   }, [pending])
@@ -42,9 +54,9 @@ export function WritingSkillCards({ label, value, cards, onSelect, onAdd, onRemo
   }, [selectedId, selectedIndex])
   return <fieldset className="writing-skill-cards" aria-label={label}>
     <div className="writing-source-heading">
-      <strong>本次提示词来源</strong>
+      <strong>{onCommit ? '写词方式' : '本次提示词来源'}</strong>
       {onFollowProject && <label className="writing-source-follow" title={'项目默认 · ' + (cards.find(card => card.id === projectDefault)?.name || '先前选择的 Skill 不可用')}>
-        <input type="radio" name={group} aria-label="跟随项目" checked={followingProject} disabled={locked || !loaded}
+        <input type="radio" {...commit} name={group} aria-label="跟随项目" checked={followingProject} disabled={locked || !loaded}
           onChange={() => { setPending(undefined); onFollowProject() }} />
         <IconLink size={13} aria-hidden="true" />{followingProject ? '已跟随项目' : '恢复项目默认'}
       </label>}
@@ -56,7 +68,7 @@ export function WritingSkillCards({ label, value, cards, onSelect, onAdd, onRemo
         const inherits = followingProject && card.id === projectDefault
         return <div key={card.id} data-skill-id={card.id} className="writing-skill-row" data-selected={selected || inherits || undefined}>
           <label className="writing-skill-card" title={[card.name, card.description].filter(Boolean).join(' · ')}>
-            <input type="radio" aria-label={card.ariaLabel ?? card.name} aria-describedby={group + '-source-' + index} name={group} checked={selected} disabled={locked || !loaded}
+            <input type="radio" {...commit} aria-label={card.ariaLabel ?? card.name} aria-describedby={group + '-source-' + index} name={group} checked={selected} disabled={locked || !loaded}
               onChange={() => { setPending(undefined); onSelect(card.id) }} />
             <span className="writing-skill-symbol"><Icon size={18} stroke={1.65} aria-hidden="true" /></span>
             <span className="writing-skill-identity"><strong>{card.name}</strong>

@@ -141,6 +141,8 @@ export type GenerationCanvasState = {
   persistRevision: number
   /** Identifies runtime progress notifications without marking document drafts dirty. */
   transientProgressRevision: number
+  /** Reloading or navigating history may replay the exact same run and result IDs. */
+  transientHistoryRevision: number
   nodes: GenerationCanvasNode[]
   edges: GenerationCanvasEdge[]
   groups: NodeGroup[]

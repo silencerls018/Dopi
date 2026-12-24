@@ -1,7 +1,29 @@
-import type { PuppyBeat } from './puppyBond'
+import type { CSSProperties } from 'react'
+import friends from '../../../../assets/canvas-pet/puppy-friends.webp'
+import { contactMs, type PuppyBeat, type PuppyContact } from './puppyBond'
 import './puppyDuet.css'
 
+// Each kneeling pose has a planted knee and a real reaching arm. The sleeve
+// and the body use complementary regions of that same drawing.
+export function PuppyPartner({ beat, size }: { beat: PuppyContact; size: number }) {
+  return <span className="canvas-pet-sprite puppy-partner" data-pose={beat} aria-hidden="true"
+    style={{ width: size, height: size, '--friends': `url("${friends}")`, '--contact': contactMs[beat] + 'ms' } as CSSProperties}>
+    <span className="puppy-kneel">
+      <i className="puppy-knees" />
+      {beat !== 'boop' && <i className="puppy-reach" />}
+    </span>
+  </span>
+}
+
 export function PuppyDuet({ beat, still }: { beat: PuppyBeat; still: boolean }) {
+  if (beat === 'grab') return null
+  const duration = beat in contactMs ? contactMs[beat as PuppyContact] : undefined
+  if (duration) return <span className="puppy-duet" aria-hidden="true" data-beat={beat} data-still={still || undefined}>
+    <svg className="puppy-spark" viewBox="0 0 32 32" style={{ animationDuration: duration + 'ms' }}>
+      {beat === 'five' ? <path d="M15 12L12 4M20 14L25 8M22 19L30 18" fill="none" strokeWidth="3" strokeLinecap="round" stroke="#ffdb77" />
+        : <path d="M16 26C-3 15 8 1 16 11C24 1 35 15 16 26Z" fill="#ff849e" stroke="#fff5ed" strokeWidth="2" />}
+    </svg>
+  </span>
   return <span className="puppy-duet" data-beat={beat} data-still={still || undefined} aria-hidden="true">
     {(beat === 'miss' || beat === 'mad') && <svg className="puppy-huff" viewBox="0 0 30 30">
       <path d="M12 4Q13 13 4 12M18 4Q17 13 26 12M12 26Q13 17 4 18M18 26Q17 17 26 18"
@@ -14,11 +36,5 @@ export function PuppyDuet({ beat, still }: { beat: PuppyBeat; still: boolean }) 
         fill="#ffda7b" stroke="#fff9ee" strokeLinejoin="round" strokeWidth="2" />
       <path d="M23 10L28 13L22 23L19 22ZM19 25a2.5 2.5 0 1 0 0 5a2.5 2.5 0 1 0 0-5" fill="#fa8263" />
     </svg>}
-    {(beat === 'grab' || beat === 'stroke') && <span className="puppy-sleeve">
-      <svg viewBox="0 0 29 20">
-        <path d="M15 6Q21 2 21 6Q27 5 27 10Q27 17 15 15" fill="#ffe5d9" stroke="#c89294" strokeWidth="1.1" />
-        <path d="M2 3Q8 1 16 5L19 3L17 9L19 13L16 14L16 18Q7 18 2 15" fill="#ede2ff" stroke="#b09bcc" strokeWidth="1.3" />
-      </svg>
-    </span>}
   </span>
 }

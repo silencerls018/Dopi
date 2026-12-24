@@ -51,7 +51,8 @@ export function petGarden(stage: GardenStage) {
   post.watchCalendar(signal)
   memory.flower = post.flower
   function position() {
-    const { home } = stage.field
+    const { home, size } = stage.field
+    stage.layer.style.setProperty('--pet-radius', size / 2 + 'px')
     garden.hidden = !home
     if (home) stage.layer.style.setProperty('--pet-garden-at', at(home))
     garden.toggleAttribute('data-prop-tucked', !roomForProp(stage.field))

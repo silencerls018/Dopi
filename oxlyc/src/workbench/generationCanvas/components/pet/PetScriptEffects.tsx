@@ -9,7 +9,9 @@ import type { ConnectionAnchorSide } from '../../store/canvasStoreTypes'
 import { isCanvasInteractiveTarget, isCanvasPointerLockedTarget } from '../canvasPointerGestureModel'
 import type { PetPoint, PetRect } from './petPaths'
 import { moving, petPanels } from './petStage'
-import { clamp, hitRibbon, paintScriptRibbon, scriptAnchors, scriptCurve, scriptOrigin, type ScriptLink, type ScriptOrigin, type ScriptTug } from './petScriptPaint'
+import { isPetTravelling } from './petGait'
+import { readBowAnchor, bowInMotion, visibleBowSprite } from './petBowAnchor'
+import { clamp, hitRibbon, paintScriptRibbon, scriptCurve, scriptOrigin, type ScriptLink, type ScriptOrigin, type ScriptTug } from './petScriptPaint'
 import { ARRIVAL_MS, colors, paintScriptCard, RELEASE_MS, type ScriptLanding } from './petScriptPaintCard'
 
 type Props = {
@@ -76,7 +78,22 @@ function attach(canvas: HTMLCanvasElement, host: HTMLElement, actor: HTMLButtonE
     queue()
   }
   const resize = new ResizeObserver(invalidate)
-  const changes = new MutationObserver(invalidate)
+  const changes = new MutationObserver(records => {
+    // The live camera may update after our frame callback. Cancel its transform
+    // before compositing so the wire never jumps away from the foreground bow.
+    if (hostBox && !canvas.hidden && records.some(record => record.target === camera)) wire?.align(hostBox)
+    // A newly mounted rig can get the later frame callback. If it just changed
+    // the cheek pivot or the painted cell, follow it before this frame commits
+    // and requeue behind the rig from then on.
+    if (!canvas.hidden && previous === document.timeline.currentTime &&
+      records.some(({ target }) => target instanceof HTMLCanvasElement && target.hasAttribute('data-pet-rig'))) {
+      dirty = true
+      cancelAnimationFrame(frame)
+      paint(previous)
+      return
+    }
+    invalidate()
+  })
   const sourceChanges = new MutationObserver(invalidate)
   function bindSource() {
     if (source) resize.unobserve(source)
@@ -99,8 +116,12 @@ function attach(canvas: HTMLCanvasElement, host: HTMLElement, actor: HTMLButtonE
   function watch() {
     watching = true
     resize.observe(host)
-    changes.observe(actor, { attributeFilter: ['style', 'data-pet-pose', 'data-work-action', 'data-pet-outfit', 'data-left'], childList: true })
-    if (layer) changes.observe(layer, { attributeFilter: ['hidden', 'inert', 'data-playing'] })
+    resize.observe(actor)
+    changes.observe(actor, { attributeFilter: ['style', 'data-pet-pose', 'data-work-action', 'data-pet-outfit', 'data-left',
+      'data-carrying', 'data-pet-cheek', 'data-pose', 'data-pet-rig', 'data-pet-drawing', 'data-outfit', 'data-action',
+      'data-pet-catching', 'data-layout', 'data-pet-knock'],
+      childList: true, subtree: true })
+    if (layer) changes.observe(layer, { attributeFilter: ['hidden', 'inert', 'data-playing', 'data-offered'] })
     if (camera) changes.observe(camera, { attributeFilter: ['style'] })
     if (stage) changes.observe(stage, { attributeFilter: ['style', 'data-viewport-moving', 'data-dragging', 'data-panning', 'data-connecting', 'data-space-pan', 'data-edges-hidden'] })
     if (nodes) tree.observe(nodes, { childList: true })
@@ -118,13 +139,22 @@ function attach(canvas: HTMLCanvasElement, host: HTMLElement, actor: HTMLButtonE
   function point(x: number, y: number) {
     return { x: (x - hostBox.left) / scale, y: (y - hostBox.top) / scale }
   }
-  function measure(el: Element | null) {
+  function measure(el: Element | null, includeOutside = false) {
     if (!el?.isConnected) return
     const box = el.getBoundingClientRect()
     const { x: left, y: top } = point(box.left, box.top)
     const { x: right, y: bottom } = point(box.right, box.bottom)
-    if (!box.width || !box.height || right <= 0 || bottom <= 0 || left >= width || top >= height) return
+    if (!box.width || !box.height || (!includeOutside && (right <= 0 || bottom <= 0 || left >= width || top >= height))) return
     return { left, top, right, bottom }
+  }
+  function deliveryTarget() {
+    const tray = measure(host.querySelector('[data-pet-script-tray]'))
+    if (tray) return { x: (tray.left + tray.right) / 2, y: (tray.top + tray.bottom) / 2 }
+    // If the user closes the tray, finish at the canvas edge below the title bar.
+    const entry = host.closest('.workbench-shell')?.querySelector('.drama-entry')?.getBoundingClientRect()
+    if (!entry?.width) return
+    const { x } = point(entry.left + entry.width / 2, entry.bottom)
+    return { x: Math.max(0, Math.min(width, x)), y: 0 }
   }
   function readLayout() {
     dirty = false
@@ -133,16 +163,16 @@ function attach(canvas: HTMLCanvasElement, host: HTMLElement, actor: HTMLButtonE
     width = host.clientWidth
     height = host.clientHeight
     scale = hostBox.width / width || 1
-    const rect = measure(actor.querySelector('.canvas-pet-sprite') || actor)
-    onStage = rect && scriptAnchors(rect, actor.dataset.petPose || 'idle', actor.dataset.petOutfit,
-      actor.dataset.workAction, actor.hasAttribute('data-left'))
+    const sprite = visibleBowSprite(actor)
+    const rect = measure(sprite || actor)
+    onStage = rect && readBowAnchor(actor, sprite, rect, point)
     speech = measure(actor.querySelector('.pet-aside') || actor.querySelector('.pet-duty'))
     origin = undefined
     if (!onStage || !rect || !width || !height) return
     if (icon && !icon.isConnected) icon = null
     icon ??= source?.querySelector('[data-script-icon]') ?? null
-    const card = measure(icon || source)
-    if (card) origin = scriptOrigin(card, onStage.pin, width, height, !!icon, props.side, (rect.left + rect.right) / 2)
+    const card = !source && props.side && props.nodeId ? wire?.virtualCard(props.nodeId, hostBox) : measure(icon || source, !!props.side)
+    if (card) origin = scriptOrigin(card, onStage.pin, width, height, !!icon, props.side, (rect.left + rect.right) / 2, !!props.side)
   }
   function prepare() {
     const ratio = Math.min(window.devicePixelRatio || 1, 2, Math.sqrt(2_800_000 / (width * height)))
@@ -179,15 +209,16 @@ function attach(canvas: HTMLCanvasElement, host: HTMLElement, actor: HTMLButtonE
       }
       const quiet = props.lightweight || motion.matches
       const movingStage = stage?.matches(moving)
-      if (!dirty && now - previous < (flights.size ? 20 : 33)) { queue(); return }
+      // Web Animations move the actor without mutating its inline transform.
+      // Follow the animated bounds even when the wire's own lights are off.
+      const travelling = isPetTravelling(actor) || bowInMotion(actor)
+      if (!dirty && !travelling && !movingStage && now - previous < (flights.size ? 20 : 33)) { queue(); return }
       previous = now
-      if (dirty || movingStage) readLayout()
+      if (dirty || movingStage || travelling) readLayout()
       if (!onStage || !width || !height) { hide(); drain(); return }
       if (retractSince != null && (quiet || now - retractSince > 640)) retractSince = undefined
       const ribbon = !!origin && !stage?.hasAttribute('data-edges-hidden') && (props.active || retractSince != null)
-      const target = flights.size && !quiet
-        ? measure(host.querySelector('[data-pet-script-tray]')) || measure(host.querySelector('.drama-entry'))
-        : undefined
+      const target = flights.size && !quiet ? deliveryTarget() : undefined
       if (flights.size && !target) drain()
       if (!ribbon && !flights.size) { hide(); return }
       const recent = flights.size ? Array.from(flights.values()).at(-1) : undefined
@@ -225,17 +256,17 @@ function attach(canvas: HTMLCanvasElement, host: HTMLElement, actor: HTMLButtonE
         if (canvas.dataset.tugPoint !== midpoint) canvas.dataset.tugPoint = midpoint
       } else if (canvas.hasAttribute('data-tug-point')) delete canvas.dataset.tugPoint
       if (target) {
-        const destination = { x: (target.left + target.right) / 2, y: (target.top + target.bottom) / 2 }
         for (const [id, flight] of flights) {
           const travel = Math.max(0, now - flight.started)
           if (travel >= RELEASE_MS) flight.from ??= onStage.hand
-          paintScriptCard(context, flight.item, flight.from || onStage.hand, destination, travel, width, height, obstacle)
+          paintScriptCard(context, flight.item, flight.from || onStage.hand, target, travel, width, height, obstacle)
           if (travel >= ARRIVAL_MS) deliver(id)
           if (travel >= ARRIVAL_MS + 340) flights.delete(id)
         }
       }
-      const animateWire = props.flow !== 'off' || !!pull
-      if (flights.size || (ribbon && !quiet && ((animateWire && !movingStage) || retractSince != null))) queue()
+      const animateWire = (props.flow !== 'off' || !!pull) && !movingStage
+      const followWire = travelling || (!quiet && (animateWire || retractSince != null))
+      if (flights.size || (ribbon && followWire)) queue()
       else if (!ribbon) hide()
     } catch (error) {
       stalled = true
@@ -288,10 +319,13 @@ function attach(canvas: HTMLCanvasElement, host: HTMLElement, actor: HTMLButtonE
     else invalidate()
   }
   host.addEventListener('pointerdown', grab, options)
-  actor.addEventListener('animationend', event => {
-    // The initial rectangle of a popping speech bubble is slightly smaller.
-    if (watching && event.target instanceof Element && event.target.matches('.pet-aside, .pet-character')) invalidate()
-  }, options)
+  function appearance(event: Event) {
+    if (watching && event.target instanceof Element &&
+      event.target.matches('.pet-aside, .pet-character, .pet-offer-art, .pet-knocking, .canvas-pet-sprite')) invalidate()
+  }
+  for (const event of ['animationstart', 'animationend', 'animationcancel', 'transitionrun', 'transitionend', 'transitioncancel']) {
+    actor.addEventListener(event, appearance, options)
+  }
   canvas.addEventListener('pointermove', bend, options)
   canvas.addEventListener('pointerup', release, options)
   canvas.addEventListener('pointercancel', release, options)

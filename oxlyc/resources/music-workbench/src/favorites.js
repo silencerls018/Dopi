@@ -4,7 +4,7 @@
 /* exported appendMusicActions, renderFavorites, refreshFavorites, saveMusicTrackAs, visibleFavoriteQueue */
 let favoriteData = { items: [], collections: [{ id: 'default', name: '默认收藏' }], downloading: [] }
 let favoriteFilter = 'all', favoriteQueue = [], favoriteTarget = null, favoriteRevision = 0
-let favoritePopoverAnchor = null, favoritePopoverPoint = null
+let favoritePopoverAnchor = null
 let deletingFavoriteCollection = null, collectionDeleteAnchor = null
 let collectionDeletePending = false
 const favoriteRetries = new Set()
@@ -72,9 +72,17 @@ async function addMusicFavorite(target, collectionId = 'default') {
 }
 async function saveMusicTrackAs(track, index, sessionId = currentSearchSession) {
   if (!track) return
-  const result = await callMusic('saveTrackAs', trackTarget(track, index, sessionId).reference)
-  if (result.ok) setStatus(`已另存为：${result.filePath}`, 'success')
+  await saveReferenceAs(trackTarget(track, index, sessionId).reference)
+}
+async function saveReferenceAs(reference, reveal = false) {
+  const result = await callMusic('saveTrackAs', reveal ? { ...reference, reveal: true } : reference)
+  if (result.warning) setStatus(`${result.warning} ${result.filePath}`, 'error')
+  else if (result.ok) setStatus(`已另存为：${result.filePath}`, 'success')
   else if (!result.canceled) setStatus(result.error || '另存为失败。', 'error')
+}
+async function openTrackSource(url) {
+  const result = await callMusic('openSource', url)
+  if (!result.ok) setStatus(result.error || '无法打开来源页。', 'error')
 }
 function appendMusicActions(row, track, index, sessionId = currentSearchSession, favorite = favoriteFor(track)) {
   const downloading = favorite && (favoriteData.downloading.includes(favorite.id) || favoriteRetries.has(favorite.id))
@@ -95,10 +103,7 @@ function appendMusicActions(row, track, index, sessionId = currentSearchSession,
   if (favorite?.status === 'linked' && !track.audioUrl && !track.filePath) { save.disabled = true; save.title = '请打开来源页获取音频。' }
   save.addEventListener('click', async () => { save.disabled = true; try { await saveMusicTrackAs(track, index, sessionId) } finally { save.disabled = false } })
   const source = document.createElement('button'); source.type = 'button'; source.className = 'result-source-link'; source.textContent = '来源 ↗'; source.title = '来源与授权'; source.hidden = !track.sourceUrl; source.setAttribute('aria-label', `查看「${track.title}」的来源与授权`)
-  source.addEventListener('click', async () => {
-    const result = await callMusic('openSource', track.sourceUrl)
-    if (!result.ok) setStatus(result.error || '无法打开来源页。', 'error')
-  })
+  source.addEventListener('click', () => { void openTrackSource(track.sourceUrl) })
   group.append(star, menu); actions.append(group, save, source); row.append(actions)
   if (favorite && !['ready', 'linked'].includes(favorite.status)) {
     const retry = document.createElement('button'); retry.type = 'button'; retry.className = 'row-retry-download'
@@ -111,7 +116,11 @@ function appendMusicActions(row, track, index, sessionId = currentSearchSession,
     retry.addEventListener('click', () => { void repairFavorite(trackTarget(track, index, sessionId)) })
     actions.prepend(retry)
   }
-  row.addEventListener('contextmenu', event => { event.preventDefault(); openFavoriteDialog(trackTarget(track, index, sessionId), event.target.closest('button') || row, event.clientX || event.clientY ? { x: event.clientX, y: event.clientY } : null) })
+  row.addEventListener('contextmenu', event => {
+    event.preventDefault()
+    const point = event.clientX || event.clientY ? { x: event.clientX, y: event.clientY } : null
+    void openTrackFileMenu(trackTarget(track, index, sessionId), event.target.closest('button') || row, point)
+  })
 }
 function renderFavoriteButton(button, favorite, downloading = false) {
   const icon = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
@@ -181,7 +190,7 @@ function renderFavorites() {
     if (position >= 0) byId('candidatePosition').textContent = `候选 ${position + 1} / ${items.length}`
   }
 }
-function positionFavoritePopover(popup = byId('favoriteDialog'), anchorElement = favoritePopoverAnchor, pointer = favoritePopoverPoint) {
+function positionFavoritePopover(popup = byId('favoriteDialog'), anchorElement = favoritePopoverAnchor, pointer = null) {
   if (!popup.matches(':popover-open')) return
   const anchor = anchorElement?.getBoundingClientRect()
   const point = pointer || { x: anchor?.left || 8, y: (anchor?.bottom || 8) + 5 }
@@ -191,6 +200,47 @@ function positionFavoritePopover(popup = byId('favoriteDialog'), anchorElement =
   const y = Math.max(8, Math.min(preferredY, innerHeight - box.height - 8))
   popup.style.left = `${x}px`; popup.style.top = `${y}px`
 }
+const fileMenu = byId('trackFileMenu')
+let fileTarget = null
+fileMenu.addEventListener('beforetoggle', event => {
+  if (event.newState === 'closed') fileTarget = null
+})
+async function openTrackFileMenu(target, anchor, point) {
+  const hint = byId('trackFileHint')
+  fileTarget = target
+  for (const button of fileMenu.querySelectorAll('button')) button.hidden = true
+  hint.textContent = '正在检查文件…'
+  if (!fileMenu.matches(':popover-open')) fileMenu.showPopover()
+  positionFavoritePopover(fileMenu, anchor, point)
+  const result = await callMusic('localTrackFile', target.reference)
+  // A slow disk may finish after the menu was dismissed or another row was chosen.
+  if (fileTarget !== target || !fileMenu.matches(':popover-open')) return
+  let action
+  if (!result.ok) hint.textContent = result.error || '无法检查文件位置。'
+  else if (result.available) {
+    hint.textContent = ''
+    action = byId('browseFavoriteFile')
+  } else if (target.track.audioUrl) {
+    hint.textContent = '在线音频，暂无本地文件'
+    action = byId('saveAndRevealTrack')
+  } else if (target.track.sourceUrl) {
+    hint.textContent = '仅有来源页，暂无本地文件'
+    action = byId('visitTrackSource')
+  } else hint.textContent = '本地文件已移走或删除'
+  if (action) action.hidden = false
+  positionFavoritePopover(fileMenu, anchor, point)
+  action?.focus({ preventScroll: true })
+}
+fileMenu.addEventListener('click', async event => {
+  const button = event.target.closest('button')
+  const target = fileTarget
+  if (!target || !button || button.hidden) return
+  fileMenu.hidePopover()
+  if (button.id === 'saveAndRevealTrack') return saveReferenceAs(target.reference, true)
+  if (button.id === 'visitTrackSource') return openTrackSource(target.track.sourceUrl)
+  const result = await callMusic('revealTrackFile', target.reference)
+  if (!result.ok) setStatus(result.error || '无法打开文件位置，请重试。', 'error')
+})
 function closeFavoritePopover() {
   if (byId('favoriteDialog').matches(':popover-open')) byId('favoriteDialog').hidePopover()
 }
@@ -238,7 +288,6 @@ byId('confirmFavoriteCollectionDelete').addEventListener('click', async () => {
   } finally { collectionDeletePending = false; byId('confirmFavoriteCollectionDelete').disabled = false }
 })
 function showLocalTrackActions(available) {
-  byId('browseFavoriteFile').classList.toggle('hidden', !available)
   byId('playFavoriteLocally').classList.toggle('hidden', !available)
 }
 function showFavoriteCreation() {
@@ -259,11 +308,10 @@ async function collectFavoriteInto(target, collectionId) {
     await refreshFavorites(); setStatus('收藏分类已更新。', 'success')
   } else void addMusicFavorite(target, collectionId)
 }
-function openFavoriteDialog(target, anchor, point = null) {
+function openFavoriteDialog(target, anchor) {
   favoriteTarget = target
   favoritePopoverAnchor?.removeAttribute('aria-expanded')
   favoritePopoverAnchor = anchor
-  favoritePopoverPoint = point
   anchor?.setAttribute('aria-expanded', 'true')
   byId('favoriteDialogTitle').textContent = '音乐操作'
   byId('favoriteDialogTrack').textContent = target?.track.title || ''
@@ -304,13 +352,6 @@ byId('favoriteDialog').addEventListener('toggle', event => {
 })
 byId('showFavoriteNewCollection').addEventListener('click', showFavoriteCreation)
 byId('closeFavoriteDialog').addEventListener('click', closeFavoritePopover)
-byId('browseFavoriteFile').addEventListener('click', async () => {
-  const reference = favoriteTarget?.reference
-  if (!reference) return
-  closeFavoritePopover()
-  const result = await callMusic('revealTrackFile', reference)
-  if (!result.ok) setStatus(result.error || '无法打开文件位置，请重试。', 'error')
-})
 byId('newFavoriteCollection').addEventListener('click', event => openFavoriteDialog(null, event.currentTarget))
 byId('favoriteCandidate').addEventListener('click', () => {
   if (!currentCandidate) return
@@ -347,7 +388,11 @@ byId('removeFavorite').addEventListener('click', async () => {
   closeFavoritePopover(); await refreshFavorites()
   setStatus('已取消收藏。', 'success')
 })
-function closeMusicPopovers() { closeFavoritePopover(); closeCollectionDeletePopover() }
+function closeMusicPopovers() {
+  if (fileMenu.matches(':popover-open')) fileMenu.hidePopover()
+  closeFavoritePopover()
+  closeCollectionDeletePopover()
+}
 document.addEventListener('scroll', event => { if (!byId('favoriteDialog').contains(event.target) && !byId('deleteFavoriteCollectionPopover').contains(event.target)) closeMusicPopovers() }, true)
 window.addEventListener('resize', closeMusicPopovers)
 document.addEventListener('music-panel-changed', closeMusicPopovers)

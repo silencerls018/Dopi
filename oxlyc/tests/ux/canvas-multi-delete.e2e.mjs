@@ -1,5 +1,6 @@
 /* global hoverTest, document */
 import assert from 'node:assert/strict'
+import { switchCanvasScene } from './helpers/canvasScenes.mjs'
 import { withProductionFixture } from './productionFixture.mjs'
 
 // Both real stores and the scene switcher are mounted here, with no Electron bridge.
@@ -131,8 +132,7 @@ await withProductionFixture('tests/ux/hover-media-preview.fixture.tsx', 'canvas-
 
   await category('shots')
   const main = await graph()
-  await page.locator('.canvas-scene-switcher__trigger').hover()
-  await page.locator('.canvas-scene-menu').getByRole('menuitem', { name: '1-2', exact: true }).click()
+  await switchCanvasScene(page, 1, '1-2')
   await page.waitForFunction(() => hoverTest.canvases.getState().activeCanvasId === 'other')
   const subproject = await graph()
   assert.deepEqual(subproject.other.nodes, main.nodes)

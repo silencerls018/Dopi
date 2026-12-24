@@ -154,6 +154,7 @@ describe('personal TRAE native canvas lifecycle', () => {
   it('waits for an explicit auto-review fallback before requesting a manual decision', async () => {
     let start!: () => void;
     const ready = new Promise<void>(resolve => { start = resolve; }), f = fixture(() => start());
+    f.input.nativePermissionMode = 'interactive';
     f.input.onApproval = vi.fn(async () => true);
     const pending = runTraeDesktopCanvasTurn(f.input, f.dependencies); await ready;
     const review = (decision: string, fallback = false) => f.bridge.onEvent?.({ event: 'plan_item', sessionId: 'own-session', data: {
@@ -189,6 +190,7 @@ describe('personal TRAE native canvas lifecycle', () => {
     let started!: () => void, approve!: (decision: boolean) => void;
     const ready = new Promise<void>(resolve => { started = resolve; });
     const f = fixture(() => started());
+    f.input.nativePermissionMode = 'interactive';
     f.input.onApproval = vi.fn(() => new Promise<boolean>(resolve => { approve = resolve; }));
     let activity!: NonNullable<Parameters<typeof createTraeDesktopMcpRelay>[3]>;
     const createRelay: typeof createTraeDesktopMcpRelay = async (_client, _tools, _signal, onActivity) => {

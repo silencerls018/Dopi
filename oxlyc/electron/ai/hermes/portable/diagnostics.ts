@@ -1,4 +1,4 @@
-export type RuntimeErrorContext = { phase?: string; releaseId?: string; occurredAt?: string };
+export type RuntimeErrorContext = { phase?: string; operation?: 'prepare' | 'repair' | 'update'; releaseId?: string; occurredAt?: string };
 
 /** Cleanup diagnostics must not replace the operation that originally failed. */
 export function runtimeCleanupError(code: string, failure: unknown, cleanup: unknown): AggregateError {

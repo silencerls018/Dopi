@@ -1,7 +1,9 @@
 import React from 'react'
+import { contactMs, type PuppyContact } from './puppyBond'
 import './puppySprite.css'
+import './puppyContact.css'
 
-export type PuppyPose = 'idle' | 'lie' | 'sleep' | 'eat' | 'sit' | 'walk' | 'run' | 'jump' |
+export type PuppyPose = PuppyContact | 'idle' | 'lie' | 'sleep' | 'eat' | 'sit' | 'walk' | 'run' | 'jump' |
   'lick' | 'pat' | 'fetch' | 'mark' | 'bite' | 'sniff' | 'shake' | 'roll' | 'bow' | 'caught' | 'cry'
 
 const ink = '#17131b'
@@ -48,10 +50,10 @@ function SoftEars({ crying }: { crying: boolean }) {
 function PuppyFace({ pose }: { pose: PuppyPose }) {
   if (pose === 'caught' || pose === 'cry') return <SoftEars crying={pose === 'cry'} />
   const sleepy = pose === 'sleep'
-  const happy = pose === 'pat' || pose === 'roll' || pose === 'jump' || pose === 'lick' || pose === 'eat'
+  const happy = pose === 'pat' || pose === 'roll' || pose === 'jump' || pose === 'lick' || pose === 'eat' || pose === 'stroke'
   const squint = pose === 'bite' || pose === 'shake'
   const smelling = pose === 'sniff' || pose === 'eat'
-  const busy = smelling || sleepy || pose === 'lie' || pose === 'fetch' || pose === 'bite'
+  const busy = smelling || sleepy || pose === 'lie' || pose === 'fetch' || pose === 'bite' || pose === 'stroke'
   const reaching = pose === 'lick' || pose === 'bite'
   const look = smelling ? 'translate(-1.4 2)' : reaching ? 'translate(-.6 -1.3)' : undefined
 
@@ -67,11 +69,19 @@ function PuppyFace({ pose }: { pose: PuppyPose }) {
       <path d="M43 17C48 14 49 10 52 8C57 4 57 11 59 13C66 23 57 25 50 28" />
       <path d="M51 25Q61 23 59.5 18Q59 22 51 25" fill="#f8e5ea" stroke="none" />
     </g>
-    <g transform={look}>
+    {pose === 'boop' ? <g className="pup-profile">
+      <path d="M15 23Q13 28 8 28Q3 32 10 38Q15 42 21 41" />
+      <path d="M6 29Q3 27 6 26Q13 25 10 30Q9 32 6 29Z" fill={ink} stroke="none" />
+      <path d="M17 27q3-5 7-1M10 35q4 2 7-1" strokeWidth="1.9" fill="none" />
+      <ellipse cx="24" cy="31.5" rx="4" ry="2" fill={cheek} stroke="none" />
+    </g> : <g transform={look}>
       <path d={look ? 'M13.9 29.7l-1 1.6M37 30l-1 1.5m3.5-1.3-1.1 1.6' :
         'M12.7 29l-1 1.6m3.3-1.3-1 1.5M37 30l-1 1.5m3.5-1.3-1.1 1.6'}
         fill="none" stroke={cheek} strokeWidth="1.25" />
-      {sleepy || happy || squint ? <path fill="none" strokeWidth="1.9" d={
+      {pose === 'stroke' && <g className="pup-expectant" stroke="none" fill={ink}>
+        <circle cx="16.6" cy="26" r="1.55" /><circle cx="31.8" cy="26.7" r="1.55" />
+      </g>}
+      {sleepy || happy || squint ? <path className="pup-lids" fill="none" strokeWidth="1.9" d={
         sleepy ? 'M15 28q2 2.5 4 0M30 29q2 2.5 4 0'
           : happy ? 'M15 28q2-3.7 4 0M30 29q2-3.7 4 0'
           : 'M15.7 26.4l3.3 1.8-3.4 1.1M33.7 27.5l-3.3 1.3 3.3 1.7'
@@ -98,7 +108,7 @@ function PuppyFace({ pose }: { pose: PuppyPose }) {
           <ellipse cx="-1" cy="-4" rx="1.9" ry=".85" fill="#ffb894" stroke="none" />
         </g>}
       </g>
-    </g>
+    </g>}
     {sleepy && <g className="pup-dream">
       <path d="M21 29Q14 26 13 33Q13 38 18 37Q23 36 21 29" fill="#a0e8ff" fillOpacity=".65" stroke="#6783a0" strokeWidth="1.1" />
       <path d="M15 33Q15 31 17 31" stroke="white" strokeWidth="1.4" />
@@ -139,9 +149,9 @@ export const PuppySprite = React.memo(function PuppySprite({ pose, still }: { po
   const fast = pose === 'run' || pose === 'jump' || pose === 'fetch'
   const sleep = pose === 'sleep'
   const tucked = pose === 'caught' || pose === 'cry'
-  const low = pose === 'lie' || sleep || tucked
+  const low = pose === 'lie' || sleep || tucked || pose === 'stroke'
   const down = pose === 'eat' || pose === 'sniff' || pose === 'bow'
-  const sit = pose === 'sit' || pose === 'pat' || pose === 'lick'
+  const sit = pose === 'sit' || pose === 'pat' || pose === 'lick' || pose === 'five' || pose === 'boop'
   const mark = pose === 'mark'
   const roll = pose === 'roll'
   const head = tucked ? 'translate(-1 12)' : low ? 'translate(-2 16)' : down ? 'translate(-5 14) rotate(-17 27 38)'
@@ -149,6 +159,7 @@ export const PuppySprite = React.memo(function PuppySprite({ pose, still }: { po
     : fast ? 'translate(-1 -1)' : undefined
 
   return <svg className="pup-art" viewBox="0 0 82 68" fill={snow} stroke={ink}
+    style={pose in contactMs ? { '--contact': contactMs[pose as PuppyContact] + 'ms' } as React.CSSProperties : undefined}
     strokeWidth="2.3" strokeLinecap="round" strokeLinejoin="round"
     data-pose={pose} data-still={still || undefined} data-fast={fast || undefined}
     data-low={low || undefined} data-down={down || undefined}
@@ -171,7 +182,7 @@ export const PuppySprite = React.memo(function PuppySprite({ pose, still }: { po
       {low || sit ? <path d={low ? 'M53 58C63 61 62 66 56 66Q48 66 46 65'
         : 'M60 46Q68 64 55 66H42C36 66 37 61 43 60L49 59Q45 51 51 48'} />
         : <Paw at={mark ? '56 47' : '57 48'} limb="back" angle={mark ? -118 : fast ? -88 : -10} pads={mark || roll} />}
-      {pose !== 'pat' && <Paw at={low ? '22 60' : down ? '19 59' : sit ? '31 50' : '24 50'} limb="front"
+      {pose !== 'pat' && pose !== 'five' && <Paw at={low ? '22 60' : down ? '19 59' : sit ? '31 50' : '24 50'} limb="front"
         angle={low || down ? 78 : fast ? 69 : 3} pads={roll} />}
       <g transform={head}>
         <g className="pup-neck">
@@ -180,6 +191,12 @@ export const PuppySprite = React.memo(function PuppySprite({ pose, still }: { po
         </g>
       </g>
       {pose === 'pat' && <Paw at="29 56" limb="front" angle={127} pads />}
+      {pose === 'five' && <g transform="translate(32 50)">
+        <g className="pup-high-five">
+          <path d="M-4 0Q-6 9-4 24H4Q3 12 4 0" />
+          <g transform="translate(0 13)"><Pads /></g>
+        </g>
+      </g>}
     </g>
   </svg>
 })

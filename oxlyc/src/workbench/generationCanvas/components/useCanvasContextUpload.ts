@@ -1,7 +1,7 @@
 import React from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from '../../../ui/toast'
-import { currentImportTarget, importLocalMediaFilesToGenerationCanvas } from '../adapters/assetImportAdapter'
+import { currentImportTarget, importLocalMediaFilesToGenerationCanvas, type CanvasMediaImportOptions } from '../adapters/assetImportAdapter'
 import type { CanvasContextNodeMenu } from './useCanvasContextNodeMenu'
 import { categoryAllowsCreation, categoryImportRestrictionKey, categoryUploadAccept } from '../model/categoryCreationPolicy'
 import { dropKindFromFile } from '../model/nodeAssetDrop'
@@ -9,7 +9,7 @@ import { isScriptCanvasFile } from '../model/scriptDocument'
 import { importScriptFilesToCanvas } from './canvasScriptDrop'
 import { SCRIPT_FILE_ACCEPT } from '../../../../electron/shared/scriptFiles'
 
-export function useCanvasContextUpload(activeCategoryId: string | undefined) {
+export function useCanvasContextUpload(activeCategoryId: string | undefined, mediaImport?: CanvasMediaImportOptions) {
   const { t } = useTranslation()
   const inputRef = React.useRef<HTMLInputElement | null>(null)
   const targetRef = React.useRef<{
@@ -52,16 +52,19 @@ export function useCanvasContextUpload(activeCategoryId: string | undefined) {
     if (!files.length || !target.isCurrent()) return
     try {
       const result = await importLocalMediaFilesToGenerationCanvas(files, {
+        ...mediaImport,
         basePosition, categoryId, exactPosition: !documents.length && files.length === 1,
       })
-      if (result.created.length > 0) {
+      if (!target.isCurrent()) return
+      const successCount = result.created.length - result.failedCount
+      if (successCount > 0) {
         toast(
-          result.created.length === 1
+          successCount === 1
             ? t('generationCommon.canvas.importedOne')
-            : t('generationCommon.canvas.importedMany', { count: result.created.length }),
+            : t('generationCommon.canvas.importedMany', { count: successCount }),
           'success',
         )
-      } else {
+      } else if (!result.failedCount && !result.skippedTooLargeCount) {
         toast(t('generationCommon.canvas.noImportableAssets'), 'info')
       }
       const notes: string[] = []
@@ -71,7 +74,7 @@ export function useCanvasContextUpload(activeCategoryId: string | undefined) {
     } catch {
       toast(t('generationCommon.canvas.importFailed', { count: files.length }), 'error')
     }
-  }, [t])
+  }, [mediaImport, t])
 
   return { inputRef, open, onChange, accept: categoryUploadAccept(activeCategoryId) }
 }

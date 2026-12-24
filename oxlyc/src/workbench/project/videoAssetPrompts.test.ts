@@ -1,10 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import { resolveVideoAssetPrompt } from './videoAssetPrompts'
-import { mergeVideoAssetCatalog, type VideoCatalogAsset } from './videoAssetCatalog'
+import { mergeVideoAssetCatalog, sceneCharacterLooks, type VideoCatalogAsset } from './videoAssetCatalog'
 import { buildDramaCardReference } from '../../../electron/shared/drama/cardReference'
 import { encodeMention, parsePromptSegments, projectPromptForSend } from '../assets/promptMentions'
 import { upsertPromptAssetReference } from '../../shared/assetReferenceName'
 import { buildCatalogTaskRequest } from '../generationCanvas/runner/catalogTaskActions'
+import { useCanvasComposerPreference } from '../generationCanvas/store/canvasComposerPreference'
+import { buildProjectReferenceCandidates } from '../generationCanvas/nodes/magicReferenceLinks'
+import { manualReferenceIntents } from '../generationCanvas/nodes/manualMagicReferences'
 import type { GenerationCanvasNode } from '../generationCanvas/model/generationCanvasTypes'
 import type { DramaVideoAsset } from '../../../electron/shared/drama/videoAssetDirectory'
 
@@ -19,6 +22,75 @@ const assets = [
 const template = '[素材引用]\r\n@林岚 林岚参考音@林岚音色；\r\n@钥匙 钥匙；\r\n@分镜 作为林岚的分镜参考图；\r\n@站位 作为林岚的站位参考图。\r\n\r\n[剧本原文]\r\n林岚说：「保留 @钥匙 和 @林岚！」\r\n'
 const resolve = (prompt: string, directory = assets, bindings?: unknown) =>
   resolveVideoAssetPrompt({ prompt, scene: 'SCENE 03', bindings }, directory, '1-2', 'canvas2')
+
+describe('按场次写入视频草稿', () => {
+  const role = '克莱尔'
+  const prompt = '[素材引用]\n@克莱尔 克莱尔；\n[剧本原文]\n克莱尔按响门铃。'
+  const makeLook = (id: string, variant: string, scene: string): DramaVideoAsset => {
+    const file = 'oxlyc-local://asset/p/' + id + '.png'
+    return { id, name: role + '（' + variant + '）', category: 'character', roleNames: [role], aliases: [role],
+      sceneIds: [scene], canvasIds: [], imageUrl: file, finalImageUrl: file }
+  }
+  const gown = makeLook('gown', '晚礼服', '1-1')
+  const shirt = makeLook('shirt', '男士工装衬衫', '2-1')
+  const dress = makeLook('dress', '外出服', '2-1')
+  const old: GenerationCanvasNode = { id: 'old', title: role, kind: 'image', position: { x: 0, y: 0 },
+    result: { id: gown.id, type: 'image', url: gown.imageUrl!, createdAt: 1 }, meta: { dramaAssetId: gown.id } }
+  const name = '2-1 · 女主回到修理厂'
+  const rows = (cards: DramaVideoAsset[]) => mergeVideoAssetCatalog(cards, [{ id: 'here', name, nodes: [old] }], 'p')
+  it.each(['strict', 'draft'] as const)('不把同名旧图或镜头编号当作本场造型，待定稿时保留角色原名 (%s)', mode => {
+    const read = (cards: DramaVideoAsset[]) => resolveVideoAssetPrompt({ projectId: 'p', scene: '1-1', prompt }, rows(cards), name, 'here', mode)
+    const result = read([gown, shirt])
+    expect(result.prompt).toBe(prompt.replace('@克莱尔 克莱尔', encodeMention(shirt.imageUrl!) + ' ' + shirt.name))
+    expect(result.meta.videoAssetBindings).toMatchObject([{ id: shirt.id, tag: role, imageUrl: shirt.imageUrl, referencePolicy: 'follow' }])
+    expect(resolveVideoAssetPrompt({ projectId: 'p', prompt: result.prompt, bindings: result.meta.videoAssetBindings },
+      rows([gown, shirt]), name, 'here', mode)).toEqual(result)
+    for (const extra of [[], [shirt, dress], [{ ...shirt, imageUrl: undefined, finalImageUrl: undefined }],
+      [{ ...shirt, finalImageUrl: undefined, candidateOnly: true }], [{ ...shirt, finalImageUrl: undefined, videoProvisional: true }]]) {
+      expect(read([gown, ...extra])).toEqual({ prompt, meta: { videoAssetBindings: [] } })
+    }
+  })
+  it('保持手动断线、同名配音和未设场次的通用角色独立', () => {
+    const saved = { projectId: 'p', prompt, pendingChoices: [{ name: role, mediaKind: 'image' }] }
+    expect(resolveVideoAssetPrompt(saved, rows([gown, shirt]), name, 'here')).toEqual({ prompt, meta: { videoAssetBindings: [] } })
+    const catalog = [...rows([gown, shirt]), { ...asset('voice', role, 'audio', [], '2-1'), nodeId: 'voice-node', canvasIds: ['here'] }]
+    const mixed = '[素材引用]\n@克莱尔 克莱尔参考音@克莱尔；'
+    expect(resolveVideoAssetPrompt({ prompt: mixed }, catalog, name, 'here').meta.videoAssetBindings?.map(b => b.id)).toEqual(['shirt', 'voice'])
+    const generic = mergeVideoAssetCatalog([{ ...shirt, sceneIds: [] }], [])
+    expect(resolveVideoAssetPrompt({ prompt }, generic, name, 'here').meta.videoAssetBindings?.[0].id).toBe(shirt.id)
+  })
+  it('已按本场定稿写入的视频仍可单击智能连线改选其他场次定稿', () => {
+    const cards = [gown, shirt]
+    const draft = resolveVideoAssetPrompt({ projectId: 'p', prompt }, rows(cards), name, 'here')
+    const shot: GenerationCanvasNode = { ...draft, id: 'shot', kind: 'video', title: '镜头 1', position: { x: 0, y: 0 } }
+    const candidates = buildProjectReferenceCandidates({ projectId: 'p', activeCanvasId: 'here', targetNodeId: shot.id,
+      currentNodes: [shot, old], canvases: [], purpose: 'manualLink',
+      projectAssets: cards.map(card => ({ id: card.id, name: card.name, kind: 'image', url: card.imageUrl!, dramaAsset: card })) })
+    const [intent] = manualReferenceIntents(shot, [shot, old], [], candidates, sceneCharacterLooks(cards, 'here', name), 'p')
+    expect(intent.candidates.map(item => item.url)).toEqual([shirt.imageUrl, gown.imageUrl])
+  })
+  it('自动连线接管未绑定的角色名，保留手选版本与断线意图', () => {
+    const preference = useCanvasComposerPreference.getState()
+    useCanvasComposerPreference.setState({ automaticReferences: true })
+    try {
+      const cards = rows([gown, shirt])
+      const input = { projectId: 'p', prompt }
+      const plain = resolveVideoAssetPrompt(input, cards, name, 'here')
+      expect(plain).toEqual({ prompt, meta: { videoAssetBindings: [] } })
+      const multi = resolveVideoAssetPrompt({ ...input, scene: '2-1' }, cards, '剧本总览', 'main', 'draft')
+      expect(multi.meta.videoAssetBindings).toMatchObject([{ id: shirt.id }])
+      const pinned = { id: gown.id, tag: role, name: gown.name, imageUrl: gown.imageUrl, nodeId: old.id, canvasId: 'here', referencePolicy: 'pinned' }
+      const existing = resolveVideoAssetPrompt({ ...input, bindings: [pinned] }, cards, name, 'here')
+      expect(existing.prompt).toContain(encodeMention(gown.imageUrl!))
+      expect(existing.meta.videoAssetBindings).toMatchObject([{ id: gown.id, referencePolicy: 'pinned' }])
+      const explicit = resolveVideoAssetPrompt({ ...input, prompt: '[素材引用]\n@' + gown.name }, cards, name, 'here')
+      expect(explicit.meta.videoAssetBindings).toMatchObject([{ id: gown.id }])
+      expect(resolveVideoAssetPrompt({ ...input, pendingChoices: [{ name: role, mediaKind: 'image' }] }, cards, name, 'here')).toEqual(plain)
+    } finally {
+      useCanvasComposerPreference.setState({ automaticReferences: preference.automaticReferences })
+    }
+  })
+})
 
 describe('拆资产与视频模板 v3 共用项目中的实际名称', () => {
   it('submits both approved scenes in order alongside the previously selected prop and preserves each caption', () => {

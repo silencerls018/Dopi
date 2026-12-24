@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next'
 import { translateDoubaoPickerLabel, translateModelDisplayText } from '../../../i18n/modelDisplayText'
 import { isDoubaoMediaVendor, isNativeMediaVendor } from '../../../desktop/nativeMediaBridgeTypes'
 import { nodeSelectedModelAddress } from './controls/parameterControlModel'
+import { supportsDoubaoDesktop } from '../../../../electron/shared/canvasClientSetup'
 import { getDesktopBridge } from '../../../desktop/bridge'
 import { watchMediaModelPicker } from '../../../config/nativeMediaRefresh'
 import { IconAspectRatio, IconChevronDown, IconCheck, IconAdjustmentsHorizontal } from '@tabler/icons-react'
@@ -36,6 +37,7 @@ import './nodeInlineComposer.css'
 
 type InlineParameterBarProps = {
   inline?: boolean
+  separateOutputs?: { modelLabel: string; countLabel: (value: string) => string }
   mediaNode?: boolean
   /** Keep model menus and parameter popovers inside a native modal's top layer. */
   portalTarget?: HTMLElement | null
@@ -128,6 +130,7 @@ function summaryPart(control: DynamicModelControl, meta: Record<string, unknown>
 
 export default function InlineParameterBar({
   inline = false,
+  separateOutputs,
   mediaNode = false,
   portalTarget,
   alwaysShowAdvanced = false,
@@ -468,11 +471,27 @@ export default function InlineParameterBar({
     label: t('generationCommon.parameters.configure'),
     onSelect: () => window.dispatchEvent(new CustomEvent('oxlyc-open-model-catalog')),
   })
+  const outputButtons = inline && separateOutputs ? parameterGroupOrder.flatMap<{ group: string; label: string; value: string }>(group => {
+    if (group === 'advanced') return []
+    const controls = outputControls.filter(control => parameterGroup(control) === group)
+    if (group === 'count') {
+      if (!fixedCount && !countControl && !onQuantityChange) return []
+      const count = fixedCount ?? (countControl ? parameterValue(countControl, meta) : quantity)
+      return [{ group, label: t('generationCommon.parameters.outputCount') + ' · ' + count, value: separateOutputs.countLabel(String(count)) }]
+    }
+    if (!controls.length) return []
+    const values = controls.map(item => parameterLabel(item, meta) || t('generationCommon.parameters.auto'))
+    const label = controls.map((item, index) => item.label + ' · ' + values[index]).join(' / ')
+    const resolution = group === 'resolution' && values.find(value => /^\d+(\.\d+)?\s*(K|P|×|x)/iu.test(value))
+    return [{ group, label, value: resolution || values[0].split(' - ')[0] }]
+  }) : undefined
+  const showCount = !activeControl || activeControl === 'count'
   const savedModel = nodeSelectedModelAddress(meta)
   const missingNativeModel = mediaNode && !selectedModelOption && savedModel.modelKey &&
     isNativeMediaVendor(savedModel.vendorKey) && modelCatalogStatus.status !== 'loading' &&
     typeof meta.modelLabel === 'string' && meta.modelLabel ? translateDoubaoPickerLabel(meta.modelLabel) : ''
-  if (inline && mediaNode && getDesktopBridge()?.nativeMedia && !modelOptions.some(option => isDoubaoMediaVendor(option.vendor))) {
+  const desktop = getDesktopBridge()
+  if (inline && mediaNode && desktop?.nativeMedia && supportsDoubaoDesktop(desktop.platform) && !modelOptions.some(option => isDoubaoMediaVendor(option.vendor))) {
     modelActions.push({
       label: t('generationCommon.parameters.connectDoubao'),
       onSelect: () => window.dispatchEvent(new CustomEvent('oxlyc-open-model-catalog', { detail: { account: 'doubao' } })),
@@ -481,6 +500,7 @@ export default function InlineParameterBar({
 
   return (
     <div className={cn('generation-canvas-v2-node__params--parameters', 'flex items-center gap-2 min-w-0')}>
+      {inline && separateOutputs && <span className="node-output-model-label">{separateOutputs.modelLabel}</span>}
       <OxlycSelect
         portalTarget={portalTarget}
         triggerRef={modelTriggerRef}
@@ -524,7 +544,15 @@ export default function InlineParameterBar({
       {/* 摘要 pill：当前参数一句话，点开统一参数面板。 */}
       {hasPanel ? (
         <>
-          <button
+          {outputButtons ? <div className="node-output-buttons">
+            {outputButtons.map(({ group, label, value }) => <button type="button" key={group} data-inline-output={group}
+              aria-label={label} title={label}
+              aria-haspopup="dialog" aria-expanded={panelOpen && activeControl === group}
+              onClick={event => panelOpen && activeControl === group ? closePanel() : openPanel(event.currentTarget, group)}>
+              {group === 'ratio' && <IconAspectRatio size={16} aria-hidden />}
+              <span>{value}</span><IconChevronDown size={14} aria-hidden />
+            </button>)}
+          </div> : <button
             ref={pillRef}
             data-inline-summary
             type="button"
@@ -553,7 +581,7 @@ export default function InlineParameterBar({
               aria-hidden
             />
             </>}
-          </button>
+          </button>}
           {inline && (alwaysShowAdvanced || hasAdvanced) ? <button type="button" data-inline-advanced className="node-inline-composer__advanced"
             aria-label={t('generationCommon.parameters.advancedSettings')} title={t('generationCommon.parameters.advancedSettings')}
             aria-expanded={panelOpen && activeControl === 'advanced'} aria-haspopup="dialog"
@@ -590,14 +618,14 @@ export default function InlineParameterBar({
                     {renderSegmented(t('generationCommon.parameters.variant'), activeVariantId || '', variantChoices.map(variant => ({ value: variant.id, text: variant.label })), value => onVariantSelect?.(value))}
                   </div> : null}
                   {inline && activeControl === 'advanced' && !hasAdvanced ? <div className="text-caption text-oxlyc-ink-60">{t('generationCommon.parameters.noAdvancedOptions')}</div> : null}
-                  {(inline ? activeControl === 'advanced' ? advancedControls : outputControls : renderedControls)
+                  {(inline ? activeControl === 'advanced' ? advancedControls : activeControl ? outputControls.filter(control => parameterGroup(control) === activeControl) : outputControls : renderedControls)
                     .filter(control => !fixedCount || parameterGroup(control) !== 'count').map(renderPanelGroup)}
-                  {!activeControl && fixedCount ? <div className="flex flex-col gap-1.5" data-fixed-output-count={fixedCount}>
+                  {showCount && fixedCount ? <div className="flex flex-col gap-1.5" data-fixed-output-count={fixedCount}>
                     <div className="text-micro font-semibold text-oxlyc-ink-40">{t('generationCommon.parameters.outputCount')}</div>
                     <div className="text-caption text-oxlyc-ink-80">{t('generationCommon.parameters.fixedOutputCount', { count: fixedCount })}</div>
                     <div className="text-micro text-oxlyc-ink-60">{t('generationCommon.parameters.fixedOutputHint')}</div>
                   </div> : null}
-                  {inline && !activeControl && !fixedCount && !countControl && onQuantityChange ? <div className="flex flex-col gap-1.5" data-inline-quantity>
+                  {inline && showCount && !fixedCount && !countControl && onQuantityChange ? <div className="flex flex-col gap-1.5" data-inline-quantity>
                     <div className="text-micro font-semibold text-oxlyc-ink-40">{t('generationCommon.parameters.outputCount')}</div>
                     <div className="node-inline-parameter-options node-inline-parameter-options--grid" role="group" aria-label={t('generationCommon.parameters.outputCount')}>
                       {GENERATION_VARIANT_COUNTS.map(count => <button type="button" key={count} disabled={quantityDisabled} aria-pressed={quantity === count} onClick={() => onQuantityChange(count)}>{t('generationCommon.parameters.countShort', { count })}</button>)}

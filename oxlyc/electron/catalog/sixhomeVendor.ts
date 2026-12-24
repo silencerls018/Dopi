@@ -117,7 +117,7 @@ export const SIXHOME_CATALOG_MODELS: ReadonlyArray<{
  * 每个模型一条 mapping：(vendor, taskKind, modelKey) 精确路由
  * （见 catalog/types.selectTaskMapping——同 vendor 下两个模型共用一个 taskKind 时靠 modelKey 分流）。
  */
-export const SIXHOME_VIDEO_MAPPINGS: Mapping[] = SIXHOME_MODELS.map((model) => ({
+export const sixhomeVideoMapping = (model: { modelKey: string; name: string }): Mapping => ({
   id: `seed-sixhome-${model.modelKey}-image_to_video`,
   vendorKey: SIXHOME_VENDOR_SEED.key,
   taskKind: "image_to_video",
@@ -129,7 +129,8 @@ export const SIXHOME_VIDEO_MAPPINGS: Mapping[] = SIXHOME_MODELS.map((model) => (
   statusMapping: SIXHOME_STATUS_MAPPING,
   createdAt: "",
   updatedAt: "",
-}));
+});
+export const SIXHOME_VIDEO_MAPPINGS: Mapping[] = SIXHOME_MODELS.map(sixhomeVideoMapping);
 
 /** 13 个上游模型的 modelKey 列表（catalog 模型行 + 档案参数收窄都按它走；供测试与 UI 对账）。 */
 export const SIXHOME_MODEL_KEYS: string[] = SIXHOME_MODELS.map((model) => model.modelKey);
@@ -214,7 +215,7 @@ export const SIXHOME_IMAGE_CATALOG_MODELS: ReadonlyArray<{
  * 分成两个 taskKind 是为了对齐 DOPI 的档案模式（文生图模式无参考槽 / 图生图模式有 image_ref 槽）：
  * 连了参考图 → 节点自动切到图生图模式 → 走 image_edit mapping；没连图 → 走 text_to_image。
  */
-export const SIXHOME_IMAGE_MAPPINGS: Mapping[] = SIXHOME_IMAGE_MODELS.flatMap((model) => {
+export const sixhomeImageMappings = (model: { modelKey: string; name: string }): Mapping[] => {
   const base = {
     vendorKey: SIXHOME_VENDOR_SEED.key,
     modelKey: model.modelKey,
@@ -239,7 +240,8 @@ export const SIXHOME_IMAGE_MAPPINGS: Mapping[] = SIXHOME_IMAGE_MODELS.flatMap((m
       name: `6home · ${model.name} · 图生图`,
     },
   ];
-});
+};
+export const SIXHOME_IMAGE_MAPPINGS: Mapping[] = SIXHOME_IMAGE_MODELS.flatMap(sixhomeImageMappings);
 
 /** 8 个生图模型的 modelKey 列表（catalog 模型行 + 档案参数收窄都按它走；供测试与 UI 对账）。 */
 export const SIXHOME_IMAGE_MODEL_KEYS: string[] = SIXHOME_IMAGE_MODELS.map((model) => model.modelKey);

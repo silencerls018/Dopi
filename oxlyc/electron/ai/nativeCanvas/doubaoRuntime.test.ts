@@ -48,6 +48,22 @@ afterEach(async () => {
 })
 
 describe('Doubao isolated canvas desktop loop', () => {
+  it('keeps a prose response in ordinary chat without a tool request or retry', async () => {
+    const text = '晚风掠过青山。'
+    const f = fixture([text])
+    await expect(runDoubaoCanvasTurn({ ...input(), message: '写首诗' }, f.dependencies)).resolves.toEqual({ text })
+    expect(f.callTool).not.toHaveBeenCalled()
+    expect(f.run).toHaveBeenCalledOnce()
+  })
+  it('declines media files before sending the chat and still accepts text documents', async () => {
+    const f = fixture([json('完成')])
+    const attachment = { id: 'a', fileName: 'sample.png', url: 'oxlyc-local://asset/p/sample.png', kind: 'image' as const, contentType: 'image/png' }
+    await expect(runDoubaoCanvasTurn({ ...input(), attachments: [attachment] }, f.dependencies)).rejects.toThrow('图片')
+    expect(f.run).not.toHaveBeenCalled()
+    const text = { ...attachment, fileName: 'script.txt', contentType: 'text/plain', kind: 'file' as const }
+    await expect(runDoubaoCanvasTurn({ ...input(), attachments: [text] }, f.dependencies)).resolves.toEqual({ text: '完成' })
+  })
+
   it('keeps individual prompt fences inside the chat content of a valid tool response', async () => {
     const reply = ['人物特写', '```prompt', '逆光特写 --ar 16:9', '```', '全景', '```prompt', '薄雾中的山谷', '```'].join('\n')
     const f = fixture([json(reply)])
@@ -69,6 +85,7 @@ describe('Doubao isolated canvas desktop loop', () => {
     const f = fixture([json('正在读取规则', [{ name: writingReadTool, arguments: { path: 'SKILL.md' } }]), json(answer)])
     await expect(runDoubaoCanvasTurn(data, f.dependencies)).resolves.toEqual({ text: answer })
     expect(f.run).toHaveBeenCalledTimes(2)
+    expect(f.run.mock.calls[1][3]).toContain('readBreakdownResource')
   })
   it.each(['inline asset writing', 'isolated tool-free work'])('delivers the whole requested text directly for %s', async mode => {
     const data = input(), answer = '清晨的山谷\n  薄雾沿河流动。'

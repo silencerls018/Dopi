@@ -1,19 +1,20 @@
 import { useSyncExternalStore } from 'react'
 
-function booleanPreference(key: string) {
+function preference<T extends boolean | number>(key: string, fallback: T, parse: (raw: string | null) => T) {
   const listeners = new Set<() => void>()
-  let sessionOverride: boolean | undefined
+  let sessionOverride: T | undefined
 
-  function read(): boolean {
-    if (typeof window === 'undefined') return false
+  function read(): T {
+    if (typeof window === 'undefined') return fallback
     if (sessionOverride !== undefined) return sessionOverride
     try {
-      return window.localStorage.getItem(key) === 'true'
-    } catch { return false }
+      return parse(window.localStorage.getItem(key))
+    } catch { return fallback }
   }
 
-  function set(value: boolean) {
+  function set(value: T) {
     if (typeof window === 'undefined') return
+    value = parse(String(value))
     try {
       window.localStorage.setItem(key, String(value))
       sessionOverride = undefined
@@ -37,8 +38,18 @@ function booleanPreference(key: string) {
       window.removeEventListener('storage', onStorage)
     }
   }
-  return { read, set, useValue: () => useSyncExternalStore(subscribe, read, () => false) }
+  return { read, set, useValue: () => useSyncExternalStore(subscribe, read, () => fallback) }
 }
+
+const booleanPreference = (key: string) => preference<boolean>(key, false, raw => raw === 'true')
+
+export const PET_SCALE = { min: 1, max: 3, step: .1 } as const
+export const { read: readCanvasPetScale, set: setCanvasPetScale, useValue: useCanvasPetScale } =
+  preference<number>('oxlyc.canvas-pet.scale.v1', PET_SCALE.min, raw => {
+    const scale = Number(raw)
+    if (!Number.isFinite(scale)) return PET_SCALE.min
+    return Math.min(PET_SCALE.max, Math.max(PET_SCALE.min, Math.round(scale * 10) / 10))
+  })
 
 export const { read: readCanvasPetEnabled, set: setCanvasPetEnabled, useValue: useCanvasPetEnabled } =
   booleanPreference('oxlyc.canvas-pet.v1')

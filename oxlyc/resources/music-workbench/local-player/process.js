@@ -9,15 +9,17 @@ const { createFileManager, directory } = require('./file-manager')
 const { showMenu } = require('./file-menu')
 const { createFolderActions } = require('./folder-actions')
 
-function start({ serveMusicPipe, requestMusicPipe }) {
-  const root = process.env.OXLYC_SETTINGS_DIR?.trim() || app.getPath('userData')
+function start({ serveMusicPipe, requestMusicPipe, standalone }) {
+  const root = (!standalone && process.env.OXLYC_SETTINGS_DIR?.trim()) || app.getPath('userData')
   process.env.OXLYC_SETTINGS_DIR = root
   const profile = path.join(root, 'local-player')
   fs.mkdirSync(profile, { recursive: true })
   app.setPath('userData', profile)
   app.setPath('sessionData', profile)
-  app.setName('本地播放')
-  if (process.platform === 'win32') app.setAppUserModelId('com.oxlyc.local-player')
+  const appId = standalone?.appId || 'com.oxlyc.local-player'
+  const appName = standalone ? 'Dopi Player' : '本地播放'
+  app.setName(appName)
+  if (process.platform === 'win32') app.setAppUserModelId(appId)
   if (!app.requestSingleInstanceLock()) { app.quit(); return }
 
   let player, server, library
@@ -29,7 +31,24 @@ function start({ serveMusicPipe, requestMusicPipe }) {
     player.show()
     player.focus()
   }
-  app.on('second-instance', focus)
+  function deliver(command) {
+    if (ready && !player.isDestroyed()) player.webContents.send('local:command', command)
+    else queue.push(command)
+  }
+  if (standalone) {
+    const open = argv => {
+      const command = standalone.openTarget(argv)
+      if (command) deliver(command)
+    }
+    if (process.platform === 'darwin') app.on('open-file', (event, file) => {
+      event.preventDefault()
+      open([file])
+      focus()
+    })
+    open(process.argv.slice(1))
+    app.on('second-instance', (_event, argv) => { open(argv.slice(1)); focus() })
+    app.on('activate', focus)
+  } else app.on('second-instance', focus)
   app.on('window-all-closed', () => app.quit())
   let disposing = false
   app.on('will-quit', event => {
@@ -52,7 +71,7 @@ function start({ serveMusicPipe, requestMusicPipe }) {
     Menu.setApplicationMenu(null)
     const area = screen.getPrimaryDisplay().workAreaSize
     library = createLibrary({ music: app.getPath('music'), home: app.getPath('home'),
-      desktop: app.getPath('desktop'), temp: app.getPath('temp') })
+      desktop: app.getPath('desktop'), temp: app.getPath('temp'), mediaTools: standalone?.mediaTools })
     const icon = playerIcon(app)
     // Only this independent process adopts the canvas theme. Chromium, native
     // menus and the window frame share the same prefers-color-scheme source.
@@ -83,9 +102,9 @@ function start({ serveMusicPipe, requestMusicPipe }) {
       if (!player.isDestroyed()) player.setBackgroundColor(background())
     })
     if (process.platform === 'win32') player.setAppDetails({
-      appId: 'com.oxlyc.local-player', appIconPath: icon, appIconIndex: 0,
-      relaunchCommand: '"' + process.execPath + '" ' + playerArgs(app),
-      relaunchDisplayName: '本地播放',
+      appId, appIconPath: icon, appIconIndex: 0,
+      relaunchCommand: standalone ? '"' + standalone.executable + '"' : '"' + process.execPath + '" ' + playerArgs(app),
+      relaunchDisplayName: appName,
     })
     const page = path.join(__dirname, 'ui', 'index.html')
     const contents = player.webContents
@@ -105,6 +124,7 @@ function start({ serveMusicPipe, requestMusicPipe }) {
     const files = createFileManager({ player, dialog, clipboard, shell })
     const protectedPaths = ['home','desktop','documents','downloads','music','pictures','videos','appData','userData','temp']
       .flatMap(key => { try { return [app.getPath(key)] } catch { return [] } })
+    if (standalone) protectedPaths.push(standalone.executable)
     const folderAction = createFolderActions({ player, dialog, clipboard, shell, protectedPaths })
     const browsedFolders = new Set()
     function rememberFolder(value) {
@@ -128,7 +148,7 @@ function start({ serveMusicPipe, requestMusicPipe }) {
     })
     ipcMain.handle('local:library', async (event, action, value, option) => {
       if (!trusted(event)) throw new Error('INVALID_SENDER')
-      if (action === 'shortcut') return createShortcut(app, shell, value)
+      if (action === 'shortcut') return createShortcut(app, shell, value, standalone)
       if (action === 'roots') return library.roots()
       if (action === 'drive-labels') return library.driveLabels()
       if (action === 'cancel-scan') return library.cancelScan()
@@ -185,7 +205,7 @@ function start({ serveMusicPipe, requestMusicPipe }) {
       if (action === 'reveal') { shell.showItemInFolder(value); return true }
       throw new Error('INVALID_ACTION')
     })
-    server = await serveMusicPipe('player', async message => {
+    if (!standalone) server = await serveMusicPipe('player', async message => {
       if (message?.action === 'player-theme') {
         setTheme(message.colorScheme)
         return { ok:true }
@@ -196,8 +216,7 @@ function start({ serveMusicPipe, requestMusicPipe }) {
       }
       if (['folder', 'file'].includes(command.action) && (!localPath(command.path) ||
         (command.action === 'file' && !isAudio(command.path)))) throw new Error('INVALID_PATH')
-      if (ready) contents.send('local:command', command)
-      else queue.push(command)
+      deliver(command)
       if (['open', 'file', 'folder'].includes(command.action) && ready) focus()
       return { ok: true }
     })

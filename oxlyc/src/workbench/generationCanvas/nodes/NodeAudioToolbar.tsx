@@ -21,7 +21,8 @@ export default function NodeAudioToolbar({ node, visible, downloading, onDownloa
   const asset = readCachedAudioClassifications(canvasNodeToAssetRefs(node), projectId)
     .find(item => item.kind === 'audio' && item.renderUrl === node.result?.url)
   return <>
-    <FloatingToolbarShell visible={visible} ariaLabel={t('assetLibrary.trim.toolbar')} className="node-image-toolbar node-audio-toolbar">
+    <FloatingToolbarShell visible={visible} ariaLabel={t('assetLibrary.trim.toolbar')} className="node-image-toolbar node-audio-toolbar"
+      keepAboveNode={node.status === 'error' || node.status === 'recoverable' || node.result?.downloadStatus === 'failed'}>
       <AudioCleanupActions node={node} />
       <ToolbarDivider />
       <ToolbarIconButton icon={<DotMatrixIcon name="cutout" size={16} />} title={t('assetLibrary.trim.title')} ariaLabel={t('assetLibrary.trim.title')}

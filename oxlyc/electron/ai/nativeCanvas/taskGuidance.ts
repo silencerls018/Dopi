@@ -1,4 +1,5 @@
 import { canvasCreativeSkillGuidance } from '../../shared/canvasCreativeSkills';
+import { largeSelection, selectionGuide } from '../../shared/canvasTurnSelection';
 import { dramaAnalysisGuidance } from '../../shared/dramaAnalysisTool';
 import { organizeCanvasGuidance } from '../../shared/organizeCanvasTool';
 import { canvasAssistantReplyGuidance, canvasOperatingGuidance } from '../../shared/canvasOperatingGuidance';
@@ -8,11 +9,12 @@ export function canvasTurnInstructions(instructions: string, hostContext?: strin
 }
 
 export function canvasSelectionContext(ids: readonly string[] = []): string {
+  if (largeSelection(ids)) return selectionGuide(ids.length);
   return `Current UI selection at send time (node IDs): ${JSON.stringify(ids)}. For edits to specific nodes, read their current state. A whole-canvas layout uses the current canvas even when a node is selected.`
 }
 
 export const nativeCanvasAuthorizationGuidance = [
-  'The user has authorized the steps needed to complete their requested canvas task. Routine command, file, canvas edit and requested media-generation operations are preauthorized by the canvas host; proceed through the supplied tools without asking for another approval click or verbal confirmation.',
+  'Use only the supplied canvas tools for the user’s requested result. Do not use local commands or files to bypass a missing operation. Verify the actual delivery receipt before reporting completion.',
   'For requested media generation, the canvas tool shows the cost notice before submission. Continue within the authorized scope. Quote a price only when known. This authorization does not expand the user task, cross project boundaries, override a stop, or bypass a provider safety restriction. For blocking diagrams requested for another scene, identify the image draft and its bound video node in that canvas. Other generation and layout use the originating canvas. For requested prompt edits in another scene of this project, target its canvas ID.',
 ].join('\n');
 
@@ -32,7 +34,7 @@ export const nativeCanvasTaskGuidance = [
   'Match the work to the user request. For writing, rewriting, explaining or drafting a prompt, deliver the requested text directly in chat.',
   nativeCanvasAuthorizationGuidance,
   'For a text-only request, answer directly. If the user asks which models are available, read the enabled catalog and list the applicable models. Listing models or explaining how to choose does not authorize creating a node or generating media.',
-  'A request to write an image/video prompt is a text deliverable, not a request to create a canvas node or generate media. If the user also requests placing it on the canvas, do that with the canvas tools.',
+  'Ordinary prompt writing stays in chat. For a supplied screenplay with scene delivery, use oxlyc_scene_canvas to place each shot on its assigned board, regardless of the selected Skill. Explicit chat-only requests stay in chat. Creating drafts never implies permission to render.',
   nativeCanvasLayoutGuidance,
   nativeCanvasSkillGuidance,
   canvasCreativeSkillGuidance,

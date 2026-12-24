@@ -144,6 +144,24 @@ describe('importLocalMediaFilesToGenerationCanvas', () => {
     expect(node.meta?.videoDuration).toBe(12.5)
   })
 
+  it('tags uploads on the chosen sound tab and only reveals successfully copied files', async () => {
+    const onMediaImported = vi.fn()
+    const files = [makeAudioFile('first.mp3'), makeAudioFile('failed.mp3'), makeAudioFile('last.mp3')]
+    const result = await importLocalMediaFilesToGenerationCanvas(files, {
+      basePosition: { x: 25, y: 40 }, categoryId: 'audio', audioTag: 'voice', onMediaImported,
+      uploadFile: async file => {
+        if (file === files[1]) throw new Error('copy failed')
+        return importedAsset(file)
+      },
+      recoverFile: async () => null,
+    })
+    expect(result.failedCount).toBe(1)
+    expect(onMediaImported).toHaveBeenCalledExactlyOnceWith([result.created[0].node.id, result.created[2].node.id])
+    const nodes = useGenerationCanvasStore.getState().nodes
+    expect(nodes.every(node => node.categoryId === 'audio' && node.meta?.audioTag === 'voice')).toBe(true)
+    expect(nodes[1].status).toBe('error')
+  })
+
   it('imports an audio file as a playable audio node', async () => {
     const uploadFile = vi.fn(async () => ({
       id: 'asset-a', name: 'voice', userId: 'local', createdAt: '', updatedAt: '',
@@ -312,13 +330,15 @@ describe('importLocalMediaFilesToGenerationCanvas', () => {
     const uploadFile = vi.fn((file: File) => new Promise<ReturnType<typeof importedAsset>>(resolve => {
       releases.push(() => resolve(importedAsset(file)))
     }))
+    const onMediaImported = vi.fn()
     const importing = importLocalMediaFilesToGenerationCanvas([makeVideoFile('场景.mp4')], {
-      basePosition: { x: 0, y: 0 }, uploadFile, readVideoDuration: async () => 10,
+      basePosition: { x: 0, y: 0 }, uploadFile, readVideoDuration: async () => 10, onMediaImported,
     })
     await vi.waitFor(() => expect(uploadFile).toHaveBeenCalledOnce())
     createProjectCanvas('另一画布')
     releases.forEach(release => release())
     expect((await importing).failedCount).toBe(0)
+    expect(onMediaImported).not.toHaveBeenCalled()
     expect(useGenerationCanvasStore.getState().nodes).toHaveLength(0)
     expect(switchProjectCanvas(originalCanvas)).toBe(true)
     expect(useGenerationCanvasStore.getState().nodes[0]).toMatchObject({

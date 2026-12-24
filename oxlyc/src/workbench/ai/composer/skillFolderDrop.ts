@@ -1,15 +1,17 @@
 import { getDesktopBridge } from '../../../desktop/bridge'
 
-// Capture directory identity synchronously: Chromium clears DataTransfer after
-// drop, and a closed assistant may only consume the File once its chat loads.
+// Both paste and drop lose access to the transfer after the event returns.
+// files and items usually describe the same files, so never append both lists.
 const folders = new WeakSet<File>()
 export function droppedChatFiles(transfer: DataTransfer): File[] {
-  const files = Array.from(transfer.files)
+  const files = Array.from(transfer.files || [])
   const items = Array.from(transfer.items || []).filter(item => item.kind === 'file')
-  items.forEach((item, index) => {
-    if (files[index] && item.webkitGetAsEntry?.()?.isDirectory) folders.add(files[index])
+  const entries = files.length ? files : items.map(item => item.getAsFile())
+  return entries.filter((file, index): file is File => {
+    if (!file) return false
+    if (items[index]?.webkitGetAsEntry?.()?.isDirectory) folders.add(file)
+    return true
   })
-  return files
 }
 
 export function isSkillFolderDrop(file: File) { return folders.has(file) }

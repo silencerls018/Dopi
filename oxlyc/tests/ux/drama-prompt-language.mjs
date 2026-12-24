@@ -1,6 +1,18 @@
 import assert from 'node:assert/strict'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
+import { studioControls } from './drama-portrait-studio.mjs'
+
+async function checkSingleBody(scope, name, expected) {
+  assert.equal(await scope.getByRole('textbox', { name, exact: true }).inputValue(), expected)
+  assert.equal(await scope.locator('textarea').count(), 1)
+  assert.equal(await scope.getByRole('button', { name: /负向词|负向提示词/ }).count(), 0)
+}
+
+function checkImageRequest(images, expected) {
+  assert.deepEqual(images.map(image => image.prompt), [expected])
+  assert.equal(images[0].extras?.negative_prompt, undefined)
+}
 
 export async function verifySavedCardPrompts({ app, page, lib, defaultDirectory, directSend = false, unedited = false }) {
   const project = 'drama-ui-test'
@@ -21,11 +33,12 @@ export async function verifySavedCardPrompts({ app, page, lib, defaultDirectory,
     rows: [{ role_key: 'lin', sc: '01', scname: '门厅', fit: '外套', state: '无', asset: '林岚', scenes: [], props: [] }],
     assets: { 人物资产: [['林岚', '01', prompt]], 场景资产: [], 道具资产: [] } }
   const button = name => lib.getByRole('button', { name, exact: true })
-  const url = await page.evaluate(async id => {
+  const fixtureImage = size => page.evaluate(async ({ id, size }) => {
     const canvas = document.createElement('canvas')
-    canvas.width = canvas.height = 8
-    return (await window.oxlycDesktop.dramaAssets.image(id, '门厅成片.png', canvas.toDataURL())).url
-  }, project)
+    canvas.width = canvas.height = size
+    return (await window.oxlycDesktop.dramaAssets.image(id, '门厅成片-' + size + '.png', canvas.toDataURL())).url
+  }, { id: project, size })
+  const url = await fixtureImage(8)
   await app.evaluate((_, url) => { globalThis.dramaPromptFixture = { url, images: [], writes: [] } }, url)
   // Start from a published analysis. Plain JSON imports do not carry the bound Skill source.
   const { importDramaMasterTable } = await import('../../dist-electron/shared/drama/model.js')
@@ -51,39 +64,43 @@ export async function verifySavedCardPrompts({ app, page, lib, defaultDirectory,
   await button('查看 林岚').click()
   await button('生成图片').click()
   const plan = lib.getByRole('region', { name: '批量出图计划', exact: true })
-  await plan.locator('.writing-skill-row[data-selected=true]').getByText('cinematic-director', { exact: true }).waitFor()
-  const saved = plan.getByRole('region', { name: '已保存的提示词', exact: true })
-  const body = saved.getByRole('textbox', { name: '已保存的正向提示词', exact: true })
-  const negative = saved.getByRole('textbox', { name: '已保存的负向提示词', exact: true })
-  const radio = name => plan.getByRole('radio', { name, exact: true })
+  const { source, writer, choose, saved, openSaved } = studioControls(plan)
+  await source.getByText('cinematic-director', { exact: true }).waitFor()
+  await openSaved()
+  const body = saved.getByRole('textbox', { name: '已保存的提示词', exact: true })
+  const checkSaved = expected => checkSingleBody(saved, '已保存的提示词', expected)
+  const englishBody = unedited ? en + '\nNegative prompt: lettering' : en
   await saved.getByText(/资产卡原文.*cinematic-director/).waitFor()
-  assert.equal(await body.inputValue(), unedited ? en : zh)
+  await checkSaved(unedited ? englishBody : zh)
+  if (unedited) {
+    await saved.getByRole('button', { name: '中文原文', exact: true }).click()
+    await checkSaved(zh + '\n负向提示词：水印')
+  }
   await saved.getByRole('button', { name: '英文原文', exact: true }).click()
-  assert.equal(await body.inputValue(), en)
+  await checkSaved(englishBody)
   // The project writer is inherited on entry. Editing must work without reselecting its card.
   await plan.locator('.node-inline-composer__model').click()
   await lib.locator('.drama-parameter-popovers').getByRole('option', { name: /参数验收单图/ }).click()
   const preview = plan.getByRole('button', { name: '预览提示词', exact: true })
   const generateDirectly = plan.getByRole('button', { name: '用当前提示词生成图片', exact: true })
   assert.ok(await generateDirectly.isEnabled())
-  assert.equal(await plan.getByRole('region', { name: '选择本次写词方式' }).count(), 0)
+  assert.equal(await writer.count(), 0)
   if (unedited) {
     await saved.getByText('本次发送 · 英文', { exact: true }).waitFor()
-    assert.equal(await negative.inputValue(), 'lettering')
+    await checkSaved(englishBody)
     if (directSend) await generateDirectly.click()
     else {
       await preview.click()
       const review = lib.getByRole('region', { name: '确认生图提示词', exact: true })
       await review.waitFor()
-      assert.equal(await review.getByRole('textbox', { name: '成品提示词', exact: true }).inputValue(), en)
-      assert.equal(await review.getByRole('textbox', { name: '负向提示词', exact: true }).inputValue(), 'lettering')
+      await checkSingleBody(review, '成品提示词', englishBody)
       assert.deepEqual(await app.evaluate(() => [globalThis.dramaPromptFixture.writes, globalThis.dramaPromptFixture.images]), [[], []])
       await review.getByRole('button', { name: '确认生成 1 项', exact: true }).click()
     }
     await page.waitForFunction(() => document.querySelector('.drama-notice')?.textContent?.includes('本批已出图 1 项'))
     const actual = await app.evaluate(() => globalThis.dramaPromptFixture)
     assert.deepEqual(actual.writes, [])
-    assert.deepEqual(actual.images.map(image => image.prompt), [en + '\n\nNegative prompt: lettering'])
+    checkImageRequest(actual.images, englishBody)
     const { document } = await page.evaluate(project => window.oxlycDesktop.dramaAssets.read(project), project)
     assert.equal(document.library.assets.find(asset => asset.id === seeded.assetId).sourcePrompt, prompt)
     assert.deepEqual(document.preparedImageWritingBySkill[seeded.assetId], { [seeded.cachedId]: seeded.writing })
@@ -91,14 +108,27 @@ export async function verifySavedCardPrompts({ app, page, lib, defaultDirectory,
     return
   }
   const restore = saved.getByRole('button', { name: '恢复原文', exact: true })
-  const edited = 'Use a close-up of the scarf with late afternoon light on its worn fabric.'
-  const editedNegative = 'No blown highlights or lettering.'
+  const edited = 'Use a close-up of the scarf with late afternoon light on its worn fabric.\nNegative prompt: No blown highlights or lettering.'
   assert.equal(await body.isEditable(), true)
-  assert.equal(await negative.isEditable(), true)
+  await body.fill('old\nNegative prompt: unwanted marks')
+  await saved.getByRole('button', { name: '清空已保存的提示词', exact: true }).click()
+  await checkSaved('')
+  assert.ok(await body.evaluate(node => node === document.activeElement))
   await body.fill(edited)
-  await negative.fill(editedNegative)
+  assert.ok(await saved.getByRole('button', { name: '复制已保存的提示词', exact: true }).isEnabled())
   assert.ok(await preview.isEnabled())
   assert.ok(await generateDirectly.isEnabled())
+  // A one-off direction overrides the current draft without replacing it.
+  const sentence = plan.locator('.studio-outfit textarea')
+  const sendSentence = plan.getByRole('button', { name: '按原文直接生成', exact: true })
+  await sentence.fill('戴着灰围巾的短发女孩')
+  assert.ok(await sendSentence.isEnabled())
+  assert.equal(await generateDirectly.count(), 0)
+  assert.equal(await body.isEditable(), false)
+  await sentence.fill('')
+  assert.ok(await generateDirectly.isEnabled())
+  assert.equal(await body.isEditable(), true)
+  await checkSaved(edited)
   await body.fill('')
   assert.equal(await body.inputValue(), '')
   assert.ok(await preview.isDisabled())
@@ -106,40 +136,105 @@ export async function verifySavedCardPrompts({ app, page, lib, defaultDirectory,
   await restore.click()
   assert.equal(await body.inputValue(), en)
   assert.ok(await generateDirectly.isEnabled())
-  assert.equal(await negative.inputValue(), '')
   await body.fill(edited)
-  await negative.fill(editedNegative)
   await saved.getByRole('button', { name: '中文原文', exact: true }).click()
-  assert.equal(await body.inputValue(), zh)
-  assert.equal(await negative.inputValue(), '')
+  await checkSaved(zh)
   const checkEmpty = async () => {
-    await radio(unusedSkill).check()
+    await choose(unusedSkill)
     await body.waitFor({ state: 'detached' })
-    assert.ok(await saved.isVisible())
+    assert.equal(await saved.count(), 0)
     assert.equal(await saved.getByRole('textbox').count(), 0)
     assert.equal(await generateDirectly.count(), 0)
     assert.equal(await plan.getByRole('button', { name: /^复制/ }).count(), 0)
     assert.equal(await saved.getByRole('group', { name: '查看提示词语言版本' }).count(), 0)
   }
   await checkEmpty()
-  await radio(cachedSkill).check()
+  await choose(cachedSkill)
+  await openSaved()
   await body.waitFor()
   assert.ok(await generateDirectly.isEnabled())
-  assert.equal(await body.inputValue(), cachedZh)
-  assert.equal(await negative.inputValue(), cachedNegative)
+  await checkSaved(cachedZh + '\n\nNegative prompt: ' + cachedNegative)
+  if (process.argv.includes('--single-sentence')) {
+    const phrase = '夕阳里，短发女孩戴着一条米色围巾。'
+    await sentence.fill(phrase)
+    await sendSentence.click()
+    await page.waitForFunction(() => document.querySelector('.drama-notice')?.textContent?.includes('本批已出图 1 项'))
+    const actual = await app.evaluate(() => globalThis.dramaPromptFixture)
+    assert.deepEqual(actual.writes, [])
+    checkImageRequest(actual.images, phrase)
+    const { document } = await page.evaluate(project => window.oxlycDesktop.dramaAssets.read(project), project)
+    assert.equal(document.library.assets.find(asset => asset.id === seeded.assetId).sourcePrompt, prompt)
+    assert.deepEqual(document.preparedImageWritingBySkill[seeded.assetId], { [seeded.cachedId]: seeded.writing })
+    // Re-enter the same look from the library after the generation panel has unmounted.
+    // Its hand-written direction must outlive the one-off choice of writing Skill.
+    const reopen = async expected => {
+      await plan.waitFor({ state: 'hidden' })
+      await button('关闭全剧资产库').click()
+      await lib.waitFor({ state: 'hidden' })
+      await page.getByRole('button', { name: '全剧资产库', exact: true }).click()
+      await button('查看 林岚').click()
+      await button('再生成候选图').click()
+      await sentence.waitFor()
+      assert.equal(await sentence.inputValue(), expected)
+    }
+    await reopen(phrase)
+    await choose('跟随项目')
+    assert.equal(await sentence.inputValue(), phrase)
+    await plan.getByRole('button', { name: '用作原型 · 林岚', exact: true }).click()
+    assert.equal(await sentence.inputValue(), phrase)
+    await sentence.focus()
+    const at = phrase.indexOf('米色')
+    await sentence.evaluate((field, start) => field.setSelectionRange(start, start + 2), at)
+    await sentence.pressSequentially('灰蓝色')
+    const revised = phrase.replace('米色', '灰蓝色')
+    assert.equal(await sentence.inputValue(), revised)
+    await plan.locator('.node-inline-composer__model').click()
+    await lib.locator('.drama-parameter-popovers').getByRole('option', { name: /参数验收 Lib Image/ }).click()
+    await app.evaluate((_, url) => {
+      globalThis.dramaTurnaroundFixture = { urls: [url], requests: [], requestKinds: [] }
+    }, await fixtureImage(9))
+    await plan.getByRole('button', { name: '按底图修改', exact: true }).click()
+    await plan.waitFor({ state: 'hidden' })
+    await page.waitForFunction(() => document.querySelector('.drama-notice')?.textContent?.includes('本批已出图 1 项'))
+    const editedImage = await app.evaluate(() => globalThis.dramaTurnaroundFixture)
+    assert.deepEqual(editedImage.requestKinds, ['image_edit'])
+    checkImageRequest(editedImage.requests, revised)
+    assert.deepEqual(editedImage.requests[0].extras.referenceImages, [document.generation[seeded.assetId].selected.url])
+    assert.deepEqual(await app.evaluate(() => globalThis.dramaPromptFixture.writes), [])
+    const latest = await page.evaluate(async id => (await window.oxlycDesktop.dramaAssets.read(id)).document, project)
+    assert.equal(latest.library.assets.find(asset => asset.id === seeded.assetId).prompt, prompt)
+    assert.deepEqual(latest.preparedImageWritingBySkill[seeded.assetId], { [seeded.cachedId]: seeded.writing })
+    assert.deepEqual(Object.values(latest.generation[seeded.assetId].writingByImage).map(row => row.prompt).sort(), [phrase, revised].sort())
+    await reopen(revised)
+    await plan.locator('.studio-outfit').getByText(/重新选图/).waitFor()
+    assert.ok(await plan.locator('[data-direct-generation]').isDisabled())
+    await plan.getByRole('button', { name: '用作原型 · 林岚', exact: true }).click()
+    assert.equal(await sentence.inputValue(), revised)
+    assert.ok(await plan.getByRole('button', { name: '按底图修改', exact: true }).isEnabled())
+    console.log('Verified editing the previous direction after reopening, exact regeneration, independent image receipts and unchanged Skill and asset.')
+    return
+  }
   await saved.getByRole('button', { name: '英文原文', exact: true }).click()
-  assert.equal(await body.inputValue(), cachedEn)
-  assert.equal(await negative.inputValue(), cachedNegative)
+  await checkSaved(cachedEn + '\n\nNegative prompt: ' + cachedNegative)
+  await body.fill(cachedEn)
+  await checkSaved(cachedEn)
+  await restore.click()
+  await checkSaved(cachedEn + '\n\nNegative prompt: ' + cachedNegative)
   await checkEmpty()
-  await radio('直接使用资产卡现有提示词').check()
-  await body.waitFor()
-  await saved.getByRole('button', { name: '中文原文', exact: true }).click()
-  assert.equal(await body.inputValue(), zh)
-  await radio('跟随项目').check()
-  await plan.locator('.writing-skill-row[data-selected=true]').getByText('cinematic-director', { exact: true }).waitFor()
+  await choose('直接使用资产卡现有提示词')
+  const direct = plan.locator('.drama-saved-prompts')
+  await direct.getByRole('button', { name: '中文原文', exact: true }).click()
+  await checkSingleBody(direct, '已保存的提示词', zh)
+  assert.equal(await plan.getByRole('textbox', { name: '成品提示词', exact: true }).count(), 0)
+  await direct.getByText('本次发送 · 中文', { exact: true }).waitFor()
+  assert.ok(await generateDirectly.isEnabled())
+  await direct.getByRole('button', { name: '英文原文', exact: true }).click()
+  await checkSingleBody(direct, '已保存的提示词', en)
+  await choose('跟随项目')
+  await source.getByText('cinematic-director', { exact: true }).waitFor()
+  await openSaved()
   await saved.getByRole('button', { name: '英文原文', exact: true }).click()
-  assert.equal(await body.inputValue(), edited)
-  assert.equal(await negative.inputValue(), editedNegative)
+  await checkSaved(edited)
   assert.deepEqual(await app.evaluate(() => [globalThis.dramaPromptFixture.writes, globalThis.dramaPromptFixture.images]), [[], []])
   assert.equal(await page.evaluate(project => window.oxlycDesktop.dramaAssets.getWritingDefault(project), project), seeded.projectDefault)
   if (directSend) {
@@ -149,15 +244,14 @@ export async function verifySavedCardPrompts({ app, page, lib, defaultDirectory,
     await preview.click()
     const review = lib.getByRole('region', { name: '确认生图提示词', exact: true })
     await review.getByRole('button', { name: '确认生成 1 项', exact: true }).waitFor()
-    assert.equal(await review.getByRole('textbox', { name: '成品提示词', exact: true }).inputValue(), edited)
-    assert.equal(await review.getByRole('textbox', { name: '负向提示词', exact: true }).inputValue(), editedNegative)
+    await checkSingleBody(review, '成品提示词', edited)
     assert.deepEqual(await app.evaluate(() => [globalThis.dramaPromptFixture.writes, globalThis.dramaPromptFixture.images]), [[], []])
     await review.getByRole('button', { name: '确认生成 1 项', exact: true }).click()
   }
   await page.waitForFunction(() => document.querySelector('.drama-notice')?.textContent?.includes('本批已出图 1 项'))
   const submitted = await app.evaluate(() => globalThis.dramaPromptFixture)
   assert.deepEqual(submitted.writes, [])
-  assert.deepEqual(submitted.images.map(image => image.prompt), [edited + '\n\nNegative prompt: ' + editedNegative])
+  checkImageRequest(submitted.images, edited)
   const doc = await page.evaluate(async project => (await window.oxlycDesktop.dramaAssets.read(project)).document, project)
   const original = doc.library.assets.find(asset => asset.id === seeded.assetId)
   assert.equal(doc.imagePromptLanguage, 'zh')
@@ -167,7 +261,7 @@ export async function verifySavedCardPrompts({ app, page, lib, defaultDirectory,
   const receipts = Object.values(doc.generation[seeded.assetId].writingByImage)
   assert.equal(receipts.length, 1)
   assert.equal(receipts[0].prompt, edited)
-  assert.equal(receipts[0].negativePrompt, editedNegative)
+  assert.equal(receipts[0].negativePrompt, undefined)
   console.log('Verified inherited bilingual prompt edits, empty/restore controls, and exact delivery without a writing request via ' +
     (directSend ? 'direct generation.' : 'confirmed preview.'))
 }
@@ -196,7 +290,7 @@ export async function verifyPromptLanguage({ app, page, lib }) {
     await plan.locator('.node-inline-composer__model').click()
     await lib.locator('.drama-parameter-popovers').getByRole('option', { name: /参数验收单图/ }).click()
   }
-  const useCard = () => plan.getByRole('radio', { name: '直接使用资产卡现有提示词', exact: true }).click()
+  const useCard = () => studioControls(plan).choose('直接使用资产卡现有提示词')
   const url = await page.evaluate(async id => {
     const canvas = document.createElement('canvas')
     canvas.width = canvas.height = 8
@@ -234,7 +328,13 @@ export async function verifyPromptLanguage({ app, page, lib }) {
   await button('生成图片').click()
   await useCard()
   await chooseModel()
-  await plan.getByText('本次发送 · 中文', { exact: true }).first().waitFor()
+  await plan.getByText('本次发送 · 中文', { exact: true }).filter({ visible: true }).first().waitFor()
+  const version = plan.locator('.drama-saved-prompts')
+  await checkSingleBody(version, '已保存的提示词', sceneZh)
+  await version.getByRole('button', { name: '英文原文', exact: true }).click()
+  await checkSingleBody(version, '已保存的提示词', sceneEn)
+  await version.getByRole('button', { name: '中文原文', exact: true }).click()
+  await checkSingleBody(version, '已保存的提示词', sceneZh)
   await button('用当前提示词生成图片').click()
   await button('重试失败项（1）').waitFor()
   assert.deepEqual(await requests(), [sceneZh])
@@ -255,7 +355,7 @@ export async function verifyPromptLanguage({ app, page, lib }) {
   assert.equal(saved.generation[id].runWriting.prompt, sceneZh)
   await app.evaluate(() => { globalThis.dramaPromptFixture.failImage = false })
   await button('重试失败项（1）').click()
-  await useCard()
+  await plan.getByRole('radio', { name: '直接使用资产卡现有提示词', exact: true }).click()
   await chooseModel()
   await button('预览提示词').click()
   const review = lib.getByRole('region', { name: '确认生图提示词', exact: true })

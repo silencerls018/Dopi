@@ -1,15 +1,20 @@
 /** Persisted display records from actual canvas tool receipts. No raw transcripts, paths or credentials. */
 import { DRAMA_ANALYSIS_TOOL, isDramaTaskId } from './dramaAnalysisTool'
 import { ASSET_PROMPT_REWRITE_TOOL } from './assetPromptRewriteTool'
+import { CANVAS_DELIVER_FILE_TOOL, isCanvasDeliveryFileName } from './assistantFiles'
 import { sanitizeShotBlockingChatPlan, type ShotBlockingChatPlan } from './shotBlockingChatPlan'
 import { matchesShotModelVendor, readShotModelPicker, shotModelSnapshotChars, shotModelSnapshotLimit, type ShotModelPickerSpec } from './shotModelPicker'
 import { parseShotBlockingModelChoice } from './shotBlockingModelChoice'
+import { scriptReadNotice, type CanvasScriptReceipt } from './canvasScriptReference'
+import { generationPointer, type GenerationPointer } from './canvasGenerationFollowup'
 export type CanvasChatReference = {
   kind: 'node' | 'group'
   id: string
   projectId: string
   canvasId: string
   label?: string
+  /** The result visible at delivery. Never replace this with the node's latest image on restore. */
+  delivery?: { type: 'image' | 'other'; resultId: string; cardId?: string } | { type: 'unavailable' }
 }
 
 export type CanvasChatActivity = {
@@ -18,19 +23,26 @@ export type CanvasChatActivity = {
   kind?: 'notice' | 'question'
   question?: CanvasChatQuestion
   shotBlockingPlan?: ShotBlockingChatPlan
+  scriptReceipt?: CanvasScriptReceipt
   dramaTaskId?: string
+  dramaPublished?: true
   promptPreview?: true
   cardPromptSaved?: true
+  deliveredFile?: { projectId: string; fileName: string; bytes: number }
   /** Canvas on which the host located a formal asset card or asked for its name. */
   feedbackCanvasId?: string
   cardNameRequested?: true
   /** Destination recorded by the host after successful generation delivery. */
   targetCanvasId?: string
+  resultIds?: string[]
+  pendingGeneration?: GenerationPointer
   /** Host-confirmed source shot for a delivered blocking image. */
   blockingForVideoNodeId?: string
   toolName: string
   label: string
   status: 'running' | 'done' | 'error' | 'cancelled'
+  /** The host rejected this operation before execution. Never inferred from provider prose. */
+  blockedByDopi?: true
   startedAt?: number
   finishedAt?: number
   message?: string
@@ -150,10 +162,28 @@ export function sanitizeCanvasChatReferences(value: unknown): CanvasChatReferenc
     if (seen.has(key)) continue
     seen.add(key)
     const label = display(row.label, 300)
-    output.push({ kind: row.kind, id: row.id, projectId: row.projectId, canvasId: row.canvasId, ...(label ? { label } : {}) })
+    const ref: CanvasChatReference = { kind: row.kind, id: row.id, projectId: row.projectId, canvasId: row.canvasId, ...(label ? { label } : {}) }
+    if (row.kind === 'node' && row.delivery !== undefined) {
+      const d = row.delivery
+      ref.delivery = record(d) && (d.type === 'image' || d.type === 'other') && identity(d.resultId) &&
+        (d.cardId === undefined || identity(d.cardId))
+        ? { type: d.type, resultId: d.resultId, ...(identity(d.cardId) && { cardId: d.cardId }) }
+        : { type: 'unavailable' }
+    }
+    output.push(ref)
     if (output.length === 500) break
   }
   return output
+}
+
+/** Rebuild file actions only from a completed export, never from the model's prose or a saved path. */
+export function deliveredCanvasFile(activity: unknown): CanvasChatActivity['deliveredFile'] {
+  if (!record(activity) || activity.toolName !== CANVAS_DELIVER_FILE_TOOL || activity.kind || activity.status !== 'done') return
+  const file = activity.deliveredFile
+  if (record(file) && identity(file.projectId) && isCanvasDeliveryFileName(file.fileName, true) &&
+      typeof file.bytes === 'number' && Number.isSafeInteger(file.bytes) && file.bytes > 0) {
+    return { projectId: file.projectId, fileName: file.fileName, bytes: file.bytes }
+  }
 }
 
 export function sanitizeCanvasChatActivities(value: unknown): CanvasChatActivity[] {
@@ -164,25 +194,42 @@ export function sanitizeCanvasChatActivities(value: unknown): CanvasChatActivity
     const label = display(row.label, 160)
     if (!label) continue
     const message = display(row.message, 500), references = sanitizeCanvasChatReferences(row.references)
+    const pendingGeneration = (row.toolName === 'oxlyc_generate' || row.toolName === 'oxlyc_generation_task') &&
+      !row.kind && !references.length && (row.status === 'done' || row.status === 'error') && generationPointer(row.pendingGeneration)
     const writingCard = record(row.question) && row.question.writingSkillPicker === true
     const writingTool = row.toolName === DRAMA_ANALYSIS_TOOL || row.toolName === ASSET_PROMPT_REWRITE_TOOL
     const question = row.kind === 'question' && (!writingCard || (writingTool && row.status === 'done'))
       ? sanitizeCanvasChatQuestion(row.question) : undefined
     const shotBlockingPlan = row.kind === 'notice' && row.toolName === 'oxlyc_generate' && row.status === 'done'
       ? sanitizeShotBlockingChatPlan(row.shotBlockingPlan) : undefined
+    const receipt = row.scriptReceipt
+    const deliveredFile = deliveredCanvasFile(row)
+    const scriptReceipt = row.kind === 'notice' && row.toolName === scriptReadNotice && row.status === 'done' &&
+      record(receipt) && identity(receipt.projectId) && identity(receipt.code) && identity(receipt.version)
+      ? { projectId: receipt.projectId, code: receipt.code, version: receipt.version } : undefined
     output.set(row.id, {
       id: row.id, toolName: row.toolName, label, status: row.status as CanvasChatActivity['status'],
+      ...(row.status === 'error' && row.blockedByDopi === true && message && !row.kind && { blockedByDopi: true as const }),
       ...(row.toolName === DRAMA_ANALYSIS_TOOL && isDramaTaskId(row.dramaTaskId) && { dramaTaskId: row.dramaTaskId }),
+      ...(pendingGeneration && { pendingGeneration }),
+      ...(row.toolName === DRAMA_ANALYSIS_TOOL && row.status === 'done' && isDramaTaskId(row.dramaTaskId)
+        && row.dramaPublished === true && { dramaPublished: true }),
       ...(row.toolName === ASSET_PROMPT_REWRITE_TOOL && row.status === 'done' && row.promptPreview === true && { promptPreview: true }),
       ...(row.toolName === ASSET_PROMPT_REWRITE_TOOL && row.status === 'done' && row.cardPromptSaved === true && { cardPromptSaved: true }),
       ...(row.toolName === 'canvas.feedbackCard' && identity(row.feedbackCanvasId) && { feedbackCanvasId: row.feedbackCanvasId }),
       ...(row.toolName === 'canvas.feedbackCard' && identity(row.feedbackCanvasId) && row.cardNameRequested === true && {cardNameRequested:true}),
-      ...(row.toolName === 'oxlyc_generate' && row.status === 'done' && !row.kind && identity(row.targetCanvasId)
+      ...((row.toolName === 'oxlyc_generate' || row.toolName === 'oxlyc_generation_task') &&
+        row.status === 'done' && !row.kind && identity(row.targetCanvasId)
         && { targetCanvasId: row.targetCanvasId }),
+      ...((row.toolName === 'oxlyc_generate' || row.toolName === 'oxlyc_generation_task') &&
+        row.status === 'done' && !row.kind && Array.isArray(row.resultIds)
+        && { resultIds: row.resultIds.slice(0, 500).filter(identity) }),
       ...(row.toolName === 'oxlyc_generate' && row.status === 'done' && !row.kind && identity(row.blockingForVideoNodeId)
         && { blockingForVideoNodeId: row.blockingForVideoNodeId }),
       ...(row.kind === 'notice' ? { kind: 'notice' as const } : {}),
       ...(shotBlockingPlan && { shotBlockingPlan }),
+      ...(scriptReceipt && { scriptReceipt }),
+      ...(deliveredFile && { deliveredFile }),
       ...(question ? { kind: 'question' as const, question } : {}),
       ...(timestamp(row.startedAt) ? { startedAt: row.startedAt } : {}),
       ...(timestamp(row.finishedAt) ? { finishedAt: row.finishedAt } : {}),

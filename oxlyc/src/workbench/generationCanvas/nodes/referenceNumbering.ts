@@ -87,7 +87,8 @@ export function resolveReferencePanel(
   const slots = resolveReferenceSlots(target, nodes as GenerationCanvasNode[], edges as GenerationCanvasEdge[], storedMedia).map(slot => {
     const kind = mentionKindForSlot(slot.slotKind)
     const fills = slot.fills.flatMap(fill => fill.url ? [fill.url] : [])
-    const legacyImages = slot.slotKind === 'image_ref' && mode && Array.isArray(target.meta?.referenceImages)
+    // Automatic slots already include these uploads after the connected images.
+    const legacyImages = slot.slotKind === 'image_ref' && mode && !archetype?.automaticReferenceModeId && Array.isArray(target.meta?.referenceImages)
       ? target.meta.referenceImages.filter((url):url is string => typeof url === 'string' && !!url) : []
     const urls = legacyImages.length ? [...new Set([...legacyImages,...fills])].slice(0, slot.max) : fills
     const visible = mode && kind === 'image' ? urls.filter(url => !known.includes(url) || allowedDiagrams.has(url)) : urls
@@ -115,8 +116,13 @@ export function referencePanelSlot(panel: ReturnType<typeof resolveReferencePane
 export function resolveReferenceNumbering(
   target: GenerationCanvasNode, nodes: readonly GenerationCanvasNode[], edges: readonly GenerationCanvasEdge[],
 ): ReferenceNumberingEntry[] {
+  return numberReferencePanel(resolveReferencePanel(target, nodes, edges))
+}
+
+/** Callers that need both numbers and fill origins must read the same panel snapshot. */
+export function numberReferencePanel({ target, slots }: ReturnType<typeof resolveReferencePanel>): ReferenceNumberingEntry[] {
   const counts: Record<PromptMentionKind, number> = { image: 0, video: 0, audio: 0 }
-  return resolveReferencePanel(target,nodes,edges).slots.flatMap(({kind,urls}) => {
+  return slots.flatMap(({kind,urls}) => {
     if (!kind) return []
     const label = archetypeMentionLabel(target,kind)
     return urls.map(url => {

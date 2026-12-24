@@ -7,6 +7,35 @@ import { encodeMention } from './promptMentions'
 const A = 'oxlyc-local://asset/a.png'
 const B = 'oxlyc-local://asset/b.png'
 
+describe('prompt editor line breaks', () => {
+  it('keeps soft breaks, empty lines and mentions when opening a second editor', () => {
+    const text = contentToPrompt({
+      type: 'doc',
+      content: [
+        { type: 'paragraph', content: [
+          { type: 'text', text: '摄影：', marks: [{ type: 'code' }] },
+          { type: 'hardBreak' },
+          { type: 'text', text: '写实太空科幻。' },
+          { type: 'hardBreak' },
+          { type: 'hardBreak' },
+          { type: 'text', text: '美术资产：' },
+        ] },
+        { type: 'paragraph', content: [
+          { type: 'assetMention', attrs: { url: A } },
+          { type: 'hardBreak' },
+          { type: 'assetMention', attrs: { url: B } },
+          { type: 'hardBreak' },
+        ] },
+      ],
+    })
+    const lines = ['摄影：', '写实太空科幻。', '', '美术资产：', encodeMention(A), encodeMention(B), '']
+    expect(text).toBe(lines.join('\n'))
+    const reopened = promptToContent(text, [A, B])
+    expect(reopened.content).toHaveLength(lines.length)
+    expect(contentToPrompt(reopened)).toBe(text)
+  })
+})
+
 describe('disconnected canvas references', () => {
   const card = buildDramaCardReference('project', 'actor', '演员')
   const image = { id: 'image', kind: 'image' as const, position: { x: 0, y: 0 }, title: '图片',

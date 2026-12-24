@@ -123,8 +123,8 @@ const BASE_ARCHETYPE: ModelArchetype = {
  *
  * 认不出的 modelKey 回落到线上默认档（gpt-image-2.0），与通道层的兜底一致。
  */
-export function sixhomeImageArchetype(modelKey: string | null | undefined): ModelArchetype {
-  const model = sixhomeImageModelByKey(modelKey);
+export function sixhomeImageArchetype(modelKey: string | null | undefined, synced?: SixhomeImageModel): ModelArchetype {
+  const model = synced && synced.modelKey === modelKey ? synced : sixhomeImageModelByKey(modelKey);
   const params = paramsForModel(model);
   return {
     ...BASE_ARCHETYPE,

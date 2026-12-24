@@ -20,6 +20,8 @@ export type ComposerAttachment = {
   error?: string
   /** Stable canvas identity when this file was explicitly attached from a node. */
   source?: { projectId: string; canvasId: string; nodeId: string }
+  /** History only. A wired document needs a live link to be attached again. */
+  fromWire?: true
 }
 
 // 与生成画布图片导入上限一致（GENERATION_CANVAS_IMAGE_IMPORT_MAX_BYTES）。

@@ -1,15 +1,15 @@
 #!/usr/bin/env node
-// 文件体积门岗 —— 落实 CLAUDE.md 规则 12（约束代码量、防巨型文件）。
+// 文件行数限制与拆分要求见 docs/coding-standards.md#file-split-rules。
 //
 // 机制（棘轮，只减不增）：
-//   1. 任何非测试的 .ts/.tsx，行数不得超过 MAX_LINES（硬上限）。
+//   1. listFiles() 选中的 .ts/.tsx 默认不得超过 MAX_LINES。
 //   2. 现存已超限的"巨壳"列入 ALLOWLIST 并记录基线行数；它们：
 //        - 超过基线 → 红牌（你把已知巨壳改得更大了：拆分或精简，别再喂）。
 //        - 低于基线 → 黄牌提示（你瘦身了，请把基线下调以锁定战果）。
 //      目标是逐步把 ALLOWLIST 清空。
 //   3. 新文件不得超过 MAX_LINES —— 想新增超限文件 = 先拆，或人工评审后入白名单。
 //
-// CSS 文件由规则 10 单独治理（只可减不可增），不在本门岗范围。
+// CSS 文件不在本检查范围内。
 //
 // 用法：node ./scripts/check-file-sizes.mjs
 
@@ -25,7 +25,7 @@ const SCAN_DIRS = ["src", "electron"];
 // 现存巨壳的基线行数（棘轮上限）。清空此表 = 巨壳债还清。
 // 改小某个数 = 你成功瘦身后锁定的新上限。新增条目应经人工评审。
 const ALLOWLIST = {
-  "electron/runtime.ts": 543, // …→ 550（2026-07-27）→ 543（2026-08-01 ComfyUI 请求变换接入时顺手压实 executeProfileOperation 尾段）
+  "electron/runtime.ts": 450, // 543 → 450，任务结果组装和素材落盘移到 tasks/profileTaskResult.ts。
   "src/workbench/generationCanvas/nodes/BaseGenerationNode.tsx": 725, // …→ 734（2026-08-09）→ 725（2026-08-22 节点标题统一外置并删除旧图内标题）
   // PR#21 白板节点引入（2026-06-25）：WhiteboardDrawingTool（1032）与 WhiteboardLeaferCanvas（3406）两巨壳
   // 已按 Rule 9 全部拆完、双双出白名单。LeaferCanvas → whiteboardCanvasTypes/Export/NodeOps/Geometry 四纯模块
@@ -83,7 +83,7 @@ for (const rel of listFiles()) {
 for (const w of warnings) console.warn(w);
 
 if (errors.length > 0) {
-  console.error("\n文件体积门岗未通过（规则 12）：\n" + errors.join("\n") + "\n");
+  console.error("\n文件行数超限，请按职责拆分。详见 docs/coding-standards.md#file-split-rules\n" + errors.join("\n") + "\n");
   process.exit(1);
 }
 

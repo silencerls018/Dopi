@@ -106,6 +106,41 @@ it('reads plain scripts with the same Windows encodings in chat and whole-script
   }
 })
 
+it.each([
+  ['SRT', '1\r\n00:00:12,166 --> 00:00:13,866\r\n<i>第一句</i>\r\n\r\n2\r\n00:00:14,533 --> 00:00:16,933\r\n第二句\r\n', '第一句\n第二句\n'],
+  ['vtt', 'WEBVTT\n\nNOTE 说明\n\ncue-4\n00:12.166 --> 00:13.866 line:1\n<v 林>第一句</v>', '第一句'],
+  ['ass', '[Events]\nFormat: Start, End, Text\nDialogue: 0:00:12.16,0:00:13.86,{\\i1}第一句\\N第二句', '第一句\n第二句'],
+  ['ssa', '[Events]\nFormat: Start,End,Text\nDialogue: 0:00:12.16,0:00:13.86,Hello, world', 'Hello, world'],
+])('preserves the entire .%s subtitle through chat pages, but only dialogue for breakdown', async (ext, source, dialogue) => {
+  const f = await fixture('字幕.' + ext, Buffer.from('\ufeff' + source, 'utf16le'))
+  const first = metadata(await readCanvasChatAttachment(f.params({ limit: 15 }), f.deps))
+  expect(first).toMatchObject({ kind: 'document', nextOffset: 15, totalCharacters: source.length, complete: false })
+  const rest = metadata(await readCanvasChatAttachment(f.params({ offset: first.nextOffset }), f.deps))
+  expect(first.text + rest.text).toBe(source)
+  expect(rest.complete).toBe(true)
+  expect((await readCanvasAnalysisAttachment(f.params(), f.deps.resolve)).script).toBe(dialogue)
+})
+
+it('reads the original timecodes through a fresh handle after a subtitle turn', async () => {
+  const source = '1\r\n00:00:01,000 --> 00:00:02,000\r\n'
+  const f = await fixture('校对.srt', Buffer.concat([Buffer.from(source), Buffer.from([0xd6, 0xd0, 0xce, 0xc4])]), 'hermes')
+  f.release()
+  const priorDocuments = preparePriorCanvasDocuments([f.attachment], f.scope.projectId, f.scope.canvasId)
+  cleanups.push(beginCanvasAssistantTurn({ ...f.scope, priorDocuments }))
+  const result = await readCanvasChatAttachment(f.params({ attachmentId: priorDocuments[0].id }), f.deps)
+  expect(metadata(result)).toMatchObject({ text: source + '中文', complete: true })
+  await expect(readCanvasChatAttachment(f.params(), f.deps)).rejects.toThrow('本轮')
+})
+
+it('keeps malformed subtitles readable for repair without inventing missing cues, even inside an archive', async () => {
+  const source = 'NOTE 时间码缺失\r\n只有这句台词。\r\n'
+  const archiveEntry = 'notes/dialog.srt'
+  const zip = zipSync({ [archiveEntry]: Buffer.from('\ufeff' + source, 'utf16le') })
+  const f = await fixture('subtitle.zip', Buffer.from(zip), 'hermes')
+  const result = metadata(await readCanvasChatAttachment(f.params({ archiveEntry }), f.deps))
+  expect(result).toMatchObject({ archiveEntry, text: source, complete: true })
+})
+
 it.each(['<script>const secret = 1</script>', '<!ENTITY secret SYSTEM "file:///invalid"><p>&secret;</p>'])(
   'reports empty or unsafe HTML without falling back to raw code or markup', async html => {
     const f = await fixture('page.htm', Buffer.from(html))

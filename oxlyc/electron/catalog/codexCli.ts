@@ -5,6 +5,7 @@ import path from "node:path";
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { buildNativeAccountEnv } from '../ai/nativeAccountNetwork';
+import { beginNativeAccountTask } from '../ai/nativeCanvas/usage';
 import { nativeCliCandidates } from '../ai/nativeCliDiscovery';
 import { createWindowsCodexDiscovery } from './codexWindows';
 import type { JsonRecord } from "../jsonUtils";
@@ -355,6 +356,21 @@ function markJobFailed(jobId: string, error: string): void {
 }
 
 export async function startCodexImageOperation(input: CodexImageInput): Promise<{ response: ProcessResponse; request: unknown }> {
+  // The caller receives a queued receipt while the CLI is still using this login.
+  const release = beginNativeAccountTask('codex');
+  let launched = false;
+  try {
+    return await launchCodexImage(input, child => {
+      child.once('error', release);
+      child.once('close', release);
+      launched = true;
+    });
+  } finally {
+    if (!launched) release();
+  }
+}
+
+async function launchCodexImage(input: CodexImageInput, onSpawn: (child: LiveCodexJob['child']) => void) {
   const { getNativeMediaStatus } = await import('../ai/nativeMedia/service');
   const capability = (await getNativeMediaStatus('codex')).capabilities.find(cap => cap.kind === 'image');
   if (!capability?.available || !capability.enabled) throw new Error(capability?.reason || '请先在账号页开启 Codex 图片生成');
@@ -414,6 +430,7 @@ export async function startCodexImageOperation(input: CodexImageInput): Promise<
     windowsVerbatimArguments: needsCmdWrapper(bin),
     env: buildCodexSpawnEnv(),
   });
+  onSpawn(child);
   liveJobs.set(jobId, { child, record });
   patchJob(jobId, { status: "running" });
 

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { episodeButton } from './helpers/canvasScenes.mjs'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -120,7 +121,7 @@ try {
     }
     await shotEntry.click()
   }
-  await page.locator('.canvas-scene-switcher__trigger').waitFor()
+  await episodeButton(page, null).waitFor()
   assert.equal(await btn('本场站位图').count(),0)
   await openShotEditor()
   await btn('让画布助手画本镜站位图').waitFor()

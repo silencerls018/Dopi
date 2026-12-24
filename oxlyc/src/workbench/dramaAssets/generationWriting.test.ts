@@ -34,7 +34,7 @@ function options() {
 }
 beforeEach(() => vi.clearAllMocks())
 
-it('sends both confirmed text fields verbatim after JSON recovery, including literal prop text that resembles prompt headings', async () => {
+it('combines old fields once after JSON recovery, preserving literal prop text that resembles prompt headings', async () => {
   const asset = { ...card, prompt: '原卡片词' }
   const source = { kind: 'asset' } as const
   const row = readSavedGenerationPrompt(doc, asset, source, 'zh')
@@ -45,7 +45,9 @@ it('sends both confirmed text fields verbatim after JSON recovery, including lit
   const recovered = JSON.parse(JSON.stringify(confirmed))
   const reviewedWriting = new Map([[asset.id, recovered]])
   await runDramaGenerationBatch({ ...options(), assets: [asset], reviewedWriting, imagePromptLanguage: 'en' })
-  expect(generateDramaImage).toHaveBeenCalledWith(expect.objectContaining({ writing: expect.objectContaining({ prompt, negativePrompt, verbatimPromptFields: true }) }))
+  expect(generateDramaImage).toHaveBeenCalledWith(expect.objectContaining({ writing: expect.objectContaining({
+    prompt: prompt + '\n\nNegative prompt: ' + negativePrompt, verbatimPromptFields: true }) }))
+  expect(vi.mocked(generateDramaImage).mock.calls[0][0].writing?.negativePrompt).toBeUndefined()
   expect(requestSkillWorkDraft).not.toHaveBeenCalled()
   expect(resolveDramaImageWriting({ prompt: '中文：候车室\nEnglish: Waiting Room', negativePrompt, profile: confirmed.profile }, 'en'))
     .toMatchObject({ prompt: 'Waiting Room', negativePrompt: 'Broken signs' })
@@ -66,6 +68,18 @@ it('独立保存同一资产的两个 Skill，迁移未生图的旧缓存，只�
   expect(savedDramaSkillPrompt(saved, card.id, '')).toEqual(builtin)
   expect(savedDramaSkillPrompt(saved, card.id, undefined)).toBeUndefined()
   expect(savedDramaSkillPrompt(saved, 'another-asset', 'local:first')).toBeUndefined()
+})
+
+it('重读旧 Skill 时过滤附带的检查报告，保留双语成品、存档和手动输入', () => {
+  const profile = { mode: 'external', source: '电影', fingerprint: '1' } as const
+  const promptSkillId = 'local:first'
+  const negativePrompt = '中文：水印\n### 交付自检\n- 未交付项：无\nEnglish: watermark\n---\n- 字数：正向 40 字符'
+  const original = { prompt: 'A red ticket.', negativePrompt, profile, promptSkillId }
+  const saved = storeDramaSkillPrompt(doc, card.id, original)
+  expect(savedDramaSkillPrompt(saved, card.id, promptSkillId)?.negativePrompt).toBe('中文：水印\nEnglish: watermark')
+  expect(saved.preparedImageWriting?.[card.id]?.negativePrompt).toBe(negativePrompt)
+  const manual = { ...original, verbatimPromptFields: true as const }
+  expect(savedDramaSkillPrompt(storeDramaSkillPrompt(doc, card.id, manual), card.id, promptSkillId)).toEqual(manual)
 })
 
 it('只从同一 Skill 的普通出图历史读取原写词，忽略其他 Skill、三视图和版本改词', () => {
@@ -98,12 +112,13 @@ it('按每次生图语言读取写词回复、负向词和重试缓存，模型�
   const zhDoc = { ...doc, imagePromptLanguage: 'zh' as const }
   const settings = { ...input, doc: zhDoc, imageTarget: { modelKey: 'image' } }
   const chinese = (await prepareDramaImageWriting(settings)).get(card.id)!
-  expect(chinese).toMatchObject({ prompt: '车票上印着“京”。 --ar 3:2', negativePrompt: '反光', promptLanguage: 'zh' })
+  expect(chinese).toMatchObject({ prompt: '车票上印着“京”。 --ar 3:2\n负向提示词（中文）\n反光', promptLanguage: 'zh' })
+  expect(chinese.negativePrompt).toBeUndefined()
   expect(vi.mocked(requestSkillWorkDraft).mock.calls[0][0].prompt).toContain('本次生图选择中文版本')
   const generation = { [card.id]: { status: 'failed' as const, history: [], runWriting: chinese } }
   await prepareDramaImageWriting({ ...settings, doc: { ...zhDoc, generation } })
   const english = (await prepareDramaImageWriting({ ...settings, doc: { ...doc, generation } })).get(card.id)!
-  expect(english).toMatchObject({ prompt: 'A ticket marked “京”. --ar 3:2', negativePrompt: 'glare', promptLanguage: 'en' })
+  expect(english).toMatchObject({ prompt: 'A ticket marked “京”. --ar 3:2\nNEGATIVE PROMPT (English)\nglare', promptLanguage: 'en' })
   expect(requestSkillWorkDraft).toHaveBeenCalledTimes(2)
   expect(chinese.inputHash).not.toBe(english.inputHash)
 })
@@ -124,7 +139,7 @@ it('双语资产先选正文并独立选负向，再带上随图物件和实际�
   expect(clothing.prompt).toContain('Wear the red coat.')
   expect(clothing.prompt).not.toContain('穿上红衣')
   expect(resolveDramaImageWriting({ prompt: 'FINAL PROMPT (English)\nA station.\nNEGATIVE PROMPT (English)\nhaze\n最终提示词（中文）\n车站。\n负向提示词（中文）\n雾霾',
-    profile: { mode: 'asset', source: '资产提示词', fingerprint: '' } }, 'zh')).toMatchObject({ prompt: '车站。', negativePrompt: '雾霾', promptLanguage: 'zh' })
+    profile: { mode: 'asset', source: '资产提示词', fingerprint: '' } }, 'zh')).toMatchObject({ prompt: '最终提示词:\n车站。\n\n负向提示词:\n雾霾', promptLanguage: 'zh' })
   const zhNegativeOnly = '中文：旅客望向站台。\n负向提示词：水印、杂点\nEnglish: A passenger looks towards the platform.'
   const enNegativeOnly = '中文：旅客望向站台。\nEnglish: A passenger looks towards the platform.\nNegative Prompt: overexposure'
   const profile = { mode: 'asset', source: '资产提示词', fingerprint: '' } as const
@@ -150,14 +165,15 @@ it('各状态生图独立选择语言和正负向词，手改默认状态时保�
 
   expect(directDramaImageWriting(asset)).toMatchObject({ prompt: dry.editPrompt, negativePrompt: dry.negativePrompt })
   const edited = { ...asset, prompt: 'Only dry the left sleeve.' }
-  expect(stateGenerationPrompt(edited, dry, true)).toMatchObject({ prompt: edited.prompt, negativePrompt: dry.negativePrompt })
-  expect(directDramaImageWriting(edited)).toMatchObject({ prompt: edited.prompt, negativePrompt: dry.negativePrompt })
+  expect(stateGenerationPrompt(edited, dry, true).negativePrompt).toBeUndefined()
+  expect(directDramaImageWriting(edited).prompt).toBe(edited.prompt)
+  expect(directDramaImageWriting(edited).negativePrompt).toBeUndefined()
   expect(stateGenerationPrompt(edited, wet, false)).toEqual(stateGenerationPrompt(asset, wet, false))
 
   const revisedNegative = { ...edited, prompt: edited.prompt + '\n\nNegative prompt: extra buttons' }
-  expect(stateGenerationPrompt(revisedNegative, dry, true)).toMatchObject({ prompt: edited.prompt, negativePrompt: 'extra buttons' })
-  expect(directDramaImageWriting(revisedNegative)).toMatchObject({ prompt: edited.prompt, negativePrompt: 'extra buttons' })
-  const clearedNegative = directDramaImageWriting({ ...edited, prompt: edited.prompt + '\n\nNegative prompt:' })
+  expect(stateGenerationPrompt(revisedNegative, dry, true).prompt).toBe(revisedNegative.prompt)
+  expect(directDramaImageWriting(revisedNegative).prompt).toBe(revisedNegative.prompt)
+  const clearedNegative = directDramaImageWriting(asset, undefined, undefined, [], edited.prompt)
   expect(clearedNegative.prompt).toBe(edited.prompt)
   expect(clearedNegative.negativePrompt).toBeUndefined()
 })
@@ -192,6 +208,30 @@ it('重开项目后从第一项未落盘的提示词继续，同一名字的资�
   expect(onStatus).toHaveBeenCalledWith(expect.stringContaining('2/2'))
   expect(restored.get(card.id)?.prompt).toBe(journal[card.id].prompt)
   expect(restored.get(other.id)?.prompt).toBe('雨水沿着车票滴落。')
+})
+
+it('把拆解造型交给已选 Skill，手改、清空或更换服装图后不再附带自动要求', async () => {
+  const look: DramaAsset = { ...card, category: 'character', name: '程安02',
+    dependencies: [{ sourceId: 'base', sourceName: '程安', editPrompt: '' }],
+    usages: [{ roleName: '程安', roleKey: 'A', sceneId: '02', sceneName: '工场', fragment: '坐起', fit: '穿工装裤。脊背浮现光纹。', state: '有｜双眼闭合。' }] }
+  const settings = { ...input, assets: [look], imageTarget: { modelKey: 'image' } }
+  api.bindWritingSkill.mockResolvedValue({ name: '电影', description: '', id: 'writing-bound:' + 'a'.repeat(64), fingerprint: 'a'.repeat(64) })
+  vi.mocked(requestSkillWorkDraft).mockResolvedValue(JSON.stringify({ assets: [{ id: 'ticket', prompt: '保留背部光纹。' }] }))
+  const saved = (await prepareDramaImageWriting(settings)).get('ticket')!
+  const task = () => vi.mocked(requestSkillWorkDraft).mock.calls.at(-1)![0].prompt
+  expect(task()).toContain('"breakdownLook":"沿用图1')
+  expect(task()).toContain('脊背浮现光纹。双眼闭合。')
+  expect(saved.promptSkillId).toBe(input.promptSkillId)
+  await prepareDramaImageWriting({ ...settings, outfitNotes: { ticket: '把光纹调暗' } })
+  expect(task()).toContain('"requestedLook":"把光纹调暗"')
+  expect(task()).not.toContain('"breakdownLook"')
+  expect(task()).not.toContain('"requestedOutfit"')
+  await prepareDramaImageWriting({ ...settings, outfitNotes: { ticket: '' } })
+  expect(task()).not.toContain('"breakdownLook"')
+  const image = { sourceId: null, sourceName: '外衣', image: { mediaKey: 'photo', url: 'photo.png', projectId: 'p', name: '外衣.png' } }
+  await prepareDramaImageWriting({ ...settings, outfitReferences: { ticket: image } })
+  expect(task()).not.toContain('"breakdownLook"')
+  expect(task()).toContain('"referenceImageRoles"')
 })
 
 it('将本次原型与穿搭要求提供给写词 Skill，更换服装或同名图片会重新写词', async () => {
@@ -267,7 +307,7 @@ it('读到替换后的规则才写词，已按当前版本确认的卡片直接�
   const batch = options()
   await runDramaGenerationBatch({ ...batch, assets: [signed] })
   expect(requestSkillWorkDraft).toHaveBeenCalledWith(expect.objectContaining({ boundSkill: expect.objectContaining({ fingerprint: 'b'.repeat(64) }) }))
-  const written = { prompt: 'Red stock under soft light.', negativePrompt: 'gloss', profile: { ...profile, fingerprint: 'b'.repeat(64), promptSkillId: input.promptSkillId } }
+  const written = { prompt: 'Red stock under soft light.\n\nNegative prompt: gloss', profile: { ...profile, fingerprint: 'b'.repeat(64), promptSkillId: input.promptSkillId } }
   expect(generateDramaImage).toHaveBeenCalledWith(expect.objectContaining({ writing: expect.objectContaining(written) }))
   const saved = batch.readRecords()[card.id].writingByImage?.['ticket.png']
   expect(saved).toMatchObject(written)
@@ -305,7 +345,8 @@ it('缺词资产只在选定 Skill 后参与；选中的文件被移走时停止
 it('失败任务沿用原 Skill 正负词，当次手改参数仅影响当次请求，旧回执无法还原时不复用手改负向词', async () => {
   api.bindWritingSkill.mockResolvedValue({ name: '导演', description: '', id: 'writing-bound:' + 'c'.repeat(64), fingerprint: 'c'.repeat(64) })
   vi.mocked(requestSkillWorkDraft).mockResolvedValue(JSON.stringify({ assets: [{ id: card.id, prompt: '蓝色车票', negativePrompt: '橙色' }] }))
-  const original = (await prepareDramaImageWriting(input)).get(card.id)!
+  const written = (await prepareDramaImageWriting(input)).get(card.id)!
+  const original = { ...written, prompt: '蓝色车票', negativePrompt: '橙色' }
   vi.mocked(requestSkillWorkDraft).mockClear()
   const overridden = applyDramaNegativePrompt(original, '当次特殊要求')
   const failed: DramaGenerationRecord = { status: 'failed', history: [], runWriting: overridden,
@@ -351,7 +392,8 @@ it('传递目标图片模型、写词执行选择和 Skill 资料，允许原生
   expect(send).toHaveBeenCalledWith(expect.objectContaining({ writingSkillName: '演示', execution: writingExecution }))
   expect(send.mock.calls[0][0].prompt).not.toContain(rules)
   for (const expected of ['image-api', 'image-1', '16:9']) expect(send.mock.calls[0][0].prompt).toContain(expected)
-  expect(send.mock.calls[0][0].prompt).not.toMatch(/negativePrompt|negativeRuleQuote|负向词/)
+  expect(send.mock.calls[0][0].prompt).toContain('按所选 Skill 交付')
+  expect(send.mock.calls[0][0].prompt).not.toMatch(/negativePrompt|negativeRuleQuote|separateNegative|负向|负面提示词|NEGATIVE PROMPT|排除清单/)
   send.mockClear()
   const retry = { ...input, imageTarget, writingExecution, doc: { ...doc, generation: {
     [card.id]: { status: 'failed' as const, history: [], runWriting: original } } } }

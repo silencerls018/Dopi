@@ -24,6 +24,8 @@ export type AgentLoopRequest = {
   maxTokens?: number;
   /** 显式步数上限;不传则按 skillKey 分档(planner 24 / 默认 8)。 */
   maxSteps?: number;
+  /** Callers that require an exact, user-reviewed proposal must reject malformed calls. */
+  repairToolCalls?: boolean;
   skillKey?: string;
   abortSignal?: AbortSignal;
 };
@@ -67,7 +69,7 @@ export function runAgentLoop(
     tools: req.tools,
     maxSteps: req.maxSteps ?? maxStepsForSkill(req.skillKey ?? ""),
     maxRetries: AGENT_MAX_RETRIES,
-    experimental_repairToolCall: createToolCallRepair(req.model, req.abortSignal),
+    ...(req.repairToolCalls === false ? {} : { experimental_repairToolCall: createToolCallRepair(req.model, req.abortSignal) }),
     ...(typeof req.temperature === "number" ? { temperature: req.temperature } : {}),
     ...(typeof req.maxTokens === "number" ? { maxTokens: req.maxTokens } : {}),
     ...(req.abortSignal ? { abortSignal: req.abortSignal } : {}),

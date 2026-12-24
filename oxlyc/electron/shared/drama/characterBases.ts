@@ -41,7 +41,7 @@ export function applyGeneratedLooks(raw: RawProject, library: DramaLibrary, prio
     const prompt = analysisOnly ? '' : dep ? dep.editPrompt : builtin
       ? basicPortraitPrompt(asset.prompt.trim() || (typeof description === 'string' ? description : '')) : asset.prompt
     if (dep) edits.set(name, { ...object(edits.get(name)), source_asset: dep.sourceName,
-      ...(dep.editKind && { edit_kind: dep.editKind }), ...(dep.editPrompt && { changes: dep.editPrompt, edit_prompt: dep.editPrompt }) })
+      ...(dep.editKind && { edit_kind: dep.editKind }), ...(!analysisOnly && dep.editPrompt && { changes: dep.editPrompt, edit_prompt: dep.editPrompt }) })
     updated.set(name, prompt)
     return [name, row[1], prompt]
   })
@@ -93,7 +93,7 @@ export function ensureCharacterBases(library: DramaLibrary, previous?: DramaLibr
   library = releaseDeletedSources(library, detached)
   const groups = new Map<string, DramaAsset[]>()
   for (const asset of library.assets) {
-    if (asset.archived || asset.category !== 'character' || !asset.subjectId.startsWith('role:')) continue
+    if (asset.archived || asset.identityReview || asset.category !== 'character' || !asset.subjectId.startsWith('role:')) continue
     const looks = groups.get(asset.subjectId) ?? []
     looks.push(asset)
     groups.set(asset.subjectId, looks)
@@ -111,10 +111,13 @@ export function ensureCharacterBases(library: DramaLibrary, previous?: DramaLibr
         const editPrompt = prior?.editPrompt ?? (analysisOnly && !look.prompt.trim() ? '' : lookChange(look))
         asset = { ...look, dependencies: [{ ...prior, sourceId: base.id, sourceName: base.canonicalName, editPrompt }] }
       }
-      if (asset.dependencies.length === 1 && asset.prompt === asset.sourcePrompt && (!analysisOnly || !!asset.prompt)) {
+      // An existing link can contain breakdown changes while the authored prompt is
+      // still blank. Reloading or saving a draft must not promote changes to card copy.
+      const unwrittenLink = look.dependencies.length && !look.prompt.trim() && !look.sourcePrompt.trim()
+      if (!unwrittenLink && asset.dependencies.length === 1 && asset.prompt === asset.sourcePrompt && (!analysisOnly || !!asset.prompt)) {
         const dep = asset.dependencies[0]
         const edit = (wardrobeEditPrompt(asset) ?? referenceChange(dep.editPrompt)) || (dep.editPrompt ? lookChange(asset) : '')
-        if (edit !== asset.prompt || edit !== dep.editPrompt) {
+        if ((!analysisOnly || edit) && (edit !== asset.prompt || edit !== dep.editPrompt)) {
           asset = { ...asset, prompt: edit, sourcePrompt: edit, dependencies: [{ ...dep, editPrompt: edit }] }
         }
       }

@@ -1,7 +1,7 @@
 import { lstatSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
-import type { PortableRuntimeSource } from '../../../shared/portableRuntime';
+import { DEFAULT_PORTABLE_RUNTIME_SOURCE, type PortableRuntimeSource } from '../../../shared/portableRuntime';
 import { parsePortableRuntimeSource } from './config';
 
 const filename = 'hermes-runtime-source.json';
@@ -10,11 +10,11 @@ const filename = 'hermes-runtime-source.json';
 export function readPortableRuntimeSource(directory: string): PortableRuntimeSource {
   try {
     const file = path.join(directory, filename), stat = lstatSync(file);
-    if (!stat.isFile() || stat.isSymbolicLink() || stat.size > 1024) return 'github';
+    if (!stat.isFile() || stat.isSymbolicLink() || stat.size > 1024) return DEFAULT_PORTABLE_RUNTIME_SOURCE;
     const value = JSON.parse(readFileSync(file, 'utf8'));
-    if (value?.schema !== 1) return 'github';
+    if (value?.schema !== 1) return DEFAULT_PORTABLE_RUNTIME_SOURCE;
     return parsePortableRuntimeSource(value.source);
-  } catch { return 'github'; }
+  } catch { return DEFAULT_PORTABLE_RUNTIME_SOURCE; }
 }
 
 /** Synchronous atomic preference update keeps the source-change idle check and

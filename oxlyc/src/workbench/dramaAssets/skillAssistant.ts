@@ -6,6 +6,7 @@ import type { CanvasAssistantPreferences } from '../generationCanvas/agent/canva
 import { sendNativeCanvasMessage } from '../generationCanvas/agent/nativeCanvasClient'
 import { canvasExecutionChoice, type DramaExecutionSelection } from './dramaExecutionSelection'
 import { NATIVE_CANVAS_AGENT_NAMES } from '../../../electron/shared/nativeCanvas'
+import { readWritingSkillFiles } from './writingSkillReader'
 
 export async function requestSkillWorkDraft(input: {
   projectId: string
@@ -74,28 +75,37 @@ export async function requestSkillWorkDraft(input: {
       return result.text
     }
     if (choice.kind !== 'hermes') throw new Error('请选择拆解智能体')
-    const result = await runWorkbenchAgent({
-      projectId,
-      canvasId,
-      roleId: CANVAS_ASSISTANT_ID,
-      documentContext: 'explicit',
-      skillKey: 'workbench.generation.canvas-planner',
-      skillName: input.writingSkillName || '全场次总表',
-      canvasSkillId: input.boundSkill?.id ?? (input.draftToken || !input.writingSkillName ? skillId : undefined),
-      attachments: input.attachments,
-      canvasTextApi: choice.model,
-      draftToken: input.draftToken,
-      sessionKey: assistantSessionKey({ projectId, area: 'generation', roleId: CANVAS_ASSISTANT_ID, threadId }),
-      prompt: message,
-      displayPrompt: input.sceneReview ? '复核本场遗漏资产' : input.writingSkillName ? '按 ' + input.writingSkillName + ' 编写资产图提示词' : '按全场次总表 Skill 提交工作稿',
-      onStatus,
-      onContent,
-      onCancelReady,
-      onToolCall: (event) =>
-        void event.confirm({ ok: false, denied: true, message: '本次仅返回工作稿，由资产库提交预览。' }),
-    })
-    signal.throwIfAborted()
-    return result.text
+    // Breakdown already supplied the files under its draft lease. Standalone asset
+    // previews use the same verified reader, without requiring a model tool call.
+    const skill = input.draftToken ? undefined : input.boundSkill
+    const name = input.writingSkillName || skill?.name
+    const send = async (prompt: string, attachments?: CanvasAssistantAttachment[]) => {
+      signal.throwIfAborted()
+      const result = await runWorkbenchAgent({
+        projectId,
+        canvasId,
+        roleId: CANVAS_ASSISTANT_ID,
+        documentContext: 'explicit',
+        skillKey: 'workbench.generation.canvas-planner',
+        skillName: name || '全场次总表',
+        canvasSkillId: input.draftToken ? input.boundSkill?.id ?? skillId : name ? undefined : skillId,
+        attachments,
+        canvasTextApi: choice.model,
+        draftToken: input.draftToken,
+        sessionKey: assistantSessionKey({ projectId, area: 'generation', roleId: CANVAS_ASSISTANT_ID, threadId }),
+        prompt,
+        displayPrompt: input.sceneReview ? '复核本场遗漏资产' : name ? '按 ' + name + ' 编写资产图提示词' : '按全场次总表 Skill 提交工作稿',
+        onStatus,
+        onContent,
+        onCancelReady,
+        onToolCall: (event) =>
+          void event.confirm({ ok: false, denied: true, message: '本次仅返回工作稿，由资产库提交预览。' }),
+      })
+      signal.throwIfAborted()
+      return result.text
+    }
+    if (!skill) return await send(message, input.attachments)
+    return await readWritingSkillFiles({ projectId, skill, task: message, signal, attachments: input.attachments, send })
   } finally {
     signal.removeEventListener('abort', abort)
   }

@@ -6,7 +6,7 @@ import type { WorkbenchAiMessage } from '../../../ai/workbenchAiTypes'
 
 export type PetScriptTurn = {
   projectId: string; canvasId: string; id: string; busy: boolean; fresh?: boolean
-  nodeId?: string; url?: string; taskId?: string; receipt?: string; rewrite?: string
+  nodeId?: string; url?: string; taskId?: string; receipt?: string; rewrite?: string; fromWire?: true
 }
 
 /** Never infer task IDs or progress from the model's answer. A later turn can
@@ -47,11 +47,11 @@ export function scriptTurn(messages: readonly WorkbenchAiMessage[], start: numbe
   const nodeId = file?.source?.nodeId
   if (!nodeId && !taskId && !rewrite) return
   return { id: user.id, projectId, canvasId, nodeId, url: file?.url, taskId, busy, receipt, rewrite: taskId ? undefined : rewrite,
-    fresh: source === user && !user.canvasChoice }
+    ...(file?.fromWire && { fromWire: true }), fresh: source === user && !user.canvasChoice }
 }
 
 export function usePetScriptTurn(turn: PetScriptTurn | undefined, notify?: (turn?: PetScriptTurn) => void) {
-  const { id, projectId, canvasId, nodeId, url, taskId, receipt, rewrite, busy, fresh } = turn ?? {}
+  const { id, projectId, canvasId, nodeId, url, taskId, receipt, rewrite, busy, fresh, fromWire } = turn ?? {}
   const live = useRef<{ key: string; fresh: boolean }>()
   useLayoutEffect(() => {
     if (!id || !projectId || !canvasId) { live.current = undefined; notify?.(); return }
@@ -62,6 +62,6 @@ export function usePetScriptTurn(turn: PetScriptTurn | undefined, notify?: (turn
       if (!busy) { live.current = undefined; notify?.(); return }
       live.current = { key, fresh: !!fresh && !receipt }
     }
-    notify?.({ id, projectId, canvasId, nodeId, url, taskId, receipt, rewrite, busy: !!busy, fresh: live.current.fresh })
-  }, [notify, id, projectId, canvasId, nodeId, url, taskId, receipt, rewrite, busy, fresh])
+    notify?.({ id, projectId, canvasId, nodeId, url, taskId, receipt, rewrite, busy: !!busy, fresh: live.current.fresh, fromWire })
+  }, [notify, id, projectId, canvasId, nodeId, url, taskId, receipt, rewrite, busy, fresh, fromWire])
 }

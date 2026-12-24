@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import path from 'node:path'
+import { studioControls } from './drama-portrait-studio.mjs'
 
 export async function verifySceneGenerationEntry({ app, page, pageErrors, temp }) {
   const created = app.waitForEvent('window')
@@ -29,11 +30,11 @@ export async function verifySceneGenerationEntry({ app, page, pageErrors, temp }
   }
   await open(room)
   await plan.getByRole('heading', { name: room, exact: true }).waitFor()
-  await button(plan.locator('footer'), '关闭').click()
+  await button(plan.locator('header'), '关闭').click()
   console.log('An ungenerated scene opened its own visible generation plan.')
 
   await open(courtyard)
-  await plan.getByRole('radio', { name: '直接使用资产卡现有提示词', exact: true }).click()
+  await studioControls(plan).choose('直接使用资产卡现有提示词')
   await plan.locator('.node-inline-composer__model').click()
   await lib.locator('.drama-parameter-popovers').getByRole('option', { name: /参数验收单图/ }).click()
   await button(plan, '预览提示词').click()
@@ -42,7 +43,7 @@ export async function verifySceneGenerationEntry({ app, page, pageErrors, temp }
   assert.equal(await prompt.inputValue(), 'The courtyard of a Taoist temple.')
   const revised = 'The temple courtyard at dusk, with an open gate.'
   await prompt.fill(revised)
-  await button(review.locator('footer'), '关闭').click()
+  await button(review.locator('header'), '关闭').click()
   const projectId = 'drama-ui-test'
   const savedPreview = () => page.evaluate(async id => (await window.oxlycDesktop.dramaAssets.read(id)).document.pendingImageWriting, projectId)
   await page.waitForFunction(async ({ id, revised }) => {
@@ -53,33 +54,41 @@ export async function verifySceneGenerationEntry({ app, page, pageErrors, temp }
   await open(courtyard)
   await review.getByRole('heading', { name: courtyard, exact: true }).waitFor()
   assert.equal(await prompt.inputValue(), revised)
-  await button(review.locator('footer'), '关闭').click()
+  await button(review.locator('header'), '关闭').click()
 
   const conflict = child.getByRole('dialog', { name: '已有写词预览', exact: true })
-  await open(room)
-  await conflict.waitFor()
-  assert.deepEqual(await conflict.locator('dd').allTextContents(), [courtyard, room])
-  await conflict.screenshot({ path: path.join(temp, 'scene-preview-conflict.png') })
-  await button(conflict, '返回').click()
-  await conflict.waitFor({ state: 'hidden' })
-  assert.equal(await inspector.getByLabel('资产名称', { exact: true }).inputValue(), room)
+  const openRoom = async () => {
+    await open(room)
+    await plan.getByRole('heading', { name: room, exact: true }).waitFor()
+    assert.equal(await conflict.count(), 0)
+    assert.deepEqual(await savedPreview(), saved)
+    await studioControls(plan).choose('直接使用资产卡现有提示词')
+    await plan.locator('.node-inline-composer__model').click()
+    await lib.locator('.drama-parameter-popovers').getByRole('option', { name: /参数验收单图/ }).click()
+    await button(plan, '预览提示词').click()
+  }
+  await openRoom()
+  await review.getByRole('heading', { name: room, exact: true }).waitFor()
+  assert.equal(await conflict.count(), 0)
+  assert.equal(await prompt.inputValue(), 'A room lit by a candle.')
+  const revisedRoom = 'A room lit by a red candle.'
+  await prompt.fill(revisedRoom)
+  await button(review.locator('header'), '关闭').click()
+  await page.waitForFunction(async ({ id, revised }) => {
+    const { document } = await window.oxlycDesktop.dramaAssets.read(id)
+    return document.additionalImageWritings?.some(item => Object.values(item.ready?.edits ?? {}).some(edit => edit.prompt === revised))
+  }, { id: projectId, revised: revisedRoom })
   assert.deepEqual(await savedPreview(), saved)
-  await generate.click()
-  await conflict.waitFor()
-  await child.keyboard.press('Escape')
-  await conflict.waitFor({ state: 'hidden' })
-  assert.ok(await generate.isVisible())
-  assert.deepEqual(await savedPreview(), saved)
-  await generate.click()
-  await button(conflict, '查看已有预览').click()
+  const waiting = lib.getByRole('combobox', { name: '全部写词预览', exact: true })
+  const option = waiting.getByRole('option', { name: new RegExp(courtyard) })
+  await waiting.selectOption(await option.getAttribute('value'))
   await review.getByRole('heading', { name: courtyard, exact: true }).waitFor()
   assert.equal(await prompt.inputValue(), revised)
-  await button(review.locator('footer'), '关闭').click()
+  await button(review.locator('header'), '关闭').click()
   await open(room)
-  await button(conflict, '放弃旧预览并切换').click()
-  await plan.getByRole('heading', { name: room, exact: true }).waitFor()
-  assert.equal(await savedPreview(), undefined)
+  assert.equal(await prompt.inputValue(), revisedRoom)
+  await review.screenshot({ path: path.join(temp, 'scene-independent-previews.png') })
   assert.deepEqual(pageErrors, [])
   assert.equal(await app.evaluate(() => globalThis.rejectedSceneGenerationCalls || 0), 0)
-  console.log('Verified same-scene resume, Return/Escape preserving edited prompts, opening the previous review and switching to the requested scene. No model submission occurred.')
+  console.log('Verified two independent edited scene previews, direct reopening and selection without any discard dialog or model submission.')
 }

@@ -1,9 +1,11 @@
+import { musicGenerationAccess } from "./musicGenerationAccess";
 import { uiText } from '../i18n/uiText'
 import { app, BrowserWindow, ipcMain, Menu, protocol, type WebContents } from "electron";
 import path from "node:path";
 import fs from "node:fs";
 import { writeJsonFileAtomic } from "../jsonFile";
 import { initializeMusicKeys, musicCredentials, musicSettingsView, readMusicCatalog } from "./musicSettings";
+import { elevenLabsPermissionHint } from "../catalog/elevenLabsErrors";
 import { cacheApiKeyRecords } from "../catalog/secrets";
 import { syncMusicCryptoState } from "./musicCrypto";
 import { createMusicImportQueue } from "./musicImportQueue";
@@ -125,7 +127,7 @@ async function startCompanion(): Promise<void> {
   ipcMain.handle("music:adopt-file", (_event, item: Omit<MusicImport, "id">) => adoptFile(item));
   ipcMain.handle("music:shared-settings", async () => {
     try { return await requestMusicPipe('host', { action: 'analysis-settings' }, 15000); }
-    catch { return { ...musicSettingsView(), analysisStatus: '主程序未连接；客户端模型选择和刷新需要主程序保持运行' }; }
+    catch { return { ...musicSettingsView(), musicConnection: readMusicCatalog().elevenConnection?.mode, catalogConnected: false, analysisStatus: '主程序未连接；客户端模型选择和刷新需要主程序保持运行' }; }
   });
   ipcMain.handle('music:analysis-settings', (_event, refreshSource?: string) =>
     requestMusicPipe('host', { action: 'analysis-settings', refreshSource }, 85000));
@@ -144,7 +146,9 @@ async function startCompanion(): Promise<void> {
   });
   // Only the bundled application can access credentials; keys never enter its renderer.
   (globalThis as typeof globalThis & { oxlycMusicIntegration?: unknown }).oxlycMusicIntegration = {
+    elevenLabsPermissionHint,
     credentials: (kind: 'analysis' | 'music' | 'freesound') => {
+      if (kind === 'music') return musicGenerationAccess();
       if (kind !== 'analysis') return musicCredentials(kind);
       return requestMusicPipe<MusicAnalysisRuntime>('host', { action: 'analysis-runtime' }, 85000).then(runtime => ({
         ...runtime, runText: (prompt: string, options: { signal: AbortSignal; onEvent: (event: unknown) => void }) =>

@@ -1,14 +1,29 @@
 import { expect, it, vi } from 'vitest'
 import { createMcpProtocol, type McpTransport } from './mcpProtocol'
+import { buildToolResultPayload } from './mcpCanvasResults'
 import { handleCapabilityApply } from '../../src/workbench/capability/capabilityApplyHandler'
 import { CANVAS_ASSISTANT_METHODS } from '../shared/canvasAssistant'
 import { DRAMA_ANALYSIS_METHOD, DRAMA_ANALYSIS_TOOL } from '../shared/dramaAnalysisTool'
 import { assetPromptRewriteTool } from '../shared/assetPromptRewriteTool'
 import { organizeCanvasTool } from '../shared/organizeCanvasTool'
 import { findCanvasNodesTool } from '../shared/findCanvasNodesTool'
+import { generationTaskTool } from '../shared/generationTaskTool'
 import { SCENE_CANVAS_TOOL } from '../shared/sceneCanvasTool'
 import { VIDEO_ASSET_CATALOG_METHOD, VIDEO_ASSET_CATALOG_TOOL } from '../shared/videoAssetCatalogTool'
 import { CANVAS_CREATIVE_SKILLS, CANVAS_CREATIVE_SKILL_TOOL } from '../shared/canvasCreativeSkills'
+
+it('keeps the local recovery handle and strips vendor and prompt data only for canvas generation receipts', async () => {
+  const asset={id:'generation-a-1',type:'image',url:'generated',taskId:'remote-id',providerUrl:'remote-url',
+    provenance:{prompt:'input-duplicate'}}
+  const result={status:'succeeded',taskId:'generation-a',assets:[asset]}
+  const reply=async (canvasTaskAuthorization:boolean) => {
+    const payload=await buildToolResultPayload({canvasTaskAuthorization} as McpTransport,'oxlyc_generate',{},result)
+    return JSON.parse((payload.content as Array<{text:string}>)[0].text)
+  }
+  expect(await reply(true)).toEqual({status:'succeeded',taskId:'generation-a',assets:[{id:asset.id,type:'image',url:'generated'}]})
+  expect(await reply(false)).toEqual(result)
+  expect(asset.taskId).toBe('remote-id')
+})
 
 function client(options: Partial<McpTransport> = {}) {
   const invoke = vi.fn(async () => ({ name: 'scene-reference', title: '场景参考', content: '真实工具正文', version: 'hash' }))
@@ -22,6 +37,32 @@ function client(options: Partial<McpTransport> = {}) {
     return responses.find(response => response.id === id)!
   } }
 }
+
+it('only exposes original generation recovery on the authorized assistant route', async () => {
+  const plain = client()
+  const scoped = client({ allowedMethods: CANVAS_ASSISTANT_METHODS, canvasTaskAuthorization: true })
+  const { name } = generationTaskTool
+  expect((await plain.call('tools/list')).result!.tools!.some(tool => tool.name === name)).toBe(false)
+  expect((await scoped.call('tools/list')).result!.tools!.some(tool => tool.name === name)).toBe(true)
+  const args = { projectId: 'p', action: 'status', nodeId: 'n' }
+  expect((await plain.call('tools/call', { name, arguments: args })).error).toBeTruthy()
+  await scoped.call('tools/call', { name, arguments: args })
+  expect(scoped.invoke).toHaveBeenCalledWith('generation.task', expect.objectContaining(args))
+})
+
+it.each(['image', 'video'])('preserves explicit %s category placement in the public schema and invocation', async kind => {
+  const name = 'oxlyc_create_' + kind + '_node'
+  const scoped = client({ allowedMethods: CANVAS_ASSISTANT_METHODS, canvasTaskAuthorization: true })
+  const tools = (await scoped.call('tools/list')).result?.tools
+  expect(tools?.find(t => t.name === name)?.inputSchema).toMatchObject({ properties: { categoryId: { type: 'string' } } })
+  expect(tools?.find(t => t.name === 'oxlyc_add_nodes')?.inputSchema).toMatchObject({
+    properties: { nodes: { items: { properties: { categoryId: { type: 'string' } } } } },
+  })
+  await scoped.call('tools/call', { name, arguments: { projectId: 'p', categoryId: 'prop', prompt: '草稿' } })
+  expect(scoped.invoke).toHaveBeenCalledWith('canvas.addNodes', {
+    projectId: 'p', nodes: [expect.objectContaining({ kind, categoryId: 'prop', prompt: '草稿' })],
+  })
+})
 
 it.each([
   [DRAMA_ANALYSIS_TOOL, 'start', false], [assetPromptRewriteTool.name, 'read', true],

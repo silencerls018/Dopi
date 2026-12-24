@@ -74,6 +74,36 @@ function fixture() {
   return { image, other, doc, archive: buildDramaBackup(source, 'old-project') }
 }
 
+it('preserves editable wardrobe drafts, explicit clears and script context separately from saved Skill output', () => {
+  const { doc } = fixture()
+  const asset = doc.library.assets[0]
+  const cast = [{ key: 'A', name: '主角', type: '主角', intro: '刚结束庭审', occupation: '律师' }]
+  const outfitSuggestions = ['白衬衫配灰色长裤', '藏青色西装套裙']
+  const library = { ...doc.library, cast, assets: [{ ...asset, outfitSuggestions }] }
+  const generationTextDrafts = { a1: {
+    subjectId: asset.subjectId, direction: '换上浅灰色外套，穿高跟鞋。', directionNeedsBase: true, selection: '',
+    outfitPhotoNotes: { red: '保留鞋子', blue: '' },
+    assetPrompt: { text: '', source: asset.prompt },
+    versions: { 'portrait.png': { source: '图上原文', prompt: '改为深灰色长裤', negativePrompt: '' } },
+    savedPrompts: {
+      [JSON.stringify(['a1', 'skill', 'local:look'])]: {
+        signature: '原服装词', active: 'zh', versions: {
+          zh: { prompt: '白衬衫配灰色长裤', negativePrompt: '' },
+          en: { prompt: '', negativePrompt: 'scarf' },
+        },
+      },
+      [JSON.stringify(['a1', 'skill', ''])]: { signature: '原内置词', active: 'en', versions: {} },
+    },
+  } }
+  writeDramaDocument(source, 'old-project', 1, { ...doc, library, generationTextDrafts })
+  restoreDramaBackup(target, 'new-project', buildDramaBackup(source, 'old-project'))
+  const restored = readDramaDocument(target, 'new-project').document as LibraryDocument
+  expect(restored.generationTextDrafts).toEqual(generationTextDrafts)
+  expect(restored.library.cast).toEqual(cast)
+  expect(restored.library.assets[0]).toMatchObject({ prompt: asset.prompt, outfitSuggestions })
+  expect(restored.preparedImageWritingBySkill).toEqual(doc.preparedImageWritingBySkill)
+})
+
 it('keeps a removed card and its original image separate from its surviving manual state on restore', () => {
   const { image } = fixture()
   const doc = readDramaDocument(source, 'old-project').document as LibraryDocument

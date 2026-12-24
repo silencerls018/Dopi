@@ -2,21 +2,78 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createNativeCanvasModelInventory } from './modelInventory';
 
 const fixture = vi.hoisted(() => ({ codex: vi.fn(), refresh: vi.fn(), workbuddy: vi.fn(), metadata: vi.fn(), qoder: vi.fn(), gemini: vi.fn(), doubao: vi.fn(), doubaocli: vi.fn(), trae: vi.fn(), minimax: vi.fn(), traedesktop: vi.fn(), zcode: vi.fn() }));
-vi.mock('../codexAgent/service', () => ({ getCodexAgentStatus: fixture.codex, refreshCodexAgentModels: fixture.refresh }));
-vi.mock('../workbuddyAgent/service', () => ({ getWorkBuddyAgentStatus: fixture.workbuddy, resolveConfiguredWorkBuddyEntry: () => ({ hostExe: 'native-cli', installDir: '' }) }));
+const invalidate = vi.hoisted(() => ({ codex: vi.fn(), workbuddy: vi.fn() }));
+const createMiniMax = vi.hoisted(() => vi.fn(() => fixture.minimax));
+vi.mock('../codexAgent/service', () => ({ getCodexAgentStatus: fixture.codex, refreshCodexAgentModels: fixture.refresh, invalidateCodexAccount: invalidate.codex }));
+vi.mock('../workbuddyAgent/service', () => ({ getWorkBuddyAgentStatus: fixture.workbuddy, invalidateWorkBuddyAccount: invalidate.workbuddy, resolveConfiguredWorkBuddyEntry: () => ({ hostExe: 'native-cli', installDir: '' }) }));
 vi.mock('../workbuddyAgent/officialSdk', () => ({ getOfficialCodeBuddyModelInventorySnapshot: fixture.metadata }));
 vi.mock('./qoderModelInventory', () => ({ createQoderCanvasModelInventory: () => fixture.qoder }));
 vi.mock('./geminiModelInventory', () => ({ createGeminiCanvasModelInventory: () => fixture.gemini }));
 vi.mock('./doubaoModelInventory', () => ({ createDoubaoCanvasModelInventory: () => fixture.doubao }));
 vi.mock('./doubaoCliModelInventory', () => ({ createDoubaoCliCanvasModelInventory: () => fixture.doubaocli }));
 vi.mock('./traeModelInventory', () => ({ createTraeCanvasModelInventory: () => fixture.trae }));
-vi.mock('./minimaxModelInventory', () => ({ createMiniMaxCanvasModelInventory: () => fixture.minimax }));
+vi.mock('./minimaxModelInventory', () => ({ createMiniMaxCanvasModelInventory: createMiniMax }));
 vi.mock('./traeDesktopModelInventory', () => ({ createTraeDesktopCanvasModelInventory: () => fixture.traedesktop }));
 vi.mock('./zcodeModelInventory', () => ({ createZCodeCanvasModelInventory: () => fixture.zcode }));
 const status = { installed: true, loggedIn: true, message: '' };
 beforeEach(() => { vi.clearAllMocks(); });
 
 describe('native canvas public model reasoning inventory', () => {
+  it('discards late Codex models and resets the music inventory without expiring a different agent', async () => {
+    const canvas = createNativeCanvasModelInventory(), music = createNativeCanvasModelInventory();
+    const old = { ok: true, status: { ...status, modelOptions: [{ id: 'old', name: 'Old' }] } };
+    const next = { ok: true, status: { ...status, modelOptions: [{ id: 'next', name: 'Next' }] } };
+    fixture.refresh.mockResolvedValueOnce(old);
+    fixture.workbuddy.mockResolvedValueOnce(status).mockResolvedValueOnce(status);
+    await music(false);
+    await music(false, 'workbuddy');
+    let release!: () => void;
+    fixture.refresh.mockImplementationOnce(() => new Promise(resolve => { release = () => resolve(old); })).mockResolvedValueOnce(next);
+    const pending = canvas(true);
+    canvas.invalidate('codex');
+    expect(invalidate.codex).toHaveBeenCalledOnce();
+    expect(invalidate.workbuddy).not.toHaveBeenCalled();
+    release();
+    await expect(pending).rejects.toThrow('账号状态已变化');
+    expect((await music(false)).models[0]?.id).toBe('next');
+    expect(fixture.codex).not.toHaveBeenCalled();
+    await music(false, 'workbuddy');
+    expect(fixture.workbuddy).toHaveBeenLastCalledWith(false, {}, true);
+  });
+  it('rejects stale WorkBuddy metadata even if the model status already arrived', async () => {
+    const canvas = createNativeCanvasModelInventory(), music = createNativeCanvasModelInventory();
+    let release!: () => void;
+    fixture.workbuddy.mockResolvedValueOnce(status).mockResolvedValueOnce({ ...status, loggedIn: false });
+    fixture.metadata.mockImplementationOnce(() => new Promise<void>(resolve => { release = resolve; }));
+    const pending = music(false, 'workbuddy');
+    await vi.waitFor(() => expect(fixture.metadata).toHaveBeenCalledOnce());
+    canvas.invalidate('workbuddy');
+    expect(invalidate.workbuddy).toHaveBeenCalledOnce();
+    expect(invalidate.codex).not.toHaveBeenCalled();
+    release();
+    await expect(pending).rejects.toThrow('账号状态已变化');
+    expect((await music(false, 'workbuddy')).models).toEqual([]);
+    expect(fixture.workbuddy).toHaveBeenLastCalledWith(false, {}, false);
+  });
+  it('recreates lazy provider caches across workspaces while the old provider is still probing', async () => {
+    const canvas = createNativeCanvasModelInventory(), music = createNativeCanvasModelInventory();
+    let release!: () => void;
+    const old = { ...status, models: [{ id: 'old', name: 'Old' }] };
+    const next = { ...status, loggedIn: false, models: [] };
+    fixture.minimax.mockResolvedValueOnce(old).mockImplementationOnce(() => new Promise(resolve => { release = () => resolve(old); }))
+      .mockResolvedValueOnce(next).mockResolvedValueOnce(next);
+    await canvas(false, 'minimax');
+    const pending = music(false, 'minimax');
+    await vi.waitFor(() => expect(fixture.minimax).toHaveBeenCalledTimes(2));
+    canvas.invalidate('minimax');
+    expect(await music(false, 'minimax')).toEqual(next);
+    release();
+    await expect(pending).rejects.toThrow('账号状态已变化');
+    expect(await canvas(false, 'minimax')).toEqual(next);
+    expect(createMiniMax).toHaveBeenCalledTimes(4);
+    expect(invalidate.codex).not.toHaveBeenCalled();
+    expect(invalidate.workbuddy).not.toHaveBeenCalled();
+  });
   it.each(['qoder', 'gemini', 'doubao', 'doubaocli', 'trae', 'minimax', 'traedesktop', 'zcode'] as const)('loads only %s and preserves disconnected status without probing another provider', async agent => {
     const expected = { ...status, capabilityNote: `${agent} capabilities`, models: [{ id: `${agent}-one`, name: agent }] };
     fixture[agent].mockResolvedValueOnce(expected).mockResolvedValueOnce({ ...status, loggedIn: false, message: '本机客户端未连接', models: [] });

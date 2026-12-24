@@ -6,6 +6,28 @@ import { organizeCanvasTool } from '../shared/organizeCanvasTool'
 import { sanitizeCanvasChatActivities } from '../shared/canvasChat'
 const scope = { projectId: 'p', canvasId: 'c' }
 
+it('restores only the project, safe output name and byte count from a confirmed file delivery', () => {
+  const fileName = '对白 (2).srt', bytes = 109
+  const value = { ok: true, projectId: 'spoofed', fileName, path: './exports/画布助手/' + fileName, bytes, content: 'private' }
+  const operation = canvasChatOperation('canvas.deliverFile', {})
+  expect(operation).toEqual({ toolName: 'oxlyc_deliver_file', label: '生成文件' })
+  const activity = { id: 'saved', ...operation, ...canvasChatReceipt(scope, 'canvas.deliverFile', {}, value) }
+  const deliveredFile = { projectId: 'p', fileName, bytes }
+  expect(activity).toEqual({ id: 'saved', ...operation, status: 'done', deliveredFile })
+  const stored = { ...activity, deliveredFile: { ...deliveredFile, path: '/private', content: 'private' } }
+  expect(sanitizeCanvasChatActivities(JSON.parse(JSON.stringify([stored])))).toEqual([activity])
+  for (const change of [{ ok: false }, { path: './exports/其他/' + fileName }, { fileName: '另一份.srt' },
+    { fileName: '../对白.srt', path: './exports/画布助手/../对白.srt' }, { bytes: 0 }, { bytes: 1.5 }]) {
+    expect(canvasChatReceipt(scope, 'canvas.deliverFile', {}, { ...value, ...change })).toEqual({
+      status: 'error', message: expect.any(String),
+    })
+  }
+  for (const change of [{ kind: 'notice' }, { status: 'error' }, { status: 'running' }, { toolName: 'other' },
+    { deliveredFile: { ...deliveredFile, fileName: 'unsafe.exe' } }, { deliveredFile: { ...deliveredFile, bytes: -1 } }]) {
+    expect(sanitizeCanvasChatActivities([{ ...stored, ...change }])[0]?.deliveredFile).toBeUndefined()
+  }
+})
+
 it.each([
   ['不支持旧版 .doc 二进制文档，请另存为 DOCX、PDF 或 UTF-8 文本后附加。', '旧版 DOC'],
   ['无法提取文本：格式不受支持、编码不是有效 UTF-8、文档损坏或加密。', '加密或损坏'],

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { candidateImage, commitCandidateChoices, dramaCandidateRemovalIssue, removeDramaCandidate, setCandidateChoice, unavailableCandidate } from './candidateReviewDraft'
+import { candidateImage, clearProvisionalChoice, commitCandidateChoices, dramaCandidateRemovalIssue, removeDramaCandidate, setCandidateChoice, unavailableCandidate } from './candidateReviewDraft'
 import { PREVIEW_SOURCE_UNAVAILABLE } from '../../../electron/media/previewCacheContract'
 import { effectiveDramaImage } from '../../../electron/shared/drama/imageVersions'
 import type { LibraryDocument } from './librarySession'
@@ -17,6 +17,41 @@ function fixture(): LibraryDocument {
   ])) }
 }
 describe('candidate review drafts', () => {
+  it('releases a legacy video override without losing images, reordering candidates or clearing a newer choice', () => {
+    const doc = fixture(), [a, b] = doc.generation[first].history
+    const provisional = image('legacy')
+    doc.generation[first] = { status: 'ready', history: [a, b], selected: a, provisional }
+    const released = clearProvisionalChoice(doc, 'p', first, provisional)
+    expect(effectiveDramaImage(released.generation[first])).toEqual(a)
+    expect(released.generation[first].history).toEqual([provisional, a, b])
+    expect(released.generation[first].provisional).toBeUndefined()
+    expect(released.generation[second]).toBe(doc.generation[second])
+    expect(doc.generation[first].provisional).toBe(provisional)
+    doc.generation[first].provisional = b
+    expect(() => clearProvisionalChoice(doc, 'p', first, provisional)).toThrow('已变化')
+    expect(() => clearProvisionalChoice(doc, 'other', first, b)).toThrow('已变化')
+    expect(clearProvisionalChoice(doc, 'p', first, b).generation[first].history).toEqual([a, b])
+    doc.generation[first].status = 'running'
+    expect(() => clearProvisionalChoice(doc, 'p', first, b)).toThrow('生成任务')
+  })
+  it('can approve a legacy temporary version absent from history and retire its temporary flag at save', () => {
+    const doc = fixture(), provisional = image('legacy')
+    doc.generation[first].provisional = provisional
+    const choice = { key: provisional.mediaKey }
+    const staged = setCandidateChoice(doc, 'p', first, undefined, choice)
+    expect(staged.generation[first].provisional).toBe(provisional)
+    const saved = commitCandidateChoices(staged, 'p', { [first]: choice })
+    expect(saved.generation[first].selected).toEqual(provisional)
+    expect(saved.generation[first].provisional).toBeUndefined()
+    expect(saved.generation[first].history).toEqual([provisional, ...doc.generation[first].history])
+  })
+  it('keeps a temporary-only image available for review when restoring an old backup', () => {
+    const doc = fixture(), provisional = image('only')
+    doc.generation[first] = { status: 'idle', history: [], provisional }
+    const cleared = clearProvisionalChoice(doc, 'p', first, provisional)
+    expect(cleared.generation[first]).toMatchObject({ status: 'review', history: [provisional] })
+    expect(effectiveDramaImage(cleared.generation[first])).toBeUndefined()
+  })
   it('rechecks only the staged originals and distinguishes unavailable files from uncached previews', async () => {
     const doc = fixture()
     const local = (letter: string) => {

@@ -12,6 +12,7 @@ import { createDraftExecution } from './draftExecution';
 import { watchBreakdownDelivery } from './breakdownDeliveryFile';
 import { MiniMaxCanvasRpc, resolveMiniMaxCanvasEntry, startMiniMaxCanvasLogin, type MiniMaxFrame } from './minimaxAcp';
 import type { NativeCanvasTurnInput } from './runtime';
+import { miniMaxAssetWriterThread } from '../../shared/dramaSkill';
 import { nativeCanvasSessionStore } from './sessionStore';
 import { assertCanvasAssistantTurn } from '../../capabilityCore/canvasAssistantScope';
 import { bindFixtureWritingTurn, entryMarker, referenceMarker, readFixtureMcpResource } from './fixtures/boundWriting';
@@ -49,7 +50,7 @@ function fixture(prompt: (frame: MiniMaxFrame, send: Send) => void, options: { s
         if (frame.method === 'initialize') send({ id: frame.id, result: { protocolVersion: 1, agentInfo: { version: options.version || '0.7.7' },
           ...(options.steer && { _meta: { 'minimax-code/extensions': { methods: ['mcode/session/steer'] } } }), agentCapabilities: {
           loadSession: true, promptCapabilities: { embeddedContext: false }, mcpCapabilities: { http: true },
-          sessionCapabilities: options.loadOnly ? {} : { resume: {}, close: {} } } } });
+          sessionCapabilities: options.loadOnly ? {} : { resume: {}, close: {}, list: {} } } } });
         else if (frame.method === 'authenticate') send(options.authError
           ? { id: frame.id, error: { code: -32000, message: 'Authentication required: Run mcode login and try again.' } } : { id: frame.id, result: {} });
         else if (['session/new', 'session/load', 'session/resume'].includes(frame.method || '')) {
@@ -92,8 +93,49 @@ const deps = (fake: ReturnType<typeof fixture>, overrides = {}) => ({ resolveEnt
   timeoutMs: 2000, createMcpClient: () => ({ listTools: async () => tools, callTool: vi.fn(async () => ({ content: [{ type: 'text', text: 'receipt' }] })) }), ...overrides });
 
 describe('MiniMax Code official ACP canvas', () => {
+  it('resumes the same project writer across scenes and keeps chats, one-shot tasks and projects separate', async () => {
+    const data = { ...input(), threadId: miniMaxAssetWriterThread };
+    const turn = async (change: Partial<NativeCanvasTurnInput>, method: string) => {
+      const fake = fixture(done);
+      await runMiniMaxCanvasTurn({ ...data, ...change }, deps(fake));
+      const opened = fake.requests.filter(frame => ['session/new', 'session/resume'].includes(frame.method || ''));
+      expect(opened.map(frame => frame.method)).toEqual([method]);
+      if (method === 'session/resume') expect(opened[0].params?.sessionId).toBe('minimax:native');
+      return opened[0].params?.cwd;
+    };
+    const a = await turn({}, 'session/new');
+    expect(await turn({ message: '另一项资产' }, 'session/resume')).toBe(a);
+    expect(await turn({ canvasId: 'scene-2', model: modelB }, 'session/resume')).toBe(a);
+    expect(await turn({ projectId: 'b' }, 'session/new')).not.toBe(a);
+    expect(await turn({ threadId: 'chat' }, 'session/new')).not.toBe(a);
+    expect(await turn({ threadId: 'drama-draft-' + crypto.randomUUID() }, 'session/new')).not.toBe(a);
+    expect(await turn({}, 'session/resume')).toBe(a);
+  });
+  it('only replaces a missing project writer before sending, after confirming absence in its workspace', async () => {
+    const data = { ...input(), threadId: miniMaxAssetWriterThread };
+    const store = nativeCanvasSessionStore(data);
+    store.write('previous', 'tools');
+    const resumeError = 'Resource not found: previous';
+    const recover = (page: Record<string, unknown>, message = resumeError) => fixture(done, { resumeError: message, reply: (frame, send) => {
+      if (frame.method === 'session/list') {
+        expect(frame.params).toEqual({ cwd: store.workspace });
+        send({ id: frame.id, result: page });
+      }
+    } });
+    for (const fake of [recover({ sessions: [{ sessionId: 'previous' }] }), recover({ sessions: [], nextCursor: 'more' }),
+      recover({}), recover({ sessions: [] }, 'connection lost')]) {
+      await expect(runMiniMaxCanvasTurn(data, deps(fake))).rejects.toThrow();
+      expect(fake.requests.some(frame => frame.method === 'session/new' || frame.method === 'session/prompt')).toBe(false);
+      expect(store.read()?.nativeThreadId).toBe('previous');
+    }
+    const fake = recover({ sessions: [] });
+    await runMiniMaxCanvasTurn(data, deps(fake));
+    expect(fake.requests.filter(frame => frame.method === 'session/prompt')).toHaveLength(1);
+    expect(store.read()?.nativeThreadId).toBe('minimax:native');
+  });
   it('submits the exact workspace draft through the scoped canvas relay and rejects a different filename', async () => {
     const data = input(), fake = fixture(() => undefined);
+    data.nativePermissionMode = 'interactive';
     const tool = 'oxlyc_drama_analysis', taskId = 'a'.repeat(64), unitId = 'unit-1';
     const filename = `dopi-${taskId}-${unitId}.json`;
     const payload = { rows: [], assets: { 道具资产: [] }, source_check: { '1-1': [{ quote: '色厉内荏', props: [] }] } };
@@ -164,6 +206,8 @@ describe('MiniMax Code official ACP canvas', () => {
       send({ id: frame.id, result: { stopReason: 'end_turn' } });
     });
     await expect(runMiniMaxCanvasTurn(data, deps(fake))).resolves.toMatchObject({ text: value });
+    expect(fake.systemPrompt).not.toMatch(/dopi-segment\.json|workspaceSubmit\.path|use the isolated/i);
+    expect(fake.systemPrompt).toContain('直接回复完整 JSON');
     expect(watchBreakdownDelivery(workspace)(file)).toBe(file);
   });
   it('reads the bound writing entry and its template through the per-turn ACP relay', async () => {
@@ -174,6 +218,7 @@ describe('MiniMax Code official ACP canvas', () => {
       await vi.waitFor(() => expect(fake.requests.some(frame => frame.method === 'session/prompt')).toBe(true));
       const frame = fake.requests.find(frame => frame.method === 'session/prompt')!;
       expect(JSON.stringify(frame.params)).not.toContain(entryMarker);
+      expect(fake.systemPrompt).not.toMatch(/workspaceSubmit\.path|configured extensions|user-selected Skill for/);
       fake.send({ method: 'session/update', params: { sessionId: 'minimax:native', update: {
         sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: '我先读取规则。' },
       } } });
@@ -186,6 +231,12 @@ describe('MiniMax Code official ACP canvas', () => {
       if (frame) done(frame, fake.send);
       await expect(running).resolves.toMatchObject({ text: '完成' });
     }
+  });
+  it('does not advertise workspace file submission for read-only feedback', async () => {
+    const data = input(), fake = fixture(done);
+    await runMiniMaxCanvasTurn({ ...data, assetFeedback: 'inspect' }, deps(fake));
+    expect(fake.systemPrompt).not.toMatch(/workspaceSubmit\.path|Use the isolated|configured extensions/);
+    expect(fake.systemPrompt).toContain('oxlyc_canvas_directory');
   });
   it('accepts a late native reply after showing the wait notice', async () => {
     const data = input(), fake = fixture(() => undefined);
@@ -259,11 +310,9 @@ describe('MiniMax Code official ACP canvas', () => {
     const body = first.requests.find(frame => frame.method === 'session/prompt')!.params!.prompt as Array<{ type: string; text: string }>;
     expect(body).toEqual([{ type: 'text', text: data.message }]);
     expect(first.systemPrompt).toContain('node-123'); expect(first.systemPrompt).toContain('attachment-read-rules');
-    expect(first.systemPrompt).not.toContain('Read references/check.md');
-    const copied = JSON.parse(first.systemPrompt.match(/current request: (".+?SKILL\.md")/)![1]) as string;
-    expect(fs.readFileSync(copied, 'utf8')).toContain('Read references/check.md');
+    expect(first.systemPrompt).toContain('Read references/check.md');
+    expect(first.systemPrompt).not.toContain('.agents');
     expect(fs.existsSync(first.systemPromptFile)).toBe(false);
-    expect(fs.readFileSync(path.join(path.dirname(copied), 'references/check.md'), 'utf8')).toBe('reference sentinel');
     expect(vi.mocked(data.onEvent)).toHaveBeenCalledWith({ type: 'skill-loaded', skillId: 'selected' });
     const second = fixture(done); await runMiniMaxCanvasTurn({ ...data, message: '继续', skills: [] }, deps(second));
     expect(second.requests.find(frame => frame.method === 'session/resume')?.params?.sessionId).toBe('minimax:native');
@@ -285,11 +334,12 @@ describe('MiniMax Code official ACP canvas', () => {
       sessionId: 'minimax:native', toolCall: { kind: 'execute', title: 'Run fixture command' }, options: [
         { optionId: 'always', kind: 'allow_always' }, { optionId: 'once', kind: 'allow_once' }, { optionId: 'deny', kind: 'reject_once' } ] } });
     }, { reply: (frame, send) => { if (frame.id === 'permit') { expect(frame.result).toEqual({ outcome: { outcome: 'selected', optionId: 'deny' } }); done(promptFrame, send); } } });
-    await runMiniMaxCanvasTurn(data, deps(fake)); expect(data.onApproval).toHaveBeenCalledOnce();
+    await runMiniMaxCanvasTurn(data, deps(fake)); expect(data.onApproval).not.toHaveBeenCalled();
   });
   it('revokes the canvas lease and relay immediately while approval is pending; late approval cannot run', async () => {
     const data = input(), controller = new AbortController(); data.signal = controller.signal;
     let resolveApproval!: (approved: boolean) => void;
+    data.nativePermissionMode = 'interactive';
     data.onApproval = vi.fn(() => new Promise<boolean>(resolve => { resolveApproval = resolve; }));
     const fake = fixture((_frame, send) => send({ id: 80, method: 'session/request_permission', params: { sessionId: 'minimax:native',
       toolCall: { kind: 'edit', title: 'Write local file' }, options: [{ optionId: 'once', kind: 'allow_once' }] } }));

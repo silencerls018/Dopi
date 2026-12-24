@@ -6,6 +6,7 @@ vi.mock('./inventory', () => ({ mediaEntry: vi.fn() }));
 vi.mock('../qoderAgent/service', () => ({ readQoderAgentSettings: () => ({ model: 'Auto' }) }));
 import { runNativeMedia, safeMediaError, nativeToolFailure } from './worker';
 import { buildNativeMediaArgs } from './launch';
+import { accountInUse, beginAccountChange } from '../nativeCanvas/usage';
 
 function peer(onPrompt: (emit: (value: unknown) => void, requestId: number) => void) {
   const child = Object.assign(new EventEmitter(), { stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough(), kill: vi.fn() });
@@ -26,6 +27,16 @@ const input = () => ({ provider: 'workbuddy' as const, kind: 'image' as const, w
 const update = (data: Record<string, unknown>) => ({ method: 'session/update', params: { sessionId: 'test-session', update: data } });
 
 describe('native media protocol', () => {
+  it('guards shared logins until the media process finishes or fails', async () => {
+    const release = beginAccountChange('workbuddy')!;
+    const launch = vi.fn(() => { expect(accountInUse('workbuddy')).toBe(true); throw new Error('launch failure'); });
+    try {
+      await expect(runNativeMedia(input(), launch)).rejects.toThrow('账号操作');
+      expect(launch).not.toHaveBeenCalled();
+    } finally { release(); }
+    await expect(runNativeMedia(input(), launch)).rejects.toThrow('launch failure');
+    expect(accountInUse('workbuddy')).toBe(false);
+  });
   it('finishes after a verified native image is saved without waiting for another reasoning turn', async () => {
     const server = peer(emit => {
       emit(update({ sessionUpdate: 'tool_call', toolCallId: 'image', title: 'ImageGen', status: 'completed', rawInput: { size: '1536x1024' }, rawOutput: '/media-test/output/image.png' }));

@@ -11,11 +11,13 @@ import type { NativeCanvasTurnInput } from './runtime';
 import { nativeCanvasSessionStore } from './sessionStore';
 import { nativePromptSkills, prepareNativeCanvasSkills } from './skillWorkspace';
 import { createWorkBuddyMcpRelay } from './workbuddyMcpRelay';
-import { canvasSelectionContext, canvasTurnInstructions } from './taskGuidance';
+import { canvasTurnInstructions } from './taskGuidance';
 import { TraeCanvasRpc, assertTraeCapabilities, traeAbortable, traeConfig, traeObject, traeOptions,
   initializeTrae, readTraeMetadata, resolveTraeCanvasEntry, traeIsolationArgs, TRAE_INSTALL_MESSAGE, type TraeFrame, type TraeJson } from './traeAcp';
 import { traeCanvasModels } from './traeModelInventory';
 import { acpSkillAttachments, providerCanvasTools } from './providerCanvasTools';
+import { restrictNativeTools } from './canvasToolPolicy';
+import { acpPermission } from './acpPermission';
 
 type Dependencies = { resolveEntry?: typeof resolveTraeCanvasEntry; readMetadata?: typeof readTraeMetadata; launch?: RpcLaunch;
   createMcpClient?: typeof createCanvasMcpClient; beginTurn?: typeof beginCanvasAssistantTurn; timeoutMs?: number };
@@ -93,10 +95,8 @@ export async function runTraeCanvasTurn(input: NativeCanvasTurnInput, dependenci
       if (frame.method !== 'session/request_permission') {
         connection.respondError(id, 'Only permission requests are supported. Ask the user in the chat response.'); return;
       }
-      const options = Array.isArray(params.options) ? params.options.filter(traeObject) : [];
-      const allow = options.find(option => option.kind === 'allow_once' && typeof option.optionId === 'string');
-      const deny = options.find(option => option.kind === 'reject_once' && typeof option.optionId === 'string');
-      if (!allow) { connection.respond(id, { outcome: { outcome: 'cancelled' } }); return; }
+      const permission = acpPermission(params.options, restrictNativeTools(input));
+      if (!permission.canRequest) { connection.respond(id, permission.response()); return; }
       const tool = traeObject(params.toolCall) ? params.toolCall : {};
       wait(true);
       try {
@@ -104,8 +104,7 @@ export async function runTraeCanvasTurn(input: NativeCanvasTurnInput, dependenci
         const approved = await traeAbortable(input.onApproval({ id: `trae:${String(id)}`,
           kind: tool.kind === 'edit' || tool.kind === 'delete' || tool.kind === 'read' ? 'file' : 'command',
           description: `${String(tool.title || 'TRAE 请求执行操作')}\n工作目录：${store.workspace}\n${JSON.stringify(tool.rawInput || tool.locations || {}).slice(0, 12000)}` }), controller.signal);
-        const option = approved ? allow : deny;
-        connection.respond(id, { outcome: option ? { outcome: 'selected', optionId: option.optionId } : { outcome: 'cancelled' } });
+        connection.respond(id, permission.response(approved));
       } finally { wait(false); }
     };
     connection.onFrame = frame => {
@@ -170,18 +169,20 @@ export async function runTraeCanvasTurn(input: NativeCanvasTurnInput, dependenci
       if (!session.modes.availableModes.some(value => traeObject(value) && value.id === 'default')) throw new Error('TRAE 未提供默认审批模式');
       await traeAbortable(connection.request('session/set_mode', { sessionId, modeId: 'default' }), controller.signal);
     }
-    const context = input.execution?.instructions ?? hostTools.previewInstructions ?? [
+    const context = input.execution?.instructions ?? hostTools.previewInstructions ?? (restrictNativeTools(input)
+      ? [hostTools.instructions, hostTools.selection,
+        `Current selected Skills: ${skills.map(skill => skill.name).join(', ') || '(none)'}. Only this turn's selections apply.`] : [
       'You are the native TRAE CLI agent in the Oxlyc canvas. Use the supplied oxlyc_canvas MCP tools for canvas operations.',
       hostTools.instructions,
       'Paid media generation must use those tools and the current host task policy, including cost notices; never bypass them with native media, shell or external services.',
       'Use the isolated current working directory for file work and deliverables. Never edit application storage, project files or chat mappings with native file/command tools.',
-      canvasSelectionContext(input.selectedNodeIds),
+      hostTools.selection,
       `Current selected Skills: ${skills.map(skill => skill.name).join(', ') || '(none)'}. These are manual attachments for this turn; earlier manual selections are not active. Built-in creative Skills remain available on demand.`,
       ...skills.map(skill => `Skill ${skill.name}: ${skill.path}. Resolve references/scripts/assets from its containing folder. Native command permissions are handled by the host task policy.`),
-    ].join('\n');
+    ]).join('\n');
     const prompt = [{ type: 'text', text: input.message }, { type: 'resource', resource: {
       uri: 'oxlyc://canvas/current-turn', mimeType: 'text/plain', text: canvasTurnInstructions(context, input.hostContext),
-    } }, ...acpSkillAttachments(skills, pagedSkill)];
+    } }, ...acpSkillAttachments(skills, pagedSkill, restrictNativeTools(input))];
     controller.signal.throwIfAborted();
     store.write(sessionId, toolsHash);
     active = true; clearTimeout(setupTimer); restartDeadline(); status('TRAE 正在准备回复');

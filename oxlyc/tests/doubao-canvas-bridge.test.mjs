@@ -46,6 +46,34 @@ describe('Doubao canvas-specific bridge and unchanged BOT entry', () => {
     await expect(resume()).rejects.toThrow('参考图');
     expect(fixture.send).not.toHaveBeenCalled();
   });
+  it('resumes a pre-ACK checkpoint read-only after restart under the original account', async () => {
+    const proof = { modelName: 'Seedream 5.5', controls: { model: 'native', ratio: 'auto' },
+      messageDigest: crypto.createHash('sha256').update(JSON.stringify('my prompt')).digest('hex'),
+      attachmentDigest: crypto.createHash('sha256').update('[]').digest('hex') };
+    const turn = { conversationId: receipt.conversationId, localMessageId, runId: '' };
+    const onRecovered = vi.fn();
+    const input = { ...options(), expectedAccount: options().account, turn, proof, kind: 'image', onRecovered };
+    const resume = changes => resumeMedia({ ...input, ...changes }, new AbortController().signal);
+    for (const change of [{ turn: { ...turn, conversationId: '' } }, { confirmationToken: 'unexpected' }, { expectedAccount: '0'.repeat(64) }])
+      await expect(resume(change)).rejects.toMatchObject({ code: 'DOUBAO_MEDIA_PENDING' });
+    expect(fixture.read).not.toHaveBeenCalled();
+    const root = { message_id: receipt.runId, local_message_id: localMessageId, user_type: 1, text: 'my prompt',
+      ext: { chat_ability: { ability_type: 3, ability_param: { ability_param: proof.controls } } } };
+    const conversation = { conversation_id: turn.conversationId, extra: '{"mode_id":"1"}', messages: [root] };
+    const url = 'https://media.byteimg.com/image';
+    const snapshot = { root, conversation, result: { ...receipt, status: 'completed' },
+      messages: [{ user_type: 2, bot_reply_message_id: receipt.runId, content_block: [{ content: { creation_block: {
+        creations: [{ type: 1, image: { status: 2, image_ori: { url } } }] } } }] }] };
+    fixture.read.mockResolvedValueOnce({ ...snapshot, conversation: { ...conversation, messages: [root, root] } });
+    await expect(resume()).rejects.toMatchObject({ code: 'DOUBAO_MEDIA_PENDING' });
+    expect(onRecovered).not.toHaveBeenCalled();
+    fixture.read.mockResolvedValue(snapshot);
+    await expect(resume()).resolves.toMatchObject({ url });
+    expect(onRecovered).toHaveBeenCalledExactlyOnceWith({ ...turn, runId: receipt.runId });
+    expect(fixture.read.mock.calls.at(-2)[2]).toMatchObject({ localMessageId });
+    expect(fixture.read.mock.calls.at(-1)[2]).toMatchObject({ runId: receipt.runId });
+    expect(fixture.send).not.toHaveBeenCalled();
+  });
   it('reconnects to observe the same accepted run after a status read times out', async () => {
     const cause=Object.assign(new Error('status read timed out'),{code:'timeout'});
     fixture.wait.mockRejectedValueOnce(new Error('Could not confirm task state',{cause}));

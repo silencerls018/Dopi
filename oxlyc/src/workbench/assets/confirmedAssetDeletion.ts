@@ -15,8 +15,6 @@ import { useWorkbenchStore } from '../workbenchStore'
 import type { AssetRef } from './assetTypes'
 import { AssetStillReferencedError, type DeleteAssetResultOutcome } from './deleteAssetResult'
 
-class RecycleBinError extends Error {}
-
 async function readLibrary(projectId: string) {
   const session = getLibrarySession(projectId)
   await session.load('publication')
@@ -104,33 +102,42 @@ async function persist(projectId: string) {
   if (saved?.id !== projectId) throw new Error('Unable to save before removing the asset')
 }
 
-/** Only called through the serialized, confirmed asset-browser operation. One file per transaction
- * allows a failed item in a multi-selection to retain its references without restoring earlier deletions. */
-export async function deleteLibraryFile(asset: AssetRef, projectId: string): Promise<DeleteAssetResultOutcome> {
-  const file = parseOxlycLocalAssetUrl(asset.renderUrl)
-  if (!asset.renderUrl || file && file.projectId !== projectId ||
-      asset.origin.source === 'project' && (!file || asset.origin.projectId !== projectId))
-    throw new Error('The selected file does not belong to this project')
-  requireProject(projectId)
-  const urls = [asset.renderUrl]
-  const matches = (url?: string) => {
-    if (!file) return url === asset.renderUrl
-    const ref = parseOxlycLocalAssetUrl(url)
-    return ref?.projectId === projectId && ref.relativePath === file.relativePath
+function mediaMatcher(projectId: string, paths: Set<string>, remoteUrl?: string) {
+  return (url?: string) => {
+    if (!paths.size) return !!remoteUrl && url === remoteUrl
+    const file = parseOxlycLocalAssetUrl(url)
+    return file?.projectId === projectId && paths.has(file.relativePath)
   }
+}
+
+/** Confirmed project audio shares one reference scan, save, and recycle-bin request.
+ * Image card publication and remote results still use a single-item transaction. */
+export async function deleteLibraryFiles(assets: AssetRef[], projectId: string): Promise<DeleteAssetResultOutcome> {
+  requireProject(projectId)
+  if (!assets.length) throw new Error('No assets to delete')
+  const entries = assets.map(asset => {
+    const file = parseOxlycLocalAssetUrl(asset.renderUrl)
+    if (!asset.renderUrl || file && file.projectId !== projectId ||
+      asset.origin.source === 'project' && (!file || asset.origin.projectId !== projectId))
+      throw new Error('The selected file does not belong to this project')
+    if (assets.length > 1 && (!file || asset.kind !== 'audio')) throw new Error('Expected local audio files')
+    return { asset, file }
+  })
+  const urls = assets.map(asset => asset.renderUrl)
+  const paths = new Set(entries.flatMap(({ file }) => file ? [file.relativePath] : []))
+  const matches = mediaMatcher(projectId, paths, urls[0])
   const bridge = getDesktopBridge()
   const trash = bridge?.workspace?.deleteFiles
-  if (file && !trash) throw new Error('Desktop file deletion is unavailable')
-  if (file?.relativePath.startsWith('.oxlyc/drama-media/') && !bridge?.dramaAssets?.read)
+  if (paths.size && !trash) throw new Error('Desktop file deletion is unavailable')
+  if ([...paths].some(path => path.startsWith('.oxlyc/drama-media/')) && !bridge?.dramaAssets?.read)
     throw new Error('Asset library service is unavailable')
-  const library = file && asset.kind === 'image' && bridge?.dramaAssets?.read ? await readLibrary(projectId) : undefined
+  const library = paths.size && assets[0].kind === 'image' && bridge?.dramaAssets?.read ? await readLibrary(projectId) : undefined
   const deletedFinalIds: string[] = []
   const scrub = removalFilter(projectId, urls, deletedFinalIds)
   const changes = new Map<string, Edit<GenerationCanvasSnapshot>>()
   let libraryEdit: Edit<LibraryDocument> | undefined
   let timelineEdit: Edit<TimelineState> | undefined
   let names: Record<string, string> = {}
-  let removedResultCount = 0
   async function restoreLibrary() {
     if (libraryEdit && library) {
       const { before, after } = libraryEdit
@@ -142,7 +149,7 @@ export async function deleteLibraryFile(asset: AssetRef, projectId: string): Pro
       })
     }
   }
-  async function restoreProject() {
+  async function restoreProject(keepRemoved: ReturnType<typeof mediaMatcher>, scrubSuccessful?: ReturnType<typeof removalFilter>) {
     const project = useProjectCanvasStore.getState()
     if (project.projectId !== projectId || (!changes.size && !timelineEdit && !Object.keys(names).length)) return
     const editor = useGenerationCanvasStore.getState()
@@ -150,17 +157,29 @@ export async function deleteLibraryFile(asset: AssetRef, projectId: string): Pro
       const edit = changes.get(canvas.id)
       if (!edit) return canvas
       const visible = canvas.id === project.activeCanvasId
-      const snapshot = restoreSnapshot(edit, visible ? editor.readDocumentSnapshot() : canvas.snapshot)
+      const before = scrubSuccessful ? scrubSuccessful(canvas.id, edit.before) : edit.before
+      const snapshot = restoreSnapshot({ before, after: edit.after }, visible ? editor.readDocumentSnapshot() : canvas.snapshot)
       if (visible) publishSnapshot(projectId, snapshot)
       return { ...canvas, snapshot }
     })
-    useProjectCanvasStore.setState({ canvases, audioAssetNames: { ...names, ...project.audioAssetNames } })
+    const restoreNames = Object.fromEntries(Object.entries(names).filter(([url]) => !keepRemoved(url)))
+    useProjectCanvasStore.setState({ canvases, audioAssetNames: { ...restoreNames, ...project.audioAssetNames } })
     if (timelineEdit && useWorkbenchStore.getState().timeline === timelineEdit.after)
-      useWorkbenchStore.setState({ timeline: timelineEdit.before })
+      useWorkbenchStore.setState({ timeline: withoutTimelineMedia(timelineEdit.before, keepRemoved) })
     editor.commitPersistedChange()
     await persist(projectId)
   }
 
+  async function repair(successes: Set<string>, scrubSuccessful?: ReturnType<typeof removalFilter>, cause?: unknown) {
+    const repairs = await Promise.allSettled([
+      successes.size ? undefined : restoreLibrary(),
+      restoreProject(mediaMatcher(projectId, successes), scrubSuccessful),
+    ])
+    const errors = repairs.flatMap(result => result.status === 'rejected' ? [result.reason] : [])
+    if (errors.length) throw new AggregateError(errors, 'Could not restore asset records', { cause: cause ?? errors[0] })
+  }
+
+  let result: Awaited<ReturnType<NonNullable<typeof trash>>> | undefined
   try {
     if (library?.snapshot().document) {
       await library.update(doc => {
@@ -184,8 +203,6 @@ export async function deleteLibraryFile(asset: AssetRef, projectId: string): Pro
       const after = scrub(canvas.id, before)
       if (before === after) return canvas
       changes.set(canvas.id, { before, after })
-      removedResultCount += before.nodes.filter(node => [node.result, ...(node.history ?? [])].some(
-        row => row && matches(row.url || row.thumbnailUrl))).length
       return { ...canvas, updatedAt: Date.now(), snapshot: after }
     })
     const before = useWorkbenchStore.getState().timeline
@@ -204,7 +221,7 @@ export async function deleteLibraryFile(asset: AssetRef, projectId: string): Pro
     }
     if (changes.size || timelineEdit || Object.keys(names).length) editor.commitPersistedChange()
     await persist(projectId)
-    if (file && trash) {
+    if (paths.size && trash) {
       // Only changes made after confirmation can still reference this file. Never delete under a new edit.
       const live = requireProject(projectId)
       const document = library?.snapshot().document
@@ -214,17 +231,40 @@ export async function deleteLibraryFile(asset: AssetRef, projectId: string): Pro
           const snapshot = canvas.id === live.activeCanvasId ? editor.readDocumentSnapshot() : canvas.snapshot
           return scrub(canvas.id, snapshot) !== snapshot
         })) throw new AssetStillReferencedError()
-      const result = await trash({ projectId, relativePaths: [file.relativePath] })
-      if (!result.deletedCount) throw new RecycleBinError()
+      result = await trash({ projectId, relativePaths: [...paths] })
     }
   } catch (error) {
-    const repairs = await Promise.allSettled([restoreLibrary(), restoreProject()])
-    const failed = repairs.find(result => result.status === 'rejected')
-    if (failed) throw new AggregateError([error, failed.reason], 'Could not restore asset records', { cause: error })
-    if (error instanceof RecycleBinError) return { removedResultCount: 0, deletedFileCount: 0, failedFileCount: 1 }
+    await repair(new Set(), undefined, error)
     throw error
   }
-  const live = useProjectCanvasStore.getState()
-  if (file && live.projectId === projectId) checkpointFileDeletion(live.activeCanvasId, scrub)
-  return { removedResultCount, deletedFileCount: file ? 1 : 0, failedFileCount: 0 }
+  // Once a file is in the recycle bin, even a failed repair must not restore its references.
+  const failedPaths = result && !result.deletedCount ? paths : new Set(result?.failedPaths)
+  const successes = new Set([...paths].filter(path => !failedPaths.has(path)))
+  const failedAssetIds = entries.flatMap(({ asset, file }) => file && failedPaths.has(file.relativePath) ? [asset.id] : [])
+  const completed = failedPaths.size && successes.size
+    ? removalFilter(projectId, entries.flatMap(({ asset, file }) =>
+      file && successes.has(file.relativePath) ? [asset.renderUrl] : []), [])
+    : scrub
+  try {
+    // A running older desktop process may return only counts. Don't claim success
+    // or restore links to unknown files after a partially completed recycle.
+    if (result && (result.deletedCount !== successes.size || result.failedCount !== failedPaths.size))
+      throw new AggregateError([result], 'Incomplete file deletion report')
+    if (failedPaths.size) await repair(successes, successes.size ? completed : undefined)
+  } finally {
+    const live = useProjectCanvasStore.getState()
+    if (successes.size && live.projectId === projectId) checkpointFileDeletion(live.activeCanvasId, completed)
+  }
+  const removed = failedPaths.size ? mediaMatcher(projectId, successes) : matches
+  let removedResultCount = 0
+  for (const { before } of changes.values()) {
+    removedResultCount += before.nodes.filter(node => [node.result, ...(node.history ?? [])].some(
+      row => row && removed(row.url || row.providerUrl || row.thumbnailUrl))).length
+  }
+  return {
+    removedResultCount,
+    deletedFileCount: successes.size,
+    failedFileCount: failedPaths.size,
+    ...(assets.length > 1 && failedPaths.size && { failedAssetIds }),
+  }
 }

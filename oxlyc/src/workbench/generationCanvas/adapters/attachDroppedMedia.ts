@@ -19,7 +19,7 @@ export function attachDroppedMedia(node: GenerationCanvasNode, initial: Generati
     attach(initial)
     return
   }
-  void api({ projectId: target.projectId, url: initial.url, fileName: String(meta.fileName || node.title),
+  return api({ projectId: target.projectId, url: initial.url, fileName: String(meta.fileName || node.title),
     kind: 'upload', copyToProject: true }).then(asset => {
     const url = typeof asset.data.url === 'string' && asset.data.url ? asset.data.url : initial.url
     attach({ ...initial, url, assetId: asset.id }, typeof url === 'string' && (url !== initial.url || url.includes('/.oxlyc/media/')) ? asset.name : undefined)

@@ -1,5 +1,5 @@
 import type { ProviderKind } from './providerKind'
-import type { BlockingShotTarget, CanvasQueuedMessage } from '../../electron/shared/canvasAssistantQueue'
+import type { BlockingShotTarget, CanvasAssistantWire, CanvasQueuedMessage } from '../../electron/shared/canvasAssistantQueue'
 import type { NativeCanvasMessageSkill } from '../../electron/shared/nativeCanvas'
 import type { CanvasChatActivity, CanvasChatReference, CanvasChoiceReply } from '../../electron/shared/canvasChat'
 import type { PersistedCanvasAttachment } from '../../electron/shared/canvasAttachments'
@@ -16,6 +16,7 @@ export type PersistedAiMessage = {
   truncated?: boolean
   nativeSkill?: NativeCanvasMessageSkill
   canvasChoice?: CanvasChoiceReply
+  canvasRequest?: import('../../electron/shared/canvasAssistantQueue').CanvasRequestTarget
   blockingShotTarget?: BlockingShotTarget
   retrySelectedNodeIds?: string[]
   attachments?: PersistedCanvasAttachment[]
@@ -32,6 +33,7 @@ export type PersistedThread = {
   updatedAt: number
   messages: PersistedAiMessage[]
   canvasQueue?: CanvasQueuedMessage[]
+  canvasWires?: CanvasAssistantWire[]
   doubaoAccountKey?: string
 }
 /** 一个面板(创作/画布)的会话列表 + 当前活动线程。 */

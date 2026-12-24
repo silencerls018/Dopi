@@ -17,13 +17,18 @@ import { DotMatrixIcon } from '../ui/app-shell/DotMatrixIcon'
  */
 export function ConfirmDialogHost(): JSX.Element {
   const { t } = useTranslation()
-  const [active, setActive] = React.useState<DialogRequest | null>(null)
+  const [request, setActive] = React.useState<DialogRequest | null>(null)
+  // Keep the panel in place while it fades out. Otherwise it snaps back to
+  // a smaller, empty default confirmation for the last frames of the exit.
+  const [leaving, setLeaving] = React.useState<DialogRequest | null>(null)
+  const active = request ?? leaving
   const [inputValue, setInputValue] = React.useState('')
   const activeRef = React.useRef<DialogRequest | null>(null)
   const pendingRef = React.useRef<DialogRequest[]>([])
   const layer = React.useRef<HTMLDialogElement>(null)
+  const actions = React.useRef<HTMLDivElement>(null)
   // A body portal is inert while the asset library or its image viewer is modal.
-  const needsTopLayer = Boolean(active && document.querySelector('dialog:modal'))
+  const needsTopLayer = Boolean(request && document.querySelector('dialog:modal'))
   React.useLayoutEffect(() => {
     const dialog = layer.current
     if (!dialog) return
@@ -39,6 +44,7 @@ export function ConfirmDialogHost(): JSX.Element {
         pendingRef.current.push(request)
       } else {
         activeRef.current = request
+        setLeaving(null)
         setActive(request)
       }
     }
@@ -53,10 +59,17 @@ export function ConfirmDialogHost(): JSX.Element {
     setInputValue(active?.kind === 'prompt' ? (active.initialValue ?? '') : '')
   }, [active])
 
+  // Queued requests reuse the open modal. Never carry focus from another
+  // request's affirmative action into the next confirmation.
+  React.useLayoutEffect(() => {
+    if (active?.kind === 'confirm') actions.current?.querySelector<HTMLButtonElement>('[data-confirm-dialog-cancel]')?.focus()
+  }, [active])
+
   const settle = (value: boolean | string | null): void => {
     if (!active || activeRef.current !== active) return
     activeRef.current = pendingRef.current.shift() ?? null
     active.resolve(value)
+    if (active.panel && !activeRef.current && !needsTopLayer) setLeaving(active)
     setActive(activeRef.current)
   }
 
@@ -66,7 +79,8 @@ export function ConfirmDialogHost(): JSX.Element {
 
   const content = (
     <DesignModal
-      opened={Boolean(active)}
+      opened={Boolean(request)}
+      onExitTransitionEnd={() => setLeaving(null)}
       withinPortal={!needsTopLayer}
       closeOnEscape={!needsTopLayer}
       onClose={() => settle(cancelValue)}
@@ -74,11 +88,13 @@ export function ConfirmDialogHost(): JSX.Element {
       centered
       size="sm"
       zIndex={10000}
-      closeButtonProps={{ 'aria-label': t('common.close') }}
-      data-confirm-dialog={active ? active.kind : undefined}
+      classNames={{ content: active?.panel?.className }}
+      closeButtonProps={{ 'aria-label': active?.panel?.dismissLabel ?? t('common.close') }}
+      data-canvas-keyboard-lock="true"
+      data-confirm-dialog={request?.kind}
     >
       <div className="oxlyc-confirm" data-tone={tone}>
-        <div className="oxlyc-confirm__message">
+        {active?.panel ? active.panel.content : <div className="oxlyc-confirm__message">
             <span className="oxlyc-confirm__symbol" aria-hidden="true">
               <DotMatrixIcon name={icon} size={26} />
             </span>
@@ -87,7 +103,7 @@ export function ConfirmDialogHost(): JSX.Element {
                 {active.message}
               </p>
             ) : null}
-        </div>
+        </div>}
         {active?.items?.length ? (
           <ul className="oxlyc-confirm__items" aria-label={active.title}>
             {active.items.map((item, index) => <li key={index}>{item}</li>)}
@@ -110,7 +126,7 @@ export function ConfirmDialogHost(): JSX.Element {
             }}
           />
         ) : null}
-        <div className="oxlyc-confirm__actions">
+        <div className="oxlyc-confirm__actions" ref={actions}>
           {active?.kind !== 'alert' ? (
             <WorkbenchButton
               className="oxlyc-feedback__button"
@@ -119,6 +135,7 @@ export function ConfirmDialogHost(): JSX.Element {
               onClick={() => settle(cancelValue)}
             >
               {active?.cancelLabel ?? t('runtime.design.cancel')}
+              {active?.panel?.cancelHint && <kbd aria-hidden="true">{active.panel.cancelHint}</kbd>}
             </WorkbenchButton>
           ) : null}
           <WorkbenchButton

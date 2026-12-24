@@ -1,0 +1,127 @@
+/* Keep the popover's close button reachable while browsing the background list. */
+[data-canvas-appearance] {
+  scroll-padding-block: 58px 21px;
+}
+[data-canvas-appearance] > header {
+  position: sticky;
+  top: -12px;
+  z-index: 2;
+  margin: -12px -12px 0;
+  padding: 12px;
+  background: var(--flow-panel, var(--oxlyc-paper));
+}
+.canvas-light-scenes {
+  container-type: inline-size;
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--oxlyc-line);
+}
+.canvas-light-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+.canvas-light-grid button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  border: 1px solid var(--oxlyc-line);
+  border-radius: var(--oxlyc-radius);
+  line-height: 1.3;
+  text-align: left;
+  background: var(--oxlyc-paper);
+}
+.canvas-light-grid button:enabled:hover,
+.canvas-light-follow button:enabled:hover {
+  border-color: var(--oxlyc-ink-40);
+}
+.canvas-light-grid button[aria-checked=true] {
+  background: var(--oxlyc-accent-soft);
+  border-color: var(--oxlyc-accent);
+  color: var(--oxlyc-accent);
+  font-weight: 600;
+}
+.canvas-light-scenes button:disabled,
+.canvas-light-brightness input:disabled {
+  cursor: not-allowed;
+  opacity: .5;
+}
+.canvas-light-scenes button:focus-visible,
+.canvas-light-brightness input:focus-visible {
+  outline: 2px solid var(--oxlyc-focus);
+  outline-offset: 1px;
+}
+.canvas-light-thumbnail {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 50px;
+  height: 32px;
+  position: relative;
+}
+.canvas-light-thumbnail img {
+  width: 100%;
+  height: 100%;
+  position: absolute;
+  border-radius: var(--oxlyc-radius-sm);
+  object-fit: cover;
+}
+.canvas-light-thumbnail svg {
+  position: relative;
+  padding: 2px;
+  width: 20px;
+  height: 20px;
+  color: var(--oxlyc-ink);
+  border-radius: 50%;
+  background: var(--oxlyc-paper);
+}
+.canvas-light-adjustments {
+  display: grid;
+  gap: 8px;
+  margin-top: 12px;
+}
+.canvas-light-brightness, .canvas-light-follow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.canvas-light-brightness input {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  accent-color: var(--oxlyc-accent);
+  cursor: pointer;
+}
+.canvas-light-brightness output {
+  width: 4ch;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+.canvas-light-follow label { cursor: pointer; }
+.canvas-light-follow [data-light-follow] {
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 1;
+  cursor: pointer;
+}
+.canvas-light-follow [data-light-follow]:disabled { cursor: not-allowed; }
+.canvas-light-follow button {
+  margin-left: auto;
+  padding: 4px 10px;
+  border: 1px solid var(--oxlyc-line);
+  border-radius: var(--oxlyc-radius-sm);
+  color: var(--oxlyc-ink-80);
+}
+@container (max-width: 306px) {
+  .canvas-light-grid button { gap: 5px; }
+  .canvas-light-thumbnail { width: 34px; height: 28px; }
+  .canvas-light-follow { flex-wrap: wrap; }
+}
+@container (max-width: 252px) {
+  .canvas-light-grid button { flex-direction: column; text-align: center; gap: 4px; }
+  .canvas-light-thumbnail { width: 100%; height: 24px; }
+}

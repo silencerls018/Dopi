@@ -8,10 +8,10 @@ import { useProjectCanvasStore } from '../../project/projectCanvasStore'
 export type CanvasAssistantTurn = {
   projectId: string
   canvasId: string
+  operationCanvasId?: string
   roleId: string
   threadId: string
   scope: string
-  petWire?: { nodeId: string; wireSide: 'left' | 'right' }
   codexSelection?: CodexTurnSelection
   assetFeedback?: import('../../../../electron/shared/canvasAssetFeedback').AssetFeedbackMode
   assetCard?: { id: string; directory: readonly Pick<import('../../dramaAssets/model').DramaAsset,
@@ -48,7 +48,9 @@ export function startCanvasAssistantTurn(turn: CanvasAssistantTurn, status: stri
   })
   const stopWatchingCanvas = useProjectCanvasStore.subscribe((state, previous) => {
     if (state.projectId !== turn.projectId || previous.projectId !== turn.projectId || state.canvases === previous.canvases) return
-    if (!state.canvases.some(canvas => canvas.id === turn.canvasId) && previous.canvases.some(canvas => canvas.id === turn.canvasId)) {
+    if (turn.operationCanvasId && !state.canvases.some(canvas => canvas.id === turn.operationCanvasId)) {
+      turn.cancel('目标画布已被移除，Dopi 已停止后续操作。请重新选择画布。')
+    } else if (!state.canvases.some(canvas => canvas.id === turn.canvasId) && previous.canvases.some(canvas => canvas.id === turn.canvasId)) {
       turn.cancel('发起这次请求的场次已删除，助手已停止后续操作。')
     }
   })

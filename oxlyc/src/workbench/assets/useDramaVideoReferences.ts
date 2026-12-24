@@ -114,9 +114,13 @@ export function withDramaVideoReferences(assets: AssetRef[], references: readonl
   const namedUrls = new Set(references.map(asset => asset.renderUrl))
   const lookup = createDramaVideoLookup(references.flatMap(ref => ref.dramaAsset || []))
   const localNames = new Set<string>()
+  const projectFiles = new Map<string, AssetRef>()
   const originals = assets.flatMap(asset => {
     if (!namedUrls.has(asset.renderUrl)) return [asset]
-    if (asset.source !== 'canvas') return []
+    if (asset.source !== 'canvas') {
+      projectFiles.set(asset.renderUrl, asset)
+      return []
+    }
     const match = lookup({ title: asset.name, result: { url: asset.renderUrl }, meta: {
       dramaAssetId: asset.dramaSource?.id, dramaDisplayName: asset.dramaSource?.displayName,
       canvasTitleOverride: asset.dramaSource?.canvasTitleOverride,
@@ -125,7 +129,12 @@ export function withDramaVideoReferences(assets: AssetRef[], references: readonl
     if (match.name === match.card.name) localNames.add(match.card.id)
     return [{ ...asset, name: match.name, dramaAsset: { ...match.card, aliases: match.aliases } }]
   })
-  return [...references.filter(ref => !localNames.has(ref.dramaAsset!.id)), ...originals]
+  // Named roles replace raw files in the picker, but their import dates still belong to the files.
+  const named = references.filter(ref => !localNames.has(ref.dramaAsset!.id)).map(ref => {
+    const file = projectFiles.get(ref.renderUrl)
+    return file ? { ...ref, createdAt: file.createdAt, updatedAt: file.updatedAt } : ref
+  })
+  return [...named, ...originals]
 }
 
 export function useCurrentVideoReferenceAssets(enabled = true) {

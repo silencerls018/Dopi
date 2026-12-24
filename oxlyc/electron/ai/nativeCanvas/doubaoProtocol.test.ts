@@ -12,6 +12,16 @@ describe('Doubao canvas text tool protocol', () => {
     for (const text of ['plain text', '{"content":"","tool_calls":[]}', '{"content":"","tool_calls":[{"name":"read","arguments":[] }]}', '{"content":"","tool_calls":[{"name":"shell","arguments":{}}]}'])
       expect(() => parseDoubaoCanvasDecision(text, tools)).toThrow()
   })
+  it('accepts plain chat without interpreting text or recovering malformed calls', () => {
+    for (const text of ['明月照山川。', '42', '```prompt\n海风，晴天。\n```'])
+      expect(parseDoubaoCanvasDecision(text, tools, false, true)).toEqual({ content: text, calls: [] })
+    for (const text of [' ', '{"content":"未闭合', '结果是\n{"tool_calls":[', '<tool_call>read()</tool_call>',
+      '先调用 oxlyc_canvas_run', '```json\n{"name":"read"\n```', '{"content":"继续","tool_calls":[{"name":"unknown","arguments":{}}]}'])
+      expect(() => parseDoubaoCanvasDecision(text, tools, false, true)).toThrow()
+    expect(() => parseDoubaoCanvasDecision('明月照山川。', tools, true, true)).toThrow()
+    expect(parseDoubaoCanvasDecision('{"content":"继续","tool_calls":[{"name":"read","arguments":{}}]}', tools, false, true)
+      .calls).toHaveLength(1)
+  })
   it('passes a standalone resource request to the breakdown host without executing any tool', () => {
     const body = '{"readBreakdownResource":["script/current","references/data"]}'
     expect(parseDoubaoCanvasDecision(body, tools, true)).toEqual({ content: body, calls: [] })

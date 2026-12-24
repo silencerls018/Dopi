@@ -3,9 +3,10 @@ import type { Components } from 'react-markdown'
 import { canvasNodeText } from '../../../../electron/capabilityCore/canvasNodeText'
 import { IconArrowUpRight, IconCheck, IconChevronRight, IconFileText, IconFolder, IconLoader2,
   IconMovie, IconMusic, IconPhoto, IconPlayerStopFilled, IconAlertCircle } from '@tabler/icons-react'
-import type { CanvasChatActivity } from '../../../../electron/shared/canvasChat'
+import { deliveredCanvasFile, type CanvasChatActivity } from '../../../../electron/shared/canvasChat'
 import { ASSET_PROMPT_REWRITE_TOOL } from '../../../../electron/shared/assetPromptRewriteTool'
 import { CANVAS_CHAT_ATTACHMENT_TOOL } from '../../../../electron/shared/canvasAttachments'
+import { CANVAS_FILE_PREFIX } from '../../../../electron/shared/assistantFiles'
 import { CANVAS_CREATIVE_SKILL_TOOL } from '../../../../electron/shared/canvasCreativeSkills'
 import { DRAMA_ANALYSIS_TOOL, DRAMA_OPEN_EVENT, dramaLibraryLink, dramaPromptPreviewLink, readDramaLibraryLink } from '../../../../electron/shared/dramaAnalysisTool'
 import { getDesktopActiveProjectId } from '../../../desktop/activeProject'
@@ -22,6 +23,8 @@ import { CanvasAssistantFile } from './CanvasAssistantFile'
 import { CanvasAssistantImage } from './CanvasAssistantImage'
 import { CanvasWritingChoice } from './CanvasWritingChoice'
 import { ShotBlockingPlanNotice } from './ShotBlockingPlanNotice'
+import { CanvasScriptNotice } from './CanvasScriptNotice'
+import { CANVAS_EDITION } from '../../../canvasEdition'
 import { DramaAnalysisDelivery } from './DramaAnalysisDelivery'
 import { shotQuestionSpec } from '../agent/pendingShotModelQuestion'
 import { requestCanvasChatFocusAfterSwitch } from './useCanvasChatFocus'
@@ -31,6 +34,7 @@ import { canvasToolReply, incompleteCanvasReply } from '../agent/canvasToolReply
 import { isCanvasWritingQuestion } from '../agent/canvasChatMessages'
 import { canvasPromptRemarkPlugin } from '../agent/canvasPromptBlocks'
 import { canvasWriterConflictMessage } from '../agent/canvasWriterConflictMessage'
+import { observeDeferredNodeMediaVisibility } from '../nodes/deferredNodeMediaQueue'
 import { activateCanvasChatReference, canvasReferenceAliases, canvasReferenceHref, canvasReferenceKey, canvasReferenceRemarkPlugin,
   FOCUS_CANVAS_CHAT_REFERENCE_EVENT, createCanvasChatReferenceSelector, uniqueCanvasReferences,
   type ResolvedCanvasChatReference } from '../agent/canvasChatReferences'
@@ -96,6 +100,13 @@ function ReferenceCard({ target }: { target: ResolvedCanvasChatReference }): JSX
   const result = target.node?.result
   const media = result?.type === 'image' || result?.type === 'video' ? result : undefined
   const mediaUrl = media?.url || media?.thumbnailUrl
+  const previewRef = React.useRef<HTMLSpanElement>(null)
+  const [visibleUrl, setVisibleUrl] = React.useState<string>()
+  // Native image lazy loading alone would still queue previews for the entire chat history.
+  React.useEffect(() => {
+    if (!mediaUrl) return
+    return observeDeferredNodeMediaVisibility(previewRef.current, () => setVisibleUrl(mediaUrl))
+  }, [mediaUrl])
   const liveStatus = target.node?.status === 'running' || target.node?.status === 'queued' ? '生成中 · 定位画布'
     : target.node?.status === 'error' ? '生成未完成 · 查看节点' : target.node?.status === 'recoverable' ? '待恢复 · 查看节点' : ''
   const label = target.unavailable || (target.destinationCanvasName && `前往 ${target.destinationCanvasName} · ${target.group ? '定位整组' : '定位节点'}`) || liveStatus || (target.group ? `${target.nodeIds.length} 个节点 · 定位整组`
@@ -106,8 +117,9 @@ function ReferenceCard({ target }: { target: ResolvedCanvasChatReference }): JSX
     title={target.unavailable ? `${target.label} · ${target.unavailable}` : `定位${target.destinationCanvasName || '当前画布'}的${target.group ? '分组' : '节点'}：${target.label}`}
     aria-label={`${target.unavailable ? '' : '定位 '}${target.label}${target.unavailable || target.destinationCanvasName ? `，${target.unavailable || target.destinationCanvasName}` : ''}`}
     data-reference-id={target.reference.id} data-reference-kind={target.reference.kind} onClick={() => locate(target)}>
-    <span className="canvas-chat__result-preview" aria-hidden="true">
-      {media && mediaUrl ? <AssetThumbnail url={mediaUrl} kind={media.url ? media.type as 'image' | 'video' : 'image'}
+    <span ref={previewRef} className="canvas-chat__result-preview" aria-hidden="true">
+      {media && mediaUrl ? <AssetThumbnail url={mediaUrl} profile="browserLarge" active={visibleUrl === mediaUrl}
+        kind={media.url ? media.type as 'image' | 'video' : 'image'}
         fallbackUrl={media.thumbnailUrl} className="canvas-chat__thumbnail" failureLabel="预览不可用" pendingLabel="加载预览…" />
         : previewText ? <span className="canvas-chat__text-preview">{previewText.slice(0, 130)}</span>
           : referenceIcon(target, target.group ? 26 : 23)}
@@ -158,8 +170,9 @@ function WritingReplyDetails({ children }: { children: React.ReactNode }) {
   </details>
 }
 
-export const CanvasAssistantMessage = React.memo(function CanvasAssistantMessage({ message, projectId, canvasId, pendingLabel, onQuestionReply, onQuestionFreeText, activeShotQuestionId, onRetry, attachmentReply, compact, questionLast }: {
+export const CanvasAssistantMessage = React.memo(function CanvasAssistantMessage({ message, projectId, canvasId, request, pendingLabel, onQuestionReply, onQuestionFreeText, activeShotQuestionId, onRetry, attachmentReply, compact, questionLast }: {
   message: WorkbenchAiMessage; projectId: string; canvasId: string; pendingLabel?: string
+  request?: WorkbenchAiMessage['canvasRequest']
   onQuestionReply?: (messageId: string, questionId: string, optionId: string) => void
   onQuestionFreeText?: () => void
   activeShotQuestionId?: string
@@ -173,8 +186,15 @@ export const CanvasAssistantMessage = React.memo(function CanvasAssistantMessage
     (message.canvasActivity ?? []).every(resourceRead)
   const [allResults, setAllResults] = React.useState(false)
   const activities = React.useMemo(() => (message.canvasActivity || []).filter(activity => !activity.kind), [message.canvasActivity])
+  // File actions come from completed host writes and survive an empty or interrupted final answer.
+  const deliveredFiles = React.useMemo(() => new Set(activities.flatMap(activity => {
+    const file = deliveredCanvasFile(activity)
+    return file?.projectId === projectId ? [CANVAS_FILE_PREFIX + file.fileName] : []
+  })), [activities, projectId])
   const dramaReceipts = activities.filter(activity => activity.toolName === DRAMA_ANALYSIS_TOOL && activity.status === 'done' && activity.dramaTaskId)
   const taskId = dramaReceipts.at(-1)?.dramaTaskId
+  const publishedTaskId = dramaReceipts.at(-1)?.dramaPublished ? taskId : undefined
+  const libraryTask = publishedTaskId ? undefined : taskId
   const deliveries = new Map(dramaReceipts.filter(activity => completedDramaReceipt(activity.message))
     .map(activity => [activity.dramaTaskId!, activity.message!]))
   const notices = (message.canvasActivity || []).filter(activity => activity.kind === 'notice')
@@ -213,16 +233,25 @@ export const CanvasAssistantMessage = React.memo(function CanvasAssistantMessage
     },
     a: ({ node, children, href, ...props }) => {
       const filePath = node?.properties['data-assistant-path']
+      if (typeof filePath === 'string' && deliveredFiles.has(filePath.replaceAll('\\', '/'))) return <>{children}</>
       if (typeof filePath === 'string') return <CanvasAssistantFile projectId={projectId} path={filePath} />
       const target = href ? byHref.get(href) : undefined
       const drama = readDramaLibraryLink(href, projectId)
-      if (drama) return <button type="button" className="text-oxlyc-accent underline" onClick={() => window.dispatchEvent(new CustomEvent(DRAMA_OPEN_EVENT, { detail: drama }))}>{children}</button>
+      if (drama) {
+        const detail = publishedTaskId && drama.taskId === publishedTaskId ? { projectId } : drama
+        return <button type="button" className="text-oxlyc-accent underline" onClick={() => window.dispatchEvent(new CustomEvent(DRAMA_OPEN_EVENT, { detail }))}>{children}</button>
+      }
       return target ? <ReferenceChip target={target}>{children}</ReferenceChip>
         : <a {...props} href={href} className="text-oxlyc-accent underline underline-offset-2 [overflow-wrap:anywhere]" target="_blank" rel="noreferrer">{children}</a>
     },
-  }), [byHref, projectId])
+  }), [byHref, projectId, publishedTaskId, deliveredFiles])
   const activeActivity = pending ? [...activities].reverse().find(activity => activity.status === 'running') : undefined
   const errors = activities.filter(activity => activity.status === 'error').length
+  const blocked = [...new Set(activities.flatMap(step => step.blockedByDopi && step.status === 'error' && step.message ? [step.message] : []))]
+  const unreturned = message.status === 'error' && message.content.trim() === incompleteCanvasReply
+  const scopeHint = request?.independent
+    ? '独立任务未读取画布。请贴原文或指定节点。'
+    : '助手没返回正文，请核对执行记录后重发。'
   const shown = allResults ? resolved : resolved.slice(0, 6)
   const writerConflict = message.status === 'error' ? canvasWriterConflictMessage(message.content) : undefined
   const reply = React.useMemo(() => canvasToolReply(writerConflict ?? message.content, pending), [message.content, pending, writerConflict])
@@ -240,16 +269,22 @@ export const CanvasAssistantMessage = React.memo(function CanvasAssistantMessage
   const incomplete = reply.unfinished && !pending && message.status !== 'cancelled'
   const foldQuestionReply = !hasWritingCard && questions.length === 1 && !!questions[0].question?.answer && !resolved.length && !taskId
     && !incomplete && !errors && !message.truncated && message.status !== 'error' && message.status !== 'cancelled'
-  const replyBody = hasContent && <div className="canvas-chat__body"><OxlycMarkdown compact components={components} remarkPlugins={remarkPlugins}>{reply.text}</OxlycMarkdown></div>
+  const replyBody = hasContent && !unreturned && <div className="canvas-chat__body"><OxlycMarkdown compact components={components} remarkPlugins={remarkPlugins}>{reply.text}</OxlycMarkdown></div>
   return <article className="canvas-chat__message" data-role="assistant" data-message-id={message.id}>
     {!compact && <OxlycIdentityRow />}
     {Array.from(deliveries, ([id, receipt]) => <DramaAnalysisDelivery key={id} projectId={projectId} taskId={id} receipt={receipt}/>)}
     {activities.some(activity => activity.promptPreview) && !reply.text.includes(dramaPromptPreviewLink(projectId)) &&
       <button type="button" className="canvas-chat__question-custom" onClick={() => window.dispatchEvent(new CustomEvent(DRAMA_OPEN_EVENT, { detail: { projectId, openRewrite: true } }))}>查看候选提示词</button>}
-    {taskId && !reply.text.includes(dramaLibraryLink(projectId, taskId)) &&
-      <button type="button" className="canvas-chat__question-custom" onClick={() => window.dispatchEvent(new CustomEvent(DRAMA_OPEN_EVENT, { detail: { projectId, taskId } }))}>打开全剧资产库</button>}
+    {taskId && !reply.text.includes(dramaLibraryLink(projectId, libraryTask)) &&
+      <button type="button" className="canvas-chat__question-custom" onClick={() => window.dispatchEvent(new CustomEvent(DRAMA_OPEN_EVENT, { detail: { projectId, taskId: libraryTask } }))}>打开全剧资产库</button>}
     {message.attachments?.length ? <AttachmentRail attachments={message.attachments} readOnly /> : null}
-    {notices.map(notice => legacyWritingNotice(notice) ? (hasWritingCard ? null :
+    {blocked.length ? <div className="canvas-chat__notice canvas-chat__scope-notice" role="note">
+      <strong>Dopi 操作提示</strong>
+      {blocked.map(reason => <p key={reason}>{reason}</p>)}
+    </div> : unreturned && <div className="canvas-chat__notice canvas-chat__scope-notice" role="note">{scopeHint}</div>}
+    {notices.map(notice => notice.scriptReceipt && !CANVAS_EDITION
+      ? <CanvasScriptNotice key={notice.id} projectId={projectId} receipt={notice.scriptReceipt} label={notice.label} />
+      : legacyWritingNotice(notice) ? (hasWritingCard ? null :
       <details key={notice.id} className="canvas-chat__notice writing-choice__history">
         <summary>查看旧版写词选项</summary>
         <p>{notice.message?.replace('？', '？\n').replaceAll('、', '\n').replace('。请回复名称', '\n请回复名称')}</p>
@@ -299,6 +334,9 @@ export const CanvasAssistantMessage = React.memo(function CanvasAssistantMessage
     </details> : null}
     {foldWritingText && hasContent && !pending && <WritingReplyDetails>{replyBody}</WritingReplyDetails>}
     {!showReplyFirst && !foldQuestionReply && !foldWritingText && replyBody}
+    {deliveredFiles.size > 0 && <div className="mt-2 flex flex-wrap gap-2">
+      {Array.from(deliveredFiles, path => <CanvasAssistantFile key={path} projectId={projectId} path={path} />)}
+    </div>}
     {incomplete && <p>{incompleteCanvasReply}</p>}
     {resolved.length ? <section className="canvas-chat__results" aria-label="本轮画布结果">
       <div className="canvas-chat__results-heading"><span>画布结果 <span>· {resolved.length}</span></span></div>

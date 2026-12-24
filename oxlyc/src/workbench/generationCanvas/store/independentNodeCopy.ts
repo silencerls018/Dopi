@@ -25,6 +25,18 @@ const settings = new Set([
 function copyMeta(node: GenerationCanvasNode, categoryId: string): Row {
   const source = node.meta ?? {}
   const meta = Object.fromEntries(Object.entries(source).filter(([key]) => settings.has(key)))
+  const eleven = source.elevenLabs as { capability?: string; name?: string } | undefined
+  if ((source.modelVendor || source.vendor) === 'elevenlabs' && eleven?.capability === 'music') {
+    meta.elevenLabs = { id: source.modelKey, name: eleven.name, capability: 'music' }
+    for (const key of [
+      'music_length_ms', 'music_auto_length', 'music_avoid', 'music_context', 'music_seed', 'music_response', 'music_private',
+      'music_bridge_ms', 'edit_direction', 'with_waveform_visual', 'with_timestamps', 'sign_with_c2pa', 'respect_sections_durations',
+      'video_tags', 'add_sfx', 'separate_tracks', 'use_audio_as_reference', 'video_music_format', 'store_for_inpainting',
+    ]) {
+      if (['string','number','boolean'].includes(typeof source[key])) meta[key] = source[key]
+    }
+    if (source.music_arrangement) meta.music_arrangement = JSON.parse(JSON.stringify(source.music_arrangement))
+  }
   // Model-specific scalars are declared separately from slots for media and references.
   for (const mode of archetypeForNode(node)?.modes ?? []) {
     for (const { key } of mode.params) {

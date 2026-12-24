@@ -13,6 +13,7 @@ export type DeleteAssetResultOutcome = {
   removedResultCount: number
   deletedFileCount: number
   failedFileCount: number
+  failedAssetIds?: string[]
 }
 
 const deletionQueues = new Map<string, Promise<void>>()
@@ -174,7 +175,15 @@ export function deleteAssetResult(
 /** The asset browser is the only entry point whose dialog explicitly authorizes project-wide cleanup. */
 export function deleteConfirmedLibraryAsset(asset: AssetRef, projectId: string): Promise<DeleteAssetResultOutcome> {
   return serializeProjectDeletion(projectId, async () => {
-    const { deleteLibraryFile } = await import('./confirmedAssetDeletion')
-    return deleteLibraryFile(asset, projectId)
+    const { deleteLibraryFiles } = await import('./confirmedAssetDeletion')
+    return deleteLibraryFiles([asset], projectId)
+  })
+}
+
+export function deleteConfirmedAudioBatch(assets: AssetRef[], projectId: string, canvasId: string) {
+  return serializeProjectDeletion(projectId, async () => {
+    const { deleteLibraryFiles } = await import('./confirmedAssetDeletion')
+    if (useProjectCanvasStore.getState().activeCanvasId !== canvasId) throw new Error('Canvas changed during deletion')
+    return deleteLibraryFiles(assets, projectId)
   })
 }

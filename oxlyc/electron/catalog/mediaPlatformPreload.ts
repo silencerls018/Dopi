@@ -1,0 +1,105 @@
+import type { IpcRenderer } from "electron";
+import type { LibtvCanvasMutation } from './libtvCanvasContract';
+
+export function createMediaPlatformBridge(ipcRenderer: IpcRenderer) {
+  return {
+    dreamina: {
+      status: () => ipcRenderer.invoke("oxlyc:dreamina:status"),
+      loginStart: () => ipcRenderer.invoke("oxlyc:dreamina:login-start"),
+      loginPoll: (deviceCode: string) => ipcRenderer.invoke("oxlyc:dreamina:login-poll", deviceCode),
+      logout: () => ipcRenderer.invoke("oxlyc:dreamina:logout"),
+      install: () => ipcRenderer.invoke("oxlyc:dreamina:install"),
+    },
+    tapnow: {
+      status: () => ipcRenderer.invoke('oxlyc:tapnow:status'),
+      login: (site: 'media' | 'ai') => ipcRenderer.invoke('oxlyc:tapnow:login', site),
+      refresh: () => ipcRenderer.invoke('oxlyc:tapnow:refresh'),
+      cancel: () => ipcRenderer.invoke('oxlyc:tapnow:cancel'),
+      disconnect: () => ipcRenderer.invoke('oxlyc:tapnow:disconnect'),
+    },
+    libtvMcp: {
+      status: () => ipcRenderer.invoke('oxlyc:libtv-mcp:status'),
+      loginStart: () => ipcRenderer.invoke('oxlyc:libtv-mcp:login'),
+      cancelLogin: () => ipcRenderer.invoke('oxlyc:libtv-mcp:cancel-login'),
+      setEnabled: (enabled: boolean) => ipcRenderer.invoke('oxlyc:libtv-mcp:set-enabled', enabled),
+      logout: () => ipcRenderer.invoke('oxlyc:libtv-mcp:logout'),
+    },
+    creativeMedia: {
+      status: (p: import('./creativeMediaContract').CreativeProvider) => ipcRenderer.invoke('oxlyc:creative:status', p),
+      login: () => ipcRenderer.invoke('oxlyc:creative:login'),
+      saveKey: (p: import('./creativeMediaContract').CreativeProvider, key: string) => ipcRenderer.invoke('oxlyc:creative:key', p, key),
+      disconnect: (p: import('./creativeMediaContract').CreativeProvider) => ipcRenderer.invoke('oxlyc:creative:disconnect', p),
+      sync: (p: import('./creativeMediaContract').CreativeProvider) => ipcRenderer.invoke('oxlyc:creative:sync', p),
+      projects: (id: string) => ipcRenderer.invoke('oxlyc:creative:projects', id),
+      select: (input: import('./creativeMediaContract').CreativeSelection) => ipcRenderer.invoke('oxlyc:creative:select', input),
+      createProject: (input: import('./canvasCreation').CanvasCreationInput) => ipcRenderer.invoke('oxlyc:creative:create-project', input),
+      open: (p: import('./creativeMediaContract').CreativeProvider, projectId?: string, jobId?: string) => ipcRenderer.invoke('oxlyc:creative:open', p, projectId, jobId),
+      jobs: (p: import('./creativeMediaContract').CreativeProvider, id: string) => ipcRenderer.invoke('oxlyc:creative:jobs', p, id),
+      confirmPlan: (projectId: string, jobId: string, scope: string) => ipcRenderer.invoke('oxlyc:creative:confirm', projectId, jobId, scope),
+    },
+    mediaCli: {
+      status: (p: import('./mediaCliContract').MediaCliProvider) => ipcRenderer.invoke('oxlyc:media-cli:status', p),
+      install: (p: import('./mediaCliContract').MediaCliProvider) => ipcRenderer.invoke('oxlyc:media-cli:install', p),
+      login: (p: import('./mediaCliContract').MediaCliProvider) => ipcRenderer.invoke('oxlyc:media-cli:login', p),
+      logout: (p: import('./mediaCliContract').MediaCliProvider) => ipcRenderer.invoke('oxlyc:media-cli:logout', p),
+      syncModels: (p: import('./mediaCliContract').MediaCliProvider) => ipcRenderer.invoke('oxlyc:media-cli:sync', p),
+      canvases: (p: import('./mediaCliContract').MediaCliProvider, id: string, space?: string) => ipcRenderer.invoke('oxlyc:media-cli:canvases', p, id, space),
+      selectCanvas: (p: import('./mediaCliContract').MediaCliProvider, input: import('./mediaCliContract').MediaCliSelection) => ipcRenderer.invoke('oxlyc:media-cli:select', p, input),
+      createCanvas: (p: import('./mediaCliContract').MediaCliProvider, input: import('./mediaCliContract').MediaCliCreate) => ipcRenderer.invoke('oxlyc:media-cli:create', p, input),
+      openCanvas: (p: import('./mediaCliContract').MediaCliProvider, input: import('./mediaCliContract').MediaCliSelection) => ipcRenderer.invoke('oxlyc:media-cli:open', p, input),
+    },
+    updream: {
+      status: () => ipcRenderer.invoke('oxlyc:updream:status'),
+      install: () => ipcRenderer.invoke('oxlyc:updream:install'),
+      login: (input: import('./updreamContract').UpdreamLoginInput) => ipcRenderer.invoke('oxlyc:updream:login', input),
+      openKeyPage: () => ipcRenderer.invoke('oxlyc:updream:open-key-page'),
+      logout: () => ipcRenderer.invoke('oxlyc:updream:logout'),
+      syncModels: () => ipcRenderer.invoke('oxlyc:updream:sync-models'),
+      canvases: (projectId: string) => ipcRenderer.invoke('oxlyc:updream:canvases', projectId),
+      selectCanvas: (input: import('./updreamContract').UpdreamCanvasInput) => ipcRenderer.invoke('oxlyc:updream:canvas-select', input),
+      createCanvas: (input: import('./updreamContract').UpdreamCanvasInput) => ipcRenderer.invoke('oxlyc:updream:canvas-create', input),
+      openCanvas: (input: import('./updreamContract').UpdreamCanvasInput) => ipcRenderer.invoke('oxlyc:updream:canvas-open', input),
+    },
+    oiioii: {
+      status: () => ipcRenderer.invoke('oxlyc:oiioii:status'),
+      install: () => ipcRenderer.invoke('oxlyc:oiioii:install'),
+      login: () => ipcRenderer.invoke('oxlyc:oiioii:login'),
+      logout: () => ipcRenderer.invoke('oxlyc:oiioii:logout'),
+      syncModels: () => ipcRenderer.invoke('oxlyc:oiioii:sync-models'),
+      canvases: (projectId: string) => ipcRenderer.invoke('oxlyc:oiioii:canvases', projectId),
+      selectCanvas: (input: import('./oiioiiContract').OiioiiCanvasInput) => ipcRenderer.invoke('oxlyc:oiioii:canvas-select', input),
+      createCanvas: (input: import('./oiioiiContract').OiioiiCanvasInput) => ipcRenderer.invoke('oxlyc:oiioii:canvas-create', input),
+      openCanvas: (input: import('./oiioiiContract').OiioiiCanvasInput) => ipcRenderer.invoke('oxlyc:oiioii:canvas-open', input),
+    },
+    libtv: {
+      video: {
+        models: () => ipcRenderer.invoke('oxlyc:libtv:video-models'),
+        start: (input: import('./libtvVideoContract').LibtvVideoInput) => ipcRenderer.invoke('oxlyc:libtv:video-start', input),
+        get: (input: { requestId: string; projectId: string }) => ipcRenderer.invoke('oxlyc:libtv:video-get', input),
+      },
+      canvases: {
+        list: () => ipcRenderer.invoke('oxlyc:libtv:canvases'),
+        create: (input: LibtvCanvasMutation) => ipcRenderer.invoke('oxlyc:libtv:canvas-create', input),
+        select: (input: LibtvCanvasMutation) => ipcRenderer.invoke('oxlyc:libtv:canvas-select', input),
+        rename: (input: LibtvCanvasMutation) => ipcRenderer.invoke('oxlyc:libtv:canvas-rename', input),
+        open: (input: LibtvCanvasMutation) => ipcRenderer.invoke('oxlyc:libtv:canvas-open', input),
+      },
+      status: () => ipcRenderer.invoke("oxlyc:libtv:status"),
+      diagnostics: () => ipcRenderer.invoke('oxlyc:libtv:diagnostics'),
+      syncModels: (force?: boolean) => ipcRenderer.invoke("oxlyc:libtv:sync-models", force),
+      install: () => ipcRenderer.invoke("oxlyc:libtv:install"),
+      loginStart: () => ipcRenderer.invoke("oxlyc:libtv:login-start"),
+      logout: () => ipcRenderer.invoke("oxlyc:libtv:logout"),
+    },
+    sixhome: {
+      restore: () => ipcRenderer.invoke("oxlyc:sixhome:restore"),
+      syncModels: () => ipcRenderer.invoke("oxlyc:sixhome:sync-models"),
+      status: () => ipcRenderer.invoke("oxlyc:sixhome:status"),
+      login: (input: { username: string; password: string; remember?: boolean }) =>
+        ipcRenderer.invoke("oxlyc:sixhome:login", input),
+      logout: () => ipcRenderer.invoke("oxlyc:sixhome:logout"),
+      setConnectionMode: (mode: 'http' | 'browser') =>
+        ipcRenderer.invoke("oxlyc:sixhome:connection-mode", mode),
+    },
+  };
+}

@@ -1,5 +1,5 @@
 import React from 'react'
-import { FilmKitten } from './FilmKitten'
+import { KittenSprite } from './KittenSprite'
 import type { PlasmaPose } from './usePetPlasma'
 import './petPlasmaReaction.css'
 
@@ -70,7 +70,7 @@ export function PetPlasmaReaction({ pose }: { pose?: PlasmaPose }) {
   return <>
     {pose === 'spark' && <HairSpark />}
     {pose === 'stroke' && <DressCollar />}
-    <span data-cat-cradle="" aria-hidden="true">{held && <FilmKitten pose="cuddle" />}</span>
+    <span data-cat-cradle="" aria-hidden="true">{held && <KittenSprite pose="cuddle" />}</span>
     {pose === 'stroke' && <CradlingArms />}
   </>
 }

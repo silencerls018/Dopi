@@ -1,7 +1,7 @@
 import { petLanding, type PetPoint } from './petPaths'
 import { createShuffleBag } from './petShuffle'
 import { roamTarget } from './petRoam'
-import { distance, PET_SIZE, type Garden } from './petStage'
+import { distance, type Garden } from './petStage'
 import type { Beat } from './petStories'
 import { petRoute } from './petVisitPath'
 import type { PetWorkCue, PetWorkPhase } from './petWork'
@@ -23,8 +23,8 @@ const classic: Record<Action, Beat['pose']> = {
   sort: 'print', tune: 'study', ask: 'ask', oops: 'pout', gift: 'proud', happy: 'beam',
 }
 type Scene = [Action, number, Beat['effect']?][]
-// Each beat changes the entire illustration. Hold the prop while the rig
-// animates the hands and face, then advance to the next part of the routine.
+// Each beat selects a complete illustration. Keep the hands and props
+// registered while the separate accent plays, then advance the routine.
 const scenes = {
   daydream: [['ponder', 2900], ['spark', 2100], ['ponder', 2500]],
   idea: [['read', 2650], ['ponder', 2750], ['spark', 2200]],
@@ -72,13 +72,18 @@ const stillCue: Partial<Record<PetWorkCue, Action>> = {
   control: 'search', edit: 'search', scenes: 'read', remove: 'search',
 }
 
+export function workSequence(name: keyof typeof scenes, extraMs = 0): WorkBeat[] {
+  const scene: Scene = scenes[name]
+  return scene.map(([action, ms, effect]) => ({ pose: classic[action], action, ms: ms + extraMs, effect }))
+}
+
 export function createWorkMoves(random = Math.random) {
   const groups = busyGroups.map(group => createShuffleBag<keyof typeof scenes>(group, random))
   const nextGroup = createShuffleBag(groups, random)
   const scriptScene = createShuffleBag(['idea', 'review', 'notes', 'pair', 'plan', 'compare'] as const, random)
   function busyScene() {
     const nextRoutine = nextGroup()
-    return scenes[nextRoutine()]
+    return nextRoutine()
   }
   return (phase: PetWorkPhase, round: number, reduced: boolean, cue?: PetWorkCue): WorkBeat[] => {
     if (phase === 'idle') return reduced ? [conversation[0][0]] : conversation[round % conversation.length]
@@ -88,9 +93,9 @@ export function createWorkMoves(random = Math.random) {
     }
     // Waiting, success and failure are signals to the user. They never enter
     // the busy pool or consume a turn in it.
-    const scene: Scene = phase === 'waiting' ? (round % 2 ? scenes.listen : scenes.ask)
-      : phase === 'done' ? scenes.deliver : phase === 'error' ? scenes.help : cue === 'script' ? scenes[scriptScene()] : busyScene()
-    return scene.map(([action, ms, effect]) => ({ pose: classic[action], action, ms: cue === 'script' ? ms + 650 : ms, effect }))
+    const scene = phase === 'waiting' ? (round % 2 ? 'listen' : 'ask')
+      : phase === 'done' ? 'deliver' : phase === 'error' ? 'help' : cue === 'script' ? scriptScene() : busyScene()
+    return workSequence(scene, cue === 'script' ? 650 : 0)
   }
 }
 
@@ -108,20 +113,22 @@ export function workDestination(field: Garden, feet: PetPoint, round: number, ro
 export function knockPath(field: Garden, feet: PetPoint, pointer: PetPoint) {
   const { width, height, bounds } = field
   if (!(pointer.x >= 0 && pointer.x <= width && pointer.y >= 0 && pointer.y <= height)) return []
-  const center = { x: pointer.x, y: pointer.y + PET_SIZE / 2 }
+  const radius = field.size / 2
+  const clearance = radius + 9, reach = radius + 27
+  const center = { x: pointer.x, y: pointer.y + radius }
   const blocks = [...field.blocks, {
-    left: center.x - 58, right: center.x + 58, top: center.y - 58, bottom: center.y + 58,
+    left: center.x - clearance, right: center.x + clearance, top: center.y - clearance, bottom: center.y + clearance,
   }]
-  const room = { ...bounds, left: 178, right: width - 178, top: 214 }
+  const room = { ...bounds, left: 178, right: width - 178, top: Math.max(214, bounds.top) }
   const inward = pointer.x < width / 2 ? 1 : -1
   const goals: { point: PetPoint; score: number }[] = []
   for (const area of [room, bounds]) {
     for (const side of [inward, -inward]) {
-      const point = petLanding(area, blocks, { x: center.x + side * 76, y: center.y })
+      const point = petLanding(area, blocks, { x: center.x + side * reach, y: center.y })
       if (!point || goals.some(g => distance(g.point, point) < 1)) continue
       const gap = distance(center, point)
       // Keep the reaching hand level with the pointer when both sides fit.
-      const score = Math.abs(gap - 76) + Math.abs(point.y - center.y) * .3 + (area === room ? 0 : 48)
+      const score = Math.abs(gap - reach) + Math.abs(point.y - center.y) * .3 + (area === room ? 0 : 48)
       if (gap <= 264) goals.push({ point, score })
     }
   }

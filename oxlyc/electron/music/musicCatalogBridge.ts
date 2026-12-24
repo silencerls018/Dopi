@@ -1,3 +1,4 @@
+import { isCatalogVendorConnected } from '../shared/catalogVendorConnection';
 import { readCatalog } from '../catalog/catalogStore';
 import { syncMusicCredentialToCatalog } from '../catalog/elevenLabsCatalog';
 import { refreshElevenLabsModels } from '../catalog/elevenLabsRemote';
@@ -13,7 +14,7 @@ export function importSavedMusicApi(): Promise<void> {
 export function musicCatalogSettingsView(): MusicSettingsView {
   const view = musicSettingsView(), state = readCatalog();
   const vendor = state.vendors.find(v => v.key === ELEVENLABS_VENDOR);
-  return { ...view, catalogConnected: Boolean(vendor?.enabled && vendor.hasApiKey),
+  return { ...view, musicConnection: state.elevenConnection?.mode, catalogConnected: Boolean(vendor && isCatalogVendorConnected(vendor)),
     musicModels: state.models.filter(m => m.vendorKey === ELEVENLABS_VENDOR && record(record(m.meta).elevenLabs).capability === 'music')
       .map(m => ({ value: m.modelKey, label: m.modelKey })) };
 }
@@ -33,6 +34,8 @@ export async function saveMusicAndSyncCatalog(value: MusicSettingsUpdate): Promi
   });
   try {
     if (syncError) throw syncError;
+    if (readCatalog().elevenConnection?.mode === 'cli') return { ...musicCatalogSettingsView(),
+      catalogMessage: '设置已保存。当前选择的是 CLI，保存或移除密钥不会切换通道。' };
     const result = value.elevenLabsApiKey?.trim() ? await refreshElevenLabsModels() : null;
     const view = musicCatalogSettingsView();
     return { ...view, catalogMessage: result?.message || (view.catalogConnected ? '已保存；音乐 API 已同步到模型接入。' : '音乐设置已保存。') };

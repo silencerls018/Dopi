@@ -4,10 +4,20 @@ import { getGenerationNodeExecutionKind } from '../model/generationNodeKinds'
 import { sortEdgesByOrder } from '../model/graphOps'
 import { docToPlainText } from './textActions'
 import { linkedMarkdownPromptForTarget, selectedLinkedMarkdownPrompt } from '../model/linkedMarkdownPrompts'
+import { elevenLabsPurpose } from '../../../../electron/catalog/elevenLabsSchema'
+import { elevenAudioMode } from '../../../../electron/catalog/elevenLabsMusicPlan'
 
 type TextPromptContext = {
   nodes?: readonly GenerationCanvasNode[]
   edges?: readonly GenerationCanvasEdge[]
+}
+
+/** Keep spend estimates and execution consistent. Arrangement and extraction have no prompt input. */
+export function withMusicTextPrompts(node: GenerationCanvasNode, context?: TextPromptContext) {
+  if (elevenLabsPurpose(node.meta) !== 'music') return node
+  const mode = elevenAudioMode(node.meta, 'music')
+  return ['music', 'reference_music', 'inpaint', 'video_music'].includes(mode)
+    ? withConnectedTextPrompts(node, context) : { ...node, prompt: '' }
 }
 
 function textNodePlainContent(node: GenerationCanvasNode, target?: GenerationCanvasNode): string {

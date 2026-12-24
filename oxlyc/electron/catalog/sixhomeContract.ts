@@ -198,6 +198,7 @@ export type SixhomeModel = {
    * 注意：这是**提示**上限——线上槽位照样能加到 10 段，只是提示"请改用 2.5"（前端只提示不拦）。
    */
   audioCap: number;
+  imageCap?: number;
 };
 
 const range = (from: number, to: number): number[] => {
@@ -354,8 +355,7 @@ export type SixhomeSubmitInput = {
  * 字段与线上 #addform 完全一致：referenceImages 是**按槽位顺序的 fileId 数组 JSON**，
  * audio1/audio2/audio3 是前 3 段，audioExtra 是第 4 段起（线上 syncAudioExtra 的口径）。
  */
-export function buildSixhomeSubmitForm(input: SixhomeSubmitInput): Record<string, string> {
-  const model = sixhomeModelByKey(input.modelKey);
+export function buildSixhomeSubmitForm(input: SixhomeSubmitInput, model = sixhomeModelByKey(input.modelKey)): Record<string, string> {
   const quality = model.qualities.includes(input.quality) ? input.quality : model.qualities[0];
   const aspectRatio = model.aspectRatios.includes(input.aspectRatio)
     ? input.aspectRatio

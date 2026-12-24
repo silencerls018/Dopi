@@ -1,0 +1,81 @@
+.pet-romp-hair,
+.pet-romp-face {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+  user-select: none;
+}
+.pet-character:has(> .pet-romp-hair) { isolation: isolate; }
+.pet-romp-hair { z-index: -1; }
+.pet-romp-face { z-index: 1; }
+[data-canvas-pet][data-left] :is(.pet-romp-hair, .pet-romp-face) { transform: scaleX(-1); }
+/* Follow the visible cell, including the frame held while a new sheet decodes. */
+.canvas-pet-sprite:is([data-pose="pout"], [data-pose="giggle"]) ~ .pet-romp-face .pet-romp-smudges {
+  transform: translate(2.8px, .9px);
+}
+.canvas-pet-sprite:is([data-pose="carry"], [data-pose="wink"]) ~ .pet-romp-face .pet-romp-smudges {
+  transform: translate(0, -2.7px);
+}
+.canvas-pet-sprite[data-pose="flail"] ~ .pet-romp-face .pet-romp-smudges {
+  transform: translate(2px, 6px) scale(.92, .86);
+}
+.canvas-pet-sprite[data-pose="land"] ~ :is(.pet-romp-hair, .pet-romp-face) { translate: 0 15px; }
+.canvas-pet-sprite[data-pose="flail"] ~ .pet-romp-hair .pet-romp-flyaways { translate: -3px 2px; }
+.pet-romp-flyaways { transform-origin: 49px 36px; }
+.pet-romp-fringe { transform-origin: 49px 7px; }
+.pet-romp-hanky { transform-origin: 50px 54px; translate: 0 1.3px; }
+.pet-romp-temper { transform-origin: 77px 11px; }
+.pet-romp-steam { transform-origin: 20px 31px; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .pet-romp-flyaways { animation: romp-frizz .64s ease-out both; }
+  .pet-romp-fringe { animation: romp-cowlick .83s ease-out both; }
+  .pet-romp-temper { animation: romp-huff .52s ease-in-out 3; }
+  .pet-romp-steam { animation: romp-sigh .72s ease-out 2 both; }
+  .pet-romp-love { animation: romp-drift 1.32s ease-out 2 both; }
+  .pet-romp-love-1 { animation-delay: .24s; }
+  .pet-romp-love-2 { animation-delay: .47s; }
+  .pet-romp-hanky { animation: romp-wipe 1.36s ease-in-out both; }
+  [data-romp-effect="scrub"] .pet-romp-paw { animation: romp-clean .22s .18s ease-out forwards; }
+  [data-romp-effect="scrub"] .pet-romp-mud { animation: romp-clean .24s .48s ease-out forwards; }
+}
+@keyframes romp-frizz {
+  0% { transform: scale(.6); }
+  19% { transform: scale(1.09, 1.13); }
+  42% { transform: scale(.95, .92) rotate(-3deg); }
+  65% { transform: scale(1.02) rotate(2deg); }
+}
+@keyframes romp-cowlick {
+  0% { transform: scale(.5); }
+  27% { transform: rotate(-12deg); }
+  51% { transform: rotate(7deg); }
+  74% { transform: rotate(-4deg); }
+}
+@keyframes romp-huff {
+  0% { transform: scale(.78); }
+  30% { transform: scale(1.2) rotate(-9deg); }
+  64% { transform: scale(.9) rotate(6deg); }
+}
+@keyframes romp-sigh {
+  0% { opacity: 0; transform: scale(.36); }
+  33% { opacity: .95; transform: scale(1); }
+  100% { opacity: 0; transform: translate(-4px,-8px) scale(1.1); }
+}
+@keyframes romp-drift {
+  0% { opacity: 0; transform: scale(.4); }
+  23% { opacity: 1; transform: translate(1px,-2px) scale(1.08); }
+  63% { opacity: .98; transform: translate(-1px,-8px); }
+  100% { opacity: 0; transform: translate(2px,-17px) scale(.76); }
+}
+@keyframes romp-wipe {
+  0%, 100% { transform: translateY(9px) scale(.5); opacity: 0; }
+  12%, 84% { opacity: 1; }
+  22% { transform: translate(-5px,-1px) rotate(-9deg); }
+  42% { transform: translate(4px,-2px) rotate(10deg); }
+  59% { transform: translate(-4px,0) rotate(-5deg); }
+  77% { transform: translate(3px,-1px) rotate(5deg); }
+}
+@keyframes romp-clean { to { opacity: 0; } }

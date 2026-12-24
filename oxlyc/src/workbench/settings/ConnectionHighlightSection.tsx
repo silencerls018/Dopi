@@ -1,5 +1,5 @@
 import { useId, useState, type CSSProperties } from 'react'
-import { IconBolt, IconCheck, IconMovie, IconPalette, IconTypography, IconPlayerPlayFilled } from '@tabler/icons-react'
+import { IconCheck, IconTypography, IconPlayerPlayFilled } from '@tabler/icons-react'
 import { useTranslation } from 'react-i18next'
 import { DesignSwitch } from '../../design/forms'
 import { CanvasEdgeRaster } from '../generationCanvas/components/CanvasEdgeRaster'
@@ -8,14 +8,15 @@ import { ConnectionThemeFrame } from '../generationCanvas/components/ConnectionT
 import { isDecoratedStyle, linkAccent } from '../generationCanvas/components/connectionThemes'
 import { useFlowPaused } from '../generationCanvas/components/useFlowPaused'
 import { AppearanceSpeed } from './AppearanceSpeed'
+import { FlowGlyph } from './FlowGlyph'
 import { AppearanceLandscape } from './AppearanceLandscape'
 import {
   CONNECTION_HIGHLIGHT_COLORS, CONNECTION_STYLES,
   REVEAL_DELAYS, useConnectionRevealDelay, setConnectionRevealDelay,
-  FLOW_STYLES, FLOW_COLORS,
+  FLOW_STYLES, FLOW_COLORS, type FlowStyle,
   useFlowColor, setFlowColor, useFlowStyle, setFlowStyle,
   useConnectionStyle, setConnectionStyle, type ConnectionStyle,
-  setConnectionEdition, useFilmInteraction, setFilmInteraction,
+  useFilmInteraction, setFilmInteraction,
   connectionHighlightColorValue,
   connectionHighlightDurationSeconds,
   connectionHighlightEnabled,
@@ -33,46 +34,8 @@ const previewEdges = [38, 119].map((startY, i) => ({
   curve: { startX: 84, startY, endX: 198, endY: 80, bend: 54 },
 }))
 
-// The preview raster uses a 300-unit viewport. Keep the metal contacts
-// registered to the same geometry as the arc at every settings width.
-const filmCurve = { startX: 24, startY: 57, endX: 276, endY: 42, bend: 94 }
-const filmPreview = [{
-  id: 'film-preview', active: false, incident: true,
-  curve: filmCurve,
-}]
-
-function FilmSettings({ paused }: { paused: boolean }) {
-  const { t } = useTranslation()
-  const id = useId()
-  const interaction = useFilmInteraction()
-  return <>
-    <div className="appearance-links__film">
-      <CanvasEdgeRaster preview edges={filmPreview} art="plasmaFilm"
-        highlight={linkAccent('plasmaFilm', 'currentColor')} strong />
-      <span className="appearance-links__terminal" aria-hidden="true"
-        style={{ left: `${filmCurve.startX / 3}%`, top: `${filmCurve.startY}%` }} />
-      <span className="appearance-links__terminal" aria-hidden="true"
-        style={{ left: `${filmCurve.endX / 3}%`, top: `${filmCurve.endY}%` }} />
-      <div className="appearance-links__film-name text-caption">
-        <IconBolt size={15} stroke={1.7} aria-hidden="true" />
-        {t('settings.general.connectionStyles.plasma')}
-      </div>
-    </div>
-    <div className="mt-3 flex items-center gap-3">
-      <div className="min-w-0 flex-1">
-        <label htmlFor={id} className="text-body-sm font-medium text-oxlyc-ink">{t('settings.general.filmInteraction')}</label>
-        <p id={`${id}-hint`} className="mt-1 text-caption leading-relaxed text-oxlyc-ink-60">
-          {t(paused ? 'settings.general.flowPaused' : 'settings.general.filmInteractionHint')}
-        </p>
-      </div>
-      <DesignSwitch id={id} data-film-interaction checked={interaction} disabled={paused} aria-describedby={`${id}-hint`}
-        onChange={event => setFilmInteraction(event.currentTarget.checked)} />
-    </div>
-  </>
-}
-
-function ConnectionPreview({ color, speed, art, paused }: {
-  color: ConnectionHighlightColor; speed: number; art: ConnectionStyle; paused: boolean
+function ConnectionPreview({ color, speed, art, paused, flow }: {
+  color: ConnectionHighlightColor; speed: number; art: ConnectionStyle; paused: boolean; flow: FlowStyle
 }): JSX.Element {
   const enabled = connectionHighlightEnabled(color)
   const highlight = linkAccent(art, connectionHighlightColorValue(color))
@@ -86,7 +49,7 @@ function ConnectionPreview({ color, speed, art, paused }: {
         '--generation-connection-highlight-width': '2px',
       } as CSSProperties}>
       <div className="appearance-links__scene">
-        <CanvasEdgeRaster preview edges={previewEdges} art={art}
+        <CanvasEdgeRaster preview previewFlow={flow} edges={previewEdges} art={art}
           highlight={highlight} strong={enabled} />
         <div className="appearance-links__node appearance-links__text">
           {ring}
@@ -115,44 +78,27 @@ function ConnectionPreview({ color, speed, art, paused }: {
 export function ConnectionHighlightSection(): JSX.Element {
   const { t } = useTranslation()
   const art = useConnectionStyle()
+  const interaction = useFilmInteraction()
+  const sparkId = useId()
   const paused = useFlowPaused()
-  const film = art === 'plasmaFilm'
-  return (
-    <section data-connection-highlight-settings className="appearance-links mt-5 border-t border-oxlyc-line pt-4" aria-label={t('settings.general.connectionHighlight')}>
-      <div className="appearance-links__header">
-        <h3 className="text-body-sm font-medium text-oxlyc-ink">{t('settings.general.connectionHighlight')}</h3>
-        <div className="appearance-links__segments appearance-links__edition text-caption text-oxlyc-ink-60"
-          role="group" aria-label={t('settings.general.connectionEdition.label')}>
-          <button type="button" data-connection-edition="cartoon" aria-pressed={!film} onClick={() => setConnectionEdition('cartoon')}>
-            <IconPalette size={16} stroke={1.7} aria-hidden="true" />
-            {t('settings.general.connectionEdition.cartoon')}
-          </button>
-          <button type="button" data-connection-edition="film" aria-pressed={film} onClick={() => setConnectionEdition('film')}>
-            <IconMovie size={16} stroke={1.7} aria-hidden="true" />
-            {t('settings.general.connectionEdition.film')}
-          </button>
-        </div>
-      </div>
-      {film ? <FilmSettings paused={paused} /> : <CartoonSettings art={art} paused={paused} />}
-    </section>
-  )
-}
-
-function CartoonSettings({ art, paused }: { art: ConnectionStyle; paused: boolean }) {
-  const { t } = useTranslation()
   const selected = useConnectionHighlightColor()
   const speed = useConnectionHighlightSpeed()
   const [preview, setPreview] = useState<ConnectionHighlightColor | null>(null)
   const [previewArt, setPreviewArt] = useState<ConnectionStyle | null>(null)
   const style = useFlowStyle()
+  const [previewFlow, setPreviewFlow] = useState<FlowStyle | null>(null)
+  const displayedFlow = previewFlow ?? style
   const tint = useFlowColor()
   const displayed = preview ?? selected
+  const sample = previewArt ?? art
+  const staticSample = sample === 'plasmaFilm' ? !interaction : displayedFlow === 'off' && isDecoratedStyle(sample)
   const delay = useConnectionRevealDelay()
   const decorated = isDecoratedStyle(art)
   const active = style !== 'off'
   const colorName = (id: ConnectionHighlightColor) => t(`settings.general.connectionHighlightColors.${id}`)
   return (
-    <>
+    <section data-connection-highlight-settings className="appearance-links mt-5 border-t border-oxlyc-line pt-4" aria-label={t('settings.general.connectionHighlight')}>
+      <h3 className="mb-2 text-body-sm font-medium text-oxlyc-ink">{t('settings.general.connectionHighlight')}</h3>
       <p className="mb-3 text-caption leading-relaxed text-oxlyc-ink-60">
         {t(paused ? 'settings.general.flowPaused' : 'settings.general.connectionHighlightHint')}
       </p>
@@ -169,14 +115,27 @@ function CartoonSettings({ art, paused }: { art: ConnectionStyle; paused: boolea
         ))}
       </div>
       <div className="appearance-links__layout">
-        <ConnectionPreview color={displayed} speed={speed} art={previewArt ?? art}
-          paused={paused || (!active && isDecoratedStyle(previewArt ?? art))} />
-        <div className="appearance-links__options text-caption text-oxlyc-ink-60">
-          <div className="appearance-links__setting">
+        <ConnectionPreview color={displayed} speed={speed} art={sample} flow={displayedFlow}
+          paused={paused || staticSample} />
+        {art === 'plasmaFilm' ? <div className="flex items-center gap-3">
+          <div className="min-w-0 flex-1">
+            <label htmlFor={sparkId} className="text-body-sm font-medium text-oxlyc-ink">{t('settings.general.filmInteraction')}</label>
+            <p id={`${sparkId}-hint`} className="mt-1 text-caption leading-relaxed text-oxlyc-ink-60">
+              {t(paused ? 'settings.general.flowPaused' : 'settings.general.filmInteractionHint')}
+            </p>
+          </div>
+          <DesignSwitch id={sparkId} data-film-interaction checked={interaction} disabled={paused} aria-describedby={`${sparkId}-hint`}
+            onChange={event => setFilmInteraction(event.currentTarget.checked)} />
+        </div> : <div className="appearance-links__options text-caption text-oxlyc-ink-60">
+          <div className="appearance-links__setting appearance-links__motion">
             <span>{t('settings.general.flowStyle')}</span>
-            <div role="group" aria-label={t('settings.general.flowStyle')} className="appearance-links__segments">
+            <div role="group" aria-label={t('settings.general.flowStyle')} className="appearance-links__segments appearance-links__motions">
               {FLOW_STYLES.map(id => <button key={id} type="button" aria-pressed={style === id}
+                onPointerEnter={() => setPreviewFlow(id)} onPointerLeave={() => setPreviewFlow(null)}
+                onFocus={event => { if (event.currentTarget.matches(':focus-visible')) setPreviewFlow(id) }}
+                onBlur={() => setPreviewFlow(null)}
                 data-flow-style={id} onClick={() => setFlowStyle(id)}>
+                <FlowGlyph style={id} />
                 {t(`settings.general.flowStyles.${id}`)}
               </button>)}
             </div>
@@ -222,8 +181,8 @@ function CartoonSettings({ art, paused }: { art: ConnectionStyle; paused: boolea
               ))}
             </div>
           </div>}
-        </div>
+        </div>}
       </div>
-    </>
+    </section>
   )
 }

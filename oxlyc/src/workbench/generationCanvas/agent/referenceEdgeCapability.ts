@@ -22,6 +22,7 @@ import { currentArchetypeMode, referenceInputMode } from '../nodes/controls/arch
 import { isNativeMediaVendor } from '../../../desktop/nativeMediaBridgeTypes'
 import { isElevenLabsVoiceSampleEdge } from '../model/elevenLabsVoiceSamples'
 import { isBlockingDiagram } from '../../../../electron/shared/blockingLineArt'
+import { elevenLabsPurpose, record } from '../../../../electron/catalog/elevenLabsSchema'
 
 const isVideoDiagramEdge = (source:GenerationCanvasNode,target:GenerationCanvasNode) =>
   target.kind === 'video' && source.kind === 'image' && isBlockingDiagram(source.meta)
@@ -57,7 +58,7 @@ export function referenceAssetKindForNode(node: GenerationCanvasNode): Reference
 
 /**
  * 画布上用户手动拉线的方向兼容表。只限制交互连线，不改写内部编辑历史或专用流程边。
- * 方向必须保留：音频→视频有效，视频→音频无效；图片→视频也仍然有效。
+ * 视频只能连到声明了视频输入的声音模型，例如视频配乐。
  */
 export function isManualConnectionPairSupported(
   source: GenerationCanvasNode,
@@ -75,6 +76,7 @@ export function isManualConnectionPairSupported(
     return targetAsset !== 'image' && targetAsset !== 'audio'
   }
   if (sourceAsset === 'audio') return targetAsset !== 'image'
+  if (sourceAsset === 'video' && targetAsset === 'audio') return Boolean(findVideoRefMode(archetypeForNode(target)))
   if (sourceAsset === 'video') return targetAsset !== 'image' && targetAsset !== 'audio'
   return true
 }
@@ -370,6 +372,18 @@ export function resolveModeForConnectedReferences(
     demands.push({ slots: edgeModeAcceptableSlots(edge.mode, archetype), asset })
   }
   return resolveModeForReferenceDemand(archetype, (target.meta || {}) as Record<string, unknown>, demands)
+}
+
+export function selectedElevenMusicMode(target: GenerationCanvasNode) {
+  if (elevenLabsPurpose(target.meta) !== 'music') return undefined
+  const selected = record(target.meta?.archetype)
+  const model = archetypeForNode(target)
+  return model && selected.id === model.id ? model.modes.find(mode => mode.id === selected.modeId) : undefined
+}
+
+/** Connecting a clip selects a mode. A later explicit switch must not cause a hidden paid upload at submission. */
+export function resolveSubmissionMode(target: GenerationCanvasNode, nodes: readonly GenerationCanvasNode[], edges: readonly GenerationCanvasEdge[]) {
+  return selectedElevenMusicMode(target) ? null : resolveModeForConnectedReferences(target, nodes, edges)
 }
 
 /** 计划里的边(批准前):可能用 clientId(新节点)或真实 id(复用已有卡)。 */

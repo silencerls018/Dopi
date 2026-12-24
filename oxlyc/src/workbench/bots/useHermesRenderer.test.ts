@@ -49,6 +49,10 @@ function deferred<T>() {
 }
 
 let emit!: (value: PortableRuntimeStatus) => void
+const missingManifest: PortableRuntimeStatus = {
+  enabled: true, phase: 'error', source: 'cnb', details: 'DOWNLOAD_HTTP_ERROR: 404',
+  sourceFailure: { source: 'cnb', resource: 'manifest', httpStatus: 404 },
+}
 beforeEach(() => {
   state.cleanup?.(); state.cleanup = undefined; state.dependencies = undefined
   state.slots = []; state.cursor = 0; state.effects = []
@@ -65,6 +69,17 @@ beforeEach(() => {
 })
 
 describe('Hermes preparation source selection', () => {
+  it('defaults a missing source to CNB without saving or downloading until a user chooses a different source', async () => {
+    const portable = state.bridge.agentRuntime.portable
+    portable.status.mockResolvedValue({ enabled: true, phase: 'missing' })
+    TestRuntime(); const runtime = await settle()
+    await runtime.changeSource('cnb')
+    expect(portable.setSource).not.toHaveBeenCalled()
+    await runtime.changeSource('github')
+    expect(portable.setSource).toHaveBeenCalledExactlyOnceWith('github')
+    expect(portable.prepare).not.toHaveBeenCalled()
+  })
+
   it('preserves a persisted CNB selection when the renderer later reports a required download', async () => {
     const request = deferred<string>()
     state.bridge.bots.rendererUrl.mockReturnValue(request.promise)
@@ -117,6 +132,104 @@ describe('Hermes preparation source selection', () => {
     expect(failed.error).toBe('portableRuntime.sourceFailed')
     expect(failed.details).toContain('PREFERENCE_WRITE_FAILED')
     expect(failed.busy).toBe(false)
+  })
+
+  it.each([
+    ['cnb', 'manifest', 404, 'portableRuntime.legacySource', 'github'],
+    ['github', 'archive', 403, 'CNB', 'cnb'],
+    ['cnb', 'archive', 410, 'portableRuntime.legacySource', 'github'],
+  ] as const)('offers an explicit retry after a %s %s failure (%i), waiting for confirmation', async (source, resource, httpStatus, label, target) => {
+    TestRuntime(); await settle()
+    emit({ ...missingManifest, source, sourceFailure: { source, resource, httpStatus } })
+    const runtime = TestRuntime()
+    expect(runtime.error).toBe(`portableRuntime.${resource}Unavailable`)
+    expect(runtime.canRepair).toBe(false)
+    expect(runtime.switchAndRetry?.source).toBe(label)
+    const portable = state.bridge.agentRuntime.portable
+    const request = deferred<PortableRuntimeStatus>()
+    const download = deferred<{ ok: boolean }>()
+    portable.setSource.mockReturnValue(request.promise)
+    portable.prepare.mockReturnValue(download.promise)
+    const pending = runtime.switchAndRetry!.run()
+    expect(portable.setSource).toHaveBeenCalledExactlyOnceWith(target)
+    expect(TestRuntime().busy).toBe(true)
+    expect(portable.prepare).not.toHaveBeenCalled()
+    request.resolve({ enabled: true, phase: 'missing', source: target })
+    const preparing = await settle()
+    expect(preparing.status?.source).toBe(target)
+    expect(preparing.busy).toBe(true)
+    expect(portable.prepare).toHaveBeenCalledTimes(1)
+    download.resolve({ ok: true })
+    await pending
+    expect(TestRuntime().busy).toBe(false)
+    expect(portable.repair).not.toHaveBeenCalled()
+  })
+
+  it.each(['rejected', 'unconfirmed'])('does not download when the source change is %s', async outcome => {
+    TestRuntime(); await settle(); emit(missingManifest)
+    const portable = state.bridge.agentRuntime.portable
+    if (outcome === 'rejected') portable.setSource.mockRejectedValue(Error('PREFERENCE_WRITE_FAILED'))
+    else portable.setSource.mockResolvedValue(missingManifest)
+    await TestRuntime().switchAndRetry!.run()
+    const failed = TestRuntime()
+    expect(failed.error).toBe('portableRuntime.sourceFailed')
+    expect(failed.status?.source).toBe('cnb')
+    expect(failed.busy).toBe(false)
+    expect(portable.prepare).not.toHaveBeenCalled()
+    expect(portable.repair).not.toHaveBeenCalled()
+  })
+
+  it('preserves diagnostics after a manual switch and lets normal retry use the new source', async () => {
+    TestRuntime(); await settle(); emit(missingManifest)
+    const portable = state.bridge.agentRuntime.portable
+    portable.setSource.mockResolvedValue({ ...missingManifest, source: 'github' })
+    portable.prepare.mockResolvedValue({ ok: true })
+    await TestRuntime().changeSource('github')
+    const switched = TestRuntime()
+    expect(switched.details).toBe(missingManifest.details)
+    expect(switched.error).toBe('portableRuntime.sourceChanged')
+    expect(switched.switchAndRetry).toBeUndefined()
+    expect(switched.canRepair).toBe(false)
+    expect(portable.prepare).not.toHaveBeenCalled()
+    await switched.download()
+    expect(portable.prepare).toHaveBeenCalledTimes(1)
+    expect(portable.setSource).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not start a new download when another window has already prepared Agent', async () => {
+    TestRuntime(); await settle(); emit(missingManifest)
+    const portable = state.bridge.agentRuntime.portable
+    portable.setSource.mockResolvedValue({ enabled: true, phase: 'ready', source: 'github', version: '0.23.1' })
+    await TestRuntime().switchAndRetry!.run()
+    expect(portable.prepare).not.toHaveBeenCalled()
+    expect(TestRuntime().switchAndRetry).toBeUndefined()
+  })
+
+  it('does not let a late status snapshot suggest switching back to a failed source', async () => {
+    const initial = deferred<PortableRuntimeStatus>()
+    state.bridge.agentRuntime.portable.status.mockReturnValue(initial.promise)
+    TestRuntime()
+    emit({ ...missingManifest, source: 'github' })
+    initial.resolve(missingManifest)
+    const runtime = await settle()
+    expect(runtime.status?.source).toBe('github')
+    expect(runtime.switchAndRetry).toBeUndefined()
+  })
+
+  it.each([
+    { ...missingManifest, version: '0.23.1' },
+    { ...missingManifest, distribution: 'official' as const },
+    { ...missingManifest, sourceFailure: undefined, error: 'PAYLOAD_FILE_HASH_MISMATCH' },
+  ])('preserves repair for installed or damaged runtimes', async status => {
+    TestRuntime(); await settle(); emit(status)
+    const runtime = TestRuntime()
+    const portable = state.bridge.agentRuntime.portable
+    expect(runtime.switchAndRetry).toBeUndefined()
+    expect(runtime.canRepair).toBe(true)
+    portable.repair.mockResolvedValue({ ok: true })
+    await runtime.download(true)
+    expect(portable.repair).toHaveBeenCalledTimes(1)
+    expect(portable.prepare).not.toHaveBeenCalled()
   })
 
   it.each(['checking', 'downloading', 'verifying', 'starting'] as const)('rejects source changes and new downloads while %s', async phase => {

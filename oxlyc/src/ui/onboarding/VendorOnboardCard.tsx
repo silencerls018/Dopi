@@ -20,6 +20,8 @@ import { ModelChipGroups, type ChipModel } from './ModelChipGroups'
 import { VendorModelDiscovery } from './VendorModelDiscovery'
 import { useRunningHubModelRefresh } from './useRunningHubModelRefresh'
 import { isRunningHubStandardAccessDenied } from '../../../electron/catalog/runninghubAccessMessage'
+import { ElevenConnectionPanel } from '../../workbench/music/ElevenConnectionPanel'
+import { useElevenConnection } from '../../workbench/music/useElevenConnection'
 
 type VendorOnboardCardProps = {
   directory: KnownVendor
@@ -29,6 +31,8 @@ type VendorOnboardCardProps = {
   baseUrl: string
   /** 该供应商是否已绑定 key（catalog vendor.hasApiKey）。 */
   hasApiKey: boolean
+  connected?: boolean
+  elevenCli?: 'connected' | 'disconnected'
   /** 该供应商的预置模型（从 catalog 派生）。 */
   models: ChipModel[]
   /** 模型启停（选中=进节点模型列表；取消=隐藏）。传入则 chip 可点选。 */
@@ -45,6 +49,8 @@ export function VendorOnboardCard({
   vendorName,
   baseUrl,
   hasApiKey,
+  connected = hasApiKey,
+  elevenCli,
   models,
   onToggleModel,
   onToggleModels,
@@ -55,7 +61,10 @@ export function VendorOnboardCard({
   const [editing, setEditing] = React.useState(!hasApiKey)
   // 多段凭证（如火山语音 App ID + Access Token）的草稿，按字段 key 存；单段家只有一个字段。
   const [drafts, setDrafts] = React.useState<Record<string, string>>({})
-  const [busy, setBusy] = React.useState(false)
+  const isEleven = directory.vendorKey === 'elevenlabs'
+  const connection = useElevenConnection(isEleven)
+  const [saving, setBusy] = React.useState(false)
+  const busy = saving || Boolean(connection.busy)
   const [error, setError] = React.useState('')
   const [urlEditing, setUrlEditing] = React.useState(false)
   const [urlDraft, setUrlDraft] = React.useState('')
@@ -117,7 +126,8 @@ export function VendorOnboardCard({
       // 保存是本地同步写入；网络探测放到旁路，避免把用户锁在卡片上 12 秒。
       setBusy(false)
       if (directory.vendorKey === 'runninghub') await refreshRunningHub()
-      if (directory.vendorKey === 'elevenlabs' && bridge.music?.refreshModels) {
+      if (directory.vendorKey === 'elevenlabs' && bridge.music?.refreshModels &&
+        (await bridge.music.elevenConnection?.('status'))?.mode !== 'cli') {
         const result = await bridge.music.refreshModels()
         setError(result.message)
         onChanged()
@@ -155,9 +165,9 @@ export function VendorOnboardCard({
     const bridge = getDesktopBridge()
     if (!bridge) return
     const ok = await confirmDialog({
-      title: t('onboardingProviders.vendorCard.disconnectTitle'),
-      message: t('onboardingProviders.vendorCard.disconnectMessage', { name: vendorName }),
-      confirmLabel: t('onboardingProviders.vendorCard.disconnect'),
+      title: isEleven ? t('settings.eleven.removeKey') : t('onboardingProviders.vendorCard.disconnectTitle'),
+      message: isEleven ? t('settings.eleven.removeKeyHint') : t('onboardingProviders.vendorCard.disconnectMessage', { name: vendorName }),
+      confirmLabel: isEleven ? t('settings.eleven.removeKey') : t('onboardingProviders.vendorCard.disconnect'),
       danger: true,
     })
     if (!ok) return
@@ -173,7 +183,7 @@ export function VendorOnboardCard({
     } finally {
       setBusy(false)
     }
-  }, [directory.vendorKey, vendorName, onChanged, t])
+  }, [directory.vendorKey, vendorName, onChanged, t, isEleven])
 
   const handleSaveBaseUrl = React.useCallback(() => {
     const next = urlDraft.trim().replace(/\/+$/, '')
@@ -208,11 +218,12 @@ export function VendorOnboardCard({
       }
       glyphTone={directory.logo ? 'logo' : 'ink'}
       name={vendorName}
-      subtitle={accessDenied ? t('onboardingProviders.vendorCard.runninghubAccessDeniedTitle') : hasApiKey ? t(`onboardingProviders.vendorCard.${directory.vendorKey === 'runninghub' ? accessAllowed ? 'runninghubModelsEligible' : 'modelsCatalogued' : 'modelsAvailable'}`, { count: total }) : directory.tagline}
-      status={hasApiKey && connectionState === 'verified' ? 'ok' : 'todo'}
+      subtitle={accessDenied ? t('onboardingProviders.vendorCard.runninghubAccessDeniedTitle') : connected ? t(`onboardingProviders.vendorCard.${directory.vendorKey === 'runninghub' ? accessAllowed ? 'runninghubModelsEligible' : 'modelsCatalogued' : 'modelsAvailable'}`, { count: total }) : directory.tagline}
+      status={connected && (elevenCli || connectionState === 'verified') ? 'ok' : 'todo'}
       statusLabel={
-        !hasApiKey
+        !connected
           ? undefined
+          : elevenCli ? t('settings.eleven.title')
           : accessDenied ? t('onboardingProviders.vendorCard.runninghubAccessDeniedTitle') : accessAllowed ? t('onboardingProviders.vendorCard.runninghubAccessChecked') : connectionState === 'testing'
             ? t('onboardingProviders.vendorCard.connectionTesting')
             : connectionState === 'verified'
@@ -222,7 +233,7 @@ export function VendorOnboardCard({
                 : t('onboardingProviders.vendorCard.connectionTestUnavailable')
       }
       badge={
-        !hasApiKey && directory.recommended ? (
+        !connected && directory.recommended ? (
           <span className="text-micro font-semibold text-oxlyc-accent bg-oxlyc-accent-soft rounded-full px-2 py-[2px] whitespace-nowrap">
             {t('onboardingProviders.vendorCard.recommended')}
           </span>
@@ -230,6 +241,7 @@ export function VendorOnboardCard({
       }
       defaultExpanded={false}
     >
+      {isEleven && <ElevenConnectionPanel onChanged={() => { setError(''); onChanged() }} disabled={saving} />}
       {/* key 区 */}
       {editing ? (
         <div className="flex flex-col gap-2">
@@ -358,7 +370,7 @@ export function VendorOnboardCard({
               disabled={busy}
               className="text-caption text-oxlyc-ink-40 px-1 hover:text-workbench-danger"
             >
-              {t('onboardingProviders.vendorCard.disconnect')}
+              {isEleven ? t('settings.eleven.removeKey') : t('onboardingProviders.vendorCard.disconnect')}
             </button>
           </div>
         </div>
@@ -433,8 +445,8 @@ export function VendorOnboardCard({
         </div>
       ) : null}
 
-      {hasApiKey && (directory.connectionTest === 'models' || directory.modelDiscovery === 'catalog' || directory.vendorKey === 'elevenlabs') && (
-        <VendorModelDiscovery vendorKey={directory.vendorKey} vendorName={vendorName} onChanged={onChanged} />
+      {connected && (directory.connectionTest === 'models' || directory.modelDiscovery === 'catalog' || isEleven) && (
+        <VendorModelDiscovery key={elevenCli} vendorKey={directory.vendorKey} vendorName={vendorName} onChanged={onChanged} disabled={busy} />
       )}
       {hasApiKey && directory.modelRefreshUnavailable && <p className="text-caption text-oxlyc-ink-40">
         {t(`onboardingProviders.vendorCard.refreshUnavailable.${directory.modelRefreshUnavailable}`)}
@@ -449,7 +461,7 @@ export function VendorOnboardCard({
         {modelRefresh.message && !(accessDenied && isRunningHubStandardAccessDenied(modelRefresh.message)) && <p role="status" className={cn('text-caption', modelRefresh.failed ? 'text-workbench-danger' : 'text-oxlyc-ink-60')}>{modelRefresh.message}</p>}
       </div>}
       {accessDenied && <p role="status" className="text-caption text-workbench-danger">{t('onboardingProviders.vendorCard.runninghubAccessDeniedHint')}</p>}
-      <ModelChipGroups models={visibleModels} connected={hasApiKey} onToggle={hasApiKey ? onToggleModel : undefined} onToggleMany={hasApiKey ? onToggleModels : undefined} />
+      <ModelChipGroups models={visibleModels} connected={connected} onToggle={connected ? onToggleModel : undefined} onToggleMany={connected ? onToggleModels : undefined} />
 
       {/* 推广位：移到 body 末尾，折叠态不显（减噪）；软话术、不营销 */}
       {directory.promo ? (

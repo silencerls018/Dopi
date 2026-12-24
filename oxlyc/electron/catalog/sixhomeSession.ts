@@ -21,7 +21,7 @@ import {
   SIXHOME_BASE_URL,
   SIXHOME_ENDPOINTS,
   SIXHOME_SESSION_PARTITION,
-  looksLikeLoggedOut,
+  isSixhomeLoginPage,
   parseSixhomeLogin,
 } from "./sixhomeContract";
 
@@ -30,6 +30,7 @@ export type SixhomeLoginMethod = "password" | "session";
 
 export type SixhomeSessionStatus = {
   loggedIn: boolean;
+  connectionState?: "unavailable" | "locked" | "rejected" | "unconfirmed";
   /** 是否存了账号密码（决定掉线后能不能自动续登）。 */
   hasCredentials: boolean;
   /** 当前会话是怎么来的。 */
@@ -80,7 +81,7 @@ export async function sixhomeFetch(
         : undefined;
   const response = await sixhomeSession().fetch(absoluteUrl(pathname), {
     method: init.method ?? "GET",
-    headers: init.headers ?? {},
+    headers: init.headers ?? { "Cache-Control": "no-cache", Pragma: "no-cache" },
     body,
     credentials: "include",
     signal: init.signal,
@@ -130,7 +131,8 @@ export function buildMultipartBody(
 export function readSixhomeCredentials(): SixhomeCredentials | null {
   try {
     const raw = JSON.parse(fs.readFileSync(credentialsFile(), "utf8")) as SixhomeCredentials;
-    if (!raw || typeof raw.username !== "string" || typeof raw.password !== "string") return null;
+    if (!raw || typeof raw.username !== "string" || !raw.username.trim() || typeof raw.password !== "string" || !raw.password) return null;
+    if (raw.enc !== "safeStorage" && raw.enc !== "plain") return null;
     return raw;
   } catch {
     return null;
@@ -139,6 +141,34 @@ export function readSixhomeCredentials(): SixhomeCredentials | null {
 
 // A logout or newer login invalidates pending keychain work.
 let credentialRevision = 0;
+export const sixhomeAccountRevision = () => credentialRevision;
+let retryAfter = 0;
+let lastFailure: SixhomeSessionError | undefined;
+
+class SixhomeSessionError extends Error {
+  constructor(readonly state: SixhomeSessionStatus["connectionState"], message: string) {
+    super(message);
+  }
+}
+
+function checkRevision(revision: number): void {
+  if (revision !== credentialRevision) throw new Error("6home 登录已变更，请重新确认当前账号。");
+}
+
+// Cookie 写入由 Chromium 完成。退出时先作废尚未发出的登录，再等在途响应落地后清分区。
+let mutations = Promise.resolve();
+function serialize<T>(run: () => Promise<T>): Promise<T> {
+  const result = mutations.then(run);
+  mutations = result.then(() => {}, () => {});
+  return result;
+}
+
+function changeAccount(): number {
+  checkingSession = undefined;
+  lastFailure = undefined;
+  retryAfter = 0;
+  return ++credentialRevision;
+}
 let checkingSession: Promise<SixhomeLoginMethod> | undefined;
 
 async function canUseKeychain(): Promise<boolean> {
@@ -147,18 +177,22 @@ async function canUseKeychain(): Promise<boolean> {
 }
 
 export async function writeSixhomeCredentials(username: string, password: string): Promise<void> {
+  return saveCredentials(username, password, changeAccount());
+}
+
+async function saveCredentials(username: string, password: string, revision: number): Promise<void> {
   const trimmed = String(username || "").trim();
   if (!trimmed) throw new Error("请填写 6home 账号。");
   if (!password) throw new Error("请填写 6home 密码。");
-  const revision = ++credentialRevision;
   const available = await canUseKeychain();
-  if (revision !== credentialRevision) throw new Error("6home 登录已变更，请重新确认当前账号。");
-  if (!available) {
+  checkRevision(revision);
+  const encrypted = available ? await safeStorage.encryptStringAsync(password).catch(() => null) : null;
+  checkRevision(revision);
+  if (!encrypted) {
+    // 新会话不能在掉线后切回上一次保存的另一个账号。
     clearSixhomeCredentials();
     return;
   }
-  const encrypted = await safeStorage.encryptStringAsync(password);
-  if (revision !== credentialRevision) throw new Error("6home 登录已变更，请重新确认当前账号。");
   const record: SixhomeCredentials = {
     username: trimmed,
     password: encrypted.toString("base64"),
@@ -169,12 +203,11 @@ export async function writeSixhomeCredentials(username: string, password: string
 }
 
 export function clearSixhomeCredentials(): void {
-  ++credentialRevision;
-  checkingSession = undefined;
+  changeAccount();
   try {
     fs.rmSync(credentialsFile(), { force: true });
   } catch {
-    /* best-effort */
+    throw new Error("无法移除 6home 已保存的登录信息，请检查设置目录的写入权限。");
   }
 }
 
@@ -189,28 +222,24 @@ async function decryptCredentials(record: SixhomeCredentials | null): Promise<{ 
       return null;
     }
   }
-  return { username: record.username, password: record.password };
+  return record.enc === "plain" ? { username: record.username, password: record.password } : null;
 }
 
 // ── 登录 / 探活 ──────────────────────────────────────────────────────────────
 
 /** 当前会话是否已登录（打创建页看是不是回登录页）。 */
 export async function sixhomeLoggedIn(): Promise<boolean> {
-  const res = await sixhomeFetch(SIXHOME_ENDPOINTS.createPage, { signal: AbortSignal.timeout(8_000) });
-  const text = res.bytes.toString("utf8");
-  return res.status >= 200 && res.status < 300 && !looksLikeLoggedOut(res.status, res.finalUrl, text);
+  const res = await sixhomeFetch(SIXHOME_ENDPOINTS.createPage, { signal: AbortSignal.timeout(15_000) });
+  const html = res.bytes.toString("utf8");
+  const url = new URL(res.finalUrl);
+  if (url.origin === SIXHOME_BASE_URL) {
+    if (res.status === 401 || (res.status < 500 && isSixhomeLoginPage(res.finalUrl, html))) return false;
+    if (res.status === 200 && /CRETEVIDEO_MODELS|(?:id|name)\s*=\s*["'](?:modelSelect|modelKey|addform)["']/i.test(html)) return true;
+  }
+  throw new Error("暂时无法确认 6home 登录状态，请检查网络或稍后重试。");
 }
 
-/**
- * 登录（方式唯一：账号密码 form POST）。
- * @param remember true = 记住账号密码（safeStorage 加密存本机，掉线自动续登）；
- *                 false = 仅保留本次会话（不落盘密码）。
- */
-export async function sixhomeLogin(username: string, password: string, remember: boolean): Promise<void> {
-  username = username.trim();
-  if (!username) throw new Error("请填写 6home 账号。");
-  if (!password) throw new Error("请填写 6home 密码。");
-  const revision = ++credentialRevision;
+async function postLogin(username: string, password: string): Promise<void> {
   const body = new URLSearchParams({ username, password }).toString();
   const res = await sixhomeFetch(SIXHOME_ENDPOINTS.login, {
     method: "POST",
@@ -223,34 +252,58 @@ export async function sixhomeLogin(username: string, password: string, remember:
     signal: AbortSignal.timeout(20_000),
     redirect: "error",
   });
-  const text = res.bytes.toString("utf8");
   let payload: unknown;
   try {
-    payload = JSON.parse(text);
+    payload = JSON.parse(res.bytes.toString("utf8"));
   } catch {
     throw new Error("6home 登录返回了无法解析的内容，请稍后重试。");
   }
-  parseSixhomeLogin(payload);
-  if (revision !== credentialRevision) throw new Error("6home 登录已变更，请重新确认当前账号。");
-  if (remember) await writeSixhomeCredentials(username, password);
-  else clearSixhomeCredentials();
+  if (res.status >= 500 || res.status === 429 || !payload || typeof payload !== "object" || !("status" in payload)) {
+    throw new Error("6home 暂时无法确认登录结果，请稍后重试。");
+  }
+  try {
+    parseSixhomeLogin(payload);
+  } catch (error) {
+    throw new SixhomeSessionError("rejected", (error as Error).message);
+  }
+  if (!(await sixhomeLoggedIn())) {
+    throw new SixhomeSessionError("unconfirmed", "6home 登录后仍返回登录页，请稍后重试或重新登录。");
+  }
 }
 
-/** 当前会话状态（含是否有账号密码可用来自动续登）。 */
+export async function sixhomeLogin(username: string, password: string, remember: boolean): Promise<void> {
+  username = username.trim();
+  if (!username) throw new Error("请填写 6home 账号。");
+  if (!password) throw new Error("请填写 6home 密码。");
+  const revision = changeAccount();
+  await serialize(async () => {
+    checkRevision(revision);
+    await postLogin(username, password);
+    checkRevision(revision);
+    if (remember) await saveCredentials(username, password, revision);
+    else clearSixhomeCredentials();
+  });
+}
+
+/** 设置与任务共用一次检查。连接异常时保留上次的连接标记。 */
 export async function sixhomeStatus(): Promise<SixhomeSessionStatus> {
-  const hasCredentials = readSixhomeCredentials() !== null;
-  const loggedIn = await sixhomeLoggedIn().catch(() => false);
-  return { loggedIn, hasCredentials, method: loggedIn ? (hasCredentials ? "password" : "session") : "none" };
+  try {
+    const method = await ensureSixhomeSession();
+    const locked = method === "password" && !(await canUseKeychain());
+    return { loggedIn: true, hasCredentials: method === "password", method,
+      ...(locked ? { connectionState: "locked" as const } : {}) };
+  } catch (error) {
+    const connectionState = error instanceof SixhomeSessionError ? error.state : "unavailable";
+    return {
+      loggedIn: false, hasCredentials: Boolean(readSixhomeCredentials()), method: "none",
+      ...(connectionState ? { connectionState } : {}),
+    };
+  }
 }
 
-/**
- * 确保有可用会话：已有会话直接用；掉了且存了账号密码就用密码续登；否则抛人话错误提示去登录。
- * 返回实际生效的续登策略。
- */
 export function ensureSixhomeSession(): Promise<SixhomeLoginMethod> {
-  // Concurrent generation jobs share the same cookie check and re-login.
   if (checkingSession) return checkingSession;
-  const pending = checkSixhomeSession().finally(() => {
+  const pending = serialize(checkSixhomeSession).finally(() => {
     if (checkingSession === pending) checkingSession = undefined;
   });
   checkingSession = pending;
@@ -260,16 +313,32 @@ export function ensureSixhomeSession(): Promise<SixhomeLoginMethod> {
 async function checkSixhomeSession(): Promise<SixhomeLoginMethod> {
   const revision = credentialRevision;
   const loggedIn = await sixhomeLoggedIn();
-  if (revision !== credentialRevision) throw new Error("6home 登录已变更，请重新确认当前账号。");
+  checkRevision(revision);
+  const saved = readSixhomeCredentials();
   if (loggedIn) {
-    return readSixhomeCredentials() ? "password" : "session";
+    lastFailure = undefined;
+    return saved ? "password" : "session";
   }
-  const record = await decryptCredentials(readSixhomeCredentials());
-  if (!record || revision !== credentialRevision) {
-    throw new Error("6home 会话已失效，请重新登录 6home 账号。");
+  if (!saved) throw new SixhomeSessionError(undefined, "6home 会话已失效，请重新登录 6home 账号。");
+  if (lastFailure && Date.now() < retryAfter) throw lastFailure;
+  const record = await decryptCredentials(saved);
+  checkRevision(revision);
+  if (!record) throw new SixhomeSessionError("locked", "无法读取 6home 已保存的密码，请解锁系统钥匙串后重试，或请重新登录。");
+  try {
+    await postLogin(record.username, record.password);
+  } catch (error) {
+    checkRevision(revision);
+    lastFailure = error instanceof SixhomeSessionError && error.state === "rejected"
+      ? new SixhomeSessionError("rejected", "6home 未接受已保存的账号密码，请重新登录。")
+      : error instanceof SixhomeSessionError ? error : new SixhomeSessionError("unavailable", "6home 自动登录暂时不可用，请稍后重试。");
+    // 防止多个任务在轮询时反复尝试被拒的密码。手动登录始终可以立即进行。
+    retryAfter = lastFailure.state === "rejected" ? Infinity : Date.now() + 30_000;
+    throw lastFailure;
   }
-  await sixhomeLogin(record.username, record.password, true);
-  return "password";
+  checkRevision(revision);
+  lastFailure = undefined;
+  if (saved.enc === "plain") await saveCredentials(record.username, record.password, revision);
+  return readSixhomeCredentials() ? "password" : "session";
 }
 
 // ── 登出 ────────────────────────────────────────────────────────────────────
@@ -288,6 +357,10 @@ async function checkSixhomeSession(): Promise<SixhomeLoginMethod> {
  */
 export async function sixhomeLogout(): Promise<void> {
   clearSixhomeCredentials();
+  await serialize(clearSixhomeCookies);
+}
+
+async function clearSixhomeCookies(): Promise<void> {
   const ses = sixhomeSession();
   try {
     const cookies = await ses.cookies.get({ url: SIXHOME_BASE_URL });

@@ -1,30 +1,67 @@
+/* Keep each selected strip identifiable even with the pointer elsewhere.
+   Leave the waveform, its drag cue and all hit targets in their original positions. */
+.generation-canvas-v2-node[data-audio-strip-node][data-selected='true'] > [data-focus-body='card'],
+.orb-board-node[data-kind='audio'][data-selected='true'] > .orb-board-node-media {
+  position: relative;
+  isolation: isolate;
+
+  &::before {
+    content: '';
+    position: absolute;
+    inset: -2px;
+    z-index: -1;
+    pointer-events: none;
+    border-radius: var(--oxlyc-radius-lg);
+    outline: clamp(1px, 2.5px / var(--audio-canvas-zoom, 1), 10px) solid var(--oxlyc-accent);
+    background: var(--oxlyc-accent-soft);
+  }
+
+  &::after {
+    content: '✓' / '';
+    position: absolute;
+    left: 26px;
+    bottom: 0;
+    transform: translate(-50%, 50%);
+    pointer-events: none;
+    display: grid;
+    place-items: center;
+    width: 1.45em;
+    height: 1.45em;
+    border-radius: 50%;
+    background: var(--oxlyc-accent);
+    color: var(--oxlyc-paper);
+    font: 700 clamp(12px, 14px / var(--audio-canvas-zoom, 1), 22px)/1 system-ui, sans-serif;
+  }
+}
+
 /* Apply focus to the body only. Titles, stickers, errors, progress and
    connection handles live outside it and must remain legible and clickable. */
-.generation-canvas-v2__stage[data-selection-focus='dots'] {
+[data-selection-focus='dots'] {
   --focus-mask: radial-gradient(circle, black 43%, transparent 54%);
 }
-.generation-canvas-v2__stage[data-selection-focus='mono'] {
+[data-selection-focus='mono'] {
   --focus-filter: grayscale(1) brightness(.77);
 }
-.generation-canvas-v2__stage[data-selection-focus='blur'] {
+[data-selection-focus='blur'] {
   --focus-filter: blur(3.5px) saturate(.83) brightness(.78);
   --focus-clip: inset(0 round var(--oxlyc-radius));
 }
-.generation-canvas-v2__stage[data-selection-focus='depth'] {
+[data-selection-focus='depth'] {
   --focus-opacity: .23;
 }
 [data-selection-focus='depth'] .generation-canvas-v2-node[data-selection-second-hop] {
   --focus-opacity: .58;
 }
-.generation-canvas-v2__stage[data-selection-focus='current'] {
+[data-selection-focus='current'] {
   --focus-filter: saturate(.55);
   --focus-opacity: .24;
 }
-.generation-canvas-v2__stage[data-selection-focus='wire'] {
+[data-selection-focus='wire'] {
   --focus-opacity: 0;
 }
 
-.generation-canvas-v2-node[data-selection-dimmed='true'] > [data-focus-body] {
+.generation-canvas-v2-node[data-selection-dimmed='true'] > [data-focus-body],
+.orb-board-node[data-selection-dimmed='true'] > .orb-board-node-media > [data-focus-body] {
   filter: var(--focus-filter, none);
   opacity: var(--focus-opacity, 1);
   clip-path: var(--focus-clip, none);
@@ -35,7 +72,8 @@
 .generation-canvas-v2__stage:not([data-selection-focus='link']) .generation-canvas-v2-node[data-selection-dimmed='true'] > .node-inline-composer .node-inline-composer__idle {
   opacity: var(--focus-prompt-opacity, var(--focus-opacity, .48));
 }
-[data-selection-focus='wire'] .generation-canvas-v2-node[data-selection-dimmed='true']::before {
+[data-selection-focus='wire'] .generation-canvas-v2-node[data-selection-dimmed='true']::before,
+[data-selection-focus='wire'] .orb-board-node[data-selection-dimmed='true'] > .orb-board-node-media::before {
   content: '';
   pointer-events: none;
   position: absolute;
@@ -56,8 +94,8 @@
 /* Hover is local CSS, not graph state. Drag-to-connect explicitly owns which
    targets are valid, and panning should not light up every node along the way. */
 @media (any-hover: hover) {
-  .generation-canvas-v2__stage:not([data-connecting],[data-dragging],[data-panning],[data-viewport-moving='true'])
-    .generation-canvas-v2-node[data-selection-dimmed='true']:hover {
+  [data-selection-focus]:not([data-connecting],[data-dragging],[data-panning],[data-viewport-moving='true'])
+    [data-selection-dimmed='true']:hover {
     --focus-mask: none;
     --focus-clip: none;
     --focus-filter: none;
@@ -66,7 +104,7 @@
     --focus-frame-opacity: 0;
   }
 }
-.generation-canvas-v2-node[data-selection-dimmed='true']:has(:focus-visible) {
+[data-selection-dimmed='true']:is(:focus-visible, :has(:focus-visible)) {
   --focus-mask: none;
   --focus-clip: none;
   --focus-filter: none;

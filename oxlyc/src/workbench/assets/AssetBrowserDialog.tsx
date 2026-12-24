@@ -15,6 +15,7 @@ import { audioAssetPaletteKey, type AssetKind, type AssetRef } from './assetType
 import { acceptedKindsForBrowserTab, filterAndSortBrowserAssets, type AssetBrowserTab } from './assetBrowserModel'
 import { AssetBrowserCategoryNav } from './AssetBrowserCategoryNav'
 import { AssetBrowserUploadButton } from './AssetBrowserUploadButton'
+import { useAssetBrowserUpload } from './useAssetBrowserUpload'
 import { AssetTileSize } from './AssetTileSize'
 import { useAssetTileSize } from './useAssetTileSize'
 
@@ -24,6 +25,7 @@ export function AssetBrowserDialog({
   accept,
   atLimitKinds,
   remainingByKind,
+  singleSelection,
   layer = 'canvas',
   portalHost,
   onConfirm,
@@ -35,6 +37,7 @@ export function AssetBrowserDialog({
   atLimitKinds?: AssetKind[]
   /** 每类素材本次还能添加几个；不传则不限制该类。 */
   remainingByKind?: Partial<Record<AssetKind, number>>
+  singleSelection?: boolean
   /** 画布内默认层；全屏工作台调用时挂到 document.body，避免被工作台遮挡。 */
   layer?: 'canvas' | 'app'
   portalHost?: HTMLElement
@@ -53,6 +56,9 @@ export function AssetBrowserDialog({
   const [scrollElement, setScrollElement] = React.useState<HTMLDivElement | null>(null)
   const [tab, setTab] = React.useState<AssetBrowserTab>('all')
   const [query, setQuery] = React.useState('')
+  const upload = useAssetBrowserUpload({
+    tab, projectId, projectAssets, refresh, allowedKinds: accept, query, setQuery, canvasOnly, setCanvasOnly, scrollElement,
+  })
   const [selectedIds, setSelectedIds] = React.useState<Set<string>>(() => new Set())
   const tileSize = useAssetTileSize()
 
@@ -122,6 +128,7 @@ export function AssetBrowserDialog({
       <section
         role="dialog"
         data-asset-browser-dialog
+        {...upload.dropHandlers}
         aria-modal="true"
         aria-label={t('assetLibrary.picker.browserTitle')}
         className={cn(
@@ -139,7 +146,7 @@ export function AssetBrowserDialog({
           <button type="button" onClick={() => refresh()} aria-label={t('canvasDefaults.refreshAssets')} title={t('canvasDefaults.refreshAssets')} className="grid size-9 place-items-center rounded-oxlyc-sm text-oxlyc-ink-60 hover:bg-oxlyc-ink-05 hover:text-oxlyc-ink">
             <IconRefresh size={17} aria-hidden="true" />
           </button>
-          <AssetBrowserUploadButton tab={tab} projectId={projectId} projectAssets={projectAssets} refresh={refresh} allowedKinds={accept} />
+          <AssetBrowserUploadButton {...upload.buttonProps} />
           <AssetTileSize wide />
           <button type="button" onClick={onClose} aria-label={t('assetLibrary.picker.closeBrowser')} className="grid size-9 place-items-center rounded-oxlyc-sm text-oxlyc-ink-60 hover:bg-oxlyc-ink-05 hover:text-oxlyc-ink">
             <IconX size={18} aria-hidden="true" />
@@ -162,7 +169,7 @@ export function AssetBrowserDialog({
                   <AudioWaveformPlayer url={asset.renderUrl} title={asset.name} paletteKey={audioAssetPaletteKey(asset)} />
                   <button type="button" aria-label={uiText('select', { value1: asset.name })} aria-pressed={selected} disabled={dimmed}
                     className={cn('shrink-0 rounded-oxlyc border border-oxlyc-line px-3 py-2 text-caption', selected && 'bg-oxlyc-accent text-white')}
-                    onClick={() => setSelectedIds(current => { const next = new Set(current); if (next.has(asset.id)) next.delete(asset.id); else next.add(asset.id); return next })}>
+                    onClick={() => setSelectedIds(current => { const next = new Set(current); if (next.has(asset.id)) next.delete(asset.id); else { if (singleSelection) next.clear(); next.add(asset.id) } return next })}>
                     {selected ? uiText('selected') : uiText('select2')}</button>
                 </div>
                 return (
@@ -175,7 +182,10 @@ export function AssetBrowserDialog({
                       setSelectedIds((current) => {
                         const next = new Set(current)
                         if (next.has(asset.id)) next.delete(asset.id)
-                        else next.add(asset.id)
+                        else {
+                          if (singleSelection) next.clear()
+                          next.add(asset.id)
+                        }
                         return next
                       })
                     }}

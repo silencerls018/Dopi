@@ -1,5 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { enSettings, zhSettings } from '../../../i18n/locales/settings'
 import {
+  CANVAS_CURSOR_COLLECTIONS,
   CANVAS_CURSOR_PRESETS,
   readCanvasCursorPreference,
   readCustomCanvasCursor,
@@ -31,14 +33,35 @@ describe('canvas cursor preference', () => {
     expect(system.css).toBe('default')
     expect(new Set(CANVAS_CURSOR_PRESETS.map((preset) => preset.id)).size).toBe(CANVAS_CURSOR_PRESETS.length)
     expect(Object.keys(resolveCanvasCursorSet('system'))).toHaveLength(15)
-    expect(drawings).toHaveLength(11)
+    expect(drawings).toHaveLength(59)
     expect(new Set(drawings.map((item) => item.preview)).size).toBe(drawings.length)
     for (const preset of drawings) {
       expect(preset.id).toMatch(/^dopi-/)
       expect(decodeURIComponent(preset.preview)).toContain('width="32" height="32" viewBox="0 0 32 32"')
       expect(preset.css.startsWith(`url("${preset.preview}") `)).toBe(true)
-      expect(preset.css).toMatch(preset.id === 'dopi-focus' ? / 16 16, default$/ : / [3-6] [34], default$/)
+      const centered = preset.id === 'dopi-focus' || preset.id === 'dopi-cyber-lock'
+      expect(preset.css).toMatch(centered ? / 16 16, default$/ : / [3-6] [34], default$/)
       expect(resolveCanvasCursorSet(preset.id)).toEqual({ ...resolveCanvasCursorSet('system'), default: preset.css })
+    }
+  })
+
+  it('lists each preset once and restores every style with a localized name', () => {
+    expect(CANVAS_CURSOR_COLLECTIONS.map(group => group.id)).toEqual(['classic', 'cyber', 'candy', 'retro', 'ink'])
+    expect(CANVAS_CURSOR_COLLECTIONS.flatMap(group => group.presets)).toEqual(CANVAS_CURSOR_PRESETS)
+    for (const group of CANVAS_CURSOR_COLLECTIONS) {
+      expect(group.presets).toHaveLength(12)
+      expect(group.presets.some(preset => preset.preview === group.cover)).toBe(true)
+      for (const { general } of [zhSettings, enSettings]) {
+        expect(general.canvasCursorStyles[group.id]).toBeTruthy()
+        const names = group.presets.map(preset => general.canvasCursorPresets[preset.id])
+        expect(names.every(Boolean)).toBe(true)
+        expect(new Set(names).size).toBe(names.length)
+      }
+      for (const preset of group.presets) {
+        setCanvasCursorPreference(preset.id)
+        expect(readCanvasCursorPreference()).toBe(preset.id)
+        expect(resolveCanvasCursorCss(preset.id)).toBe(preset.css)
+      }
     }
   })
 

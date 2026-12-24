@@ -17,6 +17,29 @@ async function videoMessage(page) {
 
 await withProductionFixture('tests/ux/doubao-media-picker.fixture.tsx', 'doubao-media-picker', async (page, { base, output }) => {
   page.setDefaultTimeout(6000)
+  await page.goto(base + '/?kind=video&frames')
+  const modelPicker = page.locator('[data-node-id="target"] [data-inline-composer]').getByRole('button', { name: '模型', exact: true })
+  await modelPicker.filter({ hasText: 'Other video' }).click()
+  const savedEdges = await page.evaluate(() => window.doubaoPicker.edges())
+  assert.deepEqual(savedEdges.map(edge => edge.mode), ['first_frame', 'last_frame', 'reference', 'reference'])
+  await page.getByRole('option', { name: /Seedance 2\.0 Fast/ }).click()
+  await modelPicker.filter({ hasText: /Seedance 2\.0 Fast/ }).waitFor()
+  const tiles = page.locator('.node-prompt-reference-rail [data-asset-reference-tile] img')
+  await tiles.nth(3).waitFor()
+  const visible = await tiles.evaluateAll(rows => rows.map(image => image.src))
+  assert.deepEqual(visible, ['actor', 'partner', 'house', 'room'].map(id => base + '/image/' + id + '.png'))
+  const { request, parameters } = await page.evaluate(() => window.doubaoPicker.frameRequest())
+  assert.equal(request.kind, 'image_to_video')
+  assert.deepEqual(parameters.reference_images, visible)
+  assert.deepEqual(request.prompt.match(/@image\d+/g), ['@image1', '@image2', '@image3', '@image4'])
+  assert.equal(parameters.last_frame_url, undefined)
+  assert.equal(request.extras.lastFrameUrl, undefined)
+  assert.doesNotMatch(JSON.stringify(request), /hidden\.png/)
+  assert.deepEqual(await page.evaluate(() => window.doubaoPicker.edges()), savedEdges)
+  assert.equal(await page.evaluate(() => window.doubaoPicker.snapshot().meta.lastFrameUrl), base + '/image/hidden.png')
+  assert.equal(await page.evaluate(() => window.doubaoPicker.calls().submissions), 0)
+  console.log('PASS: Fast uses the four visible pictures in order and preserves the previous model’s frame settings.')
+
   for (const [kind, index, id, name] of [
     ['image', 0, 'seedream-5.5', /Seedream 5\.5/],
     ['video', 1, 'seedance-2.0-fast', /Seedance 2\.0 Fast/],
@@ -110,6 +133,22 @@ await withProductionFixture('tests/ux/doubao-media-picker.fixture.tsx', 'doubao-
       await page.getByText('16:9', { exact: true }).waitFor()
       assert.equal(await page.getByText('透明背景', { exact: true }).count(), 0)
       await page.keyboard.press('Escape')
+      // The fixture serves a square image. Its real aspect ratio expands
+      // the node vertically once the result loads.
+      await page.setViewportSize({ width: 1100, height: 1250 })
+      await page.evaluate(() => window.doubaoPicker.imageReceipt(true))
+      const warning = panel.getByText(/豆包引用了本次未提交的图片/)
+      await warning.waitFor()
+      await page.waitForFunction(() => Array.from(document.querySelectorAll('[data-node-id="target"] img'))
+        .some(img => img.complete && img.naturalWidth > 0))
+      assert.ok(await warning.evaluate(el => el.getBoundingClientRect().bottom <= window.innerHeight))
+      assert.ok(await warning.evaluate(el => el.scrollWidth <= el.clientWidth + 1))
+      assert.equal((await snapshot()).prompt, '保留这段提示词')
+      await panel.screenshot({ path: path.join(output, 'doubao-reference-warning.png'), animations: 'disabled' })
+      await page.evaluate(() => window.doubaoPicker.imageReceipt(false))
+      await warning.waitFor({ state: 'detached' })
+      assert.equal((await page.evaluate(() => window.doubaoPicker.calls())).submissions, 0)
+      console.log('PASS: the image warning follows the selected result without submitting another request.')
     } else {
       assert.match(await videoMessage(page), /Seedance 2\.0 Mini.*分辨率为默认。/)
       await panel.locator('.ProseMirror').fill('@Valeria Vance')
@@ -292,6 +331,7 @@ await withProductionFixture('tests/ux/doubao-media-picker.fixture.tsx', 'doubao-
     // The ordinary catalog configuration link should still work alongside
     // the direct account entry when there are no other enabled providers.
     await page.goto(`${base}/?kind=${kind}&empty`)
+    if (kind === 'image') await page.setViewportSize({ width: 1100, height: 800 })
     await picker.filter({ hasText: '选择模型' }).click()
     await page.getByRole('button', { name: /去配置/ }).waitFor()
     await connect.waitFor()

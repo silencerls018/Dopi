@@ -95,6 +95,17 @@ it('previews only static webpage text in Hermes when the OS omits the MIME type'
   } finally { await f.cleanup() }
 })
 
+it('previews full SRT cues in the Hermes user message and points follow-ups to the original', async () => {
+  const source = '1\r\n00:00:12,166 --> 00:00:13,866\r\nHello.\r\n\r\n2\r\n00:00:14,533 --> 00:00:16,933\r\nWorld.\r\n'
+  const f = await mediaFixture('台词(1).srt', Buffer.from(source))
+  try {
+    const content = await hermesCanvasAttachmentContent(f.attachments, scope, f.deps)
+    expect(JSON.parse((content[1] as { text: string }).text)).toMatchObject({ kind: 'document', text: source, complete: true })
+    const [prior] = await hermesCanvasAttachmentContent([], scope, f.deps, true, f.attachments)
+    expect(prior).toMatchObject({ type: 'text', text: expect.stringContaining('从 offset 0 重新读取字幕和时间码') })
+  } finally { await f.cleanup() }
+})
+
 it('sends a bounded first DOCX page and continues from its exact leased offset', async () => {
   const story = '门卫：请开门。\n'.repeat(1500) + '剧情结尾。'
   const bytes = Buffer.from(zipSync({

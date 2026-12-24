@@ -18,6 +18,8 @@ await withProductionFixture('tests/ux/mention-popup-performance.fixture.tsx', 'm
   }
   await open()
   await assertBounded()
+  assert.equal(await page.locator('[data-mention-item]').first().getAttribute('data-mention-group'), 'current')
+  await page.locator('[data-picker-scope=all]').click()
   assert.match(await page.locator('[data-mention-kind=image]').innerText(), /3000/)
   assert.equal(await page.locator('[data-mention-group=current]').count(), 1)
   assert((await page.locator('[data-mention-group=canvas]').count()) > 0)
@@ -30,6 +32,7 @@ await withProductionFixture('tests/ux/mention-popup-performance.fixture.tsx', 'm
   assert.match(await page.locator('#prompt').innerText(), /asset:.*2999/)
 
   await open()
+  await page.locator('[data-picker-scope=all]').click()
   await page.locator('[data-mention-scroll]').evaluate((element) => { element.scrollTop = element.scrollHeight })
   await page.locator('[data-mention-item=item-2999]').waitFor()
   await page.keyboard.type('asset-2999')
@@ -76,12 +79,14 @@ await withProductionFixture('tests/ux/mention-popup-performance.fixture.tsx', 'm
   await assertBounded()
   await page.locator('[data-mention-item] img').evaluateAll((images) => Promise.all(images.map((image) => image.decode())))
   const cards = page.locator('[data-mention-group=canvas]')
-  const [first, second, third, next] = await Promise.all([0, 1, 2, 3].map(i => cards.nth(i).boundingBox()))
+  const tiles = page.locator('[data-mention-item]')
+  const [first, second, third, fourth, next] = await Promise.all([0, 1, 2, 3, 4].map(i => tiles.nth(i).boundingBox()))
   const scrollBox = await page.locator('[data-mention-scroll]').boundingBox()
   assert.equal(first.y, second.y)
   assert.equal(second.y, third.y)
   assert(first.x + first.width <= second.x && second.x + second.width <= third.x)
-  assert(first.x >= scrollBox.x && third.x + third.width <= scrollBox.x + scrollBox.width)
+  assert.equal(third.y, fourth.y)
+  assert(first.x >= scrollBox.x && fourth.x + fourth.width <= scrollBox.x + scrollBox.width)
   assert.equal(first.x, next.x)
   assert(first.y + Math.max(first.height, second.height, third.height) <= next.y)
 
@@ -95,7 +100,7 @@ await withProductionFixture('tests/ux/mention-popup-performance.fixture.tsx', 'm
     truncated: element.scrollWidth > element.clientWidth || element.scrollHeight > element.clientHeight,
     overflow: getComputedStyle(element).overflow,
   }))
-  assert.equal(label.lines, 2)
+  assert.equal(label.lines, 1)
   assert(label.truncated && label.overflow === 'hidden')
 
   // Portrait and landscape thumbnails must both fit above the caption, inside their cards.
@@ -104,13 +109,17 @@ await withProductionFixture('tests/ux/mention-popup-performance.fixture.tsx', 'm
     const imageBox = await thumb.boundingBox()
     const cardBox = await card.boundingBox()
     const nameBox = await card.getByText(await card.getAttribute('title'), { exact: true }).boundingBox()
-    assert.equal(await thumb.evaluate(image => getComputedStyle(image).objectFit), 'contain')
-    assert.equal(imageBox.height, 56)
+    assert.equal(await thumb.evaluate(image => getComputedStyle(image).objectFit), 'cover')
+    assert(imageBox.height >= 90)
     assert(imageBox.width >= imageBox.height)
     assert(imageBox.x >= cardBox.x && imageBox.x + imageBox.width <= cardBox.x + cardBox.width)
     assert(imageBox.y >= cardBox.y && imageBox.y + imageBox.height <= nameBox.y)
     assert(nameBox.y + nameBox.height <= cardBox.y + cardBox.height)
   }
   await page.screenshot({ path: path.join(output, 'larger-thumbnails.png') })
-  console.log('PASS: bounded DOM, all 3000 candidates accessible, keyboard wrap/scroll, search from bottom, groups/tabs, empty/escape, 96px profile requests, original reference identity, inline chip thumbnails, small viewport, three-column cards, full thumbnails and truncated filenames')
+  await page.locator('[data-picker-switch]').click()
+  const preview = page.locator('[data-picker-preview] img')
+  await preview.waitFor()
+  assert.equal(await preview.evaluate(image => getComputedStyle(image).objectFit), 'contain')
+  console.log('PASS: 3000 candidates, bounded DOM, keyboard, search, media tabs, cache, original identity, four-column cards and uncropped preview')
 })

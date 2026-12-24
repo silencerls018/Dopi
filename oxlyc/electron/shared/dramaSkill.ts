@@ -2,7 +2,10 @@ import type { CanvasAssistantAttachment } from './canvasAttachments'
 import { isBoundWritingSkillId } from './boundWritingSkillId'
 
 export const bundledDramaSkillId = 'builtin:drama-master-table-1.7.1'
-export const isDramaDraftThread = (id?: string) => !!id && /^drama-draft-[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/.test(id)
+/** A project-wide asset writer still has draft-only permissions, even on resume. */
+export const miniMaxAssetWriterThread = 'drama-draft-project-writer'
+export const isDramaDraftThread = (id?: string) => id === miniMaxAssetWriterThread
+  || !!id && /^drama-draft-[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/.test(id)
 
 /** Asset writing supplies inline rules or a bound writer. Script breakdown also supplies its master-table Skill. */
 export function isDramaAssetWritingTurn(input: { threadId: string; skills: { id: string }[] }) {

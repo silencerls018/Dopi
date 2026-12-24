@@ -1,6 +1,7 @@
 import { parseOxlycLocalAssetUrl } from '../../../electron/shared/oxlycLocalAssetUrl'
 import type { DramaGenerationRecord, DramaImageRef, DramaReferenceOverrides } from './generation'
 import type { LibraryDocument } from './librarySession'
+import { mapPendingImageWritings } from './generationPreviewStore'
 
 function localPath(projectId: string, url?: string) {
   const file = parseOxlycLocalAssetUrl(url)
@@ -129,20 +130,21 @@ export function removeDramaMedia(doc: LibraryDocument, projectId: string, urls: 
     return { ...batch, remaining, settings: { ...settings, turnaround, referenceOverrides, outfitReferences },
       writing: mapEntries(batch.writing, (item, id) => affected(id) ? undefined : item) }
   })
-  let pendingImageWriting = doc.pendingImageWriting
-  if (pendingImageWriting) {
+  const cleaned = mapPendingImageWritings(doc, pendingImageWriting => {
     const { context, ready } = pendingImageWriting
     const referenceOverrides = cleanOverrides(context.referenceOverrides)
     const outfitReferences = cleanOverrides(context.outfitReferences)
     const version = context.versionPrompt
     const lostVersion = version && 'mediaKey' in version && keys.has(version.mediaKey)
-    if (lostVersion || referenceOverrides !== context.referenceOverrides || outfitReferences !== context.outfitReferences ||
+    // Never turn a removed image's draft into an unrelated card-level preview.
+    if (lostVersion) return undefined
+    if (referenceOverrides !== context.referenceOverrides || outfitReferences !== context.outfitReferences ||
       ready && (cleanOverrides(ready.referenceOverrides) !== ready.referenceOverrides || cleanOverrides(ready.outfitReferences) !== ready.outfitReferences)) {
-      pendingImageWriting = { id: pendingImageWriting.id, context: { ...context, referenceOverrides, outfitReferences,
-        ...(lostVersion && { versionPrompt: undefined, versionDraft: undefined }) } }
+      return { id: pendingImageWriting.id, context: { ...context, referenceOverrides, outfitReferences } }
     }
-  }
+    return pendingImageWriting
+  })
   if (generation === doc.generation && candidateReviewChoices === doc.candidateReviewChoices &&
-    generationBatches === doc.generationBatches && pendingImageWriting === doc.pendingImageWriting) return doc
-  return { ...doc, generation, candidateReviewChoices, generationBatches, pendingImageWriting }
+    generationBatches === doc.generationBatches && cleaned === doc) return doc
+  return { ...cleaned, generation, candidateReviewChoices, generationBatches }
 }

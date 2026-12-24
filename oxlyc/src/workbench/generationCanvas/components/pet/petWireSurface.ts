@@ -1,4 +1,7 @@
 import { useLayoutEffect, useState, type RefObject } from 'react'
+import { useWorkbenchStore } from '../../../workbenchStore'
+import { useGenerationCanvasStore } from '../../store/generationCanvasStore'
+import { getCollapsedGroupNodeIds, getNodeSize } from '../generationCanvasGeometry'
 
 const sourceChanged = 'canvas-wire-source'
 const layerSelector = '.generation-canvas-v2__canvas'
@@ -40,6 +43,25 @@ export function createPetWireSurface(host: HTMLElement) {
   }
   return {
     ctx,
+    // An offscreen node can be removed from the DOM by the virtualised stage.
+    // Recover its actual camera-space bounds only while it belongs to this view.
+    virtualCard(id: string, hostBox: DOMRect) {
+      const { nodes, groups } = useGenerationCanvasStore.getState()
+      const category = useWorkbenchStore.getState().activeCategoryId
+      const node = nodes.find(item => item.id === id)
+      if (!node || (category && (node.categoryId || 'shots') !== category) || getCollapsedGroupNodeIds(groups).has(id)) return
+      const box = layer.getBoundingClientRect()
+      const scale = host.clientWidth / hostBox.width
+      const zoom = box.width / layer.offsetWidth * scale
+      if (!Number.isFinite(zoom) || zoom <= 0) return
+      const left = (box.left - hostBox.left) * scale + node.position.x * zoom
+      const top = (box.top - hostBox.top) * scale + node.position.y * zoom
+      const size = getNodeSize(node)
+      const right = left + size.width * zoom, bottom = top + size.height * zoom
+      if (right <= 0 || bottom <= 0 || left >= host.clientWidth || top >= host.clientHeight) {
+        return { left, top, right, bottom }
+      }
+    },
     align(hostBox: DOMRect) {
       const box = layer.getBoundingClientRect()
       const zoom = box.width / layer.offsetWidth

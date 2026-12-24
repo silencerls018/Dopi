@@ -29,6 +29,22 @@ const second = () => part('02', '钟停在十点。')
 const checkpoint = () => vi.fn(async (_draft: BreakdownDraft) => {})
 
 describe('原技能分段拆解', () => {
+  it('清点借衣时只提供当前片段能明确辨认的角色穿着，不复制台词或混淆同名角色', async () => {
+    const raw = { ...first(), roles: [{ key: 'a', name: '程朗·林' }, { key: 'b', name: '林岚' }, { key: 'c', name: '林岚·陈' }],
+      rows: [{ role_key: 'a', sc: '01', asset: '工装', fit: '浅蓝工装衬衫', quote: '未授权的长段台词' },
+        { role_key: 'b', sc: '01', asset: '造型一', fit: '暗红大衣' }, { role_key: 'c', sc: '01', asset: '造型二', fit: '金色礼服' }] }
+    const request = async (text: string) => {
+      const draft = createBreakdownDraft({ script: 'SC02 工场\n' + text, materials, workflow: 'per-asset' })
+      const generate = vi.fn(async (_message: string) => { throw new Error('暂停') })
+      await expect(runOriginalBreakdown({ draft: { ...draft, raw }, materials, generatePrompt: generate, onCheckpoint: checkpoint() })).rejects.toThrow('暂停')
+      return generate.mock.calls[0][0]
+    }
+    const borrowed = await request('林岚披上程朗的工装衬衫。')
+    expect(borrowed).toContain('浅蓝工装衬衫')
+    expect(borrowed).not.toMatch(/暗红大衣|金色礼服|未授权的长段台词/u)
+    expect(await request('程朗·林端起咖啡。')).not.toContain('浅蓝工装衬衫')
+  })
+
   it('补齐超长单场的最后一页后，才按原场号保存带页尾摘句的工作稿', async () => {
     const opening = '候车室的灯亮了。'
     const evidence = '末班车开走后，墙上的圆钟停在零点。'
@@ -72,9 +88,9 @@ describe('原技能分段拆解', () => {
     expect(finished.suggestedPrompts).toBeUndefined()
     const [clock, ad] = importDramaMasterTable(finished.raw).assets
     expect(clock.prompt).toBe(raw.assets.道具资产[0][2])
-    expect(ad.prompt).toBe('folded paper\n\nNegative prompt: flat paper')
-    expect(ad.statePrompts).toEqual([{ label: '折叠', prompt: 'folded paper', negativePrompt: 'flat paper' },
-      { label: '展开', prompt: 'unfolded sheet', negativePrompt: 'creased edges' }])
+    expect(ad.prompt).toBe('folded paper\nNEGATIVE PROMPT\nflat paper')
+    expect(ad.statePrompts).toEqual([{ label: '折叠', prompt: 'folded paper\nNEGATIVE PROMPT\nflat paper' },
+      { label: '展开', prompt: 'unfolded sheet\nNEGATIVE PROMPT\ncreased edges' }])
     const single = applyPromptChangesToRaw(finished.raw!, [{ asset: ad, prompt: 'new single prompt' }],
       { mode: 'builtin', source: 'test', fingerprint: 'test' })
     expect(importDramaMasterTable(single).assets[1].statePrompts).toBeUndefined()
@@ -241,6 +257,8 @@ describe('原技能分段拆解', () => {
     expect(generate.mock.calls[0][0]).not.toContain('原版连戏判断规则')
     expect(generate.mock.calls[1][0]).toContain('原版连戏判断规则')
     expect(generate.mock.calls[0][0]).toEqual(expect.stringContaining(promptRules))
+    expect(generate.mock.calls[0][0]).toContain('借衣仍用穿衣者本人的底图')
+    expect(generate.mock.calls[0][0]).toContain('实际参考图编号')
     expect(generate.mock.calls[0][0]).not.toContain('钟停在十点。')
     expect(saved.completed).toBe(1)
     expect(saved.lastError).toBe('断网')

@@ -1,3 +1,4 @@
+import { sameElevenAccess } from './elevenAccess';
 import { uiText } from '../i18n/uiText'
 import { elevenLabsCredential } from './elevenLabsCatalog';
 import { mutateCatalog, readCatalog } from './catalogStore';
@@ -7,7 +8,7 @@ import { parseElevenVoices, record, type ElevenLabsVoiceLibrary, type ElevenLabs
 export async function getElevenLabsVoiceLibrary(): Promise<ElevenLabsVoiceLibrary> {
   const key = elevenLabsCredential();
   const [voices, account] = await Promise.all([listElevenLabsVoices(key), elevenLabsJsonRequest('/v1/user/subscription', key).catch(() => null)]);
-  if (elevenLabsCredential() !== key) throw new Error('凭证在读取期间发生变化，请刷新音色列表。');
+  if (!sameElevenAccess(elevenLabsCredential(), key)) throw new Error('凭证在读取期间发生变化，请刷新音色列表。');
   const subscription = record(account);
   const number = (value: unknown) => typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : null;
   return { voices, slotsUsed: number(subscription.voice_slots_used), voiceLimit: number(subscription.voice_limit),
@@ -21,12 +22,12 @@ export async function deleteElevenLabsVoice(input: ElevenLabsDeleteVoiceRequest)
   const current = parseElevenVoices({ voices: [await elevenLabsJsonRequest(path, key)] })[0];
   if (!current || current.id !== input.voiceId || current.name !== input.name) throw new Error('音色信息已变化，请刷新列表后重新确认删除。');
   if (!['cloned', 'generated', 'professional'].includes(current.category)) throw new Error('此音色不支持从这里删除。');
-  if (elevenLabsCredential() !== key) throw new Error('凭证在确认期间发生变化，请刷新列表后重新确认删除。');
+  if (!sameElevenAccess(elevenLabsCredential(), key)) throw new Error('凭证在确认期间发生变化，请刷新列表后重新确认删除。');
   const result = await elevenLabsJsonRequest(path, key, { method: 'DELETE' }, [input.name]);
   if (result !== null && record(result).status !== 'ok') throw new Error('删除结果未确认，请先刷新音色列表核对。');
   let warning = '';
   try {
-    if (elevenLabsCredential() !== key) throw new Error('account changed');
+    if (!sameElevenAccess(elevenLabsCredential(), key)) throw new Error('account changed');
     const state = readCatalog();
     mutateCatalog(tx => {
       for (const model of state.models.filter(model => model.vendorKey === 'elevenlabs')) {

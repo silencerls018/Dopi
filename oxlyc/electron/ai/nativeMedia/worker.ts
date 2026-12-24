@@ -1,5 +1,6 @@
 import type { ChildProcessWithoutNullStreams } from 'node:child_process';
 import { launchNativeMedia, mediaTools, type MediaLaunchInput } from './launch';
+import { withNativeAccountTask } from '../nativeCanvas/usage';
 import { antigravityImageEvidence } from './antigravityReceipts';
 import { decodeAntigravityToolInput } from './antigravityToolInput';
 import { nativeParameterMismatch, unwrapNativeToolInput, type NativeParameterValues } from './parameters';
@@ -27,12 +28,19 @@ export function nativeToolFailure(name: string, output: unknown): string {
   visit(output);
   return texts.find(text => /^(?:Video generation failed|Image generation failed|Error:|图片生成失败|视频生成失败)/im.test(text)) || '';
 }
-/** Separate media session. Permission requests authorize only the requested native media tools. */
-export async function runNativeMedia(input: MediaLaunchInput & { prompt: string; signal: AbortSignal;
+type MediaWorkerInput = MediaLaunchInput & { prompt: string; signal: AbortSignal;
   outputReady?: () => boolean;
   onTrace?: (frame: Json) => void;
-  onProgress?: (event: { sessionId?: string; toolOutput?: string; toolName?: string; parameterReceipt?: NativeParameterValues }) => void },
-  launch: (input: MediaLaunchInput) => ChildProcessWithoutNullStreams = launchNativeMedia): Promise<MediaWorkerResult> {
+  onProgress?: (event: { sessionId?: string; toolOutput?: string; toolName?: string; parameterReceipt?: NativeParameterValues }) => void };
+type MediaLaunch = (input: MediaLaunchInput) => ChildProcessWithoutNullStreams;
+
+export function runNativeMedia(input: MediaWorkerInput, launch: MediaLaunch = launchNativeMedia): Promise<MediaWorkerResult> {
+  const agent = input.provider === 'antigravity' ? 'gemini' : input.provider;
+  return withNativeAccountTask(agent, () => runMediaSession(input, launch));
+}
+
+/** Separate media session. Permission requests authorize only the requested native media tools. */
+async function runMediaSession(input: MediaWorkerInput, launch: MediaLaunch): Promise<MediaWorkerResult> {
   const child = launch(input), allowed = new Set(mediaTools(input));
   const pending = new Map<number, { resolve: (value: Json) => void; reject: (error: Error) => void }>();
   const calls = new Map<string, string>();

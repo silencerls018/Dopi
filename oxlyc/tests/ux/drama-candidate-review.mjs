@@ -22,7 +22,7 @@ export async function verifyCandidateReview({ page, lib, exampleJson }) {
       images.push(await api.image(project, color + '.png', canvas.toDataURL()))
     }
     const saved = await api.write(project, revision, {
-      ...doc, generation: { ...doc.generation, [asset.id]: { status: 'review', history: images } },
+      ...doc, generation: { ...doc.generation, [asset.id]: { status: 'review', history: images, provisional: images[1] } },
     })
     if (!saved.ok) throw Error('Unable to seed candidate images')
     return asset.id
@@ -35,11 +35,17 @@ export async function verifyCandidateReview({ page, lib, exampleJson }) {
   const review = lib.getByRole('region', { name: '集中挑选定稿图' })
   await page.reload()
   await openReview()
+  await review.getByRole('button', { name: '取消暂用', exact: true }).click()
+  await review.locator('[data-image-role="provisional"]').waitFor({ state: 'detached' })
+  assert.equal(await review.getByRole('button', { name: /暂用|恢复用定稿|使用定稿中/ }).count(), 0)
+  assert.equal(await review.getByRole('button', { name: /选为定稿$/ }).count(), 2)
   await review.getByRole('button', { name: /选为定稿$/ }).first().click()
   await review.getByText('已暂存 1 项，待保存定稿').waitFor()
   const read = () => page.evaluate(async project => (await window.oxlycDesktop.dramaAssets.read(project)).document, projectId)
   const before = await read()
   const picked = before.candidateReviewChoices[id].key
+  assert.equal(before.generation[id].provisional, undefined)
+  assert.equal(before.generation[id].history.length, 2)
   assert.equal(before.generation[id].selected, undefined)
   await review.getByRole('button', { name: '关闭' }).click()
   await page.reload()

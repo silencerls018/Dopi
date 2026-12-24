@@ -12,8 +12,11 @@ function attachmentAction(value: unknown) {
 /** Pending authored messages are stored with their conversation, never in model history. */
 export type CanvasQueuedMessage = {
   id: string; canvasId: string; text: string; createdAt: number
+  independent?: true
+  operationCanvasId?: string
   model?: string; reasoningEffort?: string; contextWindow?: number; selectedNodeIds?: string[]
   pinnedNodeId?: string
+  pinnedReferenceId?: string
   /** Presentation of this queued pin only. Never part of the model input. */
   pinnedWireSide?: 'left' | 'right'
   hermesModel?: import('../catalog/textApiSelectionContract').TextApiDefault
@@ -28,11 +31,99 @@ export type CanvasQueuedMessage = {
 export const CANVAS_QUEUE_LIMIT = 20
 const text = (value: unknown, max: number): value is string => typeof value === 'string' && !!value.trim() && value.length <= max && !value.includes('\0')
 
+/** Task reference per conversation and canvas. Older links have a port but no referenceId. */
+export type CanvasAssistantWire = { canvasId: string; nodeId: string; wireSide?: 'left' | 'right'; referenceId?: string }
+
+export function sanitizeCanvasWires(value: unknown): CanvasAssistantWire[] {
+  const wires = new Map<string, CanvasAssistantWire>()
+  if (Array.isArray(value)) for (const item of value) {
+    if (!item || typeof item !== 'object') continue
+    const { canvasId, nodeId, wireSide, referenceId } = item
+    if (!text(canvasId, 200) || !text(nodeId, 200)) continue
+    if (wireSide === undefined ? !text(referenceId, 80) : wireSide !== 'left' && wireSide !== 'right') continue
+    wires.set(canvasId, { canvasId, nodeId, ...(wireSide && { wireSide }), ...(text(referenceId, 80) && { referenceId }) })
+  }
+  return [...wires.values()]
+}
+
 export function sanitizeCanvasSelection(value: unknown): string[] {
   return Array.isArray(value) ? value.filter((id): id is string => text(id, 200)).slice(0, 20_000) : []
 }
 
 export type BlockingShotTarget = { canvasId: string; nodeId: string }
+
+/** Stable references only. A remembered result is never a grant to spend or
+ * write. Each transition must check a new user action and live objects. */
+const stages = ['resume', 'generated', 'revision', 'reviewImage', 'chooseCandidate', 'chooseFinal', 'candidate', 'final'] as const
+export type CanvasTaskAnchor = {
+  stage: typeof stages[number]
+  sourceId?: string
+  nodeId?: string
+  resultId?: string
+  cardId?: string
+  cardName?: string
+  correctionId?: string
+  questionId?: string
+  /** The destination displayed for a decision. Separate from a completed publication receipt. */
+  reviewTarget?: { cardId: string; cardName: string; selectedKey: string | null; provisionalKey: string | null }
+  libraryRevision?: number
+  mediaKey?: string
+}
+
+function readTaskAnchor(input: unknown): CanvasTaskAnchor | undefined {
+  if (!input || typeof input !== 'object') return
+  const value = input as Record<string, unknown>
+  const stage = stages.find(s => s === value.stage)
+  const result = text(value.nodeId, 200) && text(value.resultId, 300)
+  if (!stage || (stage === 'resume' ? !text(value.sourceId, 200) : !result)) return
+  const task: CanvasTaskAnchor = { stage }
+  if (stage === 'reviewImage' && value.reviewTarget && typeof value.reviewTarget === 'object') {
+    const { cardId, cardName, selectedKey, provisionalKey } = value.reviewTarget as Record<string, unknown>
+    if (text(cardId, 1024) && text(cardName, 300) && (selectedKey === null || text(selectedKey, 1024)) &&
+        (provisionalKey === null || text(provisionalKey, 1024)))
+      task.reviewTarget = { cardId, cardName, selectedKey, provisionalKey }
+  }
+  if (typeof value.libraryRevision === 'number' && Number.isSafeInteger(value.libraryRevision) && value.libraryRevision >= 0)
+    task.libraryRevision = value.libraryRevision
+  for (const key of ['nodeId', 'resultId', 'sourceId', 'cardId', 'cardName', 'correctionId', 'mediaKey', 'questionId'] as const) {
+    const id = value[key]
+    if (text(id, key === 'cardId' ? 1024 : 300)) task[key] = id
+  }
+  return task
+}
+
+/** Stable pointers only. A completed reference must not reappear as a new draft. */
+export type CanvasRequestTarget = {
+  canvasId: string
+  independent?: true
+  operationCanvasId?: string
+  task?: CanvasTaskAnchor
+  pinnedNodeId?: string
+  pinnedReferenceId?: string
+  wireSide?: 'left' | 'right'
+  revisionNodeId?: string
+  /** A pre-existing selection behind the explicit reference is not a change of target. */
+  backgroundSelectedNodeId?: string
+  parentUserId?: string
+}
+
+export function canvasRequestTarget(row: { role?: unknown; canvasRequest?: unknown }): { canvasRequest?: CanvasRequestTarget } {
+  const value = row.canvasRequest
+  if (row.role !== 'user' || !value || typeof value !== 'object') return {}
+  const { canvasId, pinnedNodeId, pinnedReferenceId, wireSide, revisionNodeId, backgroundSelectedNodeId, parentUserId } = value as Record<string, unknown>
+  if (!text(canvasId, 200)) return {}
+  if ((value as Record<string, unknown>).independent === true) return { canvasRequest: { canvasId, independent: true } }
+  const { operationCanvasId } = value as Record<string, unknown>
+  if (text(operationCanvasId, 200) && operationCanvasId !== canvasId) return { canvasRequest: { canvasId, operationCanvasId } }
+  const task = readTaskAnchor((value as Record<string, unknown>).task)
+  return { canvasRequest: { canvasId,
+    ...(task && { task }),
+    ...(text(pinnedNodeId, 200) && { pinnedNodeId, ...((wireSide === 'left' || wireSide === 'right') && { wireSide }) }),
+    ...(text(pinnedNodeId, 200) && text(pinnedReferenceId, 200) && { pinnedReferenceId }),
+    ...(text(revisionNodeId, 200) && { revisionNodeId, ...(text(backgroundSelectedNodeId, 200) && { backgroundSelectedNodeId }) }),
+    ...(text(parentUserId, 200) && { parentUserId }),
+  } }
+}
 
 export function canvasRetrySelection(message: { role?: unknown; status?: unknown; retrySelectedNodeIds?: unknown; blockingShotTarget?: unknown; attachmentAction?: unknown }) {
   const action = message.role === 'user' && attachmentAction(message.attachmentAction)
@@ -91,6 +182,8 @@ export function sanitizeCanvasQueue(value: unknown, restoring = false, messages:
     const createdAt = Number.isFinite(row.createdAt) ? row.createdAt as number : 0
     const delivery: Pick<CanvasQueuedMessage, 'state' | 'error'> = restoring ? restoreQueueRow(state, error, row.id, createdAt, messages) : { state, error }
     return [{ id: row.id, canvasId: row.canvasId, text: row.text, createdAt,
+      ...(row.independent === true && { independent: true as const }),
+      ...(row.independent !== true && text(row.operationCanvasId, 200) && row.operationCanvasId !== row.canvasId && { operationCanvasId: row.operationCanvasId }),
       state: attachmentError ? 'held' as const : delivery.state,
       ...(canvasChoice ? { canvasChoice } : {}),
       ...(action ? { attachmentAction: action } : {}),
@@ -102,6 +195,7 @@ export function sanitizeCanvasQueue(value: unknown, restoring = false, messages:
       ...(isContextTokens(row.contextWindow) ? { contextWindow: row.contextWindow } : {}),
       ...(Array.isArray(row.selectedNodeIds) ? { selectedNodeIds: sanitizeCanvasSelection(row.selectedNodeIds) } : {}),
       ...(text(row.pinnedNodeId, 200) ? { pinnedNodeId: row.pinnedNodeId,
+        ...(text(row.pinnedReferenceId, 80) && { pinnedReferenceId: row.pinnedReferenceId }),
         ...(row.pinnedWireSide === 'left' || row.pinnedWireSide === 'right' ? { pinnedWireSide: row.pinnedWireSide } : {}) } : {}),
       ...(attachments ? { attachments } : {}),
       ...(attachmentError ? { attachmentError } : {}),

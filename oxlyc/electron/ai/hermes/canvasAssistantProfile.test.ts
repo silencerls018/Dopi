@@ -78,6 +78,37 @@ it('registers only the tools the current writing turn needs on the same profile'
   }
 })
 
+it('isolates plain chat from existing tools, transcripts and legacy canvas instructions across restarts', () => {
+  const legacyHome = path.join(root, 'profiles', canvasProfileName(board))
+  fs.mkdirSync(legacyHome, { recursive: true })
+  fs.writeFileSync(path.join(legacyHome, 'SOUL.md'), '# 旧画布指令')
+  expect(ensureCanvasAssistantProfile(scope, runtime)).toBe(profile)
+  fs.writeFileSync(path.join(home(), 'state.db'), 'existing tool transcript')
+  const config = fs.readFileSync(path.join(home(), 'config.yaml'), 'utf8')
+  const chat = ensureCanvasAssistantProfile(scope, runtime, 'plainChat')
+  expect(chat).toMatch(/^canvas-[a-f0-9]{20}$/)
+  expect(chat).not.toBe(profile)
+  const chatHome = path.join(root, 'profiles', chat)
+  expect(fs.existsSync(path.join(chatHome, 'state.db'))).toBe(false)
+  fs.writeFileSync(path.join(chatHome, 'state.db'), 'independent transcript')
+  prepareHermesMcpProfiles(root)
+  expect(ensureCanvasAssistantProfile(scope, runtime, 'plainChat')).toBe(chat)
+  expect(fs.readFileSync(path.join(chatHome, 'SOUL.md'), 'utf8')).not.toMatch(/画布|读取/)
+  const plain = parse(fs.readFileSync(path.join(chatHome, 'config.yaml'), 'utf8'))
+  expect(plain.toolsets).toEqual([])
+  expect(plain.platform_toolsets.api_server).toEqual([])
+  expect(plain.mcp_servers).toEqual({})
+  expect(plain.plugins.enabled).toEqual([])
+  expect(plain.memory).toEqual({ memory_enabled: false, user_profile_enabled: false })
+  expect(fs.readFileSync(path.join(chatHome, 'state.db'), 'utf8')).toBe('independent transcript')
+  expect(fs.readFileSync(path.join(home(), 'config.yaml'), 'utf8')).toBe(config)
+  expect(fs.readFileSync(path.join(home(), 'SOUL.md'), 'utf8')).toBe('# 旧画布指令')
+  expect(fs.readFileSync(path.join(home(), 'state.db'), 'utf8')).toBe('existing tool transcript')
+  for (const key of ['projectId', 'canvasId', 'threadId']) {
+    expect(canvasProfileName({ ...scope, [key]: 'other' }, 'plainChat')).not.toBe(chat)
+  }
+})
+
 it('repairs a canvas with legacy BOT selection without rewriting chats or real BOT defaults', () => {
   fs.mkdirSync(home(), { recursive: true })
   const saved = JSON.stringify({ version: 2, source: 'hermes', provider: 'custom:old-bot', model: 'old-model', globalRevision: 9 })

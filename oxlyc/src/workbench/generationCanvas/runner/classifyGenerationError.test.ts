@@ -1,7 +1,86 @@
 import { describe, expect, it } from 'vitest'
+import { elevenLabsHttpError } from '../../../../electron/catalog/elevenLabsErrors'
 import { classifyGenerationError } from './generationRunController'
 
 describe('classifyGenerationError — 已知分类', () => {
+  it('keeps the original ElevenLabs 400 for support without guessing a phase or recommending resubmission', () => {
+    const raw = "Error invoking remote method 'oxlyc:tasks:run': Error: ElevenLabs HTTP 400：服务端处理失败，请到官网核对任务状态。"
+    const report = classifyGenerationError(raw, 'reference_music')
+    expect(report.raw).toBe(raw)
+    expect(report.reason).toBe('ElevenLabs 拒绝了请求')
+    expect(report.hint).toContain('请求记录')
+    expect(report.kind).toBe('input')
+    expect(report.providerMessage).toBeUndefined()
+    expect(report.primary).toBe(report.secondary)
+    expect(report.helpLink?.href).toBe('https://elevenlabs.io/app/developers/request-log')
+    expect(classifyGenerationError('Other service HTTP 400：[music_upload] 失败').helpLink).toBeUndefined()
+  })
+  it.each(['400', '422'])('uses the recorded ElevenLabs stage for HTTP %s and ignores digits inside request IDs', status => {
+    const prefix = 'ElevenLabs HTTP ' + status
+    const upload = classifyGenerationError(elevenLabsHttpError(Number(status), { detail: { message: 'Bad request' } }, [], {
+      stage: 'music_upload', requestId: '40140242940140242940140242940140',
+    }), 'music')
+    expect(upload.kind).toBe('asset-upload-failed')
+    expect(upload.reason).toContain('上传')
+    expect(upload.hint).toContain('尚未开始生成')
+    expect(upload.providerMessage).toBe('Bad request')
+    expect(upload.primary).not.toBe('retry')
+    expect(upload.secondary).not.toBe('retry')
+    const generation = classifyGenerationError(elevenLabsHttpError(Number(status), { detail: { code: 'invalid_parameters' } }, [], {
+      stage: 'music_generate', requestId: null,
+    }), 'speech')
+    expect(generation.kind).toBe('input')
+    expect(generation.reason).toContain('音乐生成')
+    expect(generation.hint).toMatch(/编曲参数.*音频选区/)
+    const unmarked = classifyGenerationError(prefix + '：参数被拒。 官方原因：[music_upload] https://example.org Request ID: 4014')
+    expect(unmarked.reason).toBe('ElevenLabs 拒绝了请求')
+    expect(unmarked.helpLink?.href).toBe('https://elevenlabs.io/app/developers/request-log')
+  })
+  it.each([
+    ['music_copyright_violation', 'content-policy', '版权'],
+    ['bad_composition_plan', 'input', '编曲方案'],
+    ['bad_prompt', 'input', '提示词'],
+    ['invalid_audio_format', 'input', '音频文件'],
+    ['invalid_audio', 'input', '音频文件'],
+    ['audio_too_long', 'input', '时长超出'],
+    ['audio_too_short', 'input', '时长不足'],
+    ['request_too_large', 'input', '大小限制'],
+    ['insufficient_permissions', 'auth', '权限'],
+    ['quota_exceeded', 'balance', '额度'],
+  ])('prioritizes the explicit ElevenLabs error code %s over a general 400', (code, kind, reason) => {
+    const report = classifyGenerationError('ElevenLabs HTTP 400（' + code + '）：[music_upload] 请求未通过检查。')
+    expect(report.kind).toBe(kind)
+    expect(report.reason).toContain(reason)
+    expect(report.secondary).not.toBe('retry')
+    if (kind === 'content-policy') {
+      expect(report.hint).toContain('有权使用')
+      expect(report.hint).not.toMatch(/裁|剪|重试/)
+    }
+  })
+  it('keeps legacy music copyright and explicit permission diagnoses on a 400 response', () => {
+    expect(classifyGenerationError('ElevenLabs HTTP 400：版权检查未通过，被拒绝的音乐上传仍可能收费。').kind).toBe('content-policy')
+    const permission = classifyGenerationError('ElevenLabs HTTP 400：[music_upload] 当前密钥缺少 Music 权限（music_generation）。')
+    expect(permission.hint).toContain('Music')
+    expect(permission.helpLink?.href).toContain('/developers/api-keys')
+  })
+  it('distinguishes ElevenLabs permissions, usage and legacy errors without overclaiming', () => {
+    const prefix = "Error invoking remote method 'oxlyc:tasks:run': Error: ElevenLabs HTTP 401"
+    const legacy = classifyGenerationError(prefix + '：请求未获授权，请检查当前密钥是否有效及该操作所需权限。', 'speech')
+    expect(legacy.reason).toContain('未授权')
+    expect(legacy.hint).toContain('Text to Speech')
+    expect(legacy.reason).not.toMatch(/无效|缺少/)
+    expect(legacy.helpLink?.href).toBe('https://elevenlabs.io/app/developers/request-log')
+    expect(legacy.providerMessage).toBeUndefined()
+    const scope = classifyGenerationError(prefix + '（unauthorized）：当前密钥缺少 Text to Speech 权限（text_to_speech）。', 'conversion')
+    expect(scope.hint).toContain('Text to Speech')
+    expect(scope.helpLink?.href).toBe('https://elevenlabs.io/app/developers/api-keys')
+    expect(classifyGenerationError(prefix + '：额度不足。').kind).toBe('balance')
+    expect(classifyGenerationError(prefix + '（insufficient_credits）：额度不足。').helpLink?.href).toContain('/subscription/api')
+    expect(classifyGenerationError(prefix + '（invalid_api_key）：API Key 无效。').reason).toContain('密钥无效')
+    expect(classifyGenerationError(prefix + '（subscription_required）：此功能需要付费套餐。').kind).toBe('account-gate')
+    expect(classifyGenerationError(prefix + '（unauthorized）：请求未获授权。 官方原因：Access denied Request ID: abc').providerMessage).toBe('Access denied')
+    expect(classifyGenerationError('Other provider HTTP 401', 'speech').helpLink).toBeUndefined()
+  })
   it('explains RunningHub 1001 as endpoint configuration, not ratio/size or a blind retry', () => {
     const structured = { vendorKey: 'runninghub', logicalCode: 1001, category: 'input', retryable: false,
       upstreamMsg: 'Invalid URL, please check your link | 请求链接无效，请检查您的调用链接' }

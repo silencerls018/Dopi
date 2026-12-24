@@ -10,10 +10,14 @@ import { randomUUID } from 'node:crypto'
 import { planCanvasInsertion } from '../shared/canvasWorkflowLayout'
 import { CANVAS_COLUMN_GAP, NODE_RENDER_SAFETY, storedFootprint } from '../shared/canvasInsertionGeometry'
 import { canvasNodeKinds } from '../shared/canvasControl'
+import { isCanvasEdgeMode, nextEdgeOrderForTarget } from '../shared/canvasEdgeOrder'
+import { removeCanvasNodes } from '../shared/removeCanvasNodes'
+import { releaseDeletedVideoBindings } from '../shared/magicReferenceBindings'
 import { getDefaultCategoryForNodeKind, isShotNumberedNode, nextShotIndex } from '../shared/canvasNodeDefaults'
 import { upsertPromptAssetReference } from '../shared/assetReferenceName'
 import { markdownToTiptapContent } from './markdownToTiptap'
 import { canvasNodeText } from './canvasNodeText'
+import { canvasFocus, type CanvasFocus } from '../shared/canvasFocus'
 import { materializeShotBlockingEdges } from '../shared/shotBlockingAssetEdges'
 import { rejectShotOriginParams } from '../shared/shotBlockingOrigin'
 import { shotBlockingUsagesForNode, type ShotBlockingUsage } from '../shared/shotBlockingUsages'
@@ -25,6 +29,8 @@ export type CanvasSnapshot = {
   capabilityCanvasId?: string
   capabilitySceneName?: string
   capabilityCategoryId?: string
+  /** Live category directory for explicit draft placement. Never persisted. */
+  capabilityVisibleCategoryIds?: readonly string[]
   nodes: CanvasNode[]
   edges: CanvasEdge[]
   groups?: CanvasGroup[]
@@ -53,6 +59,7 @@ export type CanvasEdge = {
   mode?: string
   order?: number
   viaPromptReference?: boolean
+  viaGroupId?: string
 }
 
 export type CanvasGroup = {
@@ -60,6 +67,8 @@ export type CanvasGroup = {
   name: string
   categoryId: string
   nodeIds: string[]
+  inputLinks?: { sourceNodeId: string; mode?: string }[]
+  outputLinks?: { targetNodeId: string }[]
   createdAt: number
   updatedAt: number
   [key: string]: unknown
@@ -67,6 +76,7 @@ export type CanvasGroup = {
 
 /** 建节点入参——只收语义字段，几何缺省由这里补最小值（renderer 会再归一）。 */
 export type NodeSpec = {
+  categoryId?: string
   kind?: string
   title?: string
   prompt?: string
@@ -102,15 +112,6 @@ export type ConnectionSpec = {
 // 节点带 size 时各几何子系统用 node.size（getNodeSize 单一真相源），缺省才回退。
 // 这里给一个保守通用值，不按 kind 细分——避免在主进程复制 registry（那才是并行版）。
 const DEFAULT_NODE_SIZE = { width: 340, height: 280 }
-
-const VALID_EDGE_MODES = new Set([
-  'reference',
-  'first_frame',
-  'last_frame',
-  'style_ref',
-  'character_ref',
-  'composition_ref',
-])
 
 let idCounter = 0
 
@@ -169,15 +170,29 @@ export function normalizeSnapshot(value: unknown): CanvasSnapshot {
   }
 }
 
+// Only return public, editable controls for the one node requested. Node
+// metadata can also contain draft text, local paths and private receipts.
+function storedGenerationParams(meta: CanvasNode['meta']) {
+  if (!meta) return
+  const params: Record<string, string | number> = {}
+  for (const key of ['aspect_ratio', 'width', 'height', 'resolution', 'duration', 'fps', 'steps', 'cfgScale', 'seed']) {
+    const value = meta[key]
+    if (typeof value === 'number' && Number.isFinite(value) ||
+        typeof value === 'string' && value.length <= 40 && /^[\d.:×xX/ _-]+[pPkK]?$/u.test(value)) params[key] = value
+  }
+  return Object.keys(params).length ? params : undefined
+}
+
 /** 读画布：返回精简到「外部 agent 需要据此决策」的字段，不灌完整 raw（R2 极简）。 */
-export function readCanvas(snapshot: CanvasSnapshot, inspectNodeId?: string): {
+export function readCanvas(snapshot: CanvasSnapshot, inspectNodeId?: string, linkOffset = 0): {
+  focus?: CanvasFocus
   shotBlocking?: {nodeId:string; usages:ShotBlockingUsage[]}
-  nodes: Array<{ id: string; kind: string; title: string; prompt: string; status: string; position: { x: number; y: number }; size?: { width: number; height: number }; locked: boolean; references?: string[]; modelKey?: string; hasResult: boolean; categoryId: string; groupId: string }>
+  nodes: Array<{ id: string; kind: string; title: string; prompt: string; status: string; position: { x: number; y: number }; size?: { width: number; height: number }; locked: boolean; references?: string[]; modelKey?: string; params?: Record<string, string | number>; hasResult: boolean; categoryId: string; groupId: string }>
   edges: Array<{ id: string; source: string; target: string; mode: string }>
   groups: Array<{ id: string; name: string; categoryId: string; nodeIds: string[]; groupKey: string }>
 } {
   return {
-    ...(inspectNodeId && { shotBlocking:{nodeId:inspectNodeId,
+    ...(inspectNodeId && { focus: canvasFocus(snapshot, [inspectNodeId], 'selection', linkOffset), shotBlocking:{nodeId:inspectNodeId,
       usages:shotBlockingUsagesForNode(inspectNodeId,snapshot.nodes,snapshot.edges)} }),
     nodes: snapshot.nodes.map((node) => ({
       id: node.id,
@@ -190,6 +205,7 @@ export function readCanvas(snapshot: CanvasSnapshot, inspectNodeId?: string): {
       locked: Boolean(node.locked),
       references: node.references,
       modelKey: typeof node.meta?.modelKey === 'string' ? node.meta.modelKey : undefined,
+      ...(inspectNodeId === node.id && { params: storedGenerationParams(node.meta) }),
       hasResult: Boolean(node.result),
       categoryId: typeof node.categoryId === 'string' ? node.categoryId : 'shots',
       groupId: typeof node.groupId === 'string' ? node.groupId : '',
@@ -270,8 +286,12 @@ export function addNodes(
   const next = cloneSnapshot(snapshot)
   const drafts = specs.map(createCanvasDraft)
   let shot = nextShotIndex(snapshot.nodes)
-  for (const node of drafts) {
-    if (categoryId) node.categoryId = categoryId
+  for (const [index, node] of drafts.entries()) {
+    const explicit = specs[index].categoryId
+    if (explicit !== undefined && (typeof explicit !== 'string' || !explicit ||
+        !snapshot.capabilityVisibleCategoryIds?.includes(explicit)))
+      throw new Error('未找到指定的可见分类，请先读取分类列表。')
+    if (explicit || categoryId) node.categoryId = explicit ?? categoryId
     if (isShotNumberedNode(node)) node.shotIndex = shot++
   }
   next.nodes.push(...drafts)
@@ -420,21 +440,22 @@ export function addAssetGroups(
 }
 
 /**
- * 批量连线。order 按「该 target 现有入边数」递增赋值（全模式单调、全局插入序）——
+ * 批量连线。order 在该目标原有最大序号后追加，避免删线后与旧边冲突。
  * 与 renderer connectNodes 同一口径（generationCanvasTypes 注释），保住「谁是 character1」。
  * 跳过：端点不存在 / 自环 / 重复（同 source→target 同 mode）。返回新快照 + 新建边 id。
  */
 export function connectNodes(
   snapshot: CanvasSnapshot,
   connections: ConnectionSpec[],
+  rejections?: readonly (string | null)[],
 ): { snapshot: CanvasSnapshot; edgeIds: string[]; skipped: Array<{ connection: ConnectionSpec; reason: string }> } {
   const next = cloneSnapshot(snapshot)
-  const nodeIds = new Set(next.nodes.map((node) => node.id))
+  const nodes = new Map(next.nodes.map(node => [node.id, node]))
   const edgeIds: string[] = []
   const skipped: Array<{ connection: ConnectionSpec; reason: string }> = []
-  for (const connection of connections) {
-    const mode = connection.mode && VALID_EDGE_MODES.has(connection.mode) ? connection.mode : 'reference'
-    if (!nodeIds.has(connection.source) || !nodeIds.has(connection.target)) {
+  for (const [index, connection] of connections.entries()) {
+    const mode = isCanvasEdgeMode(connection.mode) ? connection.mode : 'reference'
+    if (!nodes.has(connection.source) || !nodes.has(connection.target)) {
       skipped.push({ connection, reason: '端点节点不存在' })
       continue
     }
@@ -449,7 +470,12 @@ export function connectNodes(
       skipped.push({ connection, reason: '重复连线' })
       continue
     }
-    const order = next.edges.filter((edge) => edge.target === connection.target).length
+    const reason = nodes.get(connection.target)?.locked ? '目标节点已锁定，请先解锁' : rejections?.[index]
+    if (reason) {
+      skipped.push({ connection, reason })
+      continue
+    }
+    const order = nextEdgeOrderForTarget(next.edges, connection.target)
     const id = genId('edge')
     edgeIds.push(id)
     next.edges.push({ id, source: connection.source, target: connection.target, mode, order })
@@ -519,9 +545,16 @@ export function deleteNodes(
   const deleted = snapshot.nodes.filter((node) => targetSet.has(node.id)).map((node) => node.id)
   if (!deleted.length) return { snapshot, deleted: [] }
   const next = cloneSnapshot(snapshot)
-  next.nodes = next.nodes.filter((node) => !targetSet.has(node.id))
-  next.edges = next.edges.filter((edge) => !targetSet.has(edge.source) && !targetSet.has(edge.target))
-  next.groups = next.groups?.map(group => ({ ...group, nodeIds: group.nodeIds.filter(id => !targetSet.has(id)) }))
+  const remaining = removeCanvasNodes(next.nodes, next.edges, deleted, next.capabilityCanvasId)
+  next.edges = remaining.edges
+  const removed = new Set(deleted)
+  next.nodes = next.capabilityCanvasId ? remaining.nodes.map(node =>
+    releaseDeletedVideoBindings(node, row => row.canvasId === next.capabilityCanvasId && removed.has(row.nodeId))) : remaining.nodes
+  next.groups = next.groups?.map(group => ({
+    ...group, nodeIds: group.nodeIds.filter(id => !targetSet.has(id)),
+    ...(Array.isArray(group.inputLinks) && { inputLinks: group.inputLinks.filter(link => !removed.has(link?.sourceNodeId)) }),
+    ...(Array.isArray(group.outputLinks) && { outputLinks: group.outputLinks.filter(link => !removed.has(link?.targetNodeId)) }),
+  }))
   if (next.selectedNodeIds) next.selectedNodeIds = next.selectedNodeIds.filter((id) => !targetSet.has(id))
   return { snapshot: next, deleted }
 }

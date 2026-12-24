@@ -76,6 +76,13 @@ export function mediaSlotsForPreset(preset: SimpaiPreset): CThinkMediaSlot[] {
   return rows
 }
 
+export function supportsNoMedia(preset: SimpaiPreset): boolean {
+  const media = preset.media_capability || {}
+  return (
+    Number(media.min_images || 0) === 0 && Number(media.min_videos || 0) === 0 && Number(media.min_audios || 0) === 0
+  )
+}
+
 export function initiallyVisibleSlotCount(preset: SimpaiPreset, kind: CThinkMediaKind): number {
   const capability = preset.media_capability || {}
   const config = MEDIA_CONFIG[kind]

@@ -44,6 +44,7 @@ export class PortableRuntimeCoordinator {
     this.assertDownloadsIdle();
     this.store?.configureDownloads(configuration);
     this.configuration.bootstrapUrl = configuration.bootstrapUrl;
+    this.configuration.bootstrapReleaseId = configuration.bootstrapReleaseId;
     this.configuration.updateUrl = configuration.updateUrl;
     this.configuration.network = { ...this.configuration.network, ...configuration.network };
   }
@@ -124,8 +125,8 @@ export class PortableRuntimeCoordinator {
     return promise;
   }
 
-  ensure(): Promise<InstalledRuntime> {
-    return this.ensureSelected(true);
+  ensure(bundledDirectory?: string): Promise<InstalledRuntime> {
+    return this.ensureSelected(true, bundledDirectory);
   }
 
   /** Passive consumers may use a verified local runtime, never auto-download it. */
@@ -143,10 +144,10 @@ export class PortableRuntimeCoordinator {
     })());
   }
 
-  private ensureSelected(allowDownload: boolean): Promise<InstalledRuntime> {
+  private ensureSelected(allowDownload: boolean, bundledDirectory?: string): Promise<InstalledRuntime> {
     return this.track((async () => {
       const store = await this.getStore();
-      const runtime = await (allowDownload ? store.ensure() : store.ensureInstalled());
+      const runtime = await (allowDownload ? store.ensure(bundledDirectory) : store.ensureInstalled());
       if (store !== this.store) throw Error('RUNTIME_OPERATION_CANCELLED');
       this.controller?.signal.throwIfAborted(); this.host.assertAccount();
       // Loading an already installed version also verifies every admitted byte.

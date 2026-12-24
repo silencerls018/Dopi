@@ -1,6 +1,7 @@
 import { getDesktopBridge } from '../../desktop/bridge'
 import { isCanvasVideoAsset, projectVideoAssetCatalog, sceneCharacterLooks, videoSceneMatchRank, videoSceneNumber, type VideoCatalogAsset } from './videoAssetCatalog'
 import { useProjectCanvasStore } from './projectCanvasStore'
+import { useCanvasComposerPreference } from '../generationCanvas/store/canvasComposerPreference'
 import type { GenerationCanvasNode } from '../generationCanvas/model/generationCanvasTypes'
 import { describedAssetReferenceLine, isVideoVoiceReference, videoAssetReferenceRange, videoAssetSectionHeader } from '../../../electron/shared/assetReferenceName'
 import { buildDramaCardReference, decodePromptMentionUrl, parseDramaCardReference } from '../../../electron/shared/drama/cardReference'
@@ -50,8 +51,14 @@ export function resolveVideoAssetPrompt(input: Input, assets: readonly VideoCata
     const rank = videoSceneMatchRank(scene, a.sceneIds)
     return rank || (scene === (canvasScene || canvasName) && a.canvasIds.includes(canvasId) ? 1 : 0)
   }
-  const sceneLooks = sceneCharacterLooks(assets.flatMap(asset => asset.roleCard ?? []),
-    scene === (canvasScene || canvasName) ? canvasId : '', scene)
+  const roleCards = assets.flatMap(asset => asset.roleCard ?? [])
+  const sameScene = scene === (canvasScene || canvasName)
+  const sceneLooks = sceneCharacterLooks(roleCards, sameScene ? canvasId : '', scene)
+  // A shot title can look like a scene number. Trust the actual destination first,
+  // falling back to the script heading for multi-scene imports on a neutral board.
+  const canvasRoles = (sameScene ? sceneLooks : sceneCharacterLooks(roleCards, canvasId, canvasName)).scopedRoles
+  const scopedRoles = canvasRoles ?? sceneLooks.scopedRoles
+  const autoConnect = useCanvasComposerPreference.getState().automaticReferences
   const spellings = new Set<string>()
   for (const a of assets) for (const n of [a.name, ...a.aliases]) if (n) spellings.add(n.replace(/^@/, ''))
   for (const b of prior) { spellings.add(b.name); spellings.add(b.tag) }
@@ -93,6 +100,7 @@ export function resolveVideoAssetPrompt(input: Input, assets: readonly VideoCata
     if (isVideoVoiceReference(prefix, tag)) return true
     const word = normalized(tag)
     const saved = prior.filter(b => [b.tag, b.name].some(name => normalized(name) === word))
+    if (!saved.length && scopedRoles?.has(word)) return false
     const pinned = saved.length ? assets.filter(a => saved.some(b => matchesId(a, b.id))) : []
     const named = assets.filter(a => normalized(a.name) === word)
     const local = named.filter(a => isCanvasVideoAsset(a, canvasId))
@@ -109,6 +117,15 @@ export function resolveVideoAssetPrompt(input: Input, assets: readonly VideoCata
       return !owner || (owner.category === 'audio') === audio
     })
     const bound = selectedId ? [selectedId] : saved.map(b => b.id)
+    const finals = !audio && !bound.length && !replacesCardId && !chosen && scopedRoles?.get(word)
+    if (finals) {
+      // A physical file chip would suppress automatic wiring on the destination
+      // canvas. Leave the original name for the same matcher that handles typing.
+      if (finals.size !== 1 || (canvasRoles && autoConnect)) return
+      const card = roleCards.find(row => finals.has(row.id))
+      if (!card) return
+      chosen = { ...card, libraryCard: true }
+    }
     const source = saved.length === 1 ? saved[0] : undefined
     if (input.projectId && source?.imageUrl?.startsWith('oxlyc-local:') && parseOxlycLocalAssetUrl(source.imageUrl)?.projectId !== input.projectId)
       throw new Error('「' + tag + '」选定的文件不属于当前项目，请重新选择。')
@@ -153,13 +170,16 @@ export function resolveVideoAssetPrompt(input: Input, assets: readonly VideoCata
     }
     const { name, nodeId, canvasIds } = matches[0]
     const pinnedFile = chosen?.pinnedFile ?? ((recovered || source?.imageUrl && source.imageUrl === matches[0].imageUrl) ? fileOf(matches[0]) : undefined)
-    const imageUrl = pinnedFile ?? (nodeId && canvasIds.includes(canvasId) ? fileOf(matches[0]) : undefined)
+    // Keep the original short role as the lookup key when the user opens the
+    // manual picker later. This file follows the approved card until they pick one.
+    const roleFile = finals ? fileOf(matches[0]) : undefined
+    const imageUrl = pinnedFile ?? roleFile ?? (nodeId && canvasIds.includes(canvasId) ? fileOf(matches[0]) : undefined)
     const id = bound.find(key => matchesId(matches[0], key)) || matches[0].id
     const previous = source ?? prior.find(b => b.id === id && (b.tag === tag || b.name === tag))
     const original = previous?.tag ?? tag
     const originalCard = replacesCardId ?? previous?.replacesCardId
     if (!bindings.some(b => b.id === id && b.tag === original)) bindings.push({ id, name, tag: original,
-      ...(previous?.referencePolicy && {referencePolicy:previous.referencePolicy}),
+      ...(roleFile ? { referencePolicy: 'follow' } : previous?.referencePolicy && { referencePolicy: previous.referencePolicy }),
       ...(nodeId && canvasIds[0] ? { nodeId, canvasId: canvasIds[0] } : {}), ...(imageUrl && { imageUrl }),
       ...(originalCard && imageUrl && { replacesCardId: originalCard }) })
     return pinnedFile ? { ...matches[0], pinnedFile } : matches[0]
@@ -255,7 +275,9 @@ export function resolveVideoAssetPrompt(input: Input, assets: readonly VideoCata
       const audio = audioReference(out, tag)
       const match = resolve(tag, audio)
       if (!match) {
-        if (mode === 'draft') {
+        const waitingForLook = !audio && scopedRoles?.has(normalized(tag))
+        if (mode === 'draft' || waitingForLook) {
+          if (waitingForLook) hasCharacter = true
           out += '@' + tag
           continue
         }

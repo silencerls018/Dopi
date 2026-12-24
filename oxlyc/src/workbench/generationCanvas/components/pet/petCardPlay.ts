@@ -1,4 +1,6 @@
 import type { PetPoint } from './petPaths'
+import { useGenerationCanvasStore } from '../../store/generationCanvasStore'
+import { danceBeats, type Celebration, type DancePartner } from './petCelebration'
 import type { PetElements } from './petFrames'
 import { bubbleOffset, measureGarden, visitBubble, type Garden } from './petStage'
 import { assistantThinking } from './petWatch'
@@ -10,7 +12,7 @@ import { nextBiteDock } from './petVisitPath'
 import { critique, followCard, freeToNibble, freshSnack, planNibble, planVisit, visitValid, type NodeVisit, type VisitFrame } from './petVisits'
 import { spottedBeats, type Aside, type Occasion } from './petCritic'
 
-export type PlayStage = Pick<PetElements, 'host' | 'layer' | 'memory' | 'show' | 'onToy' | 'onFloor'> & {
+export type PlayStage = Pick<PetElements, 'host' | 'layer' | 'memory' | 'show' | 'onToy' | 'onFloor' | 'puppy'> & {
   readonly field: Garden
   readonly feet: PetPoint
   readonly interrupted: boolean
@@ -38,6 +40,8 @@ export function petCardPlay(stage: PlayStage) {
   const mischief = petMischief(host, stage.signal, () => { stop(); idle() }, stage.onToy, layer)
   const toys = petToyPlay(stage)
   let visit: NodeVisit | undefined
+  let celebration: Celebration | undefined
+  let partner: DancePartner | undefined
   let lastCard = ''
   let lastWander = Date.now()
   const encounters = new Map<string, number>()
@@ -66,7 +70,7 @@ export function petCardPlay(stage: PlayStage) {
     const dash = () => {
       letGo()
       const from = scene.anchor
-      const dock = nextBiteDock(measureGarden(host), scene.card, scene, hop++)
+      const dock = nextBiteDock(measureGarden(host, stage.field.size), scene.card, scene, hop++)
       if (dock) {
         // Rebind to the new edge and relative height, even mid-drag. Do
         // not restart the snack, the timer or the interaction cooldown.
@@ -75,7 +79,7 @@ export function petCardPlay(stage: PlayStage) {
         place(scene.anchor)
         scene.release = trackGrip(scene, layer, place, finish)
       }
-      return { x: from.x - scene.anchor.x, y: from.y - scene.anchor.y }
+      return { x: (from.x - scene.anchor.x) / scene.actorScale, y: (from.y - scene.anchor.y) / scene.actorScale }
     }
     const play = (index: number) => {
       if (visit !== scene || !mischief.gripping) return
@@ -128,13 +132,55 @@ export function petCardPlay(stage: PlayStage) {
     play(0)
   }
 
+  function endDance() {
+    partner?.done()
+    partner = undefined
+    celebration = undefined
+  }
+
+  function celebrate(scene: NodeVisit, result: Celebration) {
+    stage.acting()
+    const play = (index: number) => {
+      if (visit !== scene || celebration !== result || stage.interrupted) return
+      if (stage.busy() || stage.working() || motion.matches || layer.dataset.lightweight ||
+          !visitValid(scene, stage.field) || scene.card.dataset.status !== 'success') { idle(); return }
+      const beat = danceBeats[index]
+      if (!beat) {
+        endDance()
+        if (result.resumeGame || scene.aisle) idle()
+        else review(scene)
+        return
+      }
+      if (index === 0) scene.card.dispatchEvent(new Event('dopi:result-dance', { bubbles: true }))
+      partner?.beat(beat.puppy)
+      show({ pose: beat.pose, accent: beat.accent, effect: beat.effect, celebrating: scene.id,
+        left: scene.anchor.x > (scene.rect.left + scene.rect.right) / 2 })
+      delayed(() => play(index + 1), beat.ms)
+    }
+    // Give a nearby puppy one count to catch up. A longer run can join
+    // mid-dance; a locked, absent or busy partner never delays the solo.
+    if (partner?.approaching) {
+      show({ pose: 'wave', left: scene.edge === 'right' })
+      delayed(() => play(0), 460)
+    } else play(0)
+  }
+
   function arrive(scene: NodeVisit) {
     if (visit !== scene || !visitValid(scene, stage.field) || typing()) { idle(); return }
+    if (celebration) {
+      const node = useGenerationCanvasStore.getState().nodes.find(n => n.id === scene.id)
+      if (node?.status !== 'success' || node.result?.id !== celebration.resultId) { idle(); return }
+    }
     if (scene.occasion === 'fresh' || scene.occasion === 'drop' || scene.occasion === 'screening') stage.shared()
     lastCard = scene.id
     lastWander = Date.now()
     stage.visited(lastWander)
     followCard(scene, place)
+    if (celebration) celebrate(scene, celebration)
+    else review(scene)
+  }
+
+  function review(scene: NodeVisit) {
     const key = scene.card.dataset.kind ?? 'image'
     const turn = encounters.get(key) ?? 0
     encounters.set(key, turn + 1)
@@ -153,11 +199,14 @@ export function petCardPlay(stage: PlayStage) {
     } else followPath(scene.path, 'visit', arrived)
   }
 
-  function visiting(occasion: Occasion, nodeId?: string) {
-    const scene = planVisit(stage.field, stage.feet, occasion, nodeId, Date.now() - lastWander < 80000 ? lastCard : undefined)
+  function visiting(occasion: Occasion, nodeId?: string, dance?: Celebration) {
+    const skip = Date.now() - lastWander < 80000 ? lastCard : undefined
+    const scene = planVisit(stage.field, stage.feet, occasion, nodeId, skip, false, !!dance)
     if (!scene) return false
     stop()
     visit = scene
+    celebration = dance
+    if (dance) partner = stage.puppy?.current?.celebrate(scene)
     approach(scene, () => arrive(scene))
     return true
   }
@@ -218,6 +267,7 @@ export function petCardPlay(stage: PlayStage) {
   return {
     visiting, playTrick, snack, playToy: toys.start,
     get current() { return visit },
+    get celebrating() { return !!celebration },
     get playing() { return toys.active },
     toysFit: toys.fits,
     get gripping() { return mischief.gripping },
@@ -226,10 +276,15 @@ export function petCardPlay(stage: PlayStage) {
     tug() { if (!tugUntil) tugUntil = Date.now() + 2400 },
     spotted(patted: boolean) {
       if (!visit) return
+      if (celebration) {
+        if (patted) idle()
+        return
+      }
       visit.noticed = true
       peekAtCard(visit, spottedBeats(patted), patted)
     },
     clear() {
+      endDance()
       mischief.clear()
       toys.clear()
       visit?.release?.()

@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { useWorkbenchStore } from '../../workbenchStore'
+import { createDefaultTimeline } from '../../timeline/timelineMath'
 import { useToastStore } from '../../../ui/toast'
 import { encodeMention } from '../../assets/promptMentions'
 import { setCanvasEventSinkForTests, type CanvasShadowEvent } from '../events/canvasEventEmitter'
@@ -26,7 +27,27 @@ beforeEach(() => {
 afterEach(() => {
   setCanvasEventSinkForTests(null)
   vi.restoreAllMocks()
-  useWorkbenchStore.setState({ activeCategoryId: 'shots' })
+  useWorkbenchStore.setState({ activeCategoryId: 'shots', timeline: createDefaultTimeline() })
+})
+
+it.each([false, true])('explains canvas-only audio deletion and its timeline impact (linked=%s)', linked => {
+  const url = 'oxlyc-local://asset/p/assets/recording.wav'
+  const result = { id: 'recording', type: 'audio' as const, url, createdAt: 1 }
+  state().restoreSnapshot({ nodes: [node('a', { kind: 'audio', result })], edges: [], groups: [] })
+  const timeline = createDefaultTimeline()
+  timeline.tracks[0].clips = [{
+    id: 'clip', sourceNodeId: linked ? 'a' : 'another', type: 'audio', label: 'recording', url,
+    startFrame: 0, endFrame: 30, frameCount: 30, offsetStartFrame: 0, offsetEndFrame: 0,
+  }]
+  useWorkbenchStore.setState({ timeline })
+  deleteCanvasSelection('shots', ['a'])
+  expect(ids()).toEqual([])
+  const feedback = vi.mocked(useToastStore.getState().push).mock.calls[0][0]
+  expect(feedback.message).toMatch(/音频文件已保留|Audio files kept/)
+  expect(/时间轴|timeline/.test(feedback.message)).toBe(linked)
+  expect(useWorkbenchStore.getState().timeline.tracks[0].clips).toHaveLength(linked ? 0 : 1)
+  feedback.onAction!()
+  expect(state().nodes[0].result?.url).toBe(url)
 })
 
 it('keeps the active category, group visibility and locks in scope, including custom categories', () => {

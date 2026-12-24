@@ -10,12 +10,13 @@
 // 的 AUTH_NONE_REQUIRES_CONNECTION）。哨兵不是真凭据，只是「已连接」标记。
 import {
   clearModelCatalogVendorApiKey,
-  ensureBuiltinModelSeeds,
   readCatalog,
   upsertModelCatalogVendorApiKey,
 } from "./catalogStore";
 import {
   readSixhomeConnectionMode,
+  readSixhomeCredentials,
+  sixhomeAccountRevision,
   sixhomeLogin,
   sixhomeLogout,
   sixhomeStatus,
@@ -27,21 +28,44 @@ import { SIXHOME_VENDOR_SEED } from "./sixhomeVendor";
 const SENTINEL_KEY = "sixhome-session";
 
 /** 连接状态（渲染层用它显示「未登录 / 已登录 / 已记住密码」）。 */
-export async function sixhomeConnectionStatus(): Promise<{
-  loggedIn: boolean;
-  hasCredentials: boolean;
-  mode: SixhomeConnectionMode;
-}> {
-  const status = await sixhomeStatus();
-  return { loggedIn: status.loggedIn, hasCredentials: status.hasCredentials, mode: readSixhomeConnectionMode() };
+export async function sixhomeConnectionStatus() {
+  const revision = sixhomeAccountRevision();
+  const { loggedIn, hasCredentials, connectionState } = await sixhomeStatus();
+  let catalogChanged = false;
+  if (revision === sixhomeAccountRevision() && (loggedIn || !connectionState || connectionState === "rejected")) {
+    const marker = readCatalog().apiKeysByVendor[SIXHOME_VENDOR_SEED.key];
+    if (Boolean(marker?.apiKey && marker.enabled) !== loggedIn) {
+      await setSentinel(loggedIn);
+      catalogChanged = true;
+    }
+  }
+  return { loggedIn, hasCredentials, connectionState, catalogChanged, mode: readSixhomeConnectionMode() };
+}
+
+/** 未选择记住密码的用户启动时不访问 6home。 */
+export async function restoreSixhomeConnection(): Promise<boolean> {
+  if (!readSixhomeCredentials()) return false;
+  return (await sixhomeConnectionStatus()).catalogChanged;
 }
 
 /** 写/清「已连接」哨兵，让 6home 的模型在下拉里出现/消失。 */
+let markerWrite: Promise<unknown> | undefined;
 async function setSentinel(connected: boolean): Promise<void> {
-  if (connected) {
-    await upsertModelCatalogVendorApiKey(SIXHOME_VENDOR_SEED.key, { apiKey: SENTINEL_KEY, enabled: true });
-  } else {
+  if (!connected) {
+    markerWrite = undefined;
     clearModelCatalogVendorApiKey(SIXHOME_VENDOR_SEED.key);
+    return;
+  }
+  if (markerWrite) {
+    await markerWrite;
+    return;
+  }
+  const job = upsertModelCatalogVendorApiKey(SIXHOME_VENDOR_SEED.key, { apiKey: SENTINEL_KEY, enabled: true });
+  markerWrite = job;
+  try {
+    await job;
+  } finally {
+    if (markerWrite === job) markerWrite = undefined;
   }
 }
 
@@ -57,9 +81,8 @@ export async function sixhomeLoginRequest(input: {
 }): Promise<{ ok: boolean; loggedIn: boolean; hasCredentials: boolean; mode: SixhomeConnectionMode }> {
   const remember = input.remember !== false;
   await sixhomeLogin(String(input.username || ""), String(input.password || ""), remember);
-  const status = await sixhomeConnectionStatus();
-  if (status.loggedIn) await setSentinel(true);
-  return { ok: status.loggedIn, ...status };
+  await setSentinel(true);
+  return { ok: true, loggedIn: true, hasCredentials: Boolean(readSixhomeCredentials()), mode: readSixhomeConnectionMode() };
 }
 
 /**
@@ -71,9 +94,7 @@ export async function sixhomeLoginRequest(input: {
 export async function sixhomeLogoutRequest(): Promise<{ ok: boolean; loggedIn: boolean }> {
   await sixhomeLogout();
   await setSentinel(false);
-  // 回一份最新状态（登出后再探一次活），渲染层可直接用，不必再拉一次。
-  const status = await sixhomeConnectionStatus();
-  return { ok: true, loggedIn: status.loggedIn };
+  return { ok: true, loggedIn: false };
 }
 
 /** 选连接方式（纯 HTTP / 浏览器）。 */
@@ -85,11 +106,9 @@ export async function sixhomeSetConnectionModeRequest(mode: unknown): Promise<{
   return { ok: true, mode: value };
 }
 
-export function sixhomeSyncModelsRequest(): { image: number; video: number } {
-  ensureBuiltinModelSeeds("sixhome");
-  const models = readCatalog().models.filter((model) => model.vendorKey === SIXHOME_VENDOR_SEED.key);
-  return {
-    image: models.filter((model) => model.kind === "image").length,
-    video: models.filter((model) => model.kind === "video").length,
-  };
+export async function sixhomeSyncModelsRequest() {
+  const { syncSixhomeModels } = await import("./sixhomeModelSync");
+  const result = await syncSixhomeModels();
+  if (!readCatalog().apiKeysByVendor[SIXHOME_VENDOR_SEED.key]?.enabled) await setSentinel(true);
+  return result;
 }

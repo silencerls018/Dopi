@@ -1,6 +1,8 @@
 import React from 'react'
 import { currentStride } from './petGait'
 import { walkPainter } from './petWalkArt'
+import { MAX_DETAIL, watchPetResolution } from './petResolution'
+import { RIG_SIZE } from './petSkin'
 import type { WorkDrawing } from './petWorkAtlas'
 
 // Separate from the portrait mesh. Walking only needs a few clipped draw
@@ -19,6 +21,7 @@ export function PetWalk({ sheet, x, y, work, lightweight }: {
     const layer = actor.closest<HTMLElement>('[data-pet-layer]')
     const signal = new AbortController()
     let frame = 0, last = -Infinity
+    const resolution = watchPetResolution(actor, signal.signal, () => { last = -Infinity })
     let paint: ReturnType<typeof walkPainter> | undefined
     function stop() {
       cancelAnimationFrame(frame)
@@ -31,6 +34,11 @@ export function PetWalk({ sheet, x, y, work, lightweight }: {
         const stride = currentStride(actor)
         if (stride) {
           last = now
+          const width = resolution(MAX_DETAIL)
+          if (canvas.width !== width) {
+            canvas.width = width
+            canvas.height = width * 12 / 11
+          }
           const rain = actor.dataset.petScene === 'neonHarbor' && !work
           paint(ctx, stride, rain)
           if (rain) actor.style.setProperty('--pet-walk-rise', -stride.rise / 3.08 + 'px')
@@ -66,5 +74,5 @@ export function PetWalk({ sheet, x, y, work, lightweight }: {
       canvas.dataset.petRig = ''
     }
   }, [sheet, x, y, work, lightweight])
-  return <canvas ref={ref} className="pet-walk" data-pet-rig="" width={176} height={192} />
+  return <canvas ref={ref} className="pet-walk" data-pet-rig="" width={RIG_SIZE} height={RIG_SIZE * 12 / 11} />
 }

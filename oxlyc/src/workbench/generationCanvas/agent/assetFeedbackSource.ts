@@ -43,6 +43,9 @@ export async function assetFeedbackSource(doc: LibraryDocument, projectId: strin
 }
 
 export async function loadAssetFeedbackSource(projectId: string, node: GenerationCanvasNode) {
+  // A shot's own prompt and provenance already travel with the canvas node.
+  if (node.kind === 'video' || node.result?.type === 'video') return
+  if (!node.result?.url && !node.meta?.dramaAssetId && !node.meta?.assetId) return
   const { document } = await loadDramaLibrary<LibraryDocument>(projectId)
   return document && assetFeedbackSource(document, projectId, node)
 }

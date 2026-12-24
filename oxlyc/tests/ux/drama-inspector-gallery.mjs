@@ -27,7 +27,6 @@ async function seedGallery(page, temp) {
       ctx.fillText(String(i + 1), 30, 65)
       return canvas.toDataURL('image/png').split(',')[1]
     })
-    location.hash = '/studio'
     return { asset, images }
   }, projectId)
   const projects = path.join(temp, 'projects')
@@ -45,9 +44,12 @@ async function seedGallery(page, temp) {
     const modified = new Date(Date.UTC(2026, 0, index === 6 ? 20 : index + 1))
     utimesSync(file, modified, modified)
   })
+  // The project was created through the fixture bridge, outside the renderer's project list.
+  await page.evaluate(id => { location.hash = '/studio?projectId=' + encodeURIComponent(id) }, projectId)
   await page.reload()
-  await page.locator('[data-project-card]').filter({ hasText: '选图空间验收' }).locator('.library-project-cover').click()
+  await page.waitForURL(url => url.href.includes('projectId=' + projectId))
   await page.locator('.workbench-shell__body[aria-busy="false"]').waitFor()
+  await page.getByText('选图空间验收', { exact: true }).first().waitFor()
   await page.getByRole('button', { name: '画布', exact: true }).click()
   await page.locator('.generation-canvas-v2__stage').hover()
   await page.getByRole('button', { name: '全剧资产库', exact: true }).click()
@@ -110,6 +112,8 @@ export async function verifyAssetGallery(page, temp) {
   await tiles.first().waitFor({ state: 'hidden' })
   await page.keyboard.press('Escape')
   await gallery.waitFor({ state: 'hidden' })
+  // The gallery restores focus on the first animation frame after unmount.
+  await add.and(page.locator(':focus')).waitFor({ timeout: 3000 })
   assert.equal(await add.evaluate(el => document.activeElement === el), true)
   assert.equal(await record(), undefined)
 

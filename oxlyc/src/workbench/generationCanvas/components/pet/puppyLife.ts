@@ -6,16 +6,20 @@ import { distance, type Garden } from './petStage'
 import { createShuffleBag } from './petShuffle'
 import type { PetSceneState } from './petWatch'
 import type { PuppyPose } from './PuppySprite'
-import type { Duet, PuppyFriend } from './puppyBond'
-import { meetPuppy, fetchTrip } from './puppyGames'
+import { contactMs, type Duet, type PuppyEvents, type PuppyFriend } from './puppyBond'
+import { dogPose } from './petRompPartner'
+import { cushionFits, meetPuppy, fetchTrip, puppyStride, withinReach } from './puppyGames'
 import { puppyMotion, type Pace } from './puppyMotion'
 import { puppyHome, puppyLanding, puppyNodeVisit, puppyRoam, puppyRoute } from './puppyPaths'
 import { readPuppyCaged, setPuppyCaged } from './petPreference'
 import { puppyChase } from './puppyChase'
 import { playPuppyChase, type ChaseStep } from './puppyChasePlay'
+import { puppyKitten } from './puppyKitten'
+import { puppyDanceRoute, type DancePartner } from './petCelebration'
+import type { NodeVisit } from './petVisits'
 
 type PuppyAction = 'pat' | 'home' | 'release'
-type Game = PuppyAction | 'roll' | 'feed' | 'follow' | 'fetch' | 'trick' | 'chase' | 'rest' | 'roam' | 'welcome' | 'zoom' | 'greet'
+type Game = PuppyAction | 'roll' | 'feed' | 'follow' | 'fetch' | 'trick' | 'chase' | 'rest' | 'roam' | 'welcome' | 'zoom' | 'greet' | 'kitten' | 'dance' | 'romp'
 export type PuppyFrame = {
   home?: PetPoint
   west: boolean
@@ -25,6 +29,7 @@ export type PuppyFrame = {
   tethered: boolean
   caged: boolean
   chase?: ChaseStep
+  perch?: number
   game: Game
   hint?: 'space'
 }
@@ -34,6 +39,7 @@ type Options = {
   host: HTMLElement
   memory: PetMemory
   owner: () => PuppyFriend | undefined
+  isBlocked?: () => boolean
   show: (frame: PuppyFrame) => void
   still: boolean
 }
@@ -44,7 +50,7 @@ const duration = (pose: PuppyPose) => pose === 'sleep' ? between(8800, 16800) : 
 
 // One cancellable sequence per puppy. No per-frame React updates, polling
 // loops, canvas commands or writes to the user's project.
-export function startPuppyLife({ button, ball, host, owner, memory, show, still }: Options) {
+export function startPuppyLife({ button, ball, host, owner, memory, show, still, isBlocked }: Options) {
   const body = puppyMotion(button, ball, still)
   const restPose = createShuffleBag<PuppyPose>(['lie', 'sit', 'sleep', 'sniff', 'eat', 'idle', 'sleep', 'lie'])
   const play = createShuffleBag(['zoom', 'trick', 'explore', 'roll', 'sprint', 'feed'] as const)
@@ -54,27 +60,50 @@ export function startPuppyLife({ button, ball, host, owner, memory, show, still 
   let west = true, left = true, loose = !caged && !!memory.puppyLoose
   let stake = 55
   let chaseStep: ChaseStep | undefined
+  let perch: number | undefined
   let socialAt = Date.now() + 8500
   let chaseAt = Date.now() + between(78000, 116000)
   const duetGame = createShuffleBag(['fetch', 'follow', 'greet'] as const)
+  // Start with a head rub, then finish the bag before drawing any repeats.
+  let firstHello = true
+  const affection = createShuffleBag(['stroke', 'five', 'boop'] as const, () => firstHello ? 0 : Math.random())
+  let nextContact = affection()
+  firstHello = false
   let game: Game = 'rest', pose: PuppyPose = 'lie'
   let timer = 0, paused = true, destroyed = false, first = true
   let duet: Duet | undefined
+  let leaveRomp: (() => void) | undefined
+  let dance: DancePartner | undefined
   let lastChase = 0, lastMark = 0
   let nibble = true
   let firstVisit = false
   const available = () => !destroyed && !paused && !!home
+  const busy = () => canvasCovered(host) || owner()?.busy !== false ||
+    !!document.activeElement?.matches('input, textarea, [contenteditable]:not([contenteditable="false"]), [role="textbox"]')
+  const kitten = puppyKitten({
+    // The chain post occupies the side facing the flower bed.
+    canMeet: side => available() && !still && !caged && !isBlocked?.() && game === 'rest' &&
+      !duet && (loose || side === west) && !readPuppyCaged(),
+    begin() { stop(); game = 'kitten'; return body.feet },
+    busy, display, after, settle,
+  })
   function display(next: PuppyPose, direction = left, hint?: PuppyFrame['hint']) {
     if (destroyed) return
     pose = next
     left = direction
-    show({ home, west, stake, left, pose, game, tethered: !loose && !caged, hint, caged, chase: chaseStep })
+    show({ home, west, stake, left, pose, game, tethered: !loose && !caged && !leaveRomp, hint, caged, chase: chaseStep, perch })
   }
   function stop() {
+    const leave = leaveRomp
+    leaveRomp = undefined
+    leave?.()
+    dance = undefined
+    perch = undefined
     chaseStep = undefined
     window.clearTimeout(timer)
     timer = 0
     body.stop()
+    kitten.cancel()
     const previous = duet
     duet = undefined
     previous?.done()
@@ -96,7 +125,7 @@ export function startPuppyLife({ button, ball, host, owner, memory, show, still 
     display(next, loose ? left : west, hint)
     if (!still || hint || next === 'cry') after(delay, choose)
   }
-  function travel(path: PetPoint[], pace: Pace, done: () => void) {
+  function travel(path: PetPoint[], pace: Pace, done: () => void, timeScale = 1) {
     let i = 0
     const leg = () => {
       if (!available()) return
@@ -105,7 +134,7 @@ export function startPuppyLife({ button, ball, host, owner, memory, show, still 
       if (!target) { done(); return }
       const here = body.feet
       if (distance(here, target) > 1) display(pace, Math.abs(target.x - here.x) > 2 ? target.x < here.x : left)
-      body.stride(target, pace, leg)
+      body.stride(target, pace, leg, timeScale)
     }
     leg()
   }
@@ -134,17 +163,45 @@ export function startPuppyLife({ button, ball, host, owner, memory, show, still 
     if (!path || still) arrive()
     else travel(path, 'run', arrive)
   }
-  function celebrate() {
-    duet?.act('clap', !left, 'stars')
+  function hopBack(turn: Duet) {
+    if (!home || still) return false
+    const from = body.feet
+    const to = { x: from.x + (left ? 22 : -22), y: from.y + (perch ?? 0) }
+    // Keep the post usable. If necessary, land just behind it.
+    if (Math.abs(to.x - (home.x + (west ? stake : -stake))) < 50 && Math.abs(to.y - home.y) < 40) {
+      to.y = home.y - 42
+    }
+    if (puppyRoute(field, from, to)?.length !== 1) return false
+    perch = undefined
     display('jump')
-    after(740, () => {
-      duet?.act('toyPick', !left, 'hearts')
-      display('pat')
-      after(1540, () => settle(1750, 'sit'))
+    body.stride(to, 'jump', () => {
+      if (!turn.active) { settle(); return }
+      display('sit')
+      after(440, () => settle(1750, 'sit'))
+    })
+    return true
+  }
+  function reunion(friend: PuppyFriend, turn: Duet) {
+    if (!withinReach(friend.field, body.feet, friend.feet, left, nextContact)) {
+      // A toolbar can leave just enough space for a bow but not a touch.
+      turn.act('heart', !left)
+      display('bow')
+      after(1120, () => settle(1750, 'sit'))
+      return
+    }
+    const beat = nextContact
+    nextContact = affection()
+    turn.react(beat, !left, beat)
+    display(beat)
+    after(still ? 1250 : contactMs[beat], () => {
+      turn.act(beat === 'five' ? 'cheer' : beat === 'boop' ? 'giggle' : 'toyLaugh', !left)
+      if (hopBack(turn)) return
+      display(beat === 'boop' ? 'shake' : 'lie')
+      after(still ? 450 : 840, () => settle(1750, 'sit'))
     })
   }
   function fetch(friend: PuppyFriend, turn: Duet) {
-    const trip = fetchTrip(field, body.feet, friend.feet)
+    const trip = fetchTrip(field, body.feet, friend.feet, nextContact)
     if (!trip) return false
     socialAt = Date.now() + between(12500, 17000)
     game = 'fetch'
@@ -162,8 +219,13 @@ export function startPuppyLife({ button, ball, host, owner, memory, show, still 
             turn.act('reachOut', !trip.back.left)
             display('fetch', trip.left)
             after(240, () => travel(trip.back.path, 'fetch', () => {
+              perch = trip.back.perch
               display('fetch', trip.back.left)
-              after(320, celebrate)
+              after(320, () => {
+                turn.act('cheer', !left, 'stars')
+                display('jump')
+                after(740, () => reunion(friend, turn))
+              })
             }))
           })
         })
@@ -176,36 +238,37 @@ export function startPuppyLife({ button, ball, host, owner, memory, show, still 
     })
     return true
   }
-  function greet(friend: PuppyFriend, turn: Duet, chase: boolean) {
+  function greet(friend: PuppyFriend, turn: Duet, chase: boolean, summoned = false) {
     game = chase ? 'follow' : 'greet'
     socialAt = Date.now() + between(11000, 16500)
     const here = friend.feet
     const dest = chase && !still ? petWalkTarget(field.bounds, field.blocks, here, {
       x: here.x + (here.x > field.width / 2 ? -340 : 340), y: here.y + (here.y > field.height / 2 ? -97 : 97),
     }) : null
-    const meet = (dest && distance(here, dest) > 90) ? meetPuppy(field, body.feet, dest) : undefined
-    const spot = meet ?? meetPuppy(field, body.feet, here)
+    const meet = (dest && distance(here, dest) > 90) ? meetPuppy(field, body.feet, dest, nextContact) : undefined
+    const spot = meet ?? meetPuppy(field, body.feet, here, nextContact)
     if (!spot) {
       socialAt = Date.now() + 2900
-      settle(1800, 'sit')
+      settle(1800, 'sit', summoned ? 'space' : undefined)
       return true
     }
-    const until = performance.now() + (meet && dest ? Math.min(2800, distance(here, dest) * 4.4) : 0)
-    if (meet && dest) turn.run(dest)
-    else turn.act('wave', !spot.left)
+    // Neither actor guesses the other's arrival time. A bend or a slow
+    // frame can leave either of them waiting for the other one.
+    let remaining = 2
+    const arrived = () => {
+      if (--remaining === 0) after(320, () => reunion(friend, turn))
+    }
+    const wave = () => {
+      turn.act('wave', !spot.left)
+      arrived()
+    }
+    if (meet && dest) turn.pursue([dest], wave)
+    else wave()
     display('bow', here.x < body.feet.x)
     after(300, () => travel(spot.path, 'run', () => {
+      perch = spot.perch
       display('sit', spot.left)
-      after(Math.max(220, until - performance.now() + 100), () => {
-        if (distance(body.feet, friend.feet) > 78) { settle(); return }
-        display('lick', spot.left)
-        turn.act('giggle', !spot.left, 'hearts')
-        after(1460, () => {
-          display('pat')
-          turn.react('toyPick', !spot.left, 'stroke')
-          after(1620, () => settle(1850, 'sit'))
-        })
-      })
+      arrived()
     }))
     return true
   }
@@ -271,19 +334,19 @@ export function startPuppyLife({ button, ball, host, owner, memory, show, still 
       if (kind === 'fetch' && fetch(friend, turn)) return true
       return greet(friend, turn, kind !== 'greet')
     }
-    // A tight aisle may allow a throw but leave no runway to the cage.
-    // Try the other game before declining, without switching partners.
+    // A quiet greeting fits even on boards with no throwing lane.
+    if (kind === 'greet') return greet(friend, turn, false, true)
     const started = kind === 'fetch'
       ? fetch(friend, turn) || chase(friend, turn)
       : chase(friend, turn) || fetch(friend, turn)
-    if (!started) settle(2100, 'sit', 'space')
-    return true
+    return started || greet(friend, turn, false, true)
   }
   function summon() {
     // A click on the cage itself is the only action that opens its door.
     if (!available() || caged || readPuppyCaged() || owner()?.busy) return false
     stop()
-    const kind = Math.random() < .5 ? 'fetch' : 'chase'
+    const roll = Math.random()
+    const kind = roll < .33 ? 'fetch' : roll < .72 ? 'greet' : 'chase'
     if (!loose) {
       loose = memory.puppyLoose = true
       firstVisit = true
@@ -315,7 +378,7 @@ export function startPuppyLife({ button, ball, host, owner, memory, show, still 
       after(duration(next), choose)
       return
     }
-    if (canvasCovered(host) || owner()?.busy || document.activeElement?.matches('textarea, input, [contenteditable=true]')) {
+    if (busy()) {
       settle(3600, 'lie')
       return
     }
@@ -354,6 +417,7 @@ export function startPuppyLife({ button, ball, host, owner, memory, show, still 
   }
   function scene(state: PetSceneState) {
     if (destroyed) return
+    if (state === 'ready' && leaveRomp) return
     if (state !== 'ready') {
       paused = true
       stop()
@@ -383,7 +447,7 @@ export function startPuppyLife({ button, ball, host, owner, memory, show, still 
     west = dx >= 0
     if (loose && !first) {
       const landing = puppyLanding(field, body.feet)
-      const blocked = !landing || distance(landing, body.feet) > .5 ||
+      const blocked = !landing || distance(landing, body.feet) > .5 || (perch && !cushionFits(field, body.feet, perch)) ||
         (body.target && puppyRoute(field, body.feet, body.target)?.length !== 1)
       if (!resume && !blocked && !(changed && (game === 'home' || game === 'chase'))) {
         if (changed) display(pose)
@@ -398,6 +462,31 @@ export function startPuppyLife({ button, ball, host, owner, memory, show, still 
     }
     first = false
     settle(2200)
+  }
+  function celebrate({ rect, anchor }: Pick<NodeVisit, 'rect' | 'anchor'>) {
+    if (!available() || still || !loose || caged || readPuppyCaged() || duet || leaveRomp || isBlocked?.() || busy() ||
+        ['home', 'pat', 'chase', 'kitten'].includes(game)) return
+    stop()
+    field = owner()?.field ?? field
+    const spot = puppyDanceRoute(field, body.feet, rect, anchor)
+    if (!spot) { settle(); return }
+    let ready = false
+    const turn: DancePartner = {
+      get approaching() { return dance === turn && !ready },
+      beat(pose) {
+        if (dance !== turn || !ready) return
+        game = 'dance'
+        display(pose, spot.left)
+      },
+      done() { if (dance === turn) settle(1600, 'sit') },
+    }
+    dance = turn
+    game = 'follow'
+    // Scale every leg of a detour together; never cut straight through a
+    // card. Even if Ranran is already there, join before her first turn.
+    const ms = spot.path.reduce((t, p, i) => t + puppyStride(spot.path[i - 1] ?? body.feet, p, 'run'), 0)
+    travel(spot.path, 'run', () => { ready = true; display('bow', spot.left) }, Math.min(1, 1050 / ms))
+    return turn
   }
   function welcome() {
     if (!available() || game === 'home' || caged) return
@@ -426,9 +515,25 @@ export function startPuppyLife({ button, ball, host, owner, memory, show, still 
     display('bow', to.x < body.feet.x)
     after(350, () => travel(spot.path, 'run', () => settle(1250, 'sit')))
   }
+  const romp: PuppyEvents['romp'] = cancel => {
+    if (!available() || caged || readPuppyCaged() || dance || duet || leaveRomp) return
+    stop()
+    leaveRomp = cancel
+    game = 'romp'
+    socialAt = Date.now() + 20000
+    return {
+      place: body.place,
+      act: (mood, right) => display(dogPose[mood], !right),
+      done() {
+        if (leaveRomp !== cancel) return
+        leaveRomp = undefined
+        settle()
+      },
+    }
+  }
   scene('ready')
   return {
-    scene, stride, welcome, action, summon, join,
+    scene, stride, welcome, action, summon, join, celebrate, romp, meetKitten: kitten.meetKitten,
     syncCage(next: boolean) {
       if (caged === next) return
       stop()
@@ -437,7 +542,7 @@ export function startPuppyLife({ button, ball, host, owner, memory, show, still 
       if (home) body.place(home)
       settle(1800, next ? 'sit' : 'jump')
     },
-    interrupt() { if (duet || game === 'trick' || game === 'follow') settle() },
+    interrupt() { if (duet || dance || game === 'trick' || game === 'follow' || game === 'kitten') settle() },
     destroy() { destroyed = true; stop() },
   }
 }

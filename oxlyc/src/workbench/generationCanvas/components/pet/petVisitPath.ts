@@ -14,20 +14,21 @@ export type PetVisitPath = {
 const GRIP = 8
 
 function docks(field: Garden, node: PetRect, padded: PetRect, edge: PetVisitPath['edge'], biting: boolean, pounce = false): PetPoint[] {
-  const { bounds, raw, blocks } = field
+  const { bounds, raw, blocks, size } = field
+  const scale = size / PET_SIZE
   const top = edge === 'top'
   const fixed = padded[edge]
   // On a zoomed-out board, both hands (under half a sprite wide) still
   // fit the top of a small card. The head only occupies empty space above.
-  const inset = Math.min(pounce ? 63 : PET_SIZE / 2 + 4, (node.right - node.left) / 2)
-  if (top && pounce && node.right - node.left < 96) return []
+  const inset = Math.min(pounce ? 63 * scale : size / 2 + 4, (node.right - node.left) / 2)
+  if (top && pounce && node.right - node.left < 96 * scale) return []
   // Her body stays in the clear aisle. On a thumbnail only her mouth
   // needs to fit the edge, including a 12px climb between bites.
-  const small = biting && (pounce || node.bottom - node.top < PET_SIZE + 8)
+  const small = biting && (pounce || node.bottom - node.top < size + 8)
   const lo = top ? Math.max(bounds.left, node.left + inset)
-    : Math.max(bounds.top, node.top + (small ? GRIP_MOUTH + 24 : PET_SIZE + 4))
+    : Math.max(bounds.top, node.top + (small ? (GRIP_MOUTH + 24) * scale : size + 4))
   const hi = top ? Math.min(bounds.right, node.right - inset)
-    : Math.min(bounds.bottom, node.bottom + (small ? GRIP_MOUTH - 12 : -4))
+    : Math.min(bounds.bottom, node.bottom + (small ? (GRIP_MOUTH - 12) * scale : -4))
   if (lo > hi || (top ? fixed < bounds.top || fixed > bounds.bottom : fixed < bounds.left || fixed > bounds.right)) return []
 
   // Project blockers onto the edge. Keep exact boundaries legal, as in petLanding.
@@ -42,7 +43,7 @@ function docks(field: Garden, node: PetRect, padded: PetRect, edge: PetVisitPath
       // only the fingertips reach that strip, project the moving mouth
       // instead of the whole body. Anything in the aisle still blocks it.
       if (biting && (fixed <= b.left || fixed >= b.right)) {
-        spans.push([r.top + GRIP_MOUTH - 12, r.bottom + GRIP_MOUTH + 24])
+        spans.push([r.top + (GRIP_MOUTH - 12) * scale, r.bottom + (GRIP_MOUTH + 24) * scale])
       } else spans.push([b.top, b.bottom])
     }
   }
@@ -67,7 +68,7 @@ function docks(field: Garden, node: PetRect, padded: PetRect, edge: PetVisitPath
   if (pounce) return [{ x: fixed, y: first }, centre, { x: fixed, y: last }]
   // A speech bubble may fit just above the top corner when the gap
   // between adjacent cards is only wide enough for the character.
-  return best > first && best - first <= PET_SIZE ? [centre, { x: fixed, y: first }] : [centre]
+  return best > first && best - first <= size ? [centre, { x: fixed, y: first }] : [centre]
 }
 
 // The cat can flash to the other side without needing a walkable path.
@@ -204,7 +205,7 @@ export function findVisitPath(field: Garden, feet: PetPoint, node: PetRect, side
     for (const anchor of options) {
       const speech = bubbleOffset(field, anchor)
       if (anchor !== options[0] && !speech) continue
-      const penalty = (edge === 'top' ? PET_SIZE : 0) + (speech ? 0 : PET_SIZE * 2)
+      const penalty = (edge === 'top' ? field.size : 0) + (speech ? 0 : field.size * 2)
       if (distance(feet, anchor) + penalty >= score) continue
       const result = route(field, feet, anchor)
       if (!result && (fresh || sideOnly) && edge !== 'top' && anchor === options[0]) detours.push({ edge, anchor })

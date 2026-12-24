@@ -112,8 +112,9 @@ async function executeTaskQuery(taskId: string, cached: CachedTask, resumeDoubao
       model,
     });
     const actual = isJsonRecord(executed.response) ? executed.response.actualModel : undefined;
-    const framing = vendor.key === 'doubao-native-image' && isJsonRecord(executed.response)
-      ? executed.response.aspectMismatch : undefined;
+    const imageReceipt = vendor.key === 'doubao-native-image' && isJsonRecord(executed.response) ? executed.response : undefined;
+    const framing = imageReceipt?.aspectMismatch;
+    const referenceMismatch = imageReceipt?.referenceMismatch === true;
     const provenance = normalized.result.provenance;
     let reroutedVideo = false;
     if (vendor.key === 'doubao-native-video' && provenance && isJsonRecord(executed.response)) {
@@ -140,6 +141,10 @@ async function executeTaskQuery(taskId: string, cached: CachedTask, resumeDoubao
       normalized.result.provenance = billed;
     }
     const asset = normalized.result.assets[0];
+    if (asset?.type === 'image' && referenceMismatch && normalized.result.provenance) {
+      const source = normalized.result.provenance;
+      source.params = { ...source.params, referenceMismatch: true };
+    }
     if (asset?.type === 'image' && isJsonRecord(framing) && normalized.result.provenance) {
       const { requestedAspectRatio, actualAspectRatio, actualWidth, actualHeight } = framing;
       if (typeof requestedAspectRatio === 'string' && typeof actualAspectRatio === 'string'
@@ -153,9 +158,9 @@ async function executeTaskQuery(taskId: string, cached: CachedTask, resumeDoubao
     if (normalized.result.status === "succeeded" || normalized.result.status === "failed") {
       // 终态才入日志(轮询 tick 不记);cache.delete 保证单次触发
       traceVendorCompleted(cached.projectId, { runId: taskId, nodeId: cached.nodeId, status: normalized.result.status, assetCount: normalized.result.assets.length });
-      // A portrait returned for a landscape request must not satisfy the next
-      // landscape generation from the recipe cache.
-      if (!framing && !reroutedVideo) rememberTaskResult(cached.projectId || "", cached.fingerprint, normalized.result);
+      // Keep the paid result, but a different framing, reference or video
+      // model must not satisfy another request for the original recipe.
+      if (!framing && !referenceMismatch && !reroutedVideo) rememberTaskResult(cached.projectId || "", cached.fingerprint, normalized.result);
       taskCache.delete(taskId);
     } else {
       admitTask(taskId, {
@@ -203,7 +208,17 @@ export async function fetchTaskResult(payload: unknown): Promise<{ vendor: strin
   const taskId = trim(raw.taskId);
   const cached = taskCache.get(taskId);
   const resumeDoubao = raw.resumeDoubao === true;
-  if (cached) return executeTaskQuery(taskId, withProjectIdSecondChance(cached, trim(raw.projectId)), resumeDoubao);
+  if (cached) {
+    // A desktop receipt may be copied with a canvas. Check caller scope before using
+    // the cached request, which otherwise supplies the original project's identity.
+    const projectId = trim(raw.projectId), vendor = trim(raw.vendor), kind = trim(raw.taskKind);
+    if (projectId && cached.projectId && projectId !== cached.projectId)
+      throw new Error('任务与当前项目不匹配，已停止查询。');
+    if ((isDoubaoMediaVendor(cached.vendor) || isDoubaoMediaVendor(vendor)) &&
+        ((vendor && vendor !== cached.vendor) || (kind && kind !== cached.request.kind)))
+      throw new Error('豆包任务与原生成通道或类型不匹配，已停止查询。');
+    return executeTaskQuery(taskId, withProjectIdSecondChance(cached, projectId), resumeDoubao);
+  }
 
   // 缓存 miss：先试无状态重建（重启/驱逐后仍能续查的治本点）。重建得了就走同一段 query。
   const rebuilt = rebuildCachedTaskFromPayload(taskId, raw);

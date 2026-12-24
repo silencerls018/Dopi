@@ -63,7 +63,7 @@ export function graphAssetIndex(library: DramaLibrary | undefined, raw: Record<s
         history: (saved.history ?? []).filter(image => image?.url?.trim()),
       }
       const status = boardAssetStatus(live ?? asset, record)
-      const finalImageUrl = record?.selected?.url
+      const finalImageUrl = status === 'identity' ? undefined : record?.selected?.url
       return { id: live?.id ?? asset.id, name: live?.name ?? asset.name, sceneIds, inLibrary: !!live,
         status, statusLabel: boardStatusNames[status],
         hasFinal: !!finalImageUrl, finalImageUrl, finalImageLabel: finalImageUrl ? isFinalDramaTurnaround(record) ? '正式三视图' : '定稿图' : undefined }
@@ -74,7 +74,7 @@ export function graphAssetIndex(library: DramaLibrary | undefined, raw: Record<s
 }
 
 const progressOrder: Readonly<Record<CharacterGraphAsset['status'], number>> = {
-  running: 0, provisional: 1, review: 2, recoverable: 3, failed: 4, ready: 5, turnaround: 5, idle: 5, reference: 5,
+  running: 0, provisional: 1, review: 2, recoverable: 3, failed: 4, ready: 5, turnaround: 5, idle: 5, reference: 5, identity: 6,
 }
 
 function portraitRank(asset: CharacterGraphAsset) {

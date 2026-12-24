@@ -6,7 +6,7 @@ import { CANVAS_SETUP_CLIENTS, type CanvasSetupClient, type CanvasSetupSnapshot 
 
 const empty: CanvasSetupSnapshot = { revision: -1, clients: {} }
 type ActionError = { action: 'setup' | 'login'; message: string }
-export function useCanvasClientSetup(active: boolean, onChange: (client: NativeCanvasAgent, verify: boolean) => void) {
+export function useCanvasClientSetup(active: boolean, onChange: (client: NativeCanvasAgent, verify: boolean, accountChanged?: boolean) => void) {
   const { t } = useTranslation()
   const api = getDesktopBridge()?.nativeCanvas
   const [snapshot, setSnapshot] = React.useState(empty)
@@ -28,7 +28,7 @@ export function useCanvasClientSetup(active: boolean, onChange: (client: NativeC
         const change = next.clients[client]?.changed
         if (change && previous.revision >= 0 && change.revision > previous.revision) {
           setErrors(current => current[client] ? { ...current, [client]: undefined } : current)
-          changed.current(client, change.action !== 'install')
+          changed.current(client, change.action !== 'install', change.action === 'login' || change.action === 'logout')
         }
       }
     }

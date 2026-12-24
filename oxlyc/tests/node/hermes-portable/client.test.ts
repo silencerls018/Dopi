@@ -15,7 +15,7 @@ import { downloadAndExtractRelease, downloadReleaseArchive, fetchReleaseEnvelope
 import { PortableRuntimeStore, type StoreOptions } from '../../../electron/ai/hermes/portable/store';
 import { PortableRuntimeCoordinator, type PortableRuntimeHost } from '../../../electron/ai/hermes/portable/coordinator';
 import { formatPortableRuntimeError, sanitizePortableRuntimeDiagnosticText } from '../../../electron/ai/hermes/portable/diagnostics';
-import { PORTABLE_BASELINE_RELEASE, parsePortableRuntimeSource, portableArchiveUrl, portableDownloadConfiguration, portableReleasePolicy } from '../../../electron/ai/hermes/portable/config';
+import { PORTABLE_BASELINE_RELEASE, explainPortableRuntimeError, parsePortableRuntimeSource, portableArchiveUrl, portableDownloadConfiguration, portableReleasePolicy } from '../../../electron/ai/hermes/portable/config';
 import { readPortableRuntimeSource, writePortableRuntimeSource } from '../../../electron/ai/hermes/portable/sourcePreference';
 
 const pair = generateKeyPairSync('ed25519');
@@ -103,7 +103,7 @@ test('verifies signed release and deeply freezes trust-relevant records', () => 
   assert.equal(release.runtime.python, 'tools/python/python.exe'); assert.equal(Object.isFrozen(release.files['manifest.json']), true);
 });
 
-test('CNB transport uses the original signed GitHub manifest and archive hash without rewriting either', async () => {
+test('CNB rejects replay of a legacy manifest for installation but can repair the original signed archive', async () => {
   const value = fixture({ url: 'https://github.com/silencerls018/hermes-portable/releases/download/hermes-0.22.5-win-x64.1/Hermes-0.22.5-win-x64.1.tar.gz' });
   const envelope = JSON.stringify(value.envelope), verificationPolicy = verification({ allowedOrigins: new Set(['https://github.com']) });
   const downloads = portableDownloadConfiguration('cnb'), requests: string[] = [];
@@ -111,15 +111,15 @@ test('CNB transport uses the original signed GitHub manifest and archive hash wi
     requests.push(url); assert.equal(init.credentials, 'omit'); assert.equal(init.redirect, 'manual');
     return new Response(url.endsWith('release.json') ? envelope : new Uint8Array(value.archive));
   } };
-  const candidate = await fetchReleaseEnvelope(downloads.bootstrapUrl, verificationPolicy, transport);
-  assert.equal(candidate.envelope, envelope); assert.equal(candidate.release.archive.url, value.data.archive.url);
+  await assert.rejects(fetchReleaseEnvelope(downloads.bootstrapUrl, verificationPolicy, transport), code('RELEASE_ROLLBACK_REJECTED'));
+  const candidate = { release: verifyReleaseEnvelope(envelope, verificationPolicy) };
   const destination = path.join(await location('cnb-source-'), 'runtime.tar.gz');
   await downloadReleaseArchive(candidate.release, destination, transport);
   assert.equal(digest(await fs.readFile(destination)), value.data.archive.sha256);
   assert.equal(candidate.release.archive.url, value.data.archive.url);
   assert.deepEqual(requests, [downloads.bootstrapUrl,
-    'https://cnb.cool/oclyc/oxlyc/-/commit-assets/download/34966c3f6716a66926c9facb14585f3cd1f54a26/Hermes-0.22.5-win-x64.1.tar.gz']);
-  assert.match(downloads.updateUrl, /\/34966c3f6716a66926c9facb14585f3cd1f54a26\/release\.json$/);
+    'https://cnb.cool/oclyc/hermes-portable/-/commit-assets/download/6dd2dc633c4d0dce4af73676d16ed11cd160f508/Hermes-0.22.5-win-x64.1.tar.gz']);
+  assert.equal(downloads.updateUrl, 'https://cnb.cool/oclyc/hermes-portable/-/commit-assets/download/6dd2dc633c4d0dce4af73676d16ed11cd160f508/release-v2.json');
   assert.equal(new URL(downloads.bootstrapUrl).pathname.split('/').pop(), `${PORTABLE_BASELINE_RELEASE}-release.json`);
   assert.equal(portableReleasePolicy('0.19.11').allowedOrigins.has('https://cnb.cool'), false);
 });
@@ -159,14 +159,14 @@ test('mirror corruption is rejected by the original publisher hash and cleans th
 });
 
 test('download preference persists only the source enum, defaults safely and leaves no temporary files', async () => {
-  const directory = await location('source-pref-'); assert.equal(readPortableRuntimeSource(directory), 'github');
+  const directory = await location('source-pref-'); assert.equal(readPortableRuntimeSource(directory), 'cnb');
   writePortableRuntimeSource(directory, 'cnb'); assert.equal(readPortableRuntimeSource(directory), 'cnb');
   writePortableRuntimeSource(directory, 'github'); assert.equal(readPortableRuntimeSource(directory), 'github');
   assert.deepEqual(await fs.readdir(directory), ['hermes-runtime-source.json']);
   await fs.writeFile(path.join(directory, 'hermes-runtime-source.json'), JSON.stringify({ schema: 1, source: 'https://attacker.invalid' }));
-  assert.equal(readPortableRuntimeSource(directory), 'github');
+  assert.equal(readPortableRuntimeSource(directory), 'cnb');
   await fs.writeFile(path.join(directory, 'hermes-runtime-source.json'), '{broken');
-  assert.equal(readPortableRuntimeSource(directory), 'github');
+  assert.equal(readPortableRuntimeSource(directory), 'cnb');
 });
 test('rejects substituted key, edited payload, malformed signature and unsigned manifest', () => {
   const value = fixture(), altered = { ...value.envelope, payload: Buffer.from(JSON.stringify({ ...value.data, sequence: 2 })).toString('base64') };
@@ -395,6 +395,96 @@ function nextRelease() {
   const next = fixture(); next.data.sequence = 2; next.data.releaseId = 'hermes-0.22.5-win-x64.2';
   next.envelope = signed(next.data); current = next; return next;
 }
+test('first install, update check and pinned repair identify an unavailable manifest without changing sources', async () => {
+  for (const operation of ['ensure', 'checkUpdate', 'repair'] as const) {
+    const config = portableDownloadConfiguration('cnb'), requests: string[] = [];
+    const { store } = await storeFixture({ ...config, network: { ...config.network, fetch: async (url, init) => {
+      assert.equal(init.credentials, 'omit'); requests.push(url);
+      if (requests.length === 1) return Response.redirect('https://asset.cnb.cool/file?ticket=never-log');
+      return new Response('Not Found', { status: 404 });
+    } } });
+    await assert.rejects(store[operation](), error => {
+      assert.match(explainPortableRuntimeError(error), /CNB.*安装清单.*404.*GitHub/);
+      return code('DOWNLOAD_HTTP_ERROR')(error);
+    });
+    assert.equal(requests.length, 2);
+    assert.equal(requests[0], operation === 'repair' ? config.bootstrapUrl : config.updateUrl);
+    const status = store.snapshot();
+    assert.equal(status.failedPhase, 'checking');
+    assert.deepEqual(status.sourceFailure, { source: 'cnb', httpStatus: 404, resource: 'manifest' });
+    assert.doesNotMatch(status.details!, /never-log/);
+    assert.equal(new URL(JSON.parse(status.details!).error.responseOrigin).origin, 'https://asset.cnb.cool');
+    assert.equal(store.current(), undefined);
+  }
+});
+
+test('missing GitHub archive reports the package and cleans up without fetching a different source', async () => {
+  const config = portableDownloadConfiguration('github');
+  const value = fixture({ url: 'https://github.com/silencerls018/hermes-portable/releases/download/hermes-0.22.5-win-x64.1/Hermes-0.22.5-win-x64.1.tar.gz' });
+  const { store, directory } = await storeFixture({ ...config, policy: verification({ allowedOrigins: config.network.allowedOrigins }),
+    network: { ...config.network, fetch: async url => {
+      if (url === config.updateUrl) return new Response(JSON.stringify(value.envelope));
+      assert.equal(url, value.data.archive.url);
+      return new Response(null, { status: 410 });
+    } } });
+  await assert.rejects(store.ensure(), error => {
+    assert.match(explainPortableRuntimeError(error), /GitHub.*运行包.*410.*CNB/);
+    return code('DOWNLOAD_HTTP_ERROR')(error);
+  });
+  assert.equal(store.snapshot().failedPhase, 'downloading');
+  assert.deepEqual(store.snapshot().sourceFailure, { source: 'github', resource: 'archive', httpStatus: 410 });
+  assert.deepEqual(await fs.readdir(path.join(directory, 'downloads')), []);
+});
+
+test('the bundled installer is opt-in, stays offline, and never replaces a verified installed release', async () => {
+  const offline = await location('bundle-');
+  let starts = 0;
+  const { store, options } = await storeFixture({ network: network({ fetch: async () => { throw Error('unexpected download'); } }),
+    activate: async () => { starts++; } });
+  const value = fixture();
+  await fs.writeFile(path.join(offline, 'release.json'), JSON.stringify(value.envelope));
+  await fs.writeFile(path.join(offline, 'runtime.tar.gz'), value.archive);
+  await assert.rejects(store.ensureInstalled(), code('RUNTIME_DOWNLOAD_REQUIRED'));
+  const [first, again] = await Promise.all([store.ensure(offline), store.ensure(offline)]);
+  assert.equal(first.slot, again.slot);
+  assert.equal(starts, 1);
+  assert.deepEqual(await fs.readFile(path.join(offline, 'runtime.tar.gz')), value.archive);
+  await fs.writeFile(path.join(offline, 'release.json'), '{}');
+  assert.equal((await new PortableRuntimeStore(options).ensure(offline)).slot, first.slot);
+});
+test('a saved legacy source cannot downgrade or invalidate the independent offline bundle', async () => {
+  const offline = await location('bundle-policy-'), value = fixture();
+  const { store } = await storeFixture({
+    bootstrapReleaseId: 'hermes-old',
+    bundlePolicy: { fixedReleaseId: value.data.releaseId, minimumSequence: 5 },
+    network: network({ fetch: async () => { throw Error('unexpected download'); } }),
+  });
+  const manifest = path.join(offline, 'release.json');
+  await fs.writeFile(manifest, JSON.stringify(value.envelope));
+  await fs.writeFile(path.join(offline, 'runtime.tar.gz'), value.archive);
+  await assert.rejects(store.ensure(offline), code('RELEASE_ROLLBACK_REJECTED'));
+  await fs.writeFile(manifest, JSON.stringify(signed({ ...value.data, sequence: 5 })));
+  assert.equal((await store.ensure(offline)).release.releaseId, value.data.releaseId);
+});
+test('bundled first use rejects an unsigned manifest, a different release or a damaged archive before activation', async () => {
+  const offline = await location('broken-bundle-');
+  let starts = 0;
+  const { store, directory } = await storeFixture({ activate: async () => { starts++; } });
+  const value = fixture();
+  const manifest = path.join(offline, 'release.json');
+  await fs.writeFile(manifest, JSON.stringify(value.data));
+  await assert.rejects(store.ensure(offline), code('INVALID_RELEASE_ENVELOPE'));
+  await fs.writeFile(manifest, JSON.stringify(signed({ ...value.data, releaseId: 'hermes-unexpected' })));
+  await assert.rejects(store.ensure(offline), code('RELEASE_ID_MISMATCH'));
+  await fs.writeFile(manifest, JSON.stringify(value.envelope));
+  const damaged = Buffer.from(value.archive);
+  damaged[4] ^= 1;
+  await fs.writeFile(path.join(offline, 'runtime.tar.gz'), damaged);
+  await assert.rejects(store.ensure(offline), code('ARCHIVE_HASH_MISMATCH'));
+  assert.equal(starts, 0);
+  assert.equal(store.current(), undefined);
+  await assert.rejects(fs.stat(path.join(directory, 'active.json')), { code: 'ENOENT' });
+});
 test('first install is shared by concurrent consumers and loads from signed local metadata', async () => {
   let probes = 0, starts = 0;
   const value = await storeFixture({ preflight: async () => { probes++; }, activate: async () => { starts++; } });
@@ -622,7 +712,7 @@ test('source changes keep installed runtime selected and only affect the next re
   const value = await hosted(); const installed = await value.coordinator.ensure();
   const requests = requestHeaders.length, calls = value.calls.length;
   let mapped = 0;
-  const changed = { bootstrapUrl: origin + '/manifest', updateUrl: origin + '/manifest', network: {
+  const changed = { bootstrapReleaseId: current.data.releaseId, bootstrapUrl: origin + '/manifest', updateUrl: origin + '/manifest', network: {
     allowedOrigins: new Set([origin, otherOrigin]), resolveArchiveUrl: () => { mapped++; return otherOrigin + '/archive'; },
   } };
   value.coordinator.configureDownloads(changed);
@@ -642,7 +732,7 @@ test('source cannot change during download/preflight or cancelled transaction cl
   const started = new Promise<void>(resolve => { entered = resolve; }), waiting = new Promise<void>(resolve => { release = resolve; });
   const value = await hosted({ preflight: async () => { entered(); await waiting; } });
   const running = value.coordinator.ensure(); await started;
-  const changed = { bootstrapUrl: origin + '/manifest', updateUrl: origin + '/manifest', network: { allowedOrigins: new Set([origin]) } };
+  const changed = { bootstrapReleaseId: current.data.releaseId, bootstrapUrl: origin + '/manifest', updateUrl: origin + '/manifest', network: { allowedOrigins: new Set([origin]) } };
   assert.throws(() => value.coordinator.configureDownloads(changed), /RUNTIME_OPERATION_IN_PROGRESS/);
   value.coordinator.cancel();
   assert.throws(() => value.coordinator.configureDownloads(changed), /RUNTIME_OPERATION_IN_PROGRESS/);

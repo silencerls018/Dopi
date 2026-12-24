@@ -74,6 +74,12 @@ export function buildNodeModelChangePatch({
   const preferred = (isImageLike || isVideoLike) && !currentMeta.pendingCharacterTurnaroundDefaults
     ? userAspectRatio(currentMeta, previousControls) : null
   const carried = removePreviousControlParams(currentMeta, previousControls)
+  if (currentMeta.modelVendor === 'elevenlabs' && (currentMeta.modelKey !== nextOption?.modelKey || nextOption?.vendor !== 'elevenlabs')) {
+    delete carried.finetune_id
+    delete carried.finetune_strength
+    delete carried.music_finetune_name
+    delete carried.archetype
+  }
   if (preferred) {
     delete carried.pendingAspectRatio
     for (const key of ASPECT_RATIO_KEYS) {
@@ -100,6 +106,7 @@ export function buildNodeModelChangePatch({
     modelLabel: nextOption?.label || value || null,
     libtvSchema: (nextOption?.meta as Record<string, unknown> | undefined)?.libtvSchema,
     updreamModel: (nextOption?.meta as Record<string, unknown> | undefined)?.updreamModel,
+    sixhomeModel: (nextOption?.meta as Record<string, unknown> | undefined)?.sixhomeModel,
     oiioiiModel: (nextOption?.meta as Record<string, unknown> | undefined)?.oiioiiModel,
     tapnowModel: (nextOption?.meta as Record<string, unknown> | undefined)?.tapnowModel,
     creativeModel: (nextOption?.meta as Record<string, unknown> | undefined)?.creativeModel,

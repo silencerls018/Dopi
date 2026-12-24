@@ -14,6 +14,7 @@ from contextlib import contextmanager
 # Only throwaway profiles and loopback endpoints: no model prompt or user's database is used.
 source = pathlib.Path(sys.argv[1]).resolve()
 python = sys.executable
+release_version = json.loads((source / 'install-stamp.json').read_text(encoding='utf-8-sig'))['baseVersion']
 
 def port():
     with socket.socket() as listener:
@@ -56,6 +57,8 @@ with verification_home() as raw_home:
            'PYTHONUTF8': '1', 'PYTHONUNBUFFERED': '1', 'HERMES_DISABLE_LAZY_INSTALLS': '1',
            'NO_PROXY': '127.0.0.1,localhost,::1', 'no_proxy': '127.0.0.1,localhost,::1',
            'HERMES_WEB_DIST': str(home / 'unused-web-dist')}
+    env.pop('HERMES_INSTALL_ROOT', None)
+    env.pop('HERMES_INSTALL_STATE_DIR', None)
     probe = """
 import tui_gateway.methods_onboarding
 import tui_gateway.server
@@ -113,6 +116,8 @@ assert client._ensure_mcp_sdk() and (callable(client.streamable_http_client) if 
                         assert isinstance(data, dict) and isinstance(data.get('servers'), list), route
                     if route.endswith('/health'):
                         assert data.get('status') == 'ok' and data.get('platform') == 'hermes-agent', route
+                        if not release_version.startswith('0.') and data.get('version') != release_version:
+                            raise RuntimeError(f'Hermes gateway did not report the selected release {release_version}')
                     if route.endswith('/capabilities'):
                         assert data.get('auth') == {'type': 'bearer', 'required': True}, route
                         assert data['runtime'].get('tool_execution') == 'server' and data['runtime'].get('split_runtime') is False, route

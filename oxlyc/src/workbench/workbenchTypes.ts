@@ -1,6 +1,8 @@
 import { validLink, type ScriptLink } from './creation/scriptLinks'
+import { normalizeSceneBreaks, type SceneBreak } from './creation/scriptStructure'
 
 export type WorkbenchDocument = {
+  sceneBreaks?: SceneBreak[]
   canvasLinks?: ScriptLink[]
   version: 1
   title: string
@@ -128,6 +130,7 @@ export function normalizeWorkbenchDocument(input: unknown): WorkbenchDocument {
     version: 1,
     title: typeof input.title === 'string' ? input.title : '',
     contentJson: normalizeWorkbenchContentJson(input.contentJson),
+    ...(Array.isArray(input.sceneBreaks) ? { sceneBreaks: normalizeSceneBreaks(input.sceneBreaks) } : {}),
     ...(Array.isArray(input.canvasLinks) ? { canvasLinks: input.canvasLinks.filter(validLink) } : {}),
     updatedAt: typeof input.updatedAt === 'number' && Number.isFinite(input.updatedAt) ? input.updatedAt : Date.now(),
   }

@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
@@ -253,6 +254,116 @@ async function pausedVideo() {
   return { target, scope, file, read, grant, query };
 }
 
+it('persists a dispatch before its first ACK and can recover only the original message', async () => {
+  await setNativeMediaEnabled('doubao', 'video', true);
+  const turn = { conversationId: '492', runId: '', localMessageId: 'video-119' };
+  const proof = { modelName: 'Seedance 2.0 Fast', controls: { model: 'native_fast' }, attachmentDigest: 'a'.repeat(64), messageDigest: 'b'.repeat(64) };
+  vi.mocked(submitDoubaoMedia).mockImplementationOnce(async input => {
+    input.onDispatch!(turn, proof);
+    throw pauseError();
+  });
+  const { vendor, request } = payload('video', { native_duration: 4 });
+  const { id: taskId } = await runTask({ vendor, request });
+  const target = { projectId, taskId, nodeId: 'n1' };
+  const query = { ...target, vendor, taskKind: request.kind, modelKey: request.extras.modelKey, resumeDoubao: true };
+  const read = () => jsonFile.readJsonFile(path.join(fixture.root, 'settings', 'native-media-jobs', taskId, 'job.json'));
+  await vi.waitFor(() => expect(read()).toMatchObject({ doubaoProgress: 'paused', doubaoReceipt: { turn, proof } }));
+  await expect(reviewDoubaoVideo(target)).rejects.toThrow('无需确认');
+  expect(reviewDoubaoMedia).not.toHaveBeenCalled();
+  const accepted = { ...turn, runId: '119' };
+  vi.mocked(resumeDoubaoMedia).mockImplementationOnce(async input => {
+    expect(input.confirmationToken).toBeUndefined();
+    expect(() => input.onRecovered!({ ...accepted, localMessageId: 'wrong' })).toThrow('不匹配');
+    input.onRecovered!(accepted);
+    throw pauseError();
+  });
+  taskCache.delete(taskId);
+  await fetchTaskResult(query);
+  await vi.waitFor(() => expect(read()).toMatchObject({ sessionId: '492', doubaoProgress: 'paused', doubaoReceipt: { turn: accepted, proof } }));
+  expect(resumeDoubaoMedia).toHaveBeenCalledOnce();
+  expect(submitDoubaoMedia).toHaveBeenCalledOnce();
+});
+
+it.each(['image', 'video'] as const)('restores a missing %s asset from its own verified bytes only once', async kind => {
+  await setNativeMediaEnabled('doubao', kind, true);
+  const task = payload(kind, kind === 'video' ? { native_duration: 4 } : {});
+  const { id } = await runTask(task);
+  const job = await finishedJob(id);
+  const query = { ...task.request.extras, taskId: id, vendor: task.vendor, taskKind: task.request.kind, resumeDoubao: true };
+  const first = (await fetchTaskResult(query)).result;
+  const original = absolutePathFromLocalAssetUrl(first.assets[0].url, projectId)!;
+  fs.renameSync(original, original + '.moved');
+  await setNativeMediaEnabled('doubao', kind, false);
+  taskCache.delete(id);
+  const [restored, duplicate] = await Promise.all([fetchTaskResult(query), fetchTaskResult(query)]);
+  expect(restored.result.status).toBe('succeeded');
+  expect(duplicate.result.assets).toEqual(restored.result.assets);
+  const recovered = absolutePathFromLocalAssetUrl(restored.result.assets[0].url, projectId)!;
+  expect(fs.readFileSync(recovered)).toEqual(kind === 'image' ? fixture.png : fixture.mp4);
+  fs.renameSync(recovered, recovered + '.moved-again');
+  fs.appendFileSync(job.files[0], 'modified');
+  taskCache.delete(id);
+  await expect(fetchTaskResult(query)).rejects.toThrow(/已改变/);
+  expect(submitDoubaoMedia).toHaveBeenCalledOnce();
+  expect(resumeDoubaoMedia).not.toHaveBeenCalled();
+  expect(hardenedFetch).toHaveBeenCalledOnce();
+});
+
+it('retains downloaded video across a failed probe and rechecks it locally without a second observation', async () => {
+  const { read, query } = await pausedVideo();
+  vi.mocked(resumeDoubaoMedia).mockResolvedValueOnce({ conversationId: '492', url: 'https://media.byteimg.com/video' });
+  vi.mocked(probeMediaMetadata).mockRejectedValueOnce(new Error('busy'));
+  await fetchTaskResult({ ...query, resumeDoubao: true });
+  await vi.waitFor(() => expect(read()).toMatchObject({ status: 'running', doubaoProgress: 'paused', error: expect.stringContaining('重新拉取'),
+    doubaoReceipt: { turn: { runId: '119' } } }), { timeout: 2000 });
+  taskCache.delete(query.taskId);
+  expect((await fetchTaskResult(query)).result).toMatchObject({ status: 'running', assets: [] });
+  expect(probeMediaMetadata).toHaveBeenCalledOnce();
+  const result = (await fetchTaskResult({ ...query, resumeDoubao: true })).result;
+  expect(result).toMatchObject({ status: 'succeeded', assets: [{ type: 'video' }] });
+  expect(probeMediaMetadata).toHaveBeenCalledTimes(2);
+  expect(resumeDoubaoMedia).toHaveBeenCalledOnce();
+  expect(submitDoubaoMedia).toHaveBeenCalledOnce();
+  expect(hardenedFetch).toHaveBeenCalledOnce();
+});
+
+it('keeps the accepted receipt after a local write denial and ignores partial files', async () => {
+  const { read, query } = await pausedVideo();
+  const response = { conversationId: '492', url: 'https://media.byteimg.com/video' };
+  vi.mocked(resumeDoubaoMedia).mockResolvedValueOnce(response).mockResolvedValueOnce(response);
+  const blocked = vi.spyOn(fs.promises, 'writeFile').mockImplementationOnce(async file => {
+    fs.writeFileSync(String(file), Buffer.concat([fixture.mp4, Buffer.from('partial')]));
+    throw Object.assign(new Error('locked'), { code: 'EPERM' });
+  });
+  try {
+    await fetchTaskResult({ ...query, resumeDoubao: true });
+    await vi.waitFor(() => expect(read()).toMatchObject({ doubaoProgress: 'paused', doubaoReceipt: { turn: { runId: '119' } },
+      error: expect.stringContaining('重新拉取') }));
+  } finally { blocked.mockRestore(); }
+  await fetchTaskResult({ ...query, resumeDoubao: true });
+  await finishedJob(query.taskId);
+  const { result } = await fetchTaskResult(query);
+  expect(fs.readFileSync(absolutePathFromLocalAssetUrl(result.assets[0].url, projectId)!)).toEqual(fixture.mp4);
+  expect(submitDoubaoMedia).toHaveBeenCalledOnce();
+  expect(resumeDoubaoMedia).toHaveBeenCalledTimes(2);
+});
+
+it.each([false, true])('avoids an interrupted fixed-name download (tool receipt %s) and observes only the original turn', async verified => {
+  const { read, file, query } = await pausedVideo();
+  const pending = read();
+  const stale = path.join(pending.workDir, 'doubao.mp4');
+  fs.writeFileSync(stale, 'unverified');
+  jsonFile.writeJsonFileAtomic(file, { ...pending, doubaoProgress: 'retrieving', error: '',
+    ...(verified ? { toolNames: [query.vendor], parameterReceipt: pending.parameters } : {}) });
+  vi.mocked(resumeDoubaoMedia).mockResolvedValueOnce({ conversationId: '492', url: 'https://media.byteimg.com/video' });
+  taskCache.delete(query.taskId);
+  await fetchTaskResult({ ...query, resumeDoubao: true });
+  await vi.waitFor(async () => expect((await fetchTaskResult(query)).result.status).toBe('succeeded'), { timeout: 2000 });
+  expect(fs.readFileSync(stale, 'utf8')).toBe('unverified');
+  expect(submitDoubaoMedia).toHaveBeenCalledOnce();
+  expect(resumeDoubaoMedia).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ turn: pending.doubaoReceipt.turn }), expect.anything());
+});
+
 it('checks a single reviewed confirmation against its task grant and checkpoints before dispatch and on ACK', async () => {
   const { target, read, scope, grant, query } = await pausedVideo();
   const { token } = await reviewDoubaoVideo(target);
@@ -452,6 +563,30 @@ it('refuses an unapproved request, unsupported reference media and stale paramet
   expect(runNativeMedia).not.toHaveBeenCalled();
 });
 
+it('isolates different edits in the same project and reuses identical image bytes across sources and video', async () => {
+  await setNativeMediaEnabled('doubao', 'image', true);
+  await setNativeMediaEnabled('doubao', 'video', true);
+  const a = localImage();
+  const copy = 'data:image/png;base64,' + fixture.png.toString('base64');
+  const b = 'data:image/webp;base64,UklGRiIAAABXRUJQVlA4IBYAAAAwAQCdASoBAAEADsD+JaQAA3AAAAAA';
+  const submit = vi.mocked(submitDoubaoMedia);
+  const requests = [editPayload([a]), editPayload([b]), payload('image'), editPayload([copy]),
+    videoPayload({ referenceImages: [a] }), editPayload([b])];
+  const chats = ['201', '202', '203', '201', '201', '202'];
+  const turns = chats.map((conversationId, i) => ({ conversationId, runId: String(40 + i), localMessageId: 'edit-' + i }));
+  for (const [i, request] of requests.entries()) {
+    submit.mockImplementationOnce(async input => {
+      input.onSubmitted?.(chats[i], turns[i]);
+      return { conversationId: chats[i], url: 'https://media.byteimg.com/' + input.kind + '?test' };
+    });
+    const result = await runTask(request);
+    expect((await finishedJob(result.id)).status).toBe('success');
+  }
+  expect(submit.mock.calls.map(([input]) => input.previousTurn)).toEqual([
+    undefined, undefined, undefined, turns[0], turns[3], turns[1],
+  ]);
+});
+
 it('sends ordered image edits with the selected Seedream version and no local paths, then recovers without resubmission', async () => {
   await setNativeMediaEnabled('doubao', 'image', true);
   const local = localImage();
@@ -468,7 +603,8 @@ it('sends ordered image edits with the selected Seedream version and no local pa
   expect(sent.model).toBe('seedream-4.5');
   expect(sent.parameters).toEqual({ aspect_ratio: '16:9' });
   expect(sent.referenceImages).toEqual([
-    { mimeType: 'image/webp', base64: webp }, { mimeType: 'image/png', base64: fixture.png.toString('base64') },
+    { mimeType: 'image/webp', base64: webp, sha256: createHash('sha256').update(webp, 'base64').digest('hex') },
+    { mimeType: 'image/png', base64: fixture.png.toString('base64'), sha256: createHash('sha256').update(fixture.png).digest('hex') },
   ]);
   expect(JSON.stringify(sent)).not.toContain(local);
   expect(JSON.stringify(job)).not.toContain(webp);
@@ -494,7 +630,8 @@ it('submits all ordered image references with video controls, then recovers the 
   expect(job).toMatchObject({ status: 'success', references: [], parameterReceipt: { aspect_ratio: '9:16', duration: 4 } });
   const sent = vi.mocked(submitDoubaoMedia).mock.calls[0][0];
   expect(sent).toMatchObject({ kind: 'video', model: 'seedance-2.0-fast' });
-  expect(sent.referenceImages?.[0]).toEqual({ mimeType: 'image/webp', base64: webp });
+  expect(sent.referenceImages?.[0]).toEqual({ mimeType: 'image/webp', base64: webp,
+    sha256: createHash('sha256').update(webp, 'base64').digest('hex') });
   await expect(sent.referenceImages![1].readBase64!()).resolves.toBe(fixture.png.toString('base64'));
   expect(JSON.stringify(sent)).not.toContain(local);
   expect(JSON.stringify(job)).not.toContain(webp);
@@ -586,6 +723,20 @@ it('keeps a verified video with a different platform report without resubmitting
   expect(result.provenance).toMatchObject({ modelKey: 'doubao-native-video/seedance-2.0', modelVersion: 'Seedance 2.0',
     params: { requestedModelKey: modelKey, requestedModelName: 'Seedance 2.0 Fast' } });
   expect(submitDoubaoMedia).toHaveBeenCalledTimes(1);
+});
+
+it('preserves a paid image and its reference warning through offline re-import without submitting again', async () => {
+  await setNativeMediaEnabled('doubao', 'image', true);
+  vi.mocked(submitDoubaoMedia).mockResolvedValueOnce({ ...variants, referenceMismatch: true });
+  const task = editPayload([localImage()]);
+  const initial = await runTask(task);
+  expect(await finishedJob(initial.id)).toMatchObject({ status: 'success', doubaoDownload: { referenceMismatch: true } });
+  taskCache.delete(initial.id);
+  const { result } = await fetchTaskResult({ ...task.request.extras, vendor: task.vendor, taskId: initial.id, taskKind: 'image_edit' });
+  expect(result.status).toBe('succeeded');
+  expect(result.assets).toHaveLength(1);
+  expect(result.provenance?.params?.referenceMismatch).toBe(true);
+  expect(submitDoubaoMedia).toHaveBeenCalledOnce();
 });
 
 it('imports a verified rerouted edit under the billed model while retaining the requested version', async () => {

@@ -5,7 +5,9 @@ import { getDesktopBridge } from '../../desktop/bridge'
 import { OxlycSelect } from '../../design/OxlycSelect'
 import { MusicApiKeyField } from './MusicApiKeyField'
 import { ElevenLabsControls } from './ElevenLabsControls'
-import { notifyModelOptionsRefresh } from '../../config/modelCatalogCache'
+import { ElevenConnectionPanel } from './ElevenConnectionPanel'
+import { useElevenConnection } from './useElevenConnection'
+import { notifyNativeMediaRefresh } from '../../config/modelCatalogCache'
 import type { MusicSettings, MusicSettingsUpdate, MusicSettingsView } from '../../../electron/music/musicContract'
 
 type KeyDraft = Pick<MusicSettingsUpdate, 'analysisApiKey' | 'elevenLabsApiKey' | 'freesoundApiKey'>
@@ -14,12 +16,19 @@ const linkClass = 'text-oxlyc-accent underline underline-offset-2'
 const sectionClass = 'grid min-w-0 gap-3 rounded-oxlyc border border-oxlyc-line p-4'
 
 export function MusicSettingsSection(): JSX.Element {
-  useTranslation()
+  const { t } = useTranslation()
   const [view, setView] = React.useState<MusicSettingsView | null>(null)
   const [keys, setKeys] = React.useState<KeyDraft>({})
   const [status, setStatus] = React.useState<{ key: UiTextKey } | { message: string } | null>(null)
   const [loading, setLoading] = React.useState(true)
   const [saving, setSaving] = React.useState(false)
+  const connection = useElevenConnection()
+  const canSignIn = Boolean(getDesktopBridge()?.music?.elevenConnection)
+  function refreshCatalog() {
+    void getDesktopBridge()?.music?.getSettings().then(next => setView(current => current && {
+      ...current, musicModels: next.musicModels, catalogConnected: next.catalogConnected, hasElevenLabsApiKey: next.hasElevenLabsApiKey,
+    })).catch(error => setStatus(error instanceof Error ? { message: error.message } : { key: 'musicLoadFailed' }))
+  }
   const load = React.useCallback(async () => {
     setLoading(true)
     setStatus(null)
@@ -49,7 +58,7 @@ export function MusicSettingsSection(): JSX.Element {
       const saved = await bridge.setSettings({ ...view.settings, ...keys })
       setView(saved)
       setKeys({})
-      notifyModelOptionsRefresh()
+      notifyNativeMediaRefresh()
       setStatus(saved.catalogMessage ? { message: saved.catalogMessage } : { key: 'musicSettingsSaved' })
     } catch (error) {
       setStatus(error instanceof Error ? { message: error.message } : { key: 'musicSaveFailed' })
@@ -63,14 +72,25 @@ export function MusicSettingsSection(): JSX.Element {
         <button type="button" className={`justify-self-start py-1 ${linkClass}`} onClick={() => { void getDesktopBridge()?.music?.open() }}>{uiText('musicOpenSettings')}</button>
       </section>
       <section aria-labelledby="elevenlabs-heading" className={sectionClass}>
-        <MusicApiKeyField headingId="elevenlabs-heading" title={uiText('elevenlabsAiMusicGeneration')} label={uiText('elevenlabsApiKey')}
-          configured={view.hasElevenLabsApiKey} value={keys.elevenLabsApiKey} onChange={(value) => updateKey('elevenLabsApiKey', value)}>
-          <a className={linkClass} href="https://elevenlabs.io/app/developers/api-keys" target="_blank" rel="noreferrer">{uiText('elevenlabsApiKeysPage')}</a>{' '}
-          {uiText('musicElevenLabsKeyGuide')}{' '}
-          <a className={linkClass} href="https://elevenlabs.io/docs/eleven-api/guides/cookbooks/music" target="_blank" rel="noreferrer">{uiText('officialMusicApiDocumentation')}</a>
-        </MusicApiKeyField>
+        {canSignIn && <h2 id="elevenlabs-heading" className="text-body font-medium">{uiText('elevenlabsAiMusicGeneration')}</h2>}
+        <div className={canSignIn ? 'eleven-settings-methods grid min-w-0 items-start gap-4' : undefined}>
+          {canSignIn && <ElevenConnectionPanel onChanged={() => {
+            setStatus(null)
+            refreshCatalog()
+            notifyNativeMediaRefresh()
+          }} />}
+          <div className="grid min-w-0 gap-3">
+            <MusicApiKeyField headingId={canSignIn ? 'elevenlabs-key-heading' : 'elevenlabs-heading'} title={canSignIn ? 'API Key' : uiText('elevenlabsAiMusicGeneration')} label={uiText('elevenlabsApiKey')}
+              configured={view.hasElevenLabsApiKey} value={keys.elevenLabsApiKey} onChange={(value) => updateKey('elevenLabsApiKey', value)}>
+              <a className={linkClass} href="https://elevenlabs.io/app/developers/api-keys" target="_blank" rel="noreferrer">{uiText('elevenlabsApiKeysPage')}</a>{' '}
+              {uiText('musicElevenLabsKeyGuide')}{' '}
+              <a className={linkClass} href="https://elevenlabs.io/docs/eleven-api/guides/cookbooks/music" target="_blank" rel="noreferrer">{uiText('officialMusicApiDocumentation')}</a>
+            </MusicApiKeyField>
+            {connection.view?.hasApiKey && !view.hasElevenLabsApiKey && <p className={helpClass}>{t('settings.eleven.catalogKey')}</p>}
+          </div>
+        </div>
         <p className="text-caption text-oxlyc-ink-60">
-          {uiText('musicPaidPlan')}{keys.elevenLabsApiKey && <> {uiText('musicKeySyncHint')}</>}
+          {canSignIn ? t('settings.eleven.plan') : uiText('musicPaidPlan')}{keys.elevenLabsApiKey && <> {uiText('musicKeySyncHint')}</>}
         </p>
         <details className="text-body-sm">
           <summary className="cursor-pointer">{uiText('musicModelsAndVoices')}</summary>
@@ -78,9 +98,8 @@ export function MusicSettingsSection(): JSX.Element {
             <OxlycSelect ariaLabel={uiText('elevenlabsMusicModelVersion')} leadingLabel={uiText('musicModelVersion')} disabled={saving} value={view.settings.musicModel}
               options={[...new Map([{ value: view.settings.musicModel, label: view.settings.musicModel }, ...(view.musicModels || [{ value: 'music_v2', label: uiText('elevenMusicV2Recommended') }, { value: 'music_v1', label: uiText('elevenMusicV1Legacy') }])].map(item => [item.value, item])).values()]}
               onChange={(value) => update('musicModel', String(value))} />
-            {view.catalogConnected ? <ElevenLabsControls onChanged={() => {
-              void getDesktopBridge()?.music?.getSettings().then(next => setView(current => current && { ...current, musicModels: next.musicModels, catalogConnected: next.catalogConnected }))
-            }} /> : <p className={helpClass}>{uiText('musicVoiceSetup')}</p>}
+            {view.catalogConnected ? <ElevenLabsControls key={connection.view?.mode} disabled={Boolean(connection.busy)} onChanged={refreshCatalog} />
+              : <p className={helpClass}>{uiText('musicVoiceSetup')}</p>}
           </div>
         </details>
       </section>
@@ -93,7 +112,7 @@ export function MusicSettingsSection(): JSX.Element {
         <p className="text-caption text-oxlyc-ink-60">{uiText('usageRightsDependOnTheLicenseOnEach')}</p>
       </section>
       {view.legacyExternalCredentials && <p role="status" className={helpClass}>{uiText('legacyMusicSettingsReferenceAGeneralProviderEnter')}</p>}
-      <button type="button" className="rounded-oxlyc border-0 bg-oxlyc-ink p-2 text-oxlyc-paper cursor-pointer" onClick={() => void save()}>
+      <button type="button" disabled={Boolean(connection.busy)} className="rounded-oxlyc border-0 bg-oxlyc-ink p-2 text-oxlyc-paper cursor-pointer disabled:opacity-50" onClick={() => void save()}>
         {saving ? uiText('saving') : uiText('saveMusicSettings')}
       </button>
     </fieldset> : loading ? <p>{uiText('loadingMusicSettings')}</p> : <button type="button" onClick={() => void load()}>{uiText('reloadMusicSettings')}</button>}

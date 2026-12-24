@@ -1,7 +1,8 @@
 import type { PetNodePin } from './petNodeReference'
 
 export const PET_HANDOFF_EVENT = 'dopi:pet-handoff'
-export type PetHandoffDetail = PetNodePin & { phase: 'enter' | 'leave' | 'drop' }
+export type CatchOrigin = { x: number; y: number; side: -1 | 1 }
+export type PetHandoffDetail = PetNodePin & { phase: 'enter' | 'leave' | 'drop'; from?: CatchOrigin }
 
 type Point = Pick<PointerEvent, 'clientX' | 'clientY'>
 
@@ -37,8 +38,9 @@ export function createPetHandoff(origin: HTMLElement, nodeId: string, wireSide?:
   let moving = false
   if (!area.width || !area.height) return
   let inside = false
-  const notify = (phase: PetHandoffDetail['phase']) => actor.dispatchEvent(
-    new CustomEvent<PetHandoffDetail>(PET_HANDOFF_EVENT, { detail: { nodeId, phase, wireSide }, cancelable: phase === 'drop' }),
+  let side: -1 | 1 = -1
+  const notify = (phase: PetHandoffDetail['phase'], from?: CatchOrigin) => actor.dispatchEvent(
+    new CustomEvent<PetHandoffDetail>(PET_HANDOFF_EVENT, { detail: { nodeId, phase, wireSide, from }, cancelable: phase === 'drop' }),
   )
   const cancel = () => {
     if (inside) notify('leave')
@@ -50,6 +52,8 @@ export function createPetHandoff(origin: HTMLElement, nodeId: string, wireSide?:
       if (moving || traveling) area = actor.getBoundingClientRect()
       moving = traveling
       const over = inReach(area, pointer)
+      const offset = (pointer.clientX - area.left) / area.width - .5
+      if (!inside && Math.abs(offset) > .08) side = offset > 0 ? 1 : -1
       if (over !== inside) notify(over ? 'enter' : 'leave')
       inside = over
       return over
@@ -57,9 +61,17 @@ export function createPetHandoff(origin: HTMLElement, nodeId: string, wireSide?:
     drop(pointer: Point) {
       // Only the live assistant can accept the node via preventDefault().
       // An absent or unavailable listener leaves the usual move intact.
-      if (visible() && inReach(actor.getBoundingClientRect(), pointer) && !notify('drop')) {
-        inside = false
-        return true
+      const rect = actor.getBoundingClientRect()
+      if (visible() && inReach(rect, pointer)) {
+        // Keep the release in the actor's own coordinates. The draft may
+        // open or the viewport may move while the print is still airborne.
+        const x = (pointer.clientX - rect.left) / rect.width
+        const y = (pointer.clientY - rect.top) / rect.height
+        if (Math.abs(x - .5) > .08) side = x > .5 ? 1 : -1
+        if (!notify('drop', wireSide ? undefined : { x, y, side })) {
+          inside = false
+          return true
+        }
       }
       cancel()
       return false

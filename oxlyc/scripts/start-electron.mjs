@@ -6,6 +6,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { installChildProcessLifecycle } from "./child-process-lifecycle.mjs";
 import { configureWindowsConsoleEncoding, loadOnboardingAgentEnv } from "./electron-launch-env.mjs";
+import { createRendererSession } from "./renderer-session.mjs";
 
 const require = createRequire(import.meta.url);
 const electron = require("electron");
@@ -140,6 +141,11 @@ function buildElectronArgs() {
 }
 
 const args = buildElectronArgs();
+const renderer = createRendererSession(repoRoot, env, args);
+if (renderer) {
+  env.OXLYC_RENDERER_URL = renderer.url;
+  process.once("exit", renderer.dispose);
+}
 const profile = env.OXLYC_ELECTRON_USER_DATA_DIR?.trim();
 if (profile && !args.some((arg) => arg === "--user-data-dir" || arg.startsWith("--user-data-dir="))) {
   args.unshift(`--user-data-dir=${path.resolve(profile)}`);

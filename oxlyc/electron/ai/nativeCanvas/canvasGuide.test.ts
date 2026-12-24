@@ -30,14 +30,18 @@ describe('on-demand canvas operating guidance', () => {
     expect(readCanvasGuide('assets')).toContain('oxlyc_video_asset_catalog');
   });
 
-  it('routes an unqualified breakdown through the project library and waits for an actual writing choice', () => {
-    for (const entry of [canvasGuideInstructions, readCanvasGuide('assets')]) {
+  it('defaults to immediate card delivery and limits writer selection to writing requests', () => {
+    for (const entry of [canvasGuideInstructions, nativeCanvasTaskGuidance, readCanvasGuide('assets'), readCanvasGuide('drama')]) {
       expect(entry).toContain('拆资产');
       expect(entry).toContain('全剧资产库');
       expect(entry).toContain(DRAMA_ANALYSIS_TOOL);
       expect(entry).toContain('省略 mode、promptSkill 和 rules');
-      expect(entry).toContain('已显示写词选择卡时结束本轮');
+      for (const detail of ['校验完成后自动入库', '不问写词 Skill', '不要入库时保留草稿', '不重做拆解', '带场号的剧本'])
+        expect(entry).toContain(detail);
     }
+    expect(canvasGuideInstructions).not.toContain('写词选择卡');
+    expect(readCanvasGuide('drama')).toContain('项目 BOT 仅交稿');
+    expect(readCanvasGuide('drama')).toContain('已入库的任务不再 publish');
     expect(readCanvasGuide('drama')).toContain('只拆清单，暂不写词');
     for (const topic of ['drama', 'assetWriting']) {
       expect(readCanvasGuide(topic)).toContain('writing_skill_required');
@@ -45,6 +49,12 @@ describe('on-demand canvas operating guidance', () => {
       expect(readCanvasGuide(topic)).toContain('仅在没有选择卡时逐行列出');
       expect(readCanvasGuide(topic)).toContain(WRITING_SELECTION_PATH);
     }
+  });
+
+  it.each(['drama', 'assets', 'assetWriting'])('ends paged reads when %s has no remaining text', topic => {
+    const guide = readCanvasGuide(topic);
+    expect(guide).toContain('complete=true、空页或偏移不再前进时立即停止');
+    expect(guide).toContain('仅在 complete=false 且 nextOffset 大于当前 offset 时续读');
   });
 
   it.each(['', 'all', 'toString', '__proto__'])('rejects unknown topic %j', topic => {

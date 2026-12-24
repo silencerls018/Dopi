@@ -5,6 +5,7 @@ import { nativeMediaMappings, nativeMediaName, defaultMediaModes, NATIVE_MEDIA_P
 import { nativeMediaVendorKey, type NativeMediaKind, type NativeMediaProvider, type NativeMediaStatus, type NativeMediaModel } from './contract';
 import { mediaEntry, mediaLogin, nativeVersion, nativeMediaModels, versionSupportsMedia } from './inventory';
 import { nativeAccountNetworkKey } from '../nativeAccountNetwork';
+import { nativeAccountGuard } from '../nativeAccountGuard';
 import { doubaoProjectChat } from '../doubaoAgent/projectChat';
 
 // Pin queued work to the account that supplied its menu. Keep the fingerprint
@@ -16,8 +17,8 @@ export function doubaoMediaAccount(status: NativeMediaStatus): string {
   return account;
 }
 
-const pending = new Map<NativeMediaProvider, { network: string; operation: Promise<NativeMediaStatus> }>();
-const cache = new Map<NativeMediaProvider, { network: string; at: number; value: NativeMediaStatus }>();
+const pending = new WeakMap<() => void, { network: string; force: boolean; operation: Promise<NativeMediaStatus> }>();
+const cache = new WeakMap<() => void, { network: string; at: number; value: NativeMediaStatus }>();
 const object = (v: unknown): Record<string, unknown> => v && typeof v === 'object' ? v as Record<string, unknown> : {};
 export function reconcileNativeModels(provider: NativeMediaProvider, kind: NativeMediaKind, models: NativeMediaModel[], available: boolean) {
   const vendorKey = nativeMediaVendorKey(provider, kind);
@@ -71,12 +72,17 @@ export async function getNativeMediaStatus(provider: NativeMediaProvider, force 
   // Doubao owns its connection and may switch accounts while the app is open.
   // Share an in-flight probe, but never reuse an earlier session for a new request.
   const network = provider === 'doubao' ? 'desktop' : nativeAccountNetworkKey(provider);
-  const cached = provider === 'doubao' ? undefined : cache.get(provider);
+  const assertCurrent = nativeAccountGuard(provider === 'antigravity' ? 'gemini' : provider);
+  const cached = provider === 'doubao' ? undefined : cache.get(assertCurrent);
   if (!force && cached?.network === network && Date.now() - cached.at < 30000) return withEnabled(cached.value);
-  const waiting = pending.get(provider);
-  if (waiting?.network === network) return waiting.operation;
+  const waiting = pending.get(assertCurrent);
+  if (waiting?.network === network && (provider !== 'doubao' || !force || waiting.force)) return waiting.operation;
   const operation = (async () => {
+    // An explicit refresh must observe the current desktop account. Queue
+    // exactly one fresh read behind any older probe so its writes finish first.
+    if (provider === 'doubao' && waiting) await waiting.operation.catch(() => undefined);
     const login = await mediaLogin(provider, force);
+    assertCurrent();
     const entry = mediaEntry(provider);
     const version = provider === 'doubao' ? login.desktopVersion || '' : entry ? await nativeVersion(entry, provider) : '';
     let catalogChanged = false;
@@ -87,6 +93,7 @@ export async function getNativeMediaStatus(provider: NativeMediaProvider, force 
       const requiresLogin = provider === 'workbuddy' || provider === 'doubao';
       const models = requiresLogin && !login.loggedIn ? [] : await nativeMediaModels(provider, kind, entry, login.doubaoOptions)
         .catch(() => { discoveryError = '官方模型目录读取失败，请刷新检测后重试。'; return []; });
+      assertCurrent();
       const accountModels = !requiresLogin || models.length > 0;
       const available = supported && compatible && login.loggedIn && accountModels;
       const reason = !supported ? '尚未确认该平台提供可接入的原生视频工具'
@@ -104,14 +111,15 @@ export async function getNativeMediaStatus(provider: NativeMediaProvider, force 
       return { kind, vendorKey: nativeMediaVendorKey(provider, kind), supported, available, enabled: false, reason, models,
         ...(lockedModels.length ? { lockedModels } : {}) };
     }));
+    assertCurrent();
     const value = withEnabled({ provider, version, capabilities,
       ...(provider === 'doubao' ? { catalogChanged, menuUnavailable: !!login.menuUnavailable } : {}) });
     if (provider === 'doubao' && login.doubaoAccount) verifiedAccounts.set(value, login.doubaoAccount);
-    if (provider !== 'doubao') cache.set(provider, { network, at: Date.now(), value });
+    if (provider !== 'doubao') cache.set(assertCurrent, { network, at: Date.now(), value });
     return value;
   })();
-  pending.set(provider, { network, operation });
-  try { return await operation; } finally { if (pending.get(provider)?.operation === operation) pending.delete(provider); }
+  pending.set(assertCurrent, { network, force, operation });
+  try { return await operation; } finally { if (pending.get(assertCurrent)?.operation === operation) pending.delete(assertCurrent); }
 }
 function withEnabled(status: NativeMediaStatus): NativeMediaStatus {
   const vendors = readCatalog().vendors;
@@ -119,7 +127,16 @@ function withEnabled(status: NativeMediaStatus): NativeMediaStatus {
 }
 export async function setNativeMediaEnabled(provider: NativeMediaProvider, kind: NativeMediaKind, enabled: boolean) {
   if (!['image', 'video'].includes(kind) || typeof enabled !== 'boolean') throw new Error('媒体开关参数无效');
-  const status = await getNativeMediaStatus(provider);
+  if (provider === 'doubao' && !enabled) {
+    const key = nativeMediaVendorKey(provider, kind);
+    if (readCatalog().vendors.some(v => v.key === key && v.enabled)) mutateCatalog(tx => tx.upsertVendor({ key, enabled }));
+    // A local preference write cannot attest to the desktop account or its menu.
+    return withEnabled({ provider, version: '', capabilities: (['image', 'video'] as const).map(type => ({
+      kind: type, vendorKey: nativeMediaVendorKey(provider, type), supported: true, available: false,
+      enabled: false, reason: '', models: [],
+    })) });
+  }
+  const status = await getNativeMediaStatus(provider, provider === 'doubao');
   const capability = status.capabilities.find(c => c.kind === kind)!;
   if (enabled && !capability.available) throw new Error(capability.reason);
   if (capability.supported) mutateCatalog(tx => tx.upsertVendor({ key: capability.vendorKey, enabled }));

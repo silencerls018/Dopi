@@ -1,16 +1,14 @@
-import { useState } from 'react'
 import type { ShotModelPickerSpec } from '../../../../electron/shared/shotModelPicker'
-import { listShotModelOptions, shotModelId, shotQuestionCatalog, useShotModelCatalog, type ImageModel } from './shotModelCatalog'
+import { shotModelId, shotQuestionCatalog, type useShotBlockingControls, type ImageModel } from './shotModelCatalog'
 
-export function ShotBlockingQuestion({spec, before, after, disabled, onChoose, onLater}: {
+export function ShotBlockingQuestion({spec, before, after, disabled, onChoose, onLater, controls}: {
   spec: ShotModelPickerSpec; before: string[]; after: string[]; disabled: boolean
   onChoose: (model: ImageModel) => void
   onLater?: () => void
+  controls: ReturnType<typeof useShotBlockingControls>
 }) {
-  const {catalog, error, refresh} = useShotModelCatalog(listShotModelOptions)
-  const [search, setSearch] = useState('')
-  const [vendor, setVendor] = useState('')
-  const [selection, setSelection] = useState('')
+  const { catalog, error, refresh, state, setState } = controls
+  const { search, vendor, selection } = state
   const phase = spec.phase === 'initial' ? '首图' : '垫图改图'
   const available = shotQuestionCatalog(catalog || [], spec, before, after)
   const vendors = new Map(available.map(model => [model.vendor, model.vendorName || model.vendor]))
@@ -26,12 +24,12 @@ export function ShotBlockingQuestion({spec, before, after, disabled, onChoose, o
       : !available.length ? <p role="status">当前没有可用于{phase}的已连接模型符合来源要求。</p>
       : <>
         <label>搜索站位图模型<input type="search" value={search} placeholder="模型名称、标识或来源"
-          onChange={event => setSearch(event.target.value)} /></label>
-        <label>筛选模型来源<select value={source} onChange={event => setVendor(event.target.value)}>
+          onChange={event => setState({ ...state, search: event.target.value })} /></label>
+        <label>筛选模型来源<select value={source} onChange={event => setState({ ...state, vendor: event.target.value })}>
           <option value="">全部来源</option>
           {[...vendors].map(([key, name]) => <option key={key} value={key}>{name}</option>)}
         </select></label>
-        <label>{phase}模型<select value={chosen ? selection : ''} onChange={event => setSelection(event.target.value)}>
+        <label>{phase}模型<select value={chosen ? selection : ''} onChange={event => setState({ ...state, selection: event.target.value })}>
           <option value="">{visible.length ? '选择模型（' + visible.length + ' 项）' : '没有匹配的模型'}</option>
           {visible.map(model => <option key={shotModelId(model)} value={shotModelId(model)}>{model.label}</option>)}
         </select></label>

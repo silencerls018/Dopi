@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import { randomUUID } from "node:crypto";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -8,6 +9,7 @@ import {
   listRecentWorkspaces,
   recentWorkspacesPath,
   rememberWorkspace,
+  relocateRecentWorkspace,
   removeWorkspaceReference,
 } from "./workspaceRegistry";
 import type { WorkspaceProjectRecordV2 } from "./workspaceTypes";
@@ -20,6 +22,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.restoreAllMocks();
   vi.useRealTimers();
   for (const root of tempRoots.splice(0)) {
     fs.rmSync(root, { recursive: true, force: true });
@@ -50,6 +53,124 @@ describe("recentWorkspacesPath", () => {
     const settingsRoot = makeTempDir();
 
     expect(recentWorkspacesPath(settingsRoot)).toBe(path.join(settingsRoot, "recent-workspaces.json"));
+  });
+});
+
+describe("workspace registry locking", () => {
+  function failNextAcquisition(root: string, code: string) {
+    const lock = recentWorkspacesPath(root) + ".lock";
+    const mkdir = fs.mkdirSync;
+    let attempts = 0;
+    vi.spyOn(fs, "mkdirSync").mockImplementation((dir, options) => {
+      if (dir === lock && ++attempts === 1) throw Object.assign(new Error(code), { code });
+      return mkdir(dir, options);
+    });
+    return () => attempts;
+  }
+
+  it.each(["EPERM", "EBUSY", "EACCES"])("retries %s before touching a fresh registry", code => {
+    const root = path.join(makeTempDir(), "settings");
+    const attempts = failNextAcquisition(root, code);
+    rememberWorkspace(root, record("new", root));
+    expect(attempts()).toBe(2);
+    expect(findRecentWorkspace(root, "new")).not.toBeNull();
+    expect(fs.existsSync(recentWorkspacesPath(root) + ".lock")).toBe(false);
+  });
+
+  it("does not write through a failed acquisition", () => {
+    const root = makeTempDir();
+    failNextAcquisition(root, "ENOSPC");
+    expect(() => rememberWorkspace(root, record("new", root))).toThrow("ENOSPC");
+    expect(fs.existsSync(recentWorkspacesPath(root))).toBe(false);
+  });
+
+  it("retries Windows lock cleanup without repeating a committed write", () => {
+    const root = makeTempDir();
+    const unlink = vi.spyOn(fs, "unlinkSync").mockImplementationOnce(() => {
+      throw Object.assign(new Error("locked"), { code: "EPERM" });
+    });
+    const rename = vi.spyOn(fs, "renameSync");
+    rememberWorkspace(root, record("new", root));
+    expect(unlink).toHaveBeenCalledTimes(2);
+    expect(rename).toHaveBeenCalledTimes(1);
+    expect(fs.existsSync(recentWorkspacesPath(root) + ".lock")).toBe(false);
+  });
+
+  it.each(["next writer", "background"])("recovers a Windows file held past cleanup via %s", mode => {
+    const root = makeTempDir();
+    const lock = recentWorkspacesPath(root) + ".lock";
+    const unlink = fs.unlinkSync;
+    let denied = 6;
+    vi.spyOn(fs, "unlinkSync").mockImplementation(file => {
+      if (path.dirname(String(file)) === lock && denied-- > 0) {
+        throw Object.assign(new Error("held open"), { code: "EBUSY" });
+      }
+      unlink(file);
+    });
+    vi.spyOn(Atomics, "wait").mockReturnValue("timed-out");
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const rename = vi.spyOn(fs, "renameSync");
+    rememberWorkspace(root, record("first", root));
+    expect(warn).toHaveBeenCalledWith("[workspace] Could not release registry lock", "EBUSY");
+    expect(fs.existsSync(lock)).toBe(true);
+    if (mode === "background") {
+      vi.advanceTimersByTime(1000);
+      expect(fs.existsSync(lock)).toBe(false);
+    }
+    rememberWorkspace(root, record("second", root));
+    expect(rename).toHaveBeenCalledTimes(2);
+    expect(listRecentWorkspaces(root).map(x => x.id).sort()).toEqual(["first", "second"]);
+    expect(fs.existsSync(lock)).toBe(false);
+    fs.mkdirSync(lock);
+    const other = path.join(lock, process.pid + "-" + randomUUID());
+    fs.writeFileSync(other, "");
+    vi.advanceTimersByTime(10000);
+    expect(fs.existsSync(other)).toBe(true);
+  });
+
+  it("reclaims an abandoned empty lock but never removes unrelated files", () => {
+    const root = makeTempDir();
+    const lock = recentWorkspacesPath(root) + ".lock";
+    fs.mkdirSync(lock);
+    fs.utimesSync(lock, 1, 1);
+    rememberWorkspace(root, record("new", root));
+    fs.mkdirSync(lock);
+    const unrelated = path.join(lock, "unrelated");
+    fs.writeFileSync(unrelated, "keep");
+    vi.spyOn(Atomics, "wait").mockReturnValue("timed-out");
+    expect(() => removeWorkspaceReference(root, "new")).toThrow(/稍后重试/);
+    expect(fs.readFileSync(unrelated, "utf8")).toBe("keep");
+    expect(findRecentWorkspace(root, "new")).not.toBeNull();
+  });
+
+  it("keeps a live lock intact and recovers it only after the owner exits", () => {
+    const root = makeTempDir();
+    const lock = recentWorkspacesPath(root) + ".lock";
+    const marker = path.join(lock, process.pid + "-" + randomUUID());
+    fs.mkdirSync(lock);
+    fs.writeFileSync(marker, "");
+    vi.spyOn(Atomics, "wait").mockReturnValue("timed-out");
+    expect(() => rememberWorkspace(root, record("blocked", root))).toThrow(/稍后重试/);
+    expect(fs.existsSync(marker)).toBe(true);
+    expect(fs.existsSync(recentWorkspacesPath(root))).toBe(false);
+    vi.spyOn(process, "kill").mockImplementationOnce(() => {
+      throw Object.assign(new Error("exited"), { code: "ESRCH" });
+    });
+    rememberWorkspace(root, record("new", root));
+    expect(listRecentWorkspaces(root).map(entry => entry.id)).toEqual(["new"]);
+    expect(fs.existsSync(lock)).toBe(false);
+  });
+
+  it("retries contention during a rename before moving the project exactly once", async () => {
+    vi.useRealTimers();
+    const root = makeTempDir();
+    rememberWorkspace(root, record("p", root));
+    const move = vi.fn();
+    const attempts = failNextAcquisition(root, "EPERM");
+    await relocateRecentWorkspace(root, "p", root, root + "-renamed", "New", move, vi.fn());
+    expect(attempts()).toBe(2);
+    expect(move).toHaveBeenCalledTimes(1);
+    expect(findRecentWorkspace(root, "p")?.name).toBe("New");
   });
 });
 

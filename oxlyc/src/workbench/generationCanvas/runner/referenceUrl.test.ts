@@ -35,4 +35,22 @@ describe('findNodeResultUrl — 节点/历史引用同口径', () => {
   it('nodeId:resultId → 历史条目（providerUrl-only 兜底仍可用）', () => {
     expect(findNodeResultUrl(byId, 'n1:r1')).toBe('https://cdn/r1.png')
   })
+  it('当前图尚未落盘时，不自动替换成另一张历史图，仍可显式选择旧图', () => {
+    const pending = { ...node, result: { ...node.result!, url: 'data:image/png;base64,AA==', providerUrl: undefined } }
+    const index = new Map([[node.id, pending]])
+    expect(findNodeResultUrl(index, 'n1')).toBe('')
+    expect(findNodeResultUrl(index, 'n1:r1')).toBe('https://cdn/r1.png')
+  })
+  it('仅无当前结果或历史中有同一结果时，才从历史恢复可用链接', () => {
+    const old = { ...node, result: undefined }
+    expect(findNodeResultUrl(new Map([[node.id, old]]), 'n1')).toBe('https://cdn/r1.png')
+    const pending = { ...node, result: { ...node.result!, url: undefined, providerUrl: undefined },
+      history: [...node.history!, node.result!] }
+    expect(findNodeResultUrl(new Map([[node.id, pending]]), 'n1')).toBe('oxlyc-local://asset/p/r2.png')
+  })
+  it('空白结果 ID 不能证明是同一张图', () => {
+    const pending = { ...node, result: { ...node.result!, id: '', url: undefined, providerUrl: undefined },
+      history: [{ ...node.history![0], id: '' }] }
+    expect(findNodeResultUrl(new Map([[node.id, pending]]), 'n1')).toBe('')
+  })
 })

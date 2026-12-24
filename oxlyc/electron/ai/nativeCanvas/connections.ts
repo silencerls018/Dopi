@@ -1,4 +1,4 @@
-import { isCanvasSetupClient, supportsZCodeInstall } from '../../shared/canvasClientSetup'
+import { DOUBAO_DESKTOP_WINDOWS_ONLY, isCanvasSetupClient, supportsDoubaoDesktop, supportsZCodeInstall } from '../../shared/canvasClientSetup'
 import { resolveCanvasSetupEntry } from './clientSetup'
 import { codexClientForCatalog } from './modelInventory'
 import type { NativeCanvasAgent, NativeCanvasConnectionStatus, NativeCanvasLoginResult, NativeCanvasModels } from '../../shared/nativeCanvas'
@@ -91,6 +91,8 @@ export function createNativeCanvasConnections(deps: Dependencies) {
       let installed = false
       try {
         const entry = await locate(agent)
+        if (agent === 'doubao' && !entry && !supportsDoubaoDesktop(process.platform))
+          return { installed: false, authState: 'error', message: DOUBAO_DESKTOP_WINDOWS_ONLY }
         installed = !!entry
         let resolvedPath = entry?.path
         if (!verify) {
@@ -106,7 +108,7 @@ export function createNativeCanvasConnections(deps: Dependencies) {
         if (installed && result.emptyCatalog && !result.models.length) {
           return { installed, authState: 'unknown', modelCount: 0, message, ...(resolvedPath && { resolvedPath }) }
         }
-        const needsLogin = /未登录|尚未登录|请先.*登录|需要.*登录|not.?logged|unauthenticated|authentication required/i.test(message)
+        const needsLogin = /未登录|尚未登录|请先.*登录|需要.*登录|not.?logged|not signed in|unauthenticated|authentication required/i.test(message)
         return { installed, authState: result.loggedIn ? 'verified' : installed ? needsLogin ? 'required' : 'error' : 'unknown',
           ...(resolvedPath ? { resolvedPath } : {}), modelCount: result.models.length,
           message: connectionMessage(new Error(message || (result.loggedIn ? result.models.length ? '连接已验证，可以在画布助手中选择使用。'
@@ -119,7 +121,8 @@ export function createNativeCanvasConnections(deps: Dependencies) {
     },
     async login(agent: NativeCanvasAgent, region?: 'cn' | 'global'): Promise<NativeCanvasLoginResult> {
       try {
-        if (!await locate(agent)) return { ok: false, error: `未检测到 ${NATIVE_CANVAS_AGENT_NAMES[agent]} 的可用入口，请先按官方说明安装。` }
+        if (!await locate(agent)) return { ok: false, error: agent === 'doubao' && !supportsDoubaoDesktop(process.platform)
+          ? DOUBAO_DESKTOP_WINDOWS_ONLY : `未检测到 ${NATIVE_CANVAS_AGENT_NAMES[agent]} 的可用入口，请先按官方说明安装。` }
         const login = deps.login || signIn
         const result = await (region ? login(agent, region) : login(agent))
         return result.ok ? { ok: true } : { ok: false, error: connectionMessage(new Error(result.error || '登录未完成，请重试。')) }

@@ -106,6 +106,7 @@
 .workbench-generation__ai .canvas-assistant__messages { min-width: 0; overflow-wrap: anywhere; }
 .workbench-generation__ai .canvas-assistant__composer textarea { max-height: min(180px, 22cqh); }
 .workbench-generation__ai :is(.canvas-assistant__history, .canvas-assistant__agent-menu, .canvas-assistant__connection-menu) { max-height: min(360px, 100cqh - 100% - 14px); overflow-y: auto; }
+.workbench-generation__ai .canvas-assistant__agent-menu { max-height: min(460px, 100cqh - 100% - 14px); overscroll-behavior: contain; }
 @container assistant-panel (max-width: 282px) {
   .canvas-assistant__header .canvas-assistant__agent-menu { max-height: min(530px, 100cqh - 100% - 14px); }
   .canvas-assistant__header .canvas-assistant__identity { gap: 4px; }

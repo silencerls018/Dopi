@@ -6,6 +6,9 @@ import { readLocalProject, saveLocalProject } from '../../project/projectReposit
 import type { GenerationCanvasNode, GenerationCanvasSnapshot, GenerationNodeResult, GenerationNodeStatus } from '../model/generationCanvasTypes'
 import { useGenerationCanvasStore } from '../store/generationCanvasStore'
 import { completeNodeRun, updateRunProgress, updateRunStatus } from '../store/nodeRunUpdates'
+import { elevenTrackDrafts } from '../store/elevenTrackDrafts'
+import { createGenerationNode } from '../model/graphOps'
+import { createNodeId } from '../store/canvasIds'
 import type { NodeProgressInput } from '../store/runRecordHelpers'
 import { updateShotBlockingResultMentions } from '../store/shotBlockingResultMentions'
 
@@ -98,7 +101,13 @@ export function generationRunTarget(origin: GenerationOrigin, nodeId: string, ru
     },
     complete(result: GenerationNodeResult) {
       if (active()) useGenerationCanvasStore.getState().addNodeResult(nodeId, result)
-      else updateStored((node, draft) => completeNodeRun(node, result, draft.nodes, draft.edges))
+      else updateStored((node, draft) => {
+        completeNodeRun(node, result, draft.nodes, draft.edges)
+        if (result.type !== 'audio') return
+        for (const input of elevenTrackDrafts(node, result, draft, false)) {
+          draft.nodes.push({ ...createGenerationNode({ id: createNodeId('asset'), kind: 'asset' }), ...input, status: 'success' })
+        }
+      })
     },
     finishDownload(expectedId: string, result: GenerationNodeResult) {
       const patch = { result, status: 'success' as const, error: undefined, progress: undefined }

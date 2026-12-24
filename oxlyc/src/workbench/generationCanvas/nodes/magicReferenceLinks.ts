@@ -23,6 +23,8 @@ export type ProjectReferenceCandidate = {
   publishedCardId?: string
   /** A library base card whose published reference file is also its approved image. */
   approvedBaseCardId?: string
+  /** Present only in the explicit role picker. The file's physical location can differ from its scene. */
+  roleLook?: { sceneIds: readonly string[]; current: boolean; recommended: boolean }
   templateSource?: TemplateSource
   publishedImageVersionId?: string
   key: string
@@ -549,7 +551,7 @@ export function findMagicReferenceIntents(
       parseDramaCardReference(intent.url || '')?.assetId !== candidate.approvedBaseCardId)) return
     for (const label of source.names) {
       const key = normalizeName(label)
-      const looks = sceneLooks?.get(label)
+      const looks = sceneLooks?.scopedRoles?.get(key) ?? sceneLooks?.get(label)
       if (looks && (looks.size !== 1 || !looks.has(candidate.approvedBaseCardId!))) return
       if (localPending.names.get(key)?.some(row => row.kind === 'image' && row.id !== source.nodeId)) return
       if (localTitles.get(key)?.some(row => row.assetKind === 'image' && row.url !== candidate.url)) return
@@ -571,7 +573,8 @@ export function findMagicReferenceIntents(
     const name = normalizeName(intent.name)
     const group = sceneLooks?.libraryByName?.get(name)
     if (!group?.length) return
-    const scope = sceneLooks?.get(intent.name) ?? (sceneLooks && [...sceneLooks].find(([label]) => normalizeName(label) === name)?.[1])
+    const role = sceneLooks?.scopedRoles?.get(name)
+    const scope = role ?? sceneLooks?.get(intent.name) ?? (sceneLooks && [...sceneLooks].find(([label]) => normalizeName(label) === name)?.[1])
     const cards = scope ? group.filter(card => scope.has(card.id)) : group
     const saved = Array.isArray(videoAssetBindings) ? videoAssetBindings.filter(row => row &&
       [row.name, row.tag].some(label => typeof label === 'string' && normalizeName(label) === name)) : []
@@ -587,7 +590,7 @@ export function findMagicReferenceIntents(
     })) return
     if (intent.candidates.some(row => row.currentCanvas && localPending?.inputs?.has(row.nodeId)) ||
       localTitles.get(name)?.some(row => localPending?.inputs?.has(row.nodeId))) return
-    if (localPending?.names.get(name)?.some(row => row.kind === 'image' && row.id !== localPending.targetId)) return
+    if (!role && localPending?.names.get(name)?.some(row => row.kind === 'image' && row.id !== localPending.targetId)) return
     const selected = cards.filter(card => card.imageUrl && (card.videoProvisional || card.imageUrl === card.finalImageUrl))
     const choices = distinctReferenceFiles(selected.flatMap(card => (libraryImages.get(card.id) ?? [])
       .filter(row => (card.videoProvisional || row.approvedBaseCardId === card.id) && row.url === card.imageUrl)))
@@ -599,7 +602,7 @@ export function findMagicReferenceIntents(
     intent.libraryName = true
     intent.pinnedFile = false
     intent.candidates = choices
-    intent.sceneLook = choices.length === 1 ? 'unique' : 'choose'
+    intent.sceneLook = choices.length === 1 && (!role || role.size === 1) ? 'unique' : 'choose'
     if (choices.length === 1 && choices[0].approvedBaseCardId) intent.followCardId = choices[0].approvedBaseCardId
     return true
   }

@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { app } from 'electron';
+import { supportsDoubaoDesktop } from '../../shared/canvasClientSetup';
 import type { DoubaoMediaInput, DoubaoMediaReceipt, DoubaoResumeOptions } from './media';
 import type { DoubaoMediaTurn } from './projectChat';
 import type { DoubaoMediaOptions } from '../nativeMedia/doubaoModels';
@@ -17,7 +18,8 @@ type Bridge = {
   resumeMedia: (options: DoubaoLocation & ResumeInput, signal: AbortSignal) => ReturnType<Bridge['runMedia']>;
   probeMedia: (location: DoubaoLocation) => Promise<{ account: string; version: string; options: DoubaoMediaOptions }>;
   runMedia: (options: DoubaoLocation & Omit<DoubaoMediaInput, 'signal' | 'onSubmitted'>, signal: AbortSignal,
-    onSubmitted?: DoubaoMediaInput['onSubmitted']) => Promise<{ url: string; fallbackUrl?: string; conversationId: string; actualModel?: string; turn?: DoubaoMediaTurn }>;
+    onSubmitted?: DoubaoMediaInput['onSubmitted']) => Promise<{ url: string; fallbackUrl?: string; conversationId: string;
+      actualModel?: string; referenceMismatch?: boolean; turn?: DoubaoMediaTurn }>;
   connectionStatus: (location: DoubaoLocation) => Promise<{ available: boolean; identityMismatch?: boolean }>;
   probe: (location: DoubaoLocation) => Promise<RawInventory>;
   run: (options: DoubaoLocation & { account: string; model: DoubaoModel['protocol']; prompt: string; timeoutMs: number }, signal: AbortSignal, onReceipt?: (receipt: DoubaoReceipt) => void) => Promise<{ text: string }>;
@@ -26,7 +28,7 @@ type Bridge = {
 let loaded: Promise<Bridge> | undefined;
 const nativeImport = new Function('url', 'return import(url)') as (url: string) => Promise<Bridge>;
 export function resolveDoubaoLocation(): DoubaoLocation | null {
-  if (process.platform !== 'win32' || !process.env.LOCALAPPDATA) return null;
+  if (!supportsDoubaoDesktop(process.platform) || !process.env.LOCALAPPDATA) return null;
   const root = path.join(process.env.LOCALAPPDATA, 'Doubao');
   const executablePath = path.join(root, 'Application', 'app', 'Doubao.exe');
   return fs.existsSync(executablePath) ? { executablePath, dataDir: path.join(root, 'User Data') } : null;

@@ -44,10 +44,10 @@ await withProductionFixture('tests/ux/canvas-pet.fixture.tsx', 'canvas-pet-hando
     const { nodes, edges, groups, canUndo, canRedo } = window.petTest.snapshot()
     return { nodes: nodes.map(n => [n.id, n.position, n.size, n.result]), edges, groups, canUndo, canRedo }
   })
-  const checkCalls = async count => assert.deepEqual(await page.evaluate(() => {
+  const checkCalls = async (count, stops = 0) => assert.deepEqual(await page.evaluate(() => {
     const { requests, generated, cancelled } = window.petTest
     return [requests.length, generated, cancelled]
-  }), [count, 0, 0])
+  }), [count, 0, stops])
   const center = async el => {
     const r = await el.boundingBox()
     return [r.x + r.width / 2, r.y + r.height / 2]
@@ -156,6 +156,7 @@ await withProductionFixture('tests/ux/canvas-pet.fixture.tsx', 'canvas-pet-hando
   await page.evaluate(() => window.petTest.finish())
   await pet.dblclick()
   await page.getByText('已收到你的画面描述。', { exact: true }).waitFor()
+  assert.equal(await chat.locator('[data-pet-node-preview]').count(), 0)
   await input.fill('下一镜的构图')
   await button('展开画布助手').click()
   await chat.waitFor({ state: 'hidden' })
@@ -216,8 +217,43 @@ await withProductionFixture('tests/ux/canvas-pet.fixture.tsx', 'canvas-pet-hando
   assert.equal(native.agent, 'codex')
   assert.deepEqual(native.selectedNodeIds, ['shot-1'])
   assert.ok(!native.attachments?.length)
+  const chip = chat.locator('[data-pet-node-preview="shot-1"]')
+  await input.fill('再看看这个画面的光线')
+  await button('发送').click()
+  await chat.getByRole('region', { name: '排队消息' }).waitFor()
+  await page.evaluate(() => window.petTest.finish('构图偏左。'))
+  await page.waitForFunction(() => window.petTest.requests.length === 2)
+  assert.deepEqual(await page.evaluate(() => window.petTest.requests[1].selectedNodeIds), ['shot-1'])
+  await chip.waitFor()
+  await page.evaluate(() => window.petTest.emit({ type: 'error', message: '模拟发送失败' }))
+  await button('重发原消息').waitFor()
+  await chip.waitFor()
+  await button('重发原消息').click()
+  await page.waitForFunction(() => window.petTest.requests.length === 3)
+  assert.deepEqual(await page.evaluate(() => window.petTest.requests[2].selectedNodeIds), ['shot-1'])
+  await page.evaluate(() => {
+    window.petTest.emit({ type: 'canvas-activity', activity: {
+      id: 'incomplete', toolName: 'oxlyc_read_canvas', label: '读取画布', status: 'running',
+    } })
+    window.petTest.finish('未能核实这个镜头。')
+  })
+  await chat.getByText('未能核实这个镜头。', { exact: true }).waitFor()
+  await chip.waitFor()
+  await input.fill('重新看一下光线')
+  await button('发送').click()
+  await page.waitForFunction(() => window.petTest.requests.length === 4)
+  await button('停止回复').click()
+  await chat.locator('.canvas-chat__stopped').waitFor()
+  await page.evaluate(() => window.petTest.finish('已取消的过期回复'))
+  await chip.waitFor()
+  await input.fill('继续看光线')
+  await button('发送').click()
+  await page.waitForFunction(() => window.petTest.requests.length === 5)
+  assert.deepEqual(await page.evaluate(() => window.petTest.requests[4].selectedNodeIds), ['shot-1'])
   await page.evaluate(() => window.petTest.finish())
   await page.getByText('本机助手已收到。', { exact: true }).waitFor()
-  await checkCalls(1)
-  console.log('PASS pet drop, Escape, thumbnail reuse, shared draft and reply, undo/redo, compact layout, Hermes and Codex')
+  await held.waitFor({ state: 'detached' })
+  assert.equal(await chat.locator('[data-pet-node-preview]').count(), 0)
+  await checkCalls(5, 1)
+  console.log('PASS pet drop, Escape, thumbnail reuse, shared draft, undo/redo, compact layout, Hermes and Codex task references, queue, retry, interruption, cancellation and release')
 })

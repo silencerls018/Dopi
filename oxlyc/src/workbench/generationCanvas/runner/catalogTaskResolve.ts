@@ -1,3 +1,4 @@
+import { isDesktopRuntime } from '../../../desktop/bridge'
 import {
   type BillingModelKind,
   type ModelCatalogModelDto,
@@ -158,7 +159,7 @@ export async function resolveExecutableNodeFromCatalog(
     // Assistant-created drafts may only store the model identity. Hydrate its current
     // provider profile so the same mode and input slots are used when running from the node.
     const meta = row.meta as Record<string, unknown> | undefined
-    const schemaKey = nativeDoubao ? 'nativeMedia' : { 'libtv-live': 'libtvSchema', oiioii: 'oiioiiModel', updream: 'updreamModel', tapnow: 'tapnowModel', xiaoyunque: 'mediaCliModel',
+    const schemaKey = nativeDoubao ? 'nativeMedia' : { 'libtv-live': 'libtvSchema', oiioii: 'oiioiiModel', updream: 'updreamModel', sixhome: 'sixhomeModel', tapnow: 'tapnowModel', xiaoyunque: 'mediaCliModel',
       nadou: 'mediaCliModel', flova: 'creativeModel', skywork: 'creativeModel', runninghub: 'runninghubSchema' }[vendor]
     return schemaKey ? { ...node, meta: { ...node.meta, [schemaKey]: meta?.[schemaKey] } } : node
   }
@@ -180,10 +181,12 @@ export async function resolveExecutableNodeFromCatalog(
 
   // Persisted nodes from older builds only have the dynamic archetype ID. Resolve
   // its schema before choosing a task kind, even when the pinned vendor is connected.
-  if (['runninghub', 'oiioii', 'updream', 'tapnow', 'xiaoyunque', 'nadou', 'flova', 'seko', 'skywork'].includes(vendor) && modelKey) {
+  const loadSixhome = vendor === 'sixhome' && (options.listCatalogModels || isDesktopRuntime())
+  if ((loadSixhome || ['runninghub', 'oiioii', 'updream', 'tapnow', 'xiaoyunque', 'nadou', 'flova', 'seko', 'skywork'].includes(vendor)) && modelKey) {
     const models = await (options.listCatalogModels || listWorkbenchModelCatalogModels)({ kind: catalogKindForNode(node), enabled: true })
     const model = models.find(model => model.vendorKey === vendor && model.modelKey === modelKey)
-    const schemaKey = vendor === 'updream' ? 'updreamModel'
+    const schemaKey = vendor === 'sixhome' ? 'sixhomeModel'
+      : vendor === 'updream' ? 'updreamModel'
       : vendor === 'tapnow' ? 'tapnowModel'
       : ['flova', 'seko', 'skywork'].includes(vendor) ? 'creativeModel' : ['xiaoyunque', 'nadou'].includes(vendor) ? 'mediaCliModel' : vendor === 'oiioii' ? 'oiioiiModel' : 'runninghubSchema'
     const schema = (model?.meta as Record<string, unknown> | undefined)?.[schemaKey]
@@ -250,6 +253,7 @@ export async function resolveExecutableNodeFromCatalog(
       modelLabel: asTrimmedString(match.labelZh) || modelKey,
       runninghubSchema: (match.meta as Record<string, unknown> | undefined)?.runninghubSchema,
       updreamModel: (match.meta as Record<string, unknown> | undefined)?.updreamModel,
+      sixhomeModel: (match.meta as Record<string, unknown> | undefined)?.sixhomeModel,
       oiioiiModel: (match.meta as Record<string, unknown> | undefined)?.oiioiiModel,
       tapnowModel: (match.meta as Record<string, unknown> | undefined)?.tapnowModel,
       creativeModel: (match.meta as Record<string, unknown> | undefined)?.creativeModel,

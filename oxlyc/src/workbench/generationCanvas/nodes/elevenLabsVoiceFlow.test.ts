@@ -31,6 +31,18 @@ describe('ElevenLabs canvas voice workflow', () => {
     expect(JSON.stringify(request)).not.toContain(sample.result.url)
     expect(elevenLabsArchetype(spec.id, next.meta)?.modes[0].params[0].options).toContainEqual({ value: 'clone', label: '我的音色 · 克隆' })
   })
+  it('shows the chosen live voice while the catalog refreshes without reviving deleted voices', () => {
+    const choice = { id: 'live', name: '刚刚选择的音色', category: 'cloned' }
+    const meta = { ...target.meta, voice_id: choice.id, elevenLabsSelectedVoice: choice }
+    const options = (value: unknown) => elevenLabsArchetype(spec.id, value)?.modes[0].params.find(p => p.key === 'voice_id')?.options
+    expect(options(meta)).toContainEqual({ value: choice.id, label: choice.name + ' · 克隆' })
+    expect(options({ ...meta, voice_id: 'stock' })).toHaveLength(1)
+    expect(options({ ...meta, elevenLabs: { ...spec, deletedVoiceIds: ['live'] } })).toHaveLength(1)
+    expect(options({ ...meta, elevenLabs: { ...spec, voices: [...spec.voices, choice] } })).toHaveLength(2)
+    const { request } = buildCatalogTaskRequest({ ...target, meta })
+    expect(request.extras).toMatchObject({ voice_id: 'live' })
+    expect(request.extras).not.toHaveProperty('elevenLabsSelectedVoice')
+  })
   it('requires a new clone after changing samples and does not select an unverified clone', () => {
     const next = { ...target, meta: cloneResultMeta(target.meta, { voiceId: 'clone', requiresVerification: true, message: '' }, '待验证', sample.result.url) }
     expect(next.meta.voice_id).toBe('stock')

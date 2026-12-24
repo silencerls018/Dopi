@@ -3,7 +3,8 @@
 // messages 仍由面板经 store 写入(流式),接线层(conversationPersistence)把 store 变化
 // 同步进活动线程;运行中的占位消息保留在内存，序列化时才过滤，保证首个 token 能按 id 写回。
 import type { WorkbenchAiMessage } from './workbenchAiTypes'
-import { canvasRetrySelection, sanitizeCanvasQueue, type CanvasQueuedMessage } from '../../../electron/shared/canvasAssistantQueue'
+import { CREATION_HISTORY_ID, creationHistoryLabel, creationHistoryRecords } from '../../../electron/shared/creationHistory'
+import { canvasRequestTarget, canvasRetrySelection, sanitizeCanvasQueue, sanitizeCanvasWires, type CanvasAssistantWire, type CanvasQueuedMessage } from '../../../electron/shared/canvasAssistantQueue'
 import type { PersistedConversationArea, PersistedThread } from '../../desktop/bridge'
 import { DEFAULT_ASSISTANT_ROLE_ID, type AssistantRoleId } from './assistantRoles'
 import { sanitizeCanvasChatActivities, sanitizeCanvasChatReferences, sanitizeCanvasChoiceReply } from '../../../electron/shared/canvasChat'
@@ -19,6 +20,7 @@ export type ConversationThread = {
   updatedAt: number
   messages: WorkbenchAiMessage[]
   canvasQueue?: CanvasQueuedMessage[]
+  canvasWires?: CanvasAssistantWire[]
   doubaoAccountKey?: string
 }
 
@@ -174,7 +176,7 @@ export function startNewThread(projectId: string, area: ConvArea, now: number, r
   const requestedOwner = isDoubaoAccountKey(accountKey) ? accountKey : undefined
   const owner = doubao ? requestedOwner ?? current.doubaoAccountKey : undefined
   // 当前活动为空(没聊过)→ 复用它,不堆叠空线程。
-  if (!current.messages.length && !current.canvasQueue?.length && (!doubao || current.doubaoAccountKey === owner)) return current
+  if (!current.messages.length && !current.canvasQueue?.length && !current.canvasWires?.length && (!doubao || current.doubaoAccountKey === owner)) return current
   if (owner && isUnboundPlaceholder(current)) {
     current.doubaoAccountKey = owner
     return current
@@ -183,7 +185,7 @@ export function startNewThread(projectId: string, area: ConvArea, now: number, r
 }
 
 function isUnboundPlaceholder(thread: ConversationThread): boolean {
-  return freshThreads.has(thread) && !thread.doubaoAccountKey && !thread.title && !thread.messages.length && !thread.canvasQueue?.length
+  return freshThreads.has(thread) && !thread.doubaoAccountKey && !thread.title && !thread.messages.length && !thread.canvasQueue?.length && !thread.canvasWires?.length
 }
 
 function addThread(model: AreaModel, now: number, doubao: boolean, accountKey?: string): ConversationThread {
@@ -270,6 +272,13 @@ export function listThreads(projectId: string, area: ConvArea, now: number, role
 
 export function serializeArea(projectId: string, area: ConvArea, now: number, roleId: AssistantRoleId = DEFAULT_ASSISTANT_ROLE_ID): PersistedConversationArea {
   const model = ensureArea(projectId, area, now, roleId)
+  if (roleId === CREATION_HISTORY_ID) {
+    if (area === 'generation') return { activeId: null, threads: [] }
+    const threads = [...model.threads.values()].map(({ id, title, createdAt, updatedAt, messages }) => ({
+      id, title: creationHistoryLabel(title), createdAt, updatedAt, messages: creationHistoryRecords(messages),
+    }))
+    return { activeId: model.activeId, threads }
+  }
   const threads: PersistedThread[] = [...model.threads.values()].map((thread) => ({
     id: thread.id,
     title: thread.title,
@@ -277,6 +286,7 @@ export function serializeArea(projectId: string, area: ConvArea, now: number, ro
     updatedAt: thread.updatedAt,
     ...(thread.doubaoAccountKey ? { doubaoAccountKey: thread.doubaoAccountKey } : {}),
     ...(thread.canvasQueue?.length ? { canvasQueue: sanitizeCanvasQueue(thread.canvasQueue) } : {}),
+    ...(thread.canvasWires?.length ? { canvasWires: sanitizeCanvasWires(thread.canvasWires) } : {}),
     messages: dropTransientBlank(thread.messages).map((m) => ({
       id: m.id,
       role: m.role,
@@ -287,6 +297,7 @@ export function serializeArea(projectId: string, area: ConvArea, now: number, ro
       ...(m.role === 'user' && m.nativeSkill ? { nativeSkill: m.nativeSkill } : {}),
       ...(m.role === 'user' && m.canvasChoice ? { canvasChoice: sanitizeCanvasChoiceReply(m.canvasChoice) } : {}),
       ...canvasRetrySelection(m),
+      ...canvasRequestTarget(m),
       ...(m.role === 'user' && m.attachments?.length ? { attachments: sanitizePersistedCanvasAttachments(m.attachments) } : {}),
       ...(m.role === 'assistant' && m.canvasActivity?.length ? { canvasActivity: sanitizeCanvasChatActivities(m.canvasActivity) } : {}),
       ...(m.role === 'assistant' && m.canvasReferences?.length ? { canvasReferences: sanitizeCanvasChatReferences(m.canvasReferences) } : {}),
@@ -317,7 +328,8 @@ export function hydrateArea(
       updatedAt: Number.isFinite(t.updatedAt) ? t.updatedAt : now,
       ...(doubao && isDoubaoAccountKey(t.doubaoAccountKey) ? { doubaoAccountKey: t.doubaoAccountKey } : {}),
       ...(t.canvasQueue?.length ? { canvasQueue: sanitizeCanvasQueue(t.canvasQueue, true, t.messages) } : {}),
-      messages: (t.messages ?? []).map((m) => ({
+      ...(area === 'generation' && t.canvasWires?.length ? { canvasWires: sanitizeCanvasWires(t.canvasWires) } : {}),
+      messages: roleId === CREATION_HISTORY_ID ? creationHistoryRecords(t.messages) : (t.messages ?? []).map((m) => ({
         id: m.id,
         role: m.role as WorkbenchAiMessage['role'],
         content: m.content,
@@ -327,6 +339,7 @@ export function hydrateArea(
         ...(m.role === 'user' && m.nativeSkill ? { nativeSkill: m.nativeSkill } : {}),
         ...(m.role === 'user' && m.canvasChoice ? { canvasChoice: sanitizeCanvasChoiceReply(m.canvasChoice) } : {}),
         ...canvasRetrySelection(m),
+        ...canvasRequestTarget(m),
         ...(m.role === 'user' && m.attachments?.length ? { attachments: sanitizePersistedCanvasAttachments(m.attachments) } : {}),
         ...(m.role === 'assistant' && m.canvasActivity?.length ? { canvasActivity: sanitizeCanvasChatActivities(m.canvasActivity).map(activity => activity.status === 'running'
           ? { ...activity, status: 'cancelled' as const, message: '上次执行已中断，完成状态请以画布为准' } : activity) } : {}),

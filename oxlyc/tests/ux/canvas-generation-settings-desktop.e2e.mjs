@@ -1,4 +1,5 @@
 import { _electron as electron } from 'playwright'
+import { createNextCanvasScene } from './helpers/canvasScenes.mjs'
 import { createRequire } from 'node:module'
 import fs from 'node:fs'
 import os from 'node:os'
@@ -126,10 +127,13 @@ try {
   assert.equal(await mentions.locator('[data-mention-kind="image"]').getAttribute('aria-selected'), 'true')
   assert.ok(await mentions.locator('[data-mention-item]').count() < 80, 'Only visible @ grid rows mount')
   const first = await mentions.locator('[data-mention-item]').first().getAttribute('data-mention-item')
-  assert.equal(first, 'canvas:asset-169', 'Most recently added untagged canvas image comes first')
-  await mentions.locator('[data-mention-section="canvas"]').click()
-  assert.equal(await mentions.locator('[data-mention-section="canvas"]').getAttribute('aria-expanded'), 'false')
-  for (const section of ['character','scene','prop']) await mentions.locator('[data-mention-section="' + section + '"]').waitFor()
+  assert.equal(first, 'canvas:asset-179', 'Latest result comes first regardless of its category')
+  await mentions.locator('[data-picker-scope="canvas"]').click()
+  assert.equal(await mentions.locator('[data-picker-scope="canvas"]').getAttribute('aria-pressed'), 'true')
+  for (const tag of ['character','scene','prop']) {
+    await mentions.locator('.rp-filters select').selectOption(tag)
+    await mentions.locator('[data-mention-group="canvas"]').first().waitFor()
+  }
   await page.screenshot({ path: path.join(output, 'mentions-dark.png') })
   await page.keyboard.press('Escape')
   // Select two actual canvas references; neither may change the manual video mode.
@@ -180,8 +184,9 @@ try {
   if (await preview.count()) await preview.click()
   await editor.click(); await page.keyboard.press('Control+End'); await page.keyboard.type(' @')
   await mentions.waitFor()
-  assert.equal(await mentions.locator('[data-mention-section="current"]').getAttribute('aria-expanded'), 'true')
-  await mentions.locator('[data-mention-section="canvas"]').click()
+  await mentions.locator('[data-picker-scope="current"]').click()
+  assert.equal(await mentions.locator('[data-mention-group="current"]').count(), 2)
+  await mentions.locator('[data-picker-scope="canvas"]').click()
   await page.screenshot({ path: path.join(output, 'mentions-light.png') })
   await page.keyboard.press('Escape')
   await video.getByRole('button', { name: /加参考/ }).first().click()
@@ -190,8 +195,7 @@ try {
   await page.screenshot({ path: path.join(output, 'browser-light.png') })
   await browser.getByRole('button', { name: '关闭全部素材', exact: true }).click()
   // A newly created independent canvas must start without the first canvas's saved defaults.
-  await page.getByRole('button', { name: '新建场次', exact: true }).click()
-  await page.getByRole('button', { name: '创建场次', exact: true }).click()
+  await createNextCanvasScene(page, 1, '1-2')
   await page.waitForTimeout(1100)
   assert.equal((await saved()).payload.generationCanvas.generationDefaults, undefined)
   await settings()

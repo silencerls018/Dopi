@@ -1,6 +1,29 @@
 import { webUtils, type IpcRenderer } from 'electron'
 import type { NativeCanvasBridge, NativeCanvasEvent } from '../../shared/nativeCanvas'
 
+// The renderer cannot grant itself confirmation by passing a flag. Capture
+// the actual button in the isolated world before React handles the click.
+function confirmedLogout(ipc: Pick<IpcRenderer, 'invoke'>): NonNullable<NativeCanvasBridge['logout']> {
+  let click: { event: MouseEvent; agent?: string; action?: string; region?: string } | undefined
+  if (typeof window !== 'undefined') window.addEventListener('click', event => {
+    click = undefined
+    if (!event.isTrusted || event.button !== 0 || !(event.target instanceof Element)) return
+    const button = event.target.closest<HTMLButtonElement>('button[data-account-confirm][data-account-agent]:enabled')
+    if (!button || button.type !== 'button') return
+    const { accountAgent, accountConfirm, accountRegion } = button.dataset
+    click = { event, agent: accountAgent, action: accountConfirm, region: accountRegion }
+  }, true)
+  return async (agent, action, region) => {
+    const current = click
+    click = undefined
+    // eventPhase returns to NONE immediately after dispatch. Never accept a
+    // delayed call, a second call or a request for a different account action.
+    if (!current?.event.isTrusted || !current.event.eventPhase || current.agent !== agent ||
+      current.action !== action || current.region !== region) return { ok: false, cancelled: true }
+    return ipc.invoke('oxlyc:native-canvas:logout', agent, action, region)
+  }
+}
+
 export function createNativeCanvasBridge(ipc: Pick<IpcRenderer, 'invoke' | 'on' | 'removeListener'>): NativeCanvasBridge {
   return {
     reserveTurn: scope => ipc.invoke('oxlyc:native-canvas:reserve-turn', scope),
@@ -27,6 +50,8 @@ export function createNativeCanvasBridge(ipc: Pick<IpcRenderer, 'invoke' | 'on' 
       return () => { ipc.removeListener('oxlyc:native-canvas:client-setup-changed', listener) }
     },
     login: (agent, region) => region ? ipc.invoke('oxlyc:native-canvas:login', agent, region) : ipc.invoke('oxlyc:native-canvas:login', agent),
+    accountInfo: agent => ipc.invoke('oxlyc:native-canvas:account-info', agent),
+    logout: confirmedLogout(ipc),
     models: (agent, force = false) => ipc.invoke('oxlyc:native-canvas:models', agent, force),
     skills: () => ipc.invoke('oxlyc:native-canvas:skills'),
     prepareSkillFolder: async (folder, projectId) => {

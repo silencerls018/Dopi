@@ -13,12 +13,12 @@ import React from 'react'
 import { useTranslation } from 'react-i18next'
 import { IconCircleCheck, IconWorld } from '@tabler/icons-react'
 import { cn } from '../../utils/cn'
-import { getDesktopBridge } from '../../desktop/bridge'
+import { getDesktopBridge, type DesktopBridge } from '../../desktop/bridge'
 import { notifyModelOptionsRefresh } from '../../config/modelCatalogCache'
 import { toast } from '../toast'
 import { FoldableModelCard } from './FoldableModelCard'
 
-export type SixhomeStatus = { loggedIn: boolean; hasCredentials: boolean; mode: 'http' | 'browser' }
+export type SixhomeStatus = Awaited<ReturnType<NonNullable<DesktopBridge['sixhome']>['status']>>
 
 type SixhomeCardProps = {
   /** 连接状态由父组件统一 fetch 后下拉（单一来源）；null = 不显（加载中/老 preload 无此口）。 */
@@ -35,11 +35,12 @@ export function SixhomeCard({ status, onChanged, defaultExpanded = false }: Sixh
   const [error, setError] = React.useState('')
   const [username, setUsername] = React.useState('')
   const [password, setPassword] = React.useState('')
-  const [remember, setRemember] = React.useState(true)
-
+  const [remember, setRemember] = React.useState(!!status?.hasCredentials)
+  const [syncMessage, setSyncMessage] = React.useState('')
+  const [syncing, setSyncing] = React.useState(false)
   React.useEffect(() => {
-    if (status?.mode) setRemember(status.hasCredentials)
-  }, [status?.mode, status?.hasCredentials])
+    setRemember(!!status?.hasCredentials)
+  }, [status?.hasCredentials])
 
   // 加载中 / 老 preload（无 sixhome 口）：整卡不显，避免坏入口。Hooks 必须在所有渲染中保持顺序。
   if (!sixhome || !status) return null
@@ -61,7 +62,8 @@ export function SixhomeCard({ status, onChanged, defaultExpanded = false }: Sixh
     try {
       const result = await sixhome.login({ username, password, remember })
       if (result.ok) {
-        toast(t('onboardingProviders.sixhome.loginSuccess'), 'success')
+        if (remember && !result.hasCredentials) toast(t('onboardingProviders.sixhome.notSaved'), 'warning')
+        else toast(t('onboardingProviders.sixhome.loginSuccess'), 'success')
         setPassword('')
         notifyModelOptionsRefresh()
         onChanged()
@@ -76,16 +78,26 @@ export function SixhomeCard({ status, onChanged, defaultExpanded = false }: Sixh
   }
 
   const handleSync = async () => {
-    setBusy(true); setError('')
+    setBusy(true); setSyncing(true); setError(''); setSyncMessage('')
     try {
       const counts = await sixhome.syncModels()
       notifyModelOptionsRefresh()
       onChanged()
-      toast(t('onboardingProviders.sixhome.synced', counts), 'success')
+      const message = [
+        t('onboardingProviders.sixhome.synced', { image: counts.image, video: counts.video }),
+        counts.added?.length ? t('onboardingProviders.sixhome.added', { names: counts.added.join(' / ') }) : '',
+        counts.failed?.includes('video') ? t('onboardingProviders.sixhome.videoFailed') : '',
+        counts.failed?.includes('image') ? t('onboardingProviders.sixhome.imageFailed') : '',
+        counts.skipped ? t('onboardingProviders.sixhome.skipped', { number: counts.skipped }) : '',
+      ].filter(Boolean).join(' ')
+      setSyncMessage(message)
+      toast(message, counts.failed?.length || counts.skipped ? 'warning' : 'success')
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e))
+      onChanged()
     } finally {
       setBusy(false)
+      setSyncing(false)
     }
   }
 
@@ -93,6 +105,8 @@ export function SixhomeCard({ status, onChanged, defaultExpanded = false }: Sixh
     setBusy(true); setError('')
     try {
       await sixhome.logout()
+      setSyncMessage('')
+      setPassword('')
       notifyModelOptionsRefresh()
       onChanged()
       toast(t('onboardingProviders.sixhome.logoutSuccess'), 'success')
@@ -103,9 +117,12 @@ export function SixhomeCard({ status, onChanged, defaultExpanded = false }: Sixh
     }
   }
 
+  const issue = status.connectionState
   const statusLabel = status.loggedIn
     ? t('onboardingProviders.sixhome.status.loggedIn')
-    : t('onboardingProviders.sixhome.status.loginRequired')
+    : issue && issue !== 'rejected'
+      ? t('onboardingProviders.sixhome.unverified')
+      : t('onboardingProviders.sixhome.status.loginRequired')
 
   return (
     <FoldableModelCard
@@ -117,6 +134,16 @@ export function SixhomeCard({ status, onChanged, defaultExpanded = false }: Sixh
       statusLabel={statusLabel}
       defaultExpanded={defaultExpanded}
     >
+      {issue ? (
+        <div className="flex flex-col gap-1 rounded-oxlyc-sm bg-oxlyc-ink-05 px-3 py-2 text-caption text-oxlyc-ink-80" role="status">
+          {t(`onboardingProviders.sixhome.issue.${issue}`)}
+          {issue !== 'rejected' && (
+            <button type="button" className="self-start text-oxlyc-accent" disabled={busy} onClick={onChanged}>
+              {t('onboardingProviders.sixhome.retry')}
+            </button>
+          )}
+        </div>
+      ) : null}
       {status.loggedIn ? (
         <div className="flex items-start gap-2 rounded-oxlyc-sm bg-oxlyc-ink-05 px-3 py-2.5">
           <IconCircleCheck size={17} className="shrink-0 mt-0.5 text-workbench-success" />
@@ -125,9 +152,9 @@ export function SixhomeCard({ status, onChanged, defaultExpanded = false }: Sixh
               {t('onboardingProviders.sixhome.loggedInTitle')}
             </div>
             <div className="text-caption text-oxlyc-ink-60 mt-0.5">
-              {status.hasCredentials
+              {issue !== 'locked' && (status.hasCredentials
                 ? t('onboardingProviders.sixhome.loggedInRemembered')
-                : t('onboardingProviders.sixhome.loggedInSessionOnly')}
+                : t('onboardingProviders.sixhome.loggedInSessionOnly'))}
             </div>
           </div>
         </div>
@@ -209,7 +236,7 @@ export function SixhomeCard({ status, onChanged, defaultExpanded = false }: Sixh
         </span>
       </div>
 
-      {status.loggedIn ? (
+      {status.loggedIn || status.hasCredentials ? (
         <button
           type="button"
           onClick={handleLogout}
@@ -220,10 +247,13 @@ export function SixhomeCard({ status, onChanged, defaultExpanded = false }: Sixh
         </button>
       ) : null}
 
-      <button type="button" onClick={handleSync} disabled={busy}
-        className="self-start text-caption text-oxlyc-accent disabled:opacity-50">
-        {t('onboardingProviders.sixhome.syncModels')}
-      </button>
+      {status.loggedIn && (
+        <button type="button" onClick={handleSync} disabled={busy}
+          className="self-start text-caption text-oxlyc-accent disabled:opacity-50">
+          {syncing ? t('onboardingProviders.sixhome.syncing') : t('onboardingProviders.sixhome.syncModels')}
+        </button>
+      )}
+      {syncMessage && status.loggedIn ? <div className="text-caption break-words text-oxlyc-ink-60" role="status">{syncMessage}</div> : null}
 
       {error ? <div className="text-caption text-workbench-danger">{error}</div> : null}
     </FoldableModelCard>

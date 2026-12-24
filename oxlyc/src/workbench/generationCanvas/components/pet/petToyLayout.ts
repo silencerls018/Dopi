@@ -1,6 +1,6 @@
 import type { Plaything } from './petPlaythings'
 import { petWalkTarget, type PetPoint, type PetRect } from './petPaths'
-import { distance, type Garden } from './petStage'
+import { distance, PET_SIZE, type Garden } from './petStage'
 import { toyFlight, type ToySample } from './petToyMotion'
 
 export type ToyTrip = {
@@ -40,7 +40,8 @@ export function toyTrip(field: Garden, feet: PetPoint, end: PetPoint, item: Play
   const landing = petWalkTarget(bounds, blocks, feet, fetch)
   if (!landing || distance(landing, fetch) > .01) return
   const kick = item === 'ball' || item === 'yarn'
-  const start = { x: feet.x + dir * (kick ? 31 : 37), y: feet.y - (kick ? 22 : 46) }
+  const scale = field.size / PET_SIZE
+  const start = { x: feet.x + dir * (kick ? 31 : 37) * scale, y: feet.y - (kick ? 22 : 46) * scale }
   const duration = Math.round(clamp(660 + length * 1.9 + (item === 'plane' ? 130 : 0), 840, 1540))
   const samples = toyFlight(item, start, end, duration)
   if (!clear(samples, raw)) return

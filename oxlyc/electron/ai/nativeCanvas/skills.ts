@@ -210,7 +210,7 @@ export function readInstalledNativeSkillPackage(id: string) {
   return { entry, pkg: readUserPackage(entry) }
 }
 
-export function resolveNativeCanvasSkills(ids: string[]): Array<{ id: string; name: string; path: string }> {
+export function resolveNativeCanvasSkills(ids: string[]): Array<{ id: string; name: string; path: string; resourceNames?: string[] }> {
   if (!Array.isArray(ids) || ids.length > 32 || ids.some(id => typeof id !== 'string')) throw new Error('Skill 选择无效或超过 32 个')
   const roots = library()
   return [...new Set(ids)].map(id => {
@@ -222,7 +222,7 @@ export function resolveNativeCanvasSkills(ids: string[]): Array<{ id: string; na
       return { id, name: pkg.name, path: path.join(folder, 'SKILL.md') }
     }
     const { entry, pkg } = readInstalledNativeSkillPackage(id)
-    return { id, name: pkg.name, path: compatibilityEntry(entry, pkg) }
+    return { id, name: pkg.name, path: compatibilityEntry(entry, pkg), resourceNames: pkg.files.map(file => file.relativePath) }
   })
 }
 

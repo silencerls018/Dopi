@@ -1,6 +1,7 @@
 import React from 'react'
 import type { AssetRef } from '../../../assets/assetTypes'
 import { useCanvasPointerInteractions } from '../useCanvasPointerInteractions'
+import { canvasDragExceededThreshold } from '../canvasPointerGestureModel'
 import { layoutOrbBoard, normalizeOrbBoard, type BoardPoint, type OrbBoardState } from './orbBoardModel'
 import type { OrbView } from './orbPreferences'
 
@@ -86,17 +87,20 @@ export function useOrbBoard(storageKey: string, assets: AssetRef[], view: Exclud
     event.preventDefault(); event.stopPropagation(); stage.current?.focus({ preventScroll: true })
     const ids = event.shiftKey ? new Set([...selected, node.id]) : selected.has(node.id) ? selected : new Set([node.id])
     setSelected(ids)
-    gesture.current = { id: event.pointerId, capture: event.currentTarget, start: { x: event.clientX, y: event.clientY }, initial: current.current,
+    // A child such as the waveform can own the click while its drag bubbles up.
+    const capture = event.target instanceof Element && event.target.hasPointerCapture(event.pointerId) ? event.target : event.currentTarget
+    gesture.current = { id: event.pointerId, capture, start: { x: event.clientX, y: event.clientY }, initial: current.current,
       positions: Object.fromEntries(layout.nodes.filter(({ asset }) => ids.has(asset.id)).map(({ asset, position }) => [asset.id, position])) }
     stage.current?.setAttribute('data-dragging', 'true')
-    event.currentTarget.setPointerCapture(event.pointerId)
+    capture.setPointerCapture(event.pointerId)
   }
   const move = (event: React.PointerEvent) => {
     const drag = gesture.current
     if (!drag || event.pointerId !== drag.id) return
     if (stage.current?.hasAttribute('data-panning')) { end(); return }
+    if (current.current.positions === drag.initial.positions &&
+      !canvasDragExceededThreshold(drag.start.x, drag.start.y, event.clientX, event.clientY)) return
     const dx = (event.clientX - drag.start.x) / drag.initial.zoom, dy = (event.clientY - drag.start.y) / drag.initial.zoom
-    if (!dx && !dy) return
     update({ ...current.current, positions: { ...current.current.positions,
       ...Object.fromEntries(Object.entries(drag.positions).map(([id, p]) => [id, { x: p.x + dx, y: p.y + dy }])) } })
   }

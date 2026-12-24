@@ -1,0 +1,230 @@
+.portrait-stage, .portrait-gallery {
+  display: flex;
+  flex-direction: column;
+  flex: 1 0 auto;
+  min-width: 0;
+  gap: clamp(10px, 2dvh, 18px);
+}
+.portrait-heading, .portrait-caption, .portrait-caption > div > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+.portrait-heading { flex-wrap: wrap; min-height: 28px; }
+.portrait-heading .batch-reference-actions { gap: 12px; margin: 0; }
+.drama-workspace .portrait-heading .batch-reference-actions button {
+  min-height: 28px;
+  padding: 2px;
+  color: var(--oxlyc-ink-80);
+  background: transparent;
+  border: none;
+  font-size: 14px;
+  font-weight: 400;
+}
+.drama-workspace .portrait-heading .batch-reference-actions button:is(:enabled:hover, [aria-expanded="true"]) {
+  color: var(--oxlyc-accent);
+}
+.portrait-frame {
+  position: relative;
+  display: grid;
+  flex: 1 0 186px;
+  overflow: hidden;
+  border-radius: 12px;
+  background: var(--oxlyc-bg);
+}
+.drama-workspace .portrait-frame .portrait-picture {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  border-radius: inherit;
+  background: transparent;
+  padding: 0;
+  cursor: zoom-in;
+}
+.drama-workspace .portrait-frame button:focus-visible { outline-offset: -3px; }
+.drama-workspace .portrait-frame .portrait-picture[data-selectable] { cursor: pointer; }
+.drama-workspace .portrait-frame .portrait-picture[data-selectable]:enabled:hover::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: inset 0 0 0 2px var(--oxlyc-accent);
+}
+.portrait-picture img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.portrait-picture img.portrait-tone {
+  filter: blur(32px);
+  object-fit: cover;
+  opacity: .32;
+}
+.portrait-picture > span, .drama-workspace .portrait-frame .portrait-zoom {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border: 0;
+  cursor: zoom-in;
+  aspect-ratio: 1;
+  border-radius: 8px;
+  background: rgb(12 15 22 / 64%);
+  color: white;
+}
+.portrait-picture:hover > span, .drama-workspace .portrait-frame .portrait-zoom:enabled:hover { background: rgb(12 15 22 / 85%); }
+.drama-workspace .portrait-frame .portrait-empty {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  gap: 8px;
+  border-radius: inherit;
+  color: var(--oxlyc-ink-70);
+  background: var(--drama-frost);
+  font-size: 14px;
+}
+.drama-workspace .portrait-frame button.portrait-empty { border: 1px dashed var(--drama-keyline); }
+.drama-workspace .portrait-frame button.portrait-empty:hover { background: var(--oxlyc-accent-soft); }
+.portrait-empty svg { color: var(--oxlyc-accent); }
+.portrait-empty small, .portrait-caption small { font-size: 13px; color: var(--oxlyc-ink-60); }
+.portrait-thumbnails { display: flex; align-items: center; gap: 6px; padding: 3px; overflow-x: auto; }
+.drama-workspace .portrait-thumbnails button {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 44px;
+  height: 44px;
+  border-radius: 7px;
+  padding: 2px;
+  background: var(--oxlyc-bg);
+  color: var(--oxlyc-ink-60);
+}
+.portrait-thumbnails img { width: 38px; height: 38px; object-fit: contain; border-radius: 4px; }
+.drama-workspace .portrait-thumbnails button[aria-pressed="true"] {
+  border-color: var(--oxlyc-accent);
+  box-shadow: 0 0 0 1px var(--oxlyc-accent);
+}
+.portrait-caption > div { display: grid; min-width: 0; gap: 4px; }
+.portrait-caption > div > div { justify-content: flex-start; align-items: baseline; flex-wrap: wrap; gap: 2px 10px; }
+.portrait-caption strong {
+  min-width: 0;
+  font-weight: 600;
+  font-size: 16px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.portrait-caption span { color: var(--oxlyc-ink-70); font-size: 14px; }
+.drama-workspace .portrait-caption button {
+  flex: none;
+  padding: 8px 14px;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--oxlyc-ink-80);
+  border-radius: 8px;
+}
+.portrait-project { flex: 1 0 206px; position: relative; }
+.portrait-project .batch-reference-picker {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 12px;
+  border-radius: 12px;
+  overflow: auto;
+}
+.portrait-project .batch-reference-grid { max-height: none; grid-template-columns: repeat(auto-fill, minmax(min(128px, 100%), 1fr)); }
+.portrait-project .batch-reference-grid img { height: 110px; }
+
+.studio-outfit .outfit-reference-field {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  flex: 1 0 auto;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  gap: 0;
+}
+.studio-outfit .batch-reference-outfit { display: contents; }
+.studio-outfit :is(.batch-reference-field-heading, .outfit-reference-field > h3) {
+  min-height: 28px;
+  margin-bottom: clamp(10px, 2dvh, 18px);
+}
+.studio-body .studio-controls > .studio-outfit:not(:has(.batch-reference-outfit)) { min-height: 0; flex: none; }
+.studio-outfit .batch-reference-field-heading h3 { margin: 0; font: inherit; }
+.studio-outfit .batch-reference-field-heading label { display: inline; font: inherit; }
+.studio-outfit .outfit-reference-field h3 small { color: var(--oxlyc-ink-60); font-size: 13px; font-weight: 400; }
+.drama-workspace .studio-outfit .batch-reference-field-heading button {
+  border: 0;
+  padding: 3px 0;
+  color: var(--oxlyc-ink-70);
+  background: transparent;
+  font-size: 13px;
+  white-space: nowrap;
+}
+.drama-workspace .studio-outfit .batch-reference-field-heading button:hover { color: var(--oxlyc-accent); }
+.drama-workspace .studio-outfit .batch-reference-outfit textarea {
+  flex: 1 0 50px;
+  height: 50px;
+  min-height: 50px;
+  max-height: none;
+  border: 1px solid var(--oxlyc-line);
+  border-radius: 10px 10px 0 0;
+  border-bottom: 0;
+  padding: 14px 16px 5px;
+  background: var(--oxlyc-bg);
+  resize: none;
+  font-size: 15px;
+  line-height: 1.55;
+}
+.studio-outfit .outfit-reference-row {
+  --batch-photo-width: 48px;
+  flex: none;
+  padding: 12px;
+  border-radius: 10px;
+  border: 1px solid var(--oxlyc-line);
+  background: var(--oxlyc-bg);
+}
+.studio-outfit .batch-reference-outfit + .outfit-reference-row { border-radius: 0 0 10px 10px; border-top: 0; padding-top: 8px; }
+.drama-workspace .studio-outfit .batch-reference-outfit textarea:focus-visible,
+.studio-outfit .batch-reference-outfit:has(textarea:focus-visible) + .outfit-reference-row {
+  border-color: var(--oxlyc-accent);
+  outline: 0;
+}
+.studio-outfit .outfit-reference-row strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
+.studio-outfit .batch-reference-actions { margin: 0; }
+.drama-workspace .studio-outfit .batch-reference-actions button {
+  background: var(--oxlyc-ink-05);
+  color: var(--oxlyc-ink-80);
+  border-color: transparent;
+  font-size: 14px;
+  font-weight: 400;
+}
+.drama-workspace .studio-outfit .batch-reference-actions button:hover { background: var(--oxlyc-accent-soft); }
+.studio-outfit .outfit-reference-field > :is(small,p) { font-size: 13px; margin: 5px 0 0; }
+.studio-outfit .outfit-image-picker {
+  position: absolute;
+  inset: calc(100% + 4px) 0 auto;
+  z-index: 4;
+  border: 1px solid var(--oxlyc-line);
+  background: var(--oxlyc-paper);
+  box-shadow: var(--drama-shadow);
+}
+.studio-outfit .outfit-image-picker .batch-reference-grid { max-height: min(28dvh, 224px); }
+@container drama-batch (max-width: 800px) {
+  .portrait-frame { flex-basis: clamp(210px, 37dvh, 350px); }
+  .portrait-caption { flex-wrap: wrap; }
+  .portrait-heading .batch-reference-actions { gap: 6px; }
+}

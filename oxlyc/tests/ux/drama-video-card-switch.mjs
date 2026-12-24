@@ -29,7 +29,8 @@ export async function seedVideoCardSwitch(page, classified = false) {
     const copy = await api.assets.importFile({ projectId: project, fileName: '换名副本.png', bytes, kind: 'upload', contentType: 'image/png' })
     const saved = await api.dramaAssets.write(project, 0, { version: 1, library,
       ...(classified && { appliedAnalysisTasks: ['published-analysis'] }), generation: {
-      [card.id]: { status: 'ready', selected: approved, history: [approved, files.provisional, candidate, files.pinned] },
+      [card.id]: { status: 'ready', selected: approved, ...(!classified && { provisional: files.provisional }),
+        history: [approved, files.provisional, candidate, files.pinned] },
       [scene.id]: { status: 'ready', selected: files.space, history: [files.space] },
     }, layout: {} })
     if (!saved.ok) throw Error('Unable to seed the library')
@@ -37,7 +38,8 @@ export async function seedVideoCardSwitch(page, classified = false) {
     const vertices = ['existing-shot', 'existing-second', 'existing-third', 'named-shot'].map((id, index) => ({
       id, kind: 'video', title: '测试镜头 ' + (index + 1), status: 'idle', categoryId: 'shots',
       position: { x: id === 'named-shot' ? 640 : 40 + index * 900, y: 40 }, size: { width: 350, height: 200 },
-      prompt: '[素材引用]\n' + (id === 'named-shot' ? '@Valeria；' : mention(stale.url) + ' Valeria；') +
+      // The opened shot already uses its approved file. Other shots still carry an older URL.
+      prompt: '[素材引用]\n' + (id === 'named-shot' ? '@Valeria；' : mention(id === 'existing-shot' ? approved.url : stale.url) + ' Valeria；') +
         '\n' + mention(manual.url) + ' 手动构图参考。\n[镜头运动]\n缓慢推镜。',
       meta: { modelKey: 'seedance-2.5', modelVendor: 'sixhome', vendor: 'sixhome', archetype: { id: 'sixhome-video', modeId: 'reference' },
         verifyVideoCardMentions: true, inlineComposerWidth: 540, videoAssetBindings: [{ id: card.id, name: card.name, tag: card.name }] },
@@ -302,17 +304,27 @@ export async function verifyVideoCardSwitch(app, page, fixture, pageErrors) {
     }
   }
   await verifyEditor(await openEditor(), 'approved', '首次打开已有镜头')
-  const opened = app.waitForEvent('window')
-  await page.locator('[data-category-reference="existing-shot"]').click()
-  const child = await opened
+  const [child] = await Promise.all([
+    app.waitForEvent('window', { timeout: 30000 }),
+    page.locator('[data-category-reference="existing-shot"]').click(),
+  ])
   child.on('pageerror', error => pageErrors.push(error.message))
   const lib = child.locator('dialog.drama-workspace')
   await lib.locator('.inspector-selected[src="' + files.approved.url + '"]').waitFor()
-  const provisional = lib.locator('[data-image-role="candidate"]').filter({ has: child.locator('img[src="' + files.provisional.url + '"]') })
-  await provisional.getByRole('button', { name: '暂用此图', exact: true }).click()
+  // An upgraded project can have a different, temporary image for new video mentions.
   await lib.locator('.inspector-provisional[src="' + files.provisional.url + '"]').waitFor()
+  const current = () => page.evaluate(async id => (await window.oxlycDesktop.dramaAssets.videoAssetDirectory('drama-ui-test')).find(row => row.id === id), fixture.cardId)
+  assert.equal((await current()).imageUrl, files.provisional.url)
+  assert.equal(await lib.getByRole('button', { name: '暂用此图', exact: true }).count(), 0)
   await page.bringToFront()
   await verifyEditor(await openEditor(), 'approved', '暂用仍保持已定稿的图')
+  await child.bringToFront()
+  await lib.getByRole('button', { name: '恢复用定稿', exact: true }).click()
+  await lib.locator('[data-image-role="candidate"] img[src="' + files.provisional.url + '"]').waitFor()
+  assert.equal((await current()).imageUrl, files.approved.url)
+  assert.equal(await lib.getByRole('button', { name: /暂用|恢复用定稿|使用定稿中/ }).count(), 0)
+  await page.bringToFront()
+  await verifyEditor(await openEditor('existing-second'), 'approved', '恢复定稿后旧镜头同步')
   await child.bringToFront()
   await setFinal({ child, lib }, files.candidate.url)
   assert.equal((await page.evaluate(async ({project, id}) => (await window.oxlycDesktop.dramaAssets.read(project)).document.generation[id].selected.url,

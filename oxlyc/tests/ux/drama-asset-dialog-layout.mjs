@@ -68,9 +68,11 @@ export async function verifyAssetDialogLayout(app, page, exampleJson) {
     await btn(lib, '资产列表').click()
     await btn(lib, '批量写提示词').click()
     const rewrite = lib.getByRole('region', { name: '批量写提示词' })
+    await rewrite.locator('.studio-picker-row').waitFor()
+    if (await btn(rewrite, '清空').count()) await btn(rewrite, '清空').click()
     await btn(rewrite, '全选筛选结果').click()
-    await check('批量写词', btn(rewrite, /为所选资产写词/), btn(rewrite, '关闭'))
-    await btn(rewrite, '关闭').click()
+    await check('批量写词', btn(rewrite, /开始写词/), btn(rewrite, '退出'))
+    await btn(rewrite, '退出').click()
 
     await btn(lib, '集中挑选定稿图').click()
     const review = lib.getByRole('region', { name: '集中挑选定稿图' })
@@ -92,18 +94,15 @@ export async function verifyAssetDialogLayout(app, page, exampleJson) {
     await btn(inspector, /^(生成图片|再生成候选图)$/u).click()
     const batch = lib.locator('.drama-batch-sheet')
     const conflict = child.locator('.drama-preview-conflict[open]')
-    await batch.or(conflict).first().waitFor()
-    if (await conflict.isVisible()) {
-      await check('切换预览', btn(conflict, '查看已有预览'), btn(conflict, '放弃旧预览并切换'), btn(conflict, '返回'))
-      await btn(conflict, '放弃旧预览并切换').click()
-    }
-    await check('资产出图', btn(batch, '关闭'), btn(batch, /用当前提示词生成图片|预览提示词/).last())
+    await batch.waitFor()
+    assert.equal(await conflict.count(), 0, 'Opening an asset must not require discarding another preview')
+    await check('资产出图', btn(batch, '关闭'), btn(batch, /用当前提示词生成图片|预览提示词|写词并预览 · \d+ 项/).last())
     const model = batch.locator('.node-inline-composer__model')
     await model.click()
     const list = lib.getByRole('listbox')
     await check('图片模型', list.getByRole('option').last())
     await model.click()
-    await batch.locator('[data-inline-summary]').click()
+    await batch.locator('[data-inline-output="count"]').click()
     const params = lib.locator('[data-generation-parameter-panel]')
     await check('模型参数', params.getByRole('button').last())
     await child.keyboard.press('Escape')
@@ -111,6 +110,11 @@ export async function verifyAssetDialogLayout(app, page, exampleJson) {
     await btn(batch, '关闭').click()
     if (await inspector.isVisible()) await btn(inspector, '关闭资产详情').click()
     await btn(lib, '生成全剧缺失素材').click()
+    if (zoom !== 1) {
+      // Inspecting a single asset no longer discards the project review from the previous pass.
+      await check('继续已有清单', btn(batch, '返回调整'))
+      await btn(batch, '返回调整').click()
+    }
     await check('全剧批量', btn(batch, '核对生成清单'), btn(batch, '关闭'))
     await btn(batch, '核对生成清单').click()
     await check('生成清单', batch.locator('footer button').last(), batch.locator('footer button').first())

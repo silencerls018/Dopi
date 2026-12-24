@@ -1,12 +1,12 @@
 /**
- * @ 引用的候选聚合（图类）。
+ * 提示词 @ 与参考槽 + 的共用素材目录。
  *
  * 扩展前：候选只有「当前节点已连好的参考图」——想引一张素材库里的图，得先手动拖进来再 @。
  * 扩展后：素材库 + 画布上任何已出图的节点也能直接 @，**选中即自动建立真实引用**。
  *
  * ⚠️ 这一项最要命的约束是「别抄坏」：竞品那套「语言化引用」靠模型自觉、静默失败。
  * 我们的强项是结构化连线 + 能力校验 + 拒发闸，所以 **@ 的东西必须落到真实结构化引用**：
- * 画布节点 → 建一条真边；素材库图 → 落进上传参考槽。绝不只在文本里留一句话。
+ * 本画布当前结果 → 连线；指定历史版本、跨画布结果与项目文件 → 固定文件 URL。
  *
  * 为什么只收**已经有 URL** 的候选（还没生成的节点不进候选）：
  * mention 的持久化形态是 `@[asset:<url>]`（promptMentions.ts），身份就是 URL；
@@ -16,8 +16,9 @@
  */
 import type { GenerationCanvasEdge, GenerationCanvasNode } from '../model/generationCanvasTypes'
 import { referenceAssetKindForNode } from '../agent/referenceEdgeCapability'
-import { referenceNumberingToMentions, resolveReferenceNumbering } from './referenceNumbering'
-import type { AssetSemanticTag } from '../../assets/assetTypes'
+import { numberReferencePanel, referenceNumberingToMentions, resolveReferenceNumbering, resolveReferencePanel } from './referenceNumbering'
+import type { ReferenceChoice } from '../../assets/referencePickerModel'
+import { listNodeMediaResults, resultIdentity } from '../model/nodeResultLifecycle'
 import type { PromptMentionKind, PromptMentionReference } from '../../assets/promptMentions'
 import type { AssetRef } from '../../assets/assetTypes'
 import { createDramaVideoLookup } from '../../../../electron/shared/drama/videoReferenceLookup'
@@ -28,26 +29,31 @@ import { shotDiagramSources } from './shotDiagramSources'
 import { shotDiagramMentionChoices } from './shotDiagramMentionChoices'
 import { referenceFileKey } from '../../../../electron/shared/drama/canvasCardImage'
 
-export type MentionLibraryAsset = { id: string; name: string; url: string; kind: PromptMentionKind; semanticTag?: AssetSemanticTag; thumbUrl?: string; dramaAsset?: AssetRef['dramaAsset'] }
+export type MentionLibraryAsset = Pick<AssetRef, 'id' | 'name' | 'kind' | 'thumbUrl' | 'semanticTag' | 'audioTag' | 'dramaAsset'> & {
+  url: string
+  timestamp?: number
+}
+
+function validTime(time: unknown) {
+  return typeof time === 'number' && time > 0 && time <= 8.64e15 ? time : undefined
+}
+
+export function asMentionLibraryAsset(asset: AssetRef): MentionLibraryAsset {
+  const { id, name, renderUrl: url, kind, thumbUrl, semanticTag, audioTag, dramaAsset } = asset
+  return {
+    id, name, url, kind, thumbUrl, semanticTag, audioTag, dramaAsset,
+    timestamp: validTime(Date.parse(asset.createdAt ?? '')) ?? validTime(Date.parse(asset.updatedAt ?? '')),
+  }
+}
 
 export type MentionCandidateGroup = 'current' | 'canvas' | 'library'
 
-export type MentionCandidate = {
-  /** React key / 去重键。 */
-  key: string
-  url: string
-  label: string
-  group: MentionCandidateGroup
-  assetKind: PromptMentionKind
+export type MentionCandidate = Omit<ReferenceChoice, 'index'> & {
   /** 'current' 专有：它在有序参考数组里的 0-based 下标（= chip 上显示的「图片N」减一）。 */
   referenceIndex?: number
-  /** 'current' 专有：档案声明的措辞（6home：图 / 音频）。chip 用它显示成 @图N 那套写法。 */
-  referenceLabel?: string
-  /** 'canvas' 专有：来源节点 id；选中后要给它建一条真边。 */
-  sourceNodeId?: string
-  semanticTag?: AssetSemanticTag
-  thumbUrl?: string
 }
+
+type SourceAsset = MentionLibraryAsset & Pick<ReferenceChoice, 'sourceNodeId' | 'ownerResultId' | 'versionGroup' | 'isHistoricalResult'>
 
 /** 选中一个候选后该干什么。UI 不自己判断，一律问这里。 */
 export type MentionInsertPlan =
@@ -96,8 +102,19 @@ export function buildMentionCandidates(params: {
 }): MentionCandidate[] {
   const { target, nodes, edges, libraryAssets, query, currentLabel } = params
   const diagrams = target.kind === 'video' ? params.diagramUrls ?? shotDiagramSources(params.activeCanvasId ?? '', nodes, params.canvases).urls : undefined
-  const current = currentMentionReferences(target, nodes, edges).filter(ref => !diagrams?.has(ref.url))
-  const seen = new Set(current.map(reference => referenceFileKey(reference.kind, reference.url)))
+  const panel = resolveReferencePanel(target, nodes, edges)
+  const current = referenceNumberingToMentions(numberReferencePanel(panel)).filter(ref => !diagrams?.has(ref.url))
+  // A pinned old version can share a source node with a live reference. Only
+  // resolved edge fills for this exact media kind and file count as linked.
+  const linked = new Set<string>()
+  for (const { kind, slot, urls } of panel.slots) {
+    if (!kind) continue
+    for (const fill of slot.fills) {
+      if (fill.origin.type === 'edge' && fill.url && urls.includes(fill.url)) linked.add(referenceFileKey(kind, fill.url))
+    }
+  }
+  const assigned = new Set(current.map(reference => referenceFileKey(reference.kind, reference.url)))
+  const seen = new Set(assigned)
   const diagramChoices = params.insideAssetSection ? shotDiagramMentionChoices(target,nodes,query) : []
   for (const item of diagramChoices) seen.add(referenceFileKey(item.assetKind, item.url))
   const versions = libraryAssets.flatMap(asset => asset.dramaAsset || [])
@@ -105,75 +122,107 @@ export function buildMentionCandidates(params: {
   const allowed = term && params.sceneLooks ? [...params.sceneLooks].find(([name]) => normalized(name) === term)?.[1] : undefined
   const lookup = createDramaVideoLookup(versions)
   const named = new Set<string>()
-  const connected = new Set(current.map(ref => referenceFileKey(ref.kind, ref.url)))
-  const connectedNames = new Map<string, string>()
+  const originals = new Map<string, MentionCandidate>()
   const out: MentionCandidate[] = []
 
+  // Sort equal dates by insertion order, with the later node first. A primary result
+  // wins over a historical copy of the same file because it can still be connected.
   const imageKey = (node: GenerationCanvasNode) => node.result?.type === 'image' && node.result.url
     ? assetNameKey(node.title) + '\u0000' + referenceFileKey('image', node.result.url) : ''
-  const classified = new Set(nodes.filter(node => node.id !== target.id && !node.meta?.projectReferenceProxy &&
-    isAssetCategory(node.categoryId)).map(imageKey).filter(Boolean))
-  const newestFirst = nodes.map((node, index) => ({ node, index })).filter(({ node }) =>
-    isAssetCategory(node.categoryId) || !classified.has(imageKey(node))).sort((a, b) => {
-    const byMirror = Number(!!a.node.meta?.classificationMirrorOf) - Number(!!b.node.meta?.classificationMirrorOf)
-    if (byMirror) return byMirror
-    const aTime = a.node.createdAt ?? Number(a.node.id.match(/\d{12,}/)?.[0] || 0)
-    const bTime = b.node.createdAt ?? Number(b.node.id.match(/\d{12,}/)?.[0] || 0)
-    return bTime - aTime || b.index - a.index
-  })
-  function nodeAsset(node: GenerationCanvasNode): MentionLibraryAsset[] {
-    const url = node.result?.url ?? ''
-    const kind = referenceAssetKindForNode(node)
-    if (node.meta?.projectReferenceProxy || diagrams?.has(url) || (kind !== 'image' && kind !== 'audio' && kind !== 'video')) return []
-    const version = kind === 'image' ? lookup(node) : undefined
-    const name = version?.name || node.title?.trim() || url.split('/').pop() || node.id
-    const tag = node.meta?.visualTag
-    return [{ id: node.id, name, url, kind, thumbUrl: node.result?.thumbnailUrl,
-      ...(version && { dramaAsset: { ...version.card, aliases: version.aliases } }),
-      ...(kind === 'image' && (tag === 'character' || tag === 'scene' || tag === 'prop') && { semanticTag: tag }) }]
+  const classified = new Map<string, string>()
+  const mirrors = new Set<string>()
+  for (const node of nodes) {
+    if (node.meta?.classificationMirrorOf) mirrors.add(node.id)
+    if (node.id === target.id || node.meta?.projectReferenceProxy || !isAssetCategory(node.categoryId)) continue
+    const key = imageKey(node)
+    if (key) classified.set(key, node.id)
   }
-  const local = newestFirst.filter(({ node }) => node.id !== target.id).flatMap(({ node }) => nodeAsset(node))
-  // Pending local nodes reserve their names even though a mention needs a real URL.
-  const localNames = new Set(local.map(asset => nameKey(asset.kind, asset.name)))
+  const pendingNames = new Set<string>()
+  function nodeAssets(node: GenerationCanvasNode, otherCanvasId?: string): SourceAsset[] {
+    const primaryKind = referenceAssetKindForNode(node)
+    if (node.meta?.projectReferenceProxy || !primaryKind) return []
+    const local = otherCanvasId === undefined
+    if (local && !node.result?.url && node.title) pendingNames.add(nameKey(primaryKind, node.title))
+    const nodeTime = validTime(node.meta?.importedAt) ?? validTime(node.createdAt) ?? validTime(node.meta?.createdAt)
+      ?? validTime(Number(node.id.match(/\d{12,}/)?.[0]))
+    // A classified copy owns the primary, but the original may still hold older versions.
+    const owner = local && !isAssetCategory(node.categoryId) ? classified.get(imageKey(node)) : undefined
+    const versionGroup = JSON.stringify([otherCanvasId ?? null, owner ?? node.id])
+    const visual = node.meta?.visualTag
+    const audio = node.meta?.audioTag
+    const results: SourceAsset[] = []
+    for (const result of listNodeMediaResults(node)) {
+      const kind = result.type
+      const url = result.url?.trim()
+      if (!url || diagrams?.has(url) || (kind !== 'image' && kind !== 'audio' && kind !== 'video')) continue
+      const historical = result !== node.result
+      if (owner && !historical) continue
+      const version = kind === 'image' ? lookup({ title: node.title, meta: node.meta, result }) : undefined
+      const name = version?.name || node.title?.trim() || url.split('/').pop() || node.id
+      const ownerResultId = resultIdentity(result)
+      results.push({
+        id: historical ? JSON.stringify([otherCanvasId ?? null, node.id, ownerResultId]) : local ? node.id : versionGroup,
+        versionGroup, ownerResultId, name, url, kind, thumbUrl: result.thumbnailUrl,
+        timestamp: validTime(result.createdAt) ?? nodeTime,
+        ...(local && { sourceNodeId: node.id }),
+        ...(historical && { isHistoricalResult: true }),
+        ...(version && { dramaAsset: { ...version.card, aliases: version.aliases } }),
+        ...(kind === 'image' && (visual === 'character' || visual === 'scene' || visual === 'prop') && { semanticTag: visual }),
+        ...(kind === 'audio' && (audio === 'music' || audio === 'voice' || audio === 'sound') && { audioTag: audio }),
+      })
+    }
+    return results
+  }
+  const local = nodes.filter(node => node.id !== target.id).reverse().flatMap(node => nodeAssets(node))
   const exactName = (label: string) => !!term && (normalized(label) === term || nameStem(label) === term)
-  const exactLocal = new Set(local.filter(asset => exactName(asset.name)).map(asset => asset.kind))
+  const exactLocal = new Set(local.filter(asset => !asset.isHistoricalResult && exactName(asset.name)).map(asset => asset.kind))
   const allowedLook = (asset: MentionLibraryAsset) => !allowed || asset.kind !== 'image' || allowed.has(asset.dramaAsset?.id ?? '')
-
-  function add(asset: MentionLibraryAsset, group: 'canvas' | 'library') {
-    const { url, dramaAsset: card, kind } = asset
+  function add(asset: SourceAsset, group: 'canvas' | 'library') {
+    const { url, dramaAsset: card, kind, name, id, ...details } = asset
     if (!url || diagrams?.has(url)) return
-    const label = asset.name.trim() || url.split('/').pop() || asset.id
+    const label = name.trim() || url.split('/').pop() || id
+    // Local exact names and unfinished local scenes stay protected during prompt lookup.
+    // Browsing must still list distinct files with the same name across the project.
     if (exactLocal.has(kind)) {
       if (group !== 'canvas' || !exactName(label)) return
-    } else if (!allowedLook(asset) || (group === 'library' && localNames.has(nameKey(kind, label)))) return
-    if (!matches(label, term) && !card?.aliases.some(alias => matches(alias, term))) return
+    } else if (!allowedLook(asset) || (group === 'library' && pendingNames.has(nameKey(kind, label)))) return
+    if (term && !matches(label, term) && !card?.aliases.some(alias => matches(alias, term))) return
     const file = referenceFileKey(kind, url)
-    if (connected.has(file)) {
-      if (term && !connectedNames.has(file)) connectedNames.set(file, label)
+    if (!assigned.has(file) && (group === 'library' && card ? named.has(card.id) : seen.has(file))) return
+    const choice: MentionCandidate = { ...details, key: group + ':' + id, url, label, group, assetKind: kind }
+    if (assigned.has(file)) {
+      if (!originals.has(file)) originals.set(file, choice)
       return
     }
-    if (group === 'library' && card ? named.has(card.id) : seen.has(file)) return
     if (card && (group === 'library' || label === card.name)) named.add(card.id)
     seen.add(file)
-    out.push({ key: group + ':' + asset.id, url, label, group, assetKind: kind,
-      ...(group === 'canvas' && { sourceNodeId: asset.id }),
-      ...(asset.thumbUrl && { thumbUrl: asset.thumbUrl }), ...(asset.semanticTag && { semanticTag: asset.semanticTag }) })
+    out.push(choice)
   }
+
+  local.sort((a, b) => Number(!!a.isHistoricalResult) - Number(!!b.isHistoricalResult)
+    || Number(mirrors.has(a.sourceNodeId!)) - Number(mirrors.has(b.sourceNodeId!))
+    || (b.timestamp || 0) - (a.timestamp || 0))
   local.forEach(asset => add(asset, 'canvas'))
   for (const canvas of params.canvases ?? []) {
     if (canvas.id === params.activeCanvasId) continue
-    for (const node of canvas.snapshot.nodes) for (const asset of nodeAsset(node)) {
-      add({ ...asset, id: JSON.stringify([canvas.id, asset.id]) }, 'library')
-    }
+    for (const node of canvas.snapshot.nodes) for (const asset of nodeAssets(node, canvas.id)) add(asset, 'library')
   }
   libraryAssets.forEach(asset => add(asset, 'library'))
 
   const currentChoices = current.flatMap((reference): MentionCandidate[] => {
-    const label = currentLabel(reference), name = connectedNames.get(referenceFileKey(reference.kind, reference.url))
-    if (!name && (exactLocal.has(reference.kind) || !matches(label, term))) return []
-    return [{ key: `current:${reference.url}`, url: reference.url, label: name ? label + ' · ' + name : label, group: 'current', assetKind: reference.kind,
-      referenceIndex: reference.index - 1, ...(reference.label ? { referenceLabel: reference.label } : {}) }]
+    const label = currentLabel(reference)
+    const file = referenceFileKey(reference.kind, reference.url)
+    const original = originals.get(file)
+    if (!original && (exactLocal.has(reference.kind) || !matches(label, term))) return []
+    return [{
+      ...original, key: 'current:' + reference.url, url: reference.url, group: 'current', assetKind: reference.kind,
+      ...(linked.has(file) && { linked: true }),
+      originSource: original?.group === 'canvas' ? 'canvas' : 'project',
+      label: original && term ? label + ' · ' + original.label : label, title: original?.label,
+      referenceIndex: reference.index - 1, ...(reference.label ? { referenceLabel: reference.label } : {}),
+    }]
   })
+  out.sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0))
   return [...diagramChoices, ...currentChoices, ...out]
 }
 
@@ -181,7 +230,7 @@ export function planMentionInsert(candidate: MentionCandidate): MentionInsertPla
   if (candidate.group === 'current') {
     return { kind: 'insert', url: candidate.url, index: (candidate.referenceIndex ?? 0) + 1, assetKind: candidate.assetKind }
   }
-  if (candidate.group === 'canvas' && candidate.sourceNodeId) {
+  if (candidate.group === 'canvas' && candidate.sourceNodeId && !candidate.isHistoricalResult) {
     return { kind: 'connect', sourceNodeId: candidate.sourceNodeId, url: candidate.url, assetKind: candidate.assetKind }
   }
   return { kind: 'attach', url: candidate.url, assetKind: candidate.assetKind }

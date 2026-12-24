@@ -1,4 +1,6 @@
 import type { DramaAsset, DramaUsage } from './model'
+import { continuityLabel } from '../../../electron/shared/drama/characterLook'
+export { continuityLabel }
 
 // Old sheets can repeat a scene's prop on every role row. Only reuse a short
 // source action when its subject, verb and registered prop are explicit.
@@ -16,11 +18,6 @@ function recordedPropActions(usage: DramaUsage, names: Set<string>, uniqueFirstN
     if (verb && [...names].some(name => action.slice(verb[0].length).startsWith(name) && !usage.state.includes(name))) actions.push(action)
   }
   return actions
-}
-
-export function continuityLabel(text: string) {
-  const label = text.replace(/^有\s*[｜|]\s*/, '').trim()
-  return /^(?:无|无变化|无明显变化|同前|同上|未变化)[。.]?$/.test(label) ? '' : label
 }
 
 export function characterContinuity(look: DramaAsset, assets: DramaAsset[]) {

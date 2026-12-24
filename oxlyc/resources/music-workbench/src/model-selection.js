@@ -27,7 +27,7 @@
     status.textContent = view.analysisStatus || (chosen === 'hermes' ? '使用 Hermes 主设置中的模型；音乐工作台不单独选择。' : source?.message || '复用画布原生连接，不经过 Hermes。')
     status.classList.toggle('error', Boolean(view.analysisStatus))
     options(el('musicGenerationModel'), view.musicModels?.length ? view.musicModels : [{ value: settings.musicModel || 'music_v2', label: settings.musicModel || 'music_v2' }], settings.musicModel || 'music_v2')
-    setMusicGenerationKey(view.hasElevenLabsApiKey)
+    setMusicGenerationKey(view.musicConnection ? view.catalogConnected : view.hasElevenLabsApiKey, view.musicConnection, view.hasElevenLabsApiKey)
     document.querySelector('.provider-pill').textContent = `音乐分析 · ${view.analysisLabel || 'Hermes · 跟随主设置'}`
   }
   async function run(action, message, target = status) {

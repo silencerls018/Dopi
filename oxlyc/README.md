@@ -41,6 +41,8 @@ On Windows x64, extract the full source to a local NTFS drive with at least 8 GB
 - Quit Dopi before moving `.runtime`, `dependencies` and `oxlyc` together. Back up external projects separately. Changing the default location leaves existing projects in place.
 - **Exclude the entire `.runtime` folder when sharing source.** It may contain account credentials, settings and conversations.
 
+Before contributing, read the [project guidelines](CLAUDE.md) and [file splitting and regression checks](docs/coding-standards.md#file-split-rules).
+
 </details>
 
 ## Inside the canvas

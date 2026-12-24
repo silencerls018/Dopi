@@ -229,7 +229,7 @@ export const useWorkbenchStore = create<WorkbenchState>()(subscribeWithSelector(
   storyboardEditorOpen: false,
   canvasFitNonce: 0,
   creationAssistantAutoOpen: false,
-  creationAiCollapsed: false,
+  creationAiCollapsed: true,
   timeline: createDefaultTimeline(),
   setWorkspaceMode: (mode) => {
     if (CANVAS_EDITION) { set({ workspaceMode: 'generation' }); return }

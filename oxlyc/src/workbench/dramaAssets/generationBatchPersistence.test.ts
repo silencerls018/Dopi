@@ -41,6 +41,26 @@ function options(session: LibrarySession) {
     readRecords: session.records, onUpdate: session.record, bindImage: bindDramaImage }
 }
 
+it('only consumes the confirmed preview and rejects a missing or invalidated checkpoint before spending', async () => {
+  const target = { modelKey: 'confirmed-model', label: '测试模型', parameters: {} }
+  const context = { ids: ['A'], initialIds: ['A'], pause: false, force: false, writesPrompts: false, selection: '', target }
+  const waiting = { id: 'first', context }
+  disk.pendingImageWriting = waiting
+  disk.additionalImageWritings = [{ id: 'second', context: { ...context, ids: ['B'], initialIds: ['B'] },
+    ready: { basis: 'valid', writer: '', target, prompts: [['B', { prompt: 'B', profile: { mode: 'asset', fingerprint: '', source: '资产' } }]] } }]
+  const session = await open()
+  const opts = { ...options(session), assetIds: ['B'] }
+  await expect(runPersistentDramaBatch(session, opts, 'removed')).rejects.toThrow('预览已更新')
+  await expect(runPersistentDramaBatch(session, opts, 'first')).rejects.toThrow('预览已更新')
+  expect(mintSpendGrant).not.toHaveBeenCalled()
+  expect(generateDramaImage).not.toHaveBeenCalled()
+  vi.mocked(generateDramaImage).mockResolvedValue('image-B')
+  await runPersistentDramaBatch(session, opts, 'second')
+  expect(disk.pendingImageWriting).toEqual(waiting)
+  expect(disk.additionalImageWritings).toBeUndefined()
+  expect(disk.generation.B.selected?.url).toBe('image-B')
+})
+
 it.each([false, true])('新会话只继续未完成项，按是否已有回执恢复原任务（%s）', async withReceipt => {
   const first = await open()
   const calls: string[] = []

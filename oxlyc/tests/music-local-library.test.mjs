@@ -11,21 +11,25 @@ const { createLibrary, audioExtensions, isAudio } = require('../resources/music-
 const io = require('node:fs/promises')
 const ffmpeg = require('@ffmpeg-installer/ffmpeg').path
 
-function sample() {
-  const buffer = Buffer.alloc(44 + 16000 * 2)
+function sample(gains = [1]) {
+  const frameSize = gains.length * 2
+  const buffer = Buffer.alloc(44 + 16000 * frameSize)
   buffer.write('RIFF')
   buffer.writeUInt32LE(buffer.length - 8, 4)
   buffer.write('WAVEfmt ', 8)
   buffer.writeUInt32LE(16, 16)
   buffer.writeUInt16LE(1, 20)
-  buffer.writeUInt16LE(1, 22)
+  buffer.writeUInt16LE(gains.length, 22)
   buffer.writeUInt32LE(8000, 24)
-  buffer.writeUInt32LE(16000, 28)
-  buffer.writeUInt16LE(2, 32)
+  buffer.writeUInt32LE(8000 * frameSize, 28)
+  buffer.writeUInt16LE(frameSize, 32)
   buffer.writeUInt16LE(16, 34)
   buffer.write('data', 36)
   buffer.writeUInt32LE(buffer.length - 44, 40)
-  for (let i = 8000; i < 16000; i++) buffer.writeInt16LE(Math.round(16384 * Math.sin(i * Math.PI / 4)), 44 + i * 2)
+  for (let i = 8000; i < 16000; i++) {
+    const tone = Math.round(16384 * Math.sin(i * Math.PI / 4))
+    gains.forEach((gain, index) => buffer.writeInt16LE(tone * gain, 44 + i * frameSize + index * 2))
+  }
   return buffer
 }
 
@@ -174,7 +178,7 @@ describe('standalone player local library', () => {
     expect(await library.media(original)).toEqual({ path: original, url: pathToFileURL(original).href })
     const one = library.metadata(file)
     expect(library.metadata(file)).toBe(one)
-    expect(await one).toMatchObject({ title: '雨夜', artist: '乐手', album: '夜行', duration: 2, sampleRate: 8000, channels: 1 })
+    expect(await one).toMatchObject({ title: '雨夜', artist: '乐手', album: '夜行', duration: 2, sampleRate: 8000, channels: 1, bitsPerSample: 16 })
     const result = await library.analyze(file)
     expect(result.duration).toBe(2)
     expect(result.bitrate).toBeGreaterThan(0)
@@ -184,6 +188,63 @@ describe('standalone player local library', () => {
     expect(Math.max(...result.peaks)).toBeCloseTo(0.5)
     expect(fs.readdirSync(root)).toHaveLength(2)
   })
+
+  it('keeps waveform timing and peak level for opposite-phase stereo and isolated surround channels', async () => {
+    const mono = await library.analyze(original)
+    expect(mono.bitsPerSample).toBe(16)
+    for (const gains of [[1, -1], [0, 1], [0, 0, 0, 0, 0, 1]]) {
+      const file = path.join(root, gains.join('_') + '.wav')
+      fs.writeFileSync(file, sample(gains))
+      const result = await library.analyze(file)
+      expect(result.channels).toBe(gains.length)
+      expect(result.duration).toBe(mono.duration)
+      expect(result.peaks).toEqual(mono.peaks)
+    }
+  })
+
+  it('reports explicit PCM precision without interpreting compressed codes as source bit depth', async () => {
+    for (const [codec, depth] of [['pcm_s24le', 24], ['adpcm_ima_wav', undefined]]) {
+      const file = path.join(root, codec + '.wav')
+      execFileSync(ffmpeg, ['-v', 'error', '-nostdin', '-i', original, '-c:a', codec, file], { windowsHide: true })
+      expect((await library.metadata(file)).bitsPerSample).toBe(depth)
+    }
+  })
+
+  it('reuses complete waveforms, rechecks replacements and does not restore stale work across a rescan', async () => {
+    const first = await library.analyze(original)
+    expect(await library.analyze(original)).toBe(first)
+    const canceled = library.analyze(original)
+    const latest = library.analyze(original)
+    await expect(canceled).rejects.toMatchObject({ name: 'AbortError' })
+    expect(await latest).toBe(first)
+    library.clearMetadata()
+    const inFlight = library.analyze(original)
+    library.clearMetadata()
+    const prior = await inFlight
+    expect(prior).not.toBe(first)
+    const fresh = await library.analyze(original)
+    expect(fresh).not.toBe(prior)
+    expect(await library.analyze(original)).toBe(fresh)
+    fs.writeFileSync(original, sample([0]))
+    const modified = new Date(Date.now() - 5000)
+    fs.utimesSync(original, modified, modified)
+    expect(Math.max(...(await library.analyze(original)).peaks)).toBe(0)
+    fs.unlinkSync(original)
+    await expect(library.analyze(original)).rejects.toMatchObject({ code: 'ENOENT' })
+    expect(fs.readdirSync(root)).toEqual([])
+  })
+
+  it('evicts the least recently used waveform after 32 distinct tracks', async () => {
+    const first = await library.analyze(original)
+    const clips = Array.from({ length: 32 }, (_, index) => path.join(root, index + '.wav'))
+    for (const file of clips) fs.copyFileSync(original, file)
+    const second = await library.analyze(clips[0])
+    for (const file of clips.slice(1, -1)) await library.analyze(file)
+    expect(await library.analyze(original)).toBe(first)
+    await library.analyze(clips.at(-1))
+    expect(await library.analyze(original)).toBe(first)
+    expect(await library.analyze(clips[0])).not.toBe(second)
+  }, 20000)
 
   it('converts non-native formats on demand, reclaims old conversions and never alters the source or other temporary files', async () => {
     const file = path.join(root, '另一首.aiff')

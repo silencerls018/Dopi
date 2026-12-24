@@ -59,14 +59,17 @@ await withProductionFixture('tests/ux/canvas-pet.fixture.tsx', 'canvas-pet-conne
     }), 'The line paints below nodes using the selected theme')
     // Verify that the effects canvas actually paints up to her hair, even
     // with reduced motion. A preview edge in the graph cannot satisfy this.
-    assert.ok(await ribbon.evaluate(canvas => {
+    // The actor can move on panel close before the next paint of the bow.
+    await page.waitForFunction(() => {
+      const canvas = document.querySelector('canvas[data-pet-script-effects~="ribbon"]:not([hidden])')
+      if (!canvas) return false
       const pet = document.querySelector('[data-canvas-pet]').getBoundingClientRect()
       const box = canvas.getBoundingClientRect()
       const sx = canvas.width / box.width, sy = canvas.height / box.height
       const top = canvas.getContext('2d').getImageData(
         (pet.left - box.left) * sx, (pet.top - box.top) * sy, pet.width * sx, pet.height * sy * .4)
       return top.data.some((alpha, i) => i % 4 === 3 && alpha > 150)
-    }), 'The ribbon reaches the bow on her head')
+    }, null, { timeout: 1500 })
     assert.deepEqual(await page.evaluate(() => window.petTest.catches), [], 'Only dragging a whole node triggers a catch')
     assert.equal(await pet.locator('[data-pet-held]').count(), 0)
   }
@@ -101,10 +104,11 @@ await withProductionFixture('tests/ux/canvas-pet.fixture.tsx', 'canvas-pet-conne
     await checkRibbon()
     assert.equal(await chat.count(), 0, 'Hovering alone cannot hand over a node')
   }
+  let expectedCatches = null
   const finished = async before => {
     await connecting.waitFor({ state: 'detached' })
     await wiring.waitFor({ state: 'detached' })
-    assert.equal(await page.evaluate(() => localStorage.getItem('oxlyc.canvas-pet.catch.v1')), null,
+    assert.equal(await page.evaluate(() => localStorage.getItem('oxlyc.canvas-pet.catch.v1')), expectedCatches,
       'A wire never advances catch practice')
     assert.equal(await menu.count(), 0, 'Handoff must not also open a creation menu')
     assert.deepEqual(await graph(), before, 'Nodes, edges and undo history stay intact')
@@ -130,7 +134,7 @@ await withProductionFixture('tests/ux/canvas-pet.fixture.tsx', 'canvas-pet-conne
   }
 
   try {
-    await page.goto(base + '?handoff')
+    await page.goto(base + '?handoff&persistChat')
     await page.locator('[data-viewport-ready=true]').waitFor()
     await shot.locator('img[src$="/thumbnail/1.png"]').first().evaluate(img => img.decode())
     await pet.waitFor()
@@ -174,11 +178,41 @@ await withProductionFixture('tests/ux/canvas-pet.fixture.tsx', 'canvas-pet-conne
     }), 'Only the chat reference contains the actual thumbnail')
     await chat.getByRole('button', { name: '反推提示词', exact: true }).waitFor()
     await capture('image')
+    // Before a task finishes, closing or expanding the chat preserves the wire.
+    await page.mouse.click(90, 134)
+    await chat.waitFor({ state: 'hidden' })
+    await checkRibbon()
+    await node('shot-0').click()
+    await checkRibbon()
+    await pet.dblclick()
+    await checkDraft('shot-1')
+    await chat.locator('[data-pet-agent]').click()
+    await chat.getByRole('button', { name: 'Codex', exact: true }).click()
+    await unlinked()
+    assert.equal(await preview.count(), 0)
+    await chat.locator('[data-pet-agent]').click()
+    await chat.getByRole('button', { name: 'Hermes', exact: true }).click()
+    await preview.waitFor()
+    await checkRibbon()
+    await chat.getByRole('button', { name: '展开画布助手', exact: true }).click()
+    const panel = page.locator('.generation-canvas-v2-assistant.canvas-assistant')
+    await panel.locator('[data-pet-node-preview="shot-1"]').waitFor()
+    await panel.getByRole('button', { name: '收起助手', exact: true }).click()
+    await checkRibbon()
+    await pet.dblclick()
+    await checkDraft('shot-1')
     const question = '这个镜头适合叫什么名字？'
     await input.fill(question)
     await close.click()
     await chat.waitFor({ state: 'hidden' })
-    await unlinked()
+    await checkRibbon()
+    // Ranran roams while the panel is closed. Give the full-width panel a
+    // real span of wire to cover instead of assuming she's still at home.
+    await page.mouse.move(...await center(pet))
+    await page.mouse.down()
+    await page.mouse.move(1270, 670, { steps: 9 })
+    await page.mouse.up()
+    await page.waitForFunction(() => document.querySelector('[data-canvas-pet]').getBoundingClientRect().x > 1100)
     await pet.dblclick()
     await checkDraft('shot-1')
     assert.equal(await input.inputValue(), question)
@@ -205,7 +239,7 @@ await withProductionFixture('tests/ux/canvas-pet.fixture.tsx', 'canvas-pet-conne
     await capture('streaming')
     await close.click()
     await chat.waitFor({ state: 'hidden' })
-    // An active task owns the wire even when its editor disappears. A
+    // An explicit wire survives even when its editor disappears. A
     // retracting ribbon is still visible briefly, but has no live tug point.
     await page.locator('canvas[data-pet-script-effects~="ribbon"][data-tug-point]').waitFor()
     assert.equal(await linked.getAttribute('data-pet-linked'), 'shot-1')
@@ -249,7 +283,7 @@ await withProductionFixture('tests/ux/canvas-pet.fixture.tsx', 'canvas-pet-conne
     await page.locator('[data-theme-frame="kitten"][data-still="true"]').first().waitFor()
     await checkRibbon()
     await capture('static-kitten')
-    await pref.evaluate(() => localStorage.setItem('oxlyc.connection-edition.v1', 'film'))
+    await pref.evaluate(() => localStorage.setItem('oxlyc.connection-style.v1', 'plasmaFilm'))
     const plasma = page.locator('canvas[data-pet-wire="plasmaFilm"][data-wire-source="shot-1"]')
     await plasma.waitFor()
     const frame = await plasma.evaluate(el => el.toDataURL())
@@ -259,7 +293,7 @@ await withProductionFixture('tests/ux/canvas-pet.fixture.tsx', 'canvas-pet-conne
     }, frame, { polling: 170, timeout: 2600 })
     await capture('plasma-to-ranran')
     await pref.evaluate(() => {
-      localStorage.setItem('oxlyc.connection-edition.v1', 'cartoon')
+      localStorage.setItem('oxlyc.connection-style.v1', 'kitten')
       localStorage.setItem('oxlyc.connection-flow-style.v1', 'stream')
     })
     await page.locator('canvas[data-pet-wire="kitten"][data-wire-source="shot-1"]').waitFor()
@@ -268,11 +302,72 @@ await withProductionFixture('tests/ux/canvas-pet.fixture.tsx', 'canvas-pet-conne
     const reply = page.locator('[data-pet-reply]')
     await reply.getByText('这个镜头可以叫「结伴回家」。', { exact: true }).waitFor()
     await unlinked()
+    await page.waitForFunction(() => !sessionStorage.getItem('pet-chat')?.includes('"canvasWires"'))
     await reply.getByRole('button', { name: '收起回复', exact: true }).click()
     await page.keyboard.press('Control+y')
     await page.waitForFunction(() => !window.petTest.snapshot().canRedo)
     assert.deepEqual((await graph()).nodes, moved.nodes)
-    console.log('PASS image output port, bow, draft restore, live wire through chat collapse, completion and redo')
+    // A completed task stays detached across a restart, while a new unsent draft still recovers.
+    await page.reload()
+    await page.locator('[data-viewport-ready=true]').waitFor()
+    await pet.waitFor()
+    assert.equal(await linked.count(), 0)
+    await begin(shot)
+    await overPet()
+    await page.mouse.up()
+    await checkDraft('shot-1')
+    await page.waitForFunction(() => sessionStorage.getItem('pet-chat')?.includes('"canvasWires"'))
+    await page.reload()
+    await page.locator('[data-viewport-ready=true]').waitFor()
+    await linked.waitFor()
+    await page.locator('canvas[data-wire-source="shot-1"]').waitFor()
+    assert.equal(await chat.count(), 0)
+    // Dropping a whole card is not a request to replace the port connection.
+    await page.evaluate(() => {
+      const snapshot = structuredClone(window.petTest.snapshot())
+      snapshot.nodes[0].result.url = 'oxlyc-local://asset/pet-test/side.png'
+      window.petTest.restoreArt(snapshot)
+    })
+    await page.mouse.move(...await center(node('shot-0')))
+    await page.mouse.down()
+    await page.mouse.move(...await center(pet), { steps: 16 })
+    await pet.evaluate(actor => {
+      const held = new MutationObserver(() => {
+        if (actor.dataset.petLinked !== 'shot-1' || !actor.querySelector('[data-pet-held="shot-0"]')) return
+        window.petTest.caughtWhileLinked = true
+        held.disconnect()
+      })
+      held.observe(actor, { childList: true, subtree: true, attributeFilter: ['data-pet-held', 'data-pet-linked'] })
+    })
+    await page.mouse.up()
+    await page.waitForFunction(() => window.petTest.caughtWhileLinked)
+    await preview.waitFor()
+    await chat.getByText(/side\.png/).first().waitFor()
+    expectedCatches = '1'
+    assert.equal(await page.evaluate(() => localStorage.getItem('oxlyc.canvas-pet.catch.v1')), expectedCatches,
+      'Only the whole-card handoff advances catch practice')
+    assert.equal(await page.evaluate(() => window.petTest.requests.length), 0)
+    await input.fill('比较两个镜头')
+    await input.press('Enter')
+    await page.waitForFunction(() => window.petTest.requests.length === 1)
+    const combined = await page.evaluate(() => window.petTest.requests[0])
+    assert.deepEqual(combined.attachments.map(item => item.source.nodeId), ['shot-0'])
+    assert.equal(await linked.getAttribute('data-pet-linked'), 'shot-1')
+    await page.evaluate(() => window.petTest.finish('收到两个镜头。'))
+    await chat.getByText('收到两个镜头。', { exact: true }).waitFor()
+    await preview.waitFor({ state: 'detached' })
+    await linked.waitFor({ state: 'detached' })
+    await input.fill('接下来换一个话题')
+    await input.press('Enter')
+    await page.waitForFunction(() => window.petTest.requests.length === 2)
+    const followUp = await page.evaluate(() => window.petTest.requests[1])
+    assert.ok(!followUp.attachments?.length)
+    assert.doesNotMatch(followUp.canvasTurnContext, /"selectedNodeIds":\["shot-1"\]/)
+    await page.evaluate(() => window.petTest.finish('收到原镜头。'))
+    await chat.getByText('收到原镜头。', { exact: true }).waitFor()
+    assert.equal(await chat.getByRole('button', { name: '移除引用', exact: true }).count(), 0)
+    await page.waitForFunction(() => !sessionStorage.getItem('pet-chat')?.includes('"canvasWires"'))
+    console.log('PASS wire survives draft reload, switching agents, expansion, redo and extra attachments, then clears on completion')
 
     await page.emulateMedia({ reducedMotion: 'reduce' })
     await page.goto(base + '?handoff&theme=light')
@@ -299,8 +394,8 @@ await withProductionFixture('tests/ux/canvas-pet.fixture.tsx', 'canvas-pet-conne
     await page.evaluate(() => window.petTest.restoreArt({
       nodes: [{ id: 'book', kind: 'text', categoryId: 'shots', title: '潮汐邮局', prompt: '',
         size: { width: 144, height: 160 }, position: { x: 400, y: 180 },
-        meta: { source: 'script-file', scriptFormat: 'TXT', fileName: 'script.txt',
-          scriptUrl: 'oxlyc-local://asset/pet-test/script.txt', scriptSizeBytes: 128 } }],
+        meta: { source: 'script-file', scriptFormat: 'DOCX', fileName: 'script.docx',
+          scriptUrl: 'oxlyc-local://asset/pet-test/script.docx', scriptSizeBytes: 128 } }],
       edges: [], groups: [], selectedNodeIds: [],
     }))
     const book = node('book')
@@ -310,7 +405,7 @@ await withProductionFixture('tests/ux/canvas-pet.fixture.tsx', 'canvas-pet-conne
     await overPet()
     await release('book', saved)
     await chat.getByRole('button', { name: '拆资产', exact: true }).waitFor()
-    assert.equal(await chat.locator('[data-pet-node-preview="book"]').innerText(), 'TXT')
+    assert.equal(await chat.locator('[data-pet-node-preview="book"]').innerText(), 'DOCX')
     await capture('document')
     await chat.getByRole('button', { name: '移除引用', exact: true }).click()
     await unlinked()
@@ -323,17 +418,63 @@ await withProductionFixture('tests/ux/canvas-pet.fixture.tsx', 'canvas-pet-conne
     await begin(book, 'right')
     await overPet()
     await release('book', saved)
+    // Headless Chrome has neither the Electron asset protocol nor the DOCX bridge.
+    await page.evaluate(() => {
+      const fallback = window.fetch
+      window.fetch = async (url, ...args) => url === 'oxlyc-local://asset/pet-test/script.docx'
+        ? new Response(new Uint8Array(128)) : fallback(url, ...args)
+      window.oxlycDesktop.script = { extract: async (name, bytes) => {
+        if (name !== 'script.docx' || bytes.byteLength !== 128) throw new Error('Unexpected script')
+        return { ok: true, text: '潮汐邮局的邮差收到一封来信。' }
+      } }
+    })
     await chat.getByRole('button', { name: '读剧本', exact: true }).click()
     await page.waitForFunction(() => window.petTest.requests.length === 1)
-    await chat.locator('[data-pet-node-preview="book"]').waitFor({ state: 'detached' })
+    await chat.locator('[data-pet-node-preview="book"]').waitFor()
     await checkRibbon()
     assert.equal(await linked.getAttribute('data-pet-linked'), 'book')
-    assert.equal(await page.evaluate(() => window.petTest.requests[0].attachments[0].url), 'oxlyc-local://asset/pet-test/script.txt')
-    await page.evaluate(() => window.petTest.finish('这是一段邮局的故事。'))
+    assert.equal(await page.evaluate(() => window.petTest.requests[0].attachments[0].url), 'oxlyc-local://asset/pet-test/script.docx')
+    await page.evaluate(() => {
+      window.petTest.emit({ type: 'canvas-activity', activity: {
+        id: 'book-question', kind: 'question', toolName: 'oxlyc_ask_user', label: '等待你的选择', status: 'done',
+        question: { id: 'book-intro', prompt: '从哪里开始？', options: [
+          { id: 'people', label: '故事里的人物', value: '说说故事里的人物' },
+          { id: 'places', label: '故事里的地点', value: '说说故事里的地点' },
+        ] },
+      } })
+      window.petTest.finish('这是一段邮局的故事。')
+    })
+    await chat.getByText('这是一段邮局的故事。', { exact: true }).waitFor()
+    await checkRibbon()
+    await page.mouse.click(90, 134)
+    await chat.waitFor({ state: 'hidden' })
+    await checkRibbon()
+    await pet.dblclick()
+    await checkDraft('book')
+    await chat.getByRole('button', { name: '故事里的人物', exact: true }).click()
+    await page.waitForFunction(() => window.petTest.requests.length === 2)
+    const second = await page.evaluate(() => window.petTest.requests[1])
+    assert.deepEqual(second.attachments.map(file => file.url), ['oxlyc-local://asset/pet-test/script.docx'])
+    assert.ok(!second.priorDocuments?.length)
+    // Removing during a read must not cancel the task, revive its ribbon or reattach via history.
+    await chat.getByRole('button', { name: '移除引用', exact: true }).click()
+    await unlinked()
+    assert.equal(await page.evaluate(() => window.petTest.cancelled), 0)
+    await page.evaluate(() => window.petTest.finish('主人公是邮差。'))
+    await chat.getByText('主人公是邮差。', { exact: true }).waitFor()
+    await close.click()
+    await pet.dblclick()
+    await input.fill('继续读这份文档')
+    await input.press('Enter')
+    await page.waitForFunction(() => window.petTest.requests.length === 3)
+    const last = await page.evaluate(() => window.petTest.requests[2])
+    assert.ok(!last.attachments?.length && !last.priorDocuments?.length)
+    assert.match(last.canvasTurnContext, /"selectedNodeIds":\[\]/)
+    await page.evaluate(() => window.petTest.finish())
     await unlinked()
     assert.deepEqual(await graph(), saved)
     assert.deepEqual(errors, [])
-    console.log('PASS shortcut consumes the draft but retains the ribbon and original until completion')
+    console.log('PASS pending question retains a document wire, explicit removal stops further document access')
 
     await page.goto(base + '?handoff')
     await page.locator('[data-viewport-ready=true]').waitFor()
@@ -386,6 +527,11 @@ await withProductionFixture('tests/ux/canvas-pet.fixture.tsx', 'canvas-pet-conne
     assert.ok(await sendNow.isEnabled(), await sendNow.getAttribute('title'))
     await sendNow.click()
     await queue.waitFor({ state: 'detached' })
+    const targets = await page.evaluate(() => window.petTest.messages().filter(m => m.role === 'user').map(m => m.canvasRequest))
+    assert.equal(targets.at(-1).pinnedNodeId, 'scene')
+    assert.ok(targets.at(-1).pinnedReferenceId)
+    for (const key of ['canvasId', 'pinnedNodeId', 'pinnedReferenceId', 'wireSide'])
+      assert.equal(targets.at(-1)[key], targets.at(-2)[key])
     await chat.getByLabel('添加聊天文件').setInputFiles({ name: '修改.txt', mimeType: 'text/plain', buffer: Buffer.from('双人镜头') })
     await enqueue('再看看这个附件')
     await queue.getByText('修改.txt', { exact: true }).waitFor()
@@ -406,10 +552,15 @@ await withProductionFixture('tests/ux/canvas-pet.fixture.tsx', 'canvas-pet-conne
     await page.evaluate(() => window.petTest.finish('已改成双人近景。'))
     await page.waitForFunction(() => window.petTest.requests.length === 2)
     assert.deepEqual(await page.evaluate(() => window.petTest.requests[1].selectedNodeIds), ['other'])
+    assert.equal(await linked.getAttribute('data-pet-linked'), 'other')
+    await chat.getByRole('button', { name: '展开画布助手', exact: true }).click()
+    await panel.locator('[data-pet-node-preview="other"]').waitFor()
     await page.evaluate(() => window.petTest.finish())
-    await chat.getByText('本机助手已收到。', { exact: true }).waitFor()
-    await chat.getByRole('button', { name: '移除引用', exact: true }).click()
-    await unlinked()
+    await panel.getByText('本机助手已收到。', { exact: true }).waitFor()
+    await panel.locator('[data-pet-node-preview="other"]').waitFor({ state: 'detached' })
+    await panel.getByRole('button', { name: '收起助手', exact: true }).click()
+    await pet.waitFor()
+    assert.equal(await linked.count(), 0)
     assert.deepEqual(await graph(), beforeText)
     assert.deepEqual(errors, [])
     console.log('PASS Codex text wire keeps the visible document readable with a blank writing prompt')

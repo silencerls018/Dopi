@@ -23,7 +23,7 @@ export type AssetPool = {
   projectAssets: AssetRef[]
   loading: boolean
   /** 重新拉取项目文件源（音频上传经项目文件落库，不像画布 store 自动反应，需手动刷新）。 */
-  refresh: () => void
+  refresh: () => void | Promise<void>
 }
 
 export function composeAssetPoolSources(

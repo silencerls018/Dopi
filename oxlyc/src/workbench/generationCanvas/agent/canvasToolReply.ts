@@ -2,6 +2,11 @@
 // events establish execution. Keep quoted Markdown and user-provided examples intact.
 export const incompleteCanvasReply = '这一步没有返回处理结果。'
 
+export function incompleteReplyText(text: string, independent: boolean) {
+  if (independent && !text.trim()) return '独立任务未执行工具指令，助手没返回正文。请重发。'
+  return [text, incompleteCanvasReply].filter(Boolean).join('\n\n')
+}
+
 const dsml = '<\\s*(?:[|｜]\\s*){1,2}DSML(?:\\s*[|｜]){1,2}\\s*(?:function_calls|tool_calls|calls)\\s*>'
 const dsmlClose = /<\s*\/\s*(?:[|｜]\s*){1,2}DSML(?:\s*[|｜]){1,2}\s*(?:function_calls|tool_calls|calls)\s*>/giu
 const xmlNames = ['tool_search', 'tool_describe', 'tool_call', 'tool_calls', 'function_calls']

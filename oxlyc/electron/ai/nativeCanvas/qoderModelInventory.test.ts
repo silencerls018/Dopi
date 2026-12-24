@@ -7,6 +7,32 @@ const entry = { hostExe: process.execPath, installDir: '/fixture' };
 const model = { value: 'native-model', displayName: 'Native', description: '', isDefault: true, efforts: ['low', 'high'], defaultEffort: 'high' };
 beforeEach(() => { fixture.route = 'one'; });
 describe('native Qoder catalog', () => {
+  it('keeps a public name out of model and message data and expires it with its login', async () => {
+    const initializationResult = vi.fn().mockResolvedValueOnce({ account: { name: '山海', userId: 'private', organization: 'private' } })
+      .mockResolvedValueOnce({ account: { name: 'internalID', userId: 'internalID', email: 'painter@studio.com' } })
+      .mockResolvedValueOnce({ account: { userId: 'private', email: 'internalID' } })
+    const createQuery = (() => ({ initializationResult, getAvailableModels: async () => [model], close: async () => {} })) as unknown as QoderQueryFactory
+    const inventory = createQoderCanvasModelInventory({ resolveEntry: () => entry, createQuery })
+    expect(inventory.currentLabel()).toBeUndefined()
+    const result = await inventory(true)
+    expect(inventory.currentLabel()).toBe('山海')
+    expect(JSON.stringify(result)).not.toMatch(/山海|private/)
+    fixture.route = 'new'
+    expect(inventory.currentLabel()).toBeUndefined()
+    await inventory(false)
+    expect(inventory.currentLabel()).toBe('pa***er@s***.com')
+    const next = inventory(true)
+    expect(inventory.currentLabel()).toBeUndefined()
+    await next
+    expect(inventory.currentLabel()).toBeUndefined()
+  })
+  it('preserves explicit signed-out status without passing SDK diagnostics through', async () => {
+    const create = vi.fn(() => { throw new Error('authentication required: private'); });
+    const inventory = createQoderCanvasModelInventory({ resolveEntry: () => entry, createQuery: create });
+    const result = await inventory(true);
+    expect(result.message).toContain('尚未登录');
+    expect(result.message).not.toContain('private');
+  });
   it('reads model-specific context tiers and their declared default without inventing tiers', () => {
     expect(qoderCanvasModel({ ...model, context_config: { extended: { token_count: 1_000_000 }, standard: { token_count: 512_000, is_default: true } } }).contextWindow)
       .toEqual({ options: [512_000, 1_000_000], defaultTokens: 512_000 });

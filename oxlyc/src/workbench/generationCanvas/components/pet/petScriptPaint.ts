@@ -1,6 +1,9 @@
 import type { ConnectionAnchorSide } from '../../store/canvasStoreTypes'
 import { paintConnectionStrand } from '../connectionArt'
-import type { ConnectionStyle, FlowColor, FlowStyle } from '../connectionHighlightPreference'
+import { isArtFlow, type ConnectionStyle, type FlowColor, type FlowStyle } from '../connectionHighlightPreference'
+import { flowLight, phaseFor } from '../connectionFlow'
+import { measureStrand } from '../connectionFlowPath'
+import { paintArtFlow } from '../connectionMotion'
 import { isDecoratedStyle, themeColors } from '../connectionThemes'
 import { petLanding, type PetPoint, type PetRect } from './petPaths'
 import { distance } from './petStage'
@@ -48,18 +51,37 @@ const marks: Record<Outfit, Anchor[]> = {
   ],
 }
 
-const plain: Record<string, Anchor> = {
+// Measured hairpin centres on each original sheet. Only poses used for
+// delivering a card also need a precise hand position.
+const plain: Record<string, Anchor | [number, number]> = {
   idle: [188,61,168,196], think: [197,41,165,166], walk: [229,47,234,188], land: [186,136,144,246],
   ask: [177,44,158,180], study: [191,69,157,188], examine: [207,69,175,191], proud: [196,56,164,191],
   carry: [185,51,169,161], flail: [179,58,148,165], pinch: [205,52,179,180], squish: [202,60,174,178],
-  caught: [197,61,154,184], plop: [200,94,170,225], draw: [186,52,171,196],
+  pucker: [211,47,178,173], surprise: [206,54,180,177],
+  blink: [186,61], wave: [185,60,92,160], wink: [181,61,149,164],
+  cheer: [185,51], sleep: [166,93], flower: [181,81], tease: [181,49],
+  reachOut: [198,54,156,164], brace: [193,61,155,183], caught: [197,61,154,184], wobble: [196,52,165,174],
+  plop: [200,96,170,225], dazed: [205,85,162,218], cuddle: [189,52,165,186], beam: [193,51,165,187],
+  pout: [196,54], giggle: [196,50],
+  reach: [209,72], nose: [195,65], inhale: [211,63], sneeze: [181,94],
+  berry: [195,53], bite: [192,55], chew: [202,57], heart: [202,61],
+  can: [191,59], pour: [244,79], bouquet: [193,64], crown: [192,52],
+  yawn: [191,54], hug: [188,53], bunnyNap: [181,88], stretch: [196,52],
+  twirl: [192,49], spinRight: [209,46], spinBack: [180,49], spinLeft: [175,55],
+  camera: [192,56], snap: [199,55], print: [191,64], photoShow: [191,50],
+  imagine: [194,52], draw: [190,84,171,196], sketchShow: [188,61], clap: [198,49],
+  hide: [193,59], peek: [190,57], nuzzle: [166,52], gift: [195,54],
+  toyChest: [197,72], toyOpen: [199,72], toyDig: [172,83], toyClose: [195,99],
+  toyCup: [204,60], toyWindup: [228,56], toyThrow: [243,55], toyWatch: [226,44],
+  toyToe: [217,53], toyKick: [212,61], toyDive: [234,61], toyMiss: [240,97],
+  toyPick: [197,94], toyHug: [194,48], toyLaugh: [189,80], toyInnocent: [187,33],
 }
 
 const tints = { lilac: '#dcaffb', mint: '#99e6d7', berry: '#ffb4c5', denim: '#a5c9ff' }
 export function scriptAnchors(rect: PetRect, pose: string, outfit?: string, action?: string, left = false): ScriptLink {
   const suit = outfit && Object.hasOwn(marks, outfit) ? outfit as Outfit : undefined
   const index = actions.indexOf(action as WorkAction)
-  const [px, py, hx, hy] = (suit && marks[suit][index]) || (Object.hasOwn(plain, pose) ? plain[pose] : plain.idle)
+  const [px, py, hx = 168, hy = 196] = (suit && marks[suit][index]) || (Object.hasOwn(plain, pose) ? plain[pose] : plain.idle)
   const width = rect.right - rect.left, height = rect.bottom - rect.top
   const position = (x: number, y: number) => ({
     x: rect.left + width * (left ? 308 - x : x) / 308, y: rect.top + height * y / 308,
@@ -123,11 +145,20 @@ function wireRoute(origin: ScriptOrigin, pin: PetPoint, card: PetRect, width: nu
 // A document always unspools from its printed line. A regular node instead
 // keeps the exact port the artist chose, even if Ranran changes sides.
 export function scriptOrigin(card: PetRect, pin: PetPoint, width: number, height: number, icon: boolean,
-  side?: ConnectionAnchorSide, actorCenter = pin.x): ScriptOrigin | undefined {
+  side?: ConnectionAnchorSide, actorCenter = pin.x, clipOutside = false): ScriptOrigin | undefined {
   const right = icon || !side ? card.left + card.right < 2 * actorCenter : side === 'right'
   const x = icon ? card.left + (card.right - card.left) * (right ? 66 : 26) / 104 : right ? card.right : card.left
   const y = card.top + (card.bottom - card.top) * (icon ? 56 / 126 : .5)
-  if (x <= 0 || y <= 0 || x >= width || y >= height) return
+  if (x <= 0 || y <= 0 || x >= width || y >= height) {
+    if (!clipOutside || !side) return
+    // Keep the selected port's bearing, but bound the length of very long
+    // strands. Let the canvas crop the end cap beyond the visible edge.
+    const dx = x - pin.x, dy = y - pin.y
+    const t = Math.min(1,
+      dx > 0 ? (width + 24 - pin.x) / dx : dx < 0 ? (-24 - pin.x) / dx : Infinity,
+      dy > 0 ? (height + 24 - pin.y) / dy : dy < 0 ? (-24 - pin.y) / dy : Infinity)
+    return { x: pin.x + t * dx, y: pin.y + t * dy, exit: right ? 1 : -1 }
+  }
   const origin: ScriptOrigin = { x, y, exit: right ? 1 : -1 }
   if (side && !icon) origin.route = wireRoute(origin, pin, card, width, height)
   return origin
@@ -351,6 +382,20 @@ function silk(c: Ink, strand: PetPoint[], origin: ScriptOrigin, pin: PetPoint, t
 
 type WirePaint = { art: ConnectionStyle; dark: boolean; progress: number; flow: FlowStyle; rate: number; color: FlowColor; sourceId: string }
 
+// Cache one halo per active wire surface, including its light/dark variant.
+const wireLights = new WeakMap<Ink, { key: string; light: ReturnType<typeof flowLight> }>()
+function wireLight(c: Ink, tint: string, color: FlowColor, dark: boolean) {
+  const white = color === 'white'
+  const ink = white ? (dark ? '#bbdaff' : '#506f9c') : tint
+  const key = color + ink
+  let entry = wireLights.get(c)
+  if (entry?.key !== key) {
+    entry = { key, light: flowLight(ink, white) }
+    wireLights.set(c, entry)
+  }
+  return entry.light
+}
+
 export function paintScriptRibbon(c: Ink, foreground: Ink, wire: WirePaint, link: ScriptLink, origin: ScriptOrigin,
   ms: number, tug?: ScriptTug, flight?: { age: number; tint: string }, retract = 0) {
   const { pin } = link
@@ -375,14 +420,24 @@ export function paintScriptRibbon(c: Ink, foreground: Ink, wire: WirePaint, link
     const age = receipt?.age ?? time % 2950
     const toBow = receipt ? 175 : 2350
     const toHand = receipt ? 235 : 450
-    if ((time || receipt) && age <= toBow) {
+    // Card delivery and manual tugs retain their timed acknowledgement.
+    const custom = isArtFlow(flow)
+    if (custom && !receipt && time) {
+      const path = measureStrand(strand, phaseFor(wire.sourceId))
+      c.save()
+      c.lineCap = c.lineJoin = 'round'
+      paintArtFlow(c, path, flow, wireLight(c, tint, color, dark), time / 1000, {
+        start: 0, end: path.length, size: 1, intensity: 1, simple: false,
+      })
+      c.restore()
+    } else if ((time || receipt) && age <= toBow) {
       const u = age / toBow, progress = .55 * u + .45 * ease(u)
       const trail = Array.from({ length: flow === 'pulse' ? 4 : 12 }, (_, i) => curve(clamp(progress - i * .011)))
       line(c, trail, '#fff9ff', decorated ? 1.6 : 2.15)
       light(c, trail[0], decorated ? 11 : 15, tone)
       twinkle(c, trail[0], 5.5, '#fffdfa', ms * .002)
     }
-    for (let j = 0; art === 'ribbon' && time && j < 9; j++) {
+    for (let j = 0; !custom && art === 'ribbon' && time && j < 9; j++) {
       const t = (j / 9 + time * .0001) % 1
       const dot = curve(t)
       dot.y += (j % 2 ? 8 : -8) * Math.sin(Math.PI * t)

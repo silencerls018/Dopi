@@ -1,5 +1,5 @@
 import type { NativeCanvasModels } from '../../shared/nativeCanvas'
-import { DOUBAO_DESKTOP_CONNECT_LABEL } from '../../shared/canvasClientSetup'
+import { DOUBAO_DESKTOP_CONNECT_LABEL, DOUBAO_DESKTOP_WINDOWS_ONLY, supportsDoubaoDesktop } from '../../shared/canvasClientSetup'
 import { doubaoConnectionStatus, probeDoubao, resolveDoubaoLocation, type DoubaoInventory, type DoubaoLocation } from '../doubaoAgent/runtime'
 
 export const DOUBAO_CANVAS_CAPABILITY_NOTE = '支持文字和画布工具。豆包桌面端会在原生会话中显示随消息发送的画布工具说明。当前连接不支持直接读图、本机终端或 Skill 脚本。'
@@ -16,7 +16,7 @@ export function createDoubaoCanvasConnection(dependencies: Dependencies = {}) {
   let pendingForced = false
   const connection = async (force = false): Promise<Connection> => {
     const location = (dependencies.resolve || resolveDoubaoLocation)()
-    if (!location) throw new Error('未找到本机豆包，请先安装并登录豆包桌面客户端')
+    if (!location) throw new Error(supportsDoubaoDesktop(process.platform) ? '未找到本机豆包，请先安装并登录豆包桌面客户端' : DOUBAO_DESKTOP_WINDOWS_ONLY)
     const key = JSON.stringify(location)
     if (!force && cached && key === JSON.stringify(cached.location) && (dependencies.now || Date.now)() < validUntil) return cached
     if (pending && pendingKey === key) {

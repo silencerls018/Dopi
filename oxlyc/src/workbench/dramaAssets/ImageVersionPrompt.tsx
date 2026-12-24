@@ -5,6 +5,13 @@ import type { DramaGenerationRecord } from './generation'
 import { dramaWritingSource, type ImagePromptText, type VersionPrompt } from './generationWriting'
 import type { LibrarySession } from './librarySession'
 import type { DramaAsset } from './model'
+import { PromptText } from './DramaWritingPreview'
+import { imagePromptBody } from './imagePromptBody'
+import { cleanSkillWriting } from './writingReport'
+import { useProjectCanvasStore } from '../project/projectCanvasStore'
+import { useCanvasAssistantPreferences } from '../generationCanvas/agent/canvasAssistantPreferences'
+import { canvasExecutionChoice, type DramaExecutionSelection } from './dramaExecutionSelection'
+import { PromptRevisionContext, useRevisionController } from './PromptRevisionContext'
 
 type Props = {
   asset: DramaAsset; session: LibrarySession; record?: DramaGenerationRecord
@@ -16,8 +23,10 @@ export function ImageVersionPrompt({ asset, session, record, mediaKey, name, dis
   const saved = record?.editedPrompts?.[mediaKey]
   const original = record?.writingByImage?.[mediaKey]
   const sheet = !!record?.turnaroundSources?.[mediaKey]
-  const current = saved ?? original ?? { prompt: sheet ? readCharacterTurnaroundPrompt() : dramaAssetImagePrompt(asset) }
-  const [draft, setDraft] = useState<ImagePromptText | null>(null)
+  const current = saved ?? (original && cleanSkillWriting(original)) ?? { prompt: sheet ? readCharacterTurnaroundPrompt() : dramaAssetImagePrompt(asset) }
+  const body = imagePromptBody(current)
+  const originalBody = original && imagePromptBody(original)
+  const [draft, setDraft] = useState<string | null>(null)
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
   const previous = useRef<ImagePromptText>()
@@ -30,10 +39,10 @@ export function ImageVersionPrompt({ asset, session, record, mediaKey, name, dis
     return () => dialog.close()
   }, [open])
   const save = async () => {
-    if (!draft?.prompt.trim() || saving || disabled) return
+    if (!draft?.trim() || saving || disabled) return
     setSaving(true)
     setError('')
-    const text: ImagePromptText = { prompt: draft.prompt.trim(), ...(draft.negativePrompt?.trim() && { negativePrompt: draft.negativePrompt.trim() }) }
+    const text: ImagePromptText = { prompt: draft }
     try {
       await session.update(doc => {
         const live = doc?.generation[asset.id]
@@ -55,33 +64,44 @@ export function ImageVersionPrompt({ asset, session, record, mediaKey, name, dis
       <button type="button" disabled={disabled} onClick={() => {
         previous.current = saved
         setError('')
-        setDraft({ prompt: current.prompt, negativePrompt: current.negativePrompt })
+        setDraft(body)
       }}>编辑提示词</button>
-      {onUse && <button type="button" disabled={disabled || !current.prompt.trim()}
-        onClick={() => onUse({ assetId: asset.id, mediaKey, prompt: current.prompt, negativePrompt: current.negativePrompt })}>用此词生成</button>}
+      {onUse && <button type="button" disabled={disabled || !body.trim()}
+        onClick={() => onUse({ assetId: asset.id, mediaKey, prompt: body })}>用此词生成</button>}
     </div>
     {(saved || original) && <>
       <small>{saved ? '此版本已保存的用词' : original && '生成时用词 · ' + dramaWritingSource(original)}</small>
-      <p>{current.prompt}</p>
-      {current.negativePrompt && <><small>负向提示词</small><p>{current.negativePrompt}</p></>}
+      <p>{body}</p>
     </>}
-    {saved && original && <details className="drama-original-writing"><summary>查看生成时用词</summary>
-      <p>{original.prompt}</p>{original.negativePrompt && <p>负向提示词<br />{original.negativePrompt}</p>}
+    {originalBody && originalBody !== body && <details className="drama-original-writing"><summary>查看生成时用词</summary>
+      <p>{originalBody}</p>
     </details>}
-    {draft && <dialog ref={editor} className="drama-version-editor" aria-label={'编辑提示词 · ' + name}
+    {draft !== null && <dialog ref={editor} className="drama-version-editor" aria-label={'编辑提示词 · ' + name}
       onCancel={event => { event.preventDefault(); event.stopPropagation(); if (!saving) setDraft(null) }}>
-      <form onSubmit={event => { event.preventDefault(); void save() }}>
-        <header><h2>编辑提示词</h2><span>{name}</span></header>
-        <div className="drama-version-fields">
-          <label>正向提示词<textarea autoFocus required rows={10} value={draft.prompt} disabled={saving}
-            onChange={event => setDraft({ ...draft, prompt: event.target.value })} /></label>
-          <label>负向提示词（可选）<textarea rows={2} value={draft.negativePrompt ?? ''} disabled={saving}
-            onChange={event => setDraft({ ...draft, negativePrompt: event.target.value })} /></label>
-        </div>
-        {error && <p role="alert">{error}</p>}
-        <footer><button type="button" disabled={saving} onClick={() => setDraft(null)}>取消</button>
-          <button type="submit" className="primary" disabled={disabled || saving || !draft.prompt.trim()}>{saving ? '保存中…' : '保存提示词'}</button></footer>
-      </form>
+      <VersionEditor projectId={session.projectId} scopeKey={JSON.stringify([asset.id, mediaKey])}
+        name={name} draft={draft} setDraft={setDraft} save={save} error={error} disabled={disabled} saving={saving} />
     </dialog>}
   </details>
+}
+
+function VersionEditor({ projectId, scopeKey, name, draft, setDraft, save, error, disabled, saving }: {
+  projectId: string; scopeKey: string; name: string; draft: string; setDraft: (next: string | null) => void
+  save: () => Promise<void>; error: string; disabled: boolean; saving: boolean
+}) {
+  const canvasId = useProjectCanvasStore(state => state.activeCanvasId)
+  const { preferences } = useCanvasAssistantPreferences(projectId, canvasId)
+  const [writer, setExecution] = useState<DramaExecutionSelection>()
+  const revision = useRevisionController({ projectId, canvasId, preferences, execution: writer ?? canvasExecutionChoice(preferences), setExecution })
+  return <PromptRevisionContext.Provider value={revision.value}>
+    <form onSubmit={event => { event.preventDefault(); if (!revision.blocked) void save() }}>
+    <header><h2>编辑提示词</h2><span>{name}</span></header>
+    <div className="drama-version-fields">
+      <PromptText label="提示词" revisionKey={scopeKey} text={draft} autoFocus clearable onChange={saving ? undefined : setDraft} />
+    </div>
+    {error && <p role="alert">{error}</p>}
+    <footer><button type="button" disabled={saving} onClick={() => setDraft(null)}>取消</button>
+      <button type="submit" className="primary" disabled={disabled || saving || revision.blocked || !draft.trim()}>
+        {saving ? '保存中…' : '保存提示词'}</button></footer>
+    </form>
+  </PromptRevisionContext.Provider>
 }

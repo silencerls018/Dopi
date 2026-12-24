@@ -1,4 +1,4 @@
-import { restoreMagicReferenceNames, type LostReference } from './magicReferenceBindings'
+import { removeCanvasNodes } from '../../../../electron/shared/removeCanvasNodes'
 import { createEdgeId, nextEdgeOrderForTarget } from '../../../../electron/shared/canvasEdgeOrder'
 export { createEdgeId, nextEdgeOrderForTarget } from '../../../../electron/shared/canvasEdgeOrder'
 import type { GenerationCanvasEdge, GenerationCanvasEdgeMode, GenerationCanvasNode, GenerationCanvasSnapshot, GenerationNodeKind } from './generationCanvasTypes'
@@ -66,35 +66,7 @@ export function removeNodes(
   edges: GenerationCanvasEdge[],
   nodeIds: string[],
 ): { nodes: GenerationCanvasNode[]; edges: GenerationCanvasEdge[] } {
-  const idSet = new Set(nodeIds)
-  const remaining = nodes.filter(node => !idSet.has(node.id))
-  const keptEdges = edges.filter(edge => !idSet.has(edge.source) && !idSet.has(edge.target))
-  const byId = new Map(nodes.map(node => [node.id, node]))
-  const keptUrls = new Map<string, Set<string>>()
-  for (const edge of keptEdges) {
-    const url = byId.get(edge.source)?.result?.url
-    if (!url) continue
-    const urls = keptUrls.get(edge.target) ?? new Set<string>()
-    urls.add(url)
-    keptUrls.set(edge.target, urls)
-  }
-  const lostByTarget = new Map<string, Map<string, LostReference>>()
-  for (const edge of edges) {
-    if (!idSet.has(edge.source) || idSet.has(edge.target)) continue
-    const source = byId.get(edge.source)
-    const url = source?.result?.url
-    if (!url || !source || keptUrls.get(edge.target)?.has(url)) continue
-    const lost = lostByTarget.get(edge.target) ?? new Map<string, LostReference>()
-    const kind = source.result?.type
-    lost.set(url, { name: source.title, removedNodeId: source.id,
-      mirrorOf: typeof source.meta?.classificationMirrorOf === 'string' ? source.meta.classificationMirrorOf : undefined,
-      removedKind: kind === 'image' || kind === 'video' || kind === 'audio' ? kind : undefined })
-    lostByTarget.set(edge.target, lost)
-  }
-  return {
-    nodes: remaining.map(node => lostByTarget.has(node.id) ? restoreMagicReferenceNames(node, lostByTarget.get(node.id)!, remaining) : node),
-    edges: keptEdges,
-  }
+  return removeCanvasNodes(nodes, edges, nodeIds)
 }
 
 /** Keep a replacement in its original reference slot, including unordered edges in older projects. */

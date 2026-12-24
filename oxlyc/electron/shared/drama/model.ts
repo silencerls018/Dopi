@@ -1,6 +1,7 @@
 import { applyIdentityRules, type IdentityRule } from './identity'
 import { readCharacterRelations, type CharacterRelation } from './characterRelations'
 import { ensureCharacterBases } from './characterBases'
+import { continuityLabel } from './characterLook'
 import { readPropProduction, type PropProduction } from './productionRules'
 import { wardrobeEditPrompt } from './wardrobeEdit'
 import { restoreSceneSupplements, type SceneSupplement } from './sceneSupplements'
@@ -47,11 +48,15 @@ export interface DramaAsset {
   sourceName: string
   subject: string
   subjectId: string
+  /** Kept separate until the user resolves ambiguous matches in the library. */
+  identityReview?: { candidateIds: string[]; reason: string; originalName: string }
   variant: string
   scope: string
   isLead: boolean
   usages: DramaUsage[]
   dependencies: DramaDependency[]
+  /** Unconfirmed choices from the breakdown. Never part of the image prompt or wardrobe history. */
+  outfitSuggestions?: string[]
   states: { label: string; scenes: string[] }[]
   statePrompts?: DramaStatePrompt[]
   propProduction?: PropProduction
@@ -88,7 +93,7 @@ export interface DramaLibrary {
   identityRules?: IdentityRule[]
   identityIssues?: string[]
   supplements?: SceneSupplement[]
-  cast?: { key: string; name: string; type: string }[]
+  cast?: { key: string; name: string; type: string; intro?: string; occupation?: string }[]
   characterRelations?: CharacterRelation[]
 }
 
@@ -113,6 +118,15 @@ function optionalText(value: unknown, field: string): string {
   if (value == null) return ''
   check(typeof value === 'string', field + ' 应为文本')
   return value
+}
+
+// Inventory rows can carry concrete changes before a writer supplies edit_prompt.
+// Keep these facts on the dependency and leave the image prompt pending.
+function inventoryLookChanges(value: unknown, name: string) {
+  const changes = Array.isArray(value) ? value : [value]
+  return changes.map(item => continuityLabel(optionalText(item, name + '.changes').trim()))
+    .filter(change => change && !/^(?:没有变化|沿用原造型|待确认|待定|剧本未交代)[。.]?$/u.test(change))
+    .join('\n')
 }
 
 export function readStatePrompts(value: unknown, name: string): DramaStatePrompt[] {
@@ -181,12 +195,16 @@ export function importDramaMasterTable(input: unknown, previous?: DramaLibrary |
     }
   }
 
-  const roles = new Map<string, { name: string; type: string; reference: string }>()
+  const roles = new Map<string, { name: string; type: string; reference: string; intro?: string; occupation?: string }>()
+  const excerpt = (value: unknown) => typeof value === 'string' ? value.trim().slice(0, 240) : ''
   for (const entry of list(data.roles, 'roles')) {
     const role = object(entry, 'roles')
     const key = text(role.key, 'role.key')
     check(!roles.has(key), '角色编号重复：' + key)
-    roles.set(key, { name: text(role.name, 'role.name'), type: optionalText(role.type, 'role.type'), reference: optionalText(role.reference_image, 'reference_image') })
+    const intro = excerpt(role.intro)
+    const occupation = excerpt(role.occupation) || excerpt(role.profession) || excerpt(role.job)
+    roles.set(key, { name: text(role.name, 'role.name'), type: optionalText(role.type, 'role.type'),
+      reference: optionalText(role.reference_image, 'reference_image'), ...(intro && { intro }), ...(occupation && { occupation }) })
   }
 
   const assets: DramaAsset[] = []
@@ -394,10 +412,18 @@ export function importDramaMasterTable(input: unknown, previous?: DramaLibrary |
     check(owners.size === 1 && (source
       ? ownersById.get(source.id)?.size === 1 && ownersById.get(source.id)?.has(key)
       : roles.get(key)?.reference === sourceName), name + ' 找不到同一角色的参考图：' + sourceName)
-    const changes = spec.edit_prompt ?? spec.changes ?? (spec.edit_kind === 'wardrobe' ? target.sourcePrompt : undefined)
+    const pending = analysisOnly && !target.sourcePrompt &&
+      (spec.edit_prompt == null || typeof spec.edit_prompt === 'string' && !spec.edit_prompt.trim())
+    const changes = pending ? inventoryLookChanges(spec.changes, name)
+      : spec.edit_prompt ?? spec.changes ?? (spec.edit_kind === 'wardrobe' ? target.sourcePrompt : undefined)
     const edit = Array.isArray(changes) ? words(changes, 'changes').join('\n') : changes
     link(target, source, sourceName, analysisOnly && !edit ? '' : text(edit, name + '.edit_prompt'),
       spec.edit_kind === 'wardrobe' ? 'wardrobe' : undefined)
+    // A cards-only project does not keep the original writing document.
+    if (Array.isArray(spec.outfit_suggestions)) {
+      const options = spec.outfit_suggestions.slice(0, 4).filter((v): v is string => typeof v === 'string' && v.length <= 48)
+      if (options.length >= 2) target.outfitSuggestions = options
+    }
     if (!analysisOnly) {
       const outfit = wardrobeEditPrompt(target)
       if (outfit) {
@@ -458,7 +484,8 @@ export function importDramaMasterTable(input: unknown, previous?: DramaLibrary |
   for (const old of prior) if (!byId.has(old.id)) merged.push({ ...old, archived: true })
   return ensureCharacterBases(applyIdentityRules(restoreSceneSupplements({
     version: 1, title: optionalText(meta.title, 'meta.title') || previous?.title || '全剧资产',
-    cast: [...roles].map(([key, role]) => ({ key, name: role.name, type: role.type })),
+    cast: [...roles].map(([key, { name, type, intro, occupation }]) => ({ key, name, type,
+      ...(intro && { intro }), ...(occupation && { occupation }) })),
     ...(characterRelations.length ? { characterRelations } : {}),
     assets: merged, scenes, todos: words(meta.todos ?? [], 'meta.todos'), identityRules: previous?.identityRules,
   }, previous?.supplements, data.dopi_asset_supplements)), previous, analysisOnly)

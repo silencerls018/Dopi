@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto';
 import { setImmediate as yieldToApp } from 'node:timers/promises';
 import { parseDocument } from 'yaml';
 import { writeJsonFileAtomic } from '../jsonFile';
+import { projectWriterSessionFile } from '../ai/nativeCanvas/sessionStore';
 
 /** No traversal through junctions/symlinks, even when the link points back inside. */
 export function assertResetPath(root: string, target: string): void {
@@ -77,6 +78,8 @@ export async function projectHistoryFiles(root: string, backup: string, projectI
   };
   for (const home of homes) for (const name of HISTORY) await collect(path.join(home, name));
   for (const name of ['hermes-bots.json', 'crew-deliveries', 'crew-inputs']) await collect(path.join(root, '.oxlyc', name));
+  const writer = projectWriterSessionFile(root, projectId);
+  if (writer) await collect(writer);
   if (boardRoot) await collect(path.join(boardRoot, 'logs'));
 
   // A canvas can reference even a text output inside a runtime/history folder.

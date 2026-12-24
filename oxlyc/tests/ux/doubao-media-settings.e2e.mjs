@@ -98,6 +98,28 @@ await withProductionFixture('tests/ux/settings-performance.fixture.tsx', 'doubao
   assert.equal(await page.evaluate(() => window.canvasAgentFixture.calls.filter(call => call.action === 'media').length), probes)
   assert.deepEqual(await page.evaluate(() => window.canvasAgentFixture.chatWrites), [false, true])
   await card.screenshot({ path: path.join(output, 'doubao-media-dark.png'), animations: 'disabled' })
+  // Render the last known switches while the desktop stalls. The older menu
+  // response must not undo a local turn-off, even if it captured enabled=true.
+  await page.evaluate(() => {
+    const api = window.oxlycDesktop.nativeMedia
+    const saved = api.status
+    api.status = async (provider, force) => {
+      const earlier = await saved(provider)
+      if (force) await new Promise(resolve => {
+        window.canvasAgentFixture.releaseMenu = () => { api.status = saved; resolve() }
+      })
+      return earlier
+    }
+  })
+  await panel.getByRole('button', { name: '刷新连接' }).click()
+  await page.waitForFunction(() => !!window.canvasAgentFixture.releaseMenu)
+  await waitSwitches(true, true, false)
+  await toggle(0)
+  await waitSwitches(false, true, false)
+  await page.evaluate(() => window.canvasAgentFixture.releaseMenu())
+  await waitSwitches(false, true, true)
+  await toggle(0)
+  await waitSwitches(true, true, true)
   await select('豆包官方 CLI')
   assert.equal(await page.locator('[data-native-media="doubao"]').count(), 0)
   await page.evaluate(() => { window.canvasAgentFixture.failChat = true })

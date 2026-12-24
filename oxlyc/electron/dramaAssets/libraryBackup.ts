@@ -25,7 +25,7 @@ const librarySchema = z.object({
     lookKind: z.enum(['outfit', 'state']).optional(), variant: str.optional(),
     manualScene: z.object({ id: identifier, name: str.min(1) }).optional() })).optional(),
   todos: strings.optional(), identityIssues: strings.optional(),
-  cast: z.array(z.object({ key: str, name: str, type: str })).optional(),
+  cast: z.array(z.object({ key: str, name: str, type: str, intro: str.optional(), occupation: str.optional() })).optional(),
   characterRelations: z.array(z.object({ from: str, to: str, label: str, sceneId: str, quote: str,
     direction: z.enum(['directed', 'mutual']).optional() })).optional(),
   identityRules: z.array(z.union([
@@ -35,6 +35,7 @@ const librarySchema = z.object({
   assets: z.array(z.object({
     id: identifier, category: z.enum(['character', 'scene', 'prop']), canonicalName: str, name: str, referenceAliases: strings.optional(),
     prompt: str, sourcePrompt: str, sourceName: str, subject: str, subjectId: str, variant: str, scope: str, productionNote: str.optional(),
+    outfitSuggestions: strings.optional(),
     propProduction: z.object({ status: z.enum(['review', 'independent']), reason: str, decision: z.enum(['independent', 'integrated']).optional(), hostId: identifier.optional() }).optional(),
     writingProfile: z.object({ mode: z.enum(['builtin', 'external']), source: str, fingerprint: str, promptSkillId: str.optional() }).optional(),
     statePrompts: z.array(z.object({ label: str.min(1), prompt: str.min(1), negativePrompt: str.optional(),
@@ -60,11 +61,25 @@ const recordSchema = z.object({
   sourcesByImage: z.record(z.array(z.object({sourceId: identifier.nullable(), sourceName: str, mediaKey: str, pinned: z.literal(true).optional(), role: z.literal('outfit').optional()}))).optional(),
   writingByImage: z.record(imageWritingSchema).optional(),
 })
+// An empty string is an explicit edit. Keep drafts separate from Skill outputs and image receipts.
+const promptFields = z.object({ prompt: str, negativePrompt: str })
+const generationTextDraftSchema = z.object({
+  subjectId: str, direction: str.optional(), directionNeedsBase: z.boolean().optional(), selection: str.optional(),
+  assetPrompt: z.object({ text: str, source: str }).optional(),
+  versions: z.record(z.object({ source: str, prompt: str, negativePrompt: str.optional() })).optional(),
+  retouch: z.record(str).optional(),
+  outfitPhotoNotes: z.record(str).optional(),
+  savedPrompts: z.record(z.object({
+    signature: str, active: z.enum(['zh', 'en']),
+    versions: z.object({ zh: promptFields.optional(), en: promptFields.optional() }),
+  })).optional(),
+})
 const workspaceSchema = z.object({
   version: z.literal(1), library: librarySchema, layout: z.record(z.object({ x: z.number().finite(), y: z.number().finite() })),
   imagePromptLanguage: z.enum(['en', 'zh']).optional(),
   preparedImageWriting: z.record(imageWritingSchema).optional(),
   preparedImageWritingBySkill: z.record(z.record(imageWritingSchema)).optional(),
+  generationTextDrafts: z.record(identifier, generationTextDraftSchema).optional(),
   generation: z.record(recordSchema),
   importedScript: str.optional(),
   importedBreakdown: z.boolean().optional(),

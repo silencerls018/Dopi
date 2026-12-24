@@ -1,4 +1,5 @@
 // Built Electron renderer, disposable data, real selection gestures; no model calls.
+/* global window, document, location, getComputedStyle */
 import { _electron } from 'playwright'
 import { createRequire } from 'node:module'
 import fs from 'node:fs'
@@ -85,14 +86,14 @@ try {
   const stage = page.locator('.generation-canvas-v2__stage')
   const otherBody = page.locator('[data-node-id="other-c"] > [data-focus-body]')
   const focusSettings = page.locator('[data-selection-focus-settings]')
-  const choose = async choice => {
+  const choose = async (choice, target = stage) => {
     await page.getByRole('button', { name: '设置', exact: true }).first().click()
     await page.locator('[data-settings-tab="general"]').click()
     await focusSettings.waitFor()
     assert.equal(await focusSettings.getByRole('radio').count(), 7)
     if (choice === 'dots') await focusSettings.getByRole('button').click()
     else await focusSettings.locator(`[data-selection-focus-mode="${choice}"]`).check()
-    await page.locator(`.generation-canvas-v2__stage[data-selection-focus="${choice}"]`).waitFor()
+    await target.and(page.locator(`[data-selection-focus="${choice}"]`)).waitFor()
     assert.ok(await focusSettings.locator(`[data-selection-focus-mode="${choice}"]`).isChecked())
     await page.keyboard.press('Escape')
     await focusSettings.waitFor({ state: 'hidden' })
@@ -123,6 +124,15 @@ try {
     assert(Object.values(await read()).every(node => !node.dimmed && node.opacity === 1))
     await choose('dots')
     console.log(`PASS ${mode}: dots, hover, saved selection, dimming, deselection, reset`)
+  }
+  // Changing the global setting keeps the current library open and updates it live.
+  for (const [tab, view, mode] of [['data-category-id=audio', 'audio', 'mono'], ['data-canvas-view=results', 'generated', 'dots']]) {
+    await page.locator(`.canvas-category-strip button[${tab}]`).click()
+    const board = page.locator(`[data-canvas-orb-board="${view}"] .orb-board-viewport`)
+    await board.waitFor()
+    assert.equal(await board.getAttribute('data-selection-focus'), await stage.getAttribute('data-selection-focus'))
+    await choose(mode, board)
+    assert.equal(await board.getAttribute('data-selection-focus'), mode)
   }
   const record = await page.evaluate(() => window.oxlycDesktop.projects.readAsync('selection-dimming'))
   assert.equal(record.payload.generationCanvas.nodes.length, 3)

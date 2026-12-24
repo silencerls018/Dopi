@@ -2,7 +2,7 @@ import React from 'react'
 import { useTranslation } from 'react-i18next'
 import { DesignProgress } from '../../design'
 import { getDesktopBridge } from '../../desktop/bridge'
-import type { PortableRuntimeSource, PortableRuntimeStatus } from '../../../electron/shared/portableRuntime'
+import { DEFAULT_PORTABLE_RUNTIME_SOURCE, type PortableRuntimeSource, type PortableRuntimeStatus } from '../../../electron/shared/portableRuntime'
 import { PortableRuntimeError } from './PortableRuntimeError'
 import { AgentRuntimeUpdateError } from './AgentRuntimeUpdateError'
 import { PortableRuntimeSourcePicker } from './PortableRuntimeSourcePicker'
@@ -79,7 +79,7 @@ export function PortableAgentRuntimeSettings({ initial }: { initial: PortableRun
 
   function changeSource(source: PortableRuntimeSource): void {
     const portable = bridge?.portable
-    if (!portable || source === (status.source || 'github')) return
+    if (!portable || source === (status.source ?? DEFAULT_PORTABLE_RUNTIME_SOURCE)) return
     void perform('source', async () => {
       const next = await portable.setSource(source).catch(error => {
         if (mounted.current) setDetails(error instanceof Error ? error.stack || error.message : String(error))

@@ -98,8 +98,8 @@ dialog.drama-workspace[data-window-expanded] {
   font-size: 12px;
 }
 .drama-workspace[data-compact-window] .drama-top .drama-management { margin-inline-start: auto; }
-.drama-workspace[data-compact-window] .drama-quick-writing { position: static; }
-.drama-workspace[data-compact-window] .drama-quick-writing > .drama-project-skill {
+.drama-workspace[data-compact-window] .drama-top .drama-quick-writing { position: static; }
+.drama-workspace[data-compact-window] .drama-top .drama-quick-writing > .drama-project-skill {
   inset-inline-end: auto;
   inset-inline-start: 12px;
   width: min(320px, calc(100% - 24px));
@@ -119,7 +119,7 @@ dialog.drama-workspace[data-window-expanded] {
 @media (max-width: 440px) {
   .drama-workspace[data-compact-window] .drama-top nav > button:first-child svg,
   .drama-workspace[data-compact-window] .drama-view-switch svg { display: none; }
-  .drama-workspace[data-compact-window] .drama-quick-writing > summary span { display: none; }
+  .drama-workspace[data-compact-window] .drama-top .drama-quick-writing > summary span { display: none; }
   .drama-workspace[data-compact-window] .drama-top .drama-quick-writing > summary { width: 29px; padding: 0; }
   .drama-workspace[data-compact-window] .drama-top nav > button,
   .drama-workspace[data-compact-window] .drama-management > summary { padding-inline: 5px; }
@@ -162,9 +162,9 @@ dialog.drama-workspace[data-window-expanded] {
   .drama-workspace[data-compact-window] .drama-category-filters button { min-height: 44px; padding-block: 3px; }
   .drama-workspace[data-compact-window] .drama-filters { padding-block: 4px; }
   .drama-workspace[data-compact-window] .drama-view-switch button { font-size: 12px; padding-inline: 5px; }
-  .drama-workspace[data-compact-window] .drama-quick-writing > summary span { display: none; }
+  .drama-workspace[data-compact-window] .drama-top .drama-quick-writing > summary span { display: none; }
   .drama-workspace[data-compact-window] .drama-management-actions,
-  .drama-workspace[data-compact-window] .drama-quick-writing > .drama-project-skill { max-height: 52vh; }
+  .drama-workspace[data-compact-window] .drama-top .drama-quick-writing > .drama-project-skill { max-height: 52vh; }
   .drama-window-content:not(:has(.drama-shade, .drama-original, .drama-report-layer:not([hidden]))) {
     overflow-y: auto;
   }

@@ -6,7 +6,9 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { HermesRunEvent } from "./types";
 import { ProfileSyncError } from './profileSyncError';
-import { observeCanvasAssistantCall, scopedCanvasParams, resolveCanvasAssistantAttachment } from '../../capabilityCore/canvasAssistantScope';
+import { PortableRuntimeError } from './portable/manifest';
+import { prepareCanvasThreadHistory } from './canvasThreadHistory';
+import { assertCanvasAssistantAction, observeCanvasAssistantCall, scopedCanvasParams, resolveCanvasAssistantAttachment } from '../../capabilityCore/canvasAssistantScope';
 import { readCanvasChatAttachment } from '../../capabilityCore/canvasAttachmentReader';
 import { priorCanvasDocuments } from '../../shared/canvasAttachments';
 import { canvasAssistantReplyGuidance } from '../../shared/canvasOperatingGuidance';
@@ -26,6 +28,7 @@ const handlers = new Map<string, IpcHandler>();
 const sent: Array<{ channel: string; payload: SentPayload }> = [];
 const canvasApi = vi.hoisted(() => ({ resolve: vi.fn() }));
 vi.mock('./canvasTextApi', () => ({ resolveCanvasTextApi: canvasApi.resolve }));
+vi.mock('./canvasThreadHistory', { spy: true });
 
 vi.mock("electron", () => ({
   app: { getAppPath: () => process.cwd(), getPath: () => process.env.HERMES_HOME || process.cwd(), isPackaged: false },
@@ -692,7 +695,7 @@ describe("registerHermesAgentChatIpc", () => {
     );
   });
 
-  it('keeps the attachment handle and actual document in user input and the canvas snapshot in instructions', async () => {
+  it.each([false, true])('keeps document pagination and limits canvas instructions to canvas turns (independent=%s)', async independent => {
     vi.stubEnv('OXLYC_PROJECTS_DIR', path.join(settingsRoot, 'projects'))
     vi.stubEnv('OXLYC_SETTINGS_DIR', path.join(settingsRoot, 'settings'))
     const { createDefaultProject, projectDirById } = await import('../../projects/repository')
@@ -715,13 +718,15 @@ describe("registerHermesAgentChatIpc", () => {
       expect(instructions).not.toContain('林岚走进门')
       expect(instructions).not.toContain('剧本.md')
       expect(instructions).toContain('oxlyc_read_chat_attachment')
-      expect(instructions).toContain('本轮节点和模型目录')
+      if (independent) expect(instructions).not.toContain('本轮节点和模型目录')
+      else expect(instructions).toContain('本轮节点和模型目录')
       attachmentId = preview.attachmentId
       expect(resolveCanvasAssistantAttachment(scopedCanvasParams(scope, 'canvas.attachment', { attachmentId })).attachment.fileName).toBe('剧本.md')
       return { runId: 'run_abc', status: 'started' }
     })
     registerHermesAgentChatIpc({ createClient: () => client as never, createBotClient: () => client as never, ensureCanvasProfile: () => 'canvas-test' })
     const chat = { canvasTurnContext: '本轮节点和模型目录', projectId: 'p1', roleId: 'canvas-assistant', canvasId: 'board-files',
+      assetFeedback: independent ? 'independent' : undefined,
       sessionKey: 'oxlyc:workbench:p1:generation:canvas-assistant:files' }
     const attachments = [{ id: 'uploaded', kind: 'file' as const, fileName: '剧本.md', contentType: 'text/markdown', url: 'oxlyc-local://asset/p1/assets/imported/story.md' }]
     const start = handlers.get('oxlyc:agents:chatV2:start')!
@@ -746,6 +751,52 @@ describe("registerHermesAgentChatIpc", () => {
     await start(ipcEvent, { ...chat, prompt: '继续', priorDocuments: priorCanvasDocuments([{ role: 'user', attachments }], [], 'p1', 'board-files') })
     await vi.waitFor(() => expect(sent.some(item => item.payload.event.type === 'done')).toBe(true))
     expect(client.startRun).toHaveBeenCalledTimes(2)
+    for (const [run] of client.startRun.mock.calls) expect(run).toMatchObject({ toolMode: 'native' })
+    expect(sent.filter(item => item.payload.event.type === 'error')).toEqual([])
+  })
+
+  it('pins the previous canvas while keeping Hermes on the original conversation', async () => {
+    const client = fakeClient()
+    const scope = { projectId: 'p1', canvasId: 'board-edits', threadId: 'previous', roleId: 'canvas-assistant' }
+    const canvasTurnToken = reserveCanvasTurn(ipcEvent as never, { ...scope, operationCanvasId: 'previous-board' })
+    client.startRun.mockImplementationOnce(async () => {
+      const params = scopedCanvasParams(scope, 'canvas.setPrompt', { nodeId: 'old' })
+      assertCanvasAssistantAction(params, 'canvas.setPrompt')
+      expect(params).toMatchObject({ targetCanvasId: 'previous-board', expectedCanvasId: 'board-edits' })
+      expect(() => assertCanvasAssistantAction({ ...params, targetCanvasId: 'board-edits' }, 'canvas.setPrompt')).toThrow('已拦下')
+      return { runId: 'run_abc', status: 'started' }
+    })
+    registerHermesAgentChatIpc({ createClient: () => client as never, createBotClient: () => client as never,
+      ensureCanvasProfile: () => 'canvas-test', resolveProjectRoot: () => null })
+    await handlers.get('oxlyc:agents:chatV2:start')?.(ipcEvent, {
+      ...scope, prompt: '把之前画布上的角色节点提示词改成蓝色', canvasToolMode: 'agent', canvasTurnToken,
+      sessionKey: 'oxlyc:workbench:p1:generation:canvas-assistant:previous',
+    })
+    await vi.waitFor(() => expect(sent.some(item => item.payload.event.type === 'done')).toBe(true))
+    expect(sent.filter(item => item.payload.event.type === 'error')).toEqual([])
+    expect(client.startRun).toHaveBeenCalledWith(expect.objectContaining({
+      sessionKey: 'oxlyc:workbench:p1:generation:canvas-assistant:previous:canvas:board-edits',
+      instructions: expect.stringContaining('"targetCanvasId":"previous-board"'),
+    }), expect.anything())
+  })
+
+  it('binds the specific prompt target on a live Hermes canvas turn', async () => {
+    const client = fakeClient()
+    const scope = { projectId: 'p1', canvasId: 'board-edits', threadId: 'edit' }
+    client.startRun.mockImplementationOnce(async () => {
+      const set = (nodeId: string) => assertCanvasAssistantAction(scopedCanvasParams(scope, 'canvas.setPrompt', { nodeId }), 'canvas.setPrompt')
+      expect(() => set('other')).toThrow('指定节点')
+      expect(() => set('target')).not.toThrow()
+      return { runId: 'run_abc', status: 'started' }
+    })
+    registerHermesAgentChatIpc({ createClient: () => client as never, createBotClient: () => client as never,
+      ensureCanvasProfile: () => 'canvas-test', resolveProjectRoot: () => null })
+    await handlers.get('oxlyc:agents:chatV2:start')?.(ipcEvent, {
+      ...scope, roleId: 'canvas-assistant', prompt: '直接填进去', canvasToolMode: 'agent',
+      promptEdit: { nodeId: 'target', request: '增加两个镜头' }, sessionKey: 'oxlyc:workbench:p1:generation:canvas-assistant:edit',
+    })
+    await vi.waitFor(() => expect(sent.some(item => item.payload.event.type === 'done')).toBe(true))
+    expect(client.startRun).toHaveBeenCalledOnce()
     expect(sent.filter(item => item.payload.event.type === 'error')).toEqual([])
   })
 
@@ -857,6 +908,26 @@ describe("registerHermesAgentChatIpc", () => {
     await vi.waitFor(() => expect(sent.find(item => item.payload.sessionId === a.sessionId && item.payload.event.type === 'result')?.payload.event.result).toMatchObject({ text: 'p1' }))
   })
 
+  it('guides a configured canvas user to the missing Hermes runtime without sending a model request', async () => {
+    const client = fakeClient(), directTextFallback = vi.fn()
+    const createBotClient = vi.fn(async () => { throw new PortableRuntimeError('RUNTIME_DOWNLOAD_REQUIRED') })
+    const selection = { vendorKey: 'selected-api', modelKey: 'selected-model' }
+    canvasApi.resolve.mockResolvedValueOnce({ runtime: { provider: 'custom', model: selection.modelKey, apiKey: 'test-only-key' } })
+    registerHermesAgentChatIpc({ createClient: () => client as never, createBotClient, directTextFallback,
+      ensureCanvasProfile: () => 'canvas-test', resolveProjectRoot: () => null })
+    await handlers.get('oxlyc:agents:chatV2:start')?.(ipcEvent, { prompt: '你好', projectId: 'p1', roleId: 'canvas-assistant',
+      canvasId: 'board-one', canvasTextApi: selection, sessionKey: 'oxlyc:workbench:p1:generation:canvas-assistant:first' })
+    await vi.waitFor(() => expect(sent.some(item => item.payload.event.type === 'done')).toBe(true))
+    expect(createBotClient).toHaveBeenCalledWith('canvas-test')
+    expect(sent.map(item => item.payload.event)).toEqual([
+      { type: 'error', message: expect.stringMatching(/Hermes.*AI 运行环境.*稳定.*检查更新.*下载绿色版/) },
+      { type: 'done', reason: 'error' },
+    ])
+    expect(JSON.stringify(sent)).not.toContain('RUNTIME_DOWNLOAD_REQUIRED')
+    expect(client.startRun).not.toHaveBeenCalled()
+    expect(directTextFallback).not.toHaveBeenCalled()
+  })
+
   it('uses an independent native canvas profile and durable per-thread sessions without crew context', async () => {
     const client = fakeClient(), ensureRoleProfile = vi.fn(), ensureProjectAgents = vi.fn()
     const scope = { projectId: 'p1', canvasId: 'board-one' }
@@ -902,6 +973,81 @@ describe("registerHermesAgentChatIpc", () => {
     expect(runs[0].workingDirectory).not.toBe('C:\\Films\\Project A')
   })
 
+  it('keeps read-only Hermes writing instructions and their source context separate from edit and generation grants', async () => {
+    const client = fakeClient()
+    registerHermesAgentChatIpc({ createClient: () => client as never, createBotClient: () => client as never,
+      ensureCanvasProfile: () => 'canvas-test', resolveProjectRoot: () => null })
+    const start = handlers.get('oxlyc:agents:chatV2:start')!
+    const send = async (prompt: string, assetFeedback?: string, canvasToolMode = 'agent') => {
+      sent.length = 0
+      await start(ipcEvent, {
+        sessionKey: 'oxlyc:workbench:p1:generation:canvas-assistant:read-only', projectId: 'p1',
+        roleId: 'canvas-assistant', canvasId: 'board-one', prompt, assetFeedback, canvasToolMode,
+        systemPrompt: '用户要求修改现有文字时，直接用画布编辑工具完成。', canvasTurnContext: '本轮所选的节点和原词',
+      })
+      await vi.waitFor(() => expect(sent.some(item => item.payload.event.type === 'done')).toBe(true))
+      expect(sent.filter(item => item.payload.event.type === 'error')).toEqual([])
+      return (client.startRun.mock.calls.at(-1)![0] as { instructions: string }).instructions
+    }
+    const request = '参考这个节点，只在聊天里写提示词'
+    for (const mode of ['agent', 'refine']) {
+      const text = await send(request, 'readOnly', mode)
+      expect(text).toContain('本轮所选的节点和原词')
+      expect(text).toContain('只在聊天中交付正文')
+      expect(text).toContain('oxlyc_canvas_directory')
+      expect(text).toContain('oxlyc_canvas_run')
+      expect(text).not.toMatch(/直接用画布编辑工具|直接执行任务所需|oxlyc_generate|oxlyc_deliver_file|oxlyc_set_node_prompt|oxlyc_resolve_canvas_request/)
+    }
+    const chat = await send(request, 'readOnly', '')
+    expect(chat).toContain('不调用工具')
+    expect(chat).not.toMatch(/直接用画布编辑工具|oxlyc_/)
+    const file = await send('参考选中的节点，导出 TXT 文件', 'readOnly')
+    expect(file).toContain('oxlyc_deliver_file')
+    expect(file).not.toContain('oxlyc_generate')
+    const card = await send('把提示词保存到资产卡', 'cardWrite')
+    expect(card).toContain('update_card')
+    const edit = await send('把节点名称改为雪山')
+    expect(edit).toContain('直接用画布编辑工具')
+    expect(edit).toContain('直接执行任务所需')
+    expect(edit).toContain('oxlyc_generate')
+  })
+
+  it('separates plain chat from prior and subsequent tool turns on the same visible thread', async () => {
+    const client = fakeClient(), ensureCanvasProfile = vi.fn(() => 'canvas-test')
+    const historyImport = vi.mocked(prepareCanvasThreadHistory)
+    const sessionKey = 'oxlyc:workbench:p1:generation:canvas-assistant:standalone'
+    const prompt = '只改这个提示词，这是一个单独的任务。A breathtaking masterpiece'
+    registerHermesAgentChatIpc({ createClient: () => client as never, createBotClient: () => client as never, ensureCanvasProfile })
+    const start = handlers.get('oxlyc:agents:chatV2:start')!
+    for (const independent of [false, true, true, false]) {
+      sent.length = 0
+      historyImport.mockClear()
+      await start(ipcEvent, {
+        sessionKey, projectId: 'p1', roleId: 'canvas-assistant', canvasId: 'board-one',
+        prompt: independent ? prompt : '读取画布', assetFeedback: independent ? 'independent' : undefined,
+        canvasToolMode: 'agent', canvasSelectionIds: ['wrong-node'],
+        systemPrompt: '旧画布规则', canvasTurnContext: '上轮画布选区',
+      })
+      await vi.waitFor(() => expect(sent.some(item => item.payload.event.type === 'done')).toBe(true))
+      expect(sent.filter(item => item.payload.event.type === 'error')).toEqual([])
+      const run = client.startRun.mock.calls.at(-1)![0] as { instructions: string; conversationHistory?: unknown }
+      const key = sessionKey + (independent ? ':text:' : ':canvas:') + 'board-one'
+      expect(run).toMatchObject({ sessionKey: key, sessionId: key, toolMode: independent ? 'disabled' : 'native' })
+      expect(run.conversationHistory).toBeUndefined()
+      expect(ensureCanvasProfile.mock.calls.at(-1)).toEqual([
+        { projectId: 'p1', canvasId: 'board-one', threadId: 'standalone' }, expect.any(Object), independent ? 'plainChat' : 'directory',
+      ])
+      if (independent) {
+        expect(historyImport).not.toHaveBeenCalled()
+        expect(run).toMatchObject({ input: prompt })
+        expect(run.instructions).toContain('独立任务')
+        expect(run.instructions).not.toMatch(/oxlyc_|project_root|旧画布规则|上轮画布选区|wrong-node/)
+      } else {
+        expect(historyImport).toHaveBeenCalledWith(expect.any(String), expect.any(String), key)
+      }
+    }
+  })
+
   it('sends a single asset preview with inline writing rules and no canvas tools or manuals', async () => {
     const client = fakeClient(), ensureCanvasProfile = vi.fn(() => 'canvas-test')
     registerHermesAgentChatIpc({ createClient: () => client as never, createBotClient: () => client as never, ensureCanvasProfile })
@@ -913,7 +1059,9 @@ describe("registerHermesAgentChatIpc", () => {
     expect(ensureCanvasProfile).toHaveBeenCalledWith({ projectId: 'p1', canvasId: 'assets', threadId }, expect.any(Object), 'preview')
     const [run] = client.startRun.mock.calls[0] as unknown as [{ input: string; instructions: string; toolMode: string }]
     expect(run).toMatchObject({ input: prompt, toolMode: 'disabled' })
-    for (const name of ['oxlyc_scene_canvas', 'oxlyc_generate', 'oxlyc_canvas_directory', 'oxlyc_load_canvas_skill']) {
+    expect(run.instructions).toContain('readSkillFile')
+    expect(run.instructions).not.toContain(canvasAssistantReplyGuidance)
+    for (const name of ['oxlyc_scene_canvas', 'oxlyc_generate', 'oxlyc_canvas_directory', 'oxlyc_load_canvas_skill', 'oxlyc_ask_user']) {
       expect(run.instructions).not.toContain(name)
     }
   })
@@ -953,6 +1101,14 @@ describe("registerHermesAgentChatIpc", () => {
       (item.payload.event.activity as {status: string}).status === 'done')).toBe(true)
     expect((await send({})).input).toBe(chat.prompt)
     expect((await send({ mode: 'chat', canvasSkillId: current.id })).input).toBe(chat.prompt)
+    const standalone = await send({ assetFeedback: 'independent', canvasSkillId: current.id })
+    expect(standalone).toMatchObject({ toolMode: 'native' })
+    expect(standalone.input[0].content[1].text).toContain('chosen-package')
+    expect(standalone.instructions).toContain(current.id)
+    const readOnly = await send({ assetFeedback: 'readOnly', canvasSkillId: current.id })
+    expect(readOnly.input[0].content[1].text).toContain('chosen-package')
+    expect(readOnly.instructions).toContain(current.id)
+    expect(readOnly.instructions).not.toContain('oxlyc_generate')
   })
 
   it.each(['complete', 'partial', 'skipped'])('writing Skill loads its own entry and referenced file on demand (activation=%s)', async activation => {

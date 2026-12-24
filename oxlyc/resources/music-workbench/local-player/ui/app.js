@@ -1,4 +1,5 @@
 import { createAudioSignal } from './signal.js'
+import { bindMediaSession } from './media-session.mjs'
 
 ;(() => {
   const system = window.matchMedia('(prefers-color-scheme: dark)')
@@ -12,6 +13,10 @@ import { createAudioSignal } from './signal.js'
   const state = { item:null, queue:[], metadata:{}, message:'', mode:'waveform', start:null, end:null }
   let revision = 0, selection = 0, wantsPlay = false, retrying = false, loopTimer
   let draggingFile = false, queuedTime = null
+  const showMedia = bindMediaSession(audio, {
+    play: () => { if (audio.getAttribute('src') || !wantsPlay) toggle() },
+    pause, stop, adjacent, seek,
+  })
   const browser = window.createAudioBrowser({ t, clock, status, play, choose, dragFile, toggle,
     current:() => state.item, language:() => language, changed:filesChanged, adjacent, folderRemoved })
   const waveBlend = $('waveBlend')
@@ -60,12 +65,14 @@ import { createAudioSignal } from './signal.js'
   }
   function updateTrack() {
     const { item, metadata } = state
+    showMedia(item, metadata)
     $('trackTitle').textContent = item?.name || t('player')
     $('trackTitle').title = item?.path || ''
     $('trackTitle').draggable = !!item
-    const { artist, album, title, sampleRate, channels, bitrate } = metadata
+    const { artist, album, title, sampleRate, channels, bitrate, bitsPerSample } = metadata
     $('trackInfo').textContent = item ? [artist, title, album, item.ext?.toUpperCase(),
-      sampleRate && (sampleRate / 1000) + ' kHz', channels && channels + ' ' + t('channels'),
+      sampleRate && (sampleRate / 1000) + ' kHz', bitsPerSample && bitsPerSample + '-bit',
+      channels && channels + ' ' + t('channels'),
       bitrate && Math.round(bitrate) + ' kbps'].filter(Boolean).join('  ·  ') : t('idle')
     $('trackInfo').title = $('trackInfo').textContent
     $('reveal').disabled = $('stop').disabled = !item
@@ -192,13 +199,17 @@ import { createAudioSignal } from './signal.js'
       if (token === revision && wantsPlay && error.name !== 'AbortError' && !audio.error) status('failed',true)
     })
   }
+  function updateSpeed() {
+    audio.preservesPitch = true
+    audio.defaultPlaybackRate = audio.playbackRate = Number($('speed').value)
+  }
   async function source(token, force = false) {
     retrying = force
     try {
       const media = await api.media(state.item.path,force)
       if (token !== revision) return
       audio.src = media.url
-      audio.playbackRate = Number($('speed').value)
+      updateSpeed()
       if (wantsPlay) resume()
     } catch {
       if (token === revision) {
@@ -361,7 +372,7 @@ import { createAudioSignal } from './signal.js'
     else audio.muted = !audio.muted
     updateVolume()
   }
-  $('speed').onchange = () => { audio.playbackRate = Number($('speed').value) }
+  $('speed').onchange = updateSpeed
   $('mode').onchange = () => localStorage.setItem('mode',$('mode').value)
   document.addEventListener('keydown',event => {
     if (event.isComposing || event.defaultPrevented || $('nameDialog').open || $('shortcuts').matches(':popover-open')) return

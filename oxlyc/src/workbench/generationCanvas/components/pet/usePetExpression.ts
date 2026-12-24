@@ -2,6 +2,7 @@ import React from 'react'
 import type { PetMood } from './petChat'
 import type { PetPose } from './PetSprite'
 import { learnToCatch, type CatchPractice } from './petPractice'
+import type { CatchOrigin } from './petHandoff'
 
 // Window inside the blank card, relative to each 308px cell. Keep the
 // illustration's fingers and frame in front of the photograph.
@@ -13,6 +14,8 @@ export const windows = {
   study: [119, 169, 70, 46], beam: [130, 164, 70, 46],
 } as const
 type CatchPose = keyof typeof windows
+export const FLIGHT_MS = 480
+type Catch = { id: string; practice: CatchPractice; from?: CatchOrigin; extraFor?: string; sequence: number }
 const catchBeats: Record<CatchPractice, [CatchPose, number][]> = {
   first: [['caught', 200], ['wobble', 280], ['plop', 460], ['dazed', 510], ['examine', 750], ['proud', 660]],
   balance: [['caught', 200], ['wobble', 280], ['cuddle', 570], ['beam', 690]],
@@ -25,31 +28,54 @@ const faces: Record<PetMood, [PetPose, CatchPose]> = {
 }
 
 export function usePetExpression(chatting: boolean, held: string | undefined, mood: PetMood, offering: boolean,
-  resting: boolean) {
+  resting: boolean, linked?: string) {
   // Reopening a pinned draft or peeking at a card also sets held. Only a real
   // drop teaches her the skill, even if the next drop is the very same card.
-  const [drop, setDrop] = React.useState<{ id: string; practice: CatchPractice }>()
-  const recordPetCatch = React.useCallback((id: string) => {
-    setDrop({ id, practice: learnToCatch() })
+  const [drop, setDrop] = React.useState<Catch>()
+  const sequence = React.useRef(0)
+  const recordPetCatch = React.useCallback((id: string, from?: CatchOrigin, extraFor?: string) => {
+    setDrop({ id, practice: learnToCatch(), from, extraFor, sequence: ++sequence.current })
   }, [])
-  const [catching, setCatching] = React.useState<CatchPose>()
+  const [catching, setCatching] = React.useState<CatchPose | 'flight'>()
+  const active = drop && (drop.extraFor ? chatting && linked === drop.extraFor : drop.id === held)
   React.useLayoutEffect(() => {
     if (!drop) return
-    if (drop.id !== held) { setCatching(undefined); setDrop(undefined); return }
+    if (!active) { setCatching(undefined); setDrop(undefined); return }
     const motion = window.matchMedia('(prefers-reduced-motion: reduce)')
     let timer = 0
+    const finish = () => {
+      window.clearTimeout(timer)
+      setCatching(undefined)
+      if (drop.extraFor) setDrop(undefined)
+    }
     const play = (step: number) => {
       const beat = catchBeats[drop.practice][step]
-      if (!beat || motion.matches) { setCatching(undefined); return }
+      if (!beat || motion.matches) { finish(); return }
       setCatching(beat[0])
       timer = window.setTimeout(() => play(step + 1), beat[1])
     }
-    play(0)
-    return () => window.clearTimeout(timer)
-  }, [drop, held])
+    if (motion.matches) {
+      if (drop.extraFor) {
+        setCatching('cuddle')
+        timer = window.setTimeout(finish, 1100)
+      } else finish()
+    } else if (drop.from) {
+      setCatching('flight')
+      timer = window.setTimeout(() => play(0), FLIGHT_MS)
+    } else play(0)
+    motion.addEventListener('change', finish)
+    return () => {
+      window.clearTimeout(timer)
+      motion.removeEventListener('change', finish)
+    }
+  }, [drop, active])
+  const catchingCard = active && catching && !offering ? drop : undefined
   const expression: PetPose | undefined = offering ? 'brace'
-    : held && catching ? catching
+    : catchingCard ? (catching === 'flight' ? 'brace' : catching)
     : !resting ? undefined
     : held ? faces[mood][1] : chatting ? faces[mood][0] : undefined
-  return { expression, recordPetCatch, practice: drop?.id === held ? drop?.practice : undefined }
+  return {
+    expression, recordPetCatch, activeDrop: active ? drop : undefined,
+    catchingCard, flight: catching === 'flight' ? catchingCard?.from : undefined,
+  }
 }

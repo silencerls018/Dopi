@@ -17,7 +17,7 @@ export function assistantThinking() {
 }
 
 export function watchPetScene(host: HTMLElement, refresh: (state: PetSceneState) => void, gripping: () => boolean,
-  react: (event: Reaction, nodeId?: string) => boolean | void) {
+  react: (event: Reaction, node: GenerationCanvasNode, age: number) => boolean | void) {
   let timer = 0, previous: PetSceneState | undefined
   let notification = 0
   const pending = new Map<string, GenerationCanvasNode>()
@@ -85,7 +85,8 @@ export function watchPetScene(host: HTMLElement, refresh: (state: PetSceneState)
     const { projectId, activeCanvasId } = useProjectCanvasStore.getState()
     // A long bite may outlast the normal delivery window. Keep just the
     // current batch, skip layout reads while chewing, and revalidate after.
-    let expires = Date.now() + 10000
+    const started = Date.now()
+    let expires = started + 10000
     let waitedForBite = false
     let missedPaints = 0
     const deliver = () => {
@@ -113,7 +114,7 @@ export function watchPetScene(host: HTMLElement, refresh: (state: PetSceneState)
         // visible result delayed by user activity needs the longer grace.
         if (node) {
           missedPaints = 0
-          if (react(node.status === 'success' ? 'done' : 'error', node.id) !== false) return clearPending()
+          if (react(node.status === 'success' ? 'done' : 'error', node, Date.now() - started) !== false) return clearPending()
         } else if (++missedPaints >= 3) return clearPending()
       }
       notification = window.setTimeout(deliver, 350)

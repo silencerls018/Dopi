@@ -1,7 +1,10 @@
 import React from 'react'
 import { useTranslation } from 'react-i18next'
 import { EditorContent, type Editor, type JSONContent } from '@tiptap/react'
-import { findPassage, useScriptReturn } from './scriptLinks'
+import { withEditedScript } from './scriptStructure'
+import { registerWriterEditor } from './writer/writerEdit'
+import { IconScissors } from '@tabler/icons-react'
+import { findPassage, indexScript, useScriptReturn } from './scriptLinks'
 import { getDesktopActiveProjectId } from '../../desktop/activeProject'
 import { toast } from '../../ui/toast'
 import SelectionGeneratePopover from './SelectionGeneratePopover'
@@ -54,7 +57,7 @@ function ToolbarDivider(): JSX.Element {
   return <div className="w-px h-[18px] bg-workbench-border mx-1" aria-hidden="true" />
 }
 
-function WorkbenchEditorToolbar({ editor }: { editor: Editor | null }): JSX.Element {
+function WorkbenchEditorToolbar({ editor, split }: { editor: Editor | null; split?: () => void }): JSX.Element {
   const { t } = useTranslation()
   const actions = buildRichTextActions(editor)
   if (actions.length === 0) {
@@ -90,6 +93,8 @@ function WorkbenchEditorToolbar({ editor }: { editor: Editor | null }): JSX.Elem
           ))}
         </React.Fragment>
       ))}
+      {split && <WorkbenchIconButton className="scene-split" label={t('creationAi.studio.split')}
+        onMouseDown={event => event.preventDefault()} onClick={split} icon={<IconScissors size={16}/>} />}
       <div className="flex-1" aria-hidden="true" />
       {rightGroup.map((action) => (
         <ToolbarButton key={action.id} action={action} />
@@ -98,7 +103,9 @@ function WorkbenchEditorToolbar({ editor }: { editor: Editor | null }): JSX.Elem
   )
 }
 
-export default function WorkbenchEditor({ scene = null, startWriting = false }: { scene?: ScriptScene | null; startWriting?: boolean }): JSX.Element {
+export default function WorkbenchEditor({ scene = null, startWriting = false, onSplit, onAsk }: {
+  scene?: ScriptScene | null; startWriting?: boolean; onSplit?: (line: number) => void; onAsk?: () => void
+}): JSX.Element {
   const { t } = useTranslation()
   const workbenchDocument = useWorkbenchStore((state) => state.workbenchDocument)
   const setWorkbenchDocument = useWorkbenchStore((state) => state.setWorkbenchDocument)
@@ -115,21 +122,16 @@ export default function WorkbenchEditor({ scene = null, startWriting = false }: 
 
   const editorContent = React.useMemo(() => {
     if (!scene) return normalizeWorkbenchContentJson(workbenchDocument.contentJson) as JSONContent
-    return readScriptSceneContent(workbenchDocument.contentJson, scene)
-  }, [scene, workbenchDocument.contentJson])
+    return readScriptSceneContent(workbenchDocument.contentJson, scene, workbenchDocument.sceneBreaks)
+  }, [scene, workbenchDocument.contentJson, workbenchDocument.sceneBreaks])
 
   const handleChange = React.useCallback(
     (contentJson: JSONContent) => {
       const currentDocument = workbenchDocumentRef.current
-      if (!scene) {
-        setWorkbenchDocument({ ...currentDocument, contentJson, updatedAt: Date.now() })
-        return
-      }
-      setWorkbenchDocument({
-        ...currentDocument,
-        contentJson: replaceScriptSceneContent(currentDocument.contentJson, scene, contentJson),
-        updatedAt: Date.now(),
-      })
+      const next = scene ? replaceScriptSceneContent(currentDocument.contentJson, scene, contentJson, currentDocument.sceneBreaks) : contentJson
+      const updated = withEditedScript(currentDocument, next)
+      workbenchDocumentRef.current = updated
+      setWorkbenchDocument(updated)
     },
     [scene, setWorkbenchDocument],
   )
@@ -159,6 +161,7 @@ export default function WorkbenchEditor({ scene = null, startWriting = false }: 
     onSelectionChange: handleSelectionChange,
   })
 
+  React.useEffect(() => registerWriterEditor(editor), [editor])
   const request = useScriptReturn(s => s.request)
   React.useEffect(() => {
     if (!isEditorReady(editor) || !startWriting || request) return
@@ -170,7 +173,7 @@ export default function WorkbenchEditor({ scene = null, startWriting = false }: 
     const frame = requestAnimationFrame(() => {
       if (editor.isDestroyed || request !== useScriptReturn.getState().request) return
       useScriptReturn.setState({ request: null })
-      const match = findPassage(editor.state.doc, request.link)
+      const match = findPassage(editor.state.doc, request.link, scene?.code)
       if (!match) {
         toast(t('creationAi.studio.missing'), 'warning')
         return
@@ -186,6 +189,14 @@ export default function WorkbenchEditor({ scene = null, startWriting = false }: 
   React.useEffect(() => {
     const handleFocusScene = (event: Event): void => {
       if (!isEditorReady(editor)) return
+      const line = (event as CustomEvent<{ line?: number }>).detail?.line
+      if (line !== undefined && Number.isSafeInteger(line) && line >= 0) {
+        const { text, spans } = indexScript(editor.state.doc)
+        const offset = line === 0 ? 0 : text.split('\n').slice(0, line).join('\n').length + 1
+        const hit = spans.find(item => item.start <= offset && item.start + item.length > offset)
+        if (hit) editor.chain().focus().setTextSelection(hit.pos + offset - hit.start).scrollIntoView().run()
+        return
+      }
       const heading = (event as CustomEvent<{ heading?: string }>).detail?.heading?.trim()
       if (!heading) return
       let targetPosition: number | null = null
@@ -259,10 +270,19 @@ export default function WorkbenchEditor({ scene = null, startWriting = false }: 
       onKeyDown={(event) => event.stopPropagation()}
       onKeyUp={(event) => event.stopPropagation()}
     >
-      <WorkbenchEditorToolbar editor={editor} />
+      <WorkbenchEditorToolbar editor={editor} split={onSplit && editor ? () => {
+        const { text, spans } = indexScript(editor.state.doc)
+        const cursor = editor.state.selection.from
+        const hit = spans.find(item => item.pos + item.length >= cursor)
+        if (!hit) { onSplit(-1); return }
+        const point = hit.start + Math.max(0, cursor - hit.pos)
+        const leading = scene ? 0 : text.slice(0, text.length - text.trimStart().length).split('\n').length - 1
+        onSplit((scene?.startLine ?? 0) + text.slice(0, point).split('\n').length - 1 - leading)
+      } : undefined} />
       <SelectionGeneratePopover
         editor={editor}
         sceneCode={scene?.code}
+        onAsk={onAsk}
         selectedText={selectionState.text}
         selectionVersion={selectionState.version}
         onCreated={clearSelectionText}

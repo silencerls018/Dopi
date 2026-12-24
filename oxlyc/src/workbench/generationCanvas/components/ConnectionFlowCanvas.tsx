@@ -136,6 +136,6 @@ function LightSurface({ tracks, onFrame, highlight, preview, style, color, speed
   }, [preview, onFrame, rasterRef])
 
   if (rasterRef) return null
-  return <canvas ref={canvasRef} aria-hidden="true" className={preview ? 'appearance-links__flow' : 'generation-canvas-v2__edge-flow'}
+  return <canvas ref={canvasRef} data-connection-flow={style} aria-hidden="true" className={preview ? 'appearance-links__flow' : 'generation-canvas-v2__edge-flow'}
     style={{ color: color === 'white' ? 'light-dark(#506f9c, #bbdaff)' : highlight }} />
 }

@@ -2,42 +2,27 @@ import { useLayoutEffect, useRef, useState, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
 import { filmOffset, filmTimes, paintStrike } from './cinematicPlasma'
 import { phaseFor } from './connectionFlow'
-import { FilmKitten } from './pet/FilmKitten'
-import type { PlasmaPose } from './pet/usePetPlasma'
-import { distance, moving, petPanels } from './pet/petStage'
-import type { PetPoint as Point, PetRect } from './pet/petPaths'
-import { catPerch, leap, leapDuration, nodeContact, petContact, type Contact, type Conductor, type Perch, type WirePoint } from './plasmaInteraction'
+import { moving, petPanels } from './pet/petStage'
+import { nodeContact, petContact, type Contact, type Conductor, type WirePoint } from './plasmaInteraction'
 
 type Mount = { stage: HTMLElement; host: HTMLElement; layer: HTMLElement }
-type Pose = 'rest' | 'startled' | 'jump' | 'cuddle'
-type Cue = PlasmaPose | 'idle'
-type Intent = 'cat' | 'pet' | 'return' | SVGPathElement
+type Intent = 'pet' | 'cat' | SVGPathElement
+const restingKitten = '[data-kitten]:not([hidden]):is([data-scene="node"], [data-scene="wire"], [data-scene="sleep"]):not([data-pose="jump"])'
 const hit = '.generation-canvas-v2__edge-hit'
 const conductors = '.generation-canvas-v2-node[data-node-id], .canvas-node-sticker[data-sticker-id], .generation-canvas-v2__group-box-label'
-const controls = [
-  '[data-canvas-node-title]', '[data-node-floating-toolbar]', '[data-shot-blocking-entry]', '[data-inline-composer]', '[data-expanded-node-prompt]',
-  '.generation-canvas-v2__selection-toolbar', '.generation-canvas-v2__navigation-stack', '.generation-canvas-v2__zoom-bar',
-  '.generation-canvas-v2__minimap', '.canvas-category-strip', '.canvas-scene-switcher', petPanels,
-].join(',')
-// The belly settles on the rim with the paws hanging four pixels below.
-// The upright pose has its weight on the feet instead.
-const restLift = 12
-const homeOf = (p: Point) => ({ x: p.x, y: p.y - restLift })
 const ready = '[data-static-ready="true"]'
 const pause = moving + ', [data-dense-overview="true"], [data-sticker-mode="true"]'
 const local = (box: DOMRect, scale: number, x: number, y: number) => ({ x: (x - box.left) / scale, y: (y - box.top) / scale })
 
 // Hit paths already describe the live editor geometry, including anchors on
 // non-image cards. Sample a bounded set on layout changes and on interaction,
-// never in the kitten's animation loop.
+// never in the discharge animation loop.
 function measure({ stage, host, layer }: Mount, only?: SVGPathElement) {
   const box = host.getBoundingClientRect()
   const scale = box.width / host.clientWidth || 1
   const width = host.clientWidth, height = host.clientHeight
   const points: WirePoint[] = []
   const cards: Conductor[] = []
-  const nodes = new Map<string, HTMLElement>()
-  const obstacles: PetRect[] = []
   const raster = layer.querySelector<HTMLCanvasElement>('canvas[data-connection-style="plasmaFilm"]')
   const paths = only ? [only] : layer.querySelectorAll<SVGPathElement>(hit)
   let inspected = 0
@@ -89,24 +74,14 @@ function measure({ stage, host, layer }: Mount, only?: SVGPathElement) {
     const a = local(box, scale, rect.left, rect.top), b = local(box, scale, rect.right, rect.bottom)
     const id = el.dataset.nodeId ?? (el.dataset.stickerId ? 'sticker:' + el.dataset.stickerId
       : 'group:' + el.closest<HTMLElement>('[data-group-id]')?.dataset.groupId)
-    cards.push({ id, left: a.x, top: a.y, right: b.x, bottom: b.y, accent: !el.dataset.nodeId })
-    if (el.dataset.nodeId) nodes.set(id, el)
+    cards.push({ id, left: a.x, top: a.y, right: b.x, bottom: b.y })
     if (cards.length >= 100) break
-  }
-  if (!only && host.querySelector('[data-canvas-pet]')) {
-    for (const el of host.querySelectorAll<HTMLElement>(controls)) {
-      const rect = el.getBoundingClientRect()
-      if (!rect.width || !rect.height || rect.right <= box.left || rect.left >= box.right || rect.bottom <= box.top || rect.top >= box.bottom) continue
-      const a = local(box, scale, rect.left, rect.top), b = local(box, scale, rect.right, rect.bottom)
-      obstacles.push({ left: a.x, top: a.y, right: b.x, bottom: b.y })
-      if (obstacles.length >= 150) break
-    }
   }
   const center = (element: Element) => {
     const rect = element.getBoundingClientRect()
     return local(box, scale, rect.left + rect.width / 2, rect.top + rect.height / 2)
   }
-  return { box, scale, width, height, points, cards, center, nodes, obstacles }
+  return { box, scale, points, cards, center }
 }
 
 // Paint a small transparent patch, below the actual nodes and the pet. A
@@ -114,7 +89,7 @@ function measure({ stage, host, layer }: Mount, only?: SVGPathElement) {
 function strike(canvas: HTMLCanvasElement, layer: HTMLElement, contact: Contact, box: DOMRect, scale: number) {
   const ink = canvas.getContext('2d')
   if (!ink) return
-  const { from, via, to, kind, id } = contact
+  const { from, to, kind, id } = contact
   const rect = layer.getBoundingClientRect()
   const zoom = rect.width / layer.offsetWidth
   if (!(zoom > 0)) return
@@ -148,8 +123,7 @@ function strike(canvas: HTMLCanvasElement, layer: HTMLElement, contact: Contact,
     if (ms - last >= 30) {
       last = ms
       ink.clearRect(x, y, w, h)
-      paintStrike(ink, from.follow?.() ?? from, via ?? to, seed, dark, .97, ms * .0017)
-      if (via) paintStrike(ink, via, to, (seed + .41) % 1, dark, .88, ms * .0017)
+      paintStrike(ink, from.follow?.() ?? from, to, seed, dark, .97, ms * .0017)
       ink.fillStyle = glint
       ink.fillRect(to.x - 22, to.y - 22, 44, 44)
     }
@@ -160,44 +134,24 @@ function strike(canvas: HTMLCanvasElement, layer: HTMLElement, contact: Contact,
   return flash
 }
 
-const position = (p: Point, flip: boolean, turn = 0, size = 1) =>
-  `translate3d(${p.x - 26}px,${p.y - 26}px,0) rotate(${turn}rad) scale(${flip ? -size : size},${size})`
-
-function attach(mount: Mount, canvas: HTMLCanvasElement, cat: HTMLDivElement, pose: (next: Pose) => void) {
+function attach(mount: Mount, canvas: HTMLCanvasElement) {
   const { host, stage, layer } = mount
   const controller = new AbortController()
   const { signal } = controller
   const start = performance.now()
-  let catAt = start + 2150, petAt = start + 6000, nodeAt = start + 810
-  let sparked = false
+  let petAt = start + 6000, nodeAt = start + 810, catAt = start + 12000
   let timer = 0, hoverTimer = 0, hover: Intent | undefined, last = -Infinity
-  let actor: HTMLElement | undefined, perch: Perch | undefined
-  let seat: HTMLElement | undefined
-  let facingRight = false
-  let flash: Animation | undefined, flight: Animation | undefined
-  let busy = false, disposed = false, origin: DOMRect | undefined, ratio = 1
-  const cue = (value: Cue) => actor?.dispatchEvent(new CustomEvent('dopi:plasma-pet', { detail: { pose: value } }))
+  let actor: HTMLElement | undefined
+  let companion = host.querySelector<HTMLElement>('[data-kitten]')
+  let flash: Animation | undefined
+  let busy = false, disposed = false
+  const cue = (pose: 'spark' | 'idle') => actor?.dispatchEvent(new CustomEvent('dopi:plasma-pet', { detail: { pose } }))
   const blocked = () => document.hidden || !stage.isConnected || stage.matches(pause) ||
     !!layer.querySelector('.generation-canvas-v2__nodes[data-tidying="true"]') ||
     !!host.closest('[aria-hidden="true"], [hidden], [data-media-preview-open="true"]')
   const reaction = new MutationObserver(() => {
     if (actor && !actor.matches(ready)) changed()
   })
-  // A walk, a handoff or a working pose can end between two idle scans.
-  // Catch the first free moment without polling or interrupting the pet.
-  const waiting = new MutationObserver(records => {
-    const pet = records[0]?.target
-    if (!busy && pet instanceof HTMLElement && pet.matches(ready) && !blocked() && performance.now() >= catAt) schedule(80)
-  })
-  const anchor = new MutationObserver(changed)
-  function hideCat() {
-    anchor.disconnect()
-    waiting.disconnect()
-    seat = undefined
-    cat.hidden = true
-    delete cat.dataset.plasmaCat
-    delete cat.dataset.plasmaPerch
-  }
   function schedule(ms: number, callback: () => void = scan) {
     window.clearTimeout(timer)
     if (!disposed) timer = window.setTimeout(callback, ms)
@@ -214,159 +168,41 @@ function attach(mount: Mount, canvas: HTMLCanvasElement, cat: HTMLDivElement, po
     window.clearTimeout(hoverTimer)
     reaction.disconnect()
     stopFlash()
-    flight?.cancel()
-    flight = undefined
-    if (busy) cue('idle')
+    cue('idle')
     busy = false
     actor = undefined
-    hideCat()
     hover = undefined
   }
   function changed() {
     reset()
     if (!blocked()) schedule(125)
   }
-  function show(at: Point, direction: boolean, state: Pose, returning = false) {
-    facingRight = direction
-    const transform = position(state === 'startled' ? { ...at, y: at.y + restLift - 21 } : at, direction)
-    const name = returning ? 'return' : state
-    if (cat.style.transform !== transform) cat.style.transform = transform
-    if (cat.dataset.plasmaCat !== name) { cat.dataset.plasmaCat = name; pose(state) }
-    if (cat.hidden) cat.hidden = false
-    if (perch && state !== 'jump') cat.dataset.plasmaPerch = perch.id
-    else delete cat.dataset.plasmaPerch
-  }
-  // Track just the supporting element while the camera is moving. Reading
-  // its rendered width also covers a change of node type or scale.
-  function followCamera() {
-    if (!seat?.isConnected || !origin || !perch || actor || cat.hidden || cat.dataset.plasmaCat !== 'rest' || document.hidden) return false
-    const rect = seat.getBoundingClientRect()
-    const p = local(origin, ratio, rect.left + rect.width * perch.fraction, rect.top)
-    if (Math.min(perch.fraction, 1 - perch.fraction) * rect.width / ratio < 26 ||
-      p.x < 26 || p.x > host.clientWidth - 26 || p.y < 40 || p.y > host.clientHeight) return false
-    perch.x = p.x
-    perch.y = p.y
-    cat.style.transform = position(homeOf(perch), facingRight)
-    if (flash) stopFlash()
-    busy = false
-    window.clearTimeout(hoverTimer)
-    hover = undefined
-    schedule(100)
-    return true
-  }
-  function involve(pet: HTMLElement) {
-    actor = pet
-    reaction.observe(pet, { attributeFilter: ['data-static-ready'] })
-  }
-  function finish() {
-    reaction.disconnect()
-    cue('idle')
-    actor = undefined
-    busy = false
-  }
-  function jump(from: Point, to: Point, returning: boolean, done: () => void) {
-    const right = to.x > from.x
-    show(from, right, 'jump', returning)
-    const duration = leapDuration(from, to)
-    const frames = Array.from({ length: 25 }, (_, i) => {
-      const t = i / 24, p = leap(from, to, t)
-      const size = .82 + Math.sin(Math.PI * t) * .27
-      return { transform: position(p, right, p.turn, size) }
-    })
-    flight = cat.animate(frames, { duration, fill: 'forwards' })
-    const current = flight
-    current.onfinish = () => {
-      if (current !== flight) return
-      current.cancel()
-      flight = undefined
-      done()
-    }
-  }
-  function cuddle(pet: HTMLElement, home: Point, center: (el: Element) => Point) {
-    involve(pet)
-    const palm = () => {
-      const hands = pet.querySelector('[data-cat-cradle]')
-      return hands && pet.matches(ready) && pet.isConnected && !blocked() ? center(hands) : null
-    }
-    function release() {
-      const arms = palm()
-      if (!arms || !seat?.isConnected) return changed()
-      cue('release')
-      jump(arms, home, true, () => {
-        if (!seat?.isConnected) return changed()
-        show(home, arms.x > home.x, 'rest')
-        finish()
-        // On landing, charge can jump back from the line to a nearby hand.
-        // Check before the actor resumes her next outing. Later encounters
-        // vary, and respect the independent pet cooldown.
-        const now = performance.now()
-        if (now >= petAt && (!sparked || Math.random() < .48)) scan('return')
-        else {
-          if (now >= petAt) petAt = now + 28000
-          schedule(850)
-        }
-      })
-    }
-    function caught() {
-      if (!palm()) return changed()
-      cat.hidden = true
-      delete cat.dataset.plasmaCat
-      cue('catch')
-      schedule(560, () => {
-        if (!palm()) return changed()
-        cue('stroke')
-        schedule(2400, release)
-      })
-    }
-    cue('reach')
-    schedule(325, () => {
-      const target = palm()
-      if (!target) return changed()
-      jump(home, target, false, caught)
-    })
-  }
   function scan(intent?: Intent) {
     if (busy || blocked()) return
     const now = performance.now()
     const field = measure(mount, intent instanceof SVGPathElement ? intent : undefined)
     if (!field) {
-      if (!(intent instanceof SVGPathElement)) { hideCat(); perch = undefined }
       schedule(2500)
       return
     }
     const { points, cards, center, box, scale } = field
-    origin = box
-    ratio = scale
     const pet = host.querySelector<HTMLElement>('[data-pet-layer]:not([hidden]):not([inert]) [data-canvas-pet]')
-    const friend = pet && center(pet)
     const available = pet?.matches(ready) && !host.querySelector(petPanels)
-    if (!(intent instanceof SVGPathElement)) {
-      waiting.disconnect()
-      perch = friend ? catPerch(points, cards, friend, field, perch) : undefined
-      const node = perch && field.nodes.get(perch.id)
-      if (node && perch && friend) {
-        if (node !== seat) {
-          anchor.disconnect()
-          seat = node
-          anchor.observe(node, { attributeFilter: ['style', 'data-node-id', 'data-selected', 'hidden'] })
-        }
-        if (!available && pet && perch.contact) waiting.observe(pet, { attributeFilter: ['data-static-ready'] })
-        show(homeOf(perch), friend.x > perch.x, 'rest')
-      } else hideCat()
-    }
     let contact: Contact | undefined
-    if (perch?.contact && friend && (intent === 'cat' || (!intent && available && now >= catAt))) {
-      contact = perch.contact
-    } else if ((!intent || intent === 'pet' || intent === 'return') && available && friend && (intent || now >= petAt)) {
-      contact = petContact(points, friend, intent === 'pet' ? 360 : intent === 'return' ? 300 : 210)
+    if (pet && available && (intent === 'pet' || (!intent && now >= petAt))) {
+      contact = petContact(points, center(pet), intent === 'pet' ? 360 : 210)
       if (!contact) petAt = now + 3200
     }
+    // The independent garden companion can still react to a nearby bolt.
+    // This layer only borrows its current position, never owns the animal.
+    const kitten = available && !contact && (intent === 'cat' || (!intent && now >= catAt)) &&
+      companion?.matches(restingKitten) ? companion : null
+    if (kitten) contact = petContact(points, center(kitten), intent === 'cat' ? 300 : 160, 'cat')
     if (!contact && (intent instanceof SVGPathElement || now >= nodeAt)) contact = nodeContact(points, cards, Math.random() < .5 ? -1 : 1)
     if (!contact || now - last < 1150) {
       if (nodeAt < now && !contact) nodeAt = now + 4800
       if (!available) petAt = Math.max(petAt, now + 3100)
-      const nextCat = perch?.contact && (available || now < catAt) ? catAt : Infinity
-      const next = Math.min(nodeAt, nextCat, pet ? petAt : Infinity)
+      const next = Math.min(nodeAt, pet ? petAt : Infinity)
       schedule(Math.max(450, Math.min(3600, next - now)))
       return
     }
@@ -375,39 +211,38 @@ function attach(mount: Mount, canvas: HTMLCanvasElement, cat: HTMLDivElement, po
     nodeAt = now + 5300 + Math.random() * 3800
     flash = strike(canvas, layer, contact, box, scale)
     if (flash) flash.onfinish = stopFlash
+    if (contact.kind === 'cat' && kitten) {
+      catAt = now + 65000 + Math.random() * 55000
+      kitten.dispatchEvent(new Event('dopi:kitten-spark'))
+    }
     if (contact.kind === 'pet' && pet) {
-      sparked = true
       petAt = now + 55000 + Math.random() * 35000
-      involve(pet)
+      actor = pet
+      reaction.observe(pet, { attributeFilter: ['data-static-ready'] })
       cue('spark')
     }
-    if (contact.kind === 'cat' && perch && pet && friend) {
-      const home = homeOf(perch)
-      show(home, friend.x > home.x, 'startled')
-      catAt = now + 65000 + Math.random() * 55000
-      if (available) return cuddle(pet, home, center)
-      flight = cat.animate([{ translate: '0 0' }, { translate: '0 -16px' }, { translate: '0 0' }], { duration: 440 })
-    }
     schedule(680, () => {
-      finish()
+      reaction.disconnect()
+      cue('idle')
+      actor = undefined
+      busy = false
       scan()
     })
   }
   function pointer(event: PointerEvent) {
-    if (event.buttons || event.pointerType === 'touch' || !origin || actor) return
+    if (event.buttons || event.pointerType === 'touch' || actor) return
     const target = event.target
     if (!(target instanceof Element)) return
-    const p = local(origin, ratio, event.clientX, event.clientY)
-    const intent = !cat.hidden && perch && distance(p, homeOf(perch)) < 26 ? 'cat'
-      : target.closest('[data-canvas-pet]') ? 'pet'
-        : target instanceof SVGPathElement && target.matches(hit) ? target : undefined
+    const kitten = companion?.matches(restingKitten) ? companion.getBoundingClientRect() : undefined
+    const overKitten = kitten && event.clientX >= kitten.left && event.clientX <= kitten.right &&
+      event.clientY >= kitten.top && event.clientY <= kitten.bottom
+    const intent = target.closest('[data-canvas-pet]') ? 'pet' : overKitten ? 'cat'
+      : target instanceof SVGPathElement && target.matches(hit) ? target : undefined
     if (intent === hover) return
     hover = intent
     window.clearTimeout(hoverTimer)
     if (intent) hoverTimer = window.setTimeout(() => scan(intent), Math.max(230, last + 1170 - performance.now()))
   }
-  // Limit node observation to the seat's own geometry and selection.
-  // Progress, video and icon updates inside the card should not interrupt a leap.
   const graph = new MutationObserver(changed)
   function observeEdges() {
     graph.disconnect()
@@ -416,14 +251,12 @@ function attach(mount: Mount, canvas: HTMLCanvasElement, cat: HTMLDivElement, po
   }
   observeEdges()
   const scene = new MutationObserver(records => {
-    if (records.every(record => record.type === 'attributes' &&
-      (record.target === layer || (record.target === stage &&
-        ['data-panning', 'data-viewport-moving', 'data-space-pan'].includes(record.attributeName ?? '')))) && followCamera()) return
     for (const record of records) {
       if (record.target === stage && record.attributeName === 'data-dragging' && !stage.matches(pause)) {
         nodeAt = Math.min(nodeAt, performance.now() + 310)
       }
       if (record.target === layer && record.type === 'childList') observeEdges()
+      if (record.target === host && record.type === 'childList') companion = host.querySelector<HTMLElement>('[data-kitten]')
     }
     changed()
   })
@@ -459,9 +292,7 @@ function attach(mount: Mount, canvas: HTMLCanvasElement, cat: HTMLDivElement, po
 
 export function PlasmaScene({ stageRef }: { stageRef: RefObject<HTMLDivElement> }) {
   const [mount, setMount] = useState<Mount>()
-  const [pose, setPose] = useState<Pose>('rest')
   const canvas = useRef<HTMLCanvasElement>(null)
-  const kitten = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {
     const stage = stageRef.current
     const host = stage?.closest<HTMLElement>('.workbench-generation__canvas') ?? stage
@@ -469,16 +300,9 @@ export function PlasmaScene({ stageRef }: { stageRef: RefObject<HTMLDivElement> 
     if (stage && host && layer) setMount({ stage, host, layer })
   }, [stageRef])
   useLayoutEffect(() => {
-    if (mount && canvas.current && kitten.current) return attach(mount, canvas.current, kitten.current, setPose)
+    if (mount && canvas.current) return attach(mount, canvas.current)
   }, [mount])
   if (!mount) return null
-  return <>
-    {createPortal(<canvas ref={canvas} hidden aria-hidden="true" width={1} height={1}
-      style={{ position: 'absolute', left: 0, top: 0, transformOrigin: '0 0', zIndex: 2, pointerEvents: 'none' }} />, mount.layer)}
-    {createPortal(<div ref={kitten} hidden aria-hidden="true"
-      style={{ position: 'absolute', left: 0, top: 0, width: 52, height: 52, zIndex: 15,
-        filter: 'drop-shadow(0 2px 3px #14132d66)', pointerEvents: 'none' }}>
-      <FilmKitten pose={pose} />
-    </div>, mount.host)}
-  </>
+  return createPortal(<canvas ref={canvas} hidden aria-hidden="true" width={1} height={1}
+    style={{ position: 'absolute', left: 0, top: 0, transformOrigin: '0 0', zIndex: 2, pointerEvents: 'none' }} />, mount.layer)
 }

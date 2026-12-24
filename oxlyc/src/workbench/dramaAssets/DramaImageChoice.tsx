@@ -21,7 +21,7 @@ type Props = {
   pressed: boolean
   disabled: boolean
   choose: () => void
-  onProvisional: (image?: DramaImageRef) => void
+  onClearProvisional: (image: DramaImageRef) => void
   onRemove: (image: DramaImageRef) => Promise<void | boolean>
   action: string
   asset: DramaAsset
@@ -38,7 +38,7 @@ export function DramaImageChoice(props: Props) {
   return <ImageChoice key={JSON.stringify([props.session.projectId, props.choice.image.url])} {...props} />
 }
 
-function ImageChoice({ choice, pressed, disabled, choose, onProvisional, onRemove, action, asset, session, record, onUse, turnaround, canvasTarget }: Props) {
+function ImageChoice({ choice, pressed, disabled, choose, onClearProvisional, onRemove, action, asset, session, record, onUse, turnaround, canvasTarget }: Props) {
   const { image, name, role, current } = choice
   const [picture, setPicture] = useState<'loading' | 'ready' | 'missing' | 'searching' | 'not-found' | 'failed'>('loading')
   const file = parseOxlycLocalAssetUrl(image.url)
@@ -86,7 +86,7 @@ function ImageChoice({ choice, pressed, disabled, choose, onProvisional, onRemov
   const removalNoteId = useId()
   const removalIssue = role !== 'selected' ? dramaCandidateRemovalIssue(record, image) : undefined
   const removalNote = removalIssue || (role === 'provisional'
-    ? record?.selected ? '移除暂用图后，视频将恢复使用定稿图。' : '移除后，可重新选择视频暂用图。' : undefined)
+    ? record?.selected ? '移除暂用图后，视频将恢复使用定稿图。' : '移除这张图也会取消暂用。' : undefined)
   const characterRecord = asset.category === 'character' ? record : undefined
   const sources = characterRecord?.turnaroundSources
   const isTurnaround = Boolean(sources?.[image.mediaKey])
@@ -114,6 +114,10 @@ function ImageChoice({ choice, pressed, disabled, choose, onProvisional, onRemov
     </DramaPreviewImage>}
     <div className="drama-choice-caption"><strong>{name}</strong>
       {badge && <small className="drama-choice-badge">{badge}</small>}
+      {role === 'provisional' && <button type="button" className="drama-choice-restore" disabled={disabled}
+        onClick={() => onClearProvisional(image)} title="取消视频暂用，保留这张候选图">
+        {record?.selected ? '恢复用定稿' : '取消暂用'}
+      </button>}
     </div>
     <div className="drama-choice-actions">
       <button type="button" className="drama-choice-select" disabled={disabled || (!ready && action !== '已选待保存')} onClick={choose}
@@ -123,12 +127,6 @@ function ImageChoice({ choice, pressed, disabled, choose, onProvisional, onRemov
       {canShowTurnaround && <button type="button" className="primary drama-choice-turnaround"
         disabled={disabled || !ready || !!turnaround.blockedReason} title={turnaround.blockedReason ?? '用这张定稿底图生成角色的正面、侧面和背面'}
         onClick={() => turnaround.open(base)}><IconColumns3 size={15} aria-hidden="true" />生成三视图</button>}
-      {!isTurnaround && !formal && !(canShowTurnaround && current && role === 'selected') && <button type="button" className="drama-choice-temporary"
-        disabled={disabled || (current && role === 'selected') || (!ready && role !== 'provisional')}
-        onClick={() => onProvisional(role === 'provisional' ? undefined : image)}
-        title="暂用图以资产正式名称供给视频节点">
-        {role === 'provisional' ? '取消暂用' : role === 'selected' ? (current ? '使用定稿中' : '恢复用定稿') : '暂用此图'}
-      </button>}
       <button type="button" className="drama-choice-canvas" disabled={placing || removing || !ready || !!placementIssue}
         aria-label={name + ' · 添加到当前画布'} title={placementIssue ?? ('目标画布：' + canvasTarget?.name)}
         onClick={placeImage}><IconPhotoPlus size={15} aria-hidden="true" />添加到当前画布</button>

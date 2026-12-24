@@ -48,14 +48,13 @@ export default function PromptDocumentPreview({ value, references, placeholder }
   value: string; references: PromptMentionReference[]; placeholder: string
 }): JSX.Element {
   const sectionRules = useVideoPromptSectionRules()
-  const compactRules = useVideoPromptSectionRules('compact')
   const colorRules = usePromptTextColorRules()
   const state = React.useMemo(() => EditorState.create({
     doc: schema.nodeFromJSON(promptToContent(value, references)),
     plugins: [createVideoPromptHeadingHighlightPlugin(), createPromptTextColorHighlightPlugin('generation')],
   // Shared plugins read the current rules internally; these snapshots invalidate the static view.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }), [value, references, sectionRules, compactRules, colorRules])
+  }), [value, references, sectionRules, colorRules])
   const heading = videoPromptHeadingHighlightPluginKey.getState(state)
   const decorations = [...(heading?.decorations.find() ?? []), ...(promptTextColorHighlightPluginKey.getState(state)?.find() ?? [])]
   const paragraphs: React.ReactNode[] = []

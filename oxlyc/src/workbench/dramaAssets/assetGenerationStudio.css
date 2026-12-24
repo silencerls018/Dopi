@@ -1,0 +1,344 @@
+.drama-workspace .drama-sheet.drama-batch-sheet.is-studio {
+  --studio-label-width: clamp(84px, 8vw, 110px);
+  --studio-row-height: clamp(38px, 5dvh, 48px);
+  --studio-inset: clamp(18px, 2.5vw, 36px);
+  --studio-space: clamp(12px, 2.45dvh, 22px);
+  --studio-line: color-mix(in srgb, var(--oxlyc-ink) 13%, transparent);
+  width: min(1200px, 100%);
+  height: min(828px, 100%);
+  border-radius: 18px;
+  background: var(--drama-panel, var(--oxlyc-paper));
+}
+.drama-batch-sheet.is-studio > header {
+  padding: clamp(10px, 2.4dvh, 22px) var(--studio-inset);
+  background: transparent;
+  border-color: var(--studio-line);
+}
+.drama-batch-sheet.is-studio > header h2 { font-size: clamp(18px, 1.65vw, 22px); gap: 14px; }
+.drama-batch-sheet.is-studio > header h2 span { white-space: normal; overflow-wrap: anywhere; }
+.drama-batch-sheet.is-studio > header h2 small {
+  font-size: 14px;
+  font-weight: 400;
+  color: var(--oxlyc-ink-70);
+  white-space: nowrap;
+  padding-left: 16px;
+  border-left: 1px solid var(--oxlyc-line);
+}
+.drama-workspace .is-studio button.studio-close {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+.drama-workspace .is-studio button.studio-close svg { color: var(--oxlyc-ink-70); }
+.drama-workspace .is-studio button.studio-close:hover { background: var(--oxlyc-ink-05); }
+.drama-batch-sheet .studio-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  flex: 1 1 auto;
+  gap: 0;
+  padding: clamp(14px, 3.4dvh, 32px) 0;
+  overflow: hidden;
+}
+.studio-reference, .studio-controls {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+  padding: 0 var(--studio-inset);
+  overflow: auto;
+  overscroll-behavior: contain;
+  scroll-padding-block: 12px;
+}
+.studio-reference { border-inline-end: 1px solid var(--studio-line); }
+.studio-controls > * { flex: none; min-width: 0; }
+.studio-image-prompt {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  margin-bottom: 10px;
+}
+.studio-image-heading { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.studio-image-heading h3 { font-size: 16px; font-weight: 600; margin: 0; }
+.studio-image-heading small { flex: 1; color: var(--oxlyc-ink-60); overflow-wrap: anywhere; }
+.studio-image-prompt .drama-writing-field-heading { align-items: center; margin-bottom: 10px; }
+.studio-image-prompt .drama-writing-field-heading small {
+  color: var(--oxlyc-ink-60);
+  max-width: 40%;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.drama-workspace .studio-image-prompt .drama-writing-field-heading .studio-retouch {
+  color: var(--oxlyc-accent);
+  background: var(--oxlyc-accent-soft);
+  border: 0;
+  min-height: 28px;
+}
+.drama-workspace .studio-image-heading button { min-height: 28px; padding: 3px 9px; font-size: 13px; }
+.studio-controls .studio-image-prompt .drama-writing-field textarea {
+  min-height: clamp(115px, 17dvh, 210px);
+  max-height: clamp(155px, 25dvh, 320px);
+}
+.studio-body :is(.portrait-heading, .studio-outfit, .studio-context, .studio-writing, .drama-writing-preview) > h3,
+.studio-outfit .batch-reference-field-heading, .studio-outfit .outfit-reference-field > h3,
+.studio-controls > fieldset > legend, .drama-workspace .studio-order-dialog h3 {
+  font-size: 16px;
+  line-height: 24px;
+  color: var(--oxlyc-ink);
+  font-weight: 600;
+  margin: 0;
+}
+.studio-controls > .studio-outfit { display: flex; flex-direction: column; flex: 1 0 auto; min-height: 174px; }
+.studio-body .studio-controls .studio-description { min-height: 152px; gap: 12px; }
+.studio-description small { color: var(--oxlyc-ink-60); font-weight: 400; font-size: 13px; margin-inline-start: 6px; }
+.drama-workspace .studio-description textarea {
+  flex: 1;
+  min-height: 96px;
+  resize: vertical;
+  border-radius: 10px;
+  font-size: 15px;
+  line-height: 1.6;
+  padding: 12px 16px;
+}
+.studio-controls > .studio-outfit:empty { display: none; }
+.studio-body .studio-outfit .batch-reference-field-heading h3 { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; font-size: 16px; }
+.studio-body .studio-outfit .batch-reference-field-heading label { display: inline; font-size: 16px; font-weight: 600; }
+.studio-controls > .studio-outfit:not(:empty) + .studio-writing, .studio-review-settings {
+  padding-top: var(--studio-space);
+  border-top: 1px solid var(--studio-line);
+  margin-top: var(--studio-space);
+}
+.studio-writing { display: flex; flex-direction: column; padding-bottom: var(--studio-space); margin-bottom: var(--studio-space); border-bottom: 1px solid var(--studio-line); }
+.studio-writing > h3, .studio-controls > fieldset > legend { margin-bottom: clamp(6px, 1.4dvh, 14px); }
+.studio-writing .drama-batch-writer { min-width: 0; padding: 0; border: 0; }
+.studio-controls > :is(small, label, ul) { margin-top: 12px; font-size: 13px; line-height: 1.6; }
+.studio-controls > small { color: var(--oxlyc-ink-70); }
+.studio-controls .drama-writing-preview { padding: 0; border: 0; gap: 12px; }
+.studio-preview .drama-writing-asset-name { display: none; }
+.studio-review-settings summary { cursor: pointer; color: var(--oxlyc-ink-80); font-size: 14px; }
+.studio-review-settings[open] summary { margin-bottom: 10px; }
+.studio-controls .drama-writing-origin { color: var(--oxlyc-ink-80); font-size: 13px; }
+.studio-controls .drama-writing-field textarea { border-radius: 8px; font-size: 14px; padding: 12px; line-height: 1.7; }
+.studio-preview .drama-writing-field:first-of-type textarea,
+.studio-preview .drama-writing-origin + .drama-writing-field textarea { min-height: clamp(140px, 22dvh, 220px); }
+.studio-preview:not(:has(.batch-reference-summary)) .drama-writing-origin + .drama-writing-field textarea {
+  min-height: clamp(128px, 19dvh, 210px);
+  font-size: 15px;
+  padding: 16px;
+}
+.studio-writing > .drama-writing-preview, .studio-writing > .drama-batch-inline-writing { margin-top: 12px; }
+.studio-saved { min-width: 0; margin-top: 10px; }
+.studio-writing:empty { display: none; }
+.studio-outfit-writing {
+  margin-block: 14px var(--studio-space);
+  padding-block: 11px;
+  border-block: 1px solid var(--studio-line);
+}
+.studio-outfit-writing summary { cursor: pointer; font-size: 14px; color: var(--oxlyc-ink-80); }
+.studio-outfit-writing .studio-writing { margin: 10px 0 0; padding-bottom: 0; border: 0; }
+.drama-workspace .studio-outfit-writing .studio-writing > button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  align-self: flex-end;
+  font-size: 14px;
+  margin-top: 8px;
+}
+.drama-workspace .studio-outfit [data-dressing] .outfit-reference-row {
+  --batch-photo-width: 105px;
+  gap: 18px;
+  border: 0;
+  background: none;
+  padding: 0;
+  margin-bottom: 16px;
+}
+.studio-outfit [data-dressing] .batch-reference-field-heading { margin-bottom: 8px; }
+@container drama-batch (min-width: 761px) {
+  .studio-controls:has(> .studio-outfit-writing) { container: outfit-controls / size; }
+  .drama-workspace .studio-outfit [data-dressing] .outfit-reference-row {
+    --batch-photo-width: clamp(74px, calc(72cqh - 282px), 140px);
+  }
+}
+.studio-outfit [data-dressing] .outfit-reference-row > div { gap: 10px; grid-template-columns: minmax(0, 1fr); }
+.studio-outfit [data-dressing] .outfit-reference-row strong { font-weight: 500; color: var(--oxlyc-ink-80); }
+.drama-workspace .studio-outfit [data-dressing] .batch-reference-outfit textarea {
+  min-height: 72px;
+  max-height: 140px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  border-bottom: 1px solid var(--oxlyc-line);
+}
+.drama-workspace .studio-outfit [data-dressing] .batch-reference-outfit textarea:focus-visible { border-color: var(--oxlyc-accent); }
+.drama-workspace .is-studio .drama-batch-footer > .studio-outfit-issue {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--oxlyc-ink-80);
+}
+.studio-context { display: flex; flex: 1 0 auto; flex-direction: column; gap: 18px; min-width: 0; }
+.studio-context > :is(.drama-preview-picture, .studio-context-copy) {
+  display: flex;
+  flex: 1 0 200px;
+  align-items: center;
+  justify-content: center;
+  background: var(--oxlyc-bg);
+  border-radius: 12px;
+  overflow: hidden;
+  position: relative;
+}
+.studio-context > .drama-preview-picture img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+.studio-context-copy { flex-direction: column; text-align: center; gap: 12px; padding: 20px; }
+.studio-context-copy strong { font-size: 20px; font-weight: 550; }
+.studio-context-copy svg, .studio-context small { color: var(--oxlyc-ink-60); }
+.studio-context-copy blockquote { color: var(--oxlyc-ink-80); font-size: 15px; line-height: 1.8; margin: 0; }
+
+/* The shared parameter bar keeps the model's own capability list and menus. */
+.studio-controls .drama-image-parameters .node-inline-composer__parameters {
+  background: transparent;
+  border: none;
+  padding: 0;
+  margin: 0;
+}
+.studio-controls .node-inline-composer__parameters > .generation-canvas-v2-node__params--parameters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 0;
+  align-items: center;
+}
+.node-output-model-label { flex: 0 0 var(--studio-label-width); font-size: 15px; color: var(--oxlyc-ink-70); }
+.studio-controls .node-inline-composer__parameters button.node-inline-composer__model {
+  flex: 1 1 76px;
+  height: var(--studio-row-height);
+  padding: 0;
+  color: var(--oxlyc-ink);
+  font-size: 15px;
+  font-weight: 550;
+}
+.studio-controls .node-inline-composer__parameters .node-inline-composer__advanced { height: 32px; margin-left: 6px; }
+.studio-controls .node-output-buttons {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(114px, 100%), 1fr));
+  gap: 10px;
+  flex: 0 0 100%;
+  order: 2;
+}
+.studio-controls .node-inline-composer__parameters .node-output-buttons button[data-inline-output] {
+  width: 100%;
+  min-width: 0;
+  max-width: none;
+  height: clamp(38px, 4.8dvh, 44px);
+  border: 1px solid var(--oxlyc-line);
+  background: var(--oxlyc-ink-05);
+  color: var(--oxlyc-ink);
+  border-radius: 8px;
+  font-size: 14px;
+  padding-inline: 12px;
+  gap: 8px;
+}
+.studio-controls .node-output-buttons button span { flex: 1; text-align: start; overflow: hidden; text-overflow: ellipsis; }
+.studio-controls .node-output-buttons button svg { flex: none; color: var(--oxlyc-ink-60); }
+.studio-controls .node-output-buttons button[data-inline-output]:is([aria-expanded=true], :enabled:hover) { border-color: var(--oxlyc-accent); }
+.drama-batch-sheet.is-studio > .drama-batch-footer {
+  border-color: var(--studio-line);
+  padding: clamp(10px, 2.4dvh, 22px) var(--studio-inset);
+  gap: 8px 16px;
+  max-height: 38dvh;
+  overflow: auto;
+}
+.drama-workspace .is-studio .drama-batch-footer > button {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  justify-content: center;
+  min-height: clamp(38px, 5dvh, 48px);
+  padding-inline: 18px;
+  font-size: 15px;
+  border-radius: 10px;
+}
+.drama-workspace .is-studio .drama-batch-footer > button.primary { font-weight: 600; }
+.drama-batch-sheet.is-studio .drama-batch-footer > small.studio-hint {
+  flex: 0 1 auto;
+  max-width: 19em;
+  font-size: 13px;
+  color: var(--oxlyc-ink-70);
+}
+.drama-workspace .is-studio .drama-batch-footer > button[data-direct-generation]:disabled {
+  opacity: 1;
+  background: transparent;
+  color: var(--oxlyc-ink-60);
+  cursor: not-allowed;
+}
+.studio-order { display: flex; gap: 14px; align-items: center; margin-inline-end: auto; font-size: 14px; }
+.studio-stack {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  background: var(--oxlyc-ink-05);
+  border-radius: 10px;
+  border: 1px solid var(--studio-line);
+  color: var(--oxlyc-ink-80);
+}
+.studio-count { font-size: 15px; font-weight: 600; }
+.drama-workspace .studio-order > div > button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 24px;
+  padding: 0 8px;
+  font-size: 13px;
+  color: var(--oxlyc-ink-70);
+  border: 0;
+  background: transparent;
+}
+.drama-workspace .studio-order > div > button:hover { color: var(--oxlyc-accent); }
+.studio-summary { display: block; color: var(--oxlyc-ink-70); font-size: 13px; margin-top: 3px; }
+.drama-workspace .studio-order-dialog {
+  position: fixed;
+  inset: auto;
+  left: clamp(12px, var(--order-left), calc(100vw - 428px));
+  bottom: clamp(12px, var(--order-bottom), 35dvh);
+  margin: 0;
+  width: min(416px, calc(100vw - 24px));
+  max-height: 60dvh;
+  background: var(--oxlyc-paper);
+  color: var(--oxlyc-ink);
+  border: 1px solid var(--oxlyc-line);
+  border-radius: 14px;
+  padding: 16px 20px 20px;
+  box-shadow: var(--drama-shadow);
+  overflow-wrap: anywhere;
+}
+.studio-order-dialog::backdrop { background: transparent; }
+.studio-order-dialog ol { list-style: none; padding: 0; margin: 12px 0; }
+.drama-workspace .studio-order-dialog li { font-size: 14px; font-weight: 400; display: flex; align-items: baseline; gap: 14px; padding-block: 8px; line-height: 1.8; }
+.studio-order-dialog li > span { flex: none; width: 26px; text-align: center; background: var(--oxlyc-ink-05); border-radius: 50%; }
+.studio-order-dialog li small { font-size: 13px; margin-left: 10px; color: var(--oxlyc-accent); }
+.studio-order-dialog p { color: var(--oxlyc-ink-70); margin: 8px 0 0; font-size: 13px; }
+@media (max-height: 820px) {
+  .drama-workspace .drama-sheet.drama-batch-sheet.is-studio { --studio-space: 15px; }
+  .drama-batch-sheet.is-studio > header, .drama-batch-sheet.is-studio > .drama-batch-footer { padding-block: 10px; }
+  .drama-batch-sheet .studio-body { padding-block: 18px; }
+}
+@container drama-batch (max-width: 1000px) {
+  .drama-batch-sheet.is-studio .drama-batch-footer > small.studio-hint { display: none; }
+}
+@container drama-batch (max-width: 760px) {
+  .drama-batch-sheet .studio-body { display: flex; flex-direction: column; overflow: auto; gap: 24px; }
+  .studio-reference, .studio-controls { flex: none; overflow: visible; border: 0; }
+  .studio-reference { min-height: min(360px, 48dvh); }
+  .studio-controls .studio-outfit { min-height: 172px; }
+  .studio-stack { display: none; }
+  .studio-order { gap: 0; }
+}
+@container drama-batch (max-width: 600px) {
+  .drama-batch-sheet.is-studio > header h2 small { display: none; }
+  .drama-batch-sheet.is-studio > .drama-batch-footer { gap: 6px; }
+  .drama-workspace .is-studio .drama-batch-footer > button { padding-inline: 12px; font-size: 14px; }
+  .studio-order { flex: 1 0 100%; }
+}

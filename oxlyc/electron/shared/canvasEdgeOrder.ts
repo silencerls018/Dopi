@@ -1,3 +1,9 @@
+const edgeModes = ['reference', 'first_frame', 'last_frame', 'style_ref', 'character_ref', 'composition_ref'] as const
+
+export function isCanvasEdgeMode(value: unknown): value is typeof edgeModes[number] {
+  return edgeModes.some(mode => mode === value)
+}
+
 /** Canvas edge identity stays stable when the edge is relabelled. */
 export function createEdgeId(source: string, target: string, order = 0): string {
   return "edge-" + encodeURIComponent(source) + "::" + encodeURIComponent(target) + "::" + order;

@@ -24,6 +24,14 @@ test('rejects Hermes update candidates and rollback copies without rejecting the
     assert.deepEqual(inspectContent(file, Buffer.from('fixture')), [], file);
   }
 });
+test('only the reviewed Hermes URL documentation slug is allowed in the runtime', () => {
+  const file = 'hermes-agent/agent/redaction/url.py';
+  const slug = ['sk', 'hynix', 'earnings', '2026', '12', '04'].join('-');
+  assert.deepEqual(inspectContent(file, Buffer.from(slug)), []);
+  assert.ok(inspectContent('other.py', Buffer.from(slug)).some(issue => issue.rule === 'provider-token'));
+  const changed = slug.slice(0, -1) + '5';
+  assert.ok(inspectContent(file, Buffer.from(slug + '\n' + changed)).some(issue => issue.rule === 'provider-token'));
+});
 test('new provider credentials and private keys are rejected without printing their values', () => {
   const key = 'sk-' + crypto.randomBytes(30).toString('hex');
   const issues = inspectContent('app.js', Buffer.from(`const key = '${key}'`));

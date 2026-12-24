@@ -1,14 +1,17 @@
 import { analysisOnlyOption, sanitizeCanvasChatQuestion, sanitizeCanvasChatReferences, writingSkillReply, type CanvasChatActivity, type CanvasChatQuestion, type CanvasChatReference } from '../shared/canvasChat'
 import { CANVAS_CREATIVE_SKILLS, CANVAS_CREATIVE_SKILL_TOOL } from '../shared/canvasCreativeSkills'
 import { CANVAS_CHAT_ATTACHMENT_TOOL } from '../shared/canvasAttachments'
+import { CANVAS_DELIVER_FILE_METHOD, CANVAS_DELIVER_FILE_TOOL, CANVAS_FILE_PREFIX, isCanvasDeliveryFileName } from '../shared/assistantFiles'
 import { DRAMA_ANALYSIS_METHOD, DRAMA_ANALYSIS_TOOL, isDramaTaskId } from '../shared/dramaAnalysisTool'
 import { analysisDeliveryStatus } from '../shared/drama/projectAnalysis'
 import { ASSET_PROMPT_REWRITE_METHOD, ASSET_PROMPT_REWRITE_TOOL } from '../shared/assetPromptRewriteTool'
+import type { CanvasOperationRejected } from '../shared/canvasOperationRejected'
 import { canvasLayoutReport, ORGANIZE_CANVAS_TOOL } from '../shared/organizeCanvasTool'
 import { FIND_CANVAS_NODES_TOOL } from '../shared/findCanvasNodesTool'
 import { VIDEO_ASSET_CATALOG_METHOD, VIDEO_ASSET_CATALOG_TOOL } from '../shared/videoAssetCatalogTool'
 import { CANVAS_INTENT_METHOD, CANVAS_INTENT_TOOL } from '../shared/canvasRequestIntent'
 import { isCanvasAttachmentResult } from './canvasAttachmentResult'
+import { generationPointer } from '../shared/canvasGenerationFollowup'
 
 type Scope = { projectId: string; canvasId: string }
 type Row = Record<string, unknown>
@@ -60,6 +63,7 @@ const names: Record<string, [string, string]> = {
   'canvas.deleteSubprojects': ['oxlyc_delete_subprojects', '批量删除子项目'],
   'canvas.skill': [CANVAS_CREATIVE_SKILL_TOOL, '读取专业技能'],
   'canvas.attachment': [CANVAS_CHAT_ATTACHMENT_TOOL, '读取聊天附件'],
+  [CANVAS_DELIVER_FILE_METHOD]: [CANVAS_DELIVER_FILE_TOOL, '生成文件'],
   'canvas.installSkill': ['oxlyc_install_canvas_skill', '安装 Skill'],
   'canvas.ask': ['oxlyc_ask_user', '等待你的选择'],
   'canvas.addNodes': ['oxlyc_add_nodes', '创建画布节点'],
@@ -70,11 +74,21 @@ const names: Record<string, [string, string]> = {
   'canvas.edit': ['oxlyc_edit_canvas', '编辑画布'],
   'canvas.control': ['oxlyc_canvas_control', '调整画布'],
   generate: ['oxlyc_generate', '生成素材'],
+  'generation.task': ['oxlyc_generation_task', '查询原生成任务'],
 }
 
 export function canvasChatOperation(method: string, params: Row): Pick<CanvasChatActivity, 'toolName' | 'label'> {
   const [toolName, fallback] = names[method] || [method, '操作画布']
+  if (method === 'generation.task' && params.action === 'deliver') return { toolName, label: '补交已生成的结果' }
+  if (method === 'generation.task' && params.action === 'check') return { toolName, label: '找回原任务结果' }
   const action = row(params.request).action
+  if (method === 'canvas.control') {
+    if (params.action === 'switch_category') return { toolName, label: '切换画布分类' }
+    if (params.action === 'list_categories') return { toolName, label: '读取画布分类' }
+    if (params.action === 'select') return { toolName, label: '选择画布节点' }
+    if (params.action === 'get_view') return { toolName, label: '查看画布视野' }
+    if (params.action === 'fit_view' || params.action === 'set_view') return { toolName, label: '调整画布视野' }
+  }
   if (method === 'scene.blocking') {
     if (action === 'list') return { toolName, label: '查询站位场次' }
     if (action === 'read') return { toolName, label: '读取场次站位' }
@@ -148,7 +162,29 @@ function attachmentFailureMessage(reason: unknown): string {
   return '附件读取失败，请检查文件后重新附加。'
 }
 
+/** Keep protocol repair instructions in the tool result, out of the chat notice. */
+export function canvasRejectionMessage({ reason, message }: CanvasOperationRejected): string {
+  switch (reason) {
+    case 'quote_required':
+    case 'review_required':
+      return '助手还没有核实这次要做的操作和对象。请说明要处理哪张画布、哪个节点，以及要做什么。'
+    case 'repeated_page':
+      return '助手重复读取了同一段资料，Dopi 已停止重复读取。如需继续，请指出还要处理的段落。'
+    case 'delivery_already_chosen':
+      return '这次已经选定全剧资产库，无需再次选择。可以在资产库查看拆解进度。'
+    case 'target_out_of_scope':
+      if (/节点范围|节点 ID/u.test(message)) return '操作超出了本轮指定的节点范围。请确认画布和节点名称后再试。'
+      if (/oxlyc_/u.test(message)) return '操作超出了本轮指定的范围。请确认画布和节点名称后再试。'
+      break
+    case 'action_not_requested':
+      if (message.includes('oxlyc_generation_task')) return '本轮只查询原任务，未启动新任务。如需重新生成，请明确说明生成对象。'
+      if (message.includes('oxlyc_ask_user')) return '本轮只讨论方案或修改草稿，未写入画布。要保存改稿，请说明目标画布和节点名称。'
+  }
+  return message
+}
+
 export function canvasFailureMessage(method: string, reason: unknown) {
+  if (method === CANVAS_DELIVER_FILE_METHOD) return '文件未能保存，请查看助手回复中的原因。'
   if (method === 'canvas.attachment') return attachmentFailureMessage(reason)
   if (method === 'generate' && typeof reason === 'string' && reason.trim()) return reason.slice(0, 1000)
   if (method === 'scene.blocking' && typeof reason === 'string'
@@ -176,8 +212,15 @@ export function canvasFailureMessage(method: string, reason: unknown) {
 }
 
 /** Known application receipts only. Model prose, raw paths and read-only inventories never become outputs. */
-export function canvasChatReceipt(scope: Scope, method: string, params: Row, value: unknown): Pick<CanvasChatActivity, 'status' | 'references' | 'message' | 'kind' | 'question' | 'dramaTaskId' | 'promptPreview' | 'cardPromptSaved' | 'targetCanvasId' | 'blockingForVideoNodeId'> {
+export function canvasChatReceipt(scope: Scope, method: string, params: Row, value: unknown): Pick<CanvasChatActivity, 'status' | 'references' | 'resultIds' | 'pendingGeneration' | 'message' | 'kind' | 'question' | 'dramaTaskId' | 'dramaPublished' | 'promptPreview' | 'cardPromptSaved' | 'deliveredFile' | 'targetCanvasId' | 'blockingForVideoNodeId'> {
   const result = row(value)
+  if (method === CANVAS_DELIVER_FILE_METHOD) {
+    const { fileName, bytes } = result
+    return result.ok === true && isCanvasDeliveryFileName(fileName, true) && result.path === CANVAS_FILE_PREFIX + fileName &&
+      typeof bytes === 'number' && Number.isSafeInteger(bytes) && bytes > 0
+      ? { status: 'done', deliveredFile: { projectId: scope.projectId, fileName, bytes } }
+      : { status: 'error', message: '未收到有效的文件保存回执。' }
+  }
   if (method === 'canvas.installSkill') return result.ok === true && typeof row(result.skill).name === 'string'
     ? { status: 'done', message: `已安装 Skill：${String(row(result.skill).name)}；可在 Skill 菜单选择。` }
     : { status: 'error', message: 'Skill 未安装成功，请查看具体原因。' }
@@ -185,7 +228,18 @@ export function canvasChatReceipt(scope: Scope, method: string, params: Row, val
     const question = sanitizeCanvasChatQuestion(result.question)
     return question ? { status: 'done', kind: 'question', question } : { status: 'error', message: '选择问题未能显示，请用文字回答' }
   }
-  if (method === 'generate' && result.status === 'delivery_pending') return { status: 'error', message: String(result.error || '素材已生成，画布交付待恢复；请勿重新生成') }
+  const recovered = method === 'generation.task' && params.action === 'deliver' && result.status === 'delivered'
+  const pending = (method === 'generation.task' || method === 'generate') && result.targetCanvasId === scope.canvasId &&
+    generationPointer({ ...scope, nodeId: result.nodeId, taskId: result.taskId })
+  const followup = pending ? { pendingGeneration: pending } : {}
+  if (method === 'generation.task' && !recovered) {
+    return { status: params.action === 'deliver' || ['failed', 'blocked', 'unknown'].includes(String(result.status)) ? 'error' : 'done',
+      ...(['accepted','running','delivery_pending','unknown'].includes(String(result.status)) && followup),
+      message: String(result.message || '已查询原任务，未重新生成。') }
+  }
+  if (method === 'generate' && result.status === 'delivery_pending') return { ...followup, status: 'error', message: String(result.error || '素材已生成，画布交付待恢复；请勿重新生成') }
+  if (method === 'generate' && result.taskId && result.instruction && row(result.delivery).status === 'generating')
+    return { ...followup, status: 'done', message: '原订单已受理，可继续找回结果，请勿重复生成。' }
   if (result.cancelled === true || result.status === 'cancelled' || result.status === 'canceled') return { status: 'cancelled', message: '操作已取消' }
   if (method === 'canvas.scene' && result.status === 'blocked') {
     const references = sanitizeCanvasChatReferences([{ kind: 'node', id: result.nodeId, canvasId: result.canvasId, projectId: scope.projectId }])
@@ -240,14 +294,22 @@ export function canvasChatReceipt(scope: Scope, method: string, params: Row, val
     return typeof result.total === 'number' && Array.isArray(result.nodes)
       ? { status: 'done', message: `找到 ${result.total} 个匹配节点` } : { status: 'error', message: '未收到节点查找结果' }
   }
+  if (method === 'canvas.connect') {
+    const count = Array.isArray(result.edgeIds) ? result.edgeIds.length : 0
+    const skipped = rows(result.skipped)
+    const reasons = [...new Set(skipped.map(entry => entry.reason).filter(reason => typeof reason === 'string'))]
+    const details = skipped.length ? `，跳过 ${skipped.length} 条${reasons.length ? '（' + reasons.join('、') + '）' : ''}` : ''
+    return { status: count && !skipped.length ? 'done' : 'error', message: `新增 ${count} 条连线${details}` }
+  }
   if (method === 'canvas.edit' && rows(params.operations)[0]?.type === 'organize_by_category') {
     const message = canvasLayoutReport(rows(result.results)[0])
     return message ? { status: 'done', message } : { status: 'error', message: '未收到排版结果，请核对当前画布。' }
   }
   if (method === DRAMA_ANALYSIS_METHOD) {
     const target = row(result.openAction)
-    if (params.action === 'publish' && (result.status !== 'published' || result.taskId !== params.taskId
-      || target.type !== 'openDramaAssets' || target.projectId !== scope.projectId || target.taskId !== params.taskId
+    const publication = params.action === 'publish' || result.added !== undefined
+    if (publication && (result.status !== 'published' || (params.action !== 'start' && result.taskId !== params.taskId)
+      || target.type !== 'openDramaAssets' || target.projectId !== scope.projectId || target.taskId !== result.taskId
       || !isDramaTaskId(target.taskId) || typeof result.added !== 'number' || !Number.isSafeInteger(result.added) || result.added < 0
       || typeof result.totalAssets !== 'number' || !Number.isSafeInteger(result.totalAssets) || result.totalAssets < result.added
       || typeof result.alreadyPublished !== 'boolean')) {
@@ -256,15 +318,17 @@ export function canvasChatReceipt(scope: Scope, method: string, params: Row, val
     if (target.type === 'openDramaAssets' && target.projectId === scope.projectId && isDramaTaskId(target.taskId)) {
       const progress = typeof result.completed === 'number' && typeof result.total === 'number'
         ? `已交稿 ${result.completed} / ${result.total} 段` : undefined
-      const delivery = params.action !== 'publish' ? analysisDeliveryStatus(result.status)
+      const review = typeof result.reviewCount === 'number' && result.reviewCount > 0 ? `其中 ${result.reviewCount} 项身份待核对。` : ''
+      const delivery = result.publicationError ? '清单已保存，尚未入库。请在全剧资产库核对。'
+        : !publication ? analysisDeliveryStatus(result.status)
         : result.alreadyPublished ? '这份清单已入库，未重复添加。'
-          : `已入库，新增 ${result.added} 项，全剧资产库共 ${result.totalAssets} 项。`
+          : `已入库，新增 ${result.added} 项，全剧资产库共 ${result.totalAssets} 项。` + review
       const message = [progress, delivery].filter(Boolean).join(' · ') || undefined
-      return { status: 'done', dramaTaskId: target.taskId, message }
+      return { status: 'done', dramaTaskId: target.taskId, message, ...(result.status === 'published' && { dramaPublished: true as const }) }
     }
   }
   const references: CanvasChatReference[] = []
-  const targetCanvasId = method === 'generate' && typeof result.targetCanvasId === 'string' ? result.targetCanvasId : undefined
+  const targetCanvasId = (method === 'generate' || recovered) && typeof result.targetCanvasId === 'string' ? result.targetCanvasId : undefined
   const add = (kind: 'node' | 'group', id: unknown, label?: unknown, canvasId = scope.canvasId) => {
     if (typeof id === 'string') references.push({ projectId: scope.projectId, canvasId, kind, id, ...(typeof label === 'string' && label ? { label } : {}) })
   }
@@ -290,7 +354,7 @@ export function canvasChatReceipt(scope: Scope, method: string, params: Row, val
       for (const id of Object.values(row(receipt.copies))) add('node', id)
       for (const id of values(receipt.arrangedNodeIds)) add('node', id)
     })
-  } else if (method === 'generate' && (result.targetCanvasId === undefined || targetCanvasId !== undefined)) {
+  } else if ((method === 'generate' || recovered) && (result.targetCanvasId === undefined || targetCanvasId !== undefined)) {
     for (const id of Array.isArray(result.nodeIds) && result.nodeIds.length ? result.nodeIds : [result.nodeId]) {
       add('node', id, params.title, targetCanvasId)
     }
@@ -298,6 +362,8 @@ export function canvasChatReceipt(scope: Scope, method: string, params: Row, val
   const clean = sanitizeCanvasChatReferences(references)
   return { status: 'done', ...(clean.length ? { references: clean } : {}), ...(result.changed === false ? { message: '未产生修改' } : {}),
     ...(targetCanvasId && clean.length > 0 && { targetCanvasId }),
+    ...((method === 'generate' || recovered) && clean.length > 0 && Array.isArray(result.resultIds)
+      && { resultIds: result.resultIds.filter((id): id is string => typeof id === 'string') }),
     ...(targetCanvasId && typeof result.blockingForVideoNodeId === 'string'
       && { blockingForVideoNodeId: result.blockingForVideoNodeId }) }
 }

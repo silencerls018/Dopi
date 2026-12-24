@@ -3,7 +3,8 @@ import { IconTrash } from '@tabler/icons-react'
 import type { DramaAsset } from './model'
 import type { LibraryDocument, LibrarySession } from './librarySession'
 import { activeDramaGenerationAssets } from './generation'
-import { getDramaGenerationPreview } from './generationPreviewSession'
+import { getDramaGenerationPreviews } from './generationPreviewSession'
+import { pendingImageWritings } from './generationPreviewStore'
 import { removeLibraryAssets } from './removeLibraryAssets'
 import { countLibraryCanvasImpact, removeLibraryCanvasAssets } from './removeLibraryCanvasAssets'
 
@@ -20,12 +21,12 @@ type Props = {
 const kinds = { character: '角色', scene: '场景', prop: '道具' }
 
 function taskImpact(doc: LibraryDocument, ids: string[]) {
-  if (!doc.pendingImageWriting && !doc.generationBatches) return
+  if (!pendingImageWritings(doc).length && !doc.generationBatches) return
   try {
     const next = removeLibraryAssets(doc, ids)
     const count = (data: LibraryDocument) => Object.values(data.generationBatches ?? {}).reduce((n, batch) => n + batch.remaining.length, 0)
     const delta = count(doc) - count(next)
-    const checkpoint = doc.pendingImageWriting && !next.pendingImageWriting
+    const checkpoint = pendingImageWritings(doc).length > pendingImageWritings(next).length
     return (delta ? '将移出 ' + delta + ' 项待执行的生图任务。' : '') + (checkpoint ? '关联的写词预览将清除。' : '')
   } catch (e) {
     return e instanceof Error ? e.message : String(e)
@@ -75,24 +76,19 @@ function ConfirmDelete({ session, doc, asset, groupName, members, hasDraft, remo
     setBusy(true)
     setError('')
     try {
-      const preview = getDramaGenerationPreview(projectId)
-      let writing = preview.snapshot()
-      let invalidatePreview = false
+      const previews = getDramaGenerationPreviews(projectId)
+      let clearRemoved: (() => void) | undefined
       await session.update(current => {
         if (!current || current.library !== original.library) throw Error('资产库已更新，请重新确认删除范围。')
-        writing = preview.snapshot()
         const currentImpact = countLibraryCanvasImpact(projectId, ids)
         if (currentImpact.nodes !== impact.nodes || currentImpact.shots !== impact.shots || taskImpact(current, ids) !== tasks)
           throw Error('关联内容已更新，请核对后再确认删除。')
         const active = activeDramaGenerationAssets(projectId)
         const next = removeLibraryAssets(current, ids, active)
-        const context = writing.context
-        invalidatePreview = !!current.pendingImageWriting && !next.pendingImageWriting ||
-          !!context && ids.some(id => context.ids.includes(id) || context.initialIds.includes(id))
-        if (invalidatePreview && writing.status === 'running') throw Error('请等待关联资产写词完成后再删除。')
+        clearRemoved = previews.prepareRemoval(current, next, ids)
         return next
       })
-      if (invalidatePreview && preview.snapshot().context === writing.context) preview.clear()
+      clearRemoved?.()
       removeLibraryCanvasAssets(projectId, ids)
       removed(members.find(item => !ids.includes(item.id))?.id)
     } catch (cause) {

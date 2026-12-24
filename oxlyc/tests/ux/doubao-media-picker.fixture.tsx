@@ -13,7 +13,9 @@ import { nativeMediaVendorKey, type NativeMediaKind } from '../../electron/ai/na
 import { doubaoMediaModels } from '../../electron/ai/nativeMedia/doubaoModels'
 import { nativeParameterValues } from '../../electron/ai/nativeMedia/parameters'
 import { taskTemplateParams } from '../../electron/catalog/taskParams'
+import { encodeMention } from '../../src/workbench/assets/promptMentions'
 import { buildCatalogTaskRequest } from '../../src/workbench/generationCanvas/runner/catalogTaskActions'
+import { resolveGenerationReferences } from '../../src/workbench/generationCanvas/runner/generationReferenceResolver'
 import { NativeMediaSettings } from '../../src/workbench/settings/NativeMediaSettings'
 import BaseGenerationNode from '../../src/workbench/generationCanvas/nodes/BaseGenerationNode'
 import { createGenerationNode } from '../../src/workbench/generationCanvas/model/graphOps'
@@ -115,10 +117,29 @@ const portrait = {
   title: 'Valeria Vance',
   result: { id: 'portrait', type: 'image' as const, url: location.origin + '/image/valeria.png', createdAt: 1 },
 }
-canvas.getState().restoreSnapshot({
-  nodes: [{ ...target, prompt: '保留这段提示词', size: { width: 600, height: 250 } }, ...(kind === 'video' ? [portrait] : [])],
-  edges: [], groups: [], selectedNodeIds: [target.id],
-})
+const size = { width: 600, height: 250 }
+if (kind === 'video' && params.has('frames')) {
+  enabled.video = true
+  const pictures = ['actor', 'partner', 'house', 'room'].map(id => ({
+    ...createGenerationNode({ id, kind: 'image', title: id }),
+    result: { id, type: 'image' as const, url: location.origin + '/image/' + id + '.png', createdAt: 1 },
+  }))
+  const prompt = '[素材引用]\n' + pictures.map(node => encodeMention(node.result.url)).join('；') + '\n[镜头] 夜景'
+  const modes = ['first_frame', 'last_frame', 'reference', 'reference'] as const
+  canvas.getState().restoreSnapshot({
+    nodes: [{ ...target, prompt, size, meta: {
+      modelVendor: 'fixture', modelKey: 'fixture-video', lastFrameUrl: location.origin + '/image/hidden.png',
+    } }, ...pictures],
+    // The old end frame was wired first. The panel still shows the starting picture first.
+    edges: pictures.map(({ id }, i) => ({ id: 'edge-' + id, source: id, target: target.id, mode: modes[i], order: [1, 0, 2, 3][i] })),
+    groups: [], selectedNodeIds: [target.id],
+  })
+} else {
+  canvas.getState().restoreSnapshot({
+    nodes: [{ ...target, prompt: '保留这段提示词', size }, ...(kind === 'video' ? [portrait] : [])],
+    edges: [], groups: [], selectedNodeIds: [target.id],
+  })
+}
 Object.assign(window, { doubaoPicker: {
   snapshot: () => canvas.getState().nodes[0],
   calls: () => calls,
@@ -145,6 +166,13 @@ Object.assign(window, { doubaoPicker: {
     const parameters = nativeParameterValues(model.parameters!.text_to_video!, taskTemplateParams(request))
     return { input: { kind: 'video', model: model.id, prompt: request.prompt, parameters }, choices: menu.video }
   },
+  frameRequest: () => {
+    const { nodes, edges } = canvas.getState()
+    const node = nodes[0]
+    const references = resolveGenerationReferences(node, { nodes, edges })
+    const { request } = buildCatalogTaskRequest(node, { references, blockingCanvasNodes: nodes, canvasEdges: edges })
+    return { request, parameters: taskTemplateParams(request) }
+  },
   observe: (stage: string) => {
     canvas.setState(state => ({ nodes: state.nodes.map(node => node.id !== target.id ? node : {
       ...node, status: stage === 'paused' ? 'recoverable' as const : 'running' as const,
@@ -153,6 +181,12 @@ Object.assign(window, { doubaoPicker: {
     }) }))
   },
   edges: () => canvas.getState().edges,
+  imageReceipt: (referenceMismatch: boolean) => {
+    canvas.setState(state => ({ nodes: state.nodes.map(node => node.id !== target.id ? node : {
+      ...node, result: { id: 'edit', createdAt: 1, type: 'image' as const, url: location.origin + '/image/edit.png',
+        provenance: { timestamp: 1, provider: 'doubao-native-image', params: { referenceMismatch } } },
+    }) }))
+  },
   // Only a fresh desktop probe applies these changes to the catalog.
   changeVideos: (restore: boolean) => {
     pendingVideos = restore ? originalVideos : [

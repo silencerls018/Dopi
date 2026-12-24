@@ -1,9 +1,23 @@
 export const zhCreationAi = {
+  review: {
+    title: '智能分场', confirm: '勾选新场的第一行。已有分界和原文都会保留。', unchanged: '没有发现需要新增的分界，已保留原有结构。',
+    submit: '分析分场', pending: '正在分析…', apply: '采用 {{count}} 处分界', invalid: '分场建议无法与原文逐行核对，未更改剧本。请重试。',
+    long: '这段内容较长，请选择一场或用剪刀分成小段，再分别分析。', short: '暂时没有可新增的分界。请在转场处另起一段。',
+    disclosure: '只将上方原文发送给所选文本模型，可能产生费用。你可以逐条查看建议，确认后才分场。',
+    offline: '本地分场可直接使用。要根据故事内容补充分界，请先连接文本模型。',
+  },
   textCopy: { copy: '复制', block: '复制框内内容', selection: '复制选中文字', copied: '已复制', failed: '复制失败，请按 Ctrl+C 重试。' },
   quickChoice: { other: '其他／补充说明', input: '输入你的回答或补充说明', send: '发送' },
   studio: {
+    paste: '直接粘贴剧本或故事，自动识别集和场次', pasteHint: '本地分场', writer: 'Dopi 助手', crew: '剧组 BOT', assist: '问 Dopi', closeAssistant: '收起助手',
+    sendScene: '单独发送本场请求', keepDraft: '保留原草稿', resumeAssets: '续接全剧资产分析', appendHint: '输入框里已有草稿，可把续接消息加在末尾。', append: '追加到当前草稿',
+    numberedScene: '第{{code}}场', writeScene: '写本场提示词', canvasDraft: '在画布助手中预填请求，由你发送', askScene: '请根据创作稿写 {{code}} 的视频提示词，只在聊天中给出文字。',
+    notes: '本场线索', lines: '对白人物', cues: '原稿镜头', props: '可能的道具', sourceLine: '查看第 {{line}} 行原文', noCues: '尚未识别到明确的对白人物、道具或镜头标记。',
+    split: '从光标所在行分场', merge: '并入上一场', undoBreak: '撤销分场调整', noSplit: '请把光标放到新场的第一行。', duplicate: '场号有重复，请先区分场次。',
+    inference: { initial: '按故事段落推断', time: '时间变化', parallel: '平行叙事', location: '地点切换', manual: '手动调整' },
+    inferred: '建议分场', autoCode: '自动编号', scope: '仅本场', goScript: '查看原稿',
     opening: '从第一个画面开始', start: '开始写作', import: '导入剧本', canvas: '进入画布', sample: '示例剧本',
-    preview: '阅读示例', use: '使用这份剧本', title: '霓港来信', back: '返回', outline: '场次目录', noScenes: '在行首输入「1-1」和场景名，即可自动分场。',
+    preview: '阅读示例', use: '使用这份剧本', title: '霓港来信', back: '返回', outline: '场次目录', noScenes: '在行首写「1-1」和场景名，或用工具栏的剪刀从当前行分场。',
     sampleText: '1-1  港口 · 外景 · 夜\n末班渡轮离岸，船尾的白沫把霓虹剪成碎片。\n林遥从空荡的候船室捡起一封信。信封是湿的，邮戳却是明天。\n\n1-2  候船室 · 内景 · 夜\n她拆开信，里面只有一张拍立得。\n照片里，她正站在此刻的窗口。玻璃上多了一行字。\n「别回头，看海面。」\n\n1-3  防波堤 · 外景 · 黎明\n天边的红月沉入海中，一艘没有开灯的渡轮从倒影里驶来。\n船头站着一个和她一模一样的人。那个人举起手，手里也有一封信。',
     createShot: '手动添加第一镜', blankBoard: '从一个镜头开始', boardHint: '可以直接写镜头提示词，也可以选中原稿中的一段文字，带入第一镜。',
     outlineToggle: '显示或收起场次目录', words: '{{count}} 字', scenes: '{{count}} 场', linked: '关联镜头', showSource: '回到原文', target: '目标画布', selectTarget: '请选择画布',
@@ -211,11 +225,25 @@ type TranslationShape<T> = {
 }
 
 export const enCreationAi = {
+  review: {
+    title: 'Suggest scenes', confirm: 'Select the opening lines to use. Existing boundaries and text are preserved.', unchanged: 'No additional boundaries suggested. Your draft is unchanged.',
+    submit: 'Analyze scenes', pending: 'Analyzing…', apply: 'Apply {{count}} selected', invalid: 'The result could not be matched to the script. No changes were made. Please try again.',
+    long: 'Choose a scene or split at a paragraph with the scissors, then analyze each section separately.', short: 'No additional boundaries available. Start a new paragraph at a transition.',
+    disclosure: 'Only the passage above goes to the selected text model. Charges may apply. You can review each suggestion before applying changes.',
+    offline: 'Local scene detection is available. Connect a text model to suggest additional boundaries based on the story.',
+  },
   textCopy: { copy: 'Copy', block: 'Copy block contents', selection: 'Copy selected text', copied: 'Copied', failed: 'Copy failed. Please try Ctrl+C.' },
   quickChoice: { other: 'Other / add details', input: 'Enter your answer or additional details', send: 'Send' },
   studio: {
+    paste: 'Paste a script or story to detect episodes and scenes', pasteHint: 'Local detection', writer: 'Dopi assistant', crew: 'Crew BOT', assist: 'Ask Dopi', closeAssistant: 'Collapse assistant',
+    sendScene: 'Send scene request separately', keepDraft: 'Keep current draft', resumeAssets: 'Resume script asset analysis', appendHint: 'A draft is open. You can append the next request to it.', append: 'Append to draft',
+    numberedScene: '{{code}}', writeScene: 'Draft scene prompt', canvasDraft: 'Prepare a request in canvas chat for you to send', askScene: 'Write a video prompt for scene {{code}} from the project script. Reply in chat only.',
+    notes: 'Scene details', lines: 'Speakers', cues: 'Scripted shots', props: 'Possible props', sourceLine: 'Show original line {{line}}', noCues: 'No clear speaker, prop or camera cues detected.',
+    split: 'Start a scene at the current line', merge: 'Merge with previous', undoBreak: 'Undo scene change', noSplit: 'Place the cursor on the first line of a new scene.', duplicate: 'This scene number is ambiguous. Use distinct numbers first.',
+    inference: { initial: 'Story paragraphs', time: 'Time change', parallel: 'Parallel action', location: 'Location change', manual: 'Manual edit' },
+    inferred: 'Suggested scene', autoCode: 'Auto number', scope: 'This scene only', goScript: 'Show script',
     opening: 'Start with the first shot', start: 'Start writing', import: 'Import script', canvas: 'Open canvas', sample: 'Sample script',
-    preview: 'Read sample', use: 'Use this script', title: 'Letters from Neon Harbor', back: 'Back', outline: 'Scenes', noScenes: 'Start a line with SCENE 1 and a location to add a scene.',
+    preview: 'Read sample', use: 'Use this script', title: 'Letters from Neon Harbor', back: 'Back', outline: 'Scenes', noScenes: 'Start a line with SCENE 1 and a location, or use the scissors to split at the current line.',
     sampleText: 'SCENE 1  EXT. HARBOR – NIGHT\nThe ferry leaves a trail of broken neon. Lin finds a wet letter postmarked tomorrow.\n\nSCENE 2  INT. TERMINAL – NIGHT\nInside is a photo of her standing at this very window. Written on the glass are five words.\n“Don’t turn around. Look down.”\n\nSCENE 3  EXT. PIER – DAWN\nThe red moon sinks into the sea. An unlit ferry rises out of its reflection. On the bow, her double holds an identical envelope.',
     createShot: 'Add the first shot', blankBoard: 'Start with one shot', boardHint: 'Write a prompt here or select a passage in your script to use as the first shot.',
     outlineToggle: 'Toggle scene list', words: '{{count}} characters', scenes: '{{count}} scenes', linked: 'Linked shots', showSource: 'Back to script', target: 'Destination canvas', selectTarget: 'Choose a canvas',

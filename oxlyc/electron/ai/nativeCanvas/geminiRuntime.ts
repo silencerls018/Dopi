@@ -12,11 +12,13 @@ import type { NativeCanvasTurnInput } from './runtime';
 import { nativeCanvasSessionStore } from './sessionStore';
 import { nativePromptSkills, prepareNativeCanvasSkills } from './skillWorkspace';
 import { createWorkBuddyMcpRelay } from './workbuddyMcpRelay';
-import { canvasSelectionContext, canvasTurnInstructions } from './taskGuidance';
+import { canvasTurnInstructions } from './taskGuidance';
 import { GeminiCanvasRpc, assertGeminiCapabilities, geminiAbortable, geminiConfig, geminiObject, geminiOptions,
   initializeGemini, type GeminiFrame, type GeminiJson } from './geminiAcp';
 import { geminiModelOptions, selectGeminiConfig } from './geminiSelection';
 import { acpSkillAttachments, providerCanvasTools } from './providerCanvasTools';
+import { restrictNativeTools } from './canvasToolPolicy';
+import { acpPermission } from './acpPermission';
 
 type Dependencies = { resolveEntry?: typeof resolveAntigravityAgentEntry; launch?: RpcLaunch;
   createMcpClient?: typeof createCanvasMcpClient; beginTurn?: typeof beginCanvasAssistantTurn; timeoutMs?: number };
@@ -86,10 +88,8 @@ export async function runGeminiCanvasTurn(input: NativeCanvasTurnInput, dependen
       if (frame.method !== 'session/request_permission') {
         connection.respondError(id, 'Only permission requests are supported. Ask the user in the chat response.'); return;
       }
-      const options = Array.isArray(params.options) ? params.options.filter(geminiObject) : [];
-      const allow = options.find(option => option.kind === 'allow_once' && typeof option.optionId === 'string');
-      const deny = options.find(option => option.kind === 'reject_once' && typeof option.optionId === 'string');
-      if (!allow) { connection.respond(id, { outcome: { outcome: 'cancelled' } }); return; }
+      const permission = acpPermission(params.options, restrictNativeTools(input));
+      if (!permission.canRequest) { connection.respond(id, permission.response()); return; }
       const tool = geminiObject(params.toolCall) ? params.toolCall : {};
       wait(true);
       try {
@@ -97,8 +97,7 @@ export async function runGeminiCanvasTurn(input: NativeCanvasTurnInput, dependen
         const approved = await geminiAbortable(input.onApproval({ id: `gemini:${String(id)}`,
           kind: tool.kind === 'edit' || tool.kind === 'delete' || tool.kind === 'read' ? 'file' : 'command',
           description: `${String(tool.title || 'Antigravity 请求执行操作')}\n工作目录：${store.workspace}\n${JSON.stringify(tool.rawInput || tool.locations || {}).slice(0, 12000)}` }), controller.signal);
-        const option = approved ? allow : deny;
-        connection.respond(id, { outcome: option ? { outcome: 'selected', optionId: option.optionId } : { outcome: 'cancelled' } });
+        connection.respond(id, permission.response(approved));
       } finally { wait(false); }
     };
     connection.onFrame = frame => {
@@ -130,15 +129,17 @@ export async function runGeminiCanvasTurn(input: NativeCanvasTurnInput, dependen
     const caps = assertGeminiCapabilities(await geminiAbortable(initializeGemini(connection), controller.signal), !!saved);
     const vendor = geminiObject(caps._meta) && caps._meta.antigravity;
     const systemAppend = geminiObject(vendor) && geminiObject(vendor.systemPrompt) && vendor.systemPrompt.append === true;
-    const context = canvasTurnInstructions(input.execution?.instructions ?? hostTools.previewInstructions ?? [
+    const context = canvasTurnInstructions(input.execution?.instructions ?? hostTools.previewInstructions ?? (restrictNativeTools(input)
+      ? [hostTools.instructions, hostTools.selection,
+        `Current selected Skills: ${skills.map(skill => skill.name).join(', ') || '(none)'}. Only this turn's selections apply.`] : [
       'You are the native Antigravity agent in the Oxlyc canvas, using the user-selected model. Use the supplied oxlyc_canvas MCP tools for canvas operations.',
       hostTools.instructions,
       'Paid media generation must use those tools and the current host task policy, including cost notices; never bypass them with native media, shell or external services.',
       'Use the isolated current working directory for file work and deliverables. Never edit application storage, project files or chat mappings with native file/command tools.',
-      canvasSelectionContext(input.selectedNodeIds),
+      hostTools.selection,
       `Current selected Skills: ${skills.map(skill => skill.name).join(', ') || '(none)'}. These are manual attachments for this turn; earlier manual selections are not active. Built-in creative Skills remain available on demand.`,
       ...skills.map(skill => `Skill ${skill.name}: ${skill.path}. Resolve references/scripts/assets from its containing folder. Native command permissions are handled by the host task policy.`),
-    ].join('\n'), input.hostContext);
+    ]).join('\n'), input.hostContext);
     let session = await geminiAbortable(connection.request(saved ? 'session/load' : 'session/new', {
       ...(systemAppend ? { _meta: { antigravity: { systemPrompt: { append: context } } } } : {}),
       ...(saved ? { sessionId: saved.nativeThreadId } : {}), cwd: store.workspace, mcpServers: [relay.server],
@@ -168,7 +169,7 @@ export async function runGeminiCanvasTurn(input: NativeCanvasTurnInput, dependen
     }
     const prompt = [{ type: 'text', text: input.message }, ...(systemAppend ? [] : [{ type: 'resource', resource: {
       uri: 'oxlyc://canvas/current-turn', mimeType: 'text/plain', text: context,
-    } }]), ...acpSkillAttachments(skills, pagedSkill)];
+    } }]), ...acpSkillAttachments(skills, pagedSkill, restrictNativeTools(input))];
     controller.signal.throwIfAborted();
     store.write(sessionId, toolsHash);
     active = true; clearTimeout(setupTimer); restartDeadline(); status('Gemini 正在准备回复');

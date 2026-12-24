@@ -4,6 +4,7 @@ import path from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { runAssetPromptRewrite } from './assetPromptRewrite'
 import { WRITING_SELECTION_PATH } from '../shared/assetPromptRewriteTool'
+import { canvasWritingFilter } from '../shared/canvasWritingFilter'
 import { readSkillDraft } from './draftStore'
 import { readDramaDocument, writeDramaDocument } from './libraryStore'
 import { listDirectoryWritingSkills, setWritingDirectory } from './writingDirectory'
@@ -33,6 +34,96 @@ beforeEach(() => {
   writeDramaDocument(root, projectId, 0, { library, version: 1, generation: {}, layout: {} })
 })
 afterEach(() => { vi.unstubAllEnvs(); fs.rmSync(root, { recursive: true, force: true }) })
+
+const imageFilter = canvasWritingFilter('把资产库里没生成的场景和道具的提示词都写出来')
+const runFiltered = (args: Record<string, unknown>) => runAssetPromptRewrite(root, projectId, args, imageFilter)
+const savedImage = { projectId, mediaKey: 'approved.png', url: 'asset://P/approved.png' }
+
+it('separates missing images from missing prompts across card types and checks every submitted ID', async () => {
+  const scene = (id: string) => ({ ...card(id), category: 'scene' as const })
+  const assets = [scene('夜景'), scene('白天'), card('邀请函'), { ...card('邀请函（3视图）'), prompt: '三视图' },
+    card('暂选'), card('历史'), { ...card('角色'), category: 'character' as const }, { ...card('已删除'), archived: true }]
+  const generation = { 夜景: { status: 'failed', history: [], externalReferences: { ref: savedImage } },
+    白天: { provisional: savedImage }, 邀请函: { selected: savedImage }, 暂选: { history: [savedImage] },
+    历史: { status: 'failed', history: [savedImage], finalDemoted: true } }
+  writeDramaDocument(root, projectId, 1, { library: { ...library, assets }, version: 1, generation })
+  const original = readDramaDocument(root, projectId)
+  const read = await runFiltered({ action: 'read' })
+  expect(read).toMatchObject({ selectedCount: 2, targetFilter: { missing: 'image', count: 2 },
+    available: [{ id: '夜景', hasImage: false, needsWriting: true }, { id: '邀请函（3视图）', hasImage: false, needsWriting: false }],
+    assets: [{ id: '夜景' }, { id: '邀请函（3视图）', currentPrompt: '三视图' }] })
+  const prompts = await runAssetPromptRewrite(root, projectId, { action: 'read' }, { categories: ['prop'], missing: 'prompt' })
+  expect(prompts).toMatchObject({ selectedCount: 3, assets: [{ id: '邀请函' }, { id: '暂选' }, { id: '历史' }] })
+  const changes = [{ id: '夜景', prompt: '月下长街' }, { id: '邀请函', prompt: '烫金' }]
+  await expect(runFiltered({ action: 'submit', version: read.version, changes })).rejects.toThrow('不在本次选区')
+  await expect(runFiltered({ action: 'update_card', assetId: '邀请函' })).rejects.toThrow('批量写词')
+  expect(readSkillDraft(root, projectId, 'library').value).toBeNull()
+  const saved = await runFiltered({ action: 'submit', version: read.version, changes: [
+    changes[0], { id: '邀请函（3视图）', prompt: '烫金三视图' }] })
+  expect(saved).toMatchObject({ candidateCount: 2, filterRemaining: 0, status: 'preview' })
+  expect(readDramaDocument(root, projectId)).toEqual(original)
+})
+
+it('restricts index pages, card resources and explicit subsets, keeping earlier previews separate in counts', async () => {
+  const assets = [{ ...card('已出图'), prompt: '旧图'.repeat(1600) }, ...Array.from({ length: 65 }, (_, i) => card('道具' + i))]
+  writeDramaDocument(root, projectId, 1, { library: { ...library, assets }, version: 1, generation: { 已出图: { history: [savedImage] } } })
+  const prior = await run({ action: 'read' })
+  const path = (prior.assets as { contextMaterial: { path: string } }[])[0].contextMaterial.path
+  await submit(prior.version, '已出图')
+  await expect(runFiltered({ action: 'material', path })).rejects.toThrow('重新 read')
+  await expect(runFiltered({ action: 'read', assetIds: ['已出图'] })).rejects.toThrow()
+  const read = await runFiltered({ action: 'read', assetIds: ['道具1'] })
+  expect(read).toMatchObject({ selectedCount: 1, availableMaterial: { count: 65 }, scope: { assetIds: ['道具1'] } })
+  const index = await runFiltered({ action: 'material', path: (read.availableMaterial as { path: string }).path })
+  expect(index.text).not.toContain('已出图')
+  const saved = await runFiltered({ action: 'submit', version: read.version, assetIds: ['道具1'], changes: [{ id: '道具1', prompt: '青铜器' }] })
+  expect(saved).toMatchObject({ candidateCount: 1, previewTotal: 2, remainingCount: 0, filterRemaining: 64 })
+  expect(saved.guide).toContain('还有 64 张')
+})
+
+it('stops when all targets have images, even with empty prompts and no selected Skill', async () => {
+  const read = await runFiltered({ action: 'read' })
+  fs.unlinkSync(path.join(root, '.oxlyc/drama-writing.json'))
+  writeDramaDocument(root, projectId, 1, { library, version: 1, generation: { 铜钟: { selected: savedImage }, 黄符: { history: [savedImage] } } })
+  const result = await runFiltered({ action: 'read' })
+  expect(result).toMatchObject({ selectedCount: 0, available: [], assets: [] })
+  expect(result.guidance).toContain('无需')
+  setProjectPromptSkill(root, projectId, listDirectoryWritingSkills()[0].id)
+  const stale = await runFiltered({ action: 'submit', version: read.version, changes: [{ id: '铜钟', prompt: '铜钟' }] })
+  expect(stale).toMatchObject({ status: 'version_conflict' })
+  expect(readSkillDraft(root, projectId, 'library').value).toBeNull()
+})
+
+it('keeps the selected Skill in control and converts a legacy assistant response to one body', async () => {
+  const first = await run({ action: 'read' })
+  expect(first.guidance).toContain('按所选 Skill 交付一份可直接用于出图的完整正文')
+  expect(first.guidance).not.toMatch(/负向|负面|排除项|negative prompt/iu)
+  await run({ action: 'submit', version: first.version, changes: [{
+    id: '铜钟', prompt: 'An engraved bronze bell.\n### 内部自检\nOK',
+    negativePrompt: 'watermark\n- 文本与负向：画面无字。\n- 未交付项：无',
+  }] })
+  const [change] = (readSkillDraft(root, projectId, 'library').value as PromptReview).changed
+  expect(change.prompt).toBe('An engraved bronze bell.\n\nNegative prompt: watermark')
+  expect(change).not.toHaveProperty('negativePrompt')
+})
+
+it('resolves a wardrobe owner from the project when the user selected only the wearer', async () => {
+  const current = readDramaDocument(root, projectId)
+  const portrait = { ...card('林岚'), category: 'character' as const, subjectId: 'role:lin' }
+  const owner = { ...card('程朗'), category: 'character' as const, subjectId: 'role:lang' }
+  const look = { ...portrait, id: 'coat', name: '林岚外套', canonicalName: '林岚外套',
+    dependencies: [{ sourceId: portrait.id, sourceName: portrait.name, editKind: 'wardrobe' as const, editPrompt: '' }] }
+  writeDramaDocument(root, projectId, current.revision, { ...current.document, library: { ...library, assets: [portrait, owner, look] } })
+  const assetIds = [look.id]
+  const first = await run({ action: 'read', assetIds })
+  expect(first.guidance).toContain('实际参考图编号')
+  expect(first.guidance).toContain('wardrobeIssue')
+  await run({ action: 'submit', version: first.version, assetIds, changes: [{ id: look.id, prompt: '披上程朗的工装衬衫。' }] })
+  const [change] = (readSkillDraft(root, projectId, 'library').value as PromptReview).changed
+  expect(change.prompt).toContain('工装衬衫')
+  expect(change.prompt).not.toContain('程朗')
+  expect(change.editPrompt).toBe(change.prompt)
+})
 
 it('answers the current Skill from settings even before an asset library exists', async () => {
   const emptyProject = 'empty'
@@ -121,7 +212,7 @@ it('validates the complete batch, binds its asset scope and detects concurrent e
   expect((readDramaDocument(root, projectId).document!.library as DramaLibrary).assets[1].prompt).toBe('')
 })
 
-it('reads a named card and updates exactly its requested positive language in the inspector and direct generation source', async () => {
+it('edits the whole requested language version without reattaching deleted lines or changing the other version', async () => {
   const original = '中文：明亮的内室。\n负向提示词：水印\n\nEnglish: A brightly lit room.\nNegative prompt: logos'
   const room = { ...card('asset-1'), name: '客房洗手间', prompt: original, sourcePrompt: original }
   const other = { ...card('asset-2'), name: '走廊' }
@@ -134,19 +225,20 @@ it('reads a named card and updates exactly its requested positive language in th
   await submit(batch.version, other.id, { assetIds: [other.id] })
   const originalPreview = readSkillDraft(root, projectId, 'library')
   const read = await run({ action: 'read_card', assetName: '洗手间' })
-  expect(read).toMatchObject({ status: 'card_ready', assetId: room.id, editable: { zh: '明亮的内室。', en: 'A brightly lit room.' },
+  expect(read).toMatchObject({ status: 'card_ready', assetId: room.id, editable: { zh: '明亮的内室。\n负向提示词：水印', en: 'A brightly lit room.\nNegative prompt: logos' },
     promptSource: { kind: 'asset_card' }, scope: { assetId: room.id }, prompt: original })
-  const update = { action: 'update_card', assetId: room.id, version: read.version, edits: { zh: '内室昏暗，暖灯映着冷光。' } }
+  const revised = '内室昏暗，暖灯映着冷光。\n负面提示词：过度曝光'
+  const update = { action: 'update_card', assetId: room.id, version: read.version, edits: { zh: revised } }
   const concurrent = readDramaDocument(root, projectId)
   writeDramaDocument(root, projectId, concurrent.revision, { ...concurrent.document,
     generation: { [room.id]: { status: 'idle', history: [] }, [other.id]: { status: 'running', history: [] } } })
   expect(await run(update)).toMatchObject({ status: 'card_updated', assetId: room.id, changed: true, languages: ['zh'], promptSource: { kind: 'asset_card' } })
   const document = readDramaDocument(root, projectId).document as unknown as LibraryDocument
   const changed = document.library.assets[0]
-  expect(changed).toEqual({ ...room, prompt: original.replace('明亮的内室。', '内室昏暗，暖灯映着冷光。') })
+  expect(changed).toEqual({ ...room, prompt: original.replace('明亮的内室。\n负向提示词：水印', revised) })
   expect(document.library.assets[1]).toEqual(other)
-  expect(readSavedGenerationPrompt(document, changed, { kind: 'asset' }, 'zh').prompt).toBe('内室昏暗，暖灯映着冷光。')
-  expect(readSavedGenerationPrompt(document, changed, { kind: 'asset' }, 'en').prompt).toBe('A brightly lit room.')
+  expect(readSavedGenerationPrompt(document, changed, { kind: 'asset' }, 'zh').prompt).toBe(revised)
+  expect(readSavedGenerationPrompt(document, changed, { kind: 'asset' }, 'en').prompt).toBe('A brightly lit room.\nNegative prompt: logos')
   expect(readSavedGenerationPrompt(document, changed, { kind: 'skill', id: 'skill-a' }, 'en').prompt).toBe(writing.prompt)
   expect(document.preparedImageWritingBySkill?.[room.id]?.['skill-a']).toEqual(writing)
   expect(document.generation[room.id]).toEqual({ status: 'idle', history: [] })
@@ -177,6 +269,21 @@ it('requires a single real target, scoped read and unchanged project/writing sou
   expect((readDramaDocument(root, projectId).document!.library as DramaLibrary).assets).toEqual(cards)
 })
 
+it('stops writing Skill reads at the exact page boundary, including cursors from older clients', async () => {
+  const skill = path.join(root, 'writers', 'ksrmj.md')
+  const source = fs.readFileSync(skill, 'utf8').padEnd(16000, '字')
+  fs.writeFileSync(skill, source)
+  const read = (offset?: number) => run({ action: 'material', path: 'SKILL.md', offset })
+  const page = await read()
+  expect(page).toMatchObject({ text: source, complete: true })
+  expect(page).not.toHaveProperty('nextOffset')
+  const eof = await read(source.length)
+  expect(eof).toMatchObject({ complete: true, text: '' })
+  expect(eof).not.toHaveProperty('nextOffset')
+  await expect(read(source.length + 1)).rejects.toThrow('读取位置')
+  expect(await read(0)).toEqual(page)
+})
+
 it('pages large card inputs and the library directory without dropping references or mixing project revisions', async () => {
   const current = readDramaDocument(root, projectId)
   const prompt = '保留铜器磨损细节🌧'.repeat(3500)
@@ -203,8 +310,11 @@ it('pages large card inputs and the library directory without dropping reference
       expect(text.length).toBeLessThanOrEqual(6000)
       expect(text).not.toMatch(/[\uD800-\uDBFF]$/u)
       joined += text
+      if (part.complete) {
+        expect(part).not.toHaveProperty('nextOffset')
+        return JSON.parse(joined)
+      }
       expect(part.nextOffset).toBe(joined.length)
-      if (part.complete) return JSON.parse(joined)
     }
   }
   expect(await readComplete(path)).toMatchObject({ id: '钟/甲', currentPrompt: prompt, references: [], uses: [], states: [] })

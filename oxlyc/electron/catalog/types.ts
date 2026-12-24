@@ -154,6 +154,7 @@ export type Vendor = {
   name: string;
   enabled: boolean;
   hasApiKey?: boolean;
+  elevenCli?: "connected" | "disconnected";
   baseUrlHint?: string | null;
   authType?: "none" | "bearer" | "x-api-key" | "query";
   authHeader?: string | null;
@@ -456,6 +457,8 @@ export type CatalogVersion = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10;
 export const CURRENT_CATALOG_VERSION: CatalogVersion = 10;
 
 export type CatalogState = {
+  // Local only. OAuth credentials remain in the official CLI.
+  elevenConnection?: { mode: "api" | "cli"; account?: { fingerprint: string; label: string } };
   version: CatalogVersion;
   /** Stable vendor/model identity, independent of display order. Absent in legacy catalogs. */
   defaultTextModel?: { vendorKey: string; modelKey: string };

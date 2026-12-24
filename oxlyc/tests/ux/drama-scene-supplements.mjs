@@ -3,6 +3,11 @@ import { readFileSync } from 'node:fs'
 
 export async function verifySceneSupplements({ app, page, lib, exampleJson, script }) {
   const button = (scope, name) => scope.getByRole('button', { name, exact: true })
+  const productionTool = async name => {
+    const tools = lib.locator('details.drama-production-tools')
+    await tools.locator(':scope > summary').click()
+    await button(tools, name).click()
+  }
   const form = lib.getByRole('region', { name: '资产补漏' })
   const read = () => page.evaluate(async () => (await window.oxlycDesktop.dramaAssets.read('drama-ui-test')).document)
   await button(page, '全剧资产库').click()
@@ -34,7 +39,7 @@ export async function verifySceneSupplements({ app, page, lib, exampleJson, scri
   assert.ok(before.library.assets.some(a => a.name === '台历' && a.usages[0].sceneId === '03'))
   assert.deepEqual(await app.evaluate(() => globalThis.sceneReviewCalls || []), [])
   await lib.getByRole('combobox', { name: '筛选场次' }).selectOption('03')
-  await button(lib, '补漏').click()
+  await productionTool('补漏')
   await button(form, '复核本场').click()
   const text = await form.getByLabel('本场剧本原文').inputValue()
   assert.ok(text.includes('SC03') && !text.includes('SC02') && !text.includes('SC04'))
@@ -68,7 +73,7 @@ export async function verifySceneSupplements({ app, page, lib, exampleJson, scri
   await button(page, '全剧资产库').click()
   await lib.getByRole('combobox', { name: '筛选场次' }).selectOption('03')
   await button(lib, '查看 秒针').waitFor()
-  await button(lib, '道具制作取舍').click()
+  await productionTool('道具制作取舍')
   await choices.locator('summary').click()
   await button(choices, '单独做道具').first().click()
   await button(lib.locator('.drama-shade'), '关闭').click()

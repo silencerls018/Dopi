@@ -47,16 +47,23 @@ import { KNOWN_VENDORS, isKnownVendor } from '../../config/knownVendors'
 import { getDesktopBridge } from '../../desktop/bridge'
 import { notifyModelOptionsRefresh } from '../../config/useModelOptions'
 import { alertDialog, confirmDialog } from '../../design'
+import { isCatalogVendorConnected } from '../../../electron/shared/catalogVendorConnection'
 
 const OnboardingWizard = lazyWithChunkBoundary('模型接入向导', () => import('./OnboardingWizard').then(m => ({ default: m.OnboardingWizard })))
 const CustomCallEditor = lazyWithChunkBoundary('自定义调用', () => import('./CustomCallEditor').then(m => ({ default: m.CustomCallEditor })))
 
 type VendorMeta = {
+  key: string
   name: string
   hasApiKey: boolean
+  elevenCli?: 'connected' | 'disconnected'
   baseUrl: string
   enabled: boolean
   authType: string
+}
+
+function vendorReady(meta: VendorMeta) {
+  return meta.key === 'elevenlabs' ? isCatalogVendorConnected(meta) : meta.hasApiKey
 }
 
 // 能力概览：四类产物 → 图标/文案。covered 由已连通供应商的模型 kind 派生（derive 不 hardcode）。
@@ -118,6 +125,7 @@ export function OnboardingDrawer({ includeLibtv = true, presentation = 'drawer' 
     bridgeRetries.current = 0
     setBridgeMissing(false)
     let alive = true
+    const events = new AbortController()
     setLoadError('')
     const catalog = bridge.modelCatalog
     // Start independent reads together. No synchronous IPC on the entry path.
@@ -161,11 +169,16 @@ export function OnboardingDrawer({ includeLibtv = true, presentation = 'drawer' 
     } else setLibtvStatus(null)
     // 6home：登录态在本地持久分区里；catalog 侧靠哨兵 apiKey 门控模型是否显示（authType=none）。
     if (bridge.sixhome) {
-      void bridge.sixhome.status().then(async status => {
-        if (!alive) return
-        setSixhomeStatus(status as SixhomeStatus)
-        await reconcileSession('sixhome', Boolean(status.loggedIn), 'sixhome-session')
-      }).catch(() => { if (alive) setSixhomeStatus(null) })
+      const checkSixhome = () => void bridge.sixhome?.status().then(status => {
+        if (status.catalogChanged) notifyModelOptionsRefresh('all')
+        if (alive) setSixhomeStatus(status)
+      }).catch(() => {
+        if (alive) setSixhomeStatus(current => ({
+          mode: current?.mode ?? 'http', hasCredentials: !!current?.hasCredentials, loggedIn: false, connectionState: 'unavailable',
+        }))
+      })
+      checkSixhome()
+      window.addEventListener('online', checkSixhome, { signal: events.signal })
     } else setSixhomeStatus(null)
     void snapshot.then(data => {
       if (!alive) return
@@ -175,8 +188,10 @@ export function OnboardingDrawer({ includeLibtv = true, presentation = 'drawer' 
       const metaMap = new Map<string, VendorMeta>()
       for (const v of vs) {
         metaMap.set(String(v.key), {
+          key: String(v.key),
           name: String(v.name || v.key),
           hasApiKey: Boolean(v.hasApiKey),
+          elevenCli: v.key === 'elevenlabs' && (v.elevenCli === 'connected' || v.elevenCli === 'disconnected') ? v.elevenCli : undefined,
           baseUrl: String(v.baseUrlHint || ''),
           enabled: v.enabled !== false,
           authType: String(v.authType || ''),
@@ -208,7 +223,7 @@ export function OnboardingDrawer({ includeLibtv = true, presentation = 'drawer' 
       setLoadError(error instanceof Error ? error.message : String(error))
       setLoaded(true)
     })
-    return () => { alive = false }
+    return () => { alive = false; events.abort() }
   }, [version, t, includeLibtv])
 
   // 自定义调用编辑器（从模型行或报错卡进入；编辑器是全局弹窗，不依赖卡展开态）。
@@ -299,8 +314,8 @@ export function OnboardingDrawer({ includeLibtv = true, presentation = 'drawer' 
     .filter((x): x is NonNullable<typeof x> => x !== null)
 
   // 分桶（derive，plan §4.4）：已连通 vendor 上「已接入」，未连通归「可接入」生成模型组。
-  const connectedKnown = knownCards.filter((c) => c.meta.hasApiKey)
-  const availableKnown = knownCards.filter((c) => !c.meta.hasApiKey)
+  const connectedKnown = knownCards.filter((c) => vendorReady(c.meta))
+  const availableKnown = knownCards.filter((c) => !vendorReady(c.meta))
   // 其他模型：用户自定义接入（有 key 才存在）→ 视为已接入。排除有专属卡的内置家：
   // 5 个 KNOWN_VENDORS + 即梦 dreamina（走 DreaminaMemberCard，其 seeded 模型不是"自定义"，
   // 否则与即梦会员卡重复且被误标"已配置"——真机走查抓到，dreamina 种了 4 个模型）。
@@ -366,7 +381,7 @@ export function OnboardingDrawer({ includeLibtv = true, presentation = 'drawer' 
     for (const m of models) {
       if (!m.enabled) continue
       const meta = vendorMeta.get(m.vendorKey)
-      if (!meta?.hasApiKey && !(m.vendorKey === CODEX_LOCAL_VENDOR_KEY && meta?.authType === 'none' && meta.enabled)) continue
+      if ((!meta || !vendorReady(meta)) && !(m.vendorKey === CODEX_LOCAL_VENDOR_KEY && meta?.authType === 'none' && meta.enabled)) continue
       const k = String(m.kind)
       counts.set(k, (counts.get(k) ?? 0) + 1)
     }
@@ -397,6 +412,8 @@ export function OnboardingDrawer({ includeLibtv = true, presentation = 'drawer' 
       vendorName={card.meta.name}
       baseUrl={card.meta.baseUrl}
       hasApiKey={card.meta.hasApiKey}
+      connected={vendorReady(card.meta)}
+      elevenCli={card.meta.elevenCli}
       models={card.vendorModels}
       onToggleModel={handleToggleModel}
       onToggleModels={handleSetEnabled}
@@ -456,7 +473,7 @@ export function OnboardingDrawer({ includeLibtv = true, presentation = 'drawer' 
     }
 
   const services: ModelServiceEntry[] = [
-    ...knownCards.map(card => ({ id: card.directory.vendorKey, name: card.meta.name, category: 'api' as const, configured: card.meta.hasApiKey, glyph: card.directory.logo ? <img src={card.directory.logo} alt="" /> : card.directory.glyph, detail: renderVendorCard(card) })),
+    ...knownCards.map(card => ({ id: card.directory.vendorKey, name: card.meta.name, category: 'api' as const, configured: vendorReady(card.meta), glyph: card.directory.logo ? <img src={card.directory.logo} alt="" /> : card.directory.glyph, detail: renderVendorCard(card) })),
     ...otherVendorGroups.map(group => ({ id: group.vendorKey, name: group.name, category: 'api' as const, configured: Boolean(vendorMeta.get(group.vendorKey)?.hasApiKey), glyph: <IconStack2 size={20} />, detail: renderOtherCard(group) })),
     ...comfyuiInstances.map(inst => ({ id: inst.key, name: inst.meta.name, category: 'local' as const, configured: inst.meta.enabled, glyph: <IconStack2 size={20} />, detail: <><ComfyuiLocalCard vendorKey={inst.key} instanceName={inst.meta.name} enabled={inst.meta.enabled} baseUrl={inst.meta.baseUrl} models={inst.models} mappings={mappings} onChanged={refresh} /><AddComfyuiInstanceButton onAdded={refresh} /></> })),
     ...(codexImageAvailable ? [{ id: CODEX_LOCAL_VENDOR_KEY, name: t('onboardingProviders.drawer.localCodexImage'), category: 'local' as const, configured: codexImageEnabled, glyph: <IconPhoto size={20} />, detail: <CodexLocalImageCard enabled={codexImageEnabled} onChanged={refresh} /> }] : []),

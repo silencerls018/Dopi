@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
@@ -40,6 +41,35 @@ it('keeps the same project conversation across switches and restarts, scoped to 
   });
 });
 
+it('leaves legacy chats untouched and reuses only the exact ordered reference set after restart', async () => {
+  const { projectId, expectedAccount } = scope();
+  const folder = path.join(root, 'doubao-media', 'conversations');
+  fs.mkdirSync(folder, { recursive: true });
+  const key = createHash('sha256').update(JSON.stringify([expectedAccount, projectId])).digest('hex');
+  const legacy = path.join(folder, key + '.json');
+  const content = JSON.stringify({ key, turn: completed('999').turn });
+  fs.writeFileSync(legacy, content);
+  const a = 'image:' + 'b'.repeat(64), b = 'image:' + 'c'.repeat(64);
+  const sets = [[], [a], [b], [a, b], [b, a], [a, a], [a, 'video:' + 'c'.repeat(64)], [a, 'audio:' + 'c'.repeat(64)]];
+  for (const [i, referenceKeys] of sets.entries()) {
+    await inDoubaoProjectChat({ ...scope(), referenceKeys }, async previous => {
+      expect(previous).toBeUndefined();
+      return completed(String(100 + i));
+    });
+  }
+  vi.resetModules();
+  const restarted = await import('./projectChat');
+  for (const [i, referenceKeys] of sets.entries()) {
+    await restarted.inDoubaoProjectChat({ ...scope(), referenceKeys }, async previous => {
+      expect(previous).toEqual(completed(String(100 + i)).turn);
+      return completed(String(100 + i), '12');
+    });
+  }
+  expect(fs.readFileSync(legacy, 'utf8')).toBe(content);
+  const stored = fs.readdirSync(folder).map(name => fs.readFileSync(path.join(folder, name), 'utf8')).join('');
+  expect(stored).not.toMatch(/image:|audio:|video:|b{64}|c{64}/);
+});
+
 it('serializes tasks inside one project, but allows other projects to run concurrently', async () => {
   const events: string[] = [];
   let release!: () => void;
@@ -54,10 +84,10 @@ it('serializes tasks inside one project, but allows other projects to run concur
     expect(previous).toEqual(completed('100').turn);
     return completed('100', '12');
   });
-  const third = inDoubaoProjectChat(scope(), async previous => {
+  const third = inDoubaoProjectChat({ ...scope(), referenceKeys: ['image:' + 'd'.repeat(64)] }, async previous => {
     events.push('edit');
-    expect(previous).toEqual(completed('100', '12').turn);
-    return completed('100', '13');
+    expect(previous).toBeUndefined();
+    return completed('200', '13');
   });
   await inDoubaoProjectChat(scope('project-b'), async () => { events.push('other'); return completed('200'); });
   expect(events).toEqual(['image', 'other']);

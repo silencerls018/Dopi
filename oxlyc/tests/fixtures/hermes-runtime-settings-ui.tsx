@@ -24,7 +24,7 @@ const phase = (parameters.get('state') || 'ready') as PortableRuntimeStatus['pha
 let status: PortableRuntimeStatus = {
   enabled: parameters.get('mode') !== 'legacy', phase,
   distribution: parameters.get('distribution') === 'official' ? 'official' : 'portable',
-  source: parameters.get('source') === 'cnb' ? 'cnb' : 'github',
+  source: parameters.get('source') === 'github' ? 'github' : parameters.get('source') === 'cnb' ? 'cnb' : undefined,
   ...(phase === 'ready' || phase === 'error' ? { version: '0.22.5', releaseId: 'hermes-0.22.5-dopi.1-win-x64' } : {}),
   ...(phase === 'downloading' ? { bytes: 210_000_000, total: 602_899_943 } : {}),
   ...(phase === 'error' ? { error: 'DOWNLOAD_HTTP_ERROR', message: '下载未完成，请切换来源后重试。',

@@ -10,20 +10,21 @@ import type { DoubaoReferenceClip } from '../doubaoAgent/media';
 import type { NativeReferenceLimits } from './contract';
 import type { DoubaoReferenceUrls } from './doubaoReferences';
 
-const digest = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex');
+export const referenceDigest = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex');
 
 // A video task may queue behind another one for minutes. Retain only an
 // immutable identity for each local file, never thirty base64 images at once.
-export function verifiedFileReader(url: string, projectId: string, validated: Buffer) {
-  const expected = digest(validated), size = validated.length;
-  return async () => {
+export function verifiedReferenceFile(url: string, projectId: string, validated: Buffer) {
+  const sha256 = referenceDigest(validated), size = validated.length;
+  const readBase64 = async () => {
     const file = absolutePathFromLocalAssetUrl(url, projectId);
     const changed = '豆包参考素材在排队期间已改变，请重新检查素材。';
     if (!file || (await fs.stat(file)).size !== size) throw new Error(changed);
     const bytes = await fs.readFile(file);
-    if (digest(bytes) !== expected) throw new Error(changed);
+    if (referenceDigest(bytes) !== sha256) throw new Error(changed);
     return bytes.toString('base64');
   };
+  return { sha256, readBase64 };
 }
 
 // The application ships ffprobe. Limit the demuxers to standalone media and
@@ -51,17 +52,17 @@ async function clip(url: string, projectId: string, kind: 'video' | 'audio'): Pr
     throw new Error('豆包参考素材在读取期间已改变，请重新选择素材。');
   const type = sniffMediaContentType(bytes.subarray(0, 64));
   const { width, height, durationSeconds } = metadata;
-  const readBase64 = verifiedFileReader(url, projectId, bytes);
+  const verified = verifiedReferenceFile(url, projectId, bytes);
   if (kind === 'video') {
     if (!width || !height || (type !== 'video/mp4' && type !== 'video/quicktime'))
       throw new Error('豆包参考视频仅支持 MP4 或 MOV 文件。');
-    return { mimeType: type, width, height, durationSeconds, readBase64 };
+    return { mimeType: type, width, height, durationSeconds, ...verified };
   }
   const format = metadata.formatName?.split(',')[0];
   const mimeType = format === 'mp3' ? 'audio/mpeg' : format === 'wav' ? 'audio/wav'
     : format === 'aac' ? 'audio/aac' : type === 'video/mp4' ? 'audio/mp4' : undefined;
   if (!mimeType || !metadata.hasAudio) throw new Error('豆包参考音频仅支持 MP3、WAV、AAC 或 M4A 文件。');
-  return { mimeType, durationSeconds, readBase64 };
+  return { mimeType, durationSeconds, ...verified };
 }
 
 /** Check all durations before handing the first file to the desktop. */

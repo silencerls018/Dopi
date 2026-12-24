@@ -15,9 +15,13 @@ import { useGenerationCanvasStore } from '../../src/workbench/generationCanvas/s
 import { switchProjectCanvas, useProjectCanvasStore } from '../../src/workbench/project/projectCanvasStore'
 import { editInactiveCanvas } from '../../src/workbench/generationCanvas/runner/generationOwner'
 import { useWorkbenchStore } from '../../src/workbench/workbenchStore'
+import { requestCanvasDraft } from '../../src/workbench/generationCanvas/agent/dramaAnalysisContinuation'
+import { scriptTextToTiptapContent } from '../../src/workbench/creation/scriptOutline'
+import { useSceneRequest } from '../../src/workbench/creation/openScriptScene'
 import { setDesktopActiveProjectId } from '../../src/desktop/activeProject'
-import { initConversationPersistence, loadProjectConversations } from '../../src/workbench/ai/conversationPersistence'
+import { getActiveConversationId, getCanvasAssistantRole, initConversationPersistence, loadProjectConversations, setCanvasConversationWire } from '../../src/workbench/ai/conversationPersistence'
 import type { CanvasClientSetupState, CanvasSetupClient, CanvasSetupSnapshot } from '../../electron/shared/canvasClientSetup'
+import type { PortableRuntimeBridge, PortableRuntimeSource, PortableRuntimeStatus } from '../../electron/shared/portableRuntime'
 import type { DesktopBridge } from '../../src/desktop/bridge'
 import type { CanvasTurnScope, NativeCanvasAgent, NativeCanvasEvent, NativeCanvasModel, NativeCanvasRequest, NativeCanvasSkill } from '../../electron/shared/nativeCanvas'
 import { NATIVE_CANVAS_AGENT_NAMES } from '../../electron/shared/nativeCanvas'
@@ -39,10 +43,11 @@ const skills: NativeCanvasSkill[] = JSON.parse(sessionStorage.getItem('native-fi
 const audit = { requests: [] as NativeCanvasRequest[], imports: [] as string[], approvals: [] as unknown[], cancelled: [] as string[],
   fileActions: [] as Array<{ projectId: string; path: string; action: 'open' | 'reveal' }>, rejectNextFileAction: false,
   imagePreviews: [] as Array<{ projectId: string; path: string }>, repairedImage: false,
-  deletedSkills: [] as string[], uploaded: [] as Array<{ projectId: string; fileName: string; contentType: string; text: string }>, deferNextUpload: false, emptyDrops: 0,
+  deletedSkills: [] as string[], uploaded: [] as Array<{ projectId: string; fileName: string; contentType: string; text: string; bytes: ArrayBuffer }>, deferNextUpload: false, emptyDrops: 0,
   hermesRequests: [] as unknown[], seeded: [] as unknown[], writes: [] as unknown[], modelQueries: [] as NativeCanvasAgent[], modelRefreshes: [] as boolean[],
   versionChecks: 0, installed: true, loggedIn: true, deferNextImport: false, deferNextModels: '' as string, rejectNextModels: '' as string, rejectNextSkills: false, rejectNextStart: false, deferNextStart: false,
   failNextLogin: false, rejectNextApproval: false, loginRegions: [] as Array<string | undefined>,
+  logoutCalls: [] as unknown[], accountLabel: 'a***@e***.test', accountReads: [] as NativeCanvasAgent[], deferAccountInfo: false,
   doubaoAccount: 'a'.repeat(64), doubaoSwitchOpens: 0,
   doubaoLegacyOwners: JSON.parse(sessionStorage.getItem('doubao-legacy-owners') || '{}') as Record<string, string>,
   modelOverrides: {} as Partial<Record<NativeCanvasAgent, NativeCanvasModel[]>>,
@@ -59,13 +64,57 @@ let completeImport = () => {}
 let completeModels = () => {}
 let completeStart = () => {}
 let completeUpload = () => {}
+let completeAccountInfo = () => {}
 const emit = (event: NativeCanvasEvent, requestId = audit.requests.at(-1)?.requestId) => {
   if (requestId) events.get(requestId)?.(event)
 }
+
+function runtimeFixture(mode: string): PortableRuntimeBridge {
+  let status: PortableRuntimeStatus = { enabled: mode !== 'disabled', phase: mode === 'ready' ? 'ready' : 'missing', source: 'github' }
+  const listeners = new Set<(value: PortableRuntimeStatus) => void>()
+  const downloads: PortableRuntimeSource[] = []
+  let failStatus = mode === 'read-error'
+  let releaseStatus: (() => void) | undefined
+  let finishDownload: ((ok: boolean) => void) | undefined
+  const publish = (value: PortableRuntimeStatus) => {
+    status = value
+    listeners.forEach(listener => listener(value))
+    return value
+  }
+  Object.assign(window, { runtimeFixture: {
+    downloads,
+    finish: (ok: boolean) => finishDownload?.(ok),
+    pendingStatus: () => !!releaseStatus,
+    publish: (phase: 'ready' | 'missing') => publish({ ...status, phase }),
+    release: () => releaseStatus?.(),
+  } })
+  return {
+    onStatus(listener) { listeners.add(listener); return () => listeners.delete(listener) },
+    async status() {
+      if (failStatus) { failStatus = false; throw Error('RUNTIME_STATUS_UNAVAILABLE') }
+      const snapshot = status
+      if (mode === 'late' && !releaseStatus) await new Promise<void>(resolve => { releaseStatus = resolve })
+      return snapshot
+    },
+    async setSource(source) { return publish({ ...status, source }) },
+    async prepare() {
+      const source = status.source || 'github'
+      downloads.push(source)
+      publish({ enabled: true, source, phase: 'downloading', bytes: 120 * 1024 ** 2, total: 300 * 1024 ** 2 })
+      const ok = await new Promise<boolean>(resolve => { finishDownload = resolve })
+      const message = '下载失败，请重试。'
+      publish(ok ? { enabled: true, source, phase: 'ready' } : { enabled: true, source, phase: 'error', error: 'DOWNLOAD_FAILED', message })
+      return ok ? { ok } : { ok, error: message }
+    },
+    async repair() { throw Error('A missing runtime should be installed, not repaired') },
+  }
+}
+const runtimeMode = new URLSearchParams(location.search).get('runtime')
 window.oxlycDesktop = {
+  ...(runtimeMode !== null && { agentRuntime: { portable: runtimeFixture(runtimeMode) } }),
   ...(backgroundReceiptFixture && { previewCache: {
-    lookup: async (requests: { url: string }[]) => requests.map(({ url }) =>
-      ({ url: '/receipt-test/' + url.slice(url.lastIndexOf('/') + 1) })),
+    lookup: async (requests: { url: string; profile?: string }[]) => requests.map(({ url, profile }) =>
+      ({ url: '/receipt-test/' + profile + '/' + url.slice(url.lastIndexOf('/') + 1) })),
   } }),
   workspace: {
     assistantFile: async (input: { projectId: string; path: string; action: 'open' | 'reveal' | 'preview' }) => {
@@ -123,6 +172,29 @@ window.oxlycDesktop = {
     },
     refreshClients: async () => { audit.versionChecks++ },
     openDoubaoAccountSwitcher: async () => { audit.doubaoSwitchOpens++; return { ok: true } },
+    accountInfo: async (agent: NativeCanvasAgent) => {
+      audit.accountReads.push(agent)
+      const label = audit.accountLabel
+      if (audit.deferAccountInfo) { audit.deferAccountInfo = false; await new Promise<void>(resolve => { completeAccountInfo = resolve }) }
+      return { canLogout: ['codex', 'minimax', 'workbuddy'].includes(agent),
+        label: agent === 'codex' ? label : agent === 'workbuddy' ? '山海绘影' : undefined }
+    },
+    logout: async (client: CanvasSetupClient, action: string, region?: string) => {
+      audit.logoutCalls.push({ client, action, region })
+      audit.loggedIn = false
+      publishSetup(client, { installed: true, signingOut: true })
+      publishSetup(client, { installed: true, changed: { revision: setupSnapshot.revision + 1, action: 'logout' } })
+      if (action === 'switch') {
+        if (audit.failNextLogin) {
+          audit.failNextLogin = false
+          return { ok: false, signedOut: true, error: '测试授权未完成' }
+        }
+        audit.accountLabel = 'b***@e***.test'
+        audit.loggedIn = true
+        publishSetup(client, { installed: true, changed: { revision: setupSnapshot.revision + 1, action: 'login' } })
+      }
+      return { ok: true, signedOut: true }
+    },
     verifyDoubaoChatAccount: async (_projectId: string, _canvasId: string, threadId: string, account: string) => audit.doubaoLegacyOwners[threadId] === account,
     installClient: async (client: CanvasSetupClient) => {
       audit.installed = true
@@ -210,11 +282,34 @@ window.oxlycDesktop = {
     },
   },
 } as unknown as DesktopBridge
+// Chromium alone cannot resolve the Electron local asset scheme.
+const fallbackFetch = window.fetch
+window.fetch = async (url, ...args) => {
+  const file = audit.uploaded.findLast(item =>
+    url === 'oxlyc-local://asset/native-fixture/assets/upload/' + encodeURIComponent(item.fileName))
+  return file ? new Response(file.bytes) : fallbackFetch(url, ...args)
+}
 setDesktopActiveProjectId('native-fixture')
 useProjectCanvasStore.setState({ projectId: 'native-fixture', activeCanvasId: backgroundReceiptFixture ? 'canvas-01b' : 'canvas-one', canvases: [] })
 useGenerationCanvasStore.setState({ generationAiCollapsed: false, nodes: [], edges: [], groups: [] })
 useWorkbenchStore.setState({ assistantWidth: 340 })
 Object.assign(window, { nativeCanvasAudit: audit, nativeCanvasFixture: {
+  connectPromptNode(nodeId: string) {
+    setCanvasConversationWire('native-fixture', getCanvasAssistantRole(), getActiveConversationId('generation')!,
+      useProjectCanvasStore.getState().activeCanvasId, { nodeId, wireSide: 'left', referenceId: crypto.randomUUID() })
+  },
+  draftScene: (request: string) => requestCanvasDraft('native-fixture', request, 'scene'),
+  loadWorkingScript(text: string) {
+    useWorkbenchStore.getState().setWorkbenchDocument({
+      version: 1, title: '机甲', contentJson: { type: 'doc', content: scriptTextToTiptapContent(text) }, updatedAt: Date.now(),
+    })
+  },
+  openScene: () => useSceneRequest.getState().pending?.scene.code,
+  changeCodexAccount(label: string) {
+    audit.accountLabel = label
+    publishSetup('codex', { installed: true, changed: { revision: setupSnapshot.revision + 1, action: 'login' } })
+  },
+  finishAccountInfo: () => completeAccountInfo(),
   installSkill: (kind = 'file', delayed = false) => {
     const skill: NativeCanvasSkill = delayed ? { id: 'deferred-skill', name: '延迟导入 Skill', description: '安装结果不可自动选入其他画布。', source: 'user', hasScripts: false }
       : { id: 'import-' + kind, name: kind === 'file' ? '我的写作 Skill' : '我的图片 Skill', description: '用户提供的工作规则。', source: 'user', hasScripts: kind === 'directory' }
@@ -257,6 +352,7 @@ Object.assign(window, { nativeCanvasAudit: audit, nativeCanvasFixture: {
     })
   },
   selectNode: (id: string) => useGenerationCanvasStore.getState().selectNode(id),
+  selectNodes: (ids: string[]) => useGenerationCanvasStore.getState().selectNodes(ids),
   resize: (width: number) => useWorkbenchStore.setState({ assistantWidth: width }),
   seedCanvas: (nodes: GenerationCanvasNode[], groups: NodeGroup[]) => useGenerationCanvasStore.setState({ nodes, groups }),
   canvasState: () => ({ canvasId: useProjectCanvasStore.getState().activeCanvasId, nodes: useGenerationCanvasStore.getState().nodes, groups: useGenerationCanvasStore.getState().groups,

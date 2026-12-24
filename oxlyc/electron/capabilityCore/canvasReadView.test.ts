@@ -11,6 +11,19 @@ function fixture() {
 }
 
 describe('MCP canvas overview and exact target prompts', () => {
+  it('returns saved generation controls on the requested node only and keeps unrelated metadata private', () => {
+    const snapshot = emptyCanvasSnapshot()
+    const params = { aspect_ratio: '16:9', duration: '5', width: 1280, height: 720, fps: 24, seed: 0, resolution: '720p' }
+    snapshot.nodes.push({ id: 'video', kind: 'video', title: '视频', position: { x: 0, y: 0 },
+      meta: { ...params, steps: Infinity, cfgScale: { value: 1 }, privateNotes: 'private', crewHistory: 'original' } })
+    const canvas = readCanvas(snapshot, 'video')
+    const inspected = canvasReadView(canvas, { nodeId: 'video' })
+    expect(inspected).toMatchObject({ nodeId: 'video', params })
+    expect(JSON.stringify(inspected)).not.toMatch(/private|crewHistory|cfgScale|steps/u)
+    expect(readCanvas(snapshot).nodes[0]).not.toHaveProperty('params')
+    expect(JSON.stringify(canvasReadView(canvas, {}))).not.toContain('aspect_ratio')
+  })
+
   it('reads the visible text document through the native tool even with an empty writing prompt', async () => {
     const snapshot = emptyCanvasSnapshot()
     snapshot.nodes.push({ id: 'selected', kind: 'text', title: '文本', position: { x: 0, y: 0 }, prompt: '',

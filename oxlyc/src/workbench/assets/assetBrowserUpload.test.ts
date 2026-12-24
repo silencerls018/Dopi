@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { useGenerationCanvasStore } from '../generationCanvas/store/generationCanvasStore'
+import { useProjectCanvasStore } from '../project/projectCanvasStore'
 import type { AssetRef } from './assetTypes'
 import { filterBrowserUploadFiles, findReusableProjectAsset, uploadAssetsForBrowserTab } from './assetBrowserUpload'
 import { saveAudioClassifications } from './audioClassifications'
@@ -38,6 +39,40 @@ describe('asset browser uploads', () => {
     const file = new File([new Uint8Array([1, 2, 3])], 'ROLE.PNG', { type: 'image/png' })
     expect(findReusableProjectAsset(file, 'image', [projectAsset()])?.id).toBe('project/role.png')
     expect(findReusableProjectAsset(file, 'video', [projectAsset()])).toBeNull()
+  })
+
+  it.each([
+    ['all', ['image', 'video', 'audio']], ['audio', ['audio']], ['voice', ['audio']],
+    ['music', ['audio']], ['sound', ['audio']], ['otherAudio', ['audio']],
+    ['image', ['image']], ['character', ['image']], ['scene', ['image']], ['prop', ['image']],
+    ['otherImage', ['image']], ['video', ['video']],
+  ] as const)('accepts matching files without MIME hints and reports all skips on %s', async (tab, kinds) => {
+    const files = ['image.png', 'video.mp4', 'sound.wav', 'text.txt'].map(name => new File(['data'], name))
+    const result = await filterBrowserUploadFiles(files, tab)
+    expect(result.files.map(item => item.kind)).toEqual(kinds)
+    expect(result.skippedTypeCount).toBe(files.length - kinds.length)
+  })
+
+  it('respects the asset picker media limits even on the all tab', async () => {
+    const files = [new File(['x'], 'voice.mp3'), new File(['x'], 'role.png')]
+    const result = await filterBrowserUploadFiles(files, 'all', ['image'])
+    expect(result.files).toEqual([{ file: files[1], kind: 'image' }])
+    expect(result.skippedTypeCount).toBe(1)
+  })
+
+  it('does not place a category reference on a scene opened during file checks', async () => {
+    const initial = useProjectCanvasStore.getState()
+    try {
+      useProjectCanvasStore.setState({ projectId: 'project-1', activeCanvasId: 'scene-1' })
+      const upload = uploadAssetsForBrowserTab([new File(['123'], 'role.png')], {
+        tab: 'scene', projectId: 'project-1', projectAssets: [projectAsset()],
+      })
+      useProjectCanvasStore.setState({ activeCanvasId: 'scene-2' })
+      expect(await upload).toMatchObject({ reusedCount: 1, createdReferenceCount: 0 })
+      expect(useGenerationCanvasStore.getState().nodes).toHaveLength(0)
+    } finally {
+      useProjectCanvasStore.setState(initial)
+    }
   })
 
   it('reuses one physical file and creates at most one character-canvas reference', async () => {

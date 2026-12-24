@@ -27,6 +27,12 @@ beforeEach(() => {
 });
 
 describe('Codex subscription connection', () => {
+  it('distinguishes a confirmed signed-out CLI from a failed status check', async () => {
+    execute.mockImplementationOnce((_bin, _args, _options, callback) => callback(new Error('exit 1'), '', 'Not logged in\n'));
+    expect((await checkCodexLogin()).error).toContain('尚未登录');
+    execute.mockImplementationOnce((_bin, _args, _options, callback) => callback(new Error('timeout'), '', ''));
+    expect((await checkCodexLogin()).error).not.toContain('尚未登录');
+  });
   it('does not connect Hermes if compatibility is disabled while the native login check is pending', async () => {
     let finish!: () => void;
     execute.mockImplementation((_command, _args, _options, callback) => { finish = () => callback(null, '', 'Logged in using ChatGPT'); });

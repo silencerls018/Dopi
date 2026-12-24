@@ -4,7 +4,8 @@ import { execFile, spawn } from 'node:child_process'
 import { promisify } from 'node:util'
 import { promises as fs } from 'node:fs'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { installHermesRuntimeUpdate, pruneInactiveSourceCaches, includeHermesDesktopUpdate } from './runtimeUpdate'
+import { checkHermesRuntimeUpdate, installHermesRuntimeUpdate, pruneInactiveSourceCaches, includeHermesDesktopUpdate } from './runtimeUpdate'
+import { readHermesRuntimeUpdateMarker } from './runtimeUpdateMarker'
 import { OXLYC_APPROVED_HERMES } from './runtimeUpdateChannels'
 import { HermesRuntimeManager } from './runtimeManager'
 import { prepareHermesUpdateCandidate } from './runtimeUpdateCandidate'
@@ -18,6 +19,7 @@ const currentSha = 'a'.repeat(40)
 const previousSha = 'b'.repeat(40)
 const lockedSha = 'c'.repeat(40)
 const removableSha = 'd'.repeat(40)
+const execute = vi.mocked((execFile as unknown as Record<symbol, (python: string, args: string[]) => Promise<{ stdout: string; stderr: string }>>)[promisify.custom])
 vi.mock('./runtimeUpdateCandidate', async (importOriginal) => ({
   ...await importOriginal<typeof import('./runtimeUpdateCandidate')>(),
   prepareHermesUpdateCandidate: vi.fn(async () => ({ python: 'C:/candidate/Scripts/python.exe', dispose: vi.fn(async () => undefined) })),
@@ -30,7 +32,7 @@ vi.mock('./runtimeManager', async (importOriginal) => ({
 }))
 vi.mock('./runtimeUpdateMarker', () => ({
   hermesRuntimeUpdateMarkerPath: () => 'C:/test/runtime/venv/marker.json',
-  readHermesRuntimeUpdateMarker: () => ({ sha: 'b'.repeat(40), version: '0.21.0', source: 'editable-archive' }),
+  readHermesRuntimeUpdateMarker: vi.fn(() => ({ sha: 'b'.repeat(40), version: '0.21.0', source: 'editable-archive' })),
 }))
 vi.mock('node:child_process', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:child_process')>()
@@ -46,15 +48,27 @@ vi.mock('node:child_process', async (importOriginal) => {
 })
 
 describe('Hermes cache cleanup cannot roll back a verified update', () => {
+  let installedStamp: string | undefined
   beforeEach(() => {
     vi.clearAllMocks()
     desktop.commit.mockResolvedValue(undefined); desktop.rollback.mockResolvedValue(undefined); desktop.dispose.mockResolvedValue(undefined)
-    let versionReads = 0
-    vi.mocked((execFile as unknown as Record<symbol, () => Promise<{ stdout: string; stderr: string }>>)[promisify.custom])
-      .mockImplementation(async () => ({ stdout: versionReads++ === 0 ? '0.21.0' : '0.22.0', stderr: '' }))
+    execute.mockResolvedValue({ stdout: '0.21.0', stderr: '' })
     vi.spyOn(console, 'warn').mockImplementation(() => {})
     vi.spyOn(fs, 'stat').mockResolvedValue({ isFile: () => true } as Awaited<ReturnType<typeof fs.stat>>)
-    vi.spyOn(fs, 'readFile').mockResolvedValue('version = "0.21.5"')
+    installedStamp = JSON.stringify({ commit: previousSha, baseVersion: '0.21.0', updateMechanism: 'external' })
+    vi.spyOn(fs, 'readFile').mockImplementation(async file => {
+      const name = String(file)
+      if (name.endsWith('install-stamp.json')) {
+        if (name.includes(previousSha) && installedStamp) return installedStamp
+        throw Object.assign(new Error('no stamp'), { code: 'ENOENT' })
+      }
+      if (name.endsWith('.tmp')) {
+        const args = execute.mock.calls.find(([, args]) => args.includes(name))?.[1] || []
+        const option = (key: string) => args[args.indexOf(key) + 1]
+        return JSON.stringify({ commit: option('--commit'), baseVersion: option('--base-version'), updateMechanism: option('--update-mechanism') })
+      }
+      return 'version = "1.0.6"'
+    })
     vi.spyOn(fs, 'writeFile').mockResolvedValue(undefined)
     vi.spyOn(fs, 'rename').mockResolvedValue(undefined)
     const entries = [currentSha, previousSha, OXLYC_APPROVED_HERMES.sha, lockedSha, removableSha, 'not-a-version']
@@ -138,6 +152,62 @@ describe('Hermes cache cleanup cannot roll back a verified update', () => {
     expect(prepareHermesUpdateCandidate).not.toHaveBeenCalled()
     expect(spawn).not.toHaveBeenCalled()
     expect(fs.readdir).not.toHaveBeenCalled()
+  })
+
+  it.each(['1.0.7', '1.0.8'])('stamps release %s before launching its candidate even when Python says 1.0.6', async latestVersion => {
+    const manager = { verifyUpdateCandidate: vi.fn().mockRejectedValue(new Error('stop at validation')), cancelUpdatePreparation: vi.fn() }
+    await installHermesRuntimeUpdate({ channel: 'latest', available: true, currentVersion: '0.21.0', latestVersion,
+      currentSha: previousSha, latestSha: currentSha, source: 'github' }, vi.fn(), manager as unknown as HermesRuntimeManager)
+    expect(execute.mock.calls.some(([, args]) => args.some(arg => arg.endsWith('write_install_stamp.py'))
+      && args.includes(latestVersion) && args.includes(currentSha))).toBe(true)
+    expect(fs.rename).toHaveBeenCalledWith(expect.stringMatching(/\.tmp$/), expect.stringMatching(/install-stamp\.json$/))
+    expect(manager.verifyUpdateCandidate).toHaveBeenCalledWith(expect.any(String), expect.any(String), latestVersion)
+    expect(vi.mocked(fs.rename).mock.invocationCallOrder[0]).toBeLessThan(manager.verifyUpdateCandidate.mock.invocationCallOrder[0])
+  })
+
+  it('offers offline repair on the older stable channel, restarting only for the missing stamp', async () => {
+    installedStamp = undefined
+    const installed = { sha: previousSha, version: '1.0.8', source: 'editable-archive' }
+    vi.mocked(readHermesRuntimeUpdateMarker).mockReturnValueOnce(installed).mockReturnValueOnce(installed)
+    const desktopState = { version: '1.0.8', required: false }
+    vi.mocked(hermesDesktopUpdateState).mockResolvedValueOnce(desktopState).mockResolvedValueOnce(desktopState)
+    execute.mockResolvedValue({ stdout: '1.0.6', stderr: '' })
+    const target = await checkHermesRuntimeUpdate('stable')
+    expect(target).toMatchObject({ available: true, currentVersion: '1.0.8', latestVersion: '1.0.8',
+      currentSha: previousSha, latestSha: previousSha, desktopUpdateRequired: false })
+    const manager = { prepareForUpdate: vi.fn(), pauseForUpdate: vi.fn(), cancelUpdatePreparation: vi.fn(),
+      restartForUpdateValidation: vi.fn(), verifyUpdateCompatibility: vi.fn() }
+    const result = await installHermesRuntimeUpdate(target, vi.fn(), manager as unknown as HermesRuntimeManager)
+    expect(result).toEqual({ ok: true, version: '1.0.8' })
+    expect(prepareHermesDesktopUpdate).not.toHaveBeenCalled()
+    expect(fs.rename).toHaveBeenCalledOnce()
+    expect(manager.pauseForUpdate).toHaveBeenCalledOnce()
+    expect(manager.restartForUpdateValidation).toHaveBeenCalledWith(undefined, '1.0.8')
+    expect(manager.verifyUpdateCompatibility).not.toHaveBeenCalled()
+    expect(spawn).not.toHaveBeenCalled()
+  })
+
+  it('does not run the stamp writer from a redirected archive', async () => {
+    vi.spyOn(fs, 'lstat').mockResolvedValueOnce({ isSymbolicLink: () => true } as Awaited<ReturnType<typeof fs.lstat>>)
+    const manager = { prepareForUpdate: vi.fn(), cancelUpdatePreparation: vi.fn() }
+    const result = await installHermesRuntimeUpdate({ channel: 'latest', available: true, currentVersion: '0.21.0',
+      latestVersion: '1.0.8', currentSha: previousSha, latestSha: currentSha, source: 'github' }, vi.fn(), manager as unknown as HermesRuntimeManager)
+    expect(result).toMatchObject({ ok: false, error: expect.stringContaining('链接') })
+    expect(execute.mock.calls.some(([, args]) => args.includes('--output'))).toBe(false)
+    expect(manager.prepareForUpdate).not.toHaveBeenCalled()
+  })
+
+  it('keeps conflicting installation records and the active gateway untouched', async () => {
+    vi.mocked(fs.readFile).mockResolvedValueOnce('ready').mockResolvedValueOnce(JSON.stringify({
+      commit: previousSha, baseVersion: '1.0.8', updateMechanism: 'external',
+    }))
+    const manager = { prepareForUpdate: vi.fn(), cancelUpdatePreparation: vi.fn() }
+    const result = await installHermesRuntimeUpdate({ channel: 'latest', available: true, currentVersion: '0.21.0',
+      latestVersion: '1.0.8', currentSha: previousSha, latestSha: currentSha, source: 'github' }, vi.fn(), manager as unknown as HermesRuntimeManager)
+    expect(result).toMatchObject({ ok: false, error: expect.stringContaining('版本标记') })
+    expect(fs.rename).not.toHaveBeenCalled()
+    expect(manager.prepareForUpdate).not.toHaveBeenCalled()
+    expect(desktop.commit).not.toHaveBeenCalled()
   })
 
   it('leaves the backend alone when building the matching UI fails', async () => {
@@ -232,7 +302,7 @@ describe('Hermes cache cleanup cannot roll back a verified update', () => {
     expect(result).toEqual({ ok: true, version: '0.22.0' })
     expect(manager.restartForUpdateValidation).toHaveBeenCalledTimes(1)
     expect(manager.suspendForUpdate).toHaveBeenCalledTimes(1)
-    expect(manager.verifyUpdateCandidate).toHaveBeenCalledWith(expect.any(String), 'C:/candidate/Scripts/python.exe')
+    expect(manager.verifyUpdateCandidate).toHaveBeenCalledWith(expect.any(String), 'C:/candidate/Scripts/python.exe', '0.22.0')
     expect(manager.verifyUpdateCandidate.mock.invocationCallOrder[0]).toBeLessThan(manager.prepareForUpdate.mock.invocationCallOrder[0])
     expect(vi.mocked(prepareHermesDesktopUpdate).mock.invocationCallOrder[0]).toBeLessThan(manager.prepareForUpdate.mock.invocationCallOrder[0])
     expect(desktop.commit.mock.invocationCallOrder[0]).toBeGreaterThan(manager.restartForUpdateValidation.mock.invocationCallOrder[0])

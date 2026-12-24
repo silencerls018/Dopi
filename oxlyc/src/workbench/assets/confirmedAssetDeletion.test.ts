@@ -7,8 +7,8 @@ import type { GenerationCanvasSnapshot } from '../generationCanvas/model/generat
 import { releaseProjectCanvases, serializeProjectCanvases, useProjectCanvasStore } from '../project/projectCanvasStore'
 import { useWorkbenchStore } from '../workbenchStore'
 import { createDefaultTimeline } from '../timeline/timelineMath'
-import { deleteAssetResult, deleteConfirmedLibraryAsset } from './deleteAssetResult'
-import { canvasNodeToAssetRefs } from './assetTypes'
+import { deleteAssetResult, deleteConfirmedAudioBatch, deleteConfirmedLibraryAsset } from './deleteAssetResult'
+import { canvasNodeToAssetRefs, type AssetRef } from './assetTypes'
 import { encodeMention } from './promptMentions'
 
 const persist = vi.hoisted(() => vi.fn())
@@ -76,6 +76,63 @@ afterEach(() => {
 })
 
 describe('confirmed material browser deletion', () => {
+  function seedAudio() {
+    const assets: AssetRef[] = ['one', 'two', 'three'].map(name => ({
+      id: name, name, kind: 'audio', source: 'project', renderUrl: 'oxlyc-local://asset/' + id + '/assets/' + name + '.wav',
+      origin: { source: 'project', projectId: id, relativePath: 'assets/' + name + '.wav' },
+    }))
+    const snapshot: GenerationCanvasSnapshot = {
+      nodes: assets.map(({ name, renderUrl }, i) => ({
+        id: name, kind: 'audio', title: name, position: { x: i * 380, y: 0 }, status: 'success',
+        result: { id: name, type: 'audio', createdAt: i, url: renderUrl },
+      })),
+      edges: [], groups: [],
+    }
+    const canvases = useProjectCanvasStore.getState().canvases.map(canvas => ({ ...canvas, snapshot }))
+    const audioAssetNames = Object.fromEntries(assets.map(asset => [asset.renderUrl, asset.name]))
+    useProjectCanvasStore.setState({ canvases, audioAssetNames })
+    graph().restoreSnapshot(snapshot)
+    const timeline = createDefaultTimeline()
+    timeline.tracks[0].clips = assets.map((asset, i) => ({
+      id: asset.id, sourceNodeId: asset.id, label: asset.name, type: 'audio', url: asset.renderUrl + '?v=1',
+      startFrame: 30 * i, endFrame: 30 * (i + 1), frameCount: 30, offsetStartFrame: 0, offsetEndFrame: 0,
+    }))
+    useWorkbenchStore.setState({ timeline })
+    return assets.slice(0, 2)
+  }
+
+  it('saves and trashes a multi-scene audio selection once, without touching the third recording', async () => {
+    const assets = seedAudio()
+    trash.mockResolvedValueOnce({ ok: true, deletedCount: 2, failedCount: 0, failedPaths: [] })
+    const result = await deleteConfirmedAudioBatch(assets, id, 'here')
+    expect(result.deletedFileCount).toBe(2)
+    expect(persist).toHaveBeenCalledOnce()
+    expect(trash).toHaveBeenCalledExactlyOnceWith({ projectId: id, relativePaths: ['assets/one.wav', 'assets/two.wav'] })
+    expect(persist.mock.invocationCallOrder[0]).toBeLessThan(trash.mock.invocationCallOrder[0])
+    for (const snapshot of stored()) expect(snapshot.nodes.map(node => node.result?.id)).toEqual([undefined, undefined, 'three'])
+    expect(useWorkbenchStore.getState().timeline.tracks[0].clips.map(clip => clip.id)).toEqual(['three'])
+    expect(Object.values(useProjectCanvasStore.getState().audioAssetNames)).toEqual(['three'])
+  })
+
+  it('restores only the failed file across scenes, timeline, names and undo history', async () => {
+    const assets = seedAudio()
+    graph().captureHistory()
+    graph().moveNode('two', { x: 40, y: 20 })
+    trash.mockImplementationOnce(async () => {
+      graph().moveNode('two', { x: 120, y: 15 })
+      return { ok: false, deletedCount: 1, failedCount: 1, failedPaths: ['assets/two.wav'] }
+    })
+    const result = await deleteConfirmedAudioBatch(assets, id, 'here')
+    expect(result).toMatchObject({ removedResultCount: 2, deletedFileCount: 1, failedFileCount: 1, failedAssetIds: ['two'] })
+    expect(persist).toHaveBeenCalledTimes(2)
+    for (const snapshot of stored()) expect(snapshot.nodes.map(node => node.result?.id)).toEqual([undefined, 'two', 'three'])
+    expect(graph().nodes[1].position).toEqual({ x: 120, y: 15 })
+    expect(useWorkbenchStore.getState().timeline.tracks[0].clips.map(clip => clip.id)).toEqual(['two', 'three'])
+    expect(Object.values(useProjectCanvasStore.getState().audioAssetNames).sort()).toEqual(['three', 'two'])
+    graph().undo()
+    expect(graph().nodes.map(node => node.result?.id)).toEqual([undefined, 'two', 'three'])
+  })
+
   it('deletes one exact file across all scenes, card versions and timeline, before moving it to the recycle bin', async () => {
     graph().captureHistory()
     graph().moveNode('home', { x: 68, y: 80 })

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { GenerationCanvasEdge, GenerationCanvasNode } from '../model/generationCanvasTypes'
-import { buildMentionCandidates, planMentionInsert } from './mentionCandidates'
+import { asMentionLibraryAsset, buildMentionCandidates, planMentionInsert } from './mentionCandidates'
 import type { PromptMentionReference } from '../../assets/promptMentions'
 
 function imageNode(id: string, title: string, url?: string): GenerationCanvasNode {
@@ -47,7 +47,8 @@ describe('buildMentionCandidates — 三组候选', () => {
     const src = imageNode('a', '女主定妆', 'https://x/a.png')
     const got = build({ target, nodes: [target, src] })
     expect(got).toEqual([
-      { key: 'canvas:a', url: 'https://x/a.png', label: '女主定妆', group: 'canvas', assetKind: 'image', sourceNodeId: 'a' },
+      { key: 'canvas:a', url: 'https://x/a.png', label: '女主定妆', group: 'canvas', assetKind: 'image', sourceNodeId: 'a',
+        ownerResultId: 'a-r', timestamp: 1, versionGroup: expect.any(String) },
     ])
   })
 
@@ -70,7 +71,8 @@ describe('buildMentionCandidates — 三组候选', () => {
   it('视频节点进入多媒体候选并保留 video 类型', () => {
     const target = imageNode('target', '镜头 1')
     const got = build({ target, nodes: [target, videoNode('v', '一段视频', 'https://x/v.mp4')] })
-    expect(got).toEqual([{ key: 'canvas:v', url: 'https://x/v.mp4', label: '一段视频', group: 'canvas', assetKind: 'video', sourceNodeId: 'v' }])
+    expect(got).toEqual([{ key: 'canvas:v', url: 'https://x/v.mp4', label: '一段视频', group: 'canvas', assetKind: 'video', sourceNodeId: 'v',
+      ownerResultId: 'v-r', timestamp: 1, versionGroup: expect.any(String) }])
   })
 
   it('已连到全能参考的音频出现在当前参考，可插入音频编号', () => {
@@ -81,7 +83,7 @@ describe('buildMentionCandidates — 三组候选', () => {
     const audio = audioNode('a', '角色台词', 'https://x/voice.mp3')
     const edges = [{ id: 'e1', source: 'a', target: 'target', mode: 'reference' }] as GenerationCanvasEdge[]
     const got = build({ target, nodes: [target, audio], edges })
-    expect(got[0]).toMatchObject({ group: 'current', assetKind: 'audio', url: 'https://x/voice.mp3', referenceIndex: 0 })
+    expect(got[0]).toMatchObject({ group: 'current', assetKind: 'audio', url: 'https://x/voice.mp3', referenceIndex: 0, linked: true })
   })
 
   it('同一个 URL 在画布和素材库都出现时只留一条（画布优先，它能建边）', () => {
@@ -162,7 +164,8 @@ describe('current canvas name priority', () => {
       libraryAssets: [{ id: 'file', name: '手机.png', url: 'library.png', kind: 'image' as const }] }
     for (const query of ['手机', '手', '']) {
       const found = build({ ...params, query })
-      expect(found.map(c => c.url).sort()).toEqual([audio.result!.url!, video.result!.url!].sort())
+      const remoteMedia = query === '手机' ? [] : ['other.mp4', 'other.wav']
+      expect(found.map(c => c.url).sort()).toEqual([audio.result!.url!, video.result!.url!, ...remoteMedia].sort())
     }
     const noLocal = build({ ...params, nodes: [target, audio], query: '手机' })
     expect(noLocal.map(c => c.url)).toEqual([audio.result!.url, remoteUrl, 'other.mp4', 'library.png'])
@@ -179,6 +182,91 @@ describe('current canvas name priority', () => {
     expect(fallback).toHaveLength(1)
     expect(planMentionInsert(fallback[0])).toEqual({ kind: 'attach', url: other.result!.url, assetKind: 'image' })
     expect(build({ target, nodes: [target], sceneLooks, libraryAssets: [library], query: 'robin' }).map(c => c.url)).toEqual([remoteUrl])
+  })
+})
+
+describe('shared picker catalog', () => {
+  const main = imageNode('a', '北港', 'https://x/main.png')
+  const old = imageNode('old', '旧版', 'https://x/old.png').result!
+  const b = imageNode('b', '月台', 'https://x/b.png')
+  const imported = asMentionLibraryAsset({ id: 'project', name: '北港.png', kind: 'image', renderUrl: 'https://x/project.png',
+    createdAt: new Date(300).toISOString(), updatedAt: new Date(600).toISOString(),
+    source: 'project', origin: {source: 'project', projectId: 'p', relativePath: 'project.png'} })
+
+  it('sorts across sources by actual generation/import dates and keeps different files with the same name', () => {
+    const nodes = [{ ...main, createdAt: 100, result: { ...main.result!, createdAt: 400 } },
+      { ...b, createdAt: 200, result: { ...b.result!, createdAt: NaN } }]
+    const choices = build({ nodes, libraryAssets: [imported] })
+    expect(choices.map(row => [row.url, row.timestamp])).toEqual([
+      [main.result!.url, 400], [imported.url, 300], [b.result!.url, 200],
+    ])
+    expect(build({ nodes, libraryAssets: [imported], query: '北' }).map(row => row.url)).toEqual([main.result!.url, imported.url])
+  })
+
+  it('folds matching results by owning canvas and node, deduplicates the current result, and pins a history choice', () => {
+    const source = { ...main, history: [main.result!, old, { ...old, id: 'copy' }] }
+    const there = { ...main, result: { ...main.result!, url: 'https://x/there.png' },
+      history: [{ ...old, url: 'https://x/there-old.png', createdAt: 2 }] }
+    const rows = build({ nodes: [source], activeCanvasId: 'here', canvases: [{
+      id: 'there', name: '场二', createdAt: 1, updatedAt: 1, snapshot: { nodes: [there], edges: [], groups: [] },
+    }] })
+    expect(rows).toHaveLength(4)
+    expect(new Set(rows.map(row => row.key)).size).toBe(4)
+    const current = rows.filter(row => row.group === 'canvas')
+    const others = rows.filter(row => row.group === 'library')
+    expect(current[0].versionGroup).toBe(current[1].versionGroup)
+    expect(others[0].versionGroup).toBe(others[1].versionGroup)
+    expect(current[0].versionGroup).not.toBe(others[0].versionGroup)
+    expect(others[0].sourceNodeId).toBeUndefined()
+    expect(others[0]).toMatchObject({ ownerResultId: old.id, timestamp: 2, isHistoricalResult: true })
+    expect(planMentionInsert(others[0])).toEqual({ kind: 'attach', url: there.history[0].url, assetKind: 'image' })
+    expect(current[1]).toMatchObject({ sourceNodeId: 'a', ownerResultId: old.id, isHistoricalResult: true })
+    expect(planMentionInsert(current[1])).toEqual({ kind: 'attach', url: old.url, assetKind: 'image' })
+    expect(planMentionInsert(current[0]).kind).toBe('connect')
+  })
+
+  it('keeps a classified primary and its storyboard source history in the same family', () => {
+    const mirror = { ...main, id: 'mirror', categoryId: 'scene', meta: { classificationMirrorOf: main.id } }
+    const rows = build({ nodes: [{ ...main, history: [old] }, mirror] })
+    expect(rows.map(row => row.sourceNodeId)).toEqual(['mirror', main.id])
+    expect(rows[0].versionGroup).toBe(rows[1].versionGroup)
+  })
+
+  it('keeps reference numbers and titles for selected versions, irrespective of date order', () => {
+    const source = { ...main, result: { ...main.result!, createdAt: 120 }, history: [old], meta: { visualTag: 'scene' } }
+    const target = { ...imageNode('target', '图生图'), meta: { archetype: { id: 'gpt-image-2', modeId: 'i2i' },
+      referenceImageUrls: [old.url, imported.url] } }
+    const rows = build({ target, nodes: [target, source], libraryAssets: [imported] })
+    expect(rows).toHaveLength(3)
+    expect(rows[0]).toMatchObject({ group: 'current', referenceIndex: 0, title: '北港', semanticTag: 'scene',
+      sourceNodeId: main.id, originSource: 'canvas', ownerResultId: old.id, isHistoricalResult: true })
+    expect(rows[1]).toMatchObject({ group: 'current', referenceIndex: 1, originSource: 'project', timestamp: 300 })
+    expect(rows[2].versionGroup).toBe(rows[0].versionGroup)
+    expect(planMentionInsert(rows[0])).toEqual({ kind: 'insert', index: 1, url: old.url, assetKind: 'image' })
+  })
+
+  it('marks only the live result of a connected node, leaving its pinned version and uploads unlinked', () => {
+    const source = { ...main, history: [old] }
+    const target = { ...imageNode('target', '图生图'), meta: { archetype: { id: 'gpt-image-2', modeId: 'i2i' },
+      referenceImageUrls: [old.url, imported.url] } }
+    const edges = [{ id: 'live', source: main.id, target: target.id, mode: 'reference' }] as GenerationCanvasEdge[]
+    const params = { target, nodes: [target, source], libraryAssets: [imported], edges }
+    const rows = build(params)
+    expect(rows.map(row => [row.url, row.referenceIndex, row.linked])).toEqual([
+      [main.result!.url, 0, true], [old.url, 1, undefined], [imported.url, 2, undefined],
+    ])
+    expect(rows[0].sourceNodeId).toBe(rows[1].sourceNodeId)
+    expect(build({ ...params, query: 'image1' })[0]).toMatchObject({ linked: true, referenceIndex: 0 })
+    expect(build({ ...params, edges: [] }).some(row => row.linked)).toBe(false)
+  })
+
+  it('uses audio tags and never exposes preview-only video history as a real file', () => {
+    const voice = { ...audioNode('voice', '旁白', 'https://x/voice.mp3'), meta: { audioTag: 'voice' } }
+    const clip = { ...videoNode('clip', '夜景', 'https://x/clip.mp4'),
+      history: [{ id: 'partial', type: 'video' as const, thumbnailUrl: 'https://x/thumb.jpg', createdAt: 5 }] }
+    const rows = build({ nodes: [voice, clip] })
+    expect(rows).toHaveLength(2)
+    expect(rows.find(row => row.assetKind === 'audio')?.audioTag).toBe('voice')
   })
 })
 

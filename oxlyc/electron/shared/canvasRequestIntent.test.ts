@@ -21,6 +21,25 @@ it('allows discovery and distinguishes creating, placing and querying subproject
   expect(canvasActionEffects('canvas.scene', { request: { action: 'place', nodeIds: ['a'], drafts: [{}] } })).toEqual(['layout', 'create'])
 })
 
+it('separates view changes from layout while keeping the selected IDs, undo and graph effects scoped', () => {
+  const plan = readCanvasRequestIntent({
+    userQuote: '建道具', target: '道具', effects: ['create'], nodeIds: ['known'],
+  }, '建道具')
+  for (const action of ['switch_category', 'select', 'set_view', 'fit_view']) {
+    const call = { action, nodeIds: ['known'] }
+    expect(canvasActionEffects('canvas.control', call)).toEqual(['navigate'])
+    expect(() => assertReviewedCanvasAction(plan, 'canvas.control', call)).not.toThrow()
+    expect(() => assertReviewedCanvasAction(undefined, 'canvas.control', call)).toThrow('尚未核对')
+  }
+  for (const nodeIds of [[], ['elsewhere']])
+    expect(() => assertReviewedCanvasAction(plan, 'canvas.control', { action: 'select', nodeIds })).toThrow('节点范围')
+  const view = readCanvasRequestIntent({ userQuote: '聚焦', target: '画布', effects: ['navigate'] }, '聚焦')
+  for (const action of ['undo', 'redo'])
+    expect(() => assertReviewedCanvasAction(view, 'canvas.control', { action, request: { action: 'get_view' } })).toThrow('尚未核对')
+  expect(() => assertReviewedCanvasAction(view, 'canvas.edit', { operations: [{ type: 'layout' }] })).toThrow('尚未核对')
+  expect(() => assertReviewedCanvasAction(view, 'canvas.addNodes', { nodes: [{}] })).toThrow('尚未核对')
+})
+
 it('allows a new picture beside a reviewed shot and validates the video bound to a blocking draft', () => {
   const plan = readCanvasRequestIntent({
     userQuote: '画本镜的站位图', target: '镜中被掀开的幕帘', effects: ['create', 'generate'], nodeIds: ['curtain'],

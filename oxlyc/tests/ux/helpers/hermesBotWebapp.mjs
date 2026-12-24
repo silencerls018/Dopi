@@ -66,6 +66,9 @@ export function botWebappView(app) {
 }
 
 export async function enterBotProject(page, projectId) {
+  // The initial HashRouter redirect can otherwise abort the project navigation
+  // when the test creates its workspace immediately after DOMContentLoaded.
+  await page.waitForURL(url => url.hash.startsWith('#/studio'), { waitUntil: 'domcontentloaded' })
   await page.evaluate(() => {
     for (const key of ['oxlyc:splash:v1', 'oxlyc:journey-tour:v1', 'oxlyc:canvas-gesture-hint:v1']) localStorage.setItem(key, 'seen')
   })

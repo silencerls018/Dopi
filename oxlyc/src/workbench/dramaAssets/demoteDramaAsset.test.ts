@@ -125,6 +125,15 @@ describe('confirmed deletion of project media', () => {
     expect(next.generation[scene]).toBe(doc.generation[scene])
     expect(next.generation[prop]).toMatchObject({ status: 'idle', history: [] })
     expect(next.pendingImageWriting?.context.referenceOverrides).toEqual({})
+    const other = { id: 'other', context: { ...doc.pendingImageWriting.context, referenceOverrides: undefined, initialIds: [prop], ids: [prop] } }
+    const multi = removeDramaMedia({ ...doc, pendingImageWriting: other, additionalImageWritings: [doc.pendingImageWriting] }, 'p', [a.url])
+    expect(multi.pendingImageWriting).toBe(other)
+    expect(multi.additionalImageWritings).toEqual([next.pendingImageWriting])
+    const removedVersion = { id: 'removed', context: { ...other.context,
+      versionPrompt: { assetId: prop, mediaKey: a.mediaKey, prompt: '旧图' } } }
+    const remaining = removeDramaMedia({ ...doc, pendingImageWriting: removedVersion, additionalImageWritings: [other] }, 'p', [a.url])
+    expect(remaining.pendingImageWriting).toBe(other)
+    expect(remaining.additionalImageWritings).toBeUndefined()
     expect(next.generationBatches?.batch.remaining).toEqual([prop])
     expect(next.generationBatches?.batch.settings.referenceOverrides).toEqual({})
   })

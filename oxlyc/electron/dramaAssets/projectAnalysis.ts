@@ -6,7 +6,9 @@ import type { DramaLibrary } from "../shared/drama/model";
 import { bundledDramaSkillId, type DramaSkillSource } from "../shared/dramaSkill";
 import { selectAnalysisSource, selectAttachedAnalysisSource, type AnalysisAttachmentSource } from "./analysisSource";
 import { analysisUnitContent, inlineAnalysisMaterialChars, readAnalysisUnitMaterial } from "./analysisUnitMaterials";
-import { splitBreakdownUnits, type BreakdownUnit } from "../shared/drama/originalBreakdownUnits";
+import { materialPage } from "./materialPage";
+import { splitBreakdownUnits } from "../shared/drama/originalBreakdownUnits";
+import { selectBreakdownScope } from "./analysisScope";
 import { priorDirectory, type PromptProfile } from "../shared/drama/originalBreakdownMerge";
 import { analysisDeliveryStatus, type AnalysisDetail } from "../shared/drama/projectAnalysis";
 import { readDramaDocument } from "./libraryStore";
@@ -27,7 +29,7 @@ import {
   type AnalysisTask,
 } from "./analysisStore";
 
-import { basicPortraitRule, characterIdentityRule, propBreakdownRule } from '../shared/drama/productionRules'
+import { characterInventoryRule, fullCharacterBreakdownRule, propBreakdownRule } from '../shared/drama/productionRules'
 import { characterRelationGuide } from '../shared/drama/characterRelations'
 
 const submitGuide =
@@ -35,40 +37,10 @@ const submitGuide =
   + characterRelationGuide
   + "退稿后按错误提示读取同一任务的 status.recovery，用已保存稿修正出错字段。进度以已交稿段数为准。成稿后向用户转达 deliveryStatus 和全剧资产库入口。";
 
-function sceneNumber(label: string) {
-  const match =
-    /^(?:(?:SC(?:ENE)?\.?\s*[-#]?\s*)|第\s*|场(?:次|景)\s*[：:]?\s*)?(\d+(?:[-－]\d+)?[a-z]?)(?:场|\b|(?=[\s：:·.、—–-]))/iu.exec(
-      label,
-    );
-  return match?.[1]
-    .toLowerCase()
-    .replace(/－/g, "-")
-    .replace(/(^|-)0+(?=\d)/g, "$1");
-}
-function selectUnits(all: BreakdownUnit[], args: Record<string, unknown>) {
-  const episode = typeof args.episode === "string" ? args.episode.trim() : "";
-  const episodes = [...new Set(all.map((u) => u.episode).filter(Boolean))];
-  const exact = episodes.find((e) => e === episode);
-  const matches = exact ? [exact] : episodes.filter((e) => e.includes(episode));
-  if (episode && matches.length !== 1) throw new Error("集名不明确，请选择：" + episodes.join("、"));
-  const inEpisode = episode ? all.filter((u) => u.episode === matches[0]) : all;
-  if (args.scenes === undefined) return inEpisode;
-  if (!Array.isArray(args.scenes) || !args.scenes.length) throw new Error("scenes 需要一个或多个场次名称");
-  const ids = new Set<string>();
-  for (const name of args.scenes) {
-    if (typeof name !== "string" || !name.trim()) throw new Error("场名不能为空");
-    const s = name.trim();
-    const num = sceneNumber(s);
-    let found = inEpisode.filter((u) => u.label === s || u.id === s);
-    if (!found.length && num) found = inEpisode.filter((u) => sceneNumber(u.label) === num);
-    if (!found.length) found = inEpisode.filter((u) => u.label.includes(s));
-    if (found.length !== 1)
-      throw new Error("无法唯一确定场次「" + s + "」，可用场次：" + inEpisode.map((u) => u.label).join("、"));
-    ids.add(found[0].id);
-  }
-  return inEpisode.filter((u) => ids.has(u.id));
-}
-async function startTask(root: string, projectId: string, args: Record<string, unknown>, fromCanvas: boolean, attachment?: AnalysisAttachmentSource) {
+type AnalysisTurn = { assertActive: () => void; command?: string };
+
+async function startTask(root: string, projectId: string, args: Record<string, unknown>, fromCanvas: boolean,
+  attachment?: AnalysisAttachmentSource, turn?: AnalysisTurn) {
   const origin = attachment || args.attachmentId !== undefined
     ? selectAttachedAnalysisSource(args, fromCanvas ? attachment : undefined)
     : selectAnalysisSource(root, projectId, args);
@@ -81,24 +53,27 @@ async function startTask(root: string, projectId: string, args: Record<string, u
     };
   const { script, title, ref } = origin;
   const all = splitBreakdownUnits(script);
-  const units = selectUnits(all, args);
+  const { units, isWhole } = selectBreakdownScope(all, args, turn?.command);
   if (args.promptSkill !== undefined && typeof args.promptSkill !== "string")
     throw new Error("提示词 Skill 需要名称或编号");
   if (args.rules !== undefined && typeof args.rules !== "string") throw new Error("本次写词规则需要文本");
   const manual = (args.rules as string | undefined)?.trim() || "";
   const mode = args.mode ?? (fromCanvas && args.promptSkill === undefined && !manual ? "analysis" : "full");
   if (mode !== "full" && mode !== "analysis") throw new Error("分析模式无效");
-  const options = args.promptSkill === undefined && !manual
-    ? projectWritingOptions(root, projectId, fromCanvas && args.mode === undefined) : undefined;
-  if (options?.choiceRequired && args.mode !== "analysis")
+  // A list-only job has the same identity across canvas clients and project BOTs.
+  const listOnly = mode === "analysis" && args.promptSkill === undefined && !manual;
+  const options = !listOnly && args.promptSkill === undefined && !manual
+    ? projectWritingOptions(root, projectId) : undefined;
+  if (options?.choiceRequired && mode !== "analysis")
     return { ...options.choiceRequired, guide: options.choiceRequired.guide + " 也可选「仅拆清单」，用 mode=analysis 继续。" };
-  const writingDeferred = !!options?.choiceRequired;
+  const writingDeferred = listOnly || !!options?.choiceRequired;
   const promptSkillId = writingDeferred ? "" : resolveWritingId(((args.promptSkill as string | undefined) ?? options?.preferred?.id ?? "").trim());
   const current = readDramaDocument(root, projectId).document;
   const source = current?.skillSource as DramaSkillSource | undefined;
   const skillId = source?.skillId || bundledDramaSkillId;
   const project = { root, projectId };
   const info = await resolveDramaSkill(skillId, !writingDeferred && !promptSkillId && !manual, project);
+  turn?.assertActive();
   attachment?.assertActive();
   const selected = promptSkillId && !manual ? bindWritingSkillPackage(promptSkillId) : undefined;
   if (args.rememberPromptSkill === true && args.promptSkill === undefined)
@@ -110,14 +85,13 @@ async function startTask(root: string, projectId: string, args: Record<string, u
   const profile: PromptProfile = selected || rules
     ? { mode: "external", source: manual ? "本次写词规则" : selected?.name || "prompt-skill", fingerprint, ...(selected && { promptSkillId }) }
     : { mode: "builtin", source: "prompt-skill", fingerprint: "", promptSkillId: "" };
-  const isWhole = args.scenes === undefined && !args.episode;
   const sourceKey: string[] = [];
   if (ref && "attachmentUrl" in ref) {
     sourceKey.push("attachment", ref.attachmentUrl, ref.textSha256);
     // A scoped selection needs the complete source for scene ordering at import.
     if (units.map(unit => unit.text).join("") !== script) ref.fullScript = script;
   } else if (ref) sourceKey.push(ref.sourceCanvasId, ref.sourceNodeId);
-  const taskId = digest([
+  const taskKey = [
     projectId,
     units.map((u) => [u.id, u.label, u.episode, u.text]),
     isWhole,
@@ -125,20 +99,23 @@ async function startTask(root: string, projectId: string, args: Record<string, u
     mode,
     { mode: profile.mode, source: profile.source, fingerprint: profile.fingerprint },
     promptSkillId,
-    ...(writingDeferred ? ["writing-deferred"] : []),
-    ...sourceKey,
-  ]);
+  ];
+  const taskId = digest([...taskKey, ...(writingDeferred ? ["writing-deferred"] : []), ...sourceKey]);
   if (args.rememberPromptSkill === true) {
     setProjectPromptSkill(root, projectId, promptSkillId);
   }
-  const old = readAnalysisTask(root, projectId, taskId);
+  // Before list-only delivery, a job with the built-in writer had no deferred marker.
+  const old = readAnalysisTask(root, projectId, taskId)
+    ?? (listOnly ? readAnalysisTask(root, projectId, digest([...taskKey, ...sourceKey])) : null);
   if (old) return old;
   const library = current?.library as DramaLibrary | undefined;
   const images = current?.generation as Record<string, { selected?: { name: string } }> | undefined;
   const confirmedAssets = library?.assets.flatMap((a) => {
     const reference = images?.[a.id]?.selected?.name;
-    return !a.archived && (reference || a.prompt !== a.sourcePrompt)
-      ? [{ name: a.canonicalName, reference, ...(a.prompt !== a.sourcePrompt && { prompt: a.prompt }) }]
+    const roleKey = a.category === "character" && a.subjectId?.startsWith("role:") ? a.subjectId.slice(5) : undefined;
+    return !a.archived && !a.identityReview && (reference || a.prompt !== a.sourcePrompt || (listOnly && roleKey))
+      ? [{ name: a.canonicalName, reference, ...(roleKey && { roleKey, subject: a.subject }),
+          ...(!listOnly && a.prompt !== a.sourcePrompt && { prompt: a.prompt }) }]
       : [];
   });
   const task: AnalysisTask = {
@@ -179,6 +156,8 @@ async function startTask(root: string, projectId: string, args: Record<string, u
         ? title
         : isWhole
           ? "全剧"
+          : turn?.command
+            ? units.map(u => u.episode && u.episode !== u.label ? u.episode + " · " + u.label : u.label).join("、")
           : args.episode && !args.scenes
             ? String(args.episode)
             : units.map((u) => u.label).join("、"),
@@ -203,16 +182,18 @@ function workUnit(task: AnalysisTask) {
   return {
     ...result,
     nextUnit,
-    guide: [submitGuide, propBreakdownRule, characterIdentityRule, task.mode === 'full' ? basicPortraitRule : ''].filter(Boolean).join('\n'),
+    guide: [submitGuide, propBreakdownRule, task.mode === 'full' ? fullCharacterBreakdownRule :
+      '核对 confirmedAssets 的 subject 和 name。同一人物沿用 roleKey 作为 role_key，大小写保持一致。新造型只改资产名，场号、服装描述放入使用记录。'].join('\n'),
     modeInstruction:
       task.mode === "analysis"
-        ? "本次只分析关系及资产。三类资产行的第三列写空串，稍后统一写词。已有同一人物底图、只换衣装的造型，在 look_edits 登记 source_asset 和 edit_kind=wardrobe，编辑词也留到写词阶段。"
+        ? "本次只分析关系及资产。三类资产行的第三列写空串，稍后统一写词。" + characterInventoryRule
         : "人物定妆的取景、视角、风格与提示词格式由本次写词规则决定，按该规则和剧本写入人物资产行第三列。场景和道具按相应类别写词。同一资产词有中英文两版时，保留两版完整正文，在各版开头分别标明「中文：」和「English:」，供资产库切换查看。已有同一人物底图且只换衣装时，在 look_edits 登记 source_asset 和 edit_kind=wardrobe。目标人物资产行第三列及该条目的编辑词只写换上的衣物、鞋帽与配饰。有妆发、伤情等变化时另写实际编辑要求。",
     ...context,
-    ...(paths.length && { materialGuide: "使用同一 taskId 的 material(path,offset) 读取本段列出的资料，按 nextOffset 续读。textMaterial 是本段完整原文，读到 complete 后按原 unitId 一次提交；按本段涉及的人物、资产与连戏核对已确认的项目资料。" }),
+    materialGuide: "用同一 taskId 的 material 按需读取缺少的资料。仅当 complete=false 时，按原 path 和返回的 nextOffset 续读。complete=true 时该文件已读完，继续下一步。"
+      + (paths.length ? "有 textMaterial 时须读完本段原文，按本段涉及的人物、资产与连戏核对项目资料，再用原 unitId 一次提交。" : ""),
     materialPaths: [...materials.map((m) => m.path), ...(task.bound ? ["writing/SKILL.md"] : task.rules ? ["writing-rules"] : []), ...paths],
-    ...(task.mode === "full" && (task.bound ? { writingMaterials: "用 material 读取 writing/SKILL.md，仅按其指引读取 writing/ 下所需的相对路径。目录可列文件，图片用 reference 读取。不支持执行脚本；确需执行时应告知用户。" }
-      : task.rules ? { writingMaterials: "用 material 读取 writing-rules，按 nextOffset 续读至末尾，按所选规则编写定妆提示词。" } : {})),
+    ...(task.mode === "full" && (task.bound ? { writingMaterials: "沿用本任务已读的 writing/SKILL.md，缺少时用 material 读取。仅按其指引读取 writing/ 下所需的相对路径。目录可列文件，图片用 reference 读取。不支持执行脚本，确需执行时应告知用户。" }
+      : task.rules ? { writingMaterials: "沿用本任务已读的 writing-rules，缺少时用 material 读完，按所选规则编写定妆提示词。" } : {})),
     references: task.attachments.map((a) => ({ attachmentId: a.id, fileName: a.fileName, contentType: a.contentType })),
   };
 }
@@ -255,10 +236,12 @@ async function runAnalysis(
   args: Record<string, unknown>,
   fromCanvas: boolean,
   attachment?: AnalysisAttachmentSource,
+  turn?: AnalysisTurn,
 ): Promise<Record<string, unknown>> {
   if (args.action === "start")
     return withAnalysisLock(root, async () => {
-      const task = await startTask(root, projectId, args, fromCanvas, attachment);
+      turn?.assertActive();
+      const task = await startTask(root, projectId, args, fromCanvas, attachment, turn);
       if (task.status === "source_required" || task.status === "writing_skill_required") return task;
       const instructions = task.materials.find((m) => m.path === "SKILL.md")?.text;
       return {
@@ -276,11 +259,12 @@ async function runAnalysis(
     return { tasks: listAnalysisTasks(root, projectId), openAction: { type: "openDramaAssets", projectId } };
   if (args.action === "publish") {
     if (!fromCanvas) throw new Error("请在画布助手或全剧资产库确认入库。");
-    const { task, added, total, alreadyPublished } = await publishAnalysisCards(root, projectId, args.taskId, args.revision);
-    return { ...taskResult(task), status: "published", added, totalAssets: total, alreadyPublished };
+    const { task, added, total, alreadyPublished, reviewCount } = await publishAnalysisCards(root, projectId, args.taskId, args.revision, turn?.assertActive);
+    return { ...taskResult(task), status: "published", added, totalAssets: total, alreadyPublished, reviewCount };
   }
   if (args.action === "submit")
     return withAnalysisLock(root, async () => {
+      turn?.assertActive();
       const task = requireAnalysis(root, projectId, args.taskId);
       await submitAnalysisUnit(root, task, args.unitId, args.payload);
       return taskResult(task);
@@ -299,20 +283,8 @@ async function runAnalysis(
       if ("attachment" in resource) return { path: args.path, attachmentId: args.path, contentType: resource.attachment.contentType };
       material = resource.text;
     }
-    if (material == null || (args.path === "writing-rules" && !material)) throw new Error("当前任务或分段没有这份材料，请从 next 的 materialPaths 选择。");
-    const offset = args.offset ?? 0;
-    if (typeof offset !== "number" || !Number.isSafeInteger(offset) || offset < 0 || offset > material.length)
-      throw new Error("材料读取位置无效");
-    let end = Math.min(offset + 16000, material.length);
-    // Return complete Unicode code points at page boundaries.
-    if (end < material.length && /[\uD800-\uDBFF]/u.test(material[end - 1]) && /[\uDC00-\uDFFF]/u.test(material[end])) end--;
-    const text = material.slice(offset, end);
-    return {
-      path: args.path,
-      text,
-      nextOffset: offset + text.length,
-      complete: offset + text.length >= material.length,
-    };
+    if (typeof args.path !== "string" || material == null || (args.path === "writing-rules" && !material)) throw new Error("当前任务或分段没有这份材料，请从 next 的 materialPaths 选择。");
+    return materialPage(args.path, material, args.offset);
   }
   if (args.action === "reference") {
     let attachment = task.attachments.find((a) => a.id === args.attachmentId);
@@ -328,8 +300,8 @@ async function runAnalysis(
 }
 
 export async function runProjectDramaAnalysis(root: string, projectId: string, args: Record<string, unknown>, fromCanvas = false,
-  attachment?: AnalysisAttachmentSource) {
-  const result = await runAnalysis(root, projectId, args, fromCanvas, attachment);
+  attachment?: AnalysisAttachmentSource, turn?: AnalysisTurn) {
+  const result = await runAnalysis(root, projectId, args, fromCanvas, attachment, turn);
   if (result.status === "ready" || result.status === "analysis") {
     const applied = readDramaDocument(root, projectId).document?.appliedAnalysisTasks;
     if (Array.isArray(applied) && applied.includes(result.taskId)) result.status = "published";

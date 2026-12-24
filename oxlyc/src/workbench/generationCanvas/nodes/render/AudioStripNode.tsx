@@ -67,6 +67,7 @@ function AudioStripNodeImpl({ node }: Props): JSX.Element {
   const meta = readAudioMeta(node)
   const usageCount = useNodeUsageCount(node.id, node.title)
   const updateNode = useGenerationCanvasStore((state) => state.updateNode)
+  const selected = useGenerationCanvasStore((state) => state.selectedNodeIds.includes(node.id))
   const audioKindLabel = meta.audioKind
     ? meta.audioKind === 'bgm'
       ? 'BGM'
@@ -75,6 +76,19 @@ function AudioStripNodeImpl({ node }: Props): JSX.Element {
   const result = node.result
   const isTranscript = result?.type === 'text' && Boolean(result.text)
   const [preview, setPreview] = React.useState<string | null>(null)
+  const trackRef = React.useRef<HTMLDivElement>(null)
+  const audioUrl = result?.type === 'audio' ? result.url : undefined
+  React.useLayoutEffect(() => {
+    const track = trackRef.current
+    if (!track) return
+    // The selection frame and seek target share the same screen-space scale.
+    const card = track.closest<HTMLElement>('[data-focus-body="card"]') ?? track
+    const apply = (zoom: number) => card.style.setProperty('--audio-canvas-zoom', String(zoom))
+    apply(useGenerationCanvasStore.getState().canvasZoom)
+    return useGenerationCanvasStore.subscribe((state, previous) => {
+      if (state.canvasZoom !== previous.canvasZoom) apply(state.canvasZoom)
+    })
+  }, [audioUrl])
 
   const handleUpload = React.useCallback(
     (event: React.ChangeEvent<HTMLInputElement>) => {
@@ -174,7 +188,8 @@ function AudioStripNodeImpl({ node }: Props): JSX.Element {
     const title = node.title || audioKindLabel || '声音'
     return <>
       <AudioWaveformPlayer url={url} duration={meta.durationSec || result.durationSeconds || 0}
-        title={title} showTitle={false} paletteKey={node.id} canvasDrag onPreview={() => setPreview(url)}
+        canvasActive={selected} onCanvasActivate={() => useGenerationCanvasStore.getState().selectNode(node.id)}
+        title={title} showTitle={false} paletteKey={node.id} canvasDrag canvasTrackRef={trackRef} onPreview={() => setPreview(url)}
         mediaProps={{ onLoadedMetadata: event => {
           const durationSec = event.currentTarget.duration
           const latest = useGenerationCanvasStore.getState().nodes.find(item => item.id === node.id)

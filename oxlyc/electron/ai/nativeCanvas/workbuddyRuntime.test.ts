@@ -18,7 +18,7 @@ import { nativeCanvasSessionStore } from './sessionStore';
 import { canvasAssistantReplyGuidance } from '../../shared/canvasOperatingGuidance';
 import { assertCanvasAssistantTurn, beginCanvasAssistantTurn, scopedCanvasParams } from '../../capabilityCore/canvasAssistantScope';
 import { stopNativeCanvasProcess } from './processStop';
-import { bindFixtureBreakdownTurn, bindFixtureWritingTurn, entryMarker } from './fixtures/boundWriting';
+import { bindFixtureBreakdownTurn, bindFixtureWritingSkill, bindFixtureWritingTurn, entryMarker, referenceMarker, writingReadTool } from './fixtures/boundWriting';
 import { loadCanvasCreativeSkill } from '../../capabilityCore/canvasCreativeSkills';
 import * as skillRegistry from './skills';
 
@@ -63,7 +63,7 @@ function fixture(onPrompt: (frame: WorkBuddyFrame, send: Send, requests: WorkBud
   return { child, requests, send, get mcpConfig() { return mcpConfig!; }, get args() { return launchArgs; }, launch: ((_bin: string, args: string[]) => {
     launchArgs = args;
     mcpConfig = JSON.parse(fs.readFileSync(args[args.indexOf('--mcp-config') + 1], 'utf8')).mcpServers.oxlyc_canvas;
-    void fetch(mcpConfig!.url, { method: 'POST', headers: mcpConfig!.headers,
+    if (mcpConfig) void fetch(mcpConfig.url, { method: 'POST', headers: mcpConfig.headers,
       body: JSON.stringify({ jsonrpc: '2.0', id: 0, method: 'tools/list' }) }).catch(() => undefined);
     return child;
   }) as unknown as RpcLaunch };
@@ -116,6 +116,24 @@ afterEach(() => {
 });
 
 describe('native WorkBuddy canvas ACP', () => {
+  it('resumes the same conversation for independent writing without a canvas server, then restores it', async () => {
+    const original = input();
+    const message = '把这个提示词改成：前景裙摆遮挡，其他内容保持不变。A breathtaking masterpiece';
+    const turn = () => fixture((frame, send) => { send(update('修订稿')); complete(frame, send); });
+    const first = turn(), standalone = turn(), next = turn();
+    await runWorkBuddyCanvasTurn(original, deps(first));
+    await runWorkBuddyCanvasTurn({ ...original, message, assetFeedback: 'independent', hostContext: '独立改稿' }, deps(standalone));
+    expect(standalone.requests.some(frame => frame.method === 'session/load')).toBe(true);
+    expect(standalone.mcpConfig).toBeUndefined();
+    expect(standalone.args[standalone.args.indexOf('--tools') + 1]).toBe('');
+    const prompt = JSON.stringify(standalone.requests.find(frame => frame.method === 'session/prompt')?.params?.prompt);
+    expect(prompt).toContain(message);
+    expect(prompt).not.toMatch(/Current UI selection|node-1|oxlyc_canvas_run/);
+    expect(standalone.args[standalone.args.indexOf('--append-system-prompt') + 1]).toContain('独立任务');
+    await runWorkBuddyCanvasTurn(original, deps(next));
+    expect(next.requests.some(frame => frame.method === 'session/load')).toBe(true);
+    expect(next.mcpConfig.includeTools).toEqual(first.mcpConfig.includeTools);
+  });
   it('sends a greeting without fetching any canvas operation or guide body', async () => {
     const data = { ...input(), message: '你好', selectedNodeIds: [] };
     const createMcpClient = vi.fn(() => { throw new Error('No canvas tool server'); });
@@ -200,6 +218,7 @@ describe('native WorkBuddy canvas ACP', () => {
     const expected = mode === 'breakdown' ? ['oxlyc_read_draft_skill']
       : (mode === 'chat' ? canvasDirectoryTools : []).map(tool => tool.name);
     expect(f.mcpConfig.includeTools).toEqual(mode === 'preview' ? [...expected, countWritingCharacters] : expected);
+    expect(f.args[f.args.indexOf('--tools') + 1]).toBe('');
     const prompt = f.requests.find(frame => frame.method === 'session/prompt')!.params!.prompt;
     if (mode === 'breakdown') expect(JSON.stringify(prompt)).not.toContain('Generate a scene table.');
     if (mode === 'chat') expect(JSON.stringify(prompt)).toContain('Current UI selection');
@@ -212,7 +231,7 @@ describe('native WorkBuddy canvas ACP', () => {
   it('keeps one complete assistant message across text chunks and preserves access to a supplied reference image', async () => {
     const data = input(); data.threadId = 'drama-draft-' + crypto.randomUUID();
     bindFixtureWritingTurn(data);
-    // WorkBuddy receives the native Skill package and lives outside the MCP-only writing adapter.
+    // WorkBuddy receives the native entry and uses the host for additional resources.
     delete data.execution;
     data.attachments = [{ id: 'ref', fileName: 'ref.png', url: 'oxlyc-local://asset/p/ref.png', kind: 'image', contentType: 'image/png' }];
     const attachment = { name: 'oxlyc_read_chat_attachment', inputSchema: { type: 'object' } };
@@ -223,13 +242,62 @@ describe('native WorkBuddy canvas ACP', () => {
       complete(frame, send);
     });
     await expect(runWorkBuddyCanvasTurn(data, deps(f, { createMcpClient: () => mcp }))).resolves.toEqual({ text: 'A portrait\nin soft light.' });
-    expect(f.mcpConfig.includeTools).toEqual([attachment.name, countWritingCharacters]);
-    expect(f.args[f.args.indexOf('--tools') + 1]).toBe('Read,Write,Edit,Bash,Glob,Grep');
+    expect(f.mcpConfig.includeTools).toEqual([attachment.name, 'oxlyc_read_draft_skill', countWritingCharacters]);
+    expect(f.args[f.args.indexOf('--tools') + 1]).toBe('');
     expect(f.args[f.args.indexOf('--permission-mode') + 1]).toBe('default');
     const prompt = f.requests.find(frame => frame.method === 'session/prompt')!.params!.prompt;
     expect(JSON.stringify(prompt)).toContain(entryMarker);
     expect(JSON.stringify(prompt)).toContain('actual-writer');
   });
+  it('lists the package after counting, handles a missing optional reference, then delivers the final preview without shell', async () => {
+    const data = input();
+    data.threadId = 'drama-draft-' + crypto.randomUUID();
+    bindFixtureWritingSkill(data);
+    const f = fixture((frame, send) => {
+      const call = (name: string, args: unknown) => fetch(f.mcpConfig.url, {
+        method: 'POST', headers: f.mcpConfig.headers,
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }),
+      }).then(response => response.json()).then(json => json.result);
+      void (async () => {
+        send(update('正在整理参考资料'));
+        const reference = await call(writingReadTool, { path: 'references/rule.md' });
+        expect(JSON.parse(reference.content[0].text).content).toBe(referenceMarker);
+        const count = await call(countWritingCharacters, { texts: ['a'.repeat(4682), 'b'.repeat(4216)] });
+        expect(JSON.parse(count.content[0].text).counts).toEqual([4682, 4216]);
+        const files = await call(writingReadTool, { path: '.' });
+        expect(JSON.parse(files.content[0].text).files).toContainEqual(expect.objectContaining({ path: 'references/rule.md' }));
+        expect((await call(writingReadTool, { path: 'optional.md' })).isError).toBe(true);
+        expect((await call(writingReadTool, { path: '../private.txt' })).isError).toBe(true);
+        send(update('Final portrait prompt.'));
+        complete(frame, send);
+      })().catch(error => send({ id: frame.id, error: { message: String(error) } }));
+    });
+    await expect(runWorkBuddyCanvasTurn(data, deps(f))).resolves.toEqual({ text: 'Final portrait prompt.' });
+    expect(f.args[f.args.indexOf('--tools') + 1]).toBe('');
+    expect(JSON.stringify(f.requests.find(row => row.method === 'session/prompt'))).not.toContain('file:///');
+    expect(f.mcpConfig.includeTools).toEqual([writingReadTool, countWritingCharacters]);
+    expect(f.requests.filter(r => r.method === 'session/prompt')).toHaveLength(1);
+    expect(data.onApproval).not.toHaveBeenCalled();
+  });
+
+  it('rejects only the unexpected operation when ACP has no allow_once option and continues if the provider can finish', async () => {
+    const data = input(); data.threadId = 'drama-draft-' + crypto.randomUUID();
+    let promptId: WorkBuddyFrame['id'];
+    const f = fixture((frame, send) => {
+      promptId = frame.id;
+      send({ id: 'permission', method: 'session/request_permission', params: { sessionId: 'native:workbuddy-1',
+        toolCall: { kind: 'other', title: 'Bash', rawInput: { command: 'find private | sort' } },
+        options: [{ kind: 'allow_always', optionId: 'forever' }, { kind: 'reject_once', optionId: 'skip' }] } });
+    }, (frame, send) => {
+      if (frame.id !== 'permission') return;
+      expect(frame.result).toEqual({ outcome: { outcome: 'selected', optionId: 'skip' } });
+      send(update('完整成品'));
+      complete({ id: promptId }, send);
+    });
+    await expect(runWorkBuddyCanvasTurn(data, deps(f))).resolves.toEqual({ text: '完整成品' });
+    expect(data.onApproval).not.toHaveBeenCalled();
+  });
+
   it.each(['chat', 'preview'])('counts complete prompt versions in %s with one local batch', async mode => {
     const data = input();
     data.message = '请把提示词压缩到 1024 个字符。';
@@ -258,16 +326,21 @@ describe('native WorkBuddy canvas ACP', () => {
     if (mode === 'preview') expect(data.onEvent).toHaveBeenCalledWith({ type: 'runtime-status', label: 'WorkBuddy 正在核对提示词字符数' });
   });
 
-  it.each([true, false])('distinguishes an interrupted preview from manual cancellation (permission denied=%s)', async denied => {
+  it.each(['execute', 'other', 'cancelled'])('distinguishes an interrupted preview from manual cancellation (%s)', async kind => {
     const data = input(); data.threadId = 'drama-draft-' + crypto.randomUUID();
     const stopped = { id: 0, result: { stopReason: 'cancelled' } };
     const f = fixture((frame, send) => {
       stopped.id = Number(frame.id); send(update('正在准备，还未交付'));
-      if (!denied) { send(stopped); return; }
+      if (kind === 'cancelled') { send(stopped); return; }
       send({ id: 'approval', method: 'session/request_permission', params: { sessionId: 'native:workbuddy-1',
-        toolCall: { kind: 'execute', title: 'Bash' }, options: [{ kind: 'allow_once', optionId: 'allow' }, { kind: 'reject_once', optionId: 'deny' }] } });
+        toolCall: kind === 'other' ? { kind, rawInput: { command: 'find C:/private | sort' } } : { kind, title: 'Bash' },
+        options: [{ kind: 'allow_once', optionId: 'allow' }, { kind: 'reject_once', optionId: 'deny' }] } });
     }, (frame, send) => { if (frame.id === 'approval') send(stopped); });
-    await expect(runWorkBuddyCanvasTurn(data, deps(f))).rejects.toThrow(denied ? '执行本机命令”未获授权' : '未返回完整提示词');
+    const result = runWorkBuddyCanvasTurn(data, deps(f));
+    await expect(result).rejects.toThrow(kind === 'other' ? '用本机命令列出文件，超出预览范围'
+      : kind === 'execute' ? '执行本机命令，超出预览范围' : '未返回完整提示词');
+    await expect(result).rejects.not.toThrow(/private|find |sort/);
+    expect(data.onApproval).not.toHaveBeenCalled();
   });
   it('applies context before inference on new and resumed conversations, with and without explicit reasoning', async () => {
     const data = input(); data.contextWindow = 1_000_000;
@@ -461,7 +534,9 @@ describe('native WorkBuddy canvas ACP', () => {
     expect(second.requests.find(r => r.method === 'session/load')?.params?.sessionId).toBe('native:workbuddy-1');
     const prompt = second.requests.find(r => r.method === 'session/prompt')!.params!.prompt;
     expect(JSON.stringify(prompt)).toContain('Use references/rules.md');
-    expect(JSON.stringify(prompt)).toContain('.agents');
+    expect(JSON.stringify(prompt)).toContain('oxlyc://canvas/selected-skill/');
+    expect(JSON.stringify(prompt)).not.toContain('.agents');
+    expect(second.args[second.args.indexOf('--tools') + 1]).toBe('');
     expect(vi.mocked(data.onEvent).mock.calls.flatMap(([event]) => event.type === 'skill-loaded' ? [event.skillId] : [])).toEqual(['fixture-skill']);
     const third = fixture(complete); data.skills = [];
     await runWorkBuddyCanvasTurn(data, deps(third));
@@ -534,6 +609,7 @@ describe('native WorkBuddy canvas ACP', () => {
 
   it.each([true, false])('returns only one-turn permission choice when user approves=%s and keeps peer request ID separate', async approved => {
     const data = input(); data.onApproval = vi.fn(async () => approved);
+    data.nativePermissionMode = 'interactive';
     let promptId: string | number | undefined;
     const f = fixture((frame, send) => { promptId = frame.id; send({ id: promptId, method: 'session/request_permission', params: {
       sessionId: 'native:workbuddy-1', toolCall: { title: 'Run selected Skill script', kind: 'execute', rawInput: { command: 'node script.js' } },
@@ -544,8 +620,30 @@ describe('native WorkBuddy canvas ACP', () => {
     expect(data.onApproval).toHaveBeenCalledWith(expect.objectContaining({ kind: 'command', description: expect.stringContaining('node script.js') }));
   });
 
+  it('rejects a local file search on a resumed canvas conversation even if an old handler would approve it', async () => {
+    const data = input();
+    data.onApproval = vi.fn(async () => true);
+    await runWorkBuddyCanvasTurn(data, deps(fixture(complete)));
+    let promptId: WorkBuddyFrame['id'];
+    const f = fixture((frame, send) => {
+      promptId = frame.id;
+      send({ id: 'command', method: 'session/request_permission', params: { sessionId: 'native:workbuddy-1',
+        toolCall: { kind: 'execute', title: 'Bash' }, options: [
+          { kind: 'allow_once', optionId: 'allow' }, { kind: 'reject_once', optionId: 'reject' }] } });
+    }, (frame, send) => {
+      if (frame.id !== 'command') return;
+      expect(frame.result).toEqual({ outcome: { outcome: 'selected', optionId: 'reject' } });
+      send(update('已按画布工具核对')); complete({ id: promptId }, send);
+    });
+    expect(await runWorkBuddyCanvasTurn(data, deps(f))).toEqual({ text: '已按画布工具核对' });
+    expect(data.onApproval).not.toHaveBeenCalled();
+    expect(f.args[f.args.indexOf('--tools') + 1]).toBe('');
+    expect(f.mcpConfig.includeTools).toEqual(canvasDirectoryTools.map(tool => tool.name));
+  });
+
   it('cancels an outstanding native approval and prompt, reclaims process, and preserves resumable session', async () => {
     const data = input(), controller = new AbortController(); data.signal = controller.signal;
+    data.nativePermissionMode = 'interactive';
     data.onApproval = vi.fn(() => { queueMicrotask(() => controller.abort()); return new Promise<boolean>(() => undefined); });
     const f = fixture((_frame, send) => send({ id: 300, method: 'session/request_permission', params: { sessionId: 'native:workbuddy-1',
       toolCall: { title: 'Write file', kind: 'edit' }, options: [{ optionId: 'once', kind: 'allow_once' }] } }));

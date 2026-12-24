@@ -1,5 +1,6 @@
 import { uiText } from '../../i18n/uiText'
 import { execFile, spawn } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
 import { promises as fs } from 'node:fs'
 import { appendFileSync } from 'node:fs'
 import path from 'node:path'
@@ -57,20 +58,23 @@ async function resolvePython(): Promise<string> {
   return launch.command
 }
 
-async function installedVersion(python: string): Promise<string> {
+async function installedVersion(python: string, marker: HermesRuntimeUpdateMarker | null): Promise<string> {
   const { stdout } = await execFileAsync(python, ['-c', "from importlib.metadata import version; print(version('hermes-agent'))"], {
     windowsHide: true,
     timeout: 15_000,
   })
-  return hermesRuntimeProductVersion(stdout.trim(), readHermesRuntimeUpdateMarker(python))
+  return hermesRuntimeProductVersion(stdout.trim(), marker)
+}
+
+function managedRelease(marker: HermesRuntimeUpdateMarker | null): marker is HermesRuntimeUpdateMarker & { source: string } {
+  return !!marker && (marker.source === 'editable-archive' || marker.source === 'official-release')
+    && /^[a-f0-9]{40}$/u.test(marker.sha) && /^\d{1,3}\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$/u.test(marker.version)
 }
 
 export function hermesRuntimeProductVersion(packageVersion: string, marker: HermesRuntimeUpdateMarker | null): string {
+  // Several releases can share one Python distribution version (e.g. 1.0.6).
+  if (managedRelease(marker)) return marker.version
   return packageVersion === '0.0.0' && marker ? marker.version : packageVersion || 'unknown'
-}
-
-export function versionFromPyproject(text: string): string {
-  return text.match(/^version\s*=\s*["']([^"']+)["']/mu)?.[1] || 'latest'
 }
 
 const HERMES_UPDATE_ERROR_EXPLANATIONS: ReadonlyArray<readonly [RegExp, string]> = [
@@ -206,9 +210,11 @@ export async function checkHermesRuntimeUpdate(
 ): Promise<HermesRuntimeUpdateCheck> {
   const channel = normalizeHermesUpdateChannel(requestedChannel)
   const python = await resolvePython()
-  const currentVersion = await installedVersion(python)
   const marker = readHermesRuntimeUpdateMarker(python)
+  const currentVersion = await installedVersion(python, marker)
   const installedSha = marker?.sha || `installed:${currentVersion}`
+  const needsStamp = managedRelease(marker)
+    && !await hasReleaseStamp(path.join(updatedSourceRoot(python, marker.sha), 'install-stamp.json'), marker.sha, marker.version)
 
   if (channel === 'stable') {
     return includeHermesDesktopUpdate({
@@ -219,7 +225,7 @@ export async function checkHermesRuntimeUpdate(
       currentSha: installedSha,
       latestSha: OXLYC_APPROVED_HERMES.sha,
       source: 'github',
-    })
+    }, needsStamp)
   }
 
   // 「最新」跟随官方 GitHub Releases（产品版本如 0.21.5），不跟随 main tip / pyproject 0.0.0。
@@ -232,16 +238,16 @@ export async function checkHermesRuntimeUpdate(
     currentSha: installedSha,
     latestSha: official.sha,
     source: 'github',
-  })
+  }, needsStamp)
 }
 
-export async function includeHermesDesktopUpdate(check: HermesRuntimeUpdateCheck): Promise<HermesRuntimeUpdateCheck> {
+export async function includeHermesDesktopUpdate(check: HermesRuntimeUpdateCheck, needsStamp = false): Promise<HermesRuntimeUpdateCheck> {
   // An older approved channel must still allow repairing the installed newer UI, without downgrading the Agent.
   const target = hermesTargetIsOlder(check.currentVersion, check.latestVersion) && /^[a-f0-9]{40}$/.test(check.currentSha)
     ? { ...check, latestVersion: check.currentVersion, latestSha: check.currentSha, available: false } : check
   if (hermesTargetIsOlder(target.currentVersion, target.latestVersion)) return target
   const desktop = await hermesDesktopUpdateState({ version: target.latestVersion, sha: target.latestSha })
-  return { ...target, available: target.available || desktop.required, desktopVersion: desktop.version, desktopUpdateRequired: desktop.required }
+  return { ...target, available: target.available || desktop.required || needsStamp, desktopVersion: desktop.version, desktopUpdateRequired: desktop.required }
 }
 
 export function hermesEditableInstallArgs(sourceRoot: string, python: string): string[] {
@@ -305,26 +311,53 @@ async function prepareOfficialGithubSource(
   return sourceRoot
 }
 
+async function hasReleaseStamp(file: string, sha: string, version: string): Promise<boolean> {
+  const text = await fs.readFile(file, 'utf8').catch(error => {
+    if (error.code !== 'ENOENT') throw error
+    return null
+  })
+  if (text === null) return false
+  let stamp
+  try { stamp = JSON.parse(text) } catch { throw new Error('Hermes 安装版本标记损坏，请重新准备官方运行环境。') }
+  if (stamp?.commit !== sha || stamp.baseVersion !== version || stamp.updateMechanism !== 'external') {
+    throw new Error('Hermes 安装版本标记与官方发布记录不一致，已停止更新。')
+  }
+  return true
+}
+
 async function stampOfficialRelease(python: string, sourceRoot: string, target: HermesRuntimeUpdateCheck): Promise<void> {
-  const pyproject = await fs.readFile(path.join(sourceRoot, 'pyproject.toml'), 'utf8')
-  if (versionFromPyproject(pyproject) !== '0.0.0') return
   if (!/^\d{1,3}\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$/u.test(target.latestVersion)) {
     throw new Error('Hermes 官方 Release 产品版本号无效。')
   }
+  const file = path.join(sourceRoot, 'install-stamp.json')
   // Archive installs have no release tags. Use Hermes's official stamp writer
   // with the checked release identity, and prevent Git from reading OXLYC's parent checkout.
   const writer = path.join(sourceRoot, 'scripts', 'write_install_stamp.py')
+  for (const entry of [path.dirname(sourceRoot), sourceRoot, path.dirname(writer), writer, file, path.join(sourceRoot, '.git')]) {
+    const stat = await fs.lstat(entry).catch(error => {
+      if (error.code !== 'ENOENT') throw error
+      return null
+    })
+    if (stat?.isSymbolicLink() || (stat && path.basename(entry) === '.git')) {
+      throw new Error('Hermes 更新目录包含链接或 Git 工作区，已停止写入版本标记。')
+    }
+  }
+  if (await hasReleaseStamp(file, target.latestSha, target.latestVersion)) return
   if (!await fs.stat(writer).then(entry => entry.isFile(), () => false)) {
     throw new Error('Hermes 官方归档缺少版本标记工具，尚未修改运行时。')
   }
-  await execFileAsync(python, [writer,
-    '--output', path.join(sourceRoot, 'install-stamp.json'),
-    '--commit', target.latestSha, '--branch', `release/${target.latestVersion}`,
-    '--base-version', target.latestVersion, '--distance', '0',
-    '--source', 'oxlyc-release', '--distribution', 'desktop-app', '--update-mechanism', 'external',
-  ], { windowsHide: true, timeout: 15_000,
-    env: { ...process.env, PYTHONUTF8: '1', GIT_CEILING_DIRECTORIES: path.dirname(sourceRoot) },
-  })
+  const temporary = `${file}.${randomUUID()}.tmp`
+  try {
+    await execFileAsync(python, ['-B', writer,
+      '--output', temporary, '--commit', target.latestSha, '--branch', `release/${target.latestVersion}`,
+      '--base-version', target.latestVersion, '--distance', '0',
+      '--source', 'oxlyc-release', '--distribution', 'desktop-app', '--update-mechanism', 'external',
+    ], { windowsHide: true, timeout: 15_000,
+      env: { ...process.env, PYTHONUTF8: '1', GIT_CEILING_DIRECTORIES: path.dirname(sourceRoot) },
+    })
+    if (!await hasReleaseStamp(temporary, target.latestSha, target.latestVersion)) throw new Error('Hermes 未生成官方安装版本标记。')
+    if (!await hasReleaseStamp(file, target.latestSha, target.latestVersion)) await fs.rename(temporary, file)
+  } finally { await fs.rm(temporary, { force: true }) }
 }
 
 function runEditableUpdate(
@@ -418,12 +451,12 @@ async function installHermesRuntimeUpdateTransaction(
     if (target.source === 'github' && !/^[a-f0-9]{40}$/u.test(target.latestSha)) throw new Error('无效的 Hermes 官方提交。')
     if (target.source === 'pypi' && !/^pypi:\d+\.\d+\.\d+(?:[-+].+)?$/u.test(target.latestSha)) throw new Error('无效的 Hermes 包版本。')
     python = await resolvePython()
-    const currentVersion = await installedVersion(python)
+    previousMarker = readHermesRuntimeUpdateMarker(python)
+    const currentVersion = await installedVersion(python, previousMarker)
     if (hermesTargetIsOlder(currentVersion, target.latestVersion)) {
       throw new Error(`当前 Hermes v${currentVersion} 比目标 v${target.latestVersion} 更新，已阻止降级。请重新检查更新。`)
     }
     previousSourceRoot = resolveManagedHermesLaunch()?.cwd
-    previousMarker = readHermesRuntimeUpdateMarker(python)
     previousReady = await fs.readFile(path.join(path.dirname(hermesRuntimeUpdateMarkerPath(python)), '.oxlyc-hermes-runtime-ready.json'), 'utf8').catch(() => null)
     // Prepare the exact checked commit before stopping the current service.
     // Git installs use an archive too: never mutate the only rollback checkout.
@@ -434,20 +467,33 @@ async function installHermesRuntimeUpdateTransaction(
       (percent, message) => emit({ phase: 'updating', percent, message }),
     ) : undefined
     if (!sourceRoot) throw new Error('当前更新来源无法同步官方后端与界面，旧版本保持不变。请使用官方 Release 更新。')
-    emit({ phase: 'updating', percent: 30, message: uiText('preparingTheMatchingHermesInterfaceTheCurrentPage') })
-    desktop = await prepareHermesDesktopUpdate({ version: target.latestVersion, sha: target.latestSha }, python,
-      message => emit({ phase: 'updating', percent: 35, message }))
-    if (previousMarker?.sha === target.latestSha && currentVersion === target.latestVersion) {
-      // Repair drift without reinstalling or interrupting an already-current Agent.
-      await manager.verifyUpdateCompatibility()
-      await desktop.commit()
+    const release = { version: target.latestVersion, sha: target.latestSha }
+    const sameRelease = previousMarker?.sha === release.sha && currentVersion === release.version
+    const repairStamp = sameRelease && !await hasReleaseStamp(path.join(sourceRoot, 'install-stamp.json'), release.sha, release.version)
+    if (!repairStamp || (await hermesDesktopUpdateState(release)).required) {
+      emit({ phase: 'updating', percent: 30, message: uiText('preparingTheMatchingHermesInterfaceTheCurrentPage') })
+      desktop = await prepareHermesDesktopUpdate(release, python, message => emit({ phase: 'updating', percent: 35, message }))
+    }
+    if (sameRelease) {
+      // Hermes caches its version for the lifetime of the gateway. A stamp
+      // repair needs a guarded restart, but never a dependency reinstall.
+      if (repairStamp) {
+        await manager.prepareForUpdate()
+        await manager.pauseForUpdate()
+        suspended = true
+        await stampOfficialRelease(python, sourceRoot, target)
+        await manager.restartForUpdateValidation(undefined, currentVersion)
+      } else {
+        await manager.verifyUpdateCompatibility(currentVersion)
+      }
+      await desktop?.commit()
       version = currentVersion
     } else {
       await stampOfficialRelease(python, sourceRoot, target)
       emit({ phase: 'updating', percent: 38, message: uiText('installingDependenciesInAnIsolatedEnvironmentTheCurrent') })
       candidate = await prepareHermesUpdateCandidate(python, sourceRoot)
       emit({ phase: 'updating', percent: 39, message: uiText('startingTheCandidateGatewayAndVerifyingRoleRouting') })
-      await manager.verifyUpdateCandidate(sourceRoot, candidate.python)
+      await manager.verifyUpdateCandidate(sourceRoot, candidate.python, target.latestVersion)
       emit({ phase: 'updating', percent: 40, message: uiText('checkingCurrentHermesSessionsBeforeSwitching') })
       await manager.prepareForUpdate()
       emit({ phase: 'updating', percent: 41, message: uiText('finishingWorkAndPausingHermesAgentThroughIts') })
@@ -467,10 +513,11 @@ async function installHermesRuntimeUpdateTransaction(
       // The public restart is intentionally blocked while an update owns the
       // runtime. Reuse the coordinator's scoped restart + API validation so
       // user requests stay blocked until the deployment is committed.
-      await manager.restartForUpdateValidation()
+      await manager.restartForUpdateValidation(undefined, target.latestVersion)
       emit({ phase: 'updating', percent: 98, message: uiText('verifyingHermesRuntimeAndManagementPages') })
-      version = await installedVersion(python)
+      version = target.latestVersion
       emit({ phase: 'updating', percent: 99, message: uiText('synchronizingTheEmbeddedInterfaceAndRuntimeSelectionFor') })
+      if (!desktop) throw new Error('Hermes 官方界面尚未准备好，正在恢复先前版本。')
       await desktop.commit()
       await fs.writeFile(path.join(path.dirname(marker), '.oxlyc-hermes-runtime-ready.json'), JSON.stringify({
         sha: target.latestSha, pythonVersion: '3.14', verifiedAt: new Date().toISOString(),

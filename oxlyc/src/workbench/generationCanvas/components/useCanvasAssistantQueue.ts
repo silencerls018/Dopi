@@ -2,17 +2,15 @@ import React from 'react'
 import { CANVAS_QUEUE_LIMIT, type CanvasQueuedMessage } from '../../../../electron/shared/canvasAssistantQueue'
 import { readCanvasMessageQueue, updateCanvasMessageQueue } from '../../ai/conversationPersistence'
 import type { WorkbenchAiMessage } from '../../ai/workbenchAiTypes'
+import { previousOperation } from '../agent/canvasConversationScope'
+import { useProjectCanvasStore } from '../../project/projectCanvasStore'
 
-export function pauseChatQueue(projectId: string, roleId: string, threadId: string, reason: string) {
-  updateCanvasMessageQueue(projectId, roleId, threadId, rows => {
-    if (!rows.some(row => row.state === 'queued' || row.state === 'editing')) return rows
-    return rows.map(row => row.state === 'queued' || row.state === 'editing' ? { ...row, state: 'held', error: reason } : row)
-  })
-}
+export { pauseChatQueue } from '../../ai/conversationPersistence'
 
 export function lastQuestionTime(message: WorkbenchAiMessage | undefined, canvasId: string): number | undefined {
   if (message?.role !== 'assistant') return
-  const question = message.canvasActivity?.slice().reverse().find(entry => entry.question?.originCanvasId === canvasId)
+  const question = message.canvasActivity?.slice().reverse().find(entry => entry.question?.originCanvasId === canvasId ||
+    entry.cardNameRequested && entry.feedbackCanvasId === canvasId)
   return question ? question.finishedAt ?? message.createdAt : undefined
 }
 
@@ -35,7 +33,7 @@ export function createCanvasQueueActions(projectId: string, canvasId: string, ro
     return all.map(row => row.canvasId === canvasId && row.state === 'editing'
       ? { ...row, state: 'held' as const, error: '修改尚未发送，请核对后继续。' } : row)
   })
-  const enqueue = (text: string, config: Pick<CanvasQueuedMessage, 'model' | 'reasoningEffort' | 'contextWindow' | 'hermesModel' | 'selectedNodeIds' | 'pinnedNodeId' | 'pinnedWireSide' | 'attachments' | 'nativeSkill' | 'canvasChoice' | 'attachmentAction'>, questionTime?: number) => {
+  const enqueue = (text: string, config: Pick<CanvasQueuedMessage, 'independent' | 'operationCanvasId' | 'model' | 'reasoningEffort' | 'contextWindow' | 'hermesModel' | 'selectedNodeIds' | 'pinnedNodeId' | 'pinnedReferenceId' | 'pinnedWireSide' | 'attachments' | 'nativeSkill' | 'canvasChoice' | 'attachmentAction'>, questionTime?: number) => {
     if (!text.trim() || text.length > 256_000 || text.includes('\0')) throw new Error('消息为空或过长')
     update(all => {
       if (all.length >= CANVAS_QUEUE_LIMIT) throw new Error(`最多排队 ${CANVAS_QUEUE_LIMIT} 条，请先发送或删除部分消息`)
@@ -58,8 +56,13 @@ export function createCanvasQueueActions(projectId: string, canvasId: string, ro
   }
   const edit = (id: string, text: string) => {
     if (!text.trim() || text.length > 256_000 || text.includes('\0')) return
+    const current = useProjectCanvasStore.getState()
+    const operationCanvasId = current.projectId === projectId && current.activeCanvasId === canvasId && previousOperation(text) === true
+      ? current.previousCanvasId ?? undefined : undefined
     update(all => all.map(row => row.canvasId === canvasId && row.id === id && row.state !== 'sending'
       ? { ...row, id: crypto.randomUUID(), text, canvasChoice: text === row.text ? row.canvasChoice : undefined,
+        independent: text === row.text ? row.independent : undefined,
+        operationCanvasId: text === row.text ? row.operationCanvasId : operationCanvasId,
         attachmentAction: text === row.text ? row.attachmentAction : undefined,
         state: row.state === 'held' ? 'held' : 'queued', error: row.state === 'held' ? row.error : undefined } : row))
   }

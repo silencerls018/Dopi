@@ -16,6 +16,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { materializeAssetToPath } from "./dreaminaInputFiles";
+import { sixhomeVideoSubmissionModel } from "./sixhomeModels";
 import { ensureSixhomeSession, sixhomeFetch } from "./sixhomeSession";
 import { uploadSixhomeFile, type SixhomeUploadAttempt } from "./sixhomeUpload";
 import { writeSixhomeDiagnostics } from "./sixhomeDiagnostics";
@@ -33,7 +34,8 @@ import {
   looksLikeLoggedOut,
   parseSixhomeCreateForm,
   readSixhomeVideoOptions,
-  SIXHOME_DEFAULT_MODEL_KEY,
+  SIXHOME_FORM_FIELDS,
+  type SixhomeModel,
   sixhomeAudioContentType,
   type SixhomeFormField,
   type SixhomeSubmitInput,
@@ -317,14 +319,13 @@ const prepareReferenceAudio: PrepareUploadFile = (filePath, size, fileName) => {
 function readParams(input: ProcessOperationInput): {
   prompt: string;
   params: JsonRecord;
-  modelKey: string;
+  model: SixhomeModel;
 } {
   const request = (input.context.request as JsonRecord | undefined) ?? {};
   const params = (request.params as JsonRecord | undefined) ?? {};
   const modelCtx = (input.context.model as JsonRecord | undefined) ?? {};
-  const modelKey =
-    String(params.model ?? modelCtx.modelKey ?? "").trim() || SIXHOME_DEFAULT_MODEL_KEY;
-  return { prompt: String(request.prompt ?? ""), params, modelKey };
+  const model = sixhomeVideoSubmissionModel(modelCtx, params.model);
+  return { prompt: String(request.prompt ?? ""), params, model };
 }
 
 /**
@@ -374,7 +375,8 @@ export async function fetchSixhomeCreateFormFields(): Promise<{
  */
 export async function submitSixhomeTask(input: ProcessOperationInput): Promise<string> {
   await ensureSixhomeSession();
-  const { prompt, params, modelKey } = readParams(input);
+  const { prompt, params, model } = readParams(input);
+  const { modelKey } = model;
   const uploadAttempts: SixhomeUploadAttempt[] = [];
   const diag: Record<string, unknown> = {
     mode: "http",
@@ -396,6 +398,8 @@ export async function submitSixhomeTask(input: ProcessOperationInput): Promise<s
     const audioUrls = Array.isArray(params.reference_audio_urls)
       ? (params.reference_audio_urls as unknown[]).map(String)
       : [];
+    if (model.imageCap && imageUrls.length > model.imageCap)
+      throw new Error(model.name + " 最多支持 " + model.imageCap + " 张参考图。");
     const referenceUpload = await uploadAssets(imageUrls, "videoImage", input.projectId, tmpDir, prepareReferenceImage, uploadAttempts);
     const audioUpload = await uploadAssets(audioUrls, "videoAudio", input.projectId, tmpDir, prepareReferenceAudio, uploadAttempts);
     diag.referenceFileIds = referenceUpload.ids;
@@ -426,7 +430,7 @@ export async function submitSixhomeTask(input: ProcessOperationInput): Promise<s
       promptAfter: mentions.prompt.slice(0, 600),
     };
     diag.submitInput = { ...submit, prompt: submit.prompt.slice(0, 400) };
-    const canonical = buildSixhomeSubmitForm(submit);
+    const canonical = buildSixhomeSubmitForm(submit, model);
     // 表单以**线上创建页**为准（hidden / radio 的真实口径都在里面）；读不到页面才回落到契约手写字段名。
     const pageForm = await fetchSixhomeCreateFormFields();
     diag.createPage = {
@@ -440,6 +444,8 @@ export async function submitSixhomeTask(input: ProcessOperationInput): Promise<s
     const form = pageForm.fields.length
       ? buildSixhomeSubmitFormFromPage(pageForm.fields, canonical)
       : canonical;
+    if (form[SIXHOME_FORM_FIELDS.modelKey] !== modelKey)
+      throw new Error("6home 视频表单模型与所选模型不一致，请重新同步后提交。");
     diag.form = { ...form, prompt: (form.prompt ?? "").slice(0, 400) };
     // **真正发出去的那句提示词**——并发提交时认领自己那条任务的唯一凭证。
     // 取表单里的实际值（而不是 submit.prompt），因为表单字段名以线上页面为准，可能被改名。

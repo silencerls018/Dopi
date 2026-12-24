@@ -45,6 +45,7 @@
 .canvas-chat__step-references { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 7px; }
 .canvas-chat__reference { display: inline-flex; align-items: center; gap: 5px; max-width: 100%; padding: 2px 6px; margin: 1px 2px; vertical-align: middle; border: 1px solid var(--workbench-border); border-radius: 5px; background: var(--oxlyc-ink-05); color: var(--workbench-ink); font-size: 12px; line-height: 1.45; }
 .canvas-chat__reference > svg { flex-shrink: 0; }
+.canvas-chat__reference.canvas-chat__script { margin: 0 0 8px; padding: 5px 9px; color: var(--oxlyc-studio-accent); background: var(--oxlyc-accent-soft); border-color: transparent; }
 .canvas-chat__reference > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .canvas-chat__reference:hover:not(:disabled) { background: var(--oxlyc-accent-soft); border-color: var(--oxlyc-studio-accent); }
 .canvas-chat__waiting { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--workbench-muted); }

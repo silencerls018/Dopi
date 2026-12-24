@@ -1,0 +1,32 @@
+.canvas-light-scene {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  overflow: hidden;
+  contain: strict;
+  pointer-events: none;
+  user-select: none;
+}
+
+.canvas-light-scene :is(div, img, canvas) {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  pointer-events: none;
+}
+
+.canvas-light-scene[data-light-status='ready'] > img {
+  visibility: hidden;
+}
+
+/* Keep the original canvas landmarks over the scene. The elastic grid already provides dots. */
+.generation-canvas-v2__stage[data-canvas-background-style='dots'] > .canvas-light-scene:not([data-light-scene='dotGrid'])::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background-image: radial-gradient(circle, var(--generation-canvas-theme-pattern-color) 1px, transparent 1.2px);
+  background-size: var(--generation-canvas-background-grid-size, 24px) var(--generation-canvas-background-grid-size, 24px);
+  background-position: var(--generation-canvas-background-position-x, 0px) var(--generation-canvas-background-position-y, 0px);
+}

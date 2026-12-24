@@ -3,12 +3,13 @@ import { IconBox, IconBuildingSkyscraper, IconPhoto, IconPhotoPlus, IconPlus, Ic
 import { ManualAssetPanel } from './ManualAssetPanel'
 import { LibraryAssetDelete } from './LibraryAssetDelete'
 import { DramaAssetGallery } from './DramaAssetGallery'
-import { addDramaCandidate, cleanDramaErrorText, dramaGenerationErrorText, recoverDramaGeneration, selectDramaImage, setProvisionalDramaImage, type DramaGenerationRecord } from './generation'
+import { addDramaCandidate, cleanDramaErrorText, dramaGenerationErrorText, recoverDramaGeneration, selectDramaImage, type DramaGenerationRecord } from './generation'
 import { dramaCardImage, dramaReservedAssetNames, dramaTurnaroundBase, namedDramaImages } from '../../../electron/shared/drama/imageVersions'
 import { categoryNames, useActiveDramaGenerationAssets, type LibraryDocument, type LibrarySession } from './librarySession'
 import { dramaAssetPromptVersions, type DramaAsset } from './model'
 import { dramaPromptReadingVersions, inspectDramaPromptText } from '../../../electron/shared/drama/promptLanguage'
 import { getDramaStatePromptText } from '../../../electron/shared/drama/statePromptText'
+import { imagePromptBody } from './imagePromptBody'
 import { AssetPromptLanguages } from './AssetPromptLanguages'
 import type { SceneVariantGroup } from './sceneVariants'
 import { wardrobeEditPrompt } from '../../../electron/shared/drama/wardrobeEdit'
@@ -19,11 +20,12 @@ import { DramaImageChoice, type DramaImageCanvasTarget } from './DramaImageChoic
 import { useProjectCanvasStore } from '../project/projectCanvasStore'
 import { useGenerationCanvasStore } from '../generationCanvas/store/generationCanvasStore'
 import { categoryForAsset } from '../assets/categorySource'
-import { removeDramaCandidate } from './candidateReviewDraft'
+import { clearProvisionalChoice, removeDramaCandidate } from './candidateReviewDraft'
 import { DramaWritingPreview } from './DramaWritingPreview'
 import { CharacterLookbook } from './CharacterLookbook'
 import type { CharacterGroup } from './characterLooks'
 import { dramaWritingSource, stateGenerationPrompt, type StoredImagePrompt, type VersionPrompt } from './generationWriting'
+import { currentImagePrompt } from './imageRegeneration'
 import { sourceWritingProfile } from './promptRewrite'
 import './AssetInspector.css'
 import './assetVariantActions.css'
@@ -222,12 +224,12 @@ function Inspector({ session, doc, asset, canvasTarget, onScene, onGenerate, onT
   })
   const select = (image: DramaImageRef) => run(async () => {
     await updateRecord(old => {
-      if (old.selected?.mediaKey !== image.mediaKey && !old.history?.some(candidate => candidate.mediaKey === image.mediaKey)) throw new Error('该候选图已变更')
+      if (![old.selected, old.provisional, ...(old.history ?? [])].some(candidate =>
+        candidate?.projectId === session.projectId && candidate.mediaKey === image.mediaKey)) throw new Error('该候选图已变更')
       if (old.status === 'running' || old.status === 'recoverable') throw new Error('请先完成或找回当前生成任务')
       return selectDramaImage(old, image)
     })
   })
-  const setProvisional = (image?: DramaImageRef) => run(() => updateRecord((old) => setProvisionalDramaImage(old, image)))
   const recover = () => run(async () => {
     const before = session.records()[asset.id]
     try {
@@ -242,7 +244,7 @@ function Inspector({ session, doc, asset, canvasTarget, onScene, onGenerate, onT
   const processing = useActiveDramaGenerationAssets(session.projectId)?.has(asset.id)
   const activeTask = processing || record?.status === 'running' || record?.status === 'recoverable'
   const canRecover = !processing && (record?.status === 'running' || record?.status === 'recoverable') && !!(record.query || record.pendingUrl)
-  const picked = selected?.url
+  const picked = dramaCardImage(record).image?.url
   const writing = sourceWritingProfile(doc.skillSource?.raw, asset)
   const versions = namedDramaImages(asset.name, record, dramaReservedAssetNames(doc.library.assets))
   // Keep assigned version names while bringing the latest alternatives next to the current image.
@@ -280,7 +282,10 @@ function Inspector({ session, doc, asset, canvasTarget, onScene, onGenerate, onT
           </button>
           <button className={!base && !canRecover ? 'primary' : undefined}
             title={dirty ? '请先保存或放弃当前修改' : undefined}
-            disabled={busy || dirty || asset.archived || processing || canRecover} onClick={() => onGenerate(asset.id, selectedSheet ? undefined : selectedPrompt)}>
+            disabled={busy || dirty || asset.archived || processing || canRecover} onClick={() => {
+              const current = currentImagePrompt(asset.id, record)
+              onGenerate(asset.id, current && { ...current, fromAssetCard: true })
+            }}>
             {processing ? '正在处理' : picked ? '再生成候选图' : record?.status === 'running' ? '继续原任务' : '生成图片'}
           </button>
           {canRecover && <button className="primary" disabled={busy} onClick={recover}>找回任务结果</button>}
@@ -295,7 +300,8 @@ function Inspector({ session, doc, asset, canvasTarget, onScene, onGenerate, onT
         {galleryVersions.map(choice => <DramaImageChoice key={choice.image.mediaKey}
           asset={asset} session={session} record={record} canvasTarget={canvasTarget}
           choice={choice} pressed={choice.role === 'selected'} disabled={busy || !!activeTask || asset.archived}
-          choose={() => { if (choice.role !== 'selected') void select(choice.image) }} onProvisional={setProvisional}
+          choose={() => { if (choice.role !== 'selected') void select(choice.image) }}
+          onClearProvisional={image => run(() => session.update(latest => clearProvisionalChoice(latest, session.projectId, asset.id, image)))}
           onRemove={image => run(() => session.update(latest => removeDramaCandidate(latest, session.projectId, asset.id, image)))}
           action={choice.role === 'selected' ? '当前定稿' : '选为定稿'}
           turnaround={{ open: source => onTurnaround(asset.id, source, selectedSheet ? selectedPrompt : undefined),
@@ -361,8 +367,7 @@ function Inspector({ session, doc, asset, canvasTarget, onScene, onGenerate, onT
         const text = getDramaStatePromptText(asset, state, index === 0)
         return <details key={state.label}>
           <summary>{state.label}{edited && ' · 已手动编辑'}</summary>
-          <strong>正向提示词</strong><p>{text.prompt}</p>
-          {text.negativePrompt && <><strong>负向提示词</strong><p>{text.negativePrompt}</p></>}
+          <strong>提示词</strong><p>{imagePromptBody(text)}</p>
           {text.editPrompt && text.editPrompt !== text.prompt && <><strong>参考图编辑词</strong><p>{text.editPrompt}</p></>}
           <button type="button" disabled={busy || dirty || !!activeTask || asset.archived || !current.prompt.trim()}
             onClick={() => onGenerate(asset.id, current)}>用此状态生成</button>

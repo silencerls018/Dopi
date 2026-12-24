@@ -31,15 +31,18 @@
 
 ### File Split Rules
 
-- Keep a single file under roughly 400-500 lines when practical; this is a soft target. The hard limit follows `CLAUDE.md` rule 12 and `check:filesize`.
-- If a file grows beyond 500 lines, evaluate whether it should be split.
-- Prefer this split order:
-  1. Reusable UI into separate components
-  2. Complex state logic into custom hooks
-  3. Pure computation into utils
-  4. API calls into `services/api`
-  5. Types into `types`
-  6. Static configuration into `constants`
+These rules apply to developers and AI assistants working on Dopi. The goal is to let someone change one behavior without having to understand or retest unrelated features.
+
+1. **Choose the owner before adding code.** Keep entry points focused on coordination. Put UI in components, stateful interactions in hooks or controllers, and persistence and API calls in their respective modules. For example, keep pet movement in the life cycle and pointer capture in the input module. Keep closely related logic together and avoid circular imports.
+2. **Review size as the file grows.** Aim for 400–500 lines or fewer where practical. Above 500 lines, check whether independent responsibilities can be separated. Split earlier if they are already mixed. Avoid arbitrary chunks, catch-all utility files and wrappers that only forward calls.
+3. **Respect the enforced limit.** The default maximum is 800 lines for tracked `.ts` and `.tsx` files under `oxlyc/src/` and `oxlyc/electron/`. The [size check](../scripts/check-file-sizes.mjs) lists the files with stricter limits and the exact exclusions for tests, declarations and translation data. Keep stricter limits from growing. When a refactor reduces one of those files, lower its recorded limit to match.
+4. **Fix the source of growth.** For generated code, split the generator output by domain, regenerate and compare the resulting data. Do not edit generated files by hand, compress code onto fewer lines, raise limits or add exclusions to pass the check. Any exceptional change to the rules requires explicit human review.
+
+#### Before and after a refactor
+
+- Record the affected flows and existing test failures first. Keep behavior changes separate. Preserve public imports, desktop message names and responses, saved project formats, settings, UI behavior and error recovery.
+- From `oxlyc/`, run `pnpm run check:filesize`, `pnpm run typecheck` and the affected tests. The size check uses `git ls-files`. Check untracked files separately and rerun the check once new files are tracked.
+- Verify the affected user flows. For startup or storage changes, use an isolated fresh profile and a copy of an existing project. For desktop entry points or dynamic imports, build and launch the app. Report what passed, what failed and what was not tested.
 
 ### React Split Signals
 

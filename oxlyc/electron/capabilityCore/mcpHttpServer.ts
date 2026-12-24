@@ -19,6 +19,9 @@ import type { AddressInfo } from 'node:net'
 import { readRequestBody as readBody } from '../http/readRequestBody'
 import { createMcpProtocol } from './mcpProtocol'
 import { withCanvasDirectory } from '../ai/nativeCanvas/canvasDirectory'
+import { deliverCanvasFile } from './deliverCanvasFile'
+import { CANVAS_DELIVER_FILE_METHOD } from '../shared/assistantFiles'
+import { hermesDirectoryOptions, canvasAssistantAllowsFile } from './canvasAssistantScope'
 import type { CanvasMcpTool, CanvasMcpResult } from '../ai/nativeCanvas/mcpClient'
 import { dispatch } from './dispatcher'
 import { createHermesGateway } from './gateway'
@@ -202,6 +205,7 @@ async function handleMcpRequest(
       canvasCreativeSkills: true,
       projectDramaAnalysis: canvasAssistantAllowsDramaAnalysis(canvasScope),
       canvasAttachments: canvasAssistantHasAttachmentTools(canvasScope),
+      canvasFileDelivery: canvasAssistantAllowsFile(canvasScope),
       canvasTaskAuthorization: true,
       hermesCanvasReceipts: canvasScope.attachmentReader === 'hermes',
       shotPreview:async(args,value)=>{
@@ -214,6 +218,7 @@ async function handleMcpRequest(
         return observeCanvasAssistantCall(canvasScope, method, scoped, async () => {
           if (method === CANVAS_INTENT_METHOD) return resolveCanvasRequest(scoped)
           assertCanvasAssistantAction(scoped, method)
+          if (method === CANVAS_DELIVER_FILE_METHOD) return deliverCanvasFile(scoped)
           if ([DRAMA_ANALYSIS_METHOD, ASSET_PROMPT_REWRITE_METHOD, SCENE_BLOCKING_METHOD].includes(method)) {
             return presentCanvasWritingChoice(scoped, method, await invokeProjectDrama(canvasScope.projectId, method, scoped, true))
           }
@@ -254,7 +259,7 @@ async function handleMcpRequest(
       const client = withCanvasDirectory({
         listTools: async () => (await request('tools/list')).tools as CanvasMcpTool[],
         callTool: async (name, args) => await request('tools/call', { name, arguments: args }) as CanvasMcpResult,
-      })
+      }, hermesDirectoryOptions(canvasScope))
       const result = msg.method === 'tools/list' ? { tools: await client.listTools() }
         : await client.callTool(String(msg.params?.name || ''), msg.params?.arguments || {})
       frame = { jsonrpc: '2.0', id: msg.id, result }

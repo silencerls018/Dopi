@@ -23,7 +23,7 @@ export function useScriptAside(host: HTMLElement | null, actor: RefObject<HTMLEl
     const box = el.getBoundingClientRect()
     const root = host.getBoundingClientRect()
     const scale = root.width / host.clientWidth || 1
-    const field = measureGarden(host)
+    const field = measureGarden(host, el.offsetWidth)
     const foot = { x: (box.left + box.width / 2 - root.left) / scale, y: (box.bottom - root.top) / scale }
     let width = 166
     let offset = bubbleOffset(field, foot)

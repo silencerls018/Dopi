@@ -75,6 +75,11 @@ export function narrateProgress(phase: GenerationProgressPhase, ctx: ProgressNar
   return NARRATE_PROGRESS[phase](ctx)
 }
 
+export function narrateMusicProgress(bytes: number) {
+  const size = bytes < 1000 ? bytes + ' B' : bytes < 1_000_000 ? (bytes / 1000).toFixed(1) + ' KB' : (bytes / 1_000_000).toFixed(1) + ' MB'
+  return i18n.t('generationCommon.observability.progress.musicReceived', { size })
+}
+
 export function narrateDoubaoProgress(state: unknown, elapsedMs: number) {
   const seconds = Math.round(elapsedMs / 1000)
   switch (state) {

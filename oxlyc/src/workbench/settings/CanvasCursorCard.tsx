@@ -18,10 +18,10 @@ export function CanvasCursorCard({ option, active }: {
       onClick={() => setCanvasCursorPreference(option.id)}
       style={{ cursor: option.css }}
       className={cn(
-        'relative flex w-full min-w-0 flex-col items-center justify-center gap-1.5 rounded-oxlyc-sm border px-1 py-3 text-center transition-colors',
+        'relative flex w-full min-w-0 flex-col items-center justify-center gap-1.5 rounded-oxlyc border px-1 py-2.5 text-center transition-colors',
         active
           ? 'border-oxlyc-accent bg-oxlyc-accent/10 text-oxlyc-accent'
-          : 'border-oxlyc-line bg-oxlyc-ink-05/40 text-oxlyc-ink-80 hover:border-oxlyc-accent/60 hover:bg-oxlyc-ink-05',
+          : 'border-transparent bg-oxlyc-ink-05/60 text-oxlyc-ink-80 hover:border-oxlyc-accent/60 hover:bg-oxlyc-ink-05',
       )}
     >
       <img src={option.preview} className="pointer-events-none size-10 object-contain" draggable={false} alt="" />

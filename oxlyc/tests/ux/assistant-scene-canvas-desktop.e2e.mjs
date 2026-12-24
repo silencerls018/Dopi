@@ -6,7 +6,9 @@ import path from 'node:path'
 import { createRequire } from 'node:module'
 import { spawn } from 'node:child_process'
 import { _electron as electron } from 'playwright'
+import { currentSceneName, episodeButton, openSceneMenu, switchCanvasScene } from './helpers/canvasScenes.mjs'
 import { verifyCrossCanvasPrompts } from './assistant-cross-canvas-prompts.mjs'
+import { verifyScriptScenes, verifyRestartedScriptScenes } from './assistant-scene-summary.mjs'
 import { verifySavedModelQuestion } from './assistant-saved-model-question.mjs'
 import { installBlockingProvider, verifyCrossCanvasBlocking, verifyExplicitRawRpcModel, verifyRestartedShotModelPicker } from './assistant-cross-canvas-blocking.mjs'
 
@@ -46,7 +48,7 @@ fs.writeFileSync(entry, [
   'global.connectWorkBuddyTools = () => {',
   '  const turn = global.pendingWorkBuddy',
   '  const { projectId, canvasId, threadId, signal, message } = turn.input',
-  '  const scope = { projectId, canvasId, threadId, agent: "workbuddy", message }',
+  '  const scope = { projectId, canvasId, threadId, agent: "workbuddy", message, scriptRouting: turn.input.scriptRouting }',
   '  turn.endTools = beginCanvasAssistantTurn(scope, activity => turn.input.onEvent({ type: "canvas-activity", activity }))',
   '  turn.tools = createCanvasMcpClient(scope, signal)',
   '  return { projectId, canvasId }',
@@ -54,23 +56,30 @@ fs.writeFileSync(entry, [
   'native.registerNativeCanvasIpc = () => register({ models: async () => ({ installed: true, loggedIn: true, models: [{ id: "qa", name: "QA", isDefault: true }] }), runWorkBuddy: ' + holdWorkBuddyTurn.toString() + ' })',
   'global.backgroundCanvasTools = async () => {',
   '  const { input } = global.pendingWorkBuddy',
-  '  const scope = { projectId: input.projectId, canvasId: input.canvasId, threadId: input.threadId, agent: "workbuddy" }',
+  '  const scope = { projectId: input.projectId, canvasId: input.canvasId, threadId: input.threadId, agent: "workbuddy", message: input.message }',
   '  const end = beginCanvasAssistantTurn(scope)',
   '  try {',
   '    const client = createCanvasMcpClient(scope, input.signal)',
   '    const args = { projectId: scope.projectId, nodeId: "stay" }',
   '    const read = await client.callTool("oxlyc_read_canvas", args)',
   '    if (read.isError || !JSON.stringify(read.content).includes("stay")) throw Error("原场次的节点读取失败：" + JSON.stringify(read.content))',
+  '    const plan = await client.callTool("oxlyc_resolve_canvas_request", { userQuote: input.message, effects: ["edit"], nodeIds: ["stay"], target: "原场次 stay 的提示词" })',
+  '    if (plan.isError) throw Error(plan.content[0].text)',
   '    const saved = await client.callTool("oxlyc_set_node_prompt", { ...args, prompt: "原场次后台修订" })',
   '    if (saved.isError) throw Error(JSON.stringify(saved.content))',
   '  } finally { end() }',
   '}',
   'global.sceneRequest = async (args) => {',
-  "  const scope = { projectId: 'scene-routing', canvasId: 'canvas-1-1', agent: 'codex' }",
+  "  const message = args?.nodeIds?.length ? '把 move-me 移到 1-3 并建第二镜' : '为镜头创建视频提示词节点'",
+  "  const scope = { projectId: 'scene-routing', canvasId: 'canvas-1-1', agent: 'codex', message }",
   '  const end = beginCanvasAssistantTurn(scope)',
   '  try {',
   '    const client = createCanvasMcpClient(scope, new AbortController().signal)',
   '    if (!args) return (await client.listTools()).map(tool => tool.name)',
+  "    if (args.action === 'place' || args.tool === 'oxlyc_create_video_node') {",
+  "      const plan = await client.callTool('oxlyc_resolve_canvas_request', { userQuote: message, target: args.nodeIds?.length ? 'move-me 和 1-3 的新镜头' : args.scene || '本场视频节点', effects: args.nodeIds?.length ? ['layout', 'create'] : ['create'] })",
+  '      if (plan.isError) throw Error(plan.content[0].text)',
+  '    }',
   "    const reply = await client.callTool(args.tool || 'oxlyc_scene_canvas', args.tool ? args.input : args)",
   "    if (reply.isError) throw new Error(reply.content?.[0]?.text)",
   '    return JSON.parse(reply.content[0].text)',
@@ -96,6 +105,7 @@ const launchFixture = () => electron.launch({ executablePath: require('electron'
 let app = await launchFixture()
 async function verifySceneRouting() {
   const page = await app.firstWindow()
+  await page.waitForURL(/index\.html/)
   await page.waitForLoadState('domcontentloaded')
   await page.evaluate(async () => {
     for (const key of ['oxlyc:splash:v1', 'oxlyc:journey-tour:v1', 'oxlyc:canvas-gesture-hint:v1']) localStorage.setItem(key, 'seen')
@@ -131,29 +141,31 @@ async function verifySceneRouting() {
   assert.deepEqual(saved.payload.generationCanvas.nodes.map(n => n.id), ['stay'])
   assert.deepEqual(saved.payload.generationCanvases.find(c => c.name === '1-3').snapshot.nodes.map(n => n.title), ['move-me', 'SCENE 03 镜头二'])
   console.log('PASS · 场次创建、节点迁移、草稿创建、重复执行及项目重开')
-  const trigger = page.locator('.canvas-scene-switcher__trigger')
-  const sceneMenu = page.locator('.canvas-scene-menu')
-  const activeName = trigger.locator('.canvas-scene-switcher__name')
+  const trigger = episodeButton(page, 1)
+  const activeName = currentSceneName(page)
   assert.equal(await activeName.textContent(), '1-1')
-  assert.ok(await activeName.evaluate(el => el.scrollWidth <= el.clientWidth), '场次编号完整显示')
-  await trigger.hover()
+  assert.ok(await activeName.evaluate(el => {
+    const label = el.getBoundingClientRect(), title = el.parentElement.getBoundingClientRect()
+    return label.width > 0 && label.left >= title.left && label.right <= title.right + 1
+  }), '场次编号完整显示')
+  const sceneMenu = await openSceneMenu(page, 1)
   await sceneMenu.getByRole('menuitem', { name: '1-3', exact: true }).hover()
   assert.equal(await activeName.textContent(), '1-1', '悬停只浏览场次')
   await page.keyboard.press('Escape')
   await sceneMenu.waitFor({ state: 'hidden' })
-  await trigger.hover()
-  await sceneMenu.getByRole('menuitem', { name: '1-3', exact: true }).click()
+  await switchCanvasScene(page, 1, '1-3')
   await page.locator('[data-node-id="move-me"]').first().waitFor()
   assert.equal(await activeName.textContent(), '1-3')
-  await page.waitForFunction(() => document.querySelector('.canvas-scene-switcher__trigger')?.closest('[inert]') === null)
+  await trigger.click({ trial: true })
   await trigger.focus()
   await page.keyboard.press('ArrowDown')
-  await page.waitForFunction(() => document.activeElement?.getAttribute('aria-current') === 'true')
-  await page.keyboard.press('ArrowDown')
+  await sceneMenu.locator('[role=menuitem][aria-current=true]:focus').waitFor()
+  await page.keyboard.press('ArrowUp')
+  await sceneMenu.locator('[role=menuitem][aria-label="1-1"]:focus').waitFor()
   await page.keyboard.press('Enter')
   await page.locator('[data-node-id="stay"]').first().waitFor()
   assert.equal(await activeName.textContent(), '1-1')
-  console.log('PASS · 场次悬停、取消、点击切换及键盘切回原画布')
+  console.log('PASS · 按集展开、悬停浏览、取消、点击切换及键盘切回原画布')
   const input = page.getByRole('textbox', { name: '画布助手输入' })
   const stop = page.getByRole('button', { name: '停止回复' })
   const openAssistant = async () => {
@@ -163,10 +175,12 @@ async function verifySceneRouting() {
   }
   const openScene = async name => {
     await page.getByRole('button', { name: '项目库', exact: true }).click()
-    const sceneButton = page.getByRole('button', { name, exact: true })
-    if (!await sceneButton.count()) await page.getByRole('button', { name: '场次分发验收', exact: true }).first().click()
-    await sceneButton.click()
-    await page.locator('.canvas-scene-switcher__name').filter({ hasText: name }).waitFor()
+    const project = page.getByRole('button', { name: '场次分发验收', exact: true }).first()
+    const sceneLabel = page.locator('span[title="' + name + '"]').first()
+    await project.or(sceneLabel).first().waitFor()
+    if (!await sceneLabel.isVisible()) await project.click()
+    await sceneLabel.click({ timeout: 6000 })
+    await currentSceneName(page).filter({ hasText: name }).waitFor()
   }
   const start = async message => {
     await openAssistant()
@@ -175,9 +189,10 @@ async function verifySceneRouting() {
     await stop.waitFor()
     await page.locator('.canvas-chat__waiting').getByText('WorkBuddy 等待测试回包', { exact: true }).waitFor()
   }
-  await start('去别的场次时继续执行')
+  const background = '把 stay 的提示词改为原场次后台修订，去别的场次时继续执行'
+  await start(background)
   await openScene('1-3')
-  assert.equal(await page.getByText('去别的场次时继续执行', { exact: true }).count(), 0)
+  assert.equal(await page.getByText(background, { exact: true }).count(), 0)
   assert.equal(await app.evaluate(() => global.cancelledWorkBuddy), 0)
   await app.evaluate(() => global.backgroundCanvasTools())
   await app.evaluate(() => global.pendingWorkBuddy.finish('第一场的后台工作已完成'))
@@ -207,14 +222,21 @@ async function verifySceneRouting() {
   const catalog = await call({ tool: 'oxlyc_video_asset_catalog', input: { scene: '1-3' } })
   assert.ok(catalog.assets.some(a => a.id === 'look-1' && a.name === '林岚·执勤制服' && a.nodeId === 'uniform-node'))
   const template = '[素材引用]\n@林岚 林岚；\n@分镜 分镜参考；\n@站位 站位参考。\n[剧本原文]\n林岚说：「@林岚」'
-  const written = await call({ action: 'place', scene: '1-3', drafts: [{ key: 'v3-asset-check', title: '素材核对', prompt: template }] })
+  const standalone = template.replace('@林岚 林岚；', '@林岚（制服） 林岚（制服）；')
+  const written = await call({ action: 'place', scene: '1-3', drafts: [
+    { key: 'v3-asset-check', title: '未定稿角色', prompt: template },
+    { key: 'v3-asset-uniform', title: '已指定制服', prompt: standalone },
+  ] })
   const persisted = await page.evaluate(() => window.oxlycDesktop.projects.read('scene-routing'))
-  const shot = persisted.payload.generationCanvases.find(c => c.name === '1-3').snapshot.nodes.find(n => n.id === written.placed[0])
+  const sceneNodes = persisted.payload.generationCanvases.find(c => c.name === '1-3').snapshot.nodes
+  const unbound = sceneNodes.find(n => n.id === written.placed[0])
+  assert.equal(unbound.prompt, template)
+  assert.deepEqual(unbound.meta.videoAssetBindings ?? [], [])
+  const shot = sceneNodes.find(n => n.id === written.placed[1])
   const pendingLook = '@[asset:' + encodeURIComponent('oxlyc-card://asset/scene-routing/look-1?name=' + encodeURIComponent('林岚·执勤制服')) + '] 林岚·执勤制服；'
   assert.equal(shot.prompt, template.replace('@林岚 林岚；', pendingLook))
   assert.equal(shot.meta.verifyVideoCardMentions, true)
-  assert.deepEqual(shot.meta.videoAssetBindings[0], { id: 'look-1', tag: '林岚', name: '林岚·执勤制服', nodeId: 'uniform-node', canvasId: 'asset-canvas' })
-  const standalone = template.replace('@林岚 林岚；', '@林岚（制服） 林岚（制服）；')
+  assert.deepEqual(shot.meta.videoAssetBindings[0], { id: 'look-1', tag: '林岚（制服）', name: '林岚·执勤制服', nodeId: 'uniform-node', canvasId: 'asset-canvas' })
   const newVideo = await call({ tool: 'oxlyc_create_video_node', input: { prompt: standalone, title: 'SCENE 03' } })
   const read = await call({ tool: 'oxlyc_read_canvas', input: { nodeId: newVideo.ids[0] } })
   assert.ok(JSON.stringify(read).includes(pendingLook))
@@ -258,7 +280,12 @@ async function verifySceneRouting() {
   }
 }
 try {
-  if (process.argv.includes('--saved-model-question')) {
+  if (process.argv.includes('--scene-summary')) {
+    const saved = await verifyScriptScenes(app)
+    await app.close()
+    app = await launchFixture()
+    await verifyRestartedScriptScenes(app, saved)
+  } else if (process.argv.includes('--saved-model-question')) {
     await verifySavedModelQuestion(app)
   } else if (process.argv.includes('--sixhome-raw-rpc')) {
     process.env.OXLYC_CAPABILITY_DIR = env.OXLYC_CAPABILITY_DIR

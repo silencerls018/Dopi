@@ -1,145 +1,193 @@
-import React from 'react'
-import { Menu } from '@mantine/core'
-import { IconCheck, IconChevronDown, IconPlus } from '@tabler/icons-react'
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { IconChevronLeft, IconChevronRight, IconChevronUp, IconGridDots, IconPlus } from '@tabler/icons-react'
 import { useTranslation } from 'react-i18next'
-import { promptDialog } from '../../../design'
-import { cn } from '../../../utils/cn'
-import { createProjectCanvas, renameProjectCanvas, switchProjectCanvas, useProjectCanvasStore } from '../../project/projectCanvasStore'
-import { getDesktopBridge } from '../../../desktop/bridge'
-import './canvasSceneSwitcher.css'
-import { canvasTheme } from './canvasThemePreference'
-import { DramaAssetsEntry } from '../../dramaAssets/DramaAssetsEntry'
 import { SceneBlockingEntry } from '../../dramaAssets/SceneBlockingEntry'
+import { switchProjectCanvas, useProjectCanvasStore } from '../../project/projectCanvasStore'
+import { canvasEpisodeLabel, canvasSceneNumber, groupCanvasEpisodes, type CanvasEpisode } from '../../project/canvasEpisodes'
+import { SceneCreate } from './episodeNavigation/SceneCreate'
+import { ScenePicker } from './episodeNavigation/ScenePicker'
+import { dockLayout, pickerLayout, revealOffset, sceneChoices, type Choice, type Panel } from './episodeNavigation/navigationModel'
+import { useNewCanvases, useSceneDock, useSceneFolder } from './episodeNavigation/useSceneDock'
+import './canvasSceneSwitcher.css'
 
-export function CanvasSceneSwitcher(): JSX.Element {
-  const theme = canvasTheme.useValue()
-  const root = React.useRef<HTMLDivElement>(null)
-  React.useLayoutEffect(() => {
-    const element = root.current, parent = element?.parentElement
-    if (!element || !parent) return
-    const resize = () => {
-      element.dataset.compact = String(parent.clientWidth < 760)
-      parent.style.setProperty('--canvas-scene-controls-width', `${element.getBoundingClientRect().width}px`)
+export function CanvasSceneSwitcher({ availableWidth }: { availableWidth: number }) {
+  const projectId = useProjectCanvasStore(state => state.projectId)
+  return <SceneDock key={projectId} availableWidth={availableWidth} projectId={projectId} />
+}
+
+function SceneDock({ availableWidth, projectId }: { availableWidth: number; projectId: string }) {
+  const { t, i18n } = useTranslation()
+  const en = !i18n.language.startsWith('zh')
+  const activeId = useProjectCanvasStore(s => s.activeCanvasId)
+  const canvases = useProjectCanvasStore(s => s.canvases)
+  const groups = useMemo(() => groupCanvasEpisodes(canvases), [canvases])
+  const active = canvases.find(entry => entry.id === activeId)
+  const current = active ? groups.findIndex(g => g.scenes.includes(active)) : -1
+  const currentKey = groups[current]?.key
+  const [panel, setPanel] = useState<Panel>()
+  const [offset, setOffset] = useState(0)
+  const root = useRef<HTMLDivElement>(null)
+  const wheelAt = useRef(-500)
+  const touchX = useRef<number>()
+  const viaDirectory = panel?.kind === 'directory' || !!panel?.viaDirectory
+  const key = panel?.kind === 'directory' ? undefined : panel?.key
+  const group = groups.find(g => g.key === key)
+  const anchor = panel && (viaDirectory ? 'directory' : key ?? 'new')
+  const { width, touch } = useSceneDock(root, anchor, availableWidth)
+  const layout = dockLayout(availableWidth, groups.length, touch, en)
+  const { visible, arrows, tabWidth, arrowWidth } = layout
+  const start = revealOffset(offset, groups.length, visible)
+  const notice = useNewCanvases(canvases, activeId, !!panel)
+  useSceneFolder(projectId, active?.id, active?.name)
+
+  const labelFor = (episode: CanvasEpisode) => episode.number === null ? t('generationCommon.canvas.scene.custom') : canvasEpisodeLabel(episode.number, i18n.language)
+  const choices: Choice[] = panel?.kind === 'directory'
+    ? groups.map(g => ({
+      key: g.key, label: labelFor(g), number: g.number,
+      detail: g.number === null || g.scenes.some(entry => canvasSceneNumber(entry) === null)
+        ? t('generationCommon.canvas.scene.canvasCount', { count: g.scenes.length })
+        : t('generationCommon.canvas.scene.sceneCount', { count: g.scenes.length }),
+    }))
+    : panel?.kind === 'scenes' && group ? sceneChoices(group) : []
+  const menuWidth = panel?.kind === 'create' ? Math.min(width, 310) : pickerLayout(choices, width, touch).width
+
+  const anchorIndex = group && !viaDirectory ? groups.indexOf(group) : -1
+  useLayoutEffect(() => {
+    setOffset(old => revealOffset(old, groups.length, visible, current))
+  }, [current, activeId, visible, groups.length])
+  useLayoutEffect(() => {
+    if (anchorIndex >= 0) setOffset(old => revealOffset(old, groups.length, visible, anchorIndex))
+  }, [anchorIndex, visible, groups.length])
+  useLayoutEffect(() => { setPanel(undefined) }, [activeId])
+  useEffect(() => {
+    if (!panel) return
+    if (key && !group) { setPanel(undefined); return }
+    const closeOutside = (event: Event) => {
+      if (event.target instanceof Node && !root.current?.contains(event.target)) setPanel(undefined)
     }
-    resize()
-    const observer = new ResizeObserver(resize)
-    observer.observe(parent)
-    observer.observe(element)
-    return () => { observer.disconnect(); parent.style.removeProperty('--canvas-scene-controls-width') }
-  }, [])
-  const { t } = useTranslation()
-  const activeCanvasId = useProjectCanvasStore((state) => state.activeCanvasId)
-  const canvases = useProjectCanvasStore((state) => state.canvases)
-  const active = canvases.find((entry) => entry.id === activeCanvasId)
-  const projectId = useProjectCanvasStore((state) => state.projectId)
-  const [menuOpen, setMenuOpen] = React.useState(false)
-  const sceneButton = React.useRef<HTMLButtonElement>(null)
-  const list = React.useRef<HTMLDivElement | null>(null)
-  const focusOnOpen = React.useRef(false)
-  const sceneName = active?.name || '1-1'
-  const switchLabel = t('generationCommon.canvas.scene.switchScene')
-  const focusCurrentScene = () => list.current?.querySelector<HTMLButtonElement>('[aria-current="true"], [data-menu-item]:only-child')?.focus()
-
-  React.useEffect(() => {
-    if (!menuOpen) return
-    // A hover-opened menu leaves keyboard focus where the user was working.
-    const escape = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape') return
-      event.stopPropagation()
-      event.preventDefault()
-      if (list.current?.contains(document.activeElement)) sceneButton.current?.focus({ preventScroll: true })
-      setMenuOpen(false)
+    document.addEventListener('pointerdown', closeOutside, true)
+    document.addEventListener('focusin', closeOutside, true)
+    return () => {
+      document.removeEventListener('pointerdown', closeOutside, true)
+      document.removeEventListener('focusin', closeOutside, true)
     }
-    window.addEventListener('keydown', escape, true)
-    return () => window.removeEventListener('keydown', escape, true)
-  }, [menuOpen])
+  }, [panel, key, group])
 
-  React.useEffect(() => {
-    if (!projectId || !active?.name) return
-    void getDesktopBridge()?.workspace.activateSceneFolder?.({ projectId, name: active.name })
-      .then((folder) => {
-        if (folder.name !== active.name) renameProjectCanvas(active.id, folder.name)
-      })
-      .catch(() => {})
-  }, [active?.id, active?.name, projectId])
+  function dismiss() {
+    root.current?.querySelector<HTMLButtonElement>(':scope > [aria-expanded=true]')?.focus({ preventScroll: true })
+    setPanel(undefined)
+  }
 
-  const handleCreate = React.useCallback(() => {
-    const fallback = `1-${canvases.length + 1}`
-    void promptDialog({
-      title: t('generationCommon.canvas.scene.createTitle'),
-      message: t('generationCommon.canvas.scene.createMessage'),
-      initialValue: fallback,
-      placeholder: fallback,
-      confirmLabel: t('generationCommon.canvas.scene.createConfirm'),
-    }).then((name) => {
-      if (name === null) return
-      const created = createProjectCanvas(name || fallback)
-      if (projectId) void getDesktopBridge()?.workspace.activateSceneFolder?.({ projectId, name: created.name })
-        .then((folder) => {
-          if (folder.name !== created.name) renameProjectCanvas(created.id, folder.name)
-        })
-        .catch(() => {})
-    })
-  }, [canvases.length, projectId, t])
+  function page(direction: number) {
+    setPanel(undefined)
+    setOffset(revealOffset(start + direction * visible, groups.length, visible))
+  }
 
-  return (
-    <div ref={root} className="canvas-scene-switcher" data-canvas-pointer-lock="true"
-      onPointerDown={(event) => event.stopPropagation()} onDoubleClick={(event) => event.stopPropagation()}>
-      <Menu trigger="click-hover" opened={menuOpen} onChange={setMenuOpen} trapFocus={false}
-        openDelay={0} closeDelay={180} position="bottom-start" offset={4} width={220}
-        withinPortal transitionProps={{ duration: 0 }} withInitialFocusPlaceholder={false}>
-        <Menu.Target>
-          <button type="button" ref={sceneButton} className="canvas-scene-switcher__trigger"
-            aria-label={switchLabel + ' · ' + sceneName} title={sceneName}
-            disabled={!canvases.length}
-            onKeyDown={event => {
-              if (!['ArrowDown', 'ArrowUp', 'Enter', ' '].includes(event.key)) return
-              event.preventDefault()
-              event.stopPropagation()
-              if (menuOpen) focusCurrentScene()
-              else { focusOnOpen.current = true; setMenuOpen(true) }
-            }}>
-            <span className="canvas-scene-switcher__name">{sceneName}</span>
-            <IconChevronDown size={13} aria-hidden="true" />
-          </button>
-        </Menu.Target>
-        <Menu.Dropdown aria-label={switchLabel} className="canvas-scene-menu" data-canvas-theme={theme} data-canvas-pointer-lock="true"
-          ref={element => {
-            list.current = element
-            if (!element) return
-            if (focusOnOpen.current) { focusOnOpen.current = false; focusCurrentScene() }
-          }}
-          onWheel={event => event.stopPropagation()}
-          onKeyDown={event => {
-            event.stopPropagation()
-            if (event.key === 'Tab') {
-              sceneButton.current?.focus({ preventScroll: true })
-              setMenuOpen(false)
-            }
-          }}>
-          {canvases.map(scene => <Menu.Item key={scene.id} aria-current={scene.id === activeCanvasId || undefined}
-            rightSection={scene.id === activeCanvasId ? <IconCheck size={15} aria-hidden="true" /> : undefined}
-            onClick={event => {
-              switchProjectCanvas(scene.id)
-              if (event.detail === 0) sceneButton.current?.focus({ preventScroll: true })
-            }}>{scene.name}</Menu.Item>)}
-        </Menu.Dropdown>
-      </Menu>
-      <button
-        type="button"
-        className={cn(
-          'inline-flex h-8 items-center gap-1 border-0 border-l border-oxlyc-line bg-transparent px-2.5',
-          'cursor-pointer text-caption text-oxlyc-ink-60 hover:bg-oxlyc-ink-05 hover:text-oxlyc-ink',
-        )}
-        onClick={handleCreate}
-        aria-label={t('generationCommon.canvas.scene.create')}
-        title={t('generationCommon.canvas.scene.create')}
-      >
-        <IconPlus size={15} stroke={1.8} aria-hidden="true" />
-        <span className="canvas-scene-switcher__create-label">{t('generationCommon.canvas.scene.create')}</span>
-      </button>
-      {projectId && <DramaAssetsEntry key={projectId} projectId={projectId} />}
-      {projectId && active && <SceneBlockingEntry key={projectId + ':' + active.id} projectId={projectId} canvasId={active.id} sceneName={sceneName} eventOnly />}
+  function openEpisode(episode: string, viaDirectory = false, revealId?: string) {
+    if (!viaDirectory) {
+      const index = groups.findIndex(g => g.key === episode)
+      setOffset(revealOffset(start, groups.length, visible, index))
+    }
+    setPanel({ kind: 'scenes', key: episode, viaDirectory, revealId })
+  }
+
+  function pick(choice: string) {
+    if (panel?.kind === 'directory') return openEpisode(choice, true)
+    if (group?.scenes.some(scene => scene.id === choice)) {
+      // Removing the selected item releases focus to the canvas shortcuts.
+      setPanel(undefined)
+      setOffset(revealOffset(start, groups.length, visible, groups.indexOf(group)))
+      switchProjectCanvas(choice)
+    }
+  }
+
+  function handleKey(e: React.KeyboardEvent<HTMLDivElement>) {
+    if (!panel && !['Enter', ' ', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) return
+    e.stopPropagation()
+    if (e.nativeEvent.isComposing) return
+    if (e.key === 'Escape') {
+      e.preventDefault()
+      dismiss()
+      return
+    }
+    const tab = e.target instanceof HTMLElement && e.target.closest<HTMLButtonElement>('[data-episode]')
+    if (!tab) return
+    const i = groups.findIndex(g => g.key === tab.dataset.episode)
+    if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+      e.preventDefault()
+      openEpisode(groups[i].key)
+      return
+    }
+    const next = { ArrowLeft: i - 1, ArrowRight: i + 1, Home: 0, End: groups.length - 1 }
+    if (!Object.prototype.hasOwnProperty.call(next, e.key)) return
+    e.preventDefault()
+    const index = Math.min(groups.length - 1, Math.max(0, next[e.key as keyof typeof next]))
+    setPanel(undefined)
+    const first = revealOffset(start, groups.length, visible, index)
+    setOffset(first)
+    requestAnimationFrame(() => root.current?.querySelectorAll<HTMLButtonElement>('[data-episode]')[index - first]?.focus())
+  }
+
+  return <>
+    <div ref={root} className="canvas-scene-switcher" data-canvas-pointer-lock="true" data-canvas-wheel-lock="true"
+      style={{ '--scene-tab-gap': layout.tabGap + 'px' } as React.CSSProperties}
+      data-canvas-keyboard-lock={panel ? 'true' : undefined} role="group" aria-label={t('generationCommon.canvas.scene.switchScene')}
+      onPointerDown={e => e.stopPropagation()} onDoubleClick={e => e.stopPropagation()} onKeyDown={handleKey}
+      onTouchStart={e => { touchX.current = !panel && e.touches.length === 1 ? e.touches[0].clientX : undefined }}
+      onTouchEnd={e => {
+        if (touchX.current === undefined || !arrows) return
+        const distance = touchX.current - e.changedTouches[0].clientX
+        if (Math.abs(distance) > 36) page(Math.sign(distance))
+        touchX.current = undefined
+      }}
+      onWheel={e => {
+        e.stopPropagation()
+        const delta = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY
+        if (panel || !arrows || e.ctrlKey || Math.abs(delta) < 2 || performance.now() - wheelAt.current < 200) return
+        wheelAt.current = performance.now()
+        page(Math.sign(delta))
+      }}>
+      {layout.all && <button type="button" data-scene-action="directory" title={t('generationCommon.canvas.scene.episodes')} aria-label={t('generationCommon.canvas.scene.episodes')}
+        style={{ width: layout.directoryWidth }} aria-haspopup="dialog" aria-expanded={viaDirectory}
+        onClick={() => setPanel(viaDirectory ? undefined : { kind: 'directory' })}>
+        <IconGridDots size={16} />{layout.fullLabel && t('generationCommon.canvas.scene.episodes')}
+      </button>}
+      {layout.all && <span className="scene-dock-divider" aria-hidden="true" style={{ width: layout.sectionGap }} />}
+      {arrows && <button type="button" className="scene-dock-page" disabled={!start} style={{ width: arrowWidth }} aria-label={t('generationCommon.canvas.scene.previous')}
+        onClick={() => page(-1)}><IconChevronLeft size={16} /></button>}
+      {groups.slice(start, start + visible).map(episode => {
+        const selected = currentKey === episode.key
+        const expanded = anchor === episode.key
+        const label = labelFor(episode)
+        return <button type="button" key={episode.key} data-episode={episode.key} title={label}
+          style={{ width: tabWidth }} aria-label={label} aria-current={selected || undefined}
+          aria-haspopup="dialog" aria-expanded={expanded}
+          onClick={() => expanded ? dismiss() : openEpisode(episode.key)}>
+          <span>{label}</span>{(expanded || selected) && tabWidth >= 72 && label.length < 5 && <IconChevronUp size={12} />}
+        </button>
+      })}
+      {arrows && <button type="button" className="scene-dock-page" disabled={start + visible >= groups.length} style={{ width: arrowWidth }}
+        aria-label={t('generationCommon.canvas.scene.next')} onClick={() => page(1)}><IconChevronRight size={16} /></button>}
+      {layout.plus && groups.length > 0 && <span className="scene-dock-divider" aria-hidden="true" style={{ width: layout.sectionGap }} />}
+      {layout.plus && <button type="button" data-scene-action="new" title={t('generationCommon.canvas.scene.newEpisode')} aria-label={t('generationCommon.canvas.scene.newEpisode')}
+        aria-haspopup="dialog" aria-expanded={anchor === 'new'} style={{ width: layout.createWidth }}
+        onClick={() => setPanel(anchor === 'new' ? undefined : { kind: 'create', viaDirectory: false })}>
+        <IconPlus size={17} />{layout.longAdd && t('generationCommon.canvas.scene.newEpisode')}
+      </button>}
+      {panel && <div className="canvas-scene-menu" style={{ '--picker-width': menuWidth + 'px' } as React.CSSProperties}>
+        {panel.kind === 'create' ? <SceneCreate group={group ?? null} onDismiss={dismiss} onCreated={() => setPanel(undefined)} /> :
+          <ScenePicker key={key ?? 'directory'} directory={!key} label={group ? labelFor(group) : t('generationCommon.canvas.scene.episodes')}
+            choices={choices} width={width} touch={touch} currentKey={key ? activeId : currentKey}
+            initialKey={panel.kind === 'directory' ? panel.pageKey : panel.revealId}
+            onPick={pick} onCreate={() => setPanel({ kind: 'create', key, viaDirectory })}
+            onBack={key && viaDirectory ? () => setPanel({ kind: 'directory', pageKey: key }) : undefined} />}
+      </div>}
+      {!panel && notice && <button type="button" className="scene-created-note" aria-live="polite" onClick={() => {
+        const episode = groups.find(g => g.scenes.some(scene => scene.id === notice.id))
+        if (episode) openEpisode(episode.key, false, notice.id)
+      }}>{t('generationCommon.canvas.scene.added', { count: notice.count })}<strong>{t('generationCommon.canvas.scene.view')}</strong></button>}
     </div>
-  )
+    {projectId && active && <SceneBlockingEntry key={projectId + ':' + active.id} projectId={projectId}
+      canvasId={active.id} sceneName={active.name} eventOnly />}
+  </>
 }

@@ -12,6 +12,7 @@ Oxlyc 是 Electron + React 的本地视频工作台。Hermes 负责 BOT 会话�
 
 ## 修改与验证
 
+- 新增功能和重构都遵守[文件拆分规则](docs/coding-standards.md#file-split-rules)。先确定职责边界，超过 500 行评估拆分，遵守 800 行上限及更严格的单文件基线。纯重构须对照拆分前的行为验证交互、接口与数据兼容性。
 - 沿实际调用路径定位问题。查不到静态引用不能证明代码无用，还要检查构建复制、动态加载、Worker、测试和资源同步。
 - UI 修改遵循 [设计系统](docs/design/oxlyc-design-system.md)，保留既有交互。
 - 不强制关闭用户正在使用的 Electron，不用真实项目作破坏性测试。
@@ -23,6 +24,7 @@ Oxlyc 是 Electron + React 的本地视频工作台。Hermes 负责 BOT 会话�
 ```sh
 pnpm start
 pnpm dev
+pnpm run check:filesize
 pnpm run typecheck
 pnpm exec vitest run <相关测试>
 pnpm run build

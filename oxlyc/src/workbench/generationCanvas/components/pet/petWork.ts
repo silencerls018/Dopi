@@ -82,12 +82,14 @@ export function petWorkCue(message: WorkbenchAiMessage | undefined, busy: boolea
 }
 
 export function petQuestions(messages: WorkbenchAiMessage[], after: number, canvasId: string, scoped = false) {
+  const request = messages[after]
+  const requestedCanvas = request?.role === 'user' ? request.canvasRequest?.canvasId : undefined
   return messages.slice(after + 1).flatMap(message => {
     if (message.role !== 'assistant' || message.status === 'cancelled' || message.status === 'error') return []
     return (message.canvasActivity ?? []).flatMap(activity => {
       const q = activity.kind === 'question' && activity.question
       if (!q || q.answer || shotQuestionSpec(q) || activity.status !== 'done') return []
-      const origin = q.originCanvasId ?? q.directionCanvasId ?? activity.targetCanvasId
+      const origin = q.originCanvasId ?? q.directionCanvasId ?? activity.targetCanvasId ?? requestedCanvas
       // Legacy Hermes threads are shared across canvases. Without an origin
       // only a canvas-specific thread or a live, scoped turn can claim it.
       return (origin ? origin === canvasId : scoped) ? [{ message, question: q }] : []
@@ -97,9 +99,9 @@ export function petQuestions(messages: WorkbenchAiMessage[], after: number, canv
 
 // Results are one-shot notifications. Unanswered questions belong to the
 // active conversation even when its live turn has already ended.
-export function usePetDelivery({ enabled, scope, last, busy, choiceKey, collapsed, onWork }: {
+export function usePetDelivery({ enabled, scope, last, busy, choiceKey, collapsed, floating, onWork }: {
   enabled: boolean; scope: string; last?: WorkbenchAiMessage; busy: boolean; choiceKey?: string
-  collapsed: boolean; onWork?: (phase: PetWorkPhase, cue?: PetWorkCue) => void
+  collapsed: boolean; floating: boolean; onWork?: (phase: PetWorkPhase, cue?: PetWorkCue) => void
 }) {
   const [delivery, setDelivery] = React.useState<{ scope: string; id: string; read?: boolean }>()
   const [choiceView, setChoiceView] = React.useState<{ key: string; minimized: boolean }>()
@@ -107,9 +109,11 @@ export function usePetDelivery({ enabled, scope, last, busy, choiceKey, collapse
   const read = React.useCallback(() => setDelivery(d => d && !d.read ? { ...d, read: true } : d), [])
   const current = enabled && delivery?.scope === scope && delivery.id === last?.id
   const id = last?.id
-  const question = enabled && choiceKey ? JSON.stringify([scope, choiceKey]) : undefined
+  // A manual dismissal belongs only to the current presentation. Switching
+  // between chat, sidebar and canvas brings back any unanswered tickets.
+  const question = enabled && choiceKey ? JSON.stringify([scope, choiceKey, collapsed, floating]) : undefined
   const activeView = choiceView?.key === question ? choiceView : undefined
-  const minimized = !!activeView?.minimized && collapsed
+  const minimized = !!activeView?.minimized
   const [phase, cue] = enabled && (busy || current || question) ? workSignal(last, busy, !!question) : ['idle'] as const
   const settled = phase === 'done' || phase === 'error'
   React.useLayoutEffect(() => {
@@ -117,15 +121,14 @@ export function usePetDelivery({ enabled, scope, last, busy, choiceKey, collapse
     if (enabled && busy && id && !current) track(scope, id)
     if (current && !collapsed && settled) read()
     if (choiceView && !activeView) setChoiceView(undefined)
-    else if (!collapsed && activeView?.minimized) setChoiceView({ ...activeView, minimized: false })
   }, [enabled, scope, busy, id, current, collapsed, settled, delivery, track, read, choiceView, activeView])
   const close = React.useCallback(() => {
     if (question) setChoiceView({ key: question, minimized: true })
     else read()
   }, [question, read])
-  const action = minimized ? 'idle' : phase
+  const action = minimized && collapsed ? 'idle' : phase
   React.useLayoutEffect(() => { onWork?.(action, cue) }, [onWork, action, cue])
   const restore = () => { if (question) setChoiceView({ key: question, minimized: false }) }
   return { phase, cue, track, close, minimized, restore, restored: activeView?.minimized === false,
-    present: collapsed && (!!question || (current && !delivery?.read && settled)) }
+    present: !!question || (collapsed && current && !delivery?.read && settled) }
 }

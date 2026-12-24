@@ -95,6 +95,9 @@ describe('canvas pet task cues', () => {
     expect(petQuestions([legacy], -1, 'garden')).toEqual([])
     expect(petQuestions([legacy], -1, 'garden', true)).toHaveLength(1)
     expect(petQuestions([ask({ originCanvasId: 'other' })], -1, 'garden', true)).toEqual([])
+    const request = { ...reply, role: 'user' as const, canvasRequest: { canvasId: 'garden' } }
+    expect(petQuestions([request, legacy], 0, 'garden')).toHaveLength(1)
+    expect(petQuestions([request, legacy], 0, 'station', true)).toEqual([])
   })
 
   it('keeps a four-way decision across trailing messages until the user replies, even in free text', () => {

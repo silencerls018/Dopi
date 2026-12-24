@@ -1,0 +1,155 @@
+.prompt-review-list {
+  --review-check-width: 44px;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+  container: prompt-review / inline-size;
+  color: var(--oxlyc-ink);
+}
+
+.prompt-review-tools {
+  display: flex;
+  align-items: center;
+  flex: none;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  padding: 4px 12px 4px 0;
+  font-size: 13px;
+  line-height: 18px;
+  border-block: 1px solid var(--oxlyc-line-soft);
+}
+
+.prompt-review-list .prompt-review-tools button {
+  border: 0;
+  border-radius: var(--oxlyc-radius-sm);
+  background: transparent;
+  color: var(--oxlyc-accent);
+  padding: 6px 4px 6px 8px;
+}
+
+.prompt-review-list .prompt-review-tools button:enabled:hover { background: var(--oxlyc-accent-soft); }
+
+.prompt-review-note {
+  margin-inline-start: auto;
+  font-size: 12px;
+  color: var(--oxlyc-ink-60);
+}
+.prompt-review-note[data-replacing='true'] { color: color-mix(in srgb, var(--oxlyc-warning) 66%, var(--oxlyc-ink)); }
+
+.prompt-review-scroll {
+  min-height: 0;
+  padding: 0;
+  margin: 0;
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--oxlyc-surface-border) transparent;
+  list-style: none;
+}
+
+.prompt-review-row + .prompt-review-row { border-top: 1px solid var(--oxlyc-line-soft); }
+.prompt-review-main { display: flex; align-items: stretch; }
+.prompt-review-main:hover { background: color-mix(in srgb, var(--oxlyc-ink) 4%, transparent); }
+.prompt-review-row[data-expanded='true'] > .prompt-review-main { background: color-mix(in srgb, var(--oxlyc-accent) 7%, transparent); }
+
+.prompt-review-list label.prompt-review-check {
+  display: flex;
+  align-items: center;
+  gap: 0;
+  flex: none;
+  min-height: 32px;
+  cursor: pointer;
+  user-select: none;
+}
+
+.prompt-review-list .prompt-review-check:has(:disabled) { opacity: .55; cursor: default; }
+.prompt-review-check input[type='checkbox'] {
+  width: 16px;
+  height: 16px;
+  margin: 0 calc((var(--review-check-width) - 16px) / 2);
+  cursor: inherit;
+  accent-color: var(--oxlyc-accent);
+}
+
+.prompt-review-list .prompt-review-main .prompt-review-toggle {
+  display: flex;
+  align-items: center;
+  flex: 1;
+  min-width: 0;
+  min-height: 52px;
+  padding: 12px 12px 12px 0;
+  gap: 12px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  line-height: 20px;
+  text-align: left;
+  outline-offset: -2px;
+}
+
+.prompt-review-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 14px;
+  font-weight: 550;
+}
+.prompt-review-toggle[aria-expanded='true'] .prompt-review-name { white-space: normal; overflow-wrap: anywhere; }
+
+.prompt-review-category,
+.prompt-review-edited,
+.prompt-review-disclosure {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  gap: 4px;
+  color: var(--oxlyc-ink-60);
+  font-size: 12px;
+  line-height: 16px;
+}
+
+.prompt-review-edited { font-weight: 500; }
+.prompt-review-category { margin-inline-start: auto; }
+.prompt-review-disclosure { margin-inline-start: 12px; font-size: 13px; }
+.prompt-review-toggle:is([aria-expanded='true'], :hover, :focus-visible) .prompt-review-disclosure { color: var(--oxlyc-accent); }
+.prompt-review-toggle[aria-expanded='true'] .prompt-review-disclosure svg { transform: rotate(180deg); }
+
+.prompt-review-body:not([hidden]) {
+  display: grid;
+  gap: 12px;
+  padding: 16px 12px 20px;
+  user-select: text;
+  overflow-wrap: anywhere;
+}
+.prompt-review-pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 24px;
+}
+.prompt-review-pair strong {
+  display: block;
+  margin-bottom: 8px;
+  color: var(--oxlyc-ink-60);
+  font-size: 12px;
+  font-weight: 600;
+}
+.prompt-review-pair > :last-child strong { color: var(--oxlyc-accent); }
+.prompt-review-pair p { color: var(--oxlyc-ink); font-size: 14px; line-height: 1.7; white-space: pre-wrap; }
+.prompt-review-pair > :first-child p { color: var(--oxlyc-ink-80); }
+.prompt-review-pair p span { color: var(--oxlyc-ink-60); }
+
+.prompt-review-list .prompt-review-states details { border-color: var(--oxlyc-line-soft); }
+.prompt-review-states summary { padding-block: 6px; font-size: 13px; font-weight: 550; }
+.prompt-review-states .prompt-review-pair { margin-block: 8px 16px; }
+
+@container prompt-review (max-width: 540px) {
+  .prompt-review-pair { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+  .prompt-review-list .prompt-review-main .prompt-review-toggle { gap: 8px; padding-right: 8px; }
+  .prompt-review-disclosure { margin-inline-start: 0; }
+}
+@container prompt-review (max-width: 400px) {
+  .prompt-review-disclosure span, .prompt-review-edited svg, .prompt-review-category svg { display: none; }
+  .prompt-review-tools { gap: 4px; padding-right: 4px; }
+  .prompt-review-note { font-size: 11px; }
+}

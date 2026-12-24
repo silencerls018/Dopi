@@ -3,19 +3,27 @@ import React from 'react'
 import {
   IconArrowUpRight, IconBooks, IconBox, IconBuildingSkyscraper, IconEyeOff, IconFileImport, IconFileText, IconLayoutGrid, IconPlus, IconUser,
 } from '@tabler/icons-react'
-import type { DramaAsset, DramaAssetCategory } from './model'
+import { assetNeedsWriting, type DramaAsset, type DramaAssetCategory } from './model'
 import type { CharacterGroup } from './characterLooks'
 import { categoryNames, type LibraryDocument } from './librarySession'
 import { useHoverMediaPreview } from '../../media/useHoverMediaPreview'
 import { resolveDramaImagePreview, type DramaImagePreview } from './dramaImagePreview'
 import { dramaCardImage, dramaReservedAssetNames, namedDramaImages } from '../../../electron/shared/drama/imageVersions'
 import { boardAssetStatus, boardStatusNames } from './assetBoardSearch'
+import { CardImagePrompt, type CardImageTarget } from './CardImagePrompt'
+import type { VersionPrompt } from './generationWriting'
 import type { SceneVariant, SceneVariantGroup } from './sceneVariants'
+import './assetWritingSelection.css'
 
 const categoryIcons = { all: IconLayoutGrid, character: IconUser, scene: IconBuildingSkyscraper, prop: IconBox }
 type SceneBoardVersion = { group: SceneVariantGroup; version: SceneVariant }
 
 type BoardCategory = DramaAssetCategory | 'all'
+export type AssetWritingSelection = {
+  ids: ReadonlySet<string>
+  onToggle: (assetId: string) => void
+  disabled?: boolean
+}
 
 export function AssetCategoryFilters({ category, onCategory, matches, characterGroups, sceneVersions }: {
   category: BoardCategory
@@ -99,7 +107,8 @@ function boardClusters(cards: DramaAsset[], versions: ReadonlyMap<string, SceneB
 }
 
 export function AssetBoard({
-  doc, visible, sceneVersions, filtered, grouped, viewKey, selected, onSelect, onInspect, onPreview, onScene, openReport, onRemoveReport, onClearFilters,
+  doc, visible, sceneVersions, filtered, grouped, viewKey, selected, onSelect, onInspect, onPreview, onScene, openReport, onRemoveReport, onClearFilters, onUsePrompt,
+  writingSelection,
 }: {
   doc: LibraryDocument
   visible: DramaAsset[]
@@ -108,8 +117,10 @@ export function AssetBoard({
   grouped: boolean
   viewKey?: string
   selected: string
+  writingSelection?: AssetWritingSelection
   onSelect?: (id: string) => void
   onInspect: (id: string) => void
+  onUsePrompt?: (prompt: VersionPrompt) => void
   onPreview: (preview: DramaImagePreview) => void
   onScene: (scene: string) => void
   openReport: () => void
@@ -117,7 +128,8 @@ export function AssetBoard({
   onClearFilters: () => void
 }) {
   const list = React.useRef<HTMLDivElement | null>(null)
-  const previewRef = useHoverMediaPreview<HTMLDivElement>(target => resolveDramaImagePreview(target, onPreview))
+  const [reader, setReader] = React.useState<CardImageTarget>()
+  const previewRef = useHoverMediaPreview<HTMLDivElement>(writingSelection ? null : target => resolveDramaImagePreview(target, onPreview))
   const listRef = React.useCallback((element: HTMLDivElement | null) => {
     list.current = element
     previewRef(element)
@@ -125,7 +137,7 @@ export function AssetBoard({
   React.useLayoutEffect(() => {
     if (list.current) list.current.scrollTop = 0
   }, [viewKey])
-  const showReport = !filtered && !doc.reportNodeRemoved
+  const showReport = !writingSelection && !filtered && !doc.reportNodeRemoved
   const sections = React.useMemo(() => {
     const groups = grouped
       ? (['character', 'scene', 'prop'] as const).map(category => ({ category, cards: visible.filter(a => a.category === category) }))
@@ -143,12 +155,50 @@ export function AssetBoard({
     const sceneVersion = sceneVersions.get(asset.id)
     const scenes = sceneVersion?.version.sceneIds ?? [...new Set(asset.usages.map(u => u.sceneId))]
     const displayName = sceneVersion ? sceneVersion.group.name + ' · ' + sceneVersion.version.label : asset.name
-    const imageName = preview === 'candidate' ? namedDramaImages(asset.name, record, reservedNames).find(version => version.image === image)?.name : displayName
-    const imageLabel = (imageName || displayName) + ' · ' + label
-    const status = boardAssetStatus(asset, record, preview)
     const CategoryIcon = categoryIcons[asset.category]
     const suffix = asset.variant && ['（' + asset.variant + '）', '(' + asset.variant + ')'].find(ending => asset.name.endsWith(ending))
     const variant = asset.variant && !asset.name.includes(asset.variant) ? asset.variant : ''
+    const name = sceneVersion ? sceneVersion.version.label : suffix
+      ? <>{asset.name.slice(0, -suffix.length)}<span className="drama-variant">{suffix}</span></>
+      : asset.name
+    const art = (alt: string) => image ? <img src={image.url} alt={alt} loading="lazy" draggable={false} />
+      : <CategoryIcon size={24} stroke={1.5} aria-hidden="true" />
+    if (writingSelection) {
+      const choiceName = !sceneVersion && variant ? displayName + ' · ' + variant : displayName
+      const missing = assetNeedsWriting(asset)
+      const edited = asset.prompt !== asset.sourcePrompt
+      const state = missing ? '缺词' : '已有提示词'
+      const sceneText = scenes.length ? '场次 ' + scenes.slice(0, 2).join('、') + (scenes.length > 2 ? ' 等 ' + scenes.length + ' 场' : '') : '仅作参考'
+      return <label key={asset.id} id={'drama-card-' + asset.id} className="drama-card drama-writing-target"
+        data-category={asset.category} data-scene-group={sceneVersion?.group.id}>
+        <span className="drama-card-summary">
+          <span className="drama-art" data-has-image={!!image}>{art('')}</span>
+          <span className="drama-card-title">
+            {sceneVersion && <span className="drama-scene-family">{sceneVersion.group.name}</span>}
+            <span className="drama-name">{name}</span>
+            {!sceneVersion && variant && <span className="drama-variant">{variant}</span>}
+            <small className="drama-writing-scenes">{sceneText}</small>
+          </span>
+        </span>
+        <span className="drama-writing-choice">
+          <span data-missing={missing}>{state}</span>
+          {edited && <span className="drama-writing-edited">曾编辑</span>}
+          <input type="checkbox" aria-label={choiceName} aria-description={[state, edited && '曾编辑', sceneText].filter(Boolean).join('，')}
+            checked={writingSelection.ids.has(asset.id)} disabled={writingSelection.disabled}
+            onChange={() => writingSelection.onToggle(asset.id)}
+            onKeyDown={event => {
+              if (event.key !== 'Enter' || event.nativeEvent.isComposing) return
+              event.preventDefault()
+              if (!event.repeat) event.currentTarget.click()
+            }} />
+        </span>
+      </label>
+    }
+    const imageName = preview === 'candidate' ? namedDramaImages(asset.name, record, reservedNames).find(version => version.image === image)?.name : displayName
+    const imageLabel = (imageName || displayName) + ' · ' + label
+    const key = image?.mediaKey
+    const hasPrompt = key && (record?.writingByImage?.[key]?.prompt?.trim() || record?.editedPrompts?.[key]?.prompt?.trim())
+    const status = boardAssetStatus(asset, record, preview)
     return (
       <article key={asset.id} id={'drama-card-' + asset.id} tabIndex={0}
         aria-label={displayName} data-scene-group={sceneVersion?.group.id}
@@ -167,16 +217,13 @@ export function AssetBoard({
         <div className="drama-card-summary">
           <button type="button" className="drama-art" data-preview={preview} data-has-image={!!image} onClick={() => onInspect(asset.id)}
             aria-label={'查看 ' + displayName} title={preview === 'candidate' ? '查看候选图' : '查看资产详情'}>
-            {image ? <img src={image.url} alt={imageLabel} loading="lazy" draggable={false} />
-              : <CategoryIcon size={24} stroke={1.5} aria-hidden="true" />}
+            {art(imageLabel)}
           </button>
           <div className="drama-card-title">
             {sceneVersion && <div className="drama-scene-family">
               <span>{sceneVersion.group.name}</span><small>全剧 {sceneVersion.group.versions.length} 版</small>
             </div>}
-            <button type="button" className="drama-name" onClick={() => onInspect(asset.id)}>{sceneVersion ? sceneVersion.version.label : suffix
-              ? <>{asset.name.slice(0, -suffix.length)}<span className="drama-variant">{suffix}</span></>
-              : asset.name}</button>
+            <button type="button" className="drama-name" onClick={() => onInspect(asset.id)}>{name}</button>
             {!sceneVersion && variant && <span className="drama-variant">{variant}</span>}
             <small className="drama-card-status" data-status={status}>{boardStatusNames[status]}</small>
           </div>
@@ -193,12 +240,18 @@ export function AssetBoard({
           ))}
           {scenes.length > 4 && <button type="button" onClick={() => onInspect(asset.id)} title="查看所有出现场次">+{scenes.length - 4}</button>}
           {!scenes.length && <small>仅作参考</small>}
+          {hasPrompt && key && <button type="button" className="drama-card-read" aria-label={'查看 ' + displayName + ' 的图片提示词'}
+            onClick={() => {
+              onSelect?.(asset.id)
+              setReader({ assetId: asset.id, mediaKey: key, name: displayName })
+            }}><IconFileText size={14} aria-hidden="true" />提示词</button>}
         </div>
       </article>
     )
   }
   return (
     <div ref={listRef} className="drama-asset-list" role="region" aria-label="资产列表" tabIndex={0}>
+      {!writingSelection && reader && <CardImagePrompt target={reader} doc={doc} close={() => setReader(undefined)} onUsePrompt={onUsePrompt} />}
       {showReport && <article className="drama-report-card" tabIndex={0} aria-label="全剧总表"
         onDoubleClick={event => { if (!(event.target as Element).closest('button')) openReport() }}
         onKeyDown={event => {

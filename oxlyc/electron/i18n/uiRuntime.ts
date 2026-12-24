@@ -1,5 +1,8 @@
 // Shared renderer/main-process copy. Source strings are stable for stored metadata.
 export const uiRuntime = {
+  "portableSourceChanged": {"zh":"下载来源已切换到 {{source}}，请重试。","en":"Download source switched to {{source}}. Please retry."},
+  "portableManifestUnavailable": {"zh":"{{from}} 暂时无法提供 Agent 安装清单（HTTP {{status}}）。请切换到 {{to}} 后重试。","en":"The Agent installation manifest is unavailable from {{from}} (HTTP {{status}}). Switch to {{to}} and retry."},
+  "portableArchiveUnavailable": {"zh":"{{from}} 暂时无法提供 Agent 运行包（HTTP {{status}}）。请切换到 {{to}} 后重试。","en":"The Agent runtime package is unavailable from {{from}} (HTTP {{status}}). Switch to {{to}} and retry."},
   "antigravityCliAgyWasNotFoundInstallIt": {"zh":"未检测到 Antigravity 命令行（agy）。安装后需交互式运行一次 agy 完成登录。","en":"Antigravity CLI (agy) was not found. Install it and run agy interactively to sign in."},
   "antigravitySignInCheckTimedOutCheckYour": {"zh":"Antigravity 登录状态检查超时，请检查网络后刷新。","en":"Antigravity sign-in check timed out. Check your connection and refresh."},
   "antigravityIsNotSignedInRunAgyIn": {"zh":"Antigravity 尚未登录。在终端运行一次 agy 完成登录后刷新。","en":"Antigravity is not signed in. Run agy in a terminal to sign in, then refresh."},

@@ -75,7 +75,7 @@ export function dramaVideoAssetDirectory(doc: AssetDocument, projectId: string):
     inherited.set(rule.targetId, [...(inherited.get(rule.targetId) ?? []), source.name, ...ownAliases(source),
       ...(inherited.get(source.id) ?? [])])
   }
-  const active = doc.library.assets.filter(isProductionAsset)
+  const active = doc.library.assets.filter(asset => isProductionAsset(asset) && !asset.identityReview)
   const manual = new Set(doc.library.supplements?.filter(item => item.sceneId === null).map(item => item.assetId))
   const manualStates = new Set(doc.library.supplements?.filter(row => row.lookOfId).map(row => row.assetId))
   const families = new Set(active.filter(asset => manualStates.has(asset.id)).map(asset => asset.subjectId))

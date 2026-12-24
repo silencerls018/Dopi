@@ -15,6 +15,8 @@ export type CanvasGenerationDelivery = {
   blockingForVideoNodeId?: string
   expectedResultId: string | null
   expectedRunId: string | null
+  /** Transient compare-and-set value. The journal stores only the prompt revision. */
+  expectedPrompt?: string
   results: GenerationNodeResult[]
 }
 export type CanvasGenerationReceipt = { nodeIds: string[]; resultIds: string[] }
@@ -43,6 +45,10 @@ export function inspectGenerationDelivery(snapshot: CanvasSnapshot, delivery: Ca
   // Lost acknowledgements are safe to retry, including after the store split a batch into nodes.
   if (found.size === wanted.size) return { nodeIds, resultIds: [...wanted] }
   if (node.locked) throw new Error('目标节点已锁定，生成结果已保存，解锁后可恢复交付')
+  if (delivery.expectedPrompt !== undefined && ((node.prompt ?? '') !== delivery.expectedPrompt ||
+      node.meta?.capabilityGenerationId !== delivery.id)) {
+    throw new Error('目标节点的提示词或生成任务已变化，已保留本轮素材，未覆盖新内容')
+  }
   if ((node.meta?.capabilityGenerationId && node.meta.capabilityGenerationId !== delivery.id)
     || canvasResultId(node.result) !== delivery.expectedResultId
     || canvasRunId(node.runs) !== delivery.expectedRunId) {

@@ -583,13 +583,16 @@ function renderCandidate(result, provider, autoplay = true) {
   if (result.track.preview) queueMicrotask(() => { void preferLocalCandidate() })
 }
 
-function setMusicGenerationKey(configured) {
+function setMusicGenerationKey(configured, mode, musicKey) {
+  const channel = document.getElementById('musicGenerationChannel')
+  if (channel) channel.textContent = mode === 'cli' ? 'CLI 账号'
+    : musicKey ? '音乐设置中的 API Key' : mode === 'api' ? '模型接入中的 API Key' : 'API Key'
   hasMusicGenerationKey = typeof configured === 'boolean' ? configured : undefined
   updateGenerationControls()
 }
 function updateGenerationControls() {
   const messages = []
-  if (hasMusicGenerationKey === false) messages.push('尚未配置 ElevenLabs 密钥，请在主软件“设置 → 音乐”填写。')
+  if (hasMusicGenerationKey === false) messages.push('尚未连接 ElevenLabs，请在主软件“设置 → 音乐”登录账号或填写密钥。')
   if (hasMusicGenerationKey === undefined) messages.push('暂未读取到作曲配置，请返回主软件检查“设置 → 音乐”。')
   const durationValid = validGenerationDuration()
   elements.generationDuration.disabled = generationPending

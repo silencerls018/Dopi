@@ -14,6 +14,8 @@ vi.mock('../../config/modelCatalogCache', async (original) => ({
   preloadModelOptions: async () => [{ value: 'agnes-image-2.1-flash', modelKey: 'agnes-image-2.1-flash', vendor: 'agnes', label: 'Agnes Image' },
     { value: 'qwen-image-2.0', modelKey: 'qwen-image-2.0', vendor: 'apimart', label: 'Qwen Image',
       meta: { parameterControls: [{ key: 'negative_prompt', label: '负向提示词', type: 'text', defaultValue: 'model default' }] } },
+    { value: 'custom-negative', modelKey: 'custom-negative', vendor: 'custom', label: '可选负向',
+      meta: { parameterControls: [{ key: 'negative_prompt', label: '负向提示词', type: 'text', optional: true }] } },
     { value: 'mj-v8.2', modelKey: 'mj-v8.2', vendor: 'libtv-live', label: 'Style Image V8.2' },
     { value: 'custom-t2i', modelKey: 'custom-t2i', vendor: 'custom', label: '纯文生图',
       meta: { imageOptions: { supportsReferenceImages: false } } }],
@@ -42,7 +44,7 @@ describe('剧集资产生成请求', () => {
     expect(await generateDramaImage({ projectId:'project-a', asset:{...asset,dependencies:[]}, references:[],
       grantId:'authorized', runId:'multi-run', onQuery:vi.fn() })).toEqual([resultUrl, sourceUrl])
   })
-  it.each(['en', 'zh'] as const)('直接生图和 Skill 写词向图片 API 发送所选 %s 正负词，单图回执保有同一成品', async language => {
+  it.each(['en', 'zh'] as const)('直接生图和 Skill 写词只发送选定的 %s 正文，图片回执记录相同内容', async language => {
     const prompt = '中文：雨中的车票。\nEnglish: A rain-soaked ticket.'
     const negative = '中文：水印\nEnglish: watermark'
     const card = { ...asset, category: 'prop' as const, prompt, dependencies: [] }
@@ -55,12 +57,20 @@ describe('剧集资产生成请求', () => {
     expect(preview).toMatchObject({ prompt: expected.prompt, promptLanguage: language })
     await runDramaGenerationBatch({ ...options, imageSettings: { negative_prompt: negative } })
     const skill = parseSingleAssetWriting(['## Creative Meeting', '讨论记录', '## FINAL PROMPT (English)', 'A rain-soaked ticket.',
-      '## 最终提示词（中文）', '雨中的车票。', '## NEGATIVE PROMPT (英文)', 'watermark', '## 负向提示词（中文）', '水印'].join('\n'), card, true, language)
+      '## 最终提示词（中文）', '雨中的车票。', '## NEGATIVE PROMPT (英文)', 'watermark', '### Self-check', 'Character count: 9',
+      '## 负向提示词（中文）', '水印', '### 自检报告', '- 未交付项：无'].join('\n'), card, true, language)
     await runDramaGenerationBatch({ ...options, regenerateIds: [card.id], reviewedWriting: new Map([[card.id,
       { ...skill, profile: { mode: 'external', source: '测试 Skill', fingerprint: 'v1' } }]]) })
     expect(submit).toHaveBeenCalledTimes(2)
-    for (const [, dto] of submit.mock.calls) expect(dto).toMatchObject({ prompt: expected.prompt, extras: { negative_prompt: expected.negativePrompt } })
-    for (const key of ['ticket-1', 'ticket-2']) expect(records[card.id].writingByImage?.[key]).toMatchObject({ ...expected, promptLanguage: language })
+    const title = language === 'en' ? '## NEGATIVE PROMPT (英文)' : '## 负向提示词（中文）'
+    const bodies = [expected.prompt, [expected.prompt, title, expected.negativePrompt].join('\n')]
+    for (const [index, [, dto]] of submit.mock.calls.entries()) {
+      expect(dto.prompt).toBe(bodies[index])
+      expect(dto.extras).not.toHaveProperty('negative_prompt')
+      const receipt = records[card.id].writingByImage?.['ticket-' + (index + 1)]
+      expect(receipt).toMatchObject({ prompt: dto.prompt, promptLanguage: language })
+      expect(receipt?.negativePrompt).toBeUndefined()
+    }
     expect(card.prompt).toBe(prompt)
   })
   it('从实际图片模型档案选择改图模式，把参考、编辑提示、项目、授权和幂等键传给任务服务', async () => {
@@ -127,7 +137,7 @@ describe('剧集资产生成请求', () => {
     expect(submit.mock.calls[0][1].kind).toBe('text_to_image')
     expect(submit.mock.calls[1][1]).toMatchObject({ kind: 'image_edit', extras: { referenceImages: [sourceUrl] } })
   })
-  it('发送所选 Skill 写出的成品与负向词，保留参考图并适配图片模型的负向参数', async () => {
+  it('即使图片模型提供单独参数，旧项目的两段也只作为一份正文发送，原任务续传保持旧协议', async () => {
     const writing = { prompt: 'The red ticket rests on worn oak.', negativePrompt: 'plastic texture',
       profile: { mode: 'external' as const, source: 'cinematic-director', fingerprint: 'v2' } }
     const input = { projectId: 'project-a', asset: { ...asset, dependencies: [] }, writing, references: [sourceUrl],
@@ -136,9 +146,15 @@ describe('剧集资产生成请求', () => {
     expect(submit.mock.calls[0][1]).toMatchObject({ prompt: writing.prompt + '\n\nNegative prompt: plastic texture',
       extras: { referenceImages: [sourceUrl] } })
     await generateDramaImage({ ...input, modelKey: 'qwen-image-2.0', vendor: 'apimart' })
-    expect(submit.mock.calls[1][1]).toMatchObject({ prompt: writing.prompt, extras: { negative_prompt: 'plastic texture' } })
+    await generateDramaImage({ ...input, modelKey: 'custom-negative', vendor: 'custom' })
+    for (const [, request] of submit.mock.calls) {
+      expect(request.prompt).toBe(writing.prompt + '\n\nNegative prompt: plastic texture')
+      expect(request.extras).not.toHaveProperty('negative_prompt')
+    }
+    await generateDramaImage({ ...input, replay: true, modelKey: 'custom-negative', vendor: 'custom' })
+    expect(submit.mock.calls[3][1]).toMatchObject({ prompt: writing.prompt, extras: { negative_prompt: 'plastic texture' } })
   })
-  it('已预览的写词没有负向时丢弃模型默认负词，保留手工设置', async () => {
+  it('新任务只发送可见正文，不附加画布参数或模型默认值', async () => {
     const writing = { prompt: 'An empty office.', profile: { mode: 'external' as const, source: 'my-skill', fingerprint: 'v1' } }
     const input = { projectId: 'project-a', asset: { ...asset, dependencies: [] }, writing, references: [],
       modelKey: 'qwen-image-2.0', vendor: 'apimart', grantId: 'ok', runId: 'preview', onQuery: vi.fn() }
@@ -146,7 +162,12 @@ describe('剧集资产生成请求', () => {
     expect(submit.mock.calls[0][1].prompt).toBe(writing.prompt)
     expect(submit.mock.calls[0][1].extras).not.toHaveProperty('negative_prompt')
     await generateDramaImage({ ...input, imageSettings: { negative_prompt: 'posters' } })
-    expect(submit.mock.calls[1][1].extras.negative_prompt).toBe('posters')
+    expect(submit.mock.calls[1][1].prompt).toBe(writing.prompt)
+    expect(submit.mock.calls[1][1].extras).not.toHaveProperty('negative_prompt')
+    const prompt = 'An office.\n负面提示词：海报\n--no text'
+    await generateDramaImage({ ...input, writing: { ...writing, prompt } })
+    expect(submit.mock.calls[2][1].prompt).toBe(prompt)
+    expect(submit.mock.calls[2][1].extras).not.toHaveProperty('negative_prompt')
   })
   it('所选 Skill 的成品原样进入图片任务', async () => {
     const prompt = 'A quiet office. --no posters, people --ar 16:9'

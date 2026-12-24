@@ -18,6 +18,7 @@ import os from "node:os";
 import path from "node:path";
 import { materializeAssetToPath } from "./dreaminaInputFiles";
 import { resolveFfmpegPath } from "../export/ffmpegPath";
+import { syncedSixhomeModel } from "./sixhomeModels";
 import { ensureSixhomeSession, sixhomeFetch } from "./sixhomeSession";
 import { uploadSixhomeFile, type SixhomeUploadAttempt } from "./sixhomeUpload";
 import {
@@ -189,7 +190,8 @@ function readParams(input: ProcessOperationInput): {
   const request = (input.context.request as JsonRecord | undefined) ?? {};
   const params = (request.params as JsonRecord | undefined) ?? {};
   const modelCtx = (input.context.model as JsonRecord | undefined) ?? {};
-  const model = sixhomeImageSubmissionModel(modelCtx.modelKey, params.model);
+  const synced = syncedSixhomeModel(modelCtx.modelKey, modelCtx.meta);
+  const model = sixhomeImageSubmissionModel(modelCtx.modelKey, params.model, synced?.kind === "image" ? synced : undefined);
   return { prompt: String(request.prompt ?? ""), params, model };
 }
 
@@ -269,7 +271,7 @@ export async function submitSixhomeImageTask(input: ProcessOperationInput): Prom
     };
     diag.submitInput = { ...submit, prompt: submit.prompt.slice(0, 400) };
 
-    const canonical = buildSixhomeImageSubmitForm(submit);
+    const canonical = buildSixhomeImageSubmitForm(submit, model);
     // 表单以**线上创建页**为准（服务端渲染的真实字段名）；读不到才回落契约手写字段名。
     const pageForm = await fetchSixhomeImageCreateFormFields();
     diag.createPage = { url: pageForm.url, htmlLength: pageForm.htmlLength, fieldCount: pageForm.fields.length };

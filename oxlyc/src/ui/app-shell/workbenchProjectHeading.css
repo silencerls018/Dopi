@@ -1,0 +1,48 @@
+.workbench-windowbar .workbench-project-heading { margin-inline-start: 8px; }
+/* Keep a usable drag target even with long names and a pending breakdown. */
+.workbench-windowbar [data-window-drag-region] { min-width: min(10vw, 144px); }
+.workbench-project-heading > :is(input, button) { min-width: 0; color: var(--oxlyc-ink); }
+.workbench-current-scene {
+  max-width: min(16vw, 240px);
+  color: var(--oxlyc-ink-60);
+}
+.workbench-current-scene .canvas-scene-switcher__name {
+  color: var(--flow-aqua, var(--oxlyc-accent));
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.workbench-drama-actions::before {
+  content: '';
+  height: 16px;
+  width: 1px;
+  margin-inline: 8px 4px;
+  background: var(--oxlyc-line);
+}
+.workbench-drama-actions button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding-inline: 8px;
+  border: 0;
+  border-radius: var(--oxlyc-radius-sm);
+  background: transparent;
+  color: var(--oxlyc-ink-80);
+  font: inherit;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.workbench-drama-actions button:is(:hover, :focus-visible) {
+  background: var(--oxlyc-accent-soft);
+  color: var(--oxlyc-ink);
+}
+.workbench-drama-actions .drama-entry svg { color: var(--flow-iris, var(--oxlyc-accent)); }
+.workbench-drama-actions .drama-entry-task span { max-width: 144px; }
+@media (max-width: 1400px) {
+  .workbench-drama-actions .drama-entry-task span { display: none; }
+}
+@media (max-width: 1000px) {
+  .workbench-current-scene { max-width: 10vw; }
+  .workbench-current-scene__summary,
+  .workbench-drama-actions .drama-entry span { display: none; }
+}

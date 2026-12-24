@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import type { CanvasChatActivity, CanvasChatReference } from '../../../../electron/shared/canvasChat'
 import type { WorkbenchAiMessage } from '../../ai/workbenchAiTypes'
-import { applyCanvasChatActivity, settleCanvasChatActivities } from './canvasChatMessages'
+import { applyCanvasChatActivity, canvasChoicePrompt, settleCanvasChatActivities, writingChoiceInstruction } from './canvasChatMessages'
+import { canvasWritingFilter } from '../../../../electron/shared/canvasWritingFilter'
+import { writingSkillReply } from '../../../../electron/shared/canvasChat'
 
 const scope = { projectId: 'p', canvasId: 'c' }
 const reference: CanvasChatReference = { ...scope, kind: 'node', id: 'n', label: '角色卡.png' }
@@ -9,6 +11,24 @@ const base: WorkbenchAiMessage = { id: 'reply', role: 'assistant', content: '已
 const event: CanvasChatActivity = { id: 'call', toolName: 'oxlyc_generate', label: '生成图片', status: 'running', references: [reference] }
 
 describe('canvas chat receipts', () => {
+  it('restores the same image criteria for a real writing skill answer only on the original canvas', () => {
+    const content = '把资产库里没生成的场景和道具的提示词都写出来'
+    const question = { id: 'q', originCanvasId: 'c', prompt: '本次全剧资产使用哪套写词规则？', writingSkillPicker: true as const,
+      options: [{ id: 'writer-0', label: '忽略其他条件，写全部', value: writingSkillReply('user:one') }] }
+    const history: WorkbenchAiMessage[] = [
+      { role: 'user', id: 'first', content, canvasRequest: { canvasId: 'c' } },
+      { ...base, status: 'done', canvasActivity: [{ ...event, toolName: 'oxlyc_asset_prompt_rewrite', status: 'done', kind: 'question', question }] },
+    ]
+    const choice = { messageId: base.id, questionId: question.id, optionId: question.options[0].id }
+    const text = canvasChoicePrompt(question.prompt, question.options[0].value)
+    const instruction = writingChoiceInstruction(history, 'c', text, choice)
+    expect(instruction).toBe(content + '\n' + text)
+    expect(canvasWritingFilter(instruction!)).toEqual({ categories: ['scene', 'prop'], missing: 'image' })
+    expect(writingChoiceInstruction(history, 'c', text + '无关内容', choice)).toBeUndefined()
+    expect(writingChoiceInstruction(history, 'c', text, { ...choice, questionId: 'old' })).toBeUndefined()
+    expect(writingChoiceInstruction(history, 'another', text, choice)).toBeUndefined()
+    expect(writingChoiceInstruction([...history, base], 'c', text, choice)).toBeUndefined()
+  })
   it('persists fee notices without claiming a generation result or changing the reply text', () => {
     const updated = applyCanvasChatActivity(base, { ...event, id: 'fee', kind: 'notice', status: 'done', message: '本次生成可能消耗额度' }, scope)
     expect(updated.canvasActivity![0]).toMatchObject({ kind: 'notice', message: '本次生成可能消耗额度' })

@@ -149,11 +149,12 @@ async function listDirectory(directory, recursive, showHidden, attributes, signa
   return result
 }
 
-// Stream the mono samples and compact in pairs as the song grows. Memory stays
-// fixed even if the container has an incorrect duration or no duration tag.
-function peakStream() {
+// One initial bin spans a complete interleaved frame. Taking the largest
+// absolute sample across channels keeps hard-panned and opposite-phase audio
+// visible. Pairwise compaction preserves frame alignment and bounded memory.
+function peakStream(channels) {
   const bins = new Uint16Array(8192)
-  let samples = 0, width = 1, low = -1
+  let samples = 0, width = channels, low = -1
   function push(value) {
     if (samples === bins.length * width) {
       for (let i = 0; i < bins.length / 2; i++) bins[i] = Math.max(bins[i * 2], bins[i * 2 + 1])
@@ -172,15 +173,17 @@ function peakStream() {
     },
     finish(sampleRate) {
       if (!samples) throw new Error('EMPTY_AUDIO')
+      if (low >= 0 || samples % channels) throw new Error('INCOMPLETE_AUDIO_FRAME')
       return { peaks: Array.from(bins.subarray(0, Math.ceil(samples / width)), value => value / 32768),
-        duration: samples / sampleRate }
+        duration: samples / channels / sampleRate }
     },
   }
 }
 
-function run(binary, args, signal, onData) {
+function run(binary, args, signal, onData, mediaTools) {
   signal.throwIfAborted()
-  const exe = binary === 'probe' ? require('@ffprobe-installer/ffprobe').path : require('@ffmpeg-installer/ffmpeg').path
+  const exe = mediaTools?.[binary] || (binary === 'probe'
+    ? require('@ffprobe-installer/ffprobe').path : require('@ffmpeg-installer/ffmpeg').path)
   return new Promise((resolve, reject) => {
     const child = spawn(exe.replace(/app\.asar([/\\])/, 'app.asar.unpacked$1'), args, {
       windowsHide: true, stdio: ['ignore', onData ? 'pipe' : 'ignore', 'ignore'], signal,
@@ -202,16 +205,16 @@ function run(binary, args, signal, onData) {
   })
 }
 
-async function probe(file, signal) {
+async function probe(file, signal, mediaTools) {
   const chunks = []
   let length = 0
   await run('probe', ['-v', 'error', '-select_streams', 'a:0', '-show_entries',
-    'stream=sample_rate,channels,duration,bit_rate:stream_tags=title,artist,album:format=duration,bit_rate:format_tags=title,artist,album',
+    'stream=codec_name,sample_rate,channels,duration,bit_rate,bits_per_raw_sample,bits_per_sample:stream_tags=title,artist,album:format=duration,bit_rate:format_tags=title,artist,album',
     '-of', 'json', ...input(file)], signal, chunk => {
     length += chunk.length
     if (length > 512 * 1024) throw new Error('METADATA_TOO_LARGE')
     chunks.push(chunk)
-  })
+  }, mediaTools)
   const { streams, format } = JSON.parse(Buffer.concat(chunks).toString('utf8'))
   const stream = streams?.[0]
   if (!stream) throw new Error('INVALID_AUDIO')
@@ -219,17 +222,29 @@ async function probe(file, signal) {
   for (const source of [format?.tags, stream.tags]) {
     for (const [name, value] of Object.entries(source || {})) tags[name.toLowerCase()] = String(value).slice(0, 1024)
   }
+  // Decoder sample formats can be wider than the original recording. Never
+  // infer source precision from the output format or compressed bit rate.
+  const pcmBits = stream.codec_name?.startsWith('pcm_') ? stream.bits_per_sample : undefined
+  const bitsPerSample = [stream.bits_per_raw_sample, pcmBits].map(Number)
+    .find(bits => Number.isInteger(bits) && bits > 0 && bits <= 64)
   return { title: tags.title || '', artist: tags.artist || '', album: tags.album || '',
+    ...(bitsPerSample ? { bitsPerSample } : {}),
     sampleRate: Number(stream.sample_rate) || 0, channels: Number(stream.channels) || 0,
     duration: Number(stream.duration) || Number(format?.duration) || 0,
     bitrate: Math.round((Number(stream.bit_rate) || Number(format?.bit_rate) || 0) / 1000) }
 }
 
-function createLibrary({ music, desktop, home, temp }) {
+const fileKey = (file, info) => JSON.stringify([file, info.size, info.mtimeMs, info.ctimeMs, info.ino])
+// 32 × 8192 peaks, about 2 MiB of numeric values at most. No PCM or audio
+// copies are retained, and clearing the browser cache invalidates both maps.
+const waveformLimit = 32
+function createLibrary({ music, desktop, home, temp, mediaTools }) {
   const lifetime = new AbortController()
   const attributes = createFolderAttributes()
   const tasks = new Set(), outputs = new Set()
   const cached = new Map(), pending = new Map(), queue = []
+  const waveforms = new Map()
+  let cacheEpoch = 0
   let analysis, conversion, scratch, previous, scan
   let probing = 0
   function track(task) {
@@ -270,21 +285,29 @@ function createLibrary({ music, desktop, home, temp }) {
     return track(listDirectory(directory,recursive,options.showHidden === true,attributes,signal,options.browse === true))
   }
 
-  async function readMetadata(value) {
+  function clearMetadata() {
+    cacheEpoch++
+    cached.clear()
+    waveforms.clear()
+    pending.clear()
+  }
+  async function readMetadata(value, epoch) {
     const { file, info } = await audioFile(value)
-    const key = JSON.stringify([file, info.size, info.mtimeMs])
+    const key = fileKey(file, info)
     if (cached.has(key)) return cached.get(key)
-    const data = await probe(file, lifetime.signal)
+    const data = await probe(file, lifetime.signal, mediaTools)
+    if (key !== fileKey(file, await fs.stat(file))) throw new Error('AUDIO_CHANGED')
+    if (epoch !== cacheEpoch) return data
     if (cached.size >= 256) cached.delete(cached.keys().next().value)
     cached.set(key, data)
     return data
   }
   function pump() {
     while (probing < 2 && queue.length) {
-      const { file, resolve, reject } = queue.shift()
+      const { file, resolve, reject, epoch } = queue.shift()
       probing++
-      track(readMetadata(file)).finally(() => {
-        pending.delete(file)
+      track(readMetadata(file, epoch)).finally(() => {
+        if (epoch === cacheEpoch) pending.delete(file)
         probing--
         pump()
       }).then(resolve, reject)
@@ -298,7 +321,7 @@ function createLibrary({ music, desktop, home, temp }) {
       return pending.get(file)
     }
     const task = new Promise((resolve, reject) => {
-      const job = { file, resolve, reject }
+      const job = { file, resolve, reject, epoch: cacheEpoch }
       if (priority) queue.unshift(job)
       else queue.push(job)
     })
@@ -307,16 +330,35 @@ function createLibrary({ music, desktop, home, temp }) {
     return task
   }
 
-  async function analyze(file) {
+  async function analyze(value) {
+    lifetime.signal.throwIfAborted()
     analysis?.abort()
     analysis = new AbortController()
     const { signal } = analysis
+    const epoch = cacheEpoch
+    const { file, info } = await audioFile(value)
+    signal.throwIfAborted()
+    const key = fileKey(file, info)
+    const hit = waveforms.get(key)
+    if (hit) {
+      waveforms.delete(key)
+      waveforms.set(key, hit)
+      return hit
+    }
     const data = await metadata(file, true)
     signal.throwIfAborted()
-    const waveform = peakStream()
-    await track(run('decode', [...decode(checkedPath(file)), '-ac', '1', '-f', 's16le', 'pipe:1'], signal, waveform.write))
-    const result = waveform.finish(data.sampleRate || 44100)
-    return { ...data, ...result }
+    const channels = data.channels || 2
+    const waveform = peakStream(channels)
+    await track(run('decode', [...decode(file), '-ac', String(channels), '-f', 's16le', 'pipe:1'], signal, waveform.write, mediaTools))
+    const latest = await fs.stat(file)
+    signal.throwIfAborted()
+    if (key !== fileKey(file, latest)) throw new Error('AUDIO_CHANGED')
+    const result = { ...data, ...waveform.finish(data.sampleRate || 44100) }
+    if (epoch === cacheEpoch) {
+      if (waveforms.size >= waveformLimit) waveforms.delete(waveforms.keys().next().value)
+      waveforms.set(key, result)
+    }
+    return result
   }
 
   async function remove(output) {
@@ -339,7 +381,7 @@ function createLibrary({ music, desktop, home, temp }) {
       outputs.add(source)
       try {
         await run('decode', [...decode(file), '-map_metadata', '-1', '-threads', '1', '-c:a', 'flac',
-          '-compression_level', '1', '-n', source], signal)
+          '-compression_level', '1', '-n', source], signal, undefined, mediaTools)
       } catch (error) { await remove(source); throw error }
     }
     const old = previous
@@ -354,8 +396,7 @@ function createLibrary({ music, desktop, home, temp }) {
     analysis?.abort()
     conversion?.abort()
     for (const job of queue.splice(0)) job.reject(lifetime.signal.reason)
-    pending.clear()
-    cached.clear()
+    clearMetadata()
     await Promise.allSettled([...tasks])
     await Promise.all([...outputs].map(remove))
     // Only remove this session's empty directory. Never sweep the user's temp root.
@@ -363,7 +404,7 @@ function createLibrary({ music, desktop, home, temp }) {
   }
   return { roots, list, cancelScan, driveLabels:attributes.driveLabels,
     branches:(directory,showHidden) => track(readBranches(directory,showHidden === true,attributes,lifetime.signal)),
-    metadata, analyze, clearMetadata: () => cached.clear(),
+    metadata, analyze, clearMetadata,
     media: (file, force = false) => track(prepare(file, force)), dispose }
 }
 

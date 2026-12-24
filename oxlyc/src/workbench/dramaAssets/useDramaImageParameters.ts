@@ -16,6 +16,7 @@ import type { ModelParameterControl } from '../../config/modelCatalogMeta'
 import { dramaCatalogAcceptsReferences, dramaImageMode } from './imageGenerationSettings'
 import { applyCharacterTurnaroundDefaults } from '../generationCanvas/fixation/characterTurnaroundSettings'
 import { comfyWorkflowTakesPrompt } from '../generationCanvas/runner/promptRequirement'
+import { isReferenceAspectControl, referenceAspectPatch, useReferenceAspect } from './referenceAspect'
 
 function canSetCount(control: DynamicModelControl, count: number): boolean {
   if (isParameterControl(control) && control.type === 'number') {
@@ -26,10 +27,10 @@ function canSetCount(control: DynamicModelControl, count: number): boolean {
 }
 
 /** The draft follows the open canvas defaults; editing it never creates or writes a canvas node. */
-export function useDramaImageParameters(referenceCounts: number[], turnaround = false, writingSkill = false, restoredMeta?: Record<string, unknown>) {
+export function useDramaImageParameters(referenceCounts: number[], turnaround = false, restoredMeta?: Record<string, unknown>, baseImage?: string) {
   const [defaults] = useState(() => useGenerationCanvasStore.getState().generationDefaults.image ?? {})
   const [edited, setDraft] = useState(restoredMeta)
-  const [negativeEdited, setNegativeEdited] = useState(restoredMeta?.negative_prompt !== undefined)
+  const [manualAspectImage, setManualAspectImage] = useState(restoredMeta ? baseImage : undefined)
   const draft = edited ?? defaults
   const state = useGenerationModelOptionsState('image')
   const favorites = useModelFavorites()
@@ -67,6 +68,7 @@ export function useDramaImageParameters(referenceCounts: number[], turnaround = 
   const controls = new Map<string, DynamicModelControl>()
   for (const view of views) {
     for (const control of resolveRenderedControls(model, view, true, false)) {
+      if (control.key === 'negative_prompt') continue
       if (!controls.has(control.key)) controls.set(control.key, control)
     }
   }
@@ -80,9 +82,13 @@ export function useDramaImageParameters(referenceCounts: number[], turnaround = 
     && Number(parameterValue(nativeCount, views[0])) === 1 && canSetCount(nativeCount, repeat)
     ? generationControlPatch(nativeCount, String(repeat)) : {}
   const quantity = fixedCount || nativeCount ? 1 : repeat
-  const meta: Record<string, unknown> = { ...views[0], ...inheritedCount, generationVariantCount: quantity }
-  // A negative prompt from the ordinary canvas defaults is not a direction from this Skill.
-  if (writingSkill && !negativeEdited) delete meta.negative_prompt
+  const aspect = useReferenceAspect(baseImage && manualAspectImage !== baseImage && renderedControls.some(isReferenceAspectControl)
+    ? baseImage : undefined)
+  const unadjusted: Record<string, unknown> = { ...views[0], ...inheritedCount, generationVariantCount: quantity }
+  // The asset editor owns the entire prompt. Canvas defaults must not add hidden instructions.
+  delete unadjusted.negative_prompt
+  // Keep the automatic choice out of the permanent draft. Removing the image restores the prior settings.
+  const meta = { ...unadjusted, ...referenceAspectPatch(renderedControls, aspect.ratio, unadjusted) }
   const imageSettings: Record<string, unknown> = { generationVariantCount: quantity }
   if (meta.archetype) imageSettings.archetype = meta.archetype
   for (const control of renderedControls) {
@@ -97,8 +103,8 @@ export function useDramaImageParameters(referenceCounts: number[], turnaround = 
   const [count] = outputs
   const imagesPerAsset = outputs.size === 1 && Number.isSafeInteger(count) && count > 0 ? count : undefined
   const changeControl = (control: DynamicModelControl, value: string) => {
-    if (control.key === 'negative_prompt') setNegativeEdited(true)
-    setDraft({ ...meta, ...generationControlPatch(control, value) })
+    if (isReferenceAspectControl(control)) setManualAspectImage(baseImage)
+    setDraft({ ...unadjusted, ...generationControlPatch(control, value) })
   }
   const barProps = {
     inline: true,
@@ -110,18 +116,19 @@ export function useDramaImageParameters(referenceCounts: number[], turnaround = 
     archetype,
     meta,
     quantity,
-    onQuantityChange: (value: GenerationVariantCount) => setDraft({ ...meta, generationVariantCount: value }),
+    onQuantityChange: (value: GenerationVariantCount) => setDraft({ ...unadjusted, generationVariantCount: value }),
     onModelChange: (value: string, vendor?: string) => {
-      setNegativeEdited(false)
-      const patch = buildNodeModelChangePatch({ node: { ...node, meta }, nodes: [], edges: [], modelOptions: state.options, value, vendor })
+      setManualAspectImage(undefined)
+      const patch = buildNodeModelChangePatch({ node: { ...node, meta: unadjusted }, nodes: [], edges: [], modelOptions: state.options, value, vendor })
       setDraft({ ...patch.meta, generationVariantCount: 1, ...(turnaround && { pendingCharacterTurnaroundDefaults: true }) })
     },
     onParameterControlChange: (control: ModelParameterControl, value: string) => changeControl({ ...control, binding: 'parameter' }, value),
     onCatalogControlChange: changeControl,
     variantChoices: archetype ? archetypeVariantChoices(archetype) : [],
     activeVariantId: variant?.id,
-    onVariantSelect: (id: string) => { if (archetype) setDraft(applyArchetypeVariantSwitch(meta, archetype, id)) },
+    onVariantSelect: (id: string) => { if (archetype) setDraft(applyArchetypeVariantSwitch(unadjusted, archetype, id)) },
   }
   const unsupportedTurnaround = turnaround && model && ((!!specialized && !modes.size) || comfyWorkflowTakesPrompt(model.meta) === false)
-  return { model: unsupportedTurnaround || unsupportedReferences ? null : model, unsupportedTurnaround, unsupportedReferences, imageSettings, imagesPerAsset, barProps, mixedModes: modes.size > 1 }
+  return { model: unsupportedTurnaround || unsupportedReferences ? null : model, unsupportedTurnaround, unsupportedReferences,
+    imageSettings, imagesPerAsset, barProps, mixedModes: modes.size > 1, aspectPending: aspect.pending }
 }

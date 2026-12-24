@@ -124,6 +124,30 @@ await withProductionFixture('tests/ux/canvas-node-interactions.fixture.tsx', 'ca
     assert.deepEqual(await read(3), normal)
     assert.equal(await page.evaluate(() => window.interactionTest.audit.generationRequests), 0)
   }
+  // The regular stage is shared by built-ins, audio creation and user categories.
+  await page.goto(base)
+  await page.locator('[data-node-id="node-0"]').waitFor()
+  const categories = await page.evaluate(() => {
+    const { canvas, workbench } = window.interactionTest
+    const custom = workbench.getState().addCategory('新建分类')
+    const ids = ['cast', 'scene', 'prop', 'audio', custom.id]
+    const nodes = ids.flatMap((categoryId, i) => canvas.getState().nodes.map((node, j) => ({
+      ...node, categoryId, id: 'n' + (2 * i + j),
+    })))
+    canvas.getState().restoreSnapshot({ nodes, edges: [], groups: [], selectedNodeIds: [] })
+    return ids
+  })
+  for (const [i, id] of categories.entries()) {
+    await page.locator(`.canvas-category-strip button[data-category-id="${id}"]`).click()
+    if (id === 'audio') await page.getByRole('button', { name: '声音创作画布' }).click()
+    await node(i * 2).click({ position: { x: 40, y: 40 } })
+    await page.mouse.move(5, 5)
+    assert.deepEqual(await read(i * 2), normal, id)
+    assert.match((await read(i * 2 + 1))[0], /radial-gradient/, id)
+    await choose('mono')
+    assert.match((await read(i * 2 + 1))[1], /grayscale/, id)
+    await choose('dots')
+  }
   assert.deepEqual(errors, [])
   await context.close()
 })

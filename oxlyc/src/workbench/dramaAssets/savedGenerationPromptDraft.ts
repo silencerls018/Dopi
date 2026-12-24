@@ -1,7 +1,9 @@
 import { dramaPromptReadingVersions, inspectDramaPromptText, type DramaPromptLanguage } from '../../../electron/shared/drama/promptLanguage'
-import { inspectDramaCardPrompt } from '../../../electron/shared/drama/statePromptText'
+import { wardrobePromptIssue } from '../../../electron/shared/drama/wardrobeContext'
 import { dramaWritingSource, savedDramaSkillPrompt, type DramaImageWriting, type ImagePromptText } from './generationWriting'
-import { dramaVersionPromptFields } from './imagePromptSelection'
+import { withoutWritingReport } from '../../../electron/shared/drama/writingReport'
+import { inspectImagePrompt } from './imagePromptSelection'
+import { imagePromptBody } from './imagePromptBody'
 import type { LibraryDocument } from './librarySession'
 import type { DramaAsset } from './model'
 import type { PromptProfile } from './originalBreakdownMerge'
@@ -46,14 +48,18 @@ export function readSavedGenerationPrompt(doc: LibraryDocument, asset: DramaAsse
   const showCard = !skill && (direct || cardMatchesSkill(doc, asset, profile, source.id))
   const state = showCard ? asset.statePrompts?.[0] : undefined
   const cardText = direct ? asset.prompt : asset.sourcePrompt
-  const rawPrompt = skill?.prompt ?? (showCard && cardText.trim() ? cardText : state?.prompt ?? '')
-  const card = inspectDramaCardPrompt(rawPrompt)
-  const rawNegative = skill?.negativePrompt ?? (card.hasNegative ? card.negativePrompt : state?.negativePrompt)
+  const fromCard = (value: string) => !direct && showCard ? withoutWritingReport(value) : value
+  const rawPrompt = skill?.prompt ?? fromCard(showCard && cardText.trim() ? cardText : state?.prompt ?? '')
+  const card = skill?.verbatimPromptFields
+    ? { versions: { kind: 'single' as const, text: rawPrompt }, hasNegative: false, negativePrompt: undefined, issue: undefined }
+    : inspectImagePrompt(rawPrompt)
+  const editedCard = direct && asset.prompt !== asset.sourcePrompt
+  const rawNegative = skill?.negativePrompt ?? (card.hasNegative || editedCard ? card.negativePrompt : state?.negativePrompt && fromCard(state.negativePrompt))
   const savedNegative = inspectDramaPromptText(rawNegative ?? '')
-  const positive = card.issue ? { kind: 'ambiguous' as const, text: rawPrompt } : dramaPromptReadingVersions(card.versions)
+  const positive = card.issue ? { kind: 'ambiguous' as const, text: rawPrompt } : skill?.verbatimPromptFields ? card.versions : dramaPromptReadingVersions(card.versions)
   const negative = dramaPromptReadingVersions(savedNegative)
-  const fields = positive.kind === 'pair' ? dramaVersionPromptFields(positive[language]) : { prompt: positive.text }
-  const negativePrompt = rawNegative === undefined ? fields.negativePrompt ?? '' : negative.kind === 'pair' ? negative[language] : negative.text
+  const prompt = positive.kind === 'pair' ? positive[language] : positive.text
+  const negativePrompt = negative.kind === 'pair' ? negative[language] : negative.text
   const cardLabel = ['资产卡原文', profile?.mode === 'builtin' ? '总表内置规范' : profile?.source,
     direct && asset.prompt !== asset.sourcePrompt && '已手动编辑'].filter(Boolean).join(' · ')
   const label = skill ? 'Skill 成品 · ' + dramaWritingSource(skill) : showCard ? cardLabel : ''
@@ -66,7 +72,7 @@ export function readSavedGenerationPrompt(doc: LibraryDocument, asset: DramaAsse
     assetId: asset.id, language, label, original, hasSaved: !!(rawPrompt.trim() || rawNegative?.trim()),
     bilingual: positive.kind === 'pair' || negative.kind === 'pair',
     inferred: positive.kind === 'pair' && positive !== card.versions || negative !== savedNegative,
-    prompt: fields.prompt, negativePrompt, editedFrom,
+    prompt, negativePrompt, editedFrom,
     promptLanguage: positive.kind === 'pair' ? language : skill?.promptLanguage,
     key: savedGenerationPromptKey(asset.id, source),
     signature: JSON.stringify([skill ? 'skill' : showCard ? 'card' : 'empty', rawPrompt, rawNegative, skill?.profile ?? (showCard ? profile : undefined), skill?.promptLanguage]),
@@ -79,7 +85,7 @@ export type SavedGenerationPrompt = ReturnType<typeof readSavedGenerationPrompt>
 export function reusableSavedSkillWriting(doc: LibraryDocument, asset: DramaAsset, skillId: string, visible: boolean) {
   const row = readSavedGenerationPrompt(doc, asset, { kind: 'skill', id: skillId }, doc.imagePromptLanguage ?? 'en')
   const saved = row.original
-  if (!saved?.prompt.trim()) return
+  if (!saved?.prompt.trim() || wardrobePromptIssue(asset, saved.prompt, doc.library.assets)) return
   // A clearly separated, unlabelled pair can be adopted from the visible editor.
   // Never silently pick an inferred version in a project-wide background plan.
   if (row.inferred && visible) {
@@ -99,7 +105,7 @@ export function activeSavedGenerationPromptLanguage(row: SavedGenerationPrompt, 
 
 export function savedGenerationPromptText(row: SavedGenerationPrompt, drafts: SavedGenerationPromptDrafts) {
   const version = currentDraft(row, drafts)?.versions[row.language]
-  return { prompt: version?.prompt ?? row.prompt, negativePrompt: version?.negativePrompt ?? row.negativePrompt, modified: !!version }
+  return version ? { ...version, modified: true } : { prompt: row.prompt, negativePrompt: row.negativePrompt, modified: false }
 }
 
 /** Adopting the version on screen is explicit. Reading a different tab leaves it alone. */
@@ -115,8 +121,8 @@ export function updateSavedGenerationPromptDraft(drafts: SavedGenerationPromptDr
   if (change) {
     const base = versions[row.language] ?? row
     const prompt = change.prompt ?? base.prompt
-    const negativePrompt = change.negativePrompt ?? base.negativePrompt
-    if (prompt !== row.prompt || negativePrompt !== row.negativePrompt) {
+    const negativePrompt = change.negativePrompt ?? ''
+    if (imagePromptBody({ prompt, negativePrompt }) !== imagePromptBody(row)) {
       versions[row.language] = { prompt, negativePrompt }
       return { ...drafts, [row.key]: { signature: row.signature, active: row.language, versions } }
     }

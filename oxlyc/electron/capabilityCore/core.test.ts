@@ -438,6 +438,35 @@ describe('capabilityCore/core (磁盘网关：直写 project.json)', () => {
     await expect(setProjectNodePrompt(gateway, node.id, '新改稿', undefined, '', fresh.version)).resolves.toEqual({ changed: true })
     expect(gateway.apply).toHaveBeenCalledTimes(1)
   })
+  it('locks an explicitly selected previous canvas across reads, edits and deletion even with duplicate node IDs', async () => {
+    const project = createNamedProject('上张画布测试')
+    const record = readProject(project.id)!
+    const board = (id: string) => ({ id, name: '同名', snapshot: { nodes: [
+      { id: 'copy', title: '同名', prompt: id, kind: 'text', position: { x: 0, y: 0 } },
+    ], edges: [], groups: [] } })
+    const current = board('active'), previous = board('previous')
+    saveProject(project.id, { ...record, payload: { ...record.payload, activeGenerationCanvasId: current.id,
+      generationCanvas: current.snapshot, generationCanvases: [current, previous] } })
+    const scope = { projectId: project.id, canvasId: current.id, threadId: 'operation' }
+    const release = beginCanvasAssistantTurn({ ...scope, operationCanvasId: previous.id, message: '改一下之前画布的提示词' })
+    const gateway = createDiskGateway(project.id), runTask = vi.fn()
+    const call = (method: string, params: Record<string, unknown>) =>
+      dispatch(method, scopedCanvasParams(scope, method, params), { makeGateway: () => gateway, runTask })
+    try {
+      const read = () => call('canvas.read', { nodeId: 'copy' }) as Promise<Awaited<ReturnType<typeof readProjectCanvas>>>
+      expect(await read()).toMatchObject({ targetCanvasId: previous.id, nodes: [{ prompt: previous.id }] })
+      await expect(call('canvas.setPrompt', { nodeId: 'copy', prompt: 'new' })).resolves.toMatchObject({ targetCanvasId: previous.id })
+      expect((await read()).nodes[0].prompt).toBe('new')
+      for (const method of ['canvas.read', 'canvas.setPrompt', 'canvas.deleteNodes', 'canvas.addNodes', 'generate', 'canvas.edit']) {
+        await expect(call(method, { targetCanvasId: current.id, nodeId: 'copy', nodeIds: ['copy'], prompt: 'wrong' }))
+          .rejects.toMatchObject({ reason: 'target_out_of_scope' })
+      }
+      await expect(call('canvas.deleteNodes', { nodeIds: ['copy'] })).resolves.toEqual({ deleted: ['copy'] })
+      expect((await gateway.readDoc(current.id)).nodes[0].prompt).toBe(current.id)
+      expect((await gateway.readDoc(previous.id)).nodes).toHaveLength(0)
+      expect(runTask).not.toHaveBeenCalled()
+    } finally { release() }
+  })
   it('locates the exact node owner and edits it while preserving the active scene, mirror, layout and other nodes', async () => {
     const project = createNamedProject('画布定位测试')
     const record = readProject(project.id)!

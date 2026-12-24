@@ -1,3 +1,5 @@
+import type { startKittenLife } from './kittenLife'
+import type { RompFrame } from './petRomp'
 import type { PetPose } from './PetSprite'
 import type { PuppyBeat, PuppyEvents } from './puppyBond'
 import type { Pastime } from './petPastimes'
@@ -21,6 +23,9 @@ export type PetAction = 'home' | 'pat' | 'nap' | 'off' | 'summon'
 export type PetMemory = PlayMemory & { feet?: PetPoint; napUntil?: number; greeted?: boolean; lastAside?: number; bunny?: boolean; flower?: Choice; puppyLoose?: boolean }
 export type PetFrame = {
   pose: PetPose
+  duet?: boolean
+  romp?: RompFrame
+  celebrating?: string
   puppyBeat?: PuppyBeat
   pastime?: Pastime
   work?: PetWorkPhase
@@ -52,6 +57,7 @@ export type PetFrame = {
 }
 
 export type PetElements = {
+  kittenScene?: { current: ReturnType<typeof startKittenLife> | undefined }
   puppy?: { current: PuppyEvents | undefined }
   rig: PetRigInput
   host: HTMLElement
@@ -63,6 +69,7 @@ export type PetElements = {
   onToy: (toy: Toss | undefined) => void
   onFloor: (floor?: ToyFloor) => void
   onDecorate: (page?: Drawing & { choice?: Choice }) => void
+  resized: (size: number) => void
   crowded: (value: boolean) => void
 }
 

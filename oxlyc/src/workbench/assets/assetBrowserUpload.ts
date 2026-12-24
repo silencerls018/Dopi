@@ -1,7 +1,7 @@
 import { hostedAssetUrl, importWorkbenchLocalAssetFile } from '../api/assetUploadApi'
 import { dropKindFromFile } from '../generationCanvas/model/nodeAssetDrop'
 import { useGenerationCanvasStore } from '../generationCanvas/store/generationCanvasStore'
-import { filterImportableMediaFiles } from '../generationCanvas/adapters/assetImportAdapter'
+import { currentImportTarget, filterImportableMediaFiles } from '../generationCanvas/adapters/assetImportAdapter'
 import { acceptedKindsForBrowserTab, type AssetBrowserTab } from './assetBrowserModel'
 import { canvasNodeToAssetRefs, type AssetKind, type AssetRef } from './assetTypes'
 import { saveAudioClassifications } from './audioClassifications'
@@ -101,7 +101,7 @@ export async function filterBrowserUploadFiles(files: File[], tab: AssetBrowserT
     files: distinct,
     skippedDuplicateCount: filtered.skippedDuplicateCount + typed.length - distinct.length,
     skippedTooLargeCount: filtered.skippedTooLargeCount,
-    skippedTypeCount: filtered.files.length - typed.length,
+    skippedTypeCount: files.length - typed.length - filtered.skippedDuplicateCount - filtered.skippedTooLargeCount,
   }
 }
 
@@ -155,6 +155,7 @@ export async function uploadAssetsForBrowserTab(
   inputFiles: File[],
   options: { tab: AssetBrowserTab; projectId: string; projectAssets: readonly AssetRef[]; allowedKinds?: readonly AssetKind[] },
 ): Promise<AssetBrowserUploadResult> {
+  const target = currentImportTarget()
   const filtered = await filterBrowserUploadFiles(inputFiles, options.tab, options.allowedKinds)
   let uploadedCount = 0
   let reusedCount = 0
@@ -187,7 +188,9 @@ export async function uploadAssetsForBrowserTab(
       if (asset.kind === 'audio' && (options.tab === 'music' || options.tab === 'voice' || options.tab === 'sound')) {
         await saveAudioClassifications(options.projectId, [asset], options.tab)
       }
-      if (ensureCategoryReference(asset, options.tab)) createdReferenceCount += 1
+      // The import is project-scoped. A newly opened scene must never receive its canvas reference.
+      if (target.isCurrent() && (!target.projectId || target.projectId === options.projectId) &&
+        ensureCategoryReference(asset, options.tab)) createdReferenceCount += 1
     } catch (error) {
       failedCount += 1
       console.error('asset browser upload failed', error)

@@ -30,7 +30,8 @@ const record = {
   id, name: '项目', version: 2, createdAt: 3, updatedAt: 4, lastKnownRootPath: 'PRIVATE',
   payload: {
     generationCanvas: second, activeGenerationCanvasId: 'a',
-    generationCanvases: [{ id: 'b', name: '旧场次', snapshot: second }, { id: 'a', name: '场次', snapshot }]
+    generationCanvases: [{ id: 'b', name: '旧场次', sceneSummary: 'OTHER', snapshot: second },
+      { id: 'a', name: '场次', sceneSummary: '主角重返车站', snapshot }]
       .map(item => ({ ...item, createdAt: 1, updatedAt: 2 })),
     categories: [{ id: 'cast' }], timeline: { title: 'OTHER' }, messages: ['PRIVATE'],
   },
@@ -80,6 +81,7 @@ for (const scope of ['canvas', 'project'] as const) for (const mode of ['media',
     expect(copy!.id).not.toEqual(id)
     const payload = copy!.payload as typeof record.payload
     expect(payload.generationCanvases.length).toBe(scope === 'canvas' ? 1 : 2)
+    expect(payload.generationCanvases.find(scene => scene.id === 'a')?.sceneSummary).toBe('主角重返车站')
     const node = (payload.generationCanvas as unknown as typeof snapshot).nodes[0]
     expect(node.result).toMatchObject({ url: localAssetUrl(copy!.id, key), assetId: stableAssetId(copy!.id, key) })
     expect(node.prompt).toBe('保留提示词')

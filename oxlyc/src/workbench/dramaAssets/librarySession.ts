@@ -10,9 +10,11 @@ export type Point = { x: number; y: number }
 export const categoryNames = { character: '角色', scene: '场景', prop: '道具' } as const
 export type LibraryDocument = {
   version: 1
+  generationTextDrafts?: Record<string, import('./generationTextDrafts').GenerationTextDraft>
   preparedImageWriting?: Record<string, import('./generationWriting').DramaImageWriting>
   preparedImageWritingBySkill?: Record<string, Record<string, import('./generationWriting').DramaImageWriting>>
   pendingImageWriting?: import('./generationPreviewSession').PendingImageWriting
+  additionalImageWritings?: import('./generationPreviewSession').PendingImageWriting[]
   imagePromptLanguage?: import('../../../electron/shared/drama/promptLanguage').DramaPromptLanguage
   importedScript?: string
   importedBreakdown?: boolean

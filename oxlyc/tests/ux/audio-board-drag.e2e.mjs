@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict'
 import path from 'node:path'
 import { withProductionFixture } from './productionFixture.mjs'
+import { checkCanvasSeekBand } from './audio-seek-band.mjs'
 
 async function checkFrame(card) {
   const layers = await card.evaluate(node =>
@@ -79,7 +80,7 @@ await withProductionFixture('tests/ux/audio-board-drag.fixture.tsx', 'audio-boar
     await checkGlow(other, false)
     await checkFrame(card)
     await page.screenshot({ path: path.join(output, view + '-move.png') })
-    for (const selector of ['.audio-waveform-name', '.audio-waveform-toggle', '.audio-waveform-mute', '.audio-waveform-preview']) {
+    for (const selector of ['.audio-waveform-name', '.audio-waveform-toggle', '.audio-waveform-mute', '.audio-waveform-actions']) {
       await card.locator(selector).hover()
       await checkGlow(card, false)
     }
@@ -98,6 +99,25 @@ await withProductionFixture('tests/ux/audio-board-drag.fixture.tsx', 'audio-boar
     await checkGlow(card, false)
     await checkFrame(card)
     await page.screenshot({ path: path.join(output, view + '-seek.png') })
+    const activeAudio = await media.elementHandle()
+    await page.mouse.click(box.x + box.width * .25, box.y + box.height / 2)
+    await page.waitForFunction(a => !a.paused && a.currentTime >= 2 && a.currentTime < 3, activeAudio)
+    assert.equal(await card.getAttribute('data-selected'), 'true')
+    await other.getByRole('slider').hover()
+    await page.keyboard.press('Space')
+    assert.equal(await media.evaluate(a => a.paused), true, 'Space stops playback over a different clip')
+    assert.equal(await other.locator('audio').evaluate(a => a.paused), true, 'Space does not start the hovered clip')
+    await page.mouse.click(box.x + box.width * .5, box.y + box.height / 2 - 11)
+    await page.waitForFunction(a => !a.paused && a.currentTime >= 4 && a.currentTime < 5, activeAudio)
+    await page.mouse.click(20, 20)
+    await page.waitForFunction(a => a.paused, activeAudio)
+    assert.equal(await card.getAttribute('data-selected'), 'false')
+    await other.locator('.audio-waveform-toggle').click()
+    assert.equal(await other.getAttribute('data-selected'), 'true')
+    await other.getByRole('slider').click({ modifiers: ['Control'] })
+    assert.equal(await other.getAttribute('data-selected'), 'false')
+    assert.equal(await other.locator('audio').evaluate(a => a.paused), true, 'deselecting the player stops it')
+    await wavePoint(.25)
     await page.mouse.down()
     await wavePoint(.75, 10)
     await checkGlow(card, false)
@@ -141,6 +161,7 @@ await withProductionFixture('tests/ux/audio-board-drag.fixture.tsx', 'audio-boar
     await page.mouse.move(movedGrip.x + movedGrip.width / 2 + 24, movedGrip.y + movedGrip.height / 2)
     await page.keyboard.up('Space')
     assert.equal(await media.evaluate(a => a.paused), true, 'panning does not trigger playback')
+    await checkCanvasSeekBand(page, card)
     console.log('PASS ' + view + ': frameless audio, isolated drag light, controls, seeking, drag, reduced motion and Space')
   }
   await page.goto(base + '?library&performance')
@@ -150,4 +171,20 @@ await withProductionFixture('tests/ux/audio-board-drag.fixture.tsx', 'audio-boar
   await card.getByRole('slider').hover()
   await checkGlow(card, false)
   console.log('PASS: performance mode uses a static cue that hides on the waveform')
+  await page.clock.install()
+  for (const mode of ['light', 'performance']) {
+    await page.emulateMedia({ reducedMotion: mode === 'light' ? 'reduce' : 'no-preference' })
+    await page.goto(base + '?library&arrivals&' + mode)
+    const marked = page.locator('[data-audio-arrival=split]')
+    await marked.nth(1).waitFor()
+    assert.equal(await marked.count(), 2)
+    assert.match(await page.locator('[data-audio-arrival=split][data-selected=true]').getAttribute('aria-label'), /山谷回声/)
+    assert.ok(await marked.evaluateAll(nodes => nodes.every(el =>
+      getComputedStyle(el, '::before').animationName === 'none' &&
+      getComputedStyle(el.querySelector('.orb-audio-arrival-label')).pointerEvents === 'none')))
+    await page.clock.fastForward(61_000)
+    await marked.first().waitFor({ state: 'detached' })
+    assert.equal(await page.locator('[data-orb-node][data-kind=audio]').count(), 2)
+  }
+  console.log('PASS: multiple arrivals mark both files, focus only the latest and expire in reduced motion and performance mode')
 })

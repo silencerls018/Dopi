@@ -1,6 +1,7 @@
 // node tests/ux/canvas-pet-pending-choice.e2e.mjs
 /* global window, document */
 import assert from 'node:assert/strict'
+import { openSceneMenu, switchCanvasScene } from './helpers/canvasScenes.mjs'
 import path from 'node:path'
 import { withProductionFixture } from './productionFixture.mjs'
 
@@ -65,13 +66,17 @@ await withProductionFixture('tests/ux/canvas-pet.fixture.tsx', 'canvas-pet-pendi
   await input.fill(draft)
   await emitQuestion()
   await button(chat, question.options[0].label).waitFor()
-  const content = '本轮是审美咨询，只读不出图。已列出四个方向供你选择。' + '\n\n这是一段较长的创作说明，包含画面构图、色彩与用光。'.repeat(12)
+  const content = '本轮是审美咨询，只读不出图。已列出四个方向供你选择。' + '\n\n这是一段较长的创作说明，包含画面构图、色彩与用光。'.repeat(24)
   await page.evaluate(content => {
     window.petTest.emit({ type: 'content-delta', delta: content })
     window.petTest.finish(content)
   }, content)
   await chat.getByText('本轮是审美咨询，只读不出图。已列出四个方向供你选择。').waitFor()
   await checkVisibleInChat()
+  await button(tickets, question.options[0].label).click({ trial: true })
+  const [ticketBox, chatBox] = await Promise.all([tickets.boundingBox(), chat.boundingBox()])
+  assert.ok(ticketBox.x + ticketBox.width <= chatBox.x || ticketBox.x >= chatBox.x + chatBox.width ||
+    ticketBox.y + ticketBox.height <= chatBox.y || ticketBox.y >= chatBox.y + chatBox.height, 'Tickets do not cover the floating dialog')
   await screenshot('floating')
   const messages = chat.locator('.canvas-assistant__messages')
   await messages.hover()
@@ -152,9 +157,11 @@ await withProductionFixture('tests/ux/canvas-pet.fixture.tsx', 'canvas-pet-pendi
   await page.waitForFunction(() => window.petTest.requests.length === 1)
   await button(chat, '收起助手').click()
   const switchScene = async name => {
-    await page.locator('.canvas-scene-switcher__trigger').hover()
-    await page.getByRole('menuitem', { name, exact: true }).click()
-    await page.locator('.canvas-scene-switcher__trigger').getByText(name, { exact: true }).waitFor()
+    await switchCanvasScene(page, 1, name)
+    const menu = await openSceneMenu(page, 1)
+    assert.equal(await menu.getByRole('menuitem', { name, exact: true }).getAttribute('aria-current'), 'true')
+    await page.keyboard.press('Escape')
+    await menu.waitFor({ state: 'hidden' })
   }
   await switchScene('1-2')
   await page.waitForFunction(() => !window.petTest.snapshot().nodes.length)

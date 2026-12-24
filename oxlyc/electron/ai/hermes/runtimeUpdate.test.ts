@@ -13,7 +13,6 @@ import {
   hermesRuntimeProductVersion,
   hermesTargetIsOlder,
   isOfficialHermesRemote,
-  versionFromPyproject,
 } from './runtimeUpdate'
 import { normalizeHermesUpdateChannel, OXLYC_APPROVED_HERMES } from './runtimeUpdateChannels'
 
@@ -23,6 +22,12 @@ describe('Hermes runtime update source rules', () => {
     expect(hermesRuntimeProductVersion('0.0.0', marker)).toBe('0.21.6')
     expect(hermesRuntimeProductVersion('0.21.5', marker)).toBe('0.21.5')
     expect(hermesRuntimeProductVersion('0.0.0', null)).toBe('0.0.0')
+  })
+  it.each(['official-release', 'editable-archive'])('uses the managed %s release when Python metadata lags behind', source => {
+    const marker = { sha: 'b'.repeat(40), version: '1.0.8', source }
+    expect(hermesRuntimeProductVersion('1.0.6', marker)).toBe('1.0.8')
+    expect(hermesRuntimeProductVersion('1.0.6', { ...marker, sha: 'bad' })).toBe('1.0.6')
+    expect(hermesRuntimeProductVersion('1.0.6', { ...marker, source: 'other' })).toBe('1.0.6')
   })
   it('keeps update diagnostics useful while removing URL credentials and API keys', () => {
     expect(redactHermesUpdateLog('https://user:secret@mirror.test/simple API_SERVER_KEY=secret Bearer token'))
@@ -35,7 +40,6 @@ describe('Hermes runtime update source rules', () => {
   })
 
   it('detects commit updates even when the semantic version has not changed', () => {
-    expect(versionFromPyproject('[project]\nversion = "0.20.6"')).toBe('0.20.6')
     expect(gitUpdateAvailable('5cc1369fa298021f8c740de154ff8c37c30bdcc8', '61534aac4501ec9d42682c1e927c213870227185', 303)).toBe(true)
     expect(archiveUpdateAvailable('5cc1369fa298021f8c740de154ff8c37c30bdcc8', '61534aac4501ec9d42682c1e927c213870227185')).toBe(true)
   })

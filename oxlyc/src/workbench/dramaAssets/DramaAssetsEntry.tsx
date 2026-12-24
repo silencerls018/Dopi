@@ -34,24 +34,24 @@ export function DramaAssetsEntry({ projectId }: { projectId: string }) {
     <>
       <button
         type="button"
-        className="drama-entry inline-flex h-8 shrink-0 items-center justify-center gap-1 border-0 border-l border-oxlyc-line bg-transparent px-2 text-caption text-oxlyc-ink-60 hover:bg-workbench-hover"
+        className="drama-entry"
         title="全剧资产库"
         aria-label="全剧资产库"
         onClick={() => open()}
       >
         <IconBooks size={16} aria-hidden="true" />
-        <span className="canvas-scene-switcher__create-label">全剧资产库</span>
+        <span>全剧资产库</span>
       </button>
       {taskText && (
         <button
           type="button"
-          className="drama-task-entry inline-flex h-8 shrink-0 items-center justify-center gap-1 whitespace-nowrap border-0 border-l border-oxlyc-line bg-transparent px-2 text-caption text-oxlyc-ink hover:bg-workbench-hover"
+          className="drama-entry-task"
           title={job.progress || job.error || taskText}
           aria-label={taskLabel}
           onClick={() => open(true)}
         >
           <StatusIcon size={15} aria-hidden="true" className={active ? 'motion-safe:animate-spin text-oxlyc-accent' : undefined} />
-          <span className="canvas-scene-switcher__create-label">{taskText}</span>
+          <span className="truncate">{taskText}</span>
         </button>
       )}
     </>

@@ -25,6 +25,7 @@ import type { DramaVideoAsset } from '../../../electron/shared/drama/videoAssetD
 import { controlCanvasCamera, requestTidyViewportCheck } from './liveCanvasView'
 import { manageLiveCanvasScenes } from './liveCanvasScenes'
 import { useWorkbenchStore } from '../workbenchStore'
+import { checkCanvasConnections } from './checkCanvasConnections'
 
 // 能力核 A 模式实时桥 · 渲染层处理器。
 // 主进程把外部 MCP 的画布读写和生成协议请求转发到这里，处理后回结果。
@@ -66,6 +67,7 @@ function saveSceneChanges(projectId: string) {
 export async function handleCapabilityApply(op: string, payload: unknown): Promise<unknown> {
   const data = (payload && typeof payload === 'object' ? payload : {}) as Record<string, unknown>
   const projectId = typeof data.projectId === 'string' ? data.projectId : ''
+  if (op === 'canvas.check-connections') return checkCanvasConnections(data)
   // Compute against the supplied project documents. The main process owns the guarded disk commit.
   if (op === 'canvas.plan-background-scene') {
     const canvases = data.canvases as ProjectGenerationCanvasEntry[]
@@ -257,9 +259,11 @@ export async function handleCapabilityApply(op: string, payload: unknown): Promi
     case 'canvas.read-doc': {
       const name = (target ?? project.canvases?.find(entry => entry.id === graphId))?.name
       const graph = readGraph()
+      const workbench = useWorkbenchStore.getState()
       return { ...graph, capabilityCanvasId: graphId,
         ...(data.forLayout === true && { capabilityLayout: canvasLayoutMetrics(graph.nodes, graphId) }),
-        ...(!background && project.projectId === projectId && { capabilityCategoryId: useWorkbenchStore.getState().activeCategoryId }),
+        ...(!background && project.projectId === projectId && { capabilityCategoryId: workbench.activeCategoryId }),
+        ...(data.requireActiveProject === true && { capabilityVisibleCategoryIds: workbench.categories.filter(cat => !cat.isHidden).map(cat => cat.id) }),
         ...(name && { capabilitySceneName: name }),
         ...(data.requireReady === true ? { capabilityProjectId: projectId } : {}) }
     }
@@ -271,6 +275,12 @@ export async function handleCapabilityApply(op: string, payload: unknown): Promi
           throw new Error('排版期间任务或节点尺寸发生了变化，已保留原位置，请重新整理。')
         }
         const expected = data.expected as Record<string, unknown>
+        if (Array.isArray(expected.capabilityVisibleCategoryIds) && proposal) {
+          const existing = new Set(current.nodes.map(node => node.id))
+          const visible = new Set(useWorkbenchStore.getState().categories.filter(cat => !cat.isHidden).map(cat => cat.id))
+          if (proposal.nodes.some(node => !existing.has(node.id) && node.categoryId && !visible.has(node.categoryId)))
+            throw new Error('目标分类已隐藏或移除，请重新选择分类。')
+        }
         if (expected.capabilityCanvasId !== graphId
           || ['nodes', 'edges', 'groups', 'selectedNodeIds'].some(k => !matchesExpectedGraph(current[k as keyof typeof current] ?? [], expected[k] ?? []))) {
           if (metrics) throw new Error('整理期间画布已有变化，已保留最新内容，请重新整理。')

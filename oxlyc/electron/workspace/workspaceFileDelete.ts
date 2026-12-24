@@ -14,31 +14,39 @@ export function registerWorkspaceFileDeleteIpc({ readProject }: { readProject: P
       ? [...new Set(rawRelativePaths.map((value) => String(value || "").trim()).filter(Boolean))]
       : [];
     if (!projectId) throw new Error("projectId is required");
-    if (!relativePaths.length) return { ok: true, deletedCount: 0, failedCount: 0 };
+    if (!relativePaths.length) return { ok: true, deletedCount: 0, failedCount: 0, failedPaths: [] };
 
     const project = readProject(projectId) as { lastKnownRootPath?: unknown } | null;
     const rootPath = typeof project?.lastKnownRootPath === "string" ? path.resolve(project.lastKnownRootPath) : "";
     if (!rootPath) throw new Error("Project folder is unavailable");
 
     let deletedCount = 0;
-    let failedCount = 0;
+    const failedPaths: string[] = [];
     for (const relativePath of relativePaths) {
+      let absolutePath: string;
       try {
-        const absolutePath = resolveWorkspaceFilePath(rootPath, relativePath);
+        absolutePath = resolveWorkspaceFilePath(rootPath, relativePath);
         const stat = fs.statSync(absolutePath);
         if (!stat.isFile()) throw new Error("Only files can be deleted");
         await shell.trashItem(absolutePath);
+        deletedCount += 1;
+      } catch {
+        failedPaths.push(relativePath);
+        continue;
+      }
+      // The media is already in the recycle bin. Sidecar cleanup must never
+      // cause the renderer to restore references to a missing file.
+      try {
         const metaPath = `${absolutePath}.meta`;
         if (fs.existsSync(metaPath)) {
           await shell.trashItem(metaPath).catch(() => fs.rmSync(metaPath, { force: true }));
         }
-        deletedCount += 1;
-      } catch {
-        failedCount += 1;
+      } catch (error) {
+        console.warn("Could not clean up recycled asset metadata", error);
       }
     }
 
     if (deletedCount) broadcastAssetsUpdated(projectId);
-    return { ok: failedCount === 0, deletedCount, failedCount };
+    return { ok: failedPaths.length === 0, deletedCount, failedCount: failedPaths.length, failedPaths };
   });
 }

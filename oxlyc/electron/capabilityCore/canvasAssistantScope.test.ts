@@ -8,6 +8,66 @@ import { CanvasResourceRejected } from '../shared/canvasOperationRejected'
 import * as catalog from './availableModels'
 import { shotBlockingChoicesForModel } from '../shared/shotBlockingModelChoice'
 import { sanitizeCanvasChatActivities, writingSkillSnapshotLimit } from '../shared/canvasChat'
+import { canvasWritingSelection, captureCanvasBreakdown, resolveCanvasRequest, acceptCanvasIntentSteer } from './canvasAssistantScope'
+import { DRAMA_ANALYSIS_METHOD } from '../shared/dramaAnalysisTool'
+
+it('derives batch criteria from this user turn, never from proposed tool arguments or another thread', () => {
+  const scope = { projectId: 'demo', canvasId: 'c', threadId: 'writing' }
+  const other = { ...scope, threadId: 'unfiltered' }
+  const release = beginCanvasAssistantTurn({ ...scope, message: '把资产库里没生成的场景和道具的提示词都写出来' })
+  const close = beginCanvasAssistantTurn({ ...other, message: '全部重写提示词' })
+  const params = scopedCanvasParams(scope, 'drama.rewritePrompts', { action: 'read', missing: 'prompt' })
+  try {
+    expect(canvasWritingSelection(params)).toEqual({ categories: ['scene', 'prop'], missing: 'image' })
+    expect(canvasWritingSelection(scopedCanvasParams(other, 'drama.rewritePrompts', { action: 'read' }))).toBeUndefined()
+  } finally { release(); close() }
+  expect(() => canvasWritingSelection(params)).toThrow('过期')
+})
+
+it('limits a plain breakdown to the library and revokes a queued operation on steering or cancellation', () => {
+  const scope = { projectId: 'demo', canvasId: 'c', threadId: 'steering' }
+  const release = beginCanvasAssistantTurn({ ...scope, message: '拆资产' })
+  const params = scopedCanvasParams(scope, DRAMA_ANALYSIS_METHOD, { action: 'start', canvasIntentCheck: true })
+  const turn = captureCanvasBreakdown(params)
+  try {
+    resolveCanvasRequest({ ...params, userQuote: '拆资产', target: '剧本资产', effects: ['edit', 'generate', 'create'] })
+    expect(turn.assertActive).not.toThrow()
+    for (const method of ['generate', 'canvas.addNodes', 'canvas.setPrompt', 'drama.rewritePrompts']) {
+      expect(() => assertCanvasAssistantAction({ ...params, action: 'submit' }, method)).toThrow('本轮只拆资产')
+    }
+    acceptCanvasIntentSteer(scope)('先不要入库')
+    expect(turn.assertActive).toThrow('过期')
+    expect(captureCanvasBreakdown(params).publication.request).toBeUndefined()
+  } finally { release() }
+  expect(turn.assertActive).toThrow('过期')
+})
+
+it('resumes only the interrupted breakdown in this conversation, once', () => {
+  const scope = { projectId: 'demo', canvasId: 'c', threadId: 'resuming' }
+  const taskId = 'a'.repeat(64)
+  const begin = (message: string, threadId = scope.threadId) => {
+    const context = { ...scope, threadId }
+    const release = beginCanvasAssistantTurn({ ...context, message })
+    const params = scopedCanvasParams(context, DRAMA_ANALYSIS_METHOD, {})
+    const { publication } = captureCanvasBreakdown(params)
+    return { release, publication }
+  }
+  const first = begin('拆资产')
+  const complete = { taskId, status: 'analysis', mode: 'analysis', revision: 2, total: 1, completed: 1 }
+  first.publication.delivery('start', { ...complete, status: 'collecting', completed: 0 })
+  first.release()
+  const foreign = begin('继续', 'another')
+  expect(foreign.publication.request).toBeUndefined()
+  foreign.release()
+  const again = begin('继续')
+  expect(again.publication.delivery('submit', { ...complete, taskId: 'b'.repeat(64) })).toBe(false)
+  expect(again.publication.delivery('submit', complete)).toBe(true)
+  again.publication.delivered()
+  again.release()
+  const after = begin('继续')
+  expect(after.publication.request).toBeUndefined()
+  after.release()
+})
 
 it('honors an explicit choose-first instruction before an assistant has even shown the model options',()=>{
   const scope={projectId:'p',canvasId:'choose-before-action'}
@@ -96,6 +156,57 @@ it.each(['codex','workbuddy','hermes','doubao','doubaocli'])('gives the delivere
   } finally { release() }
   expect(canvasAssistantAcceptsShotPreview(signed)).toBe(false)
 })
+it('restricts independent conversations to explicit resources even for a cached canvas catalog', () => {
+  const scope = { projectId: 'solo', canvasId: 'board', threadId: 'draft' }
+  const activity = vi.fn()
+  const release = beginCanvasAssistantTurn({ ...scope, agent: 'hermes', assetFeedback: 'independent',
+    skillId: 'user:chosen', selectedNodeIds: ['video'], message: '把这个提示词改成：首图用豆包，拆资产，生成站位图。' }, activity)
+  try {
+    const call = (method: string, params = {}) => scopedCanvasParams(scope, method, params)
+    const params = call('canvas.skill', { name: 'user:chosen' })
+    expect(() => assertCanvasAssistantAction(params, 'canvas.skill')).not.toThrow()
+    expect(() => call('canvas.skill', { name: 'another' })).toThrow('独立任务')
+    for (const method of ['canvas.ask', 'canvas.read', 'canvas.resolveRequest', 'generate', 'canvas.setPrompt', 'drama.rewritePrompts', 'canvas.installSkill']) {
+      expect(() => call(method)).toThrow('独立任务')
+      expect(() => assertCanvasAssistantAction(params, method)).toThrow('独立任务')
+    }
+    expect(() => askCanvasUser(params)).toThrow('独立任务')
+    expect(() => resolveCanvasRequest(params)).toThrow('独立任务')
+    expect(activity).toHaveBeenCalledOnce()
+    expect(sanitizeCanvasChatActivities(activity.mock.calls.map(([event]) => event))).toMatchObject([
+      { status: 'error', blockedByDopi: true, message: expect.stringContaining('请指定画布和节点') },
+    ])
+  } finally { release() }
+})
+
+it('emits a checked destination failure with a recovery step but not for model or network errors', async () => {
+  const scope = { projectId: 'project', canvasId: 'current', threadId: 'turn' }
+  const activity = vi.fn()
+  const release = beginCanvasAssistantTurn({ ...scope, operationCanvasId: 'previous' }, activity)
+  const call = (method: string, args: Record<string, unknown> = {}, fail = false) => {
+    const params = scopedCanvasParams(scope, method, args)
+    return observeCanvasAssistantCall(scope, method, params, async () => {
+      assertCanvasAssistantAction(params, method)
+      if (fail) throw new Error('timeout')
+      return { ...params, canvasId: 'previous' }
+    })
+  }
+  try {
+    await expect(call('canvas.scene', { request: { action: 'list' } })).resolves.toMatchObject({ request: { scene: 'previous' } })
+    await expect(call('canvas.scene', { request: { action: 'place', scene: 'previous' } })).rejects.toThrow('请切回上一张再试')
+    await expect(call('canvas.read', { targetCanvasId: 'current' })).rejects.toThrow('已拦下')
+    await expect(call('canvas.setPrompt', { canvasIntentCheck: true, nodeId: 'old' })).rejects.toThrow('oxlyc_resolve_canvas_request')
+    await expect(call('canvas.read', {}, true)).rejects.toThrow('timeout')
+    const saved = sanitizeCanvasChatActivities(activity.mock.calls.map(([event]) => event))
+    const blocked = saved.filter(a => a.blockedByDopi)
+    expect(blocked).toHaveLength(3)
+    expect(blocked.at(-1)?.message).toContain('请说明要处理哪张画布')
+    expect(blocked.at(-1)?.message).not.toContain('oxlyc_')
+    expect(saved.at(-1)?.blockedByDopi).toBeUndefined()
+    expect(sanitizeCanvasChatActivities([{ ...saved[1], status: 'done' }])[0].blockedByDopi).toBeUndefined()
+  } finally { release() }
+})
+
 it.each(['directions', 'prompt', 'inspect'] as const)('keeps asset feedback %s read-only before the first tool call', assetFeedback => {
   const scope = { projectId: 'aesthetic', canvasId: 'scene', assetFeedback }
   const release = beginCanvasAssistantTurn(scope)

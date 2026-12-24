@@ -4,6 +4,7 @@ import { once } from 'node:events'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import path from 'node:path'
+import { studioControls } from './drama-portrait-studio.mjs'
 import { setTimeout as delay } from 'node:timers/promises'
 
 // Use the child window's real mouse to distinguish dragging UI labels from selecting script text.
@@ -149,7 +150,8 @@ export async function verifyBreakdownAssetResume({ app, page, provider, script, 
   for (const id of seen) assert.ok(assets.find(asset => asset.id === id)?.prompt.trim())
   const states = assets.find(asset => asset.id === stateAssetId).statePrompts
   assert.deepEqual(states.map(({ label, prompt, negativePrompt }) => [label, prompt, negativePrompt]),
-    [['完好', 'clean surface', 'scratches'], ['磨损', 'worn surface', 'pristine finish']])
+    [['完好', 'clean surface\nNEGATIVE PROMPT\nscratches', undefined],
+      ['磨损', 'worn surface\nNEGATIVE PROMPT\npristine finish', undefined]])
   assert.equal(seen.size, saved.assetWriting.total)
   assert.equal(provider.requests(), seen.size + 2, 'One inventory, one interrupted prompt and one accepted request per asset')
   console.log('Verified full desktop restart during asset 3 (' + interrupted.displayName + '), preserved both completed prompts, imported ' + seen.size + ' assets.')
@@ -238,23 +240,25 @@ export async function verifyBreakdownProgress({ app, page, provider, temp, defau
   const plan = assetWindow.getByRole('region', { name: '批量出图计划' })
   const generate = plan.getByRole('button', { name: '用当前提示词生成图片', exact: true })
   await generate.waitFor()
-  assert.equal(await plan.getByRole('region', { name: '选择本次写词方式' }).count(), 0)
-  assert.ok(await plan.getByRole('radio', { name: '跟随项目' }).isChecked())
-  const direct = plan.getByRole('radio', { name: '直接使用资产卡现有提示词' })
+  const studio = studioControls(plan)
+  assert.equal(await studio.writer.count(), 0)
+  const sources = await studio.openSource()
+  assert.ok(await sources.getByRole('radio', { name: '跟随项目' }).isChecked())
+  const direct = sources.getByRole('radio', { name: '直接使用资产卡现有提示词' })
   assert.equal(await direct.isChecked(), false)
   await direct.click()
   assert.equal(await plan.getByRole('textbox', { name: '成品提示词', exact: true }).inputValue(), prompt)
-  assert.equal(await plan.getByRole('region', { name: '选择本次写词方式' }).count(), 0)
+  assert.equal(await studio.writer.count(), 0)
   assert.equal(provider.requests(), 1)
-  await plan.getByRole('radio', { name: '跟随项目' }).click()
+  await studio.choose('跟随项目')
   await generate.waitFor()
   assert.equal(provider.requests(), 1)
   // The published card already satisfies the inherited Skill. Only a new source should invoke the writer.
-  await plan.getByRole('radio', { name: actualSkill, exact: true }).check()
-  await plan.getByRole('region', { name: '选择本次写词方式' }).waitFor()
+  await studio.choose(actualSkill)
+  const writer = await studio.openWriter()
   assert.equal(await generate.count(), 0)
-  await plan.getByRole('group', { name: '文本模型 API' }).getByRole('button', { name: /验收连接 B/ }).click()
-  await plan.getByRole('button', { name: '预览提示词', exact: true }).click()
+  await writer.getByRole('group', { name: '文本模型 API' }).getByRole('button', { name: /验收连接 B/ }).click()
+  await plan.getByRole('button', { name: '写词并预览 · 1 项', exact: true }).click()
   await new Promise((resolve, reject) => {
     const timeout = setTimeout(() => { clearInterval(timer); reject(Error('Missing Skill writing request')) }, 10000)
     const timer = setInterval(() => { if (provider.requests() === 2) { clearInterval(timer); clearTimeout(timeout); resolve() } }, 25)

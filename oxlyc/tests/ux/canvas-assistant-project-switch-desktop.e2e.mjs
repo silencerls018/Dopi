@@ -129,6 +129,8 @@ try {
   for (const mode of modes) {
     const a = mode + '-A', b = mode + '-B'
     const requestA = '请将「后台只修改甲项目」写回 ' + a + ' 节点的提示词。'
+    // The same user bubble contains both the file labels and the message body.
+    const bubbleA = messages.locator('[data-role="user"]').filter({ hasText: requestA })
     const cancelled = () => app.evaluate(() => global.projectSwitchAudit.cancelled)
     const previousStops = await cancelled()
     await open(a)
@@ -139,23 +141,39 @@ try {
       const ready = page.locator('.canvas-assistant__composer [data-attachment-status="ready"]')
       await ready.waitFor()
       await input.fill(requestA)
+      // Provide a real disk-backed File to the paste event without replacing the OS clipboard.
+      const note = path.join(temp, '场次备注.txt')
+      fs.writeFileSync(note, '只附在甲项目的备注')
+      const source = await page.evaluateHandle(() => document.createElement('input'))
+      await source.evaluate(el => { el.type = 'file' })
+      await source.setInputFiles(note)
+      await input.evaluate((el, source) => {
+        const data = new DataTransfer()
+        data.items.add(source.files[0])
+        el.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }))
+      }, source)
+      await source.dispose()
+      await ready.filter({ hasText: '场次备注.txt' }).waitFor()
       await page.evaluate(() => new Promise(resolve => {
         window.addEventListener('popstate', () => resolve(), { once: true })
         history.back()
       }))
       await page.waitForFunction(id => location.hash.includes('projectId=' + id), a)
       assert.equal(await input.inputValue(), requestA)
-      assert.equal(await ready.count(), 1)
+      assert.equal(await ready.count(), 2)
     }
     const first = await begin(requestA, a)
     if (mode === 'workbuddy') {
-      assert.equal(first.attachments?.length, 1)
-      assert.ok(first.attachments[0].startsWith('oxlyc-local://asset/' + a + '/'))
+      assert.equal(first.attachments?.length, 2)
+      assert.ok(first.attachments.every(url => url.startsWith('oxlyc-local://asset/' + a + '/')))
+      assert.equal(await page.evaluate(async url => (await fetch(url)).text(), first.attachments[1]), '只附在甲项目的备注')
     }
     await open(b)
     assert.deepEqual(await cancelled(), previousStops, '切换项目不能取消后台请求')
-    assert.equal(await message(requestA).count(), 0)
+    assert.equal(await bubbleA.count(), 0)
+    assert.equal(await messages.getByText('场次备注.txt', { exact: true }).count(), 0)
     const second = await begin(b + ' 的工作', b)
+    if (mode === 'workbuddy') assert.equal(second.attachments?.length || 0, 0)
     assert.notEqual(first.threadId, second.threadId)
     if (mode === 'workbuddy') {
       const edited = await app.evaluate(async (_, { key, projectId, requestA }) => {
@@ -177,7 +195,9 @@ try {
       assert.deepEqual(prompts, ['后台只修改甲项目', b])
     }
     await open(a)
-    await message(requestA).waitFor()
+    await bubbleA.waitFor()
+    assert.equal((await bubbleA.innerText()).split('\n').at(-1), requestA)
+    if (mode === 'workbuddy') assert.equal(await bubbleA.getByText('场次备注.txt', { exact: true }).count(), 1)
     await button('停止回复').waitFor()
     assert.equal(await message(b + ' 的工作').count(), 0)
     await open(b)

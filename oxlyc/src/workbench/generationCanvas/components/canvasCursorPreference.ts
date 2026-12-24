@@ -1,5 +1,9 @@
 import React from 'react'
 import { dopiCursorArtwork } from './dopiCursorArtwork'
+import { candyCursors } from './cursorArt/candy'
+import { cyberCursors } from './cursorArt/cyber'
+import { inkCursors } from './cursorArt/ink'
+import { retroCursors } from './cursorArt/retro'
 
 function previewUrl(artwork: string): string {
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32" stroke-linejoin="round" stroke-linecap="round">${artwork}</svg>`
@@ -9,16 +13,34 @@ function previewUrl(artwork: string): string {
 // The system tile is illustrative. On the canvas the OS provides the actual pointer.
 const systemPreview = previewUrl('<path d="M7 3 25 19H17L21 27 17 29 13 21 7 27Z" fill="white" stroke="#1c1c24" stroke-width="1.7"/>')
 
+const collections = [
+  { id: 'classic', drawings: dopiCursorArtwork },
+  { id: 'cyber', drawings: cyberCursors },
+  { id: 'candy', drawings: candyCursors },
+  { id: 'retro', drawings: retroCursors },
+  { id: 'ink', drawings: inkCursors },
+] as const
+
 export const CANVAS_CURSOR_PRESETS = [
-  { id: 'system', preview: systemPreview, css: 'default' },
-  ...dopiCursorArtwork.map(({ id, artwork, hotspot: [x, y] }) => {
-    const preview = previewUrl(artwork)
-    return { id, preview, css: `url("${preview}") ${x} ${y}, default` }
-  }),
+  { id: 'system', collection: 'classic', preview: systemPreview, css: 'default' },
+  ...collections.flatMap(({ id: collection, drawings }) =>
+    drawings.map(({ id, artwork, hotspot: [x, y] }) => {
+      const preview = previewUrl(artwork)
+      return { id, collection, preview, css: `url("${preview}") ${x} ${y}, default` }
+    }),
+  ),
 ] as const
 
 export type CanvasCursorPreset = typeof CANVAS_CURSOR_PRESETS[number]
 export type CanvasCursorPresetId = CanvasCursorPreset['id'] | 'custom'
+
+const presetsById = new Map<string, CanvasCursorPreset>(CANVAS_CURSOR_PRESETS.map(option => [option.id, option]))
+
+export const CANVAS_CURSOR_COLLECTIONS = collections.map(({ id, drawings }) => ({
+  id,
+  cover: presetsById.get(drawings[0].id)?.preview,
+  presets: CANVAS_CURSOR_PRESETS.filter(preset => preset.collection === id),
+}))
 
 const PRESET_KEY = 'oxlyc.canvas-cursor-preset.v1'
 const CUSTOM_KEY = 'oxlyc.canvas-cursor-custom.v1'
@@ -30,7 +52,7 @@ export function readCanvasCursorPreference(): CanvasCursorPresetId {
     const selected = window.localStorage.getItem(PRESET_KEY)
     if (selected === 'custom') return readCustomCanvasCursor() ? 'custom' : 'system'
     // Ignore the old library's hidden list. Retired IDs fall back without rewriting user data.
-    return CANVAS_CURSOR_PRESETS.find((option) => option.id === selected)?.id ?? 'system'
+    return presetsById.get(selected ?? '')?.id ?? 'system'
   } catch {
     return 'system'
   }
@@ -95,7 +117,7 @@ export function resolveCanvasCursorCss(preset: string, custom?: string | null): 
     const image = custom === undefined ? readCustomCanvasCursor() : custom
     return image ? `url("${image}") 4 4, default` : 'default'
   }
-  return CANVAS_CURSOR_PRESETS.find((option) => option.id === preset)?.css ?? 'default'
+  return presetsById.get(preset)?.css ?? 'default'
 }
 
 export function resolveCanvasCursorSet(preset: string, custom?: string | null) {

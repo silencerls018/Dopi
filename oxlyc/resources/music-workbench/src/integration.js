@@ -56,7 +56,7 @@ async function refreshAnalysisLabel() {
     const modelRevision = window.musicModelSettingsRevision
     const view = await window.musicApp.sharedSettings()
     if (window.renderMusicModelSettings) { window.renderMusicModelSettings(view, modelRevision); return }
-    setMusicGenerationKey(view.hasElevenLabsApiKey)
+    setMusicGenerationKey(view.musicConnection ? view.catalogConnected : view.hasElevenLabsApiKey, view.musicConnection, view.hasElevenLabsApiKey)
     providerPill.textContent = view.settings.analysisApiMode === 'custom'
       ? `剧本分析 · 自定义 API${view.settings.analysisModel ? ` · ${view.settings.analysisModel}` : ''}`
       : `剧本分析 · 共享通用 API${view.generalApi ? ` · ${view.generalApi.model}` : '（待配置）'}`

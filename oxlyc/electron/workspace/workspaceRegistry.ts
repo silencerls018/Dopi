@@ -1,4 +1,6 @@
+import { randomUUID } from "node:crypto";
 import fs from "node:fs";
+import { performance } from "node:perf_hooks";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { writeJsonFileAtomic } from "../jsonFile";
@@ -25,54 +27,116 @@ function writeRecentWorkspaces(settingsRoot: string, entries: RecentWorkspaceEnt
   writeJsonFileAtomic(recentWorkspacesPath(settingsRoot), entries);
 }
 
-/**
- * 跨进程锁：把注册表的「读→改→写」串行化。根因（2026-06-30 钉死，确定性复现：两进程各写 60 条→丢 60 条）——
- * rememberWorkspace 是无锁 read-modify-write，多个 headless host / app 同时建项目时各读旧表、各写自己那条 →
- * 后写覆盖先写 → 条目丢 → readProject 找不到 →「项目不存在」。多 agent 并发驱动 + app 同时跑必中。
- * 用原子 mkdir 做锁（跨进程有效），自旋退避；3s 上限 + 陈旧锁兜底，绝不死等（最坏退化回原无锁行为）。
- */
+// All registry writers, including the desktop and background helpers, use this directory.
 class RegistryBusy extends Error {}
+const lockTimeoutMs = 3000
+const retryableLockErrors = new Set(['EEXIST', 'EPERM', 'EBUSY', 'EACCES'])
+const lockWait = new Int32Array(new SharedArrayBuffer(4))
+// Only retry removal of a marker this module has finished using. Workers can share a PID.
+const pendingReleases = new Map<string, string>()
+
+function retryRegistryRelease(dir: string, marker: string): void {
+  if (pendingReleases.get(dir) !== marker) return
+  try {
+    fs.unlinkSync(marker)
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') pendingReleases.delete(dir)
+    return
+  }
+  pendingReleases.delete(dir)
+  try { fs.rmdirSync(dir) } catch { /* Empty lock directories are recoverable. */ }
+}
+
+function scheduleRegistryRelease(dir: string, marker: string, interval = 200): void {
+  setTimeout(() => {
+    retryRegistryRelease(dir, marker)
+    if (interval < 3200 && pendingReleases.get(dir) === marker) {
+      scheduleRegistryRelease(dir, marker, interval * 2)
+    }
+  }, interval).unref()
+}
+
+function releaseRegistryLock(dir: string, marker: string): void {
+  // Windows can briefly deny deletion of a just-closed file. Do not report a
+  // successful rename as failed or retry the registry transaction itself.
+  const unlinkOwner = () => fs.unlinkSync(marker)
+  for (const remove of [unlinkOwner, () => fs.rmdirSync(dir)]) {
+    for (let attempt = 0; ; attempt++) {
+      try { remove(); break }
+      catch (error) {
+        const code = (error as NodeJS.ErrnoException).code
+        if (code === 'ENOENT') break
+        if (attempt >= 4 || !code || !retryableLockErrors.has(code)) {
+          if (remove === unlinkOwner) {
+            pendingReleases.set(dir, marker)
+            scheduleRegistryRelease(dir, marker)
+          }
+          console.warn('[workspace] Could not release registry lock', code)
+          return
+        }
+        Atomics.wait(lockWait, 0, 0, 10 * (attempt + 1))
+      }
+    }
+  }
+}
+
+function reclaimAbandonedLock(dir: string): void {
+  try {
+    const entries = fs.readdirSync(dir)
+    if (entries.length === 0) {
+      // Older builds and crashes between mkdir and owner creation leave an empty directory.
+      if (Date.now() - fs.statSync(dir).mtimeMs < 30_000) return
+    } else {
+      const owner = entries.length === 1 && /^(\d+)-[a-f0-9-]{36}$/.exec(entries[0])
+      if (!owner || Number(owner[1]) <= 0) return
+      try {
+        process.kill(Number(owner[1]), 0)
+        return
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ESRCH') return
+      }
+      // Only remove the exact dead owner's marker. A later owner has a different nonce.
+      fs.unlinkSync(path.join(dir, entries[0]))
+    }
+    fs.rmdirSync(dir)
+  } catch {
+    // A competing owner may have released or replaced it. Acquisition must still succeed.
+  }
+}
 
 function withRegistryLock<T>(settingsRoot: string, fn: () => T, wait = true): T {
-  const lockDir = `${recentWorkspacesPath(settingsRoot)}.lock`;
-  const spin = new Int32Array(new SharedArrayBuffer(4));
-  const deadline = Date.now() + 3000;
-  let locked = false;
-  for (;;) {
+  const dir = recentWorkspacesPath(settingsRoot) + '.lock'
+  const marker = path.join(dir, process.pid + '-' + randomUUID())
+  fs.mkdirSync(settingsRoot, { recursive: true })
+  const deadline = performance.now() + lockTimeoutMs
+  for (let attempt = 0; ; attempt++) {
+    // A synchronous caller may be waiting before the deferred cleanup can run.
+    const pending = pendingReleases.get(dir)
+    if (pending && attempt % 10 === 0) retryRegistryRelease(dir, pending)
     try {
-      fs.mkdirSync(lockDir);
-      locked = true;
-      break;
+      fs.mkdirSync(dir)
+      pendingReleases.delete(dir)
+      break
     } catch (error) {
-      if (!wait) {
-        if ((error as NodeJS.ErrnoException).code === "EEXIST") throw new RegistryBusy();
-        throw error;
+      const code = (error as NodeJS.ErrnoException).code
+      if (!code || !retryableLockErrors.has(code)) throw error
+      if (code === 'EEXIST' && attempt % 50 === 0) reclaimAbandonedLock(dir)
+      if (!wait || performance.now() >= deadline || attempt >= 300) {
+        throw new RegistryBusy('项目列表正在写入，请稍后重试', { cause: error })
       }
-      if ((error as NodeJS.ErrnoException).code !== "EEXIST") break; // 锁机制异常→不阻塞，退化回无锁
-      if (Date.now() > deadline) {
-        // 陈旧锁兜底：持锁进程崩溃残留 → 超时夺锁，绝不永久死等。
-        try {
-          fs.rmSync(lockDir, { recursive: true, force: true });
-          fs.mkdirSync(lockDir);
-          locked = true;
-        } catch {
-          /* 夺锁失败也继续（最坏=退化回原行为，不卡死） */
-        }
-        break;
-      }
-      Atomics.wait(spin, 0, 0, 10); // 同步退避 10ms 再抢
+      Atomics.wait(lockWait, 0, 0, 10)
     }
   }
   try {
-    return fn();
-  } finally {
-    if (locked) {
-      try {
-        fs.rmdirSync(lockDir);
-      } catch {
-        /* 已释放 */
-      }
+    fs.writeFileSync(marker, '', { flag: 'wx' })
+    // An empty lock may have been reclaimed while this process was suspended.
+    const owners = fs.readdirSync(dir)
+    if (owners.length !== 1 || owners[0] !== path.basename(marker)) {
+      throw new RegistryBusy('项目列表正在写入，请稍后重试')
     }
+    return fn()
+  } finally {
+    releaseRegistryLock(dir, marker)
   }
 }
 
@@ -214,12 +278,12 @@ export async function relocateRecentWorkspace(
     }
   };
   // Contending headless clients must not stall the desktop's event loop.
-  const deadline = Date.now() + 3000;
+  const deadline = performance.now() + lockTimeoutMs;
   for (;;) {
     try { return withRegistryLock(settingsRoot, commit, false); }
     catch (error) {
       if (!(error instanceof RegistryBusy)) throw error;
-      if (Date.now() >= deadline) throw new Error('项目列表正在写入，请稍后重试', { cause: error });
+      if (performance.now() >= deadline) throw error;
       await delay(15);
     }
   }

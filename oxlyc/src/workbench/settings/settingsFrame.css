@@ -123,6 +123,12 @@
   font-weight: 600;
 }
 
+@container (min-width: 680px) {
+  .eleven-settings-methods {
+    grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
+  }
+}
+
 .settings-frame__panel [aria-labelledby='music-analysis-heading'] > button {
   justify-self: start;
   padding: 8px 12px;

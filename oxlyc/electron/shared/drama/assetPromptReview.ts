@@ -4,6 +4,7 @@ import type { PromptProfile } from './originalBreakdownMerge'
 import type { PromptChange } from './assetWriting'
 import type { DramaAssetCategory, DramaLibrary } from './model'
 import { includedProps } from './productionRules'
+import { imagePromptBody } from './imagePromptBody'
 
 export type WritingRules = {
   skillId: string; promptSkillId?: string; rules: string; profile: PromptProfile; attachments?: CanvasAssistantAttachment[]
@@ -21,7 +22,7 @@ export function reviewedWritingProfile(writing: WritingRules | undefined) {
 }
 
 export function promptChangeForCard(change: PromptChange) {
-  return change.negativePrompt ? change.prompt + '\n\nNegative prompt: ' + change.negativePrompt : change.prompt
+  return imagePromptBody(change)
 }
 export type PromptReview = {
   basis: string

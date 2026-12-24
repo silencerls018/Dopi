@@ -8,6 +8,66 @@ const taskId = 'a'.repeat(64), other = 'b'.repeat(64)
 const status = { taskId, revision: 4, status: 'analysis', completed: 1, total: 1 }
 const publish = { action: 'publish', taskId, revision: status.revision }
 const request = '我让你加入资产库里'
+const complete = { ...status, mode: 'analysis' }
+const collecting = { ...complete, completed: 0, status: 'collecting' }
+
+it('only binds a real start and never publishes another list in the same turn', () => {
+  const turn = CanvasDramaPublication.begin('请拆资产，直接加入全剧资产库')
+  expect(turn.delivery('status', complete)).toBe(false)
+  expect(turn.delivery('submit', complete)).toBe(false)
+  expect(turn.delivery('start', collecting)).toBe(false)
+  const unrelated = { ...complete, taskId: other }
+  expect(() => turn.assertSubmission(other)).toThrow('本轮已确定')
+  expect(() => turn.assertSubmission(taskId)).not.toThrow()
+  turn.recordStatus(other, unrelated)
+  expect(() => turn.authorize(request, { ...publish, taskId: other })).toThrow('另一份')
+  expect(turn.delivery('start', unrelated)).toBe(false)
+  expect(turn.delivery('submit', unrelated)).toBe(false)
+  expect(turn.delivery('submit', { ...complete, revision: 0 })).toBe(false)
+  expect(turn.delivery('submit', { ...complete, total: 0, completed: 0 })).toBe(false)
+  expect(turn.delivery('submit', complete)).toBe(true)
+  turn.delivered()
+  expect(turn.delivery('start', unrelated)).toBe(false)
+  expect(turn.followup('拆资产')).toBeUndefined()
+  const existing = CanvasDramaPublication.begin('拆资产')
+  expect(existing.delivery('start', { ...complete, status: 'published' })).toBe(false)
+  expect(existing.delivery('start', unrelated)).toBe(false)
+})
+
+it('allows a short instruction about the just-checked library only with a fresh matching receipt', () => {
+  const check = CanvasDramaPublication.begin('你建立资产库了吗？')
+  check.recordStatus(taskId, complete)
+  expect(() => check.authorize('你建立资产库了吗？', publish)).toThrow()
+  const pending = check.followup('你建立资产库了吗？')
+  const message = '建立呀，我问你的原因不就是让你建立吗？'
+  expect(CanvasDramaPublication.begin(message).request).toBeUndefined()
+  for (const answer of ['建立了吗？', '别建立', '继续', '建立呀，先不要', '建吧，等我确认']) {
+    expect(CanvasDramaPublication.begin(answer, pending).request).toBeUndefined()
+  }
+  const reply = CanvasDramaPublication.begin(message, pending)
+  expect(() => reply.authorize(message, publish)).toThrow('status')
+  reply.recordStatus(other, { ...complete, taskId: other })
+  expect(() => reply.authorize(message, { ...publish, taskId: other })).toThrow('另一份')
+  reply.recordStatus(taskId, complete)
+  expect(() => reply.authorize(message, publish)).not.toThrow()
+  check.recordStatus(other, { ...complete, taskId: other })
+  expect(check.followup('你建立资产库了吗？')).toBeUndefined()
+})
+
+it('preserves the user-selected source and asks only about unresolved inputs', () => {
+  const prompt = '拆资产\nSC01 车站 夜 内\n一辆列车进站。'
+  const turn = CanvasDramaPublication.begin(prompt)
+  const sources = [{ title: '列车.docx', attachmentId: 'file' }, { title: '聊天剧本', attachmentId: 'chat-script' }]
+  turn.rememberSources(sources)
+  const pending = turn.followup(prompt)
+  expect(CanvasDramaPublication.begin('第二份', pending).request).toMatchObject({ sources, script: expect.stringContaining('列车进站') })
+  expect(CanvasDramaPublication.begin('暂时别拆', pending).request).toBeUndefined()
+  const options = sources.map((s, index) => ({ id: String(index), label: s.title, value: s.title }))
+  expect(() => checkPublicationChoice(prompt, { id: 'q', prompt: '用哪份剧本？', options })).not.toThrow()
+  expect(() => checkPublicationChoice(prompt, { id: 'q', prompt: '你要把清单放在哪里？', options: [
+    { id: 'lib', label: '全剧资产库', value: '加入全剧资产库' }, { id: 'node', label: '画布节点', value: '建节点' },
+  ] })).toThrow('无需再问')
+})
 const choice = '把拆解的角色/场景/道具在全剧资产库里正式发布为入库资产卡片（当前仅是 analysis 分析草稿）'
 
 it.each([

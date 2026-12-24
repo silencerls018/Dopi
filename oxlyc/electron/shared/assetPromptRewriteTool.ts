@@ -7,12 +7,12 @@ export const assetPromptRewriteGuidance =
   '询问全剧资产装了哪些写词 Skill 或当前用哪个时，调用 material(path="' + WRITING_SELECTION_PATH + '")，按项目实际名称和设置回答。成批写作时用 read 查正式资产库，点名 Skill 时传 promptSkill。' +
   '收到 writing_skill_required 后等待用户选择。已显示写词选择卡时结束本轮，不复述选项、内部参数或重试过程。仅在没有选择卡时逐行列出回执中的写词 Skill 名称，同名项用来源或文件名区分。收到选择后沿用原卡片范围并以所选 ID 作为 promptSkill 执行 read、material 和 submit。' +
   '按用户指定范围，用现有卡片 ID 选择资产；“全部重写”覆盖全部在用卡，“为这个资产写”只选对应卡。' +
+  '“没生成的场景或道具”指没有图片（hasImage=false），与缺少提示词（needsWriting=true）分开判断。read 返回 targetFilter 时已按要求筛选，写全部时省略 assetIds。' +
   '跟随上一条明确的对象理解“ksrmj 写词”等简短回复。写作前用 material 读取 read 返回的 SKILL.md 或 writing-rules，按入口指引读取所需资料；同一规则正文已在当前上下文时可以复用。根据现有卡片资料按规则写作，按页用 submit 暂存候选。完成后告知用户在资产库“批量写提示词”查看并采纳。' +
   '这个流程复用现有卡片，只处理提示词，保留原剧本和场次。用户指向画布节点并要求修改节点里的词时，读取并编辑该节点；独立创作单条提示词时直接在聊天交付。'
 
 const promptFields = {
   prompt: { type: 'string', description: '完整的成品提示词，保留所用 Skill 的写法' },
-  negativePrompt: { type: 'string' },
   editPrompt: { type: 'string', description: '有参考图依赖时的编辑提示词' },
 }
 
@@ -28,7 +28,7 @@ export const assetPromptRewriteTool = {
     assetId: { type: 'string', description: '单卡读取或保存使用正式资产卡 ID' },
     assetName: { type: 'string', description: '单卡 read_card 可用用户指定的名称查找，和 assetId 二选一' },
     edits: { type: 'object', properties: { zh: { type: 'string' }, en: { type: 'string' }, original: { type: 'string' } },
-      additionalProperties: false, minProperties: 1, description: 'update_card 仅填写 read_card.editable 中需要修改的完整正向词正文；其余版本与负向词由宿主保留' },
+      additionalProperties: false, minProperties: 1, description: 'update_card 只填写需要修改的语言版本。以 read_card.editable 的全文为底稿，保留用户未要求改动的内容，提交该版完整正文。' },
     offset: { type: 'integer', minimum: 0, description: 'read 或 material 的下一页位置' },
     path: { type: 'string', description: 'material 要读取的 Skill 内相对路径' },
     version: { type: 'string', description: '单卡使用 read_card 的版本；批量使用同选区 read 或 submit 的版本' },

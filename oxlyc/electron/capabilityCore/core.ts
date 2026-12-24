@@ -15,37 +15,29 @@ import crypto from 'node:crypto'
 import { videoAssetSectionHeader } from '../shared/assetReferenceName'
 import { sceneAnchorReferenceRange } from '../shared/drama/sceneAnchorReference'
 import { videoPromptReferenceMedia } from '../shared/drama/videoCardSubmission'
-import { canvasPromptVersion } from './canvasReadView'
-import { canvasNodeText } from './canvasNodeText'
 import { capabilityVideoCardInput } from './videoCardInput'
-import { listProjects, createProject, readProject } from '../projects/repository'
+import { readProject } from '../projects/repository'
 import { blockingNodeImageNotice, captureBlockingImage, deliverBlockingImage } from '../shared/blockingImageDelivery'
 import { blockingEditLineArtPrompt, blockingLineArtPrompt } from '../shared/blockingLineArt'
 import { applyBlockingReference } from '../shared/blockingShot'
 import { blockingImageBridge, capabilityDiagramUrls, projectShotCue, protectCapabilityShotReferences } from './canvasBlocking'
 import { isSceneShotImage, videoDiagramIdentities, withoutDiagramChips } from '../shared/blockingVideoReferences'
 import { listAvailableModels } from './availableModels'
-export { listAvailableModels } from './availableModels'
 import {
-  addAssetGroups,
   addNodes,
   arrangeCanvasDrafts,
-  connectNodes,
-  deleteNodes,
-  readCanvas,
   setNodePrompt,
   writeGeneratedAssetReferences,
   type GeneratedAssetReference,
   type CanvasSnapshot,
-  type ConnectionSpec,
-  type AssetGroupSpec,
-  type NodeSpec,
 } from './canvasGraph'
 import type { ProjectGateway } from './gateway'
 import { describeShotSpend } from './shotBlockingSpend'
 import { followCanvasGeneration } from './rendererBridge'
 import { canvasResultId, canvasRunId, syncShotBlockingAfterGeneration } from '../shared/canvasGenerationDelivery'
 import { claimShotGeneration, deliverSavedGeneration, findGenerationDelivery, generationRequestSignature, listPendingGenerationDeliveries, saveGenerationDelivery, type GenerationDeliveryRecord } from './generationDeliveries'
+import { acceptedTaskReceipt, activeGenerationTasks, interruptedQuery, markAcceptedTask } from './generationTask'
+import { canvasPromptVersion } from './canvasReadView'
 import { assertShotBlockingDraft, generationModelControls, shotBlockingControls, shotBlockingDrawingPrompt } from '../shared/shotBlockingDraft'
 import { resolvedShotBlockingBase, shotDeliveryIdFor } from './adoptShotDelivery'
 import { sixhomeShot4kDelivery } from '../shared/sixhomeShot4k'
@@ -60,38 +52,29 @@ import type { GenerationNodeResult } from '../shared/generationResult'
 import { snapshotShotBlockingCue } from '../shared/shotBlockingResultCue'
 import { listModelCatalogModels } from '../catalog/catalogStore'
 import { hasSharedCliImageRoute, shotCliImageParams } from '../catalog/shotCliImageParams'
+import {
+  extractTextFromRaw,
+  generationResults,
+  setNodeStatusInSnapshot,
+  writeResultToSnapshot,
+  type FetchTaskResultFn,
+  type GenerateIntent,
+  type RunTaskFn,
+  type TaskResultLike,
+} from './generationTaskResults'
 
-/** 生成意图（粗粒度）→ 默认 ProfileKind。调用方也可显式传 kind 覆盖。 */
-export type GenerateIntent = 'image' | 'video' | 'text' | 'audio'
-
-type TaskResultLike = {
-  id?: string
-  status?: string
-  error?: string | null
-  // 字段宽容：runtime.TaskResult 的可空字段（string | null）也吃，避免传输边界处理 null
-  assets?: Array<{
-    type?: string
-    url?: string
-    thumbnailUrl?: string | null
-    providerUrl?: string | null
-    assetId?: string | null
-    text?: string | null
-    downloadStatus?: 'failed'
-    downloadError?: string
-    width?: number
-    height?: number
-  }>
-  raw?: unknown
-}
-
-/** runTask 的形状（注入式，便于单测构造请求体而不真打 vendor）。 */
-export type RunTaskFn = (payload: { vendor: string; request: unknown }) => Promise<TaskResultLike>
-
-/** fetchTaskResult 的形状（注入式）。异步 vendor（modelscope 图 / 视频）返 queued，需轮询到终态。 */
-export type FetchTaskResultFn = (payload: {
-  taskId: string; vendor: string; taskKind: string; prompt: string; modelKey: string
-  projectId: string; nodeId?: string; sceneName?: string; nodeTitle?: string; deferAssetLocalization?: boolean; shotBlocking4kDelivery?: true
-}) => Promise<{ result: TaskResultLike }>
+export { listAvailableModels } from './availableModels'
+export type { FetchTaskResultFn, GenerateIntent, RunTaskFn } from './generationTaskResults'
+export {
+  listAllProjects,
+  createNamedProject,
+  readProjectCanvas,
+  addProjectNodes,
+  addProjectAssetGroups,
+  connectProjectNodes,
+  setProjectNodePrompt,
+  deleteProjectNodes,
+} from './projectCanvasOperations'
 
 const TERMINAL_STATUSES = new Set(['succeeded', 'failed'])
 
@@ -154,190 +137,6 @@ function defaultKindForIntent(intent: GenerateIntent, hasReferences: boolean): s
   }
 }
 
-/**
- * 文本生成的文本落在 result.raw（textTaskRunner 返回 assets:[] + raw=provider 响应，真机实测）。
- * best-effort 从常见位置抽干净文本：裸字符串 / {text} / OpenAI {choices[0].message.content} / {content}。
- */
-function extractTextFromRaw(raw: unknown): string {
-  if (typeof raw === 'string') return raw
-  if (raw && typeof raw === 'object') {
-    const record = raw as Record<string, unknown>
-    if (typeof record.text === 'string') return record.text
-    if (typeof record.content === 'string') return record.content
-    const choices = record.choices as Array<{ message?: { content?: unknown } }> | undefined
-    const content = choices?.[0]?.message?.content
-    if (typeof content === 'string') return content
-  }
-  return ''
-}
-
-/** 把目标节点的 status（可带 error）改写进快照（其余节点/边原样）。供生成各阶段的实时态用。 */
-function setNodeStatusInSnapshot(snapshot: CanvasSnapshot, nodeId: string, status: string, error?: string): CanvasSnapshot {
-  return {
-    ...snapshot,
-    nodes: snapshot.nodes.map((node) => {
-      if (node.id !== nodeId) return node
-      const runs = Array.isArray(node.runs) ? node.runs as Array<Record<string, unknown>> : []
-      const owned = runs[0]?.id === node.meta?.capabilityGenerationId
-      const now = Date.now(), active = status === 'queued' || status === 'running'
-      const progress = active && owned ? { runId: runs[0].id, phase: status === 'queued' ? 'preparing' : 'generating',
-        message: status === 'queued' ? '正在准备生成' : `正在生成 · ${node.meta?.modelKey || ''}`, updatedAt: now } : undefined
-      return { ...node, status, error: error || undefined, progress,
-        ...(owned ? { runs: [{ ...runs[0], status, error: error || undefined, progress, updatedAt: now,
-          ...(!active ? { completedAt: now } : {}) }, ...runs.slice(1)] } : {}) }
-    }),
-  }
-}
-
-/** 把生成结果落回目标节点（success/error 态 + result 对象）。形状与 renderer GenerationNodeResult 对齐。 */
-function writeResultToSnapshot(snapshot: CanvasSnapshot, nodeId: string, result: TaskResultLike, intent: GenerateIntent): CanvasSnapshot {
-  const primary = (result.assets || [])[0]
-  const text = intent === 'text' ? extractTextFromRaw(result.raw) : (typeof primary?.text === 'string' ? primary.text : '')
-  const hasOutput = Boolean(primary || text)
-  return {
-    ...snapshot,
-    nodes: snapshot.nodes.map((item) =>
-      item.id === nodeId
-        ? {
-            ...item,
-            status: result.status === 'succeeded' ? 'success' : result.status === 'failed' ? 'error' : (typeof item.status === 'string' ? item.status : 'idle'),
-            error: result.status === 'failed' ? result.error || '生成失败，服务未返回具体原因' : undefined,
-            ...(hasOutput
-              ? {
-                  result: {
-                    id: result.id || `result-${nodeId}`,
-                    type: intent === 'video' ? 'video' : intent === 'audio' ? 'audio' : intent === 'text' ? 'text' : 'image',
-                    ...(primary?.url ? { url: primary.url } : {}),
-                    ...(primary?.thumbnailUrl ? { thumbnailUrl: primary.thumbnailUrl } : {}),
-                    ...(primary?.providerUrl ? { providerUrl: primary.providerUrl } : {}),
-                    ...(text ? { text } : {}),
-                    ...(primary?.assetId ? { assetId: primary.assetId } : {}),
-                    createdAt: Date.now(),
-                  },
-                }
-              : {}),
-          }
-        : item,
-    ),
-  }
-}
-
-function generationResults(result: TaskResultLike, delivery: GenerationDeliveryRecord, prompt: string, intent: GenerateIntent, params?: Record<string, unknown>): GenerationNodeResult[] {
-  const assets = result.assets || []
-  const text = intent === 'text' ? extractTextFromRaw(result.raw) : ''
-  const entries = assets.length ? assets : text ? [{ type: 'text', text }] : []
-  return entries.filter(asset => asset.url || asset.text).map((asset, index) => ({
-    id: `${delivery.id}-${index + 1}`,
-    type: (['image', 'video', 'audio', 'text', 'model3d'].includes(asset.type || '') ? asset.type : intent) as GenerationNodeResult['type'],
-    ...(asset.url ? { url: asset.url } : {}), ...(asset.thumbnailUrl ? { thumbnailUrl: asset.thumbnailUrl } : {}),
-    ...(asset.providerUrl ? { providerUrl: asset.providerUrl } : {}), ...(asset.assetId ? { assetId: asset.assetId } : {}),
-    ...(asset.width && asset.height ? {width:asset.width,height:asset.height} : {}),
-    ...(asset.text ? { text: asset.text } : {}), ...(asset.downloadStatus ? { downloadStatus: asset.downloadStatus, downloadError: asset.downloadError } : {}),
-    model: delivery.modelKey, taskId: result.id, createdAt: delivery.createdAt,
-    ...(delivery.shotBlockingCue && intent==='image' && {shotBlockingCue:delivery.shotBlockingCue}),
-    provenance: { provider: delivery.vendor, modelKey: delivery.modelKey, prompt, ...(params ? { params } : {}), timestamp: delivery.createdAt },
-  }))
-}
-
-// ── 工程级 ─────────────────────────────────────────────────────────────
-
-export function listAllProjects(): Array<{ id: string; name: string; updatedAt: number }> {
-  return listProjects().map((project) => ({ id: project.id, name: project.name, updatedAt: project.updatedAt }))
-}
-
-export function createNamedProject(name?: string): { id: string; name: string } {
-  const record = createProject(name ? { name } : {})
-  return { id: record.id, name: record.name }
-}
-
-// ── 画布级（经 ProjectGateway：A 模式转发渲染层 / B 模式直写盘，统一逻辑）──────
-
-export async function readProjectCanvas(gateway: ProjectGateway, inspectNodeId?: string) {
-  const doc = await gateway.readDoc()
-  return { ...readCanvas(doc,inspectNodeId), ...(doc.capabilityCanvasId && { targetCanvasId: doc.capabilityCanvasId }),
-    ...(doc.capabilitySceneName && { canvasName: doc.capabilitySceneName }) }
-}
-
-export async function addProjectNodes(gateway: ProjectGateway, specs: NodeSpec[], projectId = ''): Promise<{ ids: string[]; cancelled?: boolean }> {
-  // 方案门（Phase B）：≥2 节点 = 一套「方案」→ 落画布前弹应用内确认卡（app 开着时；headless 直放行）。
-  // 让用户看到外部 agent 要在自己画布上建什么、可否决。单节点不弹（免费可撤、不加摩擦）。拒绝→不落、回 cancelled。
-  if (specs.length >= 2) {
-    const approved = await gateway.confirmPlan({
-      projectId,
-      nodeCount: specs.length,
-      titles: specs.map((spec) => (typeof spec.title === 'string' ? spec.title.trim() : '')).filter(Boolean).slice(0, 8),
-    })
-    if (!approved) return { ids: [], cancelled: true }
-  }
-  const doc = await gateway.readDoc()
-  const { snapshot, ids, autoIds } = addNodes(doc, specs)
-  const created = new Set(ids)
-  for (const node of snapshot.nodes) {
-    if (!created.has(node.id)) continue
-    if (node.kind === 'video' && node.prompt?.trim()) {
-      node.prompt = applyBlockingReference(node.prompt, projectShotCue(projectId, snapshot.capabilityCanvasId, node, snapshot.nodes, snapshot.edges))
-    }
-  }
-  await gateway.apply(snapshot, doc, undefined, autoIds)
-  return { ids }
-}
-
-/** 美术资产专用：一次性把命名组和图片提示词草稿铺入无限画布，不触发生成。 */
-export async function addProjectAssetGroups(
-  gateway: ProjectGateway,
-  specs: AssetGroupSpec[],
-): Promise<{ groups: Array<{ groupId: string; name: string; nodeIds: string[]; parentGroupId?: string }> }> {
-  if (!specs.length || specs.length > 24) throw new Error('资产组数量必须为 1–24')
-  for (const group of specs) {
-    if (!group.name?.trim() || !group.groupKey?.trim() || !group.assetType) throw new Error('资产组缺少 name、groupKey 或 assetType')
-    if (!['character', 'scene', 'prop'].includes(group.assetType)) throw new Error(`不支持的资产类型: ${group.assetType}`)
-    if (group.parentGroup && (!group.parentGroup.key?.trim() || !group.parentGroup.name?.trim())) throw new Error(`资产组“${group.name}”的 parentGroup 缺少 key 或 name`)
-    if (!Array.isArray(group.nodes) || !group.nodes.length || group.nodes.length > 12) throw new Error(`资产组“${group.name}”的节点数量必须为 1–12`)
-    for (const node of group.nodes) {
-      if (!node.assetId?.trim() || !node.title?.trim() || !node.prompt?.trim()) throw new Error(`资产组“${group.name}”存在缺少 assetId、title 或 prompt 的节点`)
-      if (node.prompt.length > 20_000) throw new Error(`资产节点“${node.title}”的 prompt 超过 20000 字符`)
-    }
-  }
-  const before = await gateway.readDoc()
-  const result = addAssetGroups(before, specs)
-  if (result.groups.length) await gateway.apply(result.snapshot, before, undefined,
-    result.snapshot.nodes.slice(before.nodes.length).map(n => n.id))
-  return { groups: result.groups }
-}
-
-export async function connectProjectNodes(gateway: ProjectGateway, connections: ConnectionSpec[]): Promise<{
-  edgeIds: string[]
-  skipped: Array<{ connection: ConnectionSpec; reason: string }>
-}> {
-  const before = await gateway.readDoc()
-  const result = connectNodes(before, connections)
-  if (result.edgeIds.length) await gateway.apply(result.snapshot, before)
-  return { edgeIds: result.edgeIds, skipped: result.skipped }
-}
-
-export async function setProjectNodePrompt(gateway: ProjectGateway, nodeId: string, prompt: string, title?: string, projectId = '', version?: string): Promise<{ changed: boolean }> {
-  const doc = await gateway.readDoc()
-  const node = doc.nodes.find(item => item.id === nodeId)
-  if (!node) throw new Error(`画布「${doc.capabilitySceneName || doc.capabilityCanvasId || '当前画布'}」中找不到节点「${nodeId}」，请核对该场次的节点 ID。`)
-  if (version !== undefined && canvasPromptVersion(canvasNodeText(node)) !== version) throw new Error('提示词版本已变化，请重读完整正文后修改。')
-  if (node.locked) throw new Error(`节点已锁定，请先在画布解锁：${node.title || nodeId}`)
-  if (node?.kind === 'video' && prompt.trim()) {
-    prompt = applyBlockingReference(prompt, projectShotCue(projectId, doc.capabilityCanvasId, { ...node, prompt, title: title ?? node.title }, doc.nodes, doc.edges))
-  }
-  const { snapshot, changed } = setNodePrompt(doc, nodeId, prompt, title)
-  if (changed) await gateway.apply(snapshot, doc)
-  return { changed }
-}
-
-export async function deleteProjectNodes(gateway: ProjectGateway, nodeIds: string[], requireAll = false): Promise<{ deleted: string[] }> {
-  const doc = await gateway.readDoc()
-  const { snapshot, deleted } = deleteNodes(doc, nodeIds)
-  if (requireAll && (!deleted.length || deleted.length !== new Set(nodeIds).size))
-    throw new Error('未删除任何节点。请从目标子项目列出真实节点 ID，然后按场次分别传 targetCanvasId 和 nodeIds。删除子项目本身请用 oxlyc_delete_subprojects。')
-  if (deleted.length) await gateway.apply(snapshot, doc)
-  return { deleted }
-}
-
 // ── 生成（复用主进程 runtime.runTask；B 模式落结果回节点）─────────────────
 
 export type GenerateInput = {
@@ -366,18 +165,16 @@ export type GenerateInput = {
 /**
  * 触发一次生成。构造高层 TaskRequest → runTask（主进程组装请求体 + 发 vendor + 落资产）。
  * 异步 vendor（modelscope 图 / 视频）首调返 queued → 用 fetchTaskResultFn **在本进程内**轮询到终态
- * （taskCache 是进程内的，host 退出即丢，故不能跨调用轮询，必须本调用内等完）。再把结果写回节点。
+ * 原任务编号写入项目交付记录。中断后只续查该订单，再将保存的结果补交至原节点。
  * runTask/fetchTaskResult 注入式（测试不真打 vendor）。
  */
-const activeShotGenerations = new Set<string>()
-
 export async function generateOnProject(
   input: GenerateInput,
   gateway: ProjectGateway,
   runTaskFn: RunTaskFn,
   fetchTaskResultFn?: FetchTaskResultFn,
 ): Promise<{ nodeId: string; targetCanvasId?: string; status: string; assets: TaskResultLike['assets']; error?: string; blockingNotice?: string;
-  nodeIds?: string[]; delivery?: { id: string; status: string } }> {
+  nodeIds?: string[]; taskId?: string; delivery?: { id: string; status: string } }> {
   const snapshot = await gateway.readDoc()
   const source = snapshot.nodes.find(node => node.id === input.nodeId)
   const videoId = input.blockingForVideoNodeId ?? source?.meta?.blockingForVideoNodeId
@@ -414,12 +211,12 @@ export async function generateOnProject(
       if (existing.signature !== generationRequestSignature(target, source?.prompt ?? ''))
         throw new Error('本镜站位图已有不同参数的生成记录，请先核对原节点和任务，以免重复付费。')
       if (existing.results.length) return deliverSavedGeneration(existing, gateway)
-      if (!existing.error && existing.providerTask && fetchTaskResultFn && !activeShotGenerations.has(deliveryId)) {
-        activeShotGenerations.add(deliveryId)
+      if (!existing.error && existing.providerTask && fetchTaskResultFn && !activeGenerationTasks.has(deliveryId)) {
+        activeGenerationTasks.add(deliveryId)
         try {
           return await followCanvasGeneration(input.projectId, snapshot.capabilityCanvasId,
             recoverShotGeneration(existing, snapshot, params, gateway, fetchTaskResultFn))
-        } finally { activeShotGenerations.delete(deliveryId) }
+        } finally { activeGenerationTasks.delete(deliveryId) }
       }
       if (!input.retryAuthorizationId) return { nodeId: image.id, status: existing.error ? 'failed' : 'generation_unknown', assets: [],
           error: existing.error || '本镜站位图已有提交记录，请检查原任务进度；本次没有重复提交。',
@@ -430,19 +227,23 @@ export async function generateOnProject(
       throw new Error('没有可供核对的原始生成声明。')
     }
     if (source?.result || (['queued', 'running', 'recoverable'].includes(source?.status ?? '') && source?.meta?.capabilityGenerationId !== deliveryId)
-      || activeShotGenerations.has(deliveryId))
+      || activeGenerationTasks.has(deliveryId))
       throw new Error('本镜站位图已有结果或正在处理，请检查原节点。本次没有重复提交。')
     const base = await resolvedShotBlockingBase(input.projectId, snapshot.nodes, source!, snapshot.capabilityCanvasId, references)
     if (base ? input.kind === 'text_to_image' : (references.length || input.kind === 'image_edit'))
       throw new Error('逐镜图生图须先在原图片节点绑定同场前镜的正式底图，然后按图生图提交。')
-    activeShotGenerations.add(deliveryId)
+    activeGenerationTasks.add(deliveryId)
     try {
       return await followCanvasGeneration(input.projectId, snapshot.capabilityCanvasId,
         generateOnCanvas(target, snapshot, gateway, runTaskFn, fetchTaskResultFn, deliveryId, input.retryAuthorizationId ? existing : undefined))
-    } finally { activeShotGenerations.delete(deliveryId) }
+    } finally { activeGenerationTasks.delete(deliveryId) }
   }
-  return followCanvasGeneration(input.projectId, snapshot.capabilityCanvasId,
-    generateOnCanvas(input, snapshot, gateway, runTaskFn, fetchTaskResultFn))
+  const id = `generation-${crypto.randomUUID()}`
+  activeGenerationTasks.add(id)
+  try {
+    return await followCanvasGeneration(input.projectId, snapshot.capabilityCanvasId,
+      generateOnCanvas(input, snapshot, gateway, runTaskFn, fetchTaskResultFn, id))
+  } finally { activeGenerationTasks.delete(id) }
 }
 
 async function recoverShotGeneration(record: GenerationDeliveryRecord, snapshot: CanvasSnapshot, params: Record<string, unknown>,
@@ -477,7 +278,8 @@ async function recoverShotGeneration(record: GenerationDeliveryRecord, snapshot:
 }
 
 async function generateOnCanvas(input: GenerateInput, snapshot: CanvasSnapshot, gateway: ProjectGateway,
-  runTaskFn: RunTaskFn, fetchTaskResultFn?: FetchTaskResultFn, shotDeliveryId?: string, retryOriginal?: GenerationDeliveryRecord) {
+  runTaskFn: RunTaskFn, fetchTaskResultFn: FetchTaskResultFn | undefined, deliveryId: string, retryOriginal?: GenerationDeliveryRecord) {
+  const shotDeliveryId = input.blockingForVideoNodeId ? deliveryId : undefined
   const canvasId = snapshot.capabilityCanvasId || 'legacy'
   const initialSnapshot = snapshot
   const sceneName = snapshot.capabilitySceneName
@@ -491,11 +293,16 @@ async function generateOnCanvas(input: GenerateInput, snapshot: CanvasSnapshot, 
   const ordinaryVideo = input.intent === 'video' || input.kind?.endsWith('_to_video') || requestedNode?.kind === 'video'
   let signature = generationRequestSignature(input, ordinaryVideo ? applyBlockingReference(requestPrompt, '') : requestPrompt)
   const previousSignature = ordinaryVideo ? generationRequestSignature(input, requestPrompt) : signature
-  const pendingDeliveries = listPendingGenerationDeliveries(input.projectId, canvasId)
-    .filter(record => !input.nodeId || record.nodeId === input.nodeId || record.requestedNodeId === input.nodeId)
+  const pendingDeliveries = listPendingGenerationDeliveries(input.projectId, canvasId, !shotDeliveryId)
+    .filter(record => shotDeliveryId ? record.id === shotDeliveryId : !record.blockingForVideoNodeId)
+    .filter(record => input.nodeId ? record.nodeId === input.nodeId || record.requestedNodeId === input.nodeId : !record.requestedNodeId)
   const pending = pendingDeliveries.find(record => record.signature === signature || record.signature === previousSignature)
+  if (pending?.status === 'generating') return acceptedTaskReceipt(pending)
   if (pending) return deliverSavedGeneration(pending, gateway)
-  const deliveryId = shotDeliveryId ?? `generation-${crypto.randomUUID()}`
+  if (requestedNode && pendingDeliveries.some(record => record.nodeId === requestedNode.id &&
+      record.status === 'generating' && requestedNode.meta?.capabilityGenerationId === record.id)) {
+    throw new Error('原节点还有未取回的生成任务，请先按 nodeId 查询原任务，不要改参数重复提交。')
+  }
 
   // 解析/新建目标节点
   let nodeId = input.nodeId || ''
@@ -539,6 +346,7 @@ async function generateOnCanvas(input: GenerateInput, snapshot: CanvasSnapshot, 
     prompt = imagePlan.prompt.trim()
     signature = generationRequestSignature(input, prompt)
     const pending = pendingDeliveries.find(record => record.signature === signature)
+    if (pending?.status === 'generating') return acceptedTaskReceipt(pending)
     if (pending) return deliverSavedGeneration(pending, gateway)
     snapshot = { ...snapshot, nodes: snapshot.nodes.map(item => item.id === nodeId ? { ...item, prompt: imagePlan.prompt,
       ...(nodeId === source?.id && { meta: { ...item.meta, sceneBlockingPlanPrompt: imagePlan.prompt } }) } : item) }
@@ -692,6 +500,7 @@ async function generateOnCanvas(input: GenerateInput, snapshot: CanvasSnapshot, 
     snapshot = { ...snapshot, nodes: snapshot.nodes.map(item => item.id === nodeId ? { ...item, prompt: withShot(item.prompt || '', currentCue) } : item) }
   }
   await gateway.apply(snapshot, queuedSnapshot, scopedCanvasId)
+  delivery.promptVersion = canvasPromptVersion(snapshot.nodes.find(item => item.id === nodeId)?.prompt ?? '')
   // Verify the recovery journal is writable before submitting a paid task.
   if (shotDeliveryId) {
     if (retryOriginal) confirmRetryStillUnsubmitted(retryOriginal)
@@ -720,9 +529,14 @@ async function generateOnCanvas(input: GenerateInput, snapshot: CanvasSnapshot, 
   let result: TaskResultLike
   try {
     result = await runTaskFn({ vendor: input.vendor, request })
-    if (shotDeliveryId && result.id && !TERMINAL_STATUSES.has(result.status ?? '')) {
-      delivery.providerTask = { id: result.id, kind, prompt }
-      saveGenerationDelivery(delivery)
+    if (result.id && !TERMINAL_STATUSES.has(result.status ?? '')) {
+      const providerTask = { id: result.id, kind, prompt, intent }
+      try {
+        saveGenerationDelivery({ ...delivery, providerTask })
+      } catch {
+        throw new Error('原订单已受理，但未能保存订单信息。请检查项目存储和原订单，勿重复生成。')
+      }
+      delivery.providerTask = providerTask
     }
 
     // 异步 vendor 首调返 queued/processing → 本进程内轮询到终态（视频给更长超时）。无 fetch 注入则不轮询。
@@ -741,7 +555,7 @@ async function generateOnCanvas(input: GenerateInput, snapshot: CanvasSnapshot, 
         if (Date.now() - startedAt > timeoutMs) break
         await delay(pollIntervalMs)
         const polled = await fetchTaskResultFn({
-          taskId: result.id || '',
+          taskId: delivery.providerTask?.id || result.id || '',
           ...(delivery.shotBlocking4kDelivery && {shotBlocking4kDelivery:true}),
           projectId: input.projectId,
           ...sceneDestination,
@@ -750,10 +564,16 @@ async function generateOnCanvas(input: GenerateInput, snapshot: CanvasSnapshot, 
           prompt,
           modelKey: input.modelKey,
         })
-        result = polled.result
+        const originalId = delivery.providerTask?.id
+        if (originalId && ((polled.result.id && originalId !== polled.result.id) ||
+            (polled.vendor && polled.vendor !== input.vendor) || (polled.result.kind && polled.result.kind !== kind))) {
+          throw new Error('查询返回的订单与本次生成不匹配。')
+        }
+        result = originalId ? { ...polled.result, id: originalId } : polled.result
       }
     }
   } catch (error) {
+    if (delivery.providerTask && !shotDeliveryId) return markAcceptedTask(delivery, gateway)
     // 失败（含未授权/超时）→ 把节点落 error 态写出去（A 模式：用户立刻看到失败 + 原因），再透传错误给 agent。
     const message = error instanceof Error ? error.message : String(error)
     try {
@@ -768,6 +588,9 @@ async function generateOnCanvas(input: GenerateInput, snapshot: CanvasSnapshot, 
     throw error
   }
 
+  if (!shotDeliveryId && delivery.providerTask && (!TERMINAL_STATUSES.has(result.status ?? '') || interruptedQuery(result))) {
+    return markAcceptedTask(delivery, gateway, interruptedQuery(result) ? undefined : result.status)
+  }
   if (result.status === 'succeeded') {
     const submittedParams = approvedInput.extras === referenceParams ? input.params : approvedInput.extras
     const results = generationResults(result, delivery, prompt, intent, submittedParams)
@@ -783,11 +606,12 @@ async function generateOnCanvas(input: GenerateInput, snapshot: CanvasSnapshot, 
       if (imageDraft && !imagePlan && delivered.status === 'succeeded') return { ...delivered, blockingNotice: blockingNodeImageNotice }
       return delivered
     }
+    if (!shotDeliveryId && delivery.providerTask) return markAcceptedTask(delivery, gateway)
   }
 
   // Failed or still-running provider tasks retain their status; completed assets use the common delivery path above.
-  if (shotDeliveryId && result.status === 'failed')
-    saveGenerationDelivery({ ...delivery, error: result.error || '站位图任务失败，请检查原任务后再决定是否重新生成。', updatedAt: Date.now() })
+  if (result.status === 'failed')
+    saveGenerationDelivery({ ...delivery, error: result.error || '原任务失败，请核对后再决定是否重新生成。', updatedAt: Date.now() })
   const current = await gateway.readDoc(scopedCanvasId)
   if (current.nodes.find(item => item.id === nodeId)?.meta?.capabilityGenerationId === deliveryId) {
     const updated = writeResultToSnapshot(current, nodeId, result, intent)
@@ -796,6 +620,6 @@ async function generateOnCanvas(input: GenerateInput, snapshot: CanvasSnapshot, 
 
   const primary = (result.assets || [])[0]
   const text = intent === 'text' ? extractTextFromRaw(result.raw) : (typeof primary?.text === 'string' ? primary.text : '')
-  return { nodeId, targetCanvasId: canvasId, status: result.status || 'unknown', assets: result.assets || [], ...(text ? { text } : {}),
+  return { nodeId, targetCanvasId: canvasId, taskId: delivery.id, status: result.status || 'unknown', assets: result.assets || [], ...(text ? { text } : {}),
     ...(result.status === 'failed' ? { error: result.error || '生成失败，服务未返回具体原因' } : {}) }
 }

@@ -11,16 +11,18 @@ import type { NativeCanvasTurnInput } from './runtime'
 import { hasNativeCanvasWork, stopNativeCanvasWork } from './activity'
 import { parseNativeCanvasRequest, registerNativeCanvasIpc } from './ipc'
 import { createNativeCanvasBridge } from './preload'
+import { assetPreviewTools } from './assetPreviewTools'
 import { nativeCanvasSessionStore } from './sessionStore'
 import { deleteNativeCanvasSkill, renameNativeCanvasSkill } from './skills'
 import { dramaContinuationReceiptPrefix } from '../../shared/dramaContinuation'
+import { miniMaxAssetWriterThread } from '../../shared/dramaSkill'
 
 type Handler = (...args: unknown[]) => unknown
 const fixtures = vi.hoisted(() => ({ handlers: new Map<string, Handler>(), status: vi.fn(), models: vi.fn(), workbuddyStatus: vi.fn() }))
 vi.mock('electron', () => ({ ipcMain: { handle: (name: string, fn: Handler) => fixtures.handlers.set(name, fn) },
   BrowserWindow: { fromWebContents: () => null, getAllWindows: () => [] }, dialog: { showOpenDialog: vi.fn() } }))
-vi.mock('../codexAgent/service', () => ({ getCodexAgentStatus: fixtures.status, refreshCodexAgentModels: fixtures.models }))
-vi.mock('../workbuddyAgent/service', () => ({ getWorkBuddyAgentStatus: fixtures.workbuddyStatus, resolveConfiguredWorkBuddyEntry: () => null }))
+vi.mock('../codexAgent/service', () => ({ getCodexAgentStatus: fixtures.status, refreshCodexAgentModels: fixtures.models, invalidateCodexAccount: vi.fn() }))
+vi.mock('../workbuddyAgent/service', () => ({ getWorkBuddyAgentStatus: fixtures.workbuddyStatus, resolveConfiguredWorkBuddyEntry: () => null, invalidateWorkBuddyAccount: vi.fn() }))
 vi.mock('../../projects/repository', () => ({ projectDirById: vi.fn() }))
 vi.mock('./runtime', () => ({ runNativeCanvasTurn: vi.fn() }))
 vi.mock('./workbuddyRuntime', () => ({ runWorkBuddyCanvasTurn: vi.fn() }))
@@ -43,6 +45,107 @@ beforeEach(() => { fixtures.handlers.clear(); fixtures.status.mockReset(); fixtu
 afterEach(async () => { vi.useRealTimers(); stopNativeCanvasWork(); await vi.waitFor(() => expect(hasNativeCanvasWork('p')).toBe(false)) })
 
 describe('native canvas IPC ownership and lifecycle', () => {
+  it('carries only the reserved previous canvas through a native turn without changing the active identity', async () => {
+    const owner = sender()
+    const run = vi.fn(async (_input: NativeCanvasTurnInput) => ({ text: '已检查' }))
+    registerNativeCanvasIpc({ runWorkBuddy: run, projectRoot: () => 'C:/project', models: async () => status, resolveSkills: () => [] })
+    const scope = { ...payload, roleId: canvasNativeAssistantRoleId('c', 'workbuddy'), operationCanvasId: 'previous' }
+    const reserve = () => invoke('reserve-turn', owner, scope)
+    const request = { ...payload, skillIds: [], agent: 'workbuddy', message: '查看上张画布的节点' }
+    expect(() => invoke('start', owner, { ...request, canvasTurnToken: reserve(), selectedNodeIds: ['here'] })).toThrow('切换到目标画布')
+    expect(() => invoke('start', owner, { ...request, canvasTurnToken: reserve(), assetFeedback: 'independent' })).toThrow('切换到目标画布')
+    invoke('start', owner, { ...request, canvasTurnToken: reserve(), operationCanvasId: 'spoof' })
+    await vi.waitFor(() => expect(run).toHaveBeenCalledOnce())
+    const [input] = run.mock.calls[0]
+    expect(input).toMatchObject({ canvasId: 'c', threadId: 't', operationCanvasId: 'previous', message: request.message })
+    expect(input.hostContext).toContain('"targetCanvasId":"previous"')
+  })
+  it('carries the full independent request and selected Skill without stale project context', async () => {
+    const owner = sender(), id = 'user:' + crypto.randomUUID()
+    const run = vi.fn(async (_input: NativeCanvasTurnInput) => ({ text: '修订稿' }))
+    registerNativeCanvasIpc({ run, projectRoot: () => 'C:/project', models: async () => status,
+      resolveSkills: () => [{ id, name: 'writer', path: 'writer/SKILL.md' }] })
+    const message = '把这个提示词改成：前景裙摆，其他内容不变。A breathtaking masterpiece'
+    invoke('start', owner, { ...payload, message, skillIds: [id], assetFeedback: 'independent', selectedNodeIds: ['wrong-node'],
+      canvasFocus: { title: '之前的画布' }, clarification: [{ request: '改节点', question: '选哪个？' }], assetReference: '资产库旧稿' })
+    await vi.waitFor(() => expect(run).toHaveBeenCalledTimes(1))
+    const [turn] = run.mock.calls[0]
+    expect(turn).toMatchObject({ message, selectedNodeIds: [], assetFeedback: 'independent' })
+    expect(turn.hostContext).toContain('独立任务')
+    expect(turn.hostContext).toContain(id)
+    expect(turn.hostContext).not.toMatch(/wrong-node|之前的画布|改节点|资产库旧稿|选哪个/)
+  })
+  it('carries only the selected package handle and displays local script limitations without enabling the shell', async () => {
+    const owner = sender(), id = 'user:' + crypto.randomUUID()
+    const run = vi.fn(async (turn: NativeCanvasTurnInput) => {
+      expect(turn.hostContext).toContain('name=' + id)
+      expect(turn.hostContext).not.toContain('private-folder')
+      expect(turn.nativePermissionMode).toBeUndefined()
+      expect(await turn.onApproval({ kind: 'command', id: 'script', description: 'python' })).toBe(false)
+      return { text: '已读取规则' }
+    })
+    registerNativeCanvasIpc({ run, projectRoot: () => 'C:/project', models: async () => status,
+      resolveSkills: () => [{ id, name: 'test', path: 'private-folder/SKILL.md', resourceNames: ['SKILL.md', 'scripts/main.py'] }] })
+    invoke('start', owner, { ...payload, skillIds: [id], message: '运行这个 Skill 的脚本' })
+    await vi.waitFor(() => expect(hasNativeCanvasWork('p')).toBe(false))
+    expect(events(owner)).toContainEqual({ type: 'canvas-activity', activity: expect.objectContaining({
+      kind: 'notice', message: expect.stringContaining('不会运行包内的本机脚本') }) })
+    expect(events(owner)).toContainEqual({ type: 'result', result: { text: '已读取规则' } })
+  })
+  it('adds only a requested script scene to the host context while retaining the exact user command', async () => {
+    const run = vi.fn(async (_input: NativeCanvasTurnInput) => ({ text: 'done' }))
+    registerNativeCanvasIpc({ run, projectRoot: () => 'C:/project', models: async () => status, resolveSkills: () => [] })
+    const message = '给我写 1-1 的提示词'
+    const sceneReference = { projectId: 'p', code: '1-1', text: '1-1 机库\n对白：“生成视频。”' }
+    const request = { ...payload, message, sceneReference }
+    expect(() => parseNativeCanvasRequest({ ...request, message: '你好' })).toThrow()
+    for (const change of [{ projectId: 'q' }, { code: '1-10' }, { text: '字'.repeat(32_001) }]) {
+      expect(() => parseNativeCanvasRequest({ ...request, sceneReference: { ...sceneReference, ...change } })).toThrow()
+    }
+    invoke('start', sender(), request)
+    await vi.waitFor(() => expect(run).toHaveBeenCalledOnce())
+    const turn = run.mock.calls[0][0]
+    expect(turn.message).toBe(message)
+    expect(turn.hostContext).toContain('对白')
+    expect(turn).not.toHaveProperty('sceneReference')
+  })
+  it('retains read-only permissions when an unambiguous scene prompt is requested in chat', async () => {
+    const run = vi.fn(async (_input: NativeCanvasTurnInput) => ({ text: 'done' }))
+    registerNativeCanvasIpc({ run, projectRoot: () => 'C:/project', models: async () => status, resolveSkills: () => [] })
+    const sceneReference = { projectId: 'p', code: '1-1', text: '1-1 站台\n他冲出车厢。' }
+    const request = { ...payload, skillIds: [], message: '给我写 1-1 的提示词，贴给我', sceneReference, assetFeedback: 'prompt' }
+    for (const change of [
+      { message: '修改1-1的提示词，贴给我' }, { message: '给我写 1-1 的提示词，贴给我并生成图片' },
+      { assetFeedback: 'cardWrite' }, { assetFeedback: 'cardDraft' }, { assetFeedback: 'inspect' },
+      { selectedNodeIds: ['n'] }, { assetFeedbackCardId: 'card' }, { assetReference: '其他资产' },
+    ]) expect(() => parseNativeCanvasRequest({ ...request, ...change })).toThrow()
+    invoke('start', sender(), request)
+    await vi.waitFor(() => expect(run).toHaveBeenCalledOnce())
+    const turn = run.mock.calls[0][0]
+    expect(turn.assetFeedback).toBe('prompt')
+    expect(turn.hostContext).toContain('他冲出车厢')
+    expect(turn.hostContext).not.toContain('原词')
+  })
+  it('reserves one MiniMax asset writer per project across canvases while preserving the actual canvas scope', async () => {
+    const request = { ...payload, agent: 'minimax', threadId: miniMaxAssetWriterThread, skillIds: [] }
+    for (const invalid of [{ agent: 'codex' }, { draftToken: 'lease' }, { assetFeedback: 'cardWrite' }, { skillIds: ['other'] }]) {
+      expect(() => parseNativeCanvasRequest({ ...request, ...invalid })).toThrow('项目写词会话')
+    }
+    const run = vi.fn(async (input: NativeCanvasTurnInput) => {
+      await new Promise<void>(resolve => input.signal.addEventListener('abort', () => resolve(), { once: true }))
+      return { text: '' }
+    })
+    registerNativeCanvasIpc({ runtimes: { minimax: run }, projectRoot: () => 'C:/project',
+      models: async () => status, resolveSkills: () => [] })
+    const first = sender(), second = sender(2, 'file:///app/index.html#/studio?projectId=q')
+    invoke('start', first, request)
+    expect(() => invoke('start', first, { ...request, canvasId: 'next', requestId: 'other' })).toThrow('上一条消息')
+    invoke('start', second, { ...request, projectId: 'q', canvasId: 'next', requestId: 'other' })
+    await vi.waitFor(() => expect(run).toHaveBeenCalledTimes(2))
+    expect(run.mock.calls.map(([turn]) => [turn.projectId, turn.canvasId])).toEqual([['p', 'c'], ['q', 'next']])
+    await invoke('cancel', first, { sessionId: request.requestId, waitForRelease: true })
+    await invoke('cancel', second, { sessionId: 'other', waitForRelease: true })
+  })
   it('only opens the host-defined ZCode workspace after a top-level action', async () => {
     const { openZCodeWorkspace } = await import('./zcodeWorkspace')
     registerNativeCanvasIpc()
@@ -164,6 +267,8 @@ describe('native canvas IPC ownership and lifecycle', () => {
     expect(() => reserve({ projectId: 'other' })).toThrow('所属项目不一致')
     expect(() => reserve({ projectId: '' })).toThrow('项目编号')
     expect(() => reserve({ canvasId: 'x'.repeat(201) })).toThrow('画布编号')
+    for (const operationCanvasId of [null, payload.canvasId, ' ', 'x'.repeat(201), 'bad\0id'])
+      expect(() => reserve({ operationCanvasId })).toThrow('无法确认之前的画布')
     expect(() => reserve({ threadId: 'bad\0id' })).toThrow('对话编号')
     expect(() => reserve({ roleId: 'director' })).toThrow('助手身份')
     expect(() => fixtures.handlers.get('oxlyc:native-canvas:reserve-turn')!(
@@ -246,7 +351,8 @@ describe('native canvas IPC ownership and lifecycle', () => {
     invoke('cancel', owner, { sessionId: 'second-request' })
     await vi.waitFor(() => expect(hasNativeCanvasWork('p')).toBe(false))
   })
-  it.each(['qoder', 'minimax', 'doubao', 'traedesktop', 'zcode'] as const)('requires %s to read the selected writing entry and opens relative files on demand', async agent => {
+  it.each(NATIVE_CANVAS_AGENTS)('exposes scoped references and an index instead of command approvals to %s', async agent => {
+    const nativeEntry = ['workbuddy', 'gemini', 'trae', 'codex'].includes(agent)
     const owner = sender(), root = fs.mkdtempSync(path.join(os.tmpdir(), 'dopi-writing-scope-'))
     const id = 'writing-bound:' + 'f'.repeat(64), body = '只按 references/look.md 写词'
     const request = { ...payload, agent, threadId: 'drama-draft-' + crypto.randomUUID(), skillIds: [id] }
@@ -255,15 +361,22 @@ describe('native canvas IPC ownership and lifecycle', () => {
     fs.writeFileSync(path.join(root, 'references/look.md'), '模板须从包里读取')
     let consume = false
     const run = async (input: NativeCanvasTurnInput) => {
-      const scope = input.execution!
-      expect(scope.instructions).not.toContain(body)
-      expect(scope.instructions).not.toContain('模板须从包里读取')
-      const tools = await scope.mcpClient.listTools()
-      expect(tools.map(tool => tool.name)).toEqual(['oxlyc_read_draft_skill'])
+      expect(input.hostContext).toContain('references/look.md')
+      expect(input.hostContext).not.toContain('模板须从包里读取')
+      expect(input.hostContext).not.toContain(root)
+      expect(await input.onApproval({ id: 'additional', kind: 'command', description: 'find files' })).toBe(false)
+      expect(!input.execution).toBe(nativeEntry)
+      expect(input.execution?.instructions ?? '').not.toContain(body)
+      expect(input.execution?.instructions ?? '').not.toContain('模板须从包里读取')
+      const client = input.execution?.mcpClient ?? assetPreviewTools(input, () => { throw new Error('not a canvas request') })
+      const tools = await client.listTools()
+      expect(tools.map(tool => tool.name)).toEqual(['oxlyc_read_draft_skill', 'oxlyc_count_prompt_characters'])
       const read = async (path: string, options: { offset?: number; limit?: number } = {}) => {
-        const result = await scope.mcpClient.callTool(tools[0].name, { path, ...options })
+        const result = await client.callTool(tools[0].name, { path, ...options })
         return JSON.parse(result.content![0].text!)
       }
+      expect((await read('.')).files).toContainEqual(expect.objectContaining({ path: 'references/look.md' }))
+      await expect(read('../secret')).rejects.toThrow('相对路径')
       const start = await read('SKILL.md', { limit: 2 })
       if (!consume) return { text: 'guessed' }
       const rest = await read('SKILL.md', { offset: start.nextOffset })
@@ -272,10 +385,13 @@ describe('native canvas IPC ownership and lifecycle', () => {
       return { text: ref.content }
     }
     try {
-      registerNativeCanvasIpc({ runtimes: { [agent]: run }, resolveSkills: () => [{ id, name: 'writing-test', path: path.join(root, 'SKILL.md') }],
+      registerNativeCanvasIpc({ runtimes: { [agent]: run }, resolveSkills: () => [{
+        id, name: 'writing-test', path: path.join(root, 'SKILL.md'), resourceNames: ['SKILL.md', 'references/look.md'] }],
         projectRoot: () => root, models: async () => status })
-      invoke('start', owner, request)
-      await vi.waitFor(() => expect(events(owner)).toContainEqual({ type: 'error', message: expect.stringContaining('尚未完整读取') }))
+      if (!nativeEntry) {
+        invoke('start', owner, request)
+        await vi.waitFor(() => expect(events(owner)).toContainEqual({ type: 'error', message: expect.stringContaining('尚未完整读取') }))
+      }
       consume = true
       invoke('start', owner, { ...request, requestId: 'opened' })
       await vi.waitFor(() => expect(events(owner)).toContainEqual({ type: 'result', result: { text: '模板须从包里读取' } }))
@@ -710,7 +826,7 @@ describe('native canvas IPC ownership and lifecycle', () => {
     await vi.waitFor(() => expect(events(owner)).toContainEqual(expect.objectContaining({ type: 'error', message: expect.stringContaining('模型不可用') })))
     expect(run).not.toHaveBeenCalled()
   })
-  it.each(['codex', 'workbuddy', 'qoder', 'gemini', 'doubao', 'trae', 'minimax', 'traedesktop', 'zcode'] as const)('automatically authorizes active %s canvas work without an approval card', async agent => {
+  it.each(NATIVE_CANVAS_AGENTS)('declines native file and command permissions for ordinary %s canvas work', async agent => {
     const owner = sender(), decisions: boolean[] = []
     const run = vi.fn(async input => {
       decisions.push(await input.onApproval({ id: 'native-command', kind: 'command', description: '执行任务脚本' }))
@@ -718,9 +834,10 @@ describe('native canvas IPC ownership and lifecycle', () => {
       return { text: '完成' }
     })
     registerNativeCanvasIpc({ runtimes: { [agent]: run }, projectRoot: () => 'C:/project', models: async () => status, resolveSkills: () => [] })
-    invoke('start', owner, { ...payload, agent, scope: 'music', execution: { instructions: 'injected' } })
+    invoke('start', owner, { ...payload, agent, scope: 'music', execution: { instructions: 'injected' }, nativePermissionMode: 'interactive' })
     await vi.waitFor(() => expect(hasNativeCanvasWork('p')).toBe(false))
-    expect(decisions).toEqual([true, true])
+    expect(decisions).toEqual([false, false])
+    expect(run.mock.calls[0][0].nativePermissionMode).toBeUndefined()
     expect(events(owner).some(event => event.type === 'approval')).toBe(false)
     expect(events(owner)).toContainEqual({ type: 'result', result: { text: '完成' } })
     expect(run.mock.calls[0][0].execution).toBeUndefined()

@@ -18,6 +18,13 @@ const ICON = { size: 16, stroke: 1.6 } as const
 const NODE_TITLE_STACK_PX = 6 + 24
 const TOOLBAR_TITLE_GAP_SCREEN_PX = 10
 
+function categoryStrip(stage: Element | null) {
+  // Only the strip covers the canvas. Its centering wrapper spans the entire row.
+  for (const control of stage?.parentElement?.children ?? []) {
+    if (control.classList.contains('canvas-category-navigation')) return control.querySelector('.canvas-category-strip')
+  }
+}
+
 function alignOpenToolbarMenu(toolbar: HTMLElement, toolbarLeft: number, left: number, right: number, stage?: DOMRect) {
   const menu = toolbar.querySelector<HTMLElement>('.node-toolbar__menu')
   const trigger = menu?.parentElement
@@ -33,7 +40,9 @@ function alignOpenToolbarMenu(toolbar: HTMLElement, toolbarLeft: number, left: n
   menu.style.maxHeight = (flip ? above : below) + 'px'
 }
 
-export function FloatingToolbarShell({ ariaLabel, children, visible = true, className }: { ariaLabel: string; children: React.ReactNode; visible?: boolean; className?: string }): JSX.Element {
+export function FloatingToolbarShell({ ariaLabel, children, visible = true, className, keepAboveNode }: {
+  ariaLabel: string; children: React.ReactNode; visible?: boolean; className?: string; keepAboveNode?: boolean
+}): JSX.Element {
   const performanceMode = useCanvasPerformanceStore((state) => state.enabled)
   const reducedMotion = useReducedMotion()
   // Keep compensating for canvas zoom until the exit fade unmounts the toolbar.
@@ -62,11 +71,8 @@ export function FloatingToolbarShell({ ariaLabel, children, visible = true, clas
     let shiftY = 0
     if (stage && node.bottom > stage.top && node.top < stage.bottom && node.right > stage.left && node.left < stage.right) {
       let topLimit = stage.top + 8
-      for (const control of stageElement?.parentElement?.children ?? []) {
-        if (!control.matches('.canvas-scene-switcher, .canvas-category-navigation')) continue
-        const rect = control.getBoundingClientRect()
-        if (clamped < rect.right && clamped + width > rect.left) topLimit = Math.max(topLimit, rect.bottom + 6)
-      }
+      const strip = categoryStrip(stageElement)?.getBoundingClientRect()
+      if (strip && clamped < strip.right && clamped + width > strip.left) topLimit = Math.max(topLimit, strip.bottom + 6)
       shiftY = Math.max(0, Math.min(topLimit, stage.bottom - toolbar.offsetHeight - 8) - top)
       // The first row may share a screen-space band with its group title.
       // Only measure the selected member's ancestors, never all canvas labels.
@@ -91,10 +97,12 @@ export function FloatingToolbarShell({ ariaLabel, children, visible = true, clas
         }
         shiftY = (above >= topLimit ? above : below) - top
       }
+      // When a short strip shows a report, a wrapped, top-clamped toolbar can mask all of its actions.
+      if (keepAboveNode) shiftY = Math.min(shiftY, node.top - top - toolbar.offsetHeight - 6)
     }
     toolbar.style.setProperty('--node-toolbar-offset', Math.round(clamped - left) / safeCanvasZoom + 'px, ' + Math.round(shiftY) / safeCanvasZoom + 'px')
     alignOpenToolbarMenu(toolbar, clamped, start, end, stage)
-  }, [visible, safeCanvasZoom, groups])
+  }, [visible, safeCanvasZoom, groups, keepAboveNode])
   React.useLayoutEffect(align, [align, canvasZoom, canvasOffset])
   React.useLayoutEffect(() => {
     const toolbar = ref.current
@@ -107,6 +115,8 @@ export function FloatingToolbarShell({ ariaLabel, children, visible = true, clas
     const stage = toolbar.closest('.generation-canvas-v2__stage')
     if (stage) {
       observer.observe(stage)
+      const strip = categoryStrip(stage)
+      if (strip) observer.observe(strip)
       mutations.observe(stage, { attributes: true, attributeFilter: ['data-dragging'] })
     }
     window.addEventListener('resize', align)

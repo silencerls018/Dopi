@@ -21,6 +21,10 @@ export function automaticImageModeChangeEvents(before: readonly GenerationCanvas
   })
 }
 
+function hasUpload(value: unknown) {
+  return Array.isArray(value) ? value.some(Boolean) : typeof value === 'string' && !!value.trim()
+}
+
 /** Reconcile only on reference/graph mutations, never on selection, zoom or pan. */
 export function reconcileAutomaticImageModes(nodes: GenerationCanvasNode[], edges: GenerationCanvasEdge[]): void {
   const sources = new Map(nodes.map(node => [node.id, referenceAssetKindForNode(node)]))
@@ -42,10 +46,11 @@ export function reconcileAutomaticImageModes(nodes: GenerationCanvasNode[], edge
     if (!text || !edit) continue
     const meta = node.meta || {}
     const local = (Array.isArray(meta.referenceImageUrls) && meta.referenceImageUrls.some(Boolean)) || Boolean(meta.firstFrameUrl)
-      || (node.kind === 'video' && (mediaTargets.has(node.id) || meta.referenceImageUrl || meta.first_frame_url || meta.firstFrameRef ||
-        meta.firstFrameReference || node.references?.length || (node.prompt?.includes('@[asset:') && videoPromptReferenceMedia(node.prompt).length) ||
-        [meta.referenceImages, meta.referenceVideoUrls, meta.referenceAudioUrls, meta.upstreamResultUrls]
-          .some(values => Array.isArray(values) ? values.some(Boolean) : typeof values === 'string' && values.trim())))
+      || (archetype.automaticReferenceModeId && (node.references?.length ||
+        [meta.referenceImageUrl, meta.referenceImages, meta.upstreamResultUrls].some(hasUpload)))
+      || (node.kind === 'video' && (mediaTargets.has(node.id) || meta.first_frame_url || meta.firstFrameRef ||
+        meta.firstFrameReference || (node.prompt?.includes('@[asset:') && videoPromptReferenceMedia(node.prompt).length) ||
+        [meta.referenceVideoUrls, meta.referenceAudioUrls].some(hasUpload)))
     const next = targets.has(node.id) || local ? edit : text
     if (currentArchetypeMode(archetype, meta)?.id !== next.id) node.meta = applyArchetypeModeSwitch(meta, archetype, next.id)
   }

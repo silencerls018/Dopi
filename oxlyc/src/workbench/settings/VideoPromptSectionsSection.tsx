@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next'
 import {
   createVideoPromptSectionRule, defaultVideoPromptSectionRules, normalizeVideoPromptTitle, readVideoPromptSectionRules,
   setVideoPromptSectionRules, useVideoPromptSectionRules, videoPromptSectionDarkColor, videoPromptSectionSubtreeIds,
-  VIDEO_PROMPT_SECTION_COLORS, type PromptSectionFormat, type VideoPromptSectionRule,
+  VIDEO_PROMPT_SECTION_COLORS, type VideoPromptSectionRule,
 } from '../common/videoPromptSectionPreference'
 import './videoPromptSectionsSettings.css'
 
@@ -54,30 +54,14 @@ function AddSection({ parent, depth, onAdd, onCancel }: {
 
 export function VideoPromptSectionsSection(): JSX.Element {
   const { t } = useTranslation()
-  const [format, setFormat] = React.useState<PromptSectionFormat>('compact')
-  return <section className="prompt-sections" aria-label={t('settings.promptSections.title')}>
-    <div className="prompt-sections__format-bar">
-      <h2 className="prompt-sections__heading">{t('settings.promptSections.title')}</h2>
-      <select className="prompt-sections__button" aria-label={t('settings.promptSections.format')} value={format}
-        onChange={event => setFormat(event.currentTarget.value as PromptSectionFormat)}>
-        <option value="compact">{t('settings.promptSections.compact')}</option>
-        <option value="legacy">{t('settings.promptSections.legacy')}</option>
-      </select>
-    </div>
-    <SectionTree key={format} format={format} />
-  </section>
-}
-
-function SectionTree({ format }: { format: PromptSectionFormat }): JSX.Element {
-  const { t } = useTranslation()
-  const rules = useVideoPromptSectionRules(format)
-  const [selectedId, setSelectedId] = React.useState<string | null>(() => rules.find(rule => rule.tone === 'lens')?.id ?? rules[0]?.id ?? null)
-  const [collapsed, setCollapsed] = React.useState(new Set(['prompt-section-0']))
+  const rules = useVideoPromptSectionRules()
+  const [selectedId, setSelectedId] = React.useState<string | null>(() => rules[0]?.id ?? null)
+  const [collapsed, setCollapsed] = React.useState(() => new Set<string>())
   const [pending, setPending] = React.useState<{ parentId: string | null } | null>(null)
   const [colorOpen, setColorOpen] = React.useState(false)
   const [history, setHistory] = React.useState<Snapshot[]>([])
   const [message, setMessage] = React.useState<{ key: string; title?: string; count?: number; error?: boolean }>({ key: 'saved' })
-  const sectionRef = React.useRef<HTMLDivElement>(null)
+  const sectionRef = React.useRef<HTMLElement>(null)
   const focusAdded = React.useRef<string | null>(null)
   React.useLayoutEffect(() => {
     if (!focusAdded.current) return
@@ -94,12 +78,12 @@ function SectionTree({ format }: { format: PromptSectionFormat }): JSX.Element {
   }, [rules])
 
   const save = (next: VideoPromptSectionRule[]) => {
-    setHistory(previous => [...previous.slice(-29), { rules: readVideoPromptSectionRules(format), selected: selectedId, collapsed: new Set(collapsed) }])
-    setVideoPromptSectionRules(next, format)
+    setHistory(previous => [...previous.slice(-29), { rules: readVideoPromptSectionRules(), selected: selectedId, collapsed: new Set(collapsed) }])
+    setVideoPromptSectionRules(next)
   }
   const validateTitle = (title: string, parentId: string | null, id?: string): boolean => {
     if (!title) { setMessage({ key: 'titleRequired', error: true }); return false }
-    if (readVideoPromptSectionRules(format).some(rule => rule.id !== id && rule.parentId === parentId && normalizeVideoPromptTitle(rule.title) === normalizeVideoPromptTitle(title))) {
+    if (readVideoPromptSectionRules().some(rule => rule.id !== id && rule.parentId === parentId && normalizeVideoPromptTitle(rule.title) === normalizeVideoPromptTitle(title))) {
       setMessage({ key: 'duplicate', error: true }); return false
     }
     return true
@@ -110,7 +94,7 @@ function SectionTree({ format }: { format: PromptSectionFormat }): JSX.Element {
   }
   const add = (title: string): boolean => {
     if (!pending || !validateTitle(title, pending.parentId)) return false
-    const current = readVideoPromptSectionRules(format)
+    const current = readVideoPromptSectionRules()
     if (pending.parentId && !current.some(rule => rule.id === pending.parentId)) { setPending(null); return false }
     const rule = createVideoPromptSectionRule(title, pending.parentId)
     rule.color = VIDEO_PROMPT_SECTION_COLORS[current.length % VIDEO_PROMPT_SECTION_COLORS.length]
@@ -120,7 +104,7 @@ function SectionTree({ format }: { format: PromptSectionFormat }): JSX.Element {
   }
   const remove = () => {
     if (!selected) return
-    const current = readVideoPromptSectionRules(format)
+    const current = readVideoPromptSectionRules()
     const removed = videoPromptSectionSubtreeIds(current, selected.id)
     const next = current.filter(rule => !removed.has(rule.id))
     save(next); setSelectedId(selected.parentId ?? next[0]?.id ?? null); setPending(null); setColorOpen(false)
@@ -128,7 +112,7 @@ function SectionTree({ format }: { format: PromptSectionFormat }): JSX.Element {
   }
   const setColor = (color: string) => {
     if (!selected || color === selected.color) return
-    save(readVideoPromptSectionRules(format).map(rule => rule.id === selected.id ? { ...rule, color, darkColor: videoPromptSectionDarkColor(color) } : rule))
+    save(readVideoPromptSectionRules().map(rule => rule.id === selected.id ? { ...rule, color, darkColor: videoPromptSectionDarkColor(color) } : rule))
     setMessage({ key: 'colorChanged', title: selected.title })
   }
   const renderNode = (rule: VideoPromptSectionRule, depth: number): JSX.Element => <div key={rule.id} className="prompt-sections__node" data-section-node={rule.id}>
@@ -150,14 +134,14 @@ function SectionTree({ format }: { format: PromptSectionFormat }): JSX.Element {
       <SectionTitle rule={rule} onSelect={() => { setSelectedId(rule.id); setColorOpen(false) }} onRename={title => {
         if (title === rule.title) return true
         if (!validateTitle(title, rule.parentId, rule.id)) return false
-        save(readVideoPromptSectionRules(format).map(item => item.id === rule.id ? { ...item, title } : item))
+        save(readVideoPromptSectionRules().map(item => item.id === rule.id ? { ...item, title } : item))
         setMessage({ key: 'renamed', title }); return true
       }} />
       <button type="button" role="switch" className="prompt-sections__default" aria-checked={!rule.defaultCollapsed}
         aria-label={t('settings.promptSections.defaultExpandedFor', { title: rule.title })}
         title={t(`settings.promptSections.${rule.defaultCollapsed ? 'setDefaultExpanded' : 'setDefaultCollapsed'}`)}
         onClick={() => {
-          save(readVideoPromptSectionRules(format).map(item => item.id === rule.id ? { ...item, defaultCollapsed: !item.defaultCollapsed } : item))
+          save(readVideoPromptSectionRules().map(item => item.id === rule.id ? { ...item, defaultCollapsed: !item.defaultCollapsed } : item))
           setSelectedId(rule.id); setColorOpen(false); setMessage({ key: rule.defaultCollapsed ? 'nowDefaultExpanded' : 'nowDefaultCollapsed', title: rule.title })
         }}>
         <span className="prompt-sections__default-track" aria-hidden="true" />
@@ -172,19 +156,22 @@ function SectionTree({ format }: { format: PromptSectionFormat }): JSX.Element {
     </div> : null}
   </div>
 
-  return <div ref={sectionRef}>
+  return <section ref={sectionRef} className="prompt-sections" aria-label={t('settings.promptSections.title')}>
+    <h2 className="prompt-sections__heading">{t('settings.promptSections.title')}</h2>
     <div className="prompt-sections__toolbar">
       <button type="button" className="prompt-sections__button prompt-sections__button--primary" onClick={() => beginAdd(null)}><IconPlus size={14} aria-hidden="true" />{t('settings.promptSections.add')}</button>
       <button type="button" className="prompt-sections__button" disabled={!selected} onClick={remove}><IconTrash size={14} aria-hidden="true" />{t('settings.promptSections.remove')}</button>
       <button type="button" className="prompt-sections__button" disabled={!selected} aria-expanded={colorOpen} onClick={() => { setColorOpen(!colorOpen); setPending(null) }}><IconPalette size={14} aria-hidden="true" />{t('settings.promptSections.color')}</button>
       <span className="prompt-sections__spacer" />
       <button type="button" className="prompt-sections__button" onClick={() => {
-        save(defaultVideoPromptSectionRules(format)); setSelectedId(format === 'legacy' ? 'prompt-section-8' : 'prompt-section-shots'); setCollapsed(new Set(['prompt-section-0'])); setPending(null); setColorOpen(false); setMessage({ key: 'restored' })
+        save(defaultVideoPromptSectionRules())
+        setSelectedId('prompt-section-shots'); setCollapsed(new Set())
+        setPending(null); setColorOpen(false); setMessage({ key: 'restored' })
       }}><IconRotate size={14} aria-hidden="true" />{t('settings.promptSections.restore')}</button>
       <button type="button" className="prompt-sections__button" disabled={!history.length} onClick={() => {
         const last = history[history.length - 1]
         if (!last) return
-        setVideoPromptSectionRules(last.rules, format); setSelectedId(last.selected); setCollapsed(last.collapsed); setHistory(history.slice(0, -1))
+        setVideoPromptSectionRules(last.rules); setSelectedId(last.selected); setCollapsed(last.collapsed); setHistory(history.slice(0, -1))
         setPending(null); setColorOpen(false); setMessage({ key: 'undone' })
       }}><IconArrowBackUp size={14} aria-hidden="true" />{t('settings.promptSections.undo')}</button>
     </div>
@@ -205,5 +192,5 @@ function SectionTree({ format }: { format: PromptSectionFormat }): JSX.Element {
       <span>{selected ? t('settings.promptSections.selected', { title: selected.title }) : t('settings.promptSections.unselected')}</span>
       <span role={message.error ? 'alert' : 'status'}>{t(`settings.promptSections.${message.key}`, { title: message.title, count: message.count })}</span>
     </footer>
-  </div>
+  </section>
 }

@@ -15,7 +15,7 @@ import {
 } from '../../assets/assetLibraryDrag'
 import { attachDroppedMedia } from '../adapters/attachDroppedMedia'
 import { getDesktopBridge } from '../../../desktop/bridge'
-import { currentImportTarget, importLocalMediaFilesToGenerationCanvas } from '../adapters/assetImportAdapter'
+import { currentImportTarget, importLocalMediaFilesToGenerationCanvas, type CanvasMediaImportOptions } from '../adapters/assetImportAdapter'
 import { getGenerationNodeDefaultSize } from '../model/generationNodeKinds'
 import { dropKindFromFile } from '../model/nodeAssetDrop'
 import { useGenerationCanvasStore } from '../store/generationCanvasStore'
@@ -33,6 +33,18 @@ export type CanvasStageDropContext = {
   offset: { x: number; y: number }
   zoom: number
   activeCategoryId?: string
+  mediaImport?: CanvasMediaImportOptions
+}
+
+function revealDroppedReferences(ctx: CanvasStageDropContext, ids: string[], copies: (Promise<void> | undefined)[]) {
+  const notify = ctx.mediaImport?.onMediaImported
+  if (!notify) return
+  const target = currentImportTarget()
+  void Promise.all(copies).then(() => {
+    if (!target.isCurrent()) return
+    const successful = ids.filter(id => target.readNode(id)?.status === 'success')
+    if (successful.length) notify(successful)
+  })
 }
 
 function clampNodePos(value: number): number {
@@ -187,8 +199,9 @@ export function handleCanvasStageDrop(event: DragEvent<HTMLDivElement>, ctx: Can
       categoryId: ctx.activeCategoryId,
     })
     const result = { id: `workspace-${node.id}-${Date.now()}`, type: kind, url, createdAt: Date.now() }
-    attachDroppedMedia(node, result, { source: 'workspace-file', fileName: workspaceDrag.name,
+    const copy = attachDroppedMedia(node, result, { source: 'workspace-file', fileName: workspaceDrag.name,
       workspaceRelativePath: workspaceDrag.relativePath })
+    revealDroppedReferences(ctx, [node.id], [copy])
     return
   }
 
@@ -213,7 +226,7 @@ export function handleCanvasStageDrop(event: DragEvent<HTMLDivElement>, ctx: Can
       meta: { visualTag: item.semanticTag, audioTag: item.audioTag },
     })), store.nodes, { anchor: anchoredPosition, groups: store.groups })
     const nodeIds: string[] = []
-    assetDragItems.forEach((assetDrag, index) => {
+    const copies = assetDragItems.map((assetDrag, index) => {
       const nodeKind = assetDrag.kind === 'audio' ? 'audio' : 'asset'
       const node = store.addNode({
         kind: nodeKind,
@@ -234,12 +247,13 @@ export function handleCanvasStageDrop(event: DragEvent<HTMLDivElement>, ctx: Can
         assetDrag.origin.source === 'project'
           ? { source: 'workspace-file', fileName: assetDrag.name, workspaceRelativePath: assetDrag.origin.relativePath }
           : { source: 'asset-library', fileName: assetDrag.name, referencedNodeId: assetDrag.origin.nodeId }
-      attachDroppedMedia(node, result, { ...originMeta,
+      nodeIds.push(node.id)
+      return attachDroppedMedia(node, result, { ...originMeta,
         ...(assetDrag.semanticTag ? { visualTag: assetDrag.semanticTag } : {}),
         ...(assetDrag.audioTag ? { audioTag: assetDrag.audioTag } : {}) })
-      nodeIds.push(node.id)
     })
     nodeIds.forEach((nodeId, index) => store.selectNode(nodeId, index > 0))
+    revealDroppedReferences(ctx, nodeIds, copies)
     return
   }
 
@@ -269,10 +283,11 @@ export function handleCanvasStageDrop(event: DragEvent<HTMLDivElement>, ctx: Can
   void (async () => {
     if (files.length) {
       try {
-        const result = await importLocalMediaFilesToGenerationCanvas(files, placement)
+        const result = await importLocalMediaFilesToGenerationCanvas(files, { ...placement, ...ctx.mediaImport })
+        if (!target.isCurrent()) return
         const notes: string[] = []
-        if (result.skippedTooLargeCount > 0) notes.push(`${result.skippedTooLargeCount} 个文件过大`)
-        if (result.failedCount > 0) notes.push(`${result.failedCount} 个导入失败`)
+        if (result.skippedTooLargeCount > 0) notes.push(i18n.t('generationCommon.canvas.importSkippedTooLarge', { count: result.skippedTooLargeCount }))
+        if (result.failedCount > 0) notes.push(i18n.t('generationCommon.canvas.importFailed', { count: result.failedCount }))
         if (notes.length) toast(notes.join('；'), result.failedCount > 0 ? 'error' : 'info')
       } catch {
         toast(i18n.t('generationCommon.canvas.importFailed', { count: files.length }), 'error')

@@ -35,6 +35,17 @@ describe('toCatalogModelOptions — 同名 modelKey 跨厂商不互吞', () => {
   })
 })
 
+it('shows readable ElevenLabs music versions without modifying request IDs or custom names', () => {
+  const [music, custom, other] = toCatalogModelOptions([
+    dto('music_v2_5', 'elevenlabs', '配乐 · music_v2_5'),
+    dto('music_v2', 'elevenlabs', '原声配乐'),
+    dto('music_v2_5', 'other'),
+  ])
+  expect(music).toMatchObject({ label: '配乐 · Music v2.5', value: 'music_v2_5', modelKey: 'music_v2_5' })
+  expect(custom.label).toBe('原声配乐')
+  expect(other.label).toBe('music_v2_5')
+})
+
 describe('findModelOptionByIdentifier — vendor 二次寻址', () => {
   const options = toCatalogModelOptions([dto('gpt-image-2', 'relay-b'), dto('gpt-image-2', 'relay-a')])
 

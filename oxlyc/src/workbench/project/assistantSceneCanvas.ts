@@ -1,4 +1,4 @@
-import { invalidFilenameCharacter } from '../../../electron/shared/textCharacters'
+import { validCanvasName } from './validCanvasName'
 import type { SceneCanvasRequest } from '../../../electron/shared/sceneCanvasTool'
 import { listSceneCanvasNodes } from './sceneCanvasDirectory'
 import { deferredShotVideoIntent, deferredShotVideoReceipt, shotCueWriteBlockReason, shotWriteBlockedReceipt } from '../../../electron/shared/shotCueWriteBlockReason'
@@ -39,9 +39,8 @@ export function findScene(entries: ProjectGenerationCanvasEntry[], name: string)
   return matches[0]
 }
 
-function newScene(name: string): ProjectGenerationCanvasEntry {
-  if (name.length > 90 || invalidFilenameCharacter.test(name) || /[. ]$|\s{2}/.test(name)
-    || /^(?:canvas-|\.oxlyc$|assets$|exports$|(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$))/i.test(name))
+export function newScene(name: string): ProjectGenerationCanvasEntry {
+  if (!validCanvasName(name))
     throw new Error('请输入有效场次名称，例如 1-3。')
   const now = Date.now()
   return { id: 'canvas-' + crypto.randomUUID(), name, createdAt: now, updatedAt: now, snapshot: createDefaultGenerationCanvasSnapshot() }
@@ -273,8 +272,11 @@ export function applyAssistantSceneRequest(projectId: string, expectedCanvasId: 
   }
   for (const [index, node] of nodes.entries()) {
     if (!placed.has(node.id) || node.kind !== 'video' || !node.prompt || !hasVideoAssetSection(node.prompt)) continue
+    // Retrying an already placed shot must not rebind or rewrite its current, possibly user-edited text.
+    if (node.meta?.sceneDraftKey && !newDraftIds.has(node.id) && !moving.has(node.id)) continue
     const resolved = resolveVideoAssetPrompt({ prompt: node.prompt, bindings: node.meta?.videoAssetBindings,
-      pendingChoices: node.meta?.magicReferencePendingChoices, projectId }, assets, target.name, target.id)
+      pendingChoices: node.meta?.magicReferencePendingChoices, projectId }, assets, target.name, target.id,
+      newDraftIds.has(node.id) ? 'draft' : 'strict')
     if (resolved.prompt === node.prompt && (!resolved.meta.verifyVideoCardMentions || node.meta?.verifyVideoCardMentions === true)
       && (!resolved.meta.videoAssetBindings || JSON.stringify(resolved.meta.videoAssetBindings) === JSON.stringify(node.meta?.videoAssetBindings))) continue
     if (node.locked || ['running', 'queued', 'recoverable'].includes(node.status || '')) throw new Error('镜头已锁定或仍在生成，请稍后校对素材：' + node.title)

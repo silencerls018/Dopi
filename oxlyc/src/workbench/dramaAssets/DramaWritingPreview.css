@@ -23,10 +23,10 @@
 }
 .drama-writing-field-heading label { font-weight: 600; }
 .drama-workspace .drama-writing-field-heading button {
-  margin-inline-start: auto;
   padding: 2px 8px;
   font-size: 12px;
 }
+.drama-workspace .drama-writing-field-heading button:first-of-type { margin-inline-start: auto; }
 .drama-workspace .drama-writing-field textarea {
   display: block;
   width: 100%;

@@ -82,6 +82,21 @@ describe('删除全剧资产', () => {
     }
   })
 
+  it('clears only drafts belonging to the deleted portrait and its re-linked looks', () => {
+    const base = addManualAsset(importDramaMasterTable(raw), { category: 'character', name: '林岚' }, [], '')
+    const look = addManualAsset(base.library, { category: 'character', name: '林岚（雨中）',
+      variant: '雨中', lookOfId: base.assetId, lookKind: 'outfit' }, [], '灰色风衣')
+    const other = addManualAsset(look.library, { category: 'character', name: '周宁' }, [], '')
+    const doc = setup(other.library)
+    doc.generationTextDrafts = Object.fromEntries(doc.library.assets.map(asset => [asset.id, {
+      subjectId: asset.subjectId, direction: asset.id === other.assetId ? '' : '穿高跟鞋',
+    }]))
+    const erased = removeLibraryAssets(doc, [base.assetId])
+    expect(erased.generationTextDrafts).toEqual({ [other.assetId]: doc.generationTextDrafts[other.assetId] })
+    expect(doc.generationTextDrafts[look.assetId].direction).toBe('穿高跟鞋')
+    expect(erased.library.assets.find(a => a.id === look.assetId)?.prompt).toBe('灰色风衣')
+  })
+
   it('drops a generated edit instruction that now has no image but preserves hand-entered text', () => {
     const original = addManualAsset(importDramaMasterTable(raw), { category: 'scene', name: '车站' }, [], '')
     const item = { category: 'scene', name: '车站（夜）', lookOfId: original.assetId, variant: '夜', lookKind: 'state' } as const
@@ -134,6 +149,12 @@ describe('删除全剧资产', () => {
     expect(erased.preparedImageWriting).toEqual({ [keep]: writing })
     expect(erased.preparedImageWritingBySkill).toEqual({ [keep]: { '': writing } })
     expect(erased.pendingImageWriting).toBeUndefined()
+    const otherPreview = { id: 'other', context: { ...doc.pendingImageWriting.context, ids: [keep], initialIds: [keep] } }
+    const pinned = { id: 'pinned', context: { ...otherPreview.context,
+      referenceOverrides: { [keep]: { image, sourceId: id, sourceName: target.name } } } }
+    const multi = removeLibraryAssets({ ...doc, additionalImageWritings: [pinned, otherPreview] }, [id])
+    expect(multi.pendingImageWriting).toEqual(otherPreview)
+    expect(multi.additionalImageWritings).toBeUndefined()
     expect(erased.generationBatches?.b).toMatchObject({ total: 1, remaining: [keep], reviewReferences: [keep],
       writing: { [keep]: writing }, settings: { referenceOverrides: {}, pauseForLead: false, regenerateIds: [keep] } })
     expect(erased.generationBatches?.b.settings.leadId).toBeUndefined()

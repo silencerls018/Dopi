@@ -4,6 +4,11 @@ export const SELECTION_FOCUS_MODES = ['dots', 'mono', 'blur', 'link', 'depth', '
 export type SelectionFocusMode = typeof SELECTION_FOCUS_MODES[number]
 export const DEFAULT_SELECTION_FOCUS_MODE: SelectionFocusMode = 'dots'
 
+// Keep dots at the same apparent size across independently zoomed canvases.
+export function selectionDotSize(mode: SelectionFocusMode, zoom: number) {
+  return mode === 'dots' ? `${4 / Math.max(.25, zoom)}px` : undefined
+}
+
 const storageKey = 'oxlyc.selection-focus.v1'
 const listeners = new Set<() => void>()
 let sessionOverride: SelectionFocusMode | undefined

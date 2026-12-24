@@ -3,6 +3,7 @@ import { IconCheck, IconTrash, IconUpload } from '@tabler/icons-react'
 import { useTranslation } from 'react-i18next'
 import { cn } from '../../utils/cn'
 import {
+  CANVAS_CURSOR_COLLECTIONS,
   CANVAS_CURSOR_PRESETS,
   removeCustomCanvasCursor,
   resolveCanvasCursorCss,
@@ -12,6 +13,7 @@ import {
   useCustomCanvasCursor,
 } from '../generationCanvas/components/canvasCursorPreference'
 import { CanvasCursorCard } from './CanvasCursorCard'
+import './canvasCursorGallery.css'
 
 const MAX_SOURCE_BYTES = 5 * 1024 * 1024
 const NORMALIZED_SIZE = 64
@@ -60,6 +62,15 @@ export function CanvasCursorSection(): JSX.Element {
   const customCursor = useCustomCanvasCursor()
   const inputRef = React.useRef<HTMLInputElement>(null)
   const [error, setError] = React.useState('')
+  const familyName = React.useId()
+  const activePreset = CANVAS_CURSOR_PRESETS.find(preset => preset.id === selected)
+  // Only picking a cursor changes the saved preference. Browsing collections is a preview.
+  const [collection, setCollection] = React.useState(() =>
+    CANVAS_CURSOR_COLLECTIONS.find(group => group.id === activePreset?.collection) ?? CANVAS_CURSOR_COLLECTIONS[0],
+  )
+  const activeName = activePreset
+    ? t(`settings.general.canvasCursorPresets.${activePreset.id}`)
+    : t('settings.general.canvasCursorCustom')
 
   const upload = async (file: File) => {
     setError('')
@@ -72,12 +83,39 @@ export function CanvasCursorSection(): JSX.Element {
 
   return (
     <div data-canvas-cursor-settings className="mt-5 border-t border-oxlyc-line pt-4">
-      <h3 className="mb-1.5 text-body-sm font-medium text-oxlyc-ink">{t('settings.general.canvasCursor')}</h3>
+      <div className="mb-1.5 flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
+        <h3 className="flex items-center gap-2 text-body-sm font-medium text-oxlyc-ink">
+          {t('settings.general.canvasCursor')}
+          <span className="text-caption font-normal text-oxlyc-ink-60">
+            {t('settings.general.canvasCursorCount', { total: CANVAS_CURSOR_PRESETS.length })}
+          </span>
+        </h3>
+        <div className="flex items-center gap-1.5 text-caption text-oxlyc-ink-60" role="status">
+          {t('settings.general.canvasCursorActive')}
+          <img className="size-5 object-contain" src={activePreset?.preview ?? customCursor ?? undefined} alt="" draggable={false} />
+          <span className="font-medium text-oxlyc-ink">{activeName}</span>
+        </div>
+      </div>
       <div className="mb-3 text-caption leading-relaxed text-oxlyc-ink-60">
         {t('settings.general.canvasCursorHint')}
       </div>
-      <div className="grid grid-cols-2 gap-2 min-[680px]:grid-cols-3 min-[820px]:grid-cols-4 min-[1040px]:grid-cols-6">
-        {CANVAS_CURSOR_PRESETS.map((option) => (
+      <div className="cursor-collections text-caption" role="radiogroup" aria-label={t('settings.general.canvasCursorStyle')}>
+        {CANVAS_CURSOR_COLLECTIONS.map(group => (
+          <label key={group.id}>
+            <input
+              type="radio"
+              name={familyName}
+              value={group.id}
+              checked={collection === group}
+              onChange={() => setCollection(group)}
+            />
+            <img src={group.cover} alt="" draggable={false} />
+            {t(`settings.general.canvasCursorStyles.${group.id}`)}
+          </label>
+        ))}
+      </div>
+      <div className="cursor-gallery" data-cursor-collection={collection.id}>
+        {collection.presets.map((option) => (
           <CanvasCursorCard key={option.id} option={option} active={selected === option.id} />
         ))}
       </div>

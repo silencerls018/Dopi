@@ -16,6 +16,7 @@ import { archetypeForNode, referenceAssetKindForNode, SLOT_ACCEPTS, type Referen
 import { sortEdgesByOrder } from '../model/graphOps'
 import { asUrl, findNodeResultUrl, resolveReferenceUrl } from './referenceUrl'
 import { getGenerationReferenceNodeIndex } from './generationReferenceIndex'
+import { orderMusicVideos } from './musicVideoSequence'
 import { promptMediaEdgeInputs } from '../../../../electron/shared/promptMediaEdges'
 import { videoPromptReferenceMedia } from '../../../../electron/shared/drama/videoCardSubmission'
 
@@ -84,7 +85,8 @@ export function resolveReferenceSlots(
   if (!archetype) return []
   const meta = (target.meta || {}) as Record<string, unknown>
   const mode = referenceInputMode(archetype, meta)
-  const automaticVideo = archetype.kind === 'video' && mode.id === archetype.automaticReferenceModeId
+  const automatic = mode.id === archetype.automaticReferenceModeId
+  const automaticVideo = automatic && archetype.kind === 'video'
   const slots = mode.slots
   if (slots.length === 0) return []
   // 有独立「首尾帧」模式的模型（如 APIMart Seedance）切到**单图生视频**后，首尾帧模式遗留的
@@ -131,14 +133,17 @@ export function resolveReferenceSlots(
     if (!source) continue
     const assetKind = referenceAssetKindForNode(source)
     if (!assetKind) continue
-    const assignment = assignEdgeToSlot(edge.mode, assetKind, slots)
-    if (!assignment) continue
+    // Switching models does not turn an explicit tail-frame relay into an upload of the entire movie.
+    const frameRelay = automaticVideo && assetKind === 'video' && edge.mode === 'first_frame'
+    const assignment = frameRelay ? { slotIndex: slots.findIndex(slot => slot.kind === 'image_ref') }
+      : assignEdgeToSlot(edge.mode, assetKind, slots)
+    if (!assignment || assignment.slotIndex < 0) continue
     const slot = slots[assignment.slotIndex]
     if (linked.diagramEdgeIds.has(edge.id) && (slot.kind !== 'image_ref' || mode.intent === 'single' || mode.intent === 'firstlast')) continue
     // 待抽帧接力判据必须按**媒体类型**（assetKind，line 110 已按 result.type 算），不能按 source.kind：
     // 导入的视频素材 kind='asset'（图/视频同种类），按 kind 判会漏判 → 视频 URL 落 first_frame 图槽
     // 渲染成 <img src=video.mp4> 加载失败（与「导入视频当参考被判成图」同一根因，只是换到 i2v 单首帧入口）。
-    const isRelay = slot.kind === 'first_frame' && assetKind === 'video'
+    const isRelay = frameRelay || (slot.kind === 'first_frame' && assetKind === 'video')
     const rawUrl = findNodeResultUrl(nodesById, edge.source)
     const status: ReferenceFillStatus = isRelay ? 'pending-extraction' : rawUrl ? 'resolved' : 'pending-generation'
     placeAt(assignment.slotIndex, {
@@ -150,11 +155,11 @@ export function resolveReferenceSlots(
   }
 
   // 2) 上传：meta 里手动放的值（无源节点），填剩余空位。
-  // Old projects also stored files directly on the node. Show them in the
-  // same media slots and order as the submission resolver so they can be removed.
-  if (automaticVideo) {
-    const first = asUrl(meta.firstFrameUrl) || asUrl(meta.first_frame_url) ||
-      resolveReferenceUrl(nodesById, meta.firstFrameRef) || resolveReferenceUrl(nodesById, meta.firstFrameReference)
+  // Single-image controls also store files directly on the node. Keep them
+  // visible and removable when switching to an automatic image or video model.
+  if (automatic) {
+    const first = automaticVideo && (asUrl(meta.firstFrameUrl) || asUrl(meta.first_frame_url) ||
+      resolveReferenceUrl(nodesById, meta.firstFrameRef) || resolveReferenceUrl(nodesById, meta.firstFrameReference))
     const saved = [...(target.references ?? []).map(ref => resolveReferenceUrl(nodesById, ref)),
       ...[meta.referenceImages, meta.upstreamResultUrls].flatMap(value => Array.isArray(value) ? value : [value]),
       first].map(asUrl).filter(Boolean)
@@ -172,7 +177,7 @@ export function resolveReferenceSlots(
     const uploads = storage.isArray
       ? (Array.isArray(raw) ? raw : [])
       : [raw]
-    const files = automaticVideo && slot.kind === 'image_ref' ? [...uploads, meta.referenceImageUrl] : uploads
+    const files = automatic && slot.kind === 'image_ref' ? [...uploads, meta.referenceImageUrl] : uploads
     for (const value of files) {
       const url = asUrl(value)
       if (!url) continue
@@ -199,9 +204,10 @@ export function resolveReferenceSlots(
     label: slot.label,
     min: slot.min,
     max: remainingLimit(slot),
-    numbered: Boolean(slot.characterIndexed),
+    numbered: slot.numbered ?? Boolean(slot.characterIndexed),
     accept: SLOT_ACCEPTS[slot.kind],
-    fills: positionsBySlot[slotIndex].filter((cell): cell is ReferenceFill => cell !== null),
+    fills: orderMusicVideos(positionsBySlot[slotIndex].filter((cell): cell is ReferenceFill => cell !== null),
+      mode.id === 'video_music' && slot.kind === 'video_ref' ? meta.musicVideoOrder : undefined),
   }))
 }
 
@@ -217,11 +223,8 @@ export type ArrayReferenceRemoval =
   | { kind: 'noop' }
 
 /**
- * 地基收口对账（audit 2026-06-16 §1c+§1d）：扫全图，找出「应是边、却以 meta-only 上传形态显示」的
- * 数组参考孤儿——即某节点数组槽里以 `upload` 来源显示的参考，其 URL 其实对应**画布内某节点的产物**
- * （本该建成有序边，却残留在 meta 里，会和未来重连的边重复显示 / 顺序不可控）。连线路径已不再写
- * meta-only（completeNodeConnection 改建有序边）、迁移层把旧 meta 反查建边，故正常态返回空；
- * 非空 = 有路径绕过了「建边」收口（或脏数据），对账如实报，把整类分裂钉在 CI。
+ * 检查本应跟随主结果的参考是否缺少连线。用户手动选择的历史版本按文件引用，
+ * 连线会改用另一个版本，不能把只有历史记录命中的地址当成缺失连线。
  * 同时校验：标 `edge` 来源的 fill 必有真实边（双向不变量）。返回人话偏差列表，喂 reconcileProposal
  * 的 auditOrphanArrayReferences 注入点。
  */
@@ -232,10 +235,10 @@ export function findOrphanArrayReferences(
   const out: Array<{ where: string; field: string; expected: unknown; actual: unknown }> = []
   const nodeList = nodes as GenerationCanvasNode[]
   const edgeList = edges as GenerationCanvasEdge[]
-  // URL → 画布内产出它的源节点 id（与迁移层同口径 providerUrl/url/thumbnailUrl）。
+  // 只索引当前主结果，保留同一结果的本地、远程、预览地址别名。
   const sourceByUrl = new Map<string, string>()
   for (const node of nodeList) {
-    for (const candidate of [node.result?.providerUrl, node.result?.url, node.result?.thumbnailUrl, ...(node.history || []).flatMap((h) => [h.providerUrl, h.url, h.thumbnailUrl])]) {
+    for (const candidate of [node.result?.providerUrl, node.result?.url, node.result?.thumbnailUrl]) {
       const u = asUrl(candidate)
       if (u && !sourceByUrl.has(u)) sourceByUrl.set(u, node.id)
     }

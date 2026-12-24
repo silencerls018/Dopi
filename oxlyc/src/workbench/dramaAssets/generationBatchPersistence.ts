@@ -2,6 +2,7 @@ import { activeDramaGenerationAssets, canRetryDramaAsset, recoverDramaGeneration
 import type { DramaImageWriting } from './generationWriting'
 import type { LibraryDocument, LibrarySession } from './librarySession'
 import { bindDramaImage } from './persistence'
+import { pendingImageWritings, removePendingImageWriting } from './generationPreviewStore'
 
 type ConfirmedOptions = Pick<BatchOptions, 'modelKey' | 'vendor' | 'imageSettings' | 'imagePromptLanguage' |
   'regenerateIds' | 'leadId' | 'pauseForLead' | 'referenceOverrides' | 'outfitReferences' | 'turnaround'>
@@ -67,8 +68,12 @@ export function runPersistentDramaBatch(session: LibrarySession, options: BatchO
           // An explicit retry can change the model or prompt after a confirmed failure.
           next = removeDramaBatchItems(next, saved.id, new Set(overlap))
         }
-        return { ...next, generationBatches: { ...next.generationBatches, [id]: checkpoint },
-          ...(writingPreviewId && doc.pendingImageWriting?.id === writingPreviewId && { pendingImageWriting: undefined }) }
+        if (writingPreviewId) {
+          const submitted = pendingImageWritings(next).find(item => item.id === writingPreviewId)
+          if (!submitted?.ready || submitted.ready.stale) throw new Error('写词预览已更新，请重新核对。')
+          next = removePendingImageWriting(next, writingPreviewId)
+        }
+        return { ...next, generationBatches: { ...next.generationBatches, [id]: checkpoint } }
       })
     },
     onUpdate: (assetId, record) => session.record(assetId, record, id),

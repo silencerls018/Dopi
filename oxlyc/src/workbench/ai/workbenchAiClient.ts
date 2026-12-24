@@ -16,6 +16,7 @@ export type WorkbenchAiRequest = {
   botId?: string
   systemPrompt?: string
   canvasTurnContext?: string
+  canvasSelectionIds?: string[]
   canvasToolMode?: 'agent' | 'refine'
   crewInput?: { label: string; text: string; scope: 'page' | 'script' }
   flowId?: string
@@ -30,6 +31,7 @@ export type WorkbenchAiRequest = {
   canvasSkillId?: string
   assetFeedback?: import('../../../electron/shared/canvasAssetFeedback').AssetFeedbackMode
   assetFeedbackCardId?: string
+  promptEdit?: import('../../../electron/shared/canvasPromptEdit').CanvasPromptEdit
   draftToken?: string
   canvasTurnToken?: string
   /** 待发附件（图片走原生多模态；文件 S4 抽文本）。 */
@@ -55,6 +57,7 @@ function buildWorkbenchAiPayload(input: WorkbenchAiRequest) {
     ...(input.botId ? { botId: input.botId } : {}),
     ...(input.systemPrompt ? { systemPrompt: input.systemPrompt } : {}),
     ...(input.canvasTurnContext ? { canvasTurnContext: input.canvasTurnContext } : {}),
+    ...(input.canvasSelectionIds && { canvasSelectionIds: input.canvasSelectionIds }),
     ...(input.canvasToolMode && { canvasToolMode: input.canvasToolMode }),
     ...(input.crewInput ? { crewInput: input.crewInput } : {}),
     ...(input.flowId ? { canvasFlowId: input.flowId } : {}),
@@ -72,6 +75,7 @@ function buildWorkbenchAiPayload(input: WorkbenchAiRequest) {
     ...(input.canvasSkillId ? { canvasSkillId: input.canvasSkillId } : {}),
     ...(input.assetFeedback && { assetFeedback: input.assetFeedback }),
     ...(input.assetFeedbackCardId && { assetFeedbackCardId: input.assetFeedbackCardId }),
+    ...(input.promptEdit && { promptEdit: input.promptEdit }),
     ...(input.draftToken ? { draftToken: input.draftToken } : {}),
     ...(input.canvasTurnToken ? { canvasTurnToken: input.canvasTurnToken } : {}),
     ...(input.attachments?.length ? { attachments: input.attachments } : {}),

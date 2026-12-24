@@ -50,7 +50,11 @@ describe('video reference directory consumers', () => {
         const sceneLooks = sceneCharacterLooks(cards, 'canvas', scene)
         expect(sceneLooks.get(name)).toEqual(new Set([id]))
         const [intent] = manualReferenceIntents(shot, [shot, local], [], magic(cards, local), sceneLooks, 'p')
-        expect(manualLinkCandidate(intent)?.url).toBe(url)
+        if (category === 'character') {
+          expect(offersReferenceChoice(intent)).toBe(true)
+          expect(intent.candidates[0]).toMatchObject({ url, roleLook: { recommended: true } })
+          expect(intent.candidates.map(row => row.url)).toEqual([url, url === firstUrl ? nextUrl : firstUrl])
+        } else expect(manualLinkCandidate(intent)?.url).toBe(url)
         const catalog = mergeVideoAssetCatalog(cards, [{ id: 'canvas', name: scene, nodes: [local] }])
         const resolve = (tag: string) => resolveVideoAssetPrompt({ prompt: '[素材引用]\n@' + tag + '；' }, catalog, scene, 'canvas')
         expect(resolve(name).meta.videoAssetBindings?.[0].id).toBe(id)
@@ -101,9 +105,10 @@ describe('video reference directory consumers', () => {
         query, currentLabel: () => '', sceneLooks })
       expect(picker.map(row => row.url)).toEqual(urls)
       const [intent] = manualReferenceIntents(shot, [shot], [], magic(cards, shot), sceneLooks, 'p')
-      expect(intent.candidates.map(row => row.url)).toEqual(urls)
-      expect(offersReferenceChoice(intent)).toBe(urls.length > 1)
-      expect(manualLinkCandidate(intent)?.url).toBe(urls.length === 1 ? urls[0] : undefined)
+      // The smart-link button is the explicit way to switch looks. Keep the current scene first.
+      expect(intent.candidates.map(row => row.url)).toEqual(scene === '1-2' ? [nextUrl, firstUrl] : [firstUrl, nextUrl])
+      expect(offersReferenceChoice(intent)).toBe(true)
+      expect(manualLinkCandidate(intent)).toBeUndefined()
     }
     check('1-1', [firstUrl, nextUrl])
     check('1-2', [nextUrl])
@@ -117,7 +122,10 @@ describe('video reference directory consumers', () => {
     const neighbor = { ...old, id: 'another', sourceAssetId: undefined, name: '道具' }
     const assets = dramaReferenceAssets('p', [original, old, neighbor, { ...current, imageUrl: 'oxlyc-local://asset/q/next.png' }])
     const raw: AssetRef = { id: 'file', kind: 'image', name: 'first.png', renderUrl: firstUrl, source: 'project', origin: { source: 'project', projectId: 'p', relativePath: 'first.png' } }
-    expect(withDramaVideoReferences([raw], assets).map(asset => asset.name)).toEqual(['林岚-1', '道具'])
+    const dated = { ...raw, createdAt: '2026-10-20T02:00:00.000Z', updatedAt: '2026-11-11T08:00:00.000Z' }
+    const names = withDramaVideoReferences([dated], assets)
+    expect(names.map(asset => asset.name)).toEqual(['林岚-1', '道具'])
+    expect(names.every(asset => asset.createdAt === dated.createdAt && asset.updatedAt === dated.updatedAt)).toBe(true)
     expect(withDramaVideoReferences([raw], [])).toEqual([raw])
   })
 

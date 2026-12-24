@@ -59,19 +59,20 @@ export function removePanelReference(target: GenerationCanvasNode, nodes: Genera
       patch.meta = meta
     }
   }
-  const automaticVideo = target.kind === 'video' && !!archetypeForNode(target)?.automaticReferenceModeId
-  if (automaticVideo) {
+  const automatic = !!archetypeForNode(target)?.automaticReferenceModeId
+  if (automatic) {
     const index = new Map(nodes.map(n => [n.id, n]))
     const refs = target.references?.filter(ref => resolveReferenceUrl(index, ref) !== url)
     if (refs && refs.length !== target.references?.length) patch.references = refs
-    if (imageSlot) for (const field of ['firstFrameUrl', 'first_frame_url', 'firstFrameRef', 'firstFrameReference', 'referenceImageUrl']) {
+    if (imageSlot) for (const field of ['firstFrameUrl', 'first_frame_url', 'firstFrameRef', 'firstFrameReference',
+      'referenceImageUrl', 'referenceImageRef', 'image_url', 'imageUrl', 'image']) {
       if (resolveReferenceUrl(index, meta[field]) !== url) continue
       delete meta[field]
       patch.meta = meta
     }
   }
-  for (const field of imageSlot || automaticVideo ? [key, 'referenceImages', 'upstreamResultUrls'] : [key]) {
-    if ((automaticVideo || field === key) && meta[field] === url) {
+  for (const field of imageSlot || automatic ? [key, 'referenceImages', 'upstreamResultUrls'] : [key]) {
+    if ((automatic || field === key) && meta[field] === url) {
       delete meta[field]
       patch.meta = meta
     }
@@ -80,6 +81,6 @@ export function removePanelReference(target: GenerationCanvasNode, nodes: Genera
       patch.meta = meta
     }
   }
-  if (!automaticVideo && imageSlot && target.references?.includes(url)) patch.references = target.references.filter(ref => ref !== url)
+  if (!automatic && imageSlot && target.references?.includes(url)) patch.references = target.references.filter(ref => ref !== url)
   return { edgeIds: [...edgeIds], patch }
 }

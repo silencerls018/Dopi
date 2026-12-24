@@ -176,6 +176,21 @@
   pointer-events: none;
   filter: drop-shadow(0 1px 2px var(--audio-halo));
 }
+/* Keep the full waveform visible. Only the center ±7 screen pixels start a
+   mouse seek. The surrounding area belongs to the draggable canvas card. */
+@media (pointer: fine) {
+  [data-audio-node-drag]:not([data-audio-readonly] *) .audio-waveform-track {
+    pointer-events: none;
+  }
+  [data-audio-node-drag]:not([data-audio-readonly] *) .audio-waveform-track::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    margin-block: auto;
+    height: min(100%, calc(14px / var(--audio-canvas-zoom, 1)));
+    pointer-events: auto;
+  }
+}
 .audio-waveform-display { height: 100%; width: 100%; }
 .audio-waveform-track:focus-visible { outline: none; }
 /* Programmatic focus during scrubbing can also match :focus-visible in Chromium. */
@@ -260,7 +275,18 @@
   background: transparent;
   color: var(--oxlyc-ink-40);
 }
-.audio-waveform-player :is(.audio-waveform-mute, .audio-waveform-preview):hover { background: var(--audio-tint); color: var(--oxlyc-ink); }
+.audio-waveform-player .audio-waveform-actions {
+  position: absolute;
+  top: calc(50% - 38px);
+  right: 12px;
+  width: 28px;
+  height: 22px;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--oxlyc-ink-80);
+}
+.audio-waveform-player :is(.audio-waveform-mute, .audio-waveform-preview, .audio-waveform-actions):hover,
+.audio-waveform-player .audio-waveform-actions[aria-expanded=true] { background: var(--audio-tint); color: var(--oxlyc-ink); }
 .audio-waveform-player button:focus-visible { outline: 2px solid var(--oxlyc-focus); outline-offset: 3px; }
 .audio-waveform-player audio { display: none; }
 .audio-waveform-notice {

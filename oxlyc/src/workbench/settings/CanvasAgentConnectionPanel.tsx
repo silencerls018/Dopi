@@ -1,3 +1,5 @@
+import { supportsDoubaoDesktop } from '../../../electron/shared/canvasClientSetup'
+import { getDesktopBridge } from '../../desktop/bridge'
 import { CanvasClientSetupActions, CanvasVersionAction } from './CanvasClientSetupActions'
 import type { CanvasClientSetup } from './useCanvasClientSetup'
 import React from 'react'
@@ -10,6 +12,7 @@ import { canInstallCanvasClient, canvasAgentConnectionState, canvasAgentDownload
 import type { CanvasAgentConnection } from './useCanvasAgentConnections'
 import { NativeMediaSettings } from './NativeMediaSettings'
 import { NativeAccountNetworkSwitch } from './NativeAccountNetworkSwitch'
+import { CanvasAccountAction } from './CanvasAccountAction'
 
 function CanvasAgentVersion({ agent, setup, pending }: { agent: NativeCanvasAgent; setup: CanvasClientSetup; pending: boolean }) {
   const { t } = useTranslation()
@@ -32,7 +35,7 @@ function CanvasAgentVersion({ agent, setup, pending }: { agent: NativeCanvasAgen
       {state?.version ? t(key + 'currentVersion', { version: state.version }) : t(key + 'clientVersion')}
       {available ? ` · ${t(key + 'newVersion', { version: state?.latestVersion })}` : latest ? ` · ${t(key + 'upToDate')}` : null}
     </span>
-    <button type="button" className={accountButton} disabled={pending || checking || state?.signingIn}
+    <button type="button" className={accountButton} disabled={pending || checking || state?.signingIn || state?.signingOut}
       onClick={() => void setup.refresh(agent)}>
       <IconRefresh size={14} stroke={1.5} className={checking ? 'animate-spin motion-reduce:animate-none' : ''} aria-hidden="true" />
       {t(key + (checking ? 'checkingUpdate' : failed ? 'retryCheck' : 'checkUpdate'))}
@@ -60,6 +63,12 @@ export function CanvasAgentConnectionPanel({ agent, connection, available, clien
   const doubaoChecked = (status?.authState === 'verified' || status?.modelCount !== undefined) && !error && !connectingDoubao && pending !== 'verify'
   const [mediaOpen, setMediaOpen] = React.useState(false)
   const [networkOpen, setNetworkOpen] = React.useState(false)
+  if (agent === 'doubao' && !supportsDoubaoDesktop(getDesktopBridge()?.platform)) {
+    return <section data-canvas-agent-panel={agent} aria-label={name}>
+      <h3 className="text-body-sm font-semibold text-oxlyc-ink">{name}</h3>
+      <p role="status" className="mt-2 text-caption text-oxlyc-ink-60">{t('settings.connections.canvasAgents.doubaoWindowsOnly')}</p>
+    </section>
+  }
   return <section data-canvas-agent-panel={agent} aria-label={t('settings.connections.canvasAgents.connectionFor', { name })}>
     <div className="canvas-agent-connection-heading">
       <h3 className="text-body-sm font-semibold text-oxlyc-ink">{name}</h3>
@@ -69,10 +78,11 @@ export function CanvasAgentConnectionPanel({ agent, connection, available, clien
           : t(`settings.connections.canvasAgents.states.${pending ? pending === 'login' ? 'openingLogin' : 'checking' : state}`)}
       </span>
     </div>
+    <CanvasAccountAction key={agent} agent={agent} setup={clientSetup} signedIn={status?.authState === 'verified'} checking={pending === 'verify'} />
     {state !== 'noModels' && <p className="mt-2 text-caption leading-relaxed text-oxlyc-ink-60">{t(`settings.connections.canvasAgents.instructions.${agent}`)}</p>}
     {status?.message && !zcodeProgress && !(agent === 'zcode' && !status.installed && setupState?.error) ? <p className="mt-2 text-caption leading-relaxed text-oxlyc-ink-60">{status.message}</p> : null}
     <div className="mt-4 flex flex-wrap items-center gap-2" data-canvas-agent-actions>
-      {(!clientSetup.available || status?.authState === 'verified') && <button type="button" className={accountButton} disabled={!available || !!pending} onClick={onVerify}>
+      {(!clientSetup.available || status?.authState === 'verified') && <button type="button" className={accountButton} disabled={!available || !!pending || setupState?.signingOut} onClick={onVerify}>
         <IconRefresh size={14} stroke={1.5} className={pending === 'verify' ? 'animate-spin motion-reduce:animate-none' : ''} aria-hidden="true" />
         {t(state === 'ready' ? 'settings.connections.canvasAgents.refresh' : 'settings.connections.canvasAgents.verify')}
       </button>}
@@ -86,6 +96,7 @@ export function CanvasAgentConnectionPanel({ agent, connection, available, clien
         <IconExternalLink size={14} stroke={1.5} aria-hidden="true" />
       </a>}
     </div>
+    {state === 'installed' && !pending && <p className="mt-2 text-caption text-oxlyc-ink-60">{t('settings.connections.canvasAgents.account.verify')}</p>}
     {clientSetup.available && status?.installed && <CanvasAgentVersion agent={agent} setup={clientSetup} pending={!!pending} />}
     {loginOpened ? <p role="status" className="mt-2 text-caption text-oxlyc-ink-60">{t('settings.connections.canvasAgents.loginOpened')}</p> : null}
     {error ? <p role="alert" className="mt-2 text-caption text-workbench-danger">{error}</p> : null}

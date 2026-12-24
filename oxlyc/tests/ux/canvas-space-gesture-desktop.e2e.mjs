@@ -1,4 +1,5 @@
 // Production Electron acceptance with disposable projects and real local media.
+/* global window, document, location, DOMMatrixReadOnly, getComputedStyle, requestAnimationFrame */
 import assert from 'node:assert/strict'
 import { _electron as electron } from 'playwright'
 import { createRequire } from 'node:module'
@@ -80,7 +81,10 @@ try {
     return point
   }
   const noDialog = async () => assert.equal(await dialog.count(), 0, 'pan/hold must never open media')
+  const waitForStillCanvas = async stage =>
+    page.waitForFunction(el => !el.hasAttribute('data-viewport-moving'), await stage.elementHandle())
   async function holdAndPan(node, stage, world, label) {
+    await waitForStillCanvas(stage)
     const position = await nodePosition(node)
     const start = await center(node), before = await camera(world)
     await page.keyboard.down('Space')
@@ -164,8 +168,14 @@ try {
     await nav.locator(`[data-category-id="${categoryId}"]`).click()
     for (const id of ids) {
       const node = page.locator(`[data-node-id="${id}"]`)
+      await node.waitFor({ state: 'visible' })
+      await waitForStillCanvas(mainStage)
       await page.evaluate(nodeId => window.dispatchEvent(new CustomEvent('oxlyc-focus-generation-node', { detail: { nodeId } })), id)
-      await node.waitFor({ state: 'visible' }); await page.waitForTimeout(400)
+      // The focus animation starts on the next frame. Measure panning only
+      // once that camera move has finished, including on slower renderers.
+      await page.waitForFunction(el => el.dataset.focusFlash === 'true', await node.elementHandle())
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+      await waitForStillCanvas(mainStage)
       for (const pinned of [true, false]) {
         const p = await center(node); await page.mouse.click(p.x, p.y)
         const composer = node.locator('[data-inline-composer]')

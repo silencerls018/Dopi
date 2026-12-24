@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { fetchWorkbenchTaskResultByVendor, mintSpendGrant, runWorkbenchTaskByVendor } from '../../api/taskApi'
 import { doubaoConfirmationGrantKey, doubaoMediaPauseMessages } from '../../../../electron/shared/doubaoMediaPause'
 import { getDesktopBridge, type DesktopBridge } from '../../../desktop/bridge'
+import { getDesktopActiveProjectId, setDesktopActiveProjectId } from '../../../desktop/activeProject'
 import { useToastStore } from '../../../ui/toast'
 import { createProjectCanvas, hydrateProjectCanvases, useProjectCanvasStore } from '../../project/projectCanvasStore'
 import { createDefaultWorkbenchProjectPayload } from '../../project/projectRecordSchema'
@@ -40,6 +41,31 @@ function response(id: string) {
     assets: [{ type: 'image' as const, width: 1152, height: 2047, url: `oxlyc-local://asset/project/${id}.png` }],
     provenance: { provider: vendor, modelKey, timestamp: 90, params: { requestedAspectRatio: '16:9', actualAspectRatio: '9:16' } } } }
 }
+
+it.each(['running', 'failed'])('uses the original assistant delivery for a %s order without new spending', async status => {
+  vi.clearAllMocks()
+  const original = getDesktopActiveProjectId()
+  const retryGeneration = vi.fn(async () => ({ status, error: '原订单状态' }))
+  vi.mocked(getDesktopBridge).mockReturnValue({ capability: { retryGeneration } } as unknown as DesktopBridge)
+  setDesktopActiveProjectId('project')
+  try {
+    const pending = { ...node, status: 'recoverable' as const, meta: { ...node.meta, capabilityGenerationId: latest.id },
+      runs: [{ ...latest, status: 'recoverable' as const }] }
+    graph().restoreSnapshot(hydrateProjectCanvases('project', {
+      ...createDefaultWorkbenchProjectPayload(), generationCanvas: { nodes: [pending], edges: [], groups: [] },
+    }))
+    await recoverNodeResult(node.id)
+    expect(retryGeneration).toHaveBeenCalledExactlyOnceWith({ projectId: 'project',
+      canvasId: useProjectCanvasStore.getState().activeCanvasId, deliveryId: latest.id })
+    expect(graph().nodes[0]).toMatchObject({ status: status === 'failed' ? 'error' : 'recoverable', error: '原订单状态' })
+    expect(runWorkbenchTaskByVendor).not.toHaveBeenCalled()
+    expect(mintSpendGrant).not.toHaveBeenCalled()
+    expect(fetchResult).not.toHaveBeenCalled()
+  } finally {
+    setDesktopActiveProjectId(original)
+    vi.mocked(getDesktopBridge).mockReset()
+  }
+})
 
 describe('recovering saved Doubao images rejected for their aspect ratio', () => {
   beforeEach(() => {

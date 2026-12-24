@@ -12,6 +12,7 @@ import { parseVendorErrorFromMessage, stripVendorErrorMarker } from '../generati
 import i18n from '../../i18n'
 import { isRunningHubStandardAccessDenied } from '../../../electron/catalog/runninghubAccessMessage'
 import { matchesImageRouteDisabledText } from '../../../electron/catalog/imageRouteMessage'
+import { narrateElevenLabs } from './narrateElevenLabs'
 
 export type GenerationErrorReport = {
   /** 分类结果本身（错误卡按它取动作/埋点，别再从 reason 文案反猜）。 */
@@ -22,6 +23,8 @@ export type GenerationErrorReport = {
    */
   primary: GenerationErrorAction
   secondary: GenerationErrorAction
+  /** Optional official provider destination in place of the generic settings button. */
+  helpLink?: { href: string; label: string }
   /** Short human reason, e.g. 配额或限流. */
   reason: string
   /** Actionable suggestion sentence (empty for unknown errors). */
@@ -107,6 +110,8 @@ const IPC_WRAPPER_PREFIX = /^Error invoking remote method '[^']*':\s*(?:Error:\s
 
 // Older builds exposed the renderer exception, including a JavaScript stack.
 export function doubaoRuntimeWaitState(raw: string) {
+  if (/无法读取豆包生成选项|豆包账号验证超时/.test(raw)) return 'menu'
+  if (/豆包账号已切换，任务未提交|豆包登录账号已变化/.test(raw)) return 'account'
   if (raw.includes('豆包聊天页尚未就绪')) return 'timed-out'
   if (/Doubao runtime parameters are not ready\b/i.test(raw)) return 'loading'
 }
@@ -116,7 +121,7 @@ export function doubaoRuntimeWaitState(raw: string) {
 export function isDoubaoDesktopConnectionError(raw: string) {
   if (/请勿重复提交|已提交|taskId=media-|身份不匹配/.test(raw)) return false
   if (doubaoRuntimeWaitState(raw)) return true
-  return /豆包(?:本机|本地)连接不可用|请重新验证豆包桌面端连接|请重新连接豆包桌面客户端|请先在豆包客户端登录|请登录豆包桌面客户端后重新验证连接|请验证豆包连接并重新选择模型|无法读取豆包生成选项，请重新验证桌面端连接|no Doubao chat page found/i.test(raw)
+  return /豆包(?:本机|本地)连接不可用|请重新验证豆包桌面端连接|请重新连接豆包桌面客户端|请先在豆包客户端登录|请登录豆包桌面客户端后重新验证连接|请验证豆包连接并重新选择模型|no Doubao chat page found/i.test(raw)
 }
 
 function truncateLine(value: string): string {
@@ -346,7 +351,7 @@ function reportFor(kind: GenerationErrorKind, raw: string, upstream: string | un
   return { kind, reason, hint, raw, ...narrateGenerationErrorActions(kind), ...(providerMessage ? { providerMessage } : {}) }
 }
 
-export function classifyGenerationError(message: string): GenerationErrorReport {
+export function classifyGenerationError(message: string, audioMode?: string): GenerationErrorReport {
   // S4-2:structured 优先(VendorRequestError 经 IPC 标记穿透,源头保留的事实,不是猜);
   // 老数据/非 vendor 错误退回 legacy 正则识别。两条路只产 kind,文案统一出自 narrate 词表。
   const structured = parseVendorErrorFromMessage(message)
@@ -354,6 +359,8 @@ export function classifyGenerationError(message: string): GenerationErrorReport 
     stripVendorErrorMarker(String(message || ''))
       .split('\n→')[0]
       .trim() || i18n.t('generationCommon.observability.error.unknown.reason')
+  const eleven = narrateElevenLabs(cleanRaw.replace(IPC_WRAPPER_PREFIX, ''), cleanRaw, audioMode)
+  if (eleven) return eleven
   if (/原生输出为.*与所选|原生工具未按所选参数执行|原生参数.{0,12}回执|原生图片透明通道与所选|无法确认.{0,12}设置生效/.test(cleanRaw))
     return reportFor('native-parameters', cleanRaw, cleanRaw)
   if (localImageUnavailable(cleanRaw))

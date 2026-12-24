@@ -9,6 +9,8 @@ import { VoiceCloneForm, type VoiceCloneHandle } from '../../music/VoiceCloneFor
 import { elevenAudioMode } from '../../../../electron/catalog/elevenLabsMusicPlan'
 import { ElevenLabsAudioSource } from './ElevenLabsAudioSource'
 import { ElevenLabsVoiceManager } from '../../music/ElevenLabsVoiceManager'
+import { ElevenConnectionBadge } from '../../music/ElevenConnectionPanel'
+import { ElevenSpeechShortcut, ElevenVoicePicker } from './ElevenSpeechShortcut'
 import './elevenLabsAudioPanel.css'
 
 export function ElevenLabsAudioPanel({ node, cloneRef, onCloneReady, onCloneModeChange, busy = false }: {
@@ -30,7 +32,7 @@ export function ElevenLabsAudioPanel({ node, cloneRef, onCloneReady, onCloneMode
   React.useEffect(() => { setCloneOpen(needsClone) }, [needsClone, sampleKey, node.id])
   React.useEffect(() => { if (node.meta?.elevenLabsVoiceMode === 'existing') setCloneOpen(false) }, [node.meta?.elevenLabsVoiceMode])
   React.useEffect(() => { onCloneModeChange?.(cloneOpen); return () => onCloneModeChange?.(false) }, [cloneOpen, onCloneModeChange])
-  if (!purpose) return null
+  if (!purpose || purpose === 'music') return null
   const spec = record(node.meta?.elevenLabs), modelKey = String(node.meta?.modelKey || spec.id || '')
   const clone = record(node.meta?.elevenLabsClone)
   const verificationPending = clone.requiresVerification === true && clone.sampleKey === sampleKey
@@ -39,29 +41,25 @@ export function ElevenLabsAudioPanel({ node, cloneRef, onCloneReady, onCloneMode
     const state = useGenerationCanvasStore.getState(), latest = state.nodes.find(n => n.id === node.id)
     if (latest) state.updateNode(node.id, { meta: { ...latest.meta, elevenLabsVoiceMode: value } })
   }
-  return <section className="eleven-audio-panel" aria-label={purpose === 'music' ? uiText('musicGenerationGuide') : mode === 'conversion' ? uiText('voiceConversionGuide') : purpose === 'stems' ? uiText('stemSeparationGuide') : uiText('speechAndVoiceCloning')}>
+  return <section className="eleven-audio-panel" aria-label={mode === 'conversion' ? uiText('voiceConversionGuide') : purpose === 'stems' ? uiText('stemSeparationGuide') : uiText('speechAndVoiceCloning')}>
     <div className="eleven-audio-panel__header"><span className="eleven-audio-panel__heading">{purpose === 'speech' && mode !== 'conversion' ? uiText('audio3') : elevenLabsModelLabel(modelKey, String(spec.name || modelKey), purpose)}</span>
     {(purpose === 'speech' || mode === 'conversion') && <ElevenLabsVoiceManager selectedVoiceId={String(node.meta?.voice_id || '')} disabled={disabled} onSelect={voice => {
       const state = useGenerationCanvasStore.getState(), latest = state.nodes.find(n => n.id === node.id)
-      if (latest) state.updateNode(node.id, { meta: { ...latest.meta, voice_id: voice.id, elevenLabsVoiceMode: 'existing' } })
+      if (!latest || latest.meta?.modelKey !== modelKey || latest.status === 'running' || latest.status === 'queued') return
+      const { id, name, category } = voice
+      state.updateNode(node.id, { meta: { ...latest.meta, voice_id: id, elevenLabsVoiceMode: 'existing', elevenLabsSelectedVoice: { id, name, category } } })
       setCloneOpen(false)
     }} />}
     </div>
-    {purpose === 'music' ? <>
-      <p>{mode === 'music' ? uiText('describeStyleMoodInstrumentsAndRhythmToGenerate') : mode === 'reference_music' ? uiText('referenceDemoUseMusicalCharacteristicsFromTheSelected') : uiText('inpaintingChangeTheArrangementOrLyricsInA')}</p>
-      {mode !== 'music' && <ElevenLabsAudioSource node={node} mode={mode} />}
-      <details><summary>{uiText('referenceMusicAndOfficialCapabilities')}</summary>
-        <p>{uiText('musicV2V25SupportsReferenceDemoAnd')}</p>
-        <p>{uiText('videoScoringMusicFineTuningAndTheFull')}</p>
-        <a href="https://elevenlabs.io/docs/overview/capabilities/music" target="_blank" rel="noreferrer">{uiText('viewOfficialMusicCapabilities')}</a>
-        <a href="https://elevenlabs.io/docs/eleven-api/guides/how-to/music/inpainting" target="_blank" rel="noreferrer">{uiText('viewReferenceMusicAndInpaintingApiDocumentation')}</a>
-      </details>
-    </> : mode === 'conversion' ? <>
+    <ElevenConnectionBadge />
+    {mode === 'conversion' ? <>
       <p>{uiText('preserveTheRecordingSContentTimingAndEmotion')}</p>
+      <ElevenVoicePicker node={node} disabled={disabled} />
       <ElevenLabsAudioSource node={node} mode={mode} />
       <p>{uiText('toImitateANewVoiceCreateACloned')}</p>
       <a href="https://elevenlabs.io/docs/overview/capabilities/voice-changer" target="_blank" rel="noreferrer">{uiText('officialVoiceConversionDocumentation')}</a>
     </> : purpose === 'stems' ? <>
+      <ElevenSpeechShortcut node={node} disabled={disabled} />
       <p>{uiText('separateMusicInto2Or6StemsEach')}</p>
       <ElevenLabsAudioSource node={node} mode={mode} />
       <p>{uiText('stemSeparationIsPaidProcessingLongerAudioMay')}</p>
@@ -71,6 +69,7 @@ export function ElevenLabsAudioPanel({ node, cloneRef, onCloneReady, onCloneMode
         <button type="button" disabled={disabled} aria-pressed={!cloneOpen} onClick={() => { setMode('existing'); setCloneOpen(false) }}>{uiText('existingVoice')}</button>
         <button type="button" disabled={disabled} aria-pressed={cloneOpen} onClick={() => { setMode('clone'); setCloneOpen(true) }}>{uiText('cloneAVoice')}</button>
       </div>
+      {!cloneOpen && <ElevenVoicePicker node={node} disabled={disabled} />}
       {cloneOpen && !verificationPending && <VoiceCloneForm key={`${node.id}:${sampleKey}`} ref={cloneRef} generateAction onReadyChange={onCloneReady}
         defaultName={(samples[0]?.name.replace(/\.[^.]+$/, '') || node.title || '我的音色').slice(0, 100)}
         connectedSamples={samples} disabled={disabled} onCreated={(result, name) => {

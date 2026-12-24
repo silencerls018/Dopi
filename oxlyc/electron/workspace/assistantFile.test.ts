@@ -4,7 +4,7 @@ import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { handleAssistantFile } from './assistantFile'
-import type { AssistantFileRequest } from '../shared/assistantFiles'
+import { CANVAS_FILE_PREFIX, CANVAS_FILE_EXTENSIONS, isCanvasDeliveryFileName, type AssistantFileRequest } from '../shared/assistantFiles'
 import { localAssetUrl } from '../assets/assetPaths'
 import { resolveWorkspaceRelativePath } from './workspacePaths'
 
@@ -32,6 +32,32 @@ it('opens the actual project artifact for absolute, project-relative and encoded
   }
   await act(file, 'reveal')
   expect(showItemInFolder).toHaveBeenCalledWith(fs.realpathSync.native(file))
+})
+
+it('opens or reveals each supported canvas delivery in the actual project folder', async () => {
+  fs.mkdirSync(path.join(root, CANVAS_FILE_PREFIX), { recursive: true })
+  for (const ext of CANVAS_FILE_EXTENSIONS) {
+    const name = '字幕 #01 (2).' + ext.toUpperCase()
+    expect(isCanvasDeliveryFileName(name)).toBe(true)
+    const relative = CANVAS_FILE_PREFIX + name, target = path.join(root, relative)
+    fs.writeFileSync(target, '样例')
+    expect(await act(relative)).toEqual({ ok: true })
+    expect(await act(relative, 'reveal')).toEqual({ ok: true })
+    expect(openPath).toHaveBeenLastCalledWith(fs.realpathSync.native(target))
+    expect(showItemInFolder).toHaveBeenLastCalledWith(fs.realpathSync.native(target))
+  }
+})
+
+it('limits portable output leaf names by UTF-8 bytes, with extra room for host numbering', () => {
+  for (const name of ['../a.srt', 'a\\b.srt', '.srt', 'NUL .srt', 'lpt³.test.txt', 'a.srt.exe', 'x:y.srt',
+    'x\r.srt', 'x\u202E.srt', 'x\uD800.srt', 'x\u2028.srt', 'x.srt ', 'x.srt.']) {
+    expect(isCanvasDeliveryFileName(name, true)).toBe(false)
+  }
+  const base = '字'.repeat(65) + 'a'
+  expect(isCanvasDeliveryFileName(base + '.srt')).toBe(true)
+  expect(isCanvasDeliveryFileName(base + ' (2).srt')).toBe(false)
+  expect(isCanvasDeliveryFileName(base + ' (2).srt', true)).toBe(true)
+  expect(isCanvasDeliveryFileName('字'.repeat(69) + '.srt', true)).toBe(false)
 })
 
 it('previews a project image from a Markdown asset URL or filesystem path without launching an application', async () => {

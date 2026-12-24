@@ -4,8 +4,8 @@ import { detectHermesFeatureSupport } from "./client";
 import { readHermesConnectionConfig } from "./connectionConfig";
 import { HermesClientError, type HermesProbeResult } from "./types";
 import { checkHermesRuntimeUpdate, explainHermesUpdateError, installHermesRuntimeUpdate, type HermesRuntimeUpdateCheck } from './runtimeUpdate'
-import type { PortableRuntimeSource, PortableRuntimeStatus } from '../../shared/portableRuntime';
-import { parsePortableRuntimeSource } from './portable/config';
+import { DEFAULT_PORTABLE_RUNTIME_SOURCE, type PortableRuntimeSource, type PortableRuntimeStatus } from '../../shared/portableRuntime';
+import { explainPortableRuntimeError, missingRuntimeHint, parsePortableRuntimeSource, portableSourceFailure } from './portable/config';
 import { formatPortableRuntimeError } from './portable/diagnostics';
 import type { HermesRuntimeUpdateEvent } from './runtimeUpdate';
 import { normalizeHermesUpdateChannel, type HermesUpdateChannel } from './runtimeUpdateChannels'
@@ -50,7 +50,7 @@ function failedProbe(error: unknown): HermesRuntimeProbeDto {
   if (error instanceof HermesClientError && error.code === "incompatible") {
     return { status: "incompatible", issues: [error.message], details: formatPortableRuntimeError(error) };
   }
-  const message = error instanceof Error ? error.message : "Hermes runtime is unavailable";
+  const message = missingRuntimeHint(error) ?? (error instanceof Error ? error.message : "Hermes runtime is unavailable");
   return { status: "unavailable", issues: [message], details: formatPortableRuntimeError(error) };
 }
 
@@ -64,9 +64,14 @@ export type PortableRuntimeIpcService = {
 };
 
 export function registerHermesRuntimeIpc(service: HermesRuntimeProbeService = defaultService(), portable?: PortableRuntimeIpcService): void {
-  ipcMain.handle('oxlyc:hermes:webapp:open', (_event, projectId: unknown) => {
+  ipcMain.handle('oxlyc:hermes:webapp:open', async (_event, projectId: unknown) => {
     if (typeof projectId !== 'string' || !projectId || !service.openWebapp) throw Error('请先打开 DOPI 项目画布。');
-    return service.openWebapp(projectId);
+    try { await service.openWebapp(projectId); }
+    catch (error) {
+      const hint = missingRuntimeHint(error);
+      if (!hint) throw error;
+      throw new Error(hint, { cause: error });
+    }
   });
   ipcMain.handle('oxlyc:hermes:portable:status', () => portable?.status() ?? { enabled: false, phase: 'missing' });
   ipcMain.handle('oxlyc:hermes:portable:source', (_event, source: unknown) => {
@@ -87,19 +92,23 @@ export function registerHermesRuntimeIpc(service: HermesRuntimeProbeService = de
     }
   });
   ipcMain.handle('oxlyc:hermes:update:check', async (_event, channel: unknown) => {
+    const requested = normalizeHermesUpdateChannel(channel)
     try {
-      if (portable?.enabled()) return await portable.checkUpdate(normalizeHermesUpdateChannel(channel));
-      return await checkHermesRuntimeUpdate(normalizeHermesUpdateChannel(channel))
+      if (portable?.enabled()) return await portable.checkUpdate(requested)
+      return await checkHermesRuntimeUpdate(requested)
     } catch (caught) {
+      const stablePortable = requested === 'stable' && portable?.enabled() ? portable : undefined
+      const sourceConflict = stablePortable && caught instanceof Error
+        && ['RUNTIME_DOWNGRADE_REJECTED', 'RUNTIME_CNB_REQUIRED'].includes(caught.message)
       return {
-        channel: normalizeHermesUpdateChannel(channel),
+        channel: requested,
         available: false,
         currentVersion: '',
         latestVersion: '',
         currentSha: '',
         latestSha: '',
-        source: portable?.enabled() && normalizeHermesUpdateChannel(channel) === 'stable' ? portable.status().source ?? 'github' : 'github',
-        error: explainHermesUpdateError(caught),
+        source: stablePortable ? stablePortable.status().source ?? DEFAULT_PORTABLE_RUNTIME_SOURCE : 'github',
+        error: sourceConflict || portableSourceFailure(caught) ? explainPortableRuntimeError(caught) : explainHermesUpdateError(caught),
       }
     }
   });

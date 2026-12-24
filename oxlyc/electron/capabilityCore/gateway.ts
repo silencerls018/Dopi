@@ -232,6 +232,7 @@ export function createRendererGateway(projectId: string): ProjectGateway {
       const raw = await requestRenderer('canvas.read-doc', { projectId, targetCanvasId, requireActiveProject: true,
         ...(options?.forLayout && { forLayout: true }) }, RENDERER_APPLY_TIMEOUT_MS) as CanvasSnapshot
       const snapshot = normalizeSnapshot(raw)
+      if (Array.isArray(raw?.capabilityVisibleCategoryIds)) snapshot.capabilityVisibleCategoryIds = raw.capabilityVisibleCategoryIds
       if (options?.forLayout && raw?.capabilityLayout) snapshot.capabilityLayout = raw.capabilityLayout
       return snapshot
     },

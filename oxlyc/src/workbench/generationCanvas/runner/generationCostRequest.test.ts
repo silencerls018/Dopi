@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { doubaoMediaModels } from '../../../../electron/ai/nativeMedia/doubaoModels'
 import { tapnowModelKey, type TapnowModel } from '../../../../electron/catalog/tapnowSchema'
 import { taskTemplateParams } from '../../../../electron/catalog/taskParams'
 import { emptyBlockingFrame } from '../../../../electron/shared/sceneBlocking'
@@ -56,6 +57,28 @@ beforeEach(() => {
 })
 
 describe('local generation cost request', () => {
+  it('previews the same visible pictures after switching from frame mode to Doubao Fast', async () => {
+    const [model] = doubaoMediaModels('video')
+    const vendorKey = 'doubao-native-video', modelKey = vendorKey + '/' + model.id
+    const hidden = 'oxlyc-local://asset/project/hidden.png'
+    const node = { ...makeNode(video), meta: { modelVendor: vendorKey, modelKey, nativeMedia: model, lastFrameUrl: hidden } }
+    const second = { ...asset, id: 'second', result: { ...asset.result!, url: 'oxlyc-local://asset/project/second.png' } }
+    vi.mocked(getDesktopBridge).mockReturnValue({ ...bridge, modelCatalog: {
+      listModelsAsync: async () => [{ vendorKey, modelKey, enabled: true, kind: 'video', meta: { nativeMedia: model } }],
+      listVendorsAsync: async () => [{ key: vendorKey, authType: 'none', enabled: true }],
+    } } as unknown as ReturnType<typeof getDesktopBridge>)
+    restore([asset, second, node], [
+      { ...edge, mode: 'first_frame', order: 1 },
+      { ...edge, id: 'end', source: second.id, mode: 'last_frame', order: 0 },
+    ])
+    const before = graph()
+    const { request } = await buildGenerationCostRequest(node.id)
+    expect(taskTemplateParams(request).reference_images).toEqual([asset.result!.url, second.result.url])
+    expect(JSON.stringify(request)).not.toContain(hidden)
+    expect(graph()).toBe(before)
+    for (const spy of [run, grantSpend, extractFrame, upload]) expect(spy).not.toHaveBeenCalled()
+  })
+
   it('uses the latest prompt, connected text and reference mode without mutating or submitting the draft', async () => {
     const text: GenerationCanvasNode = { id: 'text', title: 'Note', position: { x: 0, y: 100 }, kind: 'text', prompt: 'morning fog' }
     restore([asset, text, makeNode(image)], [edge, { ...edge, id: 'note', source: text.id }])

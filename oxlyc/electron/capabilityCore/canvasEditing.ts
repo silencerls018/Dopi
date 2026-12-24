@@ -4,6 +4,9 @@ import type { ProjectGateway } from './gateway'
 import { rejectShotOriginParams } from '../shared/shotBlockingOrigin'
 import { organizeByCategory } from './organizeCanvasLayout'
 import { getCanvasLayoutProtection, planCanvasInsertion } from '../shared/canvasWorkflowLayout'
+import { canvasLayoutProtection } from '../shared/canvasLayoutProtection'
+import { indexGroupLayoutLocks } from '../shared/groupLayoutLocks'
+import { isEdgeInDisconnectScope, removeGroupLink, resolveGroupEdgeDisconnectScope } from '../shared/canvasGroupDisconnect'
 import { CANVAS_COLUMN_GAP, NODE_RENDER_SAFETY, packCanvasGrid, storedFootprint } from '../shared/canvasInsertionGeometry'
 import { CanvasOperationRejected } from '../shared/canvasOperationRejected'
 
@@ -65,20 +68,70 @@ function layoutSelection(snapshot: CanvasSnapshot, members: CanvasNode[], op: Ro
   return positions
 }
 
+// Legacy project clients send the complete desired group. A canvas assistant
+// only names the members it has permission to add, never the ones to evict.
+type EditOptions = { appendGroupMembers?: boolean }
+
+// A manual position change can move an idle sibling in a busy group. A tidy
+// deliberately freezes the entire group. Both honor the same layout locks.
+function singleNodeProtection(graph: CanvasSnapshot) {
+  const locked = indexGroupLayoutLocks(graph.groups ?? [], graph.nodes).byNode
+  const pending = new Set(graph.capabilityLayout?.busyNodeIds)
+  return new Set(graph.nodes.filter(n => locked.has(n.id) || canvasLayoutProtection(n, pending)).map(n => n.id))
+}
+
+function disconnect(graph: CanvasSnapshot, edgeIds: unknown, previous: Set<string>) {
+  if (!Array.isArray(edgeIds) || !edgeIds.length || edgeIds.some(id => typeof id !== 'string' || !id))
+    throw new Error('断开连线需要提供连线 ID 列表 edgeIds。')
+  const wanted = new Set<string>(edgeIds.filter(id => !previous.has(id)))
+  const removed = new Set<string>()
+  for (const edge of graph.edges) {
+    if (!wanted.has(edge.id) || removed.has(edge.id)) continue
+    removed.add(edge.id)
+    const scope = resolveGroupEdgeDisconnectScope(edge, graph.groups ?? [])
+    if (!scope) continue
+    for (const sibling of graph.edges) if (isEdgeInDisconnectScope(sibling, scope)) removed.add(sibling.id)
+    const group = graph.groups?.find(candidate => candidate.id === scope.groupId)
+    if (group) removeGroupLink(group, scope)
+  }
+  for (const id of wanted) if (!removed.has(id)) throw new Error(`连线不存在: ${id}`)
+  const matches = graph.edges.filter(edge => removed.has(edge.id))
+  if (matches.length !== removed.size) throw new Error('发现同编号的连线，请先在应用中核对连线。')
+  const targets = new Set(matches.map(edge => edge.target))
+  const locked = graph.nodes.find(node => targets.has(node.id) && node.locked)
+  if (locked) throw new Error(`节点已锁定，请先在画布解锁: ${locked.title || locked.id}`)
+  graph.edges = graph.edges.filter(edge => !removed.has(edge.id))
+  for (const id of removed) previous.add(id)
+  return { deletedEdgeIds: [...removed] }
+}
+
 /** Validate and apply an entire edit batch to a clone, then commit once via the existing undo/save bridge. */
-export function editCanvas(snapshot: CanvasSnapshot, operations: unknown): { snapshot: CanvasSnapshot; results: Row[] } {
+export function editCanvas(snapshot: CanvasSnapshot, operations: unknown, options: EditOptions = {}): { snapshot: CanvasSnapshot; results: Row[] } {
   if (!Array.isArray(operations) || !operations.length || operations.length > 100) throw new Error('操作数必须为 1–100')
   let next = structuredClone(snapshot)
   const results: Row[] = []
+  const disconnected = new Set<string>()
   let changed = false
-  let protectedBefore: ReadonlySet<string> | undefined
-  let protectedNow: ReadonlySet<string> | undefined
+  type Protection = Partial<Record<'update' | 'layout', ReadonlySet<string>>>
+  const protectedBefore: Protection = {}
+  let protectedNow: Protection = {}
   let membershipChanged = false
+  function assertMovable(members: CanvasNode[], type: 'update' | 'layout') {
+    // A previous operation in this batch cannot unlock a layout by ungrouping it.
+    const protection = type === 'layout' ? getCanvasLayoutProtection : singleNodeProtection
+    protectedBefore[type] ??= protection(snapshot)
+    if (membershipChanged) protectedNow[type] ??= protection(next)
+    const blocked = members.find(node => protectedBefore[type]?.has(node.id) || protectedNow[type]?.has(node.id))
+    if (!blocked) return
+    const name = blocked.title?.trim().slice(0, 48) || '未命名节点'
+    const reason = blocked.locked ? '已锁定' : '暂不能移动，节点或所在分组已锁定或有未完成任务'
+    throw new CanvasOperationRejected(`「${name}」${reason}。本批未执行，请只排列其余可移动节点。`, 'layout_protected')
+  }
   for (const value of operations) {
     const op = row(value)
     if (op.type === 'group' || op.type === 'ungroup') {
       membershipChanged = true
-      protectedNow = undefined
+      protectedNow = {}
     }
     if (op.type === 'organize_by_category') {
       if (operations.length !== 1 || Object.keys(op).some(key => key !== 'type' && key !== 'mode'))
@@ -91,6 +144,7 @@ export function editCanvas(snapshot: CanvasSnapshot, operations: unknown): { sna
     if (op.type !== 'layout') changed = true
     if (op.type === 'update') {
       let node = nodesFor(next, [op.nodeId])[0]
+      if (op.position !== undefined || op.size !== undefined) assertMovable([node], 'update')
       if (op.prompt !== undefined) {
         if (typeof op.prompt !== 'string') throw new Error('提示词必须是文本')
         // setNodePrompt returns a document clone without transient renderer measurements.
@@ -150,20 +204,15 @@ export function editCanvas(snapshot: CanvasSnapshot, operations: unknown): { sna
       }
       results.push({ copies: Object.fromEntries(mapping) })
     } else if (op.type === 'disconnect') {
-      const edgeIds = ids(op.edgeIds)
-      for (const id of edgeIds) {
-        const edge = next.edges.find(edge => edge.id === id)
-        if (!edge) throw new Error(`连线不存在: ${id}`)
-        nodesFor(next, [edge.target])
-      }
-      next.edges = next.edges.filter(edge => !edgeIds.includes(edge.id))
-      results.push({ deletedEdgeIds: edgeIds })
+      results.push(disconnect(next, op.edgeIds, disconnected))
     } else if (op.type === 'group') {
       const members = nodesFor(next, op.nodeIds)
       const existing = op.groupId ? next.groups?.find(group => group.id === op.groupId) : undefined
       if (op.groupId && !existing) throw new Error('分组不存在')
       if (op.name !== undefined && (typeof op.name !== 'string' || !op.name.trim())) throw new Error('分组名称不能为空')
       const categoryId = members[0].categoryId || 'shots'
+      if (existing && existing.categoryId && existing.categoryId !== categoryId)
+        throw new Error('目标分组与节点的分类不同。请核对目标分类或在节点所在分类新建分组。')
       if (members.some(node => (node.categoryId || 'shots') !== categoryId)) {
         const categories = new Map<string, string[]>()
         for (const node of members) {
@@ -173,11 +222,20 @@ export function editCanvas(snapshot: CanvasSnapshot, operations: unknown): { sna
         throw new Error(`请将同一分类（categoryId）的节点放入分组；按下面分类分别 group，或只 layout 不建组。当前分类节点：${JSON.stringify(Object.fromEntries(categories))}`)
       }
       const groupId = existing?.id || `group-${randomUUID()}`
-      const memberIds = members.map(node => node.id)
-      for (const node of next.nodes) if (node.groupId === groupId && !memberIds.includes(node.id)) { nodesFor(next, [node.id]); delete node.groupId }
+      const requested = new Set(members.map(node => node.id))
+      const memberIds = new Set(options.appendGroupMembers ? existing?.nodeIds : [])
+      for (const node of next.nodes) {
+        if (node.groupId !== groupId || requested.has(node.id)) continue
+        if (options.appendGroupMembers) memberIds.add(node.id)
+        else { nodesFor(next, [node.id]); delete node.groupId }
+      }
+      for (const id of requested) memberIds.add(id)
       for (const node of members) node.groupId = groupId
-      next.groups = (next.groups || []).map(group => ({ ...group, nodeIds: group.nodeIds.filter(id => !memberIds.includes(id)) })).filter(group => group.id !== groupId)
-      next.groups.push({ ...existing, id: groupId, name: typeof op.name === 'string' ? op.name : existing?.name || '新分组', categoryId, nodeIds: memberIds, createdAt: existing?.createdAt || Date.now(), updatedAt: Date.now() })
+      const updated = { ...existing, id: groupId, name: typeof op.name === 'string' ? op.name : existing?.name || '新分组',
+        categoryId, nodeIds: [...memberIds], createdAt: existing?.createdAt || Date.now(), updatedAt: Date.now() }
+      next.groups = (next.groups || []).map(group => group.id === groupId ? updated
+        : { ...group, nodeIds: group.nodeIds.filter(id => !requested.has(id)) })
+      if (!existing) next.groups.push(updated)
       results.push({ groupId })
     } else if (op.type === 'rename_group') {
       const group = next.groups?.find(group => group.id === op.groupId)
@@ -191,15 +249,7 @@ export function editCanvas(snapshot: CanvasSnapshot, operations: unknown): { sna
       results.push({ removedGroupId: group.id })
     } else if (op.type === 'layout') {
       const members = nodesFor(next, op.nodeIds, false)
-      // The selection is atomic. Check both sides of any regrouping in this batch.
-      protectedBefore ??= getCanvasLayoutProtection(snapshot)
-      if (membershipChanged) protectedNow ??= getCanvasLayoutProtection(next)
-      const blocked = members.find(node => protectedBefore?.has(node.id) || protectedNow?.has(node.id))
-      if (blocked) {
-        const name = blocked.title?.trim().slice(0, 48) || '未命名节点'
-        const reason = blocked.locked ? '已锁定' : '暂不能移动，节点或所在分组已锁定或有未完成任务'
-        throw new CanvasOperationRejected(`「${name}」${reason}。本批未执行，请只排列其余可移动节点。`, 'layout_protected')
-      }
+      assertMovable(members, 'layout')
       const positions = layoutSelection(next, members, op)
       for (const node of members) {
         const point = positions.get(node.id)!
@@ -215,11 +265,12 @@ export function editCanvas(snapshot: CanvasSnapshot, operations: unknown): { sna
   return { snapshot: changed ? next : snapshot, results }
 }
 
-export async function editProjectCanvas(gateway: ProjectGateway, operations: unknown): Promise<{ results: Row[] }> {
+export async function editProjectCanvas(gateway: ProjectGateway, operations: unknown, options?: EditOptions): Promise<{ results: Row[] }> {
   const layout = Array.isArray(operations) && operations.some(op =>
+    (op?.type === 'update' && (op.position !== undefined || op.size !== undefined)) ||
     op?.type === 'organize_by_category' || op?.type === 'layout' || (op?.type === 'duplicate' && op.offset === undefined))
   const before = layout ? await gateway.readDoc(undefined, { forLayout: true }) : await gateway.readDoc()
-  const result = editCanvas(before, operations)
+  const result = editCanvas(before, operations, options)
   if (result.snapshot !== before) await gateway.apply(result.snapshot, before)
   return { results: result.results }
 }

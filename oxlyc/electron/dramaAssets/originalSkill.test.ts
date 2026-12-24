@@ -60,6 +60,16 @@ it('renders the original four-scene example byte-for-byte with and without its s
   await expect(renderOriginalMasterTable(raw, source.replace('SC02', 'SC09'))).rejects.toThrow(/原版总表校验失败/)
 })
 
+it('preserves optional look suggestions through verification without changing the printed report', async () => {
+  const raw = JSON.parse(read(example + '.json'))
+  const target = '林岚（米白色针织衫）'
+  const suggestions = ['深色翻领衬衫', '灰色西装外套', '条纹长袖衬衫']
+  raw.look_edits[target].outfit_suggestions = suggestions
+  const result = await renderVerifiedMasterTable(raw, read(example + '.txt'))
+  expect(result.raw).toMatchObject({ look_edits: { [target]: { outfit_suggestions: suggestions } } })
+  expect(result.html).toBe(read(example + '.html'))
+})
+
 it('binds a unique scene title followed by an inline action and still checks headings and scene quotes', async () => {
   const raw = JSON.parse(read(example + '.json'))
   const title = 'SC01 候车室 夜 内'

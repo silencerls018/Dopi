@@ -137,6 +137,12 @@ export function reconcileCanvasMagicReferences(files: readonly AssetRef[], files
       const linked = choices.filter(row => connected.includes(row))
       const candidate = uniqueLocalReference({ ...intent, candidates: choices, connectedKey: linked.length === 1 ? linked[0].key : undefined })
       if (!candidate || needsSelection(candidate)) return []
+      // A stale imported template or local title can bypass the library resolver. Preserve a deliberate
+      // connection or an explicit version, but never fill a bare role with an unrelated scene's image.
+      if (!intent.structured && !intent.pinnedFile && !connected.includes(candidate) && candidate.assetKind === 'image') {
+        const role = sceneLooks?.scopedRoles?.get(intent.name.normalize('NFKC').trim().toLowerCase())
+        if (role && (role.size !== 1 || !candidate.approvedBaseCardId || !role.has(candidate.approvedBaseCardId))) return []
+      }
       return [{ ...intent, ...(localCard.length && { localCardReplacement: true }), candidates: [candidate] }]
     })
     if (matches.length) {

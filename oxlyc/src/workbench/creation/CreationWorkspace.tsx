@@ -2,7 +2,10 @@ import { uiText } from '../../../electron/i18n/uiText'
 import React from 'react'
 import { useTranslation } from 'react-i18next'
 import { cn } from '../../utils/cn'
-import { CreationBotPanel } from './CreationBotPanel'
+import { CreationAssistants } from './CreationAssistants'
+import { useSceneRequest } from './openScriptScene'
+import SceneActions from './SceneActions'
+import type { WorkbenchDocument } from '../workbenchTypes'
 import WorkbenchEditor from './WorkbenchEditor'
 import StoryboardPlanEditor from './storyboard/StoryboardPlanEditor'
 import CreationOutline from './CreationOutline'
@@ -18,12 +21,15 @@ import { useScriptReturn } from './scriptLinks'
 import { LinkedShots } from './LinkedShots'
 import { useWorkbenchStore } from '../workbenchStore'
 import { extractWorkbenchDocumentText } from './creationAiModes'
-import { parseScriptScenes } from './scriptOutline'
+import type { ScriptScene } from './scriptOutline'
+import { SceneReviewModal } from './SceneReviewModal'
+import { addReviewedSceneBreaks, parseDocumentScenes, setSceneBoundary } from './scriptStructure'
 import ArchivedPromptViewer from './ArchivedPromptViewer'
 import { editableDirectorPrompt, archivedPromptSelectionKey, type ArchivedPromptSelection } from './directorPromptArchive'
 import { setCreationBackgroundMode, useCreationBackgroundMode } from './creationBackgroundPreference'
 import './creation-background.css'
 import './creationStudio.css'
+import './sceneTools.css'
 import { useProjectTaskHistoryState } from '../project/projectTaskHistoryState'
 import { getDesktopActiveProjectId } from '../../desktop/activeProject'
 
@@ -37,13 +43,19 @@ function ProjectCreation({ projectId }: { projectId: string }) {
   const background = useCreationBackgroundMode()
   const collapsed = useWorkbenchStore(s => s.creationAiCollapsed)
   const setCollapsed = useWorkbenchStore(s => s.setCreationAiCollapsed)
+  const [review, setReview] = React.useState(false)
+  const [asked, setAsked] = React.useState(0)
+  const [crew, setCrew] = React.useState(false)
+  const [focusStart, setFocusStart] = React.useState(false)
+  const [boundary, setBoundary] = React.useState<{ before: WorkbenchDocument; after: WorkbenchDocument }>()
+  const pendingScene = useSceneRequest(s => s.pending)
   const autoOpen = useWorkbenchStore(s => s.creationAssistantAutoOpen)
   const plan = useWorkbenchStore(s => s.storyboardPlan)
   const committed = useWorkbenchStore(s => s.storyboardPlanCommitted)
   const board = useWorkbenchStore(s => s.storyboardEditorOpen)
   const setBoard = useWorkbenchStore(s => s.setStoryboardEditorOpen)
   const doc = useWorkbenchStore(s => s.workbenchDocument)
-  const [sceneId, setSceneId] = React.useState<string | null>(null)
+  const [selectedScene, setSelectedScene] = React.useState<ScriptScene | null>(null)
   const [shotIndex, setShotIndex] = React.useState<number | null>(null)
   const [prompt, setPrompt] = React.useState<ArchivedPromptSelection | null>(null)
   const [writing, setWriting] = React.useState(() => Boolean(doc.title || extractWorkbenchDocumentText(doc)))
@@ -53,27 +65,61 @@ function ProjectCreation({ projectId }: { projectId: string }) {
   const taskEpoch = useProjectTaskHistoryState(s => s.epochs[projectId] ?? 0)
   const request = useScriptReturn(s => s.request)
   const text = React.useMemo(() => extractWorkbenchDocumentText(doc), [doc])
-  const scenes = React.useMemo(() => parseScriptScenes(text), [text])
-  const scene = scenes.find(item => item.id === sceneId) || null
+  const scenes = React.useMemo(() => parseDocumentScenes(doc, text), [doc, text])
+  // A deleted scene heading can leave the next scene at the same ordinal. Do not edit that scene by accident.
+  const scene = selectedScene && scenes.find(item => item.id === selectedScene.id && item.code === selectedScene.code &&
+    item.startLine === selectedScene.startLine) || null
   const shot = board ? plan?.shots.find(item => item.index === shotIndex) : null
   const hasArchives = useDirectorPromptArchiveStore(s => s.entries.length > 0)
   const welcome = !hasArchives && !text && !writing && !plan && !doc.canvasLinks?.length && !doc.title && !prompt
   const storyboard = board || (blank && !plan)
   const canNavigate = !welcome
   const showOutline = canNavigate && (outline ?? !storyboard)
-  const openSource = (id: string | null) => {
-    setSceneId(id); setShotIndex(null); setPrompt(null); setBlank(false); setBoard(false)
-  }
+  const openSource = React.useCallback((selection: ScriptScene | null) => {
+    setSelectedScene(selection); setShotIndex(null); setPrompt(null); setBlank(false); setBoard(false)
+  }, [setBoard])
   const { importing, importScript } = useScriptImport(projectId, () => { setWriting(true); setOutline(undefined); openSource(null) })
+  React.useEffect(() => {
+    if (!pendingScene) return
+    useSceneRequest.setState({ pending: undefined })
+    if (pendingScene.projectId !== projectId) return
+    const found = scenes.find(s => s.id === pendingScene.scene.id && s.code === pendingScene.scene.code)
+    if (found) { openSource(found); setOutline(undefined) }
+    else toast(t('creationAi.studio.missing'), 'warning')
+  }, [pendingScene, projectId, scenes, openSource, t])
+  React.useEffect(() => { if (focusStart) setFocusStart(false) }, [focusStart])
+  React.useEffect(() => { if (boundary && doc !== boundary.after) setBoundary(undefined) }, [boundary, doc])
+  const applyStructure = (adjusted: WorkbenchDocument, line: number) => {
+    const store = useWorkbenchStore.getState()
+    if (store.workbenchDocument !== doc || line < 0 || adjusted === doc) return false
+    const changed = parseDocumentScenes(adjusted, text)
+    if (changed.length === scenes.length) return false
+    store.setWorkbenchDocument(adjusted)
+    setBoundary({ before: doc, after: useWorkbenchStore.getState().workbenchDocument })
+    openSource(changed.find(s => s.startLine <= line && line <= s.endLine) ?? null)
+    return true
+  }
+  const adjust = (line: number, action: 'split' | 'merge') => {
+    if (!applyStructure(setSceneBoundary(doc, line, action), line)) toast(t('creationAi.studio.noSplit'), 'warning')
+  }
+  const undoBoundary = boundary && doc === boundary.after ? () => {
+    const store = useWorkbenchStore.getState()
+    if (store.workbenchDocument === boundary.after) {
+      store.setWorkbenchDocument({ ...boundary.before, updatedAt: Date.now() })
+      setBoundary(undefined)
+      openSource(null)
+    }
+  } : undefined
   React.useEffect(() => { setPrompt(null); setShotIndex(null) }, [taskEpoch])
   React.useEffect(() => {
-    if (sceneId && !scene) setSceneId(null)
-  }, [sceneId, scene])
+    if (selectedScene && !scene) setSelectedScene(null)
+  }, [selectedScene, scene])
   React.useEffect(() => {
     if (plan) setBlank(false)
   }, [plan])
   React.useEffect(() => {
     if (autoOpen) {
+      setCrew(false)
       setCollapsed(false)
       useWorkbenchStore.getState().setCreationAssistantAutoOpen(false)
     }
@@ -82,7 +128,7 @@ function ProjectCreation({ projectId }: { projectId: string }) {
     if (!request) return
     if (request.projectId !== projectId) { useScriptReturn.setState({ request: null }); return }
     const matches = scenes.filter(item => item.code === request.link.sceneCode)
-    setSceneId(matches.length === 1 ? matches[0].id : null)
+    setSelectedScene(matches.length === 1 ? matches[0] : null)
     setShotIndex(null); setPrompt(null); setBlank(false); setBoard(false)
     if (request.link.sceneCode && matches.length !== 1) {
       useScriptReturn.setState({ request: null })
@@ -109,13 +155,14 @@ function ProjectCreation({ projectId }: { projectId: string }) {
       if (event.key === 'Escape' && outline) setOutline(false)
     }} data-outline={showOutline ? outline ? 'open' : 'auto' : 'closed'}>
       {showOutline && outline && <button type="button" className="creation-scrim" aria-label={t('common.cancel')} onClick={() => setOutline(false)} />}
-      {showOutline && <CreationOutline activeSceneId={sceneId} activeShotIndex={shotIndex}
+      {showOutline && <CreationOutline scenes={scenes} text={text} activeSceneId={scene?.id ?? null} activeShotIndex={shotIndex}
         activePromptKey={prompt ? archivedPromptSelectionKey(prompt) : ''} importScript={importScript} importing={importing}
+        onReview={text && !storyboard && !prompt ? () => { setOutline(undefined); setReview(true) } : undefined}
         onSelectFull={() => { setOutline(undefined); openSource(null) }}
-        onSelectScene={item => { setOutline(undefined); openSource(item.id) }}
-        onSelectShot={(index, item) => { setSceneId(item?.id ?? null); setShotIndex(index); setPrompt(null); setOutline(undefined) }}
+        onSelectScene={item => { setOutline(undefined); openSource(item) }}
+        onSelectShot={(index, item) => { setSelectedScene(item ?? null); setShotIndex(index); setPrompt(null); setOutline(undefined) }}
         onSelectPrompt={item => {
-          openSource(scenes.find(s => s.code === item.sceneCode)?.id ?? null)
+          openSource(scenes.find(s => s.code === item.sceneCode) ?? null)
           setOutline(undefined); setPrompt(item)
         }} />}
       <div className="creation-sheet">
@@ -145,17 +192,22 @@ function ProjectCreation({ projectId }: { projectId: string }) {
           {prompt ? <ArchivedPromptViewer selection={prompt} onClose={() => setPrompt(null)}
             onTextChange={editedPrompt => setPrompt(current => current ? { ...current, unit: { ...current.unit, editedPrompt } } : null)} />
           : storyboard ? plan ? <StoryboardPlanEditor /> : <BlankStoryboard start={addFirst} />
-          : welcome ? <CreationStart write={() => setWriting(true)} load={importScript} importing={importing} onLoaded={() => { setWriting(true); openSource(null) }} />
-          : <WorkbenchEditor key={scene?.id ?? 'full'} scene={scene} startWriting={writing && !text && !request} />}
+          : welcome ? <CreationStart write={() => setWriting(true)} load={importScript} importing={importing} onLoaded={focus => { setFocusStart(!!focus); setWriting(true); openSource(null) }} />
+          : <WorkbenchEditor key={scene?.id ?? 'full'} scene={scene} startWriting={!request && ((!text && writing) || focusStart)}
+              onAsk={() => { setAsked(n => n + 1); setCrew(false); setCollapsed(false) }}
+              onSplit={text ? line => adjust(line, 'split') : undefined} />}
         </div>
+        {!storyboard && !prompt && !welcome && <SceneActions key={scene?.id || 'full'} projectId={projectId} text={text}
+          scene={scene} scenes={scenes} onMerge={() => scene && adjust(scene.startLine, 'merge')} onUndo={undoBoundary}/>}
         {!storyboard && !prompt && !!doc.canvasLinks?.length && <LinkedShots links={doc.canvasLinks} sceneCode={scene?.code}/>}
       </div>
     </div>
-    <div className={collapsed ? 'hidden' : 'creation-assistant'} aria-hidden={collapsed || undefined}>
-      <CreationBotPanel activeScene={scene} activeShot={shot || null} useSelection={!storyboard && !prompt}
+    {review && <SceneReviewModal projectId={projectId} document={doc} scene={scene} scenes={scenes} text={text}
+      onApply={lines => applyStructure(addReviewedSceneBreaks(doc, lines), Math.min(...lines))} onClose={() => setReview(false)} />}
+    <CreationAssistants projectId={projectId} closed={collapsed} asked={asked} crew={crew} select={setCrew}
+        activeScene={scene} activeShot={shot || null} useSelection={!storyboard && !prompt}
         currentPrompt={prompt ? { label: uiText('currentPrompt', { value1: prompt.sceneCode, value2: prompt.variant }) +
           (prompt.unit.editedPrompt !== undefined ? ' · ' + t('creationAi.studio.edited') : ''), text: editableDirectorPrompt(prompt.unit) } : undefined}
         onCollapse={() => setCollapsed(true)} />
-    </div>
   </section>
 }

@@ -1,0 +1,73 @@
+/* Audio strips and their edge anchors stay 520×72 even on failure. Put the
+   actions beside the text so a long provider error can never displace them. */
+[data-audio-strip-node] > :is(.generation-node-error, .generation-node-recoverable, .generation-node-download-error) {
+  z-index: 10;
+  padding: 6px 12px;
+}
+[data-audio-strip-node] > :is(.generation-node-error, .generation-node-recoverable) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-rows: minmax(0, 1fr);
+  column-gap: 10px;
+}
+/* A previous waveform normally moves the pin to the left, over the title. */
+[data-audio-strip-node]:has(> :is(.generation-node-error, .generation-node-recoverable, .generation-node-download-error)) > .node-composer-pin[data-node-composer-pin] {
+  top: 5px;
+  left: auto;
+  right: 7px;
+}
+[data-audio-strip-node] > [data-node-composer-pin] ~ :is(.generation-node-error, .generation-node-recoverable, .generation-node-download-error) {
+  padding-inline-end: 30px;
+}
+[data-audio-strip-node] > .generation-node-error .generation-node-error__body {
+  min-width: 0;
+  padding-inline-end: 0;
+}
+[data-audio-strip-node] .generation-node-error__body > div {
+  margin-bottom: 2px;
+  gap: 5px;
+}
+[data-audio-strip-node] .generation-node-error__body > div span {
+  min-width: 0;
+  line-height: 18px;
+}
+[data-audio-strip-node] .generation-node-error__body p {
+  line-height: 18px;
+}
+[data-audio-strip-node] .generation-node-error__body p + p {
+  margin-top: 2px;
+  padding: 0 4px;
+}
+[data-audio-strip-node] .generation-node-error__actions {
+  display: grid;
+  grid-template-columns: repeat(2, max-content);
+  align-content: center;
+  justify-items: center;
+  gap: 2px 10px;
+  padding-inline-start: 10px;
+  margin-top: 0;
+  border-inline-start: 1px solid var(--oxlyc-line);
+}
+[data-audio-strip-node] .generation-node-error__actions > :first-child {
+  height: 26px;
+  padding-inline: 8px;
+  white-space: nowrap;
+}
+[data-audio-strip-node] .generation-node-error__copy { grid-column: 1; }
+[data-audio-strip-node] .generation-node-error__actions > :not(:first-child) { color: var(--oxlyc-ink-70); }
+[data-audio-strip-node] .generation-node-error__actions > button:hover:not(:first-child) { color: var(--oxlyc-ink); }
+
+/* Polling recovery and failed downloads share the same 72px body. */
+[data-audio-strip-node] > .generation-node-recoverable {
+  grid-template-rows: auto minmax(0, 1fr);
+}
+[data-audio-strip-node] .generation-node-recoverable > p { grid-column: 1; }
+[data-audio-strip-node] .generation-node-recoverable > div:last-child {
+  grid-area: 1 / 2 / 3 / 3;
+  flex-direction: column;
+  justify-content: center;
+}
+[data-audio-strip-node] > .generation-node-download-error > div {
+  display: flex;
+  align-items: center;
+}

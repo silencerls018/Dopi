@@ -1,4 +1,5 @@
-import { assetFeedbackMode, isAssetPromptReturnOnly, isFeedbackFollowup } from '../../../../electron/shared/canvasAssetFeedback'
+import { assetFeedbackMode, isAssetPromptReturnOnly, isCardFeedback, isFeedbackFollowup } from '../../../../electron/shared/canvasAssetFeedback'
+import { assetCardFollowup, waitingForName } from './assetCardFollowup'
 import type { CanvasChatQuestion, CanvasChoiceReply } from '../../../../electron/shared/canvasChat'
 import { promptSource } from '../../../../electron/shared/canvasPromptRevision'
 import { resolvePromptRevision } from './promptRevisionTarget'
@@ -15,28 +16,35 @@ export function priorVisualRequests(history: readonly WorkbenchAiMessage[], canv
         a.question?.directionCanvasId && a.question.directionCanvasId !== canvasId || a.feedbackCanvasId && a.feedbackCanvasId !== canvasId)) break
       continue
     }
-    if (message.attachments?.length || message.nativeSkill || !assetFeedbackMode(message.content, true)
+    if (message.canvasRequest && message.canvasRequest.canvasId !== canvasId || message.attachments?.length || message.nativeSkill || !assetFeedbackMode(message.content, true)
       && !isFeedbackFollowup(message.content) && !/所指资产卡「[^」]+」/u.test(message.content)) break
     requests.unshift(message.content)
   }
   return requests.some(request => !isFeedbackFollowup(request)) ? requests : []
 }
 
-export function canvasAssetFeedback(text: string, nodes: readonly GenerationCanvasNode[], selected: string[], canvasId: string, previous?: CanvasChatQuestion, history: readonly WorkbenchAiMessage[] = [], choice?: CanvasChoiceReply) {
+export function canvasAssetFeedback(text: string, nodes: readonly GenerationCanvasNode[], selected: string[], canvasId: string, previous?: CanvasChatQuestion, history: readonly WorkbenchAiMessage[] = [], choice?: CanvasChoiceReply, attachedId?: string, projectId?: string) {
+  const cardReply = assetCardFollowup(history, canvasId, text, choice, projectId)
+  // A rejected answer is a fresh request. Do not reclassify it as a visual
+  // direction or recover a write permission from the previous card request.
+  const last = history.at(-1)
+  if (!cardReply && (waitingForName(last, canvasId) || last?.canvasActivity?.some(a => a.toolName === 'canvas.publishImage' && a.question) ||
+      previous?.options.some(o => o.value.startsWith('所指资产卡「')))) {
+    previous = undefined
+    history = []
+  }
   const visual = nodes.filter(node => node.kind !== 'video' && node.result?.type !== 'video' && (['image', 'asset', 'character', 'scene', 'keyframe'].includes(node.kind) || node.result?.type === 'image' || selected.includes(node.id) && node.prompt?.trim()))
   const question = previous?.directionCanvasId === canvasId ? previous : undefined
   const buttonAnswer = !!question && text.startsWith('关于“' + question.prompt + '”：')
-  const previousRequests = priorVisualRequests(history, canvasId)
+  const previousRequests = cardReply ? [cardReply.user.content] : priorVisualRequests(history, canvasId)
   const shortFollowup = previousRequests.length > 0 && isFeedbackFollowup(text)
-  const revision = resolvePromptRevision(text, nodes, selected, canvasId, previous, history, choice)
-  const pendingCardName = history.at(-1)?.canvasActivity?.some(activity => activity.toolName === 'canvas.feedbackCard'
-    && activity.feedbackCanvasId === canvasId && activity.cardNameRequested)
-  const suppliedCardName = pendingCardName && text.trim().length <= 160 && !/[。！？!?\n]/u.test(text) && !/(?:生成|出图|删[除掉]|创建|编辑|视频节点)/u.test(text)
+  const revision = cardReply ? undefined : resolvePromptRevision(text, nodes, selected, canvasId, previous, history, choice, attachedId)
+  const suppliedCardName = !!cardReply
   let mode = buttonAnswer || shortFollowup || suppliedCardName ? 'prompt' as const : assetFeedbackMode(text, !!visual.length || !!previousRequests.length, !!question)
-  if (!mode && (question?.promptTarget || revision?.source === 'chat' || revision?.question && !promptSource(text))) mode = revision?.mode
+  if (!mode && (question?.promptTarget || revision?.source === 'chat' || (revision?.question || revision?.target) && !promptSource(text))) mode = revision?.mode
   if (!mode) return
   const previousCard = [...previousRequests].reverse().map(request => assetFeedbackMode(request, true)).find(item => item === 'cardDraft' || item === 'cardWrite')
-  if (suppliedCardName || buttonAnswer && /所指资产卡「[^」]+」/u.test(text)) mode = previousCard ?? 'cardDraft'
+  if (cardReply) mode = cardReply.mode
   else if (mode === 'prompt' && revision?.source !== 'canvas' && revision?.source !== 'chat' && (previousCard || revision?.source === 'library')) mode = 'cardDraft'
   if (isAssetPromptReturnOnly(text) && mode === 'cardWrite') mode = 'cardDraft'
   const names = visual.filter(node => node.title.trim() && text.includes(node.title.trim()))
@@ -52,15 +60,16 @@ export function canvasAssetFeedback(text: string, nodes: readonly GenerationCanv
   const selectedMatches = related.filter(node => selected.includes(node.id))
   const targets = selectedMatches.length === 1 ? selectedMatches : related.length ? related
     : visual.length === 1 && /这[个张版]|原词|我.{0,3}提示词/.test(text) ? visual : []
-  const explicitCard = mode === 'cardDraft' || mode === 'cardWrite'
+  const explicitCard = isCardFeedback(mode)
   const sourceQuestion = mode === 'prompt' && (!buttonAnswer || question?.promptTarget) && !suppliedCardName ? revision?.question : undefined
-  const target = revision?.target ?? (!explicitCard && !sourceQuestion && !revision?.source && targets.length === 1 ? targets[0] : undefined)
+  const target = explicitCard ? undefined : revision?.target ?? (!sourceQuestion && !revision?.source && targets.length === 1 ? targets[0] : undefined)
   const reference = [previousRequests.length > 0 && '同一段视觉反馈中用户此前的原话：' + JSON.stringify(previousRequests),
     question && !buttonAnswer && '上一问：' + question.prompt,
     targets.length > 0 && '相关画布节点（按 ID 核实原文和版本）：' + JSON.stringify(targets.slice(0, 12).map(n => ({ nodeId: n.id, title: n.title }))),
     targets.length > 1 && '同名候选不唯一，先让用户点选版本。'].filter(Boolean).join('\n\n')
   const fullReference = [reference, revision?.reference].filter(Boolean).join('\n\n')
-  return { mode, context: [text, fullReference].filter(Boolean).join('\n\n'), reference: fullReference, target, targets, requests: [...previousRequests, text],
+  const requests = mode === 'cardGenerate' && !cardReply ? [text] : [...previousRequests, cardReply?.answer ?? text]
+  return { mode, context: [text, fullReference].filter(Boolean).join('\n\n'), reference: fullReference, target, targets, requests, cardReply,
     sourceQuestion, competingNodes: !!revision?.competingNodes, source: revision?.source, suppliedCardName: !!suppliedCardName }
 }
 

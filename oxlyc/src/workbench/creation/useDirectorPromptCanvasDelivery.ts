@@ -9,8 +9,7 @@ import {
   parseFinalVideoPromptsPayload,
 } from './directorPromptCanvasDelivery'
 import { useWorkbenchStore } from '../workbenchStore'
-import { extractWorkbenchDocumentText } from './creationAiModes'
-import { parseScriptScenes } from './scriptOutline'
+import { parseDocumentScenes } from './scriptStructure'
 import { createDirectorPromptArchiveEntry, resolveDirectorPromptScene } from './directorPromptArchive'
 import { useProjectCanvasStore } from '../project/projectCanvasStore'
 import { persistActiveWorkbenchProjectNow } from '../project/workbenchProjectSession'
@@ -58,7 +57,7 @@ export function useDirectorPromptCanvasDelivery(projectId: string, activity: rea
         const taskId = event.id.split(':', 1)[0] || event.id
         const sourceScope = crewAssetSourceScope(event.taskBody, activity)
         const workbench = useWorkbenchStore.getState()
-        const scenes = parseScriptScenes(extractWorkbenchDocumentText(workbench.workbenchDocument))
+        const scenes = parseDocumentScenes(workbench.workbenchDocument)
         const canvasState = useProjectCanvasStore.getState()
         const activeCanvasName = canvasState.canvases.find((canvas) => canvas.id === canvasState.activeCanvasId)?.name ?? ''
         const scene = resolveDirectorPromptScene(event, scenes, activeCanvasName)

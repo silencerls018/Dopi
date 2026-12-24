@@ -1,4 +1,6 @@
 import { CANVAS_ASSISTANT_ID, isCanvasAssistantRole } from '../../../electron/shared/canvasAssistant'
+import { CREATION_HISTORY_ID } from '../../../electron/shared/creationHistory'
+import { CANVAS_SETUP_CLIENTS, type CanvasSetupSnapshot } from '../../../electron/shared/canvasClientSetup'
 import { isDoubaoAccountKey, isDoubaoCanvasRole } from '../../../electron/shared/doubaoConversation'
 // per-project AI 对话落盘接线层(harness S1b-3 起;2026-06-14 升会话历史)。
 // 纯线程模型在 conversationThreads.ts;本层负责:① 订阅两面板 store 消息变化 → 同步进
@@ -17,7 +19,7 @@ import {
   subscribeCommittedProposal,
 } from '../generationCanvas/agent/proposalUndo'
 import type { WorkbenchAiMessage } from './workbenchAiTypes'
-import type { CanvasQueuedMessage } from '../../../electron/shared/canvasAssistantQueue'
+import type { CanvasAssistantWire, CanvasQueuedMessage } from '../../../electron/shared/canvasAssistantQueue'
 import {
   type ConvArea,
   type ConversationThread,
@@ -45,7 +47,7 @@ const canvasRoles = new Map<string, string>()
 export const getCanvasAssistantRole = (): string => canvasRoles.get(activeProjectId() || '') || CANVAS_ASSISTANT_ID
 const getAssistantRoleId = (area: ConvArea): string => area === 'generation' ? getCanvasAssistantRole() : getLegacyAssistantRoleId(area)
 const projectRoleIds = new Map<string, string[]>()
-const roleIdsFor = (projectId: string): string[] => [...new Set([...BUILTIN_ASSISTANT_ROLES.map(role => role.id), CANVAS_ASSISTANT_ID, ...(projectRoleIds.get(projectId) || [])])]
+const roleIdsFor = (projectId: string): string[] => [...new Set([...BUILTIN_ASSISTANT_ROLES.map(role => role.id), CANVAS_ASSISTANT_ID, CREATION_HISTORY_ID, ...(projectRoleIds.get(projectId) || [])])]
 const WRITE_DEBOUNCE_MS = 1000
 
 const now = (): number => Date.now()
@@ -109,10 +111,13 @@ async function writeProjectConversationsNow(projectId: string, preserveLegacyCan
   const api = getDesktopBridge()?.conversations
   if (!api || !projectId || !loadedProjects.has(projectId)) return
   const revision = localWriteRevisions.get(projectId) ?? 0
+  // Don't add a new role to an untouched legacy project. An empty last chat also deletes the bucket.
+  const roles = roleIdsFor(projectId).filter(id => id !== CREATION_HISTORY_ID
+    || listThreads(projectId, 'creation', now(), id).some(thread => thread.messages.length || thread.title))
   const result = await api.write(projectId, {
       resetAt: resetVersions.get(projectId) ?? 0,
       preserveLegacyCanvas,
-      roles: Object.fromEntries(roleIdsFor(projectId).map((roleId) => [roleId, {
+      roles: Object.fromEntries(roles.map((roleId) => [roleId, {
         creation: serializeArea(projectId, 'creation', now(), roleId),
         generation: serializeArea(projectId, 'generation', now(), roleId),
       }])),
@@ -130,6 +135,20 @@ const pendingReads = new Map<string, symbol>()
 const loadedProjects = new Set<string>()
 export function isProjectConversationReady(projectId: string): boolean {
   return loadedProjects.has(projectId) && !pendingReads.has(projectId)
+}
+
+/** An already-running reply may finish while its project is reopening. */
+export function canUpdateCreationHistory(projectId: string): boolean {
+  return !!projectId && useProjectTaskHistoryState.getState().resettingProjectId !== projectId
+    && (!getDesktopBridge()?.conversations || loadedProjects.has(projectId))
+}
+
+/** The creation agent owns a transcript only. Never project it into a crew or canvas store. */
+export function notifyCreationHistoryChanged(projectId: string, flush: boolean): void {
+  bump()
+  if (!getDesktopBridge()?.conversations) return
+  scheduleConversationsWrite(() => projectId)
+  if (flush) flushPendingConversationWrite(projectId)
 }
 const projectProposals = new Map<string, ReturnType<typeof getCommittedProposal>>()
 const resetVersions = new Map<string, number>()
@@ -256,6 +275,10 @@ export async function clearProjectConversationHistory(projectId: string, resetAt
   projectProposals.delete(projectId)
   if (activeProjectId() === projectId) clearCommittedProposal()
   for (const roleId of roleIdsFor(projectId)) {
+    if (roleId === CREATION_HISTORY_ID) {
+      hydrateArea(projectId, 'creation', null, now(), roleId)
+      continue
+    }
     for (const area of ['creation', 'generation'] as const) {
       for (const thread of listThreads(projectId, area, now(), roleId)) getCreationTurnStore(projectId, roleId, thread.id).getState().abandon()
       const messages = hydrateArea(projectId, area, { activeId: null, threads: [] }, now(), roleId)
@@ -354,6 +377,36 @@ export function getActiveConversationId(area: ConvArea): string | null {
   return getActiveThreadId(projectId, area, now(), getAssistantRoleId(area))
 }
 
+/** A draft belongs to one conversation, even when the pet or sidebar is closed. */
+export function setCanvasConversationWire(projectId: string, roleId: string, threadId: string, canvasId: string,
+  wire?: Omit<CanvasAssistantWire, 'canvasId'>) {
+  if (!canvasId || !isCanvasAssistantRole(roleId) || !isProjectConversationReady(projectId) ||
+      useProjectTaskHistoryState.getState().resettingProjectId === projectId) return
+  const thread = getActiveThread(projectId, 'generation', now(), roleId)
+  if (thread.id !== threadId) return
+  const current = thread.canvasWires?.find(item => item.canvasId === canvasId)
+  if (current?.nodeId === wire?.nodeId && current?.wireSide === wire?.wireSide && current?.referenceId === wire?.referenceId) return
+  replaceCanvasReference(projectId, thread, canvasId, wire)
+}
+
+/** A late reply may consume its original reference, never a replacement or a reconnected port. */
+export function consumeCanvasReference(projectId: string, roleId: string, threadId: string, expected: CanvasAssistantWire) {
+  if (!loadedProjects.has(projectId) || useProjectTaskHistoryState.getState().resettingProjectId === projectId) return false
+  const thread = listThreads(projectId, 'generation', now(), roleId).find(item => item.id === threadId)
+  if (!thread?.canvasWires?.includes(expected)) return false
+  replaceCanvasReference(projectId, thread, expected.canvasId)
+  return true
+}
+
+function replaceCanvasReference(projectId: string, thread: ConversationThread, canvasId: string, wire?: Omit<CanvasAssistantWire, 'canvasId'>) {
+  const next = thread.canvasWires?.filter(item => item.canvasId !== canvasId) ?? []
+  if (wire) next.push({ canvasId, nodeId: wire.nodeId, wireSide: wire.wireSide, referenceId: wire.referenceId })
+  thread.canvasWires = next
+  thread.updatedAt = now()
+  bump()
+  scheduleConversationsWrite(() => projectId)
+}
+
 /** Queue writes use the captured owner, including when a late receipt arrives after navigation. */
 export function readCanvasMessageQueue(projectId: string, roleId: AssistantRoleId, threadId: string): CanvasQueuedMessage[] {
   return listThreads(projectId, 'generation', now(), roleId).find(thread => thread.id === threadId)?.canvasQueue || []
@@ -424,6 +477,29 @@ export function switchCanvasAssistantRole(roleId: string): void {
 
 // ─────────────────────────── 生命周期 ───────────────────────────
 
+export function pauseChatQueue(projectId: string, roleId: string, threadId: string, reason: string) {
+  updateCanvasMessageQueue(projectId, roleId, threadId, rows => {
+    if (!rows.some(row => row.state === 'queued' || row.state === 'editing')) return rows
+    return rows.map(row => row.state === 'queued' || row.state === 'editing' ? { ...row, state: 'held', error: reason } : row)
+  })
+}
+
+// The assistant panel can be closed or showing another project when settings signs out.
+function pauseSignedOutQueues(snapshot: CanvasSetupSnapshot) {
+  for (const client of CANVAS_SETUP_CLIENTS) {
+    const change = snapshot.clients[client]?.changed
+    if (change?.action !== 'logout' || change.revision !== snapshot.revision) continue
+    for (const projectId of loadedProjects) {
+      for (const roleId of roleIdsFor(projectId)) {
+        if (!roleId.startsWith('canvas-native-' + client + ':')) continue
+        for (const thread of listThreads(projectId, 'generation', now(), roleId)) {
+          if (thread.canvasQueue?.length) pauseChatQueue(projectId, roleId, thread.id, '账号状态已变化，请确认账号后手动发送。')
+        }
+      }
+    }
+  }
+}
+
 /** 订阅两面板消息变化 → 同步活动线程 + 防抖回写。返回解除函数。 */
 export function initConversationPersistence(getProjectId: () => string | null): () => void {
   getProjectIdProvider = getProjectId
@@ -436,7 +512,9 @@ export function initConversationPersistence(getProjectId: () => string | null): 
   const unsubscribeWorkbench = useWorkbenchStore.subscribe((state) => state.creationAiMessages, () => onChange('creation'))
   const unsubscribeCanvas = useGenerationCanvasStore.subscribe((state) => state.generationAiMessages, () => onChange('generation'))
   const unsubscribeProposal = subscribeCommittedProposal(() => scheduleConversationsWrite(getProjectId))
+  const unsubscribeSetup = getDesktopBridge()?.nativeCanvas?.onClientSetupChanged?.(pauseSignedOutQueues)
   return () => {
+    unsubscribeSetup?.()
     unsubscribeWorkbench()
     unsubscribeCanvas()
     unsubscribeProposal()
@@ -449,7 +527,7 @@ export function initConversationPersistence(getProjectId: () => string | null): 
 export function listLegacyCanvasConversations(): Array<ConversationThread & { roleId: string }> {
   const projectId = activeProjectId()
   if (!projectId) return []
-  return roleIdsFor(projectId).filter(id => !isCanvasAssistantRole(id))
+  return roleIdsFor(projectId).filter(id => id !== CREATION_HISTORY_ID && !isCanvasAssistantRole(id))
     .flatMap(roleId => listThreads(projectId, 'generation', now(), roleId).filter(thread => thread.messages.length).map(thread => ({ ...thread, roleId })))
     .sort((a, b) => b.updatedAt - a.updatedAt)
 }

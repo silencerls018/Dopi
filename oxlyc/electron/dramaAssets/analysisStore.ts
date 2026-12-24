@@ -30,7 +30,7 @@ export type AnalysisTask = ProjectAnalysisSummary & {
   isWhole: boolean;
   sourceRef?: CanvasScriptRef | AttachmentScriptRef;
   existingRaw?: RawProject;
-  confirmedAssets?: Array<{ name: string; prompt?: string; reference?: string }>;
+  confirmedAssets?: Array<{ name: string; prompt?: string; reference?: string; roleKey?: string; subject?: string }>;
   projectDirectory?: ReturnType<typeof import("../shared/drama/originalBreakdownMerge").priorDirectory>;
   receipts: Record<string, string>;
   submissions?: Record<string, RawProject>;

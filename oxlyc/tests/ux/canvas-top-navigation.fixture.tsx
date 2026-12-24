@@ -9,6 +9,7 @@ import '../../src/workbench/generationCanvas/styles/generationCanvas.css'
 import '../../src/workbench/generationCanvas/styles/canvasAssistant.css'
 import { OxlycAILabel } from '../../src/design/identity'
 import { WorkbenchButton } from '../../src/design/workbenchActions'
+import { WorkbenchProjectHeading } from '../../src/ui/app-shell/WorkbenchProjectHeading'
 import GenerationWorkspace from '../../src/workbench/generation/GenerationWorkspace'
 import GenerationCanvas from '../../src/workbench/generationCanvas/components/GenerationCanvas'
 import { useGenerationCanvasStore as canvas } from '../../src/workbench/generationCanvas/store/generationCanvasStore'
@@ -29,8 +30,10 @@ document.documentElement.dataset.theme = theme
 document.documentElement.setAttribute('data-mantine-color-scheme', theme)
 localStorage.setItem('oxlyc-color-scheme', theme)
 workbench.setState({ activeCategoryId: 'shots', assistantWidth: 340 })
-useProjectCanvasStore.setState({ projectId: 'navigation-fixture', activeCanvasId: 'main', canvases: [] })
 canvas.getState().restoreSnapshot({ nodes: [], edges: [], groups: [], selectedNodeIds: [] })
+useProjectCanvasStore.setState({ projectId: 'navigation-fixture', activeCanvasId: 'main', canvases: [
+  { id: 'main', name: '1-1', createdAt: 1, updatedAt: 1, snapshot: canvas.getState().readDocumentSnapshot() },
+] })
 Object.assign(window, { navigationTest: { workbench, audit, project: useProjectCanvasStore } })
 
 function App() {
@@ -45,7 +48,11 @@ function App() {
     <div className="canvas-assistant__messages"><p>在这里讨论和调整当前画布。</p></div>
     <div className="canvas-assistant__composer"><div className="canvas-assistant__composer-surface"><textarea placeholder="告诉助手你想调整什么…" /></div></div>
   </aside>
-  return <MantineProvider forceColorScheme={theme}><div className="workbench-shell" style={{ position: 'fixed', inset: 0, display: 'block' }}>
+  return <MantineProvider forceColorScheme={theme}><div className="workbench-shell" style={{ position: 'fixed', inset: 0, display: 'grid',
+    gridTemplate: '36px minmax(0,1fr) / minmax(0,1fr)' }}>
+    <header className="workbench-windowbar" style={{ display: 'flex', alignItems: 'center' }}>
+      <WorkbenchProjectHeading projectId="navigation-fixture" projectName="导航验收" canvasActive />
+    </header>
     <GenerationWorkspace canvas={<GenerationCanvas />} aiSidebar={sidebar} aiLayout={collapsed ? 'overlay' : 'sidebar'} />
   </div></MantineProvider>
 }

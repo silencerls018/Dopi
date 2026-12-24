@@ -81,7 +81,24 @@ export async function verifyLibraryReturn(app, page, blockLibraryPopup, pageErro
 
 export async function verifyLibraryTopSelection(library) {
   const title = library.getByRole('heading', { name: '全剧资产库', exact: true })
-  assert.equal(await dragAcrossText(title, library.locator('.drama-title-copy > span')), '', 'Dragging the library heading and project name must not select text')
+  const tools = library.getByRole('group', { name: '资产制作', exact: true })
+  await tools.waitFor()
+  const filter = library.getByRole('group', { name: '资产分类' })
+  const heading = library.locator('.drama-category-heading').first()
+  assert.equal(await dragAcrossText(title, tools.locator('summary').first()), '', 'Dragging through the header must not select text')
+  const mouse = library.page().mouse
+  for (const row of [tools, filter, heading]) {
+    await row.scrollIntoViewIfNeeded()
+    const bounds = await row.boundingBox()
+    const frame = await library.boundingBox()
+    assert.ok(bounds && frame)
+    const y = bounds.y + bounds.height / 2
+    await mouse.move(frame.x + 4, y)
+    await mouse.down()
+    await mouse.move(frame.x + frame.width - 8, y, { steps: 16 })
+    await mouse.up()
+    assert.equal(await row.evaluate(el => el.ownerDocument.getSelection().toString()), '', 'Horizontal drag must not select library text')
+  }
   assert.equal(await title.evaluate(el => getComputedStyle(el).userSelect), 'none')
   const search = library.getByRole('searchbox', { name: '搜索资产', exact: true })
   await search.fill('红车票')
@@ -90,6 +107,63 @@ export async function verifyLibraryTopSelection(library) {
   assert.equal(await search.evaluate(el => el.value.slice(el.selectionStart, el.selectionEnd)), '红车票')
   assert.equal(await search.evaluate(el => getComputedStyle(el).userSelect), 'text')
   await search.fill('')
+  assert.equal(await tools.locator('details.drama-production-tools').evaluate(el => el.open), false)
+  assert.equal(await tools.locator('.drama-project-skill').count(), 0, 'Do not load Skills in a closed menu')
+}
+
+export async function verifyLibraryToolbar(library, evidenceDirectory) {
+  const menu = library.locator('details.drama-production-tools')
+  const trigger = menu.locator(':scope > summary')
+  const scope = library.getByRole('combobox', { name: '筛选场次' })
+  const primary = library.locator('.drama-view-actions > button.primary')
+  const filters = library.locator('.drama-filters')
+  const dismiss = library.getByRole('button', { name: '关闭提示' })
+  if (await dismiss.isVisible()) await dismiss.click()
+  assert.equal(await primary.innerText(), '生成全剧缺失素材')
+  const page = library.page()
+  const frame = await library.boundingBox()
+  const bottom = await filters.boundingBox()
+  const headerHeight = bottom.y + bottom.height - frame.y
+  if (frame.width >= 1160) assert.ok(headerHeight < 192, 'Expected a three-row header, got ' + headerHeight)
+  await page.screenshot({ path: path.join(evidenceDirectory, 'library-toolbar.png'),
+    clip: { x: frame.x, y: frame.y, width: frame.width, height: headerHeight } })
+  await trigger.click()
+  await menu.locator('.drama-quick-writing > summary').click()
+  const picker = menu.locator('.drama-project-skill')
+  await picker.getByRole('radiogroup', { name: '项目生图写词 Skill' }).waitFor()
+  await page.keyboard.press('Escape')
+  await picker.waitFor({ state: 'detached' })
+  assert.ok(await menu.evaluate(el => el.open))
+  await page.keyboard.press('Escape')
+  assert.equal(await menu.evaluate(el => el.open), false)
+  await scope.selectOption({ index: 1 })
+  assert.equal(await primary.innerText(), '生成本场缺失素材')
+  assert.equal(await library.getByRole('button', { name: '生成全剧缺失素材' }).count(), 0)
+  await trigger.click()
+  await menu.getByRole('button', { name: '生成全剧缺失素材' }).waitFor()
+  await page.keyboard.press('Escape')
+  await scope.selectOption('')
+  assert.equal(await primary.innerText(), '生成全剧缺失素材')
+  await library.getByRole('button', { name: '还原资产库窗口', exact: true }).click()
+  const grip = await library.getByRole('button', { name: '调整资产库窗口大小' }).boundingBox()
+  const initial = await library.boundingBox()
+  const x = grip.x + grip.width / 2
+  const y = grip.y + grip.height / 2
+  await page.mouse.move(x, y)
+  await page.mouse.down()
+  await page.mouse.move(x - Math.max(0, initial.width - 550), y - Math.max(0, initial.height - 470), { steps: 6 })
+  await page.mouse.up()
+  await library.locator('.drama-category-filters').waitFor()
+  await scope.selectOption({ index: 1 })
+  await trigger.click()
+  await menu.locator('.drama-quick-writing > summary').click()
+  await picker.getByRole('radiogroup', { name: '项目生图写词 Skill' }).waitFor()
+  const compact = await library.boundingBox()
+  const actions = await menu.locator('.drama-production-menu').boundingBox()
+  await library.screenshot({ path: path.join(evidenceDirectory, 'toolbar-compact.png') })
+  assert.ok(actions.y + actions.height <= compact.y + compact.height, 'The menu must fit inside the resized window')
+  assert.ok(await library.locator('.drama-window-content').evaluate(el => el.scrollWidth <= el.clientWidth + 1))
+  console.log('Verified toolbar and scope, height:', headerHeight, 'evidence:', evidenceDirectory)
 }
 
 export async function verifyLibraryWindow(page, library, reopen, evidenceDirectory) {

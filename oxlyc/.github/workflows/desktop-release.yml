@@ -62,6 +62,8 @@ jobs:
           cache: pnpm
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
+      - name: Verify anonymous Hermes downloads for Windows
+        run: pnpm run check:hermes-sources
       - name: Build
         run: pnpm run build
       - name: Package (Windows)

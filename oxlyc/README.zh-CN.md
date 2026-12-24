@@ -41,6 +41,8 @@ Dopi 个人自用免费。第三方模型和算力可能收费，未显示估价
 - 迁移前先退出应用，一起移动 `.runtime`、`dependencies` 和 `oxlyc`，另行备份外部项目。更改默认目录不会移动已有项目。
 - **分享源码时排除整个 `.runtime`**，其中可能包含账号凭据、设置和聊天记录。
 
+参与开发前，请阅读[项目约定](CLAUDE.md)和[代码拆分与回归验证要求](docs/coding-standards.md#file-split-rules)。
+
 </details>
 
 ## 创作示例

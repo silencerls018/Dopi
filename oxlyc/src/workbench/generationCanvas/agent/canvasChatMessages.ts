@@ -1,6 +1,7 @@
 import { sanitizeCanvasChatActivities, sanitizeCanvasChatReferences, type CanvasChatActivity, type CanvasChoiceReply } from '../../../../electron/shared/canvasChat'
 import { ASSET_PROMPT_REWRITE_TOOL } from '../../../../electron/shared/assetPromptRewriteTool'
 import { DRAMA_ANALYSIS_TOOL } from '../../../../electron/shared/dramaAnalysisTool'
+import { canvasWritingFilter } from '../../../../electron/shared/canvasWritingFilter'
 import type { WorkbenchAiMessage } from '../../ai/workbenchAiTypes'
 import { isCrossCanvasNodeReceipt } from './canvasChatReferences'
 
@@ -11,6 +12,22 @@ export function isCanvasWritingQuestion(activity: CanvasChatActivity) {
   const q = activity.question
   return !!q && (q.writingSkillPicker === true || (activity.toolName === DRAMA_ANALYSIS_TOOL || activity.toolName === ASSET_PROMPT_REWRITE_TOOL) &&
     q.options.some(option => option.id.startsWith('writer-') && option.value.startsWith('本次全剧资产写词使用 promptSkill=')))
+}
+
+/** Keep the original batch selection on the actual turn, even after restoring
+ * a session. A skill label or an unrelated button cannot supply a new scope. */
+export function writingChoiceInstruction(history: readonly WorkbenchAiMessage[], canvasId: string, text: string, choice?: CanvasChoiceReply) {
+  if (!choice) return
+  const reply = history.at(-1), request = history.at(-2)
+  if (request?.role !== 'user' || request.canvasRequest?.canvasId !== canvasId || request.canvasChoice ||
+      reply?.role !== 'assistant' || reply.status !== 'done' || reply.id !== choice.messageId || reply.truncated) return
+  const question = reply.canvasActivity?.find(a => a.toolName === ASSET_PROMPT_REWRITE_TOOL && a.status === 'done' &&
+    a.question?.id === choice.questionId && isCanvasWritingQuestion(a))?.question
+  if (!question || question.originCanvasId !== canvasId || question.answer && question.answer !== choice.optionId) return
+  const option = question.options.find(o => o.id === choice.optionId)
+  if (!option || text !== canvasChoicePrompt(question.prompt, option.value)) return
+  const instruction = request.content.trim() + '\n' + text
+  if (canvasWritingFilter(instruction)) return instruction
 }
 
 /** A resumed provider may see only the button text. Carry the originating request from this canvas. */
@@ -51,6 +68,7 @@ export function applyCanvasChatActivity(message: WorkbenchAiMessage, incoming: C
   scope: { projectId: string; canvasId: string }): WorkbenchAiMessage {
   const activity = sanitizeCanvasChatActivities([incoming])[0]
   if (!activity) return message
+  if (activity.deliveredFile && activity.deliveredFile.projectId !== scope.projectId) return message
   const references = (activity.references || []).filter(ref => ref.projectId === scope.projectId
     && (!activity.targetCanvasId || ref.kind === 'node' && ref.canvasId === activity.targetCanvasId)
     && (ref.canvasId === scope.canvasId || isCrossCanvasNodeReceipt(activity, ref)))

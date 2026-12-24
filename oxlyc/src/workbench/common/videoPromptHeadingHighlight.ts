@@ -44,10 +44,6 @@ function buildDecorations(state: EditorState, sections: VideoPromptSection[], co
     }))
     decorations.push(promptInlineDecoration(from + 1 + labelFrom, from + 1 + labelTo, { class: 'video-prompt-heading__label' }))
     if (labelFrom) decorations.push(promptInlineDecoration(from + 1, from + 1 + labelFrom, { class: 'video-prompt-heading__syntax' }))
-    if (section.englishFrom !== null && section.englishTo !== null) {
-      decorations.push(promptInlineDecoration(from + 1 + section.englishFrom, from + 1 + section.englishTo, { class: 'video-prompt-heading__english' }))
-      decorations.push(promptInlineDecoration(from + 1 + section.englishFrom, from + 2 + section.englishFrom, { class: 'video-prompt-heading__syntax' }))
-    }
     const suffixEnd = section.inlineBodyFrom === null ? section.contentEnd : from + 1 + section.inlineBodyFrom
     if (suffixEnd > from + 1 + labelTo) decorations.push(promptInlineDecoration(from + 1 + labelTo, suffixEnd, { class: 'video-prompt-heading__syntax' }))
     if (section.inlineBodyFrom !== null) decorations.push(promptInlineDecoration(from + 1 + section.inlineBodyFrom, section.contentEnd, {

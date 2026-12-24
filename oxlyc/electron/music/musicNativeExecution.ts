@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { nativeRuntimes } from '../ai/nativeCanvas/runtimes';
+import { withNativeAccountTask } from '../ai/nativeCanvas/usage';
 import type { NativeCanvasEvent } from '../ai/nativeCanvas/runtime';
 import type { MusicAnalysisRuntime } from './musicAnalysisModels';
 
@@ -13,12 +14,12 @@ export async function runMusicNativeAnalysis(runtime: MusicAnalysisRuntime, prom
   if (runtime.execution.mode !== 'native') throw new Error('原生音乐执行方式无效');
   fs.mkdirSync(options.root, { recursive: true });
   const execution = runtime.execution;
-  return nativeRuntimes[execution.agent]({ agent: execution.agent, scope: 'music',
+  return withNativeAccountTask(execution.agent, () => nativeRuntimes[execution.agent]({ agent: execution.agent, scope: 'music',
     projectRoot: options.root, projectId: 'music-workbench', canvasId: 'music-analysis', threadId: randomUUID(),
     message: prompt, model: execution.model, reasoningEffort: execution.reasoningEffort, skills: [],
     signal: options.signal, onEvent: options.onEvent,
     onApproval: async () => false,
     execution: { instructions: MUSIC_ANALYSIS_INSTRUCTIONS, beginTurn: () => () => {},
       mcpClient: { listTools: async () => [], callTool: async () => { throw new Error('音乐分析未授权画布或生成操作'); } } },
-  });
+  }));
 }

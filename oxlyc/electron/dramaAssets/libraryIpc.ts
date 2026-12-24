@@ -220,8 +220,11 @@ export function registerDramaLibraryIpc(): void {
   })
   ipcMain.handle('oxlyc:drama-assets:writing-default', (_event, projectId: string) =>
     effectiveProjectPromptSkill(projectRoot(projectId), projectId))
-  ipcMain.handle('oxlyc:drama-assets:set-writing-default', (_event, projectId: string, id: string) =>
-    setProjectPromptSkill(projectRoot(projectId), projectId, id))
+  ipcMain.handle('oxlyc:drama-assets:set-writing-default', (_event, projectId: string, id: string) => {
+    setProjectPromptSkill(projectRoot(projectId), projectId, id)
+    // The project setting lives outside the watched Skill directory.
+    writingWatch.notify()
+  })
   ipcMain.handle('oxlyc:drama-assets:begin-draft', (event, projectId: string, revision: number) => {
     const root = checkExecutionProject(event, projectId)
     if (readPendingSkillDraft(root, projectId).revision !== revision) throw new Error('暂存进度已变化，请重新打开拆解入口。')

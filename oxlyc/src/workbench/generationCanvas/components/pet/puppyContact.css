@@ -1,0 +1,95 @@
+/* Each rest pose is also the illustration for reduced motion. */
+.puppy-cushions {
+  position: absolute;
+  pointer-events: none;
+  left: 0;
+  top: 60px;
+  overflow: visible;
+  transform-origin: center bottom;
+}
+.canvas-pet-layer [data-puppy]:is([data-puppy-game=greet],[data-puppy-game=follow],[data-puppy-game=fetch]):is([data-pose=jump],[data-pose=lie],[data-pose=shake]) {
+  z-index: 1;
+}
+.pup-art[data-pose=stroke] .pup-far-ear { transform: rotate(-59deg); }
+.pup-art .pup-expectant { opacity: 0; }
+.pup-art[data-pose=five] .pup-body { transform: rotate(10deg); transform-origin: 56px 65px; }
+.pup-art[data-pose=five] .pup-high-five { transform: rotate(141deg); }
+.pup-art[data-pose=five] .pup-head { transform: translateX(4px) rotate(-7deg); }
+.pup-art[data-pose=boop] .pup-head { transform: translate(6px, -7px) rotate(25deg); }
+.pup-art[data-pose=boop] .pup-far-ear { transform: rotate(21deg); }
+@media (prefers-reduced-motion: no-preference) {
+  .garden-puppy:not([data-still]) .puppy-cushions { animation: pup-cushion-settle .32s ease-out both; }
+  .pup-art:not([data-still]):is([data-pose=stroke],[data-pose=five],[data-pose=boop]) {
+    & .pup-tail { animation-duration: .17s; }
+    & .pup-medal { animation: pup-wave .56s ease-in-out 3; }
+    &[data-pose=stroke] {
+      & .pup-expectant { animation: pup-watch-hand var(--contact) steps(1,end) both; }
+      & .pup-lids { animation: pup-enjoy var(--contact) steps(1,end) both; }
+      & .pup-head { animation: pup-follow-palm var(--contact) ease-in-out both; }
+      & .pup-far-ear { animation: pup-soft-ear var(--contact) ease-in-out both; }
+      & .pup-near-ear { animation: pup-ear-flick var(--contact) ease-in-out both; }
+    }
+    &[data-pose=five] {
+      & .pup-head { animation: none; }
+      & .pup-body { animation: pup-stand-tall var(--contact) ease-in-out both; }
+      & .pup-high-five { animation: pup-tap-twice var(--contact) ease-in-out both; }
+      & .pup-near-ear { animation: pup-flap .4s ease-in-out 4; }
+    }
+    &[data-pose=boop] {
+      & .pup-head { animation: pup-nose-kiss var(--contact) ease-in-out both; }
+      & .pup-far-ear { animation: none; }
+      & .pup-near-ear { animation: pup-ear-flick var(--contact) ease-in-out both; }
+    }
+  }
+}
+@keyframes pup-cushion-settle {
+  0% { transform: scale(.94, .82); }
+  38% { transform: scale(1.03, 1.04); }
+  72% { transform: scale(.99, .98); }
+}
+@keyframes pup-watch-hand {
+  0%, 55% { opacity: 1; }
+  18%, 67% { opacity: 0; }
+}
+@keyframes pup-enjoy {
+  0%, 55% { opacity: 0; }
+  18%, 67% { opacity: 1; }
+}
+@keyframes pup-follow-palm {
+  0%, 100% { transform: none; }
+  18%, 48%, 91% { transform: translate(-2px, -1px) rotate(3deg); }
+  32%, 82% { transform: translate(1px, 3px) rotate(-4deg); }
+  58% { transform: translate(0, -1px); }
+  68% { transform: translate(-3px, -4px) rotate(5deg); }
+}
+@keyframes pup-soft-ear {
+  0%, 100% { transform: rotate(-25deg); }
+  18%, 48%, 68%, 91% { transform: rotate(-60deg); }
+  32%, 82% { transform: rotate(-77deg); }
+  58% { transform: rotate(-48deg); }
+}
+@keyframes pup-ear-flick {
+  0%, 24%, 50%, 69%, 100% { transform: none; }
+  36%, 85% { transform: rotate(27deg); }
+  43%, 92% { transform: rotate(-10deg); }
+}
+@keyframes pup-stand-tall {
+  0%, 100% { transform: none; }
+  20%, 32%, 47%, 72%, 84% { transform: rotate(10deg); }
+  39%, 79% { transform: rotate(7deg); }
+  59% { transform: rotate(8deg); }
+}
+@keyframes pup-tap-twice {
+  0%, 10%, 100% { transform: rotate(8deg) scaleY(.6); }
+  21% { transform: rotate(70deg) scaleY(.68); }
+  32%, 47%, 72%, 84% { transform: rotate(141deg); }
+  39%, 79% { transform: rotate(138deg); }
+  59% { transform: rotate(99deg) scaleY(.72); }
+}
+@keyframes pup-nose-kiss {
+  0%, 100% { transform: translate(5px, -1px) rotate(7deg); }
+  16% { transform: translate(8px, -4px) rotate(15deg); }
+  29%, 58% { transform: translate(6px, -7px) rotate(25deg); }
+  46% { transform: translate(7px, -6px) rotate(24deg); }
+  73% { transform: translate(1px, -6px) rotate(21deg); }
+}

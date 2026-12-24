@@ -1,4 +1,4 @@
-import type { CanvasSetupClient, CanvasSetupSnapshot } from './canvasClientSetup'
+import type { CanvasLogoutClient, CanvasSetupClient, CanvasSetupSnapshot } from './canvasClientSetup'
 import type { CanvasChatActivity } from './canvasChat'
 import type { CanvasAssistantAttachment } from './canvasAttachments'
 
@@ -52,13 +52,18 @@ export type NativeCanvasConnectionStatus = {
   modelCount?: number
 }
 export type NativeCanvasLoginResult = { ok: boolean; error?: string }
+export type CanvasAccountInfo = { label?: string; canLogout: boolean }
+export type CanvasLogoutResult = NativeCanvasLoginResult & { cancelled?: boolean; signedOut?: boolean }
 export type NativeCanvasTextCompatibility = { enabled: boolean; warnings?: string[] }
 export type NativeCanvasRequest = {
+  sceneReference?: import('./canvasScriptReference').CanvasScriptReference
   clarification?: import('./canvasChat').CanvasClarificationStep[]
   expectedDoubaoAccount?: string
   assetFeedback?: import('./canvasAssetFeedback').AssetFeedbackMode
   assetFeedbackCardId?: string
+  promptEdit?: import('./canvasPromptEdit').CanvasPromptEdit
   assetReference?: string
+  chatDraft?: string
   agent?: NativeCanvasAgent
   draftToken?: string
   canvasTurnToken?: string
@@ -67,6 +72,7 @@ export type NativeCanvasRequest = {
   reasoningEffort?: string
   contextWindow?: number
   selectedNodeIds?: string[]
+  canvasFocus?: import('./canvasFocus').CanvasFocus
   attachments?: CanvasAssistantAttachment[]
   priorDocuments?: CanvasAssistantAttachment[]
 }
@@ -101,6 +107,8 @@ export type NativeCanvasBridge = {
   refreshClients: (client?: CanvasSetupClient) => Promise<void>
   installClient: (agent: CanvasSetupClient, action: 'install' | 'update') => Promise<void>
   login: (agent: NativeCanvasAgent, region?: 'cn' | 'global') => Promise<NativeCanvasLoginResult>
+  accountInfo?: (agent: NativeCanvasAgent) => Promise<CanvasAccountInfo>
+  logout?: (agent: CanvasLogoutClient, action: 'logout' | 'switch', region?: 'cn' | 'global') => Promise<CanvasLogoutResult>
   models: (agent?: NativeCanvasAgent, force?: boolean) => Promise<NativeCanvasModels>
   skills: () => Promise<NativeCanvasSkill[]>
   prepareSkillFolder?: (folder: File, projectId: string) => Promise<SkillFolderResult>
@@ -113,4 +121,9 @@ export type NativeCanvasBridge = {
   approve: (sessionId: string, approvalId: string, approved: boolean) => Promise<void>
   onEvent: (sessionId: string, callback: (event: NativeCanvasEvent) => void) => () => void
 }
-export type CanvasTurnScope = { projectId: string; canvasId: string; threadId: string; roleId: string }
+export type CanvasTurnScope = {
+  projectId: string; canvasId: string; threadId: string; roleId: string
+  /** Explicit destination within this project. The role and transcript stay bound to canvasId. */
+  operationCanvasId?: string
+  scriptRouting?: import('./scriptRouting').ScriptRouting
+}

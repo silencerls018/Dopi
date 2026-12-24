@@ -16,7 +16,10 @@ import { generationCanvasTools } from '../agent/generationCanvasTools'
 import * as modelHealth from './modelHealthMemory'
 import { captureGenerationOrigin, generationRunTarget, originDocument } from './generationOwner'
 
-vi.mock('../../../desktop/bridge', () => ({ getDesktopBridge: vi.fn() }))
+vi.mock('../../../desktop/bridge', () => {
+  const getDesktopBridge = vi.fn()
+  return { getDesktopBridge, isDesktopRuntime: () => Boolean(getDesktopBridge()) }
+})
 vi.mock('../../api/taskApi', async importOriginal => ({ ...await importOriginal<typeof import('../../api/taskApi')>(), fetchWorkbenchTaskResultByVendor: vi.fn(), mintSpendGrant: vi.fn(), runWorkbenchTaskByVendor: vi.fn() }))
 const graph = useGenerationCanvasStore.getState
 const node: GenerationCanvasNode = { id: 'shared', title: '雨巷.近景', kind: 'video', position: { x: 22, y: 75 },
@@ -31,7 +34,10 @@ function switchAway() {
 }
 beforeEach(() => {
   vi.clearAllMocks()
-  vi.mocked(getDesktopBridge).mockReturnValue({ assets: { importRemoteUrl } } as unknown as ReturnType<typeof getDesktopBridge>)
+  vi.mocked(getDesktopBridge).mockReturnValue({
+    assets: { importRemoteUrl },
+    modelCatalog: { listModels: () => [] },
+  } as unknown as ReturnType<typeof getDesktopBridge>)
   graph().restoreSnapshot(hydrateProjectCanvases('project', { ...createDefaultWorkbenchProjectPayload(), generationCanvas: initial }))
 })
 

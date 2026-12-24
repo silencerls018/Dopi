@@ -28,8 +28,20 @@ vi.mock('./inventory', () => ({ mediaEntry: () => ({}), mediaLogin: async () => 
   nativeVersion: async () => '9.0.0', versionSupportsMedia: () => true,
   nativeMediaModels: async (_p: string, kind: string) => [{ id: 'default', name: 'native default', modes: [kind === 'image' ? 'text_to_image' : 'text_to_video'] }] }));
 import { getNativeMediaStatus, reconcileNativeModels, setNativeMediaEnabled } from './service';
+import { invalidateNativeAccount } from '../nativeAccountGuard';
 beforeEach(() => { fixture.state = { vendors: [{ key: 'workbuddy-agent', enabled: true }], models: [], mappings: [] }; fixture.available = true; });
 describe('native account media catalog', () => {
+  it('drops cached and in-flight capabilities after the account changes', async () => {
+    const previous = await getNativeMediaStatus('workbuddy', true);
+    expect(previous.capabilities.find(c => c.kind === 'image')?.available).toBe(true);
+    const pending = getNativeMediaStatus('workbuddy', true);
+    invalidateNativeAccount('workbuddy');
+    fixture.available = false;
+    const next = getNativeMediaStatus('workbuddy');
+    await expect(pending).rejects.toThrow('账号状态已变化');
+    expect((await next).capabilities.some(c => c.available)).toBe(false);
+    expect((await getNativeMediaStatus('workbuddy')).capabilities.some(c => c.available)).toBe(false);
+  });
   it('keeps image/video enablement independent and leaves text enablement untouched', async () => {
     await getNativeMediaStatus('workbuddy', true);
     await setNativeMediaEnabled('workbuddy', 'image', true);

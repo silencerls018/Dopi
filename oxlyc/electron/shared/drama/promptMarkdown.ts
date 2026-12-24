@@ -1,6 +1,7 @@
 import type { DramaLibrary, DramaAssetCategory } from './model'
 import { includePropsInPrompt, isProductionAsset } from './productionRules'
 import { getDramaStatePromptText } from './statePromptText'
+import { imagePromptBody } from './imagePromptBody'
 import { dramaAssetImagePrompt } from './wardrobeEdit'
 
 export type DramaPromptFile = { relativePath: string } | { error: string }
@@ -33,10 +34,11 @@ export function renderDramaPromptMarkdown(library: DramaLibrary) {
       if (asset.statePrompts?.length) {
         asset.statePrompts.forEach((state, index) => {
           const isDefault = index === 0
-          const { prompt, negativePrompt, editPrompt } = getDramaStatePromptText(asset, state, isDefault)
+          const text = getDramaStatePromptText(asset, state, isDefault)
+          const prompt = imagePromptBody(text)
+          const { editPrompt } = text
           sections.push('#### 状态 · ' + inline(state.label) + (isDefault ? '（默认）' : ''))
-          if (prompt.trim()) sections.push('**正向提示词**', promptBlock(isDefault ? includePropsInPrompt(asset, library.assets, prompt) : prompt))
-          if (negativePrompt?.trim()) sections.push('**负向提示词**', promptBlock(negativePrompt))
+          if (prompt.trim()) sections.push('**提示词**', promptBlock(isDefault ? includePropsInPrompt(asset, library.assets, prompt) : prompt))
           if (editPrompt?.trim() && editPrompt.trim() !== state.prompt.trim() && editPrompt.trim() !== prompt.trim()) {
             sections.push('**编辑提示词**', promptBlock(editPrompt))
           }

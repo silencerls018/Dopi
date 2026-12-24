@@ -1,3 +1,5 @@
+import { screenplayDialogueLines, screenplayHeading } from './screenplayScenes'
+
 export interface BreakdownUnit {
   id: string
   label: string
@@ -11,6 +13,10 @@ const sceneHeading = /^(?:\d{1,4}\s*[-－—]\s*\d{1,4}[A-Za-z]?|SC(?:ENE)?\.?\s
 const compactSceneHeading = /^\d{2,4}\s+(?:晚|日|夜|清晨|白天|凌晨|暮|内|外)(?=[\s，、:：｜|])/u
 const locationHeading = /^(\d{1,4})\s+(?:内景|外景|内外景|内\/外景)\s+\S/u
 const strippedHeading = (line: string) => line.trim().replace(/^#{1,6}\s*|\*{2}|__/gu, '').replace(/\\$/u, '').trim()
+
+export function isScriptHeading(line: string) {
+  return !!screenplayHeading(line)
+}
 
 /** Give the original checker the literal source line only when its numbered heading is unambiguous. */
 export function withLocationHeadings(raw: Record<string, unknown>, script: string) {
@@ -83,7 +89,15 @@ export function withLocationHeadings(raw: Record<string, unknown>, script: strin
   return changed ? { ...raw, scene_index: scenes } : raw
 }
 
-export function splitBreakdownUnits(script: string, recognizeLocationHeadings = true): BreakdownUnit[] {
+/** Old analysis jobs are verified against their own segmentation, including the original source labels. */
+function legacyHeading(line: string, recognizeLocations: boolean) {
+  const text = line.trim().replace(/^#{1,6}\s*|\*{2}/gu, '').trim()
+  if (episodeHeading.test(text)) return { episode: text }
+  if (recognizeLocations && locationHeading.test(strippedHeading(line))) return { scene: { label: line.trim() } }
+  if (sceneHeading.test(text) || compactSceneHeading.test(text)) return { scene: { label: text } }
+}
+
+export function splitBreakdownUnits(script: string, mode: boolean | 'legacy' = true): BreakdownUnit[] {
   if (!script.trim()) throw new Error('请先选择剧本原文。')
   const units: BreakdownUnit[] = []
   let start = 0
@@ -95,17 +109,25 @@ export function splitBreakdownUnits(script: string, recognizeLocationHeadings = 
     if (text.trim()) units.push({ id: 'unit-' + (units.length + 1), label: label || episode || '剧本正文', episode, text })
     start = end
   }
-  for (const match of script.matchAll(/[^\r\n]+/gu)) {
-    const line = match[0].trim().replace(/^#{1,6}\s*|\*{2}/gu, '').trim()
-    const isLocation = recognizeLocationHeadings && locationHeading.test(strippedHeading(match[0]))
-    if (episodeHeading.test(line)) {
-      if (hasScene || episode) finish(match.index!)
-      episode = line
-      label = line
+  const lines = script.split(/\r\n?|\n/u)
+  const dialogue = mode === true ? screenplayDialogueLines(lines) : undefined
+  let offset = 0
+  for (const [i, line] of lines.entries()) {
+    const at = offset
+    offset += line.length
+    offset += script.startsWith('\r\n', offset) ? 2 : 1
+    if (!line || dialogue?.has(i)) continue
+    const header = mode === true ? screenplayHeading(line) : legacyHeading(line, mode === 'legacy')
+    if (!header) continue
+    if (header.episode) {
+      if (hasScene || episode) finish(at)
+      episode = header.episode
+      label = episode
       hasScene = false
-    } else if (sceneHeading.test(line) || compactSceneHeading.test(line) || isLocation) {
-      if (hasScene) finish(match.index!)
-      label = isLocation ? match[0].trim() : line
+    }
+    if (header.scene) {
+      if (hasScene) finish(at)
+      label = locationHeading.test(strippedHeading(line)) ? line.trim() : header.scene.label
       hasScene = true
     }
   }

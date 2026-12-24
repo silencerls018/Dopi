@@ -136,6 +136,31 @@ it('asks once for a scoped tool, denies unrelated tools, and stops the native se
   expect(f.requests.find(frame => frame.method === 'session/stop')?.params).toEqual({ sessionId });
 });
 
+it('only passes scoped relay reads for the live session, exact turn and a single request', async () => {
+  const f = fixture();
+  const request = { sessionId, turnId: 'turn', requestId: 'confirm', toolName: 'mcp__canvas__read', input: { path: '.' } };
+  f.onPrompt.mockImplementation(() => {
+    const ask = (id: string, overrides: AcpJson = {}) => f.emit({ method: 'interaction/requestPermission', id,
+      params: { ...request, requestId: id, ...overrides } });
+    ask('read');
+    ask('repeat', { requestId: 'read' });
+    ask('unknown', { toolName: 'mcp__other__read' });
+    ask('native', { toolName: 'Bash' });
+    ask('different', { turnId: 'previous' });
+    ask('missing', { turnId: undefined });
+    ask('session', { sessionId: 'other' });
+  });
+  const allowsRelayOperation = vi.fn(() => true);
+  const running = runZCodeProtocol({ ...f.input, allowsRelayOperation });
+  try {
+    await vi.waitFor(() => expect(f.requests.find(frame => frame.id === 'read')?.result?.decision).toBe('allow'));
+    expect(allowsRelayOperation).toHaveBeenCalledExactlyOnceWith(request.toolName, request.input);
+    expect(f.input.onApproval).not.toHaveBeenCalled();
+    for (const id of ['repeat', 'unknown', 'native', 'different', 'missing', 'session'])
+      expect(f.requests.find(frame => frame.id === id)?.result?.decision).toBe('deny');
+  } finally { f.send(); await running; }
+});
+
 it('discards empty replies and filters secrets in native error reports', async () => {
   const empty = fixture();
   empty.onPrompt.mockImplementation(() => { empty.send('success', '  '); });

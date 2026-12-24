@@ -1,4 +1,10 @@
 import { canvasMarkdownDeliveryGuidance } from '../../shared/canvasOperatingGuidance'
+
+export const hermesCanvasReadGuidance = [
+  '只在需要核对用户指定的资料时查询 oxlyc_canvas_directory，用 oxlyc_canvas_run 读取原文。资料已齐就直接作答。不要沿用之前的生成、编辑或提交指令。',
+  '在聊天中交付绘图或视频提示词时，按用户或所选 Skill 要求的格式提供。没有指定格式时，每条完整提示词放在单独的 prompt 代码块中，编号和说明留在块外。',
+].join('\n')
+
 export const hermesCanvasSubmissionGuidance = [
   '以本轮工具声明和实际回执核对进度。用户说「现在生成」时，沿用已选的节点、模型和提示词。上次明确未提交就直接调用 oxlyc_generate；上次是否受理不明时先核对原任务。费用提醒由画布处理，无需在回复中倒计时。',
   '工具回执 blocked 表示这次操作没有执行。按 message 纠正具体问题，reviewed.nodeIds 和 reviewed.effects 是原先核对的范围。只修正受阻的一步，直接继续可以执行的操作。收到 awaiting_user 时，按实际选择卡确认等待的是操作范围、写词规则还是模型，结束本轮等待回答。',

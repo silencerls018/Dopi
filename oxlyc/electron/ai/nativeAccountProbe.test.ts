@@ -1,6 +1,29 @@
 import { expect, it, vi } from 'vitest';
 import { NativeAccountProbe } from './nativeAccountProbe';
 
+it('does not launch a queued probe if the account already changed', async () => {
+  const cache = new NativeAccountProbe<string>(() => true);
+  const read = vi.fn(async () => 'old');
+  const pending = cache.read('same-client', read, read);
+  cache.invalidate();
+  await expect(pending).rejects.toThrow('账号状态已变化');
+  expect(read).not.toHaveBeenCalled();
+});
+
+it('detaches a pending probe on account change and rejects its late result without replacing the new snapshot', async () => {
+  const cache = new NativeAccountProbe<string>(() => true);
+  let release!: (value: string) => void;
+  const read = vi.fn(async () => 'new').mockImplementationOnce(() => new Promise(resolve => { release = resolve; }));
+  const previous = cache.read('same-client', read, read);
+  await Promise.resolve();
+  cache.invalidate();
+  expect(await cache.read('same-client', read, read, false, true)).toBe('new');
+  release('old');
+  await expect(previous).rejects.toThrow('账号状态已变化');
+  expect(await cache.read('same-client', read, read, false, true)).toBe('new');
+  expect(read).toHaveBeenCalledTimes(2);
+});
+
 it('reuses visible metadata for settings, deduplicates reads, and explicitly refreshes', async () => {
   const cache = new NativeAccountProbe<{ loggedIn: boolean; models: string[] }>(value => value.loggedIn, 5);
   const read = vi.fn(async () => ({ loggedIn: true, models: ['first'] }));

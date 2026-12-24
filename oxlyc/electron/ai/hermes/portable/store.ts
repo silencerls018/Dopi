@@ -3,13 +3,15 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { verifyReleaseEnvelope, releaseDirectories, type ReleasePolicy, type VerifiedRelease, PortableRuntimeError } from './manifest';
 import { fetchReleaseEnvelope, downloadAndExtractRelease, type DownloadPolicy } from './download';
-import { assertSafeAncestors, verifyRuntimeInventory } from './archive';
+import { assertSafeAncestors, extractReleaseArchive, verifyRuntimeInventory } from './archive';
 import { formatPortableRuntimeError } from './diagnostics';
+import { portableSourceFailure } from './config';
 
 export type InstalledRuntime = { root: string; slot: string; release: VerifiedRelease };
 export type RuntimeProgress = { phase: 'missing' | 'checking' | 'downloading' | 'verifying' | 'starting' | 'ready' | 'error';
-  releaseId?: string; bytes?: number; total?: number; percent?: number; message?: string; error?: string; details?: string; failedPhase?: string; occurredAt?: string };
-type Candidate = { envelope: string; release: VerifiedRelease };
+  releaseId?: string; bytes?: number; total?: number; percent?: number; message?: string; error?: string; details?: string; failedPhase?: string; occurredAt?: string;
+  sourceFailure?: ReturnType<typeof portableSourceFailure> };
+type Candidate = { envelope: string; release: VerifiedRelease; bundledArchive?: string };
 const transactionSlot = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
 const releaseName = /^[a-zA-Z0-9][a-zA-Z0-9.-]{0,100}$/;
 type InstallReceipt = { schema: 'dopi-hermes-install/v1'; slot: string; releaseId: string; archiveSize: number; archiveSha256: string };
@@ -19,6 +21,7 @@ type RecoveryPlan = { files: RecoveryEntry[]; directories: RecoveryEntry[] };
 const liveTransactions = new Set<string>();
 export type StoreOptions = {
   directory: string; policy: ReleasePolicy; bootstrapUrl: string; bootstrapReleaseId: string; updateUrl: string;
+  bundlePolicy?: Pick<ReleasePolicy, 'fixedReleaseId' | 'minimumSequence'>;
   network: DownloadPolicy; onProgress?: (progress: RuntimeProgress) => void;
   preflight: (runtime: InstalledRuntime) => Promise<void>;
   beforeActivate?: (runtime: InstalledRuntime, previous?: InstalledRuntime) => Promise<void>;
@@ -27,8 +30,8 @@ export type StoreOptions = {
   commit?: (runtime: InstalledRuntime, previous?: InstalledRuntime) => void;
   rollback: (previous?: InstalledRuntime) => Promise<void>;
 };
-export type DownloadConfiguration = Pick<StoreOptions, 'bootstrapUrl' | 'updateUrl'> & {
-  network: Pick<DownloadPolicy, 'allowedOrigins' | 'resolveArchiveUrl'>;
+export type DownloadConfiguration = Pick<StoreOptions, 'bootstrapUrl' | 'bootstrapReleaseId' | 'updateUrl'> & {
+  network: Pick<DownloadPolicy, 'allowedOrigins' | 'resolveArchiveUrl' | 'validateRemoteRelease'>;
 };
 
 /** Only runtime versions and their signed metadata live here; never Hermes user state. */
@@ -45,6 +48,7 @@ export class PortableRuntimeStore {
   configureDownloads(configuration: DownloadConfiguration): void {
     if (this.operation || this.inspection) throw Error('RUNTIME_OPERATION_IN_PROGRESS');
     this.options.bootstrapUrl = configuration.bootstrapUrl;
+    this.options.bootstrapReleaseId = configuration.bootstrapReleaseId;
     this.options.updateUrl = configuration.updateUrl;
     this.options.network = { ...this.options.network, ...configuration.network };
   }
@@ -224,7 +228,7 @@ export class PortableRuntimeStore {
     }
     return { root, slot: pointer.slot, release };
   }
-  async ensure(): Promise<InstalledRuntime> {
+  async ensure(bundledDirectory?: string): Promise<InstalledRuntime> {
     this.assertActive();
     if (this.active) return this.active;
     if (this.operation) return this.operation;
@@ -235,7 +239,7 @@ export class PortableRuntimeStore {
         try { return await this.inspection; }
         catch (error) { this.assertActive(); if (!(error instanceof PortableRuntimeError) || error.code !== 'RUNTIME_DOWNLOAD_REQUIRED') throw error; }
       }
-      return this.ensureInner(true);
+      return this.ensureInner(true, bundledDirectory);
     })().catch(error => { this.reportFailure(error); throw error; })
       .finally(() => { this.operation = undefined; });
     return this.operation;
@@ -255,7 +259,7 @@ export class PortableRuntimeStore {
     return this.inspection;
   }
 
-  private async ensureInner(allowDownload: boolean): Promise<InstalledRuntime> {
+  private async ensureInner(allowDownload: boolean, bundledDirectory?: string): Promise<InstalledRuntime> {
     this.emit({ phase: 'checking' });
     const installed = await this.load();
     this.assertActive();
@@ -265,6 +269,18 @@ export class PortableRuntimeStore {
       return installed;
     }
     if (!allowDownload) throw new PortableRuntimeError('RUNTIME_DOWNLOAD_REQUIRED');
+    // Only explicit first use may consume the installer's bundle. Updates always
+    // resolve their own signed target and cannot silently revert to this version.
+    if (bundledDirectory) {
+      const manifest = path.join(bundledDirectory, 'release.json');
+      await assertSafeAncestors(manifest, false);
+      const stat = await fs.lstat(manifest);
+      if (!stat.isFile() || stat.isSymbolicLink() || stat.size > 18 * 1024 * 1024) throw new PortableRuntimeError('INVALID_RUNTIME_METADATA');
+      const envelope = await fs.readFile(manifest, 'utf8');
+      const release = verifyReleaseEnvelope(envelope, { ...this.options.policy,
+        fixedReleaseId: this.options.bootstrapReleaseId, ...this.options.bundlePolicy });
+      return this.install({ envelope, release, bundledArchive: path.join(bundledDirectory, 'runtime.tar.gz') });
+    }
     // An explicit first download installs the publisher's current signed stable
     // release, not an obsolete bootstrap followed by a second full download.
     const candidate = await this.checkUpdate();
@@ -349,16 +365,25 @@ export class PortableRuntimeStore {
       await fs.mkdir(path.dirname(directory), { recursive: true }); await assertSafeAncestors(directory, false);
       await fs.mkdir(directory, { mode: 0o700 }); directoryOwned = true;
       const disk = await fs.statfs(directory);
-      const required = candidate.release.archive.size + candidate.release.archive.unpackedSize + 64 * 1024 * 1024;
+      const required = (candidate.bundledArchive ? 0 : candidate.release.archive.size) + candidate.release.archive.unpackedSize + 64 * 1024 * 1024;
       if (Number(disk.bavail) * Number(disk.bsize) < required) throw new PortableRuntimeError('INSUFFICIENT_RUNTIME_DISK_SPACE');
-      this.emit({ phase: 'downloading', releaseId: candidate.release.releaseId, bytes: 0, total: candidate.release.archive.size });
-      await downloadAndExtractRelease(candidate.release, { ...this.options.network, archivePath, destination: root,
-        onProgress: (bytes, total) => { archiveOwned = true; this.emit({ phase: 'downloading', releaseId: candidate.release.releaseId, bytes, total }); },
-        onArchiveVerified: () => {
-          archiveOwned = true;
-          this.assertActive();
-          this.emit({ phase: 'verifying', releaseId: candidate.release.releaseId });
-        } });
+      const verifying = () => {
+        this.assertActive();
+        this.emit({ phase: 'verifying', releaseId: candidate.release.releaseId });
+      };
+      if (candidate.bundledArchive) {
+        verifying();
+        // The extractor verifies the compressed stream and each signed member.
+        // The installer's read-only source never belongs to transaction cleanup.
+        await extractReleaseArchive(candidate.bundledArchive, candidate.release, {
+          destination: root, signal: this.options.network.signal, limits: this.options.network.limits,
+        });
+      } else {
+        this.emit({ phase: 'downloading', releaseId: candidate.release.releaseId, bytes: 0, total: candidate.release.archive.size });
+        await downloadAndExtractRelease(candidate.release, { ...this.options.network, archivePath, destination: root,
+          onProgress: (bytes, total) => { archiveOwned = true; this.emit({ phase: 'downloading', releaseId: candidate.release.releaseId, bytes, total }); },
+          onArchiveVerified: () => { archiveOwned = true; verifying(); } });
+      }
       this.assertActive();
       await verifyRuntimeInventory(root, candidate.release, this.options.network.signal);
       this.assertActive();
@@ -440,7 +465,7 @@ export class PortableRuntimeStore {
     if (this.status.phase === 'error' && error === this.lastFailure) return;
     this.lastFailure = error;
     const occurredAt = new Date().toISOString();
-    this.emit({ phase: 'error', error: this.error(error), releaseId, failedPhase, occurredAt,
+    this.emit({ phase: 'error', error: this.error(error), releaseId, failedPhase, occurredAt, sourceFailure: portableSourceFailure(error),
       details: formatPortableRuntimeError(error, { phase: failedPhase, releaseId, occurredAt }) });
   }
   private error(error: unknown): string { return error instanceof Error ? error.message : '运行环境准备失败'; }

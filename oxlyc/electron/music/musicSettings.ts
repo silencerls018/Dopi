@@ -20,7 +20,7 @@ const clean = (value: unknown) => typeof value === "string" ? value.trim() : "";
 const keyValue = (record?: ApiKeyRecord) => record?.enabled === false ? "" : decryptApiKeyRecord(record);
 
 // Read-only: the companion must never migrate or write the shared catalog.
-export function readMusicCatalog(): CatalogState {
+export function readMusicCatalog(strict = false): CatalogState {
   try {
     const data: CatalogState | null = JSON.parse(fs.readFileSync(path.join(getSettingsRoot(), "model-catalog.json"), "utf8"));
     // Startup resolves old analysisModelKey references before the main catalog is ready.
@@ -30,6 +30,7 @@ export function readMusicCatalog(): CatalogState {
       return { ...data, apiKeysByVendor: keys && typeof keys === "object" && !Array.isArray(keys) ? keys : {} };
     }
   } catch { /* Missing or unreadable. The next read can recover without touching either file. */ }
+  if (strict) throw new Error("无法确认当前 ElevenLabs 通道，请返回主软件检查音乐设置。");
   return { version: CURRENT_CATALOG_VERSION, vendors: [], models: [], mappings: [], apiKeysByVendor: {} };
 }
 function publicSettings(value: Partial<MusicSettings>): MusicSettings {

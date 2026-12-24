@@ -23,7 +23,7 @@ function createPlayerCommand({ lookupTrack, send }) {
       const request = { action: action === 'track' ? 'file' : action }
       if (action === 'track') {
         // Resolve stored references only. A linked favorite never initiates a download.
-        try { request.path = lookupTrack(input.reference)?.filePath } catch { /* Removed while choosing. */ }
+        try { request.path = (await lookupTrack(input.reference))?.filePath } catch { /* Removed while choosing. */ }
         if (!localPath(request.path) || !isAudio(request.path)) return { ok: false, code: 'unavailable' }
         const info = await stat(request.path).catch(() => null)
         if (!info?.isFile()) return { ok: false, code: 'unavailable' }

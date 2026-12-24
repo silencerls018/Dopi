@@ -29,6 +29,13 @@ export function findExecutableModel(
     throw new Error(known ? `Model is not enabled: ${modelKey}` : `Model is retired: ${modelKey}`);
   }
   if (vendorKey === 'runninghub' && runningHubAccessDenied(state) && isRunningHubStandardModel(state, model)) throw new Error(RUNNINGHUB_ACCESS_MESSAGE);
+  if (vendorKey === 'elevenlabs' && vendor.elevenCli) {
+    if (vendor.elevenCli !== 'connected') throw new Error('请在音乐设置中重新登录 ElevenLabs CLI，或手动切换到 API Key。');
+    if (model.kind !== 'audio') throw new Error('ElevenLabs CLI 仅支持官方音频模型。');
+    return { vendor, model, apiKey: '' };
+  }
+  if (vendorKey === 'elevenlabs' && state.apiKeysByVendor[vendorKey]?.enabled === false)
+    throw new Error('ElevenLabs API Key 已停用，请在模型接入中启用。');
   const apiKey = decryptApiKeyRecord(state.apiKeysByVendor[vendorKey]);
   if (vendor.authType !== "none" && !apiKey) throw new Error(`API key missing: ${vendorKey}`);
   return { vendor, model, apiKey };

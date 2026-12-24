@@ -30,7 +30,7 @@ export { classifyGenerationError, type GenerationErrorReport } from '../../obser
 import { buildDependencyWaves, type DependencyWavePlan } from './dependencyWaves'
 import { runBatchShot } from './pendingShotBatch'
 import { resolveGenerationReferences } from './generationReferenceResolver'
-import { archetypeForNode, referenceAssetKindForNode, resolveModeForConnectedReferences } from '../agent/referenceEdgeCapability'
+import { archetypeForNode, referenceAssetKindForNode, resolveSubmissionMode } from '../agent/referenceEdgeCapability'
 import {
   applyArchetypeModeSwitch,
   currentArchetypeMode,
@@ -171,7 +171,7 @@ export function reconcileNodeModeWithConnectedReferences(nodeId: string): void {
   const state = useGenerationCanvasStore.getState()
   const node = state.nodes.find((candidate) => candidate.id === nodeId)
   if (!node) return
-  const nextModeId = resolveModeForConnectedReferences(node, state.nodes, state.edges)
+  const nextModeId = resolveSubmissionMode(node, state.nodes, state.edges)
   if (!nextModeId) return
   const archetype = archetypeForNode(node)
   if (!archetype) return
@@ -192,7 +192,7 @@ export async function runGenerationNode(
   else editInactiveCanvas(scope, draft => {
     const node = draft.nodes.find(item => item.id === id)
     if (!node) return
-    const mode = resolveModeForConnectedReferences(node, draft.nodes, draft.edges)
+    const mode = resolveSubmissionMode(node, draft.nodes, draft.edges)
     const archetype = mode && archetypeForNode(node)
     if (mode && archetype) node.meta = applyArchetypeModeSwitch(node.meta || {}, archetype, mode)
   })
@@ -697,6 +697,10 @@ export function canRunGenerationNode(
     const meta = node.meta || {}
     const audioArchetype = resolveTaskArchetype(meta)
     const mode = audioArchetype ? currentArchetypeMode(audioArchetype, meta) : null
+    if (mode?.slots.some(slot => slot.kind === 'video_ref' && slot.min > 0)) {
+      return Boolean(('id' in node && resolveGenerationReferences(node, context).referenceVideos.length > 0) ||
+        (audioArchetype && hasArchetypeArrayReferences(meta, audioArchetype)))
+    }
     const needsAudioRef = (mode?.slots || []).some((slot) => slot.kind === 'audio_ref')
     if (!needsAudioRef) return true
     return Boolean(('id' in node && resolveGenerationReferences(node, context).referenceAudios.length > 0) || (audioArchetype && hasArchetypeArrayReferences(meta, audioArchetype)))

@@ -6,6 +6,21 @@ import type { HermesProbeResult } from './types'
 const healthyProbe = { compatibility: { compatible: true, issues: [] } } as unknown as HermesProbeResult
 
 describe('Hermes update acceptance includes the embedded management APIs', () => {
+  it.each(['unknown', '1.0.6', undefined])('rejects a healthy gateway reporting %s before publishing a 1.0.8 Webapp', async version => {
+    const manager = new HermesRuntimeManager()
+    vi.spyOn(manager, 'probe').mockResolvedValue({ ...healthyProbe, health: { status: 'ok', platform: 'hermes-agent', version } })
+    const request = vi.spyOn(manager, 'requestProfileDesktopApi')
+    await expect(manager.verifyUpdateCompatibility('1.0.8')).rejects.toThrow('目标版本 1.0.8')
+    expect(request).not.toHaveBeenCalled()
+  })
+
+  it('accepts the gateway reporting the exact Webapp release', async () => {
+    const manager = new HermesRuntimeManager()
+    vi.spyOn(manager, 'probe').mockResolvedValue({ ...healthyProbe, health: { status: 'ok', platform: 'hermes-agent', version: '1.0.8' } })
+    vi.spyOn(manager, 'requestProfileDesktopApi').mockImplementation(async (_, { path }) => path.endsWith('/servers') ? { servers: [] } : [])
+    await expect(manager.verifyUpdateCompatibility('1.0.8')).resolves.toBeUndefined()
+  })
+
   it('accepts empty local libraries and only sends bounded GET requests', async () => {
     const request = vi.fn(async ({ path }: { path: string }) => path.endsWith('/servers') ? { servers: [] } : [])
     await verifyHermesDesktopCompatibility(request)

@@ -54,6 +54,7 @@ import { LIBTV_IMAGE_ARCHETYPES } from "./libtvImage";
 import { LIBTV_VIDEO_ARCHETYPES } from "./libtvVideo";
 import { SIXHOME_VIDEO_ARCHETYPE, sixhomeVideoArchetype } from "./sixhome";
 import { SIXHOME_IMAGE_ARCHETYPE, sixhomeImageArchetype, isSixhomeImageModelKey } from "./sixhomeImage";
+import { syncedSixhomeModel } from "../../../electron/catalog/sixhomeModels";
 import { SIXHOME_ARCHETYPE_ID } from "../../../electron/catalog/sixhomeContract";
 import { SIXHOME_IMAGE_ARCHETYPE_ID } from "../../../electron/catalog/sixhomeImageContract";
 import type { ModelArchetype } from "./types";
@@ -145,13 +146,19 @@ function resolveBaseArchetype(model: ArchetypeModelLike): ModelArchetype | null 
     const runninghub = resolveSyncedRunningHubArchetype(model.modelKey || '', model.meta);
     if (runninghub) return runninghub;
   }
-  // 6home：视频 13 个模型**共用**一套档案、生图 8 个模型共用另一套，差别只在参数档位与实际发请求的 modelKey → 按模型特化。
+  // 6home：视频模型共用一套档案、生图模型共用另一套，差别只在参数档位与实际发请求的 modelKey → 按模型特化。
   // 必须排在下面的「显式 archetypeId」之前：显式 id 只会拿回**默认档**那份档案，
   // 参数档位就不是用户选的那个模型的了（模式/槽位两者一致，不受影响）。
   // 判据用「vendor 是 6home」**或**「档案 id 就是 6home 的」——节点若丢了 vendor（老节点/外部导入），
   // 只认 archetypeId 也能按模型特化，不会退回默认模型、发出错的 modelKey。
   // ⚠️ 6home 供应商下**视频与生图两族模型共存** → 先按 modelKey 分族，别把生图模型套成视频档案。
   const explicitId = readArchetypeIdFromMeta(model.meta);
+  if (model.vendorKey === 'sixhome' || explicitId === SIXHOME_ARCHETYPE_ID || explicitId === SIXHOME_IMAGE_ARCHETYPE_ID) {
+    const current = syncedSixhomeModel(model.modelKey, model.meta);
+    if (current) return current.kind === 'image'
+      ? sixhomeImageArchetype(current.modelKey, current)
+      : sixhomeVideoArchetype(current.modelKey, current);
+  }
   if (explicitId === SIXHOME_IMAGE_ARCHETYPE_ID) {
     return sixhomeImageArchetype(model.modelKey || '');
   }

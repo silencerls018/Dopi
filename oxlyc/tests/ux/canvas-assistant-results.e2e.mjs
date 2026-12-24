@@ -139,7 +139,7 @@ await withProductionFixture('tests/ux/canvas-native-assistant.fixture.tsx', 'can
   console.log('PASS canvas result UI: receipts, stable canvas references, inline image decoding before/after reload, broken-image fallback, file actions and narrow layout')
 
   // Both canvases contain the same physical node ID and title, but have different real image files.
-  await page.route('**/receipt-test/*.png', route => {
+  await page.route('**/receipt-test/*/*.png', route => {
     const file = new URL(route.request().url()).pathname.endsWith('/01B.png') ? 'reference-a.png' : 'reference-b.png'
     return route.fulfill({ path: path.resolve('tests/ux/fixtures', file), contentType: 'image/png' })
   })
@@ -184,7 +184,7 @@ await withProductionFixture('tests/ux/canvas-native-assistant.fixture.tsx', 'can
       await img.decode()
       return { path: new URL(img.currentSrc).pathname, width: img.naturalWidth, height: img.naturalHeight }
     })
-    assert.equal(preview.path, '/receipt-test/01B.png')
+    assert.equal(preview.path, '/receipt-test/browserLarge/01B.png', 'result cards reuse the 512px asset browser profile')
     assert.ok(preview.width > 1 && preview.height > 1)
     const state = await page.evaluate(() => nativeCanvasFixture.canvasState())
     assert.equal(state.canvasId, other, 'receiving or displaying a receipt must leave the visible canvas in place')

@@ -1,34 +1,70 @@
 import React from 'react'
 import { PET_NAME } from './petWords'
-import type { PetNodePin, PetNodeReference } from './petNodeReference'
+import type { CanvasAssistantWire } from '../../../../../electron/shared/canvasAssistantQueue'
+import { getActiveThread, listThreads } from '../../../ai/conversationThreads'
+import { consumeCanvasReference, setCanvasConversationWire } from '../../../ai/conversationPersistence'
+import { useGenerationCanvasStore } from '../../store/generationCanvasStore'
 
 export type PetMood = 'listening' | 'writing' | 'thinking' | 'happy' | 'puzzled'
 export type PetConversation = {
   actor: HTMLButtonElement
-  reference?: PetNodeReference
-  releasedSelection?: readonly string[]
   close: () => void
-  release: () => void
-  restore: (pin: PetNodePin) => void
   react: (mood: PetMood) => void
 }
 
-// Pins belong to unsent text in a particular chat, never to a project-wide
-// selection. Reopen the same draft with its card, even after closing the bubble.
-export function usePetDraftNode(chat: PetConversation | undefined, scope: string, ready: boolean, hasText: boolean) {
-  const drafts = React.useRef(new Map<string, PetNodePin>())
-  const previousScope = React.useRef<string>()
-  const id = chat?.reference?.nodeId
-  const wireSide = chat?.reference?.wireSide
-  const restore = chat?.restore
+export type IncomingWire = { roleId: string; threadId?: string; wire: Omit<CanvasAssistantWire, 'canvasId'> }
+
+// The panel subscribes to conversation changes, even while the bubble is closed.
+export function usePetReference({ projectId, canvasId, roleId, threadId, scope, ready, incoming, onWireAccepted }: {
+  projectId: string; canvasId: string; roleId: string; threadId: string; scope: string
+  ready: boolean; incoming?: IncomingWire; onWireAccepted?: () => void
+}) {
+  const pin = ready ? getActiveThread(projectId, 'generation', Date.now(), roleId).canvasWires?.find(item => item.canvasId === canvasId) : undefined
   React.useLayoutEffect(() => {
-    if (!ready || !restore) { previousScope.current = undefined; return }
-    const saved = drafts.current.get(scope)
-    if (hasText && !id && previousScope.current !== scope && saved) restore(saved)
-    else if (hasText && id) drafts.current.set(scope, { nodeId: id, wireSide })
-    else drafts.current.delete(scope)
-    previousScope.current = scope
-  }, [scope, ready, id, wireSide, restore, hasText])
+    if (!incoming || !ready) return
+    if (incoming.roleId === roleId && (!incoming.threadId || incoming.threadId === threadId) &&
+      pin?.referenceId !== incoming.wire.referenceId) {
+      setCanvasConversationWire(projectId, roleId, threadId, canvasId, incoming.wire)
+      return // Keep the held image mounted until the panel reports the same pin back to the pet.
+    }
+    onWireAccepted?.()
+  }, [incoming, ready, roleId, threadId, projectId, canvasId, onWireAccepted, pin])
+  const reference = pin && { projectId, ...pin }
+  // A node can still be selected when its chip is removed. Suppress it for that
+  // unchanged selection only, without changing the graph or other chats.
+  const removed = React.useRef(new WeakMap<readonly string[], Map<string, Set<string>>>())
+  const releasePin = React.useCallback((expected: CanvasAssistantWire) => {
+    if (!consumeCanvasReference(projectId, roleId, threadId, expected) || canvasId !== expected.canvasId) return
+    const selection = useGenerationCanvasStore.getState().selectedNodeIds
+    if (!selection.includes(expected.nodeId)) return
+    const scopes = removed.current.get(selection) ?? new Map<string, Set<string>>()
+    scopes.set(scope, (scopes.get(scope) ?? new Set<string>()).add(expected.nodeId))
+    removed.current.set(selection, scopes)
+  }, [projectId, canvasId, roleId, threadId, scope])
+  const prepareReferenceRelease = React.useCallback((targetCanvas: string, nodeId?: string, side?: CanvasAssistantWire['wireSide'],
+    referenceId?: string) => {
+    if (!nodeId) return
+    const thread = listThreads(projectId, 'generation', Date.now(), roleId).find(row => row.id === threadId)
+    const original = thread?.canvasWires?.find(row => row.canvasId === targetCanvas)
+    if (!thread || !original || original.nodeId !== nodeId || original.wireSide !== side) return
+    // A queued turn or retry may refer to an older drop of the very same node.
+    if (referenceId !== original.referenceId) return
+    return (replyIds: ReadonlySet<string>) => {
+      // A provider can finish its text without returning a tool receipt.
+      const replies = thread.messages.filter(row => replyIds.has(row.id))
+      if (!replies.length || replies.some(row => row.role !== 'assistant' || row.status !== 'done' ||
+        row.canvasActivity?.some(activity => activity.status !== 'done'))) return
+      if (thread.canvasQueue?.some(row => row.canvasId === targetCanvas && row.pinnedNodeId === nodeId &&
+        row.pinnedWireSide === side && row.pinnedReferenceId === original.referenceId)) return
+      releasePin(original)
+    }
+  }, [projectId, roleId, threadId, releasePin])
+  const selection = () => {
+    const ids = useGenerationCanvasStore.getState().selectedNodeIds
+    const prior = removed.current.get(ids)?.get(scope)
+    return prior ? ids.filter(id => !prior.has(id)) : [...ids]
+  }
+  return { pin, reference, release: () => { if (pin) releasePin(pin) }, selection, prepareReferenceRelease }
 }
 
 const zh = {

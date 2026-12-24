@@ -1,3 +1,4 @@
+import { handleElevenConnection } from '../catalog/elevenConnection';
 import { app, BrowserWindow, ipcMain } from "electron";
 import { spawn, type ChildProcess } from "node:child_process";
 import fs from "node:fs/promises";
@@ -7,7 +8,9 @@ import { getSettingsRoot } from "../settings/settingsRoot";
 import { savePromptSyncRemote } from '../promptLibrary/promptSyncTarget';
 import { importSavedMusicApi, saveMusicAndSyncCatalog } from './musicCatalogBridge';
 import { refreshElevenLabsModels, createElevenLabsVoice } from '../catalog/elevenLabsRemote';
+import { composeElevenPlan } from '../catalog/elevenMusicPlanner';
 import { getElevenLabsVoiceLibrary, deleteElevenLabsVoice } from '../catalog/elevenLabsVoiceManagement';
+import { manageMusicFinetunes } from '../catalog/musicFinetunes';
 import { waitForMusicCryptoState } from "./musicCrypto";
 import { requestMusicPipe, serveMusicPipe } from "./musicTransport";
 import type { MusicDelivery, MusicImport, MusicTarget } from "./musicContract";
@@ -205,10 +208,18 @@ export async function registerMusicIpc(): Promise<void> {
     const saved = await saveMusicAndSyncCatalog(value);
     return { ...await musicAnalysisSettingsView(), catalogMessage: saved.catalogMessage };
   });
+  ipcMain.handle('oxlyc:music:eleven-connection', async (_event, action) => {
+    const result = await handleElevenConnection(action);
+    if (action !== 'status' && action !== 'cancel')
+      void requestMusicPipe('window', { action: 'refresh-credentials' }, 1500).catch(() => { /* Workbench closed. */ });
+    return result;
+  });
   ipcMain.handle('oxlyc:music:models-refresh', () => refreshElevenLabsModels());
+  ipcMain.handle('oxlyc:music:compose-plan', (_event, value) => composeElevenPlan(value));
   ipcMain.handle('oxlyc:music:voice-create', (_event, value) => createElevenLabsVoice(value));
   ipcMain.handle('oxlyc:music:voices-list', () => getElevenLabsVoiceLibrary());
   ipcMain.handle('oxlyc:music:voice-delete', (_event, value) => deleteElevenLabsVoice(value));
+  ipcMain.handle('oxlyc:music:finetunes', (event, value) => manageMusicFinetunes(event.sender, value));
   ipcMain.on("oxlyc:music:target", (event, target: MusicTarget | null) => {
     if (target?.projectId && target.canvasId) targets.set(event.sender.id, target);
     else targets.delete(event.sender.id);

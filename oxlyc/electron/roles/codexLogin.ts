@@ -6,6 +6,7 @@ import { resolveManagedHermesLaunch } from '../ai/hermes/runtimeManager';
 import { hermesRoot } from '../ai/hermes/hermesHome';
 import { prepareHermesNetworkEnvironment } from '../ai/hermes/runtimeNetwork';
 import { assertNativeTextCompatibility } from '../settings/nativeTextCompatibility';
+import { uiText } from '../i18n/uiText';
 
 const connected = new Set<string>();
 type CodexLoginStatus = { ok: boolean; accountType?: 'chatgpt' | 'api-key'; error?: string };
@@ -79,7 +80,8 @@ export async function checkCodexLogin(bin?: string): Promise<{ ok: boolean; acco
       windowsHide: true, timeout: 15_000, maxBuffer: 64 * 1024, env: buildCodexSpawnEnv(),
     }, (error, stdout, stderr) => {
       const status = `${stdout}\n${stderr}`;
-      if (!error && /logged in using chatgpt/i.test(status)) resolve({ ok: true, accountType: 'chatgpt' });
+      if (!error?.killed && /^\s*not logged in\.?\s*$/im.test(status)) resolve({ ok: false, error: uiText('canvasAccountSignedOutCodex') });
+      else if (!error && /logged in using chatgpt/i.test(status)) resolve({ ok: true, accountType: 'chatgpt' });
       else if (!error && /api key/i.test(status)) resolve({ ok: false, accountType: 'api-key', error: '请先在 Codex 中使用 ChatGPT 账号登录。' });
       else resolve({ ok: false, error: '未检测到 Codex 的 ChatGPT 登录，请在 Codex 桌面版或 CLI 中完成登录后重试。' });
     });

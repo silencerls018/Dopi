@@ -30,13 +30,13 @@ function playerArgs(app) {
 }
 
 // Only invoked by an explicit click. Preserve unrelated links and custom icons.
-function createShortcut(app, shell, language) {
+function createShortcut(app, shell, language, standalone) {
   if (process.platform !== 'win32') return { ok: false, code: 'unsupported' }
   try {
-    const name = language === 'en' ? 'Local Player' : '本地播放器'
+    const name = standalone ? 'Dopi Player' : language === 'en' ? 'Local Player' : '本地播放器'
     const link = path.join(app.getPath('desktop'), name + '.lnk')
-    const args = playerArgs(app)
-    const target = process.execPath
+    const args = standalone ? '' : playerArgs(app)
+    const target = standalone?.executable || process.execPath
     if (fs.existsSync(link)) {
       const current = shell.readShortcutLink(link)
       if (current.target.toLowerCase() !== target.toLowerCase() || current.args !== args) return { ok: false, code: 'conflict' }
@@ -47,7 +47,8 @@ function createShortcut(app, shell, language) {
       return updated ? { ok: true } : { ok: false, code: 'failed' }
     }
     const created = shell.writeShortcutLink(link, 'create', {
-      target, args, icon: playerIcon(app), iconIndex: 0, description: name, appUserModelId: 'com.oxlyc.local-player',
+      target, args, icon: playerIcon(app), iconIndex: 0, description: name,
+      appUserModelId: standalone?.appId || 'com.oxlyc.local-player',
     })
     return created ? { ok: true } : { ok: false, code: 'failed' }
   } catch { return { ok: false, code: 'failed' } }
